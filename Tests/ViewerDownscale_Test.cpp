@@ -20,7 +20,8 @@
 // frames at one level, a coarser level (zooming out) uses the same frame at the finer level if it's already cached
 // (the node cache downscales it), without rendering the graph, and the downscaled image is the image rendered at that
 // level. The same holds for any node rendered at a render scale below 1, not only the Viewer's input.
-// Also the progress that a playback of the same headless Viewer reports, and the frame it starts from (ViewerPlayback).
+// Also the progress that a playback of the same headless Viewer reports, and the frame it starts from (ViewerPlayback),
+// and a writer shown by the Viewer in proxy mode, which is called only at scale 1 (ViewerProxy, #2413).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -48,6 +49,8 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QTemporaryDir>
 #include <QThread>
 
 #include <gtest/gtest.h>
@@ -58,8 +61,10 @@
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/Image.h"
+#include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
+#include "Engine/OutputEffectInstance.h"
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/Plugin.h"
 #include "Engine/OpenGLViewerI.h"
@@ -292,16 +297,23 @@ private:
 
 // Renders frame time in the Viewer as the playback does (ViewerRenderFrameRunnable::renderFrame()): looks up the
 // texture cache, then renders what is not cached. Returns the status of the render, or of the cache lookup.
+// isSequentialRender false renders it as the frame shown is rendered when a parameter changes; mipmapLevel, if not
+// null, gets the mipmap level of the render.
 ViewerInstance::ViewerRenderRetCode
 renderViewerFrame(ViewerInstance* viewer,
-                  SequenceTime time)
+                  SequenceTime time,
+                  bool isSequentialRender = true,
+                  unsigned int* mipmapLevel = nullptr)
 {
     const RenderStatsPtr stats;
     const U64 viewerHash = viewer->getHash();
     ViewerArgsPtr args[2];
 
     args[0] = std::make_shared<ViewerArgs>();
-    ViewerInstance::ViewerRenderRetCode status = viewer->getRenderViewerArgsAndCheckCache_public(time, true, ViewIdx(0), 0, viewerHash, true, NodePtr(), stats, args[0].get());
+    ViewerInstance::ViewerRenderRetCode status = viewer->getRenderViewerArgsAndCheckCache_public(time, isSequentialRender, ViewIdx(0), 0, viewerHash, true, NodePtr(), stats, args[0].get());
+    if (mipmapLevel) {
+        *mipmapLevel = args[0]->mipmapLevelWithDraft;
+    }
 
     if (status != ViewerInstance::eViewerRenderRetCodeRender) {
         return status;
@@ -311,7 +323,7 @@ renderViewerFrame(ViewerInstance* viewer,
         return status;
     }
 
-    return viewer->renderViewer(ViewIdx(0), false, true, viewerHash, true, NodePtr(), true, args, ViewerCurrentFrameRequestSchedulerStartArgsPtr(), stats);
+    return viewer->renderViewer(ViewIdx(0), false, isSequentialRender, viewerHash, true, NodePtr(), true, args, ViewerCurrentFrameRequestSchedulerStartArgsPtr(), stats);
 }
 
 // The project of the tests, with an odd size (so that the coarser levels have pixels across the edges of the
@@ -1723,4 +1735,167 @@ TEST(ViewerPlayback, CurrentFrameRenderedOnTheMainThreadLetsOtherThreadsTakeTheG
     }
     app->getTimeLine()->seekFrame(previousTime, false, NULL, eTimelineChangeReasonOtherSeek);
     EXPECT_FALSE( PyGILState_Check() );
+}
+
+namespace {
+// Renders frame 1 of writer to disk at the render scale mipMapLevel, as App.render() does (blocking in background mode)
+void
+renderToDisk(const NodePtr& writer,
+             unsigned int mipMapLevel)
+{
+    AppInstance::RenderWork work(dynamic_cast<OutputEffectInstance*>( writer->getEffectInstance().get() ), 1, 1, 1, false);
+
+    work.mipMapLevel = mipMapLevel;
+    writer->getApp()->startWritersRendering( false, std::list<AppInstance::RenderWork>(1, work) );
+}
+} // anonymous namespace
+
+// A Viewer in proxy mode shows a writer that supports render scale (#2413): the writer is called only at scale 1
+// (EffectInstance::supportsRenderScaleMaybe()) and writes nothing, since it passes its input through in any render
+// but its own render to disk (#815). Its render to disk without a render scale, which follows, writes a full-size
+// image. The node above it gets kOfxImageEffectPropInteractiveRenderStatus 1 in the render of the frame shown, and 0
+// in a playback and in the render to disk (ofxImageEffect.h: 1 "because a user is modifying parameters in an
+// interactive session", 0 "due to some reason other than an interactive tweak on a UI"); so does the writer in its
+// render to disk.
+TEST(ViewerProxy, WriterIsCalledAtScaleOneOutsideItsRenderToDisk)
+{
+    NatronTestPlugin::PrintedMessages printed;
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, "net.natron.test.ScaledWriter" }) ) {
+        return;
+    }
+    appPTR->clearAllCaches();
+    appPTR->waitForCacheThreads();
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    OddProjectFormat format( app->getProject() );
+    QTemporaryDir dir;
+    ASSERT_TRUE( dir.isValid() );
+    const QString path = dir.filePath( QString::fromUtf8("ProxyWriter.pgm") );
+    // what its render to disk at 1/2 writes to
+    const QString proxyPath = dir.filePath( QString::fromUtf8("ProxyWriter-proxy.pgm") );
+
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr writer = nodes.create("net.natron.test.ScaledWriter");
+    ASSERT_TRUE(generator && writer);
+    ASSERT_TRUE( writer->connectInput(generator, 0) );
+    writer->setOutputFilesForWriter( path.toStdString() );
+    KnobOutputFile* proxy = dynamic_cast<KnobOutputFile*>( writer->getKnobByName(kOfxImageEffectProxyParamName).get() );
+    ASSERT_TRUE(proxy != NULL);
+    proxy->setValue( proxyPath.toStdString() );
+    // the scale of its render to disk below
+    KnobDouble* proxyScale = dynamic_cast<KnobDouble*>( writer->getKnobByName("proxyScale").get() );
+    ASSERT_TRUE(proxyScale != NULL);
+    proxyScale->setValue(0.5);
+    const std::vector<std::string> counters = {
+        "ScaledWriter.render", "ScaledWriter.scaledActions", "ScaledWriter.interactiveRender",
+        "ScaledWriter.interactiveRenderMissing", "Generator.render", "Generator.interactiveRender",
+        "Generator.interactiveRenderMissing"
+    };
+    const auto resetCounters = [&counters]() {
+        for (const std::string& name : counters) {
+            NatronTestPlugin::setCounter(name, 0);
+        }
+    };
+
+    // the writer renders at a scale in its own render to disk at that scale: 201x101 at 1/2 is 101x51
+    resetCounters();
+    renderToDisk(writer, 1);
+    EXPECT_EQ( 1, NatronTestPlugin::counter("ScaledWriter.render") );
+    EXPECT_EQ( 500, NatronTestPlugin::counter("ScaledWriter.scale") );
+    EXPECT_EQ( 101, NatronTestPlugin::counter("ScaledWriter.width") );
+    EXPECT_EQ( 51, NatronTestPlugin::counter("ScaledWriter.height") );
+    EXPECT_GT( NatronTestPlugin::counter("ScaledWriter.scaledActions"), 0 );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("ScaledWriter.interactiveRender") );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("Generator.interactiveRender") );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("ScaledWriter.interactiveRenderMissing") );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("Generator.interactiveRenderMissing") );
+    EXPECT_FALSE( QFile::exists(path) );
+    ASSERT_TRUE( QFile::remove(proxyPath) );
+
+    TestViewer viewer(app, writer);
+    ASSERT_TRUE( viewer.isValid() );
+    // the proxy mode at 1/2 (ViewerTab's proxy menu), then at 1/4, in a render of the frame shown and in a playback;
+    // the writer's action cache is cleared, so that each one calls its actions again (its render to disk at 1/2 and
+    // the render before would otherwise have left their results there)
+    for (unsigned int proxyLevel : { 1u, 2u }) {
+        for (bool isSequentialRender : { false, true }) {
+            viewer.viewer()->onMipmapLevelChanged(proxyLevel);
+            appPTR->clearAllCaches();
+            appPTR->waitForCacheThreads();
+            writer->getEffectInstance()->clearActionsCache();
+            resetCounters();
+            unsigned int mipmapLevel = 0;
+            EXPECT_EQ( ViewerInstance::eViewerRenderRetCodeRender, renderViewerFrame(viewer.viewer(), 1, isSequentialRender, &mipmapLevel) );
+            EXPECT_EQ(proxyLevel, mipmapLevel);
+            EXPECT_EQ( 0, NatronTestPlugin::counter("ScaledWriter.render") ) << "level " << proxyLevel << ", playback " << isSequentialRender;
+            EXPECT_EQ( 0, NatronTestPlugin::counter("ScaledWriter.scaledActions") ) << "level " << proxyLevel << ", playback " << isSequentialRender;
+            EXPECT_FALSE( QFile::exists(path) ) << "level " << proxyLevel << ", playback " << isSequentialRender;
+            EXPECT_FALSE( QFile::exists(proxyPath) ) << "level " << proxyLevel << ", playback " << isSequentialRender;
+            EXPECT_GT( NatronTestPlugin::counter("Generator.render"), 0 ) << "level " << proxyLevel << ", playback " << isSequentialRender;
+            EXPECT_EQ( isSequentialRender ? 0 : NatronTestPlugin::counter("Generator.render"),
+                       NatronTestPlugin::counter("Generator.interactiveRender") ) << "level " << proxyLevel << ", playback " << isSequentialRender;
+            EXPECT_EQ( 0, NatronTestPlugin::counter("Generator.interactiveRenderMissing") ) << "level " << proxyLevel << ", playback " << isSequentialRender;
+        }
+    }
+
+    // its render to disk without a render scale, after the Viewer: full size
+    resetCounters();
+    renderToDisk(writer, 0);
+    EXPECT_EQ( 1, NatronTestPlugin::counter("ScaledWriter.render") );
+    EXPECT_EQ( 1000, NatronTestPlugin::counter("ScaledWriter.scale") );
+    EXPECT_EQ( 201, NatronTestPlugin::counter("ScaledWriter.width") );
+    EXPECT_EQ( 101, NatronTestPlugin::counter("ScaledWriter.height") );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("ScaledWriter.scaledActions") );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("ScaledWriter.interactiveRender") );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("ScaledWriter.interactiveRenderMissing") );
+    EXPECT_TRUE( QFile::exists(path) );
+    EXPECT_FALSE( QFile::exists(proxyPath) );
+    EXPECT_FALSE( printed.hasPersistentMessage(writer) );
+}
+
+// A writer whose render-scale support is still unknown (eSupportsMaybe): Natron probes it when it is made, before it
+// has an input, and again when its inputs change if it is still unknown, so it stays unknown when its own region of
+// definition fails at scale 1 then (a plug-in may fail it without an input) until a render other than a pulled one
+// probes it. The test sets that state. A Viewer at 1/4 that shows the writer calls it at scale 1, as any render other
+// than its own render to disk, and renders: supportsRenderScale(), which the request pass of the render reads,
+// answers as supportsRenderScaleMaybe() (it threw "supportsRenderScale not set" there, and the Viewer render failed).
+TEST(ViewerProxy, WriterWithUnknownScaleSupportIsShownAtScaleOne)
+{
+    NatronTestPlugin::PrintedMessages printed;
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, "net.natron.test.ScaledWriter" }) ) {
+        return;
+    }
+    appPTR->clearAllCaches();
+    appPTR->waitForCacheThreads();
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    OddProjectFormat format( app->getProject() );
+    QTemporaryDir dir;
+    ASSERT_TRUE( dir.isValid() );
+    const QString path = dir.filePath( QString::fromUtf8("UnknownSupport.pgm") );
+
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr writer = nodes.create("net.natron.test.ScaledWriter");
+    ASSERT_TRUE(generator && writer);
+    ASSERT_TRUE( writer->connectInput(generator, 0) );
+    writer->setOutputFilesForWriter( path.toStdString() );
+    // the case: nothing has found out yet whether the writer supports render scale
+    writer->getEffectInstance()->setSupportsRenderScaleMaybe(EffectInstance::eSupportsMaybe);
+    ASSERT_EQ( EffectInstance::eSupportsMaybe, writer->getEffectInstance()->supportsRenderScaleMaybe() );
+
+    TestViewer viewer(app, writer);
+    ASSERT_TRUE( viewer.isValid() );
+    viewer.viewer()->onMipmapLevelChanged(2);
+    NatronTestPlugin::setCounter("ScaledWriter.render", 0);
+    NatronTestPlugin::setCounter("ScaledWriter.scaledActions", 0);
+    NatronTestPlugin::setCounter("Generator.render", 0);
+    unsigned int mipmapLevel = 0;
+    EXPECT_EQ( ViewerInstance::eViewerRenderRetCodeRender, renderViewerFrame(viewer.viewer(), 1, false, &mipmapLevel) );
+    EXPECT_EQ(2u, mipmapLevel);
+    EXPECT_GT( NatronTestPlugin::counter("Generator.render"), 0 );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("ScaledWriter.render") );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("ScaledWriter.scaledActions") );
+    EXPECT_FALSE( QFile::exists(path) );
 }

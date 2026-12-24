@@ -898,11 +898,12 @@ GuiAppInstance::notifyRenderStarted(const QString & sequenceName,
                                     int firstFrame,
                                     int lastFrame,
                                     int frameStep,
+                                    unsigned int mipMapLevel,
                                     bool canPause,
                                     OutputEffectInstance* writer,
                                     const ProcessHandlerPtr & process)
 {
-    _imp->_gui->onRenderStarted(sequenceName, firstFrame, lastFrame, frameStep, canPause, writer, process);
+    _imp->_gui->onRenderStarted(sequenceName, firstFrame, lastFrame, frameStep, mipMapLevel, canPause, writer, process);
 }
 
 void

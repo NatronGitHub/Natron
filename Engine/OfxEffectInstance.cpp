@@ -678,9 +678,11 @@ OfxEffectInstance::createOfxImageEffectInstance(OFX::Host::ImageEffect::ImageEff
     if (context == eContextWriter) {
         _imp->isOutput = true;
     }
-    if (context == eContextWriter || context == eContextReader) {
-        // Writers don't support render scale (full-resolution images are written to disk)
-        // Readers don't support render scale otherwise each mipmap level would require a file decoding
+    if (context == eContextReader) {
+        // Readers don't support render scale otherwise each mipmap level would require a file decoding.
+        // Writers are probed as the other effects are: a render to disk at a render scale (App.render(), NatronRenderer
+        // --render-scale) writes scaled images with a writer that supports it, and fails with one that doesn't. Every
+        // other render calls the actions of a writer at scale 1 (EffectInstance::supportsRenderScaleMaybe())
         setSupportsRenderScaleMaybe(eSupportsNo);
     }
 

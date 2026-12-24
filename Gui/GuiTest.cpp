@@ -92,6 +92,8 @@
 #include "Gui/NodeGraph.h"
 #include "Gui/NodeGui.h"
 #include "Gui/PanelWidget.h"
+#include "Gui/ProgressPanel.h"
+#include "Gui/ProgressTaskInfo.h"
 #include "Gui/TimeLineGui.h"
 #include "Gui/QtEnumConvert.h"
 #include "Gui/SpinBox.h" // KnobSpinBox::endKeptEdits()
@@ -798,6 +800,52 @@ py_isRendering(PyObject* /*self*/,
                PyObject* /*args*/)
 {
     return PyBool_FromLong( appPTR->hasRenderInProgress() );
+}
+
+// restartRenderTask(nodeName): the Restart button of the Progress panel task of the render of the node of that fully
+// qualified name, which must have one (ValueError otherwise)
+PyObject*
+py_restartRenderTask(PyObject* /*self*/,
+                     PyObject* args)
+{
+    const char* nodeName = 0;
+
+    if ( !PyArg_ParseTuple(args, "s", &nodeName) ) {
+        return 0;
+    }
+    GuiAppInstancePtr app = std::dynamic_pointer_cast<GuiAppInstance>( appPTR->getTopLevelInstance() );
+    NodePtr node = app ? app->getNodeByFullySpecifiedName(nodeName) : NodePtr();
+    ProgressTaskInfoPtr task = ( node && app->getGui() ) ? app->getGui()->getProgressPanel()->getTask(node) : ProgressTaskInfoPtr();
+    if (!task) {
+        PyErr_Format(PyExc_ValueError, "no render task of a node named %s in the Progress panel", nodeName);
+
+        return 0;
+    }
+    task->restartTask();
+    Py_RETURN_NONE;
+}
+
+// renderTaskMessage(nodeName): the Task column of the Progress panel task of the render of the node of that fully
+// qualified name (the file that it writes), which must have one (ValueError otherwise)
+PyObject*
+py_renderTaskMessage(PyObject* /*self*/,
+                     PyObject* args)
+{
+    const char* nodeName = 0;
+
+    if ( !PyArg_ParseTuple(args, "s", &nodeName) ) {
+        return 0;
+    }
+    GuiAppInstancePtr app = std::dynamic_pointer_cast<GuiAppInstance>( appPTR->getTopLevelInstance() );
+    NodePtr node = app ? app->getNodeByFullySpecifiedName(nodeName) : NodePtr();
+    ProgressTaskInfoPtr task = ( node && app->getGui() ) ? app->getGui()->getProgressPanel()->getTask(node) : ProgressTaskInfoPtr();
+    if (!task) {
+        PyErr_Format(PyExc_ValueError, "no render task of a node named %s in the Progress panel", nodeName);
+
+        return 0;
+    }
+
+    return PyUnicode_FromString( task->getMessage().toUtf8().constData() );
 }
 
 // ----- timeline keyframe marks (#1955) -----
@@ -2480,6 +2528,14 @@ PyMethodDef guiTestMethods[] = {
       "The times of the left and right edges of the clip that the Dope Sheet draws for a node (a Read, a time node "
       "or a group; node: its fully qualified name; end is one frame after the last frame shown), or None if it has "
       "none." },
+    { "restartRenderTask", py_restartRenderTask, METH_VARARGS,
+      "restartRenderTask(nodeName)\n"
+      "Restarts the Progress panel task of the render of the node of that fully qualified name, as its Restart button "
+      "does: a finished task renders its frame range again, a paused one goes on. ValueError if the node has no task." },
+    { "renderTaskMessage", py_renderTaskMessage, METH_VARARGS,
+      "renderTaskMessage(nodeName) -> str\n"
+      "The Task column of the Progress panel task of the render of the node of that fully qualified name: the file "
+      "that the render writes (the Proxy File of a render at a render scale). ValueError if the node has no task." },
     { "getPluginFlags", py_getPluginFlags, METH_VARARGS,
       "getPluginFlags(pluginID, majorVersion=-1) -> dict\n"
       "The flags of a plug-in version that Preferences > Plug-ins edits (the one that a new node of majorVersion gets, "

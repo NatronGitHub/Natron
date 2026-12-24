@@ -423,6 +423,18 @@ during a test.
 
    Return ``True`` if a render is running or queued.
 
+.. function:: restartRenderTask(nodeName)
+
+   Restart the Progress panel task of the render of the node *nodeName* (its fully qualified
+   name), as its Restart button does: a finished task renders its frame range again, a paused one
+   goes on from the frame where it stopped. Raise :class:`ValueError` if the node has no task.
+
+.. function:: renderTaskMessage(nodeName)
+
+   Return the *Task* column of the Progress panel task of the render of the node *nodeName* (its
+   fully qualified name): the file that the render writes, its *Proxy File* for a render at a
+   render scale. Raise :class:`ValueError` if the node has no task.
+
 .. function:: getTimelineKeyframes()
 
    Return the frames of the timeline's keyframe marks, as a list of integers: one per key of a parameter shown in

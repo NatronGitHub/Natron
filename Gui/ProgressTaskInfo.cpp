@@ -111,6 +111,8 @@ public:
     bool canCancel;
     bool updatedProgressOnce;
     int firstFrame, lastFrame, frameStep, lastRenderedFrame, nFramesRendered;
+    // the render scale of the render (RenderScale::fromMipmapLevel()), kept by a restart
+    unsigned int mipMapLevel;
     std::unique_ptr<TimeLapse> timer;
     std::unique_ptr<QTimer> refreshLabelTimer;
     QString message;
@@ -129,7 +131,8 @@ public:
                             const bool canPause,
                             const bool canCancel,
                             const QString& message,
-                            const ProcessHandlerPtr& process)
+                            const ProcessHandlerPtr& process,
+                            unsigned int mipMapLevel)
         : panel(panel)
         , node(node)
         , _publicInterface(publicInterface)
@@ -158,6 +161,7 @@ public:
         , frameStep(frameStep)
         , lastRenderedFrame(-1)
         , nFramesRendered(0)
+        , mipMapLevel(mipMapLevel)
         , timer()
         , refreshLabelTimer()
         , message(message)
@@ -184,9 +188,11 @@ ProgressTaskInfo::ProgressTaskInfo(ProgressPanel* panel,
                                    const bool canPause,
                                    const bool canCancel,
                                    const QString& message,
-                                   const ProcessHandlerPtr& process)
+                                   const ProcessHandlerPtr& process,
+                                   unsigned int mipMapLevel)
     : QObject()
-    , _imp( new ProgressTaskInfoPrivate(panel, node, this, firstFrame, lastFrame, frameStep, canPause, canCancel, message, process) )
+    , _imp( new ProgressTaskInfoPrivate(panel, node, this, firstFrame, lastFrame, frameStep, canPause, canCancel, message, process,
+                                        mipMapLevel) )
     , _taskbar(0)
 {
     //We compute the time remaining automatically based on a timer if this is not a render but a general progress dialog
@@ -346,6 +352,8 @@ ProgressTaskInfo::restartTask()
                                    _imp->frameStep,
                                    node->getApp()->isRenderStatsActionChecked() );
         w.isRestart = true;
+        // at the render scale of the task (App.render()), also when it renders in a separate process
+        w.mipMapLevel = _imp->mipMapLevel;
         _imp->failureMessage.clear();
         _imp->statusItem->setToolTip( QString() );
         if (_imp->taskInfoItem) {
@@ -448,6 +456,12 @@ ProcessHandlerPtr
 ProgressTaskInfo::getProcess() const
 {
     return _imp->process;
+}
+
+QString
+ProgressTaskInfo::getMessage() const
+{
+    return _imp->message;
 }
 
 void

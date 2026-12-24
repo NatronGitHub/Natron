@@ -69,7 +69,8 @@ private:
                      const bool canPause,
                      const bool canCancel,
                      const QString& message,
-                     const ProcessHandlerPtr& process);
+                     const ProcessHandlerPtr& process,
+                     unsigned int mipMapLevel = 0);
 
 public:
     static ProgressTaskInfoPtr create(ProgressPanel* panel,
@@ -116,6 +117,9 @@ public:
     NodePtr getNode() const;
 
     ProcessHandlerPtr getProcess() const;
+
+    // the Task column: the file that a render writes, or the description of another task
+    QString getMessage() const;
 
     void setTaskBar(TaskBar *taskbar);
 

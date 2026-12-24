@@ -47,6 +47,7 @@
 #include "Engine/AppManager.h"
 #include "Engine/Node.h"
 #include "Engine/OutputEffectInstance.h"
+#include "Engine/RenderScale.h"
 #include "Engine/Settings.h"
 
 NATRON_NAMESPACE_ENTER
@@ -96,7 +97,8 @@ QStringList
 ProcessHandler::processArguments(const std::string& writerScriptName,
                                  const QString& ipcPipe,
                                  const QString& projectPath,
-                                 bool testMode)
+                                 bool testMode,
+                                 unsigned int mipMapLevel)
 {
     QStringList args;
 
@@ -113,13 +115,18 @@ ProcessHandler::processArguments(const std::string& writerScriptName,
         // and in its render processes, which neither read nor write the user's settings (#2974)
         args << QString::fromUtf8("--no-settings");
     }
+    if (mipMapLevel != 0) {
+        // the render scale of App.render() in this process
+        args << QString::fromUtf8("--render-scale") << QString::number( RenderScale::fromMipmapLevel(mipMapLevel).toOfxPointD().x );
+    }
     args << projectPath;
 
     return args;
 }
 
 ProcessHandler::ProcessHandler(const QString & projectPath,
-                               OutputEffectInstance* writer)
+                               OutputEffectInstance* writer,
+                               unsigned int mipMapLevel)
     : _process(new QProcess)
     , _writer(writer)
     , _writerScriptName( writer->getScriptName_mt_safe() )
@@ -139,7 +146,7 @@ ProcessHandler::ProcessHandler(const QString & projectPath,
         _processLog.append( _ipcError + QLatin1Char('\n') );
     }
 
-    _processArgs = processArguments( _writerScriptName, _ipcServer->fullServerName(), projectPath, appPTR->isTestMode() );
+    _processArgs = processArguments( _writerScriptName, _ipcServer->fullServerName(), projectPath, appPTR->isTestMode(), mipMapLevel );
 
     ///connect the useful slots of the process
     QObject::connect( _process, SIGNAL(readyReadStandardOutput()), this, SLOT(onStandardOutputBytesWritten()) );

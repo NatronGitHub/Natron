@@ -716,12 +716,13 @@ Gui::onRenderStarted(const QString & sequenceName,
                      int firstFrame,
                      int lastFrame,
                      int frameStep,
+                     unsigned int mipMapLevel,
                      bool canPause,
                      OutputEffectInstance* writer,
                      const ProcessHandlerPtr & process)
 {
     assert( QThread::currentThread() == qApp->thread() );
-    _imp->_progressPanel->startTask(writer->getNode(), firstFrame, lastFrame, frameStep, canPause, true, sequenceName, process);
+    _imp->_progressPanel->startTask(writer->getNode(), firstFrame, lastFrame, frameStep, canPause, true, sequenceName, process, mipMapLevel);
 }
 
 void

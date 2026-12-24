@@ -64,6 +64,7 @@ public:
      * @brief Add a new task to the tasks list.
      * The frame range/step passed are used to compute the progress
      * value if the task uses the progressUpdate(const int frame) function.
+     * mipMapLevel: the render scale of a render (RenderScale::fromMipmapLevel()), which a restart of the task keeps.
      **/
     void startTask( const NodePtr& node,
                     const int firstFrame,
@@ -72,10 +73,14 @@ public:
                     const bool canPause,
                     const bool canCancel,
                     const QString& message,
-                    const ProcessHandlerPtr& process = ProcessHandlerPtr() );
+                    const ProcessHandlerPtr& process = ProcessHandlerPtr(),
+                    unsigned int mipMapLevel = 0 );
 
     void onTaskRestarted( const NodePtr& node,
                           const ProcessHandlerPtr& process = ProcessHandlerPtr() );
+
+    /// the task of node, or none
+    ProgressTaskInfoPtr getTask(const NodePtr& node) const;
 
     /**
      * @brief Start progress report for the given node. The progress bar will be displayed only if the estimated remaining

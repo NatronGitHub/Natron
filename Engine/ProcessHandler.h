@@ -108,16 +108,19 @@ public:
 
     /**
      * @brief Starts a new process which will load the project specified by "projectPath".
-     * The process will render using the effect specified by writer.
+     * The process will render using the effect specified by writer, at the render scale mipMapLevel
+     * (RenderScale::fromMipmapLevel()).
      **/
     ProcessHandler(const QString & projectPath,
-                   OutputEffectInstance* writer);
+                   OutputEffectInstance* writer,
+                   unsigned int mipMapLevel = 0);
 
     virtual ~ProcessHandler();
 
-    /// The arguments of the background render process; testMode: this process runs a GUI test (Natron --test)
+    /// The arguments of the background render process; testMode: this process runs a GUI test (Natron --test);
+    /// mipMapLevel: the render scale of the render (--render-scale)
     static QStringList processArguments(const std::string& writerScriptName, const QString& ipcPipe,
-                                        const QString& projectPath, bool testMode);
+                                        const QString& projectPath, bool testMode, unsigned int mipMapLevel = 0);
 
     const QString & getProcessLog() const;
     OutputEffectInstance* getWriter() const

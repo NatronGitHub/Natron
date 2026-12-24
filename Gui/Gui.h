@@ -357,8 +357,9 @@ public:
 
     void deselectAllNodes() const;
 
+    // mipMapLevel: the render scale of the render (RenderScale::fromMipmapLevel()), which a restart keeps
     void onRenderStarted(const QString & sequenceName,
-                         int firstFrame, int lastFrame, int frameStep,
+                         int firstFrame, int lastFrame, int frameStep, unsigned int mipMapLevel,
                          bool canPause,
                          OutputEffectInstance* writer,
                          const ProcessHandlerPtr & process);

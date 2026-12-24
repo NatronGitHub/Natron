@@ -402,6 +402,21 @@ TEST(ProcessHandler, GuiTestRenderUsesNoSettings)
     EXPECT_EQ( project, args.back() );
 }
 
+// #2413: the background render of an App.render() at a render scale gets it with --render-scale, before the project;
+// a full-size render gets no --render-scale
+TEST(ProcessHandler, RenderUsesTheRenderScale)
+{
+    const QString project = QString::fromUtf8("project.ntp");
+    const QStringList args = ProcessHandler::processArguments("Write1", QString::fromUtf8("pipe"), project, false, 1);
+    const int i = args.indexOf( QString::fromUtf8("--render-scale") );
+    ASSERT_GE(i, 0);
+    ASSERT_LT( i + 1, args.size() - 1 );
+    EXPECT_EQ( QString::fromUtf8("0.5"), args[i + 1] );
+    EXPECT_EQ( project, args.back() );
+    EXPECT_EQ( QString::fromUtf8("0.03125"), ProcessHandler::processArguments("Write1", QString::fromUtf8("pipe"), project, false, 5).value(i + 1) );
+    EXPECT_FALSE( ProcessHandler::processArguments("Write1", QString::fromUtf8("pipe"), project, false).contains( QString::fromUtf8("--render-scale") ) );
+}
+
 // What the main process (ProcessHandler) does with the pipes of a background render process, on another thread:
 // accept the output pipe of the ProcessInputChannel, connect to its input server when it gives its name, and read
 // the messages. The render threads of the background process write them with writeToOutputChannel().

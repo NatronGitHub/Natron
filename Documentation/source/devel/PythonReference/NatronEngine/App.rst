@@ -32,7 +32,7 @@ Functions
 - def :meth:`getUndoIndex<NatronEngine.App.getUndoIndex>` ()
 - def :meth:`getViewNames<NatronEngine.App.getViewNames>` ()
 - def :meth:`redo<NatronEngine.App.redo>` ()
-- def :meth:`render<NatronEngine.App.render>` (effect,firstFrame,lastFrame[,frameStep])
+- def :meth:`render<NatronEngine.App.render>` (effect,firstFrame,lastFrame[,frameStep[,renderScale]])
 - def :meth:`render<NatronEngine.App.render>` (tasks)
 - def :meth:`saveProjectCopy<NatronEngine.App.saveProjectCopy>` (filename[, format=NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatNone])
 - def :meth:`saveTempProject<NatronEngine.App.saveTempProject>` (filename[, format=NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatNone])
@@ -458,7 +458,7 @@ an explanation of *script-name* vs. *label*.
 Returns a sequence with the name of all the views in the project as setup by the user
 in the "Views" tab of the Project Settings.
 
-.. method:: App.render(effect,firstFrame,lastFrame[,frameStep])
+.. method:: App.render(effect,firstFrame,lastFrame[,frameStep[,renderScale]])
 
 
     :param effect: :class:`Effect<NatronEngine.Effect>`
@@ -468,6 +468,8 @@ in the "Views" tab of the Project Settings.
     :param lastFrame: :class:`int`
 
     :param frameStep: :class:`int`
+
+    :param renderScale: :class:`float`
 
 
 Starts rendering the given *effect* on the frame-range defined by [*firstFrame*,*lastFrame*].
@@ -482,6 +484,30 @@ For instance::
 
 Would render the frames 1,3,5,7,9
 
+The *renderScale* parameter renders and writes the frames at a render scale, as the proxy mode of the
+viewer does: the images are the size of the full-size images times *renderScale*, which can be 1 (the
+default: full-size images), 0.5, 0.25, 0.125, 0.0625 or 0.03125. Another value raises
+:class:`ValueError`. ``render(effect,1,10,1,0.5)``, or ``render(effect,1,10,renderScale=0.5)``,
+renders the frames 1 to 10 at half size. At a render scale other than 1, the frames are written to
+the *Proxy File* of the Write node (its ``proxy`` parameter), never to its *File*, so that a reduced
+render never overwrites the full-size images::
+
+    effect.getParam("proxy").set("/FastDisk/half###.exr")
+    effect.getParam("proxyScale").set(0.5)
+    render(effect,1,10,1,0.5)
+
+The writer must support rendering at a render scale and have a *Proxy File* and a *Proxy Scale*; its
+*Proxy File* must be set, with the extension of its *File* but another file, and its *Proxy Scale*
+(``proxyScale``, the render scale that the *Proxy File* is for, between 0 and 1, excluded, 0.5 by
+default) must be the render scale: otherwise the render fails (see :ref:`cl-exit-status`).
+:func:`render()<NatronEngine.App.render>` never sets the *Proxy Scale*: the script sets it, as
+above. The Write plug-ins that come with Natron (WriteOIIO, WritePNG, WriteFFmpeg...) write the
+images at the render scale, to their *Proxy File*; a movie is written at the scale of the whole
+render. The :option:`--render-scale` and :option:`--proxy-file` options of NatronRenderer do the
+same for the renders of the command line.
+
+.. versionchanged:: 2.6
+    The *renderScale* parameter.
 
 This is a blocking function only in background mode.
 A blocking render means that this function returns only when the render finishes (from failure or success).
@@ -496,11 +522,12 @@ This function should only be used to render with a Write node or DiskCache node.
     :param tasks: :class:`list`
 
 This function takes a list of tuples (or of other sequences, such as lists) of the form
-*(effect,firstFrame,lastFrame[,frameStep])*.
+*(effect,firstFrame,lastFrame[,frameStep[,renderScale]])*.
 The *frameStep* is optional in the tuple and if not set will default to the value of the
-**Frame Increment** parameter in the Write node.
-A task whose first item is not an :class:`Effect<NatronEngine.Effect>`, or whose frames are not numbers,
-raises :class:`TypeError`.
+**Frame Increment** parameter in the Write node. The *renderScale* is optional too, 1 by default (see
+above); an invalid one raises :class:`ValueError`, and then no task is rendered.
+A task whose first item is not an :class:`Effect<NatronEngine.Effect>`, or whose frames or render scale are not
+numbers, raises :class:`TypeError`.
 
 This is an overloaded function. Same as :func:`render(effect,firstFrame,lastFrame,frameStep)<NatronEngine.App.render>`
 but all *tasks* will be rendered concurrently.
