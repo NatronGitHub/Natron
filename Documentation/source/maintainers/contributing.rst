@@ -82,9 +82,11 @@ pull request as follows:
   start Tests by itself the first time: close and reopen it.
 - Merge it with a **merge commit**, never squash or rebase, so that the next
   forward merge only brings the new commits.
-- Then revert or adapt the Qt 5-only changes (PySide2, the MacPorts
-  ``aqua/qt5`` ports, Qt 5 workarounds) in a follow-up commit or pull request
-  on RB-2.7.
+- Then revert or adapt the Qt 5-only changes to Natron itself (PySide2 code,
+  Qt 5 workarounds) in a follow-up commit or pull request on RB-2.7. The SDK
+  definitions (the MacPorts overlay, its ``aqua/qt5`` ports included, the
+  Linux SDK scripts, the Windows package repository, ``tools/sdk-pins.txt``)
+  stay as they are: RB-2.6 and RB-2.7 keep them identical.
 - If the two branches conflict, the workflow opens an issue, "Forward-merge of
   RB-2.6 into RB-2.7 has conflicts", with the commands to run. Resolve the
   conflicts on a separate branch, ``merge-RB-2.6-into-RB-2.7``, made from

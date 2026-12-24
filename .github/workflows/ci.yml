@@ -270,6 +270,18 @@ jobs:
           # (macos_sdk.sh key, linux_sdk.sh key): a change of a definition re-pins them in its pull request
           for a in x86_64 arm64; do .github/workflows/macos_sdk.sh pin "$a" > /dev/null; done
           for a in x86_64 aarch64; do .github/workflows/linux_sdk.sh pin "$a" > /dev/null; done
+          # the SDKs of the other flavour (on RB-2.6, RB-2.7's qt6 lines; macos_sdk.sh branch), whose
+          # definitions are on this branch too: a stale or missing pin is a warning, not a failure (the
+          # pull request may leave their re-pin to the other branch)
+          if [ "$(.github/workflows/linux_sdk.sh flavour)" = qt5 ]; then other=qt6; else other=qt5; fi
+          for a in x86_64 arm64; do
+            SDK_FLAVOUR=$other .github/workflows/macos_sdk.sh pin "$a" > /dev/null 2> "$RUNNER_TEMP/pin.txt" ||
+              echo "::warning::$other macOS $a SDK: $(sed 's/^::error:://' "$RUNNER_TEMP/pin.txt")"
+          done
+          for a in x86_64 aarch64; do
+            SDK_FLAVOUR=$other .github/workflows/linux_sdk.sh pin "$a" > /dev/null 2> "$RUNNER_TEMP/pin.txt" ||
+              echo "::warning::$other Linux $a SDK: $(sed 's/^::error:://' "$RUNNER_TEMP/pin.txt")"
+          done
       # Since Ubuntu 26.04, apt installs the amd64v3 builds of the packages (-march=x86-64-v3) on the CPUs that
       # support them, the GitHub runners included. The amd64v3 libcairo2 1.18.4-3 rasterizes mesh patterns with
       # holes (most pixels of a patch stay empty), so the Roto feathers render transparent (RotoRenderTest,
@@ -704,7 +716,7 @@ jobs:
           esac
           cmake -S . -B build -G Ninja "${cfg[@]}" -DNATRON_BUILD_TESTS=ON \
             -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
-            -DCMAKE_PREFIX_PATH="/opt/local/libexec/qt5;/opt/local" \
+            -DCMAKE_PREFIX_PATH="/opt/local/libexec/qt5;/opt/local" -DBoost_ROOT=/opt/local/libexec/boost/1.91 \
             -DPython3_EXECUTABLE=/opt/local/bin/python${PYVER}
           cmake --build build -j$(sysctl -n hw.ncpu)
 

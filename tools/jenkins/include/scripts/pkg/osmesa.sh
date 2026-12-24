@@ -22,15 +22,19 @@ OSMESA_INSTALL_GIT=https://github.com/devernay/osmesa-install
 OSMESA_INSTALL_COMMIT=0d71274b26e4834226decd532fa7b3e0fef2f206
 # Mesa's meson build needs Python 3 with mako and PyYAML (and packaging, installed by meson.sh).
 # sha256 of the PyPI wheels, checked by pip --require-hashes (MarkupSafe and PyYAML: the CPython 3.11
-# manylinux wheels).
+# and 3.13 manylinux wheels, for the Pythons of the qt5 and qt6 SDKs, pkg/python3.sh).
 OSMESA_MAKO_VERSION=1.4.3
 OSMESA_MAKO_WHEEL_SHA256=723296007c870bfd6b3f0c3230dba7198096e5269297ebf5e4eff9e7ffa39d4f
 OSMESA_MARKUPSAFE_VERSION=3.0.4 # (required by mako)
 OSMESA_MARKUPSAFE_WHEEL_SHA256_X86_64=6da83a088f8ef93b2d483a8232a4dbf4d69d3d8496b568a03c56becac43e1808
 OSMESA_MARKUPSAFE_WHEEL_SHA256_AARCH64=849dd2bb0e5e4ab2b71c7191726a4a8d5aa8a610daa584728cbee0b710ddc4ef
+OSMESA_MARKUPSAFE_WHEEL_SHA256_CP313_X86_64=434139499bb20b502ed3baa1f169e618f924a97e7a777fea1a49446d80106cf6
+OSMESA_MARKUPSAFE_WHEEL_SHA256_CP313_AARCH64=7018d4af1cd272e847aa5917983ab5e83e4f6579f9dbfecd4a79c0ca80b144c2
 OSMESA_PYYAML_VERSION=6.0.4
 OSMESA_PYYAML_WHEEL_SHA256_X86_64=622aa875fa6533f25fedcffe23079357d65a690d462200afed5d8e9d0e01ebee
 OSMESA_PYYAML_WHEEL_SHA256_AARCH64=71bb5b87465d88d1dfc577115af6d435bff9b26f2512936f610c26aa55966028
+OSMESA_PYYAML_WHEEL_SHA256_CP313_X86_64=50588147ab2c6a59b5f990a4905db80899a6c2bd197e046a6201f1e67587e794
+OSMESA_PYYAML_WHEEL_SHA256_CP313_AARCH64=41b4669c3a8fd5750e594dff59d3e62d40e321fec467b50449603710ed0a68f3
 if download_step; then
     download "$OSMESA_SITE" "$OSMESA_TAR" "$OSMESA_SHA256"
     download "$OSMESA_GLU_SITE" "$OSMESA_GLU_TAR" "$OSMESA_GLU_SHA256"
@@ -58,10 +62,12 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/osmesa/lib/pkgconfig/osmes
         rm -rf "${SDK_HOME}/llvm"
         mkdir -p "${SDK_HOME}/llvm"
     fi
-    printf 'mako==%s --hash=sha256:%s\nmarkupsafe==%s --hash=sha256:%s --hash=sha256:%s\npyyaml==%s --hash=sha256:%s --hash=sha256:%s\n' \
+    printf 'mako==%s --hash=sha256:%s\nmarkupsafe==%s --hash=sha256:%s --hash=sha256:%s --hash=sha256:%s --hash=sha256:%s\npyyaml==%s --hash=sha256:%s --hash=sha256:%s --hash=sha256:%s --hash=sha256:%s\n' \
         "$OSMESA_MAKO_VERSION" "$OSMESA_MAKO_WHEEL_SHA256" \
         "$OSMESA_MARKUPSAFE_VERSION" "$OSMESA_MARKUPSAFE_WHEEL_SHA256_X86_64" "$OSMESA_MARKUPSAFE_WHEEL_SHA256_AARCH64" \
-        "$OSMESA_PYYAML_VERSION" "$OSMESA_PYYAML_WHEEL_SHA256_X86_64" "$OSMESA_PYYAML_WHEEL_SHA256_AARCH64" > osmesa-requirements.txt
+        "$OSMESA_MARKUPSAFE_WHEEL_SHA256_CP313_X86_64" "$OSMESA_MARKUPSAFE_WHEEL_SHA256_CP313_AARCH64" \
+        "$OSMESA_PYYAML_VERSION" "$OSMESA_PYYAML_WHEEL_SHA256_X86_64" "$OSMESA_PYYAML_WHEEL_SHA256_AARCH64" \
+        "$OSMESA_PYYAML_WHEEL_SHA256_CP313_X86_64" "$OSMESA_PYYAML_WHEEL_SHA256_CP313_AARCH64" > osmesa-requirements.txt
     ${SDK_HOME}/bin/pip${PY3_VERSION_SHORT} install --require-hashes --only-binary :all: -r osmesa-requirements.txt
     rm osmesa-requirements.txt
     git_clone_commit "$OSMESA_INSTALL_GIT" "$OSMESA_INSTALL_COMMIT"
