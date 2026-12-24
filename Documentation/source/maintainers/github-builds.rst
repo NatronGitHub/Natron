@@ -477,8 +477,9 @@ The script is only in Natron: the other repositories call it through the
 reusable workflows ``.github/workflows/weekly_key.yml`` (the build key and
 whether it is unchanged, recorded as the ``weekly-key`` artifact on every run;
 read-only) and ``.github/workflows/weekly_release.yml`` (the publication of
-the ``pkg-*`` artifacts with the retention rule; the caller grants it
-``contents: write``), both pinned to the same Natron commit, or run it
+the ``pkg-*`` artifacts with the retention rule, and with ``sources: true``
+their corresponding source first, see :doc:`sdk-source-mirror`; the caller
+grants it ``contents: write``), both pinned to the same Natron commit, or run it
 from a checkout of that commit (``gh`` needs a token: ``GH_TOKEN``, or
 ``gh auth login``):
 

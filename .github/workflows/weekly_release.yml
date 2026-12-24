@@ -5,8 +5,8 @@ name: Weekly release
 # copy of that script: weekly_key.yml computes the build key, this workflow publishes. They are
 # separate so that the key job needs no write permission (GitHub checks a caller's permissions
 # against every job of a called workflow, skipped or not). Called from another repository, both
-# pinned to the same Natron commit (on RB-2.6: a rebase merge rewrites the commit ids of a pull
-# request), with script_ref set to that commit:
+# pinned to the same Natron commit of RB-2.6 (never one of a pull request, whose commits can
+# still be rebased or folded before it merges), with script_ref set to that commit:
 #
 #   jobs:
 #     key:
@@ -39,6 +39,7 @@ name: Weekly release
 #         pattern: ...           # the same
 #         key_inputs: ${{ needs.key.outputs.inputs }}
 #         artifacts: pkg-*       # never weekly-*: it would match weekly_key.yml's weekly-key
+#         sources: true          # bundles made with their source (source-archive.sh collect -i)
 #
 # With the tests in publish's needs, the packages are published only when they pass. Uploads
 # the files of the artifacts (download-artifact pattern "artifacts", the globs "files" in them)
@@ -49,6 +50,25 @@ name: Weekly release
 # match it. A missing release is created on the first publication, its tag at the head of the
 # default branch; if GitHub refuses it, the job stops before uploading anything and prints the
 # "gh release create" command that creates it by hand.
+#
+# With "sources" (the plug-in repositories' bundles, made with source-archive.sh collect -i), the
+# publish job first publishes the corresponding source of the bundles on the caller's own
+# releases, and uploads the bundles only if that succeeded: no bundle without its source on
+# GitHub (sdk-source-mirror.rst, "The plug-in repositories' bundles"). A bundle is a <build>.SOURCES.txt
+# and its archive <build>.zip, <build>.tar.gz or <build>.tar.xz, which has the collect -o
+# directory as sources/; the other archives of the build, <build>-<part>.<ext> (a <part> that
+# doesn't start with a date), share them. Among the files that publish uploads, an archive that
+# no <build>.SOURCES.txt covers fails the job. The sources/ of the bundles go to
+# tools/license/source-archive.sh publish -R <the caller's repository>, once per commit (the
+# manifests' id), which uploads only the folder <repo>-<commit> (no upstream file: check -G finds
+# those on Natron's mirrors). Last, once publish has uploaded the bundles, prune -G -R -d 30
+# deletes the folders of the commits that have no bundle left (source-archive.sh published) and
+# aren't this run's; a published list that can't be read or is empty, or a failed prune, fails
+# the job (::error::), with nothing pruned in the first case. The job runs one at a time per
+# repository, whatever the tag (concurrency group weekly-release-<owner>/<repo>): from publish -R
+# to the prune, another run's prune can't delete the folder of a commit whose bundles this run is
+# about to upload. A job of the caller's repository that runs publish -R or prune -G itself (such
+# as openfx-misc's per-push job) takes the same group, which GitHub applies across workflows.
 on:
   workflow_call:
     inputs:
@@ -88,8 +108,12 @@ on:
         description: '...except this many newest builds of each PREFIX'
         type: number
         default: 2
+      sources:
+        description: 'Publish the source of the bundles (a <build>.SOURCES.txt next to each archive, which has a sources/ directory: source-archive.sh collect -i) on the caller''s releases first; publish waits for it, and nothing is published if it fails'
+        type: boolean
+        default: false
       script_ref:
-        description: 'The commit of NatronGitHub/Natron whose sdk_release.sh is used: the commit that "uses:" pins this workflow to'
+        description: 'The commit of NatronGitHub/Natron whose sdk_release.sh and source-archive.sh are used: the commit that "uses:" pins this workflow to'
         type: string
         required: true
 
@@ -100,9 +124,12 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: write   # the release TAG, and with sources the caller's release natron-sources
+    # one run at a time per repository, whatever the tag (one natron-sources per repository), so
+    # that publish -R, the upload and the prune of a run are under one lock; the caller's own jobs
+    # that run publish -R or prune -G take this group too
     concurrency:
-      group: weekly-release-${{ github.repository }}-${{ inputs.tag }}
+      group: weekly-release-${{ github.repository }}
       cancel-in-progress: false
     steps:
       # an empty artifacts pattern would download every artifact of the run, weekly-key included
@@ -118,13 +145,85 @@ jobs:
           ref: ${{ inputs.script_ref }}
           path: natron-ci
           persist-credentials: false
-          sparse-checkout: .github/workflows/sdk_release.sh
+          sparse-checkout: |
+            .github/workflows/sdk_release.sh
+            tools/license/source-archive.sh
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
         with:
           pattern: ${{ inputs.artifacts }}
           path: weekly
           merge-multiple: true
+      # first, with sources: the bundles' source, before the bundles (the commits, for the prune)
+      - name: Publish the bundles' source
+        id: sources
+        if: inputs.sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILES: ${{ inputs.files }}
+        run: |
+          set -euo pipefail
+          sa=$PWD/natron-ci/tools/license/source-archive.sh
+          src=$RUNNER_TEMP/sources
+          cd weekly
+          # the files that publish uploads (the same find), and the builds among them
+          files=$(set -f; for g in $FILES; do find . -type f -path "./$g"; done | sed 's|^\./||' | LC_ALL=C sort -u)
+          builds=$(sed -n 's/\.SOURCES\.txt$//p' <<< "$files")
+          # every archive belongs to a build that has its SOURCES.txt: <build>.<ext>, or
+          # <build>-<part>.<ext> where <part> doesn't start with a date (source-archive.sh published)
+          bad=$(sed -n -E 's/\.(zip|tar\.gz|tar\.xz|7z|dmg)$//p' <<< "$files" | while read -r a; do
+            awk -v a="$a" '$0 == a || (index(a, $0 "-") == 1 && substr(a, length($0) + 2) !~ /^[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]/) { found = 1 }
+              END { exit !found }' <<< "$builds" || echo "$a"
+          done)
+          if [ -n "$bad" ]; then
+            while read -r a; do echo "::error::$a: no SOURCES.txt of its build next to it (collect -i)"; done <<< "$bad"
+            exit 1
+          fi
+          dirs=()
+          while read -r b; do
+            [ -n "$b" ] || continue
+            arch=""
+            for ext in zip tar.gz tar.xz; do
+              if [ -f "$b.$ext" ]; then arch=$b.$ext; break; fi
+            done
+            [ -n "$arch" ] || { echo "::error::$b.SOURCES.txt: no $b.zip, $b.tar.gz or $b.tar.xz"; exit 1; }
+            # the shallowest sources/SOURCES-MANIFEST.txt of the archive (no head or grep -q in the
+            # pipe: under pipefail, its early exit would kill the lister and fail the pipeline)
+            case $arch in
+              *.zip) m=$(unzip -Z1 "$arch" | grep -E '(^|/)sources/SOURCES-MANIFEST\.txt$' || true) ;;
+              *) m=$(tar -tf "$arch" | grep -E '(^|/)sources/SOURCES-MANIFEST\.txt$' || true) ;;
+            esac
+            m=$(awk -F/ 'NF && (l == "" || NF < d) { d = NF; l = $0 } END { print l }' <<< "$m")
+            [ -n "$m" ] || { echo "::error::$arch has no sources/SOURCES-MANIFEST.txt (collect -i)"; exit 1; }
+            m=${m%/SOURCES-MANIFEST.txt}
+            d=$src/${#dirs[@]}
+            mkdir -p "$d"
+            case $arch in
+              *.zip) unzip -q "$arch" "$m/*" -d "$d" ;;
+              # (the directory as a member: its whole tree, with GNU and BSD tar alike)
+              *) tar -xf "$arch" -C "$d" "$m" ;;
+            esac
+            dirs+=("$d/${m#./}")
+            echo "$arch: $m"
+          done <<< "$builds"
+          if [ ${#dirs[@]} = 0 ]; then
+            # (every bundle job failed or was skipped: the next step has no bundle to upload either)
+            echo "no bundle to publish"
+            echo "commits=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # one publish per commit: stage takes the manifests of one commit (the id <repo>-<commit>)
+          ids=$(for d in "${dirs[@]}"; do awk -F'\t' '$1 == "id" { print $2 }' "$d/SOURCES-MANIFEST.txt"; done | LC_ALL=C sort -u)
+          commits=""
+          for id in $ids; do
+            group=()
+            for d in "${dirs[@]}"; do
+              [ "$(awk -F'\t' '$1 == "id" { print $2 }' "$d/SOURCES-MANIFEST.txt")" != "$id" ] || group+=("$d")
+            done
+            "$sa" publish -R "$GITHUB_REPOSITORY" -n "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "${group[@]}"
+            commits+="${commits:+ }${id##*-}"
+          done
+          echo "commits=$commits" >> "$GITHUB_OUTPUT"
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -170,3 +269,28 @@ jobs:
           done
           # shellcheck disable=SC2086
           "$tool" prune -u "$ID_REGEX" -d "$DAYS" -K "$KEEP" "$TAG" $PATTERN
+      # last, once the bundles are up (the rule of sdk-source-mirror.rst, "The plug-in
+      # repositories' bundles")
+      - name: Delete the source of the bundles no longer published
+        if: inputs.sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMITS: ${{ steps.sources.outputs.commits }}
+        run: |
+          set -euo pipefail
+          sa=$PWD/natron-ci/tools/license/source-archive.sh
+          if [ -z "${COMMITS//[[:space:]]}" ]; then
+            # (no bundle in this run: the sources step published nothing)
+            echo "no bundle published: natron-sources not pruned"
+            exit 0
+          fi
+          # its own command, never a process substitution (whose status is lost): a list that
+          # can't be read, or is empty, fails the job, and nothing is pruned
+          if ! published=$("$sa" published -R "$GITHUB_REPOSITORY") || [ -z "${published//[[:space:]]}" ]; then
+            echo "::error::cannot list the published bundles (source-archive.sh published): natron-sources not pruned"
+            exit 1
+          fi
+          # the published commits plus this run's; a failed prune fails the job
+          # shellcheck disable=SC2086 # one commit per word
+          "$sa" prune -G -R "$GITHUB_REPOSITORY" -d 30 $published $COMMITS ||
+            { echo "::error::source-archive.sh prune -G failed: natron-sources not pruned"; exit 1; }

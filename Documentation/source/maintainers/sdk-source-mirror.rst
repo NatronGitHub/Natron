@@ -898,7 +898,8 @@ this way:
   they give the 2-day rule for its per-push folders and the 30-day rule for
   the others.
 
-The bundle's archive has ``SOURCES.txt`` at its root and the ``collect -o``
+The bundle's archive, ``<build>.zip``, ``<build>.tar.gz`` or
+``<build>.tar.xz``, has ``SOURCES.txt`` at its root and the ``collect -o``
 directory as ``sources/``. Its release has the same ``SOURCES.txt`` next to
 it, as ``<build>.SOURCES.txt``, where ``<build>`` is the archive's name
 without its extension; the other archives of the same build (a debug
@@ -915,12 +916,49 @@ whoever published it deletes it from its release by hand as soon as it is
 published, and the maintainer deletes any that is left.
 ``published`` warns about release assets that have no SOURCES.txt
 (bundles made before their source was collected); those warnings are
-expected. On ``natron_testing``, ``weekly_release.yml`` uploads
-``<build>.SOURCES.txt`` from the same artifact as the zip (its ``files``
-globs, ``*`` by default, must match it);
-its name, ``<prefix><date>-<sha>.SOURCES.txt``, makes it part of the zip's
-build for the 30-day retention (``sdk_release.sh prune``), so that the two
-are deleted together.
+expected.
+
+**On natron_testing**, the weekly bundles are published by Natron's reusable
+workflow ``weekly_release.yml`` (see :doc:`github-builds`), which does all of
+the above when its caller sets ``sources: true``. Its ``publish`` job then
+starts with a step that takes, among the files that the job will upload
+(its ``files`` globs, ``*`` by default), each ``<build>.SOURCES.txt`` and
+the ``sources/`` of its archive; it fails if an archive has no
+``SOURCES.txt`` of its build, and runs ``publish -R`` once per commit of the
+manifests, on the caller's repository. The job then uploads the bundles
+and, last, runs the clean-up above. The job runs one at a time per
+repository, whatever its tag (its concurrency group is
+``weekly-release-<owner>/<repo>``), so that another run's clean-up can't
+delete the folder of a commit between its ``publish -R`` and the upload of
+its bundles. Its ``source-archive.sh`` is the one at the caller's
+``script_ref``, the commit that the caller pins the workflow to. No other change is needed
+in the caller, whose ``publish`` job already grants ``contents: write``::
+
+   publish:
+     needs: [key, build, test]
+     uses: NatronGitHub/Natron/.github/workflows/weekly_release.yml@<sha>
+     permissions:
+       contents: write
+     with:
+       script_ref: <sha>
+       ...
+       artifacts: pkg-*
+       sources: true
+
+Before it sets ``sources: true``, a repository makes every bundle of those
+artifacts with its source (``collect -i``, the list above) and pins a Natron
+commit whose ``weekly_release.yml`` has the input. Two bundles of one
+commit and one platform (such as two Linux x86_64 bundles built on two
+distributions) need their own platform name (``collect -a ARCH-LABEL``):
+``stage`` takes one directory per platform. The name of the
+``SOURCES.txt``, ``<prefix><date>-<sha>.SOURCES.txt``, makes it part of the
+zip's build for the 30-day retention (``sdk_release.sh prune``), so that the
+two are deleted together. A job that publishes bundles elsewhere
+(openfx-misc's releases, a bundle uploaded under a stable name only) runs
+the same steps itself: ``publish`` before it uploads them, then the
+clean-up, under the same concurrency group, with ``cancel-in-progress:
+false``, since GitHub applies a group across all the workflows of a
+repository.
 
 The maintainer stages each repository's bundles with Natron's, on the same
 days: download the archives of a commit, extract their ``sources/``
