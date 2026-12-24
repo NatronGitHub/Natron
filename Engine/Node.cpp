@@ -1783,6 +1783,22 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
     }
 } // Node::notifyKnobChanges
 
+// The names of the user knobs (not the pages and the groups) that a serialization saves, which restoreUserKnobs()
+// restores
+static void
+savedUserKnobNames(const std::list<KnobSerializationBasePtr>& knobs,
+                   std::unordered_set<std::string>* names)
+{
+    for (const KnobSerializationBasePtr& knob : knobs) {
+        const GroupKnobSerialization* isGrp = dynamic_cast<const GroupKnobSerialization*>( knob.get() );
+        if (isGrp) {
+            savedUserKnobNames(isGrp->getChildren(), names);
+        } else if (knob) {
+            names->insert( knob->getName() );
+        }
+    }
+}
+
 void
 Node::loadKnobs(const NodeSerialization & serialization,
                 bool updateKnobGui,
@@ -1814,6 +1830,15 @@ Node::loadKnobs(const NodeSerialization & serialization,
             loadedKnobs.insert( knob.get() );
         }
     }
+    // Over the values of a script (a PyPlug's), the user knobs that the serialization saves get their saved state too,
+    // which it saves whole, as NodeSerialization saves every user knob: their values (restoreUserKnobs()), and their
+    // expressions and links (storeKnobsLinks()), without those that the script set and that were removed (#2539)
+    std::unordered_set<std::string> savedUserKnobs;
+    if (overScriptValues) {
+        for (const GroupKnobSerializationPtr& page : serialization.getUserPages()) {
+            savedUserKnobNames(page->getChildren(), &savedUserKnobs);
+        }
+    }
     // a copy: loading a knob may change the knobs of the node, e.g. the decoder choice of a Read (Write) node, which
     // replaces its decoder (encoder, ReadNode::knobChanged()); the knobs of a replaced decoder are skipped
     const std::vector<KnobIPtr> nodeKnobs = getKnobs();
@@ -1826,7 +1851,8 @@ Node::loadKnobs(const NodeSerialization & serialization,
         // The knobs that NodeSerialization saves (the user knobs are restored by restoreUserKnobs())
         const bool savable = overScriptValues && !knob->isUserKnob() && !dynamic_cast<KnobGroup*>( knob.get() ) &&
                              !dynamic_cast<KnobPage*>( knob.get() );
-        if ( savable && !knob->getAliasMaster() ) {
+        const bool savedUserKnob = knob->isUserKnob() && savedUserKnobs.count( knob->getName() );
+        if ( (savable || savedUserKnob) && !knob->getAliasMaster() ) {
             // the saved expressions and links are restored once all the nodes exist (storeKnobsLinks())
             for (int d = 0; d < knob->getDimension(); ++d) {
                 if ( knob->isSlave(d) ) {

@@ -432,16 +432,17 @@ PyPlug's script doesn't run when such a file is loaded (see :ref:`pythonProjects
     plug-in: its parameters (a Python script may have changed them), Roto shapes, tracks,
     expressions and links, also in the Groups and PyPlugs inside it. In a project saved by Natron
     2.6 or later, a parameter that was at its default value when the project was saved gets its
-    default value, and an expression or a link that it didn't have is removed. The aliases that the
-    file makes between the parameters of the PyPlug node and those of its nodes are kept. A node
-    that the project saved but the file no longer makes, or makes with another plug-in or another
-    major version of it (the PyPlug changed without a new version), keeps the values of the file,
-    and the error log says so. When a project saved by Natron 2.5 or older uses another version of
-    the PyPlug, the nodes inside it get the values of that version, and only the parameters of the
-    PyPlug node itself keep the project's. Natron 2.5 and older gave these nodes the values of the file, whatever the project
-    saved, and a project also saves values that nobody edited (e.g. a size that followed the
-    project format when the node was made): a project saved by Natron 2.5 or older, with the PyPlug
-    version that it saved installed, may render differently than in Natron 2.5.
+    default value, and an expression or a link that it didn't have is removed; so does a parameter
+    of the PyPlug node itself, its user parameters included. The aliases that the file makes between
+    the parameters of the PyPlug node and those of its nodes are kept. A node that the project saved
+    but the file no longer makes, or makes with another plug-in or another major version of it (the
+    PyPlug changed without a new version), keeps the values of the file, and the error log says so.
+    When a project saved by Natron 2.5 or older uses another version of the PyPlug, the nodes inside
+    it get the values of that version, and only the parameters of the PyPlug node itself keep the
+    project's. Natron 2.5 and older gave these nodes the values of the file, whatever the project
+    saved, and a project also saves values that nobody edited (e.g. a size that followed the project
+    format when the node was made): a project saved by Natron 2.5 or older, with the PyPlug version
+    that it saved installed, may render differently than in Natron 2.5.
 
 .. _pyplugWriting-menus:
 

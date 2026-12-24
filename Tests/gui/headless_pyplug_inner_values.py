@@ -1,17 +1,18 @@
 """A project restores the values that it saved for the nodes inside a PyPlug instance (#2488).
 
 Needs Tests/data/pyplugs in NATRON_PLUGIN_PATH (set by Tests/CMakeLists.txt), which has two versions of the PyPlug
-(NatronTestInnerValues.py and NatronTestInnerValuesV2.py) and a PyPlug that makes it (NatronTestInnerValuesOuter.py).
-When a project loads a PyPlug instance from its script ("Load PyPlugs in projects from .py if possible", the default),
-the script makes the nodes inside it, then the values that the project saved for them replace the script's: parameters
-(also set back to their default value), Roto shapes (also when all of them were removed: the empty base layer is saved),
-tracks, expressions (also changed or removed), in a Group or a PyPlug inside the PyPlug too, and the aliases that the
-script made are kept. The version of the PyPlug that the project saved is used, although a newer one is installed. An
-instance that was not edited has the script's values. A saved node that the script doesn't make, or makes with another
-plug-in, keeps the script's values, and that is not an error of the load. A project saved with another version of the
-PyPlug than the one found loads the instance from the nodes that it saved, with their values. In a project saved by
-Natron 2.5 the saved values go over the script's. A Python project (.py), which writes each PyPlug instance as its
-Group, restores the whole state of its nodes too.
+(NatronTestInnerValues.py and NatronTestInnerValuesV2.py) and a PyPlug that makes it
+(NatronTestInnerValuesOuter.py). When a project loads a PyPlug instance from its script ("Load PyPlugs in projects
+from .py if possible", the default), the script makes the nodes inside it, then the values that the project saved
+for them, and for the PyPlug node's own parameters, replace the script's: parameters (also set back to their default
+value), Roto shapes (also when all of them were removed: the empty base layer is saved), tracks, expressions (also
+changed or removed), in a Group or a PyPlug inside the PyPlug too, and the aliases that the script made are kept.
+The version of the PyPlug that the project saved is used, although a newer one is installed. An instance that was
+not edited has the script's values. A saved node that the script doesn't make, or makes with another plug-in, keeps
+the script's values, and that is not an error of the load. A project saved with another version of the PyPlug than
+the one found loads the instance from the nodes that it saved, with their values. In a project saved by Natron 2.5
+the saved values go over the script's. A Python project (.py), which writes each PyPlug instance as its Group,
+restores the whole state of its nodes too.
 Skipped without openfx-misc's Roto, Merge, Transform and CornerPin (the PyPlug has a Roto node and a Tracker).
 """
 import os
@@ -48,6 +49,7 @@ def state(app, name):
         return (param.getExpression(0)[0], param.getValue())
 
     return {
+        "gain": with_expression(app.getNode(name).getParam("gain")),
         "premultiply": roto.getParam("premultiply").getValue(),
         "feather": square.getFeatherDistanceParam().getValue(),
         "opacity": with_expression(roto.getParam("opacity")),
@@ -60,11 +62,13 @@ def state(app, name):
     }
 
 
-SCRIPT_STATE = {"premultiply": False, "feather": 10., "opacity": ("thisGroup.amount.get()", 0.5),
+SCRIPT_STATE = {"gain": ("thisNode.amount.get() * 2", 1.),
+                "premultiply": False, "feather": 10., "opacity": ("thisGroup.amount.get()", 0.5),
                 "otherMaskInvert": True, "otherMix": ("thisGroup.amount.get()", 0.5),
                 "subPremultiply": False, "subOpacity": 1., "track": (10., 20.), "shapes": 1}
 # amount 0.75 and subOpacity 0.4 (the parameters of the PyPlug node), the others inside it
-EDITED_STATE = {"premultiply": True, "feather": 25., "opacity": ("thisGroup.amount.get() / 2", 0.375),
+EDITED_STATE = {"gain": ("", 0.2),
+                "premultiply": True, "feather": 25., "opacity": ("thisGroup.amount.get() / 2", 0.375),
                 "otherMaskInvert": False, "otherMix": ("", 0.3),
                 "subPremultiply": True, "subOpacity": 0.4, "track": (15., 20.), "shapes": 1}
 
@@ -73,6 +77,8 @@ def edit(app, name):
     """The edits that a user may make with a Python script (the panels of the nodes inside a PyPlug are disabled)."""
     app.getNode(name).getParam("amount").set(0.75)
     app.getNode(name).getParam("subOpacity").set(0.4)
+    app.getNode(name).getParam("gain").setExpression("", False)
+    app.getNode(name).getParam("gain").set(0.2)
     roto = app.getNode(name + ".Roto")
     roto.getParam("premultiply").set(True)
     roto.getRotoContext().getItemByName("Square").getFeatherDistanceParam().set(25.)
@@ -195,10 +201,12 @@ def main(app):
         check(state(app, nested_name) == EDITED_STATE, "nested, other version: %s" % (state(app, nested_name),))
 
         # saved by Natron 2.5, which didn't save every parameter with an expression: the saved values go over the
-        # script's, which keeps its expression and the value that was set back to its default
+        # script's, which keeps its expressions (also that of the PyPlug's gain) and the value that was set back to its
+        # default
         app = load(app, write(os.path.join(tmp, "natron-2.5.ntp"), natronrunner.saved_by_natron25(text)))
         check(not app.projectLoadedWithErrors(), "the Natron 2.5 project loaded with errors")
-        expected = dict(EDITED_STATE, otherMaskInvert=True, otherMix=("thisGroup.amount.get()", 0.75))
+        expected = dict(EDITED_STATE, gain=("thisNode.amount.get() * 2", 1.5), otherMaskInvert=True,
+                        otherMix=("thisGroup.amount.get()", 0.75))
         check(state(app, edited_name) == expected, "Natron 2.5: %s" % (state(app, edited_name),))
         check(state(app, nested_name) == expected, "Natron 2.5, nested: %s" % (state(app, nested_name),))
 
