@@ -394,7 +394,9 @@ The functional tests of the main panels:
   ``test_param_interact_aspect.py`` (the size and aspect ratio of an OpenFX parameter interact);
 - Script Editor: ``test_script_editor.py``;
 - Python panels: ``test_pypanel_keys.py`` (the keys that a docked or floating Python panel doesn't take, Escape);
-- Project: ``test_project_file.py`` (new, open, save, save as, recent files), ``test_preferences_dialog.py``;
+- Project: ``test_project_file.py`` (new, open, save, save as, recent files), ``test_preferences_dialog.py``,
+  ``test_preferences_appearance_colors.py`` (the Appearance colours apply when they change, with one restyle of
+  the application for the changes of one pass of the event loop);
 - Viewer, Roto/RotoPaint and Tracker: the tests listed in `Coverage: Viewer, Roto/RotoPaint and Tracker`_ below.
   They use the helpers of ``natrontest.py`` for the named controls of the viewer: ``find_widget()``,
   ``click_widget()``, ``choose()`` (an item of a menu button), ``menu_items()`` and ``type_in_field()``.

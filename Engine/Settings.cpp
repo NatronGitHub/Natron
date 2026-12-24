@@ -2789,11 +2789,26 @@ Settings::onKnobValueChanged(KnobI* k,
                   ( k == _selectionColor.get() ) ||
                   ( k == _textColor.get() ) ||
                   ( k == _altTextColor.get() ) ||
-                  ( k == _timelinePlayheadColor.get() ) ||
+                  ( k == _exprColor.get() ) ||
+                  ( k == _interpolatedColor.get() ) ||
+                  ( k == _keyframeColor.get() ) ) ) {
+        // the colours of the application stylesheet and palette (Gui::loadStyleSheet())
+        appPTR->reloadStylesheets();
+    } else if ( !_restoringSettings &&
+                ( ( k == _keywordColor.get() ) ||
+                  ( k == _operatorColor.get() ) ||
+                  ( k == _curLineColor.get() ) ||
+                  ( k == _braceColor.get() ) ||
+                  ( k == _defClassColor.get() ) ||
+                  ( k == _stringsColor.get() ) ||
+                  ( k == _commentsColor.get() ) ||
+                  ( k == _selfColor.get() ) ||
+                  ( k == _numbersColor.get() ) ) ) {
+        appPTR->reloadScriptEditorColors();
+    } else if ( !_restoringSettings &&
+                ( ( k == _timelinePlayheadColor.get() ) ||
                   ( k == _timelineBoundsColor.get() ) ||
                   ( k == _timelineBGColor.get() ) ||
-                  ( k == _interpolatedColor.get() ) ||
-                  ( k == _keyframeColor.get() ) ||
                   ( k == _trackerKeyframeColor.get() ) ||
                   ( k == _cachedFrameColor.get() ) ||
                   ( k == _diskCachedFrameColor.get() ) ||
@@ -2805,17 +2820,9 @@ Settings::onKnobValueChanged(KnobI* k,
                   ( k == _dopeSheetEditorKnobSectionBackgroundColor.get() ) ||
                   ( k == _dopeSheetEditorScaleColor.get() ) ||
                   ( k == _dopeSheetEditorGridColor.get() ) ||
-                  ( k == _keywordColor.get() ) ||
-                  ( k == _operatorColor.get() ) ||
-                  ( k == _curLineColor.get() ) ||
-                  ( k == _braceColor.get() ) ||
-                  ( k == _defClassColor.get() ) ||
-                  ( k == _stringsColor.get() ) ||
-                  ( k == _commentsColor.get() ) ||
-                  ( k == _selfColor.get() ) ||
-                  ( k == _sliderColor.get() ) ||
-                  ( k == _numbersColor.get() ) ) ) {
-        appPTR->reloadStylesheets();
+                  ( k == _sliderColor.get() ) ) ) {
+        // read when the widgets paint: not in the stylesheet, which a restyle of every widget would apply
+        appPTR->repaintAllWidgets();
     } else if ( k == _qssFile.get() ) {
         appPTR->reloadStylesheets();
     } else if ( k == _hostName.get() ) {
@@ -4382,20 +4389,33 @@ Settings::isDefaultAppearanceOutdated() const
 void
 Settings::restoreDefaultAppearance()
 {
-    std::vector<KnobIPtr> children = _appearanceTab->getChildren();
+    // the colours of the Appearance page are on its sub-pages (Main Window, Curve Editor, Dope Sheet,
+    // Node Graph, Script Editor): the knobs whose page is the Appearance page or one of its sub-pages
+    std::vector<KnobI*> resetKnobs;
+    const std::vector<KnobIPtr>& knobs = getKnobs();
 
-    for (std::size_t i = 0; i < children.size(); ++i) {
-        KnobColor* isColorKnob = dynamic_cast<KnobColor*>( children[i].get() );
-        if ( isColorKnob && isColorKnob->isSimplified() ) {
-            isColorKnob->blockValueChanges();
-            for (int j = 0; j < isColorKnob->getDimension(); ++j) {
-                isColorKnob->resetToDefaultValue(j);
-            }
-            isColorKnob->unblockValueChanges();
+    for (std::size_t i = 0; i < knobs.size(); ++i) {
+        KnobColor* isColorKnob = dynamic_cast<KnobColor*>( knobs[i].get() );
+        if ( !isColorKnob || !isColorKnob->isSimplified() ) {
+            continue;
         }
+        bool inAppearance = false;
+        for (KnobIPtr parent = isColorKnob->getParentKnob(); parent && !inAppearance; parent = parent->getParentKnob()) {
+            inAppearance = ( parent == _appearanceTab );
+        }
+        if (!inAppearance) {
+            continue;
+        }
+        // the changes go through onKnobValueChanged(), which refreshes what shows the colour (the stylesheet,
+        // the Script Editor, the widgets that paint with it, the node graph), once for all of them
+        for (int j = 0; j < isColorKnob->getDimension(); ++j) {
+            isColorKnob->resetToDefaultValue(j);
+        }
+        resetKnobs.push_back(isColorKnob);
     }
     _defaultAppearanceOutdated = false;
-    appPTR->reloadStylesheets();
+    // the new default appearance is kept at the next launch
+    saveSettings(resetKnobs, false, false);
 }
 
 std::string

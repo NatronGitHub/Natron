@@ -83,6 +83,12 @@ struct GuiApplicationManagerPrivate
     CLArgs startupArgs;
     std::shared_ptr<QFutureWatcher<void> > fontconfigUpdateWatcher;
     QTimer updateSplashscreenTimer;
+    // the appearance changes made since the last pass of the event loop (reloadStylesheets() and the others), applied
+    // once by onAppearanceTimerTriggered()
+    QTimer appearanceTimer;
+    bool appearanceStylesheet;
+    bool appearanceScriptEditor;
+    bool appearanceRepaint;
     int fontconfigMessageDots;
     PreviewThread previewRenderThread;
     int dpiX, dpiY;
