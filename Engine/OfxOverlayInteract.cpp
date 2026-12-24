@@ -73,23 +73,23 @@ ofxKeyModifiersFromNatron(const KeyboardModifiers& modifiers)
     int ret = 0;
 
     if ( modifiers.testFlag(eKeyboardModifierShift) ) {
-        ret |= kNatronOfxKeyModifierShift;
+        ret |= kOfxKeyModifierShift;
     }
     if ( modifiers.testFlag(eKeyboardModifierControl) ) {
-        ret |= kNatronOfxKeyModifierControl;
+        ret |= kOfxKeyModifierControl;
     }
     if ( modifiers.testFlag(eKeyboardModifierAlt) ) {
-        ret |= kNatronOfxKeyModifierAlt;
+        ret |= kOfxKeyModifierAlt;
     }
     if ( modifiers.testFlag(eKeyboardModifierMeta) ) {
-        ret |= kNatronOfxKeyModifierMeta;
+        ret |= kOfxKeyModifierMeta;
     }
 
     return ret;
 }
 
-// In the key actions of a modifier key, kNatronOfxInteractPropKeyModifiers holds the state after
-// the event (ofxNatron.h extension 13), whatever the platform reports in the event's modifiers.
+// In the key actions of a modifier key, kOfxInteractPropKeyModifiers holds the state after
+// the event (proposed OFX 1.6, ofxInteract.h), whatever the platform reports in the event's modifiers.
 // Qt has a single modifier bit for both sides (Qt::ShiftModifier etc.) and can't tell which one is
 // still down: a key-up of one side (e.g. Key_Shift_L) clears the bit even if the other side
 // (Key_Shift_R) is still held. The next pen or key event brings the right state back.

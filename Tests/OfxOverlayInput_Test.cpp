@@ -23,11 +23,11 @@
 //   UTF8 encoding, in which case this is """;
 // - kOfxInteractPropPenPressure is passed through (the viewer gives 0 with no button down, see
 //   ViewerGL::mouseMoveEvent()).
-// - kNatronOfxInteractPropKeyModifiers (ofxNatron.h extension 13) and kOfxPropKeySym for the Meta
+// - kOfxInteractPropKeyModifiers (proposed OFX 1.6, ofxInteract.h) and kOfxPropKeySym for the Meta
 //   key: "a host must set the bits consistently with the key symbols it reports" (#1278).
 // The overlay is driven headless, with a mock viewport, through the EffectInstance::*_public() functions
 // the viewer calls (see ViewerTab::notifyOverlaysPenDown_internal()).
-// The parameter interacts get kNatronOfxInteractPropKeyModifiers too (#1283): the test sets the state as their callers
+// The parameter interacts get kOfxInteractPropKeyModifiers too (#1283): the test sets the state as their callers
 // in the GUI do (CustomParamInteract, CurveWidget), with setKeyModifiers() before each action.
 
 // ***** BEGIN PYTHON BLOCK *****
@@ -361,7 +361,7 @@ TEST(OfxOverlayInput, MetaKeyModifier)
     const std::string metaL = "sym." + std::to_string(kOfxKey_Meta_L);
     const std::string superL = "sym." + std::to_string(kOfxKey_Super_L);
     const std::string mods0 = ".modifiers.0";
-    const std::string mods8 = ".modifiers." + std::to_string(kNatronOfxKeyModifierMeta);
+    const std::string mods8 = ".modifiers." + std::to_string(kOfxKeyModifierMeta);
     const int downMeta8 = counter("keyDown." + metaL + mods8);
     const int upMeta0 = counter("keyUp." + metaL + mods0);
     const int repeatMeta8 = counter("keyRepeat." + metaL + mods8);
@@ -415,7 +415,7 @@ TEST(OfxOverlayInput, KeyModifiersAfterKeyEvent)
     EXPECT_EQ( shift, keyModifiersAfterKeyEvent(Key_a, shift, false) );
 }
 
-// A parameter interact gets kNatronOfxInteractPropKeyModifiers (ofxNatron.h extension 13) in its pen, key and draw
+// A parameter interact gets kOfxInteractPropKeyModifiers (proposed OFX 1.6, ofxInteract.h) in its pen, key and draw
 // actions, with the state its caller set (#1283). HostSupport passed none before: the plug-ins had to track the
 // modifier keys, and missed those pressed while the interact didn't have the focus.
 TEST(OfxOverlayInput, ParamInteractKeyModifiers)
@@ -440,14 +440,18 @@ TEST(OfxOverlayInput, ParamInteractKeyModifiers)
     const OfxPointD scale = { 1., 1. };
     const OfxPointD pos = { 10., 20. };
     const OfxPointI viewportPos = { 10, 20 };
-    const std::string shift = ".modifiers." + std::to_string(kNatronOfxKeyModifierShift);
-    const std::string controlAlt = ".modifiers." + std::to_string(kNatronOfxKeyModifierControl | kNatronOfxKeyModifierAlt);
+    const std::string shift = ".modifiers." + std::to_string(kOfxKeyModifierShift);
+    const std::string control = ".modifiers." + std::to_string(kOfxKeyModifierControl);
+    const std::string alt = ".modifiers." + std::to_string(kOfxKeyModifierAlt);
+    const std::string controlAlt = ".modifiers." + std::to_string(kOfxKeyModifierControl | kOfxKeyModifierAlt);
     const std::string none = ".modifiers.0";
     const std::string shiftSym = "sym." + std::to_string(kOfxKey_Shift_L);
     const int penDownShift = counter("param.penDown" + shift);
     const int penUpNone = counter("param.penUp" + none);
     const int keyDownShift = counter("param.keyDown." + shiftSym + shift);
     const int keyUpNone = counter("param.keyUp." + shiftSym + none);
+    const int drawControl = counter("param.draw" + control);
+    const int drawAlt = counter("param.draw" + alt);
     const int drawControlAlt = counter("param.draw" + controlAlt);
 
     interact->setKeyModifiers( KeyboardModifiers(eKeyboardModifierShift) );
@@ -460,6 +464,11 @@ TEST(OfxOverlayInput, ParamInteractKeyModifiers)
     EXPECT_NE( kOfxStatFailed, interact->keyDownAction(kTime, scale, 0, 0, kOfxKey_Shift_L, noString) );
     interact->setKeyModifiers( keyModifiersAfterKeyEvent(Key_Shift_L, KeyboardModifiers(eKeyboardModifierShift), false) );
     EXPECT_NE( kOfxStatFailed, interact->keyUpAction(kTime, scale, 0, 0, kOfxKey_Shift_L, noString) );
+    // Control and Alt alone, then together: each Natron modifier sets its own bit
+    interact->setKeyModifiers( KeyboardModifiers(eKeyboardModifierControl) );
+    EXPECT_NE( kOfxStatFailed, interact->drawAction(kTime, scale, 0, 0) );
+    interact->setKeyModifiers( KeyboardModifiers(eKeyboardModifierAlt) );
+    EXPECT_NE( kOfxStatFailed, interact->drawAction(kTime, scale, 0, 0) );
     interact->setKeyModifiers( KeyboardModifiers(eKeyboardModifierControl) | eKeyboardModifierAlt );
     EXPECT_NE( kOfxStatFailed, interact->drawAction(kTime, scale, 0, 0) );
 
@@ -467,6 +476,8 @@ TEST(OfxOverlayInput, ParamInteractKeyModifiers)
     EXPECT_EQ( penUpNone + 1, counter("param.penUp" + none) );
     EXPECT_EQ( keyDownShift + 1, counter("param.keyDown." + shiftSym + shift) );
     EXPECT_EQ( keyUpNone + 1, counter("param.keyUp." + shiftSym + none) );
+    EXPECT_EQ( drawControl + 1, counter("param.draw" + control) );
+    EXPECT_EQ( drawAlt + 1, counter("param.draw" + alt) );
     EXPECT_EQ( drawControlAlt + 1, counter("param.draw" + controlAlt) );
 
     interact->setCallingViewport(knob.get());

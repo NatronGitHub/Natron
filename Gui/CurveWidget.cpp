@@ -760,7 +760,7 @@ CurveWidget::paintGL()
 
             const OfxPointD scale = {1., 1.};
             customInteract->setCallingViewport(this);
-            // no input event: the current state of the keyboard (ofxNatron.h extension 13, #1283)
+            // no input event: the current state of the keyboard (kOfxInteractPropKeyModifiers, #1283)
             customInteract->setKeyModifiers( QtEnumConvert::currentKeyboardModifiers() );
             customInteract->drawAction(0, scale, 0, customInteract->hasColorPicker() ? &customInteract->getLastColorPickerColor() : 0);
             glCheckErrorIgnoreOSXBug();

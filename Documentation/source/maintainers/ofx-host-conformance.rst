@@ -409,9 +409,10 @@ pages, which link here from these rows.
   programmatic focus change moves it during a drag, and only the last one can
   bring the dragging viewer a key from elsewhere in Natron's window. Each
   overlay has one interact for all the viewers: the LoseFocus from one viewer
-  comes before the GainFocus from the next. The overlays get the state of the
-  modifier keys with each pen action, in the Natron extension
-  kNatronOfxInteractPropKeyModifiers.
+  comes before the GainFocus from the next. The overlays and the parameter
+  interacts get the state of the modifier keys in every interact action (draw,
+  pen, key and focus), in kOfxInteractPropKeyModifiers, the property proposed
+  for OFX 1.6 and defined in the ofxInteract.h of Natron's openfx.
 - **Interacts I29, size of a parameter interact.** "If set to anything other
   than 0.0, the custom interface for this parameter will be of a size with this
   aspect ratio (x size/y size)" (`ofxParam.h:209-218 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L209-L218>`__), and "A host should attempt to set a

@@ -3119,7 +3119,7 @@ OfxEffectInstance::onOverlayPenUp(double time,
 }
 
 // keyModifiersAfterKeyEvent() (OfxOverlayInteract.cpp): in the key actions of a modifier key,
-// kNatronOfxInteractPropKeyModifiers holds the state after the event (ofxNatron.h extension 13).
+// kOfxInteractPropKeyModifiers holds the state after the event (proposed OFX 1.6, ofxInteract.h).
 bool
 OfxEffectInstance::onOverlayKeyDown(double time,
                                     const RenderScale & renderScale,

@@ -22,8 +22,8 @@
 //   (penDown, penMotion, penUp): the number of actions, and the sums of kOfxInteractPropPenViewportPosition
 //   and of 1000 * kOfxInteractPropPenPressure;
 // - <action>.string.<kOfxPropKeyString> for the key actions (keyDown, keyUp, keyRepeat);
-// - <action>.sym.<kOfxPropKeySym>.modifiers.<kNatronOfxInteractPropKeyModifiers> for the key actions,
-//   and <action>.modifiers.<kNatronOfxInteractPropKeyModifiers> for the pen actions (-1 if the host
+// - <action>.sym.<kOfxPropKeySym>.modifiers.<kOfxInteractPropKeyModifiers> for the key actions,
+//   and <action>.modifiers.<kOfxInteractPropKeyModifiers> for the pen actions (-1 if the host
 //   doesn't set the property).
 // Its Double parameter "interact" has a parameter interact that records the same, with the prefix
 // "OverlayInput.param." (#1283), and the draw action as <action>.modifiers.<...> too ("param.draw").
@@ -58,7 +58,7 @@ keyModifiers(OfxPropertySetHandle inArgs)
 {
     int modifiers = -1;
 
-    if (gPropSuite->propGetInt(inArgs, kNatronOfxInteractPropKeyModifiers, 0, &modifiers) != kOfxStatOK) {
+    if (gPropSuite->propGetInt(inArgs, kOfxInteractPropKeyModifiers, 0, &modifiers) != kOfxStatOK) {
         return -1;
     }
 

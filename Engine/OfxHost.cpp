@@ -485,10 +485,10 @@ OfxHost::setProperties()
 
     _properties.setIntProperty(kNatronOfxPropDescriptionIsMarkdown, 1);
 
-    // keyboard modifiers in the interact actions (ofxNatron.h extension 13): HostSupport then
-    // declares kNatronOfxInteractPropKeyModifiers in the inArgs of the actions of the interacts
+    // keyboard modifiers in the interact actions (proposed OFX 1.6, ofxInteract.h): HostSupport then
+    // declares kOfxInteractPropKeyModifiers in the inArgs of the actions of the interacts
     // whose supportsKeyModifiers() returns true (OfxOverlayInteract and OfxParamOverlayInteract).
-    _properties.setIntProperty(kNatronOfxInteractHostPropSupportsKeyModifiers, 1);
+    _properties.setIntProperty(kOfxInteractHostPropSupportsKeyModifiers, 1);
 
     // edge handling of folded transforms (ofxNatron.h): Natron reads kNatronOfxImageEffectPropTransformEdges in
     // the out args of the transform action, folds the values of a chain of transforms
