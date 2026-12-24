@@ -243,7 +243,8 @@ About Natron
   Show the version of Natron, its license and the libraries it uses (in the
   :menuselection:`Natron` menu on macOS). Its "Copy version info" button
   copies the versions of Natron, of its libraries and of the system, to paste
-  into a bug report.
+  into a bug report, and "Report a bug..." opens a new bug report on GitHub
+  with these versions filled in.
 
 Tools menu
 -----------

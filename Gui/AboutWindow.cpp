@@ -45,6 +45,7 @@ CLANG_DIAG_OFF(deprecated)
 #include <QSysInfo>
 #include <QApplication>
 #include <QClipboard>
+#include <QDesktopServices>
 #include <QThread>
 CLANG_DIAG_ON(deprecated)
 #include <qhttpserver.h>
@@ -153,6 +154,12 @@ AboutWindow::AboutWindow(QWidget* parent)
                                        "as a list to paste into a bug report.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
     QObject::connect( _copyVersionButton, SIGNAL(clicked()), this, SLOT(onCopyVersionInfoClicked()) );
     _buttonLayout->addWidget(_copyVersionButton);
+
+    _reportBugButton = new Button(tr("Report a bug..."), _buttonContainer);
+    _reportBugButton->setToolTip( tr("Open a new bug report on GitHub in the web browser, with the versions of %1, of its "
+                                     "libraries and of the system filled in.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
+    QObject::connect( _reportBugButton, SIGNAL(clicked()), this, SLOT(onReportBugClicked()) );
+    _buttonLayout->addWidget(_reportBugButton);
 
     _buttonLayout->addStretch();
 
@@ -590,6 +597,12 @@ void
 AboutWindow::onCopyVersionInfoClicked()
 {
     QApplication::clipboard()->setText( AboutInfo::toMarkdown( versionInfo() ) );
+}
+
+void
+AboutWindow::onReportBugClicked()
+{
+    QDesktopServices::openUrl( AboutInfo::bugReportUrl( versionInfo() ) );
 }
 
 NATRON_NAMESPACE_EXIT

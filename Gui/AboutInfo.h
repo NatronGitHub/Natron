@@ -31,14 +31,19 @@
 #include <vector>
 
 #include <QtCore/QString>
+#include <QtCore/QUrl>
 
 NATRON_NAMESPACE_ENTER
 
 /**
  * @brief The texts of the About window that need no widget (Qt Core only, so that the Tests program checks them):
- * the version information that "Copy version info" puts in the clipboard. AboutWindow gathers the information.
+ * the version information that "Copy version info" puts in the clipboard, the URL of a new bug report on GitHub
+ * with that information filled in. AboutWindow gathers the information.
  **/
 namespace AboutInfo {
+/// The longest bug report URL that bugReportUrl() makes, in bytes: GitHub refuses much longer ones (414 URI Too Long).
+const int kBugReportUrlMaxLength = 6000;
+
 struct VersionInfo
 {
     /// Natron: version, development status, commit, branch (one line)
@@ -53,6 +58,14 @@ struct VersionInfo
  * @brief The information as a Markdown list, one "- label: value" line per item, Natron and the OS first.
  **/
 QString toMarkdown(const VersionInfo& info);
+
+/**
+ * @brief The URL of a new issue with the bug report form of the repository (.github/ISSUE_TEMPLATE/bug.yml, whose
+ * field ids are the query parameters), its fields natron-version, os-version and system-specs
+ * filled in with info. Every value is percent-encoded (UTF-8). When the URL would be longer than maxLength bytes,
+ * the last details are left out (a last line says so), then the two one-line fields are shortened.
+ **/
+QUrl bugReportUrl(const VersionInfo& info, int maxLength = kBugReportUrlMaxLength);
 } // namespace AboutInfo
 
 NATRON_NAMESPACE_EXIT

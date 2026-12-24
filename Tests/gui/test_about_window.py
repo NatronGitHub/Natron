@@ -1,5 +1,7 @@
 # The About window (Help > About): "Copy version info" puts a Markdown list of the versions in the clipboard (Natron,
-# the OS, Qt, Python, PySide, OpenGL, the OCIO configuration), without the user's home folder or name.
+# the OS, Qt, Python, PySide, OpenGL, the OCIO configuration), without the user's home folder or name; "Report a bug..."
+# opens a new issue with the bug report form of GitHub, its fields filled in with that list (a URL handler of the test
+# gets the URL, no browser opens).
 import getpass
 import os
 import traceback
@@ -82,3 +84,48 @@ home = os.path.expanduser("~")
 check(len(home) < 2 or home not in text, "the home folder %r is in the version info" % home)
 user = getpass.getuser()
 check(len(user) < 4 or user not in text, "the user name %r is in the version info" % user)
+
+
+# "Report a bug...": the URL of the form (.github/ISSUE_TEMPLATE/bug.yml), with the fields that it has
+class UrlCatcher(QtCore.QObject):
+    def __init__(self):
+        QtCore.QObject.__init__(self)
+        self.urls = []
+
+    @QtCore.Slot(QtCore.QUrl)
+    def open(self, url):
+        self.urls.append(QtCore.QUrl(url))
+
+
+catcher = UrlCatcher()
+QtGui.QDesktopServices.setUrlHandler("https", catcher, "open")
+try:
+    with_about_window(lambda window: button(window, "Report a bug...").click())
+finally:
+    QtGui.QDesktopServices.unsetUrlHandler("https")
+urls = list(catcher.urls)
+# deleted now: QDesktopServices keeps a connection to its destroyed() signal, which would otherwise run at exit,
+# after Python is finalized (a crash in PyErr_Occurred())
+delete_object(catcher)
+del catcher
+check(len(urls) == 1, "Report a bug... opened %r" % urls)
+url = urls[0]
+encoded = bytes(url.toEncoded()).decode("ascii")
+print(encoded)
+check(encoded.startswith("https://github.com/NatronGitHub/Natron/issues/new?template=bug.yml&"), "the URL: %s" % encoded)
+check(len(encoded) <= 6000, "the URL has %d bytes" % len(encoded))
+query = QtCore.QUrlQuery(url)
+
+
+def field(name):
+    return query.queryItemValue(name, QtCore.QUrl.FullyDecoded)
+
+
+check(field("natron-version") == "Natron " + lines[0][len("- Natron: "):], "natron-version: %r" % field("natron-version"))
+check(field("os-version") == lines[1][len("- OS: "):], "os-version: %r" % field("os-version"))
+check(field("system-specs") == "\n".join(lines[2:]) + "\n", "system-specs: %r" % field("system-specs"))
+# the form has these fields
+with open(os.environ["NATRON_TEST_BUG_FORM"], encoding="utf-8") as f:
+    ids = [line.split(":", 1)[1].strip() for line in f if line.strip().startswith("id:")]
+for name in ("natron-version", "os-version", "system-specs"):
+    check(name in ids, "the bug report form has no field %r: %r" % (name, ids))

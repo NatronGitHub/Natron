@@ -56,6 +56,7 @@ class AboutWindow
     QWidget* _buttonContainer;
     QHBoxLayout* _buttonLayout;
     Button* _copyVersionButton;
+    Button* _reportBugButton;
     Button* _closeButton;
     TableModel* _model;
     TableView* _view;
@@ -85,6 +86,9 @@ public Q_SLOTS:
 
     /// puts versionInfo() in the clipboard, as a Markdown list (AboutInfo::toMarkdown())
     void onCopyVersionInfoClicked();
+
+    /// opens a new GitHub issue with the bug report form, filled in with versionInfo() (AboutInfo::bugReportUrl())
+    void onReportBugClicked();
 };
 
 NATRON_NAMESPACE_EXIT

@@ -751,6 +751,11 @@ if(TEST gui.panes_split_close)
     set_property(TEST gui.panes_split_close PROPERTY FAIL_REGULAR_EXPRESSION
         "Framebuffer incomplete" "GL_ERROR" "ERROR [0-9]+(\\([^)]*\\))? in gl")
 endif()
+# the bug report form whose fields "Report a bug..." of the About window fills in
+if(TEST gui.about_window)
+    set_property(TEST gui.about_window APPEND PROPERTY ENVIRONMENT
+        "NATRON_TEST_BUG_FORM=${PROJECT_SOURCE_DIR}/.github/ISSUE_TEMPLATE/bug.yml")
+endif()
 # fails on the error that Python printed at each evaluation of a selected shape's parameter before #3141: the shape got
 # a copy of the node's expression (0.25), which it ran as a function call
 if(TEST gui.roto_selected_shapes_key_undo)
