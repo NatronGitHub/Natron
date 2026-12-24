@@ -17,6 +17,7 @@ Functions
 - def :meth:`createBezier<NatronEngine.Roto.createBezier>` (x, y, time)
 - def :meth:`createEllipse<NatronEngine.Roto.createEllipse>` (x, y, diameter, fromCenter, time)
 - def :meth:`createLayer<NatronEngine.Roto.createLayer>` ()
+- def :meth:`createOpenBezier<NatronEngine.Roto.createOpenBezier>` (x, y, time)
 - def :meth:`createRectangle<NatronEngine.Roto.createRectangle>` (x, y, size, time)
 - def :meth:`createStroke<NatronEngine.Roto.createStroke>` (type)
 - def :meth:`getBaseLayer<NatronEngine.Roto.getBaseLayer>` ()
@@ -69,6 +70,24 @@ ones of the Roto node), so its own parameters can be set, and the selection does
 
 .. versionchanged:: 2.6
    The new shape is not selected.
+
+
+
+
+.. method:: Roto.createOpenBezier(x, y, time)
+
+
+    :param x: :class:`float`
+    :param y: :class:`float`
+    :param time: :class:`int`
+    :rtype: :class:`BezierCurve<NatronEngine.BezierCurve>`
+
+Same as :meth:`createBezier<NatronEngine.Roto.createBezier>`, but the new Bezier is open, as those of the
+**Pencil Tool** of the Roto and RotoPaint nodes: it is painted along its curve with its brush (e.g. its *brushSize*
+parameter), and it is never closed nor filled. It is rendered as soon as it has points: it doesn't need
+:func:`setCurveFinished()<NatronEngine.BezierCurve.setCurveFinished>`, which doesn't close it.
+
+.. versionadded:: 2.6
 
 
 
