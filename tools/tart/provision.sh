@@ -539,7 +539,7 @@ step_libs() {
     $PORT install ffmpeg-lgpl libraw-lgpl libheif-lgpl
     # openimageio +python$pyv (and py$pyv-$pyside, step_python_qt) pull NumPy in: install it first,
     # without gfortran, to keep gcc15 and libgcc out. The VFX Reference Platform CY2027 allows
-    # NumPy 2.4 (https://vfxplatform.com/#reference-platform); nothing here pins the version.
+    # NumPy 2.4 (https://vfxplatform.com/#reference-platform): the overlay's py-numpy pins 2.4.6.
     $PORT install py$pyv-numpy -gfortran
     $PORT install openimageio +freetype +natron +opencolorio +openjpeg $(oiio_python_variants)
 }
