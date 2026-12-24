@@ -6461,10 +6461,12 @@ EffectInstance::refreshMetadata_internal()
 
     bool ret = setMetadataInternal(metadata);
     onMetadataRefreshed(metadata);
+    NodePtr node = getNode();
+    // the premult warning depends on the checkboxes as well as on the metadata: a project load restores the checkboxes
+    // without a value change, and the metadata of a node created with the same input doesn't change, so refresh it
+    // even if the metadata is the same
+    node->checkForPremultWarningAndCheckboxes();
     if (ret) {
-        NodePtr node = getNode();
-        node->checkForPremultWarningAndCheckboxes();
-
         ImagePlaneDesc plane, pairedPlane;
         getMetadataComponents(-1, &plane, &pairedPlane);
         node->refreshEnabledKnobsLabel(plane);

@@ -5,8 +5,13 @@
 # (Tests/OfxTestPlugin/NatronTestPluginPremultCheckboxes.cpp) greys out A while its "premult" checkbox is checked.
 # Natron also greys out a linked parameter, although the node processes its alpha: on a node whose premult and A are
 # linked to another node's (as a clone's are), the warning follows its own premult, which is linked; on a node whose A
-# alone is linked, it follows its own premult, not the other node's. After an unlink, the warning is the same. The
-# warning exists only in the GUI, hence a GUI test.
+# alone is linked, it follows its own premult, not the other node's. After an unlink, and in a project saved and
+# loaded again (the load restores the checkboxes without a value change), the warning is the same. The warning
+# exists only in the GUI, hence a GUI test.
+import os
+import shutil
+import tempfile
+
 import NatronEngine
 from natrontest import *
 
@@ -94,3 +99,31 @@ check(alone_alpha.slaveTo(alpha, 0, 0), "cannot link the A checkboxes again")
 alone_alpha.unslave(0)
 check(not alone_alpha.getIsEnabled(), "the unlink enabled A, which the plug-in greyed out")
 expect(False, "A unlinked while greyed out by its own premult", alone_warning)
+
+# the project saved and loaded again: node has premult unchecked and R unchecked (the warning shown), alone has
+# premult checked (hidden). Saved by the user, the project opens in a new window (an unsaved one would be replaced),
+# from a copy, since loadProject() of the open project only shows it.
+folder = tempfile.mkdtemp(prefix="natron-test-premult-warning-")
+try:
+    saved = os.path.join(folder, "saved.ntp")
+    check(app.saveProjectAs(saved, NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatText),
+          "saveProjectAs(%s) failed" % saved)
+    path = os.path.join(folder, "premult_warning.ntp")
+    shutil.copyfile(saved, path)
+    loaded = app.loadProject(path)
+    wait_idle()
+    check(loaded is not None and loaded.getAppID() != app.getAppID(), "%s was not opened in a new window" % path)
+    # the states that the warnings follow, as they were saved
+    for name, premult_on, red_on, alpha_enabled, visible in ((node.getScriptName(), False, False, True, True),
+                                                             (alone.getScriptName(), True, False, False, False)):
+        reloaded = loaded.getNode(name)
+        check(reloaded is not None, "%s is not in the loaded project" % name)
+        check(reloaded.getParam("premult").getValue() == premult_on, "%s: premult is not %s after the load"
+              % (name, premult_on))
+        check(reloaded.getParam("NatronOfxParamProcessR").getValue() == red_on, "%s: R is not %s after the load"
+              % (name, red_on))
+        check(reloaded.getParam("NatronOfxParamProcessA").getIsEnabled() == alpha_enabled,
+              "%s: A is %s after the load" % (name, "greyed out" if alpha_enabled else "enabled"))
+        expect(visible, "%s after the project was loaded" % name, premult_warning(reloaded))
+finally:
+    shutil.rmtree(folder, ignore_errors=True)
