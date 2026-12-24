@@ -244,6 +244,7 @@ if [ "\$1" = -Qo ]; then
             $tmp/ucrt64/bin/libx264-165.dll) echo "\$p is owned by mingw-w64-ucrt-x86_64-x264 0.165-1" ;;
             $tmp/ucrt64/ffmpeg-gpl2/bin/avcodec-62.dll) echo "\$p is owned by mingw-w64-ucrt-x86_64-natron_ffmpeg-gpl2 $ffver" ;;
             $tmp/ucrt64/bin/libcfitsio-10.dll) echo "\$p is owned by mingw-w64-ucrt-x86_64-cfitsio 1:4.6.2-1" ;;
+            $tmp/ucrt64/bin/libfreetype-6.dll) echo "\$p is owned by mingw-w64-ucrt-x86_64-freetype \$STUB_FREETYPE_VERSION" ;;
             *) echo "error: No package owns \$p" >&2; s=1 ;;
         esac
     done
@@ -255,6 +256,7 @@ case "\$1 \$2" in
     "-Q mingw-w64-ucrt-x86_64-natron_ffmpeg-gpl2") echo "\$2 $ffver" ;;
     "-Q mingw-w64-ucrt-x86_64-natron_imagemagick") echo "\$2 $imver" ;;
     "-Q mingw-w64-ucrt-x86_64-osmesa") [ -n "\${STUB_OSMESA_VERSION:-}" ] || exit 1; echo "\$2 \$STUB_OSMESA_VERSION" ;;
+    "-Q mingw-w64-ucrt-x86_64-freetype") [ -n "\${STUB_FREETYPE_VERSION:-}" ] || exit 1; echo "\$2 \$STUB_FREETYPE_VERSION" ;;
     *) exit 1 ;;
 esac
 EOF
@@ -303,6 +305,45 @@ for v in 25.0.7-1 ""; do
         expect "collect windows -M: osmesa package ${v:-not installed} fails" "$tmp/log-l" "collect -M: mingw-w64-ucrt-x86_64-osmesa is ${v:-not installed}, its PKGBUILD \(.*\) is $osmesa_pkgver"
     fi
 done
+# a package of one of Natron's pkgbases (freetype, which MSYS2 has too): MSYS2's own (its packager
+# MSYS2's CI, in its current and its pre-2026-05 formats) gets MSYS2's source package, at another
+# version or at the -n checkout's; a Natron build (no packager) gets the checkout's PKGBUILD's
+# sources at its version, and fails at another
+ftpkgbuild=$root/tools/MINGW-packages/mingw-w64-freetype/PKGBUILD
+ftver=$(MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 bash -c 'source "$1" > /dev/null 2>&1; echo "$pkgver-$pkgrel"' _ "$ftpkgbuild")
+ftbase=$(MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 bash -c 'source "$1" > /dev/null 2>&1; echo "${pkgbase:-${pkgname[0]}}"' _ "$ftpkgbuild")
+ftold=1.0.0-1
+msys2_ci='CI (https://github.com/msys2/msys2-autobuild/actions/runs/20000000000/job/50000000000)'
+msys2_ci_old='CI (msys2/msys2-autobuild/0123abcd/12345678901)'
+mkdir -p "$tmp/win-ft/bin"
+echo dll > "$tmp/ucrt64/bin/libfreetype-6.dll"
+cp "$tmp/ucrt64/bin/libfreetype-6.dll" "$tmp/win-ft/bin/"
+# ft_collect VERSION PACKAGER OUT: collect the bundle with freetype VERSION installed, built by PACKAGER
+ft_collect() {
+    rm -rf "$tmp/db/mingw-w64-ucrt-x86_64-freetype-"*
+    mkdir -p "$tmp/db/mingw-w64-ucrt-x86_64-freetype-$1"
+    printf '%%BASE%%\n%s\n\n%%PACKAGER%%\n%s\n' "$ftbase" "$2" > "$tmp/db/mingw-w64-ucrt-x86_64-freetype-$1/desc"
+    STUB_FREETYPE_VERSION=$1 MINGW_PREFIX=$tmp/ucrt64 MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 SOURCE_ARCHIVE_PACMAN_DB=$tmp/db \
+        "$script" collect -p windows -a x86_64 -n "$root" -o "$3" -s "$3.txt" "$tmp/win-ft/bin" > "$tmp/log-ft" 2>&1
+}
+ft_collect "$ftver" "Unknown Packager" "$tmp/windows-ft1" || fail "collect windows: Natron's freetype" "$(cat "$tmp/log-ft")"
+expect "collect windows: Natron's freetype, at the checkout's version, from its PKGBUILD" "$tmp/windows-ft1/SOURCES-MANIFEST.txt" "^file	MSYS2-natron/$ftbase/"
+i=2
+for v in "$ftold" "$ftver"; do
+    for packager in "$msys2_ci" "$msys2_ci_old"; do
+        out=$tmp/windows-ft$i; i=$((i + 1))
+        ft_collect "$v" "$packager" "$out" || fail "collect windows: MSYS2's freetype $v, $packager" "$(cat "$tmp/log-ft")"
+        expect "collect windows: MSYS2's freetype $v ($packager), from MSYS2's source package" "$out/SOURCES-MANIFEST.txt" "^file	MSYS2/$ftbase-$v\.src\.tar\.zst	-	"
+        if grep -q "MSYS2-natron/$ftbase/" "$out/SOURCES-MANIFEST.txt"; then fail "collect windows: MSYS2's freetype $v ($packager) with Natron's sources"; fi
+    done
+done
+s=0; ft_collect "$ftold" "Unknown Packager" "$tmp/windows-ft9" || s=$?
+if [ "$s" = 1 ] && grep -q "mingw-w64-ucrt-x86_64-freetype $ftold (packager: Unknown Packager) is not MSYS2's, and .*/tools/MINGW-packages builds $ftbase $ftver: give -n" "$tmp/log-ft"; then
+    pass "collect windows: a Natron package at another version than the checkout's fails"
+else
+    fail "collect windows: a Natron package of another checkout: status $s" "$(cat "$tmp/log-ft")"
+fi
+rm -rf "$tmp/db/mingw-w64-ucrt-x86_64-freetype-"* "$tmp/ucrt64/bin/libfreetype-6.dll"
 if "$script" collect -p linux -a x86_64 -n "$root" -l ImageMagick7 -o "$tmp/linux-l" -s "$tmp/linux-l.txt" > "$tmp/log" 2>&1; then
     fail "collect -l: accepted on Linux"
 else

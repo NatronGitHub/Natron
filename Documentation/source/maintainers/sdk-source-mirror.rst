@@ -642,8 +642,11 @@ already has, before it strips and zips the bundle:
   the job collects on the ports of the restored SDK, without syncing or
   updating them first, and installs the package repository from the same
   Natron checkout as ``-n``: ``collect`` finds the sources of Natron's own
-  MSYS2 packages through that checkout's ``tools/MINGW-packages``, and takes
-  MSYS2's source package for a package of another version.
+  MSYS2 packages through that checkout's ``tools/MINGW-packages``. A package
+  of one of their pkgbases that MSYS2's CI built (its packager in pacman's
+  database) gets MSYS2's source package, at any version; any other one is a
+  Natron build, which gets the checkout's sources at the checkout's version,
+  and makes ``collect`` fail at another.
 - A port or package that the bundle links statically owns no bundled file,
   so ``collect`` can't find it: the job names it with ``-l`` (macOS: the
   port, such as ``ImageMagick7``, the ``+natron`` variant that openfx-arena

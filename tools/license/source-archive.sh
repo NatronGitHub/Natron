@@ -112,6 +112,10 @@
 #       repository zip, nothing installed), the osmesa package's sources are listed that way
 #       without -M, at its PKGBUILD's _commit, checked against the Mesa and LLVM versions of its
 #       PKGBUILD.
+#       Windows: Natron's own packages (tools/MINGW-packages) are listed with the sources of
+#       NATRON_SRC's PKGBUILDs; a package of one of their pkgbases that MSYS2's CI built (its
+#       packager, MSYS2_PACKAGER_ERE) has MSYS2's source package; another one at another version
+#       than the PKGBUILD's fails: install the package repository of the NATRON_SRC checkout.
 #       -N: a bundle not built with Natron's SDK (MSVC, a distribution's packages): no SDK, port
 #       or package is listed, and every bundled library is unmapped unless -x matches it.
 #       A bundled library or framework binary that no port or package owns (not under the
@@ -228,6 +232,10 @@ MAX_SIZE=${SOURCE_ARCHIVE_MAX_SIZE:-10000000000}
 MACPORTS_PREFIX=${SOURCE_ARCHIVE_MACPORTS_PREFIX:-/opt/local}
 PACMAN_DB=${SOURCE_ARCHIVE_PACMAN_DB:-/var/lib/pacman/local}
 MSYS2_SOURCES=https://repo.msys2.org/mingw/sources
+# the packager of MSYS2's packages (%PACKAGER% in pacman's database): its CI, "CI
+# (https://github.com/msys2/msys2-autobuild/actions/runs/<run>/job/<job>)", before 2026-05 "CI
+# (msys2/msys2-autobuild/<commit>/<run>)"; Natron's packages are built without PACKAGER
+MSYS2_PACKAGER_ERE=${SOURCE_ARCHIVE_MSYS2_PACKAGER_ERE:-'^CI [(](https://github[.]com/)?msys2/'}
 # the copy on GitHub: "Up to 1000 release assets may be associated with a single release", "Each
 # file included in a release must be under 2 GiB" (GitHub, About releases); gh reads GH_REPO
 GH_FILES=https://github.com/NatronGitHub/Natron/releases
@@ -734,7 +742,7 @@ pkgbuild_sources() {
 }
 
 collect_windows() { # collect_windows NATRON_SRC MANIFEST DIR...
-    local natron="$1" manifest="$2" work prefix p pkg ver fver base pb env
+    local natron="$1" manifest="$2" work prefix p pkg ver fver base pb env desc want packager from
     shift 2
     work=$(mktemp -d)
     # Natron's own packages (tools/MINGW-packages): their PKGBUILD is in Natron's tree, their
@@ -777,16 +785,35 @@ collect_windows() { # collect_windows NATRON_SRC MANIFEST DIR...
         ver=$(pacman -Q "$pkg" | awk '{ print $2 }')
         # (an epoch: "1:2.3-1" for pacman, "1~2.3-1" in the file names)
         fver=${ver/:/\~}
-        base=$(cat "$PACMAN_DB/$pkg-$ver/desc" "$PACMAN_DB/$pkg-$fver/desc" 2> /dev/null | awk '/^%BASE%$/ { getline; print; exit }' || true)
+        desc=$(cat "$PACMAN_DB/$pkg-$ver/desc" "$PACMAN_DB/$pkg-$fver/desc" 2> /dev/null || true)
+        base=$(echo "$desc" | awk '/^%BASE%$/ { getline; print; exit }')
         base=${base:-$pkg}
+        # a package of one of Natron's pkgbases is MSYS2's own if MSYS2's CI built it, whose
+        # source package is right (even at the version of the -n checkout's PKGBUILD); else it
+        # is Natron's, and must be the version of that PKGBUILD: a Natron build of another
+        # checkout has sources this checkout doesn't have (MSYS2's source package of that
+        # version, if there is one, is the unpatched source)
+        from=''
+        want=$(awk -F'\t' -v b="$base-" 'index($1, b) == 1 { r = substr($1, length(b) + 1); if (r ~ /^[^-]+-[^-]+$/) { print r; exit } }' "$work/natron-pkgbuilds")
+        if [ -n "$want" ]; then
+            packager=$(echo "$desc" | awk '/^%PACKAGER%$/ { getline; print; exit }')
+            if [[ "$packager" =~ $MSYS2_PACKAGER_ERE ]]; then
+                from=msys2
+            elif [ "$want" != "$fver" ]; then
+                die "$pkg $ver (packager: ${packager:-none}) is not MSYS2's, and $natron/tools/MINGW-packages builds $base $want: give -n the Natron checkout that the package was built from"
+            fi
+        fi
         tab package "$pkg" "$ver" "$base" >> "$manifest"
-        echo "$base-$fver"
+        # ("<pkgbase>-<version>[<TAB>msys2]")
+        if [ -n "$from" ]; then tab "$base-$fver" "$from"; else echo "$base-$fver"; fi
     done < "$work/pkgs" | sort -u > "$work/bases"
     fi
-    while read -r pb; do
+    while IFS=$'\t' read -r pb from; do
         base=${pb%-*-*}
-        # (the same pkgbase and version: Natron's freetype has MSYS2's pkgbase)
-        p=$(awk -F'\t' -v b="$pb" '$1 == b { print $2; exit }' "$work/natron-pkgbuilds")
+        # (the same pkgbase and version, unless MSYS2 built it: Natron's freetype has MSYS2's
+        # pkgbase)
+        p=''
+        [ "$from" = msys2 ] || p=$(awk -F'\t' -v b="$pb" '$1 == b { print $2; exit }' "$work/natron-pkgbuilds")
         if [ -n "$p" ]; then
             pkgbuild_sources "$p" | while IFS=$'\t' read -r kind name a b; do
                 if [ "$kind" = file ]; then tab file "MSYS2-natron/$base/$name" "$a" "$b"; else tab git "$name" "$a" "$b"; fi
