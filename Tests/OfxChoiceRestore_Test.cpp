@@ -994,6 +994,142 @@ TEST(OfxChoiceRestore, MissingOptionAtTheLoadIsGivenToThePlugin)
     }
 }
 
+// A project of Natron 2.5 or older renders as in Natron 2.5 (Node::loadKnob()): a menu that keeps a missing option
+// (keptLayers, kNatronOfxParamPropChoiceKeepsMissingOption) whose saved option ("q": a layer that the input doesn't
+// have, or a layer name of Natron 2.2 that the conversion doesn't know) its input lacks gets no appended option, which
+// would fail the render (a Natron 2.2 Shuffle 2 whose output layer is "Backward.Motion", Natron-Tests'
+// TestShuffleMotion); it gets what Natron 2.5 gave it: the plug-in sets its options from the input (X, Y, Z), which
+// don't have the saved option, and the menu keeps its saved index (X), which the plug-in reads. When the load has
+// finished, the menu forgets the missing option: the project saved again keeps X, also when it loads as a project of
+// Natron 2.6. A node whose input is connected only after the load does the same once it is. A menu that doesn't keep a
+// missing option (unkeptLayers) keeps its saved index too, where a project of Natron 2.6 gets the default (#2624). A
+// project of Natron 2.6 keeps the missing option of keptLayers, appended and selected; saved so, at an index that is
+// not an option without it, and loaded as a project of Natron 2.5, it gets the default (#2486).
+TEST(OfxChoiceRestore, MissingOptionOfAnOlderProjectGetsWhatNatron25Gave)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginChoiceRestore, kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    std::string nodeName, generatorName;
+    QString savedPath;
+    std::string connected, unconnected; // the saved project, with and without the input of the node
+    {
+        NodePtr node = NatronTest::createNode(kNatronTestPluginChoiceRestore);
+        NodePtr generator = NatronTest::createNode(kNatronTestPluginGenerator);
+        ASSERT_TRUE(node && generator);
+        nodeName = node->getScriptName_mt_safe();
+        generatorName = generator->getScriptName_mt_safe();
+        ASSERT_TRUE( node->connectInput(generator, 0) );
+        KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("keptLayers") );
+        ASSERT_TRUE( bool(knob) );
+        ASSERT_TRUE( knob->appendsMissingOptionAtLoad() );
+        ASSERT_EQ( 1, knob->getDefaultValue(0) );
+        knob->setValue(0); // (not the default, so that the node saves it)
+        KnobChoicePtr unkept = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("unkeptLayers") );
+        ASSERT_TRUE( bool(unkept) );
+        ASSERT_FALSE( unkept->appendsMissingOptionAtLoad() );
+        unkept->setValue(0);
+        ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("Connected.ntp"), &savedPath, eProjectFileFormatText) );
+        connected = withSavedText(withSavedText(NatronTest::readFile(dir + QString::fromUtf8("Connected.ntp")).toStdString(), "keptLayers", "q"),
+                                  "unkeptLayers", "q");
+        node->disconnectInput(0);
+        ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("Unconnected.ntp"), &savedPath, eProjectFileFormatText) );
+        unconnected = withSavedText(withSavedText(NatronTest::readFile(dir + QString::fromUtf8("Unconnected.ntp")).toStdString(), "keptLayers", "q"),
+                                    "unkeptLayers", "q");
+    }
+    auto withMinor = [](const std::string & ntp, int savedMinor) {
+        const std::size_t minor = ntp.find("<VersionMinor>");
+        const std::size_t minorEnd = (minor == std::string::npos) ? minor : ntp.find("</VersionMinor>", minor);
+        if (minorEnd == std::string::npos) {
+            ADD_FAILURE() << "no VersionMinor";
+
+            return ntp;
+        }
+
+        return ntp.substr(0, minor) + "<VersionMinor>" + std::to_string(savedMinor) + ntp.substr(minorEnd);
+    };
+    auto unkeptLayers = [&project, &nodeName]() {
+        NodePtr node = project->getNodeByName(nodeName);
+        return node ? std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("unkeptLayers") ) : KnobChoicePtr();
+    };
+    auto keptLayers = [&project, &nodeName]() {
+        NodePtr node = project->getNodeByName(nodeName);
+        return node ? std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("keptLayers") ) : KnobChoicePtr();
+    };
+    // the menu as Natron 2.5 rendered it: X, its saved index, among the options of the input
+    auto expectX = [](const KnobChoicePtr & knob) {
+        ASSERT_TRUE( bool(knob) );
+        ASSERT_EQ( 3, knob->getNumEntries() );
+        EXPECT_EQ( std::string("z"), knob->getEntry(2).id );
+        EXPECT_EQ( 0, knob->getValue() );
+        EXPECT_EQ( std::string("x"), knob->getActiveEntry().id );
+        EXPECT_TRUE( knob->isActiveEntryPresentInEntries() );
+    };
+    for (int savedMinor : { 2, 5, NATRON_VERSION_MINOR }) {
+        for (const bool withInput : { true, false }) {
+            SCOPED_TRACE( "as saved by Natron 2." + std::to_string(savedMinor) + (withInput ? "" : ", input connected after the load") );
+            const QString name = QString::fromUtf8("Natron2%1.ntp").arg(savedMinor);
+            ASSERT_TRUE( NatronTest::writeFile( dir + name, QByteArray::fromStdString( withMinor(withInput ? connected : unconnected, savedMinor) ) ) );
+            ASSERT_TRUE( project->loadProject(dir, name) );
+            NodePtr node = project->getNodeByName(nodeName);
+            ASSERT_TRUE( bool(node) );
+            EXPECT_EQ( withInput, bool( node->getInput(0) ) );
+            if (!withInput) {
+                // the missing option until the input brings its options
+                EXPECT_EQ( std::string("q"), keptLayers()->getActiveEntry().id );
+                EXPECT_EQ( std::string("q"), unkeptLayers()->getActiveEntry().id );
+                NodePtr generator = project->getNodeByName(generatorName);
+                ASSERT_TRUE( bool(generator) );
+                ASSERT_TRUE( node->connectInput(generator, 0) );
+            }
+            KnobChoicePtr knob = keptLayers();
+            ASSERT_TRUE( bool(knob) );
+            EXPECT_TRUE( knob->appendsMissingOptionAtLoad() );
+            if (savedMinor == NATRON_VERSION_MINOR) {
+                // the missing option, appended and selected
+                ASSERT_EQ( 4, knob->getNumEntries() );
+                EXPECT_EQ( 3, knob->getValue() );
+                EXPECT_EQ( std::string("q"), knob->getActiveEntry().id );
+                // a menu that doesn't keep it: the default, the option shown as missing (#2624)
+                KnobChoicePtr unkept = unkeptLayers();
+                ASSERT_TRUE( bool(unkept) );
+                EXPECT_EQ( 1, unkept->getValue() );
+                EXPECT_EQ( std::string("q"), unkept->getActiveEntry().id );
+                EXPECT_FALSE( unkept->isActiveEntryPresentInEntries() );
+                if (withInput) {
+                    // saved by Natron 2.6 with the appended option (the index 3, not an option without it), loaded as a
+                    // project of Natron 2.5: the default, as for a saved index that is not an option (#2486)
+                    ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("Appended.ntp"), &savedPath, eProjectFileFormatText) );
+                    const std::string appended = NatronTest::readFile( dir + QString::fromUtf8("Appended.ntp") ).toStdString();
+                    ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8("Appended25.ntp"), QByteArray::fromStdString( withMinor(appended, 5) ) ) );
+                    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("Appended25.ntp") ) );
+                    knob = keptLayers();
+                    ASSERT_TRUE( bool(knob) );
+                    ASSERT_EQ( 3, knob->getNumEntries() );
+                    EXPECT_EQ( 1, knob->getValue() );
+                    EXPECT_EQ( std::string("y"), knob->getActiveEntry().id );
+                }
+                continue;
+            }
+            expectX(knob);
+            // a menu that doesn't keep a missing option: the saved index too, as in Natron 2.5
+            expectX( unkeptLayers() );
+            // saved again, then loaded as a project of Natron 2.6
+            ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("SavedAgain.ntp"), &savedPath, eProjectFileFormatText) );
+            EXPECT_EQ( std::string("x"), savedText(NatronTest::readFile( dir + QString::fromUtf8("SavedAgain.ntp") ).toStdString(), "keptLayers") );
+            ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("SavedAgain.ntp") ) );
+            expectX( keptLayers() );
+            expectX( unkeptLayers() );
+        }
+    }
+}
+
 // A menu with kNatronOfxParamPropChoiceKeepsMissingOption whose plug-in keeps the options it described (keptFixed,
 // options a, b, c): the load appends its missing saved option ("removedInV2", saved with the index 1) and selects it,
 // and, as the plug-in set no options, removes it when the load has finished. The value is then the saved index (1),

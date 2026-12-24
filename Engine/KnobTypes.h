@@ -708,6 +708,22 @@ public:
     }
 
     /**
+     * @brief Keep the value when the options that the plug-in sets lack the selected option, as Natron 2.5 did, instead
+     * of the default (findAndSetOldChoice()): for a menu of a project of Natron 2.5 or older (Node::loadKnob()). The
+     * missing option stays the active entry, which the plug-in's options may have, until selectOptionAtKeptValue().
+     **/
+    void setKeepsValueOfMissingOption(bool keep);
+
+    /**
+     * @brief On a node whose inputs are connected, once the plug-in has set its options (the end of a project load,
+     * Node::forgetSavedChoiceOptions(), and the plug-in's getClipPreferences action after it): a menu that keeps its
+     * value (setKeepsValueOfMissingOption()) and whose options come from its inputs selects the option at its value
+     * if its option is still missing, as Natron 2.5 rendered it, so that a save keeps that option; a value that is not
+     * an option gets the default; the menu no longer keeps its value.
+     **/
+    void selectOptionAtKeptValue();
+
+    /**
      * @brief index if it is the index of an option, else 0, the first option (for eOptionRestorationIndex: the main
      * view of a view param).
      **/
@@ -864,6 +880,10 @@ public:
         return _fixedOptions;
     }
 
+    /// An input of the node of the knob, neither a mask nor optional, is not connected: the options that the plug-in
+    /// sets may still change (#3152)
+    bool hasUnconnectedInput() const;
+
     /**
      * @brief Whether the options are known when a project loads: a StrChoice param
      * (eOptionRestorationExactIDOrDefault), or a menu with option IDs and fixed options (eOptionRestorationMatch,
@@ -1010,10 +1030,6 @@ private:
     // MissingKeyframeOption::defaultAtLoadEnd of the keyframe of dim at time
     bool defaultAtLoadEnd_locked(int dim, double time) const;
 
-    // an input of the node of the knob, neither a mask nor optional, is not connected: the options that the plug-in
-    // sets may still change (#3152)
-    bool hasUnconnectedInput() const;
-
     // the curve of the keyframes of dim: the GUI curve on the main thread while the sets are queued (it has their
     // keyframes, addQueuedKeyFrameToGuiCurve()), else the internal curve
     CurvePtr keyframeCurve(int dim) const;
@@ -1090,6 +1106,7 @@ private:
     // _entriesMutex
     bool _missingAtLoad = false;
     bool _appendsMissingOptionAtLoad = false; // setAppendsMissingOptionAtLoad()
+    bool _keepsValueOfMissingOption = false; // setKeepsValueOfMissingOption(); protected by _entriesMutex
     // the last entry is the missing option that the load appended (appendMissingOptionAtLoad_locked()), and the value
     // that the load restored; protected by _entriesMutex
     bool _missingOptionAppendedAtLoad = false;

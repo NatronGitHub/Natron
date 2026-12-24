@@ -827,6 +827,60 @@ KnobChoice::optionIndexOrFirst(int index) const
 }
 
 void
+KnobChoice::setKeepsValueOfMissingOption(bool keep)
+{
+    QMutexLocker k(&_entriesMutex);
+
+    _keepsValueOfMissingOption = keep;
+}
+
+void
+KnobChoice::selectOptionAtKeptValue()
+{
+    {
+        QMutexLocker k(&_entriesMutex);
+        if (!_keepsValueOfMissingOption) {
+            return;
+        }
+    }
+    if ( hasUnconnectedInput() ) {
+        return;
+    }
+    // read before locking _entriesMutex (they lock the values)
+    const int defaultIndex = getDefaultValue(0);
+    const int value = isAnimated(0) ? -1 : getValue();
+    int replacement = -1;
+    {
+        QMutexLocker k(&_entriesMutex);
+        if (!_keepsValueOfMissingOption) {
+            return;
+        }
+        _keepsValueOfMissingOption = false;
+        if ( isActiveEntryPresentInEntries_locked() || (value < 0) || _entries.empty() ) {
+            return;
+        }
+        if ( isOption_locked(value) ) {
+            // a menu whose options come from its inputs (a layer menu); a menu with fixed options keeps the option
+            // that the plug-in removed, as Natron 2.5 did, which a later version of the plug-in may add again
+            if (!_fixedOptions) {
+                _currentEntry = _entries[value];
+            }
+
+            return;
+        }
+        // a kept value that is not an option, which the plug-in would read: the default, as at a load (#2486)
+        replacement = replacementIndex_locked(defaultIndex, NULL);
+    }
+    // a restoration, as findAndSetOldChoice(): no instance-changed action
+    RestoringValueScope restoring(this);
+    blockValueChanges();
+    beginChanges();
+    setValue(replacement);
+    unblockValueChanges();
+    endChanges();
+}
+
+void
 KnobChoice::findAndSetOldChoice()
 {
     if (_optionRestoration == eOptionRestorationIndex) {
@@ -851,7 +905,6 @@ KnobChoice::findAndSetOldChoice()
     const bool animated = isAnimated(0);
     // the missing option that stays the active entry, if the value becomes the default
     ChoiceOption missing;
-
     {
         QMutexLocker k(&_entriesMutex);
 
@@ -862,6 +915,11 @@ KnobChoice::findAndSetOldChoice()
             found = matchOption_locked(_currentEntry.id, &matched, false);
             if (found != -1) {
                 _currentEntry = matched;
+            } else if (_keepsValueOfMissingOption) {
+                // a menu of a project of Natron 2.5 or older (setKeepsValueOfMissingOption()), as in Natron 2.5: the
+                // value stays, and the plug-in reads the option at it; the missing option stays the active entry,
+                // which the next options may have (a plug-in may set them one at a time), until the plug-in has set
+                // the options of its connected inputs (selectOptionAtKeptValue())
             } else if ( !_entries.empty() ) {
                 // The selected option is not in the new options: the value is the default (or the first option), as
                 // for a StrChoice param, so that the plug-in doesn't read the option that is now at the old index
@@ -1284,7 +1342,10 @@ KnobChoice::keepsPendingOption_locked() const
     // no option yet keeps the option that a script set, which is pending: e.g. WriteOIIO's outputChannels, whose
     // options the encoder sets in its create instance action, and which a Python project sets before (a decoder or
     // encoder that the project creates again from the state of its node gets it, AppInstance::runPythonProjectScript())
-    return !_fixedOptions || _entries.empty();
+    // So does a menu that keeps its value while its options lack the selected one, as Natron 2.5 did
+    // (setKeepsValueOfMissingOption()): a layer menu of a project of Natron 2.5 whose plug-in sets its options only
+    // once its input is connected keeps the described options until then, and the saved option is pending.
+    return !_fixedOptions || _entries.empty() || _keepsValueOfMissingOption;
 }
 
 ChoiceOption

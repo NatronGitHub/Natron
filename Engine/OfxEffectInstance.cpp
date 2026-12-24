@@ -2068,6 +2068,17 @@ OfxEffectInstance::getPreferredMetadata(NodeMetadata& metadata)
         ///metadata object
         stat = _imp->effect->getClipPreferences_safe(metadata, &_imp->outputFormatFromPlugin);
     }
+    if ( !getApp()->getProject()->isLoadingProject() ) {
+        // the plug-in has set the options of its connected inputs: a menu of an older project that kept its value
+        // selects the option at it (the load does it when it has finished, Node::forgetSavedChoiceOptions())
+        const KnobsVec& knobs = getKnobs();
+        for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+            KnobChoice* choice = dynamic_cast<KnobChoice*>( it->get() );
+            if (choice) {
+                choice->selectOptionAtKeptValue();
+            }
+        }
+    }
 
     return stat;
 }

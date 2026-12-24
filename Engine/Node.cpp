@@ -2072,6 +2072,38 @@ Node::loadKnob(const KnobIPtr & knob,
     };
 
     KnobChoice* isChoice = dynamic_cast<KnobChoice*>( knob.get() );
+    // A menu of a project of Natron 2.5 or older is restored as Natron 2.5 restored it, so that a project of an
+    // official release renders as it did: the value stays when the options that the plug-in sets lack the saved option
+    // (KnobChoice::setKeepsValueOfMissingOption()), where the option is found again if they have it, and a menu that
+    // keeps a missing option (kNatronOfxParamPropChoiceKeepsMissingOption) doesn't append it. That covers the
+    // old options of Natron 2.2 and older too, saved by their names of that time, which the conversion
+    // (filterKnobChoiceOptionCompat()) doesn't map to an option of the menu. The menu appends a missing option again
+    // after this knob; when the load has finished, a menu whose inputs are connected forgets the missing option
+    // (Node::forgetSavedChoiceOptions()), so that the project saved again renders the same.
+    struct AppendsMissingOptionOff
+    {
+        KnobChoice* choice = nullptr;
+        ~AppendsMissingOptionOff()
+        {
+            if (choice) {
+                choice->setAppendsMissingOptionAtLoad(true);
+            }
+        }
+    } appendsMissingOptionOff;
+    const bool olderProject = (projectInfos.vMajor >= 0) &&
+                              ( (projectInfos.vMajor < 2) || ( (projectInfos.vMajor == 2) && (projectInfos.vMinor < 6) ) ) &&
+                              getApp()->getProject()->isLoadingProject();
+    // (not a menu restored by its index, nor a StrChoice param, which Natron 2.5 didn't have, and whose missing option
+    // gets the default, as OFX recommends)
+    if ( isChoice && olderProject && (isChoice->getOptionRestoration() != KnobChoice::eOptionRestorationIndex) &&
+         (isChoice->getOptionRestoration() != KnobChoice::eOptionRestorationExactIDOrDefault) ) {
+        isChoice->setKeepsValueOfMissingOption(true);
+        _imp->olderProjectChoices.push_back( std::dynamic_pointer_cast<KnobChoice>(knob) );
+        if ( isChoice->appendsMissingOptionAtLoad() ) {
+            isChoice->setAppendsMissingOptionAtLoad(false);
+            appendsMissingOptionOff.choice = isChoice;
+        }
+    }
     if (isChoice) {
 
         if (projectInfos.vMajor == 2 && projectInfos.vMinor < 3) {
@@ -2088,19 +2120,8 @@ Node::loadKnob(const KnobIPtr & knob,
                 if ((*it)->_version < KNOB_SERIALIZATION_CHANGE_PLANES_SERIALIZATION) {
                     filterKnobChoiceOptionCompat(getPluginID(), getMajorVersion(), getMinorVersion(), projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, savedChoiceName, &serializedString);
                 }
-                const ChoiceOption savedOption(serializedString);
-                if ( isChoice->appendsMissingOptionAtLoad() && !isChoice->hasOption_mt_safe(serializedString) &&
-                     std::none_of(knobsValues.begin(), knobsValues.end(), savesKnob) ) {
-                    // a layer menu that keeps a missing option (kNatronOfxParamPropChoiceKeepsMissingOption), whose
-                    // input doesn't have the layer, and which the file saved only as its helper (Natron 2.0.0, 2.1,
-                    // 2.2): the option is appended and selected, as a load of a newer file
-                    // (KnobChoice::choiceRestoration()) and a Python project (the same call) give it, so that the
-                    // plug-in reads it and keeps it. A file that saved the menu too (Natron 2.0.5) restores it below,
-                    // which appends its own option if it is missing.
-                    isChoice->setMissingOptionFromScript(savedOption);
-                } else {
-                    isChoice->setActiveEntry(savedOption);
-                }
+                // (not appended if it is missing, as in Natron 2.5: see appendsMissingOptionOff)
+                isChoice->setActiveEntry( ChoiceOption(serializedString) );
                 break;
             }
         }

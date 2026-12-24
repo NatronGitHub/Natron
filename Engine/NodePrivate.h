@@ -468,6 +468,10 @@ public:
     // (AppInstance::addNodeWithStatesNotDerived()), on the main thread.
     bool outputSelectorSetByScript = false;
     std::map<int, MaskSelector> maskSelectors;
+    // The menus loaded from a project of Natron 2.5 or older (Node::loadKnob()), which keep their value when their
+    // option is missing: on a node whose inputs are connected, they select the option at it when the load has finished
+    // (Node::forgetSavedChoiceOptions()). Cleared then.
+    std::vector<KnobChoiceWPtr> olderProjectChoices;
     RotoContextPtr rotoContext; //< valid when the node has a rotoscoping context (i.e: paint context)
     TrackerContextPtr trackContext;
     mutable QMutex imagesBeingRenderedMutex;
