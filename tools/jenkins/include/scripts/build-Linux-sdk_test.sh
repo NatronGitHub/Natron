@@ -1,9 +1,9 @@
 #!/bin/bash
 # Unit test of functions of build-Linux-sdk.sh: the OpenSSL rebuild records (openssl_changed,
 # openssl_record), the licence installation (install_licenses, untar, #2230), on made-up source
-# archives, and build_step's LAST_STEP (no step after it is built): run it after changing these
-# functions. It needs no SDK: the functions
-# are read from build-Linux-sdk.sh (BASH_UNDER_TEST=/bin/bash runs them with another bash).
+# archives, build_step's LAST_STEP (no step after it is built), and the report of download_urls
+# (the files fetched from the mirror): run it after changing these functions. It needs no SDK:
+# the functions are read from build-Linux-sdk.sh (BASH_UNDER_TEST=/bin/bash runs them with another bash).
 # step and dobuild are used by the functions read from build-Linux-sdk.sh
 # shellcheck disable=SC2034,SC2329
 set -euo pipefail
@@ -18,7 +18,7 @@ failed=0
 
 # the functions under test, and what they use
 dobuild() { return 0; }
-for f in install_licenses untar; do
+for f in install_licenses untar download_urls sha256_ok; do
     def="$(sed -n "/^function $f() {/,/^}/p" "$here/build-Linux-sdk.sh")"
     if [ -z "$def" ]; then
         echo "FAIL build-Linux-sdk.sh has no function $f"
@@ -149,6 +149,31 @@ eval "$(sed -n "/^function build_step ()$/,/^}/p" "$here/build-Linux-sdk.sh")"
         done
     done
     check "LAST_STEP=b builds a and b, not c or d" " a1:yes a2:yes b1:yes b2:yes c1:no c2:no d1:no d2:no" "$out"
+    exit "$failed"
+) || failed=1
+
+# download_urls: a file fetched from the mirror after its master site failed is listed (for the
+# report at the end of the build); a file with no URL (one that Natron makes, whose only site is
+# the mirror) is fetched from the mirror and not listed. fetch_checked is a stand-in: only the
+# mirror answers.
+(
+    unset DOWNLOAD SOURCES_LIST
+    SRC_PATH="$tmp/dl" THIRD_PARTY_SRC_URL="https://mirror.invalid"
+    mkdir -p "$SRC_PATH"
+    fetch_checked() {
+        case "$1" in
+            https://mirror.invalid/*) echo "${1##*/}" > "$2" ;;
+            *) return 1 ;;
+        esac
+    }
+    sha() { echo "$1" | { sha256sum 2> /dev/null || shasum -a 256; } | cut -d' ' -f1; }
+    mirrordists=() mirrordistsurls=()
+    download_urls up-1.0.tar.gz "$(sha up-1.0.tar.gz)" "https://upstream.invalid/up-1.0.tar.gz" > /dev/null
+    download_urls natron-made-1.0.tar.xz "$(sha natron-made-1.0.tar.xz)" > /dev/null
+    check "download_urls: both files fetched" "natron-made-1.0.tar.xz
+up-1.0.tar.gz" "$(ls "$SRC_PATH")"
+    check "download_urls: only the file whose master site failed is listed" \
+        "up-1.0.tar.gz https://upstream.invalid/up-1.0.tar.gz" "${mirrordists[*]} ${mirrordistsurls[*]}"
     exit "$failed"
 ) || failed=1
 
