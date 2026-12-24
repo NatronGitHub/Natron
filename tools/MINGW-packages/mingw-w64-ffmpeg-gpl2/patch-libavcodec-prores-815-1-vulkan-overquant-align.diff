@@ -1,0 +1,28 @@
+prores_ks_vulkan: align the overquantized plane sizes.
+
+The Vulkan ProRes encoder lays out each slice from the estimated plane
+sizes, which are stored rounded up to whole bytes, except for the
+overquantized ones, which kept the raw bit count. An overquantized slice
+whose alpha plane did not end on a byte boundary was written one byte
+short and lost the end of its alpha plane. Round those sizes up too.
+Rare before patch 5 of this series, common after it: with patch 5 but
+not this one, 0.01% to 0.05% of the alpha samples of 1080p yuva444p10le
+encodes were wrong (NVIDIA Tesla T4); none with it.
+Output: only prores_ks_vulkan with alpha, and only slices that were
+broken. The C encoder (prores_ks) is unchanged.
+Natron's SDKs configure FFmpeg with --disable-vulkan, so this patch
+compiles out there; it is carried so that the series stays whole.
+Natron: https://github.com/NatronGitHub/openfx-io/issues/815
+Patch 1 of 6 (apply in order). Not yet submitted upstream.
+
+--- libavcodec/vulkan/prores_ks_estimate_slice.comp.glsl.orig
++++ libavcodec/vulkan/prores_ks_estimate_slice.comp.glsl
+@@ -341,7 +341,7 @@ void main() [[maximally_reconverges]]
+             q = fit;
+         }
+ 
+-        scores[slice].bits[max_quant + 1][plane] = bits;
++        scores[slice].bits[max_quant + 1][plane] = FFALIGN(bits, 8);
+         scores[slice].score[max_quant + 1][plane] = error;
+         scores[slice].total_bits[max_quant + 1] = total_bits;
+         scores[slice].total_score[max_quant + 1] = total_score;

@@ -18,7 +18,7 @@ conflicts           ffmpeg-devel
 
 # Please increase the revision of mpv whenever ffmpeg's version is updated.
 version             9.1
-revision            1
+revision            2
 epoch               1
 
 license             LGPL-2.1+
@@ -150,6 +150,25 @@ patchfiles-append   patch-libavcodec-simple_idct10-saturate.diff
 # 10-bit profiles, aborted (https://github.com/NatronGitHub/openfx-io/issues/267).
 # Not yet submitted upstream.
 patchfiles-append   patch-libavcodec-dnxhdenc-mb_qscale.diff
+
+# Natron: prores_ks with alpha multiplied the profile's rate by 20, so 4444 and
+# 4444 XQ with alpha gave the same, very large, output: budget the color planes
+# only; with three prores_ks_vulkan fixes (not built with +natronmini, which
+# has --disable-vulkan) and the FATE tests
+# (https://github.com/NatronGitHub/openfx-io/issues/815).
+# Apply in this order. Not yet submitted upstream.
+patchfiles-append   patch-libavcodec-prores-815-1-vulkan-overquant-align.diff \
+                    patch-libavcodec-prores-815-2-vulkan-gather-size.diff \
+                    patch-libavcodec-prores-815-3-vulkan-field-alpha.diff \
+                    patch-libavcodec-prores-815-4-fate-alpha-tests.diff \
+                    patch-libavcodec-prores-815-5-alpha-budget.diff \
+                    patch-libavcodec-prores-815-6-alpha-estimate-runflag.diff
+
+# Natron: the mov muxer wrote the timecode track of a non-integer rate whose
+# denominator is not 1001 at the rounded rate (2997/100 as 30/1), a 9.1
+# regression (https://github.com/NatronGitHub/openfx-io/issues/255).
+# Not yet submitted upstream.
+patchfiles-append   patch-libavformat-movenc-tmcd-rate-255.diff
 
 # enable auto configure of asm optimizations
 # requires Xcode 3.1 or better on Leopard
