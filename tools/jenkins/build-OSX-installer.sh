@@ -176,18 +176,9 @@ cp -a "${TMP_BINARIES_PATH}/Resources" "${package}/Contents/"
 # #1854) may be packaged (#1923)
 find "${package}/Contents/Plugins" -type d -name __pycache__ -prune -exec rm -rf {} +
 
-NATRON_BIN_VERSION="${NATRON_VERSION_SHORT}"
-if [ "${NATRON_BIN_VERSION}" = "" ]; then
-    NATRON_BIN_VERSION="2.0"
-fi
-
 # move Info.plist and PkgInfo, see "copy Info.plist and PkgInfo" in build-natron.sh
-if [ ! -f "${package}/Contents/Info.plist" ]; then
-    if [ -f "${package}/Contents/MacOS/Info.plist" ]; then
-        mv "${package}/Contents/MacOS/Info.plist" "${package}/Contents/Info.plist"
-    elif [ -f "${INC_PATH}/natron/Info.plist" ]; then
-        ${GSED} "s/_REPLACE_VERSION_/${NATRON_BIN_VERSION:-}/" < "${INC_PATH}/natron/Info.plist" > "${package}/Contents/Info.plist"
-    fi
+if [ ! -f "${package}/Contents/Info.plist" ] && [ -f "${package}/Contents/MacOS/Info.plist" ]; then
+    mv "${package}/Contents/MacOS/Info.plist" "${package}/Contents/Info.plist"
 fi
 if [ -f "${package}/Contents/MacOS/PkgInfo" ]; then
     mv "${package}/Contents/MacOS/PkgInfo" "${package}/Contents/PkgInfo"
