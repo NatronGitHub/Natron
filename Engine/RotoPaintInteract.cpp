@@ -707,6 +707,7 @@ RotoPaintInteract::onRoleChangedInternal(const KnobGroupPtr& roleGroup)
     sourceTypeChoice.lock()->setInViewerContextSecret(!isPaintRole);
     resetCloneOffsetButton.lock()->setInViewerContextSecret(!isPaintRole);
     multiStrokeEnabled.lock()->setInViewerContextSecret(!isPaintRole);
+    lifeTimeChoice.lock()->setInViewerContextSecret(!isPaintRole);
 
     selectedRole = role;
 
@@ -738,6 +739,8 @@ RotoPaintInteract::onToolChangedInternal(const KnobButtonPtr& actionButton)
                        (selectedRole == eRotoRoleEffectBrush);
     if (isPaintRole) {
         effectSpinBox.lock()->setInViewerContextSecret(tool != eRotoToolBlur);
+        // the Pencil draws an open Bezier, which lives at every frame, as the shapes do: the menu is for the strokes
+        lifeTimeChoice.lock()->setInViewerContextSecret(tool == eRotoToolOpenBezier);
         timeOffsetModeChoice.lock()->setInViewerContextSecret(selectedRole != eRotoRoleCloneBrush);
         timeOffsetSpinBox.lock()->setInViewerContextSecret(selectedRole != eRotoRoleCloneBrush);
         sourceTypeChoice.lock()->setInViewerContextSecret(selectedRole != eRotoRoleCloneBrush);
@@ -1274,6 +1277,8 @@ RotoPaintInteract::makeStroke(bool prepareForLater,
     pressureHardnessKnob->setValue(pressHarness);
     buildUpKnob->setValue(buildUp);
     effectKnob->setValue(effectValue);
+    // the life time chosen in the toolbar (#172), from the current frame
+    strokeBeingPaint->getLifeTimeKnob()->setValue( lifeTimeChoice.lock()->getValue() );
     if (!prepareForLater) {
         KnobIntPtr lifeTimeFrameKnob = strokeBeingPaint->getLifeTimeFrameKnob();
         lifeTimeFrameKnob->setValue( time );

@@ -41,6 +41,8 @@
 #include "Engine/Project.h"
 #include "Engine/MergingEnum.h"
 #include "Engine/RotoContext.h"
+#include "Engine/RotoContextPrivate.h" // the life time choices of the strokes
+#include "Engine/RotoLayer.h" // complete for the templates of RotoContextPrivate.h
 #include "Engine/Bezier.h"
 #include "Engine/BezierCP.h"
 #include "Engine/KnobTypes.h"
@@ -413,6 +415,31 @@ RotoPaint::initializeKnobs()
     generalPage->addKnob(multiStroke);
     _imp->ui->multiStrokeEnabled = multiStroke;
 
+    // the life time of the next stroke, as the Life Time parameter of the strokes, without Custom (#172)
+    KnobChoicePtr lifeTime = AppManager::createKnob<KnobChoice>( this, tr(kRotoUIParamLifeTimeLabel) );
+    lifeTime->setName(kRotoUIParamLifeTime);
+    lifeTime->setInViewerContextLabel( tr(kRotoUIParamLifeTimeLabel) );
+    lifeTime->setHintToolTip( tr(kRotoUIParamLifeTimeHint) );
+    lifeTime->setEvaluateOnChange(false);
+    lifeTime->setSecretByDefault(true);
+    lifeTime->setAnimationEnabled(false);
+    {
+        std::vector<ChoiceOption> choices;
+        assert(choices.size() == eRotoPaintItemLifeTimeTypeAll);
+        choices.push_back( ChoiceOption( kRotoDrawableItemLifeTimeAll, "", tr(kRotoDrawableItemLifeTimeAllHelp).toStdString() ) );
+        assert(choices.size() == eRotoPaintItemLifeTimeTypeSingle);
+        choices.push_back( ChoiceOption( kRotoDrawableItemLifeTimeSingle, "", tr(kRotoDrawableItemLifeTimeSingleHelp).toStdString() ) );
+        assert(choices.size() == eRotoPaintItemLifeTimeTypeFromStart);
+        choices.push_back( ChoiceOption( kRotoDrawableItemLifeTimeFromStart, "", tr(kRotoDrawableItemLifeTimeFromStartHelp).toStdString() ) );
+        assert(choices.size() == eRotoPaintItemLifeTimeTypeToEnd);
+        choices.push_back( ChoiceOption( kRotoDrawableItemLifeTimeToEnd, "", tr(kRotoDrawableItemLifeTimeToEndHelp).toStdString() ) );
+        lifeTime->populateChoices(choices);
+    }
+    // the default of the Life Time parameter of a new stroke
+    lifeTime->setDefaultValue( (int)eRotoPaintItemLifeTimeTypeSingle );
+    generalPage->addKnob(lifeTime);
+    _imp->ui->lifeTimeChoice = lifeTime;
+
     KnobColorPtr colorWheel = AppManager::createKnob<KnobColor>(this, tr(kRotoUIParamColorWheelLabel), 3);
     colorWheel->setName(kRotoUIParamColorWheel);
     colorWheel->setHintToolTip( tr(kRotoUIParamColorWheelHint) );
@@ -629,6 +656,8 @@ RotoPaint::initializeKnobs()
     // RotoPaint
     addKnobToViewerUI(multiStroke);
     multiStroke->setInViewerContextItemSpacing(ROTOPAINT_VIEWER_UI_SECTIONS_SPACING_PX);
+    addKnobToViewerUI(lifeTime);
+    lifeTime->setInViewerContextItemSpacing(ROTOPAINT_VIEWER_UI_SECTIONS_SPACING_PX);
     addKnobToViewerUI(colorWheel);
     colorWheel->setInViewerContextItemSpacing(ROTOPAINT_VIEWER_UI_SECTIONS_SPACING_PX);
     addKnobToViewerUI(blendingModes);
@@ -1269,6 +1298,9 @@ RotoPaint::knobChanged(KnobI* k,
         _imp->ui->onBreakMultiStrokeTriggered();
     } else if ( k == _imp->ui->sourceTypeChoice.lock().get() ) {
         // the source of a stroke can't change while it is painted, and a foreground source needs a new stroke
+        _imp->ui->onBreakMultiStrokeTriggered();
+    } else if ( k == _imp->ui->lifeTimeChoice.lock().get() ) {
+        // the next stroke has the new life time: a new item, not one more stroke of the item being painted (#172)
         _imp->ui->onBreakMultiStrokeTriggered();
     } else if ( k == _imp->ui->pressureOpacityButton.lock().get() ) {
         _imp->ui->onBreakMultiStrokeTriggered();

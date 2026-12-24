@@ -330,6 +330,12 @@ NATRON_NAMESPACE_ENTER
 #define kRotoUIParamResetCloneOffsetLabel "Reset Transform"
 #define kRotoUIParamResetCloneOffsetHint "Reset the transform applied before cloning to identity"
 
+#define kRotoUIParamLifeTime "lifeTimeChoice"
+#define kRotoUIParamLifeTimeLabel "Life Time"
+#define kRotoUIParamLifeTimeHint "The life time of the next stroke: all the frames (All), only the current frame (Single), " \
+    "from the start of the sequence up to the current frame (From start), or from the current frame to the end of the " \
+    "sequence (To end). The Life Time parameter of the stroke can change it afterwards."
+
 #define kRotoUIParamMultiStrokeEnabled "multiStrokeEnabledButton"
 #define kRotoUIParamMultiStrokeEnabledLabel "Multi-Stroke"
 #define kRotoUIParamMultiStrokeEnabledHint "When checked, strokes will be appended to the same item " \
@@ -628,6 +634,7 @@ public:
     KnobChoiceWPtr sourceTypeChoice;
     KnobButtonWPtr resetCloneOffsetButton;
     KnobBoolWPtr multiStrokeEnabled;
+    KnobChoiceWPtr lifeTimeChoice; //< the life time of the next stroke (#172)
 
 
 private:

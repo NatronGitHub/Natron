@@ -221,6 +221,9 @@ which you can change later in the **Stroke** tab of the Properties panel.
 - **Effect Strength** (Blur tool only).
 - **Multi-Stroke** (on by default): successive strokes painted with the same tool are added to
   the same item of the list. Select another tool to start a new item.
+- **Life Time**: the frames where the next stroke is rendered (see `Strokes
+  last one frame by default`_). The Pencil, which draws a shape, doesn't have
+  it.
 - **Auto-connect Viewer**: connect the Viewer directly to the RotoPaint node
   when a paint tool is used.
 
@@ -266,9 +269,12 @@ Strokes last one frame by default
 
 A new stroke only exists at the frame where it was painted: its **Life Time**
 is **Single**, and its **Frame** is the current frame. This is what you want
-when you paint out dust or scratches frame by frame. To keep a stroke on all
-frames (for example to paint out a fixed object in a locked-off shot), set
-its **Life Time** to **All** in the Properties panel (see `Life time`_).
+when you paint out dust or scratches frame by frame. To keep the next strokes
+on all frames (for example to paint out a fixed object in a locked-off shot),
+choose **All** in the **Life Time** menu above the Viewer before painting
+them; **From start** and **To end** keep them up to, or from, the frame where
+they are painted. The **Life Time** of a stroke already painted can be changed
+in the Properties panel (see `Life time`_).
 
 
 The shapes and strokes list
@@ -344,8 +350,8 @@ Life time
 **Life Time** sets the frames where an item is rendered: **All**, **Single**
 (only at **Frame**), **From start** (up to **Frame**), **To end** (from
 **Frame**), or **Custom**, which uses the animation of the **Activated**
-parameter. New shapes are rendered on all frames, new strokes on a single
-frame.
+parameter. New shapes are rendered on all frames, new strokes at the frames
+chosen in the **Life Time** menu above the Viewer (a single frame by default).
 
 Transform
 ---------

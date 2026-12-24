@@ -2181,6 +2181,12 @@ RotoDrawableItem::getCenterKnob() const
     return _imp->center;
 }
 
+KnobChoicePtr
+RotoDrawableItem::getLifeTimeKnob() const
+{
+    return _imp->lifeTime;
+}
+
 KnobIntPtr
 RotoDrawableItem::getLifeTimeFrameKnob() const
 {
