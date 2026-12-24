@@ -1,0 +1,30 @@
+From ee85216f9d519a2398c6f89a2dafa4b9a2ffecba Mon Sep 17 00:00:00 2001
+From: Alexey Pavlov <alexpux@gmail.com>
+Date: Tue, 2 Sep 2025 16:07:14 +0300
+Subject: [PATCH 085/N] tests: Fix test for library name
+
+---
+ Lib/test/test_sysconfig.py | 10 +++++++---
+ 1 file changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/Lib/test/test_sysconfig.py b/Lib/test/test_sysconfig.py
+index 6697818..bed1106 100644
+--- a/Lib/test/test_sysconfig.py
++++ b/Lib/test/test_sysconfig.py
+@@ -468,9 +468,13 @@ def test_library(self):
+         ldlibrary = sysconfig.get_config_var('LDLIBRARY')
+         major, minor = sys.version_info[:2]
+         if sys.platform == 'win32':
+-            self.assertTrue(library.startswith(f'python{major}{minor}'))
+-            self.assertTrue(library.endswith('.dll'))
+-            self.assertEqual(library, ldlibrary)
++            if sys._is_mingw:
++                self.assertTrue(library.startswith(f'libpython{major}.{minor}'))
++                self.assertTrue(ldlibrary.endswith('.dll.a'))
++            else:
++                self.assertTrue(library.startswith(f'python{major}{minor}'))
++                self.assertTrue(library.endswith('.dll'))
++                self.assertEqual(library, ldlibrary)
+         elif is_apple_mobile:
+             framework = sysconfig.get_config_var('PYTHONFRAMEWORK')
+             self.assertEqual(ldlibrary, f"{framework}.framework/{framework}")

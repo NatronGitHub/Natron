@@ -1,0 +1,28 @@
+From f1d3957eacb76e51bd68f703fcbe1be29d8164bd Mon Sep 17 00:00:00 2001
+From: Christoph Reiter <reiter.christoph@gmail.com>
+Date: Sat, 3 Jan 2026 16:39:43 +0100
+Subject: [PATCH 098/N] mmapmodule: define DONT_USE_SEH
+
+copy the logic from callproc.c
+---
+ Modules/mmapmodule.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/Modules/mmapmodule.c b/Modules/mmapmodule.c
+index ff86c44..40006a4 100644
+--- a/Modules/mmapmodule.c
++++ b/Modules/mmapmodule.c
+@@ -62,6 +62,13 @@ my_getallocationgranularity (void)
+ 
+ #endif
+ 
++#if defined(_DEBUG) || defined(__MINGW32__)
++/* Don't use structured exception handling on Windows if this is defined.
++   MingW, AFAIK, doesn't support it.
++*/
++#define DONT_USE_SEH
++#endif
++
+ #ifdef UNIX
+ #include <sys/mman.h>
+ #include <sys/stat.h>

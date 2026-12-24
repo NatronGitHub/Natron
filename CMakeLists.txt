@@ -303,6 +303,18 @@ else()
         cmake_policy(PUSH)
         cmake_policy(SET CMP0148 OLD)
     endif()
+    # Those modules take the newest Python they find, not the one found above (on Windows,
+    # MSYS2's Python next to the package repository's natron_python3.13, which PySide2 is built
+    # for): give them that one, unless they are set.
+    list(LENGTH Python3_LIBRARIES _natron_py_libs)
+    list(LENGTH Python3_INCLUDE_DIRS _natron_py_incs)
+    if(Python3_EXECUTABLE AND _natron_py_libs EQUAL 1 AND _natron_py_incs EQUAL 1)
+        set(PYTHON_EXECUTABLE "${Python3_EXECUTABLE}" CACHE FILEPATH "Python interpreter (FindPythonInterp)")
+        set(PYTHON_LIBRARY "${Python3_LIBRARIES}" CACHE FILEPATH "Python library (FindPythonLibs)")
+        set(PYTHON_INCLUDE_DIR "${Python3_INCLUDE_DIRS}" CACHE PATH "Python headers (FindPythonLibs)")
+    endif()
+    unset(_natron_py_libs)
+    unset(_natron_py_incs)
     find_package(Shiboken2 5.15 CONFIG QUIET COMPONENTS libshiboken2 shiboken2)
     find_package(PySide2 5.15 CONFIG QUIET COMPONENTS pyside2)
     if(POLICY CMP0148)
@@ -316,6 +328,17 @@ else()
     elseif(NOT Shiboken2_FOUND OR NOT PySide2_FOUND)
         message(FATAL_ERROR "Found only one of the Shiboken2 (${Shiboken2_FOUND}) and PySide2 (${PySide2_FOUND}) "
             "CMake config packages: set Shiboken2_DIR and PySide2_DIR to matching installs.")
+    endif()
+    # Shiboken2Config checks only the major version when Shiboken2 uses the limited API, and keeps
+    # the PYTHON_* cache entries of an earlier configure: with another Python, Natron would load
+    # two Python libraries.
+    if(Shiboken2_FOUND AND DEFINED SHIBOKEN_PYTHON_VERSION_MINOR
+       AND NOT "${SHIBOKEN_PYTHON_VERSION_MAJOR}.${SHIBOKEN_PYTHON_VERSION_MINOR}" STREQUAL
+               "${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}")
+        message(FATAL_ERROR "Shiboken2 is built for Python "
+            "${SHIBOKEN_PYTHON_VERSION_MAJOR}.${SHIBOKEN_PYTHON_VERSION_MINOR}, but Python "
+            "${Python3_VERSION} (${Python3_EXECUTABLE}) was found: configure a new build directory "
+            "with -DPython3_EXECUTABLE=<python${SHIBOKEN_PYTHON_VERSION_MAJOR}.${SHIBOKEN_PYTHON_VERSION_MINOR}>.")
     endif()
     set(QT_VERSION_MAJOR 5)
     set(PYSIDE_VERSION_MAJOR 2)

@@ -1,0 +1,119 @@
+From a2c8428f82f16bce14df9849defea5a4c1e0772b Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=D0=90=D0=BB=D0=B5=D0=BA=D1=81=D0=B5=D0=B9?=
+ <alexey.pawlow@gmail.com>
+Date: Thu, 17 Jun 2021 18:51:19 +0530
+Subject: [PATCH 008/N] build: add MINGW support for posixmodule
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Also, build `nt` module instead of `posix` when compiling
+with MINGW.
+
+Co-authored-by: Naveen M K <naveen521kk@gmail.com>
+Co-authored-by: Алексей <alexey.pawlow@gmail.com>
+---
+ Modules/Setup.bootstrap.in |  2 +-
+ Modules/posixmodule.c      | 34 ++++++++++++++++++++++++++++++----
+ configure.ac               |  8 ++++++++
+ 3 files changed, 39 insertions(+), 5 deletions(-)
+
+diff --git a/Modules/Setup.bootstrap.in b/Modules/Setup.bootstrap.in
+index aa4e60e..7d1929a 100644
+--- a/Modules/Setup.bootstrap.in
++++ b/Modules/Setup.bootstrap.in
+@@ -8,7 +8,7 @@
+ # module C APIs are used in core
+ atexit atexitmodule.c
+ faulthandler faulthandler.c
+-posix posixmodule.c
++@MODULE_POSIXMODULE_NAME@ posixmodule.c
+ _signal signalmodule.c
+ _tracemalloc _tracemalloc.c
+ _suggestions _suggestions.c
+diff --git a/Modules/posixmodule.c b/Modules/posixmodule.c
+index d342642..1ee9e2e 100644
+--- a/Modules/posixmodule.c
++++ b/Modules/posixmodule.c
+@@ -393,6 +393,32 @@ corresponding Unix manual entries for more information on calls.");
+ #  define HAVE_PIPE       1
+ #  define HAVE_FSYNC      1
+ #  define fsync _commit
++#elif defined(__MINGW32__)	/* GCC for windows hosts */
++/* getlogin is detected by configure on mingw-w64 */
++#  undef HAVE_GETLOGIN
++/* opendir is detected by configure on mingw-w64, and for some reason
++things don't work as expected. For example, os.listdir always returns
++the cwd's directory listing instead of the one specified. By 
++un-defining, this, os.listdir will use the one which uses native
++windows API. */
++#  undef HAVE_OPENDIR
++/*#    define HAVE_GETCWD     1 - detected by configure*/
++#  define HAVE_GETPPID    1
++#  define HAVE_GETLOGIN   1
++#  define HAVE_SPAWNV     1
++#  define HAVE_WSPAWNV    1
++#  define HAVE_WEXECV     1
++/*#    define HAVE_EXECV	     1 - detected by configure*/
++#  define HAVE_PIPE	     1
++#  define HAVE_POPEN	     1
++#  define HAVE_SYSTEM	   1
++#  define HAVE_CWAIT      1
++#  define HAVE_FSYNC      1
++#  define fsync _commit
++#  include <winioctl.h>
++#  ifndef _MAX_ENV
++#    define _MAX_ENV	32767
++#  endif
+ #endif  /* ! __WATCOMC__ || __QNX__ */
+ 
+ /*[clinic input]
+@@ -470,7 +496,7 @@ extern char        *ctermid_r(char *);
+ #  endif
+ #endif
+ 
+-#ifdef _MSC_VER
++#ifdef MS_WINDOWS
+ #  ifdef HAVE_DIRECT_H
+ #    include <direct.h>
+ #  endif
+@@ -481,7 +507,7 @@ extern char        *ctermid_r(char *);
+ #    include <process.h>
+ #  endif
+ #  include <malloc.h>
+-#endif /* _MSC_VER */
++#endif /* MS_WINDOWS */
+ 
+ #ifndef MAXPATHLEN
+ #  if defined(PATH_MAX) && PATH_MAX > 1024
+@@ -1657,9 +1683,9 @@ _Py_Sigset_Converter(PyObject *obj, void *addr)
+ */
+ #include <crt_externs.h>
+ #define USE_DARWIN_NS_GET_ENVIRON 1
+-#elif !defined(_MSC_VER) && (!defined(__WATCOMC__) || defined(__QNX__) || defined(__VXWORKS__))
++#elif !defined(MS_WINDOWS) && (!defined(__WATCOMC__) || defined(__QNX__) || defined(__VXWORKS__))
+ extern char **environ;
+-#endif /* !_MSC_VER */
++#endif /* !MS_WINDOWS */
+ 
+ static PyObject *
+ convertenviron(void)
+diff --git a/configure.ac b/configure.ac
+index 8af60af..ca1f08d 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -908,6 +908,14 @@ then
+             [Define to include mbstate_t for mbrtowc])
+ fi
+ 
++AC_MSG_CHECKING([for posixmodule name])
++AC_SUBST(MODULE_POSIXMODULE_NAME)
++case $host in
++  *-*-mingw*)	MODULE_POSIXMODULE_NAME=nt;;
++  *)		MODULE_POSIXMODULE_NAME=posix;;
++esac
++AC_MSG_RESULT([$MODULE_POSIXMODULE_NAME])
++
+ # Record the configure-time value of MACOSX_DEPLOYMENT_TARGET,
+ # it may influence the way we can build extensions, so distutils
+ # needs to check it

@@ -2,7 +2,7 @@
 
 pkgname="${MINGW_PACKAGE_PREFIX}-natron-build-deps-qt5"
 pkgver=2026.11
-pkgrel=1
+pkgrel=2
 pkgdesc="Minimal package set for building Natron installer with QT5"
 url="https://natrongithub.github.io/"
 arch=("any")
@@ -14,8 +14,12 @@ depends=(
   "${MINGW_PACKAGE_PREFIX}-cc"
   # Natron deps
   "${MINGW_PACKAGE_PREFIX}-qt5-base"
-  "${MINGW_PACKAGE_PREFIX}-pyside2"
-  "${MINGW_PACKAGE_PREFIX}-shiboken2"
+  # Python 3.13, the VFX Reference Platform CY2027's, and the PySide2 and Shiboken2 built for it
+  # (mingw-w64-python3.13, mingw-w64-pyside2), which conflict with MSYS2's pyside2 and shiboken2.
+  # MSYS2's own Python stays installed for the build tools (Sphinx).
+  "${MINGW_PACKAGE_PREFIX}-natron_python3.13"
+  "${MINGW_PACKAGE_PREFIX}-natron_pyside2"
+  "${MINGW_PACKAGE_PREFIX}-natron_shiboken2"
   # Clang and llvm-tools are needed by shiboken2 for now because shiboken2 can't seem to find g++. It appears
   # shiboken2 includes hard-coded paths to the g++ binary that is used when shiboken2 is built for msys2.
   # Remove this dependency when the shiboken2 package is fixed so it works w/o clang or updates its pkg deps.
@@ -25,7 +29,8 @@ depends=(
   # https://github.com/msys2/MINGW-packages/commit/bcd8653c7acb7a5273542d535802d957d8b840f2
   "${MINGW_PACKAGE_PREFIX}-clang"
   "${MINGW_PACKAGE_PREFIX}-llvm-tools"
-  "${MINGW_PACKAGE_PREFIX}-python-qtpy"
+  # (no python-qtpy: MSYS2's is for MSYS2's Python; the installers put qtpy into the bundled Python,
+  # BUNDLED_PYTHON_REQUIREMENTS in tools/jenkins/common.sh)
   "${MINGW_PACKAGE_PREFIX}-natron-build-deps-common"
 )
 

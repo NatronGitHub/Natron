@@ -1,0 +1,48 @@
+From 367736a37e9fa471155b953a0c16d6ec12df6520 Mon Sep 17 00:00:00 2001
+From: Christoph Reiter <reiter.christoph@gmail.com>
+Date: Tue, 6 Jan 2026 12:45:54 +0100
+Subject: [PATCH 012/N] build: Add dynload_win support for MinGW
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-authored-by: Алексей <alexey.pawlow@gmail.com>
+---
+ Makefile.pre.in | 6 ++++++
+ configure.ac    | 6 ++++++
+ 2 files changed, 12 insertions(+)
+
+diff --git a/Makefile.pre.in b/Makefile.pre.in
+index 15e91df..517dad1 100644
+--- a/Makefile.pre.in
++++ b/Makefile.pre.in
+@@ -1749,6 +1749,12 @@ Python/dynload_hpux.o: $(srcdir)/Python/dynload_hpux.c Makefile
+ 		-DSHLIB_EXT='"$(EXT_SUFFIX)"' \
+ 		-o $@ $(srcdir)/Python/dynload_hpux.c
+ 
++Python/dynload_win.o: $(srcdir)/Python/dynload_win.c Makefile
++	$(CC) -c $(PY_CORE_CFLAGS) \
++		-DPYD_PLATFORM_TAG='"$(PYD_PLATFORM_TAG)"' \
++		-DPY3_DLLNAME='L"$(DLLLIBRARY)"' \
++		-o $@ $(srcdir)/Python/dynload_win.c
++
+ Python/sysmodule.o: $(srcdir)/Python/sysmodule.c Makefile $(srcdir)/Include/pydtrace.h
+ 	$(CC) -c $(PY_CORE_CFLAGS) \
+ 		-DABIFLAGS='"$(ABIFLAGS)"' \
+diff --git a/configure.ac b/configure.ac
+index afe3231..ff8f90e 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -5325,6 +5325,12 @@ then
+ 	fi
+ 	;;
+ 	esac
++	case $host in
++	*-*-mingw*)
++    DYNLOADFILE="dynload_win.o"
++    extra_machdep_objs="$extra_machdep_objs PC/dl_nt.o"
++    ;;
++	esac
+ fi
+ AC_MSG_RESULT([$DYNLOADFILE])
+ if test "$DYNLOADFILE" != "dynload_stub.o"
