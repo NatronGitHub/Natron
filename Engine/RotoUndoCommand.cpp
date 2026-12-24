@@ -701,7 +701,8 @@ MoveTangentUndoCommand::MoveTangentUndoCommand(const RotoPaintInteractPtr& roto,
                                                double time,
                                                const BezierCPPtr & cp,
                                                bool left,
-                                               bool breakTangents)
+                                               bool breakTangents,
+                                               bool symmetric)
     : UndoCommand()
     , _firstRedoCalled(false)
     , _roto(roto)
@@ -714,6 +715,7 @@ MoveTangentUndoCommand::MoveTangentUndoCommand(const RotoPaintInteractPtr& roto,
     , _shapes()
     , _left(left)
     , _breakTangents(breakTangents)
+    , _symmetric(symmetric)
 {
     roto->getSelection(&_selectedCurves, &_selectedPoints);
     // the whole shape: with auto-keying, a move at a frame without a keyframe adds one to every point of the shape
@@ -855,7 +857,7 @@ MoveTangentUndoCommand::redo()
     bool autoKeying = roto->getContext()->isAutoKeyingEnabled();
 
 
-    dragTangent( _time, *cp, *fp, transform, _dx, _dy, false, _left, autoKeying, _breakTangents, _tangentBeingDragged->isFeatherPoint() );
+    dragTangent( _time, *cp, *fp, transform, _dx, _dy, _symmetric, _left, autoKeying, _breakTangents, _tangentBeingDragged->isFeatherPoint() );
 
 
     if (_firstRedoCalled) {
@@ -878,7 +880,7 @@ MoveTangentUndoCommand::mergeWith(const UndoCommandPtr &other)
         return false;
     }
     if ( (mvCmd->_tangentBeingDragged != _tangentBeingDragged) || (mvCmd->_left != _left) || (mvCmd->_featherLinkEnabled != _featherLinkEnabled)
-         || ( mvCmd->_rippleEditEnabled != _rippleEditEnabled) ) {
+         || ( mvCmd->_rippleEditEnabled != _rippleEditEnabled) || (mvCmd->_symmetric != _symmetric) ) {
         return false;
     }
     _dx += mvCmd->_dx;

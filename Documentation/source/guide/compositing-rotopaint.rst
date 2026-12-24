@@ -60,7 +60,9 @@ In the following example we mask the person in the picture:
    the Viewer: select the Bezier tool.
 7. Draw the Bezier directly in the Viewer. Click to add a sharp (cusp) point, or
    click and drag to add a smooth point and pull out its tangents.
-8. Close the Bezier by clicking its first point or by pressing :kbd:`Enter`:
+8. Close the Bezier by clicking its first point or by pressing :kbd:`Enter`
+   (drag from the first point, instead of clicking it, to close the shape and
+   pull out the tangents of that point too):
 
 .. image:: _images/compositing-rotopaint_02.png
 
@@ -133,7 +135,8 @@ Drawing shapes
 
 - **Bezier**: click to add points, click and drag to set the tangents of the
   new point. Click the first point, or press :kbd:`Enter` or :kbd:`Esc`, to
-  close the shape. Selecting another tool also closes it.
+  close the shape; drag from the first point to close it and set the tangents
+  of that point. Selecting another tool also closes it.
 - **Ellipse** and **Rectangle**: click and drag. Hold :kbd:`Shift` to draw a
   circle or a square, and :kbd:`Ctrl` (:kbd:`Cmd` on macOS) to draw from the
   center.

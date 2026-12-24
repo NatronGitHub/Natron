@@ -299,7 +299,8 @@ public:
                            double time,
                            const BezierCPPtr & cp,
                            bool left,
-                           bool breakTangents);
+                           bool breakTangents,
+                           bool symmetric = false);
 
     virtual ~MoveTangentUndoCommand();
 
@@ -321,6 +322,7 @@ private:
     BezierShapeStates _shapes; //< the shape of the point before the move
     bool _left;
     bool _breakTangents;
+    bool _symmetric; //< both tangents move, by opposite amounts, as when a point is drawn
 };
 
 

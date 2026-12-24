@@ -420,6 +420,9 @@ enum EventStateEnum
     eEventStateDraggingControlPoint,
     eEventStateDraggingSelectedControlPoints,
     eEventStateBuildingBezierControlPointTangent,
+    // a press on the first point of the Bezier being drawn closed it: until the pen is released, a drag sets the
+    // tangents of that point, as for the other points, and the release finishes the shape
+    eEventStateClosingBezierTangent,
     eEventStateBuildingEllipse,
     eEventStateBuildingRectangle,
     eEventStateDraggingLeftTangent,

@@ -2830,17 +2830,15 @@ RotoPaint::onOverlayPenDown(double time,
                 if ( ( x >= (pos.x() - cpSelectionTolerance) ) && ( x <= (pos.x() + cpSelectionTolerance) ) &&
                      ( y >= (pos.y() - cpSelectionTolerance) ) && ( y <= (pos.y() + cpSelectionTolerance) ) ) {
                     if ( it == cps.begin() ) {
+                        // Close the shape, and let a drag set the tangents of its first point, as for the other
+                        // points: the shape is finished, and the selection tool selected, on pen up (#653)
                         pushUndoCommand( new OpenCloseUndoCommand(_imp->ui, _imp->ui->builtBezier) );
-
-                        _imp->ui->builtBezier.reset();
-
-                        _imp->ui->selectedCps.clear();
-                        _imp->ui->setCurrentTool( _imp->ui->selectAllAction.lock() );
-
-                        // continue editing the tangent
-
-                        //->ui->tangentBeingDragged = *it;
-                        //_imp->ui->state = eEventStateDraggingRightTangent;
+                        _imp->ui->tangentBeingDragged = *it;
+                        _imp->ui->state = eEventStateClosingBezierTangent;
+                        // the first point selected, so that the overlay draws the tangents being dragged
+                        _imp->ui->setSelection( _imp->ui->builtBezier,
+                                                std::make_pair( *it, _imp->ui->builtBezier->getFeatherPointAtIndex(0) ) );
+                        _imp->ui->lastMousePos = pos;
                     } else {
                         BezierCPPtr fp = _imp->ui->builtBezier->getFeatherPointAtIndex(i);
                         assert(fp);
@@ -3181,6 +3179,15 @@ RotoPaint::onOverlayPenMotion(double time,
         didSomething = true;
         break;
     }
+    case eEventStateClosingBezierTangent: {
+        assert(_imp->ui->tangentBeingDragged);
+        // both tangents of the first point, by opposite amounts, as eEventStateBuildingBezierControlPointTangent
+        pushUndoCommand( new MoveTangentUndoCommand(_imp->ui, dx, dy, time, _imp->ui->tangentBeingDragged,
+                                                    /*left=*/ false, /*breakTangents=*/ false, /*symmetric=*/ true) );
+        _imp->ui->evaluateOnPenUp = true;
+        didSomething = true;
+        break;
+    }
     case eEventStateBuildingEllipse: {
         bool fromCenter = _imp->ui->ctrlDown > 0;
         bool constrained = _imp->ui->shiftDown > 0;
@@ -3430,6 +3437,13 @@ RotoPaint::onOverlayPenUp(double /*time*/,
     }
 
     bool ret = false;
+    if (_imp->ui->state == eEventStateClosingBezierTangent) {
+        // the shape closed on pen down is finished (#653)
+        _imp->ui->builtBezier.reset();
+        _imp->ui->selectedCps.clear();
+        _imp->ui->setCurrentTool( _imp->ui->selectAllAction.lock() );
+        ret = true;
+    }
     _imp->ui->tangentBeingDragged.reset();
     _imp->ui->bezierBeingDragged.reset();
     _imp->ui->cpBeingDragged.first.reset();
