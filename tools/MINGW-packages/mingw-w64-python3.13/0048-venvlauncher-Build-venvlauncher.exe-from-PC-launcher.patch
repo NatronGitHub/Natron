@@ -1,0 +1,186 @@
+From c400b02ccf3c2521c317417b3eaa8d955da98185 Mon Sep 17 00:00:00 2001
+From: Christoph Reiter <reiter.christoph@gmail.com>
+Date: Sun, 25 Jul 2021 16:53:35 +0200
+Subject: [PATCH 048/N] venvlauncher: Build venvlauncher.exe from
+ PC/launcher.c
+
+- Use function available in original msvcrt.dll
+  _wdupenv_s -> _wgetenv_s
+  fread_s -> fread
+- Add a test for checking the new launchers
+---
+ Makefile.pre.in  | 23 ++++++++++++++++++++---
+ PC/launcher.c    | 29 +++++++++++++++++------------
+ PC/pylauncher.rc | 18 +++++++++---------
+ 3 files changed, 46 insertions(+), 24 deletions(-)
+
+diff --git a/Makefile.pre.in b/Makefile.pre.in
+index 7ebaed6..6293210 100644
+--- a/Makefile.pre.in
++++ b/Makefile.pre.in
+@@ -170,6 +170,7 @@ BINLIBDEST=	@BINLIBDEST@
+ LIBDEST=	$(SCRIPTDIR)/python$(VERSION)$(ABI_THREAD)
+ INCLUDEPY=	$(INCLUDEDIR)/python$(LDVERSION)
+ CONFINCLUDEPY=	$(CONFINCLUDEDIR)/python$(LDVERSION)
++VENVLAUNCHERDIR=	$(BINLIBDEST)/venv/scripts/nt
+ 
+ # Symbols used for using shared libraries
+ SHLIB_SUFFIX=	@SHLIB_SUFFIX@
+@@ -305,6 +306,8 @@ LIBOBJS=	@LIBOBJS@
+ PYTHON=		python$(EXE)
+ BUILDPYTHON=	python$(BUILDEXE)
+ BUILDPYTHONW=	pythonw$(BUILDEXE)
++BUILDVENVLAUNCHER=	venvlauncher$(BUILDEXE)
++BUILDVENVWLAUNCHER=	venvwlauncher$(BUILDEXE)
+ 
+ HOSTRUNNER= @HOSTRUNNER@
+ 
+@@ -712,7 +715,7 @@ list-targets:
+ 	@grep -E '^[A-Za-z][-A-Za-z0-9]+:' Makefile | awk -F : '{print $$1}'
+ 
+ .PHONY: build_all
+-build_all:	check-clean-src check-app-store-compliance $(BUILDPYTHON) $(BUILDPYTHONW) platform sharedmods \
++build_all:	check-clean-src check-app-store-compliance $(BUILDPYTHON) $(BUILDPYTHONW) $(BUILDVENVLAUNCHER) $(BUILDVENVWLAUNCHER) platform sharedmods \
+ 		gdbhooks Programs/_testembed scripts checksharedmods rundsymutil
+ 
+ .PHONY: build_wasm
+@@ -902,6 +905,12 @@ pythonw_exe.o: $(srcdir)/PC/pythonw_exe.rc
+ python_nt.o: $(srcdir)/PC/python_nt.rc
+ 	$(WINDRES) $(RCFLAGS) -DORIGINAL_FILENAME=\\\"$(DLLLIBRARY)\\\" -I$(srcdir)/Include -I$(srcdir)/PC -I. $(srcdir)/PC/python_nt.rc $@
+ 
++venvlauncher.o: $(srcdir)/PC/pylauncher.rc
++	$(WINDRES) $(RCFLAGS) -DPY_ICON -I$(srcdir)/Include -I$(srcdir)/PC -I. $(srcdir)/PC/pylauncher.rc $@
++
++venvwlauncher.o: $(srcdir)/PC/pylauncher.rc
++	$(WINDRES) $(RCFLAGS) -DPYW_ICON -I$(srcdir)/Include -I$(srcdir)/PC -I. $(srcdir)/PC/pylauncher.rc $@
++
+ $(BUILDPYTHONW): Programs/python.o $(LIBRARY) $(LDLIBRARY) $(PY3LIBRARY) pythonw_exe.o
+ 	$(LINKCC) $(PY_CORE_LDFLAGS) $(LINKFORSHARED) -municode -mwindows -o $@ Programs/python.o $(BLDLIBRARY) $(LIBS) $(MODLIBS) $(SYSLIBS) pythonw_exe.o
+ 
+@@ -909,6 +918,12 @@ $(BUILDPYTHONW): Programs/python.o $(LIBRARY) $(LDLIBRARY) $(PY3LIBRARY) pythonw
+ $(BUILDPYTHON):	Programs/python.o $(LINK_PYTHON_DEPS) python_exe.o
+ 	$(LINKCC) $(PY_CORE_LDFLAGS) $(LINKFORSHARED) -municode -o $@ Programs/python.o $(LINK_PYTHON_OBJS) $(LIBS) $(MODLIBS) $(SYSLIBS) python_exe.o
+ 
++$(BUILDVENVLAUNCHER): $(BUILDPYTHON) venvlauncher.o  $(srcdir)/PC/launcher.c
++	$(LINKCC) -D_CONSOLE -DVENV_REDIRECT $(PY_STDMODULE_CFLAGS) -municode -static -static-libgcc -static-libstdc++ venvlauncher.o $(srcdir)/PC/launcher.c -o $@ -lversion
++
++$(BUILDVENVWLAUNCHER): $(BUILDPYTHONW) venvwlauncher.o  $(srcdir)/PC/launcher.c
++	$(LINKCC) -D_WINDOWS -DVENV_REDIRECT $(PY_STDMODULE_CFLAGS) -mwindows -municode -static -static-libgcc -static-libstdc++ venvwlauncher.o $(srcdir)/PC/launcher.c -o $@ -lversion
++
+ platform: $(PYTHON_FOR_BUILD_DEPS) pybuilddir.txt
+ 	$(RUNSHARED) $(PYTHON_FOR_BUILD) -c 'import sys ; from sysconfig import get_platform ; print("%s-%d.%d" % (get_platform(), *sys.version_info[:2]))' >platform
+ 
+@@ -2226,7 +2241,7 @@ sharedinstall: all
+ # This goes into $(exec_prefix)
+ .PHONY: altbininstall
+ altbininstall: $(BUILDPYTHON) @FRAMEWORKPYTHONW@
+-	@for i in $(BINDIR) $(LIBDIR); \
++	@for i in $(BINDIR) $(LIBDIR) $(VENVLAUNCHERDIR); \
+ 	do \
+ 		if test ! -d $(DESTDIR)$$i; then \
+ 			echo "Creating directory $$i"; \
+@@ -2238,6 +2253,8 @@ altbininstall: $(BUILDPYTHON) @FRAMEWORKPYTHONW@
+ 		$(INSTALL_PROGRAM) $(BUILDPYTHON) $(DESTDIR)$(BINDIR)/python$(LDVERSION)$(EXE); \
+ 		$(INSTALL_PROGRAM) $(BUILDPYTHONW) $(DESTDIR)$(BINDIR)/python3w$(EXE); \
+ 		$(INSTALL_PROGRAM) $(BUILDPYTHONW) $(DESTDIR)$(BINDIR)/python$(LDVERSION)w$(EXE); \
++		$(INSTALL_PROGRAM) $(BUILDVENVLAUNCHER) $(DESTDIR)$(VENVLAUNCHERDIR)/$(BUILDVENVLAUNCHER); \
++		$(INSTALL_PROGRAM) $(BUILDVENVWLAUNCHER) $(DESTDIR)$(VENVLAUNCHERDIR)/$(BUILDVENVWLAUNCHER); \
+ 	else \
+ 		$(INSTALL_PROGRAM) $(STRIPFLAG) Mac/pythonw $(DESTDIR)$(BINDIR)/python$(LDVERSION)$(EXE); \
+ 	fi
+@@ -2384,7 +2401,7 @@ LIBSUBDIRS=	asyncio \
+ 		turtledemo \
+ 		unittest \
+ 		urllib \
+-		venv venv/scripts venv/scripts/common venv/scripts/posix \
++		venv venv/scripts venv/scripts/common venv/scripts/posix venv/scripts/nt \
+ 		wsgiref \
+ 		$(XMLLIBSUBDIRS) \
+ 		xmlrpc \
+diff --git a/PC/launcher.c b/PC/launcher.c
+index 8e60ab9..796bf73 100644
+--- a/PC/launcher.c
++++ b/PC/launcher.c
+@@ -924,7 +924,7 @@ static COMMAND path_command;
+ static COMMAND * find_on_path(wchar_t * name)
+ {
+     wchar_t * pathext;
+-    size_t    varsize;
++    size_t    requiredSize;
+     wchar_t * context = NULL;
+     wchar_t * extension;
+     COMMAND * result = NULL;
+@@ -941,18 +941,23 @@ static COMMAND * find_on_path(wchar_t * name)
+     }
+     else {
+         /* No extension - search using registered extensions. */
+-        rc = _wdupenv_s(&pathext, &varsize, L"PATHEXT");
+-        if (rc == 0) {
+-            extension = wcstok_s(pathext, L";", &context);
+-            while (extension) {
+-                len = SearchPathW(NULL, name, extension, MSGSIZE, path_command.value, NULL);
+-                if (len) {
+-                    result = &path_command;
+-                    break;
++        _wgetenv_s(&requiredSize, NULL, 0, L"PATHEXT");
++        if (requiredSize > 0) {
++            pathext = (wchar_t *)malloc(requiredSize * sizeof(wchar_t));
++            /* No extension - search using registered extensions. */
++            rc = _wgetenv_s(&requiredSize, pathext, requiredSize, L"PATHEXT");
++            if (rc == 0) {
++                extension = wcstok_s(pathext, L";", &context);
++                while (extension) {
++                    len = SearchPathW(NULL, name, extension, MSGSIZE, path_command.value, NULL);
++                    if (len) {
++                        result = &path_command;
++                        break;
++                    }
++                    extension = wcstok_s(NULL, L";", &context);
+                 }
+-                extension = wcstok_s(NULL, L";", &context);
++                free(pathext);
+             }
+-            free(pathext);
+         }
+     }
+     return result;
+@@ -1913,7 +1918,7 @@ process(int argc, wchar_t ** argv)
+         if (_wfopen_s(&f, venv_cfg_path, L"r")) {
+             error(RC_BAD_VENV_CFG, L"Cannot read '%ls'", venv_cfg_path);
+         }
+-        cb = fread_s(buffer, sizeof(buffer), sizeof(buffer[0]),
++        cb = fread(buffer, sizeof(buffer[0]),
+                      sizeof(buffer) / sizeof(buffer[0]), f);
+         fclose(f);
+ 
+diff --git a/PC/pylauncher.rc b/PC/pylauncher.rc
+index 1186264..3926e8a 100644
+--- a/PC/pylauncher.rc
++++ b/PC/pylauncher.rc
+@@ -12,17 +12,17 @@
+ 1 RT_MANIFEST "python.manifest"
+ 
+ #if defined(PY_ICON)
+-1 ICON DISCARDABLE "icons\python.ico"
++1 ICON DISCARDABLE "icons/python.ico"
+ #elif defined(PYW_ICON)
+-1 ICON DISCARDABLE "icons\pythonw.ico"
++1 ICON DISCARDABLE "icons/pythonw.ico"
+ #else
+-1 ICON DISCARDABLE "icons\launcher.ico" 
+-2 ICON DISCARDABLE "icons\py.ico" 
+-3 ICON DISCARDABLE "icons\pyc.ico" 
+-4 ICON DISCARDABLE "icons\pyd.ico" 
+-5 ICON DISCARDABLE "icons\python.ico"
+-6 ICON DISCARDABLE "icons\pythonw.ico"
+-7 ICON DISCARDABLE "icons\setup.ico" 
++1 ICON DISCARDABLE "icons/launcher.ico"
++2 ICON DISCARDABLE "icons/py.ico" 
++3 ICON DISCARDABLE "icons/pyc.ico" 
++4 ICON DISCARDABLE "icons/pyd.ico" 
++5 ICON DISCARDABLE "icons/python.ico"
++6 ICON DISCARDABLE "icons/pythonw.ico"
++7 ICON DISCARDABLE "icons/setup.ico" 
+ #endif
+ 
+ 1 USAGE "launcher-usage.txt"
