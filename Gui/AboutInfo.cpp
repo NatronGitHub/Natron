@@ -27,6 +27,7 @@
 #include <algorithm>
 
 #include <QtCore/QByteArray>
+#include <QtCore/QRegularExpression>
 
 NATRON_NAMESPACE_ENTER
 
@@ -136,6 +137,46 @@ bugReportUrl(const VersionInfo& info,
             shorten(natron.size() >= os.size() ? &natron : &os, excess / 9);
         }
     }
+}
+
+QString
+stripHtmlComments(const QString& markdown)
+{
+    // (a comment on lines of its own leaves an empty line, which Markdown ignores)
+    static const QRegularExpression comment( QString::fromUtf8("<!--.*?-->"),
+                                             QRegularExpression::DotMatchesEverythingOption );
+    QString text = markdown;
+
+    return text.remove(comment);
+}
+
+QString
+linkIssueReferences(const QString& markdown)
+{
+    // #123, Natron#123 and openfx-misc#123 (the repositories of NatronGitHub), not after a letter, a digit, '_', '/',
+    // '#', '[' or '&': not in a URL (issues/504#issuecomment-1), a link text ([#5](...)) or an HTML entity (&#35;).
+    // A heading has a space after its #s.
+    static const QRegularExpression reference( QString::fromUtf8("(?<![\\w/#\\[&])(?:(Natron|openfx(?:-[a-z]+)?)#|#)([0-9]+)\\b") );
+    QString text;
+    int last = 0;
+    QRegularExpressionMatchIterator it = reference.globalMatch(markdown);
+    while ( it.hasNext() ) {
+        const QRegularExpressionMatch match = it.next();
+        const QString repository = match.captured(1).isEmpty() ? QString::fromUtf8("Natron") : match.captured(1);
+        text += markdown.mid(last, match.capturedStart() - last);
+        text += QString::fromUtf8("[%1](https://github.com/NatronGitHub/%2/issues/%3)")
+                .arg( match.captured(0), repository, match.captured(2) );
+        last = match.capturedEnd();
+    }
+    text += markdown.mid(last);
+
+    return text;
+}
+
+QString
+changelogMarkdown(const QString& changelog)
+{
+    return linkIssueReferences( stripHtmlComments(changelog) );
 }
 } // namespace AboutInfo
 

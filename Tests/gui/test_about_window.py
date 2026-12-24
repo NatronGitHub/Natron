@@ -129,3 +129,44 @@ with open(os.environ["NATRON_TEST_BUG_FORM"], encoding="utf-8") as f:
     ids = [line.split(":", 1)[1].strip() for line in f if line.strip().startswith("id:")]
 for name in ("natron-version", "os-version", "system-specs"):
     check(name in ids, "the bug report form has no field %r: %r" % (name, ids))
+
+
+# the Changelog tab and the README of the Third-Party components tab show their Markdown formatted: headings, links
+# (issue references included), no HTML comment and no "#" or "- " of the Markdown source
+def tab_widget(window, label):
+    tabs = find_widgets(lambda w: isinstance(w, QtWidgets.QTabWidget) and window.isAncestorOf(w))
+    check(len(tabs) == 1, "%d tab widgets in the About window" % len(tabs))
+    labels = [tabs[0].tabText(i) for i in range(tabs[0].count())]
+    check(label in labels, "no tab %r: %r" % (label, labels))
+    return tabs[0].widget(labels.index(label))
+
+
+documents = {}
+
+
+def read_documents(window):
+    changelog = tab_widget(window, "Changelog")
+    check(changelog.openExternalLinks(), "the Changelog tab does not open its links in the web browser")
+    documents["changelog"] = (changelog.document().toPlainText(), changelog.document().toHtml())
+    container = tab_widget(window, "Third-Party components")
+    browsers = find_widgets(lambda w: isinstance(w, QtWidgets.QTextBrowser) and container.isAncestorOf(w))
+    check(len(browsers) == 1, "%d text browsers in the Third-Party components tab" % len(browsers))
+    check(browsers[0].openExternalLinks(), "the Third-Party components tab does not open its links in the web browser")
+    documents["readme"] = (browsers[0].document().toPlainText(), browsers[0].document().toHtml())
+
+
+with_about_window(read_documents)
+plain, html = documents["changelog"]
+check(plain.strip(), "the Changelog tab is empty")
+check("<!--" not in plain and "<!--" not in html, "the Changelog tab shows the HTML comment")
+check(not [l for l in plain.splitlines() if l.startswith("#") or l.startswith("- ")],
+      "the Changelog tab shows Markdown source: %r" % [l for l in plain.splitlines() if l.startswith(("#", "- "))][:5])
+check("<h1" in html and "<h2" in html and "<h3" in html, "the Changelog tab has no headings")
+check("History" in plain and "Version 2.6.0" in plain, "the Changelog tab has no History or Version 2.6.0")
+check('href="https://github.com/NatronGitHub/Natron/issues/' in html, "the Changelog tab has no link to an issue")
+check('href="https://github.com/NatronGitHub/openfx-misc/issues/' in html,
+      "the Changelog tab has no link to an openfx-misc issue")
+plain, html = documents["readme"]  # (the README is selected when the window opens)
+check("Main components" in plain and "<h1" in html, "the README of the third-party components has no heading")
+check('href="https://' in html, "the README of the third-party components has no link")
+check(not [l for l in plain.splitlines() if l.startswith(("#", "* "))], "the README shows Markdown source")

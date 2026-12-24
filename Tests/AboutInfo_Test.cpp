@@ -33,7 +33,7 @@
 #include "Gui/AboutInfo.h"
 
 // The texts of the About window that need no widget (Gui/AboutInfo.cpp): the version information of
-// "Copy version info" and the URL of "Report a bug...". The About window's own test is Tests/gui/test_about_window.py.
+// "Copy version info", the URL of "Report a bug..." and the Markdown of the Changelog tab. The About window's own test is Tests/gui/test_about_window.py.
 
 NATRON_NAMESPACE_USING
 
@@ -145,4 +145,44 @@ TEST(AboutInfo, BugReportUrlLengthCap)
     const QString os = field(tiny, "os-version");
     EXPECT_TRUE( info.os.startsWith(os) );
     EXPECT_EQ(0, os.size() % 2);
+}
+
+// the HTML comments are removed; the rest stays
+TEST(AboutInfo, StripHtmlComments)
+{
+    EXPECT_EQ( QString::fromUtf8("\n# Known Bugs\n\ntext  after\n"),
+               AboutInfo::stripHtmlComments( QString::fromUtf8("<!--\nPull requests don't edit this file\n-->\n# Known Bugs\n\n"
+                                                               "text <!-- a -- b --> after<!---->\n") ) );
+    EXPECT_EQ( QString::fromUtf8("no comment <!- here\n"), AboutInfo::stripHtmlComments( QString::fromUtf8("no comment <!- here\n") ) );
+}
+
+// #123 (Natron), Natron#123 and openfx-misc#45 become links to their GitHub issues; headings, URL anchors, link texts and
+// HTML entities don't
+TEST(AboutInfo, LinkIssueReferences)
+{
+    EXPECT_EQ( QString::fromUtf8("- Python: new functions. "
+                                 "[#1745](https://github.com/NatronGitHub/Natron/issues/1745) "
+                                 "([#2](https://github.com/NatronGitHub/Natron/issues/2)), "
+                                 "[openfx-misc#45](https://github.com/NatronGitHub/openfx-misc/issues/45) "
+                                 "[Natron#7](https://github.com/NatronGitHub/Natron/issues/7) "
+                                 "[openfx#8](https://github.com/NatronGitHub/openfx/issues/8)\n"),
+               AboutInfo::linkIssueReferences( QString::fromUtf8("- Python: new functions. #1745 (#2), openfx-misc#45 Natron#7 openfx#8\n") ) );
+    const char* const unchanged[] = {
+        "## Version 2.6.0\n",
+        "# 1 heading\n",
+        "https://github.com/NatronGitHub/Natron/issues/504#issuecomment-1\n",
+        "see [#5](https://example.com/5)\n",
+        "&#35; C#2 a#3 _#4 /#5 ##6\n",
+        "#abc\n",
+    };
+    for (const char * text : unchanged) {
+        EXPECT_EQ( QString::fromUtf8(text), AboutInfo::linkIssueReferences( QString::fromUtf8(text) ) ) << text;
+    }
+}
+
+// the changelog: no comment, links to the issues
+TEST(AboutInfo, ChangelogMarkdown)
+{
+    EXPECT_EQ( QString::fromUtf8("\n# History\n\n- A fix. [#9](https://github.com/NatronGitHub/Natron/issues/9)\n"),
+               AboutInfo::changelogMarkdown( QString::fromUtf8("<!--\nsee #1\n-->\n# History\n\n- A fix. #9\n") ) );
 }

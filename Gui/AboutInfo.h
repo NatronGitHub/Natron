@@ -38,7 +38,7 @@ NATRON_NAMESPACE_ENTER
 /**
  * @brief The texts of the About window that need no widget (Qt Core only, so that the Tests program checks them):
  * the version information that "Copy version info" puts in the clipboard, the URL of a new bug report on GitHub
- * with that information filled in. AboutWindow gathers the information.
+ * with that information filled in, and the Markdown of the Changelog tab. AboutWindow gathers the information.
  **/
 namespace AboutInfo {
 /// The longest bug report URL that bugReportUrl() makes, in bytes: GitHub refuses much longer ones (414 URI Too Long).
@@ -66,6 +66,22 @@ QString toMarkdown(const VersionInfo& info);
  * the last details are left out (a last line says so), then the two one-line fields are shortened.
  **/
 QUrl bugReportUrl(const VersionInfo& info, int maxLength = kBugReportUrlMaxLength);
+
+/**
+ * @brief markdown without its HTML comments (<!-- ... -->), which a Markdown viewer would show as text.
+ **/
+QString stripHtmlComments(const QString& markdown);
+
+/**
+ * @brief markdown with its issue and pull request references (#123, openfx-misc#45) made links to GitHub, as on
+ * GitHub (where #123 is a Natron issue). Headings (a # followed by a space) and anchors in URLs are left alone.
+ **/
+QString linkIssueReferences(const QString& markdown);
+
+/**
+ * @brief The Markdown that the Changelog tab shows for CHANGELOG.md: without its comments, with its references as links.
+ **/
+QString changelogMarkdown(const QString& changelog);
 } // namespace AboutInfo
 
 NATRON_NAMESPACE_EXIT

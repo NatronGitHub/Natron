@@ -324,7 +324,8 @@ AboutWindow::AboutWindow(QWidget* parent)
     {
         QFile changelogFile( QString::fromUtf8(":CHANGELOG.md") );
         if ( changelogFile.open(QIODevice::ReadOnly | QIODevice::Text) ) {
-            _changelogText->setText( QString::fromUtf8( changelogFile.readAll() ) );
+            // formatted, with links to the issues (QTextEdit::setMarkdown(), GitHub dialect: links for URLs)
+            _changelogText->setMarkdown( AboutInfo::changelogMarkdown( QString::fromUtf8( changelogFile.readAll() ) ) );
         }
     }
     _tabWidget->addTab( _changelogText, tr("Changelog") );
@@ -340,7 +341,8 @@ AboutWindow::AboutWindow(QWidget* parent)
     {
         QFile team_file( QString::fromUtf8(":CONTRIBUTORS.txt") );
         if ( team_file.open(QIODevice::ReadOnly | QIODevice::Text) ) {
-            _teamText->setText( QString::fromUtf8( team_file.readAll() ) );
+            // (plain text: setText() would read it as HTML if it started with a tag)
+            _teamText->setPlainText( QString::fromUtf8( team_file.readAll() ) );
         }
     }
     _tabWidget->addTab( _teamText, tr("Contributors") );
@@ -388,7 +390,8 @@ AboutWindow::AboutWindow(QWidget* parent)
     splitter->addWidget(_view);
 
     _thirdPartyBrowser = new QTextBrowser(thirdPartyContainer);
-    _thirdPartyBrowser->setOpenExternalLinks(false);
+    // the README's URLs are links (setMarkdown()): in the web browser, not in this browser, which can't load them
+    _thirdPartyBrowser->setOpenExternalLinks(true);
     splitter->addWidget(_thirdPartyBrowser);
     splitter->setStretchFactor(0, 1);
     splitter->setStretchFactor(1, 4);
@@ -458,7 +461,12 @@ AboutWindow::onSelectionChanged(const QItemSelection & newSelection,
         QFile file(fileName);
         if ( file.open(QIODevice::ReadOnly | QIODevice::Text) ) {
             QString content = QString::fromUtf8( file.readAll() );
-            _thirdPartyBrowser->setText(content);
+            // the README is Markdown, the licences are plain text
+            if ( fileName.endsWith( QString::fromUtf8(".md") ) ) {
+                _thirdPartyBrowser->setMarkdown( AboutInfo::stripHtmlComments(content) );
+            } else {
+                _thirdPartyBrowser->setPlainText(content);
+            }
         }
     }
 }
