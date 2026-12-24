@@ -632,7 +632,8 @@ expect "stage: the sha256 of an unpinned file" "$top/Natron-$c/SOURCES-MANIFEST-
 expect "stage: the rsync commands" "$tmp/log" "rsync -av --ignore-existing --files-from=$st/upload-upstream.txt $top/ <user>@frs\.sourceforge\.net:/home/frs/project/natron/Third_Party/Sources/"
 expect "stage: a replaced distfile, under its sha256" "$top/Natron-$c/SOURCES-MANIFEST-linux-x86_64.txt" "^file	MacPorts/p/sha256-$(sha "$tmp/up/four.tar.gz")/four\.tar\.gz	"
 [ ! -e "$top/MacPorts/p/five.tar.gz" ] && pass "stage: a distfile of the same size on the mirror is not downloaded" || fail "stage: five.tar.gz downloaded"
-[ ! -e "$tmp/calls" ] && pass "stage: nothing uploaded" || fail "stage: rsync or sftp called" "$(cat "$tmp/calls")"
+# (stage asks rsync its version, for its upload commands: upload_rsync)
+if grep -qv -- ' --version$' "$tmp/calls" 2> /dev/null; then fail "stage: rsync or sftp called" "$(cat "$tmp/calls")"; else pass "stage: nothing uploaded"; fi
 
 # check after the "upload"
 (cd "$top" && find . -type f | sed 's|^\./||' | while read -r f; do echo "$(wc -c < "$f" | tr -d ' ') $f"; done) > "$tmp/listing2"
@@ -649,6 +650,73 @@ s=0; "$script" check -L "$tmp/listing4" "$tmp/m1" > "$tmp/log" 2>&1 || s=$?
 if [ "$s" = 1 ] && grep -q "another size on the mirror: MacPorts/p/sha256-.*/five.tar.gz (7 bytes, the manifest gives 5)" "$tmp/log"; then pass "check: a distfile of another size"; else fail "check size: status $s" "$(cat "$tmp/log")"; fi
 s=0; "$script" check -L "$tmp/listing2" > "$tmp/log" 2>&1 || s=$?
 if [ "$s" = 1 ] && grep -q "usage: check" "$tmp/log"; then pass "check needs a directory"; else fail "check without a directory: status $s" "$(cat "$tmp/log")"; fi
+
+# the mirror's listing read with sftp (not rsync, whose openrsync SourceForge refuses), one batch
+# per depth, from a stub that serves a folder as SourceForge's sftp does: the commands echoed, the
+# entries of "ls -la <dir>" by their names alone, "." and ".." included, some dated with a year;
+# names with spaces, a name that starts with ".", and an empty folder
+mirror=$tmp/sf-mirror
+while read -r size f; do
+    mkdir -p "$mirror/$(dirname "$f")"
+    head -c "$size" /dev/zero > "$mirror/$f"
+done < "$tmp/listing2"
+mkdir -p "$mirror/empty dir" "$mirror/MacPorts/old port"
+echo old > "$mirror/MacPorts/old port/a file.tar.gz"
+echo hidden > "$mirror/MacPorts/old port/.hidden.tar.gz"
+mkdir -p "$tmp/bin-sftp"
+cat > "$tmp/bin-sftp/sftp" <<EOF
+#!/bin/bash
+echo "sftp \$*" >> "$tmp/sftp-calls"
+case " \$* " in *" -o BatchMode=yes -b - u@frs.sourceforge.net "*) ;; *) echo "bad arguments: \$*" >&2; exit 1 ;; esac
+[ -z "\${SFTP_FAIL:-}" ] || { echo "Connection closed" >&2; exit 255; }
+while IFS= read -r line; do
+    echo "sftp> \$line"
+    case "\$line" in
+        "cd /home/frs/project/natron/Third_Party/Sources") ;;
+        "ls -la "*)
+            d=\${line#ls -la }; d=\${d#\"}; d=\${d%\"}
+            for e in "$mirror/\$d"/.* "$mirror/\$d"/*; do
+                [ -e "\$e" ] || continue
+                n=\${e##*/}
+                if [ -d "\$e" ]; then
+                    printf 'drwxr-xr-x    1 u        root            3 Dec 24 19:00 %s\n' "\$n"
+                else
+                    printf -- '-rw-r--r--    1 u        root     %8d May  6  2019 %s\n' "\$(wc -c < "\$e" | tr -d ' ')" "\$n"
+                fi
+            done ;;
+        *) echo "unexpected command: \$line" >&2; exit 1 ;;
+    esac
+done
+EOF
+chmod +x "$tmp/bin-sftp/sftp"
+# (mirror_listing alone, from the script)
+listing_of() {
+    PATH="$tmp/bin-sftp:$PATH" bash -c 'set -euo pipefail; die() { echo "Error: $*" >&2; exit 1; }
+        SF_HOST=frs.sourceforge.net SF_DIR=/home/frs/project/natron/Third_Party/Sources
+        eval "$(sed -n "/^mirror_listing() {/,/^}/p" "$1")"; mirror_listing u "" "$2"' _ "$script" "$1"
+}
+(cd "$mirror" && find . -type f | sed 's|^\./||' | while IFS= read -r f; do echo "$(wc -c < "$f" | tr -d ' ') $f"; done) | sort > "$tmp/sf-expected"
+rm -f "$tmp/sftp-calls"
+if listing_of "$tmp/sf-listing" > "$tmp/log" 2>&1 && sort "$tmp/sf-listing" | cmp -s - "$tmp/sf-expected"; then
+    pass "mirror listing: every file with its size, read with sftp"
+else
+    fail "mirror listing with sftp" "$(cat "$tmp/log"; sort "$tmp/sf-listing" | diff - "$tmp/sf-expected")"
+fi
+depth=$(cd "$mirror" && find . -type d | awk -F/ '{ print NF }' | sort -n | tail -1)
+if [ "$(wc -l < "$tmp/sftp-calls" | tr -d ' ')" = "$depth" ]; then pass "mirror listing: one sftp batch per depth"; else fail "mirror listing: $(wc -l < "$tmp/sftp-calls") sftp runs for $depth depths" "$(cat "$tmp/sftp-calls")"; fi
+if PATH="$tmp/bin-sftp:$PATH" "$script" check -u u "$tmp/m1" "$tmp/m2" > "$tmp/log" 2>&1; then pass "check -u: the listing read with sftp"; else fail "check -u (sftp listing)" "$(cat "$tmp/log")"; fi
+s=0; SFTP_FAIL=1 PATH="$tmp/bin-sftp:$PATH" "$script" check -u u "$tmp/m1" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "cannot list /home/frs/project/natron/Third_Party/Sources on frs.sourceforge.net" "$tmp/log"; then pass "check -u: a failed sftp fails"; else fail "check -u failed sftp: status $s" "$(cat "$tmp/log")"; fi
+# stage's upload commands with openrsync first in PATH: rsync 3 by its MacPorts path, and a warning
+mkdir -p "$tmp/bin-openrsync"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "openrsync: protocol version 29"; echo "rsync version 2.6.9 compatible"; exit 0; }\nexit 1\n' > "$tmp/bin-openrsync/rsync"
+chmod +x "$tmp/bin-openrsync/rsync"
+s=0; PATH="$tmp/bin-openrsync:$PATH" "$script" stage -n "$tmp/nat" -o "$tmp/st-openrsync" -L "$tmp/listing" "$tmp/m1" "$tmp/m2" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && grep -q "^  /opt/local/bin/rsync -av --ignore-existing --files-from=" "$tmp/log" && grep -q "Warning: rsync is openrsync" "$tmp/log" && ! grep -q -- "--mkpath" "$tmp/log"; then
+    pass "stage: with openrsync, the upload commands use rsync 3"
+else
+    fail "stage with openrsync: status $s" "$(cat "$tmp/log")"
+fi
 
 # staged (linux_sdk.yml's plan job): the folder's manifests on the "mirror" (the staged tree, as
 # file://), read over HTTP(S)

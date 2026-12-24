@@ -161,11 +161,13 @@ change the mirror.
       { echo 'cd /home/frs/project/natron/Third_Party/Sources'
         sed 's/^/-rm /' /tmp/sdk-src/approved.txt; } | sftp -b - <user>@frs.sourceforge.net
 
-#. **Upload the missing files**, by name, without deleting anything::
+#. **Upload the missing files**, by name, without deleting anything (sftp's
+   ``put`` would replace a file of the mirror, but ``missing.txt`` lists only
+   the files that the mirror doesn't have)::
 
       cd /tmp/sdk-src/src
-      rsync -av --ignore-existing $(cat /tmp/sdk-src/missing.txt) \
-          <user>@frs.sourceforge.net:/home/frs/project/natron/Third_Party/Sources/
+      { echo 'cd /home/frs/project/natron/Third_Party/Sources'
+        sed 's/^/put /' /tmp/sdk-src/missing.txt; } | sftp -b - <user>@frs.sourceforge.net
 
 #. **Check the uploaded files** with the loop of step 3, reading
    ``missing.txt`` instead of ``present.txt``. A new file can take a few
@@ -416,15 +418,20 @@ copy's ``SOURCES-MANIFEST-<platform>.txt`` gives the paths on that copy.
       tools/license/source-archive.sh stage -n <Natron clone> -o /tmp/src-stage \
           -u <user> <dir of each package's sources>...
 
-   It reads the mirror's listing (read-only, ``rsync --list-only``), downloads
-   only what the mirror doesn't have, checks each sha256, makes the archives,
-   checks that every file is below SourceForge's 10 GB per-file limit (larger
-   files are not mirrored and can't be downloaded), and prints the two
-   ``rsync --ignore-existing`` commands that upload them. Run them, then the
-   ``check`` command it prints. CI never uploads to SourceForge: the account
-   is the maintainer's. Stage on the day: MacPorts and MSYS2 move on, and an MSYS2
-   source package that is gone from ``repo.msys2.org`` can't be staged any
-   more.
+   It reads the mirror's listing (read-only, with ``sftp``), downloads only
+   what the mirror doesn't have, checks each sha256, makes the archives, checks
+   that every file is below SourceForge's 10 GB per-file limit (larger files
+   are not mirrored and can't be downloaded), and prints the two
+   ``rsync --ignore-existing`` commands that upload them. Run them, then the ``check``
+   command it prints. They need rsync 3: SourceForge refuses openrsync, macOS's
+   ``/usr/bin/rsync`` since macOS 15 ("rsync option not allowed: --dirs"), and
+   ``--mkpath``. When ``rsync`` is openrsync, ``stage`` says so and names
+   MacPorts' ``/opt/local/bin/rsync`` in the commands (``port install rsync``).
+   A folder that a command needs is created by rsync itself; to create one by
+   hand, use ``sftp``'s ``-mkdir``. CI never uploads to SourceForge: the
+   account is the maintainer's. Stage on the day: MacPorts and MSYS2 move on,
+   and an MSYS2 source package that is gone from ``repo.msys2.org`` can't be
+   staged any more.
 
    For an SDK archive or a package repository zip, download its
    ``<archive>.sources.tar.xz``, extract it into a directory, and give that

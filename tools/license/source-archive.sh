@@ -140,8 +140,9 @@
 #       the commit with its submodules (GIT: a clone of Natron, or of the plug-in repository of
 #       an -i ID, that has the commit), checks that every
 #       file is below SourceForge's 10 GB limit, and prints the rsync commands that upload
-#       STAGEDIR. It uploads nothing. LISTING: the mirror's listing, "<size> <path>" lines
-#       (else read, read-only, with rsync --list-only as SF_USER). A file of the mirror is the
+#       STAGEDIR (with rsync 3, not openrsync: see upload_rsync). It uploads nothing. LISTING: the
+#       mirror's listing, "<size> <path>" lines (else read, read-only, with sftp as SF_USER:
+#       mirror_listing). A file of the mirror is the
 #       file of its name, unless the manifest gives its size (MacPorts) and the mirror's copy has
 #       another: a distfile replaced upstream under the same name (a "stealth update"), whose
 #       new content goes to <dir>/sha256-<sha256>/<name> (resolve_dest).
@@ -1039,18 +1040,51 @@ cmd_collect() {
 
 # mirror_listing USER LISTING OUT: "<size> <path>" of every file on the mirror, the path relative
 # to Third_Party/Sources: from LISTING if given (a file in that format), else read (read-only)
-# with rsync --list-only
+# with sftp, one batch of "ls -la <dir>" per depth of the tree (-a: also the names that start
+# with ".", as rsync listed them). Not rsync --list-only:
+# SourceForge's restricted shell refuses the --dirs that openrsync (macOS's /usr/bin/rsync since
+# macOS 15) sends ("rsyncsh: rsync option not allowed: --dirs"). SourceForge's sftp gives the
+# entries of "ls -la <dir>" by their names alone, so the paths come from the echoed commands.
 mirror_listing() {
-    local user="$1" listing="$2" out="$3"
+    local user="$1" listing="$2" out="$3" dirs=. depth=0
     if [ -n "$listing" ]; then
         cp "$listing" "$out"
         return
     fi
     [ -n "$user" ] || die "give the SourceForge user (-u) or a listing (-L)"
-    timeout 900 rsync -r --list-only -e "ssh -o BatchMode=yes" "$user@$SF_HOST:$SF_DIR/" > "$out.raw" ||
-        die "cannot list $SF_DIR on $SF_HOST"
-    awk '$1 ~ /^-/ { size = $2; gsub(",", "", size); $1 = $2 = $3 = $4 = ""; sub(/^ +/, ""); print size " " $0 }' "$out.raw" > "$out"
+    : > "$out"
+    while [ -n "$dirs" ]; do
+        depth=$((depth + 1))
+        [ "$depth" -le 20 ] || die "$SF_DIR on $SF_HOST is more than 20 folders deep"
+        # (about a second per folder: 6.5 minutes for the 1320 files of 2026-12, about 400 of
+        # whose folders are at one depth)
+        { echo "cd $SF_DIR"; while IFS= read -r d; do echo "ls -la \"$d\""; done <<< "$dirs"; } |
+            timeout $((300 + 5 * $(wc -l <<< "$dirs"))) sftp -o BatchMode=yes -b - "$user@$SF_HOST" > "$out.raw" ||
+            die "cannot list $SF_DIR on $SF_HOST"
+        # the files go to OUT, the folders are the next depth's
+        dirs=$(awk -v files="$out" '
+            /^sftp> ls -la / { d = substr($0, 14); gsub(/^"|"$/, "", d); next }
+            /^sftp> / { next }
+            { name = $0; sub(/^([^ ]+ +){8}/, "", name); path = (d == "." ? "" : d "/") name }
+            /^-/ { print $5 " " path >> files; next }
+            /^d/ && name != "." && name != ".." { print path }' "$out.raw")
+    done
     rm -f "$out.raw"
+}
+
+# upload_rsync: how to call an rsync that SourceForge accepts, for stage's upload commands: "rsync",
+# unless it is openrsync (macOS's /usr/bin/rsync since macOS 15), whose --dirs SourceForge's
+# restricted shell refuses (mirror_listing); then a warning on the standard error, and the
+# commands name rsync 3 by its MacPorts path
+upload_rsync() {
+    local version
+    version=$(rsync --version 2> /dev/null || true)
+    if [[ "${version%%$'\n'*}" == *openrsync* ]]; then
+        echo "Warning: rsync is openrsync ($(command -v rsync)), which SourceForge refuses (\"rsync option not allowed: --dirs\"): the commands below use rsync 3 (port install rsync)" >&2
+        echo /opt/local/bin/rsync
+    else
+        echo rsync
+    fi
 }
 
 # on_mirror LISTING PATH: PATH is a file of the mirror's LISTING
@@ -1503,7 +1537,7 @@ gh_prune() {
 
 cmd_stage() {
     local natron="" stage="" user="" listing="" opt d id ids platform m kind dest sha urls fsize name url commit f size bad=0 top r
-    local gh=0 tag=$GH_SOURCES
+    local gh=0 tag=$GH_SOURCES rsync
     OPTIND=1
     while getopts GR:t:n:o:u:L: opt; do
         case "$opt" in
@@ -1613,12 +1647,14 @@ cmd_stage() {
         echo "Staged in $stage what GitHub lacks. Upload it with: $0 upload ${GH_REPO:+-R $GH_REPO }${GH_RELEASE_TAG:+-t $GH_RELEASE_TAG }$top"
         return
     fi
+    rsync=$(upload_rsync)
+    # (no --mkpath, which SourceForge refuses too: --files-from creates the folders of its paths)
     cat <<EOT
 Staged in $stage. Upload it (rsync --ignore-existing never replaces a file of the mirror), then
 check it:
 
-  rsync -av --ignore-existing --files-from=$stage/upload-upstream.txt $top/ ${user:-<user>}@$SF_HOST:$SF_DIR/
-  rsync -av --ignore-existing $top/$id ${user:-<user>}@$SF_HOST:$SF_DIR/
+  $rsync -av --ignore-existing --files-from=$stage/upload-upstream.txt $top/ ${user:-<user>}@$SF_HOST:$SF_DIR/
+  $rsync -av --ignore-existing $top/$id ${user:-<user>}@$SF_HOST:$SF_DIR/
   $0 check -u ${user:-<user>} $*
 EOT
 }
