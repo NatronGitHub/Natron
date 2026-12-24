@@ -387,6 +387,8 @@ InputScriptTextEdit::reloadHighlighter()
 {
     _highlighter->reload();
     _highlighter->rehighlight();
+    // the colour of the current line is a Script Editor colour too
+    highlightCurrentLine();
 }
 
 InputScriptTextEdit::~InputScriptTextEdit()
@@ -460,7 +462,11 @@ InputScriptTextEdit::highlightCurrentLine()
 
     if ( !isReadOnly() ) {
         QTextEdit::ExtraSelection selection;
-        QColor lineColor = QColor(100, 100, 100);
+        // Preferences > Appearance > Script Editor > Current Line Color
+        double r, g, b;
+        appPTR->getCurrentSettings()->getSECurLineColor(&r, &g, &b);
+        QColor lineColor;
+        lineColor.setRgbF( Image::clamp(r, 0., 1.), Image::clamp(g, 0., 1.), Image::clamp(b, 0., 1.) );
 
         selection.format.setBackground(lineColor);
         selection.format.setProperty(QTextFormat::FullWidthSelection, true);

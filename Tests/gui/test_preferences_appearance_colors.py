@@ -6,7 +6,7 @@
 # - Changes that give the same stylesheet (a colour changed and set back) restyle nothing.
 # - The colours read when the widgets paint (curve editor, timeline...) and those of the Script Editor change
 #   no stylesheet colour: they restyle nothing either, and apply all the same (the timeline paints again, the
-#   Script Editor highlights its text in the new colours).
+#   Script Editor highlights its text and its current line in the new colours).
 # - The Expression colour (the background of a parameter driven by an expression) is one of the colours of the
 #   application stylesheet: changing it gives the stylesheet its new value, as the other stylesheet colours do.
 import NatronGuiTest
@@ -157,6 +157,27 @@ check(close_rgb(color, 5, 6, 7), "the keyword is in %s after a change of the key
 restore("keywordColor", before)
 wait_idle()
 check(not close_rgb(keyword_color(), 5, 6, 7), "the keyword is still in the changed colour")
+
+# the current line of the Script Editor input is in the Current Line Color (it was always grey, rgb(100,100,100))
+
+
+def current_line_color():
+    """The background of the current line of the Script Editor input."""
+    selections = editor.extraSelections()
+    check(len(selections) == 1, "extra selections of the Script Editor input: %d" % len(selections))
+    return selections[0].format.background().color()
+
+
+before = values("currentLineColor")
+set_color("currentLineColor", 5, 6, 7)
+wait_idle()
+color = current_line_color()
+check(close_rgb(color, 5, 6, 7), "the current line is in %s after a change of its colour" % color.name())
+restore("currentLineColor", before)
+wait_idle()
+color = current_line_color()
+check(close_rgb(color, *[int(round(v * 255)) for v in before]),
+      "the current line is in %s after its colour was set back" % color.name())
 
 window.removeEventFilter(changes)
 restore("sunken", sunken)
