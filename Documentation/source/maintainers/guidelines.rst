@@ -517,6 +517,9 @@ The workflows are described in :doc:`github-builds`; the rules are:
   (6.12 today), and the PySide6 and PyQt6 of the same release, not the
   platform's Qt 6.8: the Qt 6.8 LTS patch releases reach open source only
   months after the commercial ones, and Qt is used only inside Natron.
+  ``tools/vfx_caps.py`` holds the caps: CI checks the versions that the SDK
+  definitions pin against them, and each platform's installer script checks
+  the package that it makes.
   **Status:** the pinned Linux SDK image conforms (Python 3.11, Boost 1.91,
   OpenEXR 3.5, OpenColorIO 2.6, gcc 14.2). The pinned macOS SDKs, and the
   packages built with them, conform too (Python 3.11, Boost 1.91, OpenEXR
