@@ -130,7 +130,7 @@ The signature of the callback used on the :ref:`Effect<Effect>` is::
 - **app** : This variable will be set so it points to the correct :ref:`application instance<App>`.
 - **userEdited** : This indicates whether or not the parameter change is due to user interaction (i.e: because the user changed
   the value by theirself) or due to another parameter changing the value of the parameter
-  via a derivative of the :func:`setValue(value)<>` function.
+  via a derivative of the :func:`setValue(value)<NatronEngine.DoubleParam.setValue>` function.
 
 The callback is called for every parameter of the node, including the buttons, and also for the
 changes made by scripts and by the callback itself: test
@@ -145,13 +145,13 @@ that the script of a PyPlug makes: their values differ from those that their plu
 with, and the callback of such a node is called once the project is loaded for each parameter of
 its plug-in whose value differs, with ``userEdited`` false.
 
-For the *parameter changed callback* of :ref:`PyPanel<pypanel>` and :ref:`PyModalDialog<pyModalDialog>`, the signature of the callback function is:
+For the *parameter changed callback* of :ref:`PyPanel<pypanel>` and :ref:`PyModalDialog<pyModalDialog>`, the signature of the callback function is::
 
     callback(paramName, app, userEdited)
 
 - **paramName** indicating the :ref:`script-name<autoVar>` of the parameter which just had its value changed.
 - **app** : This variable will be set so it points to the correct :ref:`application instance<App>`.
-- **userEdited** : This indicates whether or not the parameter change is due to user interaction (i.e: because the user changed the value by theirself) or due to another parameter changing the value of the parameter via a derivative of the :func:`setValue(value)<>` function.
+- **userEdited** : This indicates whether or not the parameter change is due to user interaction (i.e: because the user changed the value by theirself) or due to another parameter changing the value of the parameter via a derivative of the :func:`setValue(value)<NatronEngine.DoubleParam.setValue>` function.
 
 .. note::
 
@@ -209,7 +209,7 @@ the settings panel of the node, in the "Node" tab, by entering the name of your 
     :align: center
 
 You can also set the callback directly from the script: The callback is just another :ref:`parameter<Param>`
-of the node, on which you can call :func:`setValue(value)<>` to set the name of the callback
+of the node, on which you can call :func:`setValue(value)<NatronEngine.StringParamBase.setValue>` to set the name of the callback
 
 ::
 
@@ -221,7 +221,7 @@ of the node, on which you can call :func:`setValue(value)<>` to set the name of 
 .. note::
 
     If the callback is defined in a separate python file, such as the python script of a
-    python group plug-in, then do not forget the module prefix, e.g.:
+    python group plug-in, then do not forget the module prefix, e.g.::
 
         app.MyPlugin1.Blur1.onParamChanged.set("MyPlugin.myBlurCallback")
 
@@ -243,38 +243,20 @@ Using the param changed callback for  :ref:`PyModalDialog<pyModalDialog>` and  :
 --------------------------------------------------------------------------------------------------------------------
 
 
-To register the callback to the object, use the :func:`setParamChangedCallback(pythonFunctionName)<>` function.
+To register the callback to the object, use the :func:`setParamChangedCallback(pythonFunctionName)<NatronGui.PyPanel.setParamChangedCallback>` function.
 
 The following example is taken from the initGui.py script provided as example in :ref:`this section<sourcecodeEx>`.
 
 Example
 ^^^^^^^^
 
-::
+.. literalinclude:: initGui.py
+    :language: python
+    :pyobject: myPlayerParamChangedCallback
 
-    #Callback called when a parameter of the player changes
-    #The variable paramName is declared by Natron; indicating the name of the parameter which just had its value changed
-    def myPlayerParamChangedCallback(paramName, app, userEdited):
-
-        viewer = app.getViewer("Viewer1")
-        if viewer == None:
-            return
-        if paramName == "previous":
-            viewer.seek(viewer.getCurrentFrame() - 1)
-        elif paramName == "backward":
-            viewer.startBackward()
-        elif paramName == "forward":
-            viewer.startForward()
-        elif paramName == "next":
-            viewer.seek(viewer.getCurrentFrame() + 1)
-        elif paramName == "stop":
-            viewer.pause()
-
-
-    def createMyPlayer():
-        app.player = NatronGui.PyPanel("fr.inria.myplayer","My Player",True,app)
-        #...
-        app.player.setParamChangedCallback("myPlayerParamChangedCallback")
+.. literalinclude:: initGui.py
+    :language: python
+    :pyobject: createMyPlayer
 
 The After input changed callback
 ----------------------------------
@@ -289,7 +271,7 @@ the node is changed.  The signature is::
     This function will be called even when loading a project
 
 - **inputIndex** : This is the input which just got connected/disconnected.
-  You can fetch the input at the given index with the :func:`getInput(index)<>` function of the :ref:`Effect<Effect>` class.
+  You can fetch the input at the given index with the :func:`getInput(index)<NatronEngine.Effect.getInput>` function of the :ref:`Effect<Effect>` class.
 
 - **thisNode** : This is a :ref:`Effect<Effect>` holding the input which just changed
 
@@ -308,7 +290,7 @@ the settings panel of the node, in the "Node" tab, by entering the name of your 
     :align: center
 
 You can also set the callback directly from the script: The callback is just another :ref:`parameter<Param>`
-of the node, on which you can call :func:`setValue(value)<>` to set the name of the callback
+of the node, on which you can call :func:`setValue(value)<NatronEngine.StringParamBase.setValue>` to set the name of the callback
 
 ::
 
@@ -365,9 +347,8 @@ Example, taken from the initGui.py script provided as example in :ref:`this sect
 ::
 
     def onProjectCreated(app):
-
-        #Always create our icon viewer on project creation
-        createIconViewer()
+        # Always create the icon viewer on project creation
+        createIconViewer(app)
 
 
     NatronEngine.natron.getSettings().getParam("afterProjectCreated").set("onProjectCreated")
@@ -402,10 +383,9 @@ This is a good place to do some checks to opened projects or to setup something:
 ::
 
     def onProjectLoaded(app):
-
+        # createIconViewer() does nothing if the layout of the project restored the icon viewer
         if not NatronEngine.natron.isBackground():
-            if app.getUserPanel("fr.inria.iconviewer") is None:
-                createIconViewer()
+            createIconViewer(app)
 
     app.afterProjectLoad.set("onProjectLoaded")
 
@@ -430,6 +410,8 @@ user interaction. The signature is::
 .. warning::
 
         This function should return the filename under which the project should really be saved.
+        If it returns anything other than a string or bytes (for example ``None``, when it has no ``return``
+        statement), the project is saved under its initial file name, and the Script Editor says so.
 
 You can set the callback from the project settings:
 
@@ -495,7 +477,7 @@ This function is called after creating a node in Natron. The signature is::
 - **app** points to the correct :ref:`application instance<App>`.
 
 - **userEdited** will be *True* if the node was created
-  by the user (or by a script using the :func:`createNode(pluginID,version,group)<>` function)
+  by the user (or by a script using the :func:`createNode(pluginID,version,group)<NatronEngine.App.createNode>` function)
   or *False* if the node was created by actions such as pasting a node or when the project is
   loaded.
 

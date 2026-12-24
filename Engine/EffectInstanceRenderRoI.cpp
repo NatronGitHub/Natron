@@ -191,7 +191,36 @@ EffectInstance::convertPlanesFormatsIfNeeded(const AppInstancePtr& app,
                                                  inputImage->getFieldingOrder(),
                                                  false);
 
-        tmp->setKey(inputImage->getKey());
+        // A plane converted to another plane (a layer to the color plane, the reverse, or another layer) is not the
+        // source's cache entry, which an ImageKey (which has no plane) would name: it gets a key of its own, made from
+        // the source's and the conversion, so that a lookup of the source in the input images of a render
+        // (getImageFromCacheAndConvertIfNeeded()) never takes it for an image of the source (a layer mapped to the
+        // color plane would pass for the source's color plane), and kOfxImagePropUniqueIdentifier tells it from the
+        // source and from the other layers of the source (#2609). A conversion that keeps the plane (another depth, or
+        // another color plane: RGBA to Alpha or RGB, as all the color planes are kNatronColorPlaneID) keeps the
+        // source's key: it is still that plane of the source, and the input images of a render hold such conversions
+        // (renderRoI() returns the planes asked), which a lookup of the source must find, else a node whose output is
+        // not cached renders it again.
+        if ( inputImage->getComponents().getPlaneID() != targetComponents.getPlaneID() ) {
+            ImageKey key = inputImage->getKey();
+            Hash64 hash;
+            hash.append(key._nodeHashKey);
+            Hash64_appendQString( &hash, QString::fromUtf8( inputImage->getComponents().getPlaneID().c_str() ) );
+            Hash64_appendQString( &hash, QString::fromUtf8( inputImage->getComponents().getChannelsLabel().c_str() ) );
+            Hash64_appendQString( &hash, QString::fromUtf8( targetComponents.getPlaneID().c_str() ) );
+            Hash64_appendQString( &hash, QString::fromUtf8( targetComponents.getChannelsLabel().c_str() ) );
+            hash.append( (int)targetDepth );
+            hash.append(useAlpha0ForRGBToRGBAConversion);
+            hash.append( (int)alphaToColor );
+            hash.append( (int)outputPremult );
+            hash.append(channelForAlpha);
+            hash.computeHash();
+            key._nodeHashKey = hash.value();
+            key.resetHash();
+            tmp->setKey(key);
+        } else {
+            tmp->setKey(inputImage->getKey());
+        }
         const RectI clippedRoi = roi.intersect(bounds);
 
         bool unPremultIfNeeded = outputPremult == eImagePremultiplicationPremultiplied && inputImage->getComponentsCount() == 4 && tmp->getComponentsCount() == 3;

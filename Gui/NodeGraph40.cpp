@@ -203,7 +203,8 @@ NodeGraph::isNodeClipBoardText(const QString& text)
 }
 
 bool
-NodeGraph::pasteNodeClipBoards(const QPointF& pos)
+NodeGraph::pasteNodeClipBoards(const QPointF& pos,
+                               bool insertAfterSelection)
 {
     QClipboard* clipboard = QApplication::clipboard();
     const QMimeData* mimedata = clipboard->mimeData();
@@ -218,17 +219,22 @@ NodeGraph::pasteNodeClipBoards(const QPointF& pos)
         return false;
     }
 
-    _imp->pasteNodesInternal(cb, _imp->_root->mapFromScene(pos), true, &newNodes);
+    // the node selected before the paste, which selects the pasted nodes
+    NodeGuiPtr insertAfter;
+    if ( insertAfterSelection && (_imp->_selection.size() == 1) && !dynamic_cast<BackdropGui * >( _imp->_selection.front().get() ) ) {
+        insertAfter = _imp->_selection.front();
+    }
+    _imp->pasteNodesInternal(cb, _imp->_root->mapFromScene(pos), true, &newNodes, NULL, insertAfter);
 
     return true;
 }
 
 bool
-NodeGraph::pasteNodeClipBoards()
+NodeGraph::pasteNodeClipBoards(bool insertAfterSelection)
 {
     QPointF position = cursorScenePos();
 
-    return pasteNodeClipBoards(position);
+    return pasteNodeClipBoards(position, insertAfterSelection);
 }
 
 void
@@ -369,9 +375,17 @@ NodeGraph::cloneSelectedNodes(const QPointF& scenePos)
 
         //Restore links once all children are created for alias knobs/expressions
         std::list<NodeSerializationPtr>::iterator itS = serializations.begin();
+        const bool atTopLevel = !dynamic_cast<NodeGroup*>( _imp->group.lock().get() );
+        // the links get the full names of the nodes inside the cloned Groups (NodeGraphPrivate::addPastedInnerNames())
+        std::map<std::string, std::string> linkNames = oldNewScriptNamesMapping;
+        for (std::list<NodeGuiPtr> ::iterator it = newNodesList.begin(); it != newNodesList.end(); ++it, ++itS) {
+            NodeGraphPrivate::addPastedInnerNames( **itS, (*it)->getNode(), &linkNames );
+        }
+        itS = serializations.begin();
         for (std::list<NodeGuiPtr> ::iterator it = newNodesList.begin(); it != newNodesList.end(); ++it, ++itS) {
             (*it)->getNode()->storeKnobsLinks(**itS, oldNewScriptNamesMapping);
-            (*it)->getNode()->restoreKnobsLinks(allNodes, oldNewScriptNamesMapping, false); // should never fail, but must not throw out of the undo stack (#1612)
+            // should never fail, but must not throw out of the undo stack (#1612)
+            NodeGraphPrivate::restorePastedLinksAndExpressions(**itS, (*it)->getNode(), allNodes, linkNames, oldNewScriptNamesMapping, atTopLevel);
         }
     } // CreatingNodeTreeFlag_RAII createNodeTree
 

@@ -52,6 +52,7 @@
 #include <QStringList>
 
 #include "Global/GlobalDefines.h"
+#include "Global/StrUtils.h"
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
@@ -243,10 +244,12 @@ findMaster(const KnobIPtr & knob,
            const std::string& masterNodeName,
            const std::string& masterTrackName,
            const std::string& masterKnobName,
-           const std::map<std::string, std::string>& oldNewScriptNamesMapping)
+           const std::map<std::string, std::string>& oldNewScriptNamesMapping,
+           bool* masterNodeFound)
 {
     ///we need to cycle through all the nodes of the project to find the real master
     NodePtr masterNode;
+    *masterNodeFound = false;
 
     qDebug() << "Link slave/master for" << knob->getName().c_str() << "restoring linkage" << masterNodeNameFull.c_str() << '|' << masterNodeName.c_str()  << '/' << masterTrackName.c_str() << '/' << masterKnobName.c_str();
 
@@ -307,6 +310,7 @@ findMaster(const KnobIPtr & knob,
 
         return KnobIPtr();
     }
+    *masterNodeFound = true;
 
     if ( !masterTrackName.empty() ) {
         TrackerContextPtr context = masterNode->getTrackerContext();
@@ -358,8 +362,18 @@ KnobI::restoreLinks(const NodesList & allNodes,
     const std::string knobName = ( ( effect && effect->getNode() ) ? effect->getNode()->getScriptName_mt_safe() + '/' : std::string() ) + getName();
     for (std::vector<Link>::const_iterator l = _links.begin(); l != _links.end(); ++l) {
         const std::string linkName = "node/knob/track " + l->nodeName + '/' + l->knobName + '/' + l->trackName;
-        KnobIPtr linkedKnob = findMaster(thisKnob, allNodes, l->nodeNameFull, l->nodeName, l->trackName, l->knobName, oldNewScriptNamesMapping);
-        if (!linkedKnob) {
+        bool masterNodeFound = false;
+        KnobIPtr linkedKnob = findMaster(thisKnob, allNodes, l->nodeNameFull, l->nodeName, l->trackName, l->knobName, oldNewScriptNamesMapping, &masterNodeFound);
+        if ( !linkedKnob && !masterNodeFound && throwOnFailure ) {
+            // A link to a node that the project doesn't have: Natron 2.5 (and 2.6 before #2450) saved the parameters of a
+            // Group linked to a node inside it that was deleted, kept for undo, which made such a project fail to load.
+            // The knob keeps its saved value, without the link, as when a load deletes a node (#2280).
+            const std::string master = l->nodeName + ( l->trackName.empty() ? std::string() : '.' + l->trackName ) + '.' + l->knobName;
+            const std::string message = "Warning: " + knobName + " was linked to " + master + ", but the project has no node " +
+                                        l->nodeName + ": it is no longer linked, and keeps its value.";
+            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getName().c_str() ), QDateTime::currentDateTime(), QString::fromUtf8( message.c_str() ) );
+            std::cerr << message << std::endl;
+        } else if (!linkedKnob) {
             errors.push_back(prefix + "the link of " + knobName + " to " + linkName);
         } else if (linkedKnob == thisKnob) {
             errors.push_back(prefix + "the link of " + knobName + " to " + linkName + " because it returned the same Knob. Probably a pre-2.3.16 project with Group clones.");
@@ -2982,17 +2996,10 @@ extractParameters(std::size_t startParenthesis,
     std::string curParam;
     int depth = 0;
     const auto pushParam = [&curParam, params]() {
-        std::size_t first = 0;
-        std::size_t last = curParam.size();
+        std::string param = StrUtils::trim_copy(curParam);
 
-        while ( (first < last) && std::isspace( (unsigned char)curParam[first] ) ) {
-            ++first;
-        }
-        while ( (last > first) && std::isspace( (unsigned char)curParam[last - 1] ) ) {
-            --last;
-        }
-        if (last > first) {
-            params->push_back( curParam.substr(first, last - first) );
+        if ( !param.empty() ) {
+            params->push_back(param);
         }
         curParam.clear();
     };
@@ -3148,17 +3155,33 @@ parseTokenFrom(int fromDim,
             }
         }
     }
+    // The script runs the expression once, at frame 0, then evaluates the dimension at the top level: that is right
+    // for an integer literal and for the variable dimension (the expression's own dimension, as in the getValue(dimension)
+    // of a link), not for any other variable or expression: the variable of a for statement had its last value there,
+    // d = int(frame) % 2 its value at frame 0, so that the dimensions read in the other iterations or at other frames
+    // were not registered, and their changes didn't update the expression (#2848). Anything else than a literal or
+    // dimension registers all the dimensions (-1).
+    {
+        dimension = StrUtils::trim_copy(dimension);
+        std::size_t digits = ( !dimension.empty() && ( (dimension[0] == '-') || (dimension[0] == '+') ) ) ? 1 : 0;
+        bool isLiteral = digits < dimension.size();
+        for (; isLiteral && digits < dimension.size(); ++digits) {
+            isLiteral = std::isdigit( (unsigned char)dimension[digits] ) != 0;
+        }
+        if ( !isLiteral && (dimension != "dimension") ) {
+            dimension = "-1";
+        }
+    }
 
     /*
        When replacing the getValue() (or similar function) call by addAsDepdendencyOf
        the parameter prefixing the addAsDepdendencyOf will register itself its dimension as a dependency of the expression
        at the "fromDim" dimension of thisParam.
-       The script runs at the top level, after the expression: a dimension that it can't evaluate there, such as the
-       variable of a generator or a comprehension (sum(p.getValue(i) for i in range(2))), registers all the dimensions
-       (-1) instead of making the script fail, which would refuse the expression. (The variable of a for statement does
-       exist there, with its last value: only that dimension is registered.) What is not a parameter there registers
-       nothing: an object whose get() is another method (d.get("k", 0) on a dict), or a name that doesn't exist there,
-       such as the argument of a function of the expression.
+       The script runs at the top level, after the expression: a dimension that is neither a literal nor dimension
+       registers all the dimensions (-1, above), and so does a dimension that the script can't evaluate there (the
+       second try below), instead of making the script fail, which would refuse the expression. What is not a
+       parameter there registers nothing: an object whose get() is another method (d.get("k", 0) on a dict), or a name
+       that doesn't exist there, such as the argument of a function of the expression.
      */
     std::stringstream ss;
     ss << ".addAsDependencyOf(" << fromDim << ",thisParam," << dimension << ")\n"

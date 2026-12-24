@@ -46,7 +46,8 @@
 NATRON_NAMESPACE_ENTER
 
 //Template specialization for EffectInstance::EffectTLSData: the new thread gets a copy of the whole EffectTLSData
-//of fromThread (its copy constructor); the other holders copy nothing. The new thread runs either a thread function
+//of fromThread (its copy constructor); OfxClipInstance::ClipTLSData is copied too (below), the other holders copy
+//nothing. The new thread runs either a thread function
 //of the multi-thread suite, which may call clipGetImage or abort() and read parameters at the render time, or
 //host-frame threading (tiledRenderingFunctor), which reads the ParallelRenderArgs of the spawner.
 //It is defined here, not in TLSHolderImpl.h, which the tests include for TLSHolder of their own types.
@@ -67,6 +68,39 @@ TLSHolder<EffectInstance::EffectTLSData>::copyTLS(const QThread* fromThread,
     ThreadData data;
     //Copy constructor
     data.value = std::make_shared<EffectInstance::EffectTLSData>( *(found->second.value) );
+    perThreadData[toThread] = data;
+}
+
+//Template specialization for OfxClipInstance::ClipTLSData: the new thread gets a copy of the view, mipmap level and
+//plane of the action that runs on fromThread (its copy constructor), so that clipGetImage in a thread function of the
+//multi-thread suite fetches the image of the render's view, at its mipmap level, instead of view 0 at full scale
+//(#2603). Only the storage of a clip that is in an action on fromThread is copied: the others hold nothing that the
+//new thread needs. The images that fromThread's actions fetched (imagesBeingRendered) are not copied: the new thread
+//didn't fetch them, and tracks those it fetches itself. The copy is made on toThread (CopiedTLS_RAII), whose native
+//thread then owns it, so that an action that the new thread runs on the clip doesn't report a storage shared by two
+//threads (ClipTLSData::setByNativeThread). Host-frame threading (tiledRenderingFunctor) copies it as well: there, the
+//spawner has a clip storage only for the clips of an effect in an action on it (e.g. the effect downstream, whose
+//render fetches this one), which the tiles never use; their own actions push and pop their own entries.
+template <>
+void
+TLSHolder<OfxClipInstance::ClipTLSData>::copyTLS(const QThread* fromThread,
+                                                 const QThread* toThread) const
+{
+    std::unique_lock<SharedMutex> k(perThreadDataMutex);
+    ThreadDataMap::iterator found = perThreadData.find(fromThread);
+
+    if ( ( found == perThreadData.end() ) || !found->second.value || found->second.value->view.empty() ) {
+        return;
+    }
+
+    ThreadData data;
+    data.value = std::make_shared<OfxClipInstance::ClipTLSData>( *(found->second.value) );
+    for (const auto& renderData : data.value->renderData) {
+        renderData->imagesBeingRendered.clear(); // a deep copy (the ClipTLSData copy constructor)
+    }
+    if ( toThread == QThread::currentThread() ) {
+        data.value->setByNativeThread = DebuggerBacktrace::nativeThreadId();
+    }
     perThreadData[toThread] = data;
 }
 

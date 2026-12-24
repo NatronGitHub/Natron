@@ -222,6 +222,16 @@ public:
     bool isLoadingProjectOlderThan26() const;
 
     /**
+     * @brief While a project saved by Natron 2.5 or earlier under the blender OpenColorIO configuration loads
+     * (isLoadingProjectOlderThan26(), and its saved [OCIO] project path is a blender folder or it has none): if *value,
+     * the saved value of the colorspace parameter param ("node.param") of an OpenColorIO plug-in, is a role of the
+     * blender configuration of Natron 2.5 that the configuration of the nodes gives another colorspace, replaces it by
+     * the colorspace of that role in blender (Natron25OcioRoles), records the change for the report at the end of the
+     * load, and returns true.
+     **/
+    bool restoreNatron25OcioColorSpace(const std::string& param, std::string* value);
+
+    /**
      * @brief While a project loads: the plug-in of one of its nodes changed knob values in its create instance action
      * (OfxEffectInstance::createOfxImageEffectInstance(), #2705), after the node got its saved values and its saved
      * age. As for the changes made once the inputs are restored (ProjectPrivate::restoreFromSerialization()), the nodes
@@ -390,9 +400,10 @@ public:
     /**
      * @brief The file written by a save in eProjectFileFormatPython: the project settings, then the nodes
      * (with the Viewers), written by the PyPlug exporter (NodeCollection::exportGroupToPython()).
-     * It is defined in NodeGroup.cpp, with that exporter.
+     * It is defined in NodeGroup.cpp, with that exporter. The values of the file parameters go through the project
+     * paths of a script saved in the folder projectFolder (empty: the folder of the project), see filePathToSave().
      **/
-    QString exportToPython() WARN_UNUSED_RETURN;
+    QString exportToPython(const std::string& projectFolder = std::string()) WARN_UNUSED_RETURN;
 
     /**
      * @brief If fileName is the name of an auto-save, ending with .ntp.autosave (text, by Natron 2.5 and earlier)
@@ -607,6 +618,22 @@ public:
      * It internally uses expandVariable
      **/
     void canonicalizePath(std::string& str);
+
+    /**
+     * @brief The file that str names, as the user gave it: its project paths expanded and, if it is relative, after
+     * the folder of [Project] (if the project has one), and nothing else, unlike canonicalizePath(): its symbolic
+     * links are not resolved (a file opened through a link keeps the link's folder), and "." and ".." are left for
+     * the system to resolve (removed as text, "link/.." would name another file than the system finds).
+     **/
+    void expandFilePath(std::string& str) const;
+
+    /**
+     * @brief Whether path has a ".." folder name ('/' separators, and '\' on Windows). On macOS and Linux, after a
+     * symbolic link to a folder, ".." is the parent of the link's target, so removing "name/.." as text
+     * (QDir::cleanPath()) may name another file than the system finds: such a path is kept as it is written, on every
+     * OS (Windows removes "name\.." as text itself, so it makes no difference there), as in 2.5.
+     **/
+    static bool hasParentFolderName(const std::string& path);
 
     /**
      * @brief Tries to find any variable that str could start with and simplify the given path with the longest

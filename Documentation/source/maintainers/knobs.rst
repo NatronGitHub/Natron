@@ -279,6 +279,13 @@ that follows a ``.`` is read: a longer name that ends in ``get`` (a function
 there (a dict, whose ``get()`` is another method, or the argument of a
 function of the expression, which doesn't exist at the top level) registers
 nothing, and so does a dimension below -1 (-1 means all the dimensions). The
+dimension of a call is registered as written only when it is an integer
+literal (``getValue(1)``) or the variable ``dimension`` (the expression's own
+dimension, as in the ``getValue(dimension)`` of a link). Any other dimension
+(a variable, such as that of a ``for`` statement, a call, arithmetic such as
+``dimension + 1``) registers all the dimensions of the parameter, since the
+value that it has at the top level, after one run at frame 0, is not
+necessarily the one it has at other frames or in other iterations. The
 script can fail where validation doesn't (an expression that raises at frame 0,
 such as ``1 / frame``): the expression is kept, with what the script
 registered before it failed.

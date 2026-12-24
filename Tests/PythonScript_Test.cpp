@@ -33,7 +33,10 @@
 
 #include "Global/Macros.h"
 
+#include <atomic>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -450,6 +453,60 @@ TEST(PythonCallback, UndefinedCallbackIsNamed)
     EXPECT_TRUE(loaded) << output;
     EXPECT_NE( std::string::npos, output.find("Failed to get signature of onProjectLoaded callback: the natronTestNoSuchCallback callback is not defined") )
         << output;
+}
+
+// The signatures of callbacks checked on two threads at once, as a render thread checks a beforeFrameRender callback
+// while the main thread checks the onParamChanged callback of a parameter that the callback set: each check gets the
+// arguments of its own function. getFunctionArguments() stored the result of inspect.getfullargspec() in __main__ and
+// read it back after the script, so that the other thread's check could overwrite it in between, and a callback was
+// rejected with "Wrong signature" (seen in OfxInstanceChangedTest.ValueSetByARenderCallbackInABlockingRender on Windows).
+// The short switch interval makes Python switch threads often, between the statements of the scripts.
+TEST(PythonCallback, SignaturesCheckedOnTwoThreadsAtOnce)
+{
+    std::string error;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                     "import sys, __main__\n"
+                     "__main__.natronTestSwitchInterval = sys.getswitchinterval()\n"
+                     "sys.setswitchinterval(1e-6)\n"
+                     "def natronTestThreeArgs(frame, thisNode, app):\n"
+                     "    pass\n"
+                     "def natronTestFiveArgs(thisParam, thisNode, thisGroup, app, userEdited):\n"
+                     "    pass\n",
+                     &error, 0) ) << error;
+    constexpr int iterations = 500;
+    std::atomic<int> wrong(0);
+    std::atomic<int> failed(0);
+    const auto check = [&wrong, &failed](const std::string & function, const std::vector<std::string> & expected) {
+        for (int i = 0; i < iterations; ++i) {
+            std::vector<std::string> args;
+            std::string checkError;
+            try {
+                NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::getFunctionArguments(function, &checkError, &args, true);
+            } catch (const std::exception&) {
+                ++failed;
+                continue;
+            }
+            if ( !checkError.empty() ) {
+                ++failed;
+            } else if (args != expected) {
+                ++wrong;
+            }
+        }
+    };
+    const std::vector<std::string> threeArgs = { "frame", "thisNode", "app" };
+    const std::vector<std::string> fiveArgs = { "thisParam", "thisNode", "thisGroup", "app", "userEdited" };
+    std::thread three( check, std::string("natronTestThreeArgs"), threeArgs );
+    std::thread five( check, std::string("natronTestFiveArgs"), fiveArgs );
+    three.join();
+    five.join();
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                     "import sys, __main__\n"
+                     "sys.setswitchinterval(__main__.natronTestSwitchInterval)\n"
+                     "for name in ('natronTestSwitchInterval', 'natronTestThreeArgs', 'natronTestFiveArgs'):\n"
+                     "    __main__.__dict__.pop(name, None)\n",
+                     &error, 0) ) << error;
+    EXPECT_EQ(0, failed.load()) << "checks that failed, of " << 2 * iterations;
+    EXPECT_EQ(0, wrong.load()) << "checks that got the other function's arguments, of " << 2 * iterations;
 }
 
 // #2615: getAttrRecursive() kept a reference to every level of the name it looked up, so that the Python attribute of

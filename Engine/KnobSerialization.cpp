@@ -131,6 +131,13 @@ ValueSerialization::setMasterFrom(const KnobIPtr & knob,
 
     std::pair<int, KnobIPtr> m = knob->getMaster(dimension);
 
+    if ( m.second && isKnobOfDeletedNode(*m.second) ) {
+        // a link to a node that was deleted, but is kept for undo (Node::deactivate() keeps the links of its parent
+        // Group's knobs to it): the file doesn't have that node, saved as no link, with the value (#2450)
+        _hasMaster = false;
+        m = std::make_pair( -1, KnobIPtr() );
+    }
+
     if ( m.second && !knob->isMastersPersistenceIgnored() ) {
         _master.masterDimension = m.first;
         NamedKnobHolder* holder = dynamic_cast<NamedKnobHolder*>( m.second->getHolder() );
@@ -151,6 +158,33 @@ ValueSerialization::setMasterFrom(const KnobIPtr & knob,
         _master.masterDimension = -1;
     }
 
+}
+
+void
+KnobSerialization::setFilePathsToSave(const std::function<std::string(const std::string&)>& pathToSave)
+{
+    // (a knob without a holder is the one of a serialization that was loaded and is saved again: its raw value, as
+    // ValueSerialization::save() writes it)
+    const KnobFile* isFile = dynamic_cast<const KnobFile*>( _knob.get() );
+    const KnobOutputFile* isOutputFile = dynamic_cast<const KnobOutputFile*>( _knob.get() );
+    if (!isFile && !isOutputFile) {
+        return;
+    }
+    KnobStringBase* isString = dynamic_cast<KnobStringBase*>( _knob.get() );
+    assert(isString);
+    if (!isString) {
+        return;
+    }
+    const bool loadedValue = !_knob->getHolder();
+    for (std::size_t i = 0; i < _values.size(); ++i) {
+        const int dim = static_cast<int>(i);
+        const std::string value = loadedValue ? isString->getRawValue(dim) : isString->getValue(dim);
+        const std::string saved = pathToSave(value);
+        if (saved != value) {
+            _values[i]._hasSavedString = true;
+            _values[i]._savedString = saved;
+        }
+    }
 }
 
 void

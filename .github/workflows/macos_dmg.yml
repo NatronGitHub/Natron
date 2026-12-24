@@ -195,7 +195,7 @@ jobs:
           set -o pipefail
           d=$RUNNER_TEMP/ccache-bin
           mkdir -p "$d"
-          curl -fsSL --retry 5 -o "$d/ccache.tar.gz" "https://github.com/ccache/ccache/releases/download/v$CCACHE_VERSION/ccache-$CCACHE_VERSION-darwin.tar.gz"
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o "$d/ccache.tar.gz" "https://github.com/ccache/ccache/releases/download/v$CCACHE_VERSION/ccache-$CCACHE_VERSION-darwin.tar.gz"
           echo "$CCACHE_SHA256  $d/ccache.tar.gz" | shasum -a 256 -c
           tar xzf "$d/ccache.tar.gz" -C "$d" --strip-components 1 "ccache-$CCACHE_VERSION-darwin/ccache"
           "$d/ccache" --version | sed -n 1p

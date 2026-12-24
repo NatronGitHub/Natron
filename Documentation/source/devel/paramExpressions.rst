@@ -8,7 +8,7 @@ Python expressions. An expression is a line of code that can either reference th
 of other parameters or apply mathematical functions to the current value.
 
 The expression will be executed every times the value of the parameter is fetched from a call
-to :func:`getValue(dimension)<>` or :func:`get()<>`.
+to :func:`getValue(dimension)<NatronEngine.DoubleParam.getValue>` or :func:`get()<NatronEngine.DoubleParam.get>`.
 
 .. warning::
 
@@ -134,11 +134,11 @@ A dialog will open where you can write the expression:
 By default you do not have to assign any variable as the result of the expression, Natron
 will do it by itself::
 
-    #Expression for Blur1.size
+    # Expression for Blur1.size
 
     Transform1.translate.get()[0]
 
-    #Will be expanded automatically by Natron to
+    # Will be expanded automatically by Natron to
 
     ret = Transform1.translate.get()[0]
 
@@ -190,26 +190,26 @@ For convenience the following variables have been declared to Python when execut
 The expressions of the parameters of the project settings have the same variables, except **thisNode**:
 **thisParam** is the project parameter, and **thisGroup** and **thisApp** are the application instance.
 
-To reference the value of another parameter use the :func:`get()<>` function which retrieves the value
+To reference the value of another parameter use the :func:`get()<NatronEngine.DoubleParam.get>` function which retrieves the value
 of the parameter at the frame of the render during a render, and at the current frame of the timeline
 otherwise. If the parameter is multi-dimensional, you need to use
 the subscript operator to retrieve the value of a particular dimension.
 
-The :func:`getValue(dimension)<>` does the same thing but takes a *dimension* parameter to retrieve
+The :func:`getValue(dimension)<NatronEngine.DoubleParam.getValue>` does the same thing but takes a *dimension* parameter to retrieve
 the value of the parameter at a specific *dimension*. The following is equivalent::
 
     ColorCorrect1.MasterSaturation.get()[dimension]
 
     ColorCorrect1.MasterSaturation.getValue(dimension)
 
-Note that for 1-dimensional parameter, the :func:`get()<>` function cannot be used with subscript, e.g.:
+Note that for 1-dimensional parameter, the :func:`get()<NatronEngine.DoubleParam.get>` function cannot be used with subscript, e.g.::
 
     Blur1.size.get()
 
 To retrieve the value of the parameter at a specific *frame* because the parameter is animated,
-you can use the :func:`get(frame)<>` function.
+you can use the :func:`get(frame)<NatronEngine.DoubleParam.get>` function.
 
-Again the :func:`getValueAtTime(frame,dimension)<>` does the same thing but takes a *dimension* parameter to retrieve
+Again the :func:`getValueAtTime(frame,dimension)<NatronEngine.DoubleParam.getValueAtTime>` does the same thing but takes a *dimension* parameter to retrieve
 the value of the parameter at a specific *dimension*. The following lines are equivalent to
 the 2 lines above::
 
@@ -218,10 +218,10 @@ the 2 lines above::
     ColorCorrect1.MasterSaturation.getValueAtTime(frame,dimension)
 
 We ask for the value of the *MasterSaturation* parameter of the *ColorCorrect1* node its value
-at the current *frame* and at the current *dimension*. This is usually the same as calling the :func:`get()<>`
+at the current *frame* and at the current *dimension*. This is usually the same as calling the :func:`get()<NatronEngine.DoubleParam.get>`
 function without a *frame* in parameter, but not when time is remapped (by a TimeOffset, a FrameHold, a Retime or
-motion blur): then *frame* is the frame at which this parameter is evaluated, while :func:`get()<>` reads the other
-parameter at the frame of the render. Use :func:`get(frame)<>` when the exact frame matters.
+motion blur): then *frame* is the frame at which this parameter is evaluated, while :func:`get()<NatronEngine.DoubleParam.get>` reads the other
+parameter at the frame of the render. Use :func:`get(frame)<NatronEngine.DoubleParam.get>` when the exact frame matters.
 
 Copying another parameter through expressions:
 ----------------------------------------------
@@ -291,10 +291,10 @@ Instead you can just type the following in your expression::
 
     myOtherNode.myOtherNodeParam.get() * random()
 
-The :func:`random(min = 0.,max = 1.)<>` function also takes 2 optional arguments indicating
-the range into which the return value should fall in. The range is defined by \[min,max\[.
+The :func:`random(min = 0.,max = 1.)<NatronEngine.Param.random>` function also takes 2 optional arguments indicating
+the range into which the return value should fall in. The range is defined by [min,max[ (*max* excluded)::
 
-    #Returns a random floating point value in the range [1., 10.[
+    # Returns a random floating point value in the range [1., 10.[
     random(1.,10.)
 
 Without a frame, ``random()`` returns the next value of a sequence that belongs to the parameter.
@@ -310,23 +310,23 @@ do not depend on the parameter nor on the dimension, so give each parameter and 
 its own seed, else they all get the same value (e.g. a position that only moves along the
 diagonal)::
 
-    #Returns a random floating point value in the range [1., 10.[, the same for a given frame,
-    #and different for each dimension of the parameter
+    # Returns a random floating point value in the range [1., 10.[, the same for a given frame,
+    # and different for each dimension of the parameter
     random(1.,10.,frame,dimension)
 
-    #On another parameter of the same node, use other seeds
+    # On another parameter of the same node, use other seeds
     random(1.,10.,frame,10 + dimension)
 
 With both forms, the values change after any edit of a parameter of the node or of a node
 upstream (an undo does not bring the previous values back), and two identical new nodes give
 different values. They only stay the same for a saved project that is not modified.
 
-For integers, use the :func:`randomInt(min,max)<>` function instead::
+For integers, use the :func:`randomInt(min,max)<NatronEngine.Param.randomInt>` function instead::
 
-    #Returns a random integer in the range [1,100[
+    # Returns a random integer in the range [1,100[
     randomInt(1,100)
 
-    #Using the randomInt function with a given seed
+    # Using the randomInt function with a given seed
     seed = 5
     randomInt(1,100,frame,seed)
 

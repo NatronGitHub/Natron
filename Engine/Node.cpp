@@ -83,6 +83,7 @@
 #include "Engine/Log.h"
 #include "Engine/Lut.h"
 #include "Engine/MemoryInfo.h" // printAsRAM
+#include "Engine/Natron25OcioRoles.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/NodeGuiI.h"
 #include "Engine/NodeGuiSerialization.h"
@@ -377,7 +378,10 @@ Node::getCurrentOpenGLRenderSupport() const
     bool neededWithCPU = false;
     if (_imp->plugin) {
         const PluginOpenGLRenderSupport pluginProp = _imp->plugin->getPluginOpenGLRenderSupport();
-        neededWithCPU = (pluginProp == ePluginOpenGLRenderSupportNeeded) && _imp->effect && _imp->effect->canRenderOnCPU();
+        if (pluginProp == ePluginOpenGLRenderSupportNeeded) {
+            const EffectInstancePtr effect = getEffectInstance(); // (a render thread: see getEffectInstance())
+            neededWithCPU = effect && effect->canRenderOnCPU();
+        }
         if ( (pluginProp != ePluginOpenGLRenderSupportYes) && !neededWithCPU ) {
             // (a plug-in that needs OpenGL fails in renderRoI when the checks below don't allow it, with the reason)
             return pluginProp;
@@ -438,7 +442,8 @@ Node::getGPUApiLevels(GPUApi api) const
         l.plugin = (s == ePluginOpenGLRenderSupportNeeded) ? GPUSupport::Needed : (s == ePluginOpenGLRenderSupportYes) ? GPUSupport::Yes : GPUSupport::None;
     } else if ( _imp->plugin->getGPUSupport(api) != GPUSupport::None ) {
         // the instance's support, which kOfxActionInstanceChanged may change
-        l.plugin = _imp->effect ? _imp->effect->supportsGPURender(api) : GPUSupport::None;
+        const EffectInstancePtr effect = getEffectInstance(); // (a render thread: see getEffectInstance())
+        l.plugin = effect ? effect->supportsGPURender(api) : GPUSupport::None;
     }
     l.preferences = appPTR->getCurrentSettings()->isGPURenderingEnabled(api);
     l.pluginSetting = _imp->plugin->isGPUApiEnabled(api);
@@ -1990,6 +1995,43 @@ Node::getKnobByNameUpToCase(const std::string& name) const
     return match;
 }
 
+// A colorspace parameter of an OpenColorIO plug-in, in a project saved by Natron 2.5 or earlier, that names a role of
+// the blender configuration: it gets the colorspace of that role in blender (Project::restoreNatron25OcioColorSpace()),
+// before the plug-in instance is created. An animated value is left as it is. So is the value of a node that saved its
+// own configuration file (its "OCIO Config File" parameter): that node reads the same file in this version, where the
+// roles keep their meaning.
+void
+Node::restoreNatron25OcioColorSpace(KnobString& knob,
+                                    const std::list<KnobSerializationPtr>& knobsValues)
+{
+    if ( !Natron25OcioRoles::isColorSpaceParam( knob.getName() ) || knob.isUserKnob() || !knob.getIsPersistent() ||
+         knob.isAnimated(0) || !dynamic_cast<OfxEffectInstance*>( _imp->effect.get() ) ) {
+        return;
+    }
+    std::string value = knob.getValue();
+    if ( !Natron25OcioRoles::blenderRoleColorSpace(value) ) {
+        return;
+    }
+    const AppInstancePtr app = getApp();
+    if ( !app || !app->getProject()->isLoadingProjectOlderThan26() ) {
+        return;
+    }
+    for (const KnobSerializationPtr& saved : knobsValues) {
+        if ( Natron25OcioRoles::isConfigFileParam( saved->getName() ) ) {
+            KnobStringBase* configFile = dynamic_cast<KnobStringBase*>( saved->getKnob().get() );
+            if ( configFile && !configFile->getValue().empty() ) {
+                return;
+            }
+        }
+    }
+    // the node that the user sees: the Read or Write node of a decoder or an encoder
+    const NodePtr container = getIOContainer();
+    const std::string param = ( container ? container->getFullyQualifiedName() : getFullyQualifiedName() ) + '.' + knob.getName();
+    if ( app->getProject()->restoreNatron25OcioColorSpace(param, &value) ) {
+        knob.setValue(value, ViewSpec::all(), 0, eValueChangedReasonNatronInternalEdited, nullptr);
+    }
+}
+
 void
 Node::warnKnobLoadedByCase(const KnobI& knob,
                            const std::string& savedName) const
@@ -2158,6 +2200,9 @@ Node::loadKnob(const KnobIPtr & knob,
                     knob->cloneAndUpdateGui( serializedKnob.get() );
                 }
             });
+            if (isString) {
+                restoreNatron25OcioColorSpace(*isString, knobsValues);
+            }
             // The interface of an OpenFX custom parameter is the plug-in's: hidden without an interact, the
             // plug-in's kOfxParamPropSecret and kOfxParamPropEnabled with one. Projects saved before custom
             // parameters with an interact were shown saved them all secret and disabled.
@@ -2532,6 +2577,40 @@ Node::~Node()
 }
 
 
+
+bool
+isKnobOfDeletedNode(const KnobI& knob)
+{
+    KnobHolder* holder = knob.getHolder();
+    if (!holder) {
+        // a node destroyed (Effect.destroy() in Python) while its parent Group's knobs are still linked to it
+        return true;
+    }
+    NodePtr node;
+    if ( const EffectInstance * effect = dynamic_cast<const EffectInstance * >(holder) ) {
+        node = effect->getNode();
+    } else if ( const TrackMarker * track = dynamic_cast<const TrackMarker * >(holder) ) {
+        const TrackerContextPtr context = track->getContext();
+        node = context ? context->getNode() : NodePtr();
+    }
+    while (node) {
+        if ( node->isDeleted() ) {
+            return true;
+        }
+        const NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( node->getGroup() );
+        node = group ? group->getNode() : NodePtr();
+    }
+
+    return false;
+}
+
+bool
+isAliasOfAKnobInTheProject(const KnobI& knob)
+{
+    const KnobIPtr alias = knob.getAliasMaster();
+
+    return alias && !isKnobOfDeletedNode(*alias);
+}
 
 AppInstancePtr
 Node::getApp() const
@@ -4051,6 +4130,7 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
 
     if (unslaveKnobs) {
         ///For all knobs that have listeners, invalidate expressions
+        _imp->linksRemovedByDeactivate.clear();
         NodeGroup* isParentGroup = dynamic_cast<NodeGroup*>( parentCol.get() );
         KnobsVec  knobs = _imp->effect->getKnobs_mt_safe();
         for (U32 i = 0; i < knobs.size(); ++i) {
@@ -4088,9 +4168,17 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
                 }
 
                 isEffect->beginChanges();
+                // the links that activate() restores (an alias as a whole)
+                const bool isAlias = (listener->getAliasMaster() == knobs[i]);
+                if (isAlias) {
+                    _imp->linksRemovedByDeactivate.push_back( Node::Implementation::RemovedLink{ listener, -1, knobs[i], -1 } );
+                }
                 for (int dim = 0; dim < listener->getDimension(); ++dim) {
                     std::pair<int, KnobIPtr> master = listener->getMaster(dim);
                     if (master.second == knobs[i]) {
+                        if (!isAlias) {
+                            _imp->linksRemovedByDeactivate.push_back( Node::Implementation::RemovedLink{ listener, dim, knobs[i], master.first } );
+                        }
                         listener->unSlave(dim, true);
                     }
 
@@ -4408,6 +4496,38 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
     }
     Q_EMIT activated(triggerRender);
 
+
+    // The links of the other nodes that deactivate() removed, unless the knob was linked to another one since (#2450)
+    {
+        std::vector<Node::Implementation::RemovedLink> links;
+        links.swap(_imp->linksRemovedByDeactivate);
+        for (const Node::Implementation::RemovedLink& link : links) {
+            const KnobIPtr listener = link.listener.lock();
+            const KnobIPtr master = link.master.lock();
+            if (!listener || !master) {
+                continue;
+            }
+            KnobHolder* holder = listener->getHolder();
+            if (holder) {
+                holder->beginChanges();
+            }
+            if (link.masterDimension == -1) {
+                bool free = !listener->getAliasMaster();
+                for (int dim = 0; free && dim < listener->getDimension(); ++dim) {
+                    free = !listener->getMaster(dim).second;
+                }
+                if (free) {
+                    listener->setKnobAsAliasOfThis(master, true);
+                }
+            } else if ( (link.dimension < listener->getDimension()) && (link.masterDimension < master->getDimension()) &&
+                        !listener->getMaster(link.dimension).second && !listener->getAliasMaster() ) {
+                listener->slaveTo(link.dimension, master, link.masterDimension);
+            }
+            if (holder) {
+                holder->endChanges();
+            }
+        }
+    }
 
     declareAllPythonAttributes();
     getApp()->recheckInvalidExpressions();

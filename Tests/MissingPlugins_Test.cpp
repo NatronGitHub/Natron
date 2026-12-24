@@ -29,6 +29,7 @@
 
 #include "Global/Macros.h"
 
+#include <map>
 #include <optional>
 #include <string>
 
@@ -46,6 +47,7 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
+#include "Engine/NodeSerialization.h"
 #include "Engine/PlaceholderNode.h"
 #include "Engine/Project.h"
 
@@ -464,6 +466,96 @@ TEST(MissingPlugins, PlaceholderKeepsParametersLinksAndExpressions)
     ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatText ) );
     const QByteArray unaliased = NatronTest::readFile(dir + name);
     EXPECT_FALSE( unaliased.contains("<MasterIsAlias>1</MasterIsAlias>") ) << unaliased.constData();
+    project->resetProject();
+}
+
+// A save of a placeholder writes copies of its saved parameters, with the links and expressions of now, and leaves the
+// saved node as loaded: two saves at once (an auto-save and a save) no longer update and write the same serializations
+// (#2512). A copy of the placeholder, after a rename of the node that its link and its expression name, pasted as the
+// node graph pastes it (a node made from the serialization, then its links restored), links to that node by its new
+// name and has the expression with the new name: the copy restored the old names.
+TEST(MissingPlugins, PlaceholderCopyAfterARenameHasTheNewNames)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.ProjectLoad" }) ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    NatronTest::ProjectResetScope resetProject;
+    project->resetProject();
+
+    {
+        NodePtr missing = NatronTest::createNode("net.natron.test.ProjectLoad");
+        NodePtr other = NatronTest::createNode("net.natron.test.ProjectLoad");
+        ASSERT_TRUE(missing && other);
+        missing->setScriptName("Missing");
+        other->setScriptName("Other");
+        const std::string a = app->getAppIDString();
+        const std::string script =
+            "m = " + a + ".Missing\n"
+            "o = " + a + ".Other\n"
+            "m.getParam('derived').setExpression('Other.frameRate.get() + 1', False)\n"
+            "m.getParam('premult').slaveTo(o.getParam('premult'), 0, 0)\n"
+            "del m, o\n";
+        std::string error, output;
+        ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+    }
+    QString savedPath;
+    const QString name = QString::fromUtf8("copy.ntp");
+    ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatText ) );
+    const QByteArray contents = withMissingPlugin(NatronTest::readFile(dir + name), "Missing", "net.natron.test.ProjectLoad");
+    ASSERT_FALSE( contents.isEmpty() );
+    ASSERT_TRUE( NatronTest::writeFile(dir + name, contents) );
+    project->resetProject();
+
+    const LoadResult result = load(project, dir, name, eMissingPluginsActionPlaceholder);
+    ASSERT_TRUE(result.loaded) << result.output;
+    NodePtr missing = project->getNodeByName("Missing");
+    NodePtr other = project->getNodeByName("Other");
+    ASSERT_TRUE(other && isPlaceholder(missing));
+    const PlaceholderNode* placeholder = dynamic_cast<PlaceholderNode*>( missing->getEffectInstance().get() );
+    const NodeSerializationPtr savedNode = placeholder->getSavedNode();
+    ASSERT_TRUE( bool(savedNode) );
+    other->setScriptName("Renamed");
+
+    // what a save writes: its own copies of the saved parameters
+    const NodeSerialization forSave(missing);
+    ASSERT_EQ( savedNode->getKnobsValues().size(), forSave.getKnobsValues().size() );
+    for (NodeSerialization::KnobValues::const_iterator s = savedNode->getKnobsValues().begin(), c = forSave.getKnobsValues().begin();
+         s != savedNode->getKnobsValues().end(); ++s, ++c) {
+        EXPECT_NE( s->get(), c->get() ) << (*s)->getName() << ": the save writes the saved serialization itself";
+    }
+    ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatText ) );
+    const QByteArray renamed = NatronTest::readFile(dir + name);
+    EXPECT_TRUE( renamed.contains("Renamed.frameRate.get() + 1") ) << renamed.constData();
+    EXPECT_FALSE( renamed.contains("Other.") ) << renamed.constData();
+
+    // a copy, pasted
+    NodeSerializationPtr copy = std::make_shared<NodeSerialization>(missing);
+    CreateNodeArgs args(PLUGINID_NATRON_PLACEHOLDER, project);
+    args.setProperty<NodeSerializationPtr>(kCreateNodeArgsPropNodeSerialization, copy);
+    args.setProperty<bool>(kCreateNodeArgsPropSilent, true);
+    args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
+    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+    NodePtr pasted = app->createNode(args);
+    ASSERT_TRUE( isPlaceholder(pasted) );
+    ASSERT_NE( missing, pasted );
+    // the links and the expressions of the serialization (storeKnobsLinks()), then restored (restoreKnobsLinks())
+    pasted->restoreSerializationLinks(*copy);
+    KnobIPtr premult = pasted->getKnobByName("premult");
+    ASSERT_TRUE( bool(premult) );
+    EXPECT_EQ( other->getKnobByName("premult"), premult->getMaster(0).second );
+    KnobIPtr derived = pasted->getKnobByName("derived");
+    ASSERT_TRUE( bool(derived) );
+    EXPECT_EQ( std::string("Renamed.frameRate.get() + 1"), derived->getExpression(0) );
+    pasted.reset();
+    missing.reset();
+    other.reset();
     project->resetProject();
 }
 

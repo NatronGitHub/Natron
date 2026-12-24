@@ -501,32 +501,32 @@ With a Python script file
 
 We write a Python script that we pass to the command line::
 
-    #This is the content of myStartupScript.py
+    # This is the content of myStartupScript.py
 
     reader = app.createReader("/Users/Toto/Sequences/Sequence__####.exr")
     writer = app.createWriter("/Users/Toto/Sequences/Sequence.mov")
 
-    #The node will be accessible via app.MyWriter after this call
-    #We do this so that we can reference it from the command-line arguments
+    # The node will be accessible via app.MyWriter after this call
+    # We do this so that we can reference it from the command-line arguments
     writer.setScriptName("MyWriter")
 
-    #The node will be accessible via app.MyReader after this call
+    # The node will be accessible via app.MyReader after this call
     reader.setScriptName("MyReader")
 
-    #Set the format type parameter of the Write node to Input Stream Format so that the video
-    #is written to the size of the input images and not to the size of the project
+    # Set the format type parameter of the Write node to Input Stream Format so that the video
+    # is written to the size of the input images and not to the size of the project
     formatType = writer.getParam("formatType")
     formatType.setValue(0)
 
-    #Connect the Writer to the Reader
+    # Connect the Writer to the Reader
     writer.connectInput(0,reader)
 
-    #When using Natron (Gui) then the render must explicitly be requested.
-    #Otherwise if using NatronRenderer or Natron -b the render will be automatically started
-    #using the command-line arguments
+    # When using Natron (Gui) then the render must explicitly be requested.
+    # Otherwise if using NatronRenderer or Natron -b the render will be automatically started
+    # using the command-line arguments
 
-    #To use with Natron (Gui) to start render
-    #app.render(writer, 10, 20)
+    # To use with Natron (Gui) to start render
+    # app.render(writer, 10, 20)
 
 To run this script in the background::
 

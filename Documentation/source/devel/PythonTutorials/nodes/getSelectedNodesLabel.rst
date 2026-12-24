@@ -5,30 +5,36 @@ Get selected nodes label
 
 ::
 
-  import NatronEngine
-  from NatronGui import *
+  import __main__
 
-  def getSelectedNodesLabel():
 
-    # get current Natron instance running in memory
-    app = natron.getGuiInstance(0)
+  def getSelectedNodesLabel(app=None):
+      """Prints the label of each selected node.
 
-    # get selected nodes
-    selectedNodes = app.getSelectedNodes()
+      Args:
+          app: the project. By default, the one that Natron set before it
+              ran the menu command.
+      """
+      if app is None:
+          app = __main__.app
 
-    # cycle through every selected node
-    for currentNode in selectedNodes:
+      for node in app.getSelectedNodes():
+          print(node.getLabel())
 
-      # get current node label
-      currentLabel = currentNode.getLabel()
+To run it from a menu, save the script as *getSelectedNodesLabel.py* next to *initGui.py*, and register
+the function with :func:`addMenuCommand(grouping,function)<NatronGui.PyGuiApplication.addMenuCommand>`
+in *initGui.py*::
 
-      # write node label in console
-      print(currentLabel)
+  from NatronGui import natron
 
-This script can now be saved in a .py file and added to Natron using the :func:`addMenuCommand(grouping,function)<NatronGui.PyGuiApplication.addMenuCommand>` function in the initGui.py file.
+  import getSelectedNodesLabel
 
-It can also be executed directly in Natron's script editor by adding::
+  natron.addMenuCommand("Scripts/Print selected nodes label",
+                        "getSelectedNodesLabel.getSelectedNodesLabel")
 
-  getSelectedNodesLabel()
+The menu command calls the function without an argument, after it sets ``app`` in ``__main__`` to
+the project of the window (see :ref:`natronObjects`).
 
-at the end of the script.
+It can also be run directly in the *Script Editor* of Natron, by adding at the end of the script::
+
+  getSelectedNodesLabel(app1)

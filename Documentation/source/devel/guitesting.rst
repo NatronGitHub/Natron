@@ -34,8 +34,8 @@ that it runs once the GUI is up::
 *--no-settings* uses the default preferences, so that the test does not depend on the user's
 preferences, and :option:`--cache-dir` gives it caches of its own, which leave the user's disk caches
 alone. In the script, *app* is the :doc:`GuiApp<PythonReference/NatronGui/GuiApp>` of the
-project, and the PySide module that Natron uses (PySide2 with Qt 5, PySide6 with Qt 6) is
-available.
+project. Import Qt through `qtpy <https://github.com/spyder-ide/qtpy>`_, which Natron bundles: it
+gives the PySide module that Natron uses (PySide2 with Qt 5, PySide6 with Qt 6) under one name.
 
 When Natron runs a script, it does not create a viewer: create one with
 ``app.createNode("fr.inria.built-in.Viewer")``.
@@ -48,10 +48,7 @@ exits with 0 on success and 1 on failure. It needs the openfx-io and openfx-misc
 *OFX_PLUGIN_PATH* if they are not installed), and an image to read::
 
     from NatronGui import natron
-    try:
-        from PySide2 import QtCore
-    except ImportError:
-        from PySide6 import QtCore
+    from qtpy import QtCore
 
     IMAGE = "/path/to/image.png"
     OUT = "/tmp"
@@ -394,7 +391,9 @@ The functional tests of the main panels:
   ``test_param_interact_aspect.py`` (the size and aspect ratio of an OpenFX parameter interact);
 - Script Editor: ``test_script_editor.py``;
 - Python panels: ``test_pypanel_keys.py`` (the keys that a docked or floating Python panel doesn't take, Escape);
-- Project: ``test_project_file.py`` (new, open, save, save as, recent files), ``test_preferences_dialog.py``;
+- Project: ``test_project_file.py`` (new, open, save, save as, recent files), ``test_preferences_dialog.py``,
+  ``test_preferences_appearance_colors.py`` (the Appearance colours apply when they change, with one restyle of
+  the application for the changes of one pass of the event loop);
 - Viewer, Roto/RotoPaint and Tracker: the tests listed in `Coverage: Viewer, Roto/RotoPaint and Tracker`_ below.
   They use the helpers of ``natrontest.py`` for the named controls of the viewer: ``find_widget()``,
   ``click_widget()``, ``choose()`` (an item of a menu button), ``menu_items()`` and ``type_in_field()``.

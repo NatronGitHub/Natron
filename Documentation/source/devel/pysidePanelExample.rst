@@ -26,14 +26,19 @@ in the parameter *After project created*.
 This callback will not be called for project being loaded either via an auto-save or via a user action.
 ::
 
-    #This goes in initGui.py
+    # This goes in initGui.py
+    import __main__
 
-    def createMyPanel():
-        #Create panel
+    def createMyPanel(app=None):
+        # Natron calls it without app when it restores the layout of a project, once it has
+        # set the variable app of __main__ to the application instance
+        if app is None:
+            app = __main__.app
+        # Create the panel
         ...
 
     def onProjectCreatedCallback(app):
-        createMyPanel()
+        createMyPanel(app)
 
 .. warning::
 
@@ -43,24 +48,20 @@ This callback will not be called for project being loaded either via an auto-sav
 
 Python panels can be re-created for existing projects using serialization
 functionalities explained :ref:`here<panelSerialization>`
-See the example below (the whole script is available attached below)
-::
+See the example below (the whole script is available attached below):
 
-    # We override the save() function and save the filename
-    def save(self):
-        return self.locationEdit.text()
+.. literalinclude:: initGui.py
+    :language: python
+    :pyobject: IconViewer.save
 
-    # We override the restore(data) function and restore the current image
-    def restore(self,data):
-
-        self.locationEdit.setText(data)
-        self.label.setPixmap(QtGui.QPixmap(data))
-
+.. literalinclude:: initGui.py
+    :language: python
+    :pyobject: IconViewer.restore
 
 The sole requirement to save a panel in the layout is to call the :func:`registerPythonPanel(panel,function)<NatronGui.GuiApp.registerPythonPanel>` function
 of :ref:`GuiApp<GuiApp>`::
 
-    app.registerPythonPanel(app.mypanel,"createIconViewer")
+    app.registerPythonPanel(app.p, "createIconViewer")
 
 See the details of the :ref:`PyPanel<pypanel>` class for more explanation on how to
 sub-class it.
@@ -71,56 +72,37 @@ Using user parameters:
 ----------------------
 
 Let's assume we have no use to make our own widgets and want quick :ref:`parameters<Param>` fresh and ready,
-we just have to use the :ref:`PyPanel<pypanel>` class without sub-classing it::
+we just have to use the :ref:`PyPanel<pypanel>` class without sub-classing it:
 
-    #Callback called when a parameter of the player changes
-    #paramName is the script-name of the parameter which just had its value changed
-    def myPlayerParamChangedCallback(paramName, app, userEdited):
+.. literalinclude:: initGui.py
+    :language: python
+    :pyobject: myPlayerParamChangedCallback
 
-        viewer = app.getViewer("Viewer1")
-        if viewer == None:
-            return
-        if paramName == "previous":
-            viewer.seek(viewer.getCurrentFrame() - 1)
-
-
-
-    def createMyPlayer():
-
-        #Create a panel named "My Panel" that will use user parameters
-        app.player = NatronGui.PyPanel("fr.inria.myplayer","My Player",True,app)
-
-        #Add a push-button parameter named "Previous"
-        app.player.previousFrameButton = app.player.createButtonParam("previous","Previous")
-
-        #Refresh user parameters GUI, necessary after changes to static properties of parameters.
-        #See the Param class documentation
-        app.player.refreshUserParamsGUI()
-
-        #Set a callback that will be called upon parameter change
-        app.player.setParamChangedCallback("myPlayerParamChangedCallback")
-
+.. literalinclude:: initGui.py
+    :language: python
+    :pyobject: createMyPlayer
 
 .. note::
 
     For convenience, there is a way to also add custom widgets to python panels that are
-    using user parameters with the :func:`addWidget(widget)<>` and :func:`insertWidget(index,widget)<>`
+    using user parameters with the :func:`addWidget(widget)<NatronGui.PyPanel.addWidget>` and :func:`insertWidget(index,widget)<NatronGui.PyPanel.insertWidget>`
     functions. However the widgets will be appended **after** any user parameter defined.
 
 
 Managing panels and panes
 --------------------------
 
-Panels in Natron all have an underlying script-name, that is the one you gave as first parameter
-to the constructor of :ref:`PyPanel<pypanel>`.
+Panels in Natron all have an underlying script-name, made from the first parameter of the
+constructor of :ref:`PyPanel<pypanel>` (see its description): read it with
+:func:`getPanelScriptName()<NatronGui.PyPanel.getPanelScriptName>`.
 
 You can then move the :ref:`PyPanel<pypanel>` between the application's :ref:`panes<pyTabWidget>` by calling
-the function :func:`moveTab(scriptName,pane)<>` of :ref:`GuiApp<GuiApp>`.
+the function :func:`moveTab(scriptName,pane)<NatronGui.GuiApp.moveTab>` of :ref:`GuiApp<GuiApp>`.
 
 .. note::
 
     All application's panes are :ref:`auto-declared<autoVar>` by Natron and can be referenced directly
-    by a variable, such as:
+    by a variable, such as::
 
         app.pane2
 

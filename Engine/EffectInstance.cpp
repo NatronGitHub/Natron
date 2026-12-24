@@ -1632,20 +1632,19 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
     bool isCached = false;
 
     ///Find first something in the input images list
-    if ( !inputImages.empty() ) {
-        for (InputImagesMap::const_iterator it = inputImages.begin(); it != inputImages.end(); ++it) {
-            for (ImageList::const_iterator it2 = it->second.begin(); it2 != it->second.end(); ++it2) {
-                if ( !it2->get() ) {
-                    continue;
-                }
-                const ImageKey & imgKey = (*it2)->getKey();
-                if (imgKey == key) {
-                    cachedImages.push_back(*it2);
-                    isCached = true;
-                }
+    for (InputImagesMap::const_iterator it = inputImages.begin(); it != inputImages.end(); ++it) {
+        for (ImageList::const_iterator it2 = it->second.begin(); it2 != it->second.end(); ++it2) {
+            if ( !it2->get() ) {
+                continue;
+            }
+            const ImageKey & imgKey = (*it2)->getKey();
+            if (imgKey == key) {
+                cachedImages.push_back(*it2);
+                isCached = true;
             }
         }
     }
+    const bool foundInInputImages = isCached;
 
     if (!isCached && lookupPersistentCache) {
         // For textures, we lookup for a RAM image, if found we convert it to a texture
@@ -1656,15 +1655,11 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
         }
     }
 
-    if (stats && stats->isInDepthProfilingEnabled() && !isCached) {
-        stats->addCacheInfosForNode(getNode(), true, false);
-    }
-
-    if (isCached) {
-        ///A ptr to a higher resolution of the image or an image with different comps/bitdepth
-        ImagePtr imageToConvert;
-
-        for (ImageList::iterator it = cachedImages.begin(); it != cachedImages.end(); ++it) {
+    ///A ptr to a higher resolution of the image or an image with different comps/bitdepth
+    ImagePtr imageToConvert;
+    // picks in images the image at mipmapLevel (*image) and the finer image (imageToConvert)
+    auto selectImages = [&](ImageList & images) {
+        for (ImageList::iterator it = images.begin(); it != images.end(); ++it) {
             unsigned int imgMMlevel = (*it)->getMipmapLevel();
             const ImagePlaneDesc & imgComps = (*it)->getComponents();
             ImageBitDepthEnum imgDepth = (*it)->getBitDepth();
@@ -1695,8 +1690,10 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
             if ( (imgMMlevel == mipmapLevel) && convertible &&
                  ( getSizeOfForBitDepth(imgDepth) >= getSizeOfForBitDepth(bitdepth) ) /* && imgComps == components && imgDepth == bitdepth*/ ) {
                 ///We found  a matching image (the first one): the finer images are still looked at, for the pixels
-                ///that it lacks
-                if (!*image) {
+                ///that it lacks. An image of the plane asked is preferred to another color plane: the input images of a
+                ///render may hold the node's color plane converted for another input (e.g. RGBA to Alpha for a mask),
+                ///before the plane asked (#2609).
+                if ( !*image || ( ( (*image)->getComponents() != components ) && (imgComps == components) ) ) {
                     *image = *it;
                 }
             } else {
@@ -1721,7 +1718,70 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
                 }
             }
         } //end for
+    };
 
+    if (isCached) {
+        selectImages(cachedImages);
+        // the image found in the input images has fewer channels than the plane asked: another color plane of the node,
+        // e.g. its Alpha converted for a mask input, when its RGBA is asked. Converting it up would make the color
+        // channels up from the alpha, so the cache is looked up for an image with more channels (below).
+        const bool lacksChannels = *image && ( static_cast<int>( (*image)->getComponentsCount() ) < components.getNumComponents() );
+        if ( ( (!*image && !imageToConvert) || lacksChannels ) && foundInInputImages && lookupPersistentCache &&
+             ( (storage == eStorageModeRAM) || (storage == eStorageModeDisk) ) ) {
+            // The input images of the render hold images of this node, but none of the plane, level or depth asked
+            // (e.g. another plane of a multi-plane node), or only one with fewer channels: the cache may have the plane
+            // asked. Without this lookup, the node goes through renderRoI() again for that plane and renders it again
+            // into the cache entry that it gets when it allocates it, while an earlier fetch of that entry may still
+            // read its buffer (before an OfxImage pinned its image instead of locking it, #2556, that render could also
+            // wait for ever on the entry's lock that this thread held, #2609).
+            const ImagePtr fromInputImages = *image;
+            const ImagePtr finerFromInputImages = imageToConvert;
+            ImageList fromCache;
+            bool foundInCache;
+            if (storage == eStorageModeRAM) {
+                foundInCache = appPTR->getImage(key, &fromCache);
+            } else {
+                foundInCache = appPTR->getImage_diskCache(key, &fromCache);
+            }
+            if (foundInCache) {
+                image->reset();
+                imageToConvert.reset();
+                selectImages(fromCache);
+            }
+            if (lacksChannels) {
+                // The cache's selection is kept when it has more channels than the image of the input images (at this
+                // level, or finer). Otherwise, the image of the input images is kept if the node's own color plane has
+                // no more channels (a node that makes only Alpha, or RGB, for RGBA): it is the node's output, and a
+                // render would only render it again. If the node's color plane has more channels, that image is a
+                // conversion down of the node's output (its Alpha, for a mask): nothing is found, and the node renders
+                // the plane asked.
+                const int inputImageChannels = static_cast<int>( fromInputImages->getComponentsCount() );
+                const bool cacheHasMoreChannels =
+                    *image ? ( static_cast<int>( (*image)->getComponentsCount() ) > inputImageChannels ) :
+                    ( imageToConvert && ( static_cast<int>( imageToConvert->getComponentsCount() ) > inputImageChannels ) );
+                if (!cacheHasMoreChannels) {
+                    ImagePlaneDesc ownPlane, ownPairedPlane;
+                    getMetadataComponents(-1, &ownPlane, &ownPairedPlane);
+                    if ( inputImageChannels < ownPlane.getNumComponents() ) {
+                        image->reset();
+                        imageToConvert.reset();
+                        isCached = false;
+                    } else {
+                        *image = fromInputImages;
+                        imageToConvert = finerFromInputImages;
+                    }
+                }
+            } else {
+                isCached = foundInCache;
+            }
+        }
+    }
+
+    if (stats && stats->isInDepthProfilingEnabled() && !isCached) {
+        stats->addCacheInfosForNode(getNode(), true, false);
+    }
+
+    if (isCached) {
         // Downscales into dst (at mipmapLevel) the part of the finer image src that covers dst
         auto downscaleFiner = [&](const ImagePtr & src, const ImagePtr & dst, const RectD & rod) {
             /*
@@ -6058,11 +6118,11 @@ EffectInstance::getDefaultMetadata(NodeMetadata &metadata)
     // The output of a node that ties it to some of its inputs (getInputsWithOutputComponents(), e.g. the Source of an
     // OpenFX filter) gets the union of the components of those that are connected, whatever its other inputs, and so
     // do these inputs. Else, or if none of them is connected, it gets the union of the components of all the inputs
-    // but the masks (the General context, #2471). The spec's General default covers RGBA and Alpha only ("RGBA if any
-    // of the inputs is RGBA", "otherwise A if the effect has any inputs", ofxClipPreferences.rst); Alpha and colour
-    // make RGBA as in HostSupport's default clip preferences and the Support library's
-    // getDefaultOutputClipComponents(), which leave the masks out too. Natron doesn't use HostSupport's
-    // setDefaultClipPreferences().
+    // but the masks, which only count by their number of components, above (the General context, #2471). The spec's
+    // General default covers RGBA and Alpha only ("RGBA if any of the inputs is RGBA", "otherwise A if the effect has
+    // any inputs", ofxClipPreferences.rst); Alpha and colour make RGBA as in HostSupport's default clip preferences and
+    // the Support library's getDefaultOutputClipComponents(), which leave the masks out of the union too. Natron
+    // doesn't use HostSupport's setDefaultClipPreferences().
     const std::vector<int> tiedInputs = getInputsWithOutputComponents();
     int tiedComponents = 0;
     for (int i : tiedInputs) {

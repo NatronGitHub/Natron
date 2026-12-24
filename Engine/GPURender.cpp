@@ -684,11 +684,11 @@ logGPUMessage(GPUApi api,
             // once, at startup: the devices found
             std::cerr << prefix << text << std::endl;
         } else {
-            qDebug() << gpuApiName(api) << ":" << text.c_str();
+            qDebug().noquote() << QString::fromUtf8( ( prefix + text ).c_str() );
         }
         break;
     case OFX::Host::LogLevel::Debug:
-        qDebug() << gpuApiName(api) << ":" << text.c_str();
+        qDebug().noquote() << QString::fromUtf8( ( prefix + text ).c_str() );
         break;
     }
 }

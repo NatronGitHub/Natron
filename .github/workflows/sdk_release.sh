@@ -110,23 +110,34 @@ replace_assets() {
     local tag=$1 run=${GITHUB_RUN_ID:-$$} stage list f n a id staged='' failed='' aside='' placed='' sums=() others=()
     shift
     list=$(asset_ids "$tag")
-    stage=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/sdk_release_replace.XXXXXX")
     for f in "$@"; do
         n=$(basename "$f")
         # what an earlier replace of this name left
         awk -v n="$n" '{ s = $2 } sub(/^(uploading|replaced)-[0-9]+-/, "", s) && s == n { print $2 }' <<< "$list" |
             while read -r a; do echo "deleting $a (left by an earlier replace)"; gh release delete-asset "$tag" "$a" -y; done
+    done
+    # (made after the deletions above, and removed on every failure below, so that nothing is left in it)
+    stage=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/sdk_release_replace.XXXXXX")
+    for f in "$@"; do
+        n=$(basename "$f")
         if awk -v n="$n" '$2 == n { f = 1 } END { exit !f }' <<< "$list"; then
             # (a hard link: the parts of an SDK are almost 2 GB each)
-            ln "$f" "$stage/uploading-$run-$n" 2> /dev/null || cp "$f" "$stage/uploading-$run-$n"
+            ln "$f" "$stage/uploading-$run-$n" 2> /dev/null || cp "$f" "$stage/uploading-$run-$n" || {
+                rm -rf "$stage"
+                return 1
+            }
             staged="$staged $n"
             f=$stage/uploading-$run-$n
         fi
         case $n in *.sha256) sums+=("$f") ;; *) others+=("$f") ;; esac
     done
     # the .sha256 after the files that they check
-    [ ${#others[@]} = 0 ] || gh release upload "$tag" --clobber "${others[@]}"
-    [ ${#sums[@]} = 0 ] || gh release upload "$tag" --clobber "${sums[@]}"
+    # (a failed upload removes the staged copies too, before it fails)
+    if ! { [ ${#others[@]} = 0 ] || gh release upload "$tag" --clobber "${others[@]}"; } ||
+        ! { [ ${#sums[@]} = 0 ] || gh release upload "$tag" --clobber "${sums[@]}"; }; then
+        rm -rf "$stage"
+        return 1
+    fi
     rm -rf "$stage"
     [ -n "$staged" ] || return 0
     list=$(asset_ids "$tag")

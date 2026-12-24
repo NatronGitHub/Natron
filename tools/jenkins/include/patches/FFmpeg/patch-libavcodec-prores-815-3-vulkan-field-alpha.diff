@@ -1,0 +1,89 @@
+prores_ks_vulkan: read the alpha of each field.
+
+With interlacing (-flags +ildct), the Vulkan ProRes encoder read the
+alpha of the first lines of the frame for both fields: 73% to 74% of the
+decoded alpha samples were wrong. Read each field's alpha, as the color
+planes are read, and repeat the last column and line past the right and
+bottom edges as the C encoder does (those samples were never written).
+Output: interlaced prores_ks_vulkan files with alpha now decode with the
+right alpha. Progressive files with alpha whose width or height is not a
+multiple of 16 (e.g. 1080 lines) also change size (-540 to +312187 bytes
+over 12 1080p frames), with the same decoded picture: the coded alpha
+plane now matches the C encoder's. The C encoder is unchanged.
+Compiles out with --disable-vulkan, as in Natron's SDKs.
+Natron: https://github.com/NatronGitHub/openfx-io/issues/815
+Patch 3 of 6 (apply in order). Not yet submitted upstream.
+
+--- libavcodec/proresenc_kostya_vulkan.c.orig
++++ libavcodec/proresenc_kostya_vulkan.c
+@@ -189,11 +189,12 @@ static int init_alpha_data_pipeline(ProresVulkanContext *pv, FFVulkanShader* shd
+     FFVulkanContext *vkctx = &pv->vkctx;
+     FFVulkanDescriptorSetBinding *desc;
+ 
+-    SPEC_LIST_CREATE(sl, 4, 4 * sizeof(uint32_t))
++    SPEC_LIST_CREATE(sl, 5, 5 * sizeof(uint32_t))
+     SPEC_LIST_ADD(sl, 0, 32, pv->ctx.alpha_bits);
+     SPEC_LIST_ADD(sl, 1, 32, pv->ctx.slices_width);
+     SPEC_LIST_ADD(sl, 2, 32, pv->ctx.mb_width);
+     SPEC_LIST_ADD(sl, 3, 32, pv->ctx.mbs_per_slice);
++    SPEC_LIST_ADD(sl, 4, 32, pv->ctx.pictures_per_frame);
+ 
+     ff_vk_shader_load(shd, VK_SHADER_STAGE_COMPUTE_BIT, sl,
+                       (uint32_t []) { 16, 16, 1 }, 0);
+@@ -212,6 +213,8 @@ static int init_alpha_data_pipeline(ProresVulkanContext *pv, FFVulkanShader* shd
+     };
+     ff_vk_shader_add_descriptor_set(vkctx, shd, desc, 2, 0);
+ 
++    ff_vk_shader_add_push_const(shd, 0, sizeof(int), VK_SHADER_STAGE_COMPUTE_BIT);
++
+     RET(ff_vk_shader_link(vkctx, shd,
+                           ff_prores_ks_alpha_data_comp_spv_data,
+                           ff_prores_ks_alpha_data_comp_spv_len, "main"));
+@@ -476,6 +479,9 @@ static int encode_picture(AVCodecContext *avctx, FFVkExecContext *exec,
+             ff_vk_shader_update_img(vkctx, exec, &pv->alpha_data_shd, 0, 1, 0, views[3],
+                                     VK_IMAGE_LAYOUT_GENERAL, VK_NULL_HANDLE);
+             ff_vk_exec_bind_shader(vkctx, exec, &pv->alpha_data_shd);
++            ff_vk_shader_update_push_const(vkctx, exec, &pv->alpha_data_shd,
++                                           VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(int),
++                                           &slice_data_info.line_add);
+             vk->CmdDispatch(exec->buf, ctx->mb_width, ctx->mb_height, 1);
+         }
+     }
+--- libavcodec/vulkan/prores_ks_alpha_data.comp.glsl.orig
++++ libavcodec/vulkan/prores_ks_alpha_data.comp.glsl
+@@ -29,6 +29,11 @@ layout (constant_id = 0) const int alpha_bits = 0;
+ layout (constant_id = 1) const int slices_per_row = 0;
+ layout (constant_id = 2) const int width_in_mb = 0;
+ layout (constant_id = 3) const int max_mbs_per_slice = 0;
++layout (constant_id = 4) const int pictures_per_frame = 1;
++
++layout (push_constant, scalar) uniform AlphaDataInfo {
++    int line_add;
++};
+ 
+ struct SliceData {
+     uint mbs_per_slice;
+@@ -54,7 +59,13 @@ const uvec3 edge_mps_table[8] = uvec3[](
+ 
+ void main()
+ {
+-    ivec2 coord = min(ivec2(gl_GlobalInvocationID.xy), imageSize(plane) - ivec2(1));
++    /* With interlacing, each picture is one field, every other line.
++     * Samples past the edges repeat the field's last column and line. */
++    ivec2 size = imageSize(plane);
++    int field_height = (size.y - line_add + pictures_per_frame - 1) / pictures_per_frame;
++    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
++    ivec2 coord = min(pos, ivec2(size.x, field_height) - ivec2(1));
++    coord.y = coord.y * pictures_per_frame + line_add;
+     uint16_t alpha = uint16_t(imageLoad(plane, coord).x);
+ 
+     if (alpha_bits == 8)
+@@ -81,7 +92,7 @@ void main()
+     }
+ 
+     uint slice = slice_y * slices_per_row + slice_x;
+-    uvec2 coeff_coord = uvec2(coord) - slice_base;
++    uvec2 coeff_coord = uvec2(pos) - slice_base;
+     uint coeff = coeff_coord.y * (mbs_per_slice * 16u) + coeff_coord.x;
+     slices[slice].coeffs[3][coeff] = int16_t(alpha);
+ }

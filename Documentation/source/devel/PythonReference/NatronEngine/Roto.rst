@@ -8,7 +8,7 @@ Roto
 Synopsis
 --------
 
-This class encapsulates all things related to the roto node.
+This class encapsulates all things related to the Roto and RotoPaint nodes.
 See detailed :ref:`description<roto.details>` below.
 
 Functions
@@ -17,6 +17,7 @@ Functions
 - def :meth:`createBezier<NatronEngine.Roto.createBezier>` (x, y, time)
 - def :meth:`createEllipse<NatronEngine.Roto.createEllipse>` (x, y, diameter, fromCenter, time)
 - def :meth:`createLayer<NatronEngine.Roto.createLayer>` ()
+- def :meth:`createOpenBezier<NatronEngine.Roto.createOpenBezier>` (x, y, time)
 - def :meth:`createRectangle<NatronEngine.Roto.createRectangle>` (x, y, size, time)
 - def :meth:`createStroke<NatronEngine.Roto.createStroke>` (type)
 - def :meth:`getBaseLayer<NatronEngine.Roto.getBaseLayer>` ()
@@ -28,9 +29,8 @@ Functions
 Detailed Description
 --------------------
 
-The Roto class is uses for now in Natron exclusively by the roto node, but its functionalities
-could be re-used for other nodes as well.
-Its purpose is to manage all layers and shapes.
+The Roto class is used by the Roto and RotoPaint nodes.
+Its purpose is to manage all layers, shapes and paint strokes.
 You can create new shapes with the :func:`createBezier(x,y,time)<NatronEngine.Roto.createBezier>`,
 :func:`createEllipse(x,y,diameter,fromCenter,time)<NatronEngine.Roto.createEllipse>` and
 :func:`createRectangle(x,y,size,time)<NatronEngine.Roto.createRectangle>` functions.
@@ -41,7 +41,7 @@ without them, :meth:`createNode()<NatronEngine.App.createNode>` returns None.
 To create a new :doc:`Layer` you can use the :func:`createLayer()<NatronEngine.Roto.createLayer>` function.
 
 As for other :ref:`auto-declared<autoVar>` variables, all shapes in the Roto objects can be
-accessed by their script-name, e.g.:
+accessed by their script-name, e.g.::
 
     Roto1.roto.Layer1.Bezier1
 
@@ -69,6 +69,24 @@ ones of the Roto node), so its own parameters can be set, and the selection does
 
 .. versionchanged:: 2.6
    The new shape is not selected.
+
+
+
+
+.. method:: Roto.createOpenBezier(x, y, time)
+
+
+    :param x: :class:`float`
+    :param y: :class:`float`
+    :param time: :class:`int`
+    :rtype: :class:`BezierCurve<NatronEngine.BezierCurve>`
+
+Same as :meth:`createBezier<NatronEngine.Roto.createBezier>`, but the new Bezier is open, as those of the
+**Pencil Tool** of the Roto and RotoPaint nodes: it is painted along its curve with its brush (e.g. its *brushSize*
+parameter), and it is never closed nor filled. It is rendered as soon as it has points: it doesn't need
+:func:`setCurveFinished()<NatronEngine.BezierCurve.setCurveFinished>`, which doesn't close it.
+
+.. versionadded:: 2.6
 
 
 

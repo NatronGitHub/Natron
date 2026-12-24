@@ -2825,13 +2825,9 @@ OfxEffectInstance::render(const RenderActionArgs& args)
                 // without OpenGL, whatever the action returned (the plug-in rendered with a black input)
                 setThreadLocalOpenGLInputTextureFailed();
             } else if (stat == kOfxStatOK) {
-                // NATRON_OPENGL_RENDER_LOG=1: a line per OpenGL render action, to check that a render used OpenGL
-                // (e.g. NatronRenderer on Natron-Tests' GPU projects)
-                static const bool logGLRenders = qgetenv("NATRON_OPENGL_RENDER_LOG") == "1";
-                if (logGLRenders) {
-                    std::cerr << "OpenGL render: " << getScriptName_mt_safe() << " frame " << args.time << " ("
-                              << glScope->session().context().info().renderer << ")" << std::endl;
-                }
+                // NATRON_GPU_RENDER_LOG=1 or NATRON_OPENGL_RENDER_LOG=1: a line per OpenGL render action, to check that a
+                // render used OpenGL (e.g. NatronRenderer on Natron-Tests' GPU projects)
+                logGPURender( GPUApi::OpenGL, getScriptName_mt_safe(), args.time, glScope->session().context().info().renderer );
                 try {
                     glScope->session().readOutput();
                 } catch (const std::exception& e) {
@@ -3119,7 +3115,7 @@ OfxEffectInstance::onOverlayPenUp(double time,
 }
 
 // keyModifiersAfterKeyEvent() (OfxOverlayInteract.cpp): in the key actions of a modifier key,
-// kNatronOfxInteractPropKeyModifiers holds the state after the event (ofxNatron.h extension 13).
+// kOfxInteractPropKeyModifiers holds the state after the event (proposed OFX 1.6, ofxInteract.h).
 bool
 OfxEffectInstance::onOverlayKeyDown(double time,
                                     const RenderScale & renderScale,

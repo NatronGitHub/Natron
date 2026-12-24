@@ -1,0 +1,110 @@
+prores_ks_vulkan: fix hangs on frames above the size bound.
+
+The Vulkan ProRes encoder gathered the slices into one buffer of
+frame_size_upper_bound bytes, a rate-control estimate that heavy noise
+exceeds (1.74 MB against a bound of 1.46 MB at 1080p 4444). The buffer
+was never grown and the gather pass did not check its size, so the GPU
+never finished the frame (hours on an NVIDIA Tesla T4). Size the buffer
+for the slots' worst case plus the picture headers, fail at init if the
+device cannot allocate it, and copy each frame into its packet so that
+only the frames in flight hold a buffer.
+Output: unchanged for every frame that used to encode (byte-identical);
+frames that used to hang now encode. The C encoder is unchanged.
+FFmpeg 9.1 backport: FFmpeg master moved write_frame_header() into
+proresenc_kostya_common.c; 9.1 still has it in proresenc_kostya_vulkan.c,
+next to the removed prores_vk_packet_free(). Same change otherwise.
+Compiles out with --disable-vulkan, as in Natron's SDKs.
+Natron: https://github.com/NatronGitHub/openfx-io/issues/815
+Patch 2 of 6 (apply in order). Not yet submitted upstream.
+
+--- libavcodec/proresenc_kostya_vulkan.c.orig
++++ libavcodec/proresenc_kostya_vulkan.c
+@@ -106,6 +106,7 @@ typedef struct ProresVulkanContext {
+     AVRefStructPool *slice_score_buf_pool;
+ 
+     size_t slice_slot_size;
++    size_t gathered_size;
+     int estimate_slices_per_wg;
+     int payload_off;
+ 
+@@ -406,7 +407,7 @@ static int encode_picture(AVCodecContext *avctx, FFVkExecContext *exec,
+         RET(ff_vk_get_pooled_buffer(vkctx, &pv->gathered_buf_pool, &pd->gathered_ref,
+                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, NULL,
+-                                    ctx->frame_size_upper_bound + FF_INPUT_BUFFER_MIN_SIZE,
++                                    pv->gathered_size,
+                                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                     vkctx->host_cached_flag));
+         ff_vk_exec_add_dep_refstruct(vkctx, exec, pd->gathered_ref);
+@@ -637,12 +638,6 @@ static uint8_t *write_frame_header(AVCodecContext *avctx, ProresContext *ctx,
+     return buf;
+ }
+ 
+-/* Return the assembled-frame buffer to its pool when the packet is freed. */
+-static void prores_vk_packet_free(void *opaque, uint8_t *data)
+-{
+-    av_refstruct_unref(&opaque);
+-}
+-
+ static int get_packet(AVCodecContext *avctx, FFVkExecContext *exec, AVPacket *pkt)
+ {
+     ProresVulkanContext *pv = avctx->priv_data;
+@@ -653,7 +648,7 @@ static int get_packet(AVCodecContext *avctx, FFVkExecContext *exec, AVPacket *pk
+     FFVkBuffer *wrap_buf = pd->gathered_ref;
+     uint8_t *orig_buf, *buf;
+     uint8_t *picture_size_pos;
+-    int picture_idx;
++    int picture_idx, err;
+     int frame_size, picture_size;
+     VkMappedMemoryRange invalidate_data;
+ 
+@@ -720,19 +715,14 @@ static int get_packet(AVCodecContext *avctx, FFVkExecContext *exec, AVPacket *pk
+     frame_size = buf - orig_buf;
+     bytestream_put_be32(&orig_buf, frame_size);
+ 
+-    memset(buf, 0, AV_INPUT_BUFFER_PADDING_SIZE);
+-
+-    /* Hand the buffer to the packet with no copy: pkt->buf references the
+-     * pooled Vulkan buffer, returned to its pool when the packet is freed. */
+-    pkt->buf = av_buffer_create(wrap_buf->mapped_mem, wrap_buf->size,
+-                                prores_vk_packet_free, pd->gathered_ref, 0);
+-    if (!pkt->buf) {
+-        av_refstruct_unref(&pd->gathered_ref);
+-        return AVERROR(ENOMEM);
+-    }
+-    pd->gathered_ref = NULL; /* ownership passed to pkt->buf */
+-    pkt->data = wrap_buf->mapped_mem;
+-    pkt->size = frame_size;
++    /* Copy the frame out, so that the worst-case buffer goes back to its
++     * pool at once instead of living as long as the packet */
++    err = ff_get_encode_buffer(avctx, pkt, frame_size, 0);
++    if (err >= 0)
++        memcpy(pkt->data, wrap_buf->mapped_mem, frame_size);
++    av_refstruct_unref(&pd->gathered_ref);
++    if (err < 0)
++        return err;
+ 
+     av_log(avctx, AV_LOG_VERBOSE, "Encoded data: %iMiB\n", pkt->size / (1024*1024));
+ 
+@@ -888,6 +878,21 @@ static av_cold int encode_init(AVCodecContext *avctx)
+         pv->payload_off = (end - tmp) + 8 + ctx->slices_per_picture * 2;
+     }
+ 
++    /* The packet buffer holds every slot at its worst case: the encoder never
++     * grows it, and frame_size_upper_bound is only a rate-control estimate */
++    pv->gathered_size = pv->payload_off +
++                        (ctx->pictures_per_frame - 1) * (8 + ctx->slices_per_picture * 2) +
++                        (size_t)ctx->pictures_per_frame * ctx->slices_per_picture *
++                        pv->slice_slot_size;
++    if (pv->gathered_size > vkctx->props_11.maxMemoryAllocationSize) {
++        av_log(avctx, AV_LOG_ERROR, "Packet buffer size (%zu) larger than "
++               "maximum device allocation (%"PRIu64")\n",
++               pv->gathered_size, vkctx->props_11.maxMemoryAllocationSize);
++        return AVERROR(ENOMEM);
++    }
++    av_log(avctx, AV_LOG_VERBOSE, "Packet buffers: %zuMiB each, depth: %i\n",
++           pv->gathered_size / (1024 * 1024), pv->async_depth);
++
+     if (ctx->alpha_bits)
+         init_alpha_data_pipeline(pv, &pv->alpha_data_shd);
+ 

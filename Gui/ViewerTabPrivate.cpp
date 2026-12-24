@@ -297,20 +297,61 @@ ViewerTabPrivate::getOverlayTransform(double time,
     return getOverlayTransformRecursive(time, view, target, currentNode, transform, &visited);
 }
 
+// The time at which the node reads its input inputNb at inTime, for the overlays upstream. A node that is an identity
+// passes its input through at its identity time: that is where its output comes from, whatever frames it says it
+// needs, which are only what its render action would read ("If the effect does not need to process any pixels, it
+// should set the value of the kOfxPropName to the clip that the host should us as the output instead, and the
+// kOfxPropTime property on outArgs to be the time at which the frame should be fetched from a clip",
+// kOfxImageEffectActionIsIdentity, ofxImageEffect.h, OFX 1.5.1 and main). A plug-in whose two answers disagree (e.g.
+// FrameBlend of openfx-misc with a range of one frame gave the time asked as its identity time) drew the overlays
+// upstream at the first frame needed, not at the frame shown (#254). Otherwise, the first frame needed. Both are asked
+// for view, the view that the viewer shows, at scale 1 (the overlays are drawn in canonical coordinates, whatever the
+// proxy level of the viewer).
 static double
 transformTimeForNode(EffectInstance* currentNode,
                      int inputNb,
-                     double inTime)
+                     double inTime,
+                     ViewIdx view)
 {
     U64 nodeHash = currentNode->getHash();
-    FramesNeededMap framesNeeded = currentNode->getFramesNeeded_public(nodeHash, inTime, ViewIdx(0), 0);
+    {
+        double identityTime = inTime;
+        ViewIdx identityView(0);
+        int identityInputNb = -1;
+        bool identity = false;
+        try {
+            // the question of a render of the whole image (EffectInstance::renderRoI()): its region of definition
+            RectD rod;
+            bool isProjectFormat = false;
+            if ( currentNode->getRegionOfDefinition_public(nodeHash, inTime, RenderScale::identity, view, &rod, &isProjectFormat) != eStatusFailed ) {
+                const RectI pixelRod = rod.toPixelEnclosing( 0, currentNode->getAspectRatio(-1) );
+                identity = currentNode->isIdentity_public(true, nodeHash, inTime, RenderScale::identity, pixelRod, view,
+                                                          &identityTime, &identityView, &identityInputNb);
+            }
+        } catch (...) {
+            identity = false;
+        }
+        if (identity) {
+            if (identityInputNb == inputNb) {
+                return identityTime;
+            } else if ( (identityInputNb == -2) && (identityTime != inTime) ) {
+                // the node itself at another time: what it reads there
+                inTime = identityTime;
+            }
+        }
+    }
+    FramesNeededMap framesNeeded = currentNode->getFramesNeeded_public(nodeHash, inTime, view, 0);
     FramesNeededMap::iterator foundInput0 = framesNeeded.find(inputNb /*input*/);
 
     if ( foundInput0 == framesNeeded.end() ) {
         return inTime;
     }
 
-    FrameRangesMap::iterator foundView0 = foundInput0->second.find( ViewIdx(0) );
+    // the frames of the input's view, else of its view 0 (the views of a plug-in that is not view aware)
+    FrameRangesMap::iterator foundView0 = foundInput0->second.find(view);
+    if ( foundView0 == foundInput0->second.end() ) {
+        foundView0 = foundInput0->second.find( ViewIdx(0) );
+    }
     if ( foundView0 == foundInput0->second.end() ) {
         return inTime;
     }
@@ -386,7 +427,7 @@ getTimeTransformRecursive(double time,
         if (input) {
 
             if ( !isDisabled ) {
-                *newTime = transformTimeForNode(currentNode, *it, time);
+                *newTime = transformTimeForNode(currentNode, *it, time, view);
             } else {
                 *newTime = time;
             }
@@ -406,7 +447,7 @@ getTimeTransformRecursive(double time,
         EffectInstancePtr input = currentNode->getInput(*it);
         if (input) {
             if ( !isDisabled ) {
-                *newTime = transformTimeForNode(currentNode, *it, time);
+                *newTime = transformTimeForNode(currentNode, *it, time, view);
             } else {
                 *newTime = time;
             }

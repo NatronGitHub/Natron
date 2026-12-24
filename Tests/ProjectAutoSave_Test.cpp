@@ -30,6 +30,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
@@ -45,6 +46,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
@@ -413,6 +415,142 @@ TEST(ProjectAutoSave, SaveAfterFailedAutoSave)
     // and a later save
     EXPECT_TRUE( runWithTimeout([&]() { return project->saveProject(dir, name, 0); }, 30) );
     project->resetProject();
+}
+
+// The beforeProjectSave callback of auto-saves, on another thread, while the main thread reads the infos of a PyPlug
+// (getGroupInfos(), as when a PyPlug node is created): both ran their script in __main__, stored the result in its ret
+// variable, read it back after the script and deleted it with another script. Python switches threads between the
+// statements of a script, so that each could read the other's ret (the auto-save then saved to a file named
+// "(not a string)" in the current directory, from a ret of True), or find it deleted (the other's "del ret" then failed
+// an assert, or getGroupInfos() called PyObject_IsTrue(NULL) in a release build). Each now reads its own result. The
+// short switch interval makes Python switch threads often.
+TEST(ProjectAutoSave, CallbackDuringPyPlugInfos)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const QString name = QString::fromUtf8("CallbackDuringPyPlugInfos.ntp");
+    const std::string moduleName = "NatronTestPyPlugDuringAutoSave";
+    {
+        QFile f( dir + QString::fromUtf8( (moduleName + ".py").c_str() ) );
+        ASSERT_TRUE( f.open(QIODevice::WriteOnly) );
+        f.write( "def getLabel():\n"
+                 "    return 'DuringAutoSave'\n"
+                 "def getPluginID():\n"
+                 "    return 'fr.inria.test.DuringAutoSave'\n"
+                 "def getVersion():\n"
+                 "    return 3\n"
+                 "def getGrouping():\n"
+                 "    return 'Test/DuringAutoSave'\n"
+                 "def getIconPath():\n"
+                 "    return 'DuringAutoSave.png'\n"
+                 "def getPluginDescription():\n"
+                 "    return 'read during auto-saves'\n"
+                 "def createInstance(app, group):\n"
+                 "    pass\n" );
+    }
+    {
+        QFile icon( dir + QString::fromUtf8("DuringAutoSave.png") );
+        ASSERT_TRUE( icon.open(QIODevice::WriteOnly) );
+    }
+    const std::string iconPath = QFileInfo( dir + QString::fromUtf8("DuringAutoSave.png") ).canonicalFilePath().toStdString();
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    KnobStringPtr callbackKnob = std::dynamic_pointer_cast<KnobString>( project->getKnobByName("beforeProjectSave") );
+    ASSERT_TRUE( bool(callbackKnob) );
+    const std::string oldCallback = callbackKnob->getValue();
+    std::string error, output;
+    ASSERT_TRUE( ::Natron::Python::interpretPythonScript(
+                     "import sys, __main__\n"
+                     "sys.path.insert(0, r'" + tmpDir.path().toStdString() + "')\n"
+                     "__main__.natronTestSwitchInterval = sys.getswitchinterval()\n"
+                     "sys.setswitchinterval(1e-6)\n"
+                     "def natronTestQuickBeforeSave(filename, app, autoSave):\n"
+                     "    return filename\n",
+                     &error, &output) ) << error << output;
+    callbackKnob->setValue("natronTestQuickBeforeSave");
+
+    constexpr int autoSaves = 100;
+    std::atomic<bool> saving(true);
+    std::atomic<int> failedSaves(0);
+    std::thread autoSaver([&]() {
+        for (int i = 0; i < autoSaves; ++i) {
+            if ( !project->saveProject_imp(dir, name, true /*autoSave*/, true /*updateProjectProperties*/) ) {
+                ++failedSaves;
+            }
+        }
+        saving = false;
+    });
+    int lookups = 0;
+    int wrongInfos = 0;
+    while ( saving || (lookups < autoSaves) ) {
+        std::string pluginID, pluginLabel, iconFilePath, grouping, description;
+        bool isToolset = false;
+        unsigned int version = 0;
+        const bool isPyPlug = ::Natron::Python::getGroupInfos(dir.toStdString(), moduleName, &pluginID, &pluginLabel, &iconFilePath,
+                                                              &grouping, &description, &isToolset, &version);
+        if ( !isPyPlug || (pluginID != "fr.inria.test.DuringAutoSave") || (pluginLabel != "DuringAutoSave") || (version != 3) ||
+             (grouping != "Test/DuringAutoSave") || (iconFilePath != iconPath) || (description != "read during auto-saves") || isToolset ) {
+            ++wrongInfos;
+        }
+        ++lookups;
+    }
+    autoSaver.join();
+
+    callbackKnob->setValue(oldCallback);
+    EXPECT_TRUE( ::Natron::Python::interpretPythonScript(
+                     "import sys, __main__\n"
+                     "sys.setswitchinterval(__main__.natronTestSwitchInterval)\n"
+                     "sys.path.remove(r'" + tmpDir.path().toStdString() + "')\n"
+                     "sys.modules.pop('" + moduleName + "', None)\n"
+                     "for name in ('natronTestSwitchInterval', 'natronTestQuickBeforeSave', '" + moduleName + "'):\n"
+                     "    __main__.__dict__.pop(name, None)\n",
+                     &error, &output) ) << error << output;
+    project->removeLastAutosave();
+    project->resetProject();
+    EXPECT_EQ(0, failedSaves.load()) << "auto-saves that failed, of " << autoSaves;
+    EXPECT_EQ(0, wrongInfos) << "wrong PyPlug infos, of " << lookups;
+}
+
+// A beforeProjectSave callback that returns no file name (None, here from a callback without a return statement): the
+// project was saved to a file named "(not a string)" in the current directory, the text that PyStringToStdString()
+// gives for a non-string, and the save succeeded. It is saved under its own name, and the Script Editor says why.
+TEST(ProjectAutoSave, CallbackReturningNoFileName)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const QString name = QString::fromUtf8("CallbackReturningNoFileName.ntp");
+    const QString junk = QDir::current().filePath( QString::fromUtf8("(not a string)") );
+    ASSERT_FALSE( QFile::exists(junk) ) << junk.toStdString() << " exists before the test";
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    KnobStringPtr callbackKnob = std::dynamic_pointer_cast<KnobString>( project->getKnobByName("beforeProjectSave") );
+    ASSERT_TRUE( bool(callbackKnob) );
+    const std::string oldCallback = callbackKnob->getValue();
+    std::string error, output;
+    ASSERT_TRUE( ::Natron::Python::interpretPythonScript(
+                     "def natronTestBeforeSaveWithoutReturn(filename, app, autoSave):\n"
+                     "    pass\n",
+                     &error, &output) ) << error << output;
+    callbackKnob->setValue("natronTestBeforeSaveWithoutReturn");
+
+    QString savedPath;
+    testing::internal::CaptureStdout();
+    const bool saved = project->saveProject(dir, name, &savedPath);
+    const std::string scriptEditor = testing::internal::GetCapturedStdout();
+
+    callbackKnob->setValue(oldCallback);
+    EXPECT_TRUE( ::Natron::Python::interpretPythonScript("del natronTestBeforeSaveWithoutReturn\n", &error, &output) ) << error << output;
+    const bool junkSaved = QFile::exists(junk);
+    if (junkSaved) {
+        QFile::remove(junk); // what the test saved there
+    }
+    project->resetProject();
+
+    EXPECT_TRUE(saved);
+    EXPECT_EQ( (dir + name).toStdString(), savedPath.toStdString() );
+    EXPECT_TRUE( QFile::exists(dir + name) ) << "the project was not saved under its own name";
+    EXPECT_FALSE(junkSaved) << "the project was saved to " << junk.toStdString();
+    EXPECT_NE( std::string::npos, scriptEditor.find("The onProjectSave callback returned NoneType, not a file name") ) << scriptEditor;
 }
 
 // Saving a copy of the project (app.saveTempProject(), AppInstance::saveTemp()) deleted the project's

@@ -75,7 +75,8 @@ compiles the C++ standard of the build (C++17 with Qt5, C++20 with Qt6) and
 links and runs an OpenMP program with ``libomp`` (``tools/jenkins/omp-probe.cpp``);
 otherwise it warns and falls back to a MacPorts clang if one is installed, else
 to Apple clang (the plug-ins still get OpenMP if ``libomp`` is installed, and
-their build stops if it is not).
+their build stops if it is not, except in a debug build (``COMPILE_TYPE=debug``),
+where it only warns).
 
 A MacPorts clang (``clang-mp-*``) is used with ``NATRON_MACOS_CLANG=macports``,
 for Natron and all the plug-ins, and when Apple clang fails the probe above. Both are fallbacks: the release

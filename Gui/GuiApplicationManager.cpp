@@ -72,6 +72,9 @@ GuiApplicationManager::GuiApplicationManager()
     : AppManager()
     , _imp( new GuiApplicationManagerPrivate(this) )
 {
+    _imp->appearanceTimer.setSingleShot(true);
+    _imp->appearanceTimer.setInterval(0);
+    QObject::connect( &_imp->appearanceTimer, SIGNAL(timeout()), this, SLOT(onAppearanceTimerTriggered()) );
 }
 
 GuiApplicationManager::~GuiApplicationManager()

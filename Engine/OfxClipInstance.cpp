@@ -981,7 +981,7 @@ OfxClipInstance::getInputImageInternal(const OfxTime time,
     if ( !tls || tls->view.empty() ) {
         if ( QThread::currentThread() != qApp->thread() ) {
             qDebug() << effect->getNode()->getScriptName_mt_safe().c_str() << " is trying to call clipGetImage on a thread "
-                "not controlled by Natron (probably from the multi-thread suite).\n If you're a developer of that plug-in, please "
+                "not controlled by Natron (a thread of its own, not one of the multi-thread suite).\n If you're a developer of that plug-in, please "
                 "fix it. Natron is now going to try to recover from that mistake but doing so can yield unpredictable results.";
         }
     }

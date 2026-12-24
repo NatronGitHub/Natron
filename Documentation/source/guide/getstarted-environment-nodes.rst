@@ -69,8 +69,10 @@ Duplicating Nodes
 
 To copy nodes, select them and press :kbd:`Ctrl+C`, then :kbd:`Ctrl+V` to
 paste them, or press :kbd:`Alt+C` (*Duplicate*). The copies are independent of
-the original nodes. :kbd:`Ctrl+V` in the Node Graph pastes the copied nodes;
-when the clipboard holds text instead, see
+the original nodes. :kbd:`Ctrl+V` in the Node Graph pastes the copied nodes
+under the mouse pointer; when you paste a single node with one node selected,
+it is placed and connected after the selected node, as a node that you create
+then. When the clipboard holds text instead, see
 :ref:`pasting Python and file names <paste-python>` for what it does with it.
 
 To process different images with the same parameters, clone the node instead

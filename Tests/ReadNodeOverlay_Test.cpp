@@ -376,7 +376,14 @@ TEST_F(ReadNodeOverlayTest, ProjectSaveAndLoad)
     EXPECT_EQ( reader->getPluginID(), std::string(PLUGINID_OFX_READOIIO) );
     KnobFilePtr file = std::dynamic_pointer_cast<KnobFile>( _node->getKnobByName(kOfxImageEffectFileParamName) );
     ASSERT_TRUE( bool(file) );
-    EXPECT_EQ( file->getValue(), pattern );
+    // saved in the project's folder, through [Project] (#3097)
+    EXPECT_EQ( file->getValue(), std::string("[Project]/img#.ppm") );
+    // and the sequence is found through it: its original frame range, which is not saved, is computed from the files
+    // (Node::computeFrameRangeForReader()); a file not found gives 1..1
+    KnobIntPtr originalFrameRange = std::dynamic_pointer_cast<KnobInt>( reader->getKnobByName(kReaderParamNameOriginalFrameRange) );
+    ASSERT_TRUE( bool(originalFrameRange) );
+    EXPECT_EQ( originalFrameRange->getValue(0), 1 );
+    EXPECT_EQ( originalFrameRange->getValue(1), 3 );
     firstFrame = std::dynamic_pointer_cast<KnobInt>( _node->getKnobByName("firstFrame") );
     lastFrame = std::dynamic_pointer_cast<KnobInt>( _node->getKnobByName("lastFrame") );
     ASSERT_TRUE( bool(firstFrame) );

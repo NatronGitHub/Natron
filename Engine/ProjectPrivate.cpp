@@ -39,6 +39,7 @@
 #include <QDateTime>
 #include <QFile>
 #include <QDir>
+#include <QStringList>
 
 #include "Global/PythonUtils.h"
 
@@ -53,6 +54,7 @@
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/Project.h"
 #include "Engine/ProjectSerialization.h"
+#include "Engine/PythonObjectRef.h"
 #include "Engine/RotoLayer.h"
 #include "Engine/Settings.h"
 #include "Engine/TimeLine.h"
@@ -219,6 +221,69 @@ unlinkDependentsOfDeletedNode(const NodePtr& node)
     }
 }
 
+bool
+ProjectPrivate::isSavedUnderBlenderOcioConfig(const ProjectSerialization& obj) const
+{
+    for (const KnobSerializationPtr& k : obj.getProjectKnobsValues()) {
+        if ( k->getName() != envVars->getName() ) {
+            continue;
+        }
+        KnobStringBase* saved = dynamic_cast<KnobStringBase*>( k->getKnob().get() );
+        if (!saved) {
+            break;
+        }
+        std::list<std::vector<std::string> > table;
+        envVars->decodeFromKnobTableFormat(saved->getValue(), &table);
+        for (const std::vector<std::string>& row : table) {
+            if ( (row.size() >= 2) && (row[0] == NATRON_OCIO_ENV_VAR_NAME) ) {
+                return Natron25OcioRoles::isBlenderConfigFolder(row[1]);
+            }
+        }
+        break;
+    }
+
+    return true;
+}
+
+// The role names of the blender configuration that Project::restoreNatron25OcioColorSpace() replaced while a project
+// saved by Natron 2.5 or earlier under that configuration loaded: one message for all of them, and a warning for the
+// colorspaces that the configuration of the nodes doesn't have, which the plug-ins report as missing. The project is
+// marked modified: saved, it keeps the colorspaces. projectName: the file, which the warning names (in a Precomp, it
+// goes to the main project's window).
+void
+ProjectPrivate::reportNatron25OcioRoleChanges(const QString& projectName)
+{
+    assert(natron25OcioRoles);
+    ageSinceLastSave = QDateTime();
+    const QString config = natron25OcioRoles->getConfigFile();
+    QStringList changes, missing;
+    for (const Natron25OcioRoleChange& change : natron25OcioRoleChanges) {
+        const QString line = tr("%1: %2 -> %3").arg( QString::fromUtf8( change.param.c_str() ), QString::fromUtf8( change.role.c_str() ),
+                                                    QString::fromUtf8( change.colorspace.c_str() ) );
+        changes << line;
+        if (!change.inConfig) {
+            missing << line;
+        }
+    }
+    _publicInterface->getApp()->appendToScriptEditor( tr("Project load (%4): the colorspaces that %1 2.5 or earlier saved as roles of its "
+                                                         "blender OpenColorIO configuration, which the configuration in use (%2) gives "
+                                                         "other colorspaces, now name the colorspaces of these roles in blender (the project "
+                                                         "is marked modified): %3")
+                                                      .arg( QString::fromUtf8(NATRON_APPLICATION_NAME), config, changes.join( QString::fromUtf8(", ") ),
+                                                            projectName ).toStdString() );
+    if ( !missing.empty() ) {
+        Dialogs::warningDialog( "OpenColorIO",
+                                tr("The project %4 was saved by %1 2.5 or earlier under the blender OpenColorIO configuration, the "
+                                   "default of these versions. These colorspaces that it used have no equivalent in the "
+                                   "configuration in use (%2), and their nodes report them as missing: %3\n"
+                                   "Choose other colorspaces in these nodes, or download and unzip %5, select the config.ocio "
+                                   "file of its blender folder in the Preferences (OpenColorIO tab), restart %1, and open the "
+                                   "project again.")
+                                .arg( QString::fromUtf8(NATRON_APPLICATION_NAME), config, missing.join( QString::fromUtf8(", ") ), projectName,
+                                      Settings::getBlenderOcioConfigUrl() ).toStdString() );
+    }
+}
+
 NodesRestoreStatus
 ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
                                          const QString& name,
@@ -229,6 +294,11 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
     // filled while the nodes are created (Project::notifyValuesChangedByCreateInstance()), listed below
     createInstanceChangedNodes.clear();
     createInstanceAnimatedNotSetNodes.clear();
+    // filled while the nodes are created (Project::restoreNatron25OcioColorSpace()), reported below
+    natron25OcioRoles.reset();
+    natron25OcioRoleChanges.clear();
+    // before the [OCIO] project path is set to the configuration in use, below
+    natron25SavedUnderBlender = _publicInterface->isLoadingProjectOlderThan26() && isSavedUnderBlenderOcioConfig(obj);
     bool pyPlugsUpdated = false; // a PyPlug of the file has the installed version, not the saved one
     std::vector<std::string> linksErrors;
     {
@@ -513,6 +583,9 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
         _publicInterface->getApp()->appendToScriptEditor( tr("Project load: plug-ins tried to change animated parameters, which keep their animation, in: %1")
                                                           .arg( joinNames(animatedNotSet) ).toStdString() );
     }
+    if ( !natron25OcioRoleChanges.empty() ) {
+        reportNatron25OcioRoleChanges( path.isEmpty() ? name : QDir(path).filePath(name) );
+    }
     _publicInterface->getApp()->setProjectWasCreatedWithLowerCaseIDs(false);
 
     if (obj.getVersion() < PROJECT_SERIALIZATION_REMOVES_TIMELINE_BOUNDS) {
@@ -679,7 +752,6 @@ ProjectPrivate::runOnProjectSaveCallback(const std::string& filename,
             }
             std::string appID = _publicInterface->getApp()->getAppIDString();
             std::stringstream ss;
-            ss << _publicInterface->getApp()->getAppVariableAssignment();
             // the file name as a literal: quotes and backslashes in it are part of the name, not code (#2785)
             ss << "ret = " << onProjectSave << "("
                << NATRON_PYTHON_NAMESPACE::pythonStringLiteral( QString::fromUtf8( filename.c_str() ) ).toStdString() << ","
@@ -693,36 +765,45 @@ ProjectPrivate::runOnProjectSaveCallback(const std::string& filename,
             onProjectSave = ss.str();
             std::string err;
             std::string output;
-            if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(onProjectSave, &err, &output) ) {
+            // The callback's result goes into a dictionary of its own, not into __main__, and it is read in the same
+            // GIL hold: an auto-save runs this on a worker thread while the main thread runs Python, which may set or
+            // delete a ret variable of __main__ (e.g. getGroupInfos() when a PyPlug is created), and Python switches
+            // threads between the statements of a script, so that the ret read below could be the other script's, or
+            // deleted by it. The app variable is still set in __main__, where the callback, as in Natron 2.5, finds it.
+            PythonGILLocker pgl;
+            const std::string appAssignment = _publicInterface->getApp()->getAppVariableAssignment();
+            if ( !appAssignment.empty() && !NATRON_PYTHON_NAMESPACE::interpretPythonScript(appAssignment, &err, nullptr) ) {
                 _publicInterface->getApp()->appendToScriptEditor("Failed to run onProjectSave callback: " + err);
 
                 return filename;
-            } else {
-                PythonGILLocker pgl;
-
-                PyObject* mainModule = NATRON_PYTHON_NAMESPACE::getMainModule();
-                assert(mainModule);
-                PyObject* ret = PyObject_GetAttrString(mainModule, "ret");
-                if (!ret) {
-                    return filename;
-                }
-                std::string filePath = filename;
-                if (ret) {
-                    filePath = NATRON_PYTHON_NAMESPACE::PyStringToStdString(ret);
-                    Py_DECREF(ret); // a new reference
-                    std::string script = "del ret\n";
-                    bool ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, 0);
-                    assert(ok);
-                    if (!ok) {
-                        throw std::runtime_error("ProjectPrivate::runOnProjectSaveCallback(): interpretPythonScript(" + script + ") failed!");
-                    }
-                }
-                if ( !output.empty() ) {
-                    _publicInterface->getApp()->appendToScriptEditor(output);
-                }
-
-                return filePath;
             }
+            PythonObjectRef locals( PyDict_New() );
+            if ( !locals.get() ) {
+                PyErr_Clear();
+
+                return filename;
+            }
+            if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript( onProjectSave, &err, &output, nullptr, locals.get() ) ) {
+                _publicInterface->getApp()->appendToScriptEditor("Failed to run onProjectSave callback: " + err);
+
+                return filename;
+            }
+            if ( !output.empty() ) {
+                _publicInterface->getApp()->appendToScriptEditor(output);
+            }
+            PyObject* ret = PyDict_GetItemString( locals.get(), "ret" ); // a borrowed reference; never null, since the script bound it
+            // The callback returns the file name to save to. Anything else (None, from a callback without a return
+            // statement) was taken as the file name "(not a string)", which PyStringToStdString() gives, and the project
+            // was saved to that file in the current directory: it is saved under its own name.
+            if ( !ret || ( !PyUnicode_Check(ret) && !PyBytes_Check(ret) ) ) {
+                _publicInterface->getApp()->appendToScriptEditor( std::string("The onProjectSave callback returned ")
+                                                                  + ( ret ? Py_TYPE(ret)->tp_name : "nothing" )
+                                                                  + ", not a file name: the project is saved to " + filename );
+
+                return filename;
+            }
+
+            return NATRON_PYTHON_NAMESPACE::PyStringToStdString(ret);
         }
     }
 

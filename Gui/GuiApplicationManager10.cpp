@@ -49,6 +49,7 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QOpenGLContext>
 #include <QPointer>
 #include <QSurface>
+#include <QThread>
 #include <QTimer>
 #include <QWindow>
 CLANG_DIAG_ON(deprecated)
@@ -74,6 +75,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/GuiAppInstance.h"
 #include "Gui/GuiTest.h"
 #include "Gui/KnobGuiFactory.h"
+#include "Gui/ScriptEditor.h"
 #include "Gui/SplashScreen.h"
 
 /**
@@ -1441,12 +1443,56 @@ GuiApplicationManager::getUserPythonCommands() const
 void
 GuiApplicationManager::reloadStylesheets()
 {
-    const AppInstanceVec& instances = getAppInstances();
+    assert( QThread::currentThread() == qApp->thread() ); // the timer runs in the main thread
+    _imp->appearanceStylesheet = true;
+    _imp->appearanceTimer.start();
+}
 
+void
+GuiApplicationManager::reloadScriptEditorColors()
+{
+    assert( QThread::currentThread() == qApp->thread() ); // the timer runs in the main thread
+    _imp->appearanceScriptEditor = true;
+    _imp->appearanceTimer.start();
+}
+
+void
+GuiApplicationManager::repaintAllWidgets()
+{
+    assert( QThread::currentThread() == qApp->thread() ); // the timer runs in the main thread
+    _imp->appearanceRepaint = true;
+    _imp->appearanceTimer.start();
+}
+
+void
+GuiApplicationManager::onAppearanceTimerTriggered()
+{
+    const bool stylesheet = _imp->appearanceStylesheet;
+    const bool scriptEditor = _imp->appearanceScriptEditor;
+    const bool repaint = _imp->appearanceRepaint;
+
+    _imp->appearanceStylesheet = _imp->appearanceScriptEditor = _imp->appearanceRepaint = false;
+
+    const AppInstanceVec& instances = getAppInstances();
     for (AppInstanceVec::const_iterator it = instances.begin(); it != instances.end(); ++it) {
         GuiAppInstance* guiApp = dynamic_cast<GuiAppInstance*>( it->get() );
-        if (guiApp) {
-            guiApp->reloadStylesheet();
+        if (!guiApp) {
+            continue;
+        }
+        if (stylesheet) {
+            guiApp->reloadStylesheet(); // the Script Editor's colours too
+        } else if (scriptEditor) {
+            Gui* gui = guiApp->getGui();
+            ScriptEditor* editor = gui ? gui->getScriptEditor() : NULL;
+            if (editor) {
+                editor->reloadHighlighter();
+            }
+        }
+    }
+    if (repaint) {
+        const QWidgetList widgets = QApplication::allWidgets();
+        for (QWidget* w : widgets) {
+            w->update();
         }
     }
 }

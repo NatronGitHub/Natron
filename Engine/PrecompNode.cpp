@@ -108,6 +108,8 @@ public:
 
     void refreshKnobsVisibility();
 
+    std::string projectFilePath() const;
+
     void reloadProject(bool setWriteNodeChoice);
 
     void createReadNode();
@@ -214,7 +216,7 @@ PrecompNode::initializeKnobs()
     KnobFilePtr filename = AppManager::createKnob<KnobFile>( this, tr("Project Filename (.%1)").arg( QString::fromUtf8(NATRON_PROJECT_FILE_EXT) ) );
 
     filename->setName("projectFilename");
-    filename->setHintToolTip( tr("The absolute file path of the project to use as a pre-comp.").toStdString() );
+    filename->setHintToolTip( tr("The project file to use as a pre-comp. It may start with a project path, such as [Project], the folder of this project, and a relative path is relative to [Project].").toStdString() );
     filename->setAnimationEnabled(false);
     filename->setAddNewLine(false);
     mainPage->addKnob(filename);
@@ -343,8 +345,7 @@ PrecompNode::knobChanged(KnobI* k,
     if ( (reason != eValueChangedReasonTimeChanged) && ( k == _imp->projectFileNameKnob.lock().get() ) ) {
         _imp->reloadProject(true);
     } else if ( k == _imp->editProjectKnob.lock().get() ) {
-        std::string filename = _imp->projectFileNameKnob.lock()->getValue();
-        AppInstancePtr appInstance = getApp()->loadProject(filename);
+        AppInstancePtr appInstance = getApp()->loadProject( _imp->projectFilePath() );
         Q_UNUSED(appInstance);
     } else if ( k == _imp->preRenderKnob.lock().get() ) {
         _imp->launchPreRender();
@@ -394,11 +395,23 @@ PrecompNodePrivate::refreshKnobsVisibility()
     preRenderGroupKnob.lock()->setSecret(!preRenderEnabled);
 }
 
+// The file of the pre-comp's project: the value of its parameter with the project paths of this node's project
+// expanded, a relative path from [Project]: a project saves a file in its folder as [Project]/sub.ntp (#3097). Its
+// symbolic links are not resolved: a project opened through a link has the link's folder as [Project], as in 2.5.
+std::string
+PrecompNodePrivate::projectFilePath() const
+{
+    std::string filename = projectFileNameKnob.lock()->getValue();
+
+    _publicInterface->getApp()->getProject()->expandFilePath(filename);
+
+    return filename;
+}
+
 void
 PrecompNodePrivate::reloadProject(bool setWriteNodeChoice)
 {
-    std::string filename = projectFileNameKnob.lock()->getValue();
-    QFileInfo file( QString::fromUtf8( filename.c_str() ) );
+    QFileInfo file( QString::fromUtf8( projectFilePath().c_str() ) );
 
     if ( !file.exists() ) {
         Dialogs::errorDialog( tr("Pre-Comp").toStdString(), tr("Pre-comp file not found.").toStdString() );

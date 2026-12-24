@@ -99,7 +99,6 @@
 #define kTransformParamDownscaleFilteringOptionSupersampling "supersampling" // its filtering before the parameter
 #define kTransformParamResetCenter "resetCenter"
 #define kTransformParamBlackOutside "black_outside"
-#define kTransformParamExtendEdges "extendEdges"
 #define kTransformParamCenterChanged "transformCenterChanged" // SupportExt's kParamTransformCenterChanged
 
 // Which, a parameter of openfx-misc's Switch plug-in (PLUGINID_OFX_SWITCH): the input it gives

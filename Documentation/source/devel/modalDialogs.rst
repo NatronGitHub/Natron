@@ -68,16 +68,16 @@ or text input, you can create :ref:`modal dialogs<pyModalDialog>`.
 Basically you can add :ref:`user parameters<Param>`, and retrieve their value afterwards
 when the user pressed **OK**.
 
-You can start adding user parameters using all the :func:`createXParam<>` functions inherited from the :doc:`PythonReference/NatronEngine/UserParamHolder` class.
-See the documentation of the :ref:`PyModalDialog<pyModalDialog>` for more information:
+You can start adding user parameters using all the ``createXParam`` functions inherited from the :doc:`PythonReference/NatronEngine/UserParamHolder` class.
+See the documentation of the :ref:`PyModalDialog<pyModalDialog>` for more information::
 
     dialog = app.createModalDialog()
-    myInteger = dialog.createIntParam("myInt","This is an integer very important")
+    myInteger = dialog.createIntParam("myInt", "This is an integer very important")
     myInteger.setAnimationEnabled(False)
     myInteger.setAddNewLine(False)
 
-    #Create a boolean on the same line
-    myBoolean = dialog.createBooleanParam("myBool","Yet another important boolean")
+    # Create a boolean on the same line
+    myBoolean = dialog.createBooleanParam("myBool", "Yet another important boolean")
 
     dialog.refreshUserParamsGUI()
 
@@ -89,16 +89,17 @@ which are inserted **after** any user parameter(s),
 using the :func:`addWidget(widget)<NatronGui.PyModalDialog.addWidget>` and :func:`insertWidget(index,widget)<NatronGui.PyModalDialog.insertWidget>` functions.
 ::
 
-    from qtpy.QtWidgets import QLabel
+    from qtpy import QtWidgets
 
-    label = QLabel("This is a Qt label")
+    label = QtWidgets.QLabel("This is a Qt label")
     dialog.addWidget(label)
 
-To make the dialog show-up, use the :func:`exec()<>` function on the dialog.
+To make the dialog show-up, use the ``exec()`` function on the dialog.
 This function will return once the user pressed either "OK" or "Canceled"::
 
     if dialog.exec():
-        #User pressed OK
+        # User pressed OK
+        ...
 
 
 .. figure:: customModalDialog.png
@@ -108,8 +109,8 @@ This function will return once the user pressed either "OK" or "Canceled"::
 
 You can add a custom callback when a parameter changes, for instance to hide another parameter::
 
-    #Callback called when a parameter of the dialog changes
-    #paramName is the script-name of the parameter which just had its value changed
+    # Callback called when a parameter of the dialog changes
+    # paramName is the script-name of the parameter which just had its value changed
     def paramChangedCallback(paramName, app, userEdited):
         if paramName == "myBool":
             myInteger.setVisible(myBoolean.get())

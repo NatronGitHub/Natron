@@ -282,6 +282,20 @@ users won't notice (refactoring, tests, CI, documentation only) says
     Changes:
     - Viewer: autocontrast works in the Matte display mode. #NNNN
 
+``tools/utils/collect-changelog.py`` (see below) also reads these formats,
+which the plug-in repositories use:
+
+- ``*`` instead of ``-`` before a line. A ``-`` or ``*`` line indented more
+  than the one above it continues it, and one indented the same or less is a
+  new line; another indented line continues the line above it.
+- ``### Changes``, ``**Changes**`` or ``**Changes:**`` as a heading. The first
+  two only work with the headings above and the names below: another ``###``
+  heading (e.g. ``### Tests``) ends the section, as any ``#`` or ``##`` heading
+  does, and another bold line is reported as a line that can't be parsed.
+- ``Changed``, ``Fixed``, ``Fixes``, ``Bug fixes``, ``Behaviour changes`` and
+  ``Behavior changes`` for ``Changes``, ``Added`` for ``New features``, and
+  ``Plug-ins`` for ``Plugins``. Upper and lower case are the same.
+
 Start each line with the component it is about (``Python:``, ``Viewer:``,
 ``Node graph:``, ``Roto/RotoPaint:``, ``Tracker:``, ``OpenFX:``,
 ``Read/Write:``, ``Preferences:``, ``Build/packaging:``; a plug-in name under

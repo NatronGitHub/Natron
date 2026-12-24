@@ -227,7 +227,7 @@ A *dimension* that the parameter doesn't have is ignored.
     :param dimension: :class:`int`
 
 Set the display maximum of the parameter to be *maximum* for the given *dimension*.
-See :func:`getDisplayMaximum<Natron.ColorParam.getDisplayMaximum>`
+See :func:`getDisplayMaximum<NatronEngine.ColorParam.getDisplayMaximum>`
 
 
 
@@ -239,7 +239,7 @@ See :func:`getDisplayMaximum<Natron.ColorParam.getDisplayMaximum>`
     :param dimension: :class:`int`
 
 Set the display minimum of the parameter to be *minmum* for the given *dimension*.
-See :func:`getDisplayMinimum<Natron.ColorParam.getDisplayMinimum>`
+See :func:`getDisplayMinimum<NatronEngine.ColorParam.getDisplayMinimum>`
 
 
 
@@ -251,7 +251,7 @@ See :func:`getDisplayMinimum<Natron.ColorParam.getDisplayMinimum>`
     :param dimension: :class:`int`
 
 Set the maximum of the parameter to be *maximum* for the given *dimension*.
-See :func:`getMaximum<Natron.ColorParam.getMaximum>`
+See :func:`getMaximum<NatronEngine.ColorParam.getMaximum>`
 
 
 
@@ -264,7 +264,7 @@ See :func:`getMaximum<Natron.ColorParam.getMaximum>`
 
 
 Set the minimum of the parameter to be *minimum* for the given *dimension*.
-See :func:`getMinimum<Natron.ColorParam.getMinimum>`
+See :func:`getMinimum<NatronEngine.ColorParam.getMinimum>`
 
 
 

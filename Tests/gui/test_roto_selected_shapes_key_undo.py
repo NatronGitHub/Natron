@@ -1,12 +1,17 @@
-# Two Roto shapes are selected together, A first (the Roto node's Opacity shows A's animation, with keyframes at 1 and
-# 10) and B, which keeps its own Opacity (0.7, not animated). While selected, each shape follows the node's parameter.
-# A drag of A's keyframe in the Curve Editor edits A's parameter, not the node's: B keeps its own value through the
-# drag, its undo and its redo (the steps of https://github.com/NatronGitHub/Natron/issues/2613), and the node's
-# Opacity shows A's moved keyframe at once (https://github.com/NatronGitHub/Natron/issues/3142: it kept the curve
-# from before the drag).
-# A shape's parameter has no holder, so it can't have an expression: when a script sets an expression on the node's
-# Opacity, the selected shapes get its value from the node's parameter, which they follow, and no copy of the
-# expression, which Python ran as a function call at each evaluation, also after the shapes were deselected
+# Regression test for https://github.com/NatronGitHub/Natron/issues/2613: two Roto shapes are selected together, A
+# first (the Roto node's Opacity shows A's animation, with keyframes at 1 and 10) and B, which keeps its own Opacity
+# (0.7, not animated). An edit of the node's Opacity gives its value to both shapes, and its undo must give B its own
+# value back, as the undo of a panel edit does (#2533). The undos of Set expression... and Clear expression, in the
+# menu of the node's Opacity (SetExpressionCommand), left B with the node's former value (A's animation).
+# After each edit B follows the node; after its undo, A and B have their values again; the redo and a second undo
+# change them the same way. (A drag of a group's clip in the Dope Sheet no longer edits the Roto node's parameters:
+# test_dope_sheet_group_roto_keys.py.)
+# The issue's own steps, a drag of A's keyframe in the Curve Editor, edit A's parameter, not the node's: B keeps its
+# own value through the drag, its undo and its redo. The node's Opacity shows A's moved keyframe at once
+# (https://github.com/NatronGitHub/Natron/issues/3142: it kept the curve from before the drag).
+# A shape's parameter has no holder, so it can't have an expression: when the node's Opacity gets an expression, the
+# selected shapes get its value from the node's parameter, which they follow, and no copy of the expression, which
+# Python ran as a function call at each evaluation, also after the shapes were deselected
 # (https://github.com/NatronGitHub/Natron/issues/3141; Tests/CMakeLists.txt fails this test on its error message).
 import NatronGuiTest
 from natrontest import *
@@ -33,33 +38,6 @@ def make_shapes(node):
     return a, b
 
 
-def shapes_tree(node):
-    """The shape list in the Roto panel of node (open), named for the NatronGuiTest functions."""
-    name = "natronTestShapes_" + node.getScriptName()
-    panel = settings_panel(node)
-    trees = [w for w in panel.findChildren(QtWidgets.QTreeWidget)
-             if w.isVisible() and w.parentWidget().metaObject().className() == "Natron::RotoPanel"]
-    check(len(trees) == 1, "the shape lists of the Roto panel of %s: %r" % (node.getScriptName(), trees))
-    trees[0].setObjectName(name)
-    return trees[0]
-
-
-def select(node, shapes):
-    """Select the shapes in the shape list of the Roto panel of node: nothing selected (as a click below the items
-    does), then a click on the first shape and a Ctrl+click on each of the others."""
-    widget = shapes_tree(node)
-    widget.clearSelection()
-    wait_idle()
-    tree = widget.objectName()
-    context = node.getRotoContext()
-    layer = context.getBaseLayer().getLabel()
-    for i, shape in enumerate(shapes):
-        click_tree_item(tree, "%s/%s" % (layer, shape.getLabel()), modifiers="Ctrl" if i else "")
-    wait_idle()
-    selected = sorted(i.getScriptName() for i in context.getSelectedItems())
-    check(selected == sorted(s.getScriptName() for s in shapes), "the selected shapes are %r" % selected)
-
-
 def values(shape):
     """The opacity of shape at each of FRAMES."""
     p = shape.getOpacityParam()
@@ -80,12 +58,44 @@ def check_values(a, b, a0, b0, what):
     check_no_expression((a, b), what)
 
 
+def check_undo_redo(node, a, b, a0, b0, undo_target, what):
+    """After the edit what of the Opacity of node, whose shapes A and B had the opacities a0 and b0: B follows the
+    node. The undo (on undo_target) gives each shape its value back, the redo makes B follow the node again, and a
+    second undo gives the values back again."""
+    opacity = node.getParam("opacity")
+    edited = values(b)
+    check(edited == [opacity.getValueAtTime(t) for t in FRAMES], "after %s, B does not follow the node" % what)
+    check(edited != b0, "%s left B's opacity %r" % (what, edited))
+    check_no_expression((a, b), what)
+    n = undo_index(undo_target)
+    undo(undo_target)
+    check(undo_index(undo_target) == n - 1, "the undo of %s undid no command" % what)
+    check_values(a, b, a0, b0, "the undo of " + what)
+    redo(undo_target)
+    check(values(b) == edited, "after the redo of %s, B's opacity is %r, not %r" % (what, values(b), edited))
+    check_no_expression((a, b), "the redo of " + what)
+    undo(undo_target)
+    check(undo_index(undo_target) == n - 1, "the second undo of %s undid no command" % what)
+    check_values(a, b, a0, b0, "the second undo of " + what)
+
+
+def opacity_menu(item):
+    """Choose item in the right-click menu of the Opacity field of the open Roto panel."""
+    fields = param_widgets("opacity", "SpinBox")
+    check(len(fields) == 1, "the Opacity fields of the open panels: %r" % fields)
+    NatronGuiTest.clearDialogLog()
+    context_menu(fields[0], item)
+    log = NatronGuiTest.getDialogLog()
+    check(len(log) == 1 and log[0]["answer"] == item, "the menu of Opacity did not run %r: %r" % (item, log))
+
+
 roto = app.createNode(ROTO)
 check(roto is not None, "createNode(%s) failed" % ROTO)
 a, b = make_shapes(roto)
 opacity = roto.getParam("opacity")
+panel = roto.getScriptName()
 open_settings_panel(roto)
-select(roto, [a, b])
+select_roto_shapes(roto, [a, b])
 check(opacity.getNumKeys(0) == 2,
       "the node's Opacity does not show A's animation: %d keyframes" % opacity.getNumKeys(0))
 a0, b0 = values(a), values(b)
@@ -122,6 +132,35 @@ NatronGuiTest.sendKey(CE, "Ctrl+Z")
 wait_idle()
 check_values(a, b, a0, b0, "the second undo of the drag of A's keyframe")
 show_tab("nodeGraph")  # the main node graph again
+
+# Set expression... on the node's Opacity, in the expression dialog
+opacity_menu("Set expression...")
+dialogs = find_widgets(lambda w: w.metaObject().className() == "Natron::EditExpressionDialog" and w.isVisible())
+check(len(dialogs) == 1, "expression dialogs: %d" % len(dialogs))
+edits = [w for w in dialogs[0].findChildren(QtWidgets.QWidget)
+         if w.metaObject().className() == "Natron::InputScriptTextEdit"]
+check(len(edits) == 1, "the expression field of the dialog: %r" % edits)
+edits[0].setPlainText("0.25")
+buttons = [w for w in dialogs[0].findChildren(QtWidgets.QPushButton) if w.text().replace("&", "") in ("OK", "Ok")]
+check(len(buttons) == 1, "the OK button of the expression dialog: %r" % [w.text() for w in buttons])
+buttons[0].click()
+wait_idle()
+check(opacity.getExpression(0)[0] == "0.25", "the expression of Opacity: %r" % (opacity.getExpression(0)[0],))
+check(undo_action_text() == "Undo Set expression", "the undo step of Set expression: %r" % undo_action_text())
+check_undo_redo(roto, a, b, a0, b0, panel, "Set expression")
+
+# Clear expression: only A selected, a script sets an expression on the node's Opacity (A follows it), then B is
+# selected too (it keeps its own opacity)
+select_roto_shapes(roto, [a])
+opacity.setExpression("0.25", False)
+wait_idle()
+select_roto_shapes(roto, [a, b])
+a0 = values(a)
+check(a0 == [0.25] * len(FRAMES) and values(b) == b0, "the opacities of A and B are %r and %r" % (a0, values(b)))
+opacity_menu("Clear expression")
+check(opacity.getExpression(0)[0] == "", "Clear expression left %r" % (opacity.getExpression(0)[0],))
+check(undo_action_text() == "Undo Clear expression", "the undo step of Clear expression: %r" % undo_action_text())
+check_undo_redo(roto, a, b, a0, b0, panel, "Clear expression")
 close_settings_panel(roto)
 
 # a script sets an expression on the Opacity of a Roto node with two shapes selected: the shapes follow its value
@@ -131,7 +170,7 @@ check(roto is not None, "createNode(%s) failed" % ROTO)
 a, b = make_shapes(roto)
 opacity = roto.getParam("opacity")
 open_settings_panel(roto)
-select(roto, [a, b])
+select_roto_shapes(roto, [a, b])
 a0 = values(a)
 opacity.setExpression("0.25", False)
 wait_idle()
@@ -141,7 +180,7 @@ for shape in (a, b):
     check(values(shape) == [0.25] * len(FRAMES),
           "with the node's expression, the opacity of %s is %r" % (shape.getLabel(), values(shape)))
 check_no_expression((a, b), "the expression set on the node's Opacity")
-select(roto, [])
+select_roto_shapes(roto, [])
 check_no_expression((a, b), "the deselection of the shapes")
 # deselected, each shape keeps the curve that the node's Opacity had under its expression, A's animation (B followed
 # the node), not the expression's value, which a shape can't compute; the reads print no error (see

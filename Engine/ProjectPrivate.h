@@ -31,6 +31,7 @@
 #include <map>
 #include <list>
 #include <atomic>
+#include <memory>
 #include <set>
 #include <stdexcept>
 
@@ -55,6 +56,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/EngineFwd.h"
 #include "Engine/Project.h"
 #include "Engine/GenericSchedulerThreadWatcher.h"
+#include "Engine/Natron25OcioRoles.h"
 
 
 NATRON_NAMESPACE_ENTER
@@ -168,6 +170,18 @@ public:
     // only.
     std::vector<NodeWPtr> createInstanceChangedNodes;
     std::vector<NodeWPtr> createInstanceAnimatedNotSetNodes;
+    // While a project saved by Natron 2.5 or earlier loads: whether it was saved under the blender configuration
+    // (isSavedUnderBlenderOcioConfig()), the configuration of its nodes, read at the first colorspace parameter, and
+    // the role names replaced by their blender colorspaces (Project::restoreNatron25OcioColorSpace()), which
+    // restoreFromSerialization() reports. Main thread only.
+    bool natron25SavedUnderBlender{false};
+    std::unique_ptr<Natron25OcioRoles> natron25OcioRoles;
+    struct Natron25OcioRoleChange
+    {
+        std::string param, role, colorspace;
+        bool inConfig{false};
+    };
+    std::vector<Natron25OcioRoleChange> natron25OcioRoleChanges;
     mutable QMutex isSavingProjectMutex;
     bool isSavingProject; //< true when the project is saving
     QWaitCondition isSavingProjectCond; //< signaled when isSavingProject becomes false
@@ -219,6 +233,15 @@ public:
      * @brief Shows "Natron 2.5 Alpha to Color" in the Project Settings panel if it is on, at the end of a load (#2792).
      **/
     void showNatron25AlphaToColorIfOn();
+
+    /**
+     * @brief Whether obj, a project saved by Natron 2.5 or earlier, was saved under the blender OpenColorIO
+     * configuration: its [OCIO] project path, which these versions set to the folder of the configuration of the
+     * session, is a blender folder, or it has none.
+     **/
+    bool isSavedUnderBlenderOcioConfig(const ProjectSerialization& obj) const;
+
+    void reportNatron25OcioRoleChanges(const QString& projectName);
 
     void setProjectFilename(const std::string& filename);
     std::string getProjectFilename() const;

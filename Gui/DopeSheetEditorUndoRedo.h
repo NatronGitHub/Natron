@@ -28,8 +28,10 @@
 
 #include "Global/Macros.h"
 
-#include <vector>
+#include <list>
 #include <map>
+#include <memory>
+#include <vector>
 
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
@@ -41,6 +43,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Global/Enums.h"
 
 #include "Engine/KnobTypes.h"
+#include "Engine/RotoContext.h"
 #include "Engine/Transform.h"
 
 #include "Gui/GuiFwd.h"
@@ -132,6 +135,9 @@ public:
     int id() const OVERRIDE FINAL;
     bool mergeWith(const QUndoCommand *other) OVERRIDE FINAL;
 
+    // the items of each Roto node in the moved groups whose keyframes the move moves
+    typedef std::map<NodeWPtr, std::list<RotoDrawableItemWPtr>, std::owner_less<NodeWPtr> > RotoItemsByNode;
+
 private:
     /**
      * @brief Move the selected keyframes by 'dt' on the dope sheet timeline.
@@ -144,6 +150,7 @@ private:
     NodesWList _allDifferentNodes;
     double _dt;
     DopeSheetEditor *_model;
+    RotoItemsByNode _rotoItems;
 };
 
 

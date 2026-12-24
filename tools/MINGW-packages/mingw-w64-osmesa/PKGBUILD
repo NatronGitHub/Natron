@@ -41,6 +41,9 @@ options=('staticlibs' '!strip')
 # Its Windows archives have no shader cache and need no zlib (link-flags.txt
 # is unchanged).
 _tag=${_release}-r3
+# the osmesa-install commit of that release (its tag's commit), whose Mesa, GLU and LLVM tarballs
+# the archive was built from: tools/license/source-archive.sh lists them as the package's source
+_commit=0d71274b26e4834226decd532fa7b3e0fef2f206
 case "${MSYSTEM}" in
   UCRT64)
     _archive=${_realname}-${_tag}-windows-ucrt64-x86_64

@@ -1,0 +1,78 @@
+ocio_profile_version: 1
+
+strictparsing: true
+luma: [0.2126, 0.7152, 0.0722]
+
+description: A test configuration with the roles of the blender configuration of Natron 2.5 (blender/config.ocio of https://github.com/NatronGitHub/OpenColorIO-Configs, tag Natron-v2.5), copied as they are, and the colorspaces that they name, without their transforms (the tests don't render through them). Tests/Natron25OcioRoles_Test.cpp uses it.
+
+roles:
+  reference: Linear
+
+  # Internal scene linear space
+  scene_linear: Linear
+  rendering: Linear
+
+  # Default color space for byte image
+  default_byte: sRGB
+
+  # Default color space for float images
+  default_float: Linear
+
+  # Default color space sequencer is working in
+  default_sequencer: sRGB
+
+  # Color spaces for color picking and texture painting (not internally supported yet)
+  color_picking: Raw
+  texture_paint: Raw
+
+  # Log spaces
+  color_timing: lg10
+  compositing_log: lgf
+
+  # Non-color data
+  data: Non-Color
+
+displays:
+  sRGB:
+    - !<View> {name: Default, colorspace: sRGB}
+    - !<View> {name: Raw, colorspace: Raw}
+
+active_displays: [sRGB]
+active_views: [Default, Raw]
+
+colorspaces:
+  - !<ColorSpace>
+    name: Linear
+    family: linear
+    bitdepth: 32f
+    isdata: false
+
+  - !<ColorSpace>
+    name: Raw
+    family: raw
+    bitdepth: 32f
+    isdata: true
+
+  - !<ColorSpace>
+    name: Non-Color
+    family: raw
+    bitdepth: 32f
+    isdata: true
+
+  - !<ColorSpace>
+    name: sRGB
+    family:
+    bitdepth: 32f
+    isdata: false
+
+  - !<ColorSpace>
+    name: lg10
+    family: input
+    bitdepth: 10ui
+    isdata: false
+
+  - !<ColorSpace>
+    name: lgf
+    family: input
+    bitdepth: 32f
+    isdata: false

@@ -292,7 +292,10 @@ Layout, under ``Third_Party/Sources``:
   its own (see "The plug-in repositories' bundles" below).
 
 The copy on GitHub has the same files, as release assets of
-``NatronGitHub/Natron``. A release asset has a flat name, under 2 GiB, and a
+``NatronGitHub/Natron``; a plug-in repository's ``<repo>-<commit>/`` folders
+and the upstream files that their manifests list are assets of that
+repository's own releases, under the same names (see "The plug-in
+repositories' bundles" below). A release asset has a flat name, under 2 GiB, and a
 release holds up to 1000 assets (GitHub's
 `About releases <https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases>`_),
 so:
@@ -398,10 +401,11 @@ copy's ``SOURCES-MANIFEST-<platform>.txt`` gives the paths on that copy.
    uploads of all the jobs together are about 390, or about 800 requests,
    plus the packages' own uploads: only jobs that publish in the same hour
    can reach GitHub's limits, and a throttled request waits and tries
-   again, as above. The SDK archives, the Windows
-   package repository zips and the plug-in repositories' bundles are not on
-   GitHub: their jobs don't run ``publish``, and their ``SOURCES.txt``
-   names SourceForge only.
+   again, as above. The SDK archives and the Windows
+   package repository zips are not on GitHub: their jobs don't run
+   ``publish``, and their ``SOURCES.txt`` names SourceForge only. The
+   plug-in repositories' bundles are, on their own repositories' releases
+   (see "The plug-in repositories' bundles" below).
 #. **The maintainer stages and uploads the sources to SourceForge** after
    each weekly or on-demand (``workflow_dispatch``) package run that
    publishes packages to ``natron_testing`` and ``natron-weekly`` (every
@@ -488,7 +492,9 @@ copy's ``SOURCES-MANIFEST-<platform>.txt`` gives the paths on that copy.
    ``sources-vX.Y.Z`` release's assets or an upstream file. ``upload`` refuses to
    take ``natron-sources`` past 900 assets (GitHub's limit is 1000), and
    warns from 800. Two jobs that prune at once are fine: an asset that the
-   other deleted is skipped. On SourceForge, a
+   other deleted is skipped. Each plug-in repository's job prunes its own
+   releases in the same way (see "The plug-in repositories' bundles"
+   below). On SourceForge, a
    ``Natron-<commit>`` folder stays as long as any package
    or SDK of that commit is published, on GitHub or on SourceForge: ``prune``
    takes the published commits and prints the ``sftp`` commands that delete
@@ -545,34 +551,12 @@ copy's ``SOURCES-MANIFEST-<platform>.txt`` gives the paths on that copy.
           count "$d/images" "the SDK images"
           # the plug-in repositories' bundles: the commit in each <build>.SOURCES.txt of their
           # releases, the commit in the name of each dated asset (<YYYYMMDD>-<sha>), and the
-          # commit of each published release's tag (a draft's tag may not exist yet). An archive
-          # that no <build>.SOURCES.txt covers (its name without its extension is <build>, or
-          # <build>-<part> where <part> is not a date) is listed, not an error: every published
-          # bundle needs one, or is deleted from its release
+          # commit of each published release's tag (source-archive.sh published, which warns
+          # about an archive that no <build>.SOURCES.txt covers: every published bundle needs
+          # one, or is deleted from its release)
           for r in openfx-io openfx-arena openfx-gmic openfx-misc; do
-              gh release list -R "NatronGitHub/$r" --limit 1000 --json tagName,isDraft \
-                  --jq '.[] | "\(.tagName) \(.isDraft)"' > "$d/$r.tags"
-              while read -r t draft; do
-                  [ "$draft" = true ] || gh api "repos/NatronGitHub/$r/commits/$t" --jq .sha
-                  gh release view "$t" -R "NatronGitHub/$r" --json assets --jq '.assets[].name' > "$d/$r.assets"
-                  sed -E -n 's/.*-[0-9]{8}-([0-9a-f]{7,40})([.-].*)?$/\1/p' "$d/$r.assets"
-                  sed -n 's/\.SOURCES\.txt$//p' "$d/$r.assets" > "$d/$r.builds"
-                  sed -n -E 's/\.(zip|tar\.gz|tar\.xz|7z|dmg)$//p' "$d/$r.assets" | while read -r a; do
-                      awk -v a="$a" '$0 == a || (index(a, $0 "-") == 1 && substr(a, length($0) + 2) !~ /^[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]/) { found = 1 }
-                          END { exit !found }' "$d/$r.builds" ||
-                          echo "Warning: $r $t: $a has no SOURCES.txt" >&2
-                  done
-                  if [ -s "$d/$r.builds" ]; then
-                      gh release download "$t" -R "NatronGitHub/$r" -p '*.SOURCES.txt' -D "$d/plugin-$r-$t" > /dev/null
-                  fi
-              done < "$d/$r.tags" > "$d/plugins-$r"
-          done
-          for f in "$d"/plugin-*/*.SOURCES.txt; do
-              [ -f "$f" ] || continue
-              c=$(sed -n -E '1s/.*, commit ([0-9a-f]{40}), .*/\1/p' "$f")
-              [ -n "$c" ] || { echo "Error: $f gives no commit" >&2; exit 1; }
-              echo "$c"
-          done | cat - "$d"/plugins-* > "$d/plugins"
+              tools/license/source-archive.sh published -R "NatronGitHub/$r"
+          done > "$d/plugins"
           count "$d/plugins" "the plug-in releases"
           sort -u "$d/weekly" "$d/testing.txt" "$d/tags" "$d/sdk" "$d/images" "$d/plugins" > "$d/published.txt"
           mv "$d/published.txt" /tmp/published.txt
@@ -626,7 +610,13 @@ The plug-in repositories' bundles
 
 openfx-io, openfx-arena, openfx-gmic and openfx-misc also publish bundles of
 their own: weekly zips on their ``natron_testing`` release, and openfx-misc
-its releases. They are GPL-2.0-or-later and bundle, or compile in, code
+its releases. They are GPL-2.0-or-later (openfx-gmic is CeCILL-C or CeCILL
+2.0 (dual), conveyed under GPL-3.0 because it includes G'MIC filters under
+GPL-3.0; its GPL build leaves out the filters whose licences add further
+restrictions to GPL-3.0, under CC BY-NC-SA and CC BY-SA 3.0, and keeps seven
+CeCILL-B community files, whose credit requirement it takes as
+author-attribution terms that GPL-3.0 section 7(b) allows; CeCILL-C in its
+COMMERCIAL builds) and bundle, or compile in, code
 whose licence requires its source: FFmpeg, LibRaw with its GPL demosaic
 packs and libheif (openfx-io); poppler, SoX, librsvg, Cairo, Pango and GLib
 (openfx-arena); G'MIC and CImg (openfx-gmic, openfx-misc). Their source
@@ -654,28 +644,85 @@ already has, before it strips and zips the bundle:
   Natron checkout as ``-n``: ``collect`` finds the sources of Natron's own
   MSYS2 packages through that checkout's ``tools/MINGW-packages``, and takes
   MSYS2's source package for a package of another version.
+- A port or package that the bundle links statically owns no bundled file,
+  so ``collect`` can't find it: the job names it with ``-l`` (macOS: the
+  port, such as ``ImageMagick7``, the ``+natron`` variant that openfx-arena
+  links; Windows: the package, with or without its ``MINGW_PACKAGE_PREFIX``,
+  such as ``natron_imagemagick``), and ``collect`` lists it with its
+  sources, as for a port or package that owns a bundled file, or fails if
+  it isn't installed. This replaces mapping a copy of one of the
+  port's or package's own files into the bundle to get it listed. Natron's
+  own packages do the same for openfx-arena's ImageMagick and, on Windows,
+  for Shadertoy's OSMesa package.
+- OSMesa and its LLVM, which Shadertoy links statically, are not MacPorts
+  ports on macOS (osmesa-install builds them in ``/opt/osmesa`` and
+  ``/opt/llvm``), and Natron's Windows ``osmesa`` package is osmesa-install's
+  prebuilt archive. ``-M <osmesa dir>[:<llvm dir>]`` lists their sources as the
+  Linux SDK does: the Mesa, GLU and LLVM tarballs that
+  ``tools/jenkins/include/scripts/pkg/osmesa.sh`` pins, and osmesa-install
+  at the commit that built them (the ``osmesa-install-commit`` stamp of the
+  macOS install, the ``_commit`` of the Windows package's ``PKGBUILD``).
+  ``collect`` fails if the installed Mesa or
+  LLVM is another version. Shadertoy is GPL, so their source is part of
+  its corresponding source, although their own licences (MIT, Apache 2.0)
+  don't require it. Natron's macOS and Windows packages and the macOS SDK
+  archive pass it. The Windows package repository zip (``collect -S -p
+  windows``) lists the same sources for its ``osmesa`` package without
+  ``-M``, at the ``PKGBUILD``'s ``_commit``, checked against the versions in
+  that ``PKGBUILD``.
 - A bundle built without Natron's SDK (MSVC, a distribution's packages)
   gives ``-N``: no package is listed, and every bundled library is
   ``unmapped`` unless an ``-x`` expression matches it (a library whose
   licence needs no source, such as Microsoft's ``vcomp140.dll``). On Linux,
   a plug-in bundle needs ``-K`` or ``-N``.
-- A source that the build downloads (G'MIC's tarball, CImg's ``CImg.h``),
-  and the source of a library that it links statically (zlib and libpng in
-  openfx-gmic), are given with ``-f``, a file of
-  ``<name><TAB><sha256><TAB><urls>[<TAB><size>]`` lines; a git tree that it
-  builds from (a vcpkg checkout) with ``-g``. The sha256 is that of the file
-  that the build used. The name is its path on the mirror, whose files never
-  change content, so it carries the version (``gmic_<version>.tar.gz``, or a
-  folder ``<name>/<commit>/``, as ``CImg/<commit>/CImg.h``), and
-  ``collect`` refuses the folders of the other sources (``git/``,
-  ``MacPorts/``, ``MSYS2*``, ``sha256-*``, the packages' folders).
+- A source that the build downloads itself, outside the SDK's ports and
+  packages (G'MIC's tarball, CImg's ``CImg.h``), is given with ``-f``, a
+  file of ``<name><TAB><sha256><TAB><urls>[<TAB><size>]`` lines; a git tree
+  that it builds from (the vcpkg checkout that builds the zlib and libpng
+  that openfx-gmic's MSVC bundle links statically) with ``-g``. The sha256
+  is that of the file that the build used. The name is its path on the
+  mirror, whose files never change content, so it carries the version
+  (``gmic_<version>.tar.gz``, or a folder ``<name>/<commit>/``, as
+  ``CImg/<commit>/CImg.h``), and ``collect`` refuses the folders of the
+  other sources (``git/``, ``MacPorts/``, ``MSYS2*``, ``sha256-*``, the
+  packages' folders). A library linked statically from a port or package of
+  the SDK is named with ``-l``, and OSMesa with ``-M`` (above), not with
+  ``-f``: ``collect`` then lists the sources of the port or package that was
+  installed, and checks that it is.
 - ``check-static-lgpl.sh`` runs on the bundle before it is stripped.
 - The bundle's licence notices give the GPL-3.0 text and, for each
   LGPL-2.1-only library (Cairo, mpg123), the line of
   ``tools/license/components/README.md`` that conveys it under GPL-3.0, as
-  Natron's packages do (``collect_bundled_licenses.sh`` copies them): the
-  rules above, which allow the source on SourceForge, hold for the bundles
-  only then.
+  Natron's packages do (``collect_bundled_licenses.sh`` copies them into
+  the folder of each library of Natron's Linux SDK, MSYS2 package or
+  MacPorts port, also when the package or port ships licence files of its
+  own): the rules above, which allow the source on SourceForge, hold for the
+  bundles only then.
+
+The job that publishes the bundles of a commit (on ``natron_testing``, or on
+a release) first publishes their source on its own repository's releases, as
+Natron's package jobs do, with that repository's ``GITHUB_TOKEN``
+(``contents: write``)::
+
+   tools/license/source-archive.sh publish -R NatronGitHub/<repo> \
+       -n https://github.com/NatronGitHub/<repo> <the sources/ of each bundle>...
+
+``-R`` defaults to ``GH_REPO``, then ``GITHUB_REPOSITORY``; without any of
+them, ``publish`` takes only Natron's folders. The ``<repo>-<commit>`` folder
+goes to the repository's ``natron-sources`` release and the upstream files
+that its releases lack to its ``natron-sources-upstream-<N>`` releases, which
+``publish`` creates on the first run. ``publish`` refuses a folder whose
+``<repo>`` is not the repository's name, so that a bundle's source never
+lands on another repository's releases. A failure fails the job before the
+bundles are uploaded. Once the source is up, the job runs
+``prune -G -R NatronGitHub/<repo>`` with the commits that
+``source-archive.sh published -R NatronGitHub/<repo>`` prints (those of
+the bundles still published), and only warns when either fails, so that a
+clean-up failure never holds the bundles back (the next run tries again):
+a folder stays on GitHub as long as a bundle of its commit is published,
+and 30 days at least. ``prune -G`` only ever deletes the repository's own
+folders. The bundle's ``SOURCES.txt`` names these
+releases first and SourceForge second.
 
 The bundle's archive has ``SOURCES.txt`` at its root and the ``collect -o``
 directory as ``sources/``. Its release has the same ``SOURCES.txt`` next to

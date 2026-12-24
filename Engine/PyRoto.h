@@ -110,6 +110,9 @@ public:
     void setCurveFinished(bool finished);
     bool isCurveFinished() const;
 
+    // Whether the shape was made by Roto::createOpenBezier() (or the Pencil tool): it is never finished
+    bool isOpenBezier() const;
+
     void addControlPoint(double x, double y);
 
     void addControlPointOnSegment(int index, double t);
@@ -221,6 +224,8 @@ public:
     std::list<ItemBase*> getSelectedItems() const;
     Layer* createLayer();
     BezierCurve* createBezier(double x, double y, double time);
+    // A Bezier that is painted along its curve with the brush, never closed nor filled (the Pencil tool)
+    BezierCurve* createOpenBezier(double x, double y, double time);
     BezierCurve* createEllipse(double x, double y, double diameter, bool fromCenter, double time);
     BezierCurve* createRectangle(double x, double y, double size, double time);
     // A paint stroke with no line yet (see StrokeItem::addStroke()), at the top of the selected layer (a RotoPaint node)

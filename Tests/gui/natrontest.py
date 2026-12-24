@@ -150,12 +150,9 @@ def open_settings_panel(node):
 
 
 def close_settings_panel(node):
-    """Closes the settings panel of node, as its close button does."""
+    """Closes the settings panel of node (in a group too), as its close button does."""
     QtCore = qt_modules()[0]
-    panels = [w for w in all_widgets() if w.objectName() == node.getScriptName()
-              and w.metaObject().className().endswith("NodeSettingsPanel")]
-    check(len(panels) == 1, "%d settings panels named %s" % (len(panels), node.getScriptName()))
-    check(QtCore.QMetaObject.invokeMethod(panels[0], "closePanel"), "closePanel() failed")
+    check(QtCore.QMetaObject.invokeMethod(settings_panel(node), "closePanel"), "closePanel() failed")
     wait_idle()
 
 
@@ -603,6 +600,70 @@ def settings_panel(node):
     return panels[0]
 
 
+def roto_shapes_tree(node):
+    """The shape list of the open Roto panel of node, named for the NatronGuiTest functions."""
+    QtWidgets = qt_modules()[2]
+    name = "natronTestShapes_" + node.getScriptName()
+    trees = [w for w in settings_panel(node).findChildren(QtWidgets.QTreeWidget)
+             if w.isVisible() and w.parentWidget().metaObject().className() == "Natron::RotoPanel"]
+    check(len(trees) == 1, "the shape lists of the Roto panel of %s: %r" % (node.getScriptName(), trees))
+    trees[0].setObjectName(name)
+    return trees[0]
+
+
+def roto_item_path(item):
+    """The path of a Roto item in the shape list of its Roto panel: its layers' labels and its own ("Layer1/L1/C")."""
+    names = [item.getLabel()]
+    layer = item.getParentLayer()
+    while layer is not None:
+        names.insert(0, layer.getLabel())
+        layer = layer.getParentLayer()
+    return "/".join(names)
+
+
+def roto_items_in(item):
+    """item and, for a layer, every item under it."""
+    items = [item]
+    if hasattr(item, "getChildren"):
+        for child in item.getChildren():
+            items += roto_items_in(child)
+    return items
+
+
+def select_roto_shapes(node, shapes):
+    """Select the shapes, strokes or layers in the shape list of the open Roto panel of node: nothing selected (as a
+    click below the items does), then a click on the first one and a Ctrl+click on each of the others. Selecting a
+    layer selects it and the items under it."""
+    widget = roto_shapes_tree(node)
+    widget.clearSelection()
+    wait_idle()
+    context = node.getRotoContext()
+    for i, shape in enumerate(shapes):
+        click_tree_item(widget.objectName(), roto_item_path(shape), modifiers="Ctrl" if i else "")
+    wait_idle()
+    selected = sorted(i.getScriptName() for i in context.getSelectedItems())
+    expected = sorted(set(i.getScriptName() for s in shapes for i in roto_items_in(s)))
+    check(selected == expected, "the selected items are %r, not %r" % (selected, expected))
+
+
+def group_graph(path):
+    """The node graph of the group whose path is path (Group1.Group2)."""
+    graphs = find_widgets(lambda w: w.metaObject().className() == "Natron::NodeGraph"
+                          and w.objectName() in (path, path.replace(".", "_")))
+    check(len(graphs) == 1, "the node graph of %s: %r" % (path, graphs))
+    return graphs[0]
+
+
+def open_panel_in_group(path, node):
+    """Open the panel of node from the graph of the group whose path is path (Return), as the user does; the group's
+    panel must be open."""
+    app = natron.getGuiInstance(0)
+    app.clearSelection()
+    app.selectNode(node, True)
+    press_key(group_graph(path), "Return")
+    wait_idle()
+
+
 def click_page(node, label):
     """Click the tab of the page label of the settings panel of node."""
     panel = settings_panel(node)
@@ -855,3 +916,54 @@ def preferences_button(text):
                          and w.isVisible() and w.window().metaObject().className() == "Natron::PreferencesPanel")
     check(len(found) == 1, "the %s button of the Preferences: %d" % (text, len(found)))
     return found[0]
+
+
+def type_uncommitted_and_quit(text, field="number"):
+    """Types text in a field of a Group's parameter without committing it, then quits (natron.quit(0)).
+
+    The exit tests of a typed, uncommitted field call it: quitting closes the project (its parameters are deleted),
+    then hides the window, which takes the focus from the field, and the field's focus out commits its text. Only
+    the real focus (NATRON_TEST_NO_FOCUS=0, which ctest sets for these interactive tests) gives the field that focus
+    out, so the function fails with the synthetic focus, and when the field doesn't have the focus.
+
+    field is the field typed in: "number", the field of a Double parameter; "font size" or "font", the font size
+    field or the line edit of the font menu of a rich text String parameter. For "font", text is None: the name of
+    another font of the menu is typed.
+    """
+    import NatronEngine
+    check(not synthetic_focus(), "this test needs the real focus (NATRON_TEST_NO_FOCUS=0)")
+    QtWidgets = qt_modules()[2]
+    node = natron.getGuiInstance(0).createNode("fr.inria.built-in.Group")
+    check(node is not None, "createNode(Group) failed")
+    if field == "number":
+        param = node.createDoubleParam("tQuit", "Quit")
+    else:
+        param = node.createStringParam("tQuit", "Quit")
+        param.setType(NatronEngine.StringParam.TypeEnum.eStringTypeRichTextMultiLine)
+    node.refreshUserParamsGUI()
+    open_settings_panel(node)
+    click_page(node, "User")
+    value = param.get()
+    w = click_param_field("tQuit", "QLineEdit" if field == "font" else "SpinBox", count=1)
+    if field != "number" and not w.hasFocus():
+        # the test's click doesn't give the focus to the font fields (on Linux and macOS): SpinBox::focusInEvent()
+        # refuses a mouse focus unless QApplication::mouseButtons() has a button pressed (against the wheel), which
+        # the synthetic click doesn't set, and the font menu's line edit has the menu as its focus proxy. They get it
+        # as with Tab
+        w.setFocus(qt_modules()[0].Qt.TabFocusReason)
+        wait_idle()
+    if field == "font":
+        combo = w.parentWidget()
+        others = [combo.itemText(i) for i in range(combo.count())
+                  if combo.itemText(i) != combo.currentText() and combo.itemText(i).replace(" ", "").isalpha()]
+        check(others, "no other font in the font menu: %r" % combo.currentText())
+        text = others[-1]
+    field_keys(w, "Ctrl+A")
+    type_text(w, text)
+    wait_idle()
+    # hasFocus(): the font menu's line edit has the menu as its focus proxy
+    check(w.hasFocus(), "the field doesn't have the focus: %r has it" % QtWidgets.QApplication.focusWidget())
+    check(w.text().startswith(text) and param.get() == value,
+          "%r typed, not committed: the field shows %r, the value %r (was %r)" % (text, w.text(), param.get(), value))
+    natron.quit(0)
+    print("natron.quit() returned")

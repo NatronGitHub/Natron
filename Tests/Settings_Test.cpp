@@ -50,6 +50,7 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/MemoryInfo.h"
 #include "Engine/Project.h"
+#include "Engine/SavedPaths.h"
 #include "Engine/Settings.h"
 #include "Engine/StandardPaths.h"
 
@@ -688,6 +689,8 @@ TEST(ProjectPaths, FixFilePathToTheNewProjectFolder)
         { bare, oldDir, bare },
         { bare + "/../new", newDir, bare },
         { bare + "/../newx/a", newDir, bare + "/../newx/a" }, // not in the new folder
+        // as written: after a symbolic link "latest" to a folder, "latest/.." is not the folder of latest (#3097)
+        { bare + "/latest/../x", oldDir, bare + "/latest/../x" },
     };
     for (const Case& c : cases) {
         std::string filePath = c.filePath;
@@ -697,6 +700,91 @@ TEST(ProjectPaths, FixFilePathToTheNewProjectFolder)
     std::string other("[Name]/x");
     EXPECT_FALSE( project->fixFilePath(NATRON_PROJECT_ENV_VAR_NAME, newDir, other) );
     EXPECT_EQ("[Name]/x", other);
+}
+
+// #3097: a save writes a file parameter's absolute value in the project's folder through [Project], matched as a clean
+// path ("/p/./a.exr" is [Project]/a.exr), but a value with "..", which after a symbolic link to a folder names the
+// parent of the link's target, as written, as 2.5 saved it: removed as text, "latest/.." named another file. So is a
+// value through [Project] with ".." in a copy saved in another folder, by its absolute path.
+TEST(ProjectPaths, SaveKeepsParentFolderNamesAsWritten)
+{
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    ProjectPathVariablesGuard variables(project);
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString root = QDir( tmpDir.path() ).canonicalPath();
+    ASSERT_TRUE( QDir(root).mkpath( QString::fromUtf8("p") ) );
+    ASSERT_TRUE( QDir(root).mkpath( QString::fromUtf8("copy") ) );
+    const std::string projectDir = root.toStdString() + "/p";
+    const std::string bare("[" NATRON_PROJECT_ENV_VAR_NAME "]");
+    variables.set(NATRON_PROJECT_ENV_VAR_NAME, projectDir);
+
+    const SavedPathFolders here = savedPathFolders( *project, std::string() );
+    EXPECT_EQ( bare + "/a.exr", filePathToSave(here, projectDir + "/./a.exr") );
+    EXPECT_EQ( projectDir + "/latest/../a.exr", filePathToSave(here, projectDir + "/latest/../a.exr") );
+    EXPECT_EQ( bare + "/latest/../a.exr", filePathToSave(here, bare + "/latest/../a.exr") );
+
+    const SavedPathFolders copy = savedPathFolders( *project, root.toStdString() + "/copy" );
+    EXPECT_EQ( projectDir + "/a.exr", filePathToSave(copy, bare + "/./a.exr") );
+    EXPECT_EQ( projectDir + "/latest/../a.exr", filePathToSave(copy, bare + "/latest/../a.exr") );
+
+    // a copy saved in a folder written with "..": not the project's folder, and saves nothing through [Project]
+    const SavedPathFolders copyThroughParent = savedPathFolders( *project, projectDir + "/latest/.." );
+    EXPECT_EQ( projectDir + "/a.exr", filePathToSave(copyThroughParent, bare + "/a.exr") );
+    EXPECT_EQ( projectDir + "/a.exr", filePathToSave(copyThroughParent, projectDir + "/a.exr") );
+
+    // a project folder (a project loaded through ".../latest/../x.ntp") or a project path written with "..": the values
+    // in its clean folder are saved as typed, not through it
+    variables.set(NATRON_PROJECT_ENV_VAR_NAME, projectDir + "/latest/..");
+    variables.set("NatronTestShots", root.toStdString() + "/s/latest/../shots");
+    const SavedPathFolders throughParent = savedPathFolders( *project, std::string() );
+    EXPECT_EQ( projectDir + "/a.exr", filePathToSave(throughParent, projectDir + "/a.exr") );
+    EXPECT_EQ( root.toStdString() + "/s/shots/b.exr", filePathToSave(throughParent, root.toStdString() + "/s/shots/b.exr") );
+}
+
+// The ".." folder names that keep a path as written (above): whole folder names only.
+TEST(ProjectPaths, HasParentFolderName)
+{
+    EXPECT_TRUE( Project::hasParentFolderName("..") );
+    EXPECT_TRUE( Project::hasParentFolderName("/p/../x") );
+    EXPECT_TRUE( Project::hasParentFolderName("/p/..") );
+    EXPECT_TRUE( Project::hasParentFolderName("../x") );
+    EXPECT_FALSE( Project::hasParentFolderName("/p/a..b/x") );
+    EXPECT_FALSE( Project::hasParentFolderName("/p/.../x") );
+    EXPECT_FALSE( Project::hasParentFolderName("/p/./x") );
+    EXPECT_FALSE( Project::hasParentFolderName("/p/x..") );
+    EXPECT_FALSE( Project::hasParentFolderName("") );
+#ifdef __NATRON_WIN32__
+    EXPECT_TRUE( Project::hasParentFolderName("C:\\p\\..\\x") );
+#else
+    EXPECT_FALSE( Project::hasParentFolderName("/p\\..\\x") ); // a backslash is a character of file names
+#endif
+}
+
+// A project saved through a relative path with ".." (App.saveProjectAs("q/latest/../p.ntp")) has that folder as
+// [Project], absolute but with its "..", which, after a symbolic link, removing as text would make another folder.
+TEST(ProjectPaths, RelativeSaveFolderKeepsParentFolderNames)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString root = QDir( tmpDir.path() ).canonicalPath();
+    ASSERT_TRUE( QDir(root).mkpath( QString::fromUtf8("q/latest") ) );
+    struct RestoreCurrent
+    {
+        QString path;
+        ~RestoreCurrent() { QDir::setCurrent(path); }
+    } restoreCurrent{ QDir::currentPath() };
+    ASSERT_TRUE( QDir::setCurrent(root) );
+    project->resetProject();
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(QString::fromUtf8("q/latest/../"), QString::fromUtf8("p.ntp"), &savedPath, eProjectFileFormatText) );
+    QString projectPath = project->getProjectPath();
+    while ( projectPath.endsWith( QLatin1Char('/') ) ) {
+        projectPath.chop(1);
+    }
+    EXPECT_EQ( (root + QString::fromUtf8("/q/latest/..")).toStdString(), projectPath.toStdString() );
 }
 
 // A project path in the project's folder, which a saved project writes as [Project]/... (projectPathsToSave()), is
@@ -907,4 +995,94 @@ TEST(Settings, PreferenceStatesSurviveRestoreDefaults)
         EXPECT_FALSE( knob->isEnabled(0) ) << name;
 #endif
     }
+}
+
+#if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+namespace {
+// Turns saving the settings on, and when destroyed, also after a failed ASSERT, off again (the Tests binary runs
+// with --no-settings, and the next tests must not write the user's settings)
+class SaveSettingsOn
+{
+public:
+    explicit SaveSettingsOn(const SettingsPtr& settings)
+        : _settings(settings)
+    {
+        _settings->setSaveSettings(true);
+    }
+
+    SaveSettingsOn(const SaveSettingsOn&) = delete;
+    SaveSettingsOn& operator=(const SaveSettingsOn&) = delete;
+
+    ~SaveSettingsOn()
+    {
+        _settings->setSaveSettings(false);
+    }
+
+private:
+    SettingsPtr _settings;
+};
+} // anonymous namespace
+#endif
+
+// "Use the new default appearance" at startup (Settings::restoreDefaultAppearance()) resets every colour of
+// Preferences > Appearance, which are on its sub-pages (Main Window, Curve Editor, Node Graph, Script Editor...),
+// through the usual change notification, which refreshes what shows each colour (the stylesheet, the Script Editor,
+// the widgets that paint with it, the node graph), and saves them, so that the next launch keeps them. It reset only
+// the colours directly on the Appearance page (there are none), without notification, and saved nothing.
+TEST(Settings, RestoreDefaultAppearanceResetsNotifiesAndSavesTheColors)
+{
+    ASSERT_TRUE( appPTR );
+    SettingsPtr settings = appPTR->getCurrentSettings();
+    ASSERT_TRUE( bool(settings) );
+    ASSERT_FALSE( settings->getSaveSettings() );
+
+    // one colour of each kind: stylesheet, painted, Script Editor (the Script Editor page has the Appearance page
+    // as parent without being one of its children), node graph
+    std::vector<KnobColorPtr> colors;
+    for (const char * name : {"sunken", "curveEditorBG", "keywordColor", "currentLineColor", "linkColor"}) {
+        KnobColorPtr knob = settings->getKnobByNameAndType<KnobColor>(name);
+        ASSERT_TRUE( bool(knob) ) << name;
+        colors.push_back(knob);
+    }
+    std::map<KnobI*, int> notified;
+    QMetaObject::Connection connection = QObject::connect( settings.get(), &Settings::settingChanged,
+                                                           [&notified](KnobI* knob) { ++notified[knob]; } );
+
+#if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+    // the settings file in a temporary directory, with saving on (see RestoreDefaultKeepsSettingsFileWithNoSettings)
+    QTemporaryDir configDir;
+    ASSERT_TRUE( configDir.isValid() );
+    QSettings::setPath( QSettings::NativeFormat, QSettings::UserScope, configDir.path() );
+    NativeSettingsPathRestorer pathRestorer;
+    SaveSettingsOn saving(settings);
+#endif
+    for (const KnobColorPtr& knob : colors) {
+        for (int j = 0; j < knob->getDimension(); ++j) {
+            const double def = knob->getDefaultValue(j);
+            ignore_result( knob->setValue(def > 0.5 ? def - 0.25 : def + 0.25, ViewSpec::all(), j) );
+        }
+    }
+    notified.clear();
+
+    settings->restoreDefaultAppearance();
+    QObject::disconnect(connection);
+
+    for (const KnobColorPtr& knob : colors) {
+        for (int j = 0; j < knob->getDimension(); ++j) {
+            EXPECT_EQ( knob->getDefaultValue(j), knob->getValue(j) ) << knob->getName() << "." << knob->getDimensionName(j);
+        }
+        EXPECT_GT( notified[knob.get()], 0 ) << knob->getName() << " reset without notification";
+    }
+    EXPECT_FALSE( settings->isDefaultAppearanceOutdated() );
+
+#if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+    QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    for (const KnobColorPtr& knob : colors) {
+        for (int j = 0; j < knob->getDimension(); ++j) {
+            const QString key = QString::fromStdString( knob->getName() + "." + knob->getDimensionName(j) );
+            ASSERT_TRUE( qsettings.contains(key) ) << key.toStdString() << " not saved";
+            EXPECT_EQ( knob->getDefaultValue(j), qsettings.value(key).toDouble() ) << key.toStdString();
+        }
+    }
+#endif
 }

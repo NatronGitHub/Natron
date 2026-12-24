@@ -39,6 +39,7 @@
 #include <QTextStream>
 #include <QSettings>
 #include <QFile>
+#include <QDir>
 #include <QFileInfo>
 
 #include <QAction>
@@ -313,7 +314,8 @@ Gui::loadStyleSheet()
     p.setBrush( QPalette::BrightText, txtCol );
     p.setBrush( QPalette::Link, selCol ); // can only be set via palette
     p.setBrush( QPalette::LinkVisited, selCol ); // can only be set via palette
-    {
+    // Qt restyles every widget of the application even when the palette or the stylesheet is the same
+    if ( p != qApp->palette() ) {
 #ifdef DEBUG
         boost_adaptbx::floating_point::exception_trapping trap(0);
 #endif
@@ -340,18 +342,21 @@ Gui::loadStyleSheet()
 #ifdef DEBUG
         boost_adaptbx::floating_point::exception_trapping trap(0);
 #endif
-        qApp->setStyleSheet( content
-                             .arg( qcolor_to_qstring(selCol) ) // %1: selection-color
-                             .arg( qcolor_to_qstring(baseCol) ) // %2: medium background
-                             .arg( qcolor_to_qstring(raisedCol) ) // %3: soft background
-                             .arg( qcolor_to_qstring(sunkCol) ) // %4: strong background
-                             .arg( qcolor_to_qstring(txtCol) ) // %5: text colour
-                             .arg( qcolor_to_qstring(intCol) ) // %6: interpolated value color
-                             .arg( qcolor_to_qstring(kfCol) ) // %7: keyframe value color
-                             .arg( qcolor_to_qstring(disCol) ) // %8: disabled editable text
-                             .arg( qcolor_to_qstring(eCol) ) // %9: expression background color
-                             .arg( qcolor_to_qstring(altCol) ) // %10 = altered text color
-                             .arg( qcolor_to_qstring(lightSelCol) ) ); // %11 = mouse over selection color
+        const QString styleSheet = content
+                                   .arg( qcolor_to_qstring(selCol) ) // %1: selection-color
+                                   .arg( qcolor_to_qstring(baseCol) ) // %2: medium background
+                                   .arg( qcolor_to_qstring(raisedCol) ) // %3: soft background
+                                   .arg( qcolor_to_qstring(sunkCol) ) // %4: strong background
+                                   .arg( qcolor_to_qstring(txtCol) ) // %5: text colour
+                                   .arg( qcolor_to_qstring(intCol) ) // %6: interpolated value color
+                                   .arg( qcolor_to_qstring(kfCol) ) // %7: keyframe value color
+                                   .arg( qcolor_to_qstring(disCol) ) // %8: disabled editable text
+                                   .arg( qcolor_to_qstring(eCol) ) // %9: expression background color
+                                   .arg( qcolor_to_qstring(altCol) ) // %10 = altered text color
+                                   .arg( qcolor_to_qstring(lightSelCol) ); // %11 = mouse over selection color
+        if ( styleSheet != qApp->styleSheet() ) {
+            qApp->setStyleSheet(styleSheet);
+        }
     } else {
         Dialogs::errorDialog( tr("Stylesheet").toStdString(), tr("Failure to load stylesheet file ").toStdString() + qss.fileName().toStdString() );
     }
@@ -1220,7 +1225,13 @@ Gui::saveProjectAs(const std::string& filename,
          ( QFileInfo(fileName).suffix().compare(QString::fromUtf8(NATRON_PROJECT_FILE_EXT), Qt::CaseInsensitive) != 0 ) ) {
         fileCopy.append("." NATRON_PROJECT_FILE_EXT);
     }
-    std::string path = SequenceParsing::removePath(fileCopy);
+    // the folder as the project saves it (absolute, clean): a bare or relative name (App.saveProjectAs("p.ntp") in the
+    // Script Editor) is in the working directory, for the lock, the last folder and the recent files too
+    std::string path = QDir::cleanPath( QFileInfo( QString::fromUtf8( fileCopy.c_str() ) ).absolutePath() ).toStdString();
+    if ( path.empty() || (path[path.size() - 1] != '/') ) {
+        path += '/';
+    }
+    SequenceParsing::removePath(fileCopy);
 
     if ( !_imp->checkProjectLockAndWarn( QString::fromUtf8( path.c_str() ), QString::fromUtf8( fileCopy.c_str() ) ) ) {
         return false;

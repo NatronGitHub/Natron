@@ -217,6 +217,9 @@ public:
     TypeExtraData() {}
 
     virtual ~TypeExtraData() {}
+
+    // a copy of the same type (KnobSerialization::clone())
+    virtual TypeExtraData* clone() const { return new TypeExtraData(*this); }
 };
 
 class ChoiceExtraData
@@ -229,6 +232,8 @@ public:
         : TypeExtraData(), _choiceString(), _dimensionChoiceStrings(), _keyframeChoiceStrings(), _entries(), _helpStrings() {}
 
     virtual ~ChoiceExtraData() {}
+
+    virtual TypeExtraData* clone() const OVERRIDE { return new ChoiceExtraData(*this); }
 
     std::string _choiceString; // the option ID of the value (of the first dimension), or its pending option
     // The option ID of the value of every dimension (the first one is _choiceString), "" for an index that is not an
@@ -249,6 +254,8 @@ class FileExtraData
     : public TypeExtraData
 {
 public:
+    virtual TypeExtraData* clone() const OVERRIDE { return new FileExtraData(*this); }
+
     FileExtraData()
         : TypeExtraData(), useSequences(false) {}
 
@@ -259,6 +266,8 @@ class PathExtraData
     : public TypeExtraData
 {
 public:
+    virtual TypeExtraData* clone() const OVERRIDE { return new PathExtraData(*this); }
+
     PathExtraData()
         : TypeExtraData(), multiPath(false) {}
 
@@ -269,6 +278,8 @@ class TextExtraData
     : public TypeExtraData
 {
 public:
+    virtual TypeExtraData* clone() const OVERRIDE { return new TextExtraData(*this); }
+
     TextExtraData()
         : TypeExtraData(), label(false),  multiLine(false), richText(false) {}
 
@@ -281,6 +292,8 @@ class ValueExtraData
     : public TypeExtraData
 {
 public:
+    virtual TypeExtraData* clone() const OVERRIDE { return new ValueExtraData(*this); }
+
     ValueExtraData()
         : TypeExtraData()
         , min(0.)
@@ -351,6 +364,10 @@ struct ValueSerialization
     // saved as "HasMaster": the state of the knob when it was saved from one (initForSave()), as the file has it when
     // it was loaded, so that a loaded serialization saved again keeps its link (see PlaceholderNode)
     bool _hasMaster = false;
+    // the value that a project file saves instead of the knob's, for a file path in a folder of a project path
+    // (KnobSerialization::setFilePathsToSave())
+    bool _hasSavedString = false;
+    std::string _savedString;
 
     ValueSerialization();
 
@@ -452,7 +469,7 @@ public:
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
         } else if (isString) {
-            std::string v = loadedValue ? isString->getRawValue(_dimension) : isString->getValue(_dimension);
+            std::string v = _hasSavedString ? _savedString : ( loadedValue ? isString->getRawValue(_dimension) : isString->getValue(_dimension) );
             std::string defV = isString->getDefaultValue(_dimension);
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
@@ -646,6 +663,10 @@ public:
     virtual const std::string& getName() const = 0;
     virtual KnobIPtr getKnob() const = 0;
     virtual void setChoiceExtraString(const std::string& /*label*/) {}
+
+    // a copy that shares nothing with this serialization but its knob (KnobSerialization::clone(),
+    // GroupKnobSerialization::clone())
+    virtual KnobSerializationBasePtr copy() const = 0;
 };
 
 class KnobSerialization
@@ -1082,7 +1103,7 @@ public:
 
 
 
-        _masterIsAlias = knob->getAliasMaster().get() != 0;
+        _masterIsAlias = isAliasOfAKnobInTheProject(*knob);
 
         _isUserKnob = knob->isUserKnob();
         _label = knob->getLabel();
@@ -1206,6 +1227,55 @@ public:
     ~KnobSerialization() { delete _extraData; }
 
     /**
+     * @brief A copy that shares nothing with this serialization but its knob, whose values it saves: its own extra
+     * data, links and expressions, which setLinksAndExpressionsFrom() may change while this one is saved (see
+     * PlaceholderNode::refreshLinksAndExpressions()).
+     **/
+    KnobSerializationPtr clone() const
+    {
+        return KnobSerializationPtr( new KnobSerialization(*this) );
+    }
+
+    virtual KnobSerializationBasePtr copy() const OVERRIDE FINAL
+    {
+        return clone();
+    }
+
+private:
+    // (clone(): _extraData is owned, and each value points to its serialization)
+    KnobSerialization(const KnobSerialization& other)
+        : KnobSerializationBase()
+        , _knob(other._knob)
+        , _typeName(other._typeName)
+        , _dimension(other._dimension)
+        , _masters(other._masters)
+        , _masterIsAlias(other._masterIsAlias)
+        , _expressions(other._expressions)
+        , parametricCurves(other.parametricCurves)
+        , _extraData(other._extraData ? other._extraData->clone() : NULL)
+        , _isUserKnob(other._isUserKnob)
+        , _label(other._label)
+        , _triggerNewLine(other._triggerNewLine)
+        , _evaluatesOnChange(other._evaluatesOnChange)
+        , _isPersistent(other._isPersistent)
+        , _animationEnabled(other._animationEnabled)
+        , _tooltip(other._tooltip)
+        , _useHostOverlay(other._useHostOverlay)
+        , _values(other._values)
+        , _version(other._version)
+    {
+        for (std::vector<ValueSerialization>::iterator it = _values.begin(); it != _values.end(); ++it) {
+            if (it->_serialization) {
+                it->_serialization = this;
+            }
+        }
+    }
+
+    KnobSerialization& operator=(const KnobSerialization&) = delete;
+
+public:
+
+    /**
      * @brief Store the links, which can be restored once all Nodes and Knobs have been created, using KnobI::restoreLinks()
      **/
     void storeKnobLinks(const KnobIPtr & knob);
@@ -1228,8 +1298,24 @@ public:
         for (int i = 0; i < n; ++i) {
             _values[i].setLinkAndExpressionFrom(knob, i);
         }
-        _masterIsAlias = knob->getAliasMaster().get() != 0;
+        _masterIsAlias = isAliasOfAKnobInTheProject(*knob);
+        // and those that a restore from this serialization reads (storeKnobLinks(), restoreExpressions()), as a
+        // serialization made from knob has them (initialize()): e.g. a copy of the node pasted after a rename of a
+        // node that they name
+        _masters.clear();
+        _expressions.clear();
+        for (std::vector<ValueSerialization>::const_iterator it = _values.begin(); it != _values.end(); ++it) {
+            _masters.push_back(it->_master);
+            _expressions.push_back( std::make_pair(it->_expression, it->_exprHasRetVar) );
+        }
     }
+
+    /**
+     * @brief For a project file: the value of each dimension of a file parameter (KnobFile, KnobOutputFile) that the
+     * save writes, pathToSave() of its value (a path in the folder of a project path is saved through it, e.g.
+     * [Project]/a.exr), if it differs. The knob itself doesn't change.
+     **/
+    void setFilePathsToSave(const std::function<std::string(const std::string&)>& pathToSave);
 
     /// Whether a dimension was saved with a link (or as an alias) or an expression (storeKnobLinks(), restoreExpressions())
     bool hasLinksOrExpressions() const
@@ -1408,6 +1494,24 @@ public:
 
     ~GroupKnobSerialization()
     {
+    }
+
+    // A copy of the page or group with copies of its children (KnobSerialization::clone())
+    GroupKnobSerializationPtr clone() const
+    {
+        GroupKnobSerializationPtr group = std::make_shared<GroupKnobSerialization>(*this);
+
+        group->_children.clear();
+        for (std::list<KnobSerializationBasePtr>::const_iterator it = _children.begin(); it != _children.end(); ++it) {
+            group->_children.push_back( (*it)->copy() );
+        }
+
+        return group;
+    }
+
+    virtual KnobSerializationBasePtr copy() const OVERRIDE FINAL
+    {
+        return clone();
     }
 
     const std::list<KnobSerializationBasePtr>& getChildren() const

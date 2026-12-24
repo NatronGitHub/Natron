@@ -84,6 +84,8 @@
 #define kNatronTestPluginOverlayV1V2 "net.natron.test.OverlayV1V2"
 #define kNatronTestPluginOverlayV2 "net.natron.test.OverlayV2"
 #define kNatronTestPluginParamRoD "net.natron.test.ParamRoD"
+// Tests/OfxTestPlugin/NatronTestPluginIdentityFrames.cpp: an identity at t + identityOffset that needs the frame neededFrame
+#define kNatronTestPluginIdentityFrames "net.natron.test.IdentityFrames"
 #define kNatronTestPluginMaskIdentity "net.natron.test.MaskIdentity"
 #define kNatronTestPluginMaskIdentityNoTiles "net.natron.test.MaskIdentityNoTiles"
 #define kNatronTestPluginInOrder "net.natron.test.InOrder"
@@ -371,7 +373,8 @@ protected:
 // can't be aborted. window, if not null, is the region to render (pixels), instead of the whole region of
 // definition. requestPass false renders without a request pass, as an analysis render (like the tracker's,
 // TrackerFrameAccessor), where each effect computes its inputs' regions of interest as it renders. isFrameRender true
-// renders as a render thread's frame (ParallelRenderArgsSetter): its OpenGL actions may wait for a context. Returns
+// renders as a render thread's frame (ParallelRenderArgsSetter): its OpenGL actions may wait for a context.
+// mipmapLevel, if not 0, renders at the scale 1/2^mipmapLevel instead (window is then in the pixels of that scale). Returns
 // the rendered image, or a null image if the render failed.
 inline NATRON_NAMESPACE::ImagePtr
 renderFrame(const NATRON_NAMESPACE::NodePtr& node,
@@ -381,12 +384,12 @@ renderFrame(const NATRON_NAMESPACE::NodePtr& node,
             const NATRON_NAMESPACE::RectI* window = nullptr,
             int viewIndex = 0,
             bool requestPass = true,
-            bool isFrameRender = false)
+            bool isFrameRender = false,
+            unsigned int mipmapLevel = 0)
 {
     NATRON_NAMESPACE_USING
     EffectInstancePtr effect = node->getEffectInstance();
     const ViewIdx view(viewIndex);
-    const unsigned int mipmapLevel = 0;
     const RenderScale scale = RenderScale::fromMipmapLevel(mipmapLevel);
     RectD rod;
     bool isProjectFormat;

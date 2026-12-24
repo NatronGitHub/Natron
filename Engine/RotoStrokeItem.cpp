@@ -132,7 +132,7 @@ RotoStrokeItem::setNewStrokeDefaults()
         return;
     }
     const NodePtr transform = getEffectNode();
-    if ( transform && transform->getKnobByName("extendEdges") ) {
+    if ( transform && transform->getKnobByName(kTransformParamExtendEdges) ) {
         KnobBoolPtr blackOutside = std::dynamic_pointer_cast<KnobBool>( getKnobByName(kRotoBrushBlackOutsideParam) );
         if (blackOutside) {
             blackOutside->setValue(false);

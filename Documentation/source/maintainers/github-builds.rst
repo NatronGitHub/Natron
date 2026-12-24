@@ -136,14 +136,15 @@ through its pull request. In addition:
   (``ready_for_review``) starts the run. A change
   that only a weekly or package workflow builds is tested by running that
   workflow by hand on its branch (see `How to`_).
-- **The** ``ci:skip`` **label** (the local tier, see :doc:`guidelines`): the
+- **The** ``ci:skip`` **label** (the local tier, and the pull requests that
+  get no CI, such as documentation: see :doc:`guidelines`): the
   Linux and macOS jobs don't run, and the Windows job runs only if the pull
   request changes C or C++ code. That is a
-  C, C++, Objective-C or Objective-C++ source or header (included sources
-  such as ``.inc`` and ``.tcc`` too), a Windows resource (``.rc``,
-  ``.manifest``), a ``CMakeLists.txt`` or ``.cmake`` file, a submodule
-  pointer, or a file under ``.github``. The jobs read the label from the
-  event that started the run. A label change starts no run, and a re-run
+  C, C++, Objective-C or Objective-C++ source or header (the included
+  sources ``.inc``, ``.inl``, ``.ipp``, ``.tcc`` and ``.tpp`` too), a Windows
+  resource (``.rc``, ``.manifest``), a ``CMakeLists.txt`` or ``.cmake``
+  file, a submodule pointer, or a file under ``.github``. The jobs read the
+  label from the event that started the run. A label change starts no run, and a re-run
   keeps the labels of its event: label the pull request before marking it
   ready, or the label takes effect at the next push or ready event
   (``gh pr ready --undo``, then ``gh pr ready``).
@@ -515,25 +516,51 @@ All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
   cache (``:buildcache-<arch>-<stage>``), which every build updates (the SDK
   is only built by hand, on the branch that changes it). Changing
   ``STAGE_ENDS`` changes the hash, and the number of ``sdk_stage<N>`` jobs in
-  ``linux_sdk.yml`` must match it. Once ``sdk_final`` has pushed the final
-  images, the ``delete_stages`` job deletes the run's stage images
-  (``linux_sdk.sh delete-stages -x <key>``): only the next stage of the same
-  build reads them, and they carry no directions to their source. It deletes
-  a package version only if all its tags are stage tags, with the untagged
-  platform and attestation manifests of its index, those first and the index
-  last (a run stopped halfway leaves the index, which the next run finds),
-  except the manifests that another key's stage index also lists (two keys
-  whose first stages are the same share them). A version already deleted
-  counts as deleted. ``GITHUB_TOKEN`` deletes them with the Admin role that
-  GitHub gives by default, in the package's *Manage Actions access*, to the
-  repository whose workflow published the package; if that role is missing,
-  the job warns and the SDK is unaffected. ``linux_sdk.sh delete-stages``
-  (read-only, a dry run) lists the stage images of every key, and ``-x``
-  deletes them: the maintainer runs it for the leftovers, with ``gh auth
-  refresh -s read:packages,delete:packages``, only while no ``linux_sdk.yml``
-  run is building (``gh run list -w linux_sdk.yml -s in_progress``), since
-  it also deletes the stages that a running build still reads. A re-run of
-  a stage job after the deletion rebuilds it from the layer cache.
+  ``linux_sdk.yml`` must match it. Only the next stage of the same build
+  reads a stage, and the stages carry no directions to their source, so they
+  are pruned automatically: once ``sdk_final`` has pushed the final images,
+  the ``delete_stages`` job (``linux_sdk_prune.yml``, ``linux_sdk.sh
+  delete-stages -x -d 2 -n 200 <key>``) deletes the stages of the run's key,
+  and those of every other key last pushed 2 days ago or more, which a build
+  that failed or was cancelled left. A stage's age counts from its last
+  push, not from the end of its run: the stages of a run that failed an hour
+  ago are deleted if they were pushed 2 days earlier. A newer stage of
+  another key stays, since a stage job that is re-run reads the stage before
+  it; once the stage before it is deleted, a re-run of that job fails, and a
+  new dispatch rebuilds the missing stages from the layer cache.
+
+  The prune deletes a package version only if all its tags are stage tags,
+  with the untagged platform and attestation manifests of its index, those
+  first and the index last (a run stopped halfway leaves the index, which
+  the next prune finds). It keeps every other version: the final and dated
+  SDK images, ``:latest`` and the layer cache. The registry's SDK images are
+  never pruned (the 30-day retention applies only to the archives on the
+  ``linux-sdk`` release, see above). It also keeps every manifest that a kept
+  version lists: another key's stage (two keys whose first stages are the
+  same share them), a final or dated image, ``:latest``, or the older
+  version of a moved tag; a stage that a kept version lists is kept with its
+  own manifests. It deletes nothing while another ``linux_sdk.yml`` run is
+  queued or in progress (that run may read the stages; the next prune
+  deletes them), checked before and again just before the first deletion,
+  or if it can't read a manifest or the runs. A build dispatched while a
+  prune is deleting can still find a stage of its key that the prune then
+  deletes, and fail at the next stage: dispatch it again. A version already
+  deleted counts as deleted, and the job's log lists every version it
+  deletes, and every stage it keeps for its age.
+
+  Each deletion is one request of the 1,000 an hour that ``GITHUB_TOKEN``
+  may make, which every workflow of the repository shares, so a prune
+  deletes at most 200 package versions (whole stages: an index with its
+  manifests) and says how many stages it left; the next prune deletes them.
+  ``linux_sdk_prune.yml`` also runs weekly, on Wednesdays, for what a prune
+  left (the stages 2 days old or more). ``GITHUB_TOKEN`` deletes them with
+  the Admin role of NatronGitHub/Natron in the package's *Manage Actions
+  access*; without it, the job fails, and so does the ``linux_sdk.yml`` run
+  that called it, but its SDK images and pin lines are unaffected. To see
+  what is left, dispatch ``Linux SDK stage prune`` (``linux_sdk_prune.yml``)
+  by hand: it is a dry run by default, which lists what it would delete;
+  unchecking ``dry_run`` deletes it, with the same checks (``min_age_days``
+  0: every stage, whatever its age; ``max_deletions``: the limit).
 - **The directions to its source.** ``build.sh`` runs
   ``tools/license/source-archive.sh collect -S`` and puts its
   ``SOURCES.txt`` into the image as ``/opt/Natron-sdk/SOURCES.txt``, with
@@ -1357,7 +1384,7 @@ Natron-independent ones are in SupportExt's ``parity/``, which Natron-Tests
 has as its ``SupportExt`` submodule. ``plugins/<repository>/`` has the
 tests of an OpenFX plug-in repository's plug-ins in Natron (viewer interacts,
 undo, dynamic choices: what a minimal OpenFX host can't test), each with its
-own ``run_tests.sh``. The package workflows run the
+own ``run_tests.sh`` (see :ref:`maint-guidelines-natron-tests`). The package workflows run the
 integration suite, which doesn't use the submodule, so they check Natron-Tests
 out without it. They run it on the packaged Natron, with its bundled
 plug-ins, from Natron-Tests' ``master`` (``natron_tests_ref`` selects another
@@ -1365,8 +1392,10 @@ branch, tag or commit; a branch whose workflows still run the suite from the
 repository root uses the ``pre-reorg`` tag, the last commit with the old
 layout):
 ``linux_packages.yml`` (``test`` and ``test_latest``), ``macos_dmg_tests.yml``
-(called by ``macos_dmg.yml`` for ``macos_x86_64.yml`` and
-``macos_arm64.yml``), and ``build_installer.yml``
+(called by ``macos_dmg.yml`` for the DMG it builds, on the latest runner;
+by ``macos_dmg_publish.yml`` for that DMG on macOS 15; and by
+``macos_arm64.yml``'s ``test-dmg`` job for a DMG given as input), and
+``build_installer.yml``
 (``natron-tests``). ``tools/tart/natron-test.sh`` runs it by hand on a DMG in
 a clean macOS 14 tart VM, an optional check on the oldest supported macOS. Each
 uploads ``<package>-tests.txt``, ``-tests-summary.txt`` and
@@ -1440,12 +1469,8 @@ stored as 16-bit PNGs, so CI needs no reference host; the scripts that make
 them again (one reference-host process per case) are in Natron-Tests'
 ``parity/nuke/roto/`` and run locally. When Natron is wrong, the pull
 request that adds the case fixes it. A difference that needs more work is a
-known failure at the standard tolerance, with a twin, ``<case>_bound``, that
-must pass: its tolerance is set just above the largest difference measured on
-the CI platforms (:ref:`maint-reference-host-parity`), a defect of the
-reference host included. A case that Natron can't build (a feature it
-lacks) is a known failure alone, with no twin, and so is one whose compared
-pixels all fail, unless a tight bound on the difference can still be set.
+known failure, paired with a passing twin named ``<case>_bound``, as
+:ref:`maint-reference-host-parity` describes.
 
 Other workflows
 ---------------

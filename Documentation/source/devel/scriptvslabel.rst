@@ -78,7 +78,7 @@ node:
     :align: center
 
 In command-line mode or via the *Script Editor*, you can also get the script-name of the node
-with the :func:`getScriptName()<>` function of the :doc:`PythonReference/NatronEngine/Effect` class.
+with the :func:`getScriptName()<NatronEngine.Effect.getScriptName>` function of the :doc:`PythonReference/NatronEngine/Effect` class.
 
 
 .. _paramScriptName:
@@ -94,7 +94,7 @@ tooltip displayed when hovering a parameter with the mouse:
     :align: center
 
 In command-line mode or via the *Script Editor* you can also get the script-name of the parameter
-with the :func:`getScriptName()<>` function of the :doc:`PythonReference/NatronEngine/Param` class.
+with the :func:`getScriptName()<NatronEngine.Param.getScriptName>` function of the :doc:`PythonReference/NatronEngine/Param` class.
 
 An OpenFX plug-in may give a parameter a script name that differs from the name of the parameter
 (the ``kOfxParamPropScriptName`` property, "the name of a parameter in [host] scripts"). Natron then
@@ -124,7 +124,7 @@ in the tooltip when hovering the mouse on the label of the item
     :align: center
 
 In command-line mode or via the *Script Editor* you can also get the script-name of an item
-with the :func:`getScriptName()<>` function of the :doc:`PythonReference/NatronEngine/ItemBase` class.
+with the :func:`getScriptName()<NatronEngine.ItemBase.getScriptName>` function of the :doc:`PythonReference/NatronEngine/ItemBase` class.
 
 .. _trackerScriptName:
 
@@ -139,7 +139,7 @@ in the tooltip when hovering the mouse on the label column.
     :align: center
 
 In command-line mode or via the *Script Editor* you can also get the script-name of an item
-with the :func:`getScriptName()<>` function of the :doc:`PythonReference/NatronEngine/Track` class.
+with the :func:`getScriptName()<NatronEngine.Track.getScriptName>` function of the :doc:`PythonReference/NatronEngine/Track` class.
 
 The script-name of a user parameter, of an item of a Roto node, of a track or of a Python panel
 may be a Python keyword, such as ``if`` or ``None``. Its attribute exists, but
@@ -165,7 +165,7 @@ the mouse over the "Manage layout" button (in the top left hand corner of a pane
 Knowing the script-name of a viewer:
 -------------------------------------
 
-The script-name of a viewer is the :ref:`script-name<nodeScriptName>` of the node associated to it, e.g.:
+The script-name of a viewer is the :ref:`script-name<nodeScriptName>` of the node associated to it, e.g.::
 
     app1.pane1.Viewer1
 
@@ -173,5 +173,5 @@ The script-name of a viewer is the :ref:`script-name<nodeScriptName>` of the nod
 Knowing the script-name of a PyPanel:
 -------------------------------------
 
-The script-name of a :ref:`PyPanel<pypanel>` can be retrieved with the :func:`getPanelScriptName()<>`
+The script-name of a :ref:`PyPanel<pypanel>` can be retrieved with the :func:`getPanelScriptName()<NatronGui.PyPanel.getPanelScriptName>`
 function of the class.

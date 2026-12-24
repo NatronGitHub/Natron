@@ -39,10 +39,14 @@ brackets, for example ``[Project]/plates/shot010.####.exr``. Natron sets
 opened, and ``[OCIO]`` to the folder of the OpenColorIO configuration. Click
 **Add...** to add your own path, and **Edit...** to change where it points;
 a path can use another one, for example ``[Shots]`` set to
-``[Project]/shots``. A relative file path is relative to ``[Project]``. With
-these paths, a project and its files can be moved to another folder or another
-computer without breaking the file paths: see
-:doc:`getstarted-environment-fileselect`.
+``[Project]/shots``. A relative file path is relative to ``[Project]``. When
+the project is saved, a file path written as a full path in the folder of a
+project path is saved through that project path, for example
+``[Project]/plates/shot010.####.exr``, and shows that way once the project is
+opened again; ``[OCIO]`` is not used for this, since it follows the
+OpenColorIO configuration of each session. With these paths, a project and its
+files can be moved to another folder or another computer without breaking the
+file paths: see :doc:`getstarted-environment-fileselect`.
 
 Project Format
 ~~~~~~~~~~~~~~

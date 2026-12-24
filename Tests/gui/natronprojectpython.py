@@ -49,7 +49,15 @@ SAMPLE_TIMES = (1, 2, 5, 10)
 LAYERED_NODES = ("Layered", "LayerShuffle", "AllPlanes")
 
 
-def _param_state(param):
+def _file_in_project(app, value):
+    """value, a file path of app, with [Project] expanded: a project saves a file of its folder as [Project]/..."""
+    if not value.startswith("[Project]"):
+        return value
+    paths = dict((row[0], row[1]) for row in app.getProjectParam("projectPaths").getTable())
+    return paths.get("Project", "").rstrip("/") + value[len("[Project]"):]
+
+
+def _param_state(app, param):
     dims = param.getNumDimensions()
     state = {"type": type(param).__name__}
     if isinstance(param, NatronEngine.ParametricParam):
@@ -70,6 +78,9 @@ def _param_state(param):
     elif hasattr(param, "getValueAtTime"):
         # boolean, string: one dimension
         state["values"] = [param.getValueAtTime(t) for t in SAMPLE_TIMES]
+        if isinstance(param, (NatronEngine.FileParam, NatronEngine.OutputFileParam)):
+            # the file, which the value names through [Project] after a save in the folder of the file
+            state["values"] = [_file_in_project(app, v) for v in state["values"]]
     elif hasattr(param, "getValue"):
         state["values"] = param.getValue()
     if hasattr(param, "getExpression"):
@@ -78,14 +89,14 @@ def _param_state(param):
     return state
 
 
-def _node_state(node):
+def _node_state(app, node):
     inputs = []
     for i in range(node.getMaxInputCount()):
         inp = node.getInput(i)
         inputs.append(inp.getScriptName() if inp else None)
     params = {}
     for p in node.getParams():
-        params[p.getScriptName()] = _param_state(p)
+        params[p.getScriptName()] = _param_state(app, p)
     rod = node.getRegionOfDefinition(1, 0)
     state = {
         "plugin": node.getPluginID(),
@@ -97,7 +108,7 @@ def _node_state(node):
         "color": [round(v, 3) for v in node.getColor()],
         "inputs": inputs,
         "params": params,
-        "children": _nodes_state(node),
+        "children": _nodes_state(app, node),
     }
     if node.getScriptName() == "Params":
         # a user parameter without a value (see PARAMS_PYPLUG); a separator
@@ -112,15 +123,15 @@ def _node_state(node):
     return state
 
 
-def _nodes_state(group):
-    return {n.getScriptName(): _node_state(n) for n in group.getChildren()}
+def _nodes_state(app, group):
+    return {n.getScriptName(): _node_state(app, n) for n in group.getChildren()}
 
 
 def dump(a, path):
     project = {}
     for name in ("frameRange", "frameRate", "outputFormat", "comments",
                  "afterProjectLoad", "lockRange", "defaultLayers"):
-        project[name] = _param_state(a.getProjectParam(name))
+        project[name] = _param_state(a, a.getProjectParam(name))
     # the name of the format, which the loaded project must find again by that name
     fmt = a.getProjectParam("outputFormat")
     project["outputFormatName"] = fmt.getOption(fmt.getValue())
@@ -129,7 +140,7 @@ def dump(a, path):
                    a.getProjectParam("projectPaths").getValue())
     with open(path, "w") as f:
         json.dump({"project": project, "projectPaths": paths,
-                   "nodes": _nodes_state(a)}, f, indent=1, sort_keys=True)
+                   "nodes": _nodes_state(a, a)}, f, indent=1, sort_keys=True)
 '''
 
 BUILD = DUMP + r'''

@@ -33,6 +33,7 @@
 #include <gtest/gtest.h>
 
 #include <QtCore/QFile>
+#include <QtCore/QString>
 #include <QtCore/QTemporaryDir>
 
 #include "Engine/AppInstance.h"
@@ -88,4 +89,42 @@ TEST(RenderStatsFile, CacheAccessCounts)
     EXPECT_NE( std::string::npos, contents.find("\nNb cache hit: 3\n") ) << contents;
     EXPECT_NE( std::string::npos, contents.find("\nNb cache miss: 1\n") ) << contents;
     EXPECT_NE( std::string::npos, contents.find("\nNb cache hit requiring mipmap downscaling: 1\n") ) << contents;
+}
+
+// The statistics file of a Write node whose file is in the project's folder, as a project saves it ([Project]/out.exr,
+// #3097), is next to the frame: it was written to a relative "[Project]" folder of the working directory, which doesn't
+// exist, and failed.
+TEST(RenderStatsFile, FileThroughProjectPath)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ PLUGINID_OFX_WRITEPFM }) ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    project->resetProject();
+    QString savedPath;
+    // [Project] = the temporary folder
+    ASSERT_TRUE( project->saveProject(tmpDir.path() + QLatin1Char('/'), QString::fromUtf8("stats.ntp"), &savedPath, eProjectFileFormatText) );
+    CreateNodeArgs args( PLUGINID_NATRON_WRITE, project );
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+    args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+    args.addParamDefaultValue<std::string>( kOfxImageEffectFileParamName, std::string("[Project]/out.natrontestversion") );
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.add( app->createNode(args) );
+    ASSERT_TRUE( bool(node) );
+    OutputEffectInstance* output = dynamic_cast<OutputEffectInstance*>( node->getEffectInstance().get() );
+    ASSERT_TRUE(output != NULL);
+
+    std::map<NodePtr, NodeRenderStats> stats;
+    stats[node].addCacheAccessInfo(true /*isCacheMiss*/, false /*hasDownscaled*/);
+    output->reportStats(1, ViewIdx(0), 0., stats);
+
+    QFile file( tmpDir.path() + QString::fromUtf8("/out-stats.txt") );
+    ASSERT_TRUE( file.open(QIODevice::ReadOnly | QIODevice::Text) ) << "no statistics file " << file.fileName().toStdString();
+    const std::string contents = QString::fromUtf8( file.readAll() ).toStdString();
+    EXPECT_NE( std::string::npos, contents.find("\nNb cache miss: 1\n") ) << contents;
 }

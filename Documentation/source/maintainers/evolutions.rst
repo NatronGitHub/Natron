@@ -82,7 +82,9 @@ The render engine document frames the others. It describes both engines,
 and its last section, :ref:`maint-evol-render-engine-rules`, lists the
 habits that new 2.x code should follow now so that a later port stays
 cheap. The three feature documents refer to it wherever their design
-depends on the engine.
+depends on the engine. Proposals for the current 2.x subsystems that don't
+come from 3.0, such as the order in which the node cache drops images, are
+in :ref:`maint-planned-features`.
 
 .. mermaid::
    :alt: The render engine comparison frames the three feature documents.
