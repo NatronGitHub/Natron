@@ -63,7 +63,6 @@
         <file alias="LICENSE-libgsm.txt">../tools/license/components/LICENSE-libgsm.txt</file>
         <file alias="LICENSE-libjpeg.txt">../tools/license/components/LICENSE-libjpeg.txt</file>
         <file alias="LICENSE-libjxl.txt">../tools/license/components/LICENSE-libjxl.txt</file>
-        <file alias="LICENSE-libmng.txt">../tools/license/components/LICENSE-libmng.txt</file>
         <file alias="LICENSE-libmv.txt">../tools/license/components/LICENSE-libmv.txt</file>
         <file alias="LICENSE-libogg.txt">../tools/license/components/LICENSE-libogg.txt</file>
         <file alias="LICENSE-libopus.txt">../tools/license/components/LICENSE-libopus.txt</file>

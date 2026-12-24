@@ -412,7 +412,7 @@ cp -pPR "${SDK_HOME}/qt${QT_VERSION_MAJOR}/plugins"/* "${TMP_PORTABLE_DIR}/bin/"
 for d in "${SDK_HOME}/qt${QT_VERSION_MAJOR}/plugins"/*/; do
     d="${TMP_PORTABLE_DIR}/bin/$(basename "$d")"
     for p in "$d"/*.so; do
-        if [ -f "$p" ] && { ! natron_qt_plugin_dir_shipped "$d" || ! qtLinkedOK "$p"; }; then
+        if [ -f "$p" ] && { ! natron_qt_plugin_shipped "$p" || ! qtLinkedOK "$p"; }; then
             echo "* Leaving out the Qt plug-in ${p#"${TMP_PORTABLE_DIR}/bin/"}"
             rm -f "$p"
         fi

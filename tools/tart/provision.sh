@@ -492,7 +492,7 @@ pango_no_x11() {
 step_libs() {
     $PORT install dbus
     $PORT install glib2 -x11
-    $PORT install libjpeg-turbo libpng tiff expat libmng boost
+    $PORT install libjpeg-turbo libpng tiff expat boost
     $PORT install cairo -x11
     $PORT install x264 x265
     $PORT install libvpx +highbitdepth
@@ -681,13 +681,17 @@ step_python_migrate() {
 # The ports whose files go into the DMG (tools/jenkins/build-OSX-installer.sh): the ports that
 # step_libs and step_python_qt install, libomp, every qt5 subport, and the ports owning the
 # libraries that their Mach-O files link (otool -L), recursively. When this list misses a port,
-# the minos check of the DMG fails and lists its files: add the port to bundle_roots.
+# the minos check of the DMG fails and lists its files: add the port to bundle_roots. (Every Qt
+# subport counts, also those whose modules or plug-ins the DMG leaves out, tools/jenkins/qt-modules.sh:
+# qt5-qtsvg and qt5-qtimageformats, or qt6's qtdeclarative, qtsvg, qtimageformats, qtshadertools and
+# qtlanguageserver, which qttools pulls in. They are rebuilt for the target without need, but the
+# list can't miss a Qt library that the DMG ships.)
 # bundled_ports -n (for step_update) adds the ports owning a file of the same name as one of their
 # libraries or executables (Mach-O or not), whose sources the licence step of the DMG
 # (source-archive.sh collect) lists too, and which must then be at their Portfile's version; not
 # for step_rebuild_target, which would rebuild them from source (other Pythons, Boosts...).
 bundle_roots() {
-    echo dbus glib2 libjpeg-turbo libpng tiff expat libmng boost cairo x264 x265 libvpx libraw \
+    echo dbus glib2 libjpeg-turbo libpng tiff expat boost cairo x264 x265 libvpx libraw \
         openexr minizip-ng pystring opencolorio opencolorio1 seexpr211 librsvg poppler librevenge \
         libcdr-0.1 sox libzip ImageMagick7 ffmpeg openimageio python$pyv py$pyv-pyside2 libomp
     port -q installed active | awk '$1 ~ /^qt5-/ {print $1}'
