@@ -1,0 +1,40 @@
+prores_ks: count the run flag in the alpha estimate.
+
+estimate_alpha_plane() counted the alpha run lengths without the 1-bit
+flag that put_alpha_run() writes before each of them, and nothing for a
+final run of zero, so it under-counted every slice with alpha (by up to
+344 bits at 1080p). It is now exact. The Vulkan shader already counted
+these bits.
+Output: unchanged. Since patch 5 the alpha estimate is only compared
+with the 65000-byte slice limit, which no slice comes near.
+Natron: https://github.com/NatronGitHub/openfx-io/issues/815
+Patch 6 of 6 (apply in order). Not yet submitted upstream.
+
+--- libavcodec/proresenc_kostya.c.orig
++++ libavcodec/proresenc_kostya.c
+@@ -536,9 +536,9 @@ static int estimate_alpha_plane(ProresContext *ctx,
+             if (!run)
+                 bits++;
+             else if (run < 0x10)
+-                bits += 4;
++                bits += 5;
+             else
+-                bits += 15;
++                bits += 16;
+             bits += est_alpha_diff(cur, prev, abits);
+             prev = cur;
+             run  = 0;
+@@ -549,9 +549,11 @@ static int estimate_alpha_plane(ProresContext *ctx,
+ 
+     if (run) {
+         if (run < 0x10)
+-            bits += 4;
++            bits += 5;
+         else
+-            bits += 15;
++            bits += 16;
++    } else {
++        bits++;
+     }
+ 
+     return bits;

@@ -1,0 +1,146 @@
+prores_ks: keep the alpha plane out of bits_per_mb.
+
+With an alpha plane, prores_ks multiplied the profile's bits per
+macroblock by 20 (since FFmpeg commit 315f51128a), which lifted the rate
+limit on the color planes: ProRes 4444 and 4444 XQ with alpha gave the
+same, very large, output (about 1700 Mb/s at 1080p24 on noisy color,
+against Apple's 264 and 396 Mb/s targets). Budget bits_per_mb for the
+color planes only, as Apple's target rates and prores_aw do, still count
+the lossless alpha in the 65000-byte slice limit, and drop the factor of
+20, in the C encoder and in the Vulkan encoder's estimate shader.
+Output: CHANGES for every ProRes 4444/4444 XQ file with alpha written by
+prores_ks: much smaller at the default rates, color planes coded as
+without alpha, alpha still lossless, and 4444 XQ now larger than 4444.
+Files without alpha are unchanged. -qscale:v 1 gives the old output on
+detailed pictures. Also updates the patch-4 FATE references and
+doc/encoders.texi.
+Natron: https://github.com/NatronGitHub/openfx-io/issues/815
+Patch 5 of 6 (apply in order). Not yet submitted upstream.
+
+--- doc/encoders.texi.orig
++++ doc/encoders.texi
+@@ -4578,6 +4578,8 @@ picked.
+ @item bits_per_mb @var{integer}
+ How many bits to allot for coding one macroblock. Different profiles use
+ between 200 and 2400 bits per macroblock, the maximum is 8000.
++This budget covers the color planes; the alpha plane is coded losslessly on
++top of it.
+ 
+ @item mbs_per_slice @var{integer}
+ Number of macroblocks in each slice (1-8); the default value (8)
+--- libavcodec/proresenc_kostya.c.orig
++++ libavcodec/proresenc_kostya.c
+@@ -622,12 +622,15 @@ static int find_slice_quant(AVCodecContext *avctx,
+         td->nodes[trellis_node + q].quant     = q;
+     }
+ 
++    /* The alpha plane is lossless: its size does not depend on the
++     * quantizer, and it is not counted against bits_per_mb, which
++     * budgets the color planes only. */
+     if (ctx->alpha_bits)
+         alpha_bits = estimate_alpha_plane(ctx, src, linesize[3],
+                                           mbs_per_slice, td->blocks[3]);
+     // todo: maybe perform coarser quantising to fit into frame size when needed
+     for (q = min_quant; q <= max_quant; q++) {
+-        bits  = alpha_bits;
++        bits  = 0;
+         error = 0;
+         bits += estimate_slice_plane(ctx, &error, 0,
+                                      src, linesize[0],
+@@ -641,7 +644,7 @@ static int find_slice_quant(AVCodecContext *avctx,
+                                          num_cblocks[i],
+                                          ctx->quants_chroma[q], td);
+         }
+-        if (bits > 65000 * 8)
++        if (bits + alpha_bits > 65000 * 8)
+             error = SCORE_LIMIT;
+ 
+         slice_bits[q]  = bits;
+@@ -653,7 +656,7 @@ static int find_slice_quant(AVCodecContext *avctx,
+         overquant = max_quant;
+     } else {
+         for (q = max_quant + 1; q < 128; q++) {
+-            bits  = alpha_bits;
++            bits  = 0;
+             error = 0;
+             if (q < MAX_STORED_Q) {
+                 qmat = ctx->quants[q];
+--- libavcodec/proresenc_kostya_common.c.orig
++++ libavcodec/proresenc_kostya_common.c
+@@ -249,8 +249,6 @@ av_cold int ff_prores_kostya_encode_init(AVCodecContext *avctx, ProresContext *c
+                                            ctx->pictures_per_frame)
+                     break;
+             ctx->bits_per_mb   = ctx->profile_info->br_tab[i];
+-            if (ctx->alpha_bits)
+-                ctx->bits_per_mb *= 20;
+         } else if (ctx->bits_per_mb < 128) {
+             av_log(avctx, AV_LOG_ERROR, "too few bits per MB, please set at least 128\n");
+             return AVERROR_INVALIDDATA;
+--- libavcodec/vulkan/prores_ks_estimate_slice.comp.glsl.orig
++++ libavcodec/vulkan/prores_ks_estimate_slice.comp.glsl
+@@ -269,10 +269,13 @@ void main() [[maximally_reconverges]]
+         }
+     }
+ 
+-    /* Accumulate total bits and error of all planes */
+-    int total_bits = sum_of_planes(bits);
++    /* Accumulate total bits and error of all planes. The lossless alpha
++     * plane counts towards the slice size limit, but not towards
++     * total_bits, which the trellis compares with bits_per_mb: that
++     * budgets the color planes only. */
++    int total_bits = sum_of_planes(plane == 3 ? 0 : bits);
+     int total_score = sum_of_planes(error);
+-    if (total_bits > 65000 * 8)
++    if (sum_of_planes(bits) > 65000 * 8)
+         total_score = SCORE_LIMIT;
+     scores[slice].total_bits[q] = total_bits;
+     scores[slice].total_score[q] = total_score;
+@@ -310,7 +313,7 @@ void main() [[maximally_reconverges]]
+                 b = plane == 3 ? estimate_alpha_plane(slice) :
+                                  estimate_slice_plane(e, slice, plane, oq);
+ 
+-            int tb = sum_of_planes(b);
++            int tb = sum_of_planes(plane == 3 ? 0 : b);
+             int ts = sum_of_planes(e);
+             if (!done) {
+                 bits = b;
+--- tests/ref/fate/prores-ks-alpha-4444.orig
++++ tests/ref/fate/prores-ks-alpha-4444
+@@ -1,5 +1,5 @@
+-d5d497ed8629e7da6f49a0238bd2bc0a *tests/data/fate/prores-ks-alpha-4444.mov
+-143953 tests/data/fate/prores-ks-alpha-4444.mov
++ee25073d33844f66793de48e4ee78743 *tests/data/fate/prores-ks-alpha-4444.mov
++58470 tests/data/fate/prores-ks-alpha-4444.mov
+ #tb 0: 1/24
+ #media_type 0: video
+ #codec_id 0: rawvideo
+@@ -10,7 +10,7 @@ d5d497ed8629e7da6f49a0238bd2bc0a *tests/data/fate/prores-ks-alpha-4444.mov
+ #codec_id 1: rawvideo
+ #dimensions 1: 128x96
+ #sar 1: 1/1
+-0,          0,          0,        1,    73728, 0x91acb137
++0,          0,          0,        1,    73728, 0x3ea1ab05
+ 1,          0,          0,        1,    24576, 0x00000000
+-0,          1,          1,        1,    73728, 0x2963d600
++0,          1,          1,        1,    73728, 0xbc56349e
+ 1,          1,          1,        1,    24576, 0x00000000
+--- tests/ref/fate/prores-ks-alpha-4444xq.orig
++++ tests/ref/fate/prores-ks-alpha-4444xq
+@@ -1,5 +1,5 @@
+-26b229cf47eeb1d3baa5dc53c67278a8 *tests/data/fate/prores-ks-alpha-4444xq.mov
+-143953 tests/data/fate/prores-ks-alpha-4444xq.mov
++bd6a67517e86c5b1c592666963c1325c *tests/data/fate/prores-ks-alpha-4444xq.mov
++72442 tests/data/fate/prores-ks-alpha-4444xq.mov
+ #tb 0: 1/24
+ #media_type 0: video
+ #codec_id 0: rawvideo
+@@ -10,7 +10,7 @@
+ #codec_id 1: rawvideo
+ #dimensions 1: 128x96
+ #sar 1: 1/1
+-0,          0,          0,        1,    73728, 0x91acb137
++0,          0,          0,        1,    73728, 0x9c176669
+ 1,          0,          0,        1,    24576, 0x00000000
+-0,          1,          1,        1,    73728, 0x2963d600
++0,          1,          1,        1,    73728, 0xeb6af09a
+ 1,          1,          1,        1,    24576, 0x00000000
