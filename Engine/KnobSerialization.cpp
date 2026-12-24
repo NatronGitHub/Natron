@@ -777,6 +777,13 @@ public:
                 addPluginMatch(m, "net.sf.openfx.STMap");
             }
             {
+                // the Alpha Channel too: without it, a Natron 2.2 project's "UV.a" names no option, and the menu,
+                // which keeps a missing option (kNatronOfxParamPropChoiceKeepsMissingOption), fails the render
+                KnobMatch& m = addKnobFilter(f, "channelA", equalsStringCaseSensitive);
+                addPluginMatch(m, "net.sf.openfx.IDistort");
+                addPluginMatch(m, "net.sf.openfx.STMap");
+            }
+            {
                 KnobMatch& m = addKnobFilter(f, "outputR", equalsStringCaseSensitive);
                 addPluginMatch(m, "net.sf.openfx.ShufflePlugin", 2);
             }
