@@ -11,10 +11,10 @@
 #
 # The menus are real (the field's own one, opened by context_menu(), or a menu of the test). With the real focus
 # (NATRON_TEST_NO_FOCUS=0), Qt sends the focus widget the FocusOut and FocusIn of Qt::PopupFocusReason when a popup
-# opens and closes; the harness's synthetic focus gets no real focus events, so with it the test sends them, while
-# the menu is open and after it closed. A window switch is setWindowActive(), which needs the synthetic focus: with
-# the real focus, those cases are not run. It takes about 50 s in a RelWithDebInfo
-# build on a loaded 4-core Linux host.
+# opens and closes; the harness's synthetic focus gets no real focus events, so with it the test sends them in Qt's
+# order: the FocusOut while the menu is open, the FocusIn before the menu's item is triggered. A window switch is
+# setWindowActive(), which needs the synthetic focus: with the real focus, those cases are not run. It takes about
+# 50 s in a RelWithDebInfo build on a loaded 4-core Linux host.
 import os
 import shutil
 import sys
@@ -94,9 +94,10 @@ def send_focus(w, event_type):
 
 
 def menu_round_trip(param_name, open_menu, answer=None):
-    """A popup opened by open_menu(handler) over the field: the popup's FocusOut, then answer (a menu item) or
-    the menu closed, then the FocusIn. With the synthetic focus the test sends the two focus events; with the real
-    one Qt does (sending them too would give the field a second FocusIn, which starts a new edit)."""
+    """A popup opened by open_menu(handler) over the field: the popup's FocusOut, then the menu closed, or the
+    FocusIn and answer (a menu item), as Qt gives the focus back before it triggers the item. With the synthetic focus
+    the test sends the two focus events; with the real one Qt does (sending them too would give the field a second
+    FocusIn, which starts a new edit)."""
     w = param_field(param_name)
     synthetic = synthetic_focus()
 
@@ -104,15 +105,17 @@ def menu_round_trip(param_name, open_menu, answer=None):
         if synthetic:
             send_focus(w, QtCore.QEvent.FocusOut)
         if answer is not None:
+            if synthetic:
+                send_focus(w, QtCore.QEvent.FocusIn)
             return answer
         popup = QtWidgets.QApplication.activePopupWidget()
         check(popup is not None, "no popup is open")
         popup.close()
+        if synthetic:
+            send_focus(w, QtCore.QEvent.FocusIn)
         return None
 
     open_menu(handler)
-    if synthetic:
-        send_focus(w, QtCore.QEvent.FocusIn)
     wait_idle()
 
 
