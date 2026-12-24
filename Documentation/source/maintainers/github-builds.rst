@@ -136,14 +136,15 @@ through its pull request. In addition:
   (``ready_for_review``) starts the run. A change
   that only a weekly or package workflow builds is tested by running that
   workflow by hand on its branch (see `How to`_).
-- **The** ``ci:skip`` **label** (the local tier, see :doc:`guidelines`): the
+- **The** ``ci:skip`` **label** (the local tier, and the pull requests that
+  get no CI, such as documentation: see :doc:`guidelines`): the
   Linux and macOS jobs don't run, and the Windows job runs only if the pull
   request changes C or C++ code. That is a
-  C, C++, Objective-C or Objective-C++ source or header (included sources
-  such as ``.inc`` and ``.tcc`` too), a Windows resource (``.rc``,
-  ``.manifest``), a ``CMakeLists.txt`` or ``.cmake`` file, a submodule
-  pointer, or a file under ``.github``. The jobs read the label from the
-  event that started the run. A label change starts no run, and a re-run
+  C, C++, Objective-C or Objective-C++ source or header (the included
+  sources ``.inc``, ``.inl``, ``.ipp``, ``.tcc`` and ``.tpp`` too), a Windows
+  resource (``.rc``, ``.manifest``), a ``CMakeLists.txt`` or ``.cmake``
+  file, a submodule pointer, or a file under ``.github``. The jobs read the
+  label from the event that started the run. A label change starts no run, and a re-run
   keeps the labels of its event: label the pull request before marking it
   ready, or the label takes effect at the next push or ready event
   (``gh pr ready --undo``, then ``gh pr ready``).
@@ -1383,7 +1384,7 @@ Natron-independent ones are in SupportExt's ``parity/``, which Natron-Tests
 has as its ``SupportExt`` submodule. ``plugins/<repository>/`` has the
 tests of an OpenFX plug-in repository's plug-ins in Natron (viewer interacts,
 undo, dynamic choices: what a minimal OpenFX host can't test), each with its
-own ``run_tests.sh``. The package workflows run the
+own ``run_tests.sh`` (see :ref:`maint-guidelines-natron-tests`). The package workflows run the
 integration suite, which doesn't use the submodule, so they check Natron-Tests
 out without it. They run it on the packaged Natron, with its bundled
 plug-ins, from Natron-Tests' ``master`` (``natron_tests_ref`` selects another
@@ -1391,8 +1392,10 @@ branch, tag or commit; a branch whose workflows still run the suite from the
 repository root uses the ``pre-reorg`` tag, the last commit with the old
 layout):
 ``linux_packages.yml`` (``test`` and ``test_latest``), ``macos_dmg_tests.yml``
-(called by ``macos_dmg.yml`` for ``macos_x86_64.yml`` and
-``macos_arm64.yml``), and ``build_installer.yml``
+(called by ``macos_dmg.yml`` for the DMG it builds, on the latest runner;
+by ``macos_dmg_publish.yml`` for that DMG on macOS 15; and by
+``macos_arm64.yml``'s ``test-dmg`` job for a DMG given as input), and
+``build_installer.yml``
 (``natron-tests``). ``tools/tart/natron-test.sh`` runs it by hand on a DMG in
 a clean macOS 14 tart VM, an optional check on the oldest supported macOS. Each
 uploads ``<package>-tests.txt``, ``-tests-summary.txt`` and
@@ -1466,12 +1469,8 @@ stored as 16-bit PNGs, so CI needs no reference host; the scripts that make
 them again (one reference-host process per case) are in Natron-Tests'
 ``parity/nuke/roto/`` and run locally. When Natron is wrong, the pull
 request that adds the case fixes it. A difference that needs more work is a
-known failure at the standard tolerance, with a twin, ``<case>_bound``, that
-must pass: its tolerance is set just above the largest difference measured on
-the CI platforms (:ref:`maint-reference-host-parity`), a defect of the
-reference host included. A case that Natron can't build (a feature it
-lacks) is a known failure alone, with no twin, and so is one whose compared
-pixels all fail, unless a tight bound on the difference can still be set.
+known failure, paired with a passing twin named ``<case>_bound``, as
+:ref:`maint-reference-host-parity` describes.
 
 Other workflows
 ---------------
