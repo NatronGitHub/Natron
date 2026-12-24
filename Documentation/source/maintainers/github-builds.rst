@@ -1084,22 +1084,23 @@ because of Windows' 260-character ``MAX_PATH``.
 Both packages have a software OpenGL renderer in ``bin/mesa/``, for users
 whose graphics driver is not good enough: the installer's *OpenGL Software
 Renderer* component (``sgl``) copies its DLLs to ``bin/``, and users of the
-portable zip copy them by hand. On x86_64, it is the ``opengl32.dll`` of
-``natron-windows-mesa.tar.xz`` (Mesa 11.2.2 with llvmpipe, LLVM linked
-statically). On ARM64, it is MSYS2's ``mesa`` package, which the workflow
-installs: ``genDllVersions.sh`` lists its ``opengl32.dll``, the
-``libgallium_wgl.dll`` that it loads and the DLLs they need that ``bin/``
-doesn't have (``libLLVM-<N>.dll``, SPIRV-Tools, TRE...), and
-``build-Windows-installer.sh`` copies them to ``bin/mesa/`` and the licence
-files of their MSYS2 packages to ``docs/licenses/<package>/``. Like every
-bundled MSYS2 package, they are in the package's source manifest, and
-``check-licenses.sh`` checks the licence entries of ``bin/mesa/`` as those of
-``bin/``. MSYS2 is a rolling distribution, so the ARM64 renderer follows
-MSYS2's Mesa and LLVM. MSYS2's Mesa picks its driver in the order d3d12,
-zink, llvmpipe, so it would run on the graphics card where Direct3D 12 or
-Vulkan works: ``Natron.exe`` and ``NatronRenderer.exe`` set
-``GALLIUM_DRIVER=llvmpipe`` at start-up when ``bin/`` has an
-``opengl32.dll`` and the user didn't set ``GALLIUM_DRIVER``
+portable zip copy them by hand. It is MSYS2's ``mesa`` package, which the
+workflow installs on both architectures (it is also a dependency of
+``natron-build-deps-common``). ``genDllVersions.sh`` lists its
+``opengl32.dll``, the ``libgallium_wgl.dll`` that it loads and the DLLs they
+import that ``bin/`` doesn't have (``libLLVM-<N>.dll``, SPIRV-Tools, TRE...),
+and ``build-Windows-installer.sh`` copies them to ``bin/mesa/`` and the
+licence files of their MSYS2 packages to ``docs/licenses/<package>/``. The
+DLLs that Mesa loads by name at run time (Direct3D 12, DXIL, DComp and the
+Vulkan loader, for its d3d12 and zink drivers) are the system's and are not
+bundled: llvmpipe needs none of them. Like every bundled MSYS2 package, these
+DLLs are in the package's source manifest, and ``check-licenses.sh`` checks
+the licence entries of ``bin/mesa/`` as those of ``bin/``. MSYS2 is a rolling
+distribution, so the renderer follows MSYS2's Mesa and LLVM. MSYS2's Mesa
+picks its driver in the order d3d12, zink, llvmpipe, so it would run on the
+graphics card where Direct3D 12 or Vulkan works: ``Natron.exe`` and
+``NatronRenderer.exe`` set ``GALLIUM_DRIVER=llvmpipe`` at start-up when
+``bin/`` has an ``opengl32.dll`` and the user didn't set ``GALLIUM_DRIVER``
 (``Global/SoftwareOpenGL.h``). The ``natron-tests`` job prints the OpenGL
 renderer that each plug-in GUI test got, from Qt's log, and fails unless
 they are all llvmpipe.

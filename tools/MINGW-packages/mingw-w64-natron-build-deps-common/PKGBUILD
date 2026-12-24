@@ -62,6 +62,9 @@ depends=(
   "${MINGW_PACKAGE_PREFIX}-pkgconf"
   "${MINGW_PACKAGE_PREFIX}-python-sphinx"   # the bundled docs: its alabaster theme (a dependency of it)
   "${MINGW_PACKAGE_PREFIX}-ntldd"   # DLL dependency lists for bundling
+  # the software OpenGL renderer of the packages' bin/mesa: Mesa's opengl32.dll and the DLLs it
+  # needs (build-Windows-installer.sh, genDllVersions.sh's MESA_ROOT)
+  "${MINGW_PACKAGE_PREFIX}-mesa"
   # No qt-installer-framework: the Windows installer is Inno Setup's Setup.exe, which
   # build-Windows-installer.sh compiles with Inno Setup (installed by build_installer.yml with
   # choco, not an MSYS2 package).

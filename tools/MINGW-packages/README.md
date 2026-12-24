@@ -192,6 +192,8 @@ It uses the published zips of the pinned version (`natron_package_repo-<version>
 
 Nothing builds the package repository itself on a schedule (`build_pacman_repo.yml` runs by hand and for `v*` tags), so a PKGBUILD that breaks against a newer MSYS2 is only seen at its next rebuild.
 
+The software OpenGL renderer of the packages, on both environments (`bin/mesa`, the installer's "OpenGL Software Renderer" component, #2847), is MSYS2's `mesa` package, a dependency of `natron-build-deps-common`: its `opengl32.dll`, its `libgallium_wgl.dll` and the DLLs they need that `bin/` doesn't have, LLVM's DLL among them (`genDllVersions.sh`, `MESA_ROOT`).
+
 ## Windows on ARM64 (CLANGARM64)
 
 Native ARM64 Natron (#1494) uses MSYS2's CLANGARM64 environment: clang, libc++, libunwind and LLVM's libomp (`llvm-openmp`), never gcc or MSVC. MSYS2 has no gcc, `gcc-libs` or `libgomp` there, so the PKGBUILDs depend on the virtual packages `cc`, `cc-libs` and `omp` (`omp` is provided by `libgomp` on UCRT64 and by `llvm-openmp` on CLANGARM64). Every MSYS2 package that Natron, its package repository and the plug-ins (openfx-misc, openfx-io, openfx-arena, openfx-gmic) use on UCRT64 exists in CLANGARM64, with the same versions (checked against the repository databases on 2026-11-20, see #1494). Only OSMesa is not an MSYS2 package on either environment (Natron's `osmesa`).
@@ -202,8 +204,6 @@ What is built differently there:
 - `build-Windows-installer.sh`: Setup.exe is compiled with `/DNatronArch=arm64`.
 
 Not verified on ARM64 hardware yet (#1494): OSMesa (llvmpipe) for Shadertoy, and the OpenMP link of the static ImageMagick in openfx-arena.
-
-The software OpenGL renderer of the ARM64 packages (`bin/mesa`, the installer's "OpenGL Software Renderer" component, #2847) is MSYS2's `mesa` package, which `build_installer.yml` installs next to the package repository: its `opengl32.dll`, its `libgallium_wgl.dll` and the DLLs they need that `bin/` doesn't have, LLVM's DLL among them (`genDllVersions.sh`, `MESA_ROOT`).
 
 ## Toolchain drift
 

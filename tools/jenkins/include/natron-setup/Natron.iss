@@ -97,8 +97,8 @@ Name: "cimg"; Description: "OpenFX CImg"; Types: full
 Name: "stoy"; Description: "OpenFX Shadertoy"; Types: full
 Name: "arena"; Description: "OpenFX Arena"; Types: full
 Name: "gmic"; Description: "OpenFX G'MIC"; Types: full
-; Mesa's software OpenGL, the DLLs that build-Windows-installer.sh puts in bin\mesa (x64: opengl32.dll;
-; arm64: MSYS2's opengl32.dll, libgallium_wgl.dll and the DLLs they need that bin\ doesn't have)
+; Mesa's software OpenGL, the DLLs that build-Windows-installer.sh puts in bin\mesa (MSYS2's
+; opengl32.dll, libgallium_wgl.dll and the DLLs they need that bin\ doesn't have)
 Name: "sgl"; Description: "OpenGL Software Renderer (FOR LEGACY HARDWARE ONLY)"
 
 ; Installing over an older Natron: remove the files whose names change between versions, so
