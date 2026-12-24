@@ -40,9 +40,10 @@ A few things to know before starting:
   :ref:`runTracking` shows how to wait for the result.
 
 The scripts were tested by saving them in a file and running
-``NatronRenderer -t script.py``, where ``app`` is the current project (as in the
+``NatronRenderer -t script.py``, where ``app`` is the project (*app1* in the
 Script Editor of Natron). In that mode, NatronRenderer may not exit when the
-script ends: end the script with ``quit()``. In the Script Editor, ``trackRange``
+script ends: end the script with
+:meth:`natron.quit(0)<NatronEngine.PyCoreApplication.quit>` (after ``from NatronEngine import natron``). In the Script Editor, ``trackRange``
 (see :ref:`runTracking`) freezes the interface until the tracking ends.
 
 .. toctree::

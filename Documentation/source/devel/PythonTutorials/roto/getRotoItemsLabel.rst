@@ -5,47 +5,44 @@ Get items label in a Roto node
 
 ::
 
-  import NatronEngine
-  from NatronGui import *
+  import __main__
 
-  def getRotoItemsLabel():
 
-    # get current Natron instance running in memory
-    app = natron.getGuiInstance(0)
+  def getRotoItemsLabel(app=None):
+      """Prints the labels of the items of the selected Roto and RotoPaint nodes.
 
-    # get selected nodes
-    selectedNodes = app.getSelectedNodes()
+      Only the items in the base layer of each node are printed.
 
-    # cycle every selected node #
-    for currentNode in selectedNodes:
+      Args:
+          app: the project. By default, the one that Natron set before it
+              ran the menu command.
+      """
+      if app is None:
+          app = __main__.app
 
-      # get node class
-      currentID = currentNode.getPluginID()
+      for node in app.getSelectedNodes():
+          # a Roto or a RotoPaint node
+          if node.getPluginID() in ("fr.inria.built-in.Roto",
+                                    "fr.inria.built-in.RotoPaint"):
+              # the base (root) layer of the node, and the items in it
+              baseLayer = node.getRotoContext().getBaseLayer()
+              for item in baseLayer.getChildren():
+                  print(item.getLabel())
 
-      # check if selected node(s) are of 'Roto' class
-      if currentID == "fr.inria.built-in.Roto" or currentID == "fr.inria.built-in.RotoPaint" :
+To run it from a menu, save the script as *getRotoItemsLabel.py* next to *initGui.py*, and register
+the function with :func:`addMenuCommand(grouping,function)<NatronGui.PyGuiApplication.addMenuCommand>`
+in *initGui.py*::
 
-        # get 'Roto' context
-        rotoContext = currentNode.getRotoContext()
+  from NatronGui import natron
 
-        # get 'Base layer' (root layer) in 'Roto' context
-        baseLayer = rotoContext.getBaseLayer()
+  import getRotoItemsLabel
 
-        # get all items in 'Base layer'
-        allBaseLayerItems = baseLayer.getChildren()
+  natron.addMenuCommand("Scripts/Print Roto items label",
+                        "getRotoItemsLabel.getRotoItemsLabel")
 
-        # cycle every item in 'Base layer'
-        for item in allBaseLayerItems:
+The menu command calls the function without an argument, after it sets ``app`` in ``__main__`` to
+the project of the window (see :ref:`natronObjects`).
 
-          # get current item label
-          itemName = item.getLabel()
+It can also be run directly in the *Script Editor* of Natron, by adding at the end of the script::
 
-          print(itemName)
-
-This script can now be saved in a .py file and added to Natron using the :func:`addMenuCommand(grouping,function)<NatronGui.PyGuiApplication.addMenuCommand>` function in the initGui.py file.
-
-It can also be executed directly in Natron's script editor by adding::
-
-  getRotoItemsLabel()
-
-at the end of the script.
+  getRotoItemsLabel(app1)

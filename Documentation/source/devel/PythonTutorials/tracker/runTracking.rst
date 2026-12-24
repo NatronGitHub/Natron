@@ -102,10 +102,11 @@ Notes:
   the events, before reading these parameters, or solve them with
   ``trackerNode.getParam("computeTransform").trigger()`` (the *Compute* button), which
   sets them before it returns in ``NatronRenderer``.
-- While the script waits, the Natron interface does not respond. When the
-  tracking is run from the Script Editor, another option is to call
-  ``startTracking`` alone, and to read the result in a second script once the
-  tracking is finished.
+- The ``time.sleep()`` wait of ``trackRange`` is for scripts run by
+  ``NatronRenderer``. In the Natron interface (the Script Editor, a callback or a
+  menu command), the script runs in the main thread, and the interface does not
+  respond while it waits: there, call ``startTracking`` alone, and read the result
+  in a second script once the tracking is finished.
 - To track backward, pass ``forward=False`` and an *end* frame lower than
   *start*: ``tracker.startTracking(tracks, last, first - 1, False)`` tracks
   from *last* down to *first*.

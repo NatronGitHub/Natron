@@ -4,16 +4,18 @@ Using the rotoscoping functionalities
 =====================================
 
 All rotoscoping functionalities are gathered in the :ref:`Roto<Roto>` class.
-For now, only the roto node can have a :ref:`Roto<Roto>` object.
+The Roto and RotoPaint nodes have a :ref:`Roto<Roto>` object.
 The :ref:`Roto<Roto>` object is :ref:`auto-declared<autoVar>` by Natron and can be accessed
-as an attribute of the roto node::
+as an attribute of the node::
 
     app.Roto1.roto
+    app.RotoPaint1.roto
 
-All the objects hierarchy in the :ref:`Roto<Roto>` object is broken up in 2 classes:
+The items in the :ref:`Roto<Roto>` object belong to 3 classes:
 
-    * :ref:`BezierCurve<BezierCurve>`: This class represents a single bezier, may it be an ellipse, rectangle or bezier.
-    * :ref:`Layer<Layer>` : This is a container for BezierCurves and Layers
+* :ref:`BezierCurve<BezierCurve>`: a single shape, may it be an ellipse, a rectangle or a Bezier.
+* :ref:`StrokeItem<StrokeItem>`: a paint stroke of a RotoPaint node (see :func:`createStroke(type)<NatronEngine.Roto.createStroke>`).
+* :ref:`Layer<Layer>`: a container for the other items and layers.
 
 :ref:`Beziers<BezierCurve>` and :ref:`layers<Layer>` can be accessed via their script-name directly::
 
@@ -32,14 +34,14 @@ You can re-organize the tree using the functions available in the :ref:`Layer<La
 
 .. warning::
 
-    Removing an item from a layer or inserting it in a layer will change the auto-declared variable, e.g.:
+    Removing an item from a layer or inserting it in a layer will change the auto-declared variable, e.g.::
 
         fromLayer = app.Roto1.roto.Layer1
         toLayer = app.Roto1.roto.Layer2
         item = app.Roto1.roto.Layer1.Bezier1
         toLayer.addItem(item)
 
-        #Now item is referenced from app.Roto1.roto.Layer2.Bezier1
+        # Now item is referenced from app.Roto1.roto.Layer2.Bezier1
 
 Creating layers
 ----------------
@@ -51,10 +53,10 @@ Creating shapes
 
 To create a new :ref:`BezierCurve<BezierCurve>`, use one of the following functions made available by the :ref:`Roto<Roto>` class:
 
-* :func:`createBezier(x,y,time)<>`
-* :func:`createOpenBezier(x,y,time)<>`, for a curve painted with a brush, which is never closed
-* :func:`createEllipse(x,y,diameter,fromCenter,time)<>`
-* :func:`createRectangle(x,y,size,time)<>`
+* :func:`createBezier(x,y,time)<NatronEngine.Roto.createBezier>`
+* :func:`createOpenBezier(x,y,time)<NatronEngine.Roto.createOpenBezier>`, for a curve painted with a brush, which is never closed
+* :func:`createEllipse(x,y,diameter,fromCenter,time)<NatronEngine.Roto.createEllipse>`
+* :func:`createRectangle(x,y,size,time)<NatronEngine.Roto.createRectangle>`
 
 Once created, the Bezier will have at least 1 control point (4 for ellipses and rectangles) and one keyframe
 at the time specified in parameter.
@@ -64,7 +66,7 @@ At this stage you can then add control points using the :func:`addControlPoint(x
 function.
 Once you're done adding control points, call the function :func:`setCurveFinished(finished)<NatronEngine.BezierCurve.setCurveFinished>`
 to close the shape by connecting the last control point with the first.
-An open Bezier, made by :func:`createOpenBezier(x,y,time)<>`, is never closed: it is rendered as soon as it has points.
+An open Bezier, made by :func:`createOpenBezier(x,y,time)<NatronEngine.Roto.createOpenBezier>`, is never closed: it is rendered as soon as it has points.
 
 Once finished, you can refine the Bezier curve by adding control points with the :func:`addControlPointOnSegment(index,t)<NatronEngine.BezierCurve.addControlPointOnSegment>` function.
 You can then move and remove control points of the Bezier.
@@ -79,7 +81,7 @@ A Bezier curve has several properties that the API allows you to modify:
     * overlay color
     * compositing operator
 
-Most of them are available via a :ref:`parameter<Param>`, e.g.:
+Most of them are available via a :ref:`parameter<Param>`, e.g.::
 
     colorParam = bezier.getColorParam()
     bezierColor = colorParam.get(time)

@@ -75,11 +75,11 @@ Retrieving a parameter's value:
 Since each underlying type is different for parameters, each sub-class has its own version
 of the functions.
 
-To get the value of the parameter at the timeline's current time, call the :func:`get()<>` or
-:func:`getValue()<>` function.
+To get the value of the parameter at the timeline's current time, call the :func:`get()<NatronEngine.DoubleParam.get>` or
+:func:`getValue()<NatronEngine.DoubleParam.getValue>` function.
 
 If the parameter is animated and you want to retrieve its value at a specific time on the timeline,
-you would use the :func:`get(frame)<>` or :func:`getValueAtTime(frame,dimension)<>` function.
+you would use the :func:`get(frame)<NatronEngine.DoubleParam.get>` or :func:`getValueAtTime(frame,dimension)<NatronEngine.DoubleParam.getValueAtTime>` function.
 
 Note that when animated and the given *frame* time is not a time at which a keyframe exists,
 Natron will interpolate the value of the parameter between surrounding keyframes with the
@@ -90,15 +90,15 @@ Modifying a parameter's value:
 ------------------------------
 
 
-You would set the parameter value by calling the :func:`set(value)<>` or :func:`setValue(value)<>` function.
+You would set the parameter value by calling the :func:`set(value)<NatronEngine.DoubleParam.set>` or :func:`setValue(value)<NatronEngine.DoubleParam.setValue>` function.
 If the parameter is animated (= has 1 or more keyframe) then calling this function would
 create (or modify) a keyframe at the timeline's current time.
 
-To add a new keyframe the :func:`set(value,frame)<>` or :func:`setValueAtTime(value,frame,dimension)<>` function can be used.
+To add a new keyframe the :func:`set(value,frame)<NatronEngine.DoubleParam.set>` or :func:`setValueAtTime(value,frame,dimension)<NatronEngine.DoubleParam.setValueAtTime>` function can be used.
 
-To remove a keyframe you can use the :func:`deleteValueAtTime(frame,dimension)<>` function.
+To remove a keyframe you can use the :func:`deleteValueAtTime(frame,dimension)<NatronEngine.AnimatedParam.deleteValueAtTime>` function.
 If you want to remove all the animation on the parameter at a given *dimension*, use the
-:func:`removeAnimation(dimension)<>` function.
+:func:`removeAnimation(dimension)<NatronEngine.AnimatedParam.removeAnimation>` function.
 
 .. warning::
 
@@ -120,12 +120,14 @@ In Natron, the user has the possibility to add new parameters, called *User para
 They are pretty much the same than the parameters defined by the underlying OpenFX plug-in itself.
 
 In the Python API, to create a new *user parameter*, you would need to call one of the
-:func:`createXParam(name,label,...)<>` of the :doc:`PythonReference/NatronEngine/Effect` class.
+``createXParam(name,label,...)`` functions, such as
+:func:`createDoubleParam(name,label)<NatronEngine.UserParamHolder.createDoubleParam>`, that the
+:doc:`PythonReference/NatronEngine/Effect` class inherits from :doc:`PythonReference/NatronEngine/UserParamHolder`.
 
 These parameters can have their default values and properties changed as explained in the
 documentation page of the :doc:`PythonReference/NatronEngine/Param` class.
 
-To remove a user created parameter you would need to call the :func:`removeParam(param)<>` function
+To remove a user created parameter you would need to call the :func:`removeParam(param)<NatronEngine.UserParamHolder.removeParam>` function
 of the :doc:`PythonReference/NatronEngine/Effect` class.
 
 .. warning::

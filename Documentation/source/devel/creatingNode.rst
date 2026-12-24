@@ -78,19 +78,19 @@ You can query the input name at a specific index with the following function::
 
 Here is a small example where we would create 3 nodes and connect them together::
 
-    #Create a write node
+    # Create a write node
     writer = app.createNode("fr.inria.built-in.Write")
 
-    #Create a blur
+    # Create a blur
     blur = app.createNode("net.sf.cimg.CImgBlur")
 
-    #Create a read node
+    # Create a read node
     reader = app.createNode("fr.inria.built-in.Read")
 
-    #Connect the write node to the blur
+    # Connect the write node to the blur
     writer.connectInput(0,blur)
 
-    #Connect the blur to the read node
+    # Connect the blur to the read node
     blur.connectInput(0,reader)
 
 Note that the following script would do the same since nodes are :ref:`auto-declared variables<autoVar>`
@@ -99,17 +99,17 @@ Note that the following script would do the same since nodes are :ref:`auto-decl
     node = app.createNode("fr.inria.built-in.Write")
     print(node.getScriptName()) # prints Write1
 
-    #The write node is now available via its script name app.Write1
+    # The write node is now available via its script name app.Write1
 
     node = app.createNode("net.sf.cimg.CImgBlur")
     print(node.getScriptName()) # prints Blur1
 
-    #The blur node is now available via its script name app.Blur1
+    # The blur node is now available via its script name app.Blur1
 
     node = app.createNode("fr.inria.built-in.Read")
     print(node.getScriptName()) # prints Read1
 
-    #The read node is now available via its script name app.Read1
+    # The read node is now available via its script name app.Read1
 
     app.Write1.connectInput(0,app.Blur1)
     app.Blur1.connectInput(0,app.Read1)

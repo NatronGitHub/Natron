@@ -27,7 +27,7 @@ Detailed Description
 .. method:: Int2DParam.get()
 
 
-    :rtype: :class: `Int2DTuple`
+    :rtype: :class:`Int2DTuple`
 
 Returns a :doc:`Int2DTuple` containing the [x,y] value of this parameter at the timeline's
 current time.
@@ -37,7 +37,7 @@ current time.
     :noindex:
 
      :param: :class:`float`
-     :rtype: :class: `Int2DTuple`
+     :rtype: :class:`Int2DTuple`
 
 Returns a :doc:`Int2DTuple` containing the [x,y] value of this parameter at
 the given *frame*.

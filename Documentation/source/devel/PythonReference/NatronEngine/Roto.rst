@@ -8,7 +8,7 @@ Roto
 Synopsis
 --------
 
-This class encapsulates all things related to the roto node.
+This class encapsulates all things related to the Roto and RotoPaint nodes.
 See detailed :ref:`description<roto.details>` below.
 
 Functions
@@ -29,9 +29,8 @@ Functions
 Detailed Description
 --------------------
 
-The Roto class is uses for now in Natron exclusively by the roto node, but its functionalities
-could be re-used for other nodes as well.
-Its purpose is to manage all layers and shapes.
+The Roto class is used by the Roto and RotoPaint nodes.
+Its purpose is to manage all layers, shapes and paint strokes.
 You can create new shapes with the :func:`createBezier(x,y,time)<NatronEngine.Roto.createBezier>`,
 :func:`createEllipse(x,y,diameter,fromCenter,time)<NatronEngine.Roto.createEllipse>` and
 :func:`createRectangle(x,y,size,time)<NatronEngine.Roto.createRectangle>` functions.
@@ -42,7 +41,7 @@ without them, :meth:`createNode()<NatronEngine.App.createNode>` returns None.
 To create a new :doc:`Layer` you can use the :func:`createLayer()<NatronEngine.Roto.createLayer>` function.
 
 As for other :ref:`auto-declared<autoVar>` variables, all shapes in the Roto objects can be
-accessed by their script-name, e.g.:
+accessed by their script-name, e.g.::
 
     Roto1.roto.Layer1.Bezier1
 

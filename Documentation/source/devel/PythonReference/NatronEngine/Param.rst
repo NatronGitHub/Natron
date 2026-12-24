@@ -33,10 +33,10 @@ Functions
 - def :meth:`getParent<NatronEngine.Param.getParent>` ()
 - def :meth:`getScriptName<NatronEngine.Param.getScriptName>` ()
 - def :meth:`getTypeName<NatronEngine.Param.getTypeName>` ()
-- def :meth:`random<NatronEngine.Param.random` ([min=0.,max=1.])
-- def :meth:`random<NatronEngine.Param.random` (seed)
-- def :meth:`randomInt<NatronEngine.Param.randomInt` (min,max)
-- def :meth:`randomInt<NatronEngine.Param.randomInt` (seed)
+- def :meth:`random<NatronEngine.Param.random>` ([min=0.,max=1.])
+- def :meth:`random<NatronEngine.Param.random>` (seed)
+- def :meth:`randomInt<NatronEngine.Param.randomInt>` (min,max)
+- def :meth:`randomInt<NatronEngine.Param.randomInt>` (seed)
 - def :meth:`setAddNewLine<NatronEngine.Param.setAddNewLine>` (a)
 - def :meth:`setAnimationEnabled<NatronEngine.Param.setAnimationEnabled>` (e)
 - def :meth:`setEnabled<NatronEngine.Param.setEnabled>` (enabled[, dimension=0])
@@ -482,7 +482,7 @@ give different values. The values only stay the same for a saved project that is
 
     Note that if you are calling multiple times random() in the same parameter expression,
     each call would return a different value, but they would all return the same value again
-    if the expressions is interpreted at the same time, e.g.:
+    if the expressions is interpreted at the same time, e.g.::
 
         # Would always return the same value at a given timeline's time.
         random() - random()

@@ -65,7 +65,7 @@ See the following :ref:`example <pysideExample>`.
 Using the PyPanel API:
 ^^^^^^^^^^^^^^^^^^^^^^
 
-You can start adding user parameters using all the :func:`createXParam<>` functions inherited from the :doc:`../NatronEngine/UserParamHolder` class.
+You can start adding user parameters using all the ``createXParam`` functions inherited from the :doc:`../NatronEngine/UserParamHolder` class.
 
 Once all your parameters are created, create the GUI for them using the :func:`refreshUserParamsGUI()<NatronEngine.UserParamHolder.refreshUserParamsGUI>` function::
 
@@ -74,7 +74,7 @@ Once all your parameters are created, create the GUI for them using the :func:`r
     myInteger.setAnimationEnabled(False)
     myInteger.setAddNewLine(False)
 
-    #Create a boolean on the same line
+    # Create a boolean on the same line
     myBoolean = panel.createBooleanParam("myBool","Yet another important boolean")
 
     panel.refreshUserParamsGUI()
@@ -125,15 +125,20 @@ to add this panel to the pane.
 If you want the panel to persist in the project so that it gets recreated and placed at its original position
 when the user loads the project, you must use the :func:`registerPythonPanel(panel,function)<NatronGui.GuiApp.registerPythonPanel>` function.
 
-Note that the *function* parameter is the **name** of a Python-defined function that takes no parameter used to create the widget, e.g.:
+Note that the *function* parameter is the **name** of a Python-defined function that creates the
+widget, which Natron calls without arguments, once it has set *app* in ``__main__`` to the
+project, e.g.::
 
-    def createMyPanel():
-        panel = NatronGui.PyPanel("MyPanel",True,app)
+    import __main__
+
+    def createMyPanel(app=None):
+        if app is None:
+            app = __main__.app
+        panel = NatronGui.PyPanel("MyPanel", "My Panel", True, app)
         ...
-        #Make it live after the scope of the function
+        # Make it live after the scope of the function
         app.mypanel = panel
-
-    app.registerPythonPanel(app.mypanel,"createMyPanel")
+        app.registerPythonPanel(panel, "createMyPanel")
 
 This function will also add a custom menu entry to the "Manage layout" button (located in the top-left hand
 corner of every pane) which the user can trigger to move the custom pane on the selected pane.
@@ -181,13 +186,18 @@ a value that you want to be persistent has changed (unless this is a user parame
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-.. method:: PyPanel.PyPanel(label,useUserParameters,app)
+.. method:: PyPanel.PyPanel(scriptName,label,useUserParameters,app)
 
+    :param scriptName: :class:`str`
     :param label: :class:`str`
     :param useUserParameters: :class:`bool`
     :param app: :class:`GuiApp<NatronGui.GuiApp>`
 
 Make a new PyPanel with the given *label* that will be used to display in the tab header.
+Its script-name is *scriptName* made Python-friendly (spaces become underscores, and the other
+characters that are not letters, digits or underscores are removed: ``fr.inria.mypanel`` gives
+``frinriamypanel``), followed by a number if another pane already has that name:
+:func:`getPanelScriptName()<NatronGui.PyPanel.getPanelScriptName>` returns it.
 If *useUserParameters* is True then user parameters support will be activated,
 attempting to modify the underlying layout in these circumstances will result in undefined behaviour.
 
@@ -260,7 +270,7 @@ The signature of the :ref:`callback<callbacks>` used on :ref:`PyModalDialog<pyMo
 - **app** : This variable will be set so it points to the correct :ref:`application instance<App>`.
 - **userEdited** : This indicates whether or not the parameter change is due to user interaction (i.e: because the user changed
   the value by theirself) or due to another parameter changing the value of the parameter
-  via a derivative of the :func:`setValue(value)<>` function.
+  via a derivative of the :func:`setValue(value)<NatronEngine.DoubleParam.setValue>` function.
 
 Example::
 

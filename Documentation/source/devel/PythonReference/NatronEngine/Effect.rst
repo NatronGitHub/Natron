@@ -219,7 +219,7 @@ Member functions description
     changed, and the plug-in may list the plane in those menus.
     The *planeName* will identify the plane uniquely and must not contain spaces or non
     python compliant characters.
-    The *channels* are a sequence of channel names, e.g.:
+    The *channels* are a sequence of channel names, e.g.::
 
         addUserPlane("MyLayer",["R", "G", "B", "A"])
 
@@ -262,7 +262,7 @@ Member functions description
         param4.setValue(...)
         node.endChanges()  # This triggers a new render
 
-    A more complex call:
+    A more complex call::
 
         node.beginChanges()
         node.connectInput(0,otherNode)
@@ -708,7 +708,7 @@ of the region of definition.
 
     :rtype: :class:`Roto<NatronEngine.Roto>`
 
-Returns the roto context for this node. Currently only the Roto node has a roto context.
+Returns the roto context for this node. Only the Roto and RotoPaint nodes have a roto context.
 The roto context is in charge of maintaining all information relative to :doc:`Beziers<BezierCurve>`
 and :doc:`Layers<Layer>`.
 Most of the nodes don't have a roto context though and this function will return None.

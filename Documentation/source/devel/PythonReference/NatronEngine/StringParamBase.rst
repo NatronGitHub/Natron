@@ -160,7 +160,7 @@ Set the default *value* for this parameter.
     :param value: :class:`str`
 
 
-Same as :func:`set<NatronEngine.StringParamBase.setValue>`
+Same as :func:`set(x)<NatronEngine.StringParamBase.set>`
 
 
 
@@ -173,7 +173,7 @@ Same as :func:`set<NatronEngine.StringParamBase.setValue>`
 
 
 
-Same as :func:`set(time)<NatronEngine.StringParamBase.set`
+Same as :func:`set(x, frame)<NatronEngine.StringParamBase.set>`
 
 
 

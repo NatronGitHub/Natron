@@ -10,7 +10,7 @@ Natron is separated in 2 internal modules:
 
 :ref:`NatronEngine<NatronEngine>` and :ref:`NatronGui<NatronGui>`.
 
-The latest is only available in **GUI** mode. You may access *globally* to the Natron
+The latter is only available in **GUI** mode. You may access *globally* to the Natron
 process with either **NatronEngine.natron** or **NatronGui.natron**
 
 NatronEngine.natron is of type :doc:`PyCoreApplication<PythonReference/NatronEngine/PyCoreApplication>` and
@@ -23,13 +23,6 @@ to the internal functionalities exposed by :doc:`PyCoreApplication<PythonReferen
 
 Basically if using Natron in command-line you may only use **NatronEngine.natron**.
 
-
-.. note::
-
-    You may want to use **natron** directly to avoid prefixing everything with *NatronEngine.*
-    or *NatronGui.* by using a from NatronEngine import * statement. Be careful though as
-    it then makes it more confusing for people reading the code as to which version of the **natron**
-    variable you are using.
 
 It handles all *application-wide* information about plug-ins, environment,
 :doc:`application settings<PythonReference/NatronEngine/AppSettings>`...
@@ -63,6 +56,35 @@ found in the settings panel of the node.
 
 The same :doc:`PythonReference/NatronEngine/Param` class is also used for the project settings
 and the application settings (preferences).
+
+.. _mainModule:
+
+What a script finds already imported
+------------------------------------
+
+The script given on the command line and the *Script Editor* run in the ``__main__`` module of
+Python, where Natron has already imported:
+
+- ``sys``, and the functions and constants of ``math`` (as with ``from math import *``);
+- the ``NatronEngine`` module, and in GUI mode the ``NatronGui`` module;
+- ``qtpy`` and its ``QtCore`` module, and in GUI mode its ``QtGui`` module;
+- the PyPlugs that it loaded, each under its module name;
+- the application instances, *app1*, *app2*... and *app* (see above).
+
+The startup scripts (*init.py* and *initGui.py*) run in ``__main__`` too, but earlier: before
+Natron loads the PyPlugs and before any project exists, so these two are not there yet. The
+functions that they define and that Natron calls later (menu commands, panels, callbacks) get the
+project as their *app* argument, or read ``__main__.app``, which Natron sets before it calls them.
+
+The **natron** variable is not among them: import it with ``from NatronEngine import natron``, or
+``from NatronGui import natron`` for the GUI functions. Import only one of the two: both are named
+**natron**, and the second import hides the first.
+
+A PyPlug, like any other module that a script imports, has a namespace of its own, where Natron
+imports nothing: the module imports what it uses (at least ``import NatronEngine``, and
+``from NatronEngine import natron`` if it uses **natron**), and gets the application instance as
+the *app* argument of its functions (``createInstance(app, group)``, the callbacks). See
+:ref:`pyplugWriting`.
 
 Overview of the classes
 -----------------------

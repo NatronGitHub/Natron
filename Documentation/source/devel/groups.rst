@@ -24,7 +24,7 @@ Note that you can also add *Output* nodes to the top-level graph of Natron (the 
 They are useful if you need to export your project as a group.
 
 When used in the top-level graph, there can be multiple *Output* nodes, which can then be
-used when launching Natron from the command-line to render the script, e.g.:
+used when launching Natron from the command-line to render the script, e.g.::
 
     NatronRenderer -o1 /FastDisk/Pictures/sequence###.exr -o2 /FastDisk/Pictures/test###.exr 1-100 /Users/Me/MyNatronScripts/MyScript.py
 
