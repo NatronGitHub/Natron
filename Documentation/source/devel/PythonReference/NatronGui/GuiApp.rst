@@ -42,7 +42,7 @@ Functions
 - def :meth:`clearSelection<NatronGui.GuiApp.clearSelection>` ([group=None])
 - def :meth:`registerPythonPanel<NatronGui.GuiApp.registerPythonPanel>` (panel,pythonFunction)
 - def :meth:`unregisterPythonPanel<NatronGui.GuiApp.unregisterPythonPanel>` (panel)
-- def :meth:`renderBlocking<NatronGui.GuiApp.renderBlocking>` (effect,firstFrame,lastFrame,frameStep[,renderScale])
+- def :meth:`renderBlocking<NatronGui.GuiApp.renderBlocking>` (effect,firstFrame,lastFrame[,frameStep[,renderScale]])
 - def :meth:`renderBlocking<NatronGui.GuiApp.renderBlocking>` (tasks)
 
 .. _guiApp.details:
@@ -350,7 +350,7 @@ Returns a user panel matching the given *scriptName* if there is any.
 
 
 
-.. method:: GuiApp.renderBlocking(effect,firstFrame,lastFrame,frameStep[,renderScale])
+.. method:: GuiApp.renderBlocking(effect,firstFrame,lastFrame[,frameStep[,renderScale]])
 
     :param effect: :class:`Effect<NatronEngine.Effect>`
 
@@ -365,8 +365,8 @@ Returns a user panel matching the given *scriptName* if there is any.
 Starts rendering the given *effect* on the frame-range defined by [*firstFrame*,*lastFrame*].
 The *frameStep* parameter indicates how many frames the timeline should step after rendering
 each frame. The value must be greater or equal to 1.
-The *frameStep* parameter is optional and if not given will default to the value of the
-**Frame Increment** parameter in the Write node.
+The *frameStep* parameter is optional and defaults to 1. (In a task of the list form below, a
+missing *frameStep* defaults to the **Frame Increment** parameter of the Write node.)
 
 For instance::
 

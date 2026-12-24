@@ -475,8 +475,8 @@ in the "Views" tab of the Project Settings.
 Starts rendering the given *effect* on the frame-range defined by [*firstFrame*,*lastFrame*].
 The *frameStep* parameter indicates how many frames the timeline should step after rendering
 each frame. The value must be greater or equal to 1.
-The *frameStep* parameter is optional and if not given will default to the value of the
-**Frame Increment** parameter in the Write node.
+The *frameStep* parameter is optional and defaults to 1. (In a task of the list form below, a
+missing *frameStep* defaults to the **Frame Increment** parameter of the Write node.)
 
 For instance::
 
