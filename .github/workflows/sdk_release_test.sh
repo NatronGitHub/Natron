@@ -337,8 +337,10 @@ natron-sdk-linux-x86_64-abbfdc6db04b72a3.tar.zst.sha256" \
 # 13. replace (and upload, which uses it): an asset is replaced only once its new file is up. A
 # fake gh that keeps the assets of one release in $FAKE_REL ("<id> <name> <first line>" lines),
 # logs its calls in $FAKE_REL.log ("upload|delete NAME", "rename OLD NEW"), and fails the upload
-# of a file named FAKE_FAIL_UPLOAD (as gh does with --clobber: after deleting the old asset), the
-# renaming of the assets FAKE_FAIL_RENAME (names separated by spaces), and a renaming to a name that the release has (HTTP 422)
+# of a file named FAKE_FAIL_UPLOAD (as gh does with --clobber: after deleting the old asset),
+# the deletion of the assets that match the pattern FAKE_FAIL_DELETE, the renaming of the assets
+# FAKE_FAIL_RENAME (names separated by spaces), and a renaming to a name that the release has
+# (HTTP 422)
 mkdir -p "$tmp/rbin" "$tmp/new"
 cat > "$tmp/rbin/gh" <<'GH'
 #!/bin/bash
@@ -346,7 +348,10 @@ del() { awk -v n="$1" '$2 != n' "$FAKE_REL" > "$FAKE_REL.tmp"; mv "$FAKE_REL.tmp
 has() { awk -v n="$1" '$2 == n { f = 1 } END { exit !f }' "$FAKE_REL"; }
 case "$1 $2" in
 "release view") cat "$FAKE_REL" ;;
-"release delete-asset") echo "delete $4" >> "$FAKE_REL.log"; del "$4" ;;
+"release delete-asset")
+    # shellcheck disable=SC2254 # (a pattern, unquoted on purpose)
+    case $4 in ${FAKE_FAIL_DELETE:-//}) exit 1 ;; esac
+    echo "delete $4" >> "$FAKE_REL.log"; del "$4" ;;
 "release upload")
     shift 3
     for f in "$@"; do
@@ -355,7 +360,9 @@ case "$1 $2" in
         del "$n"
         [ "$n" != "${FAKE_FAIL_UPLOAD:-}" ] || exit 1
         echo "upload $n" >> "$FAKE_REL.log"
-        id=$(( $(wc -l < "$FAKE_REL") + 100 + RANDOM ))
+        # a new id, never given before (above the last one given and every id in the release)
+        id=$(awk -v c="$(cat "$FAKE_REL.id" 2> /dev/null || echo 100)" '$1 > c { c = $1 } END { print c + 1 }' "$FAKE_REL")
+        echo "$id" > "$FAKE_REL.id"
         echo "$id $n $(head -1 "$f")" >> "$FAKE_REL"
     done ;;
 "api -X")
@@ -370,7 +377,8 @@ case "$1 $2" in
 esac
 GH
 chmod +x "$tmp/rbin/gh"
-rel() { PATH=$tmp/rbin:$PATH SDK_RELEASE_ASSETS='' FAKE_REL=$tmp/rel.txt GITHUB_RUN_ID=7 SDK_RELEASE_RETRY_SECONDS=0 run "$@"; }
+mkdir -p "$tmp/rtmp"
+rel() { PATH=$tmp/rbin:$PATH RUNNER_TEMP=$tmp/rtmp SDK_RELEASE_ASSETS='' FAKE_REL=$tmp/rel.txt GITHUB_RUN_ID=7 SDK_RELEASE_RETRY_SECONDS=0 run "$@"; }
 # the "<name> <first line>" of the assets, sorted
 state() { awk '{ print $2, $3 }' "$tmp/rel.txt" | LC_ALL=C sort; }
 echo new > "$tmp/new/pkg.tar.xz"
@@ -406,6 +414,7 @@ check "upload: a failed upload fails, and leaves the old archive and its .sha256
 kept.txt old
 pkg.tar.xz old
 pkg.tar.xz.sha256 oldsum" "$(FAKE_FAIL_UPLOAD=uploading-7-pkg.tar.xz rel upload natron_testing "$tmp/new/pkg.tar.xz" > /dev/null 2>&1; echo $?; state)"
+check "replace: a failed upload leaves no staged copy behind" "" "$(ls -A "$tmp/rtmp")"
 old
 rel upload natron_testing "$tmp/new/pkg.tar.xz" > /dev/null
 check "upload: the archive replaced, with its .sha256" "kept.txt old
@@ -460,6 +469,9 @@ a.partab new
 a.sha256 newsum" "$(state)"
 old
 FAKE_FAIL_RENAME=uploading-7-pkg.tar.xz rel replace natron_testing "$tmp/new/pkg.tar.xz" "$tmp/new/pkg.tar.xz.sha256" > /dev/null 2>&1 || true
+# a failed deletion of what run 7 left fails, and leaves no staged copy behind
+check "replace: a failed deletion of an earlier replace's leftover leaves no staged copy behind" "1" \
+    "$(FAKE_FAIL_DELETE='uploading-7-*' rel replace natron_testing "$tmp/new/pkg.tar.xz" "$tmp/new/pkg.tar.xz.sha256" > /dev/null 2>&1; echo $?; ls -A "$tmp/rtmp")"
 # (another run, 8, cleans up what run 7 left)
 check "replace: what an earlier replace left is deleted first" "0
 kept.txt old
