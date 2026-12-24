@@ -67,6 +67,7 @@
         <file alias="LICENSE-libopus.txt">../tools/license/components/LICENSE-libopus.txt</file>
         <file alias="LICENSE-libpng.txt">../tools/license/components/LICENSE-libpng.txt</file>
         <file alias="LICENSE-libpsl.txt">../tools/license/components/LICENSE-libpsl.txt</file>
+        <file alias="LICENSE-librsvg-crates.txt">../tools/license/components/LICENSE-librsvg-crates.txt</file>
         <file alias="LICENSE-libspeex.txt">../tools/license/components/LICENSE-libspeex.txt</file>
         <file alias="LICENSE-libssh2.txt">../tools/license/components/LICENSE-libssh2.txt</file>
         <file alias="LICENSE-libtess.txt">../tools/license/components/LICENSE-libtess.txt</file>

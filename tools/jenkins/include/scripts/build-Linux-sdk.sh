@@ -460,7 +460,9 @@ function fetch_checked() {
 # package should have one), $3...: URLs of that same file, tried in order. List the project's own
 # release site first, unless it is SourceForge and another site (e.g. Debian's archive) has the
 # same file. The Natron mirror ($THIRD_PARTY_SRC_URL, on SourceForge) is tried last: a
-# SourceForge outage, or a file removed from SourceForge, must not break the SDK build.
+# SourceForge outage, or a file removed from SourceForge, must not break the SDK build. No URL: a
+# file that Natron makes (pkg/librsvg.sh's archive of the Rust crates), whose only site is the
+# mirror; it is not listed among the files whose master site failed.
 function download_urls() {
     if [ "${DOWNLOAD:-}" = "1" ] && [ -n "${SOURCES_LIST:-}" ]; then
         printf 'file\t%s\t%s\t%s\n' "$1" "${2:--}" "${*:3}" >> "$SOURCES_LIST"
@@ -490,7 +492,8 @@ function download_urls() {
                     break
                 fi
             done
-            if [ ! -s "$SRC_PATH/$package" ] && fetch_checked "$THIRD_PARTY_SRC_URL/$package" "$SRC_PATH/$package" "$sha256"; then
+            if [ ! -s "$SRC_PATH/$package" ] && fetch_checked "$THIRD_PARTY_SRC_URL/$package" "$SRC_PATH/$package" "$sha256" &&
+                   [ $# -gt 0 ]; then
                 mirrordists+=("$package")
                 mirrordistsurls+=("$1")
             fi

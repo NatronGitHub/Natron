@@ -99,7 +99,7 @@ Natron binaries include components from the following libraries:
 * fontconfig (Modified BSD) http://www.freedesktop.org/wiki/Software/fontconfig/
 * Pango (LGPL 2.0 or later) http://www.pango.org/
 * Little CMS (MIT) http://www.littlecms.com/
-* librsvg (LGPL 2.1 or later) http://live.gnome.org/LibRsvg
+* librsvg (LGPL 2.1 or later; the Rust crates compiled into it under the MIT, Apache 2.0, MPL 2.0, Unicode 3.0, BSD 3-Clause, zlib, 0BSD and Unlicense licences, each crate's licence and licence files in LICENSE-librsvg-crates.txt) http://live.gnome.org/LibRsvg
 * libzip (BSD) http://www.nih.at/libzip/
 * lodepng (zlib) http://lodev.org/lodepng/
 * Cairo (LGPL 2.1 or MPL 1.1; these binaries convey it under the GPL 3.0, as LGPL 2.1 section 3 allows) http://cairographics.org/
