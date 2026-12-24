@@ -5750,8 +5750,19 @@ NATRON_PYTHON_NAMESPACE::getFunctionArguments(const std::string& pyFunc,
     ss << "import inspect\n";
     ss << "args_spec = inspect.getfullargspec(" << pyFunc << ")\n";
     std::string script = ss.str();
+    // The script stores its result in a dictionary of its own, not in __main__: the callbacks of a render are checked
+    // on its threads while the main thread checks others (e.g. the onParamChanged callback of a parameter that a
+    // beforeFrameRender callback set), and Python switches threads between the statements of a script, so that a
+    // shared args_spec could be another callback's when it was read below, and the callback was rejected with
+    // "Wrong signature". The names in pyFunc are still looked up in __main__, as the script's globals.
+    PythonGILLocker pgl;
+    PythonObjectRef locals( PyDict_New() );
+    if ( !locals.get() ) {
+        PyErr_Clear();
+        throw std::runtime_error("the " + pyFunc + " callback: out of memory");
+    }
     // no output: what the script writes is forwarded rather than dropped
-    bool ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, error, 0);
+    bool ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript( script, error, nullptr, nullptr, locals.get() );
     if (!ok) {
         // what is wrong: the last line of the traceback, e.g. "NameError: name 'f' is not defined", which says that
         // the session doesn't define the function (a project's callback, defined by another script)
@@ -5762,18 +5773,10 @@ NATRON_PYTHON_NAMESPACE::getFunctionArguments(const std::string& pyFunc,
         }
         throw std::runtime_error( "the " + pyFunc + " callback: " + ( what.isEmpty() ? std::string("not a function") : what.toStdString() ) );
     }
-    PyObject* mainModule = NATRON_PYTHON_NAMESPACE::getMainModule();
-    PyObject* args_specObj = 0;
-    PythonGILLocker pgl;
-
-    if ( PyObject_HasAttrString(mainModule, "args_spec") ) {
-        args_specObj = PyObject_GetAttrString(mainModule, "args_spec");
-    }
+    PyObject* args_specObj = PyDict_GetItemString( locals.get(), "args_spec" ); // a borrowed reference
     assert(args_specObj);
-    PyObject* argListObj = 0;
-
     if (args_specObj) {
-        argListObj = PyTuple_GetItem(args_specObj, 0);
+        PyObject* argListObj = PyTuple_GetItem(args_specObj, 0);
         assert(argListObj);
         if (argListObj) {
             // size = PyObject_Size(argListObj)
@@ -5794,7 +5797,6 @@ NATRON_PYTHON_NAMESPACE::getFunctionArguments(const std::string& pyFunc,
                 error->append("Function contains variadic arguments which is unsupported.");
             }
         }
-        Py_DECREF(args_specObj); // a new reference
     }
 }
 
