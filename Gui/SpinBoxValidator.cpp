@@ -115,17 +115,22 @@ NumericKnobValidator::validateInput(const QString& userText,
     KnobGuiPtr knob = _imp->knobUi.lock();
 
     if (!expr.empty() && knob) {
+        KnobIPtr internalKnob = knob->getKnob();
+        if (!internalKnob) {
+            // the parameter is gone, its field not yet (see KnobGuiValue::onSpinBoxValueChanged())
+            return false;
+        }
         try {
             // on the field's dimension (a folded field validates on the first one): the expression sees it as
             // "dimension"
-            knob->getKnob()->validateExpression(expr, std::max(dimension, 0), false, &ret);
+            internalKnob->validateExpression(expr, std::max(dimension, 0), false, &ret);
         } catch (...) {
             return false;
         }
 
         if (isPersistentExpression) {
             //Only set the expression if it starts with '='
-            knob->pushUndoCommand( new SetExpressionCommand(knob->getKnob(),
+            knob->pushUndoCommand( new SetExpressionCommand(internalKnob,
                                                             false,
                                                             dimension,
                                                             expr) );

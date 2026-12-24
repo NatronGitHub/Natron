@@ -977,9 +977,11 @@ setFontTagAttribute(QString& text,
 void
 KnobGuiString::onCurrentFontChanged(const QFont & font)
 {
-    KnobStringPtr knob = _knob.lock();
-
     assert(_textEdit);
+    KnobStringPtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
     QString text = QString::fromUtf8( knob->getValue(0).c_str() );
     //find the first font tag
     QString toFind = QString::fromUtf8(kFontSizeTag);
@@ -1018,7 +1020,10 @@ void
 KnobGuiString::onFontSizeChanged(double size)
 {
     assert(_textEdit);
-    KnobStringPtr knob = _knob.lock();;
+    KnobStringPtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
     QString text = QString::fromUtf8( knob->getValue(0).c_str() );
     //find the first font tag
     QString toFind = QString::fromUtf8(kFontSizeTag);

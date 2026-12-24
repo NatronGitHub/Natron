@@ -1273,12 +1273,27 @@ KnobSpinBox::setValue(double d)
         return;
     }
     if (expressionEdited) {
-        if ( text() != shownExpression ) {
+        if ( ( text() != shownExpression ) && ( currentExpression() == shownExpression ) ) {
             // an edit of the shown expression is pending: the text stays
             return;
         }
-        // the edit was undone in the field (its own text undo): nothing is pending
+        // the edit was undone in the field (its own text undo), or the parameter's expression changed meanwhile (the
+        // menu's Clear expression, which runs after the menu gave the focus back, the Edit Expression dialog, an
+        // undo or redo from the panel's buttons, Python): nothing is pending. The field shows the value or, focused,
+        // the parameter's expression below, as focusInEvent() does when the expression changed while the focus was
+        // away
         expressionEdited = false;
+        if (editAway) {
+            // the focus is away: the field shows the value, as an unfocused one, and the next FocusIn starts a new
+            // edit
+            editAway = false;
+            editKept = false;
+            editFocused = false;
+            shownExpression.clear();
+            setUneditedValue(d);
+
+            return;
+        }
     }
     const QString expr = currentExpression();
     if ( expr.isEmpty() ) {
@@ -1448,8 +1463,12 @@ KnobSpinBox::isEditContinuing(const QFocusEvent* e) const
 {
     if (e->reason() == Qt::ActiveWindowFocusReason) {
         // Qt has already activated the next window: none, or a modal dialog, which give the focus back to this
-        // window; another window of Natron is where the user works now, and the edit is committed there
-        return !GuiTest::activeWindow() || QApplication::activeModalWidget();
+        // window; another window of Natron is where the user works now, and the edit is committed there. A popup
+        // is not such a window: on X11 the window manager may activate the field's right-click menu as it closes,
+        // after the menu's FocusIn gave the focus back to the field (the next FocusIn continues the edit)
+        const QWidget* active = GuiTest::activeWindow();
+
+        return !active || QApplication::activeModalWidget() || (active->windowType() == Qt::Popup);
     }
     if (e->reason() != Qt::PopupFocusReason) {
         return false;
