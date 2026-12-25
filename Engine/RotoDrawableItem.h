@@ -173,6 +173,7 @@ public:
     bool isOperatorAnimatedPerFrame() const;
     KnobColorPtr getColorKnob() const;
     KnobDoublePtr getCenterKnob() const;
+    KnobChoicePtr getLifeTimeKnob() const;
     KnobIntPtr getLifeTimeFrameKnob() const;
     KnobDoublePtr getBrushSizeKnob() const;
     KnobDoublePtr getBrushHardnessKnob() const;

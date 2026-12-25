@@ -1835,6 +1835,8 @@ OfxEffectInstance::onInputChanged(int inputNo)
         InstanceChangedBracket_RAII bracket(this, kOfxChangeUserEdited, ViewIdx(0), 0);
         _imp->effect->clipInstanceChangedAction(clip->getName(), kOfxChangeUserEdited, time, scale);
     }
+    // a plug-in may set the options of a menu from the new input here, after the refresh of its metadata
+    selectOptionsAtKeptValues();
 }
 
 // The kOfxPropChangeReason of the kOfxActionInstanceChanged actions after a project load, and after a paste, a clone, a
@@ -2068,8 +2070,28 @@ OfxEffectInstance::getPreferredMetadata(NodeMetadata& metadata)
         ///metadata object
         stat = _imp->effect->getClipPreferences_safe(metadata, &_imp->outputFormatFromPlugin);
     }
+    selectOptionsAtKeptValues();
 
     return stat;
+}
+
+void
+OfxEffectInstance::selectOptionsAtKeptValues()
+{
+    if ( getApp()->getProject()->isLoadingProject() ) {
+        // the load does it when it has finished (Node::forgetSavedChoiceOptions())
+        return;
+    }
+    // once the plug-in has set the options of its connected inputs (in its getClipPreferences action, or when it is
+    // told of an input, onInputChanged()): a menu of an older project that kept its value selects the option at it,
+    // and the keyframes whose index was kept follow their options again
+    const KnobsVec& knobs = getKnobs();
+    for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+        KnobChoice* choice = dynamic_cast<KnobChoice*>( it->get() );
+        if (choice) {
+            choice->selectOptionAtKeptValue(true);
+        }
+    }
 }
 
 StatusEnum
@@ -2079,10 +2101,10 @@ OfxEffectInstance::getRegionOfDefinition(U64 /*hash*/,
                                          ViewIdx view,
                                          RectD* rod)
 {
-    assert(_imp->context != eContextNone);
     if (!_imp->initialized) {
         return eStatusFailed;
     }
+    assert(_imp->context != eContextNone);
 
     assert(_imp->effect);
 
@@ -2195,15 +2217,8 @@ OfxEffectInstance::getRegionOfDefinition(U64 /*hash*/,
 
     ///If the rod is 1 pixel, determine if it was because one clip was unconnected or this is really a
     ///1 pixel large image
-    if ( (ofxRod.x2 == 1.) && (ofxRod.y2 == 1.) && (ofxRod.x1 == 0.) && (ofxRod.y1 == 0.) ) {
-        int maxInputs = getNInputs();
-        for (int i = 0; i < maxInputs; ++i) {
-            OfxClipInstance* clip = getClipCorrespondingToInput(i);
-            if ( clip && !clip->getConnected() && !clip->getIsOptional() && !clip->getIsMask() ) {
-                ///this is a mandatory source clip and it is not connected, return statfailed
-                return eStatusFailed;
-            }
-        }
+    if ( (ofxRod.x2 == 1.) && (ofxRod.y2 == 1.) && (ofxRod.x1 == 0.) && (ofxRod.y1 == 0.) && unconnectedRequiredClip() ) {
+        return eStatusFailed;
     }
 
     RectD::ofxRectDToRectD(ofxRod, rod);
@@ -2222,10 +2237,10 @@ OfxEffectInstance::calcDefaultRegionOfDefinition(U64 /*hash*/,
                                                  ViewIdx view,
                                                  RectD *rod)
 {
-    assert(_imp->context != eContextNone);
     if (!_imp->initialized) {
         throw std::runtime_error("OfxEffectInstance not initialized");
     }
+    assert(_imp->context != eContextNone);
 
     unsigned int mipmapLevel = scale.toMipmapLevel();
     OfxRectD ofxRod;
@@ -2241,11 +2256,11 @@ OfxEffectInstance::calcDefaultRegionOfDefinition(U64 /*hash*/,
                                                 mipmapLevel);
 
 
-            // from http://openfx.sourceforge.net/Documentation/1.3/ofxProgrammingReference.html#kOfxImageEffectActionGetRegionOfDefinition
-            // generator context - defaults to the project window,
+            // from kOfxImageEffectActionGetRegionOfDefinition in libs/OpenFX/include/ofxImageEffect.h:
+            // generator context - defaults to the project window (the project size at the project offset),
             // filter and paint contexts - defaults to the RoD of the 'Source' input clip at the given time,
             // transition context - defaults to the union of the RoDs of the 'SourceFrom' and 'SourceTo' input clips at the given time,
-            // general context - defaults to the union of the RoDs of all the effect non optional input clips at the given time, if none exist, then it is the project window
+            // general context - defaults to the union of the RoDs of all the connected non optional input clips and the 'Source' input clip (if it exists and it is connected) at the given time; if none is connected, then it is the project window
             // retimer context - defaults to the union of the RoD of the 'Source' input clip at the frame directly preceding the value of the 'SourceTime' double parameter and the frame directly after it
 
             // the following ofxh function does the job
@@ -2279,11 +2294,11 @@ OfxEffectInstance::getRegionsOfInterest(double time,
                                         ViewIdx view,
                                         RoIMap* ret)
 {
-    assert(_imp->context != eContextNone);
     std::map<OFX::Host::ImageEffect::ClipInstance*, OfxRectD> inputRois;
     if (!_imp->initialized) {
         return;
     }
+    assert(_imp->context != eContextNone);
     assert(outputRoD.x2 >= outputRoD.x1 && outputRoD.y2 >= outputRoD.y1);
     Q_UNUSED(outputRoD);
     assert(renderWindow.x2 >= renderWindow.x1 && renderWindow.y2 >= renderWindow.y1);
@@ -2357,11 +2372,11 @@ FramesNeededMap
 OfxEffectInstance::getFramesNeeded(double time,
                                    ViewIdx view)
 {
-    assert(_imp->context != eContextNone);
     FramesNeededMap ret;
     if (!_imp->initialized) {
         return ret;
     }
+    assert(_imp->context != eContextNone);
     assert(_imp->effect);
     OfxStatus stat;
 
@@ -2436,13 +2451,20 @@ void
 OfxEffectInstance::getFrameRange(double *first,
                                  double *last)
 {
-    assert(_imp->context != eContextNone);
     if ( !isEffectCreated() ) {
         // no time domain action yet (or any more): the default, which getFrameRange_public() doesn't cache (#2439)
-        EffectInstance::getFrameRange(first, last);
+        if (_imp->context == eContextNone) {
+            // not set up yet (Node::setEffect() published it before createOfxImageEffectInstance()): no input clip, and
+            // getNInputs() can't be asked yet
+            *first = std::numeric_limits<int>::min();
+            *last = std::numeric_limits<int>::max();
+        } else {
+            EffectInstance::getFrameRange(first, last);
+        }
 
         return;
     }
+    assert(_imp->context != eContextNone);
     OfxRangeD range;
     // kOfxImageEffectActionGetTimeDomain (ofxImageEffect.h, https://openfx.readthedocs.io): "Only effects instantiated
     // in the General Context can have this called on them". Natron also calls it in the reader, writer and generator
@@ -2463,9 +2485,9 @@ OfxEffectInstance::getFrameRange(double *first,
         *first = range.min;
         *last = range.max;
     } else if (st == kOfxStatReplyDefault) {
-        // The default, in ofxImageEffect.h: "the union of all the frame ranges of the non optional input clips,
-        // infinite if there are no non optional input clips", for the General context, the only one where the action
-        // is defined: optional inputs (e.g. Mask) don't count. "In all other the host is in strict control over the
+        // The default, in ofxImageEffect.h: "the union of all the frame ranges of the connected non optional input
+        // clips, infinite if no non optional input clip is connected", for the General context, the only one where
+        // the action is defined: optional inputs (e.g. Mask) don't count. "In all other the host is in strict control over the
         // temporal duration of the effect": there, every connected input counts, optional ones included.
         getUnionOfInputFrameRanges( (_imp->context == eContextGeneral) ? eFrameRangeInputsNotOptional : eFrameRangeInputsAll,
                                     first, last );
@@ -2679,10 +2701,39 @@ OfxEffectInstance::endSequenceRender(double first,
     return eStatusOK;
 }
 
+const OfxClipInstance*
+OfxEffectInstance::unconnectedRequiredClip() const
+{
+    const int maxInputs = getNInputs();
+
+    for (int i = 0; i < maxInputs; ++i) {
+        const OfxClipInstance* clip = getClipCorrespondingToInput(i);
+        if ( clip && !clip->getConnected() && !clip->getIsOptional() && !clip->getIsMask() ) {
+            return clip;
+        }
+    }
+
+    return nullptr;
+}
+
 StatusEnum
 OfxEffectInstance::render(const RenderActionArgs& args)
 {
     if (!_imp->initialized) {
+        return eStatusFailed;
+    }
+    // "Any clip that is not optional will always be connected during a render action" (ofxImageEffect.h,
+    // kOfxImageClipPropConnected). The viewer doesn't render such a tree (checkTreeCanRender()); the other renders
+    // (Write nodes, previews, Python) fail here instead of calling the plug-in. Its region of definition may still be
+    // the project window: the default for a general-context effect with no connected input. The failure gets an error
+    // message, as the other failures of this function (#2062).
+    const OfxClipInstance* unconnected = unconnectedRequiredClip();
+    if (unconnected) {
+        if ( !getNode()->hasPersistentMessage() ) {
+            setPersistentMessage( eMessageTypeError, tr("Cannot render: the required input %1 is not connected.")
+                                  .arg( QString::fromUtf8( unconnected->getLabel().c_str() ) ).toStdString() );
+        }
+
         return eStatusFailed;
     }
 
@@ -2748,6 +2799,32 @@ OfxEffectInstance::render(const RenderActionArgs& args)
                                              args.inputImages);
         void* oglData = args.glContextData;
 
+        // Take the preferences lock so that they can't be modified throughout the action, from before the first fetch
+        // of the output image (the OpenGL and buffer API renders below); only tried upstream of an OpenGL action
+        // (ActionPreferencesLocker).
+        const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
+        // renderRoI() allocated the output planes with the clip preferences of that time, before it rendered the
+        // inputs; the main thread may have refreshed them since (onMetadataRefreshed(): a Read node whose file was
+        // set while a preview of it was being rendered). The plug-in would then fetch an output image whose
+        // components are not those of the output clip (OfxClipInstance::getOutputImageInternal()): fail the
+        // action without calling the plug-in. The refresh of the preferences changed the node, which renders again.
+        if (!multiPlanar) {
+            ImagePlaneDesc clipPlane, pairedPlane;
+            ImagePlaneDesc::mapOFXComponentsTypeStringToPlanes(_imp->outputClip->getComponents(),
+                                                               &clipPlane, &pairedPlane);
+            for (std::list<std::pair<ImagePlaneDesc, ImagePtr> >::const_iterator it = args.outputPlanes.begin();
+                 it != args.outputPlanes.end(); ++it) {
+                if ( clipPlane.getNumComponents() != (int)it->second->getComponentsCount() ) {
+                    qDebug() << getScriptName_mt_safe().c_str()
+                             << "render: the output clip preferences changed after the render was planned ("
+                             << it->second->getComponentsCount() << "components instead of"
+                             << clipPlane.getNumComponents() << ")";
+
+                    return eStatusFailed;
+                }
+            }
+        }
+
         // An OpenGL render: the output image of this action is HostSupport's render target, read back after the
         // action (RenderSession), and the inputs are uploaded by clipLoadTexture (OfxClipInstance::loadTexture())
         OpenGLRenderScope* glScope = args.useOpenGL ? OpenGLRenderScope::current() : nullptr;
@@ -2805,8 +2882,6 @@ OfxEffectInstance::render(const RenderActionArgs& args)
             }
         }
 
-        ///Take the preferences lock so that it cannot be modified throughout the action.
-        const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
         stat = _imp->effect->renderAction( (OfxTime)args.time,
                                            field,
                                            ofxRoI,

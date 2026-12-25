@@ -123,20 +123,32 @@ int niter_RANSAC(double p, // probability that at least one of the random sample
 // * Non-randomness: eq. (7) states that i-m (where i is the cardinal of the set of inliers for a wrong
 // model) follows the binomial distribution B(n-m,beta): the m points of the sample are inliers anyway,
 // and each of the n-m other points is one with probability beta. http://en.wikipedia.org/wiki/Binomial_distribution
-// For n big enough, B(n-m,beta) ~ N(mu,sigma^2) (central limit theorem),
-// with mu = (n-m)*beta and sigma = sqrt((n-m)*beta*(1-beta)).
-// psi, the probability that In_star out of n_star data points are by chance inliers to an arbitrary
-// incorrect model, is set to 0.05 (5%, as in the original paper), and you must change the Chi2 value if
-// you chose a different value for psi.
+// Imin(n) (eq. (8)) is the smallest i such that P(I >= i) < psi, the probability that i out of n data points are
+// by chance inliers to an arbitrary incorrect model, set to 0.05 (5%, as in the original paper). It is computed
+// from the binomial tail itself, from its top down: the normal approximation of B(n-m,beta), N(mu,sigma^2) with
+// mu = (n-m)*beta and sigma = sqrt((n-m)*beta*(1-beta)), is poor for the few points of a manual solve (#2579).
 inline
 int Prosac_Imin(int m, int n, double beta)
 {
     assert(beta > 0. && beta < 1.);
     assert(n >= m);
-    const double mu = (n - m) * beta;
-    const double sigma = std::sqrt((n - m) * beta * (1 - beta));
-    // Imin(n) (equation (8) can then be obtained with the Chi-squared test with P=2*psi=0.10 (Chi2=2.706)
-    return (int)std::ceil(m + mu + sigma * std::sqrt(2.706));
+    const double psi = 0.05;
+    const int nOthers = n - m;
+    // log P(I - m = k), from k = n - m (beta^(n-m)) down, with P(k - 1) = P(k) * k / (n - m - k + 1) * (1 - beta) / beta
+    double logP = nOthers * std::log(beta);
+    const double logRatio = std::log1p(-beta) - std::log(beta);
+    double tail = 0.; // P(I - m > k)
+    for (int k = nOthers; k > 0; --k) {
+        const double p = std::exp(logP);
+        if (tail + p >= psi) {
+            return m + k + 1;
+        }
+        tail += p;
+        logP += std::log( (double)k / (nOthers - k + 1) ) + logRatio;
+    }
+
+    // P(I - m >= 1) < psi: one inlier out of the sample is enough
+    return m + 1;
 }
 
 enum ProsacReturnCodeEnum {

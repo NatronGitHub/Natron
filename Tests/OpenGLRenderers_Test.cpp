@@ -100,45 +100,9 @@ enabled(const std::vector<OpenGLRendererInfo>& usable,
         return backend.canRender(d);
     });
 }
-
-// sets an environment variable for the lifetime of the object (nullptr: unset)
-class ScopedEnv
-{
-public:
-    ScopedEnv(const char* name,
-              const char* value)
-        : _name(name)
-    {
-        const char* old = std::getenv(name);
-        _had = (old != nullptr);
-        if (old) {
-            _old = old;
-        }
-        set(value);
-    }
-
-    ~ScopedEnv()
-    {
-        set( _had ? _old.c_str() : nullptr );
-    }
-
-    ScopedEnv(const ScopedEnv&) = delete;
-    ScopedEnv& operator=(const ScopedEnv&) = delete;
-
-private:
-    void set(const char* value)
-    {
-        if (value) {
-            qputenv( _name.c_str(), QByteArray(value) );
-        } else {
-            qunsetenv( _name.c_str() );
-        }
-    }
-
-    std::string _name, _old;
-    bool _had = false;
-};
 } // anon namespace
+
+using NatronTest::ScopedEnv;
 
 // The software renderers (llvmpipe, the Apple Software Renderer) are refused unless asked for; the hardware ones come
 // first, so that the default device is a GPU.

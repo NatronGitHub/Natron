@@ -41,6 +41,8 @@
 #include "Engine/Project.h"
 #include "Engine/MergingEnum.h"
 #include "Engine/RotoContext.h"
+#include "Engine/RotoContextPrivate.h" // the life time choices of the strokes
+#include "Engine/RotoLayer.h" // complete for the templates of RotoContextPrivate.h
 #include "Engine/Bezier.h"
 #include "Engine/BezierCP.h"
 #include "Engine/KnobTypes.h"
@@ -413,6 +415,31 @@ RotoPaint::initializeKnobs()
     generalPage->addKnob(multiStroke);
     _imp->ui->multiStrokeEnabled = multiStroke;
 
+    // the life time of the next stroke, as the Life Time parameter of the strokes, without Custom (#172)
+    KnobChoicePtr lifeTime = AppManager::createKnob<KnobChoice>( this, tr(kRotoUIParamLifeTimeLabel) );
+    lifeTime->setName(kRotoUIParamLifeTime);
+    lifeTime->setInViewerContextLabel( tr(kRotoUIParamLifeTimeLabel) );
+    lifeTime->setHintToolTip( tr(kRotoUIParamLifeTimeHint) );
+    lifeTime->setEvaluateOnChange(false);
+    lifeTime->setSecretByDefault(true);
+    lifeTime->setAnimationEnabled(false);
+    {
+        std::vector<ChoiceOption> choices;
+        assert(choices.size() == eRotoPaintItemLifeTimeTypeAll);
+        choices.push_back( ChoiceOption( kRotoDrawableItemLifeTimeAll, "", tr(kRotoDrawableItemLifeTimeAllHelp).toStdString() ) );
+        assert(choices.size() == eRotoPaintItemLifeTimeTypeSingle);
+        choices.push_back( ChoiceOption( kRotoDrawableItemLifeTimeSingle, "", tr(kRotoDrawableItemLifeTimeSingleHelp).toStdString() ) );
+        assert(choices.size() == eRotoPaintItemLifeTimeTypeFromStart);
+        choices.push_back( ChoiceOption( kRotoDrawableItemLifeTimeFromStart, "", tr(kRotoDrawableItemLifeTimeFromStartHelp).toStdString() ) );
+        assert(choices.size() == eRotoPaintItemLifeTimeTypeToEnd);
+        choices.push_back( ChoiceOption( kRotoDrawableItemLifeTimeToEnd, "", tr(kRotoDrawableItemLifeTimeToEndHelp).toStdString() ) );
+        lifeTime->populateChoices(choices);
+    }
+    // the default of the Life Time parameter of a new stroke
+    lifeTime->setDefaultValue( (int)eRotoPaintItemLifeTimeTypeSingle );
+    generalPage->addKnob(lifeTime);
+    _imp->ui->lifeTimeChoice = lifeTime;
+
     KnobColorPtr colorWheel = AppManager::createKnob<KnobColor>(this, tr(kRotoUIParamColorWheelLabel), 3);
     colorWheel->setName(kRotoUIParamColorWheel);
     colorWheel->setHintToolTip( tr(kRotoUIParamColorWheelHint) );
@@ -568,15 +595,16 @@ RotoPaint::initializeKnobs()
     generalPage->addKnob(timeOffsetSb);
     _imp->ui->timeOffsetSpinBox = timeOffsetSb;
 
-    KnobChoicePtr timeOffsetMode = AppManager::createKnob<KnobChoice>( this, tr(kRotoUIParamTimeOffsetLabel) );
-    timeOffsetMode->setName(kRotoUIParamTimeOffset);
-    timeOffsetMode->setHintToolTip( tr(kRotoUIParamTimeOffsetHint) );
+    // its own label and tooltip, not the Time Offset's
+    KnobChoicePtr timeOffsetMode = AppManager::createKnob<KnobChoice>( this, tr(kRotoUIParamTimeOffsetModeLabel) );
+    timeOffsetMode->setName(kRotoUIParamTimeOffsetMode);
+    timeOffsetMode->setHintToolTip( tr(kRotoUIParamTimeOffsetModeHint) );
     timeOffsetMode->setEvaluateOnChange(false);
     timeOffsetMode->setSecretByDefault(true);
     {
         std::vector<ChoiceOption> choices;
-        choices.push_back(ChoiceOption("Relative", "", tr("The time offset is a frame number in the source").toStdString()));
-        choices.push_back(ChoiceOption("Absolute", "", tr("The time offset is a relative amount of frames relative to the current frame").toStdString()));
+        choices.push_back(ChoiceOption("Relative", "", tr("The time offset is a number of frames relative to the current frame").toStdString()));
+        choices.push_back(ChoiceOption("Absolute", "", tr("The time offset is a frame number in the source").toStdString()));
         timeOffsetMode->populateChoices(choices);
     }
     timeOffsetMode->setDefaultValue(0);
@@ -629,6 +657,8 @@ RotoPaint::initializeKnobs()
     // RotoPaint
     addKnobToViewerUI(multiStroke);
     multiStroke->setInViewerContextItemSpacing(ROTOPAINT_VIEWER_UI_SECTIONS_SPACING_PX);
+    addKnobToViewerUI(lifeTime);
+    lifeTime->setInViewerContextItemSpacing(ROTOPAINT_VIEWER_UI_SECTIONS_SPACING_PX);
     addKnobToViewerUI(colorWheel);
     colorWheel->setInViewerContextItemSpacing(ROTOPAINT_VIEWER_UI_SECTIONS_SPACING_PX);
     addKnobToViewerUI(blendingModes);
@@ -1269,6 +1299,9 @@ RotoPaint::knobChanged(KnobI* k,
         _imp->ui->onBreakMultiStrokeTriggered();
     } else if ( k == _imp->ui->sourceTypeChoice.lock().get() ) {
         // the source of a stroke can't change while it is painted, and a foreground source needs a new stroke
+        _imp->ui->onBreakMultiStrokeTriggered();
+    } else if ( k == _imp->ui->lifeTimeChoice.lock().get() ) {
+        // the next stroke has the new life time: a new item, not one more stroke of the item being painted (#172)
         _imp->ui->onBreakMultiStrokeTriggered();
     } else if ( k == _imp->ui->pressureOpacityButton.lock().get() ) {
         _imp->ui->onBreakMultiStrokeTriggered();
@@ -2494,6 +2527,8 @@ RotoPaint::onOverlayPenDown(double time,
                             PenType pen,
                             KeyboardModifiers /*modifiers*/)
 {
+    // a new drag: its undo commands don't merge with those of the previous one
+    ++_imp->ui->dragCount;
     // the hit tests of the event read the box of the selected points: it is computed once
     SelectedCpsBBoxScope bboxScope(*_imp->ui);
     NodePtr node = getNode();
@@ -2648,6 +2683,7 @@ RotoPaint::onOverlayPenDown(double time,
                     _imp->ui->handleBezierSelection(nearbyBezier);
                 }
                 _imp->ui->state = eEventStateDraggingFeatherBar;
+                _imp->ui->featherBarDragAllPoints = _imp->ui->shiftDown > 0;
                 didSomething = true;
             } else if (bboxState != eEventStateNone) {
                 _imp->ui->state = bboxState;
@@ -2691,6 +2727,7 @@ RotoPaint::onOverlayPenDown(double time,
                 _imp->ui->featherBarBeingDragged = featherBarSel;
                 _imp->ui->handleControlPointSelection(_imp->ui->featherBarBeingDragged);
                 _imp->ui->state = eEventStateDraggingFeatherBar;
+                _imp->ui->featherBarDragAllPoints = _imp->ui->shiftDown > 0;
                 didSomething = true;
             }
             if (_imp->ui->state == eEventStateNone) {
@@ -2830,17 +2867,15 @@ RotoPaint::onOverlayPenDown(double time,
                 if ( ( x >= (pos.x() - cpSelectionTolerance) ) && ( x <= (pos.x() + cpSelectionTolerance) ) &&
                      ( y >= (pos.y() - cpSelectionTolerance) ) && ( y <= (pos.y() + cpSelectionTolerance) ) ) {
                     if ( it == cps.begin() ) {
+                        // Close the shape, and let a drag set the tangents of its first point, as for the other
+                        // points: the shape is finished, and the selection tool selected, on pen up (#653)
                         pushUndoCommand( new OpenCloseUndoCommand(_imp->ui, _imp->ui->builtBezier) );
-
-                        _imp->ui->builtBezier.reset();
-
-                        _imp->ui->selectedCps.clear();
-                        _imp->ui->setCurrentTool( _imp->ui->selectAllAction.lock() );
-
-                        // continue editing the tangent
-
-                        //->ui->tangentBeingDragged = *it;
-                        //_imp->ui->state = eEventStateDraggingRightTangent;
+                        _imp->ui->tangentBeingDragged = *it;
+                        _imp->ui->state = eEventStateClosingBezierTangent;
+                        // the first point selected, so that the overlay draws the tangents being dragged
+                        _imp->ui->setSelection( _imp->ui->builtBezier,
+                                                std::make_pair( *it, _imp->ui->builtBezier->getFeatherPointAtIndex(0) ) );
+                        _imp->ui->lastMousePos = pos;
                     } else {
                         BezierCPPtr fp = _imp->ui->builtBezier->getFeatherPointAtIndex(i);
                         assert(fp);
@@ -3181,6 +3216,15 @@ RotoPaint::onOverlayPenMotion(double time,
         didSomething = true;
         break;
     }
+    case eEventStateClosingBezierTangent: {
+        assert(_imp->ui->tangentBeingDragged);
+        // both tangents of the first point, by opposite amounts, as eEventStateBuildingBezierControlPointTangent
+        pushUndoCommand( new MoveTangentUndoCommand(_imp->ui, dx, dy, time, _imp->ui->tangentBeingDragged,
+                                                    /*left=*/ false, /*breakTangents=*/ false, /*symmetric=*/ true) );
+        _imp->ui->evaluateOnPenUp = true;
+        didSomething = true;
+        break;
+    }
     case eEventStateBuildingEllipse: {
         bool fromCenter = _imp->ui->ctrlDown > 0;
         bool constrained = _imp->ui->shiftDown > 0;
@@ -3215,7 +3259,10 @@ RotoPaint::onOverlayPenMotion(double time,
         break;
     }
     case eEventStateDraggingFeatherBar: {
-        pushUndoCommand( new MoveFeatherBarUndoCommand(_imp->ui, dx, dy, _imp->ui->featherBarBeingDragged, time) );
+        // with Shift held at the start of the drag, the feather points of the whole shape move as far as the dragged
+        // one (#92)
+        pushUndoCommand( new MoveFeatherBarUndoCommand(_imp->ui, dx, dy, _imp->ui->featherBarBeingDragged, time,
+                                                       _imp->ui->featherBarDragAllPoints) );
         _imp->ui->evaluateOnPenUp = true;
         didSomething = true;
         break;
@@ -3413,6 +3460,8 @@ RotoPaint::onOverlayPenUp(double /*time*/,
                           double /*timestamp*/,
                           KeyboardModifiers /*modifiers*/)
 {
+    // the drag ends: the commands that follow (a nudge, a menu action) don't merge with its commands
+    ++_imp->ui->dragCount;
     RotoContextPtr context = getNode()->getRotoContext();
 
     assert(context);
@@ -3430,6 +3479,13 @@ RotoPaint::onOverlayPenUp(double /*time*/,
     }
 
     bool ret = false;
+    if (_imp->ui->state == eEventStateClosingBezierTangent) {
+        // the shape closed on pen down is finished (#653)
+        _imp->ui->builtBezier.reset();
+        _imp->ui->selectedCps.clear();
+        _imp->ui->setCurrentTool( _imp->ui->selectAllAction.lock() );
+        ret = true;
+    }
     _imp->ui->tangentBeingDragged.reset();
     _imp->ui->bezierBeingDragged.reset();
     _imp->ui->cpBeingDragged.first.reset();

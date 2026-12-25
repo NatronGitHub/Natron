@@ -5,9 +5,13 @@ Run from anywhere:
     python3 -m unittest discover -s tools/utils -p 'test_*.py'
 """
 
+import contextlib
 import datetime
 import importlib.util
+import io
+import json
 import os
+import subprocess
 import unittest
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -66,6 +70,27 @@ class ParseTest(unittest.TestCase):
         self.assertTrue(section.found)
         self.assertTrue(section.none)
         self.assertEqual(section.entries, [])
+
+    def test_none_with_a_reason(self):
+        for line in ('none (tests only)', 'None (both bugs are in weekly '
+                     'builds only).', 'none: tests only', '- none (CI)'):
+            with self.subTest(line=line):
+                section = cc.parse_changelog_section(
+                    f'### CHANGELOG\n\n{line}\n\nAssisted-by: X/Y\n')
+                self.assertTrue(section.none)
+                self.assertEqual(section.unparsed, [])
+        # A line about an option named None is a line, not "none".
+        section = cc.parse_changelog_section(
+            '### CHANGELOG\nPlugins:\n- None: an option.\n')
+        self.assertFalse(section.none)
+        self.assertEqual(len(section.entries), 1)
+        # A line that only starts with the word is not "none".
+        section = cc.parse_changelog_section(
+            '### CHANGELOG\nChanges:\n- None of the nodes crash. #5\n'
+            'nonexistent\n')
+        self.assertFalse(section.none)
+        self.assertEqual(section.unparsed, ['nonexistent'])
+        self.assertEqual(len(section.entries), 1)
 
     def test_missing(self):
         self.assertFalse(
@@ -320,6 +345,28 @@ class InsertTest(unittest.TestCase):
                              ('dependencies',))
         self.assertEqual(cc.collect([bot], old, cc.INTERNAL_LABELS)[1], [])
 
+    def test_plugin_repo_changes_and_features_go_to_plugins(self):
+        body = ('### CHANGELOG\nFixed:\n- ReadFFmpeg: a fix.\n'
+                '#### New features\n- WriteFFmpeg: a feature.\n'
+                'Known issues:\n- ReadFFmpeg: an issue.\n'
+                'Build:\n- x86-64-v2.\n')
+        pr = cc.PullRequest('NatronGitHub/openfx-io', 3, body,
+                            '2026-11-24T10:00:00Z')
+        new, problems = cc.collect([pr], _read('CHANGELOG.md'))
+        plugins = new.split('### Plugins', 1)[1].split('\n## ', 1)[0]
+        self.assertIn('- ReadFFmpeg: a fix. (openfx-io#3)', plugins)
+        self.assertIn('- WriteFFmpeg: a feature. (openfx-io#3)', plugins)
+        self.assertNotIn('an issue', plugins)
+        self.assertIn('- ReadFFmpeg: an issue. (openfx-io#3)',
+                      new.split('### Known issues', 1)[1].split('### ', 1)[0])
+        self.assertEqual([(p.pr, p.message.split(':')[0]) for p in problems],
+                         [('openfx-io#3', 'heading "Build" is not a section '
+                           'of the topmost version of CHANGELOG.md')])
+        # A Natron PR's Changes stay in Changes.
+        natron = cc.PullRequest(cc.MAIN_REPO, 4, body, '2026-11-24T10:00:00Z')
+        new, _ = cc.collect([natron], _read('CHANGELOG.md'))
+        self.assertNotIn('a fix', new.split('### Plugins', 1)[1])
+
     def test_unknown_heading_line_shared_by_two_prs(self):
         # The same line (with its own reference, so no PR number is added)
         # in two PRs: each PR is reported, not the first one twice.
@@ -519,6 +566,93 @@ class LastCollectionTest(unittest.TestCase):
                                    [cc.MAIN_REPO])
         finally:
             cc._run = saved
+
+
+class FetchTest(unittest.TestCase):
+    """The merged PRs: GitHub's search, completed by the branch's commits."""
+
+    _SINCE = '2026-12-01T00:00:00Z'
+
+    @staticmethod
+    def _raw(number, merged_at):
+        return {'number': number, 'body': f'PR {number}', 'labels': [],
+                'mergedAt': merged_at}
+
+    def _fetch(self, search, history, views, failures=()):
+        """Runs fetch_merged_prs on fake gh outputs.
+
+        history: (number, base, state, mergedAt) of the commits' PRs;
+        failures: the numbers for which `gh pr view` fails.
+        """
+        calls = []
+
+        def fake_run(args, **unused_kwargs):
+            calls.append(args)
+            if args[:3] == ['gh', 'pr', 'list']:
+                return json.dumps(search)
+            if args[:3] == ['gh', 'api', 'graphql']:
+                return ''.join('\t'.join(map(str, h)) + '\n'
+                               for h in history)
+            if args[:3] == ['gh', 'pr', 'view']:
+                if int(args[3]) in failures:
+                    raise subprocess.CalledProcessError(
+                        1, args, stderr='HTTP 403: API rate limit exceeded\n')
+                return json.dumps(views[int(args[3])])
+            raise AssertionError(f'unexpected command {args}')
+
+        saved = cc._run
+        cc._run = fake_run
+        stderr = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(stderr):
+                prs = cc.fetch_merged_prs('NatronGitHub/openfx-io', 'master',
+                                          cc.to_utc(self._SINCE), 1000)
+        finally:
+            cc._run = saved
+        return prs, calls, stderr.getvalue()
+
+    def test_history_adds_what_the_search_missed(self):
+        search = [self._raw(10, '2026-12-02T10:00:00Z'),
+                  self._raw(13, '2026-12-05T10:00:00Z')]
+        history = [
+            (13, 'master', 'MERGED', '2026-12-05T10:00:00Z'),
+            # missed by the search: a merge, and a rebase merge (twice: one
+            # line per commit)
+            (12, 'master', 'MERGED', '2026-12-04T10:00:00Z'),
+            (11, 'master', 'MERGED', '2026-12-03T10:00:00Z'),
+            (11, 'master', 'MERGED', '2026-12-03T10:00:00Z'),
+            (10, 'master', 'MERGED', '2026-12-02T10:00:00Z'),
+            # not merged into master after the starting point
+            (20, 'RB-2.7', 'MERGED', '2026-12-02T10:00:00Z'),
+            (21, 'master', 'OPEN', 'null'),
+            (22, 'master', 'MERGED', '2026-11-30T10:00:00Z'),
+        ]
+        views = {11: self._raw(11, '2026-12-03T10:00:00Z'),
+                 12: self._raw(12, '2026-12-04T10:00:00Z')}
+        prs, calls, stderr = self._fetch(search, history, views)
+        self.assertEqual([p.label for p in prs],
+                         ['openfx-io#10', 'openfx-io#11', 'openfx-io#12',
+                          'openfx-io#13'])
+        self.assertEqual(prs[1].body, 'PR 11')
+        self.assertIn('openfx-io#11: not in GitHub', stderr)
+        self.assertIn('openfx-io#12: not in GitHub', stderr)
+        viewed = sorted(int(c[3]) for c in calls
+                        if c[:3] == ['gh', 'pr', 'view'])
+        self.assertEqual(viewed, [11, 12])
+        graphql = [c for c in calls if c[:3] == ['gh', 'api', 'graphql']]
+        self.assertEqual(len(graphql), 1)
+        # (two days before the starting point: HISTORY_MARGIN)
+        for arg in ('owner=NatronGitHub', 'name=openfx-io',
+                    'ref=refs/heads/master', 'since=2026-11-29T00:00:00Z',
+                    '--paginate'):
+            self.assertIn(arg, graphql[0])
+
+    def test_a_failed_view_stops(self):
+        history = [(30, 'master', 'MERGED', '2026-12-02T10:00:00Z')]
+        with self.assertRaises(SystemExit) as context:
+            self._fetch([], history, {}, failures=(30,))
+        self.assertIn('openfx-io#30: gh pr view failed: HTTP 403: API rate '
+                      'limit exceeded', str(context.exception))
 
 
 class CommitMessageTest(unittest.TestCase):

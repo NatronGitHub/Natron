@@ -253,17 +253,7 @@ NodeGraph::mousePressEvent(QMouseEvent* e)
             if ( ( e->x() >= (w - iw - 10 - offset) ) && ( e->x() <= (w - 10 + offset) ) &&
                  ( e->y() >= (10 - offset) ) && ( e->y() <= (10 + ih + offset) ) ) {
                 assert(isGroup);
-                isGroup->getNode()->setPyPlugEdited(true);
-                NodesList nodes = isGroup->getNodes();
-                for (NodesList::iterator it = nodes.begin(); it != nodes.end(); ++it) {
-                    NodeGuiPtr nodeUi = std::dynamic_pointer_cast<NodeGui>( (*it)->getNodeGui() );
-                    if (nodeUi) {
-                        NodeSettingsPanel* panel = nodeUi->getSettingPanel();
-                        if (panel) {
-                            panel->setEnabled(true);
-                        }
-                    }
-                }
+                isGroup->getNode()->setPyPlugEdited(true); // unlocks the panels of its nodes
             }
             getGui()->getApp()->triggerAutoSave();
             update();

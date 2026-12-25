@@ -641,6 +641,10 @@ DockablePanel::onKnobsRecreated()
             }
         }
     }
+    // the re-created pages of a node inside a PyPlug that was not edited are read-only, as when the panel was built
+    if ( isInsideUneditedPyPlug() ) {
+        setPyPlugUIEnabled(false);
+    }
 }
 
 void
@@ -889,34 +893,28 @@ DockablePanel::onKnobsInitialized()
 
     initializeExtraGui(_imp->_rightContainerLayout);
 
-    NodeSettingsPanel* isNodePanel = dynamic_cast<NodeSettingsPanel*>(this);
-    if (isNodePanel) {
-        NodeGuiPtr nodeGui = isNodePanel->getNode();
-        NodePtr node;
-        assert(nodeGui);
-        if (nodeGui) {
-            node = nodeGui->getNode();
-        }
-        assert(node);
-        if (node) {
-            NodeCollectionPtr collec = node->getGroup();
-            NodeGroup* isGroup = dynamic_cast<NodeGroup*>( collec.get() );
-            if (isGroup) {
-                if ( !isGroup->getNode()->hasPyPlugBeenEdited() ) {
-                    isNodePanel->setPyPlugUIEnabled(false);
-                }
-            }
-        }
+    if ( isInsideUneditedPyPlug() ) {
+        setPyPlugUIEnabled(false);
     }
 } // DockablePanel::initializeKnobsInternal
+
+bool
+DockablePanel::isInsideUneditedPyPlug() const
+{
+    const NodeSettingsPanel* isNodePanel = dynamic_cast<const NodeSettingsPanel*>(this);
+    NodeGuiPtr nodeGui = isNodePanel ? isNodePanel->getNode() : NodeGuiPtr();
+    NodePtr node = nodeGui ? nodeGui->getNode() : NodePtr();
+    NodeCollectionPtr collec = node ? node->getGroup() : NodeCollectionPtr();
+    NodeGroup* isGroup = dynamic_cast<NodeGroup*>( collec.get() );
+
+    return isGroup && !isGroup->getNode()->hasPyPlugBeenEdited();
+}
 
 void
 DockablePanel::setPyPlugUIEnabled(bool enabled)
 {
     QList<QWidget*> btns;
     btns.append(_imp->_centerNodeButton);
-    btns.append(_imp->_undoButton);
-    btns.append(_imp->_redoButton);
     btns.append(_imp->_colorButton);
     btns.append(_imp->_overlayButton);
     btns.append(_imp->_restoreDefaultsButton);
@@ -926,10 +924,17 @@ DockablePanel::setPyPlugUIEnabled(bool enabled)
             btn->setEnabled(enabled);
         }
     }
+    // undo and redo, once enabled, follow the undo stack
+    QUndoStackPtr stack = enabled ? getUndoStack() : QUndoStackPtr();
+    refreshUndoRedoButtonsEnabledNess( stack && stack->canUndo(), stack && stack->canRedo() );
     if (_imp->_tabWidget) {
-        int nTabs = _imp->_tabWidget->count();
-        for (int i = 0; i < nTabs; ++i) {
-            _imp->_tabWidget->widget(i)->setEnabled(enabled);
+        // every page, those without a tab included (a secret page, KnobGuiContainerHelper::getOrCreatePage()), which
+        // may get one later
+        const PagesMap& pages = getPages();
+        for (PagesMap::const_iterator it = pages.begin(); it != pages.end(); ++it) {
+            if (it->second->tab) {
+                it->second->tab->setEnabled(enabled);
+            }
         }
     }
 } // DockablePanel::setPyPlugUIEnabled

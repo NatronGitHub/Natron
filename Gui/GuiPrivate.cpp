@@ -282,6 +282,15 @@ GuiPrivate::notifyGuiClosing()
             (*it)->tabAt(i)->notifyGuiClosingPublic();
         }
     }
+    // The registered panels that are in no pane (the progress panel until a render first shows it) too: the
+    // progress panel's timer, 3 s after a render starts, would otherwise still find the Gui and move the panel into a
+    // pane whose Gui pointer was discarded above
+    for (RegisteredTabs::const_iterator it = _registeredTabs.begin(); it != _registeredTabs.end(); ++it) {
+        PanelWidget* panel = it->second.first;
+        if ( panel && panel->getGui() ) {
+            panel->notifyGuiClosingPublic();
+        }
+    }
 
     const NodesGuiList allNodes = _nodeGraphArea->getAllActiveNodes();
 

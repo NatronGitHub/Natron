@@ -82,6 +82,7 @@ private:
     std::list<int> _indexesToMove; //< indexes of the control points
     std::list<std::pair<BezierCPPtr, BezierCPPtr> > _selectedPoints, _pointsToDrag;
     BezierShapeStates _shapes; //< the shapes of the points before the move
+    unsigned int _dragCount; //< RotoPaintInteract::dragCount when made: commands of different drags don't merge
 };
 
 
@@ -132,6 +133,7 @@ private:
     std::list<RotoDrawableItemPtr> _selectedCurves;
     std::list<std::pair<BezierCPPtr, BezierCPPtr> > _selectedPoints;
     BezierShapeStates _shapes; //< the shapes of the points before the transform
+    unsigned int _dragCount; //< RotoPaintInteract::dragCount when made: commands of different drags don't merge
 };
 
 class AddPointUndoCommand
@@ -299,7 +301,8 @@ public:
                            double time,
                            const BezierCPPtr & cp,
                            bool left,
-                           bool breakTangents);
+                           bool breakTangents,
+                           bool symmetric = false);
 
     virtual ~MoveTangentUndoCommand();
 
@@ -321,6 +324,8 @@ private:
     BezierShapeStates _shapes; //< the shape of the point before the move
     bool _left;
     bool _breakTangents;
+    bool _symmetric; //< both tangents move, by opposite amounts, as when a point is drawn
+    unsigned int _dragCount; //< RotoPaintInteract::dragCount when made: commands of different drags don't merge
 };
 
 
@@ -335,7 +340,8 @@ public:
                               double dx,
                               double dy,
                               const std::pair<BezierCPPtr, BezierCPPtr> & point,
-                              double time);
+                              double time,
+                              bool allPoints);
 
     virtual ~MoveFeatherBarUndoCommand();
 
@@ -352,7 +358,9 @@ private:
     double _time; //< the time at which the change was made
     BezierPtr _curve;
     std::pair<BezierCPPtr, BezierCPPtr> _newPoint;
+    bool _allPoints; //< every feather point of the shape moves as far along its feather bar (Shift held)
     BezierShapeStates _shapes; //< the shape of the point before the move
+    unsigned int _dragCount; //< RotoPaintInteract::dragCount when made: commands of different drags don't merge
 };
 
 
@@ -443,6 +451,7 @@ private:
     std::list<SmoothCuspCurveData> curves;
     std::pair<double, double> _pixelScale;
     BezierShapeStates _shapes; //< the shapes before the smooth or cusp
+    unsigned int _dragCount; //< RotoPaintInteract::dragCount when made: commands of different drags don't merge
 };
 
 

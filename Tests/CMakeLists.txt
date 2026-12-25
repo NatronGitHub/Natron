@@ -51,6 +51,7 @@ set(Tests_SOURCES
     InOrderRender_Test.cpp
     InputImagesLookup_Test.cpp
     KnobChangeOnAnotherThread_Test.cpp
+    KnobChoiceOptionCompat_Test.cpp
     KnobCopy_Test.cpp
     KnobDimensionRange_Test.cpp
     KnobDimensionsChange_Test.cpp
@@ -59,6 +60,7 @@ set(Tests_SOURCES
     KnobInvalidExpression_Test.cpp
     KnobLockOrder_Test.cpp
     KnobNonAnimatingKeys_Test.cpp
+    KnobPluginEnabled_Test.cpp
     KnobRename_Test.cpp
     KnobFile_Test.cpp
     KnobHolderCreateKnob_Test.cpp
@@ -120,6 +122,7 @@ set(Tests_SOURCES
     OfxLogHook_Test.cpp
     OfxMultiThreadSuite_Test.cpp
     OfxMultiplePAR_Test.cpp
+    OfxPageSecret_Test.cpp
     OfxParamKeys_Test.cpp
     OfxParamAnimating_Test.cpp
     OfxParamNormalisedDefault_Test.cpp
@@ -179,6 +182,7 @@ set(Tests_SOURCES
     ProjectObsoleteParams_Test.cpp
     ProjectPythonRoundTrip_Test.cpp
     PythonExpressionScope_Test.cpp
+    ReadNodeDecoderCreation_Test.cpp
     ReadNodeInputs_Test.cpp
     ReadNodeOverlay_Test.cpp
     ReadWriteDecoderChoice_Test.cpp
@@ -327,9 +331,23 @@ add_test(NAME TestsOfxCacheCorrupt COMMAND ${CMAKE_COMMAND}
     "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-corrupt"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/OfxCacheCorrupt.cmake")
 # not at the same time as TestsOfxCache (ctest -j), which reads the cache that this test copies: a rewrite of the
-# cache (OfxHost::writeOFXCache() removes the file, then writes it) would make the copy fail
+# cache (OfxHost::writeOFXCache() replaces the file) would make the copy fail
 set_tests_properties(TestsOfxCache TestsOfxCacheCorrupt PROPERTIES RESOURCE_LOCK NatronTestsOfxCache)
 set_tests_properties(TestsOfxCacheCorrupt PROPERTIES FIXTURES_REQUIRED OfxPluginCache)
+# The OFX plug-in cache is written without a temporary folder, and one that can't be written is reported (see
+# OfxCacheWrite.cmake). Its own caches: it scans all the plug-ins, twice.
+add_test(NAME TestsOfxCacheWrite COMMAND ${CMAKE_COMMAND}
+    "-DTESTS=$<TARGET_FILE:Tests>"
+    "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-write"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/OfxCacheWrite.cmake")
+set_tests_properties(TestsOfxCacheWrite PROPERTIES TIMEOUT 600)
+# The OFX plug-in cache is written again before Natron quits when a binary declined the host after the scan (see
+# OfxCacheDecline.cmake). Its own caches.
+add_test(NAME TestsOfxCacheDecline COMMAND ${CMAKE_COMMAND}
+    "-DTESTS=$<TARGET_FILE:Tests>"
+    "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-decline"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/OfxCacheDecline.cmake")
+set_tests_properties(TestsOfxCacheDecline PROPERTIES TIMEOUT 600)
 
 # RotoRenderTest.FullScaleThenDownscaleBgStartsOnOddPixel (#2199) checks that memory is cleared before it is read: with
 # the allocator filling new memory with garbage (macOS: MallocScribble; Linux glibc: MALLOC_PERTURB_), it fails without
@@ -544,18 +562,21 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME RendererQuitTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_quit_test.py $<TARGET_FILE:NatronRenderer>)
     set_tests_properties(RendererQuitTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 660)
-    # sys.exit() in a NatronRenderer script, or at the -t prompt, unloads the OFX plug-ins once (#1557)
+    # sys.exit() in a NatronRenderer script, or at the -t prompt, unloads the OFX plug-ins once (#1557); a plug-in
+    # directory on the path twice (as "<dir>/." or through a symbolic link) loads them once (#2863). Seven runs.
     add_test(NAME RendererExitUnloadTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_exit_unload_test.py
                 $<TARGET_FILE:NatronRenderer> "${NATRON_TESTS_OFX_PLUGIN_DIR}")
-    set_tests_properties(RendererExitUnloadTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 660)
+    set_tests_properties(RendererExitUnloadTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 840)
     # a node deleted during an app.render() of NatronRenderer, whose effect is released on a render thread, is destroyed
     # before the plug-ins are unloaded, and NatronRenderer exits normally (#2240); a deleted Write node's render is
-    # aborted, without running its callbacks (#2524). Three runs of at most 130 s.
+    # aborted, without running its callbacks (#2524); a Group deleted with a render of its Write queued refuses that
+    # render and releases its app.render(), and so does a project closed while natron.quit() stops the render (#3064).
+    # Five runs of at most 130 s.
     add_test(NAME RendererDeleteDuringRenderTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_delete_during_render_test.py
                 $<TARGET_FILE:NatronRenderer> "${NATRON_TESTS_OFX_PLUGIN_DIR}")
-    set_tests_properties(RendererDeleteDuringRenderTest PROPERTIES TIMEOUT 420)
+    set_tests_properties(RendererDeleteDuringRenderTest PROPERTIES TIMEOUT 660)
     # --cache-dir: the cache version of the folder is in the folder (written, compared, the caches restored or
     # cleared), never in the preferences (#2276)
     add_test(NAME RendererCacheDirTest
@@ -615,6 +636,11 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME RendererSettingsTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_settings_test.py $<TARGET_FILE:NatronRenderer>)
     set_tests_properties(RendererSettingsTest PROPERTIES TIMEOUT 360)
+    # preferences that select an OpenColorIO configuration that is not installed (blender, saved by Natron 2.5):
+    # NatronRenderer prints one warning line at each start, not the full message of the user interface (#3165)
+    add_test(NAME RendererOcioWarningTest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_ocio_warning_test.py $<TARGET_FILE:NatronRenderer>)
+    set_tests_properties(RendererOcioWarningTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 660)
     # App.projectFileHasGuiData() and App.projectLoadedWithErrors() in NatronRenderer
     add_test(NAME ProjectLoadInfoTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_project_load_info_test.py $<TARGET_FILE:NatronRenderer>)
@@ -737,12 +763,13 @@ if(TEST gui.callbacks_natron25_copies)
 endif()
 # the PyPlug that test_pyplug_export_version.py exports (#1527), the one that test_graph_par_reformat.py
 # creates with the Tab dialog, the one that test_paste_pyplug_inner_edits.py copies (#2541), the ones whose Roto
-# nodes test_roto_pyplug_base_layer_removed.py empties (#2540), and the one that test_paste_pyplug_log_wording.py and
-# test_paste_pyplug_inner_expressions.py paste (#3029)
+# nodes test_roto_pyplug_base_layer_removed.py empties (#2540), the one that test_paste_pyplug_log_wording.py and
+# test_paste_pyplug_inner_expressions.py paste (#3029), the one with a secret page that test_page_secret_tab.py
+# opens, and the one with OpenColorIO nodes of test_load_report_ocio.py and test_pyplug_ocio_queued_values.py
 if(TEST gui.pyplug_export_version)
     set_property(TEST gui.pyplug_export_version gui.graph_par_reformat gui.paste_pyplug_inner_edits
-        gui.roto_pyplug_base_layer_removed gui.paste_pyplug_log_wording gui.paste_pyplug_inner_expressions APPEND
-        PROPERTY ENVIRONMENT
+        gui.roto_pyplug_base_layer_removed gui.paste_pyplug_log_wording gui.paste_pyplug_inner_expressions
+        gui.page_secret_tab gui.load_report_ocio gui.pyplug_ocio_queued_values APPEND PROPERTY ENVIRONMENT
         "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
 endif()
 # splitting a pane with an OpenGL view in it gives no OpenGL error: an incomplete framebuffer (Qt's warning),
@@ -797,6 +824,7 @@ set_tests_properties(headless.node_naming headless.layer_passthrough headless.wr
 set_tests_properties(headless.node_creation_linear PROPERTIES RUN_SERIAL TRUE LABELS "headless;perf")
 # the PyPlugs of the tests
 set_property(TEST headless.pyplug_rebound_app headless.unsaved_project_path headless.roto_pyplug_2_5 headless.pyplug_inner_values
+    headless.pyplug_ocio_config
     headless.connect_par_reformat headless.callbacks_natron25 headless.project_relative_paths
     headless.table_value_malformed
     APPEND PROPERTY ENVIRONMENT

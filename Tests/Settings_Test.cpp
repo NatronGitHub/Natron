@@ -29,12 +29,16 @@
 #include <list>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtCore/QProcess>
+#include <QtCore/QStringList>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QSettings>
 #include <QtCore/QStandardPaths>
@@ -349,6 +353,37 @@ TEST(Settings, MissingSavedOcioConfigIsKeptAndReported)
         EXPECT_TRUE( message.contains(used) ) << message.toStdString(); // the configuration used meanwhile
     }
     EXPECT_EQ( !settings->isOcioSetByEnvironment(), settings->isMissingOcioConfigReported() );
+    // the one line that NatronRenderer prints at each start (#3165): the same facts, without a newline
+    {
+        const QString line = settings->getMissingOcioConfigLine();
+        EXPECT_FALSE( line.contains( QLatin1Char('\n') ) ) << line.toStdString();
+        EXPECT_TRUE( line.contains( QString::fromUtf8("\"blender\"") ) ) << line.toStdString();
+        EXPECT_TRUE( line.contains( QString::fromUtf8("https://github.com/NatronGitHub/OpenColorIO-Configs/releases/download/") ) ) << line.toStdString();
+        EXPECT_TRUE( line.contains( QString::fromUtf8("OCIO environment variable") ) ) << line.toStdString();
+        EXPECT_TRUE( line.contains( QString::fromUtf8("\"Custom config\"") ) ) << line.toStdString();
+        EXPECT_TRUE( line.contains( used.isEmpty() ? QString::fromUtf8("no configuration is used") : used ) ) << line.toStdString();
+    }
+    // another configuration that is not installed: no download address
+    {
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        qsettings.setValue( QString::fromUtf8("ocioConfig"), QString::fromUtf8("aces_1.0.3") );
+    }
+    settings->restoreKnobsFromSettings(knobs);
+    ASSERT_EQ( std::string("aces_1.0.3"), settings->getMissingOcioConfig() );
+    {
+        const QString line = settings->getMissingOcioConfigLine();
+        EXPECT_FALSE( line.contains( QLatin1Char('\n') ) ) << line.toStdString();
+        EXPECT_TRUE( line.contains( QString::fromUtf8("\"aces_1.0.3\"") ) ) << line.toStdString();
+        EXPECT_FALSE( line.contains( QString::fromUtf8("https://") ) ) << line.toStdString();
+        EXPECT_TRUE( line.contains( QString::fromUtf8("OCIO environment variable") ) ) << line.toStdString();
+        EXPECT_TRUE( line.contains( QString::fromUtf8("\"Custom config\"") ) ) << line.toStdString();
+    }
+    {
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        qsettings.setValue( QString::fromUtf8("ocioConfig"), QString::fromUtf8("blender") );
+    }
+    settings->restoreKnobsFromSettings(knobs);
+    ASSERT_EQ( std::string("blender"), settings->getMissingOcioConfig() );
     // saving it (as Natron does when the preferences are saved) keeps it
     settings->saveSettings(knobs, false, false);
     EXPECT_EQ( QString::fromUtf8("blender"), savedOcioConfig() );
@@ -702,6 +737,359 @@ TEST(ProjectPaths, FixFilePathToTheNewProjectFolder)
     EXPECT_EQ("[Name]/x", other);
 }
 
+// A link at link to the folder target: a symbolic link, or on Windows a symbolic link or else a junction, which needs
+// no privilege (QFile::link() makes a .lnk shortcut there, which is no link for the file system).
+static bool
+makeFolderLink(const QString& target,
+               const QString& link)
+{
+#ifdef __NATRON_WIN32__
+    // a symbolic link where the system allows it (Developer Mode, or the privilege), else a junction
+    for (const char * kind : { "/D", "/J" }) {
+        if ( QProcess::execute( QString::fromUtf8("cmd.exe"),
+                                QStringList() << QString::fromUtf8("/c") << QString::fromUtf8("mklink") << QString::fromUtf8(kind)
+                                << QDir::toNativeSeparators(link) << QDir::toNativeSeparators(target) ) == 0 ) {
+            return true;
+        }
+    }
+
+    return false;
+#else
+
+    return QFile::link(target, link);
+#endif
+}
+
+// #3097: symbolic links and [Project]. A path in the project's folder as written stays as written, through any link;
+// only a path that is not in it is compared with the folder with the links of both resolved. The auto-fix of relative
+// paths at a Save As (fixFilePath()) resolved the links of an existing file (canonicalizePath()) and compared it with
+// the folder as written, and "Make relative to project" a path whose links were resolved ("Make absolute", a file
+// dialog): with the folder reached through a link, [Project]/a.pfm was saved as [Project]/../../real/p/a.pfm (on
+// macOS, every temporary folder: /var is a link to /private/var, and headless.project_relative_paths saved
+// [Project]/../../../../../../../private/var/folders/.../in.pfm); through a link in the folder, the link's target
+// replaced it ([Project]/v002/a.pfm for [Project]/latest/a.pfm), also out of the folder ([Project]/../store/b.pfm).
+TEST(ProjectPaths, SymbolicLinks)
+{
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    ProjectPathVariablesGuard variables(project);
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString root = QDir( tmpDir.path() ).canonicalPath();
+    for (const char * folder : { "real/p/v002", "real/q", "store", "deep" }) {
+        ASSERT_TRUE( QDir(root).mkpath( QString::fromUtf8(folder) ) ) << folder;
+    }
+    for (const char * file : { "real/p/a.pfm", "real/p/v002/a.pfm", "store/b.pfm", "real/v.pfm", "v.pfm" }) {
+        ASSERT_TRUE( NatronTest::writeFile( root + QLatin1Char('/') + QString::fromUtf8(file), QByteArray("x") ) ) << file;
+    }
+    // link -> real (the project's folder reached through a link), real/p/latest -> real/p/v002 (a link in the folder),
+    // real/p/plates -> store (a link out of the folder), deep/link2 -> real (a link at another depth than its target),
+    // cur -> real/p (a folder reached through a link whose parent is another folder);
+    // removed before the temporary folder (a junction itself, not the files it points to)
+    struct Links
+    {
+        std::vector<QString> made;
+        ~Links()
+        {
+            for (std::vector<QString>::const_reverse_iterator it = made.rbegin(); it != made.rend(); ++it) {
+#ifdef __NATRON_WIN32__
+                QDir().rmdir(*it);
+#else
+                QFile::remove(*it);
+#endif
+            }
+        }
+    } links;
+    const char* const linkTargets[][2] = { { "real", "link" }, { "real/p/v002", "real/p/latest" }, { "store", "real/p/plates" }, { "real", "deep/link2" },
+        { "real/p", "cur" }
+    };
+    for (const auto& l : linkTargets) {
+        const QString link = root + QLatin1Char('/') + QString::fromUtf8(l[1]);
+        const bool made = makeFolderLink(root + QLatin1Char('/') + QString::fromUtf8(l[0]), link);
+#ifdef __NATRON_WIN32__
+        if (!made) {
+            NatronTest::skip( std::string("cmd.exe /c mklink made no link nor junction ") + l[1] + " -> " + l[0] );
+
+            return;
+        }
+#else
+        ASSERT_TRUE(made) << l[1] << " -> " << l[0];
+#endif
+        links.made.push_back(link);
+    }
+    const std::string bare("[" NATRON_PROJECT_ENV_VAR_NAME "]");
+    const std::string folder = root.toStdString() + "/link/p";
+    // the folder with its links resolved (real/p)
+    const std::string resolved = QFileInfo( QString::fromStdString(folder) ).canonicalFilePath().toStdString();
+    ASSERT_FALSE( resolved.empty() );
+#ifdef __NATRON_WIN32__
+    if (resolved == folder) {
+        NatronTest::skip("QFileInfo::canonicalFilePath() resolves no link made by mklink here: no path has its links resolved");
+
+        return;
+    }
+#endif
+    ASSERT_NE(folder, resolved);
+    variables.set(NATRON_PROJECT_ENV_VAR_NAME, folder);
+
+    // the auto-fix, in the same folder and in the folder as its link's target names it
+    const struct
+    {
+        std::string filePath, newProjectPath, expected;
+    } fixes[] = {
+        { bare + "/a.pfm", folder, bare + "/a.pfm" }, // 1. the folder reached through a link
+        { bare + "/a.pfm", resolved, bare + "/a.pfm" },
+        { bare + "/latest/a.pfm", folder, bare + "/latest/a.pfm" }, // 2. a file through a link in the folder
+        { bare + "/plates/b.pfm", folder, bare + "/plates/b.pfm" }, // 3. a link out of the folder
+        { bare + "/renders/v1/out.exr", folder, bare + "/renders/v1/out.exr" }, // 4. a file to write, in new folders
+    };
+    for (const auto& c : fixes) {
+        std::string filePath = c.filePath;
+        EXPECT_TRUE( project->fixFilePath(NATRON_PROJECT_ENV_VAR_NAME, c.newProjectPath, filePath) ) << c.filePath;
+        EXPECT_EQ(c.expected, filePath) << c.filePath << " to " << c.newProjectPath;
+    }
+
+    // "Make relative to project", of paths as written and of paths whose links are resolved
+    const struct
+    {
+        std::string path, expected;
+    } cases[] = {
+        { folder + "/a.pfm", bare + "/a.pfm" }, // 1.
+        { resolved + "/a.pfm", bare + "/a.pfm" },
+        { folder + "/latest/a.pfm", bare + "/latest/a.pfm" }, // 2.
+        { folder + "/plates/b.pfm", bare + "/plates/b.pfm" }, // 3.
+        { folder + "/renders/v1/out.exr", bare + "/renders/v1/out.exr" }, // 4.
+        { resolved + "/renders/v1/out.exr", bare + "/renders/v1/out.exr" },
+    };
+    for (const auto& c : cases) {
+        std::string path = c.path;
+        project->makeRelativeToProject(path);
+        EXPECT_EQ(c.expected, path) << c.path;
+    }
+    // "Make absolute" then "Make relative to project": back to the path as it was, through its links
+    std::string path;
+    for (const char * file : { "/a.pfm", "/latest/a.pfm", "/plates/b.pfm" }) {
+        path = bare + file;
+        project->makeAbsolute(path);
+        EXPECT_EQ(folder + file, path);
+        project->makeRelativeToProject(path);
+        EXPECT_EQ(bare + file, path);
+    }
+    // a folder written with its links resolved, files through the link: the rest as written
+    const struct
+    {
+        std::string path, expected;
+    } toResolved[] = {
+        { folder + "/a.pfm", bare + "/a.pfm" }, // 1.
+        { folder + "/latest/a.pfm", bare + "/latest/a.pfm" }, // 2.
+        { folder + "/plates/b.pfm", bare + "/plates/b.pfm" }, // 3.
+        { folder + "/renders/v1/out.exr", bare + "/renders/v1/out.exr" }, // 4.
+        { folder, bare },
+    };
+    for (const auto& c : toResolved) {
+        path = c.path;
+        Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, resolved, path);
+        EXPECT_EQ(c.expected, path) << c.path;
+    }
+    // the file keeps its own links: from a folder with none, the path through the file's links as written
+    path = folder + "/a.pfm";
+    Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, root.toStdString() + "/store", path);
+    EXPECT_EQ(bare + "/../link/p/a.pfm", path);
+    // a file out of a folder reached through a link at another depth than its target (deep/link2/p is real/p): the
+    // relative path names the file, as the system finds it (on macOS and Linux, ".." after a link to a folder is the
+    // parent of its target; Windows removes "name\.." as text), also a file with ".."
+    const std::string deep = root.toStdString() + "/deep/link2/p";
+    const std::string outOfDeep[] = {
+        root.toStdString() + "/store/b.pfm", root.toStdString() + "/link/p/plates/b.pfm", root.toStdString() + "/deep/../store/b.pfm",
+    };
+    for (const std::string& file : outOfDeep) {
+        path = file;
+        Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, deep, path);
+        ASSERT_EQ( 0u, path.find(bare + "/") ) << file << " gave " << path;
+        const QString named = QString::fromStdString( deep + path.substr( bare.size() ) );
+        const QString expected = QFileInfo( QString::fromStdString(file) ).canonicalFilePath();
+        EXPECT_EQ( expected.toStdString(), QFileInfo(named).canonicalFilePath().toStdString() ) << file << " gave " << path;
+    }
+
+    // the save of an absolute value through the project path of its folder (findReplaceVariable()): a project saved
+    // through a relative path has the working directory's form of its folder, which the system gives with its links
+    // resolved (macOS: headless.project_relative_paths saved [Project]/abs.pfm and [Inside] as /var/folders/...)
+    const std::string store = root.toStdString() + "/store";
+    const struct
+    {
+        std::string project, path, expected;
+    } saves[] = {
+        { resolved, folder + "/a.pfm", bare + "/a.pfm" }, // 1.
+        { folder, resolved + "/a.pfm", bare + "/a.pfm" },
+        { resolved, folder + "/latest/a.pfm", bare + "/latest/a.pfm" }, // 2., the link kept as written
+        { resolved, folder + "/plates/b.pfm", bare + "/plates/b.pfm" }, // 3.
+        { folder, folder + "/latest/a.pfm", bare + "/latest/a.pfm" }, // as written
+        { folder, folder + "/plates/b.pfm", bare + "/plates/b.pfm" }, // 3., in [Project] as written, not [Store]
+        { resolved, folder + "/renders/v1/out.exr", bare + "/renders/v1/out.exr" }, // 4.
+        { resolved + "/", folder + "/a.pfm", bare + "a.pfm" }, // a folder with its separator
+        { resolved, root.toStdString() + "/elsewhere/x.exr", root.toStdString() + "/elsewhere/x.exr" }, // in no folder
+    };
+    for (const auto& c : saves) {
+        std::map<std::string, std::string> env;
+        env[NATRON_PROJECT_ENV_VAR_NAME] = c.project;
+        env["Store"] = store;
+        std::string saved = c.path;
+        Project::findReplaceVariable(env, saved);
+        EXPECT_EQ(c.expected, saved) << c.path << " with [Project] = " << c.project;
+    }
+    // project paths in one another ([Sub] is [Project]/v002), both written in one form, and a path in none as written,
+    // in the other form: the longest folder once resolved, as for a path written as they are
+    const struct
+    {
+        std::string projectFolder, path, expected;
+    } nested[] = {
+        { resolved, folder + "/v002/a.pfm", "[Sub]/a.pfm" },
+        { resolved, folder + "/latest/a.pfm", bare + "/latest/a.pfm" },
+        { resolved, resolved + "/v002/a.pfm", "[Sub]/a.pfm" },
+        { folder, resolved + "/v002/a.pfm", "[Sub]/a.pfm" },
+        { folder, resolved + "/a.pfm", bare + "/a.pfm" },
+    };
+    for (const auto& c : nested) {
+        std::map<std::string, std::string> env;
+        env[NATRON_PROJECT_ENV_VAR_NAME] = c.projectFolder;
+        env["Sub"] = c.projectFolder + "/v002";
+        std::string saved = c.path;
+        Project::findReplaceVariable(env, saved);
+        EXPECT_EQ(c.expected, saved) << c.path << " with [Project] = " << c.projectFolder;
+    }
+    // another letter case, where the disk ignores it (macOS and Windows by default): on macOS the folder once
+    // resolved, which QFileInfo::canonicalFilePath() gives as the disk writes it; on Windows, where Qt 5 keeps the
+    // letter case as written, a full path, as on Linux, where it is another folder
+    const QString otherCase = root + QString::fromUtf8("/REAL/P/a.pfm");
+    if ( QFileInfo(otherCase).exists() ) {
+        std::cout << "ProjectPaths.SymbolicLinks: another letter case names the same file here: checked" << std::endl;
+        std::map<std::string, std::string> env;
+        env[NATRON_PROJECT_ENV_VAR_NAME] = resolved;
+        std::string saved = otherCase.toStdString();
+        Project::findReplaceVariable(env, saved);
+#ifdef __NATRON_OSX__
+        EXPECT_EQ(bare + "/a.pfm", saved);
+#else
+        EXPECT_EQ(otherCase.toStdString(), saved);
+#endif
+    } else {
+        std::cout << "ProjectPaths.SymbolicLinks: another letter case names another file here: not checked" << std::endl;
+    }
+    // a path with "..": matched only as written, as the save keeps it (after a link ".." is the parent of the link's
+    // target on macOS and Linux, but removed as text on Windows)
+    {
+        std::map<std::string, std::string> env;
+        env[NATRON_PROJECT_ENV_VAR_NAME] = resolved;
+        const std::string throughParent = root.toStdString() + "/deep/link2/p/../../store/b.pfm";
+        std::string saved = throughParent;
+        Project::findReplaceVariable(env, saved);
+        EXPECT_EQ(throughParent, saved);
+    }
+    // a save in the project's folder written with its links resolved (a save through a relative path, from the
+    // working directory): the same folder, whose values are saved as they are, and through it
+    const SavedPathFolders here = savedPathFolders( *project, resolved );
+    for (const std::string& value : { bare + "/latest/a.pfm", folder + "/latest/a.pfm", resolved + "/latest/a.pfm" }) {
+        EXPECT_EQ( bare + "/latest/a.pfm", filePathToSave(here, value) ) << value;
+    }
+    // the auto-fix of a value with ".." through a project folder reached through a link (cur -> real/p): it names the
+    // same file from the new folder ([Project]/../v.pfm is real/v.pfm on macOS and Linux, v.pfm on Windows, which
+    // removes "cur\.." as text), also a file not written yet and a sequence's pattern (the folder up to the last ".."
+    // resolved), and keeps a link after it (real/p/latest)
+    const std::string cur = root.toStdString() + "/cur";
+    variables.set(NATRON_PROJECT_ENV_VAR_NAME, cur);
+    std::string filePath = bare + "/../v.pfm";
+    EXPECT_TRUE( project->fixFilePath(NATRON_PROJECT_ENV_VAR_NAME, store, filePath) );
+    ASSERT_EQ( 0u, filePath.find(bare + "/") ) << filePath;
+    const QString named = QFileInfo( QString::fromStdString(cur + "/../v.pfm") ).canonicalFilePath();
+#ifdef __NATRON_WIN32__
+    ASSERT_EQ( QFileInfo( root + QString::fromUtf8("/v.pfm") ).canonicalFilePath().toStdString(), named.toStdString() );
+#else
+    ASSERT_EQ( QFileInfo( root + QString::fromUtf8("/real/v.pfm") ).canonicalFilePath().toStdString(), named.toStdString() );
+#endif
+    const QString fixedFile = QString::fromStdString( store + filePath.substr( bare.size() ) );
+    EXPECT_EQ( named.toStdString(), QFileInfo(fixedFile).canonicalFilePath().toStdString() ) << filePath;
+#ifdef __NATRON_WIN32__
+    const std::string up = bare + "/..";
+#else
+    const std::string up = bare + "/../real";
+#endif
+    const std::pair<std::string, std::string> afterParent[] = {
+        { bare + "/../renders/out.exr", up + "/renders/out.exr" },
+        { bare + "/../v.####.pfm", up + "/v.####.pfm" },
+        { bare + "/../p/latest/a.pfm", up + "/p/latest/a.pfm" },
+        { bare + "/missing/../v.pfm", bare + "/../cur/v.pfm" }, // its folders up to ".." don't exist: read as text
+    };
+    for (const auto& c : afterParent) {
+        filePath = c.first;
+        EXPECT_TRUE( project->fixFilePath(NATRON_PROJECT_ENV_VAR_NAME, store, filePath) );
+        EXPECT_EQ(c.second, filePath) << c.first;
+    }
+    // a link in the folders that the folder and the file share (link -> real): the path through the shared folder,
+    // not through the root, for the folder, a Save As to a sibling folder, and a folder that doesn't exist yet
+    path = root.toStdString() + "/link/v.pfm";
+    Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, folder, path);
+    EXPECT_EQ(bare + "/../v.pfm", path);
+    variables.set(NATRON_PROJECT_ENV_VAR_NAME, folder);
+    path = bare + "/a.pfm";
+    EXPECT_TRUE( project->fixFilePath(NATRON_PROJECT_ENV_VAR_NAME, root.toStdString() + "/link/q", path) );
+    EXPECT_EQ(bare + "/../p/a.pfm", path);
+    path = root.toStdString() + "/link/v.pfm";
+    Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, root.toStdString() + "/link/new2", path);
+    EXPECT_EQ(bare + "/../v.pfm", path);
+    // also for a folder with ".." (link/p/v002/.. is real/p) and a file whose folders up to ".." don't exist
+    path = root.toStdString() + "/link/v.pfm";
+    Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, folder + "/v002/..", path);
+    EXPECT_EQ(bare + "/../v.pfm", path);
+    path = root.toStdString() + "/link/missing/../v.pfm";
+    Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, folder, path);
+    EXPECT_EQ(bare + "/../v.pfm", path);
+    // a folder whose ".." follows a link (cur -> real/p): cur/.. is real on macOS and Linux, root on Windows
+    path = root.toStdString() + "/v.pfm";
+    Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, cur + "/..", path);
+#ifdef __NATRON_WIN32__
+    EXPECT_EQ(bare + "/v.pfm", path);
+#else
+    EXPECT_EQ(bare + "/../v.pfm", path);
+#endif
+    // to a folder that doesn't exist yet: through its deepest existing folder, resolved, as the file
+    path = folder + "/../new/a.pfm";
+    Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, root.toStdString() + "/link/new", path);
+    EXPECT_EQ(bare + "/a.pfm", path);
+    path = root.toStdString() + "/store/x.exr";
+    Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, root.toStdString() + "/deep/link2/new", path);
+#ifdef __NATRON_WIN32__
+    EXPECT_EQ(bare + "/../../../store/x.exr", path); // (Windows removes "link2\.." as text)
+#else
+    EXPECT_EQ(bare + "/../../store/x.exr", path); // deep/link2/new/.. is real
+#endif
+}
+
+// #3097: a path on a share that can't be reached (RFC 2606's .invalid, which no name service resolves) is in no
+// project path, and is saved as written: the walk up its folders stops at the share's root, not at the root of the
+// current drive (Windows)
+TEST(ProjectPaths, UnreachableShare)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const std::string folder = QDir( tmpDir.path() ).canonicalPath().toStdString();
+    const std::string share("//natron-test.invalid/share/a.exr");
+    std::map<std::string, std::string> env;
+    env[NATRON_PROJECT_ENV_VAR_NAME] = folder;
+    std::string saved = share;
+    Project::findReplaceVariable(env, saved);
+    EXPECT_EQ(share, saved);
+#ifdef __NATRON_WIN32__
+    // nor in the root of the current drive, which "/" names on Windows
+    env[NATRON_PROJECT_ENV_VAR_NAME] = QFileInfo( QString::fromUtf8("/") ).canonicalFilePath().toStdString();
+    saved = share;
+    Project::findReplaceVariable(env, saved);
+    EXPECT_EQ(share, saved) << "with [Project] = " << env[NATRON_PROJECT_ENV_VAR_NAME];
+    // no relative path from the folder's drive
+    saved = share;
+    Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, folder, saved);
+    EXPECT_EQ(share, saved);
+#endif
+}
+
 // #3097: a save writes a file parameter's absolute value in the project's folder through [Project], matched as a clean
 // path ("/p/./a.exr" is [Project]/a.exr), but a value with "..", which after a symbolic link to a folder names the
 // parent of the link's target, as written, as 2.5 saved it: removed as text, "latest/.." named another file. So is a
@@ -732,6 +1120,37 @@ TEST(ProjectPaths, SaveKeepsParentFolderNamesAsWritten)
     const SavedPathFolders copyThroughParent = savedPathFolders( *project, projectDir + "/latest/.." );
     EXPECT_EQ( projectDir + "/a.exr", filePathToSave(copyThroughParent, bare + "/a.exr") );
     EXPECT_EQ( projectDir + "/a.exr", filePathToSave(copyThroughParent, projectDir + "/a.exr") );
+    // also when the folder before ".." exists, a link to a folder in the project's (linked -> p/v002): linked/.. is
+    // the project's folder for the system on every OS, but a folder written with ".." is never compared resolved
+    ASSERT_TRUE( QDir(root).mkpath( QString::fromUtf8("p/v002") ) );
+    const QString linked = root + QString::fromUtf8("/p/linked");
+    struct LinkGuard
+    {
+        QString path;
+        ~LinkGuard()
+        {
+            if ( !path.isEmpty() ) {
+#ifdef __NATRON_WIN32__
+                QDir().rmdir(path); // the junction or link itself, before the temporary folder
+#else
+                QFile::remove(path);
+#endif
+            }
+        }
+    } linkGuard;
+    if ( makeFolderLink(root + QString::fromUtf8("/p/v002"), linked) ) {
+        linkGuard.path = linked;
+        const SavedPathFolders copyThroughLink = savedPathFolders( *project, projectDir + "/linked/.." );
+        EXPECT_EQ( projectDir + "/a.exr", filePathToSave(copyThroughLink, bare + "/a.exr") );
+        EXPECT_EQ( projectDir + "/a.exr", filePathToSave(copyThroughLink, projectDir + "/a.exr") );
+    } else {
+#ifdef __NATRON_WIN32__
+        std::cout << "cmd.exe /c mklink made no link nor junction p/linked: the case of an existing folder "
+                     "before \"..\" is not checked here (the missing one above is)" << std::endl;
+#else
+        ADD_FAILURE() << "no symbolic link p/linked -> p/v002";
+#endif
+    }
 
     // a project folder (a project loaded through ".../latest/../x.ntp") or a project path written with "..": the values
     // in its clean folder are saved as typed, not through it

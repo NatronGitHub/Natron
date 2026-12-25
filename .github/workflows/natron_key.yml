@@ -5,11 +5,18 @@ name: Natron build key inputs
 # natron_key_inputs.sh, so that the build gets exactly these plug-in commits (IO_COMMIT, ... of
 # launchBuildMain.sh) and the tests this Natron-Tests commit, and the key recorded with the
 # packages names what was built. Called by macos_x86_64.yml, macos_arm64.yml and
-# build_installer.yml, which never skip (rolling toolchains) and only record the key, adding
-# their own inputs (SDK, package repository, osmesa-install) when they publish. The key of a tag
-# run is never published (only RB-2.6's weekly and manual runs publish one); on a release tag, it
-# has the commits of the plug-ins' Natron-<version> tags, and fails if one is missing (#2051).
+# build_installer.yml. build_installer.yml never skips (rolling toolchains) and only records the
+# key, adding its own inputs (package repository, osmesa-install) when it publishes. The key of a
+# tag run is never published (only RB-2.6's weekly and manual runs publish one); on a release tag,
+# it has the commits of the plug-ins' Natron-<version> tags, and fails if one is missing (#2051).
 # linux_packages.yml computes its key in its own build_key job, which also decides the skip.
+#
+# With macos_arch, the macos job also gives the whole key of that DMG: the common inputs plus
+# sdk.macos-<arch> (the SDK that tools/sdk-pins.txt pins, macos_sdk.sh pin, which macos_dmg.yml
+# builds with) and osmesa (tools/jenkins/macos-release.sh), which macos_dmg_publish.yml records,
+# and decides the skip as linux_packages.yml does: a scheduled run whose key is the one recorded
+# with the newest natron-weekly DMG of that arch (sdk_release.sh unchanged) builds and publishes
+# nothing, and its tests run on that DMG (weekly). A manual run or a tag always builds (#3170).
 on:
   workflow_call:
     inputs:
@@ -21,6 +28,10 @@ on:
         description: 'The Natron-Tests branch, tag or full commit SHA'
         type: string
         default: master
+      macos_arch:
+        description: 'x86_64 or arm64: also give the key of the macOS DMG of that arch, and whether a scheduled run skips its build (empty: no macos job)'
+        type: string
+        default: ''
     outputs:
       inputs:
         description: 'The NAME=VALUE lines'
@@ -42,6 +53,15 @@ on:
       date:
         description: 'The UTC date of the build (YYYYMMDD, at its start), for the dated weekly assets'
         value: ${{ jobs.key.outputs.date }}
+      macos_inputs:
+        description: 'With macos_arch: the NAME=VALUE lines of the DMG key (inputs, plus sdk.macos-<arch> and osmesa)'
+        value: ${{ jobs.macos.outputs.inputs }}
+      macos_skip:
+        description: 'With macos_arch: true if a scheduled run has the key of the newest natron-weekly DMG of that arch (nothing to build)'
+        value: ${{ jobs.macos.outputs.skip }}
+      macos_weekly:
+        description: 'With macos_skip: that natron-weekly DMG (Natron-<branch>-macOS-<arch>-<date>-<commit>, the asset without .dmg)'
+        value: ${{ jobs.macos.outputs.weekly }}
 
 permissions:
   contents: read
@@ -85,3 +105,45 @@ jobs:
           done
           { echo "plugin_commits=${commits# }"; echo "natron_tests=$(input natron_tests)"; echo "date=$(date -u +%Y%m%d)"
             echo "inputs<<EOF_INPUTS"; echo "$inputs"; echo "EOF_INPUTS"; } >> "$GITHUB_OUTPUT"
+
+  macos:
+    needs: key
+    if: inputs.macos_arch != ''
+    runs-on: ubuntu-latest
+    outputs:
+      inputs: ${{ steps.key.outputs.inputs }}
+      skip: ${{ steps.key.outputs.skip }}
+      weekly: ${{ steps.key.outputs.weekly }}
+    steps:
+      # (macos_sdk.sh pin checks the pin against the SDK definition, which reads much of the tree)
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: key
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          ARCH: ${{ inputs.macos_arch }}
+          KEY_INPUTS: ${{ needs.key.outputs.inputs }}
+        run: |
+          # the pinned SDK (macos_sdk.sh pin: fails if it is missing or stale; not in a pipe), as
+          # macos_dmg.yml's resolve job, then the lines that macos_dmg_publish.yml records
+          line=$(.github/workflows/macos_sdk.sh pin "$ARCH"); sdk=${line%% *}
+          tool=.github/workflows/sdk_release.sh
+          printf '%s\n' "$KEY_INPUTS" "sdk.macos-$ARCH=$sdk" \
+            "osmesa=$(sed -n 's/^NATRON_OSMESA_INSTALL_COMMIT=//p' tools/jenkins/macos-release.sh)" > "$RUNNER_TEMP/lines"
+          key=$("$tool" key -i "$RUNNER_TEMP/inputs" < "$RUNNER_TEMP/lines")
+          echo "build key $key:"; cat "$RUNNER_TEMP/inputs"
+          skip=false
+          # "unchanged since <date> (<key>): <build> on natron-weekly", as linux_packages.yml
+          if [ "$EVENT" = schedule ] &&
+             u=$("$tool" unchanged -u '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+' natron-weekly "Natron-$GITHUB_REF_NAME-macOS-$ARCH-" "$key"); then
+            skip=true
+            b=${u##*): }; echo "weekly=${b% on natron-weekly}" >> "$GITHUB_OUTPUT"
+            { echo "### ${u%%): *}): nothing built or published, the tests run on ${b% on natron-weekly}"
+              echo "The build key is the one of the latest natron-weekly macOS $ARCH DMG:"
+              echo; echo '```'; echo "$u"; cat "$RUNNER_TEMP/inputs"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "${u:-}"
+          { echo "skip=$skip"; echo "inputs<<EOF_INPUTS"; cat "$RUNNER_TEMP/inputs"; echo "EOF_INPUTS"; } >> "$GITHUB_OUTPUT"

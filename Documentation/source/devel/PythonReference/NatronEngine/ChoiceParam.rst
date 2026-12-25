@@ -57,10 +57,11 @@ Each option also has a string that identifies it, its ID, which :func:`getOption
 returns, and which a project saves with the value and with each keyframe. When the project is loaded, and when the
 options change, the value and each keyframe get the option of their ID, wherever it is in the menu now. An ID that is
 not an option gets it when it appears, e.g. a layer of an input that is connected later; meanwhile the value or the
-keyframe keeps its index. The menus whose options are known when the project loads, the
-:ref:`StrChoice parameters<choice.strchoice>` and the menus of OpenFX plug-ins whose options have IDs and don't
-change, give the default to a keyframe whose option the plug-in removed, and the keyframe gets its option back if the
-plug-in adds it; the value of a StrChoice parameter gets the default and forgets the removed option. The menus of
+keyframe keeps its index, or gets the default if its index is not an option. The menus of OpenFX plug-ins whose
+options have IDs and don't change do the same when the plug-in removed the option, with a warning when the index is
+not an option; the :ref:`StrChoice parameters<choice.strchoice>` give the default to the value and to each keyframe
+whose option the plug-in removed, with a warning. A keyframe gets its option back if the plug-in adds it; the value of
+a StrChoice parameter forgets the removed option. The menus of
 OpenFX plug-ins whose options have no IDs keep the saved index of the value and of each keyframe, whatever the text
 of its option now. :func:`getValueID()<NatronEngine.ChoiceParam.getValueID>` returns the ID of the value.
 
@@ -406,8 +407,10 @@ or a label, as :func:`setValue(option)<NatronEngine.ChoiceParam.setValue>` takes
 an option that the parameter doesn't have, or, for a StrChoice parameter, a label that several options have, sets no
 keyframe, with a warning. While a PyPlug or a Python project file creates its nodes, an option that a
 StrChoice parameter, or the menu of an OpenFX plug-in whose options have IDs and don't change, doesn't have gives a
-keyframe on the default, with a warning, which gets the option if the plug-in adds it, as in an *.ntp* project. A
+keyframe on the default, with a warning, which gets the option if the plug-in adds it, as in an *.ntp* project whose
+saved index is not an option (a script gives no index). A
 Python project or a PyPlug that Natron 2.6 writes sets the keyframes of these parameters by option ID, with this
-function: it needs Natron 2.6 or later.
+function: it needs Natron 2.6 or later. It writes a keyframe of a menu whose options have IDs and don't change, whose
+option the menu doesn't have, by its index, as Natron 2.5 writes the keyframes of every menu.
 
 .. versionadded:: 2.6

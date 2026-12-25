@@ -1689,6 +1689,15 @@ public:
     // (exportKnobValues())
     void setStateSetByPlugin();
     bool isStateSetByPlugin() const WARN_UNUSED_RETURN;
+    // The enabled state that the plug-in set (an OpenFX plug-in's kOfxParamPropEnabled), for every dimension. Natron
+    // keeps it apart from the state it sets itself, so that the knob gets it back where Natron would otherwise enable
+    // it or give it its default state: when a link to another knob is removed (Unlink, Declone; a link disables the
+    // knob) and when the knob is reset to its default. Emits enabledChanged when the plug-in's state changes, even if
+    // the knob's state doesn't (a linked knob stays disabled), so that the host can follow it (the premult warning of
+    // Node::checkForPremultWarningAndCheckboxes()).
+    void setEnabledByPlugin(bool b);
+    // the enabled state that the plug-in set with setEnabledByPlugin(), or defaultValue if it never set one
+    bool getEnabledByPlugin(bool defaultValue) const WARN_UNUSED_RETURN;
     virtual void setIsFrozen(bool frozen) OVERRIDE FINAL;
     virtual void setDirty(bool d) OVERRIDE FINAL;
     virtual void setName(const std::string & name, bool throwExceptions = false) OVERRIDE FINAL;
@@ -1988,6 +1997,34 @@ protected:
 
     void setGuiCurveHasChanged(ViewSpec view, int dimension, bool changed);
     bool hasGuiCurveChanged(ViewSpec view, int dimension) const;
+
+    /**
+     * @brief Whether an edit of the keyframes changes the GUI curve (during a render, or during a render to disk that
+     * listens to this parameter: holdForDiskRender()) rather than the internal one.
+     * Before an edit of the internal curve, the values queued during the last render are set when a set would set
+     * them (setQueuedValuesBeforeKeyframeEdit(), as Knob<T>::setValue()): they are applied after the render, when the
+     * main thread handles Node::dequeueActions(), and would otherwise be applied after the edit (#1955).
+     **/
+    bool useGuiCurveForKeyframeEdit();
+
+    /**
+     * @brief The same for Knob<T>::setKeyFrame() and onKeyFrameSet() (Set Key, a pasted key), which also use the GUI
+     * curve of a knob without a holder.
+     **/
+    bool useGuiCurveForKeyFrameSet();
+
+    /**
+     * @brief Sets the values queued during the last render (dequeueValuesSet()) before an edit of the internal curve,
+     * when a set would set them: not during a render (a parameter without a GUI edits its internal curve then).
+     **/
+    void setQueuedValuesBeforeKeyframeEdit();
+
+    /**
+     * @brief Whether the curve that a keyframe edit changes (the GUI curve if useGuiCurve, see
+     * useGuiCurveForKeyframeEdit(), else the internal one) is animated.
+     **/
+    bool isEditedCurveAnimated(bool useGuiCurve, ViewSpec view, int dimension) const;
+
     void clearExpressionsResultsIfNeeded(std::map<int, Natron::ValueChangedReasonEnum>& modifiedDimensions);
 
     /**
@@ -2396,8 +2433,12 @@ protected:
     // called by a reset to the default (also the one of setDefaultValue()) after it has set the default value
     virtual void onDefaultValueRestored(int /*dimension*/) {}
 
+public:
+
     // the number of values set while they can't be (during a render), which dequeueValuesSet() sets afterwards
     std::size_t getQueuedValuesCount() const;
+
+protected:
 
     // called by dequeueValuesSet() after it has set and evaluated the queuedCount values that were queued
     virtual void onQueuedValuesDequeued(std::size_t /*queuedCount*/) {}
@@ -2535,6 +2576,11 @@ public:
         Natron::ValueChangedReasonEnum reason() const;
 
         bool valueChangesBlocked() const;
+
+        // the holder was told of it already, or never will be (setValue() on the main thread):
+        // dequeueValuesSet() evaluates it without telling the holder
+        bool valueChangeTold() const;
+        void setValueChangeTold();
 
         // the key is on the GUI curve too (addQueuedKeyFrameToGuiCurve())
         bool keyOnGuiCurve() const;
@@ -3076,15 +3122,21 @@ public:
      **/
     void beginChanges();
 
+    // The outermost endChanges() refreshes the metadata, as after a change of a knob that is a metadata slave, for a
+    // change evaluated with its value changes blocked because the holder was told of it already
+    // (Knob<T>::dequeueValuesSet())
+    void requestMetadataRefresh();
+
     // Returns true if at least 1 knob changed handler was called. On another thread than the main one, it closes the
     // bracket there and posts the changes it collected to the main thread, where the knob changed handlers (an OpenFX
     // effect's kOfxActionInstanceChanged, a main-thread action) and the evaluate() must run, and returns true (#2698).
     bool endChanges(bool discardRendering = false);
 
     /**
-     * @brief Handles now, on the main thread, the changes that endChanges() posted to it from other threads. The event
-     * loop handles them; a main thread that waits for something without running its event loop, such as a blocking
-     * render (AppInstance::startWritersRendering()), calls this while it waits.
+     * @brief Handles now, on the main thread, the changes that endChanges() posted to it from other threads, and the
+     * calls that postToMainThread() posted. The event loop handles them; a main thread that waits for something
+     * without running its event loop, such as a blocking render (AppInstance::startWritersRendering()), calls this
+     * while it waits.
      **/
     static void handleChangesPostedToMainThread();
 

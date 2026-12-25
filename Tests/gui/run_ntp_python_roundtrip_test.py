@@ -21,13 +21,22 @@
 
 Usage: run_ntp_python_roundtrip_test.py /path/to/NatronRenderer [options] [project...]
 
-For each project P (.ntp, text or binary, or .py), three NatronRenderer runs,
-each in a new process:
+For each project P (.ntp, text or binary, or .py), NatronRenderer runs, each
+in a new process:
 1. load P and save it as a text .ntp (A): saving after loading normalises it;
 2. load P and save it as Python (P.py, App.saveProjectAsPython());
-3. load P.py and save it as a text .ntp (B).
+3. load P.py and save it as a text .ntp (B);
+4. for a .ntp P saved by Natron 2.5 or older (_saved_before_26()), load A and
+   save it again (A2): the .ntp of Natron 2.6 that step 3 is the Python
+   counterpart of.
 Text saves are deterministic (the ProjectFileFormat.RoundTrip test), so A and
-B must be the same. They are compared as XML trees: nodes and parameters by
+B must be the same. A project of Natron 2.5 or older loads as Natron 2.5 loaded
+it: a menu whose saved option its node doesn't have until an input is connected
+keeps its value (Node::loadKnob()). Natron 2.6 saves it as it saves any menu,
+and its files, .ntp (A) and Python (P.py), restore it as Natron 2.6 restores a
+menu: A2 and B have the same value, which A doesn't. For such a project, a
+difference between A and B where A2 has B's value is printed, and doesn't fail;
+for a project of Natron 2.6, every difference counts. They are compared as XML trees: nodes and parameters by
 name, other list items by position, numbers by value. Only what must differ
 is ignored (see IGNORED_TAGS, IGNORED_PATHS and _normalize_value()). Every
 other difference fails, unless the allowlist has it: each entry names the
@@ -385,6 +394,27 @@ def _run(renderer, env, script, source, output, fmt):
     return "exit status %d" % status, log
 
 
+def _saved_before_26(path):
+    """True if the .ntp at path was saved by Natron 2.5 or older.
+
+    The version is in the first lines of a text .ntp: VersionMajor and
+    VersionMinor since Natron 2.3, the NatronVersion string before ("Natron
+    v2.0.5 ..."), none before Natron 1.0. A binary .ntp is read as one of
+    Natron 2.6 or later, which every difference fails.
+    """
+    with open(path, "rb") as f:
+        head = f.read(4096).decode("latin-1")
+    if "<boost_serialization" not in head:
+        return False
+    major, minor = re.search(r"<VersionMajor>(\d+)<", head), re.search(r"<VersionMinor>(\d+)<", head)
+    if major and minor:
+        return (int(major.group(1)), int(minor.group(1))) < (2, 6)
+    named = re.search(r"<NatronVersion>Natron v(\d+)\.(\d+)", head)
+    if named:
+        return (int(named.group(1)), int(named.group(2))) < (2, 6)
+    return True
+
+
 def check_project(project, label, next_to_project, renderer, env, script, work_dir, allowlist, keep):
     """Runs the three steps on one project and compares A and B.
 
@@ -395,9 +425,9 @@ def check_project(project, label, next_to_project, renderer, env, script, work_d
       renderer: the NatronRenderer command.
       env: its environment.
       script: the path of SAVE.
-      work_dir: a new folder for A and B (and P.py).
+      work_dir: a new folder for A, B and A2 (and P.py).
       allowlist: the Allowlist.
-      keep: the folder where A, B and P.py are copied if they differ, or None.
+      keep: the folder where A, B, A2 and P.py are copied if they differ, or None.
 
     Returns:
       (result, report): result is "pass", "fail" or "skip".
@@ -405,6 +435,7 @@ def check_project(project, label, next_to_project, renderer, env, script, work_d
     os.makedirs(work_dir)
     lines = ["*** %s" % label]
     file_a = os.path.join(work_dir, "A.ntp")
+    file_a2 = os.path.join(work_dir, "A2.ntp")
     file_b = os.path.join(work_dir, "B.ntp")
     if next_to_project:
         stem = os.path.splitext(project)[0]
@@ -413,8 +444,11 @@ def check_project(project, label, next_to_project, renderer, env, script, work_d
         python_file = os.path.join(work_dir, "P.py")
     try:
         differences = None
-        for source, output, fmt in ((project, file_a, "text"), (project, python_file, "python"),
-                                    (python_file, file_b, "text")):
+        steps = [(project, file_a, "text"), (project, python_file, "python"), (python_file, file_b, "text")]
+        reloads_a = not natronrunner.is_python_project(project) and _saved_before_26(project)
+        if reloads_a:
+            steps.append((file_a, file_a2, "text"))
+        for source, output, fmt in steps:
             status, log = _run(renderer, env, script, source, output, fmt)
             if status != "ok":
                 lines.append(log)
@@ -427,16 +461,24 @@ def check_project(project, label, next_to_project, renderer, env, script, work_d
                     return "fail", lines
                 # the Python project doesn't load: a loss, which the allowlist may have
                 differences = [(LOAD_FAILURE_PATH, "the Python project didn't load: %s" % status)]
+        restored_as_26 = set()
         try:
             if differences is None:
-                differences = compare(ET.parse(file_a).getroot(), ET.parse(file_b).getroot())
+                root_b = ET.parse(file_b).getroot()
+                differences = compare(ET.parse(file_a).getroot(), root_b)
+                if reloads_a and differences:
+                    # what A2 has as B has it: restored as Natron 2.6 restores it (see the module docstring)
+                    restored_as_26 = {path for path, _ in differences} - {
+                        path for path, _ in compare(ET.parse(file_a2).getroot(), root_b)}
         except ET.ParseError as e:
             lines.append("FAIL: %s: %s" % (label, e))
             return "fail", lines
         failed = False
         for path, description in differences:
             issue = allowlist.issue(label, path)
-            if issue:
+            if path in restored_as_26:
+                lines.append("  restored as Natron 2.6 restores it, as its .ntp (A2): %s: %s" % (path, description))
+            elif issue:
                 lines.append("  allowed (%s): %s: %s" % (issue, path, description))
             else:
                 lines.append("  %s: %s" % (path, description))
@@ -444,7 +486,7 @@ def check_project(project, label, next_to_project, renderer, env, script, work_d
         if failed and keep:
             keep_dir = os.path.join(keep, re.sub(r"[^\w.-]", "_", label))
             os.makedirs(keep_dir, exist_ok=True)
-            for f in (file_a, file_b, python_file):
+            for f in (file_a, file_a2, file_b, python_file):
                 if os.path.exists(f):
                     shutil.copy(f, keep_dir)
         lines.append("%s: %s" % ("FAIL" if failed else "PASS", label))

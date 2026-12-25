@@ -611,8 +611,9 @@ public:
     /// one of its options keeps the option at that index, and gets option back if the plug-in sets other options while
     /// the node is loaded (restoreSavedOption()); another menu keeps option as its active entry, which the options found
     /// later select (findAndSetOldChoice()), and gets the default value (or the first option) if its value is not one of
-    /// its options.
-    void setMissingOptionFromScript(const ChoiceOption& option);
+    /// its options. A menu that keeps a missing option (appendsMissingOptionAtLoad()) appends it and selects it instead,
+    /// unless appends is false (any script that creates nodes but a Python project's, ChoiceParam::set()).
+    void setMissingOptionFromScript(const ChoiceOption& option, bool appends = true);
     /// Gives the menu back an active entry that a value set has replaced (an undo, a reset: see ChoiceActiveEntryState).
     /// A set queued during a render makes the option of its value the active entry when the render is over: opt then
     /// replaces it again, unless more values were queued after this call, or the value is then other than
@@ -706,6 +707,36 @@ public:
     {
         return _appendsMissingOptionAtLoad;
     }
+
+    /**
+     * @brief Keep the value when the options that the plug-in sets lack the selected option, as Natron 2.5 did, instead
+     * of the default (findAndSetOldChoice()): for a menu of a project of Natron 2.5 or older (Node::loadKnob()), or that
+     * a script other than a Python project's (a PyPlug, a toolset, loadPythonScript()) sets to an option that it lacks
+     * (ChoiceParam::set()). The missing option stays the active entry, which the plug-in's options may have, until
+     * selectOptionAtKeptValue().
+     **/
+    void setKeepsValueOfMissingOption(bool keep);
+
+    /**
+     * @brief On a node whose inputs are connected, once the plug-in has set its options (the end of a project load,
+     * Node::forgetSavedChoiceOptions(), and the plug-in's getClipPreferences action after it): a menu that keeps its
+     * value (setKeepsValueOfMissingOption()) and whose options come from its inputs selects the option at its value
+     * if its option is still missing, as Natron 2.5 rendered it, so that a save keeps that option; a value that is not
+     * an option gets the default; the menu no longer keeps its value. The keyframes whose index a script kept
+     * (keepKeyframeIndex()), or an older file's keyframes on a node loaded without its input (forgetSavedOption()),
+     * follow their options again, and get the default if their index is not an option. If onceOptionsSet, only once
+     * the plug-in has set options while the node's inputs are connected (findAndSetOldChoice()): a plug-in may set
+     * them in another action than getClipPreferences.
+     **/
+    void selectOptionAtKeptValue(bool onceOptionsSet = false);
+
+    /**
+     * @brief The keyframe of dimension at time keeps its index when the options change, as Natron 2.5 kept every
+     * keyframe of a menu, until selectOptionAtKeptValue() on a node whose inputs are connected: for a keyframe that a
+     * PyPlug or a Python project sets by its index while an input of the node is not connected (ChoiceParam), whose
+     * index is that of the option of the plug-in's options for the connected inputs (a layer menu).
+     **/
+    void keepKeyframeIndex(int dimension, double time);
 
     /**
      * @brief index if it is the index of an option, else 0, the first option (for eOptionRestorationIndex: the main
@@ -864,6 +895,10 @@ public:
         return _fixedOptions;
     }
 
+    /// An input of the node of the knob, neither a mask nor optional, is not connected: the options that the plug-in
+    /// sets may still change (#3152)
+    bool hasUnconnectedInput() const;
+
     /**
      * @brief Whether the options are known when a project loads: a StrChoice param
      * (eOptionRestorationExactIDOrDefault), or a menu with option IDs and fixed options (eOptionRestorationMatch,
@@ -971,11 +1006,12 @@ private:
     void restoreOptions(const std::vector<std::string>& optionIDs);
 
     // choiceRestoration(): each keyframe gets the option of its saved ID (keyframeOptionIDs), as the static value does
-    // (choiceRestorationId()). A saved ID that is not an option is kept by the keyframe (_missingKeyframeOptions):
-    // if the options are known when the project loads (a StrChoice param, or hasFixedOptions()), the keyframe gets the
-    // default, with a warning; otherwise (the options may come later, e.g. from the inputs) it keeps the saved index
-    // until they come (remapKeyframeOptions()), or gets the default if that index is not an option, as the static
-    // value. A keyframe without a saved ID (an older file) keeps its index,
+    // (choiceRestorationId()). A saved ID that is not an option is kept by the keyframe (_missingKeyframeOptions),
+    // which, as the static value (choiceRestoration()), keeps the saved index if it is an option and gets the default
+    // otherwise; a keyframe of a StrChoice param, whose value is its option ID, gets the default. If the options are
+    // known when the project loads (a StrChoice param, or hasFixedOptions()), the default comes with a warning;
+    // otherwise (the options may come later, e.g. from the inputs) the keyframe gets its option when they come
+    // (remapKeyframeOptions()). A keyframe without a saved ID (an older file) keeps its index,
     // except in a StrChoice param, where an index that is not an option gives the default, with a warning. The
     // plug-in may set other options while the node loads (restoreSavedOption()): until the load has finished
     // (forgetSavedOption()), those indices are kept, and the keyframe of a menu restored by its saved index
@@ -1008,10 +1044,6 @@ private:
     void eraseMissingKeyframeOption_locked(int dim, double time);
     // MissingKeyframeOption::defaultAtLoadEnd of the keyframe of dim at time
     bool defaultAtLoadEnd_locked(int dim, double time) const;
-
-    // an input of the node of the knob, neither a mask nor optional, is not connected: the options that the plug-in
-    // sets may still change (#3152)
-    bool hasUnconnectedInput() const;
 
     // the curve of the keyframes of dim: the GUI curve on the main thread while the sets are queued (it has their
     // keyframes, addQueuedKeyFrameToGuiCurve()), else the internal curve
@@ -1054,6 +1086,8 @@ private:
     // a menu reset to its default is as a new one: never set if its default is the first option, else set to its
     // default option
     virtual void onDefaultValueRestored(int dimension) OVERRIDE FINAL;
+    // onDefaultValueRestored() on the main thread
+    void restoreDefaultActiveEntry();
     virtual void onQueuedValuesDequeued(std::size_t queuedCount) OVERRIDE FINAL;
     // the value of the first dimension, not a master's
     int getOwnValue();
@@ -1089,6 +1123,13 @@ private:
     // _entriesMutex
     bool _missingAtLoad = false;
     bool _appendsMissingOptionAtLoad = false; // setAppendsMissingOptionAtLoad()
+    bool _keepsValueOfMissingOption = false; // setKeepsValueOfMissingOption(); protected by _entriesMutex
+    // a keyframe keeps its index (keepKeyframeIndex(), forgetSavedOption()) until selectOptionAtKeptValue(); protected
+    // by _entriesMutex
+    bool _hasKeptKeyframeIndices = false;
+    // findAndSetOldChoice() ran while the node's inputs were connected, since the last selectOptionAtKeptValue();
+    // protected by _entriesMutex
+    bool _optionsSetWithInputsConnected = false;
     // the last entry is the missing option that the load appended (appendMissingOptionAtLoad_locked()), and the value
     // that the load restored; protected by _entriesMutex
     bool _missingOptionAppendedAtLoad = false;

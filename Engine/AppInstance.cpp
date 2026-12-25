@@ -26,10 +26,11 @@
 
 #include "AppInstance.h"
 
-#include <algorithm> // std::max, std::find_if
+#include <algorithm> // std::max, std::find_if, std::none_of
 #include <fstream>
+#include <functional> // std::function
 #include <iostream>
-#include <iterator> // std::distance
+#include <iterator> // std::distance, std::size
 #include <atomic>
 #include <limits>
 #include <list>
@@ -95,6 +96,7 @@ CLANG_DIAG_ON(unknown-pragmas)
 #include "Engine/NodeSerialization.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
+#include "Engine/ProjectLoadReport.h"
 #include "Engine/ProcessHandler.h"
 #include "Engine/PythonObjectRef.h"
 #include "Engine/PythonUndoGroup.h"
@@ -184,7 +186,7 @@ struct RenderQueueItem
 };
 
 // The knobs that a Python project's script set, with what it set (AppInstance::KnobSetByScriptEnum bits)
-typedef std::map<KnobIWPtr, int, std::owner_less<KnobIWPtr> > KnobsSetByScript;
+typedef AppInstance::KnobsSetByScript KnobsSetByScript;
 
 // While a Python project's script runs (AppInstance::runPythonProjectScript(), main thread): the Read and Write nodes
 // that it creates itself, not those that the script of a PyPlug or a toolset creates (createNodeFromPythonModule(),
@@ -1762,6 +1764,7 @@ restoreSavedKnobs(const SavedKnobs& saved)
     for (SavedKnobs::const_iterator it = saved.begin(); it != saved.end(); ++it) {
         for (std::list<SavedKnob>::const_iterator k = it->second.begin(); k != it->second.end(); ++k) {
             const KnobIPtr& knob = k->knob;
+            setQueuedValuesBeforeLoad(knob);
             const KnobSerializationPtr read = makeDetachedKnobSerialization(knob); // as the decoder set it
             if (!read) {
                 // an archive error: the knob keeps what the decoder set
@@ -1788,6 +1791,11 @@ restoreSavedKnobs(const SavedKnobs& saved)
                     isChoice->setValue( static_cast<int>( std::distance(options.begin(), found) ) );
                 }
             }
+            if ( (k->setByScript & AppInstance::eKnobSetByScriptValue) ) {
+                // while the node renders, after the values that the plug-in set (also from the file: a Read's frame
+                // range), with the option that the menu now has
+                queueLoadedValues(knob);
+            }
             if ( !(k->setByScript & AppInstance::eKnobSetByScriptValue) ) {
                 knob->cloneAndUpdateGui( readKnob.get() );
             }
@@ -1804,6 +1812,61 @@ restoreSavedKnobs(const SavedKnobs& saved)
         }
         // a label without the text of the node (the file): the node writes it, as when it is loaded (Node::load())
         it->first->restoreSublabel();
+    }
+}
+
+// The parameters of node that a script set (knobsSetByScript): the persistent ones that the plug-in declared, with
+// what the script set in them but their hidden and enabled states, which the plug-in sets (as for the encoders,
+// saveWriteKnobsSetByScript())
+SavedKnobs
+saveKnobsSetByScript(const NodePtr& node,
+                     const KnobsSetByScript& knobsSetByScript,
+                     const std::function<bool(const KnobIPtr&)>& only = nullptr)
+{
+    std::list<SavedKnob> knobs;
+    const KnobsVec& nodeKnobs = node->getKnobs();
+    for (KnobsVec::const_iterator k = nodeKnobs.begin(); k != nodeKnobs.end(); ++k) {
+        const KnobsSetByScript::const_iterator found = knobsSetByScript.find(*k);
+        if ( (found != knobsSetByScript.end() ) && (*k)->isDeclaredByPlugin() && (*k)->getIsPersistent() &&
+             !dynamic_cast<KnobPage*>( k->get() ) && !dynamic_cast<KnobGroup*>( k->get() ) && ( !only || only(*k) ) ) {
+            // (none on an archive error: the knob keeps what the plug-in set)
+            if ( const KnobSerializationPtr copy = makeDetachedKnobSerialization(*k) ) {
+                knobs.push_back( SavedKnob { *k, copy, found->second & ~AppInstance::eKnobSetByScriptState, activeOptionOf(*k) } );
+            }
+        }
+    }
+
+    return knobs.empty() ? SavedKnobs() : SavedKnobs( 1, std::make_pair(node, knobs) );
+}
+
+// The notifications of notifyOcioKnobsSetByScript()
+void
+notifyOcioKnobs(const NodePtr& ocioNode,
+                const KnobIPtr& configFile,
+                const KnobsSetByScript& knobsSetByScript,
+                const std::function<void(const KnobIPtr&)>& notify)
+{
+    if ( knobsSetByScript.count(configFile) ) {
+        const SavedKnobs saved = saveKnobsSetByScript(ocioNode, knobsSetByScript);
+        notify(configFile);
+        restoreSavedKnobs(saved);
+    }
+    for (std::size_t i = 0; i < std::size(kOcioNameParams); ++i) {
+        const KnobIPtr name = ocioNode->getKnobByName(kOcioNameParams[i][0]);
+        if ( !name || !name->getIsPersistent() ) {
+            continue;
+        }
+        const SavedKnobs next = saveKnobsSetByScript(ocioNode, knobsSetByScript, [i](const KnobIPtr& knob) {
+            for (std::size_t j = i + 1; j < std::size(kOcioNameParams); ++j) {
+                if (knob->getName() == kOcioNameParams[j][0]) {
+                    return true;
+                }
+            }
+
+            return false;
+        });
+        notify(name);
+        restoreSavedKnobs(next);
     }
 }
 
@@ -1924,6 +1987,56 @@ tellKnobsSetByHandWrittenScript(const NodePtr& node,
 } // tellKnobsSetByHandWrittenScript
 
 NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+// First the configuration file, if knobsSetByScript has it: told of it, the plug-in replaces with its default the names
+// that the new configuration doesn't have (GenericOCIO::changedParam(), OCIODisplayPlugin::changedParam()); an .ntp
+// load keeps them, so they get back what was set, without telling the plug-in, as restoreSavedKnobs() does. Then each
+// name, in the order of kOcioNameParams: a change of the display replaces a view that the display doesn't have
+// (OCIODisplayPlugin::refreshViewMenu(time, true)), which gets back what was set too.
+// The reason is eValueChangedReasonPluginEdited. OFX 1.5.1 (ofxCore.h:464-466) has kOfxChangeUserEdited for "loading
+// values from files or presets", but the plug-ins react to a user edit as to a user's (e.g. GenericOCIO shows a "Cannot
+// load OCIO config file" dialog for each node whose file doesn't load, and a Read no longer takes its color space from
+// its file name, see ocioInputSpaceSet), which an .ntp load, that tells them of nothing, doesn't do.
+void
+notifyOcioKnobsSetByScript(const NodePtr& ocioNode,
+                           const KnobsSetByScript& knobsSetByScript,
+                           const std::function<void(const KnobIPtr&)>& notify)
+{
+    const KnobIPtr configFile = ocioNode->getKnobByName(kOcioParamConfigFile);
+
+    if (!configFile) {
+        return;
+    }
+    // The values that the plug-in sets and the restores below set back don't change the node (e.g. a project load
+    // doesn't mark the project modified for them, ProjectPrivate::restoreFromSerialization()): they are recorded
+    // (KnobHolder::ValueChangesRecorder) only if the saved knobs of the node changed in the end.
+    KnobHolder::ValueChanges* const outer = KnobHolder::ValueChangesRecorder::current();
+    const double time = ocioNode->getApp()->getTimeLine()->currentFrame();
+    const auto persistentValues = [&ocioNode, time]() {
+        // (not their shown and enabled states, which the plug-in sets)
+        std::vector<std::string> values;
+        for (const KnobIPtr& knob : ocioNode->getKnobs()) {
+            if ( knob->getIsPersistent() ) {
+                values.push_back( pluginVisibleValues(knob, time) );
+            }
+        }
+
+        return values;
+    };
+    const std::vector<std::string> before = outer ? persistentValues() : std::vector<std::string>();
+    KnobHolder::ValueChanges changes;
+    {
+        KnobHolder::ValueChangesRecorder recorder(outer ? &changes : NULL);
+        notifyOcioKnobs(ocioNode, configFile, knobsSetByScript, notify);
+    }
+    if (outer) {
+        outer->significant.insert( changes.significant.begin(), changes.significant.end() );
+        outer->animatedNotSet.insert( changes.animatedNotSet.begin(), changes.animatedNotSet.end() );
+        if ( persistentValues() != before ) {
+            outer->persistent.insert( changes.persistent.begin(), changes.persistent.end() );
+        }
+    }
+}
 
 bool
 AppInstance::runPythonProjectScript(const QString& filePath,
@@ -2189,11 +2302,13 @@ AppInstance::runPythonProjectScript(const QString& filePath,
         }
         // The OCIO plug-ins (openfx-io) show their colorspace parameters, strings, as menus that are not saved, which
         // they set from the strings when they are created (from an .ntp file: with the saved strings) or when a
-        // string changes: let them set the menus from the strings that the script set, after the decoders have read
-        // their files, which set the menu of a Read to the colorspace of the file, and their parameters got back what
-        // the script set. For a saved project, not as a user edit, after which a Read would no longer take its
-        // colorspace from its file name (see ocioInputSpaceSet); the decoder of a project written by hand was told
-        // above of a colorspace that the script set, as a user edit: the user's choice, as in the interface.
+        // string changes, from the configuration that they load when they are created or when their configuration
+        // file changes: let them load the configuration file and set the menus from the strings that the script set
+        // (notifyOcioKnobsSetByScript()), after the decoders have read their files, which set the menu of a Read to the
+        // colorspace of the file, and their parameters got back what the script set. For a saved project, not as a user
+        // edit, after which a Read would no longer take its colorspace from its file name (see ocioInputSpaceSet); the
+        // decoder of a project written by hand was told above of a colorspace that the script set, as a user edit: the
+        // user's choice, as in the interface.
         for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
             const EffectInstancePtr effect = (*it)->getEffectInstance();
             ReadNode* isRead = dynamic_cast<ReadNode*>( effect.get() );
@@ -2202,12 +2317,10 @@ AppInstance::runPythonProjectScript(const QString& filePath,
             if (!ocioNode) {
                 continue;
             }
-            for (const char* name : { "ocioInputSpace", "ocioOutputSpace" }) {
-                const KnobIPtr colorspace = ocioNode->getKnobByName(name);
-                if ( colorspace && colorspace->getIsPersistent() ) {
-                    colorspace->evaluateValueChange(0, getTimeLine()->currentFrame(), ViewSpec::all(), eValueChangedReasonPluginEdited);
-                }
-            }
+            const double time = getTimeLine()->currentFrame();
+            notifyOcioKnobsSetByScript( ocioNode, knobsSetByScript, [time](const KnobIPtr& knob) {
+                knob->evaluateValueChange(0, time, ViewSpec::all(), eValueChangedReasonPluginEdited);
+            } );
         }
         getProject()->setFrameRange( static_cast<int>(savedFirst), static_cast<int>(savedLast) );
         getProject()->forceComputeInputDependentDataOnAllTrees();
@@ -2269,8 +2382,10 @@ public:
 
 namespace {
 // Once the outermost script of a PyPlug or a toolset has ended: tells the decoders (encoders) of the Read (Write) nodes
-// of the values that the scripts set, as a user edit (Node::notifyKnobChanges()), each knob once. The plug-ins got
-// them after their create instance action, which ran when the scripts created the nodes (#2423).
+// of the values that the scripts set, each knob once, as a user edit, their OpenColorIO knobs as at a load
+// (Node::notifyKnobChanges() with ocioAsLoad), and the OpenColorIO nodes as when a Python project loads
+// (notifyOcioKnobsSetByScript()). The plug-ins got them after their create instance action, which ran when the scripts
+// created the nodes (#2423).
 void
 notifyKnobsSetByPythonGroupScript(const std::vector<KnobIWPtr>& knobs)
 {
@@ -2293,7 +2408,21 @@ notifyKnobsSetByPythonGroupScript(const std::vector<KnobIWPtr>& knobs)
         knobsOfNode[node].push_back(knob);
     }
     for (const NodePtr& node : nodes) {
-        node->notifyKnobChanges(knobsOfNode[node]);
+        const EffectInstancePtr effect = node->getEffectInstance();
+        if ( dynamic_cast<ReadNode*>( effect.get() ) || dynamic_cast<WriteNode*>( effect.get() ) ) {
+            // (and the OpenColorIO knobs of the decoder as an OpenColorIO node, not as a user edit)
+            node->notifyKnobChanges(knobsOfNode[node], NULL, true);
+        } else {
+            // (the script set their values: a PyPlug script sets no default or state that the plug-in would set)
+            AppInstance::KnobsSetByScript knobsSetByScript;
+            for (const KnobIPtr& knob : knobsOfNode[node]) {
+                knobsSetByScript[knob] = AppInstance::eKnobSetByScriptValue;
+            }
+            const double time = node->getApp()->getTimeLine()->currentFrame();
+            notifyOcioKnobsSetByScript( node, knobsSetByScript, [time](const KnobIPtr& knob) {
+                knob->evaluateValueChange(0, time, ViewSpec::all(), eValueChangedReasonPluginEdited);
+            } );
+        }
     }
 }
 
@@ -2367,8 +2496,9 @@ AppInstance::createNodeFromPythonModule(Plugin* plugin,
     // once the PyPlug is created and connected (onGroupCreationFinished()), or the toolset's trees refreshed
     const RefreshStatesNotDerived_RAII refreshStates( _imp.get() );
     {
-        // the values that the scripts set on the decoders (encoders) of their Read (Write) nodes: the plug-ins are told
-        // of them, as of a user edit, once the outermost script has ended (#2423)
+        // the values that the scripts set on the decoders (encoders) of their Read (Write) nodes and on their
+        // OpenColorIO nodes: the plug-ins are told of them, as of a user edit (as a load, for the OpenColorIO
+        // knobs), once the outermost script has ended (#2423, notifyKnobsSetByPythonGroupScript())
         const NotifyKnobsSetByScript_RAII notifyKnobsSetByScript(&_imp->knobsSetByPythonGroupScript, &_imp->creatingPythonModule,
                                                                  &_imp->creatingGroupMutex, &_imp->notifyingKnobsSetByScript);
         FlagIncrementer fs(&_imp->_creatingGroup, &_imp->creatingGroupMutex);
@@ -2485,9 +2615,14 @@ AppInstance::createNodeFromPythonModule(Plugin* plugin,
         // project load)
         inputsConnected.keep();
 
-        // If there's a serialization, restore the serialization of the group node because the Python script probably overridden any state
+        // The saved state of the PyPlug node (a project, a copy) replaces the one that the script set. A node saved by
+        // Natron 2.6 or later has every parameter that has an expression, a link or another value than its default,
+        // and every user parameter (NodeSerialization): its saved state is the whole state, also without an expression
+        // or a link that the script set on one of its parameters (#2539), as for the nodes inside it
+        // (Node::loadSavedValuesOverScript()). Older versions didn't save a parameter with an expression and the
+        // default value: the saved values only go over the script's, as in Natron 2.5.
         if (serialization && !istoolsetScript) {
-            containerNode->loadKnobs(*serialization);
+            containerNode->loadKnobs( *serialization, false, NodePtr(), serialization->isSavedByNatron26OrLater() );
         }
     } //FlagSetter fs(true,&_imp->_creatingGroup,&_imp->creatingGroupMutex);
 

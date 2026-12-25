@@ -244,6 +244,7 @@ if [ "\$1" = -Qo ]; then
             $tmp/ucrt64/bin/libx264-165.dll) echo "\$p is owned by mingw-w64-ucrt-x86_64-x264 0.165-1" ;;
             $tmp/ucrt64/ffmpeg-gpl2/bin/avcodec-62.dll) echo "\$p is owned by mingw-w64-ucrt-x86_64-natron_ffmpeg-gpl2 $ffver" ;;
             $tmp/ucrt64/bin/libcfitsio-10.dll) echo "\$p is owned by mingw-w64-ucrt-x86_64-cfitsio 1:4.6.2-1" ;;
+            $tmp/ucrt64/bin/libfreetype-6.dll) echo "\$p is owned by mingw-w64-ucrt-x86_64-freetype \$STUB_FREETYPE_VERSION" ;;
             *) echo "error: No package owns \$p" >&2; s=1 ;;
         esac
     done
@@ -255,6 +256,7 @@ case "\$1 \$2" in
     "-Q mingw-w64-ucrt-x86_64-natron_ffmpeg-gpl2") echo "\$2 $ffver" ;;
     "-Q mingw-w64-ucrt-x86_64-natron_imagemagick") echo "\$2 $imver" ;;
     "-Q mingw-w64-ucrt-x86_64-osmesa") [ -n "\${STUB_OSMESA_VERSION:-}" ] || exit 1; echo "\$2 \$STUB_OSMESA_VERSION" ;;
+    "-Q mingw-w64-ucrt-x86_64-freetype") [ -n "\${STUB_FREETYPE_VERSION:-}" ] || exit 1; echo "\$2 \$STUB_FREETYPE_VERSION" ;;
     *) exit 1 ;;
 esac
 EOF
@@ -303,6 +305,45 @@ for v in 25.0.7-1 ""; do
         expect "collect windows -M: osmesa package ${v:-not installed} fails" "$tmp/log-l" "collect -M: mingw-w64-ucrt-x86_64-osmesa is ${v:-not installed}, its PKGBUILD \(.*\) is $osmesa_pkgver"
     fi
 done
+# a package of one of Natron's pkgbases (freetype, which MSYS2 has too): MSYS2's own (its packager
+# MSYS2's CI, in its current and its pre-2026-05 formats) gets MSYS2's source package, at another
+# version or at the -n checkout's; a Natron build (no packager) gets the checkout's PKGBUILD's
+# sources at its version, and fails at another
+ftpkgbuild=$root/tools/MINGW-packages/mingw-w64-freetype/PKGBUILD
+ftver=$(MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 bash -c 'source "$1" > /dev/null 2>&1; echo "$pkgver-$pkgrel"' _ "$ftpkgbuild")
+ftbase=$(MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 bash -c 'source "$1" > /dev/null 2>&1; echo "${pkgbase:-${pkgname[0]}}"' _ "$ftpkgbuild")
+ftold=1.0.0-1
+msys2_ci='CI (https://github.com/msys2/msys2-autobuild/actions/runs/20000000000/job/50000000000)'
+msys2_ci_old='CI (msys2/msys2-autobuild/0123abcd/12345678901)'
+mkdir -p "$tmp/win-ft/bin"
+echo dll > "$tmp/ucrt64/bin/libfreetype-6.dll"
+cp "$tmp/ucrt64/bin/libfreetype-6.dll" "$tmp/win-ft/bin/"
+# ft_collect VERSION PACKAGER OUT: collect the bundle with freetype VERSION installed, built by PACKAGER
+ft_collect() {
+    rm -rf "$tmp/db/mingw-w64-ucrt-x86_64-freetype-"*
+    mkdir -p "$tmp/db/mingw-w64-ucrt-x86_64-freetype-$1"
+    printf '%%BASE%%\n%s\n\n%%PACKAGER%%\n%s\n' "$ftbase" "$2" > "$tmp/db/mingw-w64-ucrt-x86_64-freetype-$1/desc"
+    STUB_FREETYPE_VERSION=$1 MINGW_PREFIX=$tmp/ucrt64 MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 SOURCE_ARCHIVE_PACMAN_DB=$tmp/db \
+        "$script" collect -p windows -a x86_64 -n "$root" -o "$3" -s "$3.txt" "$tmp/win-ft/bin" > "$tmp/log-ft" 2>&1
+}
+ft_collect "$ftver" "Unknown Packager" "$tmp/windows-ft1" || fail "collect windows: Natron's freetype" "$(cat "$tmp/log-ft")"
+expect "collect windows: Natron's freetype, at the checkout's version, from its PKGBUILD" "$tmp/windows-ft1/SOURCES-MANIFEST.txt" "^file	MSYS2-natron/$ftbase/"
+i=2
+for v in "$ftold" "$ftver"; do
+    for packager in "$msys2_ci" "$msys2_ci_old"; do
+        out=$tmp/windows-ft$i; i=$((i + 1))
+        ft_collect "$v" "$packager" "$out" || fail "collect windows: MSYS2's freetype $v, $packager" "$(cat "$tmp/log-ft")"
+        expect "collect windows: MSYS2's freetype $v ($packager), from MSYS2's source package" "$out/SOURCES-MANIFEST.txt" "^file	MSYS2/$ftbase-$v\.src\.tar\.zst	-	"
+        if grep -q "MSYS2-natron/$ftbase/" "$out/SOURCES-MANIFEST.txt"; then fail "collect windows: MSYS2's freetype $v ($packager) with Natron's sources"; fi
+    done
+done
+s=0; ft_collect "$ftold" "Unknown Packager" "$tmp/windows-ft9" || s=$?
+if [ "$s" = 1 ] && grep -q "mingw-w64-ucrt-x86_64-freetype $ftold (packager: Unknown Packager) is not MSYS2's, and .*/tools/MINGW-packages builds $ftbase $ftver: give -n" "$tmp/log-ft"; then
+    pass "collect windows: a Natron package at another version than the checkout's fails"
+else
+    fail "collect windows: a Natron package of another checkout: status $s" "$(cat "$tmp/log-ft")"
+fi
+rm -rf "$tmp/db/mingw-w64-ucrt-x86_64-freetype-"* "$tmp/ucrt64/bin/libfreetype-6.dll"
 if "$script" collect -p linux -a x86_64 -n "$root" -l ImageMagick7 -o "$tmp/linux-l" -s "$tmp/linux-l.txt" > "$tmp/log" 2>&1; then
     fail "collect -l: accepted on Linux"
 else
@@ -591,7 +632,8 @@ expect "stage: the sha256 of an unpinned file" "$top/Natron-$c/SOURCES-MANIFEST-
 expect "stage: the rsync commands" "$tmp/log" "rsync -av --ignore-existing --files-from=$st/upload-upstream.txt $top/ <user>@frs\.sourceforge\.net:/home/frs/project/natron/Third_Party/Sources/"
 expect "stage: a replaced distfile, under its sha256" "$top/Natron-$c/SOURCES-MANIFEST-linux-x86_64.txt" "^file	MacPorts/p/sha256-$(sha "$tmp/up/four.tar.gz")/four\.tar\.gz	"
 [ ! -e "$top/MacPorts/p/five.tar.gz" ] && pass "stage: a distfile of the same size on the mirror is not downloaded" || fail "stage: five.tar.gz downloaded"
-[ ! -e "$tmp/calls" ] && pass "stage: nothing uploaded" || fail "stage: rsync or sftp called" "$(cat "$tmp/calls")"
+# (stage asks rsync its version, for its upload commands: upload_rsync)
+if grep -qv -- ' --version$' "$tmp/calls" 2> /dev/null; then fail "stage: rsync or sftp called" "$(cat "$tmp/calls")"; else pass "stage: nothing uploaded"; fi
 
 # check after the "upload"
 (cd "$top" && find . -type f | sed 's|^\./||' | while read -r f; do echo "$(wc -c < "$f" | tr -d ' ') $f"; done) > "$tmp/listing2"
@@ -608,6 +650,73 @@ s=0; "$script" check -L "$tmp/listing4" "$tmp/m1" > "$tmp/log" 2>&1 || s=$?
 if [ "$s" = 1 ] && grep -q "another size on the mirror: MacPorts/p/sha256-.*/five.tar.gz (7 bytes, the manifest gives 5)" "$tmp/log"; then pass "check: a distfile of another size"; else fail "check size: status $s" "$(cat "$tmp/log")"; fi
 s=0; "$script" check -L "$tmp/listing2" > "$tmp/log" 2>&1 || s=$?
 if [ "$s" = 1 ] && grep -q "usage: check" "$tmp/log"; then pass "check needs a directory"; else fail "check without a directory: status $s" "$(cat "$tmp/log")"; fi
+
+# the mirror's listing read with sftp (not rsync, whose openrsync SourceForge refuses), one batch
+# per depth, from a stub that serves a folder as SourceForge's sftp does: the commands echoed, the
+# entries of "ls -la <dir>" by their names alone, "." and ".." included, some dated with a year;
+# names with spaces, a name that starts with ".", and an empty folder
+mirror=$tmp/sf-mirror
+while read -r size f; do
+    mkdir -p "$mirror/$(dirname "$f")"
+    head -c "$size" /dev/zero > "$mirror/$f"
+done < "$tmp/listing2"
+mkdir -p "$mirror/empty dir" "$mirror/MacPorts/old port"
+echo old > "$mirror/MacPorts/old port/a file.tar.gz"
+echo hidden > "$mirror/MacPorts/old port/.hidden.tar.gz"
+mkdir -p "$tmp/bin-sftp"
+cat > "$tmp/bin-sftp/sftp" <<EOF
+#!/bin/bash
+echo "sftp \$*" >> "$tmp/sftp-calls"
+case " \$* " in *" -o BatchMode=yes -b - u@frs.sourceforge.net "*) ;; *) echo "bad arguments: \$*" >&2; exit 1 ;; esac
+[ -z "\${SFTP_FAIL:-}" ] || { echo "Connection closed" >&2; exit 255; }
+while IFS= read -r line; do
+    echo "sftp> \$line"
+    case "\$line" in
+        "cd /home/frs/project/natron/Third_Party/Sources") ;;
+        "ls -la "*)
+            d=\${line#ls -la }; d=\${d#\"}; d=\${d%\"}
+            for e in "$mirror/\$d"/.* "$mirror/\$d"/*; do
+                [ -e "\$e" ] || continue
+                n=\${e##*/}
+                if [ -d "\$e" ]; then
+                    printf 'drwxr-xr-x    1 u        root            3 Dec 24 19:00 %s\n' "\$n"
+                else
+                    printf -- '-rw-r--r--    1 u        root     %8d May  6  2019 %s\n' "\$(wc -c < "\$e" | tr -d ' ')" "\$n"
+                fi
+            done ;;
+        *) echo "unexpected command: \$line" >&2; exit 1 ;;
+    esac
+done
+EOF
+chmod +x "$tmp/bin-sftp/sftp"
+# (mirror_listing alone, from the script)
+listing_of() {
+    PATH="$tmp/bin-sftp:$PATH" bash -c 'set -euo pipefail; die() { echo "Error: $*" >&2; exit 1; }
+        SF_HOST=frs.sourceforge.net SF_DIR=/home/frs/project/natron/Third_Party/Sources
+        eval "$(sed -n "/^mirror_listing() {/,/^}/p" "$1")"; mirror_listing u "" "$2"' _ "$script" "$1"
+}
+(cd "$mirror" && find . -type f | sed 's|^\./||' | while IFS= read -r f; do echo "$(wc -c < "$f" | tr -d ' ') $f"; done) | sort > "$tmp/sf-expected"
+rm -f "$tmp/sftp-calls"
+if listing_of "$tmp/sf-listing" > "$tmp/log" 2>&1 && sort "$tmp/sf-listing" | cmp -s - "$tmp/sf-expected"; then
+    pass "mirror listing: every file with its size, read with sftp"
+else
+    fail "mirror listing with sftp" "$(cat "$tmp/log"; sort "$tmp/sf-listing" | diff - "$tmp/sf-expected")"
+fi
+depth=$(cd "$mirror" && find . -type d | awk -F/ '{ print NF }' | sort -n | tail -1)
+if [ "$(wc -l < "$tmp/sftp-calls" | tr -d ' ')" = "$depth" ]; then pass "mirror listing: one sftp batch per depth"; else fail "mirror listing: $(wc -l < "$tmp/sftp-calls") sftp runs for $depth depths" "$(cat "$tmp/sftp-calls")"; fi
+if PATH="$tmp/bin-sftp:$PATH" "$script" check -u u "$tmp/m1" "$tmp/m2" > "$tmp/log" 2>&1; then pass "check -u: the listing read with sftp"; else fail "check -u (sftp listing)" "$(cat "$tmp/log")"; fi
+s=0; SFTP_FAIL=1 PATH="$tmp/bin-sftp:$PATH" "$script" check -u u "$tmp/m1" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "cannot list /home/frs/project/natron/Third_Party/Sources on frs.sourceforge.net" "$tmp/log"; then pass "check -u: a failed sftp fails"; else fail "check -u failed sftp: status $s" "$(cat "$tmp/log")"; fi
+# stage's upload commands with openrsync first in PATH: rsync 3 by its MacPorts path, and a warning
+mkdir -p "$tmp/bin-openrsync"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "openrsync: protocol version 29"; echo "rsync version 2.6.9 compatible"; exit 0; }\nexit 1\n' > "$tmp/bin-openrsync/rsync"
+chmod +x "$tmp/bin-openrsync/rsync"
+s=0; PATH="$tmp/bin-openrsync:$PATH" "$script" stage -n "$tmp/nat" -o "$tmp/st-openrsync" -L "$tmp/listing" "$tmp/m1" "$tmp/m2" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && grep -q "^  /opt/local/bin/rsync -av --ignore-existing --files-from=" "$tmp/log" && grep -q "Warning: rsync is openrsync" "$tmp/log" && ! grep -q -- "--mkpath" "$tmp/log"; then
+    pass "stage: with openrsync, the upload commands use rsync 3"
+else
+    fail "stage with openrsync: status $s" "$(cat "$tmp/log")"
+fi
 
 # staged (linux_sdk.yml's plan job): the folder's manifests on the "mirror" (the staged tree, as
 # file://), read over HTTP(S)

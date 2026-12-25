@@ -172,6 +172,12 @@ public:
      * @brief Make up a dialog with the content of the group
      **/
     virtual void showGroupKnobAsDialog(KnobGroup* group) = 0;
+
+    /**
+     * @brief Make the settings panel of this node, if it was built, editable (enabled) or read-only: the panels of the
+     * nodes inside a PyPlug are read-only until the PyPlug is edited (Node::setPyPlugEdited()).
+     **/
+    virtual void setPyPlugUIEnabled(bool enabled) = 0;
 };
 
 NATRON_NAMESPACE_EXIT

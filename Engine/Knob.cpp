@@ -526,10 +526,11 @@ struct KnobHelperPrivate
     std::string inViewerContextLabel;
     bool inViewerContextHasShortcut;
     KnobIWPtr parentKnob;
-    mutable QMutex stateMutex; // protects IsSecret defaultIsSecret enabled stateSetByPlugin
+    mutable QMutex stateMutex; // protects IsSecret defaultIsSecret enabled stateSetByPlugin enabledByPlugin
     bool IsSecret, defaultIsSecret, inViewerContextSecret;
     std::vector<bool> enabled, defaultEnabled;
     bool stateSetByPlugin; // see setStateSetByPlugin()
+    int enabledByPlugin; // see setEnabledByPlugin(): -1 if the plug-in never set it, else 0 or 1
     bool CanUndo;
     bool canUndoSet; // setCanUndo() was called
     QMutex evaluateOnChangeMutex;
@@ -652,6 +653,7 @@ struct KnobHelperPrivate
         , enabled(dimension_)
         , defaultEnabled(dimension_)
         , stateSetByPlugin(false)
+        , enabledByPlugin(-1)
         , CanUndo(true)
         , canUndoSet(false)
         , evaluateOnChangeMutex()
@@ -1058,11 +1060,12 @@ KnobHelper::deleteValuesAtTime(CurveChangeReason curveChangeReason,
         return;
     }
 
-    if ( !canAnimate() || !isAnimated(dimension, view) ) {
+    // before the check: the keys queued during the last render may animate it, on the curve that the edit changes
+    const bool useGuiCurve = useGuiCurveForKeyframeEdit();
+    if ( !isEditedCurveAnimated(useGuiCurve, view, dimension) ) {
         return;
     }
     CurvePtr curve;
-    bool useGuiCurve = _imp->shouldUseGuiCurve();
     KnobGuiIPtr hasGui = getKnobGuiPointer();
 
     if (!useGuiCurve) {
@@ -1131,12 +1134,13 @@ KnobHelper::deleteValueAtTime(CurveChangeReason curveChangeReason,
 {
     checkDimension(dimension, "KnobHelper::deleteValueAtTime");
 
-    if ( !canAnimate() || !isAnimated(dimension, view) ) {
+    // before the check: the keys queued during the last render may animate it, on the curve that the edit changes
+    const bool useGuiCurve = useGuiCurveForKeyframeEdit();
+    if ( !isEditedCurveAnimated(useGuiCurve, view, dimension) ) {
         return;
     }
 
     CurvePtr curve;
-    bool useGuiCurve = _imp->shouldUseGuiCurve();
     KnobGuiIPtr hasGui = getKnobGuiPointer();
 
     if (!useGuiCurve) {
@@ -1213,17 +1217,16 @@ KnobHelper::moveValuesAtTime(CurveChangeReason reason,
     assert( QThread::currentThread() == qApp->thread() );
     assert( dimension >= 0 && dimension < (int)_imp->curves.size() );
 
-    if ( !canAnimate() || !isAnimated(dimension, view) ) {
-        return false;
-    }
-
     /*
        We write on the "GUI" curve if the engine is either:
        - using it
        - is still marked as different from the "internal" curve
+       Before the check: the keys queued during the last render may animate it, on the curve that the edit changes.
      */
-
-    bool useGuiCurve = _imp->shouldUseGuiCurve();
+    const bool useGuiCurve = useGuiCurveForKeyframeEdit();
+    if ( !isEditedCurveAnimated(useGuiCurve, view, dimension) ) {
+        return false;
+    }
 
     for (std::size_t i = 0; i < keyframes->size(); ++i) {
         if ( !moveValueAtTimeInternal(useGuiCurve, (*keyframes)[i].getTime(), view, dimension, dt, dv, &(*keyframes)[i]) ) {
@@ -1295,16 +1298,16 @@ KnobHelper::moveValueAtTime(CurveChangeReason reason,
     assert( QThread::currentThread() == qApp->thread() );
     assert( dimension >= 0 && dimension < (int)_imp->curves.size() );
 
-    if ( !canAnimate() || !isAnimated(dimension, view) ) {
-        return false;
-    }
-
     /*
        We write on the "GUI" curve if the engine is either:
        - using it
        - is still marked as different from the "internal" curve
+       Before the check: the keys queued during the last render may animate it, on the curve that the edit changes.
      */
-    bool useGuiCurve = _imp->shouldUseGuiCurve();
+    const bool useGuiCurve = useGuiCurveForKeyframeEdit();
+    if ( !isEditedCurveAnimated(useGuiCurve, view, dimension) ) {
+        return false;
+    }
 
     if ( !moveValueAtTimeInternal(useGuiCurve, time, view, dimension, dt, dv, newKey) ) {
         return false;
@@ -1333,11 +1336,11 @@ KnobHelper::transformValuesAtTime(CurveChangeReason curveChangeReason,
     assert( QThread::currentThread() == qApp->thread() );
     assert( dimension >= 0 && dimension < (int)_imp->curves.size() );
 
-    if ( !canAnimate() || !isAnimated(dimension, view) ) {
+    // before the check: the keys queued during the last render may animate it, on the curve that the edit changes
+    const bool useGuiCurve = useGuiCurveForKeyframeEdit();
+    if ( !isEditedCurveAnimated(useGuiCurve, view, dimension) ) {
         return false;
     }
-
-    bool useGuiCurve = _imp->shouldUseGuiCurve();
 
     for (std::size_t i = 0; i < keyframes->size(); ++i) {
         if ( !transformValueAtTimeInternal(useGuiCurve, (*keyframes)[i].getTime(), view, dimension, matrix, &(*keyframes)[i]) ) {
@@ -1441,12 +1444,11 @@ KnobHelper::transformValueAtTime(CurveChangeReason curveChangeReason,
     assert( QThread::currentThread() == qApp->thread() );
     assert( dimension >= 0 && dimension < (int)_imp->curves.size() );
 
-    if ( !canAnimate() || !isAnimated(dimension, view) ) {
+    // before the check: the keys queued during the last render may animate it, on the curve that the edit changes
+    const bool useGuiCurve = useGuiCurveForKeyframeEdit();
+    if ( !isEditedCurveAnimated(useGuiCurve, view, dimension) ) {
         return false;
     }
-
-
-    bool useGuiCurve = _imp->shouldUseGuiCurve();
 
     if ( !transformValueAtTimeInternal(useGuiCurve, time, view, dimension, matrix, newKey) ) {
         return false;
@@ -1473,7 +1475,7 @@ KnobHelper::cloneCurve(ViewSpec view,
     assert( dimension >= 0 && dimension < (int)_imp->curves.size() );
     CurvePtr thisCurve;
     KnobGuiIPtr hasGui = getKnobGuiPointer();
-    bool useGuiCurve = _imp->shouldUseGuiCurve();
+    const bool useGuiCurve = useGuiCurveForKeyframeEdit();
     if (!useGuiCurve) {
         thisCurve = _imp->curves[dimension];
     } else {
@@ -1522,12 +1524,13 @@ KnobHelper::setInterpolationAtTime(CurveChangeReason reason,
     assert( QThread::currentThread() == qApp->thread() );
     assert( dimension >= 0 && dimension < (int)_imp->curves.size() );
 
-    if ( !canAnimate() || !isAnimated(dimension, view) ) {
+    // before the check: the keys queued during the last render may animate it, on the curve that the edit changes
+    const bool useGuiCurve = useGuiCurveForKeyframeEdit();
+    if ( !isEditedCurveAnimated(useGuiCurve, view, dimension) ) {
         return false;
     }
 
     CurvePtr curve;
-    bool useGuiCurve = _imp->shouldUseGuiCurve();
     KnobGuiIPtr hasGui = getKnobGuiPointer();
     if (!useGuiCurve) {
         curve = _imp->curves[dimension];
@@ -1576,13 +1579,14 @@ KnobHelper::moveDerivativesAtTime(CurveChangeReason reason,
     assert( QThread::currentThread() == qApp->thread() );
     checkDimension(dimension, "KnobHelper::moveDerivativesAtTime");
 
-    if ( !canAnimate() || !isAnimated(dimension, view) ) {
+    // before the check: the keys queued during the last render may animate it, on the curve that the edit changes
+    const bool useGuiCurve = useGuiCurveForKeyframeEdit();
+    if ( !isEditedCurveAnimated(useGuiCurve, view, dimension) ) {
         return false;
     }
 
     CurvePtr curve;
     KnobGuiIPtr hasGui = getKnobGuiPointer();
-    bool useGuiCurve = _imp->shouldUseGuiCurve();
 
     if (!useGuiCurve) {
         curve = _imp->curves[dimension];
@@ -1634,12 +1638,13 @@ KnobHelper::moveDerivativeAtTime(CurveChangeReason reason,
     assert( QThread::currentThread() == qApp->thread() );
     checkDimension(dimension, "KnobHelper::moveDerivativeAtTime");
 
-    if ( !canAnimate() || !isAnimated(dimension, view) ) {
+    // before the check: the keys queued during the last render may animate it, on the curve that the edit changes
+    const bool useGuiCurve = useGuiCurveForKeyframeEdit();
+    if ( !isEditedCurveAnimated(useGuiCurve, view, dimension) ) {
         return false;
     }
 
     CurvePtr curve;
-    bool useGuiCurve = _imp->shouldUseGuiCurve();
     KnobGuiIPtr hasGui = getKnobGuiPointer();
     if (!useGuiCurve) {
         curve = _imp->curves[dimension];
@@ -1695,13 +1700,14 @@ KnobHelper::removeAnimationWithReason(ViewSpec view,
 {
     checkDimension(dimension, "KnobHelper::removeAnimationWithReason");
 
-    if ( !canAnimate() || !isAnimated(dimension, view) ) {
+    // before the check: the keys queued during the last render may animate it, on the curve that the edit changes
+    const bool useGuiCurve = useGuiCurveForKeyframeEdit();
+    if ( !isEditedCurveAnimated(useGuiCurve, view, dimension) ) {
         return;
     }
 
     CurvePtr curve;
     KnobGuiIPtr hasGui = getKnobGuiPointer();
-    bool useGuiCurve = _imp->shouldUseGuiCurve();
 
     if (!useGuiCurve) {
         curve = _imp->curves[dimension];
@@ -1890,6 +1896,65 @@ KnobHelper::hasGuiCurveChanged(ViewSpec /*view*/,
     QMutexLocker k(&_imp->mustCloneGuiCurvesMutex);
 
     return _imp->mustCloneGuiCurves[dimension];
+}
+
+// The render that queued values (and the GUI curve edits made during it) has ended, but the main thread hasn't handled
+// its Node::dequeueActions() yet: e.g. the undo of an overlay drag right after the render ended removed the key that
+// the drag added from the internal curve, which didn't have it yet, and the queued key came back with the dragged value.
+// A parameter that a render to disk listens to holds its values as during a render (holdForDiskRender()), until that
+// render ends: its keyframe edits change the GUI curve too, which the end of the render copies.
+bool
+KnobHelper::useGuiCurveForKeyframeEdit()
+{
+    if ( _imp->shouldUseGuiCurve() || ( _imp->holder && _imp->gui.lock() && holdForDiskRender() ) ) {
+        return true;
+    }
+    setQueuedValuesBeforeKeyframeEdit();
+
+    return false;
+}
+
+bool
+KnobHelper::useGuiCurveForKeyFrameSet()
+{
+    // as useGuiCurveForKeyframeEdit(): during a render, or one to disk that listens to this parameter
+    const bool useGuiCurve = _imp->gui.lock() &&
+                             ( !_imp->holder || !_imp->holder->isSetValueCurrentlyPossible() || holdForDiskRender() );
+    if (!useGuiCurve) {
+        setQueuedValuesBeforeKeyframeEdit();
+    }
+
+    return useGuiCurve;
+}
+
+// Only when a set would set them (Knob<T>::setValue()): not during a render, which edits the internal curve of a
+// parameter without a GUI (e.g. in NatronRenderer) and keeps the queued values for its end
+void
+KnobHelper::setQueuedValuesBeforeKeyframeEdit()
+{
+    if ( !_imp->holder || _imp->holder->isSetValueCurrentlyPossible() ) {
+        dequeueValuesSet(true /*disableEvaluation*/);
+    }
+}
+
+// The GUI curve has the keys queued during a render before the internal curve (addQueuedKeyFrameToGuiCurve()): e.g. a
+// static parameter whose first key is queued is animated there only
+bool
+KnobHelper::isEditedCurveAnimated(bool useGuiCurve,
+                                  ViewSpec view,
+                                  int dimension) const
+{
+    if ( !canAnimate() ) {
+        return false;
+    }
+    if (!useGuiCurve) {
+        return isAnimated(dimension, view);
+    }
+    KnobGuiIPtr hasGui = getKnobGuiPointer();
+    assert(hasGui);
+    CurvePtr guiCurve = hasGui ? hasGui->getCurve(view, dimension) : CurvePtr();
+
+    return guiCurve && guiCurve->isAnimated();
 }
 
 CurvePtr KnobHelper::getCurve(ViewSpec view,
@@ -4552,6 +4617,41 @@ KnobHelper::isStateSetByPlugin() const
 }
 
 void
+KnobHelper::setEnabledByPlugin(bool b)
+{
+    // a linked dimension stays disabled (slaveTo()); unSlave() gives it this state back
+    const int nDims = getDimension();
+    std::vector<bool> slaved(nDims);
+    for (int i = 0; i < nDims; ++i) {
+        slaved[i] = ( getMaster(i).second != nullptr );
+    }
+    bool changed;
+    {
+        QMutexLocker k(&_imp->stateMutex);
+        changed = ( _imp->enabledByPlugin != (b ? 1 : 0) );
+        _imp->enabledByPlugin = b ? 1 : 0;
+        for (int i = 0; i < nDims && i < (int)_imp->enabled.size(); ++i) {
+            const bool enabled = b && !slaved[i];
+            if (_imp->enabled[i] != enabled) {
+                _imp->enabled[i] = enabled;
+                changed = true;
+            }
+        }
+    }
+    if (changed && _signalSlotHandler) {
+        _signalSlotHandler->s_enabledChanged();
+    }
+}
+
+bool
+KnobHelper::getEnabledByPlugin(bool defaultValue) const
+{
+    QMutexLocker k(&_imp->stateMutex);
+
+    return (_imp->enabledByPlugin < 0) ? defaultValue : (_imp->enabledByPlugin != 0);
+}
+
+void
 KnobHelper::setIsFrozen(bool frozen)
 {
     if (_signalSlotHandler) {
@@ -5147,7 +5247,7 @@ KnobHelper::deleteAnimationConditional(double time,
 
     CurvePtr curve;
     KnobGuiIPtr hasGui = getKnobGuiPointer();
-    bool useGuiCurve = _imp->shouldUseGuiCurve();
+    const bool useGuiCurve = useGuiCurveForKeyframeEdit();
 
     if (!useGuiCurve) {
         curve = _imp->curves[dimension];
@@ -7472,6 +7572,14 @@ KnobHolder::endChangesOnAnotherThread(bool discardRendering)
     postToHolderThread( this, posted.release() );
 }
 
+void
+KnobHolder::requestMetadataRefresh()
+{
+    QMutexLocker l(&_imp->evaluationBlockedMutex);
+
+    ++_imp->nbChangesRequiringMetadataRefresh;
+}
+
 bool
 KnobHolder::endChanges(bool discardRendering)
 {
@@ -8090,7 +8198,8 @@ KnobHolder::onKnobValueChanged_public(KnobI* k,
                                       ViewSpec view,
                                       bool originatedFromMainThread)
 {
-    ///cannot run in another thread.
+    // Main thread only: a value set on another thread is handled there (endChanges()). EffectInstance overrides this
+    // without the assertion, for the tracker's pattern-matching threads (TrackMarkerPM::trackMarker()).
     assert( QThread::currentThread() == qApp->thread() );
     if (!_imp->knobsInitialized) {
         return false;

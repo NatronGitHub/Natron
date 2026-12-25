@@ -358,6 +358,7 @@ public:
 
     virtual void refreshStateIndicator();
     virtual void exportGroupAsPythonScript() OVERRIDE FINAL;
+    virtual void setPyPlugUIEnabled(bool enabled) OVERRIDE FINAL;
 
     bool isNearbyNameFrame(const QPointF& pos) const;
 

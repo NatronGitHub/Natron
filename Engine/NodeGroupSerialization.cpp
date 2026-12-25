@@ -36,6 +36,7 @@
 
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
+#include "Engine/ProjectLoadReport.h"
 #include "Engine/Settings.h"
 #include "Engine/AppInstance.h"
 #include "Engine/NodeGroup.h"
@@ -64,36 +65,16 @@ MissingPluginNode::describe(const std::list<MissingPluginNode>& nodes)
 }
 
 QString
-PyPlugVersionNode::describe(const std::list<PyPlugVersionNode>& nodes)
+PyPlugVersionNode::scriptEditorReport(const std::list<PyPlugVersionNode>& nodes)
 {
     QStringList lines;
 
     for (const PyPlugVersionNode& node : nodes) {
-        const QString name = QString::fromUtf8( node.name.c_str() );
-        const QString id = QString::fromUtf8( node.pyPlugID.c_str() );
-        if (node.askedByPythonScript) {
-            lines.push_back( QCoreApplication::translate("NodeCollection", "%1 (%2): uses the installed version %3; the project's Python script asks for version %4, which is not installed.")
-                             .arg(name, id).arg(node.installedVersion).arg(node.savedVersion) );
-        } else if (!node.loadedFromProject) {
-            lines.push_back( QCoreApplication::translate("NodeCollection", "%1 (%2): uses the installed version %3; the project, saved by a Natron older than 2.6, has version %4.")
-                             .arg(name, id).arg(node.installedVersion).arg(node.savedVersion) );
-        } else if (node.installedVersion < 0) {
-            lines.push_back( QCoreApplication::translate("NodeCollection", "%1 (%2): uses version %3, saved in the project; the PyPlug is not installed or can't be imported.")
-                             .arg(name, id).arg(node.savedVersion) );
-        } else {
-            lines.push_back( QCoreApplication::translate("NodeCollection", "%1 (%2): uses version %3, saved in the project; version %4 is installed.")
-                             .arg(name, id).arg(node.savedVersion).arg(node.installedVersion) );
-        }
+        lines.push_back( describePyPlugVersionNode( node, QString::fromUtf8( node.name.c_str() ), QString::fromUtf8( node.pyPlugID.c_str() ) ) );
     }
 
-    return lines.join( QLatin1Char('\n') );
-}
-
-QString
-PyPlugVersionNode::scriptEditorReport(const std::list<PyPlugVersionNode>& nodes)
-{
     return QCoreApplication::translate("NodeCollection", "Project load: PyPlugs saved with another version than the installed one, or not installed:\n%1")
-           .arg( describe(nodes) );
+           .arg( lines.join( QLatin1Char('\n') ) );
 }
 
 void

@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <iostream>
 #include <list>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -71,6 +72,7 @@
 #include "Global/GlobalDefines.h"
 
 #include "Engine/AppManager.h"
+#include "Engine/EffectInstance.h"
 #include "Engine/GPURender.h"
 #include "Engine/Node.h"
 #include "Engine/Plugin.h"
@@ -89,6 +91,7 @@
 #include "Gui/GuiApplicationManager.h" // isGuiTestNoFocus()
 #include "Gui/NodeGraph.h"
 #include "Gui/NodeGui.h"
+#include "Gui/PanelWidget.h"
 #include "Gui/TimeLineGui.h"
 #include "Gui/QtEnumConvert.h"
 #include "Gui/SpinBox.h" // KnobSpinBox::endKeptEdits()
@@ -696,6 +699,98 @@ py_waitIdle(PyObject* /*self*/,
     Py_END_ALLOW_THREADS
 
     return PyBool_FromLong(ok);
+}
+
+// ----- renders held on the nodes created (holdRenderingOfNewNodes()) -----
+// While held, each node created holds a RenderingFlagSetter, as during a render of it: the values that a plug-in sets
+// are queued until the hold is released (Knob<T>::setValue(), EffectInstance::canSetValue()).
+struct HeldRenders
+{
+    bool hold = false;
+    std::list<std::shared_ptr<RenderingFlagSetter> > setters;
+};
+
+HeldRenders&
+heldRenders()
+{
+    static HeldRenders held;
+
+    return held;
+}
+
+PyObject*
+py_holdRenderingOfNewNodes(PyObject* /*self*/,
+                           PyObject* args)
+{
+    int hold = 0;
+    if ( !PyArg_ParseTuple(args, "p", &hold) ) {
+        return NULL;
+    }
+    heldRenders().hold = hold;
+    if (!hold) {
+        heldRenders().setters.clear(); // the nodes then apply their queued values (Node::dequeueActions())
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject*
+py_holdRenderingOf(PyObject* /*self*/,
+                   PyObject* args)
+{
+    const char* name = 0;
+    if ( !PyArg_ParseTuple(args, "s", &name) ) {
+        return NULL;
+    }
+    Gui* gui = getGui();
+    const NodePtr node = gui ? gui->getApp()->getProject()->getNodeByFullySpecifiedName(name) : NodePtr();
+    if (!node) {
+        PyErr_Format(PyExc_ValueError, "no node named %s", name);
+
+        return NULL;
+    }
+    heldRenders().setters.push_back( std::make_shared<RenderingFlagSetter>(node) );
+    Py_RETURN_NONE;
+}
+
+// Sets a message on the node, then clears it as EffectInstance::clearPersistentMessage() does, with another message
+// set as soon as the first is cleared, as when a render of the node sets one meanwhile (by a direct connection to
+// Node::persistentMessageChanged(), which the clear emits before it returns). Returns the message of the node then.
+PyObject*
+py_clearPersistentMessageSetAgain(PyObject* /*self*/,
+                                  PyObject* args)
+{
+    const char* name = 0;
+    const char* first = 0;
+    const char* again = 0;
+    if ( !PyArg_ParseTuple(args, "sss", &name, &first, &again) ) {
+        return NULL;
+    }
+    Gui* gui = getGui();
+    const NodePtr node = gui ? gui->getApp()->getProject()->getNodeByFullySpecifiedName(name) : NodePtr();
+    if (!node) {
+        PyErr_Format(PyExc_ValueError, "no node named %s", name);
+
+        return NULL;
+    }
+    node->setPersistentMessage( eMessageTypeError, std::string(first) );
+    const std::string againMessage(again);
+    Node* nodePtr = node.get();
+    bool setAgain = false;
+    const auto setAgainOnClear = [nodePtr, againMessage, &setAgain]() {
+        if ( !setAgain && !nodePtr->hasPersistentMessage() ) {
+            setAgain = true;
+            nodePtr->setPersistentMessage(eMessageTypeError, againMessage);
+        }
+    };
+    const QMetaObject::Connection connection = QObject::connect(nodePtr, &Node::persistentMessageChanged, nodePtr,
+                                                                setAgainOnClear, Qt::DirectConnection);
+    node->getEffectInstance()->clearPersistentMessage(false);
+    QObject::disconnect(connection);
+    QString message;
+    int type = 0;
+    node->getPersistentMessage(&message, &type, false);
+
+    return PyUnicode_FromString( message.toUtf8().constData() );
 }
 
 PyObject*
@@ -2243,6 +2338,20 @@ PyMethodDef guiTestMethods[] = {
       "Returns False if this did not happen within timeout seconds." },
     { "isRendering", py_isRendering, METH_NOARGS,
       "isRendering() -> bool\nTrue if a render is running or queued." },
+    { "holdRenderingOfNewNodes", py_holdRenderingOfNewNodes, METH_VARARGS,
+      "holdRenderingOfNewNodes(hold)\n"
+      "With hold True, each node created until holdRenderingOfNewNodes(False) is held as being rendered, as by a "
+      "render of it in the GUI: the values that its plug-in sets are queued, and set when the hold is released "
+      "(then call waitIdle())." },
+    { "holdRenderingOf", py_holdRenderingOf, METH_VARARGS,
+      "holdRenderingOf(name)\n"
+      "Holds the node of that fully qualified name as being rendered, as holdRenderingOfNewNodes(True) does for the "
+      "nodes created, until holdRenderingOfNewNodes(False)." },
+    { "clearPersistentMessageSetAgain", py_clearPersistentMessageSetAgain, METH_VARARGS,
+      "clearPersistentMessageSetAgain(name, first, again) -> str\n"
+      "Sets the message first on the node of that fully qualified name, then clears it as the plug-ins and Natron do, "
+      "with the message again set as soon as first is cleared, as by a render of the node meanwhile. Returns the "
+      "message of the node then." },
     { "getTimelineKeyframes", py_getTimelineKeyframes, METH_NOARGS,
       "getTimelineKeyframes() -> list of int\n"
       "The frames of the keyframe marks of the timeline, one per key of a parameter of an open settings panel." },
@@ -2743,6 +2852,14 @@ install()
 }
 
 void
+nodeCreated(const NodePtr& node)
+{
+    if ( node && heldRenders().hold ) {
+        heldRenders().setters.push_back( std::make_shared<RenderingFlagSetter>(node) );
+    }
+}
+
+void
 holdQuitAfterGuiClosing(bool afterProjectReset)
 {
     if ( !appPTR || !appPTR->isTestMode() || (state().quitHoldMs <= 0) ||
@@ -2753,6 +2870,27 @@ holdQuitAfterGuiClosing(bool afterProjectReset)
     QEventLoop loop;
     QTimer::singleShot( state().quitHoldMs, &loop, &QEventLoop::quit );
     loop.exec();
+}
+
+void
+checkPanelsAtGuiClosing(const Gui* gui)
+{
+    if ( !gui || !appPTR || !appPTR->isTestMode() ) {
+        return;
+    }
+    const RegisteredTabs& tabs = gui->getRegisteredTabs();
+    bool failed = false;
+    for (RegisteredTabs::const_iterator it = tabs.begin(); it != tabs.end(); ++it) {
+        if ( it->second.first && it->second.first->getGui() ) {
+            std::cout << "NatronGuiTest: FAIL: the panel " << it->first << " still has the Gui once it is closing"
+                      << std::endl;
+            failed = true;
+        }
+    }
+    if (failed) {
+        // once, whatever the test's own status (a skip included)
+        appPTR->requestQuit(1);
+    }
 }
 
 void

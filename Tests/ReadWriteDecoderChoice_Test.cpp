@@ -32,6 +32,7 @@
 
 #include "Global/Macros.h"
 
+#include <algorithm> // std::any_of
 #include <atomic>
 #include <iostream>
 #include <string>
@@ -686,7 +687,10 @@ TEST(ReadWriteDecoderChoice, HandWrittenPythonProjectReadsItsFiles)
     }
     ASSERT_TRUE( QFile::copy( dataDir() + QString::fromUtf8(kMovie), dir + QString::fromUtf8(kMovie) ) );
     // The colorspace that the script sets: one of the OCIO config's that is neither the movie's nor the Read's default,
-    // XYZ if the config has it (blender); the package builds run the tests with nuke-default, which has none (#2427).
+    // XYZ if the config has it (blender); the package builds run the tests with nuke-default, which has none (#2427),
+    // or with no OCIO in the environment, and then with Natron's own config. A colorspace that the Read names
+    // otherwise is left out: that of a role, which the Read names by the role (natron's Utility - Raw Data is
+    // "default"), whatever the script sets, so that the test depends on no OCIO config.
     std::string colorspaceName, colorspaceEntry;
     {
         project->resetProject();
@@ -698,6 +702,7 @@ TEST(ReadWriteDecoderChoice, HandWrittenPythonProjectReadsItsFiles)
         const std::vector<ChoiceOption> entries = menu->getEntries_mt_safe();
         const int movieIndex = menu->getValue();
         const int defaultIndex = menu->getDefaultValue(0);
+        const std::string movieName = movieColorspace->getValue();
         for (int i = 0; i < static_cast<int>( entries.size() ); ++i) {
             // the id is "family/name" if the colorspace has a family: skip the ids where the name can't be told
             // from the family (more than one '/')
@@ -707,13 +712,18 @@ TEST(ReadWriteDecoderChoice, HandWrittenPythonProjectReadsItsFiles)
                 continue;
             }
             const std::string csname = (slash == std::string::npos) ? id : id.substr(slash + 1);
-            if ( colorspaceEntry.empty() || (csname == "XYZ") ) {
+            if ( !colorspaceEntry.empty() && (csname != "XYZ") ) {
+                continue;
+            }
+            // the Read keeps that name, and its menu shows that entry
+            movieColorspace->setValue(csname);
+            if ( (movieColorspace->getValue() == csname) && (menu->getActiveEntry().id == id) ) {
                 colorspaceName = csname;
                 colorspaceEntry = id;
             }
         }
         ASSERT_FALSE( colorspaceEntry.empty() ) << "the OCIO config has no colorspace that the test can set";
-        ASSERT_NE( movieColorspace->getValue(), colorspaceName );
+        ASSERT_NE(movieName, colorspaceName);
     }
     const std::string body =
         "\n"
@@ -1251,4 +1261,163 @@ TEST(ReadWriteDecoderChoice, PluginReadOnAnotherThreadWhileTheMainThreadReplaces
         }
     }
     EXPECT_EQ(0, unexpected.load());
+}
+
+namespace {
+// A small OpenColorIO configuration with two color spaces, "linear" (the default) and "other"
+const char kOcioConfig[] =
+    "ocio_profile_version: 1\n"
+    "search_path: \"\"\n"
+    "strictparsing: false\n"
+    "roles:\n"
+    "  default: linear\n"
+    "  reference: linear\n"
+    "  scene_linear: linear\n"
+    "  color_picking: linear\n"
+    "  data: linear\n"
+    "displays:\n"
+    "  default:\n"
+    "    - !<View> {name: None, colorspace: linear}\n"
+    "active_displays: []\n"
+    "active_views: []\n"
+    "colorspaces:\n"
+    "  - !<ColorSpace>\n"
+    "    name: linear\n"
+    "    bitdepth: 32f\n"
+    "    isdata: false\n"
+    "  - !<ColorSpace>\n"
+    "    name: other\n"
+    "    bitdepth: 32f\n"
+    "    isdata: false\n"
+    "    to_reference: !<MatrixTransform> {matrix: [2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1]}\n";
+
+// Sets a value as a script or a load does: without telling the plug-in
+template <typename KnobT, typename T>
+void
+setUntold(const KnobIPtr& knob,
+          const T& value)
+{
+    KnobT* typed = dynamic_cast<KnobT*>( knob.get() );
+    ASSERT_TRUE(typed) << knob->getName();
+    knob->blockValueChanges();
+    typed->setValue(value);
+    knob->unblockValueChanges();
+}
+} // anonymous namespace
+
+// A Read (Write) node made by a PyPlug's script, whose script set an OpenColorIO configuration file and a color space
+// that this configuration doesn't have, keeps that color space after the script (Node::notifyKnobChanges() with
+// ocioAsLoad, as notifyKnobsSetByPythonGroupScript() calls it), and in a load of a project that changed only another
+// of its parameters (as loadSavedValuesOverScript() calls it): the plug-in, told of the configuration file again,
+// replaces the color space with its default, and the load gives it back, as an .ntp load of a node outside a PyPlug,
+// which tells the plug-in of nothing, keeps it. Before the fix, the load gave back only the names that it changed.
+TEST(ReadWriteDecoderChoice, OcioNamesKeptInALoadOverAScript)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READPNG, PLUGINID_OFX_WRITEPNG }, "openfx-io") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const std::string dir = tmpDir.path().toStdString() + '/';
+    ASSERT_TRUE( writePNG( QString::fromStdString(dir + "input.png") ) );
+    {
+        QFile config( QString::fromStdString(dir + "config.ocio") );
+        ASSERT_TRUE( config.open(QIODevice::WriteOnly) );
+        ASSERT_EQ( qint64(sizeof(kOcioConfig) - 1), config.write(kOcioConfig, sizeof(kOcioConfig) - 1) );
+    }
+    struct Case
+    {
+        const char* nodeID;
+        const char* file;
+        const char* otherKnob; // a parameter that the load changes
+    };
+    const Case cases[] = {
+        { PLUGINID_NATRON_READ, "input.png", "onMissingFrame" },
+        { PLUGINID_NATRON_WRITE, "output.png", "overwrite" },
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.nodeID);
+        NatronTest::NodeScope nodes;
+        NodePtr node = nodes.add( createIONode(c.nodeID, dir + c.file) );
+        ASSERT_TRUE(node);
+        const KnobIPtr configFile = node->getKnobByName("ocioConfigFile");
+        const KnobIPtr space = node->getKnobByName("ocioInputSpace");
+        const KnobIPtr spaceMenu = node->getKnobByName("ocioInputSpaceIndex");
+        const KnobIPtr other = node->getKnobByName(c.otherKnob);
+        ASSERT_TRUE(configFile && space && spaceMenu && other);
+        Knob<std::string>* spaceString = dynamic_cast<Knob<std::string>*>( space.get() );
+        KnobChoice* menu = dynamic_cast<KnobChoice*>( spaceMenu.get() );
+        ASSERT_TRUE(spaceString && menu);
+        // whether the menu has the names of the configuration (its "other" color space)
+        const auto hasConfigNames = [menu]() {
+            const std::vector<ChoiceOption> options = menu->getEntries_mt_safe();
+
+            return std::any_of( options.begin(), options.end(), [](const ChoiceOption & o) {
+                return (o.id == "other") || (o.label == "other");
+            } );
+        };
+        EXPECT_FALSE( hasConfigNames() );
+
+        // the script
+        setUntold<Knob<std::string> >( configFile, dir + "config.ocio" );
+        setUntold<Knob<std::string> >( space, std::string("NoSuchSpace") );
+        node->notifyKnobChanges({ configFile, space }, NULL, true);
+        // the plug-in loaded the configuration
+        EXPECT_TRUE( hasConfigNames() );
+        EXPECT_EQ( "NoSuchSpace", spaceString->getValue() );
+
+        // the load, which changes another parameter
+        if ( KnobChoice * isChoice = dynamic_cast<KnobChoice * >( other.get() ) ) {
+            ASSERT_GE(isChoice->getNumEntries(), 2);
+            setUntold<Knob<int> >( other, (isChoice->getValue() + 1) % isChoice->getNumEntries() );
+        } else {
+            KnobBool* isBool = dynamic_cast<KnobBool*>( other.get() );
+            ASSERT_TRUE(isBool);
+            setUntold<Knob<bool> >( other, !isBool->getValue() );
+        }
+        const NodeSerializationPtr loaded = makeDetachedNodeSerialization(node);
+        ASSERT_TRUE(loaded);
+        node->notifyKnobChanges({ other }, loaded.get(), true);
+        EXPECT_TRUE( hasConfigNames() );
+        EXPECT_EQ( "NoSuchSpace", spaceString->getValue() );
+    }
+}
+
+// A load onto a Read node that exists (a preset, its Undo, the values that a project saved over a PyPlug's script)
+// tells the decoder of the knobs whose values changed (Node::notifyKnobChangesSince()), as a user's edit, not of a
+// knob whose shown or enabled state only changed, which the plug-in sets itself: told, ReadPNG takes it for the user's
+// choice of the color space (ocioInputSpaceSet), and no longer takes it from the file. Before, the load compared the
+// whole states of the knobs (knobStateString()).
+TEST(ReadWriteDecoderChoice, LoadThatOnlyShowsAKnobDoesNotTellIt)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READPNG }, "openfx-io") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const std::string dir = tmpDir.path().toStdString() + '/';
+    ASSERT_TRUE( writePNG( QString::fromStdString(dir + "input.png") ) );
+    NatronTest::NodeScope nodes;
+    NodePtr read = nodes.add( createIONode(PLUGINID_NATRON_READ, dir + "input.png") );
+    ASSERT_TRUE(read);
+    const KnobIPtr space = read->getKnobByName("ocioInputSpace");
+    const KnobBoolPtr spaceSet = std::dynamic_pointer_cast<KnobBool>( read->getKnobByName("ocioInputSpaceSet") );
+    ASSERT_TRUE(space && spaceSet);
+    ASSERT_FALSE( spaceSet->getValue() );
+
+    // only shown or hidden
+    Node::KnobStates states = read->getKnobStates();
+    space->setSecret( !space->getIsSecret() );
+    read->notifyKnobChangesSince(states);
+    EXPECT_FALSE( spaceSet->getValue() );
+
+    // a new value: told, as the user's choice
+    states = read->getKnobStates();
+    Knob<std::string>* spaceString = dynamic_cast<Knob<std::string>*>( space.get() );
+    ASSERT_TRUE(spaceString);
+    space->blockValueChanges();
+    spaceString->setValue("NoSuchSpace");
+    space->unblockValueChanges();
+    read->notifyKnobChangesSince(states);
+    EXPECT_TRUE( spaceSet->getValue() );
 }

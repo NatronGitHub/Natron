@@ -74,11 +74,6 @@ struct NewerMajorNode
     std::string pluginID;
     int major = -1; // the node's
     int newestMajor = -1; // the newest installed major of pluginID
-
-    /**
-     * @brief The list of these nodes for the user, one per line: name, plug-in, the node's major and the newest one.
-     **/
-    static QString describe(const std::list<NewerMajorNode>& nodes);
 };
 
 class Project
@@ -255,7 +250,7 @@ public:
      * is not the installed one, see NodesRestoreStatus) that the first lines don't name: not installed, an older
      * version installed, or updated to the installed version in a project saved by Natron 2.5. A PyPlug node whose
      * version changed at load (updated, or another version than its Python project asked for) gets its PyPlug line,
-     * not a newer-major line. Empty if none.
+     * not a newer-major line. Named as Find finds them, with their plug-in (Engine/ProjectLoadReport.h). Empty if none.
      **/
     QStringList getPluginVersionsReport(const std::list<PyPlugVersionNode>& pyPlugVersions) const;
 
@@ -599,13 +594,26 @@ public:
      * @brief Replaces the start of str by [Name], for the variable of env with the longest value that is str itself or
      * a folder that contains it, matched on whole folder names ('/' or '\'): with [Project] = /a/b, /a/b gives
      * [Project], /a/b/x gives [Project]/x, and /a/bc stays as it is. Values that start with a variable are not
-     * expanded first.
+     * expanded first. Symbolic links (the same rule on every system, with no special folder): a path in a folder as
+     * written is matched as written, also through a link in the folder ([Shots]/latest/a.exr). A path in no folder as
+     * written is matched once resolved: its first folder as written (from the root, the path itself last) that is one
+     * of the folders, or in one, once the symbolic links of both are resolved (QFileInfo::canonicalFilePath(); for a
+     * path that doesn't exist yet, its deepest existing folder followed by the rest), then the rest of the path as
+     * written; that path gets the same match, the longest resolved folder that contains it. A folder that doesn't
+     * exist, or a relative one, and a path with ".." (hasParentFolderName()) match only as written.
      **/
     static void findReplaceVariable(const std::map<std::string, std::string>& env, std::string& str);
 
     /**
      * @brief Makes the path str relative to the folder varValue, as [varName]...: the folder itself gives [varName],
-     * a path in it [varName]/rest, and any other path [varName]/<relative path> (e.g. [varName]/../x). str is
+     * a path in it [varName]/rest, and any other path [varName]/<relative path> (e.g. [varName]/../x). Symbolic links:
+     * a path in the folder as written stays as written; else, if it is in the folder once resolved, as
+     * findReplaceVariable() resolves it (never a path with ".."), the rest after the folder ([varName]/latest/a.exr
+     * through the link latest stays so); else, on macOS and Linux, the relative path goes from the resolved folder
+     * (after a link to a folder, ".." is the parent of its target; a folder that doesn't exist yet through its deepest
+     * existing folder) to the path through the folder that both share as written, resolved, then the rest of the path
+     * as written (a path with ".." first has its folders up to its last ".." resolved, or its ".." is read as text
+     * when they don't exist); on Windows, which removes "name\.." as text, from the folder as written. str is
      * unchanged when varValue is empty or when there is no relative path (another drive or share on Windows).
      **/
     static void makeRelativeToVariable(const std::string& varName, const std::string& varValue, std::string& str);
@@ -626,6 +634,13 @@ public:
      * the system to resolve (removed as text, "link/.." would name another file than the system finds).
      **/
     void expandFilePath(std::string& str) const;
+
+    /**
+     * @brief "Make absolute": expandFilePath(), then cleaned ("." removed, '\' as '/' on Windows) unless it has ".."
+     * (hasParentFolderName()), with its symbolic links not resolved, so that "Make relative" gives the path back
+     * ([Project]/latest/a.exr through the link latest, not the folder it points to).
+     **/
+    void makeAbsolute(std::string& str) const;
 
     /**
      * @brief Whether path has a ".." folder name ('/' separators, and '\' on Windows). On macOS and Linux, after a

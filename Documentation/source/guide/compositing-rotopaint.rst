@@ -60,7 +60,9 @@ In the following example we mask the person in the picture:
    the Viewer: select the Bezier tool.
 7. Draw the Bezier directly in the Viewer. Click to add a sharp (cusp) point, or
    click and drag to add a smooth point and pull out its tangents.
-8. Close the Bezier by clicking its first point or by pressing :kbd:`Enter`:
+8. Close the Bezier by clicking its first point or by pressing :kbd:`Enter`
+   (drag from the first point, instead of clicking it, to close the shape and
+   pull out the tangents of that point too):
 
 .. image:: _images/compositing-rotopaint_02.png
 
@@ -133,7 +135,8 @@ Drawing shapes
 
 - **Bezier**: click to add points, click and drag to set the tangents of the
   new point. Click the first point, or press :kbd:`Enter` or :kbd:`Esc`, to
-  close the shape. Selecting another tool also closes it.
+  close the shape; drag from the first point to close it and set the tangents
+  of that point. Selecting another tool also closes it.
 - **Ellipse** and **Rectangle**: click and drag. Hold :kbd:`Shift` to draw a
   circle or a square, and :kbd:`Ctrl` (:kbd:`Cmd` on macOS) to draw from the
   center.
@@ -218,6 +221,9 @@ which you can change later in the **Stroke** tab of the Properties panel.
 - **Effect Strength** (Blur tool only).
 - **Multi-Stroke** (on by default): successive strokes painted with the same tool are added to
   the same item of the list. Select another tool to start a new item.
+- **Life Time**: the frames where the next stroke is rendered (see `Strokes
+  last one frame by default`_). The Pencil, which draws a shape, doesn't have
+  it.
 - **Auto-connect Viewer**: connect the Viewer directly to the RotoPaint node
   when a paint tool is used.
 
@@ -263,9 +269,12 @@ Strokes last one frame by default
 
 A new stroke only exists at the frame where it was painted: its **Life Time**
 is **Single**, and its **Frame** is the current frame. This is what you want
-when you paint out dust or scratches frame by frame. To keep a stroke on all
-frames (for example to paint out a fixed object in a locked-off shot), set
-its **Life Time** to **All** in the Properties panel (see `Life time`_).
+when you paint out dust or scratches frame by frame. To keep the next strokes
+on all frames (for example to paint out a fixed object in a locked-off shot),
+choose **All** in the **Life Time** menu above the Viewer before painting
+them; **From start** and **To end** keep them up to, or from, the frame where
+they are painted. The **Life Time** of a stroke already painted can be changed
+in the Properties panel (see `Life time`_).
 
 
 The shapes and strokes list
@@ -323,7 +332,9 @@ to transparent. It can be set in two ways:
   the menu, to give a shape that look.
 - Each point of a Bezier also has a feather point. With **Display Feather**
   on, drag the feather points, or the feather bars that connect them to the
-  shape, to make the feather wider in some places. **Remove Feather** (in the
+  shape, to make the feather wider in some places. Hold :kbd:`Shift` when you
+  start dragging a feather bar to move all the feather points of the shape by
+  the same distance, each along its own bar. **Remove Feather** (in the
   points edition tools, or :kbd:`Shift+E`) puts the feather points back on the
   shape.
 
@@ -339,8 +350,8 @@ Life time
 **Life Time** sets the frames where an item is rendered: **All**, **Single**
 (only at **Frame**), **From start** (up to **Frame**), **To end** (from
 **Frame**), or **Custom**, which uses the animation of the **Activated**
-parameter. New shapes are rendered on all frames, new strokes on a single
-frame.
+parameter. New shapes are rendered on all frames, new strokes at the frames
+chosen in the **Life Time** menu above the Viewer (a single frame by default).
 
 Transform
 ---------

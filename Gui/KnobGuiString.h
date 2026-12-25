@@ -193,7 +193,7 @@ public Q_SLOTS:
     void onTextChanged();
 
     ///if the knob is multiline
-    void onCurrentFontChanged(const QFont & font);
+    void onCurrentFontIndexChanged(int index);
 
     ///if the knob is multiline
     void onFontSizeChanged(double size);

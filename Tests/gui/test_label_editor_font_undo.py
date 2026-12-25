@@ -1,8 +1,10 @@
 # Regression test for #1897: the font size, family and colour fields of a label editor follow the label after
 # an undo or a Python setValue(), as Bold and Italic do (#1895). They kept the value of the last change in the
 # editor, so the size field showed the undone size, and the next text edit wrote the label with it again.
-# Each change is made as the user does (a typed size, a picked font, a colour picked in the colour dialog),
-# then undone with the panel's Undo button.
+# Each change is made as the user does (a typed size, a picked font, a typed font, a colour picked in the colour
+# dialog), then undone with the panel's Undo button.
+# The typed font is committed once, on Return, not at each keystroke (Qt 6's QFontComboBox emits currentFontChanged
+# at each edit of its line edit), and rebuilding the font list, which selects the same font again, changes nothing.
 import NatronEngine
 import NatronGuiTest
 from natrontest import *
@@ -127,6 +129,33 @@ undo()
 check(note.getValue() == plain, "after the family change and undo: the note is %r" % note.getValue())
 check_fields(6, family, "after the family change and undo")
 check_edit(tag(6, "#000000", family), "after the family change and undo")
+
+# family: type another one in the field's line edit, which changes nothing, then press Return and undo once
+start(plain)
+line_edit = font_combo.lineEdit()
+line_edit.clear()
+for character in other_family:
+    line_edit.insert(character)
+    wait_idle()
+    check(note.getValue() == plain, "while typing %r: the note is %r" % (line_edit.text(), note.getValue()))
+    check(not undo_button.isEnabled(), "while typing %r: an undo step" % line_edit.text())
+for event_type in (QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease):
+    QtWidgets.QApplication.sendEvent(line_edit, QtGui.QKeyEvent(event_type, QtCore.Qt.Key_Return, QtCore.Qt.NoModifier))
+wait_idle()
+changed = note.getValue()
+check(changed == tag(6, "#000000", other_family) + "font note</font>", "after the typed family and Return: %r" % changed)
+undo()
+check(note.getValue() == plain, "after the typed family and undo: the note is %r" % note.getValue())
+check(not undo_button.isEnabled(), "after the typed family and one undo: more undo steps")
+check_fields(6, family, "after the typed family and undo")
+
+# the font list rebuilt (as on a font database change): the same font is selected again, no change, no undo step
+start(plain)
+font_combo.setWritingSystem(QtGui.QFontDatabase.WritingSystem.Any)
+wait_idle()
+check(note.getValue() == plain, "after the font list is rebuilt: the note is %r" % note.getValue())
+check(not undo_button.isEnabled(), "after the font list is rebuilt: an undo step")
+check_fields(6, family, "after the font list is rebuilt")
 
 # colour: pick red in the colour dialog, then undo
 def pick_color(name):

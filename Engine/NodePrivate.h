@@ -247,6 +247,7 @@ public:
         , nodeIsRenderingMutex()
         , persistentMessage()
         , persistentMessageType(0)
+        , persistentMessageStamp(0)
         , persistentMessageMutex()
         , guiPointer()
         , nativeOverlays()
@@ -468,6 +469,10 @@ public:
     // (AppInstance::addNodeWithStatesNotDerived()), on the main thread.
     bool outputSelectorSetByScript = false;
     std::map<int, MaskSelector> maskSelectors;
+    // The menus loaded from a project of Natron 2.5 or older (Node::loadKnob()), which keep their value when their
+    // option is missing: on a node whose inputs are connected, they select the option at it when the load has finished
+    // (Node::forgetSavedChoiceOptions()). Cleared then.
+    std::vector<KnobChoiceWPtr> olderProjectChoices;
     RotoContextPtr rotoContext; //< valid when the node has a rotoscoping context (i.e: paint context)
     TrackerContextPtr trackContext;
     mutable QMutex imagesBeingRenderedMutex;
@@ -502,6 +507,7 @@ public:
     mutable QMutex nodeIsRenderingMutex;
     QString persistentMessage;
     int persistentMessageType;
+    U64 persistentMessageStamp; // nextPersistentMessageStamp() when it was set
     mutable QMutex persistentMessageMutex;
     NodeGuiIWPtr guiPointer;
     // Without a NodeGui (an application without a GUI), the GUI data of the node, null if it has none (see
@@ -509,7 +515,9 @@ public:
     NodeGuiSerializationPtr guiDataWithoutGui;
     mutable QMutex guiDataMutex;
     std::list<HostOverlayKnobsPtr> nativeOverlays;
-    bool nodeCreated;
+    // Set on the main thread at the end of Node::load(); atomic: other threads read it (e.g. the Read and Write
+    // nodes, to hide a decoder or encoder that is published before it is created, see ReadNode::getEmbeddedReader())
+    std::atomic<bool> nodeCreated;
     bool wasCreatedSilently;
     mutable QMutex createdComponentsMutex;
     std::list<ImagePlaneDesc> createdComponents; // comps created by the user

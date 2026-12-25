@@ -30,6 +30,9 @@
 #include <QtCore/QPoint>
 #include <QtCore/QString>
 
+#include "Engine/EngineFwd.h"
+#include "Gui/GuiFwd.h"
+
 class QDrag;
 class QMessageBox;
 class QWidget;
@@ -127,6 +130,12 @@ void install();
 void scheduleTestScript(const QString& path);
 
 /**
+ * @brief Called for each node created in the GUI: holds it as being rendered while the test asks for it
+ * (NatronGuiTest.holdRenderingOfNewNodes()).
+ **/
+void nodeCreated(const NodePtr& node);
+
+/**
  * @brief For the GUI tests only (NatronGuiTest.holdQuitAfterGuiClosing()): GuiAppInstance::aboutToQuit() calls it
  * twice once the Gui is closing (Gui::notifyGuiClosing()): before it closes the project (afterProjectReset false),
  * and after, right before it processes the remaining events (afterProjectReset true). At the point the test chose,
@@ -134,6 +143,13 @@ void scheduleTestScript(const QString& path);
  * lasts a few milliseconds, during which a timer armed just before can fire (#2491). Does nothing otherwise.
  **/
 void holdQuitAfterGuiClosing(bool afterProjectReset);
+
+/**
+ * @brief In test mode: GuiAppInstance::aboutToQuit() calls it right after Gui::notifyGuiClosing(). A registered panel
+ * that still has its Gui pointer then fails the test (the exit status becomes 1): its timers would use the closing Gui,
+ * as the progress panel's did, in no pane, 3 s after a render start (#2532). Does nothing otherwise.
+ **/
+void checkPanelsAtGuiClosing(const Gui* gui);
 
 } // namespace GuiTest
 

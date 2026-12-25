@@ -69,6 +69,26 @@ gpuApis()
     return apis;
 }
 
+std::string
+gpuApiNames(GPUApiSet apis)
+{
+    std::vector<std::string> names;
+    for (GPUApi api : gpuApis()) {
+        if ( apis & gpuApiBit(api) ) {
+            names.push_back( gpuApiName(api) );
+        }
+    }
+    std::string ret;
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        if (i > 0) {
+            ret += (i + 1 == names.size()) ? " or " : ", ";
+        }
+        ret += names[i];
+    }
+
+    return ret;
+}
+
 GPUSupport
 bufferApiSupport(GPUApi api,
                  const OFX::Host::Property::Set& props)

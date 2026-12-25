@@ -28,7 +28,10 @@
 // - net.natron.test.GPUApisCUDAOnly: CPU "false" and CUDA only, where it is built (Linux and Windows): the host offers
 //   it only while it has a CUDA device (Tests/CUDARender_Test.cpp);
 // - net.natron.test.GPUApisOtherOSOnly: CPU "false" and only the buffer API that Natron doesn't build on this OS: never
-//   offered, its nodes from a project fail to render (Tests/OfxCPURenderSupport_Test.cpp).
+//   offered, its nodes from a project fail to render (Tests/OfxCPURenderSupport_Test.cpp);
+// - net.natron.test.GPUApisDescribeRefused: refuses to be described (kOfxStatErrMissingHostFeature), as a plug-in that
+//   can't work without a GPU API that the host lacks may do: the scan leaves it out, and the placeholder of its nodes
+//   says why (Tests/OfxCPURenderSupport_Test.cpp).
 // Each but GPUApisNoCPUNoGL, GPUApisCUDAOnly and GPUApisOtherOSOnly also declares the buffer API that Natron doesn't build on this OS (CUDA on macOS, Metal on
 // the others), which it never renders with; GPUApisNoCPUNoGL declares only the APIs of this OS, as plug-ins built per
 // OS often do.
@@ -659,6 +662,19 @@ gpuApisOtherOSOnlyMain(const char* action,
     return pluginMain("GPUApisOtherOSOnly", v, action, (OfxImageEffectHandle)handle, inArgs, outArgs);
 }
 
+OfxStatus
+gpuApisDescribeRefusedMain(const char* action,
+                           const void* /*handle*/,
+                           OfxPropertySetHandle /*inArgs*/,
+                           OfxPropertySetHandle /*outArgs*/)
+{
+    if (std::strcmp(action, kOfxActionDescribe) == 0) {
+        return kOfxStatErrMissingHostFeature;
+    }
+
+    return kOfxStatReplyDefault;
+}
+
 void
 setHost(OfxHost* host)
 {
@@ -672,10 +688,12 @@ OfxPlugin gPlugins[] = {
     { kOfxImageEffectPluginApi, 1, "net.natron.test.GPUApisNoCPUNoGL", 1, 0, setHost, gpuApisNoCPUNoGLMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.GPUApisCUDAOnly", 1, 0, setHost, gpuApisCUDAOnlyMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.GPUApisOtherOSOnly", 1, 0, setHost, gpuApisOtherOSOnlyMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.GPUApisDescribeRefused", 1, 0, setHost, gpuApisDescribeRefusedMain },
 };
 NatronTestPluginRegistrar gRegistrars[] = {
     NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]), NatronTestPluginRegistrar(&gPlugins[2]),
     NatronTestPluginRegistrar(&gPlugins[3]), NatronTestPluginRegistrar(&gPlugins[4]), NatronTestPluginRegistrar(&gPlugins[5]),
+    NatronTestPluginRegistrar(&gPlugins[6]),
 };
 } // anonymous namespace
 

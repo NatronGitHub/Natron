@@ -74,6 +74,7 @@
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/PluginMemory.h"
 #include "Engine/Project.h"
+#include "Engine/ProjectLoadReport.h" // kOcioParamConfigFile
 #include "Engine/RenderStats.h"
 #include "Engine/RotoContext.h"
 #include "Engine/RotoDrawableItem.h"
@@ -3286,9 +3287,14 @@ EffectInstance::clearPersistentMessage(bool recurse)
     NodePtr node = getNode();
     assert(node);
     if (node) {
+        // The clear must reach the node whose message hasPersistentMessage() reads (the Read or Write node of a
+        // decoder or encoder). Another thread may set a message as soon as it is cleared (a plug-in clears its
+        // message in kOfxActionInstanceChanged while one of its renders sets one): only the messages set before the
+        // clear must be gone.
+        const U64 stamp = Node::nextPersistentMessageStamp();
         node->clearPersistentMessage(recurse);
+        assert( !node->hasPersistentMessageSetBefore(stamp) );
     }
-    assert( !hasPersistentMessage() );
 }
 
 int
@@ -5336,10 +5342,11 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
             QMutexLocker l(&_imp->mustSyncPrivateDataMutex);
             _imp->mustSyncPrivateData = true;
         }
-        // A value that the script set on a knob of a Read (Write) node's decoder (encoder), not the plug-in itself: the
-        // plug-in is told once the script has ended (AppInstance::notifyKnobsSetByPythonGroupScript(), #2423)
+        // A value that the script set on a knob of a Read (Write) node's decoder (encoder), or of an OpenColorIO node,
+        // not the plug-in itself: the plug-in is told once the script has ended
+        // (AppInstance::notifyKnobsSetByPythonGroupScript(), #2423)
         if ( (reason != eValueChangedReasonPluginEdited) && (reason != eValueChangedReasonTimeChanged) &&
-             ( dynamic_cast<ReadNode*>(this) || dynamic_cast<WriteNode*>(this) ) ) {
+             ( dynamic_cast<ReadNode*>(this) || dynamic_cast<WriteNode*>(this) || getKnobByName(kOcioParamConfigFile) ) ) {
             getApp()->addKnobSetByPythonGroupScript( kh->shared_from_this() );
         }
     } else if (kh && kh->isDeclaredByPlugin() && !wasFormatKnobCaught) {
@@ -6461,10 +6468,12 @@ EffectInstance::refreshMetadata_internal()
 
     bool ret = setMetadataInternal(metadata);
     onMetadataRefreshed(metadata);
+    NodePtr node = getNode();
+    // the premult warning depends on the checkboxes as well as on the metadata: a project load restores the checkboxes
+    // without a value change, and the metadata of a node created with the same input doesn't change, so refresh it
+    // even if the metadata is the same
+    node->checkForPremultWarningAndCheckboxes();
     if (ret) {
-        NodePtr node = getNode();
-        node->checkForPremultWarningAndCheckboxes();
-
         ImagePlaneDesc plane, pairedPlane;
         getMetadataComponents(-1, &plane, &pairedPlane);
         node->refreshEnabledKnobsLabel(plane);

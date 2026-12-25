@@ -2075,6 +2075,17 @@ Node::forgetSavedChoiceOptions()
             }
         }
     }
+    // the menus of a project of Natron 2.5 or older (Node::loadKnob()): the plug-in has
+    // set its options from the connected inputs, and a menu whose option is still missing selects the option at its
+    // value, as Natron 2.5 rendered it, which a save keeps. A node whose input is not connected keeps the missing
+    // option, which an input may bring, and its value until the plug-in has set the options of its connected inputs
+    // (OfxEffectInstance::getPreferredMetadata()), as in Natron 2.5.
+    for (const KnobChoiceWPtr& weak : _imp->olderProjectChoices) {
+        if ( const KnobChoicePtr choice = weak.lock() ) {
+            choice->selectOptionAtKeptValue();
+        }
+    }
+    _imp->olderProjectChoices.clear();
     for (std::map<int, MaskSelector>::iterator it = _imp->maskSelectors.begin(); it != _imp->maskSelectors.end(); ++it) {
         it->second.keepRestoredEnabled = false;
     }

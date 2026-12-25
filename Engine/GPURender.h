@@ -87,6 +87,10 @@ const char* gpuApiName(GPUApi api);
 /// all the APIs, in their order
 const std::array<GPUApi, kGPUApiCount>& gpuApis();
 
+/// the names of the APIs of apis, in their order (gpuApis()), for a message: "CUDA", "Metal or OpenCL",
+/// "Metal, CUDA or OpenGL"; "" if none
+std::string gpuApiNames(GPUApiSet apis);
+
 /// How a plug-in instance supports an API (from its properties)
 enum class GPUSupport
 {

@@ -201,6 +201,14 @@ getDefaultOcioConfigsDir()
     return QString();
 }
 
+// The OpenColorIO configuration that is used instead of a missing one: the OCIO environment variable, which
+// tryLoadOpenColorIOConfig() sets to the configuration it loads, or an empty string if none is loaded
+static QString
+getOcioConfigInUse()
+{
+    return QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+}
+
 void
 Settings::initializeKnobs()
 {
@@ -2522,7 +2530,8 @@ Settings::restoreSettings(bool useDefault)
     }
     // the user interface tells it in doOCIOStartupCheckIfNeeded(), once its window exists
     if ( isMissingOcioConfigReported() && appPTR->isBackground() ) {
-        Dialogs::warningDialog( "OpenColorIO", getMissingOcioConfigMessage().toStdString() );
+        // one line, printed at every start of a background process (render farm logs)
+        Dialogs::warningDialog( "OpenColorIO", getMissingOcioConfigLine().toStdString() );
     }
 
     // Restore the OpenGL devices
@@ -3780,7 +3789,7 @@ Settings::getMissingOcioConfigMessage() const
     }
     const QString name = QString::fromUtf8( _missingOcioConfig.c_str() );
     const QString appName = QString::fromUtf8(NATRON_APPLICATION_NAME);
-    QString used = QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+    QString used = getOcioConfigInUse();
     if ( used.isEmpty() ) {
         used = tr("none");
     }
@@ -3816,6 +3825,47 @@ Settings::getMissingOcioConfigMessage() const
 
     return message;
 } // Settings::getMissingOcioConfigMessage
+
+QString
+Settings::getMissingOcioConfigLine() const
+{
+    if ( _missingOcioConfig.empty() ) {
+        return QString();
+    }
+    const QString name = QString::fromUtf8( _missingOcioConfig.c_str() );
+    const QString used = getOcioConfigInUse();
+    QString line;
+    if ( used.isEmpty() ) {
+        line = tr("The configuration \"%1\" selected in the preferences is not installed, and no configuration is used "
+                  "instead: OpenColorIO nodes may not find their color spaces.").arg(name);
+    } else {
+        line = tr("The configuration \"%1\" selected in the preferences is not installed, and %2 is used instead: "
+                  "OpenColorIO nodes may not find their color spaces.").arg(name, used);
+    }
+    line += QLatin1Char(' ');
+    if (_missingOcioConfig == NATRON_OCIO_BLENDER_CONFIG_NAME) {
+        line += tr("To install it, download and unzip %1, and set the OCIO environment variable to the config.ocio "
+                   "file of its blender folder, or select \"%2\" and that file in the Color Management "
+                   "preferences.").arg( QString::fromUtf8(NATRON_OCIO_BLENDER_CONFIG_URL),
+                                        QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME) );
+    } else {
+        line += tr("To use it, set the OCIO environment variable to its config.ocio file, or select \"%1\" and that "
+                   "file in the Color Management preferences.").arg( QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME) );
+    }
+#ifndef __NATRON_OSX__
+    const QString configsDir = QDir::toNativeSeparators( QDir::cleanPath( getDefaultOcioConfigsDir() ) );
+    if ( !configsDir.isEmpty() ) {
+        line += QLatin1Char(' ');
+        line += tr("Putting the folder of the configuration into %1 instead, if you can write to it, installs "
+                   "it.").arg(configsDir);
+    }
+#endif
+    line += QLatin1Char(' ');
+    line += tr("This warning is printed at each start until the configuration is installed, the OCIO environment "
+               "variable is set, or another configuration is selected (the preferences keep \"%1\").").arg(name);
+
+    return line;
+}
 
 bool
 Settings::isMissingOcioConfigReported() const

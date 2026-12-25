@@ -41,6 +41,8 @@
 // multiple clip depths and multiple clip PARs. While the counter "<plugin>.request" is not 0, their clip preferences
 // request Alpha on Output and on every input but Brush, and 8 bits and a pixel aspect ratio on every clip: 2 if the
 // counter is 1, else 0 (2), -1 (3), infinity (4) or NaN (5).
+// The General context plug-ins give Output Alpha, RGB or RGBA while the counter "<plugin>.output" is 1, 3 or 4 (an
+// output may be remapped in that context). Every plug-in counts its render actions in "<plugin>.render".
 // None of them traps kOfxImageEffectActionGetTimeDomain: Tests/OfxFrameRange_Test.cpp relies on it (ComponentsGeneral,
 // ComponentsFilter and ComponentsTransition) for the host's default frame range in each context (#3010).
 
@@ -284,6 +286,11 @@ componentsPluginMain(const ComponentsPlugin& plugin,
                 outputComponents = unmapped;
             }
         }
+        const int output = natronTestGetCounter(std::string(plugin.name) + ".output");
+        if ( output && (std::strcmp(plugin.context, kOfxImageEffectContextGeneral) == 0) ) {
+            outputComponents = (output == 1) ? kOfxImageComponentAlpha :
+                               (output == 3) ? kOfxImageComponentRGB : kOfxImageComponentRGBA;
+        }
         if (!outputComponents) {
             return kOfxStatReplyDefault;
         }
@@ -292,6 +299,8 @@ componentsPluginMain(const ComponentsPlugin& plugin,
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
+        natronTestIncrementCounter(std::string(plugin.name) + ".render");
+
         return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 

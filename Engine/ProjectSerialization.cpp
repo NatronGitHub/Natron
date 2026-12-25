@@ -95,9 +95,10 @@ absolutePathAsWritten(const std::string& path)
     return result;
 }
 
-// whether the paths a and b (not empty) name the same file or folder, as written: "/a/./b", "/a/b/" and, from the
-// folder /a, "b" are the same; on Windows, so are "C:\a" and "c:/a" (symbolic links are not followed); a path with
-// ".." only the one written the same way
+// whether the paths a and b (not empty) name the same file or folder: as written, "/a/./b", "/a/b/" and, from the
+// folder /a, "b" are the same; on Windows, so are "C:\a" and "c:/a"; a path with ".." only the one written the same
+// way; else, if both exist, the same with their symbolic links resolved (a folder reached through a link, and the
+// working directory's form of it, which the system gives with its links resolved)
 bool
 isSamePath(const std::string& a,
            const std::string& b)
@@ -109,10 +110,15 @@ isSamePath(const std::string& a,
 #endif
 
     if ( Project::hasParentFolderName(a) || Project::hasParentFolderName(b) ) {
+        // never through the system's reading of "..", which differs (Windows removes "name\.." as text)
         return absolutePathAsWritten(a).compare(absolutePathAsWritten(b), cs) == 0;
     }
+    if (absoluteCleanPath(a).compare(absoluteCleanPath(b), cs) == 0) {
+        return true;
+    }
+    const QString canonicalA = QFileInfo( QString::fromUtf8( a.c_str() ) ).canonicalFilePath();
 
-    return absoluteCleanPath(a).compare(absoluteCleanPath(b), cs) == 0;
+    return !canonicalA.isEmpty() && (canonicalA == QFileInfo( QString::fromUtf8( b.c_str() ) ).canonicalFilePath());
 }
 
 // The project paths of project, as they are now and with [Project] = projectFolder, if not empty and another folder:
@@ -268,8 +274,9 @@ filePathToSave(const SavedPathFolders& folders,
 
         return withTrailingSeparatorOf(value, file);
     } else if ( QDir::isAbsolutePath( QString::fromUtf8( file.c_str() ) ) ) {
-        // matched clean, as the folders are ("C:\shots\a.exr", "/p/./a.exr"), and saved as typed if it is in none, or
-        // if it has "..", which, after a symbolic link, may name another file than the clean path (as in 2.5)
+        // matched clean, as the folders are ("C:\shots\a.exr", "/p/./a.exr"), or through symbolic links
+        // (Project::findReplaceVariable()), and saved as typed if it is in none, or if it has "..", which, after a
+        // symbolic link, may name another file than the clean path (as in 2.5)
         if ( Project::hasParentFolderName(file) ) {
             return value;
         }

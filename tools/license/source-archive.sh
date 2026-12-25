@@ -112,6 +112,10 @@
 #       repository zip, nothing installed), the osmesa package's sources are listed that way
 #       without -M, at its PKGBUILD's _commit, checked against the Mesa and LLVM versions of its
 #       PKGBUILD.
+#       Windows: Natron's own packages (tools/MINGW-packages) are listed with the sources of
+#       NATRON_SRC's PKGBUILDs; a package of one of their pkgbases that MSYS2's CI built (its
+#       packager, MSYS2_PACKAGER_ERE) has MSYS2's source package; another one at another version
+#       than the PKGBUILD's fails: install the package repository of the NATRON_SRC checkout.
 #       -N: a bundle not built with Natron's SDK (MSVC, a distribution's packages): no SDK, port
 #       or package is listed, and every bundled library is unmapped unless -x matches it.
 #       A bundled library or framework binary that no port or package owns (not under the
@@ -136,8 +140,9 @@
 #       the commit with its submodules (GIT: a clone of Natron, or of the plug-in repository of
 #       an -i ID, that has the commit), checks that every
 #       file is below SourceForge's 10 GB limit, and prints the rsync commands that upload
-#       STAGEDIR. It uploads nothing. LISTING: the mirror's listing, "<size> <path>" lines
-#       (else read, read-only, with rsync --list-only as SF_USER). A file of the mirror is the
+#       STAGEDIR (with rsync 3, not openrsync: see upload_rsync). It uploads nothing. LISTING: the
+#       mirror's listing, "<size> <path>" lines (else read, read-only, with sftp as SF_USER:
+#       mirror_listing). A file of the mirror is the
 #       file of its name, unless the manifest gives its size (MacPorts) and the mirror's copy has
 #       another: a distfile replaced upstream under the same name (a "stealth update"), whose
 #       new content goes to <dir>/sha256-<sha256>/<name> (resolve_dest).
@@ -228,6 +233,10 @@ MAX_SIZE=${SOURCE_ARCHIVE_MAX_SIZE:-10000000000}
 MACPORTS_PREFIX=${SOURCE_ARCHIVE_MACPORTS_PREFIX:-/opt/local}
 PACMAN_DB=${SOURCE_ARCHIVE_PACMAN_DB:-/var/lib/pacman/local}
 MSYS2_SOURCES=https://repo.msys2.org/mingw/sources
+# the packager of MSYS2's packages (%PACKAGER% in pacman's database): its CI, "CI
+# (https://github.com/msys2/msys2-autobuild/actions/runs/<run>/job/<job>)", before 2026-05 "CI
+# (msys2/msys2-autobuild/<commit>/<run>)"; Natron's packages are built without PACKAGER
+MSYS2_PACKAGER_ERE=${SOURCE_ARCHIVE_MSYS2_PACKAGER_ERE:-'^CI [(](https://github[.]com/)?msys2/'}
 # the copy on GitHub: "Up to 1000 release assets may be associated with a single release", "Each
 # file included in a release must be under 2 GiB" (GitHub, About releases); gh reads GH_REPO
 GH_FILES=https://github.com/NatronGitHub/Natron/releases
@@ -734,7 +743,7 @@ pkgbuild_sources() {
 }
 
 collect_windows() { # collect_windows NATRON_SRC MANIFEST DIR...
-    local natron="$1" manifest="$2" work prefix p pkg ver fver base pb env
+    local natron="$1" manifest="$2" work prefix p pkg ver fver base pb env desc want packager from
     shift 2
     work=$(mktemp -d)
     # Natron's own packages (tools/MINGW-packages): their PKGBUILD is in Natron's tree, their
@@ -777,16 +786,35 @@ collect_windows() { # collect_windows NATRON_SRC MANIFEST DIR...
         ver=$(pacman -Q "$pkg" | awk '{ print $2 }')
         # (an epoch: "1:2.3-1" for pacman, "1~2.3-1" in the file names)
         fver=${ver/:/\~}
-        base=$(cat "$PACMAN_DB/$pkg-$ver/desc" "$PACMAN_DB/$pkg-$fver/desc" 2> /dev/null | awk '/^%BASE%$/ { getline; print; exit }' || true)
+        desc=$(cat "$PACMAN_DB/$pkg-$ver/desc" "$PACMAN_DB/$pkg-$fver/desc" 2> /dev/null || true)
+        base=$(echo "$desc" | awk '/^%BASE%$/ { getline; print; exit }')
         base=${base:-$pkg}
+        # a package of one of Natron's pkgbases is MSYS2's own if MSYS2's CI built it, whose
+        # source package is right (even at the version of the -n checkout's PKGBUILD); else it
+        # is Natron's, and must be the version of that PKGBUILD: a Natron build of another
+        # checkout has sources this checkout doesn't have (MSYS2's source package of that
+        # version, if there is one, is the unpatched source)
+        from=''
+        want=$(awk -F'\t' -v b="$base-" 'index($1, b) == 1 { r = substr($1, length(b) + 1); if (r ~ /^[^-]+-[^-]+$/) { print r; exit } }' "$work/natron-pkgbuilds")
+        if [ -n "$want" ]; then
+            packager=$(echo "$desc" | awk '/^%PACKAGER%$/ { getline; print; exit }')
+            if [[ "$packager" =~ $MSYS2_PACKAGER_ERE ]]; then
+                from=msys2
+            elif [ "$want" != "$fver" ]; then
+                die "$pkg $ver (packager: ${packager:-none}) is not MSYS2's, and $natron/tools/MINGW-packages builds $base $want: give -n the Natron checkout that the package was built from"
+            fi
+        fi
         tab package "$pkg" "$ver" "$base" >> "$manifest"
-        echo "$base-$fver"
+        # ("<pkgbase>-<version>[<TAB>msys2]")
+        if [ -n "$from" ]; then tab "$base-$fver" "$from"; else echo "$base-$fver"; fi
     done < "$work/pkgs" | sort -u > "$work/bases"
     fi
-    while read -r pb; do
+    while IFS=$'\t' read -r pb from; do
         base=${pb%-*-*}
-        # (the same pkgbase and version: Natron's freetype has MSYS2's pkgbase)
-        p=$(awk -F'\t' -v b="$pb" '$1 == b { print $2; exit }' "$work/natron-pkgbuilds")
+        # (the same pkgbase and version, unless MSYS2 built it: Natron's freetype has MSYS2's
+        # pkgbase)
+        p=''
+        [ "$from" = msys2 ] || p=$(awk -F'\t' -v b="$pb" '$1 == b { print $2; exit }' "$work/natron-pkgbuilds")
         if [ -n "$p" ]; then
             pkgbuild_sources "$p" | while IFS=$'\t' read -r kind name a b; do
                 if [ "$kind" = file ]; then tab file "MSYS2-natron/$base/$name" "$a" "$b"; else tab git "$name" "$a" "$b"; fi
@@ -1012,18 +1040,51 @@ cmd_collect() {
 
 # mirror_listing USER LISTING OUT: "<size> <path>" of every file on the mirror, the path relative
 # to Third_Party/Sources: from LISTING if given (a file in that format), else read (read-only)
-# with rsync --list-only
+# with sftp, one batch of "ls -la <dir>" per depth of the tree (-a: also the names that start
+# with ".", as rsync listed them). Not rsync --list-only:
+# SourceForge's restricted shell refuses the --dirs that openrsync (macOS's /usr/bin/rsync since
+# macOS 15) sends ("rsyncsh: rsync option not allowed: --dirs"). SourceForge's sftp gives the
+# entries of "ls -la <dir>" by their names alone, so the paths come from the echoed commands.
 mirror_listing() {
-    local user="$1" listing="$2" out="$3"
+    local user="$1" listing="$2" out="$3" dirs=. depth=0
     if [ -n "$listing" ]; then
         cp "$listing" "$out"
         return
     fi
     [ -n "$user" ] || die "give the SourceForge user (-u) or a listing (-L)"
-    timeout 900 rsync -r --list-only -e "ssh -o BatchMode=yes" "$user@$SF_HOST:$SF_DIR/" > "$out.raw" ||
-        die "cannot list $SF_DIR on $SF_HOST"
-    awk '$1 ~ /^-/ { size = $2; gsub(",", "", size); $1 = $2 = $3 = $4 = ""; sub(/^ +/, ""); print size " " $0 }' "$out.raw" > "$out"
+    : > "$out"
+    while [ -n "$dirs" ]; do
+        depth=$((depth + 1))
+        [ "$depth" -le 20 ] || die "$SF_DIR on $SF_HOST is more than 20 folders deep"
+        # (about a second per folder: 6.5 minutes for the 1320 files of 2026-12, about 400 of
+        # whose folders are at one depth)
+        { echo "cd $SF_DIR"; while IFS= read -r d; do echo "ls -la \"$d\""; done <<< "$dirs"; } |
+            timeout $((300 + 5 * $(wc -l <<< "$dirs"))) sftp -o BatchMode=yes -b - "$user@$SF_HOST" > "$out.raw" ||
+            die "cannot list $SF_DIR on $SF_HOST"
+        # the files go to OUT, the folders are the next depth's
+        dirs=$(awk -v files="$out" '
+            /^sftp> ls -la / { d = substr($0, 14); gsub(/^"|"$/, "", d); next }
+            /^sftp> / { next }
+            { name = $0; sub(/^([^ ]+ +){8}/, "", name); path = (d == "." ? "" : d "/") name }
+            /^-/ { print $5 " " path >> files; next }
+            /^d/ && name != "." && name != ".." { print path }' "$out.raw")
+    done
     rm -f "$out.raw"
+}
+
+# upload_rsync: how to call an rsync that SourceForge accepts, for stage's upload commands: "rsync",
+# unless it is openrsync (macOS's /usr/bin/rsync since macOS 15), whose --dirs SourceForge's
+# restricted shell refuses (mirror_listing); then a warning on the standard error, and the
+# commands name rsync 3 by its MacPorts path
+upload_rsync() {
+    local version
+    version=$(rsync --version 2> /dev/null || true)
+    if [[ "${version%%$'\n'*}" == *openrsync* ]]; then
+        echo "Warning: rsync is openrsync ($(command -v rsync)), which SourceForge refuses (\"rsync option not allowed: --dirs\"): the commands below use rsync 3 (port install rsync)" >&2
+        echo /opt/local/bin/rsync
+    else
+        echo rsync
+    fi
 }
 
 # on_mirror LISTING PATH: PATH is a file of the mirror's LISTING
@@ -1476,7 +1537,7 @@ gh_prune() {
 
 cmd_stage() {
     local natron="" stage="" user="" listing="" opt d id ids platform m kind dest sha urls fsize name url commit f size bad=0 top r
-    local gh=0 tag=$GH_SOURCES
+    local gh=0 tag=$GH_SOURCES rsync
     OPTIND=1
     while getopts GR:t:n:o:u:L: opt; do
         case "$opt" in
@@ -1586,12 +1647,14 @@ cmd_stage() {
         echo "Staged in $stage what GitHub lacks. Upload it with: $0 upload ${GH_REPO:+-R $GH_REPO }${GH_RELEASE_TAG:+-t $GH_RELEASE_TAG }$top"
         return
     fi
+    rsync=$(upload_rsync)
+    # (no --mkpath, which SourceForge refuses too: --files-from creates the folders of its paths)
     cat <<EOT
 Staged in $stage. Upload it (rsync --ignore-existing never replaces a file of the mirror), then
 check it:
 
-  rsync -av --ignore-existing --files-from=$stage/upload-upstream.txt $top/ ${user:-<user>}@$SF_HOST:$SF_DIR/
-  rsync -av --ignore-existing $top/$id ${user:-<user>}@$SF_HOST:$SF_DIR/
+  $rsync -av --ignore-existing --files-from=$stage/upload-upstream.txt $top/ ${user:-<user>}@$SF_HOST:$SF_DIR/
+  $rsync -av --ignore-existing $top/$id ${user:-<user>}@$SF_HOST:$SF_DIR/
   $0 check -u ${user:-<user>} $*
 EOT
 }
