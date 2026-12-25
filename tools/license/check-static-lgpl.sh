@@ -23,14 +23,15 @@
 # shared libraries, so that their source (source-archive.sh) is all they need (LGPL-2.1 section
 # 6(b), LGPL-3.0 section 4(d)(1)); a static copy would also need the object files to relink it.
 # It reads every symbol table that nm sees: on ELF files both the dynamic symbols and the full
-# symbol table, and the symbol tables of Mach-O and PE files (plus the export table of a PE file),
-# so that before stripping it also sees a library hidden by an export list, e.g. in an OFX
-# plug-in, which exports only its OFX entry points. The installers (build-*-installer.sh) run it
-# on each tree just before stripping it; after stripping it would only see the exported
-# symbols. A binary that neither nm nor objdump can read (an ARM64 PE file and binutils built
-# without that target, such as Ubuntu's binutils package) fails the check, naming the file: set NM
-# and OBJDUMP to tools that read it (llvm-nm, llvm-objdump; or binutils-multiarch's). A readable
-# binary without any symbol passes. Only the binaries of the package's own format and machine
+# symbol table, the symbol tables of every architecture of a Mach-O file, and those of PE files
+# (plus the export table of a PE file), so that before stripping it also sees a library hidden by
+# an export list, e.g. in an OFX plug-in, which exports only its OFX entry points. The installers
+# (build-*-installer.sh) run it on each tree just before stripping it; after stripping it would
+# only see the exported symbols. A binary that neither nm nor objdump can read (an ARM64 PE file
+# and binutils built without that target, such as Ubuntu's binutils package) fails the check,
+# naming the file: set NM and OBJDUMP to tools that read it (llvm-nm, llvm-objdump; or
+# binutils-multiarch's). A readable binary without any symbol passes. Only the binaries of the
+# package's own format and machine
 # (CHECK_STATIC_LGPL_TARGET, "<elf|macho|pe>-<x86_64|aarch64|i386|...>"; by default those of the
 # build: the system's format (PE in an MSYS2 environment), and MSYSTEM_CARCH or uname -m) must
 # be readable: a binary of another format or machine that the tools can't read gets a warning
@@ -94,6 +95,10 @@ defined_functions() {
     {
         "$NM" -D --defined-only "$1" 2> /dev/null || true
         "$NM" "$1" 2> /dev/null || true
+        # every architecture of a fat Mach-O file: without -arch all, Apple's nm and llvm-nm read
+        # only the host's slice when the file has one (the plain run above stays for an nm without
+        # -arch, such as GNU nm)
+        if [ "$(object_kind "$1")" = macho ]; then "$NM" -arch all "$1" 2> /dev/null || true; fi
         case "$1" in
             *.dll|*.pyd|*.ofx|*.exe)
                 # the export table, as binutils' objdump prints it ("[Ordinal/Name Pointer] Table",
@@ -107,6 +112,9 @@ defined_functions() {
                          l && $1 ~ /^[0-9]+$/ && $2 ~ /^0x/ && NF >= 3 { print "- T " $NF }' ;;
         esac
     } | awk '
+        # (the blank lines between the architectures of a fat Mach-O file: $(NF-1) of an empty
+        # line aborts BSD awk, and the file would pass unchecked)
+        NF < 2 { next }
         # (__imp__N on 32-bit x86)
         $NF ~ /^__imp_/ { s = substr($NF, 7); sub(/^_/, "", s); imp[s] = 1; next }
         $(NF-1) ~ /^[TtWi]$/ { s = $NF; sub(/^_/, "", s); sub(/@.*/, "", s); def[s] = 1 }
@@ -212,7 +220,13 @@ while IFS= read -r f; do
         2) continue ;;
     esac
     # only the LGPL functions that the file defines
-    found=$(defined_functions "$f" | grep -x -F "$allfunctions" | sort -u || true)
+    # (a failure of the symbol filter fails the check: the file would pass unread; nm and objdump
+    # failures are handled inside)
+    if ! funcs=$(defined_functions "$f"); then
+        echo "Error: the symbols of $f could not be read, so it can't be checked" >&2
+        failed=1; continue
+    fi
+    found=$(grep -x -F "$allfunctions" <<< "$funcs" | sort -u || true)
     [ -n "$found" ] || continue
     name=${f##*/}
     while IFS=';' read -r component re functions; do

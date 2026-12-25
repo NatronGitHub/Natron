@@ -10,7 +10,7 @@ trap 'rm -rf "$tmp"' EXIT
 failed=0
 
 # Stand-ins: a file whose first line is "universal" is a two-slice universal Mach-O, "macho" a
-# thin one, anything else is data; otool -L prints the file's other lines (its "links").
+# thin one, anything else is data; otool -arch all -L prints the file's other lines (its "links").
 mkdir "$tmp/bin"
 cat > "$tmp/bin/file" <<'STUB'
 #!/bin/bash
@@ -32,8 +32,9 @@ done
 STUB
 cat > "$tmp/bin/otool" <<'STUB'
 #!/bin/bash
-[ "$1" = -L ] && [ -f "$2" ] || { echo "otool: can't open $2" >&2; exit 1; }
-echo "$2:"; tail -n +2 "$2"
+# (every architecture of a universal file: -arch all; a plain -L reads only the host's slice)
+[ "$1 $2 $3" = "-arch all -L" ] && [ -f "$4" ] || { echo "otool: can't open $4 (args: $*)" >&2; exit 1; }
+echo "$4:"; tail -n +2 "$4"
 STUB
 chmod +x "$tmp/bin/file" "$tmp/bin/otool"
 
