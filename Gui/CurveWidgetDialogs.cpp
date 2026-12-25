@@ -180,7 +180,7 @@ ImportExportCurveDialog::ImportExportCurveDialog(bool isExportDialog,
         _endLayout->addWidget(_endLabel);
         _endLineEdit = new LineEdit(_endContainer);
         _endLineEdit->setText(QString::number(xend,'g',10));
-        _incrLineEdit->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("The X of the last value in the ASCII file. This can be a python expression."), NATRON_NAMESPACE::WhiteSpaceNormal) );
+        _endLineEdit->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("The X of the last value in the ASCII file. This can be a python expression."), NATRON_NAMESPACE::WhiteSpaceNormal) );
         _endLayout->addWidget(_endLineEdit);
         _mainLayout->addWidget(_endContainer);
     }

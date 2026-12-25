@@ -877,6 +877,35 @@ def frames_per_pixel(target, y=0.0):
     return 1.0 / (NatronGuiTest.getWidgetPosition(target, 1, y)[0] - NatronGuiTest.getWidgetPosition(target, 0, y)[0])
 
 
+def curve_file_dialog_fields(dialog):
+    """The fields of the Curve Editor's dialog that imports or exports a curve as an ASCII file, by the text of their
+    label (find_widgets() keeps the wrappers: PySide invalidates those of the children of a deleted wrapper)."""
+    QtWidgets = qt_modules()[2]
+    widgets = find_widgets(lambda w: _has_ancestor(w, lambda a: a is dialog))
+    labels = dict((w.parentWidget(), w.text()) for w in reversed(widgets)
+                  if isinstance(w, QtWidgets.QLabel) and w.text())
+    return dict((labels[w.parentWidget()], w) for w in widgets
+                if isinstance(w, QtWidgets.QLineEdit) and w.parentWidget() in labels)
+
+
+def curve_file_dialog_answer(values, seen):
+    """An answer to that dialog: types values ({label: text}) in its fields and presses OK, after adding to seen the
+    {label: (text, tooltip)} of its fields."""
+    QtWidgets = qt_modules()[2]
+
+    def answer(title, text, class_name):
+        del title, text  # unused
+        dialog = QtWidgets.QApplication.activeModalWidget()
+        check(dialog is not None, "no import/export dialog (%s)" % class_name)
+        fields = curve_file_dialog_fields(dialog)
+        seen.append(dict((k, (f.text(), f.toolTip())) for k, f in fields.items()))
+        for label, value in values.items():
+            check(label in fields, "no field %r in the dialog: %r" % (label, sorted(fields)))
+            fields[label].setText(value)
+        return "ok"
+    return answer
+
+
 def run_checks(checks):
     """Runs each check (a function; its docstring says what it guards) and fails at the end if one failed, so
     that one run shows every failure. A check calls NatronGuiTest.skip() to skip itself only. The top-level

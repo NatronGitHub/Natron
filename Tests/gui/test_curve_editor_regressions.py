@@ -169,6 +169,29 @@ def check_keyframe_fields_escape():
     gen.destroy()
 
 
+def check_export_end_value_tooltip():
+    """The X end value field of Export curve to ASCII file had no tooltip of its own: it was set on the X increment
+    field instead."""
+    gen = generator(par_keys=((10, 1.0), (20, 3.0), (30, 1.0)))
+    par = gen.getParam("par")
+    show(gen, par)
+    seen = []
+    NatronGuiTest.clearDialogLog()
+    read_fields = curve_file_dialog_answer({}, seen)
+
+    def answer(title, text, class_name):
+        read_fields(title, text, class_name)
+        return "cancel"
+    NatronGuiTest.setDialogAnswers(["File/Export curve to ASCII file", answer])
+    click(CE, 35, 0.0, button="right")
+    wait_idle()
+    check(len(seen) == 1, "the export dialog was not shown: %r" % NatronGuiTest.getDialogLog())
+    tips = seen[0]
+    check("last" in tips["X end value:"][1] and "increment" in tips["X increment:"][1],
+          "the tooltips of the export dialog: end %r, increment %r" % (tips["X end value:"][1], tips["X increment:"][1]))
+    gen.destroy()
+
+
 def drag_key_at_20(gen, par):
     """Drags the keyframe of par at 20 (value 3) up in the Curve Editor."""
     show(gen, par)
@@ -342,5 +365,5 @@ def check_frame_far_from_the_origin():
 run_checks([check_add_key_on_a_frame, check_exact_undo_of_a_box_transform, check_undo_after_destroy,
             check_undo_after_remove_param,
             check_keyframe_fields_one_undo_step_per_session, check_keyframe_fields_escape,
-            check_click_on_an_expression_curve, check_expression_field_one_undo_step,
+            check_export_end_value_tooltip, check_click_on_an_expression_curve, check_expression_field_one_undo_step,
             check_removed_animation_hides_the_row, check_frame_expression_curves, check_frame_far_from_the_origin])
