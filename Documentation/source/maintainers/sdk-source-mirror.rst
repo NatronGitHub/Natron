@@ -52,6 +52,9 @@ Where the files are, and who can change them
 - Upload location: ``/home/frs/project/natron/Third_Party/Sources/`` on
   ``frs.sourceforge.net``, through SFTP or rsync over SSH (see
   `Release Files for Download <https://sourceforge.net/p/forge/documentation/Release%20Files%20for%20Download/>`_).
+  Its shell refuses openrsync, the ``rsync`` of macOS (``rsync option not
+  allowed: --dirs``): on a Mac, use GNU rsync (``sudo port install rsync``)
+  for every ``rsync`` command of this page.
 
 Uploads need a SourceForge account that is an admin of the ``natron`` project
 or has its *release technician* permission. Use an SSH key registered in that
@@ -474,10 +477,11 @@ copy's ``SOURCES-MANIFEST-<platform>.txt`` gives the paths on that copy.
    checks that every file is below SourceForge's 10 GB per-file limit (larger
    files are not mirrored and can't be downloaded), and prints the two
    ``rsync --ignore-existing`` commands that upload them. Run them, then the
-   ``check`` command it prints. CI never uploads to SourceForge: the account
-   is the maintainer's. Stage on the day: MacPorts and MSYS2 move on, and an MSYS2
-   source package that is gone from ``repo.msys2.org`` can't be staged any
-   more.
+   ``check`` command it prints. ``stage`` and ``check`` use GNU rsync (above),
+   or the one that ``RSYNC`` names, and ``stage`` prints it in its commands.
+   CI never uploads to SourceForge: the account is the maintainer's. Stage on
+   the day: MacPorts and MSYS2 move on, and an MSYS2 source package that is
+   gone from ``repo.msys2.org`` can't be staged any more.
 
    For an SDK archive or a package repository zip, download its
    ``<archive>.sources.tar.xz``, extract it into a directory, and give that

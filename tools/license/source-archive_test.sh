@@ -21,7 +21,9 @@ expect() { if grep -q -E "$3" "$2"; then pass "$1"; else fail "$1: no line match
 
 mkdir -p "$tmp/bin"
 # no command of this test may write to SourceForge
-printf '#!/bin/sh\necho "rsync called: $*" >> "%s/calls"\nexit 1\n' "$tmp" > "$tmp/bin/rsync"
+# (it answers --version as GNU rsync, which source-archive.sh's sf_rsync asks)
+# shellcheck disable=SC2016 # $1 and $* are the stub's
+printf '#!/bin/sh\nif [ "$1" = --version ]; then echo "rsync  version 3.4.1  protocol version 32"; exit 0; fi\necho "rsync called: $*" >> "%s/calls"\nexit 1\n' "$tmp" > "$tmp/bin/rsync"
 cp "$tmp/bin/rsync" "$tmp/bin/sftp"
 chmod +x "$tmp/bin/rsync" "$tmp/bin/sftp"
 export PATH="$tmp/bin:$PATH"
@@ -629,6 +631,20 @@ expect "stage: Natron with its submodules" "$tmp/src-list" "^Natron-$c/libs/sub/
 expect "stage: the per-platform archive" "$tmp/platform-list" "SOURCES-MANIFEST\.txt$"
 expect "stage: the sha256 of an unpinned file" "$top/Natron-$c/SOURCES-MANIFEST-windows-x86_64.txt" "^file	MSYS2/three\.src\.tar\.zst	$(sha "$tmp/up/three.src.tar.zst")	"
 expect "stage: the rsync commands" "$tmp/log" "rsync -av --ignore-existing --files-from=$st/upload-upstream.txt $top/ <user>@frs\.sourceforge\.net:/home/frs/project/natron/Third_Party/Sources/"
+# an rsync that SourceForge refuses (openrsync, macOS's /usr/bin/rsync): stage warns and still
+# prints the commands; reading the mirror's listing with it fails
+mkdir -p "$tmp/openrsync"
+printf '#!/bin/sh\necho "openrsync: protocol version 29"\n' > "$tmp/openrsync/rsync"
+chmod +x "$tmp/openrsync/rsync"
+if RSYNC=$tmp/openrsync/rsync "$script" stage -n "$tmp/nat" -o "$tmp/stage-or" -L "$tmp/listing" "$tmp/m1" "$tmp/m2" > "$tmp/log-or" 2>&1; then
+    expect "stage with openrsync: a warning" "$tmp/log-or" "^Warning: SourceForge refuses openrsync"
+else
+    fail "stage with openrsync and a listing" "$(cat "$tmp/log-or")"
+fi
+refused_stage() { local s=0; RSYNC=$tmp/openrsync/rsync "$script" "$@" > "$tmp/log-or" 2>&1 || s=$?
+    if [ "$s" = 1 ] && grep -q "SourceForge refuses openrsync" "$tmp/log-or"; then pass "$1 -u with openrsync: refused"; else fail "$1 -u with openrsync: status $s" "$(cat "$tmp/log-or")"; fi; }
+refused_stage stage -n "$tmp/nat" -o "$tmp/stage-or2" -u someone "$tmp/m1"
+refused_stage check -u someone "$tmp/m1"
 expect "stage: a replaced distfile, under its sha256" "$top/Natron-$c/SOURCES-MANIFEST-linux-x86_64.txt" "^file	MacPorts/p/sha256-$(sha "$tmp/up/four.tar.gz")/four\.tar\.gz	"
 [ ! -e "$top/MacPorts/p/five.tar.gz" ] && pass "stage: a distfile of the same size on the mirror is not downloaded" || fail "stage: five.tar.gz downloaded"
 [ ! -e "$tmp/calls" ] && pass "stage: nothing uploaded" || fail "stage: rsync or sftp called" "$(cat "$tmp/calls")"

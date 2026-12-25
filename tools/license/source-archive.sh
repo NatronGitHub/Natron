@@ -142,10 +142,10 @@
 #       an -i ID, that has the commit), checks that every
 #       file is below SourceForge's 10 GB limit, and prints the rsync commands that upload
 #       STAGEDIR. It uploads nothing. LISTING: the mirror's listing, "<size> <path>" lines
-#       (else read, read-only, with rsync --list-only as SF_USER). A file of the mirror is the
-#       file of its name, unless the manifest gives its size (MacPorts) and the mirror's copy has
-#       another: a distfile replaced upstream under the same name (a "stealth update"), whose
-#       new content goes to <dir>/sha256-<sha256>/<name> (resolve_dest).
+#       (else read, read-only, with rsync --list-only as SF_USER; GNU rsync, see sf_rsync). A
+#       file of the mirror is the file of its name, unless the manifest gives its size (MacPorts)
+#       and the mirror's copy has another: a distfile replaced upstream under the same name (a
+#       "stealth update"), whose new content goes to <dir>/sha256-<sha256>/<name> (resolve_dest).
 #   source-archive.sh check [-u SF_USER] [-L LISTING] DIR...
 #       After the upload: fails if a file of the manifests is not on the mirror (or has another
 #       size than the manifest gives).
@@ -1027,6 +1027,20 @@ cmd_collect() {
     echo "$manifest: $(grep -c -E '^(file|git)' "$manifest") sources"
 }
 
+# sf_rsync: the path of an rsync that SourceForge's restricted shell accepts, empty if there is
+# none: RSYNC if set, else the rsync of PATH, else MacPorts' /opt/local/bin/rsync. The shell refuses
+# openrsync, macOS's /usr/bin/rsync ("rsync option not allowed: --dirs").
+sf_rsync() {
+    local r candidates=(rsync /opt/local/bin/rsync)
+    if [ -n "${RSYNC:-}" ]; then candidates=("$RSYNC"); fi
+    for r in "${candidates[@]}"; do
+        r=$(command -v "$r") || continue
+        # (no pipe: under pipefail, a SIGPIPE of rsync would make grep's "no" a "yes")
+        case "$("$r" --version 2>&1)" in *openrsync*) ;; *) echo "$r"; return ;; esac
+    done
+}
+SF_RSYNC_MISSING="SourceForge refuses openrsync (macOS's /usr/bin/rsync): install GNU rsync (MacPorts: sudo port install rsync) or set RSYNC to one"
+
 # mirror_listing USER LISTING OUT: "<size> <path>" of every file on the mirror, the path relative
 # to Third_Party/Sources: from LISTING if given (a file in that format), else read (read-only)
 # with rsync --list-only
@@ -1037,7 +1051,10 @@ mirror_listing() {
         return
     fi
     [ -n "$user" ] || die "give the SourceForge user (-u) or a listing (-L)"
-    timeout 900 rsync -r --list-only -e "ssh -o BatchMode=yes" "$user@$SF_HOST:$SF_DIR/" > "$out.raw" ||
+    local rsync
+    rsync=$(sf_rsync)
+    [ -n "$rsync" ] || die "$SF_RSYNC_MISSING"
+    timeout 900 "$rsync" -r --list-only -e "ssh -o BatchMode=yes" "$user@$SF_HOST:$SF_DIR/" > "$out.raw" ||
         die "cannot list $SF_DIR on $SF_HOST"
     awk '$1 ~ /^-/ { size = $2; gsub(",", "", size); $1 = $2 = $3 = $4 = ""; sub(/^ +/, ""); print size " " $0 }' "$out.raw" > "$out"
     rm -f "$out.raw"
@@ -1492,7 +1509,7 @@ gh_prune() {
 }
 
 cmd_stage() {
-    local natron="" stage="" user="" listing="" opt d id ids platform m kind dest sha urls fsize name url commit f size bad=0 top r
+    local natron="" stage="" user="" listing="" opt d id ids platform m kind dest sha urls fsize name url commit f size bad=0 top r rsync
     local gh=0 tag=$GH_SOURCES
     OPTIND=1
     while getopts GR:t:n:o:u:L: opt; do
@@ -1603,12 +1620,17 @@ cmd_stage() {
         echo "Staged in $stage what GitHub lacks. Upload it with: $0 upload ${GH_REPO:+-R $GH_REPO }${GH_RELEASE_TAG:+-t $GH_RELEASE_TAG }$top"
         return
     fi
+    rsync=$(sf_rsync)
+    if [ -z "$rsync" ]; then
+        rsync=rsync
+        echo "Warning: $SF_RSYNC_MISSING, for the rsync commands below" >&2
+    fi
     cat <<EOT
 Staged in $stage. Upload it (rsync --ignore-existing never replaces a file of the mirror), then
 check it:
 
-  rsync -av --ignore-existing --files-from=$stage/upload-upstream.txt $top/ ${user:-<user>}@$SF_HOST:$SF_DIR/
-  rsync -av --ignore-existing $top/$id ${user:-<user>}@$SF_HOST:$SF_DIR/
+  $rsync -av --ignore-existing --files-from=$stage/upload-upstream.txt $top/ ${user:-<user>}@$SF_HOST:$SF_DIR/
+  $rsync -av --ignore-existing $top/$id ${user:-<user>}@$SF_HOST:$SF_DIR/
   $0 check -u ${user:-<user>} $*
 EOT
 }
