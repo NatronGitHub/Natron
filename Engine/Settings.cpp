@@ -26,6 +26,7 @@
 #include "Settings.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cassert>
 #include <iostream>
 #include <limits>
@@ -83,6 +84,12 @@
 #define NATRON_CUSTOM_OCIO_CONFIG_NAME "Custom config"
 
 #define NATRON_DEFAULT_APPEARANCE_VERSION 1
+
+// the entries of the Theme preference
+#define NATRON_APPEARANCE_THEME_DARK 0
+#define NATRON_APPEARANCE_THEME_LIGHT 1
+#define NATRON_APPEARANCE_THEME_SYSTEM 2
+#define NATRON_APPEARANCE_THEME_CUSTOM 3
 
 #define NATRON_CUSTOM_HOST_NAME_ENTRY "Custom..."
 
@@ -1064,6 +1071,27 @@ Settings::initializeKnobsAppearance()
     _defaultAppearanceVersion->setSecretByDefault(true);
     _appearanceTab->addKnob(_defaultAppearanceVersion);
 
+    _appearanceTheme = AppManager::createKnob<KnobChoice>( this, tr("Theme") );
+    _appearanceTheme->setName("appearanceTheme");
+    {
+        std::vector<ChoiceOption> themes;
+        themes.push_back( ChoiceOption( "dark", tr("Dark").toStdString(), tr("Light text on dark backgrounds: the colours shipped with %1, the default.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).toStdString() ) );
+        themes.push_back( ChoiceOption( "light", tr("Light").toStdString(), tr("Dark text on light backgrounds: colours shipped with %1.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).toStdString() ) );
+        themes.push_back( ChoiceOption( "system", tr("System").toStdString(), tr("Dark or Light, as the operating system is in dark or light mode; Dark when the system doesn't say.").toStdString() ) );
+        themes.push_back( ChoiceOption( "custom", tr("Custom").toStdString(), tr("The colours set in the Appearance pages.").toStdString() ) );
+        _appearanceTheme->populateChoices(themes);
+    }
+    _appearanceTheme->setHintToolTip( tr("The colours of the interface. Dark and Light use colours shipped with %1, and "
+                                         "System uses Dark or Light as the operating system is in dark or light mode, also when "
+                                         "it changes while %1 runs. Custom uses the colours set in the Appearance pages (Main "
+                                         "Window, Curve Editor, Dope Sheet, Node Graph, Script Editor), which can be changed only "
+                                         "with Custom: with the other themes they keep their values, unused. Custom starts from "
+                                         "those colours, the default ones until they are changed. A script that sets one of them "
+                                         "while another theme is selected selects Custom. The icons drawn for dark backgrounds get "
+                                         "darker colours in a light theme: those of the toolbar at once, the others in the "
+                                         "windows opened afterwards and at the next launch.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
+    _appearanceTab->addKnob(_appearanceTheme);
+
     _systemFontChoice = AppManager::createKnob<KnobChoice>( this, tr("Font") );
     _systemFontChoice->setHintToolTip( tr("List of all fonts available on your system") );
     _systemFontChoice->setName("systemFont");
@@ -1985,6 +2013,7 @@ Settings::setDefaultValues()
     // Appearance
     _systemFontChoice->setDefaultValue(0);
     _fontSize->setDefaultValue(NATRON_FONT_SIZE_DEFAULT);
+    _appearanceTheme->setDefaultValue(NATRON_APPEARANCE_THEME_DARK);
     //_qssFile
     //_defaultAppearanceVersion
 
@@ -2434,6 +2463,16 @@ void
 Settings::restoreKnobsFromSettings(const std::vector<KnobI*>& knobs)
 {
     NatronQSettings settings;
+    // the values of the file: an Appearance colour read doesn't select the Custom theme; whether the file has a theme
+    // and colours, for restoreAppearanceTheme() (a file of Natron 2.5 has colours and no theme)
+    const bool loading = _loadingSettings;
+    _loadingSettings = true;
+    _settingsFileHasTheme = settings.contains( QString::fromUtf8( _appearanceTheme->getName().c_str() ) );
+    _settingsFileHasColors = false;
+    for (KnobColor* knob : getAppearanceColorKnobs()) {
+        _settingsFileHasColors = _settingsFileHasColors ||
+                                 settings.contains( QString::fromStdString( knob->getName() + "." + knob->getDimensionName(0) ) );
+    }
 
     for (U32 i = 0; i < knobs.size(); ++i) {
         KnobStringBase* isString = dynamic_cast<KnobStringBase*>(knobs[i]);
@@ -2498,6 +2537,7 @@ Settings::restoreKnobsFromSettings(const std::vector<KnobI*>& knobs)
             }
         }
     }
+    _loadingSettings = loading;
 } // Settings::restoreKnobsFromSettings
 
 void
@@ -2584,8 +2624,42 @@ Settings::restoreSettings(bool useDefault)
         // ignore
     }
 
+    restoreAppearanceTheme( appPTR->getSystemColorScheme() );
+
     _restoringSettings = false;
 } // restoreSettings
+
+void
+Settings::restoreAppearanceTheme(SystemColorScheme scheme)
+{
+    // a settings file of Natron 2.5 has no theme. This version saves the theme once it is chosen, and the colours can
+    // be changed only with Custom, so a file with colours other than the default ones and no theme is of 2.5: Custom,
+    // its colours; otherwise Dark, the default theme.
+    _systemColorScheme = scheme;
+    // the file last read (restoreKnobsFromSettings()), once: none read (--no-settings, no file) keeps the theme
+    const bool fileOf25 = !_settingsFileHasTheme && _settingsFileHasColors;
+    _settingsFileHasTheme = _settingsFileHasColors = false;
+    if (!fileOf25) {
+        updateAppearanceColorsEnabled();
+
+        return;
+    }
+    const std::vector<KnobColor*> colors = getAppearanceColorKnobs();
+    // the 8-bit colours of the interface: values within half a step are the same colour (a saved value comes back
+    // rounded to its text)
+    const double tolerance = 0.5 / 255.;
+    bool isDefault = true;
+    for (KnobColor* knob : colors) {
+        for (int j = 0; j < knob->getDimension(); ++j) {
+            isDefault = isDefault && ( std::abs( knob->getValue(j) - knob->getDefaultValue(j) ) <= tolerance );
+        }
+    }
+    const bool restoring = _restoringSettings;
+    _restoringSettings = true; // the interface is styled after the settings are restored
+    _appearanceTheme->setValue(isDefault ? NATRON_APPEARANCE_THEME_DARK : NATRON_APPEARANCE_THEME_CUSTOM);
+    _restoringSettings = restoring;
+    updateAppearanceColorsEnabled();
+}
 
 // The built-in configs of OpenColorIO ("ocio://default" since 2.2, "ocio://studio-config-latest" since 2.3) are not
 // files: the plug-ins give the URI to OCIO::Config::CreateFromFile(), which resolves it.
@@ -2700,6 +2774,23 @@ Settings::onKnobValueChanged(KnobI* k,
     Q_EMIT settingChanged(k);
     bool ret = true;
 
+    // the colours of the Appearance pages are those that the interface uses only with the Custom theme
+    const bool customAppearance = ( effectiveAppearanceTheme() == NATRON_APPEARANCE_THEME_CUSTOM );
+    if ( k == _appearanceTheme.get() ) {
+        updateAppearanceColorsEnabled();
+        if (!_restoringSettings) {
+            refreshAppearance();
+        }
+    } else if ( !customAppearance && !_restoringSettings && !_loadingSettings && (reason != eValueChangedReasonRestoreDefault) &&
+                dynamic_cast<KnobColor*>(k) ) {
+        // a colour set while the theme is Dark, Light or System (from Python: the Preferences window shows it disabled)
+        // selects Custom, whose colours are the stored ones, this one included: a theme change like any other
+        const std::vector<KnobColor*> colors = getAppearanceColorKnobs();
+        if ( std::find( colors.begin(), colors.end(), dynamic_cast<KnobColor*>(k) ) != colors.end() ) {
+            _appearanceTheme->setValue(NATRON_APPEARANCE_THEME_CUSTOM);
+        }
+    }
+
     GPUApi deviceApi = GPUApi::OpenGL;
     const bool isDeviceKnob = isGPUDeviceKnob(k, &deviceApi);
     GPUApi enableApi = GPUApi::OpenGL;
@@ -2795,7 +2886,7 @@ Settings::onKnobValueChanged(KnobI* k,
         for (AppInstanceVec::const_iterator it = apps.begin(); it != apps.end(); ++it) {
             (*it)->redrawAllViewers();
         }
-    } else if ( !_restoringSettings &&
+    } else if ( !_restoringSettings && customAppearance &&
                 ( ( k == _sunkenColor.get() ) ||
                   ( k == _baseColor.get() ) ||
                   ( k == _raisedColor.get() ) ||
@@ -2807,7 +2898,7 @@ Settings::onKnobValueChanged(KnobI* k,
                   ( k == _keyframeColor.get() ) ) ) {
         // the colours of the application stylesheet and palette (Gui::loadStyleSheet())
         appPTR->reloadStylesheets();
-    } else if ( !_restoringSettings &&
+    } else if ( !_restoringSettings && customAppearance &&
                 ( ( k == _keywordColor.get() ) ||
                   ( k == _operatorColor.get() ) ||
                   ( k == _curLineColor.get() ) ||
@@ -2818,7 +2909,7 @@ Settings::onKnobValueChanged(KnobI* k,
                   ( k == _selfColor.get() ) ||
                   ( k == _numbersColor.get() ) ) ) {
         appPTR->reloadScriptEditorColors();
-    } else if ( !_restoringSettings &&
+    } else if ( !_restoringSettings && customAppearance &&
                 ( ( k == _timelinePlayheadColor.get() ) ||
                   ( k == _timelineBoundsColor.get() ) ||
                   ( k == _timelineBGColor.get() ) ||
@@ -3291,6 +3382,8 @@ Settings::restoreDefault()
     for (const std::pair<KnobIPtr, bool>& a : availability) {
         a.first->setSecret(a.second);
     }
+    // resetToDefaultValue() enables each colour again: they can be changed only with the Custom theme
+    updateAppearanceColorsEnabled();
     setCachingLabels();
     endChanges();
 }
@@ -3381,9 +3474,9 @@ Settings::getDefaultNodeColor(float *r,
                               float *g,
                               float *b) const
 {
-    *r = _defaultNodeColor->getValue(0);
-    *g = _defaultNodeColor->getValue(1);
-    *b = _defaultNodeColor->getValue(2);
+    *r = appearanceValue(_defaultNodeColor.get(), 0);
+    *g = appearanceValue(_defaultNodeColor.get(), 1);
+    *b = appearanceValue(_defaultNodeColor.get(), 2);
 }
 
 void
@@ -3391,9 +3484,9 @@ Settings::getDefaultBackdropColor(float *r,
                                   float *g,
                                   float *b) const
 {
-    *r = _defaultBackdropColor->getValue(0);
-    *g = _defaultBackdropColor->getValue(1);
-    *b = _defaultBackdropColor->getValue(2);
+    *r = appearanceValue(_defaultBackdropColor.get(), 0);
+    *g = appearanceValue(_defaultBackdropColor.get(), 1);
+    *b = appearanceValue(_defaultBackdropColor.get(), 2);
 }
 
 void
@@ -3401,9 +3494,9 @@ Settings::getGeneratorColor(float *r,
                             float *g,
                             float *b) const
 {
-    *r = _defaultGeneratorColor->getValue(0);
-    *g = _defaultGeneratorColor->getValue(1);
-    *b = _defaultGeneratorColor->getValue(2);
+    *r = appearanceValue(_defaultGeneratorColor.get(), 0);
+    *g = appearanceValue(_defaultGeneratorColor.get(), 1);
+    *b = appearanceValue(_defaultGeneratorColor.get(), 2);
 }
 
 void
@@ -3411,9 +3504,9 @@ Settings::getReaderColor(float *r,
                          float *g,
                          float *b) const
 {
-    *r = _defaultReaderColor->getValue(0);
-    *g = _defaultReaderColor->getValue(1);
-    *b = _defaultReaderColor->getValue(2);
+    *r = appearanceValue(_defaultReaderColor.get(), 0);
+    *g = appearanceValue(_defaultReaderColor.get(), 1);
+    *b = appearanceValue(_defaultReaderColor.get(), 2);
 }
 
 void
@@ -3421,9 +3514,9 @@ Settings::getWriterColor(float *r,
                          float *g,
                          float *b) const
 {
-    *r = _defaultWriterColor->getValue(0);
-    *g = _defaultWriterColor->getValue(1);
-    *b = _defaultWriterColor->getValue(2);
+    *r = appearanceValue(_defaultWriterColor.get(), 0);
+    *g = appearanceValue(_defaultWriterColor.get(), 1);
+    *b = appearanceValue(_defaultWriterColor.get(), 2);
 }
 
 void
@@ -3431,9 +3524,9 @@ Settings::getColorGroupColor(float *r,
                              float *g,
                              float *b) const
 {
-    *r = _defaultColorGroupColor->getValue(0);
-    *g = _defaultColorGroupColor->getValue(1);
-    *b = _defaultColorGroupColor->getValue(2);
+    *r = appearanceValue(_defaultColorGroupColor.get(), 0);
+    *g = appearanceValue(_defaultColorGroupColor.get(), 1);
+    *b = appearanceValue(_defaultColorGroupColor.get(), 2);
 }
 
 void
@@ -3441,9 +3534,9 @@ Settings::getFilterGroupColor(float *r,
                               float *g,
                               float *b) const
 {
-    *r = _defaultFilterGroupColor->getValue(0);
-    *g = _defaultFilterGroupColor->getValue(1);
-    *b = _defaultFilterGroupColor->getValue(2);
+    *r = appearanceValue(_defaultFilterGroupColor.get(), 0);
+    *g = appearanceValue(_defaultFilterGroupColor.get(), 1);
+    *b = appearanceValue(_defaultFilterGroupColor.get(), 2);
 }
 
 void
@@ -3451,9 +3544,9 @@ Settings::getTransformGroupColor(float *r,
                                  float *g,
                                  float *b) const
 {
-    *r = _defaultTransformGroupColor->getValue(0);
-    *g = _defaultTransformGroupColor->getValue(1);
-    *b = _defaultTransformGroupColor->getValue(2);
+    *r = appearanceValue(_defaultTransformGroupColor.get(), 0);
+    *g = appearanceValue(_defaultTransformGroupColor.get(), 1);
+    *b = appearanceValue(_defaultTransformGroupColor.get(), 2);
 }
 
 void
@@ -3461,9 +3554,9 @@ Settings::getTimeGroupColor(float *r,
                             float *g,
                             float *b) const
 {
-    *r = _defaultTimeGroupColor->getValue(0);
-    *g = _defaultTimeGroupColor->getValue(1);
-    *b = _defaultTimeGroupColor->getValue(2);
+    *r = appearanceValue(_defaultTimeGroupColor.get(), 0);
+    *g = appearanceValue(_defaultTimeGroupColor.get(), 1);
+    *b = appearanceValue(_defaultTimeGroupColor.get(), 2);
 }
 
 void
@@ -3471,9 +3564,9 @@ Settings::getDrawGroupColor(float *r,
                             float *g,
                             float *b) const
 {
-    *r = _defaultDrawGroupColor->getValue(0);
-    *g = _defaultDrawGroupColor->getValue(1);
-    *b = _defaultDrawGroupColor->getValue(2);
+    *r = appearanceValue(_defaultDrawGroupColor.get(), 0);
+    *g = appearanceValue(_defaultDrawGroupColor.get(), 1);
+    *b = appearanceValue(_defaultDrawGroupColor.get(), 2);
 }
 
 void
@@ -3481,9 +3574,9 @@ Settings::getKeyerGroupColor(float *r,
                              float *g,
                              float *b) const
 {
-    *r = _defaultKeyerGroupColor->getValue(0);
-    *g = _defaultKeyerGroupColor->getValue(1);
-    *b = _defaultKeyerGroupColor->getValue(2);
+    *r = appearanceValue(_defaultKeyerGroupColor.get(), 0);
+    *g = appearanceValue(_defaultKeyerGroupColor.get(), 1);
+    *b = appearanceValue(_defaultKeyerGroupColor.get(), 2);
 }
 
 void
@@ -3491,9 +3584,9 @@ Settings::getChannelGroupColor(float *r,
                                float *g,
                                float *b) const
 {
-    *r = _defaultChannelGroupColor->getValue(0);
-    *g = _defaultChannelGroupColor->getValue(1);
-    *b = _defaultChannelGroupColor->getValue(2);
+    *r = appearanceValue(_defaultChannelGroupColor.get(), 0);
+    *g = appearanceValue(_defaultChannelGroupColor.get(), 1);
+    *b = appearanceValue(_defaultChannelGroupColor.get(), 2);
 }
 
 void
@@ -3501,9 +3594,9 @@ Settings::getMergeGroupColor(float *r,
                              float *g,
                              float *b) const
 {
-    *r = _defaultMergeGroupColor->getValue(0);
-    *g = _defaultMergeGroupColor->getValue(1);
-    *b = _defaultMergeGroupColor->getValue(2);
+    *r = appearanceValue(_defaultMergeGroupColor.get(), 0);
+    *g = appearanceValue(_defaultMergeGroupColor.get(), 1);
+    *b = appearanceValue(_defaultMergeGroupColor.get(), 2);
 }
 
 void
@@ -3511,9 +3604,9 @@ Settings::getViewsGroupColor(float *r,
                              float *g,
                              float *b) const
 {
-    *r = _defaultViewsGroupColor->getValue(0);
-    *g = _defaultViewsGroupColor->getValue(1);
-    *b = _defaultViewsGroupColor->getValue(2);
+    *r = appearanceValue(_defaultViewsGroupColor.get(), 0);
+    *g = appearanceValue(_defaultViewsGroupColor.get(), 1);
+    *b = appearanceValue(_defaultViewsGroupColor.get(), 2);
 }
 
 void
@@ -3521,9 +3614,9 @@ Settings::getDeepGroupColor(float *r,
                             float *g,
                             float *b) const
 {
-    *r = _defaultDeepGroupColor->getValue(0);
-    *g = _defaultDeepGroupColor->getValue(1);
-    *b = _defaultDeepGroupColor->getValue(2);
+    *r = appearanceValue(_defaultDeepGroupColor.get(), 0);
+    *g = appearanceValue(_defaultDeepGroupColor.get(), 1);
+    *b = appearanceValue(_defaultDeepGroupColor.get(), 2);
 }
 
 bool
@@ -4025,9 +4118,9 @@ Settings::getLinkColor(double* r,
                        double* g,
                        double* b) const
 {
-    *r = _linkColor->getValue(0);
-    *g = _linkColor->getValue(1);
-    *b = _linkColor->getValue(2);
+    *r = appearanceValue(_linkColor.get(), 0);
+    *g = appearanceValue(_linkColor.get(), 1);
+    *b = appearanceValue(_linkColor.get(), 2);
 }
 
 double
@@ -4053,9 +4146,9 @@ Settings::getSunkenColor(double* r,
                          double* g,
                          double* b) const
 {
-    *r = _sunkenColor->getValue(0);
-    *g = _sunkenColor->getValue(1);
-    *b = _sunkenColor->getValue(2);
+    *r = appearanceValue(_sunkenColor.get(), 0);
+    *g = appearanceValue(_sunkenColor.get(), 1);
+    *b = appearanceValue(_sunkenColor.get(), 2);
 }
 
 void
@@ -4063,9 +4156,9 @@ Settings::getBaseColor(double* r,
                        double* g,
                        double* b) const
 {
-    *r = _baseColor->getValue(0);
-    *g = _baseColor->getValue(1);
-    *b = _baseColor->getValue(2);
+    *r = appearanceValue(_baseColor.get(), 0);
+    *g = appearanceValue(_baseColor.get(), 1);
+    *b = appearanceValue(_baseColor.get(), 2);
 }
 
 void
@@ -4073,9 +4166,9 @@ Settings::getRaisedColor(double* r,
                          double* g,
                          double* b) const
 {
-    *r = _raisedColor->getValue(0);
-    *g = _raisedColor->getValue(1);
-    *b = _raisedColor->getValue(2);
+    *r = appearanceValue(_raisedColor.get(), 0);
+    *g = appearanceValue(_raisedColor.get(), 1);
+    *b = appearanceValue(_raisedColor.get(), 2);
 }
 
 void
@@ -4083,9 +4176,9 @@ Settings::getSelectionColor(double* r,
                             double* g,
                             double* b) const
 {
-    *r = _selectionColor->getValue(0);
-    *g = _selectionColor->getValue(1);
-    *b = _selectionColor->getValue(2);
+    *r = appearanceValue(_selectionColor.get(), 0);
+    *g = appearanceValue(_selectionColor.get(), 1);
+    *b = appearanceValue(_selectionColor.get(), 2);
 }
 
 void
@@ -4093,9 +4186,9 @@ Settings::getInterpolatedColor(double* r,
                                double* g,
                                double* b) const
 {
-    *r = _interpolatedColor->getValue(0);
-    *g = _interpolatedColor->getValue(1);
-    *b = _interpolatedColor->getValue(2);
+    *r = appearanceValue(_interpolatedColor.get(), 0);
+    *g = appearanceValue(_interpolatedColor.get(), 1);
+    *b = appearanceValue(_interpolatedColor.get(), 2);
 }
 
 void
@@ -4103,9 +4196,9 @@ Settings::getKeyframeColor(double* r,
                            double* g,
                            double* b) const
 {
-    *r = _keyframeColor->getValue(0);
-    *g = _keyframeColor->getValue(1);
-    *b = _keyframeColor->getValue(2);
+    *r = appearanceValue(_keyframeColor.get(), 0);
+    *g = appearanceValue(_keyframeColor.get(), 1);
+    *b = appearanceValue(_keyframeColor.get(), 2);
 }
 
 void
@@ -4113,9 +4206,9 @@ Settings::getTrackerKeyframeColor(double* r,
                                   double* g,
                                   double* b) const
 {
-    *r = _trackerKeyframeColor->getValue(0);
-    *g = _trackerKeyframeColor->getValue(1);
-    *b = _trackerKeyframeColor->getValue(2);
+    *r = appearanceValue(_trackerKeyframeColor.get(), 0);
+    *g = appearanceValue(_trackerKeyframeColor.get(), 1);
+    *b = appearanceValue(_trackerKeyframeColor.get(), 2);
 }
 
 void
@@ -4123,9 +4216,9 @@ Settings::getExprColor(double* r,
                        double* g,
                        double* b) const
 {
-    *r = _exprColor->getValue(0);
-    *g = _exprColor->getValue(1);
-    *b = _exprColor->getValue(2);
+    *r = appearanceValue(_exprColor.get(), 0);
+    *g = appearanceValue(_exprColor.get(), 1);
+    *b = appearanceValue(_exprColor.get(), 2);
 }
 
 void
@@ -4133,9 +4226,9 @@ Settings::getTextColor(double* r,
                        double* g,
                        double* b) const
 {
-    *r = _textColor->getValue(0);
-    *g = _textColor->getValue(1);
-    *b = _textColor->getValue(2);
+    *r = appearanceValue(_textColor.get(), 0);
+    *g = appearanceValue(_textColor.get(), 1);
+    *b = appearanceValue(_textColor.get(), 2);
 }
 
 void
@@ -4143,9 +4236,9 @@ Settings::getAltTextColor(double* r,
                           double* g,
                           double* b) const
 {
-    *r = _altTextColor->getValue(0);
-    *g = _altTextColor->getValue(1);
-    *b = _altTextColor->getValue(2);
+    *r = appearanceValue(_altTextColor.get(), 0);
+    *g = appearanceValue(_altTextColor.get(), 1);
+    *b = appearanceValue(_altTextColor.get(), 2);
 }
 
 void
@@ -4153,9 +4246,9 @@ Settings::getTimelinePlayheadColor(double* r,
                                    double* g,
                                    double* b) const
 {
-    *r = _timelinePlayheadColor->getValue(0);
-    *g = _timelinePlayheadColor->getValue(1);
-    *b = _timelinePlayheadColor->getValue(2);
+    *r = appearanceValue(_timelinePlayheadColor.get(), 0);
+    *g = appearanceValue(_timelinePlayheadColor.get(), 1);
+    *b = appearanceValue(_timelinePlayheadColor.get(), 2);
 }
 
 void
@@ -4163,9 +4256,9 @@ Settings::getTimelineBoundsColor(double* r,
                                  double* g,
                                  double* b) const
 {
-    *r = _timelineBoundsColor->getValue(0);
-    *g = _timelineBoundsColor->getValue(1);
-    *b = _timelineBoundsColor->getValue(2);
+    *r = appearanceValue(_timelineBoundsColor.get(), 0);
+    *g = appearanceValue(_timelineBoundsColor.get(), 1);
+    *b = appearanceValue(_timelineBoundsColor.get(), 2);
 }
 
 void
@@ -4173,9 +4266,9 @@ Settings::getTimelineBGColor(double* r,
                              double* g,
                              double* b) const
 {
-    *r = _timelineBGColor->getValue(0);
-    *g = _timelineBGColor->getValue(1);
-    *b = _timelineBGColor->getValue(2);
+    *r = appearanceValue(_timelineBGColor.get(), 0);
+    *g = appearanceValue(_timelineBGColor.get(), 1);
+    *b = appearanceValue(_timelineBGColor.get(), 2);
 }
 
 void
@@ -4183,9 +4276,9 @@ Settings::getCachedFrameColor(double* r,
                               double* g,
                               double* b) const
 {
-    *r = _cachedFrameColor->getValue(0);
-    *g = _cachedFrameColor->getValue(1);
-    *b = _cachedFrameColor->getValue(2);
+    *r = appearanceValue(_cachedFrameColor.get(), 0);
+    *g = appearanceValue(_cachedFrameColor.get(), 1);
+    *b = appearanceValue(_cachedFrameColor.get(), 2);
 }
 
 void
@@ -4193,9 +4286,9 @@ Settings::getDiskCachedColor(double* r,
                              double* g,
                              double* b) const
 {
-    *r = _diskCachedFrameColor->getValue(0);
-    *g = _diskCachedFrameColor->getValue(1);
-    *b = _diskCachedFrameColor->getValue(2);
+    *r = appearanceValue(_diskCachedFrameColor.get(), 0);
+    *g = appearanceValue(_diskCachedFrameColor.get(), 1);
+    *b = appearanceValue(_diskCachedFrameColor.get(), 2);
 }
 
 void
@@ -4203,9 +4296,9 @@ Settings::getCurveEditorBGColor(double* r,
                                 double* g,
                                 double* b) const
 {
-    *r = _curveEditorBGColor->getValue(0);
-    *g = _curveEditorBGColor->getValue(1);
-    *b = _curveEditorBGColor->getValue(2);
+    *r = appearanceValue(_curveEditorBGColor.get(), 0);
+    *g = appearanceValue(_curveEditorBGColor.get(), 1);
+    *b = appearanceValue(_curveEditorBGColor.get(), 2);
 }
 
 void
@@ -4213,9 +4306,9 @@ Settings::getCurveEditorGridColor(double* r,
                                   double* g,
                                   double* b) const
 {
-    *r = _gridColor->getValue(0);
-    *g = _gridColor->getValue(1);
-    *b = _gridColor->getValue(2);
+    *r = appearanceValue(_gridColor.get(), 0);
+    *g = appearanceValue(_gridColor.get(), 1);
+    *b = appearanceValue(_gridColor.get(), 2);
 }
 
 void
@@ -4223,9 +4316,9 @@ Settings::getCurveEditorScaleColor(double* r,
                                    double* g,
                                    double* b) const
 {
-    *r = _curveEditorScaleColor->getValue(0);
-    *g = _curveEditorScaleColor->getValue(1);
-    *b = _curveEditorScaleColor->getValue(2);
+    *r = appearanceValue(_curveEditorScaleColor.get(), 0);
+    *g = appearanceValue(_curveEditorScaleColor.get(), 1);
+    *b = appearanceValue(_curveEditorScaleColor.get(), 2);
 }
 
 void
@@ -4233,9 +4326,9 @@ Settings::getDopeSheetEditorBackgroundColor(double *r,
                                             double *g,
                                             double *b) const
 {
-    *r = _dopeSheetEditorBackgroundColor->getValue(0);
-    *g = _dopeSheetEditorBackgroundColor->getValue(1);
-    *b = _dopeSheetEditorBackgroundColor->getValue(2);
+    *r = appearanceValue(_dopeSheetEditorBackgroundColor.get(), 0);
+    *g = appearanceValue(_dopeSheetEditorBackgroundColor.get(), 1);
+    *b = appearanceValue(_dopeSheetEditorBackgroundColor.get(), 2);
 }
 
 void
@@ -4244,10 +4337,10 @@ Settings::getDopeSheetEditorRootRowBackgroundColor(double *r,
                                                    double *b,
                                                    double *a) const
 {
-    *r = _dopeSheetEditorRootSectionBackgroundColor->getValue(0);
-    *g = _dopeSheetEditorRootSectionBackgroundColor->getValue(1);
-    *b = _dopeSheetEditorRootSectionBackgroundColor->getValue(2);
-    *a = _dopeSheetEditorRootSectionBackgroundColor->getValue(3);
+    *r = appearanceValue(_dopeSheetEditorRootSectionBackgroundColor.get(), 0);
+    *g = appearanceValue(_dopeSheetEditorRootSectionBackgroundColor.get(), 1);
+    *b = appearanceValue(_dopeSheetEditorRootSectionBackgroundColor.get(), 2);
+    *a = appearanceValue(_dopeSheetEditorRootSectionBackgroundColor.get(), 3);
 }
 
 void
@@ -4256,10 +4349,10 @@ Settings::getDopeSheetEditorKnobRowBackgroundColor(double *r,
                                                    double *b,
                                                    double *a) const
 {
-    *r = _dopeSheetEditorKnobSectionBackgroundColor->getValue(0);
-    *g = _dopeSheetEditorKnobSectionBackgroundColor->getValue(1);
-    *b = _dopeSheetEditorKnobSectionBackgroundColor->getValue(2);
-    *a = _dopeSheetEditorKnobSectionBackgroundColor->getValue(3);
+    *r = appearanceValue(_dopeSheetEditorKnobSectionBackgroundColor.get(), 0);
+    *g = appearanceValue(_dopeSheetEditorKnobSectionBackgroundColor.get(), 1);
+    *b = appearanceValue(_dopeSheetEditorKnobSectionBackgroundColor.get(), 2);
+    *a = appearanceValue(_dopeSheetEditorKnobSectionBackgroundColor.get(), 3);
 }
 
 void
@@ -4267,9 +4360,9 @@ Settings::getDopeSheetEditorScaleColor(double *r,
                                        double *g,
                                        double *b) const
 {
-    *r = _dopeSheetEditorScaleColor->getValue(0);
-    *g = _dopeSheetEditorScaleColor->getValue(1);
-    *b = _dopeSheetEditorScaleColor->getValue(2);
+    *r = appearanceValue(_dopeSheetEditorScaleColor.get(), 0);
+    *g = appearanceValue(_dopeSheetEditorScaleColor.get(), 1);
+    *b = appearanceValue(_dopeSheetEditorScaleColor.get(), 2);
 }
 
 void
@@ -4277,9 +4370,9 @@ Settings::getDopeSheetEditorGridColor(double *r,
                                       double *g,
                                       double *b) const
 {
-    *r = _dopeSheetEditorGridColor->getValue(0);
-    *g = _dopeSheetEditorGridColor->getValue(1);
-    *b = _dopeSheetEditorGridColor->getValue(2);
+    *r = appearanceValue(_dopeSheetEditorGridColor.get(), 0);
+    *g = appearanceValue(_dopeSheetEditorGridColor.get(), 1);
+    *b = appearanceValue(_dopeSheetEditorGridColor.get(), 2);
 }
 
 void
@@ -4287,9 +4380,9 @@ Settings::getSEKeywordColor(double* r,
                             double* g,
                             double* b) const
 {
-    *r = _keywordColor->getValue(0);
-    *g = _keywordColor->getValue(1);
-    *b = _keywordColor->getValue(2);
+    *r = appearanceValue(_keywordColor.get(), 0);
+    *g = appearanceValue(_keywordColor.get(), 1);
+    *b = appearanceValue(_keywordColor.get(), 2);
 }
 
 void
@@ -4297,9 +4390,9 @@ Settings::getSEOperatorColor(double* r,
                              double* g,
                              double* b) const
 {
-    *r = _operatorColor->getValue(0);
-    *g = _operatorColor->getValue(1);
-    *b = _operatorColor->getValue(2);
+    *r = appearanceValue(_operatorColor.get(), 0);
+    *g = appearanceValue(_operatorColor.get(), 1);
+    *b = appearanceValue(_operatorColor.get(), 2);
 }
 
 void
@@ -4307,9 +4400,9 @@ Settings::getSEBraceColor(double* r,
                           double* g,
                           double* b) const
 {
-    *r = _braceColor->getValue(0);
-    *g = _braceColor->getValue(1);
-    *b = _braceColor->getValue(2);
+    *r = appearanceValue(_braceColor.get(), 0);
+    *g = appearanceValue(_braceColor.get(), 1);
+    *b = appearanceValue(_braceColor.get(), 2);
 }
 
 void
@@ -4317,9 +4410,9 @@ Settings::getSEDefClassColor(double* r,
                              double* g,
                              double* b) const
 {
-    *r = _defClassColor->getValue(0);
-    *g = _defClassColor->getValue(1);
-    *b = _defClassColor->getValue(2);
+    *r = appearanceValue(_defClassColor.get(), 0);
+    *g = appearanceValue(_defClassColor.get(), 1);
+    *b = appearanceValue(_defClassColor.get(), 2);
 }
 
 void
@@ -4327,9 +4420,9 @@ Settings::getSEStringsColor(double* r,
                             double* g,
                             double* b) const
 {
-    *r = _stringsColor->getValue(0);
-    *g = _stringsColor->getValue(1);
-    *b = _stringsColor->getValue(2);
+    *r = appearanceValue(_stringsColor.get(), 0);
+    *g = appearanceValue(_stringsColor.get(), 1);
+    *b = appearanceValue(_stringsColor.get(), 2);
 }
 
 void
@@ -4337,9 +4430,9 @@ Settings::getSECommentsColor(double* r,
                              double* g,
                              double* b) const
 {
-    *r = _commentsColor->getValue(0);
-    *g = _commentsColor->getValue(1);
-    *b = _commentsColor->getValue(2);
+    *r = appearanceValue(_commentsColor.get(), 0);
+    *g = appearanceValue(_commentsColor.get(), 1);
+    *b = appearanceValue(_commentsColor.get(), 2);
 }
 
 void
@@ -4347,9 +4440,9 @@ Settings::getSESelfColor(double* r,
                          double* g,
                          double* b) const
 {
-    *r = _selfColor->getValue(0);
-    *g = _selfColor->getValue(1);
-    *b = _selfColor->getValue(2);
+    *r = appearanceValue(_selfColor.get(), 0);
+    *g = appearanceValue(_selfColor.get(), 1);
+    *b = appearanceValue(_selfColor.get(), 2);
 }
 
 void
@@ -4357,9 +4450,9 @@ Settings::getSENumbersColor(double* r,
                             double* g,
                             double* b) const
 {
-    *r = _numbersColor->getValue(0);
-    *g = _numbersColor->getValue(1);
-    *b = _numbersColor->getValue(2);
+    *r = appearanceValue(_numbersColor.get(), 0);
+    *g = appearanceValue(_numbersColor.get(), 1);
+    *b = appearanceValue(_numbersColor.get(), 2);
 }
 
 void
@@ -4367,9 +4460,9 @@ Settings::getSECurLineColor(double* r,
                             double* g,
                             double* b) const
 {
-    *r = _curLineColor->getValue(0);
-    *g = _curLineColor->getValue(1);
-    *b = _curLineColor->getValue(2);
+    *r = appearanceValue(_curLineColor.get(), 0);
+    *g = appearanceValue(_curLineColor.get(), 1);
+    *b = appearanceValue(_curLineColor.get(), 2);
 }
 
 void
@@ -4377,9 +4470,9 @@ Settings::getSliderColor(double* r,
                             double* g,
                             double* b) const
 {
-    *r = _sliderColor->getValue(0);
-    *g = _sliderColor->getValue(1);
-    *b = _sliderColor->getValue(2);
+    *r = appearanceValue(_sliderColor.get(), 0);
+    *g = appearanceValue(_sliderColor.get(), 1);
+    *b = appearanceValue(_sliderColor.get(), 2);
 }
 
 int
@@ -4440,12 +4533,12 @@ Settings::isDefaultAppearanceOutdated() const
     return _defaultAppearanceOutdated;
 }
 
-void
-Settings::restoreDefaultAppearance()
+std::vector<KnobColor*>
+Settings::getAppearanceColorKnobs() const
 {
     // the colours of the Appearance page are on its sub-pages (Main Window, Curve Editor, Dope Sheet,
     // Node Graph, Script Editor): the knobs whose page is the Appearance page or one of its sub-pages
-    std::vector<KnobI*> resetKnobs;
+    std::vector<KnobColor*> colors;
     const std::vector<KnobIPtr>& knobs = getKnobs();
 
     for (std::size_t i = 0; i < knobs.size(); ++i) {
@@ -4457,9 +4550,153 @@ Settings::restoreDefaultAppearance()
         for (KnobIPtr parent = isColorKnob->getParentKnob(); parent && !inAppearance; parent = parent->getParentKnob()) {
             inAppearance = ( parent == _appearanceTab );
         }
-        if (!inAppearance) {
-            continue;
+        if (inAppearance) {
+            colors.push_back(isColorKnob);
         }
+    }
+
+    return colors;
+}
+
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// The colours of the Light theme that differ from the defaults (the Dark theme), by preference name. The others (the
+// default node colours, the links, the slider) are the same in both themes.
+struct ThemeColor
+{
+    const char* name;
+    double rgba[4];
+};
+
+const ThemeColor kLightThemeColors[] = {
+    // Main Window: dark text on light greys; the selection, playhead and keyframes darker, to show on them
+    { "sunken", { 0.75, 0.75, 0.75, 1. } },
+    { "base", { 0.85, 0.85, 0.85, 1. } },
+    { "raised", { 0.93, 0.93, 0.93, 1. } },
+    { "selection", { 0.85, 0.42, 0., 1. } },
+    { "text", { 0.08, 0.08, 0.08, 1. } },
+    { "unmodifiedText", { 0.36, 0.36, 0.36, 1. } },
+    { "timelinePlayhead", { 0.85, 0.42, 0., 1. } },
+    { "timelineBG", { 0.96, 0.96, 0.96, 1. } },
+    { "timelineBound", { 0.7, 0.2, 0., 1. } },
+    { "cachedFrame", { 0.3, 0.62, 0.15, 1. } },
+    { "diskCachedFrame", { 0.45, 0.55, 0.4, 1. } },
+    { "interpValue", { 0.62, 0.74, 0.88, 1. } },
+    { "keyframe", { 0.45, 0.65, 1., 1. } },
+    { "trackUserKeyframe", { 0.45, 0.6, 0.1, 1. } },
+    { "exprColor", { 0.78, 0.86, 0.5, 1. } },
+    // Curve Editor
+    { "curveEditorBG", { 0.96, 0.96, 0.96, 1. } },
+    { "curveditorGrid", { 0.3, 0.55, 0.2, 1. } },
+    { "curveeditorScale", { 0.2, 0.4, 0.15, 1. } },
+    // Dope Sheet
+    { "dopesheetBackground", { 0.9, 0.9, 0.9, 1. } },
+    { "dopesheetRootSectionBackground", { 0.78, 0.78, 0.78, 0.2 } },
+    { "dopesheetKnobSectionBackground", { 0.62, 0.62, 0.62, 0.2 } },
+    { "dopesheetScale", { 0.3, 0.3, 0.3, 1. } },
+    { "dopesheetGrid", { 0.3, 0.3, 0.3, 1. } },
+    // Script Editor: the colours of a light code editor
+    { "currentLineColor", { 0.9, 0.9, 0.82, 1. } },
+    { "keywordColor", { 0.55, 0.35, 0., 1. } },
+    { "operatorColor", { 0.15, 0.15, 0.15, 1. } },
+    { "braceColor", { 0.1, 0.1, 0.1, 1. } },
+    { "classDefColor", { 0.55, 0.35, 0., 1. } },
+    { "stringsColor", { 0.7, 0.1, 0., 1. } },
+    { "commentsColor", { 0.15, 0.45, 0.15, 1. } },
+    { "selfColor", { 0.55, 0.35, 0., 1. } },
+    { "numbersColor", { 0., 0.4, 0.6, 1. } },
+};
+
+// the value of dimension dim of the colour knob in the theme (Dark or Light)
+double
+themeValue(KnobColor* knob,
+           int theme,
+           int dim)
+{
+    assert(theme == NATRON_APPEARANCE_THEME_DARK || theme == NATRON_APPEARANCE_THEME_LIGHT);
+    if (theme == NATRON_APPEARANCE_THEME_LIGHT) {
+        for (const ThemeColor& c : kLightThemeColors) {
+            if (knob->getName() == c.name) {
+                return c.rgba[dim];
+            }
+        }
+    }
+
+    return knob->getDefaultValue(dim);
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+int
+Settings::effectiveAppearanceTheme() const
+{
+    const int theme = _appearanceTheme->getValue();
+    if (theme == NATRON_APPEARANCE_THEME_SYSTEM) {
+        return (_systemColorScheme == SystemColorScheme::Light) ? NATRON_APPEARANCE_THEME_LIGHT : NATRON_APPEARANCE_THEME_DARK;
+    }
+    if ( (theme == NATRON_APPEARANCE_THEME_LIGHT) || (theme == NATRON_APPEARANCE_THEME_CUSTOM) ) {
+        return theme;
+    }
+
+    return NATRON_APPEARANCE_THEME_DARK;
+}
+
+double
+Settings::appearanceValue(KnobColor* knob,
+                          int dim) const
+{
+    const int theme = effectiveAppearanceTheme();
+
+    return (theme == NATRON_APPEARANCE_THEME_CUSTOM) ? knob->getValue(dim) : themeValue(knob, theme, dim);
+}
+
+void
+Settings::updateAppearanceColorsEnabled()
+{
+    // the colours can be changed only with the Custom theme, which uses them; with the others they keep their values
+    const bool custom = ( _appearanceTheme->getValue() == NATRON_APPEARANCE_THEME_CUSTOM );
+    for (KnobColor* knob : getAppearanceColorKnobs()) {
+        knob->setAllDimensionsEnabled(custom);
+    }
+}
+
+void
+Settings::refreshAppearance()
+{
+    // what shows the colours: the stylesheet, the Script Editor, the widgets that paint with them; each refresh is
+    // done once, at the next pass of the event loop
+    appPTR->reloadStylesheets();
+    appPTR->reloadScriptEditorColors();
+    appPTR->repaintAllWidgets();
+}
+
+void
+Settings::applySystemColorScheme(SystemColorScheme scheme)
+{
+    const int before = effectiveAppearanceTheme();
+    _systemColorScheme = scheme;
+    if ( effectiveAppearanceTheme() != before ) {
+        refreshAppearance();
+    }
+}
+
+bool
+Settings::isLightAppearance() const
+{
+    // the text is darker than the background of the widgets
+    const double text = 0.2126 * appearanceValue(_textColor.get(), 0) + 0.7152 * appearanceValue(_textColor.get(), 1) + 0.0722 * appearanceValue(_textColor.get(), 2);
+    const double base = 0.2126 * appearanceValue(_baseColor.get(), 0) + 0.7152 * appearanceValue(_baseColor.get(), 1) + 0.0722 * appearanceValue(_baseColor.get(), 2);
+
+    return text < base;
+}
+
+void
+Settings::restoreDefaultAppearance()
+{
+    std::vector<KnobI*> resetKnobs;
+    const std::vector<KnobColor*> colors = getAppearanceColorKnobs();
+
+    for (KnobColor* isColorKnob : colors) {
         // the changes go through onKnobValueChanged(), which refreshes what shows the colour (the stylesheet,
         // the Script Editor, the widgets that paint with it, the node graph), once for all of them
         for (int j = 0; j < isColorKnob->getDimension(); ++j) {
@@ -4467,6 +4704,10 @@ Settings::restoreDefaultAppearance()
         }
         resetKnobs.push_back(isColorKnob);
     }
+    // the default appearance: that of the Dark theme (resetToDefaultValue() enabled each colour again)
+    _appearanceTheme->resetToDefaultValue(0);
+    updateAppearanceColorsEnabled();
+    resetKnobs.push_back( _appearanceTheme.get() );
     _defaultAppearanceOutdated = false;
     // the new default appearance is kept at the next launch
     saveSettings(resetKnobs, false, false);

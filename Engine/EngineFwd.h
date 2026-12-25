@@ -160,6 +160,8 @@ class GPUBufferBackend;
 class GPUFrameResources;
 class GPURenderSession;
 enum class GPUApi;
+// the colour scheme of the operating system (dark or light mode), for the System theme of the preferences
+enum class SystemColorScheme { Unknown, Dark, Light };
 enum class GPUSupport;
 struct GPUApiLevels;
 class GenericAccess;

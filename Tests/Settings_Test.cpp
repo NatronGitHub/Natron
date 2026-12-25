@@ -1405,6 +1405,12 @@ TEST(Settings, PreferenceStatesSurviveRestoreDefaults)
         EXPECT_EQ( st.second.first, st.first->getIsSecret() ) << st.first->getName() << " hidden";
         EXPECT_EQ( st.second.second, (st.first->getDimension() > 0) && st.first->isEnabled(0) ) << st.first->getName() << " enabled";
     }
+    // the Appearance colours can be changed only with the Custom theme, and the default theme is Dark
+    for (const char * name : {"sunken", "curveEditorBG", "linkColor"}) {
+        const KnobIPtr knob = settings->getKnobByName(name);
+        ASSERT_TRUE( bool(knob) ) << name;
+        EXPECT_FALSE( knob->isEnabled(0) ) << name << " enabled with the Dark theme after Restore Defaults";
+    }
     for (const char * name : {"useDriveLetters", "enableConsoleWindow"}) {
         const KnobIPtr knob = settings->getKnobByName(name);
         ASSERT_TRUE( bool(knob) ) << name;
@@ -1493,6 +1499,13 @@ TEST(Settings, RestoreDefaultAppearanceResetsNotifiesAndSavesTheColors)
         EXPECT_GT( notified[knob.get()], 0 ) << knob->getName() << " reset without notification";
     }
     EXPECT_FALSE( settings->isDefaultAppearanceOutdated() );
+    // the colours set (by a script, with the Dark theme) selected Custom; the default appearance is Dark's
+    KnobChoicePtr theme = settings->getKnobByNameAndType<KnobChoice>("appearanceTheme");
+    ASSERT_TRUE( bool(theme) );
+    EXPECT_EQ( 0, theme->getValue() ) << "not Dark";
+    for (const KnobColorPtr& knob : colors) {
+        EXPECT_FALSE( knob->isEnabled(0) ) << knob->getName() << " enabled with the Dark theme";
+    }
 
 #if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
     QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
@@ -1505,3 +1518,278 @@ TEST(Settings, RestoreDefaultAppearanceResetsNotifiesAndSavesTheColors)
     }
 #endif
 }
+
+namespace {
+// the entries of Preferences > Appearance > Theme
+const int kThemeDark = 0, kThemeLight = 1, kThemeSystem = 2, kThemeCustom = 3;
+
+// Puts the default colours and theme back when destroyed, also after a failed ASSERT
+class DefaultAppearanceRestorer
+{
+public:
+    explicit DefaultAppearanceRestorer(const SettingsPtr& settings)
+        : _settings(settings)
+    {
+    }
+
+    DefaultAppearanceRestorer(const DefaultAppearanceRestorer&) = delete;
+    DefaultAppearanceRestorer& operator=(const DefaultAppearanceRestorer&) = delete;
+
+    ~DefaultAppearanceRestorer()
+    {
+        // Dark and the default colours (not saved: saving is off in the tests)
+        _settings->restoreDefaultAppearance();
+        _settings->applySystemColorScheme(SystemColorScheme::Unknown);
+    }
+
+private:
+    SettingsPtr _settings;
+};
+// the red of the Sunken colour, as the interface uses it
+double
+sunkenRed(const SettingsPtr& settings)
+{
+    double r, g, b;
+    settings->getSunkenColor(&r, &g, &b);
+
+    return r;
+}
+
+double
+linkRed(const SettingsPtr& settings)
+{
+    double r, g, b;
+    settings->getLinkColor(&r, &g, &b);
+
+    return r;
+}
+
+} // anonymous namespace
+
+// Preferences > Appearance > Theme: Dark and Light use the colours shipped with Natron, Custom those of the Appearance
+// pages, which can be changed only with Custom and keep their values with the other themes (nothing is lost).
+TEST(Settings, ThemeUsesItsColorsAndKeepsTheCustomOnes)
+{
+    ASSERT_TRUE( appPTR );
+    SettingsPtr settings = appPTR->getCurrentSettings();
+    ASSERT_TRUE( bool(settings) );
+    KnobChoicePtr theme = settings->getKnobByNameAndType<KnobChoice>("appearanceTheme");
+    KnobColorPtr sunken = settings->getKnobByNameAndType<KnobColor>("sunken");
+    KnobColorPtr link = settings->getKnobByNameAndType<KnobColor>("linkColor");
+    ASSERT_TRUE( theme && sunken && link );
+    DefaultAppearanceRestorer restorer(settings);
+
+    // --no-settings: Dark, the default colours, which can't be changed
+    EXPECT_EQ( kThemeDark, theme->getValue() );
+    EXPECT_FALSE( settings->isLightAppearance() );
+    EXPECT_EQ( sunken->getDefaultValue(0), sunkenRed(settings) );
+    EXPECT_FALSE( sunken->isEnabled(0) );
+
+    // Custom starts from the stored colours (the default ones), which can now be changed
+    theme->setValue(kThemeCustom);
+    EXPECT_TRUE( sunken->isEnabled(0) );
+    EXPECT_TRUE( link->isEnabled(0) );
+    EXPECT_EQ( sunken->getDefaultValue(0), sunkenRed(settings) );
+    ignore_result( sunken->setValue(0.5, ViewSpec::all(), 0) );
+    ignore_result( link->setValue(0.25, ViewSpec::all(), 0) );
+    EXPECT_EQ( kThemeCustom, theme->getValue() );
+    EXPECT_EQ( 0.5, sunkenRed(settings) );
+    EXPECT_EQ( 0.25, linkRed(settings) );
+
+    std::map<KnobI*, int> notified;
+    QMetaObject::Connection connection = QObject::connect( settings.get(), &Settings::settingChanged,
+                                                           [&notified](KnobI* knob) { ++notified[knob]; } );
+    // Light: its colours (the link's is the same in both themes: the default), the stored ones kept and disabled
+    theme->setValue(kThemeLight);
+    EXPECT_EQ( 1, notified[theme.get()] );
+    EXPECT_EQ( 0, notified[sunken.get()] ) << "choosing a theme changed a stored colour";
+    EXPECT_TRUE( settings->isLightAppearance() );
+    EXPECT_EQ( 0.75, sunkenRed(settings) );
+    EXPECT_EQ( link->getDefaultValue(0), linkRed(settings) );
+    EXPECT_EQ( 0.5, sunken->getValue(0) );
+    EXPECT_EQ( 0.25, link->getValue(0) );
+    EXPECT_FALSE( sunken->isEnabled(0) );
+    EXPECT_FALSE( link->isEnabled(0) );
+
+    // Dark: the default colours
+    theme->setValue(kThemeDark);
+    QObject::disconnect(connection);
+    EXPECT_FALSE( settings->isLightAppearance() );
+    EXPECT_EQ( sunken->getDefaultValue(0), sunkenRed(settings) );
+    EXPECT_EQ( 0.5, sunken->getValue(0) );
+
+    // Custom again: the stored colours
+    theme->setValue(kThemeCustom);
+    EXPECT_EQ( 0.5, sunkenRed(settings) );
+    EXPECT_EQ( 0.25, linkRed(settings) );
+}
+
+// A colour set while the theme is Dark, Light or System (by a script: the Preferences window shows it disabled)
+// selects Custom, which then has the stored colours with that one: one theme change for several colours set in a row,
+// whatever the dimension set. Restoring a default value or reading the settings file doesn't select Custom.
+TEST(Settings, ColorSetWithAThemeSelectsCustom)
+{
+    ASSERT_TRUE( appPTR );
+    SettingsPtr settings = appPTR->getCurrentSettings();
+    ASSERT_TRUE( bool(settings) );
+    KnobChoicePtr theme = settings->getKnobByNameAndType<KnobChoice>("appearanceTheme");
+    KnobColorPtr sunken = settings->getKnobByNameAndType<KnobColor>("sunken");
+    KnobColorPtr base = settings->getKnobByNameAndType<KnobColor>("base");
+    ASSERT_TRUE( theme && sunken && base );
+    DefaultAppearanceRestorer restorer(settings);
+
+    for (int chosen : {kThemeDark, kThemeLight, kThemeSystem}) {
+        theme->setValue(kThemeCustom);
+        settings->restoreDefaultAppearance(); // Dark and the default colours
+        settings->applySystemColorScheme(SystemColorScheme::Light);
+        theme->setValue(kThemeCustom);
+        ignore_result( sunken->setValue(0.125, ViewSpec::all(), 1) );
+        theme->setValue(chosen);
+        // a default restored: the theme stays
+        sunken->resetToDefaultValue(1);
+        EXPECT_EQ( chosen, theme->getValue() ) << chosen;
+        EXPECT_EQ( sunken->getDefaultValue(1), sunken->getValue(1) ) << chosen;
+
+        std::map<KnobI*, int> notified;
+        QMetaObject::Connection connection = QObject::connect( settings.get(), &Settings::settingChanged,
+                                                               [&notified](KnobI* knob) { ++notified[knob]; } );
+        ignore_result( sunken->setValue(0.5, ViewSpec::all(), 1) ); // green
+        ignore_result( base->setValue(0.25, ViewSpec::all(), 0) );
+        ignore_result( base->setValue(0.375, ViewSpec::all(), 2) );
+        QObject::disconnect(connection);
+        EXPECT_EQ( kThemeCustom, theme->getValue() ) << chosen;
+        EXPECT_EQ( 1, notified[theme.get()] ) << chosen;
+        EXPECT_TRUE( sunken->isEnabled(0) ) << chosen;
+        double r, g, b;
+        settings->getSunkenColor(&r, &g, &b);
+        EXPECT_EQ( sunken->getDefaultValue(0), r ) << chosen << ": Custom starts from the stored colours";
+        EXPECT_EQ( 0.5, g ) << chosen;
+        settings->getBaseColor(&r, &g, &b);
+        EXPECT_EQ( 0.25, r ) << chosen;
+        EXPECT_EQ( base->getDefaultValue(1), g ) << chosen;
+        EXPECT_EQ( 0.375, b ) << chosen;
+    }
+}
+
+// The System theme uses the colours of the Dark or the Light theme as the operating system is in dark or light mode,
+// also when the mode changes while Natron runs; when the system doesn't tell (Unknown), those of the Dark theme.
+// Custom doesn't follow the system.
+TEST(Settings, SystemThemeFollowsTheSystemColorScheme)
+{
+    ASSERT_TRUE( appPTR );
+    SettingsPtr settings = appPTR->getCurrentSettings();
+    ASSERT_TRUE( bool(settings) );
+    KnobChoicePtr theme = settings->getKnobByNameAndType<KnobChoice>("appearanceTheme");
+    KnobColorPtr sunken = settings->getKnobByNameAndType<KnobColor>("sunken");
+    ASSERT_TRUE( theme && sunken );
+    DefaultAppearanceRestorer restorer(settings);
+
+    const double dark = sunken->getDefaultValue(0), light = 0.75;
+    settings->applySystemColorScheme(SystemColorScheme::Light);
+    EXPECT_EQ( dark, sunkenRed(settings) ) << "the scheme changed the colours of the Dark theme";
+    theme->setValue(kThemeSystem);
+    EXPECT_FALSE( sunken->isEnabled(0) );
+
+    struct Case { SystemColorScheme scheme; const char* name; bool isLight; };
+    const Case cases[] = {
+        { SystemColorScheme::Light, "Light", true },
+        { SystemColorScheme::Dark, "Dark", false },
+        { SystemColorScheme::Light, "Light", true },
+        { SystemColorScheme::Unknown, "Unknown", false },
+    };
+    for (const Case& c : cases) {
+        settings->applySystemColorScheme(c.scheme);
+        EXPECT_EQ( kThemeSystem, theme->getValue() ) << c.name;
+        EXPECT_EQ( c.isLight, settings->isLightAppearance() ) << c.name;
+        EXPECT_EQ( c.isLight ? light : dark, sunkenRed(settings) ) << c.name;
+    }
+
+    // Custom: the stored colours, whatever the system's scheme
+    theme->setValue(kThemeCustom);
+    ignore_result( sunken->setValue(0.5, ViewSpec::all(), 0) );
+    settings->applySystemColorScheme(SystemColorScheme::Dark);
+    EXPECT_EQ( 0.5, sunkenRed(settings) );
+    settings->applySystemColorScheme(SystemColorScheme::Light);
+    EXPECT_EQ( 0.5, sunkenRed(settings) );
+    EXPECT_EQ( kThemeCustom, theme->getValue() );
+}
+
+#if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+// A settings file of Natron 2.5 has no theme: it opens with the Dark theme when its colours are the default ones, and
+// with Custom, its colours, when they are not. A file with a theme opens with it (System: that of the system's mode),
+// and its colours are kept.
+TEST(Settings, Natron25SettingsOpenWithTheDarkTheme)
+{
+    ASSERT_TRUE( appPTR );
+    SettingsPtr settings = appPTR->getCurrentSettings();
+    ASSERT_TRUE( bool(settings) );
+    KnobChoicePtr theme = settings->getKnobByNameAndType<KnobChoice>("appearanceTheme");
+    KnobColorPtr sunken = settings->getKnobByNameAndType<KnobColor>("sunken");
+    ASSERT_TRUE( theme && sunken );
+    DefaultAppearanceRestorer restorer(settings);
+
+    // the settings file in a temporary directory (see RestoreDefaultKeepsSettingsFileWithNoSettings)
+    QTemporaryDir configDir;
+    ASSERT_TRUE( configDir.isValid() );
+    QSettings::setPath( QSettings::NativeFormat, QSettings::UserScope, configDir.path() );
+    NativeSettingsPathRestorer pathRestorer;
+    std::vector<KnobI*> knobs(1, theme.get());
+    for (const KnobIPtr& knob : settings->getKnobs()) {
+        if ( dynamic_cast<KnobColor*>( knob.get() ) ) {
+            knobs.push_back( knob.get() );
+        }
+    }
+    const QString sunkenRedKey = QString::fromStdString( sunken->getName() + "." + sunken->getDimensionName(0) );
+    {
+        // the default colours, as Natron 2.5 saved them, and no theme
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        for (int j = 0; j < 3; ++j) {
+            qsettings.setValue( QString::fromStdString( sunken->getName() + "." + sunken->getDimensionName(j) ), sunken->getDefaultValue(j) );
+        }
+    }
+    // at startup, the preferences have their default values, then the file's (a light system changes nothing)
+    settings->restoreKnobsFromSettings(knobs);
+    settings->restoreAppearanceTheme(SystemColorScheme::Light);
+    EXPECT_EQ( kThemeDark, theme->getValue() );
+    EXPECT_EQ( sunken->getDefaultValue(0), sunkenRed(settings) );
+    EXPECT_FALSE( sunken->isEnabled(0) );
+
+    // colours of its own: Custom, with them
+    {
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        qsettings.setValue(sunkenRedKey, 0.5);
+    }
+    settings->restoreKnobsFromSettings(knobs);
+    settings->restoreAppearanceTheme(SystemColorScheme::Light);
+    EXPECT_EQ( 0.5, sunken->getValue(0) );
+    EXPECT_EQ( kThemeCustom, theme->getValue() );
+    EXPECT_EQ( 0.5, sunkenRed(settings) );
+    EXPECT_TRUE( sunken->isEnabled(0) );
+
+    // a file of this version, with the Light theme and colours of its own: Light, the colours kept, unused (reading the
+    // file doesn't select Custom)
+    theme->setValue(kThemeDark);
+    {
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        qsettings.setValue( QString::fromStdString( theme->getName() ), QString::fromUtf8("light") );
+        qsettings.setValue(sunkenRedKey, 0.25);
+    }
+    settings->restoreKnobsFromSettings(knobs);
+    settings->restoreAppearanceTheme(SystemColorScheme::Dark);
+    EXPECT_EQ( kThemeLight, theme->getValue() );
+    EXPECT_EQ( 0.25, sunken->getValue(0) );
+    EXPECT_EQ( 0.75, sunkenRed(settings) );
+    EXPECT_FALSE( sunken->isEnabled(0) );
+
+    // ... with the System theme, at startup on a system in light mode: the colours of the Light theme
+    {
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        qsettings.setValue( QString::fromStdString( theme->getName() ), QString::fromUtf8("system") );
+    }
+    settings->restoreKnobsFromSettings(knobs);
+    settings->restoreAppearanceTheme(SystemColorScheme::Light);
+    EXPECT_EQ( kThemeSystem, theme->getValue() );
+    EXPECT_EQ( 0.75, sunkenRed(settings) );
+    EXPECT_TRUE( settings->isLightAppearance() );
+}
+#endif

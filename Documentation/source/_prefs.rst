@@ -433,6 +433,10 @@ When checked, Natron will print in the Script Editor all variables that are auto
 Appearance
 ----------
 
+**Theme**
+
+The colours of the interface. Dark and Light use colours shipped with Natron, and System uses Dark or Light as the operating system is in dark or light mode, also when it changes while Natron runs. Custom uses the colours set in the Appearance pages (Main Window, Curve Editor, Dope Sheet, Node Graph, Script Editor), which can be changed only with Custom: with the other themes they keep their values, unused. Custom starts from those colours, the default ones until they are changed. A script that sets one of them while another theme is selected selects Custom. The icons drawn for dark backgrounds get darker colours in a light theme: those of the toolbar at once, the others in the windows opened afterwards and at the next launch.
+
 **Font**
 
 List of all fonts available on your system
