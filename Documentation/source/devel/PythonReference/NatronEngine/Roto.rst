@@ -63,6 +63,9 @@ in a render callback (*beforeFrameRender*, *afterFrameRender*...) or a Python th
 
 These work on any thread:
 
+- looking up and reading the items, e.g. with :func:`getItemByName()<NatronEngine.Roto.getItemByName>`,
+  :func:`getBaseLayer()<NatronEngine.Roto.getBaseLayer>` and
+  :func:`getSelectedItems()<NatronEngine.Roto.getSelectedItems>`;
 - in :doc:`BezierCurve`, the functions that set the value of a parameter: *setActivated()*, *setColor()*,
   *setCompositingOperator()*, *setFeatherDistance()*, *setFeatherFallOff()* and *setOpacity()*;
 - setting the values of the parameters of an item, e.g. that of

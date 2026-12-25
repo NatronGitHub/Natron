@@ -5,7 +5,8 @@ internal nodes the Roto node creates and connects. Creating, moving, renaming or
 points of a shape there aborted a Debug build on an assertion, and changed the shapes under the renders in a Release
 build. They now raise RuntimeError, as the functions that edit the graph do (headless_graph_edits_off_main_thread.py),
 and nothing changes. The functions that only set a parameter of a shape (BezierCurve.setOpacity()...), and the
-parameters themselves, work on any thread. All of them work on the main thread.
+parameters themselves, work on any thread, and so do Roto.getItemByName(), getBaseLayer() and getSelectedItems(), which
+also aborted a Debug build. All of them work on the main thread.
 
 Skipped without the plug-ins of openfx-misc that a RotoPaint needs, or openfx-io's WriteOIIO, or without OCIO.
 """
@@ -116,11 +117,29 @@ def state(app):
             [(t.getScriptName(), t.getLabel()) for t in tracker.getAllTracks()])
 
 
+def lookups(app):
+    """What the functions that look up the items of the RotoPaint node return."""
+    roto = app.getNode("EditRoto").getRotoContext()
+    names = ("EditLayer", "EditChild", "EditShape", "EditStroke", "NoSuchItem")
+    found = [roto.getItemByName(name) for name in names]
+    return ([(type(i).__name__, i.getScriptName()) if i is not None else None for i in found],
+            roto.getBaseLayer().getScriptName(), [i.getScriptName() for i in roto.getSelectedItems()])
+
+
 def edit_in_callback(frame, thisNode, app):
-    """afterFrameRender: every edit raises, but the parameters of an item can be set."""
-    del frame, thisNode, app  # unused
+    """afterFrameRender: the items are looked up, every edit raises, but the parameters of an item can be set."""
+    del frame, thisNode  # unused
     seen["off_main"].append(threading.current_thread() is not threading.main_thread())
-    for name, edit in seen["edits"]:
+    try:
+        seen["lookups"] = lookups(app)
+        roto = app.getNode("EditRoto").getRotoContext()
+        refused = edits(app)
+        allowed = param_edits(roto.getItemByName("EditChild"))
+        allowed.append(("Param.set", lambda: roto.getItemByName("EditStroke").getParam("opacity").set(0.25)))
+    except Exception as e:  # pylint: disable=broad-except
+        seen["errors"].append(("lookups", repr(e)))
+        return
+    for name, edit in refused:
         try:
             edit()
         except RuntimeError as e:
@@ -132,7 +151,7 @@ def edit_in_callback(frame, thisNode, app):
             seen["errors"].append((name, repr(e)))
         else:
             seen["not_raised"].append(name)
-    for name, edit in seen["param_edits"] + [("Param.set", lambda: seen["param"].set(0.25))]:
+    for name, edit in allowed:
         try:
             edit()
         except Exception as e:  # pylint: disable=broad-except
@@ -168,12 +187,12 @@ def main(app):
     app.getProjectParam("outputFormat").set("rotoEdits")
     make_items(app)
     before = state(app)
-    # (the callback looks up no item)
     roto = app.getNode("EditRoto").getRotoContext()
     child = roto.getItemByName("EditChild")
     param = roto.getItemByName("EditStroke").getParam("opacity")
     values_before = param_values(child)
-    seen.update(edits=edits(app), param_edits=param_edits(child), param=param)
+    found = lookups(app)
+    check(found[2], "no item is selected")
     import __main__
 
     __main__.editInCallback = edit_in_callback
@@ -190,11 +209,12 @@ def main(app):
     check(seen["off_main"] == [True], seen["off_main"])
     check(not seen["errors"], seen["errors"])
     check(not seen["not_raised"], "did not raise off the main thread: %s" % seen["not_raised"])
-    check(len(seen["raised"]) == len(seen["edits"]), seen["raised"])
+    check(seen["raised"] == [name for name, _ in edits(app)], seen["raised"])
+    check(seen["lookups"] == found, "%s in the callback, %s on the main thread" % (seen["lookups"], found))
     check(abs(param.get() - 0.25) < 1e-6, "the callback didn't set the opacity: %s" % param.get())
     # (EditShape gets the same edits on the main thread below)
     values = param_values(child)
-    for (name, _), value, old in zip(seen["param_edits"], values, values_before):
+    for (name, _), value, old in zip(param_edits(child), values, values_before):
         check(value != old, "%s() changed nothing in the callback: %s" % (name, value))
     check(state(app) == before, "%s\nis not\n%s" % (state(app), before))
 

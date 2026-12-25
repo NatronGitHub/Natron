@@ -1037,7 +1037,7 @@ Roto::getBaseLayer() const
     if ( raiseIfContextDeleted(_ctx) ) {
         return {};
     }
-    const std::list<RotoLayerPtr>& layers = _ctx->getLayers();
+    const std::list<RotoLayerPtr> layers = _ctx->getLayers();
 
     if ( !layers.empty() ) {
         return new Layer( layers.front() );
@@ -1085,7 +1085,6 @@ Roto::getSelectedItems() const
         return {};
     }
     std::list<ItemBase*> ret;
-    // A copy of the selection, which getSelectedItems() returns by reference
     const std::list<RotoItemPtr> items = _ctx->getSelectedItems();
 
     for (std::list<RotoItemPtr>::const_iterator it = items.begin(); it != items.end(); ++it) {

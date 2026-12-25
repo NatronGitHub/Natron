@@ -216,10 +216,9 @@ public:
     ///This is here for undo/redo purpose. Do not call this
     void addItem(const RotoLayerPtr& layer, int indexInLayer, const RotoItemPtr & item, RotoItem::SelectionReasonEnum reason);
     /**
-     * @brief Returns a const ref to the layers list. This can only be called from
-     * the main thread.
+     * @brief Returns a copy of the layers list. MT-safe
      **/
-    const std::list<RotoLayerPtr> & getLayers() const;
+    std::list<RotoLayerPtr> getLayers() const;
 
     /**
      * @brief Returns a bezier curves nearby the point (x,y) and the parametric value
@@ -325,9 +324,9 @@ public:
 
 
     /**
-     * @brief Returns a const ref to the selected items. This can only be called on the main thread.
+     * @brief Returns a copy of the list of the selected items. MT-safe
      **/
-    const std::list<RotoItemPtr> & getSelectedItems() const;
+    std::list<RotoItemPtr> getSelectedItems() const;
 
     /**
      * @brief Returns a list of all the curves in the order in which they should be rendered.
