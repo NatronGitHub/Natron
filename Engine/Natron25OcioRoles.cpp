@@ -235,6 +235,12 @@ Natron25OcioRoles::ConfigNames::colorSpaceOf(const std::string& name) const
     return ( found == colorspaces.end() ) ? std::string() : found->second;
 }
 
+bool
+Natron25OcioRoles::ConfigNames::hasColorSpaceOrRole(const std::string& name) const
+{
+    return hasColorSpace(name) || ( roles.find( toLower(name) ) != roles.end() );
+}
+
 Natron25OcioRoles::ConfigNames
 Natron25OcioRoles::readConfigNames(const QString& file)
 {

@@ -25,6 +25,7 @@
 #include "Global/Macros.h"
 
 #include <map>
+#include <vector>
 #include <memory>
 #include <string>
 
@@ -307,7 +308,21 @@ saveCopy(const ProjectPtr& project,
 {
     return project->saveProject_imp(dir, name, false /*autoSave*/, false /*updateProjectProperties*/, 0, 0, format);
 }
-// Saves the project as Natron 2.5 did, without its configuration
+// The saved value of the parameters named name, in the text of a project, replaced by value
+void
+replaceSavedValues(QString* text,
+                   const char* name,
+                   const char* value)
+{
+    const QRegularExpression saved( QString::fromUtf8("(<Name>%1</Name>.*?<Value>)[^<]*(</Value>)").arg( QString::fromUtf8(name) ),
+                                    QRegularExpression::DotMatchesEverythingOption );
+    ASSERT_TRUE( saved.match(*text).hasMatch() ) << name;
+    text->replace( saved, QString::fromUtf8("\\1%1\\2").arg( QString::fromUtf8(value) ) );
+}
+
+// Saves the project as Natron 2.5 did, without its configuration. The colorspaces of the OpenColorIO plug-ins have the
+// declared default that Natron 2.5.0 saved (Tests/data/DecoderChoice-2.5.ntp, OcioRoles-2.5.ntp), scene_linear, which
+// the load restores: since openfx-io's commit cbb7bcfb, the readers and writers declare none.
 void
 saveAsNatron25(const ProjectPtr& project,
                const QString& dir,
@@ -325,24 +340,84 @@ saveAsNatron25(const ProjectPtr& project,
     ASSERT_TRUE( count.hasMatch() );
     text.replace( count.capturedStart(), count.capturedLength(),
                   QString::fromUtf8("<ProjectKnobsCount>%1</ProjectKnobsCount>").arg(count.captured(1).toInt() - 1) );
+    const QRegularExpression colorspaceDefault( QString::fromUtf8("(<Name>ocio(?:Input|Output)Space</Name>.*?<Default>)[^<]*(</Default>)"),
+                                                QRegularExpression::DotMatchesEverythingOption );
+    text.replace( colorspaceDefault, QString::fromUtf8("\\1scene_linear\\2") );
     contents = text.toUtf8();
     ASSERT_TRUE( NatronTest::markSavedByNatron25(&contents) );
     ASSERT_TRUE( NatronTest::writeFile(dir + name, contents) );
 }
-// A Read without a file, in the project of the top-level app
+// A node of pluginID in the project of the top-level app, created as a script creates it
 NodePtr
-createReadWithoutFile()
+createNodeSilently(const char* pluginID)
 {
     AppInstancePtr app = appPTR->getTopLevelInstance();
-    CreateNodeArgs args( PLUGINID_NATRON_READ, app->getProject() );
+    CreateNodeArgs args( pluginID, app->getProject() );
 
-    // without a file name, a node that isn't created silently asks for a file (and fails without a GUI)
+    // without a file name, a Read that isn't created silently asks for a file (and fails without a GUI)
     args.setProperty<bool>(kCreateNodeArgsPropSilent, true);
     args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
     args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
     args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
 
     return app->createNode(args);
+}
+
+// A Read without a file, in the project of the top-level app
+NodePtr
+createReadWithoutFile()
+{
+    return createNodeSilently(PLUGINID_NATRON_READ);
+}
+
+// The index of an entry of the menu menuName of node, not its current one, whose ID names its colorspace without
+// ambiguity ("name", or "family/name" in a cascading menu; a name may have a '/'), with that colorspace in *colorspace;
+// -1 if there is none
+int
+otherOcioMenuEntry(const NodePtr& node,
+                   const char* menuName,
+                   std::string* colorspace)
+{
+    const KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName(menuName) );
+    if (!menu) {
+        return -1;
+    }
+    const std::vector<ChoiceOption> entries = menu->getEntries_mt_safe();
+    const int current = menu->getValue();
+    for (int i = 0; i < (int)entries.size(); ++i) {
+        const std::string& id = entries[i].id;
+        const std::size_t slash = id.find('/');
+        if ( (i != current) && ( (slash == std::string::npos) || (id.find('/', slash + 1) == std::string::npos) ) ) {
+            *colorspace = (slash == std::string::npos) ? id : id.substr(slash + 1);
+
+            return i;
+        }
+    }
+
+    return -1;
+}
+
+// Sets the colorspace parameter name of node, which has a menu (name + "Index"), to another colorspace of that menu,
+// as a user does (by its name: a Read without a file doesn't follow an edit of its menu). The plug-in keeps the name,
+// or gives it the canonical name of its colorspace (a role: color_picking for Raw in blender), which its menu then
+// shows; it gives a name that its configuration doesn't have its default colorspace.
+void
+setOtherOcioColorspace(const NodePtr& node,
+                       const char* name)
+{
+    const std::string menuName = std::string(name) + "Index";
+    std::string colorspace;
+    const int entry = otherOcioMenuEntry(node, menuName.c_str(), &colorspace);
+    ASSERT_GE(entry, 0) << name;
+    const KnobStringPtr str = std::dynamic_pointer_cast<KnobString>( node->getKnobByName(name) );
+    const KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName(menuName) );
+    ASSERT_TRUE(str && menu) << name;
+    const std::string before = str->getValue();
+    str->setValue(colorspace);
+    ASSERT_NE( before, str->getValue() ) << name;
+    EXPECT_TRUE( (str->getValue() == colorspace) || (menu->getValue() == entry) )
+            << name << ": " << colorspace << " (entry " << entry << ") became " << str->getValue() << " (entry "
+            << menu->getValue() << ")";
 }
 } // anonymous namespace
 
@@ -475,7 +550,10 @@ TEST(ProjectOcioConfig, Natron25ProjectGetsConfigOfNewProjects)
 
 // A Natron 2.5 project with a Read: no note while its colorspaces keep their defaults, which it takes from the
 // configuration it gets, and the OpenColorIO plug-ins hide and disable a colorspace parameter whose value is valid,
-// which the project then saves; a note once a colorspace was set
+// which the project then saves; a note once a colorspace was set (the input colorspace of a reader, whose plug-in
+// follows the file type unless the user set it, or the output one), or with a colorspace that the configuration
+// doesn't have. The colorspaces of the readers of openfx-io have a declared default, or none (since its commit
+// cbb7bcfb: a new node gets one, and the default of its menu).
 TEST(ProjectOcioConfig, Natron25ProjectWithRead)
 {
     // ReadOIIO is the placeholder decoder of a Read node without a file (READ_NODE_DEFAULT_READER)
@@ -502,20 +580,117 @@ TEST(ProjectOcioConfig, Natron25ProjectWithRead)
         knob->setSecret(true);
         knob->setAllDimensionsEnabled(false);
     }
-    const KnobStringPtr outputSpace = std::dynamic_pointer_cast<KnobString>( read->getKnobByName("ocioOutputSpace") );
-    ASSERT_TRUE(outputSpace);
-    const std::string outputSpaceValue = outputSpace->getDefaultValue(0) + "_set_by_the_test";
     ASSERT_NO_FATAL_FAILURE( saveAsNatron25( project, configs.dir(), QString::fromUtf8("defaults.ntp") ) );
-    outputSpace->setValue(outputSpaceValue);
+    const QString defaults = QString::fromUtf8( NatronTest::readFile( configs.dir() + QString::fromUtf8("defaults.ntp") ) );
+    EXPECT_TRUE( defaults.contains( QString::fromUtf8("<Name>ocioOutputSpace</Name>") ) );
+    EXPECT_FALSE( defaults.contains( QString::fromUtf8("<Default></Default>") ) ); // (none of the colorspaces)
+    ASSERT_NO_FATAL_FAILURE( setOtherOcioColorspace(read, "ocioOutputSpace") );
     ASSERT_NO_FATAL_FAILURE( saveAsNatron25( project, configs.dir(), QString::fromUtf8("set.ntp") ) );
     project->resetProject();
+    read = createReadWithoutFile();
+    ASSERT_TRUE(read);
+    ASSERT_NO_FATAL_FAILURE( setOtherOcioColorspace(read, "ocioInputSpace") );
+    // as a choice in the menu of the panel does (Tests/data/OcioRoles-2.5.py)
+    const KnobBoolPtr inputSpaceSet = std::dynamic_pointer_cast<KnobBool>( read->getKnobByName("ocioInputSpaceSet") );
+    ASSERT_TRUE(inputSpaceSet);
+    inputSpaceSet->setValue(true);
+    ASSERT_NO_FATAL_FAILURE( saveAsNatron25( project, configs.dir(), QString::fromUtf8("inputset.ntp") ) );
+    project->resetProject();
+
+    // a colorspace that the configuration doesn't have, as a project made with another one saved it
+    QString missing = defaults;
+    ASSERT_NO_FATAL_FAILURE( replaceSavedValues(&missing, "ocioOutputSpace", "not a colorspace of the configuration") );
+    ASSERT_TRUE( NatronTest::writeFile( configs.dir() + QString::fromUtf8("missing.ntp"), missing.toUtf8() ) );
 
     ASSERT_TRUE( project->loadProject( configs.dir(), QString::fromUtf8("defaults.ntp") ) );
     EXPECT_EQ( configs.a().toStdString(), projectOcioConfig(project) );
     EXPECT_TRUE( project->getOcioConfigNote().isEmpty() ) << project->getOcioConfigNote().toStdString();
+    for (const char* file : { "set.ntp", "inputset.ntp", "missing.ntp" }) {
+        SCOPED_TRACE(file);
+        project->resetProject();
+        ASSERT_TRUE( project->loadProject( configs.dir(), QString::fromUtf8(file) ) );
+        EXPECT_TRUE( project->getOcioConfigNote().contains( QString::fromUtf8("2.5") ) ) << project->getOcioConfigNote().toStdString();
+    }
+}
+
+// Tests/data/DecoderChoice-2.5.ntp, saved by Natron 2.5.0 with its Read and Write nodes at their defaults: their
+// colorspaces are those that the plug-ins give the type of their file (sRGB for the output of a Write of a PNG file,
+// whose declared default was scene_linear), which are not set by the project: no note
+TEST(ProjectOcioConfig, Natron25ProjectWithReadAndWriteAtTheirDefaults)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READOIIO, PLUGINID_OFX_WRITEOIIO }, "openfx-io") ) {
+        return;
+    }
+#ifdef NATRON_TESTS_DATA_DIR
+    // ReadOIIO and WriteOIIO (the placeholder encoder) described with the configuration of the process (see
+    // Natron25ProjectWithRead)
+    for (const char* id : { PLUGINID_NATRON_READ, PLUGINID_NATRON_WRITE }) {
+        NodePtr node = createNodeSilently(id);
+        ASSERT_TRUE(node) << id;
+        node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    }
+
+    TwoConfigs configs;
+    ASSERT_TRUE( configs.isValid() );
+    OcioConfigScope scope;
+    ASSERT_TRUE( scope.setPreference( configs.a() ) );
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
     project->resetProject();
-    ASSERT_TRUE( project->loadProject( configs.dir(), QString::fromUtf8("set.ntp") ) );
-    EXPECT_TRUE( project->getOcioConfigNote().contains( QString::fromUtf8("2.5") ) ) << project->getOcioConfigNote().toStdString();
+    const QString name = QString::fromUtf8("DecoderChoice-2.5.ntp");
+    ASSERT_TRUE( QFile::copy(QString::fromUtf8(NATRON_TESTS_DATA_DIR "/") + name, configs.dir() + name) );
+    ASSERT_TRUE( project->loadProject(configs.dir(), name) );
+    ASSERT_TRUE( project->getNodeByName("Read1") && project->getNodeByName("Write1") );
+    EXPECT_TRUE( project->getOcioConfigNote().isEmpty() ) << project->getOcioConfigNote().toStdString();
+    project->resetProject();
+#else
+    NatronTest::skipPart("Tests/data not found");
+#endif
+}
+
+// A Natron 2.5 project with the OpenColorIO plug-ins OCIOColorSpace and OCIODisplay, whose names have no declared
+// default since openfx-io's #720 (a new node gets them, and the defaults of their menus): no note while they keep them,
+// a note once a colorspace was set, or with a colorspace that the configuration doesn't have
+TEST(ProjectOcioConfig, Natron25ProjectWithOcioPlugins)
+{
+    const char* const colorspace = "fr.inria.openfx.OCIOColorSpace";
+    const char* const display = "fr.inria.openfx.OCIODisplay";
+    if ( !NatronTest::requirePlugins({ colorspace, display }, "openfx-io") ) {
+        return;
+    }
+    // described with the configuration of the process (see Natron25ProjectWithRead)
+    for (const char* id : { colorspace, display }) {
+        NodePtr node = createNodeSilently(id);
+        ASSERT_TRUE(node) << id;
+        node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    }
+
+    TwoConfigs configs;
+    ASSERT_TRUE( configs.isValid() );
+    OcioConfigScope scope;
+    ASSERT_TRUE( scope.setPreference( configs.a() ) );
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+
+    NodePtr node = createNodeSilently(colorspace);
+    ASSERT_TRUE(node);
+    ASSERT_TRUE( createNodeSilently(display) );
+    ASSERT_NO_FATAL_FAILURE( saveAsNatron25( project, configs.dir(), QString::fromUtf8("defaults.ntp") ) );
+    ASSERT_NO_FATAL_FAILURE( setOtherOcioColorspace(node, "ocioOutputSpace") );
+    ASSERT_NO_FATAL_FAILURE( saveAsNatron25( project, configs.dir(), QString::fromUtf8("set.ntp") ) );
+    project->resetProject();
+    QString missing = QString::fromUtf8( NatronTest::readFile( configs.dir() + QString::fromUtf8("defaults.ntp") ) );
+    ASSERT_NO_FATAL_FAILURE( replaceSavedValues(&missing, "ocioInputSpace", "not a colorspace of the configuration") );
+    ASSERT_TRUE( NatronTest::writeFile( configs.dir() + QString::fromUtf8("missing.ntp"), missing.toUtf8() ) );
+
+    ASSERT_TRUE( project->loadProject( configs.dir(), QString::fromUtf8("defaults.ntp") ) );
+    EXPECT_TRUE( project->getOcioConfigNote().isEmpty() ) << project->getOcioConfigNote().toStdString();
+    for (const char* file : { "set.ntp", "missing.ntp" }) {
+        SCOPED_TRACE(file);
+        project->resetProject();
+        ASSERT_TRUE( project->loadProject( configs.dir(), QString::fromUtf8(file) ) );
+        EXPECT_TRUE( project->getOcioConfigNote().contains( QString::fromUtf8("2.5") ) ) << project->getOcioConfigNote().toStdString();
+    }
+    project->resetProject();
 }
 
 // A Natron 2.5 project whose OpenColorIO node set a display, a view, a look combination or a look of the Single Look

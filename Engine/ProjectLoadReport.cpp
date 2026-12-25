@@ -196,6 +196,20 @@ struct MissingOcioNameNode
     std::vector<OcioNameParam> params;
 };
 
+// Whether the plug-in shows the menu of a name of kOcioNameParams
+bool
+isOcioMenuShown(const KnobI& menu)
+{
+    return menu.isEnabled(0) && !menu.getIsSecret();
+}
+
+// Whether the plug-in shows the string of a name of kOcioNameParams (Natron disables a linked parameter)
+bool
+isOcioStringShown(const KnobI& str)
+{
+    return ( str.isEnabled(0) || str.getMaster(0).second ) && !str.getIsSecret();
+}
+
 std::string
 stringValue(const KnobIPtr& knob)
 {
@@ -264,8 +278,8 @@ appendIfMissingOcioNames(const Node& node,
             found.display = param.value;
         }
         const bool isColorspace = i < kOcioColorspaceParamCount;
-        const bool menuShown = menu->isEnabled(0) && !menu->getIsSecret();
-        const bool strShown = ( str->isEnabled(0) || str->getMaster(0).second ) && !str->getIsSecret();
+        const bool menuShown = isOcioMenuShown(*menu);
+        const bool strShown = isOcioStringShown(*str);
         hasColorspace = hasColorspace || isColorspace; // (the color spaces come first)
         if ( (menuShown || strShown) && (isColorspace || !hasColorspace) ) {
             enabled = true;
@@ -305,6 +319,13 @@ appendNodesWithMissingOcioNames(const NodeCollection& collection,
     }
 }
 } // anonymous namespace
+
+bool
+isOcioNameShownAsText(const KnobI& str,
+                      const KnobI& menu)
+{
+    return isOcioStringShown(str) && !isOcioMenuShown(menu);
+}
 
 QStringList
 missingOcioNamesReport(const NodeCollection& project)

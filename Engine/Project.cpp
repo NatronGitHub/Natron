@@ -3420,6 +3420,17 @@ Project::restoreNatron25OcioColorSpace(const std::string& param,
 }
 
 void
+Project::noteLoadedOcioColorSpace(const NodePtr& node,
+                                  const std::string& value)
+{
+    if ( !isLoadingProject() || value.empty() ) {
+        return;
+    }
+    assert( QThread::currentThread() == qApp->thread() );
+    _imp->loadedOcioColorSpaces.push_back( { node, value } );
+}
+
+void
 Project::notifyValuesChangedByCreateInstance(const KnobHolder::ValueChanges& changes)
 {
     assert( QThread::currentThread() == qApp->thread() );

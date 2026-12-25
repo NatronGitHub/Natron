@@ -282,10 +282,17 @@ private:
     KnobIPtr getKnobOfSavedCaseVariant(const KnobSerializationPtr& saved,
                                        const std::list<KnobSerializationPtr>& knobsValues) const;
 
+    // A colorspace parameter (ocioInputSpace, ocioOutputSpace) of an OpenFX plug-in, not animated, that a project saves
+    bool isOfxOcioColorSpaceKnob(const KnobString& knob) const;
+
     // While loadKnob() loads a project saved by Natron 2.5 or earlier: a colorspace parameter of an OpenColorIO plug-in
     // that names a role of the blender configuration of Natron 2.5 gets the colorspace of that role
     // (Project::restoreNatron25OcioColorSpace()). knobsValues: the saved knobs of the node.
     void restoreNatron25OcioColorSpace(KnobString& knob, const std::list<KnobSerializationPtr>& knobsValues);
+
+    // While loadKnob() loads a project: the colorspace that a colorspace parameter of an OpenColorIO plug-in loaded,
+    // before the plug-in may replace a name that its configuration doesn't have (Project::noteLoadedOcioColorSpace())
+    void noteLoadedOcioColorSpace(KnobString& knob);
 
 public:
 

@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <iterator> // std::size
 #include <list>
+#include <map>
 #include <set>
 #include <vector>
 #include <cassert>
@@ -53,6 +54,7 @@
 #include "Engine/NodeSerialization.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/Project.h"
+#include "Engine/ProjectLoadReport.h"
 #include "Engine/ProjectSerialization.h"
 #include "Engine/PythonObjectRef.h"
 #include "Engine/RotoLayer.h"
@@ -307,6 +309,8 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
     // filled while the nodes are created (Project::restoreNatron25OcioColorSpace()), reported below
     natron25OcioRoles.reset();
     natron25OcioRoleChanges.clear();
+    // filled while the nodes are created (Project::noteLoadedOcioColorSpace()), read at the end of the load
+    loadedOcioColorSpaces.clear();
     // before the [OCIO] project path is set to the configuration in use, below
     natron25SavedUnderBlender = _publicInterface->isLoadingProjectOlderThan26() && isSavedUnderBlenderOcioConfig(obj);
     bool pyPlugsUpdated = false; // a PyPlug of the file has the installed version, not the saved one
@@ -913,6 +917,38 @@ ProjectPrivate::endOcioConfigLoad()
     ocioConfigNote.clear();
 }
 
+// Whether the project set the OpenColorIO name of str, a string parameter of node: a name other than the one that the
+// plug-in gives a new node, or one that the configuration of the node doesn't have (the plug-in shows it as text, not
+// in its menu). The plug-ins of openfx-io:
+// - follow the type of the file in the input colorspace of a reader and the output colorspace of a writer, unless the
+//   user chose it, which they record (ocioInputSpaceSet, ocioOutputSpaceSet): Natron 2.5.0 saved sRGB for a PNG file,
+//   with the declared default scene_linear, which the load restores (Node::loadKnob());
+// - make the colorspace of a new node the default of the menu of a name (kOcioNameParams), in the configuration of
+//   the node, since openfx-io's commit cbb7bcfb for the readers and writers (before, the default of the menu and of
+//   the string came from the configuration of the first description), and show the colorspace of the value in that
+//   menu; the OCIOColorSpace, OCIODisplay... plug-ins have declared no default since openfx-io's #720;
+// - have an empty menu when the configuration doesn't load: hasModifications() then compares the value with the
+//   declared default (the plug-ins hide and disable a colorspace parameter whose value is valid, which
+//   hasModificationsForSerialization() would count).
+static bool
+isOcioNameSetByProject(const Node& node,
+                       const KnobIPtr& str)
+{
+    const char* const menuName = ocioNameMenu( str->getName() );
+    const KnobIPtr menu = menuName ? node.getKnobByName(menuName) : KnobIPtr();
+    const KnobChoice* const isMenu = dynamic_cast<const KnobChoice*>( menu.get() );
+    const bool hasMenu = isMenu && (isMenu->getNumEntries() > 0);
+    if ( hasMenu && isOcioNameShownAsText(*str, *menu) ) {
+        return true;
+    }
+    const KnobIPtr userSet = node.getKnobByName( str->getName() + "Set" );
+    if ( KnobBool* const isUserSet = dynamic_cast<KnobBool*>( userSet.get() ) ) {
+        return isUserSet->getValue();
+    }
+
+    return hasMenu ? menu->hasModifications() : str->hasModifications();
+}
+
 bool
 ProjectPrivate::hasOcioNodes() const
 {
@@ -928,34 +964,50 @@ ProjectPrivate::hasOcioNodes() const
         for (KnobsVec::const_iterator k = knobs.begin(); k != knobs.end(); ++k) {
             // a colorspace (ocioInputSpace, ocioOutputSpace...), display, view or look that the project set, which
             // another configuration may not have. A node that keeps the defaults takes those of the configuration it
-            // gets, and hasModifications() compares the value only: the plug-ins hide and disable a colorspace
-            // parameter whose value is valid, which hasModificationsForSerialization() would count. ocioConfigFile is
-            // the node's own configuration.
+            // gets (isOcioNameSetByProject()). ocioConfigFile is the node's own configuration.
             const std::string& name = (*k)->getName();
             // OCIOLookTransform's lookChoice is a menu, the look of its Single Look mode (a modification is a menu
             // entry that is not the default)
             const bool lookMenu = (name == "lookChoice");
             const bool colorParam = ( AppManager::isOCIOParamName(name) && (name != "ocioConfigFile") ) ||
                                     (name == "display") || (name == "view") || (name == "lookCombination");
-            if ( ( lookMenu || ( colorParam && dynamic_cast<KnobStringBase*>( k->get() ) ) ) && (*k)->hasModifications() ) {
+            if ( lookMenu ? (*k)->hasModifications() :
+                 ( colorParam && dynamic_cast<KnobStringBase*>( k->get() ) && isOcioNameSetByProject(**it, *k) ) ) {
                 return true;
             }
+        }
+    }
+
+    // a colorspace that the project loaded and that the configuration of its node doesn't have, which the plug-in then
+    // replaced by its default (Project::noteLoadedOcioColorSpace()); each configuration file is read once, without
+    // OpenColorIO: a built-in configuration (ocio://...) or an archive (.ocioz) isn't read, and its names aren't
+    // checked
+    std::map<std::string, Natron25OcioRoles::ConfigNames> configs;
+    for (const LoadedOcioColorSpace& loaded : loadedOcioColorSpaces) {
+        const NodePtr node = loaded.node.lock();
+        const KnobIPtr configFile = node ? node->getKnobByName(kOcioParamConfigFile) : KnobIPtr();
+        KnobStringBase* isString = dynamic_cast<KnobStringBase*>( configFile.get() );
+        if (!isString) {
+            continue;
+        }
+        std::string file = isString->getValue(); // as the plug-in reads it ([OCIO]/config.ocio...)
+        _publicInterface->canonicalizePath(file);
+        std::map<std::string, Natron25OcioRoles::ConfigNames>::const_iterator names = configs.find(file);
+        if ( names == configs.end() ) {
+            names = configs.emplace( file, Natron25OcioRoles::readConfigNames( QString::fromUtf8( file.c_str() ) ) ).first;
+        }
+        if ( names->second.read && !names->second.hasColorSpaceOrRole(loaded.value) ) {
+            return true;
         }
     }
 
     return false;
 }
 
-// The note, when the project has OpenColorIO nodes and they don't use the configuration it was saved with: its
-// colorspaces, displays, views and looks may then be missing (the OpenColorIO plug-ins show a name that the
-// configuration doesn't have as text, and their render fails)
-void
-ProjectPrivate::reportOcioConfigOfLoadedProject()
+// The note of reportOcioConfigOfLoadedProject() if the project has OpenColorIO nodes, empty if there is none to give
+QString
+ProjectPrivate::ocioConfigNoteOfLoadedProject() const
 {
-    ocioConfigNote.clear();
-    if ( !hasOcioNodes() ) {
-        return;
-    }
     const SettingsPtr settings = appPTR->getCurrentSettings();
     const QString app = QString::fromUtf8(NATRON_APPLICATION_NAME);
     const QString used = QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
@@ -968,12 +1020,12 @@ ProjectPrivate::reportOcioConfigOfLoadedProject()
         if ( used.isEmpty() || !overrideEnv.isEmpty() ) {
             // no configuration to tell about, or the OCIO environment variable at startup, which Natron 2.5 used too,
             // and under which a project of this version is saved without a configuration
-            return;
+            return QString();
         }
         if (ocioConfigMissingInNatron25Project) {
             if ( settings->isBlenderOcioConfig(used) ) {
                 // the configuration of Natron 2.5
-                return;
+                return QString();
             }
             note = tr("This project was saved by %1 2.5 or earlier, without its OpenColorIO configuration: it now uses %2, "
                       "the configuration of new projects, and saves it. %1 2.5 used the blender configuration by default, "
@@ -997,11 +1049,11 @@ ProjectPrivate::reportOcioConfigOfLoadedProject()
         // a render process that Natron started for the project it has open: that process gave the note
         const bool inherited = settings->isOcioEnvAtStartupInherited();
         if ( inherited && (appPTR->getAppType() == AppManager::eAppTypeBackgroundAutoRunLaunchedFromGui) ) {
-            return;
+            return QString();
         }
         QString error;
         if ( Settings::isSameOcioConfig(settings->resolveOcioConfig(config, _publicInterface, &error), overrideEnv) ) {
-            return;
+            return QString();
         }
         // in a process that a Natron process started, such as NatronRenderer started by a Python script, the
         // variable is the one of the first process
@@ -1017,7 +1069,21 @@ ProjectPrivate::reportOcioConfigOfLoadedProject()
                   "They use %3, where its colorspaces, displays, views or looks may not be found.")
                .arg(configName, ocioConfigFailure, usedName);
     }
-    if ( note.isEmpty() ) {
+    return note;
+} // ProjectPrivate::ocioConfigNoteOfLoadedProject
+
+// The note, when the project has OpenColorIO nodes and they don't use the configuration it was saved with: its
+// colorspaces, displays, views and looks may then be missing (the OpenColorIO plug-ins show a name that the
+// configuration doesn't have as text, and their render fails). The nodes are checked last: hasOcioNodes() may read
+// their configuration files.
+void
+ProjectPrivate::reportOcioConfigOfLoadedProject()
+{
+    ocioConfigNote.clear();
+    const QString note = ocioConfigNoteOfLoadedProject();
+    const bool ocioNodes = !note.isEmpty() && hasOcioNodes();
+    loadedOcioColorSpaces.clear();
+    if (!ocioNodes) {
         return;
     }
     ocioConfigNote = note;

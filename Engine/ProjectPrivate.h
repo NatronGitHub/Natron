@@ -190,6 +190,15 @@ public:
         bool inConfig{false};
     };
     std::vector<Natron25OcioRoleChange> natron25OcioRoleChanges;
+    // While a project loads: the colorspaces that the colorspace parameters of the OpenColorIO plug-ins loaded
+    // (Project::noteLoadedOcioColorSpace()), which the note at the end of the load reads (hasOcioNodes()). Main thread
+    // only.
+    struct LoadedOcioColorSpace
+    {
+        NodeWPtr node;
+        std::string value;
+    };
+    std::vector<LoadedOcioColorSpace> loadedOcioColorSpaces;
     mutable QMutex isSavingProjectMutex;
     bool isSavingProject; //< true when the project is saving
     QWaitCondition isSavingProjectCond; //< signaled when isSavingProject becomes false
@@ -260,6 +269,7 @@ public:
     // the end of a load: the note about the OpenColorIO configuration (Project::getOcioConfigNote()), shown in a
     // warning
     void reportOcioConfigOfLoadedProject();
+    QString ocioConfigNoteOfLoadedProject() const;
 
     // whether a node of the project (also in a Group) has an OpenColorIO parameter (see
     // OfxHost::getPluginContextAndDescribe())

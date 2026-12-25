@@ -227,6 +227,14 @@ public:
     bool restoreNatron25OcioColorSpace(const std::string& param, std::string* value);
 
     /**
+     * @brief While a project loads: value is the colorspace that a colorspace parameter of an OpenColorIO plug-in of
+     * node loaded (after restoreNatron25OcioColorSpace()). The plug-in replaces a name that the configuration of the
+     * node doesn't have by its default colorspace (openfx-io's GenericOCIO::fixColorspaceAtTime()), which may be the
+     * colorspace of a new node: the note at the end of the load (ProjectPrivate::hasOcioNodes()) reads these names.
+     **/
+    void noteLoadedOcioColorSpace(const NodePtr& node, const std::string& value);
+
+    /**
      * @brief While a project loads: the plug-in of one of its nodes changed knob values in its create instance action
      * (OfxEffectInstance::createOfxImageEffectInstance(), #2705), after the node got its saved values and its saved
      * age. As for the changes made once the inputs are restored (ProjectPrivate::restoreFromSerialization()), the nodes
