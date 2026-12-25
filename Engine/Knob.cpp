@@ -33,12 +33,16 @@
 #include <sstream> // stringstream
 #include <cctype> // isspace
 #include <set>
+#include <chrono>
+#include <cstdint>
+#include <functional>
 #include <utility>
 #include <cmath> // floor, fabs, nearbyint, nextafter
 #include <cstring> // memcpy
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <thread>
 
 #include <QDataStream>
 #include <QEvent>
@@ -371,7 +375,8 @@ KnobI::restoreLinks(const NodesList & allNodes,
             const std::string master = l->nodeName + ( l->trackName.empty() ? std::string() : '.' + l->trackName ) + '.' + l->knobName;
             const std::string message = "Warning: " + knobName + " was linked to " + master + ", but the project has no node " +
                                         l->nodeName + ": it is no longer linked, and keeps its value.";
-            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getName().c_str() ), QDateTime::currentDateTime(), QString::fromUtf8( message.c_str() ) );
+            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getName().c_str() ), QDateTime::currentDateTime(), QString::fromUtf8( message.c_str() ),
+                                             false, LogEntry::LogEntryColor(), true /*printed*/ );
             std::cerr << message << std::endl;
         } else if (!linkedKnob) {
             errors.push_back(prefix + "the link of " + knobName + " to " + linkName);
@@ -718,6 +723,10 @@ struct KnobHelperPrivate
     // failed, whose error it is and which keeps it (a re-check would log it again each time)
     void parseListenersFromExpression(int dimension, bool logFailure);
 
+    // The writes of several dimensions (KnobHelper::readDimensionsAsOne()), a seqlock that more than one thread may
+    // write: the low bits count the writes in progress, the high bits the writes begun and ended
+    std::atomic<std::uint64_t> multiDimensionWrites{0};
+
     std::string declarePythonVariables(bool addTab, int dimension, const std::string& expression);
 
     bool shouldUseGuiCurve() const
@@ -737,6 +746,100 @@ KnobHelper::KnobHelper(KnobHolder* holder,
     : _signalSlotHandler()
     , _imp( new KnobHelperPrivate(this, holder, dimension, label, declaredByPlugin) )
 {
+}
+
+namespace {
+const std::uint64_t kWritesInProgress = 0xffff; // the writes in progress (see multiDimensionWrites)
+const std::uint64_t kWriteEvent = kWritesInProgress + 1; // one write begun or ended
+} // anonymous namespace
+
+void
+KnobHelper::beginMultiDimensionWrite()
+{
+    // before the values are written (acquire), after the marks of this thread (release)
+    _imp->multiDimensionWrites.fetch_add(kWriteEvent + 1, std::memory_order_acq_rel);
+}
+
+void
+KnobHelper::endMultiDimensionWrite()
+{
+    // after the values are written (release)
+    _imp->multiDimensionWrites.fetch_add(kWriteEvent - 1, std::memory_order_acq_rel);
+}
+
+bool
+KnobHelper::readDimensionsAsOne(const std::function<void()>& read,
+                                std::chrono::milliseconds patience) const
+{
+    // the knobs whose values read reads: this one and the masters of its linked dimensions, and theirs (getValue()
+    // reads the values of the master, which may itself be linked, e.g. a parameter exposed by nested PyPlugs); the
+    // masters are kept alive while they are read
+    std::vector<KnobIPtr> masters;
+    std::vector<const KnobHelper*> knobs(1, this);
+    for (std::size_t k = 0; k < knobs.size(); ++k) {
+        for (int i = 0; i < knobs[k]->getDimension(); ++i) {
+            KnobIPtr master = knobs[k]->getMaster(i).second;
+            const KnobHelper* m = dynamic_cast<const KnobHelper*>( master.get() );
+            if ( m && ( std::find(knobs.begin(), knobs.end(), m) == knobs.end() ) ) {
+                knobs.push_back(m);
+                masters.push_back(master);
+            }
+        }
+    }
+    for (const KnobHelper* k : knobs) {
+        if ( KnobDimensionsChange_RAII::marksWrites(k) ) {
+            // this thread writes the knob or one of its masters: the values it reads are its own (another thread that
+            // writes the same knob at the same time may still tear them)
+            read();
+
+            return true;
+        }
+    }
+    std::vector<std::uint64_t> before( knobs.size() );
+    const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + patience;
+    for (int attempt = 0;; ++attempt) {
+        bool writing = false;
+        for (std::size_t i = 0; i < knobs.size(); ++i) {
+            before[i] = knobs[i]->_imp->multiDimensionWrites.load(std::memory_order_acquire);
+            writing = writing || ( (before[i] & kWritesInProgress) != 0 );
+        }
+        if (!writing) {
+            // read takes each dimension's lock: a value written by a write begun after `before` was loaded makes the
+            // loads below see that write's mark (the lock orders them, the fence keeps that true for a read that
+            // takes no lock)
+            read();
+            std::atomic_thread_fence(std::memory_order_acquire);
+            bool unchanged = true;
+            for (std::size_t i = 0; unchanged && i < knobs.size(); ++i) {
+                unchanged = knobs[i]->_imp->multiDimensionWrites.load(std::memory_order_relaxed) == before[i];
+            }
+            if (unchanged) {
+                return true;
+            }
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            break;
+        }
+        if (attempt < 64) {
+            std::this_thread::yield();
+        } else {
+            std::this_thread::sleep_for( std::chrono::microseconds(100) );
+        }
+    }
+    // a writer that keeps its mark (e.g. one that waits for this thread) delays the read, and doesn't block it
+    read();
+    // with its node's name, as Find finds it
+    EffectInstance* effect = dynamic_cast<EffectInstance*>( getHolder() );
+    NodePtr node = effect ? effect->getNode() : NodePtr();
+    const std::string knobName = ( node ? node->getFullyQualifiedName() + '.' : std::string() ) + getName();
+    const std::string message = "Warning: " + knobName + " was read while another thread was still setting its " +
+                                "values: they may be from two changes.";
+    appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( knobName.c_str() ), QDateTime::currentDateTime(),
+                                     QString::fromUtf8( message.c_str() ), false, LogEntry::LogEntryColor(),
+                                     true /*printed*/ );
+    std::cerr << message << std::endl;
+
+    return false;
 }
 
 KnobHelper::~KnobHelper()
@@ -2314,6 +2417,7 @@ KnobDimensionsChange_RAII::KnobDimensionsChange_RAII(KnobI* knob)
     , _previous(gDimensionsChange)
     , _ended(false)
     , _reporting(false)
+    , _marking(false)
     , _oneChange(false)
     , _dimensions()
     , _recording(0)
@@ -2334,6 +2438,7 @@ KnobDimensionsChange_RAII::KnobDimensionsChange_RAII(KnobI* knob)
     }
     if (_knob) {
         gDimensionsChange = this;
+        beginMark();
     }
 }
 
@@ -2364,6 +2469,8 @@ KnobDimensionsChange_RAII::end()
     }
     // ended now: if a report throws, the destructor does not end it a second time
     _ended = true;
+    // the values are set: the readers see them all, also the handlers that the reports call on other threads
+    endMark();
     // LIFO (see the class comment): an inner collector ended after this one would be left in the chain
     assert(gDimensionsChange == this);
     gDimensionsChange = _previous;
@@ -2403,6 +2510,35 @@ public:
     ReportingScope(const ReportingScope&) = delete;
     ReportingScope& operator=(const ReportingScope&) = delete;
 };
+
+void
+KnobDimensionsChange_RAII::beginMark()
+{
+    assert(!_marking);
+    _marking = true;
+    _knob->beginMultiDimensionWrite();
+}
+
+void
+KnobDimensionsChange_RAII::endMark()
+{
+    if (_marking) {
+        _marking = false;
+        _knob->endMultiDimensionWrite();
+    }
+}
+
+bool
+KnobDimensionsChange_RAII::marksWrites(const KnobHelper* knob)
+{
+    for (const KnobDimensionsChange_RAII* c = gDimensionsChange; c; c = c->_previous) {
+        if ( (c->_knob == knob) && c->_marking ) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 KnobDimensionsChange_RAII*
 KnobDimensionsChange_RAII::find(const KnobHelper* knob)
@@ -5678,6 +5814,8 @@ KnobHelper::cloneCurves(KnobI* other,
     assert(other);
     if (dimension == -1) {
         int dimMin = std::min( getDimension(), other->getDimension() );
+        // all the dimensions as one, for readDimensionsAsOne()
+        MultiDimensionWriteScope mark(this);
         for (int i = 0; i < dimMin; ++i) {
             cloneOneCurve(other, offset, range, i, i);
         }

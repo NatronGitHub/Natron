@@ -2786,6 +2786,8 @@ Knob<T>::copyValueForType(Knob<OTHERTYPE>* other,
     if (dimension == -1) {
         int dimMin = std::min( getDimension(), other->getDimension() );
         std::vector<OTHERTYPE> v = other->getValueForEachDimension_mt_safe_vector();
+        // all the dimensions as one, for readDimensionsAsOne()
+        MultiDimensionWriteScope mark(this);
         std::lock_guard<std::recursive_mutex> k(_valueMutex);
         for (int i = 0; i < dimMin; ++i) {
             _values[i] = v[i];
@@ -2816,6 +2818,8 @@ Knob<T>::copyValueForTypeAndCheckIfChanged(Knob<OTHERTYPE>* other,
     if (dimension == -1) {
         int dimMin = std::min( getDimension(), other->getDimension() );
         std::vector<OTHERTYPE> v = other->getValueForEachDimension_mt_safe_vector();
+        // all the dimensions as one, for readDimensionsAsOne()
+        MultiDimensionWriteScope mark(this);
         std::lock_guard<std::recursive_mutex> k(_valueMutex);
         for (int i = 0; i < dimMin; ++i) {
             const T convertedV = static_cast<T>(v[i]);
@@ -3165,15 +3169,18 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
     bool ret = false;
     std::size_t queuedCount = 0;
 
-    cloneGuiCurvesIfNeeded(dimensionChanged);
-    // The dimensions whose GUI curve was edited during the render (e.g. an undo that removed a key) were just copied to
-    // the internal curve: it has the keys queued on the GUI curve already, without those the edit removed, which must not
-    // come back (addQueuedKeyFrameToGuiCurve())
     std::set<int> guiCurveCopied;
-    for (std::map<int, ValueChangedReasonEnum>::const_iterator it = dimensionChanged.begin(); it != dimensionChanged.end(); ++it) {
-        guiCurveCopied.insert(it->first);
-    }
     {
+        // the curves edited during the render and the queued values, of all the dimensions as one, for
+        // readDimensionsAsOne(); not the handlers that the changes call below
+        MultiDimensionWriteScope mark(this);
+        cloneGuiCurvesIfNeeded(dimensionChanged);
+        // The dimensions whose GUI curve was edited during the render (e.g. an undo that removed a key) were just copied
+        // to the internal curve: it has the keys queued on the GUI curve already, without those the edit removed, which
+        // must not come back (addQueuedKeyFrameToGuiCurve())
+        for (std::map<int, ValueChangedReasonEnum>::const_iterator it = dimensionChanged.begin(); it != dimensionChanged.end(); ++it) {
+            guiCurveCopied.insert(it->first);
+        }
         std::lock_guard<std::recursive_mutex> kql(_setValuesQueueMutex);
         std::lock_guard<std::recursive_mutex> k(_valueMutex);
         for (typename std::list<QueuedSetValuePtr>::const_iterator it = _setValuesQueue.begin(); it != _setValuesQueue.end(); ++it) {
