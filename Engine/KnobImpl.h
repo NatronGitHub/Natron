@@ -991,6 +991,7 @@ struct Knob<T>::QueuedSetValuePrivate
     bool useKey;
     ValueChangedReasonEnum reason;
     bool valueChangesBlocked;
+    bool valueChangeTold;
     bool keyOnGuiCurve;
 
     QueuedSetValuePrivate(ViewSpec view, int dimension, const T &value, const KeyFrame &key_, bool useKey, ValueChangedReasonEnum reason_,
@@ -1002,6 +1003,7 @@ struct Knob<T>::QueuedSetValuePrivate
           , useKey(useKey)
           , reason(reason_)
           , valueChangesBlocked(blockValueChanges)
+          , valueChangeTold(false)
           , keyOnGuiCurve(false)
     {
     }
@@ -1087,6 +1089,20 @@ bool
 Knob<T>::QueuedSetValue::valueChangesBlocked() const
 {
     return _imp->valueChangesBlocked;
+}
+
+template<typename T>
+bool
+Knob<T>::QueuedSetValue::valueChangeTold() const
+{
+    return _imp->valueChangeTold;
+}
+
+template<typename T>
+void
+Knob<T>::QueuedSetValue::setValueChangeTold()
+{
+    _imp->valueChangeTold = true;
 }
 
 template <typename T>
@@ -1257,7 +1273,23 @@ Knob<T>::setValue(const T & v,
             returnValue =  eValueChangedReturnCodeNoKeyframeAdded;
         }
 
-        QueuedSetValuePtr qv = std::make_shared<QueuedSetValue>( view, dimension, v, k, returnValue != eValueChangedReturnCodeNoKeyframeAdded, reason, isValueChangesBlocked() );
+        // On the main thread, the holder is told of the change now (or never: with the value changes blocked, while it
+        // initializes its knobs or a project loads, as outside a render, KnobHolder::appendValueChange(), endChanges();
+        // else, e.g., in a project loaded over a PyPlug's script, the reset to its default of the render button of a
+        // Write node started a render, and the decoder choice of a Read node, loaded again, made the decoder read its
+        // file as a user edit, which guessed its color space again). The queued value is then one already told
+        // (QueuedSetValue::valueChangeTold()): dequeueValuesSet() evaluates it without telling the holder again.
+        const bool onMainThread = QThread::currentThread() == qApp->thread();
+        bool tell = false;
+        if (onMainThread) {
+            const bool loadingProject = holder->getApp() && holder->getApp()->getProject()->isLoadingProject();
+            tell = !isValueChangesBlocked() && !holder->isInitializingKnobs() && !loadingProject;
+        }
+        QueuedSetValuePtr qv = std::make_shared<QueuedSetValue>( view, dimension, v, k, returnValue != eValueChangedReturnCodeNoKeyframeAdded, reason,
+                                                                 isValueChangesBlocked() );
+        if (onMainThread) {
+            qv->setValueChangeTold();
+        }
         bool keyAdded = false;
         if ( qv->useKey() && addQueuedKeyFrameToGuiCurve(k, view, dimension, reason, &keyAdded) ) {
             qv->setKeyOnGuiCurve();
@@ -1269,13 +1301,13 @@ Knob<T>::setValue(const T & v,
             std::lock_guard<std::recursive_mutex> kql(_setValuesQueueMutex);
             _setValuesQueue.push_back(qv);
         }
-        if ( QThread::currentThread() == qApp->thread() ) {
+        if (onMainThread) {
             {
                 std::lock_guard<std::recursive_mutex> k(_valueMutex);
                 _guiValues[dimension] = v;
             }
             // in Knob<T>::setValues(), one call after all the dimensions (KnobDimensionsChange_RAII)
-            if ( !isValueChangesBlocked() && !KnobDimensionsChange_RAII::collectQueued(this, time, view, reason) ) {
+            if ( tell && !KnobDimensionsChange_RAII::collectQueued(this, time, view, reason) ) {
                 holder->onKnobValueChanged_public(this, reason, time, view, true);
             }
 
@@ -3125,6 +3157,11 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
         return false;
     }
     std::map<int, ValueChangedReasonEnum> dimensionChanged;
+    // the dimensions changed by values that the holder was told of already (QueuedSetValue::valueChangeTold()):
+    // evaluated as the others (the hash, the metadata, the listeners, the GUI), without telling the holder again; and
+    // those that were set on the main thread with their value changes blocked: evaluated as such a set outside a render
+    // (the hash, the GUI). Values set on another thread with their changes blocked are not evaluated.
+    std::map<int, ValueChangedReasonEnum> toldChanged, blockedChanged;
     bool ret = false;
     std::size_t queuedCount = 0;
 
@@ -3141,7 +3178,12 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
         std::lock_guard<std::recursive_mutex> k(_valueMutex);
         for (typename std::list<QueuedSetValuePtr>::const_iterator it = _setValuesQueue.begin(); it != _setValuesQueue.end(); ++it) {
             QueuedSetValueAtTime* isAtTime = dynamic_cast<QueuedSetValueAtTime*>( it->get() );
-            bool blockValueChanges = (*it)->valueChangesBlocked();
+            std::map<int, ValueChangedReasonEnum>* changed = &dimensionChanged;
+            if ( (*it)->valueChangeTold() ) {
+                changed = (*it)->valueChangesBlocked() ? &blockedChanged : &toldChanged;
+            } else if ( (*it)->valueChangesBlocked() ) {
+                changed = 0;
+            }
 
             const bool keyCopied = (*it)->keyOnGuiCurve() && ( guiCurveCopied.count( (*it)->dimension() ) > 0 );
 
@@ -3159,8 +3201,8 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
                     if ( _values[(*it)->dimension()] != (*it)->value() ) {
                         _values[(*it)->dimension()] = (*it)->value();
                         _guiValues[(*it)->dimension()] = (*it)->value();
-                        if (!blockValueChanges) {
-                            dimensionChanged.insert( std::make_pair( (*it)->dimension(), (*it)->reason() ) );
+                        if (changed) {
+                            changed->insert( std::make_pair( (*it)->dimension(), (*it)->reason() ) );
                         }
                     }
                 }
@@ -3173,8 +3215,8 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
                     if ( !hasKey || ( existingKey.getTime() != key.getTime() ) || ( existingKey.getValue() != key.getValue() ) ||
                          ( existingKey.getLeftDerivative() != key.getLeftDerivative() ) ||
                          ( existingKey.getRightDerivative() != key.getRightDerivative() ) ) {
-                        if (!blockValueChanges) {
-                            dimensionChanged.insert( std::make_pair( (*it)->dimension(), (*it)->reason() ) );
+                        if (changed) {
+                            changed->insert( std::make_pair( (*it)->dimension(), (*it)->reason() ) );
                         }
                         curve->addKeyFrame( key );
                     }
@@ -3192,18 +3234,48 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
 
     clearExpressionsResultsIfNeeded(dimensionChanged);
 
-    ret |= !dimensionChanged.empty();
+    // a dimension is evaluated once, as the change that tells the most
+    for (std::map<int, ValueChangedReasonEnum>::const_iterator it = dimensionChanged.begin(); it != dimensionChanged.end(); ++it) {
+        toldChanged.erase(it->first);
+        blockedChanged.erase(it->first);
+    }
+    for (std::map<int, ValueChangedReasonEnum>::const_iterator it = toldChanged.begin(); it != toldChanged.end(); ++it) {
+        blockedChanged.erase(it->first);
+    }
+    const bool changed = !dimensionChanged.empty() || !toldChanged.empty() || !blockedChanged.empty();
+    ret |= changed;
 
-    if ( !disableEvaluation && !dimensionChanged.empty() ) {
-        // the dimensions set with the same reason during the render are one change of the knob
-        std::map<ValueChangedReasonEnum, std::set<int> > dimensionsByReason;
-        for (std::map<int, ValueChangedReasonEnum>::iterator it = dimensionChanged.begin(); it != dimensionChanged.end(); ++it) {
-            dimensionsByReason[it->second].insert(it->first);
-        }
+    if (!disableEvaluation && changed) {
         beginChanges();
-        double time = getCurrentTime();
-        for (std::map<ValueChangedReasonEnum, std::set<int> >::iterator it = dimensionsByReason.begin(); it != dimensionsByReason.end(); ++it) {
-            evaluateValueChanges(it->second, time, ViewIdx(0), it->first);
+        const double time = getCurrentTime();
+        // each class is reported in its own brackets (reportValueChange()); a dimension is in one class only (above)
+        for (const std::map<int, ValueChangedReasonEnum>* dimensions : { &blockedChanged, &toldChanged, &dimensionChanged }) {
+            // the dimensions set with the same reason during the render are one change of the knob
+            std::map<ValueChangedReasonEnum, std::set<int> > dimensionsByReason;
+            for (std::map<int, ValueChangedReasonEnum>::const_iterator it = dimensions->begin(); it != dimensions->end(); ++it) {
+                dimensionsByReason[it->second].insert(it->first);
+            }
+            const bool told = (dimensions != &dimensionChanged);
+            if (told) {
+                blockValueChanges();
+            }
+            for (std::map<ValueChangedReasonEnum, std::set<int> >::iterator it = dimensionsByReason.begin(); it != dimensionsByReason.end(); ++it) {
+                evaluateValueChanges(it->second, time, ViewIdx(0), it->first);
+            }
+            if (told) {
+                unblockValueChanges();
+            }
+            if ( (dimensions == &toldChanged) && !dimensionsByReason.empty() ) {
+                // what KnobHolder::endChanges() does for a change not blocked, besides telling the holder
+                if ( getHolder() && getIsMetadataSlave() ) {
+                    getHolder()->requestMetadataRefresh();
+                }
+                if ( !isListenersNotificationBlocked() ) {
+                    for (std::map<ValueChangedReasonEnum, std::set<int> >::iterator it = dimensionsByReason.begin(); it != dimensionsByReason.end(); ++it) {
+                        refreshListenersAfterValueChange(ViewIdx(0), it->first, (it->second.size() == 1) ? *it->second.begin() : -1);
+                    }
+                }
+            }
         }
         endChanges();
     }

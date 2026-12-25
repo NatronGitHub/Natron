@@ -182,6 +182,7 @@ set(Tests_SOURCES
     ProjectObsoleteParams_Test.cpp
     ProjectPythonRoundTrip_Test.cpp
     PythonExpressionScope_Test.cpp
+    ReadNodeDecoderCreation_Test.cpp
     ReadNodeInputs_Test.cpp
     ReadNodeOverlay_Test.cpp
     ReadWriteDecoderChoice_Test.cpp
@@ -635,6 +636,11 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME RendererSettingsTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_settings_test.py $<TARGET_FILE:NatronRenderer>)
     set_tests_properties(RendererSettingsTest PROPERTIES TIMEOUT 360)
+    # preferences that select an OpenColorIO configuration that is not installed (blender, saved by Natron 2.5):
+    # NatronRenderer prints one warning line at each start, not the full message of the user interface (#3165)
+    add_test(NAME RendererOcioWarningTest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_ocio_warning_test.py $<TARGET_FILE:NatronRenderer>)
+    set_tests_properties(RendererOcioWarningTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 660)
     # App.projectFileHasGuiData() and App.projectLoadedWithErrors() in NatronRenderer
     add_test(NAME ProjectLoadInfoTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_project_load_info_test.py $<TARGET_FILE:NatronRenderer>)
@@ -758,12 +764,12 @@ endif()
 # the PyPlug that test_pyplug_export_version.py exports (#1527), the one that test_graph_par_reformat.py
 # creates with the Tab dialog, the one that test_paste_pyplug_inner_edits.py copies (#2541), the ones whose Roto
 # nodes test_roto_pyplug_base_layer_removed.py empties (#2540), the one that test_paste_pyplug_log_wording.py and
-# test_paste_pyplug_inner_expressions.py paste (#3029), and the one with a secret page that test_page_secret_tab.py
-# opens
+# test_paste_pyplug_inner_expressions.py paste (#3029), the one with a secret page that test_page_secret_tab.py
+# opens, and the one with OpenColorIO nodes of test_load_report_ocio.py and test_pyplug_ocio_queued_values.py
 if(TEST gui.pyplug_export_version)
     set_property(TEST gui.pyplug_export_version gui.graph_par_reformat gui.paste_pyplug_inner_edits
         gui.roto_pyplug_base_layer_removed gui.paste_pyplug_log_wording gui.paste_pyplug_inner_expressions
-        gui.page_secret_tab APPEND PROPERTY ENVIRONMENT
+        gui.page_secret_tab gui.load_report_ocio gui.pyplug_ocio_queued_values APPEND PROPERTY ENVIRONMENT
         "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
 endif()
 # splitting a pane with an OpenGL view in it gives no OpenGL error: an incomplete framebuffer (Qt's warning),
@@ -818,6 +824,7 @@ set_tests_properties(headless.node_naming headless.layer_passthrough headless.wr
 set_tests_properties(headless.node_creation_linear PROPERTIES RUN_SERIAL TRUE LABELS "headless;perf")
 # the PyPlugs of the tests
 set_property(TEST headless.pyplug_rebound_app headless.unsaved_project_path headless.roto_pyplug_2_5 headless.pyplug_inner_values
+    headless.pyplug_ocio_config
     headless.connect_par_reformat headless.callbacks_natron25 headless.project_relative_paths
     headless.table_value_malformed
     APPEND PROPERTY ENVIRONMENT

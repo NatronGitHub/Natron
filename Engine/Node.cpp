@@ -28,10 +28,10 @@
 #include <limits>
 #include <locale>
 #include <algorithm> // min, max
+#include <atomic>
 #include <bitset>
 #include <cassert>
 #include <stdexcept>
-#include <iomanip> // setprecision
 #include <sstream> // stringstream
 #include <unordered_set>
 #include <iostream>
@@ -97,6 +97,7 @@
 #include "Engine/Plugin.h"
 #include "Engine/PrecompNode.h"
 #include "Engine/Project.h"
+#include "Engine/ProjectLoadReport.h" // kOcioParamConfigFile, isOcioKnobName()
 #include "Engine/PythonObjectRef.h"
 #include "Engine/ReadNode.h"
 #include "Engine/RotoLayer.h"
@@ -1363,7 +1364,7 @@ Node::loadSavedValuesOverScript(const NodeSerialization & serialization)
         const BlockedPluginMenuChanges_RAII blocked( states.empty() ? KnobsVec() : getKnobs() );
         loadKnobs( serialization, false, NodePtr(), serialization.isSavedByNatron26OrLater() );
     }
-    notifyKnobChangesSince(states, &serialization);
+    notifyKnobChangesSince(states, &serialization, true);
     // in a project load or the creation of a node tree, the end of the load does it, once the inputs are connected
     // (forgetSavedChoiceOptions())
     const AppInstancePtr app = getApp();
@@ -1455,57 +1456,6 @@ Node::getEmbeddedPluginNode() const
     return embeddedPluginNode( getEffectInstance() );
 }
 
-namespace {
-// What an OpenFX plug-in sees of the values of a knob that it declared, which its actions read: per dimension, the
-// keyframes of an animated value, else the value at the given time (that of an expression or of a link included), but
-// not the expressions and links themselves, which a load clears and restores later (#2796): a value computed by an
-// expression or a link that varies with time is compared at that time only. Knobs of other types (parametric) compare
-// by their whole state (knobStateString()).
-std::string
-pluginVisibleValues(const KnobIPtr& knob,
-                    double time)
-{
-    Knob<bool>* const isBool = dynamic_cast<Knob<bool>*>( knob.get() );
-    Knob<int>* const isInt = dynamic_cast<Knob<int>*>( knob.get() );
-    Knob<double>* const isDouble = dynamic_cast<Knob<double>*>( knob.get() );
-    Knob<std::string>* const isString = dynamic_cast<Knob<std::string>*>( knob.get() );
-    if (!isBool && !isInt && !isDouble && !isString) {
-        return knobStateString(knob);
-    }
-    std::ostringstream ss;
-    ss << std::setprecision(17);
-    for (int dim = 0; dim < knob->getDimension(); ++dim) {
-        const bool computed = !knob->getExpression(dim).empty() || knob->getMaster(dim).second;
-        const CurvePtr curve = computed ? CurvePtr() : knob->getCurve(ViewIdx(0), dim);
-        if ( curve && curve->isAnimated() ) {
-            const KeyFrameSet keys = curve->getKeyFrames_mt_safe();
-            for (const KeyFrame& key : keys) {
-                ss << 'k' << key.getTime() << ' ';
-                if (isString) {
-                    // the curve of a string knob holds the indices of its strings
-                    ss << isString->getValueAtTime(key.getTime(), dim);
-                } else {
-                    ss << key.getValue();
-                }
-                ss << ' ' << (int)key.getInterpolation() << ' ' << key.getLeftDerivative() << ' '
-                   << key.getRightDerivative() << ';';
-            }
-        } else if (isBool) {
-            ss << isBool->getValueAtTime(time, dim);
-        } else if (isInt) {
-            ss << isInt->getValueAtTime(time, dim);
-        } else if (isDouble) {
-            ss << isDouble->getValueAtTime(time, dim);
-        } else {
-            ss << isString->getValueAtTime(time, dim);
-        }
-        ss << '|';
-    }
-
-    return ss.str();
-}
-} // anonymous namespace
-
 void
 Node::recordKnobsSeenByCreateInstance()
 {
@@ -1554,9 +1504,127 @@ Node::notifyKnobsChangedByLoad(const std::vector<KnobIPtr>& knobs,
     // on which plug-ins apply the side effects of a user edit (resetting other parameters, for instance)
     KnobsValuesChangedGroup_RAII group( _imp->effect.get() ); // ended also on exceptions
     group.setReason(eValueChangedReasonPluginEdited);
-    for (const KnobIPtr& knob : knobs) {
+    const auto tell = [this, time](const KnobIPtr& knob) {
         _imp->effect->onKnobValueChanged_public(knob.get(), eValueChangedReasonPluginEdited, time, ViewSpec::all(), true);
+    };
+    // the configuration file and the names of an OpenColorIO node, told last: told of a new configuration, the
+    // plug-in would replace the names that it doesn't have, which an .ntp load keeps
+    // (notifyOcioKnobsSetByScript())
+    const bool isOcio = bool( getKnobByName(kOcioParamConfigFile) );
+    AppInstance::KnobsSetByScript ocioKnobs;
+    for (const KnobIPtr& knob : knobs) {
+        if ( isOcio && isOcioKnobName( knob->getName() ) ) {
+            ocioKnobs[knob] = AppInstance::eKnobSetByScriptValue;
+        } else {
+            tell(knob);
+        }
     }
+    if ( !ocioKnobs.empty() ) {
+        notifyOcioKnobsSetByScript(shared_from_this(), ocioKnobs, tell);
+    }
+}
+
+namespace {
+// What a load onto a Read (Write) node compares (Node::getKnobStates()): the values of the knob as its plug-in sees
+// them (pluginVisibleValues()), and its expressions and links, not its shown and enabled states or its default, which
+// the plug-in sets itself: told of a knob whose values didn't change, as a change of the user's, the plug-in would set
+// other parameters from it (e.g. a Read that takes a color space told so for the user's choice, ocioInputSpaceSet)
+std::string
+knobLoadState(const KnobIPtr& knob,
+              double time)
+{
+    std::string state = pluginVisibleValues(knob, time);
+    for (int dim = 0; dim < knob->getDimension(); ++dim) {
+        const std::pair<int, KnobIPtr> master = knob->getMaster(dim);
+        state += 'e' + knob->getExpression(dim) + '|';
+        if (master.second) {
+            const EffectInstance* const masterEffect = dynamic_cast<const EffectInstance*>( master.second->getHolder() );
+            const NodePtr masterNode = masterEffect ? masterEffect->getNode() : NodePtr();
+            state += 'm' + ( masterNode ? masterNode->getFullyQualifiedName() + '.' : std::string() ) + master.second->getName() +
+                     ':' + std::to_string(master.first);
+        }
+        state += '|';
+    }
+
+    return state;
+}
+
+template <typename T>
+bool
+setQueuedValuesOf(const KnobIPtr& knob)
+{
+    Knob<T>* const typed = dynamic_cast<Knob<T>*>( knob.get() );
+    if (!typed) {
+        return false;
+    }
+    if (typed->getQueuedValuesCount() > 0) {
+        knob->dequeueValuesSet(true);
+    }
+
+    return true;
+}
+
+template <typename T>
+bool
+queueLoadedValuesOf(const KnobIPtr& knob)
+{
+    Knob<T>* const live = dynamic_cast<Knob<T>*>( knob.get() );
+    if (!live) {
+        return false;
+    }
+    KnobHolder* const holder = knob->getHolder();
+    if ( holder->isSetValueCurrentlyPossible() && (live->getQueuedValuesCount() == 0) ) {
+        return true; // (nothing queued: the load's values stay)
+    }
+    // the values that the load set (the internal ones: a load that finds them already set leaves the GUI values that a
+    // queued set gave, Knob<T>::cloneValuesAndCheckIfChanged()), and for a menu the option that it set, which may be
+    // missing from its options (Node::loadKnob(), setMissingOptionFromScript()): a set of its index would make another
+    // option the active entry
+    std::vector<std::pair<int, T> > loaded;
+    for (int dim = 0; dim < live->getDimension(); ++dim) {
+        if ( !live->isAnimated( dim, ViewSpec::all() ) ) {
+            loaded.push_back( std::make_pair( dim, live->getRawValue(dim) ) );
+        }
+    }
+    KnobChoice* const isChoice = dynamic_cast<KnobChoice*>( knob.get() );
+    const ChoiceOption entry = isChoice ? isChoice->getActiveEntryIfSet() : ChoiceOption();
+    // While the holder renders, they are queued after the plug-in's values. If the render has ended since
+    // setQueuedValuesBeforeLoad() (the render thread may end it at any time), the plug-in's values are still queued
+    // (the node dequeues them later, from the event loop): the set dequeues them first (Knob<T>::setValue()), then sets
+    // the loaded values. (No test can end the render inside the load.)
+    live->blockValueChanges();
+    for (std::size_t i = 0; i < loaded.size(); ++i) {
+        live->setValue(loaded[i].second, ViewSpec::all(), loaded[i].first, eValueChangedReasonPluginEdited, NULL);
+    }
+    live->unblockValueChanges();
+    if (isChoice) {
+        isChoice->restoreActiveEntry(entry); // (given back when the queued values are set: onQueuedValuesDequeued())
+    }
+
+    return true;
+}
+} // anonymous namespace
+
+void
+setQueuedValuesBeforeLoad(const KnobIPtr& knob)
+{
+    KnobHolder* const holder = knob ? knob->getHolder() : NULL;
+    if ( !holder || !holder->isSetValueCurrentlyPossible() ) {
+        return;
+    }
+    (void)( setQueuedValuesOf<int>(knob) || setQueuedValuesOf<double>(knob) || setQueuedValuesOf<bool>(knob) ||
+            setQueuedValuesOf<std::string>(knob) );
+}
+
+void
+queueLoadedValues(const KnobIPtr& knob)
+{
+    KnobHolder* const holder = knob ? knob->getHolder() : NULL;
+    if (!holder) {
+        return;
+    }
+    (void)( queueLoadedValuesOf<int>(knob) || queueLoadedValuesOf<double>(knob) || queueLoadedValuesOf<bool>(knob) ||
+            queueLoadedValuesOf<std::string>(knob) );
 }
 
 Node::KnobStates
@@ -1566,9 +1634,10 @@ Node::getKnobStates() const
     if ( !isReadOrWriteNode( getEffectInstance() ) ) {
         return states;
     }
+    const double time = getApp()->getTimeLine()->currentFrame();
     for (const KnobIPtr& knob : getKnobs()) {
         if ( knob->getIsPersistent() && !dynamic_cast<KnobPage*>( knob.get() ) && !dynamic_cast<KnobGroup*>( knob.get() ) ) {
-            states.push_back( std::make_pair( KnobIWPtr(knob), knobStateString(knob) ) );
+            states.push_back( std::make_pair( KnobIWPtr(knob), knobLoadState(knob, time) ) );
         }
     }
 
@@ -1577,16 +1646,18 @@ Node::getKnobStates() const
 
 void
 Node::notifyKnobChangesSince(const KnobStates& states,
-                             const NodeSerialization* loaded)
+                             const NodeSerialization* loaded,
+                             bool ocioAsLoad)
 {
     std::vector<KnobIPtr> changed;
+    const double time = getApp()->getTimeLine()->currentFrame();
     for (const std::pair<KnobIWPtr, std::string>& state : states) {
         const KnobIPtr knob = state.first.lock();
-        if ( knob && (knobStateString(knob) != state.second) ) {
+        if ( knob && (knobLoadState(knob, time) != state.second) ) {
             changed.push_back(knob);
         }
     }
-    notifyKnobChanges(changed, loaded);
+    notifyKnobChanges(changed, loaded, ocioAsLoad);
 }
 
 void
@@ -1625,7 +1696,8 @@ Node::removeMissingOptionsNotKeptAfterLoad()
 
 void
 Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
-                        const NodeSerialization* loaded)
+                        const NodeSerialization* loaded,
+                        bool ocioAsLoad)
 {
     assert( QThread::currentThread() == qApp->thread() );
     const EffectInstancePtr effect = getEffectInstance();
@@ -1720,6 +1792,8 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
                 knob = getKnobOfSavedCaseVariant(value, values);
             }
             if ( knob && !isFileOrDecoderChoice( knob->getName() ) ) {
+                // (after the values that the plug-in set for the file, also while the node renders)
+                setQueuedValuesBeforeLoad(knob);
                 // the values only: the hidden and disabled states stay those that the plug-in set for the file, as on
                 // a project load (loadKnobs())
                 const bool secret = knob->getIsSecret();
@@ -1731,6 +1805,7 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
                     const BlockedPluginMenuChanges_RAII blocked( KnobsVec(1, knob) ); // told below if it changed
                     loadKnob(knob, values, major, minor);
                 }
+                queueLoadedValues(knob);
                 knob->setSecret(secret);
                 for (int i = 0; i < (int)enabled.size(); ++i) {
                     knob->setEnabled(i, enabled[i]);
@@ -1746,7 +1821,7 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
         for (const std::pair<KnobIWPtr, std::string>& state : afterFile) {
             const KnobIPtr knob = state.first.lock();
             if ( knob && ( getKnobByName( knob->getName() ) == knob ) && !isFileOrDecoderChoice( knob->getName() ) &&
-                 ( std::find( others.begin(), others.end(), knob ) == others.end() ) && (knobStateString(knob) != state.second) ) {
+                 ( std::find( others.begin(), others.end(), knob ) == others.end() ) && (knobLoadState(knob, time) != state.second) ) {
                 others.push_back(knob);
             }
         }
@@ -1762,6 +1837,9 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
         }
     }
     std::vector<KnobIPtr> nodeKnobs;
+    // with ocioAsLoad, the OpenColorIO knobs of a decoder that has them, told below
+    const bool ocioDecoder = ocioAsLoad && embedded && getKnobByName(kOcioParamConfigFile);
+    AppInstance::KnobsSetByScript ocioKnobs;
     if (embedded) {
         const EffectInstancePtr decoder = embedded->getEffectInstance();
         KnobsValuesChangedGroup_RAII group( decoder.get() ); // ended also on exceptions
@@ -1769,6 +1847,8 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
         for (const KnobIPtr& knob : others) {
             if ( !decoderKnobs.count( knob.get() ) ) {
                 nodeKnobs.push_back(knob);
+            } else if ( ocioDecoder && isOcioKnobName( knob->getName() ) ) {
+                ocioKnobs[knob] = AppInstance::eKnobSetByScriptValue;
             } else if ( getKnobByName( knob->getName() ) == knob ) {
                 tell(knob);
             }
@@ -1779,6 +1859,36 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
     for (const KnobIPtr& knob : nodeKnobs) {
         if ( getKnobByName( knob->getName() ) == knob ) {
             tell(knob);
+        }
+    }
+    if (ocioDecoder) {
+        // The decoder was created by a PyPlug's script with the default configuration (its create instance action saw
+        // no other): it loads a configuration file that isn't the default one, also when the load didn't change it,
+        // and sets its menus from its names, as an OpenColorIO node of a PyPlug or of a Python project
+        // (notifyOcioKnobsSetByScript()), not as a user edit, after which it would show a dialog for a file that doesn't
+        // load and replace a color space that the configuration doesn't have. Told of the configuration file, the
+        // plug-in replaces the names that the configuration doesn't have: in a load, they keep what they have (what
+        // the load or the script set), also those that the load didn't change; after the script, only those that the
+        // script set (a name that the plug-in chose with the default configuration, such as the color space of a file,
+        // is replaced).
+        const KnobIPtr configFile = getKnobByName(kOcioParamConfigFile);
+        if ( configFile && configFile->hasModifications() ) {
+            ocioKnobs[configFile] = AppInstance::eKnobSetByScriptValue;
+            if (loaded) {
+                for (const KnobIPtr& knob : embedded->getKnobs()) {
+                    if ( knob->getIsPersistent() && isOcioKnobName( knob->getName() ) ) {
+                        ocioKnobs[knob] = AppInstance::eKnobSetByScriptValue;
+                    }
+                }
+            }
+        }
+        if ( !ocioKnobs.empty() ) {
+            const EffectInstancePtr decoder = embedded->getEffectInstance();
+            KnobsValuesChangedGroup_RAII group( decoder.get() ); // ended also on exceptions
+            group.setReason(eValueChangedReasonPluginEdited);
+            notifyOcioKnobsSetByScript( embedded, ocioKnobs, [&effect, time](const KnobIPtr& knob) {
+                effect->onKnobValueChanged_public(knob.get(), eValueChangedReasonPluginEdited, time, ViewSpec::all(), true);
+            } );
         }
     }
 } // Node::notifyKnobChanges
@@ -5482,6 +5592,7 @@ Node::setPersistentMessage(MessageTypeEnum type,
             }
             _imp->persistentMessageType = (int)type;
             _imp->persistentMessage = mess;
+            _imp->persistentMessageStamp = nextPersistentMessageStamp();
         }
         Q_EMIT persistentMessageChanged();
     } else {
@@ -5511,6 +5622,28 @@ Node::hasPersistentMessage() const
     QMutexLocker k(&_imp->persistentMessageMutex);
 
     return !_imp->persistentMessage.isEmpty();
+}
+
+U64
+Node::nextPersistentMessageStamp()
+{
+    static std::atomic<U64> lastStamp(0);
+
+    return ++lastStamp;
+}
+
+bool
+Node::hasPersistentMessageSetBefore(U64 stamp) const
+{
+#ifdef NATRON_ENABLE_IO_META_NODES
+    NodePtr ioContainer = getIOContainer();
+    if (ioContainer) {
+        return ioContainer->hasPersistentMessageSetBefore(stamp);
+    }
+#endif
+    QMutexLocker k(&_imp->persistentMessageMutex);
+
+    return !_imp->persistentMessage.isEmpty() && (_imp->persistentMessageStamp < stamp);
 }
 
 bool

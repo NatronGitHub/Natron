@@ -45,6 +45,7 @@
 #include "Engine/NodeGroup.h"
 #include "Engine/NodeGroupSerialization.h"
 #include "Engine/Project.h"
+#include "Engine/ProjectLoadReport.h"
 
 #include "OfxTestPlugin.h"
 #include "TestUtils.h"
@@ -52,6 +53,19 @@
 NATRON_NAMESPACE_USING
 
 namespace {
+// The nodes, one per line, by their script name and plug-in ID
+std::string
+describe(const std::list<NewerMajorNode>& nodes)
+{
+    QStringList lines;
+
+    for (const NewerMajorNode& node : nodes) {
+        lines.push_back( describeNewerMajorNode( node, QString::fromUtf8( node.name.c_str() ), QString::fromUtf8( node.pluginID.c_str() ) ) );
+    }
+
+    return lines.join( QLatin1Char('\n') ).toStdString();
+}
+
 // A node of pluginID, major (-1: the newest), named name, in group
 NodePtr
 createNamed(const std::string& pluginID,
@@ -66,6 +80,7 @@ createNamed(const std::string& pluginID,
     NodePtr node = appPTR->getTopLevelInstance()->createNode(args);
     if (node) {
         node->setScriptName(name);
+        node->setLabel(name);
     }
 
     return node;
@@ -128,7 +143,7 @@ TEST(NewerMajorNodes, OlderMajorsAreListed)
     }
     EXPECT_EQ( "old (net.natron.test.Majors): version 1; version 2 is installed.\n"
                "group.oldInGroup (net.natron.test.Majors): version 1; version 2 is installed.",
-               NewerMajorNode::describe(nodes).toStdString() );
+               describe(nodes) );
 }
 
 // A PyPlug node that keeps its saved version, older than the installed one (#2950), is listed; the nodes inside it,
@@ -182,11 +197,34 @@ TEST(NewerMajorNodes, PyPlugIsListedNotItsNodes)
     EXPECT_TRUE( pyPlug->isPyPlugFromSavedGroup() ) << output;
 
     const std::list<NewerMajorNode> nodes = project->getNodesWithNewerMajors();
-    ASSERT_EQ( 1U, nodes.size() ) << NewerMajorNode::describe(nodes).toStdString() << "\n" << output;
+    ASSERT_EQ( 1U, nodes.size() ) << describe(nodes) << "\n" << output;
     EXPECT_EQ( "pyplug", nodes.front().name );
     EXPECT_EQ( pluginID, nodes.front().pluginID );
     EXPECT_EQ( 1, nodes.front().major );
     EXPECT_EQ( 2, nodes.front().newestMajor );
+
+    // a node inside the PyPlug is named after the PyPlug, which Find finds, with one script name, its own, where the
+    // labels are not the script names (#3164)
+    NodeGroup* group = pyPlug->isEffectGroup();
+    ASSERT_TRUE(group);
+    NodePtr inner;
+    for (const NodePtr& node : group->getNodes()) {
+        if (node->getPluginID() == kNatronTestPluginMajors) {
+            inner = node;
+        }
+    }
+    ASSERT_TRUE( bool(inner) );
+    const std::string innerName = inner->getScriptName();
+    inner->setLabel(innerName);
+    pyPlug->setLabel("pyplug");
+    EXPECT_EQ( innerName + " in the PyPlug pyplug",
+               searchableNodeName( *project, inner->getFullyQualifiedName() ).toStdString() );
+    pyPlug->setLabel("My plug");
+    EXPECT_EQ( innerName + " in the PyPlug My plug, script name pyplug." + innerName,
+               searchableNodeName( *project, inner->getFullyQualifiedName() ).toStdString() );
+    inner->setLabel("Inner label");
+    EXPECT_EQ( "Inner label in the PyPlug My plug, script name pyplug." + innerName,
+               searchableNodeName( *project, inner->getFullyQualifiedName() ).toStdString() );
 }
 
 // The report of the load: the nodes of an older major, then the PyPlug nodes that the load reported and that these
@@ -220,7 +258,7 @@ TEST(NewerMajorNodes, ReportListsEachNodeOnce)
     updated.installedVersion = 2;
 
     const QStringList lines = project->getPluginVersionsReport({ alsoNewer, missing, updated });
-    EXPECT_EQ( "old (net.natron.test.Majors): version 1; version 2 is installed.\n"
+    EXPECT_EQ( "old (Majors, net.natron.test.Majors): version 1; version 2 is installed.\n"
                "missing (net.natron.test.NotInstalled): uses version 3, saved in the project; the PyPlug is not installed or can't be imported.\n"
                "updated (net.natron.test.Updated): uses the installed version 2; the project, saved by a Natron older than 2.6, has version 1.",
                lines.join( QLatin1Char('\n') ).toStdString() );
@@ -231,13 +269,50 @@ TEST(NewerMajorNodes, ReportListsEachNodeOnce)
     asked.savedVersion = 3;
     asked.installedVersion = 1;
     asked.askedByPythonScript = true;
-    EXPECT_EQ( "old (net.natron.test.Majors): uses the installed version 1; the project's Python script asks for version 3, which is not installed.",
+    EXPECT_EQ( "old (Majors, net.natron.test.Majors): uses the installed version 1; the project's Python script asks for version 3, which is not installed.",
                project->getPluginVersionsReport({ asked }).join( QLatin1Char('\n') ).toStdString() );
     PyPlugVersionNode updatedOld = asked;
     updatedOld.askedByPythonScript = false;
     updatedOld.loadedFromProject = false;
-    EXPECT_EQ( "old (net.natron.test.Majors): uses the installed version 1; the project, saved by a Natron older than 2.6, has version 3.",
+    EXPECT_EQ( "old (Majors, net.natron.test.Majors): uses the installed version 1; the project, saved by a Natron older than 2.6, has version 3.",
                project->getPluginVersionsReport({ updatedOld }).join( QLatin1Char('\n') ).toStdString() );
     project->resetProject();
     EXPECT_TRUE( project->getPluginVersionsReport({}).empty() );
+}
+
+// The report names each node as Find in the Node Graph finds it (#3164): its label, in the graph of its group (the
+// labels of the groups), and its script name when the labels are not the same as the script names.
+TEST(NewerMajorNodes, ReportNamesNodesAsFindFindsThem)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr group = createNamed(PLUGINID_NATRON_GROUP, -1, project, "group");
+    ASSERT_TRUE( group && group->isEffectGroup() );
+    const NodeCollectionPtr collection = std::dynamic_pointer_cast<NodeGroup>( group->getEffectInstance() );
+    const NodePtr inner = createNamed(PLUGINID_NATRON_GROUP, -1, collection, "inner");
+    ASSERT_TRUE( inner && inner->isEffectGroup() );
+    const NodeCollectionPtr innerCollection = std::dynamic_pointer_cast<NodeGroup>( inner->getEffectInstance() );
+    ASSERT_TRUE( bool( createNamed(kNatronTestPluginMajors, 1, project, "old") ) );
+    const NodePtr deep = createNamed(kNatronTestPluginMajors, 1, innerCollection, "deep");
+    ASSERT_TRUE( bool(deep) );
+
+    EXPECT_EQ( "old", searchableNodeName(*project, "old").toStdString() );
+    EXPECT_EQ( "deep in group > inner", searchableNodeName(*project, "group.inner.deep").toStdString() );
+    EXPECT_EQ( "nothing.here", searchableNodeName(*project, "nothing.here").toStdString() );
+    deep->setLabel("Deep node");
+    EXPECT_EQ( "Deep node in group > inner, script name group.inner.deep",
+               searchableNodeName(*project, "group.inner.deep").toStdString() );
+    group->setLabel("Outer");
+    EXPECT_EQ( "Deep node in Outer > inner, script name group.inner.deep",
+               searchableNodeName(*project, "group.inner.deep").toStdString() );
+    const QStringList lines = project->getPluginVersionsReport({});
+    // in the order of the nodes
+    EXPECT_EQ( "Deep node in Outer > inner, script name group.inner.deep (Majors, net.natron.test.Majors): version 1; "
+               "version 2 is installed.\n"
+               "old (Majors, net.natron.test.Majors): version 1; version 2 is installed.",
+               lines.join( QLatin1Char('\n') ).toStdString() );
 }

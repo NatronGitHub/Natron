@@ -93,8 +93,16 @@ with the saved PyPlug ID and version (see :ref:`pyplugWriting-update`); the call
 this way are those of the installed version of the PyPlug, if one is installed. The GUI, NatronRenderer and
 Python scripts load a project in the same way, and the Script Editor (the output of NatronRenderer)
 lists the PyPlug nodes whose saved version is not the installed one, or that are not installed. The
-GUI also shows these nodes in one *Plug-in versions* dialog at the end of the load, together with
-the nodes whose plug-in has a newer major version installed.
+GUI also shows these nodes in one *Plug-in versions and color spaces* window at the end of each
+load that has any, together with the nodes whose plug-in has a newer major version installed and the
+nodes whose OpenColorIO color space is not in their configuration. Each line names a node as **Find**
+in the Node Graph finds it: its label, followed by the labels of the groups whose graph has it
+(``Transform1 in Group1``), and its script name when it is not the same
+(``Soft blur in Group1, script name Group1.Blur1``), or, for a node inside a PyPlug, the PyPlug
+(``Blur1 in the PyPlug MyPlug1``), then its plug-in or PyPlug (label and ID), its version and the
+installed one. The window is not modal, so it stays open while the nodes are found and replaced; its
+text can be selected and copied (**Copy** copies all of it), and the Script Editor gets the same
+text. With ``--no-dialogs``, the text is printed instead of the window.
 
 .. mermaid::
    :alt: The search order is: the bundled PyPlugs if "Use bundled plug-ins" and "Prefer

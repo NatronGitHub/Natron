@@ -97,11 +97,6 @@ struct PyPlugVersionNode
     bool askedByPythonScript = false;
 
     /**
-     * @brief The list of these nodes for the user, one per line: name, PyPlug, versions, and the one used.
-     **/
-    static QString describe(const std::list<PyPlugVersionNode>& nodes);
-
-    /**
      * @brief The message of a project load that lists these nodes, for the Script Editor (the output of NatronRenderer).
      **/
     static QString scriptEditorReport(const std::list<PyPlugVersionNode>& nodes);

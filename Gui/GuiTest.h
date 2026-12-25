@@ -30,6 +30,7 @@
 #include <QtCore/QPoint>
 #include <QtCore/QString>
 
+#include "Engine/EngineFwd.h"
 #include "Gui/GuiFwd.h"
 
 class QDrag;
@@ -127,6 +128,12 @@ void install();
  * Natron then quits as natron.quit(status) does (AppManager::requestQuit()).
  **/
 void scheduleTestScript(const QString& path);
+
+/**
+ * @brief Called for each node created in the GUI: holds it as being rendered while the test asks for it
+ * (NatronGuiTest.holdRenderingOfNewNodes()).
+ **/
+void nodeCreated(const NodePtr& node);
 
 /**
  * @brief For the GUI tests only (NatronGuiTest.holdQuitAfterGuiClosing()): GuiAppInstance::aboutToQuit() calls it

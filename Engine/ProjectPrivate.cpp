@@ -421,8 +421,9 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
         // the PyPlugs whose installed version is used, not the saved one: projects saved by a Natron older than 2.6
         pyPlugsUpdated = std::any_of( status.pyPlugVersions.begin(), status.pyPlugVersions.end(),
                                       [](const PyPlugVersionNode& node) { return !node.loadedFromProject; } );
-        if ( !status.pyPlugVersions.empty() ) {
-            // a message, as for the other changes of the load (see below), not an entry of the error log
+        if ( !status.pyPlugVersions.empty() && _publicInterface->getApp()->isBackground() ) {
+            // a message, as for the other changes of the load (see below), not an entry of the error log; the GUI
+            // lists them in the report of the load (AppInstance::showPluginVersionsReport()), in the Script Editor too
             _publicInterface->getApp()->appendToScriptEditor( PyPlugVersionNode::scriptEditorReport(status.pyPlugVersions).toStdString() );
         }
 

@@ -74,11 +74,6 @@ struct NewerMajorNode
     std::string pluginID;
     int major = -1; // the node's
     int newestMajor = -1; // the newest installed major of pluginID
-
-    /**
-     * @brief The list of these nodes for the user, one per line: name, plug-in, the node's major and the newest one.
-     **/
-    static QString describe(const std::list<NewerMajorNode>& nodes);
 };
 
 class Project
@@ -255,7 +250,7 @@ public:
      * is not the installed one, see NodesRestoreStatus) that the first lines don't name: not installed, an older
      * version installed, or updated to the installed version in a project saved by Natron 2.5. A PyPlug node whose
      * version changed at load (updated, or another version than its Python project asked for) gets its PyPlug line,
-     * not a newer-major line. Empty if none.
+     * not a newer-major line. Named as Find finds them, with their plug-in (Engine/ProjectLoadReport.h). Empty if none.
      **/
     QStringList getPluginVersionsReport(const std::list<PyPlugVersionNode>& pyPlugVersions) const;
 

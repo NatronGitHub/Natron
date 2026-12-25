@@ -580,6 +580,13 @@ KnobSerializationPtr makeDetachedKnobSerialization(const KnobIPtr& knob);
 // load when the load left the knob as it was (Node::notifyKnobChangesSince()). Empty if the archive fails.
 std::string knobStateString(const KnobIPtr& knob);
 
+// What an OpenFX plug-in sees of the values of a knob that it declared, which its actions read: per dimension, the
+// keyframes of an animated value, else the value at the given time (that of an expression or of a link included), but
+// not the expressions and links themselves, which a load clears and restores later (#2796): a value computed by an
+// expression or a link that varies with time is compared at that time only. Knobs of other types (parametric) compare
+// by their whole state (knobStateString()).
+std::string pluginVisibleValues(const KnobIPtr& knob, double time);
+
 NATRON_NAMESPACE_EXIT
 
 BOOST_CLASS_VERSION(NATRON_NAMESPACE::NodeSerialization, NODE_SERIALIZATION_CURRENT_VERSION)

@@ -97,6 +97,7 @@
 #include "Engine/Plugin.h"
 #include "Engine/PortableBinaryArchive.h"
 #include "Engine/ProjectGuiSerialization.h"
+#include "Engine/ProjectLoadReport.h"
 #include "Engine/ProjectPrivate.h"
 #include "Engine/ProjectSerialization.h"
 #include "Engine/ReadNode.h"
@@ -1187,7 +1188,8 @@ Project::loadPythonProjectInternal(const QString & path,
     if (scriptOk) {
         appendSavedGroupPyPlugVersions(*this, pyPlugVersions);
     }
-    if ( scriptOk && !pyPlugVersions.empty() ) {
+    if ( scriptOk && !pyPlugVersions.empty() && getApp()->isBackground() ) {
+        // (the GUI lists them in the report of the load, see ProjectPrivate::restoreFromSerialization())
         getApp()->appendToScriptEditor( PyPlugVersionNode::scriptEditorReport(pyPlugVersions).toStdString() );
     }
     if (!scriptOk) {
@@ -3199,20 +3201,6 @@ Project::getAlphaToColor() const
     return _imp->natron25AlphaToColor->getValue() ? eAlphaToColorCopyAlpha : eAlphaToColorBlack;
 }
 
-QString
-NewerMajorNode::describe(const std::list<NewerMajorNode>& nodes)
-{
-    QStringList lines;
-
-    for (const NewerMajorNode& node : nodes) {
-        lines.push_back( QCoreApplication::translate("Project", "%1 (%2): version %3; version %4 is installed.")
-                         .arg( QString::fromUtf8( node.name.c_str() ), QString::fromUtf8( node.pluginID.c_str() ) )
-                         .arg(node.major).arg(node.newestMajor) );
-    }
-
-    return lines.join( QLatin1Char('\n') );
-}
-
 namespace {
 // The newest major of the plug-in pluginID that is activated and not deprecated, -1 if none
 int
@@ -3257,21 +3245,19 @@ appendNodesWithNewerMajors(const NodeCollection& collection,
                            std::list<NewerMajorNode>* nodes)
 {
     for (const NodePtr& node : collection.getNodes()) {
+        if ( !node->isPartOfProject() ) {
+            // e.g. the decoder of a Read node, listed with it (the group of a node out of the project has it too)
+            continue;
+        }
         const std::string name = node->getFullyQualifiedName();
         appendIfNewerMajor(*node, name, nodes);
         // the decoder (encoder) of a Read (Write), which keeps its major too (not one of the nodes of the project)
-        NodePtr embedded;
-        if ( const ReadNode* isRead = dynamic_cast<const ReadNode*>( node->getEffectInstance().get() ) ) {
-            embedded = isRead->getEmbeddedReader();
-        } else if ( const WriteNode* isWrite = dynamic_cast<const WriteNode*>( node->getEffectInstance().get() ) ) {
-            embedded = isWrite->getEmbeddedWriter();
-        }
-        if (embedded) {
+        if ( const NodePtr embedded = embeddedReaderOrWriter(*node) ) {
             appendIfNewerMajor(*embedded, name, nodes);
         }
-        // the nodes of a PyPlug are its own
-        NodeGroup* group = node->isEffectGroup();
-        if ( group && !node->isPyPlug() ) {
+        // the nodes of a PyPlug are its own, and those of a Write node its encoder and decoder (see above)
+        const NodeGroup* group = node->isEffectGroup();
+        if ( group && !node->isPyPlug() && group->isSubGraphUserVisible() ) {
             appendNodesWithNewerMajors(*group, nodes);
         }
     }
@@ -3312,11 +3298,12 @@ Project::getPluginVersionsReport(const std::list<PyPlugVersionNode>& pyPlugVersi
         }
     }
     QStringList lines;
-    if ( !newer.empty() ) {
-        lines << NewerMajorNode::describe(newer).split( QLatin1Char('\n') );
+    // named as Find in the Node Graph finds them, with the label of their plug-in (#3164)
+    for (const NewerMajorNode& node : newer) {
+        lines.push_back( describeNewerMajorNode( node, searchableNodeName(*this, node.name), pluginForUser(node.pluginID, node.major) ) );
     }
-    if ( !others.empty() ) {
-        lines << PyPlugVersionNode::describe(others).split( QLatin1Char('\n') );
+    for (const PyPlugVersionNode& node : others) {
+        lines.push_back( describePyPlugVersionNode( node, searchableNodeName(*this, node.name), pluginForUser(node.pyPlugID, -1) ) );
     }
 
     return lines;

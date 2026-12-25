@@ -218,13 +218,27 @@ may save a role name again, that of the configuration in use.
 
 If your preferences, saved by an earlier version, select *blender* and it is
 not installed, Natron says so when it starts (the command-line renderer writes
-it to its output), uses the default configuration meanwhile, and keeps
-*blender* in the preferences until you select another configuration or restore
-the default preferences: once *blender* is installed in the folder of
-configurations, it is used again. To keep the default configuration instead,
-check **Do Not Show This Again** in that message. Nothing is said when the
-``OCIO`` environment variable is set, since it is used instead of the
-preferences.
+a one-line version of the message to its output at each start), uses the
+default configuration meanwhile, and keeps *blender* in the preferences until
+you select another configuration or restore the default preferences: once
+*blender* is installed in the folder of configurations, it is used again. To
+keep the default configuration instead, check **Do Not Show This Again** in
+that message. Nothing is said when the ``OCIO`` environment variable is set,
+since it is used instead of the preferences.
+
+When a project is opened, the *Plug-in versions and color spaces* window lists
+the nodes whose color space, display or view is not in their configuration (or
+whose view is not one of their display), one parameter per line, with the
+missing name, and the nodes whose configuration doesn't load (a missing file,
+or one that OpenColorIO can't read), one node per line, with the names that it
+uses: they may not render, or not as they did, until
+another name is selected in the parameter, the **OCIO Config File** of the node
+is fixed, or the configuration of the project is installed. That window shows
+at each opening of such a project, and the Script Editor gets the same text; it
+names the missing configuration of the preferences in one sentence, and the
+message at startup tells how to install it. The command-line renderer doesn't
+list these nodes: it prints only the one-line warning of a configuration of the
+preferences that is not installed.
 
 Changing the configuration
 --------------------------

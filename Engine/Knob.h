@@ -2433,8 +2433,12 @@ protected:
     // called by a reset to the default (also the one of setDefaultValue()) after it has set the default value
     virtual void onDefaultValueRestored(int /*dimension*/) {}
 
+public:
+
     // the number of values set while they can't be (during a render), which dequeueValuesSet() sets afterwards
     std::size_t getQueuedValuesCount() const;
+
+protected:
 
     // called by dequeueValuesSet() after it has set and evaluated the queuedCount values that were queued
     virtual void onQueuedValuesDequeued(std::size_t /*queuedCount*/) {}
@@ -2572,6 +2576,11 @@ public:
         Natron::ValueChangedReasonEnum reason() const;
 
         bool valueChangesBlocked() const;
+
+        // the holder was told of it already, or never will be (setValue() on the main thread):
+        // dequeueValuesSet() evaluates it without telling the holder
+        bool valueChangeTold() const;
+        void setValueChangeTold();
 
         // the key is on the GUI curve too (addQueuedKeyFrameToGuiCurve())
         bool keyOnGuiCurve() const;
@@ -3113,15 +3122,21 @@ public:
      **/
     void beginChanges();
 
+    // The outermost endChanges() refreshes the metadata, as after a change of a knob that is a metadata slave, for a
+    // change evaluated with its value changes blocked because the holder was told of it already
+    // (Knob<T>::dequeueValuesSet())
+    void requestMetadataRefresh();
+
     // Returns true if at least 1 knob changed handler was called. On another thread than the main one, it closes the
     // bracket there and posts the changes it collected to the main thread, where the knob changed handlers (an OpenFX
     // effect's kOfxActionInstanceChanged, a main-thread action) and the evaluate() must run, and returns true (#2698).
     bool endChanges(bool discardRendering = false);
 
     /**
-     * @brief Handles now, on the main thread, the changes that endChanges() posted to it from other threads. The event
-     * loop handles them; a main thread that waits for something without running its event loop, such as a blocking
-     * render (AppInstance::startWritersRendering()), calls this while it waits.
+     * @brief Handles now, on the main thread, the changes that endChanges() posted to it from other threads, and the
+     * calls that postToMainThread() posted. The event loop handles them; a main thread that waits for something
+     * without running its event loop, such as a blocking render (AppInstance::startWritersRendering()), calls this
+     * while it waits.
      **/
     static void handleChangesPostedToMainThread();
 

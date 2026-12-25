@@ -25,6 +25,7 @@
 
 #include "ReadNode.h"
 
+#include <atomic>
 #include <sstream> // stringstream
 
 #include "Global/QtCompat.h"
@@ -234,8 +235,8 @@ public:
     KnobButtonWPtr fileInfosKnob;
     std::list<KnobIWPtr> readNodeKnobs;
 
-    //MT only
-    int creatingReadNode;
+    // set on the main thread while createReadNode() runs; atomic: other threads read it (checkDecoderCreated())
+    std::atomic<int> creatingReadNode;
 
     // Plugin-ID of the last read node created.
     // If this is different, we do not load serialized knobs
@@ -354,8 +355,19 @@ ReadNode::~ReadNode()
 NodePtr
 ReadNode::getEmbeddedReader() const
 {
-    QMutexLocker k(&_imp->embeddedPluginMutex);
-    return _imp->embeddedPlugin;
+    NodePtr decoder;
+    {
+        QMutexLocker k(&_imp->embeddedPluginMutex);
+        decoder = _imp->embeddedPlugin;
+    }
+    // Node::setEffect() publishes a new decoder here before the main thread creates its plug-in instance and finishes
+    // Node::load(). Other threads (the preview, renders) see it only once it is created: before, it has no OFX context,
+    // and its actions must not be called. The main thread, which creates it, sees it as it is.
+    if ( decoder && !decoder->isNodeCreated() && qApp && ( QThread::currentThread() != qApp->thread() ) ) {
+        return NodePtr();
+    }
+
+    return decoder;
 }
 
 void
@@ -570,8 +582,8 @@ ReadNodePrivate::destroyReadNode()
     // none matches the file (a file edit doesn't throw there).
     _publicInterface->recreateKnobs(true);
 
-    // Not under embeddedPluginMutex: destroyNode() waits for the decoder's processing to quit, and that processing
-    // may read the decoder through getEmbeddedReader().
+    // Other threads see no decoder from here on (and checkDecoderCreated() reports nothing while createReadNode() runs).
+    // The blocking destroy waits for the renders of the decoder: not under embeddedPluginMutex, which they may take.
     NodePtr decoder;
     {
         QMutexLocker k(&embeddedPluginMutex);
@@ -580,7 +592,6 @@ ReadNodePrivate::destroyReadNode()
     if (decoder) {
         decoder->destroyNode(true, false);
     }
-
 } // ReadNodePrivate::destroyReadNode
 
 void
@@ -634,7 +645,17 @@ ReadNodePrivate::checkDecoderCreated(double time,
         return false;
     }
 
-    if (!_publicInterface->getEmbeddedReader()) {
+    NodePtr decoder;
+    {
+        QMutexLocker k(&embeddedPluginMutex);
+        decoder = embeddedPlugin;
+    }
+    if ( ( decoder && !decoder->isNodeCreated() ) || ( !decoder && (creatingReadNode > 0) ) ) {
+        // the main thread is creating it (see ReadNode::getEmbeddedReader()), or replacing the previous one
+        // (createReadNode()): not an error
+        return false;
+    }
+    if (!decoder) {
         QString s = tr("Decoder was not created for %1, check that the file exists and its format is supported.").arg( QString::fromUtf8( pattern.c_str() ) );
         _publicInterface->setPersistentMessage( eMessageTypeError, s.toStdString() );
 

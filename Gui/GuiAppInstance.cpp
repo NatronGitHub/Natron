@@ -25,12 +25,19 @@
 
 #include "GuiAppInstance.h"
 
+#include <algorithm> // min, max
 #include <iostream>
 #include <stdexcept>
 #include <sstream> // stringstream
 
+#include <QApplication>
+#include <QClipboard>
+#include <QDialog>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QFontMetrics>
+#include <QKeySequence>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QStringList>
@@ -38,9 +45,11 @@
 #include <QMutex>
 #include <QCoreApplication>
 #include <QDebug>
+#include <QPlainTextEdit>
 #include <QPointer>
 #include <QThread>
 #include <QUndoStack>
+#include <QVBoxLayout>
 
 #include "Engine/CLArgs.h"
 #include "Engine/NatronQSettings.h"
@@ -55,6 +64,7 @@
 #include "Engine/Plugin.h"
 #include "Engine/ProcessHandler.h"
 #include "Engine/ProjectGuiSerialization.h"
+#include "Engine/ProjectLoadReport.h"
 #include "Engine/Settings.h"
 #include "Engine/DiskCacheNode.h"
 #include "Engine/KnobFile.h"
@@ -67,6 +77,8 @@
 #include "Global/QtCompat.h"
 #include "Global/StrUtils.h"
 
+#include "Gui/ActionShortcuts.h"
+#include "Gui/DialogButtonBox.h"
 #include "Gui/GuiApplicationManager.h"
 #include "Gui/Gui.h"
 #include "Gui/GuiTest.h"
@@ -157,6 +169,8 @@ struct GuiAppInstancePrivate
     RotoPaintData rotoData;
     std::list<SequenceTime> timelineKeyframes, timelineUserKeys;
     KnobDnDData knobDnd;
+    // the report of the last project load (showPluginVersionsReport()), while it is shown
+    QPointer<QDialog> loadReport;
 
     GuiAppInstancePrivate()
         : _gui(NULL)
@@ -550,6 +564,7 @@ GuiAppInstance::createNodeGui(const NodePtr &node,
                               const NodePtr& parentMultiInstance,
                               const CreateNodeArgs& args)
 {
+    GuiTest::nodeCreated(node);
     NodeCollectionPtr group = node->getGroup();
     NodeGraph* graph;
 
@@ -1409,40 +1424,112 @@ GuiAppInstance::showPluginVersionsReport(const QString& projectFile,
     if (!_imp->_gui) {
         return;
     }
-    const QStringList lines = getProject()->getPluginVersionsReport(pyPlugVersions);
-    if ( lines.empty() ) {
+    // at every load that has something to report (#3164): the nodes to upgrade or replace, which the user looks for
+    // in the Node Graph
+    const QStringList versions = getProject()->getPluginVersionsReport(pyPlugVersions);
+    const QStringList ocio = missingOcioNamesReport( *getProject() );
+    if ( versions.empty() && ocio.empty() ) {
         return;
     }
-    const QString title = tr("Plug-in versions");
-    const QString text = tr("%1 has nodes whose plug-in or PyPlug has another version installed, or none:")
-                         .arg( QFileInfo(projectFile).fileName() );
-    const QString note = tr("They keep the version that the project saved, so that it renders as it did, except the PyPlugs of a "
-                            "project saved by Natron 2.5 or older, which use the installed version. "
-                            "A new node gets the newest version.");
-    const QString printed = text + QLatin1Char('\n') + lines.join( QLatin1Char('\n') ) + QLatin1Char('\n') + note;
+    const QString title = tr("Plug-in versions and color spaces");
+    const std::list<QKeySequence> findKeys = appPTR->getKeySequenceForAction( QString::fromUtf8(kShortcutGroupNodegraph),
+                                                                              QString::fromUtf8(kShortcutIDActionGraphFindNode) );
+    const QString find = findKeys.empty() ? tr("Find") : tr("Find (%1)").arg( findKeys.front().toString(QKeySequence::NativeText) );
+    QStringList paragraphs;
+    paragraphs.push_back( tr("%1 has nodes to check. Each line starts with the name of a node, which %2 finds in the Node Graph "
+                             "of the group that has it (after \"in\").")
+                          .arg(QFileInfo(projectFile).fileName(), find) );
+    if ( !versions.empty() ) {
+        paragraphs.push_back( tr("Nodes whose plug-in or PyPlug has another version installed, or none:") + QLatin1Char('\n') +
+                              versions.join( QLatin1Char('\n') ) + QLatin1Char('\n') +
+                              tr("They keep the version that the project saved, so that it renders as it did, except the PyPlugs of a "
+                                 "project saved by Natron 2.5 or older, which use the installed version. "
+                                 "A new node gets the newest version.") );
+    }
+    if ( !ocio.empty() ) {
+        QString used = QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+        if ( !used.isEmpty() ) {
+            // canonical, as the lines of the nodes give their configuration file (Project::canonicalizePath(), as the
+            // plug-in reads it): one spelling of the same file
+            std::string path = used.toStdString();
+            getProject()->canonicalizePath(path);
+            used = QString::fromUtf8( path.c_str() );
+        }
+        QString note = used.isEmpty() ? tr("No OpenColorIO configuration is loaded.")
+                       : tr("The OpenColorIO configuration of new nodes is %1.").arg(used);
+        // what the message at startup says in full (Settings::getMissingOcioConfigMessage()): only its name here
+        const SettingsPtr settings = appPTR->getCurrentSettings();
+        if ( settings->isMissingOcioConfigReported() ) {
+            note += QLatin1Char(' ') + tr("The configuration \"%1\" selected in the Color Management preferences is not installed.")
+                    .arg( QString::fromUtf8( settings->getMissingOcioConfig().c_str() ) );
+        }
+        note += QLatin1Char(' ') + tr("These nodes may not render, or not as they did, until another name is selected in each "
+                                      "parameter, their OpenColorIO Config File is fixed, or the configuration that the "
+                                      "project was made with is installed.");
+        paragraphs.push_back( tr("Nodes whose OpenColorIO color space, display or view is not in their OpenColorIO configuration, "
+                                 "or that have no configuration:") +
+                              QLatin1Char('\n') + ocio.join( QLatin1Char('\n') ) + QLatin1Char('\n') + note );
+    }
+    const QString text = paragraphs.join( QString::fromUtf8("\n\n") );
+    // the Script Editor keeps it, also when the dialog is closed or with --no-dialogs
+    appendPlainTextToScriptEditor( ( title + QLatin1Char('\n') + text ).toStdString() );
     if ( appPTR->isTestMode() ) {
-        // a test (--test) answers the dialogs it expects, and a project with such nodes would fail every test that
-        // loads one: the text goes to the Qt messages, which a test can read (NatronGuiTest.getMessageLog())
-        qInfo().noquote() << title + QLatin1Char('\n') + printed;
-
-        return;
-    }
-    if ( appPTR->isDialogsDisabled() ) {
-        Dialogs::printDismissedDialog( title.toStdString(), printed.toStdString() );
+        // also in the Qt messages, which a test reads (NatronGuiTest.getMessageLog()); the dialog is not modal, and a
+        // test reads it too
+        qInfo().noquote() << title + QLatin1Char('\n') + text;
+    } else if ( appPTR->isDialogsDisabled() ) {
+        Dialogs::printDismissedDialog( title.toStdString(), text.toStdString() );
 
         return;
     }
     appPTR->hideSplashScreen();
-    QString details;
-    const QString shown = nodesForDialog(lines, &details);
-    QMessageBox box(QMessageBox::Information, title, text + QString::fromUtf8("\n\n") + shown + QString::fromUtf8("\n\n") + note,
-                    QMessageBox::Ok, _imp->_gui);
-    GuiTest::setMessageBoxTitle(&box, title);
-    if ( !details.isEmpty() ) {
-        box.setDetailedText(details);
+    // not modal, so that the user can look for the nodes in the Node Graph while it is open; its text can be selected
+    // and copied
+    QDialog* dialog = _imp->loadReport.data();
+    if (!dialog) {
+        dialog = new QDialog(_imp->_gui);
+        dialog->setObjectName( QString::fromUtf8("loadReport") );
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        QVBoxLayout* layout = new QVBoxLayout(dialog);
+        QPlainTextEdit* edit = new QPlainTextEdit(dialog);
+        edit->setObjectName( QString::fromUtf8("loadReportText") );
+        edit->setReadOnly(true);
+        edit->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        layout->addWidget(edit);
+        DialogButtonBox* buttons = new DialogButtonBox(QDialogButtonBox::Close, Qt::Horizontal, dialog);
+        QPushButton* copy = buttons->addButton(tr("Copy"), QDialogButtonBox::ActionRole);
+        copy->setObjectName( QString::fromUtf8("loadReportCopy") );
+        copy->setToolTip( tr("Copy the whole text to the clipboard.") );
+        QObject::connect( copy, &QPushButton::clicked, edit, [edit]() {
+            QApplication::clipboard()->setText( edit->toPlainText() );
+        } );
+        QObject::connect( buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close );
+        layout->addWidget(buttons);
+        // its nodes are those of the project: closed with it, and before the next load, which may come before the
+        // event loop deletes it (a load in the same window, e.g. App.loadProject()): that load makes a new one
+        QObject::connect( getProject().get(), &Project::projectReset, dialog, [this, dialog]() {
+            if (_imp->loadReport.data() == dialog) {
+                _imp->loadReport.clear();
+            }
+            dialog->close();
+        } );
+        _imp->loadReport = dialog;
     }
-    ShowingDialogScope showingDialog(*_imp);
-    box.exec();
+    dialog->setWindowTitle(title);
+    QPlainTextEdit* edit = dialog->findChild<QPlainTextEdit*>( QString::fromUtf8("loadReportText") );
+    assert(edit);
+    edit->setPlainText(text);
+    // wide enough for a line of a node, and as high as the text, within the main window
+    const QFontMetrics metrics( edit->font() );
+    const int lineCount = text.count( QLatin1Char('\n') ) + 1;
+    const QSize available = _imp->_gui->size();
+    dialog->resize( std::min( std::max(available.width() * 2 / 3, 400), metrics.averageCharWidth() * 120 ),
+                    std::min( std::max(available.height() * 2 / 3, 300), metrics.lineSpacing() * (lineCount + 4) + 80 ) );
+    dialog->show();
+    if ( !GuiApplicationManager::isGuiTestNoFocus() ) {
+        dialog->raise();
+        dialog->activateWindow();
+    }
 }
 
 ///Close the current project but keep the window

@@ -5,8 +5,10 @@ import gc
 import importlib
 import math
 import os
+import struct
 import sys
 import time
+import zlib
 
 import NatronGui
 import NatronGuiTest
@@ -967,3 +969,179 @@ def type_uncommitted_and_quit(text, field="number"):
           "%r typed, not committed: the field shows %r, the value %r (was %r)" % (text, w.text(), param.get(), value))
     natron.quit(0)
     print("natron.quit() returned")
+
+
+# The report of a project load in the GUI (GuiAppInstance::showPluginVersionsReport(): nodes of an older plug-in
+# version, nodes whose OpenColorIO names are not in their configuration), which test mode also writes to the Qt messages
+LOAD_REPORT_TITLE = "Plug-in versions and color spaces"
+
+
+def script_editor_output():
+    """The text of the output area of the Script Editor."""
+    found = find_widgets(lambda w: w.metaObject().className() == "Natron::OutputScriptTextEdit")
+    check(len(found) == 1, "OutputScriptTextEdit widgets: %d" % len(found))
+    return found[0].toPlainText()
+
+
+def load_report_dialog():
+    """The visible report dialog and its text area, or None."""
+    QtCore, QtGui, QtWidgets = qt_modules()
+    found = find_widgets(lambda w: w.objectName() == "loadReport" and w.isVisible())
+    check(len(found) <= 1, "report dialogs: %d" % len(found))
+    if not found:
+        return None
+    edits = [w for w in found[0].findChildren(QtWidgets.QPlainTextEdit) if w.objectName() == "loadReportText"]
+    check(len(edits) == 1, "the text areas of the report: %d" % len(edits))
+    return found[0], edits[0]
+
+
+def load_reports(current, project, what):
+    """Loads a project and collects the reports of the load.
+
+    Args:
+      current: the app (natron.App) whose loadProject() loads it.
+      project: the path of the project file.
+      what: the step, for the failure messages.
+
+    Returns:
+      The app of the loaded project, and the texts of the reports that the load printed (without their title).
+    """
+    NatronGuiTest.clearDialogLog()
+    NatronGuiTest.clearMessageLog()
+    reloaded = current.loadProject(project)
+    wait_idle()
+    check(reloaded is not None, "the project was not loaded (%s)" % what)
+    log = list(NatronGuiTest.getDialogLog())
+    check(not log, "modal dialogs at the load (%s): %r" % (what, log))
+    messages = list(NatronGuiTest.getMessageLog())
+    return reloaded, [m[len(LOAD_REPORT_TITLE) + 1:] for m in messages if m.startswith(LOAD_REPORT_TITLE + "\n")]
+
+
+def check_load_report_dialog(report, what):
+    """The dialog of the load report shows report, in a read-only text area whose text can be selected and copied."""
+    QtCore, QtGui, QtWidgets = qt_modules()
+    shown = load_report_dialog()
+    check(shown is not None, "no report dialog (%s)" % what)
+    dialog, edit = shown
+    check(dialog.windowTitle() == LOAD_REPORT_TITLE,
+          "the title of the report dialog: %r (%s)" % (dialog.windowTitle(), what))
+    check(not dialog.isModal(), "the report dialog is modal (%s)" % what)
+    check(edit.toPlainText() == report,
+          "the dialog shows %r, not the report %r (%s)" % (edit.toPlainText(), report, what))
+    check(edit.isReadOnly(), "the text of the report can be edited (%s)" % what)
+    flags = edit.textInteractionFlags()
+    check(bool(flags & QtCore.Qt.TextSelectableByMouse) and bool(flags & QtCore.Qt.TextSelectableByKeyboard),
+          "the text of the report can't be selected (%s): %r" % (what, flags))
+    clipboard = QtWidgets.QApplication.clipboard()
+    clipboard.clear()
+    edit.selectAll()
+    edit.copy()
+    check(clipboard.text() == report, "copying the selected report gave %r (%s)" % (clipboard.text(), what))
+    clipboard.clear()
+    copy = [b for b in dialog.findChildren(QtWidgets.QPushButton) if b.objectName() == "loadReportCopy"]
+    check(len(copy) == 1, "the Copy buttons of the report: %d (%s)" % (len(copy), what))
+    copy[0].click()
+    check(clipboard.text() == report, "Copy gave %r (%s)" % (clipboard.text(), what))
+
+
+def graph_target(group):
+    """A target name for NatronGuiTest events to the node graph of group (None: the project's)."""
+    if group is None:
+        return "NodeGraph"
+    QtCore, QtGui, QtWidgets = qt_modules()
+    # the graph of a group of a closed project may wait for its deletion
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+    graphs = [w for w in find_widgets(lambda w: w.objectName() == group.getScriptName()
+                                      and w.metaObject().className().endswith("NodeGraph"))
+              if w.scene() is not None and w.scene().items()]
+    check(len(graphs) == 1, "the node graphs of %s: %r" % (group.getScriptName(), graphs))
+    name = group.getScriptName() + "_graph_for_test"
+    graphs[0].setObjectName(name)
+    return name
+
+
+def find_in_graph(group, name):
+    """The script names of the nodes that Find (Ctrl+F) in the node graph of group (None: the project's) selects
+    when name is typed in its field."""
+    QtCore, QtGui, QtWidgets = qt_modules()
+    found = []
+
+    def answer(title, text, class_name):
+        check(class_name == "Natron::FindNodeDialog", "Ctrl+F opened a %s" % class_name)
+        dialog = QtWidgets.QApplication.activePopupWidget()
+        check(dialog is not None, "no find dialog")
+        fields = [w for w in dialog.findChildren(QtWidgets.QLineEdit) if w.isVisible()]
+        check(len(fields) == 1, "the field of the find dialog: %d" % len(fields))
+        type_text(fields[0], name)
+        gui = natron.getGuiInstance(0)
+        nodes = gui.getSelectedNodes(group) if group is not None else gui.getSelectedNodes()
+        found.append(sorted(n.getScriptName() for n in nodes))
+        press_key(fields[0], "Escape")  # closes the dialog
+        return None
+
+    gui = natron.getGuiInstance(0)
+    if group is not None:
+        gui.clearSelection(group)
+    else:
+        gui.clearSelection()
+    NatronGuiTest.clearDialogLog()
+    NatronGuiTest.setDialogAnswers([answer])
+    NatronGuiTest.sendKey(graph_target(group), "Ctrl+F")
+    wait_idle()
+    NatronGuiTest.setDialogAnswers([])
+    check(len(found) == 1, "Find %r in the graph of %s: %r (dialogs %r)" % (
+        name, group.getScriptName() if group is not None else "the project", found, NatronGuiTest.getDialogLog()))
+    return found[0]
+
+
+def write_png(path, width=4, height=2):
+    """Writes an opaque 8-bit RGB PNG file."""
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n")
+        f.write(chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)))
+        f.write(chunk(b"IDAT", zlib.compress((b"\0" + bytes((200, 128, 64)) * width) * height)))
+        f.write(chunk(b"IEND", b""))
+
+
+def panel_of(node):
+    """The settings panel of node (a Natron::NodeSettingsPanel widget), opened if it was not."""
+    open_settings_panel(node)
+    return settings_panel(node)
+
+
+def answer_file_dialog(path):
+    """The answer to the file dialog: path, as a user who types it and presses Open or Save."""
+    QtCore, QtGui, QtWidgets = qt_modules()
+
+    def answer(title, text, class_name):
+        dialog = QtWidgets.QApplication.activeModalWidget()
+        edit = dialog.focusWidget()  # the file name line edit has the focus when the dialog opens
+        check(isinstance(edit, QtWidgets.QLineEdit),
+              "%s: the focus widget is %r, not the file name" % (class_name, edit))
+        edit.setText(path)
+        check(QtCore.QMetaObject.invokeMethod(dialog, "openSelectedFiles"), "openSelectedFiles() failed")
+        check(not dialog.isVisible(), "the file dialog did not accept %s" % path)
+        return None
+    return answer
+
+
+def run_action(node, slot, answers, wait=True):
+    """Runs the action slot of the Settings menu of the panel of node (opened already if not wait), with the dialog
+    answers, and returns the dialog log once it has waited (else None: see dialog_log())."""
+    panel = panel_of(node) if wait else settings_panel(node)
+    NatronGuiTest.clearDialogLog()
+    NatronGuiTest.setDialogAnswers(answers)
+    check(qt_modules()[0].QMetaObject.invokeMethod(panel, slot), "%s() failed" % slot)
+    if wait:
+        wait_idle()
+    NatronGuiTest.setDialogAnswers([])
+    return dialog_log(node, slot) if wait else None
+
+
+def dialog_log(node, slot):
+    """The dialogs shown since run_action(node, slot, ...), printed."""
+    log = list(NatronGuiTest.getDialogLog())
+    print("%s on %s: dialogs %r" % (slot, node.getScriptName(), log))
+    return log
