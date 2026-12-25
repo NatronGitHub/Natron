@@ -672,7 +672,25 @@ The archives and their tests
   libraries and symbol versions no newer than Rocky Linux 9.0. The job also
   fails if the archive has Python caches under ``Plugins/``, and
   writes ``Natron-Linux-<arch>-commits.txt``, the commits of Natron and of
-  each bundled plug-in.
+  each bundled plug-in. ``tools/utils/sdk_usage_linux.py`` then reports,
+  in the SDK image, which packages of the SDK the archive uses. The packages
+  are the steps of ``build-Linux-sdk.sh``, and each step's install manifest,
+  ``SDK_HOME/var/log/Natron-Linux-<arch>-SDK/<step>-files.txt.xz``, lists the
+  files that it installed (a file listed twice belongs to the step that
+  wrote it last). A package is used when the archive bundles or links one
+  of its ELF files (``readelf -d``), when the build uses its data or static
+  libraries, when the build scripts run its tools, with the packages that
+  these tools link, or when it only builds the SDK itself (perl, autoconf,
+  the NVENC headers..., a table of the script); every other package is
+  listed with the chain of dependencies that pulls it in from a used one
+  (the libraries that its files link, and its pkg-config ``Requires``). The
+  report also counts the SDK's files that no manifest lists (installed with
+  their old modification times). It goes into the job summary and the
+  artifact ``sdk-usage-Natron-Linux-<arch>``; it never fails the job. It
+  runs anywhere on an extracted SDK archive and a portable archive:
+  ``sdk_usage_linux.py --root <dir> [--readelf llvm-readelf] <archive>``,
+  ``<dir>`` being where the SDK archive was extracted (it holds
+  ``opt/Natron-sdk``).
 - **test**: Natron-Tests (``master``) on the archive, in a clean
   ``rockylinux/rockylinux:9`` container with only the system libraries that
   the archive never bundles (``tools/docker/natron-test.sh``): this checks
@@ -1065,9 +1083,20 @@ tree and that its paths stay under ``MAX_PATH`` when extracted into a Downloads
 folder, checks that every plug-in loads (``verify_plugin_loads.cpp``), runs the
 bundle without MSYS2, installs, upgrades, runs and uninstalls Natron with the
 Setup.exe, and compares the tree's file list and DLLs with the 2.6.0-alpha1
-package (the ``compare-<installer>`` artifact). Its artifacts are the zip
-itself (so downloading it gives a zip that holds the portable zip) and the
-Setup.exe (``<name>-Setup``). The build runs in a short workspace path
+package (the ``compare-<installer>`` artifact). Before the build's packages
+are uninstalled, ``tools/utils/sdk_usage_windows.py`` reports which packages
+of the MSYS2 environment (``$MINGW_PACKAGE_PREFIX-*``: MSYS2's and the
+package repository's) the extracted zip uses: those of the DLLs and programs that it
+bundles or imports (``ntldd``, matched with the files of ``pacman -Ql``),
+those whose data or static libraries the build uses, and those of the tools
+that the build scripts run, with their dependencies; every other package is
+listed with the chain of dependencies (``pacman -Qi``) that pulls it in from
+an explicitly installed one; the meta-packages, which have no files
+(``natron-build-deps-*``), are listed apart. The report goes into the job
+summary and the artifact ``sdk-usage-<name>``; it never fails the job. The
+job's other artifacts are the zip itself (so downloading it gives a zip that
+holds the portable zip) and the Setup.exe (``<name>-Setup``). The build runs
+in a short workspace path
 (``D:/nbw``; ``C:/nbw`` on ``windows-11-arm``, which has no ``D:`` drive),
 because of Windows' 260-character ``MAX_PATH``.
 
@@ -1127,7 +1156,13 @@ DMGs are never published:
 - *Runners.* The build runner is pinned (``macos-15``, never ``macos-latest``)
   and is at most one macOS release above the deployment target, with Xcode
   16.4 and its macOS 15.5 SDK (``XCODE_APP`` in ``macos_sdk_definition.sh``): building
-  for the previous macOS release is the well-supported case. When the
+  for the previous macOS release is the well-supported case. The SDK and DMG
+  jobs check it (``macos_sdk.sh check-runner``): they fail when the runner's
+  macOS or the Xcode's macOS SDK is more than one release above the
+  deployment target (after macOS 15 comes macOS 26), when that SDK is older
+  than the target or no longer accepts it (its ``MinimumDeploymentTarget``),
+  or when they can't read one of these versions; they check it before
+  downloading the SDK. When the
   deployment target moves, move the build runners and ``XCODE_APP`` with it,
   then rebuild the SDKs (``macos_sdk_build.yml``, mode ``scratch``) and pin
   them. The tests run on the latest

@@ -281,6 +281,34 @@ jobs:
           if-no-files-found: ignore
           retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
 
+      # The SDK packages (those of this MSYS2 environment: MSYS2's and the package repository's)
+      # that the zip uses (it bundles or links their DLLs, or the build runs their tools; read from
+      # the extracted zip of the checks above), and
+      # every other one with the chain of dependencies that pulls it in
+      # (tools/utils/sdk_usage_windows.py: ntldd, pacman -Ql and -Qi), into the job summary and an
+      # artifact. Before the packages are uninstalled. A report only, for now: it never fails the
+      # job (#2976).
+      - name: Report the SDK packages that the extracted zip uses
+        id: sdk-usage
+        continue-on-error: true
+        # a hang must not use up the job's time
+        timeout-minutes: 20
+        run: |
+          mkdir -p sdk-usage
+          report=sdk-usage/${{ steps.build.outputs.INSTALLER_NAME }}-sdk-usage.md
+          python3 -I tools/utils/sdk_usage_windows.py --package-prefix "${MINGW_PACKAGE_PREFIX}-" --output "$report" \
+              '${{ steps.build.outputs.INSTALLER_DIR }}/${{ steps.build.outputs.INSTALLER_NAME }}'
+          cat "$report" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the SDK usage report
+        if: ${{ !cancelled() && steps.sdk-usage.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: sdk-usage-${{ steps.build.outputs.INSTALLER_NAME }}
+          path: sdk-usage
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
+
       - name: Uninstall Natron dependencies
         run: |
           pacman -Rs --noconfirm ${MINGW_PACKAGE_PREFIX}-natron-build-deps-${SDK_FLAVOUR}
@@ -798,7 +826,7 @@ jobs:
         with:
           # the portable zips and the installers (win-installer's Natron-<version>-Windows-<arch> and
           # -Setup artifacts) and the test results (natron-tests' -tests and -unit_tests_failures
-          # artifacts), not compare-*
+          # artifacts), not compare-* or sdk-usage-*
           pattern: Natron-*-Windows-*
           path: assets
           merge-multiple: true
@@ -860,7 +888,8 @@ jobs:
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
         with:
-          # as the release job: the zips, the installers and the test results, not compare-*
+          # as the release job: the zips, the installers and the test results, not compare-* or
+          # sdk-usage-*
           pattern: Natron-*-Windows-*
           path: assets
           merge-multiple: true

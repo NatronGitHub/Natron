@@ -218,7 +218,8 @@ decision, 2026-11-18), and macOS 14 is the **distribution baseline**
 built on GitHub** (2026-11-28): GitHub has no macOS 14 runners, so the
 arm64 and x86_64 DMGs are built on its pinned ``macos-15`` and
 ``macos-15-intel`` runners with Xcode 16.4 (a build runner is at most one
-macOS release above the deployment target, and moves with it), with a
+macOS release above the deployment target, and moves with it; the SDK and
+DMG jobs fail otherwise), with a
 MacPorts and OSMesa SDK built for macOS 14.0 and pinned in
 ``tools/sdk-pins.txt`` (``macos_sdk_build.yml``, see :doc:`github-builds`). ``tools/tart`` is not part of
 the release path: its macOS 14 VMs validated the GitHub-built arm64 DMG once,

@@ -211,6 +211,7 @@ jobs:
       - name: Prepare the runner
         run: |
           "$SDK_TOOL" select-xcode
+          "$SDK_TOOL" check-runner
           "$SDK_TOOL" hide-homebrew
           # provision.sh's layout (tools/tart/tart-common.sh)
           mkdir -p ~/Documents/third_party
