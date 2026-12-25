@@ -2319,6 +2319,15 @@ ChoiceParam::setValueAtTime(int value,
     }
     recordForUndoGroup(knob);
     knob->setValueAtTime(time, value, ViewSpec::current(), dimension);
+    // A PyPlug or a Python project file, on a node whose input is not connected yet (a script connects the nodes
+    // after it sets their values): the index is that of the options for the connected inputs, which a layer menu
+    // doesn't have yet, so the keyframe keeps it when they come, as in Natron 2.5, not the option at it now.
+    KnobHolder* holder = knob->getHolder();
+    AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
+    if ( app && ( app->isCreatingPythonGroup() || app->getProject()->keepsKeysOfNonAnimatingKnobs() ) &&
+         (knob->getOptionRestoration() != KnobChoice::eOptionRestorationIndex) && knob->hasUnconnectedInput() ) {
+        knob->keepKeyframeIndex(dimension, time);
+    }
     notifyChosenByScript(knob, value);
 }
 

@@ -719,9 +719,21 @@ public:
      * Node::forgetSavedChoiceOptions(), and the plug-in's getClipPreferences action after it): a menu that keeps its
      * value (setKeepsValueOfMissingOption()) and whose options come from its inputs selects the option at its value
      * if its option is still missing, as Natron 2.5 rendered it, so that a save keeps that option; a value that is not
-     * an option gets the default; the menu no longer keeps its value.
+     * an option gets the default; the menu no longer keeps its value. The keyframes whose index a script kept
+     * (keepKeyframeIndex()), or an older file's keyframes on a node loaded without its input (forgetSavedOption()),
+     * follow their options again, and get the default if their index is not an option. If onceOptionsSet, only once
+     * the plug-in has set options while the node's inputs are connected (findAndSetOldChoice()): a plug-in may set
+     * them in another action than getClipPreferences.
      **/
-    void selectOptionAtKeptValue();
+    void selectOptionAtKeptValue(bool onceOptionsSet = false);
+
+    /**
+     * @brief The keyframe of dimension at time keeps its index when the options change, as Natron 2.5 kept every
+     * keyframe of a menu, until selectOptionAtKeptValue() on a node whose inputs are connected: for a keyframe that a
+     * PyPlug or a Python project sets by its index while an input of the node is not connected (ChoiceParam), whose
+     * index is that of the option of the plug-in's options for the connected inputs (a layer menu).
+     **/
+    void keepKeyframeIndex(int dimension, double time);
 
     /**
      * @brief index if it is the index of an option, else 0, the first option (for eOptionRestorationIndex: the main
@@ -1107,6 +1119,12 @@ private:
     bool _missingAtLoad = false;
     bool _appendsMissingOptionAtLoad = false; // setAppendsMissingOptionAtLoad()
     bool _keepsValueOfMissingOption = false; // setKeepsValueOfMissingOption(); protected by _entriesMutex
+    // a keyframe keeps its index (keepKeyframeIndex(), forgetSavedOption()) until selectOptionAtKeptValue(); protected
+    // by _entriesMutex
+    bool _hasKeptKeyframeIndices = false;
+    // findAndSetOldChoice() ran while the node's inputs were connected, since the last selectOptionAtKeptValue();
+    // protected by _entriesMutex
+    bool _optionsSetWithInputsConnected = false;
     // the last entry is the missing option that the load appended (appendMissingOptionAtLoad_locked()), and the value
     // that the load restored; protected by _entriesMutex
     bool _missingOptionAppendedAtLoad = false;

@@ -854,6 +854,48 @@ TEST(OfxChoiceRestore, LayerMenuLoadedWithoutItsInputKeepsTheSavedIndex)
     }
 }
 
+// The keyframe of an older file (Natron 2.5, which saves no option IDs for keyframes) of the layer menu of
+// LayerMenuLoadedWithoutItsInputKeepsTheSavedIndex, on Z (index 2), loaded without the input, keeps its index when the
+// input is connected after the load, and is on Z, as in Natron 2.5, which kept the index of every keyframe. Before, the
+// load forgot that the index was kept when it finished, and the input's options (X, Y, Z), which lack W (the option at
+// that index without the input), gave the keyframe the default (Y). The keyframe on X (index 0) is a guard.
+TEST(OfxChoiceRestore, KeyframeOfAnOlderFileLoadedWithoutItsInputKeepsItsIndex)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginChoiceRestore, kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.add( NatronTest::createNode(kNatronTestPluginGenerator) );
+    NodePtr node = nodes.add( NatronTest::createNode(kNatronTestPluginChoiceRestore) );
+    ASSERT_TRUE(generator && node);
+    ASSERT_TRUE( node->connectInput(generator, 0) );
+    {
+        KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("layers") );
+        ASSERT_TRUE( bool(knob) );
+        ASSERT_EQ( std::string("z"), knob->getEntry(2).id );
+        knob->setValueAtTime(1., 2, ViewSpec::all(), 0);
+        knob->setValueAtTime(5., 0, ViewSpec::all(), 0);
+    }
+    // (saved with its input: without it, the plug-in's options lack Z, and the keyframe has the default)
+    NodeSerializationPtr loaded = NatronTest::loadNode( NatronTest::withoutKeyframeIDs( NatronTest::saveNode(node) ) );
+    NodePtr restored = nodes.add( createNode(loaded) );
+    KnobChoicePtr knob = restored ? std::dynamic_pointer_cast<KnobChoice>( restored->getKnobByName("layers") ) : KnobChoicePtr();
+    ASSERT_TRUE( bool(knob) );
+    ASSERT_FALSE( restored->getInput(0) );
+    ASSERT_EQ( std::string("w"), knob->getEntry(2).id );
+    EXPECT_EQ( 2, knob->getValueAtTime(1.) );
+    ASSERT_TRUE( restored->connectInput(generator, 0) );
+    EXPECT_EQ( 2, knob->getValueAtTime(1.) );
+    EXPECT_EQ( std::string("z"), knob->getEntry( knob->getValueAtTime(1.) ).id );
+    EXPECT_EQ( 0, knob->getValueAtTime(5.) );
+    // the index is no longer kept: the keyframe follows Z, the default while the input is gone (#2624), Z again when
+    // it comes back (a kept index would stay at 2, W without the input)
+    restored->disconnectInput(0);
+    EXPECT_EQ( 1, knob->getValueAtTime(1.) );
+    ASSERT_TRUE( restored->connectInput(generator, 0) );
+    EXPECT_EQ( 2, knob->getValueAtTime(1.) );
+}
+
 // Regression test (https://github.com/NatronGitHub/openfx-misc/pull/834, whose layer menus kept a missing layer only
 // when the input lost it, not at a load): a layer menu whose plug-in keeps a missing selected option and says so
 // (keptLayers, with kNatronOfxParamPropChoiceKeepsMissingOption, as the Support library's keepMissingOption menus,
@@ -2241,9 +2283,10 @@ TEST(OfxChoiceRestore, PythonProjectOfLayerMenuGivesNoWarningBeforeItsInput)
 // loaded without its input (the options of its describe, X, Y, W, which it has fixed, and Z missing), then saved as a
 // Python project. The script writes the value by its index and its option Z, which the menu keeps: once the input is
 // connected, the value is on Z, as from the .ntp file. Before, the script wrote the option at the index of Z in the
-// describe (W), and the menu kept W after the input was connected. The keyframe is written by its index, which a
-// script can't give with its option: it gets W, the option at that index when the script runs, then the default (Y)
-// once the input is connected, whose layers don't have W (a known loss, python-projects.rst).
+// describe (W), and the menu kept W after the input was connected. The keyframe is written by its index, which the
+// script sets while the input is not connected: it keeps that index when the input's options come (ChoiceParam,
+// KnobChoice::keepKeyframeIndex()), as in Natron 2.5, so it is on Z too; it got the default (Y) before, the options
+// of the input lacking W, the option at the index when the script ran.
 TEST(OfxChoiceRestore, PythonProjectOfLayerMenuSavedWithoutItsInputKeepsTheOption)
 {
     if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginChoiceRestore, kNatronTestPluginGenerator }) ) {
@@ -2305,14 +2348,18 @@ TEST(OfxChoiceRestore, PythonProjectOfLayerMenuSavedWithoutItsInputKeepsTheOptio
         KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("layers") );
         ASSERT_TRUE( bool(knob) );
         ASSERT_TRUE( node->connectInput(generator, 0) );
-        if (animated) {
-            EXPECT_EQ( knob->getDefaultValue(0), knob->getValueAtTime(1.) );
-            EXPECT_EQ( std::string("y"), knob->getEntry( knob->getValueAtTime(1.) ).id );
-            continue;
+        EXPECT_EQ( 2, knob->getValueAtTime(1.) );
+        EXPECT_EQ( std::string("z"), knob->getEntry( knob->getValueAtTime(1.) ).id );
+        if (!animated) {
+            EXPECT_EQ( std::string("z"), knob->getActiveEntry().id );
+        } else {
+            // the index is no longer kept: the keyframe follows Z, the default while the input is gone (#2624), Z
+            // again when it comes back (a kept index would stay at 2, W without the input)
+            node->disconnectInput(0);
+            EXPECT_EQ( 1, knob->getValueAtTime(1.) );
+            ASSERT_TRUE( node->connectInput(generator, 0) );
+            EXPECT_EQ( 2, knob->getValueAtTime(1.) );
         }
-        EXPECT_EQ( 2, knob->getValue() );
-        EXPECT_EQ( std::string("z"), knob->getEntry(2).id );
-        EXPECT_EQ( std::string("z"), knob->getActiveEntry().id );
     }
 }
 

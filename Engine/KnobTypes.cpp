@@ -835,11 +835,32 @@ KnobChoice::setKeepsValueOfMissingOption(bool keep)
 }
 
 void
-KnobChoice::selectOptionAtKeptValue()
+KnobChoice::keepKeyframeIndex(int dimension,
+                              double time)
+{
+    const CurvePtr curve = getCurve(ViewIdx(0), dimension, true);
+    KeyFrame key;
+    if ( !curve || !curve->getKeyFrameWithTime(time, &key) ) {
+        return;
+    }
+    QMutexLocker k(&_entriesMutex);
+    // no option: remapKeyframeOptions() keeps the index (keyframeOptionID_locked())
+    setMissingKeyframeOption_locked(dimension, time, std::string(), (int)key.getValue(), false, false);
+    _hasKeptKeyframeIndices = true;
+}
+
+void
+KnobChoice::selectOptionAtKeptValue(bool onceOptionsSet)
 {
     {
+        // nothing to do for almost every menu, on each refresh of the node's metadata
         QMutexLocker k(&_entriesMutex);
-        if (!_keepsValueOfMissingOption) {
+        if (!_keepsValueOfMissingOption && !_hasKeptKeyframeIndices) {
+            return;
+        }
+        if (onceOptionsSet && !_optionsSetWithInputsConnected) {
+            // the plug-in hasn't set the options of the connected inputs yet: it may in another action (e.g. when it
+            // is told of the new input, after this refresh), and the kept indices are into those options
             return;
         }
     }
@@ -850,32 +871,60 @@ KnobChoice::selectOptionAtKeptValue()
     const int defaultIndex = getDefaultValue(0);
     const int value = isAnimated(0) ? -1 : getValue();
     int replacement = -1;
+    std::vector<std::pair<std::pair<int, double>, int> > keyReplacements; // ((dimension, time), index)
     {
         QMutexLocker k(&_entriesMutex);
-        if (!_keepsValueOfMissingOption) {
-            return;
-        }
-        _keepsValueOfMissingOption = false;
-        if ( isActiveEntryPresentInEntries_locked() || (value < 0) || _entries.empty() ) {
-            return;
-        }
-        if ( isOption_locked(value) ) {
-            // a menu whose options come from its inputs (a layer menu); a menu with fixed options keeps the option
-            // that the plug-in removed, as Natron 2.5 did, which a later version of the plug-in may add again
-            if (!_fixedOptions) {
-                _currentEntry = _entries[value];
+        _optionsSetWithInputsConnected = false;
+        if (_hasKeptKeyframeIndices) {
+            // the keyframes whose index was kept (keepKeyframeIndex(), forgetSavedOption()) follow their options
+            // again; an index that is not an option gets the default, as at a load (#2486)
+            _hasKeptKeyframeIndices = false;
+            for (std::size_t dim = 0; dim < _missingKeyframeOptions.size(); ++dim) {
+                std::map<double, MissingKeyframeOption>& missing = _missingKeyframeOptions[dim];
+                for (std::map<double, MissingKeyframeOption>::iterator it = missing.begin(); it != missing.end(); ) {
+                    if ( it->second.id.empty() && !it->second.provisional ) {
+                        if ( !_entries.empty() && !isOption_locked(it->second.index) ) {
+                            keyReplacements.push_back( std::make_pair( std::make_pair( (int)dim, it->first ),
+                                                                       replacementIndex_locked(defaultIndex, NULL) ) );
+                        }
+                        missing.erase(it++);
+                    } else {
+                        ++it;
+                    }
+                }
             }
-
-            return;
         }
-        // a kept value that is not an option, which the plug-in would read: the default, as at a load (#2486)
-        replacement = replacementIndex_locked(defaultIndex, NULL);
+        if (_keepsValueOfMissingOption) {
+            _keepsValueOfMissingOption = false;
+            if ( !isActiveEntryPresentInEntries_locked() && (value >= 0) && !_entries.empty() ) {
+                if ( isOption_locked(value) ) {
+                    // a menu whose options come from its inputs (a layer menu); a menu with fixed options keeps the
+                    // option that the plug-in removed, as Natron 2.5 did, which a later version of the plug-in may
+                    // add again
+                    if (!_fixedOptions) {
+                        _currentEntry = _entries[value];
+                    }
+                } else {
+                    // a kept value that is not an option, which the plug-in would read: the default, as at a load
+                    // (#2486)
+                    replacement = replacementIndex_locked(defaultIndex, NULL);
+                }
+            }
+        }
+    }
+    if ( (replacement < 0) && keyReplacements.empty() ) {
+        return;
     }
     // a restoration, as findAndSetOldChoice(): no instance-changed action
     RestoringValueScope restoring(this);
     blockValueChanges();
     beginChanges();
-    setValue(replacement);
+    if (replacement >= 0) {
+        setValue(replacement);
+    }
+    for (std::size_t i = 0; i < keyReplacements.size(); ++i) {
+        setValueAtTime(keyReplacements[i].first.second, keyReplacements[i].second, ViewSpec::all(), keyReplacements[i].first.first);
+    }
     unblockValueChanges();
     endChanges();
 }
@@ -905,9 +954,14 @@ KnobChoice::findAndSetOldChoice()
     const bool animated = isAnimated(0);
     // the missing option that stays the active entry, if the value becomes the default
     ChoiceOption missing;
+    // the plug-in sets the options of the connected inputs: selectOptionAtKeptValue() may follow
+    const bool inputsConnected = !hasUnconnectedInput();
     {
         QMutexLocker k(&_entriesMutex);
 
+        if (inputsConnected) {
+            _optionsSetWithInputsConnected = true;
+        }
         if ( !_currentEntry.id.empty() ) {
             ChoiceOption matched;
             // exactly: an option that the plug-in appends later, when it rebuilds its options one at a time, is
@@ -1943,6 +1997,14 @@ KnobChoice::forgetSavedOption(bool removeAppendedOption)
                         option.index = r.index;
                         replaced.push_back(r);
                     }
+                    ++it;
+                } else if ( option.id.empty() && inputNotConnected && isOption_locked(option.index) ) {
+                    // a keyframe of an older file, without its option ID, on a node whose input is not connected:
+                    // its index is into the options for the connected inputs, which it keeps until they come, as
+                    // Natron 2.5 kept it (keepKeyframeIndex(), selectOptionAtKeptValue()); an index that is not an
+                    // option gets the default now (#2486), below
+                    option.provisional = false;
+                    _hasKeptKeyframeIndices = true;
                     ++it;
                 } else {
                     if ( option.id.empty() ) {

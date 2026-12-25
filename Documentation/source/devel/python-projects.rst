@@ -238,7 +238,9 @@ Limitations
   written by option ID: a layer menu, for instance, doesn't have its options yet when the script sets
   them. A keyframe of a Choice parameter whose options have IDs and don't change, and whose option the
   menu doesn't have (the plug-in removed it, or a layer menu has the options of its plug-in's
-  description while its input is not connected), is written by its index. The value of such a menu is
+  description while its input is not connected), is written by its index. A keyframe that a script
+  sets by its index on a node whose input is not connected yet keeps that index when the options of
+  the input come. The value of such a menu is
   written by its index, then its option, which the menu keeps. A *.ntp* file also saves the option of
   each keyframe of a menu whose options have IDs, which the keyframe gets back when the options change.
 - A missing plug-in stops the load, where a *.ntp* file would load the rest of the project.
@@ -250,9 +252,7 @@ These losses are known:
   missing.
 - The option that a keyframe of a Choice parameter whose options have IDs and don't change had, when
   the menu doesn't have it (see above): the keyframe keeps its index, so it doesn't get its option
-  back if a later version of the plug-in adds it again. A keyframe of a layer menu saved while its
-  input is not connected gets the option of the description at its index, and the default once the
-  input is connected if the input's layers don't have that option.
+  back if a later version of the plug-in adds it again.
 
 Compatibility
 -------------

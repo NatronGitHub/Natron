@@ -1835,6 +1835,8 @@ OfxEffectInstance::onInputChanged(int inputNo)
         InstanceChangedBracket_RAII bracket(this, kOfxChangeUserEdited, ViewIdx(0), 0);
         _imp->effect->clipInstanceChangedAction(clip->getName(), kOfxChangeUserEdited, time, scale);
     }
+    // a plug-in may set the options of a menu from the new input here, after the refresh of its metadata
+    selectOptionsAtKeptValues();
 }
 
 // The kOfxPropChangeReason of the kOfxActionInstanceChanged actions after a project load, and after a paste, a clone, a
@@ -2068,19 +2070,28 @@ OfxEffectInstance::getPreferredMetadata(NodeMetadata& metadata)
         ///metadata object
         stat = _imp->effect->getClipPreferences_safe(metadata, &_imp->outputFormatFromPlugin);
     }
-    if ( !getApp()->getProject()->isLoadingProject() ) {
-        // the plug-in has set the options of its connected inputs: a menu of an older project that kept its value
-        // selects the option at it (the load does it when it has finished, Node::forgetSavedChoiceOptions())
-        const KnobsVec& knobs = getKnobs();
-        for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
-            KnobChoice* choice = dynamic_cast<KnobChoice*>( it->get() );
-            if (choice) {
-                choice->selectOptionAtKeptValue();
-            }
-        }
-    }
+    selectOptionsAtKeptValues();
 
     return stat;
+}
+
+void
+OfxEffectInstance::selectOptionsAtKeptValues()
+{
+    if ( getApp()->getProject()->isLoadingProject() ) {
+        // the load does it when it has finished (Node::forgetSavedChoiceOptions())
+        return;
+    }
+    // once the plug-in has set the options of its connected inputs (in its getClipPreferences action, or when it is
+    // told of an input, onInputChanged()): a menu of an older project that kept its value selects the option at it,
+    // and the keyframes whose index was kept follow their options again
+    const KnobsVec& knobs = getKnobs();
+    for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+        KnobChoice* choice = dynamic_cast<KnobChoice*>( it->get() );
+        if (choice) {
+            choice->selectOptionAtKeptValue(true);
+        }
+    }
 }
 
 StatusEnum
