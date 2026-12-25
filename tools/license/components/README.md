@@ -81,7 +81,7 @@ Natron binaries include components from the following libraries:
 * webp (Modified BSD) https://developers.google.com/speed/webp (used by openfx-io via OpenImageIO) 
 * libjxl (Modified BSD, with a patent grant) https://github.com/libjxl/libjxl (used by openfx-io via OpenImageIO)
 * Highway (Apache 2.0 or Modified BSD) https://github.com/google/highway (used by openfx-io via libjxl)
-* Brotli (MIT) https://github.com/google/brotli (used by openfx-io via libjxl)
+* Brotli (MIT) https://github.com/google/brotli (used by openfx-io via libjxl, and by openfx-arena via poppler)
 * libultrahdr (MIT and Apache 2.0, with Adobe's gain map licence notice and the BSD-3-Clause modp_b64) https://github.com/google/libultrahdr (used by openfx-io via OpenImageIO)
 * HDF5 (Modified BSD) https://www.hdfgroup.org/HDF5 (used by openfx-io via OpenImageIO) 
 * Field3D (Modified BSD) https://github.com/imageworks/Field3D (used by openfx-io via OpenImageIO) 
