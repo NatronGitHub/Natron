@@ -355,6 +355,16 @@ Gui::loadStyleSheet()
                                    .arg( qcolor_to_qstring(altCol) ) // %10 = altered text color
                                    .arg( qcolor_to_qstring(lightSelCol) ); // %11 = mouse over selection color
         if ( styleSheet != qApp->styleSheet() ) {
+            // Qt applies a changed application stylesheet (QStyleSheetStyle::repolish(QApplication*)) by
+            // polishing each widget once for itself and once more for each widget that contains it: the 6000
+            // widgets of the Preferences window, nested up to 20 deep, were polished 6 times each on average,
+            // which took seconds. Removing the stylesheet, then setting the new one, goes twice through
+            // QApplication::setStyle(), which polishes each widget once, and a few times more the widgets inside
+            // a widget with a stylesheet of its own: about 2.5 times per widget on average. Nothing is painted in
+            // between.
+            if ( !qApp->styleSheet().isEmpty() ) {
+                qApp->setStyleSheet( QString() );
+            }
             qApp->setStyleSheet(styleSheet);
         }
     } else {

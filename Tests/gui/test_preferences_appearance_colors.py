@@ -3,12 +3,16 @@
 # - The colour selector makes one change per mouse move: the changes made in one pass of the event loop restyle
 #   every widget once, at the next pass, with the last colour. Restyling takes seconds with the Preferences
 #   window open (thousands of widgets), so restyling for each change made a click take seconds.
+# - A restyle restyles each widget a few times, not once more for each widget that contains it (as Qt's own
+#   update of a changed application stylesheet does), and the windows look the same after it.
 # - Changes that give the same stylesheet (a colour changed and set back) restyle nothing.
 # - The colours read when the widgets paint (curve editor, timeline...) and those of the Script Editor change
 #   no stylesheet colour: they restyle nothing either, and apply all the same (the timeline paints again, the
 #   Script Editor highlights its text and its current line in the new colours).
 # - The Expression colour (the background of a parameter driven by an expression) is one of the colours of the
 #   application stylesheet: changing it gives the stylesheet its new value, as the other stylesheet colours do.
+import time
+
 import NatronGuiTest
 from natrontest import *
 
@@ -41,7 +45,7 @@ def restore(name, rgb_values):
 
 
 class Events(QtCore.QObject):
-    """Counts the events of one type that a widget gets."""
+    """Counts the events of one type that the object it filters gets (every object's, for the application)."""
 
     def __init__(self, event_type):
         super(Events, self).__init__()
@@ -81,12 +85,49 @@ changes = Events(QtCore.QEvent.StyleChange)  # the restyles (Qt sends it when th
 window.installEventFilter(changes)
 sunken = values("sunken")
 
+
+def window_images():
+    """The images of the Preferences window and of the main window."""
+    wait_idle()
+    mains = [w for w in top_level_widgets() if w.isVisible() and w.metaObject().className() == "Natron::Gui"]
+    check(len(mains) == 1, "main windows: %d" % len(mains))
+    return [w.grab().toImage() for w in (window, mains[0])]
+
+
+# a restyle removes the stylesheet and sets the new one: after a change of a colour and back, the Preferences window
+# looks as it did when first styled (when it opened), and the main window as it did before (not as at startup:
+# its image changes between startup and here with Qt's own restyle too)
+first = window_images()
+set_color("sunken", 30, 31, 32)
+wait_idle()
+restore("sunken", sunken)
+for name, before, after in zip(("Preferences", "main"), first, window_images()):
+    check(before.size() == after.size(), "the %s window is %s, was %s" % (name, after.size(), before.size()))
+    check(before == after, "the %s window looks different after a colour change and back" % name)
+
 # one change: the window is restyled, and the stylesheet has the colour
+changes.count = 0
 set_color("sunken", 30, 31, 32)
 wait_idle()
 once = changes.count
 check(once > 0, "a change of the Sunken colour didn't restyle the Preferences window")
 check(rgb(30, 31, 32) in qapp.styleSheet(), "the stylesheet doesn't have the new Sunken colour")
+
+# a restyle restyles each widget a few times, not once more for each widget that contains it: Qt's update of a
+# changed application stylesheet did, and the widgets of the Preferences window are nested up to 20 deep, which
+# gave about 6 restyles per widget (36000 for 6000 widgets) and seconds per change. Removing the stylesheet and
+# setting the new one restyles most widgets twice, and those in a widget with a stylesheet of its own a few times
+# more: about 2.5 per widget on average.
+all_changes = Events(QtCore.QEvent.StyleChange)
+qapp.installEventFilter(all_changes)
+start = time.monotonic()
+set_color("sunken", 33, 34, 35)
+wait_idle()
+seconds = time.monotonic() - start
+qapp.removeEventFilter(all_changes)
+widgets = len(all_widgets())
+print("one restyle: %d widgets, %d restyles of a widget, %.2f s" % (widgets, all_changes.count, seconds))
+check(all_changes.count <= 3 * widgets, "one restyle restyled %d widgets %d times" % (widgets, all_changes.count))
 
 # 20 changes in one pass of the event loop, as a drag in the colour selector queues them: restyled once, after
 changes.count = 0

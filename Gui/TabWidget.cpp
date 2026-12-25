@@ -1484,6 +1484,16 @@ TabBar::mousePressEvent(QMouseEvent* e)
     QTabBar::mousePressEvent(e);
 }
 
+QSize
+TabBar::minimumSizeHint() const
+{
+    // QTabBar's minimum, with scroll buttons, is the width of its two scroll buttons plus 75 pixels, wider than one or
+    // two tabs; the layout then made the bar that wide, and its tabs expanded to fill it. That width came from the size
+    // hint that the hidden scroll buttons cached, which a restyle may leave at the default style's (Gui::loadStyleSheet()
+    // clears the stylesheet before setting it): never more than the tabs need, which follow the stylesheet
+    return QTabBar::minimumSizeHint().boundedTo( sizeHint() );
+}
+
 void
 TabBar::leaveEvent(QEvent* e)
 {
