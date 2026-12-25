@@ -12,9 +12,11 @@ section such as:
     #### New features
     - Python: `Effect.foo()` does bar. #1234
 
-or with "none" when the PR needs no entry. The lines are grouped under
-headings ("Heading:" lines or "#### Heading" sub-headings; a "### Heading"
-or "**Heading**" line only if it is a known heading) that name the
+or with "none" when the PR needs no entry (a reason may follow, in
+parentheses, or after a colon on a line without a bullet). The lines
+are grouped under headings ("Heading:" lines or "#### Heading"
+sub-headings; a "### Heading" or "**Heading**" line only if it is a
+known heading) that name the
 "### Heading" sections of the topmost version of CHANGELOG.md (for 2.6.0:
 New features, Known issues, Changes, Plugins), compared without regard to
 case. HEADING_ALIASES are other names of these headings (e.g. "Fixes"), and
@@ -38,7 +40,9 @@ parsed are reported.
 
 Natron's CHANGELOG.md also lists the plug-in repositories' changes: --extra-repo
 collects their merged PRs too (base branch master by default). Their lines
-go to the Plugins section unless they name another heading; a bare "#NNN"
+go to the Plugins section, those under Changes or New features (or an
+alias, such as Fixed or Added) too; their Known issues lines stay under Known
+issues, and a heading that CHANGELOG.md doesn't have is reported. A bare "#NNN"
 in them becomes "<repo>#NNN" (e.g. "openfx-io#343"; a Natron reference is
 written "Natron#NNN" there), and a line with no reference gets
 " (<repo>#<PR number>)" appended.
@@ -104,7 +108,10 @@ _COLON_HEADING_RE = re.compile(r'^(?:\*\*)?(?P<name>[^-*#\s][^:]*?):(?:\*\*)?$')
 _BOLD_HEADING_RE = re.compile(r'^\*\*(?P<name>[^*:]+)\*\*$')
 _LEVEL3_HEADING_RE = re.compile(r'^###\s+(?P<name>.+?)\s*#*$')
 _BULLET_RE = re.compile(r'^[-*]\s+(?P<text>\S.*)$')
-_NONE_RE = re.compile(r'^(?:[-*]\s+)?none\.?$', re.IGNORECASE)
+# "none", optionally with its reason: "none (tests only)", "none: tests only".
+# The colon form has no bullet: "- None: ..." is a line about an option None.
+_NONE_RE = re.compile(
+    r'^(?:(?:[-*]\s+)?none(?:\.|\s*\(.*\)\.?)?|none:\s.*)$', re.IGNORECASE)
 _FENCE_RE = re.compile(r'^\s*(```|~~~)')
 # The line that ends every PR description, after its CHANGELOG section
 # (guidelines.rst, "Commits"): not a CHANGELOG line.
@@ -133,6 +140,10 @@ HEADING_ALIASES = {
     'behavior changes': 'Changes',
     'plug-ins': PLUGINS_HEADING,
 }
+# The headings whose lines go to the Plugins section when a plug-in
+# repository's PR names them: a plug-in's change or new feature is listed
+# with its plug-in. Its known issues stay under Known issues.
+_PLUGIN_REPO_TO_PLUGINS = ('changes', 'new features')
 
 
 @dataclasses.dataclass
@@ -615,7 +626,9 @@ def collect(prs: Sequence[PullRequest], changelog: str,
         for entry in section.entries:
             text = with_reference(entry.text, pr.repo, pr.number)
             heading = entry.heading
-            if heading is None and pr.repo != MAIN_REPO:
+            if pr.repo != MAIN_REPO and (
+                    heading is None or
+                    heading.casefold() in _PLUGIN_REPO_TO_PLUGINS):
                 heading = PLUGINS_HEADING
             if heading is None:
                 problems.append(Problem(pr.label,

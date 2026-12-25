@@ -71,6 +71,27 @@ class ParseTest(unittest.TestCase):
         self.assertTrue(section.none)
         self.assertEqual(section.entries, [])
 
+    def test_none_with_a_reason(self):
+        for line in ('none (tests only)', 'None (both bugs are in weekly '
+                     'builds only).', 'none: tests only', '- none (CI)'):
+            with self.subTest(line=line):
+                section = cc.parse_changelog_section(
+                    f'### CHANGELOG\n\n{line}\n\nAssisted-by: X/Y\n')
+                self.assertTrue(section.none)
+                self.assertEqual(section.unparsed, [])
+        # A line about an option named None is a line, not "none".
+        section = cc.parse_changelog_section(
+            '### CHANGELOG\nPlugins:\n- None: an option.\n')
+        self.assertFalse(section.none)
+        self.assertEqual(len(section.entries), 1)
+        # A line that only starts with the word is not "none".
+        section = cc.parse_changelog_section(
+            '### CHANGELOG\nChanges:\n- None of the nodes crash. #5\n'
+            'nonexistent\n')
+        self.assertFalse(section.none)
+        self.assertEqual(section.unparsed, ['nonexistent'])
+        self.assertEqual(len(section.entries), 1)
+
     def test_missing(self):
         self.assertFalse(
             cc.parse_changelog_section(_read('pr_missing.md')).found)
@@ -323,6 +344,28 @@ class InsertTest(unittest.TestCase):
         bot = cc.PullRequest(cc.MAIN_REPO, 7, 'Bump x.', '2026-11-24T12:00:00Z',
                              ('dependencies',))
         self.assertEqual(cc.collect([bot], old, cc.INTERNAL_LABELS)[1], [])
+
+    def test_plugin_repo_changes_and_features_go_to_plugins(self):
+        body = ('### CHANGELOG\nFixed:\n- ReadFFmpeg: a fix.\n'
+                '#### New features\n- WriteFFmpeg: a feature.\n'
+                'Known issues:\n- ReadFFmpeg: an issue.\n'
+                'Build:\n- x86-64-v2.\n')
+        pr = cc.PullRequest('NatronGitHub/openfx-io', 3, body,
+                            '2026-11-24T10:00:00Z')
+        new, problems = cc.collect([pr], _read('CHANGELOG.md'))
+        plugins = new.split('### Plugins', 1)[1].split('\n## ', 1)[0]
+        self.assertIn('- ReadFFmpeg: a fix. (openfx-io#3)', plugins)
+        self.assertIn('- WriteFFmpeg: a feature. (openfx-io#3)', plugins)
+        self.assertNotIn('an issue', plugins)
+        self.assertIn('- ReadFFmpeg: an issue. (openfx-io#3)',
+                      new.split('### Known issues', 1)[1].split('### ', 1)[0])
+        self.assertEqual([(p.pr, p.message.split(':')[0]) for p in problems],
+                         [('openfx-io#3', 'heading "Build" is not a section '
+                           'of the topmost version of CHANGELOG.md')])
+        # A Natron PR's Changes stay in Changes.
+        natron = cc.PullRequest(cc.MAIN_REPO, 4, body, '2026-11-24T10:00:00Z')
+        new, _ = cc.collect([natron], _read('CHANGELOG.md'))
+        self.assertNotIn('a fix', new.split('### Plugins', 1)[1])
 
     def test_unknown_heading_line_shared_by_two_prs(self):
         # The same line (with its own reference, so no PR number is added)
