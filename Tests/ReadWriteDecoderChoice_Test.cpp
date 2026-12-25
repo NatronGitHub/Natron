@@ -686,7 +686,10 @@ TEST(ReadWriteDecoderChoice, HandWrittenPythonProjectReadsItsFiles)
     }
     ASSERT_TRUE( QFile::copy( dataDir() + QString::fromUtf8(kMovie), dir + QString::fromUtf8(kMovie) ) );
     // The colorspace that the script sets: one of the OCIO config's that is neither the movie's nor the Read's default,
-    // XYZ if the config has it (blender); the package builds run the tests with nuke-default, which has none (#2427).
+    // XYZ if the config has it (blender); the package builds run the tests with nuke-default, which has none (#2427),
+    // or with no OCIO in the environment, and then with Natron's own config. A colorspace that the Read names
+    // otherwise is left out: that of a role, which the Read names by the role (natron's Utility - Raw Data is
+    // "default"), whatever the script sets, so that the test depends on no OCIO config.
     std::string colorspaceName, colorspaceEntry;
     {
         project->resetProject();
@@ -698,6 +701,7 @@ TEST(ReadWriteDecoderChoice, HandWrittenPythonProjectReadsItsFiles)
         const std::vector<ChoiceOption> entries = menu->getEntries_mt_safe();
         const int movieIndex = menu->getValue();
         const int defaultIndex = menu->getDefaultValue(0);
+        const std::string movieName = movieColorspace->getValue();
         for (int i = 0; i < static_cast<int>( entries.size() ); ++i) {
             // the id is "family/name" if the colorspace has a family: skip the ids where the name can't be told
             // from the family (more than one '/')
@@ -707,13 +711,18 @@ TEST(ReadWriteDecoderChoice, HandWrittenPythonProjectReadsItsFiles)
                 continue;
             }
             const std::string csname = (slash == std::string::npos) ? id : id.substr(slash + 1);
-            if ( colorspaceEntry.empty() || (csname == "XYZ") ) {
+            if ( !colorspaceEntry.empty() && (csname != "XYZ") ) {
+                continue;
+            }
+            // the Read keeps that name, and its menu shows that entry
+            movieColorspace->setValue(csname);
+            if ( (movieColorspace->getValue() == csname) && (menu->getActiveEntry().id == id) ) {
                 colorspaceName = csname;
                 colorspaceEntry = id;
             }
         }
         ASSERT_FALSE( colorspaceEntry.empty() ) << "the OCIO config has no colorspace that the test can set";
-        ASSERT_NE( movieColorspace->getValue(), colorspaceName );
+        ASSERT_NE(movieName, colorspaceName);
     }
     const std::string body =
         "\n"

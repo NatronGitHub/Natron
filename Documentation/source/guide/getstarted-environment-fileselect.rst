@@ -78,8 +78,20 @@ on Windows ``\`` becomes ``/``. A path with ``..`` is saved as it is written,
 and no path is saved through a project path, or the folder of a project, that
 is written with ``..``: on macOS and Linux, after a symbolic link to a folder,
 ``..`` is the parent of the folder the link points to, which the system finds.
-Symbolic links are not followed: a path written through a symbolic link, or
-with another letter case, stays a full path.
+A path in such a folder as written stays as written, even through a symbolic
+link (a link to a version folder, such as ``[Project]/latest/a.exr``, or to a
+folder outside the project). A path that is not in the folder as written, but
+is in it once the symbolic links of both are followed (the folder of the
+project reached through a link, and a path chosen through the folder the link
+points to, or the other way round), is saved through the project path too,
+written after the folder as it was chosen. **Make absolute** keeps the
+symbolic links of the path as written, so **Make relative to project** gives
+it back. On Windows, symbolic links to folders (``mklink /D``) are followed,
+but junctions (``mklink /J``) are not: a path through a junction is saved
+through a project path only as written. A path written with another letter
+case than the folder stays a full path on Linux and Windows; on macOS, whose
+disks ignore letter case by default, it is saved through the project path when
+the folder exists.
 
 Favorites
 ---------

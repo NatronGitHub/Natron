@@ -4495,6 +4495,171 @@ isInFolder(const std::string& str,
     return last == '/' || last == '\\' || next == '/' || next == '\\';
 }
 
+// The length of the root of the path (with "/" separators): 3 for "C:/", 1 for "/", the length of "//server/share"
+// for a share; the walks up the path stop there (on Windows, "/" is the root of the current drive).
+static int
+rootLength(const QString& path)
+{
+    if ( path.startsWith( QString::fromUtf8("//") ) ) {
+        const int server = path.indexOf(QLatin1Char('/'), 2);
+        const int share = (server < 0) ? -1 : path.indexOf(QLatin1Char('/'), server + 1);
+
+        return (share < 0) ? path.size() : share;
+    }
+    if ( (path.size() >= 3) && (path[1] == QLatin1Char(':')) && (path[2] == QLatin1Char('/')) ) {
+        return 3;
+    }
+
+    return 1;
+}
+
+// The file (absolute, without "..") through the first of its folders as written, from its root (the file itself last),
+// that is one of the folders (absolute, with their symbolic links resolved) or in one once its own links are resolved
+// (QFileInfo::canonicalFilePath()): that folder resolved, then the rest of the file as written, so that a link after
+// it stays as written ([Project]/latest/a.exr, not [Project]/v002/a.exr; [Project]/plates/a.exr for a link out of the
+// folder); empty if there is none. A file to write in folders that don't exist yet goes through its deepest existing
+// folder: the walk stops at the first folder that doesn't exist, in which no existing folder can be. Each folder of
+// the file is resolved once, whatever the number of folders. A file with ".." is not resolved: the save keeps it as
+// written, and after a link ".." is the parent of the link's target on macOS and Linux, but removed as text on
+// Windows.
+static QString
+resolvedIntoFolders(const QString& file,
+                    const std::vector<std::string>& canonicalFolders)
+{
+    if ( canonicalFolders.empty() || !QDir::isAbsolutePath(file) || Project::hasParentFolderName( file.toStdString() ) ) {
+        return QString();
+    }
+    const QString written = QDir::fromNativeSeparators(file);
+    const int root = rootLength(written);
+    for (int end = written.indexOf(QLatin1Char('/'), root); ; end = written.indexOf(QLatin1Char('/'), end + 1) ) {
+        const QString ancestor = (end < 0) ? written : written.left(end);
+        const QString resolved = QFileInfo(ancestor).canonicalFilePath();
+        if ( resolved.isEmpty() ) {
+            return QString();
+        }
+        const std::string resolvedAncestor = resolved.toStdString();
+        for (std::vector<std::string>::const_iterator it = canonicalFolders.begin(); it != canonicalFolders.end(); ++it) {
+            if ( isInFolder(resolvedAncestor, *it) ) {
+                const QString after = (end < 0) ? QString() : written.mid(end + 1);
+
+                return ( after.isEmpty() || resolved.endsWith( QLatin1Char('/') ) ) ? resolved + after : resolved + QLatin1Char('/') + after;
+            }
+        }
+        if (end < 0) {
+            return QString();
+        }
+    }
+}
+
+#ifndef __NATRON_WIN32__
+// The file (absolute) with its folders up to its last ".." resolved (QFileInfo::canonicalFilePath()), as the
+// system finds them (after a symbolic link to a folder, ".." is the parent of its target), and the rest as written
+// (a file not written yet, a sequence's pattern, a link after the ".."); unchanged if those folders don't exist
+static QString
+withParentFolderNamesResolved(const QString& file)
+{
+    const QString written = QDir::fromNativeSeparators(file);
+    int end = -1;
+    const QString parent = QString::fromUtf8("..");
+    for (int dots = written.indexOf(parent); dots >= 0; dots = written.indexOf(parent, dots + 1) ) {
+        const bool starts = (dots == 0) || (written[dots - 1] == QLatin1Char('/'));
+        const bool ends = (dots + 2 == written.size()) || (written[dots + 2] == QLatin1Char('/'));
+        if (starts && ends) {
+            end = dots + 2;
+        }
+    }
+    if (end < 0) {
+        return file;
+    }
+    const QString resolved = QFileInfo( written.left(end) ).canonicalFilePath();
+    if ( resolved.isEmpty() ) {
+        return file;
+    }
+
+    return resolved + written.mid(end); // the rest starts with its separator, or is empty
+}
+#endif
+
+// The folder (absolute) with its symbolic links resolved, empty if it is relative or doesn't exist
+static std::string
+canonicalFolderOf(const std::string& folder)
+{
+    const QString path = QString::fromUtf8( folder.c_str() );
+
+    return QDir::isAbsolutePath(path) ? QFileInfo(path).canonicalFilePath().toStdString() : std::string();
+}
+
+#ifndef __NATRON_WIN32__
+// A folder (absolute, without "..") that doesn't exist yet, through its deepest existing folder with its symbolic
+// links resolved, then the rest as written; empty if no folder of it exists
+static std::string
+canonicalMissingFolderOf(const std::string& folder)
+{
+    const QString written = QDir::fromNativeSeparators( QString::fromUtf8( folder.c_str() ) );
+    if ( !QDir::isAbsolutePath(written) || Project::hasParentFolderName( written.toStdString() ) ) {
+        return std::string();
+    }
+    const int root = rootLength(written);
+    for (int slash = written.lastIndexOf( QLatin1Char('/') ); slash >= root - 1 && slash > 0;
+         slash = written.lastIndexOf(QLatin1Char('/'), slash - 1) ) {
+        const QString resolved = QFileInfo( written.left( std::max(slash, root) ) ).canonicalFilePath();
+        if ( !resolved.isEmpty() ) {
+            const QString rest = written.mid(slash + 1);
+
+            return ( resolved.endsWith( QLatin1Char('/') ) ? resolved + rest : resolved + QLatin1Char('/') + rest ).toStdString();
+        }
+    }
+
+    return std::string();
+}
+
+// The file (absolute, '/' separators) from its longest folder shared with the folder (absolute, matched on whole
+// folder names, as written), resolved (QFileInfo::canonicalFilePath(), or canonicalMissingFolderOf()), then the rest
+// of the file as written; empty if that folder resolves to nothing. The shared folder is a prefix of the file, so
+// resolving it names the same file.
+static QString
+fromSharedFolderResolved(const QString& folder,
+                         const QString& file)
+{
+    const QStringList folderNames = folder.split( QLatin1Char('/') );
+    const QStringList fileNames = file.split( QLatin1Char('/') );
+    int shared = 0;
+    while ( (shared < folderNames.size()) && (shared < fileNames.size() - 1) && (folderNames[shared] == fileNames[shared]) ) {
+        ++shared;
+    }
+    if (shared == 0) {
+        return QString();
+    }
+    QString sharedFolder = QStringList( folderNames.mid(0, shared) ).join( QLatin1Char('/') );
+    if ( sharedFolder.isEmpty() ) {
+        sharedFolder = QString::fromUtf8("/");
+    }
+    QString resolved = QFileInfo(sharedFolder).canonicalFilePath();
+    if ( resolved.isEmpty() ) {
+        resolved = QString::fromStdString( canonicalMissingFolderOf( sharedFolder.toStdString() ) );
+    }
+    if ( resolved.isEmpty() ) {
+        return QString();
+    }
+    const QString rest = QStringList( fileNames.mid(shared) ).join( QLatin1Char('/') );
+
+    return resolved.endsWith( QLatin1Char('/') ) ? resolved + rest : resolved + QLatin1Char('/') + rest;
+}
+#endif
+
+// The rest of path (in folder, both in the same form) after folder, without its first separator (empty for the folder)
+static std::string
+pathAfterFolder(const std::string& path,
+                const std::string& folder)
+{
+    std::string rest = path.substr( folder.size() );
+    if ( !rest.empty() && ( (rest[0] == '/') || (rest[0] == '\\') ) ) {
+        rest.erase(0, 1);
+    }
+
+    return rest;
+}
+
 void
 Project::findReplaceVariable(const std::map<std::string, std::string>& env,
                              std::string& str)
@@ -4514,6 +4679,49 @@ Project::findReplaceVariable(const std::map<std::string, std::string>& env,
         replaceStr += longestName;
         replaceStr += ']';
         str.replace(0, longestVar.size(), replaceStr);
+
+        return;
+    }
+    // in no folder as written: the folders and str with their symbolic links resolved (a project saved through a
+    // relative path, whose folder is made absolute from the working directory, which the system gives with its links
+    // resolved, and a file typed through a link to it); str through its first folder that is in one of them once
+    // resolved, then the same match: the longest folder
+    const QString file = QString::fromUtf8( str.c_str() );
+    if ( !QDir::isAbsolutePath(file) || hasParentFolderName(str) ) {
+        return; // a relative path or a URI is in no folder; a path with ".." is matched only as written
+    }
+    std::vector<std::string> names, values, canonicalFolders;
+    for (std::map<std::string, std::string>::const_iterator it = env.begin(); it != env.end(); ++it) {
+        const std::string canonicalFolder = canonicalFolderOf(it->second);
+        if ( !canonicalFolder.empty() ) {
+            names.push_back(it->first);
+            values.push_back(it->second);
+            canonicalFolders.push_back(canonicalFolder);
+        }
+    }
+    const std::string resolved = resolvedIntoFolders(file, canonicalFolders).toStdString();
+    if ( resolved.empty() ) {
+        return;
+    }
+    std::size_t longest = canonicalFolders.size();
+    for (std::size_t i = 0; i < canonicalFolders.size(); ++i) {
+        if ( ( (longest == canonicalFolders.size()) || ( canonicalFolders[i].size() > canonicalFolders[longest].size() ) ) &&
+             isInFolder(resolved, canonicalFolders[i]) ) {
+            longest = i;
+        }
+    }
+    if ( longest == canonicalFolders.size() ) {
+        return;
+    }
+    const std::string rest = pathAfterFolder(resolved, canonicalFolders[longest]);
+    const std::string& value = values[longest];
+    str = '[' + names[longest] + ']';
+    if ( !rest.empty() ) {
+        const char last = value[value.size() - 1];
+        if ( (last != '/') && (last != '\\') ) {
+            str += '/'; // unless the folder as written ends with the separator ([Shots]a.exr)
+        }
+        str += rest;
     }
 }
 
@@ -4534,14 +4742,48 @@ Project::makeRelativeToVariable(const std::string& varName,
             relative.erase(0, 1); // the separator
         }
     } else {
-        QDir dir( QString::fromUtf8( varValue.c_str() ) );
-        const QString relativePath = dir.relativeFilePath( QString::fromUtf8( str.c_str() ) );
-        if ( QDir::isAbsolutePath(relativePath) ) {
-            return; // another drive or share (Windows): there is no path from the folder
-        }
-        relative = relativePath.toStdString();
-        if (relative == ".") {
-            relative.clear();
+        QString folder = QString::fromUtf8( varValue.c_str() );
+        QString file = QString::fromUtf8( str.c_str() );
+        const std::string canonicalFolder = canonicalFolderOf(varValue);
+        const std::string resolved = canonicalFolder.empty() ? std::string() :
+                                     resolvedIntoFolders( file, std::vector<std::string>(1, canonicalFolder) ).toStdString();
+        if ( !resolved.empty() ) {
+            relative = pathAfterFolder(resolved, canonicalFolder);
+        } else {
+#ifndef __NATRON_WIN32__
+            // both resolved: on macOS and Linux, after a link to a folder, ".." is the parent of its target, so the
+            // path from the folder as written named another file when the link and its target are at another depth
+            // (link2/p for link2 -> real gave [Project]/../../../store/a.exr for store/a.exr, the parent of the root),
+            // and the path from the folder resolved to the file as written went through the root when a link is in
+            // the folders they share (/tmp/a.exr from /tmp/p, /tmp -> /private/tmp). So the path goes from the
+            // folder resolved (a folder that doesn't exist yet through its deepest existing folder) to the file
+            // through the folder that both share as written, resolved, then the rest of the file as written, which
+            // keeps its own links. A file with "..", which QDir::relativeFilePath() would remove as text, first has
+            // its folders up to its last ".." resolved, as the system finds them ([Project]/../a.exr through the
+            // link cur -> real/p is real/a.exr, also for a file not written yet or a sequence's pattern); when those
+            // folders don't exist, its ".." is read as text. Windows removes "name\.." as text, so there the path
+            // from the folder as written names the file.
+            const std::string resolvedFolder = canonicalFolder.empty() ? canonicalMissingFolderOf(varValue) : canonicalFolder;
+            if ( !resolvedFolder.empty() ) {
+                const QString writtenFolder = QDir::fromNativeSeparators(folder);
+                folder = QString::fromStdString(resolvedFolder);
+                if ( hasParentFolderName(str) ) {
+                    file = withParentFolderNamesResolved(file);
+                }
+                const QString through = fromSharedFolderResolved( writtenFolder, QDir::fromNativeSeparators(file) );
+                if ( !through.isEmpty() ) {
+                    file = through;
+                }
+            }
+#endif
+            const QString relativePath = QDir(folder).relativeFilePath(file);
+            if ( QDir::isAbsolutePath(relativePath) ) {
+                return; // another drive or share (Windows): there is no path from the folder
+            }
+            relative = relativePath.toStdString();
+            if (relative == ".") {
+                relative.clear();
+            }
         }
     }
     // the folder itself is the bare variable
@@ -4566,14 +4808,12 @@ Project::fixFilePath(const std::string& projectPathName,
         return false;
     }
 
-    canonicalizePath(filePath);
-    // also a file that doesn't exist, which canonicalizePath() leaves as it is: with [Project] = "/p/." (a project saved
-    // through "/p/./a.ntp"), "[Project]/b.exr" is "/p/b.exr", not "/p/./b.exr", which would be saved as "[Project]/./b.exr";
-    // but not a path with "..", which the system resolves after a symbolic link, as 2.5 left it
-    const QString expanded = QString::fromUtf8( filePath.c_str() );
-    if ( QDir::isAbsolutePath(expanded) && !hasParentFolderName(filePath) ) {
-        filePath = QDir::cleanPath(expanded).toStdString();
-    }
+    // the file as the user sees it, its symbolic links not resolved (makeRelativeToVariable() resolves them only if
+    // the file is not in the folder as written): resolved, a file through a link in the project's folder
+    // ([Project]/latest/a.exr, latest -> v002) was saved through the link's target ([Project]/v002/a.exr, or
+    // [Project]/../store/a.exr for a link out of the folder), and a file in a folder reached through a link through
+    // the root ([Project]/../../real/p/a.exr)
+    makeAbsolute(filePath);
 
     if ( newProjectPath.empty() ) {
         return true; //keep it absolute if the variables points to nothing
@@ -4657,6 +4897,19 @@ Project::expandFilePath(std::string& str) const
 
     getEnvironmentVariables(envvar);
     expandAndMakeAbsolute(envvar, str);
+}
+
+void
+Project::makeAbsolute(std::string& str) const
+{
+    expandFilePath(str);
+    // cleaned: with [Project] = "/p/." (a project saved through "/p/./a.ntp"), "[Project]/b.exr" is "/p/b.exr", not
+    // "/p/./b.exr", which would be saved as "[Project]/./b.exr"; but not a path with "..", which the system resolves
+    // after a symbolic link, as 2.5 left it
+    const QString expanded = QString::fromUtf8( str.c_str() );
+    if ( QDir::isAbsolutePath(expanded) && !hasParentFolderName(str) ) {
+        str = QDir::cleanPath(expanded).toStdString();
+    }
 }
 
 bool
