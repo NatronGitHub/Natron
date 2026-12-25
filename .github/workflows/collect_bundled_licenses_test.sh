@@ -152,6 +152,7 @@ foo/COPYING
 libvorbis/LICENSE-libvorbis.txt
 libvorbis/PACKAGE-INFO.txt
 libvorbis/README.md
+natron-sdk/LICENSE-ImageMagick-NOTICE.txt
 natron-sdk/LICENSE-ImageMagick.txt
 natron-sdk/LICENSE-LGPL-2.1.txt
 natron-sdk/README.md

@@ -2,8 +2,10 @@
 # Unit test of check-bundled-licenses.sh, on made-up packages and licence lists, and on the real
 # lists (bundled-libraries.txt, components/README.md and Gui/GuiResources.qrc must agree), and
 # checks that components/LICENSE-Mesa.txt is the licence of the Mesa of the Linux SDK, the Windows
-# osmesa package, the macOS SDK and the Windows WGL builds. Run it after changing check-bundled-licenses.sh or the lists (BASH_UNDER_TEST=/bin/bash runs the
-# script with another bash, e.g. macOS' bash 3.2).
+# osmesa package, the macOS SDK and the Windows WGL builds, and that
+# components/LICENSE-ImageMagick-NOTICE.txt is the NOTICE of their ImageMagick. Run it after
+# changing check-bundled-licenses.sh or the lists (BASH_UNDER_TEST=/bin/bash runs the script with
+# another bash, e.g. macOS' bash 3.2).
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -145,6 +147,21 @@ if [ -n "$mesa_lic" ] && [ "$mesa_lic" = "$mesa_linux" ] && [ "$mesa_lic" = "$me
     echo "PASS LICENSE-Mesa.txt is the licence of Mesa $mesa_lic"
 else
     echo "FAIL LICENSE-Mesa.txt: Mesa '$mesa_lic', the Linux SDK has '$mesa_linux', the Windows osmesa package '$mesa_windows', the macOS SDK '$mesa_macos', the Windows WGL builds '$mesa_wgl' (and the file must have Mesa's docs/license.rst)"
+    failed=1
+fi
+
+# LICENSE-ImageMagick-NOTICE.txt is the NOTICE file of the ImageMagick that openfx-arena links (the
+# Linux SDK's, the macOS SDK's port and the Windows package's), which the ImageMagick License
+# requires with it: bump it, and LICENSE-ImageMagick.txt (the LICENSE file), with ImageMagick
+im_notice=$(sed -n '1s/^ImageMagick \([0-9.]*-[0-9]*\) .*/\1/p' "$here/components/LICENSE-ImageMagick-NOTICE.txt")
+im_linux=$(sed -n 's/^MAGICK7_VERSION=\([0-9.]*-[0-9]*\).*/\1/p' "$root/tools/jenkins/include/scripts/pkg/imagemagick7.sh")
+im_macos=$(sed -n 's/^github.setup  *ImageMagick ImageMagick \([0-9.]*-[0-9]*\).*/\1/p' "$root/tools/MacPorts/graphics/ImageMagick7/Portfile")
+im_windows=$(sed -n 's/^_basever=\([0-9.]*-[0-9]*\).*/\1/p' "$root/tools/MINGW-packages/mingw-w64-imagemagick/PKGBUILD")
+if [ -n "$im_notice" ] && [ "$im_notice" = "$im_linux" ] && [ "$im_notice" = "$im_macos" ] &&
+       [ "$im_notice" = "$im_windows" ]; then
+    echo "PASS LICENSE-ImageMagick-NOTICE.txt is the NOTICE of ImageMagick $im_notice"
+else
+    echo "FAIL LICENSE-ImageMagick-NOTICE.txt: ImageMagick '$im_notice', the Linux SDK has '$im_linux', the macOS SDK '$im_macos', the Windows package '$im_windows'"
     failed=1
 fi
 

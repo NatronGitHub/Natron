@@ -24,6 +24,7 @@
         <file alias="LICENSE-HarfBuzz.txt">../tools/license/components/LICENSE-HarfBuzz.txt</file>
         <file alias="LICENSE-ICU.txt">../tools/license/components/LICENSE-ICU.txt</file>
         <file alias="LICENSE-ImageMagick.txt">../tools/license/components/LICENSE-ImageMagick.txt</file>
+        <file alias="LICENSE-ImageMagick-NOTICE.txt">../tools/license/components/LICENSE-ImageMagick-NOTICE.txt</file>
         <file alias="LICENSE-Imath.txt">../tools/license/components/LICENSE-Imath.txt</file>
         <file alias="LICENSE-JasPer.txt">../tools/license/components/LICENSE-JasPer.txt</file>
         <file alias="LICENSE-JavaScriptCore.txt">../tools/license/components/LICENSE-JavaScriptCore.txt</file>

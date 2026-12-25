@@ -195,6 +195,10 @@ variant natron conflicts x11 openexr requires q32 hdri description {Natron versi
     depends_run-delete      port:jxrlib port:libbpg port:urw-fonts port:xdg-utils
 
     post-destroot {
+        # the ImageMagick License, section 4(d), requires the NOTICE file with every
+        # redistribution (Natron's macOS SDK archive): next to LICENSE.md, the only
+        # licence file that make install puts in the documentation directory
+        xinstall -m 0644 ${worksrcpath}/NOTICE ${destroot}${prefix}/lib/ImageMagick7/share/doc/ImageMagick-7/
         if {${configure.cxx_stdlib} eq "libc++"} {
             # The pkg-config files contain -lgomp instead of -L/opt/local/lib/libomp -lomp
             foreach f [glob -directory ${destroot}${prefix}/lib/ImageMagick7/lib/pkgconfig Magick*pc ImageMagick*pc] {
