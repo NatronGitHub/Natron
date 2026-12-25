@@ -113,6 +113,9 @@ private:
     QPixmap makePixmapForDrag(int index);
 
     QPoint _dragPos;
+    // the tab under the press that may start a drag (-1: none): the press scrolls a tab that the scroll buttons
+    // cut into view, which moves it from under the mouse
+    int _dragTab;
     DragPixmap* _dragPix;
     TabWidget* _tabWidget; // ptr to the tabWidget
     bool _processingLeaveEvent; // to avoid recursions in leaveEvent
