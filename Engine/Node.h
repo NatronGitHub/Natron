@@ -954,6 +954,10 @@ public:
     /**
      * @brief Calls deactivate() and then remove the node from the project. The object will be destroyed
      * when the caller releases the reference to this Node
+     * @param blockingDestroy If false, the destruction is deferred while the node, or a node in it, processes (until a
+     * watcher thread has quit the processing, see stopDeferredDestruction_blocking()) or while a Python callback runs.
+     * In background mode, where no event loop would end it, a destruction that only the processing defers is done at
+     * once on the main thread, after the processing is quit.
      * @param autoReconnect If set to true, outputs connected to this node will try to connect to the input of this node automatically.
      **/
     void destroyNode(bool blockingDestroy, bool autoReconnect);
