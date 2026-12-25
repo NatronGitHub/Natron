@@ -388,16 +388,27 @@ OfxHost::setProperties()
     _properties.setIntProperty(kOfxImageEffectPropSupportsMultiResolution, 1);
     _properties.setIntProperty(kOfxImageEffectPropSupportsTiles, 1);
     _properties.setIntProperty(kOfxImageEffectPropTemporalClipAccess, 1);
-    _properties.setStringProperty(kOfxImageEffectPropSupportedComponents,  kOfxImageComponentRGBA, 0);
-    _properties.setStringProperty(kOfxImageEffectPropSupportedComponents,  kOfxImageComponentAlpha, 1);
-    if ( appPTR->getCurrentSettings()->areRGBPixelComponentsSupported() ) {
-        _properties.setStringProperty(kOfxImageEffectPropSupportedComponents,  kOfxImageComponentRGB, 2);
-    }
-    _properties.setStringProperty(kOfxImageEffectPropSupportedComponents,  kFnOfxImageComponentMotionVectors, 3);
-    _properties.setStringProperty(kOfxImageEffectPropSupportedComponents,  kFnOfxImageComponentStereoDisparity, 4);
+    {
+        // each value "must be one of" the components (ofxImageEffect.h): no gap where RGB is left out (a fixed index
+        // after it made an empty string)
+        std::vector<const char*> components;
+        components.push_back(kOfxImageComponentRGBA);
+        components.push_back(kOfxImageComponentAlpha);
+        if ( appPTR->getCurrentSettings()->areRGBPixelComponentsSupported() ) {
+            components.push_back(kOfxImageComponentRGB);
+        }
+        components.push_back(kFnOfxImageComponentMotionVectors);
+        components.push_back(kFnOfxImageComponentStereoDisparity);
 #ifdef OFX_EXTENSIONS_NATRON
-    _properties.setStringProperty(kOfxImageEffectPropSupportedComponents,  kNatronOfxImageComponentXY, 5);
+        components.push_back(kNatronOfxImageComponentXY);
 #endif
+        OFX::Host::Property::String* prop = _properties.fetchStringProperty(kOfxImageEffectPropSupportedComponents);
+        assert(prop);
+        if (prop) {
+            // sets the dimension too
+            prop->setValueN( components.data(), static_cast<int>( components.size() ) );
+        }
+    }
     _properties.setStringProperty(kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthFloat, 0);
     _properties.setStringProperty(kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthShort, 1);
     _properties.setStringProperty(kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthByte, 2);
