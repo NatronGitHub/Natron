@@ -329,9 +329,23 @@ add_test(NAME TestsOfxCacheCorrupt COMMAND ${CMAKE_COMMAND}
     "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-corrupt"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/OfxCacheCorrupt.cmake")
 # not at the same time as TestsOfxCache (ctest -j), which reads the cache that this test copies: a rewrite of the
-# cache (OfxHost::writeOFXCache() removes the file, then writes it) would make the copy fail
+# cache (OfxHost::writeOFXCache() replaces the file) would make the copy fail
 set_tests_properties(TestsOfxCache TestsOfxCacheCorrupt PROPERTIES RESOURCE_LOCK NatronTestsOfxCache)
 set_tests_properties(TestsOfxCacheCorrupt PROPERTIES FIXTURES_REQUIRED OfxPluginCache)
+# The OFX plug-in cache is written without a temporary folder, and one that can't be written is reported (see
+# OfxCacheWrite.cmake). Its own caches: it scans all the plug-ins, twice.
+add_test(NAME TestsOfxCacheWrite COMMAND ${CMAKE_COMMAND}
+    "-DTESTS=$<TARGET_FILE:Tests>"
+    "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-write"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/OfxCacheWrite.cmake")
+set_tests_properties(TestsOfxCacheWrite PROPERTIES TIMEOUT 600)
+# The OFX plug-in cache is written again before Natron quits when a binary declined the host after the scan (see
+# OfxCacheDecline.cmake). Its own caches.
+add_test(NAME TestsOfxCacheDecline COMMAND ${CMAKE_COMMAND}
+    "-DTESTS=$<TARGET_FILE:Tests>"
+    "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-decline"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/OfxCacheDecline.cmake")
+set_tests_properties(TestsOfxCacheDecline PROPERTIES TIMEOUT 600)
 
 # RotoRenderTest.FullScaleThenDownscaleBgStartsOnOddPixel (#2199) checks that memory is cleared before it is read: with
 # the allocator filling new memory with garbage (macOS: MallocScribble; Linux glibc: MALLOC_PERTURB_), it fails without

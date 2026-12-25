@@ -24,6 +24,7 @@
 // The 'Transition' parameter of the transition context "cannot be labelled, positioned or controlled by the plug-in in
 // anyway, it can only have it's value read, which will have a number returned between the value of 0 and 1"
 // (ofxImageEffectContexts.rst): the host gives it its label, hint, 0-1 range and place (#87).
+// The default region of definition of the general context, with an unconnected required input.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -46,6 +47,7 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
+#include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/OfxEffectInstance.h"
@@ -54,12 +56,14 @@
 #include "Engine/Project.h"
 
 #include "OfxTestPlugin.h"
+#include "TestUtils.h"
 
 // Tests/OfxTestPlugin/NatronTestPluginContexts.cpp
 #define kNatronTestPluginRetimerOnly "net.natron.test.RetimerOnly"
 #define kNatronTestPluginRetimerOrFilter "net.natron.test.RetimerOrFilter"
 #define kNatronTestPluginContextFallback "net.natron.test.ContextFallback"
 #define kNatronTestPluginTransition "net.natron.test.Transition"
+#define kNatronTestPluginGeneralDefaultRoD "net.natron.test.GeneralDefaultRoD"
 
 NATRON_NAMESPACE_USING
 
@@ -81,6 +85,21 @@ createAndGetContext(const char* pluginID)
     node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
 
     return context;
+}
+
+// A region of definition, for the failure messages
+std::string
+toString(const RectD& rod)
+{
+    return "(" + std::to_string(rod.x1) + ", " + std::to_string(rod.y1) + ", " + std::to_string(rod.x2) + ", " +
+           std::to_string(rod.y2) + ")";
+}
+
+StatusEnum
+regionOfDefinition(const NodePtr& node,
+                   RectD* rod)
+{
+    return node->getEffectInstance()->getRegionOfDefinition_public(node->getHashValue(), 1., RenderScale::identity, ViewIdx(0), rod, nullptr);
 }
 } // anonymous namespace
 
@@ -217,4 +236,62 @@ TEST(OfxContexts, TransitionParamControlledByHost)
     EXPECT_EQ( std::string(), param->getParentName() );
 
     node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+}
+
+// The default region of definition of the general context (kOfxImageEffectActionGetRegionOfDefinition,
+// ofxImageEffect.h): "general context - defaults to the union of the RoDs of all the connected non optional input clips
+// and the 'Source' input clip (if it exists and it is connected) at the given time; if none is connected, then it is
+// the project window". net.natron.test.GeneralDefaultRoD has two required inputs, and its connected input has a
+// region that doesn't contain the origin. Before the openfx 005dec73 bump, an unconnected input counted with its empty
+// region, (0, 0, 0, 0), which pulled the union out to the origin, and with no input connected the region was empty.
+// (The generator's default, "the project window", is now the project size at the project offset: a Natron project
+// format has no offset, so that the generator's default doesn't change in Natron.)
+TEST(OfxContexts, DefaultRegionOfDefinition)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginParamRoD, kNatronTestPluginGeneralDefaultRoD }) ) {
+        return;
+    }
+    const NatronTest::SmallProjectScope smallProject("OfxContexts"); // 16x16
+    const RectD projectWindow(0., 0., 16., 16.);
+    NatronTest::NodeScope scope;
+    const NodePtr generator = scope.create(kNatronTestPluginParamRoD);
+    const NodePtr general = scope.create(kNatronTestPluginGeneralDefaultRoD);
+    ASSERT_TRUE(generator && general);
+    ASSERT_EQ( 2, general->getNInputs() );
+    KnobDoublePtr left = std::dynamic_pointer_cast<KnobDouble>( generator->getKnobByName("left") );
+    ASSERT_TRUE(left);
+    left->setValue(4.);
+    const RectD generatorRoD(4., 0., 16., 16.);
+
+    RectD rod;
+    ASSERT_EQ( eStatusOK, regionOfDefinition(generator, &rod) );
+    ASSERT_EQ(generatorRoD, rod) << "generator: " << toString(rod);
+
+    ASSERT_EQ( eStatusOK, regionOfDefinition(general, &rod) );
+    EXPECT_EQ(projectWindow, rod) << "no input connected: " << toString(rod);
+
+    // B, unconnected, doesn't count
+    ASSERT_TRUE( smallProject.project->connectNodes(0, generator, general) );
+    ASSERT_EQ( eStatusOK, regionOfDefinition(general, &rod) );
+    EXPECT_EQ(generatorRoD, rod) << "only A connected: " << toString(rod);
+
+    // "Any clip that is not optional will always be connected during a render action" (ofxImageEffect.h,
+    // kOfxImageClipPropConnected): with B unconnected, the render fails without calling the plug-in, and says why (in
+    // background mode, a persistent message is only printed)
+    int rendersBefore = NatronTestPlugin::counter("GeneralDefaultRoD.render");
+    {
+        NatronTestPlugin::PrintedMessages printed;
+        EXPECT_FALSE( NatronTestPlugin::renderFrame(general, 1.) ) << "rendered with B unconnected";
+        EXPECT_NE( std::string::npos, printed.output().find("the required input B is not connected") ) << printed.output();
+    }
+    EXPECT_EQ( 0, NatronTestPlugin::counter("GeneralDefaultRoD.render") - rendersBefore ) << "render action called with B unconnected";
+
+    ASSERT_TRUE( smallProject.project->connectNodes(1, generator, general) );
+    rendersBefore = NatronTestPlugin::counter("GeneralDefaultRoD.render");
+    {
+        NatronTestPlugin::PrintedMessages printed;
+        EXPECT_TRUE( NatronTestPlugin::renderFrame(general, 1.) ) << "not rendered with A and B connected";
+        EXPECT_FALSE( printed.hasPersistentMessage(general) ) << printed.output();
+    }
+    EXPECT_EQ( 1, NatronTestPlugin::counter("GeneralDefaultRoD.render") - rendersBefore );
 }

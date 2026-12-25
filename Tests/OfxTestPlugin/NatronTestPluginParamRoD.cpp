@@ -18,7 +18,8 @@
 
 // net.natron.test.ParamRoD (Tests/ExpressionDepsRenderArgs_Test.cpp): a generator whose region of definition is
 // (0, 0, size, size), where size is its "size" parameter at the time of the action, or (0, 0, size, height) when its
-// "height" parameter isn't 0 (Tests/MetalRender_Test.cpp: a wide image of a few rows). It counts:
+// "height" parameter isn't 0 (Tests/MetalRender_Test.cpp: a wide image of a few rows); its "left" parameter, 0 by
+// default, is its left edge (Tests/OfxContexts_Test.cpp: a region that doesn't contain the origin). It counts:
 // - "ParamRoD.rod.<size>": the size read by kOfxImageEffectActionGetRegionOfDefinition;
 // - "ParamRoD.render.<size>": the size read by kOfxImageEffectActionRender;
 // - "ParamRoD.renderWidth.<width>": the width of the render window.
@@ -124,6 +125,10 @@ paramRoDMain(const char* action,
             return kOfxStatFailed;
         }
         gPropSuite->propSetDouble(props, kOfxParamPropDefault, 0, 0.);
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble, "left", &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetDouble(props, kOfxParamPropDefault, 0, 0.);
 
         return kOfxStatOK;
     }
@@ -137,7 +142,11 @@ paramRoDMain(const char* action,
         if ( !getParam(effect, inArgs, "height", &height) || (height <= 0.) ) {
             height = size;
         }
-        double rod[4] = { 0., 0., size, height };
+        double left = 0.;
+        if ( !getParam(effect, inArgs, "left", &left) ) {
+            left = 0.;
+        }
+        double rod[4] = { left, 0., size, height };
         gPropSuite->propSetDoubleN(outArgs, kOfxImageEffectPropRegionOfDefinition, 4, rod);
 
         return kOfxStatOK;

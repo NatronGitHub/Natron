@@ -24,6 +24,8 @@
 // to "true" or "needed" [...], never with images in CPU memory" (ofxGPURender.h).
 // The plug-ins that Natron doesn't offer for new nodes (Plugin::isOffered()): which ones, their project nodes, the
 // documentation, and the versions, readers and writers that the lookups pick.
+// The placeholder of a node of a plug-in that is installed, but not offered or left out by the scan, says why, with the
+// GPU APIs that it needs (#2739), instead of "not installed".
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -49,6 +51,7 @@
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/GPURender.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/DocumentationGroups.h"
@@ -92,6 +95,12 @@ apply(PluginOpenGLRenderSupport openGLSupport,
 
 // CPU "false", and only the GPU API that Natron doesn't build on this OS: never offered, on any host
 const char* const kGPUApisOtherOSOnly = "net.natron.test.GPUApisOtherOSOnly";
+// that API
+#ifdef __APPLE__
+const char* const kOtherOSApi = "CUDA";
+#else
+const char* const kOtherOSApi = "Metal";
+#endif
 
 Plugin*
 pluginOf(const char* pluginID,
@@ -239,8 +248,12 @@ TEST(OfxCPURenderSupport, ProjectNodeOfAPluginNotOfferedFailsToRender)
     const Plugin* plugin = pluginOf(kGPUApisOtherOSOnly);
     ASSERT_TRUE(plugin) << kGPUApisOtherOSOnly << " is registered";
     ASSERT_FALSE( plugin->isOffered() );
-    EXPECT_NE( std::string::npos, PlaceholderNode::getMissingPluginReason(kGPUApisOtherOSOnly, 1, 0).toStdString().find("is not offered on this host: ") )
-            << PlaceholderNode::getMissingPluginReason(kGPUApisOtherOSOnly, 1, 0).toStdString();
+    {
+        // the GPU API that it needs, rather than its properties (#2739)
+        const std::string reason = PlaceholderNode::getMissingPluginReason(kGPUApisOtherOSOnly, 1, 0).toStdString();
+        EXPECT_NE( std::string::npos, reason.find("is not offered on this host: it can't render on the CPU, and it needs " + std::string(kOtherOSApi) + ",") )
+                << reason;
+    }
 
     AppInstancePtr app = appPTR->getTopLevelInstance();
     ProjectPtr project = app->getProject();
@@ -743,4 +756,40 @@ TEST(OfxCPURenderSupport, NoCPUOnInstanceOpenGLAttachFailedDoesNotRender)
     node->clearPersistentMessage(false /*recurse*/);
     checkDoesNotRender(node, "CPUFalseOnInstanceGLAttachFails", kAttachFailedMessage);
     EXPECT_EQ( attach + 1, NatronTestPlugin::counter("CPUFalseOnInstanceGLAttachFails.attach") ) << "OpenGL is not tried again";
+}
+
+// Regression test for #2739 (https://github.com/NatronGitHub/Natron/issues/2739): the placeholder of a node of a plug-in
+// that the scan left out (here one that refuses to be described, as a plug-in that needs a GPU API that the host lacks
+// may do) said "is not installed". It says that the plug-in is installed, with its version (also for a project of
+// another major version), why it is not loaded, and the GPU APIs of this build that this host has no device of (not
+// those that this build doesn't have). A plug-in that is not installed keeps "not installed".
+TEST(OfxCPURenderSupport, PlaceholderOfAPluginLeftOutSaysWhy)
+{
+    const char* const describeRefused = "net.natron.test.GPUApisDescribeRefused";
+    if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.GPUApis" }) ) {
+        return;
+    }
+    EXPECT_FALSE( pluginOf(describeRefused) ) << describeRefused << " is left out by the scan";
+    // the APIs that the message names
+    std::string missing;
+    for (GPUApi api : gpuApis()) {
+        const GPUApiBackend* backend = appPTR->getGPUBackend(api);
+        const bool lacks = (api == GPUApi::OpenGL) ? !appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering) :
+                           ( backend && !backend->hasUsableDevice() );
+        if (lacks) {
+            missing += std::string( missing.empty() ? "" : ", " ) + gpuApiName(api);
+        }
+    }
+    // the saved version, and another major version of it
+    for (int major : { 1, 2 }) {
+        const std::string reason = PlaceholderNode::getMissingPluginReason(describeRefused, major, 0).toStdString();
+        EXPECT_NE( std::string::npos, reason.find("version 1.0 is installed, but it is not loaded: it refused to load on this host") )
+                << reason;
+        EXPECT_EQ( std::string::npos, reason.find("not installed") ) << reason;
+        EXPECT_EQ( std::string::npos, reason.find(kOtherOSApi) ) << "this build has no " << kOtherOSApi << ": " << reason;
+        EXPECT_EQ( missing.empty(), reason.find("it may need ") == std::string::npos ) << "this host lacks: " << missing << "; " << reason;
+    }
+
+    const std::string notInstalled = PlaceholderNode::getMissingPluginReason("net.natron.test.NoSuchPlugin", 1, 0).toStdString();
+    EXPECT_NE( std::string::npos, notInstalled.find("is not installed") ) << notInstalled;
 }

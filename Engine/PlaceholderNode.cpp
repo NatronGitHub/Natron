@@ -25,17 +25,20 @@
 #include "PlaceholderNode.h"
 
 #include <list>
+#include <optional>
 #include <stdexcept>
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDateTime>
 
 #include "Engine/AppManager.h"
+#include "Engine/GPURender.h"
 #include "Engine/KnobFile.h"
 #include "Engine/KnobSerialization.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/OfxHost.h"
 #include "Engine/Plugin.h"
 
 NATRON_NAMESPACE_ENTER
@@ -49,6 +52,29 @@ PlaceholderNode::PlaceholderNode(NodePtr n)
 PlaceholderNode::~PlaceholderNode()
 {
 }
+
+namespace {
+// the GPU APIs of this build that this host has no usable device of (not those that this build doesn't have, such as
+// Metal on Linux: a plug-in for this OS doesn't need them)
+GPUApiSet
+missingGPUApis()
+{
+    GPUApiSet missing = 0;
+    for (GPUApi api : gpuApis()) {
+        if (api == GPUApi::OpenGL) {
+            if ( !appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering, 0) ) {
+                missing |= gpuApiBit(api);
+            }
+        } else if ( const GPUApiBackend* backend = appPTR->getGPUBackend(api) ) {
+            if ( !backend->hasUsableDevice() ) {
+                missing |= gpuApiBit(api);
+            }
+        }
+    }
+
+    return missing;
+}
+} // anonymous namespace
 
 QString
 PlaceholderNode::getMissingPluginReason(const std::string& pluginID,
@@ -71,12 +97,50 @@ PlaceholderNode::getMissingPluginReason(const std::string& pluginID,
         }
         std::string notOfferedReason;
         if ( !plugin->isOffered(&notOfferedReason) ) {
-            // AppInstance::createNodeInternal() refused it (Plugin::isOffered())
-            return QCoreApplication::translate("PlaceholderNode", "the plug-in %1 is not offered on this host: %2")
-                   .arg( id, QString::fromUtf8( notOfferedReason.c_str() ) );
+            // AppInstance::createNodeInternal() refused it (Plugin::isOffered()): name the GPU APIs that it needs
+            // (OfxHost::canOfferPlugin()), rather than its properties
+            QString why = QString::fromUtf8( notOfferedReason.c_str() );
+            if ( (plugin->getPluginOpenGLRenderSupport() == ePluginOpenGLRenderSupportNeeded) && ( missingGPUApis() & gpuApiBit(GPUApi::OpenGL) ) ) {
+                why = QCoreApplication::translate("PlaceholderNode", "it needs OpenGL, which this host does not have");
+            } else if ( !plugin->isCPURenderSupported() ) {
+                GPUApiSet declared = 0;
+                for (GPUApi api : gpuApis()) {
+                    if ( plugin->declaresGPUApi(api) ) {
+                        declared |= gpuApiBit(api);
+                    }
+                }
+                if (declared != 0) {
+                    why = QCoreApplication::translate("PlaceholderNode", "it can't render on the CPU, and it needs %1, which this host does not have")
+                          .arg( QString::fromUtf8( gpuApiNames(declared).c_str() ) );
+                }
+            }
+
+            return QCoreApplication::translate("PlaceholderNode", "the plug-in %1 is not offered on this host: %2").arg(id, why);
         }
 
         return QCoreApplication::translate("PlaceholderNode", "the plug-in %1 could not be created (see the error log)").arg(id);
+    }
+    // installed, but the scan left it out (#2739): the saved major version, else another one (a project of version 1 of
+    // a plug-in whose installed version 2 refused to load)
+    const OfxHost* ofxHost = appPTR->getOFXHost();
+    std::optional<OfxHost::LeftOutPlugin> leftOut;
+    if (ofxHost) {
+        leftOut = ofxHost->getLeftOutPlugin(pluginID, majorVersion);
+        if (!leftOut) {
+            leftOut = ofxHost->getLeftOutPlugin(pluginID, -1);
+        }
+    }
+    if (leftOut) {
+        QString why = leftOut->reason;
+        const GPUApiSet missing = missingGPUApis();
+        if (leftOut->refused && missing) {
+            // e.g. a plug-in that is not described without the GPU API it needs (kOfxStatErrMissingHostFeature)
+            why += QCoreApplication::translate("PlaceholderNode", "; it may need %1, which this host does not have")
+                   .arg( QString::fromUtf8( gpuApiNames(missing).c_str() ) );
+        }
+
+        return QCoreApplication::translate("PlaceholderNode", "the plug-in %1 version %2.%3 is installed, but it is not loaded: %4")
+               .arg(id).arg(leftOut->majorVersion).arg(leftOut->minorVersion).arg(why);
     }
     if ( !appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering, 0) ) {
         // a plug-in that needs OpenGL refuses to load when the host has no OpenGL rendering (#1984): it looks missing.

@@ -69,7 +69,7 @@ describe(OfxImageEffectHandle effect)
     }
     gPropSuite->propSetString(props, kOfxPropLabel, 0, "BytesTest");
     gPropSuite->propSetString(props, kOfxImageEffectPluginPropGrouping, 0, "Other/Test");
-    gPropSuite->propSetString(props, kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextFilter);
+    gPropSuite->propSetString(props, kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextGeneral);
     gPropSuite->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat);
     gPropSuite->propSetString(props, kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe);
 
@@ -101,6 +101,11 @@ describeInContext(OfxImageEffectHandle effect)
             return stat;
         }
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
+        if (i == 0) {
+            // optional, so that the node renders without an input: a required clip is always connected during a
+            // render (kOfxImageClipPropConnected)
+            gPropSuite->propSetInt(props, kOfxImageClipPropOptional, 0, 1);
+        }
     }
 
     OfxParamSetHandle paramSet;

@@ -506,7 +506,7 @@ TEST_F(RenderThreadsTest, NextRenderWaitsUntilTheHeldValuesAreSet)
             std::lock_guard<std::mutex> l(rendered->mutex);
             rendered->frames.insert(time);
         } ) );
-        auto countSecond = [rendered, second, nFrames]() {
+        auto countSecond = [rendered, second]() {
             std::lock_guard<std::mutex> l(rendered->mutex);
             std::size_t n = 0;
             for (int f = second; f < second + nFrames; ++f) {

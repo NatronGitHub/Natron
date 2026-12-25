@@ -610,6 +610,12 @@ AppManager::~AppManager()
 
     _imp->_backgroundIPC.reset();
 
+    // the OFX plug-in cache, if it changed since the scan, unless cleanUpAtPythonExit() unloaded the plug-ins: ~OfxHost,
+    // which unloads them, runs once appPTR is gone
+    if (_imp->ofxHost) {
+        _imp->ofxHost->writeOFXCacheIfDirty();
+    }
+
     try {
         _imp->saveCaches();
     } catch (std::runtime_error&) {
@@ -4061,8 +4067,10 @@ AppManager::cleanUpAtPythonExit()
     while ( _imp->renderingContextPool && _imp->renderingContextPool->destroyDetached() ) {
     }
     // Each loaded plug-in gets kOfxActionUnload, and its binary is unloaded, on the main thread, before exit().
-    // The plug-ins are unloaded once: ~OfxHost won't unload them again.
+    // The plug-ins are unloaded once: ~OfxHost won't unload them again. The OFX plug-in cache is written first if it
+    // changed since the scan (a binary that declined the host when it was first used).
     if (_imp->ofxHost) {
+        _imp->ofxHost->writeOFXCacheIfDirty();
         _imp->ofxHost->unloadPlugins();
     }
 }

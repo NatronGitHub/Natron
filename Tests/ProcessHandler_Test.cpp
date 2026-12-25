@@ -25,6 +25,12 @@
 // The abort message that the main process writes to the input pipe must arrive (#2055; on Windows with Qt 5 it never
 // did while the input pipe was created on another thread than the one that reads it, fixed by #2031).
 // The background render process uses the disk cache folder of the main process (#2276).
+// The pipes between the main process and a render process were named after temporary files, in the current folder on
+// Unix, whose creation was not checked: where no file could be created there, a server got an empty name and did not
+// listen, unnoticed, and the render process started anyway, which could then neither report its progress nor be
+// cancelled. The servers are now in QDir::tempPath() on Unix, whatever the current folder, and a server that can't
+// listen is reported: the main process ends the render without starting its process, and the render process renders
+// without its input pipe.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -60,6 +66,7 @@
 #include <gtest/gtest.h>
 
 #include <QtCore/QCoreApplication>
+#include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QObject>
 #include <QtCore/QTemporaryDir>
@@ -81,6 +88,8 @@
 
 NATRON_NAMESPACE_USING
 using NatronTest::JoiningThread;
+using NatronTest::NodeScope;
+using NatronTest::ScopedEnv;
 using NatronTest::Watchdog;
 
 namespace {
@@ -213,6 +222,83 @@ public:
     JoiningQThread(const JoiningQThread&) = delete;
     JoiningQThread& operator=(const JoiningQThread&) = delete;
 };
+
+// The current folder of the process for the lifetime of the object
+class ScopedCurrentFolder
+{
+public:
+    explicit ScopedCurrentFolder(const QString& path)
+        : _previous( QDir::currentPath() )
+        , _ok( QDir::setCurrent(path) )
+    {
+    }
+
+    ~ScopedCurrentFolder()
+    {
+        QDir::setCurrent(_previous);
+    }
+
+    ScopedCurrentFolder(const ScopedCurrentFolder&) = delete;
+    ScopedCurrentFolder& operator=(const ScopedCurrentFolder&) = delete;
+
+    bool ok() const
+    {
+        return _ok;
+    }
+
+private:
+    const QString _previous;
+    const bool _ok;
+};
+
+// What the main process saw of the pipes of a background render process (mainProcessPipes())
+struct MainProcessPipes
+{
+    bool gotServerName = false; // the channel named its input server
+    bool inputConnected = false; // and the main process could connect to it
+    bool gotLast = false; // the last message arrived
+};
+
+// What the main process (ProcessHandler) does with the pipes of a background render process, on a QThread
+// (JoiningQThread): listen on serverName (listening is set), accept the output pipe of the ProcessInputChannel,
+// connect to its input server when it names it, and read the messages until last arrives, the channel closes its
+// pipe, or 30 s.
+void
+mainProcessPipes(const QString& serverName,
+                 const std::string& last,
+                 std::promise<bool>* listening,
+                 MainProcessPipes* pipes)
+{
+    QLocalServer::removeServer(serverName); // left by a crashed run (Unix)
+    QLocalServer server;
+    const bool ok = server.listen(serverName);
+    listening->set_value(ok);
+    if ( !ok || !server.waitForNewConnection(10000) ) {
+        return;
+    }
+    QLocalSocket* output = server.nextPendingConnection(); // a child of server
+    QLocalSocket input;
+    QElapsedTimer timer;
+    timer.start();
+    while ( !pipes->gotLast && timer.elapsed() < 30000 ) {
+        if ( !output->canReadLine() && !output->waitForReadyRead(100) ) {
+            if ( (output->state() != QLocalSocket::ConnectedState) && !output->canReadLine() ) {
+                break;
+            }
+            continue;
+        }
+        while ( output->canReadLine() ) {
+            const std::string line = QString::fromUtf8( output->readLine() ).trimmed().toStdString();
+            if (line.compare(0, std::strlen(kBgProcessServerCreatedShort), kBgProcessServerCreatedShort) == 0) {
+                pipes->gotServerName = true;
+                input.connectToServer( QString::fromStdString( line.substr( std::strlen(kBgProcessServerCreatedShort) ) ) );
+                pipes->inputConnected = input.waitForConnected(5000);
+            } else if (line == last) {
+                pipes->gotLast = true;
+            }
+        }
+    }
+}
 } // anonymous namespace
 
 TEST(ProcessHandler, FailedToStartFinishesTheRender)
@@ -251,6 +337,37 @@ TEST(ProcessHandler, FailedToStartFinishesTheRender)
     }
 
     node->destroyNode(true, false);
+}
+
+// Without a pipe to the render process (here: TMPDIR, where the pipe is created on Unix, is missing), the render
+// is reported and ended (processFinished(1)) without starting its process, which could neither report its progress
+// nor be cancelled
+TEST(ProcessHandler, NoPipeNoRender)
+{
+#ifdef Q_OS_WIN
+    GTEST_SKIP() << "Windows: the named pipes are in no folder";
+#endif
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    NodeScope nodes;
+    NodePtr node = nodes.create(PLUGINID_NATRON_DISKCACHE);
+    ASSERT_TRUE( bool(node) );
+    OutputEffectInstance* writer = dynamic_cast<OutputEffectInstance*>( node->getEffectInstance().get() );
+    ASSERT_TRUE(writer);
+
+    std::vector<int> returnCodes;
+    ScopedEnv tmpdir( "TMPDIR", tmpDir.filePath( QString::fromUtf8("missing") ).toUtf8().constData() );
+    ProcessHandler handler(QString::fromUtf8("unused.ntp"), writer);
+    QObject::connect( &handler, &ProcessHandler::processFinished, [&returnCodes](int retCode) {
+        returnCodes.push_back(retCode);
+    } );
+    // else startProcess() would start a render process (here: this test program)
+    ASSERT_TRUE( handler.getProcessLog().contains( QString::fromUtf8("Cannot create the pipe") ) ) << handler.getProcessLog().toStdString();
+    handler.startProcess();
+    EXPECT_TRUE( returnCodes.empty() ); // from the event loop
+    QCoreApplication::processEvents();
+    ASSERT_EQ( returnCodes.size(), 1u );
+    EXPECT_EQ(returnCodes[0], 1);
 }
 
 // #2276: the background render gets the disk cache folder of this process with --cache-dir, before the project: it
@@ -555,4 +672,82 @@ TEST(ProcessInputChannel, AbortMessageArrives)
     EXPECT_TRUE(inputConnected) << "could not connect to the input server of the channel";
     EXPECT_TRUE(sent) << "could not write the abort message to the input pipe of the channel";
     EXPECT_TRUE(aborted) << "the abort message written to the input pipe did not arrive";
+}
+
+// The input server of the channel doesn't depend on the current folder, where no file can be created here (it was
+// removed): the main process connects to it
+TEST(ProcessInputChannel, InputPipeWithoutWritableCurrentFolder)
+{
+#ifdef Q_OS_WIN
+    GTEST_SKIP() << "Windows: the current folder can't be removed, and the named pipes are in no folder";
+#endif
+    const QString serverName = QString::fromUtf8("NatronProcessInputChannelNoCwdTest_%1").arg( QCoreApplication::applicationPid() );
+    const std::string last = "after the input pipe";
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString removed = tmpDir.filePath( QString::fromUtf8("removed") );
+    ASSERT_TRUE( QDir().mkdir(removed) );
+
+    MainProcessPipes pipes; // written by the main process thread, read after it has been joined
+    std::promise<bool> listening;
+    std::future<bool> isListening = listening.get_future();
+    {
+        Watchdog watchdog("ProcessInputChannel.InputPipeWithoutWritableCurrentFolder");
+        ScopedCurrentFolder currentFolder(removed);
+        ASSERT_TRUE( currentFolder.ok() );
+        ASSERT_TRUE( QDir().rmdir(removed) );
+        JoiningQThread mainProcess([&]() {
+            mainProcessPipes(serverName, last, &listening, &pipes);
+        });
+        ASSERT_TRUE( isListening.get() ) << "QLocalServer::listen(" << serverName.toStdString() << ") failed";
+        {
+            // connects its output pipe and waits (at most 5 s) for the main process to connect to its input server
+            ProcessInputChannel channel(serverName);
+            channel.writeToOutputChannel( QString::fromStdString(last) );
+        } // the destructor sends the pending messages and closes the pipes
+    } // join
+
+    EXPECT_TRUE(pipes.gotServerName) << "the channel did not name its input server";
+    EXPECT_TRUE(pipes.inputConnected) << "could not connect to the input server of the channel";
+    EXPECT_TRUE(pipes.gotLast) << "the message written after the input pipe was created did not arrive";
+}
+
+// Without an input server (here: TMPDIR, where it is created on Unix, is missing), the channel says so, names no
+// server to the main process, and its output pipe still works
+TEST(ProcessInputChannel, NoInputPipeWithoutTempFolder)
+{
+#ifdef Q_OS_WIN
+    GTEST_SKIP() << "Windows: the named pipes are in no folder";
+#endif
+    const std::string last = "after the missing input pipe";
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    // the server of the main process at an absolute path, which TMPDIR doesn't change
+    const QString serverName = tmpDir.filePath( QString::fromUtf8("main") );
+
+    MainProcessPipes pipes; // written by the main process thread, read after it has been joined
+    std::promise<bool> listening;
+    std::future<bool> isListening = listening.get_future();
+    std::string logged; // what the channel wrote to stderr
+    {
+        Watchdog watchdog("ProcessInputChannel.NoInputPipeWithoutTempFolder");
+        JoiningQThread mainProcess([&]() {
+            mainProcessPipes(serverName, last, &listening, &pipes);
+        });
+        ASSERT_TRUE( isListening.get() ) << "QLocalServer::listen(" << serverName.toStdString() << ") failed";
+        {
+            StderrToFile stderrFile( tmpDir.filePath( QString::fromUtf8("stderr.txt") ).toStdString() );
+            ASSERT_TRUE( stderrFile.redirected() );
+            {
+                ScopedEnv tmpdir( "TMPDIR", tmpDir.filePath( QString::fromUtf8("missing") ).toUtf8().constData() );
+                ProcessInputChannel channel(serverName);
+                channel.writeToOutputChannel( QString::fromStdString(last) );
+            } // the destructor sends the pending messages and closes the pipes
+            logged = stderrFile.contents();
+        } // stderr is restored
+    } // join
+
+    EXPECT_FALSE(pipes.gotServerName) << "the channel named an input server that does not listen";
+    EXPECT_TRUE(pipes.gotLast) << "the message written by the channel did not arrive";
+    EXPECT_NE( std::string::npos, logged.find("WARNING: cannot create the pipe") ) << "the channel did not say it has no input pipe: " << logged;
 }

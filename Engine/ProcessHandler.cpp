@@ -26,6 +26,7 @@
 #include "ProcessHandler.h"
 
 #include <cassert>
+#include <optional>
 #include <stdexcept>
 
 #include <QtGlobal> // for Q_OS_*
@@ -33,7 +34,7 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QCoreApplication>
-#include <QTemporaryFile>
+#include <QRandomGenerator>
 #include <QWaitCondition>
 #include <QMutex>
 #include <QDir>
@@ -48,6 +49,47 @@
 #include "Engine/OutputEffectInstance.h"
 
 NATRON_NAMESPACE_ENTER
+
+namespace {
+// why a pipe could not be created
+struct PipeError
+{
+    QString location; // where the pipe would be
+    QString reason;
+};
+
+// Makes server listen on a new pipe, which no other local server has: on Unix, a socket in QDir::tempPath(), which
+// only this user may connect to; on Windows, a named pipe. Returns why it can't, if it can't.
+std::optional<PipeError>
+listenOnNewPipe(QLocalServer* server)
+{
+    // 64 random bits: a short name, since a socket path has at most 103 bytes on macOS (107 on Linux)
+    const QString name = QString::fromUtf8(NATRON_APPLICATION_NAME) + QLatin1Char('-') +
+                         QString::number(QRandomGenerator::system()->generate64(), 16).rightJustified( 16, QLatin1Char('0') );
+
+    server->setSocketOptions(QLocalServer::UserAccessOption);
+#if defined(Q_OS_WIN)
+    const QString location = QString::fromUtf8("\\\\.\\pipe\\") + name;
+    if ( server->listen(name) ) {
+        return std::nullopt;
+    }
+#else
+    // QDir::tempPath() is empty when TMPDIR names a missing folder, and QLocalServer would then put a socket of a
+    // relative name at the root of the file system: the absolute name keeps the socket in the temporary folder
+    const QString folder = QDir::tempPath();
+    if ( folder.isEmpty() ) {
+        return PipeError{ QString::fromLocal8Bit( qgetenv("TMPDIR") ) + QLatin1Char('/') + name,
+                          QCoreApplication::translate("ProcessHandler", "the temporary folder does not exist") };
+    }
+    const QString location = folder + QLatin1Char('/') + name;
+    if ( server->listen(location) ) {
+        return std::nullopt;
+    }
+#endif
+
+    return PipeError{ QDir::toNativeSeparators(location), server->errorString() };
+}
+} // anonymous namespace
 
 QStringList
 ProcessHandler::processArguments(const std::string& writerScriptName,
@@ -90,39 +132,13 @@ ProcessHandler::ProcessHandler(const QString & projectPath,
     ///setup the server used to listen the output of the background process
     _ipcServer = new QLocalServer();
     QObject::connect( _ipcServer, SIGNAL(newConnection()), this, SLOT(onNewConnectionPending()) );
-    QString tmpFileName;
-#if defined(Q_OS_WIN)
-    tmpFileName += QString::fromUtf8("//./pipe");
-    tmpFileName += QLatin1Char('/');
-    tmpFileName += QString::fromUtf8(NATRON_APPLICATION_NAME);
-    tmpFileName += QString::fromUtf8("_INPUT_SOCKET");
-#endif
-
-    {
-#if defined(Q_OS_UNIX)
-        QTemporaryFile tmpf(tmpFileName);
-        tmpf.open();
-        tmpFileName = tmpf.fileName();
-        tmpf.remove();
-#else
-        QTemporaryFile tmpf;
-        tmpf.open();
-        QString tmpFilePath = tmpf.fileName();
-        QString baseName;
-        int lastSlash = tmpFilePath.lastIndexOf( QLatin1Char('/') );
-        if ( (lastSlash != -1) && (lastSlash < tmpFilePath.size() - 1) ) {
-            baseName = tmpFilePath.mid(lastSlash + 1);
-        } else {
-            baseName = tmpFilePath;
-        }
-        tmpFileName += baseName;
-        tmpf.remove();
-#endif
+    if ( const std::optional<PipeError> error = listenOnNewPipe(_ipcServer) ) {
+        // the render could neither report its progress nor be cancelled: startProcess() reports it and does not start it
+        _ipcError = tr("Cannot create the pipe %1 to communicate with the render process: %2").arg(error->location, error->reason);
+        _processLog.append( _ipcError + QLatin1Char('\n') );
     }
-    _ipcServer->listen(tmpFileName);
 
-
-    _processArgs = processArguments( _writerScriptName, tmpFileName, projectPath, appPTR->isTestMode() );
+    _processArgs = processArguments( _writerScriptName, _ipcServer->fullServerName(), projectPath, appPTR->isTestMode() );
 
     ///connect the useful slots of the process
     QObject::connect( _process, SIGNAL(readyReadStandardOutput()), this, SLOT(onStandardOutputBytesWritten()) );
@@ -163,6 +179,12 @@ ProcessHandler::~ProcessHandler()
 void
 ProcessHandler::startProcess()
 {
+    if ( !_ipcServer->isListening() ) {
+        Dialogs::errorDialog( _writerScriptName, _ipcError.toStdString() );
+        endRenderNotStarted();
+
+        return;
+    }
     _process->start(QCoreApplication::applicationFilePath(), _processArgs);
 }
 
@@ -294,16 +316,23 @@ ProcessHandler::onProcessError(QProcess::ProcessError err)
 {
     if (err == QProcess::FailedToStart) {
         Dialogs::errorDialog( _writerScriptName, tr("The render process failed to start.").toStdString() );
-        // QProcess emits finished() only for a process that started: end the render here, else it would stay
-        // active forever (app.waitForRenders(), the renders queued behind it, the Progress panel task, #1596).
-        // Queued: the slots may destroy this object (and its QProcess, which is still emitting errorOccurred()),
-        // and QProcess::start() may emit it synchronously, from inside AppInstance's render queue.
-        QMetaObject::invokeMethod(this, [this]() {
-            Q_EMIT processFinished(1);
-        }, Qt::QueuedConnection);
+        // QProcess emits finished() only for a process that started
+        endRenderNotStarted();
     } else if (err == QProcess::Crashed) {
         //@TODO: find out a way to get the backtrace
     }
+}
+
+void
+ProcessHandler::endRenderNotStarted()
+{
+    // Ends the render, else it would stay active forever (app.waitForRenders(), the renders queued behind it, the
+    // Progress panel task, #1596). Queued: the slots may destroy this object (and its QProcess, which may still be
+    // emitting errorOccurred()), and QProcess::start() may emit it synchronously, from inside AppInstance's render
+    // queue, which also calls startProcess().
+    QMetaObject::invokeMethod(this, [this]() {
+        Q_EMIT processFinished(1);
+    }, Qt::QueuedConnection);
 }
 
 void
@@ -481,36 +510,13 @@ ProcessInputChannel::initialize()
     std::cout << "Attempting connection to " << _mainProcessServerName.toStdString() << std::endl;
 
     _backgroundIPCServer = new QLocalServer();
-    QString tmpFileName;
-#if defined(Q_OS_WIN)
-    tmpFileName += QString::fromUtf8("//./pipe");
-    tmpFileName += QLatin1Char('/');
-    tmpFileName += QString::fromUtf8(NATRON_APPLICATION_NAME);
-    tmpFileName += QString::fromUtf8("_INPUT_SOCKET");
-#endif
-
-    {
-#if defined(Q_OS_UNIX)
-        QTemporaryFile tmpf(tmpFileName);
-        tmpf.open();
-        tmpFileName = tmpf.fileName();
-        tmpf.remove();
-#else
-        QTemporaryFile tmpf;
-        tmpf.open();
-        QString tmpFilePath = tmpf.fileName();
-        QString baseName;
-        int lastSlash = tmpFilePath.lastIndexOf( QLatin1Char('/') );
-        if ( (lastSlash != -1) && (lastSlash < tmpFilePath.size() - 1) ) {
-            baseName = tmpFilePath.mid(lastSlash + 1);
-        } else {
-            baseName = tmpFilePath;
-        }
-        tmpFileName += baseName;
-        tmpf.remove();
-#endif
+    const std::optional<PipeError> error = listenOnNewPipe(_backgroundIPCServer);
+    const bool listening = !error;
+    if (error) {
+        std::cerr << "WARNING: cannot create the pipe " << error->location.toStdString()
+                  << " to receive the messages of the GUI application (" << error->reason.toStdString()
+                  << "): canceling this process will not be possible unless it finishes or you kill it." << std::endl;
     }
-    _backgroundIPCServer->listen(tmpFileName);
 
     if ( !_backgroundOutputPipe->waitForConnected(5000) ) { //< blocking, we wait for the server to respond
         std::cout << "WARNING: The GUI application failed to respond, canceling this process will not be possible"
@@ -518,13 +524,15 @@ ProcessInputChannel::initialize()
     } else {
         qDebug() << "The output channel was successfully created and connected.";
     }
-    // sent now: the main process answers it by connecting to the server
-    writeToOutputChannel( QString::fromUtf8(kBgProcessServerCreatedShort) + tmpFileName );
+    if (listening) {
+        // sent now: the main process answers it by connecting to the server
+        writeToOutputChannel( QString::fromUtf8(kBgProcessServerCreatedShort) + _backgroundIPCServer->fullServerName() );
+    }
     sendPendingOutput();
 
     ///we wait for the GUI app to connect its socket to this server, we let it 5 sec to reply
-    // (the input pipe is a child of the server; null if the main process did not connect)
-    if ( _backgroundIPCServer->waitForNewConnection(5000) ) {
+    // (the input pipe is a child of the server; null if there is no server, or if the main process did not connect)
+    if ( listening && _backgroundIPCServer->waitForNewConnection(5000) ) {
         _backgroundInputPipe = _backgroundIPCServer->nextPendingConnection();
     }
 } // ProcessInputChannel::initialize
