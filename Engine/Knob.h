@@ -1689,6 +1689,15 @@ public:
     // (exportKnobValues())
     void setStateSetByPlugin();
     bool isStateSetByPlugin() const WARN_UNUSED_RETURN;
+    // The enabled state that the plug-in set (an OpenFX plug-in's kOfxParamPropEnabled), for every dimension. Natron
+    // keeps it apart from the state it sets itself, so that the knob gets it back where Natron would otherwise enable
+    // it or give it its default state: when a link to another knob is removed (Unlink, Declone; a link disables the
+    // knob) and when the knob is reset to its default. Emits enabledChanged when the plug-in's state changes, even if
+    // the knob's state doesn't (a linked knob stays disabled), so that the host can follow it (the premult warning of
+    // Node::checkForPremultWarningAndCheckboxes()).
+    void setEnabledByPlugin(bool b);
+    // the enabled state that the plug-in set with setEnabledByPlugin(), or defaultValue if it never set one
+    bool getEnabledByPlugin(bool defaultValue) const WARN_UNUSED_RETURN;
     virtual void setIsFrozen(bool frozen) OVERRIDE FINAL;
     virtual void setDirty(bool d) OVERRIDE FINAL;
     virtual void setName(const std::string & name, bool throwExceptions = false) OVERRIDE FINAL;

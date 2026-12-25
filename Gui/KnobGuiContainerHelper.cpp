@@ -272,8 +272,14 @@ KnobGuiContainerHelper::getOrCreatePage(const KnobPagePtr& page)
     QObject::connect( handler.get(), SIGNAL(labelChanged()), _imp->signals.get(), SLOT(onPageLabelChangedInternally()) );
     QObject::connect( handler.get(), SIGNAL(secretChanged()), _imp->signals.get(), SLOT(onPageSecretnessChanged()) );
 
-    // Add the page to the container (most likely a tab widget)
-    addPageToPagesContainer(pageGui);
+    // Add the page to the container (most likely a tab widget). A page that is already secret when the panel is built
+    // (a loaded project, a plug-in that hides it at instance creation) gets no tab: refreshPagesOrder() adds it once
+    // it is visible again.
+    if ( isPagingEnabled() && page->getIsSecret() ) {
+        newTab->hide();
+    } else {
+        addPageToPagesContainer(pageGui);
+    }
 
     pageGui->tab->setToolTip( QString::fromUtf8( page->getHintToolTip().c_str() ) );
 
@@ -1058,7 +1064,8 @@ KnobGuiContainerHelper::refreshPagesOrder(const KnobPageGuiPtr& curTabName,
     for (std::list<KnobPagePtr>::iterator it = internalPages.begin(); it != internalPages.end(); ++it) {
         PagesMap::const_iterator foundPage = _imp->pages.find(*it);
         if ( foundPage != _imp->pages.end() ) {
-            if ( (*it)->getChildren().size() > 0 ) {
+            // a page without params, or secret (kOfxParamPropSecret, Python's PageParam.setVisible(False)), has no tab
+            if ( ( (*it)->getChildren().size() > 0 ) && !(*it)->getIsSecret() ) {
                 foundPage->second->tab->show();
                 orderedPages.push_back(foundPage->second);
             } else {
@@ -1200,7 +1207,13 @@ KnobGuiContainerSignalsHandler::onPageSecretnessChanged()
     const PagesMap& pages = _container->getPages();
     for (PagesMap::const_iterator it = pages.begin(); it!=pages.end(); ++it) {
         if (it->first.lock().get() == isPage) {
-            it->second->tab->setVisible(!isPage->getIsSecret());
+            if ( _container->isPagingEnabled() ) {
+                // the tab widget shows the page as a tab: rebuild the tabs without the secret pages (the first tab
+                // becomes the current one if the current page is now secret)
+                _container->refreshPagesOrder(_container->getCurrentPage(), true);
+            } else {
+                it->second->tab->setVisible( !isPage->getIsSecret() );
+            }
             break;
         }
     }
