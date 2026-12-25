@@ -122,7 +122,9 @@ for pkg_dir in ${PKGS}; do
     # partial download. Only the download is retried; a build failure below
     # still fails immediately. A git source that could not be cloned is taken from
     # MSYS2's source package, or else from the SDK source mirror, before the retry
-    # (git_sources.sh).
+    # (git_sources.sh). The public keys of the signers of signed sources come with the
+    # package (keys/pgp, import_pgp_keys.sh).
+    "${BUILD_SCRIPT_DIR}/import_pgp_keys.sh" .
     if ! MINGW_ARCH="${MINGW_ARCH}" makepkg-mingw --config "${MAKEPKG_CONF_NATRON}" --verifysource --noconfirm; then
       echo "Downloading the sources of ${PACKAGE_NAME} failed, retrying once ..."
       seed_git_sources_from_msys2 || echo "Could not take the git sources of ${PACKAGE_NAME} from MSYS2's source package."
