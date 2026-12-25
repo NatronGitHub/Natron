@@ -196,9 +196,15 @@ updateRecentFiles(const QString & filename)
 {
     QSettings settings;
     QStringList recentFiles = settings.value( QString::fromUtf8("recentFileList") ).toStringList();
+    // one entry per file, whatever the spelling of its path (isSameRecentFile())
+    const QString file = QDir::cleanPath(filename);
 
-    recentFiles.removeAll(filename);
-    recentFiles.prepend(filename);
+    for (int i = recentFiles.size() - 1; i >= 0; --i) {
+        if ( isSameRecentFile(recentFiles[i], file) ) {
+            recentFiles.removeAt(i);
+        }
+    }
+    recentFiles.prepend(file);
     while (recentFiles.size() > NATRON_MAX_RECENT_FILES) {
         recentFiles.removeLast();
     }
@@ -1530,8 +1536,9 @@ Gui::saveAndIncrVersion()
         ret = project->saveProject(path, name, 0);
     }
     if (ret) {
-        QString filename = path + QLatin1Char('/') + name;
-        updateRecentFiles(filename);
+        // the project path ends with a separator: path + '/' + name gave "dir//comp_001.ntp", a second entry of the
+        // file in the recent files once it was saved again
+        updateRecentFiles( QDir(path).filePath(name) );
     }
 } // Gui::saveAndIncrVersion
 

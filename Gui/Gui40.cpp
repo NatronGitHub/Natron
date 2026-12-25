@@ -155,8 +155,14 @@ Gui::updateRecentFileActions()
         int iTotal = 0;
 
         for (int i = 0; i < numFiles && iTotal < NATRON_MAX_RECENT_FILES; ++i) {
+            // an entry of a file listed already, with another spelling (isSameRecentFile()), which an earlier version
+            // saved: listed once
+            bool listed = false;
+            for (const QString& file : files) {
+                listed = listed || isSameRecentFile(file, allfiles[i]);
+            }
             QFileInfo fi(allfiles[i]);
-            if ( fi.exists() ) {
+            if ( !listed && fi.exists() ) {
                 files.push_back(allfiles[i]);
                 fileNames.push_back(fi.fileName());
                 QString dirName = fi.dir().canonicalPath();
