@@ -797,6 +797,10 @@ KnobHelper::readDimensionsAsOne(const std::function<void()>& read,
     }
     std::vector<std::uint64_t> before( knobs.size() );
     const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + patience;
+    // released while this thread waits, if it holds it (a Python get(), e.g. in a callback, or an OpenFX getter in an
+    // action called by a script): the writer may need it, e.g. for the Python handler of a change reported between two
+    // of its writes; read then runs without it
+    std::optional<PythonGILUnlocker> gilReleased;
     for (int attempt = 0;; ++attempt) {
         bool writing = false;
         for (std::size_t i = 0; i < knobs.size(); ++i) {
@@ -819,6 +823,9 @@ KnobHelper::readDimensionsAsOne(const std::function<void()>& read,
         }
         if (std::chrono::steady_clock::now() >= deadline) {
             break;
+        }
+        if (!gilReleased) {
+            gilReleased.emplace();
         }
         if (attempt < 64) {
             std::this_thread::yield();

@@ -174,6 +174,7 @@ set(Tests_SOURCES
     PyPlugToolset_Test.cpp
     PyExprUtilsNoise_Test.cpp
     PyParamDefault_Test.cpp
+    PyParamReadAsOne_Test.cpp
     PythonGILUnlocker_Test.cpp
     PythonScript_Test.cpp
     PythonUndoGroup_Test.cpp

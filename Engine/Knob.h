@@ -1425,7 +1425,10 @@ public:
      * and the set() of a multi-dimension Python parameter; MultiDimensionWriteScope) marks its writes
      * (beginMultiDimensionWrite(), endMultiDimensionWrite()), and read runs again while another thread writes the knob or
      * the masters of its linked dimensions (and theirs), or if a write began or ended during it. A thread's own writes don't make it
-     * wait. read must read each dimension under its lock, as getValue() does; the values of expressions are not covered.
+     * wait, and a thread that holds the Python GIL releases it while it waits (the writer may need it), for the Python
+     * getters as for the OpenFX ones: read may then run without the GIL, and must not use the Python API except through
+     * a PythonGILLocker. read must read each dimension under its lock, as getValue() does; the values of expressions are
+     * not covered.
      * The OpenFX parameters of 2 to 4 dimensions read their values this way: a render read the red of a new color and
      * the green and blue of the old one, set by a Python callback during the render.
      * Returns false if another thread was still writing after patience (e.g. a writer whose handler, called between two
