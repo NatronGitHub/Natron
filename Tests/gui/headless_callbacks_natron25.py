@@ -8,13 +8,18 @@ Tests/data/Callbacks-2.5.ntp, saved by Natron 2.5.0 (Tests/data/Callbacks-2.5.py
 afterProjectLoad and afterNodeCreated, and the afterNodeCreated and onParamChanged of a Group. They run when it is
 loaded, and after a save by this version and a reload they don't. The PyPlugs NatronTestCallbacks25.py and
 NatronTestCallbacks26.py (Tests/data/pyplugs, in the format of the exporters of Natron 2.5 and 2.6) set their Group's
-onParamChanged to an expression: it runs for the first one only.
-Skipped without openfx-misc's Transform and CornerPin: the project has a Tracker, which creates them inside it.
+onParamChanged to an expression: it runs for the first one only. So do NatronTestCallbacksExt25.py and
+NatronTestCallbacksExt26.py, from the createInstanceExt() of their hand-written extension modules, which follow the rule
+of the PyPlug that calls them (#3102).
+The project part is skipped without openfx-misc's Transform and CornerPin (the project has a Tracker, which creates
+them inside it); the PyPlugs are checked first, without them.
 Needs NATRON_TEST_DATA (Tests/data) and Tests/data/pyplugs in NATRON_PLUGIN_PATH (set by Tests/CMakeLists.txt).
 """
 
 import os
 import tempfile
+
+from NatronEngine import natron
 
 import natronheadless
 from natronheadless import check
@@ -22,6 +27,8 @@ from natronheadless import check
 DOT = "fr.inria.built-in.Dot"
 PYPLUG_25 = "fr.natron.test.Callbacks25"
 PYPLUG_26 = "fr.natron.test.Callbacks26"
+PYPLUG_EXT_25 = "fr.natron.test.CallbacksExt25"
+PYPLUG_EXT_26 = "fr.natron.test.CallbacksExt26"
 calls = []  # the callbacks that ran, by the key of handlers
 
 
@@ -41,6 +48,8 @@ handlers = {
     "onParamChanged": _param_changed("onParamChanged"),
     "pyplug25": _param_changed("pyplug25"),
     "pyplug26": _param_changed("pyplug26"),
+    "ext25": _param_changed("ext25"),
+    "ext26": _param_changed("ext26"),
 }
 EXPECTED_25 = ["afterProjectLoad", "projectAfterNodeCreated", "groupAfterNodeCreated", "onParamChanged"]
 
@@ -60,9 +69,13 @@ def exercise(app):
 
 
 def check_pyplugs(app):
-    """The expression that a PyPlug sets runs if Natron 2.5 exported the PyPlug."""
-    natronheadless.require_plugins(PYPLUG_25, PYPLUG_26)
-    for plugin, key, runs in ((PYPLUG_25, "pyplug25", True), (PYPLUG_26, "pyplug26", False)):
+    """The expression that a PyPlug, or its extension module, sets runs if Natron 2.5 exported the PyPlug."""
+    ids = natron.getPluginIDs()
+    for plugin in (PYPLUG_25, PYPLUG_26, PYPLUG_EXT_25, PYPLUG_EXT_26):
+        check(plugin in ids, "the PyPlug %s is not loaded (NATRON_PLUGIN_PATH=%s)"
+              % (plugin, os.environ.get("NATRON_PLUGIN_PATH", "")))
+    for plugin, key, runs in ((PYPLUG_25, "pyplug25", True), (PYPLUG_26, "pyplug26", False),
+                              (PYPLUG_EXT_25, "ext25", True), (PYPLUG_EXT_26, "ext26", False)):
         node = app.createNode(plugin)
         check(node is not None, "could not create " + plugin)
         text = node.getParam("onParamChanged").getValue()
@@ -73,6 +86,8 @@ def check_pyplugs(app):
 
 
 def main(app):
+    # the PyPlugs need no OpenFX plug-in: before the skip below
+    check_pyplugs(app)
     data = os.environ.get("NATRON_TEST_DATA")
     if not data:
         raise natronheadless.Skipped("NATRON_TEST_DATA is not set")
@@ -92,7 +107,6 @@ def main(app):
         check(reloaded is not None, "could not load " + path)
         ran = exercise(reloaded)
         check(ran == [], "in the project saved again, the callbacks that ran are %r" % ran)
-        check_pyplugs(reloaded)
 
 
 natronheadless.run(main)
