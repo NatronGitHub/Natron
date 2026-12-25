@@ -39,6 +39,7 @@
         <file alias="LICENSE-OpenColorIO.txt">../tools/license/components/LICENSE-OpenColorIO.txt</file>
         <file alias="LICENSE-OpenEXR.txt">../tools/license/components/LICENSE-OpenEXR.txt</file>
         <file alias="LICENSE-OpenImageIO.txt">../tools/license/components/LICENSE-OpenImageIO.txt</file>
+        <file alias="LICENSE-OpenImageIO-THIRD-PARTY.txt">../tools/license/components/LICENSE-OpenImageIO-THIRD-PARTY.txt</file>
         <file alias="LICENSE-OpenJPH.txt">../tools/license/components/LICENSE-OpenJPH.txt</file>
         <file alias="LICENSE-OpenSSL.txt">../tools/license/components/LICENSE-OpenSSL.txt</file>
         <file alias="LICENSE-PCRE2.txt">../tools/license/components/LICENSE-PCRE2.txt</file>
