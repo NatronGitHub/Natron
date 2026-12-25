@@ -4,10 +4,11 @@
 # function (an OFX plug-in exports only its entry points: the check runs before stripping); the
 # LGPL library itself and a program that links it dynamically pass; and, with a stub nm, that the
 # jump stub of a PE file's imported function is not taken for a definition, and that llvm-objdump's
-# export table is read; a stripped binary and a script pass; a file that nm and objdump can't read
-# (random bytes, or a PE file whose architecture they don't know) fails, unless it is a binary of
-# another format or machine than the package's (pip's launchers), which is skipped. Run it after changing
-# check-static-lgpl.sh.
+# export table is read; that every architecture of a fat Mach-O file is read, and nm's blank lines
+# between them, and that a failing symbol filter fails the check; a stripped binary and a script
+# pass; a file that nm and objdump can't read (random bytes, or a PE file whose architecture they
+# don't know) fails, unless it is a binary of another format or machine than the package's (pip's
+# launchers), which is skipped. Run it after changing check-static-lgpl.sh.
 set -euo pipefail
 
 script=$(cd "$(dirname "$0")" && pwd)/check-static-lgpl.sh
@@ -58,6 +59,17 @@ mkdir hidden
 cp Plugin.ofx hidden/
 check "a plug-in that hides the LGPL library's code" 1 "hidden/Plugin.ofx defines heif_get_version: it has libheif \(LGPL\) linked statically" hidden
 
+# a fat Mach-O plug-in whose other architecture has the static copy (nm reads only the host's
+# slice without -arch all; Apple's toolchain only)
+if [ "$(uname -s)" = Darwin ] && command -v lipo > /dev/null; then
+    case "$(uname -m)" in arm64) other=x86_64 host=arm64 ;; *) other=arm64 host=x86_64 ;; esac
+    echo 'int OfxGetNumberOfPlugins(void) { return 0; }' > clean.c
+    "$cc" "${shared[@]}" -arch "$other" -o "plugin-$other.ofx" plugin.c
+    "$cc" "${shared[@]}" -arch "$host" -o "plugin-$host.ofx" clean.c
+    mkdir fat
+    lipo -create -output fat/Plugin.ofx "plugin-$other.ofx" "plugin-$host.ofx"
+    check "a fat plug-in with the LGPL library's code in its other architecture" 1 "fat/Plugin.ofx defines heif_get_version: it has libheif \(LGPL\) linked statically" fat
+fi
 # PE files, with a stub nm (it prints $tmp/nm/<file name>) and objdump (nothing): an unstripped
 # plug-in that calls a DLL's function without dllimport has a jump stub named after it, next to
 # its __imp_ pointer (MinGW, x86-64 and 32-bit x86); without the __imp_ pointer, the function is
@@ -67,6 +79,27 @@ mkdir -p nm pe-import pe-static
 printf '#!/bin/sh\nfor a; do f=$a; done\ncase "$1" in -D) exit 1 ;; esac\ncat "%s/nm/${f##*/}"\n' "$tmp" > stubnm
 printf '#!/bin/sh\nexit 0\n' > stubobjdump
 chmod +x stubnm stubobjdump
+# a symbol filter that fails (an awk error) fails the check instead of passing the file unread
+mkdir -p awkfail/bin awkfail/tree
+# shellcheck disable=SC2016
+printf '#!/bin/sh\ncase "$*" in *__imp_*) echo "awk: stub failure" >&2; exit 2 ;; esac\nexec %s "$@"\n' \
+    "$(command -v awk)" > awkfail/bin/awk
+chmod +x awkfail/bin/awk
+cp Plugin.ofx awkfail/tree/
+PATH=$tmp/awkfail/bin:$PATH check "a symbol filter that fails" 1 "the symbols of .*awkfail/tree/Plugin.ofx could not be read" awkfail/tree
+
+# nm's output for a fat Mach-O file that has no slice of the host: a blank line and a header
+# before each architecture (a stub nm; the file starts with the fat magic)
+mkdir -p fatnm fat-stub
+printf '%s\n' '' 'Plugin.ofx (for architecture x86_64):' '0000000000001000 T _OfxGetNumberOfPlugins' \
+    '0000000000002000 t _heif_get_version' '' 'Plugin.ofx (for architecture i386):' \
+    '00001000 T _OfxGetNumberOfPlugins' > fatnm/Plugin.ofx
+# shellcheck disable=SC2016
+printf '#!/bin/sh\nfor a; do f=$a; done\ncase "$1" in -D) exit 1 ;; esac\ncat "%s/fatnm/${f##*/}"\n' "$tmp" > fatstubnm
+chmod +x fatstubnm
+printf '\312\376\272\276' > fat-stub/Plugin.ofx
+NM=$tmp/fatstubnm OBJDUMP=$tmp/stubobjdump check "nm's blank lines between a fat file's architectures" 1 "fat-stub/Plugin.ofx defines heif_get_version: it has libheif \(LGPL\) linked statically" fat-stub
+
 printf '%s\n' '0000000180001000 T OfxGetNumberOfPlugins' '0000000180002000 T avcodec_version' \
     '0000000180009000 R __imp_avcodec_version' > nm/IO.ofx
 printf '%s\n' '10001000 T _avformat_version' '10009000 I __imp__avformat_version' > nm/IO32.ofx
