@@ -1,5 +1,5 @@
---- PKGBUILD.orig	2026-12-24 21:03:57
-+++ PKGBUILD	2026-12-24 22:07:43
+--- PKGBUILD.orig	2026-12-25 10:12:14
++++ PKGBUILD	2026-12-25 12:28:57
 @@ -1,13 +1,23 @@
  # Maintainer: Alexey Pavlov <Alexpux@gmail.com>
  
@@ -48,3 +48,14 @@
  }
  
  build() {
+@@ -43,6 +57,10 @@
+     _extra_config+=("-DCMAKE_BUILD_TYPE=Debug")
+   fi
+ 
++  # Natron: libsndfile 1.2.2's cmake_minimum_required (VERSION 3.1..3.18) (two dots: not a
++  # range) asks for policies older than 3.5, which CMake 4 refuses
++  _extra_config+=("-DCMAKE_POLICY_VERSION_MINIMUM=3.5")
++
+   mkdir -p "${srcdir}/build-${MSYSTEM}-static" && cd "${srcdir}/build-${MSYSTEM}-static"
+ 
+   CFLAGS+=" -DFLAC__NO_DLL" \
