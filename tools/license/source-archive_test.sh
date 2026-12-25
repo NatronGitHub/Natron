@@ -850,6 +850,36 @@ else
     fail "stage: a download that left no file: status $s" "$(cat "$tmp/log")"
 fi
 
+# a git source at a commit that no branch has any more (its branch was rebased or deleted, as the
+# Natron commit of an SDK built on a pull request's branch): a clone lacks it, so stage fetches
+# it by its sha (a file:// URL, so that the clone gets only what a branch reaches), with its
+# submodule; a commit that the repository doesn't have fails, saying so
+git init -q "$tmp/gone" && echo a > "$tmp/gone/a.txt" && git -C "$tmp/gone" add a.txt &&
+    git -C "$tmp/gone" -c user.name=t -c user.email=t@t commit -q -m a && git -C "$tmp/gone" branch -M main &&
+    git -C "$tmp/gone" checkout -q -b pr && echo b > "$tmp/gone/b.txt" && git -C "$tmp/gone" add b.txt &&
+    git -C "$tmp/gone" -c protocol.file.allow=always submodule -q add "$tmp/sub" libs/sub &&
+    git -C "$tmp/gone" -c user.name=t -c user.email=t@t commit -q -m b
+gc=$(git -C "$tmp/gone" rev-parse HEAD)
+git clone -q --bare "$tmp/gone" "$tmp/gone.git" && git -C "$tmp/gone.git" symbolic-ref HEAD refs/heads/main &&
+    git -C "$tmp/gone.git" branch -q -D pr &&
+    git -C "$tmp/gone.git" config uploadpack.allowAnySHA1InWant true
+manifest "$tmp/m11" linux-x86_64 "Natron-$c" "$(printf 'git\tgone\tfile://%s/gone.git\t%s' "$tmp" "$gc")"
+s=0; "$script" stage -n "$tmp/nat" -o "$tmp/st11" -L "$tmp/listing" "$tmp/m11" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && tar -tJf "$tmp/st11/Third_Party/Sources/git/gone-$gc.tar.xz" > "$tmp/gone-list" &&
+    grep -qx gone/b.txt "$tmp/gone-list" && grep -qx gone/libs/sub/s.txt "$tmp/gone-list" &&
+    grep -q "^$gc is on no branch or tag of file://$tmp/gone\.git: fetching it by its sha$" "$tmp/log"; then
+    pass "stage: a commit on no branch is fetched by its sha, with its submodules"
+else
+    fail "stage: a commit on no branch: status $s" "$(cat "$tmp/log")"
+fi
+manifest "$tmp/m12" linux-x86_64 "Natron-$c" "$(printf 'git\tgone\tfile://%s/gone.git\t%s' "$tmp" "$(printf '%040d' 1)")"
+s=0; "$script" stage -n "$tmp/nat" -o "$tmp/st12" -L "$tmp/listing" "$tmp/m12" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "^Error: cannot check out file://$tmp/gone\.git at $(printf '%040d' 1): on no branch or tag, and it can't be fetched by its sha$" "$tmp/log"; then
+    pass "stage: a commit that the repository lacks fails"
+else
+    fail "stage: a commit that the repository lacks: status $s" "$(cat "$tmp/log")"
+fi
+
 # stage, a plug-in repository's bundle: its folder, and the plug-in with its submodules (-n: its clone)
 git init -q "$tmp/plug" && echo plug > "$tmp/plug/p.txt" && git -C "$tmp/plug" add p.txt &&
     git -C "$tmp/plug" -c protocol.file.allow=always submodule -q add "$tmp/sub" SupportExt &&

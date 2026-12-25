@@ -1166,13 +1166,24 @@ macports_url() {
     esac
 }
 
-# git_archive NAME URL COMMIT OUT: OUT.tar.xz with the tree of COMMIT and its submodules
+# git_archive NAME URL COMMIT OUT: OUT.tar.xz with the tree of COMMIT and its submodules. A
+# COMMIT that the clone lacks (no branch or tag of URL has it any more: a rebased or deleted
+# branch) is fetched by its sha, which GitHub serves until it garbage-collects it; git submodule
+# update does the same for the commits of the submodules.
 git_archive() {
     local name="$1" url="$2" commit="$3" out="$4" work
     work=$(mktemp -d)
-    git clone -q "$url" "$work/$name" && git -C "$work/$name" checkout -q "$commit" &&
-        git -C "$work/$name" submodule -q update --init --recursive ||
-        { rm -rf "$work"; die "cannot check out $url at $commit"; }
+    git clone -q "$url" "$work/$name" || { rm -rf "$work"; die "cannot clone $url"; }
+    if ! git -C "$work/$name" cat-file -e "$commit^{commit}" 2> /dev/null; then
+        echo "$commit is on no branch or tag of $url: fetching it by its sha" >&2
+        if ! git -C "$work/$name" fetch -q --depth 1 origin "$commit"; then
+            rm -rf "$work"
+            die "cannot check out $url at $commit: on no branch or tag, and it can't be fetched by its sha"
+        fi
+    fi
+    git -C "$work/$name" checkout -q "$commit" || { rm -rf "$work"; die "cannot check out $url at $commit"; }
+    git -C "$work/$name" submodule -q update --init --recursive ||
+        { rm -rf "$work"; die "cannot check out the submodules of $url at $commit"; }
     mkdir -p "$(dirname "$out")"
     (cd "$work" && tar --exclude=.git -cf - "$name" | xz -6 -T0 > "$out.part") && mv "$out.part" "$out"
     rm -rf "$work"
