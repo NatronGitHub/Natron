@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Install brotli (for libjxl)
+# Install brotli (for poppler, which decodes Brotli-compressed PDF streams, and libjxl)
 # see https://github.com/google/brotli/releases
 BROTLI_VERSION=1.2.1
 BROTLI_TAR="brotli-${BROTLI_VERSION}.tar.gz"
