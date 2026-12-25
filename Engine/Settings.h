@@ -458,6 +458,20 @@ public:
     bool isDefaultAppearanceOutdated() const;
     void restoreDefaultAppearance();
 
+    // the interface is light (dark text on a light background), as with the Light theme: the colours that the
+    // preferences don't give (borders, shadows, text drawn on the interface's backgrounds) are chosen for it
+    bool isLightAppearance() const;
+
+    // the colour scheme of the operating system changed (or is first known): the System theme uses the colours of
+    // the Dark theme (Dark or Unknown) or of the Light theme
+    void applySystemColorScheme(SystemColorScheme scheme);
+
+    // after the colours and the theme are restored (restoreSettings()), with the scheme of the operating system: a
+    // settings file with colours and no theme (Natron 2.5) gets Custom if its colours are not the default ones,
+    // otherwise Dark; without a settings file read (--no-settings, none yet), the theme stays. The colours can be
+    // changed only with Custom
+    void restoreAppearanceTheme(SystemColorScheme scheme);
+
     std::string getUserStyleSheetFilePath() const;
 
 #ifdef NATRON_DOCUMENTATION_ONLINE
@@ -526,6 +540,18 @@ private:
     void initializeKnobsPlugins();
     void initializeKnobsPython();
     void initializeKnobsAppearance();
+
+    // the colour knobs of the Appearance page and its sub-pages: the colours of the Custom theme
+    std::vector<KnobColor*> getAppearanceColorKnobs() const;
+    // the theme whose colours the interface uses: Dark, Light or Custom (System: Dark or Light, as the system's mode)
+    int effectiveAppearanceTheme() const;
+    // the value of dimension dim of an Appearance colour, as the interface uses it: the theme's colour, or the
+    // knob's with the Custom theme
+    double appearanceValue(KnobColor* knob, int dim) const;
+    // the Appearance colours can be changed only with the Custom theme
+    void updateAppearanceColorsEnabled();
+    // refreshes what shows the Appearance colours (after a change of the theme)
+    void refreshAppearance();
     void initializeKnobsGuiColors();
     void initializeKnobsCurveEditorColors();
     void initializeKnobsDopeSheetColors();
@@ -718,6 +744,7 @@ private:
     KnobIntPtr _fontSize;
     KnobFilePtr _qssFile;
     KnobIntPtr _defaultAppearanceVersion;
+    KnobChoicePtr _appearanceTheme; // Dark, Light, System (that of the operating system), or Custom: the colours of the Appearance pages
 
     // Appearance/Main Window
     KnobPagePtr _guiColorsTab;
@@ -797,6 +824,10 @@ private:
     // the saved OpenColorIO configuration that is not installed (see getMissingOcioConfig())
     std::string _missingOcioConfig;
     bool _defaultAppearanceOutdated;
+    bool _loadingSettings = false; // restoreKnobsFromSettings() sets the values of the settings file
+    bool _settingsFileHasTheme = false; // the settings file last read has a theme
+    bool _settingsFileHasColors = false; // ... Appearance colours (only those changed, as every preference)
+    SystemColorScheme _systemColorScheme = SystemColorScheme::Unknown;
 };
 
 NATRON_NAMESPACE_EXIT

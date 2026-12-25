@@ -690,6 +690,10 @@ public:
     // the colours that the widgets read when they paint (timeline, curve editor, dope sheet, sliders)
     virtual void repaintAllWidgets() {}
 
+    // the colour scheme of the operating system, for the System theme (Unknown without a GUI, or when the system
+    // doesn't say)
+    virtual SystemColorScheme getSystemColorScheme() const { return SystemColorScheme::Unknown; }
+
 #ifdef __NATRON_WIN32__
     void registerUNCPath(const QString& path, const QChar& driveLetter);
     QString mapUNCPathToPathWithDriveLetter(const QString& uncPath) const;
