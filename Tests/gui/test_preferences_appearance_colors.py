@@ -11,6 +11,10 @@
 #   Script Editor highlights its text and its current line in the new colours).
 # - The Expression colour (the background of a parameter driven by an expression) is one of the colours of the
 #   application stylesheet: changing it gives the stylesheet its new value, as the other stylesheet colours do.
+# - The tab bars keep their scroll arrows through the restyles (https://github.com/NatronGitHub/Natron/pull/3283): the
+#   stylesheet gives tabbar-prefer-no-arrows as an integer. Qt reads the style hints of a stylesheet as integers and
+#   leaves a word such as "false" undefined, so that a settings panel with more tabs than fit had scroll arrows or not
+#   at random, after each restyle (one of the differences of the main window after a colour change and back).
 import time
 
 import NatronGuiTest
@@ -86,6 +90,19 @@ window.installEventFilter(changes)
 sunken = values("sunken")
 
 
+def widget_name(widget):
+    """The class of widget and its object name, if it has one."""
+    return " ".join(n for n in (widget.metaObject().className(), widget.objectName()) if n)
+
+
+def check_tab_bar_arrows(when):
+    """Every tab bar scrolls its tabs with arrows when they don't fit (none sets usesScrollButtons itself)."""
+    for bar in find_widgets(lambda w: isinstance(w, QtWidgets.QTabBar)):
+        parent = bar.parentWidget()
+        check(bar.usesScrollButtons(), "%s: the tab bar %s (in %s) has no scroll arrows"
+              % (when, widget_name(bar), widget_name(parent) if parent else "no parent"))
+
+
 def window_images():
     """The images of the Preferences window and of the main window."""
     wait_idle()
@@ -98,12 +115,15 @@ def window_images():
 # looks as it did when first styled (when it opened), and the main window as it did before (not as at startup:
 # its image changes between startup and here with Qt's own restyle too)
 first = window_images()
+check_tab_bar_arrows("before a colour change")
 set_color("sunken", 30, 31, 32)
 wait_idle()
+check_tab_bar_arrows("after a colour change")
 restore("sunken", sunken)
 for name, before, after in zip(("Preferences", "main"), first, window_images()):
     check(before.size() == after.size(), "the %s window is %s, was %s" % (name, after.size(), before.size()))
     check(before == after, "the %s window looks different after a colour change and back" % name)
+check_tab_bar_arrows("after a colour change and back")
 
 # one change: the window is restyled, and the stylesheet has the colour
 changes.count = 0

@@ -468,7 +468,11 @@ QSplitter::handle::vertical {
 
 /* http://doc.qt.io/qt-4.8/stylesheet-examples.html#customizing-qtabwidget-and-qtabbar */
 QTabBar {
-    tabbar-prefer-no-arrows: false; /* allow arrows when there are many tabs */
+    /* allow arrows when there are many tabs. A Boolean is 0 or 1 in Qt stylesheets ("List of Property Types",
+       https://doc.qt.io/qt-5/stylesheet-reference.html#list-of-property-types): Qt reads the style hints as
+       integers, and leaves the value of a word such as "false" undefined, which gave the tab bars scroll arrows or
+       not at random */
+    tabbar-prefer-no-arrows: 0;
     background: none; /* color of the background over non-selected window tabs, and to the sides of the tab when there is only one*/
 }
 
