@@ -25,6 +25,7 @@
 
 #include "CurveEditorUndoRedo.h"
 
+#include <cassert>
 #include <cmath>
 #include <stdexcept>
 
@@ -637,7 +638,7 @@ MoveKeysCommand::mergeWith(const QUndoCommand * command)
 {
     const MoveKeysCommand* cmd = dynamic_cast<const MoveKeysCommand*>(command);
 
-    if ( cmd && ( cmd->id() == id() ) ) {
+    if ( cmd && ( cmd->id() == id() ) && (cmd->_mergeGroup == _mergeGroup) ) {
         if ( cmd->_keys.size() != _keys.size() ) {
             return false;
         }
@@ -980,7 +981,7 @@ MoveTangentCommand::mergeWith(const QUndoCommand * command)
 {
     const MoveTangentCommand* cmd = dynamic_cast<const MoveTangentCommand*>(command);
 
-    if ( cmd && ( cmd->id() == id() ) ) {
+    if ( cmd && ( cmd->id() == id() ) && (cmd->_mergeGroup == _mergeGroup) ) {
         if (cmd->_key != _key) {
             return false;
         }

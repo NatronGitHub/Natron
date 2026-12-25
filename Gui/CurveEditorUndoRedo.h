@@ -262,6 +262,13 @@ public:
     {
     }
 
+    // Only commands of the same merge group merge (0: the drags). The keyframe fields (EditKeyFrameDialog) give
+    // each of their sessions its own group, so that an edit there doesn't merge into the previous edit of the key.
+    void setMergeGroup(int group)
+    {
+        _mergeGroup = group;
+    }
+
 private:
     virtual void undo() OVERRIDE FINAL;
     virtual void redo() OVERRIDE FINAL;
@@ -277,6 +284,7 @@ private:
     double _dv;
     std::map<CurveGuiPtr, std::vector<MoveKeysCommand::KeyToMove> > _keys;
     CurveWidget* _widget;
+    int _mergeGroup = 0;
 };
 
 
@@ -364,6 +372,12 @@ public:
     {
     }
 
+    // see MoveKeysCommand::setMergeGroup()
+    void setMergeGroup(int group)
+    {
+        _mergeGroup = group;
+    }
+
 private:
 
     virtual void undo() OVERRIDE FINAL;
@@ -383,6 +397,7 @@ private:
     bool _setBoth;
     bool _updateOnFirstRedo;
     bool _firstRedoCalled;
+    int _mergeGroup = 0;
 };
 
 class TransformKeysCommand

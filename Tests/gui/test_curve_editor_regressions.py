@@ -109,6 +109,66 @@ def check_exact_undo_of_a_box_transform():
     gen.destroy()
 
 
+def check_keyframe_fields_one_undo_step_per_session():
+    """Two uses of the fields of a keyframe (a double click on its "x: ..., y: ..." text): the move made in the
+    second merged into the move of the first, so that Ctrl+Z undid both."""
+    gen = generator(par_keys=((10, 1.0), (20, 3.0), (30, 1.0)))
+    par = gen.getParam("par")
+    show(gen, par)
+    click(CE, 28, 2.6)  # clears the selection that an earlier check left: a click in its box would move it
+    click(CE, 20, 3.0)
+    wait_idle()
+    n = undo_index(CE)
+    open_keyframe_fields(CE, 20, 3.0, keyframe_fields_answer([(1, "2.5")], "Return")[0])
+    open_keyframe_fields(CE, 20, 2.5, keyframe_fields_answer([(0, "24")], "Return")[0])
+    check(key_frames(par)[1] == (24.0, 2.5), "the fields moved the keyframe to %r" % (key_frames(par)[1],))
+    check(undo_index(CE) == n + 2, "two uses of the fields are not two undo steps: %r" % NatronGuiTest.getUndoStack(CE))
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(key_frames(par)[1] == (20.0, 2.5), "Ctrl+Z after two uses of the fields left %r" % (key_frames(par)[1],))
+    gen.destroy()
+
+
+def check_keyframe_fields_escape():
+    """Escape in the fields of a keyframe, or of a derivative, after changes there: the changes stayed on the undo
+    stack with their revert, so that Ctrl+Z after Escape made the cancelled change again; the keyframe, its
+    derivative and its interpolation are as they were when the fields opened."""
+    gen = generator(par_keys=((10, 1.0), (20, 3.0), (30, 1.0)))
+    par = gen.getParam("par")
+    show(gen, par)
+    keys = key_frames(par)
+    click(CE, 28, 2.6)  # clears the selection that an earlier check left
+    click(CE, 20, 3.0)
+    wait_idle()
+    before = NatronGuiTest.getUndoStack(CE)
+    open_keyframe_fields(CE, 20, 3.0, keyframe_fields_answer([(0, None), (1, None)], "Escape")[0])
+    check(key_frames(par) == keys, "after changes in the fields, then Escape, the keyframes are %r" % (key_frames(par),))
+    after = NatronGuiTest.getUndoStack(CE)
+    check(after["index"] == before["index"],
+          "Escape in the keyframe fields changed the undo stack: %r, before %r" % (after, before))
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(key_frames(par)[1] == (20.0, 3.0), "Ctrl+Z after Escape moved the keyframe at 20: %r" % (key_frames(par),))
+    redo(CE)
+    check(key_frames(par)[1] == (20.0, 3.0), "%s after Escape moved the keyframe at 20: %r" % (redo_shortcut(), key_frames(par)))
+
+    # the right derivative: a change there makes the interpolation Free, which Escape puts back too
+    click(CE, 20, 3.0)
+    wait_idle()
+    sel = NatronGuiTest.getCurveEditorSelection()
+    check(len(sel) == 1, "the selection is %r" % (sel,))
+    rx, ry = sel[0]["rightTangent"]
+    derivative = par.getDerivativeAtTime(20.0001)
+    interpolation = par.getInterpolationAtTime(20)
+    before = NatronGuiTest.getUndoStack(CE)
+    open_keyframe_fields(CE, rx, ry, keyframe_fields_answer([(0, None)], "Escape")[0])
+    check(abs(par.getDerivativeAtTime(20.0001) - derivative) < 1e-9 and par.getInterpolationAtTime(20) == interpolation,
+          "after a change in the derivative field, then Escape, the derivative is %r (was %r), the interpolation %r (was %r)"
+          % (par.getDerivativeAtTime(20.0001), derivative, par.getInterpolationAtTime(20), interpolation))
+    check(NatronGuiTest.getUndoStack(CE)["index"] == before["index"], "Escape in the derivative field changed the undo stack")
+    gen.destroy()
+
+
 def drag_key_at_20(gen, par):
     """Drags the keyframe of par at 20 (value 3) up in the Curve Editor."""
     show(gen, par)
@@ -281,5 +341,6 @@ def check_frame_far_from_the_origin():
 
 run_checks([check_add_key_on_a_frame, check_exact_undo_of_a_box_transform, check_undo_after_destroy,
             check_undo_after_remove_param,
+            check_keyframe_fields_one_undo_step_per_session, check_keyframe_fields_escape,
             check_click_on_an_expression_curve, check_expression_field_one_undo_step,
             check_removed_animation_hides_the_row, check_frame_expression_curves, check_frame_far_from_the_origin])
