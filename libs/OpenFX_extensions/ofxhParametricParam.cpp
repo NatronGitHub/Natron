@@ -69,6 +69,44 @@ struct ControlPoint_LessThan {
         return left.key < right.key;
     }
 };
+// The control points of a descriptor's curve (its kOfxParamPropControlPoints_<i> property), sorted by key. The property
+// may be missing (no point set yet) or have dimension 0 (parametricParamDeleteAllControlPoints, or deleting the last
+// point): both mean "no control point". Never take &cps[0] of an empty vector.
+ControlPointV
+getDescriptorControlPoints(const OFX::Host::Property::Set& descProps,
+                           const std::string& name)
+{
+    // getDimension returns 0 if the property does not exist
+    ControlPointV cps( descProps.getDimension(name) / 2 );
+    if ( !cps.empty() ) {
+        descProps.getDoublePropertyN(name, &cps.data()->key, cps.size() * 2);
+    }
+
+    return cps;
+}
+
+void
+setDescriptorControlPoints(OFX::Host::Property::Set& descProps,
+                           const std::string& name,
+                           const ControlPointV& cps)
+{
+    if ( !descProps.fetchProperty(name) ) {
+        const OFX::Host::Property::PropSpec parametricControlPoints = {name.c_str(), OFX::Host::Property::eDouble, 0, false, ""};
+        descProps.createProperty(parametricControlPoints);
+    }
+    descProps.setDoublePropertyN(name, cps.empty() ? nullptr : &cps.data()->key, cps.size() * 2);
+}
+
+// A control point that a plug-in sets on a descriptor must be finite: the property suite throws for a NaN, NaN keys break
+// the ordering of the points, and an instance refuses a non-finite point (KnobParametric::addControlPoint), so that every
+// instance of the effect would fail to initialise its curves.
+bool
+isFiniteControlPoint(double key,
+                     double value)
+{
+    return !OFX::IsNaN(key) && !OFX::IsInfinite(key) && !OFX::IsNaN(value) && !OFX::IsInfinite(value);
+}
+
 struct ControlPoint_IsClose {
     const BezierCP& _refcp;
     double _eps;
@@ -189,9 +227,8 @@ OfxStatus ParametricInstance::defaultInitializeFromDescriptor(int curveIndex,con
     std::string name = kOfxParamPropControlPoints "_" + unsignedToString(curveIndex);
     if (descProps.fetchProperty(name)) {
         // there is a curve for dimension curveIndex
-        int cpsCount = descProps.getDimension(name) / 2;
-        ControlPointV cps(cpsCount);
-        descProps.getDoublePropertyN(name, &cps[0].key, cpsCount*2);
+        const ControlPointV cps = getDescriptorControlPoints(descProps, name);
+        const int cpsCount = static_cast<int>( cps.size() );
         for (int i = 0; i < cpsCount; ++i) {
             OfxStatus stat = addControlPoint(curveIndex, 0., cps[i].key, cps[i].value, false);
             if (stat == kOfxStatFailed) {
@@ -679,8 +716,19 @@ static OfxStatus parametricParamSetNthControlPoint(OfxParamHandle param,
         return kOfxStatErrBadIndex;
     }
 
-    descProps.setDoubleProperty(name, key, 2*nthCtl);
-    descProps.setDoubleProperty(name, value, 2*nthCtl+1);
+    if ( !isFiniteControlPoint(key, value) ) {
+#       ifdef OFX_DEBUG_PARAMETERS
+        std::cout << ' ' << StatStr(kOfxStatErrValue) << std::endl;
+#       endif
+        return kOfxStatErrValue;
+    }
+
+    // keep the points sorted by key, as parametricParamAddControlPoint and parametricParamGetNthControlPoint expect
+    ControlPointV cps = getDescriptorControlPoints(descProps, name);
+    cps[nthCtl].key = key;
+    cps[nthCtl].value = value;
+    std::stable_sort( cps.begin(), cps.end(), ControlPoint_LessThan() );
+    setDescriptorControlPoints(descProps, name, cps);
 
     OfxStatus stat = kOfxStatOK;
 
@@ -800,24 +848,20 @@ static OfxStatus parametricParamAddControlPointV2(OfxParamHandle param,
         return kOfxStatErrBadIndex;
     }
 
+    if ( !isFiniteControlPoint(key, value) ) {
+#       ifdef OFX_DEBUG_PARAMETERS
+        std::cout << ' ' << StatStr(kOfxStatErrValue) << std::endl;
+#       endif
+        return kOfxStatErrValue;
+    }
+
     ///check whether the property already exists in the property set
     std::string name = kOfxParamPropControlPoints "_" + unsignedToString(curveIndex);
     BezierCP cp = { key, value };
 
-    if (!descProps.fetchProperty(name)) {
-        // the property does not exist, create it
-        const Property::PropSpec parametricControlPoints = {name.c_str(), Property::eDouble, 0, false, ""};
-        descProps.createProperty(parametricControlPoints);
-        descProps.setDoublePropertyN(name, &cp.key, 2);
-    } else {
-        //the property already exists
-        int cpsCount = descProps.getDimension(name) / 2;
-        //if the property exists it must be > 0 !
-        assert(cpsCount > 0);
-
-        //get the existing cps
-        ControlPointV cps(cpsCount);
-        descProps.getDoublePropertyN(name, &cps[0].key, cps.size()*2);
+    {
+        // the existing cps: none if the property does not exist, or if all the points were deleted (dimension 0)
+        ControlPointV cps = getDescriptorControlPoints(descProps, name);
 
         // Note: an optimal implementation could work on a std::set (which is an ordered container),
         // but we propose this suboptimal implementation based on std::vector, given the fact that
@@ -842,8 +886,8 @@ static OfxStatus parametricParamAddControlPointV2(OfxParamHandle param,
             // insert it
             cps.insert(it, cp);
         }
-        //set back the property
-        descProps.setDoublePropertyN(name, &cps[0].key, cps.size()*2);
+        //set back the property (created if it does not exist)
+        setDescriptorControlPoints(descProps, name, cps);
     }
 
     stat = kOfxStatOK;
@@ -933,24 +977,20 @@ static OfxStatus parametricParamAddControlPoint(OfxParamHandle param,
         return kOfxStatErrBadIndex;
     }
 
+    if ( !isFiniteControlPoint(key, value) ) {
+#       ifdef OFX_DEBUG_PARAMETERS
+        std::cout << ' ' << StatStr(kOfxStatErrValue) << std::endl;
+#       endif
+        return kOfxStatErrValue;
+    }
+
     ///check whether the property already exists in the property set
     std::string name = kOfxParamPropControlPoints "_" + unsignedToString(curveIndex);
     BezierCP cp = { key, value };
 
-    if (!descProps.fetchProperty(name)) {
-        // the property does not exist, create it
-        const Property::PropSpec parametricControlPoints = {name.c_str(), Property::eDouble, 0, false, ""};
-        descProps.createProperty(parametricControlPoints);
-        descProps.setDoublePropertyN(name, &cp.key, 2);
-    } else {
-        //the property already exists
-        int cpsCount = descProps.getDimension(name) / 2;
-        //if the property exists it must be > 0 !
-        assert(cpsCount > 0);
-
-        //get the existing cps
-        ControlPointV cps(cpsCount);
-        descProps.getDoublePropertyN(name, &cps[0].key, cps.size()*2);
+    {
+        // the existing cps: none if the property does not exist, or if all the points were deleted (dimension 0)
+        ControlPointV cps = getDescriptorControlPoints(descProps, name);
 
         // Note: an optimal implementation could work on a std::set (which is an ordered container),
         // but we propose this suboptimal implementation based on std::vector, given the fact that
@@ -975,8 +1015,8 @@ static OfxStatus parametricParamAddControlPoint(OfxParamHandle param,
             // insert it
             cps.insert(it, cp);
         }
-        //set back the property
-        descProps.setDoublePropertyN(name, &cps[0].key, cps.size()*2);
+        //set back the property (created if it does not exist)
+        setDescriptorControlPoints(descProps, name, cps);
     }
 
     stat = kOfxStatOK;
@@ -1053,14 +1093,13 @@ static OfxStatus parametricParamDeleteControlPoint(OfxParamHandle param,
     }
 
     //get the existing cps
-    ControlPointV cps(cpsCount);
-    descProps.getDoublePropertyN(name, &cps[0].key, cps.size()*2);
+    ControlPointV cps = getDescriptorControlPoints(descProps, name);
 
     // delete the control point
     cps.erase(cps.begin()+nthCtl);
 
-    //set back the property
-    descProps.setDoublePropertyN(name, &cps[0].key, cps.size()*2);
+    //set back the property (dimension 0 after the last point)
+    setDescriptorControlPoints(descProps, name, cps);
 
     OfxStatus stat = kOfxStatOK;
 

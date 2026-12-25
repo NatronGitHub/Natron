@@ -360,6 +360,43 @@ TEST(CurveChanges, ParametricChangesInABracketAreOneChange)
     holder.knob.reset();
 }
 
+// The control point functions on the descriptor of a parametric parameter, which set its default curves ("it can use the
+// suite to set key/value pairs on the descriptor of the param", ofxParametricParam.h): deleting the last point, or all of them, leaves
+// a curve without points, to which points can be added again, SetNthControlPoint keeps the points sorted by key, and a
+// point with a NaN or an infinite key or value is refused with kOfxStatErrValue. Natron asserted (and read element 0 of
+// an empty vector) when a point was added to, or an instance created from, a curve whose points were deleted, kept the
+// moved point out of order, let a NaN escape as a C++ exception, and accepted an infinite point that every instance
+// then failed to add (#1913).
+TEST(CurveChanges, OfxParametricDescriptorControlPoints)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginParametricSamples }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kNatronTestPluginParametricSamples);
+    ASSERT_TRUE( bool(node) );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("ParametricSamples.error.descriptor") );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("ParametricSamples.error.nonFinite") );
+    KnobParametricPtr described = std::dynamic_pointer_cast<KnobParametric>( node->getKnobByName("described") );
+    ASSERT_TRUE( bool(described) );
+    const std::vector<std::vector<std::pair<double, double> > > expected = {
+        { { 0.5, 0.25 } },
+        { { 0., 0. }, { 0.25, 0.8 }, { 0.5, 0.5 } },
+    };
+    for (int c = 0; c < 2; ++c) {
+        SCOPED_TRACE(c);
+        int nControlPoints = 0;
+        EXPECT_EQ( eStatusOK, described->getNControlPoints(c, &nControlPoints) );
+        std::vector<std::pair<double, double> > points;
+        for (int i = 0; i < nControlPoints; ++i) {
+            double key, value;
+            ASSERT_EQ( eStatusOK, described->getNthControlPoint(c, i, &key, &value) );
+            points.push_back( std::make_pair(key, value) );
+        }
+        EXPECT_EQ(expected[c], points);
+    }
+}
+
 // An OpenFX plug-in that sets one control point per sample of an image row in its instance changed action, with
 // kOfxParamPropEvaluateOnChange = 0 (openfx-misc's Sampler): the parametric parameter has one change, after the
 // action (one kOfxActionInstanceChanged for it, instead of one per control point), and the plug-in reads the control
