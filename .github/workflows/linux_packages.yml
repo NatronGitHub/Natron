@@ -264,6 +264,34 @@ jobs:
             echo "::warning::no $options: no commits file"
         fi
         ls -l dist
+    # The SDK packages (the steps of build-Linux-sdk.sh) that the archive uses (it bundles or
+    # links their files, or the build runs their tools), and every other one with the chain of
+    # dependencies that pulls it in (tools/utils/sdk_usage_linux.py, in the SDK image, with its
+    # install manifests and readelf), into the job summary and an artifact. A report only, for
+    # now: it never fails the job (#2976).
+    - name: Report the SDK packages that the archive uses
+      id: sdk-usage
+      continue-on-error: true
+      # about 2 min; a hang must not use up the job's time
+      timeout-minutes: 20
+      env:
+        SDK_IMAGE: ${{ matrix.arch == 'x86_64' && needs.sdk.outputs.image_x86_64 || needs.sdk.outputs.image_aarch64 }}
+      run: |
+        archive=$(ls dist/*-no-installer.tar.xz)
+        name=$(basename "$archive" .tar.xz)
+        mkdir -p sdk-usage
+        docker run --rm -v "$PWD/tools/utils:/utils:ro" -v "$PWD/dist:/dist:ro" -v "$PWD/sdk-usage:/out" \
+            "$SDK_IMAGE" /usr/bin/python3 -I /utils/sdk_usage_linux.py --output "/out/$name-sdk-usage.md" "/dist/$name.tar.xz"
+        cat "sdk-usage/$name-sdk-usage.md" >> "$GITHUB_STEP_SUMMARY"
+    - name: Upload the SDK usage report
+      if: ${{ !cancelled() && steps.sdk-usage.outcome == 'success' }}
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        # (not Natron-Linux-*, which the release and natron_testing jobs download)
+        name: sdk-usage-Natron-Linux-${{ matrix.arch }}
+        path: sdk-usage
+        retention-days: 14
     - uses: actions/upload-artifact@v7
       with:
         name: Natron-Linux-${{ matrix.arch }}
