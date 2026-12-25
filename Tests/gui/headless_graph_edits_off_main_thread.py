@@ -3,7 +3,9 @@
 A render callback (afterFrameRender) runs on a render thread, while other threads render the graph. Creating a node,
 connecting or disconnecting an input, renaming a node, changing its label, clone link, position, size, color, pages,
 planes or user parameters there changed the graph under the renders, and several of these asserted in a Debug
-build. They now raise RuntimeError, as Effect.destroy() does, and the graph is unchanged.
+build. They now raise RuntimeError, as Effect.destroy() does, and the graph is unchanged. So do the functions that edit
+the keyframes or the curve color of a parameter, which asserted in a Debug build too (#2523); they work on the main
+thread.
 
 Skipped without openfx-misc's CheckerBoard and openfx-io's WriteOIIO, or without OCIO.
 """
@@ -11,12 +13,15 @@ import os
 import tempfile
 import threading
 
+import NatronEngine
+
 import natronheadless
 
 CHECKERBOARD = "net.sf.openfx.CheckerBoardPlugin"
 WRITER = "fr.inria.openfx.WriteOIIO"
 DOT = "fr.inria.built-in.Dot"
 GROUP = "fr.inria.built-in.Group"
+CONSTANT = NatronEngine.Natron.KeyframeTypeEnum.eKeyframeTypeConstant
 
 # What the callback saw: the edits that raised, and the ones that didn't
 seen = {"raised": [], "not_raised": [], "off_main": []}
@@ -47,7 +52,26 @@ def edits(app):
         ("Effect.createIntParam", lambda: group.createIntParam("added", "Added")),
         ("Effect.removeParam", lambda: group.removeParam(group.getParam("userInt"))),
         ("Effect.refreshUserParamsGUI", group.refreshUserParamsGUI),
+    ] + param_edits(group)
+
+
+def param_edits(group):
+    """The edits of the keyframes and of the curve color of the parameters of group, by name."""
+    animated = group.getParam("userDouble")
+    parametric = group.getParam("userCurve")
+    return [
+        ("AnimatedParam.setInterpolationAtTime", lambda: animated.setInterpolationAtTime(1., CONSTANT)),
+        ("AnimatedParam.setDerivativesAtTime", lambda: animated.setDerivativesAtTime(10., 2., 2.)),
+        ("ParametricParam.setCurveColor", lambda: parametric.setCurveColor(0, 0.25, 0.5, 0.75)),
     ]
+
+
+def param_state(group):
+    """What param_edits() changes."""
+    animated = group.getParam("userDouble")
+    color = group.getParam("userCurve").getCurveColor(0)
+    return [animated.getInterpolationAtTime(1.), animated.getInterpolationAtTime(10.),
+            animated.getDerivativeAtTime(10.), (color.r, color.g, color.b)]
 
 
 def edit_in_callback(frame, thisNode, app):
@@ -80,7 +104,12 @@ def main(app):
     group = app.createNode(GROUP)
     natronheadless.check(group.setScriptName("EditGroup"))
     group.createIntParam("userInt", "User int")
+    animated = group.createDoubleParam("userDouble", "User double")
+    animated.setValueAtTime(0., 1.)
+    animated.setValueAtTime(1., 10.)
+    group.createParametricParam("userCurve", "User curve", 1)
     group.refreshUserParamsGUI()
+    params = param_state(group)
     nodes = sorted(n.getScriptName() for n in app.getChildren())
     position = dot.getPosition()
     label = dot.getLabel()
@@ -108,6 +137,14 @@ def main(app):
     natronheadless.check(dot.getLabel() == label and other.getCloneOf() is None, dot.getLabel())
     natronheadless.check(dot.getPosition() == position, (dot.getPosition(), position))
     natronheadless.check(group.getParam("userInt") is not None and group.getParam("added") is None)
+    natronheadless.check(param_state(group) == params, (param_state(group), params))
+
+    # on the main thread, each edit of a parameter works and changes something
+    for name, edit in param_edits(group):
+        natronheadless.check(edit() is not False, "%s() failed on the main thread" % name)
+        after = param_state(group)
+        natronheadless.check(after != params, "%s() changed nothing on the main thread: %s" % (name, after))
+        params = after
 
 
 natronheadless.run(main)

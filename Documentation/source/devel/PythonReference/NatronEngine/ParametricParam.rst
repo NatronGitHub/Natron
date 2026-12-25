@@ -182,6 +182,11 @@ curve at the given *dimension*.
     :param b: :class:`float`
 
 Set the color of the curve at the given *dimension*.
+It must be called from the main thread: in a render callback or a Python thread, it raises
+:class:`RuntimeError` (see :ref:`here<effectGraphEdits>`).
+
+.. versionchanged:: 2.6
+   Raises :class:`RuntimeError` off the main thread. Before, it ran on the calling thread.
 
 
 

@@ -122,12 +122,16 @@ threads: in a render callback (*beforeFrameRender*, *afterFrameRender*...) or a 
 (:func:`GuiApp.selectNode()<NatronGui.GuiApp.selectNode>`, :func:`GuiApp.deselectNode()<NatronGui.GuiApp.deselectNode>`,
 :func:`GuiApp.setSelection()<NatronGui.GuiApp.setSelection>`,
 :func:`GuiApp.selectAllNodes()<NatronGui.GuiApp.selectAllNodes>` and
-:func:`GuiApp.clearSelection()<NatronGui.GuiApp.clearSelection>`), and the functions that edit the items of a
-:ref:`Roto<roto.mainThread>` node or the tracks of a :doc:`Tracker`. Reading the graph, and setting the values of
-parameters, work on any thread. Linking parameters, setting their expressions
-(:func:`Param.slaveTo()<NatronEngine.Param.slaveTo>`, :func:`Param.setAsAlias()<NatronEngine.Param.setAsAlias>`,
-*setExpression()*...) and changing the options of a choice parameter are not refused off the main thread, but they
-change what the renders read: call them from the main thread.
+:func:`GuiApp.clearSelection()<NatronGui.GuiApp.clearSelection>`), the functions that edit the items of a
+:ref:`Roto<roto.mainThread>` node or the tracks of a :doc:`Tracker`, and the functions that change the interpolation
+or the derivatives of a keyframe, or the color of a curve:
+:func:`AnimatedParam.setInterpolationAtTime()<NatronEngine.AnimatedParam.setInterpolationAtTime>`,
+:func:`AnimatedParam.setDerivativesAtTime()<NatronEngine.AnimatedParam.setDerivativesAtTime>` and
+:func:`ParametricParam.setCurveColor()<NatronEngine.ParametricParam.setCurveColor>`. Reading the graph, and setting
+the values of parameters, at a time too (*setValueAtTime()*), work on any thread. Linking parameters, setting their
+expressions (:func:`Param.slaveTo()<NatronEngine.Param.slaveTo>`,
+:func:`Param.setAsAlias()<NatronEngine.Param.setAsAlias>`, *setExpression()*...) and changing the options of a choice
+parameter are not refused off the main thread, but they change what the renders read: call them from the main thread.
 From a render callback, use the functions that queue the edit to the main thread:
 :func:`destroyLater()<NatronEngine.Effect.destroyLater>`,
 :func:`connectInputLater()<NatronEngine.Effect.connectInputLater>`,
