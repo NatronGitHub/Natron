@@ -1,8 +1,8 @@
 # A PyPlug for Tests/gui/headless_pyplug_inner_values.py (found through NATRON_PLUGIN_PATH).
-# A Roto node with a feathered square, and whose opacity parameter follows the PyPlug's "amount"
-# parameter; a Merge node, with a parameter that is not at its default value and an expression; a
-# Group with a Roto node inside it, whose opacity is an alias of the PyPlug's "subOpacity" parameter; a
-# Tracker with a track.
+# A "gain" parameter whose expression follows the PyPlug's "amount" parameter; a Roto node with a
+# feathered square, and whose opacity parameter follows "amount"; a Merge node, with a parameter
+# that is not at its default value and an expression; a Group with a Roto node inside it, whose
+# opacity is an alias of the PyPlug's "subOpacity" parameter; a Tracker with a track.
 
 
 def getPluginID():
@@ -28,6 +28,8 @@ def createInstance(app, group):
     sub_opacity = group.createDoubleParam("subOpacity", "Sub Opacity")
     sub_opacity.setDefaultValue(1.)
     sub_opacity.restoreDefaultValue()
+    gain = group.createDoubleParam("gain", "Gain")
+    gain.setExpression("thisNode.amount.get() * 2", False)
     group.refreshUserParamsGUI()
 
     roto = app.createNode("fr.inria.built-in.Roto", 1, group)

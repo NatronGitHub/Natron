@@ -2485,9 +2485,14 @@ AppInstance::createNodeFromPythonModule(Plugin* plugin,
         // project load)
         inputsConnected.keep();
 
-        // If there's a serialization, restore the serialization of the group node because the Python script probably overridden any state
+        // The saved state of the PyPlug node (a project, a copy) replaces the one that the script set. A node saved by
+        // Natron 2.6 or later has every parameter that has an expression, a link or another value than its default,
+        // and every user parameter (NodeSerialization): its saved state is the whole state, also without an expression
+        // or a link that the script set on one of its parameters (#2539), as for the nodes inside it
+        // (Node::loadSavedValuesOverScript()). Older versions didn't save a parameter with an expression and the
+        // default value: the saved values only go over the script's, as in Natron 2.5.
         if (serialization && !istoolsetScript) {
-            containerNode->loadKnobs(*serialization);
+            containerNode->loadKnobs( *serialization, false, NodePtr(), serialization->isSavedByNatron26OrLater() );
         }
     } //FlagSetter fs(true,&_imp->_creatingGroup,&_imp->creatingGroupMutex);
 

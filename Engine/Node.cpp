@@ -1783,6 +1783,22 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
     }
 } // Node::notifyKnobChanges
 
+// The names of the user knobs (not the pages and the groups) that a serialization saves, which restoreUserKnobs()
+// restores
+static void
+savedUserKnobNames(const std::list<KnobSerializationBasePtr>& knobs,
+                   std::unordered_set<std::string>* names)
+{
+    for (const KnobSerializationBasePtr& knob : knobs) {
+        const GroupKnobSerialization* isGrp = dynamic_cast<const GroupKnobSerialization*>( knob.get() );
+        if (isGrp) {
+            savedUserKnobNames(isGrp->getChildren(), names);
+        } else if (knob) {
+            names->insert( knob->getName() );
+        }
+    }
+}
+
 void
 Node::loadKnobs(const NodeSerialization & serialization,
                 bool updateKnobGui,
@@ -1814,6 +1830,15 @@ Node::loadKnobs(const NodeSerialization & serialization,
             loadedKnobs.insert( knob.get() );
         }
     }
+    // Over the values of a script (a PyPlug's), the user knobs that the serialization saves get their saved state too,
+    // which it saves whole, as NodeSerialization saves every user knob: their values (restoreUserKnobs()), and their
+    // expressions and links (storeKnobsLinks()), without those that the script set and that were removed (#2539)
+    std::unordered_set<std::string> savedUserKnobs;
+    if (overScriptValues) {
+        for (const GroupKnobSerializationPtr& page : serialization.getUserPages()) {
+            savedUserKnobNames(page->getChildren(), &savedUserKnobs);
+        }
+    }
     // a copy: loading a knob may change the knobs of the node, e.g. the decoder choice of a Read (Write) node, which
     // replaces its decoder (encoder, ReadNode::knobChanged()); the knobs of a replaced decoder are skipped
     const std::vector<KnobIPtr> nodeKnobs = getKnobs();
@@ -1826,7 +1851,8 @@ Node::loadKnobs(const NodeSerialization & serialization,
         // The knobs that NodeSerialization saves (the user knobs are restored by restoreUserKnobs())
         const bool savable = overScriptValues && !knob->isUserKnob() && !dynamic_cast<KnobGroup*>( knob.get() ) &&
                              !dynamic_cast<KnobPage*>( knob.get() );
-        if ( savable && !knob->getAliasMaster() ) {
+        const bool savedUserKnob = knob->isUserKnob() && savedUserKnobs.count( knob->getName() );
+        if ( (savable || savedUserKnob) && !knob->getAliasMaster() ) {
             // the saved expressions and links are restored once all the nodes exist (storeKnobsLinks())
             for (int d = 0; d < knob->getDimension(); ++d) {
                 if ( knob->isSlave(d) ) {
@@ -2072,6 +2098,38 @@ Node::loadKnob(const KnobIPtr & knob,
     };
 
     KnobChoice* isChoice = dynamic_cast<KnobChoice*>( knob.get() );
+    // A menu of a project of Natron 2.5 or older is restored as Natron 2.5 restored it, so that a project of an
+    // official release renders as it did: the value stays when the options that the plug-in sets lack the saved option
+    // (KnobChoice::setKeepsValueOfMissingOption()), where the option is found again if they have it, and a menu that
+    // keeps a missing option (kNatronOfxParamPropChoiceKeepsMissingOption) doesn't append it. That covers the
+    // old options of Natron 2.2 and older too, saved by their names of that time, which the conversion
+    // (filterKnobChoiceOptionCompat()) doesn't map to an option of the menu. The menu appends a missing option again
+    // after this knob; when the load has finished, a menu whose inputs are connected forgets the missing option
+    // (Node::forgetSavedChoiceOptions()), so that the project saved again renders the same.
+    struct AppendsMissingOptionOff
+    {
+        KnobChoice* choice = nullptr;
+        ~AppendsMissingOptionOff()
+        {
+            if (choice) {
+                choice->setAppendsMissingOptionAtLoad(true);
+            }
+        }
+    } appendsMissingOptionOff;
+    const bool olderProject = (projectInfos.vMajor >= 0) &&
+                              ( (projectInfos.vMajor < 2) || ( (projectInfos.vMajor == 2) && (projectInfos.vMinor < 6) ) ) &&
+                              getApp()->getProject()->isLoadingProject();
+    // (not a menu restored by its index, nor a StrChoice param, which Natron 2.5 didn't have, and whose missing option
+    // gets the default, as OFX recommends)
+    if ( isChoice && olderProject && (isChoice->getOptionRestoration() != KnobChoice::eOptionRestorationIndex) &&
+         (isChoice->getOptionRestoration() != KnobChoice::eOptionRestorationExactIDOrDefault) ) {
+        isChoice->setKeepsValueOfMissingOption(true);
+        _imp->olderProjectChoices.push_back( std::dynamic_pointer_cast<KnobChoice>(knob) );
+        if ( isChoice->appendsMissingOptionAtLoad() ) {
+            isChoice->setAppendsMissingOptionAtLoad(false);
+            appendsMissingOptionOff.choice = isChoice;
+        }
+    }
     if (isChoice) {
 
         if (projectInfos.vMajor == 2 && projectInfos.vMinor < 3) {
@@ -2088,19 +2146,8 @@ Node::loadKnob(const KnobIPtr & knob,
                 if ((*it)->_version < KNOB_SERIALIZATION_CHANGE_PLANES_SERIALIZATION) {
                     filterKnobChoiceOptionCompat(getPluginID(), getMajorVersion(), getMinorVersion(), projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, savedChoiceName, &serializedString);
                 }
-                const ChoiceOption savedOption(serializedString);
-                if ( isChoice->appendsMissingOptionAtLoad() && !isChoice->hasOption_mt_safe(serializedString) &&
-                     std::none_of(knobsValues.begin(), knobsValues.end(), savesKnob) ) {
-                    // a layer menu that keeps a missing option (kNatronOfxParamPropChoiceKeepsMissingOption), whose
-                    // input doesn't have the layer, and which the file saved only as its helper (Natron 2.0.0, 2.1,
-                    // 2.2): the option is appended and selected, as a load of a newer file
-                    // (KnobChoice::choiceRestoration()) and a Python project (the same call) give it, so that the
-                    // plug-in reads it and keeps it. A file that saved the menu too (Natron 2.0.5) restores it below,
-                    // which appends its own option if it is missing.
-                    isChoice->setMissingOptionFromScript(savedOption);
-                } else {
-                    isChoice->setActiveEntry(savedOption);
-                }
+                // (not appended if it is missing, as in Natron 2.5: see appendsMissingOptionOff)
+                isChoice->setActiveEntry( ChoiceOption(serializedString) );
                 break;
             }
         }
@@ -2156,8 +2203,15 @@ Node::loadKnob(const KnobIPtr & knob,
                     int id = isChoice->choiceRestorationId(choiceSerialized, optionID);
                     if (id < 0) {
                         // no luck, try the filters, which know the saved name (e.g. "Source_channels" of a
-                        // channel selector, which filterKnobNameCompat() may have renamed)
-                        filterKnobChoiceOptionCompat(getPluginID(), pluginMajorVersion, pluginMinorVersion, projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, (*it)->getName(), &optionID);
+                        // channel selector, which filterKnobNameCompat() may have renamed). A knob that Natron 2.6
+                        // or later saved (its serialization version) doesn't get the filters of older projects: a
+                        // paste, a preset or a PyPlug loads it outside a project load, where the project version is
+                        // unknown (-1, which every filter matches) or that of the last project loaded
+                        const bool savedBy26 = ( (*it)->_version >= KNOB_SERIALIZATION_NATRON26 ) &&
+                                               ( (projectInfos.vMajor < 2) || ( (projectInfos.vMajor == 2) && (projectInfos.vMinor < 6) ) );
+                        filterKnobChoiceOptionCompat(getPluginID(), pluginMajorVersion, pluginMinorVersion,
+                                                     savedBy26 ? 2 : projectInfos.vMajor, savedBy26 ? 6 : projectInfos.vMinor,
+                                                     savedBy26 ? 0 : projectInfos.vRev, (*it)->getName(), &optionID);
                         id = isChoice->choiceRestorationId(choiceSerialized, optionID);
                     }
                     if ( ( (id < 0) || (isChoice->getEntryID_mt_safe(id) != optionID) ) && !optionID.empty() &&

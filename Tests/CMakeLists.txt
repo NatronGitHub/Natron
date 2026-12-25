@@ -51,6 +51,7 @@ set(Tests_SOURCES
     InOrderRender_Test.cpp
     InputImagesLookup_Test.cpp
     KnobChangeOnAnotherThread_Test.cpp
+    KnobChoiceOptionCompat_Test.cpp
     KnobCopy_Test.cpp
     KnobDimensionRange_Test.cpp
     KnobDimensionsChange_Test.cpp

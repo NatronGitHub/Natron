@@ -264,6 +264,9 @@ public:
     virtual void addSupportedBitDepth(std::list<ImageBitDepthEnum>* depths) const OVERRIDE FINAL;
     virtual SequentialPreferenceEnum getSequentialPreference() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual StatusEnum getPreferredMetadata(NodeMetadata& metadata) OVERRIDE FINAL;
+    /// KnobChoice::selectOptionAtKeptValue() for each menu, outside a project load, once the plug-in may have set the
+    /// options of its connected inputs (getPreferredMetadata(), onInputChanged())
+    void selectOptionsAtKeptValues();
     virtual void onMetadataRefreshed(const NodeMetadata& metadata) OVERRIDE FINAL;
     virtual ComponentsNeededStatusEnum getComponentsNeededAndProduced(double time, ViewIdx view,
                                                                       EffectInstance::ComponentsNeededMap* comps,

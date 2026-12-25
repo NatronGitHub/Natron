@@ -2146,8 +2146,17 @@ ChoiceParam::set(const QString& label,
         // value meanwhile if the value is not an option: it is selected when the options are refreshed
         // (KnobChoice::findAndSetOldChoice()); a menu without option IDs whose options stay those of the describe
         // keeps the option at its index (#3038). The options of a StrChoice param are fixed by the plug-in: an
-        // option that it removed leaves the value unchanged.
-        knob->setMissingOptionFromScript( ChoiceOption(choiceID) );
+        // option that it removed leaves the value unchanged. A PyPlug or a toolset, whose nodes get other inputs in each
+        // project (and one of Natron 2.5, which carries no version when written by hand), gets what Natron 2.5
+        // rendered, as a project of Natron 2.5 does (Node::loadKnob()): the option is not appended, which would fail
+        // the render of a layer that the input lacks, and the value stays; the option found later is selected. So
+        // does a script that loadPythonScript() runs, as in Natron 2.5. A Python project, a file of Natron 2.6,
+        // appends it, as its .ntp load does.
+        const bool natron25Restore = app->isCreatingPyPlug() || !app->getProject()->isRunningPythonProjectScript();
+        if (natron25Restore) {
+            knob->setKeepsValueOfMissingOption(true);
+        }
+        knob->setMissingOptionFromScript(ChoiceOption(choiceID), !natron25Restore);
     }
     if ( (knob->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) && !knob->hasOption_mt_safe(choiceID) ) {
         // a StrChoice param matches its enums (KnobChoice::matchOption_mt_safe()): say that an enum that it doesn't have changed nothing
@@ -2268,8 +2277,9 @@ ChoiceParam::setValueAtTime(const QString& option,
         if ( app && knownOptions && !isLabel && ( app->isCreatingPythonGroup() || app->getProject()->keepsKeysOfNonAnimatingKnobs() ) ) {
             // A PyPlug or a Python project file, with an option that the plug-in removed from a menu whose options it
             // doesn't change (a StrChoice param, a menu with option IDs and fixed options, whose keyframes the export
-            // writes by ID): the keyframe gets the default and keeps the option, as in a .ntp project
-            // (KnobChoice::restoreKeyframeOptions())
+            // writes by ID): the keyframe gets the default and keeps the option, as in a .ntp project whose saved
+            // index is not an option (KnobChoice::restoreKeyframeOptions(); a script gives no saved index, and Natron's
+            // export writes a keyframe of a menu with fixed options whose option is missing by its index)
             recordForUndoGroup(knob);
             knob->setKeyframeOfMissingOption(time, dimension, optionString);
 
@@ -2318,6 +2328,15 @@ ChoiceParam::setValueAtTime(int value,
     }
     recordForUndoGroup(knob);
     knob->setValueAtTime(time, value, ViewSpec::current(), dimension);
+    // A PyPlug or a Python project file, on a node whose input is not connected yet (a script connects the nodes
+    // after it sets their values): the index is that of the options for the connected inputs, which a layer menu
+    // doesn't have yet, so the keyframe keeps it when they come, as in Natron 2.5, not the option at it now.
+    KnobHolder* holder = knob->getHolder();
+    AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
+    if ( app && ( app->isCreatingPythonGroup() || app->getProject()->keepsKeysOfNonAnimatingKnobs() ) &&
+         (knob->getOptionRestoration() != KnobChoice::eOptionRestorationIndex) && knob->hasUnconnectedInput() ) {
+        knob->keepKeyframeIndex(dimension, time);
+    }
     notifyChosenByScript(knob, value);
 }
 

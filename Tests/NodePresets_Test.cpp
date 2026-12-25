@@ -50,6 +50,7 @@
 #include "Engine/AppManager.h" // NATRON_PYTHON_NAMESPACE::interpretPythonScript
 #include "Engine/Bezier.h"
 #include "Engine/CreateNodeArgs.h"
+#include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeSerialization.h"
@@ -357,6 +358,50 @@ TEST(NodePresets, UndoRestoresParameterValues)
     EXPECT_EQ( "12", fps->getExpression(0) );
     EXPECT_EQ( 12., fps->getValue() );
     EXPECT_FALSE( wide->getValue() );
+}
+
+// A preset that gives a user parameter an expression, undone (#2539): the state before the preset, whose user
+// parameter has no expression, is loaded over the preset's values (Node::loadKnobs() with overScriptValues), and the
+// user parameters that it saves get their saved state whole, without the preset's expression. Before, the undo kept
+// it: the user parameters, which a node saves whole, were not among the knobs whose expressions the load removes.
+TEST(NodePresets, UndoRemovesTheExpressionOfAUserParameter)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    NatronTest::NodeScope nodes;
+    NodePtr presetNode = nodes.create(kNatronTestPluginGenerator);
+    NodePtr node = nodes.create(kNatronTestPluginGenerator);
+    ASSERT_TRUE(presetNode && node);
+    KnobDoublePtr gains[2];
+    const NodePtr both[2] = { presetNode, node };
+    for (int i = 0; i < 2; ++i) {
+        const EffectInstancePtr effect = both[i]->getEffectInstance();
+        const KnobPagePtr page = effect->getOrCreateUserPageKnob();
+        gains[i] = effect->createDoubleKnob("gain", "Gain", 1, true);
+        ASSERT_TRUE(page && gains[i]);
+        page->addKnob(gains[i]);
+    }
+    gains[0]->setExpression(0, "3", false, true);
+    const NodeSerializationPtr preset = std::make_shared<NodeSerialization>(presetNode);
+    gains[1]->setValue(2.);
+
+    // as LoadNodePresetsCommand::redo()
+    const NodeSerializationPtr before = makeDetachedNodeSerialization(node, false, true);
+    ASSERT_TRUE(before);
+    node->loadPreset(*preset);
+    KnobDoublePtr gain = std::dynamic_pointer_cast<KnobDouble>( node->getKnobByName("gain") );
+    ASSERT_TRUE( bool(gain) );
+    EXPECT_EQ( "3", gain->getExpression(0) );
+    EXPECT_EQ( 3., gain->getValue() );
+
+    // as LoadNodePresetsCommand::undo()
+    node->loadStateBeforePreset(*before);
+    gain = std::dynamic_pointer_cast<KnobDouble>( node->getKnobByName("gain") );
+    ASSERT_TRUE( bool(gain) );
+    EXPECT_EQ( "", gain->getExpression(0) );
+    EXPECT_EQ( 2., gain->getValue() );
 }
 
 // A preset saved by Natron 2.6 (the knob serialization version of 2.6, read back from the XML archive) gives its

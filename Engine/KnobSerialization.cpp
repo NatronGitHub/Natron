@@ -777,6 +777,13 @@ public:
                 addPluginMatch(m, "net.sf.openfx.STMap");
             }
             {
+                // the Alpha Channel too: without it, a Natron 2.2 project's "UV.a" names no option, and the menu,
+                // which keeps a missing option (kNatronOfxParamPropChoiceKeepsMissingOption), fails the render
+                KnobMatch& m = addKnobFilter(f, "channelA", equalsStringCaseSensitive);
+                addPluginMatch(m, "net.sf.openfx.IDistort");
+                addPluginMatch(m, "net.sf.openfx.STMap");
+            }
+            {
                 KnobMatch& m = addKnobFilter(f, "outputR", equalsStringCaseSensitive);
                 addPluginMatch(m, "net.sf.openfx.ShufflePlugin", 2);
             }
@@ -827,6 +834,19 @@ public:
             addOptionFilter(f, "UV.a", equalsStringCaseInsensitive);
             addOptionFilter(f, "alpha", equalsStringCaseInsensitive);
             addOptionFilter(f, "a", equalsStringCaseInsensitive);
+            f.replacement = kNatronColorPlaneID ".A";
+            filters.push_back(f);
+        }
+        {
+            // Premult and Unpremult 2 of Natron 2.2 and older had a "None" option, which 2.3 removed. Natron 2.3 to
+            // 2.5 gave such a project the menu's default, A; the menu now keeps a missing option
+            // (kNatronOfxParamPropChoiceKeepsMissingOption), so "None" gets A here
+            KnobChoiceOptionFilter f;
+            KnobMatch& m = addKnobFilter(f, "premultChannel", equalsStringCaseSensitive);
+            addPluginMatch(m, "net.sf.openfx.Premult", 2);
+            addPluginMatch(m, "net.sf.openfx.Unpremult", 2);
+            setNatronVersionMax(f, 2, 2, 99);
+            addOptionFilter(f, "None", equalsStringCaseInsensitive);
             f.replacement = kNatronColorPlaneID ".A";
             filters.push_back(f);
         }
