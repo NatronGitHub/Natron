@@ -1431,7 +1431,8 @@ KnobChoice::setActiveEntry(const ChoiceOption& opt)
 
 
 void
-KnobChoice::setMissingOptionFromScript(const ChoiceOption& option)
+KnobChoice::setMissingOptionFromScript(const ChoiceOption& option,
+                                       bool appends)
 {
     // read the value and the default before locking _entriesMutex (they lock the values)
     const int index = getValue();
@@ -1446,7 +1447,7 @@ KnobChoice::setMissingOptionFromScript(const ChoiceOption& option)
         return;
     }
     // a plug-in that may keep the option reads it, as after an .ntp load (choiceRestoration())
-    const int appended = animated ? -1 : appendMissingOptionAtLoad_locked(option.id, index);
+    const int appended = (animated || !appends) ? -1 : appendMissingOptionAtLoad_locked(option.id, index);
     if (appended >= 0) {
         l.unlock();
         Q_EMIT entryAppended();

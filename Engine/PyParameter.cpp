@@ -2146,8 +2146,17 @@ ChoiceParam::set(const QString& label,
         // value meanwhile if the value is not an option: it is selected when the options are refreshed
         // (KnobChoice::findAndSetOldChoice()); a menu without option IDs whose options stay those of the describe
         // keeps the option at its index (#3038). The options of a StrChoice param are fixed by the plug-in: an
-        // option that it removed leaves the value unchanged.
-        knob->setMissingOptionFromScript( ChoiceOption(choiceID) );
+        // option that it removed leaves the value unchanged. A PyPlug or a toolset, whose nodes get other inputs in each
+        // project (and one of Natron 2.5, which carries no version when written by hand), gets what Natron 2.5
+        // rendered, as a project of Natron 2.5 does (Node::loadKnob()): the option is not appended, which would fail
+        // the render of a layer that the input lacks, and the value stays; the option found later is selected. So
+        // does a script that loadPythonScript() runs, as in Natron 2.5. A Python project, a file of Natron 2.6,
+        // appends it, as its .ntp load does.
+        const bool natron25Restore = app->isCreatingPyPlug() || !app->getProject()->isRunningPythonProjectScript();
+        if (natron25Restore) {
+            knob->setKeepsValueOfMissingOption(true);
+        }
+        knob->setMissingOptionFromScript(ChoiceOption(choiceID), !natron25Restore);
     }
     if ( (knob->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) && !knob->hasOption_mt_safe(choiceID) ) {
         // a StrChoice param matches its enums (KnobChoice::matchOption_mt_safe()): say that an enum that it doesn't have changed nothing

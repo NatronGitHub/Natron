@@ -611,8 +611,9 @@ public:
     /// one of its options keeps the option at that index, and gets option back if the plug-in sets other options while
     /// the node is loaded (restoreSavedOption()); another menu keeps option as its active entry, which the options found
     /// later select (findAndSetOldChoice()), and gets the default value (or the first option) if its value is not one of
-    /// its options.
-    void setMissingOptionFromScript(const ChoiceOption& option);
+    /// its options. A menu that keeps a missing option (appendsMissingOptionAtLoad()) appends it and selects it instead,
+    /// unless appends is false (any script that creates nodes but a Python project's, ChoiceParam::set()).
+    void setMissingOptionFromScript(const ChoiceOption& option, bool appends = true);
     /// Gives the menu back an active entry that a value set has replaced (an undo, a reset: see ChoiceActiveEntryState).
     /// A set queued during a render makes the option of its value the active entry when the render is over: opt then
     /// replaces it again, unless more values were queued after this call, or the value is then other than
@@ -709,8 +710,10 @@ public:
 
     /**
      * @brief Keep the value when the options that the plug-in sets lack the selected option, as Natron 2.5 did, instead
-     * of the default (findAndSetOldChoice()): for a menu of a project of Natron 2.5 or older (Node::loadKnob()). The
-     * missing option stays the active entry, which the plug-in's options may have, until selectOptionAtKeptValue().
+     * of the default (findAndSetOldChoice()): for a menu of a project of Natron 2.5 or older (Node::loadKnob()), or that
+     * a script other than a Python project's (a PyPlug, a toolset, loadPythonScript()) sets to an option that it lacks
+     * (ChoiceParam::set()). The missing option stays the active entry, which the plug-in's options may have, until
+     * selectOptionAtKeptValue().
      **/
     void setKeepsValueOfMissingOption(bool keep);
 
