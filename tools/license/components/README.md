@@ -95,7 +95,7 @@ Natron binaries include components from the following libraries:
 
 ## openfx-arena
 
-* ImageMagick (Apache 2.0 with attribution clause) http://www.imagemagick.org/script/license.php
+* ImageMagick (Apache 2.0 with attribution clause; its NOTICE file in LICENSE-ImageMagick-NOTICE.txt) https://imagemagick.org/license/
 * fontconfig (Modified BSD) http://www.freedesktop.org/wiki/Software/fontconfig/
 * Pango (LGPL 2.0 or later) http://www.pango.org/
 * Little CMS (MIT) http://www.littlecms.com/

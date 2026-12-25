@@ -71,7 +71,7 @@
 ^libcryptopp                                                       ; Crypto++ ; LICENSE-Boost.txt
 
 # openfx-arena
-^libMagick                                                         ; ImageMagick ; LICENSE-ImageMagick.txt
+^libMagick                                                         ; ImageMagick ; LICENSE-ImageMagick.txt LICENSE-ImageMagick-NOTICE.txt
 ^libfontconfig                                                     ; fontconfig ; LICENSE-fontconfig.txt
 ^libpango                                                          ; Pango ; LICENSE-LGPL-2.1.txt
 ^libfribidi                                                        ; FriBidi ; LICENSE-LGPL-2.1.txt
