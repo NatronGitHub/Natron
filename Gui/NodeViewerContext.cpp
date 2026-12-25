@@ -609,6 +609,13 @@ NodeViewerContext::onToolGroupValueChanged(ViewSpec /*view*/,
         return;
     }
 
+    // Only a role turned on is the new current role: when the plug-in changes the role, the change of the previous
+    // one, turned off, may reach the toolbar after that of the new one
+    KnobGroup* isGroup = dynamic_cast<KnobGroup*>( knob.get() );
+    if ( !isGroup || !isGroup->getValue() ) {
+        return;
+    }
+
     QString newRoleID = QString::fromUtf8( knob->getName().c_str() );
     std::map<QString, ViewerToolButton*>::iterator foundOldTool = _imp->toolButtons.find(newRoleID);
     assert( foundOldTool != _imp->toolButtons.end() );
@@ -641,6 +648,12 @@ NodeViewerContext::onToolActionValueChanged(ViewSpec /*view*/,
 
     if ( (reason == eValueChangedReasonNatronGuiEdited) ||
          ( reason == eValueChangedReasonUserEdited) ) {
+        return;
+    }
+
+    // Only a tool turned on is the new current tool, as for the roles
+    KnobButton* isButton = dynamic_cast<KnobButton*>( knob.get() );
+    if ( !isButton || !isButton->getValue() ) {
         return;
     }
 

@@ -33,8 +33,9 @@ changes. To cut the footage out, either check **Premultiply** in the Roto node
 (the color becomes black outside the shapes), or leave **Bg** empty and
 connect the Roto node to the **Mask** input of the node to limit, or to the
 **A** input of a Merge node set to **mask** or **stencil**. Paint strokes of
-RotoPaint only last one frame by default: set their **Life Time** to **All**
-to keep them. See :doc:`compositing-rotopaint`.
+RotoPaint only last one frame by default: choose **All** in the **Life Time**
+menu above the Viewer before painting them, or set the **Life Time** of a
+stroke to **All** afterwards, to keep them. See :doc:`compositing-rotopaint`.
 
 
 How do I render all the Write nodes at once?

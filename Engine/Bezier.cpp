@@ -3825,8 +3825,9 @@ Bezier::expandToFeatherDistance(bool useGuiCurve,
     Point ret;
 
     if (featherDistance != 0) {
-        ///shortcut when the feather point is different than the control point
-        if ( (cp.x != fp->x) && (cp.y != fp->y) ) {
+        ///shortcut when the feather point is different than the control point (in x or in y: a feather point
+        ///moved along an axis has its bar along its offset too)
+        if ( (cp.x != fp->x) || (cp.y != fp->y) ) {
             double dx = (fp->x - cp.x);
             double dy = (fp->y - cp.y);
             double dist = sqrt(dx * dx + dy * dy);

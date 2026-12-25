@@ -313,11 +313,13 @@ NATRON_NAMESPACE_ENTER
     "number of the source, when in relative mode, this is an offset relative " \
     "to the current frame"
 
-#define kRotoUIParamTimeOffsetMode "timeOffsetModeChoice"
+// The name that Natron 2.5 gave the menu (KnobHelper::setName() appended "2" to the name of the Time Offset, which the
+// menu had), which its projects and scripts use
+#define kRotoUIParamTimeOffsetMode "timeOffsetSpinbox2"
 #define kRotoUIParamTimeOffsetModeLabel "Time Offset Mode"
 #define kRotoUIParamTimeOffsetModeHint "When in absolute mode, this is the frame number of the source, " \
     "when in relative mode, this is an offset relative to " \
-    "the current frame" \
+    "the current frame"
 
 #define kRotoUIParamSourceType "sourceTypeChoice"
 #define kRotoUIParamSourceTypeLabel "Source"
@@ -329,6 +331,12 @@ NATRON_NAMESPACE_ENTER
 #define kRotoUIParamResetCloneOffset "resetCloneOffsetButton"
 #define kRotoUIParamResetCloneOffsetLabel "Reset Transform"
 #define kRotoUIParamResetCloneOffsetHint "Reset the transform applied before cloning to identity"
+
+#define kRotoUIParamLifeTime "lifeTimeChoice"
+#define kRotoUIParamLifeTimeLabel "Life Time"
+#define kRotoUIParamLifeTimeHint "The life time of the next stroke: all the frames (All), only the current frame (Single), " \
+    "from the start of the sequence up to the current frame (From start), or from the current frame to the end of the " \
+    "sequence (To end). The Life Time parameter of the stroke can change it afterwards."
 
 #define kRotoUIParamMultiStrokeEnabled "multiStrokeEnabledButton"
 #define kRotoUIParamMultiStrokeEnabledLabel "Multi-Stroke"
@@ -420,6 +428,9 @@ enum EventStateEnum
     eEventStateDraggingControlPoint,
     eEventStateDraggingSelectedControlPoints,
     eEventStateBuildingBezierControlPointTangent,
+    // a press on the first point of the Bezier being drawn closed it: until the pen is released, a drag sets the
+    // tangents of that point, as for the other points, and the release finishes the shape
+    eEventStateClosingBezierTangent,
     eEventStateBuildingEllipse,
     eEventStateBuildingRectangle,
     eEventStateDraggingLeftTangent,
@@ -539,6 +550,9 @@ public:
     bool evaluateOnKeyUp;  //< if true the next key up will call context->evaluateChange()
     bool iSelectingwithCtrlA;
     int shiftDown;
+    bool featherBarDragAllPoints; //< Shift was held when the drag of a feather bar started: it moves them all (#92)
+    unsigned int dragCount; //< incremented at each press and release of the pen: the undo commands of one drag
+                            //< merge, not those of two drags, or of a drag and a nudge or a menu action
     int ctrlDown;
     int altDown;
     bool lastTabletDownTriggeredEraser;
@@ -622,6 +636,7 @@ public:
     KnobChoiceWPtr sourceTypeChoice;
     KnobButtonWPtr resetCloneOffsetButton;
     KnobBoolWPtr multiStrokeEnabled;
+    KnobChoiceWPtr lifeTimeChoice; //< the life time of the next stroke (#172)
 
 
 private:

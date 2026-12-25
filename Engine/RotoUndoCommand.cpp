@@ -25,7 +25,9 @@
 
 #include "RotoUndoCommand.h"
 
+#include <algorithm> // find
 #include <stdexcept>
+#include <vector>
 
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
@@ -74,6 +76,7 @@ MoveControlPointsUndoCommand::MoveControlPointsUndoCommand(const RotoPaintIntera
     , _selectedTool(roto->selectedToolAction )
     , _time(time)
     , _pointsToDrag(toDrag)
+    , _dragCount(roto->dragCount)
 {
     setText( tr("Move control points").toStdString() );
 
@@ -162,6 +165,10 @@ MoveControlPointsUndoCommand::mergeWith(const UndoCommandPtr& other)
     if (!mvCmd) {
         return false;
     }
+    if (mvCmd->_dragCount != _dragCount) {
+        // another press of the pen: a drag of its own, its own undo step
+        return false;
+    }
 
     if ( ( mvCmd->_pointsToDrag.size() != _pointsToDrag.size() ) || (mvCmd->_time != _time) || ( mvCmd->_selectedTool.lock() != _selectedTool.lock() )
          || ( mvCmd->_rippleEditEnabled != _rippleEditEnabled) || ( mvCmd->_featherLinkEnabled != _featherLinkEnabled) ) {
@@ -205,6 +212,7 @@ TransformUndoCommand::TransformUndoCommand(const RotoPaintInteractPtr& roto,
     , _selectedCurves()
     , _selectedPoints()
     , _shapes()
+    , _dragCount(roto->dragCount)
 {
     _matrix = std::make_shared<Transform::Matrix3x3>();
 
@@ -282,6 +290,10 @@ TransformUndoCommand::mergeWith(const UndoCommandPtr& other)
     const TransformUndoCommand* cmd = dynamic_cast<const TransformUndoCommand*>( other.get() );
 
     if (!cmd) {
+        return false;
+    }
+    if (cmd->_dragCount != _dragCount) {
+        // another press of the pen: a drag of its own, its own undo step
         return false;
     }
 
@@ -701,7 +713,8 @@ MoveTangentUndoCommand::MoveTangentUndoCommand(const RotoPaintInteractPtr& roto,
                                                double time,
                                                const BezierCPPtr & cp,
                                                bool left,
-                                               bool breakTangents)
+                                               bool breakTangents,
+                                               bool symmetric)
     : UndoCommand()
     , _firstRedoCalled(false)
     , _roto(roto)
@@ -714,6 +727,8 @@ MoveTangentUndoCommand::MoveTangentUndoCommand(const RotoPaintInteractPtr& roto,
     , _shapes()
     , _left(left)
     , _breakTangents(breakTangents)
+    , _symmetric(symmetric)
+    , _dragCount(roto->dragCount)
 {
     roto->getSelection(&_selectedCurves, &_selectedPoints);
     // the whole shape: with auto-keying, a move at a frame without a keyframe adds one to every point of the shape
@@ -855,7 +870,7 @@ MoveTangentUndoCommand::redo()
     bool autoKeying = roto->getContext()->isAutoKeyingEnabled();
 
 
-    dragTangent( _time, *cp, *fp, transform, _dx, _dy, false, _left, autoKeying, _breakTangents, _tangentBeingDragged->isFeatherPoint() );
+    dragTangent( _time, *cp, *fp, transform, _dx, _dy, _symmetric, _left, autoKeying, _breakTangents, _tangentBeingDragged->isFeatherPoint() );
 
 
     if (_firstRedoCalled) {
@@ -877,8 +892,12 @@ MoveTangentUndoCommand::mergeWith(const UndoCommandPtr &other)
     if (!mvCmd) {
         return false;
     }
+    if (mvCmd->_dragCount != _dragCount) {
+        // another press of the pen: a drag of its own, its own undo step
+        return false;
+    }
     if ( (mvCmd->_tangentBeingDragged != _tangentBeingDragged) || (mvCmd->_left != _left) || (mvCmd->_featherLinkEnabled != _featherLinkEnabled)
-         || ( mvCmd->_rippleEditEnabled != _rippleEditEnabled) ) {
+         || ( mvCmd->_rippleEditEnabled != _rippleEditEnabled) || (mvCmd->_symmetric != _symmetric) ) {
         return false;
     }
     _dx += mvCmd->_dx;
@@ -890,11 +909,86 @@ MoveTangentUndoCommand::mergeWith(const UndoCommandPtr &other)
 //////////////////////////
 
 
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// The previous, current and next elements of the cyclic list points, at item, or false if item is not in it
+bool
+cyclicNeighbours(const BezierCPs& points,
+                 const BezierCPPtr& item,
+                 BezierCPs::const_iterator* prev,
+                 BezierCPs::const_iterator* cur,
+                 BezierCPs::const_iterator* next)
+{
+    *cur = std::find(points.begin(), points.end(), item);
+    if ( *cur == points.end() ) {
+        return false;
+    }
+    *prev = *cur;
+    if ( *prev == points.begin() ) {
+        *prev = points.end();
+    }
+    --*prev;
+    *next = *cur;
+    ++*next;
+    if ( *next == points.end() ) {
+        *next = points.begin();
+    }
+
+    return true;
+}
+
+// The unit vector of the feather bar of the control point cp, whose feather point is fp, as the overlay draws it
+// (Bezier::expandToFeatherDistance()), turned outwards: a drag of the bar moves fp along it. The bar goes from cp to
+// fp, or along the normal of the feather curve where they are at the same place; outwards is the side of the
+// outward normal of the shape at cp. Zero where the curve has no direction; false if fp or cp is not on its shape.
+bool
+outwardFeatherBarDirection(double time,
+                           const Transform::Matrix3x3& transform,
+                           bool clockWise,
+                           const BezierCPPtr& cp,
+                           const BezierCPPtr& fp,
+                           Point* dir)
+{
+    const BezierPtr curve = cp->getBezier();
+    BezierCPs::const_iterator prevF, curF, nextF, prevC, curC, nextC;
+
+    if ( !cyclicNeighbours(curve->getFeatherPoints(), fp, &prevF, &curF, &nextF) ||
+         !cyclicNeighbours(curve->getControlPoints(), cp, &prevC, &curC, &nextC) ) {
+        return false;
+    }
+    Transform::Point3D c, f;
+    c.z = f.z = 1.;
+    cp->getPositionAtTime(true, time, ViewIdx(0), &c.x, &c.y);
+    fp->getPositionAtTime(true, time, ViewIdx(0), &f.x, &f.y);
+    c = Transform::matApply(transform, c);
+    f = Transform::matApply(transform, f);
+    const Point controlPoint = {c.x, c.y};
+    const Point featherPoint = {f.x, f.y};
+
+    // the end of a bar of length 1 from the feather point, and the outward normal at the control point (the same
+    // computation, on the control points, with the feather point at the control point)
+    Point barEnd = featherPoint;
+    Bezier::expandToFeatherDistance(true, controlPoint, &barEnd, 1., time, clockWise, transform, prevF, curF, nextF);
+    Point normalEnd = controlPoint;
+    Bezier::expandToFeatherDistance(true, controlPoint, &normalEnd, 1., time, clockWise, transform, prevC, curC, nextC);
+    dir->x = barEnd.x - featherPoint.x;
+    dir->y = barEnd.y - featherPoint.y;
+    if ( (dir->x * (normalEnd.x - controlPoint.x) + dir->y * (normalEnd.y - controlPoint.y) ) < 0. ) {
+        dir->x = -dir->x;
+        dir->y = -dir->y;
+    }
+
+    return true;
+} // outwardFeatherBarDirection
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
 MoveFeatherBarUndoCommand::MoveFeatherBarUndoCommand(const RotoPaintInteractPtr& roto,
                                                      double dx,
                                                      double dy,
                                                      const std::pair<BezierCPPtr, BezierCPPtr> & point,
-                                                     double time)
+                                                     double time,
+                                                     bool allPoints)
     : UndoCommand()
     , _roto(roto)
     , _firstRedoCalled(false)
@@ -904,7 +998,9 @@ MoveFeatherBarUndoCommand::MoveFeatherBarUndoCommand(const RotoPaintInteractPtr&
     , _time(time)
     , _curve()
     , _newPoint(point)
+    , _allPoints(allPoints)
     , _shapes()
+    , _dragCount(roto->dragCount)
 {
     _curve = std::dynamic_pointer_cast<Bezier>( roto->getContext()->getItemByName( point.first->getBezier()->getScriptName() ) );
     assert(_curve);
@@ -943,82 +1039,45 @@ MoveFeatherBarUndoCommand::redo()
                                     _newPoint.second : _newPoint.first;
     BezierCPPtr fp = _newPoint.first->isFeatherPoint() ?
                                      _newPoint.first : _newPoint.second;
-    Point delta;
+    const BezierPtr curve = p->getBezier();
     Transform::Matrix3x3 transform;
 
-    p->getBezier()->getTransformAtTime(_time, &transform);
+    curve->getTransformAtTime(_time, &transform);
+    const bool clockWise = curve->isFeatherPolygonClockwiseOriented(true, _time);
 
-    Transform::Point3D featherPoint, controlPoint;
-    featherPoint.z = controlPoint.z = 1.;
-    p->getPositionAtTime(true, _time, ViewIdx(0), &controlPoint.x, &controlPoint.y);
-    bool isOnKeyframe = fp->getPositionAtTime(true, _time, ViewIdx(0), &featherPoint.x, &featherPoint.y);
-
-    controlPoint = Transform::matApply(transform, controlPoint);
-    featherPoint = Transform::matApply(transform, featherPoint);
-
-    if ( (controlPoint.x != featherPoint.x) || (controlPoint.y != featherPoint.y) ) {
-        Point featherVec;
-        featherVec.x = featherPoint.x - controlPoint.x;
-        featherVec.y = featherPoint.y - controlPoint.y;
-        double norm = sqrt( (featherPoint.x - controlPoint.x) * (featherPoint.x - controlPoint.x)
-                            + (featherPoint.y - controlPoint.y) * (featherPoint.y - controlPoint.y) );
-        assert(norm != 0);
-        delta.x = featherVec.x / norm;
-        delta.y = featherVec.y / norm;
-
-        double dotProduct = delta.x * _dx + delta.y * _dy;
-        delta.x = delta.x * dotProduct;
-        delta.y = delta.y * dotProduct;
-    } else {
-        ///the feather point equals the control point, use derivatives
-        const std::list<BezierCPPtr> & cps = p->getBezier()->getFeatherPoints();
-        assert(cps.size() > 1);
-
-        std::list<BezierCPPtr>::const_iterator cur = std::find(cps.begin(), cps.end(), fp);
-        if ( cur == cps.end() ) {
-            return;
-        }
-        // compute previous and next element in the cyclic list
-        std::list<BezierCPPtr>::const_iterator prev = cur;
-        if ( prev == cps.begin() ) {
-            prev = cps.end();
-        }
-        --prev; // the list has at least one element
-        std::list<BezierCPPtr>::const_iterator next = cur;
-        ++next; // the list has at least one element
-        if ( next == cps.end() ) {
-            next = cps.begin();
-        }
-
-        double leftX, leftY, rightX, rightY, norm;
-        Bezier::leftDerivativeAtPoint(true, _time, **cur, **prev, transform, &leftX, &leftY);
-        Bezier::rightDerivativeAtPoint(true, _time, **cur, **next, transform, &rightX, &rightY);
-        norm = sqrt( (rightX - leftX) * (rightX - leftX) + (rightY - leftY) * (rightY - leftY) );
-
-        ///normalize derivatives by their norm
-        if (norm != 0) {
-            delta.x = -( (rightY - leftY) / norm );
-            delta.y = ( (rightX - leftX) / norm );
-        } else {
-            ///both derivatives are the same, use the direction of the left one
-            norm = sqrt( (leftX - featherPoint.x) * (leftX - featherPoint.x) + (leftY - featherPoint.y) * (leftY - featherPoint.y) );
-            if (norm != 0) {
-                delta.x = -( (leftY - featherPoint.y) / norm );
-                delta.y = ( (leftX - featherPoint.x) / norm );
-            } else {
-                ///both derivatives and control point are equal, just use 0
-                delta.x = delta.y = 0;
-            }
-        }
-
-        double dotProduct = delta.x * _dx + delta.y * _dy;
-        delta.x = delta.x * dotProduct;
-        delta.y = delta.y * dotProduct;
+    // the drag, projected on the line of the feather bar: how far the feather point moves outwards
+    Point dir;
+    if ( !outwardFeatherBarDirection(_time, transform, clockWise, p, fp, &dir) ) {
+        return;
     }
+    const double distance = dir.x * _dx + dir.y * _dy;
 
+    double fx, fy;
+    bool isOnKeyframe = fp->getPositionAtTime(true, _time, ViewIdx(0), &fx, &fy);
     if (roto->getContext()->isAutoKeyingEnabled() || isOnKeyframe) {
-        int index = fp->getBezier()->getFeatherPointIndex(fp);
-        fp->getBezier()->moveFeatherByIndex(index, _time, delta.x, delta.y);
+        if (_allPoints) {
+            // Shift held: every feather point of the shape moves as far outwards along its own feather bar (#92);
+            // the directions are all computed before a point moves, since that of a point depends on its neighbours
+            const BezierCPs& cps = curve->getControlPoints();
+            const BezierCPs& fps = curve->getFeatherPoints();
+            assert( cps.size() == fps.size() );
+            std::vector<Point> dirs;
+            dirs.reserve( fps.size() );
+            BezierCPs::const_iterator itFp = fps.begin();
+            for (BezierCPs::const_iterator itCp = cps.begin(); itCp != cps.end() && itFp != fps.end(); ++itCp, ++itFp) {
+                Point d = {0., 0.};
+                if ( !outwardFeatherBarDirection(_time, transform, clockWise, *itCp, *itFp, &d) ) {
+                    d.x = d.y = 0.;
+                }
+                dirs.push_back(d);
+            }
+            for (std::size_t i = 0; i < dirs.size(); ++i) {
+                curve->moveFeatherByIndex( (int)i, _time, dirs[i].x * distance, dirs[i].y * distance );
+            }
+        } else {
+            int index = curve->getFeatherPointIndex(fp);
+            curve->moveFeatherByIndex(index, _time, dir.x * distance, dir.y * distance);
+        }
     }
 
     if (_firstRedoCalled) {
@@ -1038,8 +1097,13 @@ MoveFeatherBarUndoCommand::mergeWith(const UndoCommandPtr& other)
     if (!mvCmd) {
         return false;
     }
+    if (mvCmd->_dragCount != _dragCount) {
+        // another press of the pen: a drag of its own, its own undo step
+        return false;
+    }
     if ( (mvCmd->_newPoint.first != _newPoint.first) || (mvCmd->_newPoint.second != _newPoint.second) ||
-         ( mvCmd->_rippleEditEnabled != _rippleEditEnabled) || ( mvCmd->_time != _time) ) {
+         ( mvCmd->_rippleEditEnabled != _rippleEditEnabled) || ( mvCmd->_time != _time) ||
+         ( mvCmd->_allPoints != _allPoints) ) {
         return false;
     }
 
@@ -1185,6 +1249,7 @@ SmoothCuspUndoCommand::SmoothCuspUndoCommand(const RotoPaintInteractPtr& roto,
     , curves(data)
     , _pixelScale(pixelScale)
     , _shapes()
+    , _dragCount(roto->dragCount)
 {
     // the whole shapes: with auto-keying, a smooth or cusp at a frame without a keyframe adds one to every point
     for (std::list<SmoothCuspCurveData>::const_iterator it = curves.begin(); it != curves.end(); ++it) {
@@ -1249,6 +1314,10 @@ SmoothCuspUndoCommand::mergeWith(const UndoCommandPtr& other)
     const SmoothCuspUndoCommand* sCmd = dynamic_cast<const SmoothCuspUndoCommand*>( other.get() );
 
     if (!sCmd) {
+        return false;
+    }
+    if (sCmd->_dragCount != _dragCount) {
+        // another press of the pen: a drag of its own, its own undo step
         return false;
     }
     if ( ( sCmd->curves.size() != curves.size() ) ||
