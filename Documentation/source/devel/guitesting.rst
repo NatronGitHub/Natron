@@ -391,11 +391,16 @@ The functional tests of the main panels:
   (several panels and the buttons of their header), ``test_hover_focus_committed_field.py`` (a field keeps the
   keyboard focus until Return, then the viewer under the mouse gets it, unless a modal dialog shows),
   ``test_param_interact_aspect.py`` (the size and aspect ratio of an OpenFX parameter interact);
-- Script Editor: ``test_script_editor.py``;
+- Script Editor: ``test_script_editor.py`` (running a script, its output and errors, the history, script files),
+  ``test_script_editor_output.py`` (the output shown as written, also that of pasted Python, the history,
+  Show/Hide Output and auto-declared variables buttons), ``test_script_editor_callbacks.py`` (the output and errors
+  of the Python callbacks);
 - Python panels: ``test_pypanel_keys.py`` (the keys that a docked or floating Python panel doesn't take, Escape);
-- Project: ``test_project_file.py`` (new, open, save, save as, recent files), ``test_preferences_dialog.py``,
-  ``test_preferences_appearance_colors.py`` (the Appearance colours apply when they change, with one restyle of
-  the application for the changes of one pass of the event loop, which restyles each widget a few times);
+- Project: ``test_project_file.py`` (new, open, save, save as, recent files), ``test_project_reload_close_version.py``
+  (reload, close, new project version, open in an empty window, a recent file that is gone),
+  ``test_preferences_dialog.py``, ``test_preferences_appearance_colors.py`` (the Appearance colours apply when they
+  change, with one restyle of the application for the changes of one pass of the event loop, which restyles each
+  widget a few times);
 - Viewer, Roto/RotoPaint and Tracker: the tests listed in `Coverage: Viewer, Roto/RotoPaint and Tracker`_ below.
   They use the helpers of ``natrontest.py`` for the named controls of the viewer: ``find_widget()``,
   ``click_widget()``, ``choose()`` (an item of a menu button), ``menu_items()`` and ``type_in_field()``.
@@ -812,10 +817,13 @@ panel; the ``*_regressions.py`` files hold the regression tests of fixed bugs, o
 - Curve Editor: ``test_curve_editor_keys.py`` (rows, Frame All, selecting, moving, scaling, deleting and adding
   keyframes), ``test_curve_editor_interpolation.py`` (the interpolation keys and menu, the derivatives),
   ``test_curve_editor_curves.py`` (the shown curves, copy and paste, expressions as curves and the expression
-  field), ``test_curve_editor_predefined.py`` (Negate, Reverse, Loop); ``test_curve_editor_regressions.py``.
+  field), ``test_curve_editor_predefined.py`` (Negate, Reverse, Loop), ``test_curve_editor_key_dialog_ascii.py``
+  (the fields of a keyframe and of a derivative, export and import of ASCII files);
+  ``test_curve_editor_regressions.py``.
 - Dope Sheet: ``test_dope_sheet_keys.py`` (rows, moving, scaling, deleting, copying and adding keyframes, the
   interpolation keys), ``test_dope_sheet_clips.py`` (the clips of Read, TimeOffset, FrameRange and Retime nodes),
   ``test_dope_sheet_sync.py`` (with the Curve Editor and the timeline); ``test_dope_sheet_regressions.py``.
 - Timeline: ``test_timeline.py`` (the current frame, the playback range and its in and out points, the
-  cached-frames line).
+  cached-frames line), ``test_timeline_range_zoom.py`` (the playback range and the project's frame range, saved with
+  the project; zoom and pan).
 - The undo stacks of the panels: ``test_undo_stack.py``.
