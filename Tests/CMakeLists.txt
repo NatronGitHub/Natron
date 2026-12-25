@@ -830,6 +830,24 @@ set_tests_properties(headless.project_relative_paths_builtin_ocio PROPERTIES
     SKIP_RETURN_CODE 77
     TIMEOUT 120
     ENVIRONMENT "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1;OCIO=ocio://default;NATRON_TEST_OCIO_BUILTIN=1")
+# a PyPlug given to NatronRenderer as its script, exported by Natron 2.5 or 2.6 (Tests/data/pyplug-script): the
+# callbacks that it and its extension module set follow the rule of its exporter, as for an installed PyPlug (#3102);
+# onload_pyplug_script_callbacks.py, run after it (--onload), checks them
+foreach(_natron_pyplug_script_version 25 26)
+    set(_natron_pyplug_script_test "headless.pyplug_script_callbacks_${_natron_pyplug_script_version}")
+    set(_natron_pyplug_script_checker "${CMAKE_CURRENT_SOURCE_DIR}/gui/onload_pyplug_script_callbacks.py")
+    set(_natron_pyplug_script "${CMAKE_CURRENT_SOURCE_DIR}/data/pyplug-script/NatronTestScriptCallbacks${_natron_pyplug_script_version}.py")
+    add_test(NAME ${_natron_pyplug_script_test} COMMAND NatronRenderer --no-settings
+        --cache-dir "${CMAKE_CURRENT_BINARY_DIR}/headless-tests-cache/pyplug_script_callbacks_${_natron_pyplug_script_version}"
+        -l "${_natron_pyplug_script_checker}" -t "${_natron_pyplug_script}")
+    # NatronRenderer ignores a missing --onload script: the test would check nothing
+    set_tests_properties(${_natron_pyplug_script_test} PROPERTIES
+        REQUIRED_FILES "${_natron_pyplug_script_checker};${_natron_pyplug_script}"
+        LABELS headless
+        SKIP_RETURN_CODE 77
+        TIMEOUT 120
+        ENVIRONMENT "NATRON_TEST_PYPLUG_SCRIPT=${_natron_pyplug_script_version};PYTHONDONTWRITEBYTECODE=1")
+endforeach()
 # a project saved by Natron 2.5.0 (Tests/data/Callbacks-2.5.ntp)
 set_property(TEST headless.callbacks_natron25 headless.track_names_not_code headless.keyword_track_attributes APPEND PROPERTY ENVIRONMENT "NATRON_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/data")
 # a project saved by Natron 2.5.0 (Tests/data/OcioRoles-2.5.ntp) under a configuration with the roles of Natron's default
