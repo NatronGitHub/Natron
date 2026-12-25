@@ -257,16 +257,18 @@ keep_tag() {
 }
 
 # tag_commit REF: the commit of the tag REF (tags/...), an annotated tag peeled ("" if there is
-# no such tag or it can't be read; the sha of what it points to if that is not a commit)
+# no such tag or it can't be read; the sha of what it points to if that is not a commit). On an
+# error, gh api prints the error's JSON body on stdout, not the --jq result: it is no answer.
 tag_commit() {
-    local obj type sha i
-    obj=$(gh api "repos/{owner}/{repo}/git/ref/$1" --jq '"\(.object.type) \(.object.sha)"' 2> /dev/null || true)
+    local obj type sha='' i
+    obj=$(gh api "repos/{owner}/{repo}/git/ref/$1" --jq '"\(.object.type) \(.object.sha)"' 2> /dev/null) || obj=''
     for i in 1 2 3 4; do
         read -r type sha <<< "$obj"
         [ "$type" = tag ] || break
-        obj=$(gh api "repos/{owner}/{repo}/git/tags/$sha" --jq '"\(.object.type) \(.object.sha)"' 2> /dev/null || true)
+        obj=$(gh api "repos/{owner}/{repo}/git/tags/$sha" --jq '"\(.object.type) \(.object.sha)"' 2> /dev/null) || obj=''
     done
-    echo "${sha:-}"
+    [[ ${sha:-} =~ ^[0-9a-f]{40}$ ]] || sha=''
+    echo "$sha"
 }
 
 if [ "${1:-}" = -R ]; then

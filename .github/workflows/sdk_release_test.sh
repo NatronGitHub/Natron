@@ -482,7 +482,8 @@ pkg.tar.xz.sha256 newsum" "$(PATH=$tmp/rbin:$PATH SDK_RELEASE_ASSETS='' FAKE_REL
 
 # keep: the tag sdk/<name> at the source commit of an SDK, with a fake gh that keeps the git
 # objects in $FAKE_REFS ("refs/tags/<name> <type> <sha>" lines for the refs, "tags/<sha> <type>
-# <sha>" for annotated tags) and logs the creations; FAKE_REFUSE: GitHub refuses them (as HTTP 403
+# <sha>" for annotated tags) and logs the creations; for a missing object it prints, as gh does,
+# the error's JSON body on stdout and fails; FAKE_REFUSE: GitHub refuses them (as HTTP 403
 # for GITHUB_TOKEN at a commit whose workflows differ from the default branch's)
 mkdir -p "$tmp/kbin"
 cat > "$tmp/kbin/gh" <<'GH'
@@ -497,7 +498,7 @@ case $2 in
     o=${2#repos/\{owner\}/\{repo\}/git/}
     case $o in ref/*) o=refs/${o#ref/} ;; esac
     awk -v o="$o" '$1 == o { print $2, $3; f = 1 } END { exit !f }' "$FAKE_REFS" ||
-        { echo "HTTP 404: Not Found" >&2; exit 1; } ;;
+        { echo '{"message":"Not Found","documentation_url":"https://docs.github.com/rest/git/refs#get-a-reference","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
 esac
 GH
 chmod +x "$tmp/kbin/gh"
