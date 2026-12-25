@@ -476,7 +476,11 @@ KnobGuiString::createWidget(QHBoxLayout* layout)
             restoreTextInfoFromString();
 
             ///Connect the slot after restoring
-            QObject::connect( _fontCombo, SIGNAL(currentFontChanged(QFont)), this, SLOT(onCurrentFontChanged(QFont)) );
+            // currentIndexChanged, not currentFontChanged: since Qt 6, QFontComboBox emits currentFontChanged at
+            // each keystroke in its line edit (it follows currentTextChanged). The index changes on Enter, on
+            // focus-out, on a pick in the menu, from code and when the font list is rebuilt, as Qt 5's
+            // currentFontChanged did; the slot ignores a change that keeps the family, as Qt 5 did.
+            QObject::connect( _fontCombo, SIGNAL(currentIndexChanged(int)), this, SLOT(onCurrentFontIndexChanged(int)) );
         }
 
         layout->addWidget(_container);
@@ -975,20 +979,24 @@ setFontTagAttribute(QString& text,
 }
 
 void
-KnobGuiString::onCurrentFontChanged(const QFont & font)
+KnobGuiString::onCurrentFontIndexChanged(int index)
 {
-    assert(_textEdit);
+    assert(_textEdit && _fontCombo);
     KnobStringPtr knob = _knob.lock();
-    if (!knob) {
+    if ( !knob || (index < 0) ) {
         return;
+    }
+    const QString family = _fontCombo->itemText(index);
+    if (family == _fontFamily) {
+        return; // e.g. the font list rebuilt (fontDatabaseChanged), which selects the same family again
     }
     QString text = QString::fromUtf8( knob->getValue(0).c_str() );
     //find the first font tag
     QString toFind = QString::fromUtf8(kFontSizeTag);
     int i = text.indexOf(toFind);
-    _fontFamily = font.family();
+    _fontFamily = family;
     if (i != -1) {
-        setFontTagAttribute(text, i, kFontFaceTag, font.family());
+        setFontTagAttribute(text, i, kFontFaceTag, family);
     } else {
         // a label without Natron's font tag, e.g. set from Python (#1807)
         text = decorateTextWithFontTag(_fontFamily, _fontSize, _fontColor, text);
