@@ -381,7 +381,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - M1
      - `ofxMemory.h:23-35 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMemory.h#L23-L35>`__ memoryAlloc: "Allocated memory will be aligned for any use"; OK or ErrMemory, "no memory was allocated"
      - MUST
-     - ``malloc`` (HS/ofxhHost.cpp ``memoryAlloc``). Natron doesn't override it (Engine/OfxHost.cpp ``OfxHost::fetchSuite``). ``malloc(0)`` may return NULL, giving ErrMemory.
+     - ``malloc`` of the requested size plus a header (HS/ofxhHost.cpp ``memoryAlloc``, M3), whose size keeps the alignment of ``malloc``; a request of 0 bytes therefore gets a valid block. Natron doesn't override it (Engine/OfxHost.cpp ``OfxHost::fetchSuite``).
      - OK
    * - M2
      - `ofxMemory.h:25 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMemory.h#L25>`__ handle "effect instance to associate with this memory allocation, or NULL"
@@ -391,7 +391,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - M3
      - `ofxMemory.h:41-50 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMemory.h#L41-L50>`__ memoryFree: kOfxStatErrBadHandle "allocatedData was not a valid pointer returned by memoryAlloc"
      - MUST
-     - Each block has a header of at least 64 bytes that holds a magic number (``kMemoryHeaderSize``, ``memoryAlloc`` and ``memoryFree``, HS/ofxhHost.cpp; the alignment of the data is kept). memoryFree of NULL, or of a pointer that memoryAlloc did not return, gives kOfxStatErrBadHandle; memoryAlloc with a NULL output gives kOfxStatErrBadHandle, and a size overflow kOfxStatErrMemory.
+     - Each block has a header of at least 64 bytes that holds a magic number (``kMemoryHeaderSize``, ``memoryAlloc`` and ``memoryFree``, HS/ofxhHost.cpp; the alignment of the data is kept). memoryFree of NULL, or of a pointer that memoryAlloc did not return, gives kOfxStatErrBadHandle; memoryAlloc with a NULL output gives kOfxStatErrBadHandle, and a size overflow kOfxStatErrMemory. memoryFree does not clear the magic number before it frees the block, so a second memoryFree of the same pointer reads freed memory: it gives kOfxStatErrBadHandle only if that memory was reused in the meantime, and frees the block again otherwise.
      - OK
 
 6. ofxMultiThread.h: OfxMultiThreadSuiteV1 (Natron implementation: OfxHost, Engine/OfxHost.cpp)
@@ -499,7 +499,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - G6
      - `ofxMessage.h:118-137 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMessage.h#L118-L137>`__ setPersistentMessage: handle "may NOT be null"; ErrBadHandle "the handle was rubbish"; error/warning "associated error states should be flagged"
      - MUST / SHOULD
-     - A NULL or bad handle gives BadHandle (HS/ofxhImageEffect.cpp ``setPersistentMessage``). Error, Warning and Message are set on the node and shown on it (Engine/OfxImageEffectInstance.cpp ``OfxImageEffectInstance::setPersistentMessage``). Other types are silently ignored but return OK.
+     - A NULL or bad handle gives BadHandle (HS/ofxhImageEffect.cpp ``setPersistentMessage``). Error, Warning and Message are set on the node and shown on it (Engine/OfxImageEffectInstance.cpp ``OfxImageEffectInstance::setPersistentMessage``), and Fatal as an error, as in vmessage (G5). Another type, which the spec does not list ("should be one of" Error, Warning and Message), is not posted and returns kOfxStatFailed, "if the message could not be posted for some reason", and so does an instance whose node is gone (test ``OfxSuiteStatusTest.PersistentMessageStatus``). A NULL message type or format gives kOfxStatFailed, here and in the message function (test ``OfxSuiteStatusTest.NullMessageTypeOrFormatFails``).
      - OK
    * - G7
      - `ofxMessage.h:134 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMessage.h#L134>`__ "Persistent messages are associated with an effect handle until explicitly cleared by an effect"
