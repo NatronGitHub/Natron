@@ -538,15 +538,17 @@ distributed. Questions: https://github.com/NatronGitHub/$repo/issues
 EOF
 }
 
-collect_linux() { # collect_linux NATRON_SRC MANIFEST
+collect_linux() { # collect_linux NATRON_SRC MANIFEST ARCH
     local work path
     work=$(mktemp -d)
     mkdir -p "$work/src"
+    # ARCH: the SDK scripts choose some sources by it (pkg/librsvg.sh's cargo-c binary), and
+    # sdk-common.sh otherwise takes it from this host's uname -m: list those of -a's architecture.
     # build-Linux-sdk.sh unsets LD_LIBRARY_PATH and then runs the python3 of PATH. In the SDK
     # image, PATH starts with the SDK (/opt/Natron-sdk/bin), whose python3 needs LD_LIBRARY_PATH:
     # list the sources with the PATH of an SDK build, without the SDK's directories
     path=$(tr ':' '\n' <<< "$PATH" | grep -v '^/opt/Natron-' | paste -sd: -)
-    (cd "$1/tools/jenkins" && env PATH="$path" DOWNLOAD=1 SOURCES_LIST="$work/list.txt" WORKSPACE="$work" \
+    (cd "$1/tools/jenkins" && env PATH="$path" ARCH="$3" DOWNLOAD=1 SOURCES_LIST="$work/list.txt" WORKSPACE="$work" \
          bash include/scripts/build-Linux-sdk.sh > "$work/log.txt" 2>&1) ||
         { cat "$work/log.txt" >&2; rm -rf "$work"; die "build-Linux-sdk.sh SOURCES_LIST failed"; }
     [ -s "$work/list.txt" ] || { rm -rf "$work"; die "build-Linux-sdk.sh listed no source"; }
@@ -932,6 +934,9 @@ cmd_collect() {
     [ -n "$platform" ] && [ -n "$arch" ] && [ -d "$natron" ] && [ -n "$out" ] && [ -n "$sources_txt" ] ||
         die "usage: collect [-S] [-N] -p linux|macos|windows -a ARCH -n NATRON_SRC [-c COMMIT] [-i ID] [-K SDK_SOURCES] -o DIR -s SOURCES_TXT [-g GITDIR]... [-f FILES]... [-l PORT_OR_PACKAGE]... [-M OSMESA_DIR[:LLVM_DIR]] [-x ERE]... [DIR]..."
     case "$platform" in linux|macos|windows) ;; *) die "collect: unknown platform $platform" ;; esac
+    if [ "$platform" = linux ]; then
+        case "$arch" in x86_64|aarch64) ;; *) die "collect -p linux: unknown architecture $arch (x86_64 or aarch64)" ;; esac
+    fi
     # an SDK's platform name: <platform>-sdk, <platform>-qt6-sdk for the qt6 SDKs of Linux and macOS
     case "${SDK_FLAVOUR:-qt5}" in
         qt5) sdkplat=$platform-sdk ;;
@@ -1006,7 +1011,7 @@ cmd_collect() {
         fi
     else
         case "$platform" in
-            linux) collect_linux "$natron" "$manifest" ;;
+            linux) collect_linux "$natron" "$manifest" "$arch" ;;
             macos) collect_macos "$out" "$manifest" "$@" ;;
             windows) collect_windows "$natron" "$manifest" "$@" ;;
         esac

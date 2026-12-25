@@ -61,6 +61,26 @@ else
     fail "collect linux: the test-build paragraph" "$(head -12 "$tmp/linux-SOURCES.txt")"
 fi
 
+# --- collect, Linux: the sources of -a's architecture, not of this host's (uname -m), e.g.
+# pkg/librsvg.sh's cargo-c binary
+mkdir -p "$tmp/fake-uname"
+cat > "$tmp/fake-uname/uname" <<'EOF2'
+#!/bin/sh
+if [ "$1" = -m ]; then echo "$FAKE_UNAME_M"; else exec /usr/bin/uname "$@"; fi
+EOF2
+chmod +x "$tmp/fake-uname/uname"
+for t in "x86_64 aarch64" "aarch64 x86_64"; do
+    a=${t% *} host=${t#* }
+    PATH="$tmp/fake-uname:$PATH" FAKE_UNAME_M=$host "$script" collect -p linux -a "$a" -n "$root" -o "$tmp/linux-$a" \
+        -s "$tmp/linux-$a-SOURCES.txt" > "$tmp/log" 2>&1 || fail "collect linux -a $a on an $host host" "$(cat "$tmp/log")"
+    expect "collect linux -a $a on an $host host: cargo-c for $a" "$tmp/linux-$a/SOURCES-MANIFEST.txt" "^file	cargo-c-[0-9.]+-$a-unknown-linux-musl\.tar\.gz	"
+    if grep -q "cargo-c-[0-9.]*-$host-unknown-linux-musl" "$tmp/linux-$a/SOURCES-MANIFEST.txt"; then
+        fail "collect linux -a $a on an $host host: lists the host's cargo-c"
+    else
+        pass "collect linux -a $a on an $host host: not the host's cargo-c"
+    fi
+done
+
 # --- collect, macOS: the ports that own the bundled libraries
 mkdir -p "$tmp/opt/lib" "$tmp/opt/etc/macports" "$tmp/ports/multimedia/x264/files" "$tmp/ports/_resources/port1.0/group" \
     "$tmp/default/_resources/port1.0/group" "$tmp/mac/Frameworks/QtFoo.framework/Versions/5" "$tmp/mac/Frameworks/a b"
@@ -538,6 +558,8 @@ refused() { # refused NAME ERE ARGS...: collect ARGS fails with ERE
     "$script" collect "$@" > "$tmp/log" 2>&1 || s=$?
     if [ "$s" = 1 ] && grep -q -E -e "$ere" "$tmp/log"; then pass "$name"; else fail "$name: status $s" "$(cat "$tmp/log")"; fi
 }
+refused "collect -p linux: an unknown architecture is refused" "unknown architecture arm64 \\(x86_64 or aarch64\\)" -N -p linux -a arm64 -n "$root" -i "openfx-io-$pc" -o "$tmp/r0" -s "$tmp/r0.txt"
+if [ ! -e "$tmp/r0" ]; then pass "collect -p linux: an unknown architecture touches no output"; else fail "collect -p linux: an unknown architecture wrote $tmp/r0"; fi
 refused "collect -i: a short commit is refused" "not <repo>-<full commit sha>" -N -p linux -a x86_64 -n "$root" -i openfx-io-0123456 -o "$tmp/r1" -s "$tmp/r1.txt"
 printf 'a.tar.gz\tnotasha\thttps://x/a.tar.gz\n' > "$tmp/bad1.txt"
 refused "collect -f: a bad line is refused" "not \"<name><TAB><sha256><TAB><urls>" -N -p linux -a x86_64 -n "$root" -i "openfx-io-$pc" -f "$tmp/bad1.txt" -o "$tmp/r2" -s "$tmp/r2.txt"
