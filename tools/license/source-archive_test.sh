@@ -601,6 +601,19 @@ refused() { # refused NAME ERE ARGS...: collect ARGS fails with ERE
 }
 refused "collect -p linux: an unknown architecture is refused" "unknown architecture arm64 \\(x86_64 or aarch64\\)" -N -p linux -a arm64 -n "$root" -i "openfx-io-$pc" -o "$tmp/r0" -s "$tmp/r0.txt"
 if [ ! -e "$tmp/r0" ]; then pass "collect -p linux: an unknown architecture touches no output"; else fail "collect -p linux: an unknown architecture wrote $tmp/r0"; fi
+# -a ARCH-LABEL: a second bundle of one commit and architecture gets its own platform; the SDK
+# and the Linux sources are ARCH's
+"$script" collect -N -p linux -a x86_64-ubuntu24 -n "$root" -i "openfx-io-$pc" -o "$tmp/r-label" -s "$tmp/r-label.txt" > "$tmp/log" 2>&1 ||
+    fail "collect -a ARCH-LABEL" "$(cat "$tmp/log")"
+expect "collect -a ARCH-LABEL: the platform has the label" "$tmp/r-label/SOURCES-MANIFEST.txt" "^platform	linux-x86_64-ubuntu24$"
+"$script" collect -p linux -a x86_64-rocky9 -n "$root" -i "openfx-io-$pc" -K "$tmp/sdk-src" -o "$tmp/r-label-k" -s "$tmp/r-label-k.txt" > "$tmp/log" 2>&1 ||
+    fail "collect -K -a ARCH-LABEL" "$(cat "$tmp/log")"
+expect "collect -K -a ARCH-LABEL: the platform has the label" "$tmp/r-label-k/SOURCES-MANIFEST.txt" "^platform	linux-x86_64-rocky9$"
+expect "collect -K -a ARCH-LABEL: the SDK of ARCH" "$tmp/r-label-k/SOURCES-MANIFEST.txt" "^sdk	Natron-$sc0	linux-sdk-x86_64$"
+refused "collect -p linux: an unknown architecture with a label is refused" "unknown architecture arm64 \\(x86_64 or aarch64\\)" -N -p linux -a arm64-ubuntu24 -n "$root" -i "openfx-io-$pc" -o "$tmp/r0" -s "$tmp/r0.txt"
+refused "collect: a label with a / is refused" "-a x86_64-a/b is not ARCH or ARCH-LABEL" -N -p linux -a x86_64-a/b -n "$root" -i "openfx-io-$pc" -o "$tmp/r0" -s "$tmp/r0.txt"
+refused "collect: a label with a space is refused" "-a x86_64-a b is not ARCH or ARCH-LABEL" -N -p windows -a "x86_64-a b" -n "$root" -i "openfx-io-$pc" -o "$tmp/r0" -s "$tmp/r0.txt"
+refused "collect: a label with a + is refused" "-a x86_64-a\\+b is not ARCH or ARCH-LABEL" -N -p linux -a x86_64-a+b -n "$root" -i "openfx-io-$pc" -o "$tmp/r0" -s "$tmp/r0.txt"
 refused "collect -i: a short commit is refused" "not <repo>-<full commit sha>" -N -p linux -a x86_64 -n "$root" -i openfx-io-0123456 -o "$tmp/r1" -s "$tmp/r1.txt"
 printf 'a.tar.gz\tnotasha\thttps://x/a.tar.gz\n' > "$tmp/bad1.txt"
 refused "collect -f: a bad line is refused" "not \"<name><TAB><sha256><TAB><urls>" -N -p linux -a x86_64 -n "$root" -i "openfx-io-$pc" -f "$tmp/bad1.txt" -o "$tmp/r2" -s "$tmp/r2.txt"

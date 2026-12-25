@@ -41,7 +41,8 @@
 #       Natron-<commit>-sources-<platform>.tar.xz  each package's SOURCES.txt, its manifest and,
 #                                           on macOS, the Portfile and files/ of every bundled port
 #       SOURCES-MANIFEST-<platform>.txt     the manifest, with the sha256 of every file above
-#   (<platform>: linux-<arch>, macos-<arch>, windows-<arch> for the packages; an SDK's,
+#   (<platform>: linux-<arch>, macos-<arch>, windows-<arch> for the packages, with collect's
+#   optional -<label> after <arch> for a second bundle of one architecture; an SDK's,
 #   <platform>-sdk-<arch>, and linux-qt6-sdk-<arch> or macos-qt6-sdk-<arch> for the qt6 SDKs,
 #   so that the two SDKs of one commit don't share a name)
 #   Third_Party/Sources/<repo>-<commit>/    the same, for the bundles that a plug-in repository
@@ -73,8 +74,8 @@
 # which upload deletes and sends again.
 #
 # Commands:
-#   source-archive.sh collect [-S [-P PREV_SOURCES]] [-N] -p linux|macos|windows -a ARCH -n NATRON_SRC
-#                             [-c COMMIT] [-i ID] [-K SDK_SOURCES] -o DIR -s SOURCES_TXT
+#   source-archive.sh collect [-S [-P PREV_SOURCES]] [-N] -p linux|macos|windows -a ARCH[-LABEL]
+#                             -n NATRON_SRC [-c COMMIT] [-i ID] [-K SDK_SOURCES] -o DIR -s SOURCES_TXT
 #                             [-g GITDIR]... [-f FILES]... [-l PORT_OR_PACKAGE]...
 #                             [-M OSMESA_DIR[:LLVM_DIR]] [-x ERE]... [BUNDLED_DIR]...
 #       Run by the package builds (build-*-installer.sh), CI and local: writes DIR/
@@ -86,6 +87,10 @@
 #       Portfiles use). -g: a git checkout bundled too (the plug-ins), recorded at its commit.
 #       -c: the commit of NATRON_SRC, when it is not a git checkout (the copy of tools/ in the
 #       tart VM, natron-sdk.sh).
+#       -a: the architecture (Linux: x86_64 or aarch64), with an optional -LABEL (letters, digits,
+#       ".", "_" and "-") for a second bundle of the same commit and architecture: the
+#       manifest's platform is <platform>-ARCH-LABEL (linux-x86_64-ubuntu24), which stage needs
+#       (one DIR per platform); the SDK and its sources are ARCH's.
 #       -i: a plug-in repository's own bundle (openfx-io, ...): ID is <repo>-<commit> of the
 #       plug-in checkout, the folder of its sources, and Natron's tree (NATRON_SRC, whose scripts
 #       list the SDK's sources and build its libraries) is recorded as a git source at its commit;
@@ -141,16 +146,17 @@
 #       Run by the maintainer, after a release, a weekly or an SDK is published, on the DIRs of
 #       the published packages (their docs/sources, or Contents/Resources/sources on macOS), all
 #       of one commit, one DIR per platform (it refuses two DIRs of the same platform, which would
-#       write the same files). It downloads every upstream file that the mirror doesn't have yet
-#       (from its own URLs, else the mirror), checks its sha256, archives the git sources and the
-#       commit with its submodules (GIT: a clone of Natron, or of the plug-in repository of an -i
-#       ID, that has the commit), checks that every file is below SourceForge's 10 GB limit, and
-#       prints the rsync commands that upload STAGEDIR (with rsync 3, not openrsync: see
-#       upload_rsync). It uploads nothing. LISTING: the mirror's listing, "<size> <path>" lines
-#       (else read, read-only, with sftp as SF_USER: mirror_listing). A file of the mirror is the
-#       file of its name, unless the manifest gives its size (MacPorts) and the mirror's copy has
-#       another: a distfile replaced upstream under the same name (a "stealth update"), whose new
-#       content goes to <dir>/sha256-<sha256>/<name> (resolve_dest).
+#       write the same files: collect each bundle with its own -a ARCH-LABEL). It downloads every
+#       upstream file that the mirror doesn't have yet (from its own URLs, else the mirror),
+#       checks its sha256, archives the git sources and the commit with its submodules (GIT: a
+#       clone of Natron, or of the plug-in repository of an -i ID, that has the commit), checks
+#       that every file is below SourceForge's 10 GB limit, and prints the rsync commands that
+#       upload STAGEDIR (with rsync 3, not openrsync: see upload_rsync). It uploads nothing.
+#       LISTING: the mirror's listing, "<size> <path>" lines (else read, read-only, with sftp as
+#       SF_USER: mirror_listing). A file of the mirror is the file of its name, unless the
+#       manifest gives its size (MacPorts) and the mirror's copy has another: a distfile replaced
+#       upstream under the same name (a "stealth update"), whose new content goes to
+#       <dir>/sha256-<sha256>/<name> (resolve_dest).
 #   source-archive.sh check [-u SF_USER] [-L LISTING] DIR...
 #       After the upload: fails if a file of the manifests is not on the mirror (or has another
 #       size than the manifest gives).
@@ -941,7 +947,7 @@ sdk_sources() {
 
 cmd_collect() {
     local platform="" arch="" natron="" out="" sources_txt="" gitdirs=() files=() opt g commit="" id="" manifest
-    local nosdk=0 sdkdir="" ncommit nurl c sdkcommit sdkplat version=${NATRON_VERSION:-}
+    local nosdk=0 sdkdir="" ncommit nurl c sdkcommit sdkplat re barch version=${NATRON_VERSION:-}
     SDK=0
     NOSDK=0
     NOSOURCE_RE=""
@@ -960,10 +966,18 @@ cmd_collect() {
     done
     shift $((OPTIND - 1))
     [ -n "$platform" ] && [ -n "$arch" ] && [ -d "$natron" ] && [ -n "$out" ] && [ -n "$sources_txt" ] ||
-        die "usage: collect [-S] [-N] -p linux|macos|windows -a ARCH -n NATRON_SRC [-c COMMIT] [-i ID] [-K SDK_SOURCES] -o DIR -s SOURCES_TXT [-g GITDIR]... [-f FILES]... [-l PORT_OR_PACKAGE]... [-M OSMESA_DIR[:LLVM_DIR]] [-x ERE]... [DIR]..."
+        die "usage: collect [-S] [-N] -p linux|macos|windows -a ARCH[-LABEL] -n NATRON_SRC [-c COMMIT] [-i ID] [-K SDK_SOURCES] -o DIR -s SOURCES_TXT [-g GITDIR]... [-f FILES]... [-l PORT_OR_PACKAGE]... [-M OSMESA_DIR[:LLVM_DIR]] [-x ERE]... [DIR]..."
     case "$platform" in linux|macos|windows) ;; *) die "collect: unknown platform $platform" ;; esac
+    # -a ARCH[-LABEL]: the platform is <platform>-ARCH[-LABEL], so that two bundles of one commit
+    # and one architecture (openfx-io's Rocky Linux 9 and Ubuntu 24.04 ones) have their own
+    # manifest and archive (stage takes one DIR per platform); the SDK and the Linux sources
+    # are ARCH's. It goes into file and asset names: letters, digits and "_" in ARCH, and also
+    # "." and "-" in LABEL (no "+", "/" or space).
+    re='^[A-Za-z0-9_]+(-[A-Za-z0-9._-]+)?$'
+    [[ "$arch" =~ $re ]] || die "collect: -a $arch is not ARCH or ARCH-LABEL (letters, digits and _ in ARCH; also . and - in LABEL)"
+    barch=${arch%%-*}
     if [ "$platform" = linux ]; then
-        case "$arch" in x86_64|aarch64) ;; *) die "collect -p linux: unknown architecture $arch (x86_64 or aarch64)" ;; esac
+        case "$barch" in x86_64|aarch64) ;; *) die "collect -p linux: unknown architecture $barch (x86_64 or aarch64)" ;; esac
     fi
     # an SDK's platform name: <platform>-sdk, <platform>-qt6-sdk for the qt6 SDKs of Linux and macOS
     case "${SDK_FLAVOUR:-qt5}" in
@@ -1028,7 +1042,7 @@ cmd_collect() {
     if [ -n "$osmesa" ]; then osmesa_sources "$natron" "$osmesa" "$platform" >> "$manifest"; fi
     if [ -n "$sdkdir" ]; then
         # the SDK's own list, exact, instead of the platform's listing (the Linux SDK archive)
-        sdk_sources "$sdkdir" "$platform" "$arch" >> "$manifest"
+        sdk_sources "$sdkdir" "$platform" "$barch" >> "$manifest"
     elif [ "$nosdk" = 1 ]; then
         # no SDK: every bundled library is unmapped, unless -x matches it
         if [ $# -gt 0 ]; then
@@ -1039,7 +1053,7 @@ cmd_collect() {
         fi
     else
         case "$platform" in
-            linux) collect_linux "$natron" "$manifest" "$arch" ;;
+            linux) collect_linux "$natron" "$manifest" "$barch" ;;
             macos) collect_macos "$out" "$manifest" "$@" ;;
             windows) collect_windows "$natron" "$manifest" "$@" ;;
         esac
@@ -1594,7 +1608,7 @@ cmd_stage() {
         platform=$(awk -F'\t' '$1 == "platform" { print $2 }' "$d/SOURCES-MANIFEST.txt")
         [ -n "$platform" ] || die "$d/SOURCES-MANIFEST.txt has no platform line: fix collect first"
         r=$(awk -F'\t' -v p="$platform" '$1 == p { print $2; exit }' <<< "$seen")
-        [ -z "$r" ] || die "$r and $d are both the source of $id for $platform: stage takes one directory per platform"
+        [ -z "$r" ] || die "$r and $d are both the source of $id for $platform: stage takes one directory per platform (collect each bundle with its own -a ARCH-LABEL)"
         seen=$seen$platform$'\t'$d$'\n'
     done
     if [ "$gh" = 1 ]; then check_repo "$id"; fi

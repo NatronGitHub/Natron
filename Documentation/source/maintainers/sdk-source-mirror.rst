@@ -337,11 +337,13 @@ Layout, under ``Third_Party/Sources``:
   later build of the same commit (a rolling job's weekly rebuild) has its
   upstream files on the mirror, and its own manifest only in its package's
   ``SOURCES-MANIFEST.txt``. ``<platform>`` is ``linux-<arch>``,
-  ``macos-<arch>`` or ``windows-<arch>`` for the packages, and
-  ``<platform>-sdk-<arch>`` for an SDK; the qt6 SDKs of Linux and macOS are
-  ``linux-qt6-sdk-<arch>`` and ``macos-qt6-sdk-<arch>``, so that the two
-  SDKs built from one commit keep a manifest each (Windows has one package
-  repository for both flavours);
+  ``macos-<arch>`` or ``windows-<arch>`` for the packages (with an optional
+  ``-<label>`` after ``<arch>``, ``source-archive.sh collect -a
+  <arch>-<label>``, for a second bundle of one commit and architecture, such
+  as ``linux-x86_64-ubuntu24``), and ``<platform>-sdk-<arch>`` for an SDK;
+  the qt6 SDKs of Linux and macOS are ``linux-qt6-sdk-<arch>`` and
+  ``macos-qt6-sdk-<arch>``, so that the two SDKs built from one commit keep a
+  manifest each (Windows has one package repository for both flavours);
 - ``<repo>-<commit>/``: the same, for each commit of a plug-in repository
   (openfx-io, openfx-arena, openfx-gmic, openfx-misc) that has bundles of
   its own (see "The plug-in repositories' bundles" below).
