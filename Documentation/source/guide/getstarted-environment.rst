@@ -97,6 +97,38 @@ The dialog where you choose the files to read or write. It opens from the
 properties of a Read or Write node. See
 :doc:`getstarted-environment-fileselect`.
 
+Colors of the interface
+#######################
+
+The interface has light text on dark backgrounds by default. The *Theme*
+setting in :menuselection:`Edit --> Preferences --> Appearance` chooses its
+colors:
+
+- *Dark*: light text on dark backgrounds, the colors shipped with Natron
+  (the default);
+- *Light*: dark text on light backgrounds, also shipped with Natron;
+- *System*: Dark or Light, as the operating system is in dark or light
+  mode, also when that mode changes while Natron runs. It follows the
+  mode of Windows and macOS. On Linux, the builds of Natron with Qt 5
+  don't read the desktop's mode and always give Dark;
+- *Custom*: the colors set in the *Appearance* pages.
+
+The colors of the *Appearance* pages can be changed only with *Custom*.
+With the other themes they are disabled and keep their values, so that
+choosing *Custom* again gives them back. *Custom* starts from them: the
+default colors, those of Dark, until they are changed. A Python script
+that sets one of them while the theme is Dark, Light or System selects
+*Custom*, with the other colors as they were stored. The preferences of
+Natron 2.5 open with Dark, or with Custom if their colors are not the
+default ones.
+
+The icons drawn in light grays for the dark backgrounds are drawn in dark
+grays when the text is darker than the background (the Light theme, System
+in light mode, or such Custom colors): those of the toolbar on the left
+change at once, the others in the windows and panels opened afterwards,
+and all of them at the next launch. See :doc:`/_prefs` for the other
+preferences of the *Appearance* pages.
+
 .. toctree::
    :maxdepth: 1
 

@@ -71,6 +71,7 @@ public:
     const QString & getLabel() const;
     const QIcon & getToolButtonIcon() const;
     const QIcon & getMenuIcon() const;
+    void setIcons(const QIcon& toolButtonIcon, const QIcon& menuIcon);
 
     bool hasChildren() const;
 

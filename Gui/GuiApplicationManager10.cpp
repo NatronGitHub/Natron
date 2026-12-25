@@ -39,6 +39,7 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QtGlobal> // for Q_OS_*
 #include <QDebug>
 #include <QSettings>
+#include <QStyleHints>
 #include <QFileInfo>
 #include <QApplication>
 #include <QDialog>
@@ -413,6 +414,19 @@ GuiApplicationManager::initializeQApp(int &argc,
     setCurrentLogicalDPI(dpiX, dpiY);
 
     app->setQuitOnLastWindowClosed(true);
+
+    // the System theme follows the colour scheme of the operating system (the settings, restored later, read it)
+    _imp->systemColorScheme = getSystemColorScheme();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    QObject::connect( QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, &GuiApplicationManager::onSystemColorSchemeMaybeChanged );
+#else
+    app->installEventFilter(this);
+    QObject::connect( app, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state == Qt::ApplicationActive) {
+            _imp->systemColorSchemeTimer.start();
+        }
+    } );
+#endif
 
     // The OpenGL functions of the viewer and the other OpenGL widgets (glad's) are those of Qt's contexts, with Qt's
     // loader; the renders use HostSupport's contexts and loader (#1984). Load them now, in a context of Qt's on an
@@ -1460,6 +1474,65 @@ GuiApplicationManager::repaintAllWidgets()
     assert( QThread::currentThread() == qApp->thread() ); // the timer runs in the main thread
     _imp->appearanceRepaint = true;
     _imp->appearanceTimer.start();
+}
+
+SystemColorScheme
+GuiApplicationManager::getSystemColorScheme() const
+{
+    // not the palette: Natron sets its own
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    switch ( QGuiApplication::styleHints()->colorScheme() ) {
+    case Qt::ColorScheme::Dark:
+
+        return SystemColorScheme::Dark;
+    case Qt::ColorScheme::Light:
+
+        return SystemColorScheme::Light;
+    default:
+
+        return SystemColorScheme::Unknown;
+    }
+#elif defined(Q_OS_WIN)
+    // "Choose your default app mode" in the colour settings of Windows 10 and 11
+    QSettings personalize( QString::fromUtf8("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+                           QSettings::NativeFormat );
+    const QVariant appsUseLightTheme = personalize.value( QString::fromUtf8("AppsUseLightTheme") );
+    if ( !appsUseLightTheme.isValid() ) {
+        return SystemColorScheme::Unknown;
+    }
+
+    return (appsUseLightTheme.toInt() == 0) ? SystemColorScheme::Dark : SystemColorScheme::Light;
+#elif defined(Q_OS_DARWIN)
+    return QtMac::systemColorScheme();
+#else
+    // Linux and the other systems before Qt 6.5: the desktop portal would need Qt D-Bus, which Natron doesn't use
+    return SystemColorScheme::Unknown;
+#endif
+}
+
+bool
+GuiApplicationManager::eventFilter(QObject* watched,
+                                   QEvent* event)
+{
+    // a change of the system's theme or of the application palette (also when Natron sets its own): check once,
+    // at the next pass of the event loop
+    if ( (event->type() == QEvent::ThemeChange) || (event->type() == QEvent::ApplicationPaletteChange) ) {
+        _imp->systemColorSchemeTimer.start();
+    }
+
+    return AppManager::eventFilter(watched, event);
+}
+
+void
+GuiApplicationManager::onSystemColorSchemeMaybeChanged()
+{
+    const SystemColorScheme scheme = getSystemColorScheme();
+    if (scheme == _imp->systemColorScheme) {
+        return;
+    }
+    _imp->systemColorScheme = scheme;
+    // with the System theme, the colours change, and the application is restyled once, at the next pass
+    getCurrentSettings()->applySystemColorScheme(scheme);
 }
 
 void

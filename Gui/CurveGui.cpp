@@ -35,10 +35,12 @@
 #include <QCoreApplication>
 #include <QDebug>
 
+#include "Engine/AppManager.h"
 #include "Engine/Bezier.h"
 #include "Engine/Knob.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/RotoContext.h" // Bezier
+#include "Engine/Settings.h"
 #include "Engine/Utils.h"
 #include "Engine/ViewIdx.h"
 
@@ -376,6 +378,10 @@ CurveGui::drawCurve(int curveIndex,
 
         //draw keyframes
         glEnable(GL_POINT_SMOOTH);
+        // the selected keyframes and their values: white (light grey for the text), black in a light theme
+        const bool light = appPTR->getCurrentSettings()->isLightAppearance();
+        const float selectedKey = light ? 0.f : 1.f;
+        const QColor keyText = light ? QColor(15, 15, 15) : QColor(240, 240, 240);
 
         const SelectedKeys & selectedKeyFrames = _curveWidget->getSelectedKeyFrames();
         SelectedKeys::const_iterator selectedKeyFramesIt;
@@ -398,14 +404,14 @@ CurveGui::drawCurve(int curveIndex,
 
             glColor4f( _color.redF(), _color.greenF(), _color.blueF(), _color.alphaF() );
 
-            //if the key is selected change its color to white
+            //if the key is selected change its color to white (black on the light background of a light theme)
             KeyPtr isSelected;
             if ( foundCurveSelected != selectedKeyFrames.end() ) {
                 for (std::list<KeyPtr>::const_iterator it2 = foundCurveSelected->second.begin();
                      it2 != foundCurveSelected->second.end(); ++it2) {
                     if ( ( (*it2)->key.getTime() == key.getTime() ) && ( (*it2)->curve.get() == this ) ) {
                         isSelected = *it2;
-                        glColor4f(1.f, 1.f, 1.f, 1.f);
+                        glColor4f(selectedKey, selectedKey, selectedKey, 1.f);
                         break;
                     }
                 }
@@ -454,9 +460,9 @@ CurveGui::drawCurve(int curveIndex,
                     glColor4f(1., 1., 1., 1.);
                     glCheckFramebufferError();
                     _curveWidget->renderText( isSelected->leftTan.first, _curveWidget->toZoomCoordinates(0, yLeftWidgetCoord).y(),
-                                              leftDerivStr, QColor(240, 240, 240), _curveWidget->getFont() );
+                                              leftDerivStr, keyText, _curveWidget->getFont() );
                     _curveWidget->renderText( isSelected->rightTan.first, _curveWidget->toZoomCoordinates(0, yRightWidgetCoord).y(),
-                                              rightDerivStr, QColor(240, 240, 240), _curveWidget->getFont() );
+                                              rightDerivStr, keyText, _curveWidget->getFont() );
                 }
 
 
@@ -468,7 +474,7 @@ CurveGui::drawCurve(int curveIndex,
                     glColor4f(1., 1., 1., 1.);
                     glCheckFramebufferError();
                     _curveWidget->renderText( x, _curveWidget->toZoomCoordinates(0, yWidgetCoord).y(),
-                                              coordStr, QColor(240, 240, 240), _curveWidget->getFont() );
+                                              coordStr, keyText, _curveWidget->getFont() );
                 }
                 glPointSize(7.f * screenPixelRatio);
                 glBegin(GL_POINTS);

@@ -86,6 +86,10 @@ struct GuiApplicationManagerPrivate
     // the appearance changes made since the last pass of the event loop (reloadStylesheets() and the others), applied
     // once by onAppearanceTimerTriggered()
     QTimer appearanceTimer;
+    // the colour scheme of the operating system that the System theme was last given, and the timer that checks it
+    // again once after the events that may change it (several come for one change)
+    SystemColorScheme systemColorScheme = SystemColorScheme::Unknown;
+    QTimer systemColorSchemeTimer;
     bool appearanceStylesheet;
     bool appearanceScriptEditor;
     bool appearanceRepaint;

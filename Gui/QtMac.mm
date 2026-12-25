@@ -22,6 +22,7 @@
 #include <QtGlobal> // for Q_OS_*
 #ifdef Q_OS_DARWIN
 
+#include <AppKit/NSAppearance.h>
 #include <AppKit/NSApplication.h>
 #include <AppKit/NSView.h>
 #include <AppKit/NSWindow.h>
@@ -98,6 +99,18 @@ QtMac::setupDockClickHandler(void (*dockClickHandler)(void)) {
     class_replaceMethod(delClass, shouldHandle, (IMP)dockClickHandler, "B@:");
 }
 #endif
+
+SystemColorScheme
+QtMac::systemColorScheme()
+{
+    // the effective appearance follows "Appearance" in the System Settings (Light, Dark or Auto)
+    NSAppearanceName name = [[NSApp effectiveAppearance] bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+    if (!name) {
+        return SystemColorScheme::Unknown;
+    }
+
+    return [name isEqualToString:NSAppearanceNameDarkAqua] ? SystemColorScheme::Dark : SystemColorScheme::Light;
+}
 
 void
 QtMac::ignorePersistentUIState()

@@ -151,6 +151,8 @@ public:
     static void loadStyleSheet();
     ToolButton* findExistingToolButton(const QString & name) const;
     ToolButton* findOrCreateToolButton(const PluginGroupNodePtr& plugin);
+    // the icons of the plug-in buttons again, after a change between a dark and a light theme
+    void refreshToolButtonIcons();
 
     void sortAllPluginsToolButtons();
 
