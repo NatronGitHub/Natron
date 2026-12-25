@@ -36,8 +36,11 @@ CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
 #include <QCursor>
 #include <QFutureWatcher>
+#include <QList>
+#include <QPointer>
 #include <QString>
 #include <QTimer>
+#include <QWidget>
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
@@ -93,6 +96,10 @@ struct GuiApplicationManagerPrivate
     bool appearanceStylesheet;
     bool appearanceScriptEditor;
     bool appearanceRepaint;
+    // the hidden OpenGL widgets of the last repaint: update() does nothing on a hidden widget, and an OpenGL widget
+    // shows its last rendering again when it is shown, so they are repainted when they are shown (eventFilter(),
+    // their event filter)
+    QList<QPointer<QWidget>> staleOpenGLWidgets;
     int fontconfigMessageDots;
     PreviewThread previewRenderThread;
     int dpiX, dpiY;

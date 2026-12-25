@@ -222,7 +222,8 @@ public:
     virtual void clearLastRenderedTextures() OVERRIDE FINAL;
 
 protected:
-    // before Qt 6.5: the events after which the operating system's colour scheme may have changed
+    // before Qt 6.5, the events after which the operating system's colour scheme may have changed; and the Show
+    // events of the OpenGL widgets that were hidden when the colours they paint with changed
     virtual bool eventFilter(QObject* watched, QEvent* event) OVERRIDE;
 
 public Q_SLOTS:

@@ -48,6 +48,7 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QFileOpenEvent>
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
+#include <QOpenGLWidget>
 #include <QPointer>
 #include <QSurface>
 #include <QThread>
@@ -1519,6 +1520,26 @@ GuiApplicationManager::eventFilter(QObject* watched,
     if ( (event->type() == QEvent::ThemeChange) || (event->type() == QEvent::ApplicationPaletteChange) ) {
         _imp->systemColorSchemeTimer.start();
     }
+    if ( (event->type() == QEvent::Show) && !_imp->staleOpenGLWidgets.isEmpty() ) {
+        for (int i = 0; i < _imp->staleOpenGLWidgets.size(); ++i) {
+            QWidget* w = _imp->staleOpenGLWidgets[i].data();
+            if (w == watched) {
+                _imp->staleOpenGLWidgets.removeAt(i);
+                w->removeEventFilter(this);
+                // once it is shown: an update() from its Show event still shows the last rendering (and one that is
+                // hidden again by then waits for its next Show event)
+                QTimer::singleShot( 0, w, [this, w]() {
+                    if ( w->isVisible() ) {
+                        w->update();
+                    } else {
+                        _imp->staleOpenGLWidgets.push_back(w);
+                        w->installEventFilter(this);
+                    }
+                } );
+                break;
+            }
+        }
+    }
 
     return AppManager::eventFilter(watched, event);
 }
@@ -1562,8 +1583,18 @@ GuiApplicationManager::onAppearanceTimerTriggered()
     }
     if (repaint) {
         const QWidgetList widgets = QApplication::allWidgets();
+        for (const QPointer<QWidget>& w : _imp->staleOpenGLWidgets) {
+            if (w) {
+                w->removeEventFilter(this);
+            }
+        }
+        _imp->staleOpenGLWidgets.clear();
         for (QWidget* w : widgets) {
             w->update();
+            if ( !w->isVisible() && qobject_cast<QOpenGLWidget*>(w) ) {
+                _imp->staleOpenGLWidgets.push_back(w);
+                w->installEventFilter(this); // its Show event
+            }
         }
     }
 }
