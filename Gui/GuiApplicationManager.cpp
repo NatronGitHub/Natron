@@ -818,12 +818,16 @@ GuiApplicationManager::getIcon(PixmapEnum e,
                                int size,
                                QPixmap* pix) const
 {
-    if ( !QPixmapCache::find(QString::number(e) + QLatin1Char('@') + QString::number(size), pix) ) {
+    // the scaled icon under its own key (it replaced the icon of its full size, which getIcon(e, pix) then returned
+    // scaled)
+    const QString cacheKey = QString::number(e) + QLatin1Char('@') + QString::number(size);
+
+    if ( !QPixmapCache::find(cacheKey, pix) ) {
         getIcon(e, pix);
         if (std::max( pix->width(), pix->height() ) != size) {
             *pix = pix->scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-            QPixmapCache::insert(QString::number(e), *pix);
         }
+        QPixmapCache::insert(cacheKey, *pix);
     }
 }
 
