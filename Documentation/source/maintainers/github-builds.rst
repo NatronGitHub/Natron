@@ -1127,7 +1127,13 @@ DMGs are never published:
 - *Runners.* The build runner is pinned (``macos-15``, never ``macos-latest``)
   and is at most one macOS release above the deployment target, with Xcode
   16.4 and its macOS 15.5 SDK (``XCODE_APP`` in ``macos_sdk_definition.sh``): building
-  for the previous macOS release is the well-supported case. When the
+  for the previous macOS release is the well-supported case. The SDK and DMG
+  jobs check it (``macos_sdk.sh check-runner``): they fail when the runner's
+  macOS or the Xcode's macOS SDK is more than one release above the
+  deployment target (after macOS 15 comes macOS 26), when that SDK is older
+  than the target or no longer accepts it (its ``MinimumDeploymentTarget``),
+  or when they can't read one of these versions; they check it before
+  downloading the SDK. When the
   deployment target moves, move the build runners and ``XCODE_APP`` with it,
   then rebuild the SDKs (``macos_sdk_build.yml``, mode ``scratch``) and pin
   them. The tests run on the latest

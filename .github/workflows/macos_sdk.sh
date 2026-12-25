@@ -17,9 +17,10 @@
 # macos-sdk release (macos_sdk_build.yml's publish job, kept by the retention rule of
 # sdk_release.sh while a maintained branch pins them).
 #
-# Without SDK_FLAVOUR, every command but select-xcode, hide-homebrew, unhide-homebrew, download
-# and restore needs tools/jenkins/release-ref.sh (and, without SDK_BRANCH, Global/Macros.h) in
-# the checkout: a sparse checkout without them sets SDK_FLAVOUR and SDK_BRANCH.
+# Without SDK_FLAVOUR, every command but select-xcode, check-runner (which reads
+# tools/jenkins/macos-release.sh), hide-homebrew, unhide-homebrew, download and restore needs
+# tools/jenkins/release-ref.sh (and, without SDK_BRANCH, Global/Macros.h) in the checkout: a
+# sparse checkout without them sets SDK_FLAVOUR and SDK_BRANCH.
 #
 #   macos_sdk.sh key [COMMIT]        print the definition key of the SDK of the flavour at COMMIT
 #                                    (see below)
@@ -45,6 +46,15 @@
 #   macos_sdk.sh where ID            print "release" if the macos-sdk release has the SDK ID, else
 #                                    the run id of the artifact ID
 #   macos_sdk.sh select-xcode        select the Xcode that builds the SDK and the DMG ($XCODE_APP)
+#   macos_sdk.sh check-runner        fail unless this runner and the selected Xcode may build the
+#                                    release SDK and DMG: the runner's macOS at most one release
+#                                    above the deployment target (NATRON_MACOS_RELEASE_MIN of
+#                                    tools/jenkins/macos-release.sh; 14 -> 15 -> 26 -> 27...), and
+#                                    the Xcode's macOS SDK still accepting that target (its
+#                                    SDKSettings.plist's MinimumDeploymentTarget) and not older
+#                                    than the target; it also fails on a version it can't read.
+#                                    DEPLOYMENT_TARGET, RUNNER_MACOS, XCODE_SDK_VERSION and
+#                                    XCODE_SDK_MIN override what it reads (for macos_sdk_test.sh)
 #   macos_sdk.sh hide-homebrew       move the runner's Homebrew (/usr/local, /opt/homebrew) out of the way
 #   macos_sdk.sh unhide-homebrew     put it back (its zstd and git are used to save the SDK)
 #   macos_sdk.sh download NAME RUN DIR [SHA256 [FILE]]   download the SDK or state artifact
@@ -115,7 +125,7 @@ branch() {
 FLAVOUR=${SDK_FLAVOUR:-}
 if [ -z "$FLAVOUR" ]; then
     case ${1:-} in
-        select-xcode|hide-homebrew|unhide-homebrew|download|restore|where) FLAVOUR=qt5 ;;
+        select-xcode|check-runner|hide-homebrew|unhide-homebrew|download|restore|where) FLAVOUR=qt5 ;;
         *)
             if [ ! -f "$(cd "$(dirname "$0")/../.." && pwd)/tools/jenkins/release-ref.sh" ]; then
                 FLAVOUR=qt5
@@ -249,6 +259,52 @@ select-xcode)
     sudo xcode-select -s "$XCODE_APP/Contents/Developer"
     xcodebuild -version
     xcrun --sdk macosx --show-sdk-version
+    ;;
+check-runner)
+    # The rule of macos_sdk_definition.sh: building for the previous macOS release is the
+    # well-supported case, while SDKs, toolchains and MacPorts binary archives two releases ahead
+    # are not. Only the release builds (macos_sdk.yml, macos_dmg.yml) check it; CI's macOS job,
+    # which builds for its runner's macOS, doesn't.
+    # shellcheck source=../../tools/jenkins/macos-release.sh disable=SC1091
+    . "$(cd "$(dirname "$0")/../.." && pwd)/tools/jenkins/macos-release.sh"
+    target=${DEPLOYMENT_TARGET:-$NATRON_MACOS_RELEASE_MIN}
+    runner=${RUNNER_MACOS:-$(sw_vers -productVersion)}
+    if [ -z "${XCODE_SDK_VERSION:-}" ] || [ -z "${XCODE_SDK_MIN:-}" ]; then
+        settings=$(xcrun --sdk macosx --show-sdk-path)/SDKSettings.plist
+    fi
+    sdk_version=${XCODE_SDK_VERSION:-$(plutil -extract Version raw "$settings")}
+    sdk_min=${XCODE_SDK_MIN:-$(plutil -extract SupportedTargets.macosx.MinimumDeploymentTarget raw "$settings")}
+    # the macOS release after major M: 11..14 -> M+1, 15 -> 26 (the year-based numbers), then M+1
+    next_release() { if [ "$1" = 15 ]; then echo 26; else echo $(($1 + 1)); fi; }
+    # A.B <= C.D, numerically
+    # (-s: equal versions such as 14 and 14.0 keep their order, instead of sorting as text)
+    version_le() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -s -t. -k1,1n -k2,2n -k3,3n | head -1)" = "$1" ]; }
+    # a version that isn't A[.B[.C]] (an unexpected sw_vers or plist value) fails the check,
+    # instead of failing the comparisons below, which would let it pass
+    for v in "target=$target" "runner=$runner" "SDK=$sdk_version" "SDK minimum=$sdk_min"; do
+        [[ ${v#*=} =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] ||
+            { echo "::error::check-runner: cannot read the ${v%%=*} version: '${v#*=}'"; exit 1; }
+    done
+    max=$(next_release "${target%%.*}")
+    fail=0
+    if [ "${runner%%.*}" -gt "$max" ]; then
+        echo "::error::this runner runs macOS $runner, more than one release above the deployment target $target (at most macOS $max): build on a runner of macOS ${target%%.*} or $max, or move NATRON_MACOS_RELEASE_MIN, the build runners and XCODE_APP together (macos_sdk_definition.sh)"
+        fail=1
+    fi
+    if [ "${sdk_version%%.*}" -gt "$max" ]; then
+        echo "::error::the selected Xcode has the macOS $sdk_version SDK, more than one release above the deployment target $target (at most macOS $max): pick another XCODE_APP in macos_sdk_definition.sh"
+        fail=1
+    fi
+    if ! version_le "$target" "$sdk_version"; then
+        echo "::error::the selected Xcode has the macOS $sdk_version SDK, older than the deployment target $target: pick another XCODE_APP in macos_sdk_definition.sh"
+        fail=1
+    fi
+    if ! version_le "$sdk_min" "$target"; then
+        echo "::error::the selected Xcode's macOS $sdk_version SDK targets macOS $sdk_min and later, not the deployment target $target: pick another XCODE_APP in macos_sdk_definition.sh"
+        fail=1
+    fi
+    [ "$fail" = 0 ] || exit 1
+    echo "macOS $runner runner, macOS $sdk_version SDK (targets $sdk_min and later), deployment target $target: OK"
     ;;
 hide-homebrew)
     # Homebrew must be gone, not only off the PATH. On Intel Macs it lives in /usr/local, whose
