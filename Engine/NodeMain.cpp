@@ -1059,6 +1059,22 @@ Node::isRenderCallbackRunning() const
     return _imp->renderCallbacksRunning > 0;
 }
 
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+// Quits the processing of the nodes that still process, as the watcher of a deferred destruction does, with the Python
+// GIL released if this thread holds it: the renders that are quit may need it (their callbacks)
+void
+quitProcessing_blocking(const NodesList& nodes)
+{
+    PythonGILUnlocker gilUnlocker; // if this thread holds the GIL
+
+    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        if ( !(*it)->areAllProcessingThreadsQuit() ) {
+            (*it)->quitAnyProcessing_blocking(false);
+        }
+    }
+}
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
 void
 Node::stopDeferredDestruction_blocking()
 {
@@ -1067,7 +1083,7 @@ Node::stopDeferredDestruction_blocking()
     }
     assert( QThread::currentThread() == qApp->thread() );
     {
-        PythonGILUnlocker gilUnlocker; // if this thread holds the GIL: the renders that are quit may need it
+        PythonGILUnlocker gilUnlocker; // if this thread holds the GIL: the watcher's task may need it
         // Quit the watched nodes here first: the watcher's quit may wait for this thread (a scheduler that waits for
         // a function run on the main thread, e.g. a viewer's playback), so that waiting for the watcher could block
         NodesList nodesToQuit;
@@ -1076,11 +1092,7 @@ Node::stopDeferredDestruction_blocking()
         if (isGrp) {
             isGrp->getNodes_recursive(nodesToQuit, false);
         }
-        for (NodesList::const_iterator it = nodesToQuit.begin(); it != nodesToQuit.end(); ++it) {
-            if ( !(*it)->areAllProcessingThreadsQuit() ) {
-                (*it)->quitAnyProcessing_blocking(false);
-            }
-        }
+        quitProcessing_blocking(nodesToQuit);
         // Drops the watcher's task if it hasn't started, else waits for it, which the quit above has ended
         _imp->renderWatcher->stopWatching();
     }
@@ -1105,7 +1117,7 @@ Node::destroyNode(bool blockingDestroy, bool autoReconnect)
     _imp->forbidPreviews();
     if (blockingDestroy) {
         // A deferred destruction may be pending (a destroyNode() that didn't block while the node processed, e.g.
-        // Effect.destroy() just after app.render(), see below): its watcher thread quits the processing, and its
+        // Effect.destroy() from a Python callback, see below): its watcher thread quits the processing, and its
         // queued signal ends the destruction, which nothing delivers once no event loop runs (the closing of the
         // project at the exit of NatronRenderer -t). The node and its watcher then held each other (the nodes to
         // watch), so neither was ever deleted, and the watcher's thread could still be quitting the node while this
@@ -1134,12 +1146,21 @@ Node::destroyNode(bool blockingDestroy, bool autoReconnect)
     // node is running: the code that runs the callback may still use the node (e.g. a node that destroys itself
     // from its onParamChanged callback). The destruction is then done once the processing has quit, from the
     // event loop.
-    bool destroyNow = !PythonCallbackScope::isRunning();
+    const bool callbackRunning = PythonCallbackScope::isRunning();
+    bool destroyNow = !callbackRunning;
     for (NodesList::const_iterator it = nodesToWatch.begin(); it != nodesToWatch.end(); ++it) {
         (*it)->_imp->forbidPreviews();
         destroyNow = destroyNow && (*it)->areAllProcessingThreadsQuit();
     }
     if (destroyNow) {
+        doDestroyNodeInternalEnd(autoReconnect);
+    } else if ( !callbackRunning && appPTR->isBackground() && ( QThread::currentThread() == qApp->thread() ) ) {
+        // Only the processing defers the destruction, and in background mode (NatronRenderer) no event loop delivers
+        // the watcher's signal that ends it: a Write destroyed just after app.render(), whose scheduler thread is still
+        // there, stayed in the project with its watcher thread (one per destroyed node) until the project closed at
+        // exit, where they raced that close (#2623). Quit the processing here and destroy the node at once, as that
+        // close does.
+        quitProcessing_blocking(nodesToWatch);
         doDestroyNodeInternalEnd(autoReconnect);
     } else {
         _imp->renderWatcher = std::make_shared<NodeRenderWatcher>(nodesToWatch);
