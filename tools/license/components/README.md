@@ -36,7 +36,7 @@ Natron binaries include components from the following libraries:
 
 ## openfx-io
 
-* OpenImageIO (Modified BSD) https://openimageio.org
+* OpenImageIO (Apache 2.0; the code that it includes from other projects, and its code contributed before July 2023 that was not relicensed, under the BSD 3-Clause License and the other licences of LICENSE-OpenImageIO-THIRD-PARTY.txt) https://openimageio.org
 * OpenColorIO (Modified BSD) http://opencolorio.org/License.html (uses yaml-cpp, pystring, minizip-ng, Expat and Imath, and sse2neon on arm64)
 * FFmpeg (GPL 2.0 or later in GPL builds, LGPL 2.1 or later in COMMERCIAL builds) https://www.ffmpeg.org/legal.html
 * SeExpr (modified Apache 2.0) http://www.disneyanimation.com/technology/seexpr.html
