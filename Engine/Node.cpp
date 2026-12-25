@@ -8109,9 +8109,14 @@ Node::refreshAllInputRelatedData(bool /*canChangeValues*/,
     const bool canCallRefreshMetadata = true; // = !hasMandatoryInputDisconnected();
 
     if (canCallRefreshMetadata) {
-        if (loadingProject) {
-            //Nb: we clear the action cache because when creating the node many calls to getRoD and stuff might have returned
-            //empty rectangles, but since we force the hash to remain what was in the project file, we might then get wrong RoDs returned
+        // While a project loads, the actions run before this node's clip preferences may have cached results that don't
+        // hold under the hash it keeps: forget them. An .ntp load forces the hash saved in the file, while the actions
+        // run when the nodes were created may have failed (e.g. empty RoDs). A Python project's nodes have their
+        // hashes, but a plug-in's clip preferences may set what its getClipComponents reads (the options of its layer
+        // menus) without changing its hash, and the encoder of a Write created again from its node's state
+        // (AppInstance::runPythonProjectScript()) asks the nodes upstream for their layers before they had their clip
+        // preferences: the Support library's default reply to a failure of their getClipComponents was cached.
+        if ( loadingProject || getApp()->getProject()->isRunningPythonProjectScript() ) {
             _imp->effect->clearActionsCache();
         }
 
