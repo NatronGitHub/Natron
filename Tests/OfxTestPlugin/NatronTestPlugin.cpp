@@ -57,8 +57,10 @@
 //     (kNatronOfxParamPropDoubleTypeMatrix3x3), one 9-dimensional knob "matrix" (Tests/OfxParamRange_Test.cpp).
 // - net.natron.test.Generator: a generator that fills its output with 0.5, with the pixel aspect ratio of
 //   its "par" parameter (it supports multiple clip PARs, so that it may set its output PAR, and "par" is a
-//   clip preferences slave parameter). If its "fps" parameter (also a slave parameter) is positive, it sets
-//   the output frame rate to it in getClipPreferences (kOfxImageEffectPropSetableFrameRate). If its "fail"
+//   clip preferences slave parameter). If its "fps" parameter (also a slave parameter) is not 0, it sets
+//   the output frame rate to it in getClipPreferences (kOfxImageEffectPropSetableFrameRate); while the counter
+//   "Generator.invalidFps" is 1, 2 or 3, it sets 0, +infinity or NaN instead (Tests/OfxClipPreferences_Test.cpp
+//   InvalidFrameRateIgnored, #1913), which the parameter can't give. If its "fail"
 //   parameter is true, kOfxImageEffectActionGetRegionOfDefinition and kOfxImageEffectActionRender return
 //   kOfxStatFailed, as a Read node whose file is missing does with "On missing frame: Error" (#1602).
 //   It counts its renders ("Generator.render") and the pixels of their render windows ("Generator.renderedPixels").
@@ -132,6 +134,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <set>
@@ -1220,8 +1223,21 @@ generatorPluginMain(const char* action,
         if (param) {
             gParamSuite->paramGetValue(param, &fps);
         }
-        if (fps > 0.) {
-            gPropSuite->propSetDouble(outArgs, kOfxImageEffectPropFrameRate, 0, fps);
+        switch ( natronTestGetCounter("Generator.invalidFps") ) {
+        case 1:
+            gPropSuite->propSetDouble(outArgs, kOfxImageEffectPropFrameRate, 0, 0.);
+            break;
+        case 2:
+            gPropSuite->propSetDouble(outArgs, kOfxImageEffectPropFrameRate, 0, std::numeric_limits<double>::infinity() );
+            break;
+        case 3:
+            gPropSuite->propSetDouble(outArgs, kOfxImageEffectPropFrameRate, 0, std::numeric_limits<double>::quiet_NaN() );
+            break;
+        default:
+            if (fps != 0.) {
+                gPropSuite->propSetDouble(outArgs, kOfxImageEffectPropFrameRate, 0, fps);
+            }
+            break;
         }
         int fielded = 0;
         param = getParam(effect, "fielded");
