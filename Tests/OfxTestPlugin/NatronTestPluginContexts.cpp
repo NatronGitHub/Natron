@@ -29,7 +29,8 @@
 //   the spec says it must not (with a label, a hint, a range, a group and the second place on its page), so that
 //   a test can check that the host gives it its own (#87).
 // - net.natron.test.GeneralDefaultRoD: only the General context, with two required inputs (A and B), and every action
-//   but the description left to the host, its region of definition included (OfxContexts.DefaultRegionOfDefinition).
+//   but the description and the render left to the host, its region of definition included; its render action
+//   counts its calls in "GeneralDefaultRoD.render" and writes black (OfxContexts.DefaultRegionOfDefinition).
 
 #include <cstring>
 #include <string>
@@ -235,6 +236,12 @@ generalDefaultRoDMain(const char* action,
         }
 
         return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
+        natronTestIncrementCounter("GeneralDefaultRoD.render");
+
+        // black: the output is written, as by every render action of the bundle (natronTestFillOutput())
+        return natronTestFillOutput(gPropSuite, gEffectSuite, (OfxImageEffectHandle)handle, inArgs, 0.f);
     }
 
     return contextsPluginMain(plugin, action, handle, inArgs);

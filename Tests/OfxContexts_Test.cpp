@@ -274,4 +274,24 @@ TEST(OfxContexts, DefaultRegionOfDefinition)
     ASSERT_TRUE( smallProject.project->connectNodes(0, generator, general) );
     ASSERT_EQ( eStatusOK, regionOfDefinition(general, &rod) );
     EXPECT_EQ(generatorRoD, rod) << "only A connected: " << toString(rod);
+
+    // "Any clip that is not optional will always be connected during a render action" (ofxImageEffect.h,
+    // kOfxImageClipPropConnected): with B unconnected, the render fails without calling the plug-in, and says why (in
+    // background mode, a persistent message is only printed)
+    int rendersBefore = NatronTestPlugin::counter("GeneralDefaultRoD.render");
+    {
+        NatronTestPlugin::PrintedMessages printed;
+        EXPECT_FALSE( NatronTestPlugin::renderFrame(general, 1.) ) << "rendered with B unconnected";
+        EXPECT_NE( std::string::npos, printed.output().find("the required input B is not connected") ) << printed.output();
+    }
+    EXPECT_EQ( 0, NatronTestPlugin::counter("GeneralDefaultRoD.render") - rendersBefore ) << "render action called with B unconnected";
+
+    ASSERT_TRUE( smallProject.project->connectNodes(1, generator, general) );
+    rendersBefore = NatronTestPlugin::counter("GeneralDefaultRoD.render");
+    {
+        NatronTestPlugin::PrintedMessages printed;
+        EXPECT_TRUE( NatronTestPlugin::renderFrame(general, 1.) ) << "not rendered with A and B connected";
+        EXPECT_FALSE( printed.hasPersistentMessage(general) ) << printed.output();
+    }
+    EXPECT_EQ( 1, NatronTestPlugin::counter("GeneralDefaultRoD.render") - rendersBefore );
 }

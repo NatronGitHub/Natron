@@ -2195,15 +2195,8 @@ OfxEffectInstance::getRegionOfDefinition(U64 /*hash*/,
 
     ///If the rod is 1 pixel, determine if it was because one clip was unconnected or this is really a
     ///1 pixel large image
-    if ( (ofxRod.x2 == 1.) && (ofxRod.y2 == 1.) && (ofxRod.x1 == 0.) && (ofxRod.y1 == 0.) ) {
-        int maxInputs = getNInputs();
-        for (int i = 0; i < maxInputs; ++i) {
-            OfxClipInstance* clip = getClipCorrespondingToInput(i);
-            if ( clip && !clip->getConnected() && !clip->getIsOptional() && !clip->getIsMask() ) {
-                ///this is a mandatory source clip and it is not connected, return statfailed
-                return eStatusFailed;
-            }
-        }
+    if ( (ofxRod.x2 == 1.) && (ofxRod.y2 == 1.) && (ofxRod.x1 == 0.) && (ofxRod.y1 == 0.) && unconnectedRequiredClip() ) {
+        return eStatusFailed;
     }
 
     RectD::ofxRectDToRectD(ofxRod, rod);
@@ -2679,10 +2672,39 @@ OfxEffectInstance::endSequenceRender(double first,
     return eStatusOK;
 }
 
+const OfxClipInstance*
+OfxEffectInstance::unconnectedRequiredClip() const
+{
+    const int maxInputs = getNInputs();
+
+    for (int i = 0; i < maxInputs; ++i) {
+        const OfxClipInstance* clip = getClipCorrespondingToInput(i);
+        if ( clip && !clip->getConnected() && !clip->getIsOptional() && !clip->getIsMask() ) {
+            return clip;
+        }
+    }
+
+    return nullptr;
+}
+
 StatusEnum
 OfxEffectInstance::render(const RenderActionArgs& args)
 {
     if (!_imp->initialized) {
+        return eStatusFailed;
+    }
+    // "Any clip that is not optional will always be connected during a render action" (ofxImageEffect.h,
+    // kOfxImageClipPropConnected). The viewer doesn't render such a tree (checkTreeCanRender()); the other renders
+    // (Write nodes, previews, Python) fail here instead of calling the plug-in. Its region of definition may still be
+    // the project window: the default for a general-context effect with no connected input. The failure gets an error
+    // message, as the other failures of this function (#2062).
+    const OfxClipInstance* unconnected = unconnectedRequiredClip();
+    if (unconnected) {
+        if ( !getNode()->hasPersistentMessage() ) {
+            setPersistentMessage( eMessageTypeError, tr("Cannot render: the required input %1 is not connected.")
+                                  .arg( QString::fromUtf8( unconnected->getLabel().c_str() ) ).toStdString() );
+        }
+
         return eStatusFailed;
     }
 

@@ -86,8 +86,8 @@ toString(const RectD& rod)
            std::to_string(rod.y2) + ")";
 }
 
-// Renders filter, connected to generator, then disconnects it: its hash must change, and it must be rendered again,
-// not give the image cached while it was connected.
+// Renders filter, connected to generator, then disconnects it: its hash must change, and it must render nothing, not
+// the image cached while it was connected.
 void
 checkDisconnectionChangesHash(const NodePtr& generator,
                               const NodePtr& filter)
@@ -107,8 +107,9 @@ checkDisconnectionChangesHash(const NodePtr& generator,
     // all the connected non optional input clips and the 'Source' input clip (if it exists and it is connected) at the
     // given time; if none is connected, then it is the project window" (ofxImageEffect.h,
     // kOfxImageEffectActionGetRegionOfDefinition). The project window is also the region of the generator, so the
-    // region doesn't show which hash was used: the render does. With its new hash, the filter is rendered again,
-    // without its Source; with the hash it had while it was connected, the image cached then was used instead (#1847).
+    // region doesn't show which hash was used: the render does. "Any clip that is not optional will always be
+    // connected during a render action" (kOfxImageClipPropConnected): with its new hash, the render fails without
+    // calling the plug-in; with the hash it had while it was connected, the image cached then was used instead (#1847).
     RectD rod;
     const StatusEnum stat = filter->getEffectInstance()->getRegionOfDefinition_public(filter->getHashValue(), 1., RenderScale::identity, ViewIdx(0), &rod, nullptr);
     EXPECT_EQ(eStatusOK, stat);
@@ -118,10 +119,9 @@ checkDisconnectionChangesHash(const NodePtr& generator,
     const int rendersBefore = NatronTestPlugin::counter("MultiPAR.render");
     const bool rendered = bool( NatronTestPlugin::renderFrame(filter, 1.) );
     const int renders = NatronTestPlugin::counter("MultiPAR.render") - rendersBefore;
-    EXPECT_TRUE(rendered);
-    EXPECT_EQ(1, renders) << ( !rendered ? "the filter rendered nothing"
-                               : (renders == 0) ? "the image cached while the node was connected was used (#1847)"
-                               : "the filter was rendered more than once" );
+    EXPECT_FALSE(rendered) << ( (renders == 0) ? "the image cached while the node was connected was used (#1847)"
+                                : "the filter rendered an image without its Source" );
+    EXPECT_EQ(0, renders) << "the filter was rendered without its Source";
 }
 } // anon namespace
 
