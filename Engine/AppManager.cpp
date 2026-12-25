@@ -3600,6 +3600,58 @@ AppManager::getOCIOConfigPath() const
     return _imp->currentOCIOConfigPath;
 }
 
+bool
+AppManager::isOCIOConfigUsedByPlugins(QString* config) const
+{
+    QMutexLocker l(&_imp->ocioConfigOfPluginsMutex);
+
+    *config = _imp->ocioConfigOfPlugins;
+
+    return _imp->ocioConfigUsedByPlugins;
+}
+
+bool
+AppManager::isOCIOParamName(const std::string& name)
+{
+    static const std::string prefix("ocio");
+
+    return name.compare(0, prefix.size(), prefix) == 0;
+}
+
+bool
+AppManager::isOCIOPluginID(const std::string& pluginID)
+{
+    static const std::string prefix("fr.inria.openfx.OCIO");
+
+    return pluginID.compare(0, prefix.size(), prefix) == 0;
+}
+
+void
+AppManager::noteOCIOConfigUsedByPlugins()
+{
+    QMutexLocker l(&_imp->ocioConfigOfPluginsMutex);
+
+    if (!_imp->ocioConfigUsedByPlugins) {
+        _imp->ocioConfigUsedByPlugins = true;
+        _imp->ocioConfigOfPlugins = QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+    }
+}
+
+bool
+AppManager::setOCIOConfigUsedByPluginsForTesting(bool used,
+                                                 const QString& config,
+                                                 QString* oldConfig)
+{
+    QMutexLocker l(&_imp->ocioConfigOfPluginsMutex);
+    const bool oldUsed = _imp->ocioConfigUsedByPlugins;
+
+    *oldConfig = _imp->ocioConfigOfPlugins;
+    _imp->ocioConfigUsedByPlugins = used;
+    _imp->ocioConfigOfPlugins = config;
+
+    return oldUsed;
+}
+
 namespace {
 // The size of the global thread pool for a value of the Number of render threads setting
 int

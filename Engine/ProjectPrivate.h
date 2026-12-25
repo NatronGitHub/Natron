@@ -143,6 +143,14 @@ public:
     KnobChoicePtr colorSpace8u;
     KnobChoicePtr colorSpace16u;
     KnobChoicePtr colorSpace32f;
+    KnobFilePtr ocioConfig; //< the OpenColorIO configuration of the project, as Settings::resolveOcioConfig() takes it
+    KnobStringPtr ocioConfigOverride; //< the OCIO environment variable at startup, which overrides it (read-only)
+    bool ocioConfigApplied = true; //< not while a project loads, until applyOcioConfigOfLoadedProject()
+    bool ocioConfigSavedWithProject = true; //< the loaded project had its configuration
+    bool ocioConfigMissingInNatron25Project = false; //< the loaded project without one was saved by Natron 2.5 or earlier
+    bool ocioConfigWarnedOfNatron25Roles = false; //< reportNatron25OcioRoleChanges() showed its warning for the loaded project
+    QString ocioConfigFailure; //< why the loaded project's configuration is not used (Project::useOcioConfig())
+    QString ocioConfigNote; //< see Project::getOcioConfigNote()
     KnobDoublePtr frameRate;
     KnobChoicePtr gpuSupport;
     KnobBoolPtr natron25AlphaToColor; //< alpha-only images converted to color as Natron 2.5 did (getAlphaToColor())
@@ -182,6 +190,15 @@ public:
         bool inConfig{false};
     };
     std::vector<Natron25OcioRoleChange> natron25OcioRoleChanges;
+    // While a project loads: the colorspaces that the colorspace parameters of the OpenColorIO plug-ins loaded
+    // (Project::noteLoadedOcioColorSpace()), which the note at the end of the load reads (hasOcioNodes()). Main thread
+    // only.
+    struct LoadedOcioColorSpace
+    {
+        NodeWPtr node;
+        std::string value;
+    };
+    std::vector<LoadedOcioColorSpace> loadedOcioColorSpaces;
     mutable QMutex isSavingProjectMutex;
     bool isSavingProject; //< true when the project is saving
     QWaitCondition isSavingProjectCond; //< signaled when isSavingProject becomes false
@@ -242,6 +259,21 @@ public:
     bool isSavedUnderBlenderOcioConfig(const ProjectSerialization& obj) const;
 
     void reportNatron25OcioRoleChanges(const QString& projectName);
+
+    // the start of a load: the OpenColorIO configuration is the one of the file, empty if it has none
+    // (Project::applyOcioConfigOfLoadedProject())
+    void beginOcioConfigLoad();
+    // the project has its configuration (after a reset): its edits apply
+    void endOcioConfigLoad();
+
+    // the end of a load: the note about the OpenColorIO configuration (Project::getOcioConfigNote()), shown in a
+    // warning
+    void reportOcioConfigOfLoadedProject();
+    QString ocioConfigNoteOfLoadedProject() const;
+
+    // whether a node of the project (also in a Group) has an OpenColorIO parameter (see
+    // OfxHost::getPluginContextAndDescribe())
+    bool hasOcioNodes() const;
 
     void setProjectFilename(const std::string& filename);
     std::string getProjectFilename() const;

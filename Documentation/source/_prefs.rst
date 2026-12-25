@@ -211,21 +211,21 @@ Color Management
 
 **OpenColorIO configuration**
 
-The global OpenColorIO configuration, given to the nodes that use OpenColorIO through the “OCIO” environment variable. The Read and Write nodes and most OCIO nodes have their own “OCIO Config File” parameter, which defaults to this configuration; OCIOFileTransform and OCIOCDLTransform always use this one. Restart Natron after changing it. Changing it resets no colorspace: in a project made with another configuration, a node whose saved colorspace is not in this one fails to render until a colorspace of this configuration is chosen for it. When “Custom config” is selected, the “Custom OpenColorIO configuration file” parameter is used.
+The OpenColorIO configuration of new projects. Each project saves its own configuration (the OpenColorIO Configuration of the LUT page of the Project Settings), which it uses when it is opened again, on this computer or another: changing this preference doesn’t change the configuration of the existing projects. The nodes that use OpenColorIO get the configuration of the project through the “OCIO” environment variable: the Read and Write nodes and most OCIO nodes have their own “OCIO Config File” parameter, which defaults to it; OCIOFileTransform and OCIOCDLTransform always use it. If the OCIO environment variable is set when Natron starts, it overrides this preference and the configuration of the projects. The ocio:// entries are configurations built into OpenColorIO, which need OpenColorIO 2.2 or later in the plug-ins (2.3 for the -latest ones). When “Custom config” is selected, the “Custom OpenColorIO configuration file” parameter is used.
 
 **Custom OpenColorIO configuration file**
 
-The OpenColorIO configuration used when “Custom config” is selected: the path of a configuration file (config.ocio), or, if the OpenColorIO plug-ins use OpenColorIO 2.2 or later, the URI of a built-in configuration, such as ocio://default (ocio://studio-config-latest needs OpenColorIO 2.3).
+The OpenColorIO configuration used when “Custom config” is selected: the path of a configuration file (config.ocio), or, if the OpenColorIO plug-ins use OpenColorIO 2.2 or later, the URI of a built-in configuration, by its versioned name, such as ocio://studio-config-v5.0.0_aces-v2.1_ocio-v2.6 (OpenColorIO 2.6): ocio://default and the -latest names give another configuration after an upgrade of OpenColorIO.
 
 **Warn on OpenColorIO config change**
 
-Show a warning dialog when changing the OpenColorIO config to remember that a restart is required.
+Show a reminder, when the preferences are saved after a change of the OpenColorIO configuration, that it is the configuration of new projects only.
 
 **Warn on startup if OpenColorIO config is not the default**
 
 When the Natron user interface starts, check the OpenColorIO config selected above, and offer to switch to the default config (natron) if another config is selected.
 
-If the selected config is invalid, or if “Custom config” is selected but the custom OpenColorIO configuration file is not set or does not exist, the suggested answer is to switch to the default config (the custom file path is kept). If another bundled config is selected, the suggested answer is to keep it. A custom config whose file exists is kept without asking. If the default config is not bundled, a warning is shown only when the selected config cannot be used.
+If the selected config is invalid, or if “Custom config” is selected but the custom OpenColorIO configuration file is not set or does not exist, the suggested answer is to switch to the default config (the custom file path is kept). If another bundled config is selected, the suggested answer is to keep it. A custom config whose file exists, and a configuration built into OpenColorIO (ocio://), are kept without asking. If the default config is not bundled, a warning is shown only when the selected config cannot be used.
 
 A config that the saved preferences select but that is not installed (such as blender, which is no longer bundled) is not replaced: a message says how to install it, also when this setting is unchecked (its “Do Not Show This Again” keeps the configuration used instead).
 
@@ -332,6 +332,10 @@ When checked the Turbo-mode will be enabled automatically when playback is start
 
 When moving nodes on the node graph, snap to positions where they are lined up with the inputs and output nodes.
 
+**Connection hints without Ctrl**
+
+When checked, dragging a node near another node or onto a link shows the connection hints, and releasing it makes the connection, without holding Ctrl (Cmd on macOS). When unchecked, the hints show only while Ctrl is held. The merge hint always needs Ctrl+Shift.
+
 **Maximum undo/redo for the node graph**
 
 Set the maximum of events related to the node graph Natron remembers. Past this limit, older events will be deleted forever, allowing to re-use the RAM for other purposes.
@@ -349,6 +353,10 @@ When checked, any diconnected mask input of a node in the nodegraph will be visi
 **Merge node connect to A input**
 
 If checked, upon creation of a new Merge node, or any other node with inputs named A and B, input A is preferred for auto-connection. Shuffle ignores this setting: it connects the input it outputs by default (B). When the node is disabled, B is always output, whether this is checked or not.
+
+**Single click opens the settings panel**
+
+When checked, a click on a node in the node graph also opens its settings panel, as a double click does. A Shift+click only changes the selection.
 
 Plug-ins
 --------
@@ -468,6 +476,18 @@ When checked, each node that has a plug-in icon will display it in the node-grap
 **Anti-Aliasing**
 
 When checked, the node graph will be painted using anti-aliasing. Unchecking it may increase performance. Changing this requires a restart of Natron
+
+**Link color**
+
+The color of the links (the arrows that connect the nodes) in the node graph. Selected, highlighted and rendering links keep their own colors.
+
+**Link thickness**
+
+The width of the links in the node graph, in pixels at zoom 1, scaled with the interface on high-DPI screens like the nodes.
+
+**Dot diameter**
+
+The diameter of the Dot nodes in the node graph, in pixels at zoom 1, scaled with the interface on high-DPI screens like the nodes. Their click area and their links follow it. A change never moves the centre of a Dot, so the links that were straight stay straight.
 
 **Default node color**
 

@@ -58,21 +58,31 @@ constexpr const char* kOcioNameParams[][2] = {
     { "view", "viewIndex" },
 };
 
+// The menu of name, a name (a string) of kOcioNameParams; NULL if name is not one of them
+inline const char*
+ocioNameMenu(const std::string& name)
+{
+    for (const auto& names : kOcioNameParams) {
+        if (name == names[0]) {
+            return names[1];
+        }
+    }
+
+    return nullptr;
+}
+
 // Whether name is the configuration file or a name (a string) of kOcioNameParams
 inline bool
 isOcioKnobName(const std::string& name)
 {
-    if (name == kOcioParamConfigFile) {
-        return true;
-    }
-    for (const auto& names : kOcioNameParams) {
-        if (name == names[0]) {
-            return true;
-        }
-    }
-
-    return false;
+    return (name == kOcioParamConfigFile) || ocioNameMenu(name);
 }
+
+/**
+ * @brief Whether the plug-in shows the name of str, a string of kOcioNameParams, as text, and not its menu, menu:
+ * the configuration of the node doesn't have the name (see missingOcioNamesReport()).
+ **/
+bool isOcioNameShownAsText(const KnobI& str, const KnobI& menu);
 
 /**
  * @brief The decoder (encoder) of a Read (Write) node, which is not one of the nodes of the project; NULL for another

@@ -148,6 +148,9 @@ public:
     size_t currentCacheFilesCount; //< the number of cache files currently opened in the application
     mutable QMutex currentCacheFilesCountMutex; //< protects currentCacheFilesCount
     std::string currentOCIOConfigPath; //< the currentOCIO config path
+    bool ocioConfigUsedByPlugins = false; //< see AppManager::isOCIOConfigUsedByPlugins()
+    QString ocioConfigOfPlugins; //< see AppManager::isOCIOConfigUsedByPlugins()
+    mutable QMutex ocioConfigOfPluginsMutex; //< protects ocioConfigUsedByPlugins and ocioConfigOfPlugins
     int idealThreadCount; // return value of QThread::idealThreadCount() cached here
     int nThreadsToRender; // the value held by the corresponding Knob in the Settings, stored here for faster access (3 RW lock vs 1 mutex here)
     int nThreadsPerEffect;  // the value held by the corresponding Knob in the Settings, stored here for faster access (3 RW lock vs 1 mutex here)

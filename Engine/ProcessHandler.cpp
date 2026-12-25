@@ -47,6 +47,7 @@
 #include "Engine/AppManager.h"
 #include "Engine/Node.h"
 #include "Engine/OutputEffectInstance.h"
+#include "Engine/Settings.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -185,6 +186,10 @@ ProcessHandler::startProcess()
 
         return;
     }
+    // the render process re-opens the saved project: it renders with the configuration of the nodes of this process
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    Settings::setOcioOfRenderProcess(&env);
+    _process->setProcessEnvironment(env);
     _process->start(QCoreApplication::applicationFilePath(), _processArgs);
 }
 

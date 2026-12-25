@@ -83,6 +83,13 @@ SavedPathFolders savedPathFolders(const Project& project, const std::string& pro
 std::string filePathToSave(const SavedPathFolders& folders, const std::string& value);
 
 /**
+ * @brief The OpenColorIO configuration parameter of project as a project file saved in the folder projectFolder (empty:
+ * the folder of the project) saves it (Project::getOcioConfigToSave()): the parameter, a copy of it with the value to
+ * save, or none if the file saves no configuration.
+ **/
+KnobIPtr ocioConfigKnobToSave(const Project& project, const std::string& projectFolder);
+
+/**
  * @brief The PythonModule that a project saves for the script modulePath of a PyPlug: its file name when this Natron
  * finds the same script from it (NodeCollectionSerialization::findPyPlugScript()), its path otherwise.
  **/
