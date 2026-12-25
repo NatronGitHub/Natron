@@ -336,6 +336,9 @@ public:
         , _autoSet( project->isAutoSetProjectFormatEnabled() )
     {
         _project->getProjectDefaultFormat(&_format);
+        // setOrAddProjectFormat() changes the format only if it may be auto-set, and disables the auto-set: a test
+        // before this one may have disabled it
+        _project->setAutoSetProjectFormatEnabled(true);
         _project->setOrAddProjectFormat( Format(0, 0, 201, 101, "odd", 1.) );
     }
 
@@ -344,6 +347,7 @@ public:
 
     ~OddProjectFormat()
     {
+        _project->setAutoSetProjectFormatEnabled(true);
         _project->setOrAddProjectFormat(_format);
         _project->setAutoSetProjectFormatEnabled(_autoSet);
     }
