@@ -314,20 +314,27 @@ OfxImageEffectInstance::setPersistentMessage(const char* type,
                                              const char* format,
                                              va_list args)
 {
-    assert(type);
-    assert(format);
+    if (!type || !format) {
+        // a message without a type or a format "could not be posted" (ofxMessage.h); never dereference NULL
+        return kOfxStatFailed;
+    }
     std::string message = StrUtils::vformat(format, args);
     OfxEffectInstancePtr effect = _ofxEffectInstance.lock();
-    assert(effect);
-
-    if (effect) {
-        if (std::strcmp(type, kOfxMessageError) == 0) {
-            effect->setPersistentMessage(eMessageTypeError, message);
-        } else if (std::strcmp(type, kOfxMessageWarning) == 0) {
-            effect->setPersistentMessage(eMessageTypeWarning, message);
-        } else if (std::strcmp(type, kOfxMessageMessage) == 0) {
-            effect->setPersistentMessage(eMessageTypeInfo, message);
-        }
+    // "kOfxStatOK - if the message was successfully posted", "kOfxStatFailed - if the message could not be posted
+    // for some reason" (ofxMessage.h, setPersistentMessage): the type "should be one of" kOfxMessageError,
+    // kOfxMessageWarning and kOfxMessageMessage. kOfxMessageFatal is an error, as in vmessage(); another type is not
+    // posted.
+    if (!effect) {
+        return kOfxStatFailed;
+    }
+    if ( (std::strcmp(type, kOfxMessageError) == 0) || (std::strcmp(type, kOfxMessageFatal) == 0) ) {
+        effect->setPersistentMessage(eMessageTypeError, message);
+    } else if (std::strcmp(type, kOfxMessageWarning) == 0) {
+        effect->setPersistentMessage(eMessageTypeWarning, message);
+    } else if (std::strcmp(type, kOfxMessageMessage) == 0) {
+        effect->setPersistentMessage(eMessageTypeInfo, message);
+    } else {
+        return kOfxStatFailed;
     }
 
     return kOfxStatOK;
@@ -351,8 +358,10 @@ OfxImageEffectInstance::vmessage(const char* msgtype,
                                  const char* format,
                                  va_list args)
 {
-    assert(msgtype);
-    assert(format);
+    if (!msgtype || !format) {
+        // "kOfxStatFailed - if the message could not be posted for some reason" (ofxMessage.h); never dereference NULL
+        return kOfxStatFailed;
+    }
     std::string message = StrUtils::vformat(format, args);
     std::string type(msgtype);
     OfxEffectInstancePtr effect = _ofxEffectInstance.lock();

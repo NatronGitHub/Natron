@@ -718,8 +718,10 @@ OfxHost::vmessage(const char* msgtype,
                   const char* format,
                   va_list args)
 {
-    assert(msgtype);
-    assert(format);
+    if (!msgtype || !format) {
+        // "kOfxStatFailed - if the message could not be posted for some reason" (ofxMessage.h); never dereference NULL
+        return kOfxStatFailed;
+    }
     std::string message = StrUtils::vformat(format, args);
     std::string type(msgtype);
 
