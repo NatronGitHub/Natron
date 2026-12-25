@@ -151,6 +151,11 @@ def edit_in_callback(frame, thisNode, app):
             seen["errors"].append((name, repr(e)))
         else:
             seen["not_raised"].append(name)
+    try:
+        # (reads the items, e.g. with Layer.getChildren(), and the tracks with Tracker.getAllTracks())
+        seen["state"] = state(app)
+    except Exception as e:  # pylint: disable=broad-except
+        seen["errors"].append(("state", repr(e)))
     for name, edit in allowed:
         try:
             edit()
@@ -211,6 +216,7 @@ def main(app):
     check(not seen["not_raised"], "did not raise off the main thread: %s" % seen["not_raised"])
     check(seen["raised"] == [name for name, _ in edits(app)], seen["raised"])
     check(seen["lookups"] == found, "%s in the callback, %s on the main thread" % (seen["lookups"], found))
+    check(seen.get("state") == before, "%s\nin the callback is not\n%s" % (seen.get("state"), before))
     check(abs(param.get() - 0.25) < 1e-6, "the callback didn't set the opacity: %s" % param.get())
     # (EditShape gets the same edits on the main thread below)
     values = param_values(child)
