@@ -45,6 +45,16 @@ class PkgbuildTest(unittest.TestCase):
                 {'0001-fix.exe-launcher.patch', 'mingw-w64-ucrt-x86_64.patch',
                  'mingw-w64-clang-aarch64.patch', 'arm.patch', 'foo.install'})
 
+    def test_validpgpkeys_need_their_key_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            _write(root, {'PKGBUILD': (
+                'source=("https://example.org/foo.tar.xz"{,.asc})\n'
+                "validpgpkeys=('31D95CAB6D80D262244A1750A47620E801E47E95') # a comment\n")})
+            self.assertEqual(
+                check_recipe_files.pkgbuild_files(root / 'PKGBUILD'),
+                {'keys/pgp/31D95CAB6D80D262244A1750A47620E801E47E95.asc'})
+
     def test_broken_pkgbuild_is_an_error(self):
         with tempfile.TemporaryDirectory() as d:
             root = pathlib.Path(d)

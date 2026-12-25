@@ -7,6 +7,8 @@
 *.rar
 *.sig
 *.asc
+# (but not the signers' public keys of a package, import_pgp_keys.sh)
+!/*/keys/pgp/*.asc
 *.log
 *.log.[0-9]*
 */src/

@@ -9,7 +9,8 @@ script lists the local files that the recipes name and reports those that `git l
 list:
 - tools/MINGW-packages/*/PKGBUILD: the `source` entries that are not URLs (makepkg's rule: no
   `::` and no `://`) and the `install` and `changelog` files, read by sourcing the PKGBUILD in bash
-  for each MSYS2 environment that Natron builds (UCRT64 and CLANGARM64), as makepkg does;
+  for each MSYS2 environment that Natron builds (UCRT64 and CLANGARM64), as makepkg does, and the
+  public key keys/pgp/<fingerprint>.asc of each of its `validpgpkeys` (import_pgp_keys.sh);
 - tools/MacPorts/**/Portfile: the `patchfiles`, `patchfiles-append` and `patchfiles-prepend`
   entries (in files/, unless the Portfile sets `patch_sites`) and the `${filespath}/...` paths;
 - the scripts of tools/jenkins (the Linux SDK's and the installers'): the `$INC_PATH/...` paths
@@ -50,7 +51,8 @@ MSYS2_ENVS = (
 )
 
 # Prints the PKGBUILD's local files, NUL-separated: makepkg's source rule (lib/source.sh:
-# get_filename, get_url: "name::url" and "proto://..." are downloads), plus install and changelog.
+# get_filename, get_url: "name::url" and "proto://..." are downloads), plus install and changelog,
+# and the keys/pgp file of each validpgpkeys fingerprint (import_pgp_keys.sh imports them).
 _PKGBUILD_SCRIPT = r'''
 exec 3>&1 > /dev/null
 emit() { for s in "$@"; do case $s in *::*|*://*) ;; *) printf '%s\0' "$s" >&3;; esac; done; }
@@ -59,6 +61,7 @@ emit "${source[@]}"
 v="source_${CARCH}[@]"; emit "${!v}"
 [ -n "$install" ] && emit "$install"
 [ -n "$changelog" ] && emit "$changelog"
+for k in "${validpgpkeys[@]}"; do emit "keys/pgp/$k.asc"; done
 exit 0
 '''
 
