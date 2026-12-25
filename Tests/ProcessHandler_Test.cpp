@@ -316,7 +316,7 @@ TEST(ProcessHandler, FailedToStartFinishesTheRender)
 
     std::vector<int> returnCodes;
     {
-        ProcessHandler handler(QString::fromUtf8("unused.ntp"), writer);
+        ProcessHandler handler(QString::fromUtf8("unused.ntp"), writer, 1, 1, 1);
         QObject::connect( &handler, &ProcessHandler::processFinished, [&returnCodes](int retCode) {
             returnCodes.push_back(retCode);
         } );
@@ -357,7 +357,7 @@ TEST(ProcessHandler, NoPipeNoRender)
 
     std::vector<int> returnCodes;
     ScopedEnv tmpdir( "TMPDIR", tmpDir.filePath( QString::fromUtf8("missing") ).toUtf8().constData() );
-    ProcessHandler handler(QString::fromUtf8("unused.ntp"), writer);
+    ProcessHandler handler(QString::fromUtf8("unused.ntp"), writer, 1, 1, 1);
     QObject::connect( &handler, &ProcessHandler::processFinished, [&returnCodes](int retCode) {
         returnCodes.push_back(retCode);
     } );
@@ -415,6 +415,23 @@ TEST(ProcessHandler, RenderUsesTheRenderScale)
     EXPECT_EQ( project, args.back() );
     EXPECT_EQ( QString::fromUtf8("0.03125"), ProcessHandler::processArguments("Write1", QString::fromUtf8("pipe"), project, false, 5).value(i + 1) );
     EXPECT_FALSE( ProcessHandler::processArguments("Write1", QString::fromUtf8("pipe"), project, false).contains( QString::fromUtf8("--render-scale") ) );
+}
+
+// The background render of an App.render() renders its frames, not the frame range of the writer: they come after the
+// project, as "first-last:step"; none for a negative frame, which the command line can't give
+TEST(ProcessHandler, RenderUsesTheFrameRange)
+{
+    const QString project = QString::fromUtf8("project.ntp");
+    EXPECT_EQ( QString::fromUtf8("1-1:1"), ProcessHandler::frameRangeArgument(1, 1, 1) );
+    EXPECT_EQ( QString::fromUtf8("3-250:2"), ProcessHandler::frameRangeArgument(3, 250, 2) );
+    EXPECT_TRUE( ProcessHandler::frameRangeArgument(-5, 10, 1).isEmpty() );
+    EXPECT_TRUE( ProcessHandler::frameRangeArgument(10, 5, 1).isEmpty() );
+    EXPECT_TRUE( ProcessHandler::frameRangeArgument(1, 10, 0).isEmpty() );
+    const QStringList args = ProcessHandler::processArguments("Write1", QString::fromUtf8("pipe"), project, false, 0,
+                                                              QString::fromUtf8("3-250:2") );
+    ASSERT_GE( args.size(), 2 );
+    EXPECT_EQ( project, args[args.size() - 2] );
+    EXPECT_EQ( QString::fromUtf8("3-250:2"), args.back() );
 }
 
 // What the main process (ProcessHandler) does with the pipes of a background render process, on another thread:

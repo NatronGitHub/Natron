@@ -1,10 +1,10 @@
 # Renders at a render scale in the GUI (#2413): GuiApp.renderBlocking() takes the render scale of App.render(), as an
 # argument, a keyword argument and the fifth item of a task; and the Restart button of the Progress panel renders a
-# task again at its own render scale (the scale used to be read from the render engine of this process, which a
-# render in a separate process never uses).
+# task again at its own render scale, also when it rendered in a separate process (the scale used to be read from the
+# render engine of this process, which a separate process never uses: the restart then wrote full-size images).
 # The test writer of Tests/OfxTestPlugin/NatronTestPluginScaledWriter.cpp writes the image it gets to a PGM file, whose
 # size the test reads back: its File at scale 1, its Proxy File at another scale (an empty Proxy File fails such a
-# render, renderBlocking() included). About 5 s.
+# render, renderBlocking() included). About 20 s (two render processes).
 import os
 import shutil
 import tempfile
@@ -117,6 +117,44 @@ try:
     NatronGuiTest.restartRenderTask("LocalWriter")
     check(wait_written(path, "the restart") == (50, 30), "the restart wrote %s, not (50, 30)" % (pgm_size(path),))
 
+    # the same in a separate process, with a writer that never rendered in this process; the process renders the
+    # frames of the task, not the writer's frame range (it used to get only the writer's name, and rendered 1-250): a
+    # "#" in the file name of the test writer is the frame number
+    p = natron.getSettings().getParam("renderNewProcess")
+    check(p is not None, "no setting renderNewProcess")
+    p.set(True)  # the test mode does not save the settings
+    writer = make_writer("ProcessWriter")
+    writer.getParam("filename").set(os.path.join(tmpDir, "ProcessWriter.#.pgm"))
+    writer.getParam("proxy").set(os.path.join(tmpDir, "ProcessWriter-proxy.#.pgm"))
+    path = os.path.join(tmpDir, "ProcessWriter-proxy.1.pgm")
+
+    def other_frames():
+        """The files other than the Proxy File of frame 1 that ProcessWriter wrote."""
+        return sorted(name for name in os.listdir(tmpDir)
+                      if name.startswith("ProcessWriter") and name != os.path.basename(path))
+
+    app.render(writer, 1, 1, 1, 0.5)
+    check(wait_written(path, "app.render() at 0.5 in a process") == (50, 30),
+          "app.render() at 0.5 in a process wrote %s" % (pgm_size(path),))
+    check(not other_frames(), "app.render(writer, 1, 1) in a process also wrote %s" % ", ".join(other_frames()[:3]))
+    remove(path)
+    NatronGuiTest.restartRenderTask("ProcessWriter")
+    check(wait_written(path, "the restart in a process") == (50, 30),
+          "the restart in a process wrote %s, not (50, 30)" % (pgm_size(path),))
+    check(not other_frames(), "the restart in a process also wrote %s" % ", ".join(other_frames()[:3]))
+    # frames before 0, which the command line of a render process can't give, render in this process: those frames,
+    # not the writer's frame range
+    remove(path)
+    app.render(writer, -3, -1)
+    wait_written(os.path.join(tmpDir, "ProcessWriter.-1.pgm"), "app.render(writer, -3, -1) with a separate process")
+    written = sorted(name for name in os.listdir(tmpDir) if name.startswith("ProcessWriter"))
+    expected = ["ProcessWriter.-%d.pgm" % frame for frame in (1, 2, 3)]
+    check(written == expected, "app.render(writer, -3, -1) with a separate process wrote %s, not %s"
+          % (", ".join(written[:5]), ", ".join(expected)))
+    p.set(False)
     print("render scale: renderBlocking() and the restarts of the Progress panel keep the scale")
 finally:
+    setting = natron.getSettings().getParam("renderNewProcess")
+    if setting is not None:
+        setting.set(False)
     shutil.rmtree(tmpDir, ignore_errors=True)

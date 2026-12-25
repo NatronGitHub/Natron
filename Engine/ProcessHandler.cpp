@@ -98,7 +98,8 @@ ProcessHandler::processArguments(const std::string& writerScriptName,
                                  const QString& ipcPipe,
                                  const QString& projectPath,
                                  bool testMode,
-                                 unsigned int mipMapLevel)
+                                 unsigned int mipMapLevel,
+                                 const QString& frameRange)
 {
     QStringList args;
 
@@ -120,12 +121,33 @@ ProcessHandler::processArguments(const std::string& writerScriptName,
         args << QString::fromUtf8("--render-scale") << QString::number( RenderScale::fromMipmapLevel(mipMapLevel).toOfxPointD().x );
     }
     args << projectPath;
+    if ( !frameRange.isEmpty() ) {
+        // the frames of App.render(), or of a restart of the Progress panel, not the frame range of the writer; after
+        // the project, where a frame range is never taken as an output file name
+        args << frameRange;
+    }
 
     return args;
 }
 
+QString
+ProcessHandler::frameRangeArgument(int firstFrame,
+                                   int lastFrame,
+                                   int frameStep)
+{
+    // "-5-10" is not a frame range of the command line
+    if ( (firstFrame < 0) || (lastFrame < firstFrame) || (frameStep < 1) ) {
+        return QString();
+    }
+
+    return QString::fromUtf8("%1-%2:%3").arg(firstFrame).arg(lastFrame).arg(frameStep);
+}
+
 ProcessHandler::ProcessHandler(const QString & projectPath,
                                OutputEffectInstance* writer,
+                               int firstFrame,
+                               int lastFrame,
+                               int frameStep,
                                unsigned int mipMapLevel)
     : _process(new QProcess)
     , _writer(writer)
@@ -146,7 +168,8 @@ ProcessHandler::ProcessHandler(const QString & projectPath,
         _processLog.append( _ipcError + QLatin1Char('\n') );
     }
 
-    _processArgs = processArguments( _writerScriptName, _ipcServer->fullServerName(), projectPath, appPTR->isTestMode(), mipMapLevel );
+    _processArgs = processArguments( _writerScriptName, _ipcServer->fullServerName(), projectPath, appPTR->isTestMode(), mipMapLevel,
+                                     frameRangeArgument(firstFrame, lastFrame, frameStep) );
 
     ///connect the useful slots of the process
     QObject::connect( _process, SIGNAL(readyReadStandardOutput()), this, SLOT(onStandardOutputBytesWritten()) );

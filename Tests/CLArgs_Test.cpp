@@ -203,12 +203,17 @@ TEST(CLArgs, RenderScaleOption)
         CLArgs cl(makeArgs(args), true);
         EXPECT_TRUE( bool( cl.getError() ) );
     }
-    // accepted by Natron in background mode: the render processes of App.render() (ProcessHandler::processArguments())
+    // accepted by Natron in background mode: the render processes of App.render() (ProcessHandler::processArguments(),
+    // with the frames of the render after the project)
     {
-        const char* const args[] = { "-b", "-w", "Write1", "--render-scale", "0.25", "project.ntp", 0 };
+        const char* const args[] = { "-b", "-w", "Write1", "--render-scale", "0.25", "project.ntp", "3-250:2", 0 };
         CLArgs cl(makeArgs(args), false);
         EXPECT_FALSE( bool( cl.getError() ) );
         EXPECT_EQ(2u, cl.getRenderMipmapLevel());
+        ASSERT_EQ( 1u, cl.getFrameRanges().size() );
+        EXPECT_EQ( 2, cl.getFrameRanges().front().first );
+        EXPECT_EQ( 3, cl.getFrameRanges().front().second.first );
+        EXPECT_EQ( 250, cl.getFrameRanges().front().second.second );
     }
     // refused, as -w, where there are no renders of the command line: in interactive mode (Natron, not
     // NatronRenderer) and in interpreter mode

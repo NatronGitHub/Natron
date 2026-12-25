@@ -3711,10 +3711,19 @@ AppInstance::startWritersRendering(bool doBlockingRender,
         _imp->getSequenceNameFromWriter(it->writer, item.work.mipMapLevel, &item.sequenceName);
         item.savePath = savePath;
 
-        if (renderInSeparateProcess) {
-            item.process = std::make_shared<ProcessHandler>(savePath, item.work.writer, item.work.mipMapLevel);
+        // the frames validated above: those of App.render(), of a restart, or the writer's. The command line of a
+        // render process can't give frames before 0 ("-5-10" is not a frame range): those render in this process,
+        // rather than the writer's own frame range in the other one
+        if ( renderInSeparateProcess && !ProcessHandler::frameRangeArgument(item.work.firstFrame, item.work.lastFrame,
+                                                                            item.work.frameStep).isEmpty() ) {
+            item.process = std::make_shared<ProcessHandler>(savePath, item.work.writer, item.work.firstFrame, item.work.lastFrame,
+                                                            item.work.frameStep, item.work.mipMapLevel);
             QObject::connect( item.process.get(), SIGNAL(processFinished(int)), this, SLOT(onBackgroundRenderProcessFinished()) );
         } else {
+            if (renderInSeparateProcess) {
+                appendToScriptEditor( tr("%1: frames before 0 can't be given to a render process: rendering in this process.")
+                                      .arg( QString::fromUtf8( item.work.writer->getNode()->getFullyQualifiedName().c_str() ) ).toStdString() );
+            }
             QObject::connect(item.work.writer->getRenderEngine().get(), SIGNAL(renderEnded()), this, SLOT(onQueuedRenderEnded()), Qt::UniqueConnection);
         }
 

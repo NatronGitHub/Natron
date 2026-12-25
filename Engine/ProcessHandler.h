@@ -108,19 +108,28 @@ public:
 
     /**
      * @brief Starts a new process which will load the project specified by "projectPath".
-     * The process will render using the effect specified by writer, at the render scale mipMapLevel
-     * (RenderScale::fromMipmapLevel()).
+     * The process will render using the effect specified by writer, the frames firstFrame to lastFrame every frameStep
+     * frames, at the render scale mipMapLevel (RenderScale::fromMipmapLevel()).
      **/
     ProcessHandler(const QString & projectPath,
                    OutputEffectInstance* writer,
+                   int firstFrame,
+                   int lastFrame,
+                   int frameStep,
                    unsigned int mipMapLevel = 0);
 
     virtual ~ProcessHandler();
 
     /// The arguments of the background render process; testMode: this process runs a GUI test (Natron --test);
-    /// mipMapLevel: the render scale of the render (--render-scale)
+    /// mipMapLevel: the render scale of the render (--render-scale); frameRange: its frames (frameRangeArgument()), or
+    /// empty for the frame range of the writer
     static QStringList processArguments(const std::string& writerScriptName, const QString& ipcPipe,
-                                        const QString& projectPath, bool testMode, unsigned int mipMapLevel = 0);
+                                        const QString& projectPath, bool testMode, unsigned int mipMapLevel = 0,
+                                        const QString& frameRange = QString());
+
+    /// The frame range argument of the command line ("first-last:step") of the frames firstFrame to lastFrame every
+    /// frameStep frames, or empty if the command line can't give it (a negative frame)
+    static QString frameRangeArgument(int firstFrame, int lastFrame, int frameStep);
 
     const QString & getProcessLog() const;
     OutputEffectInstance* getWriter() const

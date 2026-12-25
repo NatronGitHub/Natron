@@ -27,8 +27,8 @@
 //   net.natron.test.NoProxyScaleWriter has a Proxy File but no Proxy Scale: the host must refuse to render them at
 //   a scale other than 1 (they would write to "filename"; NoProxyScaleWriter writes to its Proxy File).
 // All six write the image of their Source clip, as the host gives it to the render action, to the file of their
-// "filename" parameter (kOfxImageEffectFileParamName): a binary PGM image (P5) of its bounds,
-// whose values are its red channel. ScaledWriter and ScaledMovieWriter have a Proxy File, "proxy"
+// "filename" parameter (kOfxImageEffectFileParamName), where a "#" is replaced by the frame number: a binary PGM image
+// (P5) of its bounds, whose values are its red channel. ScaledWriter and ScaledMovieWriter have a Proxy File, "proxy"
 // (kOfxImageEffectProxyParamName), and a Proxy Scale, "proxyScale" (0.5 by default), as openfx-io's writers have since
 // they render at a render scale: a render at a scale other than 1 writes to the Proxy File, never to "filename", and
 // fails with a persistent message, before the sequence render begins for the movie writer, if the Proxy Scale (between
@@ -211,7 +211,13 @@ writeSource(OfxImageEffectHandle effect,
     } else {
         const int width = bounds.x2 - bounds.x1;
         const int height = bounds.y2 - bounds.y1;
-        std::FILE* file = std::fopen(filename, "wb");
+        // "#": the frame number, which tells the frames rendered apart (Tests/gui/test_render_scale_restart.py)
+        std::string path(filename);
+        const std::string::size_type hash = path.find('#');
+        if (hash != std::string::npos) {
+            path.replace( hash, 1, std::to_string( (int)time ) );
+        }
+        std::FILE* file = std::fopen(path.c_str(), "wb");
         if (!file) {
             stat = kOfxStatFailed;
         } else {
