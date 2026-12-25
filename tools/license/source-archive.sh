@@ -139,18 +139,18 @@
 #       (else collect fails, as without -P).
 #   source-archive.sh stage -n GIT -o STAGEDIR [-u SF_USER] [-L LISTING] DIR...
 #       Run by the maintainer, after a release, a weekly or an SDK is published, on the DIRs of
-#       the published packages (their docs/sources, or Contents/Resources/sources on macOS),
-#       all of one commit. It downloads every upstream file that the mirror doesn't have yet
-#       (from its own URLs, else the mirror), checks its sha256, archives the git sources and
-#       the commit with its submodules (GIT: a clone of Natron, or of the plug-in repository of
-#       an -i ID, that has the commit), checks that every
-#       file is below SourceForge's 10 GB limit, and prints the rsync commands that upload
-#       STAGEDIR (with rsync 3, not openrsync: see upload_rsync). It uploads nothing. LISTING: the
-#       mirror's listing, "<size> <path>" lines (else read, read-only, with sftp as SF_USER:
-#       mirror_listing). A file of the mirror is the
+#       the published packages (their docs/sources, or Contents/Resources/sources on macOS), all
+#       of one commit, one DIR per platform (it refuses two DIRs of the same platform, which would
+#       write the same files). It downloads every upstream file that the mirror doesn't have yet
+#       (from its own URLs, else the mirror), checks its sha256, archives the git sources and the
+#       commit with its submodules (GIT: a clone of Natron, or of the plug-in repository of an -i
+#       ID, that has the commit), checks that every file is below SourceForge's 10 GB limit, and
+#       prints the rsync commands that upload STAGEDIR (with rsync 3, not openrsync: see
+#       upload_rsync). It uploads nothing. LISTING: the mirror's listing, "<size> <path>" lines
+#       (else read, read-only, with sftp as SF_USER: mirror_listing). A file of the mirror is the
 #       file of its name, unless the manifest gives its size (MacPorts) and the mirror's copy has
-#       another: a distfile replaced upstream under the same name (a "stealth update"), whose
-#       new content goes to <dir>/sha256-<sha256>/<name> (resolve_dest).
+#       another: a distfile replaced upstream under the same name (a "stealth update"), whose new
+#       content goes to <dir>/sha256-<sha256>/<name> (resolve_dest).
 #   source-archive.sh check [-u SF_USER] [-L LISTING] DIR...
 #       After the upload: fails if a file of the manifests is not on the mirror (or has another
 #       size than the manifest gives).
@@ -1564,7 +1564,7 @@ gh_prune() {
 }
 
 cmd_stage() {
-    local natron="" stage="" user="" listing="" opt d id ids platform m kind dest sha urls fsize name url commit f size bad=0 top r
+    local natron="" stage="" user="" listing="" opt d id ids platform m kind dest sha urls fsize name url commit f size bad=0 top r seen
     local gh=0 tag=$GH_SOURCES rsync
     OPTIND=1
     while getopts GR:t:n:o:u:L: opt; do
@@ -1586,6 +1586,17 @@ cmd_stage() {
     ids=$(for d in "$@"; do awk -F'\t' '$1 == "id" { print $2 }' "$d/SOURCES-MANIFEST.txt"; done | sort -u)
     [ -n "$ids" ] && [ "$(echo "$ids" | wc -l | tr -d ' ')" = 1 ] || die "the manifests are not all of one commit: $ids"
     id=$ids
+    # one DIR per platform: each writes <id>/SOURCES-MANIFEST-<platform>.txt and
+    # <id>-sources-<platform>.tar.xz, so a second DIR of the same platform would replace the first
+    # (two bundles of one commit collected with the same -p and -a: give each its own -a label)
+    seen=""
+    for d in "$@"; do
+        platform=$(awk -F'\t' '$1 == "platform" { print $2 }' "$d/SOURCES-MANIFEST.txt")
+        [ -n "$platform" ] || die "$d/SOURCES-MANIFEST.txt has no platform line: fix collect first"
+        r=$(awk -F'\t' -v p="$platform" '$1 == p { print $2; exit }' <<< "$seen")
+        [ -z "$r" ] || die "$r and $d are both the source of $id for $platform: stage takes one directory per platform"
+        seen=$seen$platform$'\t'$d$'\n'
+    done
     if [ "$gh" = 1 ]; then check_repo "$id"; fi
     mkdir -p "$stage"
     top="$stage/Third_Party/Sources"

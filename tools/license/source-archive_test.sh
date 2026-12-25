@@ -779,6 +779,23 @@ if [ "$s" = 1 ] && grep -q "unmapped" "$tmp/log"; then pass "stage refuses an un
 manifest "$tmp/m3" macos-arm64 "Natron-0000000000000000000000000000000000000000"
 s=0; "$script" stage -n "$tmp/nat" -o "$tmp/st3" -L "$tmp/listing" "$tmp/m1" "$tmp/m3" > "$tmp/log" 2>&1 || s=$?
 if [ "$s" = 1 ] && grep -q "not all of one commit" "$tmp/log"; then pass "stage refuses two commits"; else fail "stage two commits: status $s" "$(cat "$tmp/log")"; fi
+# two directories of one commit and one platform (two bundles collected with the same -p and -a):
+# each would write the same SOURCES-MANIFEST-<platform>.txt and sources archive, the last one winning
+manifest "$tmp/m3b" linux-x86_64 "Natron-$c" "$(printf 'file\tMSYS2/three.src.tar.zst\t-\tfile://%s/up/three.src.tar.zst' "$tmp")"
+s=0; "$script" stage -n "$tmp/nat" -o "$tmp/st3b" -L "$tmp/listing" "$tmp/m1" "$tmp/m2" "$tmp/m3b" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "^Error: $tmp/m1 and $tmp/m3b are both the source of Natron-$c for linux-x86_64" "$tmp/log" && [ ! -e "$tmp/st3b" ]; then
+    pass "stage refuses two directories for the same platform"
+else
+    fail "stage same platform: status $s" "$(cat "$tmp/log")"
+fi
+mkdir -p "$tmp/m3c"
+printf 'id\tNatron-%s\ncommit\t%s\n' "$c" "$c" > "$tmp/m3c/SOURCES-MANIFEST.txt"
+s=0; "$script" stage -n "$tmp/nat" -o "$tmp/st3c" -L "$tmp/listing" "$tmp/m1" "$tmp/m3c" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "^Error: $tmp/m3c/SOURCES-MANIFEST.txt has no platform line" "$tmp/log" && [ ! -e "$tmp/st3c" ]; then
+    pass "stage refuses a manifest without a platform"
+else
+    fail "stage no platform: status $s" "$(cat "$tmp/log")"
+fi
 manifest "$tmp/m4" linux-x86_64 "Natron-$c" "$(printf 'file\tone.tar.gz\t%s\tfile://%s/up/one.tar.gz' "$(sha "$tmp/up/two.tar.gz")" "$tmp")"
 s=0; "$script" stage -n "$tmp/nat" -o "$tmp/st4" -L "$tmp/listing" "$tmp/m4" > "$tmp/log" 2>&1 || s=$?
 if [ "$s" = 1 ] && grep -q "one.tar.gz: sha256 .*, expected $(sha "$tmp/up/two.tar.gz")" "$tmp/log" && ! grep -q "^Staged" "$tmp/log"; then
