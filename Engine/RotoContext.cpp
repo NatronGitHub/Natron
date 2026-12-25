@@ -2575,14 +2575,6 @@ RotoContext::getItemByName(const std::string & n) const
 }
 
 RotoLayerPtr
-RotoContext::getDeepestSelectedLayer() const
-{
-    QMutexLocker l(&_imp->rotoContextMutex);
-
-    return findDeepestSelectedLayer();
-}
-
-RotoLayerPtr
 RotoContext::findDeepestSelectedLayer() const
 {
     QMutexLocker k(&_imp->rotoContextMutex);

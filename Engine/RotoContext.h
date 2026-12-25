@@ -375,7 +375,6 @@ public:
 
     KnobChoicePtr getMotionBlurTypeKnob() const;
     RotoItemPtr getLastItemLocked() const;
-    RotoLayerPtr getDeepestSelectedLayer() const;
 
     void onItemLockedChanged(const RotoItemPtr& item, RotoItem::SelectionReasonEnum reason);
 
