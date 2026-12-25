@@ -402,6 +402,39 @@ deletes them with it. The Linux SDK image has the same files
 (`The SDK image`_). The archives and images made before them have none (see
 :doc:`sdk-source-mirror` for what to do with them).
 
+The Natron commit that these directions name is the commit that built the
+SDK, often on a pull request's branch, which is later rebased or deleted.
+So that the commit stays reachable, ``sdk_release.sh keep`` makes a
+lightweight tag, ``sdk/<id>`` (``<id>``: the archive's name without its
+extension, e.g. ``sdk/natron-sdk-linux-x86_64-<key>-<YYYYMMDD>-<run>`` or
+``sdk/natron_package_repo-<version>``), at that commit, before the archive is
+published; it fails if the tag can't be made or is at another commit. The
+``publish`` jobs of ``linux_sdk.yml`` (the commit in the image's label, for
+every pinned SDK, published or not) and ``macos_sdk_build.yml`` (the commit in
+the artifact's ``SOURCES.txt``, for the SDKs that it uploads) run it; for the
+package repository, the maintainer runs it by hand, before the upload (`The
+package repository`_). The archives published before these tags existed get
+theirs from ``sdk_release.sh keep-all linux-sdk macos-sdk
+windows-mingw-package-repo``, which runs ``keep`` on the commit of every
+``<archive>.SOURCES.txt`` of those releases; the maintainer runs it (with an
+account that may push workflow files), and again whenever a tag is missing.
+The tags are never deleted: ``prune`` deletes an archive's assets, not its
+tag, because the Linux images (never deleted) and the packages built with the
+SDK still name the commit. They start no workflow: a tag that
+``GITHUB_TOKEN`` makes starts none, and the workflows that tags start only
+take ``v*`` ones. ``GITHUB_TOKEN`` can't make a tag at a commit whose
+``.github/workflows`` differ from the default branch's (HTTP 403, as for a
+release made at such a commit), which is the usual case for a pull request's
+commit: the jobs then use the repository secret ``SDK_TAG_TOKEN`` if it is
+set, a fine-grained personal access token of NatronGitHub/Natron only with
+the Contents and Workflows write permissions. Such a token expires on the
+date chosen when it is made (at most a year later); from then on, as without
+the secret, the jobs fail with the commands that make the tag by hand (from a
+clone, with an account that may push workflow files): renew the token, or
+make the tag, then run the job again. ``source-archive.sh`` also fetches by
+its sha a commit that no branch or tag has any more, which GitHub serves
+until it garbage-collects it.
+
 The macOS and Linux SDKs still build their own OSMesa and LLVM
 (the same Mesa 25.0.7 and LLVM 19.1.7), which their archives carry, so the
 osmesa-install archive is only needed for builds outside these SDKs. CI
@@ -963,8 +996,9 @@ that Natron patches (``tools/MINGW-packages``: ``mingw-w64-natron_*``,
    windows-mingw-package-repo natron_package_repo-<version>.zip -R
    NatronGitHub/Natron``; CLANGARM64:
    ``natron_package_repo-clangarm64-<version>.zip``), with
-   ``sdk_release.sh upload`` (it adds the ``.sha256``), then ``sdk_release.sh
-   prune``, keeping the versions that RB-2.6 and RB-2.7 pin
+   ``sdk_release.sh upload`` (it adds the ``.sha256``), after ``sdk_release.sh
+   keep``, which tags the commit of its ``SOURCES.txt`` (`The SDK releases`_),
+   then ``sdk_release.sh prune``, keeping the versions that RB-2.6 and RB-2.7 pin
    (``tools/MINGW-packages/README.md``): the retention rule of `The SDK
    releases`_. A branch or tag that pins an older version loses its zip after
    30 days, unless it is one of the two newest.

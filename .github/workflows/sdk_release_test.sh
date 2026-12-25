@@ -1,6 +1,7 @@
 #!/bin/bash
 # Unit test of sdk_release.sh without GitHub: the retention rule (prune -n and find on made-up
-# asset lists), the build keys (key, unchanged), and the replacement of assets (replace, upload). Run it after changing sdk_release.sh:
+# asset lists), the build keys (key, unchanged), the replacement of assets (replace, upload), and
+# the tags that keep the source commits of the SDKs (keep, keep-all). Run it after changing sdk_release.sh:
 # .github/workflows/sdk_release_test.sh (BASH_UNDER_TEST=/bin/bash runs sdk_release.sh with
 # another bash, e.g. macOS' bash 3.2).
 set -euo pipefail
@@ -478,6 +479,81 @@ kept.txt old
 pkg.tar.xz new
 pkg.tar.xz.sha256 newsum" "$(PATH=$tmp/rbin:$PATH SDK_RELEASE_ASSETS='' FAKE_REL=$tmp/rel.txt GITHUB_RUN_ID=8 SDK_RELEASE_RETRY_SECONDS=0 \
     run replace natron_testing "$tmp/new/pkg.tar.xz" "$tmp/new/pkg.tar.xz.sha256" > /dev/null 2>&1; echo $?; state)"
+
+# keep: the tag sdk/<name> at the source commit of an SDK, with a fake gh that keeps the git
+# objects in $FAKE_REFS ("refs/tags/<name> <type> <sha>" lines for the refs, "tags/<sha> <type>
+# <sha>" for annotated tags) and logs the creations; FAKE_REFUSE: GitHub refuses them (as HTTP 403
+# for GITHUB_TOKEN at a commit whose workflows differ from the default branch's)
+mkdir -p "$tmp/kbin"
+cat > "$tmp/kbin/gh" <<'GH'
+#!/bin/bash
+[ "$1" = api ] || exit 1
+case $2 in
+-X) # api -X POST repos/{owner}/{repo}/git/refs -f ref=REF -f sha=SHA
+    echo "create $6 $8" >> "$FAKE_REFS.log"
+    [ -z "${FAKE_REFUSE:-}" ] || { echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; }
+    echo "${6#ref=} commit ${8#sha=}" >> "$FAKE_REFS" ;;
+*) # api repos/{owner}/{repo}/git/ref/REF or .../git/tags/SHA, --jq '"\(.object.type) \(.object.sha)"'
+    o=${2#repos/\{owner\}/\{repo\}/git/}
+    case $o in ref/*) o=refs/${o#ref/} ;; esac
+    awk -v o="$o" '$1 == o { print $2, $3; f = 1 } END { exit !f }' "$FAKE_REFS" ||
+        { echo "HTTP 404: Not Found" >&2; exit 1; } ;;
+esac
+GH
+chmod +x "$tmp/kbin/gh"
+c1=823bde1b93e8b0aaf2c116e7d7759a71f184f06c c2=2d6fb5d3e46a0cd788d438ddbfa3e36e032037af
+t1=1111111111111111111111111111111111111111
+: > "$tmp/refs"; rm -f "$tmp/refs.log"
+keep() { PATH=$tmp/kbin:$PATH FAKE_REFS=$tmp/refs GH_REPO=O/R run keep "$@"; }
+creations() { echo "creations: $(wc -l < "$tmp/refs.log" | tr -d ' ')"; }
+check "keep: a new tag" "the tag sdk/natron-sdk-linux-x86_64-k-20261224-1 is at $c1
+0
+refs/tags/sdk/natron-sdk-linux-x86_64-k-20261224-1 commit $c1" \
+    "$(keep natron-sdk-linux-x86_64-k-20261224-1 "$c1" 2>&1; echo $?; cat "$tmp/refs")"
+check "keep: the same tag again, nothing made" "0
+creations: 1" "$(keep natron-sdk-linux-x86_64-k-20261224-1 "$c1" > /dev/null 2>&1; echo $?; creations)"
+check "keep: the tag at another commit fails" "Error: the tag sdk/natron-sdk-linux-x86_64-k-20261224-1 is at $c1, not $c2
+1" "$(keep natron-sdk-linux-x86_64-k-20261224-1 "$c2" 2>&1 > /dev/null; echo $?)"
+# (an annotated tag, which a git that signs tags makes: the commit it points to)
+printf 'refs/tags/sdk/annotated tag %s\ntags/%s commit %s\n' "$t1" "$t1" "$c2" >> "$tmp/refs"
+check "keep: an annotated tag at the commit is peeled, nothing made" "the tag sdk/annotated is at $c2
+0
+creations: 1" "$(keep annotated "$c2" 2>&1; echo $?; creations)"
+check "keep: a refused tag fails, with the commands that make it by hand" "Error: cannot make the tag sdk/natron_package_repo-20261224-1 at $c2 in O/R, which keeps the source of natron_package_repo-20261224-1 reachable: make it by hand from a clone (with an account that may push workflow files), then run this again:
+  git fetch origin $c2 && git push origin $c2:refs/tags/sdk/natron_package_repo-20261224-1
+1" "$(FAKE_REFUSE=1 keep natron_package_repo-20261224-1 "$c2" 2> "$tmp/keep.err" > /dev/null; s=$?; grep -v '^HTTP' "$tmp/keep.err"; echo $s)"
+check "keep: not a full sha fails" "1
+creations: 2" "$(keep x 823bde1b > /dev/null 2>&1; echo $?; creations)"
+check "keep: an empty commit fails" "Error: keep x: '' is not a full commit sha
+1" "$(keep x '' 2>&1 > /dev/null; echo $?)"
+for bad in 'a b' 'a/b' '../x' 'x;y' '-x' '.x' ''; do
+    check "keep: the name '$bad' is refused, nothing made" "1
+creations: 2" "$(keep "$bad" "$c1" > /dev/null 2>&1; echo $?; creations)"
+done
+
+# keep-all: the tags of every <name>.SOURCES.txt of a release (SDK_RELEASE_ASSETS and
+# SDK_RELEASE_FILES instead of the release): one already there, one new, one whose first line
+# names no commit (an error, after the others)
+mkdir -p "$tmp/kfiles"
+printf "Natron's linux-sdk-x86_64 build SDK, commit %s:\n\nmore\n" "$c1" > "$tmp/kfiles/natron-sdk-linux-x86_64-k-20261224-1.SOURCES.txt"
+printf "Natron's linux-sdk-aarch64 build SDK, commit %s:\n" "$c2" > "$tmp/kfiles/natron-sdk-linux-aarch64-k-20261224-1.SOURCES.txt"
+printf 'not the directions\n' > "$tmp/kfiles/natron-sdk-linux-aarch64-old.SOURCES.txt"
+assets <<'EOF2'
+2026-12-24T18:17:24Z natron-sdk-linux-x86_64-k-20261224-1.tar.zst +
+2026-12-24T18:17:51Z natron-sdk-linux-x86_64-k-20261224-1.SOURCES.txt +
+2026-12-24T18:17:29Z natron-sdk-linux-aarch64-k-20261224-1.tar.zst +
+2026-12-24T18:17:44Z natron-sdk-linux-aarch64-k-20261224-1.SOURCES.txt +
+2026-12-04T13:26:03Z natron-sdk-linux-aarch64-old.SOURCES.txt
+EOF2
+check "keep-all: every SOURCES.txt of the release, an error for the one without a commit" "the tag sdk/natron-sdk-linux-x86_64-k-20261224-1 is at $c1
+the tag sdk/natron-sdk-linux-aarch64-k-20261224-1 is at $c2
+Error: linux-sdk: natron-sdk-linux-aarch64-old.SOURCES.txt names no commit on its first line (\"..., commit <sha>:\"): not the directions
+1
+creations: 3" "$(PATH=$tmp/kbin:$PATH FAKE_REFS=$tmp/refs GH_REPO=O/R SDK_RELEASE_FILES=$tmp/kfiles run keep-all linux-sdk 2>&1; echo $?; creations)"
+rm "$tmp/kfiles/natron-sdk-linux-aarch64-old.SOURCES.txt"
+grep -v old.SOURCES "$SDK_RELEASE_ASSETS" > "$tmp/assets2" && mv "$tmp/assets2" "$SDK_RELEASE_ASSETS"
+check "keep-all: again, nothing made" "0
+creations: 3" "$(PATH=$tmp/kbin:$PATH FAKE_REFS=$tmp/refs GH_REPO=O/R SDK_RELEASE_FILES=$tmp/kfiles run keep-all linux-sdk > /dev/null 2>&1; echo $?; creations)"
 
 [ "$failed" = 0 ] && echo "all passed"
 exit "$failed"

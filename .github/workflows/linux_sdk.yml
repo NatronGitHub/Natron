@@ -26,7 +26,10 @@ name: Linux SDK
 #   (source-archive.sh staged; sdk-source-mirror.rst).
 # - On a push to RB-2.6 that changes tools/sdk-pins.txt (publish): the archive of each pinned
 #   image (its SDK_HOME, /opt/Natron-sdk) on the linux-sdk release, for the plug-in repositories
-#   and for builds outside docker, unless it is there already; then the retention rule
+#   and for builds outside docker, unless it is there already, after the tag sdk/<id> at the
+#   commit that built the image (sdk_release.sh keep: reachable once its branch is rebased or
+#   deleted; SDK_TAG_TOKEN, a secret that may push workflow files, if GITHUB_TOKEN may not);
+#   then the retention rule
 #   (sdk_release.sh prune: 30 days, the two newest of each arch and flavour, and every SDK that a
 #   line of tools/sdk-pins.txt, of any branch, or a v* release tag pins); then :latest, the pinned
 #   qt5 images of RB-2.6 (multi-arch). Only RB-2.6 publishes: its qt5 lines, and the qt6 lines of
@@ -378,6 +381,8 @@ jobs:
         ARCH: ${{ matrix.arch }}
         SDK_FLAVOUR: ${{ matrix.flavour }}
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # (optional: a token that may push workflow files, for the tag sdk/<id>; see keep below)
+        SDK_TAG_TOKEN: ${{ secrets.SDK_TAG_TOKEN }}
         GH_REPO: ${{ github.repository }}
       run: |
         tool=.github/workflows/sdk_release.sh
@@ -400,6 +405,14 @@ jobs:
             # its tag that is never moved (made by the run that pinned it; again if it was lost)
             tag=$(.github/workflows/linux_sdk.sh image):$(.github/workflows/linux_sdk.sh tag "$ARCH" "$name")
             docker buildx imagetools inspect "$tag" > /dev/null 2>&1 || docker buildx imagetools create -t "$tag" "$img"
+            # the commit that built the image (its label, which its SOURCES.txt names), often on a
+            # pull request's branch: the tag sdk/<id> keeps it reachable once that branch is
+            # rebased or deleted, before anything is published (sdk_release.sh keep; GITHUB_TOKEN
+            # may not make a tag at a commit whose workflows differ from RB-2.6's: SDK_TAG_TOKEN)
+            label=$(docker buildx imagetools inspect "$img" --format '{{ index .Image.Config.Labels "org.natrongithub.sdk.sources" }}')
+            commit=$(sed -n -E 's|.*/Natron-([0-9a-f]{40})/$|\1|p' <<< "$label")
+            [ -n "$commit" ] || { echo "::error::$img names no Natron commit in its label org.natrongithub.sdk.sources ('$label'): rebuild it (linux_sdk.yml with rebuild)"; exit 1; }
+            GH_TOKEN=${SDK_TAG_TOKEN:-$GH_TOKEN} "$tool" keep "$name" "$commit"
             # the directions to the source of the SDK, from the image (build.sh)
             src=$RUNNER_TEMP/sources
             image_sources() {

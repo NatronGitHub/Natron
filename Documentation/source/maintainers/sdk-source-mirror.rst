@@ -497,8 +497,11 @@ copy's ``SOURCES-MANIFEST-<platform>.txt`` gives the paths on that copy.
    if that one was published without them). The image, and every archive made
    from it, names the commit that built the image, which can be a commit of a
    pull request's branch (a run dispatched on that branch, whose image RB-2.6
-   then reuses). The image is public as soon as a stage of it is pushed, so
-   its source goes to the mirror **before** ``linux_sdk.yml`` is dispatched,
+   then reuses); the ``publish`` job tags it ``sdk/<id>``, so that it stays
+   reachable once that branch is rebased or deleted (see "The SDK releases"
+   in :doc:`github-builds`). The image is public as soon as a stage of it is
+   pushed, so its source goes to the mirror **before** ``linux_sdk.yml`` is
+   dispatched,
    at the commit to be dispatched: in a clone at that commit (``git -C
    <Natron clone> fetch origin <commit>`` and a checkout of it), list it
    for both architectures without building anything, stage it and upload

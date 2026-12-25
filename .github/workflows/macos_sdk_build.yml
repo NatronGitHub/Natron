@@ -24,7 +24,8 @@ name: macOS SDK
 #   marking it ready runs the CI that the merge queue requires).
 # - On a push to RB-2.6 or RB-2.7 that changes tools/sdk-pins.txt (publish): the SDKs that the
 #   branch's lines pin, and on RB-2.6 the qt6 lines of every branch (as linux_sdk.yml), that are
-#   still artifacts are copied to the macos-sdk release (never rebuilt), where the later builds, the plug-in repositories and the retention rule
+#   still artifacts are copied to the macos-sdk release (never rebuilt), after the tag sdk/<id>
+#   at the commit that built each (sdk_release.sh keep, as linux_sdk.yml), where the later builds, the plug-in repositories and the retention rule
 #   (sdk_release.sh prune: 30 days, the two newest of each architecture, and every SDK that a line
 #   of tools/sdk-pins.txt, of any branch, or a v* release tag pins) find them.
 on:
@@ -313,6 +314,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Publish the pinned SDKs
+        env:
+          # (optional: a token that may push workflow files, for the tag sdk/<id>; see keep below)
+          SDK_TAG_TOKEN: ${{ secrets.SDK_TAG_TOKEN }}
         run: |
           tool=.github/workflows/macos_sdk.sh
           release=.github/workflows/sdk_release.sh
@@ -320,6 +324,17 @@ jobs:
           assets=$(gh release view macos-sdk --json assets --jq '.assets[].name' 2> /dev/null || true)
           # complete on the release: its .sha256 is uploaded last (sdk_release.sh upload)
           have() { grep -qxF -- "$1.sha256" <<< "$assets"; }
+          # keep ID: the commit that built the SDK ID (its sdk-sources/SOURCES.txt, from either
+          # artifact), often on a pull request's branch: the tag sdk/ID keeps it reachable once
+          # that branch is rebased or deleted, before anything is published (sdk_release.sh keep;
+          # GITHUB_TOKEN may not make a tag at a commit whose workflows differ from the default
+          # branch's: SDK_TAG_TOKEN)
+          keep() {
+            local commit
+            commit=$(sed -n -E '1s/.*, commit ([0-9a-f]{40}):$/\1/p' "$d/sdk-sources/SOURCES.txt" 2> /dev/null || true)
+            [ -n "$commit" ] || { echo "::error::the artifact of $1 names no commit on the first line of its sdk-sources/SOURCES.txt (macos_sdk.sh sources): the SDK is not published without it"; exit 1; }
+            GH_TOKEN=${SDK_TAG_TOKEN:-$GH_TOKEN} "$release" keep "$1" "$commit"
+          }
           # the lines of each flavour (none yet: nothing to publish): qt5, this branch's
           # (macos_sdk.sh branch: RB-2.6's); qt6, those of every branch (RB-2.7's Qt 6 builds), as
           # linux_sdk.yml, so that a push to RB-2.6 publishes them before the forward merge
@@ -351,6 +366,7 @@ jobs:
                   df -h "$RUNNER_TEMP"
                   "$tool" download "$id-full" "$run" "$d" "" natron-sdk-full.tar.zst
                   mv "$d/natron-sdk-full.tar.zst" "$d/$id-full.tar.zst"
+                  keep "$id"
                   "$release" upload macos-sdk "$d/$id-full.tar.zst"
                   rm -rf "$d"
                 fi
@@ -366,6 +382,7 @@ jobs:
                   echo "::error::the artifact $id has no sdk-sources (macos_sdk.sh sources): the SDK is not published without them"
                   exit 1
                 fi
+                keep "$id"
                 mv "$d/natron-sdk.tar.zst" "$d/$id.tar.zst"
                 mv "$d/sdk-sources/SOURCES.txt" "$d/$id.SOURCES.txt"
                 mv "$d/sdk-sources/sources.tar.xz" "$d/$id.sources.tar.xz"
