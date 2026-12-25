@@ -844,12 +844,12 @@ build libheif # (for imagemagick and openimageio)
 checkpoint
 
 build imagemagick7
+build brotli # (for poppler and libjxl)
 build poppler-glib # (without curl, nss3, qt4, qt5)
 build poppler-data
 build yaml-cpp # (0.5.3 requires boost, 0.6+ requires C++11, used by OpenColorIO)
 build opencolorio # (uses yaml-cpp, expat, Imath)
 build webp # (for OIIO)
-build brotli # (for libjxl)
 build highway # (for libjxl)
 build libjxl # (JPEG XL, for OIIO)
 build openjph # (HTJ2K, for OIIO)
