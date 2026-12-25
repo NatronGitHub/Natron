@@ -6,7 +6,6 @@
 # (its history, deleted with it, called it back).
 import os
 import shutil
-import sys
 import tempfile
 
 import NatronGuiTest
@@ -15,44 +14,15 @@ from natrontest import *
 QtCore, QtGui, QtWidgets = qt_modules()
 
 
-def editor_widget(class_name):
-    found = find_widgets(lambda w: w.metaObject().className() == "Natron::" + class_name)
-    check(len(found) == 1, "%s widgets: %d" % (class_name, len(found)))
-    return found[0]
-
-
-def button(tooltip_part):
-    """The button of the Script Editor whose tooltip has tooltip_part."""
-    found = find_widgets(lambda w: isinstance(w, QtWidgets.QAbstractButton) and tooltip_part in w.toolTip()
-                         and w.parentWidget() is not None and w.parentWidget().parentWidget() is not None
-                         and w.parentWidget().parentWidget().metaObject().className() == "Natron::ScriptEditor")
-    check(len(found) == 1, "Script Editor buttons with %r in the tooltip: %d" % (tooltip_part, len(found)))
-    return found[0]
-
-
-inp = editor_widget("InputScriptTextEdit")
-out = editor_widget("OutputScriptTextEdit")
+inp = script_editor_widget("InputScriptTextEdit")
+out = script_editor_widget("OutputScriptTextEdit")
+button = script_editor_button
 
 
 def set_script(text):
     inp.selectAll()
     type_text(inp, text)
     check(inp.toPlainText() == text, "typed script: %r" % inp.toPlainText())
-
-
-class ScriptEditorOutput(object):
-    """While the Script Editor runs a script: the Python output goes to the catchers that it reads.
-
-    The test runner sends the output to the terminal (sys.__stdout__), which the Script Editor does not read.
-    """
-
-    def __enter__(self):
-        import __main__
-        self.saved = (sys.stdout, sys.stderr)
-        sys.stdout, sys.stderr = __main__.catchOut, __main__.catchErr
-
-    def __exit__(self, *args):
-        sys.stdout, sys.stderr = self.saved
 
 
 def run_with_keys():

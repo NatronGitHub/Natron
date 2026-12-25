@@ -122,14 +122,14 @@ DialogParamHolder::onKnobValueChanged(KnobI* k,
             // set by the Python API only, never read from a file: it runs as in Natron 2.5
             NATRON_PYTHON_NAMESPACE::getFunctionArguments(callback, &error, &args, false);
         } catch (const std::exception& e) {
-            getApp()->appendToScriptEditor( std::string("Failed to get signature of onParamChanged callback: ")
-                                            + e.what() );
+            getApp()->appendPlainTextToScriptEditor( std::string("Failed to get signature of onParamChanged callback: ")
+                                                     + e.what() );
 
             return false;
         }
 
         if ( !error.empty() ) {
-            getApp()->appendToScriptEditor("Failed to get signature of onParamChanged callback: " + error);
+            getApp()->appendPlainTextToScriptEditor("Failed to get signature of onParamChanged callback: " + error);
 
             return false;
         }
@@ -138,13 +138,13 @@ DialogParamHolder::onKnobValueChanged(KnobI* k,
         signatureError.append("The param changed callback supports the following signature(s):\n");
         signatureError.append("- callback(paramName, app, userEdited)");
         if (args.size() != 3) {
-            getApp()->appendToScriptEditor("Wrong signature of onParamChanged callback: " + signatureError);
+            getApp()->appendPlainTextToScriptEditor("Wrong signature of onParamChanged callback: " + signatureError);
 
             return false;
         }
 
         if ( ( (args[0] != "paramName") || (args[1] != "app") || (args[2] != "userEdited") ) ) {
-            getApp()->appendToScriptEditor("Wrong signature of onParamChanged callback: " + signatureError);
+            getApp()->appendPlainTextToScriptEditor("Wrong signature of onParamChanged callback: " + signatureError);
 
             return false;
         }
@@ -163,9 +163,9 @@ DialogParamHolder::onKnobValueChanged(KnobI* k,
         std::string err;
         std::string output;
         if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, &output) ) {
-            getApp()->appendToScriptEditor( tr("Failed to execute callback: %1").arg( QString::fromUtf8( err.c_str() ) ).toStdString() );
+            getApp()->appendPlainTextToScriptEditor( tr("Failed to execute callback: %1").arg( QString::fromUtf8( err.c_str() ) ).toStdString() );
         } else if ( !output.empty() ) {
-            getApp()->appendToScriptEditor(output);
+            getApp()->appendPlainTextToScriptEditor(output);
         }
 
         return true;

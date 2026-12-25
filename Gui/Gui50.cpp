@@ -595,10 +595,10 @@ Gui::keyPressEvent(QKeyEvent* e)
             } else if ( !str.trimmed().isEmpty() && !NodeGraph::isNodeClipBoardText(str) && confirmRunPastedText(this, str) ) {
                 std::string error, output;
                 if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(str.toStdString(), &error, &output) ) {
-                    _imp->_scriptEditor->appendToScriptEditor( QString::fromUtf8( error.c_str() ) );
+                    getApp()->appendPlainTextToScriptEditor(error);
                     ensureScriptEditorVisible();
                 } else if ( !output.empty() ) {
-                    _imp->_scriptEditor->appendToScriptEditor( QString::fromUtf8( output.c_str() ) );
+                    getApp()->appendPlainTextToScriptEditor(output);
                 }
             }
         } else if ( mimedata->hasUrls() ) {
@@ -1075,9 +1075,9 @@ Gui::onUserCommandTriggered()
         std::string err;
         std::string output;
         if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(found->second, &err, &output) ) {
-            getApp()->appendToScriptEditor(err);
+            getApp()->appendPlainTextToScriptEditor(err);
         } else {
-            getApp()->appendToScriptEditor(output);
+            getApp()->appendPlainTextToScriptEditor(output);
         }
     }
 }

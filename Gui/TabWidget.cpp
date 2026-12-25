@@ -2123,7 +2123,7 @@ TabWidget::setObjectName_mt_safe(const QString & str)
     std::string err;
     bool ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, 0);
     if (!ok) {
-        _imp->gui->getApp()->appendToScriptEditor(err);
+        _imp->gui->getApp()->appendPlainTextToScriptEditor(err);
     }
 }
 
@@ -2235,7 +2235,7 @@ TabWidget::onTabScriptNameChanged(PanelWidget* tab,
     bool ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, 0);
     if (!ok) {
         // This is called from a Qt slot: an exception must not propagate through Qt or Python (#1046).
-        _imp->gui->getApp()->appendToScriptEditor("TabWidget::onTabScriptNameChanged: " + err);
+        _imp->gui->getApp()->appendPlainTextToScriptEditor("TabWidget::onTabScriptNameChanged: " + err);
     }
 }
 
@@ -2262,7 +2262,7 @@ TabWidgetPrivate::declareTabToPython(PanelWidget* widget,
     gui->printAutoDeclaredVariable(script);
     bool ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, 0);
     if (!ok) {
-        gui->getApp()->appendToScriptEditor("TabWidget::declareTabToPython: " + err);
+        gui->getApp()->appendPlainTextToScriptEditor("TabWidget::declareTabToPython: " + err);
     }
 }
 
@@ -2296,7 +2296,7 @@ TabWidgetPrivate::removeTabToPython(PanelWidget* widget,
     if (!ok) {
         // Report the error instead of throwing: this is called from Qt slots (e.g. closePane())
         // and from the Python API, through which an exception must not propagate (#1046).
-        gui->getApp()->appendToScriptEditor("TabWidget::removeTabToPython: " + err);
+        gui->getApp()->appendPlainTextToScriptEditor("TabWidget::removeTabToPython: " + err);
     }
 }
 
