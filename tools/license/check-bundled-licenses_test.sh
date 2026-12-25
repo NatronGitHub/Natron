@@ -3,7 +3,8 @@
 # lists (bundled-libraries.txt, components/README.md and Gui/GuiResources.qrc must agree), and
 # checks that components/LICENSE-Mesa.txt is the licence of the Mesa of the Linux SDK, the Windows
 # osmesa package, the macOS SDK and the Windows WGL builds, and that
-# components/LICENSE-ImageMagick-NOTICE.txt is the NOTICE of their ImageMagick. Run it after
+# components/LICENSE-ImageMagick-NOTICE.txt is the NOTICE of their ImageMagick and
+# components/LICENSE-OpenImageIO-THIRD-PARTY.txt the THIRD-PARTY.md of their OpenImageIO. Run it after
 # changing check-bundled-licenses.sh or the lists (BASH_UNDER_TEST=/bin/bash runs the script with
 # another bash, e.g. macOS' bash 3.2).
 set -euo pipefail
@@ -162,6 +163,21 @@ if [ -n "$im_notice" ] && [ "$im_notice" = "$im_linux" ] && [ "$im_notice" = "$i
     echo "PASS LICENSE-ImageMagick-NOTICE.txt is the NOTICE of ImageMagick $im_notice"
 else
     echo "FAIL LICENSE-ImageMagick-NOTICE.txt: ImageMagick '$im_notice', the Linux SDK has '$im_linux', the macOS SDK '$im_macos', the Windows package '$im_windows'"
+    failed=1
+fi
+
+# LICENSE-OpenImageIO-THIRD-PARTY.txt is the THIRD-PARTY.md of the OpenImageIO that openfx-io links
+# (the Linux SDK's, the macOS SDK's port, its first github.setup, and the Windows package's): bump
+# it, and LICENSE-OpenImageIO.txt (its LICENSE.md), with OpenImageIO
+oiio_lic=$(sed -n '1s/^OpenImageIO \([0-9.]*\) .*/\1/p' "$here/components/LICENSE-OpenImageIO-THIRD-PARTY.txt")
+oiio_linux=$(sed -n 's/^OIIO_VERSION=\([0-9.]*\).*/\1/p' "$root/tools/jenkins/include/scripts/pkg/openimageio.sh")
+oiio_macos=$(sed -n 's/^ *github.setup  *AcademySoftwareFoundation OpenImageIO \([0-9.]*\) .*/\1/p' "$root/tools/MacPorts/graphics/openimageio/Portfile" | head -1)
+oiio_windows=$(sed -n 's/^pkgver=\([0-9.]*\).*/\1/p' "$root/tools/MINGW-packages/mingw-w64-openimageio/PKGBUILD")
+if [ -n "$oiio_lic" ] && [ "$oiio_lic" = "$oiio_linux" ] && [ "$oiio_lic" = "$oiio_macos" ] &&
+       [ "$oiio_lic" = "$oiio_windows" ]; then
+    echo "PASS LICENSE-OpenImageIO-THIRD-PARTY.txt is the THIRD-PARTY.md of OpenImageIO $oiio_lic"
+else
+    echo "FAIL LICENSE-OpenImageIO-THIRD-PARTY.txt: OpenImageIO '$oiio_lic', the Linux SDK has '$oiio_linux', the macOS SDK '$oiio_macos', the Windows package '$oiio_windows'"
     failed=1
 fi
 
