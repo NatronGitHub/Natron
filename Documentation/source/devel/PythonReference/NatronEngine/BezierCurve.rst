@@ -115,7 +115,7 @@ Each of them is a regular :class:`Param<NatronEngine.Param>` that you can access
 or query its properties.
 All parameters can be retrieved with their *script-name* with the function :func:`getParam(scriptName)<NatronEngine.ItemBase.getParam>`.
 
-
+The functions that edit the items raise :class:`RuntimeError` off the main thread: see :ref:`here<roto.mainThread>`.
 
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

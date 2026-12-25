@@ -2691,6 +2691,18 @@ RotoContext::onItemLabelChanged(const RotoItemPtr& item)
 void
 RotoContext::onItemKnobChanged()
 {
+    if ( QThread::currentThread() != qApp->thread() ) {
+        // A script set a parameter of an item in a render callback or a Python thread (#2523). The context is the
+        // receiver, so the call is dropped if the context is deleted first.
+        QMetaObject::invokeMethod(this, [this]() {
+            // the node may have been deleted since, if something else keeps the context alive
+            if ( getNode() ) {
+                onItemKnobChanged();
+            }
+        }, Qt::QueuedConnection);
+
+        return;
+    }
     emitRefreshViewerOverlays();
     evaluateChange();
 }

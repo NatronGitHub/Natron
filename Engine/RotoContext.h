@@ -393,6 +393,8 @@ public:
     void onItemScriptNameChanged(const RotoItemPtr& item);
     void onItemLabelChanged(const RotoItemPtr& item);
 
+    // Refreshes the overlays and the render after a change of a parameter of an item. Off the main thread, it is queued
+    // to the main thread.
     void onItemKnobChanged();
 
     void declarePythonFields();

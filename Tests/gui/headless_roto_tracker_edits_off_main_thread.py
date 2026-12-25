@@ -4,8 +4,8 @@ A render callback (afterFrameRender) runs on a render thread, while other thread
 internal nodes the Roto node creates and connects. Creating, moving, renaming or removing an item, or editing the
 points of a shape there aborted a Debug build on an assertion, and changed the shapes under the renders in a Release
 build. They now raise RuntimeError, as the functions that edit the graph do (headless_graph_edits_off_main_thread.py),
-and nothing changes. The same functions work on the main thread, and the parameters of a shape can be set on any
-thread.
+and nothing changes. The functions that only set a parameter of a shape (BezierCurve.setOpacity()...), and the
+parameters themselves, work on any thread. All of them work on the main thread.
 
 Skipped without the plug-ins of openfx-misc that a RotoPaint needs, or openfx-io's WriteOIIO, or without OCIO.
 """
@@ -25,8 +25,27 @@ STROKE = NatronEngine.Natron.RotoStrokeType
 CONSTANT = NatronEngine.Natron.KeyframeTypeEnum.eKeyframeTypeConstant
 MULTIPLY = NatronEngine.Natron.MergingFunctionEnum.eMergeMultiply
 
-# What the callback saw: the edits that raised, and the ones that didn't
-seen = {"raised": [], "not_raised": [], "off_main": []}
+# What the callback saw: the edits that raised RuntimeError, the ones that didn't, the other errors, by function
+seen = {"raised": [], "not_raised": [], "errors": [], "off_main": []}
+
+
+def param_edits(shape):
+    """The functions that only set a parameter of shape, by name: they work on any thread."""
+    return [
+        ("BezierCurve.setActivated", lambda: shape.setActivated(1., False)),
+        ("BezierCurve.setOpacity", lambda: shape.setOpacity(0.5, 1.)),
+        ("BezierCurve.setFeatherDistance", lambda: shape.setFeatherDistance(3., 1.)),
+        ("BezierCurve.setFeatherFallOff", lambda: shape.setFeatherFallOff(2., 1.)),
+        ("BezierCurve.setColor", lambda: shape.setColor(1., 0., 1., 0.)),
+        ("BezierCurve.setCompositingOperator", lambda: shape.setCompositingOperator(MULTIPLY)),
+    ]
+
+
+def param_values(shape):
+    """What param_edits() sets."""
+    color = shape.getColor(1.)
+    return [shape.getActivatedParam().getValueAtTime(1.), shape.getOpacity(1.), shape.getFeatherDistance(1.),
+            shape.getFeatherFallOff(1.), (color.r, color.g, color.b), shape.getCompositingOperator()]
 
 
 def edits(app):
@@ -61,12 +80,6 @@ def edits(app):
         ("BezierCurve.setPointBroken", lambda: shape.setPointBroken(0, True)),
         ("BezierCurve.setFeatherPointBroken", lambda: shape.setFeatherPointBroken(0, True)),
         ("BezierCurve.setKeyframeInterpolation", lambda: shape.setKeyframeInterpolation(1., CONSTANT)),
-        ("BezierCurve.setActivated", lambda: shape.setActivated(1., False)),
-        ("BezierCurve.setOpacity", lambda: shape.setOpacity(0.5, 1.)),
-        ("BezierCurve.setFeatherDistance", lambda: shape.setFeatherDistance(3., 1.)),
-        ("BezierCurve.setFeatherFallOff", lambda: shape.setFeatherFallOff(2., 1.)),
-        ("BezierCurve.setColor", lambda: shape.setColor(1., 0., 1., 0.)),
-        ("BezierCurve.setCompositingOperator", lambda: shape.setCompositingOperator(MULTIPLY)),
         ("BezierCurve.setOverlayColor", lambda: shape.setOverlayColor(0., 1., 0.)),
         ("BezierCurve.removeControlPointByIndex", lambda: shape.removeControlPointByIndex(0)),
         ("Layer.addItem", lambda: layer.addItem(shape)),
@@ -96,28 +109,34 @@ def state(app):
     if shape is not None:
         points = [(shape.getControlPointPosition(i, 1.), shape.getFeatherPointPosition(i, 1.), shape.isPointBroken(i),
                    shape.isFeatherPointBroken(i)) for i in range(shape.getNumControlPoints())]
-        color, overlay = shape.getColor(1.), shape.getOverlayColor()
-        points += [shape.isCurveFinished(), shape.getKeyframeInterpolation(1.),
-                   shape.getActivatedParam().getValueAtTime(1.),
-                   shape.getOpacity(1.), shape.getFeatherDistance(1.), shape.getFeatherFallOff(1.),
-                   (color.r, color.g, color.b), shape.getCompositingOperator(), (overlay.r, overlay.g, overlay.b)]
+        overlay = shape.getOverlayColor()
+        points += [shape.isCurveFinished(), shape.getKeyframeInterpolation(1.), (overlay.r, overlay.g, overlay.b)]
+        points += param_values(shape)
     return (items(roto.getBaseLayer()), points, roto.getItemByName("EditStroke").getNumStrokes(),
             [(t.getScriptName(), t.getLabel()) for t in tracker.getAllTracks()])
 
 
 def edit_in_callback(frame, thisNode, app):
-    """afterFrameRender: every edit raises, and the opacity of a shape is set through its parameter."""
+    """afterFrameRender: every edit raises, but the parameters of an item can be set."""
     del frame, thisNode, app  # unused
     seen["off_main"].append(threading.current_thread() is not threading.main_thread())
     for name, edit in seen["edits"]:
         try:
             edit()
         except RuntimeError as e:
-            check(str(e).startswith(name + "() must be called from the main thread"), "%s: %s" % (name, e))
-            seen["raised"].append(name)
+            if str(e).startswith(name + "() must be called from the main thread"):
+                seen["raised"].append(name)
+            else:
+                seen["errors"].append((name, repr(e)))
+        except Exception as e:  # pylint: disable=broad-except
+            seen["errors"].append((name, repr(e)))
         else:
             seen["not_raised"].append(name)
-    seen["param"].set(0.25)
+    for name, edit in seen["param_edits"] + [("Param.set", lambda: seen["param"].set(0.25))]:
+        try:
+            edit()
+        except Exception as e:  # pylint: disable=broad-except
+            seen["errors"].append((name, repr(e)))
 
 
 def make_items(app):
@@ -150,8 +169,11 @@ def main(app):
     make_items(app)
     before = state(app)
     # (the callback looks up no item)
-    param = app.getNode("EditRoto").getRotoContext().getItemByName("EditChild").getOpacityParam()
-    seen.update(edits=edits(app), param=param)
+    roto = app.getNode("EditRoto").getRotoContext()
+    child = roto.getItemByName("EditChild")
+    param = roto.getItemByName("EditStroke").getParam("opacity")
+    values_before = param_values(child)
+    seen.update(edits=edits(app), param_edits=param_edits(child), param=param)
     import __main__
 
     __main__.editInCallback = edit_in_callback
@@ -166,18 +188,24 @@ def main(app):
         natronheadless.check_rendered(os.path.join(outdir, "edits.0001.pfm"))
     app.waitForRenders(0.1)
     check(seen["off_main"] == [True], seen["off_main"])
+    check(not seen["errors"], seen["errors"])
     check(not seen["not_raised"], "did not raise off the main thread: %s" % seen["not_raised"])
     check(len(seen["raised"]) == len(seen["edits"]), seen["raised"])
     check(abs(param.get() - 0.25) < 1e-6, "the callback didn't set the opacity: %s" % param.get())
+    # (EditShape gets the same edits on the main thread below)
+    values = param_values(child)
+    for (name, _), value, old in zip(seen["param_edits"], values, values_before):
+        check(value != old, "%s() changed nothing in the callback: %s" % (name, value))
     check(state(app) == before, "%s\nis not\n%s" % (state(app), before))
 
     # on the main thread, each one still works and changes something (a shape is locked, then hidden...)
-    for name, edit in edits(app):
+    shape = roto.getItemByName("EditShape")
+    for name, edit in param_edits(shape) + edits(app):
         edit()
         after = state(app)
-        # moving an item to the layer that it is in, at the same place, changes nothing
-        check(after != before or name == "Layer.insertItem", "%s() changed nothing on the main thread" % name)
+        check(after != before, "%s() changed nothing on the main thread" % name)
         before = after
+    check(param_values(shape) == values, "%s in the callback, %s on the main thread" % (values, param_values(shape)))
 
 
 natronheadless.run(main)

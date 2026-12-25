@@ -35,6 +35,8 @@ points.
 
 .. versionadded:: 2.6
 
+The functions that edit the items raise :class:`RuntimeError` off the main thread: see :ref:`here<roto.mainThread>`.
+
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

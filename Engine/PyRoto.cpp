@@ -55,8 +55,6 @@ raiseIfContextDeleted(const RotoContextPtr& context)
     return raiseIfNodeDeleted(context ? context->getNode().get() : nullptr, true);
 }
 
-// The functions that change an item raise RuntimeError off the main thread (raiseIfNotMainThread()): the renders use the
-// items and their internal nodes on other threads (#2523). The parameters of an item can be set on any thread.
 static bool
 raiseIfItemDeleted(const RotoItemPtr& item)
 {
@@ -115,6 +113,9 @@ ItemBase::~ItemBase()
 {
 }
 
+// The functions that edit the items raise RuntimeError off the main thread (raiseIfNotMainThread()): the renders use
+// the items and their internal nodes on other threads (#2523). Those that only set a parameter of an item, e.g.
+// BezierCurve::setOpacity(), work on any thread, as the parameter itself does.
 void
 ItemBase::setLabel(const QString & name)
 {
@@ -698,9 +699,6 @@ void
 BezierCurve::setActivated(double time,
                           bool activated)
 {
-    if ( raiseIfNotMainThread("BezierCurve.setActivated()") ) {
-        return;
-    }
     if ( raiseIfItemDeleted(_bezier) ) {
         return;
     }
@@ -720,9 +718,6 @@ void
 BezierCurve::setOpacity(double opacity,
                         double time)
 {
-    if ( raiseIfNotMainThread("BezierCurve.setOpacity()") ) {
-        return;
-    }
     if ( raiseIfItemDeleted(_bezier) ) {
         return;
     }
@@ -789,9 +784,6 @@ void
 BezierCurve::setFeatherDistance(double dist,
                                 double time)
 {
-    if ( raiseIfNotMainThread("BezierCurve.setFeatherDistance()") ) {
-        return;
-    }
     if ( raiseIfItemDeleted(_bezier) ) {
         return;
     }
@@ -811,9 +803,6 @@ void
 BezierCurve::setFeatherFallOff(double falloff,
                                double time)
 {
-    if ( raiseIfNotMainThread("BezierCurve.setFeatherFallOff()") ) {
-        return;
-    }
     if ( raiseIfItemDeleted(_bezier) ) {
         return;
     }
@@ -844,9 +833,6 @@ BezierCurve::setColor(double time,
                       double g,
                       double b)
 {
-    if ( raiseIfNotMainThread("BezierCurve.setColor()") ) {
-        return;
-    }
     if ( raiseIfItemDeleted(_bezier) ) {
         return;
     }
@@ -856,9 +842,6 @@ BezierCurve::setColor(double time,
 void
 BezierCurve::setCompositingOperator(MergingFunctionEnum op)
 {
-    if ( raiseIfNotMainThread("BezierCurve.setCompositingOperator()") ) {
-        return;
-    }
     if ( raiseIfItemDeleted(_bezier) ) {
         return;
     }

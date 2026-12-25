@@ -70,6 +70,8 @@ Here is an example briefly explaining how to retrieve the tracking data for a tr
 
     print(keyframes)
 
+The functions that edit the tracks raise :class:`RuntimeError` off the main thread: see :ref:`here<tracker.mainThread>`.
+
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

@@ -63,6 +63,8 @@ Track::~Track()
 {
 }
 
+// The functions that create or rename a track raise RuntimeError off the main thread (raiseIfNotMainThread()), as those
+// that edit the Roto items (#2523). The parameters of a track can be set on any thread.
 void
 Track::setScriptName(const QString& scriptName)
 {
