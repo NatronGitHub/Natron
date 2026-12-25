@@ -43,6 +43,8 @@ New Project Version
   ``shot.ntp`` is saved as ``shot_001.ntp``, ``shot_001.ntp`` as
   ``shot_002.ntp``, and so on. The version number is the group of digits just
   before the ``.ntp`` extension, and it is written with at least three digits.
+  A project that was never saved has no version to increment: the command
+  asks for a file, as *Save Project As..* does.
 
 Project files are small, so it is a good idea to save a new version at each
 step of your work: you can then go back to an earlier state, or recover from a

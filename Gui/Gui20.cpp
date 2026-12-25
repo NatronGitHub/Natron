@@ -1457,6 +1457,13 @@ Gui::saveAndIncrVersion()
 {
     KnobSpinBox::endKeptEdits(0); // a parameter's edit kept in an inactive window is saved
     ProjectPtr project = getApp()->getProject();
+    if ( !project->hasProjectBeenSavedByUser() ) {
+        // no file yet, so no version to increment: ask for the file, as Save does (the project path was empty, and
+        // Untitled_001.ntp went to the working directory)
+        saveProjectAs();
+
+        return;
+    }
     QString path = project->getProjectPath();
     QString name = project->getProjectFilename();
     int currentVersion = 0;
