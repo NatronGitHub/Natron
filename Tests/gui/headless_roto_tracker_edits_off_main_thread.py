@@ -5,8 +5,8 @@ internal nodes the Roto node creates and connects. Creating, moving, renaming or
 points of a shape there aborted a Debug build on an assertion, and changed the shapes under the renders in a Release
 build. They now raise RuntimeError, as the functions that edit the graph do (headless_graph_edits_off_main_thread.py),
 and nothing changes. The functions that only set a parameter of a shape (BezierCurve.setOpacity()...), and the
-parameters themselves, work on any thread, and so do Roto.getItemByName(), getBaseLayer() and getSelectedItems(), which
-also aborted a Debug build. All of them work on the main thread.
+parameters themselves, work on any thread, and so do Roto.getItemByName(), getBaseLayer(), getSelectedItems() and
+Track.getParams(), which also aborted a Debug build. All of them work on the main thread.
 
 Skipped without the plug-ins of openfx-misc that a RotoPaint needs, or openfx-io's WriteOIIO, or without OCIO.
 """
@@ -118,12 +118,14 @@ def state(app):
 
 
 def lookups(app):
-    """What the functions that look up the items of the RotoPaint node return."""
+    """What the functions that look up the items of the RotoPaint node, and the parameters of a track, return."""
     roto = app.getNode("EditRoto").getRotoContext()
     names = ("EditLayer", "EditChild", "EditShape", "EditStroke", "NoSuchItem")
     found = [roto.getItemByName(name) for name in names]
+    track = app.getNode("EditTracker").getTrackerContext().getTrackByName("EditTrack")
     return ([(type(i).__name__, i.getScriptName()) if i is not None else None for i in found],
-            roto.getBaseLayer().getScriptName(), [i.getScriptName() for i in roto.getSelectedItems()])
+            roto.getBaseLayer().getScriptName(), [i.getScriptName() for i in roto.getSelectedItems()],
+            [p.getScriptName() for p in track.getParams()])
 
 
 def edit_in_callback(frame, thisNode, app):
@@ -198,6 +200,7 @@ def main(app):
     values_before = param_values(child)
     found = lookups(app)
     check(found[2], "no item is selected")
+    check(found[3], "the track has no parameters")
     import __main__
 
     __main__.editInCallback = edit_in_callback

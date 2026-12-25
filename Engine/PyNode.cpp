@@ -1142,7 +1142,9 @@ Effect::getParams() const
         return {};
     }
     std::list<Param*> ret;
-    const KnobsVec& knobs = getInternalNode()->getKnobs();
+    // a copy made under the holder's mutex: a render callback may call it while the main thread adds a user parameter
+    const EffectInstancePtr effect = getInternalNode()->getEffectInstance();
+    const KnobsVec knobs = effect ? effect->getKnobs_mt_safe() : KnobsVec();
 
     for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
         Param* p = createParamWrapperForKnob(*it);

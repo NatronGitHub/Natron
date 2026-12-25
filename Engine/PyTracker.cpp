@@ -124,7 +124,8 @@ Track::getParams() const
     if (!marker) {
         return ret;
     }
-    const KnobsVec& knobs = marker->getKnobs();
+    // a copy made under the marker's mutex, as in Effect::getParams()
+    const KnobsVec knobs = marker->getKnobs_mt_safe();
 
     for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
         Param* p = Effect::createParamWrapperForKnob(*it);

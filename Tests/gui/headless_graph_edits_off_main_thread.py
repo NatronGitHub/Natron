@@ -5,6 +5,7 @@ connecting or disconnecting an input, renaming a node, changing its label, clone
 planes or user parameters there changed the graph under the renders, and several of these asserted in a Debug
 build. They now raise RuntimeError, as Effect.destroy() does, and the graph is unchanged. So do the functions that edit
 the keyframes or the curve color of a parameter, which asserted in a Debug build too (#2523); they work on the main
+thread. Effect.getParams() and natron.getSettings().getParams(), which asserted there too, list the parameters on any
 thread.
 
 Skipped without openfx-misc's CheckerBoard and openfx-io's WriteOIIO, or without OCIO.
@@ -74,12 +75,22 @@ def param_state(group):
             animated.getDerivativeAtTime(10.), (color.r, color.g, color.b)]
 
 
+def param_names(app):
+    """The script names of the parameters of the Group and of the settings, from getParams()."""
+    return ([p.getScriptName() for p in app.getNode("EditGroup").getParams()],
+            [p.getScriptName() for p in natronheadless.natron.getSettings().getParams()])
+
+
 def edit_in_callback(frame, thisNode, app):
     """afterFrameRender: every edit raises."""
     del thisNode  # unused
     seen["off_main"].append(threading.current_thread() is not threading.main_thread())
     if frame != 1:
         return
+    try:
+        seen["params"] = param_names(app)
+    except Exception as e:  # pylint: disable=broad-except
+        seen["params"] = repr(e)
     for name, edit in edits(app):
         try:
             edit()
@@ -110,6 +121,8 @@ def main(app):
     group.createParametricParam("userCurve", "User curve", 1)
     group.refreshUserParamsGUI()
     params = param_state(group)
+    names = param_names(app)
+    natronheadless.check("userDouble" in names[0] and names[1], names)
     nodes = sorted(n.getScriptName() for n in app.getChildren())
     position = dot.getPosition()
     label = dot.getLabel()
@@ -138,6 +151,8 @@ def main(app):
     natronheadless.check(dot.getPosition() == position, (dot.getPosition(), position))
     natronheadless.check(group.getParam("userInt") is not None and group.getParam("added") is None)
     natronheadless.check(param_state(group) == params, (param_state(group), params))
+    natronheadless.check(seen.get("params") == names,
+                         "%s in the callback, %s on the main thread" % (seen.get("params"), names))
 
     # on the main thread, each edit of a parameter works and changes something
     for name, edit in param_edits(group):
