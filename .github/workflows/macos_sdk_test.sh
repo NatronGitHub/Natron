@@ -188,5 +188,29 @@ c=$(fake_commit tools/MacPorts/graphics/test/Portfile)
 check "key: a shared port changes both keys" "changed changed" \
     "$([ "$("$script" key "$c")" != "$key" ] && echo changed) $([ "$(SDK_FLAVOUR=qt6 "$script" key "$c")" != "$key6" ] && echo changed)"
 
+# check-runner: the runner's macOS and the Xcode's SDK at most one macOS release above the
+# deployment target (14.0: 15; after 15 comes 26), and an Xcode SDK that accepts the target
+runner() { env RUNNER_MACOS="$1" XCODE_SDK_VERSION="$2" XCODE_SDK_MIN="$3" "$script" check-runner > /dev/null 2>&1; echo $?; }
+check "check-runner: macOS 15, Xcode 16.4's macOS 15.5 SDK" "0" "$(runner 15.7.2 15.5 11.0)"
+check "check-runner: macOS 14, its own SDK" "0" "$(runner 14.8.7 14.4 11.0)"
+check "check-runner: macOS 26, two releases above 14" "1" "$(runner 26.2 15.5 11.0)"
+check "check-runner: the macOS 26 SDK" "1" "$(runner 15.7.2 26.2 11.0)"
+check "check-runner: an SDK that no longer targets 14.0" "1" "$(runner 15.7.2 15.5 14.2)"
+check "check-runner: an SDK whose minimum is the target" "0" "$(runner 15.7.2 15.5 14.0)"
+check "check-runner: an SDK older than the target" "1" "$(runner 15.7.2 13.3 11.0)"
+# 14 is 14.0, as an SDK version and as an SDK minimum
+check "check-runner: the macOS 14 SDK written 14" "0" "$(runner 14.8.7 14 11.0)"
+check "check-runner: an SDK minimum written 14" "0" "$(runner 15.7.2 15.5 14)"
+check "check-runner: an unreadable runner version" "1" "$(runner abc 15.5 11.0)"
+check "check-runner: an unreadable SDK version" "1" "$(runner 15.7.2 15.x 11.0)"
+check "check-runner: an unreadable SDK minimum" "1" "$(runner 15.7.2 15.5 'n/a')"
+# the release after 15 is 26, then 27
+check "check-runner: target 15.0, a macOS 26 runner and SDK" "0" "$(DEPLOYMENT_TARGET=15.0 runner 26.2 26.2 11.0)"
+check "check-runner: target 15.0, a macOS 27 runner" "1" "$(DEPLOYMENT_TARGET=15.0 runner 27.1 26.2 11.0)"
+check "check-runner: target 26.0, a macOS 27 runner and SDK" "0" "$(DEPLOYMENT_TARGET=26.0 runner 27.1 27.0 11.0)"
+check "check-runner: target 26.0, a macOS 28 runner" "1" "$(DEPLOYMENT_TARGET=26.0 runner 28.0 27.0 11.0)"
+check "check-runner: the error names the limit" "::error::this runner runs macOS 26.2, more than one release above the deployment target 14.0 (at most macOS 15)" \
+    "$(RUNNER_MACOS=26.2 XCODE_SDK_VERSION=15.5 XCODE_SDK_MIN=11.0 "$script" check-runner 2>&1 | head -1 | sed 's/: build on .*//')"
+
 [ "$failed" = 0 ] && echo "all passed"
 exit "$failed"
