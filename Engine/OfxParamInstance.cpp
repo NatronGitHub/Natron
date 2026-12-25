@@ -277,7 +277,8 @@ deleteKey(const KnobIPtr& knob,
         return kOfxStatErrBadIndex;
     }
     for (int i = startDim; i < endDim; ++i) {
-        knob->deleteValueAtTime(eCurveChangeReasonInternal, time, ViewSpec::all(), i, false);
+        // reported to the plug-in as kOfxChangePluginEdited, as paramCopy()
+        knob->deleteValueAtTimeFromPlugin(time, ViewSpec::all(), i);
     }
 
     return kOfxStatOK;
@@ -297,7 +298,7 @@ deleteAllKeys(const KnobIPtr& knob,
     }
     assert(startDim < endDim && startDim >= 0);
     for (int i = startDim; i < endDim; ++i) {
-        knob->removeAnimation(ViewSpec::all(), i);
+        knob->removeAnimationFromPlugin(ViewSpec::all(), i);
     }
 
     return kOfxStatOK;

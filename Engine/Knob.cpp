@@ -446,6 +446,15 @@ KnobI::removeAnimation(ViewSpec view,
 }
 
 void
+KnobI::removeAnimationFromPlugin(ViewSpec view,
+                                 int dimension)
+{
+    if ( canAnimate() ) {
+        removeAnimationWithReason(view, dimension, eValueChangedReasonPluginEdited);
+    }
+}
+
+void
 KnobI::onAnimationRemoved(ViewSpec view,
                           int dimension)
 {
@@ -1242,6 +1251,26 @@ KnobHelper::deleteValueAtTime(CurveChangeReason curveChangeReason,
                               ViewSpec view,
                               int dimension, bool copyCurveValueAtTimeToInternalValue)
 {
+    deleteValueAtTimeWithReason(curveChangeReason, time, view, dimension, copyCurveValueAtTimeToInternalValue,
+                                eValueChangedReasonNatronInternalEdited);
+}
+
+void
+KnobHelper::deleteValueAtTimeFromPlugin(double time,
+                                        ViewSpec view,
+                                        int dimension)
+{
+    deleteValueAtTimeWithReason(eCurveChangeReasonInternal, time, view, dimension, false, eValueChangedReasonPluginEdited);
+}
+
+void
+KnobHelper::deleteValueAtTimeWithReason(CurveChangeReason curveChangeReason,
+                                        double time,
+                                        ViewSpec view,
+                                        int dimension,
+                                        bool copyCurveValueAtTimeToInternalValue,
+                                        ValueChangedReasonEnum reason)
+{
     checkDimension(dimension, "KnobHelper::deleteValueAtTime");
 
     // before the check: the keys queued during the last render may animate it, on the curve that the edit changes
@@ -1290,8 +1319,6 @@ KnobHelper::deleteValueAtTime(CurveChangeReason curveChangeReason,
     }
 
 
-    ValueChangedReasonEnum reason = eValueChangedReasonNatronInternalEdited;
-
     if (!useGuiCurve) {
         checkAnimationLevel(view, dimension);
         evaluateValueChange(dimension, time, view, reason);
@@ -1304,7 +1331,7 @@ KnobHelper::deleteValueAtTime(CurveChangeReason curveChangeReason,
     if (_signalSlotHandler /* && reason != eValueChangedReasonUserEdited*/) {
         _signalSlotHandler->s_keyFrameRemoved(time, view, dimension, (int)reason);
     }
-} // KnobHelper::deleteValueAtTime
+} // KnobHelper::deleteValueAtTimeWithReason
 
 void
 KnobHelper::onKeyFrameRemoved(double time,

@@ -41,6 +41,8 @@
 //     kOfxActionEndInstanceChanged with the same reason, and counts the errors ("Params.error.*"), among which
 //     these actions on another thread than the one that ran kOfxActionCreateInstance, which are main-thread
 //     actions ("Params.error.offMainThread");
+//   - it counts its kOfxActionInstanceChanged actions per parameter ("Params.instanceChanged.<name>") and per
+//     parameter and reason ("Params.instanceChanged.<name>.<kOfxPropChangeReason>");
 //   - writing "chainSource" makes the plug-in write "chainTarget" in kOfxActionInstanceChanged;
 //   - "preset" (kOfxParamPropCanUndo=0) is the "preset" example of the parameter suite documentation:
 //     choosing a preset sets "presetA", "presetB" and "presetC" in a paramEditBegin/paramEditEnd block,
@@ -919,6 +921,7 @@ paramsInstanceChanged(OfxImageEffectHandle effect,
         checkParamsMainThread(effect);
         ++gCounters["Params.instanceChanged"];
         ++gCounters[std::string("Params.instanceChanged.") + name];
+        ++gCounters[std::string("Params.instanceChanged.") + name + "." + reason];
         const std::vector<std::string>& brackets = gParamsBrackets[effect];
         if ( brackets.empty() ) {
             ++gCounters["Params.error.instanceChangedOutsideBracket"];
