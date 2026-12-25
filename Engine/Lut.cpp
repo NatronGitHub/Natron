@@ -976,6 +976,17 @@ log10Clamped(float x)
     return std::log10( std::max(x, FLT_MIN) );
 }
 
+// The AlexaV3LogC, S-Log and V-Log to_func_* functions below multiply their argument by more than 1, which overflows
+// for the largest floats (e.g. 5.555556 * v above 6.1e37, the double results of S-Log and V-Log when they become
+// float): AlexaV3LogC clamps its argument and the others their result, so that the curves are finite for every finite
+// argument, as Lut::fillTables() and the Debug configuration's trapping of overflow need
+// (Global/FloatingPointExceptions.h). The result is unchanged wherever it didn't overflow.
+static inline float
+toFiniteFloat(double x)
+{
+    return static_cast<float>( std::min( std::max(x, -static_cast<double>(FLT_MAX)), static_cast<double>(FLT_MAX) ) );
+}
+
 /// to Cineon from Linear Opto-Electronic Transfer Function (OETF)
 static
 float
@@ -1119,8 +1130,10 @@ static
 float
 to_func_AlexaV3LogC(float v)
 {
-    return v > 0.010591f ?  0.247190f * std::log10(5.555556f * v + 0.052272f) + 0.385537f
-           : v * 5.367655f + 0.092809f;
+    // v is clamped to the last floats for which 5.555556 * v and 5.367655 * v don't overflow (FLT_MAX / 5.367655
+    // rounds to a float whose product does)
+    return v > 0.010591f ?  0.247190f * std::log10(5.555556f * std::min(v, FLT_MAX / 5.555556f) + 0.052272f) + 0.385537f
+           : std::max( v, std::nextafter(-FLT_MAX / 5.367655f, 0.f) ) * 5.367655f + 0.092809f;
 }
 
 const Lut*
@@ -1145,8 +1158,8 @@ float
 to_func_SLog1(float v)
 {
     // ref: https://pro.sony.com/bbsccms/assets/files/micro/dmpc/training/S-Log2_Technical_PaperV1_0.pdf
-    return v >= -0.00008153227156 ? ((std::log10((v / 0.9) + 0.037584) * 0.432699 +0.616596+0.03)*(940.0-64.0) + 64.)/1023.
-           : (((v / 0.9) * 5. + 0.030001222851889303)*(940.0-64.0) + 64.)/1023;
+    return toFiniteFloat( v >= -0.00008153227156 ? ((std::log10((v / 0.9) + 0.037584) * 0.432699 + 0.616596 + 0.03) * (940.0 - 64.0) + 64.) / 1023.
+                          : (((v / 0.9) * 5. + 0.030001222851889303) * (940.0 - 64.0) + 64.) / 1023 );
 }
 
 const Lut*
@@ -1173,8 +1186,8 @@ float
 to_func_SLog2(float v)
 {
     // ref: https://pro.sony.com/bbsccms/assets/files/micro/dmpc/training/S-Log2_Technical_PaperV1_0.pdf
-    return v >= -0.00008153227156 ? ((std::log10((v / 0.9) * 155. / 219. + 0.037584) * 0.432699 +0.616596+0.03)*(940.0-64.0) + 64.)/1023.
-            : (((v / 0.9) * 3.53881278538813 + 0.030001222851889303)*(940.0-64.0) + 64.)/1023;
+    return toFiniteFloat( v >= -0.00008153227156 ? ((std::log10((v / 0.9) * 155. / 219. + 0.037584) * 0.432699 + 0.616596 + 0.03) * (940.0 - 64.0) + 64.) / 1023.
+                          : (((v / 0.9) * 3.53881278538813 + 0.030001222851889303) * (940.0 - 64.0) + 64.) / 1023 );
 }
 
 const Lut*
@@ -1199,8 +1212,8 @@ float
 to_func_SLog3(float v)
 {
     // http://www.sony.co.uk/pro/support/attachment/1237494271390/1237494271406/technical-summary-for-s-gamut3-cine-s-log3-and-s-gamut3-s-log3.pdf
-    return v >= 0.01125000 ? (420.0 + std::log10((v + 0.01) / (0.18 + 0.01)) * 261.5) / 1023.0
-         : (v * (171.2102946929 - 95.0)/0.01125000 + 95.0) / 1023.0;
+    return toFiniteFloat( v >= 0.01125000 ? (420.0 + std::log10((v + 0.01) / (0.18 + 0.01)) * 261.5) / 1023.0
+                          : (v * (171.2102946929 - 95.0) / 0.01125000 + 95.0) / 1023.0 );
 }
 
 const Lut*
@@ -1226,7 +1239,7 @@ to_func_VLog(float v)
 {
     // http://pro-av.panasonic.net/en/varicam/common/pdf/VARICAM_V-Log_V-Gamut.pdf
     const float cut1 = 0.01, b = 0.00873, c = 0.241514, d = 0.598206;
-    return v < cut1 ? (5.6 * v + 0.125) : (c * std::log10(v + b) + d);
+    return toFiniteFloat( v < cut1 ? (5.6 * v + 0.125) : (c * std::log10(v + b) + d) );
 }
 
 const Lut*

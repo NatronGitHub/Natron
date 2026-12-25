@@ -208,6 +208,16 @@ option(NATRON_COVERAGE "instrument for code coverage with --coverage (GCC/Clang)
 # multi-configuration generators (Xcode, Ninja Multi-Config) follow the configuration being built,
 # which CMAKE_BUILD_TYPE doesn't give them (#1638).
 add_compile_definitions($<$<CONFIG:Debug>:DEBUG> $<$<NOT:$<CONFIG:Debug>>:QT_NO_DEBUG_OUTPUT>)
+# With DEBUG, the main thread, the render threads and the watchers trap the floating point exceptions
+# division by zero, invalid and overflow (Global/FloatingPointExceptions.h). Clang assumes by default
+# that they are not trapped (-ffp-exception-behavior=ignore), and may compute an operation on both
+# sides of a branch: at -O1, the v * 12.92f of Color::to_func_srgb() also for the v that the branch
+# maps to 0, which overflows below -2.6e37 and was trapped while the viewer's LUT was filled. With
+# maytrap, clang computes only the operations that the code does, as GCC does by default
+# (-ftrapping-math). The other configurations don't trap and keep all the optimizations.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT NATRON_FAST_MATH)
+    add_compile_options($<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX,OBJCXX>>:-ffp-exception-behavior=maytrap>)
+endif()
 if(WIN32)
     # Debug builds need minimal optimizations to avoid excessive link times and link errors related to Eigen.
     add_compile_options($<$<CONFIG:Debug>:-O>)

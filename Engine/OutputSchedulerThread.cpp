@@ -1442,6 +1442,19 @@ OutputSchedulerThread::threadLoopOnce(const GenericThreadStartArgsPtr &inArgs)
 } // OutputSchedulerThread::threadLoopOnce
 
 void
+OutputSchedulerThread::onQueuedTasksDropped()
+{
+    // The tasks of a Write's scheduler are the renders that OutputEffectInstance::launchRenderSequence() started, one
+    // at a time, for the request at the front of its queue: a quit that drops it (e.g. the next render, which the end of
+    // the previous one launched while a quit stopped the thread) would leave that request, and the ones queued after
+    // it, waiting forever, their app.render() included. A viewer's queue of render sequences is empty.
+    OutputEffectInstancePtr effect = _imp->outputEffect.lock();
+    if (effect) {
+        effect->releaseRenderSequenceRequests();
+    }
+}
+
+void
 OutputSchedulerThread::onAbortRequested(bool /*keepOldestRender*/)
 {
     ///We make sure the render-threads don't wait for the main-thread to process a frame
@@ -1812,7 +1825,7 @@ OutputSchedulerThread::getLastRunArgs(RenderDirectionEnum* direction,
     *viewsToRender = _imp->lastPlaybackViewsToRender;
 }
 
-void
+bool
 OutputSchedulerThread::renderFrameRange(bool isBlocking,
                                         bool enableRenderStats,
                                         int firstFrame,
@@ -1840,7 +1853,7 @@ OutputSchedulerThread::renderFrameRange(bool isBlocking,
         _imp->renderFinished = false;
     }
 
-    startTask(args);
+    return startTask(args);
 }
 
 void
@@ -3066,7 +3079,7 @@ RenderEngine::getOutput() const
     return _imp->output.lock();
 }
 
-void
+bool
 RenderEngine::renderFrameRange(bool isBlocking,
                                bool enableRenderStats,
                                int firstFrame,
@@ -3084,7 +3097,7 @@ RenderEngine::renderFrameRange(bool isBlocking,
         }
     }
 
-    _imp->scheduler->renderFrameRange(isBlocking, enableRenderStats, firstFrame, lastFrame, frameStep, viewsToRender, forward);
+    return _imp->scheduler->renderFrameRange(isBlocking, enableRenderStats, firstFrame, lastFrame, frameStep, viewsToRender, forward);
 }
 
 void
@@ -3396,7 +3409,9 @@ RenderEngine::hasThreadsAlive() const
     }
     bool currentFrameSchedulerRunning = false;
     if (_imp->currentFrameScheduler) {
-        currentFrameSchedulerRunning = _imp->currentFrameScheduler->isRunning();
+        // its renders too, which may outlive its thread: the node is destroyed without the wait for them otherwise
+        // (Node::areAllProcessingThreadsQuit())
+        currentFrameSchedulerRunning = _imp->currentFrameScheduler->isRunning() || _imp->currentFrameScheduler->hasRendersRunning();
     }
 
     return schedulerRunning || currentFrameSchedulerRunning;
@@ -3606,6 +3621,13 @@ struct ViewerCurrentFrameRequestSchedulerPrivate
         }
     }
 
+    bool hasRunnableTasks() const
+    {
+        QMutexLocker k(&currentFrameRenderTasksMutex);
+
+        return !currentFrameRenderTasks.empty();
+    }
+
     void waitForRunnableTasks()
     {
         QMutexLocker k(&currentFrameRenderTasksMutex);
@@ -3706,8 +3728,12 @@ public:
         ///This thread is done, clean-up its TLS
         appPTR->getAppTLS()->cleanupTLSForThread();
 
-
-        _args->scheduler->removeRunnableTask(this);
+        // The arguments hold the render's images and its input effect: release them before the waits for this task
+        // (waitForRunnableTasks()) return, after which the viewer and its inputs may be deleted. The runnable itself is
+        // deleted by the thread pool after run() returns.
+        ViewerCurrentFrameRequestSchedulerPrivate* scheduler = _args->scheduler;
+        _args.reset();
+        scheduler->removeRunnableTask(this);
     } // run
 };
 
@@ -3751,14 +3777,19 @@ ViewerCurrentFrameRequestScheduler::stopThreadsBeforeDestruction()
     assert( QThread::currentThread() == qApp->thread() );
     // the thread first, which waits for the frames of the renders below
     stopThreadBeforeDestruction();
-    // then the renders on the global thread pool, which use _imp: the wait for the thread skips them when the thread
-    // had already stopped (onWaitForThreadToQuit()), and the main thread, which runs this function, is the only one
-    // that starts them (renderCurrentFrame())
+    // then the renders on the global thread pool, which use _imp: stopThreadBeforeDestruction() waits (and so calls
+    // onWaitForThreadToQuit()) only for a thread that was still running, and the main thread, which runs this
+    // function, is the only one that starts them (renderCurrentFrame())
     _imp->waitForRunnableTasks();
-    // and the backup thread, which the main thread also gives its tasks to
-    if (_imp->backupThread.quitThread(false)) {
-        _imp->backupThread.waitForThreadToQuit_enforce_blocking();
-    }
+    // and the backup thread, which the main thread also gives its tasks to: quit without restarts, and joined also when
+    // it was stopping (quitThread() then returns false)
+    _imp->backupThread.stopThreadBeforeDestruction();
+}
+
+bool
+ViewerCurrentFrameRequestScheduler::hasRendersRunning() const
+{
+    return _imp->hasRunnableTasks() || _imp->backupThread.isRunning();
 }
 
 GenericSchedulerThread::TaskQueueBehaviorEnum
@@ -4064,6 +4095,11 @@ ViewerCurrentFrameRequestScheduler::renderCurrentFrame(bool enableRenderStats,
     functorArgs->args[1] = args[1];
 
     if (appPTR->getCurrentSettings()->getNumberOfThreads() == -1) {
+        // Multi-threading off: the frame renders here, on the main thread, which holds the Python GIL when a script
+        // triggered the render (a param.set(), a frame change). The render may wait for other threads (the render lock
+        // of a node, the pixels that another render computes) that need the GIL, e.g. for a Python expression: release it
+        // while it renders, as clipGetImage() does (#2700). The render takes it again where it runs Python.
+        PythonGILUnlocker gilUnlocker; // if this thread holds the GIL
         RenderCurrentFrameFunctorRunnable task(functorArgs);
         task.run();
     } else {
@@ -4078,7 +4114,11 @@ ViewerCurrentFrameRequestScheduler::renderCurrentFrame(bool enableRenderStats,
             ++_imp->ageCounter;
         }
 
-        startTask(request);
+        if ( !startTask(request) ) {
+            // The scheduler is quitting or has quit (its owner is going away): nothing would show this frame, and a
+            // render started now could outlive the waits for the renders (stopThreadsBeforeDestruction())
+            return;
+        }
         functorArgs->request = request;
 
         /*

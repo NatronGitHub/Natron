@@ -2365,11 +2365,11 @@ Knob<T>::onKeyFrameSet(double time,
 {
     KeyFrame key;
     CurvePtr curve;
-    KnobHolder* holder = getHolder();
-    bool useGuiCurve = ( !holder || !holder->isSetValueCurrentlyPossible() ) && getKnobGuiPointer();
+    // the values queued during the last render first, or the GUI curve during a render (as other keyframe edits)
+    const bool useGuiCurve = useGuiCurveForKeyFrameSet();
 
     if (!useGuiCurve) {
-        assert(holder);
+        assert( getHolder() );
         curve = getCurve(view, dimension);
     } else {
         curve = getGuiCurve(view, dimension);
@@ -2396,11 +2396,11 @@ Knob<T>::setKeyFrame(const KeyFrame& key,
     }
 
     CurvePtr curve;
-    KnobHolder* holder = getHolder();
-    bool useGuiCurve = ( !holder || !holder->isSetValueCurrentlyPossible() ) && getKnobGuiPointer();
+    // the values queued during the last render first, or the GUI curve during a render (as other keyframe edits)
+    const bool useGuiCurve = useGuiCurveForKeyFrameSet();
 
     if (!useGuiCurve) {
-        assert(holder);
+        assert( getHolder() );
         curve = getCurve(view, dimension);
     } else {
         curve = getGuiCurve(view, dimension);

@@ -30,18 +30,29 @@
 
 #include "Global/Macros.h"
 
+#include <algorithm>
+#include <chrono>
+#include <memory>
+#include <thread>
+
 #include <gtest/gtest.h>
+
+#include <QCoreApplication>
+#include <QEvent>
 
 #include <ofxGPURender.h>
 
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppInstance.h"
+#include "Engine/AppManager.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/ImagePlaneDesc.h"
 #include "Engine/GPURender.h"
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
 #include "Engine/Plugin.h"
 #include "Engine/ParallelRenderArgs.h"
+#include "Engine/Project.h"
 #include "Engine/TimeLine.h"
 
 #include "OfxTestPlugin.h"
@@ -157,4 +168,93 @@ TEST(NodeDestroyed, RenderArgsSetterOnADestroyedRoot)
                                                   treeSetup );
         frameRenderArgs.updateNodesRequest( FrameRequestMap() );
     }
+}
+
+namespace {
+// Whether node is among the nodes of its project
+bool
+isInProject(const ProjectPtr& project,
+            const NodePtr& node)
+{
+    const NodesList nodes = project->getNodes();
+
+    return std::find(nodes.begin(), nodes.end(), node) != nodes.end();
+}
+} // anonymous namespace
+
+// A destruction that doesn't block (Effect.destroy()) is deferred while the node processes or a Python callback runs
+// (Node::destroyNode()): a watcher thread waits for the processing to quit, and its queued signal ends the destruction
+// on the main thread. When no event loop delivers it (NatronRenderer -t, whose script ends with natron.quit(): the
+// project closes at exit, #2623), the blocking destruction of the project's close ends it. It left the watcher: the node
+// and the watcher held each other, so neither was deleted, and the watcher's thread still ran at exit. The signal that
+// the watcher had queued, delivered after the blocking destruction, then ended the destruction a second time.
+TEST(NodeDestroyed, BlockingDestroyEndsADeferredDestruction)
+{
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    const ProjectPtr project = app->getProject();
+    for (int signalQueued = 0; signalQueued < 2; ++signalQueued) {
+        NodePtr node = NatronTest::createNode(PLUGINID_NATRON_DOT);
+        ASSERT_TRUE( bool(node) );
+        const std::weak_ptr<Node> weakNode = node;
+        {
+            Node::PythonCallbackScope callback; // as from a Python callback: the destruction is deferred
+            node->destroyNode(false /*blockingDestroy*/, false /*autoReconnect*/);
+        }
+        ASSERT_TRUE( node->getEffectInstance() ) << "the destruction was not deferred";
+        EXPECT_TRUE( isInProject(project, node) );
+        if (signalQueued) {
+            // the watcher's task (a Dot doesn't process) ends at once: let it queue its signal. Nothing outside the
+            // node shows that it did: on a host so loaded that the watcher's thread didn't run within 200 ms, the
+            // blocking destruction drops the task, and this case tests what the first one does.
+            std::this_thread::sleep_for( std::chrono::milliseconds(200) );
+        }
+        // as the close of the project, with no event loop meanwhile
+        node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+        EXPECT_FALSE( node->getEffectInstance() );
+        EXPECT_FALSE( isInProject(project, node) );
+        if (signalQueued) {
+            // the node is still alive: its slot gets the signal, and finds the destruction ended
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+            EXPECT_FALSE( node->getEffectInstance() );
+        }
+        node.reset();
+        EXPECT_TRUE( weakNode.expired() ) << "the node and its watcher still hold each other (signal queued: " << signalQueued << ")";
+    }
+}
+
+// The same for a group: the watcher of its deferred destruction also quits the nodes in it, which the close of the
+// project destroys before the group (NodeCollection::clearNodesInternal()): it stops the watcher first, so that no
+// thread quits a node while the main thread destroys it.
+TEST(NodeDestroyed, ProjectCloseEndsADeferredDestructionOfAGroup)
+{
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    const ProjectPtr project = app->getProject();
+    NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, project, NatronTest::GroupInitialNodes::eNone);
+    ASSERT_TRUE( bool(groupNode) );
+    NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+    ASSERT_TRUE( bool(group) );
+    NodePtr inner = NatronTest::createNode(PLUGINID_NATRON_DOT, group);
+    ASSERT_TRUE( bool(inner) );
+    const std::weak_ptr<Node> weakGroupNode = groupNode;
+    const std::weak_ptr<Node> weakInner = inner;
+    group.reset();
+    inner.reset();
+    {
+        Node::PythonCallbackScope callback; // as from a Python callback: the destruction is deferred
+        groupNode->destroyNode(false /*blockingDestroy*/, false /*autoReconnect*/);
+    }
+    ASSERT_TRUE( groupNode->getEffectInstance() ) << "the destruction was not deferred";
+    EXPECT_TRUE( isInProject(project, groupNode) );
+    // as the close of the project at the exit of NatronRenderer -t (Project::reset(true, true)), with no event loop
+    // meanwhile, so that no signal of the watcher is delivered: the blocking destruction of all the nodes
+    project->clearNodesBlocking();
+    EXPECT_FALSE( groupNode->getEffectInstance() );
+    EXPECT_FALSE( isInProject(project, groupNode) );
+    groupNode.reset();
+    EXPECT_TRUE( weakGroupNode.expired() ) << "the group and its watcher still hold each other";
+    EXPECT_TRUE( weakInner.expired() ) << "the node in the group is still alive";
+    // a signal that the watcher queued meanwhile went with the group
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
 }

@@ -43,6 +43,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <QCoreApplication>
@@ -66,6 +67,7 @@
 #include "Engine/Project.h"
 #include "Engine/RenderStats.h"
 #include "Engine/Settings.h"
+#include "Engine/TLSHolder.h"
 #include "Engine/TimeLine.h"
 #include "Engine/ViewerInstance.h"
 #include "Engine/ViewerInstancePrivate.h"
@@ -1460,4 +1462,265 @@ TEST(ViewerPlayback, EngineDestroyedWhilePlayingAndRenderingTheCurrentFrame)
         engine.reset(); // also disconnects frameRendered
     }
     app->getTimeLine()->seekFrame(previousTime, false, NULL, eTimelineChangeReasonOtherSeek);
+}
+
+namespace {
+// Generator -> OverlayDrag, whose render takes 1.5 s, -> Viewer: the Viewer's current-frame render is still in
+// OverlayDrag's render while the test quits the Viewer's render engine
+class SlowCurrentFrame
+{
+public:
+    explicit SlowCurrentFrame(const AppInstancePtr& app)
+        : generator( nodes.create(kNatronTestPluginGenerator) )
+        , slow( nodes.create(kNatronTestPluginOverlayDrag) )
+    {
+        if (!generator || !slow) {
+            return;
+        }
+        slow->connectInput(generator, 0);
+        KnobIntPtr delay = std::dynamic_pointer_cast<KnobInt>( slow->getKnobByName("delay") );
+        if (delay) {
+            delay->setValue(1500);
+        }
+        viewer.reset( new TestViewer(app, slow) );
+    }
+
+    SlowCurrentFrame(const SlowCurrentFrame&) = delete;
+    SlowCurrentFrame& operator=(const SlowCurrentFrame&) = delete;
+
+    ~SlowCurrentFrame()
+    {
+        // the renders of a failed test end first: OverlayDrag is destroyed with the nodes
+        waitWhileRendering();
+        viewer.reset();
+    }
+
+    bool isValid() const { return viewer && viewer->isValid(); }
+
+    RenderEnginePtr engine() const
+    {
+        OutputEffectInstancePtr output = std::dynamic_pointer_cast<OutputEffectInstance>( viewer->viewer()->getNode()->getEffectInstance() );
+
+        return output ? output->getRenderEngine() : RenderEnginePtr();
+    }
+
+    // a Viewer render of the current frame, once it is in OverlayDrag's render (false if it didn't get there)
+    bool startRender()
+    {
+        engine()->renderCurrentFrameNotAsPlayback(false, true);
+
+        return waitFor([this]() { return slow->isNodeRendering(); });
+    }
+
+    // false if pred is still false after 10 s. Without processEvents, no event can ask for a render meanwhile.
+    static bool waitFor(const std::function<bool()>& pred,
+                        bool processEvents = true)
+    {
+        QElapsedTimer timer;
+        timer.start();
+        while ( !pred() && (timer.elapsed() < 10000) ) {
+            if (processEvents) {
+                QCoreApplication::processEvents();
+            }
+            QThread::msleep(1);
+        }
+
+        return pred();
+    }
+
+    void waitWhileRendering()
+    {
+        waitFor([this]() { return !slow || !slow->isNodeRendering(); });
+    }
+
+    NatronTest::NodeScope nodes;
+    NodePtr generator;
+    NodePtr slow;
+    std::unique_ptr<TestViewer> viewer;
+};
+} // anon namespace
+
+// The non-blocking quit of natron.quit() and of the end of a script (RenderEngine::quitEngine(true), through
+// Node::quitAnyProcessing_non_blocking()) stops the Viewer's current-frame scheduler thread at once, while its render
+// on the global thread pool (or its backup thread) goes on. Until that render ends, the engine has threads alive:
+// otherwise Node::areAllProcessingThreadsQuit() let the Viewer node be destroyed without waiting for it.
+TEST(ViewerPlayback, CurrentFrameRenderKeepsTheEngineAliveAfterTheQuit)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginOverlayDrag }) ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    SlowCurrentFrame graph(app);
+    ASSERT_TRUE( graph.isValid() );
+    RenderEnginePtr engine = graph.engine();
+    ASSERT_TRUE( bool(engine) );
+    ASSERT_TRUE( graph.startRender() ) << "the Viewer's render did not reach OverlayDrag's render";
+
+    engine->quitEngine(true);
+    // Until the render ends, the engine has threads alive. The wait processes no events: only the main thread, which
+    // runs it, starts renders (renderCurrentFrame()), and the quit allows restarts, which would keep the scheduler
+    // thread alive (idle) after the render.
+    bool renderWithoutThreads = false;
+    EXPECT_TRUE( SlowCurrentFrame::waitFor([&engine, &graph, &renderWithoutThreads]() {
+        const bool alive = engine->hasThreadsAlive();
+        const bool rendering = graph.slow->isNodeRendering();
+        if (rendering && !alive) {
+            renderWithoutThreads = true;
+        }
+
+        return !rendering;
+    }, false) ) << "the render did not end";
+    EXPECT_FALSE(renderWithoutThreads) << "the engine had no threads alive while its render ran";
+}
+
+// After that quit, the blocking quit that does not allow restarts (Node::quitAnyProcessing_blocking(false), when the
+// project closes or the node is destroyed) found the scheduler thread stopped: it neither stopped the restarts
+// (GenericSchedulerThread::quitThread()) nor did renderCurrentFrame() check that its request was refused. A render
+// asked for then (e.g. by a parameter change while the project closes) started on the global thread pool, after the
+// waits for the renders.
+TEST(ViewerPlayback, NoCurrentFrameRenderAfterTheQuitWithoutRestarts)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginOverlayDrag }) ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    SlowCurrentFrame graph(app);
+    ASSERT_TRUE( graph.isValid() );
+    RenderEnginePtr engine = graph.engine();
+    ASSERT_TRUE( bool(engine) );
+    ASSERT_TRUE( graph.startRender() ) << "the Viewer's render did not reach OverlayDrag's render";
+
+    // as at exit: the quit that allows restarts, then the blocking one that doesn't
+    engine->quitEngine(true);
+    {
+        NatronTest::Watchdog watchdog("ViewerPlayback.NoCurrentFrameRenderAfterTheQuitWithoutRestarts: the first wait");
+        engine->waitForEngineToQuit_enforce_blocking();
+    }
+    ASSERT_FALSE( engine->hasThreadsAlive() );
+    engine->quitEngine(false);
+    {
+        NatronTest::Watchdog watchdog("ViewerPlayback.NoCurrentFrameRenderAfterTheQuitWithoutRestarts: the second wait");
+        engine->waitForEngineToQuit_enforce_blocking();
+    }
+
+    // a new value, so that the render is not the cached image of the first one
+    KnobIntPtr delay = std::dynamic_pointer_cast<KnobInt>( graph.slow->getKnobByName("delay") );
+    ASSERT_TRUE( bool(delay) );
+    delay->setValue(1600);
+    engine->renderCurrentFrameNotAsPlayback(false, true);
+    EXPECT_FALSE( graph.slow->isNodeRendering() ) << "a render started after the quit without restarts";
+    EXPECT_FALSE( engine->hasThreadsAlive() ) << "a thread started after the quit without restarts";
+}
+
+namespace {
+#define kGILWaitSource "net.natron.test.GILWaitSource"
+
+// The number of render threads of the preferences (Settings::getNumberOfThreads()) during the test, restored at its end
+class NumberOfThreads
+{
+public:
+    explicit NumberOfThreads(int n)
+        : _previous( appPTR->getCurrentSettings()->getNumberOfThreads() )
+    {
+        appPTR->getCurrentSettings()->setNumberOfThreads(n);
+    }
+
+    NumberOfThreads(const NumberOfThreads&) = delete;
+    NumberOfThreads& operator=(const NumberOfThreads&) = delete;
+
+    ~NumberOfThreads()
+    {
+        appPTR->getCurrentSettings()->setNumberOfThreads(_previous);
+    }
+
+private:
+    const int _previous;
+};
+
+// Destroys a node at the end of the test, also when an ASSERT_* returns early, so that no node with a Python expression
+// stays in the shared project (E.19)
+class DestroyedAtEnd
+{
+public:
+    explicit DestroyedAtEnd(const NodePtr& node)
+        : _node(node)
+    {
+    }
+
+    DestroyedAtEnd(const DestroyedAtEnd&) = delete;
+    DestroyedAtEnd& operator=(const DestroyedAtEnd&) = delete;
+
+    ~DestroyedAtEnd()
+    {
+        if (_node) {
+            _node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+        }
+    }
+
+private:
+    const NodePtr _node;
+};
+} // anon namespace
+
+// With multi-threading off (-1 render threads in the preferences; 0 is the automatic number), the Viewer renders the
+// current frame on the main thread (ViewerCurrentFrameRequestScheduler::renderCurrentFrame()), which holds the Python
+// GIL when a script triggered the render. Another thread renders the Viewer's input, an InstanceSafe plug-in, at another frame: it holds the input's
+// render lock and needs the GIL to read a parameter with a Python expression (net.natron.test.GILWaitSource, see
+// Tests/OfxTestPlugin/NatronTestPluginGILWait.cpp). The Viewer's render waits for that lock: it held the GIL
+// meanwhile, and both threads waited for each other (#2700). The watchdog ends the test program after 60 s.
+TEST(ViewerPlayback, CurrentFrameRenderedOnTheMainThreadLetsOtherThreadsTakeTheGIL)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kGILWaitSource }) ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    NodePtr source = NatronTestPlugin::createNode(kGILWaitSource);
+    ASSERT_TRUE( bool(source) );
+    DestroyedAtEnd destroySource(source);
+    KnobDoublePtr value = std::dynamic_pointer_cast<KnobDouble>( source->getKnobByName("value") );
+    ASSERT_TRUE( bool(value) );
+    value->setExpression(0, "frame * 2", false /*hasRetVariable*/, true /*failIfInvalid*/);
+    // the Viewer must render another frame than the other thread, and both must render; before the Viewer exists, so
+    // that the seek renders nothing
+    const SequenceTime previousTime = app->getTimeLine()->currentFrame();
+    app->getTimeLine()->seekFrame(10, false, NULL, eTimelineChangeReasonOtherSeek);
+    {
+        TestViewer viewer(app, source);
+        ASSERT_TRUE( viewer.isValid() );
+        RenderEnginePtr engine = viewer.viewer()->getRenderEngine();
+        ASSERT_TRUE( bool(engine) );
+        NumberOfThreads noMultiThreading(-1);
+        appPTR->clearAllCaches();
+
+        const int sourceRenders = NatronTestPlugin::counter("GILWait.sourceRender");
+        NatronTestPlugin::setCounter("GILWait.go", 0);
+        NatronTestPlugin::setCounter("GILWait.inRender", 0);
+        NatronTestPlugin::setCounter("GILWait.holdRender", 1);
+        {
+            NatronTest::Watchdog watchdog("ViewerPlayback.CurrentFrameRenderedOnTheMainThreadLetsOtherThreadsTakeTheGIL");
+            std::atomic<bool> rendered(false);
+            std::unique_ptr<NatronTest::JoiningThread> renderThread( new NatronTest::JoiningThread([&source, &rendered]() {
+                rendered = bool( NatronTestPlugin::renderFrame(source, 50.) );
+                // as Natron's render threads do: no thread-local data stays keyed by this thread once it has exited
+                appPTR->getAppTLS()->cleanupTLSForThread();
+            }) );
+            for (int i = 0; i < 2000 && NatronTestPlugin::counter("GILWait.inRender") == 0; ++i) {
+                std::this_thread::sleep_for( std::chrono::milliseconds(10) );
+            }
+            EXPECT_EQ( 1, NatronTestPlugin::counter("GILWait.inRender") ) << "the render on the other thread did not start";
+            {
+                PythonGILLocker pgl; // the script runs
+                NatronTestPlugin::setCounter("GILWait.go", 1); // the other render now waits for the GIL
+                engine->renderCurrentFrameNotAsPlayback(false, true);
+            }
+            renderThread.reset(); // join
+            EXPECT_TRUE(rendered);
+        }
+        EXPECT_EQ( sourceRenders + 2, NatronTestPlugin::counter("GILWait.sourceRender") ) << "the Viewer did not render its input";
+    }
+    app->getTimeLine()->seekFrame(previousTime, false, NULL, eTimelineChangeReasonOtherSeek);
+    EXPECT_FALSE( PyGILState_Check() );
 }

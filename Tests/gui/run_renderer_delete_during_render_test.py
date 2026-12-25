@@ -37,6 +37,20 @@ render stops, and its next render callback failed ("Failed to run callback", an 
 callback waits until the deletion is done, so that the next callbacks (afterFrameRender, then afterRender, which runs
 when the render stops) always come after it. The render is aborted now: its callbacks don't run once the node is
 deleted.
+A fourth run puts the three nodes in a Group and deletes the Group while a second app.render() of the same Write, from
+another Python thread, waits in the Write's queue (the case checks that it is still waiting before the deletion). The
+deletion quits the Write's render without restarts. The end of the first render then launches the queued one
+(DefaultScheduler::endRender()), which the render engine refuses: the refused render must release its
+app.render(), which waited forever before.
+A fifth run calls natron.quit() from the afterFrameRender callback of the first render, while a second app.render() of
+the Write waits in its queue. The quit stops the render without waiting, and allows restarts: the end of the first
+render launches the queued one while the Write's thread stops, which accepts it, to run once the stop is over. The
+afterRender callback, which runs after that launch, holds the stop until the script is about to call app.closeProject(),
+and 3 s more (the case fails if the close doesn't come within 30 s). The close's blocking quit forbids restarts and
+cancels that start: the cancelled render must release its app.render(), which waited forever before (and Python's
+shutdown with it, since it waits for the script's threads). The exit's own
+blocking quit can't test this: it comes after Python's shutdown, which waits for the second render, so the render
+restarts and runs.
 
 Exit status: 0 on success, 1 on failure (also when the test plug-in is not in /path/to/test/OfxPlugins).
 --debugger runs NatronRenderer under natron-lldb.sh, or set NATRON_TEST_WRAPPER (see natronrunner.py).
@@ -49,34 +63,54 @@ import tempfile
 
 import natronrunner
 
-CASE_TIMEOUT = 120  # seconds per NatronRenderer run: the 3 runs (plus 10 s grace each) must fit in the ctest TIMEOUT
+CASE_TIMEOUT = 120  # seconds per NatronRenderer run: the 5 runs (plus 10 s grace each) must fit in the ctest TIMEOUT
 FRAMES = 200
 
 SCRIPT = """
 import os
 import sys
 import threading
+import time
 import __main__
 from NatronEngine import natron
 OUT = %(out)r
-gen = app.createNode("net.natron.test.Generator")
-fetch = app.createNode("net.natron.test.ClipGetImage")
+group = app.createNode("fr.inria.built-in.Group") if %(in_group)r else None
+gen = app.createNode("net.natron.test.Generator", -1, group)
+fetch = app.createNode("net.natron.test.ClipGetImage", -1, group)
 fetch.connectInput(0, gen)
 # the test writer, for its file extension
-write = app.createWriter(os.path.join(OUT, "frame_####.natrontestversion"))
+write = app.createWriter(os.path.join(OUT, "frame_####.natrontestversion"), group)
 write.connectInput(0, fetch)
 middle = threading.Event()
 deleted_event = threading.Event()
+queued_event = threading.Event()
+quit_event = threading.Event()
+stopping_event = threading.Event()
+closing_event = threading.Event()
 def afterFrame(frame, thisNode, app):
     if frame == %(middle)d:
         middle.set()
-        if %(wait)r:
+        if %(wait)r == "deleted":
             # the render goes on once the node is deleted, so that its next callback comes after the deletion
             deleted_event.wait(30)
+        elif %(wait)r in ("queued", "quit"):
+            # the render goes on once the second render is queued, so that the deletion or the quit comes while it runs
+            queued_event.wait(30)
+        if %(wait)r == "quit":
+            natron.quit()
+            quit_event.set()
 __main__.afterFrame = afterFrame
 write.getParam("afterFrameRender").set("afterFrame")
+first_render_ended = threading.Event()
 def afterRender(aborted, thisNode, app):
-    pass
+    if %(wait)r == "quit" and quit_event.is_set() and not first_render_ended.is_set():
+        # the first render's, after the quit: the next queued render is launched, and the Write's thread is stopping
+        first_render_ended.set()
+        stopping_event.set()
+        # the stop lasts until the close's blocking quit has had the time to reach the Write's thread
+        if closing_event.wait(30):
+            time.sleep(3)
+            sys.stdout.write("the close came while the render stopped\\n"); sys.stdout.flush()
 __main__.afterRender = afterRender
 # it runs when the render stops, also after the deletion of the Write node
 write.getParam("afterRender").set("afterRender")
@@ -85,20 +119,50 @@ write.getParam("afterRender").set("afterRender")
 render = threading.Thread(target=lambda: app.render(write, 1, %(frames)d))
 render.start()
 deleted = middle.wait(60)
-if deleted:
+second = None
+if deleted and %(wait)r in ("queued", "quit"):
+    # a second render of the same Write, queued behind the first one (OutputEffectInstance::renderFullSequence())
+    second = threading.Thread(target=lambda: app.render(write, 1, %(frames)d))
+    second.start()
+    # app.render() doesn't return before the render is done or refused: still alive, it waits in the queue
+    second.join(1)
+    if second.is_alive():
+        sys.stdout.write("second render queued\\n"); sys.stdout.flush()
+    queued_event.set()
+if %(wait)r == "quit":
+    if quit_event.wait(30):
+        sys.stdout.write("quit requested\\n"); sys.stdout.flush()
+    # while the Write's thread stops, with the next render accepted: the blocking quit of the close cancels it
+    if stopping_event.wait(30):
+        closing_event.set()
+        app.closeProject()
+        sys.stdout.write("project closed while the render stopped\\n"); sys.stdout.flush()
+        if second is not None:
+            second.join(30)
+            if not second.is_alive():
+                sys.stdout.write("second render returned\\n"); sys.stdout.flush()
+elif deleted:
     %(victim)s.destroy(True)
     deleted_event.set()
     sys.stdout.write("deleted during the render\\n"); sys.stdout.flush()
-render.join()
-sys.stdout.write("render returned, deleted: %%s\\n" %% deleted); sys.stdout.flush()
+if %(wait)r != "quit":
+    render.join()
+    sys.stdout.write("render returned, deleted: %%s\\n" %% deleted); sys.stdout.flush()
+    if second is not None:
+        second.join()
+        sys.stdout.write("second render returned\\n"); sys.stdout.flush()
 """
 
 CASES = [
-    # (name, node deleted, its afterFrameRender callback waits for the deletion, script ending, expected exit status)
-    ("the script ends", "fetch", False, "", 0),
-    ("sys.exit() after the render", "fetch", False, "sys.exit(3)\n", 3),
+    # (name, node deleted, the nodes are in a Group, what its afterFrameRender callback waits for at the middle frame
+    #  (None, "deleted": the deletion, "queued": a second render queued, "quit": a second render queued, then
+    #  natron.quit() and app.closeProject()), script ending, expected exit status)
+    ("the script ends", "fetch", False, None, "", 0),
+    ("sys.exit() after the render", "fetch", False, None, "sys.exit(3)\n", 3),
     # sys.exit(): with the script's Write node gone, NatronRenderer would then fail to render the project's writers
-    ("the Write node is deleted", "write", True, "sys.exit(0)\n", 0),
+    ("the Write node is deleted", "write", False, "deleted", "sys.exit(0)\n", 0),
+    ("the Group of the Write is deleted with a render queued", "group", True, "queued", "sys.exit(0)\n", 0),
+    ("natron.quit() then app.closeProject() with a render queued", None, False, "quit", "", 0),
 ]
 
 
@@ -130,13 +194,13 @@ def check_log(log_path):
 
 
 def run_case(renderer, cmd_wrapper, plugin_dir, out_dir, index, case):
-    name, victim, wait, ending, expected_status = case
+    name, victim, in_group, wait, ending, expected_status = case
     frames_dir = os.path.join(out_dir, "frames_%d" % index)
     os.makedirs(frames_dir)
     script = os.path.join(out_dir, "delete_during_render_%d.py" % index)
     with open(script, "w") as f:
         f.write(SCRIPT % {"out": frames_dir, "middle": FRAMES // 2, "frames": FRAMES, "victim": victim,
-                             "wait": wait} + ending)
+                             "wait": wait, "in_group": in_group} + ending)
     log_path = os.path.join(out_dir, "actions_%d.log" % index)
     env = natronrunner.natron_env(out_dir, OFX_PLUGIN_PATH=plugin_dir, NATRON_TEST_PLUGIN_ACTION_LOG=log_path,
                                   NATRON_DISK_CACHE_PATH=os.path.join(out_dir, "cache_%d" % index))
@@ -149,8 +213,22 @@ def run_case(renderer, cmd_wrapper, plugin_dir, out_dir, index, case):
         return False
     print("NatronRenderer exited with status %d" % status)
     ok = True
-    if "deleted during the render" not in out or "render returned, deleted: True" not in out:
+    if wait == "quit":
+        if "quit requested" not in out:
+            print("FAILED (%s): natron.quit() was not called during the render" % name)
+            ok = False
+        if "project closed while the render stopped" not in out or "the close came while the render stopped" not in out:
+            print("FAILED (%s): the project was not closed while the render stopped" % name)
+            ok = False
+    elif "deleted during the render" not in out or "render returned, deleted: True" not in out:
         print("FAILED (%s): the node was not deleted during the render" % name)
+        ok = False
+    if wait in ("queued", "quit") and "second render queued" not in out:
+        # it returned at once: it was not queued, and the case tested nothing
+        print("FAILED (%s): the second render was not waiting in the queue" % name)
+        ok = False
+    if wait in ("queued", "quit") and "second render returned" not in out:
+        print("FAILED (%s): the queued render did not return" % name)
         ok = False
     if status != expected_status:
         print("FAILED (%s): the exit status should be %d" % (name, expected_status))

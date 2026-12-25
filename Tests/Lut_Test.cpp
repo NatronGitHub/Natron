@@ -26,7 +26,10 @@
 #include "Global/Macros.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <functional>
 #include <cstdlib>
 #include <regex>
@@ -34,6 +37,7 @@
 
 #include <gtest/gtest.h>
 
+#include "Global/FloatingPointExceptions.h"
 #include "Engine/Lut.h"
 #include "Gui/Shaders.h"
 
@@ -149,4 +153,56 @@ TEST(Lut, ShaderMakesNegativeValuesZero)
         EXPECT_EQ( 0.f, lut->toColorSpaceFloatFromLinearFloat(-0.5f) );
     }
     EXPECT_EQ( 0, Color::floatToInt<256>(-0.5f) ); // Linear
+}
+
+// The Debug configuration traps division by zero, invalid and overflow on the render threads (RenderThreadTask::run()),
+// where a viewer fills its LUT (ViewerInstance::lutFromColorspace(), Lut::fillTables()). Every LUT's curves are computed
+// here under that trapping, at the values with which fillTables() computes them: a trapped exception ends the test
+// program with SIGFPE. Clang at -O1 computed the v * 12.92f of to_func_srgb() for the negative values too, which
+// overflows below -2.6e37, until the Debug configuration used -ffp-exception-behavior=maytrap (CMakeLists.txt); the
+// AlexaV3LogC, S-Log and V-Log curves overflowed for the largest floats with every compiler (toFiniteFloat() in
+// Lut.cpp) (#3238).
+TEST(Lut, CurvesRaiseNoTrappedFloatingPointException)
+{
+#ifndef DEBUG
+    GTEST_SKIP() << "only the Debug configuration traps floating point exceptions";
+#else
+    using boost_adaptbx::floating_point::exception_trapping;
+    exception_trapping trap(exception_trapping::division_by_zero | exception_trapping::invalid | exception_trapping::overflow);
+    if ( !boost_adaptbx::floating_point::is_overflow_trapped() ) {
+        GTEST_SKIP() << "floating point exceptions are not trapped on this platform (Global/FloatingPointExceptions.h)";
+    }
+    const Color::Lut* luts[] = {
+        Color::LutManager::sRGBLut(), Color::LutManager::Rec709Lut(), Color::LutManager::BT1886Lut(),
+        Color::LutManager::CineonLut(), Color::LutManager::Gamma1_8Lut(), Color::LutManager::Gamma2_2Lut(),
+        Color::LutManager::PanalogLut(), Color::LutManager::ViperLogLut(), Color::LutManager::REDLogLut(),
+        Color::LutManager::AlexaV3LogCLut(), Color::LutManager::SLog1Lut(), Color::LutManager::SLog2Lut(),
+        Color::LutManager::SLog3Lut(), Color::LutManager::VLogLut(),
+    };
+    for (const Color::Lut * lut : luts) {
+        // the trapping already turns an invalid operation (the source of a NaN) into SIGFPE
+        int nans = 0;
+        // the values of index_to_float() in Lut.cpp: the middle of the floats with each 16 high bits, the largest finite
+        // float for the infinities and NaNs, 0 for the zeros and the denormals
+        for (std::uint32_t i = 0; i < 0x10000; ++i) {
+            float v;
+            if ( (i < 0x80) || ( (i >= 0x8000) && (i < 0x8080) ) ) {
+                v = 0.f;
+            } else if ( (i >= 0x7f80) && (i < 0x8000) ) {
+                v = FLT_MAX;
+            } else if (i >= 0xff80) {
+                v = -FLT_MAX;
+            } else {
+                const std::uint32_t bits = (i << 16) | 0x8000U;
+                std::memcpy( &v, &bits, sizeof(v) );
+            }
+            nans += std::isnan( lut->toColorSpaceFloatFromLinearFloat(v) ) ? 1 : 0;
+        }
+        for (int b = 0; b < 256; ++b) {
+            nans += std::isnan( lut->fromColorSpaceFloatToLinearFloat( Color::intToFloat<256>(b) ) ) ? 1 : 0;
+        }
+        EXPECT_EQ(0, nans) << lut->getName();
+        lut->validate();
+    }
+#endif
 }

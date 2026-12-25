@@ -89,6 +89,7 @@
 #include "Gui/GuiApplicationManager.h" // isGuiTestNoFocus()
 #include "Gui/NodeGraph.h"
 #include "Gui/NodeGui.h"
+#include "Gui/PanelWidget.h"
 #include "Gui/TimeLineGui.h"
 #include "Gui/QtEnumConvert.h"
 #include "Gui/SpinBox.h" // KnobSpinBox::endKeptEdits()
@@ -2753,6 +2754,27 @@ holdQuitAfterGuiClosing(bool afterProjectReset)
     QEventLoop loop;
     QTimer::singleShot( state().quitHoldMs, &loop, &QEventLoop::quit );
     loop.exec();
+}
+
+void
+checkPanelsAtGuiClosing(const Gui* gui)
+{
+    if ( !gui || !appPTR || !appPTR->isTestMode() ) {
+        return;
+    }
+    const RegisteredTabs& tabs = gui->getRegisteredTabs();
+    bool failed = false;
+    for (RegisteredTabs::const_iterator it = tabs.begin(); it != tabs.end(); ++it) {
+        if ( it->second.first && it->second.first->getGui() ) {
+            std::cout << "NatronGuiTest: FAIL: the panel " << it->first << " still has the Gui once it is closing"
+                      << std::endl;
+            failed = true;
+        }
+    }
+    if (failed) {
+        // once, whatever the test's own status (a skip included)
+        appPTR->requestQuit(1);
+    }
 }
 
 void

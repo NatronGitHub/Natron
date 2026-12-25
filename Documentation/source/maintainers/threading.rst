@@ -578,13 +578,58 @@ Moving work to the main thread
   ``waitForThreadToQuit_enforce_blocking()`` or
   ``waitForAbortToComplete_enforce_blocking()`` runs the pending request
   itself, and the queued signal, when it comes, finds nothing to do. The wait
-  in ``stopThreadBeforeDestruction()`` drops the request instead, since the
-  object it works on (the viewer, for a Viewer's scheduler) may be the one
-  being destroyed: ``requestExecutionOnMainThread()`` then returns false, and
-  the scheduler stops (a playback ends; the current-frame renderer drops its
-  frame). **Known not to work**: a wait for a scheduler thread from inside
-  that thread's own ``executeOnMainThread()`` still deadlocks; no caller does
-  it.
+  in ``stopThreadBeforeDestruction()`` of a running thread drops the request
+  instead, since the object it works on (the viewer, for a Viewer's scheduler)
+  may be the one being destroyed: ``requestExecutionOnMainThread()`` then
+  returns false, and the scheduler stops (a playback ends; the current-frame
+  renderer drops its frame). A thread that is stopping (see the next item)
+  makes no request, which ``requestExecutionOnMainThread()`` asserts:
+  ``stopThreadBeforeDestruction()`` only joins it. **Known not to work**: a
+  wait for a scheduler thread from inside that thread's own
+  ``executeOnMainThread()`` still deadlocks; no caller does it.
+- **The life of a scheduler thread.** A ``GenericSchedulerThread`` starts
+  with its first task (``startTask()``). Until it takes that task its state is
+  stopped, as after ``run()`` returns, but it already calls the virtual
+  functions of its object: a wait for the quit of a thread that was asked to
+  quit while it started waits for it and joins it, as does
+  ``stopThreadBeforeDestruction()``. It runs tasks until
+  ``resolveState()`` tells its subclass to stop, after an abort or a quit
+  (``quitThread()``). The thread is then *stopping*: it is still running, but
+  its subclass finishes (an ``OutputSchedulerThread`` waits for its render
+  threads and runs the render's end: the ``afterRender`` callback, and the next
+  queued render of a Write node) before ``run()`` returns.
+
+  - A task started in that window is not lost and doesn't wait for the stop:
+    ``startTask()`` queues it, returns at once, and ``run()`` goes on with it
+    instead of returning (the thread *restarts in place*). A wait for the quit
+    then ends without joining the thread. Once ``run()`` has decided to
+    return, ``startTask()`` waits for it, then starts the thread again.
+  - A quit on a stopping thread cancels the task queued meanwhile, as a
+    quit drops the queued tasks of a running thread (those started while an
+    abort was pending included), and the subclass is told
+    of every task that ``startTask()`` had accepted and that a quit drops
+    (``onQueuedTasksDropped()``): a Write's scheduler releases the blocking
+    callers of its queued renders there, such as the next ``app.render()``,
+    which the end of the previous render launched as a quit stopped the
+    thread. ``quitThread(false)``, a quit without restarts (its owner is
+    going away: the project closes, a node or a group is destroyed), forbids
+    every later start, also of a thread that has already stopped or is
+    stopping, and passes the quit on to the subclass (``onQuitRequested()``:
+    a Viewer's scheduler quits its backup thread there).
+    ``Node::quitAnyProcessing_blocking(false)`` is the form to use before a
+    node is deleted: ``NodeCollection::clearNodesBlocking()`` uses it for the
+    nodes of a project or a group it deletes. A Write render that the engine
+    then refuses releases its blocking caller (``app.render()``) as if it had
+    ended.
+  - A wait for a stopping thread waits until ``run()`` returns or restarts
+    in place, also once its state is stopped: the end of ``run()`` may still
+    call the subclass (``onQueuedTasksDropped()``).
+  - A wait for a thread that has already stopped still calls the subclass's
+    ``onWaitForThreadToQuit()``: the current-frame scheduler of a Viewer waits
+    there for its renders on the global thread pool, which outlive the
+    scheduler thread, and for its backup thread.
+    ``RenderEngine::hasThreadsAlive()`` counts those renders too, so that
+    ``Node::destroyNode()`` doesn't skip the blocking quit while one runs.
 - **Python graph edits.** The Python functions that edit the graph
   (``app.createNode()``, ``Effect.destroy()``, ``connectInput()``,
   ``setScriptName()``, ``setLabel()``, the selection and copy and paste of
@@ -1005,8 +1050,11 @@ the order is:
 - **The cache**: ``Cache``'s ``_lock`` before ``CacheCleanerThread``'s
   ``_requestQueueMutex`` (``Cache.h``); in ``CacheCleanerThread`` and
   ``DeleterThread``, ``mustQuitMutex`` before the queue's mutex.
-- **Schedulers**: ``GenericSchedulerThread``'s ``enqueuedTasksMutex``, then
-  ``abortRequestedMutex``, then ``threadStateMutex``
+- **Schedulers**: ``GenericSchedulerThread``'s ``mustQuitMutex``, then
+  ``enqueuedTasksMutex``, then ``abortRequestedMutex``, then
+  ``threadStateMutex``; ``startRequestsMutex`` is taken inside
+  ``mustQuitMutex``, and ``executingOnMainThreadMutex`` inside
+  ``mustQuitMutex`` and ``abortRequestedMutex``
   (``GenericSchedulerThread.cpp``).
 
 .. _maint-gil:
@@ -1034,8 +1082,8 @@ main thread too takes it with a ``PythonGILLocker`` before it calls Python.
   ``OfxClipInstance::getInputImageInternal()``, ``OfxHost::multiThread()``,
   ``OfxHost::mutexLock()``, ``OfxEffectInstance::onMetadataRefreshed()``,
   ``OpenGLActionContext``, ``AppInstance::startWritersRendering()`` (and the
-  Python ``app.render()``) and
-  ``Project::quitAnyProcessingForAllNodes_blocking()``. See `CP.21
+  Python ``app.render()``), ``Project::quitAnyProcessingForAllNodes_blocking()``
+  and ``NodeCollection::clearNodesBlocking()``. See `CP.21
   <https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-lock>`_
   and `CP.22
   <https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-unknown>`_.

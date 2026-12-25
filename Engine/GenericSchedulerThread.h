@@ -147,8 +147,10 @@ public:
      * @brief Requests the thread to finish its execution.
      * @param allowRestarts, if true, this object may be used again. If false this
      * object will no longer be usable.
-     * Note: this function is not blocking and the thread may still be running when returning this function,
-     * @returns false if the thread was not running, true otherwise.
+     * Note: this function is not blocking and the thread may still be running when returning this function.
+     * Without allowRestarts, no task starts the thread again (startTask() returns false), even if it was not running,
+     * or if a quit that allowed restarts is still pending.
+     * @returns false if the thread was not running (or was already leaving run() after an earlier quit), true otherwise.
      **/
     bool quitThread(bool allowRestarts);
 
@@ -159,7 +161,7 @@ public:
 
     /**
      * @brief Blocks the calling thread until
-     * the thread associated with this object has finished execution (i.e. when it returns from run()). This function will return true if the thread has finished. It also returns true if the thread has not been started yet.
+     * the thread associated with this object has finished execution (i.e. when it returns from run()). This function will return true if the thread has finished, or has restarted in place with a task started while it stopped (a quit that allowed restarts), or is running with no quit pending (it is not joined then). If the thread was not running (it had already stopped, or was never started), it returns false, after calling onWaitForThreadToQuit().
      * This function may NOT be called on the main-thread, because we may deadlock if executeOnMainThread is called OR block the UI. If called on the main-thread, false will be returned.
      * Rather, if you are on the main-thread, call waitForThreadToQuitQueued_main_thread() or use a GenericSchedulerThreadWatcher to perform the wait and let it notify you with a signal when the operation is done.
      **/
@@ -291,8 +293,9 @@ protected:
      * @brief Stops the thread and waits for it: the destructor of each most-derived class calls it first. The running
      * thread calls the virtual functions of this object (tasksQueueBehaviour(), threadLoopOnce()), and in
      * ~GenericSchedulerThread() the object is no longer of its class, and the members of its class are destroyed.
-     * On the main thread, it drops the request of a thread that waits in requestExecutionOnMainThread() (what
-     * executeOnMainThread() works on may be gone), where waitForThreadToQuit_enforce_blocking() runs it.
+     * On the main thread, it drops the request of a running thread that waits in requestExecutionOnMainThread() (what
+     * executeOnMainThread() works on may be gone), where waitForThreadToQuit_enforce_blocking() runs it. A thread that
+     * is stopping (resolveState() returned eThreadStateStopped) makes no such request: it is joined.
      **/
     void stopThreadBeforeDestruction();
 
@@ -312,12 +315,25 @@ protected:
     virtual void onQuitRequested(bool /*allowRestarts*/) {}
 
     /**
+     * @brief Called, without the thread's locks, when a quit drops tasks that startTask() had accepted: the queued tasks
+     * of a running thread, those started while an abort was pending included (quitThread()), the task queued while the
+     * thread was stopping (quitThread() cancels the restart), or the tasks queued while an abort was pending when the
+     * thread stops (run()). None of them will run: a subclass whose callers wait for the end of a task they started
+     * releases them here (OutputSchedulerThread). It runs on the thread that calls quitThread() (any thread, the
+     * scheduler thread included) or on the scheduler thread (run()), and two calls may overlap: an override must be
+     * thread-safe. From ~GenericSchedulerThread() it is the base's no-op: the leaf destructor stops the thread before.
+     * clearQueuedTasks() doesn't call it: its callers know what they drop.
+     **/
+    virtual void onQueuedTasksDropped() {}
+
+    /**
      * @brief Called when we successfully waited for an abort to be processed. This can be used to wait for extra threads
      **/
     virtual void onWaitForAbortCompleted() {}
 
     /**
-     * @brief Called when we successfully waited for the thread to exit the run function. This can be used to wait for extra threads
+     * @brief Called when we successfully waited for the thread to exit the run function, or when a wait for it found it
+     * already stopped (that wait returns false). This can be used to wait for extra threads
      **/
     virtual void onWaitForThreadToQuit() {}
 
@@ -326,6 +342,8 @@ protected:
      * @return The state of the thread. By default should be eThreadStateActive. If threadLoopOnce might be long, you can periodically check
      * resolveState() to figure out if the user aborted the computation or not, in which case you need to return the value it returned.
      * Returning eThreadStateIdle is allowed: the task ended, and run() skips its last resolveState() check for it.
+     * Once resolveState() has returned eThreadStateStopped, threadLoopOnce() must return eThreadStateStopped: the quit is
+     * consumed, and a thread that went on would be reached by no quit any more.
      **/
     virtual ThreadStateEnum threadLoopOnce(const GenericThreadStartArgsPtr& inArgs) = 0;
 
@@ -346,7 +364,9 @@ protected:
      * returns true), or when stopThreadBeforeDestruction(), called on the main thread, dropped the request (false: the
      * object is being destroyed, the thread must stop at once).
      * You may only call this function from this thread, i.e: the thread that is running the run() function.
-     * You may only call this function whilst the thread state is eThreadStateActive
+     * You may only call this function whilst the thread state is eThreadStateActive, and not once resolveState() has
+     * returned eThreadStateStopped (stopThreadBeforeDestruction() joins a stopping thread without running or dropping
+     * the request: asserted).
      **/
     bool requestExecutionOnMainThread(const GenericThreadExecOnMainThreadArgsPtr& inArgs);
 

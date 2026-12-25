@@ -30,6 +30,8 @@
 #include <QtCore/QPoint>
 #include <QtCore/QString>
 
+#include "Gui/GuiFwd.h"
+
 class QDrag;
 class QMessageBox;
 class QWidget;
@@ -134,6 +136,13 @@ void scheduleTestScript(const QString& path);
  * lasts a few milliseconds, during which a timer armed just before can fire (#2491). Does nothing otherwise.
  **/
 void holdQuitAfterGuiClosing(bool afterProjectReset);
+
+/**
+ * @brief In test mode: GuiAppInstance::aboutToQuit() calls it right after Gui::notifyGuiClosing(). A registered panel
+ * that still has its Gui pointer then fails the test (the exit status becomes 1): its timers would use the closing Gui,
+ * as the progress panel's did, in no pane, 3 s after a render start (#2532). Does nothing otherwise.
+ **/
+void checkPanelsAtGuiClosing(const Gui* gui);
 
 } // namespace GuiTest
 

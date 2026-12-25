@@ -945,6 +945,12 @@ public:
      **/
     void destroyNode(bool blockingDestroy, bool autoReconnect);
 
+    /* If a destroyNode(false) deferred the destruction (the node or a node in it was processing), quits the
+       processing of the node and of the nodes in it, stops the watcher thread that was quitting it, and drops the
+       watcher: destroyNode(true) then ends the destruction. Called before the nodes of a group are destroyed, since
+       the watcher of the group quits them too. Returns at once if no destruction is pending. Main thread only. */
+    void stopDeferredDestruction_blocking();
+
     /* Marks the run of a Python callback of a node (onParamChanged, onInputChanged, onNodeCreated,
        onNodeDeletion) in this thread: while one runs, destroyNode(false) doesn't destroy the node at once,
        since the code that runs the callback may still use the node it destroys. */
