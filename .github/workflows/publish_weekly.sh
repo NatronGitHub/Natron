@@ -32,8 +32,9 @@
 # GitHub lacks to the natron-sources-upstream-<N> releases. A failure fails the job, and the
 # package is not published. Last, after the package and its feed, the natron-sources folders
 # uploaded more than 30 days ago whose commit has no package left on natron-weekly or
-# natron_testing are deleted (prune -G; none if a list can't be read) (tests:
-# SOURCE_ARCHIVE_SH, a stub of source-archive.sh).
+# natron_testing, and isn't this run's, are deleted (prune -G -d 30). When those lists can't be
+# read, or are empty, the job fails (::error::) and nothing is pruned; a failed prune fails it
+# too (tests: SOURCE_ARCHIVE_SH, a stub of source-archive.sh).
 #
 # The build key (the FILEs -build-key.txt and -build-inputs.txt) goes up last among the build's files on
 # natron-weekly (one upload per file), where it marks the build as complete (sdk_release.sh unchanged). On
@@ -122,17 +123,22 @@ gh release upload natron-weekly "$feed/LATEST_WEEKLY-$platform.txt" --clobber
 [ -n "$sources" ] || exit 0
 # published D: the commits (or their 7-character prefixes) that have a package on GitHub, read
 # into D; fails on any error (never prune with a short list)
+# (called in a condition, where set -e doesn't apply: each command checks its status)
 published() {
     local d=$1
     gh release view natron-weekly --json assets --jq '.assets[].name' > "$d/weekly" || return 1
-    sed -E -n 's/.*-[0-9]{8}-([0-9a-f]{7})([.-].*)?$/\1/p' "$d/weekly"
+    sed -E -n 's/.*-[0-9]{8}-([0-9a-f]{7})([.-].*)?$/\1/p' "$d/weekly" || return 1
     gh release download natron_testing -p '*-commit.txt' -D "$d/testing" || return 1
-    awk 'FNR == 1 { print $NF }' "$d"/testing/*
+    awk 'FNR == 1 { print $NF }' "$d"/testing/* || return 1
 }
 mkdir "$feed/published"
-if published "$feed/published" > "$feed/commits" && [ -s "$feed/commits" ]; then
-    # shellcheck disable=SC2046 # one commit per word
-    "$sa" prune -G $(sort -u "$feed/commits")
-else
-    echo "::warning::cannot list the published commits: natron-sources not pruned"
+# its own command, never a process substitution (whose status is lost): a list that can't be read,
+# or is empty, fails the job, and nothing is pruned
+if ! published "$feed/published" > "$feed/commits" || ! grep -q '[^[:space:]]' "$feed/commits"; then
+    echo "::error::cannot list the published commits: natron-sources not pruned"
+    exit 1
 fi
+echo "$GITHUB_SHA" >> "$feed/commits"
+# a failed prune fails the job (set -e)
+# shellcheck disable=SC2046 # one commit per word
+"$sa" prune -G -d 30 $(sort -u "$feed/commits")

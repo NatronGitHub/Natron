@@ -71,8 +71,9 @@ check() { # NAME EXPECTED_LINES...: every line is in the log
 }
 before() { # NAME FIRST LATER: the log line FIRST comes before the log line LATER
     local i j
-    i=$(grep -nxF -- "$2" "$tmp/log" | head -1 | cut -d: -f1)
-    j=$(grep -nxF -- "$3" "$tmp/log" | tail -1 | cut -d: -f1)
+    # (|| true: a missing line is a FAIL below, not the end of the tests under set -e and pipefail)
+    i=$(grep -m1 -nxF -- "$2" "$tmp/log" | cut -d: -f1) || true
+    j=$(grep -nxF -- "$3" "$tmp/log" | tail -1 | cut -d: -f1) || true
     if [ -n "$i" ] && [ -n "$j" ] && [ "$i" -lt "$j" ]; then echo "PASS $1"; else echo "FAIL $1: '$2' not before '$3' in:"; cat "$tmp/log"; fails=$((fails + 1)); fi
 }
 absent() { # NAME PATTERN: no log line matches the ERE
@@ -214,13 +215,14 @@ fi
 check "a new pre-release of a tag: the source code of the tag's commit in its notes" \
     "v2.6.0-rc2 create --verify-tag --prerelease --title v2.6.0-rc2 --notes Natron v2.6.0-rc2 (pre-release). Source code: SOURCES.txt in each package; the assets Natron-fedcba9876543210fedcba9876543210fedcba98-* of the release sources-v2.6.0-rc2 (https://github.com/o/r/releases/tag/sources-v2.6.0-rc2), with the upstream files on the natron-sources-upstream-<N> releases; and $src/Natron-fedcba9876543210fedcba9876543210fedcba98/"
 
-# -S: the package's corresponding source to GitHub (a stub of source-archive.sh), then the prune
-# of natron-sources with the published commits (gh release download: the files of $tmp/dl-TAG)
+# -S: the package's corresponding source to GitHub (a stub of source-archive.sh, whose command
+# SA_FAKE_FAIL fails with "SA_FAKE_FAIL: <command> failed" on stderr), then the prune of
+# natron-sources with the published commits (gh release download: the files of $tmp/dl-TAG)
 cat > "$tmp/bin/source-archive.sh" << 'EOF'
 #!/bin/bash
 echo "source-archive $*" >> "$GH_FAKE/log"
 [ "$1" != sources-release ] || echo "sources-$2"
-[ "$1" != "${SA_FAKE_FAIL:-}" ]
+if [ "$1" = "${SA_FAKE_FAIL:-}" ]; then echo "SA_FAKE_FAIL: $1 failed" >&2; exit 1; fi
 EOF
 chmod +x "$tmp/bin/source-archive.sh"
 export SOURCE_ARCHIVE_SH=$tmp/bin/source-archive.sh
@@ -233,11 +235,11 @@ b=Natron-RB-2.6-202612060317-0123456-Linux-x86_64
 "$here/publish_weekly.sh" -S "$tmp/src" "$b" Linux-x86_64 "$f/$b.tar.xz" > /dev/null
 check "-S: the source to GitHub, then natron-sources pruned with the published commits" \
     "source-archive publish -n https://github.com/o/r $tmp/src" \
-    "source-archive prune -G $GITHUB_SHA bbbbbbb"
+    "source-archive prune -G -d 30 $GITHUB_SHA bbbbbbb"
 before "-S: the source before the package" "source-archive publish -n https://github.com/o/r $tmp/src" \
     "natron_testing upload Natron-RB-2.6-Linux-x86_64.tar.xz"
 before "-S: the prune after the package's feed" "natron-weekly upload LATEST_WEEKLY-Linux-x86_64.txt" \
-    "source-archive prune -G $GITHUB_SHA bbbbbbb"
+    "source-archive prune -G -d 30 $GITHUB_SHA bbbbbbb"
 : > "$tmp/log"
 if SA_FAKE_FAIL=publish "$here/publish_weekly.sh" -S "$tmp/src" "$b" Linux-x86_64 "$f/$b.tar.xz" > /dev/null 2>&1; then
     echo "FAIL -S, the source not published: the job passed"; fails=$((fails + 1))
@@ -245,12 +247,47 @@ else
     echo "PASS -S, the source not published: the job fails"
 fi
 absent "-S, the source not published: no package published" 'upload'
-rm -r "$tmp/dl-natron_testing"
+# this run's commit is kept even when natron_testing doesn't list it yet
+printf '%s\n' aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa > "$tmp/dl-natron_testing/Natron-RB-2.6-Linux-x86_64-commit.txt"
 : > "$tmp/log"
-"$here/publish_weekly.sh" -S "$tmp/src" "$b" Linux-x86_64 "$f/$b.tar.xz" > "$tmp/out" 2>&1 || true
-check "-S, a list that can't be read: the source published" "source-archive publish -n https://github.com/o/r $tmp/src"
-absent "-S, a list that can't be read: nothing pruned" 'prune'
-if grep -q "::warning::cannot list the published commits" "$tmp/out"; then echo "PASS -S: a warning"; else echo "FAIL -S: no warning:"; cat "$tmp/out"; fails=$((fails + 1)); fi
+"$here/publish_weekly.sh" -S "$tmp/src" "$b" Linux-x86_64 "$f/$b.tar.xz" > /dev/null
+check "-S: this run's commit kept with the published ones" \
+    "source-archive prune -G -d 30 $GITHUB_SHA aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbb"
+: > "$tmp/log"
+if SA_FAKE_FAIL=prune "$here/publish_weekly.sh" -S "$tmp/src" "$b" Linux-x86_64 "$f/$b.tar.xz" > "$tmp/out" 2>&1; then
+    echo "FAIL -S, a failed prune: the job passed"; fails=$((fails + 1))
+elif grep -qxF "SA_FAKE_FAIL: prune failed" "$tmp/out" && [ "$(tail -1 "$tmp/out")" = "SA_FAKE_FAIL: prune failed" ]; then
+    echo "PASS -S, a failed prune fails the job"
+else
+    echo "FAIL -S, a failed prune: the job failed, not in the prune:"; cat "$tmp/out"; fails=$((fails + 1))
+fi
+before "-S, a failed prune: the prune ran last, after the feed" "natron-weekly upload LATEST_WEEKLY-Linux-x86_64.txt" \
+    "source-archive prune -G -d 30 $GITHUB_SHA aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbb"
+# list_fails NAME: the published list fails or is empty: the job fails with the error, the
+# source published, nothing pruned
+list_fails() {
+    : > "$tmp/log"
+    if "$here/publish_weekly.sh" -S "$tmp/src" "$b" Linux-x86_64 "$f/$b.tar.xz" > "$tmp/out" 2>&1; then
+        echo "FAIL -S, $1: the job passed"; fails=$((fails + 1))
+    else
+        echo "PASS -S, $1: the job fails"
+    fi
+    check "-S, $1: the source published" "source-archive publish -n https://github.com/o/r $tmp/src"
+    absent "-S, $1: nothing pruned" 'prune'
+    if grep -q "^::error::cannot list the published commits: natron-sources not pruned" "$tmp/out"; then
+        echo "PASS -S, $1: an error"
+    else
+        echo "FAIL -S, $1: no error:"; cat "$tmp/out"; fails=$((fails + 1))
+    fi
+}
+rm -r "$tmp/dl-natron_testing"
+list_fails "a list that can't be read"
+# an empty list: no dated package on natron-weekly, a natron_testing commit file whose first line
+# is empty (awk prints an empty line: a non-empty file without a commit)
+mkdir "$tmp/dl-natron_testing"
+printf '\n' > "$tmp/dl-natron_testing/Natron-RB-2.6-Linux-x86_64-commit.txt"
+: > "$tmp/assets-natron-weekly"
+list_fails "an empty list"
 : > "$tmp/log"
 "$here/publish_weekly.sh" "$b" Linux-x86_64 "$f/$b.tar.xz" > /dev/null
 absent "without -S: no source published" 'source-archive'
@@ -290,4 +327,4 @@ else
     echo "PASS -S with -r: refused"
 fi
 
-[ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
+if [ $fails = 0 ]; then echo "all passed"; else echo "$fails failed"; exit 1; fi

@@ -491,17 +491,19 @@ copy's ``SOURCES-MANIFEST-<platform>.txt`` gives the paths on that copy.
    ``tar -C <dir> -cJf <archive>.sources.tar.xz .``, and its ``SOURCES.txt``,
    as ``<archive>.SOURCES.txt``, are the two files of the archive.
 #. **Clean-up.** On GitHub, ``publish_weekly.sh`` runs ``prune -G`` after
-   each publication: it deletes the ``Natron-<commit>-*`` assets of
-   ``natron-sources`` uploaded more than 30 days ago whose commit has no
-   package left on ``natron-weekly`` or ``natron_testing``, so that a folder
-   follows the retention of the packages of its commit (and nothing is
-   pruned when one of those lists can't be read). It never deletes a
-   ``sources-vX.Y.Z`` release's assets or an upstream file. ``upload`` refuses to
-   take ``natron-sources`` past 900 assets (GitHub's limit is 1000), and
-   warns from 800. Two jobs that prune at once are fine: an asset that the
-   other deleted is skipped. Each plug-in repository's job prunes its own
-   releases in the same way (see "The plug-in repositories' bundles"
-   below). On SourceForge, a
+   each publication: it deletes the ``Natron-<commit>-*`` folders of
+   ``natron-sources`` whose newest asset was uploaded more than 30 days ago
+   and whose commit has no package left on ``natron-weekly`` or
+   ``natron_testing`` and isn't the run's own, so that a folder follows the
+   retention of the packages of its commit. When those lists can't be read,
+   or are empty, the job fails and nothing is pruned; a failed ``prune``
+   fails it too. It never deletes a ``sources-vX.Y.Z`` release's assets or
+   an upstream file. ``upload`` refuses to take ``natron-sources`` past 900
+   assets (GitHub's limit is 1000), and warns from 800. Two jobs that prune
+   at once are fine: an asset that the other deleted is skipped. Every
+   repository, the plug-in repositories included, follows the same rule on
+   its own releases (see "The plug-in repositories' bundles" below). On
+   SourceForge, a
    ``Natron-<commit>`` folder stays as long as any package
    or SDK of that commit is published, on GitHub or on SourceForge: ``prune``
    takes the published commits and prints the ``sftp`` commands that delete
@@ -724,27 +726,56 @@ that its releases lack to its ``natron-sources-upstream-<N>`` releases, which
 ``publish`` creates on the first run. ``publish`` refuses a folder whose
 ``<repo>`` is not the repository's name, so that a bundle's source never
 lands on another repository's releases. A failure fails the job before the
-bundles are uploaded. Once the source is up, the job runs
-``prune -G -R NatronGitHub/<repo>`` with the commits that
-``source-archive.sh published -R NatronGitHub/<repo>`` prints (those of
-the bundles still published), and only warns when either fails, so that a
-clean-up failure never holds the bundles back (the next run tries again):
-a folder stays on GitHub as long as a bundle of its commit is published,
-and 30 days at least. ``prune -G`` only ever deletes the repository's own
+bundles are uploaded. ``prune -G`` only ever deletes the repository's own
 folders. The bundle's ``SOURCES.txt`` names these
 releases first and SourceForge second.
+
+Every repository, Natron included, prunes its ``natron-sources`` release by
+the same rule. A folder on ``natron-sources`` stays while its bundle is
+published. Weekly and release folders also stay for 30 days after their
+newest upload. Per-push-only folders, where a repository has them (only
+openfx-misc), stay for 2 days after their newest upload. The jobs apply it
+this way:
+
+- Pruning runs after a successful publication only: as the last step after
+  the upload, in a script that runs under ``set -e``, or as a job of its own
+  that needs the publishing job and runs only when it succeeded
+  (``if: ${{ !cancelled() && needs.<publish>.result == 'success' }}``).
+- The list of the published commits is read in its own command
+  (``source-archive.sh published -R NatronGitHub/<repo>`` in the plug-in
+  repositories; in Natron, ``publish_weekly.sh`` reads the commits of the
+  packages on ``natron-weekly`` and ``natron_testing``), never in a process
+  substitution, whose exit status is lost. If it fails or gives an empty
+  list, the job fails with an ``::error::`` annotation and nothing is
+  pruned. If ``prune`` itself fails, the job fails too.
+- The commits kept are those of that list plus the run's own commit, with
+  ``prune -G -d 30``. openfx-misc, whose per-push folders need the shorter
+  delay, runs ``prune -G -d 0`` instead, with explicit keep lists: the
+  commits that ``published`` lists, the folders uploaded in the last 2 days,
+  and the weekly and release folders uploaded in the last 30 days. Together
+  they give the 2-day rule for its per-push folders and the 30-day rule for
+  the others.
 
 The bundle's archive has ``SOURCES.txt`` at its root and the ``collect -o``
 directory as ``sources/``. Its release has the same ``SOURCES.txt`` next to
 it, as ``<build>.SOURCES.txt``, where ``<build>`` is the archive's name
 without its extension; the other archives of the same build (a debug
 symbols archive, a plug-in packaged alone), named ``<build>-<part>`` where
-``<part>`` doesn't start with a date, share it. The clean-up above reads these files, and lists every archive that none
-covers: a bundle published without its ``SOURCES.txt`` (one built before
-its repository did this, a test bundle of a job that doesn't) is deleted
-from its release, as soon as it is published or by the maintainer. On
-``natron_testing``, ``weekly_release.yml`` uploads it from the same
-artifact as the zip (its ``files`` globs, ``*`` by default, must match it);
+``<part>`` doesn't start with a date, share it. The clean-up above reads
+these files. An archive that none covers (a bundle built before its
+repository collected its source, or a test bundle of a job that doesn't)
+is not an error, and no code deletes it: ``published`` still keeps its commit
+when the commit is in its name (a dated build) or is that of its release's
+tag (a release that is not a draft), and the bundle stays on its release
+until its retention, if it has one, deletes it. A test bundle of a job
+that doesn't collect its source must not stay published without it:
+whoever published it deletes it from its release by hand as soon as it is
+published, and the maintainer deletes any that is left.
+``published`` warns about release assets that have no SOURCES.txt
+(bundles made before their source was collected); those warnings are
+expected. On ``natron_testing``, ``weekly_release.yml`` uploads
+``<build>.SOURCES.txt`` from the same artifact as the zip (its ``files``
+globs, ``*`` by default, must match it);
 its name, ``<prefix><date>-<sha>.SOURCES.txt``, makes it part of the zip's
 build for the 30-day retention (``sdk_release.sh prune``), so that the two
 are deleted together.

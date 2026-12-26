@@ -195,16 +195,26 @@
 #       if it gives them (a pinned file of another content than GitHub's of that name goes to
 #       its sha256-<sha256>/ path, as on SourceForge).
 #   source-archive.sh prune -G [-R REPO] [-d DAYS] PUBLISHED_COMMIT...
-#       Delete, on GitHub, the assets of the package folders of natron-sources uploaded more
-#       than DAYS (30) days ago whose commit is not published. Never an upstream file, nor the
-#       folders of a release tag (-t TAG fails). A plug-in repository's job runs it on its own
-#       releases, with the commits that published prints.
+#       Delete, on GitHub, the package folders of natron-sources whose newest asset was
+#       uploaded more than DAYS (30) days ago and whose commit is not published. Never an
+#       upstream file, nor the folders of a release tag (-t TAG fails). A plug-in repository's
+#       job runs it on its own releases, with the commits that published prints. Every job runs
+#       it only after a successful publication (its last step, under set -e, or a job of its
+#       own with if: ${{ !cancelled() && needs.<publish>.result == 'success' }}), with -d 30
+#       and the published commits plus its own commit (openfx-misc, for its per-push folders:
+#       -d 0 with explicit keep lists, the published commits, the uploads of the last 2 days,
+#       and the weekly and release folders of the last 30 days). A published list that can't
+#       be read or is empty fails the job (::error::) and nothing is pruned; a failed prune
+#       fails it too ("The plug-in repositories' bundles" in
+#       Documentation/source/maintainers/sdk-source-mirror.rst).
 #   source-archive.sh published [-R REPO]
 #       Read-only (gh): prints the commits of the bundles that a plug-in repository publishes,
 #       one per line: the commit in each <build>.SOURCES.txt of its releases, in the name of each
 #       dated asset (<YYYYMMDD>-<sha>), and that of each published release's tag (not the
-#       releases of the sources); warns about an archive that no <build>.SOURCES.txt covers.
-#       Fails on any error (never a short list for prune).
+#       releases of the sources). Fails on any error (never a short list for prune). Run it in
+#       its own command, never in a process substitution, whose status is lost. `published`
+#       warns about release assets that have no SOURCES.txt (bundles made before their source
+#       was collected); those warnings are expected.
 #   -R REPO (OWNER/NAME): the repository whose releases hold the copy on GitHub; else GH_REPO,
 #       else GITHUB_REPOSITORY (CI), else gh's default (the checkout's).
 #   source-archive.sh sources-release TAG
