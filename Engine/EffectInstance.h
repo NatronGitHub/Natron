@@ -2002,6 +2002,14 @@ public:
     virtual void onKnobsLoaded() {}
 
     /**
+     * @brief knob, a knob that a file of Natron 2.5 didn't save, of a node that the file creates (a project, a copy, the
+     * clipboard, or the script of a PyPlug exported by Natron 2.5): reimplement to give it the value that Natron 2.5
+     * gave it where the default changed in Natron 2.6, while it is at its default (Node::loadKnobs(),
+     * AppInstance::createNodeInternal())
+     **/
+    virtual void keepNatron25DefaultValue(const KnobIPtr& /*knob*/) {}
+
+    /**
      * @brief Called after all knobs have been loaded and the nod ehas been created
      **/
     virtual void onEffectCreated(bool /*mayCreateFileDialog*/,

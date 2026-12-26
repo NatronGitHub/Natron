@@ -3186,11 +3186,18 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
 
     // A node that the script of a PyPlug exported by Natron 2.5 creates: the script sets only the values that 2.5 saw
     // as changed (exportKnobValues()), each dimension of a Tracker's Transform center and CornerPin points keeps the
-    // value of Natron 2.5 otherwise (#3160), as in a project of Natron 2.5 (Node::loadKnobs())
-    const TrackerContextPtr tracker = node->getTrackerContext();
-    if ( tracker && !serialization && _imp->creatingPyPlugExportedBefore26 ) {
+    // value of Natron 2.5 otherwise (#3160), and so do the knobs whose default changed in Natron 2.6
+    // (EffectInstance::keepNatron25DefaultValue()), as in a project of Natron 2.5 (Node::loadKnobs())
+    if ( !serialization && _imp->creatingPyPlugExportedBefore26 ) {
+        const TrackerContextPtr tracker = node->getTrackerContext();
+        const EffectInstancePtr effect = node->getEffectInstance();
         for (const KnobIPtr& knob : node->getKnobs()) {
-            tracker->keepNatron25DefaultValue(knob);
+            if (tracker) {
+                tracker->keepNatron25DefaultValue(knob);
+            }
+            if (effect) {
+                effect->keepNatron25DefaultValue(knob);
+            }
         }
     }
 

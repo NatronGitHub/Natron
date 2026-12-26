@@ -194,8 +194,9 @@ RotoPaint::addSupportedBitDepth(std::list<ImageBitDepthEnum>* depths) const
 #define kRotoPaintParamPremultiplyByLabel "Premultiply by"
 #define kRotoPaintParamPremultiplyByHint \
     "What Premultiply multiplies the red, green and blue channels of the output by.\n" \
-    "Projects saved by Natron 2.5 and earlier open with Output alpha, which they were made with; new nodes use Shapes, also " \
-    "those of PyPlugs made with Natron 2.5 when they are added to a project."
+    "The projects, the copies and the PyPlugs that Natron 2.5 and earlier saved open with Output alpha, which they were " \
+    "made with; new nodes use Shapes, and so do the PyPlugs written by hand. A preset saved by Natron 2.5 leaves " \
+    "Premultiply by as it is on the node."
 #define kRotoPaintParamPremultiplyByOptionShapes "shapes", "Shapes", \
     "The alpha that the shapes and paint strokes draw over a transparent image: outside them, the " \
     "colour is black (the alpha of the output is unchanged)."
@@ -1258,6 +1259,21 @@ RotoPaint::shouldDrawHostOverlay() const
         return true;
     }
     return b->getValue();
+}
+
+// A node of a file of Natron 2.5 (a copy, the clipboard, or a PyPlug exported by Natron 2.5; a project of Natron 2.5
+// already gets them in initializeKnobs()) whose file doesn't save Premultiply by gets the value that Natron 2.5 had,
+// Output alpha, unless a script set it
+void
+RotoPaint::keepNatron25DefaultValue(const KnobIPtr& knob)
+{
+    const KnobChoicePtr premultBy = _imp->premultByKnob.lock();
+
+    if ( premultBy && (knob.get() == premultBy.get()) && !premultBy->hasModifications() ) {
+        premultBy->setValue( (int)eRotoPaintPremultiplyByOutputAlpha );
+        // a modification, which the next save writes
+        premultBy->computeHasModifications();
+    }
 }
 
 void

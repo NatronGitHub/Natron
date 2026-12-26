@@ -381,10 +381,11 @@ operator. The result is then merged over the **Bg** input, if it is connected.
   the shapes and strokes draw over a transparent image (**Premultiply by**:
   *Shapes*), so that the colour is black outside them; the alpha of the output
   is unchanged (outside the shapes, that of **Bg**). Use it only if **Bg** is
-  opaque or unpremultiplied, and only alpha is drawn. Projects saved by Natron
-  2.5 and earlier open with *Output alpha*, the alpha of the output (the
-  background's included), which they were made with; a PyPlug made with Natron
-  2.5 gets *Shapes* when it is added to a project.
+  opaque or unpremultiplied, and only alpha is drawn. The projects, copies and
+  PyPlugs that Natron 2.5 and earlier saved open with *Output alpha*, the alpha
+  of the output (the background's included), which they were made with; a
+  PyPlug written by hand gets *Shapes*. A preset saved by Natron 2.5 leaves
+  **Premultiply by** as it is on the node.
   For example, to cut a person out of a plate: connect the plate to **Bg** of
   a Roto node, draw the person's outline (Roto only draws alpha), and check
   **Premultiply**. The output is the person over black. Its alpha is the

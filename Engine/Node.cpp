@@ -1985,9 +1985,12 @@ Node::loadKnobs(const NodeSerialization & serialization,
             // a new node from a project or a copy (the clipboard) of Natron 2.5 (a PyPlug:
             // AppInstance::createNodeInternal()). Not a preset, nor the saved values of a PyPlug's inner nodes over its
             // script's: there the knob keeps its value, as Natron 2.5 kept it.
-            if ( creatingNode && _imp->trackContext && knob->getIsPersistent() &&
+            if ( creatingNode && knob->getIsPersistent() &&
                  ( !serialization.isSavedByNatron26OrLater() || ( getApp() && getApp()->getProject()->isLoadingProjectOlderThan26() ) ) ) {
-                _imp->trackContext->keepNatron25DefaultValue(knob);
+                if (_imp->trackContext) {
+                    _imp->trackContext->keepNatron25DefaultValue(knob);
+                }
+                _imp->effect->keepNatron25DefaultValue(knob);
             }
         }
     }
