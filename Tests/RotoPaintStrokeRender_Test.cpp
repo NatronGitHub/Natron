@@ -30,6 +30,7 @@
 //   pasted Clone stroke clones as the stroke it copies;
 // - a new Clone or Reveal stroke rotates its source about the centre of the format of its input, and its Transform node
 //   about its Center, also when it is pasted, loaded, or its Time Offset Mode changes (#2492);
+// - a new Clone stroke clones the foreground, as the reference host's Clone tool: over a shape, it copies the shape (#2485);
 // - the mask input of the internal Roto node of a shape is optional, and the shape renders on an alpha-only background.
 
 // ***** BEGIN PYTHON BLOCK *****
@@ -1206,6 +1207,70 @@ TEST_F(RotoPaintStrokeRenderTest, CloneWithATransformedSourceExtendsItsEdges)
     EXPECT_LT(alphaAt(renderAt(_rotoPaint, 1.), 22, 55), 0.5) << "the Natron 2.5 brush: a hole";
 }
 
+// #2485: a Clone stroke at x = 70, over the dark background, whose source is 20 px to its left, at x = 50 in a square
+// shape (red 0.25, from 20 to 60). The reference host's Clone tool clones the foreground, the image
+// painted by the items below the stroke: the stroke copies the shape. A new Clone stroke, made from Python as from the
+// viewer's Clone tool, has the foreground as its Source; a Clone stroke whose Source is the background (as those of
+// Natron 2.5 projects) copies the background, and keeps it in a Python project, which writes the Source of a Clone
+// stroke also at the default of the parameter (the background).
+TEST_F(RotoPaintStrokeRenderTest, CloneStrokeOverAShapeClonesTheShape)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    _nodesInProjectFile = true;
+    NodePtr background = makeBackground({ { 1., 90., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    _rotoPaint = create(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE( _rotoPaint && _rotoPaint->connectInput(background, 0) && _rotoPaint->getRotoContext() );
+    const RotoContextPtr context = _rotoPaint->getRotoContext();
+    BezierPtr square = context->makeBezier(20., 20., kRotoBezierBaseName, 1., false);
+    ASSERT_TRUE( bool(square) );
+    for (const auto& p : { std::make_pair(60., 20.), std::make_pair(60., 80.), std::make_pair(20., 80.) }) {
+        square->addControlPoint(p.first, p.second, 1.);
+    }
+    square->setCurveFinished(true);
+    for (int i = 0; i < 3; ++i) {
+        square->getColorKnob()->setValue(0.25, ViewSpec::all(), i);
+    }
+    RotoStrokeItemPtr stroke = context->makeStroke(eRotoStrokeTypeClone, "Clone", false);
+    ASSERT_TRUE( bool(stroke) );
+    EXPECT_EQ( 0, stroke->getBrushSourceTypeKnob()->getValue() ) << "a new Clone stroke clones the foreground";
+    std::vector<RotoPoint> strokePoints;
+    const std::vector<Point> points = line(70., 30., 70., 70.);
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        strokePoints.push_back( RotoPoint(points[i], 1., 0.01 * i) );
+    }
+    stroke->addStroke(strokePoints);
+    stroke->setStrokeFinished();
+    KnobChoicePtr lifeTime = std::dynamic_pointer_cast<KnobChoice>( stroke->getKnobByName("lifeTime") );
+    KnobDoublePtr translate = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneTranslate") );
+    ASSERT_TRUE(lifeTime && translate);
+    lifeTime->setValue(0); // All
+    stroke->getBrushSizeKnob()->setValue(10.);
+    stroke->getBrushHardnessKnob()->setValue(1.);
+    translate->setValues(20., 0., ViewSpec::all(), eValueChangedReasonNatronInternalEdited); // copies x = 50 to x = 70
+    EXPECT_NEAR(0.25, redAt(renderAt(_rotoPaint, 1.), 70, 50), 1e-5) << "the shape, as composited below the stroke";
+
+    stroke->getBrushSourceTypeKnob()->setValue(1); // background
+    EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 1.), 70, 50), 1e-5) << "the background";
+    const std::string rotoPaintName = _rotoPaint->getScriptName();
+    const std::string strokeName = stroke->getScriptName();
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("clone.py"), 0, eProjectFileFormatPython ) );
+    stroke.reset();
+    square.reset();
+    background.reset();
+    _rotoPaint.reset();
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("clone.py") ) );
+    NodePtr rotoPaint = project->getNodeByName(rotoPaintName);
+    ASSERT_TRUE( rotoPaint && rotoPaint->getRotoContext() );
+    RotoStrokeItemPtr loaded = std::dynamic_pointer_cast<RotoStrokeItem>( rotoPaint->getRotoContext()->getItemByName(strokeName) );
+    ASSERT_TRUE( bool(loaded) );
+    EXPECT_EQ( 1, loaded->getBrushSourceTypeKnob()->getValue() ) << "the background, kept by the Python project";
+    EXPECT_NEAR(kDark, redAt(renderAt(rotoPaint, 1.), 70, 50), 1e-5);
+}
+
 // https://github.com/NatronGitHub/Natron/issues/2558: a Clone stroke set to Downscale Filtering Rows, its source scaled
 // 0.5 about (50, 50), so that the source is scaled down, renders with Rows: its Transform node gets Rows (by option ID) and
 // reports no "Unknown downscale filtering", and the stroke shows the bright rectangle it clones. Skipped with a
@@ -1871,7 +1936,7 @@ TEST_F(RotoPaintStrokeRenderTest, ShapeMaskInputIsOptional)
     _rotoPaint = create(PLUGINID_NATRON_ROTOPAINT);
     ASSERT_TRUE( background && _rotoPaint && _rotoPaint->connectInput(background, 0) && _rotoPaint->getRotoContext() );
     const RotoContextPtr context = _rotoPaint->getRotoContext();
-    const BezierPtr square = context->makeBezier(20., 20., kRotoBezierBaseName, 1., false);
+    BezierPtr square = context->makeBezier(20., 20., kRotoBezierBaseName, 1., false);
     ASSERT_TRUE( bool(square) );
     for (const auto& p : { std::make_pair(80., 20.), std::make_pair(80., 80.), std::make_pair(20., 80.) }) {
         square->addControlPoint(p.first, p.second, 1.);

@@ -132,6 +132,14 @@ RotoStrokeItem::setNewStrokeDefaults()
     if ( (_imp->type != eRotoStrokeTypeClone) && (_imp->type != eRotoStrokeTypeReveal) ) {
         return;
     }
+    // The Source of the tool (RotoPaintInteract): a Clone stroke clones the foreground, the image painted by the items
+    // below it, as the reference host's Clone tool does (#2485): a stroke over a shape copies the shape; a Reveal stroke
+    // reveals background 2 (Bg2). The default of the parameter is the background (the image connected to Bg,
+    // unpainted), which the strokes made by Natron 2.5 and earlier have.
+    KnobChoicePtr source = getBrushSourceTypeKnob();
+    if (source) {
+        source->setValue( (_imp->type == eRotoStrokeTypeClone) ? 0 : 2 );
+    }
     const NodePtr transform = getEffectNode();
     if ( transform && transform->getKnobByName(kTransformParamExtendEdges) ) {
         KnobBoolPtr blackOutside = std::dynamic_pointer_cast<KnobBool>( getKnobByName(kRotoBrushBlackOutsideParam) );

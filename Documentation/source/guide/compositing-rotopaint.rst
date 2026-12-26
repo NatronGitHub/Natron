@@ -251,7 +251,9 @@ Viewer also show:
 - **Source**: *foreground* (the painted result of the items below the stroke),
   *background* (the image connected to **Bg**, unpainted), or *background2* to
   *background10* (**Bg2** to **Bg10**). Choosing the Clone tool selects
-  *background*, the Reveal tool *background2*.
+  *foreground*, so that a Clone stroke over a shape copies the shape, the
+  Reveal tool *background2*. Clone strokes of projects made with Natron 2.5
+  and earlier keep their source.
 - To set the clone offset, hold :kbd:`Ctrl` (:kbd:`Cmd` on macOS) and drag in
   the Viewer. The source is drawn as a second circle with a cross. **Reset
   Transform** sets the offset back to zero. After painting, the offset of each

@@ -180,7 +180,9 @@ Creates a new paint stroke of a RotoPaint node, with the brush *type* (e.g.
 of the base layer). It has no line yet: add them with
 :meth:`StrokeItem.addStroke()<NatronEngine.StrokeItem.addStroke>`. As for
 :meth:`createBezier<NatronEngine.Roto.createBezier>`, the new stroke is not selected, and it returns
-None, and prints why, if a plug-in that renders the stroke is not installed. It raises
+None, and prints why, if a plug-in that renders the stroke is not installed. A new Clone stroke clones the
+foreground (its ``sourceType`` is ``foreground``), and a new Reveal stroke reveals ``background 2`` (**Bg2**), as
+the Clone and Reveal tools do. It raises
 :class:`NotImplementedError` for ``eRotoStrokeTypeSharpen``, which RotoPaint does not render yet. E.g.::
 
     stroke = app1.RotoPaint1.getRotoContext().createStroke(NatronEngine.Natron.RotoStrokeType.eRotoStrokeTypeSolid)

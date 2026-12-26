@@ -77,7 +77,7 @@ RotoPaintInteract::RotoPaintInteract(RotoPaintPrivate* p)
     , click()
     , selectedTool(eRotoToolSelectAll)
     , selectedRole(eRotoRoleSelection)
-    , cloneSourceType(1) // background
+    , cloneSourceType(0) // foreground, as the reference host's Clone tool (#2485)
     , revealSourceType(2) // background 2
     , state(eEventStateNone)
     , hoverState(eHoverStateNothing)

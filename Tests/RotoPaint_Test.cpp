@@ -465,18 +465,34 @@ RotoPaintOverlayTest::checkForegroundStartsNewStroke(const char* toolName)
     EXPECT_EQ( first->getMergeNode(), source->getInput(0) );
 }
 
+// #2485: the Clone tool clones the foreground (the image painted by the items below the stroke), as the reference
+// host's Clone tool: its strokes have the foreground as their Source.
+TEST_F(RotoPaintOverlayTest, CloneToolClonesTheForeground)
+{
+    selectTool(kRotoUIParamCloneBrushToolButton, kRotoUIParamCloneToolButtonAction);
+    KnobChoicePtr sourceType = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName(kRotoUIParamSourceType) );
+    ASSERT_TRUE( bool(sourceType) );
+    EXPECT_EQ( 0, sourceType->getValue() );
+
+    paintStroke(100., 100., 150., 100.);
+    std::list<RotoStrokeItemPtr> strokes = getStrokes();
+    ASSERT_EQ( 1u, strokes.size() );
+    EXPECT_EQ( 0, strokes.front()->getBrushSourceTypeKnob()->getValue() );
+}
+
 // A clone stroke from a background input still goes to the same multi-stroke item: issue 629 must not change that.
 TEST_F(RotoPaintOverlayTest, CloneFromBackgroundIsAppendedToMultiStroke)
 {
     selectTool(kRotoUIParamCloneBrushToolButton, kRotoUIParamCloneToolButtonAction);
     KnobChoicePtr sourceType = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName(kRotoUIParamSourceType) );
     ASSERT_TRUE( bool(sourceType) );
-    ASSERT_EQ( 1, sourceType->getValue() ); // background, the default of the Clone tool
+    sourceType->setValue(1); // background
 
     paintStroke(100., 100., 150., 100.);
     paintStroke(300., 100., 350., 100.);
 
     EXPECT_EQ( 1u, getStrokes().size() );
+    EXPECT_EQ( 1, getStrokes().back()->getBrushSourceTypeKnob()->getValue() );
 
     // changing the source starts a new stroke, with the new source
     sourceType->setValue(0);
@@ -696,15 +712,16 @@ TEST_F(RotoPaintOverlayTest, CtrlShiftDragChangesBrushOpacity)
 }
 
 // Selecting the Clone or Reveal tool again keeps the source the user chose for it: it used to be reset to
-// the tool's default (background for Clone), also when a tablet eraser switched back to the tool: issue 1814.
+// the tool's default (foreground for Clone, as the reference host's Clone tool since #2485), also when a tablet eraser
+// switched back to the tool: issue 1814.
 TEST_F(RotoPaintOverlayTest, CloneToolKeepsChosenSource)
 {
     KnobChoicePtr sourceType = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName(kRotoUIParamSourceType) );
     ASSERT_TRUE( bool(sourceType) );
 
     selectTool(kRotoUIParamCloneBrushToolButton, kRotoUIParamCloneToolButtonAction);
-    EXPECT_EQ( 1, sourceType->getValue() ); // background, the default of the Clone tool
-    sourceType->setValue(0); // foreground
+    EXPECT_EQ( 0, sourceType->getValue() ); // foreground, the default of the Clone tool
+    sourceType->setValue(1); // background
 
     selectTool(kRotoUIParamCloneBrushToolButton, kRotoUIParamRevealToolButtonAction);
     EXPECT_EQ( 2, sourceType->getValue() ); // background 2, the default of the Reveal tool
@@ -712,15 +729,26 @@ TEST_F(RotoPaintOverlayTest, CloneToolKeepsChosenSource)
 
     selectTool(kRotoUIParamPaintBrushToolButton, kRotoUIParamDrawBrushToolButtonAction);
     selectTool(kRotoUIParamCloneBrushToolButton, kRotoUIParamCloneToolButtonAction);
-    EXPECT_EQ( 0, sourceType->getValue() ) << "the Clone tool lost its source";
+    EXPECT_EQ( 1, sourceType->getValue() ) << "the Clone tool lost its source";
 
     // as a tablet eraser does: the eraser, then back to the last paint tool
     selectTool(kRotoUIParamPaintBrushToolButton, kRotoUIParamEraserToolButtonAction);
     selectTool(kRotoUIParamCloneBrushToolButton, kRotoUIParamCloneToolButtonAction);
-    EXPECT_EQ( 0, sourceType->getValue() ) << "the Clone tool lost its source after the eraser";
+    EXPECT_EQ( 1, sourceType->getValue() ) << "the Clone tool lost its source after the eraser";
 
     selectTool(kRotoUIParamCloneBrushToolButton, kRotoUIParamRevealToolButtonAction);
     EXPECT_EQ( 3, sourceType->getValue() ) << "the Reveal tool lost its source";
+}
+
+// A Clone or Reveal stroke made from Python (Roto.createStroke(), RotoContext::makeStroke()) has the Source of its tool:
+// the foreground for Clone (#2485), background 2 for Reveal.
+TEST_F(RotoPaintOverlayTest, StrokesMadeFromPythonHaveTheSourceOfTheirTool)
+{
+    RotoStrokeItemPtr clone = _context->makeStroke(eRotoStrokeTypeClone, "Clone", false);
+    RotoStrokeItemPtr reveal = _context->makeStroke(eRotoStrokeTypeReveal, "Reveal", false);
+    ASSERT_TRUE(clone && reveal);
+    EXPECT_EQ( 0, clone->getBrushSourceTypeKnob()->getValue() ) << "Clone: the foreground";
+    EXPECT_EQ( 2, reveal->getBrushSourceTypeKnob()->getValue() ) << "Reveal: background 2";
 }
 
 // A stroke made from the points of a painted one (RotoStrokeItem::addStroke(), which Python projects use, see
