@@ -683,6 +683,11 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME RendererOcioWarningTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_ocio_warning_test.py $<TARGET_FILE:NatronRenderer>)
     set_tests_properties(RendererOcioWarningTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 660)
+    # two PyPlugs with the same file name in the PyPlug search path: the hidden one is reported, and a project of
+    # Natron 2.5 with it doesn't get the other one's script (#3004)
+    add_test(NAME PyPlugSameFileNameTest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_pyplug_same_file_name_test.py $<TARGET_FILE:NatronRenderer>)
+    set_tests_properties(PyPlugSameFileNameTest PROPERTIES TIMEOUT 660)
     # App.projectFileHasGuiData() and App.projectLoadedWithErrors() in NatronRenderer
     add_test(NAME ProjectLoadInfoTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_project_load_info_test.py $<TARGET_FILE:NatronRenderer>)

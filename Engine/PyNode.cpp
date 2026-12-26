@@ -750,7 +750,7 @@ Effect::connectInput(int inputNumber,
         return false;
     }
     if ( canConnectInput(inputNumber, input) ) {
-        recordInputsForUndoGroup();
+        recordInputsForUndoGroup(inputNumber);
         const bool connected = getInternalNode()->connectInput(input->getInternalNode(), inputNumber);
         if (connected) {
             markProjectModified( getInternalNode()->getApp() );
@@ -801,7 +801,7 @@ Effect::connectInputWithReformat(int inputNumber,
 
         return NULL;
     }
-    recordInputsForUndoGroup();
+    recordInputsForUndoGroup(inputNumber);
     bool ok;
     const NodePtr reformat = PixelAspectReformat::connectWithReformat(node, inputNumber, inputNode, &ok);
     if (!ok) {
@@ -829,20 +829,20 @@ Effect::disconnectInput(int inputNumber)
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
-    recordInputsForUndoGroup();
+    recordInputsForUndoGroup(inputNumber);
     if (getInternalNode()->disconnectInput(inputNumber) != -1) {
         markProjectModified( getInternalNode()->getApp() );
     }
 }
 
 void
-Effect::recordInputsForUndoGroup()
+Effect::recordInputsForUndoGroup(int inputNumber)
 {
     NodePtr node = getInternalNode();
     AppInstancePtr app = node ? node->getApp() : AppInstancePtr();
 
     if (app) {
-        app->recordInputsForUndoGroup(node);
+        app->recordInputsForUndoGroup(node, inputNumber);
     }
 }
 

@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <list>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -266,33 +267,57 @@ PythonUndoGroupCommand::recordKnob(const KnobIPtr& knob,
 
 void
 PythonUndoGroupCommand::recordInputs(const NodePtr& node,
-                                     const PythonUndoGroupCommands& later)
+                                     const PythonUndoGroupCommands& later,
+                                     int inputNumber)
 {
     if (!node) {
         return;
     }
     // as recordKnob(), but the later command keeps the record, marked taken: its redo() sets the inputs after the
     // script (finish()), which the redo of a node change of its own may have changed (Node::activate() and
-    // deactivate() change the inputs of the outputs)
+    // deactivate() change the inputs of the outputs). This command then restores the inputs that the later one
+    // changed too.
     std::optional<std::vector<NodeWPtr> > before;
+    std::set<int> changed;
     for (const std::shared_ptr<PythonUndoGroupCommand>& command : later) {
         for (InputsRecord& r : command->_inputs) {
             if ( !r.taken && (r.node.lock() == node) ) {
                 if (!before) {
                     before = r.before;
                 }
+                changed.insert( r.changed.begin(), r.changed.end() );
                 r.taken = true;
                 break;
             }
         }
     }
-    if ( !_recordedInputs.insert( node.get() ).second ) {
+    InputsRecord* record = NULL;
+    if ( _recordedInputs.insert( node.get() ).second ) {
+        InputsRecord r;
+        r.node = node;
+        r.before = before ? *before : node->getInputs_copy();
+        _inputs.push_back(r);
+        record = &_inputs.back();
+    } else {
+        for (InputsRecord& r : _inputs) {
+            if (r.node.lock() == node) {
+                record = &r;
+                break;
+            }
+        }
+    }
+    if (!record) {
         return;
     }
-    InputsRecord r;
-    r.node = node;
-    r.before = before ? *before : node->getInputs_copy();
-    _inputs.push_back(r);
+    record->changed.insert( changed.begin(), changed.end() );
+    if (inputNumber >= 0) {
+        record->changed.insert(inputNumber);
+    } else {
+        const int nInputs = std::max( (int)record->before.size(), node->getNInputs() );
+        for (int i = 0; i < nInputs; ++i) {
+            record->changed.insert(i);
+        }
+    }
 }
 
 void
@@ -333,11 +358,21 @@ PythonUndoGroupCommand::deleteNode(const NodePtr& node,
         return;
     }
     // The connections that the deletion changes (Node::deactivate() disconnects the outputs, or reconnects them to
-    // the input), as the inputs that the Python API changes: so they compose with the later commands too
+    // the input), as the inputs that the Python API changes: so they compose with the later commands too. Those of
+    // the outputs are their inputs connected to the node.
     NodesWList outputs;
     node->getOutputs_mt_safe(outputs);
-    for (const NodeWPtr& output : outputs) {
-        recordInputs(output.lock(), later);
+    for (const NodeWPtr& o : outputs) {
+        const NodePtr output = o.lock();
+        if (!output) {
+            continue;
+        }
+        const int nInputs = output->getNInputs();
+        for (int i = 0; i < nInputs; ++i) {
+            if (output->getInput(i) == node) {
+                recordInputs(output, later, i);
+            }
+        }
     }
     recordInputs(node, later);
     // A later command that created the node, or a node inside it (a Group) at any depth, gives its record: this
@@ -378,7 +413,7 @@ void
 PythonUndoGroupCommand::finish(const PythonUndoGroupCommands& later)
 {
     // The later commands are undone first, from the last to the first: the state after this group is the one that
-    // their undo gives (restoreKnobs() keeps a knob changed since a command, restoreInputs() always restores).
+    // their undo gives (restoreKnobs() and restoreInputs() keep a knob or an input changed since a command).
     for (std::list<KnobRecord>::iterator it = _knobs.begin(); it != _knobs.end(); ++it) {
         KnobIPtr knob = it->knob.lock();
         if (!knob) {
@@ -472,6 +507,14 @@ PythonUndoGroupCommand::restoreKnobs(bool after)
     }
 }
 
+// the input i of inputs, null if there is none
+static NodePtr
+inputAt(const std::vector<NodeWPtr>& inputs,
+        int i)
+{
+    return ( i < (int)inputs.size() ) ? inputs[i].lock() : NodePtr();
+}
+
 void
 PythonUndoGroupCommand::restoreInputs(bool after)
 {
@@ -480,17 +523,31 @@ PythonUndoGroupCommand::restoreInputs(bool after)
         if ( !node || (it->taken && !after) ) {
             continue;
         }
+        // Only the inputs that the group changed, and only if they are still as the group left them (the state
+        // after it, for undo; before it, for redo): an input changed since, outside the group (in the node graph, by
+        // a script outside any group, or by a queued edit of a *Later() function), keeps its connection, as a knob
+        // changed since keeps its value (restoreKnobs()). They were all set back, which reverted those (#2551).
         const std::vector<NodeWPtr>& inputs = after ? it->after : it->before;
-        for (std::size_t i = 0; i < inputs.size(); ++i) {
-            NodePtr input = inputs[i].lock();
-            NodePtr current = node->getInput( (int)i );
+        const std::vector<NodeWPtr>& expected = after ? it->before : it->after;
+        for (int i : it->changed) {
+            NodePtr input = inputAt(inputs, i);
+            NodePtr current = node->getInput(i);
             if (input == current) {
                 continue;
             }
+            // an expected input that is deleted now (by this command, or by the node changes that it undoes or
+            // redoes) was disconnected by that deletion (Node::deactivate()), not changed since
+            const NodePtr expectedInput = inputAt(expected, i);
+            const bool disconnectedByDeletion = !current && expectedInput && !expectedInput->isActivated();
+            if ( (current != expectedInput) && !disconnectedByDeletion ) {
+                qDebug() << "Undo group" << getText().c_str() << ":" << node->getScriptName_mt_safe().c_str()
+                         << "input" << i << "changed since, it is not restored";
+                continue;
+            }
             if (input) {
-                node->replaceInput(input, (int)i);
+                node->replaceInput(input, i);
             } else {
-                node->disconnectInput( (int)i );
+                node->disconnectInput(i);
             }
         }
     }

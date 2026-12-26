@@ -68,7 +68,9 @@ EdgeBlur in openfx-misc's bundles, aren't loaded. The PyPlugs of the other OpenF
 are loaded if their OpenFX plug-ins are.
 
 A PyPlug whose file name was already loaded from an earlier directory is skipped, whatever its ID
-and version (see below). Among PyPlugs with different file names, when two have the same ID and
+and version (see below): Python imports only one module of each name. The error log (its window in
+the GUI, the output of NatronRenderer) names the skipped file and the one that hides it; rename
+one of the two to use both. Among PyPlugs with different file names, when two have the same ID and
 version, the first one found wins. A PyPlug with a higher version is also loaded, and new nodes
 use the highest version.
 
@@ -87,7 +89,9 @@ PyPlug ID and version, so that the project renders as it did when it was saved, 
 with that version. The same holds for a PyPlug node with a PyPlug inside it of another version than
 the saved one. A project saved by an older version of Natron, which didn't save the whole content
 of its PyPlug nodes, uses the version of the file found, as that version of Natron did; the project
-is then marked modified, and saving it keeps that version. When no file is found, the file can't be
+is then marked modified, and saving it keeps that version. A file found that is another PyPlug, with
+another ID than the saved one (for example one that hides the saved PyPlug, as above), is not used:
+the saved PyPlug is not installed. When no file is found, the file can't be
 imported, or the preference is unchecked, the node is loaded from the content saved in the project,
 with the saved PyPlug ID and version (see :ref:`pyplugWriting-update`); the callbacks of a node loaded
 this way are those of the installed version of the PyPlug, if one is installed. The GUI, NatronRenderer and
