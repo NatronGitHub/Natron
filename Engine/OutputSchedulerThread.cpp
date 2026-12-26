@@ -2026,11 +2026,11 @@ OutputSchedulerThread::runCallbackWithVariables(const QString& callback)
         // the node may have been deleted while the callback started: Node::deactivate() deletes its Python variable
         // after it marks it as deactivated, and notifyCallbackFailure() then aborts the render quietly
         if ( node->isActivated() ) {
-            effect->getApp()->appendToScriptEditor("Failed to run callback: " + err);
+            effect->getApp()->appendPlainTextToScriptEditor("Failed to run callback: " + err);
         }
         throw std::runtime_error(err);
     } else if ( !output.empty() ) {
-        effect->getApp()->appendToScriptEditor(output);
+        effect->getApp()->appendPlainTextToScriptEditor(output);
     }
 
     return true;
@@ -2700,7 +2700,7 @@ DefaultScheduler::aboutToStartRender()
         const std::string signatureError = renderCallbackSignatureError( cb, nameOnly, "beforeRender", "beforeRender", {"thisNode", "app"} );
         if ( !signatureError.empty() ) {
             // a failed callback fails the render, as when it raises, and as the per-frame callbacks (#2094, #817)
-            effect->getApp()->appendToScriptEditor(signatureError);
+            effect->getApp()->appendPlainTextToScriptEditor(signatureError);
             notifyRenderFailure(signatureError);
 
             return false;
@@ -2752,7 +2752,7 @@ DefaultScheduler::onRenderStopped(bool aborted)
         if ( !signatureError.empty() ) {
             // the frames are written, but the render fails, as with the other render callbacks (the exit status of
             // NatronRenderer, the Progress panel)
-            effect->getApp()->appendToScriptEditor(signatureError);
+            effect->getApp()->appendPlainTextToScriptEditor(signatureError);
             handleRenderFailure(signatureError);
 
             return;

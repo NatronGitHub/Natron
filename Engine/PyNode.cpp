@@ -539,7 +539,7 @@ reportEditFailure(bool queued,
     if (!queued) {
         PyErr_SetString( PyExc_RuntimeError, text.c_str() );
     } else if (app) {
-        app->appendToScriptEditor(text);
+        app->appendPlainTextToScriptEditor(text);
     } else {
         std::cerr << text << std::endl;
     }
@@ -1060,7 +1060,7 @@ Effect::getInputLabel(int inputNumber)
     try {
         return QString::fromUtf8( getInternalNode()->getInputLabel(inputNumber).c_str() );
     } catch (const std::exception& e) {
-        getInternalNode()->getApp()->appendToScriptEditor( e.what() );
+        getInternalNode()->getApp()->appendPlainTextToScriptEditor( e.what() );
     }
 
     return QString();

@@ -916,10 +916,10 @@ AnimatedParam::setExpression(const QString& expr,
         if (found != std::string::npos) {
             error = error.substr( found + pythonError.size() );
         }
-        app->appendToScriptEditor( QString::fromUtf8("setExpression(): invalid expression on %1 (dimension %2): %3")
-                                   .arg( QString::fromUtf8( name.c_str() ) )
-                                   .arg(dimension)
-                                   .arg( QString::fromUtf8( error.c_str() ) ).toStdString() );
+        app->appendPlainTextToScriptEditor( QString::fromUtf8("setExpression(): invalid expression on %1 (dimension %2): %3")
+                                            .arg( QString::fromUtf8( name.c_str() ) )
+                                            .arg(dimension)
+                                            .arg( QString::fromUtf8( error.c_str() ) ).toStdString() );
     }
 
     // The value of the parameter changes with its expression: tell its holder (e.g. kOfxActionInstanceChanged for an

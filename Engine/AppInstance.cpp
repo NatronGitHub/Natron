@@ -1574,7 +1574,7 @@ AppInstance::loadPythonScript(const QFileInfo& file)
                         if ( appPTR->isBackground() ) {
                             std::cout << output << std::endl;
                         } else {
-                            appendToScriptEditor(output);
+                            appendPlainTextToScriptEditor(output);
                         }
                     }
                 }
@@ -1596,7 +1596,7 @@ AppInstance::loadPythonScript(const QFileInfo& file)
                 // sys.stderr is not captured: on stderr, where PyErr_Print() printed the traceback before #1489
                 std::cerr << message.toStdString() << std::endl;
             } else {
-                appendToScriptEditor( message.toStdString() );
+                appendPlainTextToScriptEditor( message.toStdString() );
             }
 
             return false;
@@ -2398,7 +2398,7 @@ AppInstance::runPythonProjectScript(const QString& filePath,
         if ( appPTR->isBackground() ) {
             std::cout << output << std::endl;
         } else {
-            appendToScriptEditor(output);
+            appendPlainTextToScriptEditor(output);
         }
     }
 
@@ -2657,7 +2657,7 @@ AppInstance::createNodeFromPythonModule(Plugin* plugin,
             return node;
         } else {
             if ( !output.empty() ) {
-                appendToScriptEditor(output);
+                appendPlainTextToScriptEditor(output);
             }
             node = containerNode;
         }
@@ -4631,14 +4631,14 @@ AppInstance::execOnProjectCreatedCallback()
         // a preference, not read from a file of Natron 2.6 or later: it runs as in Natron 2.5
         NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args, false);
     } catch (const std::exception& e) {
-        appendToScriptEditor( std::string("Failed to get signature of onProjectCreated callback: ")
-                              + e.what() );
+        appendPlainTextToScriptEditor( std::string("Failed to get signature of onProjectCreated callback: ")
+                                       + e.what() );
 
         return;
     }
 
     if ( !error.empty() ) {
-        appendToScriptEditor("Failed to get signature of onProjectCreated callback: " + error);
+        appendPlainTextToScriptEditor("Failed to get signature of onProjectCreated callback: " + error);
 
         return;
     }
@@ -4647,12 +4647,12 @@ AppInstance::execOnProjectCreatedCallback()
     signatureError.append("The on project created callback supports the following signature(s):\n");
     signatureError.append("- callback(app)");
     if (args.size() != 1) {
-        appendToScriptEditor("Wrong signature of onProjectCreated callback: " + signatureError);
+        appendPlainTextToScriptEditor("Wrong signature of onProjectCreated callback: " + signatureError);
 
         return;
     }
     if (args[0] != "app") {
-        appendToScriptEditor("Wrong signature of onProjectCreated callback: " + signatureError);
+        appendPlainTextToScriptEditor("Wrong signature of onProjectCreated callback: " + signatureError);
 
         return;
     }
@@ -4661,10 +4661,10 @@ AppInstance::execOnProjectCreatedCallback()
     std::string err;
     std::string output;
     if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, &output) ) {
-        appendToScriptEditor("Failed to run onProjectCreated callback: " + err);
+        appendPlainTextToScriptEditor("Failed to run onProjectCreated callback: " + err);
     } else {
         if ( !output.empty() ) {
-            appendToScriptEditor(output);
+            appendPlainTextToScriptEditor(output);
         }
     }
 } // AppInstance::execOnProjectCreatedCallback

@@ -1198,7 +1198,7 @@ TrackerContext::removeItemAsPythonField(const TrackMarkerPtr& item)
         getNode()->getApp()->printAutoDeclaredVariable(script);
     }
     if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, 0) ) {
-        getNode()->getApp()->appendToScriptEditor(err);
+        getNode()->getApp()->appendPlainTextToScriptEditor(err);
     }
 }
 
@@ -1226,7 +1226,7 @@ TrackerContext::declareItemAsPythonField(const TrackMarkerPtr& item)
         getNode()->getApp()->printAutoDeclaredVariable(script);
     }
     if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, 0) ) {
-        getNode()->getApp()->appendToScriptEditor(err);
+        getNode()->getApp()->appendPlainTextToScriptEditor(err);
     }
 }
 
