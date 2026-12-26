@@ -1977,11 +1977,14 @@ TEST_F(RotoPaintStrokeRenderTest, AnimatedRelativeCloneTimeOffsetBetweenAndPastI
     EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 4.), 54, 55), 1e-6) << "frame 4 clones frame 5";
 }
 
-// #2469: a soft Smear brush (hardness 0, size 20) across the edge at x = 50, from x = 30 to x = 70, near the reference
-// host's render of that scene (row y = 50, and column x = 52 across the stroke). The Smear had the Natron 2.5 dab,
-// wider at hardness 0: it dragged the dark side further (0.34 at x = 52, the reference host 0.21); it has the dab of
-// the other strokes. The rest of the difference is the bilinear move of the image at each dot, which blurs a bit. The
-// column checks at 0.02 are those that the Natron 2.5 dab fails (0.80 at y = 46, 0.68 at y = 52).
+// #2469, #2612: a soft Smear brush (hardness 0, size 20) across the edge at x = 50, from x = 30 to x = 70, as the
+// reference host renders that scene (row y = 50, and column x = 52 across the stroke), at the spacing of its render
+// (0.1) and at the default spacing of a Smear stroke (0.05, the reference host's default). The Smear had the Natron 2.5
+// dab, wider at hardness 0, which dragged the dark side further (0.34 at x = 52, the reference host 0.21 at the spacing
+// 0.1); it has the dab of the other strokes (#2469). The image under each dot moves by half the step from the previous
+// dot, as in the reference host: a stroke of the same spacing renders as its render, within rounding. At 0.05, the dots
+// are 1 px apart, the image moves by half a pixel at each, and the bilinear move blurs the edge more than at 0.1, where
+// it moves by whole pixels: 0.32 at x = 52 (#2612 compared Natron's default spacing with a render at 0.1).
 TEST_F(RotoPaintStrokeRenderTest, SoftSmearMatchesReferenceHost)
 {
     NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
@@ -1989,17 +1992,27 @@ TEST_F(RotoPaintStrokeRenderTest, SoftSmearMatchesReferenceHost)
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSmear, 20., line(30., 50., 70., 50.));
     ASSERT_TRUE( bool(stroke) );
     stroke->getBrushHardnessKnob()->setValue(0.);
-    const ImagePtr image = renderAt(_rotoPaint, 1.);
-    ASSERT_TRUE( bool(image) );
-    // the reference host's render, x = 48 to 62
-    const double row[] = { 0.100, 0.104, 0.210, 0.561, 0.841, 0.897, 0.900, 0.900 };
-    for (int i = 0; i < 8; ++i) {
-        EXPECT_NEAR(row[i], redAt(image, 48 + 2 * i, 50), 0.12) << "x = " << 48 + 2 * i;
-    }
-    // across the stroke, at x = 52, y = 44 to 56: the dab is as wide as the reference host's
-    const double column[] = { 0.899, 0.828, 0.371, 0.210, 0.637, 0.890, 0.900 };
-    for (int i = 0; i < 7; ++i) {
-        EXPECT_NEAR(column[i], redAt(image, 52, 44 + 2 * i), (i == 2 || i == 3) ? 0.12 : 0.02) << "y = " << 44 + 2 * i;
+    EXPECT_EQ( 0.05, stroke->getBrushSpacingKnob()->getValue() ) << "the spacing of a new Smear stroke";
+    // the reference host's renders, x = 48 to 62 and, at x = 52, y = 44 to 56: spacing 0.1, then 0.05
+    const struct
+    {
+        double spacing;
+        double row[8];
+        double column[7];
+    } renders[] = {
+        { 0.1, { 0.100, 0.104, 0.210, 0.561, 0.841, 0.897, 0.900, 0.900 }, { 0.899, 0.828, 0.371, 0.210, 0.637, 0.890, 0.900 } },
+        { 0.05, { 0.100, 0.127, 0.318, 0.576, 0.757, 0.846, 0.882, 0.895 }, { 0.899, 0.818, 0.433, 0.318, 0.641, 0.887, 0.900 } },
+    };
+    for (const auto& r : renders) {
+        stroke->getBrushSpacingKnob()->setValue(r.spacing);
+        const ImagePtr image = renderAt(_rotoPaint, 1.);
+        ASSERT_TRUE( bool(image) );
+        for (int i = 0; i < 8; ++i) {
+            EXPECT_NEAR(r.row[i], redAt(image, 48 + 2 * i, 50), 0.01) << "spacing " << r.spacing << ", x = " << 48 + 2 * i;
+        }
+        for (int i = 0; i < 7; ++i) {
+            EXPECT_NEAR(r.column[i], redAt(image, 52, 44 + 2 * i), 0.01) << "spacing " << r.spacing << ", y = " << 44 + 2 * i;
+        }
     }
 }
 
