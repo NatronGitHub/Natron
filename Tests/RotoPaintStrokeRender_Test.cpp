@@ -31,6 +31,7 @@
 // - a new Clone or Reveal stroke rotates its source about the centre of the format of its input, and its Transform node
 //   about its Center, also when it is pasted, loaded, or its Time Offset Mode changes (#2492);
 // - a new Clone stroke clones the foreground, as the reference host's Clone tool: over a shape, it copies the shape (#2485);
+// - a Clone stroke of a transformed image resamples it once, the transforms concatenated (#2489);
 // - the mask input of the internal Roto node of a shape is optional, and the shape renders on an alpha-only background.
 
 // ***** BEGIN PYTHON BLOCK *****
@@ -548,6 +549,20 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
     }
     const std::string solidName = solid->getScriptName();
     solid.reset();
+    // a clone of the current frame (a time offset of 0) from the background, the Source of the Clone strokes of 2.5
+    RotoStrokeItemPtr current = stroke->getContext()->makeStroke(eRotoStrokeTypeClone, "Stroke", false);
+    ASSERT_TRUE( bool(current) );
+    {
+        std::vector<RotoPoint> points;
+        for (const Point& p : line(120., 20., 120., 80.)) {
+            points.push_back( RotoPoint(p, 1., 0.01 * points.size()) );
+        }
+        current->addStroke(points);
+        current->setStrokeFinished();
+    }
+    current->getBrushSourceTypeKnob()->setValue(1);
+    const std::string currentName = current->getScriptName();
+    current.reset();
     KnobBoolPtr strokeBlackOutside = std::dynamic_pointer_cast<KnobBool>( stroke->getKnobByName("blackOutside") );
     ASSERT_TRUE( bool(strokeBlackOutside) );
     const bool savedBlackOutside = strokeBlackOutside->getValue();
@@ -601,6 +616,17 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
         EXPECT_EQ( 2, animatedOffset->getKeyFramesCount(ViewSpec::current(), 0) ) << "the keyframes are kept";
         EXPECT_EQ( (minor == 5) ? 1 : -1, animatedOffset->getValueAtTime(1., 0) );
         EXPECT_EQ( (minor == 5) ? -2 : 2, animatedOffset->getValueAtTime(3., 0) );
+        // the clone of the current frame keeps its Source (#2485); with the Natron 2.5 brush its TimeOffset node stays
+        // between its Transform and its source, as loading a 2.5 project sets that brush with its signals blocked
+        // (#2489)
+        RotoStrokeItemPtr loadedCurrent = std::dynamic_pointer_cast<RotoStrokeItem>( rotoPaint->getRotoContext()->getItemByName(currentName) );
+        ASSERT_TRUE( loadedCurrent && loadedCurrent->getEffectNode() && loadedCurrent->getTimeOffsetNode() );
+        EXPECT_EQ( 1, loadedCurrent->getBrushSourceTypeKnob()->getValue() ) << "the background";
+        if (minor == 5) {
+            EXPECT_EQ( loadedCurrent->getTimeOffsetNode(), loadedCurrent->getEffectNode()->getInput(0) );
+        } else {
+            EXPECT_NE( loadedCurrent->getTimeOffsetNode(), loadedCurrent->getEffectNode()->getInput(0) );
+        }
         // the clone of a 2.5 project keeps the transparent outside of its source, its Black Outside is the saved one
         // (#2417)
         KnobBoolPtr extendEdges = std::dynamic_pointer_cast<KnobBool>( loaded->getEffectNode()->getKnobByName("extendEdges") );
@@ -1269,6 +1295,76 @@ TEST_F(RotoPaintStrokeRenderTest, CloneStrokeOverAShapeClonesTheShape)
     ASSERT_TRUE( bool(loaded) );
     EXPECT_EQ( 1, loaded->getBrushSourceTypeKnob()->getValue() ) << "the background, kept by the Python project";
     EXPECT_NEAR(kDark, redAt(renderAt(rotoPaint, 1.), 70, 50), 1e-5);
+}
+
+// #2489: a Clone stroke of a RotoPaint node whose input is a Transform (a translation by (0.37, 0.21)), its source
+// rotated 30 degrees and scaled 0.8 about (50, 50). Natron resampled the image twice, the TimeOffset node of the stroke
+// between the two transforms stopping their concatenation, which softens the cloned image. The stroke renders as the
+// same stroke whose Transform does both (its translation plus the rotated and scaled upstream one) on the image itself:
+// within rounding. The reference host resamples twice there (measured black-box: its render equals, to the bit, that of
+// the same two transforms with a Grade between them, which stops its concatenation), a loss of sharpness that Natron
+// does not copy. The Natron 2.5 brush keeps the TimeOffset node, and the two resamplings.
+TEST_F(RotoPaintStrokeRenderTest, CloneConcatenatesWithAnUpstreamTransform)
+{
+    NodePtr background = makeBackground({ { 1., 40., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    const NodePtr transform = create(PLUGINID_OFX_TRANSFORM);
+    ASSERT_TRUE( transform && transform->connectInput(background, 0) );
+    KnobDoublePtr upstreamTranslate = std::dynamic_pointer_cast<KnobDouble>( transform->getKnobByName("translate") );
+    ASSERT_TRUE( bool(upstreamTranslate) );
+    const double tx = 0.37, ty = 0.21;
+    upstreamTranslate->setValues(tx, ty, ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    const double angle = 30., scale = 0.8, cx = 50., cy = 50.;
+    // the stroke, with its Transform's translation (tx2, ty2)
+    const auto clone = [&](const NodePtr & input, double tx2, double ty2) {
+        RotoStrokeItemPtr stroke = makeStroke(input, eRotoStrokeTypeClone, 30., line(50., 20., 50., 80.));
+        if (!stroke) {
+            return stroke;
+        }
+        KnobDoublePtr translate = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneTranslate") );
+        KnobDoublePtr rotate = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneRotate") );
+        KnobDoublePtr scaleKnob = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneScale") );
+        KnobDoublePtr center = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneCenter") );
+        if (!translate || !rotate || !scaleKnob || !center) {
+            ADD_FAILURE() << "no clone transform parameters";
+
+            return RotoStrokeItemPtr();
+        }
+        translate->setValues(tx2, ty2, ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        rotate->setValue(angle);
+        scaleKnob->setValues(scale, scale, ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        center->setValues(cx, cy, ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+
+        return stroke;
+    };
+    const RotoStrokeItemPtr stroke = clone(transform, 0., 0.);
+    ASSERT_TRUE( bool(stroke) );
+    const NodePtr rotoPaint = _rotoPaint;
+    // the stroke's Transform maps p to R S (p - c) + c + t: after the upstream translation u, to R S (p - c) + c + R S u
+    const double a = angle * M_PI / 180.;
+    ASSERT_TRUE( bool( clone(background, scale * (std::cos(a) * tx - std::sin(a) * ty), scale * (std::sin(a) * tx + std::cos(a) * ty) ) ) );
+    const NodePtr once = _rotoPaint;
+
+    const ImagePtr image = renderAt(rotoPaint, 1.);
+    const ImagePtr expected = renderAt(once, 1.);
+    ASSERT_TRUE(image && expected);
+    double largest = 0.;
+    for (int y = 25; y < 76; ++y) {
+        for (int x = 38; x < 63; ++x) {
+            largest = std::max( largest, std::abs( redAt(image, x, y) - redAt(expected, x, y) ) );
+        }
+    }
+    EXPECT_LT(largest, 1e-4) << "the source resampled once";
+
+    // a time offset puts the TimeOffset node back between the transforms, and an offset of 0 takes it out again
+    stroke->getTimeOffsetKnob()->setValue(-1);
+    EXPECT_EQ( stroke->getTimeOffsetNode(), stroke->getEffectNode()->getInput(0) ) << "a time offset";
+    stroke->getTimeOffsetKnob()->setValue(0);
+    EXPECT_EQ( transform, stroke->getEffectNode()->getInput(0) ) << "the time offset back to 0";
+
+    stroke->getNatron25BrushKnob()->setValue(true);
+    EXPECT_EQ( stroke->getTimeOffsetNode(), stroke->getEffectNode()->getInput(0) ) << "the Natron 2.5 brush";
+    EXPECT_EQ( transform, stroke->getTimeOffsetNode()->getInput(0) );
 }
 
 // https://github.com/NatronGitHub/Natron/issues/2558: a Clone stroke set to Downscale Filtering Rows, its source scaled

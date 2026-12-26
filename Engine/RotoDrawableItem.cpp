@@ -1071,6 +1071,19 @@ isRelativeAnimatedTimeOffset(KnobInt& timeOffset,
     return (timeOffsetMode.getValue() == 0) && timeOffset.isAnimated(0);
 }
 
+// Whether a Clone or Reveal stroke clones the current frame: a Relative time offset of 0 that isn't animated. Its
+// TimeOffset node is then left out of its tree (refreshNodesConnections()), so that the Transform node of the stroke
+// takes its source directly and concatenates with the transforms upstream of the RotoPaint node, which a time node
+// between them would stop: the source is resampled once (#2489; the reference host resamples it twice there). Not
+// with the Natron 2.5 brush (the strokes of Natron 2.5 projects), which keeps the TimeOffset node and resamples twice.
+static bool
+clonesTheCurrentFrame(KnobInt& timeOffset,
+                      KnobChoice& timeOffsetMode,
+                      bool natron25Brush)
+{
+    return !natron25Brush && (timeOffsetMode.getValue() == 0) && !timeOffset.isAnimated(0) && (timeOffset.getValue() == 0);
+}
+
 // The frames that an animated Relative time offset clones, t + offset(t) at each frame t, as the curve of the frame of
 // a FrameHold node (#2438). Each keyframe of the offset gives one at the same frame, its value and its slopes plus
 // those of t (1), so that a cubic or linear segment between two keyframes is the offset's plus t, and so is the
@@ -1227,6 +1240,8 @@ RotoDrawableItem::rotoKnobChanged(const KnobIPtr& knob,
         setBlurBoundary( *_imp->effectNode, _imp->natron25Brush->getValue() );
     } else if ( (knob == _imp->natron25Brush) && ( (type == eRotoStrokeTypeClone) || (type == eRotoStrokeTypeReveal) ) && _imp->effectNode ) {
         setCloneExtendEdges( *_imp->effectNode, _imp->natron25Brush->getValue() );
+        // the Natron 2.5 brush keeps the TimeOffset node in the tree (clonesTheCurrentFrame())
+        refreshNodesConnections();
     } else if ( ( (knob == _imp->timeOffset) || (knob == _imp->timeOffsetMode) ) && _imp->timeOffsetNode ) {
         // the mode and the animation of the offset choose the node that clones (refreshNodesConnections())
         copyCloneTimeOffset(*_imp->timeOffset, *_imp->timeOffsetMode, *_imp->timeOffsetNode, *_imp->frameHoldNode);
@@ -1412,8 +1427,17 @@ RotoDrawableItem::refreshNodesConnections()
          */
 
         NodePtr effectInput;
-        if (!_imp->timeOffsetNode) {
+        if ( !_imp->timeOffsetNode ||
+             clonesTheCurrentFrame( *_imp->timeOffset, *_imp->timeOffsetMode, _imp->natron25Brush->getValue() ) ) {
             effectInput = _imp->effectNode;
+            if (_imp->timeOffsetNode) {
+                // not in the tree: the source goes to the effect node (below)
+                for (const NodePtr& timeNode : { _imp->timeOffsetNode, _imp->frameHoldNode }) {
+                    if ( timeNode->getInput(0) ) {
+                        timeNode->disconnectInput(0);
+                    }
+                }
+            }
         } else {
             double timeOffsetMode_i = _imp->timeOffsetMode->getValue();
             if ( (timeOffsetMode_i == 0) && !isRelativeAnimatedTimeOffset(*_imp->timeOffset, *_imp->timeOffsetMode) ) {

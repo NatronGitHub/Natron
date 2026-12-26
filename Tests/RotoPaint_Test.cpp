@@ -459,8 +459,9 @@ RotoPaintOverlayTest::checkForegroundStartsNewStroke(const char* toolName)
     RotoStrokeItemPtr first = strokes.front();
     RotoStrokeItemPtr second = strokes.back();
     EXPECT_EQ( 0, second->getBrushSourceTypeKnob()->getValue() );
-    // the clone source (through the time offset node) of the second stroke is the output of the first one
-    NodePtr source = second->getTimeOffsetNode();
+    // the clone source of the second stroke is the output of the first one: its Transform node takes it directly,
+    // without a time offset (#2489)
+    NodePtr source = second->getEffectNode();
     ASSERT_TRUE( bool(source) );
     EXPECT_EQ( first->getMergeNode(), source->getInput(0) );
 }
