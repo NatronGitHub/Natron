@@ -1,5 +1,5 @@
---- Portfile.orig	2026-12-24 20:05:23
-+++ Portfile	2026-12-24 20:08:25
+--- Portfile.orig	2026-12-25 20:22:51
++++ Portfile	2026-12-26 13:54:21
 @@ -16,13 +16,15 @@
  
  # Keep this condition the same in the opencolorio, openimageio, and osl ports.
@@ -14,7 +14,7 @@
 -                        size    56133013
 +    # Natron: OpenImageIO 3.2 (upstream MacPorts has 3.1.17.0)
 +    github.setup        AcademySoftwareFoundation OpenImageIO 3.2.3.0 v
-+    revision            6
++    revision            7
 +    checksums           rmd160  b29ec2708d5648d16282c64467f24969d1e346e8 \
 +                        sha256  c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e \
 +                        size    58605807
