@@ -112,6 +112,153 @@ def check_scale_on_two_rows():
     gen.destroy()
 
 
+def check_drags_one_undo_step_each():
+    """Two drags of the same keyframe, two scales of the same selection or two moves of the same selection, one after
+    the other: the second merged into the first, so that Ctrl+Z undid both."""
+    gen = app.createNode(GENERATOR)
+    par = gen.getParam("par")
+    for t, v in ((10, 1.0), (20, 3.0), (30, 1.0)):
+        par.setValueAtTime(v, t)
+    show(gen)
+    row = "%s/%s" % (gen.getLabel(), par.getLabel())
+    y = row_y(row)
+    click(DS, 50, y)  # clears the selection
+    wait_idle()
+    NatronGuiTest.drag(DS, 20, y, 23, y, steps=6)
+    wait_idle()
+    first = key_frames(par)
+    check(first[1][0] == 23.0, "the first drag moved the keyframe at 20 to %r" % (first[1],))
+    NatronGuiTest.drag(DS, 23, y, 25, y, steps=6)
+    wait_idle()
+    check(key_frames(par)[1][0] == 25.0, "the second drag moved the keyframe to %r" % (key_frames(par)[1],))
+    NatronGuiTest.sendKey(DS, "Ctrl+Z")
+    wait_idle()
+    check(key_frames(par) == first, "Ctrl+Z after two drags of a keyframe left %r, not %r" % (key_frames(par), first))
+
+    click_tree_item(TREE, row)  # selects its keyframes
+    edge = 30 + (DOPE_SHEET_KEYFRAME_HALF_WIDTH + DOPE_SHEET_HANDLE_WIDTH / 2.0) * frames_per_pixel(DS, y)
+    NatronGuiTest.drag(DS, edge, y, edge + 4, y, steps=8)
+    wait_idle()
+    scaled = key_frames(par)
+    check(scaled != first, "the first scale did not scale the keyframes")
+    edge = scaled[-1][0] + (DOPE_SHEET_KEYFRAME_HALF_WIDTH + DOPE_SHEET_HANDLE_WIDTH / 2.0) * frames_per_pixel(DS, y)
+    NatronGuiTest.drag(DS, edge, y, edge + 4, y, steps=8)
+    wait_idle()
+    check(key_frames(par) != scaled, "the second scale did not scale the keyframes")
+    NatronGuiTest.sendKey(DS, "Ctrl+Z")
+    wait_idle()
+    check(key_frames(par) == scaled, "Ctrl+Z after two scales left %r, not %r" % (key_frames(par), scaled))
+
+    # the selection (the keyframes of the row) moved twice by a drag of one of its keyframes
+    def moved_by(keys, dt):
+        return [(t + dt, v) for t, v in keys]
+
+    def close(a, b):
+        return len(a) == len(b) and all(abs(x[0] - y[0]) < 1e-9 and abs(x[1] - y[1]) < 1e-9 for x, y in zip(a, b))
+
+    x = scaled[1][0]
+    NatronGuiTest.drag(DS, x, y, x + 2, y, steps=4)
+    wait_idle()
+    moved = key_frames(par)
+    check(close(moved, moved_by(scaled, 2)),
+          "the first move of the selection left %r, not %r" % (moved, moved_by(scaled, 2)))
+    NatronGuiTest.drag(DS, x + 2, y, x + 4, y, steps=4)
+    wait_idle()
+    check(close(key_frames(par), moved_by(scaled, 4)), "the second move of the selection left %r" % (key_frames(par),))
+    NatronGuiTest.sendKey(DS, "Ctrl+Z")
+    wait_idle()
+    check(key_frames(par) == moved,
+          "Ctrl+Z after two moves of the selection left %r, not %r" % (key_frames(par), moved))
+    gen.destroy()
+
+
+def check_clip_drags_one_undo_step_each():
+    """Two drags of the same Read clip, two trims of the same end or two slips of the clip, one after the other: the
+    second merged into the first, so that Ctrl+Z undid both."""
+    require_reader()
+    read = app.createNode("fr.inria.built-in.Read")
+    read.getParam("filename").set(image_sequence())
+    wait_idle()
+    show(read)
+    y = row_y(read.getLabel())
+    name = read.getScriptName()
+    check(NatronGuiTest.getDopeSheetClip(name) == (1.0, 11.0),
+          "the clip of frames 1 to 10 is %r, not drawn from 1 to 11" % (NatronGuiTest.getDopeSheetClip(name),))
+    NatronGuiTest.drag(DS, 5, y, 7, y, steps=4)
+    wait_idle()
+    check(NatronGuiTest.getDopeSheetClip(name) == (3.0, 13.0), "the first drag of the clip left it at %r"
+          % (NatronGuiTest.getDopeSheetClip(name),))
+    NatronGuiTest.drag(DS, 7, y, 9, y, steps=4)
+    wait_idle()
+    check(NatronGuiTest.getDopeSheetClip(name) == (5.0, 15.0), "the second drag of the clip left it at %r"
+          % (NatronGuiTest.getDopeSheetClip(name),))
+    NatronGuiTest.sendKey(DS, "Ctrl+Z")
+    wait_idle()
+    check(NatronGuiTest.getDopeSheetClip(name) == (3.0, 13.0), "Ctrl+Z after two drags of the clip left it at %r, not "
+          "(3, 13)" % (NatronGuiTest.getDopeSheetClip(name),))
+    NatronGuiTest.sendKey(DS, "Ctrl+Z")
+    wait_idle()
+    check(NatronGuiTest.getDopeSheetClip(name) == (1.0, 11.0), "the clip is at %r after the undo of its drags"
+          % (NatronGuiTest.getDopeSheetClip(name),))
+
+    # the left end dragged by 2 frames, twice
+    first = read.getParam("firstFrame")
+    handle = DOPE_SHEET_HANDLE_WIDTH / 2.0 * frames_per_pixel(DS, y)  # the middle of the handle, outside the drawn end
+    NatronGuiTest.drag(DS, 1 - handle, y, 3 - handle, y, steps=4)
+    wait_idle()
+    check(first.get() == 3, "the first trim left First Frame at %d" % first.get())
+    NatronGuiTest.drag(DS, 3 - handle, y, 5 - handle, y, steps=4)
+    wait_idle()
+    check(first.get() == 5, "the second trim left First Frame at %d" % first.get())
+    NatronGuiTest.sendKey(DS, "Ctrl+Z")
+    wait_idle()
+    check(first.get() == 3, "Ctrl+Z after two trims left First Frame at %d, not 3" % first.get())
+
+    # the right end dragged by 2 frames to the left, twice (the clip is drawn to Last Frame + 1)
+    last = read.getParam("lastFrame")
+    NatronGuiTest.drag(DS, 11 + handle, y, 9 + handle, y, steps=4)
+    wait_idle()
+    check(last.get() == 8, "the first right trim left Last Frame at %d" % last.get())
+    NatronGuiTest.drag(DS, 9 + handle, y, 7 + handle, y, steps=4)
+    wait_idle()
+    check(last.get() == 6, "the second right trim left Last Frame at %d" % last.get())
+    NatronGuiTest.sendKey(DS, "Ctrl+Z")
+    wait_idle()
+    check(last.get() == 8, "Ctrl+Z after two right trims left Last Frame at %d, not 8" % last.get())
+
+    # two slips by 1 frame of the trimmed clip (frames 3 to 8 of 1 to 10), with a press just below the clip (the
+    # handle of the slip): the y of the bottom of the row is found by drags down from its middle, each undone
+    # (a move of the clip in the clip, a slip below it)
+    def frames():
+        return first.get(), last.get()
+
+    clip = NatronGuiTest.getDopeSheetClip(name)
+    slip_y = None
+    for dy in range(2, 40, 2):
+        NatronGuiTest.drag(DS, 6, y + dy, 7, y + dy, steps=2)
+        wait_idle()
+        moved, slipped = NatronGuiTest.getDopeSheetClip(name) != clip, frames() != (3, 8)
+        if moved or slipped:
+            NatronGuiTest.sendKey(DS, "Ctrl+Z")
+            wait_idle()
+            check(frames() == (3, 8) and NatronGuiTest.getDopeSheetClip(name) == clip,
+                  "the undo of a drag at y + %d left the frames %r and the clip %r" % (dy, frames(), clip))
+        if slipped:
+            slip_y = y + dy
+            break
+    check(slip_y is not None, "no press below the clip slips it")
+    NatronGuiTest.drag(DS, 6, slip_y, 7, slip_y, steps=2)
+    wait_idle()
+    check(frames() == (2, 7), "the first slip left the frames %r" % (frames(),))
+    NatronGuiTest.drag(DS, 7, slip_y, 8, slip_y, steps=2)
+    wait_idle()
+    check(frames() == (1, 6), "the second slip left the frames %r" % (frames(),))
+    NatronGuiTest.sendKey(DS, "Ctrl+Z")
+    wait_idle()
+    check(frames() == (2, 7), "Ctrl+Z after two slips left the frames %r, not (2, 7)" % (frames(),))
+    read.destroy()
+
+
 def check_ctrl_double_click_on_its_row():
     """A Ctrl+double click on a parameter row added the keyframe to the rows selected in the tree (or showed "You
     must select at least one parameter dimension" when none was), not to the row clicked."""
@@ -183,7 +330,7 @@ def check_trim_follows_the_mouse():
 
 
 try:
-    run_checks([check_scale_keeps_the_fixed_end, check_scale_on_two_rows, check_ctrl_double_click_on_its_row,
-                check_trim_follows_the_mouse])
+    run_checks([check_scale_keeps_the_fixed_end, check_scale_on_two_rows, check_drags_one_undo_step_each,
+                check_clip_drags_one_undo_step_each, check_ctrl_double_click_on_its_row, check_trim_follows_the_mouse])
 finally:
     shutil.rmtree(_tmp, ignore_errors=True)

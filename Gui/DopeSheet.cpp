@@ -663,7 +663,8 @@ NATRON_NAMESPACE_ANONYMOUS_EXIT
 
 
 void
-DopeSheet::moveSelectedKeysAndNodes(double dt)
+DopeSheet::moveSelectedKeysAndNodes(double dt,
+                                    int mergeGroup)
 {
     DopeSheetKeyPtrList selectedKeyframes;
     std::vector<DSNodePtr> selectedNodes;
@@ -715,12 +716,15 @@ DopeSheet::moveSelectedKeysAndNodes(double dt)
         selectedKeyframes.push_back(*it);
     }
 
-    _imp->pushUndoCommand( new DSMoveKeysAndNodesCommand(selectedKeyframes, selectedNodes, dt, _imp->editor) );
+    DSMoveKeysAndNodesCommand* command = new DSMoveKeysAndNodesCommand(selectedKeyframes, selectedNodes, dt, _imp->editor);
+    command->setMergeGroup(mergeGroup);
+    _imp->pushUndoCommand(command);
 } // DopeSheet::moveSelectedKeysAndNodes
 
 void
 DopeSheet::trimReaderLeft(const DSNodePtr &reader,
-                          double newFirstFrame)
+                          double newFirstFrame,
+                          int mergeGroup)
 {
     NodePtr node = reader->getInternalNode();
 
@@ -742,12 +746,15 @@ DopeSheet::trimReaderLeft(const DSNodePtr &reader,
         return;
     }
 
-    _imp->pushUndoCommand( new DSLeftTrimReaderCommand(reader, firstFrame, newFirstFrame) );
+    DSLeftTrimReaderCommand* command = new DSLeftTrimReaderCommand(reader, firstFrame, newFirstFrame);
+    command->setMergeGroup(mergeGroup);
+    _imp->pushUndoCommand(command);
 }
 
 void
 DopeSheet::trimReaderRight(const DSNodePtr &reader,
-                           double newLastFrame)
+                           double newLastFrame,
+                           int mergeGroup)
 {
     NodePtr node = reader->getInternalNode();
 
@@ -768,7 +775,9 @@ DopeSheet::trimReaderRight(const DSNodePtr &reader,
         return;
     }
 
-    _imp->pushUndoCommand( new DSRightTrimReaderCommand(reader, lastFrame, newLastFrame, _imp->editor) );
+    DSRightTrimReaderCommand* command = new DSRightTrimReaderCommand(reader, lastFrame, newLastFrame, _imp->editor);
+    command->setMergeGroup(mergeGroup);
+    _imp->pushUndoCommand(command);
 }
 
 bool
@@ -800,7 +809,8 @@ DopeSheet::canSlipReader(const DSNodePtr &reader) const
 
 void
 DopeSheet::slipReader(const DSNodePtr &reader,
-                      double dt)
+                      double dt,
+                      int mergeGroup)
 {
     NodePtr node = reader->getInternalNode();
 
@@ -823,7 +833,9 @@ DopeSheet::slipReader(const DSNodePtr &reader,
     dt = std::max( dt, (double)(currentLastFrame - originalLastFrame) );
 
     if (dt != 0) {
-        _imp->pushUndoCommand( new DSSlipReaderCommand(reader, dt, _imp->editor) );
+        DSSlipReaderCommand* command = new DSSlipReaderCommand(reader, dt, _imp->editor);
+        command->setMergeGroup(mergeGroup);
+        _imp->pushUndoCommand(command);
     }
 }
 
@@ -992,7 +1004,8 @@ DopeSheet::setSelectedKeysInterpolation(KeyframeTypeEnum keyType)
 }
 
 void
-DopeSheet::transformSelectedKeys(const Transform::Matrix3x3& transform)
+DopeSheet::transformSelectedKeys(const Transform::Matrix3x3& transform,
+                                 int mergeGroup)
 {
     if ( _imp->selectionModel->isEmpty() ) {
         return;
@@ -1001,7 +1014,9 @@ DopeSheet::transformSelectedKeys(const Transform::Matrix3x3& transform)
     std::vector<DSNodePtr> selectedNodes;
     _imp->selectionModel->getCurrentSelection(&selectedKeyframes, &selectedNodes);
 
-    _imp->pushUndoCommand( new DSTransformKeysCommand(selectedKeyframes, transform, _imp->editor) );
+    DSTransformKeysCommand* command = new DSTransformKeysCommand(selectedKeyframes, transform, _imp->editor);
+    command->setMergeGroup(mergeGroup);
+    _imp->pushUndoCommand(command);
 }
 
 void
