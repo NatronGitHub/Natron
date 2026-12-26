@@ -289,6 +289,8 @@ run)
     # an update interrupted by the deadline of the previous stage is finished first
     if [ -f "$HOME/provision-logs/update.pending" ] && [[ " $steps " != *" update "* ]]; then steps="update $steps"; fi
     echo "provision.sh $steps, until $(date -r "$deadline" '+%F %T')"
+    # (the step logs that this stage writes: newer than this mark)
+    stage_mark=$(mktemp)
     # in its own process group (perl's setpgrp), to stop all of it at the deadline
     # shellcheck disable=SC2086 # one word per step
     BUNDLE_ONLY_REBUILD=1 perl -e 'setpgrp(0, 0); exec @ARGV' "$HOME/Documents/third_party/Natron/tools/tart/provision.sh" $steps &
@@ -307,12 +309,26 @@ run)
             # the compilers that MacPorts' builds started (nothing else builds on this runner)
             sudo pkill -KILL -x 'g?make|ninja|clang(\+\+)?|ld' 2> /dev/null || true
             sleep 5
-            ps -axo pid,pgid,user,command | tail -40   # what is left running
+            echo "::group::Processes left running"
+            ps -axo pid,pgid,user,command | tail -40
+            echo "::endgroup::"
             break
         fi
         sleep 20
     done
     rc=0; wait "$pid" || rc=$?
+    # the ports that this stage built from source or installed, and the first port error, from
+    # the step logs (MacPorts' "--->  Building <port>", "--->  Installing <port> @<version>")
+    for log in "$HOME"/provision-logs/*.log; do
+        [ "$log" -nt "$stage_mark" ] || continue
+        built=$(sed -n 's/^--->  Building \([^ ]*\).*/\1/p' "$log" | sort -u | tr '\n' ' ')
+        installed=$(sed -n 's/^--->  Installing \([^ ]*\) @.*/\1/p' "$log" | sort -u | tr '\n' ' ')
+        error=$(grep -m 1 '^Error: ' "$log" || true)
+        built=${built% } installed=${installed% }
+        [ -n "$built$installed$error" ] || continue
+        echo "$(basename "$log" .log): built ${built:-none}; installed ${installed:-none}${error:+; first error: $error}"
+    done
+    rm -f "$stage_mark"
     if [ "$stopped" = 1 ]; then
         # the step that was running keeps no done marker: it is re-run (MacPorts resumes its build)
         exit 3
