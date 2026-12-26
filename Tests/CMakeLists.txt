@@ -712,6 +712,13 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_ntp_python_roundtrip_test.py $<TARGET_FILE:NatronRenderer>
                 --ofx-path "${NATRON_TESTS_OFX_PLUGIN_DIR}")
     set_tests_properties(NtpPythonRoundTripTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+    # the test plug-ins are given to the built-in projects only: a project named on the command line (Natron-Tests')
+    # loads without them, which are the newest ReadKrita and ReadPDF and read nothing (TestImageKRA lost the values that
+    # ReadKrita reads from its file); Tests/data/ViewParams-2.5.ntp, which needs them, is then skipped
+    add_test(NAME NtpPythonRoundTripTestPluginsOnlyBuiltin
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_ntp_python_roundtrip_test.py $<TARGET_FILE:NatronRenderer>
+                ${CMAKE_SOURCE_DIR}/Tests/data/ViewParams-2.5.ntp --ofx-path "${NATRON_TESTS_OFX_PLUGIN_DIR}")
+    set_tests_properties(NtpPythonRoundTripTestPluginsOnlyBuiltin PROPERTIES PASS_REGULAR_EXPRESSION "SKIP: [^\n]*ViewParams-2\\.5\\.ntp" TIMEOUT 300)
 endif()
 if(Python3_Interpreter_FOUND)
     # NatronRenderer -t exits at the end of a stdin that is not a console (the null device, a pipe), with status 1

@@ -59,7 +59,11 @@ Options:
   --debugger         run NatronRenderer under natron-lldb.sh (or set
                      NATRON_TEST_WRAPPER, see natronrunner.py)
   --builtin          also check the built-in corpus
-  --ofx-path DIR     add DIR to OFX_PLUGIN_PATH (the test plug-ins)
+  --ofx-path DIR     add DIR to OFX_PLUGIN_PATH for the built-in corpus (the
+                     test plug-ins); not for the other projects: the test
+                     plug-ins are the newest versions of some openfx-arena
+                     readers, ReadKrita and ReadPDF among them, which read
+                     nothing (see Tests/OfxTestPlugin)
   --projects-from FILE  also check the projects listed in FILE, one per line
   --allowlist FILE   the allowlist (default: ntp_python_roundtrip_allowlist.txt
                      next to this script)
@@ -549,8 +553,9 @@ def main(argv):
         # the test PyPlugs (Tests/data/pyplugs), which Tests/data/PyPlugInnerLayout-2.6.ntp uses
         env["NATRON_PLUGIN_PATH"] = os.pathsep.join(
             [p for p in env.get("NATRON_PLUGIN_PATH", "").split(os.pathsep) if p] + [PYPLUGS_DIR])
+        builtin_env = dict(env)
         if options.ofx_path:
-            env["OFX_PLUGIN_PATH"] = os.pathsep.join(
+            builtin_env["OFX_PLUGIN_PATH"] = os.pathsep.join(
                 [options.ofx_path] + [p for p in env.get("OFX_PLUGIN_PATH", "").split(os.pathsep) if p])
         script = os.path.join(tmp_dir, "save.py")
         with open(script, "w", encoding="utf-8") as f:
@@ -561,11 +566,12 @@ def main(argv):
                 projects += [line.strip() for line in f if line.strip()]
         corpus = []
         if options.builtin or not projects:
-            corpus = _builtin_corpus(renderer, env, tmp_dir)
+            corpus = _builtin_corpus(renderer, builtin_env, tmp_dir)
             if corpus is None:
                 print("FAILED: could not build the project of natronprojectpython.py")
                 return 1
-        corpus += [(os.path.abspath(p), p, options.next_to_project) for p in projects]
+        corpus = [(path, label, next_to_project, builtin_env) for path, label, next_to_project in corpus]
+        corpus += [(os.path.abspath(p), p, options.next_to_project, env) for p in projects]
         # one disk cache (and OpenFX plug-in cache) per job: concurrent Natrons must not share one (#1569)
         caches = queue.Queue()
         for i in range(max(1, options.jobs)):
@@ -574,16 +580,18 @@ def main(argv):
         def run_one(index):
             cache = caches.get()
             try:
-                project, label, next_to_project = corpus[index]
+                project, label, next_to_project, project_env = corpus[index]
+                # the plug-in cache of one OFX_PLUGIN_PATH
+                project_cache = cache + ("-builtin" if project_env is builtin_env else "")
                 return check_project(project, label, next_to_project, renderer,
-                                     dict(env, NATRON_DISK_CACHE_PATH=cache), script,
+                                     dict(project_env, NATRON_DISK_CACHE_PATH=project_cache), script,
                                      os.path.join(tmp_dir, "p%d" % index), allowlist, options.keep)
             finally:
                 caches.put(cache)
 
         results = {"pass": [], "fail": [], "skip": []}
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, options.jobs)) as pool:
-            for (_, label, _), (result, lines) in zip(corpus, pool.map(run_one, range(len(corpus)))):
+            for (_, label, _, _), (result, lines) in zip(corpus, pool.map(run_one, range(len(corpus)))):
                 print("\n".join(lines))
                 sys.stdout.flush()
                 results[result].append(label)
