@@ -392,6 +392,21 @@ operator. The result is then merged over the **Bg** input, if it is connected.
   plate's outside the person: with the plate's alpha set to 0 (with a
   Shuffle, for example), it is the person's alpha, and the output is ready to
   be merged *over* a new background; with an opaque plate, it stays 1.
+- **Clip To** sets the region the output is clipped to; outside it, the
+  output is black and transparent. The output covers **Bg** and the shapes
+  and strokes, clipped to: nothing (*No Clip*), the region of definition of
+  **Bg** (*BBox*; no clip without **Bg**), the format of **Bg** (*Format*,
+  the default; the project format without **Bg**), or the union or the
+  intersection of the two (*Union BBox+Format*, *Intersect BBox+Format*; the
+  format without **Bg**). It applies only at the frames where a shape or a
+  stroke is drawn: otherwise, **Bg** goes through unclipped. With an image on
+  the **Mask** input, the mask mixes the clipped output with **Bg** (see
+  `The Mask input`_), outside the region too: where the mask is black, the
+  output is **Bg**, and where it is white, it is black outside the region. A
+  **Mix** below 1 mixes the clipped output with **Bg** in the same way. The projects,
+  copies and PyPlugs that Natron 2.5 and earlier saved open with *No Clip*,
+  which they were made with; a PyPlug written by hand gets *Format*. A preset
+  saved by Natron 2.5 leaves **Clip To** as it is on the node.
 
 The Mask input
 --------------

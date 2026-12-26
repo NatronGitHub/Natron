@@ -1050,6 +1050,10 @@ TEST_F(RotoRenderTest, BlendingModeOutsideTheProjectFormat)
     extent->setValueFromID("size", 0);
     bottomLeft->setValues(0., 0., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
     size->setValues(500., 500., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    // the output past the format, which Clip To Format (the default, #2330) would clip
+    KnobChoicePtr clipType = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("clipType") );
+    ASSERT_TRUE( bool(clipType) );
+    clipType->setValueFromID("none", 0);
     BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
     ASSERT_TRUE( bool(shape) );
     const double shapeColor[3] = { 1., 0.5, 0.25 };
@@ -1618,6 +1622,10 @@ TEST_F(RotoRenderTest, LargeCurvedEdgeHasNoHoleAndNoStrayPixel)
         SCOPED_TRACE(isArch ? "the arch" : "the rest of the box");
         NodePtr roto = makeRoto();
         ASSERT_TRUE( bool(roto) );
+        // the window is past the project format, which Clip To Format (the default, #2330) would clip
+        KnobChoicePtr clipType = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("clipType") );
+        ASSERT_TRUE( bool(clipType) );
+        clipType->setValueFromID("none", 0);
         const std::vector<std::array<double, 6> >& points = isArch ? theArch : restOfTheBox;
         const BezierPtr shape = roto->getRotoContext()->makeBezier(points[0][0], points[0][1], kRotoBezierBaseName, kTime, false);
         ASSERT_TRUE( bool(shape) );
@@ -3804,6 +3812,378 @@ TEST_F(RotoRenderTest, OpenCurveNearTheLineAtInfinityRendersItsImage)
     EXPECT_LT(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start).count(), 20);
     EXPECT_GT(alpha.at(250, 406), 0.5) << "on the curve";
     EXPECT_EQ(0., alpha.at(250, 300)) << "away from it";
+}
+
+namespace {
+// Sets the Clip To of a Roto or RotoPaint node (#2330) to the option of that ID; false if it has none
+bool
+setClipType(const NodePtr& roto,
+            const char* id)
+{
+    KnobChoicePtr clipType = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("clipType") );
+
+    if (!clipType) {
+        return false;
+    }
+    clipType->setValueFromID(id, 0);
+
+    return clipType->getActiveEntry().id == id;
+}
+
+void
+expectRect(const RectD& expected,
+           const RectD& actual,
+           const char* what)
+{
+    EXPECT_EQ(expected.x1, actual.x1) << what << ", x1";
+    EXPECT_EQ(expected.y1, actual.y1) << what << ", y1";
+    EXPECT_EQ(expected.x2, actual.x2) << what << ", x2";
+    EXPECT_EQ(expected.y2, actual.y2) << what << ", y2";
+}
+} // anonymous namespace
+
+// #2330: Clip To clips the output of a Roto or RotoPaint node as the reference host does. Measured with it (17.1v3),
+// the bbox of its output is the union of the Bg input's bbox B and of the shapes S, clipped to: nothing (No Clip),
+// B (BBox; no clip without a Bg input), the format F of the Bg input (Format; the node's format, the project's,
+// without a Bg), the union of B and F (F without a Bg), or their intersection (F without a Bg). Without any shape
+// drawn at the frame, the Bg input is passed through, unclipped. Here a 200x200 project; a Bg of format 200x200
+// whose RoD is (50, -20)-(350, 80); a shape from x -50 to 450, y 20 to 60, which goes past both.
+TEST_F(RotoRenderTest, ClipToMatchesReferenceHost)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 200, 200, "ClipTo", 1.) );
+    for ( const char* pluginID : { PLUGINID_NATRON_ROTO, PLUGINID_NATRON_ROTOPAINT } ) {
+        SCOPED_TRACE(pluginID);
+        const double background[4] = { 0.2, 0.4, 0.6, 1. };
+        NodePtr roto = makeRotoOverBackground(_nodes, pluginID, background);
+        ASSERT_TRUE( bool(roto) );
+        NodePtr bg = roto->getInput(0);
+        ASSERT_TRUE( bool(bg) );
+        KnobChoicePtr extent = std::dynamic_pointer_cast<KnobChoice>( bg->getKnobByName("extent") );
+        KnobDoublePtr bottomLeft = std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("bottomLeft") );
+        KnobDoublePtr size = std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("size") );
+        ASSERT_TRUE(extent && bottomLeft && size);
+        extent->setValueFromID("size", 0);
+        bottomLeft->setValues(50., -20., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        size->setValues(300., 100., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        const RectD bgRod(50., -20., 350., 80.);
+        expectRect( bgRod, regionOfDefinition(bg), "the Bg" );
+        ASSERT_EQ( RectI(0, 0, 200, 200), bg->getEffectInstance()->getOutputFormat() ) << "the format of the Bg";
+
+        KnobChoicePtr clipType = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("clipType") );
+        ASSERT_TRUE( bool(clipType) );
+        EXPECT_EQ( std::string("format"), clipType->getActiveEntry().id ) << "a new node: the default of the reference host";
+
+        // without a shape, the Bg passes through whatever Clip To is
+        for ( const char* id : { "none", "bbox", "format", "union", "intersect" } ) {
+            SCOPED_TRACE(id);
+            ASSERT_TRUE( setClipType(roto, id) );
+            expectRect( bgRod, regionOfDefinition(roto), "no shape" );
+        }
+
+        BezierPtr shape = makePolygon(roto->getRotoContext(), { {-50., 60.}, {450., 60.}, {450., 20.}, {-50., 20.} }, 0.);
+        ASSERT_TRUE( bool(shape) );
+        shape->setColor(kTime, 1., 0.5, 0.25);
+        ASSERT_TRUE( setClipType(roto, "none") );
+        const RectD unclipped = regionOfDefinition(roto);
+        EXPECT_LE(unclipped.x1, -50.);
+        EXPECT_GE(unclipped.x2, 450.);
+        EXPECT_EQ(-20., unclipped.y1);
+        EXPECT_EQ(80., unclipped.y2);
+        const struct
+        {
+            const char* id;
+            RectD rod;
+        } cases[] = {
+            { "none", unclipped },
+            { "bbox", bgRod },
+            { "format", RectD(0., 0., 200., 80.) },
+            { "union", RectD(0., -20., 350., 80.) },
+            { "intersect", RectD(50., 0., 200., 80.) },
+        };
+        for (const auto& c : cases) {
+            SCOPED_TRACE(c.id);
+            ASSERT_TRUE( setClipType(roto, c.id) );
+            expectRect( c.rod, regionOfDefinition(roto), "with the shape" );
+            // the shape is drawn inside the region, and the output is black outside it
+            const Alpha image( renderFrame( roto, 0, RectI(-100, -50, 500, 250) ) );
+            for (int x : { -40, 10, 60, 190, 210, 340, 360, 440 }) {
+                const bool inside = (c.rod.x1 <= x) && (x < c.rod.x2);
+                EXPECT_EQ(inside ? 1. : 0., image.at(x, 40)) << "x=" << x << ", in the shape";
+                EXPECT_EQ(inside ? 1. : 0., image.channelAt(x, 40, 0)) << "x=" << x << ", the red of the shape";
+            }
+        }
+
+        // without a Bg: BBox doesn't clip, the others clip to the project format
+        roto->disconnectInput(0);
+        ASSERT_FALSE( roto->getInput(0) );
+        ASSERT_TRUE( setClipType(roto, "none") );
+        const RectD shapeOnly = regionOfDefinition(roto);
+        EXPECT_LE(shapeOnly.x1, -50.);
+        EXPECT_GE(shapeOnly.x2, 450.);
+        ASSERT_TRUE( setClipType(roto, "bbox") );
+        expectRect( shapeOnly, regionOfDefinition(roto), "BBox without a Bg" );
+        for ( const char* id : { "format", "union", "intersect" } ) {
+            SCOPED_TRACE(id);
+            ASSERT_TRUE( setClipType(roto, id) );
+            expectRect( RectD(0., shapeOnly.y1, 200., shapeOnly.y2), regionOfDefinition(roto), "without a Bg" );
+        }
+        // a shape not drawn at the frame (its life time is another frame) is as no shape: no clip, as in the
+        // reference host
+        roto->connectInput(bg, 0);
+        shape->getLifeTimeKnob()->setValueFromID("Single", 0);
+        shape->getLifeTimeFrameKnob()->setValue( (int)kTime + 4 );
+        ASSERT_TRUE( setClipType(roto, "format") );
+        expectRect( bgRod, regionOfDefinition(roto), "a shape drawn at another frame" );
+        expectRect( RectD(0., 0., 200., 80.), regionOfDefinition(roto, 0, kTime + 4), "at the frame of the shape" );
+        // and so is a shape that is not activated (the reference host's disabled shape)
+        shape->getLifeTimeKnob()->setValueFromID("All", 0);
+        expectRect( RectD(0., 0., 200., 80.), regionOfDefinition(roto), "the shape at every frame" );
+        shape->setGloballyActivated(false, true);
+        expectRect( bgRod, regionOfDefinition(roto), "a shape that is not activated" );
+        roto->getRotoContext()->removeItem(shape);
+    }
+}
+
+// #2330: Natron 2.5 and earlier never clipped the output of a Roto node (Clip To, No Clip). A project saved by Natron
+// 2.5 (here a project saved by this Natron, its version set to 2.5, without the new parameter) opens with No Clip, and
+// keeps it when saved again; a new node and a project saved by 2.6 clip to the format. A shape past the 200x200
+// project format, over a Bg of the format.
+TEST_F(RotoRenderTest, ClipToOfA25ProjectIsNoClip)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 200, 200, "ClipTo25", 1.) );
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    {
+        // not in _nodes: loading the project below destroys them
+        NodePtr bg = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
+        ASSERT_TRUE( bool(bg) );
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        roto->setScriptName("Roto1");
+        ASSERT_TRUE( roto->connectInput(bg, 0) );
+        KnobChoicePtr clipType = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("clipType") );
+        ASSERT_TRUE( bool(clipType) );
+        EXPECT_EQ( std::string("format"), clipType->getActiveEntry().id ) << "a new node";
+        BezierPtr shape = makePolygon(roto->getRotoContext(), { {100., 150.}, {300., 150.}, {300., 50.}, {100., 50.} }, 0.);
+        ASSERT_TRUE( bool(shape) );
+        EXPECT_EQ( 200., regionOfDefinition(roto).x2 );
+        ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("clip.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    }
+    QFile file( dir + QString::fromUtf8("clip.ntp") );
+    ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+    QByteArray text = file.readAll();
+    file.close();
+    const QByteArray minor = QString::fromUtf8("<VersionMinor>%1</VersionMinor>").arg(NATRON_VERSION_MINOR).toUtf8();
+    ASSERT_TRUE( text.contains(minor) );
+    text.replace( minor, QByteArray("<VersionMinor>5</VersionMinor>") );
+    // (Clip To is not saved at its default value: the project is as Natron 2.5 saved it)
+    ASSERT_FALSE( text.contains("clipType") );
+    QFile file25( dir + QString::fromUtf8("clip-2.5.ntp") );
+    ASSERT_TRUE( file25.open(QIODevice::WriteOnly) );
+    ASSERT_EQ( text.size(), file25.write(text) );
+    file25.close();
+
+    // loaded as saved by 2.5: No Clip, the shape is drawn past the format; saved again by 2.6 and loaded: still No Clip
+    for (const char* name : { "clip-2.5.ntp", "clip-resaved.ntp" }) {
+        SCOPED_TRACE(name);
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(name) ) );
+        NodePtr roto = project->getNodeByName("Roto1");
+        ASSERT_TRUE( bool(roto) );
+        KnobChoicePtr clipType = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("clipType") );
+        ASSERT_TRUE( bool(clipType) );
+        EXPECT_EQ( std::string("none"), clipType->getActiveEntry().id );
+        EXPECT_LE( 300., regionOfDefinition(roto).x2 );
+        const Alpha image( renderFrame( roto, 0, RectI(0, 0, 400, 200) ) );
+        EXPECT_EQ( 1., image.at(250, 100) ) << "past the format";
+        if ( std::string(name) == "clip-2.5.ntp" ) {
+            ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("clip-resaved.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+        }
+    }
+
+    // the same project saved by 2.6 clips to the format
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("clip.ntp") ) );
+    NodePtr roto = project->getNodeByName("Roto1");
+    ASSERT_TRUE( bool(roto) );
+    EXPECT_EQ( 200., regionOfDefinition(roto).x2 );
+    const Alpha image( renderFrame( roto, 0, RectI(0, 0, 400, 200) ) );
+    EXPECT_EQ( 1., image.at(150, 100) ) << "inside the format";
+    EXPECT_EQ( 0., image.at(250, 100) ) << "past the format";
+}
+
+// #2330: Clip To of a copy (the clipboard) and of a PyPlug of Natron 2.5 is No Clip, as for a project of Natron 2.5
+// (ClipToOfA25ProjectIsNoClip): Natron 2.5 never clipped
+TEST_F(RotoRenderTest, ClipToOfANatron25CopyOrPyPlugIsNoClip)
+{
+    expectNatron25ValueOfCopiesAndPyPlugs("clipType", "none", "format");
+}
+
+// #2330: Clip To Format clips to the format of the Bg input, not to the project's, as the reference host does (its
+// 60x40 source over a 100x100 project, in its measurements): here a Bg of size (0, 0)-(60, 40), reformatted to
+// it, under a shape from x -50 to 450, y 20 to 60, in a 200x200 project. Each option gives (0, 0)-(60, 40), BBox too;
+// the project format would give x 0 to 200.
+TEST_F(RotoRenderTest, ClipToTheFormatOfTheBg)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 200, 200, "ClipToBgFormat", 1.) );
+    for ( const char* pluginID : { PLUGINID_NATRON_ROTO, PLUGINID_NATRON_ROTOPAINT } ) {
+        SCOPED_TRACE(pluginID);
+        const double background[4] = { 0.2, 0.4, 0.6, 1. };
+        NodePtr roto = makeRotoOverBackground(_nodes, pluginID, background);
+        ASSERT_TRUE( bool(roto) );
+        // the Constant of the Bg, of size 60x40 and reformatted to it
+        NodePtr constant = roto->getInput(0);
+        ASSERT_TRUE( bool(constant) );
+        KnobChoicePtr extent = std::dynamic_pointer_cast<KnobChoice>( constant->getKnobByName("extent") );
+        KnobBoolPtr reformat = std::dynamic_pointer_cast<KnobBool>( constant->getKnobByName("reformat") );
+        KnobDoublePtr bottomLeft = std::dynamic_pointer_cast<KnobDouble>( constant->getKnobByName("bottomLeft") );
+        KnobDoublePtr size = std::dynamic_pointer_cast<KnobDouble>( constant->getKnobByName("size") );
+        ASSERT_TRUE(extent && reformat && bottomLeft && size);
+        extent->setValueFromID("size", 0);
+        reformat->setValue(true);
+        bottomLeft->setValues(0., 0., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        size->setValues(60., 40., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        ASSERT_EQ( RectI(0, 0, 60, 40), constant->getEffectInstance()->getOutputFormat() ) << "the format of the Bg";
+        BezierPtr shape = makePolygon(roto->getRotoContext(), { {-50., 60.}, {450., 60.}, {450., 20.}, {-50., 20.} }, 0.);
+        ASSERT_TRUE( bool(shape) );
+        for ( const char* id : { "bbox", "format", "union", "intersect" } ) {
+            SCOPED_TRACE(id);
+            ASSERT_TRUE( setClipType(roto, id) );
+            expectRect( RectD(0., 0., 60., 40.), regionOfDefinition(roto), "with the shape" );
+        }
+    }
+}
+
+// #2330: as in the reference host, Clip To also clips the paint strokes, and where a Mask input mixes the output with
+// the Bg, the region of definition covers the Bg's too. Measured with it: a paint stroke from x -20 to 130 over a
+// 100x100 project, without a Bg, has the bbox of the stroke with No Clip and BBox, and x 0 to 100 with the three
+// others; with a Bg from x 30 to 130, a Mask and Format (through a Transform after the node, TestRotoParity's
+// clip_mask_island_past), the bbox covers the Bg, and past the format the output is black where the Mask is 1 (neither
+// the Bg nor a shape wholly past the format, at x 104 to 110) and the Bg where it is 0. Here a stroke from x -50 to 450
+// over the 200x200 project, and the Bg of ClipToMatchesReferenceHost, (50, -20)-(350, 80). A Mix below 1 mixes the
+// output with the Bg as a Mask does, and a shape that draws nothing (a single point) leaves the Bg unclipped, in the
+// region of definition and in the render alike.
+TEST_F(RotoRenderTest, ClipToClipsTheStrokesAndTheMaskedOutput)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 200, 200, "ClipToStroke", 1.) );
+    NodePtr paint = _nodes.create(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE( bool(paint) );
+    RotoStrokeItemPtr stroke = paint->getRotoContext()->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+    ASSERT_TRUE( bool(stroke) );
+    std::vector<RotoPoint> points;
+    for (int i = 0; i <= 50; ++i) {
+        points.push_back( RotoPoint(-50. + 10. * i, 40., 1., 0.01 * i) ); // 10 ms apart
+    }
+    stroke->addStroke(points);
+    stroke->setStrokeFinished();
+    KnobChoicePtr lifeTime = std::dynamic_pointer_cast<KnobChoice>( stroke->getKnobByName("lifeTime") );
+    ASSERT_TRUE( bool(lifeTime) );
+    lifeTime->setValue(0); // All
+    stroke->getBrushSizeKnob()->setValue(20.);
+    stroke->getBrushHardnessKnob()->setValue(1.);
+    ASSERT_TRUE( setClipType(paint, "none") );
+    const RectD unclipped = regionOfDefinition(paint);
+    EXPECT_LE(unclipped.x1, -50.);
+    EXPECT_GE(unclipped.x2, 450.);
+    for ( const char* id : { "none", "bbox", "format", "union", "intersect" } ) {
+        SCOPED_TRACE(id);
+        ASSERT_TRUE( setClipType(paint, id) );
+        const bool clips = std::string(id) != "none" && std::string(id) != "bbox";
+        expectRect( clips ? RectD(0., unclipped.y1, 200., unclipped.y2) : unclipped, regionOfDefinition(paint), "the stroke" );
+        const Alpha image( renderFrame( paint, 0, RectI(-100, 0, 500, 100) ) );
+        EXPECT_EQ(1., image.at(100, 40)) << "in the format";
+        EXPECT_EQ(clips ? 0. : 1., image.at(300, 40)) << "past the format";
+    }
+
+    // a Bg past the format, and a Mask input (a square of a Roto node from (100, 0) to (300, 60))
+    const double background[4] = { 0.2, 0.4, 0.6, 1. };
+    NodePtr roto = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTO, background);
+    ASSERT_TRUE( bool(roto) );
+    NodePtr bg = roto->getInput(0);
+    KnobChoicePtr extent = std::dynamic_pointer_cast<KnobChoice>( bg->getKnobByName("extent") );
+    KnobDoublePtr bottomLeft = std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("bottomLeft") );
+    KnobDoublePtr size = std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("size") );
+    ASSERT_TRUE(extent && bottomLeft && size);
+    extent->setValueFromID("size", 0);
+    bottomLeft->setValues(50., -20., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    size->setValues(300., 100., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    const RectD bgRod(50., -20., 350., 80.);
+    // a shape from x 60 to 380, past the format and past the Bg
+    BezierPtr shape = makePolygon(roto->getRotoContext(), { {60., 30.}, {380., 30.}, {380., 10.}, {60., 10.} }, 0.);
+    ASSERT_TRUE( bool(shape) );
+    shape->setColor(kTime, 1., 0.5, 0.25);
+    ASSERT_TRUE( setClipType(roto, "format") );
+    expectRect( RectD(50., 0., 200., 80.), regionOfDefinition(roto), "without the mask" );
+    // the host's mix of the clipped output with the Bg (mix: the mix, or the mask's 1): in the shape, in the Bg and past
+    // the format (250, 20), where Format and Intersect clip the shape, (1 - mix) * Bg with a Mix and nothing with the
+    // Mask (1 there), else the shape mixed with the Bg; in the shape, past the Bg (370, 20), nothing where the shape is
+    // clipped (the Bg is transparent there); in the Bg, past the format (250, 70), out of the mask: the Bg with the Mask
+    const auto expectOutput = [&](const std::string& id, double mix, bool masked) {
+        const bool clips = id != "none";
+        const bool clipsInTheBg = id == "format" || id == "intersect";
+        expectRect( clips ? RectD(50., -20., 350., 80.) : RectD(50., -20., 380., 80.), regionOfDefinition(roto), "the RoD" );
+        const Alpha image( renderFrame( roto, 0, RectI(0, -20, 400, 100) ) );
+        const double bgInTheMask = masked ? 0. : 1. - mix; // the Bg's share where the shape is clipped, at (250, 20)
+        const double bgOutOfTheMask = masked ? 1. : 1. - mix; // and at (250, 70)
+        EXPECT_NEAR(clipsInTheBg ? bgInTheMask : 1., image.at(250, 20), 1e-6) << "in the Bg";
+        EXPECT_NEAR(clipsInTheBg ? bgInTheMask * 0.2 : mix + (1. - mix) * 0.2, image.channelAt(250, 20, 0), 1e-6) << "in the Bg: the Bg, or the shape mixed with it";
+        EXPECT_NEAR(clips ? 0. : mix, image.at(370, 20), 1e-6) << "past the Bg";
+        EXPECT_NEAR(clipsInTheBg ? bgOutOfTheMask : 1., image.at(250, 70), 1e-6) << "the Bg";
+        EXPECT_NEAR(clipsInTheBg ? bgOutOfTheMask * 0.2 : 0.2, image.channelAt(250, 70, 0), 1e-6) << "the Bg";
+    };
+    // a Mix of 0.5 (the identity window below needs a Mask)
+    KnobDoublePtr mix = std::dynamic_pointer_cast<KnobDouble>( roto->getKnobByName("hostMix") );
+    ASSERT_TRUE( bool(mix) );
+    mix->setValue(0.5);
+    for ( const char* id : { "none", "bbox", "format", "union", "intersect" } ) {
+        SCOPED_TRACE( std::string("mix 0.5, ") + id );
+        ASSERT_TRUE( setClipType(roto, id) );
+        expectOutput(id, 0.5, false);
+    }
+    mix->setValue(1.);
+    // a Mask input, a square of a Roto node from (100, 0) to (400, 60)
+    NodePtr mask = makeRoto();
+    ASSERT_TRUE( bool(mask) );
+    ASSERT_TRUE( bool( makePolygon(mask->getRotoContext(), { {100., 60.}, {400., 60.}, {400., 0.}, {100., 0.} }, 0.) ) );
+    ASSERT_TRUE( setClipType(mask, "none") ); // the mask past the format too
+    ASSERT_TRUE( roto->connectInput(mask, kMaskInput) );
+    ASSERT_TRUE( roto->isMaskEnabled(kMaskInput) );
+    for ( const char* id : { "none", "bbox", "format", "union", "intersect" } ) {
+        SCOPED_TRACE( std::string("mask, ") + id );
+        ASSERT_TRUE( setClipType(roto, id) );
+        expectOutput(id, 1., true);
+        // a render window that the mask doesn't reach (the identity on the Bg) gives the same
+        const Alpha outOfTheMask( renderFrame( roto, 0, RectI(210, 65, 340, 80) ) );
+        EXPECT_EQ(1., outOfTheMask.at(250, 70)) << "the identity";
+    }
+    // Premultiply by Shapes doesn't apply to the Bg where the mask mixes it in: it passes through
+    KnobBoolPtr premultiply = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName("premultiply") );
+    KnobChoicePtr premultiplyBy = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("premultiplyBy") );
+    ASSERT_TRUE(premultiply && premultiplyBy);
+    premultiply->setValue(true);
+    premultiplyBy->setValueFromID("shapes", 0);
+    ASSERT_TRUE( setClipType(roto, "format") );
+    {
+        const Alpha image( renderFrame( roto, 0, RectI(0, -20, 400, 100) ) );
+        EXPECT_NEAR(0., image.channelAt(250, 20, 0), 1e-6) << "premultiplied: past the format, in the mask";
+        EXPECT_NEAR(0.2, image.channelAt(250, 70, 0), 1e-6) << "premultiplied: the Bg, past the format, out of the mask";
+        EXPECT_NEAR(0.25, image.channelAt(150, 20, 2), 1e-6) << "premultiplied: the shape, in the format";
+    }
+    premultiply->setValue(false);
+
+    // a shape that draws nothing: the Bg passes through unclipped, in the RoD and in the render
+    NodePtr single = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTO, background);
+    ASSERT_TRUE( bool(single) );
+    NodePtr singleBg = single->getInput(0);
+    std::dynamic_pointer_cast<KnobChoice>( singleBg->getKnobByName("extent") )->setValueFromID("size", 0);
+    std::dynamic_pointer_cast<KnobDouble>( singleBg->getKnobByName("bottomLeft") )->setValues(50., -20., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    std::dynamic_pointer_cast<KnobDouble>( singleBg->getKnobByName("size") )->setValues(300., 100., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    BezierPtr point = single->getRotoContext()->makeBezier(60., 10., kRotoBezierBaseName, kTime, false);
+    ASSERT_TRUE( bool(point) );
+    ASSERT_TRUE( setClipType(single, "format") );
+    expectRect( bgRod, regionOfDefinition(single), "a single point" );
+    const Alpha image( renderFrame( single, 0, RectI(0, -20, 400, 100) ) );
+    EXPECT_EQ(1., image.at(250, 70)) << "a single point, past the format";
 }
 
 namespace {

@@ -413,6 +413,7 @@ struct RotoPaintPrivate
     bool isPaintByDefault;
     KnobBoolWPtr premultKnob;
     KnobChoiceWPtr premultByKnob; //< what Premultiply multiplies by (RotoPaintPremultiplyByEnum, #2418)
+    KnobChoiceWPtr clipTypeKnob; //< the region the output is clipped to (RotoPaintClipTypeEnum, #2330)
     KnobBoolWPtr enabledKnobs[4];
     RotoPaintInteractPtr ui;
 

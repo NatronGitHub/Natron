@@ -169,6 +169,12 @@ private:
                              double time,
                              bool originatedFromMainThread) OVERRIDE FINAL;
     virtual StatusEnum getRegionOfDefinition(U64 hash, double time, const RenderScale & scale, ViewIdx view, RectD* rod) OVERRIDE WARN_UNUSED_RETURN;
+
+    // The region that Clip To clips the output to (#2330); false if it doesn't clip it. bgOutside, if not null: the
+    // RoD of the Bg input where the host mixes the output with it (a Mask input or a Mix below 1), else null
+    bool getClipRegion(double time, const RenderScale & scale, ViewIdx view, RectD* region,
+                       RectD* bgOutside = nullptr) const WARN_UNUSED_RETURN;
+
     virtual void getRegionsOfInterest(double time,
                                       const RenderScale & scale,
                                       const RectD & outputRoD, //!< the RoD of the effect, in canonical coordinates
