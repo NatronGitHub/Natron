@@ -217,6 +217,19 @@ if [ -f "$out/macports/_resources/port1.0/group/cmake-1.1.tcl" ] && [ -f "$out/m
 else
     fail "collect macos: the PortGroups" "$(find "$out/macports")"
 fi
+# an https [default] source (ports_https_source: the tarball's tree, var/macports/sources/<host>/ports)
+mkdir -p "$tmp/opt/var/macports/sources/distfiles.macports.org/ports/_resources/port1.0/group"
+cp "$tmp/default/_resources/port1.0/group/muniversal-1.1.tcl" "$tmp/opt/var/macports/sources/distfiles.macports.org/ports/_resources/port1.0/group/"
+cp "$tmp/opt/etc/macports/sources.conf" "$tmp/sources.conf.file"
+printf '%s\n' "file://$tmp/somewhere" "https://distfiles.macports.org/ports.tar.gz [default]" > "$tmp/opt/etc/macports/sources.conf"
+SOURCE_ARCHIVE_MACPORTS_PREFIX=$tmp/opt "$script" collect -p macos -a arm64 -n "$root" -o "$tmp/macos-https" -s "$tmp/macos-https.txt" "$tmp/mac/Frameworks" > "$tmp/log-https" 2>&1 ||
+    fail "collect macos, https default source" "$(cat "$tmp/log-https")"
+if [ -f "$tmp/macos-https/macports/_resources/port1.0/group/muniversal-1.1.tcl" ]; then
+    pass "collect macos: the default tree's PortGroups, with an https [default] source"
+else
+    fail "collect macos: the default tree's PortGroups, with an https [default] source" "$(find "$tmp/macos-https/macports")"
+fi
+mv "$tmp/sources.conf.file" "$tmp/opt/etc/macports/sources.conf"
 expect "collect macos: the warning" "$tmp/log" "no package owns"
 if [ -f "$out/macports/x264/Portfile" ] && [ -f "$out/macports/x264/files/patch-a.diff" ]; then
     pass "collect macos: the Portfile and files/"

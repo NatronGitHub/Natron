@@ -606,13 +606,14 @@ collect_linux() { # collect_linux NATRON_SRC MANIFEST ARCH
 }
 
 # macports_default_tree: the directory of the [default] ports tree of sources.conf, whose
-# _resources has the PortGroups (rsync://H/P/ports.tar.gz: var/macports/sources/H/P/ports)
+# _resources has the PortGroups (rsync://H/P/ports.tar.gz, or the https:// tarball of
+# provision.sh's ports_https_source: var/macports/sources/H/P/ports)
 macports_default_tree() {
     local url
     url=$(awk '!/^#/ && /\[default\]/ { print $1; exit }' "$MACPORTS_PREFIX/etc/macports/sources.conf" 2> /dev/null || true)
     case "$url" in
         file://*) echo "${url#file://}" ;;
-        rsync://*) url=${url#rsync://}; url=${url%.gz}; echo "$MACPORTS_PREFIX/var/macports/sources/${url%.tar}" ;;
+        rsync://*|https://*|http://*) url=${url#*://}; url=${url%.gz}; echo "$MACPORTS_PREFIX/var/macports/sources/${url%.tar}" ;;
     esac
 }
 
