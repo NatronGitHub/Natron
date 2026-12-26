@@ -481,6 +481,28 @@ TEST_F(RotoPaintOverlayTest, CloneToolClonesTheForeground)
     EXPECT_EQ( 0, strokes.front()->getBrushSourceTypeKnob()->getValue() );
 }
 
+// #1909: the Sharpen tool of the Effect group shows the Effect Strength, as the Blur tool does (the other paint tools
+// hide it), and paints a Sharpen stroke with that effect.
+TEST_F(RotoPaintOverlayTest, SharpenToolPaintsASharpenStroke)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_SHARPENCIMG }, "openfx-misc") ) {
+        return;
+    }
+    KnobDoublePtr effect = std::dynamic_pointer_cast<KnobDouble>( _node->getKnobByName(kRotoUIParamEffect) );
+    ASSERT_TRUE( bool(effect) );
+    selectTool(kRotoUIParamPaintBrushToolButton, kRotoUIParamDrawBrushToolButtonAction);
+    EXPECT_TRUE( effect->getInViewerContextSecret() ) << "the Draw tool";
+    selectTool(kRotoUIParamEffectBrushToolButton, kRotoUIParamSharpenToolButtonAction);
+    EXPECT_FALSE( effect->getInViewerContextSecret() ) << "the Sharpen tool";
+    effect->setValue(7.);
+
+    paintStroke(100., 100., 150., 100.);
+    std::list<RotoStrokeItemPtr> strokes = getStrokes();
+    ASSERT_EQ( 1u, strokes.size() );
+    EXPECT_EQ( eRotoStrokeTypeSharpen, strokes.front()->getBrushType() );
+    EXPECT_DOUBLE_EQ( 7., strokes.front()->getBrushEffectKnob()->getValue() );
+}
+
 // A clone stroke from a background input still goes to the same multi-stroke item: issue 629 must not change that.
 TEST_F(RotoPaintOverlayTest, CloneFromBackgroundIsAppendedToMultiStroke)
 {

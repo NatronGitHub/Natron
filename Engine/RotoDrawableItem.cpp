@@ -79,6 +79,9 @@
 #define kBlurCImgParamBoundaryOptionDirichlet "black"
 #define kBlurCImgParamBoundaryOptionNeumann "nearest"
 #define kBlurCImgParamExpandRoD "expandRoD"
+#define kSharpenCImgParamAmount "amount"
+#define kBlurCImgParamQuality "quality"
+#define kSharpenCImgParamMaximum "maximum"
 #define kTimeOffsetParamOffset "timeOffset"
 #define kFrameHoldParamFirstFrame "firstFrame"
 
@@ -517,6 +520,47 @@ setBlurBoundary(Node& blurNode,
     }
 }
 
+// The Effect of a Blur or Sharpen stroke, its curve included when it is animated, in both sizes of its BlurCImg or
+// SharpenCImg node, at every change and on load, so that an animated Effect renders animated
+static void
+copyEffectToSize(KnobDouble& effect,
+                 Node& effectNode)
+{
+    KnobDoublePtr size = std::dynamic_pointer_cast<KnobDouble>( effectNode.getKnobByName(kBlurCImgParamSize) );
+
+    if (size) {
+        size->clone(&effect, 0, 0);
+        size->clone(&effect, 1, 0);
+    }
+}
+
+// The SharpenCImg node of a Sharpen stroke, an unsharp mask, as the reference host's Sharpen brush, which was measured
+// (#1909): the image plus 0.5 times its difference with its blur, a Gaussian whose full width at half maximum is the
+// effect of the stroke (SharpenCImg's FIR Gaussian, Size), with no limit on the difference (Maximum), the image extended
+// beyond its edges by its edge pixels (Nearest), as the reference host extends every image.
+static void
+setSharpenParams(Node& sharpenNode,
+                 KnobDouble& effect)
+{
+    KnobDoublePtr amount = std::dynamic_pointer_cast<KnobDouble>( sharpenNode.getKnobByName(kSharpenCImgParamAmount) );
+    KnobDoublePtr maximum = std::dynamic_pointer_cast<KnobDouble>( sharpenNode.getKnobByName(kSharpenCImgParamMaximum) );
+    // SharpenCImg 5 from openfx-misc 1298378b2 on blurs on a reduced image above Quality pixels (15 by default): the
+    // reference host's blur is the full Gaussian at every effect. 1000 is larger than the largest Effect (100).
+    KnobIntPtr quality = std::dynamic_pointer_cast<KnobInt>( sharpenNode.getKnobByName(kBlurCImgParamQuality) );
+
+    copyEffectToSize(effect, sharpenNode);
+    if (amount) {
+        amount->setValue(0.5);
+    }
+    if (maximum) {
+        maximum->setValue( std::numeric_limits<double>::max() );
+    }
+    if (quality) {
+        quality->setValue(1000);
+    }
+    setBlurBoundary(sharpenNode, false);
+}
+
 static bool isRelativeAnimatedTimeOffset(KnobInt& timeOffset, KnobChoice& timeOffsetMode);
 static void copyCloneTimeOffset(KnobInt& timeOffset, KnobChoice& timeOffsetMode, Node& timeOffsetNode, Node& frameHoldNode);
 
@@ -733,7 +777,8 @@ RotoDrawableItem::createNodes(bool connectNodes)
         //uses merge
         break;
     case eRotoStrokeTypeSharpen:
-        //todo
+        pluginId = QString::fromUtf8(PLUGINID_OFX_SHARPENCIMG);
+        pluginMajorVersion = kRotoPaintSharpenCImgMajorVersion;
         break;
     case eRotoStrokeTypeSmear:
         pluginId = QString::fromUtf8(PLUGINID_NATRON_ROTOSMEAR);
@@ -850,15 +895,10 @@ RotoDrawableItem::createNodes(bool connectNodes)
 
     if (isStroke) {
         if (type == eRotoStrokeTypeBlur) {
-            double strength = isStroke->getBrushEffectKnob()->getValue();
-            KnobIPtr knob = _imp->effectNode->getKnobByName(kBlurCImgParamSize);
-            KnobDouble* isDbl = dynamic_cast<KnobDouble*>( knob.get() );
-            if (isDbl) {
-                isDbl->setValues(strength, strength, ViewSpec::current(), eValueChangedReasonNatronInternalEdited);
-            }
+            copyEffectToSize(*isStroke->getBrushEffectKnob(), *_imp->effectNode);
             setBlurBoundary( *_imp->effectNode, _imp->natron25Brush->getValue() );
         } else if (type == eRotoStrokeTypeSharpen) {
-            //todo
+            setSharpenParams( *_imp->effectNode, *isStroke->getBrushEffectKnob() );
         } else if (type == eRotoStrokeTypeSmear) {
             KnobDoublePtr spacingKnob = isStroke->getBrushSpacingKnob();
             assert(spacingKnob);
@@ -1217,24 +1257,11 @@ RotoDrawableItem::rotoKnobChanged(const KnobIPtr& knob,
         copyColorToConstant(*_imp->color, *_imp->colorNode);
     } else if (knob == _imp->sourceColor) {
         refreshNodesConnections();
-    } else if (knob == _imp->effectStrength) {
-        double strength = _imp->effectStrength->getValue();
-        switch (type) {
-        case eRotoStrokeTypeBlur: {
-            KnobIPtr knob = _imp->effectNode->getKnobByName(kBlurCImgParamSize);
-            KnobDouble* isDbl = dynamic_cast<KnobDouble*>( knob.get() );
-            if (isDbl) {
-                isDbl->setValues(strength, strength, ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
-            }
-            break;
-        }
-        case eRotoStrokeTypeSharpen: {
-            //todo
-            break;
-        }
-        default:
-            //others don't have a control
-            break;
+    } else if ( (knob == _imp->effectStrength) && _imp->effectNode &&
+                ( (type == eRotoStrokeTypeBlur) || (type == eRotoStrokeTypeSharpen) ) ) {
+        // the others have no effect; not on a time change: the curve is the same at every frame
+        if (reason != eValueChangedReasonTimeChanged) {
+            copyEffectToSize(*_imp->effectStrength, *_imp->effectNode);
         }
     } else if ( (knob == _imp->natron25Brush) && (type == eRotoStrokeTypeBlur) && _imp->effectNode ) {
         setBlurBoundary( *_imp->effectNode, _imp->natron25Brush->getValue() );
@@ -1832,10 +1859,11 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
             isDbl->clone( _imp->effectStrength.get() );
         } else if (isDbl) {
             // the effect in both sizes of the blur, as when the stroke is made or its effect changes
-            isDbl->clone(_imp->effectStrength.get(), 0, 0);
-            isDbl->clone(_imp->effectStrength.get(), 1, 0);
+            copyEffectToSize(*_imp->effectStrength, *_imp->effectNode);
         }
         setBlurBoundary( *_imp->effectNode, _imp->natron25Brush->getValue() );
+    } else if (type == eRotoStrokeTypeSharpen) {
+        setSharpenParams(*_imp->effectNode, *_imp->effectStrength);
     }
 } // RotoDrawableItem::load
 

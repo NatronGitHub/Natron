@@ -1018,6 +1018,19 @@ RotoPaint::initializeKnobs()
             _imp->ui->blurAction = tool;
         }
         {
+            KnobButtonPtr tool = AppManager::createKnob<KnobButton>( this, tr(kRotoUIParamSharpenToolButtonActionLabel) );
+            tool->setName(kRotoUIParamSharpenToolButtonAction);
+            tool->setHintToolTip( tr(kRotoUIParamSharpenToolButtonActionHint) );
+            tool->setCheckable(true);
+            tool->setDefaultValue(false);
+            tool->setSecretByDefault(true);
+            tool->setEvaluateOnChange(false);
+            tool->setIconLabel(NATRON_IMAGES_PATH "rotopaint_sharpen.png");
+            tool->setIsPersistent(false);
+            effectToolButton->addKnob(tool);
+            _imp->ui->sharpenAction = tool;
+        }
+        {
             KnobButtonPtr tool = AppManager::createKnob<KnobButton>( this, tr(kRotoUIParamSmearToolButtonActionLabel) );
             tool->setName(kRotoUIParamSmearToolButtonAction);
             tool->setHintToolTip( tr(kRotoUIParamSmearToolButtonActionHint) );

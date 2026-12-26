@@ -644,6 +644,8 @@ RotoPaintInteract::getToolForAction(const KnobButtonPtr& k,
         *tool = eRotoToolReveal;
     } else if ( k == blurAction.lock() ) {
         *tool = eRotoToolBlur;
+    } else if ( k == sharpenAction.lock() ) {
+        *tool = eRotoToolSharpen;
     } else if ( k == smearAction.lock() ) {
         *tool = eRotoToolSmear;
     } else if ( k == dodgeAction.lock() ) {
@@ -740,7 +742,7 @@ RotoPaintInteract::onToolChangedInternal(const KnobButtonPtr& actionButton)
     bool isPaintRole = (selectedRole == eRotoRolePaintBrush) || (selectedRole == eRotoRoleCloneBrush) || (selectedRole == eRotoRoleMergeBrush) ||
                        (selectedRole == eRotoRoleEffectBrush);
     if (isPaintRole) {
-        effectSpinBox.lock()->setInViewerContextSecret(tool != eRotoToolBlur);
+        effectSpinBox.lock()->setInViewerContextSecret( (tool != eRotoToolBlur) && (tool != eRotoToolSharpen) );
         // the Pencil draws an open Bezier, which lives at every frame, as the shapes do: the menu is for the strokes
         lifeTimeChoice.lock()->setInViewerContextSecret(tool == eRotoToolOpenBezier);
         timeOffsetModeChoice.lock()->setInViewerContextSecret(selectedRole != eRotoRoleCloneBrush);

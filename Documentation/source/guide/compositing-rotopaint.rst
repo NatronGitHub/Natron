@@ -121,8 +121,9 @@ through its tools.
      - **Clone**, **Reveal**.
    * - Effect (RotoPaint only)
      - :kbd:`X`
-     - **Blur**, **Smear** (blurs and drags the image along the pen
-       direction).
+     - **Blur**, **Sharpen** (an unsharp mask: adds half the difference
+       between the image and its blur), **Smear** (blurs and drags the image
+       along the pen direction).
    * - Merging (RotoPaint only)
      - :kbd:`E`
      - **Dodge** (brightens the image), **Burn** (darkens it).
@@ -218,7 +219,8 @@ which you can change later in the **Stroke** tab of the Properties panel.
 - **Pressure Affects Opacity / Size / Hardness**: with a graphics tablet, the
   pen pressure changes these values along the stroke.
 - **Build-Up**: the stroke builds up where it paints over itself.
-- **Effect Strength** (Blur tool only).
+- **Effect Strength** (Blur and Sharpen tools): the size of the blur, the
+  full width at half maximum of a Gaussian, in pixels.
 - **Multi-Stroke** (on by default): successive strokes painted with the same tool are added to
   the same item of the list. Select another tool to start a new item.
 - **Life Time**: the frames where the next stroke is rendered (see `Strokes

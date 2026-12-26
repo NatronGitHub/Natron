@@ -75,6 +75,7 @@ CLANG_DIAG_ON(uninitialized)
 // the older majors obsolete, which deactivates them) or disabled in the Preferences
 // (kCreateNodeArgsPropAllowNonUserCreatablePlugins).
 #define kRotoPaintBlurCImgMajorVersion 5
+#define kRotoPaintSharpenCImgMajorVersion 5 // FIR Gaussian, Minimum and Maximum
 #define kRotoPaintConstantMajorVersion 1
 #define kRotoPaintFrameHoldMajorVersion 1
 #define kRotoPaintMergeMajorVersion 3
@@ -840,7 +841,7 @@ public:
      * Stroke= RotoOFX
      * Blur = BlurCImg
      * Clone = TransformOFX
-     * Sharpen = SharpenCImg
+     * Sharpen = SharpenCImg (an unsharp mask: the image plus half its difference with its blur, setSharpenParams())
      * Smear = hand made tool
      * Reveal = Merge(over) with A being color type and B the tree upstream
      * Dodge/Burn = Merge(color-dodge/color-burn) with A being the tree upstream and B the color type

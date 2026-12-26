@@ -182,8 +182,7 @@ of the base layer). It has no line yet: add them with
 :meth:`createBezier<NatronEngine.Roto.createBezier>`, the new stroke is not selected, and it returns
 None, and prints why, if a plug-in that renders the stroke is not installed. A new Clone stroke clones the
 foreground (its ``sourceType`` is ``foreground``), and a new Reveal stroke reveals ``background 2`` (**Bg2**), as
-the Clone and Reveal tools do. It raises
-:class:`NotImplementedError` for ``eRotoStrokeTypeSharpen``, which RotoPaint does not render yet. E.g.::
+the Clone and Reveal tools do. E.g.::
 
     stroke = app1.RotoPaint1.getRotoContext().createStroke(NatronEngine.Natron.RotoStrokeType.eRotoStrokeTypeSolid)
     stroke.addStroke([(100, 100, 1, 0), (150, 120, 0.8, 0.05), (200, 160, 0.5, 0.1)])

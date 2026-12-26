@@ -26,6 +26,7 @@
 //   edge of the image (#2420);
 //   strokes of Natron 2.5 projects keep the Natron 2.5 brush (a hidden parameter), its hard dabs included (#2510);
 // - the interactive render of a stroke on an RGB image, and a Blur stroke loaded from a project;
+// - a Sharpen stroke is an unsharp mask, as the reference host's Sharpen brush (#1909);
 // - a Clone stroke whose rotated and scaled source doesn't cover it extends the edges of the source (#2417), and a
 //   pasted Clone stroke clones as the stroke it copies;
 // - a new Clone or Reveal stroke rotates its source about the centre of the format of its input, and its Transform node
@@ -851,6 +852,111 @@ TEST_F(RotoPaintStrokeRenderTest, StrongBlurNearTheEdgeOfTheImage)
 
     stroke->getNatron25BrushKnob()->setValue(true);
     EXPECT_LT(alphaAt(renderAt(_rotoPaint, 1.), 50, 12), 0.95) << "the Natron 2.5 brush";
+}
+
+// #1909: a Sharpen stroke (size 20, hard, effect 20) along the edge between the dark and the bright regions, from y
+// = 20 to y = 80 (the TestRotoParity case paint_sharpen), as the reference host's Sharpen brush, measured with an
+// impulse and an edge: an unsharp mask, the image plus 0.5 times its difference with its blur, a Gaussian whose full
+// width at half maximum is the effect. The edge overshoots on both sides: Natron's render of row 50 (x = 44 to 56)
+// is that unsharp mask of the edge between x = 49 and x = 50, within the rounding of the discrete Gaussian, and with
+// an effect of 5 the blur is narrower, and with 60 wider. (The reference host's render of that row is the same
+// unsharp mask of an edge half a pixel to the right, at the centre of pixel 50: the parity cases paint_sharpen and
+// rp_sharpen_soft compare with it.) Sharpen strokes had no node to render them, and Natron 2.5 could not make them:
+// no project of an official release has one.
+TEST_F(RotoPaintStrokeRenderTest, SharpenStrokeIsAnUnsharpMask)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_SHARPENCIMG }, "openfx-misc") ) {
+        return;
+    }
+    NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    // the format of the parity case, beyond which the edge pixels are repeated: the bright region reaches it
+    ASSERT_TRUE( setBackgroundFormat(background, 100., 100.) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSharpen, 20., line(50., 20., 50., 80.));
+    ASSERT_TRUE( bool(stroke) );
+    ASSERT_TRUE( bool( stroke->getEffectNode() ) );
+    // the blur is never computed on a reduced image (SharpenCImg's Quality, from openfx-misc 1298378b2 on)
+    KnobIntPtr quality = std::dynamic_pointer_cast<KnobInt>( stroke->getEffectNode()->getKnobByName("quality") );
+    if (quality) {
+        EXPECT_EQ( 1000, quality->getValue() );
+    }
+    // the unsharp mask of the edge at x, with a blur of that full width at half maximum
+    const auto unsharp = [](int x, double effect) {
+        const double sigma = effect / ( 2. * std::sqrt( 2. * std::log(2.) ) );
+        const double value = (x < 50) ? kDark : kBright;
+        const double blur = kDark + (kBright - kDark) * 0.5 * std::erfc( (49.5 - x) / ( sigma * std::sqrt(2.) ) );
+
+        return value + 0.5 * (value - blur);
+    };
+    stroke->getBrushEffectKnob()->setValue(20.);
+    ImagePtr image = renderAt(_rotoPaint, 1.);
+    for (int x = 44; x <= 56; x += 2) {
+        EXPECT_NEAR(unsharp(x, 20.), redAt(image, x, 50), 0.002) << "x = " << x;
+    }
+    EXPECT_NEAR(1., alphaAt(image, 50, 50), 1e-5);
+    EXPECT_NEAR(kDark, redAt(image, 20, 50), 1e-5) << "outside the stroke";
+
+    stroke->getBrushEffectKnob()->setValue(5.);
+    image = renderAt(_rotoPaint, 1.);
+    for (int x : { 49, 50 }) {
+        EXPECT_NEAR(unsharp(x, 5.), redAt(image, x, 50), 0.002) << "effect 5, x = " << x;
+    }
+    EXPECT_NEAR(kBright, redAt(image, 60, 50), 0.002) << "effect 5: the blur is narrower";
+
+    // a large effect, whose blur reaches past the format, and which SharpenCImg (from openfx-misc 1298378b2 on) would
+    // blur on a reduced image above its Quality
+    stroke->getBrushEffectKnob()->setValue(60.);
+    image = renderAt(_rotoPaint, 1.);
+    for (int x = 44; x <= 56; x += 4) {
+        EXPECT_NEAR(unsharp(x, 60.), redAt(image, x, 50), 0.002) << "effect 60, x = " << x;
+    }
+}
+
+// An animated Effect of a Blur or Sharpen stroke (5 at frame 1, 20 at frame 10) animates the size of its BlurCImg or
+// SharpenCImg node, in both dimensions, when it is set and after the project is saved and loaded: the stroke copied
+// only the value at the current frame when the Effect changed (and, for a Sharpen stroke, on load too), so it rendered
+// one size at every frame.
+TEST_F(RotoPaintStrokeRenderTest, AnimatedEffectOfBlurAndSharpen)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_BLURCIMG, PLUGINID_OFX_SHARPENCIMG }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    _nodesInProjectFile = true;
+    const auto checkSizes = [](const RotoStrokeItemPtr & stroke, const char* when) {
+        KnobDoublePtr size = std::dynamic_pointer_cast<KnobDouble>( stroke->getEffectNode()->getKnobByName("size") );
+        ASSERT_TRUE( bool(size) );
+        for (int dim = 0; dim < 2; ++dim) {
+            EXPECT_DOUBLE_EQ( 5., size->getValueAtTime(1., dim) ) << when << ", dimension " << dim;
+            EXPECT_DOUBLE_EQ( 20., size->getValueAtTime(10., dim) ) << when << ", dimension " << dim;
+        }
+    };
+    for (RotoStrokeType type : { eRotoStrokeTypeBlur, eRotoStrokeTypeSharpen }) {
+        SCOPED_TRACE(type == eRotoStrokeTypeBlur ? "Blur" : "Sharpen");
+        NodePtr background = makeBackground(kDarkBackground);
+        ASSERT_TRUE( bool(background) );
+        RotoStrokeItemPtr stroke = makeStroke(background, type, 20., line(50., 20., 50., 80.));
+        ASSERT_TRUE( stroke && stroke->getEffectNode() );
+        KnobDoublePtr effect = stroke->getBrushEffectKnob();
+        KeyFrame key;
+        effect->setValueAtTime(1., 5., ViewSpec::all(), 0, eValueChangedReasonUserEdited, &key);
+        effect->setValueAtTime(10., 20., ViewSpec::all(), 0, eValueChangedReasonUserEdited, &key);
+        checkSizes(stroke, "set");
+
+        const std::string rotoPaintName = _rotoPaint->getScriptName();
+        const std::string strokeName = stroke->getScriptName();
+        ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("effect.ntp"), 0, eProjectFileFormatText) );
+        stroke.reset();
+        background.reset();
+        _rotoPaint.reset();
+        NodePtr rotoPaint;
+        RotoStrokeItemPtr loaded = loadStroke(dir, QString::fromUtf8("effect.ntp"), rotoPaintName, strokeName, &rotoPaint);
+        ASSERT_TRUE( loaded && loaded->getEffectNode() );
+        checkSizes(loaded, "loaded");
+    }
 }
 
 // The strokes of a project saved by Natron 2.5 and earlier keep the Natron 2.5 brush: the soft dab of
