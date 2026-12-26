@@ -222,7 +222,7 @@ RotoPaintInteract::drawSelectedCp(double time,
     }
 
     bool drawLeftHandle = leftDeriv.x != x || leftDeriv.y != y;
-    bool drawRightHandle = rightDeriv.y != x || rightDeriv.y != y;
+    bool drawRightHandle = rightDeriv.x != x || rightDeriv.y != y;
     glBegin(GL_POINTS);
     if (drawLeftHandle) {
         if (colorLeftTangent) {
