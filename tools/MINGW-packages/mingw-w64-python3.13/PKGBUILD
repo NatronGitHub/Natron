@@ -22,6 +22,10 @@
 #   later patches are numbered two less than MSYS2's;
 # - 0102: the 3.14 backport of OpenSSL 4 support (python/cpython#163379), applied to 3.13, since
 #   MSYS2's openssl is 4.x (MSYS2's python 3.14 has the same patch);
+# - 0103: sys.version names clang by its version number only, as MSYS2's 3.14 patch 0035 does:
+#   MSYS2's clang now puts its repository and commit in __clang_version__, which made the
+#   compiler string longer than the 80 characters that sys.version keeps, so CLANGARM64's lost
+#   its "(ARM64)" and sysconfig.get_platform() said mingw_i686;
 # - on x86-64, MSYS2's processor baseline instead of makepkg_natron.conf's x86-64-v2: Natron.exe
 #   loads libpython3.13.dll at start, before Natron's processor check (Global/CpuCheck.c;
 #   ../README.md, "Which packages Natron builds");
@@ -172,7 +176,8 @@ source=("https://www.python.org/ftp/python/${pkgver%rc?}/Python-${pkgver}.tar.xz
         0099-build-Add-ABIFLAGS-to-targets-when-needed.patch
         0100-getcompiler-include-GCC-in-sys.version-even-for-clan.patch
         0101-sysconfig-patch-nt-schemes-again.patch
-        0102-3.13-gh-146207-Add-OpenSSL-4-support-backport-of-163.patch)
+        0102-3.13-gh-146207-Add-OpenSSL-4-support-backport-of-163.patch
+        0103-getcompiler-use-clang-s-version-number-in-sys.version.patch)
 
 # Helper macros to help make tasks easier #
 apply_patch_with_msg() {
@@ -287,7 +292,8 @@ prepare() {
   0099-build-Add-ABIFLAGS-to-targets-when-needed.patch \
   0100-getcompiler-include-GCC-in-sys.version-even-for-clan.patch \
   0101-sysconfig-patch-nt-schemes-again.patch \
-  0102-3.13-gh-146207-Add-OpenSSL-4-support-backport-of-163.patch
+  0102-3.13-gh-146207-Add-OpenSSL-4-support-backport-of-163.patch \
+  0103-getcompiler-use-clang-s-version-number-in-sys.version.patch
 
   autoreconf -vfi
 }
@@ -485,4 +491,5 @@ sha256sums=('abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68'
             'cb74dfece1c74bb26f83359fb860c0516873ad9198d040092c3bdc443198fab8'
             'd9e77ff30ff36b219c52287266853d7d2a535d5ab98201344c025b223e588694'
             '345c3343c47ded0bb289d18a5cbc70e05791b26544dfe41ee4a154a6c2005930'
-            'dc0bef4ddf9c0d55e91cfe3ca95d768650a3baca3aad62fcfb1d47798f01c149')
+            'dc0bef4ddf9c0d55e91cfe3ca95d768650a3baca3aad62fcfb1d47798f01c149'
+            'dff1ef111a6dd412d4a9cf973bd0019109a3a61d40f5151f8be946b2aac114e1')

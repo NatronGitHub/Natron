@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Fr=C3=A9d=C3=A9ric=20Devernay?= <devernay@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:00:00 +0100
+Subject: [PATCH] getcompiler: use clang's version number in sys.version
+
+__clang_version__ may also name the compiler's repository and commit
+(MSYS2's clang 23.1.8: "23.1.8 (https://github.com/msys2/MINGW-packages
+76c1cbab...)"), and sys.version keeps only 80 characters of the compiler
+string, so that it lost the "64 bit (ARM64)" suffix: sysconfig.get_platform()
+then returned mingw_i686_ucrt_llvm on CLANGARM64 (wheel tags, the module
+check and mingw_smoketests' sys.winver test). Use __clang_major__,
+__clang_minor__ and __clang_patchlevel__ instead, as MSYS2's own 3.14 patch
+0035 does (msys2/MINGW-packages 55abdcc2ab).
+---
+ Python/getcompiler.c | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/Python/getcompiler.c b/Python/getcompiler.c
+--- a/Python/getcompiler.c
++++ b/Python/getcompiler.c
+@@ -37,11 +37,15 @@
+ #endif
+ 
+ #if defined(__clang__)
++// Only clang's version number: __clang_version__ may also name the
++// compiler's repository and commit, which made the string longer than the
++// 80 characters that sys.version keeps of it, so that it lost ARCH_SUFFIX.
++#define CLANG_VERSION_STRING Py_STRINGIFY(__clang_major__) "." Py_STRINGIFY(__clang_minor__) "." Py_STRINGIFY(__clang_patchlevel__)
+ #  if defined(_UCRT)
+ // Some code checks for "GCC" in the compiler string, so we include it here.
+-#    define COMPILER COMP_SEP "[" ARCH_PREFIX "Clang UCRT " __clang_version__ ARCH_SUFFIX " (GCC)]"
++#    define COMPILER COMP_SEP "[" ARCH_PREFIX "Clang UCRT " CLANG_VERSION_STRING ARCH_SUFFIX " (GCC)]"
+ #  else
+-#    define COMPILER COMP_SEP "[" ARCH_PREFIX "Clang " __clang_version__ ARCH_SUFFIX " (GCC)]"
++#    define COMPILER COMP_SEP "[" ARCH_PREFIX "Clang " CLANG_VERSION_STRING ARCH_SUFFIX " (GCC)]"
+ #  endif
+ #else
+ #  if defined(_UCRT)
+-- 
+2.47.1
+
