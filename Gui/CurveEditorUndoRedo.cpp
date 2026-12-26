@@ -1239,7 +1239,7 @@ TransformKeysCommand::mergeWith(const QUndoCommand * command)
 {
     const TransformKeysCommand* cmd = dynamic_cast<const TransformKeysCommand*>(command);
 
-    if ( cmd && ( cmd->id() == id() ) ) {
+    if ( cmd && ( cmd->id() == id() ) && (cmd->_mergeGroup == _mergeGroup) ) {
         if ( cmd->_keys.size() != _keys.size() ) {
             return false;
         }

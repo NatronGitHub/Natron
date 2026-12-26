@@ -182,6 +182,10 @@ public:
     bool _timelineEnabled;
     std::pair<MoveTangentCommand::SelectedTangentEnum, KeyPtr> _selectedDerivative;
     bool _evaluateOnPenUp; //< true if we must re-evaluate the nodes associated to the selected keyframes on penup
+    // the merge group of the moves of the keyframes, derivatives and selection box of this mouse press
+    // (MoveKeysCommand::setMergeGroup()):
+    // they merge into one undo step, and not into the step of the previous press
+    int _dragMergeGroup = 0;
     QPointF _keyDragLastMovement;
     std::unique_ptr<QUndoStack> _undoStack;
     Gui* _gui;

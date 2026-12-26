@@ -262,8 +262,9 @@ public:
     {
     }
 
-    // Only commands of the same merge group merge (0: the drags). The keyframe fields (EditKeyFrameDialog) give
-    // each of their sessions its own group, so that an edit there doesn't merge into the previous edit of the key.
+    // Only commands of the same merge group merge. Each mouse press in the curves (a drag) and each session of the
+    // keyframe fields (EditKeyFrameDialog) has its own group, so that an edit doesn't merge into the previous edit of
+    // the same keys.
     void setMergeGroup(int group)
     {
         _mergeGroup = group;
@@ -420,6 +421,12 @@ public:
                          QUndoCommand *parent = 0);
     virtual ~TransformKeysCommand();
 
+    // see MoveKeysCommand::setMergeGroup()
+    void setMergeGroup(int group)
+    {
+        _mergeGroup = group;
+    }
+
 private:
     virtual void undo() OVERRIDE FINAL;
     virtual void redo() OVERRIDE FINAL;
@@ -446,6 +453,7 @@ private:
     std::list<std::pair<KeyPtr, KeyFrame> > _newKeys;
     ChoiceKeyframeOptionStates _newOptions;
     BezierShapeStates _oldShapes, _newShapes; // the shapes of the Roto keyframes before and after the transform
+    int _mergeGroup = 0;
 };
 
 NATRON_NAMESPACE_EXIT

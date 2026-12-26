@@ -192,6 +192,44 @@ def check_export_end_value_tooltip():
     gen.destroy()
 
 
+def check_drags_one_undo_step_each():
+    """Two drags of the same keyframe, or of the same derivative handle, one after the other: the second merged into
+    the move of the first, so that Ctrl+Z undid both."""
+    gen = generator(par_keys=((10, 1.0), (20, 3.0), (30, 1.0)))
+    par = gen.getParam("par")
+    show(gen, par)
+    click(CE, 20, 3.0)
+    wait_idle()
+    NatronGuiTest.drag(CE, 20, 3.0, 20, 3.4, steps=5)
+    wait_idle()
+    first = key_frames(par)[1]
+    check(first[0] == 20.0 and first[1] > 3.1, "the first drag moved the keyframe at 20 to %r" % (first,))
+    NatronGuiTest.drag(CE, 20, first[1], 20, first[1] + 0.4, steps=5)
+    wait_idle()
+    check(key_frames(par)[1][1] > first[1] + 0.1, "the second drag moved the keyframe at 20 to %r" % (key_frames(par)[1],))
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(abs(key_frames(par)[1][1] - first[1]) < 1e-9,
+          "Ctrl+Z after two drags left the keyframe at %r, not at %r, where the first drag left it" % (key_frames(par)[1], first))
+
+    # the right derivative handle of the keyframe at 20
+    sel = NatronGuiTest.getCurveEditorSelection()
+    check(len(sel) == 1, "the selection is %r" % (sel,))
+    rx, ry = sel[0]["rightTangent"]
+    NatronGuiTest.drag(CE, rx, ry, rx, ry + 0.3, steps=5)
+    wait_idle()
+    once = par.getDerivativeAtTime(20.0001)
+    rx, ry = NatronGuiTest.getCurveEditorSelection()[0]["rightTangent"]
+    NatronGuiTest.drag(CE, rx, ry, rx, ry + 0.3, steps=5)
+    wait_idle()
+    check(abs(par.getDerivativeAtTime(20.0001) - once) > 1e-3, "the second drag of the derivative handle changed nothing")
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(abs(par.getDerivativeAtTime(20.0001) - once) < 1e-6,
+          "Ctrl+Z after two drags of the derivative handle left the derivative %r, not %r" % (par.getDerivativeAtTime(20.0001), once))
+    gen.destroy()
+
+
 def drag_key_at_20(gen, par):
     """Drags the keyframe of par at 20 (value 3) up in the Curve Editor."""
     show(gen, par)
@@ -266,6 +304,32 @@ def check_undo_after_remove_param():
           "keyframes: %r, not %r" % (key_frames(kept_par), moved))
     gen.destroy()
     kept.destroy()
+
+
+def check_box_transforms_one_undo_step_each():
+    """Two drags of a handle of the box of the selected keyframes, one after the other: the second transform merged
+    into the first, so that Ctrl+Z undid both."""
+    gen = generator(par_keys=((10, 1.0), (20, 3.0), (30, 1.0)))
+    par = gen.getParam("par")
+    show(gen, par)
+    keys = key_frames(par)
+    click(CE, 28, 2.6)  # clears the selection that an earlier check left
+    NatronGuiTest.drag(CE, 5, 0.2, 22, 3.6, steps=10)  # select 10 and 20
+    wait_idle()
+    NatronGuiTest.drag(CE, 20, 2.0, 24, 2.0, steps=10)  # the middle-right handle of the box
+    wait_idle()
+    first = key_frames(par)
+    check(first != keys, "the first drag did not scale the keyframes")
+    right = first[1][0]
+    NatronGuiTest.drag(CE, right, 2.0, right + 3, 2.0, steps=10)
+    wait_idle()
+    second = key_frames(par)
+    check(second != first, "the second drag did not scale the keyframes: %r" % (second,))
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(key_frames(par) == first, "Ctrl+Z after two drags of the box left %r, not %r (the keyframes after the first)"
+          % (key_frames(par), first))
+    gen.destroy()
 
 
 def check_click_on_an_expression_curve():
@@ -364,6 +428,7 @@ def check_frame_far_from_the_origin():
 
 run_checks([check_add_key_on_a_frame, check_exact_undo_of_a_box_transform, check_undo_after_destroy,
             check_undo_after_remove_param,
-            check_keyframe_fields_one_undo_step_per_session, check_keyframe_fields_escape,
-            check_export_end_value_tooltip, check_click_on_an_expression_curve, check_expression_field_one_undo_step,
+            check_keyframe_fields_one_undo_step_per_session, check_keyframe_fields_escape, check_export_end_value_tooltip,
+            check_drags_one_undo_step_each, check_box_transforms_one_undo_step_each,
+            check_click_on_an_expression_curve, check_expression_field_one_undo_step,
             check_removed_animation_hides_the_row, check_frame_expression_curves, check_frame_far_from_the_origin])
