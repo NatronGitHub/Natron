@@ -8,6 +8,10 @@
 #   comp_002.ntp, which the project then uses, and lists each one once in File > Open Recent, also a file that the
 #   settings list twice, with two spellings of its path; on a project that was
 #   never saved it asks for a file, as Save does (a regression test: it saved Untitled_001.ntp in the working directory);
+#   from comp_001.ntp again, with comp_002.ntp and comp_0004.ntp, it saves the version after the newest, comp_005.ntp,
+#   and leaves the others as they were (a regression test: it overwrote comp_002.ntp), and from shot_0009.ntp it
+#   saves shot_0010.ntp, with as many digits; from shot[A]_001.ntp, with shot[A]_002.ntp, it saves shot[A]_003.ntp
+#   (it overwrote shot[A]_002.ntp: the brackets were wildcards);
 # - Open (Ctrl+O) in a window whose project is empty opens the file in that window;
 # - Open Recent of a file deleted since the menu was made says that there is no such file and opens nothing.
 import os
@@ -145,6 +149,50 @@ try:
     wait_idle()
     listed = [os.path.normpath(a.data()) for a in recent_files()]
     check(listed.count(comp) == 1, "File > Open Recent lists comp.ntp %d times: %r" % (listed.count(comp), listed))
+
+    # New Project Version from comp_001.ntp again, with comp_002.ntp and comp_0004.ntp: the version after the newest,
+    # comp_005.ntp (it overwrote comp_002.ntp), and the other versions as they were
+    v1, v2, v5 = (os.path.join(root, "comp_%03d.ntp" % v) for v in (1, 2, 5))
+    v4 = os.path.join(root, "comp_0004.ntp")
+    shutil.copyfile(v2, v4)
+    with open(v2, "rb") as f:
+        saved_v2 = f.read()
+    app.createNode(DOT).setScriptName("Version1")
+    check(app.saveProjectAs(v1), "saveProjectAs(%s) failed" % v1)
+    wait_idle()
+    log = trigger(window, "New Project Version")
+    check(log == [], "New Project Version asked: %r" % log)
+    for version in (v2, v4):
+        with open(version, "rb") as f:
+            check(f.read() == saved_v2, "New Project Version from comp_001.ntp overwrote %s" % version)
+    check(os.path.isfile(v5) and project_file(app) == v5,
+          "New Project Version from comp_001.ntp: the project file is %r, files %r" % (project_file(app), sorted(os.listdir(root))))
+    os.remove(v4)
+    os.remove(v5)
+    # a version of four digits keeps them: shot_0009.ntp, then shot_0010.ntp
+    v9 = os.path.join(root, "shot_0009.ntp")
+    check(app.saveProjectAs(v9), "saveProjectAs(%s) failed" % v9)
+    wait_idle()
+    log = trigger(window, "New Project Version")
+    check(log == [], "New Project Version asked: %r" % log)
+    check(project_file(app) == os.path.join(root, "shot_0010.ntp"),
+          "New Project Version from shot_0009.ntp: the project file is %r" % project_file(app))
+    # a name with brackets (wildcards in a file name filter): from shot[A]_001.ntp, with shot[A]_002.ntp, it saves
+    # shot[A]_003.ntp (it overwrote shot[A]_002.ntp)
+    b1, b2, b3 = (os.path.join(root, "shot[A]_%03d.ntp" % v) for v in (1, 2, 3))
+    shutil.copyfile(v2, b2)
+    check(app.saveProjectAs(b1), "saveProjectAs(%s) failed" % b1)
+    wait_idle()
+    log = trigger(window, "New Project Version")
+    check(log == [], "New Project Version asked: %r" % log)
+    with open(b2, "rb") as f:
+        check(f.read() == saved_v2, "New Project Version from shot[A]_001.ntp overwrote shot[A]_002.ntp")
+    check(project_file(app) == b3, "New Project Version from shot[A]_001.ntp: the project file is %r, files %r"
+          % (project_file(app), sorted(os.listdir(root))))
+    # back to comp_002.ntp, without Version1, for the steps below
+    app.getNode("Version1").destroy()
+    check(app.saveProjectAs(v2), "saveProjectAs(%s) failed" % v2)
+    wait_idle()
 
     # Ctrl+N, then Ctrl+O in the new window, whose project is empty: comp.ntp opens in that window
     before = main_windows()

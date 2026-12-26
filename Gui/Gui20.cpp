@@ -1473,6 +1473,7 @@ Gui::saveAndIncrVersion()
     QString path = project->getProjectPath();
     QString name = project->getProjectFilename();
     int currentVersion = 0;
+    int versionDigits = 3; // at least three digits, else as many as the current version has (comp_0009 -> comp_0010)
     int positionToInsertVersion;
     bool mustAppendFileExtension = false;
 
@@ -1501,34 +1502,36 @@ Gui::saveAndIncrVersion()
                 name.remove(i, 1);
             }
             currentVersion = versionStr.toInt();
+            versionDigits = std::max( versionDigits, (int)versionStr.size() );
         }
 
         positionToInsertVersion = i;
     }
 
-    //Incr version
-    ++currentVersion;
-
-    QString newVersionStr = QString::number(currentVersion);
-
-    //Add enough 0s in the beginning of the version number to have at least 3 digits
-    int nb0s = 3 - newVersionStr.size();
-    nb0s = std::max(0, nb0s);
-
-    QString toInsert( QLatin1Char('_') );
-    for (int c = 0; c < nb0s; ++c) {
-        toInsert.append( QLatin1Char('0') );
+    // the version after the newest one whose file exists, whatever its number of digits: an existing version (e.g.
+    // comp_002.ntp, made from comp_001.ntp before comp_001.ntp was opened again) is never overwritten
+    const QString prefix = name.left(positionToInsertVersion) + QLatin1Char('_');
+    const QString suffix = name.mid(positionToInsertVersion) + ( mustAppendFileExtension ? QString::fromUtf8("." NATRON_PROJECT_FILE_EXT) : QString() );
+    // (no name filter: the brackets of a name such as shot[A]_001.ntp are wildcards there)
+    const QStringList existing = QDir(path).entryList(QDir::Files);
+    for (const QString& file : existing) {
+        if ( ( file.size() <= prefix.size() + suffix.size() ) || !file.startsWith(prefix) || !file.endsWith(suffix) ) {
+            continue;
+        }
+        const QString digits = file.mid( prefix.size(), file.size() - prefix.size() - suffix.size() );
+        bool isNumber = true;
+        for (const QChar& c : digits) {
+            isNumber = isNumber && c.isDigit();
+        }
+        if (isNumber) {
+            currentVersion = std::max( currentVersion, digits.toInt() );
+        }
     }
-    toInsert.append(newVersionStr);
-    if (mustAppendFileExtension) {
-        toInsert.append( QString::fromUtf8("." NATRON_PROJECT_FILE_EXT) );
-    }
-
-    if ( positionToInsertVersion >= name.size() ) {
-        name.append(toInsert);
-    } else {
-        name.insert(positionToInsertVersion, toInsert);
-    }
+    // and never over a file that exists (e.g. Comp_002.ntp on a file system that ignores case)
+    do {
+        ++currentVersion;
+        name = prefix + QString::number(currentVersion).rightJustified( versionDigits, QLatin1Char('0') ) + suffix;
+    } while ( QDir(path).exists(name) );
 
     bool ret;
     {
