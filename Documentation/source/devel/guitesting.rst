@@ -798,6 +798,9 @@ state, the project and the displayed pixels (``Tests/gui``):
   the timeline, the Add Keyframe and Remove Keyframe buttons of the viewer, the Remove keyframe and Clear animation
   buttons of the Roto panel, the deletion of the shape's keyframes in the Curve Editor and their paste onto
   themselves, each with undo and redo and the rendered shape of each frame.
+- ``test_roto_tangent_feather_keyframes``: a tangent drag and a feather-bar drag at a frame without a keyframe, with
+  auto-keying: the keyframe each adds, and its undo (the points, tangents and feather points of that frame, and no
+  keyframe there) and redo.
 - ``test_rotopaint_clone``: the Clone tool (C), the clone offset set by a drag with Ctrl held, a stroke that
   paints the source there, with undo and redo.
 - ``test_tracker_track_point``: a track added with Add Track (undo and redo) and tracked to the next frame (C).
