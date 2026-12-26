@@ -3,7 +3,9 @@
 # later by default, later still during a playback (which delays the auto-save), and never without auto-saves (test
 # mode): closing, reloading or quitting before that didn't ask whether to save the change, which was lost. The window
 # shows the change (windowModified, the "*" of its title), and a save clears it. Checked for:
-# - a node created and a parameter edited;
+# - a node created, a parameter edited, and the graph edits of the Python API (connectInput(), disconnectInput(),
+#   setScriptName(), setLabel(), setPosition(), setSize(), setColor(), destroy()), which marked nothing, even with
+#   auto-saves; the same edits setting the values that the node has change nothing, and mark nothing;
 # - a new project, the one of a new session and the one left after discarding a modified project: its first change
 #   showed no "*" (it counted as modified from the start, so the change marked nothing);
 # - a key deleted from Python while its node renders (here held as being rendered), with its settings panel open: the
@@ -62,6 +64,8 @@ try:
     saved = app.createNode(DOT)
     saved.setScriptName("Saved")
     value = saved.createDoubleParam("value", "Value")
+    other = app.createNode(DOT)
+    other.setScriptName("Other")
     path = os.path.join(root, "comp.ntp")
 
     def save(what):
@@ -81,8 +85,30 @@ try:
     check(app.getNode("Unsaved") is not None, "the reset, cancelled, removed the change")
     app.getNode("Unsaved").destroy()
 
-    # a parameter edited
+    # a parameter edited, and the graph edits of the Python API
     changes("a parameter edited", lambda: value.set(2.))
+    changes("connectInput()", lambda: saved.connectInput(0, other))
+    changes("disconnectInput()", lambda: saved.disconnectInput(0))
+    changes("setScriptName()", lambda: other.setScriptName("Renamed"))
+    changes("setLabel()", lambda: other.setLabel("A label"))
+    changes("setPosition()", lambda: other.setPosition(other.getPosition()[0] + 50., other.getPosition()[1]))
+    sized = app.createNode(GENERATOR)  # a Dot keeps its size
+    changes("setSize()", lambda: sized.setSize(sized.getSize()[0] + 50., sized.getSize()[1]))
+    changes("setColor()", lambda: other.setColor(0.2, 0.4, 0.6))
+
+    def unchanged(what, edit):
+        save(what)
+        edit()
+        wait_idle()
+        check(not window.isWindowModified(), "the window shows a change for an edit that changes nothing: %s" % what)
+
+    # the same edits, setting the values that the node has: no change
+    unchanged("setLabel() of its label", lambda: other.setLabel(other.getLabel()))
+    unchanged("setPosition() at its position", lambda: other.setPosition(*other.getPosition()))
+    unchanged("setSize() of its size", lambda: sized.setSize(*sized.getSize()))
+    unchanged("setSize() of a Dot, which keeps its size", lambda: other.setSize(other.getSize()[0] + 50., other.getSize()[1]))
+    unchanged("setColor() of its color", lambda: other.setColor(*other.getColor()))
+    changes("destroy()", lambda: other.destroy())
 
     # a key deleted while the node renders, with its settings panel open: the key is removed from the curve that the
     # panel shows, and from the parameter when the render ends, which changes the project then (a plug-in's
