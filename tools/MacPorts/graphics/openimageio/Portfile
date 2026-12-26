@@ -21,7 +21,7 @@ set port_latest 1
 if {${port_latest}} {
     # Natron: OpenImageIO 3.2 (upstream MacPorts has 3.1.17.0)
     github.setup        AcademySoftwareFoundation OpenImageIO 3.2.3.0 v
-    revision            6
+    revision            7
     checksums           rmd160  b29ec2708d5648d16282c64467f24969d1e346e8 \
                         sha256  c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e \
                         size    58605807
