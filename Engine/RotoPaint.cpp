@@ -1721,9 +1721,10 @@ RotoPaint::getFormatRegion() const
 }
 
 // The format of the node (getFormatRegion()) changes with the Output Format, the Bg input or its format, and the
-// project format, but is in no hash of the nodes of the tree. Clip To Format and Union clip to it, and an inverted
-// shape covers it: when it changes, the node and the inverted shapes get new node ages, so that neither a cached region
-// of definition nor a cached image of the old format is used (#2804).
+// project format, but is in no hash of the nodes of the tree. Clip To Format and Union clip to it, an inverted shape
+// covers it, and every item is sampled in it near the line at infinity (RotoContext.cpp, samplingWindow(), #1954): when
+// it changes, the node and every item get new node ages, so that neither a cached region of definition nor a cached
+// image or mask of the old format is used (#2804).
 void
 RotoPaint::onMetadataRefreshed(const NodeMetadata& /*metadata*/)
 {
@@ -1740,7 +1741,7 @@ RotoPaint::onMetadataRefreshed(const NodeMetadata& /*metadata*/)
     }
     const RotoContextPtr roto = node->getRotoContext();
     if (roto) {
-        roto->onInvertedShapesRegionChanged();
+        roto->onFormatRegionChanged();
     }
     node->incrementKnobsAge();
 }

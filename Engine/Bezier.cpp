@@ -898,6 +898,72 @@ Bezier::sampleSegmentInWindow(const Point (&shape)[4],
     parameters->push_back(1.);
 } // Bezier::sampleSegmentInWindow
 
+std::pair<double, double>
+Bezier::visiblePortionInWindow(const std::vector<Point>& freePoints,
+                               const std::vector<double>& freeKeys,
+                               const std::vector<Point>& points,
+                               const std::vector<double>& keys,
+                               double start,
+                               double end,
+                               bool byCount)
+{
+    assert( freePoints.size() == freeKeys.size() && points.size() == keys.size() );
+    const std::pair<double, double> nothing(1., 0.);
+    if ( (keys == freeKeys) || freePoints.empty() || points.empty() ) {
+        return std::make_pair(start, end); // the same samples
+    }
+    const std::size_t n = points.size();
+    if (byCount) {
+        const std::size_t nf = freePoints.size();
+        const double first = std::floor(nf * std::max(start, 0.));
+        const double last = std::ceil(nf * std::min(end, 1.)) - 1.;
+        if ( (last < first) || (first >= nf) ) {
+            return nothing;
+        }
+        // the samples in the window from the first one at or after the first sample kept, to the last one at or
+        // before the last sample kept; floor(n s) and ceil(n e) - 1 give them back
+        const std::size_t i = std::lower_bound( keys.begin(), keys.end(), freeKeys[(std::size_t)first] ) - keys.begin();
+        const std::size_t j = std::upper_bound( keys.begin(), keys.end(), freeKeys[(std::size_t)last] ) - keys.begin();
+        if ( (i >= n) || (j <= i) ) {
+            return nothing;
+        }
+
+        return std::make_pair( (i + 0.5) / n, (j - 0.5) / n );
+    }
+    const auto lengths = [](const std::vector<Point>& p) {
+        std::vector<double> along(p.size(), 0.);
+        for (std::size_t i = 1; i < p.size(); ++i) {
+            along[i] = along[i - 1] + std::hypot(p[i].x - p[i - 1].x, p[i].y - p[i - 1].y);
+        }
+
+        return along;
+    };
+    const std::vector<double> freeAlong = lengths(freePoints);
+    const std::vector<double> along = lengths(points);
+    if ( !(along.back() > 0.) ) {
+        return std::make_pair(start, end);
+    }
+    // y at x, from the samples xs and ys, linear between them, xs not decreasing
+    const auto interpolate = [](const std::vector<double>& xs, const std::vector<double>& ys, double x) {
+        const std::size_t i = std::lower_bound(xs.begin(), xs.end(), x) - xs.begin();
+        if (i == 0) {
+            return ys.front();
+        }
+        if ( i == xs.size() ) {
+            return ys.back();
+        }
+        const double u = (xs[i] > xs[i - 1]) ? (x - xs[i - 1]) / (xs[i] - xs[i - 1]) : 0.;
+
+        return ys[i - 1] + u * (ys[i] - ys[i - 1]);
+    };
+    // the length along the samples in the window at the key of the cut, at its length along the samples without it
+    const auto cut = [&](double fraction) {
+        return interpolate( keys, along, interpolate(freeAlong, freeKeys, fraction * freeAlong.back()) ) / along.back();
+    };
+
+    return std::make_pair( (start > 0.) ? cut(start) : start, (end < 1.) ? cut(end) : end );
+} // Bezier::visiblePortionInWindow
+
 // The Euclidean images of the control points of the segment from 'first' to 'last' at 'time', in pixels at
 // mipmapLevel. Returns false if one has no finite image (the caller checked controlPointsHaveFiniteImage()).
 static bool
@@ -3117,6 +3183,40 @@ Bezier::evaluateAtTime_DeCasteljau_autoNbPoints(bool useGuiPoints,
 #endif
                 transform, points, NULL, bbox, window);
 }
+
+bool
+Bezier::isNearWindow(double time,
+                     unsigned int mipmapLevel,
+                     const RectD& window) const
+{
+    Transform::Matrix3x3 transform;
+
+    getTransformAtTime(time, &transform);
+    QMutexLocker l(&itemMutex);
+    int zSign = 0;
+    if ( !controlPointsHaveFiniteImage(false, _imp->points, time, ViewIdx(0), transform, &zSign) ) {
+        return true; // no samples (deCastelJau())
+    }
+    // the segments of deCastelJau(): from each point to the next, and from the last one to the first if the curve is
+    // finished
+    for (BezierCPs::const_iterator it = _imp->points.begin(); it != _imp->points.end(); ++it) {
+        BezierCPs::const_iterator next = it;
+        ++next;
+        if ( next == _imp->points.end() ) {
+            if (!_imp->finished) {
+                break;
+            }
+            next = _imp->points.begin();
+        }
+        Point s[4];
+        if ( segmentControlPoints(false, **it, **next, time, ViewIdx(0), mipmapLevel, transform, s) &&
+             !segmentIsNearWindow(s, NULL, window) ) {
+            return false;
+        }
+    }
+
+    return true;
+} // Bezier::isNearWindow
 
 // Twice the signed area enclosed by the closed curve made of the cubic Bezier segments with these control points:
 // the integral of x dy - y dx along each segment, a quadratic form of its control points.

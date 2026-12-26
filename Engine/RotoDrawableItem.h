@@ -292,6 +292,7 @@ private:
                                                 const ImageBitDepthEnum depth,
                                                 const unsigned int mipmapLevel,
                                                 const std::list<std::list<std::pair<Point, double> > >& strokes,
+                                                const std::vector<std::pair<double, double> >* visiblePortions,
                                                 const ImagePtr &image);
 
 Q_SIGNALS:

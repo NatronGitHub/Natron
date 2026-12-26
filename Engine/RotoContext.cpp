@@ -1146,13 +1146,10 @@ RotoContext::getInvertedShapesRegion() const
 }
 
 void
-RotoContext::onInvertedShapesRegionChanged()
+RotoContext::onFormatRegionChanged()
 {
     for (const RotoDrawableItemPtr& item : getCurvesByRenderOrder(false /*onlyActivated*/)) {
-        const KnobBoolPtr inverted = item->getInvertedKnob();
-        if ( inverted && item->canBeInverted() && (inverted->getValue() || inverted->isAnimated(0)) ) {
-            item->incrementNodesAge();
-        }
+        item->incrementNodesAge();
     }
 }
 
@@ -4041,6 +4038,48 @@ maskIsClippedToRequest(const RectI& pixelBox,
 }
 } // anonymous namespace
 
+// The samples of a curve, one list per segment, and their keys, the index of the segment plus the parameter
+// (Bezier::visiblePortionInWindow())
+static void
+keyedSamples(const std::list<std::list<ParametricPoint> >& curve,
+             std::vector<Point>* points,
+             std::vector<double>* keys)
+{
+    std::size_t k = 0;
+
+    for (std::list<std::list<ParametricPoint> >::const_iterator it = curve.begin(); it != curve.end(); ++it, ++k) {
+        for (const ParametricPoint& q : *it) {
+            const Point p = { q.x, q.y };
+            points->push_back(p);
+            keys->push_back(k + q.t);
+        }
+    }
+}
+
+// The window, in pixels at mipmapLevel, in which the parts of item far from it (near the line at infinity of a
+// perspective extra matrix) are sampled only where they may draw (Bezier::sampleSegmentInWindow()), for a render of
+// request: the format of its node joined with request, if request meets it, so that every tile of a render inside the
+// format gets the same samples, and so the same dabs and Visible portion (#1954); else request alone. A tile that
+// reaches past the format (No Clip, or a region grown by a Mask or a Mix), one that straddles its edge included, gets
+// its own samples: the dabs after a part left out may differ from the next tile's by rounding.
+static RectI
+samplingWindow(const RotoDrawableItem& item,
+               unsigned int mipmapLevel,
+               const RectI& request)
+{
+    const RotoContextPtr context = item.getContext();
+    if (!context) {
+        return request;
+    }
+    RectI window = context->getInvertedShapesRegion().toPixelEnclosing(mipmapLevel, 1.); // the format of the node
+    if ( window.isNull() || !window.intersects(request) ) {
+        return request;
+    }
+    window.merge(request);
+
+    return window;
+}
+
 ImagePtr
 RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
                                        const double time,
@@ -4185,14 +4224,16 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
     }
 
     std::list<std::list<std::pair<Point, double> > > strokes;
+    // with a window, the Visible portion of each stroke, cut where it is without the window (renderStroke())
+    std::vector<std::pair<double, double> > visiblePortions;
     if (isStroke) {
         // the parts of the stroke far from the mask are sampled only where they may draw in it. The box of those
         // samples depends on the window (the stroke between the ends of a part left out may go beyond it): a clipped
         // mask keeps the box of the stroke (above), the one that the cached mask is checked against.
         if (clipped) {
-            const RectD strokeWindow = wanted.toCanonical_noClipping(mipmapLevel, 1.);
+            const RectD strokeWindow = samplingWindow(*this, mipmapLevel, wanted).toCanonical_noClipping(mipmapLevel, 1.);
             RectD samplesBox;
-            isStroke->evaluateStroke(mipmapLevel, time, &strokes, &samplesBox, &strokeWindow);
+            isStroke->evaluateStroke(mipmapLevel, time, &strokes, &samplesBox, &strokeWindow, &visiblePortions);
         } else {
             rotoBbox = RectD();
             isStroke->evaluateStroke(mipmapLevel, time, &strokes, &rotoBbox, NULL); // a stroke is never inverted
@@ -4210,7 +4251,8 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
                     margin /= (1 << mipmapLevel);
                 }
                 margin += 4.;
-                curveWindow = RectD(wanted.x1 - margin, wanted.y1 - margin, wanted.x2 + margin, wanted.y2 + margin);
+                const RectI window = samplingWindow(*this, mipmapLevel, wanted);
+                curveWindow = RectD(window.x1 - margin, window.y1 - margin, window.x2 + margin, window.y2 + margin);
             }
             std::list<std::list<ParametricPoint> > decastelJauPolygon;
             isBezier->evaluateAtTime_DeCasteljau_autoNbPoints(false, time, mipmapLevel, &decastelJauPolygon, 0, clipped ? &curveWindow : NULL);
@@ -4223,6 +4265,20 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
             }
             if ( !points.empty() ) {
                 strokes.push_back(points);
+                KnobDoublePtr visiblePortionKnob = getBrushVisiblePortionKnob();
+                const double start = visiblePortionKnob->getValueAtTime(time, 0);
+                const double end = visiblePortionKnob->getValueAtTime(time, 1);
+                if ( clipped && ( (start > 0.) || (end < 1.) ) && (end > start) &&
+                     !isBezier->isNearWindow(time, mipmapLevel, curveWindow) ) {
+                    // cut where the curve sampled without the window is cut, by count of samples
+                    std::list<std::list<ParametricPoint> > freePolygon;
+                    isBezier->evaluateAtTime_DeCasteljau_autoNbPoints(false, time, mipmapLevel, &freePolygon, 0, NULL);
+                    std::vector<Point> freePoints, windowPoints;
+                    std::vector<double> freeKeys, windowKeys;
+                    keyedSamples(freePolygon, &freePoints, &freeKeys);
+                    keyedSamples(decastelJauPolygon, &windowPoints, &windowKeys);
+                    visiblePortions.push_back( Bezier::visiblePortionInWindow(freePoints, freeKeys, windowPoints, windowKeys, start, end, true) );
+                }
             }
         }
     }
@@ -4282,7 +4338,8 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
     image->allocateMemory();
 
 
-    image = renderMaskInternal(pixelRod, components, startTime, endTime, mbFrameStep, time, inverted, depth, mipmapLevel, strokes, image);
+    image = renderMaskInternal(pixelRod, components, startTime, endTime, mbFrameStep, time, inverted, depth, mipmapLevel, strokes,
+                               visiblePortions.empty() ? NULL : &visiblePortions, image);
 
     return image;
 } // RotoDrawableItem::renderMaskFromStroke
@@ -4298,6 +4355,7 @@ RotoDrawableItem::renderMaskInternal(const RectI & roi,
                                      const ImageBitDepthEnum depth,
                                      const unsigned int mipmapLevel,
                                      const std::list<std::list<std::pair<Point, double> > >& strokes,
+                                     const std::vector<std::pair<double, double> >* visiblePortions,
                                      const ImagePtr &image)
 {
     NodePtr node = getContext()->getNode();
@@ -4341,7 +4399,8 @@ RotoDrawableItem::renderMaskInternal(const RectI & roi,
             convertCoverageToImage(coverage, image.get(), roi, shapeColor, opacity, inverted, depth);
         } else {
             // the brush in floating point (#2398), without cairo
-            RotoContextPrivate::renderStrokeCoverage(strokes, 0, this, doBuildUp, opacity, time, mipmapLevel, roi, &coverage);
+            RotoContextPrivate::renderStrokeCoverage(strokes, 0, this, doBuildUp, opacity, time, mipmapLevel, roi, &coverage,
+                                                     visiblePortions);
             convertCoverageToImage(coverage, image.get(), roi, shapeColor, 1., inverted, depth);
         }
 
@@ -4376,7 +4435,8 @@ RotoDrawableItem::renderMaskInternal(const RectI & roi,
         for (std::size_t i = 0; i < dotPatterns.size(); ++i) {
             dotPatterns[i] = (cairo_pattern_t*)0;
         }
-        RotoContextPrivate::renderStroke(imgWrapper.ctx, dotPatterns, strokes, 0, this, doBuildUp, opacity, time, mipmapLevel);
+        RotoContextPrivate::renderStroke(imgWrapper.ctx, dotPatterns, strokes, 0, this, doBuildUp, opacity, time, mipmapLevel,
+                                         visiblePortions);
 
         for (std::size_t i = 0; i < dotPatterns.size(); ++i) {
             if (dotPatterns[i]) {
@@ -4543,11 +4603,13 @@ RotoContextPrivate::renderStroke(cairo_t* cr,
                                  bool doBuildup,
                                  double alpha,
                                  double time,
-                                 unsigned int mipmapLevel)
+                                 unsigned int mipmapLevel,
+                                 const std::vector<std::pair<double, double> >* visiblePortions)
 {
     if ( strokes.empty() ) {
         return distToNext;
     }
+    assert( !visiblePortions || visiblePortions->size() == strokes.size() );
 
     if ( !stroke || !stroke->isActivated(time) ) {
         return distToNext;
@@ -4595,9 +4657,15 @@ RotoContextPrivate::renderStroke(cairo_t* cr,
     }
 
 
-    for (std::list<std::list<std::pair<Point, double> > >::const_iterator strokeIt = strokes.begin(); strokeIt != strokes.end(); ++strokeIt) {
-        int firstPoint = (int)std::floor( (strokeIt->size() * writeOnStart) );
-        int endPoint = (int)std::ceil( (strokeIt->size() * writeOnEnd) );
+    std::size_t strokeIndex = 0;
+    for (std::list<std::list<std::pair<Point, double> > >::const_iterator strokeIt = strokes.begin(); strokeIt != strokes.end(); ++strokeIt, ++strokeIndex) {
+        const double strokeStart = visiblePortions ? (*visiblePortions)[strokeIndex].first : writeOnStart;
+        const double strokeEnd = visiblePortions ? (*visiblePortions)[strokeIndex].second : writeOnEnd;
+        if (strokeEnd <= strokeStart) {
+            continue; // nothing of it in the visible portion
+        }
+        int firstPoint = (int)std::floor( (strokeIt->size() * strokeStart) );
+        int endPoint = (int)std::ceil( (strokeIt->size() * strokeEnd) );
         assert( firstPoint >= 0 && firstPoint < (int)strokeIt->size() && endPoint > firstPoint && endPoint <= (int)strokeIt->size() );
 
 
@@ -4803,9 +4871,11 @@ RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Poi
                                          double time,
                                          unsigned int mipmapLevel,
                                          const RectI& bounds,
-                                         std::vector<float>* coverage)
+                                         std::vector<float>* coverage,
+                                         const std::vector<std::pair<double, double> >* visiblePortions)
 {
     assert( coverage->size() == (std::size_t)bounds.width() * bounds.height() );
+    assert( !visiblePortions || visiblePortions->size() == strokes.size() );
     if ( strokes.empty() || !stroke || !stroke->isActivated(time) ) {
         return distToNext;
     }
@@ -4838,8 +4908,11 @@ RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Poi
         dab.draw(center, pressureAffectsOpacity ? alpha * pressure : alpha, doBuildup, bounds, coverage);
     };
 
-    for (std::list<std::list<std::pair<Point, double> > >::const_iterator strokeIt = strokes.begin(); strokeIt != strokes.end(); ++strokeIt) {
+    std::size_t strokeIndex = 0;
+    for (std::list<std::list<std::pair<Point, double> > >::const_iterator strokeIt = strokes.begin(); strokeIt != strokes.end(); ++strokeIt, ++strokeIndex) {
         const std::list<std::pair<Point, double> >& points = *strokeIt;
+        const double strokeStart = visiblePortions ? (*visiblePortions)[strokeIndex].first : writeOnStart;
+        const double strokeEnd = visiblePortions ? (*visiblePortions)[strokeIndex].second : writeOnEnd;
         if ( points.empty() ) {
             continue;
         }
@@ -4856,8 +4929,8 @@ RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Poi
         for (++next; next != points.end(); ++it, ++next) {
             length += std::hypot(next->first.x - it->first.x, next->first.y - it->first.y);
         }
-        const double visibleStart = (writeOnStart > 0.) ? writeOnStart * length - spacing + kStrokeDabTolerance : -std::numeric_limits<double>::infinity();
-        const double visibleEnd = (writeOnEnd < 1.) ? writeOnEnd * length - kStrokeDabTolerance : std::numeric_limits<double>::infinity();
+        const double visibleStart = (writeOnStart > 0.) ? strokeStart * length - spacing + kStrokeDabTolerance : -std::numeric_limits<double>::infinity();
+        const double visibleEnd = (writeOnEnd < 1.) ? strokeEnd * length - kStrokeDabTolerance : std::numeric_limits<double>::infinity();
         double s = 0.; // the length of the stroke up to it
         it = points.begin();
         next = it;
@@ -4903,12 +4976,13 @@ struct OpenSplineSample
 // point, in the pixels of the mipmap level: the shape's Width times the width of each control point, and the feather of
 // each control point, interpolated along each segment by its parameter (as in the reference host); only the part
 // between the start and the end of its Visible portion, by length along the curve (as for paint strokes), which a
-// write-on animates
+// write-on animates; cut where the curve sampled without a window is cut, so that the cut doesn't move from a tile to
+// the next. region is the sampling window of the render (samplingWindow())
 void
 sampleOpenSpline(const Bezier& bezier,
                  double time,
                  unsigned int mipmapLevel,
-                 const RectI& roi,
+                 const RectI& region,
                  std::vector<OpenSplineSample>* samples)
 {
     samples->clear();
@@ -4919,8 +4993,8 @@ sampleOpenSpline(const Bezier& bezier,
     }
     const double scale = (mipmapLevel != 0) ? 1. / (1 << mipmapLevel) : 1.;
     const double width = bezier.getOpenSplineWidthKnob()->getValueAtTime(time) * scale;
-    // The segments far from roi (e.g. near the line at infinity of a perspective extra matrix) are sampled only where
-    // they may draw in it (Bezier::sampleSegmentInWindow(), #1954): roi expanded by the widest ribbon and its feather,
+    // The segments far from region (e.g. near the line at infinity of a perspective extra matrix) are sampled only where
+    // they may draw in it (Bezier::sampleSegmentInWindow(), #1954): region expanded by the widest ribbon and its feather,
     // the pixel of antialiasing and the margin of the brush (renderMaskFromStroke()). The segments near it are sampled
     // as without a window.
     double pad = 0.;
@@ -4928,7 +5002,7 @@ sampleOpenSpline(const Bezier& bezier,
         pad = std::max(pad, width * p.first + scale * p.second);
     }
     pad += 1.5 + 4.;
-    const RectD window(roi.x1 - pad, roi.y1 - pad, roi.x2 + pad, roi.y2 + pad);
+    const RectD window(region.x1 - pad, region.y1 - pad, region.x2 + pad, region.y2 + pad);
     std::list<std::list<ParametricPoint> > segments;
     bezier.evaluateAtTime_DeCasteljau_autoNbPoints(false, time, mipmapLevel, &segments, 0, &window);
     std::size_t k = 0; // the segment, from control point k to k + 1
@@ -4946,8 +5020,8 @@ sampleOpenSpline(const Bezier& bezier,
 
     // the visible portion
     KnobDoublePtr visiblePortion = bezier.getBrushVisiblePortionKnob();
-    const double start = visiblePortion->getValueAtTime(time, 0);
-    const double end = visiblePortion->getValueAtTime(time, 1);
+    double start = visiblePortion->getValueAtTime(time, 0);
+    double end = visiblePortion->getValueAtTime(time, 1);
     if ( (start <= 0.) && (end >= 1.) ) {
         return;
     }
@@ -4955,6 +5029,23 @@ sampleOpenSpline(const Bezier& bezier,
         samples->clear();
 
         return;
+    }
+    if ( !bezier.isNearWindow(time, mipmapLevel, window) ) {
+        // cut where the curve sampled without the window is cut, whatever the window
+        std::list<std::list<ParametricPoint> > freeSegments;
+        bezier.evaluateAtTime_DeCasteljau_autoNbPoints(false, time, mipmapLevel, &freeSegments, 0, NULL);
+        std::vector<Point> freePoints, windowPoints;
+        std::vector<double> freeKeys, windowKeys;
+        keyedSamples(freeSegments, &freePoints, &freeKeys);
+        keyedSamples(segments, &windowPoints, &windowKeys);
+        const std::pair<double, double> portion = Bezier::visiblePortionInWindow(freePoints, freeKeys, windowPoints, windowKeys, start, end, false);
+        start = portion.first;
+        end = portion.second;
+        if (end <= start) {
+            samples->clear();
+
+            return;
+        }
     }
     std::vector<double> along(samples->size(), 0.); // the length of the curve up to each sample
     for (std::size_t i = 1; i < samples->size(); ++i) {
@@ -5149,7 +5240,7 @@ RotoContextPrivate::renderOpenSplineCoverage(const Bezier* bezier,
         if ( !bezier->hasFiniteImageAtTime(false, t) ) {
             continue;
         }
-        sampleOpenSpline(*bezier, t, mipmapLevel, roi, &samples);
+        sampleOpenSpline(*bezier, t, mipmapLevel, samplingWindow(*bezier, mipmapLevel, roi), &samples);
         std::fill(values.begin(), values.end(), 0.f);
         drawOpenSpline(samples, bezier->getOpenSplineStartTypeKnob()->getValueAtTime(t) == (int)eRotoOpenSplineEndTypeSquare,
                        bezier->getOpenSplineEndTypeKnob()->getValueAtTime(t) == (int)eRotoOpenSplineEndTypeSquare, roi, &values);

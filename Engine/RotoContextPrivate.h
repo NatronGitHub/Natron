@@ -2516,7 +2516,8 @@ public:
     // Paints the strokes of the item (a paint stroke with the Natron 2.5 brush, an open shape with the Natron 2.5
     // fall-off curve) in cairo, as Natron 2.5 did: when the pressure alters the opacity, it scales the soft dabs only,
     // and a hard dab has the opacity of the stroke (#2510). distToNext is the distance to the next dab at the start;
-    // returns it at the end.
+    // returns it at the end. visiblePortions, if not null, replaces the Visible portion of the item for each stroke
+    // (RotoStrokeItem::evaluateStroke()).
     static double renderStroke(cairo_t* cr,
                                std::vector<cairo_pattern_t*>& dotPatterns,
                                const std::list<std::list<std::pair<Point, double> > >& strokes,
@@ -2525,10 +2526,13 @@ public:
                                bool doBuildup,
                                double opacity,
                                double time,
-                               unsigned int mipmapLevel);
+                               unsigned int mipmapLevel,
+                               const std::vector<std::pair<double, double> >* visiblePortions = NULL);
     // Paints the strokes of the stroke item with the reference host's brush, in floating point (#2398), into coverage
     // (bounds.width() x bounds.height() values, from the bottom row). distToNext is the distance to the next dab at the
     // start; returns it at the end. The strokes with the Natron 2.5 brush are painted by renderStroke().
+    // visiblePortions, if not null, replaces the Visible portion of the item for each stroke
+    // (RotoStrokeItem::evaluateStroke()).
     static double renderStrokeCoverage(const std::list<std::list<std::pair<Point, double> > >& strokes,
                                        double distToNext,
                                        const RotoDrawableItem* stroke,
@@ -2537,7 +2541,8 @@ public:
                                        double time,
                                        unsigned int mipmapLevel,
                                        const RectI& bounds,
-                                       std::vector<float>* coverage);
+                                       std::vector<float>* coverage,
+                                       const std::vector<std::pair<double, double> >* visiblePortions = NULL);
     static void renderBezier(cairo_t* cr, const Bezier* bezier, double opacity, double time, double startTime, double endTime, double mbFrameStep, unsigned int mipmapLevel);
     // Renders the closed shape bezier with a feather computed in floating point (the fall-off curves other than Natron
     // 2.5, #2394) into coverage: its alpha before the opacity, roi.width() x roi.height() values from the bottom row.

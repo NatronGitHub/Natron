@@ -3948,6 +3948,306 @@ TEST_F(RotoRenderTest, OpenCurveNearTheLineAtInfinityRendersItsImage)
     EXPECT_EQ(0., alpha.at(250, 300)) << "away from it";
 }
 
+namespace {
+// The sample of a curve or a stroke without a window at which its Visible portion [s, 1] starts, the first one past
+// x = 250 (on the image of the line y = 250 by kNearInfinity, at (250, 406)), and s: by count of the samples with the
+// Natron 2.5 brush, else by length along them
+std::pair<Point, double>
+visibleStartPast250(const std::vector<Point>& samples,
+                    bool byCount)
+{
+    std::size_t i = 0;
+
+    while ( (i + 1 < samples.size()) && (samples[i].x < 250.) ) {
+        ++i;
+    }
+    if (byCount) {
+        return std::make_pair( samples[i], (i + 0.5) / samples.size() );
+    }
+    double along = 0., length = 0.;
+    for (std::size_t j = 1; j < samples.size(); ++j) {
+        length += std::hypot(samples[j].x - samples[j - 1].x, samples[j].y - samples[j - 1].y);
+        if (j == i) {
+            along = length;
+        }
+    }
+
+    return std::make_pair(samples[i], along / length);
+}
+} // anonymous namespace
+
+// #1954: the Visible portion of an open curve or of a stroke near the line at infinity is cut where it is cut without
+// a render window, whatever the window. Its segment far from the window has fewer samples there, and a shorter length
+// along them, than without a window, and both change with the window: the cut, at a fraction of the count of the
+// samples (the Natron 2.5 brush) or of the length along them, moved from a render tile to the next, here to the start
+// of the curve with the Natron 2.5 brush (the length along them changes far less: the cut by length didn't move
+// measurably). The curve and the stroke go along y = 250 from x = 100 to x = 400, which is sent near the line at
+// infinity: their last segment (from x = 200 for the curve, 385 for the stroke) is far from the window. Their Visible
+// portion starts on the part near the window. Their mask rendered for a tile, then for the whole image, has the same
+// pixels in the tile, and starts where the samples without a window start. The project format is 100x100, so that
+// each tile is sampled in its own window (inside the format, every tile is sampled in the whole format:
+// DabsAfterAFarSegmentDependOnTheWindowOnlyByRounding).
+TEST_F(RotoRenderTest, VisiblePortionNearTheLineAtInfinityDoesNotDependOnTheWindow)
+{
+    const RectI tile(0, 0, 300, 500);
+    const RectI whole(0, 0, 500, 500);
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "Small", 1.) );
+    const struct
+    {
+        const char* name;
+        bool isCurve;
+        bool ribbon;
+        bool natron25; // the Natron 2.5 brush, which cuts by count of samples
+    }
+    kinds[] = {
+        { "open curve, Natron 2.5 brush", true, false, true },
+        { "open curve, ribbon", true, true, false },
+        { "stroke", false, false, false },
+        { "stroke, Natron 2.5 brush", false, false, true },
+    };
+
+    for (const auto& kind : kinds) {
+        SCOPED_TRACE(kind.name);
+        const bool byCount = kind.natron25;
+        NodePtr node = kind.isCurve ? makeRoto() : _nodes.create(PLUGINID_NATRON_ROTOPAINT);
+        ASSERT_TRUE( bool(node) );
+        RotoDrawableItemPtr item;
+        std::vector<Point> samples; // without a window
+        if (kind.isCurve) {
+            BezierPtr curve = node->getRotoContext()->makeBezier(100., 250., kRotoOpenBezierBaseName, kTime, true);
+            ASSERT_TRUE( bool(curve) );
+            curve->addControlPoint(200., 250., kTime);
+            curve->addControlPoint(400., 250., kTime);
+            curve->setCurveFinished(true);
+            ASSERT_TRUE( curve->isOpenBezier() );
+            // straight from x = 100 to 200, then to 400 with the tangent at 200 to 300
+            curve->setPointAtIndex(false, 0, kTime, 100., 250., 100., 250., 100., 250.);
+            curve->setPointAtIndex(false, 1, kTime, 200., 250., 200., 250., 300., 250.);
+            curve->setPointAtIndex(false, 2, kTime, 400., 250., 400., 250., 400., 250.);
+            if (kind.ribbon) {
+                ASSERT_NE( eRotoFeatherFallOffCurveNatron25, curve->getFeatherFallOffCurve(kTime) ) << "a ribbon";
+                curve->getOpenSplineWidthKnob()->setValue(10.);
+            } else {
+                setFallOffCurve(curve, eRotoFeatherFallOffCurveNatron25); // painted with the brush
+                curve->getBrushSizeKnob()->setValue(20.);
+            }
+            curve->setExtraMatrix(false, kTime, kNearInfinity);
+            std::list<std::list<ParametricPoint> > segments;
+            curve->evaluateAtTime_DeCasteljau_autoNbPoints(false, kTime, 0, &segments, NULL);
+            for (const std::list<ParametricPoint>& segment : segments) {
+                for (const ParametricPoint& p : segment) {
+                    const Point q = { p.x, p.y };
+                    samples.push_back(q);
+                }
+            }
+            item = curve;
+        } else {
+            RotoStrokeItemPtr stroke = node->getRotoContext()->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+            ASSERT_TRUE( bool(stroke) );
+            for (int i = 0; i <= 20; ++i) {
+                Point p;
+                p.x = 100. + 15. * i;
+                p.y = 250.;
+                ASSERT_TRUE( stroke->appendPoint( i == 0, RotoPoint(p, 1., 0.01 * i) ) );
+            }
+            stroke->setStrokeFinished();
+            stroke->getLifeTimeFrameKnob()->setValue( (int)kTime );
+            stroke->getBrushSizeKnob()->setValue(20.);
+            stroke->getNatron25BrushKnob()->setValue(kind.natron25);
+            stroke->setExtraMatrix(false, kTime, kNearInfinity);
+            std::list<std::list<std::pair<Point, double> > > strokes;
+            stroke->evaluateStroke(0, kTime, &strokes);
+            ASSERT_EQ(1u, strokes.size());
+            for (const std::pair<Point, double>& p : strokes.front()) {
+                samples.push_back(p.first);
+            }
+            item = stroke;
+        }
+        ASSERT_GT(samples.size(), 100000u) << "the samples of the segment near the line at infinity";
+        const std::pair<Point, double> start = visibleStartPast250(samples, byCount);
+        ASSERT_LT(start.first.x, 260.);
+        ASSERT_GT(start.second, 0.);
+        item->getBrushVisiblePortionKnob()->setValue(start.second, ViewSpec::all(), 0);
+
+        // the tile first: the mask for the whole image then covers it, instead of the cached mask of the tile
+        const ImagePtr tileMask = maskOver(item, 0, &tile);
+        ASSERT_TRUE( bool(tileMask) );
+        const ImagePtr wholeMask = maskOver(item, 0, &whole);
+        ASSERT_TRUE( bool(wholeMask) );
+        ASSERT_NE( tileMask.get(), wholeMask.get() );
+        const Alpha inTile(tileMask), inWhole(wholeMask);
+        int differences = 0;
+        for (int y = tile.y1; y < tile.y2; ++y) {
+            for (int x = tile.x1; x < tile.x2; ++x) {
+                if ( inTile.at(x, y) != inWhole.at(x, y) ) {
+                    if (differences < 5) {
+                        ADD_FAILURE() << "pixel (" << x << ", " << y << "): " << inTile.at(x, y) << " for the tile, "
+                                      << inWhole.at(x, y) << " for the whole image";
+                    }
+                    ++differences;
+                }
+            }
+        }
+        EXPECT_EQ(0, differences);
+        // 15 px before and after the start along the image of y = 250, the line y = 250 + 0.625 x: past the radius
+        // of the brush (10) and the width of the ribbon (10)
+        const double dx = 15. / std::hypot(1., 0.625);
+        const double dy = 0.625 * dx;
+        for (int ofWhole = 0; ofWhole < 2; ++ofWhole) {
+            SCOPED_TRACE(ofWhole ? "the whole image" : "the tile");
+            const Alpha& alpha = ofWhole ? inWhole : inTile;
+            EXPECT_EQ( 0., alpha.at( (int)(start.first.x - dx), (int)(start.first.y - dy) ) ) << "before the start";
+            EXPECT_GT(alpha.at( (int)(start.first.x + dx), (int)(start.first.y + dy) ), 0.5) << "after it";
+        }
+    }
+}
+
+// #1954: the dabs of a stroke after a segment far from the render window, which crosses it, are where they are for
+// another window, the same inside the format, and up to rounding past it. That segment, from x = 400 (near the line at
+// infinity) to (150, 160), has its pieces far from the window replaced by their chords, which are a little shorter than
+// the curve, and differently for each window: the length along the stroke, and so the places of the dabs after it,
+// change with the window. The mask of a tile that meets the format of the node is sampled in the whole format, joined
+// with the tile (samplingWindow() in RotoContext.cpp): two tiles inside the format are identical. A tile that reaches
+// past the format (No Clip, or a region grown by a Mask or a Mix), one that straddles its edge included, is sampled in
+// its own window. Measured there: up to 1.8e-6 of alpha (spacings 0.05 and 1), and for the Natron 2.5 brush, which
+// paints in 8 bits, one pixel off by one step (1/255). The mask rendered for a tile, then for a larger window, is
+// bounded just above that in the tile.
+TEST_F(RotoRenderTest, DabsAfterAFarSegmentDependOnTheWindowOnlyByRounding)
+{
+    const RectI tile(0, 0, 300, 500);
+    const RectI whole(0, 0, 500, 500);
+
+    for (bool insideTheFormat : { true, false }) {
+        SCOPED_TRACE(insideTheFormat ? "tiles inside the format" : "tiles that reach past the format");
+        // the default format, which contains whole, or a 100x100 one, which both tiles go past
+        std::unique_ptr<ProjectFormatScope> projectFormat;
+        if (!insideTheFormat) {
+            projectFormat.reset( new ProjectFormatScope( Format(0, 0, 100, 100, "Small", 1.) ) );
+        }
+        {
+            Format f;
+            appPTR->getTopLevelInstance()->getProject()->getProjectDefaultFormat(&f);
+            const RectI format = f.toCanonicalFormat().toPixelEnclosing(0, 1.);
+            ASSERT_EQ( insideTheFormat, format.contains(whole) );
+        }
+        for (bool natron25 : { false, true }) {
+            SCOPED_TRACE(natron25 ? "Natron 2.5 brush" : "brush");
+            NodePtr rotoPaint = _nodes.create(PLUGINID_NATRON_ROTOPAINT);
+            ASSERT_TRUE( bool(rotoPaint) );
+            RotoStrokeItemPtr stroke = rotoPaint->getRotoContext()->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+            ASSERT_TRUE( bool(stroke) );
+            for (int i = 0; i <= 10; ++i) {
+                Point p;
+                p.x = (i == 0) ? 400. : 155. - 5. * i;
+                p.y = (i == 1) ? 160. : 250.;
+                ASSERT_TRUE( stroke->appendPoint( i == 0, RotoPoint(p, 1., 0.01 * i) ) );
+            }
+            stroke->setStrokeFinished();
+            stroke->getLifeTimeFrameKnob()->setValue( (int)kTime );
+            stroke->getBrushSizeKnob()->setValue(20.);
+            stroke->getNatron25BrushKnob()->setValue(natron25);
+            stroke->setExtraMatrix(false, kTime, kNearInfinity);
+            // the far segment crosses the whole image outside the tile: it has more samples for it
+            std::list<std::list<std::pair<Point, double> > > forTile, forWhole;
+            const RectD tileCanonical = tile.toCanonical_noClipping(0, 1.);
+            const RectD wholeCanonical = whole.toCanonical_noClipping(0, 1.);
+            stroke->evaluateStroke(0, kTime, &forTile, NULL, &tileCanonical);
+            stroke->evaluateStroke(0, kTime, &forWhole, NULL, &wholeCanonical);
+            ASSERT_EQ(1u, forTile.size());
+            ASSERT_EQ(1u, forWhole.size());
+            ASSERT_LT( forTile.front().size(), forWhole.front().size() );
+
+            // the tile first: the mask for the whole image then covers it, instead of the cached mask of the tile
+            const ImagePtr tileMask = maskOver(stroke, 0, &tile);
+            ASSERT_TRUE( bool(tileMask) );
+            const ImagePtr wholeMask = maskOver(stroke, 0, &whole);
+            ASSERT_TRUE( bool(wholeMask) );
+            ASSERT_NE( tileMask.get(), wholeMask.get() );
+            const Alpha inTile(tileMask), inWhole(wholeMask);
+            int covered = 0, differ = 0, beyond = 0;
+            double largest = 0.;
+            for (int y = tile.y1; y < tile.y2; ++y) {
+                for (int x = tile.x1; x < tile.x2; ++x) {
+                    const double d = std::abs( inTile.at(x, y) - inWhole.at(x, y) );
+                    covered += (inWhole.at(x, y) > 0.5) ? 1 : 0;
+                    largest = std::max(largest, d);
+                    differ += (d > 0.) ? 1 : 0;
+                    beyond += (d > 1e-5) ? 1 : 0;
+                }
+            }
+            EXPECT_GT(covered, 1000) << "the stroke is in the tile";
+            if (insideTheFormat) {
+                EXPECT_EQ(0, differ) << "pixels that differ; the largest difference is " << largest;
+            } else if (natron25) {
+                EXPECT_LE(beyond, 5) << "pixels off by more than rounding";
+                EXPECT_LE(largest, 1. / 255. + 1e-6);
+            } else {
+                EXPECT_EQ(0, beyond) << "pixels off by more than 1e-5; the largest difference is " << largest;
+            }
+        }
+    }
+}
+
+// #1954: the mask of a stroke near the line at infinity is sampled in the format of the node (samplingWindow() in
+// RotoContext.cpp), which is in no hash of the tree's nodes. When the project format changes, the mask cached in the old
+// format is not used again (RotoPaint::onMetadataRefreshed() gives every item new node ages): the tile rendered again
+// is the same as that of a new node, rendered only in the new format. The stroke is that of
+// DabsAfterAFarSegmentDependOnTheWindowOnlyByRounding, whose dabs after its far segment move with the window, by
+// rounding: the default format contains the tile, and a 100x100 one makes the tile its own window.
+TEST_F(RotoRenderTest, MaskOfAStrokeNearTheLineAtInfinityFollowsTheProjectFormat)
+{
+    const RectI tile(0, 0, 300, 500);
+    // a stroke of a new RotoPaint node (_nodes keeps it), or null
+    auto makeStroke = [this]() {
+        const NodePtr rotoPaint = _nodes.create(PLUGINID_NATRON_ROTOPAINT);
+        RotoStrokeItemPtr stroke;
+        if (rotoPaint) {
+            stroke = rotoPaint->getRotoContext()->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+        }
+        if (!stroke) {
+            return stroke;
+        }
+        for (int i = 0; i <= 10; ++i) {
+            Point p;
+            p.x = (i == 0) ? 400. : 155. - 5. * i;
+            p.y = (i == 1) ? 160. : 250.;
+            stroke->appendPoint( i == 0, RotoPoint(p, 1., 0.01 * i) );
+        }
+        stroke->setStrokeFinished();
+        stroke->getLifeTimeFrameKnob()->setValue( (int)kTime );
+        stroke->getBrushSizeKnob()->setValue(20.);
+        stroke->setExtraMatrix(false, kTime, kNearInfinity);
+
+        return stroke;
+    };
+
+    const RotoStrokeItemPtr stroke = makeStroke();
+    ASSERT_TRUE( bool(stroke) );
+    const ImagePtr inTheDefaultFormat = maskOver(stroke, 0, &tile);
+    ASSERT_TRUE( bool(inTheDefaultFormat) );
+    const Alpha before(inTheDefaultFormat);
+
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "Small", 1.) );
+    const RotoStrokeItemPtr fresh = makeStroke();
+    ASSERT_TRUE( bool(fresh) );
+    const ImagePtr freshMask = maskOver(fresh, 0, &tile);
+    ASSERT_TRUE( bool(freshMask) );
+    const ImagePtr again = maskOver(stroke, 0, &tile);
+    ASSERT_TRUE( bool(again) );
+    const Alpha expected(freshMask), inTheNewFormat(again);
+    int covered = 0, moved = 0, differ = 0;
+    for (int y = tile.y1; y < tile.y2; ++y) {
+        for (int x = tile.x1; x < tile.x2; ++x) {
+            covered += (expected.at(x, y) > 0.5) ? 1 : 0;
+            moved += ( before.at(x, y) != expected.at(x, y) ) ? 1 : 0;
+            differ += ( inTheNewFormat.at(x, y) != expected.at(x, y) ) ? 1 : 0;
+        }
+    }
+    EXPECT_GT(covered, 1000) << "the stroke is in the tile";
+    ASSERT_GT(moved, 0) << "the dabs of the two formats are where they are for the other: the test shows nothing";
+    EXPECT_EQ(0, differ) << "pixels of the mask rendered again that differ from the new node's";
+}
+
 // The same curve drawn as a ribbon, as a new open shape is (#2330), of width 10: the ribbon is sampled near the render
 // window too (RotoContext.cpp, sampleOpenSpline()), and its pieces that reach beyond the range of int are clipped to
 // the window before their pixels are converted to int (drawOpenSpline()). Before, the piece from the start of the curve,

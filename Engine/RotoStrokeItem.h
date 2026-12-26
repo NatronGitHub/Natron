@@ -159,14 +159,22 @@ public:
      * @param window If not null, the render window, in canonical coordinates: the segments far from it are sampled
      * only where they may draw in it (Bezier::sampleSegmentInWindow()). Without it, a segment gets at most 100000
      * points. A part of the stroke left out of the window becomes its chord, which is shorter: the length along the
-     * stroke after it, and so the places of the dabs after it and of the visible portion, then depend on the window.
-     * This happens only after a segment whose control points are more than Bezier::kSamplingSafeMargin pixels from
-     * the window: the render of such a stroke used to take hours or more.
+     * stroke after it, and so the places of the dabs after it, then depend on the window. This happens only after a
+     * segment whose control points are more than Bezier::kSamplingSafeMargin pixels from the window: the render of
+     * such a stroke used to take hours or more. The mask of a render tile inside the node's format is sampled in that
+     * whole format, the same window for every such tile (RotoContext.cpp, samplingWindow()); only tiles that reach
+     * past the format (No Clip, or a region grown by a Mask or a Mix), straddling its edge or not, may differ, by
+     * rounding.
+     * @param visiblePortions If not null, the Visible portion of each stroke, as the fractions of its points that
+     * cut it where the stroke sampled without the window is cut (Bezier::visiblePortionInWindow()), so that the cut
+     * doesn't move from a render tile to the next: by length along it, or by count of points with the Natron 2.5
+     * brush.
      **/
     void evaluateStroke(unsigned int mipmapLevel, double time,
                         std::list<std::list<std::pair<Point, double> > >* strokes,
                         RectD* bbox = 0,
-                        const RectD* window = 0) const;
+                        const RectD* window = 0,
+                        std::vector<std::pair<double, double> >* visiblePortions = 0) const;
 
     std::list<CurvePtr> getXControlPoints() const;
     std::list<CurvePtr> getYControlPoints() const;

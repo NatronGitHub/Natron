@@ -185,7 +185,9 @@ evaluateStrokeInternal(const KeyFrameSet& xCurve,
                        bool pressureAffectsSize,
                        std::list<std::pair<Point, double> >* points,
                        RectD* bbox,
-                       const RectD* window = NULL)
+                       const RectD* window = NULL,
+                       std::vector<double>* keys = NULL, // the key of each point (Bezier::visiblePortionInWindow())
+                       bool* sampledInWindow = NULL) // set if a segment is sampled only near window
 {
     if (bbox) {
         bbox->setupInfinity();
@@ -231,6 +233,9 @@ evaluateStrokeInternal(const KeyFrameSet& xCurve,
         pixelPoint.x = p.x / pot;
         pixelPoint.y = p.y / pot;
         points->push_back( std::make_pair( pixelPoint, pIt->getValue() ) );
+        if (keys) {
+            keys->push_back(0.);
+        }
         if (bbox) {
             bbox->x1 = p.x;
             bbox->x2 = p.x;
@@ -248,10 +253,12 @@ evaluateStrokeInternal(const KeyFrameSet& xCurve,
     }
 
     double pressure = 0;
+    int segment = -1;
     for (;
          xNext != xCurve.end() && yNext != yCurve.end() && pNext != pCurve.end();
          ++xIt, ++yIt, ++pIt, ++xNext, ++yNext, ++pNext) {
         assert( xIt != xCurve.end() && yIt != yCurve.end() && pIt != pCurve.end() );
+        ++segment;
 
         double x1 = xIt->getValue();
         double y1 = yIt->getValue();
@@ -291,6 +298,9 @@ evaluateStrokeInternal(const KeyFrameSet& xCurve,
             // far from the render window (e.g. near the line at infinity of a perspective extra matrix): the points
             // follow the part of the segment in the window, at the same density as below
             Bezier::sampleSegmentInWindow(cps, NULL, 0.25, *window, &parameters);
+            if (sampledInWindow) {
+                *sampledInWindow = true;
+            }
         } else {
             // without a render window, at most kMaxPointsPerSegment points, as for the shapes (bezierSegmentEval()): a
             // perspective transform may make a segment very long
@@ -322,6 +332,9 @@ evaluateStrokeInternal(const KeyFrameSet& xCurve,
             p.x /= pot;
             p.y /= pot;
             points->push_back( std::make_pair(p, pi) );
+            if (keys) {
+                keys->push_back(segment + t);
+            }
         }
     } // for (; xNext != xCurve.end() ;++xNext, ++yNext, ++pNext) {
     if (bbox) {
@@ -985,7 +998,8 @@ RotoStrokeItem::evaluateStroke(unsigned int mipmapLevel,
                                double time,
                                std::list<std::list<std::pair<Point, double> > >* strokes,
                                RectD* bbox,
-                               const RectD* window) const
+                               const RectD* window,
+                               std::vector<std::pair<double, double> >* visiblePortions) const
 {
     double brushSize = getBrushSizeKnob()->getValueAtTime(time) / 2.;
     // the window, expanded by the radius of the dabs and the margin around them, and by one more pixel: the dabs of
@@ -1000,6 +1014,17 @@ RotoStrokeItem::evaluateStroke(unsigned int mipmapLevel,
     Transform::Matrix3x3 transform;
 
     getTransformAtTime(time, &transform);
+    double start = 0., end = 1.;
+    bool byCount = false;
+    if (visiblePortions) {
+        visiblePortions->clear();
+        KnobDoublePtr visiblePortionKnob = getBrushVisiblePortionKnob();
+        start = visiblePortionKnob->getValueAtTime(time, 0);
+        end = visiblePortionKnob->getValueAtTime(time, 1);
+        byCount = getNatron25BrushKnob()->getValueAtTime(time);
+    }
+    // a cut of the visible portion where the samples in the window may differ from those without it
+    const bool cut = visiblePortions && window && ( (start > 0.) || (end < 1.) ) && (end > start);
 
     bool bboxSet = false;
     for (std::vector<RotoStrokeItemPrivate::StrokeCurves>::const_iterator it = _imp->strokes.begin(); it != _imp->strokes.end(); ++it) {
@@ -1014,9 +1039,32 @@ RotoStrokeItem::evaluateStroke(unsigned int mipmapLevel,
 
         std::list<std::pair<Point, double> > points;
         RectD strokeBbox;
+        std::vector<double> keys;
+        bool sampledInWindow = false;
 
         evaluateStrokeInternal(xSet, ySet, pSet, transform, mipmapLevel, brushSize, pressureAffectsSize, &points, &strokeBbox,
-                               window ? &expandedWindow : NULL);
+                               window ? &expandedWindow : NULL, cut ? &keys : NULL, &sampledInWindow);
+        if (visiblePortions) {
+            std::pair<double, double> portion(start, end);
+            if (cut && sampledInWindow) {
+                // sampled again without the window, only when a segment was sampled in it
+                std::list<std::pair<Point, double> > freePoints;
+                std::vector<double> freeKeys;
+                evaluateStrokeInternal(xSet, ySet, pSet, transform, mipmapLevel, brushSize, pressureAffectsSize, &freePoints, NULL,
+                                       NULL, &freeKeys);
+                const auto positions = [](const std::list<std::pair<Point, double> >& l) {
+                    std::vector<Point> p;
+                    p.reserve( l.size() );
+                    for (const std::pair<Point, double>& q : l) {
+                        p.push_back(q.first);
+                    }
+
+                    return p;
+                };
+                portion = Bezier::visiblePortionInWindow(positions(freePoints), freeKeys, positions(points), keys, start, end, byCount);
+            }
+            visiblePortions->push_back(portion);
+        }
         if (bbox) {
             if (bboxSet) {
                 bbox->merge(strokeBbox);

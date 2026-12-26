@@ -234,10 +234,11 @@ public:
     /// The region that an inverted shape covers, in canonical coordinates: the format of the node
     RectD getInvertedShapesRegion() const;
 
-    /// The format of the node changed (RotoPaint::onMetadataRefreshed()): the inverted shapes get new node ages, since
-    /// the format is in no hash of the nodes of the tree, so that their cached region of definition and mask are not
-    /// used again
-    void onInvertedShapesRegionChanged();
+    /// The format of the node changed (RotoPaint::onMetadataRefreshed()): every item gets new node ages, since the
+    /// format is in no hash of the nodes of the tree, so that their cached region of definition and mask are not used
+    /// again: an inverted shape covers the format, and the other items are sampled in it near the line at infinity
+    /// (RotoContext.cpp, samplingWindow())
+    void onFormatRegionChanged();
 
     /**
      * @brief Returns the region of definition of the shape unioned to the region of definition of the node

@@ -154,6 +154,24 @@ public:
                                       const RectD& window,
                                       std::vector<double>* parameters);
 
+    /**
+     * @brief The Visible portion [start, end] of a curve sampled for a render window, as the fractions of its samples
+     * points that cut it where its samples without a window, freePoints, cut it: by length along the curve, or by
+     * count of samples if byCount (the Natron 2.5 brush keeps the samples from floor(n start) to ceil(n end) - 1). Each
+     * sample has a key, the index of its segment plus its parameter there, which doesn't decrease along the curve.
+     * The segments far from the window (sampleSegmentInWindow()) have fewer samples there, and shorter chords, than
+     * without a window, and differently for each window: the cut would move from a render tile to the next. The
+     * samples of the segments near the window are the same with or without it, and so is a cut among them. Returns
+     * second <= first if nothing is kept.
+     **/
+    static std::pair<double, double> visiblePortionInWindow(const std::vector<Point>& freePoints,
+                                                            const std::vector<double>& freeKeys,
+                                                            const std::vector<Point>& points,
+                                                            const std::vector<double>& keys,
+                                                            double start,
+                                                            double end,
+                                                            bool byCount);
+
     bool isOpenBezier() const;
 
     /**
@@ -498,6 +516,15 @@ public:
                                                  std::list<std::list<ParametricPoint> >* points,
                                                  RectD* bbox,
                                                  const RectD* window = NULL) const;
+
+    /**
+     * @brief Whether every segment of the curve at time is near window (segmentIsNearWindow()), in pixels at
+     * mipmapLevel: evaluateAtTime_DeCasteljau_autoNbPoints() then samples it as without a window. True if the curve
+     * has no samples (it crosses the line at infinity).
+     **/
+    bool isNearWindow(double time,
+                      unsigned int mipmapLevel,
+                      const RectD& window) const;
 
     /**
      * @brief The closed shape and its feather at time, sampled at the same parameters on each segment, for a render
