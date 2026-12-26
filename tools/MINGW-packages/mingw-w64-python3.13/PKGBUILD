@@ -339,8 +339,11 @@ check() {
   # Some basic tests to ensure nothing major or MSYS2 specific features are broken
   ./python.exe "../Python-${pkgver}/mingw_smoketests.py"
   MSYSTEM= ./python.exe "../Python-${pkgver}/mingw_smoketests.py"
-  # Natron: the modules that Natron's packages and their checks import (build_installer.yml)
-  ./python.exe -c "import ssl, hashlib, sqlite3, ctypes, encodings, lzma, bz2, zlib; print(ssl.OPENSSL_VERSION)"
+  # Natron: the modules that Natron's packages and their checks import (build_installer.yml).
+  # This python.exe is not installed next to the DLLs that the modules need (libssl, libcrypto,
+  # ...), and Python 3.8+ doesn't look for them on PATH: PYTHONLEGACYWINDOWSDLLLOADING (patch
+  # 0068) makes it do so, as mingw_smoketests.py does.
+  PYTHONLEGACYWINDOWSDLLLOADING=1 ./python.exe -c "import ssl, hashlib, sqlite3, ctypes, encodings, lzma, bz2, zlib; print(ssl.OPENSSL_VERSION)"
 }
 
 package() {
