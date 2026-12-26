@@ -3899,11 +3899,14 @@ RotoContextPrivate::renderDot(cairo_t* cr,
                     cairo_pattern_add_color_stop_rgba(pattern, opacityStops[i].first, opacityStops[i].second, opacityStops[i].second, opacityStops[i].second, 1);
                 }
             }
-            //dotPatterns[pressureInt] = pattern;
         }
         cairo_translate(cr, center.x, center.y);
         cairo_set_source(cr, pattern);
         cairo_translate(cr, -center.x, -center.y);
+        if ( !dotPatterns || ( (*dotPatterns)[pressureInt] != pattern ) ) {
+            // made for this dot: cr holds it as its source until the next one
+            cairo_pattern_destroy(pattern);
+        }
     } else {
         if (doBuildUp) {
             cairo_set_source_rgba(cr, 1., 1., 1., opacity);
