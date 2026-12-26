@@ -669,6 +669,87 @@ TEST_F(RotoPaintOverlayTest, PythonRotoGetSelectedItems)
     EXPECT_TRUE( roto.getSelectedItems().empty() );
 }
 
+// Python Roto.selectItem(), deselectItem() and clearSelection() select as the Roto panel does: the selected item's
+// parameters follow the node's; None does nothing, and an item of another node, or a removed one, raises ValueError
+// (#2455, which Python projects need to keep the selection). Another thread than the main one gets RuntimeError; a
+// layer selects its shapes, also those of its layers, as a project that saved the layer selected does.
+TEST_F(RotoPaintOverlayTest, PythonRotoSelectItem)
+{
+    const std::string node = _app->getAppIDString() + "." + _node->getFullyQualifiedName();
+    const std::string script =
+        "roto = " + node + ".getRotoContext()\n"
+        "a = roto.createRectangle(100., 100., 50., 1.)\n"
+        "b = roto.createEllipse(500., 500., 100., True, 1.)\n"
+        "c = roto.createEllipse(300., 300., 100., True, 1.)\n"
+        "roto.clearSelection()\n"
+        "roto.selectItem(b)\n"
+        "roto.selectItem(a)\n"
+        "roto.selectItem(b)\n" // already selected: nothing changes
+        "roto.selectItem(None)\n"
+        "names = [i.getScriptName() for i in roto.getSelectedItems()]\n"
+        "assert names == [b.getScriptName(), a.getScriptName()], names\n"
+        "roto.deselectItem(b)\n"
+        "roto.deselectItem(c)\n" // not selected: nothing changes
+        "roto.deselectItem(None)\n"
+        "names = [i.getScriptName() for i in roto.getSelectedItems()]\n"
+        "assert names == [a.getScriptName()], names\n"
+        "roto.getBaseLayer().removeItem(c)\n"
+        "for f in (roto.selectItem, roto.deselectItem):\n"
+        "    try:\n"
+        "        f(c)\n"
+        "        assert False, 'a removed item'\n"
+        "    except ValueError:\n"
+        "        pass\n"
+        "assert [i.getScriptName() for i in roto.getSelectedItems()] == [a.getScriptName()]\n"
+        // from another thread: RuntimeError, nothing changes
+        "import threading\n"
+        "errors = []\n"
+        "def other_thread():\n"
+        "    for f, args in ((roto.selectItem, (b,)), (roto.deselectItem, (a,)), (roto.clearSelection, ())):\n"
+        "        try:\n"
+        "            f(*args)\n"
+        "        except RuntimeError:\n"
+        "            errors.append(f.__name__)\n"
+        "t = threading.Thread(target=other_thread)\n"
+        "t.start()\n"
+        "t.join()\n"
+        "assert errors == ['selectItem', 'deselectItem', 'clearSelection'], errors\n"
+        "assert [i.getScriptName() for i in roto.getSelectedItems()] == [a.getScriptName()]\n"
+        // a layer: alone, without its shapes nor those of its layers, as a project saves it; then one of its shapes
+        "layer = roto.createLayer()\n"
+        "inner = roto.createLayer()\n"
+        "layer.addItem(inner)\n"
+        "d = roto.createRectangle(700., 100., 50., 1.)\n"
+        "e = roto.createRectangle(700., 300., 50., 1.)\n"
+        "layer.addItem(d)\n"
+        "inner.addItem(e)\n"
+        "roto.clearSelection()\n"
+        "roto.selectItem(layer)\n"
+        "names = [i.getScriptName() for i in roto.getSelectedItems()]\n"
+        "assert names == [layer.getScriptName()], names\n"
+        "roto.selectItem(e)\n"
+        "names = [i.getScriptName() for i in roto.getSelectedItems()]\n"
+        "assert names == [layer.getScriptName(), e.getScriptName()], names\n"
+        "roto.clearSelection()\n"
+        "roto.selectItem(a)\n"
+        "layer.removeItem(d)\n"
+        "inner.removeItem(e)\n"
+        "roto.getBaseLayer().removeItem(layer)\n"
+        "del roto, a, b, c, d, e, layer, inner, names, f, t, errors, other_thread, threading\n";
+    std::string error, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+    const std::list<RotoItemPtr> selected = _context->getSelectedItems();
+    ASSERT_EQ( 1u, selected.size() );
+    BezierPtr a = std::dynamic_pointer_cast<Bezier>( selected.front() );
+    ASSERT_TRUE( bool(a) );
+    EXPECT_TRUE( a->getOpacityKnob()->isSlave(0) ) << "the selected shape follows the node's parameters";
+
+    const std::string clear = node + ".getRotoContext().clearSelection()\n";
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(clear, &error, &output) ) << error << output;
+    EXPECT_TRUE( _context->getSelectedItems().empty() );
+    EXPECT_FALSE( a->getOpacityKnob()->isSlave(0) );
+}
+
 // A layer removed with Layer.removeItem() and added back with Layer.addItem() must be registered in the context
 // again and shown in the Roto panel (itemInserted), with its children: removeItem() takes it out of the context.
 TEST_F(RotoPaintOverlayTest, PythonLayerAddItemAfterRemoveItem)

@@ -1153,6 +1153,55 @@ Roto::getSelectedItems() const
     return ret;
 }
 
+// The item of a Python item that is in context, or null with ValueError set (a removed item, or one of another node)
+static RotoItemPtr
+itemOfContext(const RotoContextPtr& context,
+              const ItemBase& item,
+              const char* function)
+{
+    RotoItemPtr internalItem = item.getInternalItem();
+
+    if ( !internalItem || (context->getItemByName( internalItem->getScriptName() ) != internalItem) ) {
+        const std::string message = std::string("Roto.") + function + "(): the item is not in this Roto node";
+        PyErr_SetString( PyExc_ValueError, message.c_str() );
+
+        return RotoItemPtr();
+    }
+
+    return internalItem;
+}
+
+void
+Roto::selectItem(ItemBase* item)
+{
+    if ( !item || raiseIfContextDeleted(_ctx) || raiseIfNotMainThread("Roto.selectItem()") ) {
+        return;
+    }
+    if ( const RotoItemPtr internalItem = itemOfContext(_ctx, *item, "selectItem") ) {
+        _ctx->selectAlone(internalItem, RotoItem::eSelectionReasonOther); // a layer without its items, as a .ntp saves it
+    }
+}
+
+void
+Roto::deselectItem(ItemBase* item)
+{
+    if ( !item || raiseIfContextDeleted(_ctx) || raiseIfNotMainThread("Roto.deselectItem()") ) {
+        return;
+    }
+    if ( const RotoItemPtr internalItem = itemOfContext(_ctx, *item, "deselectItem") ) {
+        _ctx->deselect(internalItem, RotoItem::eSelectionReasonOther);
+    }
+}
+
+void
+Roto::clearSelection()
+{
+    if ( raiseIfContextDeleted(_ctx) || raiseIfNotMainThread("Roto.clearSelection()") ) {
+        return;
+    }
+    _ctx->clearSelection(RotoItem::eSelectionReasonOther);
+}
+
 Layer*
 Roto::createLayer()
 {

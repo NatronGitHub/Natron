@@ -1275,6 +1275,8 @@ RotoContext::save(RotoContextSerialization* obj) const
     }
 }
 
+// A selected layer of a project of Natron 2.5, loaded as Natron 2.5 loaded it: its shapes are selected, also those of its
+// layers, not the layer itself nor its strokes
 static void
 linkItemsKnobsRecursively(RotoContext* ctx,
                           const RotoLayerPtr & layer)
@@ -1351,12 +1353,16 @@ RotoContext::load(const RotoContextSerialization & obj,
 
     for (std::list<std::string>::const_iterator it = obj._selectedItems.begin(); it != obj._selectedItems.end(); ++it) {
         RotoItemPtr item = getItemByName(*it);
-        BezierPtr isBezier = std::dynamic_pointer_cast<Bezier>(item);
+        // the shapes and the strokes (a selected stroke was not selected again, #2455), and the layers, alone: the
+        // selection is the one saved, in its order (the Roto panel saves the items of a layer that it selects with it)
+        RotoDrawableItemPtr isDrawable = std::dynamic_pointer_cast<RotoDrawableItem>(item);
         RotoLayerPtr isLayer = std::dynamic_pointer_cast<RotoLayer>(item);
-        if (isBezier) {
-            select(isBezier, RotoItem::eSelectionReasonOther);
-        } else if (isLayer) {
+        if (isDrawable) {
+            select(isDrawable, RotoItem::eSelectionReasonOther);
+        } else if (isLayer && savedByNatron25) {
             linkItemsKnobsRecursively(this, isLayer);
+        } else if (isLayer) {
+            selectAlone(isLayer, RotoItem::eSelectionReasonOther);
         }
     }
     // A node that is already created had its items declared to Python
@@ -1376,6 +1382,15 @@ RotoContext::select(const RotoItemPtr & b,
                     RotoItem::SelectionReasonEnum reason)
 {
     selectInternal(b);
+    endNatron25ScriptRule();
+    Q_EMIT selectionChanged( (int)reason );
+}
+
+void
+RotoContext::selectAlone(const RotoItemPtr & item,
+                         RotoItem::SelectionReasonEnum reason)
+{
+    selectInternal(item, true, false);
     endNatron25ScriptRule();
     Q_EMIT selectionChanged( (int)reason );
 }
@@ -2241,7 +2256,7 @@ RotoContext::linkTheOnlyPanelItem()
 static bool usesNatron25Brush(const RotoDrawableItem& item, double time);
 
 void
-RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs)
+RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs, bool withLayerItems)
 {
     ///only called on the main-thread
     assert( QThread::currentThread() == qApp->thread() );
@@ -2349,7 +2364,7 @@ RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs)
         if (slaveKnobs) {
             _imp->panelItems.push_back( std::dynamic_pointer_cast<RotoDrawableItem>(item) );
         }
-    } else if (isLayer) {
+    } else if (isLayer && withLayerItems) {
         const RotoItems & children = isLayer->getItems();
         for (RotoItems::const_iterator it = children.begin(); it != children.end(); ++it) {
             selectInternal(*it, false);

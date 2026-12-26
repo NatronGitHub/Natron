@@ -60,6 +60,8 @@
 #include "Engine/PyNode.h"
 #include "Engine/PyParameter.h"
 #include "Engine/RotoContext.h"
+#include "Engine/RotoPoint.h"
+#include "Engine/RotoStrokeItem.h"
 #include "Engine/WriteNode.h"
 
 #include "OfxTestPlugin.h"
@@ -950,6 +952,99 @@ TEST(ProjectPythonRoundTrip, SelectedRotoShapesKeepTheirValues)
         shapes[1].reset();
         context.reset();
         roto.reset();
+    }
+}
+
+// The selection of the shapes, strokes and layers of a Roto or RotoPaint node is kept, in both formats, in its order,
+// with the parameters of the selected items following the node's; a layer saved selected alone is loaded alone. A
+// Python project selected nothing (Python had no function to select an item), and a .ntp didn't select a stroke again
+// (#2455).
+TEST(ProjectPythonRoundTrip, RotoSelectionIsKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr paint = NatronTest::createNode(PLUGINID_NATRON_ROTOPAINT);
+        ASSERT_TRUE(paint);
+        RotoContextPtr context = paint->getRotoContext();
+        ASSERT_TRUE(context);
+        std::vector<std::string> names;
+        for (int i = 0; i < 3; ++i) {
+            BezierPtr shape = context->makeBezier(10. * i, 10., "Bezier", 0., false);
+            ASSERT_TRUE(shape);
+            shape->addControlPoint(50., 10., 0.);
+            shape->addControlPoint(50., 50., 0.);
+            shape->setCurveFinished(true);
+            names.push_back( shape->getScriptName() );
+        }
+        RotoStrokeItemPtr stroke = context->makeStroke(eRotoStrokeTypeSolid, "Solid", false);
+        ASSERT_TRUE(stroke);
+        stroke->addStroke( { RotoPoint(10., 10., 1., 0.), RotoPoint(100., 10., 1., 0.1) } );
+        stroke->setStrokeFinished();
+        names.push_back( stroke->getScriptName() );
+        stroke.reset();
+        // a layer, selected alone as a script leaves it (its shape, made in it, is not selected)
+        RotoLayerPtr layer = context->addLayer();
+        ASSERT_TRUE(layer);
+        BezierPtr inLayer = context->makeBezier(10., 60., "Bezier", 0., false);
+        ASSERT_TRUE(inLayer);
+        inLayer->addControlPoint(50., 60., 0.);
+        inLayer->addControlPoint(50., 90., 0.);
+        inLayer->setCurveFinished(true);
+        ASSERT_EQ( layer, inLayer->getParentLayer() );
+        names.push_back( layer->getScriptName() );
+        names.push_back( inLayer->getScriptName() );
+        layer.reset();
+        inLayer.reset();
+        // the stroke, the third shape, the layer and the first shape, in that order
+        const std::vector<std::string> selected = { names[3], names[2], names[4], names[0] };
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        for (const std::string& name : selected) {
+            context->selectAlone(context->getItemByName(name), RotoItem::eSelectionReasonOther);
+        }
+        {
+            std::vector<std::string> before;
+            for (const RotoItemPtr& item : context->getSelectedItems()) {
+                before.push_back( item->getScriptName() );
+            }
+            ASSERT_EQ(selected, before);
+        }
+        context.reset();
+        const std::string name = paint->getScriptName();
+        paint.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        paint = appPTR->getTopLevelInstance()->getProject()->getNodeByName(name);
+        ASSERT_TRUE( paint && paint->getRotoContext() );
+        context = paint->getRotoContext();
+        std::vector<std::string> loaded;
+        for (const RotoItemPtr& item : context->getSelectedItems()) {
+            loaded.push_back( item->getScriptName() );
+        }
+        EXPECT_EQ(selected, loaded);
+        // the first selected shape follows the node's parameters, the shape that was not selected doesn't
+        BezierPtr first = std::dynamic_pointer_cast<Bezier>( context->getItemByName(names[2]) );
+        BezierPtr other = std::dynamic_pointer_cast<Bezier>( context->getItemByName(names[1]) );
+        ASSERT_TRUE(first && other);
+        EXPECT_TRUE( first->getOpacityKnob()->isSlave(0) );
+        EXPECT_FALSE( other->getOpacityKnob()->isSlave(0) );
+        // nor does the shape of the selected layer
+        BezierPtr layerShape = std::dynamic_pointer_cast<Bezier>( context->getItemByName(names[5]) );
+        ASSERT_TRUE(layerShape);
+        EXPECT_FALSE( layerShape->getOpacityKnob()->isSlave(0) );
+        first.reset();
+        other.reset();
+        layerShape.reset();
+        context.reset();
+        paint.reset();
     }
 }
 

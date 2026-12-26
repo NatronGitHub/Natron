@@ -1134,7 +1134,8 @@ TEST(NodeGroup, NestedGroupsMetadataRefreshedAfterAnEdit)
 }
 
 // #3156: a PyPlug made of a group with a Roto node writes the expressions of its shapes, also those of a shape in a
-// deactivated layer, and not the copy that the node's parameter shows of the expression of a selected shape.
+// deactivated layer, and not the copy that the node's parameter shows of the expression of a selected shape. It
+// doesn't write the selection, which only a Python project keeps (#2455).
 TEST(NodeGroup, ExportedPyPlugWritesTheExpressionsOfRotoShapes)
 {
     if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
@@ -1181,6 +1182,7 @@ TEST(NodeGroup, ExportedPyPlugWritesTheExpressionsOfRotoShapes)
     EXPECT_EQ( 1, count("param.setExpression(\"0.25 + 0 * 7\", False, 0)") ) << "the shape's, not the node's copy: " << text;
     EXPECT_EQ( 1, count("getItemByName(\"" + hidden->getScriptName() + "\").getParam(\"opacity\")") ) << text;
     EXPECT_EQ( 1, count("param.setExpression(\"0.45\", False, 0)") ) << "the deactivated layer: " << text;
+    EXPECT_EQ( 0, count("selectItem(") ) << "a PyPlug's nodes are made with nothing selected (#2455): " << text;
 
     shape.reset();
     hidden.reset();

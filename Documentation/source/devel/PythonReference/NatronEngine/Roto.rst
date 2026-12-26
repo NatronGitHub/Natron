@@ -14,15 +14,18 @@ See detailed :ref:`description<roto.details>` below.
 Functions
 ^^^^^^^^^
 
+- def :meth:`clearSelection<NatronEngine.Roto.clearSelection>` ()
 - def :meth:`createBezier<NatronEngine.Roto.createBezier>` (x, y, time)
 - def :meth:`createEllipse<NatronEngine.Roto.createEllipse>` (x, y, diameter, fromCenter, time)
 - def :meth:`createLayer<NatronEngine.Roto.createLayer>` ()
 - def :meth:`createOpenBezier<NatronEngine.Roto.createOpenBezier>` (x, y, time)
 - def :meth:`createRectangle<NatronEngine.Roto.createRectangle>` (x, y, size, time)
 - def :meth:`createStroke<NatronEngine.Roto.createStroke>` (type)
+- def :meth:`deselectItem<NatronEngine.Roto.deselectItem>` (item)
 - def :meth:`getBaseLayer<NatronEngine.Roto.getBaseLayer>` ()
 - def :meth:`getItemByName<NatronEngine.Roto.getItemByName>` (name)
 - def :meth:`getSelectedItems<NatronEngine.Roto.getSelectedItems>` ()
+- def :meth:`selectItem<NatronEngine.Roto.selectItem>` (item)
 
 .. _roto.details:
 
@@ -242,6 +245,55 @@ selected in the Roto panel or in the viewer. E.g::
 
     for item in app1.Roto1.getRotoContext().getSelectedItems():
         print(item.getScriptName())
+
+.. versionadded:: 2.6
+
+
+
+
+.. method:: Roto.selectItem(item)
+
+
+    :param item: :class:`ItemBase<NatronEngine.ItemBase>`
+
+Selects *item* (a :doc:`layer<Layer>`, a :doc:`Bezier<BezierCurve>` or a :doc:`stroke<StrokeItem>`), as a click
+in the list of the Roto panel does, and keeps the items that are already selected. The parameters of the Roto node
+show those of the first selected item, and a selected item's parameters follow them: an item selected next that
+has other values keeps them until the node's parameter is changed. A layer is selected alone, without its shapes and
+strokes, as :func:`createLayer()<NatronEngine.Roto.createLayer>` leaves a new layer and as a project saves it: select
+its items with this function too.
+*item* must be an item of this node (ValueError otherwise); None does nothing. Like :func:`deselectItem()
+<NatronEngine.Roto.deselectItem>` and :func:`clearSelection()<NatronEngine.Roto.clearSelection>`, it must be called
+from the main thread (RuntimeError otherwise). E.g.::
+
+    roto = app1.Roto1.getRotoContext()
+    roto.clearSelection()
+    roto.selectItem(roto.getItemByName("Bezier1"))
+
+A project saved as Python keeps the selection with this function, as a .ntp project does.
+
+.. versionadded:: 2.6
+
+
+
+
+.. method:: Roto.deselectItem(item)
+
+
+    :param item: :class:`ItemBase<NatronEngine.ItemBase>`
+
+Deselects *item*, which keeps the values of its parameters. *item* must be an item of this node (ValueError
+otherwise); None, or an item that is not selected, does nothing.
+
+.. versionadded:: 2.6
+
+
+
+
+.. method:: Roto.clearSelection()
+
+
+Deselects all the items of the node, which keep the values of their parameters.
 
 .. versionadded:: 2.6
 

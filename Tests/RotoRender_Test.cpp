@@ -6484,6 +6484,110 @@ TEST_F(RotoRenderTest, ProjectWithSelectedShapesLoadsTheirOwnExpressions)
         EXPECT_DOUBLE_EQ( 0., std::dynamic_pointer_cast<KnobDouble>(translate)->getValueAtTime(20., 0) ) << name;
     }
     EXPECT_EQ( warningsBefore + 1, NatronTest::errorLogCount(warning) ) << "the error log says that it is not kept";
+
+    // A Natron 2.5 project whose saved selection is a layer alone, as a script leaves it (a 2.6 project loads it alone):
+    // its load selects the layer's shapes, those of its layer too, as 2.5's did, and not the layer nor its stroke, which
+    // keeps its own value; the shapes get the node's expression
+    project->resetProject();
+    {
+        // not in _nodes: loading the project below destroys it
+        const NodePtr paint = NatronTest::createNode(PLUGINID_NATRON_ROTOPAINT);
+        ASSERT_TRUE(paint);
+        paint->setScriptName("Paint1");
+        const RotoContextPtr paintContext = paint->getRotoContext();
+        const RotoLayerPtr layer = paintContext->addLayer();
+        const RotoLayerPtr inner = paintContext->addLayer();
+        ASSERT_TRUE(layer && inner);
+        ASSERT_TRUE( layer->setScriptName("Outer") );
+        ASSERT_TRUE( inner->setScriptName("Inner") );
+        ASSERT_EQ( layer, inner->getParentLayer() ) << "a layer made in the selected layer";
+        for (const std::pair<const char *, RotoLayerPtr>& shape : { std::make_pair("E", layer), std::make_pair("F", inner) }) {
+            const BezierPtr b = makePolygon(paintContext, kSquare, 0.);
+            ASSERT_TRUE(b);
+            b->setScriptName(shape.first);
+            paintContext->removeItem(b, RotoItem::eSelectionReasonOther);
+            paintContext->addItem(shape.second, 0, b, RotoItem::eSelectionReasonOther);
+        }
+        const RotoStrokeItemPtr stroke = paintContext->makeStroke(eRotoStrokeTypeSolid, "Brush", false);
+        ASSERT_TRUE(stroke);
+        stroke->setScriptName("Brush1");
+        for (int i = 0; i <= 10; ++i) {
+            Point p;
+            p.x = 100. + 30. * i;
+            p.y = 250.;
+            ASSERT_TRUE( stroke->appendPoint( i == 0, RotoPoint(p, 1., 0.01 * i) ) );
+        }
+        stroke->setStrokeFinished();
+        paintContext->removeItem(stroke, RotoItem::eSelectionReasonOther);
+        paintContext->addItem(layer, 0, stroke, RotoItem::eSelectionReasonOther);
+        std::dynamic_pointer_cast<KnobDouble>( itemKnob(*stroke, "translate") )->setValue(5., ViewSpec::all(), 0);
+        for (const char * name : { "E", "F", "Brush1", "Inner" }) {
+            ASSERT_TRUE( paintContext->getItemByName(name) ) << name;
+        }
+        ASSERT_EQ( inner, paintContext->getItemByName("F")->getParentLayer() );
+        ASSERT_EQ( layer, paintContext->getItemByName("Brush1")->getParentLayer() );
+        // the layer alone and E, so that the node's parameters are saved (they follow E); E is then taken out of the
+        // saved selection
+        paintContext->clearSelection(RotoItem::eSelectionReasonOther);
+        paintContext->selectAlone(layer, RotoItem::eSelectionReasonOther);
+        paintContext->selectAlone(paintContext->getItemByName("E"), RotoItem::eSelectionReasonOther);
+        ASSERT_EQ( 2u, paintContext->getSelectedItems().size() );
+    }
+    ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("layer.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    QFile layerFile( dir + QString::fromUtf8("layer.ntp") );
+    ASSERT_TRUE( layerFile.open(QIODevice::ReadOnly) );
+    QByteArray layerText = layerFile.readAll();
+    layerFile.close();
+    ASSERT_TRUE( NatronTest::markSavedByNatron25(&layerText) );
+    {
+        const int node = layerText.indexOf("<Plugin_script_name>Paint1</Plugin_script_name>");
+        ASSERT_LT(0, node);
+        const int paintTranslate = layerText.indexOf("<Name>translate</Name>", node);
+        ASSERT_LT(node, paintTranslate);
+        ASSERT_LT( paintTranslate, layerText.indexOf("<RotoContext", node) ) << "the node's Translate comes first";
+        const int exprAt = layerText.indexOf(emptyExpression, paintTranslate);
+        ASSERT_LT(0, exprAt);
+        layerText.replace( exprAt, emptyExpression.size(), QByteArray("<Expression>frame * 10</Expression>") );
+        // the saved selection: the layer alone
+        const int selection = layerText.indexOf("<Selection", node);
+        const int selectionEnd = layerText.indexOf("</Selection>", selection);
+        ASSERT_LT(0, selection);
+        ASSERT_LT(selection, selectionEnd);
+        QByteArray block = layerText.mid(selection, selectionEnd - selection);
+        ASSERT_EQ( 1, block.count("<count>2</count>") ) << block.constData();
+        ASSERT_EQ( 1, block.count("<item>Outer</item>") ) << block.constData();
+        ASSERT_EQ( 1, block.count("<item>E</item>") ) << block.constData();
+        block.replace( QByteArray("<count>2</count>"), QByteArray("<count>1</count>") );
+        block.replace( QByteArray("<item>E</item>"), QByteArray() );
+        layerText.replace(selection, selectionEnd - selection, block);
+    }
+    write("layer-2.5.ntp", layerText);
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("layer-2.5.ntp") ) );
+    {
+        const NodePtr paint = project->getNodeByName("Paint1");
+        ASSERT_TRUE( paint && paint->getRotoContext() );
+        const RotoContextPtr paintContext = paint->getRotoContext();
+        std::vector<std::string> selected;
+        for (const RotoItemPtr& item : paintContext->getSelectedItems()) {
+            selected.push_back( item->getScriptName() );
+        }
+        std::sort( selected.begin(), selected.end() );
+        EXPECT_EQ( std::vector<std::string>({ "E", "F" }), selected ) << "the shapes of the layer, not the layer nor its stroke";
+        for (const char * name : { "E", "F" }) {
+            const RotoDrawableItem* shape = dynamic_cast<const RotoDrawableItem*>( paintContext->getItemByName(name).get() );
+            ASSERT_TRUE(shape) << name;
+            const KnobDoublePtr translate = std::dynamic_pointer_cast<KnobDouble>( itemKnob(*shape, "translate") );
+            ASSERT_TRUE(translate);
+            EXPECT_EQ( "frame * 10", translate->getExpression(0) ) << name << ", a shape of the selected layer";
+            EXPECT_DOUBLE_EQ( 200., translate->getValueAtTime(20., 0) ) << name;
+        }
+        const RotoDrawableItem* stroke = dynamic_cast<const RotoDrawableItem*>( paintContext->getItemByName("Brush1").get() );
+        ASSERT_TRUE(stroke);
+        const KnobDoublePtr strokeTranslate = std::dynamic_pointer_cast<KnobDouble>( itemKnob(*stroke, "translate") );
+        ASSERT_TRUE(strokeTranslate);
+        EXPECT_EQ( "", strokeTranslate->getExpression(0) ) << "the stroke of the selected layer";
+        EXPECT_DOUBLE_EQ( 5., strokeTranslate->getValueAtTime(20., 0) ) << "the stroke keeps its own value";
+    }
     project->resetProject();
 }
 

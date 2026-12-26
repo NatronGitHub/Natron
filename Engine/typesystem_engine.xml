@@ -2462,6 +2462,30 @@
                 return ret;
             </inject-code>
         </modify-function>
+        <modify-function signature="selectItem(ItemBase*)">
+            <inject-code class="target" position="beginning">
+                %CPPSELF.%FUNCTION_NAME(%1);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted or not on the main thread, ValueError: not an item of the node
+                    return 0;
+                }
+            </inject-code>
+        </modify-function>
+        <modify-function signature="deselectItem(ItemBase*)">
+            <inject-code class="target" position="beginning">
+                %CPPSELF.%FUNCTION_NAME(%1);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted or not on the main thread, ValueError: not an item of the node
+                    return 0;
+                }
+            </inject-code>
+        </modify-function>
+        <modify-function signature="clearSelection()">
+            <inject-code class="target" position="beginning">
+                %CPPSELF.%FUNCTION_NAME();
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted or not on the main thread
+                    return 0;
+                }
+            </inject-code>
+        </modify-function>
         <modify-function signature="createLayer()">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>

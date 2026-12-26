@@ -3703,6 +3703,21 @@ exportKnobLinks(int indentLevel,
                 }
             }
         }
+        // The selection, last: a selected item's parameters follow the node's, which get its values and expressions
+        // (RotoContext::selectInternal()), and the .ntp saves it (#2455). Only in a Python project
+        // (Project::exportToPython(), gSavedPathFolders): an exported PyPlug's nodes are made with nothing selected,
+        // as a script makes them. It is the one saved, exactly: Roto.createLayer() selected the last layer made above.
+        const std::list<RotoItemPtr> selected = gSavedPathFolders ? roto->getSelectedItems() : std::list<RotoItemPtr>(); // a copy
+        if (gSavedPathFolders) {
+            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("roto = ") + nodeName + QString::fromUtf8(".getRotoContext()") );
+            WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("roto.clearSelection()");
+            for (std::list<RotoItemPtr>::const_iterator item = selected.begin(); item != selected.end(); ++item) {
+                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("roto.selectItem(roto.getItemByName(") + ESC( (*item)->getScriptName() ) +
+                                                         QString::fromUtf8("))") );
+            }
+            WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("del roto");
+            hasExportedLink = true;
+        }
     }
 
     return hasExportedLink;

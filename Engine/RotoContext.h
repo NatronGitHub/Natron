@@ -300,6 +300,9 @@ public:
      **/
     void select(const RotoItemPtr & b, RotoItem::SelectionReasonEnum reason);
     void selectFromLayer(const RotoItemPtr & b, RotoItem::SelectionReasonEnum reason);
+    /// Selects item as select() does, but a layer alone, without its items: as a project saved it, and as addLayer()
+    /// leaves a new layer (RotoContext::load(), Python's Roto.selectItem())
+    void selectAlone(const RotoItemPtr & item, RotoItem::SelectionReasonEnum reason);
 
     ///for convenience
     void select(const std::list<RotoDrawableItemPtr> & beziers, RotoItem::SelectionReasonEnum reason);
@@ -595,7 +598,7 @@ private:
 
     NodePtr getOrCreateGlobalMergeNode(int *availableInputIndex);
 
-    void selectInternal(const RotoItemPtr& b, bool slaveKnobs = true);
+    void selectInternal(const RotoItemPtr& b, bool slaveKnobs = true, bool withLayerItems = true);
     void deselectInternal(RotoItemPtr b);
 
     // The node's parameter of the name of itemKnob, a parameter of an item
