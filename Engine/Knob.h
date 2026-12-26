@@ -616,6 +616,15 @@ public:
     virtual void deleteValueAtTime(Natron::CurveChangeReason curveChangeReason, double time, ViewSpec view, int dimension, bool copyCurveValueAtTimeToInternalValue) = 0;
     virtual void deleteValuesAtTime(Natron::CurveChangeReason curveChangeReason, const std::list<double>& times, ViewSpec view, int dimension, bool copyCurveValueAtTimeToInternalValue) = 0;
 
+    /**
+     * @brief The same as deleteValueAtTime() and removeAnimation(), for an OpenFX plug-in (paramDeleteKey and
+     * paramDeleteAllKeys): the change is reported with eValueChangedReasonPluginEdited, so that the plug-in's
+     * kOfxActionInstanceChanged gets kOfxChangePluginEdited: "the plugin itself has changed the value of the instance in
+     * some action" (ofxCore.h).
+     **/
+    virtual void deleteValueAtTimeFromPlugin(double time, ViewSpec view, int dimension) = 0;
+    void removeAnimationFromPlugin(ViewSpec view, int dimension);
+
 
     /**
      * @brief Moves a keyframe by a given delta and emits the signal keyframeMoved
@@ -1608,6 +1617,9 @@ private:
 
     virtual void removeAnimationWithReason(ViewSpec view, int dimension, Natron::ValueChangedReasonEnum reason) OVERRIDE FINAL;
     virtual void deleteValueAtTime(Natron::CurveChangeReason curveChangeReason, double time, ViewSpec view,  int dimension,bool copyCurveValueAtTimeToInternalValue) OVERRIDE FINAL;
+    virtual void deleteValueAtTimeFromPlugin(double time, ViewSpec view, int dimension) OVERRIDE FINAL;
+    void deleteValueAtTimeWithReason(Natron::CurveChangeReason curveChangeReason, double time, ViewSpec view, int dimension,
+                                     bool copyCurveValueAtTimeToInternalValue, Natron::ValueChangedReasonEnum reason);
     virtual void deleteValuesAtTime(Natron::CurveChangeReason curveChangeReason, const std::list<double>& times, ViewSpec view, int dimension, bool copyCurveValueAtTimeToInternalValue) OVERRIDE FINAL;
 
 public:

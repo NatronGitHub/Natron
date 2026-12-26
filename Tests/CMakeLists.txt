@@ -115,6 +115,7 @@ set(Tests_SOURCES
     OfxHostCanAddPlanes_Test.cpp
     OfxHostOverlayHandle_Test.cpp
     OfxHostProperties_Test.cpp
+    OfxImageIdentifier_Test.cpp
     OfxImageMemory_Test.cpp
     OfxInstanceChanged_Test.cpp
     OfxInstanceChangedGIL_Test.cpp

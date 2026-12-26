@@ -277,7 +277,8 @@ deleteKey(const KnobIPtr& knob,
         return kOfxStatErrBadIndex;
     }
     for (int i = startDim; i < endDim; ++i) {
-        knob->deleteValueAtTime(eCurveChangeReasonInternal, time, ViewSpec::all(), i, false);
+        // reported to the plug-in as kOfxChangePluginEdited, as paramCopy()
+        knob->deleteValueAtTimeFromPlugin(time, ViewSpec::all(), i);
     }
 
     return kOfxStatOK;
@@ -297,7 +298,7 @@ deleteAllKeys(const KnobIPtr& knob,
     }
     assert(startDim < endDim && startDim >= 0);
     for (int i = startDim; i < endDim; ++i) {
-        knob->removeAnimation(ViewSpec::all(), i);
+        knob->removeAnimationFromPlugin(ViewSpec::all(), i);
     }
 
     return kOfxStatOK;
@@ -5242,6 +5243,10 @@ OfxStringInstance::get(OfxTime time,
 OfxStatus
 OfxStringInstance::set(const char* str)
 {
+    if (!str) {
+        // a NULL string is not a value (std::string(NULL) is undefined behaviour); as OfxStrChoiceInstance::set()
+        return kOfxStatErrValue;
+    }
     KnobFilePtr fileKnob = _imp->fileKnob.lock();
     KnobOutputFilePtr outputFileKnob = _imp->outputFileKnob.lock();
     KnobStringPtr strknob = _imp->stringKnob.lock();
@@ -5273,6 +5278,10 @@ OfxStatus
 OfxStringInstance::set(OfxTime time,
                        const char* str)
 {
+    if (!str) {
+        // a NULL string is not a value (std::string(NULL) is undefined behaviour); as OfxStrChoiceInstance::set()
+        return kOfxStatErrValue;
+    }
     assert( KnobString::canAnimateStatic() );
 
     KnobFilePtr fileKnob = _imp->fileKnob.lock();
@@ -5684,6 +5693,10 @@ OfxCustomInstance::get(OfxTime time,
 OfxStatus
 OfxCustomInstance::set(const char* str)
 {
+    if (!str) {
+        // a NULL string is not a value (std::string(NULL) is undefined behaviour); as OfxStrChoiceInstance::set()
+        return kOfxStatErrValue;
+    }
     KnobStringPtr knob = _imp->knob.lock();
 
     knob->setValueFromPlugin(str, ViewSpec::current(), 0);
@@ -5695,6 +5708,10 @@ OfxStatus
 OfxCustomInstance::set(OfxTime time,
                        const char* str)
 {
+    if (!str) {
+        // a NULL string is not a value (std::string(NULL) is undefined behaviour); as OfxStrChoiceInstance::set()
+        return kOfxStatErrValue;
+    }
     assert( KnobString::canAnimateStatic() );
     KnobStringPtr knob = _imp->knob.lock();
     knob->setValueAtTimeFromPlugin(time, str, ViewSpec::current(), 0);

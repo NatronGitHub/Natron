@@ -314,20 +314,27 @@ OfxImageEffectInstance::setPersistentMessage(const char* type,
                                              const char* format,
                                              va_list args)
 {
-    assert(type);
-    assert(format);
+    if (!type || !format) {
+        // a message without a type or a format "could not be posted" (ofxMessage.h); never dereference NULL
+        return kOfxStatFailed;
+    }
     std::string message = StrUtils::vformat(format, args);
     OfxEffectInstancePtr effect = _ofxEffectInstance.lock();
-    assert(effect);
-
-    if (effect) {
-        if (std::strcmp(type, kOfxMessageError) == 0) {
-            effect->setPersistentMessage(eMessageTypeError, message);
-        } else if (std::strcmp(type, kOfxMessageWarning) == 0) {
-            effect->setPersistentMessage(eMessageTypeWarning, message);
-        } else if (std::strcmp(type, kOfxMessageMessage) == 0) {
-            effect->setPersistentMessage(eMessageTypeInfo, message);
-        }
+    // "kOfxStatOK - if the message was successfully posted", "kOfxStatFailed - if the message could not be posted
+    // for some reason" (ofxMessage.h, setPersistentMessage): the type "should be one of" kOfxMessageError,
+    // kOfxMessageWarning and kOfxMessageMessage. kOfxMessageFatal is an error, as in vmessage(); another type is not
+    // posted.
+    if (!effect) {
+        return kOfxStatFailed;
+    }
+    if ( (std::strcmp(type, kOfxMessageError) == 0) || (std::strcmp(type, kOfxMessageFatal) == 0) ) {
+        effect->setPersistentMessage(eMessageTypeError, message);
+    } else if (std::strcmp(type, kOfxMessageWarning) == 0) {
+        effect->setPersistentMessage(eMessageTypeWarning, message);
+    } else if (std::strcmp(type, kOfxMessageMessage) == 0) {
+        effect->setPersistentMessage(eMessageTypeInfo, message);
+    } else {
+        return kOfxStatFailed;
     }
 
     return kOfxStatOK;
@@ -351,8 +358,10 @@ OfxImageEffectInstance::vmessage(const char* msgtype,
                                  const char* format,
                                  va_list args)
 {
-    assert(msgtype);
-    assert(format);
+    if (!msgtype || !format) {
+        // "kOfxStatFailed - if the message could not be posted for some reason" (ofxMessage.h); never dereference NULL
+        return kOfxStatFailed;
+    }
     std::string message = StrUtils::vformat(format, args);
     std::string type(msgtype);
     OfxEffectInstancePtr effect = _ofxEffectInstance.lock();
@@ -1655,6 +1664,25 @@ ofxComponentsOfMetadata(const NodeMetadata& metadata,
     return ImagePlaneDesc::mapPlaneToOFXComponentsTypeString(natronPlane);
 }
 
+// a double of the out-args of an action as the plug-in set it, a NaN included (0 for a missing property or index, as
+// Set::getDoubleProperty()): Set::getDoubleProperty() throws for a NaN, which would fail the whole action after a part
+// of its results was applied, whereas an invalid value is ignored with a warning
+double
+outArgDouble(const OFX::Host::Property::Set& outArgs,
+             const std::string& name,
+             int index = 0)
+{
+    try {
+        const OFX::Host::Property::Double* prop = outArgs.fetchDoubleProperty(name, true);
+        if (prop) {
+            return prop->getValue(index);
+        }
+    } catch (const OFX::Host::Property::Exception&) {
+    }
+
+    return 0.;
+}
+
 } // anonymous namespace
 
 void
@@ -1820,7 +1848,7 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
                 int inputNb = foundClip->second;
 
 #       ifdef OFX_DEBUG_ACTIONS
-                std::cout << it->first << "->" << outArgs.getStringProperty(depthParamName) << "," << outArgs.getStringProperty(componentParamName) << "," << outArgs.getDoubleProperty(parParamName) << " ";
+                std::cout << it->first << "->" << outArgs.getStringProperty(depthParamName) << "," << outArgs.getStringProperty(componentParamName) << "," << outArgDouble(outArgs, parParamName) << " ";
 #       endif
 
                 // A depth that the plug-in may not set (the property is read-only, see
@@ -1881,7 +1909,7 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
                 // The PAR "must be set to a positive non zero double value" (ofxImageEffect.h): otherwise the host's
                 // value stays, on any clip, as HostSupport does for the output. (NodeMetadata::setPixelAspectRatio()
                 // would replace it with 1, the PAR of an anamorphic input would be lost.)
-                const double par = outArgs.getDoubleProperty(parParamName);
+                const double par = outArgDouble(outArgs, parParamName);
                 if ( !(par > 0.) || OFX::IsInfinite(par) ) { // !(par > 0.) is also true for a NaN
                     std::ostringstream value;
                     value << par;
@@ -1899,7 +1927,11 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
             const std::string fieldOrder = outArgs.getStringProperty(kOfxImageClipPropFieldOrder);
             const bool validFieldOrder = (fieldOrder == kOfxImageFieldNone) || (fieldOrder == kOfxImageFieldLower) ||
                                          (fieldOrder == kOfxImageFieldUpper);
-            if ( !ignored.empty() || !ignoredComponents.empty() || !invalidPARs.empty() || !validFieldOrder ) {
+            // the output frame rate "must be set to a positive non zero double value" (ofxImageEffect.h): otherwise the
+            // default stays (a frame rate of 0, negative, infinite or NaN would reach the viewer and the writers)
+            const double frameRate = outArgDouble(outArgs, kOfxImageEffectPropFrameRate);
+            const bool validFrameRate = (frameRate > 0.) && !OFX::IsInfinite(frameRate); // false for a NaN too
+            if ( !ignored.empty() || !ignoredComponents.empty() || !invalidPARs.empty() || !validFieldOrder || !validFrameRate ) {
                 // once per action call, naming each clip and property (HostSupport's getClipPreferences(), which
                 // Natron doesn't call, warns once per plug-in, context and set of ignored requests)
                 std::string message = "OFX: warning: " + getDescriptor().getPlugin()->getIdentifier() + ": " kOfxImageEffectActionGetClipPreferences " in " +
@@ -1916,6 +1948,11 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
                 if (!validFieldOrder) {
                     message += " the field order \"must be one of\" " kOfxImageFieldNone ", " kOfxImageFieldLower " or " kOfxImageFieldUpper " (ofxImageEffect.h), ignored: " kOfxImageClipPropFieldOrder " " + fieldOrder + ";";
                 }
+                if (!validFrameRate) {
+                    std::ostringstream value;
+                    value << frameRate;
+                    message += " the frame rate \"must be set to a positive non zero double value\" (ofxImageEffect.h), ignored: " kOfxImageEffectPropFrameRate " " + value.str() + ";";
+                }
                 LogEntry::LogEntryColor c;
                 if ( effect && effect->getNode()->getColor(&c.r, &c.g, &c.b) ) {
                     c.colorSet = true;
@@ -1925,7 +1962,9 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
             }
 
 
-            defaultPrefs.setOutputFrameRate( outArgs.getDoubleProperty(kOfxImageEffectPropFrameRate) );
+            if (validFrameRate) {
+                defaultPrefs.setOutputFrameRate(frameRate);
+            }
             if (validFieldOrder) {
                 defaultPrefs.setOutputFielding( OfxClipInstance::ofxFieldingToNatronFielding(fieldOrder) );
             }
@@ -1955,7 +1994,7 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
         }
 
 #       ifdef OFX_DEBUG_ACTIONS
-        std::cout << outArgs.getDoubleProperty(kOfxImageEffectPropFrameRate) << ","
+        std::cout << outArgDouble(outArgs, kOfxImageEffectPropFrameRate) << ","
                   << outArgs.getStringProperty(kOfxImageClipPropFieldOrder) << ","
                   << outArgs.getStringProperty(kOfxImageEffectPropPreMultiplication) << ","
                   << outArgs.getIntProperty(kOfxImageClipPropContinuousSamples) << ","

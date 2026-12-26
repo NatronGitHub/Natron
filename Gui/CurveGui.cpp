@@ -270,7 +270,15 @@ CurveGui::drawCurve(int curveIndex,
         isPeriodic = getInternalCurve()->isCurvePeriodic();
         parametricRange = getInternalCurve()->getXRange();
     }
-    if ( !keyframes.empty() ) {
+    if ( keyframes.empty() && isKnobCurve && std::dynamic_pointer_cast<KnobParametric>( isKnobCurve->getInternalKnob() ) ) {
+        // a parametric curve without control points is the identity (KnobParametric::getValue()): a line, drawn
+        // from the left to the right edge of the widget
+        for (double xw : { 0., widgetWidth - 1 }) {
+            const double x = _curveWidget->toZoomCoordinates(xw, 0).x();
+            vertices.push_back( (float)x );
+            vertices.push_back( (float)evaluate(false, x) );
+        }
+    } else if ( !keyframes.empty() ) {
         try {
             bool isX1AKey = false;
             KeyFrame x1Key;
@@ -659,7 +667,10 @@ KnobCurveGui::evaluate(bool useExpr,
 
     KnobParametric* isParametric = dynamic_cast<KnobParametric*>( knob.get() );
     if (isParametric) {
-        return isParametric->getParametricCurve(_dimension)->getValueAt(x, false);
+        const CurvePtr curve = isParametric->getParametricCurve(_dimension);
+
+        // a curve without control points is the identity, as for the plug-in (KnobParametric::getValue())
+        return (curve->getKeyFramesCount() == 0) ? x : curve->getValueAt(x, false);
     } else if (useExpr) {
         return knob->getValueAtWithExpression(x, ViewIdx(0), _dimension);
     } else {
