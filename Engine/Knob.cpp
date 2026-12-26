@@ -6923,6 +6923,7 @@ struct KnobHolder::KnobHolderPrivate
     QMutex overlayRedrawStackMutex;
     int overlayRedrawStack;
     bool isDequeingValuesSet;
+    std::multiset<const KnobI*> unchangedValuesKnobs; // (main thread only, UnchangedValuesScope)
     mutable QMutex paramsEditLevelMutex;
     KnobHolder::MultipleParamsEditEnum paramsEditLevel;
     int paramsEditRecursionLevel;
@@ -6955,6 +6956,7 @@ struct KnobHolder::KnobHolderPrivate
         , overlayRedrawStackMutex()
         , overlayRedrawStack(0)
         , isDequeingValuesSet(false)
+        , unchangedValuesKnobs()
         , paramsEditLevel(eMultipleParamsEditOff)
         , paramsEditRecursionLevel(0)
         , paramsEditLabel()
@@ -6984,6 +6986,7 @@ struct KnobHolder::KnobHolderPrivate
     , overlayRedrawStackMutex()
     , overlayRedrawStack(0)
     , isDequeingValuesSet(other.isDequeingValuesSet)
+    , unchangedValuesKnobs()
     , paramsEditLevel(other.paramsEditLevel)
     , paramsEditRecursionLevel(other.paramsEditRecursionLevel)
     , paramsEditLabel(other.paramsEditLabel)
@@ -7580,7 +7583,7 @@ void
 KnobHolder::incrHashAndEvaluate(bool isSignificant,
                                 bool refreshMetadata)
 {
-    onSignificantEvaluateAboutToBeCalled(0);
+    onSignificantEvaluateAboutToBeCalled(0, true);
     evaluate(isSignificant, refreshMetadata);
 }
 
@@ -7764,6 +7767,9 @@ KnobHolder::endChanges(bool discardRendering)
 
     bool thisChangeSignificant = false;
     bool thisBracketHadChange = false;
+    // a change of the project: not a knob that follows a link or an expression (its saved state is the link, which
+    // didn't change), nor values that a render queued and that leave the project as it was (UnchangedValuesScope)
+    bool marksProjectModified = false;
     KnobChanges knobChanged;
     {
         QMutexLocker l(&_imp->evaluationBlockedMutex);
@@ -7772,6 +7778,9 @@ KnobHolder::endChanges(bool discardRendering)
         for (KnobChanges::iterator it = knobChanged.begin(); it != knobChanged.end(); ++it) {
             if ( it->knob->getEvaluateOnChange() ) {
                 thisChangeSignificant = true;
+                if ( (it->reason != eValueChangedReasonSlaveRefresh) && ( _imp->unchangedValuesKnobs.count( it->knob.get() ) == 0 ) ) {
+                    marksProjectModified = true;
+                }
             }
 
             if ( !it->valueChangeBlocked && it->knob->getIsMetadataSlave() ) {
@@ -7815,7 +7824,7 @@ KnobHolder::endChanges(bool discardRendering)
 
     // Increment hash only if significant
     if (thisChangeSignificant && thisBracketHadChange && !isLoadingProject && !duringInputChangeAction && !isChangeDueToTimeChange) {
-        onSignificantEvaluateAboutToBeCalled( firstKnobChanged.get() );
+        onSignificantEvaluateAboutToBeCalled(firstKnobChanged.get(), marksProjectModified);
     }
 
     bool guiFrozen = firstKnobChanged ? getApp() && firstKnobChanged->getKnobGuiPointer() && firstKnobChanged->getKnobGuiPointer()->isGuiFrozenForPlayback() : false;
@@ -8535,6 +8544,24 @@ KnobHolder::isDequeueingValuesSet() const
         QMutexLocker k(&_imp->overlayRedrawStackMutex);
 
         return _imp->isDequeingValuesSet;
+    }
+}
+
+KnobHolder::UnchangedValuesScope::UnchangedValuesScope(KnobHolder* holder,
+                                                       const KnobI* knob)
+    : _holder(holder)
+    , _knob(knob)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    _holder->_imp->unchangedValuesKnobs.insert(_knob);
+}
+
+KnobHolder::UnchangedValuesScope::~UnchangedValuesScope()
+{
+    const std::multiset<const KnobI*>::iterator found = _holder->_imp->unchangedValuesKnobs.find(_knob);
+    assert( found != _holder->_imp->unchangedValuesKnobs.end() );
+    if ( found != _holder->_imp->unchangedValuesKnobs.end() ) {
+        _holder->_imp->unchangedValuesKnobs.erase(found);
     }
 }
 

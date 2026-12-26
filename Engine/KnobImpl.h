@@ -993,6 +993,7 @@ struct Knob<T>::QueuedSetValuePrivate
     bool valueChangesBlocked;
     bool valueChangeTold;
     bool keyOnGuiCurve;
+    bool loadedValue;
 
     QueuedSetValuePrivate(ViewSpec view, int dimension, const T &value, const KeyFrame &key_, bool useKey, ValueChangedReasonEnum reason_,
                           bool blockValueChanges)
@@ -1005,6 +1006,7 @@ struct Knob<T>::QueuedSetValuePrivate
           , valueChangesBlocked(blockValueChanges)
           , valueChangeTold(false)
           , keyOnGuiCurve(false)
+          , loadedValue(false)
     {
     }
 };
@@ -1039,6 +1041,20 @@ void
 Knob<T>::QueuedSetValue::setKeyOnGuiCurve()
 {
     _imp->keyOnGuiCurve = true;
+}
+
+template<typename T>
+bool
+Knob<T>::QueuedSetValue::isLoadedValue() const
+{
+    return _imp->loadedValue;
+}
+
+template<typename T>
+void
+Knob<T>::QueuedSetValue::setLoadedValue()
+{
+    _imp->loadedValue = true;
 }
 
 template<typename T>
@@ -1280,15 +1296,21 @@ Knob<T>::setValue(const T & v,
         // file as a user edit, which guessed its color space again). The queued value is then one already told
         // (QueuedSetValue::valueChangeTold()): dequeueValuesSet() evaluates it without telling the holder again.
         const bool onMainThread = QThread::currentThread() == qApp->thread();
+        const bool loadingProject = onMainThread && holder->getApp() && holder->getApp()->getProject()->isLoadingProject();
         bool tell = false;
         if (onMainThread) {
-            const bool loadingProject = holder->getApp() && holder->getApp()->getProject()->isLoadingProject();
             tell = !isValueChangesBlocked() && !holder->isInitializingKnobs() && !loadingProject;
         }
         QueuedSetValuePtr qv = std::make_shared<QueuedSetValue>( view, dimension, v, k, returnValue != eValueChangedReturnCodeNoKeyframeAdded, reason,
                                                                  isValueChangesBlocked() );
         if (onMainThread) {
             qv->setValueChangeTold();
+            // the load's: set by the load itself on the main thread, outside the plug-in actions that it judges (a
+            // KnobHolder::ValueChangesRecorder records their changes, which mark the project), or given back by it
+            // (queueLoadedValues()); not a value that a render thread set meanwhile
+            if ( _queueingLoadedValues || ( loadingProject && !KnobHolder::ValueChangesRecorder::current() ) ) {
+                qv->setLoadedValue();
+            }
         }
         bool keyAdded = false;
         if ( qv->useKey() && addQueuedKeyFrameToGuiCurve(k, view, dimension, reason, &keyAdded) ) {
@@ -3170,6 +3192,14 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
     std::size_t queuedCount = 0;
 
     std::set<int> guiCurveCopied;
+    // Whether the queue changed the project (KnobHolder::UnchangedValuesScope): not if the knob is not saved, nor if
+    // each dimension that changed has no keyframe and no curve edit, and its last queued value is a value of a project
+    // load (QueuedSetValue::isLoadedValue(): e.g. the saved one that the load gave back over a value that a plug-in
+    // replaced during a render that overlapped the load), or it ends with the value that it had (e.g. a value that a
+    // plug-in's render set, then set back). A curve edited during the render (a key moved or deleted) changed it.
+    std::vector<T> valuesBefore;
+    std::set<int> keyChanged;
+    std::map<int, bool> lastIsLoaded; // the dimensions set by a value, and whether the last one is the load's
     {
         // the curves edited during the render and the queued values, of all the dimensions as one, for
         // readDimensionsAsOne(); not the handlers that the changes call below
@@ -3183,8 +3213,14 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
         }
         std::lock_guard<std::recursive_mutex> kql(_setValuesQueueMutex);
         std::lock_guard<std::recursive_mutex> k(_valueMutex);
+        valuesBefore = _values;
         for (typename std::list<QueuedSetValuePtr>::const_iterator it = _setValuesQueue.begin(); it != _setValuesQueue.end(); ++it) {
             QueuedSetValueAtTime* isAtTime = dynamic_cast<QueuedSetValueAtTime*>( it->get() );
+            if ( isAtTime || (*it)->useKey() ) {
+                keyChanged.insert( (*it)->dimension() );
+            } else {
+                lastIsLoaded[(*it)->dimension()] = (*it)->isLoadedValue();
+            }
             std::map<int, ValueChangedReasonEnum>* changed = &dimensionChanged;
             if ( (*it)->valueChangeTold() ) {
                 changed = (*it)->valueChangesBlocked() ? &blockedChanged : &toldChanged;
@@ -3252,7 +3288,24 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
     const bool changed = !dimensionChanged.empty() || !toldChanged.empty() || !blockedChanged.empty();
     ret |= changed;
 
+    bool unchanged = changed && getHolder();
+    if ( unchanged && getIsPersistent() ) {
+        std::lock_guard<std::recursive_mutex> k(_valueMutex);
+        for (const std::map<int, ValueChangedReasonEnum>* dimensions : { &blockedChanged, &toldChanged, &dimensionChanged }) {
+            for (std::map<int, ValueChangedReasonEnum>::const_iterator it = dimensions->begin(); unchanged && it != dimensions->end(); ++it) {
+                const int dim = it->first;
+                const std::map<int, bool>::const_iterator last = lastIsLoaded.find(dim);
+                const std::size_t index = static_cast<std::size_t>(dim);
+                unchanged = ( guiCurveCopied.count(dim) == 0 ) && ( keyChanged.count(dim) == 0 ) && ( last != lastIsLoaded.end() ) &&
+                            ( last->second || ( ( index < valuesBefore.size() ) && ( index < _values.size() ) && (_values[index] == valuesBefore[index]) ) );
+            }
+        }
+    }
     if (!disableEvaluation && changed) {
+        std::unique_ptr<KnobHolder::UnchangedValuesScope> unchangedScope;
+        if (unchanged) {
+            unchangedScope.reset( new KnobHolder::UnchangedValuesScope(getHolder(), this) );
+        }
         beginChanges();
         const double time = getCurrentTime();
         // each class is reported in its own brackets (reportValueChange()); a dimension is in one class only (above)

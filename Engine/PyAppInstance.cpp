@@ -156,7 +156,7 @@ static void makeCreateNodeArgs(const AppInstancePtr& app,
             ss << ("Error while setting property ");
             ss << it->first.toStdString();
             ss << ": " << e.what();
-            app->appendToScriptEditor(ss.str());
+            app->appendPlainTextToScriptEditor(ss.str());
         }
     }
 
@@ -530,7 +530,7 @@ App::addFormat(const QString& formatSpec)
 
     // an invalid spec adds no format: say why, as a script can't tell otherwise (addFormat returns nothing)
     if ( !getInternalApp()->getProject()->addFormat(formatSpec.toStdString(), &error) ) {
-        getInternalApp()->appendToScriptEditor("app.addFormat(): " + error);
+        getInternalApp()->appendPlainTextToScriptEditor("app.addFormat(): " + error);
     }
 }
 

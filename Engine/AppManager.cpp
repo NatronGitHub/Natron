@@ -1891,7 +1891,7 @@ AppManager::findAndRunScriptFile(const QString& path,
                     message.append( QString::fromUtf8(": ") );
                     message.append( QString::fromUtf8( output.c_str() ) );
                     if ( appPTR->getTopLevelInstance() ) {
-                        appPTR->getTopLevelInstance()->appendToScriptEditor( message.toStdString() );
+                        appPTR->getTopLevelInstance()->appendPlainTextToScriptEditor( message.toStdString() );
                     }
                     std::cout << message.toStdString() << std::endl;
                 }
@@ -2060,7 +2060,7 @@ addToPythonPathFunctor(const QDir& directory)
         std::cerr << message << std::endl;
         AppInstancePtr topLevel = appPTR->getTopLevelInstance();
         if (topLevel) {
-            topLevel->appendToScriptEditor( message.c_str() );
+            topLevel->appendPlainTextToScriptEditor( message.c_str() );
         }
     }
 }

@@ -335,6 +335,18 @@ Effect::isOutputNode()
     return n->getEffectInstance()->isOutput();
 }
 
+// A graph edit from Python (Effect.destroy(), connectInput(), setScriptName(), ...) changes the project, as the same
+// edit in the Node Graph does (Gui/NodeGraphUndoRedo.cpp): it is marked modified, and auto-saved. Main thread only.
+// (Nothing while a project loads: Project::triggerAutoSave() ignores the changes of a load.) An edit that sets the
+// value that the node has already changes nothing, and doesn't mark the project.
+static void
+markProjectModified(const AppInstancePtr& app)
+{
+    if (app) {
+        app->triggerAutoSave();
+    }
+}
+
 // Effect.destroy(), and the deletion that Effect.destroyLater() queues: on the main thread
 static void
 destroyEffectNode(const NodePtr& node,
@@ -345,9 +357,12 @@ destroyEffectNode(const NodePtr& node,
 
     // in an undo group (App.beginUndoGroup()), the node is only deactivated, so that undo can restore it
     if ( app && app->deleteNodeInUndoGroup(node, autoReconnect) ) {
+        markProjectModified(app);
+
         return;
     }
     node->destroyNode(false, autoReconnect);
+    markProjectModified(app);
 }
 
 void
@@ -524,7 +539,7 @@ reportEditFailure(bool queued,
     if (!queued) {
         PyErr_SetString( PyExc_RuntimeError, text.c_str() );
     } else if (app) {
-        app->appendToScriptEditor(text);
+        app->appendPlainTextToScriptEditor(text);
     } else {
         std::cerr << text << std::endl;
     }
@@ -736,8 +751,12 @@ Effect::connectInput(int inputNumber,
     }
     if ( canConnectInput(inputNumber, input) ) {
         recordInputsForUndoGroup();
+        const bool connected = getInternalNode()->connectInput(input->getInternalNode(), inputNumber);
+        if (connected) {
+            markProjectModified( getInternalNode()->getApp() );
+        }
 
-        return getInternalNode()->connectInput(input->getInternalNode(), inputNumber);
+        return connected;
     } else {
         return false;
     }
@@ -790,6 +809,7 @@ Effect::connectInputWithReformat(int inputNumber,
 
         return NULL;
     }
+    markProjectModified( node->getApp() );
     if (!reformat) {
         return NULL; // connected directly: None
     }
@@ -810,7 +830,9 @@ Effect::disconnectInput(int inputNumber)
         return;
     }
     recordInputsForUndoGroup();
-    getInternalNode()->disconnectInput(inputNumber);
+    if (getInternalNode()->disconnectInput(inputNumber) != -1) {
+        markProjectModified( getInternalNode()->getApp() );
+    }
 }
 
 void
@@ -996,6 +1018,7 @@ Effect::setScriptName(const QString& scriptName)
     } catch (...) {
         return false;
     }
+    markProjectModified( getInternalNode()->getApp() );
 
     return true;
 }
@@ -1020,7 +1043,12 @@ Effect::setLabel(const QString& name)
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
-    return getInternalNode()->setLabel( name.toStdString() );
+    const NodePtr node = getInternalNode();
+    const std::string before = node->getLabel_mt_safe();
+    node->setLabel( name.toStdString() );
+    if (node->getLabel_mt_safe() != before) {
+        markProjectModified( node->getApp() );
+    }
 }
 
 QString
@@ -1032,7 +1060,7 @@ Effect::getInputLabel(int inputNumber)
     try {
         return QString::fromUtf8( getInternalNode()->getInputLabel(inputNumber).c_str() );
     } catch (const std::exception& e) {
-        getInternalNode()->getApp()->appendToScriptEditor( e.what() );
+        getInternalNode()->getApp()->appendPlainTextToScriptEditor( e.what() );
     }
 
     return QString();
@@ -1220,7 +1248,14 @@ Effect::setPosition(double x,
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
-    getInternalNode()->setPosition(x, y);
+    const NodePtr node = getInternalNode();
+    double x0, y0, x1, y1;
+    node->getPosition(&x0, &y0);
+    node->setPosition(x, y);
+    node->getPosition(&x1, &y1);
+    if ( (x1 != x0) || (y1 != y0) ) {
+        markProjectModified( node->getApp() );
+    }
 }
 
 void
@@ -1244,7 +1279,14 @@ Effect::setSize(double w,
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
-    getInternalNode()->setSize(w, h);
+    const NodePtr node = getInternalNode();
+    double w0, h0, w1, h1;
+    node->getSize(&w0, &h0);
+    node->setSize(w, h);
+    node->getSize(&w1, &h1);
+    if ( (w1 != w0) || (h1 != h0) ) {
+        markProjectModified( node->getApp() );
+    }
 }
 
 void
@@ -1281,7 +1323,14 @@ Effect::setColor(double r,
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
-    getInternalNode()->setColor(r, g, b);
+    const NodePtr node = getInternalNode();
+    double r0, g0, b0, r1, g1, b1;
+    const bool hadColor = node->getColor(&r0, &g0, &b0);
+    node->setColor(r, g, b);
+    const bool hasColor = node->getColor(&r1, &g1, &b1);
+    if ( (hasColor != hadColor) || (r1 != r0) || (g1 != g0) || (b1 != b0) ) {
+        markProjectModified( node->getApp() );
+    }
 }
 
 bool

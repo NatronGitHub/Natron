@@ -1058,8 +1058,11 @@ Project::loadProjectInternal(const QString & path,
             _imp->setProjectFilename(NATRON_PROJECT_UNTITLED);
             _imp->setProjectPath("");
         }
-        _imp->lastAutoSave = QDateTime::currentDateTime();
-        _imp->ageSinceLastSave = QDateTime();
+        {
+            QMutexLocker l(&_imp->projectLock);
+            _imp->lastAutoSave = QDateTime::currentDateTime();
+            _imp->ageSinceLastSave = QDateTime();
+        }
         _imp->lastAutoSaveFilePath = filePath;
 
         QString projectPath = QString::fromUtf8( _imp->getProjectPath().c_str() );
@@ -1647,6 +1650,8 @@ Project::saveProjectInternal(const QString & path,
     bool isRenderSave = name.contains( QString::fromUtf8("RENDER_SAVE") );
     QDateTime time = QDateTime::currentDateTime();
     QString timeStr = time.toString();
+    // a background auto-save of a project that was closed meanwhile doesn't stamp the new project (see the end)
+    const unsigned int resetCount = _imp->resetCount;
     QString filePath;
 
     if (autoSave) {
@@ -1930,7 +1935,13 @@ Project::saveProjectInternal(const QString & path,
         }
     }
     if (updateProjectProperties) {
-        _imp->lastAutoSave = time;
+        // (the auto-save runs in another thread, and the main thread marks changes: ProjectPrivate::markModified());
+        // not if the project was reset since the save started: the auto-save was of the closed project, and the
+        // stamp would make the new project count as modified
+        QMutexLocker l(&_imp->projectLock);
+        if (_imp->resetCount == resetCount) {
+            _imp->lastAutoSave = time;
+        }
     }
 
     return filePath;
@@ -1941,6 +1952,13 @@ Project::autoSave()
 {
     ///don't autosave in background mode...
     if ( getApp()->isBackground() || _imp->autoSaveDisabled ) {
+        return;
+    }
+    // nor while the project is closed (Project::reset(), which may wait for the renders in the event loop): the
+    // auto-save would be of the closed project, and could finish after the new project is there (this runs in the
+    // auto-save thread: an auto-save that started before the reset doesn't stamp the new project, see
+    // saveProjectInternal())
+    if ( isProjectClosing() ) {
         return;
     }
 
@@ -1955,20 +1973,32 @@ Project::triggerAutoSave()
     ///Should only be called in the main-thread, that is upon user interaction.
     assert( QThread::currentThread() == qApp->thread() );
 
-    // no auto-saves in test mode (--test): a crash would leave one for the user's next session
-    if ( getApp()->isBackground() || !appPTR->isLoaded() || isProjectClosing() || _imp->autoSaveDisabled || appPTR->isTestMode() ) {
+    if ( getApp()->isBackground() || !appPTR->isLoaded() || isProjectClosing() ) {
         return;
     }
-
-    if ( !hasProjectBeenSavedByUser() && !appPTR->getCurrentSettings()->isAutoSaveEnabledForUnsavedProjects() ) {
-        return;
-    }
-
     {
         QMutexLocker l(&_imp->isLoadingProjectMutex);
         if (_imp->isLoadingProject) {
             return;
         }
+    }
+
+    // The project is modified now, not when the auto-save runs: a project closed, reloaded or quit before the
+    // auto-save delay, during a playback (which delays the auto-save), or without auto-saves (test mode, a project
+    // never saved) didn't ask whether to save the change.
+    if ( _imp->markModified() ) {
+        QString projectPath = QString::fromUtf8( _imp->getProjectPath().c_str() );
+        QString projectFilename = QString::fromUtf8( _imp->getProjectFilename().c_str() );
+        Q_EMIT projectNameChanged(projectPath + projectFilename, true); // the title shows the change
+    }
+
+    // no auto-saves in test mode (--test): a crash would leave one for the user's next session
+    if ( _imp->autoSaveDisabled || appPTR->isTestMode() ) {
+        return;
+    }
+
+    if ( !hasProjectBeenSavedByUser() && !appPTR->getCurrentSettings()->isAutoSaveEnabledForUnsavedProjects() ) {
+        return;
     }
 
     _imp->autoSaveTimer->start( appPTR->getCurrentSettings()->getAutoSaveDelayMS() );
@@ -1980,6 +2010,10 @@ Project::onAutoSaveTimerTriggered()
     assert( !getApp()->isBackground() );
 
     if ( !getApp() ) {
+        return;
+    }
+    // no auto-save of a project being closed (see autoSave())
+    if ( _imp->resetting || isProjectClosing() ) {
         return;
     }
 
@@ -3231,9 +3265,16 @@ Project::onKnobValueChanged(KnobI* knob,
         shouldAutoSave = true;
     }
 
-    // auto save on project knobs change
+    // a change of the project's settings: modified (triggerAutoSave() shows it in the title), and auto-saved
     if (shouldAutoSave) {
-        _imp->lastAutoSave = QDateTime();
+        if ( QThread::currentThread() == qApp->thread() ) {
+            triggerAutoSave();
+        }
+        // also where triggerAutoSave() doesn't mark it (in background mode); not while the project closes: the reset of
+        // its settings (doResetEnd()) is no edit of the new project
+        if ( !isProjectClosing() ) {
+            _imp->markModified();
+        }
     }
 
     return ret;
@@ -4030,6 +4071,10 @@ Project::doResetEnd(bool aboutToQuit)
             _imp->guiDataWithoutGui.reset();
             _imp->guiDataLoadedFromCode = false;
             _imp->projectCreationTime = QDateTime::currentDateTime();
+            // the new project is up to date until its first change, which marks it (markModified()) and shows it in
+            // the window title: the closed project's stamps (modified, or never saved) are not the new one's
+            _imp->ageSinceLastSave = _imp->projectCreationTime;
+            _imp->lastAutoSave = _imp->projectCreationTime;
             _imp->setProjectFilename(NATRON_PROJECT_UNTITLED);
             _imp->setProjectPath("");
             _imp->autoSaveTimer->stop();

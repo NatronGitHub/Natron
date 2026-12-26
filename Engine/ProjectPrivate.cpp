@@ -130,7 +130,7 @@ ProjectPrivate::ProjectPrivate(Project* project)
     , hasProjectBeenSavedByUser(false)
     , fileFormat(eProjectFileFormatNone)
     , ageSinceLastSave( QDateTime::currentDateTime() )
-    , lastAutoSave()
+    , lastAutoSave(ageSinceLastSave) // a new project is up to date until its first change (markModified())
     , projectCreationTime(ageSinceLastSave)
     , builtinFormats()
     , additionalFormats()
@@ -256,7 +256,10 @@ void
 ProjectPrivate::reportNatron25OcioRoleChanges(const QString& projectName)
 {
     assert(natron25OcioRoles);
-    ageSinceLastSave = QDateTime();
+    {
+        QMutexLocker l(&projectLock);
+        ageSinceLastSave = QDateTime();
+    }
     const QString config = natron25OcioRoles->getConfigFile();
     QStringList changes, missing;
     for (const Natron25OcioRoleChange& change : natron25OcioRoleChanges) {
@@ -582,18 +585,24 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
     hasProjectBeenSavedByUser = true;
     projectName->setValue( name.toStdString() );
     projectPath->setValue( path.toStdString() );
-    ageSinceLastSave = time;
-    lastAutoSave = time;
+    {
+        // (the stamps are protected by projectLock: see markModified())
+        QMutexLocker l(&projectLock);
+        ageSinceLastSave = time;
+        lastAutoSave = time;
+        if ( !changedDuringLoad.empty() || pyPlugsUpdated ) {
+            // modified, as after loading an auto-save (see Project::loadProjectInternal() and
+            // Project::isSaveUpToDate())
+            ageSinceLastSave = QDateTime();
+        }
+    }
     if ( !changedDuringLoad.empty() ) {
-        // modified, as after loading an auto-save (see Project::loadProjectInternal() and Project::isSaveUpToDate())
-        ageSinceLastSave = QDateTime();
         _publicInterface->getApp()->appendToScriptEditor( tr("Project load: plug-ins changed parameter values in: %1 (the project is marked modified)")
                                                           .arg( joinNames(changedDuringLoad) ).toStdString() );
     }
     if (pyPlugsUpdated) {
         // Loading never writes the file (a test run, or a user who only looks at an old project, would change it):
-        // the project is modified, and the user saves it (or not) to keep the updated PyPlugs
-        ageSinceLastSave = QDateTime();
+        // the project is modified (above), and the user saves it (or not) to keep the updated PyPlugs
         _publicInterface->getApp()->appendToScriptEditor( tr("Project load: the project uses the updated PyPlugs (the project is marked modified): save it to keep them.").toStdString() );
     }
     if ( !animatedNotSet.empty() ) {
@@ -749,14 +758,14 @@ ProjectPrivate::runOnProjectSaveCallback(const std::string& filename,
         try {
             NATRON_PYTHON_NAMESPACE::getFunctionArguments(onProjectSave, &error, &args, nameOnly);
         } catch (const std::exception& e) {
-            _publicInterface->getApp()->appendToScriptEditor( std::string("Failed to get signature of onProjectSave callback: ")
-                                                              + e.what() );
+            _publicInterface->getApp()->appendPlainTextToScriptEditor( std::string("Failed to get signature of onProjectSave callback: ")
+                                                                       + e.what() );
 
             return filename;
         }
 
         if ( !error.empty() ) {
-            _publicInterface->getApp()->appendToScriptEditor("Failed to get signature of onProjectSave callback: " + error);
+            _publicInterface->getApp()->appendPlainTextToScriptEditor("Failed to get signature of onProjectSave callback: " + error);
 
             return filename;
         } else {
@@ -764,7 +773,7 @@ ProjectPrivate::runOnProjectSaveCallback(const std::string& filename,
             signatureError.append("The on project save callback supports the following signature(s):\n");
             signatureError.append("- callback(filename,app,autoSave)");
             if ( (args.size() != 3) || (args[0] != "filename") || (args[1] != "app") || (args[2] != "autoSave") ) {
-                _publicInterface->getApp()->appendToScriptEditor("Wrong signature of onProjectSave callback: " + signatureError);
+                _publicInterface->getApp()->appendPlainTextToScriptEditor("Wrong signature of onProjectSave callback: " + signatureError);
 
                 return filename;
             }
@@ -791,7 +800,7 @@ ProjectPrivate::runOnProjectSaveCallback(const std::string& filename,
             PythonGILLocker pgl;
             const std::string appAssignment = _publicInterface->getApp()->getAppVariableAssignment();
             if ( !appAssignment.empty() && !NATRON_PYTHON_NAMESPACE::interpretPythonScript(appAssignment, &err, nullptr) ) {
-                _publicInterface->getApp()->appendToScriptEditor("Failed to run onProjectSave callback: " + err);
+                _publicInterface->getApp()->appendPlainTextToScriptEditor("Failed to run onProjectSave callback: " + err);
 
                 return filename;
             }
@@ -802,12 +811,12 @@ ProjectPrivate::runOnProjectSaveCallback(const std::string& filename,
                 return filename;
             }
             if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript( onProjectSave, &err, &output, nullptr, locals.get() ) ) {
-                _publicInterface->getApp()->appendToScriptEditor("Failed to run onProjectSave callback: " + err);
+                _publicInterface->getApp()->appendPlainTextToScriptEditor("Failed to run onProjectSave callback: " + err);
 
                 return filename;
             }
             if ( !output.empty() ) {
-                _publicInterface->getApp()->appendToScriptEditor(output);
+                _publicInterface->getApp()->appendPlainTextToScriptEditor(output);
             }
             PyObject* ret = PyDict_GetItemString( locals.get(), "ret" ); // a borrowed reference; never null, since the script bound it
             // The callback returns the file name to save to. Anything else (None, from a callback without a return
@@ -845,14 +854,14 @@ ProjectPrivate::runOnProjectCloseCallback()
         try {
             NATRON_PYTHON_NAMESPACE::getFunctionArguments(onProjectClose, &error, &args, nameOnly);
         } catch (const std::exception& e) {
-            _publicInterface->getApp()->appendToScriptEditor( std::string("Failed to get signature of onProjectClose callback: ")
-                                                              + e.what() );
+            _publicInterface->getApp()->appendPlainTextToScriptEditor( std::string("Failed to get signature of onProjectClose callback: ")
+                                                                       + e.what() );
 
             return;
         }
 
         if ( !error.empty() ) {
-            _publicInterface->getApp()->appendToScriptEditor("Failed to get signature of onProjectClose callback: " + error);
+            _publicInterface->getApp()->appendPlainTextToScriptEditor("Failed to get signature of onProjectClose callback: " + error);
 
             return;
         }
@@ -861,7 +870,7 @@ ProjectPrivate::runOnProjectCloseCallback()
         signatureError.append("The on project close callback supports the following signature(s):\n");
         signatureError.append("- callback(app)");
         if ( (args.size() != 1) || (args[0] != "app") ) {
-            _publicInterface->getApp()->appendToScriptEditor("Wrong signature of onProjectClose callback: " + signatureError);
+            _publicInterface->getApp()->appendPlainTextToScriptEditor("Wrong signature of onProjectClose callback: " + signatureError);
 
             return;
         }
@@ -870,10 +879,10 @@ ProjectPrivate::runOnProjectCloseCallback()
         std::string err;
         std::string output;
         if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, &output) ) {
-            _publicInterface->getApp()->appendToScriptEditor("Failed to run onProjectClose callback: " + err);
+            _publicInterface->getApp()->appendPlainTextToScriptEditor("Failed to run onProjectClose callback: " + err);
         } else {
             if ( !output.empty() ) {
-                _publicInterface->getApp()->appendToScriptEditor(output);
+                _publicInterface->getApp()->appendPlainTextToScriptEditor(output);
             }
         }
     }
@@ -1106,14 +1115,14 @@ ProjectPrivate::runOnProjectLoadCallback()
         try {
             NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args, nameOnly);
         } catch (const std::exception& e) {
-            _publicInterface->getApp()->appendToScriptEditor( std::string("Failed to get signature of onProjectLoaded callback: ")
-                                                              + e.what() );
+            _publicInterface->getApp()->appendPlainTextToScriptEditor( std::string("Failed to get signature of onProjectLoaded callback: ")
+                                                                       + e.what() );
 
             return;
         }
 
         if ( !error.empty() ) {
-            _publicInterface->getApp()->appendToScriptEditor("Failed to get signature of onProjectLoaded callback: " + error);
+            _publicInterface->getApp()->appendPlainTextToScriptEditor("Failed to get signature of onProjectLoaded callback: " + error);
 
             return;
         }
@@ -1122,7 +1131,7 @@ ProjectPrivate::runOnProjectLoadCallback()
         signatureError.append("The on  project loaded callback supports the following signature(s):\n");
         signatureError.append("- callback(app)");
         if ( (args.size() != 1) || (args[0] != "app") ) {
-            _publicInterface->getApp()->appendToScriptEditor("Wrong signature of onProjectLoaded callback: " + signatureError);
+            _publicInterface->getApp()->appendPlainTextToScriptEditor("Wrong signature of onProjectLoaded callback: " + signatureError);
 
             return;
         }
@@ -1132,14 +1141,26 @@ ProjectPrivate::runOnProjectLoadCallback()
         std::string err;
         std::string output;
         if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, &output) ) {
-            _publicInterface->getApp()->appendToScriptEditor("Failed to run onProjectLoaded callback: " + err);
+            _publicInterface->getApp()->appendPlainTextToScriptEditor("Failed to run onProjectLoaded callback: " + err);
         } else {
             if ( !output.empty() ) {
-                _publicInterface->getApp()->appendToScriptEditor(output);
+                _publicInterface->getApp()->appendPlainTextToScriptEditor(output);
             }
         }
     }
 } // ProjectPrivate::runOnProjectLoadCallback
+
+bool
+ProjectPrivate::markModified()
+{
+    QMutexLocker l(&projectLock);
+    if (ageSinceLastSave != lastAutoSave) {
+        return false;
+    }
+    lastAutoSave = ageSinceLastSave.isValid() ? QDateTime() : QDateTime::currentDateTime();
+
+    return true;
+}
 
 void
 ProjectPrivate::setProjectFilename(const std::string& filename)

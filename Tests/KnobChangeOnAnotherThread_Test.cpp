@@ -29,9 +29,12 @@
 
 #include "Global/Macros.h"
 
+#include <algorithm>
 #include <atomic>
 #include <functional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QThread>
@@ -49,7 +52,7 @@ NATRON_NAMESPACE_USING
 
 namespace {
 // A knob holder that counts its knob changed handler calls (and those on another thread than the main one), its hash
-// changes and its render requests
+// changes and its render requests, and records whether each hash change marks the project modified
 class ChangeCountingHolder
     : public KnobHolder
 {
@@ -67,6 +70,8 @@ public:
     std::atomic<int> handlerCallsOffMainThread{0};
     std::atomic<int> hashChanges{0};
     std::atomic<int> evaluations{0};
+    // the hash changes (on the main thread): the first knob changed, and whether the change marks the project modified
+    std::vector<std::pair<KnobI*, bool> > projectMarks;
     // called by the handler (on the main thread), e.g. to set a value on another thread while the change is handled
     std::function<void()> onChange;
 
@@ -92,7 +97,12 @@ protected:
         return true;
     }
 
-    virtual void onSignificantEvaluateAboutToBeCalled(KnobI* /*knob*/) OVERRIDE FINAL { ++hashChanges; }
+    virtual void onSignificantEvaluateAboutToBeCalled(KnobI* knob,
+                                                      bool marksProjectModified) OVERRIDE FINAL
+    {
+        ++hashChanges;
+        projectMarks.push_back( std::make_pair(knob, marksProjectModified) );
+    }
 
     virtual void evaluate(bool /*isSignificant*/,
                           bool /*refreshMetadata*/) OVERRIDE FINAL { ++evaluations; }
@@ -236,4 +246,122 @@ TEST(KnobChangeOnAnotherThread, LeftOverKeepsDiscardRendering)
     EXPECT_EQ(2, holder.handlerCalls) << "the change of the other thread was not handled";
     EXPECT_EQ(0, holder.handlerCallsOffMainThread);
     EXPECT_EQ(0, holder.evaluations) << "the change left to an endChanges(true) bracket requested a render";
+}
+
+namespace {
+// Whether one of the hash changes of the holder marks the project modified
+bool
+marksTheProject(const ChangeCountingHolder& holder)
+{
+    for (const auto& mark : holder.projectMarks) {
+        if (mark.second) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// The marks of the hash changes of the holder that the changes of a knob made
+std::vector<bool>
+marksOf(const ChangeCountingHolder& holder,
+        const KnobIPtr& knob)
+{
+    std::vector<bool> marks;
+    for (const auto& mark : holder.projectMarks) {
+        if ( mark.first == knob.get() ) {
+            marks.push_back(mark.second);
+        }
+    }
+
+    return marks;
+}
+
+// Sets the values on another thread while the holder renders (canSetValue() false): they are queued
+void
+setDuringARender(ChangeCountingHolder& holder,
+                 const KnobIntPtr& knob,
+                 const std::vector<int>& values)
+{
+    holder.setCanSetValue(false);
+    {
+        NatronTest::JoiningThread thread([&]() {
+            for (int v : values) {
+                knob->setValue(v, ViewSpec::all(), 0, eValueChangedReasonPluginEdited, NULL);
+            }
+        });
+    }
+    holder.setCanSetValue(true);
+}
+} // anonymous namespace
+
+// Values that a render thread queued and that end as the knob was (here set, then set back): dequeued when the render
+// ends, they are evaluated, but they don't change the project, which isn't marked modified
+// (Knob<T>::dequeueValuesSet(), KnobHolder::UnchangedValuesScope)
+TEST(KnobChangeOnAnotherThread, QueuedValuesSetBackDontMarkTheProject)
+{
+    ChangeCountingHolder holder;
+    holder.initializeKnobsPublic();
+    KnobIntPtr knob = AppManager::createKnob<KnobInt>(&holder, std::string("value"), 1);
+    knob->setName("value");
+    knob->setValue(5, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+    holder.projectMarks.clear();
+
+    setDuringARender(holder, knob, {7, 5});
+    EXPECT_EQ( 5, knob->getValue() );
+    KnobHolder::handleChangesPostedToMainThread();
+    holder.dequeueValuesSet();
+    KnobHolder::handleChangesPostedToMainThread();
+    EXPECT_EQ( 5, knob->getValue() );
+    EXPECT_FALSE( holder.projectMarks.empty() ) << "the dequeued values were not evaluated";
+    EXPECT_FALSE( marksTheProject(holder) ) << "values set back to the knob's value marked the project";
+}
+
+// A value that a render thread queued and that changes the knob marks the project modified when it is dequeued
+TEST(KnobChangeOnAnotherThread, QueuedValueChangeMarksTheProject)
+{
+    ChangeCountingHolder holder;
+    holder.initializeKnobsPublic();
+    KnobIntPtr knob = AppManager::createKnob<KnobInt>(&holder, std::string("value"), 1);
+    knob->setName("value");
+    knob->setValue(5, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+    holder.projectMarks.clear();
+
+    setDuringARender(holder, knob, {7});
+    KnobHolder::handleChangesPostedToMainThread();
+    holder.dequeueValuesSet();
+    KnobHolder::handleChangesPostedToMainThread();
+    EXPECT_EQ( 7, knob->getValue() );
+    EXPECT_TRUE( marksTheProject(holder) ) << "a dequeued value that changed the knob didn't mark the project";
+}
+
+// The knob changed handler of queued values that leave their knob as it was sets another knob: that knock-on change
+// marks the project modified (the UnchangedValuesScope covers the dequeued knob only)
+TEST(KnobChangeOnAnotherThread, KnockOnChangeOfUnchangedQueuedValuesMarksTheProject)
+{
+    ChangeCountingHolder holder;
+    holder.initializeKnobsPublic();
+    KnobIntPtr first = AppManager::createKnob<KnobInt>(&holder, std::string("first"), 1);
+    first->setName("first");
+    KnobIntPtr second = AppManager::createKnob<KnobInt>(&holder, std::string("second"), 1);
+    second->setName("second");
+    first->setValue(5, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+    holder.projectMarks.clear();
+
+    setDuringARender(holder, first, {7, 5});
+    KnobHolder::handleChangesPostedToMainThread();
+    holder.onChange = [&]() {
+        second->setValue(3, ViewSpec::all(), 0, eValueChangedReasonPluginEdited, NULL);
+    };
+    holder.dequeueValuesSet();
+    KnobHolder::handleChangesPostedToMainThread();
+    EXPECT_EQ( 5, first->getValue() );
+    EXPECT_EQ( 3, second->getValue() ) << "the handler didn't run";
+    // per knob: the dequeued knob, unchanged, marks nothing; the knock-on change of the other knob marks the project
+    const std::vector<bool> firstMarks = marksOf(holder, first);
+    const std::vector<bool> secondMarks = marksOf(holder, second);
+    const auto isMarked = [](bool marked) { return marked; };
+    EXPECT_TRUE( std::none_of(firstMarks.begin(), firstMarks.end(), isMarked) ) << "the unchanged dequeued knob marked the project";
+    EXPECT_FALSE( secondMarks.empty() ) << "the handler's change of another knob was not evaluated";
+    EXPECT_TRUE( std::all_of(secondMarks.begin(), secondMarks.end(), isMarked) ) << "the handler's change of another knob didn't mark the project";
 }

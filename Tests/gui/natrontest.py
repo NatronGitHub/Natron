@@ -1151,3 +1151,36 @@ def dialog_log(node, slot):
     log = list(NatronGuiTest.getDialogLog())
     print("%s on %s: dialogs %r" % (slot, node.getScriptName(), log))
     return log
+
+
+def script_editor_widget(class_name):
+    """The widget of the Script Editor of class Natron::class_name (InputScriptTextEdit, OutputScriptTextEdit)."""
+    found = find_widgets(lambda w: w.metaObject().className() == "Natron::" + class_name)
+    check(len(found) == 1, "%s widgets: %d" % (class_name, len(found)))
+    return found[0]
+
+
+def script_editor_button(tooltip_part):
+    """The button of the Script Editor whose tooltip has tooltip_part."""
+    QtWidgets = qt_modules()[2]
+    found = find_widgets(lambda w: isinstance(w, QtWidgets.QAbstractButton) and tooltip_part in w.toolTip()
+                         and w.parentWidget() is not None and w.parentWidget().parentWidget() is not None
+                         and w.parentWidget().parentWidget().metaObject().className() == "Natron::ScriptEditor")
+    check(len(found) == 1, "Script Editor buttons with %r in the tooltip: %d" % (tooltip_part, len(found)))
+    return found[0]
+
+
+class ScriptEditorOutput(object):
+    """While Natron runs Python (a script of the Script Editor, a callback, a pasted text): the Python output goes to
+    the catchers that Natron reads and shows in the Script Editor's output area.
+
+    The test runner sends the output to the terminal (sys.__stdout__), which Natron does not read.
+    """
+
+    def __enter__(self):
+        import __main__
+        self.saved = (sys.stdout, sys.stderr)
+        sys.stdout, sys.stderr = __main__.catchOut, __main__.catchErr
+
+    def __exit__(self, *args):
+        sys.stdout, sys.stderr = self.saved

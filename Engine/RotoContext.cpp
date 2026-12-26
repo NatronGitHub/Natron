@@ -6057,7 +6057,7 @@ RotoContext::changeItemScriptName(const std::string& oldFullyQualifiedName,
         getNode()->getApp()->printAutoDeclaredVariable(script);
     }
     if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, 0) ) {
-        getNode()->getApp()->appendToScriptEditor(err);
+        getNode()->getApp()->appendPlainTextToScriptEditor(err);
     }
 }
 
@@ -6080,7 +6080,7 @@ RotoContext::removeItemAsPythonField(const RotoItemPtr& item)
         getNode()->getApp()->printAutoDeclaredVariable(script);
     }
     if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, 0) ) {
-        getNode()->getApp()->appendToScriptEditor(err);
+        getNode()->getApp()->appendPlainTextToScriptEditor(err);
     }
 }
 
@@ -6243,7 +6243,7 @@ RotoContext::declareItemAsPythonField(const RotoItemPtr& item)
         getNode()->getApp()->printAutoDeclaredVariable(script);
     }
     if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, 0) ) {
-        getNode()->getApp()->appendToScriptEditor(err);
+        getNode()->getApp()->appendPlainTextToScriptEditor(err);
     }
 
     if (isLayer) {
