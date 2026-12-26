@@ -3909,7 +3909,8 @@ TEST_F(RotoRenderTest, MaskOfAHugeStrokeKeepsItsBox)
 // #1954: an open curve, drawn with the brush, close to the line at infinity (its end and the right tangent of its start
 // at 4e14 px) is sampled near the render window, and drawn along the image of the line y = 250. Without a window, its
 // segment got 100000 points, the second one already 1e10 px away, and the dabs of the piece between them, which
-// crosses the window, were drawn one by one.
+// crosses the window, were drawn one by one. The curve is painted with the brush, as an open shape of Natron 2.5 (a
+// new one is a ribbon: OpenShapeRibbonNearTheLineAtInfinityRendersItsImage).
 TEST_F(RotoRenderTest, OpenCurveNearTheLineAtInfinityRendersItsImage)
 {
     NodePtr roto = makeRoto();
@@ -3920,6 +3921,7 @@ TEST_F(RotoRenderTest, OpenCurveNearTheLineAtInfinityRendersItsImage)
     curve->setCurveFinished(true);
     ASSERT_TRUE( curve->isOpenBezier() );
     curve->setPointAtIndex(false, 0, kTime, 100., 250., 100., 250., 400., 250.);
+    setFallOffCurve(curve, eRotoFeatherFallOffCurveNatron25); // painted with the brush
     curve->getBrushSizeKnob()->setValue(20.);
     curve->setExtraMatrix(false, kTime, kNearInfinity);
     const RectI image(0, 0, 500, 500);
@@ -3944,6 +3946,37 @@ TEST_F(RotoRenderTest, OpenCurveNearTheLineAtInfinityRendersItsImage)
     EXPECT_LT(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start).count(), 20);
     EXPECT_GT(alpha.at(250, 406), 0.5) << "on the curve";
     EXPECT_EQ(0., alpha.at(250, 300)) << "away from it";
+}
+
+// The same curve drawn as a ribbon, as a new open shape is (#2330), of width 10: the ribbon is sampled near the render
+// window too (RotoContext.cpp, sampleOpenSpline()), and its pieces that reach beyond the range of int are clipped to
+// the window before their pixels are converted to int (drawOpenSpline()). Before, the piece from the start of the curve,
+// which crosses the window, reached 1e10 px: its range of pixels overflowed (INT_MIN on x86-64), and the ribbon drew
+// nothing but its rounded start.
+TEST_F(RotoRenderTest, OpenShapeRibbonNearTheLineAtInfinityRendersItsImage)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr curve = roto->getRotoContext()->makeBezier(100., 250., kRotoOpenBezierBaseName, kTime, true);
+    ASSERT_TRUE( bool(curve) );
+    curve->addControlPoint(400., 250., kTime);
+    curve->setCurveFinished(true);
+    ASSERT_TRUE( curve->isOpenBezier() );
+    curve->setPointAtIndex(false, 0, kTime, 100., 250., 100., 250., 400., 250.);
+    curve->getOpenSplineWidthKnob()->setValue(10.);
+    curve->setExtraMatrix(false, kTime, kNearInfinity);
+    ASSERT_NE( eRotoFeatherFallOffCurveNatron25, curve->getFeatherFallOffCurve(kTime) ) << "a ribbon";
+    const RectI image(0, 0, 500, 500);
+    const auto start = std::chrono::steady_clock::now();
+    const Alpha alpha( renderFrame(roto, 0, image) );
+    EXPECT_LT(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start).count(), 20);
+    // the image of y = 250 is the line y = 250 + 0.625 x, from (133.3, 333.3), the image of the start, on
+    EXPECT_GT(alpha.at(250, 406), 0.5) << "on the curve";
+    // the ribbon's width (10) on each side: (350, 462) is 5.7 px from the line, (350, 440) 24 px
+    EXPECT_EQ(1., alpha.at(350, 462)) << "inside the ribbon";
+    EXPECT_EQ(0., alpha.at(350, 440)) << "past its edge";
+    EXPECT_EQ(0., alpha.at(250, 300)) << "away from it";
+    EXPECT_EQ(0., alpha.at(100, 250)) << "before its start";
 }
 
 namespace {

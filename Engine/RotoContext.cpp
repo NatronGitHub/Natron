@@ -4908,11 +4908,10 @@ void
 sampleOpenSpline(const Bezier& bezier,
                  double time,
                  unsigned int mipmapLevel,
+                 const RectI& roi,
                  std::vector<OpenSplineSample>* samples)
 {
     samples->clear();
-    std::list<std::list<ParametricPoint> > segments;
-    bezier.evaluateAtTime_DeCasteljau_autoNbPoints(false, time, mipmapLevel, &segments, 0);
     std::vector<std::pair<double, double> > points; // the width multiplier and the feather of each control point
     bezier.getOpenSplinePoints(&points);
     if ( points.empty() ) {
@@ -4920,6 +4919,18 @@ sampleOpenSpline(const Bezier& bezier,
     }
     const double scale = (mipmapLevel != 0) ? 1. / (1 << mipmapLevel) : 1.;
     const double width = bezier.getOpenSplineWidthKnob()->getValueAtTime(time) * scale;
+    // The segments far from roi (e.g. near the line at infinity of a perspective extra matrix) are sampled only where
+    // they may draw in it (Bezier::sampleSegmentInWindow(), #1954): roi expanded by the widest ribbon and its feather,
+    // the pixel of antialiasing and the margin of the brush (renderMaskFromStroke()). The segments near it are sampled
+    // as without a window.
+    double pad = 0.;
+    for (const std::pair<double, double>& p : points) {
+        pad = std::max(pad, width * p.first + scale * p.second);
+    }
+    pad += 1.5 + 4.;
+    const RectD window(roi.x1 - pad, roi.y1 - pad, roi.x2 + pad, roi.y2 + pad);
+    std::list<std::list<ParametricPoint> > segments;
+    bezier.evaluateAtTime_DeCasteljau_autoNbPoints(false, time, mipmapLevel, &segments, 0, &window);
     std::size_t k = 0; // the segment, from control point k to k + 1
     for (std::list<std::list<ParametricPoint> >::const_iterator it = segments.begin(); it != segments.end(); ++it, ++k) {
         const std::pair<double, double>& a = points[std::min(k, points.size() - 1)];
@@ -5027,12 +5038,17 @@ drawOpenSpline(const std::vector<OpenSplineSample>& samples,
         return;
     }
     const int width = bounds.width();
-    // calls f(x, y, value) for the pixels of bounds whose centre (x, y) is in the box x1 y1 x2 y2
+    // calls f(x, y, value) for the pixels of bounds whose centre (x, y) is in the box x1 y1 x2 y2, which may reach
+    // beyond the range of int on either side (a piece near the line at infinity of a perspective extra matrix): each
+    // coordinate is clamped to the range of bounds before the conversion (a NaN to its low end, an empty range)
+    const auto clampTo = [](double v, int lo, int hi) {
+        return (int)std::min( (double)hi, std::max( (double)lo, v ) );
+    };
     const auto forPixels = [&](double x1, double y1, double x2, double y2, auto&& f) {
-        const int px1 = std::max( bounds.x1, (int)std::floor(x1) );
-        const int py1 = std::max( bounds.y1, (int)std::floor(y1) );
-        const int px2 = std::min( bounds.x2, (int)std::ceil(x2) + 1 );
-        const int py2 = std::min( bounds.y2, (int)std::ceil(y2) + 1 );
+        const int px1 = clampTo(std::floor(x1), bounds.x1, bounds.x2);
+        const int py1 = clampTo(std::floor(y1), bounds.y1, bounds.y2);
+        const int px2 = clampTo(std::ceil(x2) + 1., bounds.x1, bounds.x2);
+        const int py2 = clampTo(std::ceil(y2) + 1., bounds.y1, bounds.y2);
         for (int y = py1; y < py2; ++y) {
             for (int x = px1; x < px2; ++x) {
                 f( x + 0.5, y + 0.5, (*values)[(std::size_t)(y - bounds.y1) * width + (x - bounds.x1)] );
@@ -5133,7 +5149,7 @@ RotoContextPrivate::renderOpenSplineCoverage(const Bezier* bezier,
         if ( !bezier->hasFiniteImageAtTime(false, t) ) {
             continue;
         }
-        sampleOpenSpline(*bezier, t, mipmapLevel, &samples);
+        sampleOpenSpline(*bezier, t, mipmapLevel, roi, &samples);
         std::fill(values.begin(), values.end(), 0.f);
         drawOpenSpline(samples, bezier->getOpenSplineStartTypeKnob()->getValueAtTime(t) == (int)eRotoOpenSplineEndTypeSquare,
                        bezier->getOpenSplineEndTypeKnob()->getValueAtTime(t) == (int)eRotoOpenSplineEndTypeSquare, roi, &values);
