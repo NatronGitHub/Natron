@@ -277,7 +277,12 @@ public:
     void save(RotoContextSerialization* obj) const;
 
     ///Deserialization
-    void load(const RotoContextSerialization & obj);
+    /// savedByNatron25: the serialization is that of a node of a file of Natron 2.5 or earlier (a project, a copy, the
+    /// clipboard, or a preset), whose items render as in Natron 2.5 (isLoadingNatron25Items())
+    void load(const RotoContextSerialization & obj, bool savedByNatron25 = false);
+
+    /// load() is making the items of a file of Natron 2.5 or earlier
+    bool isLoadingNatron25Items() const;
 
 
     /**

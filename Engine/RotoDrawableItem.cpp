@@ -121,18 +121,20 @@ NATRON_NAMESPACE_ENTER
 
 ////////////////////////////////////RotoDrawableItem////////////////////////////////////
 
-// Whether the app is loading a project saved by Natron 2.5 or earlier (or by an unknown version). The Roto items made
-// during that load, those of the project and those that its PyPlugs make, render as in Natron 2.5: the Natron 2.5
-// feather fall-off curve (#2394), and from, which was B - a colour, becomes minus (#2393); the strokes of the project
-// (not those of its PyPlugs) get the Natron 2.5 brush (#2398, in load()). Not a Python project, a preset or a paste,
-// which make items as Natron 2.6 does.
+// Whether the items being made are those of a file of Natron 2.5 or earlier (or of an unknown version): a project that
+// the app loads (the items of its nodes and those that its PyPlugs make), the nodes of a copy (the clipboard) or a
+// preset that the context loads (RotoContext::isLoadingNatron25Items()), or the items that the script of a PyPlug
+// exported by Natron 2.5 makes. They render as in Natron 2.5: the Natron 2.5 feather fall-off curve (#2394), and from,
+// which was B - a colour, becomes minus (#2393); the saved strokes (not those that Python makes) get the Natron 2.5
+// brush (#2398, in load()). Not a Python project or a PyPlug written by hand, which make items as Natron 2.6 does.
 static bool
-isLoadingProjectOlderThan26(const RotoContext& context)
+isMakingNatron25Items(const RotoContext& context)
 {
     const NodePtr node = context.getNode();
     const AppInstancePtr app = node ? node->getApp() : AppInstancePtr();
 
-    return app && app->getProject()->isLoadingProjectOlderThan26();
+    return context.isLoadingNatron25Items() ||
+           ( app && ( app->getProject()->isLoadingProjectOlderThan26() || app->isCreatingPyPlugExportedBefore26() ) );
 }
 
 // Whether item is a shape or a solid stroke of a project of Natron 2.5 or earlier that is loading: its operator from
@@ -143,7 +145,7 @@ convertsFromOfProjectOlderThan26(const RotoDrawableItem& item)
 {
     const RotoStrokeItem* isStroke = dynamic_cast<const RotoStrokeItem*>(&item);
 
-    return ( !isStroke || (isStroke->getBrushType() == eRotoStrokeTypeSolid) ) && isLoadingProjectOlderThan26( *item.getContext() );
+    return ( !isStroke || (isStroke->getBrushType() == eRotoStrokeTypeSolid) ) && isMakingNatron25Items( *item.getContext() );
 }
 
 // Makes the from of an operator minus: its value, or each of its keyframes that is from, whatever the current frame
@@ -188,7 +190,7 @@ RotoDrawableItem::RotoDrawableItem(const RotoContextPtr& context,
 
     _imp->compOperator->populateChoices(operators);
     _imp->compOperator->setDefaultValueFromID( Merge::getOperatorString(eMergeCopy) );
-    if ( isLoadingProjectOlderThan26(*context) ) {
+    if ( isMakingNatron25Items(*context) ) {
         // the feather of Natron 2.5, unless the project saved a curve (load())
         _imp->featherFallOffCurve->setValue( (int)eRotoFeatherFallOffCurveNatron25 );
     }
@@ -1783,11 +1785,11 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
         QMutexLocker l(&itemMutex);
         std::memcpy(_imp->overlayColor, s._overlayColor, sizeof(double) * 4);
     }
-    // A stroke of a project saved by Natron 2.5 or earlier has no Natron 2.5 brush parameter: it gets it checked, so that
-    // it renders as it did (#2398); by a development version of 2.6, the default (unchecked). A saved value is kept.
-    // Only here, for the strokes of the project: strokes that a PyPlug makes while the project loads are 2.6 strokes
-    // (Python can make strokes since 2.6), whose PyPlug doesn't write the default value.
-    if ( !hasNatron25Brush && dynamic_cast<RotoStrokeItem*>(this) && isLoadingProjectOlderThan26( *getContext() ) ) {
+    // A stroke of a file saved by Natron 2.5 or earlier (a project, a copy) has no Natron 2.5 brush parameter: it gets it
+    // checked, so that it renders as it did (#2398); by a development version of 2.6, the default (unchecked). A saved
+    // value is kept. Only here, for the saved strokes: strokes that a PyPlug makes are 2.6 strokes (Python can make
+    // strokes since 2.6), whose PyPlug doesn't write the default value.
+    if ( !hasNatron25Brush && dynamic_cast<RotoStrokeItem*>(this) && isMakingNatron25Items( *getContext() ) ) {
         KnobSignalSlotHandlerPtr handler = _imp->natron25Brush->getSignalSlotHandler();
         handler->blockSignals(true);
         _imp->natron25Brush->setValue(true);
@@ -1799,7 +1801,7 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
     // below.
     const RotoStrokeItem* stroke = dynamic_cast<const RotoStrokeItem*>(this);
     const bool clones = stroke && ( (stroke->getBrushType() == eRotoStrokeTypeClone) || (stroke->getBrushType() == eRotoStrokeTypeReveal) );
-    if ( !hasDownscaleFiltering && clones && isLoadingProjectOlderThan26( *getContext() ) &&
+    if ( !hasDownscaleFiltering && clones && isMakingNatron25Items( *getContext() ) &&
          _imp->cloneDownscaleFiltering->hasOption_mt_safe(kTransformParamDownscaleFilteringOptionSupersampling) ) {
         KnobSignalSlotHandlerPtr handler = _imp->cloneDownscaleFiltering->getSignalSlotHandler();
         handler->blockSignals(true);
@@ -1807,7 +1809,7 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
         handler->blockSignals(false);
     }
     // A project saved before the fall-off curve existed has none: by Natron 2.5 or earlier, the item got the Natron 2.5
-    // curve when it was made (see isLoadingProjectOlderThan26()); by a development version of 2.6, the default
+    // curve when it was made (see isMakingNatron25Items()); by a development version of 2.6, the default
     // (Linear). A saved curve, default or not, is kept. And from becomes minus in a 2.5 project.
     if ( convertsFromOfProjectOlderThan26(*this) ) {
         KnobSignalSlotHandlerPtr handler = _imp->compOperator->getSignalSlotHandler();
@@ -1833,7 +1835,7 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
         // its render, its offset negated. An animated offset has each keyframe negated: Natron 2.5 rendered it with
         // one offset (its TimeOffset node had the value at the current frame when the offset last changed, #2438),
         // the keyframes are followed at each frame.
-        if ( (_imp->timeOffsetMode->getValue() == 0) && isLoadingProjectOlderThan26( *getContext() ) ) {
+        if ( (_imp->timeOffsetMode->getValue() == 0) && isMakingNatron25Items( *getContext() ) ) {
             KnobSignalSlotHandlerPtr handler = _imp->timeOffset->getSignalSlotHandler();
             handler->blockSignals(true);
             const CurvePtr curve = _imp->timeOffset->getCurve(ViewSpec::current(), 0);

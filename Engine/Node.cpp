@@ -1996,7 +1996,7 @@ Node::loadKnobs(const NodeSerialization & serialization,
     }
     ///now restore the roto context if the node has a roto context
     if (serialization.hasRotoContext() && _imp->rotoContext) {
-        _imp->rotoContext->load( serialization.getRotoContext() );
+        _imp->rotoContext->load( serialization.getRotoContext(), !serialization.isSavedByNatron26OrLater() );
     }
 
     if (serialization.hasTrackerContext() && _imp->trackContext) {

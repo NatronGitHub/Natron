@@ -1473,6 +1473,7 @@ public:
     bool rippleEdit;
     bool featherLink;
     bool isCurrentlyLoading;
+    bool loadingNatron25Items; // load() of a serialization of Natron 2.5 or earlier
     NodeWPtr node;
     U64 age;
 
@@ -1570,6 +1571,7 @@ public:
         , rippleEdit(false)
         , featherLink(true)
         , isCurrentlyLoading(false)
+        , loadingNatron25Items(false)
         , node(n)
         , age(0)
         , doingNeatRender(false)

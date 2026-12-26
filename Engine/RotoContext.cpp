@@ -1217,13 +1217,21 @@ linkItemsKnobsRecursively(RotoContext* ctx,
     }
 }
 
+bool
+RotoContext::isLoadingNatron25Items() const
+{
+    return _imp->loadingNatron25Items;
+}
+
 void
-RotoContext::load(const RotoContextSerialization & obj)
+RotoContext::load(const RotoContextSerialization & obj,
+                  bool savedByNatron25)
 {
     assert( QThread::currentThread() == qApp->thread() );
     ///no need to lock here, when this is called the main-thread is the only active thread
 
     _imp->isCurrentlyLoading = true;
+    _imp->loadingNatron25Items = savedByNatron25;
     _imp->autoKeying = obj._autoKeying;
     _imp->featherLink = obj._featherLink;
     _imp->rippleEdit = obj._rippleEdit;
@@ -1283,6 +1291,7 @@ RotoContext::load(const RotoContextSerialization & obj)
     }
 
     _imp->isCurrentlyLoading = false;
+    _imp->loadingNatron25Items = false;
     refreshRotoPaintTree();
 }
 

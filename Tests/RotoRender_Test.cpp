@@ -1278,7 +1278,17 @@ TEST_F(RotoRenderTest, ProjectWithoutFallOffCurve)
         SCOPED_TRACE(minor);
         const FeatherProfile& profile = kFeatherProfiles[(minor == 5) ? 1 : 0];
         const QString name = QString::fromUtf8("RotoFeather-2.%1.ntp").arg(minor);
-        ASSERT_TRUE( copyFeatherProject(dir, name, minor) );
+        ASSERT_TRUE( copyFeatherProject(dir, name, 5) );
+        if (minor == 6) {
+            // saved by a development version of 2.6 before the fall-off curve existed: the project of 2.5 saved by
+            // this version, its curve renamed, so that loading ignores it
+            ASSERT_TRUE( project->loadProject(dir, name) );
+            ASSERT_TRUE( project->saveProject(dir, name, 0, eProjectFileFormatText) );
+            QByteArray text = NatronTest::readFile(dir + name);
+            ASSERT_TRUE( text.contains("<Name>featherFallOffCurve</Name>") );
+            text.replace( QByteArray("<Name>featherFallOffCurve</Name>"), QByteArray("<Name>notInNatron26dev</Name>") );
+            ASSERT_TRUE( NatronTest::writeFile(dir + name, text) );
+        }
         ASSERT_TRUE( project->loadProject(dir, name) );
         BezierPtr shape = loadedShape(project);
         ASSERT_TRUE( bool(shape) );
@@ -1772,6 +1782,123 @@ TEST_F(RotoRenderTest, FromBecomesMinusInA25Project)
     newShape->getOperatorKnob()->setValue( (int)eMergeFrom, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
     EXPECT_EQ( (int)eMergeFrom, newShape->getCompositingOperator() );
     project->resetProject();
+}
+
+// The items of a copy (the clipboard) of Natron 2.5, whose nodes have the archive of Natron 2.5 in a project of Natron
+// 2.6, render as in a project of Natron 2.5 (FromBecomesMinusInA25Project, the tests of the Natron 2.5 fall-off curve
+// and brush): a closed shape gets the Natron 2.5 fall-off curve and from becomes minus, an open shape the Natron 2.5
+// fall-off curve (painted as Natron 2.5 painted it, usesNatron25Brush()), a stroke the Natron 2.5 brush. So do the
+// shapes that the script of a PyPlug exported by Natron 2.5 (exporter version 10) makes, not those of a PyPlug of
+// Natron 2.6 (version 11) or written by hand. Before, they got the defaults of Natron 2.6.
+TEST_F(RotoRenderTest, ItemsOfANatron25CopyOrPyPlugRenderAsInNatron25)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    {
+        // not in _nodes: loading the project below destroys it
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        roto->setScriptName("Roto1");
+        const RotoContextPtr context = roto->getRotoContext();
+        BezierPtr shape = makePolygon(context, kSquare, 0.);
+        ASSERT_TRUE( bool(shape) );
+        shape->setScriptName("Closed1");
+        shape->getOperatorKnob()->setValue( (int)eMergeFrom, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+        BezierPtr open = context->makeBezier(100., 100., "Open", kTime, true /*isOpenBezier*/);
+        ASSERT_TRUE( bool(open) );
+        open->setScriptName("Open1");
+        open->addControlPoint(300., 300., kTime);
+        RotoStrokeItemPtr stroke = context->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+        ASSERT_TRUE( bool(stroke) );
+        stroke->setScriptName("Stroke1");
+        Point p;
+        p.x = 50.;
+        p.y = 50.;
+        ASSERT_TRUE( stroke->appendPoint( true, RotoPoint(p, 1., 0.) ) );
+        stroke->setStrokeFinished();
+        ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("items.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    }
+    QByteArray text = NatronTest::readFile( dir + QString::fromUtf8("items.ntp") );
+    ASSERT_TRUE( NatronTest::markSavedByNatron25(&text) );
+    // Natron 2.5 had no fall-off curve and no Natron 2.5 brush parameter: renamed, so that loading ignores them
+    ASSERT_TRUE( text.contains("<Name>featherFallOffCurve</Name>") && text.contains("<Name>natron25Brush</Name>") );
+    text.replace( QByteArray("<Name>featherFallOffCurve</Name>"), QByteArray("<Name>notInNatron25a</Name>") );
+    text.replace( QByteArray("<Name>natron25Brush</Name>"), QByteArray("<Name>notInNatron25b</Name>") );
+    // the header of Natron 2.6 again: only the nodes are of Natron 2.5, as in a copy
+    text.replace( QByteArray("<VersionMinor>5</VersionMinor>"), "<VersionMinor>" + QByteArray::number(NATRON_VERSION_MINOR) + "</VersionMinor>" );
+    ASSERT_TRUE( NatronTest::writeFile(dir + QString::fromUtf8("items-2.5.ntp"), text) );
+    for (const char* name : { "items.ntp", "items-2.5.ntp" }) {
+        SCOPED_TRACE(name);
+        const bool natron25 = std::string(name) == "items-2.5.ntp";
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(name) ) );
+        ASSERT_FALSE( project->isLoadingProjectOlderThan26() );
+        NodePtr roto = project->getNodeByName("Roto1");
+        ASSERT_TRUE( bool(roto) );
+        const RotoContextPtr context = roto->getRotoContext();
+        BezierPtr shape = std::dynamic_pointer_cast<Bezier>( context->getItemByName("Closed1") );
+        BezierPtr open = std::dynamic_pointer_cast<Bezier>( context->getItemByName("Open1") );
+        RotoStrokeItemPtr stroke = std::dynamic_pointer_cast<RotoStrokeItem>( context->getItemByName("Stroke1") );
+        ASSERT_TRUE(shape && open && stroke);
+        const RotoFeatherFallOffCurveEnum curve = natron25 ? eRotoFeatherFallOffCurveNatron25 : eRotoFeatherFallOffCurveLinear;
+        EXPECT_EQ( curve, shape->getFeatherFallOffCurve(kTime) );
+        EXPECT_EQ( natron25 ? (int)eMergeMinus : (int)eMergeFrom, shape->getCompositingOperator() );
+        EXPECT_EQ( curve, open->getFeatherFallOffCurve(kTime) );
+        EXPECT_EQ( natron25, stroke->getNatron25BrushKnob()->getValue() );
+        // after the load, a new shape gets the defaults of Natron 2.6
+        BezierPtr added = context->makeBezier(10, 10, kRotoBezierBaseName, kTime, false);
+        ASSERT_TRUE( bool(added) );
+        EXPECT_EQ( eRotoFeatherFallOffCurveLinear, added->getFeatherFallOffCurve(kTime) ) << "a shape added after the load";
+    }
+    project->resetProject();
+
+    const std::string exported("# -*- coding: utf-8 -*-\n# DO NOT EDIT THIS FILE\n# Natron PyPlug\n"
+                               "# This file was automatically generated by Natron PyPlug exporter version ");
+    const struct
+    {
+        const char* id;
+        std::string header;
+        RotoFeatherFallOffCurveEnum curve;
+    }
+    cases[] = {
+        { "net.natron.test.RotoItemsPyPlug25", exported + "10.\n", eRotoFeatherFallOffCurveNatron25 },
+        { "net.natron.test.RotoItemsPyPlug26", exported + "11.\n", eRotoFeatherFallOffCurveLinear },
+        { "net.natron.test.RotoItemsPyPlugByHand", std::string(), eRotoFeatherFallOffCurveLinear },
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.id);
+        const std::string id(c.id);
+        const std::string moduleName = "NatronTest" + id.substr(id.rfind('.') + 1);
+        // as the exporter of Natron 2.5 wrote a shape (NodeGroup.cpp of 2.5)
+        const std::string script = c.header + "from NatronEngine import *\n"
+                                              "def getPluginID():\n"
+                                              "    return '" + id + "'\n"
+                                              "def getLabel():\n"
+                                              "    return '" + moduleName + "'\n"
+                                              "def getVersion():\n"
+                                              "    return 1\n"
+                                              "def createInstance(app, group):\n"
+                                              "    lastNode = app.createNode('" + std::string(PLUGINID_NATRON_ROTO) + "', -1, group)\n"
+                                              "    lastNode.setScriptName('Roto1')\n"
+                                              "    roto = lastNode.getRotoContext()\n"
+                                              "    bezier = roto.createBezier(0, 0, 1)\n"
+                                              "    bezier.setScriptName('Bezier1')\n";
+        ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromStdString(moduleName) + QString::fromUtf8(".py"), QByteArray::fromStdString(script) ) );
+        NatronTest::ScopedPyPlugTestEnv env(dir);
+        ASSERT_TRUE( env.isValid() );
+        ASSERT_TRUE( env.registerPyPlug(id, moduleName) );
+        NatronTest::NodeScope nodes;
+        NodePtr pyPlug = nodes.create(id);
+        ASSERT_TRUE( bool(pyPlug) );
+        NodeGroup* group = pyPlug->isEffectGroup();
+        ASSERT_TRUE(group);
+        NodePtr roto = group->getNodeByName("Roto1");
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = std::dynamic_pointer_cast<Bezier>( roto->getRotoContext()->getItemByName("Bezier1") );
+        ASSERT_TRUE( bool(shape) );
+        EXPECT_EQ( c.curve, shape->getFeatherFallOffCurve(kTime) );
+    }
 }
 
 // #2476: the conversion of FromBecomesMinusInA25Project, for an animated operator: in a project saved by Natron 2.5, a

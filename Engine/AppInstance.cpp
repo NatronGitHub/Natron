@@ -4598,6 +4598,12 @@ AppInstance::isRunningScriptOfNatron26File() const
 }
 
 bool
+AppInstance::isCreatingPyPlugExportedBefore26() const
+{
+    return _imp->creatingPyPlugExportedBefore26;
+}
+
+bool
 AppInstance::isCreatingPyPlug() const
 {
     QMutexLocker k(&_imp->creatingGroupMutex);
