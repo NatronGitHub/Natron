@@ -4407,10 +4407,11 @@ AppInstance::recordKnobSetByProjectScript(const KnobIPtr& knob,
 }
 
 void
-AppInstance::recordInputsForUndoGroup(const NodePtr& node)
+AppInstance::recordInputsForUndoGroup(const NodePtr& node,
+                                      int inputNumber)
 {
     if ( PythonUndoGroupCommand* group = recordingUndoGroup(_imp->undoGroup) ) {
-        group->recordInputs(node, _imp->undoGroupLater);
+        group->recordInputs(node, _imp->undoGroupLater, inputNumber);
     }
 }
 

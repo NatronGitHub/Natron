@@ -501,8 +501,8 @@ public:
 
 private:
 
-    // before the inputs change: records them for an undo group (App.beginUndoGroup())
-    void recordInputsForUndoGroup();
+    // before the input inputNumber changes: records the inputs for an undo group (App.beginUndoGroup())
+    void recordInputsForUndoGroup(int inputNumber);
 };
 
 /**

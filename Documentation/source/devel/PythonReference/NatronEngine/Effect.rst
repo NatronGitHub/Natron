@@ -147,11 +147,10 @@ outside a render callback, when no queued edit waits, each one is the function i
 and raises its errors; otherwise it is queued after the others. A queued edit is never part of an undo group
 (:func:`App.beginUndoGroup()<NatronEngine.App.beginUndoGroup>`), even one that the main thread has open when it makes
 the edit: a queued deletion destroys the node, as outside a group, and undoing the group does not undo the other
-queued edits, except on a node whose inputs the script also changed in the group: undo restores that node's inputs
-as they were before the group, which undoes the queued connections and disconnections of its inputs (redo makes
-them again). A callback that a queued edit runs (*onInputChanged*, or *beforeNodeRemoval* for a queued deletion) is
-not in that group either, but it can make its own undo step with an undo group of its own, as when no undo group is
-open: a node that it destroys in that group is kept so that undo can restore it. Its step comes after the one of the
+queued edits, also on a node whose other inputs the script changed in the group. A callback that a queued edit
+runs (*onInputChanged*, or *beforeNodeRemoval* for a queued deletion) is not in that group either, but it can make
+its own undo step with an undo group of its own, as when no undo group is open: a node that it destroys in that
+group is kept so that undo can restore it. Its step comes after the one of the
 script's group, when that group ends: undo reverts the callback's edits first, then the script's. Undoing both gives
 back the state before the script's group, and redoing both the state after it, also for what both changed, in
 either order (e.g. a parameter that both set, a node that one created and the other destroyed, also inside a

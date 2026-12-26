@@ -966,7 +966,9 @@ inform the user of various information, warnings or errors.
 
     Undoing restores, for each parameter, its values, keyframes, expressions and links as they were
     before the group, unless the parameter was changed after the group (e.g. in its settings panel, whose
-    undo stack is another one): it then keeps its value. Redo does the same the other way round.
+    undo stack is another one): it then keeps its value. Likewise for the connections: undoing restores
+    the inputs that the group connected or disconnected, unless one was changed after the group, and
+    keeps the other inputs of the node as they are. Redo does the same the other way round.
 
     Not recorded: the changes that a plug-in makes by itself in reaction to an edit (e.g. a Read node's
     format after its file name changes), which happen again or not when the edit is undone or redone;

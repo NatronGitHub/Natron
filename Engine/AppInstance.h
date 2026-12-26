@@ -390,7 +390,8 @@ public:
     // The knobs that a script (or a load) set, with what it set (KnobSetByScriptEnum bits)
     typedef std::map<KnobIWPtr, int, std::owner_less<KnobIWPtr> > KnobsSetByScript;
 
-    void recordInputsForUndoGroup(const NodePtr& node);
+    // before the change of the input inputNumber of node (-1: any of its inputs)
+    void recordInputsForUndoGroup(const NodePtr& node, int inputNumber);
     void recordNodeCreatedForUndoGroup(const NodePtr& node);
     bool deleteNodeInUndoGroup(const NodePtr& node, bool autoReconnect);
 
