@@ -53,6 +53,8 @@ expect "collect linux: SOURCES.txt points to the copy on GitHub" "$tmp/linux-SOU
 expect "collect linux: and names its assets" "$tmp/linux-SOURCES.txt" "^Natron-$commit-SOURCES-MANIFEST-linux-x86_64\.txt; the upstream source archives on$"
 expect "collect linux: and the release of a release's sources" "$tmp/linux-SOURCES.txt" "^\(for a package of a release vX\.Y\.Z: on the release sources-vX\.Y\.Z,$"
 # an unpublished package (a workflow artifact): a test build whose source is its commit, said first
+expect "collect linux: the plug-ins' upstream files (plugin_upstream)" "$tmp/linux/SOURCES-MANIFEST.txt" "^file	pocketfft/[0-9a-f]{40}/pocketfft_hdronly\.h	[0-9a-f]{64}	https://"
+if grep -q '^file	vcpkg/' "$tmp/linux/SOURCES-MANIFEST.txt"; then fail "collect linux: openfx-gmic's vcpkg archives listed (not mirrored)"; else pass "collect linux: no vcpkg archive of openfx-gmic (referenced by its URL)"; fi
 expect "collect linux: an unpublished package is a test build" "$tmp/linux-SOURCES.txt" "^test build, not distributed: its source is the commit$"
 if [ "$(sed -n 4p "$tmp/linux-SOURCES.txt")" = "If this package is not an asset of a release of NatronGitHub/Natron" ] &&
     [ "$(sed -n 8p "$tmp/linux-SOURCES.txt")" = "$commit of https://github.com/NatronGitHub/Natron," ]; then
@@ -498,20 +500,21 @@ if [ "$(grep -c '^file' "$out/SOURCES-MANIFEST.txt")" = 1 ]; then pass "collect 
 expect "collect -i: SOURCES.txt names the plug-in's bundle" "$tmp/plugin-linux.SOURCES.txt" "^openfx-io \(development build\), commit $pc, linux-x86_64 bundle:$"
 expect "collect -i: SOURCES.txt points to the plug-in's folder" "$tmp/plugin-linux.SOURCES.txt" "^  https://sourceforge\.net/projects/natron/files/Third_Party/Sources/openfx-io-$pc/$"
 expect "collect -i: the plug-in's source archive" "$tmp/plugin-linux.SOURCES.txt" "^      openfx-io at this commit, with its submodules and build scripts$"
-expect "collect -i: Natron's build scripts" "$tmp/plugin-linux.SOURCES.txt" "^bundled them are the git/Natron-<commit>\.tar\.xz that it lists\.$"
+expect "collect -i: Natron's build scripts" "$tmp/plugin-linux.SOURCES.txt" "^source Natron\.$"
 expect "collect -i: Natron's canonical URL" "$out/SOURCES-MANIFEST.txt" "^git	Natron	https://github\.com/NatronGitHub/Natron	$commit$"
 # GitHub first (the plug-in repository's own releases, which its job uploads with the bundle), then
 # SourceForge
 f=$tmp/plugin-linux.SOURCES.txt
-expect "collect -i: SOURCES.txt names GitHub and SourceForge" "$f" "^bundle is available, at no charge, from GitHub and from SourceForge \(GPL-3\.0$"
+expect "collect -i: SOURCES.txt names GitHub, SourceForge and the distributions" "$f" "^bundle is available, at no charge, from GitHub and from SourceForge, and a$"
 expect "collect -i: the plug-in repository's natron-sources release" "$f" "^  https://github\.com/NatronGitHub/openfx-io/releases/tag/natron-sources$"
 expect "collect -i: the manifest's asset name" "$f" "^  openfx-io-$pc-SOURCES-MANIFEST-linux-x86_64\.txt$"
-expect "collect -i: the plug-in repository's upstream releases" "$f" "^https://github\.com/NatronGitHub/openfx-io/releases, each one named after its$"
-expect "collect -i: the manifest's name on SourceForge" "$f" "^\(the last one named SOURCES-MANIFEST-linux-x86_64\.txt there\), and the$"
+expect "collect -i: Natron's mirrors for the upstream files" "$f" "^and on the releases natron-sources-upstream-1, -2, \.\.\. of$"
+expect "collect -i: the manifest's name on SourceForge" "$f" "^\(the last one named SOURCES-MANIFEST-linux-x86_64\.txt there\)\.$"
+expect "collect -i: a distribution's source packages at their URLs" "$f" "^there\. A source package of a Linux distribution \(Ubuntu, Debian\), and an$"
 gl=$(grep -n "^  https://github\.com/NatronGitHub/openfx-io/releases/tag/natron-sources$" "$f" | cut -d: -f1)
 sl=$(grep -n "^  https://sourceforge\.net/projects/natron/files/Third_Party/Sources/openfx-io-$pc/$" "$f" | cut -d: -f1)
 if [ -n "$gl" ] && [ -n "$sl" ] && [ "$gl" -lt "$sl" ]; then pass "collect -i: GitHub first, SourceForge second"; else fail "collect -i: the order of the copies" "$(cat "$f")"; fi
-if grep -q -e "NatronGitHub/Natron/releases" -e "sources-vX" "$f"; then fail "collect -i: Natron's releases named" "$(cat "$f")"; else pass "collect -i: only the plug-in repository's releases"; fi
+if grep -q -e "NatronGitHub/openfx-io/releases/tag/natron-sources-upstream" -e "openfx-io/releases, each" -e "sources-vX" "$f"; then fail "collect -i: the plug-in repository's upstream releases named" "$(cat "$f")"; else pass "collect -i: no upstream release of the plug-in repository"; fi
 # (a plug-in bundle: its own repository's workflows; an SDK archive: also published as the Linux
 # SDK image, which is no test build)
 if [ -s "$tmp/plugin-linux.SOURCES.txt" ] && ! grep -q "test build" "$tmp/plugin-linux.SOURCES.txt"; then pass "collect -i: no test-build paragraph"; else fail "collect -i: a test-build paragraph"; fi
@@ -538,17 +541,70 @@ echo dll > "$tmp/msvc/Win64/vcomp140.dll"; echo dll > "$tmp/msvc/Win64/libfoo.dl
 # (an executable plug-in binary, as on Linux and macOS: not a library)
 echo ofx > "$tmp/msvc/Win64/GMIC.ofx"; chmod +x "$tmp/msvc/Win64/GMIC.ofx"
 # (the last line without a final newline; URLs separated by spaces; a size)
-printf '# the G'"'"'MIC release\ngmic_4.1.1.tar.gz\t%s\thttps://gmic.eu/files/source/gmic_4.1.1.tar.gz https://distfiles.example/gmic_4.1.1.tar.gz\n\npocketfft/2b80f5e8/pocketfft_hdronly.h\t%s\thttps://raw.example/p.h\t123' "$(printf '%064d' 2)" "$(printf '%064d' 3)" > "$tmp/extra.txt"
+# (files of plugin_upstream, by their path and sha256)
+gsha=75edac80b2ea682612fb59f746f27a699e63ea478a0ab4cc35548922508a53cc
+pp=pocketfft/2b80f5e8f323e5c5f5aa8f4f579265d9c364728d/pocketfft_hdronly.h psha=c24d4e4ad1bc3a4b58fe658b90f3675588d5cb73787fb728e439fa1135c1fe5d
+printf '# the G'"'"'MIC release\ngmic_4.1.1.tar.gz\t%s\thttps://gmic.eu/files/source/gmic_4.1.1.tar.gz https://distfiles.example/gmic_4.1.1.tar.gz\n\n%s\t%s\thttps://raw.example/p.h\t123' "$gsha" "$pp" "$psha" > "$tmp/extra.txt"
 out=$tmp/plugin-msvc
 "$script" collect -N -p windows -a x86_64 -n "$root" -i "openfx-gmic-$pc" -f "$tmp/extra.txt" -x '^vcomp140\.dll$' -o "$out" -s "$tmp/plugin-msvc.txt" "$tmp/msvc" > "$tmp/log" 2>&1 ||
     fail "collect -N" "$(cat "$tmp/log")"
 expect "collect -N: a library unmapped" "$out/SOURCES-MANIFEST.txt" "^unmapped	$tmp/msvc/Win64/libfoo\.dll$"
 expect "collect -N: a library in capitals unmapped" "$out/SOURCES-MANIFEST.txt" "^unmapped	$tmp/msvc/Win64/LIBBAR\.DLL$"
-expect "collect -N: SOURCES.txt, Natron built none of its libraries" "$tmp/plugin-msvc.txt" "^of each one; the scripts of Natron that it was bundled with$"
+expect "collect -N: SOURCES.txt, Natron built none of its libraries" "$tmp/plugin-msvc.txt" "^The scripts of Natron that it was bundled with are the git source Natron\.$"
 if [ -e "$out/.owned" ] || [ "$(ls -A "$out" | sort | tr '\n' ' ')" != "SOURCES-MANIFEST.txt SOURCES.txt " ]; then fail "collect -N: other files in the sources" "$(ls -A "$out")"; else pass "collect -N: only the manifest and SOURCES.txt in the sources"; fi
 expect "collect -N: -x, a library that needs no source" "$out/SOURCES-MANIFEST.txt" "^nosource	$tmp/msvc/Win64/vcomp140\.dll$"
-expect "collect -f: a tarball, two URLs" "$out/SOURCES-MANIFEST.txt" "^file	gmic_4\.1\.1\.tar\.gz	0{63}2	https://gmic\.eu/files/source/gmic_4\.1\.1\.tar\.gz https://distfiles\.example/gmic_4\.1\.1\.tar\.gz$"
-expect "collect -f: a file in a folder, with its size, on a last line without a newline" "$out/SOURCES-MANIFEST.txt" "^file	pocketfft/2b80f5e8/pocketfft_hdronly\.h	0{63}3	https://raw\.example/p\.h	123$"
+expect "collect -f: a tarball, two URLs" "$out/SOURCES-MANIFEST.txt" "^file	gmic_4\.1\.1\.tar\.gz	$gsha	https://gmic\.eu/files/source/gmic_4\.1\.1\.tar\.gz https://distfiles\.example/gmic_4\.1\.1\.tar\.gz$"
+expect "collect -f: a file in a folder, with its size, on a last line without a newline" "$out/SOURCES-MANIFEST.txt" "^file	$pp	$psha	https://raw\.example/p\.h	123$"
+printf 'ffmpeg_7.0.orig.tar.xz\t%s\thttp://archive.ubuntu.com/ubuntu/pool/universe/f/ffmpeg/ffmpeg_7.0.orig.tar.xz https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/ffmpeg/7.0/ffmpeg_7.0.orig.tar.xz\n' "$(printf '%064d' 7)" > "$tmp/deb.txt"
+"$script" collect -N -p linux -a x86_64 -n "$root" -i "openfx-io-$pc" -f "$tmp/deb.txt" -o "$tmp/plugin-deb" -s "$tmp/plugin-deb.txt" > "$tmp/log" 2>&1 ||
+    fail "collect -i: a distribution's source package" "$(cat "$tmp/log")"
+expect "collect -i: a distribution's source package, not on Natron's mirrors" "$tmp/plugin-deb/SOURCES-MANIFEST.txt" "^file	ffmpeg_7\.0\.orig\.tar\.xz	0{63}7	http://archive\.ubuntu\.com/"
+# a plug-in's sparse Natron checkout (source-archive.sh alone): the check needs nothing else;
+# openfx-gmic's -f files: G'MIC's and pocketfft's on Natron's mirrors, its Linux static zlib and
+# libpng and its vcpkg archives at their upstream URLs (plugin_urls)
+mkdir -p "$tmp/sparse/tools/license"; cp "$script" "$tmp/sparse/tools/license/"
+printf '%s\t%s\t%s\n' \
+    gmic_4.1.1.tar.gz "$gsha" https://github.com/GreycLab/gmic/releases/download/v.4.1.1/gmic_4.1.1.tar.gz \
+    "$pp" "$psha" "https://raw.githubusercontent.com/mreineck/pocketfft/2b80f5e8f323e5c5f5aa8f4f579265d9c364728d/pocketfft_hdronly.h" \
+    zlib-1.3.1.tar.gz 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23 https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz \
+    libpng-1.6.59.tar.xz d80dd2a38a37f803cb9b6ac7b14bd6e74ddc3b654780a8380bdf93523fdb4389 https://download.sourceforge.net/libpng/libpng-1.6.59.tar.xz \
+    vcpkg/madler-zlib-v1.3.2.tar.gz b99a0b86c0ba9360ec7e78c4f1e43b1cbdf1e6936c8fa0f6835c0cd694a495a1 https://github.com/madler/zlib/archive/v1.3.2.tar.gz \
+    vcpkg/pnggroup-libpng-v1.6.59.tar.gz 2540302a1844ad2b2b501977abecfa850f265f97b78f065a712ab4074a89f5b5 https://github.com/pnggroup/libpng/archive/v1.6.59.tar.gz \
+    > "$tmp/gmic-files.txt"
+s=0; "$tmp/sparse/tools/license/source-archive.sh" collect -N -p linux -a x86_64 -n "$tmp/sparse" -c "$commit" -i "openfx-gmic-$pc" -f "$tmp/gmic-files.txt" -o "$tmp/plugin-sparse" -s "$tmp/plugin-sparse.txt" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ]; then pass "collect -i: a sparse Natron checkout, source-archive.sh alone"; else fail "collect -i sparse: status $s" "$(cat "$tmp/log")"; fi
+# (a listed file of another content: both checksums)
+printf 'gmic_4.1.1.tar.gz\t%s\thttps://gmic.eu/files/source/gmic_4.1.1.tar.gz\n' "$(printf '%064d' 9)" > "$tmp/gmic-other.txt"
+s=0; "$tmp/sparse/tools/license/source-archive.sh" collect -N -p linux -a x86_64 -n "$tmp/sparse" -c "$commit" -i "openfx-gmic-$pc" -f "$tmp/gmic-other.txt" -o "$tmp/plugin-sparse2" -s "$tmp/plugin-sparse2.txt" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "^not on Natron's mirrors: gmic_4\.1\.1\.tar\.gz (sha256 0\{63\}9, plugin_upstream has $gsha)$" "$tmp/log"; then
+    pass "collect -i: a listed file of another sha256 fails, with both checksums"
+else
+    fail "collect -i: a listed file of another sha256: status $s" "$(cat "$tmp/log")"
+fi
+# (openfx-misc's OSMesa tarballs: those that the checkout's pkg/osmesa.sh pins)
+mkdir -p "$tmp/sparse/tools/jenkins/include/scripts/pkg"; cp "$root/tools/jenkins/include/scripts/pkg/osmesa.sh" "$tmp/sparse/tools/jenkins/include/scripts/pkg/"
+awk -F'\t' '$1 == "file" && $2 ~ /^(mesa|glu|llvm-project)-/ { print $2 "\t" $3 "\t" $4 }' "$tmp/linux/SOURCES-MANIFEST.txt" > "$tmp/osmesa-files.txt"
+s=0; "$tmp/sparse/tools/license/source-archive.sh" collect -N -p windows -a x86_64 -n "$tmp/sparse" -c "$commit" -i "openfx-misc-$pc" -f "$tmp/osmesa-files.txt" -o "$tmp/plugin-sparse" -s "$tmp/plugin-sparse.txt" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && [ "$(wc -l < "$tmp/osmesa-files.txt" | tr -d ' ')" = 3 ]; then pass "collect -i: the OSMesa tarballs of pkg/osmesa.sh"; else fail "collect -i osmesa: status $s" "$(cat "$tmp/log")"; fi
+# (every URL must be on plugin_urls' servers: not a mixed list, a look-alike host or a ".." segment)
+printf '%s\t%s\t%s\n' zm-1.0.tar.gz "$(printf '%064d' 10)" "https://github.com/madler/zlib/releases/download/v1.0/zm-1.0.tar.gz https://example.org/zm-1.0.tar.gz" \
+    zh-1.0.tar.gz "$(printf '%064d' 11)" https://github.com.example.org/madler/zlib/releases/download/v1.0/zh-1.0.tar.gz \
+    zd-1.0.tar.gz "$(printf '%064d' 12)" https://github.com/madler/zlib/../../example/x/archive/zd-1.0.tar.gz \
+    zok-1.0.tar.gz "$(printf '%064d' 13)" https://github.com/madler/zlib/archive/v1.0.tar.gz > "$tmp/urls.txt"
+s=0; "$script" collect -N -p linux -a x86_64 -n "$root" -i "openfx-gmic-$pc" -f "$tmp/urls.txt" -o "$tmp/plugin-urls" -s "$tmp/plugin-urls.txt" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && [ "$(grep -c "^not on Natron's mirrors: " "$tmp/log")" = 3 ] && grep -q ": zm-1\.0\.tar\.gz$" "$tmp/log" &&
+    grep -q ": zh-1\.0\.tar\.gz$" "$tmp/log" && grep -q ": zd-1\.0\.tar\.gz$" "$tmp/log"; then
+    pass "collect -i: a mixed URL list, a look-alike host and a .. segment fail; zlib's archive passes"
+else
+    fail "collect -i: plugin_urls: status $s" "$(cat "$tmp/log")"
+fi
+printf 'zz-1.0.tar.gz\t%s\thttps://example.org/zz-1.0.tar.gz\n' "$(printf '%064d' 8)" > "$tmp/other.txt"
+s=0; "$script" collect -N -p linux -a x86_64 -n "$root" -i "openfx-io-$pc" -f "$tmp/other.txt" -o "$tmp/plugin-other" -s "$tmp/plugin-other.txt" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "^not on Natron's mirrors: zz-1\.0\.tar\.gz$" "$tmp/log" && grep -q "add the files above to plugin_upstream" "$tmp/log"; then
+    pass "collect -i: a file of no known location fails, naming it and the list"
+else
+    fail "collect -i: a file of no known location: status $s" "$(cat "$tmp/log")"
+fi
 "$script" collect -N -p linux -a x86_64 -n "$root" -i "openfx-misc-$pc" -o "$tmp/plugin-nodir" -s "$tmp/plugin-nodir.txt" > "$tmp/log" 2>&1 ||
     fail "collect -N without a bundled directory" "$(cat "$tmp/log")"
 if [ -s "$tmp/plugin-nodir/SOURCES-MANIFEST.txt" ] && ! grep -q '^unmapped' "$tmp/plugin-nodir/SOURCES-MANIFEST.txt"; then pass "collect -N without a bundled directory"; else fail "collect -N without a bundled directory: manifest"; fi
@@ -691,9 +747,11 @@ EOF
 chmod +x "$tmp/bin-sftp/sftp"
 # (mirror_listing alone, from the script)
 listing_of() {
-    PATH="$tmp/bin-sftp:$PATH" bash -c 'set -euo pipefail; die() { echo "Error: $*" >&2; exit 1; }
+    # (the sed program as an argument: bash 3.2 drops the braces of "/^f() {/,/^}/p" inside "$(...)")
+    # shellcheck disable=SC2016 # (the inner shell expands them)
+    PATH="$tmp/bin-sftp:$PATH" "$BASH" -c 'set -euo pipefail; die() { echo "Error: $*" >&2; exit 1; }
         SF_HOST=frs.sourceforge.net SF_DIR=/home/frs/project/natron/Third_Party/Sources
-        eval "$(sed -n "/^mirror_listing() {/,/^}/p" "$1")"; mirror_listing u "" "$2"' _ "$script" "$1"
+        eval "$(sed -n "$3" "$1")"; mirror_listing u "" "$2"' _ "$script" "$1" '/^mirror_listing() {/,/^}/p'
 }
 (cd "$mirror" && find . -type f | sed 's|^\./||' | while IFS= read -r f; do echo "$(wc -c < "$f" | tr -d ' ') $f"; done) | sort > "$tmp/sf-expected"
 rm -f "$tmp/sftp-calls"
@@ -816,15 +874,25 @@ git init -q "$tmp/plug" && echo plug > "$tmp/plug/p.txt" && git -C "$tmp/plug" a
     git -C "$tmp/plug" -c user.name=t -c user.email=t@t commit -q -m p
 plc=$(git -C "$tmp/plug" rev-parse HEAD)
 manifest "$tmp/m9" linux-x86_64 "openfx-io-$plc" "$(printf 'git\tNatron\t%s\t%s' "$tmp/nat" "$c")"
-s=0; "$script" stage -n "$tmp/plug" -o "$tmp/st9" -L "$tmp/listing" "$tmp/m9" > "$tmp/log" 2>&1 || s=$?
+# (a plug-in bundle's upstream files are not copied to SourceForge either: its folder only)
+manifest "$tmp/m9u" linux-x86_64 "openfx-io-$plc" "$(printf 'git\tNatron\t%s\t%s' "$tmp/nat" "$c")" \
+    "$(printf 'file\tone.tar.gz\t%s\thttp://archive.ubuntu.com/ubuntu/pool/one.tar.gz' "$(sha "$tmp/up/one.tar.gz")")"
+s=0; "$script" stage -n "$tmp/plug" -o "$tmp/st9" -L "$tmp/listing" "$tmp/m9u" > "$tmp/log" 2>&1 || s=$?
 top=$tmp/st9/Third_Party/Sources
 if [ "$s" = 0 ] && [ -s "$top/openfx-io-$plc/openfx-io-$plc-src.tar.xz" ] && [ -s "$top/openfx-io-$plc/SOURCES-MANIFEST-linux-x86_64.txt" ]; then
     tar -tJf "$top/openfx-io-$plc/openfx-io-$plc-src.tar.xz" > "$tmp/plug-list"
     expect "stage -i: the plug-in with its submodules" "$tmp/plug-list" "^openfx-io-$plc/SupportExt/s\.txt$"
-    expect "stage -i: Natron's tree, a git source" "$tmp/st9/upload-upstream.txt" "^git/Natron-$c\.tar\.xz$"
+    if [ ! -s "$tmp/st9/upload-upstream.txt" ] && [ "$(cd "$top" && find . -type f | grep -vc "^\./openfx-io-$plc/")" = 0 ]; then
+        pass "stage -i: the plug-in's folder only, no upstream file or git archive"
+    else
+        fail "stage -i: upstream files staged" "$(cat "$tmp/st9/upload-upstream.txt")" "$(cd "$top" && find . -type f)"
+    fi
+    expect "stage -i: the manifest keeps its upstream files" "$top/openfx-io-$plc/SOURCES-MANIFEST-linux-x86_64.txt" "^file	one\.tar\.gz	"
 else
     fail "stage -i: status $s" "$(cat "$tmp/log")" "$(find "$top" 2> /dev/null)"
 fi
+(cd "$top" && find . -type f | sed 's|^\./||' | while read -r f; do echo "$(wc -c < "$f" | tr -d ' ') $f"; done) > "$tmp/listing9"
+if "$script" check -L "$tmp/listing9" "$tmp/m9u" > "$tmp/log" 2>&1; then pass "check -i: the folder alone is enough"; else fail "check -i" "$(cat "$tmp/log")"; fi
 
 # --- the Linux SDK image (tools/docker/natron-sdk-rockylinux/build.sh, PREPARE_ONLY=1, on a copy of
 # the tracked files it uses, committed): the SDK's SOURCES.txt at the root of SDK_HOME, where the
@@ -1302,26 +1370,43 @@ s=0; "$script" prune -G "not-a-commit" > "$tmp/log" 2>&1 || s=$?
 if [ "$s" = 1 ]; then pass "prune -G: refuses a bad commit list"; else fail "prune -G bad commit: status $s"; fi
 
 # --- a plug-in repository's bundles on its own releases (-R, else GITHUB_REPOSITORY): its
-# folder on its natron-sources, its upstream files on its natron-sources-upstream-<N>, nothing on
+# folder on its natron-sources, no upstream file (Natron's mirrors have them), nothing on
 # Natron's; the folder's repository checked; prune -G on its releases, with the commits that
 # published reads there
 export GH_FAKE_REPOS=$tmp/repos
 io=$GH_FAKE_REPOS/NatronGitHub/openfx-io
 nr=$GH_FAKE_REPOS/NatronGitHub/Natron
 s=0; "$script" publish -R NatronGitHub/openfx-io -n "$tmp/plug" "$tmp/m9" > "$tmp/log" 2>&1 || s=$?
-if [ "$s" = 0 ] && grep -q "every source of the manifests is on GitHub" "$tmp/log"; then pass "publish -R: staged, uploaded and checked"; else fail "publish -R: status $s" "$(cat "$tmp/log")"; fi
+if [ "$s" = 0 ] && grep -q "^the folder of each bundle is on GitHub (no Natron manifest: " "$tmp/log" && ! grep -q "every source" "$tmp/log"; then pass "publish -R: staged, uploaded and checked (the folder only, said so)"; else fail "publish -R: status $s" "$(cat "$tmp/log")"; fi
 for a in "natron-sources/openfx-io-$plc-src.tar.xz" "natron-sources/openfx-io-$plc-sources-linux-x86_64.tar.xz" \
-    "natron-sources/openfx-io-$plc-SOURCES-MANIFEST-linux-x86_64.txt" "$u/git+2FNatron-$c.tar.xz"; do
+    "natron-sources/openfx-io-$plc-SOURCES-MANIFEST-linux-x86_64.txt"; do
     if [ -s "$io/$a" ]; then pass "publish -R: openfx-io's $a"; else fail "publish -R: no $a on openfx-io" "$(cd "$GH_FAKE_REPOS" && find . -type f)"; fi
 done
 tar -tJf "$io/natron-sources/openfx-io-$plc-src.tar.xz" > "$tmp/plug-list"
 expect "publish -R: the plug-in with its submodules" "$tmp/plug-list" "^openfx-io-$plc/SupportExt/s\.txt$"
 if [ ! -e "$nr" ]; then pass "publish -R: nothing on Natron's releases"; else fail "publish -R: Natron's releases touched" "$(find "$nr")"; fi
+if [ ! -e "$io/$u" ] && ! grep -q "$u" "$io.log"; then pass "publish -R: no upstream file uploaded"; else fail "publish -R: an upstream release" "$(cat "$io.log")"; fi
 if grep -q "The corresponding source of the bundles of openfx-io" "$tmp/log" || grep -q "^natron-sources create$" "$io.log"; then
     pass "publish -R: the plug-in repository's releases created there"
 else
     fail "publish -R: releases" "$(cat "$io.log")"
 fi
+# (an upstream file of the list, an MSYS2 one, a distribution's source package: not uploaded either)
+manifest "$tmp/m10" windows-x86_64 "openfx-io-$plc" \
+    "$(printf 'file\tgmic_4.1.1.tar.gz\t%s\thttps://gmic.eu/files/source/gmic_4.1.1.tar.gz\t20859822' "$gsha")" \
+    "$(printf 'file\tMSYS2/x.src.tar.zst\t-\thttps://repo.msys2.org/mingw/sources/x.src.tar.zst')" \
+    "$(printf 'file\tdeb_1.orig.tar.xz\t%s\thttps://deb.debian.org/debian/pool/main/d/deb/deb_1.orig.tar.xz' "$(printf '%064d' 7)")"
+: > "$io.log"
+s=0; "$script" publish -R NatronGitHub/openfx-io -n "$tmp/plug" "$tmp/m10" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && grep -q "^natron-sources upload openfx-io-$plc-SOURCES-MANIFEST-windows-x86_64\.txt$" "$io.log" && ! grep -q -e "$u" -e gmic -e deb_1 "$io.log"; then
+    pass "publish -R: the files of Natron's mirrors and a distribution's, not uploaded"
+else
+    fail "publish -R m10: status $s" "$(cat "$tmp/log")" "$(cat "$io.log")"
+fi
+: > "$io.log"
+mkdir -p "$tmp/t-up/x"; echo x > "$tmp/t-up/x/a.tar.gz"
+s=0; "$script" upload -R NatronGitHub/openfx-io "$tmp/t-up" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && [ ! -s "$io.log" ] && grep -q "take no upstream file" "$tmp/log"; then pass "upload -R: an upstream file refused on a plug-in repository"; else fail "upload -R upstream: status $s" "$(cat "$tmp/log")"; fi
 # (stage -G -R: the upload command it prints has the -R)
 s=0; "$script" stage -G -R NatronGitHub/openfx-io -n "$tmp/plug" -o "$tmp/st-io" "$tmp/m9" > "$tmp/log" 2>&1 || s=$?
 if [ "$s" = 0 ] && grep -q "Upload it with: .* upload -R NatronGitHub/openfx-io $tmp/st-io/Third_Party/Sources$" "$tmp/log"; then
@@ -1373,7 +1458,8 @@ echo x > "$io/Natron-2.5.0/openfx-io-Windows.zip"
 echo "$d3" > "$io.tags/Natron-2.5.0"
 echo "$d3" > "$io.tags/natron_testing"
 touch "$io/draft-x.draft"; echo x > "$io/draft-x/openfx-io-draft-20261201-9999999.zip"
-echo x > "$io/$u/foo-20240101-7777777.tar.gz"
+# (an upstream release from before, as openfx-misc's: never read as a bundle's)
+mkdir -p "$io/$u"; echo x > "$io/$u/foo-20240101-7777777.tar.gz"
 s=0; "$script" published -R NatronGitHub/openfx-io > "$tmp/published" 2> "$tmp/log" || s=$?
 printf '%s\n' "$d1" "$d2" "$d3" 9999999 abcdef1 | sort > "$tmp/published.expected"
 if [ "$s" = 0 ] && cmp -s "$tmp/published" "$tmp/published.expected"; then
@@ -1415,6 +1501,7 @@ if [ "$s" = 0 ] && grep -qx "natron-sources delete openfx-io-$old-src.tar.xz" "$
 else
     fail "prune -G -R: status $s" "$(cat "$tmp/log")" "$(cat "$io.log")"
 fi
+if [ -s "$io/$u/foo-20240101-7777777.tar.gz" ] && ! grep -q "^$u " "$io.log"; then pass "prune -G -R: an upstream release from before untouched"; else fail "prune -G -R: the upstream release" "$(cat "$io.log")"; fi
 if [ -s "$io/natron-sources/openfx-misc-$old-src.tar.xz" ] && ! grep -q openfx-misc "$io.log"; then
     pass "prune -G -R: another repository's folder kept"
 else

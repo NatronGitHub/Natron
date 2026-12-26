@@ -85,8 +85,9 @@ Rules
   stays on the mirror as long as the package (or an SDK built from the same
   sources) is distributed: no file that the manifest of a kept
   ``Natron-<commit>`` or ``<repo>-<commit>`` folder lists may be on a deletion
-  list (the ``git/Natron-<commit>.tar.xz`` of the plug-in bundles included) (see "The
-  corresponding source of the packages" below).
+  list, nor an upstream file that a published plug-in bundle points to on
+  the mirror (see "The corresponding source of the packages" and "The
+  plug-in repositories' bundles" below).
 - **No GPL-2.0-only or LGPL-2.1-only library without its source next to the
   binaries.** The source on SourceForge is enough because the packages are
   conveyed under GPL-3.0 (see below). A library under GPL-2.0 only, or under
@@ -295,8 +296,8 @@ Layout, under ``Third_Party/Sources``:
 
 The copy on GitHub has the same files, as release assets of
 ``NatronGitHub/Natron``; a plug-in repository's ``<repo>-<commit>/`` folders
-and the upstream files that their manifests list are assets of that
-repository's own releases, under the same names (see "The plug-in
+are assets of that repository's own releases, under the same names, and the
+upstream files that their manifests list are Natron's (see "The plug-in
 repositories' bundles" below). A release asset has a flat name, under 2 GiB, and a
 release holds up to 1000 assets (GitHub's
 `About releases <https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases>`_),
@@ -711,6 +712,71 @@ already has, before it strips and zips the bundle:
   own): the rules above, which allow the source on SourceForge, hold for the
   bundles only then.
 
+A plug-in repository's bundles copy no upstream file. Their ``SOURCES.txt``
+says that a source package of a Linux distribution, and an archive of zlib
+or libpng, are at the URLs that the manifest gives, that a git source is in
+its repository at its commit, and that every other upstream archive of the
+manifest is on Natron's mirrors (SourceForge and the
+``natron-sources-upstream-<N>`` releases of NatronGitHub/Natron) under the
+path that the manifest gives. Their manifests come from these sources:
+
+- the files of Natron's SDK: those of the ``-K`` SDK, the MacPorts ports and
+  MSYS2 packages that own the bundled libraries, and the OSMesa tarballs of
+  ``-M``.
+  Natron's mirrors have a MacPorts or MSYS2 file only if a Natron package
+  of the same version listed it: true when the plug-in builds with the SDK
+  of its Natron pin and Natron has published a package with it, but not
+  always for a bundle built on a rolling MSYS2 (openfx-io's and
+  openfx-arena's Windows builds install MSYS2's packages of the week), whose
+  package may be newer than Natron's last one;
+- the ``-f`` files that the plug-in's build downloads. ``collect -i`` fails
+  unless each one is in ``plugin_upstream``, a list in ``source-archive.sh``
+  of the upstream files that the plug-ins build from and that Natron's SDK
+  doesn't have (G'MIC's tarball, CImg's headers and pocketfft's header), or
+  in the OSMesa pins of the Natron tree, by its path and sha256 (a listed
+  path with another sha256 is reported with both), or unless every one of
+  its URLs is in ``plugin_urls``, the upstream servers that keep their
+  releases: Ubuntu's, Debian's and Launchpad's for a distribution's source
+  packages, and zlib's and libpng's (``github.com/madler/zlib``,
+  ``github.com/pnggroup/libpng``, ``download.sourceforge.net/libpng``) for
+  openfx-gmic's static zlib and libpng, those of its Linux build and its
+  vcpkg archives; a URL with a ``.`` or ``..`` path segment is refused.
+  Those are
+  referenced by their upstream URLs, not mirrored, as is the vcpkg tree
+  that openfx-gmic gives with ``-g`` (``github.com/microsoft/vcpkg``, at
+  its baseline commit). The check is local, with no network, and needs nothing
+  of the Natron checkout but ``tools/license/source-archive.sh``, and
+  ``tools/jenkins/include/scripts/pkg/osmesa.sh`` for the OSMesa tarballs,
+  so a plug-in's sparse checkout of Natron needs no new path.
+
+Every Natron package lists ``plugin_upstream``'s files in its manifest, so
+that the ``publish`` and ``stage`` that copy Natron's own upstream files
+copy them to both of Natron's mirrors; Natron's packages bundle the
+plug-ins built from G'MIC, CImg and pocketfft (openfx-gmic, openfx-misc and
+openfx-io), so these files are part of their source too (Natron builds
+openfx-gmic against its SDK's zlib and libpng, which are not on this list).
+When a plug-in repository changes one of these pins, its maintainer adds
+the new file to ``plugin_upstream`` first, the old line staying while a
+published bundle points to it.
+
+The order matters, as the source must be available when the bundle is.
+After a change to ``plugin_upstream`` (or the first time), the plug-in
+repository bumps its Natron pin only once Natron's next weekly packages
+have published, which copies the files to GitHub, and the maintainer has
+staged those packages on SourceForge. Until then, openfx-misc keeps its
+``natron-sources-upstream-1``.
+
+This is enough for GPL-3.0 section 6(d), which allows the corresponding
+source on "a different server (operated by you or a third party)", provided
+there are clear directions next to the object code and that "you remain
+obligated to ensure that it is available for as long as needed". Natron's
+mirrors keep the upstream files for as long as a package or bundle lists
+them, so the plug-in repositories need no copy of their own. The sources
+that ``plugin_urls`` accepts, and the git sources, are referenced at their
+upstream servers and repositories, which the maintainer chose to rely on
+instead of a copy; the check accepts them by their URL only, and does not
+check that a URL lasts.
+
 The job that publishes the bundles of a commit (on ``natron_testing``, or on
 a release) first publishes their source on its own repository's releases, as
 Natron's package jobs do, with that repository's ``GITHUB_TOKEN``
@@ -721,14 +787,19 @@ Natron's package jobs do, with that repository's ``GITHUB_TOKEN``
 
 ``-R`` defaults to ``GH_REPO``, then ``GITHUB_REPOSITORY``; without any of
 them, ``publish`` takes only Natron's folders. The ``<repo>-<commit>`` folder
-goes to the repository's ``natron-sources`` release and the upstream files
-that its releases lack to its ``natron-sources-upstream-<N>`` releases, which
-``publish`` creates on the first run. ``publish`` refuses a folder whose
+goes to the repository's ``natron-sources`` release, which ``publish``
+creates on the first run, and nothing else: no upstream file. ``upload``
+refuses an upstream file on a plug-in repository's releases. The
+``natron-sources-upstream-<N>`` releases that a plug-in repository has from
+before (openfx-misc's ``natron-sources-upstream-1``) are never touched by
+``publish``, ``prune -G`` or ``published``: they are deleted by hand, on the
+maintainer's approval, once no published bundle points to them.
+``publish`` refuses a folder whose
 ``<repo>`` is not the repository's name, so that a bundle's source never
 lands on another repository's releases. A failure fails the job before the
 bundles are uploaded. ``prune -G`` only ever deletes the repository's own
-folders. The bundle's ``SOURCES.txt`` names these
-releases first and SourceForge second.
+folders. The bundle's ``SOURCES.txt`` names this
+release first and SourceForge second.
 
 Every repository, Natron included, prunes its ``natron-sources`` release by
 the same rule. A folder on ``natron-sources`` stays while its bundle is
@@ -790,11 +861,14 @@ first)::
    tools/license/source-archive.sh stage -n <openfx-io clone> -o /tmp/src-stage-io \
        -u <user> <the sources/ of each openfx-io bundle>...
 
-It makes ``<repo>-<commit>-src.tar.xz`` (the plug-in repository with its
-submodules), and archives Natron's tree as ``git/Natron-<commit>.tar.xz``,
-for the Natron commit of the bundle's scripts and for its SDK's: a copy of
-a tree that a ``Natron-<commit>-src.tar.xz`` may also hold, which ``prune``
-never deletes (it is an upstream file of the mirror, see "Rules"). A
+It stages the ``<repo>-<commit>/`` folder alone, with
+``<repo>-<commit>-src.tar.xz`` (the plug-in repository with its
+submodules): as on GitHub, it copies no upstream file and no git archive of
+the bundles, whose ``SOURCES.txt`` points to Natron's mirrors, to their
+distribution or to their repository, and ``check`` (``check -G`` in
+``publish`` too) checks only the folder and says so: given only plug-in
+bundles, it reports that it read no Natron manifest, not that every source
+is there. A
 ``<repo>-<commit>/`` folder stays as long as a bundle of that commit is
 published: ``prune`` deletes it otherwise, and never touches a folder
 without a manifest.
