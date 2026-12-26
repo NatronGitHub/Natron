@@ -89,10 +89,20 @@ Most of them are available via a :ref:`parameter<Param>`, e.g.::
 Animating shapes
 ----------------
 
-Don't edit a shape in a render callback (*beforeFrameRender*, *afterFrameRender*...): the renders use the shapes on
-other threads. Animate it before the render instead, with keyframes on its points. The functions that move the points
-take the *time* of the keyframe, and add it if there is none (if auto-keying is enabled on the node, as it is by
-default).
+Edit the shapes on the main thread: in the Script Editor, in a script given to NatronRenderer, or before and between
+the calls to :func:`App.render()<NatronEngine.App.render>`. In a :ref:`render callback<renderCallbacks>`
+(*beforeFrameRender*, *afterFrameRender*...) or a Python thread, the functions that edit them raise
+:class:`RuntimeError` (see :ref:`this list<roto.mainThread>`), since the renders use the shapes on other threads. To
+change a shape during a render, animate it before the render, with keyframes on its points.
+
+The functions that move the points take a *time*. With **Enable Auto-Keying** on (the default; it is a button above the
+Viewer, see :doc:`/guide/compositing-rotopaint`, saved with the node), they set a keyframe of the shape at that time if
+there is none. With it off, they only change an existing keyframe, and do nothing at a frame without one unless
+Ripple Edit is on. With **Enable Ripple Edit** on (it is off by default), they also change the other keyframes, even
+at a frame without one: :func:`movePointByIndex()<NatronEngine.BezierCurve.movePointByIndex>` moves the point by the
+same amount at all the other keyframes, and :func:`setPointAtIndex()<NatronEngine.BezierCurve.setPointAtIndex>` and
+:func:`setFeatherPointAtIndex()<NatronEngine.BezierCurve.setFeatherPointAtIndex>` give it the same position at all of
+them. Python can't read or change these buttons; a new Roto node, as in the examples below, has the defaults.
 
 For example, this makes a square grow into a tall bar::
 
@@ -114,9 +124,11 @@ For example, this makes a square grow into a tall bar::
         bar.setKeyframeInterpolation(time, linear)
 
 :func:`movePointByIndex(index,time,dx,dy)<NatronEngine.BezierCurve.movePointByIndex>` moves a point from its position at
-*time*, and by default its feather point with it. To give the positions themselves, e.g. if a function computes them for
-each frame, use :func:`setPointAtIndex(index,time,x,y,lx,ly,rx,ry)<NatronEngine.BezierCurve.setPointAtIndex>`. It
-doesn't move the feather point, so set that one too with
+*time*, and, with **Enable Feather-Link** on (the default), its feather point with it. Its *dx* and *dy* are
+applied after the shape's transform (below), on the drawn shape. To give the positions themselves, e.g. if a function
+computes them for each frame, use
+:func:`setPointAtIndex(index,time,x,y,lx,ly,rx,ry)<NatronEngine.BezierCurve.setPointAtIndex>`, which takes the
+position before the shape's transform. It doesn't move the feather point, so set that one too with
 :func:`setFeatherPointAtIndex(index,time,x,y,lx,ly,rx,ry)<NatronEngine.BezierCurve.setFeatherPointAtIndex>`::
 
     import math
@@ -129,7 +141,8 @@ doesn't move the feather point, so set that one too with
             bar.setPointAtIndex(index, time, x, y, x, y, x, y)
             bar.setFeatherPointAtIndex(index, time, x, y, x, y, x, y)
 
-To move, rotate or scale a whole shape, animate the parameters of its transform instead::
+To move, rotate or scale a whole shape, animate the parameters of its transform instead (``translate``, ``rotate``,
+``scale`` and ``center``)::
 
     translate = bar.getParam("translate")
     translate.setValueAtTime(0, 1, 0)
