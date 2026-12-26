@@ -76,11 +76,22 @@ else
 fi
 HTTP_PROXY_PORT=8118
 
+# The tart-only layer: what only the tart VMs need, installed on top of the SDK when it is first
+# needed, in the VM that needs it (a clone of the SDK image), never in the SDK itself, which the
+# GitHub runners share. Only with a proxy (PROXY, which tart-common.sh's vm_provision always sets).
+# - privoxy, the HTTP->SOCKS proxy of start_http_proxy: without its default +https_inspection,
+#   which links OpenSSL (privoxy 4.2.0's openssl.c doesn't build against the overlay's OpenSSL 4).
+#   Built from source (no binary archive: GPL-2 with OpenSSL, or a non-default variant).
+tart_layer() {
+    [ -n "$PROXY" ] || return 0
+    command -v privoxy > /dev/null || $PORT install privoxy -https_inspection
+}
+
 # pip can't use a SOCKS proxy (bug in its vendored urllib3), but it handles HTTP proxies:
 # run privoxy on the guest's loopback, forwarding to the SOCKS proxy, for the build scripts' pip.
 start_http_proxy() {
     [ -n "$PROXY" ] || return 0
-    command -v privoxy > /dev/null || { echo "privoxy is missing (run: natron-sdk.sh update tools)"; return 1; }
+    tart_layer
     if ! nc -z 127.0.0.1 $HTTP_PROXY_PORT 2> /dev/null; then
         local socks=${PROXY#*://}
         mkdir -p "$HOME/.privoxy"
@@ -492,11 +503,6 @@ step_tools() {
         texinfo ncdu1 meson ninja help2man unzip tcl expect
     # Google Test for the Tests binary (Tests/CMakeLists.txt; a static library, not in the DMG)
     $PORT install gtest
-    # HTTP->SOCKS proxy for pip in VMs without direct internet access (start_http_proxy), which
-    # only forwards: without its default +https_inspection, which links OpenSSL (privoxy 4.2.0's
-    # openssl.c doesn't build against the overlay's OpenSSL 4). Built from source either way (no
-    # binary archive: GPL-2 with OpenSSL, or a non-default variant); without OpenSSL, it builds.
-    $PORT install privoxy -https_inspection
 }
 
 # pango without X11, like cairo and glib2 (its default +x11, which librsvg's binary archive brings
@@ -1117,20 +1123,16 @@ step_update() {
         $PORT -n upgrade --enforce-variants poppler -boost
     fi
     prune_boosts
-    # privoxy without HTTPS inspection (step_tools), for the images created before, before the
-    # outdated ports are upgraded (an older privoxy would be upgraded with its +https_inspection,
-    # and 4.2.0's openssl.c doesn't build against OpenSSL 4) and before the OpenSSL 3 rebuild
-    # below (which would rebuild it the same way): installing the other variant activates it.
-    # Then the replaced image, and the ports that only the inspection variant pulled in, if
-    # unrequested and unused.
+    # privoxy: part of the tart-only layer (tart_layer), installed on top of the SDK in the VMs
+    # that use it, never in the SDK: uninstall it from the SDKs made before, before the outdated
+    # ports are upgraded (an older privoxy would be upgraded with its +https_inspection, and
+    # 4.2.0's openssl.c doesn't build against OpenSSL 4) and before the OpenSSL 3 rebuild below.
+    # Then the ports that only its HTTPS inspection variant pulled in, if unrequested and unused.
     local pv pleft="" prequested
-    if port -q installed privoxy 2>/dev/null | grep '(active)' | grep -q '+https_inspection'; then
-        echo "===== reinstalling privoxy -https_inspection"
-        $PORT install privoxy -https_inspection
+    if [ -n "$(port -q installed privoxy 2>/dev/null)" ]; then
+        echo "===== uninstalling privoxy (tart-only, installed on top of the SDK by tart_layer)"
+        uninstall_all privoxy
     fi
-    for pv in $(port -q installed privoxy 2>/dev/null | awk '!/\(active\)/ && /\+https_inspection/ {print $2}'); do
-        $PORT -f uninstall privoxy "$pv"
-    done
     prequested=$(port -q echo requested 2>/dev/null | awk '{print $1}') || prequested=""
     for pv in privoxy-pki-bundle apple-pki-bundle sf-pwgen; do
         if [ -n "$(port -q installed "$pv" 2>/dev/null)" ] && ! grep -qx "$pv" <<< "$prequested"; then
