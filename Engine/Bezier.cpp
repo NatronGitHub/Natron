@@ -26,6 +26,7 @@
 #include "Bezier.h"
 
 #include <algorithm> // min, max
+#include <array>
 #include <sstream>
 #include <locale>
 #include <limits>
@@ -743,24 +744,171 @@ recursiveBezier(const Point& p0, const Point& p1, const Point& p2, const Point& 
 }
 #endif // #ifdef ROTO_BEZIER_EVAL_ITERATIVE
 
-// compute nbPointsperSegment points and update the bbox bounding box for the Bezier
-// segment from 'first' to 'last' evaluated at 'time'
-// If nbPointsPerSegment is -1 then it will be automatically computed
+const double Bezier::kSamplingSafeMargin = 65536.;
+
+// the box of the control points of a segment, and of the matching segment of its feather if feather is not null
+static RectD
+controlPointsBox(const Point (&shape)[4],
+                 const Point (*feather)[4])
+{
+    RectD box(shape[0].x, shape[0].y, shape[0].x, shape[0].y);
+
+    for (int i = 0; i < 8; ++i) {
+        if ( (i >= 4) && !feather ) {
+            break;
+        }
+        const Point& p = (i < 4) ? shape[i] : (*feather)[i - 4];
+        box.x1 = std::min(box.x1, p.x);
+        box.x2 = std::max(box.x2, p.x);
+        box.y1 = std::min(box.y1, p.y);
+        box.y2 = std::max(box.y2, p.y);
+    }
+
+    return box;
+}
+
+// whether box is inside window expanded by margin
+static bool
+boxIsWithin(const RectD& box,
+            const RectD& window,
+            double margin)
+{
+    return box.x1 >= window.x1 - margin && box.x2 <= window.x2 + margin &&
+           box.y1 >= window.y1 - margin && box.y2 <= window.y2 + margin;
+}
+
+bool
+Bezier::segmentIsNearWindow(const Point (&shape)[4],
+                            const Point (*feather)[4],
+                            const RectD& window)
+{
+    return boxIsWithin(controlPointsBox(shape, feather), window, kSamplingSafeMargin);
+}
+
+// the halves of the segment p (de Casteljau at t = 1/2)
 static void
-bezierSegmentEval(bool useGuiCurves,
-                  const BezierCP & first,
-                  const BezierCP & last,
-                  double time,
-                  ViewIdx view,
-                  unsigned int mipmapLevel,
-#ifdef ROTO_BEZIER_EVAL_ITERATIVE
-                  int nbPointsPerSegment,
-#else
-                  double errorScale,
-#endif
-                  const Transform::Matrix3x3& transform,
-                  std::list<ParametricPoint >* points, ///< output
-                  RectD* bbox = NULL) ///< input/output (optional)
+halveSegment(const Point (&p)[4],
+             Point (&first)[4],
+             Point (&second)[4])
+{
+    Point p01, p12, p23, p012, p123, mid;
+
+    p01.x = (p[0].x + p[1].x) * 0.5;
+    p01.y = (p[0].y + p[1].y) * 0.5;
+    p12.x = (p[1].x + p[2].x) * 0.5;
+    p12.y = (p[1].y + p[2].y) * 0.5;
+    p23.x = (p[2].x + p[3].x) * 0.5;
+    p23.y = (p[2].y + p[3].y) * 0.5;
+    p012.x = (p01.x + p12.x) * 0.5;
+    p012.y = (p01.y + p12.y) * 0.5;
+    p123.x = (p12.x + p23.x) * 0.5;
+    p123.y = (p12.y + p23.y) * 0.5;
+    mid.x = (p012.x + p123.x) * 0.5;
+    mid.y = (p012.y + p123.y) * 0.5;
+    first[0] = p[0];
+    first[1] = p01;
+    first[2] = p012;
+    first[3] = mid;
+    second[0] = mid;
+    second[1] = p123;
+    second[2] = p23;
+    second[3] = p[3];
+}
+
+static double
+controlPolygonLength(const Point (&p)[4])
+{
+    double length = 0.;
+
+    for (int i = 0; i < 3; ++i) {
+        const double dx = p[i + 1].x - p[i].x;
+        const double dy = p[i + 1].y - p[i].y;
+        length += std::sqrt(dx * dx + dy * dy);
+    }
+
+    return length;
+}
+
+void
+Bezier::sampleSegmentInWindow(const Point (&shape)[4],
+                              const Point (*feather)[4],
+                              double pointsPerPixel,
+                              const RectD& window,
+                              std::vector<double>* parameters)
+{
+    // A piece of the segment, from t0 to t0 + dt: its control points, and those of its feather piece. The pieces are
+    // halved depth first, so that the parameters come out in increasing order.
+    struct Piece
+    {
+        Point shape[4];
+        Point feather[4];
+        double t0, dt;
+        int depth;
+    };
+    // At most 52 halvings: a piece is then 2^-52 long in t, the spacing of the doubles in [0.5, 1), and t0 + dt is still
+    // a parameter after t0. Far before that depth, the control points are a few times the window's size around it
+    // (about 40 halvings bring 4e14 pixels down to 500).
+    const int kMaxDepth = 52;
+    // a visible piece is sampled once its control points are within the size of the window around it: its control
+    // polygon is then at most a few times as long as the window is large
+    const double leafMargin = std::max( window.width(), window.height() );
+    std::vector<Piece> stack(1);
+
+    std::copy(shape, shape + 4, stack[0].shape);
+    if (feather) {
+        std::copy(*feather, *feather + 4, stack[0].feather);
+    }
+    stack[0].t0 = 0.;
+    stack[0].dt = 1.;
+    stack[0].depth = 0;
+    parameters->clear();
+    while ( !stack.empty() ) {
+        const Piece piece = stack.back();
+        stack.pop_back();
+        const RectD box = controlPointsBox( piece.shape, feather ? &piece.feather : NULL );
+        const bool culled = box.x2 < window.x1 || box.x1 > window.x2 || box.y2 < window.y1 || box.y1 > window.y2;
+        if ( culled || (piece.depth >= kMaxDepth) ) {
+            // the chord of the piece, outside window (or, after kMaxDepth halvings, a piece that the parameters can't
+            // place any better)
+            parameters->push_back(piece.t0);
+        } else if ( boxIsWithin(box, window, leafMargin) ) {
+            double length = controlPolygonLength(piece.shape);
+            if (feather) {
+                length = std::max( length, controlPolygonLength(piece.feather) );
+            }
+            const int n = (int)std::max(std::ceil(length * pointsPerPixel), 1.);
+            for (int i = 0; i < n; ++i) {
+                parameters->push_back(piece.t0 + piece.dt * i / n);
+            }
+        } else {
+            Piece first, second;
+            halveSegment(piece.shape, first.shape, second.shape);
+            if (feather) {
+                halveSegment(piece.feather, first.feather, second.feather);
+            }
+            first.dt = second.dt = piece.dt * 0.5;
+            first.t0 = piece.t0;
+            second.t0 = piece.t0 + first.dt;
+            first.depth = second.depth = piece.depth + 1;
+            // the second half is popped after the first one
+            stack.push_back(second);
+            stack.push_back(first);
+        }
+    }
+    parameters->push_back(1.);
+} // Bezier::sampleSegmentInWindow
+
+// The Euclidean images of the control points of the segment from 'first' to 'last' at 'time', in pixels at
+// mipmapLevel. Returns false if one has no finite image (the caller checked controlPointsHaveFiniteImage()).
+static bool
+segmentControlPoints(bool useGuiCurves,
+                     const BezierCP & first,
+                     const BezierCP & last,
+                     double time,
+                     ViewIdx view,
+                     unsigned int mipmapLevel,
+                     const Transform::Matrix3x3& transform,
+                     Point (&pE)[4])
 {
     Transform::Point3D p0M, p1M, p2M, p3M;
 
@@ -779,8 +927,81 @@ bezierSegmentEval(bool useGuiCurves,
         matApply(transform, p0M), matApply(transform, p1M),
         matApply(transform, p2M), matApply(transform, p3M)
     };
-    Point pE[4];
     if ( !segmentToEuclidean(pM, pE) ) {
+        return false;
+    }
+
+    if (mipmapLevel > 0) {
+        int pot = 1 << mipmapLevel;
+        for (int i = 0; i < 4; ++i) {
+            pE[i].x /= pot;
+            pE[i].y /= pot;
+        }
+    }
+
+    return true;
+}
+
+// the points of the segment p at parameters
+static void
+appendSegmentPoints(const Point (&p)[4],
+                    const std::vector<double>& parameters,
+                    std::list<ParametricPoint >* points)
+{
+    Point cur;
+
+    for (double t : parameters) {
+        ParametricPoint pt;
+        pt.t = t;
+        Bezier::bezierPoint(p[0], p[1], p[2], p[3], t, &cur);
+        pt.x = cur.x;
+        pt.y = cur.y;
+        points->push_back(pt);
+    }
+}
+
+// nbPointsPerSegment points of the segment p, at evenly spaced parameters
+static void
+appendEvenlySpacedSegmentPoints(const Point (&p)[4],
+                                int nbPointsPerSegment,
+                                std::list<ParametricPoint >* points)
+{
+    double incr = 1. / (double)(nbPointsPerSegment - 1);
+    Point cur;
+
+    for (int i = 0; i < nbPointsPerSegment; ++i) {
+        ParametricPoint pt;
+        pt.t = incr * i;
+        Bezier::bezierPoint(p[0], p[1], p[2], p[3], pt.t, &cur);
+        pt.x = cur.x;
+        pt.y = cur.y;
+        points->push_back(pt);
+    }
+}
+
+// compute nbPointsperSegment points and update the bbox bounding box for the Bezier
+// segment from 'first' to 'last' evaluated at 'time'
+// If nbPointsPerSegment is -1 then it will be automatically computed, and window (if not null) is the render window
+// (Bezier::evaluateAtTime_DeCasteljau_autoNbPoints())
+static void
+bezierSegmentEval(bool useGuiCurves,
+                  const BezierCP & first,
+                  const BezierCP & last,
+                  double time,
+                  ViewIdx view,
+                  unsigned int mipmapLevel,
+#ifdef ROTO_BEZIER_EVAL_ITERATIVE
+                  int nbPointsPerSegment,
+#else
+                  double errorScale,
+#endif
+                  const Transform::Matrix3x3& transform,
+                  std::list<ParametricPoint >* points, ///< output
+                  RectD* bbox = NULL, ///< input/output (optional)
+                  const RectD* window = NULL)
+{
+    Point pE[4];
+    if ( !segmentControlPoints(useGuiCurves, first, last, time, view, mipmapLevel, transform, pE) ) {
         // the caller checked controlPointsHaveFiniteImage()
         assert(false);
 
@@ -791,24 +1012,20 @@ bezierSegmentEval(bool useGuiCurves,
     Point& p2 = pE[2];
     Point& p3 = pE[3];
 
-
-    if (mipmapLevel > 0) {
-        int pot = 1 << mipmapLevel;
-        p0.x /= pot;
-        p0.y /= pot;
-
-        p1.x /= pot;
-        p1.y /= pot;
-
-        p2.x /= pot;
-        p2.y /= pot;
-
-        p3.x /= pot;
-        p3.y /= pot;
-    }
-
 #ifdef ROTO_BEZIER_EVAL_ITERATIVE
     if (nbPointsPerSegment == -1) {
+        if ( window && !Bezier::segmentIsNearWindow(pE, NULL, *window) ) {
+            // far from the render window (e.g. near the line at infinity of a perspective extra matrix): the points
+            // follow the part of the segment in the window, at the same density as below
+            std::vector<double> parameters;
+            Bezier::sampleSegmentInWindow(pE, NULL, 0.25, *window, &parameters);
+            appendSegmentPoints(pE, parameters, points);
+            if (bbox) {
+                Bezier::bezierPointBboxUpdate(p0,  p1,  p2,  p3, bbox);
+            }
+
+            return;
+        }
         /*
          * Approximate the necessary number of line segments, using http://antigrain.com/research/adaptive_bezier/
          */
@@ -822,33 +1039,16 @@ bezierSegmentEval(bool useGuiCurves,
         double length = std::sqrt(dx1 * dx1 + dy1 * dy1) +
                         std::sqrt(dx2 * dx2 + dy2 * dy2) +
                         std::sqrt(dx3 * dx3 + dy3 * dy3);
-        // At most kMaxPointsPerSegment points, so that the conversion to int can't overflow for a segment that
-        // goes near the line at infinity of a perspective extra matrix. The cap is a stopgap: the usual density
-        // (one point per 4 px of control-polygon length, an upper bound of the arc length) is kept only up to
-        // 4 * kMaxPointsPerSegment px (400 000 px, far beyond any image).
-        // The proper solution (#1954) samples by adaptive subdivision (de Casteljau) with convex-hull culling:
-        // a piece whose control points, taken together with those of its feather piece over the same t range,
-        // have a convex hull entirely outside the render window expanded by the feather distance is replaced by
-        // its chord (and so is the feather piece). The area between each piece and its chord, and every feather
-        // triangle between the two pieces, are then inside that hull, so outside the window: the fill and the
-        // feather of every pixel inside it are unchanged, and the number of points follows the visible length
-        // instead of the total length. Dropping the parts of the segments outside the render window would not
-        // be correct: it opens the closed contour (its winding) and breaks the pairing of the shape and feather
-        // points used by computeTriangles().
+        // Without a render window, at most kMaxPointsPerSegment points, so that the conversion to int can't
+        // overflow for a segment that goes near the line at infinity of a perspective extra matrix: the usual density
+        // (one point per 4 px of control-polygon length, an upper bound of the arc length) is kept up to
+        // 4 * kMaxPointsPerSegment px (400 000 px, far beyond any image). A segment near the render window has fewer
+        // points than that.
         const double kMaxPointsPerSegment = 100000.;
         nbPointsPerSegment = (int)std::min(std::max(length * 0.25, 2.), kMaxPointsPerSegment);
     }
 
-    double incr = 1. / (double)(nbPointsPerSegment - 1);
-    Point cur;
-    for (int i = 0; i < nbPointsPerSegment; ++i) {
-        ParametricPoint p;
-        p.t = incr * i;
-        Bezier::bezierPoint(p0, p1, p2, p3, p.t, &cur);
-        p.x = cur.x;
-        p.y = cur.y;
-        points->push_back(p);
-    }
+    appendEvenlySpacedSegmentPoints(pE, nbPointsPerSegment, points);
 #else
     static const int maxRecursion = 32;
     recursiveBezier(p0, p1, p2, p3, errorScale, maxRecursion, points);
@@ -2645,7 +2845,8 @@ Bezier::deCastelJau(bool isOpenBezier,
                     const Transform::Matrix3x3& transform,
                     std::list<std::list<ParametricPoint> >* points,
                     std::list<ParametricPoint >* pointsSingleList,
-                    RectD* bbox)
+                    RectD* bbox,
+                    const RectD* window)
 {
     assert((points && !pointsSingleList) || (!points && pointsSingleList));
     int zSign = 0;
@@ -2677,7 +2878,7 @@ Bezier::deCastelJau(bool isOpenBezier,
 
         if (points) {
             std::list<ParametricPoint> segmentPoints;
-            bezierSegmentEval(useGuiCurves, *(*it), *(*next), time, ViewIdx(0), mipmapLevel, nBPointsPerSegment, transform, &segmentPoints, bbox);
+            bezierSegmentEval(useGuiCurves, *(*it), *(*next), time, ViewIdx(0), mipmapLevel, nBPointsPerSegment, transform, &segmentPoints, bbox, window);
 
             // If we are a closed bezier or we are not on the last segment, remove the last point so we don't add duplicates
             if (isClosed || !isLastSegment) {
@@ -2688,7 +2889,7 @@ Bezier::deCastelJau(bool isOpenBezier,
             points->push_back(segmentPoints);
         } else {
             assert(pointsSingleList);
-            bezierSegmentEval(useGuiCurves, *(*it), *(*next), time, ViewIdx(0), mipmapLevel, nBPointsPerSegment, transform, pointsSingleList, bbox);
+            bezierSegmentEval(useGuiCurves, *(*it), *(*next), time, ViewIdx(0), mipmapLevel, nBPointsPerSegment, transform, pointsSingleList, bbox, window);
             // If we are a closed bezier or we are not on the last segment, remove the last point so we don't add duplicates
             if (isClosed || !isLastSegment) {
                 if (!pointsSingleList->empty()) {
@@ -2781,16 +2982,116 @@ Bezier::evaluateAtTime_DeCasteljau_autoNbPoints(bool useGuiPoints,
                                                 double time,
                                                 unsigned int mipmapLevel,
                                                 std::list<std::list<ParametricPoint> >* points,
-                                                RectD* bbox) const
+                                                RectD* bbox,
+                                                const RectD* window) const
 {
-    evaluateAtTime_DeCasteljau(useGuiPoints, time, mipmapLevel,
+    Transform::Matrix3x3 transform;
+
+    getTransformAtTime(time, &transform);
+    QMutexLocker l(&itemMutex);
+    deCastelJau(isOpenBezier(), useGuiPoints, _imp->points, time, mipmapLevel, _imp->finished,
 #ifdef ROTO_BEZIER_EVAL_ITERATIVE
-                               -1,
+                -1,
 #else
-                               1,
+                1,
 #endif
-                               points, bbox);
+                transform, points, NULL, bbox, window);
 }
+
+// Twice the signed area enclosed by the closed curve made of the cubic Bezier segments with these control points:
+// the integral of x dy - y dx along each segment, a quadratic form of its control points.
+static double
+signedDoubleArea(const std::vector<std::array<Point, 4> >& segments)
+{
+    static const double weights[4][4] = {
+        { 0., 12., 6., 2. }, { 0., 0., 6., 6. }, { 0., 0., 0., 12. }, { 0., 0., 0., 0. }
+    };
+    double area = 0.;
+
+    for (const std::array<Point, 4>& p : segments) {
+        for (int i = 0; i < 4; ++i) {
+            for (int j = i + 1; j < 4; ++j) {
+                area += weights[i][j] * (p[i].x * p[j].y - p[j].x * p[i].y);
+            }
+        }
+    }
+
+    return area / 20.;
+}
+
+bool
+Bezier::evaluateShapeAndFeatherInWindow(double time,
+                                        unsigned int mipmapLevel,
+                                        int nbPointsPerSegment,
+                                        const RectD& window,
+                                        std::list<ParametricPoint>* shape,
+                                        std::list<ParametricPoint>* feather,
+                                        double* doubleArea) const
+{
+    Transform::Matrix3x3 transform;
+
+    getTransformAtTime(time, &transform);
+    QMutexLocker l(&itemMutex);
+    shape->clear();
+    feather->clear();
+    *doubleArea = 0.;
+    int zSign = 0;
+    if ( !_imp->finished || isOpenBezier() || ( _imp->points.size() != _imp->featherPoints.size() ) || _imp->points.empty() ||
+         !controlPointsHaveFiniteImage(false, _imp->points, time, ViewIdx(0), transform, &zSign) ||
+         !controlPointsHaveFiniteImage(false, _imp->featherPoints, time, ViewIdx(0), transform, &zSign) ) {
+        return true;
+    }
+    // the control points of the segments of the shape and of its feather
+    std::vector<std::array<Point, 4> > segments, featherSegments;
+    segments.reserve( _imp->points.size() );
+    featherSegments.reserve( _imp->points.size() );
+    bool allNear = true;
+    BezierCPs::const_iterator itCp = _imp->points.begin();
+    BezierCPs::const_iterator itF = _imp->featherPoints.begin();
+    for (; itCp != _imp->points.end(); ++itCp, ++itF) {
+        BezierCPs::const_iterator nextCp = itCp;
+        BezierCPs::const_iterator nextF = itF;
+        ++nextCp;
+        ++nextF;
+        if ( nextCp == _imp->points.end() ) {
+            nextCp = _imp->points.begin();
+            nextF = _imp->featherPoints.begin();
+        }
+        Point s[4], f[4];
+        if ( !segmentControlPoints(false, **itCp, **nextCp, time, ViewIdx(0), mipmapLevel, transform, s) ||
+             !segmentControlPoints(false, **itF, **nextF, time, ViewIdx(0), mipmapLevel, transform, f) ) {
+            assert(false); // checked above
+
+            return true;
+        }
+        segments.push_back( std::array<Point, 4> { { s[0], s[1], s[2], s[3] } } );
+        featherSegments.push_back( std::array<Point, 4> { { f[0], f[1], f[2], f[3] } } );
+        allNear = allNear && segmentIsNearWindow(s, &f, window);
+    }
+    // All near the window: nbPointsPerSegment points per segment, as everywhere else. Otherwise the polygon of the
+    // samples is the fill (RotoContextPrivate::renderBezierCoverage()), instead of the curves: every segment follows
+    // its curve near the window, one point per pixel, and leaves out what is far from it (sampleSegmentInWindow()).
+    // The last point of each segment is the first one of the next: it is left out.
+    std::vector<double> parameters;
+    for (std::size_t i = 0; i < segments.size(); ++i) {
+        Point s[4], f[4];
+        std::copy( segments[i].begin(), segments[i].end(), s );
+        std::copy( featherSegments[i].begin(), featherSegments[i].end(), f );
+        if (allNear) {
+            appendEvenlySpacedSegmentPoints(s, nbPointsPerSegment, shape);
+            appendEvenlySpacedSegmentPoints(f, nbPointsPerSegment, feather);
+        } else {
+            sampleSegmentInWindow(s, &f, 1., window, &parameters);
+            appendSegmentPoints(s, parameters, shape);
+            appendSegmentPoints(f, parameters, feather);
+        }
+        shape->pop_back();
+        feather->pop_back();
+    }
+    *doubleArea = signedDoubleArea(segments);
+
+    return allNear;
+} // Bezier::evaluateShapeAndFeatherInWindow
 
 void
 Bezier::evaluateFeatherPointsAtTime_DeCasteljau(bool useGuiCurves,

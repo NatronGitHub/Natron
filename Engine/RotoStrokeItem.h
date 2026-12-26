@@ -153,10 +153,20 @@ public:
     virtual RectD getBoundingBox(double time) const OVERRIDE FINAL;
 
 
-    ///bbox is in canonical coords
+    /**
+     * @brief The points of the stroke at time, in pixels at mipmapLevel, and its bounding box (in canonical
+     * coordinates).
+     * @param window If not null, the render window, in canonical coordinates: the segments far from it are sampled
+     * only where they may draw in it (Bezier::sampleSegmentInWindow()). Without it, a segment gets at most 100000
+     * points. A part of the stroke left out of the window becomes its chord, which is shorter: the length along the
+     * stroke after it, and so the places of the dabs after it and of the visible portion, then depend on the window.
+     * This happens only after a segment whose control points are more than Bezier::kSamplingSafeMargin pixels from
+     * the window: the render of such a stroke used to take hours or more.
+     **/
     void evaluateStroke(unsigned int mipmapLevel, double time,
                         std::list<std::list<std::pair<Point, double> > >* strokes,
-                        RectD* bbox = 0) const;
+                        RectD* bbox = 0,
+                        const RectD* window = 0) const;
 
     std::list<CurvePtr> getXControlPoints() const;
     std::list<CurvePtr> getYControlPoints() const;

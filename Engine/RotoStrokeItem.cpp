@@ -31,6 +31,7 @@
 #include <limits>
 #include <cassert>
 #include <stdexcept>
+#include <vector>
 
 #include <QLineF>
 #include <QDebug>
@@ -175,7 +176,8 @@ evaluateStrokeInternal(const KeyFrameSet& xCurve,
                        double halfBrushSize,
                        bool pressureAffectsSize,
                        std::list<std::pair<Point, double> >* points,
-                       RectD* bbox)
+                       RectD* bbox,
+                       const RectD* window = NULL)
 {
     if (bbox) {
         bbox->setupInfinity();
@@ -275,17 +277,28 @@ evaluateStrokeInternal(const KeyFrameSet& xCurve,
         double length = std::sqrt(dx1 * dx1 + dy1 * dy1) +
                         std::sqrt(dx2 * dx2 + dy2 * dy2) +
                         std::sqrt(dx3 * dx3 + dy3 * dy3);
-        // at most kMaxPointsPerSegment points, as for the shapes (bezierSegmentEval()): a perspective transform may
-        // make a segment very long
-        const double kMaxPointsPerSegment = 100000.;
-        double nbPointsPerSegment = (int)std::min(std::max(length * 0.25, 2.), kMaxPointsPerSegment);
-        double incr = 1. / (double)(nbPointsPerSegment - 1);
+        std::vector<double> parameters;
+        const Point cps[4] = { { x1, y1 }, { x1pr, y1pr }, { x2pl, y2pl }, { x2, y2 } };
+        if ( window && !Bezier::segmentIsNearWindow(cps, NULL, *window) ) {
+            // far from the render window (e.g. near the line at infinity of a perspective extra matrix): the points
+            // follow the part of the segment in the window, at the same density as below
+            Bezier::sampleSegmentInWindow(cps, NULL, 0.25, *window, &parameters);
+        } else {
+            // without a render window, at most kMaxPointsPerSegment points, as for the shapes (bezierSegmentEval()): a
+            // perspective transform may make a segment very long
+            const double kMaxPointsPerSegment = 100000.;
+            double nbPointsPerSegment = (int)std::min(std::max(length * 0.25, 2.), kMaxPointsPerSegment);
+            double incr = 1. / (double)(nbPointsPerSegment - 1);
+            parameters.reserve( (std::size_t)nbPointsPerSegment );
+            for (int i = 0; i < nbPointsPerSegment; ++i) {
+                parameters.push_back(incr * i);
+            }
+        }
 
         pressure = std::max(pressure, pressureAffectsSize ? std::max(press1, press2) : 1.);
 
 
-        for (int i = 0; i < nbPointsPerSegment; ++i) {
-            double t = incr * i;
+        for (double t : parameters) {
             Point p;
             p.x = Bezier::bezierEval(x1, x1pr, x2pl, x2, t);
             p.y = Bezier::bezierEval(y1, y1pr, y2pl, y2, t);
@@ -955,9 +968,18 @@ void
 RotoStrokeItem::evaluateStroke(unsigned int mipmapLevel,
                                double time,
                                std::list<std::list<std::pair<Point, double> > >* strokes,
-                               RectD* bbox) const
+                               RectD* bbox,
+                               const RectD* window) const
 {
     double brushSize = getBrushSizeKnob()->getValueAtTime(time) / 2.;
+    // the window, expanded by the radius of the dabs and the margin around them, and by one more pixel: the dabs of
+    // the long segments farther than the radius and 3 pixels from the image are skipped at once
+    // (RotoContextPrivate::renderStrokeCoverage())
+    RectD expandedWindow;
+    if (window) {
+        const double margin = brushSize + (kStrokeBboxMargin + 2.) * (1 << mipmapLevel);
+        expandedWindow = RectD(window->x1 - margin, window->y1 - margin, window->x2 + margin, window->y2 + margin);
+    }
     bool pressureAffectsSize = getPressureSizeKnob()->getValueAtTime(time);
     Transform::Matrix3x3 transform;
 
@@ -977,7 +999,8 @@ RotoStrokeItem::evaluateStroke(unsigned int mipmapLevel,
         std::list<std::pair<Point, double> > points;
         RectD strokeBbox;
 
-        evaluateStrokeInternal(xSet, ySet, pSet, transform, mipmapLevel, brushSize, pressureAffectsSize, &points, &strokeBbox);
+        evaluateStrokeInternal(xSet, ySet, pSet, transform, mipmapLevel, brushSize, pressureAffectsSize, &points, &strokeBbox,
+                               window ? &expandedWindow : NULL);
         if (bbox) {
             if (bboxSet) {
                 bbox->merge(strokeBbox);

@@ -52,6 +52,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <iostream>
@@ -3113,6 +3114,560 @@ TEST_F(RotoRenderTest, FlattenedShapeIsNotSmoothed)
     shape->getControlPointAtIndex(0)->getLeftBezierPointAtTime(false, kTime, ViewIdx(0), &leftX, &leftY);
     EXPECT_EQ(100., leftX);
     EXPECT_EQ(400., leftY);
+}
+
+namespace {
+// The winding number of the closed polygon around p (Bezier::point_line_intersection())
+int
+windingNumber(const std::vector<Point>& polygon,
+              const Point& p)
+{
+    int winding = 0;
+
+    for (std::size_t i = 0, n = polygon.size(); i < n; ++i) {
+        Bezier::point_line_intersection(polygon[i], polygon[(i + 1) % n], p, &winding);
+    }
+
+    return winding;
+}
+
+// The edges of the closed polygon that may change the winding number of a point of box: those whose y range meets it
+// and which are not all to the right of it (point_line_intersection() counts the crossings on the left)
+std::vector<std::pair<Point, Point> >
+edgesNear(const std::vector<Point>& polygon,
+          const RectD& box)
+{
+    std::vector<std::pair<Point, Point> > edges;
+
+    for (std::size_t i = 0, n = polygon.size(); i < n; ++i) {
+        const Point& p = polygon[i];
+        const Point& q = polygon[(i + 1) % n];
+        if ( (std::max(p.y, q.y) >= box.y1) && (std::min(p.y, q.y) <= box.y2) && (std::min(p.x, q.x) <= box.x2) ) {
+            edges.push_back( std::make_pair(p, q) );
+        }
+    }
+
+    return edges;
+}
+
+int
+windingNumber(const std::vector<std::pair<Point, Point> >& edges,
+              const Point& p)
+{
+    int winding = 0;
+
+    for (const std::pair<Point, Point>& e : edges) {
+        Bezier::point_line_intersection(e.first, e.second, p, &winding);
+    }
+
+    return winding;
+}
+
+// The distance from p to the nearest of edges
+double
+distanceToEdges(const std::vector<std::pair<Point, Point> >& edges,
+                const Point& p)
+{
+    double best = std::numeric_limits<double>::infinity();
+
+    for (const std::pair<Point, Point>& e : edges) {
+        const double dx = e.second.x - e.first.x;
+        const double dy = e.second.y - e.first.y;
+        const double l2 = dx * dx + dy * dy;
+        const double t = (l2 > 0.) ? std::min( std::max( ( (p.x - e.first.x) * dx + (p.y - e.first.y) * dy ) / l2, 0. ), 1. ) : 0.;
+        best = std::min( best, std::hypot(e.first.x + t * dx - p.x, e.first.y + t * dy - p.y) );
+    }
+
+    return best;
+}
+
+// The image by kNearInfinity of the point (x, y) of a render at mipmapLevel: its inverse image, (x', y') / (1 + a x')
+// in canonical coordinates
+Point
+nearInfinityPreimage(double x,
+                     double y,
+                     unsigned int mipmapLevel = 0)
+{
+    const double a = (1. - 1e-12) / 400.;
+    const double scale = 1 << mipmapLevel;
+    const double z = 1. + a * x * scale;
+    Point p;
+
+    p.x = x * scale / z;
+    p.y = y * scale / z;
+
+    return p;
+}
+
+// The images by kNearInfinity of points
+std::vector<Point>
+nearInfinityImage(const std::vector<XY>& points)
+{
+    std::vector<Point> image;
+
+    for (const XY& p : points) {
+        Point q = {0., 0.};
+        EXPECT_TRUE( Transform::mapPoint(kNearInfinity, p.x, p.y, &q.x, &q.y) );
+        image.push_back(q);
+    }
+
+    return image;
+}
+
+std::vector<Point>
+toPoints(const std::vector<XY>& points)
+{
+    std::vector<Point> result;
+
+    for (const XY& p : points) {
+        Point q = {p.x, p.y};
+        result.push_back(q);
+    }
+
+    return result;
+}
+
+// The pixels of a render of the shape made of the straight segments between points, transformed by kNearInfinity
+// (none outside the half-plane where z > 0), with the given feather distance, that differ from the fill with the
+// nonzero winding rule: those entirely inside it or outside it (their four corners on the same side, and their centre
+// a pixel or more from its edges, which a sharp corner may cross between them) without feather;
+// those farther than the feather distance and 2 pixels from the image of the shape with feather. Also counts the
+// pixels that are compared and inside.
+int
+nearInfinityFillDifferences(const Alpha& alpha,
+                            const RectI& window,
+                            unsigned int mipmapLevel,
+                            const std::vector<XY>& points,
+                            double featherDistance,
+                            int* insidePixels)
+{
+    const std::vector<Point> polygon = toPoints(points);
+    const auto inside = [&](double x, double y) {
+        return windingNumber( polygon, nearInfinityPreimage(x, y, mipmapLevel) ) != 0;
+    };
+    const double scale = 1 << mipmapLevel;
+    const std::vector<Point> image = nearInfinityImage(points);
+    std::vector<std::pair<Point, Point> > edges;
+    for (std::size_t i = 0, n = image.size(); i < n; ++i) {
+        Point p = image[i], q = image[(i + 1) % n];
+        p.x /= scale;
+        p.y /= scale;
+        q.x /= scale;
+        q.y /= scale;
+        edges.push_back( std::make_pair(p, q) );
+    }
+    int differences = 0;
+    *insidePixels = 0;
+    for (int y = window.y1; y < window.y2; ++y) {
+        for (int x = window.x1; x < window.x2; ++x) {
+            bool in;
+            if (featherDistance == 0.) {
+                const int corners = inside(x, y) + inside(x + 1, y) + inside(x, y + 1) + inside(x + 1, y + 1);
+                const Point c = { x + 0.5, y + 0.5 };
+                // a sharp corner of the image may enter a pixel whose four corners are outside it
+                if ( ( (corners != 0) && (corners != 4) ) || (distanceToEdges(edges, c) < 1.) ) {
+                    continue; // on the edge
+                }
+                in = corners == 4;
+            } else {
+                const Point c = { x + 0.5, y + 0.5 };
+                if (distanceToEdges(edges, c) <= featherDistance / scale + 2.) {
+                    continue; // in the feather
+                }
+                in = inside(c.x, c.y);
+            }
+            *insidePixels += in ? 1 : 0;
+            if ( alpha.at(x, y) != (in ? 1. : 0.) ) {
+                if (differences < 5) {
+                    ADD_FAILURE() << "pixel (" << x << ", " << y << "): " << alpha.at(x, y) << " instead of " << in;
+                }
+                ++differences;
+            }
+        }
+    }
+
+    return differences;
+}
+} // anonymous namespace
+
+// #1954: a shape close to the line at infinity of a perspective extra matrix (its right side at 4e14 px) renders as its
+// image, the image of kSquare, a quadrilateral: its fill was drawn by cairo from control points beyond the range of
+// its fixed-point coordinates. Every pixel that is entirely inside the image or entirely outside it (its four corners
+// on the same side) has the alpha 1 or 0, at mipmap levels 0 and 1.
+TEST_F(RotoRenderTest, ShapeNearTheLineAtInfinityRendersItsImage)
+{
+    for (unsigned int mipmapLevel : { 0u, 1u }) {
+        SCOPED_TRACE( "mipmap level " + std::to_string(mipmapLevel) );
+        NodePtr roto = makeRoto();
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+        ASSERT_TRUE( bool(shape) );
+        shape->setExtraMatrix(false, kTime, kNearInfinity);
+        const RectI window(0, 0, 500, 500);
+        const Alpha alpha( renderFrame(roto, mipmapLevel, window) );
+        const std::vector<XY> square = { {100., 400.}, {400., 400.}, {400., 100.}, {100., 100.} };
+        int insidePixels = 0;
+        EXPECT_EQ( 0, nearInfinityFillDifferences(alpha, window, mipmapLevel, square, 0., &insidePixels) );
+        // x > 133, y between 133 and x (the image of the diagonal y = x), at the scale of the level
+        EXPECT_GT(insidePixels, (mipmapLevel == 0) ? 100000 : 50000);
+    }
+}
+
+// #1954: self-intersecting shapes close to the line at infinity, with and without feather, fill the window with the
+// nonzero winding rule (as cairo's CAIRO_FILL_RULE_WINDING does for the other shapes): a bow tie whose crossing is in
+// the window and whose right lobe goes to 4e14 px, and a pentagram, whose centre has a winding number of 2.
+TEST_F(RotoRenderTest, SelfIntersectingShapesNearTheLineAtInfinity)
+{
+    const struct
+    {
+        const char* name;
+        std::vector<XY> points;
+    } shapes[] = {
+        // its sides cross at (180, 200), whose image is (327, 364)
+        { "bow tie", { {100., 150.}, {400., 337.5}, {400., 62.5}, {100., 250.} } },
+        // centred at (200, 250), of radius 200, its first point at x = 400
+        { "pentagram", { {400., 250.}, {38.1966, 367.5571}, {261.8034, 59.7887}, {261.8034, 440.2113}, {38.1966, 132.4429} } },
+    };
+    const RectI window(0, 0, 500, 500);
+    for (const auto& s : shapes) {
+        for (double featherDistance : { 0., 10. }) {
+            SCOPED_TRACE( std::string(s.name) + ", feather " + std::to_string(featherDistance) );
+            NodePtr roto = makeRoto();
+            ASSERT_TRUE( bool(roto) );
+            BezierPtr shape = makePolygon(roto->getRotoContext(), s.points, featherDistance);
+            ASSERT_TRUE( bool(shape) );
+            shape->setExtraMatrix(false, kTime, kNearInfinity);
+            ASSERT_GT(shape->getBoundingBox(kTime).x2, 1e14);
+            const Alpha alpha( renderFrame(roto, 0, window) );
+            int insidePixels = 0;
+            EXPECT_EQ( 0, nearInfinityFillDifferences(alpha, window, 0, s.points, featherDistance, &insidePixels) );
+            EXPECT_GT(insidePixels, 10000);
+        }
+    }
+}
+
+// #1954: a shape with one point sent far away (1e9 px, beyond the window's margin, Bezier::kSamplingSafeMargin) is
+// sampled near the window. Its other segments, a circle of radius 20000 px through the window, were sampled at 50
+// points each, as if all the segments were near: chords 640 px long, up to 2.5 px inside the curve. Every segment is now
+// sampled near the window, one point per pixel: the fill is the curve's, compared with the curve sampled densely.
+TEST_F(RotoRenderTest, CurvedShapeWithAFarPointKeepsItsCurve)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    // the top half of a circle of radius r centred at (250, 250 - r), closed by straight segments through (250, -1e9)
+    const double r = 20000.;
+    const double k = r * 0.55228474983; // the tangents of a quarter circle
+    const XY left = {250. - r, 250. - r}, top = {250., 250.}, right = {250. + r, 250. - r}, distant = {250., -1e9};
+    BezierPtr shape = makePolygon(roto->getRotoContext(), { left, top, right, distant }, 0.);
+    ASSERT_TRUE( bool(shape) );
+    for (bool feather : { false, true }) {
+        shape->setPointAtIndex(feather, 0, kTime, left.x, left.y, left.x, left.y, left.x, left.y + k);
+        shape->setPointAtIndex(feather, 1, kTime, top.x, top.y, top.x - k, top.y, top.x + k, top.y);
+        shape->setPointAtIndex(feather, 2, kTime, right.x, right.y, right.x, right.y + k, right.x, right.y);
+    }
+    const RectI window(0, 0, 500, 500);
+    const Alpha alpha( renderFrame(roto, 0, window) );
+
+    // The two quarter circles, densely sampled (0.3 px apart): in the window, a curve y(x) of slope at most 0.0125, under
+    // which the shape is (it is closed far below by the straight segments). A pixel more than 1.5 px from it vertically
+    // is more than 1 px from it.
+    const int n = 100000;
+    const Point arcs[2][4] = {
+        { {left.x, left.y}, {left.x, left.y + k}, {top.x - k, top.y}, {top.x, top.y} },
+        { {top.x, top.y}, {top.x + k, top.y}, {right.x, right.y + k}, {right.x, right.y} },
+    };
+    std::vector<Point> curve;
+    for (const auto& arc : arcs) {
+        for (int i = 0; i <= n; ++i) {
+            Point p;
+            Bezier::bezierPoint(arc[0], arc[1], arc[2], arc[3], i / (double)n, &p);
+            curve.push_back(p);
+        }
+    }
+    int insidePixels = 0;
+    int differences = 0;
+    std::size_t i = 0;
+    for (int x = window.x1; x < window.x2; ++x) {
+        const double cx = x + 0.5;
+        while ( (i + 1 < curve.size()) && (curve[i + 1].x <= cx) ) {
+            ++i;
+        }
+        ASSERT_LT(i + 1, curve.size());
+        const double a = (cx - curve[i].x) / (curve[i + 1].x - curve[i].x);
+        const double curveY = curve[i].y + a * (curve[i + 1].y - curve[i].y);
+        for (int y = window.y1; y < window.y2; ++y) {
+            const double cy = y + 0.5;
+            if (std::abs(cy - curveY) <= 1.5) {
+                continue; // on the edge
+            }
+            const bool in = cy < curveY;
+            insidePixels += in ? 1 : 0;
+            if ( alpha.at(x, y) != (in ? 1. : 0.) ) {
+                if (differences < 5) {
+                    ADD_FAILURE() << "pixel (" << x << ", " << y << "): " << alpha.at(x, y) << " instead of " << in << ", the curve at " << curveY;
+                }
+                ++differences;
+            }
+        }
+    }
+    EXPECT_EQ(0, differences);
+    EXPECT_GT(insidePixels, 100000); // y below about 249
+}
+
+// #1954: the samples of a shape close to the line at infinity (its right side at 4e14 px) follow its part near the
+// render window: a bounded number of them (one per 4 px of control polygon would be 1e14), and the orientation of the
+// shape comes from its control points (the projective transform has a positive determinant: kSquare's).
+TEST_F(RotoRenderTest, ShapeNearTheLineAtInfinityHasBoundedSamples)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(shape) );
+    std::list<ParametricPoint> plainShape, plainFeather;
+    double plainArea = 0.;
+    const RectD window(-2., -2., 502., 502.);
+    EXPECT_TRUE( shape->evaluateShapeAndFeatherInWindow(kTime, 0, 50, window, &plainShape, &plainFeather, &plainArea) );
+    EXPECT_EQ(196u, plainShape.size()); // 50 points for each of the 4 segments, the last one of which starts the next
+    shape->setExtraMatrix(false, kTime, kNearInfinity);
+    std::list<ParametricPoint> samples, featherSamples;
+    double area = 0.;
+    EXPECT_FALSE( shape->evaluateShapeAndFeatherInWindow(kTime, 0, 50, window, &samples, &featherSamples, &area) );
+    EXPECT_EQ( samples.size(), featherSamples.size() );
+    EXPECT_GT(samples.size(), 4u);
+    EXPECT_LT(samples.size(), 20000u);
+    EXPECT_GT(area * plainArea, 0.) << "the same orientation";
+    for (const ParametricPoint& p : samples) {
+        EXPECT_TRUE( std::isfinite(p.x) && std::isfinite(p.y) );
+    }
+}
+
+
+// #1954: sampleSegmentInWindow() keeps the winding number (the fill) of every pixel of the window, for a curved segment
+// that goes far out of it (its control points 3e5 px away) and comes back through it, closed by a chord. The reference
+// is the segment sampled densely, one point per pixel of its control polygon (1.6e6 points): the two fills differ at
+// most at the pixels whose centre is within a pixel of the curve, and the adaptive samples are far fewer.
+TEST(BezierSampling, SegmentInWindowKeepsTheFill)
+{
+    const Point segment[4] = { { -3e5, 50. }, { 100., 4e5 }, { 200., -4e5 }, { 3e5, 60. } };
+    const RectD window(0., 0., 200., 200.);
+    const RectD expanded(window.x1 - 2., window.y1 - 2., window.x2 + 2., window.y2 + 2.);
+    ASSERT_FALSE( Bezier::segmentIsNearWindow(segment, NULL, expanded) );
+    std::vector<double> parameters;
+    Bezier::sampleSegmentInWindow(segment, NULL, 1., expanded, &parameters);
+    ASSERT_GE(parameters.size(), 2u);
+    EXPECT_EQ(0., parameters.front());
+    EXPECT_EQ(1., parameters.back());
+    EXPECT_TRUE( std::is_sorted( parameters.begin(), parameters.end() ) );
+    ASSERT_LT(parameters.size(), 20000u);
+
+    const auto polygon = [&](const std::vector<double>& ts) {
+        std::vector<Point> points;
+        for (double t : ts) {
+            Point p;
+            Bezier::bezierPoint(segment[0], segment[1], segment[2], segment[3], t, &p);
+            points.push_back(p);
+        }
+
+        return points; // closed by the chord from the last point to the first
+    };
+    const int n = 1600000;
+    std::vector<double> dense(n + 1);
+    for (int i = 0; i <= n; ++i) {
+        dense[i] = i / (double)n;
+    }
+    const std::vector<std::pair<Point, Point> > adaptiveEdges = edgesNear(polygon(parameters), window);
+    const std::vector<std::pair<Point, Point> > denseEdges = edgesNear(polygon(dense), window);
+    int insidePixels = 0;
+    int differences = 0;
+    for (int y = 0; y < 200; ++y) {
+        for (int x = 0; x < 200; ++x) {
+            const Point c = { x + 0.5, y + 0.5 };
+            const int winding = windingNumber(denseEdges, c);
+            insidePixels += (winding != 0) ? 1 : 0;
+            if ( ( (winding != 0) != (windingNumber(adaptiveEdges, c) != 0) ) &&
+                 (std::min( distanceToEdges(denseEdges, c), distanceToEdges(adaptiveEdges, c) ) > 1.) ) {
+                ++differences;
+            }
+        }
+    }
+    EXPECT_EQ(0, differences);
+    EXPECT_GT(insidePixels, 1000);
+    EXPECT_LT(insidePixels, 39000);
+}
+
+namespace {
+// The dabs that the brush draws one by one along strokes (points in pixels), spacing apart, for a render of bounds: the
+// dabs of the long segments outside it are skipped at once (RotoContext::strokeDabsToSkip()), margin being the
+// distance from a dab's centre within which it draws. A bound on the work of the render, counted without rendering.
+// It re-implements the loop of the dabs over strokeDabsToSkip(): a renderer that stopped calling strokeDabsToSkip()
+// would still pass this count, and only the render itself, which then never ends, catches it.
+double
+dabsDrawnOneByOne(const std::list<std::list<std::pair<Point, double> > >& strokes,
+                  double spacing,
+                  double margin,
+                  const RectI& bounds)
+{
+    double count = 0.;
+
+    for (const std::list<std::pair<Point, double> >& points : strokes) {
+        double distToNext = 0.;
+        std::list<std::pair<Point, double> >::const_iterator it = points.begin();
+        std::list<std::pair<Point, double> >::const_iterator next = it;
+        for (++next; next != points.end(); ++it, ++next) {
+            const double dist = std::hypot(next->first.x - it->first.x, next->first.y - it->first.y);
+            distToNext += RotoContext::strokeDabsToSkip(it->first, next->first, dist, distToNext, spacing, margin, bounds) * spacing;
+            if (distToNext <= dist) {
+                const double n = std::floor( (dist - distToNext) / spacing ) + 1.;
+                count += n;
+                distToNext += n * spacing;
+            }
+            distToNext -= dist;
+        }
+    }
+
+    return count;
+}
+} // anonymous namespace
+
+// #1954: a paint stroke close to the line at infinity (its end at 4e14 px) is sampled near the render window: a
+// bounded number of points, where without a window a segment gets up to 100000. Its render, with the brush and with
+// the Natron 2.5 brush, is bounded too (the dabs of the part far from the image were placed one by one along 4e14 px):
+// the stroke is drawn along the image of the line y = 250. The counts are checked before the render, so that a
+// regression fails instead of hanging the tests.
+TEST_F(RotoRenderTest, StrokeNearTheLineAtInfinityHasBoundedSamples)
+{
+    NodePtr rotoPaint = _nodes.create(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE( bool(rotoPaint) );
+    RotoStrokeItemPtr stroke = rotoPaint->getRotoContext()->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+    ASSERT_TRUE( bool(stroke) );
+    for (int i = 0; i <= 20; ++i) {
+        Point p;
+        p.x = 100. + 15. * i;
+        p.y = 250.;
+        ASSERT_TRUE( stroke->appendPoint( i == 0, RotoPoint(p, 1., 0.01 * i) ) );
+    }
+    stroke->setStrokeFinished();
+    stroke->getLifeTimeFrameKnob()->setValue( (int)kTime );
+    stroke->getBrushSizeKnob()->setValue(20.);
+    stroke->setExtraMatrix(false, kTime, kNearInfinity);
+    std::list<std::list<std::pair<Point, double> > > unbounded, bounded;
+    stroke->evaluateStroke(0, kTime, &unbounded);
+    const RectI image(0, 0, 500, 500);
+    const RectD window = image.toCanonical_noClipping(0, 1.);
+    stroke->evaluateStroke(0, kTime, &bounded, NULL, &window);
+    ASSERT_EQ(1u, unbounded.size());
+    ASSERT_EQ(1u, bounded.size());
+    EXPECT_GT(unbounded.front().size(), 100000u);
+    ASSERT_LT(bounded.front().size(), 20000u);
+    // the points in the window are on the image of the line y = 250: y' = 250 / z, where z = 1 - a x = 1 / (1 + a x')
+    const double a = (1. - 1e-12) / 400.;
+    int inWindow = 0;
+    for (const std::pair<Point, double>& p : bounded.front()) {
+        if ( (p.first.x >= 0.) && (p.first.x <= 500.) ) {
+            ++inWindow;
+            EXPECT_NEAR(250. * (1. + a * p.first.x), p.first.y, 1e-6);
+        }
+    }
+    EXPECT_GT(inWindow, 50);
+    const double spacing = 20. * stroke->getBrushSpacingKnob()->getValue();
+    ASSERT_GT(spacing, 0.);
+    ASSERT_LT( dabsDrawnOneByOne(bounded, spacing, 10. + 3., image), 1e5 );
+
+    for (bool natron25 : { false, true }) {
+        SCOPED_TRACE(natron25 ? "Natron 2.5 brush" : "brush");
+        stroke->getNatron25BrushKnob()->setValue(natron25);
+        const Alpha alpha( renderFrame(rotoPaint, 0, image) );
+        EXPECT_GT(alpha.at(250, 406), 0.5) << "on the stroke";
+        EXPECT_EQ(0., alpha.at(250, 300)) << "away from it";
+    }
+}
+
+// #1954: the mask of a stroke whose box is unreasonable (#1942) keeps the box of the stroke as its region of definition,
+// whatever window it was rendered for. The box of its samples for a window leaves out the parts of the stroke beyond
+// the chords of the pieces far from the window, here the top of an arch 6e5 px wide: the mask that a window at its
+// left end cached had that smaller box, and a window on the top of the arch, outside it, got that mask, without the
+// stroke.
+TEST_F(RotoRenderTest, MaskOfAHugeStrokeKeepsItsBox)
+{
+    NodePtr rotoPaint = _nodes.create(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE( bool(rotoPaint) );
+    RotoStrokeItemPtr stroke = rotoPaint->getRotoContext()->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+    ASSERT_TRUE( bool(stroke) );
+    const XY points[] = { {-300000., 500.}, {-100000., 200000.}, {100000., 200000.}, {300000., 500.} };
+    for (int i = 0; i < 4; ++i) {
+        Point p;
+        p.x = points[i].x;
+        p.y = points[i].y;
+        ASSERT_TRUE( stroke->appendPoint( i == 0, RotoPoint(p, 1., 0.01 * i) ) );
+    }
+    stroke->setStrokeFinished();
+    stroke->getLifeTimeFrameKnob()->setValue( (int)kTime );
+    stroke->getBrushSizeKnob()->setValue(20.);
+
+    // the top of the arch, from the samples without a window
+    std::list<std::list<std::pair<Point, double> > > all;
+    stroke->evaluateStroke(0, kTime, &all);
+    ASSERT_EQ(1u, all.size());
+    Point top = all.front().front().first;
+    for (const std::pair<Point, double>& p : all.front()) {
+        if (p.first.y > top.y) {
+            top = p.first;
+        }
+    }
+    const RectI left(-300050, 450, -299950, 550);
+    const RectD leftCanonical = left.toCanonical_noClipping(0, 1.);
+    std::list<std::list<std::pair<Point, double> > > nearLeft;
+    RectD nearLeftBox;
+    stroke->evaluateStroke(0, kTime, &nearLeft, &nearLeftBox, &leftCanonical);
+    ASSERT_LT(nearLeftBox.y2, top.y - 100.) << "the samples for the left window leave out the top of the arch";
+
+    ASSERT_TRUE( bool( maskOver(stroke, 0, &left) ) );
+    // within the brush radius (10) of the top: inside the box of the stroke
+    const RectI onTop( (int)top.x - 50, (int)top.y - 5, (int)top.x + 50, (int)top.y + 5 );
+    const ImagePtr mask = maskOver(stroke, 0, &onTop);
+    ASSERT_TRUE( bool(mask) );
+    EXPECT_TRUE( mask->getBounds().contains(onTop) ) << "the mask covers " << toString( mask->getBounds() );
+    EXPECT_GT(Alpha(mask).at( (int)top.x, (int)top.y ), 0.5) << "on the stroke";
+}
+
+// #1954: an open curve, drawn with the brush, close to the line at infinity (its end and the right tangent of its start
+// at 4e14 px) is sampled near the render window, and drawn along the image of the line y = 250. Without a window, its
+// segment got 100000 points, the second one already 1e10 px away, and the dabs of the piece between them, which
+// crosses the window, were drawn one by one.
+TEST_F(RotoRenderTest, OpenCurveNearTheLineAtInfinityRendersItsImage)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr curve = roto->getRotoContext()->makeBezier(100., 250., kRotoOpenBezierBaseName, kTime, true);
+    ASSERT_TRUE( bool(curve) );
+    curve->addControlPoint(400., 250., kTime);
+    curve->setCurveFinished(true);
+    ASSERT_TRUE( curve->isOpenBezier() );
+    curve->setPointAtIndex(false, 0, kTime, 100., 250., 100., 250., 400., 250.);
+    curve->getBrushSizeKnob()->setValue(20.);
+    curve->setExtraMatrix(false, kTime, kNearInfinity);
+    const RectI image(0, 0, 500, 500);
+    const RectD window(-20., -20., 520., 520.);
+    std::list<std::list<ParametricPoint> > points;
+    curve->evaluateAtTime_DeCasteljau_autoNbPoints(false, kTime, 0, &points, NULL, &window);
+    ASSERT_EQ(1u, points.size());
+    ASSERT_LT(points.front().size(), 20000u);
+    std::list<std::list<std::pair<Point, double> > > strokes(1);
+    for (const ParametricPoint& p : points.front()) {
+        Point q = {p.x, p.y};
+        strokes.front().push_back( std::make_pair(q, 1.) );
+    }
+    const double spacing = 20. * curve->getBrushSpacingKnob()->getValue();
+    ASSERT_GT(spacing, 0.);
+    ASSERT_LT( dabsDrawnOneByOne(strokes, spacing, 10. + 3., image), 1e5 );
+
+    // the render samples the curve for its mask: without the window, it took minutes instead of a fraction of a
+    // second, which no count of the render shows
+    const auto start = std::chrono::steady_clock::now();
+    const Alpha alpha( renderFrame(roto, 0, image) );
+    EXPECT_LT(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start).count(), 20);
+    EXPECT_GT(alpha.at(250, 406), 0.5) << "on the curve";
+    EXPECT_EQ(0., alpha.at(250, 300)) << "away from it";
 }
 
 namespace {

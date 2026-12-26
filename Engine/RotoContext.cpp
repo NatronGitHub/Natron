@@ -3521,19 +3521,6 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
         node->getEffectInstance()->getImageFromCacheAndConvertIfNeeded(true, eStorageModeRAM, *key, mipmapLevel, NULL, NULL, depth, components, EffectInstance::InputImagesMap(), RenderStatsPtr(), &image);
     }
 
-    // The cached mask is returned if it has the pixels needed: its whole box (its RoD, the same box as below, since
-    // the key is the same), or the part of an unreasonable box in the request. Otherwise it is rendered again (below).
-    RectI cachedBounds;
-    if (image) {
-        const RectI cachedBox = image->getRoD().toPixelEnclosing(mipmapLevel, 1.);
-        const RectI needed = maskIsClippedToRequest(cachedBox, request, format) ? cachedBox.intersect(request) : cachedBox;
-        if ( needed.isNull() || image->getBounds().contains(needed) ) {
-            return image;
-        }
-        cachedBounds = image->getBounds();
-    }
-
-
     RotoStrokeItem* isStroke = dynamic_cast<RotoStrokeItem*>(this);
     Bezier* isBezier = dynamic_cast<Bezier*>(this);
     double startTime = time, mbFrameStep = 1., endTime = time;
@@ -3553,11 +3540,12 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
     const bool inverted = false;
 #endif
 
+    // The box of the item, from its control points (a stroke's box from its points is below), which says whether the
+    // mask is clipped to the request (maskIsClippedToRequest()) before the stroke is sampled: its parts far from the
+    // mask are then sampled only where they may draw in it.
     RectD rotoBbox;
-    std::list<std::list<std::pair<Point, double> > > strokes;
-
     if (isStroke) {
-        isStroke->evaluateStroke(mipmapLevel, time, &strokes, &rotoBbox);
+        rotoBbox = isStroke->getBoundingBox(time);
     } else if (isBezier) {
         bool bboxSet = false;
         for (double t = startTime; t <= endTime; t += mbFrameStep) {
@@ -3569,9 +3557,72 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
                 rotoBbox.merge(subBbox);
             }
         }
+    }
+    if (inverted) {
+        // When inverted we at least need to have the RoD of the source of the Roto inverted
+        rotoBbox.merge(rotoNodeSrcRod);
+    }
+    const bool clipped = maskIsClippedToRequest(rotoBbox.toPixelEnclosing(mipmapLevel, 1.), request, format);
+
+    // The cached mask is returned if it has the pixels needed: its whole box (its RoD, the same box as below, since
+    // the key is the same), or the part of an unreasonable box in the request. Otherwise it is rendered again (below).
+    RectI cachedBounds;
+    if (image) {
+        const RectI cachedBox = image->getRoD().toPixelEnclosing(mipmapLevel, 1.);
+        const RectI needed = clipped ? cachedBox.intersect(request) : cachedBox;
+        if ( needed.isNull() || image->getBounds().contains(needed) ) {
+            return image;
+        }
+        cachedBounds = image->getBounds();
+    }
+
+    // The mask covers the box, or if it is unreasonable only its part in the request, and in the cached mask that it
+    // replaces unless they are far apart: the mask then covers only the request, so that two renders far apart (two
+    // viewers, a downstream transform) don't make it cover the huge box between them.
+    RectI wanted;
+    if (clipped) {
+        wanted = request;
+        if ( !cachedBounds.isNull() ) {
+            RectI both = request;
+            both.merge(cachedBounds);
+            if ( pixelArea(both) <= 2. * ( pixelArea(request) + pixelArea(cachedBounds) ) ) {
+                wanted = both;
+            }
+        }
+    }
+
+    std::list<std::list<std::pair<Point, double> > > strokes;
+    if (isStroke) {
+        // the parts of the stroke far from the mask are sampled only where they may draw in it. The box of those
+        // samples depends on the window (the stroke between the ends of a part left out may go beyond it): a clipped
+        // mask keeps the box of the stroke (above), the one that the cached mask is checked against.
+        if (clipped) {
+            const RectD strokeWindow = wanted.toCanonical_noClipping(mipmapLevel, 1.);
+            RectD samplesBox;
+            isStroke->evaluateStroke(mipmapLevel, time, &strokes, &samplesBox, &strokeWindow);
+        } else {
+            rotoBbox = RectD();
+            isStroke->evaluateStroke(mipmapLevel, time, &strokes, &rotoBbox, NULL);
+            if (inverted) {
+                rotoBbox.merge(rotoNodeSrcRod);
+            }
+        }
+    } else if (isBezier) {
         if ( isBezier->isOpenBezier() ) {
+            // drawn with the brush: the parts of the curve far from the mask are sampled only where they may draw in it
+            // (the window in pixels, expanded by the radius of the dabs and the margin of
+            // RotoContextPrivate::dabsToSkip())
+            RectD curveWindow;
+            if (clipped) {
+                double margin = getBrushSizeKnob()->getValueAtTime(time) / 2.;
+                if (mipmapLevel != 0) {
+                    margin /= (1 << mipmapLevel);
+                }
+                margin += 4.;
+                curveWindow = RectD(wanted.x1 - margin, wanted.y1 - margin, wanted.x2 + margin, wanted.y2 + margin);
+            }
             std::list<std::list<ParametricPoint> > decastelJauPolygon;
-            isBezier->evaluateAtTime_DeCasteljau_autoNbPoints(false, time, mipmapLevel, &decastelJauPolygon, 0);
+            isBezier->evaluateAtTime_DeCasteljau_autoNbPoints(false, time, mipmapLevel, &decastelJauPolygon, 0, clipped ? &curveWindow : NULL);
             std::list<std::pair<Point, double> > points;
             for (std::list<std::list<ParametricPoint> > ::iterator it = decastelJauPolygon.begin(); it != decastelJauPolygon.end(); ++it) {
                 for (std::list<ParametricPoint>::iterator it2 = it->begin(); it2 != it->end(); ++it2) {
@@ -3585,25 +3636,8 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
         }
     }
 
-
-    if (inverted) {
-        // When inverted we at least need to have the RoD of the source of the Roto inverted
-        rotoBbox.merge(rotoNodeSrcRod);
-    }
-
-    // The mask covers the box, or if it is unreasonable (maskIsClippedToRequest()) only its part in the request, and in
-    // the cached mask that it replaces unless they are far apart: the mask then covers only the request, so that two
-    // renders far apart (two viewers, a downstream transform) don't make it cover the huge box between them.
     RectI pixelRod = rotoBbox.toPixelEnclosing(mipmapLevel, 1.);
-    if ( maskIsClippedToRequest(pixelRod, request, format) ) {
-        RectI wanted = request;
-        if ( !cachedBounds.isNull() ) {
-            RectI both = request;
-            both.merge(cachedBounds);
-            if ( pixelArea(both) <= 2. * ( pixelArea(request) + pixelArea(cachedBounds) ) ) {
-                wanted = both;
-            }
-        }
+    if (clipped) {
         pixelRod = pixelRod.intersect(wanted);
         if ( pixelRod.isNull() ) {
             return ImagePtr();
@@ -3955,6 +3989,13 @@ RotoContextPrivate::renderStroke(cairo_t* cr,
         brushSizePixel = std::max( 1., brushSizePixel / (1 << mipmapLevel) );
     }
     cairo_set_operator(cr, doBuildup ? CAIRO_OPERATOR_OVER : CAIRO_OPERATOR_LIGHTEN);
+    // the pixels of the image (the surface of cr, at the coordinates of the strokes)
+    RectI bounds;
+    {
+        double x1, y1, x2, y2;
+        cairo_clip_extents(cr, &x1, &y1, &x2, &y2);
+        bounds = RectI( (int)std::floor(x1), (int)std::floor(y1), (int)std::ceil(x2), (int)std::ceil(y2) );
+    }
 
 
     for (std::list<std::list<std::pair<Point, double> > >::const_iterator strokeIt = strokes.begin(); strokeIt != strokes.end(); ++strokeIt) {
@@ -3995,6 +4036,21 @@ RotoContextPrivate::renderStroke(cairo_t* cr,
             //Spacing at 0 we do not render the stroke
 
             double dist = std::sqrt( (next->first.x - it->first.x) * (next->first.x - it->first.x) +  (next->first.y - it->first.y) * (next->first.y - it->first.y) );
+
+            // A long segment outside the image (e.g. the chord of a part of the stroke near the line at infinity of a
+            // perspective extra matrix) may hold billions of dots, which draw nothing: they are skipped at once, at the
+            // spacing of the mean pressure of the segment (the spacing changes along it only if the pressure changes the
+            // size). The segments of an ordinary stroke, sampled a few pixels apart, have fewer dots, which are drawn
+            // one by one as they always were.
+            {
+                double internalDotRadius, externalDotRadius, spacing;
+                std::vector<std::pair<double, double> > opacityStops;
+                getRenderDotParams(alpha, brushSizePixel, brushHardness, brushSpacing, (it->second + next->second) / 2., pressureAffectsOpacity,
+                                   pressureAffectsSize, pressureAffectsHardness, &internalDotRadius, &externalDotRadius, &spacing, &opacityStops);
+                // a dot draws within its external radius, at most that of the largest pressure, which is at an end
+                const double margin = std::max( brushSizePixel * std::max( 1., std::max(it->second, next->second) ), 1. ) / 2. + 3.;
+                distToNext += RotoContext::strokeDabsToSkip(it->first, next->first, dist, distToNext, spacing, margin, bounds) * spacing;
+            }
 
             // while the next point can be drawn on this segment, draw a point and advance
             while (distToNext <= dist) {
@@ -4118,6 +4174,30 @@ private:
 } // anonymous namespace
 
 double
+RotoContext::strokeDabsToSkip(const Point& p,
+                              const Point& q,
+                              double dist,
+                              double distToNext,
+                              double spacing,
+                              double margin,
+                              const RectI& bounds)
+{
+    // the number of dabs on a segment from which they are skipped at once if the segment is outside the image: the
+    // dabs of the segments of an ordinary stroke, sampled a few pixels apart, are fewer, and are drawn one by one as
+    // they always were, so that their positions don't change
+    const double kManyDabs = 1024.;
+
+    if ( !(spacing > 0.) || (distToNext > dist) || ( (dist - distToNext) / spacing <= kManyDabs ) ) {
+        return 0.;
+    }
+    // whether the segment is farther than margin from bounds (all on one side of it)
+    const bool outside = std::max(p.x, q.x) < bounds.x1 - margin || std::min(p.x, q.x) > bounds.x2 + margin ||
+                         std::max(p.y, q.y) < bounds.y1 - margin || std::min(p.y, q.y) > bounds.y2 + margin;
+
+    return outside ? std::floor( (dist - distToNext) / spacing ) + 1. : 0.;
+}
+
+double
 RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Point, double> > >& strokes,
                                          double distToNext,
                                          const RotoDrawableItem* stroke,
@@ -4186,6 +4266,11 @@ RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Poi
         next = it;
         for (++next; next != points.end(); ++it, ++next) {
             const double dist = std::hypot(next->first.x - it->first.x, next->first.y - it->first.y);
+            // A long segment outside bounds (e.g. the chord of a part of the stroke near the line at infinity of a
+            // perspective extra matrix) may hold billions of dabs, which draw nothing: they are skipped at once. A dab
+            // of radius r draws at most r + 2.5 pixels from its centre (BrushDab::draw()).
+            distToNext += RotoContext::strokeDabsToSkip(it->first, next->first, dist + kStrokeDabTolerance, distToNext, spacing,
+                                                        brushSizePixel / 2. + 3., bounds) * spacing;
             // while the next dab is on this segment, draw it and advance
             while (distToNext <= dist + kStrokeDabTolerance) {
                 const double a = (dist == 0.) ? 0. : std::min(distToNext / dist, 1.);
@@ -4276,6 +4361,11 @@ struct SampledFeather
     // segment, feather moves each point
     std::vector<Point> featherPolygon;
     double featherOffset = 0.;
+    // twice the signed area of the shape (its orientation), and whether some segments are sampled only where they
+    // are near the render window (Bezier::evaluateShapeAndFeatherInWindow()): the polygon of the samples then leaves
+    // out parts of the shape far from the window, and is not fit for the area
+    double orientation = 0.;
+    bool sampledInWindow = false;
 };
 
 std::vector<Point>
@@ -4354,16 +4444,21 @@ largestChordDeviation(const std::list<ParametricPoint>& polygon)
 #endif
 
 // Empty if there is nothing to render, e.g. if the shape crosses the line at infinity of a perspective transform (see
-// Bezier::hasFiniteImageAtTime()), which may have changed since renderBezier() checked it. With closeToTheCurves, the
-// curves are sampled densely enough for both polygons to be within cairo's flattening tolerance (0.1 px) of them, so
-// that the polygon of the shape agrees with cairo's fill of the curves: 50 points per segment are enough for a shape
-// of a few hundred pixels, but not for a larger or more curved one (about 1.5 px on the arch of
-// RotoRenderTest.LargeCurvedEdgeHasNoHoleAndNoStrayPixel, 2 px on a quarter circle of radius 16 000 px).
+// Bezier::hasFiniteImageAtTime()), which may have changed since renderBezier() checked it.
+// window: if not null, the render window, in pixels at mipmapLevel: the segments far from it are sampled only where
+// they may draw in it (Bezier::evaluateShapeAndFeatherInWindow()).
+// With closeToTheCurves, the curves are sampled densely enough for both polygons to be within cairo's flattening
+// tolerance (0.1 px) of them, so that the polygon of the shape agrees with cairo's fill of the curves: 50 points per
+// segment are enough for a shape of a few hundred pixels, but not for a larger or more curved one (about 1.5 px on the
+// arch of RotoRenderTest.LargeCurvedEdgeHasNoHoleAndNoStrayPixel, 2 px on a quarter circle of radius 16 000 px). When
+// the segments are sampled in the window, they already follow their curves at one point per pixel there, and the
+// fill is the polygon of the samples, not the curves.
 SampledFeather
 sampleFeather(const Bezier& bezier,
               double time,
               unsigned int mipmapLevel,
               double featherDist,
+              const RectI* window = nullptr,
               bool closeToTheCurves = false)
 {
     /*
@@ -4373,7 +4468,7 @@ sampleFeather(const Bezier& bezier,
      */
     std::list<ParametricPoint> featherPolygon;
     std::list<ParametricPoint> bezierPolygon;
-    RectD featherPolyBBox;
+    SampledFeather sampled;
 
 #ifdef ROTO_BEZIER_EVAL_ITERATIVE
     int pointsPerSegment = 50;
@@ -4381,29 +4476,45 @@ sampleFeather(const Bezier& bezier,
     const double errorScale = 1.;
     (void)closeToTheCurves; // the recursive sampling has its own tolerance
 #endif
+    double exactDoubleArea = 0.;
     const auto evaluate = [&]() {
         featherPolygon.clear();
         bezierPolygon.clear();
-        featherPolyBBox.setupInfinity();
-        bezier.evaluateFeatherPointsAtTime_DeCasteljau(false, time, mipmapLevel,
+        if (window) {
+            // the window, expanded by the feather distance and a margin for the antialiasing and the corner triangles
+            const double margin = std::abs(featherDist) + 2.;
+            const RectD expanded(window->x1 - margin, window->y1 - margin, window->x2 + margin, window->y2 + margin);
+            sampled.sampledInWindow = !bezier.evaluateShapeAndFeatherInWindow(time, mipmapLevel,
 #ifdef ROTO_BEZIER_EVAL_ITERATIVE
-                                                       pointsPerSegment,
+                                                                              pointsPerSegment,
 #else
-                                                       errorScale,
+                                                                              1,
 #endif
-                                                       true, &featherPolygon, &featherPolyBBox);
-        bezier.evaluateAtTime_DeCasteljau(false, time, mipmapLevel,
+                                                                              expanded, &bezierPolygon, &featherPolygon, &exactDoubleArea);
+        } else {
+            RectD featherPolyBBox;
+
+            featherPolyBBox.setupInfinity();
+            bezier.evaluateFeatherPointsAtTime_DeCasteljau(false, time, mipmapLevel,
 #ifdef ROTO_BEZIER_EVAL_ITERATIVE
-                                          pointsPerSegment,
+                                                           pointsPerSegment,
 #else
-                                          errorScale,
+                                                           errorScale,
 #endif
-                                          &bezierPolygon, NULL);
+                                                           true, &featherPolygon, &featherPolyBBox);
+            bezier.evaluateAtTime_DeCasteljau(false, time, mipmapLevel,
+#ifdef ROTO_BEZIER_EVAL_ITERATIVE
+                                              pointsPerSegment,
+#else
+                                              errorScale,
+#endif
+                                              &bezierPolygon, NULL);
+        }
     };
 
     evaluate();
 #ifdef ROTO_BEZIER_EVAL_ITERATIVE
-    if (closeToTheCurves) {
+    if (closeToTheCurves && !sampled.sampledInWindow) {
         const double kTolerance = 0.1; // cairo's default tolerance, in pixels
         const double kMaxPointsPerSegment = 10000.; // 0.1 px on a quarter circle of radius 3*10^7 px
         const double deviation = std::max( largestChordDeviation(bezierPolygon), largestChordDeviation(featherPolygon) );
@@ -4415,7 +4526,6 @@ sampleFeather(const Bezier& bezier,
     }
 #endif
 
-    SampledFeather sampled;
     // both have the same number of points per segment, or are empty
     assert( featherPolygon.empty() || bezierPolygon.empty() || featherPolygon.size() == bezierPolygon.size() );
     if ( (featherPolygon.size() < 2) || ( featherPolygon.size() != bezierPolygon.size() ) ) {
@@ -4453,7 +4563,8 @@ sampleFeather(const Bezier& bezier,
     // shape, for its orientation as a whole), and inside the shape. Both are needed: on a lobe of a self-intersecting
     // shape that turns the other way, the normal points inward; and a long outward feather may end inside another
     // part of the shape.
-    const double orientation = signedDoubleArea(sampled.shape);
+    sampled.orientation = sampled.sampledInWindow ? exactDoubleArea : signedDoubleArea(sampled.shape);
+    const double orientation = sampled.orientation;
     sampled.inward.reserve(n);
     for (std::size_t i = 0; i < n; ++i) {
         const Point& prev = sampled.shape[(i + n - 1) % n];
@@ -4675,6 +4786,10 @@ drawRampTriangle(const Point& p0,
     const double xMax = std::min( std::ceil(std::max( p0.x, std::max(p1.x, p2.x) ) - 0.5), (double)bounds.x2 - 1. );
     const double yMin = std::max( std::floor(std::min( p0.y, std::min(p1.y, p2.y) ) - 0.5), (double)bounds.y1 );
     const double yMax = std::min( std::ceil(std::max( p0.y, std::max(p1.y, p2.y) ) - 0.5), (double)bounds.y2 - 1. );
+    if ( !(xMin <= xMax) || !(yMin <= yMax) ) {
+        // the triangle doesn't meet bounds: its range, which may be beyond the range of int, isn't converted
+        return;
+    }
     const unsigned char side = inward ? 1 : 0;
     // a pixel centre on a side of the triangle is in it: neighbouring triangles may both draw it
     const double epsilon = -1e-9;
@@ -4722,7 +4837,7 @@ drawFeatherRamp(const SampledFeather& sampled,
     if ( (n < 2) || (feather.size() != n) ) {
         return;
     }
-    const double orientation = signedDoubleArea(shape);
+    const double orientation = sampled.orientation;
     std::vector<Segment> segments;
     segments.reserve(n);
     for (std::size_t a = 0; a < n; ++a) {
@@ -4782,6 +4897,58 @@ setPolygonPath(cairo_t* cr,
     }
     cairo_close_path(cr);
 }
+// The closed polygon clipped to box (Sutherland-Hodgman, one side of box at a time). The winding number of every
+// point inside box is unchanged, so the fill there is too, even for a polygon that is not convex or crosses itself:
+// clipping by a half-plane replaces the parts outside it by pieces of its boundary line.
+std::vector<Point>
+clipPolygonToBox(const std::vector<Point>& polygon,
+                 const RectD& box)
+{
+    std::vector<Point> clipped = polygon;
+
+    for (int side = 0; side < 4; ++side) {
+        // the signed distance of p to the side, positive inside
+        const auto inside = [&](const Point & p) {
+            switch (side) {
+            case 0: return p.x - box.x1;
+            case 1: return box.x2 - p.x;
+            case 2: return p.y - box.y1;
+            default: return box.y2 - p.y;
+            }
+        };
+        const std::vector<Point> input = clipped;
+        clipped.clear();
+        for (std::size_t i = 0, n = input.size(); i < n; ++i) {
+            const Point& p = input[i];
+            const Point& q = input[(i + 1) % n];
+            const double dp = inside(p);
+            const double dq = inside(q);
+            if (dp >= 0.) {
+                clipped.push_back(p);
+            }
+            if ( (dp >= 0.) != (dq >= 0.) ) {
+                // where the edge crosses the side, computed from the inner end, so that it is on the side
+                const Point& in = (dp >= 0.) ? p : q;
+                const Point& out = (dp >= 0.) ? q : p;
+                const double din = (dp >= 0.) ? dp : dq;
+                const double dout = (dp >= 0.) ? dq : dp;
+                const double a = din / (din - dout);
+                Point c;
+                c.x = in.x + a * (out.x - in.x);
+                c.y = in.y + a * (out.y - in.y);
+                if (side < 2) {
+                    c.x = (side == 0) ? box.x1 : box.x2;
+                } else {
+                    c.y = (side == 2) ? box.y1 : box.y2;
+                }
+                clipped.push_back(c);
+            }
+        }
+    }
+
+    return clipped;
+}
+
 // The contour of the opaque part of the shape: the shape, with its inward points moved to the feather
 std::vector<Point>
 opaqueContour(const SampledFeather& sampled)
@@ -4926,23 +5093,45 @@ RotoContextPrivate::renderBezierCoverage(cairo_t* cr,
         Transform::Matrix3x3 transform;
         bezier->getTransformAtTime(t, &transform);
 
+        // the shape and its feather, sampled where they may draw in roi, densely enough to follow the curves
+        const SampledFeather feather = sampleFeather(*bezier, t, mipmapLevel, featherDist, &roi, true);
+        // the antialiased fill: the curves of the shape, or, if some of its segments are far from roi (e.g. near the
+        // line at infinity of a perspective extra matrix), beyond the range of cairo's coordinates, the polygon of its
+        // samples clipped to a box around roi, where it is the same
+        BezierCPs cps = bezier->getControlPoints_mt_safe();
+        std::vector<Point> fillPolygon;
+        if (feather.sampledInWindow) {
+            const double margin = Bezier::kSamplingSafeMargin;
+            fillPolygon = clipPolygonToBox( feather.shape, RectD(roi.x1 - margin, roi.y1 - margin, roi.x2 + margin, roi.y2 + margin) );
+        }
+        const auto fillShape = [&]() {
+            if (feather.sampledInWindow) {
+                if ( !fillPolygon.empty() ) {
+                    cairo_set_source_rgba(cr, 1, 1, 1, 1);
+                    setPolygonPath(cr, fillPolygon);
+                    cairo_fill(cr);
+                }
+            } else {
+                renderInternalShape(t, mipmapLevel, shapeColor, 1., transform, cr, nullptr, cps);
+            }
+        };
+
         // the fill of the shape, without antialiasing: a pixel is in it if its centre is (for the feather). It is the
         // polygon that the feather ramp starts from: the curves that cairo flattens are another polygon, and a pixel
         // centre between the two was in neither the fill nor the ramp, which left a notch on the edge (at a render
         // scale, where the pixels are larger, half of a pixel of the edge, #2413). The antialiased fill below is that
-        // of the curves, which keeps the edge of a shape without feather where it was: the polygon is sampled densely
-        // enough to be within cairo's flattening tolerance of them, so that a pixel that the curves cover entirely has
-        // its centre inside the polygon, and one that they don't touch has it outside
-        const SampledFeather feather = sampleFeather(*bezier, t, mipmapLevel, featherDist, true);
+        // of the curves (fillShape()), which keeps the edge of a shape without feather where it was: the polygon is
+        // sampled densely enough to be within cairo's flattening tolerance of them, so that a pixel that the curves
+        // cover entirely has its centre inside the polygon, and one that they don't touch has it outside. When the
+        // shape is sampled in the window, both fills are the polygon of the samples
         cairo_save(cr);
         cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
         cairo_paint(cr);
         cairo_restore(cr);
         cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
         cairo_new_path(cr);
-        BezierCPs cps = bezier->getControlPoints_mt_safe();
-        if ( feather.shape.empty() ) {
-            renderInternalShape(t, mipmapLevel, shapeColor, 1., transform, cr, nullptr, cps);
+        if ( feather.sampledInWindow || feather.shape.empty() ) {
+            fillShape();
         } else {
             cairo_save(cr);
             cairo_set_source_rgba(cr, 1., 1., 1., 1.);
@@ -4967,7 +5156,7 @@ RotoContextPrivate::renderBezierCoverage(cairo_t* cr,
         cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
         cairo_set_antialias(cr, CAIRO_ANTIALIAS_GOOD);
         cairo_new_path(cr);
-        renderInternalShape(t, mipmapLevel, shapeColor, 1., transform, cr, nullptr, cps);
+        fillShape();
         cairo_restore(cr);
         cairo_surface_flush(surface);
         for (int y = 0; y < height; ++y) {

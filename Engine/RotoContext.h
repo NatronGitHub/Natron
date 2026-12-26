@@ -461,6 +461,12 @@ public:
     // alpha is kept.
     static void renderBrushDab(double radius, double hardness, double opacity, const Point& center, const RectI& bounds, std::vector<float>* alpha);
 
+    // The number of dabs of a paint stroke to skip at once on its segment from p to q, of length dist, whose next dab is
+    // at distToNext from p and the others spacing apart: all those up to dist if they are more than 1024 and the
+    // segment is farther than margin from bounds (so they draw nothing: e.g. the chord of a part of the stroke far from
+    // the render window, Bezier::sampleSegmentInWindow()), otherwise 0, and they are drawn one by one.
+    static double strokeDabsToSkip(const Point& p, const Point& q, double dist, double distToNext, double spacing, double margin, const RectI& bounds);
+
 Q_SIGNALS:
 
     /**
