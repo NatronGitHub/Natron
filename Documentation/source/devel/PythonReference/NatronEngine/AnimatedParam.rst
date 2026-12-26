@@ -241,6 +241,8 @@ Curve Editor: Natron no longer computes its derivatives when the curve changes.
 If the parameter is not animated or has no keyframe at *time*, if *dimension* doesn't exist, or if the parameter isn't a
 floating-point one (:doc:`DoubleParam`, :doc:`ColorParam`...: the curves of the other parameters are
 constant between keyframes), this method returns False.
+It must be called from the main thread: in a render callback or a Python thread, it raises
+:class:`RuntimeError` (see :ref:`here<effectGraphEdits>`).
 
 .. versionadded:: 2.6
 
@@ -255,6 +257,11 @@ constant between keyframes), this method returns False.
 Set the interpolation of the animation curve of the given dimension at the given keyframe.
 If no such keyframe could be found, this method returns False.
 Upon success, this method returns True.
+It must be called from the main thread: in a render callback or a Python thread, it raises
+:class:`RuntimeError` (see :ref:`here<effectGraphEdits>`).
+
+.. versionchanged:: 2.6
+   Raises :class:`RuntimeError` off the main thread. Before, it ran on the calling thread.
 
 Example::
 

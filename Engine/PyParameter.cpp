@@ -786,6 +786,11 @@ AnimatedParam::setInterpolationAtTime(double time,
                                       KeyframeTypeEnum interpolation,
                                       int dimension)
 {
+    // KnobHelper::setInterpolationAtTime() and moveDerivativesAtTime() also edit the curves of the GUI: main thread
+    // only (#2523)
+    if ( raiseIfNotMainThread("AnimatedParam.setInterpolationAtTime()") ) {
+        return false;
+    }
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
     if ( !hasDimension(knob, dimension) ) {
@@ -822,6 +827,9 @@ AnimatedParam::setDerivativesAtTime(double time,
                                     double right,
                                     int dimension)
 {
+    if ( raiseIfNotMainThread("AnimatedParam.setDerivativesAtTime()") ) {
+        return false;
+    }
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
     // False, not an exception, for a dimension that does not exist; int, bool and choice curves are constant
@@ -3316,6 +3324,10 @@ ParametricParam::setCurveColor(int dimension,
                                double g,
                                double b)
 {
+    // KnobParametric::setCurveColor() tells the GUI: main thread only (#2523)
+    if ( raiseIfNotMainThread("ParametricParam.setCurveColor()") ) {
+        return;
+    }
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
     if ( !hasDimension(param, dimension) ) {
         return;

@@ -3458,7 +3458,7 @@ exportAllNodeKnobs(int indentLevel,
 
     RotoContextPtr roto = node->getRotoContext();
     if (roto) {
-        const std::list<RotoLayerPtr>& layers = roto->getLayers();
+        const std::list<RotoLayerPtr> layers = roto->getLayers();
 
         if ( !layers.empty() ) {
             WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# For the roto node, create all layers and beziers");

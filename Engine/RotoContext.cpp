@@ -837,11 +837,10 @@ RotoContext::addItem(const RotoLayerPtr& layer,
     Q_EMIT itemInserted(indexInLayer, reason);
 }
 
-const std::list<RotoLayerPtr> &
+std::list<RotoLayerPtr>
 RotoContext::getLayers() const
 {
-    ///MT-safe: only called on the main-thread
-    assert( QThread::currentThread() == qApp->thread() );
+    QMutexLocker l(&_imp->rotoContextMutex);
 
     return _imp->layers;
 }
@@ -2459,11 +2458,9 @@ appendToSelectedCurvesRecursively(std::list<RotoDrawableItemPtr> * curves,
     }
 }
 
-const std::list<RotoItemPtr> &
+std::list<RotoItemPtr>
 RotoContext::getSelectedItems() const
 {
-    ///only called on the main-thread
-    assert( QThread::currentThread() == qApp->thread() );
     QMutexLocker l(&_imp->rotoContextMutex);
 
     return _imp->selectedItems;
@@ -2551,7 +2548,7 @@ findItemRecursively(const std::string & n,
     if (layer->getScriptName() == n) {
         *ret = std::dynamic_pointer_cast<RotoItem>(layer);
     } else {
-        const RotoItems & items = layer->getItems();
+        const RotoItems items = layer->getItems_mt_safe();
         for (RotoItems::const_iterator it2 = items.begin(); it2 != items.end(); ++it2) {
             RotoLayerPtr isLayer = std::dynamic_pointer_cast<RotoLayer>(*it2);
             if ( (*it2)->getScriptName() == n ) {
@@ -2576,14 +2573,6 @@ RotoContext::getItemByName(const std::string & n) const
     }
 
     return ret;
-}
-
-RotoLayerPtr
-RotoContext::getDeepestSelectedLayer() const
-{
-    QMutexLocker l(&_imp->rotoContextMutex);
-
-    return findDeepestSelectedLayer();
 }
 
 RotoLayerPtr
@@ -2692,6 +2681,18 @@ RotoContext::onItemLabelChanged(const RotoItemPtr& item)
 void
 RotoContext::onItemKnobChanged()
 {
+    if ( QThread::currentThread() != qApp->thread() ) {
+        // A script set a parameter of an item in a render callback or a Python thread (#2523). The context is the
+        // receiver, so the call is dropped if the context is deleted first.
+        QMetaObject::invokeMethod(this, [this]() {
+            // the node may have been deleted since, if something else keeps the context alive
+            if ( getNode() ) {
+                onItemKnobChanged();
+            }
+        }, Qt::QueuedConnection);
+
+        return;
+    }
     emitRefreshViewerOverlays();
     evaluateChange();
 }

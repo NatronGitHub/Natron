@@ -319,7 +319,8 @@ std::list<Param*>
 AppSettings::getParams() const
 {
     std::list<Param*> ret;
-    const KnobsVec& knobs = _settings->getKnobs();
+    // a copy made under the mutex of the settings, as in Effect::getParams()
+    const KnobsVec knobs = _settings->getKnobs_mt_safe();
 
     for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
         Param* p = Effect::createParamWrapperForKnob(*it);

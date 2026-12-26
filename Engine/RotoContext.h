@@ -216,10 +216,9 @@ public:
     ///This is here for undo/redo purpose. Do not call this
     void addItem(const RotoLayerPtr& layer, int indexInLayer, const RotoItemPtr & item, RotoItem::SelectionReasonEnum reason);
     /**
-     * @brief Returns a const ref to the layers list. This can only be called from
-     * the main thread.
+     * @brief Returns a copy of the layers list. MT-safe
      **/
-    const std::list<RotoLayerPtr> & getLayers() const;
+    std::list<RotoLayerPtr> getLayers() const;
 
     /**
      * @brief Returns a bezier curves nearby the point (x,y) and the parametric value
@@ -325,9 +324,9 @@ public:
 
 
     /**
-     * @brief Returns a const ref to the selected items. This can only be called on the main thread.
+     * @brief Returns a copy of the list of the selected items. MT-safe
      **/
-    const std::list<RotoItemPtr> & getSelectedItems() const;
+    std::list<RotoItemPtr> getSelectedItems() const;
 
     /**
      * @brief Returns a list of all the curves in the order in which they should be rendered.
@@ -376,7 +375,6 @@ public:
 
     KnobChoicePtr getMotionBlurTypeKnob() const;
     RotoItemPtr getLastItemLocked() const;
-    RotoLayerPtr getDeepestSelectedLayer() const;
 
     void onItemLockedChanged(const RotoItemPtr& item, RotoItem::SelectionReasonEnum reason);
 
@@ -393,6 +391,8 @@ public:
     void onItemScriptNameChanged(const RotoItemPtr& item);
     void onItemLabelChanged(const RotoItemPtr& item);
 
+    // Refreshes the overlays and the render after a change of a parameter of an item. Off the main thread, it is queued
+    // to the main thread.
     void onItemKnobChanged();
 
     void declarePythonFields();
