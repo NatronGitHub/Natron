@@ -47,6 +47,7 @@
 #include "Engine/AppManager.h"
 #include "Engine/Node.h"
 #include "Engine/OutputEffectInstance.h"
+#include "Engine/RenderScale.h"
 #include "Engine/Settings.h"
 
 NATRON_NAMESPACE_ENTER
@@ -96,7 +97,9 @@ QStringList
 ProcessHandler::processArguments(const std::string& writerScriptName,
                                  const QString& ipcPipe,
                                  const QString& projectPath,
-                                 bool testMode)
+                                 bool testMode,
+                                 unsigned int mipMapLevel,
+                                 const QString& frameRange)
 {
     QStringList args;
 
@@ -113,13 +116,39 @@ ProcessHandler::processArguments(const std::string& writerScriptName,
         // and in its render processes, which neither read nor write the user's settings (#2974)
         args << QString::fromUtf8("--no-settings");
     }
+    if (mipMapLevel != 0) {
+        // the render scale of App.render() in this process
+        args << QString::fromUtf8("--render-scale") << QString::number( RenderScale::fromMipmapLevel(mipMapLevel).toOfxPointD().x );
+    }
     args << projectPath;
+    if ( !frameRange.isEmpty() ) {
+        // the frames of App.render(), or of a restart of the Progress panel, not the frame range of the writer; after
+        // the project, where a frame range is never taken as an output file name
+        args << frameRange;
+    }
 
     return args;
 }
 
+QString
+ProcessHandler::frameRangeArgument(int firstFrame,
+                                   int lastFrame,
+                                   int frameStep)
+{
+    // "-5-10" is not a frame range of the command line
+    if ( (firstFrame < 0) || (lastFrame < firstFrame) || (frameStep < 1) ) {
+        return QString();
+    }
+
+    return QString::fromUtf8("%1-%2:%3").arg(firstFrame).arg(lastFrame).arg(frameStep);
+}
+
 ProcessHandler::ProcessHandler(const QString & projectPath,
-                               OutputEffectInstance* writer)
+                               OutputEffectInstance* writer,
+                               int firstFrame,
+                               int lastFrame,
+                               int frameStep,
+                               unsigned int mipMapLevel)
     : _process(new QProcess)
     , _writer(writer)
     , _writerScriptName( writer->getScriptName_mt_safe() )
@@ -139,7 +168,8 @@ ProcessHandler::ProcessHandler(const QString & projectPath,
         _processLog.append( _ipcError + QLatin1Char('\n') );
     }
 
-    _processArgs = processArguments( _writerScriptName, _ipcServer->fullServerName(), projectPath, appPTR->isTestMode() );
+    _processArgs = processArguments( _writerScriptName, _ipcServer->fullServerName(), projectPath, appPTR->isTestMode(), mipMapLevel,
+                                     frameRangeArgument(firstFrame, lastFrame, frameStep) );
 
     ///connect the useful slots of the process
     QObject::connect( _process, SIGNAL(readyReadStandardOutput()), this, SLOT(onStandardOutputBytesWritten()) );

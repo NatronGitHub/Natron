@@ -142,6 +142,9 @@ public:
     // A restart of a running playback (renderCurrentFrame() after an abort, e.g. for a parameter change): it goes on
     // with the frame after the one displayed, at the same pace
     bool isPlaybackRestart = false;
+    // the render scale of a render to disk (RenderScale::fromMipmapLevel()): its frames are rendered and written at
+    // that scale (App.render(), NatronRenderer --render-scale)
+    unsigned int mipMapLevel = 0;
 
 
     OutputSchedulerThreadStartArgs(bool isBlocking,
@@ -221,8 +224,9 @@ private:
 public:
 
     /**
-     * @brief Call this to render from firstFrame to lastFrame included. Returns false if the scheduler refused the render
-     * (startTask(): a quit is under way, or a quit without restarts came first, as when its node is going away).
+     * @brief Call this to render from firstFrame to lastFrame included, at the render scale mipMapLevel. Returns false
+     * if the scheduler refused the render (startTask(): a quit is under way, or a quit without restarts came first, as
+     * when its node is going away).
      **/
     bool renderFrameRange(bool isBlocking,
                           bool enableRenderStats,
@@ -230,7 +234,8 @@ public:
                           int lastFrame,
                           int frameStep,
                           const std::vector<ViewIdx>& viewsToRender,
-                          RenderDirectionEnum forward);
+                          RenderDirectionEnum forward,
+                          unsigned int mipMapLevel = 0);
 
     /**
      * @brief Same as renderFrameRange except that the frame range will be computed automatically and it will
@@ -680,8 +685,9 @@ public:
     OutputEffectInstancePtr getOutput() const;
 
     /**
-     * @brief Call this to render from firstFrame to lastFrame included. Returns false if the scheduler refused the render
-     * (startTask(): a quit is under way, or a quit without restarts came first, as when its node is going away).
+     * @brief Call this to render from firstFrame to lastFrame included, at the render scale mipMapLevel. Returns false
+     * if the scheduler refused the render (startTask(): a quit is under way, or a quit without restarts came first, as
+     * when its node is going away).
      **/
     bool renderFrameRange(bool isBlocking,
                           bool enableRenderStats,
@@ -689,7 +695,8 @@ public:
                           int lastFrame,
                           int frameStep,
                           const std::vector<ViewIdx>& viewsToRender,
-                          RenderDirectionEnum forward);
+                          RenderDirectionEnum forward,
+                          unsigned int mipMapLevel = 0);
 
     /**
      * @brief Same as renderFrameRange except that the frame range will be computed automatically and it will

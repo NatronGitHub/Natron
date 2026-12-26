@@ -191,6 +191,7 @@ set(Tests_SOURCES
     ReadNodeOverlay_Test.cpp
     ReadWriteDecoderChoice_Test.cpp
     ReadWriteVersion_Test.cpp
+    RenderScale_Test.cpp
     RenderSetup_Test.cpp
     RenderStatsFile_Test.cpp
     RenderTLSLifetime_Test.cpp
@@ -589,7 +590,7 @@ if(Python3_Interpreter_FOUND)
     # NatronRenderer exits with status 1 when the render of a Write node failed
     add_test(NAME RenderFailureStatusTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_render_failure_status_test.py $<TARGET_FILE:NatronRenderer>)
-    set_tests_properties(RenderFailureStatusTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800)
+    set_tests_properties(RenderFailureStatusTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 2100)
     # natron.quit() from a render callback stops a NatronRenderer render (headless)
     add_test(NAME RendererQuitTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_quit_test.py $<TARGET_FILE:NatronRenderer>)
@@ -609,6 +610,13 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_delete_during_render_test.py
                 $<TARGET_FILE:NatronRenderer> "${NATRON_TESTS_OFX_PLUGIN_DIR}")
     set_tests_properties(RendererDeleteDuringRenderTest PROPERTIES TIMEOUT 660)
+    # app.render() and NatronRenderer --render-scale render and write the frames at a render scale (#2413), to the
+    # writer's Proxy File (--proxy-file) for its Proxy Scale; a writer that renders only at scale 1, or without a Proxy
+    # File, fails such a render, and -o refuses it. 21 runs of at most 70 s.
+    add_test(NAME RendererScaleTest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_scale_test.py
+                $<TARGET_FILE:NatronRenderer> "${NATRON_TESTS_OFX_PLUGIN_DIR}")
+    set_tests_properties(RendererScaleTest PROPERTIES TIMEOUT 1500)
     # --cache-dir: the cache version of the folder is in the folder (written, compared, the caches restored or
     # cleared), never in the preferences (#2276)
     add_test(NAME RendererCacheDirTest

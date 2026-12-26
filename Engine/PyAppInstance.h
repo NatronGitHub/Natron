@@ -334,8 +334,12 @@ public:
 
     void addFormat(const QString& formatSpec);
 
-    void render(Effect* writeNode, int firstFrame, int lastFrame, int frameStep = 1);
+    // renderScale: one of the scales of the viewer's proxy mode (1, 0.5, ... 0.03125), ValueError for another one
+    void render(Effect* writeNode, int firstFrame, int lastFrame, int frameStep = 1, double renderScale = 1.);
     void render(const std::list<Effect*>& effects, const std::list<int>& firstFrames, const std::list<int>& lastFrames, const std::list<int>& frameSteps);
+    // the C++ function of the Python render(tasks) (renderTasksFromPyList in typesystem_engine.xml), not bound
+    void render(const std::list<Effect*>& effects, const std::list<int>& firstFrames, const std::list<int>& lastFrames, const std::list<int>& frameSteps,
+                const std::list<double>& renderScales);
 
     Param* getProjectParam(const QString& name) const;
 
@@ -423,9 +427,9 @@ public:
 
 protected:
 
-    void renderInternal(bool forceBlocking, Effect* writeNode, int firstFrame, int lastFrame, int frameStep);
+    void renderInternal(bool forceBlocking, Effect* writeNode, int firstFrame, int lastFrame, int frameStep, double renderScale);
     void renderInternal(bool forceBlocking, const std::list<Effect*>& effects, const std::list<int>& firstFrames, const std::list<int>& lastFrames,
-                        const std::list<int>& frameSteps);
+                        const std::list<int>& frameSteps, const std::list<double>& renderScales);
 
     NodeCollectionPtr getCollectionFromGroup(Group* group) const;
 };

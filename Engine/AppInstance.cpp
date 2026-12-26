@@ -328,7 +328,9 @@ public:
     // A Write node whose input is not connected: its render would write black frames (#817)
     static bool hasNoInput(const OutputEffectInstance* writer);
 
-    void getSequenceNameFromWriter(const OutputEffectInstance* writer, QString* sequenceName);
+    // the file name that the render of writer at the render scale mipMapLevel writes to: its File, or its Proxy File at
+    // a reduced scale
+    void getSequenceNameFromWriter(const OutputEffectInstance* writer, unsigned int mipMapLevel, QString* sequenceName);
 
     void startRenderingFullSequence(bool blocking, const RenderQueueItem& writerWork);
 
@@ -1063,10 +1065,12 @@ AppInstance::getWritersWorkForCL(const CLArgs& cl,
             const std::list<std::pair<int, std::pair<int, int> > >& frameRanges = cl.getFrameRanges();
             for (std::list<std::pair<int, std::pair<int, int> > >::const_iterator it2 = frameRanges.begin(); it2 != frameRanges.end(); ++it2) {
                 AppInstance::RenderWork r( effect, it2->second.first, it2->second.second, it2->first, cl.areRenderStatsEnabled() );
+                r.mipMapLevel = cl.getRenderMipmapLevel();
                 requests.push_back(r);
             }
         } else {
             AppInstance::RenderWork r( effect, std::numeric_limits<int>::min(), std::numeric_limits<int>::max(), std::numeric_limits<int>::min(), cl.areRenderStatsEnabled() );
+            r.mipMapLevel = cl.getRenderMipmapLevel();
             requests.push_back(r);
         }
     }
@@ -1216,6 +1220,25 @@ AppInstance::loadInternal(const CLArgs& cl,
             }
         }
 
+        // Set the Proxy Files given on the command line (--proxy-file), after the Files of -w, whose change may
+        // replace the encoder of a Write node
+        const std::list<CLArgs::ProxyFileArg>& proxyFileArgs = cl.getProxyFileArgs();
+        for (std::list<CLArgs::ProxyFileArg>::const_iterator it = proxyFileArgs.begin(); it != proxyFileArgs.end(); ++it) {
+            const NodePtr writerNode = getNodeByFullySpecifiedName( it->name.toStdString() );
+            if (!writerNode) {
+                throw std::invalid_argument( tr("%1 does not belong to the project file. Please enter a valid Write node script-name.").arg(it->name).toStdString() );
+            }
+            if ( !writerNode->isOutputNode() ) {
+                throw std::invalid_argument( tr("%1 is not an output node! It cannot render anything.").arg(it->name).toStdString() );
+            }
+            // any string parameter, as getSequenceNameFromWriter() reads it
+            KnobStringBase* proxyKnob = dynamic_cast<KnobStringBase*>( writerNode->getKnobByName(kOfxImageEffectProxyParamName).get() );
+            if (!proxyKnob) {
+                throw std::invalid_argument( tr("%1 has no Proxy File parameter: it cannot render at a render scale.").arg(it->name).toStdString() );
+            }
+            proxyKnob->setValue( it->filename.toStdString() );
+        }
+
         ///launch renders, unless natron.quit() was called by one of the scripts above
         if ( appPTR->isQuitRequested() ) {
             return;
@@ -1224,7 +1247,7 @@ AppInstance::loadInternal(const CLArgs& cl,
             startWritersRendering(false, writersWork);
         } else {
             std::list<std::string> writers;
-            startWritersRenderingFromNames( cl.areRenderStatsEnabled(), false, writers, cl.getFrameRanges() );
+            startWritersRenderingFromNames( cl.areRenderStatsEnabled(), false, writers, cl.getFrameRanges(), cl.getRenderMipmapLevel() );
         }
     } else if (appPTR->getAppType() == AppManager::eAppTypeInterpreter) {
         // sys.exit() in the script, or Py_Main(), finalizes Python: close the projects before (#1253)
@@ -3575,7 +3598,8 @@ void
 AppInstance::startWritersRenderingFromNames(bool enableRenderStats,
                                             bool doBlockingRender,
                                             const std::list<std::string>& writers,
-                                            const std::list<std::pair<int, std::pair<int, int> > >& frameRanges)
+                                            const std::list<std::pair<int, std::pair<int, int> > >& frameRanges,
+                                            unsigned int mipMapLevel)
 {
     std::list<RenderWork> renderers;
 
@@ -3661,6 +3685,9 @@ AppInstance::startWritersRenderingFromNames(bool enableRenderStats,
     if ( renderers.empty() ) {
         throw std::invalid_argument("Project file is missing a writer node. This project cannot render anything.");
     }
+    for (RenderWork& work : renderers) {
+        work.mipMapLevel = mipMapLevel;
+    }
 
     startWritersRendering(doBlockingRender, renderers);
 } // AppInstance::startWritersRenderingFromNames
@@ -3708,20 +3735,30 @@ AppInstance::startWritersRendering(bool doBlockingRender,
         if ( !_imp->validateRenderOptions(item.work, &item.work.firstFrame, &item.work.lastFrame, &item.work.frameStep) ) {
             continue;;
         }
-        _imp->getSequenceNameFromWriter(it->writer, &item.sequenceName);
+        _imp->getSequenceNameFromWriter(it->writer, item.work.mipMapLevel, &item.sequenceName);
         item.savePath = savePath;
 
-        if (renderInSeparateProcess) {
-            item.process = std::make_shared<ProcessHandler>(savePath, item.work.writer);
+        // the frames validated above: those of App.render(), of a restart, or the writer's. The command line of a
+        // render process can't give frames before 0 ("-5-10" is not a frame range): those render in this process,
+        // rather than the writer's own frame range in the other one
+        if ( renderInSeparateProcess && !ProcessHandler::frameRangeArgument(item.work.firstFrame, item.work.lastFrame,
+                                                                            item.work.frameStep).isEmpty() ) {
+            item.process = std::make_shared<ProcessHandler>(savePath, item.work.writer, item.work.firstFrame, item.work.lastFrame,
+                                                            item.work.frameStep, item.work.mipMapLevel);
             QObject::connect( item.process.get(), SIGNAL(processFinished(int)), this, SLOT(onBackgroundRenderProcessFinished()) );
         } else {
+            if (renderInSeparateProcess) {
+                appendToScriptEditor( tr("%1: frames before 0 can't be given to a render process: rendering in this process.")
+                                      .arg( QString::fromUtf8( item.work.writer->getNode()->getFullyQualifiedName().c_str() ) ).toStdString() );
+            }
             QObject::connect(item.work.writer->getRenderEngine().get(), SIGNAL(renderEnded()), this, SLOT(onQueuedRenderEnded()), Qt::UniqueConnection);
         }
 
         bool canPause = !item.work.writer->isVideoWriter();
 
         if (!it->isRestart) {
-            notifyRenderStarted(item.sequenceName, item.work.firstFrame, item.work.lastFrame, item.work.frameStep, canPause, item.work.writer, item.process);
+            notifyRenderStarted(item.sequenceName, item.work.firstFrame, item.work.lastFrame, item.work.frameStep, item.work.mipMapLevel, canPause,
+                                item.work.writer, item.process);
         } else {
             notifyRenderRestarted(item.work.writer, item.process);
         }
@@ -3773,6 +3810,7 @@ AppInstance::startWritersRendering(bool doBlockingRender,
 
 void
 AppInstancePrivate::getSequenceNameFromWriter(const OutputEffectInstance* writer,
+                                              unsigned int mipMapLevel,
                                               QString* sequenceName)
 {
     ///get the output file knob to get the name of the sequence
@@ -3786,7 +3824,14 @@ AppInstancePrivate::getSequenceNameFromWriter(const OutputEffectInstance* writer
         *sequenceName = tr("Caching");
     } else {
         *sequenceName = QString();
-        KnobIPtr fileKnob = writer->getKnobByName(kOfxImageEffectFileParamName);
+        // at a reduced scale, the writer writes to its Proxy File, when it has one (kOfxImageEffectProxyParamName:
+        // "the parameter name to use in reader and writer contexts for the proxy file name", in the reader and writer
+        // contexts extension of Natron's openfx headers, OFX_EXTENSIONS_TUTTLE in ofxImageEffect.h: not in the OFX
+        // standard)
+        KnobIPtr fileKnob = (mipMapLevel != 0) ? writer->getKnobByName(kOfxImageEffectProxyParamName) : KnobIPtr();
+        if (!fileKnob) {
+            fileKnob = writer->getKnobByName(kOfxImageEffectFileParamName);
+        }
         if (fileKnob) {
             KnobStringBase* isString = dynamic_cast<KnobStringBase*>( fileKnob.get() );
             assert(isString);
@@ -3929,7 +3974,7 @@ AppInstancePrivate::startRenderingFullSequence(bool blocking,
 {
     if (blocking) {
         BlockingBackgroundRender backgroundRender(w.work.writer);
-        backgroundRender.blockingRender(w.work.useRenderStats, w.work.firstFrame, w.work.lastFrame, w.work.frameStep); //< doesn't return before rendering is finished
+        backgroundRender.blockingRender(w.work.useRenderStats, w.work.firstFrame, w.work.lastFrame, w.work.frameStep, w.work.mipMapLevel); //< doesn't return before rendering is finished
 
         return;
     }
@@ -3944,7 +3989,7 @@ AppInstancePrivate::startRenderingFullSequence(bool blocking,
     if (w.process) {
         w.process->startProcess();
     } else {
-        w.work.writer->renderFullSequence(false, w.work.useRenderStats, NULL, w.work.firstFrame, w.work.lastFrame, w.work.frameStep);
+        w.work.writer->renderFullSequence(false, w.work.useRenderStats, NULL, w.work.firstFrame, w.work.lastFrame, w.work.frameStep, w.work.mipMapLevel);
     }
 }
 

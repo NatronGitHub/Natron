@@ -679,9 +679,10 @@ void
 GuiApp::renderBlocking(Effect* writeNode,
                        int firstFrame,
                        int lastFrame,
-                       int frameStep)
+                       int frameStep,
+                       double renderScale)
 {
-    renderInternal(true, writeNode, firstFrame, lastFrame, frameStep);
+    renderInternal(true, writeNode, firstFrame, lastFrame, frameStep, renderScale);
 }
 
 void
@@ -690,7 +691,17 @@ GuiApp::renderBlocking(const std::list<Effect*>& effects,
                        const std::list<int>& lastFrames,
                        const std::list<int>& frameSteps)
 {
-    renderInternal(true, effects, firstFrames, lastFrames, frameSteps);
+    renderInternal( true, effects, firstFrames, lastFrames, frameSteps, std::list<double>(effects.size(), 1.) );
+}
+
+void
+GuiApp::renderBlocking(const std::list<Effect*>& effects,
+                       const std::list<int>& firstFrames,
+                       const std::list<int>& lastFrames,
+                       const std::list<int>& frameSteps,
+                       const std::list<double>& renderScales)
+{
+    renderInternal(true, effects, firstFrames, lastFrames, frameSteps, renderScales);
 }
 
 // Whether the Viewer node of a PyViewer is active: its functions do nothing while it is deactivated (e.g. deleted and

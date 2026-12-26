@@ -159,6 +159,10 @@ public:
         int frameStep;
         bool useRenderStats;
         bool isRestart;
+        // the render scale (RenderScale::fromProxyScale()): 0 renders and writes full-size images to the writer's File,
+        // another level writes to its Proxy File (kOfxImageEffectProxyParamName): the render fails if the writer has
+        // none, or no Proxy Scale (renderScaleError() in OutputSchedulerThread.cpp), and the writer checks their values
+        unsigned int mipMapLevel;
 
         RenderWork()
             : writer(0)
@@ -167,6 +171,7 @@ public:
             , frameStep(0)
             , useRenderStats(false)
             , isRestart(false)
+            , mipMapLevel(0)
         {
         }
 
@@ -181,6 +186,7 @@ public:
             , frameStep(frameStep)
             , useRenderStats(useRenderStats)
             , isRestart(false)
+            , mipMapLevel(0)
         {
         }
     };
@@ -306,6 +312,7 @@ public:
                                      int /*firstFrame*/,
                                      int /*lastFrame*/,
                                      int /*frameStep*/,
+                                     unsigned int /*mipMapLevel*/,
                                      bool /*canPause*/,
                                      OutputEffectInstance* /*writer*/,
                                      const ProcessHandlerPtr & /*process*/)
@@ -511,12 +518,13 @@ public:
 
     /**
      * @brief Given writer names, start rendering the given RenderRequest. If empty all Writers in the project
-     * will be rendered using the frame ranges.
+     * will be rendered using the frame ranges, at the render scale mipMapLevel (RenderScale::fromMipmapLevel()).
      **/
     void startWritersRenderingFromNames(bool enableRenderStats,
                                         bool doBlockingRender,
                                         const std::list<std::string>& writers,
-                                        const std::list<std::pair<int, std::pair<int, int> > >& frameRanges);
+                                        const std::list<std::pair<int, std::pair<int, int> > >& frameRanges,
+                                        unsigned int mipMapLevel = 0);
     void startWritersRendering(bool doBlockingRender, const std::list<RenderWork>& writers);
 
 public:

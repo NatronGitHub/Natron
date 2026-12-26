@@ -236,8 +236,50 @@ Rendering a project
    same name and a ``-stats.txt`` suffix. It lists, for each node, the render time and other
    information, which helps to check or debug a render. It doesn't work when writing video files.
 
-The :option:`-w`, :option:`-i` and :option:`-o` options are only accepted in background mode, and
-:option:`-w` and :option:`-i` are also refused in interpreter mode.
+.. option:: --render-scale <scale>
+
+   Render the Write nodes at a render scale, as the proxy mode of the viewer does: the images
+   are rendered and written at the size of the full-size images times *scale*, which can be 1
+   (the default: full-size images), 0.5, 0.25, 0.125, 0.0625 or 0.03125. Another value is an
+   error of the command line, and so is this option in interactive or interpreter mode. At a
+   scale other than 1, the images are written to the *Proxy File* of the Write node, never to
+   its *File*, so that a reduced render never overwrites the full-size images: set it in the
+   Write node, or with :option:`--proxy-file`. A render at scale 1 writes to the *File*, as
+   before. The writer must support rendering at a render scale and have a *Proxy File* and a
+   *Proxy Scale*; its *Proxy File* must be set, with the extension of its *File* but another
+   file, and its *Proxy Scale* (the render scale that the *Proxy File* is for, between 0 and 1,
+   excluded, 0.5 by default) must be *scale*: otherwise the render fails (see
+   :ref:`cl-exit-status`). This option never sets the *Proxy Scale*: set it in the Write node,
+   or in a script. The Write nodes that :option:`-o` creates have no *Proxy File*: :option:`-o`
+   with a scale other than 1 is an error of the command line. The Write plug-ins that come with
+   Natron (WriteOIIO, WritePNG, WriteFFmpeg...) write the images at the render scale, to their
+   *Proxy File*; a movie is written at the scale of the whole render. In a Python script,
+   :func:`app.render()<NatronEngine.App.render>` takes the render scale as its fifth argument.
+   This option does not change the renders that a script starts itself.
+
+   .. versionadded:: 2.6
+
+.. option:: --proxy-file <WriteNode> <filename>
+
+   Set the *Proxy File* of the Write node whose script name is *WriteNode* (a fully qualified
+   name for a node inside a group, ``Group1.Write1``, as for :option:`-w`): the file that its
+   renders at a render scale other than 1 (:option:`--render-scale`) write to, as the
+   *filename* of :option:`-w` sets its *File*. *filename* must be an absolute file path. If
+   there is no such node, or if its writer has no *Proxy File* (it then can't render at a
+   render scale), Natron exits with an error. The option can be given several times, for
+   several Write nodes. This option does not change the renders that a script starts itself. In
+   a Python script, the *Proxy File* is the ``proxy`` parameter of the Write node:
+   ``writer.getParam("proxy").set(path)``. For instance, this renders frames 1 to 100 of
+   ``MyWriter`` at half size to ``/FastDisk/half###.exr``, if its *Proxy Scale* is 0.5 (the
+   default) and its *File* is an EXR file::
+
+       NatronRenderer -w MyWriter --proxy-file MyWriter /FastDisk/half###.exr --render-scale 0.5 MyProject.ntp 1-100
+
+   .. versionadded:: 2.6
+
+The :option:`-w`, :option:`-i`, :option:`--proxy-file`, :option:`--render-scale` and :option:`-o`
+options are only accepted in background mode, and all of them but :option:`-o` are also refused in
+interpreter mode.
 Node names are script names (see :ref:`autoVar`), so they can't contain spaces or
 other characters that are not allowed in Python names.
 
@@ -320,6 +362,9 @@ of the graph.
 
    Replace the node named *Output1* in the script with a Write node that writes *filename*, as
    when a Write node is created in the user interface, and render it. A frame range must be given.
+   It renders only at scale 1: that Write node has no *Proxy File*, and :option:`--render-scale`
+   with another scale is an error. For a render at a render scale, use :option:`-w` with
+   :option:`--proxy-file`.
 
 .. option:: -o<N> <filename>, --output<N> <filename>
 
@@ -392,7 +437,8 @@ In background mode, Natron does the following, in this order:
 3. run the :option:`-c` commands;
 4. load the project, or run the Python script;
 5. run the :option:`--onload` script;
-6. apply the :option:`-w` and :option:`-o` options, then the :option:`-i` file names;
+6. apply the :option:`-w` and :option:`-o` options, then the :option:`-i` file names, then the
+   :option:`--proxy-file` file names;
 7. render (in interpreter mode, read commands from the standard input instead).
 
 .. _cl-exit-status:
@@ -402,7 +448,8 @@ Exit status
 
 NatronRenderer exits with status 0 when it succeeds (and after :option:`-h` or :option:`-v`),
 and with status 1 when the command line is wrong, when the project can't be loaded
-(for example when a node given to :option:`-w` or :option:`-i` doesn't exist, or when a node's
+(for example when a node given to :option:`-w`, :option:`-i` or :option:`--proxy-file` doesn't
+exist, when a node given to :option:`--proxy-file` has no *Proxy File*, or when a node's
 plug-in is missing, see :option:`--missing-plugins`), or when a
 Python script raises an exception: Natron prints the error, and the Write nodes (those given
 with :option:`-w`, or all the Write nodes of the graph) are not rendered. Renders that the
@@ -442,6 +489,16 @@ renders that a script starts with :func:`app.render()<NatronEngine.App.render>`:
   :func:`app.closeProject()<NatronEngine.App.closeProject>` and
   :func:`app.resetProject()<NatronEngine.App.resetProject>` raise :class:`RuntimeError`, which
   fails the render as any exception in a render callback does.
+- A render callback that raises an exception, or whose signature is wrong (see
+  :ref:`renderCallbacks`), fails the render. With the *afterRender* callback, the frames are
+  already written, and stay.
+- A render at a render scale (:option:`--render-scale`, or the *renderScale* of
+  :func:`app.render()<NatronEngine.App.render>`) fails when the writer only writes full-size
+  images, or when it has no *Proxy File* or no *Proxy Scale*: Natron prints that the node
+  "cannot render at the render scale", and why, and writes nothing. It also fails when the
+  *Proxy Scale* of the writer is 0 or 1, or is not the render scale, or when its *Proxy File*
+  is empty, has another extension than its *File*, or is the same file: the writer's message
+  says so (it gives both scales when they differ), and nothing is written.
 - A render also fails when a node upstream reports an error, for example a Read node whose
   file doesn't exist, with "On missing frame: Error" (the default). With "On missing frame:
   Black", the missing frames are rendered black and the render succeeds.

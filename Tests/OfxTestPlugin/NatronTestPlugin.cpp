@@ -59,7 +59,9 @@
 //   the output frame rate to it in getClipPreferences (kOfxImageEffectPropSetableFrameRate). If its "fail"
 //   parameter is true, kOfxImageEffectActionGetRegionOfDefinition and kOfxImageEffectActionRender return
 //   kOfxStatFailed, as a Read node whose file is missing does with "On missing frame: Error" (#1602).
-//   It counts its renders ("Generator.render") and the pixels of their render windows ("Generator.renderedPixels").
+//   It counts its renders ("Generator.render") and the pixels of their render windows ("Generator.renderedPixels"),
+//   and the renders whose kOfxImageEffectPropInteractiveRenderStatus is 1 ("Generator.interactiveRender") or absent
+//   ("Generator.interactiveRenderMissing").
 //   It counts its kOfxImageEffectActionGetRegionOfDefinition actions ("Generator.regionOfDefinition"), and that
 //   action also fails while the counter "Generator.failRoD" is set: a file that goes missing and comes back,
 //   without a parameter change (so the hashes stay the same). If its "fielded" parameter (a slave parameter)
@@ -1246,6 +1248,13 @@ generatorPluginMain(const char* action,
         OfxRectI window = { 0, 0, 0, 0 };
         gPropSuite->propGetIntN(inArgs, kOfxImageEffectPropRenderWindow, 4, &window.x1);
         incrementCounter( "Generator.renderedPixels", (window.x2 - window.x1) * (window.y2 - window.y1) );
+        // 1 if "the instance is being rendered because a user is modifying parameters in an interactive session"
+        int interactiveRender = 0;
+        if (gPropSuite->propGetInt(inArgs, kOfxImageEffectPropInteractiveRenderStatus, 0, &interactiveRender) != kOfxStatOK) {
+            incrementCounter("Generator.interactiveRenderMissing");
+        } else if (interactiveRender) {
+            incrementCounter("Generator.interactiveRender");
+        }
         int opaque = 0;
         OfxParamHandle param = getParam(effect, "opaque");
         if (param) {

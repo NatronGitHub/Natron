@@ -36,6 +36,7 @@
 #include <cstring> // for std::memcpy, std::memset
 #include <optional>
 #include <sstream> // stringstream
+#include <iterator> // prev, next
 #include <utility> // pair
 
 #include <QLineF>
@@ -4251,13 +4252,48 @@ isInsidePolygon(const Point& p,
     return winding != 0;
 }
 
+#ifdef ROTO_BEZIER_EVAL_ITERATIVE
+// The largest distance between a curve and the polygon of its points sampled at a uniform step of t (that of
+// Bezier::evaluateAtTime_DeCasteljau(), where each segment starts at t = 0), estimated from the second differences:
+// the distance of a chord to the curve is |B''| h^2 / 8, and the second difference of the points around it is
+// B'' h^2. The second difference at a point that starts a segment (a corner) is not a curvature.
+double
+largestChordDeviation(const std::list<ParametricPoint>& polygon)
+{
+    double deviation = 0.;
+
+    if (polygon.size() < 3) {
+        return deviation;
+    }
+    std::list<ParametricPoint>::const_iterator prev = std::prev( polygon.end() ); // closed: the last point
+    for (std::list<ParametricPoint>::const_iterator cur = polygon.begin(); cur != polygon.end(); ++cur) {
+        std::list<ParametricPoint>::const_iterator next = std::next(cur);
+        if ( next == polygon.end() ) {
+            next = polygon.begin();
+        }
+        if (cur->t != 0.) {
+            deviation = std::max( deviation, std::hypot(prev->x - 2. * cur->x + next->x, prev->y - 2. * cur->y + next->y) / 8. );
+        }
+        prev = cur;
+    }
+
+    return deviation;
+}
+
+#endif
+
 // Empty if there is nothing to render, e.g. if the shape crosses the line at infinity of a perspective transform (see
-// Bezier::hasFiniteImageAtTime()), which may have changed since renderBezier() checked it.
+// Bezier::hasFiniteImageAtTime()), which may have changed since renderBezier() checked it. With closeToTheCurves, the
+// curves are sampled densely enough for both polygons to be within cairo's flattening tolerance (0.1 px) of them, so
+// that the polygon of the shape agrees with cairo's fill of the curves: 50 points per segment are enough for a shape
+// of a few hundred pixels, but not for a larger or more curved one (about 1.5 px on the arch of
+// RotoRenderTest.LargeCurvedEdgeHasNoHoleAndNoStrayPixel, 2 px on a quarter circle of radius 16 000 px).
 SampledFeather
 sampleFeather(const Bezier& bezier,
               double time,
               unsigned int mipmapLevel,
-              double featherDist)
+              double featherDist,
+              bool closeToTheCurves = false)
 {
     /*
      * We descretize the feather control points to obtain a polygon so that the feather distance will be of the same thickness around all the shape.
@@ -4268,22 +4304,45 @@ sampleFeather(const Bezier& bezier,
     std::list<ParametricPoint> bezierPolygon;
     RectD featherPolyBBox;
 
-    featherPolyBBox.setupInfinity();
+#ifdef ROTO_BEZIER_EVAL_ITERATIVE
+    int pointsPerSegment = 50;
+#else
+    const double errorScale = 1.;
+    (void)closeToTheCurves; // the recursive sampling has its own tolerance
+#endif
+    const auto evaluate = [&]() {
+        featherPolygon.clear();
+        bezierPolygon.clear();
+        featherPolyBBox.setupInfinity();
+        bezier.evaluateFeatherPointsAtTime_DeCasteljau(false, time, mipmapLevel,
+#ifdef ROTO_BEZIER_EVAL_ITERATIVE
+                                                       pointsPerSegment,
+#else
+                                                       errorScale,
+#endif
+                                                       true, &featherPolygon, &featherPolyBBox);
+        bezier.evaluateAtTime_DeCasteljau(false, time, mipmapLevel,
+#ifdef ROTO_BEZIER_EVAL_ITERATIVE
+                                          pointsPerSegment,
+#else
+                                          errorScale,
+#endif
+                                          &bezierPolygon, NULL);
+    };
 
-    bezier.evaluateFeatherPointsAtTime_DeCasteljau(false, time, mipmapLevel,
+    evaluate();
 #ifdef ROTO_BEZIER_EVAL_ITERATIVE
-                                                   50,
-#else
-                                                   1,
+    if (closeToTheCurves) {
+        const double kTolerance = 0.1; // cairo's default tolerance, in pixels
+        const double kMaxPointsPerSegment = 10000.; // 0.1 px on a quarter circle of radius 3*10^7 px
+        const double deviation = std::max( largestChordDeviation(bezierPolygon), largestChordDeviation(featherPolygon) );
+        if (deviation > kTolerance) {
+            // the deviation goes as the square of the step
+            pointsPerSegment = (int)std::min( std::ceil( (pointsPerSegment - 1) * std::sqrt(deviation / kTolerance) ) + 1., kMaxPointsPerSegment );
+            evaluate();
+        }
+    }
 #endif
-                                                   true, &featherPolygon, &featherPolyBBox);
-    bezier.evaluateAtTime_DeCasteljau(false, time, mipmapLevel,
-#ifdef ROTO_BEZIER_EVAL_ITERATIVE
-                                      50,
-#else
-                                      1,
-#endif
-                                      &bezierPolygon, NULL);
 
     SampledFeather sampled;
     // both have the same number of points per segment, or are empty
@@ -4796,7 +4855,14 @@ RotoContextPrivate::renderBezierCoverage(cairo_t* cr,
         Transform::Matrix3x3 transform;
         bezier->getTransformAtTime(t, &transform);
 
-        // the fill of the shape, without antialiasing: a pixel is in it if its centre is (for the feather)
+        // the fill of the shape, without antialiasing: a pixel is in it if its centre is (for the feather). It is the
+        // polygon that the feather ramp starts from: the curves that cairo flattens are another polygon, and a pixel
+        // centre between the two was in neither the fill nor the ramp, which left a notch on the edge (at a render
+        // scale, where the pixels are larger, half of a pixel of the edge, #2413). The antialiased fill below is that
+        // of the curves, which keeps the edge of a shape without feather where it was: the polygon is sampled densely
+        // enough to be within cairo's flattening tolerance of them, so that a pixel that the curves cover entirely has
+        // its centre inside the polygon, and one that they don't touch has it outside
+        const SampledFeather feather = sampleFeather(*bezier, t, mipmapLevel, featherDist, true);
         cairo_save(cr);
         cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
         cairo_paint(cr);
@@ -4804,7 +4870,15 @@ RotoContextPrivate::renderBezierCoverage(cairo_t* cr,
         cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
         cairo_new_path(cr);
         BezierCPs cps = bezier->getControlPoints_mt_safe();
-        renderInternalShape(t, mipmapLevel, shapeColor, 1., transform, cr, nullptr, cps);
+        if ( feather.shape.empty() ) {
+            renderInternalShape(t, mipmapLevel, shapeColor, 1., transform, cr, nullptr, cps);
+        } else {
+            cairo_save(cr);
+            cairo_set_source_rgba(cr, 1., 1., 1., 1.);
+            setPolygonPath(cr, feather.shape);
+            cairo_fill(cr);
+            cairo_restore(cr);
+        }
         cairo_surface_flush(surface);
         const unsigned char* fill = cairo_image_surface_get_data(surface);
         const int stride = cairo_image_surface_get_stride(surface);
@@ -4831,7 +4905,6 @@ RotoContextPrivate::renderBezierCoverage(cairo_t* cr,
 
         // the feather ramp, outward and inward
         ramp.values.assign( (std::size_t)width * height, 0.f );
-        const SampledFeather feather = sampleFeather(*bezier, t, mipmapLevel, featherDist);
         drawFeatherRamp(feather, &ramp);
 
         // the alpha at the centre of pixel i

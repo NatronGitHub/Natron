@@ -57,7 +57,7 @@ public:
 
     void notifyFinished();
 
-    void blockingRender(bool enableRenderStats, int first, int last, int frameStep);
+    void blockingRender(bool enableRenderStats, int first, int last, int frameStep, unsigned int mipMapLevel = 0);
 };
 
 NATRON_NAMESPACE_EXIT

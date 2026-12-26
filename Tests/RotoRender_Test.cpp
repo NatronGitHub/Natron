@@ -51,9 +51,11 @@
 #include "Global/Macros.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -1496,6 +1498,164 @@ TEST_F(RotoRenderTest, EllipseIsACircle)
         EXPECT_NEAR( 0.828, alpha.at(28, 29), 0.03 );
         EXPECT_NEAR( 0.091, alpha.at(71, 71), 0.03 );
         EXPECT_EQ( 1., alpha.at(50, 50) );
+    }
+}
+
+// A feathered shape has no notch on its edge at a render scale (#2413, the case proxy_shape of Natron-Tests'
+// TestRotoParity): the fill that tells which pixels are inside the shape is the polygon that the feather ramp starts
+// from. It was the curves, which cairo flattens into another polygon: a pixel centre between the two was in neither
+// the fill nor the ramp, which made its alpha the part of the pixel in the shape, about 0.46 instead of 1, on 8 pixels
+// of the edge of this circle at 1/2 (and a few hundredths at scale 1).
+TEST_F(RotoRenderTest, FeatheredEdgeHasNoNotchAtARenderScale)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    // the circle of centre (50, 50) and radius 30 of proxy_shape (x, y, left tangent, right tangent of its points, its
+    // feather points the same), with a feather of 6
+    const double points[4][6] = {
+        { 50., 20., 33.431, 20., 66.569, 20. },
+        { 80., 50., 80., 33.431, 80., 66.569 },
+        { 50., 80., 66.569, 80., 33.431, 80. },
+        { 20., 50., 20., 66.569, 20., 33.431 },
+    };
+    const BezierPtr circle = roto->getRotoContext()->makeBezier(points[0][0], points[0][1], kRotoBezierBaseName, kTime, false);
+    ASSERT_TRUE( bool(circle) );
+    for (int i = 1; i < 4; ++i) {
+        circle->addControlPoint(points[i][0], points[i][1], kTime);
+    }
+    circle->setCurveFinished(true);
+    for (int i = 0; i < 4; ++i) {
+        for (bool feather : { false, true }) {
+            const double* p = points[i];
+            circle->setPointAtIndex(feather, i, kTime, p[0], p[1], p[2], p[3], p[4], p[5]);
+        }
+    }
+    circle->getFeatherKnob()->setValueAtTime(kTime, 6., ViewSpec::all(), 0);
+    // its alpha only, as the case
+    for (const char* name : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+        KnobBoolPtr process = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(name) );
+        ASSERT_TRUE( bool(process) ) << name;
+        process->setValue(false);
+    }
+    for (unsigned int mipmapLevel : { 1u, 0u }) {
+        SCOPED_TRACE(mipmapLevel);
+        // the mask of the shape is cached, and a render at a scale would downscale the one of a render at a higher
+        // scale (RotoDrawableItem::renderMaskFromStroke()): none is cached
+        appPTR->clearAllCaches();
+        appPTR->waitForCacheThreads();
+        const Alpha alpha( renderFrame(roto, mipmapLevel) );
+        const double pixel = 1 << mipmapLevel; // the size of a pixel at scale 1
+        double lowest = 1.;
+        int lowestX = 0, lowestY = 0;
+        for (int y = 0; y < (int)(100 / pixel); ++y) {
+            for (int x = 0; x < (int)(100 / pixel); ++x) {
+                // the pixels whose centre is in the circle: opaque, or nearly on the edge, where the rest of the
+                // pixel is in the feather, which starts at 1 there
+                const double r = std::hypot( (x + 0.5) * pixel - 50., (y + 0.5) * pixel - 50. );
+                if ( (r <= 30.) && (alpha.at(x, y) < lowest) ) {
+                    lowest = alpha.at(x, y);
+                    lowestX = x;
+                    lowestY = y;
+                }
+            }
+        }
+        EXPECT_GE(lowest, 0.9) << "at (" << lowestX << ", " << lowestY << ")";
+    }
+}
+
+// The edge of a shape without feather is that of its curves, even where the 50 points per segment that the feather
+// ramp starts from are too few. On this arch, a single segment with long tangents closed by a straight side, the chord
+// between two of those points is up to 1.5 px inside the curve, at its rightmost turn. While the fill that tells which
+// pixels are inside came from those points and the antialiased fill from the curves, a pixel that the curve covered
+// but whose centre was outside the chord had alpha 0 (a hole in the edge), and in the shape that is the rest of a box
+// around the arch, a pixel outside its curve whose centre was inside its polygon had alpha 1 (a stray opaque pixel).
+// The points are now sampled more densely where they are that far from the curves.
+TEST_F(RotoRenderTest, LargeCurvedEdgeHasNoHoleAndNoStrayPixel)
+{
+    // the arch, from p0 to p3, clockwise: its inside is on the right of the curve
+    const Point arch[4] = { {2600., 100.}, {40., 580.}, {5480., 580.}, {2920., 100.} };
+    const auto archAt = [&](double t) {
+        const double u = 1. - t;
+        Point p;
+        p.x = u * u * u * arch[0].x + 3. * u * u * t * arch[1].x + 3. * u * t * t * arch[2].x + t * t * t * arch[3].x;
+        p.y = u * u * u * arch[0].y + 3. * u * u * t * arch[1].y + 3. * u * t * t * arch[2].y + t * t * t * arch[3].y;
+
+        return p;
+    };
+    // x, y, left tangent and right tangent of each point; the straight sides have their tangents at their points
+    const std::vector<std::array<double, 6> > theArch = {
+        { arch[0].x, arch[0].y, arch[0].x, arch[0].y, arch[1].x, arch[1].y },
+        { arch[3].x, arch[3].y, arch[2].x, arch[2].y, arch[3].x, arch[3].y },
+    };
+    const std::vector<std::array<double, 6> > restOfTheBox = {
+        { arch[0].x, arch[0].y, arch[0].x, arch[0].y, arch[1].x, arch[1].y },
+        { arch[3].x, arch[3].y, arch[2].x, arch[2].y, arch[3].x, arch[3].y },
+        { 3700., 100., 3700., 100., 3700., 100. },
+        { 3700., 500., 3700., 500., 3700., 500. },
+        { 1850., 500., 1850., 500., 1850., 500. },
+        { 1850., 100., 1850., 100., 1850., 100. },
+    };
+    // the largest distance between the curve and the chords of 50 points, near (3623.5, 325.1)
+    const double tFarthest = 0.8061;
+    const Point farthest = archAt(tFarthest);
+    const RectI window( (int)farthest.x - 12, (int)farthest.y - 12, (int)farthest.x + 12, (int)farthest.y + 12 );
+    // the curve near the window, densely
+    std::vector<Point> curve;
+    for (int i = 0; i <= 6000; ++i) {
+        curve.push_back( archAt(tFarthest - 0.03 + 0.06 * i / 6000.) );
+    }
+
+    for (bool isArch : { true, false }) {
+        SCOPED_TRACE(isArch ? "the arch" : "the rest of the box");
+        NodePtr roto = makeRoto();
+        ASSERT_TRUE( bool(roto) );
+        const std::vector<std::array<double, 6> >& points = isArch ? theArch : restOfTheBox;
+        const BezierPtr shape = roto->getRotoContext()->makeBezier(points[0][0], points[0][1], kRotoBezierBaseName, kTime, false);
+        ASSERT_TRUE( bool(shape) );
+        for (std::size_t i = 1; i < points.size(); ++i) {
+            shape->addControlPoint(points[i][0], points[i][1], kTime);
+        }
+        shape->setCurveFinished(true);
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            for (bool feather : { false, true }) {
+                const std::array<double, 6>& p = points[i];
+                shape->setPointAtIndex(feather, (int)i, kTime, p[0], p[1], p[2], p[3], p[4], p[5]);
+            }
+        }
+        shape->getFeatherKnob()->setValueAtTime(kTime, 0., ViewSpec::all(), 0);
+        appPTR->clearAllCaches();
+        appPTR->waitForCacheThreads();
+        const Alpha alpha( renderFrame(roto, 0, window) );
+
+        int checked = 0;
+        for (int y = window.y1; y < window.y2; ++y) {
+            for (int x = window.x1; x < window.x2; ++x) {
+                // the point of the curve nearest to the pixel centre, and the side of the curve the centre is on
+                const Point c = { x + 0.5, y + 0.5 };
+                double distance = std::numeric_limits<double>::infinity();
+                std::size_t nearest = 0;
+                for (std::size_t k = 0; k + 1 < curve.size(); ++k) {
+                    const double d = std::hypot(c.x - curve[k].x, c.y - curve[k].y);
+                    if (d < distance) {
+                        distance = d;
+                        nearest = k;
+                    }
+                }
+                if (distance < 0.75) { // the curve crosses the pixel, or nearly
+                    continue;
+                }
+                const Point& q = curve[nearest];
+                const Point& next = curve[nearest + 1];
+                const bool inArch = (next.x - q.x) * (c.y - q.y) - (next.y - q.y) * (c.x - q.x) < 0.; // on the right
+                ++checked;
+                if (inArch == isArch) {
+                    EXPECT_GE(alpha.at(x, y), 0.99) << "a hole at (" << x << ", " << y << "), " << distance << " px inside the curve";
+                } else {
+                    EXPECT_LE(alpha.at(x, y), 0.01) << "a stray pixel at (" << x << ", " << y << "), " << distance << " px outside the curve";
+                }
+            }
+        }
+        EXPECT_GT(checked, 400);
     }
 }
 

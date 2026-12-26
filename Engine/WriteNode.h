@@ -48,6 +48,10 @@
 
 #define kNatronWriteParamStartRender "startRender"
 
+// the render scale that the Proxy File of a writer (kOfxImageEffectProxyParamName) is for: a parameter of openfx-io's
+// writers (GenericWriter), which write to their Proxy File only at that render scale
+#define kNatronWriterParamProxyScale "proxyScale"
+
 NATRON_NAMESPACE_ENTER
 
 /**
