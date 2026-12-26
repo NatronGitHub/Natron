@@ -37,6 +37,7 @@
 #include <iostream>
 #include <list>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -63,6 +64,7 @@
 #include "Engine/RotoPaintInteract.h"
 #include "Engine/RotoPoint.h"
 #include "Engine/RotoStrokeItem.h"
+#include "Engine/RotoUndoCommand.h"
 #include "Engine/Transform.h"
 #include "Engine/ViewIdx.h"
 
@@ -1204,4 +1206,55 @@ TEST_F(RotoPaintOverlayTest, NearbyBezierGivesTheFeatherFlagOfTheCurveItReturns)
         EXPECT_EQ( selected, _context->isNearbyBezier(200., 100., kBezierSelectionTolerance, &index, &t, &feather) );
         EXPECT_EQ(selected == b, feather);
     }
+}
+
+// Add Keyframe keys every point of a selected shape whose points are only partly keyed at the current frame (a shape
+// edited before Bezier::setKeyframe() keyed the whole shape): it skipped any shape whose first point had a keyframe
+// there, so such a shape couldn't be repaired with the button. Its undo step (ShapeKeyframesUndoCommand, which a headless
+// node runs and drops, so the test runs one itself) gives the other points back their state: it kept only the shapes
+// whose keyframe times changed, which read the first point, so its Undo and Redo did nothing on such a shape.
+TEST_F(RotoPaintOverlayTest, AddKeyframeKeysAPartlyKeyedShape)
+{
+    BezierPtr square = makeSquare();
+    ASSERT_TRUE( bool(square) );
+    square->setKeyframe(10.); // the points keep a keyframe when their keyframes at kTime are removed
+    for (int i = 1; i < 4; ++i) {
+        square->getControlPointAtIndex(i)->removeKeyframe(false, kTime);
+        square->getFeatherPointAtIndex(i)->removeKeyframe(false, kTime);
+    }
+    std::set<double> keyframes;
+    square->getKeyframeTimes(&keyframes);
+    ASSERT_EQ( 1u, keyframes.count(kTime) ) << "the first point is keyed";
+    ASSERT_FALSE( square->hasKeyframeOnEveryPoint(kTime) );
+    // whether only the first point (control and feather) is keyed at kTime
+    const auto firstPointOnly = [&square]() {
+        for (int i = 0; i < 4; ++i) {
+            if ( (square->getControlPointAtIndex(i)->hasKeyFrameAtTime(false, kTime) != (i == 0)) ||
+                 (square->getFeatherPointAtIndex(i)->hasKeyFrameAtTime(false, kTime) != (i == 0)) ) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    ASSERT_TRUE( firstPointOnly() );
+
+    // the undo step of the button, with its action
+    ShapeKeyframesUndoCommand command(_context, "Add keyframe", [square]() {
+        square->setKeyframe(kTime);
+    });
+    command.redo();
+    EXPECT_TRUE( square->hasKeyframeOnEveryPoint(kTime) );
+    command.undo();
+    EXPECT_TRUE( firstPointOnly() ) << "undo";
+    command.redo();
+    EXPECT_TRUE( square->hasKeyframeOnEveryPoint(kTime) ) << "redo";
+    command.undo();
+    ASSERT_TRUE( firstPointOnly() );
+
+    _context->select(square, RotoItem::eSelectionReasonOther);
+    KnobButtonPtr addKeyframe = std::dynamic_pointer_cast<KnobButton>( _node->getKnobByName(kRotoUIParamAddKeyFrame) );
+    ASSERT_TRUE( bool(addKeyframe) );
+    _effect->onKnobValueChanged_public(addKeyframe.get(), eValueChangedReasonUserEdited, kTime, ViewSpec(0), true);
+    EXPECT_TRUE( square->hasKeyframeOnEveryPoint(kTime) );
 }

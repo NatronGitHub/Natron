@@ -6577,6 +6577,12 @@ BezierShapeStates::record(const BezierPtr& curve)
         r.featherPoints.push_back(fp);
     }
     curve->getKeyframeTimes(&r.keyframes);
+    for (const std::list<BezierCPPtr>* list : { &points, &featherPoints }) {
+        for (std::list<BezierCPPtr>::const_iterator it = list->begin(); it != list->end(); ++it) {
+            r.pointKeyframes.push_back( std::set<double>() );
+            (*it)->getKeyframeTimes(false, &r.pointKeyframes.back());
+        }
+    }
     _records.push_back(r);
 }
 
@@ -6644,7 +6650,7 @@ BezierShapeStates::keepChangedKeyframes(BezierShapeStates* before,
         bool same = false;
         for (std::list<Record>::const_iterator itA = after->_records.begin(); itA != after->_records.end(); ++itA) {
             if (itA->curve == itB->curve) {
-                same = (itA->keyframes == itB->keyframes);
+                same = (itA->keyframes == itB->keyframes) && (itA->pointKeyframes == itB->pointKeyframes);
                 break;
             }
         }

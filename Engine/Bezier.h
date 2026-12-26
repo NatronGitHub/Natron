@@ -373,13 +373,22 @@ private:
 
     void smoothOrCuspPointAtIndex(bool isSmooth, int index, double time, const std::pair<double, double>& pixelScale);
 
+    // setKeyframe() without the keyframeSet signal: returns whether it keyed a point
+    bool setKeyframeWithoutSignal(double time);
+
 public:
 
 
     /**
-     * @brief Set a new keyframe at the given time. If a keyframe already exists this function does nothing.
+     * @brief Set a new keyframe at the given time: every control point and feather point that has no keyframe there
+     * gets one, at its value at that time. If every point has one, this function does nothing.
      **/
     void setKeyframe(double time);
+
+    /**
+     * @brief Whether every control point and feather point has a keyframe at the given time.
+     **/
+    bool hasKeyframeOnEveryPoint(double time) const;
 
     /**
      * @brief Removes a keyframe at the given time if any.

@@ -599,7 +599,8 @@ public:
         return _records.empty();
     }
 
-    /// Keeps in before and after only the shapes whose keyframe times differ between them
+    /// Keeps in before and after only the shapes whose keyframe times, or those of one of their points, differ between
+    /// them (Add Keyframe on a shape keyed only at some of its points keys the others, and leaves the shape's times)
     static void keepChangedKeyframes(BezierShapeStates* before, BezierShapeStates* after);
 
 private:
@@ -608,6 +609,7 @@ private:
         BezierPtr curve;
         std::list<BezierCPPtr> points, featherPoints; // copies
         std::set<double> keyframes;
+        std::vector<std::set<double> > pointKeyframes; // of each control point, then of each feather point
     };
 
     std::list<Record> _records;

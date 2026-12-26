@@ -20,7 +20,9 @@
 // moveKeyframes()), which the Curve Editor uses to move and scale a Roto shape's keyframes, gave the new time a wrong
 // orientation of the shape (the side its feather goes to): the old time converted to a bool (clockwise at any time but
 // 0) when the orientation at the old time was known, "not clockwise" otherwise. The new time now gets the orientation
-// of the old one, or none, which is then computed from the points.
+// of the old one, or none, which is then computed from the points. Also: an edit at a frame without a keyframe keys
+// every point of the shape (AnEditKeysTheWholeShape), and keying a new shape, which has no point yet, emits
+// keyframeSet (KeyingANewShapeEmitsKeyframeSet).
 
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
 // "Since Python may define some pre-processor definitions which affect the standard headers on some systems, you must include Python.h before any standard headers are included."
@@ -30,10 +32,13 @@
 
 #include <list>
 #include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
+
+#include <QtCore/QObject>
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
@@ -168,4 +173,94 @@ TEST(BezierMoveKeyframe, MovesManyKeyframesInAnyOrder)
     moveAll([](double t) { return t - 1.; }, [](double t) { return t; }, "its undo");
     moveAll([](double t) { return 2. * t; }, [](double t) { return t / 2.; }, "scale by 2 around 0");
     moveAll([](double t) { return t / 2.; }, [](double t) { return t; }, "its undo");
+}
+
+// An edit of one point at a frame without a keyframe, with auto-keying on, keys the whole shape there: every control
+// point and every feather point gets a keyframe at that frame, at its value there. Bezier::setKeyframe() returned early
+// when the first point had a keyframe at that frame, and setPointAtIndex() (Python's setPointAtIndex() and
+// setFeatherPointAtIndex()) keys the point it sets before it calls it: an edit of point 0 keyed only that point, and
+// the other points, still interpolated between the keyframes around it, moved when those were edited. Tested for a
+// control point (at 25) and for a feather point (at 30), both at index 0 and at index 2.
+TEST(BezierMoveKeyframe, AnEditKeysTheWholeShape)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    NatronTest::NodeScope nodes;
+    NodePtr roto = nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE(roto);
+    const RotoContextPtr context = roto->getRotoContext();
+    ASSERT_TRUE(context);
+    const bool autoKeying = context->isAutoKeyingEnabled();
+    context->setAutoKeyingEnabled(true);
+    struct Edit
+    {
+        bool feather;
+        int index;
+        double time;
+    };
+    for (const Edit& e : { Edit{ false, 0, 25. }, Edit{ true, 0, 30. }, Edit{ false, 2, 25. }, Edit{ true, 2, 30. } }) {
+        SCOPED_TRACE( std::string(e.feather ? "feather point " : "control point ") + std::to_string(e.index) );
+        BezierPtr shape = makeKeyedPolygon(roto, { {10., 10.}, {50., 10.}, {50., 50.}, {10., 50.} });
+        ASSERT_TRUE(shape);
+        const double x = (e.index == 0) ? 0. : 60., y = (e.index == 0) ? 0. : 60.;
+        shape->setPointAtIndex(e.feather, e.index, e.time, x, y, x, y, x, y);
+        const int n = shape->getControlPointsCount();
+        ASSERT_EQ(4, n);
+        for (int i = 0; i < n; ++i) {
+            for (const BezierCPPtr& p : { shape->getControlPointAtIndex(i), shape->getFeatherPointAtIndex(i) }) {
+                ASSERT_TRUE(p);
+                EXPECT_TRUE( p->hasKeyFrameAtTime(false, e.time) ) << "point " << i;
+            }
+        }
+        EXPECT_TRUE( shape->hasKeyframeOnEveryPoint(e.time) );
+        double px, py;
+        shape->getFeatherPointAtIndex(1)->getPositionAtTime(false, e.time, ViewIdx(0), &px, &py);
+        EXPECT_EQ(50., px) << "the other points keep their value";
+        EXPECT_EQ(10., py);
+        context->removeItem(shape);
+    }
+    context->setAutoKeyingEnabled(autoKeying);
+}
+
+// A new shape is keyed before it has a point (RotoContext::makeBezier()): setKeyframe() still emits keyframeSet, which
+// is how the Roto panel learns the keyframes of the shape that it shows in the timeline (test_roto_shape_keyframes.py:
+// without it, the keyframe of a new shape was missing there). On a shape whose points are all keyed at a frame, it
+// adds no keyframe there and emits nothing; at another frame, it emits once.
+TEST(BezierMoveKeyframe, KeyingANewShapeEmitsKeyframeSet)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    NatronTest::NodeScope nodes;
+    NodePtr roto = nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE(roto);
+    const RotoContextPtr context = roto->getRotoContext();
+    ASSERT_TRUE(context);
+    std::vector<double> emitted;
+    const auto record = [&emitted](double time) {
+        emitted.push_back(time);
+    };
+    // the context of the connections, destroyed before emitted: a shape that outlives the test (in the project or an
+    // undo step) and emits later no longer calls record (F.53)
+    QObject guard;
+
+    const BezierPtr empty( new Bezier( context, "Empty", RotoLayerPtr(), false ) );
+    ASSERT_EQ(0, empty->getControlPointsCount());
+    QObject::connect(empty.get(), &Bezier::keyframeSet, &guard, record);
+    empty->setKeyframe(7.);
+    EXPECT_EQ(std::vector<double> { 7. }, emitted) << "a shape without points";
+
+    BezierPtr keyed = makeKeyedPolygon(roto, { {10., 10.}, {50., 10.}, {50., 50.}, {10., 50.} });
+    ASSERT_TRUE(keyed);
+    ASSERT_TRUE( keyed->hasKeyframeOnEveryPoint(10.) );
+    emitted.clear();
+    QObject::connect(keyed.get(), &Bezier::keyframeSet, &guard, record);
+    keyed->setKeyframe(10.);
+    EXPECT_TRUE( emitted.empty() ) << "every point already has a keyframe at 10";
+    keyed->setKeyframe(25.);
+    EXPECT_EQ(std::vector<double> { 25. }, emitted) << "a new keyframe at 25";
+    context->removeItem(keyed);
 }

@@ -1337,9 +1337,11 @@ RotoPaint::knobChanged(KnobI* k,
             if (!isBezier) {
                 continue;
             }
+            // Add: a shape with a point without a keyframe there (a shape keyed only at some of its points gets the
+            // others); Remove: a shape with a keyframe there
             std::set<double> keyframes;
             isBezier->getKeyframeTimes(&keyframes);
-            if ( ( keyframes.count(time) == 0 ) == add ) {
+            if ( add ? !isBezier->hasKeyframeOnEveryPoint(time) : (keyframes.count(time) != 0) ) {
                 shapes.push_back(isBezier);
             }
         }

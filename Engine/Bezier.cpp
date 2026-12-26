@@ -1923,8 +1923,8 @@ Bezier::movePointByIndexInternal(bool useGuiCurve,
 
     incrementNodesAge();
     refreshPolygonOrientation(useGuiCurve, time);
-    if (autoKeying) {
-        setKeyframe(time);
+    if ( autoKeying && setKeyframeWithoutSignal(time) ) {
+        keySet = true;
     }
     if (!useGuiCurve) {
         QMutexLocker k(&itemMutex);
@@ -2209,8 +2209,8 @@ Bezier::moveBezierPointInternal(BezierCP* cpParam,
         QMutexLocker k(&itemMutex);
         copyInternalPointsToGuiPoints();
     }
-    if (autoKeying) {
-        setKeyframe(time);
+    if ( autoKeying && setKeyframeWithoutSignal(time) ) {
+        keySet = true;
     }
     if (keySet) {
         Q_EMIT keyframeSet(time);
@@ -2352,8 +2352,8 @@ Bezier::setPointAtIndexInternal(bool setLeft,
         QMutexLocker k(&itemMutex);
         copyInternalPointsToGuiPoints();
     }
-    if (autoKeying) {
-        setKeyframe(time);
+    if ( autoKeying && setKeyframeWithoutSignal(time) ) {
+        keySet = true;
     }
     if (keySet) {
         Q_EMIT keyframeSet(time);
@@ -2582,8 +2582,8 @@ Bezier::smoothOrCuspPointAtIndex(bool isSmooth,
 
     incrementNodesAge();
     refreshPolygonOrientation(useGuiCurve, time);
-    if (autoKeying) {
-        setKeyframe(time);
+    if ( autoKeying && setKeyframeWithoutSignal(time) ) {
+        keySet = true;
     }
     if (!useGuiCurve) {
         QMutexLocker k(&itemMutex);
@@ -2610,52 +2610,73 @@ Bezier::cuspPointAtIndex(int index,
     smoothOrCuspPointAtIndex(false, index, time, pixelScale);
 }
 
-void
-Bezier::setKeyframe(double time)
+// Keys the whole shape at time: every control point and every feather point that has no keyframe there gets one, at
+// its value at that time. An edit (setPointAtIndex(), moveBezierPoint(), ...) keys the points it sets before it calls
+// this: checking only the first point would leave the other points unkeyed when the edit set the first one.
+bool
+Bezier::setKeyframeWithoutSignal(double time)
 {
     ///only called on the main-thread
     assert( QThread::currentThread() == qApp->thread() );
 
-    {
-        QMutexLocker l(&itemMutex);
-        if ( _imp->hasKeyframeAtTime(true, time) ) {
-            return;
+    bool keySet = false;
+    QMutexLocker l(&itemMutex);
+    bool useFeather = useFeatherPoints();
+    assert(_imp->points.size() == _imp->featherPoints.size() || !useFeather);
+
+    for (const BezierCPs * points : { &_imp->points, &_imp->featherPoints }) {
+        if ( (points == &_imp->featherPoints) && !useFeather ) {
+            break;
         }
-
-
-        bool useFeather = useFeatherPoints();
-        assert(_imp->points.size() == _imp->featherPoints.size() || !useFeather);
-
-        for (BezierCPs::iterator it = _imp->points.begin(); it != _imp->points.end(); ++it) {
+        for (BezierCPs::const_iterator it = points->begin(); it != points->end(); ++it) {
+            if ( (*it)->hasKeyFrameAtTime(false, time) ) {
+                continue;
+            }
             double x, y;
             double leftDerivX, rightDerivX, leftDerivY, rightDerivY;
 
             (*it)->getPositionAtTime(false, time, ViewIdx(0), &x, &y);
-            (*it)->setPositionAtTime(false, time, x, y);
-
             (*it)->getLeftBezierPointAtTime(false, time, ViewIdx(0), &leftDerivX, &leftDerivY);
             (*it)->getRightBezierPointAtTime(false, time, ViewIdx(0), &rightDerivX, &rightDerivY);
+            (*it)->setPositionAtTime(false, time, x, y);
             (*it)->setLeftBezierPointAtTime(false, time, leftDerivX, leftDerivY);
             (*it)->setRightBezierPointAtTime(false, time, rightDerivX, rightDerivY);
+            keySet = true;
         }
+    }
 
-        if (useFeather) {
-            for (BezierCPs::iterator it = _imp->featherPoints.begin(); it != _imp->featherPoints.end(); ++it) {
-                double x, y;
-                double leftDerivX, rightDerivX, leftDerivY, rightDerivY;
+    return keySet;
+}
 
-                (*it)->getPositionAtTime(false, time, ViewIdx(0), &x, &y);
-                (*it)->setPositionAtTime(false, time, x, y);
+void
+Bezier::setKeyframe(double time)
+{
+    // A new shape (RotoContext::makeBezier()) is keyed before it has a point, which its first point then gets its
+    // keyframe at: the signal is what tells the Roto panel (and the timeline) that the shape has a keyframe there.
+    if ( setKeyframeWithoutSignal(time) || (getControlPointsCount() == 0) ) {
+        // _imp->setMustCopyGuiBezier(true);
+        Q_EMIT keyframeSet(time);
+    }
+}
 
-                (*it)->getLeftBezierPointAtTime(false, time, ViewIdx(0), &leftDerivX, &leftDerivY);
-                (*it)->getRightBezierPointAtTime(false, time, ViewIdx(0), &rightDerivX, &rightDerivY);
-                (*it)->setLeftBezierPointAtTime(false, time, leftDerivX, leftDerivY);
-                (*it)->setRightBezierPointAtTime(false, time, rightDerivX, rightDerivY);
+bool
+Bezier::hasKeyframeOnEveryPoint(double time) const
+{
+    QMutexLocker l(&itemMutex);
+    bool useFeather = useFeatherPoints();
+
+    for (const BezierCPs * points : { &_imp->points, &_imp->featherPoints }) {
+        if ( (points == &_imp->featherPoints) && !useFeather ) {
+            break;
+        }
+        for (BezierCPs::const_iterator it = points->begin(); it != points->end(); ++it) {
+            if ( !(*it)->hasKeyFrameAtTime(false, time) ) {
+                return false;
             }
         }
     }
-    // _imp->setMustCopyGuiBezier(true);
-    Q_EMIT keyframeSet(time);
+
+    return true;
 }
 
 void
