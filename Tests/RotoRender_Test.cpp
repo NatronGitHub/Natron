@@ -58,6 +58,8 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -2547,6 +2549,66 @@ TEST_F(RotoRenderTest, PremultiplyByTheShapes)
     }
 }
 
+namespace {
+// The RoD of node, as "(x1, y1)-(x2, y2)"
+std::string
+rodString(const NodePtr& node)
+{
+    const RectD rod = regionOfDefinition(node);
+    std::ostringstream os;
+    os << '(' << rod.x1 << ", " << rod.y1 << ")-(" << rod.x2 << ", " << rod.y2 << ')';
+
+    return os.str();
+}
+
+// The Roto node roto (its hash), its items (render order, operator, merge node) and its tree of internal nodes from the
+// bottom merge (each node with its hash and inputs), for the log of a failure that hasn't come back (#2614). With
+// withRoDs, each node also gets its RoD: only after the renders, since the RoD action caches its result by hash, and
+// the render would then read the RoDs computed here instead of computing them itself.
+std::string
+rotoTreeDump(const NodePtr& roto,
+             bool withRoDs)
+{
+    std::ostringstream os;
+    os << roto->getScriptName_mt_safe() << ": hash " << roto->getHashValue();
+    if (withRoDs) {
+        os << ", RoD " << rodString(roto);
+    }
+    os << '\n';
+    const RotoContextPtr context = roto->getRotoContext();
+    for (const RotoDrawableItemPtr& item : context->getCurvesByRenderOrder(false)) {
+        const NodePtr merge = item->getMergeNode();
+        os << "item " << item->getScriptName() << ": operator "
+           << Merge::getOperatorString( (MergingFunctionEnum)item->getCompositingOperator() ) << ", activated "
+           << item->isActivated(kTime) << ", merge " << ( merge ? merge->getScriptName_mt_safe() : std::string("none") ) << '\n';
+    }
+    std::vector<NodePtr> stack( 1, context->getRotoPaintBottomMergeNode() );
+    std::set<const Node*> visited;
+    while ( !stack.empty() ) {
+        const NodePtr node = stack.back();
+        stack.pop_back();
+        if ( !node || !visited.insert( node.get() ).second ) {
+            continue;
+        }
+        os << node->getScriptName_mt_safe() << " (" << node->getPluginID() << "), hash " << node->getHashValue();
+        if (withRoDs) {
+            os << ", RoD " << rodString(node);
+        }
+        os << ", inputs";
+        for (int i = 0; i < node->getNInputs(); ++i) {
+            const NodePtr input = node->getInput(i);
+            if (input) {
+                os << ' ' << i << ':' << input->getScriptName_mt_safe();
+                stack.push_back(input);
+            }
+        }
+        os << '\n';
+    }
+
+    return os.str();
+}
+} // anonymous namespace
+
 // #2418: Premultiply by the shapes multiplies by the alpha that the items draw over a transparent image, as the
 // reference host does. A shape of opacity 0.5 over the middle of a square of opacity 0.6: with over, and with the
 // blending modes of the reference host (exclusion here), the matte is 0.5 + 0.6 x 0.5 = 0.8; the operators that the
@@ -2564,9 +2626,13 @@ TEST_F(RotoRenderTest, PremultiplyByShapesWithOperatorsAndStrokes)
         double matte;
         int x, y;
     };
-    // one render without Premultiply and one with it, compared at each point
+    // one render without Premultiply and one with it, compared at each point; at the first failed check, the tree of
+    // the node from before the first render (without the RoDs) and the tree after the failure (with them) are logged
+    // (#2614)
+    bool treeLogged = false;
     const auto expectPremultipliedBy = [&](const NodePtr& roto, const KnobBoolPtr& premultiply, std::initializer_list<MattePoint> points) {
         premultiply->setValue(false);
+        const std::string treeBefore = rotoTreeDump(roto, false);
         const Alpha plain( renderFrame(roto, 0, window) );
         premultiply->setValue(true);
         const Alpha premultiplied( renderFrame(roto, 0, window) );
@@ -2576,6 +2642,11 @@ TEST_F(RotoRenderTest, PremultiplyByShapesWithOperatorsAndStrokes)
                 EXPECT_NEAR(plain.channelAt(p.x, p.y, c) * p.matte, premultiplied.channelAt(p.x, p.y, c), 1e-4) << "channel " << c;
             }
             EXPECT_NEAR(plain.channelAt(p.x, p.y, 3), premultiplied.channelAt(p.x, p.y, 3), 1e-6) << "the alpha is unchanged";
+        }
+        if ( HasFailure() && !treeLogged ) {
+            treeLogged = true;
+            std::cout << "the tree before the renders (Premultiply off):\n" << treeBefore
+                      << "the tree after the failed check (Premultiply on):\n" << rotoTreeDump(roto, true);
         }
     };
     {
