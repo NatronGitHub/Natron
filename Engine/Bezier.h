@@ -702,6 +702,13 @@ public:
 
     bool dequeueGuiActions();
 
+    /**
+     * @brief Whether an edit of the points may change their internal curves, which the renders read: not while the node
+     * renders, when an edit changes only their GUI curves. Then the internal curves get the GUI ones at the end of the
+     * render (dequeueGuiActions()), which this queues.
+     **/
+    bool canSetInternalPointsOrQueueCopy();
+
 private:
 
     virtual void onTransformSet(double time) OVERRIDE FINAL;

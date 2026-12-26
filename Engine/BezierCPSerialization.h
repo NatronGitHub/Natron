@@ -146,6 +146,8 @@ BezierCP::load(Archive & ar,
         int offsetTime;
         ar & ::boost::serialization::make_nvp("OffsetTime", offsetTime);
     }
+    // the GUI curves have the latest state of a point (see clone()): a loaded point has no other
+    cloneInternalCurvesToGuiCurves();
 } // BezierCP::load
 
 NATRON_NAMESPACE_EXIT

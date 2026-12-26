@@ -23,6 +23,7 @@ set(Tests_SOURCES
     AbortableRenderInfo_Test.cpp
     AlphaToColor25_Test.cpp
     AppTLS_Test.cpp
+    BezierCPClone_Test.cpp
     BezierMoveKeyframe_Test.cpp
     CLArgs_Test.cpp
     CacheHolderID_Test.cpp

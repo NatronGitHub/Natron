@@ -1272,6 +1272,20 @@ Bezier::canSetInternalPoints() const
     return !getContext()->getNode()->isNodeRendering();
 }
 
+bool
+Bezier::canSetInternalPointsOrQueueCopy()
+{
+    const RotoContextPtr context = getContext();
+    const NodePtr node = context ? context->getNode() : NodePtr();
+
+    if ( !node || !node->isNodeRendering() ) {
+        return true;
+    }
+    _imp->setMustCopyGuiBezier(true);
+
+    return false;
+}
+
 void
 Bezier::clearAllPoints()
 {

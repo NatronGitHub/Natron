@@ -938,41 +938,61 @@ BezierCP::getRightYCurve() const
 void
 BezierCP::clone(const BezierCP & other)
 {
-    _imp->curveX->clone(*other._imp->curveX);
-    _imp->curveY->clone(*other._imp->curveY);
-    _imp->curveLeftBezierX->clone(*other._imp->curveLeftBezierX);
-    _imp->curveLeftBezierY->clone(*other._imp->curveLeftBezierY);
-    _imp->curveRightBezierX->clone(*other._imp->curveRightBezierX);
-    _imp->curveRightBezierY->clone(*other._imp->curveRightBezierY);
+    // The latest state of other is in its GUI curves: while its node renders, an edit changes only those, and the
+    // internal curves, which the render reads, get it at the end of the render (Bezier::dequeueGuiActions()). This
+    // point gets it in its GUI curves, and in its internal curves unless its own node renders: those then keep the
+    // counterparts of other's until the end of the render, which gives them the GUI curves (#2714: a snapshot taken
+    // during a render, by an undo command, had the point from before the edit).
+    const BezierPtr holder = _imp->holder.lock();
+    const bool internalFromGui = !holder || holder->canSetInternalPointsOrQueueCopy();
+    const BezierCPPrivate& o = *other._imp;
 
-    _imp->guiCurveX->clone(*other._imp->curveX);
-    _imp->guiCurveY->clone(*other._imp->curveY);
-    _imp->guiCurveLeftBezierX->clone(*other._imp->curveLeftBezierX);
-    _imp->guiCurveLeftBezierY->clone(*other._imp->curveLeftBezierY);
-    _imp->guiCurveRightBezierX->clone(*other._imp->curveRightBezierX);
-    _imp->guiCurveRightBezierY->clone(*other._imp->curveRightBezierY);
+    _imp->guiCurveX->clone(*o.guiCurveX);
+    _imp->guiCurveY->clone(*o.guiCurveY);
+    _imp->guiCurveLeftBezierX->clone(*o.guiCurveLeftBezierX);
+    _imp->guiCurveLeftBezierY->clone(*o.guiCurveLeftBezierY);
+    _imp->guiCurveRightBezierX->clone(*o.guiCurveRightBezierX);
+    _imp->guiCurveRightBezierY->clone(*o.guiCurveRightBezierY);
 
+    _imp->curveX->clone(internalFromGui ? *o.guiCurveX : *o.curveX);
+    _imp->curveY->clone(internalFromGui ? *o.guiCurveY : *o.curveY);
+    _imp->curveLeftBezierX->clone(internalFromGui ? *o.guiCurveLeftBezierX : *o.curveLeftBezierX);
+    _imp->curveLeftBezierY->clone(internalFromGui ? *o.guiCurveLeftBezierY : *o.curveLeftBezierY);
+    _imp->curveRightBezierX->clone(internalFromGui ? *o.guiCurveRightBezierX : *o.curveRightBezierX);
+    _imp->curveRightBezierY->clone(internalFromGui ? *o.guiCurveRightBezierY : *o.curveRightBezierY);
+
+    // read under other's lock, then written under this one's: never both locks at once (CP.21), and other's
+    // position is consistent (a render thread may change it)
+    double gui[6], internal[6];
+    {
+        QMutexLocker l(&o.staticPositionMutex);
+        const double g[6] = { o.guiX, o.guiY, o.guiLeftX, o.guiLeftY, o.guiRightX, o.guiRightY };
+        const double i[6] = { o.x, o.y, o.leftX, o.leftY, o.rightX, o.rightY };
+        for (int k = 0; k < 6; ++k) {
+            gui[k] = g[k];
+            internal[k] = internalFromGui ? g[k] : i[k];
+        }
+    }
     {
         QMutexLocker l(&_imp->staticPositionMutex);
-        _imp->x = other._imp->x;
-        _imp->y = other._imp->y;
-        _imp->leftX = other._imp->leftX;
-        _imp->leftY = other._imp->leftY;
-        _imp->rightX = other._imp->rightX;
-        _imp->rightY = other._imp->rightY;
-
-        _imp->guiX = other._imp->x;
-        _imp->guiY = other._imp->y;
-        _imp->guiLeftX = other._imp->leftX;
-        _imp->guiLeftY = other._imp->leftY;
-        _imp->guiRightX = other._imp->rightX;
-        _imp->guiRightY = other._imp->rightY;
+        _imp->guiX = gui[0];
+        _imp->guiY = gui[1];
+        _imp->guiLeftX = gui[2];
+        _imp->guiLeftY = gui[3];
+        _imp->guiRightX = gui[4];
+        _imp->guiRightY = gui[5];
+        _imp->x = internal[0];
+        _imp->y = internal[1];
+        _imp->leftX = internal[2];
+        _imp->leftY = internal[3];
+        _imp->rightX = internal[4];
+        _imp->rightY = internal[5];
     }
     // the copies of the point (Bezier::save() and load(), Bezier::clone()) keep its broken tangents: they were
     // realigned after a save, a load or a copy of the shape
-    _imp->broken = other._imp->broken;
-    _imp->openSplineWidth = other._imp->openSplineWidth;
-    _imp->openSplineFeather = other._imp->openSplineFeather;
+    _imp->broken = o.broken;
+    _imp->openSplineWidth = o.openSplineWidth;
+    _imp->openSplineFeather = o.openSplineFeather;
 }
 
 bool
