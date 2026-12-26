@@ -3518,7 +3518,30 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
 
     {
         QReadLocker k(&_imp->cacheAccessMutex);
-        node->getEffectInstance()->getImageFromCacheAndConvertIfNeeded(true, eStorageModeRAM, *key, mipmapLevel, NULL, NULL, depth, components, EffectInstance::InputImagesMap(), RenderStatsPtr(), &image);
+        // The colour channels of a mask are its alpha (renderMaskInternal()), but a cached mask with fewer channels
+        // than asked would be converted up with black colour channels: the Alpha mask that Premultiply by the shapes
+        // asks for, then the RGBA one that the item's effect asks for. When there is such a mask, only a cached mask
+        // with the channels asked, at this level, is used (and returned below if it covers the pixels needed);
+        // otherwise the mask is rendered with those channels (below), next to the other.
+        bool lacksChannels = false;
+        ImagePtr asked;
+        {
+            ImageList cached;
+            appPTR->getImage(*key, &cached);
+            for (const ImagePtr& c : cached) {
+                if ( (int)c->getComponentsCount() < components.getNumComponents() ) {
+                    lacksChannels = true;
+                } else if ( !asked && (c->getComponents() == components) && (c->getMipmapLevel() == mipmapLevel) &&
+                            (c->getBitDepth() == depth) && !c->getBounds().isNull() ) {
+                    asked = c;
+                }
+            }
+        }
+        if (lacksChannels) {
+            image = asked;
+        } else {
+            node->getEffectInstance()->getImageFromCacheAndConvertIfNeeded(true, eStorageModeRAM, *key, mipmapLevel, NULL, NULL, depth, components, EffectInstance::InputImagesMap(), RenderStatsPtr(), &image);
+        }
     }
 
     RotoStrokeItem* isStroke = dynamic_cast<RotoStrokeItem*>(this);

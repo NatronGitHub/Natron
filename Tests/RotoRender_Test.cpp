@@ -2871,6 +2871,47 @@ TEST_F(RotoRenderTest, PremultiplyByShapesOutsideAnInShape)
     }
 }
 
+// Premultiply by the shapes asks for the Alpha mask of every item over the render window, the effect of an item its
+// RGBA mask where it draws. A window that doesn't meet a shape (80 to 120, the shape from 125 on) left only its Alpha
+// mask in the cache, which a later render, which needs its RGBA mask, converted up with black colour channels: the
+// shape drew black there, with the right alpha. Each render after a smaller window equals the one of the same node
+// rendered first.
+TEST_F(RotoRenderTest, PremultiplyByShapesAfterASmallerWindow)
+{
+    const double background[4] = { 0.6, 0.4, 0.2, 0.5 };
+    const auto makeNode = [&]() {
+        NodePtr roto = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTO, background);
+        if (!roto) {
+            return roto;
+        }
+        KnobBoolPtr premultiply = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName("premultiply") );
+        EXPECT_TRUE( bool(premultiply) );
+        if (premultiply) {
+            premultiply->setValue(true);
+        }
+        const RotoContextPtr context = roto->getRotoContext();
+        EXPECT_TRUE( bool( makePolygon(context, { {50., 300.}, {150., 300.}, {150., 200.}, {50., 200.} }, 0.) ) );
+        EXPECT_TRUE( bool( makePolygon(context, { {125., 300.}, {450., 300.}, {450., 200.}, {125., 200.} }, 0.) ) );
+
+        return roto;
+    };
+    const RectI full(0, 0, 500, 500);
+    NodePtr first = makeNode();
+    ASSERT_TRUE( bool(first) );
+    const Alpha expected( renderFrame(first, 0, full) );
+    EXPECT_NEAR(1., expected.channelAt(300, 250, 0), 1e-6) << "in the shape on the right";
+    NodePtr later = makeNode();
+    ASSERT_TRUE( bool(later) );
+    ASSERT_TRUE( bool( renderFrame( later, 0, RectI(80, 220, 120, 280) ) ) );
+    const Alpha image( renderFrame(later, 0, full) );
+    for (int x : { 100, 140, 300 }) {
+        SCOPED_TRACE( "x = " + std::to_string(x) );
+        for (int c = 0; c < 4; ++c) {
+            EXPECT_NEAR(expected.channelAt(x, 250, c), image.channelAt(x, 250, c), 1e-6) << "channel " << c;
+        }
+    }
+}
+
 // The neat render that follows a paint stroke, with a huge shape (4e10 pixels): the masks of the items other than the
 // stroke being painted are clipped to the RoI, as in the other renders; the whole box of every item was asked for
 // (#1942).
