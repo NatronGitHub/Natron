@@ -18,7 +18,7 @@ The workflow around the release build is documented in the Maintainer Guide (`Do
 
 **macOS 14 (Sonoma) is the distribution baseline** of Natron 2.6 (maintainer decision, 2026-11-21): the release runs on macOS 14.0 and later: every Mach-O file targets 14.0 and loads only system libraries that macOS 14 has (`tools/tart/check-minos.sh`, `check-system-libs.sh`); the GitHub-built DMG was tested once on a clean macOS 14. These steps build on macOS 14 itself, with only the Xcode Command Line Tools and their macOS 14 SDK (no Xcode), as the tart SDK image does. Since 2026-11-28, the release DMGs and GitHub's CI use `macos-15` runners, because GitHub has no macOS 14 runners: a build runner is at most one macOS release above the deployment target, with an Xcode (16.4, macOS 15.5 SDK) that still supports it, and moves when the target moves, with a MacPorts and OSMesa SDK built for macOS 14.0; tart is not part of the release path (it validated the GitHub-built arm64 DMG once on a clean macOS 14). The steps below also work on a newer macOS, with the extra settings of section 2.
 
-A from-scratch MacPorts install builds LLVM, Mesa (OSMesa), Qt 5's patched `qtbase` and a few ports with Natron variants from source, and installs the other ports from MacPorts' binary archives: plan for several hours and about 60 GB of free disk space. Run the long steps inside `caffeinate -i` or `tmux`.
+A from-scratch MacPorts install builds LLVM, Mesa (OSMesa), Qt 5's patched `qtbase` and a few ports with Natron variants from source, and installs the other ports from MacPorts' binary archives: plan for several hours and about 60 GB of free disk space. Run the long steps inside `caffeinate -i`.
 
 ## Checkout sources
 
@@ -63,7 +63,7 @@ Then continue at section 10. Otherwise, build it:
 
 ### MacPorts from scratch
 
-Run every step below from a terminal. Some `port install` steps take a long time (clang and Qt are built from source when no binary archive is available), so running them inside `caffeinate -i` (or `tmux`, installed in step 6) is a good idea.
+Run every step below from a terminal. Some `port install` steps take a long time (clang and Qt are built from source when no binary archive is available), so running them inside `caffeinate -i` is a good idea.
 
 If Homebrew is also installed, keep it out of your `PATH` while building with MacPorts. Otherwise build scripts may silently pick up Homebrew tools and hide missing MacPorts dependencies. These shell functions (bash or zsh: put them in `~/.zshrc`, or `~/.bash_profile` for bash) switch between the two:
 
@@ -297,11 +297,13 @@ clang++-mp-$CLANG -stdlib=libc++ -std=c++17 -DREQUIRED_CPLUSPLUS=201703L -fopenm
 #### 6. Build tools
 
 ```Shell
-sudo port -v -N install gsed gawk coreutils findutils keychain tmux gzip bash wget bison flex doxygen \
-    texinfo meson ninja help2man unzip tcl expect gtest
+sudo port -v -N install gsed gawk coreutils findutils gzip bash wget bison flex doxygen \
+    texinfo meson ninja help2man unzip gtest
 ```
 
 (`gtest` is Google Test, required to build the unit tests: a static library, linked into the `Tests` program only, so not part of the DMG.)
+
+A build host that uploads its builds with the Jenkins key `~/.ssh/id_rsa_build_master` also needs `keychain` (`sudo port -v -N install keychain`): `launchBuildMain.sh` loads the key with it, and `tools/jenkins/common.sh` stops if the key exists and `keychain` doesn't.
 
 #### 7. Libraries
 
