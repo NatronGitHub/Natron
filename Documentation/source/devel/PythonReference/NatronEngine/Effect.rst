@@ -562,8 +562,10 @@ thread.
     Returns the group that contains this node: the group node (an :class:`Effect<NatronEngine.Effect>`)
     for a node inside a group or a PyPlug, or the :class:`App<NatronEngine.App>` for a node at the top level
     of the project. It can be passed as the *group* of :func:`App.createNode()<NatronEngine.App.createNode>`
-    to create a node next to this one. In the GUI, the App is an :class:`App<NatronEngine.App>`, not a
-    :class:`GuiApp<NatronGui.GuiApp>`: use ``natron.getGuiInstance()`` for the GUI functions.
+    to create a node next to this one. The App is the object that Natron declared as *app1*,
+    *app2*... for the project (see
+    :func:`natron.getInstance()<NatronEngine.PyCoreApplication.getInstance>`): in the GUI, it is
+    a :class:`GuiApp<NatronGui.GuiApp>`.
 
     .. versionadded:: 2.6
 

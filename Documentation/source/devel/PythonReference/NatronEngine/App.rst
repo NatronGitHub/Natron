@@ -72,7 +72,16 @@ App instance, so Natron will make the following assignment before running any ot
 
     app = app1
 
-So you don't have to bother on which instance you're in. For :doc:`Group` Python plug-ins exported
+So you don't have to bother on which instance you're in.
+
+Natron declares the variables of the nodes of the project (``app1.Blur1``), which the
+expressions read, as attributes of the object bound as *app1* (and *app* in background
+mode), *app2*...: never bind these variables to anything else, use another name.
+:func:`natron.getInstance(index)<NatronEngine.PyCoreApplication.getInstance>` returns that
+same object (a :class:`GuiApp<NatronGui.GuiApp>` in the GUI), so ``app = natron.getInstance(0)``
+changes nothing.
+
+For :doc:`Group` Python plug-ins exported
 from Natron, they have a function with the following signature::
 
     def createInstance(app,group):
@@ -780,7 +789,10 @@ inform the user of various information, warnings or errors.
     In GUI mode, this will open a new window only if the current window has modifications.
     In background mode this will close the current project of this :class:`App<NatronEngine.App>`
     and open the project indicated by *filename* in it.
-    This function returns the :class:`App<NatronEngine.App>` object upon success, *None* otherwise.
+    This function returns the :class:`App<NatronEngine.App>` object upon success, *None* otherwise:
+    the object that Natron declared as *app1*, *app2*... for the project (a
+    :class:`GuiApp<NatronGui.GuiApp>` in the GUI), as
+    :func:`natron.getInstance()<NatronEngine.PyCoreApplication.getInstance>` returns.
 
     *missingPlugins* says what to do with the nodes of a *.ntp* project whose plug-in is missing
     or unsupported on this machine: fail (the load fails, and the error lists them), delete them,
@@ -842,7 +854,9 @@ inform the user of various information, warnings or errors.
 
     Creates a new :class:`App<NatronEngine.App>`. In GUI mode, this will open a new window.
     Upon success, the :class:`App<NatronEngine.App>` object is returned, otherwise *None*
-    is returned.
+    is returned: the object that Natron declared as *app2*, *app3*... for the new project (a
+    :class:`GuiApp<NatronGui.GuiApp>` in the GUI), as
+    :func:`natron.getInstance()<NatronEngine.PyCoreApplication.getInstance>` returns.
 
     It must be called from the main thread: in a render callback or a Python thread, it raises
     :class:`RuntimeError`.

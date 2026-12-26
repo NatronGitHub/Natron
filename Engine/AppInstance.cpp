@@ -4516,7 +4516,8 @@ AppInstance::declareCurrentAppVariable_Python()
 
     return;
 #endif
-    /// define the app variable
+    /// define the app variable. natron.getInstance() and the other functions of the Python API that return the App of
+    /// this project return the object bound here (template boundAppObject in typesystem_engine.xml)
     std::stringstream ss;
 
     ss << "app" << _imp->_appID + 1 << " = " << NATRON_ENGINE_PYTHON_MODULE_NAME << ".natron.getInstance(" << _imp->_appID << ") \n";

@@ -184,6 +184,28 @@
         return %PYARG_0;
     </template>
 
+    <!-- The App (or GuiApp) of a project, $APP, of type $TYPE*, not yet converted: replaced by the object that Natron
+         bound as app<N> in __main__ (AppInstance::declareCurrentAppVariable_Python(); "app" is the same object in
+         background mode), whose conversion gives that Python object, rather than a new one. The variables of the nodes
+         of the project, which its expressions read, are attributes of that object, and a script that rebinds "app"
+         to natron.getInstance(0) would otherwise replace it by an object that has none. $APP stays a new object when
+         app<N> is not an object of that project (a script rebound it). -->
+    <template name="boundAppObject">
+        if ($APP) {
+            const AppInstancePtr instance = $APP->getInternalApp();
+            const std::string boundName = "app" + std::to_string($APP->getAppID() + 1);
+            PyObject* mainModule = NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::getMainModule();
+            PyObject* bound = mainModule ? PyDict_GetItemString(PyModule_GetDict(mainModule), boundName.c_str()) : nullptr; // borrowed
+            if ( bound &amp;&amp; %CHECKTYPE[$TYPE*](bound) ) {
+                $TYPE* boundApp = %CONVERTTOCPP[$TYPE*](bound);
+                if ( boundApp &amp;&amp; (boundApp->getInternalApp() == instance) ) {
+                    delete $APP; // no Python object has it yet
+                    $APP = boundApp;
+                }
+            }
+        }
+    </template>
+
     <!-- A function that returns an enum: the result is converted after the check of the Python error, which a deleted
          node or parameter sets (RuntimeError). PySide6 enums are Python enums: converting the result calls the enum
          type, which raised SystemError while the error was set (#2589). -->
@@ -977,6 +999,7 @@
                 if (PyErr_Occurred()) { // RuntimeError: not on the main thread
                     return 0;
                 }
+                <insert-template name="boundAppObject"><replace from="$APP" to="%0"/><replace from="$TYPE" to="App"/></insert-template>
                 %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
             </inject-code>
         </modify-function>
@@ -989,6 +1012,7 @@
                 if (PyErr_Occurred()) { // RuntimeError: not on the main thread
                     return 0;
                 }
+                <insert-template name="boundAppObject"><replace from="$APP" to="%0"/><replace from="$TYPE" to="App"/></insert-template>
                 %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
             </inject-code>
         </modify-function>
@@ -1001,6 +1025,7 @@
                 if (PyErr_Occurred()) { // RuntimeError: not on the main thread
                     return 0;
                 }
+                <insert-template name="boundAppObject"><replace from="$APP" to="%0"/><replace from="$TYPE" to="App"/></insert-template>
                 %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
             </inject-code>
         </modify-function>
@@ -1236,6 +1261,7 @@
                 if (Effect* effect = dynamic_cast&lt;Effect*&gt;(group)) {
                     %PYARG_0 = %CONVERTTOPYTHON[Effect*](effect);
                 } else if (App* app = dynamic_cast&lt;App*&gt;(group)) {
+                    <insert-template name="boundAppObject"><replace from="$APP" to="app"/><replace from="$TYPE" to="App"/></insert-template>
                     %PYARG_0 = %CONVERTTOPYTHON[App*](app);
                 } else {
                     assert(!group); // getContainerGroup() returns an Effect, an App or NULL
@@ -2537,11 +2563,21 @@
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%ARGUMENT_NAMES);
+                <insert-template name="boundAppObject"><replace from="$APP" to="%0"/><replace from="$TYPE" to="App"/></insert-template>
+                %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
+            </inject-code>
         </modify-function>
         <modify-function signature="getInstance(int)const">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%ARGUMENT_NAMES);
+                <insert-template name="boundAppObject"><replace from="$APP" to="%0"/><replace from="$TYPE" to="App"/></insert-template>
+                %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
+            </inject-code>
         </modify-function>
         <modify-function signature="getSettings()const">
             <modify-argument index="return">

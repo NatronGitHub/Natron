@@ -3,10 +3,10 @@
 In background mode, the nodes are declared on "app". A script that rebinds it, e.g. with
 app = natron.getInstance(0), gets another App object than app1: app1.<node> was not defined, and an
 expression using it, as the GUI writes when linking parameters, failed and read 0 under
-"NatronRenderer -t", while thisGroup.<node> and <node> worked.
+"NatronRenderer -t", while thisGroup.<node> and <node> worked. natron.getInstance(0) now returns app1
+(headless_get_instance_bound_app.py); this test gets another App object of the project with
+natronheadless.other_app_object().
 """
-
-from NatronEngine import natron
 
 import natronheadless
 
@@ -24,8 +24,8 @@ def check_expressions(target, source_name, expected):
 
 def main(_):
     global app  # pylint: disable=global-statement
-    app = natron.getInstance(0)  # rebinds the global: a new App object for the same project, not app1
-    assert app is not app1
+    # rebinds the global to another App object for the same project than app1 (natron.getInstance(0) is app1 now)
+    app = natronheadless.other_app_object()
 
     source = app.createNode(GROUP)
     source.createDoubleParam("value", "Value").set(33.)
