@@ -46,6 +46,8 @@
 
 #include <gtest/gtest.h>
 
+#include <ofxParametricParam.h>
+
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/Curve.h"
@@ -394,6 +396,95 @@ TEST(CurveChanges, OfxParametricDescriptorControlPoints)
             points.push_back( std::make_pair(key, value) );
         }
         EXPECT_EQ(expected[c], points);
+    }
+}
+
+// The value of curve c of a parametric param at x, through the parametric suite and through the knob, which must agree.
+static double
+valueAt(const OfxParametricParameterSuiteV1* suite,
+        const KnobParametricPtr& knob,
+        OFX::Host::Param::Instance* param,
+        int c,
+        double x)
+{
+    double ofxValue = -1., knobValue = -2.;
+
+    EXPECT_EQ( kOfxStatOK, suite->parametricParamGetValue(param->getHandle(), c, 0., x, &ofxValue) );
+    EXPECT_EQ( eStatusOK, knob->getValue(c, x, &knobValue) );
+    EXPECT_EQ(ofxValue, knobValue) << "curve " << c << " at " << x;
+
+    return ofxValue;
+}
+
+// A parametric curve without control points is the identity: "The default default value of a parametric curve is to
+// be an identity lookup" (ofxParametricParam.h). This holds for an instance whose descriptor set no control point, for
+// a curve whose points the plug-in deleted, through the parametric suite (parametricParamGetValue) and through
+// KnobParametric::getValue() (the Python API), within the minimum and maximum of the curve (a NaN position stays NaN),
+// and a curve with points keeps its values. Natron gave 0 for a curve without points (#1913).
+TEST(CurveChanges, OfxParametricEmptyCurveIsIdentity)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginParametricSamples }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kNatronTestPluginParametricSamples);
+    ASSERT_TRUE( bool(node) );
+    ::OfxHost* host = OFX::Host::ImageEffect::gImageEffectHost->getHandle();
+    const OfxParametricParameterSuiteV1* suite = (const OfxParametricParameterSuiteV1*)host->fetchSuite(host->host, kOfxParametricParameterSuite, 1);
+    KnobParametricPtr samples = std::dynamic_pointer_cast<KnobParametric>( node->getKnobByName("samples") );
+    KnobParametricPtr described = std::dynamic_pointer_cast<KnobParametric>( node->getKnobByName("described") );
+    OFX::Host::Param::Instance* samplesParam = NatronTestPlugin::ofxParam(node, "samples");
+    OFX::Host::Param::Instance* describedParam = NatronTestPlugin::ofxParam(node, "described");
+    ASSERT_TRUE(suite && samples && described && samplesParam && describedParam);
+    const double xs[] = { -0.5, 0., 0.3, 1., 2. };
+
+    // the descriptor of "samples" sets no control point
+    for (int c = 0; c < 2; ++c) {
+        int n = -1;
+        ASSERT_EQ( kOfxStatOK, suite->parametricParamGetNControlPoints(samplesParam->getHandle(), c, 0., &n) );
+        ASSERT_EQ(0, n);
+        for (double x : xs) {
+            EXPECT_EQ( x, valueAt(suite, samples, samplesParam, c, x) ) << "curve " << c;
+        }
+    }
+    // a curve with points: (0, 0), (0.25, 0.8), (0.5, 0.5)
+    EXPECT_DOUBLE_EQ( 0.8, valueAt(suite, described, describedParam, 1, 0.25) );
+    EXPECT_DOUBLE_EQ( 0.5, valueAt(suite, described, describedParam, 1, 0.5) );
+    // the plug-in deletes all its points
+    ASSERT_EQ( kOfxStatOK, suite->parametricParamDeleteAllControlPoints(describedParam->getHandle(), 1) );
+    for (double x : xs) {
+        EXPECT_EQ( x, valueAt(suite, described, describedParam, 1, x) );
+    }
+    // the default curve has its points back
+    described->resetToDefaultValue(1);
+    EXPECT_DOUBLE_EQ( 0.8, valueAt(suite, described, describedParam, 1, 0.25) );
+    // a NaN position gives NaN, as for a curve with points (not the maximum of the curve), on an unbounded curve and on a
+    // bounded one (valueAt() compares the two values, which NaN fails)
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    for (int bounded = 0; bounded < 2; ++bounded) {
+        if (bounded) {
+            samples->setMinimumsAndMaximums( { 0., 0. }, { 1., 1. } );
+        }
+        for (int c = 0; c < 2; ++c) {
+            double ofxValue = 0., knobValue = 0.;
+            EXPECT_EQ( kOfxStatOK, suite->parametricParamGetValue(samplesParam->getHandle(), c, 0., nan, &ofxValue) );
+            EXPECT_EQ( eStatusOK, samples->getValue(c, nan, &knobValue) );
+            EXPECT_TRUE( std::isnan(ofxValue) ) << "curve " << c << ", bounded " << bounded << ": " << ofxValue;
+            EXPECT_TRUE( std::isnan(knobValue) ) << "curve " << c << ", bounded " << bounded << ": " << knobValue;
+        }
+    }
+    // within the minimum and maximum of each curve (kOfxParamPropMin and kOfxParamPropMax, which
+    // OfxParametricInstance::setRange gives to the knob), as for a curve with points: a Y range narrower than the X
+    // range, as openfx-misc's HueCorrect sets for sat_thrsh (X in [0, 6], Y in [0, 1])
+    samples->setMinimumsAndMaximums( { 0.25, 0. }, { 0.5, 1. } );
+    const double clamped[2][5] = {
+        { 0.25, 0.25, 0.3, 0.5, 0.5 },
+        { 0., 0., 0.3, 1., 1. },
+    };
+    for (int c = 0; c < 2; ++c) {
+        for (int i = 0; i < 5; ++i) {
+            EXPECT_EQ( clamped[c][i], valueAt(suite, samples, samplesParam, c, xs[i]) ) << "curve " << c << " at " << xs[i];
+        }
     }
 }
 

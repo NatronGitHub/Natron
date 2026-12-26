@@ -3838,7 +3838,24 @@ KnobParametric::getValue(int dimension,
         return eStatusFailed;
     }
     try {
-        *returnValue = getParametricCurve(dimension)->getValueAt(parametricPosition);
+        const CurvePtr curve = getParametricCurve(dimension);
+        // "The default default value of a parametric curve is to be an identity lookup" (ofxParametricParam.h): a curve
+        // without control points (a plug-in that set none on the descriptor, or deleted them all) is the identity
+        // (Curve::getValueAt() gives 0 for a curve without keyframes), within the minimum and maximum of the curve, which
+        // getValueAt() also applies to a curve with points, with the same comparisons (Curve::clampValueToCurveYRange()):
+        // a NaN position stays NaN, and a minimum above the maximum, which a plug-in may set, is no undefined behaviour
+        if (curve->getKeyFramesCount() == 0) {
+            const Curve::YRange range = curve->getCurveYRange();
+            double value = parametricPosition;
+            if (value > range.max) {
+                value = range.max;
+            } else if (value < range.min) {
+                value = range.min;
+            }
+            *returnValue = value;
+        } else {
+            *returnValue = curve->getValueAt(parametricPosition);
+        }
     } catch (...) {
         return eStatusFailed;
     }
