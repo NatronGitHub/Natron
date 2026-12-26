@@ -1672,16 +1672,19 @@ premultiplyImageByShapes(Image& image,
         const RotoStrokeItem* stroke = dynamic_cast<const RotoStrokeItem*>( item.get() );
         const MergingFunctionEnum op = ( stroke && (stroke->getBrushType() != eRotoStrokeTypeSolid) ) ? eMergeOver :
                                        (MergingFunctionEnum)item->getCompositingOperator();
-        const ImagePtr mask = item->renderMaskFromStroke(ImagePlaneDesc::getAlphaComponents(), time, view, eImageBitDepthFloat, mipmapLevel, RectD());
-        // the alpha of the item: its only channel, or its fourth (the cache may give the RGBA mask of the item)
+        const RectD maskRoI = roi.toCanonical_noClipping(mipmapLevel, 1.);
+        const ImagePtr mask = item->renderMaskFromStroke(ImagePlaneDesc::getAlphaComponents(), time, view, eImageBitDepthFloat, mipmapLevel, RectD(),
+                                                         &maskRoI);
+        // the alpha of the item: its only channel, or its fourth (the cache may give the RGBA mask of the item). No
+        // mask is an alpha of 0 over roi: the item draws nothing there (its box doesn't meet roi, #1942).
         const int nComps = mask ? (int)mask->getComponentsCount() : 0;
-        if ( ( (nComps != 1) && (nComps != 4) ) || (mask->getBitDepth() != eImageBitDepthFloat) ) {
+        if ( mask && ( ( (nComps != 1) && (nComps != 4) ) || (mask->getBitDepth() != eImageBitDepthFloat) ) ) {
             continue;
         }
         const int alpha = nComps - 1;
         // the item's alpha over roi (0 outside its bounds: the operators that cut the alpha below cut it there too)
         std::vector<float> itemAlpha( matte.size(), 0.f );
-        const RectI area = mask->getBounds().intersect(roi);
+        const RectI area = mask ? mask->getBounds().intersect(roi) : RectI();
         if ( !area.isNull() ) {
             Image::ReadAccess acc = mask->getReadRights();
             for (int y = area.y1; y < area.y2; ++y) {

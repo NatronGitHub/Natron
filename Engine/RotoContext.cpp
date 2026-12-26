@@ -3447,16 +3447,53 @@ RotoStrokeItem::renderSingleStroke(const RectD& pointsBbox,
     return distToNext;
 } // RotoStrokeItem::renderSingleStroke
 
+namespace {
+// The area of r in pixels, in floating point: the width of a saturated box overflows an int
+double
+pixelArea(const RectI& r)
+{
+    return r.isNull() ? 0. : ( (double)r.x2 - r.x1 ) * ( (double)r.y2 - r.y1 );
+}
+
+// The mask of an item covers its whole box, in pixels, as it always did, unless the box is unreasonable for a render of
+// the pixels request: infinite (saturated to the infinite flags of OpenFX: an inverted shape over an infinite source,
+// a shape sent close to the line at infinity by a perspective transform, #1942), or more than kMaxMaskAreaRatio times
+// as large as the request and as the project format. The mask then covers only the part of the box in the request.
+const double kMaxMaskAreaRatio = 4.;
+
+bool
+maskIsClippedToRequest(const RectI& pixelBox,
+                       const RectI& request,
+                       const RectI& format)
+{
+    return pixelBox.isInfinite() ||
+           pixelArea(pixelBox) > kMaxMaskAreaRatio * std::max( pixelArea(request), pixelArea(format) );
+}
+} // anonymous namespace
+
 ImagePtr
 RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
                                        const double time,
                                        const ViewIdx view,
                                        const ImageBitDepthEnum depth,
                                        const unsigned int mipmapLevel,
-                                       const RectD& rotoNodeSrcRod)
+                                       const RectD& rotoNodeSrcRod,
+                                       const RectD* roi)
 {
     NodePtr node = getContext()->getNode();
     ImagePtr image; // = stroke->getStrokeTimePreview();
+    // the pixels of the mask that the render needs (the masks are rendered with a pixel aspect ratio of 1, below), or
+    // without roi the project format, to which an unreasonable box is clipped (maskIsClippedToRequest())
+    RectI format;
+    {
+        Format f;
+        node->getApp()->getProject()->getProjectDefaultFormat(&f);
+        format = f.toCanonicalFormat().toPixelEnclosing(mipmapLevel, 1.);
+    }
+    const RectI request = roi ? roi->toPixelEnclosing(mipmapLevel, 1.) : format;
+    if ( roi && request.isNull() ) {
+        return ImagePtr(); // no pixel needed
+    }
 
     ///compute an enhanced hash different from the one of the merge node of the item in order to differentiate within the cache
     ///the output image of the node and the mask image.
@@ -3484,8 +3521,16 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
         node->getEffectInstance()->getImageFromCacheAndConvertIfNeeded(true, eStorageModeRAM, *key, mipmapLevel, NULL, NULL, depth, components, EffectInstance::InputImagesMap(), RenderStatsPtr(), &image);
     }
 
+    // The cached mask is returned if it has the pixels needed: its whole box (its RoD, the same box as below, since
+    // the key is the same), or the part of an unreasonable box in the request. Otherwise it is rendered again (below).
+    RectI cachedBounds;
     if (image) {
-        return image;
+        const RectI cachedBox = image->getRoD().toPixelEnclosing(mipmapLevel, 1.);
+        const RectI needed = maskIsClippedToRequest(cachedBox, request, format) ? cachedBox.intersect(request) : cachedBox;
+        if ( needed.isNull() || image->getBounds().contains(needed) ) {
+            return image;
+        }
+        cachedBounds = image->getBounds();
     }
 
 
@@ -3546,7 +3591,24 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
         rotoBbox.merge(rotoNodeSrcRod);
     }
 
-    const RectI pixelRod = rotoBbox.toPixelEnclosing(mipmapLevel, 1.);
+    // The mask covers the box, or if it is unreasonable (maskIsClippedToRequest()) only its part in the request, and in
+    // the cached mask that it replaces unless they are far apart: the mask then covers only the request, so that two
+    // renders far apart (two viewers, a downstream transform) don't make it cover the huge box between them.
+    RectI pixelRod = rotoBbox.toPixelEnclosing(mipmapLevel, 1.);
+    if ( maskIsClippedToRequest(pixelRod, request, format) ) {
+        RectI wanted = request;
+        if ( !cachedBounds.isNull() ) {
+            RectI both = request;
+            both.merge(cachedBounds);
+            if ( pixelArea(both) <= 2. * ( pixelArea(request) + pixelArea(cachedBounds) ) ) {
+                wanted = both;
+            }
+        }
+        pixelRod = pixelRod.intersect(wanted);
+        if ( pixelRod.isNull() ) {
+            return ImagePtr();
+        }
+    }
 
     ImageParamsPtr params = Image::makeParams( rotoBbox,
                                                                pixelRod,
@@ -3564,6 +3626,22 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
        it once, which is fine.
      */
     QWriteLocker k(&_imp->cacheAccessMutex);
+    {
+        // The masks of this level cached meanwhile by other threads, or before: one that covers these bounds is
+        // returned, the others lack pixels and are replaced by this one (a render that holds one keeps it alive).
+        ImageList cached;
+        appPTR->getImage(*key, &cached);
+        for (const ImagePtr& c : cached) {
+            if ( (c->getMipmapLevel() != mipmapLevel) || (c->getBitDepth() != depth) || (c->getComponents() != components) ) {
+                continue;
+            }
+            if ( c->getBounds().contains(pixelRod) ) {
+                return c;
+            }
+            appPTR->removeFromNodeCache(c);
+        }
+    }
+    image.reset();
     appPTR->getImageOrCreate(*key, params, &image);
     if (!image) {
         std::stringstream ss;
@@ -3776,16 +3854,8 @@ RotoContextPrivate::renderDot(cairo_t* cr,
             cairo_set_source_rgba(cr, opacity, opacity, opacity, 1.);
         }
     }
-#ifdef DEBUG
-    //Make sure the dot we are about to render falls inside the clip region, otherwise the bounds of the image are mis-calculated.
-    cairo_surface_t* target = cairo_get_target(cr);
-    int w = cairo_image_surface_get_width(target);
-    int h = cairo_image_surface_get_height(target);
-    double x1, y1;
-    cairo_surface_get_device_offset(target, &x1, &y1);
-    assert(std::floor(center.x - externalDotRadius) >= -x1 && std::floor(center.x + externalDotRadius) < -x1 + w &&
-           std::floor(center.y - externalDotRadius) >= -y1 && std::floor(center.y + externalDotRadius) < -y1 + h);
-#endif
+    // the dot may be partly or wholly outside the image: the mask of a shape whose box is unreasonable covers only the
+    // RoI (RotoDrawableItem::renderMaskFromStroke())
     cairo_arc(cr, center.x, center.y, externalDotRadius, 0, M_PI * 2);
     cairo_fill(cr);
 }

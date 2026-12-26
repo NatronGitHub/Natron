@@ -233,12 +233,24 @@ public:
 
     void resetTransformCenter();
 
+    /**
+     * @brief The mask of the item (cached), over its bounding box, with rotoNodeSrcRod if it is inverted.
+     * @param roi The pixels that the render needs, in canonical coordinates, or null for the whole box. An empty roi
+     * needs no pixel: the result is null. The mask covers the whole box, as it always did, unless the box is infinite
+     * (an inverted shape over an infinite source) or huge (a shape sent close to the line at infinity by a perspective
+     * transform), more than a few times as large as roi and as the project format: the mask then covers only the part
+     * of the box in roi (in the project format without roi), and is null if they don't meet (#1942).
+     * The cached mask is returned if it covers the pixels needed. Otherwise the mask is rendered again over them and
+     * over the cached mask's pixels, which it replaces in the cache: the cached mask of a huge box then grows only as
+     * far as the renders went, and is replaced by the new pixels alone if the two are far apart.
+     **/
     ImagePtr renderMaskFromStroke(const ImagePlaneDesc& components,
-                                                  const double time,
-                                                  const ViewIdx view,
-                                                  const ImageBitDepthEnum depth,
-                                                  const unsigned int mipmapLevel,
-                                                  const RectD& rotoNodeSrcRod);
+                                  const double time,
+                                  const ViewIdx view,
+                                  const ImageBitDepthEnum depth,
+                                  const unsigned int mipmapLevel,
+                                  const RectD& rotoNodeSrcRod,
+                                  const RectD* roi);
 
 private:
     void copyCloneKnobsToTransform();

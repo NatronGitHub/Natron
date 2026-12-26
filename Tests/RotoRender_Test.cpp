@@ -78,6 +78,7 @@
 #include "Engine/EffectInstance.h"
 #include "Engine/Format.h"
 #include "Engine/Image.h"
+#include "Engine/ImagePlaneDesc.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/MergingEnum.h"
 #include "Engine/Node.h"
@@ -90,6 +91,7 @@
 #include "Engine/RotoPoint.h"
 #include "Engine/RotoStrokeItem.h"
 #include "Engine/TimeLine.h"
+#include "Engine/Transform.h"
 
 #include "TestUtils.h"
 
@@ -204,8 +206,11 @@ renderFrame(const NodePtr& node,
                                               false, // isAnalysis
                                               false, // isDraft
                                               RenderStatsPtr() );
+    // the request pass gets the canonical render window, as from the viewer (ViewerInstance): with the RoD, every node
+    // of the tree would be asked for all of it, which a huge shape doesn't fit in memory
     FrameRequestMap request;
-    const StatusEnum stat = EffectInstance::computeRequestPass(time, view, mipmapLevel, rod, node, request);
+    const RectD canonicalWindow = renderWindow.toCanonical( mipmapLevel, effect->getAspectRatio(-1), rod );
+    const StatusEnum stat = EffectInstance::computeRequestPass(time, view, mipmapLevel, canonicalWindow, node, request);
     if (stat == eStatusFailed) {
         return ImagePtr();
     }
@@ -2714,6 +2719,219 @@ TEST_F(RotoRenderTest, PremultiplyByShapesWithOperatorsAndStrokes)
         EXPECT_NEAR(0.2, image.channelAt(150, 150, 0), 1e-5) << "the square";
         EXPECT_NEAR(0., image.channelAt(50, 50, 0), 1e-6) << "outside";
     }
+}
+
+namespace {
+// z = 1 - x (1 - 1e-12) / 400: kSquare's right side (x = 400) goes to 4e14 px, close to the line at infinity
+const Transform::Matrix3x3 kNearInfinity(1., 0., 0., 0., 1., 0., -(1. - 1e-12) / 400., 0., 1.);
+
+// The mask of item over roi (pixels at mipmapLevel), or over its whole box without roi
+ImagePtr
+maskOver(const RotoDrawableItemPtr& item,
+         unsigned int mipmapLevel,
+         const RectI* roi)
+{
+    const RectD canonical = roi ? roi->toCanonical_noClipping(mipmapLevel, 1.) : RectD();
+
+    return item->renderMaskFromStroke(ImagePlaneDesc::getAlphaComponents(), kTime, ViewIdx(0), eImageBitDepthFloat, mipmapLevel,
+                                      RectD(), roi ? &canonical : NULL);
+}
+
+std::string
+toString(const RectI& r)
+{
+    return "(" + std::to_string(r.x1) + ", " + std::to_string(r.y1) + ", " + std::to_string(r.x2) + ", " + std::to_string(r.y2) + ")";
+}
+
+// A square from (x, 100) to (x + 2e5, 2e5 + 100): a box of 4e10 pixels, far larger than any render window or format,
+// within the range of cairo's coordinates
+std::vector<XY>
+hugeSquare(double x)
+{
+    return { {x, 2e5 + 100.}, {x + 2e5, 2e5 + 100.}, {x + 2e5, 100.}, {x, 100.} };
+}
+} // anonymous namespace
+
+// #1942: a perspective extra matrix that sends a shape close to the line at infinity (z = 1e-12 on its right side)
+// gives it a finite but huge box, beyond the range of int. Converting the box to pixels was undefined (on x86-64, it
+// gave INT_MIN), and the mask was allocated over the whole box. The box is now infinite in pixels, and the mask covers
+// only the part of the box that the render needs, at every mipmap level. A cached mask is returned if it covers the
+// pixels needed, else the mask is rendered again over both, or only over the new ones if the two are far apart.
+TEST_F(RotoRenderTest, MaskOfAShapeNearTheLineAtInfinityCoversTheRoI)
+{
+    for (unsigned int mipmapLevel : { 0u, 1u }) {
+        SCOPED_TRACE( "mipmap level " + std::to_string(mipmapLevel) );
+        NodePtr roto = makeRoto();
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+        ASSERT_TRUE( bool(shape) );
+        shape->setExtraMatrix(false, kTime, kNearInfinity);
+        const RectD box = shape->getBoundingBox(kTime);
+        ASSERT_GT(box.x2, 1e14);
+        ASSERT_GT(box.y2, 1e14);
+        const RectI pixelBox = box.toPixelEnclosing(mipmapLevel, 1.);
+        EXPECT_EQ(kOfxFlagInfiniteMax, pixelBox.x2);
+        EXPECT_EQ(kOfxFlagInfiniteMax, pixelBox.y2);
+        const int corner = (mipmapLevel == 0) ? 133 : 66; // 100 / 0.75, at the scale of the level
+        EXPECT_EQ(corner, pixelBox.x1);
+        EXPECT_EQ(corner, pixelBox.y1);
+
+        const RectI window(0, 0, 500, 500);
+        const ImagePtr mask = maskOver(shape, mipmapLevel, &window);
+        ASSERT_TRUE( bool(mask) );
+        EXPECT_EQ( RectI(corner, corner, 500, 500), mask->getBounds() ) << toString( mask->getBounds() );
+        // a larger window: the cached mask is rendered again over both
+        const RectI larger(0, 0, 800, 600);
+        const ImagePtr largerMask = maskOver(shape, mipmapLevel, &larger);
+        ASSERT_TRUE( bool(largerMask) );
+        EXPECT_EQ( RectI(corner, corner, 800, 600), largerMask->getBounds() ) << toString( largerMask->getBounds() );
+        // the first window again: the larger mask covers it
+        EXPECT_EQ( largerMask, maskOver(shape, mipmapLevel, &window) );
+        // a window far from it: the mask covers it alone (not the 10^10 pixels between them), and replaces the cached one
+        const RectI distant(100000, 100000, 100300, 100300);
+        const ImagePtr distantMask = maskOver(shape, mipmapLevel, &distant);
+        ASSERT_TRUE( bool(distantMask) );
+        EXPECT_EQ( distant, distantMask->getBounds() ) << toString( distantMask->getBounds() );
+        const ImagePtr again = maskOver(shape, mipmapLevel, &window);
+        ASSERT_TRUE( bool(again) );
+        EXPECT_NE(largerMask, again) << "rendered again";
+        EXPECT_EQ( RectI(corner, corner, 500, 500), again->getBounds() ) << toString( again->getBounds() );
+        // no pixel needed: no mask
+        const RectI empty;
+        EXPECT_FALSE( bool( maskOver(shape, mipmapLevel, &empty) ) );
+        // without a window, the part of the box in the project format, not the cached mask of a smaller window
+        const RectI small(200, 200, 210, 210);
+        ASSERT_TRUE( bool( maskOver(shape, mipmapLevel, &small) ) );
+        Format format;
+        roto->getApp()->getProject()->getProjectDefaultFormat(&format);
+        const ImagePtr formatMask = maskOver(shape, mipmapLevel, NULL);
+        ASSERT_TRUE( bool(formatMask) );
+        EXPECT_TRUE( formatMask->getBounds().contains( format.toCanonicalFormat().toPixelEnclosing(mipmapLevel, 1.).intersect(pixelBox) ) )
+                << toString( formatMask->getBounds() );
+
+        // the node renders over a window
+        EXPECT_TRUE( bool( renderFrame(roto, mipmapLevel, window) ) );
+    }
+}
+
+// An ordinary shape keeps one mask over its whole box, cached for the renders of any part of it, as it always did
+// (#1942 clips only the masks of huge or infinite boxes).
+TEST_F(RotoRenderTest, MaskOfAnOrdinaryShapeCoversItsBox)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(shape) );
+    const RectI pixelBox = shape->getBoundingBox(kTime).toPixelEnclosing(0, 1.);
+    const RectI tile(0, 0, 150, 150);
+    const ImagePtr mask = maskOver(shape, 0, &tile);
+    ASSERT_TRUE( bool(mask) );
+    EXPECT_EQ( pixelBox, mask->getBounds() ) << toString( mask->getBounds() );
+    const RectI other(300, 300, 500, 500);
+    EXPECT_EQ( mask, maskOver(shape, 0, &other) ) << "cached";
+    EXPECT_EQ( mask, maskOver(shape, 0, NULL) ) << "cached";
+}
+
+// Premultiply by the shapes (#2418) with a render window, or a tile, that doesn't meet the box of an In shape: the In
+// shape still cuts the matte there, to 0, as in the full-frame render. A shape over on the left, a shape In from its
+// right part (x = 125) to the right; the In shape is an ordinary one, or a huge one whose mask is clipped to the render
+// window (#1942), and is then null in a window that doesn't meet it.
+TEST_F(RotoRenderTest, PremultiplyByShapesOutsideAnInShape)
+{
+    const double background[4] = { 0.6, 0.4, 0.2, 0.5 };
+    for (bool huge : { false, true }) {
+        SCOPED_TRACE(huge ? "huge In shape" : "ordinary In shape");
+        NodePtr roto = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTO, background);
+        ASSERT_TRUE( bool(roto) );
+        KnobBoolPtr premultiply = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName("premultiply") );
+        ASSERT_TRUE( bool(premultiply) );
+        premultiply->setValue(true);
+        const RotoContextPtr context = roto->getRotoContext();
+        BezierPtr left = makePolygon(context, { {50., 300.}, {150., 300.}, {150., 200.}, {50., 200.} }, 0.);
+        ASSERT_TRUE( bool(left) );
+        left->getOperatorKnob()->setValue( (int)eMergeOver, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+        BezierPtr right = makePolygon(context, huge ? hugeSquare(125.) : std::vector<XY> { {125., 300.}, {450., 300.}, {450., 200.}, {125., 200.} }, 0.);
+        ASSERT_TRUE( bool(right) );
+        right->getOperatorKnob()->setValue( (int)eMergeIn, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+        const ImagePtr fullImage = renderFrame( roto, 0, RectI(0, 0, 500, 500) );
+        ASSERT_TRUE( bool(fullImage) );
+        const Alpha full(fullImage);
+        EXPECT_NEAR(0., full.channelAt(100, 250, 0), 1e-6) << "the In shape cuts the shape on the left";
+        EXPECT_GT(full.channelAt(140, 250, 0), 0.1) << "where both shapes are";
+        for ( const RectI& window : { RectI(0, 0, 250, 500), RectI(0, 0, 200, 300), RectI(80, 220, 120, 280) } ) {
+            SCOPED_TRACE( "window " + toString(window) );
+            const ImagePtr windowImage = renderFrame(roto, 0, window);
+            ASSERT_TRUE( bool(windowImage) );
+            const Alpha image(windowImage);
+            for (int c = 0; c < 3; ++c) {
+                EXPECT_NEAR(full.channelAt(100, 250, c), image.channelAt(100, 250, c), 1e-6) << "channel " << c;
+            }
+        }
+    }
+}
+
+// The neat render that follows a paint stroke, with a huge shape (4e10 pixels): the masks of the items other than the
+// stroke being painted are clipped to the RoI, as in the other renders; the whole box of every item was asked for
+// (#1942).
+TEST_F(RotoRenderTest, NeatRenderWithAHugeShape)
+{
+    NodePtr rotoPaint = _nodes.create(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE( bool(rotoPaint) );
+    const RotoContextPtr context = rotoPaint->getRotoContext();
+    BezierPtr shape = makePolygon(context, hugeSquare(200.), 0.);
+    ASSERT_TRUE( bool(shape) );
+    RotoStrokeItemPtr stroke = context->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+    ASSERT_TRUE( bool(stroke) );
+    for (int i = 0; i <= 10; ++i) {
+        Point p;
+        p.x = 50. + 10. * i;
+        p.y = 50.;
+        ASSERT_TRUE( stroke->appendPoint( i == 0, RotoPoint(p, 1., 0.01 * i) ) );
+    }
+    stroke->setStrokeFinished();
+    stroke->getLifeTimeFrameKnob()->setValue( (int)kTime );
+    stroke->getBrushSizeKnob()->setValue(20.);
+    // the pen-up: the next render is the neat one (RotoContext::evaluateNeatStrokeRender(), which also waits for it)
+    context->evaluateNeatStrokeRender();
+    context->setIsDoingNeatRender(true);
+    ASSERT_TRUE( context->isDoingNeatRender() );
+    // no stroke is being painted (headless): the mask of the shape covers the window, which a smaller request then
+    // gets from the cache; the mask of the whole box, clipped to the format, was rendered
+    const RectI window(250, 150, 350, 250);
+    ASSERT_TRUE( bool( renderFrame(rotoPaint, 0, window) ) );
+    const RectI inside(280, 180, 320, 220);
+    const ImagePtr mask = maskOver(shape, 0, &inside);
+    ASSERT_TRUE( bool(mask) );
+    EXPECT_TRUE( mask->getBounds().contains(inside) );
+    EXPECT_TRUE( window.contains( mask->getBounds() ) ) << "the mask covers " << toString( mask->getBounds() );
+    const Alpha image( renderFrame(rotoPaint, 0, RectI(0, 0, 500, 500)) );
+    context->setIsDoingNeatRender(false);
+    EXPECT_EQ(1., image.at(300, 200) ) << "in the shape";
+    EXPECT_GT(image.at(100, 50), 0.5) << "on the stroke";
+    EXPECT_EQ(0., image.at(300, 50) ) << "outside";
+    EXPECT_EQ(0., image.at(150, 200) ) << "outside";
+}
+
+// A huge shape (4e10 pixels), rendered with a pixel aspect ratio of 0.9: its mask is clipped to the RoI (#1942), and
+// read by pixel index over the pixels of the consumer, whose RoI in pixels is 1 / 0.9 times as wide as in canonical
+// coordinates. The mask was clipped to the RoI converted with a pixel aspect ratio of 1, and lacked the right tenth of
+// the window.
+TEST_F(RotoRenderTest, MaskOfAHugeShapeWithAPixelAspectRatio)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 556, 500, "PAR09", 0.9) );
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    ASSERT_EQ( 0.9, roto->getEffectInstance()->getAspectRatio(-1) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), hugeSquare(200.), 0.);
+    ASSERT_TRUE( bool(shape) );
+    const Alpha alpha( renderFrame(roto, 0, RectI(0, 0, 556, 500)) );
+    // the mask's pixel (x, y) is the shape at (x, y): the mask has a pixel aspect ratio of 1
+    for (int x : { 300, 520, 550 }) {
+        SCOPED_TRACE( "x = " + std::to_string(x) );
+        EXPECT_EQ(1., alpha.at(x, 300) ) << "inside";
+        EXPECT_EQ(0., alpha.at(x, 50) ) << "outside";
+    }
+    EXPECT_EQ(0., alpha.at(150, 300) ) << "outside";
 }
 
 namespace {
