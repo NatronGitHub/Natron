@@ -1,0 +1,22 @@
+From 46ffaaa6dd29b9a5a46c0dbc05f30ccf48126235 Mon Sep 17 00:00:00 2001
+From: Alexey Pavlov <alexpux@gmail.com>
+Date: Thu, 28 Aug 2025 22:51:52 +0300
+Subject: [PATCH 082/N] Fix format warning
+
+---
+ Modules/_ctypes/_ctypes.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/Modules/_ctypes/_ctypes.c b/Modules/_ctypes/_ctypes.c
+index aaeff51..b8adaf3 100644
+--- a/Modules/_ctypes/_ctypes.c
++++ b/Modules/_ctypes/_ctypes.c
+@@ -5026,7 +5026,7 @@ PyCArrayType_from_ctype(ctypes_state *st, PyObject *itemtype, Py_ssize_t length)
+         return NULL;
+     }
+ #ifdef MS_WIN64
+-    sprintf(name, "%.200s_Array_%Id",
++    sprintf(name, "%.200s_Array_%lld",
+         ((PyTypeObject *)itemtype)->tp_name, length);
+ #else
+     sprintf(name, "%.200s_Array_%ld",

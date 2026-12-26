@@ -328,8 +328,7 @@ openfx-io, whose CMake requires OpenColorIO 2.5 or later
    * - macOS
      - MacPorts overlay, `opencolorio Portfile`_ (pinned)
      - OpenColorIO 2.6.0, "VFX Reference Platform CY2027", ahead of
-       upstream MacPorts; an ``opencolorio1`` port (1.1.1) is also installed
-       by INSTALL_MACOS.md
+       upstream MacPorts
    * - Windows
      - MSYS2's own package, listed in `natron-build-deps-common`_
      - MSYS2's current OpenColorIO 2, not pinned by Natron; openfx-io's

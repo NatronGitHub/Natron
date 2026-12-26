@@ -1,0 +1,40 @@
+From 7d5c13d54bda9cd569c30fbeaa1d3336707b2c8d Mon Sep 17 00:00:00 2001
+From: Christoph Reiter <reiter.christoph@gmail.com>
+Date: Sun, 27 Aug 2023 16:04:50 +0200
+Subject: [PATCH 070/N] dynload_win: make sure to only use backslashes for
+ paths with LoadLibraryExW
+
+It seems like in case the path passed to it is absolute, but contains
+forward slashes then LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR does not work
+and DLLs in the same directory as the extension are not considered.
+
+This occurs in our fork because in MSYS2-mode the extension loader will
+normalize to forward slashes before.
+
+Normalize everything to backslashes again before passing it to LoadLibraryExW.
+
+Fixes #151
+---
+ Python/dynload_win.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/Python/dynload_win.c b/Python/dynload_win.c
+index 71e8c4b..d575592 100644
+--- a/Python/dynload_win.c
++++ b/Python/dynload_win.c
+@@ -238,6 +238,15 @@ dl_funcptr _PyImport_FindSharedFuncptrWindows(const char *prefix,
+     if (wpathname == NULL)
+         return NULL;
+ 
++    // LoadLibraryExW only considers paths using backslashes as "fully qualified",
++    // and for example LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR doesn't work with forward slashes.
++    // https://github.com/msys2-contrib/cpython-mingw/issues/151
++    for (size_t i = 0; wpathname[i] != L'\0'; ++i) {
++        if (wpathname[i] == L'/') {
++            wpathname[i] = L'\\';
++        }
++    }
++
+     PyOS_snprintf(funcname, sizeof(funcname), "%.20s_%.200s", prefix, shortname);
+ 
+     {

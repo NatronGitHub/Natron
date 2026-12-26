@@ -72,3 +72,9 @@ Tests/data/*.binary.ntp binary
 *.patch -text
 *.diff -text
 *.pc -text
+
+# The Windows package repository's recipes, byte for byte (last, so that no later rule sets text
+# again): makepkg checks the sha256 of each local source of a PKGBUILD, and the scripts read the
+# sha256 fields of git_sources_mirror.txt with awk. A Windows checkout (core.autocrlf true) would
+# give a text file CRLF line endings, and its sums would no longer match.
+tools/MINGW-packages/** -text

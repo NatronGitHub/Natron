@@ -6,14 +6,18 @@ name: Linux SDK
 #
 # - By hand, on the branch of a change of the SDK definition (the files of linux_sdk_hash.sh: the
 #   packages then fail, the pin being stale), or with rebuild (the newest Rocky Linux 9 base image
-#   and packages, without the layer cache): it builds the image of the definition key
-#   (linux_sdk_hash.sh), in the stages of linux_sdk_stage.yml, pushed to
-#   ghcr.io/<owner>/natron-sdk-rockylinux9 as :<key>-amd64 and :<key>-arm64, and :<key>
-#   (multi-arch), with the layer cache of the previous builds, which every build updates. An image
-#   of the key that exists already is reused, not rebuilt (without rebuild). Then it tags each
-#   arch's image with a tag that is never moved, :<key>-<YYYYMMDD>-<run>-<arch>, and prints the
-#   lines of tools/sdk-pins.txt that pin them by digest for the branch (linux_sdk.sh branch; the
-#   job summary), which the branch commits (the lines of RB-2.7: in a pull request on RB-2.6).
+#   and packages, without the layer cache): it builds the image of the flavour (input flavour:
+#   qt5, Qt 5.15 + PySide2 + Python 3.11, RB-2.6's; qt6, Qt 6.12 + PySide6 + Python 3.13, RB-2.7's;
+#   branch, the default, the flavour of the branch: linux_sdk.sh flavour)
+#   and of its definition key (linux_sdk_hash.sh), in the stages of linux_sdk_stage.yml, pushed to
+#   ghcr.io/<owner>/natron-sdk-rockylinux9 as :<k>-amd64 and :<k>-arm64, and :<k> (multi-arch),
+#   where <k> is the image key (linux_sdk.sh image-key: <key> for qt5, qt6-<key> for qt6), with
+#   the layer cache of the previous builds of the flavour, which every build updates. An image of
+#   the key that exists already is reused, not rebuilt (without rebuild). Then it tags each arch's
+#   image with a tag that is never moved, :<k>-<YYYYMMDD>-<run>-<arch>, and prints the lines of
+#   tools/sdk-pins.txt that pin them by digest for the branch (linux_sdk.sh branch; the job
+#   summary), which the branch commits (the lines of RB-2.7, the qt6 ones included: in a pull
+#   request on RB-2.6).
 #   Once the final images are pushed, it deletes the stage images of the key, and those that
 #   failed or cancelled builds left 2 days ago or more (delete_stages, linux_sdk_prune.yml, which
 #   also runs weekly).
@@ -22,12 +26,21 @@ name: Linux SDK
 #   (source-archive.sh staged; sdk-source-mirror.rst).
 # - On a push to RB-2.6 that changes tools/sdk-pins.txt (publish): the archive of each pinned
 #   image (its SDK_HOME, /opt/Natron-sdk) on the linux-sdk release, for the plug-in repositories
-#   and for builds outside docker, unless it is there already; then the retention rule
-#   (sdk_release.sh prune: 30 days, the two newest of each arch, and every SDK that a line of
-#   tools/sdk-pins.txt, of any branch, or a v* release tag pins); then :latest, the pinned images
-#   of RB-2.6 (multi-arch). Only RB-2.6 publishes, and only its lines, so that the plug-in
-#   repositories, which take the newest archive, build against the SDK of RB-2.6. The SDK images
-#   in the registry are never deleted, only the stage images.
+#   and for builds outside docker, unless it is there already, after the tag sdk/<id> at the
+#   commit that built the image (sdk_release.sh keep: reachable once its branch is rebased or
+#   deleted; SDK_TAG_TOKEN, a secret that may push workflow files, if GITHUB_TOKEN may not);
+#   then the retention rule
+#   (sdk_release.sh prune: 30 days, the two newest of each arch and flavour, and every SDK that a
+#   line of tools/sdk-pins.txt, of any branch, or a v* release tag pins); then :latest, the pinned
+#   qt5 images of RB-2.6 (multi-arch). Only RB-2.6 publishes: its qt5 lines, and the qt6 lines of
+#   every branch (natron-sdk-linux-qt6-<arch>-...). The plug-in repositories take the archive that
+#   the RB-2.6 qt5 line of tools/sdk-pins.txt names at the Natron commit they pin
+#   (SDK_BRANCH=RB-2.6 linux_sdk.sh pin ARCH any), never the newest one, and never a qt6 one. Once
+#   RB-2.6 pins another SDK, the retention keeps that archive only while it is less than 30 days
+#   old or one of the two newest of its arch and flavour (until the next change of the pins), so a
+#   plug-in repository bumps its Natron pin whenever RB-2.6 changes its SDK pins. :latest waits
+#   for every archive of the publish, of both flavours: when one fails, it moves once that job is
+#   re-run. The SDK images in the registry are never deleted, only the stage images.
 on:
   workflow_dispatch:
     inputs:
@@ -35,8 +48,13 @@ on:
         description: 'Rebuild the SDK image from scratch (newest Rocky Linux 9 base image and packages, no layer cache), even if the image of its definition exists'
         type: boolean
         default: false
+      flavour:
+        description: 'branch (the flavour of pins_branch, else of the branch), qt5 (Qt 5.15, PySide2, Python 3.11: RB-2.6) or qt6 (Qt 6.12, PySide6, Python 3.13: RB-2.7)'
+        type: choice
+        options: [branch, qt5, qt6]
+        default: branch
       pins_branch:
-        description: 'The branch of the printed pin lines (default: linux_sdk.sh branch, the RB-X.Y of this branch or of its Global/Macros.h), e.g. RB-2.7 on a branch made from the forward merge of RB-2.6 into RB-2.7'
+        description: 'The branch of the printed pin lines (default: linux_sdk.sh branch, the RB-X.Y of this branch or of its Global/Macros.h), e.g. RB-2.7 on a branch made from the forward merge of RB-2.6 into RB-2.7; with flavour branch, also the flavour'
         required: false
         default: ''
   push:
@@ -50,8 +68,13 @@ permissions:
 
 # (a publish does not wait for a build of the same branch)
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.flavour || 'branch' }}-${{ inputs.pins_branch }}
   cancel-in-progress: false
+
+# linux_sdk.sh's flavour: the one given, else the branch's (empty: linux_sdk.sh flavour), which
+# the plan job resolves for the stages (a publish: its jobs set each flavour)
+env:
+  SDK_FLAVOUR: ${{ inputs.flavour != 'branch' && inputs.flavour || '' }}
 
 jobs:
   plan:
@@ -62,10 +85,12 @@ jobs:
     outputs:
       image: ${{ steps.plan.outputs.image }}
       hash: ${{ steps.plan.outputs.hash }}
+      key: ${{ steps.plan.outputs.key }}
       build: ${{ steps.plan.outputs.build }}
       rebuild: ${{ steps.plan.outputs.rebuild }}
       pin: ${{ steps.plan.outputs.pin }}
       publish: ${{ steps.plan.outputs.publish }}
+      flavour: ${{ steps.plan.outputs.flavour }}
     steps:
     - uses: actions/checkout@v7
       with:
@@ -79,9 +104,14 @@ jobs:
       env:
         EVENT: ${{ github.event_name }}
         REBUILD: ${{ inputs.rebuild == true }}
+        # (with flavour branch, the flavour of pins_branch when it is given)
+        SDK_BRANCH: ${{ inputs.pins_branch }}
       run: |
+        flavour=$(.github/workflows/linux_sdk.sh flavour)
         image=$(.github/workflows/linux_sdk.sh image)
-        hash=$(.github/workflows/linux_sdk.sh key)
+        # (the tags: the image key, [qt6-]<key>; the ids: the definition key)
+        hash=$(.github/workflows/linux_sdk.sh image-key)
+        key=$(.github/workflows/linux_sdk.sh key)
         build=false rebuild=false pin=false publish=false
         case $EVENT in
         push)
@@ -96,15 +126,18 @@ jobs:
                 done
             fi ;;
         esac
-        echo "SDK image $image:$hash: build $build (rebuild $rebuild), pin $pin, publish $publish"
-        { echo "image=$image"; echo "hash=$hash"; echo "build=$build"; echo "rebuild=$rebuild"; echo "pin=$pin"
-          echo "publish=$publish"; } >> "$GITHUB_OUTPUT"
+        echo "$flavour SDK image $image:$hash: build $build (rebuild $rebuild), pin $pin, publish $publish"
+        { echo "image=$image"; echo "hash=$hash"; echo "key=$key"; echo "build=$build"; echo "rebuild=$rebuild"; echo "pin=$pin"
+          echo "publish=$publish"; echo "flavour=$flavour"; } >> "$GITHUB_OUTPUT"
     # The image is public as soon as it is pushed, and its SOURCES.txt points to the folder of this
     # commit on SourceForge: the maintainer stages and uploads that source before dispatching a
     # build (sdk-source-mirror.rst). Read-only, over HTTPS: the folder's manifests list every
     # source that this commit's image will have, or nothing is built.
     - name: The source of the image is on SourceForge
       if: steps.plan.outputs.build == 'true'
+      # (the flavour names the SDK in the manifests: linux-sdk-<arch> or linux-qt6-sdk-<arch>)
+      env:
+        SDK_FLAVOUR: ${{ steps.plan.outputs.flavour }}
       run: |
         for a in x86_64 aarch64; do
             tools/license/source-archive.sh collect -S -p linux -a "$a" -n . -o "$RUNNER_TEMP/sdk-sources-$a" \
@@ -127,6 +160,7 @@ jobs:
       stage: '1'
       image: ${{ needs.plan.outputs.image }}
       hash: ${{ needs.plan.outputs.hash }}
+      flavour: ${{ needs.plan.outputs.flavour }}
       rebuild: ${{ needs.plan.outputs.rebuild == 'true' }}
       export_cache: true
   sdk_stage2:
@@ -139,6 +173,7 @@ jobs:
       stage: '2'
       image: ${{ needs.plan.outputs.image }}
       hash: ${{ needs.plan.outputs.hash }}
+      flavour: ${{ needs.plan.outputs.flavour }}
       rebuild: ${{ needs.plan.outputs.rebuild == 'true' }}
       export_cache: true
   sdk_stage3:
@@ -151,6 +186,7 @@ jobs:
       stage: '3'
       image: ${{ needs.plan.outputs.image }}
       hash: ${{ needs.plan.outputs.hash }}
+      flavour: ${{ needs.plan.outputs.flavour }}
       rebuild: ${{ needs.plan.outputs.rebuild == 'true' }}
       export_cache: true
   sdk_stage4:
@@ -163,6 +199,7 @@ jobs:
       stage: '4'
       image: ${{ needs.plan.outputs.image }}
       hash: ${{ needs.plan.outputs.hash }}
+      flavour: ${{ needs.plan.outputs.flavour }}
       rebuild: ${{ needs.plan.outputs.rebuild == 'true' }}
       export_cache: true
   sdk_final:
@@ -175,6 +212,7 @@ jobs:
       stage: final
       image: ${{ needs.plan.outputs.image }}
       hash: ${{ needs.plan.outputs.hash }}
+      flavour: ${{ needs.plan.outputs.flavour }}
       rebuild: ${{ needs.plan.outputs.rebuild == 'true' }}
       export_cache: true
 
@@ -246,6 +284,8 @@ jobs:
       env:
         IMAGE: ${{ needs.plan.outputs.image }}
         HASH: ${{ needs.plan.outputs.hash }}
+        KEY: ${{ needs.plan.outputs.key }}
+        SDK_FLAVOUR: ${{ needs.plan.outputs.flavour }}
         SDK_BRANCH: ${{ inputs.pins_branch }}
       run: |
         tool=.github/workflows/linux_sdk.sh
@@ -255,7 +295,7 @@ jobs:
         # (one date: both ids of a run that crosses midnight)
         date=$(date -u +%Y%m%d)
         for arch in x86_64 aarch64; do
-            id=natron-sdk-linux-$arch-$HASH-$date-$GITHUB_RUN_ID
+            id=$("$tool" prefix "$arch")$KEY-$date-$GITHUB_RUN_ID
             src=$IMAGE:$HASH-$("$tool" docker-arch "$arch")
             digest=$(docker buildx imagetools inspect "$src" --format '{{json .Manifest}}' | jq -r .digest)
             [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for $src: $digest"; exit 1; }
@@ -270,16 +310,18 @@ jobs:
             got=$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | jq -r .digest)
             [ "$got" = "$digest" ] || { echo "::error::$tag is $got, not $digest"; exit 1; }
             "$tool" check "$arch" "$id"
-            lines+=("$branch linux-$arch $id ${digest#sha256:}")
+            lines+=("$branch $("$tool" platform "$arch") $id ${digest#sha256:}")
         done
         { echo "### tools/sdk-pins.txt"
-          echo "Replace the $branch linux-* lines of tools/sdk-pins.txt with these (the images: $IMAGE:<key>-<date>-<run>-<arch>):"
+          plat=$("$tool" platform x86_64)
+          echo "Replace the $branch ${plat%x86_64}* lines of tools/sdk-pins.txt with these (the images: $IMAGE:$HASH-<date>-<run>-<arch>):"
           echo; echo '```'; printf '%s\n' "${lines[@]}"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
 
   # RB-2.6, on a change of the pins: the archive of each SDK that RB-2.6's lines pin (its
   # SDK_HOME, /opt/Natron-sdk) as <id>.tar.zst on the linux-sdk release, with its .sha256, unless
-  # it is there already; kept 30 days, and always the two newest of each arch and every SDK that a
-  # line of tools/sdk-pins.txt (of any branch) or a v* release tag pins (sdk_release.sh prune). The image stays the SDK of the
+  # it is there already; kept 30 days, and always the two newest of each arch and flavour and
+  # every SDK that a line of tools/sdk-pins.txt (of any branch) or a v* release tag pins
+  # (sdk_release.sh prune). The image stays the SDK of the
   # packages (it has the Rocky Linux 9 toolchain): the archive is for the plug-in repositories and
   # for builds outside docker. It also has, at its root: natron-sdk-setup.sh (tools/docker), which
   # installs the system packages of the image (natron-sdk-rpms.txt, with their versions) in a
@@ -296,11 +338,13 @@ jobs:
   publish:
     needs: plan
     if: needs.plan.outputs.publish == 'true'
-    name: SDK archive ${{ matrix.arch }}
+    name: SDK archive ${{ matrix.flavour }} ${{ matrix.arch }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
+        flavour: [qt5, qt6]
+        arch: [x86_64, aarch64]
         include:
         - arch: x86_64
           runner: ubuntu-24.04
@@ -311,7 +355,7 @@ jobs:
       contents: write
       packages: write
     concurrency:
-      group: linux-sdk-${{ matrix.arch }}
+      group: linux-sdk-${{ matrix.flavour }}-${{ matrix.arch }}
       cancel-in-progress: false
     steps:
     - uses: actions/checkout@v7
@@ -335,68 +379,92 @@ jobs:
     - name: Archive the pinned SDK and publish it on the linux-sdk release
       env:
         ARCH: ${{ matrix.arch }}
+        SDK_FLAVOUR: ${{ matrix.flavour }}
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # (optional: a token that may push workflow files, for the tag sdk/<id>; see keep below)
+        SDK_TAG_TOKEN: ${{ secrets.SDK_TAG_TOKEN }}
         GH_REPO: ${{ github.repository }}
       run: |
         tool=.github/workflows/sdk_release.sh
-        # the pinned SDK (its archive has the name of its id; any: whatever the key of this commit)
-        line=$(.github/workflows/linux_sdk.sh pin "$ARCH" any)
-        read -r name digest <<< "$line"
-        img=$(.github/workflows/linux_sdk.sh image "$name" "$digest")
-        # its tag that is never moved (made by the run that pinned it; again if it was lost)
-        tag=$(.github/workflows/linux_sdk.sh image):$(.github/workflows/linux_sdk.sh tag "$ARCH" "$name")
-        docker buildx imagetools inspect "$tag" > /dev/null 2>&1 || docker buildx imagetools create -t "$tag" "$img"
-        # the directions to the source of the SDK, from the image (build.sh)
-        src=$RUNNER_TEMP/sources
-        image_sources() {
-            docker pull -q "$img"
-            mkdir -p "$src"
-            if ! docker run --rm "$img" cat /opt/Natron-sdk/SOURCES.txt > "$src/$name.SOURCES.txt" ||
-                ! docker run --rm "$img" cat /opt/Natron-sdk.sources.tar.xz > "$src/$name.sources.tar.xz"; then
-                echo "::error::$img has no /opt/Natron-sdk/SOURCES.txt or /opt/Natron-sdk.sources.tar.xz (tools/docker/natron-sdk-rockylinux/build.sh): rebuild it (linux_sdk.yml with rebuild)"
-                exit 1
-            fi
-            cat "$src/$name.SOURCES.txt"
-        }
-        if "$tool" find linux-sdk "natron-sdk-linux-$ARCH-" | awk '{print $2}' | grep -xF "$name" > /dev/null; then
-            echo "$name.tar.zst is already on the linux-sdk release"
-            # (the .sha256 of the .sources.tar.xz is the last file that upload sends)
-            if ! gh release view linux-sdk --json assets --jq '.assets[].name' | grep -xF "$name.sources.tar.xz.sha256" > /dev/null; then
-                echo "adding the directions to its source"
-                image_sources
-                "$tool" upload linux-sdk "$src/$name.SOURCES.txt" "$src/$name.sources.tar.xz"
-            fi
+        prefix=$(.github/workflows/linux_sdk.sh prefix "$ARCH")
+        platform=$(.github/workflows/linux_sdk.sh platform "$ARCH")
+        # the branches whose pinned SDKs are published: qt5, RB-2.6's (linux_sdk.sh branch);
+        # qt6, every branch with a line of the flavour (RB-2.7's Qt 6 builds)
+        if [ "$SDK_FLAVOUR" = qt5 ]; then
+            branches=$(.github/workflows/linux_sdk.sh branch)
         else
-            image_sources
-            extra=$RUNNER_TEMP/sdk-extra
-            mkdir -p "$extra"
-            cp tools/docker/natron-sdk-setup.sh "$extra/"
-            # the environment of the image (ENV of build-Linux-sdk.sh's Dockerfile)
-            docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$img" |
-                grep -E '^(PATH|QTDIR|LIBRARY_PATH|LD_LIBRARY_PATH|LD_RUN_PATH|CPATH|PKG_CONFIG_PATH|LLVM_INSTALL_DIR)=' |
-                sed "s/^\([A-Z_]*\)=\(.*\)$/export \1='\2'/" > "$extra/natron-sdk-env.sh"
-            # its system packages: "<name> <name>-<version>-<release>.<arch>" (natron-sdk-setup.sh
-            # installs those versions if dnf still has them, else the current ones)
-            docker run --rm "$img" rpm -qa --qf '%{NAME} %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey ' |
-                LC_ALL=C sort -u > "$extra/natron-sdk-rpms.txt"
-            # (commit: of this run; sources: the label of the image, with the commit that built it,
-            # which SOURCES.txt names)
-            printf 'id %s\nimage %s\ndigest %s\ncommit %s\nsources %s\ndate %s\nrun %s/%s/actions/runs/%s\n' "$name" "$tag" \
-                "sha256:$digest" "$GITHUB_SHA" \
-                "$(docker image inspect --format '{{index .Config.Labels "org.natrongithub.sdk.sources"}}' "$img")" "$(date -u '+%F %T')" \
-                "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > "$extra/natron-sdk.txt"
-            cat "$extra/natron-sdk-env.sh" "$extra/natron-sdk.txt"
-            wc -l "$extra/natron-sdk-rpms.txt"
-            # SDK_HOME (tools/jenkins/common.sh), with these files at its root, as opt/Natron-sdk/...
-            docker run --rm -v "$extra:/extra:ro" "$img" sh -c 'cp /extra/* /opt/Natron-sdk/ && tar -C / -cf - opt/Natron-sdk' |
-                zstd -T0 -9 -q -o "$RUNNER_TEMP/$name.tar.zst"
-            docker image rm "$img"
-            df -h "$RUNNER_TEMP"
-            "$tool" upload -t "Natron Linux SDKs" \
-                -N "The Rocky Linux 9 SDKs of the Linux packages of RB-2.6 (SDK_HOME, /opt/Natron-sdk, of the image that tools/sdk-pins.txt pins, ghcr.io/natrongithub/natron-sdk-rockylinux9:<key>-<date>-<run>-<arch>), one per arch and pinned SDK, kept 30 days; the two newest of each arch, and every SDK that RB-2.6, RB-2.7 or a release tag pins, are always kept. Not releases. See \"The SDK releases\" in Documentation/source/maintainers/github-builds.rst." \
-                linux-sdk "$RUNNER_TEMP/$name.tar.zst" "$src/$name.SOURCES.txt" "$src/$name.sources.tar.xz"
-            rm -f "$RUNNER_TEMP/$name.tar.zst"
+            branches=$(awk -v p="$platform" '!/^#/ && $2 == p {print $1}' tools/sdk-pins.txt | sort -u)
+            [ -n "$branches" ] || echo "::notice::tools/sdk-pins.txt has no $platform line: nothing to publish"
         fi
+        for SDK_BRANCH in $branches; do
+            export SDK_BRANCH
+            # the pinned SDK (its archive has the name of its id; any: whatever the key of this commit)
+            line=$(.github/workflows/linux_sdk.sh pin "$ARCH" any)
+            read -r name digest <<< "$line"
+            img=$(.github/workflows/linux_sdk.sh image "$name" "$digest")
+            # its tag that is never moved (made by the run that pinned it; again if it was lost)
+            tag=$(.github/workflows/linux_sdk.sh image):$(.github/workflows/linux_sdk.sh tag "$ARCH" "$name")
+            docker buildx imagetools inspect "$tag" > /dev/null 2>&1 || docker buildx imagetools create -t "$tag" "$img"
+            # the commit that built the image (its label, which its SOURCES.txt names), often on a
+            # pull request's branch: the tag sdk/<id> keeps it reachable once that branch is
+            # rebased or deleted, before anything is published (sdk_release.sh keep; GITHUB_TOKEN
+            # may not make a tag at a commit whose workflows differ from RB-2.6's: SDK_TAG_TOKEN)
+            label=$(docker buildx imagetools inspect "$img" --format '{{ index .Image.Config.Labels "org.natrongithub.sdk.sources" }}')
+            commit=$(sed -n -E 's|.*/Natron-([0-9a-f]{40})/$|\1|p' <<< "$label")
+            [ -n "$commit" ] || { echo "::error::$img names no Natron commit in its label org.natrongithub.sdk.sources ('$label'): rebuild it (linux_sdk.yml with rebuild)"; exit 1; }
+            GH_TOKEN=${SDK_TAG_TOKEN:-$GH_TOKEN} "$tool" keep "$name" "$commit"
+            # the directions to the source of the SDK, from the image (build.sh)
+            src=$RUNNER_TEMP/sources
+            image_sources() {
+                docker pull -q "$img"
+                mkdir -p "$src"
+                if ! docker run --rm "$img" cat /opt/Natron-sdk/SOURCES.txt > "$src/$name.SOURCES.txt" ||
+                    ! docker run --rm "$img" cat /opt/Natron-sdk.sources.tar.xz > "$src/$name.sources.tar.xz"; then
+                    echo "::error::$img has no /opt/Natron-sdk/SOURCES.txt or /opt/Natron-sdk.sources.tar.xz (tools/docker/natron-sdk-rockylinux/build.sh): rebuild it (linux_sdk.yml with rebuild)"
+                    exit 1
+                fi
+                cat "$src/$name.SOURCES.txt"
+            }
+            if "$tool" find linux-sdk "$prefix" | awk '{print $2}' | grep -xF "$name" > /dev/null; then
+                echo "$name.tar.zst is already on the linux-sdk release"
+                # (the .sha256 of the .sources.tar.xz is the last file that upload sends)
+                if ! gh release view linux-sdk --json assets --jq '.assets[].name' | grep -xF "$name.sources.tar.xz.sha256" > /dev/null; then
+                    echo "adding the directions to its source"
+                    image_sources
+                    "$tool" upload linux-sdk "$src/$name.SOURCES.txt" "$src/$name.sources.tar.xz"
+                fi
+            else
+                image_sources
+                extra=$RUNNER_TEMP/sdk-extra
+                mkdir -p "$extra"
+                cp tools/docker/natron-sdk-setup.sh "$extra/"
+                # the environment of the image (ENV of build-Linux-sdk.sh's Dockerfile)
+                docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$img" |
+                    grep -E '^(PATH|QTDIR|LIBRARY_PATH|LD_LIBRARY_PATH|LD_RUN_PATH|CPATH|PKG_CONFIG_PATH|LLVM_INSTALL_DIR|SDK_FLAVOUR)=' |
+                    sed "s/^\([A-Z_]*\)=\(.*\)$/export \1='\2'/" > "$extra/natron-sdk-env.sh"
+                # its system packages: "<name> <name>-<version>-<release>.<arch>" (natron-sdk-setup.sh
+                # installs those versions if dnf still has them, else the current ones)
+                docker run --rm "$img" rpm -qa --qf '%{NAME} %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey ' |
+                    LC_ALL=C sort -u > "$extra/natron-sdk-rpms.txt"
+                # (commit: of this run; sources: the label of the image, with the commit that built it,
+                # which SOURCES.txt names)
+                printf 'id %s\nflavour %s\nimage %s\ndigest %s\ncommit %s\nsources %s\ndate %s\nrun %s/%s/actions/runs/%s\n' "$name" "$SDK_FLAVOUR" "$tag" \
+                    "sha256:$digest" "$GITHUB_SHA" \
+                    "$(docker image inspect --format '{{index .Config.Labels "org.natrongithub.sdk.sources"}}' "$img")" "$(date -u '+%F %T')" \
+                    "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > "$extra/natron-sdk.txt"
+                cat "$extra/natron-sdk-env.sh" "$extra/natron-sdk.txt"
+                wc -l "$extra/natron-sdk-rpms.txt"
+                # SDK_HOME (tools/jenkins/common.sh), with these files at its root, as opt/Natron-sdk/...
+                docker run --rm -v "$extra:/extra:ro" "$img" sh -c 'cp /extra/* /opt/Natron-sdk/ && tar -C / -cf - opt/Natron-sdk' |
+                    zstd -T0 -9 -q -o "$RUNNER_TEMP/$name.tar.zst"
+                docker image rm "$img"
+                df -h "$RUNNER_TEMP"
+                "$tool" upload -t "Natron Linux SDKs" \
+                    -N "The Rocky Linux 9 SDKs of the Linux packages of RB-2.6 and RB-2.7 (SDK_HOME, /opt/Natron-sdk, of the image that tools/sdk-pins.txt pins, ghcr.io/natrongithub/natron-sdk-rockylinux9:[qt6-]<key>-<date>-<run>-<arch>), one per arch, flavour and pinned SDK (natron-sdk-linux-<arch>-...: Qt 5, PySide2 and Python 3.11; natron-sdk-linux-qt6-<arch>-...: Qt 6, PySide6 and Python 3.13), kept 30 days; the two newest of each arch and flavour, and every SDK that RB-2.6, RB-2.7 or a release tag pins, are always kept. Not releases. See \"The SDK releases\" in Documentation/source/maintainers/github-builds.rst." \
+                    linux-sdk "$RUNNER_TEMP/$name.tar.zst" "$src/$name.SOURCES.txt" "$src/$name.sources.tar.xz"
+                rm -f "$RUNNER_TEMP/$name.tar.zst"
+            fi
+        done
         # every SDK that a line of tools/sdk-pins.txt pins (the lines of every branch) is kept,
         # whatever its age, and so is the SDK of every release, the one that its v* tag's
         # tools/sdk-pins.txt pins. Without the tags nothing is pruned: a failed read fails the step.
@@ -417,15 +485,17 @@ jobs:
         keep=()
         while read -r id; do
             keep+=(-k "$id")
-        done < <(printf '%s\n' "${all[@]}" | grep -v '^#' | grep -oE "(^| )natron-sdk-linux-$ARCH-[0-9a-f]{16}-[0-9]{8}-[0-9]+( |$)" | tr -d ' ' | sort -u)
+        done < <(printf '%s\n' "${all[@]}" | grep -v '^#' | grep -oE "(^| )${prefix}[0-9a-f]{16}-[0-9]{8}-[0-9]+( |$)" | tr -d ' ' | sort -u)
         echo "kept: ${keep[*]:-none}"
         # (ids: <key>-<date>-<run>, and <hash> for the archives made before the pins)
-        "$tool" prune -u '[0-9a-f]+(-[0-9]+-[0-9]+)?' ${keep[@]+"${keep[@]}"} linux-sdk "natron-sdk-linux-$ARCH-"
+        "$tool" prune -u '[0-9a-f]+(-[0-9]+-[0-9]+)?' ${keep[@]+"${keep[@]}"} linux-sdk "$prefix"
 
-  # :latest: the images that RB-2.6 pins, once their archives are published
+  # :latest: the qt5 images that RB-2.6 pins, once their archives are published
   latest:
     needs: publish
     runs-on: ubuntu-24.04
+    env:
+      SDK_FLAVOUR: qt5
     permissions:
       contents: read
       packages: write

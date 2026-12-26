@@ -1,0 +1,26 @@
+From 956c935a913e3532fec7e07ba6cbb9c54ce4dda6 Mon Sep 17 00:00:00 2001
+From: jeremyd2019 <4524874+jeremyd2019@users.noreply.github.com>
+Date: Thu, 17 Jun 2021 18:52:37 +0530
+Subject: [PATCH 044/N] configure: set MINGW stack reserve
+
+to match the MSVC build
+---
+ configure.ac | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/configure.ac b/configure.ac
+index 8eb6728..2bd8901 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -3874,6 +3874,11 @@ then
+ 	VxWorks*)
+ 		LINKFORSHARED='-Wl,-export-dynamic';;
+ 	esac
++	case $host in
++	*-*-mingw*)
++		# for https://bugs.python.org/issue40458 on MINGW
++		LINKFORSHARED="-Wl,--stack,4194304";;
++	esac
+ fi
+ AC_MSG_RESULT([$LINKFORSHARED])
+ 

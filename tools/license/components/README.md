@@ -36,7 +36,7 @@ Natron binaries include components from the following libraries:
 
 ## openfx-io
 
-* OpenImageIO (Modified BSD) https://openimageio.org
+* OpenImageIO (Apache 2.0; the code that it includes from other projects, and its code contributed before July 2023 that was not relicensed, under the BSD 3-Clause License and the other licences of LICENSE-OpenImageIO-THIRD-PARTY.txt) https://openimageio.org
 * OpenColorIO (Modified BSD) http://opencolorio.org/License.html (uses yaml-cpp, pystring, minizip-ng, Expat and Imath, and sse2neon on arm64)
 * FFmpeg (GPL 2.0 or later in GPL builds, LGPL 2.1 or later in COMMERCIAL builds) https://www.ffmpeg.org/legal.html
 * SeExpr (modified Apache 2.0) http://www.disneyanimation.com/technology/seexpr.html
@@ -81,7 +81,7 @@ Natron binaries include components from the following libraries:
 * webp (Modified BSD) https://developers.google.com/speed/webp (used by openfx-io via OpenImageIO) 
 * libjxl (Modified BSD, with a patent grant) https://github.com/libjxl/libjxl (used by openfx-io via OpenImageIO)
 * Highway (Apache 2.0 or Modified BSD) https://github.com/google/highway (used by openfx-io via libjxl)
-* Brotli (MIT) https://github.com/google/brotli (used by openfx-io via libjxl)
+* Brotli (MIT) https://github.com/google/brotli (used by openfx-io via libjxl, and by openfx-arena via poppler)
 * libultrahdr (MIT and Apache 2.0, with Adobe's gain map licence notice and the BSD-3-Clause modp_b64) https://github.com/google/libultrahdr (used by openfx-io via OpenImageIO)
 * HDF5 (Modified BSD) https://www.hdfgroup.org/HDF5 (used by openfx-io via OpenImageIO) 
 * Field3D (Modified BSD) https://github.com/imageworks/Field3D (used by openfx-io via OpenImageIO) 
@@ -95,11 +95,11 @@ Natron binaries include components from the following libraries:
 
 ## openfx-arena
 
-* ImageMagick (Apache 2.0 with attribution clause) http://www.imagemagick.org/script/license.php
+* ImageMagick (Apache 2.0 with attribution clause; its NOTICE file in LICENSE-ImageMagick-NOTICE.txt) https://imagemagick.org/license/
 * fontconfig (Modified BSD) http://www.freedesktop.org/wiki/Software/fontconfig/
 * Pango (LGPL 2.0 or later) http://www.pango.org/
 * Little CMS (MIT) http://www.littlecms.com/
-* librsvg (LGPL 2.1 or later) http://live.gnome.org/LibRsvg
+* librsvg (LGPL 2.1 or later; the Rust crates compiled into it under the MIT, Apache 2.0, MPL 2.0, Unicode 3.0, BSD 3-Clause, zlib, 0BSD and Unlicense licences, each crate's licence and licence files in LICENSE-librsvg-crates.txt) http://live.gnome.org/LibRsvg
 * libzip (BSD) http://www.nih.at/libzip/
 * lodepng (zlib) http://lodev.org/lodepng/
 * Cairo (LGPL 2.1 or MPL 1.1; these binaries convey it under the GPL 3.0, as LGPL 2.1 section 3 allows) http://cairographics.org/
@@ -122,7 +122,7 @@ Natron binaries include components from the following libraries:
 * GPGME (LGPL 2.1 or later) https://gnupg.org/software/gpgme/ (used by openfx-arena via poppler, for PDF signatures, macOS binaries)
 * libassuan (LGPL 2.1 or later) https://gnupg.org/software/libassuan/ (used by openfx-arena via GPGME, macOS binaries)
 * libgpg-error (LGPL 2.1 or later) https://gnupg.org/software/libgpg-error/ (used by openfx-arena via GPGME, macOS binaries)
-* SoX (libsox: LGPL 2.1 or later, but GPL 2.0 or later when linked with GPL libraries such as libmad and libid3tag, as here) https://sourceforge.net/projects/sox/ (used by openfx-arena's AudioCurve plug-in)
+* sox_ng (libsox_ng: LGPL 2.1 or later, but GPL 2.0 or later when linked with GPL libraries such as libmad and libid3tag, as here; the maintained fork of SoX, built without its Opus reader, src/opus.c, which is GPL 2.0 only) https://codeberg.org/sox_ng/sox_ng (used by openfx-arena's AudioCurve plug-in)
 * libsndfile (LGPL 2.1 or later) https://libsndfile.github.io/libsndfile/ (used by openfx-arena via SoX)
 * FLAC (3-clause BSD) https://xiph.org/flac/ (used by openfx-arena via SoX and libsndfile)
 * mpg123 (LGPL 2.1; these binaries convey it under the GPL 3.0, as LGPL 2.1 section 3 allows) https://www.mpg123.de (used by openfx-arena via SoX, libsndfile and libmp3lame)
@@ -130,13 +130,7 @@ Natron binaries include components from the following libraries:
 * libid3tag (GPL 2.0 or later) https://codeberg.org/tenacityteam/libid3tag (used by openfx-arena via SoX)
 * TwoLAME (LGPL 2.1 or later) https://www.twolame.org (used by openfx-arena via SoX)
 * WavPack (3-clause BSD) https://www.wavpack.com (used by openfx-arena via SoX)
-* opusfile (3-clause BSD) https://opus-codec.org (used by openfx-arena via SoX)
 * libgsm (permissive licence of the TU Berlin) https://www.quut.com/gsm/ (used by openfx-arena via SoX)
-* file (2-clause BSD-like licence) https://www.darwinsys.com/file/ (libmagic, used by openfx-arena via SoX)
-* libltdl (LGPL 2.1 or later) https://www.gnu.org/software/libtool/ (used by openfx-arena via SoX, Windows binaries)
-* opencore-amr (Apache 2.0) https://sourceforge.net/projects/opencore-amr/ (used by openfx-arena via SoX, Windows binaries)
-* vo-amrwbenc (Apache 2.0) https://sourceforge.net/projects/opencore-amr/ (used by openfx-arena via SoX, Windows binaries)
-* libao (GPL 2.0 or later) https://xiph.org/ao/ (used by openfx-arena via SoX, Windows binaries)
 
 ## openfx-gmic
 
@@ -149,10 +143,9 @@ Natron binaries include components from the following libraries:
 * FreeType (Modified BSD) http://git.savannah.gnu.org/cgit/freetype/freetype2.git/plain/docs/FTL.TXT (used by Natron, openfx-io and openfx-arena via Cairo, ImageMagick and OpenImageIO) 
 * Expat (MITX) http://expat.sourceforge.net/ (used by openfx) 
 * Pixman (MIT) http://www.pixman.org/ (used by Natron and openfx-arena via Cairo)
-* libmng (libpng/zlib License) http://www.libpng.org/pub/mng/ (used by Qt)
-* OpenSSL 3 (Apache 2.0) https://www.openssl.org (used by Qt and Python). The Apache 2.0 license is compatible with the GPL 3.0 but not with the GPL 2.0 only: since Natron and the openfx-io, openfx-misc and openfx-arena plug-ins are GPL 2.0 or later, the binaries that include OpenSSL 3 are distributed under the GPL 3.0.
+* OpenSSL 4 (Apache 2.0) https://www.openssl.org (used by Qt, Python, libcurl, libzip and minizip-ng). The Apache 2.0 license is compatible with the GPL 3.0 but not with the GPL 2.0 only: since Natron and the openfx-io, openfx-misc and openfx-arena plug-ins are GPL 2.0 or later, the binaries that include OpenSSL 4 are distributed under the GPL 3.0.
 * gdk_pixbuf (LGPL 2.0 or later) https://developer.gnome.org/gdk-pixbuf/stable/ (used by openfx-arena via librsvg)
-* Little CMS (MIT) http://www.littlecms.com/ (used by Qt and openfx-io via libmng and LibRaw)
+* Little CMS (MIT) http://www.littlecms.com/ (used by openfx-io via LibRaw, FFmpeg and OpenImageIO's libjxl, and by openfx-arena via ImageMagick)
 * GLib (LGPL 2.1 or later) http://www.gtk.org (used by Qt and openfx-arena via harfbuzz, Pango, librsvg)
 * HarfBuzz (MIT) http://www.freedesktop.org/wiki/Software/HarfBuzz/ (used by Qt and openfx-arena via Pango)
 * libffi (MIT) https://sourceware.org/libffi/ (used Python and openfx-arena via GLib)
@@ -177,4 +170,5 @@ Natron binaries include components from the following libraries:
 * libxcb, xcb-util and libxkbcommon (MIT/X11) https://xcb.freedesktop.org (used by Qt's xcb platform plug-in, Linux binaries; their notices are in docs/licenses)
 * GCC runtime libraries (GPL 3.0 or later, with the GCC Runtime Library Exception 3.1) https://gcc.gnu.org/onlinedocs/libstdc++/manual/license.html (libgcc_s, libstdc++ and libgomp, Windows x86_64 binaries; the exception allows any licence for the programs that use them)
 * winpthreads (MIT) https://www.mingw-w64.org (used by every program, Windows binaries)
+* Mesa software OpenGL renderer (MIT; a few files under the BSD 2-Clause and 3-Clause licenses, the Boost Software License 1.0 and the Apache License 2.0; the LLVM linked into it under the Apache 2.0 with LLVM Exceptions; texts in LICENSE-Mesa.txt and LICENSE-LLVM.txt, and in the Windows packages' docs\licenses\mesa-wgl with the third-party notices of Mesa and LLVM) https://www.mesa3d.org (Windows binaries, in bin\mesa, used only once copied to bin: osmesa-install's Mesa WGL build, opengl32.dll and libgallium_wgl.dll, llvmpipe, with LLVM, and on x86-64 winpthreads, linked statically)
 

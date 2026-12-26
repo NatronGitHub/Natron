@@ -68,7 +68,8 @@ Rules
 
 - **Upload only files downloaded from the project's own site**, never from
   another mirror or a distribution, and only after checking their sha256
-  against the value pinned in the package script. Never upload a file whose
+  against the value pinned in the package script. The one exception is the
+  archives that Natron makes itself (below). Never upload a file whose
   sha256 doesn't match: report it instead (the pin or the master site is
   wrong).
 - **One name, one content.** Never replace a file on the mirror with a
@@ -98,6 +99,46 @@ Rules
   same line, with ``LICENSE-GPL-3.0.txt`` among its licence files in
   ``tools/license/bundled-libraries.txt``.
 
+Archives that Natron makes
+--------------------------
+
+librsvg's release tarballs don't contain the Rust crates that its
+``Cargo.lock`` names: cargo would download them from crates.io during the
+build. They are compiled into the library, so they are part of its source.
+Natron keeps them in an archive of its own,
+``librsvg-<version>-vendor.tar.xz``, which the mirror holds like the
+tarballs: the Linux SDK (``pkg/librsvg.sh``), the MacPorts overlay's
+``graphics/librsvg`` and the Windows package ``mingw-w64-librsvg`` all
+download it, check its sha256, and build offline, with the archive as their
+only crate source. The mirror is its only site (``download_urls`` with no
+URL), so it must be on the mirror before an SDK build needs it, and the
+source manifests list it with the other sources. A SourceForge outage
+therefore delays the SDK builds until it ends.
+
+``tools/license/cargo-vendor-archive.sh create`` makes it from the release
+tarball (``cargo vendor`` of its ``Cargo.lock``, and of the ``Cargo.lock``
+that MSYS2's PKGBUILD makes with ``cargo update``, which the archive also
+holds; ``pkg/librsvg.sh`` gives the command and the versions of cargo, GNU
+tar and xz it was made with). The same crates and the same tools give the
+same file. So, before it is uploaded, a second person makes it again with
+the same command in the Linux SDK image that ``tools/sdk-pins.txt`` pins,
+and compares its sha256 with the one that the package scripts pin: that
+comparison is what shows that its crates are crates.io's.
+``cargo-vendor-archive.sh check`` can't show it: it checks that the archive
+is complete and agrees with the ``Cargo.lock`` files, with the checksums
+that the archive itself records. The second run can differ for one reason:
+the ``cargo update`` of MSYS2's ``Cargo.lock`` takes the newest releases of
+the crates it adds, and one of them may have a newer release by then. Then
+check the crates themselves: in the extracted release tarball, run
+``cargo vendor --locked --versioned-dirs DIR`` into a new directory, copy
+the archive's ``Cargo.lock.update-*`` file over ``Cargo.lock``, run it
+again with ``--no-delete``, and compare (``diff -r``) ``DIR`` with the
+archive's ``vendor/``: nothing may differ.
+The crates' licences are in
+``tools/license/components/LICENSE-librsvg-crates.txt``, which
+``cargo-vendor-archive.sh licenses`` makes from the archive: regenerate it
+with each new archive. The upload follows the steps below.
+
 Updating the mirror after an SDK change
 ---------------------------------------
 
@@ -118,7 +159,8 @@ change the mirror.
    builds nothing, and keeps only the files whose sha256 matches the pinned
    one. If it stops with ``unable to download``, fix the URL or the pin first;
    if the project no longer distributes that file and the mirror lacks it,
-   tell the maintainer.
+   tell the maintainer. A new archive that Natron makes (see above) is not on
+   the mirror yet: make it into ``/tmp/sdk-src/src`` first.
 
    To cover an open SDK PR or the other maintained branch, run the same
    command from its checkout into the same directory. A
@@ -154,7 +196,9 @@ change the mirror.
    their sizes. The file names of a tag are built from variables in its
    ``pkg/*.sh``, so a ``git grep`` finds versions rather than names: the
    reliable way is a ``DOWNLOAD=1`` run of the tag's scripts with the
-   download functions replaced by ones that only print their arguments. Ask
+   download functions replaced by ones that only print their arguments. The
+   git clones that a branch's ``tools/MINGW-packages/git_sources_mirror.txt``
+   lists are downloaded too, though no manifest lists them: keep them. Ask
    the maintainer to approve the list; the approved files are then deleted
    with::
 
@@ -275,7 +319,11 @@ Layout, under ``Third_Party/Sources``:
 - ``MSYS2/<file>``: the MSYS2 source packages of the packages bundled on
   Windows (the GCC runtime included);
 - ``MSYS2-natron/<pkgbase>/<file>``: the upstream sources of Natron's own
-  MSYS2 packages (``tools/MINGW-packages``);
+  MSYS2 packages (``tools/MINGW-packages``), and the copies of makepkg's git clones
+  that ``tools/MINGW-packages/git_sources_mirror.txt`` lists
+  (``<name>-<commit>.git.tar.xz``), which the Windows package repository
+  build takes when it can't clone a git source (the MINGW-packages
+  ``README.md``, "A git source on the SDK source mirror");
 - ``git/<name>-<commit>.tar.xz``: the sources that are git commits
   (osmesa-install, aom, the plug-ins);
 - ``Natron-<commit>/``: one folder per Natron commit that has packages, with
@@ -288,7 +336,14 @@ Layout, under ``Third_Party/Sources``:
   first build of the commit for that platform, and are never replaced: a
   later build of the same commit (a rolling job's weekly rebuild) has its
   upstream files on the mirror, and its own manifest only in its package's
-  ``SOURCES-MANIFEST.txt``;
+  ``SOURCES-MANIFEST.txt``. ``<platform>`` is ``linux-<arch>``,
+  ``macos-<arch>`` or ``windows-<arch>`` for the packages (with an optional
+  ``-<label>`` after ``<arch>``, ``source-archive.sh collect -a
+  <arch>-<label>``, for a second bundle of one commit and architecture, such
+  as ``linux-x86_64-ubuntu24``), and ``<platform>-sdk-<arch>`` for an SDK;
+  the qt6 SDKs of Linux and macOS are ``linux-qt6-sdk-<arch>`` and
+  ``macos-qt6-sdk-<arch>``, so that the two SDKs built from one commit keep a
+  manifest each (Windows has one package repository for both flavours);
 - ``<repo>-<commit>/``: the same, for each commit of a plug-in repository
   (openfx-io, openfx-arena, openfx-gmic, openfx-misc) that has bundles of
   its own (see "The plug-in repositories' bundles" below).
@@ -444,15 +499,18 @@ copy's ``SOURCES-MANIFEST-<platform>.txt`` gives the paths on that copy.
    if that one was published without them). The image, and every archive made
    from it, names the commit that built the image, which can be a commit of a
    pull request's branch (a run dispatched on that branch, whose image RB-2.6
-   then reuses). The image is public as soon as a stage of it is pushed, so
-   its source goes to the mirror **before** ``linux_sdk.yml`` is dispatched,
+   then reuses); the ``publish`` job tags it ``sdk/<id>``, so that it stays
+   reachable once that branch is rebased or deleted (see "The SDK releases"
+   in :doc:`github-builds`). The image is public as soon as a stage of it is
+   pushed, so its source goes to the mirror **before** ``linux_sdk.yml`` is
+   dispatched,
    at the commit to be dispatched: in a clone at that commit (``git -C
    <Natron clone> fetch origin <commit>`` and a checkout of it), list it
    for both architectures without building anything, stage it and upload
-   it::
+   it (``SDK_FLAVOUR=qt6`` for a qt6 image; qt5 is the default)::
 
       for a in x86_64 aarch64; do
-          tools/license/source-archive.sh collect -S -p linux -a "$a" -n . \
+          SDK_FLAVOUR=qt5 tools/license/source-archive.sh collect -S -p linux -a "$a" -n . \
               -o /tmp/sdk-sources-$a -s /tmp/sdk-sources-$a/SOURCES.txt
       done
       tools/license/source-archive.sh stage -n . -o /tmp/sdk-stage -u <user> \
@@ -464,7 +522,8 @@ copy's ``SOURCES-MANIFEST-<platform>.txt`` gives the paths on that copy.
    ``linux_sdk.yml`` lists the source of its commit the same way and runs
    ``source-archive.sh staged`` on it: read-only, over HTTPS, without an
    account, it fails, and nothing is built, unless the mirror has the
-   folder's ``SOURCES-MANIFEST-linux-sdk-<arch>.txt`` of both architectures
+   folder's ``SOURCES-MANIFEST-linux-sdk-<arch>.txt`` (qt6:
+   ``SOURCES-MANIFEST-linux-qt6-sdk-<arch>.txt``) of both architectures
    and they list every source of the commit's list. A commit pushed after the
    staging needs its own folder (the upstream files are shared: only the
    folder is new). For

@@ -2,14 +2,14 @@
 
 # Install curl
 # see http://www.linuxfromscratch.org/blfs/view/svn/basicnet/curl.html
-CURL_VERSION=8.23.0
+CURL_VERSION=8.24.0
 CURL_TAR="curl-${CURL_VERSION}.tar.bz2"
-CURL_SHA256=95b22eb32bf6d1fa6e3e9463bdb61cece3efc56d86576a9b3cbd428246a6d854
+CURL_SHA256=ceb3210eb2fb7b7fe7f461fb128da4eb7e71214717d7418ecfd01149041e7822
 CURL_SITE="https://curl.haxx.se/download"
 if download_step; then
     download "$CURL_SITE" "$CURL_TAR" "$CURL_SHA256"
 fi
-if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/libcurl.pc" ] || [ "$(pkg-config --modversion libcurl)" != "$CURL_VERSION" ]; }; }; then
+if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/libcurl.pc" ] || [ "$(pkg-config --modversion libcurl)" != "$CURL_VERSION" ] || openssl_changed curl; }; }; then
     start_build
     untar "$SRC_PATH/$CURL_TAR"
     pushd "curl-${CURL_VERSION}"
@@ -18,5 +18,6 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/libcurl.pc" 
     make install
     popd
     rm -rf "curl-${CURL_VERSION}"
+    openssl_record curl
     end_build
 fi

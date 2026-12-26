@@ -1,0 +1,24 @@
+From 1d52090df8c22b91a928912a93439fc1448972e4 Mon Sep 17 00:00:00 2001
+From: Christoph Reiter <reiter.christoph@gmail.com>
+Date: Fri, 23 Jul 2021 08:51:32 +0200
+Subject: [PATCH 045/N] tests: fix test_bytes
+
+%p has different casing with mingw-w64, but it's implementation defined.
+Change the test to the mingw-w64 variant.
+---
+ Lib/test/test_bytes.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/Lib/test/test_bytes.py b/Lib/test/test_bytes.py
+index 8a9f427..5d98c50 100644
+--- a/Lib/test/test_bytes.py
++++ b/Lib/test/test_bytes.py
+@@ -1212,7 +1212,7 @@ def test_from_format(self):
+ 
+         if os.name == 'nt':
+             # Windows (MSCRT)
+-            ptr_format = '0x%0{}X'.format(2 * sizeof_ptr)
++            ptr_format = '0x%0{}x'.format(2 * sizeof_ptr)
+             def ptr_formatter(ptr):
+                 return (ptr_format % ptr)
+         else:

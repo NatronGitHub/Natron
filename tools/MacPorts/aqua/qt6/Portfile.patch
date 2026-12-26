@@ -1,0 +1,22 @@
+--- Portfile.orig	2026-12-24 20:38:25
++++ Portfile	2026-12-24 20:38:26
+@@ -119,7 +119,7 @@
+          "Qt OpenGL" "Qt Platform Headers" "Qt Print Support" "Qt XML"}
+         ""
+         "variant overrides: "
+-        "revision 0"
++        "revision 1"
+         "License: "
+     }
+     qtsvg {
+@@ -1227,6 +1227,10 @@
+ subport ${name}-qtbase {
+     # this subport uses configure script
+     PortGroup                       openssl 1.0
++    # Natron: OpenSSL 4 (openssl4), as the overlay's openssl shim, qt5 and python311: the qt6 DMGs
++    # bundle QtNetwork, and build-OSX-installer.sh refuses an app that links OpenSSL 3. Qt 6.12
++    # supports OpenSSL 4 (qtbase e806630e694d, QTBUG-145221).
++    openssl.branch                  4
+ 
+     conflicts_build                 wayland
+ 

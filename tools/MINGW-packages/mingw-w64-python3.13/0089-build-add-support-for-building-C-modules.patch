@@ -1,0 +1,85 @@
+From 5840e34dcb8b7a1bcd67e61b24ebff69ad42c39d Mon Sep 17 00:00:00 2001
+From: Alexey Pavlov <alexpux@gmail.com>
+Date: Wed, 3 Sep 2025 12:25:03 +0300
+Subject: [PATCH 089/N] build: add support for building C++ modules.
+
+for example the wmi module
+---
+ Makefile.pre.in   |  5 ++++-
+ Modules/makesetup | 18 +++++++++---------
+ 2 files changed, 13 insertions(+), 10 deletions(-)
+
+diff --git a/Makefile.pre.in b/Makefile.pre.in
+index 477bd90..1467214a 100644
+--- a/Makefile.pre.in
++++ b/Makefile.pre.in
+@@ -104,6 +104,7 @@ CONFIGURE_LDFLAGS=	@LDFLAGS@
+ # values.
+ PY_CFLAGS=	$(BASECFLAGS) $(OPT) $(CONFIGURE_CFLAGS) $(CFLAGS) $(EXTRA_CFLAGS)
+ PY_CFLAGS_NODIST=$(CONFIGURE_CFLAGS_NODIST) $(CFLAGS_NODIST) -I$(srcdir)/Include/internal -I$(srcdir)/Include/internal/mimalloc
++PY_CXXFLAGS_NODIST=$(filter-out -std=c11,$(PY_CFLAGS_NODIST)) -std=c++20
+ # Both CPPFLAGS and LDFLAGS need to contain the shell's value for setup.py to
+ # be able to build extension modules using the directories specified in the
+ # environment variables
+@@ -121,7 +122,9 @@ ARFLAGS=	@ARFLAGS@
+ CFLAGSFORSHARED=@CFLAGSFORSHARED@
+ # C flags used for building the interpreter object files
+ PY_STDMODULE_CFLAGS= $(PY_CFLAGS) $(PY_CFLAGS_NODIST) $(PY_CPPFLAGS) $(CFLAGSFORSHARED)
++PY_STDMODULE_CXXFLAGS= $(PY_CFLAGS) $(PY_CXXFLAGS_NODIST) $(PY_CPPFLAGS) $(CFLAGSFORSHARED)
+ PY_BUILTIN_MODULE_CFLAGS= $(PY_STDMODULE_CFLAGS) -DPy_BUILD_CORE_BUILTIN
++PY_BUILTIN_MODULE_CXXFLAGS= $(PY_STDMODULE_CXXFLAGS) -DPy_BUILD_CORE_BUILTIN
+ PY_CORE_CFLAGS=	$(PY_STDMODULE_CFLAGS) -DPy_BUILD_CORE
+ # Linker flags used for building the interpreter object files
+ PY_CORE_LDFLAGS=$(PY_LDFLAGS) $(PY_LDFLAGS_NODIST)
+@@ -178,7 +181,7 @@ EXT_SUFFIX=	@EXT_SUFFIX@
+ PYD_PLATFORM_TAG = @PYD_PLATFORM_TAG@
+ LDSHARED=	@LDSHARED@ $(PY_LDFLAGS)
+ BLDSHARED=	@BLDSHARED@ $(PY_CORE_LDFLAGS)
+-LDCXXSHARED=	@LDCXXSHARED@ $(PY_LDFLAGS)
++LDCXXSHARED=	@LDCXXSHARED@ $(PY_CORE_LDFLAGS)
+ DESTSHARED=	$(BINLIBDEST)/lib-dynload
+ 
+ # List of exported symbols for AIX
+diff --git a/Modules/makesetup b/Modules/makesetup
+index b6ceafe..1ca5ec4 100755
+--- a/Modules/makesetup
++++ b/Modules/makesetup
+@@ -228,13 +228,13 @@ sed -e 's/[ 	]*#.*//' -e '/^[ 	]*$/d' |
+ 		for src in $srcs
+ 		do
+ 			case $src in
+-			*.c)   obj=`basename $src .c`.o; cc='$(CC)';;
+-			*.cc)  obj=`basename $src .cc`.o; cc='$(CXX)';;
+-			*.c++) obj=`basename $src .c++`.o; cc='$(CXX)';;
+-			*.C)   obj=`basename $src .C`.o; cc='$(CXX)';;
+-			*.cxx) obj=`basename $src .cxx`.o; cc='$(CXX)';;
+-			*.cpp) obj=`basename $src .cpp`.o; cc='$(CXX)';;
+-			*.m)   obj=`basename $src .m`.o; cc='$(CC)';; # Obj-C
++			*.c)   obj=`basename $src .c`.o; cc='$(CC)'; ccld='$(BLDSHARED)'; ccflags='$(PY_STDMODULE_CFLAGS)';;
++			*.cc)  obj=`basename $src .cc`.o; cc='$(CXX)'; ccld='$(LDCXXSHARED)'; ccflags='$(PY_STDMODULE_CXXFLAGS)';;
++			*.c++) obj=`basename $src .c++`.o; cc='$(CXX)'; ccld='$(LDCXXSHARED)'; ccflags='$(PY_STDMODULE_CXXFLAGS)';;
++			*.C)   obj=`basename $src .C`.o; cc='$(CXX)'; ccld='$(LDCXXSHARED)'; ccflags='$(PY_STDMODULE_CXXFLAGS)';;
++			*.cxx) obj=`basename $src .cxx`.o; cc='$(CXX)'; ccld='$(LDCXXSHARED)'; ccflags='$(PY_STDMODULE_CXXFLAGS)';;
++			*.cpp) obj=`basename $src .cpp`.o; cc='$(CXX)'; ccld='$(LDCXXSHARED)'; ccflags='$(PY_STDMODULE_CXXFLAGS)';;
++			*.m)   obj=`basename $src .m`.o; cc='$(CC)'; ccld='$(BLDSHARED)'; ccflags='$(PY_STDMODULE_CFLAGS)';; # Obj-C
+ 			*)     continue;;
+ 			esac
+ 			case $src in
+@@ -251,7 +251,7 @@ sed -e 's/[ 	]*#.*//' -e '/^[ 	]*$/d' |
+ 			# custom flags first, PY_STDMODULE_CFLAGS may contain -I with system libmpdec
+ 			case $doconfig in
+ 			no)
+-				cc="$cc $cpps \$(PY_STDMODULE_CFLAGS) \$(CCSHARED)"
++				cc="$cc $cpps $ccflags \$(CCSHARED)"
+ 				rule="$obj: $src \$(MODULE_${mods_upper}_DEPS) \$(MODULE_DEPS_SHARED) \$(PYTHON_HEADERS); $cc -c $src -o $obj"
+ 				;;
+ 			*)
+@@ -274,7 +274,7 @@ sed -e 's/[ 	]*#.*//' -e '/^[ 	]*$/d' |
+ 				;;
+ 			esac
+ 			rule="$file: $objs"
+-			rule="$rule; \$(BLDSHARED) $objs $libs \$(MODULE_LDFLAGS_SHARED) -o $file"
++			rule="$rule; $ccld $objs $libs \$(MODULE_LDFLAGS_SHARED) -o $file"
+ 			echo "$rule" >>$rulesf
+ 		done
+ 	done

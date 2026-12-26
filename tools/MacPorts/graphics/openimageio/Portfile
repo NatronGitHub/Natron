@@ -21,7 +21,7 @@ set port_latest 1
 if {${port_latest}} {
     # Natron: OpenImageIO 3.2 (upstream MacPorts has 3.1.17.0)
     github.setup        AcademySoftwareFoundation OpenImageIO 3.2.3.0 v
-    revision            4
+    revision            6
     checksums           rmd160  b29ec2708d5648d16282c64467f24969d1e346e8 \
                         sha256  c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e \
                         size    58605807
@@ -43,11 +43,20 @@ if {${port_latest}} {
     # Natron: the JPEG 2000 reader exposes every resolution as a MIP level when the caller
     # asks for them with the open hint oiio:ReducedResolutions (OpenJPEG and OpenJPH; ReadOIIO
     # proxy reads of them follow in openfx-io); for HTJ2K files, open() returns their spec,
-    # and an ImageInput that is closed and opened again decodes them correctly
+    # and an ImageInput that is closed and opened again decodes them correctly; every level
+    # keeps the image offset (OpenJPH lost it), and the display window is the image area;
+    # with the hint, open() decodes only the coarsest resolution (OpenJPEG decoded it all)
     patchfiles-append   oiio-3.2.3-jpeg2000-miplevels.patch
     # Natron: the JPEG 2000 writer writes images under 32 pixels (fewer resolutions) and
     # reports encoder failures, which it ignored, leaving a broken file
     patchfiles-append   oiio-3.2.3-jpeg2000-small-write.patch
+    # Natron: the JPEG 2000 writer writes a .jph file as JPH (the HTJ2K codestream in JP2
+    # boxes) with OpenJPH; it handed .jph to OpenJPEG, which left an empty file. It also
+    # writes HTJ2K through the caller's IOProxy, returns OpenJPH's errors instead of aborting,
+    # reports a disk that fills when the file is closed and removes the file it failed to
+    # write, writes greyscale HTJ2K, declares no more bits than it stores (32-bit and float
+    # input), and ignores the case of the extension
+    patchfiles-append   oiio-3.2.3-jpeg2000-jph-output.patch
     # Natron: oiiotool keeps the MIP levels when it crops an image to its display window,
     # as it does on output to TIFF and other formats without one (it kept only level 0)
     patchfiles-append   oiio-3.2.3-oiiotool-croptofull-miplevels.patch
@@ -59,8 +68,9 @@ if {${port_latest}} {
     patchfiles-append   oiio-3.2.3-jpeg-reducedresolutions.patch
     # Natron: with the open hint oiio:ReducedResolutions, the RAW reader exposes LibRaw's
     # half-size processing as MIP level 1, only for the files that LibRaw halves (with a
-    # color filter array: not LinearRaw DNG, Foveon or sRAW), and fails if LibRaw returns
-    # another size than the spec
+    # color filter array: not LinearRaw DNG, Foveon or sRAW) and that it halves exactly, and
+    # fails if LibRaw returns another size than the spec; raw:FilterPattern is in the spec
+    # whether the image is demosaiced or not
     patchfiles-append   oiio-3.2.3-raw-reducedresolutions.patch
     # Natron: find WebP without its CMake config (MacPorts' webp is built with autotools, which
     # installs only pkg-config files), so that the WebP plug-in is built
@@ -337,10 +347,10 @@ depends_lib-append          port:freetype
 }
 
 #configure.args-append       -DUSE_GIF=OFF
-# Natron: giflib5 (5.2.2, in libexec), which the overlay's webp and upstream's libjxl already use (upstream's
-# giflib is the older 4.2.3)
-depends_lib-append          port:giflib5
-configure.args-append       -DUSE_GIF:BOOL=TRUE -DGIF_ROOT=${prefix}/libexec/giflib5
+# Natron: giflib6 (6.1.3, in libexec), as the overlay's webp, the Linux SDK and MSYS2 (upstream's giflib
+# is the older 4.2.3); OpenImageIO only decodes GIF with giflib, and the SONAME is still libgif.7
+depends_lib-append          port:giflib6
+configure.args-append       -DUSE_GIF:BOOL=TRUE -DGIF_ROOT=${prefix}/libexec/giflib6
 
 #configure.args-append       -DUSE_HEIF=OFF
 depends_lib-append          port:libheif

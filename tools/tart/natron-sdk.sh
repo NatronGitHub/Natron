@@ -1,6 +1,7 @@
 #!/bin/bash
 # Build or update the local tart image containing the Natron macOS SDK
-# (MacPorts + Natron overlay ports, OSMesa/LLVM, clang, Qt5/PySide2, packaging tools).
+# (MacPorts + Natron overlay ports, OSMesa/LLVM, clang, Qt5/PySide2, packaging tools; with
+# SDK_FLAVOUR=qt6, Qt 6.12/PySide6 and Python 3.13 in the image natron-sdk-sonoma-qt6).
 #
 #   natron-sdk.sh create    build $SDK_IMAGE from $BASE_IMAGE (resumes an interrupted run;
 #                           REDO="step..." re-runs steps already done in $SDK_IMAGE-wip)
@@ -30,7 +31,7 @@ finish() { # replace $SDK_IMAGE with $WIP, keep the old one as -prev
     if ! git -C "$NATRON_SRC" diff --quiet HEAD -- tools; then
         log "warning: tools/ has uncommitted changes, which the image was built with: its natron-sdk-sources names $(git -C "$NATRON_SRC" rev-parse --short HEAD), which doesn't have them; don't push this image"
     fi
-    vm_ssh "$WIP" "PATH=/opt/local/bin:/opt/local/sbin:\$PATH bash Documents/third_party/Natron/tools/license/source-archive.sh collect -S -p macos -a \$(uname -m) -c $(git -C "$NATRON_SRC" rev-parse HEAD) -n Documents/third_party/Natron -o natron-sdk-sources -s natron-sdk-sources/SOURCES.txt"
+    vm_ssh "$WIP" "PATH=/opt/local/bin:/opt/local/sbin:\$PATH SDK_FLAVOUR=$SDK_FLAVOUR bash Documents/third_party/Natron/tools/license/source-archive.sh collect -S -p macos -a \$(uname -m) -c $(git -C "$NATRON_SRC" rev-parse HEAD) -n Documents/third_party/Natron -o natron-sdk-sources -s natron-sdk-sources/SOURCES.txt"
     vm_provision "$WIP" -- cleanup
     vm_stop "$WIP"
     if vm_exists "$SDK_IMAGE"; then

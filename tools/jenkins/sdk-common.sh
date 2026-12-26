@@ -141,7 +141,6 @@ fi
 # Natron mirror of the SDK source tarballs (on SourceForge): build-Linux-sdk.sh only uses it when
 # every other source of a package fails (see download_urls() there)
 THIRD_PARTY_SRC_URL=https://sourceforge.net/projects/natron/files/Third_Party/Sources
-THIRD_PARTY_BIN_URL=https://natrongithub.github.io/files/bin
 
 # pip, and the setuptools, wheel and packaging (which wheel needs) of the SDK's Python
 # (pkg/python3.sh) and of the Python bundled with Natron (build-{Linux,OSX,Windows}-installer.sh,
@@ -150,8 +149,8 @@ THIRD_PARTY_BIN_URL=https://natrongithub.github.io/files/bin
 # against the sha256 of their PyPI wheels (pip --require-hashes: the requirement lines below). To
 # update: versions that support Python 3.11 to 3.14, and the sha256 of their wheels on PyPI
 # (https://pypi.org/pypi/<name>/<version>/json, "digests").
-PYTHON_PIP_VERSION=26.3
-PYTHON_PIP_WHEEL_SHA256=f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13
+PYTHON_PIP_VERSION=26.3.1
+PYTHON_PIP_WHEEL_SHA256=5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb
 PYTHON_SETUPTOOLS_REQUIREMENTS=(
     "setuptools==84.2.1 --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2"
     "wheel==0.48.0 --hash=sha256:3217dcc807155e45db462d7ef2431f5ddda0d7273b700d05a67b271ceb1287ab"

@@ -1,0 +1,41 @@
+--- Portfile.orig	2026-12-19 08:53:49
++++ Portfile	2026-12-19 09:19:24
+@@ -1,11 +1,13 @@
+ # -*- coding: utf-8; mode: tcl; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- vim:fenc=utf-8:ft=tcl:et:sw=4:ts=4:sts=4
+ 
+ PortSystem 1.0
++PortGroup  openssl 1.0
+ 
+ name                python311
+ 
+ # Remember to keep py311-tkinter and py311-gdbm's versions sync'd with this
+ version             3.11.18
++revision            1
+ 
+ set branch          [join [lrange [split ${version} .] 0 1] .]
+ categories          lang
+@@ -32,6 +34,12 @@
+                     configure-disable-libb2.patch \
+                     configure-disable-libuuid.patch
+ 
++# Natron: OpenSSL 4 (openssl.branch 4 below): the parts of CPython's OpenSSL 4
++# support (https://github.com/python/cpython/pull/146217, as backported to 3.14 in
++# https://github.com/python/cpython/pull/163379) that the ssl module of 3.11 needs, and the
++# opaque ASN1_STRING (the same patch as the Linux SDK's patches/Python/python-3.11-openssl4.patch)
++patchfiles-append   patch-openssl4.diff
++
+ if {${os.platform} eq "darwin" && ${os.major} <= 10} {
+     # work around no pthread_threadid_np on older systems
+     patchfiles-append  patch-threadid-older-systems.diff
+@@ -76,6 +84,11 @@
+                     --with-system-expat \
+                     --with-system-ffi
+ 
++# Natron: OpenSSL 4.1 (port openssl4, the 4.x series with the longest support), from its libexec
++# area rather than through the openssl shim's links; see patch-openssl4.diff
++openssl.branch      4
++configure.args-append --with-openssl=[openssl::install_area]
++
+ configure.ccache    no
+ # pkg-config removes -I flags for paths in CPATH, which confuses python.
+ configure.env       PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 \

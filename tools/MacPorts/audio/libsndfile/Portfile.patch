@@ -1,0 +1,23 @@
+--- Portfile.orig	2026-12-19 08:47:08
++++ Portfile	2026-12-19 08:47:09
+@@ -9,7 +9,7 @@
+ legacysupport.newest_darwin_requires_legacy 10
+ 
+ github.setup        libsndfile libsndfile 1.2.2
+-revision            2
++revision            3
+ 
+ checksums           rmd160  ee0d08d6542dd33fa7e931203ab4af513c43fe2d \
+                     sha256  3799ca9924d3125038880367bf1468e53a1b7e3686a934f098b7e1d286cdb80e \
+@@ -29,6 +29,11 @@
+ license             LGPL-2.1+
+ homepage            https://libsndfile.github.io/libsndfile/
+ 
++# Natron: the upstream fixes for CVE-2026-37555, -88372, -88386 and -109828 (and the CVE-2022-33065
++# ones they build on), which no release has yet (1.2.2 is from 2023). Drop this port once upstream
++# MacPorts has a libsndfile release with them.
++patchfiles          patch-libsndfile-1.2.2-cve-2026.diff
++
+ github.tarball_from releases
+ use_xz              yes
+ 

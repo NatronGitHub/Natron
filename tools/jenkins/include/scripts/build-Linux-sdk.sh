@@ -42,6 +42,9 @@
 #
 # ROCKY=9 : the Rocky Linux major version (9, the Natron 2.6 baseline, is the only one). The SDK
 # is built on Rocky Linux only (the CentOS and Ubuntu SDKs are in the RB-2.5 branch).
+# SDK_FLAVOUR=qt5|qt6 : the Qt of the SDK (default qt5): qt5 is Qt 5.15 with PySide2 and Python
+# 3.11 (pkg/qt5.sh, pkg/pyside2.sh), for RB-2.6; qt6 is Qt 6.12 with PySide6 and Python 3.13
+# (pkg/qt6.sh, pkg/pyside6.sh), for RB-2.7. Qt is installed in $SDK_HOME/$SDK_FLAVOUR.
 
 set -e # Exit immediately if a command exits with a non-zero status
 set -u # Treat unset variables as an error when substituting.
@@ -54,6 +57,12 @@ case "$ROCKY" in
     9) ;;
     *) (>&2 echo "Error: unsupported ROCKY=$ROCKY (the SDK is built on Rocky Linux 9)"); exit 1 ;;
 esac
+SDK_FLAVOUR="${SDK_FLAVOUR:-qt5}"
+case "$SDK_FLAVOUR" in
+    qt5|qt6) ;;
+    *) (>&2 echo "Error: unsupported SDK_FLAVOUR=$SDK_FLAVOUR (qt5 or qt6)"); exit 1 ;;
+esac
+export SDK_FLAVOUR
 
 #############################
 # Package-specific switches #
@@ -85,14 +94,14 @@ source sdk-common.sh
 
 # The search paths of the build: only the SDK's prefixes, whatever the calling environment had
 # (also what common.sh sets for the Natron build). The SDK installs some packages apart: Qt
-# (qt5), OSMesa (osmesa), and FFmpeg and LibRaw in two variants each, of which the LGPL one is
+# (qt5 or qt6, the SDK_FLAVOUR), OSMesa (osmesa), and FFmpeg and LibRaw in two variants each, of which the LGPL one is
 # found (ffmpeg-lgpl, libraw-lgpl; the steps that need the GPL one put it first, as in
 # pkg/openimageio.sh). The LGPL FFmpeg is only built with FFMPEG_LGPL=1 in pkg/ffmpeg.sh: without
 # it, the SDK steps find no FFmpeg, and none needs one (OpenImageIO is built without FFmpeg; the
 # package jobs build openfx-io against ffmpeg-gpl2). PYTHON_HOME is the prefix of the python3 on
 # the calling PATH (the system one, until pkg/python3.sh sets it to the SDK).
 unset LD_LIBRARY_PATH LD_RUN_PATH DYLD_LIBRARY_PATH LIBRARY_PATH CPATH PKG_CONFIG_PATH
-QTDIR="$SDK_HOME/qt5"
+QTDIR="$SDK_HOME/$SDK_FLAVOUR"
 if [ "${NATRON_LICENSE:-}" = "GPL" ]; then
     FFMPEG_PATH="$CUSTOM_BUILDS_PATH/ffmpeg-gpl2"
     LIBRAW_PATH="$CUSTOM_BUILDS_PATH/libraw-gpl3"
@@ -103,7 +112,8 @@ fi
 OSMESA_PATH="$SDK_HOME/osmesa"
 PYTHON_HOME=
 if type -P python3 > /dev/null; then
-    PYTHON_HOME="$(python3 -c "import sys; print(sys.prefix)")"
+    # the SDK's python3, when this runs in an SDK image (an update), needs the SDK's libpython
+    PYTHON_HOME="$(LD_LIBRARY_PATH="$SDK_HOME/lib" python3 -c "import sys; print(sys.prefix)")"
 fi
 PATH="$SDK_HOME/bin:$QTDIR/bin:$FFMPEG_PATH/bin:$LIBRAW_PATH/bin:$PATH"
 LIBRARY_PATH="$SDK_HOME/lib:$QTDIR/lib:$FFMPEG_PATH/lib:$LIBRAW_PATH/lib"
@@ -154,6 +164,9 @@ EOF
     BUILD_NUMBER=0"
 
     BUILD_LINUX_SDK="ROCKY=${ROCKY} ./build-Linux-sdk.sh"
+    if [ "$SDK_FLAVOUR" != qt5 ]; then
+        BUILD_LINUX_SDK="SDK_FLAVOUR=${SDK_FLAVOUR} ${BUILD_LINUX_SDK}"
+    fi
 
     # rockylinux/rockylinux images are multi-arch (amd64, arm64): the
     # architecture is the one of the image (docker build --platform),
@@ -164,7 +177,7 @@ EOF
     # The system GCC of Rocky Linux 9 (11.5) has incomplete C++20 support: use the
     # gcc-toolset (GCC 14.2, as in the VFX Reference Platform CY2026/CY2027),
     # available for x86_64 and aarch64.
-    # libclang, for the shiboken2 generator (see pkg/pyside2.sh), which also needs
+    # libclang, for the shiboken2 or shiboken6 generator (see pkg/pyside2.sh, pkg/pyside6.sh), which also needs
     # LLVM_INSTALL_DIR to find clang's builtin headers (see SHIBOKEN2_CLANG_VERSION).
     DTSYUM+="dnf -y install gcc-toolset-${GCC_TOOLSET} ${SHIBOKEN2_CLANG_PKGS} && "
     # shiboken2 looks for the builtin headers in $LLVM_INSTALL_DIR/lib/clang/<version>/include,
@@ -172,6 +185,11 @@ EOF
     DTSYUM+="ln -sfn /usr/lib/clang ${SHIBOKEN2_LLVM_DIR}/lib/clang && "
     DOCKER_ENV_TOOLSET="ENV PATH=\"/opt/rh/gcc-toolset-${GCC_TOOLSET}/root/usr/bin:\$PATH\" \\
     LLVM_INSTALL_DIR=${SHIBOKEN2_LLVM_DIR}"
+    # the flavour of a qt6 image, for the Natron builds in it (the qt5 image has none: qt5 is the default)
+    if [ "$SDK_FLAVOUR" != qt5 ]; then
+        DOCKER_ENV_TOOLSET+=" \\
+    SDK_FLAVOUR=${SDK_FLAVOUR}"
+    fi
     # Rust (cargo, rustc), to build librsvg >= 2.41 (see pkg/librsvg.sh)
     DTSYUM+="dnf -y install rust-toolset && "
     # doxygen (CRB): the Python bindings of libxml2 >= 2.14, needed by itstool, are
@@ -181,6 +199,10 @@ EOF
     # (randr, render, shape, shm, sync, xfixes, xinerama, xkb, xinput, glx), the xcb-util
     # libraries (icccm/wm, image, keysyms, renderutil), libX11-xcb and libxkbcommon-x11.
     YUM_XCB="libxcb-devel xcb-util-devel xcb-util-wm-devel xcb-util-image-devel xcb-util-keysyms-devel xcb-util-renderutil-devel libxkbcommon-x11-devel"
+    # Qt 6 (pkg/qt6.sh) also needs xcb-util-cursor, which its xcb platform plug-in links.
+    if [ "$SDK_FLAVOUR" = qt6 ]; then
+        YUM_XCB+=" xcb-util-cursor-devel"
+    fi
     # Note: perl-version was added for qt4webkit, see https://github.com/NatronGitHub/Natron/issues/351#issuecomment-524068232
     # perl-Encode and perl-Data-Dumper needed to build texinfo before perl
     YUM_PKGS="ca-certificates make util-linux git tar bzip2 wget glibc-devel diffutils patch zip unzip alsa-lib-devel libX11-devel mesa-libGL-devel mesa-libEGL-devel mesa-libGLU-devel libXrender-devel libSM-devel libICE-devel libXcursor-devel libXrandr-devel libXinerama-devel libXi-devel libXv-devel libXfixes-devel libXxf86vm-devel libxkbcommon-devel ${YUM_XCB} libxkbfile-devel libXdamage-devel libXp-devel libXScrnSaver-devel libXcomposite-devel libXres-devel libXtst-devel xorg-x11-proto-devel libXxf86dga-devel libXpm-devel perl-Digest-MD5 perl-version perl-Encode perl-Data-Dumper"
@@ -269,6 +291,7 @@ function build_step ()
     # maybe-build cases
     if dobuild && [ -z ${LAST_STEP+x} ]; then # LAST_STEP is not set, so build
         prevstep="$step"
+        builtstep="$step"
         return 0
     fi
     if dobuild && [ "$reachedstep" = "0" ] ; then # build this step
@@ -276,10 +299,12 @@ function build_step ()
             reachedstep=1
         fi
         prevstep="$step"
+        builtstep="$step"
         return 0
     fi
-    if dobuild && [ "$prevstep" = "$step" ]; then
-        # build_step is called a second time on LAST_STEP, this is OK
+    if dobuild && [ "$builtstep" = "$step" ]; then
+        # build_step is called a second time on LAST_STEP, this is OK (but not on a step after
+        # LAST_STEP, whose first call, from download_step, said no: its sources weren't fetched)
         return 0
     fi
     prevstep="$step"
@@ -300,6 +325,25 @@ function download_step ()
 }
 
 # is build forced?
+# The OpenSSL users (curl, libarchive, cmake, libzip, git, python3, qt5, qt6) record the OpenSSL major
+# version that they were built with, and are rebuilt when it changes (OpenSSL 3 -> 4: new SONAMEs),
+# also in an SDK update, where their own versions don't change.
+function openssl_major()
+{
+    env PKG_CONFIG_PATH="$SDK_HOME/lib/pkgconfig" pkg-config --modversion openssl 2>/dev/null | cut -d. -f1
+}
+# openssl_changed PKG: PKG was built with another OpenSSL major version, or before this check existed
+function openssl_changed()
+{
+    [ "$(cat "$SDK_HOME/share/natron-sdk/$1.openssl" 2>/dev/null)" != "$(openssl_major)" ]
+}
+# openssl_record PKG: at the end of PKG's build
+function openssl_record()
+{
+    mkdir -p "$SDK_HOME/share/natron-sdk"
+    openssl_major > "$SDK_HOME/share/natron-sdk/$1.openssl"
+}
+
 function force_build()
 {
     # for build if:
@@ -416,7 +460,9 @@ function fetch_checked() {
 # package should have one), $3...: URLs of that same file, tried in order. List the project's own
 # release site first, unless it is SourceForge and another site (e.g. Debian's archive) has the
 # same file. The Natron mirror ($THIRD_PARTY_SRC_URL, on SourceForge) is tried last: a
-# SourceForge outage, or a file removed from SourceForge, must not break the SDK build.
+# SourceForge outage, or a file removed from SourceForge, must not break the SDK build. No URL: a
+# file that Natron makes (pkg/librsvg.sh's archive of the Rust crates), whose only site is the
+# mirror; it is not listed among the files whose master site failed.
 function download_urls() {
     if [ "${DOWNLOAD:-}" = "1" ] && [ -n "${SOURCES_LIST:-}" ]; then
         printf 'file\t%s\t%s\t%s\n' "$1" "${2:--}" "${*:3}" >> "$SOURCES_LIST"
@@ -446,7 +492,8 @@ function download_urls() {
                     break
                 fi
             done
-            if [ ! -s "$SRC_PATH/$package" ] && fetch_checked "$THIRD_PARTY_SRC_URL/$package" "$SRC_PATH/$package" "$sha256"; then
+            if [ ! -s "$SRC_PATH/$package" ] && fetch_checked "$THIRD_PARTY_SRC_URL/$package" "$SRC_PATH/$package" "$sha256" &&
+                   [ $# -gt 0 ]; then
                 mirrordists+=("$package")
                 mirrordistsurls+=("$1")
             fi
@@ -615,6 +662,7 @@ step="" # the last package built (none yet)
 checkpointstep=""
 prevstep=""
 reachedstep=0 # becomes 1 when LAST_STEP is reached
+builtstep="" # the step for which build_step last said yes
 pkgs=()
 
 checkpoint
@@ -630,10 +678,12 @@ if dobuild; then
     export CPATH="$SDK_HOME/include" # gcc/g++'s include path
     export LIBRARY_PATH="$SDK_HOME/lib" # gcc/g++'s library path
 
+    # the prefix of the SDK's Qt (QTDIR): QT5PREFIX for pkg/qt5.sh, QT6PREFIX for pkg/qt6.sh
     export QT5PREFIX="$SDK_HOME/qt5"
+    export QT6PREFIX="$SDK_HOME/qt6"
 
     export PATH="$SDK_HOME/bin:$PATH"
-    export LD_LIBRARY_PATH="$SDK_HOME/lib:$QT5PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export LD_LIBRARY_PATH="$SDK_HOME/lib:$SDK_HOME/$SDK_FLAVOUR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     #export LD_RUN_PATH="$LD_LIBRARY_PATH"
     #PKG_CONFIG_PATH="$SDK_HOME/lib/pkgconfig:$SDK_HOME/share/pkgconfig"
     BOOST_ROOT="$SDK_HOME"
@@ -794,12 +844,12 @@ build libheif # (for imagemagick and openimageio)
 checkpoint
 
 build imagemagick7
+build brotli # (for poppler and libjxl)
 build poppler-glib # (without curl, nss3, qt4, qt5)
 build poppler-data
 build yaml-cpp # (0.5.3 requires boost, 0.6+ requires C++11, used by OpenColorIO)
 build opencolorio # (uses yaml-cpp, expat, Imath)
 build webp # (for OIIO)
-build brotli # (for libjxl)
 build highway # (for libjxl)
 build libjxl # (JPEG XL, for OIIO)
 build openjph # (HTJ2K, for OIIO)
@@ -825,7 +875,6 @@ build libmodplug
 build libvpx
 build speex # (EOL, use opus)
 build opus
-build opusfile # (for sox)
 build sox
 build x264
 build xvid
@@ -840,11 +889,19 @@ build ffmpeg
 
 checkpoint
 
-build qt5
+if [ "$SDK_FLAVOUR" = qt6 ]; then
+    build qt6
+else
+    build qt5
+fi
 
 checkpoint
 
-build pyside2
+if [ "$SDK_FLAVOUR" = qt6 ]; then
+    build pyside6
+else
+    build pyside2
+fi
 
 checkpoint
 
@@ -872,7 +929,7 @@ if dobuild; then
 
     echo
     echo "Check for broken libraries and binaries... (everything is OK if nothing is printed)"
-    for subdir in . ffmpeg-gpl2 ffmpeg-lgpl libraw-gpl3 libraw-lgpl qt5; do
+    for subdir in . ffmpeg-gpl2 ffmpeg-lgpl libraw-gpl3 libraw-lgpl "$SDK_FLAVOUR"; do
         [ -d "$SDK_HOME/$subdir/lib" ] && LD_LIBRARY_PATH="$SDK_HOME/$subdir/lib:${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" find "$SDK_HOME/$subdir/lib" -name '*.so' -exec bash -c 'ldd {} 2>&1 | fgrep "not found" &>/dev/null' \; -print
         [ -d "$SDK_HOME/$subdir/bin" ] && LD_LIBRARY_PATH="$SDK_HOME/$subdir/lib:${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" find "$SDK_HOME/$subdir/bin" -maxdepth 1 -exec bash -c 'ldd {} 2>&1 | fgrep "not found" &>/dev/null' \; -print
     done
@@ -886,7 +943,7 @@ fi
 checkpoint
 
 if [ "${GEN_DOCKERFILE:-}" = "1" ] || [ "${GEN_DOCKERFILE:-}" = "2" ]; then
-    SDK_DEFAULT_QT=qt5
+    SDK_DEFAULT_QT=$SDK_FLAVOUR
     cat <<EOF
 RUN xz $SDK_HOME/var/log/Natron-Linux-*-SDK/*
 FROM $DOCKER_BASE

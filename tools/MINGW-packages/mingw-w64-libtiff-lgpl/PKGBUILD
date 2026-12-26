@@ -12,8 +12,8 @@
 # prefix ${MINGW_PREFIX}/libtiff-lgpl, so that it doesn't clash with MSYS2's
 # libtiff: it has the same DLL name (libtiff-6.dll) and the same ABI, and
 # COMMERCIAL installers bundle it instead of MSYS2's
-# (tools/jenkins/genDllVersions.sh), which natron_openimageio, ImageMagick,
-# Qt's qtiff plug-in and tiffinfo link. Keep pkgver equal to MSYS2's libtiff
+# (tools/jenkins/genDllVersions.sh), which natron_openimageio, ImageMagick
+# and tiffinfo link. Keep pkgver equal to MSYS2's libtiff
 # version: genDllVersions.sh checks it. (The libtiff licence itself is MIT-like;
 # "-lgpl" only means "for COMMERCIAL builds", as for the other packages.)
 # CLANGARM64 (#1494): prepare() runs autoreconf there, as MSYS2's libtiff does,

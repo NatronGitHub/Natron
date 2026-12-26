@@ -353,8 +353,9 @@ full SDK is two
 downloads: the osmesa-install OSMesa/LLVM archive of the platform and
 architecture (release ``osmesa-mesa-<Mesa>-llvm-<LLVM>`` of
 `osmesa-install <https://github.com/devernay/osmesa-install/releases>`__,
-with ``SHA256SUMS``), then the Natron SDK archive (on macOS, the one that
-``tools/sdk-pins.txt`` pins on macOS and Linux; on Windows, the newest):
+with ``SHA256SUMS``), then the Natron SDK archive (on macOS and Linux, the
+one that ``tools/sdk-pins.txt`` pins; on Windows, the version that
+``tools/MINGW-packages/windows_pacman_repo_version.txt`` names):
 
 .. list-table::
    :header-rows: 1
@@ -401,6 +402,39 @@ deletes them with it. The Linux SDK image has the same files
 (`The SDK image`_). The archives and images made before them have none (see
 :doc:`sdk-source-mirror` for what to do with them).
 
+The Natron commit that these directions name is the commit that built the
+SDK, often on a pull request's branch, which is later rebased or deleted.
+So that the commit stays reachable, ``sdk_release.sh keep`` makes a
+lightweight tag, ``sdk/<id>`` (``<id>``: the archive's name without its
+extension, e.g. ``sdk/natron-sdk-linux-x86_64-<key>-<YYYYMMDD>-<run>`` or
+``sdk/natron_package_repo-<version>``), at that commit, before the archive is
+published; it fails if the tag can't be made or is at another commit. The
+``publish`` jobs of ``linux_sdk.yml`` (the commit in the image's label, for
+every pinned SDK, published or not) and ``macos_sdk_build.yml`` (the commit in
+the artifact's ``SOURCES.txt``, for the SDKs that it uploads) run it; for the
+package repository, the maintainer runs it by hand, before the upload (`The
+package repository`_). The archives published before these tags existed get
+theirs from ``sdk_release.sh keep-all linux-sdk macos-sdk
+windows-mingw-package-repo``, which runs ``keep`` on the commit of every
+``<archive>.SOURCES.txt`` of those releases; the maintainer runs it (with an
+account that may push workflow files), and again whenever a tag is missing.
+The tags are never deleted: ``prune`` deletes an archive's assets, not its
+tag, because the Linux images (never deleted) and the packages built with the
+SDK still name the commit. They start no workflow: a tag that
+``GITHUB_TOKEN`` makes starts none, and the workflows that tags start only
+take ``v*`` ones. ``GITHUB_TOKEN`` can't make a tag at a commit whose
+``.github/workflows`` differ from the default branch's (HTTP 403, as for a
+release made at such a commit), which is the usual case for a pull request's
+commit: the jobs then use the repository secret ``SDK_TAG_TOKEN`` if it is
+set, a fine-grained personal access token of NatronGitHub/Natron only with
+the Contents and Workflows write permissions. Such a token expires on the
+date chosen when it is made (at most a year later); from then on, as without
+the secret, the jobs fail with the commands that make the tag by hand (from a
+clone, with an account that may push workflow files): renew the token, or
+make the tag, then run the job again. ``source-archive.sh`` also fetches by
+its sha a commit that no branch or tag has any more, which GitHub serves
+until it garbage-collects it.
+
 The macOS and Linux SDKs still build their own OSMesa and LLVM
 (the same Mesa 25.0.7 and LLVM 19.1.7), which their archives carry, so the
 osmesa-install archive is only needed for builds outside these SDKs. CI
@@ -426,8 +460,18 @@ reads the SDKs this way:
   job that wants the build-key skip builds in the pinned image
   (``ghcr.io/natrongithub/natron-sdk-rockylinux9@sha256:<digest>``) instead.
 
-**From another repository** (the plug-ins' CI): the asset name gives the
-id, for the build key (``sdk.linux=natron-sdk-linux-x86_64-<id>``).
+**From another repository** (the plug-ins' CI): the plug-in repositories
+pin one Natron (RB-2.6) commit for all of Natron's scripts and pins, and
+take the SDKs that the RB-2.6 lines of that commit's ``tools/sdk-pins.txt``
+name (``SDK_BRANCH=RB-2.6 linux_sdk.sh pin <arch> any`` and ``macos_sdk.sh
+pin <arch> any``), never the newest archive of the release: two runs at one
+Natron commit build against the same SDKs. The SDK id is an input of their
+build key (``sdk.linux=natron-sdk-linux-x86_64-<id>``). Once RB-2.6 pins
+another SDK, the retention rule keeps the archive that a plug-in repository
+still pins only while it is less than 30 days old or one of the two newest
+of its architecture and flavour, that is until RB-2.6 changes that pin once
+more: bump the plug-in repositories' Natron commit whenever RB-2.6 changes
+its SDK pins, otherwise their runs fail to download the SDK.
 The script is only in Natron: the other repositories call it through the
 reusable workflows ``.github/workflows/weekly_key.yml`` (the build key and
 whether it is unchanged, recorded as the ``weekly-key`` artifact on every run;
@@ -440,12 +484,78 @@ from a checkout of that commit (``gh`` needs a token: ``GH_TOKEN``, or
 .. code-block:: sh
 
    tool=natron-ci/.github/workflows/sdk_release.sh   # a checkout of NatronGitHub/Natron
-   id=$("$tool" -R NatronGitHub/Natron find linux-sdk natron-sdk-linux-x86_64- | head -1 | cut -d' ' -f2)
+   id=$(SDK_BRANCH=RB-2.6 natron-ci/.github/workflows/linux_sdk.sh pin x86_64 any | cut -d' ' -f1)
    "$tool" -R NatronGitHub/Natron download linux-sdk "$id.tar.zst" sdk
    mkdir sdk/root && zstd -dc "sdk/$id.tar.zst" | tar -xf - -C sdk/root
    docker run --rm -v "$PWD/sdk/root/opt/Natron-sdk:/opt/Natron-sdk" -v "$PWD:/src" -w /src \
        rockylinux/rockylinux:9 bash -c '/opt/Natron-sdk/natron-sdk-setup.sh &&
            . /opt/Natron-sdk/natron-sdk-env.sh && scl enable gcc-toolset-14 ./build.sh'   # the plug-in's build
+
+The SDK flavours
+~~~~~~~~~~~~~~~~
+
+RB-2.6 defines the SDKs of both maintained branches, which the forward
+merge keeps identical on RB-2.7. Each SDK comes in two flavours, chosen by
+``SDK_FLAVOUR`` (the ``flavour`` input of ``macos_sdk_build.yml`` and
+``linux_sdk.yml``). Without it, ``macos_sdk.sh`` and ``linux_sdk.sh`` take
+the flavour of the branch (``natron_sdk_flavour`` of
+``tools/jenkins/release-ref.sh``): ``qt5`` on RB-2.6, ``qt6`` on the newer
+branches.
+
+- ``qt5``: Qt 5.15, PySide2 and Python 3.11, the SDKs of RB-2.6's packages
+  and CI. Their ids, pin lines, image tags and assets keep the names of the
+  sections above.
+- ``qt6``: the latest Qt 6.x (6.12 today) and its PySide6, and Python
+  3.13, for RB-2.7's Qt 6 builds. The Python is the VFX Reference Platform CY2027's; the Qt is
+  newer than its Qt 6.8 (the Qt 6 exception of "CI and packages" in
+  :doc:`guidelines`). ``-qt6`` follows the
+  platform in every name: the ids ``natron-sdk-macos-qt6-<arch>-...`` and
+  ``natron-sdk-linux-qt6-<arch>-...``, the pin lines ``<branch>
+  macos-qt6-<arch>`` and ``<branch> linux-qt6-<arch>``, the image tags
+  ``qt6-<key>-...``, and the tart image ``natron-sdk-sonoma-qt6``. A
+  consumer that takes the newest ``natron-sdk-macos-<arch>-`` or
+  ``natron-sdk-linux-<arch>-`` asset never gets a Qt 6 SDK, and the plug-in
+  repositories, which take what RB-2.6's lines pin (`The SDK releases`_),
+  get the ``qt5`` one.
+
+Each flavour's key hashes only the files of its own SDK: the files that
+only the other flavour builds (macOS: the overlay's ``qt5`` and
+``py-pyside2`` ports, or ``py-pyside6``; Linux: ``pkg/qt5.sh``,
+``pkg/pyside2.sh`` and their patches, or ``pkg/qt6.sh`` and
+``pkg/pyside6.sh``) are left out, so that a Qt 5 change leaves the Qt 6
+pins fresh, and the reverse. A file that both use (``provision.sh``,
+``build-Linux-sdk.sh``) changes both keys.
+
+The Qt 6 SDKs have only the Qt modules that the packages ship
+(``tools/jenkins/qt-modules.sh``), as the Qt 5 SDKs do. PySide6 needs no
+other module: it builds without its QML library when Qt has no Qml. On
+Linux, ``pkg/qt6.sh`` builds the ``qtbase`` and ``qttools`` repositories
+(``qttools`` for UiTools) and ``pkg/pyside6.sh`` the PySide6 modules of the
+list. On macOS, MacPorts' ``qt6`` ports and the overlay's ``py-pyside6``,
+MacPorts' port built with only those PySide6 modules and without its addon
+modules; the ``qttools`` dependency brings ``qtdeclarative``, ``qtsvg`` and
+``qtimageformats`` into the SDK, which the packages leave out. Windows has no
+Qt 6 SDK of its own: the package repository serves both flavours
+(``natron-build-deps-qt5`` and ``natron-build-deps-qt6``), with MSYS2's
+Qt 6 and PySide6 (the same 6.12 release) and MSYS2's Python (3.14).
+
+Natron's own Qt 6 builds and CI are on RB-2.7: RB-2.6 builds its qt6 SDKs
+(and no DMG or package with them), and pins them with RB-2.7's lines
+(``RB-2.7 macos-qt6-arm64 ...``), added by a pull request on RB-2.6 like
+every newer branch's lines. The pins of a flavour that is not the branch's
+are those of the flavour's branch (``macos_sdk.sh branch``: a qt6 SDK built
+on RB-2.6 prints, and updates from, RB-2.7's lines), unless ``pins_branch``
+names another. The workflows that build Natron against a pinned SDK
+(``ci.yml``, ``linux_packages.yml``, ``macos_dmg.yml``,
+``build_installer.yml``) take the flavour of their branch, so they are the
+same files on RB-2.6 and RB-2.7; RB-2.6's ``ci.yml`` also checks the pins
+of the other flavour, and only warns when they are stale or missing. The
+monthly refresh of the macOS SDKs updates RB-2.6's qt5 SDKs; the qt6 SDKs
+are updated by hand (``macos_sdk_build.yml``, flavour ``qt6``). A push to
+RB-2.6 that changes ``tools/sdk-pins.txt`` publishes the qt5 SDKs of
+RB-2.6 and the qt6 SDKs of every branch, on macOS and on Linux. The Linux
+``:latest`` tag moves once every archive of that publish is up, of both
+flavours: when one of them fails, it moves when that job is re-run.
 
 Linux packages
 --------------
@@ -460,7 +570,8 @@ The SDK image
 
 All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
 (``tools/docker/natron-sdk-rockylinux``, with ``ROCKY=9``; GCC 14 from
-``gcc-toolset-14``, Python 3.11, Qt 5.15.19, PySide2 5.15.19; see
+``gcc-toolset-14``, Python 3.11, Qt 5.15.19, PySide2 5.15.19; the qt6
+flavour: Python 3.13, Qt 6.12.1, PySide6 6.12.1, `The SDK flavours`_; see
 ``INSTALL_LINUX.md``), published as
 ``ghcr.io/natrongithub/natron-sdk-rockylinux9``.
 
@@ -491,11 +602,13 @@ All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
   never builds or updates it. As for macOS (`The macOS SDK`_), a change of
   the definition and the pin of the SDK built from it go in the same pull
   request. The file is forward-merged as it is: RB-2.7's lines are added by
-  a pull request on RB-2.6, once ``linux_sdk.yml`` has run on the result of
-  the forward merge into RB-2.7 (a branch made from it, with ``pins_branch``
-  ``RB-2.7``: that branch's ``Global/Macros.h`` may still have RB-2.6's
-  version) and printed them; a later change of the definition on RB-2.6
-  makes them stale again at the next forward merge.
+  a pull request on RB-2.6. Its qt6 lines are printed by ``linux_sdk.yml``
+  run on RB-2.6 with flavour ``qt6`` (`The SDK flavours`_); a run on a
+  branch made from the forward merge into RB-2.7 also works, with
+  ``pins_branch`` ``RB-2.7``, whose flavour the default flavour then takes
+  (that branch's ``Global/Macros.h`` may still have RB-2.6's version). A
+  later change of the definition on RB-2.6 makes them stale: RB-2.6's
+  ``ci.yml`` warns at once, and RB-2.7 fails from the next forward merge.
 - **Only linux_sdk.yml builds the image**, by hand on the branch that changes
   its definition (or on any branch, with ``rebuild``), once the maintainer
   has staged and uploaded the source of that commit to SourceForge: the image
@@ -530,7 +643,8 @@ All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
   reads a stage, and the stages carry no directions to their source, so they
   are pruned automatically: once ``sdk_final`` has pushed the final images,
   the ``delete_stages`` job (``linux_sdk_prune.yml``, ``linux_sdk.sh
-  delete-stages -x -d 2 -n 200 <key>``) deletes the stages of the run's key,
+  delete-stages -x -d 2 -n 200 <image key>``, ``qt6-<key>`` for a qt6
+  image) deletes the stages of the run's image key,
   and those of every other key last pushed 2 days ago or more, which a build
   that failed or was cancelled left. A stage's age counts from its last
   push, not from the end of its run: the stages of a run that failed an hour
@@ -583,9 +697,10 @@ All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
   releases`_), with the image's two files next to it, unless it is there
   already; then its ``latest`` job moves ``:latest`` to the two pinned
   images. Only RB-2.6 publishes, the SDKs of its lines: the plug-in
-  repositories build against the newest archive, which is then RB-2.6's
-  SDK. Its retention keeps the archives of the SDKs that a line of
-  ``tools/sdk-pins.txt`` (of any branch) or a release tag pins.
+  repositories build against the archive that RB-2.6 pins at the Natron
+  commit they pin (`The SDK releases`_). Its retention keeps the archives of
+  the SDKs that a line of ``tools/sdk-pins.txt`` (of any branch) or a
+  release tag pins.
 
 The archives and their tests
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -881,8 +996,9 @@ that Natron patches (``tools/MINGW-packages``: ``mingw-w64-natron_*``,
    windows-mingw-package-repo natron_package_repo-<version>.zip -R
    NatronGitHub/Natron``; CLANGARM64:
    ``natron_package_repo-clangarm64-<version>.zip``), with
-   ``sdk_release.sh upload`` (it adds the ``.sha256``), then ``sdk_release.sh
-   prune``, keeping the versions that RB-2.6 and RB-2.7 pin
+   ``sdk_release.sh upload`` (it adds the ``.sha256``), after ``sdk_release.sh
+   keep``, which tags the commit of its ``SOURCES.txt`` (`The SDK releases`_),
+   then ``sdk_release.sh prune``, keeping the versions that RB-2.6 and RB-2.7 pin
    (``tools/MINGW-packages/README.md``): the retention rule of `The SDK
    releases`_. A branch or tag that pins an older version loses its zip after
    30 days, unless it is one of the two newest.
@@ -998,6 +1114,26 @@ itself (so downloading it gives a zip that holds the portable zip) and the
 Setup.exe (``<name>-Setup``). The build runs in a short workspace path
 (``D:/nbw``; ``C:/nbw`` on ``windows-11-arm``, which has no ``D:`` drive),
 because of Windows' 260-character ``MAX_PATH``.
+
+Both packages have a software OpenGL renderer in ``bin/mesa/``, for users
+whose graphics driver is not good enough: the installer's *OpenGL Software
+Renderer* component (``sgl``) copies its DLLs to ``bin/``, and users of the
+portable zip copy them by hand. It is osmesa-install's unmangled Mesa WGL
+build (`osmesa-install <https://github.com/devernay/osmesa-install>`_), the
+Mesa that Shadertoy's OSMesa is built from: ``opengl32.dll`` and the
+``libgallium_wgl.dll`` that it loads, with the llvmpipe driver, LLVM (and on
+x86-64 winpthreads) linked statically, so that they need only Windows system
+DLLs. ``build-Windows-installer.sh`` downloads the release zip of the
+architecture (UCRT64 for x86-64, CLANGARM64 for ARM64), checks it against
+the sha256 that it pins with the release tag (``MESA_WGL_TAG``,
+``MESA_WGL_SHA256``), puts the two DLLs in ``bin/mesa/`` and the zip's
+``README.txt`` and licence files in ``docs/licenses/mesa-wgl/``.
+``check-licenses.sh`` checks the licence entries of ``bin/mesa/`` as those
+of ``bin/``. Mesa, LLVM and winpthreads are under permissive licences
+(MIT, BSD, BSL 1.0, Apache 2.0 with LLVM Exceptions), so the DLLs are
+left out of the source manifest. The ``natron-tests`` job prints the OpenGL
+renderer that each plug-in GUI test got, from Qt's log, and fails unless
+they are all llvmpipe.
 
 The ``natron-tests`` job then runs Natron-Tests on Natron as users get it:
 on a fresh runner that never had MSYS2 (``windows-latest``, or
@@ -1143,20 +1279,23 @@ The macOS SDK
 ``macos_sdk_build.yml`` is the only workflow that builds or updates the
 macOS SDKs; Natron's macOS builds (the DMGs, ``ci.yml``) use the SDK that
 ``tools/sdk-pins.txt`` pins, and never install or upgrade a port. The
-plug-in repositories download an SDK of the ``macos-sdk`` release, each in
-its own way: openfx-arena reads Natron's pin at the Natron commit that its
-workflows pin (``macos_sdk.sh pin <arch> any``) and checks the download
-against the pin's SHA-256; openfx-gmic names the SDK and its SHA-256 itself,
-in its ``ci.yml``, and is bumped by hand; openfx-io takes the newest SDK.
+plug-in repositories (openfx-io, openfx-arena, openfx-gmic) download the
+SDK of the ``macos-sdk`` release that Natron's RB-2.6 line pins at the
+Natron commit that their workflows pin (``SDK_BRANCH=RB-2.6 macos_sdk.sh
+pin <arch> any``; openfx-gmic, from a full checkout, without ``any``), and
+check the download against the pin's SHA-256; they are bumped as the Linux
+SDK's users are (`The SDK releases`_).
 For each architecture, ``macos_sdk_build.yml`` builds the SDK
 (``macos_sdk_stages.yml``, which chains up to four stages of
-``macos_sdk.yml``), then a DMG with it and Natron-Tests on that DMG
-(``macos_dmg.yml``), and prints the lines of ``tools/sdk-pins.txt`` that pin
-the new SDKs in its job summary.
+``macos_sdk.yml``), then, for the branch's flavour, a DMG with it and
+Natron-Tests on that DMG (``macos_dmg.yml``; `The SDK flavours`_), and
+prints the lines of ``tools/sdk-pins.txt`` that pin the new SDKs in its job
+summary.
 
 - *What it is.* The MacPorts SDK of ``tools/tart/provision.sh``
   (``/opt/local``, ``/opt/osmesa``, ``/opt/llvm``, the overlay), for macOS
-  14.0. The MacPorts binary archives on macOS 15 are built for macOS 15, so
+  14.0, with the Qt, PySide and Python of its flavour. The MacPorts binary
+  archives on macOS 15 are built for macOS 15, so
   ``provision.sh`` runs with ``BUNDLE_ONLY_REBUILD=1``: the archives are used
   for the build tools, and the ports whose files go into the DMG (and the
   overlay ports) are built from source. From scratch, that is about 8.5
@@ -1184,13 +1323,13 @@ the new SDKs in its job summary.
   ``ci.yml``, which checks both pins: run ``macos_sdk_build.yml`` on that
   branch and commit the lines it prints, in the same pull request as the
   change of the definition. The file is forward-merged as it is: RB-2.7's
-  lines are added by a pull request on RB-2.6, once ``macos_sdk_build.yml``
-  has run on the result of the forward merge into RB-2.7 (with
-  ``pins_branch`` ``RB-2.7``, as for Linux) and printed them. An ``update``
-  on such a branch starts from the SDK of the branch of its
-  ``Global/Macros.h`` (RB-2.6's, while RB-2.7's still has RB-2.6's version),
-  not from ``pins_branch``'s: give it ``from_<arch>`` to start from RB-2.7's,
-  or use mode ``scratch``.
+  lines are added by a pull request on RB-2.6, printed by
+  ``macos_sdk_build.yml`` run on RB-2.6 with flavour ``qt6``, or on a branch
+  made from the forward merge into RB-2.7 with ``pins_branch`` ``RB-2.7``,
+  as for Linux. An ``update`` starts from the SDK that the lines of
+  ``pins_branch`` pin, or, without it, those of the flavour's branch
+  (RB-2.7's for qt6 on RB-2.6); the first SDK of a flavour, which no line
+  pins yet, is built with mode ``scratch`` or from ``from_<arch>``.
 - *Update or scratch.* Mode ``update`` (the default) starts from the pinned
   SDK's full archive (``<id>-full``, with MacPorts' port archives), or from
   ``from_<arch>``, an asset of the ``macos-sdk`` release (for example an SDK
@@ -1424,10 +1563,7 @@ the installation guide tells users. Natron.exe then makes Qt use that
 unless the user set it, in ``App/NatronApp_main.cpp`` when the
 ``opengl32.dll`` it loaded is not the system's): Qt's dynamic OpenGL would
 otherwise test the system's ``opengl32.dll`` only, and the process would mix
-the two. The ARM64 zip has no software OpenGL yet, so there the GUI tests
-skip, and skips are allowed
-(``PLUGIN_SUITES_ALLOW_SKIP=1``): failures still fail the job, and
-openfx-misc's suite fails any skip. The x86_64 DMG's plug-in suites run on two
+the two. The x86_64 DMG's plug-in suites run on two
 macOS runners (see `The DMGs on GitHub`_): its headless job on
 ``macos-26-intel`` skips their GUI tests and allows skips, and its GUI job on
 ``macos-26`` (under Rosetta) runs them in full and fails on any skip; the GUI
@@ -1560,9 +1696,11 @@ Other workflows
   in MSYS2 CLANGARM64 on ``windows-11-arm``, and its unit tests (headless:
   the runner has no GPU), with openfx-io built in the same environment
   (``openfx_io_ref``; its plug-ins go in ``Contents/Win-arm64``). Unless
-  ``patched_qt`` is off, it builds Natron's ``qt5-base`` with the fix of a
-  lost wake-up in ``QMutex`` on arm64 (cached; the first run after a change
-  takes 1-2 hours), without which a test can hang. The ``qt`` input selects
+  ``patched_qt`` is off, it builds Natron's ``qt5-base``, at the commit of
+  KDE's `Qt5 Patch Collection <https://community.kde.org/Qt5PatchCollection>`_
+  that the macOS and Linux builds use, with the fix of a lost wake-up in
+  ``QMutex`` on arm64, without which a test can hang (cached; the first run
+  after a change takes 1-2 hours). The ``qt`` input selects
   Qt 6 only on RB-2.7.
 
 .. _maint-github-releases:

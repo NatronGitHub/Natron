@@ -9,7 +9,7 @@ ZIP_SITE="https://libzip.org/download"
 if download_step; then
     download "$ZIP_SITE" "$ZIP_TAR" "$ZIP_SHA256"
 fi
-if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/libzip.pc" ] || [ "$(pkg-config --modversion libzip)" != "$ZIP_VERSION" ]; }; }; then
+if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/libzip.pc" ] || [ "$(pkg-config --modversion libzip)" != "$ZIP_VERSION" ] || openssl_changed libzip; }; }; then
     start_build
     untar "$SRC_PATH/$ZIP_TAR"
     pushd "libzip-${ZIP_VERSION}"
@@ -26,5 +26,6 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/libzip.pc" ]
     popd
     popd
     rm -rf "libzip-${ZIP_VERSION}"
+    openssl_record libzip
     end_build
 fi

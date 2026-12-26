@@ -1,0 +1,60 @@
+--- Portfile.orig	2026-12-24 20:45:26
++++ Portfile	2026-12-24 20:45:26
+@@ -5,7 +5,11 @@
+ PortGroup           compilers 1.0
+ 
+ name                py-numpy
+-version             2.5.5
++# Natron: NumPy 2.4, the VFX Reference Platform CY2027's (Maintainer Guide, CI and packages), for
++# every Python that the SDKs use (3.11 for qt5, 3.13 for qt6), instead of upstream's 2.5 for Python
++# 3.12 and later. Upstream's 3.11 branch (2.4.6, its patches) for 3.11 to 3.14; no 3.15 subport,
++# which NumPy 2.4 doesn't support. See PINNED.
++version             2.4.6
+ revision            0
+ 
+ categories-append   math
+@@ -16,9 +20,9 @@
+ 
+ homepage            https://numpy.org
+ 
+-checksums           rmd160  c5996e170bc83b836abc1a206fa257bb50a69ecd \
+-                    sha256  5cddc243c75114ba845f01b1f87aca1572dbf7b6c2d88636ed3e1d2bccd7f1bf \
+-                    size    20873892
++checksums           rmd160  88b949476b3bac246bcbf08be55406875c4c177d \
++                    sha256  f3a3570c4a2a16746ac2c31a7c7c7b0c186b95ce902e33db6f28094ed7387dda \
++                    size    20735807
+ 
+ compiler.c_standard 2011
+ compiler.cxx_standard 2017
+@@ -35,7 +39,7 @@
+     pre-destroot { set_compilers }
+ }
+ 
+-python.versions     310 311 312 313 314 315
++python.versions     310 311 312 313 314
+ python.pep517_backend meson
+ 
+ if {${name} ne ${subport}} {
+@@ -57,7 +61,12 @@
+                     ${worksrcpath}/numpy/distutils/fcompiler/gnu.py
+             }
+         }
+-    } elseif {${python.version} == 311} {
++    } else {
++        # Natron: 2.4.6 below upstream's 2.5.5 for 3.12 and later: epoch 1, so that an SDK that
++        # has 2.5.5 goes back to 2.4.6 on its next update
++        if {${python.version} >= 312} {
++            epoch   1
++        }
+         version     2.4.6
+         revision    0
+         checksums   rmd160  88b949476b3bac246bcbf08be55406875c4c177d \
+@@ -73,8 +82,6 @@
+                     ${worksrcpath}/numpy/distutils/fcompiler/gnu.py
+             }
+         }
+-    } else {
+-        patchfiles-append   patch-numpy-tests.diff
+     }
+ 
+     # workaround for macOS version detection; do NOT check MACOSX_DEPLOYMENT_TARGET as that

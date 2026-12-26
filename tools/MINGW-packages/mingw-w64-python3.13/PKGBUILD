@@ -1,0 +1,495 @@
+# Maintainer: The Natron developers
+# Based on MSYS2's mingw-w64-python 3.13.11-4 (Alexey Pavlov, Ray Donnelly, Naveen M K;
+# msys2/MINGW-packages 70f2ba8aa, the last 3.13 before 3.14.2), with its patches.
+
+# Python 3.13, the VFX Reference Platform CY2027's version (the Maintainer Guide's "Library
+# versions"), for the Windows packages of Natron 2.6, which embed it: MSYS2 moved to 3.14 in
+# January 2026 and keeps no 3.13 package. Built in MSYS2's secondary-Python mode
+# (_primary_python=no): every file it installs has the version in its name or path (python3.13.exe,
+# libpython3.13.dll, lib/python3.13, include/python3.13), so it installs next to MSYS2's python,
+# which the build tools (Sphinx, meson) keep using. Natron's natron_pyside2 and natron_shiboken2
+# (../mingw-w64-pyside2) are built against it, and tools/jenkins/common.sh builds Natron with the
+# Python that has PySide.
+# Changes from MSYS2's PKGBUILD:
+# - the name (natron_python3.13), which conflicts with and replaces MSYS2's old secondary
+#   python3.13 package (the same files; MSYS2 dropped it), no provides; mingw_arch ucrt64 and
+#   clangarm64 only;
+# - Python 3.13.18 (the latest 3.13), with MSYS2's patches (msys2-contrib/cpython-mingw, branch
+#   mingw-v3.13.11) rebased on it: 0010, 0030, 0039, 0056, 0058 and 0089 resolved against 3.13.18,
+#   and MSYS2's 0094 ("configure: Work around broken pc file") and 0095 ("makesetup: make sure a
+#   library path is passed when building modules") dropped, since 3.13.18 does the same
+#   (python/cpython gh-138800: LIBPYTHON is -lpython3.13, MODULE_LDFLAGS_SHARED adds -L.), so the
+#   later patches are numbered two less than MSYS2's;
+# - 0102: the 3.14 backport of OpenSSL 4 support (python/cpython#163379), applied to 3.13, since
+#   MSYS2's openssl is 4.x (MSYS2's python 3.14 has the same patch);
+# - 0103: sys.version names clang by its version number only, as MSYS2's 3.14 patch 0035 does:
+#   MSYS2's clang now puts its repository and commit in __clang_version__, which made the
+#   compiler string longer than the 80 characters that sys.version keeps, so CLANGARM64's lost
+#   its "(ARM64)" and sysconfig.get_platform() said mingw_i686;
+# - on x86-64, MSYS2's processor baseline instead of makepkg_natron.conf's x86-64-v2: Natron.exe
+#   loads libpython3.13.dll at start, before Natron's processor check (Global/CpuCheck.c;
+#   ../README.md, "Which packages Natron builds");
+# - no gdb pretty-printer (MSYS2 installs it for its primary Python only).
+# Delete this package once the VFX Reference Platform year of the branch's next release allows
+# MSYS2's Python (or pin the next version here).
+
+_primary_python="no"
+_pybasever=3.13
+_realname=python
+
+pkgbase="mingw-w64-natron_${_realname}${_pybasever}"
+pkgname=("${MINGW_PACKAGE_PREFIX}-natron_${_realname}${_pybasever}")
+conflicts=("${MINGW_PACKAGE_PREFIX}-${_realname}${_pybasever}")
+replaces=("${MINGW_PACKAGE_PREFIX}-${_realname}${_pybasever}")
+pkgver=${_pybasever}.18
+pkgrel=1
+pkgdesc="A high-level scripting language, the version of Natron's VFX Reference Platform year (mingw-w64)"
+arch=('any')
+mingw_arch=('ucrt64' 'clangarm64')
+license=('spdx:PSF-2.0')
+url="https://www.python.org/"
+msys2_repository_url="https://github.com/python/cpython"
+msys2_references=(
+  "cpe: cpe:/a:python:python"
+  "cpe: cpe:/a:python_software_foundation:python"
+)
+depends=("${MINGW_PACKAGE_PREFIX}-cc-libs"
+         "${MINGW_PACKAGE_PREFIX}-expat"
+         "${MINGW_PACKAGE_PREFIX}-bzip2"
+         "${MINGW_PACKAGE_PREFIX}-libffi"
+         "${MINGW_PACKAGE_PREFIX}-mpdecimal"
+         "${MINGW_PACKAGE_PREFIX}-ncurses"
+         "${MINGW_PACKAGE_PREFIX}-openssl"
+         "${MINGW_PACKAGE_PREFIX}-sqlite3"
+         "${MINGW_PACKAGE_PREFIX}-tcl"
+         "${MINGW_PACKAGE_PREFIX}-tk"
+         "${MINGW_PACKAGE_PREFIX}-zlib"
+         "${MINGW_PACKAGE_PREFIX}-libb2"
+         "${MINGW_PACKAGE_PREFIX}-xz"
+         "${MINGW_PACKAGE_PREFIX}-tzdata")
+makedepends=(
+  "${MINGW_PACKAGE_PREFIX}-cc"
+  "${MINGW_PACKAGE_PREFIX}-autotools"
+  "autoconf-archive"
+)
+#options=('debug' '!strip')
+source=("https://www.python.org/ftp/python/${pkgver%rc?}/Python-${pkgver}.tar.xz"
+        "EXTERNALLY-MANAGED"
+        0001-build-add-with-nt-threads-and-make-it-default-on-min.patch
+        0002-build-Define-MS_WINDOWS-and-others-when-compiling-wi.patch
+        0003-sysmodule-Implement-flags-_is_mingw-is_mingw_ucrt-an.patch
+        0004-configure-add-MACHDEP-and-platform-on-MINGW.patch
+        0005-build-Add-default-cross-configuration-for-MINGW.patch
+        0006-configure-enable-largefile-support-by-default-for-Mi.patch
+        0007-build-Add-PC-to-CPPFLAGS-and-to-SRCDIRS-on-Mingw.patch
+        0008-build-add-MINGW-support-for-posixmodule.patch
+        0009-exports.h-Add-support-for-MINGW.patch
+        0010-configure-add-options-so-that-shared-build-is-possib.patch
+        0011-build-Add-PYD_PLATFORM_TAG.patch
+        0012-build-Add-dynload_win-support-for-MinGW.patch
+        0013-build-Use-.pyd-extension-suffix-fix-import-lib-insta.patch
+        0014-build-Configure-SOABI-and-EXT_SUFFIX-for-MINGW.patch
+        0015-build-Define-MS_DLL_ID-for-sys.winver-on-MINGW.patch
+        0016-build-Ignore-main-program-for-frozen-scripts-on-MING.patch
+        0017-socketmodule-add-MINGW-support.patch
+        0018-build-enable-winreg-msvcrt-_winapi-winsound-and-_ove.patch
+        0019-sysconfig-make-_sysconfigdata.py-relocatable.patch
+        0020-sysconfig-treat-MINGW-builds-as-POSIX-builds.patch
+        0021-sysconfig-Change-the-get_platform-method-in-sysconfi.patch
+        0022-build-semi-native-build-sysconfig.patch
+        0023-ctypes-Add-support-for-stdcall-without-underscore.patch
+        0024-ctypes-add-suppor-for-ctypes.pythonapi-under-MINGW.patch
+        0025-ctypes-find_library-c-should-return-None-with-ucrt.patch
+        0026-site-Customize-for-MINGW.patch
+        0027-site-Change-user-site-packages-path-to-include-the-e.patch
+        0028-python-config-output-Windows-paths-for-the-shell-var.patch
+        0029-python-config-use-the-Python-variant-of-python-confi.patch
+        0030-mingw-prefer-unix-sep-if-MSYSTEM-environment-variabl.patch
+        0031-build-Remove-MAXPATHLEN-default.patch
+        0032-build-dont-link-with-gettext.patch
+        0033-use-gnu_printf-in-format.patch
+        0034-build-remove-usage-of-MS_COREDLL.patch
+        0035-getcompiler-expose-MINGW-toolchain-related-informati.patch
+        0036-build-fix-signal-module-build.patch
+        0037-build-build-winconsoleio-and-_testconsole.patch
+        0038-multiprocessing-expose-sem_unlink-to-fix-multiproces.patch
+        0039-Use-cygpty-while-using-isatty.patch
+        0040-build-link-win-resource-files-and-build-pythonw.patch
+        0041-pycore_fileutils-add-MINGW-support.patch
+        0042-configure-fix-inet_pton-check.patch
+        0043-importlib-bootstrap-path-sep.patch
+        0044-configure-set-MINGW-stack-reserve.patch
+        0045-tests-fix-test_bytes.patch
+        0046-timemodule-add-MINGW-support.patch
+        0047-configure-Disable-checks-for-dlopen-dlfcn.patch
+        0048-venvlauncher-Build-venvlauncher.exe-from-PC-launcher.patch
+        0049-venvlauncher-try-looking-for-the-versioned-.exe-firs.patch
+        0050-venvlauncher-Skip-find-python-in-Registry-for-mingw-.patch
+        0051-configure-don-t-check-for-clock_-functions.patch
+        0052-CI-test-the-build-and-add-some-mingw-specific-tests.patch
+        0053-configure-Default-to-without-c-locale-coercion-on-Wi.patch
+        0054-tests-Fix-some-failing-tests.patch
+        0055-build-def-VPATH-when-compiling-Python-sysmodule.c.patch
+        0056-configure-correctly-find-native-python.patch
+        0057-build-Add-extra-flags-for-_bootstrap_python.patch
+        0058-getpath-add-support-for-mingw.patch
+        0059-build-Don-t-build-_posixsubprocess-on-Windows.patch
+        0060-ssl-module-add-MINGW-support.patch
+        0061-configure-Include-winsock.h-when-checking-for-netdb-.patch
+        0062-configure-always-build-_multiprocessing-on-Windows.patch
+        0063-configure-build-mmap-module-on-win32.patch
+        0064-configure-set-BUILDEXEEXT-and-EXEEXT.patch
+        0065-configure-fix-building-some-test-modules.patch
+        0066-Always-convert-to-before-passing-though-pathcch-func.patch
+        0067-pylifecycle.h-remove-conflicting-_Py_CheckPython3-de.patch
+        0068-dynload_win-add-env-var-for-reverting-the-legacy-DLL.patch
+        0069-dynload_win-Port-GetPythonImport-to-MINGW.patch
+        0070-dynload_win-make-sure-to-only-use-backslashes-for-pa.patch
+        0071-dynload_win-don-t-run-_Py_CheckPython3-for-MINGW-bui.patch
+        0072-build-Build-and-install-libpython3.dll-stable-ABI.patch
+        0073-configure-define-_DEBUG-for-a-debug-build.patch
+        0074-configure-fix-multiprocessing-module.patch
+        0075-build-add-MINGW-support-for-selectmodule.patch
+        0076-configure-disable-various-modules-on-MINGW.patch
+        0077-configure-Add-libraries-to-fix-ctypes-on-MINGW.patch
+        0078-configure-Enable-_uuid-on-MINGW.patch
+        0079-configure-make-incompatible-pointer-types-a-warning.patch
+        0080-tests-test_makefile-normalize-path.patch
+        0081-Fix-include-naming-for-cross-build.patch
+        0082-Fix-format-warning.patch
+        0083-Fix-pragma-warnings.patch
+        0084-math-pyhash-MINGW-support.patch
+        0085-tests-Fix-test-for-library-name.patch
+        0086-dictobject-MINGW-support.patch
+        0087-build-Fix-export-Py_GetBuildInfo-symbol.patch
+        0088-build-Allow-profile-tests-failure.patch
+        0089-build-add-support-for-building-C-modules.patch
+        0090-build-build-fix-the-wmi-module.patch
+        0091-Fix-exports-for-_suggestions-module.patch
+        0092-compileall-Normalize-paths.patch
+        0093-configure-enable-64-bit-time-support-for-32-bit-buil.patch
+        0094-venv-also-install-the-versioned-launchers.patch
+        0095-configure-set-_WIN32_WINNT-version.patch
+        0096-tests-fix-sysconfig.test_get_platform.patch
+        0097-pycore_time-fix-missing-timeval.patch
+        0098-mmapmodule-define-DONT_USE_SEH.patch
+        0099-build-Add-ABIFLAGS-to-targets-when-needed.patch
+        0100-getcompiler-include-GCC-in-sys.version-even-for-clan.patch
+        0101-sysconfig-patch-nt-schemes-again.patch
+        0102-3.13-gh-146207-Add-OpenSSL-4-support-backport-of-163.patch
+        0103-getcompiler-use-clang-s-version-number-in-sys.version.patch)
+
+# Helper macros to help make tasks easier #
+apply_patch_with_msg() {
+  for _patch in "$@"
+  do
+    msg2 "Applying ${_patch}"
+    patch -Nbp1 -i "${srcdir}/${_patch}"
+  done
+}
+
+prepare() {
+  cd "${srcdir}/Python-${pkgver}"
+
+ apply_patch_with_msg 0001-build-add-with-nt-threads-and-make-it-default-on-min.patch \
+  0002-build-Define-MS_WINDOWS-and-others-when-compiling-wi.patch \
+  0003-sysmodule-Implement-flags-_is_mingw-is_mingw_ucrt-an.patch \
+  0004-configure-add-MACHDEP-and-platform-on-MINGW.patch \
+  0005-build-Add-default-cross-configuration-for-MINGW.patch \
+  0006-configure-enable-largefile-support-by-default-for-Mi.patch \
+  0007-build-Add-PC-to-CPPFLAGS-and-to-SRCDIRS-on-Mingw.patch \
+  0008-build-add-MINGW-support-for-posixmodule.patch \
+  0009-exports.h-Add-support-for-MINGW.patch \
+  0010-configure-add-options-so-that-shared-build-is-possib.patch \
+  0011-build-Add-PYD_PLATFORM_TAG.patch \
+  0012-build-Add-dynload_win-support-for-MinGW.patch \
+  0013-build-Use-.pyd-extension-suffix-fix-import-lib-insta.patch \
+  0014-build-Configure-SOABI-and-EXT_SUFFIX-for-MINGW.patch \
+  0015-build-Define-MS_DLL_ID-for-sys.winver-on-MINGW.patch \
+  0016-build-Ignore-main-program-for-frozen-scripts-on-MING.patch \
+  0017-socketmodule-add-MINGW-support.patch \
+  0018-build-enable-winreg-msvcrt-_winapi-winsound-and-_ove.patch \
+  0019-sysconfig-make-_sysconfigdata.py-relocatable.patch \
+  0020-sysconfig-treat-MINGW-builds-as-POSIX-builds.patch \
+  0021-sysconfig-Change-the-get_platform-method-in-sysconfi.patch \
+  0022-build-semi-native-build-sysconfig.patch \
+  0023-ctypes-Add-support-for-stdcall-without-underscore.patch \
+  0024-ctypes-add-suppor-for-ctypes.pythonapi-under-MINGW.patch \
+  0025-ctypes-find_library-c-should-return-None-with-ucrt.patch \
+  0026-site-Customize-for-MINGW.patch \
+  0027-site-Change-user-site-packages-path-to-include-the-e.patch \
+  0028-python-config-output-Windows-paths-for-the-shell-var.patch \
+  0029-python-config-use-the-Python-variant-of-python-confi.patch \
+  0030-mingw-prefer-unix-sep-if-MSYSTEM-environment-variabl.patch \
+  0031-build-Remove-MAXPATHLEN-default.patch \
+  0032-build-dont-link-with-gettext.patch \
+  0033-use-gnu_printf-in-format.patch \
+  0034-build-remove-usage-of-MS_COREDLL.patch \
+  0035-getcompiler-expose-MINGW-toolchain-related-informati.patch \
+  0036-build-fix-signal-module-build.patch \
+  0037-build-build-winconsoleio-and-_testconsole.patch \
+  0038-multiprocessing-expose-sem_unlink-to-fix-multiproces.patch \
+  0039-Use-cygpty-while-using-isatty.patch \
+  0040-build-link-win-resource-files-and-build-pythonw.patch \
+  0041-pycore_fileutils-add-MINGW-support.patch \
+  0042-configure-fix-inet_pton-check.patch \
+  0043-importlib-bootstrap-path-sep.patch \
+  0044-configure-set-MINGW-stack-reserve.patch \
+  0045-tests-fix-test_bytes.patch \
+  0046-timemodule-add-MINGW-support.patch \
+  0047-configure-Disable-checks-for-dlopen-dlfcn.patch \
+  0048-venvlauncher-Build-venvlauncher.exe-from-PC-launcher.patch \
+  0049-venvlauncher-try-looking-for-the-versioned-.exe-firs.patch \
+  0050-venvlauncher-Skip-find-python-in-Registry-for-mingw-.patch \
+  0051-configure-don-t-check-for-clock_-functions.patch \
+  0052-CI-test-the-build-and-add-some-mingw-specific-tests.patch \
+  0053-configure-Default-to-without-c-locale-coercion-on-Wi.patch \
+  0054-tests-Fix-some-failing-tests.patch \
+  0055-build-def-VPATH-when-compiling-Python-sysmodule.c.patch \
+  0056-configure-correctly-find-native-python.patch \
+  0057-build-Add-extra-flags-for-_bootstrap_python.patch \
+  0058-getpath-add-support-for-mingw.patch \
+  0059-build-Don-t-build-_posixsubprocess-on-Windows.patch \
+  0060-ssl-module-add-MINGW-support.patch \
+  0061-configure-Include-winsock.h-when-checking-for-netdb-.patch \
+  0062-configure-always-build-_multiprocessing-on-Windows.patch \
+  0063-configure-build-mmap-module-on-win32.patch \
+  0064-configure-set-BUILDEXEEXT-and-EXEEXT.patch \
+  0065-configure-fix-building-some-test-modules.patch \
+  0066-Always-convert-to-before-passing-though-pathcch-func.patch \
+  0067-pylifecycle.h-remove-conflicting-_Py_CheckPython3-de.patch \
+  0068-dynload_win-add-env-var-for-reverting-the-legacy-DLL.patch \
+  0069-dynload_win-Port-GetPythonImport-to-MINGW.patch \
+  0070-dynload_win-make-sure-to-only-use-backslashes-for-pa.patch \
+  0071-dynload_win-don-t-run-_Py_CheckPython3-for-MINGW-bui.patch \
+  0072-build-Build-and-install-libpython3.dll-stable-ABI.patch \
+  0073-configure-define-_DEBUG-for-a-debug-build.patch \
+  0074-configure-fix-multiprocessing-module.patch \
+  0075-build-add-MINGW-support-for-selectmodule.patch \
+  0076-configure-disable-various-modules-on-MINGW.patch \
+  0077-configure-Add-libraries-to-fix-ctypes-on-MINGW.patch \
+  0078-configure-Enable-_uuid-on-MINGW.patch \
+  0079-configure-make-incompatible-pointer-types-a-warning.patch \
+  0080-tests-test_makefile-normalize-path.patch \
+  0081-Fix-include-naming-for-cross-build.patch \
+  0082-Fix-format-warning.patch \
+  0083-Fix-pragma-warnings.patch \
+  0084-math-pyhash-MINGW-support.patch \
+  0085-tests-Fix-test-for-library-name.patch \
+  0086-dictobject-MINGW-support.patch \
+  0087-build-Fix-export-Py_GetBuildInfo-symbol.patch \
+  0088-build-Allow-profile-tests-failure.patch \
+  0089-build-add-support-for-building-C-modules.patch \
+  0090-build-build-fix-the-wmi-module.patch \
+  0091-Fix-exports-for-_suggestions-module.patch \
+  0092-compileall-Normalize-paths.patch \
+  0093-configure-enable-64-bit-time-support-for-32-bit-buil.patch \
+  0094-venv-also-install-the-versioned-launchers.patch \
+  0095-configure-set-_WIN32_WINNT-version.patch \
+  0096-tests-fix-sysconfig.test_get_platform.patch \
+  0097-pycore_time-fix-missing-timeval.patch \
+  0098-mmapmodule-define-DONT_USE_SEH.patch \
+  0099-build-Add-ABIFLAGS-to-targets-when-needed.patch \
+  0100-getcompiler-include-GCC-in-sys.version-even-for-clan.patch \
+  0101-sysconfig-patch-nt-schemes-again.patch \
+  0102-3.13-gh-146207-Add-OpenSSL-4-support-backport-of-163.patch \
+  0103-getcompiler-use-clang-s-version-number-in-sys.version.patch
+
+  autoreconf -vfi
+}
+
+build() {
+  # Natron: MSYS2's x86-64 baseline (see the top of this file)
+  if [[ ${CARCH} == x86_64 ]]; then
+    CFLAGS=${CFLAGS/-march=x86-64-v2 -mtune=generic/-march=nocona -msahf -mtune=generic}
+    CXXFLAGS=${CXXFLAGS/-march=x86-64-v2 -mtune=generic/-march=nocona -msahf -mtune=generic}
+    [[ ${CFLAGS}${CXXFLAGS} != *x86-64-v2* ]] || { error "CFLAGS or CXXFLAGS still target x86-64-v2: update the substitution to makepkg_natron.conf's flags"; return 1; }
+  fi
+
+  declare -a _extra_config
+  if check_option "debug" "n"; then
+    _extra_config+=("--enable-optimizations")
+    # Upstream defaults to -O3, so we can do too
+    CFLAGS+=" -O3"
+    # FIXME: https://github.com/msys2-contrib/cpython-mingw/issues/10
+    if [[ $MINGW_PACKAGE_PREFIX == *-clang-* ]]; then
+      _extra_config+=("--with-lto=full")
+    fi
+  else
+    CFLAGS+=" -O0 -ggdb"
+    CXXFLAGS+=" -O0 -ggdb"
+    _extra_config+=("--with-pydebug")
+  fi
+
+  mkdir -p "${srcdir}/build-${MSYSTEM}" && cd "${srcdir}/build-${MSYSTEM}"
+
+  ../Python-${pkgver}/configure \
+    --prefix=${MINGW_PREFIX} \
+    --host=${MINGW_CHOST} \
+    --build=${MINGW_CHOST} \
+    --enable-shared \
+    --with-system-expat \
+    --with-system-ffi \
+    --with-system-libmpdec \
+    --without-ensurepip \
+    --enable-loadable-sqlite-extensions \
+    --with-tzpath=${MINGW_PREFIX}/share/zoneinfo \
+    "${_extra_config[@]}"
+
+  make
+}
+
+check() {
+  cd "${srcdir}/build-${MSYSTEM}"
+
+  # Some basic tests to ensure nothing major or MSYS2 specific features are broken
+  ./python.exe "../Python-${pkgver}/mingw_smoketests.py"
+  MSYSTEM= ./python.exe "../Python-${pkgver}/mingw_smoketests.py"
+  # Natron: the modules that Natron's packages and their checks import (build_installer.yml).
+  # This python.exe is not installed next to the DLLs that the modules need (libssl, libcrypto,
+  # ...), and Python 3.8+ doesn't look for them on PATH: PYTHONLEGACYWINDOWSDLLLOADING (patch
+  # 0068) makes it do so, as mingw_smoketests.py does.
+  PYTHONLEGACYWINDOWSDLLLOADING=1 ./python.exe -c "import ssl, hashlib, sqlite3, ctypes, encodings, lzma, bz2, zlib; print(ssl.OPENSSL_VERSION)"
+}
+
+package() {
+  cd "${srcdir}/build-${MSYSTEM}"
+
+  make -j1 install DESTDIR="${pkgdir}"
+
+  # some useful "stuff"
+  install -dm755 "${pkgdir}${MINGW_PREFIX}"/lib/python${_pybasever}/Tools/{i18n,scripts}
+  install -m755 "${srcdir}/Python-${pkgver}"/Tools/i18n/{msgfmt,pygettext}.py "${pkgdir}${MINGW_PREFIX}"/lib/python${_pybasever}/Tools/i18n/
+  install -m755 "${srcdir}/Python-${pkgver}"/Tools/scripts/{README,*py} "${pkgdir}${MINGW_PREFIX}"/lib/python${_pybasever}/Tools/scripts/
+
+  # License
+  install -Dm644 "${srcdir}/Python-${pkgver}/LICENSE" "${pkgdir}${MINGW_PREFIX}/share/licenses/${_realname}${_pybasever}/LICENSE"
+
+  # PEP668
+  install -Dm644 "${srcdir}/EXTERNALLY-MANAGED" -t "${pkgdir}${MINGW_PREFIX}/lib/python${_pybasever}/"
+
+  # fixup shebangs
+  for fscripts in idle3 idle${_pybasever} pydoc3 pydoc${_pybasever}; do
+    sed -e '1 { s|^#!.*$|#!/usr/bin/env python'"${_pybasever}"'.exe| }' -i "${pkgdir}${MINGW_PREFIX}"/bin/${fscripts}
+  done
+
+  # delete anything that could conflict with the primary Python
+  if [[ "${_primary_python}" != "yes" ]]; then
+    rm "${pkgdir}${MINGW_PREFIX}"/bin/python3.exe
+    rm "${pkgdir}${MINGW_PREFIX}"/bin/python3w.exe
+    rm "${pkgdir}${MINGW_PREFIX}"/bin/python3-config
+    rm "${pkgdir}${MINGW_PREFIX}"/bin/idle3
+    rm "${pkgdir}${MINGW_PREFIX}"/bin/pydoc3
+    rm "${pkgdir}${MINGW_PREFIX}"/bin/libpython3.dll
+    rm "${pkgdir}${MINGW_PREFIX}"/lib/libpython3.dll.a
+    rm "${pkgdir}${MINGW_PREFIX}"/lib/pkgconfig/python3-embed.pc
+    rm "${pkgdir}${MINGW_PREFIX}"/lib/pkgconfig/python3.pc
+    rm "${pkgdir}${MINGW_PREFIX}"/share/man/man1/python3.1
+  fi
+}
+
+sha256sums=('abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68'
+            '3981fed74ee7d43ad69bd67e634e03d7bf6890558a87062380112e195688728a'
+            '9e38a20f3ac2775aa04799425ab487d2de574a5a8e5c1565f17e21ea0dfb9f31'
+            '98fc56f7a54043001cf14464d0bbf8cc68838232a947d437389bc9ff23f46a23'
+            '7e1e6e956440965e400ea2926b3c80200b92ca54b500600b95d5d22285ff5a5f'
+            '69c4d721d56ef192d2b254e5e7fefbb58a4fba38d2ab8410236fd36bb0fb1289'
+            '21a9b517655452b931fe98304d814fce655329757c1520ab69bafebff8e7b14d'
+            '6965c5d97874de7b6d1f63a478cb897d88527686eab2f940fd301fe8ef37e9b0'
+            '677b99ba17c6c098aaa24e78114a71279f23cf4057d420843af5b4c60e4911e6'
+            '38a5f15f61737bf45b77f7d8d11e4efb6259080576c14dd2c91b5350ee96b616'
+            'c40a54ca887f32a0fb9182f1b5b2883cf14909a07098c8e217ea3a1292688d59'
+            '6a290e6c4f8d4ac0cf9571b97325232462f78536ee3f2beacb05a3a0892099e9'
+            '968daa5945f5aca9bd0cfe71c05dd60bf8d02187dbe7c1f5a291376c561e4423'
+            'cb19a7aa53d23157548d5828bdf4e30cbf29261da98ff3980e2c226a8fa851c5'
+            '2bd0e4e2f4aa5e4e04bd81ff74304f30a83f37ab153c9a8afb776067cbf1fc06'
+            'c70bff971155290482af1743538483c1021608ddf41bd334e87a242e7a9ef7fd'
+            '73f22a86d30f1d3520596c9a84e394922213407ab2068bdc8c695d1dde539052'
+            '847bb26a42917eeacd5cc8699c11bf035c3690d10bb9cf50a26bdb8a8667893e'
+            'aab002fa0f850016379404c2d59cfe9ace37d95ff2c5278d910442883d213bcd'
+            'f45eedf5b8434c03998f4138ce1912d1abc6ae99b4fdacf3c42b8a8427e85301'
+            'efe16374da2430f3c3ad3881d40d80d79cc5d8fd0b787534e04e16f991ea95e9'
+            'b75f70a0c094a22397b822922a8e1e59faa9d1e4eb2c09b7da0437600024de53'
+            'ab818969d938b665457154583cca898b02e5dc8c4a2f37acc5e305f92284d0c9'
+            '1806ff2124bc5a6c6d70c073c0f2736c2d6aee05d0edfeb27f98faadfd5661e5'
+            'ddad0659ae2c8fd32d48833c748b481e0a621eee3b202ba85efb8f679647cc90'
+            '4d1be6f93cb1a0330e80ab46904367f8a28f792c9c810bd5441c2dbf0847f45b'
+            'd22799aba09433664a41f5dfd9364263541c4d244a615ee09068f2c89b9ae9f5'
+            '34dc40788c853991f39d9b95e7cf2e63cf3a8b41fdb8131623066159239cd368'
+            'a42f638f0f00075b92a8fffa91b9b35efa2ba6c1911b71c5ca0f83582d9d67c1'
+            '966f2e26b059ec023ae0875bbc9501da6d8d579165093cd08ed94659dcc01d02'
+            '9f244877e87f975e3f0125fd6a0aca1fa1e522211a612d1eb388822e63aab9f5'
+            'b584729e964e163ffb0c46b431a7d6f446994f8aba6d04bbbfd1a6b6afb2d4d7'
+            '0d42db9c2da0871f60d202ca68d8aa9562bd61b23c1c0c8aeedf1f1b709c9f70'
+            '04a062a126c7fd8618a54cdbc5054fa62c173790bf3d199b67063a826fd750f7'
+            '4d91c30333caa425f8fbcbfd333392cad253333c133360e655ea872232061b4b'
+            '2946b1ad27f57c5e875899b0361ba8470b3b141629080e73633ce07429b4aa7f'
+            '5a085b6f2c22089033cf4519946c56737c3fd836067c147da887f4e25f19d872'
+            'f76da79e70171ee15215fd3156ae20a6153b1394f614141afcb36aedf96d386d'
+            'b455d2a0d6d7e04d24cb99cfebedaed7f3b9939676bacec8140697793074ef81'
+            '47f8537288fc9e17e691f4a67cf10d2d388966b45e4f5db5a518676dd73f78e2'
+            '59d5ebeac57982d57c5d528ff30f84bda389d9024edfbd0941026b344fc02fff'
+            'a2d82a2b85c7b120dc556503e6b21cff367381d8406fd45424f31fb150eededf'
+            '2010c9c7e6d27c029526ad24aba8d917ddb1d92b086c1c0b604d1c74b851a0ef'
+            '47154450d28b90fbbb5a2cf25add17a3ae593b00a7b3d42194f9d79e1b231bdb'
+            '9fb0f514e6ac109539d56c9972ec6e5a7f23ed4261f8ce1757eda2c357979f32'
+            '799f8a728e2ecaf734abc2e288fe5ad7a5592c78e9fd912247271c771c8515b7'
+            '93566be92ae32f72e13048bdafa022d6634d85aa735d2293fc52b0344e15ce88'
+            'f22f5d6a4de84c984ca2a6d4a4307bdbe9610d83dfa473c73a63cdf0ab528900'
+            '772eae85d7b564224c00c4172d5e5975929736936d60397a418b3ee14a0b980c'
+            '231c8ca1f0628946ba5d93d2c286b227798f33c5f4e4e04fdaa2bcc8bbad1878'
+            '8414f255f240165af4e27fbd758ec35323f853d00a57d701dbf60961e30f99d4'
+            '60544f867988ba50148bf7f51db4ca96125189006edc4d333ebebe0e1b646c8c'
+            'c339d301b05895ef73b322401d708b9cb3e6134e0f69922ff5f2e52ca129a5b3'
+            'de2001be373e00b830ba917ff247a72e5900d14f40e41a0d51ebedc82c907c40'
+            'd564fc0104afdd7e6a9696b65b42419e40950e186607690deb65c3fff9f2ca74'
+            '8be42cfe02d88a95c997faa2112d9d575b1e94871db12d4c929c66d841f11092'
+            '96db197c40c304d2cdea742dbe7a3adf9c26b30693ee2132a361dba13985ee30'
+            '6bc1353716f0cb6394e1b1ba08a64f51f8d2c6da158a727bed7ec9795e952eb6'
+            '587933d0aecd048525d1dc0970cb5c48e26ef0003724d8516c188f02329a90cf'
+            '94ab709801878913f42c139316d93b48af844d36b66464ee71977e9304d3582a'
+            'b5dad7113c97d03e6002070f5ebff5e22885e3bbcdf266aa72350d6c1b4566f7'
+            '482224c524bae62b9e5a7aea0d773d51663d55f181a7d9275ff3100f247f468c'
+            '9bad51d82dc48c6de16b59aae7f94a01f9a5ff69dd53166979bf0624044fe61c'
+            '45b9ff42c36be64d81a3f8adda774545e541d9c549fee374fc6c98e5c7087656'
+            'bbe707c0214091a67c57a1723e6d0829799106af4c6afcdd4ec9ec3b5014e210'
+            '0ec818745f0e3d9a36c37d6d1e7e2a394113c06ababa669ff3e043f262ce36e3'
+            '3c2f7fffc814598286fdc51b7d8204d6dd16ea3ee17ba3b56d56bd6e21807bf5'
+            '1b1cb88f863070cc56a3e08852cf6d383e681ae304281c5966998fb5759ada82'
+            '20436298959170a3e6a7325e9f48bc54fe14f287eea616ed180b10d88d8b0aa0'
+            '06d994ef42d22b7dc405d0750f4fae2527c0334b128def648ebc7313fda220c7'
+            '372df2a09dd6927a343f3d305ef3edd83628ae8ca08d3976fb9169b12f335cb6'
+            '8ae66419049bd9c669570a96ccb8580051c80c9a88662823ca68dcd4b41df050'
+            '4b6a3e81d2b5b59509dcacd12ee7a54b4d6072ee42873e7dd9915f01fccebf79'
+            '407e55b54f54124e7157a2ca374a25eab2bea0ee9c49939ada51eb8e7f49c1b7'
+            '65795a54ba757bb431a489a51b0ea25ef24d998e3f02b247021851a630108e3e'
+            '0615ee983b3101ab1227f4d95101ca001ea83836e1175710cf7c2fe0cc633c75'
+            '3850a4ca676758c45895a0baf03b72ae0589b63f55b330e736b1965cce3e0c67'
+            'ade4cd73561f1e935bc9effe9dbaccd27a2e5da5f01821a85d3290b64c6d3ed8'
+            'ef03fdd641cc2a71fe78f4a2d6961f8b4d477bf4788b1ce4257d09f758520a1d'
+            '06c4af4b2cfac74655a9148c399a8ad7480fa565625ad07c6f4af38383499cc3'
+            'ae726e7c7928e750bb9aa21b29dc06d1bc779c5c2eda544a47415db491e484df'
+            '2462428fc4c6126f6387137a70fd18a3fea6a769ebb78756524c1b5697da0bc0'
+            '9dd09ed4d50aa60cf2796f9065b096f19d8bce0f1e462e8fd2dde72edf05739a'
+            'fed6eae89c0667ab232e885162d1d9447238f3ae997471d798ef32c358aa03c6'
+            'd9a6a8bbf1ceb54aca42fa02409e13d45685e090e7bf8c91883115a2b8a1c00d'
+            '30be5d75a7f1365e55a2febb57ca272432f2f7f69133b8a0364e9fc28b8a4ae4'
+            'bda9eb6a790534f3719f0360ae3810b672eeb24f05b9a5adde832d336e99b45e'
+            '5d35d7d127317441fb2b4a919e82334ff07a769f231176431d7a23d9134df7e2'
+            'ef89e8c8a87a93dcb5d6ea7aa41c094cf965cdb652b3c51aaa35f3cc4614ee50'
+            '4df52bae3d089183430fb82e008b31971c83fb6c66fa0ec11cded382f1c24062'
+            '6d659af9d64ff23db333c6baed3c4afbf1de5be1171b7fe896989522a0597434'
+            '1c58f7556d9131fc4c62ee2c4f784ea9c778a0e9476fb9f314037f4411f78f95'
+            'b18fd2c1f778c14297fb58e0d45e8ef4fca6533f2d16383318bd75adebd0c261'
+            '98afb7f5a926cd28e03337b254732a10179665251036f899cc3eb1397b40ccd9'
+            '7b8e1b5dbe010d8606fdc097bc2f457d0d5ab1080cfb1e56d3d07caaddfbf56d'
+            '2d0b58578d72864b61d795576649d9e788a68113a1faf89fbec5062d7b8f950c'
+            '680e8dbd2c9dfb40d0b9ff0fed5bdc40182359c0dab634024478e6a3002a72fe'
+            '65e9a963e47c5184ebbdc67cb0add7b7f2b330601c3bd5a2161de03e5a8f615e'
+            'fb58b16735e0914f815051fb788ac70efe82c47cc8fec82a34b4f0e806bd0f1e'
+            '142fd57476fd56b506579293cf01ad87ca306d8d39332223c4780075e80da16b'
+            'cb74dfece1c74bb26f83359fb860c0516873ad9198d040092c3bdc443198fab8'
+            'd9e77ff30ff36b219c52287266853d7d2a535d5ab98201344c025b223e588694'
+            '345c3343c47ded0bb289d18a5cbc70e05791b26544dfe41ee4a154a6c2005930'
+            'dc0bef4ddf9c0d55e91cfe3ca95d768650a3baca3aad62fcfb1d47798f01c149'
+            'dff1ef111a6dd412d4a9cf973bd0019109a3a61d40f5151f8be946b2aac114e1')

@@ -495,7 +495,7 @@ sourceFile(const char* path)
 } // namespace
 
 // The software-renderer advice names what the Natron folder has (#2876), in the layouts that the packages have:
-// build-Windows-installer.sh puts Mesa's DLLs in bin\mesa of the portable tree (opengl32.dll, and on ARM64 also
+// build-Windows-installer.sh puts Mesa's DLLs in bin\mesa of the portable tree (osmesa-install's opengl32.dll and
 // libgallium_wgl.dll), the portable zip is that tree, and Setup.exe installs all of bin, bin\mesa included, plus its
 // uninstaller unins000.exe; its component, whose name the advice quotes, copies the DLLs of bin\mesa to bin.
 TEST(OpenGLRenderers, SoftwareOpenGLAdviceMatchesThePackage)
@@ -509,69 +509,68 @@ TEST(OpenGLRenderers, SoftwareOpenGLAdviceMatchesThePackage)
     const QRegularExpressionMatch component = componentRe.match(iss);
     ASSERT_TRUE( component.hasMatch() ) << "no sgl component in Natron.iss";
     const QString componentName = QLatin1Char('"') + component.captured(1) + QLatin1String("\" component");
-    EXPECT_TRUE( sourceFile("tools/jenkins/build-Windows-installer.sh").contains( QLatin1String("/bin/mesa/") ) )
-            << "build-Windows-installer.sh no longer puts Mesa in bin/mesa";
+    const QString installer = sourceFile("tools/jenkins/build-Windows-installer.sh");
+    EXPECT_TRUE( installer.contains( QLatin1String("cp \"$mesa_wgl_dir/opengl32.dll\" \"$mesa_wgl_dir/libgallium_wgl.dll\" \"${TMP_PORTABLE_DIR}/bin/mesa/\"") ) )
+            << "build-Windows-installer.sh no longer copies osmesa-install's opengl32.dll and libgallium_wgl.dll to bin/mesa";
 
-    for (int arm64 = 0; arm64 < 2; ++arm64) {
-        QStringList mesa;
-        if (arm64) {
-            mesa << QLatin1String("libgallium_wgl.dll");
+    // what build-Windows-installer.sh puts there, on x86-64 and ARM64 alike (osmesa-install's Mesa WGL build)
+    QStringList mesa;
+    mesa << QLatin1String("libgallium_wgl.dll") << QLatin1String("opengl32.dll");
+    mesa.sort(Qt::CaseSensitive); // the order of the advice's lists (QDir::Name)
+    for (int installed = 0; installed < 2; ++installed) {
+        SCOPED_TRACE( installed ? "Setup.exe" : "portable zip" );
+        QTemporaryDir tmp;
+        ASSERT_TRUE( tmp.isValid() );
+        QDir dir( tmp.path() );
+        ASSERT_TRUE( dir.mkpath( QLatin1String("bin") ) );
+        touch( dir.filePath( QLatin1String("bin/Natron.exe") ) );
+        if (installed) {
+            touch( dir.filePath( QLatin1String("unins000.exe") ) );
         }
-        mesa << QLatin1String("opengl32.dll");
-        for (int installed = 0; installed < 2; ++installed) {
-            SCOPED_TRACE( std::string(arm64 ? "ARM64 " : "x86-64 ") + (installed ? "Setup.exe" : "portable zip") );
-            QTemporaryDir tmp;
-            ASSERT_TRUE( tmp.isValid() );
-            QDir dir( tmp.path() );
-            ASSERT_TRUE( dir.mkpath( QLatin1String("bin") ) );
-            touch( dir.filePath( QLatin1String("bin/Natron.exe") ) );
-            if (installed) {
-                touch( dir.filePath( QLatin1String("unins000.exe") ) );
-            }
 
-            // a package without Mesa (ARM64 before it has one): no renderer, nothing to copy or select
-            QString advice = AppManagerPrivate::softwareOpenGLAdvice( tmp.path() );
-            EXPECT_TRUE( advice.contains( QLatin1String("no software OpenGL renderer") ) ) << advice.toStdString();
-            EXPECT_TRUE( advice.contains( QLatin1String("update the graphics driver") ) ) << advice.toStdString();
+        // bin\mesa missing (e.g. deleted by the user): no renderer, nothing to copy or select
+        QString advice = AppManagerPrivate::softwareOpenGLAdvice( tmp.path() );
+        EXPECT_TRUE( advice.contains( QLatin1String("no software OpenGL renderer") ) ) << advice.toStdString();
+        EXPECT_TRUE( advice.contains( QLatin1String("update the graphics driver") ) ) << advice.toStdString();
+        EXPECT_FALSE( advice.contains(componentName) ) << advice.toStdString();
+        EXPECT_FALSE( advice.contains( QLatin1String("Package manager") ) ) << advice.toStdString();
+
+        // with Mesa in bin\mesa (its licences go to docs/licenses/mesa-wgl)
+        ASSERT_TRUE( dir.mkpath( QLatin1String("bin/mesa") ) );
+        for (const QString& dll : mesa) {
+            touch( dir.filePath(QLatin1String("bin/mesa/") + dll) );
+        }
+        touch( dir.filePath( QLatin1String("bin/mesa/README.txt") ) );
+        advice = AppManagerPrivate::softwareOpenGLAdvice( tmp.path() );
+        if (installed) {
+            EXPECT_TRUE( advice.contains( QLatin1String("Setup.exe again and select the ") + componentName ) ) << advice.toStdString();
+        } else {
+            EXPECT_TRUE( advice.contains( QLatin1String("copy ") + mesa.join( QLatin1String(", ") ) + QLatin1String(" from the \"bin\\mesa\" folder") ) )
+                    << advice.toStdString();
             EXPECT_FALSE( advice.contains(componentName) ) << advice.toStdString();
-            EXPECT_FALSE( advice.contains( QLatin1String("Package manager") ) ) << advice.toStdString();
+        }
+        EXPECT_FALSE( advice.contains( QLatin1String("README") ) ) << advice.toStdString();
 
-            // with Mesa in bin\mesa (and its licences, which aren't DLLs)
-            ASSERT_TRUE( dir.mkpath( QLatin1String("bin/mesa") ) );
-            for (const QString& dll : mesa) {
-                touch( dir.filePath(QLatin1String("bin/mesa/") + dll) );
-            }
-            touch( dir.filePath( QLatin1String("bin/mesa/README.txt") ) );
-            advice = AppManagerPrivate::softwareOpenGLAdvice( tmp.path() );
-            if (installed) {
-                EXPECT_TRUE( advice.contains( QLatin1String("Setup.exe again and select the ") + componentName ) ) << advice.toStdString();
-            } else {
-                EXPECT_TRUE( advice.contains( QLatin1String("copy ") + mesa.join( QLatin1String(", ") ) + QLatin1String(" from the \"bin\\mesa\" folder") ) )
-                        << advice.toStdString();
-                EXPECT_FALSE( advice.contains(componentName) ) << advice.toStdString();
-            }
-            EXPECT_FALSE( advice.contains( QLatin1String("README") ) ) << advice.toStdString();
+        // opengl32.dll copied alone: name the DLLs that it still needs, and only those
+        touch( dir.filePath( QLatin1String("bin/opengl32.dll") ) );
+        QStringList needed = mesa;
+        needed.removeAll( QLatin1String("opengl32.dll") );
+        advice = AppManagerPrivate::softwareOpenGLAdvice( tmp.path() );
+        EXPECT_TRUE( advice.contains( QLatin1String("also copy ") + needed.join( QLatin1String(", ") ) + QLatin1String(" from") ) )
+                << advice.toStdString();
+        EXPECT_FALSE( advice.contains( QLatin1String("already uses") ) ) << advice.toStdString();
 
-            if (arm64) {
-                // opengl32.dll copied alone: name the DLL that it still needs
-                touch( dir.filePath( QLatin1String("bin/opengl32.dll") ) );
-                advice = AppManagerPrivate::softwareOpenGLAdvice( tmp.path() );
-                EXPECT_TRUE( advice.contains( QLatin1String("also copy libgallium_wgl.dll from") ) ) << advice.toStdString();
-                EXPECT_FALSE( advice.contains( QLatin1String("already uses") ) ) << advice.toStdString();
-            }
-
-            // the whole renderer in bin: it is in use, and the advice says how to go back to the graphics card
-            for (const QString& dll : mesa) {
-                touch( dir.filePath(QLatin1String("bin/") + dll) );
-            }
-            advice = AppManagerPrivate::softwareOpenGLAdvice( tmp.path() );
-            EXPECT_TRUE( advice.contains( QLatin1String("already uses its software OpenGL renderer") ) ) << advice.toStdString();
-            if (installed) {
-                EXPECT_TRUE( advice.contains( QLatin1String("Setup.exe again without the ") + componentName ) ) << advice.toStdString();
-            } else {
-                EXPECT_TRUE( advice.contains( QLatin1String("delete ") + mesa.join( QLatin1String(", ") ) + QLatin1String(" from its \"bin\" folder") ) )
-                        << advice.toStdString();
-            }
+        // the whole renderer in bin: it is in use, and the advice says how to go back to the graphics card
+        for (const QString& dll : mesa) {
+            touch( dir.filePath(QLatin1String("bin/") + dll) );
+        }
+        advice = AppManagerPrivate::softwareOpenGLAdvice( tmp.path() );
+        EXPECT_TRUE( advice.contains( QLatin1String("already uses its software OpenGL renderer") ) ) << advice.toStdString();
+        if (installed) {
+            EXPECT_TRUE( advice.contains( QLatin1String("Setup.exe again without the ") + componentName ) ) << advice.toStdString();
+        } else {
+            EXPECT_TRUE( advice.contains( QLatin1String("delete ") + mesa.join( QLatin1String(", ") ) + QLatin1String(" from its \"bin\" folder") ) )
+                    << advice.toStdString();
         }
     }
 }

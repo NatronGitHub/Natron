@@ -1,0 +1,112 @@
+# Maintainer: The Natron developers
+# Based on MSYS2's mingw-w64-sox-ng (Christoph Reiter)
+
+# SoX for openfx-arena's AudioCurve <https://github.com/NatronGitHub/openfx-arena>.
+# sox_ng, the maintained fork of SoX, instead of MSYS2's mingw-w64-sox (a 2019 git
+# snapshot of the unmaintained SoX 14.4.2, with unpatched CVEs such as
+# CVE-2026-111157) and of MSYS2's mingw-w64-sox-ng (an older sox_ng, installed
+# without the SoX names). --enable-replace installs the names that AudioCurve
+# uses: sox.h (sox_ng.h), sox.pc (sox_ng.pc, -lsox_ng) and sox.exe. The DLL is
+# libsox_ng-5.dll. Shared library only, as Natron bundles it. --without-ffmpeg: no
+# ffmpeg command run for the formats that libsox can't read (SoX 14.4.2 had none).
+# --without-opus: sox_ng's Opus reader (src/opus.c) is GPL 2.0 only, which the
+# installers, GPL 3.0 as a whole, can't include. The other optional parts are off
+# explicitly, as on Linux and macOS: no OpenMP, libltdl, libmagic, LADSPA, FFTW,
+# SpeexDSP, AMR, libdolbyb or libebur128, and no audio output driver but
+# waveaudio's (AudioCurve only reads files).
+# License: libsox_ng is LGPL-2.1-or-later, the sox command GPL-2.0-or-later
+# (src/opus.c, the only GPL-2.0-only file, is not built).
+# 0002-fix-missing-exports.patch: MSYS2's, exports the UTF-8 helpers that sox_ng.exe
+# uses from the DLL. (MSYS2's 0003 and 0004 patches are in sox_ng 14.9.0.1.)
+
+_realname=sox
+pkgbase="mingw-w64-natron_${_realname}"
+pkgname="${MINGW_PACKAGE_PREFIX}-natron_${_realname}"
+pkgver=14.9.0.1
+pkgrel=1
+pkgdesc="SoX (sox_ng), the Swiss Army Knife of sound processing utilities, for openfx-arena (mingw-w64)"
+arch=('any')
+mingw_arch=('ucrt64' 'clangarm64')
+url='https://codeberg.org/sox_ng/sox_ng'
+license=('spdx:LGPL-2.1-or-later AND GPL-2.0-or-later')
+depends=(
+  "${MINGW_PACKAGE_PREFIX}-cc-libs"
+  "${MINGW_PACKAGE_PREFIX}-flac"
+  "${MINGW_PACKAGE_PREFIX}-gsm"
+  "${MINGW_PACKAGE_PREFIX}-lame"
+  "${MINGW_PACKAGE_PREFIX}-libid3tag"
+  "${MINGW_PACKAGE_PREFIX}-libmad"
+  "${MINGW_PACKAGE_PREFIX}-libpng"
+  "${MINGW_PACKAGE_PREFIX}-libsndfile"
+  "${MINGW_PACKAGE_PREFIX}-libvorbis"
+  "${MINGW_PACKAGE_PREFIX}-twolame"
+  "${MINGW_PACKAGE_PREFIX}-wavpack"
+)
+makedepends=(
+  'autoconf-archive'
+  "${MINGW_PACKAGE_PREFIX}-autotools"
+  "${MINGW_PACKAGE_PREFIX}-cc"
+  "${MINGW_PACKAGE_PREFIX}-pkgconf"
+)
+provides=("${MINGW_PACKAGE_PREFIX}-${_realname}")
+conflicts=("${MINGW_PACKAGE_PREFIX}-${_realname}"
+           "${MINGW_PACKAGE_PREFIX}-${_realname}-ng")
+source=(
+  "https://codeberg.org/sox_ng/sox_ng/releases/download/sox_ng-${pkgver}/sox_ng-${pkgver}.tar.gz"
+  '0002-fix-missing-exports.patch'
+)
+sha256sums=('0e17171b4a4963f431419c234ea81612bb4c5d2d44d934954abc0e4498d8863b'
+            '69a5f728e1e11046645a05af754bb928abd9bc991016a49035a5a28ae7c121ff')
+
+prepare() {
+  cd "sox_ng-${pkgver}"
+
+  patch -Np1 -i "${srcdir}/0002-fix-missing-exports.patch"
+
+  autoreconf -fi
+}
+
+build() {
+  # Silence format warnings originating from usage of PRIu64 and PRIuPTR within lsx_warn, lsx_debug and lsx_fail
+  export CFLAGS="${CFLAGS} -Wno-format"
+
+  export lt_cv_deplibs_check_method='pass_all'
+
+  mkdir -p "${srcdir}/build-${MSYSTEM}" && cd "${srcdir}/build-${MSYSTEM}"
+
+  "../sox_ng-${pkgver}/configure" \
+    --prefix="${MINGW_PREFIX}" \
+    --build="${MINGW_CHOST}" \
+    --host="${MINGW_CHOST}" \
+    --enable-shared \
+    --disable-static \
+    --enable-replace \
+    --without-opus \
+    --without-ffmpeg \
+    --disable-openmp \
+    --without-libltdl \
+    --without-magic \
+    --without-ladspa \
+    --without-fftw \
+    --without-speexdsp \
+    --without-amrwb \
+    --without-amrnb \
+    --without-dolbyb \
+    --without-ebur128 \
+    --without-alsa \
+    --without-ao \
+    --without-pulseaudio \
+    --without-sndio \
+    --without-oss \
+    --without-sunaudio \
+    --with-distro='Natron MINGW-packages'
+
+  make -j1
+}
+
+package() {
+  cd "${srcdir}/build-${MSYSTEM}"
+  make DESTDIR="${pkgdir}" install
+
+  install -Dm644 "${srcdir}/sox_ng-${pkgver}/COPYING" "${pkgdir}${MINGW_PREFIX}/share/licenses/${_realname}/COPYING"
+}

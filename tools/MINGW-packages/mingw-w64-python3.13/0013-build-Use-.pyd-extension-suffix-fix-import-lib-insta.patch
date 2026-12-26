@@ -1,0 +1,40 @@
+From 9d967c730ffda0be75d99d8517e49993f9d46a2a Mon Sep 17 00:00:00 2001
+From: Christoph Reiter <reiter.christoph@gmail.com>
+Date: Tue, 6 Jan 2026 13:00:33 +0100
+Subject: [PATCH 013/N] build: Use .pyd extension suffix + fix import lib
+ install location
+
+---
+ Makefile.pre.in | 4 ++--
+ configure.ac    | 3 +++
+ 2 files changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/Makefile.pre.in b/Makefile.pre.in
+index 517dad1..515cb8c 100644
+--- a/Makefile.pre.in
++++ b/Makefile.pre.in
+@@ -2708,8 +2708,8 @@ libainstall: all scripts
+ 	@if test "$(STATIC_LIBPYTHON)" = 1; then \
+ 		if test -d $(LIBRARY); then :; else \
+ 			if test "$(PYTHONFRAMEWORKDIR)" = no-framework; then \
+-				if test "$(SHLIB_SUFFIX)" = .dll; then \
+-					$(INSTALL_DATA) $(LDLIBRARY) $(DESTDIR)$(LIBPL) ; \
++				if test "$(SHLIB_SUFFIX)" = .dll -o "$(SHLIB_SUFFIX)" = .pyd; then \
++					$(INSTALL_DATA) $(LDLIBRARY) $(DESTDIR)$(LIBDIR) ; \
+ 				else \
+ 					$(INSTALL_DATA) $(LIBRARY) $(DESTDIR)$(LIBPL)/$(LIBRARY) ; \
+ 				fi; \
+diff --git a/configure.ac b/configure.ac
+index ff8f90e..c646cf4 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -3552,6 +3552,9 @@ if test -z "$SHLIB_SUFFIX"; then
+ 	CYGWIN*)   SHLIB_SUFFIX=.dll;;
+ 	*)	   SHLIB_SUFFIX=.so;;
+ 	esac
++	case $host_os in
++	mingw*)    SHLIB_SUFFIX=.pyd;;
++	esac
+ fi
+ AC_MSG_RESULT([$SHLIB_SUFFIX])
+ 

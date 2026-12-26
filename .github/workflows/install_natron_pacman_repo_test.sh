@@ -119,4 +119,85 @@ rm -rf "$tmp/serve"
 serve me/Natron good.zip "$(sha "$tmp/zip/good.zip")"
 check "the fork's zip first" 0 "Fetched $zip from https://github.com/me/Natron"
 
+
+# the overrides of each flavour (the real natron_repo_common.sh: definitions only)
+overrides() {
+    # shellcheck source=tools/MINGW-packages/natron_repo_common.sh
+    (export SDK_FLAVOUR=$1; source "$(dirname "$script")/../../tools/MINGW-packages/natron_repo_common.sh"; natron_repo_overrides | paste -sd' ' -)
+}
+for t in "qt5|freetype qt5-base libultrahdr x265 natron_boost-libs natron_boost openjpeg2 libsndfile librsvg" "|freetype qt5-base libultrahdr x265 natron_boost-libs natron_boost openjpeg2 libsndfile librsvg" "qt6|freetype libultrahdr x265 natron_boost-libs natron_boost openjpeg2 libsndfile librsvg"; do
+    f=${t%%|*} want=${t#*|}
+    got=$(overrides "$f")
+    if [ "$got" = "$want" ]; then
+        echo "PASS the overrides of flavour ${f:-(default)}"
+    else
+        echo "FAIL the overrides of flavour ${f:-(default)}: $got, expected $want"; failed=1
+    fi
+done
+
+# natron_repo_install_overrides with a stub pacman: [natron] has natron_boost-libs and natron_boost,
+# which conflict with MSYS2's boost-libs and boost; MSYS2's installed packages they conflict with are
+# removed first (-Rdd), -libs first, and nothing is removed once Natron's are installed (pacman -Qq
+# then names the package that provides the name). A package other than Natron's and MSYS2's boost
+# that requires MSYS2's boost-libs or boost (a program built against MSYS2's Boost) stops it before
+# any removal, of either package: every override is checked first. The fields are read in the C
+# locale.
+# install_overrides INSTALLED: the pacman commands that change something and the errors, ";"-separated
+# (INSTALLED: msys2, msys2+deps: with Natron's old natron-build-deps-common, msys2+inkscape: a
+# package requires boost-libs, msys2+cgal: a package requires only boost, natron or none)
+install_overrides() {
+    (
+        P=mingw-w64-ucrt-x86_64
+        export MINGW_PACKAGE_PREFIX=$P MSYSTEM=UCRT64
+        INSTALLED=$1
+        # shellcheck source=tools/MINGW-packages/natron_repo_common.sh
+        source "$(dirname "$script")/../../tools/MINGW-packages/natron_repo_common.sh"
+        # shellcheck disable=SC2329 # called by natron_repo_install_overrides
+        pacman() {
+            case "$1 $2" in
+                "-Sl natron") printf 'natron %s 1.91.0-1\n' "$P-natron_boost-libs" "$P-natron_boost" ;;
+                "-Sl ucrt64") printf 'ucrt64 %s 1.93.0-2\n' "$P-boost-libs" "$P-boost" ;;
+                "-Si natron/$P-natron_boost-libs"|"-Si natron/$P-natron_boost")
+                    [ "${LC_ALL:-}" = C ] || { echo "Conflits avec : $P-${2#"natron/$P-natron_"}"; return 0; }
+                    echo "Conflicts With  : $P-${2#"natron/$P-natron_"}" ;;
+                "-Qi $P-boost-libs")
+                    [ "${LC_ALL:-}" = C ] || return 1
+                    case "$INSTALLED" in
+                        msys2+inkscape) printf 'Required By     : %s\n                  %s\n' "$P-boost" "$P-inkscape" ;;
+                        msys2+deps) printf 'Required By     : %s  %s\n' "$P-boost" "$P-natron-build-deps-common" ;;
+                        *) echo "Required By     : $P-boost" ;;
+                    esac
+                    echo "Optional For    : None" ;;
+                "-Qi $P-boost")
+                    [ "${LC_ALL:-}" = C ] || return 1
+                    case "$INSTALLED" in
+                        msys2+cgal) echo "Required By     : $P-cgal" ;;
+                        *) echo "Required By     : None" ;;
+                    esac ;;
+                "-Qq $P-boost"|"-Qq $P-boost-libs")
+                    case "$INSTALLED" in
+                        natron) echo "$P-natron_${2#"$P"-}" ;;
+                        msys2*) echo "$2" ;;
+                        *) return 1 ;;
+                    esac ;;
+                "-Rdd "*|"-S --needed") echo "pacman $*" ;;
+                *) return 1 ;;
+            esac
+        }
+        natron_repo_install_overrides || echo "returned $?"
+    ) 2>&1 | grep -e '^pacman ' -e '^::error::' -e '^returned' | sed -e "s/mingw-w64-ucrt-x86_64-//g" -e 's/^::error::.*/error/' | paste -sd';' -
+}
+want="pacman -Rdd --noconfirm boost-libs;pacman -S --needed --noconfirm natron/natron_boost-libs;pacman -Rdd --noconfirm boost;pacman -S --needed --noconfirm natron/natron_boost"
+for t in "msys2|$want" "msys2+deps|$want" "msys2+inkscape|error;returned 1" "msys2+cgal|error;returned 1" \
+         "natron|pacman -S --needed --noconfirm natron/natron_boost-libs;pacman -S --needed --noconfirm natron/natron_boost" \
+         "none|pacman -S --needed --noconfirm natron/natron_boost-libs;pacman -S --needed --noconfirm natron/natron_boost"; do
+    i=${t%%|*} want=${t#*|}
+    got=$(install_overrides "$i")
+    if [ "$got" = "$want" ]; then
+        echo "PASS the overrides replace MSYS2's Boost (installed: $i)"
+    else
+        echo "FAIL the overrides replace MSYS2's Boost (installed: $i): $got, expected $want"; failed=1
+    fi
+done
+
 exit "$failed"
