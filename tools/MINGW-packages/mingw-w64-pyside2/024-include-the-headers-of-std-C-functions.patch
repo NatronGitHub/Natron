@@ -1,0 +1,30 @@
+libshiboken and shiboken2: include the headers of the std:: C functions they call
+
+pep384impl.cpp calls std::atoi() with only <stdlib.h>, and cppgenerator.cpp
+std::isdigit() without <cctype>: libc++ (MSYS2's CLANGARM64) puts neither
+in namespace std through the headers they include ("no member named 'atoi'
+in namespace 'std'"). pyside-setup 33fcaccaf3ab ("libshiboken: Fix some
+clang analzyer warnings", 6.x) includes <cstdlib> in pep384impl.cpp the
+same way; upstream's cppgenerator.cpp still relies on a transitive
+<cctype>.
+
+--- a/sources/shiboken2/libshiboken/pep384impl.cpp
++++ b/sources/shiboken2/libshiboken/pep384impl.cpp
+@@ -42,6 +42,7 @@
+ #include "sbkstaticstrings.h"
+ #include "sbkstaticstrings_p.h"
+ #include <stdlib.h>
++#include <cstdlib>
+ 
+ 
+ extern "C"
+--- a/sources/shiboken2/generator/shiboken2/cppgenerator.cpp
++++ b/sources/shiboken2/generator/shiboken2/cppgenerator.cpp
+@@ -46,6 +46,7 @@
+ #include <QMetaType>
+ 
+ #include <algorithm>
++#include <cctype>
+ #include <cstring>
+ 
+ static const char CPP_ARG0[] = "cppArg0";
