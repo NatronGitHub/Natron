@@ -179,6 +179,8 @@ CLANG_DIAG_ON(uninitialized)
 #define kRotoBrushSpacingParamLabel "Brush Spacing"
 #define kRotoBrushSpacingParamHint "Spacing between stamps of the paint brush, as a fraction of the brush size: 1 for " \
     "stamps that touch, more for stamps apart."
+// the reference host's default spacing: a dab every 1/20 of the brush size
+#define kRotoBrushSpacingParamDefault 0.05
 
 #define kRotoBrushHardnessParam "brushHardness"
 #define kRotoBrushHardnessParamLabel "Brush Hardness"
@@ -1155,7 +1157,7 @@ public:
         brushSpacing->setName(kRotoBrushSpacingParam);
         brushSpacing->setHintToolTip( tr(kRotoBrushSpacingParamHint) );
         brushSpacing->populate();
-        brushSpacing->setDefaultValue(0.1);
+        brushSpacing->setDefaultValue(kRotoBrushSpacingParamDefault);
         brushSpacing->setMinimum(0);
         // above 1, the dabs are apart (a dotted stroke), as in the reference host: only the slider stops at 1
         brushSpacing->setDisplayMaximum(1);
@@ -1945,7 +1947,7 @@ public:
             KnobDoublePtr brushSpacing = AppManager::createKnob<KnobDouble>(effect.get(), tr(kRotoBrushSpacingParamLabel), 1, true);
             brushSpacing->setName(kRotoBrushSpacingParam);
             brushSpacing->setHintToolTip( tr(kRotoBrushSpacingParamHint) );
-            brushSpacing->setDefaultValue(0.1);
+            brushSpacing->setDefaultValue(kRotoBrushSpacingParamDefault);
             brushSpacing->setMinimum(0.);
             // the knob of the selected strokes: no maximum either, as the strokes' own (above)
             brushSpacing->setDisplayMaximum(1.);

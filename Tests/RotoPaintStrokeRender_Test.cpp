@@ -710,6 +710,7 @@ TEST_F(RotoPaintStrokeRenderTest, SoftStrokeMatchesReferenceHost)
     ASSERT_TRUE( bool(background) );
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 12., line(20., 50., 80., 50.));
     ASSERT_TRUE( bool(stroke) );
+    stroke->getBrushSpacingKnob()->setValue(0.1); // the spacing of the reference render (as refgen.py's)
     stroke->getBrushHardnessKnob()->setValue(0.5);
     const ImagePtr image = renderAt(_rotoPaint, 1.);
     const double reference[] = { 0.104, 0.195, 0.828, 0.999, 1., 1., 1., 1., 0.999, 0.828, 0.195, 0.104 };
@@ -727,6 +728,7 @@ TEST_F(RotoPaintStrokeRenderTest, LastDabOnTheEndOfTheStroke)
     ASSERT_TRUE( bool(background) );
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 24., line(20., 50., 80., 50.));
     ASSERT_TRUE( bool(stroke) );
+    stroke->getBrushSpacingKnob()->setValue(0.1); // the spacing of the reference render (as refgen.py's)
     ImagePtr image = renderAt(_rotoPaint, 1.);
     EXPECT_NEAR(1., redAt(image, 90, 50), 1e-6);
     EXPECT_NEAR(0.55, redAt(image, 91, 50), 1e-6); // the reference host's render: 0.550
@@ -734,6 +736,35 @@ TEST_F(RotoPaintStrokeRenderTest, LastDabOnTheEndOfTheStroke)
 
     stroke->getNatron25BrushKnob()->setValue(true);
     EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 1.), 90, 50), 1e-6) << "the Natron 2.5 brush";
+}
+
+// The default brush spacing is the reference host's, 0.05 of the brush size (measured black-box: a new stroke's spacing
+// and the node's Brush Spacing read 0.05), on the stroke and on the RotoPaint node; it was 0.1. A hard stroke of size 20
+// from x = 20 to x = 79.4 has its dabs 1 px apart, its last one at x = 79, and its edge at x = 88.5, as the reference
+// host's, which covers pixel 88 by half. Every 2 px (0.1), the last dab is at x = 78, the edge at x = 87.5. (At x =
+// 78.6 both spacings end with a dab at x = 78, in Natron and in the reference host, whose edge is at x = 87.5 there.)
+TEST_F(RotoPaintStrokeRenderTest, DefaultSpacingIsTheReferenceHosts)
+{
+    NodePtr background = makeBackground(kDarkBackground);
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 20., line(20., 50., 79.4, 50.));
+    ASSERT_TRUE( bool(stroke) );
+    EXPECT_EQ( 0.05, stroke->getBrushSpacingKnob()->getValue() );
+    KnobDoublePtr nodeSpacing = std::dynamic_pointer_cast<KnobDouble>( _rotoPaint->getKnobByName("brushSpacing") );
+    ASSERT_TRUE( bool(nodeSpacing) );
+    EXPECT_EQ( 0.05, nodeSpacing->getDefaultValue(0) );
+    // the edge: x = 80 plus the painted fraction of the pixels from 80 on
+    const auto edge = [](const ImagePtr & image) {
+        double x = 80.;
+        for (int i = 80; i < 100; ++i) {
+            x += (redAt(image, i, 50) - kDark) / (1. - kDark);
+        }
+
+        return x;
+    };
+    EXPECT_NEAR(88.5, edge( renderAt(_rotoPaint, 1.) ), 0.1);
+    stroke->getBrushSpacingKnob()->setValue(0.1);
+    EXPECT_NEAR(87.5, edge( renderAt(_rotoPaint, 1.) ), 0.1) << "a spacing of 0.1";
 }
 
 // #2330: a hard stroke of size 12 from x = 20 to x = 80 with a spacing of 2: its dabs are 24 px apart, at x = 20, 44
@@ -789,6 +820,7 @@ TEST_F(RotoPaintStrokeRenderTest, PressureOnSizeKeepsTheSpacing)
     }
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 20., points, pressures);
     ASSERT_TRUE( bool(stroke) );
+    stroke->getBrushSpacingKnob()->setValue(0.1); // the spacing of the reference render (as refgen.py's)
     stroke->getPressureSizeKnob()->setValue(true);
     stroke->getPressureOpacityKnob()->setValue(true);
     const ImagePtr image = renderAt(_rotoPaint, 1.);
@@ -810,6 +842,7 @@ TEST_F(RotoPaintStrokeRenderTest, VisiblePortionAlongTheLength)
     ASSERT_TRUE( bool(background) );
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 12., line(20., 50., 80., 50.));
     ASSERT_TRUE( bool(stroke) );
+    stroke->getBrushSpacingKnob()->setValue(0.1); // the spacing of the reference render (as refgen.py's)
     KnobDoublePtr visiblePortion = stroke->getBrushVisiblePortionKnob();
     visiblePortion->setValue(0.25, ViewSpec::all(), 0);
     visiblePortion->setValue(0.75, ViewSpec::all(), 1);

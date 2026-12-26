@@ -899,10 +899,6 @@ RotoDrawableItem::createNodes(bool connectNodes)
             setBlurBoundary( *_imp->effectNode, _imp->natron25Brush->getValue() );
         } else if (type == eRotoStrokeTypeSharpen) {
             setSharpenParams( *_imp->effectNode, *isStroke->getBrushEffectKnob() );
-        } else if (type == eRotoStrokeTypeSmear) {
-            KnobDoublePtr spacingKnob = isStroke->getBrushSpacingKnob();
-            assert(spacingKnob);
-            spacingKnob->setValue(0.05);
         }
 
         setNodesThreadSafetyForRotopainting();
