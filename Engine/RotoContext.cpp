@@ -5795,7 +5795,11 @@ RotoContextPrivate::renderInternalShape(double time,
     Transform::Point3D initCp;
     (*point)->getPositionAtTime(false, time, ViewIdx(0), &initCp.x, &initCp.y);
     initCp.z = 1.;
-    initCp = Transform::matApply(transform, initCp);
+    // the fill goes through the Euclidean images of the control points, as the feather does (bezierSegmentEval(),
+    // #1943); the caller checked that they have one (Bezier::hasFiniteImageAtTime())
+    if ( !Transform::mapPoint(transform, &initCp) ) {
+        return;
+    }
 
     adjustToPointToScale(mipmapLevel, initCp.x, initCp.y);
 
@@ -5814,9 +5818,11 @@ RotoContextPrivate::renderInternalShape(double time,
         (*nextPoint)->getPositionAtTime(false, time, ViewIdx(0), &next.x, &next.y);
         next.z = 1;
 
-        right = Transform::matApply(transform, right);
-        nextLeft = Transform::matApply(transform, nextLeft);
-        next = Transform::matApply(transform, next);
+        if ( !Transform::mapPoint(transform, &right) || !Transform::mapPoint(transform, &nextLeft) || !Transform::mapPoint(transform, &next) ) {
+            cairo_new_path(cr);
+
+            return;
+        }
 
         adjustToPointToScale(mipmapLevel, right.x, right.y);
         adjustToPointToScale(mipmapLevel, next.x, next.y);

@@ -216,8 +216,10 @@ RotoPaintInteract::drawSelectedCp(double time,
     leftDeriv.z = rightDeriv.z = 1.;
     cp->getLeftBezierPointAtTime(true, time, ViewIdx(0), &leftDeriv.x, &leftDeriv.y);
     cp->getRightBezierPointAtTime(true, time, ViewIdx(0), &rightDeriv.x, &rightDeriv.y);
-    leftDeriv = Transform::matApply(transform, leftDeriv);
-    rightDeriv = Transform::matApply(transform, rightDeriv);
+    // the tangents where the shape is drawn, with the perspective divides (#1943)
+    if ( !Transform::mapPoint(transform, &leftDeriv) || !Transform::mapPoint(transform, &rightDeriv) ) {
+        return;
+    }
 
     bool drawLeftHandle = leftDeriv.x != x || leftDeriv.y != y;
     bool drawRightHandle = rightDeriv.y != x || rightDeriv.y != y;
@@ -1648,6 +1650,11 @@ RotoPaintInteract::isNearbyFeatherBar(double time,
            hence in this loop we compute the polygon for each bezier.
          */
 
+        // a shape that crosses the line at infinity of its perspective transform draws nothing, and has nothing to
+        // hit (#1943)
+        if ( !isBezier->hasFiniteImageAtTime(true, time) ) {
+            continue;
+        }
         Transform::Matrix3x3 transform;
         isBezier->getTransformAtTime(time, &transform);
 
@@ -1671,10 +1678,22 @@ RotoPaintInteract::isNearbyFeatherBar(double time,
             --prevF;
         }
         bool isClockWiseOriented = isBezier->isFeatherPolygonClockwiseOriented(true, time);
+        // the feather points of the next control point
+        const auto nextFeatherPoints = [&]() {
+            if ( itF != fps.end() ) {
+                ++itF;
+            }
+            if ( nextF != fps.end() ) {
+                ++nextF;
+            }
+            if ( prevF != fps.end() ) {
+                ++prevF;
+            }
+        };
 
         for (std::list<BezierCPPtr>::const_iterator itCp = cps.begin();
              itCp != cps.end();
-             ++itCp) {
+             ++itCp, nextFeatherPoints()) {
             if ( prevF == fps.end() ) {
                 prevF = fps.begin();
             }
@@ -1691,8 +1710,9 @@ RotoPaintInteract::isNearbyFeatherBar(double time,
             (*itCp)->getPositionAtTime(true, time, ViewIdx(0), &controlPoint.x, &controlPoint.y);
             (*itF)->getPositionAtTime(true, time, ViewIdx(0), &featherPoint.x, &featherPoint.y);
 
-            controlPoint = Transform::matApply(transform, controlPoint);
-            featherPoint = Transform::matApply(transform, featherPoint);
+            if ( !Transform::mapPoint(transform, &controlPoint) || !Transform::mapPoint(transform, &featherPoint) ) {
+                continue; // no image, nothing to hit (#1943)
+            }
             {
                 Point cp, fp;
                 cp.x = controlPoint.x;
@@ -1737,18 +1757,6 @@ RotoPaintInteract::isNearbyFeatherBar(double time,
                         return std::make_pair(*itCp, *itF);
                     }
                 }
-            }
-
-            // increment for next iteration
-            // ++itF, ++nextF, ++prevF
-            if ( itF != fps.end() ) {
-                ++itF;
-            }
-            if ( nextF != fps.end() ) {
-                ++nextF;
-            }
-            if ( prevF != fps.end() ) {
-                ++prevF;
             }
         } // for(itCp)
     }

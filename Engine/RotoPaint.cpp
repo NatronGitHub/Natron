@@ -2085,7 +2085,9 @@ RotoPaint::drawOverlay(double time,
                 }
 
 
-                if (selected && !locked) {
+                // a shape that crosses the line at infinity of its perspective transform draws nothing: nor do its
+                // points, which can't be picked either (#1943)
+                if ( selected && !locked && isBezier->hasFiniteImageAtTime(true, time) ) {
                     Transform::Matrix3x3 transform;
                     isBezier->getTransformAtTime(time, &transform);
 
@@ -2130,8 +2132,20 @@ RotoPaint::drawOverlay(double time,
                         (*itF)->getPositionAtTime(true, time,  ViewIdx(0), &pF.x, &pF.y);
                         pF.z = 1.;
 
-                        p = Transform::matApply(transform, p);
-                        pF = Transform::matApply(transform, pF);
+                        // where the shape is drawn, with the perspective divides (#1943); a point without an image is
+                        // not drawn
+                        if ( !Transform::mapPoint(transform, &p) || !Transform::mapPoint(transform, &pF) ) {
+                            if ( itF != featherPts.end() ) {
+                                ++itF;
+                            }
+                            if ( nextCp != cps.end() ) {
+                                ++nextCp;
+                            }
+                            if ( prevCp != cps.end() ) {
+                                ++prevCp;
+                            }
+                            continue;
+                        }
 
                         x = p.x;
                         y = p.y;

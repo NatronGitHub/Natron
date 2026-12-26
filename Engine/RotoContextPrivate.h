@@ -586,7 +586,9 @@ struct BezierPrivate
             Transform::Point3D p;
             p.z = 1;
             (*it)->getPositionAtTime(true, time, view, &p.x, &p.y);
-            p = Transform::matApply(transform, p);
+            if ( !Transform::mapPoint(transform, &p) ) {
+                continue; // no image, nothing to hit (#1943)
+            }
             if ( ( p.x >= (x - acceptance) ) && ( p.x <= (x + acceptance) ) && ( p.y >= (y - acceptance) ) && ( p.y <= (y + acceptance) ) ) {
                 *index = i;
 
@@ -612,7 +614,9 @@ struct BezierPrivate
             Transform::Point3D p;
             p.z = 1;
             (*it)->getPositionAtTime(true, time, view, &p.x, &p.y);
-            p = Transform::matApply(transform, p);
+            if ( !Transform::mapPoint(transform, &p) ) {
+                continue; // no image, nothing to hit (#1943)
+            }
             if ( ( p.x >= (x - acceptance) ) && ( p.x <= (x + acceptance) ) && ( p.y >= (y - acceptance) ) && ( p.y <= (y + acceptance) ) ) {
                 *index = i;
 

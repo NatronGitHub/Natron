@@ -885,10 +885,11 @@ bezierSegmentMeetsPoint(bool useGuiCurves,
     last.getPositionAtTime(useGuiCurves, time, view, &p3.x, &p3.y);
     last.getLeftBezierPointAtTime(useGuiCurves, time, view, &p2.x, &p2.y);
 
-    p0 = Transform::matApply(transform, p0);
-    p1 = Transform::matApply(transform, p1);
-    p2 = Transform::matApply(transform, p2);
-    p3 = Transform::matApply(transform, p3);
+    // the segment is evaluated as bezierSegmentEval() does, from the Euclidean images of its control points (#1943)
+    if ( !Transform::mapPoint(transform, &p0) || !Transform::mapPoint(transform, &p1) ||
+         !Transform::mapPoint(transform, &p2) || !Transform::mapPoint(transform, &p3) ) {
+        return false;
+    }
 
     ///Use the control polygon to approximate segment length
     double length = ( std::sqrt( (p1.x - p0.x) * (p1.x - p0.x) + (p1.y - p0.y) * (p1.y - p0.y) ) +
@@ -950,7 +951,9 @@ isPointCloseTo(bool useGuiCurves,
 
     pos.z = 1;
     p.getPositionAtTime(useGuiCurves, time, view, &pos.x, &pos.y);
-    pos = Transform::matApply(transform, pos);
+    if ( !Transform::mapPoint(transform, &pos) ) {
+        return false;
+    }
     if ( ( pos.x >= (x - acceptance) ) && ( pos.x <= (x + acceptance) ) && ( pos.y >= (y - acceptance) ) && ( pos.y <= (y + acceptance) ) ) {
         return true;
     }
@@ -1432,6 +1435,11 @@ Bezier::isPointOnCurve(double x,
     assert( QThread::currentThread() == qApp->thread() );
 
     double time = getContext()->getTimelineCurrentTime();
+    // a shape that crosses the line at infinity of its perspective transform draws nothing, and has nothing to hit
+    // (#1943)
+    if ( !hasFiniteImageAtTime(true, time) ) {
+        return -1;
+    }
     Transform::Matrix3x3 transform;
     getTransformAtTime(time, &transform);
 
@@ -1564,6 +1572,32 @@ Bezier::removeControlPointByIndex(int index)
     Q_EMIT controlPointRemoved();
 }
 
+// Moves a point and its tangents by (dx, dy) where the shape's transform trans (of inverse invTrans) sends them, with
+// the perspective divides (Transform::movePointThrough(), #1943). Returns false, and nothing moves, if one of them has
+// no Euclidean image.
+static bool
+movePointAndTangentsThrough(const Transform::Matrix3x3& trans,
+                            const Transform::Matrix3x3& invTrans,
+                            double dx,
+                            double dy,
+                            Transform::Point3D* p,
+                            Transform::Point3D* left,
+                            Transform::Point3D* right)
+{
+    Transform::Point3D q[3] = { *p, *left, *right };
+
+    for (Transform::Point3D& r : q) {
+        if ( !Transform::movePointThrough(trans, invTrans, dx, dy, &r) ) {
+            return false;
+        }
+    }
+    *p = q[0];
+    *left = q[1];
+    *right = q[2];
+
+    return true;
+}
+
 void
 Bezier::movePointByIndexInternal(bool useGuiCurve,
                                  int index,
@@ -1581,7 +1615,13 @@ Bezier::movePointByIndexInternal(bool useGuiCurve,
     bool keySet = false;
     Transform::Matrix3x3 trans, invTrans;
     getTransformAtTime(time, &trans);
-    invTrans = Transform::matInverse(trans);
+    // a shape that crosses the line at infinity of its perspective transform, or that its transform flattens (no
+    // inverse), can't be edited where it is drawn (#1943)
+    const double det = Transform::matDeterminant(trans);
+    if ( (det == 0.) || !hasFiniteImageAtTime(useGuiCurve, time) ) {
+        return;
+    }
+    invTrans = Transform::matInverse(trans, det);
 
     {
         QMutexLocker l(&itemMutex);
@@ -1590,6 +1630,7 @@ Bezier::movePointByIndexInternal(bool useGuiCurve,
 
         BezierCPPtr cp;
         bool isOnKeyframe = false;
+        bool moved = false; // whether the point and its tangents have an image, moved by (dx, dy)
         if (!onlyFeather) {
             BezierCPs::iterator it = _imp->points.begin();
             if ( (index < 0) || ( index >= (int)_imp->points.size() ) ) {
@@ -1602,22 +1643,14 @@ Bezier::movePointByIndexInternal(bool useGuiCurve,
             isOnKeyframe |= cp->getLeftBezierPointAtTime(useGuiCurve, time, ViewIdx(0), &left.x, &left.y);
             cp->getRightBezierPointAtTime(useGuiCurve, time, ViewIdx(0), &right.x, &right.y);
 
-            p = Transform::matApply(trans, p);
-            left = Transform::matApply(trans, left);
-            right = Transform::matApply(trans, right);
-
-            p.x += dx;
-            p.y += dy;
-            left.x += dx;
-            left.y += dy;
-            right.x += dx;
-            right.y += dy;
+            moved = movePointAndTangentsThrough(trans, invTrans, dx, dy, &p, &left, &right);
         }
 
         bool useFeather = useFeatherPoints();
         Transform::Point3D pF, leftF, rightF;
         pF.z = leftF.z = rightF.z = 1;
         BezierCPPtr fp;
+        bool movedF = false;
         if (useFeather) {
             BezierCPs::iterator itF = _imp->featherPoints.begin();
             std::advance(itF, index);
@@ -1627,26 +1660,13 @@ Bezier::movePointByIndexInternal(bool useGuiCurve,
             isOnKeyframe |= fp->getLeftBezierPointAtTime(useGuiCurve, time, ViewIdx(0), &leftF.x, &leftF.y);
             fp->getRightBezierPointAtTime(useGuiCurve, time, ViewIdx(0), &rightF.x, &rightF.y);
 
-            pF = Transform::matApply(trans, pF);
-            rightF = Transform::matApply(trans, rightF);
-            leftF = Transform::matApply(trans, leftF);
-
-            pF.x += dx;
-            pF.y += dy;
-            leftF.x += dx;
-            leftF.y += dy;
-            rightF.x += dx;
-            rightF.y += dy;
+            movedF = movePointAndTangentsThrough(trans, invTrans, dx, dy, &pF, &leftF, &rightF);
         }
 
         bool moveFeather = ( fLinkEnabled || ( useFeather && fp && cp->equalsAtTime(useGuiCurve, time, ViewIdx(0), *fp) ) );
 
 
-        if ( !onlyFeather && (autoKeying || isOnKeyframe) ) {
-            p = Transform::matApply(invTrans, p);
-            right = Transform::matApply(invTrans, right);
-            left = Transform::matApply(invTrans, left);
-
+        if ( !onlyFeather && moved && (autoKeying || isOnKeyframe) ) {
             assert(cp);
             cp->setPositionAtTime(useGuiCurve, time, p.x, p.y );
             cp->setLeftBezierPointAtTime(useGuiCurve, time, left.x, left.y);
@@ -1656,13 +1676,9 @@ Bezier::movePointByIndexInternal(bool useGuiCurve,
             }
         }
 
-        if (moveFeather && useFeather) {
+        if (moveFeather && useFeather && movedF) {
             if (autoKeying || isOnKeyframe) {
                 assert(fp);
-
-                pF = Transform::matApply(invTrans, pF);
-                rightF = Transform::matApply(invTrans, rightF);
-                leftF = Transform::matApply(invTrans, leftF);
 
                 fp->setPositionAtTime(useGuiCurve, time, pF.x, pF.y);
                 fp->setLeftBezierPointAtTime(useGuiCurve, time, leftF.x, leftF.y);
@@ -1683,25 +1699,11 @@ Bezier::movePointByIndexInternal(bool useGuiCurve,
                     cp->getLeftBezierPointAtTime(useGuiCurve, *it2, ViewIdx(0), &left.x, &left.y);
                     cp->getRightBezierPointAtTime(useGuiCurve, *it2, ViewIdx(0), &right.x, &right.y);
 
-                    p = Transform::matApply(trans, p);
-                    left = Transform::matApply(trans, left);
-                    right = Transform::matApply(trans, right);
-
-                    p.x += dx;
-                    p.y += dy;
-                    left.x += dx;
-                    left.y += dy;
-                    right.x += dx;
-                    right.y += dy;
-
-                    p = Transform::matApply(invTrans, p);
-                    right = Transform::matApply(invTrans, right);
-                    left = Transform::matApply(invTrans, left);
-
-
-                    cp->setPositionAtTime(useGuiCurve, *it2, p.x, p.y );
-                    cp->setLeftBezierPointAtTime(useGuiCurve, *it2, left.x, left.y);
-                    cp->setRightBezierPointAtTime(useGuiCurve, *it2, right.x, right.y);
+                    if ( movePointAndTangentsThrough(trans, invTrans, dx, dy, &p, &left, &right) ) {
+                        cp->setPositionAtTime(useGuiCurve, *it2, p.x, p.y );
+                        cp->setLeftBezierPointAtTime(useGuiCurve, *it2, left.x, left.y);
+                        cp->setRightBezierPointAtTime(useGuiCurve, *it2, right.x, right.y);
+                    }
                 }
                 if (moveFeather && useFeather) {
                     assert(fp);
@@ -1709,25 +1711,11 @@ Bezier::movePointByIndexInternal(bool useGuiCurve,
                     fp->getLeftBezierPointAtTime(useGuiCurve, *it2, ViewIdx(0), &leftF.x, &leftF.y);
                     fp->getRightBezierPointAtTime(useGuiCurve, *it2, ViewIdx(0), &rightF.x, &rightF.y);
 
-                    pF = Transform::matApply(trans, pF);
-                    rightF = Transform::matApply(trans, rightF);
-                    leftF = Transform::matApply(trans, leftF);
-
-                    pF.x += dx;
-                    pF.y += dy;
-                    leftF.x += dx;
-                    leftF.y += dy;
-                    rightF.x += dx;
-                    rightF.y += dy;
-
-                    pF = Transform::matApply(invTrans, pF);
-                    rightF = Transform::matApply(invTrans, rightF);
-                    leftF = Transform::matApply(invTrans, leftF);
-
-
-                    fp->setPositionAtTime(useGuiCurve, *it2, pF.x, pF.y);
-                    fp->setLeftBezierPointAtTime(useGuiCurve, *it2, leftF.x, leftF.y);
-                    fp->setRightBezierPointAtTime(useGuiCurve, *it2, rightF.x, rightF.y);
+                    if ( movePointAndTangentsThrough(trans, invTrans, dx, dy, &pF, &leftF, &rightF) ) {
+                        fp->setPositionAtTime(useGuiCurve, *it2, pF.x, pF.y);
+                        fp->setLeftBezierPointAtTime(useGuiCurve, *it2, leftF.x, leftF.y);
+                        fp->setRightBezierPointAtTime(useGuiCurve, *it2, rightF.x, rightF.y);
+                    }
                 }
             }
         }
@@ -1757,9 +1745,8 @@ Bezier::setPointByIndexInternal(bool useGuiCurve,
     ///only called on the main-thread
     assert( QThread::currentThread() == qApp->thread() );
 
-    Transform::Matrix3x3 trans, invTrans;
+    Transform::Matrix3x3 trans;
     getTransformAtTime(time, &trans);
-    invTrans = Transform::matInverse(trans);
 
 
     double dx, dy;
@@ -1767,19 +1754,14 @@ Bezier::setPointByIndexInternal(bool useGuiCurve,
     {
         QMutexLocker l(&itemMutex);
         Transform::Point3D p(0., 0., 1.);
-        Transform::Point3D left(0., 0., 1.);
-        Transform::Point3D right(0., 0., 1.);
         BezierCPPtr cp;
         BezierCPs::const_iterator it = _imp->atIndex(index);
         assert( it != _imp->points.end() );
         cp = *it;
         cp->getPositionAtTime(useGuiCurve, time, ViewIdx(0), &p.x, &p.y);
-        cp->getLeftBezierPointAtTime(useGuiCurve, time, ViewIdx(0), &left.x, &left.y);
-        cp->getRightBezierPointAtTime(useGuiCurve, time, ViewIdx(0), &right.x, &right.y);
-
-        p = Transform::matApply(trans, p);
-        left = Transform::matApply(trans, left);
-        right = Transform::matApply(trans, right);
+        if ( !Transform::mapPoint(trans, &p) ) {
+            return; // the point has no image: it can't be moved to (x, y)
+        }
 
         dx = x - p.x;
         dy = y - p.y;
@@ -1856,9 +1838,15 @@ Bezier::moveBezierPointInternal(BezierCP* cpParam,
     bool rippleEdit = getContext()->isRippleEditEnabled();
     Transform::Matrix3x3 trans, invTrans;
     getTransformAtTime(time, &trans);
-    invTrans = Transform::matInverse(trans);
-
     bool useGuiCurve = !canSetInternalPoints();
+    // a shape that crosses the line at infinity of its perspective transform, or that its transform flattens (no
+    // inverse), can't be edited where it is drawn (#1943)
+    const double det = Transform::matDeterminant(trans);
+    if ( (det == 0.) || !hasFiniteImageAtTime(useGuiCurve, time) ) {
+        return;
+    }
+    invTrans = Transform::matInverse(trans, det);
+
     if (useGuiCurve) {
         _imp->setMustCopyGuiBezier(true);
     }
@@ -1896,11 +1884,9 @@ Bezier::moveBezierPointInternal(BezierCP* cpParam,
         left.z = right.z = 1;
         if (isLeft || moveBoth) {
             isOnKeyframe = (cp)->getLeftBezierPointAtTime(useGuiCurve, time, ViewIdx(0), &left.x, &left.y);
-            left = Transform::matApply(trans, left);
         }
         if (!isLeft || moveBoth) {
             isOnKeyframe = (cp)->getRightBezierPointAtTime(useGuiCurve, time, ViewIdx(0), &right.x, &right.y);
-            right = Transform::matApply(trans, right);
         }
 
         // Move the feather point if feather link is enabled
@@ -1910,7 +1896,6 @@ Bezier::moveBezierPointInternal(BezierCP* cpParam,
         if (useFeatherPoints() && fp) {
             if (isLeft || moveBoth) {
                 (fp)->getLeftBezierPointAtTime(useGuiCurve, time, ViewIdx(0), &leftF.x, &leftF.y);
-                leftF = Transform::matApply(trans, leftF);
 
                 // Move the feather point if it is identical to the control point
                 if ( (left.x == leftF.x) && (left.y == leftF.y) ) {
@@ -1919,7 +1904,6 @@ Bezier::moveBezierPointInternal(BezierCP* cpParam,
             }
             if (!isLeft || moveBoth) {
                 (fp)->getRightBezierPointAtTime(useGuiCurve, time, ViewIdx(0), &rightF.x, &rightF.y);
-                rightF = Transform::matApply(trans, rightF);
 
                 // Move the feather point if it is identical to the control point
                 if ( (right.x == rightF.x) && (right.y == rightF.y) ) {
@@ -1928,33 +1912,23 @@ Bezier::moveBezierPointInternal(BezierCP* cpParam,
             }
         }
 
+        // the tangents moved where the transform sends them, with the perspective divides (#1943); a tangent without
+        // an image stays where it is
         if (autoKeying || isOnKeyframe) {
             if (moveControlPoint) {
-                if (isLeft || moveBoth) {
-                    left.x += lx;
-                    left.y += ly;
-                    left = Transform::matApply(invTrans, left);
+                if ( (isLeft || moveBoth) && Transform::movePointThrough(trans, invTrans, lx, ly, &left) ) {
                     (cp)->setLeftBezierPointAtTime(useGuiCurve, time, left.x, left.y);
                 }
-                if (!isLeft || moveBoth) {
-                    right.x += rx;
-                    right.y += ry;
-                    right = Transform::matApply(invTrans, right);
+                if ( (!isLeft || moveBoth) && Transform::movePointThrough(trans, invTrans, rx, ry, &right) ) {
                     (cp)->setRightBezierPointAtTime(useGuiCurve, time, right.x, right.y);
                 }
                 (cp)->setBroken(breakTangents);
             }
             if ( moveFeather && useFeatherPoints() ) {
-                if (isLeft || moveBoth) {
-                    leftF.x += flx;
-                    leftF.y += fly;
-                    leftF = Transform::matApply(invTrans, leftF);
+                if ( (isLeft || moveBoth) && Transform::movePointThrough(trans, invTrans, flx, fly, &leftF) ) {
                     (fp)->setLeftBezierPointAtTime(useGuiCurve, time, leftF.x, leftF.y);
                 }
-                if (!isLeft || moveBoth) {
-                    rightF.x += frx;
-                    rightF.y += fry;
-                    rightF = Transform::matApply(invTrans, rightF);
+                if ( (!isLeft || moveBoth) && Transform::movePointThrough(trans, invTrans, frx, fry, &rightF) ) {
                     (fp)->setRightBezierPointAtTime(useGuiCurve, time, rightF.x, rightF.y);
                 }
                 (fp)->setBroken(breakTangents);
@@ -1967,31 +1941,19 @@ Bezier::moveBezierPointInternal(BezierCP* cpParam,
             ///move the static position if there is no keyframe, otherwise the
             ///curve would never be built
             if (moveControlPoint) {
-                if (isLeft || moveBoth) {
-                    left.x += lx;
-                    left.y += ly;
-                    left = Transform::matApply(invTrans, left);
+                if ( (isLeft || moveBoth) && Transform::movePointThrough(trans, invTrans, lx, ly, &left) ) {
                     (cp)->setLeftBezierStaticPosition(useGuiCurve, left.x, left.y);
                 }
-                if (!isLeft || moveBoth) {
-                    right.x += rx;
-                    right.y += ry;
-                    right = Transform::matApply(invTrans, right);
+                if ( (!isLeft || moveBoth) && Transform::movePointThrough(trans, invTrans, rx, ry, &right) ) {
                     (cp)->setRightBezierStaticPosition(useGuiCurve, right.x, right.y);
                 }
                 (cp)->setBroken(breakTangents);
             }
             if ( moveFeather && useFeatherPoints() ) {
-                if (isLeft || moveBoth) {
-                    leftF.x += flx;
-                    leftF.y += fly;
-                    leftF = Transform::matApply(invTrans, leftF);
+                if ( (isLeft || moveBoth) && Transform::movePointThrough(trans, invTrans, flx, fly, &leftF) ) {
                     (fp)->setLeftBezierStaticPosition(useGuiCurve, leftF.x, leftF.y);
                 }
-                if (!isLeft || moveBoth) {
-                    rightF.x += frx;
-                    rightF.y += fry;
-                    rightF = Transform::matApply(invTrans, rightF);
+                if ( (!isLeft || moveBoth) && Transform::movePointThrough(trans, invTrans, frx, fry, &rightF) ) {
                     (fp)->setRightBezierStaticPosition(useGuiCurve, rightF.x, rightF.y);
                 }
                 (fp)->setBroken(breakTangents);
@@ -2009,35 +1971,31 @@ Bezier::moveBezierPointInternal(BezierCP* cpParam,
                 if (isLeft || moveBoth) {
                     if (moveControlPoint) {
                         (cp)->getLeftBezierPointAtTime(useGuiCurve, *it2, ViewIdx(0), &left.x, &left.y);
-                        left = Transform::matApply(trans, left);
-                        left.x += lx; left.y += ly;
-                        left = Transform::matApply(invTrans, left);
-                        (cp)->setLeftBezierPointAtTime(useGuiCurve, *it2, left.x, left.y);
+                        if ( Transform::movePointThrough(trans, invTrans, lx, ly, &left) ) {
+                            (cp)->setLeftBezierPointAtTime(useGuiCurve, *it2, left.x, left.y);
+                        }
                         (cp)->setBroken(breakTangents);
                     }
                     if ( moveFeather && useFeatherPoints() ) {
                         (fp)->getLeftBezierPointAtTime(useGuiCurve, *it2, ViewIdx(0), &leftF.x, &leftF.y);
-                        leftF = Transform::matApply(trans, leftF);
-                        leftF.x += flx; leftF.y += fly;
-                        leftF = Transform::matApply(invTrans, leftF);
-                        (fp)->setLeftBezierPointAtTime(useGuiCurve, *it2, leftF.x, leftF.y);
+                        if ( Transform::movePointThrough(trans, invTrans, flx, fly, &leftF) ) {
+                            (fp)->setLeftBezierPointAtTime(useGuiCurve, *it2, leftF.x, leftF.y);
+                        }
                         (fp)->setBroken(breakTangents);
                     }
                 } else {
                     if (moveControlPoint) {
                         (cp)->getRightBezierPointAtTime(useGuiCurve, *it2, ViewIdx(0), &right.x, &right.y);
-                        right = Transform::matApply(trans, right);
-                        right.x += rx; right.y += ry;
-                        right = Transform::matApply(invTrans, right);
-                        (cp)->setRightBezierPointAtTime(useGuiCurve, *it2, right.x, right.y);
+                        if ( Transform::movePointThrough(trans, invTrans, rx, ry, &right) ) {
+                            (cp)->setRightBezierPointAtTime(useGuiCurve, *it2, right.x, right.y);
+                        }
                         (cp)->setBroken(breakTangents);
                     }
                     if ( moveFeather && useFeatherPoints() ) {
                         (fp)->getRightBezierPointAtTime(useGuiCurve, *it2, ViewIdx(0), &rightF.x, &rightF.y);
-                        rightF = Transform::matApply(trans, rightF);
-                        rightF.x += frx; rightF.y += fry;
-                        rightF = Transform::matApply(invTrans, rightF);
-                        (fp)->setRightBezierPointAtTime(useGuiCurve, *it2, rightF.x, rightF.y);
+                        if ( Transform::movePointThrough(trans, invTrans, frx, fry, &rightF) ) {
+                            (fp)->setRightBezierPointAtTime(useGuiCurve, *it2, rightF.x, rightF.y);
+                        }
                         (fp)->setBroken(breakTangents);
                     }
                 }
@@ -2385,6 +2343,10 @@ Bezier::smoothOrCuspPointAtIndex(bool isSmooth,
     bool autoKeying = getContext()->isAutoKeyingEnabled();
     bool rippleEdit = getContext()->isRippleEditEnabled();
     bool useGuiCurve = !canSetInternalPoints();
+    // a shape that crosses the line at infinity of its perspective transform can't be edited where it is drawn (#1943)
+    if ( !hasFiniteImageAtTime(useGuiCurve, time) ) {
+        return;
+    }
     if (useGuiCurve) {
         _imp->setMustCopyGuiBezier(true);
     }
@@ -3146,10 +3108,15 @@ Bezier::isNearbyControlPoint(double x,
     ///only called on the main-thread
     assert( QThread::currentThread() == qApp->thread() );
     double time = getContext()->getTimelineCurrentTime();
+    BezierCPPtr cp, fp;
+    // a shape that crosses the line at infinity of its perspective transform draws nothing, and has nothing to hit
+    // (#1943)
+    if ( !hasFiniteImageAtTime(true, time) ) {
+        return std::make_pair(cp, fp);
+    }
     Transform::Matrix3x3 transform;
     getTransformAtTime(time, &transform);
     QMutexLocker l(&itemMutex);
-    BezierCPPtr cp, fp;
 
     switch (pref) {
     case eControlPointSelectionPrefFeatherFirst: {
@@ -3379,10 +3346,15 @@ Bezier::leftDerivativeAtPoint(bool useGuiCurves,
     p1equalsP2 = p1.x == p2.x && p1.y == p2.y;
     p2equalsP3 = p2.x == p3.x && p2.y == p3.y;
 
-    p0 = Transform::matApply(transform, p0);
-    p1 = Transform::matApply(transform, p1);
-    p2 = Transform::matApply(transform, p2);
-    p3 = Transform::matApply(transform, p3);
+    // the derivative of the segment as bezierSegmentEval() evaluates it, from the Euclidean images of its control
+    // points (#1943); none if one has no image
+    if ( !Transform::mapPoint(transform, &p0) || !Transform::mapPoint(transform, &p1) ||
+         !Transform::mapPoint(transform, &p2) || !Transform::mapPoint(transform, &p3) ) {
+        *dx = 0.;
+        *dy = 0.;
+
+        return;
+    }
 
     int degree = 3;
     if (p0equalsP1) {
@@ -3434,10 +3406,15 @@ Bezier::rightDerivativeAtPoint(bool useGuiCurves,
     p1equalsP2 = p1.x == p2.x && p1.y == p2.y;
     p2equalsP3 = p2.x == p3.x && p2.y == p3.y;
 
-    p0 = Transform::matApply(transform, p0);
-    p1 = Transform::matApply(transform, p1);
-    p2 = Transform::matApply(transform, p2);
-    p3 = Transform::matApply(transform, p3);
+    // the derivative of the segment as bezierSegmentEval() evaluates it, from the Euclidean images of its control
+    // points (#1943); none if one has no image
+    if ( !Transform::mapPoint(transform, &p0) || !Transform::mapPoint(transform, &p1) ||
+         !Transform::mapPoint(transform, &p2) || !Transform::mapPoint(transform, &p3) ) {
+        *dx = 0.;
+        *dy = 0.;
+
+        return;
+    }
 
     int degree = 3;
     if (p0equalsP1) {

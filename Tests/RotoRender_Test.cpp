@@ -2935,6 +2935,148 @@ TEST_F(RotoRenderTest, MaskOfAHugeShapeWithAPixelAspectRatio)
 }
 
 namespace {
+// z = 1 + 0.001 x: a mild perspective, which divides the right side of kSquare (x = 400) by 1.4
+const Transform::Matrix3x3 kPerspective(1., 0., 0., 0., 1., 0., 0.001, 0., 1.);
+
+// the image of points by kPerspective
+std::vector<XY>
+perspectiveImage(const std::vector<XY>& points)
+{
+    std::vector<XY> image;
+
+    for (const XY& p : points) {
+        XY q = {0., 0.};
+        EXPECT_TRUE( Transform::mapPoint(kPerspective, p.x, p.y, &q.x, &q.y) );
+        image.push_back(q);
+    }
+
+    return image;
+}
+} // anonymous namespace
+
+// #1943: with a perspective extra matrix, the fill of a shape was the shape without the perspective divide, while its
+// feather had it. A shape transformed by a perspective renders as the shape made of the images of its points (its
+// segments are straight, and stay so): its fill and its feather agree.
+TEST_F(RotoRenderTest, PerspectiveExtraMatrixFillAndFeatherAgree)
+{
+    const std::vector<XY> feather = { {50., 450.}, {450., 450.}, {450., 50.}, {50., 50.} };
+    const RectI window(0, 0, 500, 500);
+
+    for (const FeatherProfile& profile : kFeatherProfiles) {
+        SCOPED_TRACE(profile.name);
+        NodePtr roto = makeRoto();
+        NodePtr imageRoto = makeRoto();
+        ASSERT_TRUE( bool(roto) && bool(imageRoto) );
+        BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0., feather);
+        BezierPtr imageShape = makePolygon( imageRoto->getRotoContext(), perspectiveImage(kSquare), 0., perspectiveImage(feather) );
+        ASSERT_TRUE( bool(shape) && bool(imageShape) );
+        setFallOffCurve(shape, profile.curve);
+        setFallOffCurve(imageShape, profile.curve);
+        shape->setExtraMatrix(false, kTime, kPerspective);
+        const Alpha alpha( renderFrame(roto, 0, window) );
+        const Alpha expected( renderFrame(imageRoto, 0, window) );
+
+        EXPECT_EQ(1., alpha.at(200, 250)) << "inside";
+        EXPECT_EQ(0., alpha.at(330, 250)) << "outside the feather (450 / 1.45 = 310)";
+        EXPECT_GT(alpha.at(295, 250), 0.) << "in the feather (the side of the shape is at 400 / 1.4 = 286)";
+        EXPECT_LT(alpha.at(295, 250), 1.) << "in the feather";
+        int differences = 0;
+        double largest = 0.;
+        for (int y = window.y1; y < window.y2; ++y) {
+            for (int x = window.x1; x < window.x2; ++x) {
+                const double d = std::abs( alpha.at(x, y) - expected.at(x, y) );
+                largest = std::max(largest, d);
+                differences += (d > profile.tolerance) ? 1 : 0;
+            }
+        }
+        EXPECT_EQ(0, differences) << "largest difference " << largest;
+    }
+}
+
+// #1943: the hit tests and the moves of a shape transformed by a perspective extra matrix are where the shape is
+// drawn, with the perspective divide. A click on the image of a control point, or of a point of a segment, hits it;
+// a point moved by (10, 0) has its image moved by (10, 0).
+TEST_F(RotoRenderTest, PerspectiveExtraMatrixHitTestsAndMoves)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(shape) );
+    shape->setExtraMatrix(false, kTime, kPerspective);
+    ASSERT_EQ( kTime, shape->getContext()->getTimelineCurrentTime() );
+    const std::vector<XY> image = perspectiveImage(kSquare);
+
+    int index = -1;
+    const std::pair<BezierCPPtr, BezierCPPtr> hit = shape->isNearbyControlPoint(image[1].x, image[1].y, 2., Bezier::eControlPointSelectionPrefWhateverFirst, &index);
+    EXPECT_TRUE( bool(hit.first) ) << "the image of the point (400, 400) is at " << image[1].x << ", " << image[1].y;
+    EXPECT_EQ(1, index);
+    EXPECT_FALSE( bool( shape->isNearbyControlPoint(400., 400., 2., Bezier::eControlPointSelectionPrefWhateverFirst, &index).first ) )
+            << "nothing is drawn at the point without the perspective";
+    double t = -1.;
+    bool isFeather = true;
+    EXPECT_EQ( 0, shape->isPointOnCurve( (image[0].x + image[1].x) / 2., (image[0].y + image[1].y) / 2., 2., &t, &isFeather ) )
+            << "the middle of the image of the first segment";
+    EXPECT_NEAR(0.5, t, 0.05);
+
+    shape->movePointByIndex(1, kTime, 10., 0.);
+    double x, y;
+    shape->getControlPointAtIndex(1)->getPositionAtTime(false, kTime, ViewIdx(0), &x, &y);
+    XY moved = {0., 0.};
+    ASSERT_TRUE( Transform::mapPoint(kPerspective, x, y, &moved.x, &moved.y) );
+    EXPECT_NEAR(image[1].x + 10., moved.x, 1e-9);
+    EXPECT_NEAR(image[1].y, moved.y, 1e-9);
+}
+
+// #1943: a shape whose points are on both sides of the line at infinity of its perspective transform (z = 1 - x / 250:
+// 0.6 at x = 100, -0.6 at x = 400) renders nothing (Bezier::hasFiniteImageAtTime()). Its points, which each have an
+// image, were still hit and moved where they map, as if the shape were drawn.
+TEST_F(RotoRenderTest, ShapeAcrossTheLineAtInfinityHasNothingToHit)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(shape) );
+    const Transform::Matrix3x3 across(1., 0., 0., 0., 1., 0., -1. / 250., 0., 1.);
+    shape->setExtraMatrix(false, kTime, across);
+    ASSERT_FALSE( shape->hasFiniteImageAtTime(true, kTime) );
+    double x, y;
+    ASSERT_TRUE( Transform::mapPoint(across, 100., 100., &x, &y) ); // the point (100, 100) has an image, (166.7, 166.7)
+    int index = -1;
+    EXPECT_FALSE( bool( shape->isNearbyControlPoint(x, y, 2., Bezier::eControlPointSelectionPrefWhateverFirst, &index).first ) );
+    double t = -1.;
+    bool isFeather = true;
+    EXPECT_EQ( -1, shape->isPointOnCurve(x, y + 20., 2., &t, &isFeather) ) << "on the image of the left side";
+    const BezierCPPtr cp = shape->getControlPointAtIndex(3);
+    EXPECT_EQ( -1, cp->isNearbyTangent(true, kTime, ViewIdx(0), x, y, 2.) );
+    shape->movePointByIndex(3, kTime, 10., 0.);
+    shape->smoothPointAtIndex( 3, kTime, std::make_pair(1., 1.) );
+    double px, py, leftX, leftY;
+    cp->getPositionAtTime(false, kTime, ViewIdx(0), &px, &py);
+    cp->getLeftBezierPointAtTime(false, kTime, ViewIdx(0), &leftX, &leftY);
+    EXPECT_EQ(100., px) << "not moved";
+    EXPECT_EQ(100., py) << "not moved";
+    EXPECT_EQ(100., leftX) << "not smoothed";
+    EXPECT_EQ(100., leftY) << "not smoothed";
+}
+
+// A transform that flattens a shape (a scale of 0 in x) has no inverse: a move where the shape is drawn can't be
+// brought back to where its points are. Transform::matInverse() gives the identity then, and moving a point by (10, 0)
+// stored its drawn position: (100, 400) became (10, 400).
+TEST_F(RotoRenderTest, FlattenedShapeIsNotMoved)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(shape) );
+    shape->setExtraMatrix( false, kTime, Transform::Matrix3x3(0., 0., 0., 0., 1., 0., 0., 0., 1.) );
+    shape->movePointByIndex(0, kTime, 10., 0.);
+    double x, y;
+    shape->getControlPointAtIndex(0)->getPositionAtTime(false, kTime, ViewIdx(0), &x, &y);
+    EXPECT_EQ(100., x);
+    EXPECT_EQ(400., y);
+}
+
+namespace {
 // The parameter of the node of the given name, which the parameters of the selected shapes follow
 KnobDoublePtr
 panelKnob(const NodePtr& roto,

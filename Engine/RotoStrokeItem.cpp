@@ -212,7 +212,10 @@ evaluateStrokeInternal(const KeyFrameSet& xCurve,
         p.y = yIt->getValue();
         p.z = 1.;
 
-        p = Transform::matApply(transform, p);
+        // with the perspective divide (#1943): a point without an image draws nothing
+        if ( !Transform::mapPoint(transform, &p) ) {
+            return;
+        }
 
         Point pixelPoint;
         pixelPoint.x = p.x / pot;
@@ -242,25 +245,22 @@ evaluateStrokeInternal(const KeyFrameSet& xCurve,
 
         double x1 = xIt->getValue();
         double y1 = yIt->getValue();
-        double z1 = 1.;
         double press1 = pIt->getValue();
         double x2 = xNext->getValue();
         double y2 = yNext->getValue();
-        double z2 = 1;
         double press2 = pNext->getValue();
         double dt = ( xNext->getTime() - xIt->getTime() );
         double x1pr = x1 + dt * xIt->getRightDerivative() / 3.;
         double y1pr = y1 + dt * yIt->getRightDerivative() / 3.;
-        double z1pr = 1.;
         double press1pr = press1 + dt * pIt->getRightDerivative() / 3.;
         double x2pl = x2 - dt * xNext->getLeftDerivative() / 3.;
         double y2pl = y2 - dt * yNext->getLeftDerivative() / 3.;
-        double z2pl = 1;
         double press2pl = press2 - dt * pNext->getLeftDerivative() / 3.;
-        Transform::matApply(transform, &x1, &y1, &z1);
-        Transform::matApply(transform, &x1pr, &y1pr, &z1pr);
-        Transform::matApply(transform, &x2pl, &y2pl, &z2pl);
-        Transform::matApply(transform, &x2, &y2, &z2);
+        // the Euclidean images of the control points (#1943): a segment with a point without an image draws nothing
+        if ( !Transform::mapPoint(transform, x1, y1, &x1, &y1) || !Transform::mapPoint(transform, x1pr, y1pr, &x1pr, &y1pr) ||
+             !Transform::mapPoint(transform, x2pl, y2pl, &x2pl, &y2pl) || !Transform::mapPoint(transform, x2, y2, &x2, &y2) ) {
+            continue;
+        }
 
         /*
          * Approximate the necessary number of line segments, using http://antigrain.com/research/adaptive_bezier/
@@ -275,7 +275,10 @@ evaluateStrokeInternal(const KeyFrameSet& xCurve,
         double length = std::sqrt(dx1 * dx1 + dy1 * dy1) +
                         std::sqrt(dx2 * dx2 + dy2 * dy2) +
                         std::sqrt(dx3 * dx3 + dy3 * dy3);
-        double nbPointsPerSegment = (int)std::max(length * 0.25, 2.);
+        // at most kMaxPointsPerSegment points, as for the shapes (bezierSegmentEval()): a perspective transform may
+        // make a segment very long
+        const double kMaxPointsPerSegment = 100000.;
+        double nbPointsPerSegment = (int)std::min(std::max(length * 0.25, 2.), kMaxPointsPerSegment);
         double incr = 1. / (double)(nbPointsPerSegment - 1);
 
         pressure = std::max(pressure, pressureAffectsSize ? std::max(press1, press2) : 1.);
@@ -834,7 +837,9 @@ RotoStrokeItem::computeBoundingBoxInternal(double time) const
             p.x = xIt->getValue();
             p.y = yIt->getValue();
             p.z = 1.;
-            p = Transform::matApply(transform, p);
+            if ( !Transform::mapPoint(transform, &p) ) {
+                continue; // no image (#1943)
+            }
             double pressure = pressureAffectsSize ? pIt->getValue() : 1.;
             RectD subBox;
             subBox.x1 = p.x;
@@ -871,10 +876,10 @@ RotoStrokeItem::computeBoundingBoxInternal(double time) const
             p2.y = p3.y - dt * yNext->getLeftDerivative() / 3.;
 
 
-            p0 = Transform::matApply(transform, p0);
-            p1 = Transform::matApply(transform, p1);
-            p2 = Transform::matApply(transform, p2);
-            p3 = Transform::matApply(transform, p3);
+            if ( !Transform::mapPoint(transform, &p0) || !Transform::mapPoint(transform, &p1) ||
+                 !Transform::mapPoint(transform, &p2) || !Transform::mapPoint(transform, &p3) ) {
+                continue; // no image (#1943)
+            }
 
             Point p0_, p1_, p2_, p3_;
             p0_.x = p0.x; p0_.y = p0.y;

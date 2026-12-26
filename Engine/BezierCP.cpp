@@ -594,6 +594,11 @@ BezierCP::isNearbyTangent(bool useGuiCurves,
                           double y,
                           double acceptance) const
 {
+    // a shape that crosses the line at infinity of its perspective transform has nothing to hit (#1943)
+    if ( !getBezier()->hasFiniteImageAtTime(useGuiCurves, time) ) {
+        return -1;
+    }
+
     Transform::Point3D p, left, right;
 
     p.z = left.z = right.z = 1;
@@ -605,9 +610,9 @@ BezierCP::isNearbyTangent(bool useGuiCurves,
     getLeftBezierPointAtTime(useGuiCurves, time, view, &left.x, &left.y);
     getRightBezierPointAtTime(useGuiCurves, time, view, &right.x, &right.y);
 
-    p = Transform::matApply(transform, p);
-    left = Transform::matApply(transform, left);
-    right = Transform::matApply(transform, right);
+    if ( !Transform::mapPoint(transform, &p) || !Transform::mapPoint(transform, &left) || !Transform::mapPoint(transform, &right) ) {
+        return -1; // no image, nothing to hit (#1943)
+    }
 
     if ( (p.x != left.x) || (p.y != left.y) ) {
         if ( ( left.x >= (x - acceptance) ) && ( left.x <= (x + acceptance) ) && ( left.y >= (y - acceptance) ) && ( left.y <= (y + acceptance) ) ) {
@@ -829,9 +834,9 @@ BezierCP::smoothPoint(bool useGuiCurves,
     getLeftBezierPointAtTime(useGuiCurves, time, view, &left.x, &left.y);
     bool isOnKeyframe = getRightBezierPointAtTime(useGuiCurves, time, view, &right.x, &right.y);
 
-    pos = Transform::matApply(transform, pos);
-    left = Transform::matApply(transform, left);
-    right = Transform::matApply(transform, right);
+    if ( !Transform::mapPoint(transform, &pos) || !Transform::mapPoint(transform, &left) || !Transform::mapPoint(transform, &right) ) {
+        return false; // no image (#1943)
+    }
 
     smoothTangent(useGuiCurves, time, true, this, transform, pos.x, pos.y, &left.x, &left.y, pixelScale);
     smoothTangent(useGuiCurves, time, false, this, transform, pos.x, pos.y, &right.x, &right.y, pixelScale);
