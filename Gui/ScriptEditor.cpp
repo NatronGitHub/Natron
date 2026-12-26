@@ -504,15 +504,17 @@ ScriptEditor::onExecScriptClicked()
     if ( getGui() && getGui()->getApp() ) {
         getGui()->getApp()->closeUndoGroups("end of the Script Editor script", true);
     }
+    // The script, its output and its error are plain text, shown as written (plainTextToHtml()), as the output that a
+    // script forwards (GuiAppInstance::appendPlainTextToScriptEditor())
     if (!ok) {
-        _imp->outputEdit->append( NATRON_NAMESPACE::convertFromPlainText(QString::fromUtf8( error.c_str() ), NATRON_NAMESPACE::WhiteSpaceNormal) );
+        _imp->outputEdit->append( plainTextToHtml( QString::fromUtf8( error.c_str() ) ) );
     } else {
         QString toAppend(script);
         if ( !output.empty() ) {
             toAppend.append( QString::fromUtf8("\n#Result:\n") );
             toAppend.append( QString::fromUtf8( output.c_str() ) );
         }
-        _imp->outputEdit->append(toAppend);
+        _imp->outputEdit->append( plainTextToHtml(toAppend) );
         if (_imp->outputAtBottom) {
             _imp->outputEdit->verticalScrollBar()->setValue( _imp->outputEdit->verticalScrollBar()->maximum() );
         }
@@ -627,6 +629,16 @@ ScriptEditor::appendToScriptEditor(const QString& str)
     if (_imp->outputAtBottom) {
         _imp->outputEdit->verticalScrollBar()->setValue( _imp->outputEdit->verticalScrollBar()->maximum() );
     }
+}
+
+// append() would take a text whose first line has a tag (e.g. print("<b>")) for rich text, and the spaces of rich text
+// collapse (the carets of a traceback would no longer be under the code they point to). Non-breaking spaces would keep
+// them, but a long line would then wrap anywhere, not at its spaces, and a copy of the output would have spaces for
+// the tabs.
+QString
+ScriptEditor::plainTextToHtml(const QString& text)
+{
+    return QString::fromUtf8("<p style=\"white-space:pre-wrap\">") + text.toHtmlEscaped() + QString::fromUtf8("</p>");
 }
 
 void

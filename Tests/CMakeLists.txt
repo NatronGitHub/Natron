@@ -192,6 +192,7 @@ set(Tests_SOURCES
     ReadNodeOverlay_Test.cpp
     ReadWriteDecoderChoice_Test.cpp
     ReadWriteVersion_Test.cpp
+    RecentFiles_Test.cpp
     RenderScale_Test.cpp
     RenderSetup_Test.cpp
     RenderStatsFile_Test.cpp

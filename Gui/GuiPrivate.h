@@ -49,6 +49,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/RegisteredTabs.h"
 #include "Gui/GuiFwd.h"
 #include "Gui/LogWindow.h"
+#include "Gui/RecentFiles.h"
 
 
 #define kPropertiesBinName "properties"

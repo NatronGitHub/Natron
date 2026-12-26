@@ -816,6 +816,54 @@ def key_frames(param, dimension=0):
     return keys
 
 
+def curve_offset(target, t, v, dx, dy):
+    """The curve coordinates of the point dx, dy pixels from (t, v) in the Curve Editor's view target (y down, as in
+    the widget)."""
+    wx0, wy0, _, _ = NatronGuiTest.getWidgetPosition(target, t, v)
+    wx1, wy1, _, _ = NatronGuiTest.getWidgetPosition(target, t + 1.0, v + 1.0)
+    return t + dx / float(wx1 - wx0), v + dy / float(wy1 - wy0)
+
+
+def keyframe_fields_answer(edits, final_key):
+    """An answer to the keyframe fields popup of the Curve Editor: for each (index, text), type text in that field
+    and press Return there (which closes the popup), or with final_key "Escape", press Up in each field (which changes
+    the value at once), then Escape. Returns the answer and the list to which it adds the texts of the fields."""
+    QtWidgets = qt_modules()[2]
+    shown = []
+
+    def answer(title, text, class_name):
+        del title, text  # unused
+        popup = QtWidgets.QApplication.activePopupWidget() or QtWidgets.QApplication.activeModalWidget()
+        check(popup is not None, "no keyframe fields popup (%s)" % class_name)
+        boxes = [w for w in popup.findChildren(QtWidgets.QLineEdit) if w.metaObject().className() == "Natron::SpinBox"]
+        _kept_wrappers.append(boxes)  # see find_widgets()
+        shown.append([b.text() for b in boxes])
+        for i, value in edits:
+            if final_key == "Escape":
+                press_key(boxes[i], "Up")
+            else:
+                boxes[i].setText(value)
+                press_key(boxes[i], "Return")
+        if final_key == "Escape":
+            press_key(popup, "Escape")
+        wait_idle()
+        check(not alive(popup) or not popup.isVisible(), "the keyframe fields are still shown")
+        return None
+    return answer, shown
+
+
+def open_keyframe_fields(target, t, v, answer):
+    """A double click on the text drawn under the right of the selected keyframe (or derivative handle) at (t, v) of
+    the Curve Editor's view target, which opens its fields, answered with answer (keyframe_fields_answer())."""
+    NatronGuiTest.clearDialogLog()
+    NatronGuiTest.setDialogAnswers([answer])
+    x, y = curve_offset(target, t, v, 12, 10)
+    double_click(target, x, y)
+    wait_idle()
+    check([d.get("answer") for d in NatronGuiTest.getDialogLog()] == ["handler"],
+          "the double click on the text of the keyframe at %g: %r" % (t, NatronGuiTest.getDialogLog()))
+
+
 # The sizes, in widget pixels, of the handles that the Dope Sheet draws (Gui/DopeSheetView.cpp): a keyframe is
 # KF_PIXMAP_SIZE = 14 wide, so the box of the selected keyframes extends 7 pixels (KF_X_OFFSET) left and right of
 # them; the handle of an end of a clip, or of an edge of the box, is DISTANCE_ACCEPTANCE_FROM_READER_EDGE = 14
@@ -827,6 +875,35 @@ DOPE_SHEET_HANDLE_WIDTH = 14
 def frames_per_pixel(target, y=0.0):
     """The frames per widget pixel of a view with a time axis (the Dope Sheet, the timeline, the Curve Editor)."""
     return 1.0 / (NatronGuiTest.getWidgetPosition(target, 1, y)[0] - NatronGuiTest.getWidgetPosition(target, 0, y)[0])
+
+
+def curve_file_dialog_fields(dialog):
+    """The fields of the Curve Editor's dialog that imports or exports a curve as an ASCII file, by the text of their
+    label (find_widgets() keeps the wrappers: PySide invalidates those of the children of a deleted wrapper)."""
+    QtWidgets = qt_modules()[2]
+    widgets = find_widgets(lambda w: _has_ancestor(w, lambda a: a is dialog))
+    labels = dict((w.parentWidget(), w.text()) for w in reversed(widgets)
+                  if isinstance(w, QtWidgets.QLabel) and w.text())
+    return dict((labels[w.parentWidget()], w) for w in widgets
+                if isinstance(w, QtWidgets.QLineEdit) and w.parentWidget() in labels)
+
+
+def curve_file_dialog_answer(values, seen):
+    """An answer to that dialog: types values ({label: text}) in its fields and presses OK, after adding to seen the
+    {label: (text, tooltip)} of its fields."""
+    QtWidgets = qt_modules()[2]
+
+    def answer(title, text, class_name):
+        del title, text  # unused
+        dialog = QtWidgets.QApplication.activeModalWidget()
+        check(dialog is not None, "no import/export dialog (%s)" % class_name)
+        fields = curve_file_dialog_fields(dialog)
+        seen.append(dict((k, (f.text(), f.toolTip())) for k, f in fields.items()))
+        for label, value in values.items():
+            check(label in fields, "no field %r in the dialog: %r" % (label, sorted(fields)))
+            fields[label].setText(value)
+        return "ok"
+    return answer
 
 
 def run_checks(checks):

@@ -39,7 +39,11 @@ CLANG_DIAG_OFF(uninitialized)
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
+#include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/Node.h"
+#include "Gui/CurveEditor.h"
+#include "Gui/Gui.h"
 #include "Gui/KnobGui.h"
 #include "Gui/ClickableLabel.h"
 #include "Gui/KnobGuiGroup.h"
@@ -903,6 +907,15 @@ KnobGuiContainerHelper::createKnobHorizontalFieldContainer(QWidget* parent) cons
 void
 KnobGuiContainerHelper::deleteKnobGui(const KnobIPtr& knob)
 {
+    // The undo commands of the Curve Editor hold the curves that they edit, which belong to the GUI of the
+    // parameters: a command on a parameter whose GUI is deleted here (Effect.removeParam(), a user parameter edited
+    // or made again) would edit a deleted curve, so the Curve Editor forgets the edits of the node
+    const EffectInstance* effect = dynamic_cast<const EffectInstance*>( knob->getHolder() );
+    Gui* gui = getGui();
+    if ( effect && gui && gui->getCurveEditor() ) {
+        gui->getCurveEditor()->forgetUndoHistoryOf( effect->getNode().get() );
+    }
+
     KnobPagePtr isPage = std::dynamic_pointer_cast<KnobPage>(knob);
 
     if ( isPage && isPagingEnabled() ) {

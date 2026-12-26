@@ -25,6 +25,7 @@
 
 #include "CurveEditorUndoRedo.h"
 
+#include <cassert>
 #include <cmath>
 #include <stdexcept>
 
@@ -41,12 +42,44 @@
 #include "Engine/Bezier.h"
 #include "Engine/Knob.h"
 #include "Engine/Curve.h"
+#include "Engine/EffectInstance.h"
 #include "Engine/RotoContext.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/Node.h"
 #include "Engine/Transform.h"
 #include "Engine/ViewIdx.h"
 
 NATRON_NAMESPACE_ENTER
+
+// Whether the curve is one of the node's: a parameter of the node, of one of its Roto items, or a Roto shape; also a
+// curve whose parameter is gone, which no command can edit any more
+static bool
+isCurveOf(const CurveGuiPtr& curve,
+          const Node* node)
+{
+    if (!curve) {
+        return false;
+    }
+    RotoContextPtr roto;
+    const KnobCurveGui* isKnobCurve = dynamic_cast<const KnobCurveGui*>( curve.get() );
+    const BezierCPCurveGui* isBezierCurve = dynamic_cast<const BezierCPCurveGui*>( curve.get() );
+    if (isKnobCurve) {
+        roto = isKnobCurve->getRotoContext();
+        if (!roto) {
+            const KnobIPtr knob = isKnobCurve->getInternalKnob();
+            if (!knob) {
+                return true;
+            }
+            const EffectInstance* effect = dynamic_cast<const EffectInstance*>( knob->getHolder() );
+
+            return effect && (effect->getNode().get() == node);
+        }
+    } else if (isBezierCurve) {
+        roto = isBezierCurve->getRotoContext();
+    }
+
+    return roto && (roto->getNode().get() == node);
+}
 
 //////////////////////////////ADD MULTIPLE KEYS COMMAND//////////////////////////////////////////////
 // The name of the undo step: "Add keyframe" for one key (e.g. Set Key on a parameter of one dimension)
@@ -60,6 +93,18 @@ addKeysText(const AddKeysCommand::KeysToAddList& keys)
 
     return (n == 1) ? QCoreApplication::translate("AddKeysCommand", "Add keyframe") :
            QCoreApplication::translate("AddKeysCommand", "Add keyframes");
+}
+
+bool
+AddKeysCommand::editsCurveOf(const Node* node) const
+{
+    for (KeysToAddList::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
+        if ( isCurveOf(it->curveUI, node) ) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 AddKeysCommand::AddKeysCommand(CurveWidget *editor,
@@ -301,6 +346,18 @@ SetKeysCommand::redo()
 }
 
 //////////////////////////////REMOVE  MULTIPLE KEYS COMMAND//////////////////////////////////////////////
+bool
+RemoveKeysCommand::editsCurveOf(const Node* node) const
+{
+    for (std::map<CurveGuiPtr, std::vector<KeyFrame> >::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
+        if ( isCurveOf(it->first, node) ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 RemoveKeysCommand::RemoveKeysCommand(CurveWidget* editor,
                                      const std::map<CurveGuiPtr, std::vector<KeyFrame> > & keys,
                                      QUndoCommand *parent )
@@ -430,6 +487,18 @@ RemoveKeysCommand::redo()
 }
 
 //////////////////////////////MOVE MULTIPLE KEYS COMMAND//////////////////////////////////////////////
+bool
+MoveKeysCommand::editsCurveOf(const Node* node) const
+{
+    for (std::map<CurveGuiPtr, std::vector<MoveKeysCommand::KeyToMove> >::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
+        if ( isCurveOf(it->first, node) ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 MoveKeysCommand::MoveKeysCommand(CurveWidget* widget,
                                  const std::map<CurveGuiPtr, std::vector<MoveKeysCommand::KeyToMove> > &keys,
                                  double dt,
@@ -569,7 +638,7 @@ MoveKeysCommand::mergeWith(const QUndoCommand * command)
 {
     const MoveKeysCommand* cmd = dynamic_cast<const MoveKeysCommand*>(command);
 
-    if ( cmd && ( cmd->id() == id() ) ) {
+    if ( cmd && ( cmd->id() == id() ) && (cmd->_mergeGroup == _mergeGroup) ) {
         if ( cmd->_keys.size() != _keys.size() ) {
             return false;
         }
@@ -607,6 +676,18 @@ MoveKeysCommand::id() const
 }
 
 //////////////////////////////SET MULTIPLE KEYS INTERPOLATION COMMAND//////////////////////////////////////////////
+bool
+SetKeysInterpolationCommand::editsCurveOf(const Node* node) const
+{
+    for (std::list<KeyInterpolationChange>::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
+        if ( it->key && isCurveOf(it->key->curve, node) ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 SetKeysInterpolationCommand::SetKeysInterpolationCommand(CurveWidget* widget,
                                                          const std::list<KeyInterpolationChange > & keys,
                                                          QUndoCommand *parent)
@@ -712,6 +793,12 @@ SetKeysInterpolationCommand::redo()
 }
 
 /////////////////////////// MoveTangentCommand
+
+bool
+MoveTangentCommand::editsCurveOf(const Node* node) const
+{
+    return _key && isCurveOf(_key->curve, node);
+}
 
 MoveTangentCommand::MoveTangentCommand(CurveWidget* widget,
                                        SelectedTangentEnum deriv,
@@ -894,7 +981,7 @@ MoveTangentCommand::mergeWith(const QUndoCommand * command)
 {
     const MoveTangentCommand* cmd = dynamic_cast<const MoveTangentCommand*>(command);
 
-    if ( cmd && ( cmd->id() == id() ) ) {
+    if ( cmd && ( cmd->id() == id() ) && (cmd->_mergeGroup == _mergeGroup) ) {
         if (cmd->_key != _key) {
             return false;
         }
@@ -908,6 +995,18 @@ MoveTangentCommand::mergeWith(const QUndoCommand * command)
     } else {
         return false;
     }
+}
+
+bool
+TransformKeysCommand::editsCurveOf(const Node* node) const
+{
+    for (SelectedKeys::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
+        if ( isCurveOf(it->first, node) ) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 TransformKeysCommand::TransformKeysCommand(CurveWidget* widget,
@@ -1140,7 +1239,7 @@ TransformKeysCommand::mergeWith(const QUndoCommand * command)
 {
     const TransformKeysCommand* cmd = dynamic_cast<const TransformKeysCommand*>(command);
 
-    if ( cmd && ( cmd->id() == id() ) ) {
+    if ( cmd && ( cmd->id() == id() ) && (cmd->_mergeGroup == _mergeGroup) ) {
         if ( cmd->_keys.size() != _keys.size() ) {
             return false;
         }

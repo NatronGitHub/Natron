@@ -361,13 +361,14 @@ public:
     // User interaction
     void deleteSelectedKeyframes();
 
-    void moveSelectedKeysAndNodes(double dt);
-    void trimReaderLeft(const DSNodePtr &reader, double newFirstFrame);
-    void trimReaderRight(const DSNodePtr &reader, double newLastFrame);
+    // mergeGroup: see DSTransformKeysCommand::setMergeGroup()
+    void moveSelectedKeysAndNodes(double dt, int mergeGroup);
+    void trimReaderLeft(const DSNodePtr &reader, double newFirstFrame, int mergeGroup);
+    void trimReaderRight(const DSNodePtr &reader, double newLastFrame, int mergeGroup);
 
     bool canSlipReader(const DSNodePtr &reader) const;
 
-    void slipReader(const DSNodePtr &reader, double dt);
+    void slipReader(const DSNodePtr &reader, double dt, int mergeGroup);
     void copySelectedKeys();
     void pasteKeys(bool relative);
 
@@ -380,7 +381,8 @@ public:
 
     void setSelectedKeysInterpolation(KeyframeTypeEnum keyType);
 
-    void transformSelectedKeys(const Transform::Matrix3x3& transform);
+    // mergeGroup: see DSTransformKeysCommand::setMergeGroup()
+    void transformSelectedKeys(const Transform::Matrix3x3& transform, int mergeGroup);
 
     void emit_modelChanged();
 

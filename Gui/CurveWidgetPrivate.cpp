@@ -1336,7 +1336,9 @@ CurveWidgetPrivate::moveSelectedKeyFrames(const QPointF & oldClick_opengl,
 
     if ( (dt != 0) || (dv != 0) ) {
         bool updateOnPenUpOnly = appPTR->getCurrentSettings()->getRenderOnEditingFinishedOnly();
-        _widget->pushUndoCommand( new MoveKeysCommand(_widget, keysToMove, dt, dv, !updateOnPenUpOnly) );
+        MoveKeysCommand* command = new MoveKeysCommand(_widget, keysToMove, dt, dv, !updateOnPenUpOnly);
+        command->setMergeGroup(_dragMergeGroup);
+        _widget->pushUndoCommand(command);
         _evaluateOnPenUp = true;
     }
     //update last drag movement
@@ -1437,7 +1439,9 @@ CurveWidgetPrivate::transformSelectedKeyFrames(const QPointF & oldClick_opengl,
                 }
             }
         }
-        _widget->pushUndoCommand( new TransformKeysCommand(_widget, keysToTransform, center.x(), center.y(), tx, ty, sx, sy, !updateOnPenUpOnly) );
+        TransformKeysCommand* command = new TransformKeysCommand(_widget, keysToTransform, center.x(), center.y(), tx, ty, sx, sy, !updateOnPenUpOnly);
+        command->setMergeGroup(_dragMergeGroup);
+        _widget->pushUndoCommand(command);
         _evaluateOnPenUp = true;
     }
     //update last drag movement
@@ -1466,7 +1470,9 @@ CurveWidgetPrivate::moveSelectedTangent(const QPointF & pos)
     ///to modifying the keyframe, and set it back to its original value afterwards.
     bool updateOnPenUpOnly = appPTR->getCurrentSettings()->getRenderOnEditingFinishedOnly();
 
-    _widget->pushUndoCommand( new MoveTangentCommand(_widget, _selectedDerivative.first, key, dx, dy, !updateOnPenUpOnly) );
+    MoveTangentCommand* command = new MoveTangentCommand(_widget, _selectedDerivative.first, key, dx, dy, !updateOnPenUpOnly);
+    command->setMergeGroup(_dragMergeGroup);
+    _widget->pushUndoCommand(command);
 } // moveSelectedTangent
 
 void

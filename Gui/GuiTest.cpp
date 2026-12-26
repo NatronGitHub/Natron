@@ -304,6 +304,9 @@ rejectUnexpected(QWidget* window,
               << text.toStdString().substr(0, 300) << std::endl;
     ++state().unexpectedDialogs;
     recordDialog( "unexpected", title, text, "reject" );
+    if (!window) {
+        return; // already deleted (e.g. a popup that its handler closed, then deleteLater())
+    }
     QDialog* d = qobject_cast<QDialog*>(window);
     if (d) {
         d->reject();
@@ -420,6 +423,9 @@ handleWindow(QWidget* window)
     const QString title = requestedTitle.isValid() ? requestedTitle.toString() : window->windowTitle();
     const QString text = isMenu ? QString::fromUtf8( window->metaObject()->className() ) : dialogText(window);
     std::string answer;
+    // a handler may process the events (e.g. waitIdle()), which can delete the window: a non-modal popup that it
+    // closed, such as the keyframe fields of the Curve Editor, deletes itself later
+    QPointer<QWidget> guard(window);
     {
         PythonGILLocker pgl;
         PyObject* a = popAnswer();
@@ -434,7 +440,7 @@ handleWindow(QWidget* window)
             Py_DECREF(a);
             if (!r) {
                 PyErr_Print();
-                rejectUnexpected(window, title, text, "the dialog handler raised an exception for");
+                rejectUnexpected(guard.data(), title, text, "the dialog handler raised an exception for");
 
                 return;
             }
@@ -455,7 +461,7 @@ handleWindow(QWidget* window)
             Py_DECREF(a);
         }
     }
-    if ( !window->isVisible() ) {
+    if ( !guard || !window->isVisible() ) {
         return; // the handler closed it
     }
     if (isMenu) {

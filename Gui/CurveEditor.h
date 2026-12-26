@@ -339,6 +339,10 @@ public:
 
     void removeNode(NodeGui* node);
 
+    // Forgets the undo history when one of its commands edits a curve of the node, whose curves go away (the
+    // commands hold the curves that they edit; QUndoStack can't remove one command)
+    void forgetUndoHistoryOf(const Node* node);
+
     void setTreeWidgetWidth(int width);
 
     void centerOn(const std::vector<CurvePtr> & curves);

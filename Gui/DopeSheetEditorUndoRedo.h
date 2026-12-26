@@ -135,6 +135,12 @@ public:
     int id() const OVERRIDE FINAL;
     bool mergeWith(const QUndoCommand *other) OVERRIDE FINAL;
 
+    // see DSTransformKeysCommand::setMergeGroup()
+    void setMergeGroup(int group)
+    {
+        _mergeGroup = group;
+    }
+
     // the items of each Roto node in the moved groups whose keyframes the move moves
     typedef std::map<NodeWPtr, std::list<RotoDrawableItemWPtr>, std::owner_less<NodeWPtr> > RotoItemsByNode;
 
@@ -151,6 +157,7 @@ private:
     double _dt;
     DopeSheetEditor *_model;
     RotoItemsByNode _rotoItems;
+    int _mergeGroup = 0;
 };
 
 
@@ -170,6 +177,14 @@ public:
 
     int id() const OVERRIDE FINAL;
     bool mergeWith(const QUndoCommand *other) OVERRIDE FINAL;
+
+    // Only commands of the same merge group merge: each mouse press (a drag of the keyframes, of the edge of the
+    // selection box, or of a clip, its ends included) has its own group, so that a move, scale, trim or slip doesn't
+    // merge into the previous one of the same keys or clip
+    void setMergeGroup(int group)
+    {
+        _mergeGroup = group;
+    }
 
 private:
     /**
@@ -199,6 +214,7 @@ private:
     DopeSheetEditor *_model;
     // the missing options that the keyframes kept before and after the transform (saved at the first redo)
     ChoiceKeyframeOptionStates _oldOptions, _newOptions;
+    int _mergeGroup = 0;
 };
 
 
@@ -223,6 +239,12 @@ public:
     int id() const OVERRIDE FINAL;
     bool mergeWith(const QUndoCommand *other) OVERRIDE FINAL;
 
+    // see DSTransformKeysCommand::setMergeGroup()
+    void setMergeGroup(int group)
+    {
+        _mergeGroup = group;
+    }
+
 private:
     /**
      * @brief Set the first frame of the handled reader to 'firstFrame'.
@@ -233,6 +255,7 @@ private:
     DSNodeWPtr _readerContext;
     double _oldTime;
     double _newTime;
+    int _mergeGroup = 0;
 };
 
 
@@ -258,6 +281,12 @@ public:
     int id() const OVERRIDE FINAL;
     bool mergeWith(const QUndoCommand *other) OVERRIDE FINAL;
 
+    // see DSTransformKeysCommand::setMergeGroup()
+    void setMergeGroup(int group)
+    {
+        _mergeGroup = group;
+    }
+
 private:
     /**
      * @brief Set the last frame of the handled reader to 'lastFrame'.
@@ -268,6 +297,7 @@ private:
     DSNodeWPtr _readerContext;
     double _oldTime;
     double _newTime;
+    int _mergeGroup = 0;
 };
 
 /**
@@ -291,6 +321,12 @@ public:
     int id() const OVERRIDE FINAL;
     bool mergeWith(const QUndoCommand *other) OVERRIDE FINAL;
 
+    // see DSTransformKeysCommand::setMergeGroup()
+    void setMergeGroup(int group)
+    {
+        _mergeGroup = group;
+    }
+
 private:
     /**
      * @brief  Offset the first and last frames of the handled reader by 'dt'.
@@ -301,6 +337,7 @@ private:
     DSNodeWPtr _readerContext;
     double _dt;
     DopeSheetEditor *_model;
+    int _mergeGroup = 0;
 };
 
 

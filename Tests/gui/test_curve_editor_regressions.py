@@ -1,6 +1,6 @@
-# Regression tests of the Curve Editor bugs fixed by https://github.com/NatronGitHub/Natron/pull/2326 (part of
-# https://github.com/NatronGitHub/Natron/issues/2316, the GUI test suite). Each check names the bug it guards;
-# the functional tests of the Curve Editor are test_curve_editor_*.py.
+# Regression tests of the Curve Editor bugs fixed by https://github.com/NatronGitHub/Natron/pull/2326 and by the later
+# pull requests of https://github.com/NatronGitHub/Natron/issues/2316 (the GUI test suite). Each check names the bug
+# it guards; the functional tests of the Curve Editor are test_curve_editor_*.py.
 import NatronEngine
 import NatronGuiTest
 from natrontest import *
@@ -109,6 +109,229 @@ def check_exact_undo_of_a_box_transform():
     gen.destroy()
 
 
+def check_keyframe_fields_one_undo_step_per_session():
+    """Two uses of the fields of a keyframe (a double click on its "x: ..., y: ..." text): the move made in the
+    second merged into the move of the first, so that Ctrl+Z undid both."""
+    gen = generator(par_keys=((10, 1.0), (20, 3.0), (30, 1.0)))
+    par = gen.getParam("par")
+    show(gen, par)
+    click(CE, 28, 2.6)  # clears the selection that an earlier check left: a click in its box would move it
+    click(CE, 20, 3.0)
+    wait_idle()
+    n = undo_index(CE)
+    open_keyframe_fields(CE, 20, 3.0, keyframe_fields_answer([(1, "2.5")], "Return")[0])
+    open_keyframe_fields(CE, 20, 2.5, keyframe_fields_answer([(0, "24")], "Return")[0])
+    check(key_frames(par)[1] == (24.0, 2.5), "the fields moved the keyframe to %r" % (key_frames(par)[1],))
+    check(undo_index(CE) == n + 2, "two uses of the fields are not two undo steps: %r" % NatronGuiTest.getUndoStack(CE))
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(key_frames(par)[1] == (20.0, 2.5), "Ctrl+Z after two uses of the fields left %r" % (key_frames(par)[1],))
+    gen.destroy()
+
+
+def check_keyframe_fields_escape():
+    """Escape in the fields of a keyframe, or of a derivative, after changes there: the changes stayed on the undo
+    stack with their revert, so that Ctrl+Z after Escape made the cancelled change again; the keyframe, its
+    derivative and its interpolation are as they were when the fields opened."""
+    gen = generator(par_keys=((10, 1.0), (20, 3.0), (30, 1.0)))
+    par = gen.getParam("par")
+    show(gen, par)
+    keys = key_frames(par)
+    click(CE, 28, 2.6)  # clears the selection that an earlier check left
+    click(CE, 20, 3.0)
+    wait_idle()
+    before = NatronGuiTest.getUndoStack(CE)
+    open_keyframe_fields(CE, 20, 3.0, keyframe_fields_answer([(0, None), (1, None)], "Escape")[0])
+    check(key_frames(par) == keys, "after changes in the fields, then Escape, the keyframes are %r" % (key_frames(par),))
+    after = NatronGuiTest.getUndoStack(CE)
+    check(after["index"] == before["index"],
+          "Escape in the keyframe fields changed the undo stack: %r, before %r" % (after, before))
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(key_frames(par)[1] == (20.0, 3.0), "Ctrl+Z after Escape moved the keyframe at 20: %r" % (key_frames(par),))
+    redo(CE)
+    check(key_frames(par)[1] == (20.0, 3.0), "%s after Escape moved the keyframe at 20: %r" % (redo_shortcut(), key_frames(par)))
+
+    # the right derivative: a change there makes the interpolation Free, which Escape puts back too
+    click(CE, 20, 3.0)
+    wait_idle()
+    sel = NatronGuiTest.getCurveEditorSelection()
+    check(len(sel) == 1, "the selection is %r" % (sel,))
+    rx, ry = sel[0]["rightTangent"]
+    derivative = par.getDerivativeAtTime(20.0001)
+    interpolation = par.getInterpolationAtTime(20)
+    before = NatronGuiTest.getUndoStack(CE)
+    open_keyframe_fields(CE, rx, ry, keyframe_fields_answer([(0, None)], "Escape")[0])
+    check(abs(par.getDerivativeAtTime(20.0001) - derivative) < 1e-9 and par.getInterpolationAtTime(20) == interpolation,
+          "after a change in the derivative field, then Escape, the derivative is %r (was %r), the interpolation %r (was %r)"
+          % (par.getDerivativeAtTime(20.0001), derivative, par.getInterpolationAtTime(20), interpolation))
+    check(NatronGuiTest.getUndoStack(CE)["index"] == before["index"], "Escape in the derivative field changed the undo stack")
+    gen.destroy()
+
+
+def check_export_end_value_tooltip():
+    """The X end value field of Export curve to ASCII file had no tooltip of its own: it was set on the X increment
+    field instead."""
+    gen = generator(par_keys=((10, 1.0), (20, 3.0), (30, 1.0)))
+    par = gen.getParam("par")
+    show(gen, par)
+    seen = []
+    NatronGuiTest.clearDialogLog()
+    read_fields = curve_file_dialog_answer({}, seen)
+
+    def answer(title, text, class_name):
+        read_fields(title, text, class_name)
+        return "cancel"
+    NatronGuiTest.setDialogAnswers(["File/Export curve to ASCII file", answer])
+    click(CE, 35, 0.0, button="right")
+    wait_idle()
+    check(len(seen) == 1, "the export dialog was not shown: %r" % NatronGuiTest.getDialogLog())
+    tips = seen[0]
+    check("last" in tips["X end value:"][1] and "increment" in tips["X increment:"][1],
+          "the tooltips of the export dialog: end %r, increment %r" % (tips["X end value:"][1], tips["X increment:"][1]))
+    gen.destroy()
+
+
+def check_drags_one_undo_step_each():
+    """Two drags of the same keyframe, or of the same derivative handle, one after the other: the second merged into
+    the move of the first, so that Ctrl+Z undid both."""
+    gen = generator(par_keys=((10, 1.0), (20, 3.0), (30, 1.0)))
+    par = gen.getParam("par")
+    show(gen, par)
+    click(CE, 20, 3.0)
+    wait_idle()
+    NatronGuiTest.drag(CE, 20, 3.0, 20, 3.4, steps=5)
+    wait_idle()
+    first = key_frames(par)[1]
+    check(first[0] == 20.0 and first[1] > 3.1, "the first drag moved the keyframe at 20 to %r" % (first,))
+    NatronGuiTest.drag(CE, 20, first[1], 20, first[1] + 0.4, steps=5)
+    wait_idle()
+    check(key_frames(par)[1][1] > first[1] + 0.1, "the second drag moved the keyframe at 20 to %r" % (key_frames(par)[1],))
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(abs(key_frames(par)[1][1] - first[1]) < 1e-9,
+          "Ctrl+Z after two drags left the keyframe at %r, not at %r, where the first drag left it" % (key_frames(par)[1], first))
+
+    # the right derivative handle of the keyframe at 20
+    sel = NatronGuiTest.getCurveEditorSelection()
+    check(len(sel) == 1, "the selection is %r" % (sel,))
+    rx, ry = sel[0]["rightTangent"]
+    NatronGuiTest.drag(CE, rx, ry, rx, ry + 0.3, steps=5)
+    wait_idle()
+    once = par.getDerivativeAtTime(20.0001)
+    rx, ry = NatronGuiTest.getCurveEditorSelection()[0]["rightTangent"]
+    NatronGuiTest.drag(CE, rx, ry, rx, ry + 0.3, steps=5)
+    wait_idle()
+    check(abs(par.getDerivativeAtTime(20.0001) - once) > 1e-3, "the second drag of the derivative handle changed nothing")
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(abs(par.getDerivativeAtTime(20.0001) - once) < 1e-6,
+          "Ctrl+Z after two drags of the derivative handle left the derivative %r, not %r" % (par.getDerivativeAtTime(20.0001), once))
+    gen.destroy()
+
+
+def drag_key_at_20(gen, par):
+    """Drags the keyframe of par at 20 (value 3) up in the Curve Editor."""
+    show(gen, par)
+    click(CE, 28, 2.6)  # clears the selection that an earlier check left
+    click(CE, 20, 3.0)
+    wait_idle()
+    NatronGuiTest.drag(CE, 20, 3.0, 20, 3.4, steps=5)
+    wait_idle()
+    check(key_frames(par)[1][1] > 3.1, "the drag did not move the keyframe at 20: %r" % (key_frames(par),))
+
+
+def check_undo_after_destroy():
+    """Ctrl+Z in the Curve Editor after Effect.destroy() of a node whose keyframe it had moved: the undo command
+    moved the keyframes of the destroyed parameter (an assertion, and a crash without assertions). The history is now
+    forgotten when it holds an edit of the destroyed node, and kept when it holds none."""
+    keys = ((10, 1.0), (20, 3.0), (30, 1.0))
+    kept = generator(par_keys=keys)
+    kept_par = kept.getParam("par")
+    before = key_frames(kept_par)
+    drag_key_at_20(kept, kept_par)
+    moved = key_frames(kept_par)
+    n = undo_index(CE)
+
+    # a node with curves in the Curve Editor that it never edited: its destruction keeps the history
+    other = generator(par_keys=keys)
+    open_settings_panel(other)
+    wait_idle()
+    other.destroy()
+    wait_idle()
+    check(undo_index(CE) == n, "the destruction of a node never edited in the Curve Editor changed its history: %r"
+          % NatronGuiTest.getUndoStack(CE))
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(key_frames(kept_par) == before, "the undo after the destruction of another node left %r, not %r"
+          % (key_frames(kept_par), before))
+    redo(CE)
+    check(key_frames(kept_par) == moved, "the redo left %r, not %r" % (key_frames(kept_par), moved))
+
+    # a node whose keyframe the Curve Editor moved: after its destruction, Ctrl+Z there runs nothing
+    gone = generator(par_keys=keys)
+    drag_key_at_20(gone, gone.getParam("par"))
+    gone.destroy()
+    wait_idle()
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(key_frames(kept_par) == moved, "Ctrl+Z after the destruction of an edited node changed another node's "
+          "keyframes: %r, not %r" % (key_frames(kept_par), moved))
+    kept.destroy()
+
+
+def check_undo_after_remove_param():
+    """Ctrl+Z in the Curve Editor after Effect.removeParam() of a user parameter whose keyframe it had moved: the
+    undo command moved the keyframes of the removed parameter, whose GUI was gone (an assertion, and a crash without
+    assertions). The history is now forgotten when it holds an edit of the node whose parameter's GUI goes."""
+    keys = ((10, 1.0), (20, 3.0), (30, 1.0))
+    kept = generator(par_keys=keys)
+    kept_par = kept.getParam("par")
+    drag_key_at_20(kept, kept_par)
+    moved = key_frames(kept_par)
+    gen = generator()
+    user = gen.createDoubleParam("userValue", "User Value")
+    for t, v in keys:
+        user.setValueAtTime(v, t)
+    gen.refreshUserParamsGUI()
+    wait_idle()
+    drag_key_at_20(gen, user)
+    check(gen.removeParam(user), "removeParam() failed")
+    wait_idle()
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(key_frames(kept_par) == moved, "Ctrl+Z after removeParam() of an edited parameter changed another node's "
+          "keyframes: %r, not %r" % (key_frames(kept_par), moved))
+    gen.destroy()
+    kept.destroy()
+
+
+def check_box_transforms_one_undo_step_each():
+    """Two drags of a handle of the box of the selected keyframes, one after the other: the second transform merged
+    into the first, so that Ctrl+Z undid both."""
+    gen = generator(par_keys=((10, 1.0), (20, 3.0), (30, 1.0)))
+    par = gen.getParam("par")
+    show(gen, par)
+    keys = key_frames(par)
+    click(CE, 28, 2.6)  # clears the selection that an earlier check left
+    NatronGuiTest.drag(CE, 5, 0.2, 22, 3.6, steps=10)  # select 10 and 20
+    wait_idle()
+    NatronGuiTest.drag(CE, 20, 2.0, 24, 2.0, steps=10)  # the middle-right handle of the box
+    wait_idle()
+    first = key_frames(par)
+    check(first != keys, "the first drag did not scale the keyframes")
+    right = first[1][0]
+    NatronGuiTest.drag(CE, right, 2.0, right + 3, 2.0, steps=10)
+    wait_idle()
+    second = key_frames(par)
+    check(second != first, "the second drag did not scale the keyframes: %r" % (second,))
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(key_frames(par) == first, "Ctrl+Z after two drags of the box left %r, not %r (the keyframes after the first)"
+          % (key_frames(par), first))
+    gen.destroy()
+
+
 def check_click_on_an_expression_curve():
     """A click on the curve of the expression of a parameter with keyframes selected nothing: only the curve of the
     keyframes was hit-tested."""
@@ -203,6 +426,9 @@ def check_frame_far_from_the_origin():
     gen.destroy()
 
 
-run_checks([check_add_key_on_a_frame, check_exact_undo_of_a_box_transform, check_click_on_an_expression_curve,
-            check_expression_field_one_undo_step, check_removed_animation_hides_the_row, check_frame_expression_curves,
-            check_frame_far_from_the_origin])
+run_checks([check_add_key_on_a_frame, check_exact_undo_of_a_box_transform, check_undo_after_destroy,
+            check_undo_after_remove_param,
+            check_keyframe_fields_one_undo_step_per_session, check_keyframe_fields_escape, check_export_end_value_tooltip,
+            check_drags_one_undo_step_each, check_box_transforms_one_undo_step_each,
+            check_click_on_an_expression_curve, check_expression_field_one_undo_step,
+            check_removed_animation_hides_the_row, check_frame_expression_curves, check_frame_far_from_the_origin])

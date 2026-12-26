@@ -64,6 +64,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Gui/PythonPanels.h" // PyModelDialog
 #include "Gui/QtEnumConvert.h"
 #include "Gui/TabWidget.h"
+#include "Gui/UndoMergeGroup.h"
 #include "Gui/ViewerGL.h"
 
 #include <QOpenGLContext>
@@ -951,6 +952,8 @@ CurveWidget::mousePressEvent(QMouseEvent* e)
 {
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
+    // a drag started here is one undo step, not merged into the previous drag of the same keyframes
+    _imp->_dragMergeGroup = newUndoMergeGroup();
     CurveEditor* ce = 0;
     if ( parentWidget() ) {
         QWidget* parent  = parentWidget()->parentWidget();

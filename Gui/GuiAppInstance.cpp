@@ -1030,7 +1030,7 @@ GuiAppInstance::appendPlainTextToScriptEditor(const std::string& str)
 {
     if (_imp->_gui) {
         // The Script Editor output auto-detects rich text
-        _imp->_gui->appendToScriptEditor( NATRON_NAMESPACE::convertFromPlainText(QString::fromUtf8( str.c_str() ), NATRON_NAMESPACE::WhiteSpacePre).toStdString() );
+        _imp->_gui->appendToScriptEditor( ScriptEditor::plainTextToHtml( QString::fromUtf8( str.c_str() ) ).toStdString() );
     } else {
         AppInstance::appendPlainTextToScriptEditor(str);
     }
@@ -1109,7 +1109,7 @@ GuiAppInstance::declareCurrentAppVariable_Python()
     if (!ok) {
         // Report instead of throwing: this is reached from Qt slots (e.g. File > New Project), and the
         // exception would abort the creation of the project window (#1436).
-        appendToScriptEditor("GuiAppInstance::declareCurrentAppVariable_Python(): " + err);
+        appendPlainTextToScriptEditor("GuiAppInstance::declareCurrentAppVariable_Python(): " + err);
     }
 }
 
