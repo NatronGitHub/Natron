@@ -499,8 +499,8 @@ step_compiler() {
 }
 
 step_tools() {
-    $PORT install gsed gawk coreutils findutils keychain tmux gzip bash wget bison flex doxygen \
-        texinfo ncdu1 meson ninja help2man unzip tcl expect
+    $PORT install gsed gawk coreutils findutils gzip bash wget bison flex doxygen \
+        texinfo meson ninja help2man unzip
     # Google Test for the Tests binary (Tests/CMakeLists.txt; a static library, not in the DMG)
     $PORT install gtest
 }
@@ -1144,6 +1144,21 @@ step_update() {
         echo "===== uninstalling the ports of privoxy's HTTPS inspection (unused):$pleft"
         uninstall_all $pleft
     fi
+    # the tools that step_tools no longer installs (interactive ones, and keychain, which only a
+    # build host with Jenkins' upload key uses), for the images created before, before the
+    # outdated ports are upgraded: each one that no installed port depends on (expect before tcl,
+    # which it depends on)
+    local tp tdeps
+    for tp in keychain tmux ncdu1 expect tcl; do
+        [ -n "$(port -q installed "$tp" 2>/dev/null)" ] || continue
+        tdeps=$(port -q dependents "$tp" 2>/dev/null) || continue
+        if [ -z "$tdeps" ]; then
+            echo "===== uninstalling $tp (no longer in the SDK, and no installed port depends on it)"
+            uninstall_all "$tp"
+        else
+            echo "===== keeping $tp, which these installed ports depend on: $(tr '\n' ' ' <<< "$tdeps")"
+        fi
+    done
     local outdated bundled v
     outdated=$(port -q echo outdated | awk '{print $1}')
     # BUNDLE_ONLY_REBUILD=1: only the outdated ports whose files go into the DMG and their
