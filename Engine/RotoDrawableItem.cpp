@@ -2160,6 +2160,24 @@ RotoDrawableItem::getBrushSpacingKnob() const
 }
 
 KnobDoublePtr
+RotoDrawableItem::getOpenSplineWidthKnob() const
+{
+    return _imp->openSplineWidth;
+}
+
+KnobChoicePtr
+RotoDrawableItem::getOpenSplineStartTypeKnob() const
+{
+    return _imp->openSplineStartType;
+}
+
+KnobChoicePtr
+RotoDrawableItem::getOpenSplineEndTypeKnob() const
+{
+    return _imp->openSplineEndType;
+}
+
+KnobDoublePtr
 RotoDrawableItem::getBrushEffectKnob() const
 {
     return _imp->effectStrength;

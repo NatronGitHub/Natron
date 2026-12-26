@@ -3360,7 +3360,15 @@ Bezier::getBoundingBox(double time) const
             subBbox.x2 += featherDistance;
             subBbox.y1 -= featherDistance;
             subBbox.y2 += featherDistance;
+        } else if ( _imp->isOpenBezier && (getFeatherFallOffCurve(t) != eRotoFeatherFallOffCurveNatron25) ) {
+            // the ribbon (RotoContextPrivate::renderOpenSplineCoverage()), and a pixel of antialiasing
+            const double pad = getOpenSplineWidthKnob()->getValueAtTime(t) + 1.5;
+            subBbox.x1 -= pad;
+            subBbox.x2 += pad;
+            subBbox.y1 -= pad;
+            subBbox.y2 += pad;
         } else if (_imp->isOpenBezier) {
+            // painted with the brush, as in Natron 2.5
             double brushSize = getBrushSizeKnob()->getValueAtTime(t);
             double halfBrushSize = brushSize / 2. + 1;
             subBbox.x1 -= halfBrushSize;

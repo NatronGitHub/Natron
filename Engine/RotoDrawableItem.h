@@ -65,6 +65,16 @@ enum RotoFeatherFallOffCurveEnum
 };
 
 /**
+ * @brief The end of the ribbon of an open shape at its first or last point (its Start Type and End Type parameters, as
+ * the reference host's open splines, #2330)
+ **/
+enum RotoOpenSplineEndTypeEnum
+{
+    eRotoOpenSplineEndTypeRounded = 0, // a half disc of the width around the end point
+    eRotoOpenSplineEndTypeSquare // cut at the end point, perpendicular to the curve
+};
+
+/**
  * @class A base class for all items made by the roto context
  **/
 
@@ -178,6 +188,9 @@ public:
     KnobDoublePtr getBrushSizeKnob() const;
     KnobDoublePtr getBrushHardnessKnob() const;
     KnobDoublePtr getBrushSpacingKnob() const;
+    KnobDoublePtr getOpenSplineWidthKnob() const;
+    KnobChoicePtr getOpenSplineStartTypeKnob() const;
+    KnobChoicePtr getOpenSplineEndTypeKnob() const;
     KnobDoublePtr getBrushEffectKnob() const;
     KnobDoublePtr getBrushVisiblePortionKnob() const;
     KnobBoolPtr getPressureOpacityKnob() const;

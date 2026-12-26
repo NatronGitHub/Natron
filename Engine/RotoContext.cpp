@@ -1837,6 +1837,8 @@ RotoContext::linkTheOnlyPanelItem()
     }
 }
 
+static bool usesNatron25Brush(const RotoDrawableItem& item, double time);
+
 void
 RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs)
 {
@@ -1847,6 +1849,10 @@ RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs)
     int nbUnlockedStrokes = 0;
     int nbStrokeWithoutStrength = 0;
     int nbStrokeWithoutCloneFunctions = 0;
+    int nbPaintStrokes = 0; // the strokes, not the open shapes
+    int nbRibbons = 0; // the open shapes drawn as a ribbon
+    int nbBrushOpenShapes = 0; // the open shapes painted with the brush, as in Natron 2.5
+    const double time = getTimelineCurrentTime();
     bool foundItem = false;
 
     {
@@ -1857,11 +1863,13 @@ RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs)
             if ( !isStroke && isBezier && !isBezier->isLockedRecursive() ) {
                 if ( isBezier->isOpenBezier() ) {
                     ++nbUnlockedStrokes;
+                    ++( usesNatron25Brush(*isBezier, time) ? nbBrushOpenShapes : nbRibbons );
                 } else {
                     ++nbUnlockedBeziers;
                 }
             } else if (isStroke) {
                 ++nbUnlockedStrokes;
+                ++nbPaintStrokes;
             }
             if ( it->get() == item.get() ) {
                 foundItem = true;
@@ -1883,6 +1891,7 @@ RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs)
         if ( !isStroke && isBezier && !isBezier->isLockedRecursive() ) {
             if ( isBezier->isOpenBezier() ) {
                 ++nbUnlockedStrokes;
+                ++( usesNatron25Brush(*isBezier, time) ? nbBrushOpenShapes : nbRibbons );
             } else {
                 ++nbUnlockedBeziers;
             }
@@ -1890,6 +1899,7 @@ RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs)
             ++nbStrokeWithoutStrength;
         } else if (isStroke) {
             ++nbUnlockedStrokes;
+            ++nbPaintStrokes;
             if ( (isStroke->getBrushType() != eRotoStrokeTypeBlur) && (isStroke->getBrushType() != eRotoStrokeTypeSharpen) ) {
                 ++nbStrokeWithoutStrength;
             }
@@ -1990,6 +2000,20 @@ RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs)
                         }
                     }
                     mustDisable |= isBezierKnob;
+                }
+                if ( (nbUnlockedBeziers || nbPaintStrokes || nbBrushOpenShapes) && !mustDisable ) {
+                    // the ribbon of an open shape: not for the others, nor for the open shapes painted with the brush
+                    for (std::list<KnobIWPtr>::iterator it2 = _imp->openSplineKnobs.begin(); it2 != _imp->openSplineKnobs.end(); ++it2) {
+                        mustDisable |= (it2->lock() == k);
+                    }
+                }
+                if (nbRibbons && !mustDisable) {
+                    // the brush, which a ribbon doesn't use (its Visible portion it does)
+                    const std::string& name = k->getName();
+                    mustDisable |= (name == kRotoBrushSizeParam) || (name == kRotoBrushSpacingParam) ||
+                                   (name == kRotoBrushHardnessParam) || (name == kRotoBrushPressureLabelParam) ||
+                                   (name == kRotoBrushPressureOpacityParam) || (name == kRotoBrushPressureSizeParam) ||
+                                   (name == kRotoBrushPressureHardnessParam) || (name == kRotoBrushBuildupParam);
                 }
                 k->setAllDimensionsEnabled(!mustDisable);
             }
@@ -3640,8 +3664,9 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
             }
         }
     } else if (isBezier) {
-        if ( isBezier->isOpenBezier() ) {
-            // drawn with the brush: the parts of the curve far from the mask are sampled only where they may draw in it
+        if ( isBezier->isOpenBezier() && usesNatron25Brush(*isBezier, time) ) {
+            // painted with the brush, as in Natron 2.5 (the others are drawn as a ribbon, renderOpenSplineCoverage()):
+            // the parts of the curve far from the mask are sampled only where they may draw in it
             // (the window in pixels, expanded by the radius of the dabs and the margin of
             // RotoContextPrivate::dabsToSkip())
             RectD curveWindow;
@@ -3741,9 +3766,6 @@ RotoDrawableItem::renderMaskInternal(const RectI & roi,
                                      const std::list<std::list<std::pair<Point, double> > >& strokes,
                                      const ImagePtr &image)
 {
-    Q_UNUSED(startTime);
-    Q_UNUSED(endTime);
-    Q_UNUSED(timeStep);
     NodePtr node = getContext()->getNode();
     RotoStrokeItem* isStroke = dynamic_cast<RotoStrokeItem*>(this);
     Bezier* isBezier = dynamic_cast<Bezier*>(this);
@@ -3778,10 +3800,16 @@ RotoDrawableItem::renderMaskInternal(const RectI & roi,
     assert(isStroke || isBezier);
     const bool isPaintStroke = isStroke || !isBezier || isBezier->isOpenBezier();
     if ( isPaintStroke && !usesNatron25Brush(*this, time) ) {
-        // the brush in floating point (#2398), without cairo
         std::vector<float> coverage( (std::size_t)roi.width() * roi.height(), 0.f );
-        RotoContextPrivate::renderStrokeCoverage(strokes, 0, this, doBuildUp, opacity, time, mipmapLevel, roi, &coverage);
-        convertCoverageToImage(coverage, image.get(), roi, shapeColor, 1., inverted, depth);
+        if (isBezier) {
+            // an open shape: its ribbon, as the reference host's open splines (#2330)
+            RotoContextPrivate::renderOpenSplineCoverage(isBezier, time, startTime, endTime, timeStep, mipmapLevel, roi, &coverage);
+            convertCoverageToImage(coverage, image.get(), roi, shapeColor, opacity, inverted, depth);
+        } else {
+            // the brush in floating point (#2398), without cairo
+            RotoContextPrivate::renderStrokeCoverage(strokes, 0, this, doBuildUp, opacity, time, mipmapLevel, roi, &coverage);
+            convertCoverageToImage(coverage, image.get(), roi, shapeColor, 1., inverted, depth);
+        }
 
         return image;
     }
@@ -4326,6 +4354,200 @@ RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Poi
 
     return distToNext;
 } // RotoContextPrivate::renderStrokeCoverage
+
+namespace {
+// A point of the curve of an open shape, in the pixels of the mipmap level, with the width and the feather of its
+// ribbon there (#2330)
+struct OpenSplineSample
+{
+    double x, y;
+    double width; // from the curve to the edge
+    double feather; // beyond the edge
+};
+
+// The curve of the open shape bezier at time as a polyline, with the width of its ribbon at each point
+void
+sampleOpenSpline(const Bezier& bezier,
+                 double time,
+                 unsigned int mipmapLevel,
+                 std::vector<OpenSplineSample>* samples)
+{
+    samples->clear();
+    std::list<std::list<ParametricPoint> > segments;
+    bezier.evaluateAtTime_DeCasteljau_autoNbPoints(false, time, mipmapLevel, &segments, 0);
+    double width = bezier.getOpenSplineWidthKnob()->getValueAtTime(time);
+    if (mipmapLevel != 0) {
+        width /= (1 << mipmapLevel);
+    }
+    for (std::list<std::list<ParametricPoint> >::const_iterator it = segments.begin(); it != segments.end(); ++it) {
+        for (std::list<ParametricPoint>::const_iterator it2 = it->begin(); it2 != it->end(); ++it2) {
+            const OpenSplineSample sample = { it2->x, it2->y, width, 0. };
+            samples->push_back(sample);
+        }
+    }
+}
+
+// The alpha of the ribbon at the distance d from the curve, where its width is w and its feather f: 1 up to the edge,
+// antialiased over a pixel, then the feather, linear from 1 at the edge to 0 at f beyond it
+inline double
+openSplineValue(double d,
+                double w,
+                double f)
+{
+    const double core = std::min(std::max(w + 0.5 - d, 0.), 1.);
+
+    return (f > 0.) ? std::max( core, std::min(std::max( (w + f - d) / f, 0. ), 1.) ) : core;
+}
+
+// Draws the ribbon of the polyline samples into values (the bounds.width() x bounds.height() pixels of bounds, from the
+// bottom row), as the reference host draws an open spline (measured with it, 17.1v3): along each piece of the polyline,
+// the pixels whose centre projects onto it get the value at their distance from it, with the width and the feather
+// interpolated along the piece; at a corner, the gap outside both pieces is filled around the corner; a rounded end is
+// a half disc around the end point, a square end cuts the ribbon at the end point, perpendicular to the curve, with a
+// pixel of antialiasing. Where the pieces overlap, the larger value is kept.
+void
+drawOpenSpline(const std::vector<OpenSplineSample>& samples,
+               bool squareStart,
+               bool squareEnd,
+               const RectI& bounds,
+               std::vector<float>* values)
+{
+    struct Piece
+    {
+        double ax, ay, aw, af, bw, bf; // the start, the width and feather at the start and at the end
+        double tx, ty, length; // the unit direction and the length
+    };
+    std::vector<Piece> pieces;
+    for (std::size_t i = 0; i + 1 < samples.size(); ++i) {
+        const OpenSplineSample& a = samples[i];
+        const OpenSplineSample& b = samples[i + 1];
+        const double length = std::hypot(b.x - a.x, b.y - a.y);
+        if (length > 0.) {
+            const Piece piece = { a.x, a.y, a.width, a.feather, b.width, b.feather, (b.x - a.x) / length, (b.y - a.y) / length, length };
+            pieces.push_back(piece);
+        }
+    }
+    if ( pieces.empty() ) {
+        return;
+    }
+    const int width = bounds.width();
+    // calls f(x, y, value) for the pixels of bounds whose centre (x, y) is in the box x1 y1 x2 y2
+    const auto forPixels = [&](double x1, double y1, double x2, double y2, auto&& f) {
+        const int px1 = std::max( bounds.x1, (int)std::floor(x1) );
+        const int py1 = std::max( bounds.y1, (int)std::floor(y1) );
+        const int px2 = std::min( bounds.x2, (int)std::ceil(x2) + 1 );
+        const int py2 = std::min( bounds.y2, (int)std::ceil(y2) + 1 );
+        for (int y = py1; y < py2; ++y) {
+            for (int x = px1; x < px2; ++x) {
+                f( x + 0.5, y + 0.5, (*values)[(std::size_t)(y - bounds.y1) * width + (x - bounds.x1)] );
+            }
+        }
+    };
+    // the position of the projection of (x, y) along piece p: 0 at its start, 1 at its end
+    const auto along = [](const Piece& p, double x, double y) {
+        return ( (x - p.ax) * p.tx + (y - p.ay) * p.ty ) / p.length;
+    };
+    const std::size_t last = pieces.size() - 1;
+
+    // the pieces
+    for (std::size_t k = 0; k < pieces.size(); ++k) {
+        const Piece& p = pieces[k];
+        const double pad = std::max(p.aw, p.bw) + std::max(p.af, p.bf) + 1.5;
+        const double bx = p.ax + p.tx * p.length;
+        const double by = p.ay + p.ty * p.length;
+        // a square end goes half a pixel past the end point, where it is antialiased (below)
+        const double lo = ( (k == 0) && squareStart ) ? -0.5 / p.length : 0.;
+        const double hi = ( (k == last) && squareEnd ) ? 1. + 0.5 / p.length : 1.;
+        forPixels(std::min(p.ax, bx) - pad, std::min(p.ay, by) - pad, std::max(p.ax, bx) + pad, std::max(p.ay, by) + pad,
+                  [&](double x, double y, float& v) {
+            const double u = along(p, x, y);
+            if ( (u < lo) || (u > hi) ) {
+                return;
+            }
+            const double d = std::abs( -(x - p.ax) * p.ty + (y - p.ay) * p.tx );
+            const double uc = std::min(std::max(u, 0.), 1.);
+            v = (float)std::max( (double)v, openSplineValue( d, p.aw + uc * (p.bw - p.aw), p.af + uc * (p.bf - p.af) ) );
+        });
+    }
+    // the corners, the rounded ends
+    const auto disc = [&](double cx, double cy, double w, double f, auto&& where) {
+        const double pad = w + f + 1.5;
+        forPixels(cx - pad, cy - pad, cx + pad, cy + pad, [&](double x, double y, float& v) {
+            if ( where(x, y) ) {
+                v = (float)std::max( (double)v, openSplineValue(std::hypot(x - cx, y - cy), w, f) );
+            }
+        });
+    };
+    for (std::size_t k = 1; k < pieces.size(); ++k) {
+        const Piece& prev = pieces[k - 1];
+        const Piece& next = pieces[k];
+        disc(next.ax, next.ay, next.aw, next.af, [&](double x, double y) {
+            return (along(prev, x, y) > 1.) && (along(next, x, y) < 0.);
+        });
+    }
+    const Piece& first = pieces.front();
+    const Piece& end = pieces.back();
+    const double ex = end.ax + end.tx * end.length;
+    const double ey = end.ay + end.ty * end.length;
+    if (!squareStart) {
+        disc(first.ax, first.ay, first.aw, first.af, [&](double x, double y) {
+            return along(first, x, y) < 0.;
+        });
+    }
+    if (!squareEnd) {
+        disc(ex, ey, end.bw, end.bf, [&](double x, double y) {
+            return along(end, x, y) > 1.;
+        });
+    }
+    // the square ends: the cut through the end point, antialiased over a pixel
+    const auto cut = [&](double cx, double cy, double w, double f, double tx, double ty) {
+        const double radius = w + f + 1.5;
+        forPixels(cx - radius, cy - radius, cx + radius, cy + radius, [&](double x, double y, float& v) {
+            if (std::hypot(x - cx, y - cy) <= radius) {
+                v = (float)( v * std::min(std::max( (x - cx) * tx + (y - cy) * ty + 0.5, 0. ), 1.) );
+            }
+        });
+    };
+    if (squareStart) {
+        cut(first.ax, first.ay, first.aw, first.af, first.tx, first.ty);
+    }
+    if (squareEnd) {
+        cut(ex, ey, end.bw, end.bf, -end.tx, -end.ty);
+    }
+} // drawOpenSpline
+} // anonymous namespace
+
+void
+RotoContextPrivate::renderOpenSplineCoverage(const Bezier* bezier,
+                                             double time,
+                                             double startTime,
+                                             double endTime,
+                                             double mbFrameStep,
+                                             unsigned int mipmapLevel,
+                                             const RectI& roi,
+                                             std::vector<float>* coverage)
+{
+    assert( coverage->size() == (std::size_t)roi.width() * roi.height() );
+    if ( !bezier->isActivated(time) || (bezier->getControlPointsCount() <= 1) ) {
+        return;
+    }
+    std::vector<float> values( coverage->size() );
+    std::vector<OpenSplineSample> samples;
+    for (double t = startTime; t <= endTime; t += mbFrameStep) {
+        if ( !bezier->hasFiniteImageAtTime(false, t) ) {
+            continue;
+        }
+        sampleOpenSpline(*bezier, t, mipmapLevel, &samples);
+        std::fill(values.begin(), values.end(), 0.f);
+        drawOpenSpline(samples, bezier->getOpenSplineStartTypeKnob()->getValueAtTime(t) == (int)eRotoOpenSplineEndTypeSquare,
+                       bezier->getOpenSplineEndTypeKnob()->getValueAtTime(t) == (int)eRotoOpenSplineEndTypeSquare, roi, &values);
+        // over the previous times (motion blur)
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            float& c = (*coverage)[i];
+            c = c + values[i] * (1.f - c);
+        }
+    }
+} // RotoContextPrivate::renderOpenSplineCoverage
 
 bool
 RotoContext::allocateAndRenderSingleDotStroke(int brushSizePixel,

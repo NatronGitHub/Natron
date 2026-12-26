@@ -186,6 +186,24 @@ CLANG_DIAG_ON(uninitialized)
 #define kRotoBrushHardnessParamLabel "Brush Hardness"
 #define kRotoBrushHardnessParamHint "Fall off of the brush effect from the center to the edge"
 
+// The ribbon of an open shape, as the reference host's open splines (#2330)
+#define kRotoOpenSplineWidthParam "openSplineWidth"
+#define kRotoOpenSplineWidthParamLabel "Width"
+#define kRotoOpenSplineWidthParamHint "Open shapes: the width of the ribbon drawn along the curve, from the curve to " \
+    "its edge, in pixels (the ribbon is twice as wide)."
+#define kRotoOpenSplineStartTypeParam "openSplineStartType"
+#define kRotoOpenSplineStartTypeParamLabel "Start Type"
+#define kRotoOpenSplineStartTypeParamHint "Open shapes: the end of the ribbon at the first point of the curve."
+#define kRotoOpenSplineEndTypeParam "openSplineEndType"
+#define kRotoOpenSplineEndTypeParamLabel "End Type"
+#define kRotoOpenSplineEndTypeParamHint "Open shapes: the end of the ribbon at the last point of the curve."
+#define kRotoOpenSplineEndRounded "rounded"
+#define kRotoOpenSplineEndRoundedLabel "Rounded"
+#define kRotoOpenSplineEndRoundedHint "A half disc around the end point, of the width of the ribbon."
+#define kRotoOpenSplineEndSquare "square"
+#define kRotoOpenSplineEndSquareLabel "Square"
+#define kRotoOpenSplineEndSquareHint "Cut square at the end point."
+
 #define kRotoBrushEffectParam "brushEffect"
 #define kRotoBrushEffectParamLabel "Brush effect"
 #define kRotoBrushEffectParamHint "The strength of the effect"
@@ -440,6 +458,19 @@ inline bool
 rotoBlendsColor(MergingFunctionEnum op)
 {
     return Merge::isMaskable(op) && (op != eMergePlus) && (op != eMergeExclusion);
+}
+
+// The options of the Start Type and End Type parameters of an open shape, in the order of RotoOpenSplineEndTypeEnum
+inline void
+populateOpenSplineEndTypeChoices(KnobChoice* knob)
+{
+    std::vector<ChoiceOption> choices;
+    assert(choices.size() == eRotoOpenSplineEndTypeRounded);
+    choices.push_back( ChoiceOption( kRotoOpenSplineEndRounded, kRotoOpenSplineEndRoundedLabel, QCoreApplication::translate("RotoContext", kRotoOpenSplineEndRoundedHint).toStdString() ) );
+    assert(choices.size() == eRotoOpenSplineEndTypeSquare);
+    choices.push_back( ChoiceOption( kRotoOpenSplineEndSquare, kRotoOpenSplineEndSquareLabel, QCoreApplication::translate("RotoContext", kRotoOpenSplineEndSquareHint).toStdString() ) );
+    knob->populateChoices(choices);
+    knob->setDefaultValue( (int)eRotoOpenSplineEndTypeRounded );
 }
 
 // The options of the Fall-off curve parameter, in the order of RotoFeatherFallOffCurveEnum
@@ -893,6 +924,8 @@ public:
     KnobDoublePtr brushSize;
     KnobDoublePtr brushSpacing;
     KnobDoublePtr brushHardness;
+    KnobDoublePtr openSplineWidth; // the ribbon of an open shape (#2330)
+    KnobChoicePtr openSplineStartType, openSplineEndType; // RotoOpenSplineEndTypeEnum
     KnobDoublePtr effectStrength;
     KnobBoolPtr pressureOpacity, pressureSize, pressureHardness, buildUp;
     KnobBoolPtr natron25Brush; //< paint the stroke as Natron 2.5 did (projects saved by Natron 2.5 and earlier)
@@ -955,6 +988,9 @@ public:
         , brushSize()
         , brushSpacing()
         , brushHardness()
+        , openSplineWidth()
+        , openSplineStartType()
+        , openSplineEndType()
         , effectStrength()
         , pressureOpacity()
         , pressureSize()
@@ -1171,6 +1207,30 @@ public:
         brushHardness->setMinimum(0);
         brushHardness->setMaximum(1);
         knobs.push_back(brushHardness);
+
+        // the defaults of the reference host for a new open spline
+        openSplineWidth = std::make_shared<KnobDouble>((KnobHolder*)NULL, tr(kRotoOpenSplineWidthParamLabel), 1, true);
+        openSplineWidth->setName(kRotoOpenSplineWidthParam);
+        openSplineWidth->setHintToolTip( tr(kRotoOpenSplineWidthParamHint) );
+        openSplineWidth->populate();
+        openSplineWidth->setDefaultValue(10.);
+        openSplineWidth->setMinimum(0.);
+        openSplineWidth->setDisplayMaximum(100.);
+        knobs.push_back(openSplineWidth);
+
+        openSplineStartType = std::make_shared<KnobChoice>((KnobHolder*)NULL, tr(kRotoOpenSplineStartTypeParamLabel), 1, true);
+        openSplineStartType->setName(kRotoOpenSplineStartTypeParam);
+        openSplineStartType->setHintToolTip( tr(kRotoOpenSplineStartTypeParamHint) );
+        openSplineStartType->populate();
+        populateOpenSplineEndTypeChoices( openSplineStartType.get() );
+        knobs.push_back(openSplineStartType);
+
+        openSplineEndType = std::make_shared<KnobChoice>((KnobHolder*)NULL, tr(kRotoOpenSplineEndTypeParamLabel), 1, true);
+        openSplineEndType->setName(kRotoOpenSplineEndTypeParam);
+        openSplineEndType->setHintToolTip( tr(kRotoOpenSplineEndTypeParamHint) );
+        openSplineEndType->populate();
+        populateOpenSplineEndTypeChoices( openSplineEndType.get() );
+        knobs.push_back(openSplineEndType);
 
         effectStrength = std::make_shared<KnobDouble>((KnobHolder*)NULL, tr(kRotoBrushEffectParamLabel), 1, true);
         effectStrength->setName(kRotoBrushEffectParam);
@@ -1541,6 +1601,7 @@ public:
     std::list<KnobIWPtr> cloneKnobs;
     std::list<KnobIWPtr> strokeKnobs;
     std::list<KnobIWPtr> shapeKnobs;
+    std::list<KnobIWPtr> openSplineKnobs; // enabled when only open shapes are selected
 
     ///This keeps track  of the items linked to the context knobs
     std::list<RotoItemPtr> selectedItems;
@@ -1972,6 +2033,31 @@ public:
             knobs.push_back(brushHardness);
             strokeKnobs.push_back(brushHardness);
             brushHardnessKnob = brushHardness;
+
+            // the ribbon of the selected open shapes (#2330)
+            KnobDoublePtr openSplineWidth = AppManager::createKnob<KnobDouble>(effect.get(), tr(kRotoOpenSplineWidthParamLabel), 1, true);
+            openSplineWidth->setName(kRotoOpenSplineWidthParam);
+            openSplineWidth->setHintToolTip( tr(kRotoOpenSplineWidthParamHint) );
+            openSplineWidth->setDefaultValue(10.);
+            openSplineWidth->setMinimum(0.);
+            openSplineWidth->setDisplayMaximum(100.);
+            openSplineWidth->setDefaultAllDimensionsEnabled(false);
+            openSplineWidth->setIsPersistent(false);
+            strokePage->addKnob(openSplineWidth);
+            knobs.push_back(openSplineWidth);
+            openSplineKnobs.push_back(openSplineWidth);
+
+            for (int i = 0; i < 2; ++i) {
+                KnobChoicePtr type = AppManager::createKnob<KnobChoice>(effect.get(), (i == 0) ? tr(kRotoOpenSplineStartTypeParamLabel) : tr(kRotoOpenSplineEndTypeParamLabel), 1, true);
+                type->setName( (i == 0) ? kRotoOpenSplineStartTypeParam : kRotoOpenSplineEndTypeParam );
+                type->setHintToolTip( (i == 0) ? tr(kRotoOpenSplineStartTypeParamHint) : tr(kRotoOpenSplineEndTypeParamHint) );
+                populateOpenSplineEndTypeChoices( type.get() );
+                type->setDefaultAllDimensionsEnabled(false);
+                type->setIsPersistent(false);
+                strokePage->addKnob(type);
+                knobs.push_back(type);
+                openSplineKnobs.push_back(type);
+            }
 
             KnobDoublePtr effectStrength = AppManager::createKnob<KnobDouble>(effect.get(), tr(kRotoBrushEffectParamLabel), 1, true);
             effectStrength->setName(kRotoBrushEffectParam);
@@ -2420,6 +2506,10 @@ public:
     // 2.5, #2394) into coverage: its alpha before the opacity, roi.width() x roi.height() values from the bottom row.
     // cr is a context on a CAIRO_FORMAT_A8 image of roi, in which the shape is filled.
     static void renderBezierCoverage(cairo_t* cr, const Bezier* bezier, double time, double startTime, double endTime, double mbFrameStep, unsigned int mipmapLevel, const RectI& roi, std::vector<float>* coverage);
+    // Renders the open shape bezier as the reference host draws an open spline (#2330), into coverage: its alpha before
+    // the opacity, roi.width() x roi.height() values from the bottom row. The open shapes of Natron 2.5 (with its fall-off
+    // curve) are painted with the brush instead.
+    static void renderOpenSplineCoverage(const Bezier* bezier, double time, double startTime, double endTime, double mbFrameStep, unsigned int mipmapLevel, const RectI& roi, std::vector<float>* coverage);
     static void renderFeather_cairo(const std::list<RotoFeatherVertex>& vertices, double shapeColor[3],  double fallOff, cairo_pattern_t * mesh);
     static void renderInternalShape_cairo(const std::list<RotoTriangles>& triangles,
                                           const std::list<RotoTriangleFans>& fans,

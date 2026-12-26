@@ -4717,3 +4717,119 @@ TEST_F(RotoSelectionTest, DeselectedShapesKeepThePanelColor)
         }
     }
 }
+
+namespace {
+// An open shape through points (absolute, without tangents), of width (its Width), with square ends if square
+BezierPtr
+makeOpenShape(const RotoContextPtr& context,
+              const std::vector<XY>& points,
+              double width,
+              bool square)
+{
+    BezierPtr shape = context->makeBezier(points[0].x, points[0].y, "Open", kTime, true /*isOpenBezier*/);
+
+    if (!shape) {
+        return shape;
+    }
+    for (std::size_t i = 1; i < points.size(); ++i) {
+        shape->addControlPoint(points[i].x, points[i].y, kTime);
+    }
+    shape->getOpenSplineWidthKnob()->setValue(width);
+    shape->getOpenSplineStartTypeKnob()->setValue( square ? (int)eRotoOpenSplineEndTypeSquare : (int)eRotoOpenSplineEndTypeRounded );
+    shape->getOpenSplineEndTypeKnob()->setValue( square ? (int)eRotoOpenSplineEndTypeSquare : (int)eRotoOpenSplineEndTypeRounded );
+
+    return shape;
+}
+} // anonymous namespace
+
+// #2330: an open shape is drawn as the reference host draws an open spline: a ribbon of its Width on each side of the
+// curve, with rounded or square ends and rounded corners. Measured with it (17.1v3, 100x100): a segment from (20, 50)
+// to (80, 50) of width 10 with rounded ends covers rows 40 to 59, and x 11 to 88 on row 50, with 0.942 at x = 10 and
+// 0.951 at x = 89; from (20.25, 50.5) to (79.75, 50.5) with square ends, x 21 to 78, with 0.75 at x = 20 and x = 79;
+// the corner of (20, 30), (50, 60), (80, 30) at width 10 is 1 up to y = 68 above the corner, then 0.947, 0.936 and
+// 0.829 at x = 49, 50 and 51 on y = 69, then 0. Every other pixel matches within 1e-6. The antialiased pixels of the
+// round ends and of the corner are the only ones that differ: Natron's coverage there is a little higher than the
+// reference's (by 0.036 to 0.053 at the ends and the corner apex), hence one tolerance of 0.06 for them.
+// The width and the ends follow the curve, not the brush: the brush size is left at another value. At a render scale of
+// 0.5, the width is halved.
+TEST_F(RotoRenderTest, OpenShapeRibbonMatchesReferenceHost)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "OpenShapeRibbon", 1.) );
+    const double kTol = 0.06; // the antialiased pixels of the round ends and of the corner (all the others within 1e-6)
+    {
+        NodePtr roto = _nodes.create(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = makeOpenShape(roto->getRotoContext(), { {20., 50.}, {80., 50.} }, 10., false);
+        ASSERT_TRUE( bool(shape) );
+        shape->getBrushSizeKnob()->setValue(4.);
+        const RectD rod = regionOfDefinition(roto);
+        EXPECT_LE(rod.x1, 10.);
+        EXPECT_GE(rod.x2, 90.);
+        EXPECT_LE(rod.y1, 40.);
+        EXPECT_GE(rod.y2, 60.);
+        const Alpha alpha( renderFrame(roto) );
+        for (int x = 0; x < 100; ++x) {
+            const double expected = (x < 10 || x > 89) ? 0. : (x == 10) ? 0.942 : (x == 89) ? 0.951 : 1.;
+            EXPECT_NEAR(expected, alpha.at(x, 50), (x == 10 || x == 89) ? kTol : 1e-6) << "rounded, row 50, x = " << x;
+        }
+        for (int y = 30; y < 70; ++y) {
+            EXPECT_NEAR( (y >= 40 && y < 60) ? 1. : 0., alpha.at(50, y), 1e-6 ) << "rounded, column 50, y = " << y;
+        }
+        // at half the resolution, half the width
+        const Alpha half( renderFrame(roto, 1) );
+        for (int y = 15; y < 35; ++y) {
+            EXPECT_NEAR( (y >= 20 && y < 30) ? 1. : 0., half.at(25, y), 1e-6 ) << "render scale 0.5, column 25, y = " << y;
+        }
+    }
+    {
+        NodePtr roto = _nodes.create(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        ASSERT_TRUE( bool( makeOpenShape(roto->getRotoContext(), { {20.25, 50.5}, {79.75, 50.5} }, 10., true) ) );
+        const Alpha alpha( renderFrame(roto) );
+        for (int x = 0; x < 100; ++x) {
+            const double expected = (x < 20 || x > 79) ? 0. : (x == 20 || x == 79) ? 0.75 : 1.;
+            EXPECT_NEAR(expected, alpha.at(x, 50), 1e-5) << "square, row 50, x = " << x;
+        }
+    }
+    {
+        NodePtr roto = _nodes.create(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        ASSERT_TRUE( bool( makeOpenShape(roto->getRotoContext(), { {20., 30.}, {50., 60.}, {80., 30.} }, 10., false) ) );
+        const Alpha alpha( renderFrame(roto) );
+        for (int y = 60; y < 75; ++y) {
+            EXPECT_NEAR( (y < 69) ? 1. : 0., alpha.at(50, y), (y == 69) ? 1. : 1e-6 ) << "corner, column 50, y = " << y;
+        }
+        const double reference[3] = { 0.947, 0.936, 0.829 }; // x = 49, 50, 51 on y = 69
+        for (int x = 49; x <= 51; ++x) {
+            EXPECT_NEAR(reference[x - 49], alpha.at(x, 69), kTol) << "corner, row 69, x = " << x;
+        }
+    }
+}
+
+// #2330: the open shapes of a file of Natron 2.5 (their Natron 2.5 fall-off curve) are painted with the brush, as in
+// Natron 2.5, not drawn as a ribbon: a brush of size 20 reaches 10 px from the curve, where the ribbon of width 3 would
+// not.
+TEST_F(RotoRenderTest, OpenShapeOfNatron25IsPaintedWithTheBrush)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "OpenShapeBrush", 1.) );
+    for (bool natron25 : { false, true }) {
+        SCOPED_TRACE(natron25);
+        NodePtr roto = _nodes.create(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = makeOpenShape(roto->getRotoContext(), { {20., 50.}, {80., 50.} }, 3., false);
+        ASSERT_TRUE( bool(shape) );
+        shape->getBrushSizeKnob()->setValue(20.);
+        shape->getBrushHardnessKnob()->setValue(1.);
+        if (natron25) {
+            shape->getFeatherFallOffCurveKnob()->setValue( (int)eRotoFeatherFallOffCurveNatron25 );
+        }
+        const Alpha alpha( renderFrame(roto) );
+        EXPECT_EQ(1., alpha.at(50, 50)) << "on the curve";
+        if (natron25) {
+            EXPECT_GT(alpha.at(50, 57), 0.5) << "7 px from the curve, in the brush";
+        } else {
+            EXPECT_EQ(0., alpha.at(50, 57)) << "7 px from the curve, past the ribbon";
+            EXPECT_EQ(1., alpha.at(50, 52)) << "2 px from the curve, in the ribbon";
+        }
+    }
+}

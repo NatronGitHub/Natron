@@ -114,8 +114,8 @@ through its tools.
      - **Bezier**, **Ellipse**, **Rectangle**.
    * - Paint brush
      - :kbd:`N`
-     - **Solid** paint brush, **Pencil** (draws an open Bezier curve, painted
-       like a stroke, that you can edit point by point later), **Eraser**.
+     - **Solid** paint brush, **Pencil** (draws an open Bezier curve, drawn as
+       a ribbon, that you can edit point by point later), **Eraser**.
    * - Clone (RotoPaint only)
      - :kbd:`C`
      - **Clone**, **Reveal**.
@@ -347,6 +347,18 @@ parameter set to a negative distance: the shape then fades out from the
 feather to its edge, instead of staying opaque up to the edge.
 Where the feathers of two parts of a shape overlap (a narrow gap, a concave
 corner, crossing feather points), they blend smoothly, without a hard edge.
+
+Open shapes
+-----------
+
+An open shape (a Bezier left open, or a curve drawn with the **Pencil**) is
+drawn as a ribbon along its curve: opaque over **Width** pixels on each side
+of the curve (10 by default), with rounded corners. **Start Type** and **End
+Type** set its two ends: **Rounded** (a half disc, the default) or
+**Square** (cut across the curve at its end point). The ribbon has no
+feather, and its edge is antialiased. Open shapes of projects, copies and
+PyPlugs that Natron 2.5 and earlier saved, which have the **Natron 2.5**
+fall-off curve, are painted with the brush, as Natron 2.5 painted them.
 
 Life time
 ---------
