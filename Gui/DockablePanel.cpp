@@ -615,6 +615,9 @@ DockablePanel::onKnobsRecreated()
         if (gui) {
             NodeGuiPtr node = isNodePanel->getNode();
             gui->getCurveEditor()->removeNode( node.get() );
+            // the undo commands of the Curve Editor hold the curves that they edit: those of this node's parameters
+            // are made again, and the old ones are gone
+            gui->getCurveEditor()->forgetUndoHistoryOf( node->getNode().get() );
             gui->getCurveEditor()->addNode(node);
 
             gui->removeNodeGuiFromDopeSheetEditor(node);

@@ -2859,6 +2859,9 @@ NodeGui::destroyGui()
 
     //Remove from curve editor
     guiObj->getCurveEditor()->removeNode(this);
+    // the undo commands hold the curves that they edit: one that edits the parameters of the node destroyed here
+    // would edit them after (an undo there after Effect.destroy() crashed), so the history goes when one does
+    guiObj->getCurveEditor()->forgetUndoHistoryOf( getNode().get() );
 
     //Remove from dope sheet
     guiObj->getDopeSheetEditor()->removeNode(this);

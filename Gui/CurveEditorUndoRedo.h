@@ -103,15 +103,29 @@ struct SelectedKey_compare_time
 typedef SelectedKeyPtr KeyPtr;
 typedef std::map<CurveGuiPtr, std::list<KeyPtr> > SelectedKeys;
 
+// The undo commands of the Curve Editor hold the curves that they edit: CurveEditor::forgetUndoHistoryOf() drops the
+// history when a command edits a curve of a node whose curves go away
+class CurveEditorUndoCommandI
+{
+public:
+    virtual ~CurveEditorUndoCommandI() {}
+
+    // whether the command edits a curve of that node (or a curve whose parameter is gone)
+    virtual bool editsCurveOf(const Node* node) const = 0;
+};
+
 
 //////////////////////////////ADD MULTIPLE KEYS COMMAND//////////////////////////////////////////////
 
 class AddKeysCommand
     : public QUndoCommand
+    , public CurveEditorUndoCommandI
 {
     Q_DECLARE_TR_FUNCTIONS(AddKeysCommand)
 
 public:
+
+    virtual bool editsCurveOf(const Node* node) const OVERRIDE;
 
     struct KeyToAdd
     {
@@ -191,10 +205,13 @@ private:
 
 class RemoveKeysCommand
     : public QUndoCommand
+    , public CurveEditorUndoCommandI
 {
     Q_DECLARE_TR_FUNCTIONS(RemoveKeysCommand)
 
 public:
+
+    virtual bool editsCurveOf(const Node* node) const OVERRIDE;
     RemoveKeysCommand(CurveWidget* editor,
                       const std::map<CurveGuiPtr, std::vector<KeyFrame> > & curveEditorElement
                       ,
@@ -221,10 +238,13 @@ private:
 
 class MoveKeysCommand
     : public QUndoCommand
+    , public CurveEditorUndoCommandI
 {
     Q_DECLARE_TR_FUNCTIONS(MoveKeysCommand)
 
 public:
+
+    virtual bool editsCurveOf(const Node* node) const OVERRIDE;
 
     struct KeyToMove
     {
@@ -282,10 +302,13 @@ struct KeyInterpolationChange
 
 class SetKeysInterpolationCommand
     : public QUndoCommand
+    , public CurveEditorUndoCommandI
 {
     Q_DECLARE_TR_FUNCTIONS(SetKeysInterpolationCommand)
 
 public:
+
+    virtual bool editsCurveOf(const Node* node) const OVERRIDE;
 
     SetKeysInterpolationCommand(CurveWidget* widget,
                                 const std::list<KeyInterpolationChange > & keys,
@@ -308,10 +331,13 @@ private:
 
 class MoveTangentCommand
     : public QUndoCommand
+    , public CurveEditorUndoCommandI
 {
     Q_DECLARE_TR_FUNCTIONS(MoveTangentCommand)
 
 public:
+
+    virtual bool editsCurveOf(const Node* node) const OVERRIDE;
 
     enum SelectedTangentEnum
     {
@@ -361,8 +387,11 @@ private:
 
 class TransformKeysCommand
     : public QUndoCommand
+    , public CurveEditorUndoCommandI
 {
 public:
+
+    virtual bool editsCurveOf(const Node* node) const OVERRIDE;
 
     TransformKeysCommand(CurveWidget* widget,
                          const SelectedKeys & keys,

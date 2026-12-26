@@ -1,6 +1,6 @@
-# Regression tests of the Curve Editor bugs fixed by https://github.com/NatronGitHub/Natron/pull/2326 (part of
-# https://github.com/NatronGitHub/Natron/issues/2316, the GUI test suite). Each check names the bug it guards;
-# the functional tests of the Curve Editor are test_curve_editor_*.py.
+# Regression tests of the Curve Editor bugs fixed by https://github.com/NatronGitHub/Natron/pull/2326 and by the later
+# pull requests of https://github.com/NatronGitHub/Natron/issues/2316 (the GUI test suite). Each check names the bug
+# it guards; the functional tests of the Curve Editor are test_curve_editor_*.py.
 import NatronEngine
 import NatronGuiTest
 from natrontest import *
@@ -109,6 +109,82 @@ def check_exact_undo_of_a_box_transform():
     gen.destroy()
 
 
+def drag_key_at_20(gen, par):
+    """Drags the keyframe of par at 20 (value 3) up in the Curve Editor."""
+    show(gen, par)
+    click(CE, 28, 2.6)  # clears the selection that an earlier check left
+    click(CE, 20, 3.0)
+    wait_idle()
+    NatronGuiTest.drag(CE, 20, 3.0, 20, 3.4, steps=5)
+    wait_idle()
+    check(key_frames(par)[1][1] > 3.1, "the drag did not move the keyframe at 20: %r" % (key_frames(par),))
+
+
+def check_undo_after_destroy():
+    """Ctrl+Z in the Curve Editor after Effect.destroy() of a node whose keyframe it had moved: the undo command
+    moved the keyframes of the destroyed parameter (an assertion, and a crash without assertions). The history is now
+    forgotten when it holds an edit of the destroyed node, and kept when it holds none."""
+    keys = ((10, 1.0), (20, 3.0), (30, 1.0))
+    kept = generator(par_keys=keys)
+    kept_par = kept.getParam("par")
+    before = key_frames(kept_par)
+    drag_key_at_20(kept, kept_par)
+    moved = key_frames(kept_par)
+    n = undo_index(CE)
+
+    # a node with curves in the Curve Editor that it never edited: its destruction keeps the history
+    other = generator(par_keys=keys)
+    open_settings_panel(other)
+    wait_idle()
+    other.destroy()
+    wait_idle()
+    check(undo_index(CE) == n, "the destruction of a node never edited in the Curve Editor changed its history: %r"
+          % NatronGuiTest.getUndoStack(CE))
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(key_frames(kept_par) == before, "the undo after the destruction of another node left %r, not %r"
+          % (key_frames(kept_par), before))
+    redo(CE)
+    check(key_frames(kept_par) == moved, "the redo left %r, not %r" % (key_frames(kept_par), moved))
+
+    # a node whose keyframe the Curve Editor moved: after its destruction, Ctrl+Z there runs nothing
+    gone = generator(par_keys=keys)
+    drag_key_at_20(gone, gone.getParam("par"))
+    gone.destroy()
+    wait_idle()
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(key_frames(kept_par) == moved, "Ctrl+Z after the destruction of an edited node changed another node's "
+          "keyframes: %r, not %r" % (key_frames(kept_par), moved))
+    kept.destroy()
+
+
+def check_undo_after_remove_param():
+    """Ctrl+Z in the Curve Editor after Effect.removeParam() of a user parameter whose keyframe it had moved: the
+    undo command moved the keyframes of the removed parameter, whose GUI was gone (an assertion, and a crash without
+    assertions). The history is now forgotten when it holds an edit of the node whose parameter's GUI goes."""
+    keys = ((10, 1.0), (20, 3.0), (30, 1.0))
+    kept = generator(par_keys=keys)
+    kept_par = kept.getParam("par")
+    drag_key_at_20(kept, kept_par)
+    moved = key_frames(kept_par)
+    gen = generator()
+    user = gen.createDoubleParam("userValue", "User Value")
+    for t, v in keys:
+        user.setValueAtTime(v, t)
+    gen.refreshUserParamsGUI()
+    wait_idle()
+    drag_key_at_20(gen, user)
+    check(gen.removeParam(user), "removeParam() failed")
+    wait_idle()
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(key_frames(kept_par) == moved, "Ctrl+Z after removeParam() of an edited parameter changed another node's "
+          "keyframes: %r, not %r" % (key_frames(kept_par), moved))
+    gen.destroy()
+    kept.destroy()
+
+
 def check_click_on_an_expression_curve():
     """A click on the curve of the expression of a parameter with keyframes selected nothing: only the curve of the
     keyframes was hit-tested."""
@@ -203,6 +279,7 @@ def check_frame_far_from_the_origin():
     gen.destroy()
 
 
-run_checks([check_add_key_on_a_frame, check_exact_undo_of_a_box_transform, check_click_on_an_expression_curve,
-            check_expression_field_one_undo_step, check_removed_animation_hides_the_row, check_frame_expression_curves,
-            check_frame_far_from_the_origin])
+run_checks([check_add_key_on_a_frame, check_exact_undo_of_a_box_transform, check_undo_after_destroy,
+            check_undo_after_remove_param,
+            check_click_on_an_expression_curve, check_expression_field_one_undo_step,
+            check_removed_animation_hides_the_row, check_frame_expression_curves, check_frame_far_from_the_origin])
