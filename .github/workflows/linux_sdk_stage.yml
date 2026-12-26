@@ -112,8 +112,29 @@ jobs:
         else
             opts+=(--cache-from "$cache")
         fi
+        # The layer download, extraction and upload progress lines, and dnf's per-package lines,
+        # are left out of the job log (they say nothing about the build); the job ends with the
+        # time of each package (build-Linux-sdk.sh's "*** Building <pkg>...", then "*** Done") and
+        # the package that failed.
+        log=$RUNNER_TEMP/docker-build.log
+        set +e
         time docker buildx build --platform "linux/$DOCKER_ARCH" -f "$file" --build-arg "$arg" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.description=Natron SDK (Rocky Linux $ROCKY, $DOCKER_ARCH, $SDK_FLAVOUR), tools/docker/natron-sdk-rockylinux" \
-            "${opts[@]}" --progress plain -t "$out" --push .
+            "${opts[@]}" --progress plain -t "$out" --push . 2>&1 |
+            tee "$log" | grep --line-buffered -vE '^#[0-9]+ (sha256:[0-9a-f]+ +[0-9.]+ ?[kMG]?i?B / |extracting sha256:|writing layer sha256:|[0-9.]+ +(Installing|Verifying|Upgrading|Cleanup|Running scriptlet|Preparing|Erasing) +: )'
+        rc=${PIPESTATUS[0]}
+        set -e
+        # (buildkit prefixes each line of a RUN with "#<step> <seconds>")
+        awk '$3 == "***" && $4 == "Building" { pkg[$1] = $5; sub(/[.]+$/, "", pkg[$1]); t[$1] = $2 }
+             $3 == "***" && $4 == "Done" && pkg[$1] != "" { d = int($2 - t[$1] + 0.5); printf "  %-28s %3d:%02d\n", pkg[$1], d / 60, d % 60; pkg[$1] = "" }
+             $2 == "ERROR:" && pkg[$1] != "" { printf "  %-28s FAILED\n", pkg[$1]; pkg[$1] = "" }' "$log" > "$RUNNER_TEMP/packages.txt"
+        if [ -s "$RUNNER_TEMP/packages.txt" ]; then
+            echo "Packages built in stage $STAGE ($DOCKER_ARCH, $SDK_FLAVOUR):"; cat "$RUNNER_TEMP/packages.txt"
+            { echo "### Stage $STAGE ($DOCKER_ARCH, $SDK_FLAVOUR)"; echo '```'; cat "$RUNNER_TEMP/packages.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        fi
+        if grep -q FAILED "$RUNNER_TEMP/packages.txt"; then
+            echo "::error::stage $STAGE ($DOCKER_ARCH, $SDK_FLAVOUR): $(awk '$2 == "FAILED" {print $1}' "$RUNNER_TEMP/packages.txt" | tr '\n' ' ')failed (its log is above)"
+        fi
+        [ "$rc" = 0 ] || exit "$rc"
         df -h /

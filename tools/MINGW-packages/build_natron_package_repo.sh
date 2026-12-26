@@ -45,7 +45,53 @@ mingw-w64-natron-build-deps-qt6
 
 source "${BUILD_SCRIPT_DIR}/natron_repo_common.sh"
 
-trap natron_repo_cleanup EXIT
+# The log of each package is a collapsed group in GitHub Actions (::group::), and the job ends
+# with the result and time of each package. A failure is annotated (::error::) with the step that
+# failed (PKG_STEP), and for a failed makepkg build with the last lines of its build log, outside
+# the group.
+PKG_RESULTS=()
+PKG_CURRENT=
+PKG_MARK=$(mktemp)
+pkg_begin() {
+  PKG_CURRENT=$1
+  PKG_STEP="reading its PKGBUILD"
+  PKG_START=${SECONDS}
+  touch "${PKG_MARK}"
+  if [[ -n ${GITHUB_ACTIONS:-} ]]; then echo "::group::${PKG_CURRENT}"; fi
+}
+# pkg_end RESULT
+pkg_end() {
+  if [[ -n ${GITHUB_ACTIONS:-} ]]; then echo "::endgroup::"; fi
+  PKG_RESULTS+=("$(printf '%-40s %-8s %3d min' "${PKG_CURRENT}" "$1" $(( (SECONDS - PKG_START) / 60 )))")
+  PKG_CURRENT=
+}
+build_summary() {
+  local failed=${PKG_CURRENT} log=
+  natron_repo_cleanup
+  if [[ -n ${failed} ]]; then
+    pkg_end failed
+    # (makepkg -L: the logs of the build functions in the package directory; none when makepkg
+    # failed before them, e.g. installing the dependencies)
+    if [[ ${PKG_STEP} == "makepkg build" ]]; then
+      log=$(find "${BUILD_SCRIPT_DIR}/${failed}" -maxdepth 1 -name '*.log' -newer "${PKG_MARK}" -exec ls -t {} + 2> /dev/null | head -n 1)
+    fi
+    if [[ -n ${log} ]]; then
+      echo "::error::${failed} failed (${PKG_STEP}), last lines of $(basename "${log}"):"
+      tail -n 40 "${log}"
+    else
+      echo "::error::${failed} failed (${PKG_STEP}): its output is in the ${failed} group above"
+    fi
+  fi
+  rm -f "${PKG_MARK}"
+  if (( ${#PKG_RESULTS[@]} )); then
+    echo "Packages (built, cached: already in the repository, skipped: not for ${MINGW_ARCH:-}):"
+    printf '  %s\n' "${PKG_RESULTS[@]}"
+    if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+      { echo "### Packages (${MSYSTEM:-})"; echo '```'; printf '%s\n' "${PKG_RESULTS[@]}"; echo '```'; } >> "${GITHUB_STEP_SUMMARY}"
+    fi
+  fi
+}
+trap build_summary EXIT
 
 NATRON_REPO_DIR=
 if [[ -z $1 ]]; then
@@ -96,10 +142,12 @@ natron_repo_init ${NATRON_REPO_DIR}
 
 for pkg_dir in ${PKGS}; do
   if ! pkg_builds_here "${BUILD_SCRIPT_DIR}/${pkg_dir}"; then
-    echo -e "\n\nSkipping ${pkg_dir}: not built for ${MINGW_ARCH} (mingw_arch in its PKGBUILD)."
+    echo "Skipping ${pkg_dir}: not built for ${MINGW_ARCH} (mingw_arch in its PKGBUILD)."
+    PKG_RESULTS+=("$(printf '%-40s %s' "${pkg_dir}" skipped)")
     continue
   fi
-  echo -e "\n\nEntering package directory ${pkg_dir}."
+  pkg_begin "${pkg_dir}"
+  echo "Entering package directory ${pkg_dir}."
   cd "${BUILD_SCRIPT_DIR}/${pkg_dir}"
 
   # the first pkgname: a split package (qt5-base) also builds qt5-base-debug, which is not added
@@ -109,6 +157,7 @@ for pkg_dir in ${PKGS}; do
   # there: a package that replaces an MSYS2 package (mingw-w64-freetype) has
   # the same name as one in the MSYS2 repositories.
   if ! pacman -Sl natron 2>/dev/null | awk '{print $2}' | grep -qxF "${PACKAGE_NAME}"; then
+    PKG_RESULT=built
     echo "Building ${PACKAGE_NAME} ..."
 
     # Print available disk space to facilitate GitHub action debugging.
@@ -124,6 +173,7 @@ for pkg_dir in ${PKGS}; do
     # MSYS2's source package, or else from the SDK source mirror, before the retry
     # (git_sources.sh). The public keys of the signers of signed sources come with the
     # package (keys/pgp, import_pgp_keys.sh).
+    PKG_STEP="source download"
     "${BUILD_SCRIPT_DIR}/import_pgp_keys.sh" .
     if ! MINGW_ARCH="${MINGW_ARCH}" makepkg-mingw --config "${MAKEPKG_CONF_NATRON}" --verifysource --noconfirm; then
       echo "Downloading the sources of ${PACKAGE_NAME} failed, retrying once ..."
@@ -133,9 +183,11 @@ for pkg_dir in ${PKGS}; do
       MINGW_ARCH="${MINGW_ARCH}" makepkg-mingw --config "${MAKEPKG_CONF_NATRON}" --verifysource --noconfirm
     fi
 
+    PKG_STEP="makepkg build"
     time MINGW_ARCH="${MINGW_ARCH}" MAKEFLAGS="-j$(nproc)" makepkg-mingw --config "${MAKEPKG_CONF_NATRON}" -LfCcsr --needed --noconfirm
 
     echo "Build complete."
+    PKG_STEP="adding it to the repository"
 
     for pkg_file in `find . -name "${MINGW_PACKAGE_PREFIX}-*-any.pkg.tar.*"`; do
       # not the separate debug info of a split package (qt5-base-debug: hundreds of MB, which
@@ -148,6 +200,7 @@ for pkg_dir in ${PKGS}; do
       natron_repo_add_package ${pkg_file}
     done
   else
+    PKG_RESULT=cached
     echo "Skipping. ${PACKAGE_NAME} already in repository."
   fi
 
@@ -156,11 +209,13 @@ for pkg_dir in ${PKGS}; do
   # without --overwrite: this also checks that it installs cleanly over MSYS2's.
   for name in ${NATRON_REPO_OVERRIDES}; do
     if [[ ${PACKAGE_NAME} == "${MINGW_PACKAGE_PREFIX}-${name}" ]]; then
+      PKG_STEP="installing it over MSYS2's package"
       natron_repo_install_overrides
       break
     fi
   done
 
-  echo -e "Leaving package directory ${pkg_dir}."
+  echo "Leaving package directory ${pkg_dir}."
   cd "${BUILD_SCRIPT_DIR}"
+  pkg_end "${PKG_RESULT}"
 done
