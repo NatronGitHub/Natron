@@ -3183,7 +3183,8 @@ EffectInstance::openImageFileKnob()
 }
 
 void
-EffectInstance::onSignificantEvaluateAboutToBeCalled(KnobI* knob)
+EffectInstance::onSignificantEvaluateAboutToBeCalled(KnobI* knob,
+                                                     bool marksProjectModified)
 {
     //We changed, abort any ongoing current render to refresh them with a newer version (not the renders to disk: their
     //next frames use the new value)
@@ -3196,7 +3197,7 @@ EffectInstance::onSignificantEvaluateAboutToBeCalled(KnobI* knob)
 
     bool isMT = QThread::currentThread() == qApp->thread();
 
-    if ( isMT && ( !knob || knob->getEvaluateOnChange() ) ) {
+    if ( isMT && ( !knob || knob->getEvaluateOnChange() ) && marksProjectModified ) {
         getApp()->triggerAutoSave();
     }
 

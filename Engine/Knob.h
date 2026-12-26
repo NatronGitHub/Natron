@@ -2611,6 +2611,32 @@ private:
     //////////////////////////////////////////////////////////////////////
     /////////////////////////////////// End implementation of KnobI
     //////////////////////////////////////////////////////////////////////
+public:
+    /**
+     * @brief While it exists, the values that the knob queues are those that a project load gives back
+     * (queueLoadedValues() in Node.cpp): QueuedSetValue::isLoadedValue(). Main thread only.
+     **/
+    class LoadedValuesScope
+    {
+        Knob<T>* const _knob;
+
+public:
+        explicit LoadedValuesScope(Knob<T>* knob)
+            : _knob(knob)
+        {
+            _knob->_queueingLoadedValues = true;
+        }
+
+        ~LoadedValuesScope()
+        {
+            _knob->_queueingLoadedValues = false;
+        }
+
+        LoadedValuesScope(const LoadedValuesScope&) = delete;
+        LoadedValuesScope& operator=(const LoadedValuesScope&) = delete;
+    };
+
+private:
     struct QueuedSetValuePrivate;
     class QueuedSetValue
     {
@@ -2648,6 +2674,14 @@ public:
         // the key is on the GUI curve too (addQueuedKeyFrameToGuiCurve())
         bool keyOnGuiCurve() const;
         void setKeyOnGuiCurve();
+
+        // a value of a project load: set on the main thread while the project loads, by the load itself and
+        // outside the plug-in actions that it judges (KnobHolder::ValueChangesRecorder, whose changes mark the
+        // project, ProjectPrivate::restoreFromSerialization()), or given back by it (queueLoadedValues() in Node.cpp,
+        // LoadedValuesScope): dequeued, it doesn't mark the project modified (dequeueValuesSet()). A value that a
+        // render thread set during the load, or that a plug-in action under a recorder set, is not one.
+        bool isLoadedValue() const;
+        void setLoadedValue();
 
 private:
         std::unique_ptr<QueuedSetValuePrivate> _imp;
@@ -2713,6 +2747,7 @@ private:
     mutable RecursiveMutex _setValuesQueueMutex;
 
     std::list<std::shared_ptr<QueuedSetValue> > _setValuesQueue;
+    bool _queueingLoadedValues = false; // (main thread only, LoadedValuesScope)
 
     ///this flag is to avoid recursive setValue calls
     mutable RecursiveMutex _setValueRecursionLevelMutex;
@@ -3014,6 +3049,25 @@ public:
     bool dequeueValuesSet();
 
     bool isDequeueingValuesSet() const;
+
+    /**
+     * @brief While it exists, the changes of the knob are those of values that a render queued and that leave the
+     * project as it was (Knob<T>::dequeueValuesSet()): they are evaluated (the plug-in is told, the node hash changes)
+     * but don't mark the project modified (endChanges()). The changes of the other knobs, e.g. those that the
+     * plug-in or a Python callback makes in response, still do. Main thread only.
+     **/
+    class UnchangedValuesScope
+    {
+        KnobHolder* const _holder;
+        const KnobI* const _knob;
+
+public:
+        UnchangedValuesScope(KnobHolder* holder, const KnobI* knob);
+        ~UnchangedValuesScope();
+
+        UnchangedValuesScope(const UnchangedValuesScope&) = delete;
+        UnchangedValuesScope& operator=(const UnchangedValuesScope&) = delete;
+    };
 
     /**
      * @brief Returns true if at least a parameter is animated
@@ -3364,7 +3418,9 @@ protected:
         return false;
     }
 
-    virtual void onSignificantEvaluateAboutToBeCalled(KnobI* /*knob*/) {}
+    // marksProjectModified: the change is one of the project (not only of values that leave it as it was, see
+    // UnchangedValuesScope, or of the knobs that follow a link or an expression, whose saved state is the link)
+    virtual void onSignificantEvaluateAboutToBeCalled(KnobI* /*knob*/, bool /*marksProjectModified*/) {}
 
     /**
      * @brief Called when the knobHolder is made slave or unslaved.

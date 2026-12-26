@@ -1592,6 +1592,8 @@ queueLoadedValuesOf(const KnobIPtr& knob)
     // setQueuedValuesBeforeLoad() (the render thread may end it at any time), the plug-in's values are still queued
     // (the node dequeues them later, from the event loop): the set dequeues them first (Knob<T>::setValue()), then sets
     // the loaded values. (No test can end the render inside the load.)
+    // (queued, they are the saved values: dequeued, they don't mark the project modified, Knob<T>::dequeueValuesSet())
+    const typename Knob<T>::LoadedValuesScope loadedValues(live);
     live->blockValueChanges();
     for (std::size_t i = 0; i < loaded.size(); ++i) {
         live->setValue(loaded[i].second, ViewSpec::all(), loaded[i].first, eValueChangedReasonPluginEdited, NULL);

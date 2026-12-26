@@ -275,6 +275,14 @@ public:
     // OfxHost::getPluginContextAndDescribe())
     bool hasOcioNodes() const;
 
+    /**
+     * @brief Marks the project modified, unless it is already. The project is up to date when ageSinceLastSave and
+     * lastAutoSave are equal (Project::isSaveUpToDate()), and all invalid QDateTimes are equal: lastAutoSave becomes
+     * invalid, or the current time if ageSinceLastSave is invalid (e.g. a project that loaded modified). Returns
+     * whether it was up to date. Takes projectLock.
+     **/
+    bool markModified();
+
     void setProjectFilename(const std::string& filename);
     std::string getProjectFilename() const;
 

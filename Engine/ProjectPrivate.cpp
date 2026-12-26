@@ -130,7 +130,7 @@ ProjectPrivate::ProjectPrivate(Project* project)
     , hasProjectBeenSavedByUser(false)
     , fileFormat(eProjectFileFormatNone)
     , ageSinceLastSave( QDateTime::currentDateTime() )
-    , lastAutoSave()
+    , lastAutoSave(ageSinceLastSave) // a new project is up to date until its first change (markModified())
     , projectCreationTime(ageSinceLastSave)
     , builtinFormats()
     , additionalFormats()
@@ -256,7 +256,10 @@ void
 ProjectPrivate::reportNatron25OcioRoleChanges(const QString& projectName)
 {
     assert(natron25OcioRoles);
-    ageSinceLastSave = QDateTime();
+    {
+        QMutexLocker l(&projectLock);
+        ageSinceLastSave = QDateTime();
+    }
     const QString config = natron25OcioRoles->getConfigFile();
     QStringList changes, missing;
     for (const Natron25OcioRoleChange& change : natron25OcioRoleChanges) {
@@ -582,18 +585,24 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
     hasProjectBeenSavedByUser = true;
     projectName->setValue( name.toStdString() );
     projectPath->setValue( path.toStdString() );
-    ageSinceLastSave = time;
-    lastAutoSave = time;
+    {
+        // (the stamps are protected by projectLock: see markModified())
+        QMutexLocker l(&projectLock);
+        ageSinceLastSave = time;
+        lastAutoSave = time;
+        if ( !changedDuringLoad.empty() || pyPlugsUpdated ) {
+            // modified, as after loading an auto-save (see Project::loadProjectInternal() and
+            // Project::isSaveUpToDate())
+            ageSinceLastSave = QDateTime();
+        }
+    }
     if ( !changedDuringLoad.empty() ) {
-        // modified, as after loading an auto-save (see Project::loadProjectInternal() and Project::isSaveUpToDate())
-        ageSinceLastSave = QDateTime();
         _publicInterface->getApp()->appendToScriptEditor( tr("Project load: plug-ins changed parameter values in: %1 (the project is marked modified)")
                                                           .arg( joinNames(changedDuringLoad) ).toStdString() );
     }
     if (pyPlugsUpdated) {
         // Loading never writes the file (a test run, or a user who only looks at an old project, would change it):
-        // the project is modified, and the user saves it (or not) to keep the updated PyPlugs
-        ageSinceLastSave = QDateTime();
+        // the project is modified (above), and the user saves it (or not) to keep the updated PyPlugs
         _publicInterface->getApp()->appendToScriptEditor( tr("Project load: the project uses the updated PyPlugs (the project is marked modified): save it to keep them.").toStdString() );
     }
     if ( !animatedNotSet.empty() ) {
@@ -1140,6 +1149,18 @@ ProjectPrivate::runOnProjectLoadCallback()
         }
     }
 } // ProjectPrivate::runOnProjectLoadCallback
+
+bool
+ProjectPrivate::markModified()
+{
+    QMutexLocker l(&projectLock);
+    if (ageSinceLastSave != lastAutoSave) {
+        return false;
+    }
+    lastAutoSave = ageSinceLastSave.isValid() ? QDateTime() : QDateTime::currentDateTime();
+
+    return true;
+}
 
 void
 ProjectPrivate::setProjectFilename(const std::string& filename)
