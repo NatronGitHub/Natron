@@ -19,6 +19,7 @@
 set(Tests_HEADERS BaseTest.h NaNGuards_FastMath.h OfxTestPlugin.h TestUtils.h)
 set(Tests_SOURCES
     BaseTest.cpp
+    AboutInfo_Test.cpp
     AbortableRenderInfo_Test.cpp
     AlphaToColor25_Test.cpp
     AppTLS_Test.cpp
@@ -221,6 +222,8 @@ set(Tests_SOURCES
 )
 # the viewer's shader sources (only strings, no Gui dependency): Lut_Test.cpp checks the shader's curves against the CPU's
 list(APPEND Tests_SOURCES ../Gui/Shaders.cpp)
+# the texts of the About window (Qt Core only, no Gui dependency): AboutInfo_Test.cpp
+list(APPEND Tests_SOURCES ../Gui/AboutInfo.cpp)
 if(WIN32)
     # the application manifest: long paths (#2039)
     list(APPEND Tests_SOURCES ../NatronManifest.rc)
@@ -813,6 +816,16 @@ endif()
 if(TEST gui.panes_split_close)
     set_property(TEST gui.panes_split_close PROPERTY FAIL_REGULAR_EXPRESSION
         "Framebuffer incomplete" "GL_ERROR" "ERROR [0-9]+(\\([^)]*\\))? in gl")
+endif()
+# the bug report form whose fields "Report a bug..." of the About window fills in
+if(TEST gui.about_window)
+    set_property(TEST gui.about_window APPEND PROPERTY ENVIRONMENT
+        "NATRON_TEST_BUG_FORM=${PROJECT_SOURCE_DIR}/.github/ISSUE_TEMPLATE/bug.yml")
+endif()
+# the initGui.py that registers a menu entry twice, for test_menu_command_twice.py
+if(TEST gui.menu_command_twice)
+    set_property(TEST gui.menu_command_twice APPEND PROPERTY ENVIRONMENT
+        "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/menu_commands;PYTHONDONTWRITEBYTECODE=1")
 endif()
 # fails on the error that Python printed at each evaluation of a selected shape's parameter before #3141: the shape got
 # a copy of the node's expression (0.25), which it ran as a function call

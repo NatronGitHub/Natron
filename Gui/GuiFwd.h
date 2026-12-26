@@ -242,6 +242,8 @@ void ignorePersistentUIState();
 // GUI tests (GuiApplicationManager::isGuiTestNoFocus()): keep the process in the background, with
 // no Dock icon, and without App Nap
 void setupGuiTestNoFocus();
+// the appearance of the application, dark or light, as the system's mode gives it (the System theme)
+SystemColorScheme systemColorScheme();
 }
 #endif
 

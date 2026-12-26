@@ -151,6 +151,8 @@ public:
     static void loadStyleSheet();
     ToolButton* findExistingToolButton(const QString & name) const;
     ToolButton* findOrCreateToolButton(const PluginGroupNodePtr& plugin);
+    // the icons of the plug-in buttons again, after a change between a dark and a light theme
+    void refreshToolButtonIcons();
 
     void sortAllPluginsToolButtons();
 
@@ -486,7 +488,7 @@ public:
 
     void exportGroupAsPythonScript(NodeCollection* collection);
 
-    void addMenuEntry(const QString& menuGrouping, const std::string& pythonFunction, Qt::Key key, const Qt::KeyboardModifiers& modifiers);
+    void addMenuEntry(const QString& menuGrouping, const std::string& pythonFunction);
 
     void setTripleSyncEnabled(bool enabled);
     bool isTripleSyncEnabled() const;

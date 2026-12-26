@@ -499,7 +499,9 @@ TimeLineGui::paintGL()
             // draw timeline selected range
             // https://github.com/MrKepzie/Natron/issues/917
             // draw the select range, from _imp->mousePressX to _imp->mouseMoveX
-            glColor4f(1, 1, 1, 0.3);
+            // whitish, darker in a light theme (on its light background)
+            const float shade = appPTR->getCurrentSettings()->isLightAppearance() ? 0.f : 1.f;
+            glColor4f(shade, shade, shade, 0.3);
             glBegin(GL_POLYGON);
             glVertex2f( toTimeLine(_imp->mousePressX), btmLeft.y() );
             glVertex2f( toTimeLine(_imp->mousePressX), topRight.y() );

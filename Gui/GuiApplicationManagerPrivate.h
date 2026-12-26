@@ -36,8 +36,11 @@ CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
 #include <QCursor>
 #include <QFutureWatcher>
+#include <QList>
+#include <QPointer>
 #include <QString>
 #include <QTimer>
+#include <QWidget>
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
@@ -86,9 +89,17 @@ struct GuiApplicationManagerPrivate
     // the appearance changes made since the last pass of the event loop (reloadStylesheets() and the others), applied
     // once by onAppearanceTimerTriggered()
     QTimer appearanceTimer;
+    // the colour scheme of the operating system that the System theme was last given, and the timer that checks it
+    // again once after the events that may change it (several come for one change)
+    SystemColorScheme systemColorScheme = SystemColorScheme::Unknown;
+    QTimer systemColorSchemeTimer;
     bool appearanceStylesheet;
     bool appearanceScriptEditor;
     bool appearanceRepaint;
+    // the hidden OpenGL widgets of the last repaint: update() does nothing on a hidden widget, and an OpenGL widget
+    // shows its last rendering again when it is shown, so they are repainted when they are shown (eventFilter(),
+    // their event filter)
+    QList<QPointer<QWidget>> staleOpenGLWidgets;
     int fontconfigMessageDots;
     PreviewThread previewRenderThread;
     int dpiX, dpiY;
