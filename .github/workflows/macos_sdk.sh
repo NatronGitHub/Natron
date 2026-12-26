@@ -57,7 +57,8 @@
 #   macos_sdk.sh restore FILE        extract a saved SDK (needs Homebrew's zstd)
 #   macos_sdk.sh run DEADLINE STEP...  run provision.sh STEPs; stop them at DEADLINE (seconds
 #                                    since the epoch): exit status 0 if all done, 3 if stopped
-#   macos_sdk.sh save FILE [final ID]  tar the SDK into FILE (final: the SDK ID, without the build
+#   macos_sdk.sh save FILE [final ID]  tar the SDK into FILE (final: the SDK ID, after a deep clean,
+#                                    deep_clean, without the build
 #                                    directories and the logs, as FILE, for the builds, without
 #                                    the port archives, and as FILE-full.tar.zst (FILE without
 #                                    .tar.zst), with them, so that port can update the unpacked
@@ -149,6 +150,77 @@ PATHS=(opt/local opt/osmesa opt/llvm opt/MacPorts-Natron "${HOME#/}/provision-lo
 definition() {
     # shellcheck source=macos_sdk_definition.sh disable=SC1091
     . "$(cd "$(dirname "$0")" && pwd)/macos_sdk_definition.sh"
+}
+
+# deep_clean: MacPorts' deep clean of the finished SDK, before its final save (save final), on
+# the runner that provisioned it: the inactive ports (an update replaces images, and leaves the
+# old ones inactive), the images in var/macports/software that belong to no installed port, the
+# build directories (work directories), distfiles and incoming archives, and the ports trees of
+# var/macports/sources that sources.conf no longer names. It keeps the registry, the images of
+# the active ports (the -full archive needs them to deactivate or reinstall a port) and the
+# ports trees of sources.conf (collect -S and the next update read them). du -sh before and after.
+# Every failure returns at once (save then saves the SDK as it is, with a warning), and the image
+# list is checked before anything is deleted.
+MP=${MACPORTS_PREFIX:-/opt/local}
+# image_name: the paths on stdin without the extension of an archive or of its signature (.rmd160,
+# .sig: MacPorts keeps them next to the archive)
+image_name() {
+    sed -E -e 's/\.(rmd160|sig)$//' -e 's/\.(tbz2|tbz|tgz|tar|tar\.(gz|bz2|xz|lz4|lzma|zst)|txz|tlz4|tlzma|xar|zip|cpio|cpgz)$//'
+}
+# installed_images: the images of the installed ports (port location installed, without their
+# extensions), one per installed port, else fail: an empty or short list would delete images
+installed_images() {
+    local list n
+    list=$("$MP/bin/port" -q location installed | image_name) || { echo "::error::deep_clean: port location installed failed" >&2; return 1; }
+    n=$("$MP/bin/port" -q installed | wc -l | tr -d ' ') || { echo "::error::deep_clean: port installed failed" >&2; return 1; }
+    if [ -z "$list" ] || [ "$(wc -l <<< "$list" | tr -d ' ')" != "$n" ]; then
+        echo "::error::deep_clean: port location installed gave $(grep -c . <<< "$list" || true) images for $n installed ports" >&2
+        return 1
+    fi
+    printf '%s\n' "$list"
+}
+deep_clean() {
+    local port=$MP/bin/port var=$MP/var/macports inactive keep f d host hosts
+    sudo du -sh "$MP" "$var/software" "$var/build" "$var/distfiles" "$var/sources" 2> /dev/null || true
+    installed_images > /dev/null || return 1
+    inactive=$("$port" -q echo inactive) || { echo "::error::deep_clean: port echo inactive failed" >&2; return 1; }
+    if [ -n "$inactive" ]; then
+        echo "uninstalling the inactive ports: $(tr -s ' \n' ' ' <<< "$inactive")"
+        # -f: an inactive image that other ports are registered against (the registry records a
+        # dependency by name, which the active image of the same port satisfies), as step_update
+        # does for py-numpy; every port that is still needed is active
+        sudo "$port" -N -f uninstall inactive || { echo "::error::deep_clean: port uninstall inactive failed" >&2; return 1; }
+    fi
+    keep=$(installed_images) || return 1
+    for d in "$var"/software/*/; do
+        [ -d "$d" ] || continue
+        for f in "$d"*; do
+            [ -e "$f" ] || continue
+            if ! grep -qxF "$(image_name <<< "$f")" <<< "$keep"; then
+                echo "removing $f (no installed port has it)"
+                sudo rm -rf "$f"
+            fi
+        done
+        sudo rmdir "$d" 2> /dev/null || true
+    done
+    # (what "port clean --all installed" would remove, without reading every Portfile)
+    sudo rm -rf "${var:?}"/build/* "${var:?}"/distfiles/* "${var:?}"/incoming/*
+    # the ports trees of the sources that sources.conf no longer names (e.g. the rsync tree that the
+    # MacPorts installer synced before ports_https_source switched to the https tarball); selfupdate
+    # is MacPorts' own. (Not "awk | grep -q" in the test: under pipefail, grep -q's early exit
+    # would fail it.)
+    hosts=$(awk '!/^[[:space:]]*#/ && NF { print $1 }' "$MP/etc/macports/sources.conf" | sed -n 's|^[a-z]*://\([^/]*\)/.*|\1|p') ||
+        { echo "::error::deep_clean: can't read sources.conf" >&2; return 1; }
+    for d in "$var"/sources/*/; do
+        [ -d "$d" ] || continue
+        host=$(basename "$d")
+        [ "$host" = selfupdate ] && continue
+        if ! grep -qxF "$host" <<< "$hosts"; then
+            echo "removing the ports tree $d (not in sources.conf)"
+            sudo rm -rf "$d"
+        fi
+    done
+    sudo du -sh "$MP" "$var/software" "$var/build" "$var/distfiles" "$var/sources" 2> /dev/null || true
 }
 
 cmd=${1:-}; shift || true
@@ -402,6 +474,7 @@ save)
     paths=(); for p in "${PATHS[@]}"; do [ ! -e "/$p" ] || paths+=("$p"); done
     if [ "$final" = final ]; then
         [ -n "$id" ] || { echo "save: final needs the SDK id" >&2; exit 2; }
+        deep_clean || echo "::warning::deep_clean failed (above): the SDK is saved without it"
         excludes+=(--exclude 'opt/local/var/macports/build/*' --exclude 'opt/local/var/macports/logs/*')
         printf 'id %s\nflavour %s\ncommit %s\ndate %s\nrun %s/%s/actions/runs/%s\n' "$id" "$FLAVOUR" "${GITHUB_SHA:-}" "$(date -u '+%F %T')" \
             "${GITHUB_SERVER_URL:-}" "${GITHUB_REPOSITORY:-}" "${GITHUB_RUN_ID:-}" | sudo tee /opt/local/etc/natron-sdk.txt
