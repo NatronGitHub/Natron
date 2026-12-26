@@ -841,9 +841,19 @@ BezierCP::smoothPoint(bool useGuiCurves,
     smoothTangent(useGuiCurves, time, true, this, transform, pos.x, pos.y, &left.x, &left.y, pixelScale);
     smoothTangent(useGuiCurves, time, false, this, transform, pos.x, pos.y, &right.x, &right.y, pixelScale);
 
-    bool keyframeSet = false;
+    // the smoothed tangents back where the point is stored (they were stored where the shape is drawn, which is the
+    // same only if the shape has no transform)
+    // (nothing is stored if the transform has no inverse: a shape that it flattens)
+    const double det = Transform::matDeterminant(transform);
+    if (det == 0.) {
+        return false;
+    }
+    const Transform::Matrix3x3 inverse = Transform::matInverse(transform, det);
+    if ( !Transform::mapPoint(inverse, &left) || !Transform::mapPoint(inverse, &right) ) {
+        return false;
+    }
 
-    transform = Transform::matInverse(transform);
+    bool keyframeSet = false;
 
     if (autoKeying || isOnKeyframe) {
         setLeftBezierPointAtTime(useGuiCurves, time, left.x, left.y);

@@ -3076,6 +3076,45 @@ TEST_F(RotoRenderTest, FlattenedShapeIsNotMoved)
     EXPECT_EQ(400., y);
 }
 
+// Smoothing a point of a shape that has a transform: the smoothed tangents were computed where the shape is drawn, and
+// stored as they were, where the shape is not transformed (the inverse transform was computed, but not applied). With
+// a translation of (100, 0), the tangents of the point (100, 400) were around (200, 400).
+TEST_F(RotoRenderTest, SmoothedPointOfATransformedShapeKeepsItsPlace)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(shape) );
+    shape->setExtraMatrix( false, kTime, Transform::Matrix3x3(1., 0., 100., 0., 1., 0., 0., 0., 1.) );
+    shape->smoothPointAtIndex( 0, kTime, std::make_pair(1., 1.) );
+    const BezierCPPtr cp = shape->getControlPointAtIndex(0);
+    double x, y, leftX, leftY, rightX, rightY;
+    cp->getPositionAtTime(false, kTime, ViewIdx(0), &x, &y);
+    cp->getLeftBezierPointAtTime(false, kTime, ViewIdx(0), &leftX, &leftY);
+    cp->getRightBezierPointAtTime(false, kTime, ViewIdx(0), &rightX, &rightY);
+    EXPECT_EQ(100., x);
+    EXPECT_EQ(400., y);
+    EXPECT_GT( std::abs(rightX - leftX) + std::abs(rightY - leftY), 1. ) << "the tangents are smoothed";
+    EXPECT_NEAR(x, (leftX + rightX) / 2., 1e-9) << "the tangents are around the point";
+    EXPECT_NEAR(y, (leftY + rightY) / 2., 1e-9) << "the tangents are around the point";
+}
+
+// Smoothing a point of a shape that its transform flattens (a scale of 0 in x, no inverse): the smoothed tangents can't
+// be brought back to where the points are, and stay as they were.
+TEST_F(RotoRenderTest, FlattenedShapeIsNotSmoothed)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(shape) );
+    shape->setExtraMatrix( false, kTime, Transform::Matrix3x3(0., 0., 0., 0., 1., 0., 0., 0., 1.) );
+    shape->smoothPointAtIndex( 0, kTime, std::make_pair(1., 1.) );
+    double leftX, leftY;
+    shape->getControlPointAtIndex(0)->getLeftBezierPointAtTime(false, kTime, ViewIdx(0), &leftX, &leftY);
+    EXPECT_EQ(100., leftX);
+    EXPECT_EQ(400., leftY);
+}
+
 namespace {
 // The parameter of the node of the given name, which the parameters of the selected shapes follow
 KnobDoublePtr
