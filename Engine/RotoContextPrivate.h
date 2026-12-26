@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <atomic>
 #include <list>
 #include <map>
 #include <string>
@@ -953,6 +954,8 @@ public:
     KnobDoublePtr customOffset;
 #endif
     std::list<KnobIPtr> knobs; //< list for easy access to all knobs
+    // the saved expressions of the knobs, which a load restores once all the nodes exist (restoreSavedExpressions())
+    std::list<std::pair<KnobIWPtr, KnobSerializationPtr> > savedExpressions;
 
     //Used to prevent 2 threads from writing the same image in the rotocontext
     mutable QReadWriteLock cacheAccessMutex;
@@ -1014,6 +1017,7 @@ public:
         , timeOffset()
         , timeOffsetMode()
         , knobs()
+        , savedExpressions()
         , cacheAccessMutex()
     {
         opacity = std::make_shared<KnobDouble>((KnobHolder*)NULL, tr(kRotoOpacityParamLabel), 1, true);
@@ -1529,6 +1533,10 @@ public:
      * are rendered and optimized by Cairo internally.
      */
     bool isPaintNode;
+    // Whether a parameter of an item may read a parameter of another node, by an expression or a link (not the
+    // selection, which links them to the node's own): the render set-up walks the items only then
+    // (KnobHolder::getAllExpressionDependenciesRecursive()). Set once, never cleared, as the node's flag. MT-safe.
+    std::atomic<bool> itemKnobsMayReadOtherParameters{false};
     std::list<RotoLayerPtr> layers;
     bool autoKeying;
     bool rippleEdit;
@@ -1613,6 +1621,33 @@ public:
     // Set while the selection code itself changes the node's parameters or the links of the items' parameters to them:
     // these are not edits (see RotoContext::routeSelectedItemKnobChange() and onNodeKnobEdited()). Main thread only.
     int changingLinks = 0;
+    // Set while the node restores the expressions of its parameters and of its items (RotoContext::RestoringExpressions):
+    // the node's are not given to the selected items. Main thread only.
+    int restoringExpressions = 0;
+    // The rule of the scripts written for Natron 2.5, which selected each shape or stroke that Roto.create*() made, alone:
+    // its parameters followed the node's, which took its values and keyframes and kept their expressions, which the
+    // shape then rendered with. Set when a script makes a shape (RotoContext::onShapeMadeByScript()), but the script of
+    // a file of Natron 2.6 or later (a Python project, a PyPlug that it exported, with its createInstanceExt()), which
+    // sets the items' own parameters. natron25ScriptShape is that shape: the node's parameters take its values and
+    // keyframes, and it gets their expressions; then, with no item selected, the values, keyframes and expressions set on
+    // them (onNodeKnobExpressionChanged(), giveNodeKnobToNatron25ScriptShape()), copied, not linked. A layer that a
+    // script makes ends the shape's turn (Natron 2.5 selected the layer, whose items didn't follow the node): the node's
+    // parameters keep the expressions then set, for the next shape. The rule ends when the outermost script returns,
+    // also after a nested event loop (RotoContext::onNatron25ScriptReturned(); the -t prompt: when the event loop runs),
+    // when the selection changes and when the properties panel edits a parameter of the node
+    // (RotoContext::endNatron25ScriptRule()), so that it reaches no edit made after the script. Main thread only.
+    bool natron25ScriptRule = false;
+    RotoDrawableItemWPtr natron25ScriptShape;
+    // The node's parameters (and dimensions, -1: all) whose expressions a script set while no shape followed them, after
+    // Roto.createLayer(), for the next shape: the end of the rule logs those that no shape got. Main thread only.
+    std::list<std::pair<KnobIWPtr, int> > natron25KeptExpressions;
+    // The node's parameter whose expression changed last, and a copy of its values and keyframes then: the value change
+    // that follows the change of an expression (SetExpressionCommand evaluates it) is not an edit of the values, which
+    // would link the selected items to it (RotoContext::onNodeKnobEdited(), onNodeKnobExpressionChanged()). Set by
+    // every change of an expression of the node's parameters: SetExpressionCommand's redo and undo, Python's
+    // Param.setExpression(); reset by the next edit of any of them. Main thread only.
+    KnobIWPtr expressionEditKnob;
+    KnobIPtr expressionEditState;
     RotoItemPtr lastInsertedItem;
     RotoItemPtr lastLockedItem;
     mutable QMutex doingNeatRenderMutex;

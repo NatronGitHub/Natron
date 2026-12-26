@@ -195,17 +195,42 @@ RotoDrawableItem::RotoDrawableItem(const RotoContextPtr& context,
         // the feather of Natron 2.5, unless the project saved a curve (load())
         _imp->featherFallOffCurve->setValue( (int)eRotoFeatherFallOffCurveNatron25 );
     }
+    // the parameters have no holder: their expressions are evaluated in the context of the Roto node, with this item
+    for (const KnobIPtr& knob : _imp->knobs) {
+        setKnobExpressionItem(*knob, this, context);
+    }
 }
 
 RotoDrawableItem::~RotoDrawableItem()
 {
     // The item goes for good (an undo keeps a removed item): the expressions that read its parameters, with Python's
-    // ItemBase.getParam(), no longer depend on them
+    // ItemBase.getParam(), no longer depend on them. A knob may outlive its item (an undo command, a Python object):
+    // it forgets the item.
     for (const KnobIPtr& knob : _imp->knobs) {
         KnobHelper* helper = dynamic_cast<KnobHelper*>( knob.get() );
         if (helper) {
             helper->removeDependenciesOfListeners();
         }
+        setKnobExpressionItem( *knob, NULL, RotoContextPtr() );
+    }
+}
+
+void
+RotoDrawableItem::setKnobExpressionItem(KnobI& knob,
+                                        RotoDrawableItem* item,
+                                        const RotoContextPtr& context)
+{
+    KnobHelper* helper = dynamic_cast<KnobHelper*>(&knob);
+    // The Time Offset and its mode choose the internal node of a Clone or Reveal stroke, and the offset is copied,
+    // negated or as relative frames, into the TimeOffset or FrameHold node (copyCloneTimeOffset()), whose parameters
+    // can't follow an expression of the stroke: they take none ("This parameter cannot have an expression").
+    const std::string& name = knob.getName();
+    if ( item && ( (name == kRotoBrushTimeOffsetParam) || (name == kRotoBrushTimeOffsetModeParam) ) ) {
+        return;
+    }
+
+    if (helper) {
+        helper->setExpressionItem(item, context);
     }
 }
 
@@ -213,6 +238,7 @@ void
 RotoDrawableItem::addKnob(const KnobIPtr& knob)
 {
     _imp->knobs.push_back(knob);
+    setKnobExpressionItem( *knob, this, getContext() );
 }
 
 void
@@ -322,6 +348,51 @@ RotoDrawableItemPrivate::describeCloneDownscaleFiltering(KnobChoice& knob)
     }
 }
 
+// A parameter of an internal node (to) that gives the value of a parameter of the item (from): when from has an
+// expression in one of the dimensions, each dimension of to follows from's, fromDimension or the same one
+// (slaveTo()), so that the internal node reads from's value, whose expression is evaluated with the item (thisItem)
+// at the time of the node's render; true then. A copy of the expression (Knob::clone()) would be compiled with the
+// internal node, where thisItem doesn't exist: to copies none (KnobHelper::setClonesNoExpressions()). Otherwise to
+// stops following from, and the caller copies from's values and animation, as before item parameters had
+// expressions; false then.
+static bool
+followItemExpressions(const KnobIPtr& to,
+                      const KnobIPtr& from,
+                      int fromDimension = -1)
+{
+    if (!to || !from) {
+        return false;
+    }
+    bool hasExpression = false;
+    for (int i = 0; !hasExpression && i < from->getDimension(); ++i) {
+        hasExpression = ( (fromDimension == -1) || (i == fromDimension) ) && !from->getExpression(i).empty();
+    }
+    if (hasExpression) {
+        // slaveTo() clones from: not its expression, which the internal node would compile with itself
+        if ( KnobHelper * toHelper = dynamic_cast<KnobHelper * >( to.get() ) ) {
+            toHelper->setClonesNoExpressions();
+        }
+    }
+    for (int i = 0; i < to->getDimension(); ++i) {
+        const int masterDimension = (fromDimension == -1) ? i : fromDimension;
+        if ( masterDimension >= from->getDimension() ) {
+            continue;
+        }
+        const std::pair<int, KnobIPtr> master = to->getMaster(i);
+        const bool follows = (master.second == from) && (master.first == masterDimension);
+        if (hasExpression && !follows) {
+            if (master.second) {
+                to->unSlave(i, false);
+            }
+            to->slaveTo(i, from, masterDimension);
+        } else if (!hasExpression && follows) {
+            to->unSlave(i, false);
+        }
+    }
+
+    return hasExpression;
+}
+
 // Copies the Downscale Filtering of a Clone or Reveal stroke to the Downscale Filtering of its Transform node, by
 // option ID (a Transform without it has no options to copy: describeCloneDownscaleFiltering())
 static void
@@ -346,9 +417,13 @@ copyCloneDownscaleFiltering(KnobChoice& cloneDownscaleFiltering,
         toIDs.push_back(option.id);
     }
     if (fromIDs == toIDs) {
-        // the same options at the same indices (both from the plug-in's descriptor): the copy keeps the
-        // animation and the expression
-        choice->clone(from);
+        // the same options at the same indices (both from the plug-in's descriptor): the Transform follows an expression
+        // of the stroke's, evaluated with the stroke; otherwise the copy keeps the animation
+        if ( !followItemExpressions( choice, cloneDownscaleFiltering.shared_from_this() ) ) {
+            // (never an expression, which the Transform would compile with itself: the panel's shows another stroke's)
+            choice->setClonesNoExpressions();
+            choice->clone(from);
+        }
     } else {
         const std::string id = from->getActiveEntry().id;
         if ( choice->hasOption_mt_safe(id) ) {
@@ -359,7 +434,7 @@ copyCloneDownscaleFiltering(KnobChoice& cloneDownscaleFiltering,
 
 // The colour of the Constant node of a shape or solid stroke (colorNode): the colour of the item, opaque
 static void
-copyColorToConstant(KnobColor& color,
+copyColorToConstant(const KnobColorPtr& color,
                     Node& constantNode)
 {
     KnobColorPtr constantColor = std::dynamic_pointer_cast<KnobColor>( constantNode.getKnobByName(kConstantOFXParamColor) );
@@ -367,14 +442,20 @@ copyColorToConstant(KnobColor& color,
     if ( !constantColor || (constantColor->getDimension() != 4) ) {
         return;
     }
+    if ( followItemExpressions(constantColor, color) ) {
+        // the item's expression, evaluated with it (the item's Color has 3 dimensions: alpha stays opaque)
+        constantColor->setValue(1., ViewSpec::all(), 3);
+
+        return;
+    }
     for (int i = 0; i < 3; ++i) {
         // the color of a selected item follows the panel of the node (its master, RotoContext::selectInternal()):
         // the item's own values are those it had when it was selected
-        const std::pair<int, KnobIPtr> master = color.getMaster(i);
+        const std::pair<int, KnobIPtr> master = color->getMaster(i);
         if (master.second) {
             constantColor->clone(master.second.get(), i, master.first);
         } else {
-            constantColor->clone(&color, i, i);
+            constantColor->clone(color.get(), i, i);
         }
     }
     constantColor->setValue(1., ViewSpec::all(), 3);
@@ -524,14 +605,15 @@ setBlurBoundary(Node& blurNode,
 }
 
 // The Effect of a Blur or Sharpen stroke, its curve included when it is animated, in both sizes of its BlurCImg or
-// SharpenCImg node, at every change and on load, so that an animated Effect renders animated
+// SharpenCImg node, at every change and on load, so that an animated Effect renders animated; or, when the Effect has an
+// expression, both sizes follow it, evaluated with the stroke at the frame of the render (followItemExpressions())
 static void
 copyEffectToSize(KnobDouble& effect,
                  Node& effectNode)
 {
     KnobDoublePtr size = std::dynamic_pointer_cast<KnobDouble>( effectNode.getKnobByName(kBlurCImgParamSize) );
 
-    if (size) {
+    if ( size && !followItemExpressions(size, effect.shared_from_this(), 0) ) {
         size->clone(&effect, 0, 0);
         size->clone(&effect, 1, 0);
     }
@@ -601,52 +683,52 @@ RotoDrawableItem::copyCloneKnobsToTransform()
     }
     KnobIPtr translateKnob = _imp->effectNode->getKnobByName(kTransformParamTranslate);
     KnobDouble* translate = dynamic_cast<KnobDouble*>( translateKnob.get() );
-    if (translate) {
+    if ( translate && !followItemExpressions(translateKnob, _imp->cloneTranslate) ) {
         translate->clone( _imp->cloneTranslate.get() );
     }
     KnobIPtr rotateKnob = _imp->effectNode->getKnobByName(kTransformParamRotate);
     KnobDouble* rotate = dynamic_cast<KnobDouble*>( rotateKnob.get() );
-    if (rotate) {
+    if ( rotate && !followItemExpressions(rotateKnob, _imp->cloneRotate) ) {
         rotate->clone( _imp->cloneRotate.get() );
     }
     KnobIPtr scaleKnob = _imp->effectNode->getKnobByName(kTransformParamScale);
     KnobDouble* scale = dynamic_cast<KnobDouble*>( scaleKnob.get() );
-    if (scale) {
+    if ( scale && !followItemExpressions(scaleKnob, _imp->cloneScale) ) {
         scale->clone( _imp->cloneScale.get() );
     }
     KnobIPtr uniformKnob = _imp->effectNode->getKnobByName(kTransformParamUniform);
     KnobBool* uniform = dynamic_cast<KnobBool*>( uniformKnob.get() );
-    if (uniform) {
+    if ( uniform && !followItemExpressions(uniformKnob, _imp->cloneScaleUniform) ) {
         uniform->clone( _imp->cloneScaleUniform.get() );
     }
     KnobIPtr skewxKnob = _imp->effectNode->getKnobByName(kTransformParamSkewX);
     KnobDouble* skewX = dynamic_cast<KnobDouble*>( skewxKnob.get() );
-    if (skewX) {
+    if ( skewX && !followItemExpressions(skewxKnob, _imp->cloneSkewX) ) {
         skewX->clone( _imp->cloneSkewX.get() );
     }
     KnobIPtr skewyKnob = _imp->effectNode->getKnobByName(kTransformParamSkewY);
     KnobDouble* skewY = dynamic_cast<KnobDouble*>( skewyKnob.get() );
-    if (skewY) {
+    if ( skewY && !followItemExpressions(skewyKnob, _imp->cloneSkewY) ) {
         skewY->clone( _imp->cloneSkewY.get() );
     }
     KnobIPtr skewOrderKnob = _imp->effectNode->getKnobByName(kTransformParamSkewOrder);
     KnobChoice* skewOrder = dynamic_cast<KnobChoice*>( skewOrderKnob.get() );
-    if (skewOrder) {
+    if ( skewOrder && !followItemExpressions(skewOrderKnob, _imp->cloneSkewOrder) ) {
         skewOrder->clone( _imp->cloneSkewOrder.get() );
     }
     KnobIPtr centerKnob = _imp->effectNode->getKnobByName(kTransformParamCenter);
     KnobDouble* center = dynamic_cast<KnobDouble*>( centerKnob.get() );
-    if (center) {
+    if ( center && !followItemExpressions(centerKnob, _imp->cloneCenter) ) {
         center->clone( _imp->cloneCenter.get() );
     }
     KnobIPtr filterKnob = _imp->effectNode->getKnobByName(kTransformParamFilter);
     KnobChoice* filter = dynamic_cast<KnobChoice*>( filterKnob.get() );
-    if (filter) {
+    if ( filter && !followItemExpressions(filterKnob, _imp->cloneFilter) ) {
         filter->clone( _imp->cloneFilter.get() );
     }
     KnobIPtr boKnob = _imp->effectNode->getKnobByName(kTransformParamBlackOutside);
     KnobBool* bo = dynamic_cast<KnobBool*>( boKnob.get() );
-    if (bo) {
+    if ( bo && !followItemExpressions(boKnob, _imp->cloneBlackOutside) ) {
         bo->clone( _imp->cloneBlackOutside.get() );
     }
     copyCloneDownscaleFiltering(*_imp->cloneDownscaleFiltering, *_imp->effectNode);
@@ -704,7 +786,7 @@ RotoDrawableItem::createBlendNodes()
     assert(!_imp->colorNode && !_imp->blendNode);
     _imp->colorNode = createInternalNode(PLUGINID_OFX_CONSTANT, kRotoPaintConstantMajorVersion, "Color");
     _imp->blendNode = createInternalNode(PLUGINID_OFX_MERGE, kRotoPaintMergeMajorVersion, "Blend");
-    copyColorToConstant(*_imp->color, *_imp->colorNode);
+    copyColorToConstant(_imp->color, *_imp->colorNode);
     // The colour has the RoD of its Source (refreshNodesConnections() connects it), and so has the blend of the image
     // with the colour: the item's bounding box (its effect node), also where it is outside the project format
     // (#2449), and where the image below it is smaller than the item (#2902). The colour had the RoD of the project
@@ -1248,7 +1330,7 @@ RotoDrawableItem::rotoKnobChanged(const KnobIPtr& knob,
     }
 #endif
     else if ( (knob == _imp->color) && _imp->colorNode ) {
-        copyColorToConstant(*_imp->color, *_imp->colorNode);
+        copyColorToConstant(_imp->color, *_imp->colorNode);
     } else if (knob == _imp->sourceColor) {
         refreshNodesConnections();
     } else if ( (knob == _imp->effectStrength) && _imp->effectNode &&
@@ -1273,61 +1355,61 @@ RotoDrawableItem::rotoKnobChanged(const KnobIPtr& knob,
         if (knob == _imp->cloneTranslate) {
             KnobIPtr translateKnob = _imp->effectNode->getKnobByName(kTransformParamTranslate);
             KnobDouble* translate = dynamic_cast<KnobDouble*>( translateKnob.get() );
-            if (translate) {
+            if ( translate && !followItemExpressions(translateKnob, _imp->cloneTranslate) ) {
                 translate->clone( _imp->cloneTranslate.get() );
             }
         } else if (knob == _imp->cloneRotate) {
             KnobIPtr rotateKnob = _imp->effectNode->getKnobByName(kTransformParamRotate);
             KnobDouble* rotate = dynamic_cast<KnobDouble*>( rotateKnob.get() );
-            if (rotate) {
+            if ( rotate && !followItemExpressions(rotateKnob, _imp->cloneRotate) ) {
                 rotate->clone( _imp->cloneRotate.get() );
             }
         } else if (knob == _imp->cloneScale) {
             KnobIPtr scaleKnob = _imp->effectNode->getKnobByName(kTransformParamScale);
             KnobDouble* scale = dynamic_cast<KnobDouble*>( scaleKnob.get() );
-            if (scale) {
+            if ( scale && !followItemExpressions(scaleKnob, _imp->cloneScale) ) {
                 scale->clone( _imp->cloneScale.get() );
             }
         } else if (knob == _imp->cloneScaleUniform) {
             KnobIPtr uniformKnob = _imp->effectNode->getKnobByName(kTransformParamUniform);
             KnobBool* uniform = dynamic_cast<KnobBool*>( uniformKnob.get() );
-            if (uniform) {
+            if ( uniform && !followItemExpressions(uniformKnob, _imp->cloneScaleUniform) ) {
                 uniform->clone( _imp->cloneScaleUniform.get() );
             }
         } else if (knob == _imp->cloneSkewX) {
             KnobIPtr skewxKnob = _imp->effectNode->getKnobByName(kTransformParamSkewX);
             KnobDouble* skewX = dynamic_cast<KnobDouble*>( skewxKnob.get() );
-            if (skewX) {
+            if ( skewX && !followItemExpressions(skewxKnob, _imp->cloneSkewX) ) {
                 skewX->clone( _imp->cloneSkewX.get() );
             }
         } else if (knob == _imp->cloneSkewY) {
             KnobIPtr skewyKnob = _imp->effectNode->getKnobByName(kTransformParamSkewY);
             KnobDouble* skewY = dynamic_cast<KnobDouble*>( skewyKnob.get() );
-            if (skewY) {
+            if ( skewY && !followItemExpressions(skewyKnob, _imp->cloneSkewY) ) {
                 skewY->clone( _imp->cloneSkewY.get() );
             }
         } else if (knob == _imp->cloneSkewOrder) {
             KnobIPtr skewOrderKnob = _imp->effectNode->getKnobByName(kTransformParamSkewOrder);
             KnobChoice* skewOrder = dynamic_cast<KnobChoice*>( skewOrderKnob.get() );
-            if (skewOrder) {
+            if ( skewOrder && !followItemExpressions(skewOrderKnob, _imp->cloneSkewOrder) ) {
                 skewOrder->clone( _imp->cloneSkewOrder.get() );
             }
         } else if (knob == _imp->cloneCenter) {
             KnobIPtr centerKnob = _imp->effectNode->getKnobByName(kTransformParamCenter);
             KnobDouble* center = dynamic_cast<KnobDouble*>( centerKnob.get() );
-            if (center) {
+            if ( center && !followItemExpressions(centerKnob, _imp->cloneCenter) ) {
                 center->clone( _imp->cloneCenter.get() );
             }
         } else if (knob == _imp->cloneFilter) {
             KnobIPtr filterKnob = _imp->effectNode->getKnobByName(kTransformParamFilter);
             KnobChoice* filter = dynamic_cast<KnobChoice*>( filterKnob.get() );
-            if (filter) {
+            if ( filter && !followItemExpressions(filterKnob, _imp->cloneFilter) ) {
                 filter->clone( _imp->cloneFilter.get() );
             }
         } else if (knob == _imp->cloneBlackOutside) {
             KnobIPtr boKnob = _imp->effectNode->getKnobByName(kTransformParamBlackOutside);
             KnobBool* bo = dynamic_cast<KnobBool*>( boKnob.get() );
-            if (bo) {
+            if ( bo && !followItemExpressions(boKnob, _imp->cloneBlackOutside) ) {
                 bo->clone( _imp->cloneBlackOutside.get() );
             }
         } else if (knob == _imp->cloneDownscaleFiltering) {
@@ -1715,6 +1797,38 @@ RotoDrawableItem::clone(const RotoItem* other)
     RotoItem::clone(other);
 }
 
+void
+RotoDrawableItem::restoreSavedExpressions(const std::map<std::string, std::string>& oldNewScriptNamesMapping)
+{
+    std::list<std::pair<KnobIWPtr, KnobSerializationPtr> > saved;
+
+    saved.swap(_imp->savedExpressions);
+    for (std::list<std::pair<KnobIWPtr, KnobSerializationPtr> >::const_iterator it = saved.begin(); it != saved.end(); ++it) {
+        const KnobIPtr knob = it->first.lock();
+        if (knob) {
+            it->second->restoreExpressions(knob, oldNewScriptNamesMapping);
+        }
+    }
+    if ( !saved.empty() ) {
+        refreshInternalNodesExpressions();
+    }
+}
+
+void
+RotoDrawableItem::refreshInternalNodesExpressions()
+{
+    if (_imp->colorNode) {
+        copyColorToConstant(_imp->color, *_imp->colorNode);
+    }
+    const RotoStrokeItem* isStroke = dynamic_cast<const RotoStrokeItem*>(this);
+    const RotoStrokeType type = isStroke ? isStroke->getBrushType() : eRotoStrokeTypeSolid;
+    if ( _imp->effectNode && ( (type == eRotoStrokeTypeClone) || (type == eRotoStrokeTypeReveal) ) ) {
+        copyCloneKnobsToTransform();
+    } else if ( _imp->effectNode && ( (type == eRotoStrokeTypeBlur) || (type == eRotoStrokeTypeSharpen) ) ) {
+        copyEffectToSize(*_imp->effectStrength, *_imp->effectNode);
+    }
+}
+
 static void
 serializeRotoKnob(const KnobIPtr & knob,
                   KnobSerialization* serialization)
@@ -1773,6 +1887,12 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
                 // the brush options don't animate: no keyframes saved when a script set them (#2341)
                 (*it2)->dropKeyFramesIfNotAnimating();
                 s->blockSignals(false);
+                // Its expressions, which may read other nodes, are restored once they all exist (Node::storeKnobsLinks()).
+                // Not those of a project or copy of Natron 2.5 or earlier, which copied the expression of the node's
+                // parameter into the selected items, where it was never evaluated nor loaded (#3156).
+                if ( (*it)->hasLinksOrExpressions() && !isMakingNatron25Items( *getContext() ) ) {
+                    _imp->savedExpressions.push_back( std::make_pair(KnobIWPtr(*it2), *it) );
+                }
                 break;
             }
         }
@@ -1868,19 +1988,24 @@ RotoDrawableItem::isActivated(double time) const
         return false;
     }
     try {
-        RotoPaintItemLifeTimeTypeEnum lifetime = (RotoPaintItemLifeTimeTypeEnum)_imp->lifeTime->getValue();
+        // A parameter with an expression is read at time, which a render gives. Without one, without a time (at frame
+        // 0, KnobHelper::getCurrentTime()), as Natron 2.5 read them: its projects render the same.
+        const auto read = [time](KnobIntBase & knob) {
+            return knob.getExpression(0).empty() ? knob.getValue() : knob.getValueAtTime(time);
+        };
+        RotoPaintItemLifeTimeTypeEnum lifetime = (RotoPaintItemLifeTimeTypeEnum)read(*_imp->lifeTime);
         switch (lifetime) {
         case eRotoPaintItemLifeTimeTypeAll: {
             return true;
         }
         case eRotoPaintItemLifeTimeTypeSingle: {
-            return time == _imp->lifeTimeFrame->getValue();
+            return time == read(*_imp->lifeTimeFrame);
         }
         case eRotoPaintItemLifeTimeTypeFromStart: {
-            return time <= _imp->lifeTimeFrame->getValue();
+            return time <= read(*_imp->lifeTimeFrame);
         }
         case eRotoPaintItemLifeTimeTypeToEnd: {
-            return time >= _imp->lifeTimeFrame->getValue();
+            return time >= read(*_imp->lifeTimeFrame);
         }
         case eRotoPaintItemLifeTimeTypeCustom: {
             return _imp->activated->getValueAtTime(time);

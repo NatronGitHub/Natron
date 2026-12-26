@@ -4826,6 +4826,62 @@ public:
     }
 };
 
+// The number of interpretPythonScript() calls running on the main thread, and what to call when the outermost one
+// returns (callWhenMainThreadScriptReturns()). Main thread only.
+int mainThreadScriptDepth = 0;
+std::vector<std::function<void()> > mainThreadScriptReturnCalls;
+
+// Logs the exception that a call made when the outermost script returned threw (what: its message).
+void
+logScriptReturnCallError(const char* what) noexcept
+{
+    try {
+        if (appPTR) {
+            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8("Python Script"), QDateTime::currentDateTime(),
+                                             QString::fromUtf8("A call made when the script returned failed: ") + QString::fromUtf8(what) );
+        }
+    } catch (...) {
+        // nothing more can be done in a destructor
+    }
+}
+
+// Counts a script run on the main thread (only there: a script in another thread doesn't nest in it)
+class MainThreadScript_RAII
+{
+    const bool _mainThread;
+
+public:
+    MainThreadScript_RAII()
+        : _mainThread( qApp && ( QThread::currentThread() == qApp->thread() ) )
+    {
+        if (_mainThread) {
+            ++mainThreadScriptDepth;
+        }
+    }
+
+    ~MainThreadScript_RAII()
+    {
+        if ( !_mainThread || (--mainThreadScriptDepth > 0) ) {
+            return;
+        }
+        std::vector<std::function<void()> > calls;
+        calls.swap(mainThreadScriptReturnCalls);
+        // a destructor must not throw (C.36, E.16): log and go on with the next call
+        for (const std::function<void()>& f : calls) {
+            try {
+                f();
+            } catch (const std::exception& e) {
+                logScriptReturnCallError( e.what() );
+            } catch (...) {
+                logScriptReturnCallError("unknown exception");
+            }
+        }
+    }
+
+    MainThreadScript_RAII(const MainThreadScript_RAII&) = delete;
+    MainThreadScript_RAII& operator=(const MainThreadScript_RAII&) = delete;
+};
+
 // Converts a Python str to UTF-8. Characters that cannot be encoded (lone surrogates, e.g. from a
 // non-UTF-8 file name decoded with surrogateescape) are written as backslash escapes, rather than
 // making the whole conversion fail (PyStringToStdString() returns an empty string then).
@@ -5044,6 +5100,8 @@ interpretPythonScriptImpl(const std::string& script,
 
         return false;
     }
+    // destroyed after the GIL is released: what it calls may not need the GIL
+    const MainThreadScript_RAII mainThreadScript;
     PythonGILLocker pgl;
     // Re-entrant: the script may call the Natron API, which may run other scripts through this function
     // (e.g. app.createNode() declares the node variable).
@@ -5166,6 +5224,20 @@ NATRON_PYTHON_NAMESPACE::runPythonScriptFile(const std::string& script,
                                              std::string* output)
 {
     return interpretPythonScriptImpl(script, error, output, NULL, NULL, ePythonScriptKindFile);
+}
+
+bool
+NATRON_PYTHON_NAMESPACE::isRunningMainThreadScript()
+{
+    return mainThreadScriptDepth > 0;
+}
+
+void
+NATRON_PYTHON_NAMESPACE::callWhenMainThreadScriptReturns(const std::function<void()>& f)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    assert(mainThreadScriptDepth > 0);
+    mainThreadScriptReturnCalls.push_back(f);
 }
 
 static std::string

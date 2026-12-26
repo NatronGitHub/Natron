@@ -463,6 +463,90 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffset)
     EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 0.), 54, 55), 1e-6);
 }
 
+// #3156: the Translate of a Clone stroke with an expression that reads the stroke (thisItem) moves its source at each
+// frame by the expression's value: the stroke's Transform node follows the stroke's Translate. A copy of the expression
+// on the Transform node, whose thisItem doesn't exist, was invalid there, and the source didn't move. Its Time Offset
+// takes no expression.
+TEST_F(RotoPaintStrokeRenderTest, CloneTranslateExpressionRenders)
+{
+    NodePtr background = makeBackground({ { 0., 50., 40., 80., 70. }, { 1., 50., 40., 80., 70. }, { 2., 50., 40., 80., 70. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(50., 20., 50., 80.));
+    ASSERT_TRUE( bool(stroke) );
+    KnobIPtr translate;
+    for (const KnobIPtr& k : stroke->getKnobs()) {
+        if (k->getName() == "cloneTranslate") {
+            translate = k;
+        }
+    }
+    ASSERT_TRUE( bool(translate) );
+    // frame 1: no move, the Rectangle under the stroke; frame 2: 20 to the right, the dark background at x = 34
+    translate->setExpression(0, "20 * (frame - 1) if thisItem.getScriptName() else 0", false, true);
+    translate->evaluateValueChange(0, 1., ViewIdx(0), eValueChangedReasonNatronInternalEdited);
+    EXPECT_NEAR(kBright, redAt(renderAt(_rotoPaint, 1.), 54, 55), 1e-6);
+    EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 2.), 54, 55), 1e-6) << "the source moved by the expression";
+
+    // the Time Offset and its mode, copied negated or as relative frames into the TimeOffset or FrameHold node, take
+    // no expression
+    EXPECT_THROW( stroke->getTimeOffsetKnob()->setExpression(0, "1", false, true), std::exception );
+    EXPECT_THROW( stroke->getTimeOffsetModeKnob()->setExpression(0, "1", false, true), std::exception );
+    EXPECT_EQ( "", stroke->getTimeOffsetKnob()->getExpression(0) );
+}
+
+// #3156: the Effect strength of a Blur stroke with an expression that reads the stroke (thisItem) blurs by the
+// expression's value at each frame: the Blur node's Size follows it. It was read once, at the current frame.
+TEST_F(RotoPaintStrokeRenderTest, BlurStrengthExpressionRenders)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_BLURCIMG }, "openfx-misc") ) {
+        return;
+    }
+    NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. }, { 2., 50., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeBlur, 20., line(50., 20., 50., 80.));
+    ASSERT_TRUE( bool(stroke) );
+    const KnobDoublePtr strength = stroke->getBrushEffectKnob();
+    strength->setExpression(0, "20 if frame == 2 and thisItem.getScriptName() else 0", false, true);
+    strength->evaluateValueChange(0, 1., ViewIdx(0), eValueChangedReasonNatronInternalEdited);
+    EXPECT_NEAR(kBright, redAt(renderAt(_rotoPaint, 1.), 50, 50), 1e-4) << "frame 1: no blur";
+    EXPECT_NEAR(0.5, redAt(renderAt(_rotoPaint, 2.), 50, 50), 0.02) << "frame 2: the edge blurred";
+}
+
+// #3156, #1909: the same for a Sharpen stroke: both dimensions of its SharpenCImg node's Size follow the Effect,
+// whose expression is evaluated with the stroke, and the node gets no copy of the expression, which it would compile
+// with itself, where thisItem doesn't exist. Frame 1: no sharpening; frame 2: the edge overshoots on both sides (the
+// unsharp mask of SharpenStrokeIsAnUnsharpMask: about 1.09 at x = 50 and -0.09 at x = 49).
+TEST_F(RotoPaintStrokeRenderTest, SharpenStrengthExpressionRenders)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_SHARPENCIMG }, "openfx-misc") ) {
+        return;
+    }
+    NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. }, { 2., 50., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSharpen, 20., line(50., 20., 50., 80.));
+    ASSERT_TRUE( bool(stroke) );
+    ASSERT_TRUE( bool( stroke->getEffectNode() ) );
+    const KnobDoublePtr strength = stroke->getBrushEffectKnob();
+    strength->setExpression(0, "20 if frame == 2 and thisItem.getScriptName() else 0", false, true);
+    strength->evaluateValueChange(0, 1., ViewIdx(0), eValueChangedReasonNatronInternalEdited);
+    const KnobDoublePtr size = std::dynamic_pointer_cast<KnobDouble>( stroke->getEffectNode()->getKnobByName("size") );
+    ASSERT_TRUE( bool(size) );
+    for (int i = 0; i < size->getDimension(); ++i) {
+        EXPECT_EQ( "", size->getExpression(i) ) << "no copy of the stroke's expression, dimension " << i;
+        EXPECT_EQ( KnobIPtr(strength), size->getMaster(i).second ) << "dimension " << i << " follows the Effect";
+    }
+    EXPECT_FALSE( stroke->getEffectNode()->getApp()->isInvalidExpressionKnob( size.get() ) );
+
+    testing::internal::CaptureStdout();
+    const ImagePtr frame1 = renderAt(_rotoPaint, 1.);
+    const ImagePtr frame2 = renderAt(_rotoPaint, 2.);
+    const std::string output = testing::internal::GetCapturedStdout();
+    ASSERT_TRUE(frame1 && frame2) << "the render failed";
+    EXPECT_EQ( std::string::npos, output.find("NameError") ) << output;
+    EXPECT_NEAR(kBright, redAt(frame1, 50, 50), 1e-4) << "frame 1: no sharpening";
+    EXPECT_GT(redAt(frame2, 50, 50), kBright + 0.1) << "frame 2: the bright side overshoots";
+    EXPECT_LT(redAt(frame2, 49, 50), kDark - 0.1) << "frame 2: and the dark side";
+}
+
 // #2930: the internal nodes of a stroke are created at the majors that Natron pins, also when these are deactivated, as
 // openfx-misc's obsolete majors are (FrameHold 1, since FrameHold 2) and as the Preferences can deactivate a plug-in:
 // the Clone stroke is made, and clones the frame of its Absolute offset.
@@ -1541,6 +1625,48 @@ TEST_F(RotoPaintStrokeRenderTest, CloneStrokeWithRowsRenders)
     EXPECT_EQ( std::string::npos, output.find("Unknown downscale filtering") ) << output;
     // (50, 55) clones (50, 60), inside the bright rectangle; (50, 65), on the bright rectangle, clones (50, 80), outside it,
     // so it is dark only if the clone draws
+    EXPECT_NEAR(kBright, redAt(image, 50, 55), 1e-5);
+    EXPECT_NEAR(kDark, redAt(image, 50, 65), 1e-5);
+}
+
+// #3156: a Clone stroke's Downscale Filtering with an expression that reads the stroke (thisItem): its Transform node
+// follows the stroke's parameter, whose expression is evaluated with the stroke. It got a copy of the expression,
+// which it compiled with itself, where thisItem doesn't exist: an invalid expression and the first option.
+TEST_F(RotoPaintStrokeRenderTest, CloneDownscaleFilteringExpressionRenders)
+{
+    NodePtr background = makeBackground({ { 1., 40., 40., 70., 70. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(50., 20., 50., 80.));
+    ASSERT_TRUE( bool(stroke) );
+    KnobChoicePtr transformDownscale = std::dynamic_pointer_cast<KnobChoice>( stroke->getEffectNode()->getKnobByName("downscaleFiltering") );
+    if ( !transformDownscale || !transformDownscale->hasOption_mt_safe("rows") ) {
+        GTEST_SKIP() << "the Transform plug-in has no Rows in Downscale Filtering (openfx-misc before openfx-supportext#349)";
+    }
+    KnobChoicePtr strokeDownscale = std::dynamic_pointer_cast<KnobChoice>( stroke->getKnobByName("cloneDownscaleFiltering") );
+    KnobDoublePtr scale = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneScale") );
+    KnobDoublePtr center = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneCenter") );
+    ASSERT_TRUE(strokeDownscale && scale && center);
+    int rows = -1;
+    const std::vector<ChoiceOption> options = strokeDownscale->getEntries_mt_safe();
+    for (std::size_t i = 0; i < options.size(); ++i) {
+        if (options[i].id == "rows") {
+            rows = (int)i;
+        }
+    }
+    ASSERT_GT(rows, 0) << "Rows, not the first option";
+    scale->setValues(0.5, 0.5, ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    center->setValues(50., 50., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    strokeDownscale->setExpression(0, std::to_string(rows) + " if thisItem.getScriptName() else 0", false, true);
+    strokeDownscale->evaluateValueChange(0, 1., ViewIdx(0), eValueChangedReasonNatronInternalEdited);
+    EXPECT_EQ( "", transformDownscale->getExpression(0) ) << "no copy of the stroke's expression";
+    EXPECT_FALSE( stroke->getEffectNode()->getApp()->isInvalidExpressionKnob( transformDownscale.get() ) );
+    EXPECT_EQ( "rows", transformDownscale->getEntry( transformDownscale->getValueAtTime(1.) ).id ) << "the stroke's Transform";
+
+    testing::internal::CaptureStdout();
+    const ImagePtr image = renderAt(_rotoPaint, 1.);
+    const std::string output = testing::internal::GetCapturedStdout();
+    ASSERT_TRUE( bool(image) ) << "the render failed";
+    EXPECT_EQ( std::string::npos, output.find("NameError") ) << output;
     EXPECT_NEAR(kBright, redAt(image, 50, 55), 1e-5);
     EXPECT_NEAR(kDark, redAt(image, 50, 65), 1e-5);
 }

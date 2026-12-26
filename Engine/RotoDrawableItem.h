@@ -29,6 +29,7 @@
 #include "Global/Macros.h"
 
 #include <list>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -101,6 +102,17 @@ public:
     virtual ~RotoDrawableItem();
 
     void createNodes(bool connectNodes = true);
+
+    /**
+     * @brief Restores the expressions of the parameters that load() loaded, once all the nodes of the project exist:
+     * an expression may read another node. oldNewScriptNamesMapping: the nodes renamed by the load (a paste).
+     **/
+    void restoreSavedExpressions(const std::map<std::string, std::string>& oldNewScriptNamesMapping);
+
+    // The parameters of the internal nodes that give the value of a parameter of the item (Color, the Transform of a
+    // Clone or Reveal stroke, the strength of a Blur stroke) follow it if it has an expression, or get a copy of it
+    // (followItemExpressions()): once the expressions are restored
+    void refreshInternalNodesExpressions();
 
     void setNodesThreadSafetyForRotopainting();
 
@@ -307,6 +319,7 @@ protected:
 
 private:
 
+    static void setKnobExpressionItem(KnobI& knob, RotoDrawableItem* item, const RotoContextPtr& context);
 
     RotoDrawableItem* findPreviousInHierarchy();
     // creates an internal node of the item, of that plug-in and major version, named after the item

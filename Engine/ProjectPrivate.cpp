@@ -57,6 +57,7 @@
 #include "Engine/ProjectLoadReport.h"
 #include "Engine/ProjectSerialization.h"
 #include "Engine/PythonObjectRef.h"
+#include "Engine/RotoDrawableItem.h"
 #include "Engine/RotoLayer.h"
 #include "Engine/Settings.h"
 #include "Engine/TimeLine.h"
@@ -192,7 +193,8 @@ unlinkDependentsOfDeletedNode(const NodePtr& node)
         (*k)->getListeners(listeners);
         for (KnobI::ListenerDimsMap::const_iterator it = listeners.begin(); it != listeners.end(); ++it) {
             const KnobIPtr listener = it->first.lock();
-            EffectInstance* effect = listener ? dynamic_cast<EffectInstance*>( listener->getHolder() ) : 0;
+            // (a parameter of a Roto shape has no holder: its expressions are its Roto node's)
+            EffectInstance* effect = listener ? dynamic_cast<EffectInstance*>( listener->getExpressionHolder() ) : 0;
             const NodePtr listenerNode = effect ? effect->getNode() : NodePtr();
             if ( !listenerNode || (listenerNode == node) ) {
                 continue;
@@ -213,10 +215,16 @@ unlinkDependentsOfDeletedNode(const NodePtr& node)
                 }
                 effect->endChanges(true);
             }
+            // a parameter of a Roto shape: the shape's name too (main thread, as the load)
+            std::string listenerName = listener->getName();
+            std::string itemName;
+            if ( listener->getExpressionItemScriptName(&itemName) ) {
+                listenerName = itemName + '.' + listenerName;
+            }
             appPTR->writeToErrorLog_mt_safe( ProjectPrivate::tr("Project"), QDateTime::currentDateTime(),
                                              ProjectPrivate::tr("Warning: %1.%2 depended on %3.%4, whose node was deleted: its link is removed, or its expression is invalid.")
                                              .arg( QString::fromUtf8( listenerNode->getFullyQualifiedName().c_str() ),
-                                                   QString::fromUtf8( listener->getName().c_str() ),
+                                                   QString::fromUtf8( listenerName.c_str() ),
                                                    QString::fromUtf8( node->getFullyQualifiedName().c_str() ),
                                                    QString::fromUtf8( (*k)->getName().c_str() ) ) );
         }

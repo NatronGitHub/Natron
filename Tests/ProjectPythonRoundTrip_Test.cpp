@@ -953,6 +953,108 @@ TEST(ProjectPythonRoundTrip, SelectedRotoShapesKeepTheirValues)
     }
 }
 
+// The expressions of the parameters of Roto shapes (#3156) are saved and loaded, in both formats: one that reads a node
+// created after the Roto node (restored once all the nodes exist), a multi-line one on one dimension of a color, one
+// that the node's parameter gave to the shape selected when the project was saved, and one of a shape in a deactivated
+// layer.
+TEST(ProjectPythonRoundTrip, RotoShapeExpressionsAreKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        NodePtr other = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        ASSERT_TRUE(roto && other);
+        KnobDoublePtr otherMix = std::dynamic_pointer_cast<KnobDouble>( other->getKnobByName("mix") );
+        ASSERT_TRUE(otherMix);
+        otherMix->setValue(0.4);
+        RotoContextPtr context = roto->getRotoContext();
+        ASSERT_TRUE(context);
+        std::string names[2];
+        BezierPtr shapes[2];
+        for (int i = 0; i < 2; ++i) {
+            shapes[i] = context->makeBezier(10., 10., "Bezier", 0., false);
+            ASSERT_TRUE(shapes[i]);
+            shapes[i]->addControlPoint(50., 10., 0.);
+            shapes[i]->addControlPoint(50., 50., 0.);
+            shapes[i]->setCurveFinished(true);
+            names[i] = shapes[i]->getScriptName();
+        }
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        RotoLayerPtr layer = context->addLayer();
+        ASSERT_TRUE(layer);
+        context->select(layer, RotoItem::eSelectionReasonOther);
+        BezierPtr hidden = context->makeBezier(10., 10., "Bezier", 0., false);
+        ASSERT_TRUE(hidden);
+        hidden->addControlPoint(50., 10., 0.);
+        hidden->addControlPoint(50., 50., 0.);
+        hidden->setCurveFinished(true);
+        ASSERT_EQ( layer, hidden->getParentLayer() );
+        const std::string hiddenName = hidden->getScriptName();
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        hidden->getOpacityKnob()->setExpression(0, "0.45", false, true);
+        layer->setGloballyActivated(false, true);
+        hidden.reset();
+        layer.reset();
+        const std::string readsOther = other->getScriptName() + ".mix.get() / 2";
+        shapes[0]->getOpacityKnob()->setExpression(0, readsOther, false, true);
+        const std::string multiLine = "x = 0.3\nret = x";
+        shapes[0]->getColorKnob()->setExpression(1, multiLine, true, true);
+        context->select(shapes[1], RotoItem::eSelectionReasonOther);
+        KnobIPtr panelOpacity = roto->getKnobByName("opacity");
+        ASSERT_TRUE(panelOpacity);
+        panelOpacity->setExpression(0, "0.6", false, true);
+        ASSERT_EQ( "0.6", shapes[1]->getOpacityKnob()->getExpression(0) );
+        shapes[0].reset();
+        shapes[1].reset();
+        context.reset();
+        panelOpacity.reset();
+        otherMix.reset();
+        const std::string name = roto->getScriptName();
+        roto.reset();
+        other.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        roto = appPTR->getTopLevelInstance()->getProject()->getNodeByName(name);
+        ASSERT_TRUE( roto && roto->getRotoContext() );
+        context = roto->getRotoContext();
+        for (int i = 0; i < 2; ++i) {
+            shapes[i] = std::dynamic_pointer_cast<Bezier>( context->getItemByName(names[i]) );
+            ASSERT_TRUE(shapes[i]) << names[i];
+        }
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        EXPECT_EQ( readsOther, shapes[0]->getOpacityKnob()->getExpression(0) );
+        EXPECT_TRUE( shapes[0]->getOpacityKnob()->isExpressionValid(0, NULL) );
+        EXPECT_DOUBLE_EQ( 0.2, shapes[0]->getOpacity(0.) );
+        EXPECT_EQ( multiLine, shapes[0]->getColorKnob()->getExpression(1) );
+        EXPECT_TRUE( shapes[0]->getColorKnob()->isExpressionUsingRetVariable(1) );
+        EXPECT_EQ( "", shapes[0]->getColorKnob()->getExpression(0) );
+        double color[3];
+        shapes[0]->getColor(0., color);
+        EXPECT_DOUBLE_EQ(0.3, color[1]);
+        EXPECT_EQ( "0.6", shapes[1]->getOpacityKnob()->getExpression(0) );
+        EXPECT_DOUBLE_EQ( 0.6, shapes[1]->getOpacity(0.) );
+        hidden = std::dynamic_pointer_cast<Bezier>( context->getItemByName(hiddenName) );
+        ASSERT_TRUE(hidden) << hiddenName;
+        EXPECT_FALSE( hidden->isGloballyActivated() ) << "the deactivated layer";
+        EXPECT_EQ( "0.45", hidden->getOpacityKnob()->getExpression(0) ) << "the shape of the deactivated layer";
+        EXPECT_DOUBLE_EQ( 0.45, hidden->getOpacity(0.) ) << "the shape of the deactivated layer";
+        hidden.reset();
+        shapes[0].reset();
+        shapes[1].reset();
+        context.reset();
+        roto.reset();
+    }
+}
+
 // A clone (Clone Nodes, MasterNode in the .ntp) stays a clone, whose parameters follow its original's, also a
 // parameter that the user unlinked from the original stays unlinked, with its own value. A Python project wrote
 // the links of the parameters only: the clone was a copy, shown as such, which Declone didn't apply to (#2016).

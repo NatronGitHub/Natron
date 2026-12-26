@@ -1091,6 +1091,18 @@ bool interpretPythonScript(const std::string& script, std::string* error, std::s
 bool runPythonScriptFile(const std::string& script, std::string* error, std::string* output);
 
 /**
+ * @brief Whether interpretPythonScript() or runPythonScriptFile() is running a script on the main thread.
+ **/
+bool isRunningMainThreadScript();
+
+/**
+ * @brief Calls f once the outermost script that interpretPythonScript() or runPythonScriptFile() runs on the main
+ * thread returns, also when the script runs a nested event loop meanwhile (app.loadProject(), app.waitForRenders(), a
+ * progress bar). Main thread only, while isRunningMainThreadScript(). f must not throw; exceptions are logged.
+ **/
+void callWhenMainThreadScriptReturns(const std::function<void()>& f);
+
+/**
  * @brief Returns the message and traceback of the pending Python exception, and clears it.
  * The GIL must be held.
  **/

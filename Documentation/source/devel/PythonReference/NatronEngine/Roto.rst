@@ -98,6 +98,21 @@ ones of the Roto node), so its own parameters can be set, and the selection does
 :meth:`createEllipse<NatronEngine.Roto.createEllipse>`,
 :meth:`createRectangle<NatronEngine.Roto.createRectangle>` and
 :meth:`createStroke<NatronEngine.Roto.createStroke>`).
+While no item is selected, a script written for Natron 2.5 still works as it did, because the new shape or
+stroke is treated as Natron 2.5 treated the shape it selected. The parameters of the Roto node take the new
+item's values and animation and keep their expressions, which the item gets. The values, animation and
+expressions that the script then sets on the parameters of the Roto node go to that item, and a parameter of the
+node with such an expression reads the item's value, as in Natron 2.5. This lasts until the selection changes, until
+the properties panel edits the node, or until the script returns: the outermost script, also when it runs an event
+loop meanwhile (:meth:`loadProject<NatronEngine.App.loadProject>`, :meth:`waitForRenders<NatronEngine.App.waitForRenders>`,
+a render with a progress bar). After :meth:`createLayer<NatronEngine.Roto.createLayer>` (Natron 2.5 selected the new
+layer), no item follows the node: the expressions that the script then sets on the node go to the next shape or
+stroke that it makes. If the script makes none, these expressions are not kept, and the error log says so: Natron
+2.5 saved them on the node, which no shape followed. Unlike in Natron 2.5, an item keeps the expressions it got once
+the script makes another one, as a deselected item does.
+The scripts of the files that Natron 2.6 or later writes (a Python project, a PyPlug that it exported) set the
+items' own parameters, and don't do that. This includes a ``createInstanceExt()`` function written by hand in a
+PyPlug file that Natron 2.6 or later exported: the file's exporter version makes it a script of Natron 2.6.
 
 .. versionchanged:: 2.6
    The new shape is not selected.

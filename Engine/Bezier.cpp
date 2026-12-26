@@ -3237,6 +3237,10 @@ Bezier::evaluateFeatherPointsAtTime_DeCasteljau_internal(bool useGuiPoints,
 {
     assert((points && !pointsSingleList) || (!points && pointsSingleList));
     assert( useFeatherPoints() );
+    // the transform, which an expression may give, is read before the shape is locked (CP.22: Python takes the GIL,
+    // and a script that holds it may call the shape)
+    Transform::Matrix3x3 transform;
+    getTransformAtTime(time, &transform);
     QMutexLocker l(&itemMutex);
 
 
@@ -3253,8 +3257,6 @@ Bezier::evaluateFeatherPointsAtTime_DeCasteljau_internal(bool useGuiPoints,
         ++nextCp;
     }
 
-    Transform::Matrix3x3 transform;
-    getTransformAtTime(time, &transform);
     int zSign = 0;
     if ( !controlPointsHaveFiniteImage(useGuiPoints, _imp->featherPoints, time, ViewIdx(0), transform, &zSign) ) {
         // the feather crosses the line at infinity: no points
@@ -3420,11 +3422,21 @@ Bezier::getBoundingBox(double time) const
         RectD subBbox; // a very empty bbox
         subBbox.setupInfinity();
 
+        // the parameters, which an expression may give, are read before the shape is locked (CP.22: Python takes the
+        // GIL, and a script that holds it may call the shape)
         Transform::Matrix3x3 transform;
         getTransformAtTime(t, &transform);
+        // only those that this shape uses: the feather of a closed shape (a negative distance is an inward feather,
+        // #2397), the width of the ribbon of an open one, or its brush size if it is painted with the brush, as in
+        // Natron 2.5
+        const bool isOpen = isOpenBezier();
+        const bool isRibbon = isOpen && (getFeatherFallOffCurve(t) != eRotoFeatherFallOffCurveNatron25);
+        const bool useFeather = useFeatherPoints() && !isOpen;
+        const double featherDistance = useFeather ? std::abs( getFeatherDistance(t) ) : 0.;
+        const double ribbonWidth = isRibbon ? getOpenSplineWidthKnob()->getValueAtTime(t) : 0.;
+        const double halfBrushSize = (isOpen && !isRibbon) ? getBrushSizeKnob()->getValueAtTime(t) / 2. + 1 : 0.;
 
         QMutexLocker l(&itemMutex);
-        const bool useFeather = useFeatherPoints() && !_imp->isOpenBezier;
         int zSign = 0;
         if ( !controlPointsHaveFiniteImage(false, _imp->points, t, ViewIdx(0), transform, &zSign) ||
              ( useFeather && !controlPointsHaveFiniteImage(false, _imp->featherPoints, t, ViewIdx(0), transform, &zSign) ) ) {
@@ -3439,13 +3451,11 @@ Bezier::getBoundingBox(double time) const
             bezierSegmentListBboxUpdate(false, _imp->featherPoints, _imp->finished, _imp->isOpenBezier, t, ViewIdx(0), 0, transform, &subBbox);
             // EDIT: Partial fix, just pad the BBOX by the feather distance. This might not be accurate but gives at least something
             // enclosing the real bbox and close enough
-            // (a negative distance is an inward feather, #2397)
-            double featherDistance = std::abs( getFeatherDistance(t) );
             subBbox.x1 -= featherDistance;
             subBbox.x2 += featherDistance;
             subBbox.y1 -= featherDistance;
             subBbox.y2 += featherDistance;
-        } else if ( _imp->isOpenBezier && (getFeatherFallOffCurve(t) != eRotoFeatherFallOffCurveNatron25) ) {
+        } else if (isRibbon) {
             // the ribbon (RotoContextPrivate::renderOpenSplineCoverage()): its widest point, its widest feather, and a
             // pixel of antialiasing. A curve whose points are all at the same place draws nothing (no piece of
             // ribbon): no bounding box.
@@ -3457,15 +3467,13 @@ Bezier::getBoundingBox(double time) const
                 widthMultiplier = std::max( widthMultiplier, (*it)->getOpenSplineWidth() );
                 feather = std::max( feather, (*it)->getOpenSplineFeather() );
             }
-            const double pad = getOpenSplineWidthKnob()->getValueAtTime(t) * widthMultiplier + feather + 1.5;
+            const double pad = ribbonWidth * widthMultiplier + feather + 1.5;
             subBbox.x1 -= pad;
             subBbox.x2 += pad;
             subBbox.y1 -= pad;
             subBbox.y2 += pad;
-        } else if (_imp->isOpenBezier) {
+        } else if (isOpen) {
             // painted with the brush, as in Natron 2.5
-            double brushSize = getBrushSizeKnob()->getValueAtTime(t);
-            double halfBrushSize = brushSize / 2. + 1;
             subBbox.x1 -= halfBrushSize;
             subBbox.x2 += halfBrushSize;
             subBbox.y1 -= halfBrushSize;

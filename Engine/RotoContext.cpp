@@ -35,12 +35,15 @@
 #include <cmath> // exp, hypot
 #include <cstring> // for std::memcpy, std::memset
 #include <optional>
+#include <set>
 #include <sstream> // stringstream
 #include <iterator> // prev, next
 #include <utility> // pair
 
+#include <QDateTime>
 #include <QLineF>
 #include <QDebug>
+#include <QTimer>
 
 //#define ROTO_RENDER_TRIANGLES_ONLY
 
@@ -110,10 +113,49 @@ NATRON_NAMESPACE_ENTER
 
 ////////////////////////////////////RotoContext////////////////////////////////////
 
+namespace {
+// The names of the parameters of a shape or a stroke: those that RotoDrawableItemPrivate makes, the same for both
+// (its argument, whether the item is a stroke, only changes a default value), read once per process
+std::set<std::string>
+knobNamesOfAnItem()
+{
+    const RotoDrawableItemPrivate item(false);
+    std::set<std::string> names;
+    for (const KnobIPtr& k : item.knobs) {
+        names.insert( k->getName() );
+    }
+
+    return names;
+}
+
+const std::set<std::string>&
+itemKnobNames()
+{
+    static const std::set<std::string> names = knobNamesOfAnItem();
+
+    return names;
+}
+} // anonymous namespace
+
 
 RotoContext::RotoContext(const NodePtr& node)
     : _imp( new RotoContextPrivate(node) )
 {
+    // The node's parameters that the selected items follow (getNodeKnobFollowedBy(): the first of each name in
+    // _imp->knobs that an item has) only show the expression of the selected item, and give the one set on them to the
+    // selected items, where each is evaluated with its item (onNodeKnobExpressionChanged()): they compile, evaluate,
+    // save and report none themselves. The others (the buttons, the pressure separator, Interactive, the motion blur
+    // of the node) keep their own expressions.
+    {
+        const std::set<std::string>& itemNames = itemKnobNames();
+        std::set<std::string> flagged;
+        for (std::list<KnobIWPtr>::const_iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
+            KnobHelper* k = dynamic_cast<KnobHelper*>( it->lock().get() );
+            if ( k && itemNames.count( k->getName() ) && flagged.insert( k->getName() ).second ) {
+                k->setExpressionsShownOnly(true);
+            }
+        }
+    }
     QObject::connect( _imp->lifeTime.lock()->getSignalSlotHandler().get(), SIGNAL(valueChanged(ViewSpec,int,int)), this, SLOT(onLifeTimeKnobValueChanged(ViewSpec,int,int)) );
     // the edits of the parameters of the node, which set the selected items (see onNodeKnobEdited())
     for (std::list<KnobIWPtr>::const_iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
@@ -129,7 +171,7 @@ RotoContext::RotoContext(const NodePtr& node)
         QObject::connect( handler, SIGNAL(animationRemoved(ViewSpec,int)), this, SLOT(onNodeKnobEdited()) );
         QObject::connect( handler, SIGNAL(derivativeMoved(double,ViewSpec,int)), this, SLOT(onNodeKnobEdited()) );
         QObject::connect( handler, SIGNAL(keyFrameInterpolationChanged(double,ViewSpec,int)), this, SLOT(onNodeKnobEdited()) );
-        QObject::connect( handler, SIGNAL(expressionChanged(int)), this, SLOT(onNodeKnobEdited()) );
+        QObject::connect( handler, SIGNAL(expressionChanged(int)), this, SLOT(onNodeKnobExpressionChanged(int)) );
     }
 }
 
@@ -754,6 +796,8 @@ RotoContext::removeItemRecursively(const RotoItemPtr& item,
     if (foundSelected) {
         deselectInternal(foundSelected);
     }
+    // the functions of its expressions hold the item (a removed item's are compiled again if it comes back, addItem())
+    uninstallItemExpressions(item);
 
     if (isLayer) {
         const RotoItems & items = isLayer->getItems();
@@ -835,6 +879,9 @@ RotoContext::addItem(const RotoLayerPtr& layer,
         }
         _imp->lastInsertedItem = item;
     }
+    // the expressions of the item and of those in it, compiled with the item in its context (thisItem): a copy
+    // (duplicate, paste) was compiled with the name of the original, and a removed item's were removed
+    recompileExpressionsRecursive(item);
     Q_EMIT itemInserted(indexInLayer, reason);
 }
 
@@ -1029,7 +1076,8 @@ RotoContext::getItemsRegionOfDefinition(const std::list<RotoItemPtr>& items,
         activeStroke.reset();
     }
 
-    QMutexLocker l(&_imp->rotoContextMutex);
+    // No lock: items is a copy, and the parameters of the items, which an expression may give, are read with the
+    // Roto locks released (CP.22: Python takes the GIL, and a script that holds it may call the Roto context).
     for (double t = startTime; t <= endTime; t += mbFrameStep) {
         bool first = true;
         RectD bbox;
@@ -1328,6 +1376,7 @@ RotoContext::select(const RotoItemPtr & b,
                     RotoItem::SelectionReasonEnum reason)
 {
     selectInternal(b);
+    endNatron25ScriptRule();
     Q_EMIT selectionChanged( (int)reason );
 }
 
@@ -1336,6 +1385,7 @@ RotoContext::selectFromLayer(const RotoItemPtr & b,
                     RotoItem::SelectionReasonEnum reason)
 {
     selectInternal(b, false);
+    endNatron25ScriptRule();
     Q_EMIT selectionChanged( (int)reason );
 }
 
@@ -1347,6 +1397,7 @@ RotoContext::select(const std::list<RotoDrawableItemPtr> & beziers,
         selectInternal(*it);
     }
 
+    endNatron25ScriptRule();
     Q_EMIT selectionChanged( (int)reason );
 }
 
@@ -1358,6 +1409,7 @@ RotoContext::select(const std::list<RotoItemPtr> & items,
         selectInternal(*it);
     }
 
+    endNatron25ScriptRule();
     Q_EMIT selectionChanged( (int)reason );
 }
 
@@ -1367,6 +1419,7 @@ RotoContext::deselect(const RotoItemPtr & b,
 {
     deselectInternal(b);
 
+    endNatron25ScriptRule();
     Q_EMIT selectionChanged( (int)reason );
 }
 
@@ -1378,6 +1431,7 @@ RotoContext::deselect(const std::list<BezierPtr> & beziers,
         deselectInternal(*it);
     }
 
+    endNatron25ScriptRule();
     Q_EMIT selectionChanged( (int)reason );
 }
 
@@ -1389,6 +1443,7 @@ RotoContext::deselect(const std::list<RotoItemPtr> & items,
         deselectInternal(*it);
     }
 
+    endNatron25ScriptRule();
     Q_EMIT selectionChanged( (int)reason );
 }
 
@@ -1424,6 +1479,7 @@ RotoContext::clearSelection(RotoItem::SelectionReasonEnum reason)
         QMutexLocker l(&_imp->rotoContextMutex);
         empty = _imp->selectedItems.empty();
     }
+    endNatron25ScriptRule();
     Q_EMIT selectionChanged( (int)reason );
 }
 
@@ -1502,14 +1558,50 @@ keyFramesDiffer(const KnobI& a,
     return ( ka.size() != kb.size() ) || !std::equal( ka.begin(), ka.end(), kb.begin() );
 }
 
+// Whether the own expressions of dimension of knobs a and b differ (their text, and whether they use ret).
+bool
+expressionsDiffer(const KnobI& a,
+                  const KnobI& b,
+                  int dimension)
+{
+    const std::string ea = a.getExpression(dimension);
+    const std::string eb = b.getExpression(dimension);
+
+    return (ea != eb) || ( !ea.empty() && ( a.isExpressionUsingRetVariable(dimension) != b.isExpressionUsingRetVariable(dimension) ) );
+}
+
+// Gives dimension (-1: all) of to the expression of from, or none if from has none (Knob<T>::clone() only copies an
+// expression, and keeps the one of to when from has none). Returns whether an expression of to changed.
+bool
+copyExpressions(KnobI& to,
+                const KnobI& from,
+                int dimension)
+{
+    bool changed = false;
+    const int dims = std::min( to.getDimension(), from.getDimension() );
+
+    for (int i = 0; i < dims; ++i) {
+        if ( ( (dimension != -1) && (i != dimension) ) || !expressionsDiffer(to, from, i) ) {
+            continue;
+        }
+        changed = setKnobExpressionIfDifferent( to, i, from.getExpression(i), from.isExpressionUsingRetVariable(i) ) || changed;
+    }
+
+    return changed;
+}
+
 // Whether a value set on dimension of a parameter of an item differs from the node's parameter that it follows. When
 // either is animated, the keyframes are compared: setValueAtTime() at the time of an existing keyframe changes it and
-// only emits valueChanged (keyFrameSet is for a new keyframe), and an animated parameter shows its keyframes.
+// only emits valueChanged (keyFrameSet is for a new keyframe), and an animated parameter shows its keyframes. An
+// expression set on the item's parameter (from Python) differs too.
 bool
 setValueDiffers(const KnobI& itemKnob,
                 const KnobI& nodeKnob,
                 int dimension)
 {
+    if ( expressionsDiffer(itemKnob, nodeKnob, dimension) ) {
+        return true;
+    }
     const CurvePtr ownCurve = itemKnob.getCurve(ViewIdx(0), dimension, true /*byPassMaster*/);
     if ( ( ownCurve && ownCurve->isAnimated() ) || nodeKnob.isAnimated(dimension) ) {
         return keyFramesDiffer(itemKnob, nodeKnob, dimension);
@@ -1518,14 +1610,13 @@ setValueDiffers(const KnobI& itemKnob,
     return rawValuesDiffer(itemKnob, nodeKnob, dimension);
 }
 
-// Whether the item's parameter has the values and keyframes of the node's. (An item's parameter has no holder, so it
-// can't have an expression: KnobHelperPrivate::declarePythonVariables() refuses it.)
+// Whether the item's parameter has the values, keyframes and expressions of the node's.
 bool
 sameState(const KnobI& itemKnob,
           const KnobI& nodeKnob)
 {
     for (int i = 0; i < itemKnob.getDimension(); ++i) {
-        if ( rawValuesDiffer(itemKnob, nodeKnob, i) || keyFramesDiffer(itemKnob, nodeKnob, i) ) {
+        if ( rawValuesDiffer(itemKnob, nodeKnob, i) || keyFramesDiffer(itemKnob, nodeKnob, i) || expressionsDiffer(itemKnob, nodeKnob, i) ) {
             return false;
         }
     }
@@ -1562,6 +1653,43 @@ RotoContext::getNodeKnobFollowedBy(const KnobIPtr& itemKnob) const
     return KnobIPtr();
 }
 
+KnobIPtr
+RotoContext::getItemKnobShownBy(const KnobI& nodeKnob,
+                                bool anyExpression) const
+{
+    for (std::list<RotoDrawableItemWPtr>::const_iterator it = _imp->panelItems.begin(); it != _imp->panelItems.end(); ++it) {
+        const RotoDrawableItemPtr item = it->lock();
+        const KnobIPtr k = item ? itemKnobNamed(*item, nodeKnob) : KnobIPtr();
+        if ( !k || (k->getMaster(0).second.get() != &nodeKnob) ) {
+            continue;
+        }
+        bool same = true;
+        for (int i = 0; !anyExpression && same && i < std::min( k->getDimension(), nodeKnob.getDimension() ); ++i) {
+            same = !expressionsDiffer(*k, nodeKnob, i);
+        }
+        if (same) {
+            return k;
+        }
+    }
+    // an expression that a script sets goes to the last item that it made, if no item is selected (see
+    // natron25ScriptRule and onNodeKnobExpressionChanged())
+    const RotoDrawableItemPtr scriptShape = _imp->panelItems.empty() ? _imp->natron25ScriptShape.lock() : RotoDrawableItemPtr();
+    const KnobIPtr scriptKnob = scriptShape ? itemKnobNamed(*scriptShape, nodeKnob) : KnobIPtr();
+    if (!scriptKnob || anyExpression) {
+        return scriptKnob;
+    }
+    // and its value, while it has the node's expression, as the node's parameter gave the value of its expression in
+    // Natron 2.5, which the shape followed: a script that reads it gets the expression's value
+    bool anyNodeExpression = false;
+    bool same = true;
+    for (int i = 0; same && i < std::min( scriptKnob->getDimension(), nodeKnob.getDimension() ); ++i) {
+        anyNodeExpression = anyNodeExpression || !nodeKnob.getExpression(i).empty();
+        same = !expressionsDiffer(*scriptKnob, nodeKnob, i);
+    }
+
+    return (anyNodeExpression && same) ? scriptKnob : KnobIPtr();
+}
+
 int
 RotoContext::countItemsFollowing(const KnobIPtr& nodeKnob) const
 {
@@ -1577,7 +1705,9 @@ RotoContext::countItemsFollowing(const KnobIPtr& nodeKnob) const
     return count;
 }
 
-// All the dimensions: a parameter of a selected item follows the node's or keeps its own value, never a part of each
+// All the dimensions: a parameter of a selected item follows the node's or keeps its own value, never a part of each.
+// A parameter that follows the node's has its expressions too: its own, evaluated with the item (thisItem, thisParam),
+// which it keeps when the item is deselected (#3156).
 void
 RotoContext::linkItemKnob(const KnobIPtr& itemKnob,
                           const KnobIPtr& nodeKnob)
@@ -1586,6 +1716,7 @@ RotoContext::linkItemKnob(const KnobIPtr& itemKnob,
     for (int i = 0; i < itemKnob->getDimension(); ++i) {
         itemKnob->slaveTo(i, nodeKnob, i);
     }
+    copyExpressions(*itemKnob, *nodeKnob, -1);
 }
 
 // The parameters of the selected items follow the node's parameters of the same name (see selectInternal()): the
@@ -1628,6 +1759,7 @@ RotoContext::routeSelectedItemKnobChange(const KnobIPtr& itemKnob,
     } else {
         for (std::size_t i = 0; i < changed.size(); ++i) {
             nodeKnob->clone(itemKnob.get(), changed[i], changed[i]);
+            copyExpressions(*nodeKnob, *itemKnob, changed[i]);
         }
     }
 }
@@ -1680,6 +1812,9 @@ RotoItemKnobStates::record(const KnobIPtr& nodeKnob)
         Record r;
         r.itemKnob = k;
         r.copy = createKnobCopy(k);
+        for (int i = 0; i < k->getDimension(); ++i) {
+            r.expressions.push_back( std::make_pair( k->getExpression(i), k->isExpressionUsingRetVariable(i) ) );
+        }
         if (r.copy) {
             records.push_back(r);
         }
@@ -1722,6 +1857,16 @@ RotoItemKnobStates::restore() const
                 }
             }
             k->cloneAndUpdateGui( record.copy.get() );
+            // the copy has no expression (it has no holder): the item's own are set back after it, as
+            // PythonUndoGroupCommand does, and the item renders with them
+            bool changed = false;
+            for (std::size_t i = 0; i < record.expressions.size() && (int)i < k->getDimension(); ++i) {
+                const std::pair<std::string, bool>& e = record.expressions[i];
+                changed = setKnobExpressionIfDifferent(*k, (int)i, e.first, e.second) || changed;
+            }
+            if (changed) {
+                k->evaluateValueChange(-1, k->getCurrentTime(), ViewIdx(0), eValueChangedReasonNatronInternalEdited);
+            }
         }
     }
 }
@@ -1747,17 +1892,28 @@ RotoContext::linkPanelItemsTo(const KnobIPtr& nodeKnob)
 
 void
 RotoContext::onNodeKnobValueChanged(ViewSpec /*view*/,
-                                    int /*dimension*/,
+                                    int dimension,
                                     int reason)
 {
     switch ( (ValueChangedReasonEnum)reason ) {
     case eValueChangedReasonUserEdited:
-    case eValueChangedReasonPluginEdited:
     case eValueChangedReasonNatronGuiEdited:
-    case eValueChangedReasonNatronInternalEdited:
-    case eValueChangedReasonRestoreDefault:
+        // an edit in the properties panel, which shows no item, is not one of the script (see natron25ScriptRule)
+        if (_imp->changingLinks == 0) {
+            endNatron25ScriptRule();
+        }
         onNodeKnobEdited();
         break;
+    case eValueChangedReasonPluginEdited:
+    case eValueChangedReasonNatronInternalEdited:
+    case eValueChangedReasonRestoreDefault: {
+        onNodeKnobEdited();
+        KnobSignalSlotHandler* handler = qobject_cast<KnobSignalSlotHandler*>( sender() );
+        if ( const KnobIPtr knob = handler ? handler->getKnob() : KnobIPtr() ) {
+            giveNodeKnobToNatron25ScriptShape(knob, dimension);
+        }
+        break;
+    }
     default: // a slave refresh, the time changed...
         break;
     }
@@ -1769,9 +1925,225 @@ RotoContext::onNodeKnobEdited()
     KnobSignalSlotHandler* handler = qobject_cast<KnobSignalSlotHandler*>( sender() );
     const KnobIPtr knob = handler ? handler->getKnob() : KnobIPtr();
 
-    if (knob) {
-        linkPanelItemsTo(knob);
+    if (!knob) {
+        return;
     }
+    // the evaluation of an expression set on knob, its values and keyframes unchanged, is no edit of them
+    const KnobIPtr expressionEditState = _imp->expressionEditState;
+    const bool afterExpressionEdit = expressionEditState && (_imp->expressionEditKnob.lock() == knob);
+    _imp->expressionEditKnob.reset();
+    _imp->expressionEditState.reset();
+    if (afterExpressionEdit) {
+        bool edited = false;
+        for (int i = 0; !edited && i < knob->getDimension(); ++i) {
+            edited = rawValuesDiffer(*knob, *expressionEditState, i) || keyFramesDiffer(*knob, *expressionEditState, i);
+        }
+        if (!edited) {
+            return;
+        }
+    }
+    linkPanelItemsTo(knob);
+}
+
+// An expression set on (or removed from) the node's parameter, from a script or from the properties panel, goes to
+// the parameter of every selected item, where it is evaluated with the item (thisItem), and which keeps it when it is
+// deselected, as in the reference host (#3156). Unlike a value, it doesn't link the items that kept their own value to
+// the node's parameter (linkPanelItemsTo()): each keeps its own value and keyframes under the expression (curve()).
+void
+RotoContext::onNodeKnobExpressionChanged(int dimension)
+{
+    KnobSignalSlotHandler* handler = qobject_cast<KnobSignalSlotHandler*>( sender() );
+    const KnobIPtr nodeKnob = handler ? handler->getKnob() : KnobIPtr();
+
+    // while the node restores its expressions (load, paste, duplicate), each item restores its own
+    // (restoreItemsExpressions()): the node's parameter only shows that of the selected item
+    if ( !nodeKnob || (_imp->changingLinks > 0) || _imp->isCurrentlyLoading || (_imp->restoringExpressions > 0) ) {
+        return;
+    }
+    _imp->expressionEditKnob = nodeKnob;
+    _imp->expressionEditState = createKnobCopy(nodeKnob);
+    const ChangingLinks changingLinks(&_imp->changingLinks);
+    std::list<RotoDrawableItemWPtr> items = _imp->panelItems;
+    // with no item selected, the last one that a script made, as Natron 2.5 selected it (see natron25ScriptRule)
+    if ( items.empty() ) {
+        items.push_back(_imp->natron25ScriptShape);
+    }
+    for (std::list<RotoDrawableItemWPtr>::const_iterator it = items.begin(); it != items.end(); ++it) {
+        const RotoDrawableItemPtr item = it->lock();
+        const KnobIPtr k = item ? itemKnobNamed(*item, *nodeKnob) : KnobIPtr();
+        if (!k) {
+            continue;
+        }
+        const KnobIPtr master = k->getMaster(dimension).second;
+        if ( master && (master != nodeKnob) ) {
+            continue; // linked to another parameter by the user or a script
+        }
+        if ( copyExpressions(*k, *nodeKnob, dimension) ) {
+            // the item renders with its new expression (RotoDrawableItem::rotoKnobChanged())
+            k->evaluateValueChange(dimension, k->getCurrentTime(), ViewIdx(0), eValueChangedReasonNatronInternalEdited);
+        }
+    }
+    // kept for the next shape that the script makes, after Roto.createLayer() (see natron25ScriptRule)
+    if ( keepsNatron25ScriptExpressions() && ( (dimension < 0) || !nodeKnob->getExpression(dimension).empty() ) ) {
+        _imp->natron25KeptExpressions.push_back( std::make_pair(KnobIWPtr(nodeKnob), dimension) );
+    }
+}
+
+void
+RotoContext::onShapeMadeByScript(const RotoDrawableItemPtr& item)
+{
+    const NodePtr node = getNode();
+    const AppInstancePtr app = node ? node->getApp() : AppInstancePtr();
+
+    // not by the script of a file of Natron 2.6 or later (a Python project, a PyPlug that it exported), which sets the
+    // items' own parameters
+    if ( !item || !app || app->isRunningScriptOfNatron26File() ) {
+        endNatron25ScriptRule();
+
+        return;
+    }
+    startNatron25ScriptRule();
+    _imp->natron25ScriptShape = item;
+    if ( !_imp->panelItems.empty() || _imp->isCurrentlyLoading ) {
+        return;
+    }
+    // As Natron 2.5 selected it (selectInternal()): the node's parameters take its values and keyframes, and keep their
+    // expressions (Knob<T>::clone() copies only an expression), which it gets
+    _imp->natron25KeptExpressions.clear();
+    const ChangingLinks changingLinks(&_imp->changingLinks);
+    const std::list<KnobIPtr>& knobs = item->getKnobs();
+    for (std::list<KnobIPtr>::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+        const KnobIPtr nodeKnob = getNodeKnobFollowedBy(*it);
+        if (!nodeKnob) {
+            continue;
+        }
+        nodeKnob->cloneAndUpdateGui( it->get() );
+        if ( copyExpressions(**it, *nodeKnob, -1) ) {
+            for (int i = 0; i < (*it)->getDimension(); ++i) {
+                (*it)->evaluateValueChange(i, (*it)->getCurrentTime(), ViewIdx(0), eValueChangedReasonNatronInternalEdited);
+            }
+        }
+    }
+}
+
+void
+RotoContext::onLayerMadeByScript()
+{
+    const NodePtr node = getNode();
+    const AppInstancePtr app = node ? node->getApp() : AppInstancePtr();
+
+    // Natron 2.5 selected the new layer alone (addLayer() still does), whose items don't follow the node's parameters:
+    // they keep the expressions then set, for the next shape (see natron25ScriptRule)
+    if ( !app || app->isRunningScriptOfNatron26File() ) {
+        endNatron25ScriptRule();
+
+        return;
+    }
+    startNatron25ScriptRule();
+    _imp->natron25ScriptShape.reset();
+}
+
+bool
+RotoContext::keepsNatron25ScriptExpressions() const
+{
+    return _imp->natron25ScriptRule && _imp->panelItems.empty() && !_imp->natron25ScriptShape.lock();
+}
+
+void
+RotoContext::startNatron25ScriptRule()
+{
+    if (_imp->natron25ScriptRule) {
+        return;
+    }
+    _imp->natron25ScriptRule = true;
+    // when the script returns: the outermost one, also after a nested event loop (app.loadProject(),
+    // app.waitForRenders(), a progress bar); otherwise (the -t prompt, which runs no event loop while it waits), when
+    // the main thread gets back to its event loop
+    if ( NATRON_PYTHON_NAMESPACE::isRunningMainThreadScript() ) {
+        const RotoContextWPtr weakThis = shared_from_this();
+        NATRON_PYTHON_NAMESPACE::callWhenMainThreadScriptReturns([weakThis]() {
+            if ( const RotoContextPtr context = weakThis.lock() ) {
+                context->onNatron25ScriptReturned();
+            }
+        });
+    } else {
+        QTimer::singleShot( 0, this, SLOT(onNatron25ScriptReturned()) );
+    }
+}
+
+void
+RotoContext::endNatron25ScriptRule()
+{
+    _imp->natron25ScriptRule = false;
+    _imp->natron25ScriptShape.reset();
+}
+
+void
+RotoContext::onNatron25ScriptReturned()
+{
+    endNatron25ScriptRule();
+    // the expressions that the script set after Roto.createLayer() and that no shape got: Natron 2.5 saved them on the
+    // node, which no shape followed; only the items' expressions are saved now
+    std::list<std::pair<KnobIWPtr, int> > kept;
+    kept.swap(_imp->natron25KeptExpressions);
+    const NodePtr node = getNode();
+    if (!node) {
+        return;
+    }
+    std::set<std::pair<KnobIPtr, int> > logged;
+    for (std::list<std::pair<KnobIWPtr, int> >::const_iterator it = kept.begin(); it != kept.end(); ++it) {
+        const KnobIPtr nodeKnob = it->first.lock();
+        if (!nodeKnob) {
+            continue;
+        }
+        for (int i = 0; i < nodeKnob->getDimension(); ++i) {
+            const std::string expression = nodeKnob->getExpression(i);
+            if ( ( (it->second >= 0) && (i != it->second) ) || expression.empty() ||
+                 !logged.insert( std::make_pair(nodeKnob, i) ).second ) {
+                continue;
+            }
+            // (a shape selected since then has it, and the node shows it)
+            bool given = false;
+            for (std::list<RotoDrawableItemWPtr>::const_iterator p = _imp->panelItems.begin(); !given && p != _imp->panelItems.end(); ++p) {
+                const RotoDrawableItemPtr item = p->lock();
+                const KnobIPtr itemKnob = item ? itemKnobNamed(*item, *nodeKnob) : KnobIPtr();
+                given = itemKnob && (i < itemKnob->getDimension()) && (itemKnob->getExpression(i) == expression);
+            }
+            if (given) {
+                continue;
+            }
+            const QString message = tr("The expression %1 of the parameter %2, which a script set after it made a "
+                                       "layer, and which no shape got, is not kept: the shapes and strokes have their "
+                                       "own expressions, which the node's parameters show for the selected shape.")
+                                    .arg( QString::fromUtf8( expression.c_str() ), QString::fromUtf8( nodeKnob->getName().c_str() ) );
+            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( node->getScriptName_mt_safe().c_str() ), QDateTime::currentDateTime(), message );
+        }
+    }
+}
+
+// A value or keyframes set on the node's parameter with no item selected go to the last item that a script made, as
+// in Natron 2.5, which selected it (see natron25ScriptRule): copied, not linked, so that the item keeps them once the
+// selection changes, as a deselected item does, and the node's parameter doesn't stay linked to an unselected item.
+void
+RotoContext::giveNodeKnobToNatron25ScriptShape(const KnobIPtr& nodeKnob,
+                                               int dimension)
+{
+    if ( (_imp->changingLinks > 0) || _imp->isCurrentlyLoading || (_imp->restoringExpressions > 0) ||
+         !_imp->panelItems.empty() ) {
+        return;
+    }
+    const RotoDrawableItemPtr item = _imp->natron25ScriptRule ? _imp->natron25ScriptShape.lock() : RotoDrawableItemPtr();
+    const KnobIPtr k = item ? itemKnobNamed(*item, *nodeKnob) : KnobIPtr();
+    if ( !k || ( (dimension >= k->getDimension()) || (dimension >= nodeKnob->getDimension()) ) ) {
+        return;
+    }
+    for (int i = 0; i < k->getDimension(); ++i) {
+        if ( ( (dimension < 0) || (i == dimension) ) && k->getMaster(i).second ) {
+            return; // linked to another parameter by the user or a script
+        }
+    }
+    const ChangingLinks changingLinks(&_imp->changingLinks);
+    k->cloneAndCheckIfChanged(nodeKnob.get(), dimension, dimension);
 }
 
 void
@@ -1860,6 +2232,7 @@ RotoContext::linkTheOnlyPanelItem()
         const KnobIPtr nodeKnob = getNodeKnobFollowedBy(*it);
         if ( nodeKnob && ( (*it)->getMaster(0).second != nodeKnob ) ) {
             nodeKnob->cloneAndUpdateGui( it->get() );
+            copyExpressions(*nodeKnob, **it, -1);
             linkItemKnob(*it, nodeKnob);
         }
     }
@@ -1952,6 +2325,7 @@ RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs)
             if (!followed) {
                 //Clone current state
                 thisKnob->cloneAndUpdateGui( it->get() );
+                copyExpressions(*thisKnob, **it, -1);
             }
             //Slave internal knobs of the bezier
             if ( slaveKnobs && ( !followed || sameState(**it, *thisKnob) ) ) {
@@ -2493,11 +2867,12 @@ RotoContext::goToNextKeyframe()
     }
 }
 
+// The drawable items of isLayer and of its active layers, in the order of the render. Called with rotoContextMutex
+// held: it reads no parameter of an item (isActivated() reads them, and an expression may give them), the callers
+// keep the activated items once the lock is released (filterActivated()).
 static void
 appendToSelectedCurvesRecursively(std::list<RotoDrawableItemPtr> * curves,
                                   const RotoLayerPtr& isLayer,
-                                  double time,
-                                  bool onlyActives,
                                   bool addStrokes)
 {
     RotoItems items = isLayer->getItems_mt_safe();
@@ -2510,11 +2885,23 @@ appendToSelectedCurvesRecursively(std::list<RotoDrawableItemPtr> * curves,
             continue;
         }
         if (isDrawable) {
-            if ( !onlyActives || isDrawable->isActivated(time) ) {
-                curves->push_front(isDrawable);
-            }
+            curves->push_front(isDrawable);
         } else if ( layer && layer->isGloballyActivated() ) {
-            appendToSelectedCurvesRecursively(curves, layer, time, onlyActives, addStrokes);
+            appendToSelectedCurvesRecursively(curves, layer, addStrokes);
+        }
+    }
+}
+
+// Removes the items that are not activated at time (isActivated()), without a Roto lock
+static void
+filterActivated(std::list<RotoDrawableItemPtr>* curves,
+                double time)
+{
+    for (std::list<RotoDrawableItemPtr>::iterator it = curves->begin(); it != curves->end(); ) {
+        if ( (*it)->isActivated(time) ) {
+            ++it;
+        } else {
+            it = curves->erase(it);
         }
     }
 }
@@ -2533,7 +2920,6 @@ RotoContext::getSelectedCurves() const
     ///only called on the main-thread
     assert( QThread::currentThread() == qApp->thread() );
     std::list<RotoDrawableItemPtr> drawables;
-    double time = getTimelineCurrentTime();
     {
         QMutexLocker l(&_imp->rotoContextMutex);
         for (std::list<RotoItemPtr>::iterator it = _imp->selectedItems.begin(); it != _imp->selectedItems.end(); ++it) {
@@ -2545,7 +2931,7 @@ RotoContext::getSelectedCurves() const
             } else {
                 assert(isLayer);
                 if (isLayer) {
-                    appendToSelectedCurvesRecursively(&drawables, isLayer, time, false, true);
+                    appendToSelectedCurvesRecursively(&drawables, isLayer, true);
                 }
             }
         }
@@ -2572,11 +2958,51 @@ RotoContext::getCurvesByRenderOrder(bool onlyActivated) const
     {
         QMutexLocker l(&_imp->rotoContextMutex);
         if ( !_imp->layers.empty() ) {
-            appendToSelectedCurvesRecursively(&ret, _imp->layers.front(), time, onlyActivated, true);
+            appendToSelectedCurvesRecursively(&ret, _imp->layers.front(), true);
+        }
+    }
+    if (onlyActivated) {
+        filterActivated(&ret, time);
+    }
+
+    return ret;
+}
+
+std::list<RotoDrawableItemPtr>
+RotoContext::getAllDrawableItems() const
+{
+    std::list<RotoLayerPtr> layers;
+    {
+        QMutexLocker l(&_imp->rotoContextMutex);
+        layers = _imp->layers;
+    }
+    std::list<RotoDrawableItemPtr> ret;
+    for (std::list<RotoLayerPtr>::const_iterator layer = layers.begin(); layer != layers.end(); ++layer) {
+        const RotoItems items = (*layer)->getItems_mt_safe();
+        for (RotoItems::const_iterator it = items.begin(); it != items.end(); ++it) {
+            if ( const RotoDrawableItemPtr isDrawable = std::dynamic_pointer_cast<RotoDrawableItem>(*it) ) {
+                ret.push_back(isDrawable);
+            }
         }
     }
 
     return ret;
+}
+
+void
+RotoContext::onItemKnobMayReadOtherParameters()
+{
+    _imp->itemKnobsMayReadOtherParameters.store(true);
+    const NodePtr node = getNode();
+    if ( const EffectInstancePtr effect = node ? node->getEffectInstance() : EffectInstancePtr() ) {
+        effect->onKnobMayReadOtherParameters();
+    }
+}
+
+bool
+RotoContext::mayItemKnobsReadOtherParameters() const
+{
+    return _imp->itemKnobsMayReadOtherParameters.load();
 }
 
 int
@@ -2730,7 +3156,75 @@ RotoContext::onItemGloballyActivatedChanged(const RotoItemPtr& item)
 void
 RotoContext::onItemScriptNameChanged(const RotoItemPtr& item)
 {
+    // the expressions of the item's parameters are compiled with its name (thisItem, see
+    // KnobHelper::validateExpressionInternal()): they are compiled again once the item is in this context (a copy not
+    // inserted yet is compiled by addItem())
+    if ( const RotoDrawableItem * drawable = dynamic_cast<const RotoDrawableItem * >( item.get() ) ) {
+        if ( isOnlyItemNamed( item.get(), item->getScriptName() ) ) {
+            recompileExpressions(*drawable);
+        }
+    }
     Q_EMIT itemScriptNameChanged(item);
+}
+
+void
+RotoContext::recompileExpressions(const RotoDrawableItem& item)
+{
+    const std::list<KnobIPtr>& knobs = item.getKnobs();
+
+    for (std::list<KnobIPtr>::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+        for (int d = 0; d < (*it)->getDimension(); ++d) {
+            const std::string expr = (*it)->getExpression(d);
+            if ( !expr.empty() ) {
+                try {
+                    (*it)->setExpression(d, expr, (*it)->isExpressionUsingRetVariable(d), false);
+                } catch (const std::exception& e) {
+                    qDebug() << "Roto: cannot compile the expression of" << (*it)->getName().c_str() << ':' << e.what();
+                }
+            }
+        }
+    }
+}
+
+void
+RotoContext::recompileExpressionsRecursive(const RotoItemPtr& item)
+{
+    if ( const RotoDrawableItem * drawable = dynamic_cast<const RotoDrawableItem * >( item.get() ) ) {
+        recompileExpressions(*drawable);
+    } else if ( const RotoLayer * layer = dynamic_cast<const RotoLayer * >( item.get() ) ) {
+        const RotoItems children = layer->getItems_mt_safe();
+        for (RotoItems::const_iterator it = children.begin(); it != children.end(); ++it) {
+            recompileExpressionsRecursive(*it);
+        }
+    }
+}
+
+// Releases the Python functions of the expressions of item's parameters: their arguments hold the item (thisItem), and
+// the item holds them (KnobHelper::releaseExpressionFunctions()).
+void
+RotoContext::uninstallExpressions(const RotoDrawableItem& item)
+{
+    for (const KnobIPtr& knob : item.getKnobs()) {
+        if ( KnobHelper * helper = dynamic_cast<KnobHelper * >( knob.get() ) ) {
+            helper->releaseExpressionFunctions();
+        }
+    }
+}
+
+void
+RotoContext::uninstallAllExpressions()
+{
+    for (const RotoDrawableItemPtr& item : getAllDrawableItems()) {
+        uninstallExpressions(*item);
+    }
+}
+
+void
+RotoContext::uninstallItemExpressions(const RotoItemPtr& item)
+{
+    if ( const RotoDrawableItem * drawable = dynamic_cast<const RotoDrawableItem * >( item.get() ) ) {
+        uninstallExpressions(*drawable);
+    }
 }
 
 void
@@ -6860,6 +7354,111 @@ RotoContext::declareItemAsPythonField(const RotoItemPtr& item)
         for (RotoItems::const_iterator it = items.begin(); it != items.end(); ++it) {
             declareItemAsPythonField(*it);
         }
+    }
+}
+
+namespace {
+// The Beziers that the load of Natron 2.5 selected for the saved selected item: a Bezier, or every Bezier of a layer
+// and of its layers (its linkItemsKnobsRecursively()); not a stroke. Once each.
+void
+appendNatron25Followers(const RotoItemPtr& item,
+                        std::list<BezierPtr>* followers)
+{
+    if ( const RotoLayerPtr layer = std::dynamic_pointer_cast<RotoLayer>(item) ) {
+        const RotoItems items = layer->getItems(); // a copy
+        for (RotoItems::const_iterator it = items.begin(); it != items.end(); ++it) {
+            appendNatron25Followers(*it, followers);
+        }
+    } else if ( const BezierPtr bezier = std::dynamic_pointer_cast<Bezier>(item) ) {
+        if ( std::find(followers->begin(), followers->end(), bezier) == followers->end() ) {
+            followers->push_back(bezier);
+        }
+    }
+}
+} // anonymous namespace
+
+void
+RotoContext::restoreItemsExpressions(const std::map<std::string, std::string>& oldNewScriptNamesMapping,
+                                     bool savedBefore26)
+{
+    // every item, also those of the deactivated layers
+    const std::list<RotoDrawableItemPtr> items = getAllDrawableItems();
+
+    for (std::list<RotoDrawableItemPtr>::const_iterator it = items.begin(); it != items.end(); ++it) {
+        (*it)->restoreSavedExpressions(oldNewScriptNamesMapping);
+    }
+    std::list<BezierPtr> natron25Followers;
+    if (savedBefore26) {
+        const std::list<RotoItemPtr> selected = getSelectedItems(); // a copy
+        for (std::list<RotoItemPtr>::const_iterator it = selected.begin(); it != selected.end(); ++it) {
+            appendNatron25Followers(*it, &natron25Followers);
+        }
+    }
+    const ChangingLinks changingLinks(&_imp->changingLinks);
+    for (std::list<KnobIWPtr>::const_iterator k = _imp->knobs.begin(); k != _imp->knobs.end(); ++k) {
+        const KnobIPtr nodeKnob = k->lock();
+        if ( !nodeKnob || !nodeKnob->areExpressionsShownOnly() ) {
+            continue;
+        }
+        if (savedBefore26) {
+            // Natron 2.5 saved the expression of the node's parameter, and none of the items' that it rendered with:
+            // its load selected the saved selection's Beziers, and every Bezier of its selected layers, whose
+            // parameters then followed the node's (a stroke wasn't selected again, and kept its own values), linked
+            // or not now (selectInternal() links only those of the node's state): each of them gets it
+            for (int i = 0; i < nodeKnob->getDimension(); ++i) {
+                const std::string expression = nodeKnob->getExpression(i);
+                if ( expression.empty() ) {
+                    continue;
+                }
+                bool given = false;
+                for (std::list<BezierPtr>::const_iterator it = natron25Followers.begin(); it != natron25Followers.end(); ++it) {
+                    const KnobIPtr itemKnob = itemKnobNamed(**it, *nodeKnob);
+                    if (!itemKnob) {
+                        continue;
+                    }
+                    copyExpressions(*itemKnob, *nodeKnob, i);
+                    if ( !itemKnob->getExpression(i).empty() ) {
+                        (*it)->refreshInternalNodesExpressions();
+                        given = true;
+                    }
+                }
+                if (!given) {
+                    // no item renders with it, as in Natron 2.5, but only the items' expressions are saved now: say
+                    // that the next save doesn't keep it
+                    const QString message = tr("The expression %1 of the parameter %2, which no shape follows (none "
+                                               "was selected when Natron 2.5 saved the project), is not kept: the "
+                                               "shapes and strokes have their own expressions, which the node's "
+                                               "parameters show for the selected shape.")
+                                            .arg( QString::fromUtf8( expression.c_str() ), QString::fromUtf8( nodeKnob->getName().c_str() ) );
+                    appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getNode()->getScriptName_mt_safe().c_str() ), QDateTime::currentDateTime(), message );
+                }
+            }
+        }
+        // the node's parameters show the expressions of the selected item that they show the values of
+        // (selectInternal())
+        for (std::list<RotoDrawableItemWPtr>::const_iterator it = _imp->panelItems.begin(); it != _imp->panelItems.end(); ++it) {
+            const RotoDrawableItemPtr item = it->lock();
+            const KnobIPtr itemKnob = item ? itemKnobNamed(*item, *nodeKnob) : KnobIPtr();
+            if ( itemKnob && (itemKnob->getMaster(0).second == nodeKnob) ) {
+                copyExpressions(*nodeKnob, *itemKnob, -1);
+                break;
+            }
+        }
+    }
+}
+
+RotoContext::RestoringExpressions::RestoringExpressions(const RotoContextPtr& context)
+    : _context(context)
+{
+    if (_context) {
+        ++_context->_imp->restoringExpressions;
+    }
+}
+
+RotoContext::RestoringExpressions::~RestoringExpressions()
+{
+    if (_context) {
+        --_context->_imp->restoringExpressions;
     }
 }
 

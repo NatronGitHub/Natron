@@ -894,6 +894,33 @@ public:
     virtual void setHolder(KnobHolder* holder) = 0;
 
     /**
+     * @brief The holder in whose context the expressions of this knob are evaluated (thisNode, the time and view of a
+     * render): its holder, or for a parameter of a Roto shape or paint stroke, which has none, its Roto node's effect
+     * (see KnobHelper::setExpressionItem()). NULL if the knob can't have an expression.
+     **/
+    virtual KnobHolder* getExpressionHolder() const = 0;
+
+    /**
+     * @brief The Roto shape or paint stroke of a parameter that has no holder, NULL for any other knob (see
+     * KnobHelper::setExpressionItem()). To compare or test only: the item may be destroyed on another thread (a
+     * render holds the items that it renders), which getExpressionItemScriptName() allows for.
+     **/
+    virtual RotoDrawableItem* getExpressionItem() const = 0;
+
+    /**
+     * @brief The script-name of getExpressionItem() into *name, read while the item can't go (its destructor clears
+     * the knob's item first, under the same lock); false, and *name unchanged, if there is no item.
+     **/
+    virtual bool getExpressionItemScriptName(std::string* name) const = 0;
+
+    /**
+     * @brief Whether the expressions of this knob are only shown, never compiled nor evaluated, saved or exported: those
+     * of a parameter of a Roto node that the selected shapes follow, which shows the expression of the selected shape
+     * and gives the one set on it to the selected shapes, where each is evaluated (RotoContext::onNodeKnobExpressionChanged()).
+     **/
+    virtual bool areExpressionsShownOnly() const = 0;
+
+    /**
      * @brief Get the knob dimension. MT-safe as it is static and never changes.
      **/
     virtual int getDimension() const = 0;
@@ -1716,6 +1743,43 @@ public:
     virtual const std::string& getIconLabel(bool checked = false) const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual KnobHolder* getHolder() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void setHolder(KnobHolder* holder) OVERRIDE FINAL;
+    virtual KnobHolder* getExpressionHolder() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual RotoDrawableItem* getExpressionItem() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual bool getExpressionItemScriptName(std::string* name) const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual bool areExpressionsShownOnly() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+
+    /**
+     * @brief Makes this knob, which has no holder, a parameter of the Roto shape or paint stroke item of context: its
+     * expressions are evaluated in the context of the Roto node, whose effect is the knob's expression holder, with
+     * thisNode the node and thisItem the item. Called before the knob is used by other threads (the item's
+     * constructor, RotoDrawableItem::addKnob()). NULL (the item's destructor) makes it a knob without expressions
+     * again: the render threads use the context only, never the item.
+     **/
+    void setExpressionItem(RotoDrawableItem* item, const RotoContextPtr& context);
+
+    /**
+     * @brief Releases the compiled functions of the expressions, which keep their text, as an invalid expression does:
+     * setExpression() compiles them again. Those of a Roto item's parameter hold the item (thisItem, its argument), which
+     * holds the knob: its node releases them when it removes the item or is destroyed, so that the item can be freed.
+     **/
+    void releaseExpressionFunctions();
+
+    // Whether the expression of dimension has a compiled function (the one that an evaluation calls)
+    bool hasExpressionFunction(int dimension) const WARN_UNUSED_RETURN;
+
+    /// See KnobI::areExpressionsShownOnly(). Called once, when the knob is made (RotoContext::RotoContext()).
+    void setExpressionsShownOnly(bool shownOnly);
+
+    /// From now on, a clone (Knob::clone(), and slaveTo(), which clones the master) copies no expression: for a
+    /// parameter of an internal node of a Roto item that follows a parameter of the item, whose expression is
+    /// evaluated with the item (thisItem), which a copy compiled with the internal node would not know.
+    void setClonesNoExpressions();
+
+    /// The parameter of the selected Roto item whose expression this knob shows (areExpressionsShownOnly()), which gives
+    /// its value, evaluated with the item; none on another thread than the main thread (the panel, a script), or if none
+    /// is shown. With anyExpression, the parameter of the first selected item, whatever its expression: the one in whose
+    /// context an expression set on this knob is validated (validateExpression()).
+    KnobIPtr getExpressionShownFrom(bool anyExpression = false) const;
     virtual int getDimension() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void setAddNewLine(bool newLine) OVERRIDE FINAL;
     virtual void setAddSeparator(bool addSep) OVERRIDE FINAL;
@@ -1988,6 +2052,8 @@ protected:
         Q_UNUSED(otherDimension);
     }
 
+    // false when other only shows the expressions of a Roto item, and this is not such a parameter nor an item's
+    bool takesExpressionsOf(const KnobI& other) const;
     void cloneExpressions(KnobI* other, int dimension = -1, int otherDimension = -1);
     bool cloneExpressionsAndCheckIfChanged(KnobI* other, int dimension = -1, int otherDimension = -1);
 
@@ -3722,15 +3788,31 @@ std::shared_ptr<K> KnobHolder::createKnob(const std::string &label,
  * @brief Whether knob is a parameter of a deleted node (being destroyed, or kept for an undo), of a track of a deleted
  * Tracker, or of a node inside a deleted Group, or of a node that was destroyed (its knobs have no holder, ~KnobHolder()).
  * Its expression can't be valid, since the Python variable of the node is gone (Node::deactivate() deletes it), and a
- * project file doesn't have the node: a link to it is saved as no link.
+ * project file doesn't have the node: a link to it is saved as no link. A parameter of a Roto shape or stroke has no
+ * holder either: a link to it is saved as no link too, and its expression is its Roto node's
+ * (isExpressionOfDeletedNode()).
  **/
 bool isKnobOfDeletedNode(const KnobI& knob);
+
+/**
+ * @brief Whether the expression of knob is evaluated in the context of a deleted node (isKnobOfDeletedNode()): the
+ * holder of a node's parameter, or the Roto node of a parameter of a shape or stroke (KnobI::getExpressionHolder()),
+ * also while the node is kept for undo.
+ **/
+bool isExpressionOfDeletedNode(const KnobI& knob);
 
 /**
  * @brief Whether knob is an alias of a knob that is not a knob of a deleted node (isKnobOfDeletedNode()): an alias that
  * a project file saves.
  **/
 bool isAliasOfAKnobInTheProject(const KnobI& knob);
+
+/**
+ * @brief Gives dimension of knob the expression (none if empty), unless it has it already: the undo of a change, which
+ * restores the expressions recorded apart from a copy of the knob, which has none (RotoItemKnobStates,
+ * PythonUndoGroupCommand). An invalid expression is kept as such. Returns whether the expression changed.
+ **/
+bool setKnobExpressionIfDifferent(KnobI& knob, int dimension, const std::string& expression, bool hasRetVariable);
 
 NATRON_NAMESPACE_EXIT
 

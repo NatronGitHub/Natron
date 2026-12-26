@@ -622,12 +622,19 @@ RotoStrokeItem::getMostRecentStrokeChangesSinceAge(double time,
                                                    int* newAge,
                                                    int* strokeIndex)
 {
+    // the parameters, which an expression may give, are read before the stroke is locked (CP.22: Python takes the GIL,
+    // and a script that holds it may call the item)
     Transform::Matrix3x3 transform;
 
     getTransformAtTime(time, &transform);
+    const bool pressureAffectsSizeAtTime = getPressureSizeKnob()->getValueAtTime(time);
+    const double halfBrushSizeAtTime = getBrushSizeKnob()->getValueAtTime(time) / 2.;
+    const double halfBrushSize = getBrushSizeKnob()->getValue() / 2.;
+    const bool pressureSize = getPressureSizeKnob()->getValue();
 
     if (lastAge == -1) {
-        *wholeStrokeBbox = computeBoundingBox(time);
+        QMutexLocker k(&itemMutex);
+        *wholeStrokeBbox = computeBoundingBoxInternal(transform, pressureAffectsSizeAtTime, halfBrushSizeAtTime);
     } else {
         QMutexLocker k(&itemMutex);
         *wholeStrokeBbox = _imp->wholeStrokeBboxWhilePainting;
@@ -669,7 +676,7 @@ RotoStrokeItem::getMostRecentStrokeChangesSinceAge(double time,
     //We changed stroke index so far, reset the age
     if ( (*strokeIndex != lastMultiStrokeIndex) && (lastAge != -1) ) {
         lastAge = -1;
-        *wholeStrokeBbox = computeBoundingBoxInternal(time);
+        *wholeStrokeBbox = computeBoundingBoxInternal(transform, pressureAffectsSizeAtTime, halfBrushSizeAtTime);
     }
 
     KeyFrameSet xCurve = stroke->xCurve->getKeyFrames_mt_safe();
@@ -708,8 +715,6 @@ RotoStrokeItem::getMostRecentStrokeChangesSinceAge(double time,
         return false;
     }
 
-    double halfBrushSize = getBrushSizeKnob()->getValue() / 2.;
-    bool pressureSize = getPressureSizeKnob()->getValue();
     evaluateStrokeInternal(realX, realY, realP, transform, 0, halfBrushSize, pressureSize, points, pointsBbox);
 
     if ( !wholeStrokeBbox->isNull() ) {
@@ -822,15 +827,12 @@ RotoStrokeItem::load(const RotoItemSerialization & obj)
 }
 
 RectD
-RotoStrokeItem::computeBoundingBoxInternal(double time) const
+RotoStrokeItem::computeBoundingBoxInternal(const Transform::Matrix3x3& transform,
+                                           bool pressureAffectsSize,
+                                           double halfBrushSize) const
 {
     RectD bbox;
-    Transform::Matrix3x3 transform;
-
-    getTransformAtTime(time, &transform);
-    bool pressureAffectsSize = getPressureSizeKnob()->getValueAtTime(time);
     bool bboxSet = false;
-    double halfBrushSize = getBrushSizeKnob()->getValueAtTime(time) / 2.;
 
     for (std::vector<RotoStrokeItemPrivate::StrokeCurves>::const_iterator it = _imp->strokes.begin(); it != _imp->strokes.end(); ++it) {
         KeyFrameSet xCurve = it->xCurve->getKeyFrames_mt_safe();
@@ -929,9 +931,15 @@ RotoStrokeItem::computeBoundingBoxInternal(double time) const
 RectD
 RotoStrokeItem::computeBoundingBox(double time) const
 {
+    // the parameters before the lock (see getMostRecentStrokeChangesSinceAge())
+    Transform::Matrix3x3 transform;
+
+    getTransformAtTime(time, &transform);
+    const bool pressureAffectsSize = getPressureSizeKnob()->getValueAtTime(time);
+    const double halfBrushSize = getBrushSizeKnob()->getValueAtTime(time) / 2.;
     QMutexLocker k(&itemMutex);
 
-    return computeBoundingBoxInternal(time);
+    return computeBoundingBoxInternal(transform, pressureAffectsSize, halfBrushSize);
 }
 
 RectD

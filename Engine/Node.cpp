@@ -2771,10 +2771,10 @@ Node::~Node()
 
 
 
-bool
-isKnobOfDeletedNode(const KnobI& knob)
+// Whether holder is of a node that was deleted, or of a node inside a deleted Group (see isKnobOfDeletedNode())
+static bool
+isHolderOfDeletedNode(const KnobHolder* holder)
 {
-    KnobHolder* holder = knob.getHolder();
     if (!holder) {
         // a node destroyed (Effect.destroy() in Python) while its parent Group's knobs are still linked to it
         return true;
@@ -2795,6 +2795,18 @@ isKnobOfDeletedNode(const KnobI& knob)
     }
 
     return false;
+}
+
+bool
+isKnobOfDeletedNode(const KnobI& knob)
+{
+    return isHolderOfDeletedNode( knob.getHolder() );
+}
+
+bool
+isExpressionOfDeletedNode(const KnobI& knob)
+{
+    return isHolderOfDeletedNode( knob.getExpressionHolder() );
 }
 
 bool
@@ -4338,7 +4350,8 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
                 if (!listener) {
                     continue;
                 }
-                KnobHolder* holder = listener->getHolder();
+                // (a parameter of a Roto shape has no holder: its expressions are its Roto node's)
+                KnobHolder* holder = listener->getExpressionHolder();
                 if (!holder) {
                     continue;
                 }

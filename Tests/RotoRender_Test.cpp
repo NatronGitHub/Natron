@@ -37,6 +37,9 @@
 //   host does (#2418);
 // - a value set by a script on a parameter of a selected shape, which the other selected shapes keep (#2509);
 // - a destroyed Roto node frees its shapes and their internal nodes (#2615).
+// - the expressions of the parameters of shapes: evaluated with the shape and its node, rendered, set on the selected
+//   shapes from the node's parameter and kept after their deselection, undone, saved, and not loaded from a Natron 2.5
+//   project (#3156).
 //
 // With a feather fall-off of 1, the alpha of a feather of width w at the distance d from the opaque edge is 1 - d / w
 // with the Linear fall-off curve, the default, computed in floating point; with the Natron 2.5 curve, it is about
@@ -66,6 +69,7 @@
 
 #include <gtest/gtest.h>
 
+#include <QCoreApplication>
 #include <QFile>
 #include <QRegularExpression>
 #include <QTemporaryDir>
@@ -5385,4 +5389,1194 @@ TEST_F(RotoRenderTest, ClipToFormatFollowsTheProjectFormat)
         EXPECT_EQ(1., alpha.at(120, 50)) << "inside the new project format";
     }
     expectRect( RectD(10., 40., 100., 60.), regionOfDefinition(roto), "clipped to the project format again" );
+}
+
+namespace {
+// Sets expr on dimension of knob as the Python Param.setExpression() does: it fails on an invalid expression, then the
+// change is evaluated (AnimatedParam::setExpression()). An empty expr removes the expression.
+void
+setExpressionAsPython(const KnobIPtr& knob,
+                      const std::string& expr,
+                      bool hasRet = false,
+                      int dimension = 0)
+{
+    knob->setExpression(dimension, expr, hasRet, !expr.empty());
+    knob->evaluateValueChange(dimension, knob->getCurrentTime(), ViewIdx(0), eValueChangedReasonNatronInternalEdited);
+}
+} // anonymous namespace
+
+// #3156: a parameter of a shape has its own expression, evaluated in the context of its Roto node: thisNode is the
+// node, thisItem the shape, thisParam (and curve()) the shape's parameter, whose keyframes stay under the expression,
+// and a parameter of the node that the expression reads gives the shape a new value when it changes.
+TEST_F(RotoSelectionTest, ExpressionOnAShapeParameter)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    const KnobDoublePtr opacity = a->getOpacityKnob();
+    opacity->setValueAtTime(1., 0.3, ViewSpec::all(), 0);
+    opacity->setValueAtTime(10., 0.5, ViewSpec::all(), 0);
+
+    ASSERT_NO_THROW( setExpressionAsPython(opacity, "0.25") );
+    EXPECT_EQ( "0.25", opacity->getExpression(0) );
+    EXPECT_TRUE( opacity->isExpressionValid(0, NULL) );
+    EXPECT_DOUBLE_EQ( 0.25, a->getOpacity(1.) );
+    EXPECT_DOUBLE_EQ( 0.25, a->getOpacity(10.) );
+    EXPECT_EQ( 2, opacity->getKeyFramesCount(ViewIdx(0), 0) ) << "the keyframes under the expression";
+    EXPECT_EQ( "", b->getOpacityKnob()->getExpression(0) ) << "B";
+    EXPECT_DOUBLE_EQ( 1., b->getOpacity(kTime) ) << "B keeps its value";
+
+    ASSERT_NO_THROW( setExpressionAsPython(opacity, "0.1 if thisItem.getScriptName() == \"" + a->getScriptName() +
+                                           "\" and thisNode.getScriptName() == \"" + roto->getScriptName() + "\" else 0.9") );
+    EXPECT_DOUBLE_EQ( 0.1, a->getOpacity(kTime) ) << "thisItem and thisNode";
+
+    ASSERT_NO_THROW( setExpressionAsPython(opacity, "curve(frame) + 0.1") );
+    EXPECT_DOUBLE_EQ( 0.4, a->getOpacity(1.) ) << "the shape's own curve";
+    EXPECT_DOUBLE_EQ( 0.6, a->getOpacity(10.) ) << "the shape's own curve";
+
+    const KnobDoublePtr panelFallOff = panelKnob(roto, "featherFallOff");
+    ASSERT_TRUE(panelFallOff);
+    panelFallOff->setValue(2.);
+    ASSERT_NO_THROW( setExpressionAsPython(opacity, "thisNode.featherFallOff.get() / 4") );
+    EXPECT_DOUBLE_EQ( 0.5, a->getOpacity(kTime) ) << "a parameter of the node";
+    panelFallOff->setValue(1.);
+    EXPECT_DOUBLE_EQ( 0.25, a->getOpacity(kTime) ) << "after a change of the parameter of the node";
+}
+
+// #3156: a script that sets an expression on the parameter of a shape that is selected alone: the node's parameter,
+// which the shape follows, shows it, and the shape keeps it when it is deselected.
+TEST_F(RotoSelectionTest, ExpressionOnTheShapeSelectedAloneIsShownOnTheNode)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    context->select(b, RotoItem::eSelectionReasonOther);
+    ASSERT_NO_THROW( setExpressionAsPython(b->getOpacityKnob(), "0.75") );
+    EXPECT_DOUBLE_EQ( 0.75, b->getOpacity(kTime) );
+    EXPECT_EQ( "0.75", panelKnob(roto, "opacity")->getExpression(0) ) << "the node's Opacity";
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    EXPECT_EQ( "0.75", b->getOpacityKnob()->getExpression(0) ) << "deselected";
+    EXPECT_DOUBLE_EQ( 0.75, b->getOpacity(kTime) ) << "deselected";
+}
+
+// #3156: a shape renders with the value of its expression, at the frame of the render.
+TEST_F(RotoRenderTest, ShapeRendersItsExpression)
+{
+    const NodePtr roto = makeRoto();
+    ASSERT_TRUE(roto);
+    const BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE(shape);
+    roto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getOpacityKnob(), "frame / 10.") );
+    for (double time : { 1., 5. }) {
+        const Alpha alpha( renderFrame(roto, 0, RectI(), time) );
+        EXPECT_NEAR(time / 10., alpha.at(250, 250), 1e-5) << "frame " << time;
+        EXPECT_NEAR(0., alpha.at(50, 50), 1e-6) << "outside the shape, frame " << time;
+    }
+}
+
+// #3156: the compiled function of a shape's expression holds the shape (thisItem, its argument), which holds it: a
+// destroyed Roto node releases those functions, so that its shapes are freed as without an expression (see
+// DestroyedNodeFreesItsShapesAndInternalNodes).
+TEST_F(RotoRenderTest, DestroyedNodeFreesItsShapesWithExpressions)
+{
+    std::weak_ptr<RotoContext> context;
+    std::weak_ptr<Bezier> shape;
+    {
+        // not in _nodes, which would keep it until the end of the test
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        context = roto->getRotoContext();
+        BezierPtr polygon = makePolygon(roto->getRotoContext(), kSquare, 0.);
+        ASSERT_TRUE( bool(polygon) );
+        shape = polygon;
+        roto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+        ASSERT_NO_THROW( setExpressionAsPython(polygon->getOpacityKnob(), "0.5 if thisItem.getScriptName() else 0.") );
+        EXPECT_DOUBLE_EQ( 0.5, polygon->getOpacity(kTime) );
+        roto->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    }
+    EXPECT_TRUE( context.expired() ) << "the RotoContext is alive (" << context.use_count() << " references)";
+    EXPECT_TRUE( shape.expired() ) << "the shape is alive (" << shape.use_count() << " references)";
+}
+
+// #3156: an expression set on the node's parameter, from a script or from the panel (SetExpressionCommand), with two
+// shapes selected, goes to each shape's own parameter, as in the reference host: each keeps it when they are
+// deselected, and its own value and keyframes under it (curve()), B too, which kept its own value: unlike a value, an
+// expression doesn't link B to the node's parameter (see RotoContext::linkPanelItemsTo()). The node's parameter then
+// shows the expression of the shape that is selected, and none for a shape without one.
+TEST_F(RotoSelectionTest, ExpressionOnTheNodeGoesToTheSelectedShapes)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    a->getOpacityKnob()->setValueAtTime(1., 0.3, ViewSpec::all(), 0);
+    a->getOpacityKnob()->setValueAtTime(10., 0.5, ViewSpec::all(), 0);
+    b->getOpacityKnob()->setValue(0.7);
+    const BezierPtr c = makePolygon(context, kSquare, 0.);
+    ASSERT_TRUE(c);
+    context->clearSelection(RotoItem::eSelectionReasonOther); // a new shape is selected
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    ASSERT_TRUE(panelOpacity);
+    selectBoth();
+
+    setExpressionAsPython(panelOpacity, "curve(frame) / 2");
+    const auto expectExpression = [&](const char* when) {
+        for (const BezierPtr& shape : { a, b }) {
+            EXPECT_EQ( "curve(frame) / 2", shape->getOpacityKnob()->getExpression(0) ) << shape->getScriptName() << ", " << when;
+        }
+        EXPECT_DOUBLE_EQ( 0.15, a->getOpacity(1.) ) << when << ", A's own animation under the expression";
+        EXPECT_DOUBLE_EQ( 0.25, a->getOpacity(10.) ) << when << ", A's own animation under the expression";
+        EXPECT_EQ( 2, a->getOpacityKnob()->getKeyFramesCount(ViewIdx(0), 0) ) << when << ", A's keyframes";
+        EXPECT_DOUBLE_EQ( 0.35, b->getOpacity(1.) ) << when << ", B's own value under the expression";
+        EXPECT_DOUBLE_EQ( 0.35, b->getOpacity(10.) ) << when << ", B's own value under the expression";
+        EXPECT_EQ( 0, b->getOpacityKnob()->getKeyFramesCount(ViewIdx(0), 0) ) << when << ", B has no keyframes";
+    };
+    expectExpression("with the expression on the node's Opacity");
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    expectExpression("after the deselection");
+    EXPECT_EQ( "", c->getOpacityKnob()->getExpression(0) ) << "C was not selected";
+
+    context->select(b, RotoItem::eSelectionReasonOther);
+    EXPECT_EQ( "curve(frame) / 2", panelOpacity->getExpression(0) ) << "the panel shows B's expression";
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    context->select(c, RotoItem::eSelectionReasonOther);
+    EXPECT_EQ( "", panelOpacity->getExpression(0) ) << "the panel shows C, without an expression";
+    EXPECT_DOUBLE_EQ( 1., panelOpacity->getValue() ) << "the panel shows C's opacity";
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+
+    // the expression removed from the node's parameter, A and B selected: removed from both, which have their own
+    // values again
+    selectBoth();
+    EXPECT_EQ( "curve(frame) / 2", panelOpacity->getExpression(0) ) << "the panel shows A's expression";
+    setExpressionAsPython(panelOpacity, "");
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    for (const BezierPtr& shape : { a, b }) {
+        EXPECT_EQ( "", shape->getOpacityKnob()->getExpression(0) ) << shape->getScriptName() << ", removed";
+    }
+    EXPECT_DOUBLE_EQ( 0.3, a->getOpacity(1.) ) << "A's animation";
+    EXPECT_DOUBLE_EQ( 0.5, a->getOpacity(10.) ) << "A's animation";
+    EXPECT_DOUBLE_EQ( 0.7, b->getOpacity(1.) ) << "B's own value";
+}
+
+// #3156: the undo of an expression set on the node's parameter, with two shapes selected, gives each shape its own
+// expression back: B, which kept its own, its own, and A, which followed the node's parameter, none. As the panel's
+// Set expression... and Clear expression (SetExpressionCommand) and a Python undo group do: the node's former
+// expression, then the shapes' own states (RotoItemKnobStates).
+TEST_F(RotoSelectionTest, ExpressionUndoGivesTheShapesTheirOwnExpressions)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    a->getOpacityKnob()->setValue(0.3);
+    ASSERT_NO_THROW( setExpressionAsPython(b->getOpacityKnob(), "0.6") );
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    ASSERT_TRUE(panelOpacity);
+    selectBoth();
+    ASSERT_EQ( "", panelOpacity->getExpression(0) ) << "the panel shows A";
+
+    RotoItemKnobStates states;
+    states.record(panelOpacity);
+    setExpressionAsPython(panelOpacity, "0.25");
+    EXPECT_EQ( "0.25", a->getOpacityKnob()->getExpression(0) );
+    EXPECT_EQ( "0.25", b->getOpacityKnob()->getExpression(0) );
+    const auto undo = [&](const char* when) {
+        setExpressionAsPython(panelOpacity, ""); // the node's former expression, none
+        states.restore();
+        EXPECT_EQ( "", a->getOpacityKnob()->getExpression(0) ) << when;
+        EXPECT_DOUBLE_EQ( 0.3, a->getOpacity(kTime) ) << when;
+        EXPECT_EQ( "0.6", b->getOpacityKnob()->getExpression(0) ) << when;
+        EXPECT_DOUBLE_EQ( 0.6, b->getOpacity(kTime) ) << when;
+    };
+    undo("after the undo");
+    setExpressionAsPython(panelOpacity, "0.25");
+    EXPECT_EQ( "0.25", b->getOpacityKnob()->getExpression(0) ) << "after the redo";
+    undo("after the second undo");
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    EXPECT_EQ( "0.6", b->getOpacityKnob()->getExpression(0) ) << "deselected";
+}
+
+// #3156: the expressions of the shapes are saved in the .ntp and loaded, but not those of a project or a copy (the
+// clipboard) of Natron 2.5, which copied the node's expression into its selected shapes, where it was never evaluated
+// nor loaded: the shape keeps the value that 2.5 rendered.
+TEST_F(RotoRenderTest, ShapeExpressionsAreLoadedExceptFromANatron25Project)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    // not in _nodes: loading the project below destroys it
+    NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE( bool(roto) );
+    roto->setScriptName("Roto1");
+    BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(shape) );
+    shape->setScriptName("Bezier1");
+    roto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+    shape->getOpacityKnob()->setValue(0.7);
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getOpacityKnob(), "thisItem.getScriptName() == \"Bezier1\" and 0.25") );
+    shape.reset();
+    roto.reset();
+    ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("saved.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+
+    QFile file( dir + QString::fromUtf8("saved.ntp") );
+    ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+    QByteArray text = file.readAll();
+    file.close();
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("saved.ntp") ) );
+    shape = loadedShape(project);
+    ASSERT_TRUE( bool(shape) );
+    EXPECT_EQ( "thisItem.getScriptName() == \"Bezier1\" and 0.25", shape->getOpacityKnob()->getExpression(0) );
+    EXPECT_DOUBLE_EQ( 0.25, shape->getOpacity(kTime) );
+    EXPECT_NEAR( 0.25, Alpha( renderFrame( project->getNodeByName("Roto1") ) ).at(250, 250), 1e-5 );
+    shape.reset();
+
+    // a copy (the clipboard) of Natron 2.5: a project of Natron 2.6 whose nodes have the archive of Natron 2.5
+    // (expectNatron25ValueOfCopiesAndPyPlugs()), loaded without the expression, as 2.5 did; a copy of Natron 2.6 has
+    // the archive of saved.ntp, loaded with it above
+    {
+        QByteArray copy25 = text;
+        ASSERT_TRUE( NatronTest::markSavedByNatron25(&copy25) );
+        copy25.replace( QByteArray("<VersionMinor>5</VersionMinor>"), "<VersionMinor>" + QByteArray::number(NATRON_VERSION_MINOR) + "</VersionMinor>" );
+        ASSERT_TRUE( NatronTest::writeFile(dir + QString::fromUtf8("copy-2.5.ntp"), copy25) );
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("copy-2.5.ntp") ) );
+        ASSERT_FALSE( project->isLoadingProjectOlderThan26() ) << "a project of Natron 2.6";
+        shape = loadedShape(project);
+        ASSERT_TRUE( bool(shape) );
+        EXPECT_EQ( "", shape->getOpacityKnob()->getExpression(0) ) << "a copy of Natron 2.5";
+        EXPECT_DOUBLE_EQ( 0.7, shape->getOpacity(kTime) ) << "a copy of Natron 2.5";
+        shape.reset();
+    }
+
+    const QByteArray minor = QString::fromUtf8("<VersionMinor>%1</VersionMinor>").arg(NATRON_VERSION_MINOR).toUtf8();
+    ASSERT_TRUE( text.contains(minor) );
+    text.replace( minor, QByteArray("<VersionMinor>5</VersionMinor>") );
+    QFile saved25( dir + QString::fromUtf8("saved-2.5.ntp") );
+    ASSERT_TRUE( saved25.open(QIODevice::WriteOnly) );
+    ASSERT_EQ( text.size(), saved25.write(text) );
+    saved25.close();
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("saved-2.5.ntp") ) );
+    shape = loadedShape(project);
+    ASSERT_TRUE( bool(shape) );
+    EXPECT_EQ( "", shape->getOpacityKnob()->getExpression(0) ) << "a Natron 2.5 project";
+    EXPECT_DOUBLE_EQ( 0.7, shape->getOpacity(kTime) ) << "a Natron 2.5 project";
+    shape.reset();
+    project->resetProject();
+}
+
+namespace {
+
+// The parameter named name of item
+KnobIPtr
+itemKnob(const RotoDrawableItem& item,
+         const std::string& name)
+{
+    for (const KnobIPtr& k : item.getKnobs()) {
+        if (k->getName() == name) {
+            return k;
+        }
+    }
+
+    return KnobIPtr();
+}
+
+// Whether the expression of dimension 0 of knob has its compiled Python function (KnobHelper::validateExpressionInternal())
+bool
+hasExpressionFunction(const KnobIPtr& knob)
+{
+    const KnobHelper* helper = dynamic_cast<const KnobHelper*>( knob.get() );
+
+    return helper && helper->hasExpressionFunction(0);
+}
+} // anonymous namespace
+
+// #3156: the parameters that the render reads with the Roto locks held before (Translate, Activated, Life Time, Life
+// Time Frame, Feather) have expressions that call the Roto context (getItemByName()) and the shape (getLabel()), which
+// take those locks: the shape renders, without a deadlock (CP.22). The watchdog fails the test if it hangs.
+TEST_F(RotoRenderTest, ShapeExpressionsThatCallTheRotoContextRender)
+{
+    const NodePtr roto = makeRoto();
+    ASSERT_TRUE(roto);
+    const RotoContextPtr context = roto->getRotoContext();
+    const BezierPtr shape = makePolygon(context, kSquare, 0.);
+    ASSERT_TRUE(shape);
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    const std::string found = "thisNode.getRotoContext().getItemByName(\"" + shape->getScriptName() + "\") is not None";
+    const NatronTest::Watchdog watchdog("RotoRenderTest.ShapeExpressionsThatCallTheRotoContextRender");
+
+    // Translate: 200 to the right
+    const KnobIPtr translate = itemKnob(*shape, "translate");
+    ASSERT_TRUE(translate);
+    ASSERT_NO_THROW( setExpressionAsPython(translate, "200 if " + found + " and thisItem.getLabel() else 0") );
+    {
+        const Alpha alpha( renderFrame(roto) );
+        EXPECT_NEAR(0., alpha.at(150, 250), 1e-6) << "Translate";
+        EXPECT_NEAR(1., alpha.at(450, 250), 1e-6) << "Translate";
+    }
+    ASSERT_NO_THROW( setExpressionAsPython(translate, "") );
+
+    // Feather: 20, which the bounding box of the shape includes
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getFeatherKnob(), "20 if " + found + " and thisItem.getLabel() else 0") );
+    EXPECT_DOUBLE_EQ( 20., shape->getFeatherDistance(kTime) );
+    EXPECT_LE( shape->getBoundingBox(kTime).x2, 400. + 20. + 1. );
+    EXPECT_GE( shape->getBoundingBox(kTime).x2, 400. + 20. );
+    EXPECT_NEAR( 1., Alpha( renderFrame(roto) ).at(250, 250), 1e-6 ) << "Feather";
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getFeatherKnob(), "") );
+
+    // Life Time Custom, and Activated: off at frame 3
+    const KnobIPtr lifeTime = itemKnob(*shape, "lifeTime");
+    ASSERT_TRUE(lifeTime);
+    ASSERT_NO_THROW( setExpressionAsPython(lifeTime, "4 if " + found + " else 0") ); // Custom
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getActivatedKnob(), "frame != 3 and " + found) );
+    for (double time : { 1., 3. }) {
+        EXPECT_EQ( time != 3., shape->isActivated(time) ) << "Activated, frame " << time;
+        EXPECT_NEAR(time != 3. ? 1. : 0., Alpha( renderFrame(roto, 0, RectI(), time) ).at(250, 250), 1e-6) << "Activated, frame " << time;
+    }
+
+    // Life Time Single, at the Life Time Frame: the frame of the render
+    ASSERT_NO_THROW( setExpressionAsPython(lifeTime, "1 if " + found + " else 0") ); // Single
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getLifeTimeFrameKnob(), "frame if thisItem.getLabel() else -100") );
+    EXPECT_TRUE( shape->isActivated(3.) ) << "Life Time Frame";
+    EXPECT_NEAR( 1., Alpha( renderFrame(roto, 0, RectI(), 3.) ).at(250, 250), 1e-6 ) << "Life Time Frame";
+}
+
+// #3156: an animated Life Time Frame without an expression is read at frame 0, as Natron 2.5 read it (Natron 2.5.0
+// doesn't render a shape whose Life Time is Single and whose Life Time Frame is 1 at frame 1 and 20 at frame 20, at
+// frame 20): its projects render the same. With an expression, which only Natron 2.6 has, at the frame of the render.
+TEST_F(RotoRenderTest, AnimatedLifeTimeFrameIsReadAsInNatron25)
+{
+    const NodePtr roto = makeRoto();
+    ASSERT_TRUE(roto);
+    const BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE(shape);
+    roto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+    const KnobChoicePtr lifeTime = std::dynamic_pointer_cast<KnobChoice>( itemKnob(*shape, "lifeTime") );
+    ASSERT_TRUE(lifeTime);
+    lifeTime->setValue(1); // Single
+    const KnobIntPtr frame = shape->getLifeTimeFrameKnob();
+    frame->setValueAtTime(1., 1, ViewSpec::all(), 0);
+    frame->setValueAtTime(20., 20, ViewSpec::all(), 0);
+    EXPECT_TRUE( shape->isActivated(1.) );
+    EXPECT_FALSE( shape->isActivated(20.) ) << "as in Natron 2.5: the Life Time Frame at frame 0, 1";
+    EXPECT_NEAR( 0., Alpha( renderFrame(roto, 0, RectI(), 20.) ).at(250, 250), 1e-6 );
+    ASSERT_NO_THROW( setExpressionAsPython(frame, "frame") );
+    EXPECT_TRUE( shape->isActivated(20.) ) << "an expression: at the frame of the render";
+    EXPECT_NEAR( 1., Alpha( renderFrame(roto, 0, RectI(), 20.) ).at(250, 250), 1e-6 );
+}
+
+// #3156: the Color of a shape that blends (its colour goes through an internal Constant node) with an expression that
+// reads the shape (thisItem) renders with the expression's value at each frame: the Constant node follows the shape's
+// Color. A copy of the expression on the Constant node, whose thisItem doesn't exist, was invalid there, and the
+// Constant node had the shape's own value.
+TEST_F(RotoRenderTest, ColorExpressionOfABlendingShapeRenders)
+{
+    const double background[4] = { 0.1, 0.2, 0.3, 1. };
+    NodePtr roto = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTO, background);
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(shape) );
+    roto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+    shape->getOperatorKnob()->setValue( (int)eMergeMultiply, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getColorKnob(), "0.25 * frame if thisItem.getScriptName() else 1") );
+    // the Constant node's colour follows the shape's, with no copy of its expression, which would be compiled with the
+    // Constant node, fail on thisItem (a NameError printed), and stay in the list of invalid expressions
+    const NodePtr constant = shape->getColorNode();
+    ASSERT_TRUE(constant);
+    const KnobIPtr constantColor = constant->getKnobByName("color");
+    ASSERT_TRUE(constantColor);
+    EXPECT_EQ( KnobIPtr( shape->getColorKnob() ), constantColor->getMaster(0).second ) << "it follows the shape's Color";
+    for (int i = 0; i < constantColor->getDimension(); ++i) {
+        EXPECT_EQ( "", constantColor->getExpression(i) ) << "dimension " << i;
+    }
+    EXPECT_FALSE( roto->getApp()->isInvalidExpressionKnob( constantColor.get() ) );
+    const RectI window(0, 0, 500, 500);
+    for (double time : { 1., 2. }) {
+        const Alpha image( renderFrame(roto, 0, window, time) );
+        EXPECT_NEAR(background[0] * 0.25 * time, image.channelAt(250, 250, 0), 1e-5) << "red, frame " << time;
+        EXPECT_NEAR(background[1], image.channelAt(250, 250, 1), 1e-5) << "green, frame " << time;
+    }
+    EXPECT_FALSE( roto->getApp()->isInvalidExpressionKnob( constantColor.get() ) ) << "after the renders";
+    // without the expression, the shape's own value again
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getColorKnob(), "") );
+    shape->getColorKnob()->setValue(0.5, ViewSpec::all(), 0);
+    EXPECT_NEAR( background[0] * 0.5, Alpha( renderFrame(roto, 0, window, 2.) ).channelAt(250, 250, 0), 1e-5 );
+}
+
+// #3156: the bounding box of a closed shape reads the parameters that it uses (the feather), not the brush size,
+// which only an open shape uses: an expression on it is not evaluated for nothing. The expression counts its
+// evaluations in the builtins module (the output of a script is not captured outside of the GUI: the scripts check).
+TEST_F(RotoRenderTest, BoundingBoxOfAClosedShapeDoesntEvaluateItsBrushSize)
+{
+    const NodePtr roto = makeRoto();
+    ASSERT_TRUE(roto);
+    const BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE(shape);
+    ASSERT_FALSE( shape->isOpenBezier() );
+    const std::string builtins = "__import__('builtins').__dict__";
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getBrushSizeKnob(), builtins + ".__setitem__('natronTestBrushSizeReads', " + builtins +
+                                           ".get('natronTestBrushSizeReads', 0) + 1) or 10") );
+    std::string err, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import builtins\nbuiltins.natronTestBrushSizeReads = 0\n", &err, &output) ) << err;
+    (void)shape->getBoundingBox(kTime);
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import builtins\nassert builtins.natronTestBrushSizeReads == 0, builtins.natronTestBrushSizeReads\n", &err, &output) )
+            << "the bounding box of a closed shape evaluated its brush size: " << err;
+    EXPECT_DOUBLE_EQ( 10., shape->getBrushSizeKnob()->getValueAtTime(kTime) );
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import builtins\nassert builtins.natronTestBrushSizeReads >= 1\n", &err, &output) )
+            << "the counter of the expression: " << err;
+}
+
+// #3156: a shape whose expression reads a node that is then deleted gives its own value: the deletion makes the
+// expression invalid, as on a parameter of a node (Node::deactivate() used to skip the parameters of the shapes, which
+// have no holder), and its result computed before is not given any more; the undo of the deletion (Node::activate())
+// makes it valid again.
+TEST_F(RotoRenderTest, ShapeExpressionReadingADeletedNodeGivesTheShapesValue)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    const NodePtr roto = makeRoto();
+    ASSERT_TRUE(roto);
+    const BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE(shape);
+    roto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+    NodePtr other = NatronTest::createNode(PLUGINID_OFX_MERGE);
+    ASSERT_TRUE(other);
+    other->setScriptName("DeletedReadByTheShape");
+    std::dynamic_pointer_cast<KnobDouble>( other->getKnobByName("mix") )->setValue(0.4);
+    shape->getOpacityKnob()->setValue(0.6);
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getOpacityKnob(), "DeletedReadByTheShape.mix.get() / 2") );
+    EXPECT_DOUBLE_EQ( 0.2, shape->getOpacity(kTime) );
+    // the deletion of the node in the node graph, and its undo (RemoveMultipleNodesCommand)
+    other->deactivate(NodesList(), false /*disconnectAll*/, true /*reconnect*/, true /*hideGui*/, false /*triggerRender*/);
+    EXPECT_FALSE( shape->getOpacityKnob()->isExpressionValid(0, NULL) ) << "the node read was deleted";
+    EXPECT_DOUBLE_EQ( 0.6, shape->getOpacity(kTime) ) << "the node read was deleted";
+    other->activate(NodesList(), false /*restoreAll*/, false /*triggerRender*/);
+    EXPECT_TRUE( shape->getOpacityKnob()->isExpressionValid(0, NULL) ) << "the deletion undone";
+    EXPECT_DOUBLE_EQ( 0.2, shape->getOpacity(kTime) ) << "the deletion undone";
+
+    other->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    other.reset();
+    EXPECT_FALSE( shape->getOpacityKnob()->isExpressionValid(0, NULL) ) << "the node read was destroyed";
+    EXPECT_DOUBLE_EQ( 0.6, shape->getOpacity(kTime) ) << "the node read was destroyed";
+}
+
+// #3156: selecting shapes links their parameters to the node's own, which the node walks: the render set-up doesn't
+// walk the parameters of every shape for that (KnobHolder::getAllExpressionDependenciesRecursive()), as it would for
+// each of the thousands of strokes of a RotoPaint node; it walks them once one has an expression that reads a
+// parameter.
+TEST_F(RotoSelectionTest, SelectedShapesAreNotWalkedByTheRenderSetUp)
+{
+    ASSERT_TRUE( makeShapes() );
+    const auto holdersWalkedByARender = [this]() {
+        const unsigned long long before = KnobHolder::getExpressionDependenciesHoldersWalkedCount();
+        (void)renderFrame(roto);
+
+        return KnobHolder::getExpressionDependenciesHoldersWalkedCount() - before;
+    };
+    EXPECT_EQ( 0ULL, holdersWalkedByARender() ) << "two shapes selected";
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    EXPECT_EQ( 0ULL, holdersWalkedByARender() ) << "deselected";
+
+    ASSERT_NO_THROW( setExpressionAsPython(a->getOpacityKnob(), "thisNode.hostMix.get() / 2") );
+    EXPECT_DOUBLE_EQ( 0.5, a->getOpacity(kTime) );
+    EXPECT_LE( 1ULL, holdersWalkedByARender() ) << "a shape's expression reads a parameter";
+}
+
+// #3156: a stroke's Brush Size, read with the stroke locked before, has an expression that calls the stroke and the
+// Roto context: the stroke renders, without a deadlock.
+TEST_F(RotoRenderTest, StrokeExpressionThatCallsTheRotoContextRenders)
+{
+    const double background[4] = { 0.1, 0.2, 0.3, 1. };
+    const NodePtr rotoPaint = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTOPAINT, background);
+    ASSERT_TRUE( rotoPaint && rotoPaint->getRotoContext() );
+    const RotoContextPtr context = rotoPaint->getRotoContext();
+    const RotoStrokeItemPtr stroke = context->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+    ASSERT_TRUE(stroke);
+    for (int i = 0; i <= 20; ++i) {
+        Point p;
+        p.x = 100. + 15. * i;
+        p.y = 250.;
+        ASSERT_TRUE( stroke->appendPoint( i == 0, RotoPoint(p, 1., 0.01 * i) ) );
+    }
+    stroke->setStrokeFinished();
+    stroke->getLifeTimeFrameKnob()->setValue( (int)kTime );
+    stroke->getBrushHardnessKnob()->setValue(1.);
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    const NatronTest::Watchdog watchdog("RotoRenderTest.StrokeExpressionThatCallsTheRotoContextRenders");
+    ASSERT_NO_THROW( setExpressionAsPython(stroke->getBrushSizeKnob(), "40 if thisNode.getRotoContext().getItemByName(\"" +
+                                           stroke->getScriptName() + "\") is not None and thisItem.getLabel() else 1") );
+    const RectD bbox = stroke->getBoundingBox(kTime);
+    EXPECT_LE(bbox.y2, 250. + 20. + 2.) << "half the brush size of the expression";
+    EXPECT_GE(bbox.y2, 250. + 20.) << "half the brush size of the expression";
+    const ImagePtr rendered = renderFrame( rotoPaint, 0, RectI(0, 0, 500, 500) );
+    ASSERT_TRUE( bool(rendered) ) << "the render";
+    const Alpha image(rendered);
+    EXPECT_GT(image.channelAt(250, 262, 0), 0.9) << "inside the brush size of the expression";
+    EXPECT_NEAR(background[0], image.channelAt(250, 300, 0), 1e-6) << "outside the stroke";
+}
+
+// #3156: an expression of a shape that reads another node, which the render's frame tree doesn't otherwise reach, gets
+// its value at the frame of the render, not at the timeline's (the shape's parameters are in the dependencies that
+// get render arguments, KnobHolder::getAllExpressionDependenciesRecursive()). A parameter of a shape read without a
+// time (Param.get(), getValue()) is read at the timeline's frame.
+TEST_F(RotoRenderTest, ShapeExpressionReadsAnotherNodeAtTheFrameOfTheRender)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    const NodePtr roto = makeRoto();
+    const NodePtr other = _nodes.create(PLUGINID_OFX_MERGE);
+    ASSERT_TRUE(roto && other);
+    const KnobDoublePtr mix = std::dynamic_pointer_cast<KnobDouble>( other->getKnobByName("mix") );
+    ASSERT_TRUE(mix);
+    mix->setValueAtTime(1., 0.2, ViewSpec::all(), 0);
+    mix->setValueAtTime(5., 0.8, ViewSpec::all(), 0);
+    const BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE(shape);
+    roto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+    const TimeLinePtr timeline = roto->getApp()->getTimeLine();
+    const SequenceTime savedTime = timeline->currentFrame();
+    timeline->seekFrame(1, false, NULL, eTimelineChangeReasonOtherSeek);
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getOpacityKnob(), other->getScriptName() + ".mix.get()") );
+    EXPECT_NEAR( 0.8, Alpha( renderFrame(roto, 0, RectI(), 5.) ).at(250, 250), 1e-5 ) << "frame 5, the timeline at 1";
+    EXPECT_NEAR( 0.2, Alpha( renderFrame(roto, 0, RectI(), 1.) ).at(250, 250), 1e-5 ) << "frame 1";
+
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getOpacityKnob(), "frame / 10.") );
+    timeline->seekFrame(5, false, NULL, eTimelineChangeReasonOtherSeek);
+    EXPECT_DOUBLE_EQ( 0.5, shape->getOpacityKnob()->getValue() ) << "getValue(), the timeline at 5";
+    timeline->seekFrame(savedTime, false, NULL, eTimelineChangeReasonOtherSeek);
+}
+
+// #3156: a shape's expression that reads a shape of another Roto node, which reads a third node, renders at the frame
+// of the render: the other Roto node and the node that its shape reads get the render's arguments (the dependencies
+// of a parameter of a shape, which has no holder, are its Roto node's, KnobHelper::getExpressionHolder()).
+TEST_F(RotoRenderTest, ShapeExpressionReadsAShapeOfAnotherRotoNodeAtTheFrameOfTheRender)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    const NodePtr roto = makeRoto();
+    const NodePtr otherRoto = makeRoto();
+    const NodePtr other = _nodes.create(PLUGINID_OFX_MERGE);
+    ASSERT_TRUE(roto && otherRoto && other);
+    const KnobDoublePtr mix = std::dynamic_pointer_cast<KnobDouble>( other->getKnobByName("mix") );
+    ASSERT_TRUE(mix);
+    mix->setValueAtTime(1., 0.2, ViewSpec::all(), 0);
+    mix->setValueAtTime(5., 0.8, ViewSpec::all(), 0);
+    const BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    const BezierPtr otherShape = makePolygon(otherRoto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE(shape && otherShape);
+    roto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+    otherRoto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+    const TimeLinePtr timeline = roto->getApp()->getTimeLine();
+    const SequenceTime savedTime = timeline->currentFrame();
+    timeline->seekFrame(1, false, NULL, eTimelineChangeReasonOtherSeek);
+    ASSERT_NO_THROW( setExpressionAsPython(otherShape->getOpacityKnob(), other->getScriptName() + ".mix.get()") );
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getOpacityKnob(), otherRoto->getScriptName() + ".getRotoContext().getItemByName(\"" +
+                                           otherShape->getScriptName() + "\").getOpacityParam().getValueAtTime(frame)") );
+    EXPECT_NEAR( 0.8, Alpha( renderFrame(roto, 0, RectI(), 5.) ).at(250, 250), 1e-5 ) << "frame 5, the timeline at 1";
+    EXPECT_NEAR( 0.2, Alpha( renderFrame(roto, 0, RectI(), 1.) ).at(250, 250), 1e-5 ) << "frame 1";
+    timeline->seekFrame(savedTime, false, NULL, eTimelineChangeReasonOtherSeek);
+}
+
+// #3156: a script's Param.setExpression() on a parameter of a shape returns True and sets it (the script checks the
+// return value: its output is not captured outside of the GUI).
+TEST_F(RotoSelectionTest, PythonSetExpressionOnAShapeParameter)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    const std::string item = roto->getApp()->getAppIDString() + "." + roto->getFullyQualifiedName() + ".getRotoContext().getItemByName(\"" +
+                             a->getScriptName() + "\")";
+    std::string err, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                     "assert " + item + ".getParam(\"opacity\").setExpression(\"thisItem.getScriptName() and 0.35\", False, 0) is True\n",
+                     &err, &output) ) << err;
+    EXPECT_EQ( "thisItem.getScriptName() and 0.35", a->getOpacityKnob()->getExpression(0) );
+    EXPECT_DOUBLE_EQ( 0.35, a->getOpacity(kTime) );
+}
+
+// #3156: the expressions of a shape are compiled with its name and the name of its node: after a rename of the shape
+// (compiled again with its new name), of the Roto node, or of a node that the expression reads, the shape still
+// evaluates its expression.
+TEST_F(RotoSelectionTest, ShapeExpressionsAfterRenames)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    ASSERT_TRUE( makeShapes(false) );
+    const NodePtr other = _nodes.create(PLUGINID_OFX_MERGE);
+    ASSERT_TRUE(other);
+    other->setScriptName("ReadByTheShape");
+    std::dynamic_pointer_cast<KnobDouble>( other->getKnobByName("mix") )->setValue(0.4);
+    ASSERT_NO_THROW( setExpressionAsPython(a->getOpacityKnob(), "ReadByTheShape.mix.get() / 2 if thisItem.getScriptName() == \"Renamed\" else 0.9") );
+    EXPECT_DOUBLE_EQ( 0.9, a->getOpacity(kTime) );
+    EXPECT_TRUE( hasExpressionFunction( a->getOpacityKnob() ) );
+
+    a->setScriptName("Renamed");
+    EXPECT_DOUBLE_EQ( 0.2, a->getOpacity(kTime) ) << "the shape renamed";
+    EXPECT_TRUE( hasExpressionFunction( a->getOpacityKnob() ) );
+
+    roto->setScriptName("RotoRenamed");
+    std::dynamic_pointer_cast<KnobDouble>( other->getKnobByName("mix") )->setValue(0.6);
+    EXPECT_DOUBLE_EQ( 0.3, a->getOpacity(kTime) ) << "the Roto node renamed";
+    EXPECT_TRUE( hasExpressionFunction( a->getOpacityKnob() ) );
+
+    other->setScriptName("ReadRenamed");
+    EXPECT_EQ( "ReadRenamed.mix.get() / 2 if thisItem.getScriptName() == \"Renamed\" else 0.9", a->getOpacityKnob()->getExpression(0) );
+    std::dynamic_pointer_cast<KnobDouble>( other->getKnobByName("mix") )->setValue(0.8);
+    EXPECT_DOUBLE_EQ( 0.4, a->getOpacity(kTime) ) << "the node read renamed";
+}
+
+// #3156: a copy of a shape (the shape panel's duplicate and paste: RotoContext::makeItemCopy(), then addItem())
+// evaluates its expression with itself (thisItem), and the original with itself; removing the copy removes its
+// functions, and its undo (addItem() again) compiles them again.
+TEST_F(RotoSelectionTest, CopyOfAShapeEvaluatesItsExpressionWithItself)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    const std::string expr = "0.1 if thisItem.getScriptName() == \"" + a->getScriptName() + "\" else 0.9";
+    ASSERT_NO_THROW( setExpressionAsPython(a->getOpacityKnob(), expr) );
+    const RotoLayerPtr layer = a->getParentLayer();
+    ASSERT_TRUE(layer);
+    const std::string copyName = context->getItemCopyName(a);
+    const BezierPtr copy = std::dynamic_pointer_cast<Bezier>( RotoContext::makeItemCopy(a, copyName, layer) );
+    ASSERT_TRUE(copy);
+    context->addItem(layer, 0, copy, RotoItem::eSelectionReasonOther);
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    EXPECT_EQ( expr, copy->getOpacityKnob()->getExpression(0) );
+    EXPECT_DOUBLE_EQ( 0.9, copy->getOpacity(kTime) ) << "the copy";
+    EXPECT_DOUBLE_EQ( 0.1, a->getOpacity(kTime) ) << "the original";
+    EXPECT_TRUE( hasExpressionFunction( copy->getOpacityKnob() ) );
+
+    context->removeItem(copy, RotoItem::eSelectionReasonOther);
+    EXPECT_FALSE( hasExpressionFunction( copy->getOpacityKnob() ) ) << "removed";
+    EXPECT_DOUBLE_EQ( 0.1, a->getOpacity(kTime) ) << "the original";
+    context->addItem(layer, 0, copy, RotoItem::eSelectionReasonOther);
+    EXPECT_TRUE( hasExpressionFunction( copy->getOpacityKnob() ) ) << "back";
+    EXPECT_DOUBLE_EQ( 0.9, copy->getOpacity(kTime) ) << "the copy back";
+}
+
+// #3156: a shape moved to another layer (removeItem(), then addItem(), as the Roto panel and Python's Layer.addItem()
+// do) keeps its expression, compiled again, and evaluates it with itself; a copy of the Roto node (a paste or a
+// duplicate: a node made from its serialization) evaluates the expression of its shape with its own shape (thisItem),
+// and the original with the original's; an expression that names the Roto node names the copy in the copy.
+TEST_F(RotoSelectionTest, MovedShapeAndCopiedNodeEvaluateTheirExpressionsWithTheirShapes)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    const std::string expr = "thisItem.getFeatherDistanceParam().get() / 100";
+    a->getFeatherKnob()->setValueAtTime(kTime, 10., ViewSpec::all(), 0); // its keyframe (makePolygon())
+    ASSERT_NO_THROW( setExpressionAsPython(a->getOpacityKnob(), expr) );
+    EXPECT_DOUBLE_EQ( 0.1, a->getOpacity(kTime) );
+    const std::string bExpr = roto->getScriptName() + ".hostMix.get() / 2"; // renamed in the copy
+    ASSERT_NO_THROW( setExpressionAsPython(b->getOpacityKnob(), bExpr) );
+    EXPECT_DOUBLE_EQ( 0.5, b->getOpacity(kTime) );
+
+    const RotoLayerPtr layer = context->addLayer();
+    ASSERT_TRUE(layer);
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    context->removeItem(a, RotoItem::eSelectionReasonOther);
+    context->addItem(layer, 0, a, RotoItem::eSelectionReasonOther);
+    ASSERT_EQ( layer, a->getParentLayer() );
+    EXPECT_EQ( expr, a->getOpacityKnob()->getExpression(0) );
+    EXPECT_TRUE( hasExpressionFunction( a->getOpacityKnob() ) ) << "compiled again in its new layer";
+    a->getFeatherKnob()->setValueAtTime(kTime, 20., ViewSpec::all(), 0); // its keyframe (makePolygon())
+    EXPECT_DOUBLE_EQ( 0.2, a->getOpacity(kTime) ) << "moved";
+
+    const NodeSerializationPtr copy = std::make_shared<NodeSerialization>(roto);
+    CreateNodeArgs args( copy->getPluginID(), roto->getApp()->getProject() );
+    args.setProperty<NodeSerializationPtr>(kCreateNodeArgsPropNodeSerialization, copy);
+    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+    const NodePtr copied = roto->getApp()->createNode(args);
+    ASSERT_TRUE( copied && copied->getRotoContext() );
+    ASSERT_NE( roto->getScriptName(), copied->getScriptName() );
+    {
+        // then its links and expressions, as a paste or a duplicate restores them, with the names of the nodes that
+        // the copy renamed (NodeGraph::copyNodesAndCreateInGroup())
+        std::map<std::string, std::string> renames;
+        renames[roto->getScriptName()] = copied->getScriptName();
+        NodesList allNodes;
+        roto->getApp()->getProject()->getActiveNodesExpandGroups(&allNodes);
+        copied->storeKnobsLinks(*copy, renames);
+        copied->restoreKnobsLinks(allNodes, renames, false);
+    }
+    const BezierPtr copiedA = std::dynamic_pointer_cast<Bezier>( copied->getRotoContext()->getItemByName( a->getScriptName() ) );
+    ASSERT_TRUE(copiedA);
+    EXPECT_EQ( expr, copiedA->getOpacityKnob()->getExpression(0) );
+    copiedA->getFeatherKnob()->setValueAtTime(kTime, 30., ViewSpec::all(), 0);
+    EXPECT_DOUBLE_EQ( 0.3, copiedA->getOpacity(kTime) ) << "the copy's shape";
+    EXPECT_DOUBLE_EQ( 0.2, a->getOpacity(kTime) ) << "the original's";
+    const BezierPtr copiedB = std::dynamic_pointer_cast<Bezier>( copied->getRotoContext()->getItemByName( b->getScriptName() ) );
+    ASSERT_TRUE(copiedB);
+    EXPECT_EQ( copied->getScriptName() + ".hostMix.get() / 2", copiedB->getOpacityKnob()->getExpression(0) ) << "renamed";
+    std::dynamic_pointer_cast<KnobDouble>( copied->getKnobByName("hostMix") )->setValue(0.6);
+    EXPECT_DOUBLE_EQ( 0.3, copiedB->getOpacity(kTime) ) << "the copy's shape reads the copy";
+    EXPECT_DOUBLE_EQ( 0.5, b->getOpacity(kTime) ) << "the original's reads the original";
+    copied->destroyNode(true, false);
+    EXPECT_DOUBLE_EQ( 0.2, a->getOpacity(kTime) ) << "the original, once the copy is destroyed";
+}
+
+// #3156: a selected shape whose expression fails gives its own value, to itself and to the node's parameter that
+// shows its expression (which used to read the shape, which read the node's parameter, its master, again, until the
+// stack overflowed): an expression that raises at every frame, kept as invalid as a loaded project keeps it, and an
+// expression that reads a node that was deleted since.
+TEST_F(RotoSelectionTest, ASelectedShapeWhoseExpressionFailsGivesItsOwnValue)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    ASSERT_TRUE( makeShapes(false) );
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    ASSERT_TRUE(panelOpacity);
+    a->getOpacityKnob()->setValue(0.3);
+    a->getOpacityKnob()->setExpression(0, "1 / (frame - frame)", false, false /*failIfInvalid*/);
+    context->select(a, RotoItem::eSelectionReasonOther);
+    EXPECT_DOUBLE_EQ( 0.3, a->getOpacity(kTime) ) << "an expression that raises";
+    EXPECT_DOUBLE_EQ( 0.3, panelOpacity->getValueAtTime(kTime) ) << "an expression that raises, on the node";
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+
+    NodePtr other = NatronTest::createNode(PLUGINID_OFX_MERGE);
+    ASSERT_TRUE(other);
+    other->setScriptName("DeletedReadByTheShape");
+    std::dynamic_pointer_cast<KnobDouble>( other->getKnobByName("mix") )->setValue(0.4);
+    b->getOpacityKnob()->setValue(0.6);
+    ASSERT_NO_THROW( setExpressionAsPython(b->getOpacityKnob(), "DeletedReadByTheShape.mix.get() / 2") );
+    EXPECT_DOUBLE_EQ( 0.2, b->getOpacity(kTime) );
+    other->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    other.reset();
+    context->select(b, RotoItem::eSelectionReasonOther);
+    EXPECT_DOUBLE_EQ( 0.6, b->getOpacity(kTime) ) << "an expression that reads a deleted node";
+    EXPECT_DOUBLE_EQ( 0.6, panelOpacity->getValueAtTime(kTime) ) << "an expression that reads a deleted node, on the node";
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+}
+
+// #3156: a link to a parameter of a shape, from a node's parameter (Param.slaveTo() in Python) or from another shape's,
+// is saved as no link, with its value, in a project and in a Python project (Project::exportToPython()): the shape is
+// no node (its parameters have no holder). Saving one aborted (a null holder, in ValueSerialization::setMasterFrom()).
+TEST_F(RotoSelectionTest, LinksToAShapeParameterAreSavedAsValues)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    ASSERT_TRUE( makeShapes(false) );
+    NodePtr other = _nodes.create(PLUGINID_OFX_MERGE);
+    ASSERT_TRUE(other);
+    const KnobDoublePtr mix = std::dynamic_pointer_cast<KnobDouble>( other->getKnobByName("mix") );
+    ASSERT_TRUE(mix);
+    a->getOpacityKnob()->setValue(0.3);
+    ASSERT_TRUE( mix->slaveTo(0, a->getOpacityKnob(), 0) ) << "a node's parameter";
+    ASSERT_TRUE( b->getOpacityKnob()->slaveTo(0, a->getOpacityKnob(), 0) ) << "another shape's";
+    EXPECT_DOUBLE_EQ( 0.3, mix->getValue() );
+    EXPECT_DOUBLE_EQ( 0.3, b->getOpacity(kTime) );
+
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("shape-links.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    QFile file( dir + QString::fromUtf8("shape-links.ntp") );
+    ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+    const QString text = QString::fromUtf8( file.readAll() );
+    EXPECT_FALSE( text.contains( QString::fromUtf8("<MasterKnobName>opacity</MasterKnobName>") ) ) << "saved as no link";
+
+    QString py;
+    ASSERT_NO_THROW( py = project->exportToPython() );
+    EXPECT_FALSE( py.contains( QString::fromUtf8("slaveTo(") ) ) << py.toStdString();
+    EXPECT_TRUE( py.contains( QString::fromUtf8("getParam(\"mix\")") ) ) << "the value of mix: " << py.toStdString();
+    EXPECT_DOUBLE_EQ( 0.3, mix->getValue() ) << "still linked in the session";
+    EXPECT_DOUBLE_EQ( 0.3, b->getOpacity(kTime) );
+    mix->unSlave(0, false);
+}
+
+// #3156: a parameter of another node linked to a parameter of the Roto node (Param.slaveTo()) follows its value, and
+// doesn't take the expression that it shows, the selected shape's: it would evaluate it with itself, where thisItem
+// doesn't exist (an invalid expression, instead of the value it follows). The unlink doesn't copy it either.
+TEST_F(RotoSelectionTest, LinkToTheNodesParameterTakesNoShownExpression)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    ASSERT_TRUE( makeShapes(false) );
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    ASSERT_TRUE(panelOpacity);
+    NodePtr other = _nodes.create(PLUGINID_OFX_MERGE);
+    ASSERT_TRUE(other);
+    const KnobDoublePtr mix = std::dynamic_pointer_cast<KnobDouble>( other->getKnobByName("mix") );
+    ASSERT_TRUE(mix);
+    const std::string expr = "0.25 if thisItem.getScriptName() else 0.75";
+    a->getOpacityKnob()->setExpression(0, expr, false, true);
+    context->select(a, RotoItem::eSelectionReasonOther);
+    ASSERT_EQ( expr, panelOpacity->getExpression(0) ) << "shown by the node";
+
+    ASSERT_TRUE( mix->slaveTo(0, panelOpacity, 0) );
+    EXPECT_EQ( "", mix->getExpression(0) ) << "linked";
+    EXPECT_FALSE( other->getApp()->isInvalidExpressionKnob( mix.get() ) ) << "linked";
+    EXPECT_DOUBLE_EQ( 0.25, mix->getValueAtTime(kTime) ) << "the value shown, the selected shape's";
+    mix->unSlave(0, true /*copyState*/);
+    EXPECT_EQ( "", mix->getExpression(0) ) << "unlinked";
+    EXPECT_FALSE( other->getApp()->isInvalidExpressionKnob( mix.get() ) ) << "unlinked";
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+}
+
+// #3156: the rule for the scripts written for Natron 2.5 (a value that a script sets on the node's parameter, with no
+// shape selected, goes to the last shape that it made, as 2.5 selected it) lasts only as long as the script: it ends
+// when the script returns to the event loop, and on an edit in the properties panel, so that no later edit reaches a
+// shape that the panel doesn't show as selected.
+TEST_F(RotoSelectionTest, Natron25ScriptRuleEndsWithTheScript)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    ASSERT_TRUE(panelOpacity);
+
+    // during the script (Roto.createBezier() calls onShapeMadeByScript()): the shape takes the value
+    context->onShapeMadeByScript(a);
+    panelOpacity->setValue(0.4, ViewSpec::all(), 0, eValueChangedReasonPluginEdited, NULL);
+    EXPECT_DOUBLE_EQ( 0.4, a->getOpacity(kTime) ) << "during the script";
+
+    // the script returned
+    QCoreApplication::processEvents();
+    panelOpacity->setValue(0.6, ViewSpec::all(), 0, eValueChangedReasonPluginEdited, NULL);
+    EXPECT_DOUBLE_EQ( 0.4, a->getOpacity(kTime) ) << "after the script";
+
+    // an edit in the panel, then a script's edit
+    context->onShapeMadeByScript(b);
+    panelOpacity->setValue(0.7, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+    EXPECT_DOUBLE_EQ( 1., b->getOpacity(kTime) ) << "a panel edit";
+    panelOpacity->setValue(0.8, ViewSpec::all(), 0, eValueChangedReasonPluginEdited, NULL);
+    EXPECT_DOUBLE_EQ( 1., b->getOpacity(kTime) ) << "after a panel edit";
+    QCoreApplication::processEvents();
+}
+
+// #3156: the rule for the scripts written for Natron 2.5 ends when the outermost script returns, not in an event loop
+// that the script runs meanwhile (app.waitForRenders() here; app.loadProject(), a progress bar), where Natron 2.5 kept
+// the new shape selected.
+TEST_F(RotoSelectionTest, Natron25ScriptRuleLastsThroughANestedEventLoop)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    const std::string app = roto->getApp()->getAppIDString();
+    const std::string node = app + "." + roto->getFullyQualifiedName();
+    std::string err, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                     "natronTestShape = " + node + ".getRotoContext().createRectangle(0, 0, 100, 0)\n"
+                     "natronTestShape.setScriptName('NestedLoopShape')\n"
+                     + app + ".waitForRenders()\n"
+                     + node + ".getParam('opacity').set(0.4)\n"
+                     "del natronTestShape\n", &err, &output) ) << err;
+    const RotoItemPtr item = context->getItemByName("NestedLoopShape");
+    const Bezier* shape = dynamic_cast<const Bezier*>( item.get() );
+    ASSERT_TRUE(shape);
+    EXPECT_DOUBLE_EQ( 0.4, shape->getOpacity(kTime) ) << "set after the nested event loop";
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(node + ".getParam('opacity').set(0.6)\n", &err, &output) ) << err;
+    EXPECT_DOUBLE_EQ( 0.4, shape->getOpacity(kTime) ) << "set by the next script";
+}
+
+// #3156: an expression that a script written for Natron 2.5 sets on the node's parameter after Roto.createLayer(), for
+// the next shape, is not kept when the script makes none: Natron 2.5 saved it on the node, which no shape followed.
+// The error log says so when the script returns.
+TEST_F(RotoSelectionTest, Natron25ScriptExpressionThatNoShapeGotIsLogged)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    ASSERT_TRUE(panelOpacity);
+    const std::string warning = "The expression 0.5 of the parameter opacity, which a script set after it made a layer";
+    const int warningsBefore = NatronTest::errorLogCount(warning);
+    context->onLayerMadeByScript();
+    ASSERT_NO_THROW( panelOpacity->setExpression(0, "0.5", false, true) ) << "kept on the node";
+    EXPECT_EQ( "0.5", panelOpacity->getExpression(0) );
+    EXPECT_EQ( warningsBefore, NatronTest::errorLogCount(warning) ) << "during the script";
+    QCoreApplication::processEvents(); // the script returned
+    EXPECT_EQ( warningsBefore + 1, NatronTest::errorLogCount(warning) ) << "the error log says that it is not kept";
+    panelOpacity->clearExpression(0, true);
+}
+
+// #3156: a script's expression on the node's parameter goes to the selected shapes: Param.setExpression() refuses it,
+// and returns False, when no shape is selected (it would go nowhere) or when it is invalid, as on any parameter. An
+// expression that only a shape can evaluate (thisItem) is valid: it is checked with the first selected shape.
+TEST_F(RotoSelectionTest, ScriptExpressionOnTheNodesParameterNeedsASelectedShape)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    ASSERT_TRUE(panelOpacity);
+    const std::string param = roto->getApp()->getAppIDString() + "." + roto->getFullyQualifiedName() + ".getParam(\"opacity\")";
+    std::string err, output;
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("assert " + param + ".setExpression(\"0.5\", False) is False\n", &err, &output) )
+            << "no shape selected: " << err;
+    EXPECT_EQ( "", panelOpacity->getExpression(0) );
+
+    context->select(a, RotoItem::eSelectionReasonOther);
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("assert " + param + ".setExpression(\"0.5 +\", False) is False\n", &err, &output) )
+            << "a syntax error: " << err;
+    EXPECT_EQ( "", a->getOpacityKnob()->getExpression(0) ) << "a syntax error";
+
+    const std::string expr = "0.25 if thisItem.getScriptName() == '" + a->getScriptName() + "' else 0.75";
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("assert " + param + ".setExpression(\"" + expr + "\", False) is True\n", &err, &output) )
+            << "thisItem: " << err;
+    EXPECT_EQ( expr, a->getOpacityKnob()->getExpression(0) );
+    EXPECT_DOUBLE_EQ( 0.25, a->getOpacity(kTime) );
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    EXPECT_EQ( expr, a->getOpacityKnob()->getExpression(0) ) << "deselected";
+}
+
+// #3156: the expression editor and the fields of the node's parameter (EditExpressionDialog, SpinBox) check an
+// expression with validateExpression(), which checks it with the first selected shape, where it goes, so that the GUI
+// accepts and previews thisItem as Python does; with no shape selected, it says why it goes nowhere.
+TEST_F(RotoSelectionTest, ExpressionOnTheNodesParameterIsCheckedWithTheSelectedShape)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    ASSERT_TRUE(panelOpacity);
+    const std::string expr = "0.25 if thisItem.getScriptName() == \"" + a->getScriptName() + "\" else 0.75";
+    std::string result, compiled;
+    EXPECT_THROW( compiled = panelOpacity->validateExpression(expr, 0, false, &result), std::exception ) << "no shape selected";
+    context->select(a, RotoItem::eSelectionReasonOther);
+    ASSERT_NO_THROW( compiled = panelOpacity->validateExpression(expr, 0, false, &result) );
+    // the function compiled with the shape (KnobHelper::validateExpressionInternal())
+    EXPECT_NE( std::string::npos, compiled.find(".getRotoContext().getItemByName(\"" + a->getScriptName() + "\")") ) << compiled;
+    EXPECT_DOUBLE_EQ( 0.25, std::stod(result) );
+    EXPECT_EQ( "", a->getOpacityKnob()->getExpression(0) ) << "only checked";
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+}
+
+// #3156: the parameters of a Roto node that no shape has (Interactive, the buttons) are not the shapes': with shapes
+// selected, an expression on Interactive is its own, evaluated and saved, as on any parameter of a node.
+TEST_F(RotoSelectionTest, NodeParameterThatNoShapeHasKeepsItsExpression)
+{
+    ASSERT_TRUE( makeShapes() );
+    const KnobIPtr interactive = roto->getKnobByName("RotoTransformInteractive");
+    ASSERT_TRUE(interactive);
+    EXPECT_FALSE( interactive->areExpressionsShownOnly() );
+    EXPECT_TRUE( roto->getKnobByName("opacity")->areExpressionsShownOnly() ) << "a parameter that the shapes have";
+    const std::string param = roto->getApp()->getAppIDString() + "." + roto->getFullyQualifiedName() + ".getParam(\"RotoTransformInteractive\")";
+    const std::string expr = "frame != -1234";
+    std::string err, output;
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("assert " + param + ".setExpression(\"" + expr + "\", False) is True\n", &err, &output) )
+            << err;
+    EXPECT_EQ( expr, interactive->getExpression(0) );
+    EXPECT_TRUE( interactive->isExpressionValid(0, NULL) );
+
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = roto->getApp()->getProject();
+    ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("interactive.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    QFile file( dir + QString::fromUtf8("interactive.ntp") );
+    ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+    EXPECT_TRUE( file.readAll().contains( QByteArray( expr.c_str() ) ) ) << "saved";
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+}
+
+// #3156, the copy that the node's parameter shows of the expression of a selected shape: an expression that only the
+// shape can evaluate (thisItem) is valid there, and isn't evaluated with the node: the node's value is the shape's.
+TEST_F(RotoSelectionTest, TheNodeShowsTheExpressionOfTheSelectedShape)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    const std::string expr = "0.25 if thisItem.getScriptName() == \"" + a->getScriptName() + "\" else 0.75";
+    ASSERT_NO_THROW( setExpressionAsPython(a->getOpacityKnob(), expr) );
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    ASSERT_TRUE(panelOpacity);
+    context->select(a, RotoItem::eSelectionReasonOther);
+    EXPECT_EQ( expr, panelOpacity->getExpression(0) );
+    std::string error;
+    EXPECT_TRUE( panelOpacity->isExpressionValid(0, &error) ) << error;
+    EXPECT_TRUE( panelOpacity->areExpressionsShownOnly() );
+    EXPECT_DOUBLE_EQ( 0.25, a->getOpacity(kTime) );
+    EXPECT_DOUBLE_EQ( 0.25, panelOpacity->getValueAtTime(kTime) ) << "the node's value is the shape's";
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    EXPECT_EQ( expr, a->getOpacityKnob()->getExpression(0) );
+}
+
+// #3156: a project saved with two shapes selected, A with an expression and B with its own value and none, loads as
+// saved: the node's parameter, which showed A's expression, doesn't give it to B. A Natron 2.5 project whose node's
+// parameter had an expression (2.5 saved it, and none on the shapes) renders as in Natron 2.5, where the selected
+// shapes followed the node's parameter: each of them gets the expression (Natron 2.5.0 renders a selected shape with
+// the Translate expression "frame * 10" at 200 on frame 20). Without a selected shape, no shape gets it, as in 2.5,
+// and the error log says that it is not kept.
+TEST_F(RotoRenderTest, ProjectWithSelectedShapesLoadsTheirOwnExpressions)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    // not in _nodes: loading the project below destroys it
+    NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE( bool(roto) );
+    roto->setScriptName("Roto1");
+    RotoContextPtr context = roto->getRotoContext();
+    BezierPtr a = makePolygon(context, kSquare, 0.);
+    BezierPtr b = makePolygon(context, kSquare, 0.);
+    ASSERT_TRUE(a && b);
+    a->setScriptName("Bezier1");
+    b->setScriptName("Bezier2");
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    const std::string expr = "0.25 + 0 * 7";
+    ASSERT_NO_THROW( setExpressionAsPython(a->getOpacityKnob(), expr) );
+    b->getOpacityKnob()->setValue(0.7);
+    context->select(a, RotoItem::eSelectionReasonOther);
+    context->select(b, RotoItem::eSelectionReasonOther);
+    ASSERT_EQ( expr, roto->getKnobByName("opacity")->getExpression(0) ) << "the node shows A's expression";
+    a.reset();
+    b.reset();
+    context.reset();
+    roto.reset();
+    ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("selected.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    QFile file( dir + QString::fromUtf8("selected.ntp") );
+    ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+    QByteArray text = file.readAll();
+    file.close();
+    EXPECT_EQ( 1, text.count( QByteArray(expr.c_str()) ) ) << "A's expression, not the copy that the node shows";
+
+    const auto loaded = [&](const char* name, BezierPtr * loadedA, BezierPtr * loadedB) {
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(name) ) );
+        const NodePtr r = project->getNodeByName("Roto1");
+        ASSERT_TRUE( r && r->getRotoContext() );
+        *loadedA = std::dynamic_pointer_cast<Bezier>( r->getRotoContext()->getItemByName("Bezier1") );
+        *loadedB = std::dynamic_pointer_cast<Bezier>( r->getRotoContext()->getItemByName("Bezier2") );
+        ASSERT_TRUE(*loadedA && *loadedB);
+        EXPECT_EQ( 2, (int)r->getRotoContext()->getSelectedCurves().size() ) << name << ": the selection is loaded";
+    };
+    BezierPtr la, lb;
+    loaded("selected.ntp", &la, &lb);
+    ASSERT_TRUE(la && lb);
+    EXPECT_EQ( expr, la->getOpacityKnob()->getExpression(0) );
+    EXPECT_DOUBLE_EQ( 0.25, la->getOpacity(kTime) );
+    EXPECT_EQ( "", lb->getOpacityKnob()->getExpression(0) ) << "B";
+    EXPECT_DOUBLE_EQ( 0.7, lb->getOpacity(kTime) ) << "B";
+    EXPECT_EQ( expr, project->getNodeByName("Roto1")->getKnobByName("opacity")->getExpression(0) ) << "the node shows A's";
+    la.reset();
+    lb.reset();
+
+    // Natron 2.5, with an expression on the node's Translate (2.5 saved those of its persistent parameters)
+    ASSERT_TRUE( NatronTest::markSavedByNatron25(&text) );
+    const int nodeTranslate = text.indexOf("<Name>translate</Name>");
+    ASSERT_LT( 0, nodeTranslate );
+    ASSERT_LT( nodeTranslate, text.indexOf("<RotoContext") ) << "the node's Translate comes first";
+    const QByteArray emptyExpression("<Expression></Expression>");
+    const int exprAt = text.indexOf(emptyExpression, nodeTranslate);
+    ASSERT_LT(0, exprAt);
+    text.replace( exprAt, emptyExpression.size(), QByteArray("<Expression>frame * 10</Expression>") );
+    const auto write = [&](const char* name, const QByteArray & contents) {
+        QFile f( dir + QString::fromUtf8(name) );
+        ASSERT_TRUE( f.open(QIODevice::WriteOnly) );
+        ASSERT_EQ( contents.size(), f.write(contents) );
+    };
+    write("selected-2.5.ntp", text);
+    loaded("selected-2.5.ntp", &la, &lb);
+    ASSERT_TRUE(la && lb);
+    for (const BezierPtr& shape : { la, lb }) {
+        const KnobIPtr translate = itemKnob(*shape, "translate");
+        ASSERT_TRUE(translate);
+        EXPECT_EQ( "frame * 10", translate->getExpression(0) ) << shape->getScriptName() << ", a Natron 2.5 project";
+        EXPECT_DOUBLE_EQ( 200., std::dynamic_pointer_cast<KnobDouble>(translate)->getValueAtTime(20., 0) ) << shape->getScriptName();
+        EXPECT_DOUBLE_EQ( 0., std::dynamic_pointer_cast<KnobDouble>(translate)->getValueAtTime(20., 1) ) << shape->getScriptName();
+    }
+    EXPECT_EQ( "", la->getOpacityKnob()->getExpression(0) ) << "a Natron 2.5 project";
+    la.reset();
+    lb.reset();
+
+    // the same project without a selected shape (the names of the selection are those of no shape)
+    QByteArray unselected = text;
+    unselected.replace( QByteArray("<item>Bezier1</item>"), QByteArray("<item>NoSuchShape1</item>") );
+    unselected.replace( QByteArray("<item>Bezier2</item>"), QByteArray("<item>NoSuchShape2</item>") );
+    write("unselected-2.5.ntp", unselected);
+    const std::string warning = "The expression frame * 10 of the parameter translate, which no shape follows";
+    const int warningsBefore = NatronTest::errorLogCount(warning);
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("unselected-2.5.ntp") ) );
+    const NodePtr r = project->getNodeByName("Roto1");
+    ASSERT_TRUE( r && r->getRotoContext() );
+    EXPECT_TRUE( r->getRotoContext()->getSelectedCurves().empty() );
+    for (const char * name : { "Bezier1", "Bezier2" }) {
+        const RotoItemPtr shape = r->getRotoContext()->getItemByName(name);
+        const RotoDrawableItem* drawable = dynamic_cast<const RotoDrawableItem*>( shape.get() );
+        ASSERT_TRUE(drawable) << name;
+        const KnobIPtr translate = itemKnob(*drawable, "translate");
+        ASSERT_TRUE(translate);
+        EXPECT_EQ( "", translate->getExpression(0) ) << name;
+        EXPECT_DOUBLE_EQ( 0., std::dynamic_pointer_cast<KnobDouble>(translate)->getValueAtTime(20., 0) ) << name;
+    }
+    EXPECT_EQ( warningsBefore + 1, NatronTest::errorLogCount(warning) ) << "the error log says that it is not kept";
+    project->resetProject();
+}
+
+// #3156: the items that get the expression of a node's parameter from a Natron 2.5 project are those that the load of
+// Natron 2.5 selected, so that they followed the node's parameter: the Beziers of a selected layer, also those whose
+// own values differ (which 2.6 doesn't link to the node's parameter when it selects them), and not a selected stroke,
+// which 2.5 didn't select again, and which kept its own values. Natron 2.5.0 renders a selected layer's two
+// rectangles, one with Translate 10 and one with 50, both moved by 200 at frame 20, with the node's Translate
+// expression "frame * 10". The error log says that the stroke's node's expression is not kept.
+TEST_F(RotoRenderTest, Natron25ProjectGivesTheNodesExpressionToTheItemsThatNatron25Selected)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    {
+        // not in _nodes: loading the project below destroys them
+        const NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        const NodePtr paint = NatronTest::createNode(PLUGINID_NATRON_ROTOPAINT);
+        ASSERT_TRUE(roto && paint);
+        roto->setScriptName("Roto1");
+        paint->setScriptName("Paint1");
+        const RotoContextPtr context = roto->getRotoContext();
+        const RotoLayerPtr layer = context->addLayer();
+        ASSERT_TRUE(layer);
+        layer->setScriptName("Layer1");
+        for (const std::pair<const char *, double>& shape : { std::make_pair("C", 10.), std::make_pair("D", 50.) }) {
+            const BezierPtr b = makePolygon(context, kSquare, 0.);
+            ASSERT_TRUE(b);
+            b->setScriptName(shape.first);
+            context->removeItem(b, RotoItem::eSelectionReasonOther);
+            context->addItem(layer, 0, b, RotoItem::eSelectionReasonOther);
+            std::dynamic_pointer_cast<KnobDouble>( itemKnob(*b, "translate") )->setValue(shape.second, ViewSpec::all(), 0);
+        }
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        context->select(layer, RotoItem::eSelectionReasonOther);
+        const RotoContextPtr paintContext = paint->getRotoContext();
+        const RotoStrokeItemPtr stroke = paintContext->makeStroke(eRotoStrokeTypeSolid, "Brush", false);
+        ASSERT_TRUE(stroke);
+        stroke->setScriptName("Brush1");
+        for (int i = 0; i <= 10; ++i) {
+            Point p;
+            p.x = 100. + 30. * i;
+            p.y = 250.;
+            ASSERT_TRUE( stroke->appendPoint( i == 0, RotoPoint(p, 1., 0.01 * i) ) );
+        }
+        stroke->setStrokeFinished();
+        paintContext->clearSelection(RotoItem::eSelectionReasonOther);
+        paintContext->select(stroke, RotoItem::eSelectionReasonOther);
+    }
+    ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("selected.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    QFile file( dir + QString::fromUtf8("selected.ntp") );
+    ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+    QByteArray text = file.readAll();
+    file.close();
+    // as Natron 2.5 saved it, with an expression on the Translate of both nodes (2.5 saved it, and none on the items)
+    ASSERT_TRUE( NatronTest::markSavedByNatron25(&text) );
+    for (const char * name : { "Roto1", "Paint1" }) {
+        const int node = text.indexOf( QByteArray("<Plugin_script_name>") + name + "</Plugin_script_name>" );
+        ASSERT_LT(0, node) << name;
+        const int nodeTranslate = text.indexOf("<Name>translate</Name>", node);
+        ASSERT_LT(node, nodeTranslate) << name;
+        ASSERT_LT( nodeTranslate, text.indexOf("<RotoContext", node) ) << name << ": the node's Translate comes first";
+        const QByteArray emptyExpression("<Expression></Expression>");
+        const int exprAt = text.indexOf(emptyExpression, nodeTranslate);
+        ASSERT_LT(0, exprAt) << name;
+        text.replace( exprAt, emptyExpression.size(), QByteArray("<Expression>frame * 10</Expression>") );
+    }
+    {
+        QFile f( dir + QString::fromUtf8("selected-2.5.ntp") );
+        ASSERT_TRUE( f.open(QIODevice::WriteOnly) );
+        ASSERT_EQ( text.size(), f.write(text) );
+    }
+    const std::string warning = "The expression frame * 10 of the parameter translate, which no shape follows";
+    const int warningsBefore = NatronTest::errorLogCount(warning);
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("selected-2.5.ntp") ) );
+    const NodePtr roto = project->getNodeByName("Roto1");
+    const NodePtr paint = project->getNodeByName("Paint1");
+    ASSERT_TRUE( roto && roto->getRotoContext() && paint && paint->getRotoContext() );
+    for (const char * name : { "C", "D" }) {
+        const RotoDrawableItem* shape = dynamic_cast<const RotoDrawableItem*>( roto->getRotoContext()->getItemByName(name).get() );
+        ASSERT_TRUE(shape) << name;
+        const KnobDoublePtr translate = std::dynamic_pointer_cast<KnobDouble>( itemKnob(*shape, "translate") );
+        ASSERT_TRUE(translate);
+        EXPECT_EQ( "frame * 10", translate->getExpression(0) ) << name << ", a Bezier of the selected layer";
+        EXPECT_DOUBLE_EQ( 200., translate->getValueAtTime(20., 0) ) << name;
+    }
+    const RotoDrawableItem* stroke = dynamic_cast<const RotoDrawableItem*>( paint->getRotoContext()->getItemByName("Brush1").get() );
+    ASSERT_TRUE(stroke);
+    const KnobDoublePtr strokeTranslate = std::dynamic_pointer_cast<KnobDouble>( itemKnob(*stroke, "translate") );
+    ASSERT_TRUE(strokeTranslate);
+    EXPECT_EQ( "", strokeTranslate->getExpression(0) ) << "a selected stroke";
+    EXPECT_DOUBLE_EQ( 0., strokeTranslate->getValueAtTime(20., 0) ) << "a selected stroke";
+    EXPECT_EQ( warningsBefore + 1, NatronTest::errorLogCount(warning) ) << "the error log says that the stroke's isn't kept";
+    project->resetProject();
 }

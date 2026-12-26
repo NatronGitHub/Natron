@@ -2493,7 +2493,8 @@ exportKnobValues(int indentLevel,
             // (A link to a node outside the PyPlug node writes the node without its function, with its values.)
             const bool valueFromLink = gPyPlugFunctions && !gPyPlugFunctions->roots.empty() &&
                                        dynamic_cast<const EffectInstance*>( knob->getHolder() ) &&
-                                       ( !knob->getExpression(i).empty() || ( knob->getMaster(i).second && !isKnobOfDeletedNode( *knob->getMaster(i).second ) ) ||
+                                       ( ( !knob->getExpression(i).empty() && !knob->areExpressionsShownOnly() ) ||
+                                         ( knob->getMaster(i).second && !isKnobOfDeletedNode( *knob->getMaster(i).second ) ) ||
                                          isAliasOfAKnobInTheProject(*knob) );
             if ( hasValue && ( !curve || (curve->getKeyFramesCount() == 0) ) && savedInNtp && !valueFromLink ) {
                 defineParam();
@@ -3626,7 +3627,8 @@ exportKnobLinks(int indentLevel,
 
             WRITE_INDENT(indentLevel); WRITE_STRING( aliasName + QString::fromUtf8(".setAsAlias(param)") );
         } else {
-            for (int i = 0; i < (*it2)->getDimension(); ++i) {
+            // an expression that is only shown is not saved (KnobI::areExpressionsShownOnly())
+            for (int i = 0; !(*it2)->areExpressionsShownOnly() && i < (*it2)->getDimension(); ++i) {
                 std::string expr = (*it2)->getExpression(i);
                 QString hasRetVar = (*it2)->isExpressionUsingRetVariable(i) ? QString::fromUtf8("True") : QString::fromUtf8("False");
                 if ( !expr.empty() ) {
@@ -3665,6 +3667,41 @@ exportKnobLinks(int indentLevel,
         }
         if (hasDefined) {
             WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("del param");
+        }
+    }
+
+    // The expressions of the shapes and strokes of a Roto node, which may read other nodes too (#3156). A selected
+    // item's parameter has the expressions of the node's that it follows (RotoContext::linkItemKnob()).
+    if ( const RotoContextPtr roto = node->getRotoContext() ) {
+        // every item, also those of the deactivated layers
+        const std::list<RotoDrawableItemPtr> items = roto->getAllDrawableItems();
+        for (std::list<RotoDrawableItemPtr>::const_iterator item = items.begin(); item != items.end(); ++item) {
+            const std::list<KnobIPtr>& itemKnobs = (*item)->getKnobs();
+            for (std::list<KnobIPtr>::const_iterator k = itemKnobs.begin(); k != itemKnobs.end(); ++k) {
+                if ( !(*k)->getIsPersistent() ) {
+                    continue;
+                }
+                bool hasDefinedItemParam = false;
+                for (int i = 0; i < (*k)->getDimension(); ++i) {
+                    const std::string expr = (*k)->getExpression(i);
+                    if ( expr.empty() ) {
+                        continue;
+                    }
+                    if (!hasDefinedItemParam) {
+                        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + nodeName + QString::fromUtf8(".getRotoContext().getItemByName(") +
+                                                                 ESC( (*item)->getScriptName() ) + QString::fromUtf8(").getParam(") + ESC( (*k)->getName() ) +
+                                                                 QString::fromUtf8(")") );
+                        hasDefinedItemParam = true;
+                    }
+                    hasExportedLink = true;
+                    const QString hasRetVar = (*k)->isExpressionUsingRetVariable(i) ? QString::fromUtf8("True") : QString::fromUtf8("False");
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setExpression(") + ESC(expr) + QString::fromUtf8(", ") +
+                                                             hasRetVar + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")") );
+                }
+                if (hasDefinedItemParam) {
+                    WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("del param");
+                }
+            }
         }
     }
 

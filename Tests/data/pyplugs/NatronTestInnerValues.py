@@ -40,7 +40,8 @@ def createInstance(app, group):
     bezier.setCurveFinished(True)
     bezier.setScriptName("Square")
     bezier.getFeatherDistanceParam().set(10.)
-    # (the parameters of a shape can't have expressions)
+    # a script that is not a PyPlug exported by Natron 2.6 sets the shape that it just made through the node, as in
+    # Natron 2.5, which selected the new shape (see Roto.createBezier())
     roto.getParam("opacity").setExpression("thisGroup.amount.get()", False)
 
     other = app.createNode("net.sf.openfx.MergePlugin", -1, group)

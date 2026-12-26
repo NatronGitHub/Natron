@@ -225,6 +225,9 @@ While a project or a PyPlug loads (the script of a project saved as Python, of a
 toolset), an invalid expression is kept all the same, as a project in the ``.ntp`` format keeps it,
 and the method still returns False: the parameter shows it as invalid, and an expression that only
 fails at the current frame is evaluated at the other frames.
+The parameters of Roto shapes and paint strokes take expressions too, which read the shape as **thisItem**; on a
+parameter of a Roto or RotoPaint node, the expression goes to the selected shapes, and with no shape selected it is
+refused (see :ref:`the expressions of Roto shapes<rotoItemExpressions>`).
 
 .. method:: AnimatedParam.setDerivativesAtTime(time, left, right[, dimension=0])
 

@@ -4889,8 +4889,9 @@ AppInstance::recheckInvalidExpressions()
     std::set<KnobIPtr> validKnobs;
 
     for (std::list<KnobIPtr>::iterator it = knobs.begin(); it != knobs.end(); ++it) {
-        // a deleted node's parameter stays invalid, and in the list, until an undo restores the node
-        if ( isKnobOfDeletedNode(**it) ) {
+        // a deleted node's parameter stays invalid, and in the list, until an undo restores the node; so does a
+        // parameter of a shape or stroke of a deleted Roto node (its expression holder)
+        if ( isExpressionOfDeletedNode(**it) ) {
             continue;
         }
         if ( (*it)->checkInvalidExpressions() ) {

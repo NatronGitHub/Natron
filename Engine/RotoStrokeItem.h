@@ -177,7 +177,8 @@ private:
 
     RectD computeBoundingBox(double time) const;
 
-    RectD computeBoundingBoxInternal(double time) const;
+    // Called with itemMutex held: the parameters (transform, Pressure affects size, brush size) are read before
+    RectD computeBoundingBoxInternal(const Transform::Matrix3x3& transform, bool pressureAffectsSize, double halfBrushSize) const;
 
     std::unique_ptr<RotoStrokeItemPrivate> _imp;
 };

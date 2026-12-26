@@ -82,6 +82,9 @@ to close the shape by connecting the last control point with the first.
 Once finished, you can refine the Bezier curve by adding control points with the :func:`addControlPointOnSegment(index,t)<NatronEngine.BezierCurve.addControlPointOnSegment>` function.
 You can then move and remove control points of the Bezier.
 
+The parameters of a Bezier take expressions, which read it as **thisItem** (see :ref:`the expressions of Roto
+shapes<rotoItemExpressions>`).
+
 To get the position of the control points of the Bezier as well as the position of the feather
 points, use the functions :func:`getControlPointPosition<NatronEngine.BezierCurve.getControlPointPosition>` and
 :func:`getFeatherPointPosition<NatronEngine.BezierCurve.getFeatherPointPosition>`.

@@ -36,6 +36,7 @@
 #include "Engine/LibraryBinary.h"
 #include "Engine/PlaceholderNode.h"
 #include "Engine/ReadNode.h"
+#include "Engine/RotoContext.h"
 #include "Engine/WriteNode.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/Project.h"
@@ -711,6 +712,8 @@ Node::storeKnobsLinks(const NodeSerialization & serialization,
 
     const NodeSerialization::KnobValues & knobsValues = serialization.getKnobsValues();
     const ProjectBeingLoadedInfo projectInfos = getApp()->getProjectBeingLoadedInfo();
+    // a Roto node: the expressions restored on its parameters are not given to the selected shapes, which restore theirs
+    const RotoContext::RestoringExpressions restoringRotoExpressions(_imp->rotoContext);
     ///try to find a serialized value for this knob
     for (NodeSerialization::KnobValues::const_iterator it = knobsValues.begin(); it != knobsValues.end(); ++it) {
         KnobIPtr knob = getKnobByName( (*it)->getName() );
@@ -757,6 +760,11 @@ Node::storeKnobsLinks(const NodeSerialization & serialization,
     const std::list<GroupKnobSerializationPtr>& userKnobs = serialization.getUserPages();
     for (std::list<GroupKnobSerializationPtr>::const_iterator it = userKnobs.begin(); it != userKnobs.end(); ++it) {
         _imp->storeKnobLinksRecursive( (*it).get(), oldNewScriptNamesMapping );
+    }
+
+    // the expressions of the shapes and strokes of a Roto node, as those of its parameters
+    if (_imp->rotoContext) {
+        _imp->rotoContext->restoreItemsExpressions( oldNewScriptNamesMapping, !serialization.isSavedByNatron26OrLater() );
     }
 }
 
@@ -836,6 +844,8 @@ Node::doDestroyNodeInternalEnd(bool autoReconnect)
     // with no group, RotoDrawableItem::createNodes()), not in the node: they go with it. They stayed in the project until
     // it closed, and since the Python attribute of the node leaked its RotoContext, until Natron quit (#2615).
     if (_imp->rotoContext) {
+        // the functions of the items' expressions hold the items (thisItem)
+        _imp->rotoContext->uninstallAllExpressions();
         NodesList internalNodes;
         _imp->rotoContext->getRotoPaintTreeNodes(&internalNodes);
         for (const NodePtr& internalNode : internalNodes) {

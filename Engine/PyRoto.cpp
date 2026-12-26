@@ -1165,6 +1165,8 @@ Roto::createLayer()
     RotoLayerPtr  layer = _ctx->addLayer();
 
     if (layer) {
+        _ctx->onLayerMadeByScript();
+
         return new Layer(layer);
     }
 
@@ -1210,6 +1212,7 @@ newShape(const RotoContextPtr& ctx,
     if (!shape) {
         return 0;
     }
+    ctx->onShapeMadeByScript(shape);
 
     return new Wrapper(shape);
 }
