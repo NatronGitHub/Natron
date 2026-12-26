@@ -53,7 +53,8 @@ GCC_DIAG_ON(unused-parameter)
 #define BEZIER_CP_FIX_BUG_CURVE_POINTER 3
 #define BEZIER_CP_REMOVE_OFFSET 4
 #define BEZIER_CP_ADD_BROKEN 5
-#define BEZIER_CP_VERSION BEZIER_CP_ADD_BROKEN
+#define BEZIER_CP_ADD_OPEN_SPLINE 6 // the width and feather of the ribbon of an open shape at the point (#2330)
+#define BEZIER_CP_VERSION BEZIER_CP_ADD_OPEN_SPLINE
 
 NATRON_NAMESPACE_ENTER
 
@@ -84,6 +85,8 @@ BezierCP::save(Archive & ar,
     ar & ::boost::serialization::make_nvp("Right_Y", _imp->rightY);
     ar & ::boost::serialization::make_nvp("Right_Y_animation", *_imp->curveRightBezierY);
     ar & ::boost::serialization::make_nvp("Broken", _imp->broken);
+    ar & ::boost::serialization::make_nvp("OpenSplineWidth", _imp->openSplineWidth);
+    ar & ::boost::serialization::make_nvp("OpenSplineFeather", _imp->openSplineFeather);
 }
 
 template<class Archive>
@@ -130,6 +133,14 @@ BezierCP::load(Archive & ar,
         // (whether the point is on the line between its tangents) is wrong for animated points, whose static
         // values are 0, and would change how these projects behave.
         _imp->broken = false;
+    }
+    if (version >= BEZIER_CP_ADD_OPEN_SPLINE) {
+        ar & ::boost::serialization::make_nvp("OpenSplineWidth", _imp->openSplineWidth);
+        ar & ::boost::serialization::make_nvp("OpenSplineFeather", _imp->openSplineFeather);
+    } else {
+        // the width of the shape and no feather at every point
+        _imp->openSplineWidth = 1.;
+        _imp->openSplineFeather = 0.;
     }
     if ( (version >= BEZIER_CP_INTRODUCES_OFFSET) && (version < BEZIER_CP_REMOVE_OFFSET) ) {
         int offsetTime;

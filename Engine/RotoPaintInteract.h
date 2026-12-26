@@ -191,6 +191,14 @@ NATRON_NAMESPACE_ENTER
 #define kRotoUIParamRightClickMenuActionRemoveItemsFeather "removeItemsFeatherAction"
 #define kRotoUIParamRightClickMenuActionRemoveItemsFeatherLabel "Remove Selected item(s) Feather"
 
+#define kRotoUIParamRightClickMenuActionWidenRibbon "widenRibbonAction"
+#define kRotoUIParamRightClickMenuActionWidenRibbonLabel "Widen Ribbon at Selected Point(s)"
+#define kRotoUIParamRightClickMenuActionWidenRibbonHint "Multiplies the width of the ribbon of an open shape at the selected points by 1.25."
+
+#define kRotoUIParamRightClickMenuActionNarrowRibbon "narrowRibbonAction"
+#define kRotoUIParamRightClickMenuActionNarrowRibbonLabel "Narrow Ribbon at Selected Point(s)"
+#define kRotoUIParamRightClickMenuActionNarrowRibbonHint "Divides the width of the ribbon of an open shape at the selected points by 1.25."
+
 
 #define kRotoUIParamRightClickMenuActionNudgeLeft "nudgeLeftAction"
 #define kRotoUIParamRightClickMenuActionNudgeLeftLabel "Nudge Left"
@@ -607,6 +615,7 @@ public:
     KnobButtonWPtr cuspItemMenuAction;
     KnobButtonWPtr smoothItemMenuAction;
     KnobButtonWPtr removeItemFeatherMenuAction;
+    KnobButtonWPtr widenRibbonMenuAction, narrowRibbonMenuAction;
     KnobButtonWPtr nudgeLeftMenuAction, nudgeRightMenuAction, nudgeBottomMenuAction, nudgeTopMenuAction;
 
     // Right click on curve
@@ -806,6 +815,9 @@ public:
 
     bool smoothSelectedCurve();
     bool cuspSelectedCurve();
+    // multiplies the width of the ribbon at the selected points of open shapes by factor (an undo step); false if no
+    // selected point is on an open shape
+    bool scaleRibbonWidthOfSelectedPoints(double factor);
     bool removeFeatherForSelectedCurve();
     bool lockSelectedCurves();
 

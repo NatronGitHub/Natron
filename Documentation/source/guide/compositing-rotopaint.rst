@@ -355,10 +355,34 @@ An open shape (a Bezier left open, or a curve drawn with the **Pencil**) is
 drawn as a ribbon along its curve: opaque over **Width** pixels on each side
 of the curve (10 by default), with rounded corners. **Start Type** and **End
 Type** set its two ends: **Rounded** (a half disc, the default) or
-**Square** (cut across the curve at its end point). The ribbon has no
-feather, and its edge is antialiased. Open shapes of projects, copies and
-PyPlugs that Natron 2.5 and earlier saved, which have the **Natron 2.5**
-fall-off curve, are painted with the brush, as Natron 2.5 painted them.
+**Square** (cut across the curve at its end point). Its edge is antialiased.
+The brush parameters (**Brush Size**, **Brush Spacing**, **Brush Hardness**,
+**Build-up** and the pressure options) don't apply to a ribbon and are
+disabled while one is selected.
+
+The width and the feather of the ribbon can vary along the curve. Each point
+has a width, a factor of **Width** (1 by default), and a feather, a number of
+pixels over which the ribbon fades out past its opaque part (0 by default);
+both are interpolated along the curve between the points. In the Viewer,
+right-click a selected point of an open shape and choose **Widen Ribbon at
+Selected Point(s)** or **Narrow Ribbon at Selected Point(s)** to multiply or
+divide its width by 1.25. From Python, the
+:meth:`~NatronEngine.BezierCurve.setPointOpenSplineWidth` and
+:meth:`~NatronEngine.BezierCurve.setPointOpenSplineFeather` methods of the
+shape set them.
+
+**Visible portion** (in the **Stroke** tab) draws only
+part of the length of the ribbon, from its start to its end as fractions of
+the length of the curve: animating its end from 0 to 1 draws the ribbon
+progressively along the curve (a write-on). Each end of the visible part
+keeps its **Start Type** or **End Type**.
+
+Open shapes of projects, copies and PyPlugs that Natron 2.5 and earlier saved,
+which have the **Natron 2.5** fall-off curve, are painted with the brush, as
+Natron 2.5 painted them: the brush parameters apply to them, and **Width**,
+**Start Type** and **End Type** are disabled. Their width is not read from a
+Python script either: a script written for Natron 2.5 that sets the brush size
+of an open shape doesn't change the width of a ribbon.
 
 Life time
 ---------

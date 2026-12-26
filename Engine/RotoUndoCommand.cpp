@@ -26,6 +26,7 @@
 #include "RotoUndoCommand.h"
 
 #include <algorithm> // find
+#include <set>
 #include <stdexcept>
 #include <vector>
 
@@ -1777,6 +1778,49 @@ MakeRectangleUndoCommand::mergeWith(const UndoCommandPtr &other)
 }
 
 ////////////////////////////////////
+
+RibbonWidthUndoCommand::RibbonWidthUndoCommand(const std::list<Point>& points)
+    : UndoCommand()
+    , _points(points)
+{
+    setText( tr("Ribbon width").toStdString() );
+}
+
+RibbonWidthUndoCommand::~RibbonWidthUndoCommand()
+{
+}
+
+void
+RibbonWidthUndoCommand::set(bool newWidths) const
+{
+    std::set<RotoContextPtr> contexts;
+
+    for (std::list<Point>::const_iterator it = _points.begin(); it != _points.end(); ++it) {
+        if ( it->index >= it->curve->getControlPointsCount() ) {
+            continue; // the shape has fewer points: not the state the command was made for
+        }
+        it->curve->setPointOpenSplineWidth(it->index, newWidths ? it->newWidth : it->oldWidth);
+        RotoContextPtr context = it->curve->getContext();
+        if (context) {
+            contexts.insert(context);
+        }
+    }
+    for (std::set<RotoContextPtr>::const_iterator it = contexts.begin(); it != contexts.end(); ++it) {
+        (*it)->evaluateChange();
+    }
+}
+
+void
+RibbonWidthUndoCommand::undo()
+{
+    set(false);
+}
+
+void
+RibbonWidthUndoCommand::redo()
+{
+    set(true);
+}
 
 ShapeKeyframesUndoCommand::ShapeKeyframesUndoCommand(const RotoContextPtr& context,
                                                      const std::string& text,

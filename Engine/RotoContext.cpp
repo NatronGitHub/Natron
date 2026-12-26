@@ -4365,7 +4365,11 @@ struct OpenSplineSample
     double feather; // beyond the edge
 };
 
-// The curve of the open shape bezier at time as a polyline, with the width of its ribbon at each point
+// The curve of the open shape bezier at time as a polyline, with the width and the feather of its ribbon at each
+// point, in the pixels of the mipmap level: the shape's Width times the width of each control point, and the feather of
+// each control point, interpolated along each segment by its parameter (as in the reference host); only the part
+// between the start and the end of its Visible portion, by length along the curve (as for paint strokes), which a
+// write-on animates
 void
 sampleOpenSpline(const Bezier& bezier,
                  double time,
@@ -4375,17 +4379,75 @@ sampleOpenSpline(const Bezier& bezier,
     samples->clear();
     std::list<std::list<ParametricPoint> > segments;
     bezier.evaluateAtTime_DeCasteljau_autoNbPoints(false, time, mipmapLevel, &segments, 0);
-    double width = bezier.getOpenSplineWidthKnob()->getValueAtTime(time);
-    if (mipmapLevel != 0) {
-        width /= (1 << mipmapLevel);
+    std::vector<std::pair<double, double> > points; // the width multiplier and the feather of each control point
+    bezier.getOpenSplinePoints(&points);
+    if ( points.empty() ) {
+        return;
     }
-    for (std::list<std::list<ParametricPoint> >::const_iterator it = segments.begin(); it != segments.end(); ++it) {
+    const double scale = (mipmapLevel != 0) ? 1. / (1 << mipmapLevel) : 1.;
+    const double width = bezier.getOpenSplineWidthKnob()->getValueAtTime(time) * scale;
+    std::size_t k = 0; // the segment, from control point k to k + 1
+    for (std::list<std::list<ParametricPoint> >::const_iterator it = segments.begin(); it != segments.end(); ++it, ++k) {
+        const std::pair<double, double>& a = points[std::min(k, points.size() - 1)];
+        const std::pair<double, double>& b = points[std::min(k + 1, points.size() - 1)];
         for (std::list<ParametricPoint>::const_iterator it2 = it->begin(); it2 != it->end(); ++it2) {
-            const OpenSplineSample sample = { it2->x, it2->y, width, 0. };
+            const double t = it2->t;
+            const OpenSplineSample sample = {
+                it2->x, it2->y, width * ( (1. - t) * a.first + t * b.first ), scale * ( (1. - t) * a.second + t * b.second )
+            };
             samples->push_back(sample);
         }
     }
-}
+
+    // the visible portion
+    KnobDoublePtr visiblePortion = bezier.getBrushVisiblePortionKnob();
+    const double start = visiblePortion->getValueAtTime(time, 0);
+    const double end = visiblePortion->getValueAtTime(time, 1);
+    if ( (start <= 0.) && (end >= 1.) ) {
+        return;
+    }
+    if ( (end <= start) || (samples->size() < 2) ) {
+        samples->clear();
+
+        return;
+    }
+    std::vector<double> along(samples->size(), 0.); // the length of the curve up to each sample
+    for (std::size_t i = 1; i < samples->size(); ++i) {
+        const OpenSplineSample& p = (*samples)[i - 1];
+        const OpenSplineSample& q = (*samples)[i];
+        along[i] = along[i - 1] + std::hypot(q.x - p.x, q.y - p.y);
+    }
+    const double length = along.back();
+    const double from = std::max(start, 0.) * length;
+    const double to = std::min(end, 1.) * length;
+    // the sample at the length l along the curve, between samples i - 1 and i
+    const auto at = [&](std::size_t i, double l) {
+        const OpenSplineSample& p = (*samples)[i - 1];
+        const OpenSplineSample& q = (*samples)[i];
+        const double u = (along[i] > along[i - 1]) ? (l - along[i - 1]) / (along[i] - along[i - 1]) : 0.;
+        const OpenSplineSample r = {
+            p.x + u * (q.x - p.x), p.y + u * (q.y - p.y), p.width + u * (q.width - p.width), p.feather + u * (q.feather - p.feather)
+        };
+
+        return r;
+    };
+    std::vector<OpenSplineSample> visible;
+    for (std::size_t i = 1; i < samples->size(); ++i) {
+        if ( (along[i] < from) || (along[i - 1] > to) ) {
+            continue;
+        }
+        if ( visible.empty() ) {
+            visible.push_back( at(i, from) );
+        }
+        if (along[i] < to) {
+            visible.push_back( (*samples)[i] );
+        } else {
+            visible.push_back( at(i, to) );
+            break;
+        }
+    }
+    samples->swap(visible);
+} // sampleOpenSpline
 
 // The alpha of the ribbon at the distance d from the curve, where its width is w and its feather f: 1 up to the edge,
 // antialiased over a pixel, then the feather, linear from 1 at the edge to 0 at f beyond it

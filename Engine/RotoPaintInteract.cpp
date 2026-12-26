@@ -1060,7 +1060,7 @@ RotoPaintInteract::handleControlPointSelection(const std::pair<BezierCPPtr,
 }
 
 void
-RotoPaintInteract::showMenuForControlPoint(const BezierCPPtr& /*cp*/)
+RotoPaintInteract::showMenuForControlPoint(const BezierCPPtr& cp)
 {
     KnobChoicePtr menu = rightClickMenuKnob.lock();
 
@@ -1073,6 +1073,14 @@ RotoPaintInteract::showMenuForControlPoint(const BezierCPPtr& /*cp*/)
     menuKnobs.push_back( smoothItemMenuAction.lock());
     menuKnobs.push_back( cuspItemMenuAction.lock());
     menuKnobs.push_back( removeItemFeatherMenuAction.lock());
+    {
+        const BezierPtr curve = cp ? cp->getBezier() : BezierPtr();
+        if ( curve && curve->isOpenBezier() ) {
+            // the width of the ribbon at the point (Bezier::setPointOpenSplineWidth())
+            menuKnobs.push_back( widenRibbonMenuAction.lock() );
+            menuKnobs.push_back( narrowRibbonMenuAction.lock() );
+        }
+    }
     menuKnobs.push_back( nudgeLeftMenuAction.lock());
     menuKnobs.push_back( nudgeBottomMenuAction.lock() );
     menuKnobs.push_back( nudgeRightMenuAction.lock());
@@ -1862,6 +1870,39 @@ RotoPaintInteract::smoothSelectedCurve()
     }
 
     return false;
+}
+
+bool
+RotoPaintInteract::scaleRibbonWidthOfSelectedPoints(double factor)
+{
+    std::list<RibbonWidthUndoCommand::Point> points;
+
+    for (SelectedCPs::const_iterator it = selectedCps.begin(); it != selectedCps.end(); ++it) {
+        const BezierPtr curve = it->first ? it->first->getBezier() : BezierPtr();
+        if ( !curve || !curve->isOpenBezier() ) {
+            continue;
+        }
+        // the selection holds the control point, or the feather point (the same index)
+        int index = curve->getControlPointIndex(it->first);
+        if (index < 0) {
+            index = curve->getFeatherPointIndex(it->first);
+        }
+        if (index < 0) {
+            continue;
+        }
+        RibbonWidthUndoCommand::Point point;
+        point.curve = curve;
+        point.index = index;
+        point.oldWidth = curve->getPointOpenSplineWidth(index);
+        point.newWidth = point.oldWidth * factor;
+        points.push_back(point);
+    }
+    if ( points.empty() ) {
+        return false;
+    }
+    p->publicInterface->pushUndoCommand( new RibbonWidthUndoCommand(points) );
+
+    return true;
 }
 
 bool

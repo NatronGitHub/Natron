@@ -138,6 +138,13 @@ public:
     void setFeatherPointBroken(int index, bool broken);
     bool isFeatherPointBroken(int index) const;
 
+    // The ribbon of an open shape at the control point at index: its width, a multiplier of the shape's Width (1 by
+    // default), and its feather, in pixels beyond the edge (0 by default). Not animated.
+    void setPointOpenSplineWidth(int index, double multiplier);
+    double getPointOpenSplineWidth(int index) const;
+    void setPointOpenSplineFeather(int index, double feather);
+    double getPointOpenSplineFeather(int index) const;
+
     int getNumControlPoints() const;
 
     void getKeyframes(std::list<double>* keys) const;

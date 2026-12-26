@@ -3265,6 +3265,14 @@ exportRotoLayer(int indentLevel,
                 if ( (*fpIt)->getBroken() ) {
                     WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("bezier.setFeatherPointBroken(") + NUM_INT(idx) + QString::fromUtf8(", True)") );
                 }
+                // the width and feather of the ribbon of an open shape at the point, when not the defaults, as the .ntp
+                // saves them
+                if ( (*it2)->getOpenSplineWidth() != 1. ) {
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("bezier.setPointOpenSplineWidth(") + NUM_INT(idx) + QString::fromUtf8(", ") + NUM_VALUE( (*it2)->getOpenSplineWidth() ) + QString::fromUtf8(")") );
+                }
+                if ( (*it2)->getOpenSplineFeather() != 0. ) {
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("bezier.setPointOpenSplineFeather(") + NUM_INT(idx) + QString::fromUtf8(", ") + NUM_VALUE( (*it2)->getOpenSplineFeather() ) + QString::fromUtf8(")") );
+                }
             }
             // the keyframes that are not smooth, as a new shape's (e.g. linear, as Natron 2.3.15 and earlier made them)
             {

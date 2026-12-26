@@ -92,6 +92,7 @@
 #include "Engine/RotoItem.h"
 #include "Engine/RotoPoint.h"
 #include "Engine/RotoStrokeItem.h"
+#include "Engine/RotoUndoCommand.h"
 #include "Engine/TimeLine.h"
 #include "Engine/Transform.h"
 
@@ -4804,6 +4805,138 @@ TEST_F(RotoRenderTest, OpenShapeRibbonMatchesReferenceHost)
             EXPECT_NEAR(reference[x - 49], alpha.at(x, 69), kTol) << "corner, row 69, x = " << x;
         }
     }
+}
+
+// #531, #2330: the Visible portion of an open shape draws that part of its length (Natron's write-on, as for the paint
+// strokes): 0 to 0.5 of the segment from (20, 50) to (80, 50) ends at x = 50, with its round end; 0.5 to 1 starts
+// there; an empty portion draws nothing.
+TEST_F(RotoRenderTest, OpenShapeVisiblePortionDrawsThatPart)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "OpenShapeVisiblePortion", 1.) );
+    struct Case { double start, end; } cases[] = { { 0., 0.5 }, { 0.5, 1. }, { 0.3, 0.3 } };
+    for (const Case& c : cases) {
+        SCOPED_TRACE( std::to_string(c.start) + ".." + std::to_string(c.end) );
+        NodePtr roto = _nodes.create(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = makeOpenShape(roto->getRotoContext(), { {20., 50.}, {80., 50.} }, 5., false);
+        ASSERT_TRUE( bool(shape) );
+        shape->getBrushVisiblePortionKnob()->setValue(c.start, ViewSpec::all(), 0);
+        shape->getBrushVisiblePortionKnob()->setValue(c.end, ViewSpec::all(), 1);
+        const Alpha alpha( renderFrame(roto) );
+        if (c.end <= c.start) {
+            for (int x = 0; x < 100; x += 5) {
+                EXPECT_EQ(0., alpha.at(x, 50)) << "x = " << x;
+            }
+            continue;
+        }
+        const double x1 = 20. + 60. * c.start, x2 = 20. + 60. * c.end;
+        for (int x = 0; x < 100; ++x) {
+            const double cx = x + 0.5;
+            if ( (cx > x1 - 4.) && (cx < x2 + 4.) ) {
+                EXPECT_EQ(1., alpha.at(x, 50)) << "in the visible part (with its round ends), x = " << x;
+            } else if ( (cx < x1 - 6.) || (cx > x2 + 6.) ) {
+                EXPECT_EQ(0., alpha.at(x, 50)) << "outside the visible part, x = " << x;
+            }
+        }
+        EXPECT_EQ(1., alpha.at( (int)x1 + 1, 54 )) << "full width at the start of the visible part";
+    }
+}
+
+// #2330: the width and the feather of an open shape's ribbon may vary along it: each point's width multiplies the
+// shape's Width, and its feather adds a ramp outside it, both interpolated between the points. A segment from (10, 50)
+// to (90, 50) of Width 10 with a width of 1 at its start and 0.2 at its end is 10 px wide on each side at x = 10, 2 px
+// at x = 90, and 6 px at x = 50; a feather of 8 at the end adds a ramp of 8 px there, with half the coverage 4 px past
+// the core.
+TEST_F(RotoRenderTest, OpenShapePointWidthAndFeather)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "OpenShapePointWidth", 1.) );
+    NodePtr roto = _nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makeOpenShape(roto->getRotoContext(), { {10., 50.}, {90., 50.} }, 10., true);
+    ASSERT_TRUE( bool(shape) );
+    shape->setPointOpenSplineWidth(1, 0.2);
+    EXPECT_EQ( 1., shape->getPointOpenSplineWidth(0) );
+    EXPECT_EQ( 0.2, shape->getPointOpenSplineWidth(1) );
+    {
+        const Alpha alpha( renderFrame(roto) );
+        // at x = 50.5, the half-width is 10 - 8 * 40.5 / 80 = 5.95: rows 44 to 55 inside, 43 and 56 outside or nearly
+        EXPECT_EQ( 1., alpha.at(50, 45) );
+        EXPECT_EQ( 1., alpha.at(50, 54) );
+        EXPECT_GT( alpha.at(50, 44), 0.4 );
+        EXPECT_LT( alpha.at(50, 43), 0.1 );
+        EXPECT_LT( alpha.at(50, 56), 0.1 );
+        // near the end, the half-width is about 2
+        EXPECT_EQ( 1., alpha.at(88, 51) );
+        EXPECT_EQ( 0., alpha.at(88, 54) );
+        // near the start, the half-width is about 10
+        EXPECT_EQ( 1., alpha.at(11, 58) );
+    }
+    shape->setPointOpenSplineFeather(1, 8.);
+    EXPECT_EQ( 8., shape->getPointOpenSplineFeather(1) );
+    {
+        const Alpha alpha( renderFrame(roto) );
+        // at x = 88.5, the half-width is about 2.15 and the feather about 7.85: a ramp from y = 52.15 to y = 60
+        EXPECT_EQ( 1., alpha.at(88, 51) );
+        // the width and the feather are interpolated by the curve's parameter t, not by arc length: the points have no
+        // tangents, so x = 10 + 80 (3t^2 - 2t^3), and x = 88.5 is at t = 0.919, where w = 10 - 8t = 2.65 and f = 8t =
+        // 7.35: the pixel centre (88.5, 55.5), 5.5 px from the curve, gets (w + f - 5.5) / f = 0.612 (0.573 if they
+        // were interpolated by arc length)
+        const double half = alpha.at(88, 55);
+        EXPECT_NEAR(0.612, half, 0.01);
+        EXPECT_GT( alpha.at(88, 53), half );
+        EXPECT_LT( alpha.at(88, 58), half );
+        EXPECT_EQ( 0., alpha.at(88, 62) );
+        // the start has no feather
+        EXPECT_LT( alpha.at(11, 62), 0.1 );
+    }
+    // the Viewer's Widen Ribbon at Selected Point(s) (RotoPaintInteract::scaleRibbonWidthOfSelectedPoints()), its undo
+    // and its redo
+    {
+        RibbonWidthUndoCommand::Point point;
+        point.curve = shape;
+        point.index = 0;
+        point.oldWidth = 1.;
+        point.newWidth = 1.25;
+        RibbonWidthUndoCommand command( std::list<RibbonWidthUndoCommand::Point>(1, point) );
+        command.redo();
+        EXPECT_EQ( 1.25, shape->getPointOpenSplineWidth(0) );
+        EXPECT_EQ( 1., Alpha( renderFrame(roto) ).at(11, 61) ) << "12.5 px wide at the start";
+        command.undo();
+        EXPECT_EQ( 1., shape->getPointOpenSplineWidth(0) );
+        command.redo();
+        EXPECT_EQ( 1.25, shape->getPointOpenSplineWidth(0) );
+    }
+    EXPECT_THROW( shape->setPointOpenSplineWidth(2, 1.), std::invalid_argument );
+    EXPECT_THROW( shape->setPointOpenSplineFeather(-1, 1.), std::invalid_argument );
+    // negative and non-finite values are refused
+    for ( double bad : { -1., std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity() } ) {
+        EXPECT_THROW( shape->setPointOpenSplineWidth(0, bad), std::invalid_argument ) << bad;
+        EXPECT_THROW( shape->setPointOpenSplineFeather(0, bad), std::invalid_argument ) << bad;
+    }
+    EXPECT_EQ( 1.25, shape->getPointOpenSplineWidth(0) );
+    EXPECT_EQ( 0., shape->getPointOpenSplineFeather(0) );
+    // a point inserted at the middle of the segment gets the values interpolated there: the shape keeps its look
+    const double before = Alpha( renderFrame(roto) ).at(50, 56);
+    ASSERT_TRUE( bool( shape->addControlPointAfterIndex(0, 0.5) ) );
+    ASSERT_EQ( 3, shape->getControlPointsCount() );
+    EXPECT_DOUBLE_EQ( 0.5 * (1.25 + 0.2), shape->getPointOpenSplineWidth(1) );
+    EXPECT_DOUBLE_EQ( 4., shape->getPointOpenSplineFeather(1) );
+    EXPECT_NEAR( before, Alpha( renderFrame(roto) ).at(50, 56), 0.02 );
+}
+
+// #2330: an open shape whose points all coincide draws nothing, and has no bounding box: the ribbon's width doesn't pad
+// a point into a box, which Clip To would clip the output to (RotoPaint::getClipRegion()).
+TEST_F(RotoRenderTest, PointLikeOpenShapeHasNoRibbonBounds)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "PointLikeOpenShape", 1.) );
+    NodePtr roto = _nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makeOpenShape(roto->getRotoContext(), { {50., 50.}, {50., 50.} }, 10., false);
+    ASSERT_TRUE( bool(shape) );
+    const RectD bbox = shape->getBoundingBox(kTime);
+    EXPECT_LE(bbox.width(), 0.) << bbox.x1 << " " << bbox.x2;
+    const Alpha alpha( renderFrame(roto) );
+    EXPECT_EQ( 0., alpha.at(50, 50) );
 }
 
 // #2330: the open shapes of a file of Natron 2.5 (their Natron 2.5 fall-off curve) are painted with the brush, as in

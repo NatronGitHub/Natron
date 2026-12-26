@@ -1258,3 +1258,43 @@ TEST_F(RotoPaintOverlayTest, AddKeyframeKeysAPartlyKeyedShape)
     _effect->onKnobValueChanged_public(addKeyframe.get(), eValueChangedReasonUserEdited, kTime, ViewSpec(0), true);
     EXPECT_TRUE( square->hasKeyframeOnEveryPoint(kTime) );
 }
+
+// #2330: the Viewer's Widen Ribbon and Narrow Ribbon at Selected Point(s) (RotoPaintInteract::
+// scaleRibbonWidthOfSelectedPoints()) scale the width of the selected points of the open shapes by 1.25, and leave the
+// closed shapes and the points that are not selected alone; with no point of an open shape selected, they change
+// nothing.
+TEST_F(RotoPaintOverlayTest, RibbonWidthActionsScaleTheSelectedPointsOfOpenShapes)
+{
+    selectTool(kRotoUIParamSelectionToolButton, kRotoUIParamSelectAllToolButtonAction);
+    BezierPtr open = _context->makeBezier(100., 400., kRotoBezierBaseName, kTime, true /*isOpenBezier*/);
+    ASSERT_TRUE( bool(open) );
+    open->addControlPoint(300., 400., kTime);
+    open->addControlPoint(500., 400., kTime);
+    BezierPtr square = makeSquare();
+    ASSERT_TRUE( bool(square) );
+    KnobButtonPtr widen = std::dynamic_pointer_cast<KnobButton>( _node->getKnobByName(kRotoUIParamRightClickMenuActionWidenRibbon) );
+    KnobButtonPtr narrow = std::dynamic_pointer_cast<KnobButton>( _node->getKnobByName(kRotoUIParamRightClickMenuActionNarrowRibbon) );
+    ASSERT_TRUE(widen && narrow);
+
+    // a point of the open shape and one of the square
+    selectPoints({ QPointF(300., 400.), QPointF(100., 100.) });
+    activate(widen);
+    EXPECT_DOUBLE_EQ( 1.25, open->getPointOpenSplineWidth(1) ) << "the selected point";
+    EXPECT_EQ( 1., open->getPointOpenSplineWidth(0) ) << "a point that is not selected";
+    EXPECT_EQ( 1., open->getPointOpenSplineWidth(2) ) << "a point that is not selected";
+    EXPECT_EQ( 1., square->getPointOpenSplineWidth(0) ) << "the closed shape";
+    activate(narrow);
+    EXPECT_DOUBLE_EQ( 1., open->getPointOpenSplineWidth(1) ) << "narrowed back";
+
+    // only the square's points (a click outside of the shapes first clears the selection; the overlay doesn't take
+    // it): nothing changes
+    const QPointF outside(700., 700.);
+    const bool used = ( (*_effect).*OverlayActions::penDown() )(kTime, RenderScale(), ViewIdx(0), outside, outside, 1., 0., ePenTypeLMB, KeyboardModifiers());
+    Q_UNUSED(used);
+    penUp( outside.x(), outside.y() );
+    selectPoints({ QPointF(300., 100.), QPointF(300., 300.) });
+    activate(widen);
+    EXPECT_EQ( 1., square->getPointOpenSplineWidth(1) );
+    EXPECT_EQ( 1., square->getPointOpenSplineWidth(2) );
+    EXPECT_DOUBLE_EQ( 1., open->getPointOpenSplineWidth(1) );
+}

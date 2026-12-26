@@ -35,6 +35,8 @@ Functions
 - def :meth:`getOpacity<NatronEngine.BezierCurve.getOpacity>` (time)
 - def :meth:`getOpacityParam<NatronEngine.BezierCurve.getOpacityParam>` ()
 - def :meth:`getOverlayColor<NatronEngine.BezierCurve.getOverlayColor>` ()
+- def :meth:`getPointOpenSplineFeather<NatronEngine.BezierCurve.getPointOpenSplineFeather>` (index)
+- def :meth:`getPointOpenSplineWidth<NatronEngine.BezierCurve.getPointOpenSplineWidth>` (index)
 - def :meth:`isCurveFinished<NatronEngine.BezierCurve.isCurveFinished>` ()
 - def :meth:`isFeatherPointBroken<NatronEngine.BezierCurve.isFeatherPointBroken>` (index)
 - def :meth:`isOpenBezier<NatronEngine.BezierCurve.isOpenBezier>` ()
@@ -55,6 +57,8 @@ Functions
 - def :meth:`setKeyframeInterpolation<NatronEngine.BezierCurve.setKeyframeInterpolation>` (time, interpolation)
 - def :meth:`setOpacity<NatronEngine.BezierCurve.setOpacity>` (opacity, time)
 - def :meth:`setOverlayColor<NatronEngine.BezierCurve.setOverlayColor>` (r, g, b)
+- def :meth:`setPointOpenSplineFeather<NatronEngine.BezierCurve.setPointOpenSplineFeather>` (index, feather)
+- def :meth:`setPointOpenSplineWidth<NatronEngine.BezierCurve.setPointOpenSplineWidth>` (index, multiplier)
 - def :meth:`setPointAtIndex<NatronEngine.BezierCurve.setPointAtIndex>` (index, time, x, y, lx, ly, rx, ry)
 - def :meth:`setPointBroken<NatronEngine.BezierCurve.setPointBroken>` (index, broken)
 
@@ -378,6 +382,58 @@ Returns the :doc:`Param` controlling the opacity of the Bezier.
 
 
 Returns the overlay color of this shape as a [R,G,B,A] tuple. Alpha will always be 1.
+
+
+
+.. method:: BezierCurve.getPointOpenSplineFeather(index)
+
+    :param index: :class:`int`
+    :rtype: :class:`float`
+
+Returns the feather of the ribbon of an open shape at the control point at the given *index* (zero-based), see
+:func:`setPointOpenSplineFeather<NatronEngine.BezierCurve.setPointOpenSplineFeather>`.
+
+.. versionadded:: 2.6
+
+
+
+.. method:: BezierCurve.getPointOpenSplineWidth(index)
+
+    :param index: :class:`int`
+    :rtype: :class:`float`
+
+Returns the width of the ribbon of an open shape at the control point at the given *index* (zero-based), a multiplier
+of the shape's Width, see :func:`setPointOpenSplineWidth<NatronEngine.BezierCurve.setPointOpenSplineWidth>`.
+
+.. versionadded:: 2.6
+
+
+
+.. method:: BezierCurve.setPointOpenSplineFeather(index, feather)
+
+    :param index: :class:`int`
+    :param feather: :class:`float`
+
+An open shape is drawn as a ribbon along its curve. Sets the feather of the ribbon at the control point at the given
+*index* (zero-based): the distance, in pixels, over which the ribbon fades out beyond its edge (0 by default, a hard
+edge). Between two control points, the feather is interpolated along the curve. It is not animated, and it has no
+effect on a closed shape. A negative or non-finite *feather* raises :class:`ValueError`.
+
+.. versionadded:: 2.6
+
+
+
+.. method:: BezierCurve.setPointOpenSplineWidth(index, multiplier)
+
+    :param index: :class:`int`
+    :param multiplier: :class:`float`
+
+An open shape is drawn as a ribbon along its curve. Sets the width of the ribbon at the control point at the given
+*index* (zero-based), as a multiplier of the shape's Width (``openSplineWidth``, 1 by default). Between two control
+points, the width is interpolated along the curve, so that a ribbon can taper. It is not animated, and it has no effect
+on a closed shape. A negative or non-finite *multiplier* raises :class:`ValueError`.
+
+.. versionadded:: 2.6
 
 
 

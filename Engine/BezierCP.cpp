@@ -375,6 +375,30 @@ BezierCP::getBroken() const
 }
 
 void
+BezierCP::setOpenSplineWidth(double multiplier)
+{
+    _imp->openSplineWidth = multiplier;
+}
+
+void
+BezierCP::setOpenSplineFeather(double feather)
+{
+    _imp->openSplineFeather = feather;
+}
+
+double
+BezierCP::getOpenSplineWidth() const
+{
+    return _imp->openSplineWidth;
+}
+
+double
+BezierCP::getOpenSplineFeather() const
+{
+    return _imp->openSplineFeather;
+}
+
+void
 BezierCP::removeAnimation(bool useGuiCurves,
                           double currentTime)
 {
@@ -947,6 +971,8 @@ BezierCP::clone(const BezierCP & other)
     // the copies of the point (Bezier::save() and load(), Bezier::clone()) keep its broken tangents: they were
     // realigned after a save, a load or a copy of the shape
     _imp->broken = other._imp->broken;
+    _imp->openSplineWidth = other._imp->openSplineWidth;
+    _imp->openSplineFeather = other._imp->openSplineFeather;
 }
 
 bool

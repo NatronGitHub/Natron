@@ -1178,6 +1178,17 @@ RotoPaint::initializeKnobs()
         generalPage->addKnob(action);
         _imp->ui->removeItemFeatherMenuAction = action;
     }
+    for (int widen = 1; widen >= 0; --widen) {
+        KnobButtonPtr action = AppManager::createKnob<KnobButton>( this, widen ? tr(kRotoUIParamRightClickMenuActionWidenRibbonLabel) : tr(kRotoUIParamRightClickMenuActionNarrowRibbonLabel) );
+        action->setName(widen ? kRotoUIParamRightClickMenuActionWidenRibbon : kRotoUIParamRightClickMenuActionNarrowRibbon);
+        action->setHintToolTip( widen ? tr(kRotoUIParamRightClickMenuActionWidenRibbonHint) : tr(kRotoUIParamRightClickMenuActionNarrowRibbonHint) );
+        action->setSecretByDefault(true);
+        action->setEvaluateOnChange(false);
+        action->setInViewerContextCanHaveShortcut(true);
+        addOverlaySlaveParam(action);
+        generalPage->addKnob(action);
+        (widen ? _imp->ui->widenRibbonMenuAction : _imp->ui->narrowRibbonMenuAction) = action;
+    }
     {
         KnobButtonPtr action = AppManager::createKnob<KnobButton>( this, tr(kRotoUIParamRightClickMenuActionNudgeBottomLabel) );
         action->setName(kRotoUIParamRightClickMenuActionNudgeBottom);
@@ -1465,6 +1476,11 @@ RotoPaint::knobChanged(KnobI* k,
         if ( !_imp->ui->removeFeatherForSelectedCurve() ) {
             return false;
         }
+    } else if ( ( k == _imp->ui->widenRibbonMenuAction.lock().get() ) || ( k == _imp->ui->narrowRibbonMenuAction.lock().get() ) ) {
+        const double factor = ( k == _imp->ui->widenRibbonMenuAction.lock().get() ) ? 1.25 : 1. / 1.25;
+        if ( !_imp->ui->scaleRibbonWidthOfSelectedPoints(factor) ) {
+            return false;
+        }
     } else if ( k == _imp->ui->nudgeLeftMenuAction.lock().get() ) {
         if ( !_imp->ui->moveSelectedCpsWithKeyArrows(-1, 0) ) {
             return false;
@@ -1656,7 +1672,7 @@ RotoPaint::getRegionOfDefinition(U64 hash,
 // (the format without a Bg input). False where Clip To doesn't apply: No Clip, BBox without a Bg input, and a time at
 // which no item has a region of definition (no item, or only open shapes whose points coincide), where the Bg input
 // passes through unclipped. A closed shape that is still being drawn (not finished) draws nothing but has the bounding
-// box of its points, so it clips, as it does once finished.
+// box of its points, so it clips, as it does once finished; so does an open shape whose Visible portion is empty.
 // getRegionOfDefinition() and render() both use it, so that the region of definition and the render agree.
 // With a Mask input or a Mix below 1, the host mixes the clipped output with the Bg input (by the mask, or mix * output
 // + (1 - mix) * Bg; the reference host has no Mix), so the region of definition also covers the Bg's, which is returned

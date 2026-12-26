@@ -1578,6 +1578,11 @@ Bezier::addControlPointAfterIndex(int index,
         }
 
 
+        // the width and feather of an open shape at t, which sampleOpenSpline() interpolates by t: the shape keeps its
+        // look
+        p->setOpenSplineWidth( (1. - t) * (*prev)->getOpenSplineWidth() + t * (*next)->getOpenSplineWidth() );
+        p->setOpenSplineFeather( (1. - t) * (*prev)->getOpenSplineFeather() + t * (*next)->getOpenSplineFeather() );
+
         ////Insert the point into the container
         if (index != -1) {
             BezierCPs::iterator it = _imp->points.begin();
@@ -2416,6 +2421,86 @@ Bezier::setPointBroken(bool feather,
     }
     // the shape changes: its renders are not valid any more
     incrementNodesAge();
+}
+
+void
+Bezier::setPointOpenSplineWidth(int index,
+                                double multiplier)
+{
+    {
+        QMutexLocker l(&itemMutex);
+        if ( (index < 0) || ( index >= (int)_imp->points.size() ) ) {
+            throw std::invalid_argument("Bezier::setPointOpenSplineWidth: Index out of range.");
+        }
+        if ( !(multiplier >= 0.) || std::isinf(multiplier) ) {
+            throw std::invalid_argument("Bezier::setPointOpenSplineWidth: the value must be finite and 0 or more.");
+        }
+        BezierCPs::const_iterator it = _imp->points.begin();
+        std::advance(it, index);
+        if ( (*it)->getOpenSplineWidth() == multiplier ) {
+            return;
+        }
+        (*it)->setOpenSplineWidth(multiplier);
+    }
+    incrementNodesAge();
+}
+
+double
+Bezier::getPointOpenSplineWidth(int index) const
+{
+    QMutexLocker l(&itemMutex);
+    if ( (index < 0) || ( index >= (int)_imp->points.size() ) ) {
+        throw std::invalid_argument("Bezier::getPointOpenSplineWidth: Index out of range.");
+    }
+    BezierCPs::const_iterator it = _imp->points.begin();
+    std::advance(it, index);
+
+    return (*it)->getOpenSplineWidth();
+}
+
+void
+Bezier::setPointOpenSplineFeather(int index,
+                                  double feather)
+{
+    {
+        QMutexLocker l(&itemMutex);
+        if ( (index < 0) || ( index >= (int)_imp->points.size() ) ) {
+            throw std::invalid_argument("Bezier::setPointOpenSplineFeather: Index out of range.");
+        }
+        if ( !(feather >= 0.) || std::isinf(feather) ) {
+            throw std::invalid_argument("Bezier::setPointOpenSplineFeather: the value must be finite and 0 or more.");
+        }
+        BezierCPs::const_iterator it = _imp->points.begin();
+        std::advance(it, index);
+        if ( (*it)->getOpenSplineFeather() == feather ) {
+            return;
+        }
+        (*it)->setOpenSplineFeather(feather);
+    }
+    incrementNodesAge();
+}
+
+double
+Bezier::getPointOpenSplineFeather(int index) const
+{
+    QMutexLocker l(&itemMutex);
+    if ( (index < 0) || ( index >= (int)_imp->points.size() ) ) {
+        throw std::invalid_argument("Bezier::getPointOpenSplineFeather: Index out of range.");
+    }
+    BezierCPs::const_iterator it = _imp->points.begin();
+    std::advance(it, index);
+
+    return (*it)->getOpenSplineFeather();
+}
+
+void
+Bezier::getOpenSplinePoints(std::vector<std::pair<double, double> >* widthAndFeather) const
+{
+    QMutexLocker l(&itemMutex);
+    widthAndFeather->clear();
+    for (BezierCPs::const_iterator it = _imp->points.begin(); it != _imp->points.end(); ++it) {
+        widthAndFeather->push_back( std::make_pair( (*it)->getOpenSplineWidth(), (*it)->getOpenSplineFeather() ) );
+    }
 }
 
 bool
@@ -3361,8 +3446,18 @@ Bezier::getBoundingBox(double time) const
             subBbox.y1 -= featherDistance;
             subBbox.y2 += featherDistance;
         } else if ( _imp->isOpenBezier && (getFeatherFallOffCurve(t) != eRotoFeatherFallOffCurveNatron25) ) {
-            // the ribbon (RotoContextPrivate::renderOpenSplineCoverage()), and a pixel of antialiasing
-            const double pad = getOpenSplineWidthKnob()->getValueAtTime(t) + 1.5;
+            // the ribbon (RotoContextPrivate::renderOpenSplineCoverage()): its widest point, its widest feather, and a
+            // pixel of antialiasing. A curve whose points are all at the same place draws nothing (no piece of
+            // ribbon): no bounding box.
+            if ( (subBbox.x1 >= subBbox.x2) && (subBbox.y1 >= subBbox.y2) ) {
+                continue;
+            }
+            double widthMultiplier = 0., feather = 0.;
+            for (BezierCPs::const_iterator it = _imp->points.begin(); it != _imp->points.end(); ++it) {
+                widthMultiplier = std::max( widthMultiplier, (*it)->getOpenSplineWidth() );
+                feather = std::max( feather, (*it)->getOpenSplineFeather() );
+            }
+            const double pad = getOpenSplineWidthKnob()->getValueAtTime(t) * widthMultiplier + feather + 1.5;
             subBbox.x1 -= pad;
             subBbox.x2 += pad;
             subBbox.y1 -= pad;

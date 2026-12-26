@@ -601,6 +601,8 @@ TEST(ProjectPythonRoundTrip, RotoBrokenTangentsAreKept)
         shape->setPointAtIndex(false, 1, 0., 50., 20., tangents[0][0], tangents[0][1], tangents[1][0], tangents[1][1]);
         shape->setPointBroken(false, 1, true);
         shape->setPointBroken(true, 1, true);
+        shape->setPointOpenSplineWidth(1, 2.5);
+        shape->setPointOpenSplineFeather(2, 3.);
         {
             // a copy of the shape (Bezier::clone(), e.g. the undo of a shape's change) keeps the state too
             BezierPtr copy = context->makeBezier(0., 0., "Copy", 0., false);
@@ -610,6 +612,8 @@ TEST(ProjectPythonRoundTrip, RotoBrokenTangentsAreKept)
             EXPECT_TRUE( copy->isPointBroken(false, 1) );
             EXPECT_TRUE( copy->isPointBroken(true, 1) );
             EXPECT_FALSE( copy->isPointBroken(false, 0) );
+            EXPECT_EQ( 2.5, copy->getPointOpenSplineWidth(1) );
+            EXPECT_EQ( 3., copy->getPointOpenSplineFeather(2) );
             context->removeItem(copy);
         }
         context->clearSelection(RotoItem::eSelectionReasonOther);
@@ -630,6 +634,11 @@ TEST(ProjectPythonRoundTrip, RotoBrokenTangentsAreKept)
         EXPECT_TRUE( shape->isPointBroken(true, 1) );
         EXPECT_FALSE( shape->isPointBroken(false, 0) );
         EXPECT_FALSE( shape->isPointBroken(true, 2) );
+        // the width and feather of the ribbon at the points (BezierCP version 6), the defaults elsewhere
+        EXPECT_EQ( 2.5, shape->getPointOpenSplineWidth(1) );
+        EXPECT_EQ( 3., shape->getPointOpenSplineFeather(2) );
+        EXPECT_EQ( 1., shape->getPointOpenSplineWidth(0) );
+        EXPECT_EQ( 0., shape->getPointOpenSplineFeather(0) );
         const BezierCPPtr point = shape->getControlPointAtIndex(1);
         ASSERT_TRUE(point);
         double lx, ly, rx, ry;
@@ -684,8 +693,8 @@ TEST(ProjectPythonRoundTrip, RotoPointsWithoutBrokenStateLoadUnbroken)
     ASSERT_GE(cp, 0);
     const int tagEnd = text.indexOf(QLatin1Char('>'), cp);
     QString tag = text.mid(cp, tagEnd - cp);
-    ASSERT_TRUE( tag.contains( QString::fromUtf8("version=\"5\"") ) ) << tag.toStdString();
-    tag.replace( QString::fromUtf8("version=\"5\""), QString::fromUtf8("version=\"4\"") );
+    ASSERT_TRUE( tag.contains( QString::fromUtf8("version=\"6\"") ) ) << tag.toStdString();
+    tag.replace( QString::fromUtf8("version=\"6\""), QString::fromUtf8("version=\"4\"") );
     text.replace(cp, tagEnd - cp, tag);
     const QString zero = QString::fromUtf8("0.00000000000000000e+00");
     for (const char * element : { "X", "Right_X" }) {
@@ -698,6 +707,7 @@ TEST(ProjectPythonRoundTrip, RotoPointsWithoutBrokenStateLoadUnbroken)
     ASSERT_GT(brokenCount, 0);
     text.remove( QRegularExpression( QString::fromUtf8("[ \t]*<Broken>[01]</Broken>\r?\n") ) );
     ASSERT_EQ( 0, text.count( QString::fromUtf8("<Broken>") ) );
+    text.remove( QRegularExpression( QString::fromUtf8("[ \t]*<OpenSpline(Width|Feather)>[^<]*</OpenSpline(Width|Feather)>\r?\n") ) );
     ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8("Old.ntp"), text.toUtf8() ) );
 
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("Old.ntp") ) );
@@ -711,6 +721,68 @@ TEST(ProjectPythonRoundTrip, RotoPointsWithoutBrokenStateLoadUnbroken)
     for (int i = 0; i < 3; ++i) {
         EXPECT_FALSE( shape->isPointBroken(false, i) ) << i;
         EXPECT_FALSE( shape->isPointBroken(true, i) ) << i;
+    }
+    shape.reset();
+    roto.reset();
+}
+
+// A control point saved before the width and feather of the ribbon of an open shape were (BezierCP version 5, Natron
+// 2.5) loads with the shape's width and no feather, and keeps the rest of its state (its broken tangents) (#2330).
+TEST(ProjectPythonRoundTrip, RotoPointsOfNatron25HaveTheShapeWidth)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE(roto);
+    RotoContextPtr context = roto->getRotoContext();
+    ASSERT_TRUE(context);
+    BezierPtr shape = context->makeBezier(10., 10., "Bezier", 0., true /*open*/);
+    ASSERT_TRUE(shape);
+    shape->addControlPoint(50., 20., 0.);
+    shape->addControlPoint(50., 50., 0.);
+    shape->setPointBroken(false, 1, true);
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    shape.reset();
+    context.reset();
+    const std::string name = roto->getScriptName();
+    roto.reset();
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("Old.ntp"), &savedPath, eProjectFileFormatText ) );
+
+    // the file of Natron 2.5: version 5 of the points, without the OpenSplineWidth and OpenSplineFeather elements
+    QString text = QString::fromUtf8( NatronTest::readFile( dir + QString::fromUtf8("Old.ntp") ) );
+    const QString cpTag = QString::fromUtf8("<CP class_id=");
+    const int cp = text.indexOf(cpTag);
+    ASSERT_GE(cp, 0);
+    const int tagEnd = text.indexOf(QLatin1Char('>'), cp);
+    QString tag = text.mid(cp, tagEnd - cp);
+    ASSERT_TRUE( tag.contains( QString::fromUtf8("version=\"6\"") ) ) << tag.toStdString();
+    tag.replace( QString::fromUtf8("version=\"6\""), QString::fromUtf8("version=\"5\"") );
+    text.replace(cp, tagEnd - cp, tag);
+    ASSERT_GT( text.count( QString::fromUtf8("<OpenSplineWidth>") ), 0 );
+    text.remove( QRegularExpression( QString::fromUtf8("[ \t]*<OpenSpline(Width|Feather)>[^<]*</OpenSpline(Width|Feather)>\r?\n") ) );
+    ASSERT_EQ( 0, text.count( QString::fromUtf8("<OpenSpline") ) );
+    ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8("Old.ntp"), text.toUtf8() ) );
+
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("Old.ntp") ) );
+    roto = project->getNodeByName(name);
+    ASSERT_TRUE( roto && roto->getRotoContext() );
+    const std::list<RotoDrawableItemPtr> items = roto->getRotoContext()->getCurvesByRenderOrder();
+    ASSERT_EQ( 1u, items.size() );
+    shape = std::dynamic_pointer_cast<Bezier>( items.front() );
+    ASSERT_TRUE(shape);
+    ASSERT_EQ( 3, shape->getControlPointsCount() );
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_EQ( 1., shape->getPointOpenSplineWidth(i) ) << i;
+        EXPECT_EQ( 0., shape->getPointOpenSplineFeather(i) ) << i;
+        EXPECT_EQ( i == 1, shape->isPointBroken(false, i) ) << i;
     }
     shape.reset();
     roto.reset();
@@ -774,6 +846,28 @@ TEST(PyBezierCurve, SetPointBroken)
         "assert o.getNumControlPoints() == 2\n"
         "o.addControlPointOnSegment(0, 0.5)\n"
         "assert o.getNumControlPoints() == 3\n"
+        // the ribbon of an open shape at a point: its width (a multiplier, 1 by default) and feather (0 by default)
+        "assert o.getPointOpenSplineWidth(1) == 1.0 and o.getPointOpenSplineFeather(1) == 0.0\n"
+        "o.setPointOpenSplineWidth(1, 2.5)\n"
+        "o.setPointOpenSplineFeather(1, 4)\n"
+        "assert o.getPointOpenSplineWidth(1) == 2.5 and o.getPointOpenSplineFeather(1) == 4.0\n"
+        "assert o.getPointOpenSplineWidth(0) == 1.0\n"
+        "for f in (lambda: o.setPointOpenSplineWidth(3, 1), lambda: o.getPointOpenSplineWidth(-1),\n"
+        "          lambda: o.setPointOpenSplineFeather(3, 1), lambda: o.getPointOpenSplineFeather(3)):\n"
+        "    try:\n"
+        "        f()\n"
+        "    except IndexError:\n"
+        "        continue\n"
+        "    raise AssertionError('no IndexError for an open-spline point out of range')\n"
+        // negative and non-finite values raise ValueError
+        "for f in (lambda: o.setPointOpenSplineWidth(1, -1), lambda: o.setPointOpenSplineFeather(1, float('nan')),\n"
+        "          lambda: o.setPointOpenSplineWidth(1, float('inf'))):\n"
+        "    try:\n"
+        "        f()\n"
+        "    except ValueError:\n"
+        "        continue\n"
+        "    raise AssertionError('no ValueError for a bad open-spline value')\n"
+        "assert o.getPointOpenSplineWidth(1) == 2.5 and o.getPointOpenSplineFeather(1) == 4.0\n"
         "del b, o\n";
     std::string err, output;
     EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, &output) ) << err << output;

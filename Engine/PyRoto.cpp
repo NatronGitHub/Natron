@@ -26,6 +26,7 @@
 #include "PyRoto.h"
 
 #include <cassert>
+#include <cmath> // isinf
 #include <iterator> // advance
 #include <stdexcept>
 #include <string>
@@ -78,6 +79,21 @@ raiseIfBadPointIndex(const BezierPtr& bezier,
     }
 
     return false;
+}
+
+// A width multiplier or a feather of an open shape that is negative or not finite raises ValueError
+// (Bezier::setPointOpenSplineWidth() and setPointOpenSplineFeather() throw)
+static bool
+raiseIfBadOpenSplineValue(const char* name,
+                          double value)
+{
+    if ( (value >= 0.) && !std::isinf(value) ) {
+        return false;
+    }
+    const std::string message = std::string("BezierCurve: ") + name + " " + std::to_string(value) + " is not finite and 0 or more";
+    PyErr_SetString( PyExc_ValueError, message.c_str() );
+
+    return true;
 }
 
 // The same for the index of a segment (addControlPointOnSegment()): the segment from the point at index to the next
@@ -550,6 +566,46 @@ BezierCurve::isPointBroken(int index) const
     }
 
     return _bezier->isPointBroken(false, index);
+}
+
+void
+BezierCurve::setPointOpenSplineWidth(int index,
+                                     double multiplier)
+{
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) || raiseIfBadOpenSplineValue("the width", multiplier) ) {
+        return;
+    }
+    _bezier->setPointOpenSplineWidth(index, multiplier);
+}
+
+double
+BezierCurve::getPointOpenSplineWidth(int index) const
+{
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
+        return {};
+    }
+
+    return _bezier->getPointOpenSplineWidth(index);
+}
+
+void
+BezierCurve::setPointOpenSplineFeather(int index,
+                                       double feather)
+{
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) || raiseIfBadOpenSplineValue("the feather", feather) ) {
+        return;
+    }
+    _bezier->setPointOpenSplineFeather(index, feather);
+}
+
+double
+BezierCurve::getPointOpenSplineFeather(int index) const
+{
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
+        return {};
+    }
+
+    return _bezier->getPointOpenSplineFeather(index);
 }
 
 void

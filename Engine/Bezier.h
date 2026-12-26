@@ -319,6 +319,20 @@ public:
     void setPointBroken(bool feather, int index, bool broken);
     bool isPointBroken(bool feather, int index) const;
 
+    /**
+     * @brief The ribbon of an open shape at the control point at index (#2330): its width, a multiplier of the
+     * shape's Width (1 by default), and its feather, in pixels beyond the edge of the ribbon (0 by default). Both are
+     * interpolated along the curve between the points. Not animated.
+     * Throws std::invalid_argument if index is out of range, or if the value is negative or not finite. A point
+     * inserted by addControlPointAfterIndex() gets the values interpolated at its place.
+     **/
+    void setPointOpenSplineWidth(int index, double multiplier);
+    double getPointOpenSplineWidth(int index) const;
+    void setPointOpenSplineFeather(int index, double feather);
+    double getPointOpenSplineFeather(int index) const;
+    // The width multipliers and feathers of all the control points, in order (for the render threads)
+    void getOpenSplinePoints(std::vector<std::pair<double, double> >* widthAndFeather) const;
+
 private:
 
     void setPointAtIndexInternal(bool setLeft, bool setRight, bool setPoint, bool feather, bool featherAndCp, int index, double time, double x, double y, double lx, double ly, double rx, double ry);
