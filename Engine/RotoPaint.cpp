@@ -203,6 +203,29 @@ RotoPaint::addSupportedBitDepth(std::list<ImageBitDepthEnum>* depths) const
 #define kRotoPaintParamPremultiplyByOptionOutputAlpha "outputAlpha", "Output alpha", \
     "The alpha of the output, the background's included, as Natron 2.5 and earlier did."
 
+// The format of a Roto or RotoPaint node without a Bg input (#2804), as the reference host's format parameter: with a
+// Bg, the node has the Bg's format
+#define kRotoPaintParamOutputFormatType "outputFormatType"
+#define kRotoPaintParamOutputFormatTypeLabel "Output Format"
+#define kRotoPaintParamOutputFormatTypeHint \
+    "The format of the output when the Bg input is not connected (with a Bg input, the output has the format of the " \
+    "Bg). Clip To Format clips to it, and an inverted shape covers it."
+#define kRotoPaintParamOutputFormatTypeOptionProject "project", "Project", \
+    "The project format, which the output follows when it changes."
+#define kRotoPaintParamOutputFormatTypeOptionFormat "format", "Format", "The format chosen in the next parameter."
+#define kRotoPaintParamOutputFormatTypeOptionInputs "inputs", "Inputs", \
+    "The format of the first input that is connected, in input order (Bg2 to Bg10, then the Mask), or the project " \
+    "format without one, as Natron 2.5 and earlier did."
+#define kRotoPaintParamOutputFormatLabel "Format"
+#define kRotoPaintParamOutputFormatHint "The format of the output without a Bg input, when Output Format is Format."
+
+enum RotoPaintOutputFormatTypeEnum
+{
+    eRotoPaintOutputFormatTypeProject = 0,
+    eRotoPaintOutputFormatTypeFormat,
+    eRotoPaintOutputFormatTypeInputs // Natron 2.5: the default metadata
+};
+
 enum RotoPaintPremultiplyByEnum
 {
     eRotoPaintPremultiplyByShapes = 0,
@@ -218,7 +241,7 @@ enum RotoPaintPremultiplyByEnum
     "union of the Bg input and the shapes, clipped to this region, and black outside it. Without any shape or paint " \
     "stroke, the Bg input is passed through unclipped. With a Mask input, only the shapes and strokes are clipped: " \
     "outside the region, the output is the Bg input as it comes in. A Mix below 1 mixes the clipped output with the Bg " \
-    "input, outside the region too. The format is that of the Bg input, or the project format without a Bg input.\n" \
+    "input, outside the region too. The format is that of the Bg input, or the Output Format without a Bg input.\n" \
     "The projects, the copies and the PyPlugs that Natron 2.5 and earlier saved open with No Clip, which they were made " \
     "with; new nodes use Format, and so do the PyPlugs written by hand. A preset saved by Natron 2.5 leaves Clip To as " \
     "it is on the node."
@@ -329,8 +352,56 @@ RotoPaint::initializeKnobs()
     generalPage->addKnob(clipTypeKnob);
     _imp->clipTypeKnob = clipTypeKnob;
 
+    // the format without a Bg input: the project's (the default: what Natron 2.5 did) or one of the project's formats
+    // (the knobs named kNatronParamFormatChoice, Size and Par, which Node::findPluginFormatKnobs() fills and keeps in
+    // step)
+    {
+        KnobChoicePtr type = AppManager::createKnob<KnobChoice>( this, tr(kRotoPaintParamOutputFormatTypeLabel) );
+        type->setName(kRotoPaintParamOutputFormatType);
+        type->setHintToolTip( tr(kRotoPaintParamOutputFormatTypeHint) );
+        std::vector<ChoiceOption> options;
+        assert(options.size() == eRotoPaintOutputFormatTypeProject);
+        options.push_back( ChoiceOption(kRotoPaintParamOutputFormatTypeOptionProject) );
+        assert(options.size() == eRotoPaintOutputFormatTypeFormat);
+        options.push_back( ChoiceOption(kRotoPaintParamOutputFormatTypeOptionFormat) );
+        assert(options.size() == eRotoPaintOutputFormatTypeInputs);
+        options.push_back( ChoiceOption(kRotoPaintParamOutputFormatTypeOptionInputs) );
+        type->populateChoices(options);
+        type->setDefaultValue( (int)eRotoPaintOutputFormatTypeProject );
+        type->setAnimationEnabled(false);
+        type->setIsMetadataSlave(true);
+        type->setAddNewLine(false);
+        generalPage->addKnob(type);
+        _imp->outputFormatTypeKnob = type;
+
+        KnobChoicePtr format = AppManager::createKnob<KnobChoice>( this, tr(kRotoPaintParamOutputFormatLabel) );
+        format->setName(kNatronParamFormatChoice);
+        format->setHintToolTip( tr(kRotoPaintParamOutputFormatHint) );
+        format->setAnimationEnabled(false);
+        format->setIsMetadataSlave(true);
+        format->setSecretByDefault(true);
+        generalPage->addKnob(format);
+        _imp->outputFormatKnob = format;
+
+        KnobIntPtr size = AppManager::createKnob<KnobInt>(this, std::string(kNatronParamFormatSize), 2);
+        size->setName(kNatronParamFormatSize);
+        size->setIsMetadataSlave(true);
+        size->setAnimationEnabled(false);
+        generalPage->addKnob(size);
+        _imp->outputFormatSizeKnob = size;
+
+        KnobDoublePtr par = AppManager::createKnob<KnobDouble>(this, std::string(kNatronParamFormatPar), 1);
+        par->setName(kNatronParamFormatPar);
+        par->setDefaultValue(1.);
+        par->setIsMetadataSlave(true);
+        par->setAnimationEnabled(false);
+        generalPage->addKnob(par);
+        _imp->outputFormatParKnob = par;
+    }
+
     // A node made while a project saved by Natron 2.5 or earlier loads (also by its PyPlugs) premultiplies as Natron
-    // 2.5 did, by the output alpha, and doesn't clip its output, unless the project saved the parameters
+    // 2.5 did, by the output alpha, doesn't clip its output, and has the format of its inputs without a Bg, unless the
+    // project saved the parameters
     {
         const AppInstancePtr app = getApp();
         if ( app && app->getProject()->isLoadingProjectOlderThan26() ) {
@@ -339,6 +410,9 @@ RotoPaint::initializeKnobs()
             premultByKnob->computeHasModifications();
             clipTypeKnob->setValue( (int)eRotoPaintClipTypeNone );
             clipTypeKnob->computeHasModifications();
+            const KnobChoicePtr outputFormatType = _imp->outputFormatTypeKnob.lock();
+            outputFormatType->setValue( (int)eRotoPaintOutputFormatTypeInputs );
+            outputFormatType->computeHasModifications();
         }
     }
 
@@ -1333,13 +1407,14 @@ RotoPaint::shouldDrawHostOverlay() const
 }
 
 // A node of a file of Natron 2.5 (a copy, the clipboard, or a PyPlug exported by Natron 2.5; a project of Natron 2.5
-// already gets them in initializeKnobs()) whose file doesn't save Premultiply by or Clip To gets the value that Natron
-// 2.5 had, Output alpha and No Clip, unless a script set it
+// already gets them in initializeKnobs()) whose file doesn't save Premultiply by, Clip To or Output Format gets the value
+// that Natron 2.5 had, Output alpha, No Clip and Inputs, unless a script set it
 void
 RotoPaint::keepNatron25DefaultValue(const KnobIPtr& knob)
 {
     const KnobChoicePtr premultBy = _imp->premultByKnob.lock();
     const KnobChoicePtr clipType = _imp->clipTypeKnob.lock();
+    const KnobChoicePtr outputFormatType = _imp->outputFormatTypeKnob.lock();
     KnobChoice* choice = nullptr;
     int value = 0;
 
@@ -1349,6 +1424,9 @@ RotoPaint::keepNatron25DefaultValue(const KnobIPtr& knob)
     } else if ( clipType && (knob.get() == clipType.get()) ) {
         choice = clipType.get();
         value = (int)eRotoPaintClipTypeNone;
+    } else if ( outputFormatType && (knob.get() == outputFormatType.get()) ) {
+        choice = outputFormatType.get();
+        value = (int)eRotoPaintOutputFormatTypeInputs;
     }
     if ( choice && !choice->hasModifications() ) {
         choice->setValue(value);
@@ -1360,6 +1438,8 @@ RotoPaint::keepNatron25DefaultValue(const KnobIPtr& knob)
 void
 RotoPaint::onKnobsLoaded()
 {
+    refreshOutputFormatVisibility();
+
     _imp->ui->selectedItems = getNode()->getRotoContext()->getSelectedCurves();
 
     // When loading a roto node, always switch to selection mode by default
@@ -1389,6 +1469,11 @@ RotoPaint::knobChanged(KnobI* k,
         return false;
     }
     bool ret = true;
+    if ( k == _imp->outputFormatTypeKnob.lock().get() ) {
+        refreshOutputFormatVisibility();
+
+        return true;
+    }
     KnobIPtr kShared = k->shared_from_this();
     KnobButtonPtr isBtn = std::dynamic_pointer_cast<KnobButton>(kShared);
     KnobGroupPtr isGrp = std::dynamic_pointer_cast<KnobGroup>(kShared);
@@ -1568,9 +1653,114 @@ RotoPaint::refreshExtraStateAfterTimeChanged(bool isPlayback,
     _imp->ui->computeSelectedCpsBBOX();
 }
 
+// Shows the format of Output Format when it is used, and sets its size from it then (Node::handleFormatKnob() doesn't
+// while it is hidden)
+void
+RotoPaint::refreshOutputFormatVisibility()
+{
+    KnobChoicePtr type = _imp->outputFormatTypeKnob.lock();
+    KnobChoicePtr format = _imp->outputFormatKnob.lock();
+    if (!type || !format) {
+        return;
+    }
+    const bool chosen = ( type->getValue() == (int)eRotoPaintOutputFormatTypeFormat );
+    if ( format->getIsSecret() != !chosen ) {
+        format->setSecret(!chosen);
+        if (chosen) {
+            getNode()->handleFormatKnob( format.get() );
+        }
+    }
+}
+
+// The format of the node without a Bg input, in pixels, and its pixel aspect ratio: the format chosen in Output Format,
+// or the project format; false with Inputs (that of the default metadata)
+bool
+RotoPaint::getOutputFormatWithoutBg(RectI* format,
+                                    double* par) const
+{
+    KnobChoicePtr type = _imp->outputFormatTypeKnob.lock();
+    KnobIntPtr size = _imp->outputFormatSizeKnob.lock();
+    KnobDoublePtr parKnob = _imp->outputFormatParKnob.lock();
+    if ( type && size && parKnob && (type->getValue() == (int)eRotoPaintOutputFormatTypeFormat) &&
+         (size->getValue(0) > 0) && (size->getValue(1) > 0) ) {
+        *format = RectI( 0, 0, size->getValue(0), size->getValue(1) );
+        *par = parKnob->getValue();
+
+        return true;
+    }
+    if ( type && (type->getValue() == (int)eRotoPaintOutputFormatTypeInputs) ) {
+        return false;
+    }
+    AppInstancePtr app = getApp();
+    if (!app) {
+        return false;
+    }
+    Format projectFormat;
+    app->getProject()->getProjectDefaultFormat(&projectFormat);
+    *format = projectFormat;
+    *par = projectFormat.getPixelAspectRatio();
+
+    return true;
+}
+
+RectD
+RotoPaint::getFormatRegion() const
+{
+    const EffectInstancePtr bg = getInput(0);
+    if (bg) {
+        return bg->getOutputFormat().toCanonical_noClipping( 0, bg->getAspectRatio(-1) );
+    }
+    // the Output Format, not that of another input, except with Inputs (Natron 2.5): the format of the node
+    RectI format;
+    double par;
+    if ( !getOutputFormatWithoutBg(&format, &par) ) {
+        return getOutputFormat().toCanonical_noClipping( 0, getAspectRatio(-1) );
+    }
+
+    return format.toCanonical_noClipping(0, par);
+}
+
+// The format of the node (getFormatRegion()) changes with the Output Format, the Bg input or its format, and the
+// project format, but is in no hash of the nodes of the tree. Clip To Format and Union clip to it, and an inverted
+// shape covers it: when it changes, the node and the inverted shapes get new node ages, so that neither a cached region
+// of definition nor a cached image of the old format is used (#2804).
+void
+RotoPaint::onMetadataRefreshed(const NodeMetadata& /*metadata*/)
+{
+    const RectD formatRegion = getFormatRegion();
+    bool changed;
+    {
+        QMutexLocker l(&_imp->formatRegionMutex);
+        changed = formatRegion != _imp->formatRegion;
+        _imp->formatRegion = formatRegion;
+    }
+    const NodePtr node = getNode();
+    if ( !changed || !node || node->getApp()->getProject()->isLoadingProject() ) {
+        return; // while a project loads, nothing is cached yet (as RotoDrawableItem::incrementNodesAge())
+    }
+    const RotoContextPtr roto = node->getRotoContext();
+    if (roto) {
+        roto->onInvertedShapesRegionChanged();
+    }
+    node->incrementKnobsAge();
+}
+
 StatusEnum
 RotoPaint::getPreferredMetadata(NodeMetadata& metadata)
 {
+    // Without a Bg input, the Output Format (#2804): the format chosen in it, or the project format, not that of
+    // another input (a Mask, Bg2), which Clip To Format and the inverted shapes don't use either (getFormatRegion());
+    // with Inputs, which the nodes of Natron 2.5 files get, the default metadata, as in Natron 2.5: the format of the
+    // first input that is connected, in input order (Bg2 to Bg10, then the Mask)
+    if ( !getInput(0) ) {
+        RectI format;
+        double par;
+        if ( getOutputFormatWithoutBg(&format, &par) ) {
+            metadata.setOutputFormat(format);
+            metadata.setPixelAspectRatio(-1, par);
+        }
+    }
+
     // Only A drawn, and no colour input (no Bg, or an alpha-only Bg): the output is alpha-only, as in the
     // reference host. Merged over a plate, it gives a black matte (an alpha-only image has no colour, see
     // Image::convertToFormat()).
@@ -1667,8 +1857,8 @@ RotoPaint::getRegionOfDefinition(U64 hash,
 }
 
 // The region that Clip To clips the output to at time, in canonical coordinates, as the reference host does (#2330):
-// the region of definition of the Bg input (BBox), its format (the project format without it, as the reference host
-// uses its own format, not that of another input), their union (the format without a Bg input) or their intersection
+// the region of definition of the Bg input (BBox), its format (getFormatRegion(): the Output Format without it, as the
+// reference host uses its own format, not that of another input), their union (the format without a Bg input) or their intersection
 // (the format without a Bg input). False where Clip To doesn't apply: No Clip, BBox without a Bg input, and a time at
 // which no item has a region of definition (no item, or only open shapes whose points coincide), where the Bg input
 // passes through unclipped. A closed shape that is still being drawn (not finished) draws nothing but has the bounding
@@ -1713,17 +1903,9 @@ RotoPaint::getClipRegion(double time,
             bgRod.clear();
         }
     }
-    RectD format;
-    if (bg) {
-        format = bg->getOutputFormat().toCanonical_noClipping( 0, bg->getAspectRatio(-1) );
-    } else {
-        AppInstancePtr app = getApp();
-        if (!app) {
-            return false;
-        }
-        Format projectFormat;
-        app->getProject()->getProjectDefaultFormat(&projectFormat);
-        format = projectFormat.toCanonicalFormat();
+    const RectD format = getFormatRegion();
+    if ( format.isNull() ) {
+        return false;
     }
     switch (clipType) {
     case eRotoPaintClipTypeBBox:
@@ -1898,8 +2080,7 @@ premultiplyImageByShapes(Image& image,
         const MergingFunctionEnum op = ( stroke && (stroke->getBrushType() != eRotoStrokeTypeSolid) ) ? eMergeOver :
                                        (MergingFunctionEnum)item->getCompositingOperator();
         const RectD maskRoI = roi.toCanonical_noClipping(mipmapLevel, 1.);
-        const ImagePtr mask = item->renderMaskFromStroke(ImagePlaneDesc::getAlphaComponents(), time, view, eImageBitDepthFloat, mipmapLevel, RectD(),
-                                                         &maskRoI);
+        const ImagePtr mask = item->renderMaskFromStroke(ImagePlaneDesc::getAlphaComponents(), time, view, eImageBitDepthFloat, mipmapLevel, &maskRoI);
         // the alpha of the item: its only channel, or its fourth (the cache may give the RGBA mask of the item). No
         // mask is an alpha of 0 over roi: the item draws nothing there (its box doesn't meet roi, #1942).
         const int nComps = mask ? (int)mask->getComponentsCount() : 0;

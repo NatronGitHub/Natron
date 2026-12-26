@@ -41,6 +41,7 @@
 #include "Engine/RotoContextPrivate.h"
 
 #include "Engine/AppInstance.h"
+#include "Engine/Bezier.h"
 #include "Engine/BezierCP.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/NodeSerialization.h"
@@ -1238,14 +1239,9 @@ RotoDrawableItem::rotoKnobChanged(const KnobIPtr& knob,
     }
 #ifdef NATRON_ROTO_INVERTIBLE
     else if (knob == invertKnob) {
-        KnobIPtr mergeMaskInvertKnob = _imp->mergeNode->getKnobByName(kMergeOFXParamInvertMask);
-        KnobBool* mergeMaskInv = dynamic_cast<KnobBool*>( mergeMaskInvertKnob.get() );
-        if (mergeMaskInv) {
-            mergeMaskInv->setValue( invertKnob->getValue() );
-        }
-
-        ///Since the invert state might have changed, we may have to change the rotopaint tree layout (as for the
-        ///operator, also when it is set from Python, #2390)
+        // renderMaskFromStroke() inverts the mask of the item, which is also the mask of its Merge with a blending
+        // mode: the Merge must not invert it again (#2804). The tree may change: an inverted shape has its own Merge
+        // (as for the operator, also when it is set from Python, #2390).
         if (reason != eValueChangedReasonTimeChanged) {
             getContext()->refreshRotoPaintTree();
         }
@@ -1971,6 +1967,9 @@ RotoDrawableItem::getInverted(double time) const
 {
     ///MT-safe thanks to Knob
 #ifdef NATRON_ROTO_INVERTIBLE
+    if ( !canBeInverted() ) {
+        return false;
+    }
 
     return _imp->inverted->getValueAtTime(time);
 #else
@@ -2061,6 +2060,16 @@ KnobChoicePtr RotoDrawableItem::getFeatherFallOffCurveKnob() const
 KnobDoublePtr RotoDrawableItem::getOpacityKnob() const
 {
     return _imp->opacity;
+}
+
+bool
+RotoDrawableItem::canBeInverted() const
+{
+    // closed shapes only: the Inverted parameter of a paint stroke or an open shape (set from Python or from a
+    // file) is ignored
+    const Bezier* isBezier = dynamic_cast<const Bezier*>(this);
+
+    return isBezier && !isBezier->isOpenBezier();
 }
 
 KnobBoolPtr RotoDrawableItem::getInvertedKnob() const

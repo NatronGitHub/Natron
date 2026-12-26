@@ -50,7 +50,8 @@ CLANG_DIAG_ON(deprecated-declarations)
 #include "Engine/EngineFwd.h"
 
 
-//#define NATRON_ROTO_INVERTIBLE
+// Inverted shapes (#2804): a shape's Inverted parameter draws everything outside it, within the format of the node
+#define NATRON_ROTO_INVERTIBLE
 //#define NATRON_ROTO_ENABLE_MOTION_BLUR
 
 NATRON_NAMESPACE_ENTER
@@ -228,6 +229,14 @@ public:
      **/
     BezierPtr isNearbyBezier(double x, double y, double acceptance, int* index, double* t, bool *feather) const;
 
+
+    /// The region that an inverted shape covers, in canonical coordinates: the format of the node
+    RectD getInvertedShapesRegion() const;
+
+    /// The format of the node changed (RotoPaint::onMetadataRefreshed()): the inverted shapes get new node ages, since
+    /// the format is in no hash of the nodes of the tree, so that their cached region of definition and mask are not
+    /// used again
+    void onInvertedShapesRegionChanged();
 
     /**
      * @brief Returns the region of definition of the shape unioned to the region of definition of the node

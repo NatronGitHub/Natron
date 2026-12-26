@@ -384,6 +384,17 @@ Natron 2.5 painted them: the brush parameters apply to them, and **Width**,
 Python script either: a script written for Natron 2.5 that sets the brush size
 of an open shape doesn't change the width of a ribbon.
 
+Inverted shapes
+---------------
+
+**Inverted** (in the **General** tab of a closed shape) draws everything
+outside the shape and nothing inside it: 1 outside and 0 inside, before the
+shape's opacity and color. It covers the format of the node, the format of
+**Bg**, or the **Output Format** without **Bg**, and nothing past it. In
+the list of shapes and strokes of the Properties panel, a click in the
+inversion column (its header has the Inverted icon) switches it for the
+selected closed shapes. It doesn't apply to open shapes or paint strokes.
+
 Life time
 ---------
 
@@ -428,11 +439,18 @@ operator. The result is then merged over the **Bg** input, if it is connected.
   plate's outside the person: with the plate's alpha set to 0 (with a
   Shuffle, for example), it is the person's alpha, and the output is ready to
   be merged *over* a new background; with an opaque plate, it stays 1.
+- **Output Format** sets the format of the output when **Bg** is not
+  connected: *Project* (the default) follows the project format, *Format*
+  uses the format chosen next to it, and *Inputs* takes the format of the
+  first input that is connected, in input order (**Bg2** to **Bg10**, then
+  **Mask**), or the project format without one, as Natron 2.5 and earlier
+  did: the projects, copies and PyPlugs that they saved open with *Inputs*.
+  With **Bg**, the output has the format of **Bg**.
 - **Clip To** sets the region the output is clipped to; outside it, the
   output is black and transparent. The output covers **Bg** and the shapes
   and strokes, clipped to: nothing (*No Clip*), the region of definition of
   **Bg** (*BBox*; no clip without **Bg**), the format of **Bg** (*Format*,
-  the default; the project format without **Bg**), or the union or the
+  the default; the **Output Format** without **Bg**), or the union or the
   intersection of the two (*Union BBox+Format*, *Intersect BBox+Format*; the
   format without **Bg**). It applies only at the frames where a shape or a
   stroke is drawn: otherwise, **Bg** goes through unclipped. With an image on
@@ -464,7 +482,7 @@ combine a shape with a keyed matte, see :doc:`tutorials-keying-luminance`. See a
 :doc:`compositing-merge` and :doc:`compositing-channels`.
 
 .. note:: Natron 2.6 does not render motion blur on Roto shapes, and it has
-   no B-spline shapes and no per-shape "invert" switch. To invert a matte, use
-   the **stencil** or **out** operation of a
+   no B-spline shapes. To invert a whole matte rather than one shape (see
+   `Inverted shapes`_), use the **stencil** or **out** operation of a
    :ref:`Merge <net.sf.openfx.MergePlugin>` node, or an
    :ref:`Invert <net.sf.openfx.Invert>` node.

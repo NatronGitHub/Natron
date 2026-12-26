@@ -1586,7 +1586,8 @@ RotoPanel::onItemClicked(QTreeWidgetItem* item,
                 TreeItems::iterator found = _imp->findItem(selected[i]);
                 assert( found != _imp->items.end() );
                 RotoDrawableItem* drawable = dynamic_cast<RotoDrawableItem*>( found->rotoItem.get() );
-                if (drawable) {
+                // closed shapes only: Inverted doesn't apply to the paint strokes and the open shapes
+                if ( drawable && drawable->canBeInverted() ) {
                     KnobBoolPtr invertedKnob = drawable->getInvertedKnob();
                     inverted = !invertedKnob->getValueAtTime(time);
                     invertedSet = true;

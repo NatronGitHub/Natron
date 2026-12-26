@@ -145,7 +145,8 @@ CLANG_DIAG_ON(uninitialized)
 
 #define kRotoInvertedHint \
     "Controls whether the selected shape(s) should be inverted. When inverted everything " \
-    "outside the shape will be set to 1 and everything inside the shape will be set to 0."
+    "outside the shape will be set to 1 and everything inside the shape will be set to 0, within the format of the " \
+    "node (that of the Bg input, or the Output Format without a Bg input). Closed shapes only."
 
 #define kRotoOverlayHint "Color of the display overlay for this curve. Doesn't affect output."
 
@@ -1090,7 +1091,7 @@ public:
         knobs.push_back(activated);
 
 #ifdef NATRON_ROTO_INVERTIBLE
-        inverted = std::make_shared<KnobBool>((KnobHolder*)NULL, tr(kRotoInvertedParamLabel), 1, true) );
+        inverted = std::make_shared<KnobBool>( (KnobHolder*)NULL, tr(kRotoInvertedParamLabel), 1, true );
         inverted->setHintToolTip( tr(kRotoInvertedHint) );
         inverted->setName(kRotoInvertedParam);
         inverted->populate();
@@ -1743,6 +1744,7 @@ public:
         invertedKnob->setIsPersistent(false);
         generalPage->addKnob(invertedKnob);
         knobs.push_back(invertedKnob);
+        shapeKnobs.push_back(invertedKnob); // closed shapes only (RotoDrawableItem::getInverted())
         inverted = invertedKnob;
 #endif
 

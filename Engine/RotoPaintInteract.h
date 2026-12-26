@@ -32,6 +32,7 @@
 #include <optional>
 #include <QPointF>
 #include <QRectF>
+#include <QMutex>
 
 #include <ofxNatron.h>
 
@@ -422,6 +423,14 @@ struct RotoPaintPrivate
     KnobBoolWPtr premultKnob;
     KnobChoiceWPtr premultByKnob; //< what Premultiply multiplies by (RotoPaintPremultiplyByEnum, #2418)
     KnobChoiceWPtr clipTypeKnob; //< the region the output is clipped to (RotoPaintClipTypeEnum, #2330)
+    KnobChoiceWPtr outputFormatTypeKnob; //< the format without a Bg input (RotoPaintOutputFormatTypeEnum, #2804)
+    KnobChoiceWPtr outputFormatKnob; //< its format, when chosen (kNatronParamFormatChoice)
+    KnobIntWPtr outputFormatSizeKnob; //< the size of that format (kNatronParamFormatSize)
+    KnobDoubleWPtr outputFormatParKnob; //< its pixel aspect ratio (kNatronParamFormatPar)
+    // the format of the node (getFormatRegion()) at the last metadata refresh, which the inverted shapes cover
+    // (RotoPaint::onMetadataRefreshed())
+    QMutex formatRegionMutex;
+    RectD formatRegion;
     KnobBoolWPtr enabledKnobs[4];
     RotoPaintInteractPtr ui;
 

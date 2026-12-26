@@ -67,6 +67,7 @@
 #include "Engine/RotoContextSerialization.h"
 #include "Engine/RotoDrawableItem.h"
 #include "Engine/RotoLayer.h"
+#include "Engine/RotoPaint.h"
 #include "Engine/RotoStrokeItem.h"
 #include "Engine/Settings.h"
 #include "Engine/TimeLine.h"
@@ -1037,7 +1038,8 @@ RotoContext::getItemsRegionOfDefinition(const std::list<RotoItemPtr>& items,
             RotoStrokeItem* isStroke = dynamic_cast<RotoStrokeItem*>( it2->get() );
             if (isBezier && !isStroke) {
                 if ( isBezier->isActivated(time)  && (isBezier->getControlPointsCount() > 1) ) {
-                    RectD splineRoD = isBezier->getBoundingBox(t);
+                    // an inverted shape covers the format (renderMaskFromStroke())
+                    RectD splineRoD = isBezier->getInverted(t) ? getInvertedShapesRegion() : isBezier->getBoundingBox(t);
                     if ( splineRoD.isNull() ) {
                         continue;
                     }
@@ -1086,6 +1088,26 @@ RotoContext::getItemsRegionOfDefinition(const std::list<RotoItemPtr>& items,
     }
 } // RotoContext::getItemsRegionOfDefinition
 
+RectD
+RotoContext::getInvertedShapesRegion() const
+{
+    // the format of the node: the Bg's, or the Output Format without a Bg
+    const RotoPaint* rotoPaint = dynamic_cast<const RotoPaint*>( getNode()->getEffectInstance().get() );
+
+    return rotoPaint ? rotoPaint->getFormatRegion() : RectD();
+}
+
+void
+RotoContext::onInvertedShapesRegionChanged()
+{
+    for (const RotoDrawableItemPtr& item : getCurvesByRenderOrder(false /*onlyActivated*/)) {
+        const KnobBoolPtr inverted = item->getInvertedKnob();
+        if ( inverted && item->canBeInverted() && (inverted->getValue() || inverted->isAnimated(0)) ) {
+            item->incrementNodesAge();
+        }
+    }
+}
+
 void
 RotoContext::getMaskRegionOfDefinition(double time,
                                        ViewIdx view,
@@ -1115,6 +1137,12 @@ RotoContext::isRotoPaintTreeConcatenatableInternal(const std::list<RotoDrawableI
     int comp_i = -1;
 
     for (std::list<RotoDrawableItemPtr>::const_iterator it = items.begin(); it != items.end(); ++it) {
+        KnobBoolPtr invertedKnob = (*it)->getInvertedKnob();
+        if ( invertedKnob && (*it)->canBeInverted() && (invertedKnob->getValue() || invertedKnob->isAnimated(0)) ) {
+            // an inverted shape: its own Merge, whose mask renderMaskFromStroke() inverts (the Inverted parameter of
+            // a paint stroke or an open shape is ignored)
+            return false;
+        }
         int op = (*it)->getCompositingOperator();
         if ( rotoBlendsColor( (MergingFunctionEnum)op ) ) {
             // a blending mode is masked by each item (RotoDrawableItem::refreshNodesConnections())
@@ -3510,7 +3538,6 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
                                        const ViewIdx view,
                                        const ImageBitDepthEnum depth,
                                        const unsigned int mipmapLevel,
-                                       const RectD& rotoNodeSrcRod,
                                        const RectD* roi)
 {
     NodePtr node = getContext()->getNode();
@@ -3591,7 +3618,7 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
 #endif
 
 #ifdef NATRON_ROTO_INVERTIBLE
-    const bool inverted = isStroke->getInverted(time);
+    const bool inverted = getInverted(time);
 #else
     const bool inverted = false;
 #endif
@@ -3615,8 +3642,9 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
         }
     }
     if (inverted) {
-        // When inverted we at least need to have the RoD of the source of the Roto inverted
-        rotoBbox.merge(rotoNodeSrcRod);
+        // an inverted shape covers the format of the node outside the shape, as in the reference host (#2804), and
+        // nothing past it
+        rotoBbox = getContext()->getInvertedShapesRegion();
     }
     const bool clipped = maskIsClippedToRequest(rotoBbox.toPixelEnclosing(mipmapLevel, 1.), request, format);
 
@@ -3658,10 +3686,7 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
             isStroke->evaluateStroke(mipmapLevel, time, &strokes, &samplesBox, &strokeWindow);
         } else {
             rotoBbox = RectD();
-            isStroke->evaluateStroke(mipmapLevel, time, &strokes, &rotoBbox, NULL);
-            if (inverted) {
-                rotoBbox.merge(rotoNodeSrcRod);
-            }
+            isStroke->evaluateStroke(mipmapLevel, time, &strokes, &rotoBbox, NULL); // a stroke is never inverted
         }
     } else if (isBezier) {
         if ( isBezier->isOpenBezier() && usesNatron25Brush(*isBezier, time) ) {

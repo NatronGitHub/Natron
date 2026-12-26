@@ -1052,25 +1052,12 @@ EffectInstance::getImage(int inputNb,
             if (duringPaintStroke) {
                 inputImg = node->getOrRenderLastStrokeImage(mipmapLevel, par, components, depth);
             } else {
-                RectD rotoSrcRod;
-                if (inputIsRotoBrush) {
-                    //If the roto is inverted, we need to fill the full RoD of the input
-                    bool inverted = attachedStroke->getInverted(time);
-                    if (inverted) {
-                        EffectInstancePtr rotoInput = getInput(0);
-                        if (rotoInput) {
-                            bool isProjectFormat;
-                            StatusEnum st = rotoInput->getRegionOfDefinition_public(rotoInput->getRenderHash(), time, scale, view, &rotoSrcRod, &isProjectFormat);
-                            (void)st;
-                        }
-                    }
-                }
-
                 // The neat render that follows a paint stroke (RotoContext::evaluateNeatStrokeRender()) renders the
                 // whole stroke being painted: its image is the one that the next strokes are painted onto. The other
                 // items, and that stroke in the other renders, need the mask over the RoI only: their box may be
                 // huge or infinite (#1942). The mask is read by pixel index over pixelRoI (with this input's pixel
-                // aspect ratio), and rendered with a pixel aspect ratio of 1: it is asked for those pixels.
+                // aspect ratio), and rendered with a pixel aspect ratio of 1: it is asked for those pixels. An
+                // inverted shape covers the format of the node (renderMaskFromStroke()).
                 NodePtr paintNode;
                 RotoStrokeItemPtr paintedStroke;
                 bool isPainting = false;
@@ -1078,7 +1065,7 @@ EffectInstance::getImage(int inputNb,
                 const bool neatRenderOfThisStroke = roto->isDoingNeatRender() && paintedStroke && (paintedStroke == attachedStroke);
                 const RectD maskRoI = roi.toPixelEnclosing(mipmapLevel, par).toCanonical_noClipping(mipmapLevel, 1.);
                 inputImg = attachedStroke->renderMaskFromStroke(components,
-                                                                time, view, depth, mipmapLevel, rotoSrcRod,
+                                                                time, view, depth, mipmapLevel,
                                                                 neatRenderOfThisStroke ? NULL : &maskRoI);
 
                 if (neatRenderOfThisStroke) {

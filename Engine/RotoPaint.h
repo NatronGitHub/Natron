@@ -116,6 +116,7 @@ public:
 
     virtual void initializeKnobs() OVERRIDE FINAL;
     virtual StatusEnum getPreferredMetadata(NodeMetadata& metadata) OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual void onMetadataRefreshed(const NodeMetadata& metadata) OVERRIDE FINAL;
     virtual void onInputChanged(int inputNb) OVERRIDE FINAL;
     virtual void clearLastRenderedImage() OVERRIDE FINAL;
     virtual bool isHostMaskingEnabled() const OVERRIDE FINAL WARN_UNUSED_RETURN { return true; }
@@ -127,6 +128,10 @@ public:
     virtual bool isHostChannelSelectorSupported(bool* defaultR, bool* defaultG, bool* defaultB, bool* defaultA) const OVERRIDE WARN_UNUSED_RETURN;
     virtual void onKnobsLoaded() OVERRIDE FINAL;
     virtual void keepNatron25DefaultValue(const KnobIPtr& knob) OVERRIDE FINAL;
+
+    // The format of the node, in canonical coordinates: that of the Bg input, or the Output Format without a Bg
+    // (#2804); null if there is none. Clip To Format clips to it, and an inverted shape covers it.
+    RectD getFormatRegion() const;
 
 public Q_SLOTS:
 
@@ -174,6 +179,10 @@ private:
     // RoD of the Bg input where the host mixes the output with it (a Mask input or a Mix below 1), else null
     bool getClipRegion(double time, const RenderScale & scale, ViewIdx view, RectD* region,
                        RectD* bgOutside = nullptr) const WARN_UNUSED_RETURN;
+    void refreshOutputFormatVisibility();
+    bool getOutputFormatWithoutBg(RectI* format, double* par) const;
+
+public:
 
     virtual void getRegionsOfInterest(double time,
                                       const RenderScale & scale,

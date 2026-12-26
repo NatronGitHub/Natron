@@ -646,7 +646,8 @@ Node::getPaintStrokeRoD(double time,
         if (!stroke) {
             throw std::logic_error("");
         }
-        *bbox = stroke->getBoundingBox(time);
+        // an inverted shape covers the format of the node (RotoContext::getInvertedShapesRegion(), #2804)
+        *bbox = stroke->getInverted(time) ? stroke->getContext()->getInvertedShapesRegion() : stroke->getBoundingBox(time);
     }
 }
 

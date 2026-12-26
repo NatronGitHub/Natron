@@ -2966,7 +2966,7 @@ maskOver(const RotoDrawableItemPtr& item,
     const RectD canonical = roi ? roi->toCanonical_noClipping(mipmapLevel, 1.) : RectD();
 
     return item->renderMaskFromStroke(ImagePlaneDesc::getAlphaComponents(), kTime, ViewIdx(0), eImageBitDepthFloat, mipmapLevel,
-                                      RectD(), roi ? &canonical : NULL);
+                                      roi ? &canonical : NULL);
 }
 
 std::string
@@ -4965,4 +4965,424 @@ TEST_F(RotoRenderTest, OpenShapeOfNatron25IsPaintedWithTheBrush)
             EXPECT_EQ(1., alpha.at(50, 52)) << "2 px from the curve, in the ribbon";
         }
     }
+}
+
+namespace {
+// Sets the Output Format of a Roto or RotoPaint node (#2804): Project, or a format of size width x height
+void
+setOutputFormat(const NodePtr& roto,
+                int width = 0,
+                int height = 0)
+{
+    KnobChoicePtr type = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("outputFormatType") );
+    ASSERT_TRUE( bool(type) );
+    type->setValueFromID(width > 0 ? "format" : "project", 0);
+    if (width > 0) {
+        KnobIntPtr size = std::dynamic_pointer_cast<KnobInt>( roto->getKnobByName(kNatronParamFormatSize) );
+        ASSERT_TRUE( bool(size) );
+        size->setValues(width, height, ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    }
+}
+} // anonymous namespace
+
+// #2804: an inverted shape draws 1 outside it and 0 inside it, within the format of the node, as the reference host
+// does (measured, rendered to a file: a square from 20 to 80 in a 100x100 project gives a region of definition of the
+// format, 0 inside and 1 outside; over a Bg cropped to x 30 to 70, the Bg shows inside the shape and BBox clips to the
+// Bg, x 29 to 71 and y -1 to 101 with the one-pixel black border of the reference host's Crop).
+// Both nodes, through the tree of the shape (an inverted shape is not concatenated), with no double inversion.
+TEST_F(RotoRenderTest, InvertedShapeCoversTheFormatOutsideIt)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "InvertedShape", 1.) );
+    for ( const char* pluginID : { PLUGINID_NATRON_ROTO, PLUGINID_NATRON_ROTOPAINT } ) {
+        SCOPED_TRACE(pluginID);
+        NodePtr roto = _nodes.create(pluginID);
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = makePolygon(roto->getRotoContext(), { {20., 80.}, {80., 80.}, {80., 20.}, {20., 20.} }, 0.);
+        ASSERT_TRUE( bool(shape) );
+        KnobBoolPtr inverted = shape->getInvertedKnob();
+        ASSERT_TRUE( bool(inverted) );
+        inverted->setValue(true);
+        EXPECT_TRUE( shape->getInverted(kTime) );
+        for ( const char* id : { "none", "format" } ) {
+            SCOPED_TRACE(id);
+            ASSERT_TRUE( setClipType(roto, id) );
+            expectRect( RectD(0., 0., 100., 100.), regionOfDefinition(roto), "the format" );
+            const Alpha alpha( renderFrame( roto, 0, RectI(-10, -10, 110, 110) ) );
+            EXPECT_EQ(0., alpha.at(50, 50)) << "inside the shape";
+            EXPECT_EQ(1., alpha.at(10, 10)) << "outside the shape";
+            EXPECT_EQ(1., alpha.at(90, 50)) << "outside the shape";
+            EXPECT_EQ(0., alpha.at(105, 50)) << "past the format";
+        }
+        inverted->setValue(false);
+        const Alpha alpha( renderFrame(roto) );
+        EXPECT_EQ(1., alpha.at(50, 50)) << "not inverted";
+        EXPECT_EQ(0., alpha.at(10, 10)) << "not inverted";
+    }
+
+    // over a Bg from x 30 to 70 (y 0 to 100): the Bg inside the shape; BBox clips to the Bg
+    const double background[4] = { 0.2, 0.4, 0.6, 1. };
+    NodePtr roto = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTO, background);
+    ASSERT_TRUE( bool(roto) );
+    NodePtr bg = roto->getInput(0);
+    std::dynamic_pointer_cast<KnobChoice>( bg->getKnobByName("extent") )->setValueFromID("size", 0);
+    std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("bottomLeft") )->setValues(30., 0., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("size") )->setValues(40., 100., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    BezierPtr shape = makePolygon(roto->getRotoContext(), { {20., 80.}, {80., 80.}, {80., 20.}, {20., 20.} }, 0.);
+    ASSERT_TRUE( bool(shape) );
+    shape->getInvertedKnob()->setValue(true);
+    ASSERT_TRUE( setClipType(roto, "none") );
+    expectRect( RectD(0., 0., 100., 100.), regionOfDefinition(roto), "the format, over the Bg" );
+    {
+        const Alpha image( renderFrame(roto) );
+        EXPECT_NEAR(0.2, image.channelAt(50, 50, 0), 1e-6) << "the Bg inside the shape";
+        EXPECT_EQ(1., image.at(50, 50)) << "the Bg inside the shape";
+        EXPECT_EQ(1., image.at(10, 10)) << "outside the shape";
+        EXPECT_EQ(1., image.channelAt(10, 10, 0)) << "outside the shape";
+    }
+    ASSERT_TRUE( setClipType(roto, "bbox") );
+    expectRect( RectD(30., 0., 70., 100.), regionOfDefinition(roto), "BBox" );
+
+    // an open shape is not inverted: its parameter is disabled
+    NodePtr open = _nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE( bool(open) );
+    BezierPtr ribbon = makeOpenShape(open->getRotoContext(), { {20., 50.}, {80., 50.} }, 3., false);
+    ASSERT_TRUE( bool(ribbon) );
+    ribbon->getInvertedKnob()->setValue(true);
+    EXPECT_FALSE( ribbon->getInverted(kTime) );
+    const Alpha alpha( renderFrame(open) );
+    EXPECT_EQ(1., alpha.at(50, 50)) << "on the open shape";
+    EXPECT_EQ(0., alpha.at(50, 80)) << "off the open shape";
+}
+
+// #2804: without a Bg input, Output Format gives the node a format of its own, as the reference host's format
+// parameter does (measured, rendered to a file: a Roto of format 60x60 in a 100x100 project has that format, and Clip
+// To Format clips to it); with a Bg input, the node has the Bg's format. Project, the default, is the project format.
+TEST_F(RotoRenderTest, OutputFormatWithoutABg)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "OutputFormat", 1.) );
+    NodePtr roto = _nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE( bool(roto) );
+    KnobChoicePtr type = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("outputFormatType") );
+    ASSERT_TRUE( bool(type) );
+    EXPECT_EQ( std::string("project"), type->getActiveEntry().id );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), { {10., 90.}, {90., 90.}, {90., 10.}, {10., 10.} }, 0.);
+    ASSERT_TRUE( bool(shape) );
+    ASSERT_TRUE( setClipType(roto, "format") );
+    EffectInstancePtr effect = roto->getEffectInstance();
+    EXPECT_EQ( RectI(0, 0, 100, 100), effect->getOutputFormat() ) << "the project format";
+    expectRect( RectD(10., 10., 90., 90.), regionOfDefinition(roto), "inside the project format" );
+
+    setOutputFormat(roto, 60, 60);
+    EXPECT_EQ( RectI(0, 0, 60, 60), effect->getOutputFormat() ) << "the chosen format";
+    expectRect( RectD(10., 10., 60., 60.), regionOfDefinition(roto), "clipped to the chosen format" );
+    {
+        const Alpha alpha( renderFrame( roto, 0, RectI(0, 0, 100, 100) ) );
+        EXPECT_EQ(1., alpha.at(50, 50)) << "in the chosen format";
+        EXPECT_EQ(0., alpha.at(70, 50)) << "past the chosen format";
+    }
+    // an inverted shape covers the chosen format
+    shape->getInvertedKnob()->setValue(true);
+    ASSERT_TRUE( setClipType(roto, "none") );
+    expectRect( RectD(0., 0., 60., 60.), regionOfDefinition(roto), "an inverted shape" );
+    shape->getInvertedKnob()->setValue(false);
+
+    // with a Bg input, the Bg's format
+    NodePtr bg = _nodes.create(PLUGINID_OFX_CONSTANT);
+    ASSERT_TRUE( bool(bg) );
+    ASSERT_TRUE( roto->connectInput(bg, 0) );
+    ASSERT_TRUE( setClipType(roto, "format") );
+    EXPECT_EQ( RectI(0, 0, 100, 100), effect->getOutputFormat() ) << "the Bg's format";
+    expectRect( RectD(0., 0., 100., 100.), regionOfDefinition(roto), "the Bg, clipped to its format" );
+    roto->disconnectInput(0);
+
+    setOutputFormat(roto);
+    EXPECT_EQ( RectI(0, 0, 100, 100), effect->getOutputFormat() ) << "the project format again";
+}
+
+// #2804: with Output Format set to Project and no Bg input, the node has the project format, also with a Mask input
+// of another format, which Clip To Format and the inverted shapes don't use either (before, the node took the format
+// of the Mask). With Inputs, the format of the first connected input, in input order: a Bg2 of 80x30 before the Mask.
+TEST_F(RotoRenderTest, OutputFormatProjectIgnoresTheMask)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "OutputFormatMask", 1.) );
+    NodePtr roto = _nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE( bool(roto) );
+    NodePtr mask = _nodes.create(PLUGINID_OFX_CONSTANT);
+    ASSERT_TRUE( bool(mask) );
+    std::dynamic_pointer_cast<KnobChoice>( mask->getKnobByName("extent") )->setValueFromID("size", 0);
+    std::dynamic_pointer_cast<KnobDouble>( mask->getKnobByName("size") )->setValues(200., 50., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    std::dynamic_pointer_cast<KnobBool>( mask->getKnobByName("reformat") )->setValue(true);
+    ASSERT_EQ( RectI(0, 0, 200, 50), mask->getEffectInstance()->getOutputFormat() );
+    ASSERT_TRUE( roto->connectInput(mask, kMaskInput) );
+    EXPECT_EQ( RectI(0, 0, 100, 100), roto->getEffectInstance()->getOutputFormat() ) << "the project format";
+    setOutputFormat(roto, 60, 60);
+    EXPECT_EQ( RectI(0, 0, 60, 60), roto->getEffectInstance()->getOutputFormat() ) << "the chosen format";
+    // Inputs, which the nodes of Natron 2.5 files get (OutputFormatOfANatron25ProjectIsInputs): the Mask's, as in 2.5
+    std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("outputFormatType") )->setValueFromID("inputs", 0);
+    EXPECT_EQ( RectI(0, 0, 200, 50), roto->getEffectInstance()->getOutputFormat() ) << "the format of the Mask";
+    NodePtr bg2 = _nodes.create(PLUGINID_OFX_CONSTANT);
+    ASSERT_TRUE( bool(bg2) );
+    std::dynamic_pointer_cast<KnobChoice>( bg2->getKnobByName("extent") )->setValueFromID("size", 0);
+    std::dynamic_pointer_cast<KnobDouble>( bg2->getKnobByName("size") )->setValues(80., 30., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    std::dynamic_pointer_cast<KnobBool>( bg2->getKnobByName("reformat") )->setValue(true);
+    ASSERT_EQ( RectI(0, 0, 80, 30), bg2->getEffectInstance()->getOutputFormat() );
+    ASSERT_TRUE( roto->connectInput(bg2, 1) );
+    EXPECT_EQ( RectI(0, 0, 80, 30), roto->getEffectInstance()->getOutputFormat() ) << "Bg2 comes before the Mask";
+}
+
+// #2804: without a Bg, Natron 2.5 gave a Roto node the format of its first connected input (Bg2 to Bg10, then the
+// Mask). A project saved by Natron 2.5 (a project saved by this Natron, its version set to 2.5, without the new
+// parameter) opens with Output Format Inputs, which keeps that format, also when it is saved again; a project saved by
+// 2.6 has the project format. A 100x100 project and a Mask of 200x50. Copies and PyPlugs: OutputFormatOfANatron25CopyOrPyPlugIsInputs.
+TEST_F(RotoRenderTest, OutputFormatOfANatron25ProjectIsInputs)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "OutputFormat25", 1.) );
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const auto outputFormatType = [](const NodePtr& roto) {
+        KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("outputFormatType") );
+
+        return knob ? knob->getActiveEntry().id : std::string("(no knob)");
+    };
+    {
+        // not in _nodes: loading the project below destroys them
+        NodePtr mask = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE(mask && roto);
+        roto->setScriptName("Roto1");
+        std::dynamic_pointer_cast<KnobChoice>( mask->getKnobByName("extent") )->setValueFromID("size", 0);
+        std::dynamic_pointer_cast<KnobDouble>( mask->getKnobByName("size") )->setValues(200., 50., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        std::dynamic_pointer_cast<KnobBool>( mask->getKnobByName("reformat") )->setValue(true);
+        ASSERT_TRUE( roto->connectInput(mask, kMaskInput) );
+        EXPECT_EQ( std::string("project"), outputFormatType(roto) ) << "a new node";
+        EXPECT_EQ( RectI(0, 0, 100, 100), roto->getEffectInstance()->getOutputFormat() ) << "a new node";
+        ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("format.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    }
+    QFile file( dir + QString::fromUtf8("format.ntp") );
+    ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+    QByteArray text = file.readAll();
+    file.close();
+    const QByteArray minor = QString::fromUtf8("<VersionMinor>%1</VersionMinor>").arg(NATRON_VERSION_MINOR).toUtf8();
+    ASSERT_TRUE( text.contains(minor) );
+    text.replace( minor, QByteArray("<VersionMinor>5</VersionMinor>") );
+    // (Output Format is not saved at its default value: the project is as Natron 2.5 saved it)
+    ASSERT_FALSE( text.contains("outputFormatType") );
+    QFile file25( dir + QString::fromUtf8("format-2.5.ntp") );
+    ASSERT_TRUE( file25.open(QIODevice::WriteOnly) );
+    ASSERT_EQ( text.size(), file25.write(text) );
+    file25.close();
+
+    for (const char* name : { "format-2.5.ntp", "format-resaved.ntp" }) {
+        SCOPED_TRACE(name);
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(name) ) );
+        NodePtr roto = project->getNodeByName("Roto1");
+        ASSERT_TRUE( bool(roto) );
+        EXPECT_EQ( std::string("inputs"), outputFormatType(roto) );
+        EXPECT_EQ( RectI(0, 0, 200, 50), roto->getEffectInstance()->getOutputFormat() ) << "the format of the Mask";
+        if ( std::string(name) == "format-2.5.ntp" ) {
+            ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("format-resaved.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+        }
+    }
+
+    // the same project saved by 2.6 has the project format
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("format.ntp") ) );
+    NodePtr roto = project->getNodeByName("Roto1");
+    ASSERT_TRUE( bool(roto) );
+    EXPECT_EQ( std::string("project"), outputFormatType(roto) );
+    EXPECT_EQ( RectI(0, 0, 100, 100), roto->getEffectInstance()->getOutputFormat() );
+}
+
+// #2804: Output Format of a copy (the clipboard) and of a PyPlug of Natron 2.5 is Inputs, as for a project of Natron 2.5
+// (OutputFormatOfANatron25ProjectIsInputs)
+TEST_F(RotoRenderTest, OutputFormatOfANatron25CopyOrPyPlugIsInputs)
+{
+    expectNatron25ValueOfCopiesAndPyPlugs("outputFormatType", "inputs", "project");
+}
+
+// #2804: an inverted shape with a blending mode (multiply) blends outside the shape, within the format of the node, as
+// an inverted Over shape draws there. The mask of its Merge is the mask of the item, which renderMaskFromStroke()
+// inverts: the Merge must not invert it again. Before, a change of Inverted (in the panel, from Python) also checked the
+// Merge's mask inversion, but a project load didn't: after the change the blend landed inside the shape and past the
+// format, after a load outside the shape. An open shape whose Inverted is set from Python is not inverted. A 100x100
+// project, a Bg of 0.5 from -20 to 120, and a square from 20 to 80 of colour 0.5, for both nodes.
+TEST_F(RotoRenderTest, InvertedShapeWithABlendingModeIsInvertedOnce)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "InvertedBlend", 1.) );
+    // not in _nodes: loading the project below destroys them
+    const auto makeOverBg = [](const char* pluginID, const std::string& name) {
+        NodePtr bg = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
+        NodePtr roto = NatronTest::createNode(pluginID);
+        if (!bg || !roto) {
+            ADD_FAILURE() << "cannot make the nodes";
+
+            return NodePtr();
+        }
+        roto->setScriptName(name);
+        std::dynamic_pointer_cast<KnobColor>( bg->getKnobByName("color") )->setValues(0.5, 0.5, 0.5, 1., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        std::dynamic_pointer_cast<KnobChoice>( bg->getKnobByName("extent") )->setValueFromID("size", 0);
+        std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("bottomLeft") )->setValues(-20., -20., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("size") )->setValues(140., 140., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+            std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) )->setValue(true);
+        }
+        EXPECT_TRUE( roto->connectInput(bg, 0) );
+        EXPECT_TRUE( setClipType(roto, "none") );
+
+        return roto;
+    };
+    // inside the shape, the Bg; outside it in the format, multiplied by 0.5; past the format, the Bg
+    const auto expectInvertedMultiply = [](const NodePtr& roto, const std::string& what) {
+        const Alpha image( renderFrame( roto, 0, RectI(-20, -20, 120, 120) ) );
+        EXPECT_NEAR(0.5, image.channelAt(50, 50, 0), 1e-5) << what << ": the Bg inside the shape";
+        EXPECT_NEAR(0.25, image.channelAt(10, 10, 0), 1e-5) << what << ": multiplied outside the shape";
+        EXPECT_NEAR(0.25, image.channelAt(90, 50, 0), 1e-5) << what << ": multiplied outside the shape";
+        EXPECT_NEAR(0.5, image.channelAt(110, 50, 0), 1e-5) << what << ": the Bg past the format";
+        EXPECT_NEAR(1., image.at(10, 10), 1e-6) << what << ": the alpha of the Bg";
+    };
+    const std::vector<std::pair<const char*, std::string> > nodes = {
+        { PLUGINID_NATRON_ROTO, "InvertedRoto" }, { PLUGINID_NATRON_ROTOPAINT, "InvertedRotoPaint" }
+    };
+    for (const auto& n : nodes) {
+        SCOPED_TRACE(n.second);
+        NodePtr roto = makeOverBg(n.first, n.second);
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = makePolygon(roto->getRotoContext(), { {20., 80.}, {80., 80.}, {80., 20.}, {20., 20.} }, 0.);
+        ASSERT_TRUE( bool(shape) );
+        shape->setScriptName("Square");
+        shape->setColor(kTime, 0.5, 0.5, 0.5);
+        shape->getOperatorKnob()->setValue( (int)eMergeMultiply, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+        // as the Inverted column of the panel sets it (RotoPanel::onItemClicked())
+        shape->getInvertedKnob()->setValue(true, ViewSpec::all(), 0);
+        expectInvertedMultiply(roto, "after a change");
+    }
+    ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("inverted.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("inverted.ntp") ) );
+    for (const auto& n : nodes) {
+        SCOPED_TRACE(n.second);
+        NodePtr roto = project->getNodeByName(n.second);
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = std::dynamic_pointer_cast<Bezier>( roto->getRotoContext()->getItemByName("Square") );
+        ASSERT_TRUE( bool(shape) );
+        EXPECT_TRUE( shape->getInverted(kTime) );
+        expectInvertedMultiply(roto, "after a load");
+    }
+
+    // an open shape with multiply, whose Inverted is set from Python: not inverted
+    NodePtr open = makeOverBg(PLUGINID_NATRON_ROTO, "OpenRoto");
+    ASSERT_TRUE( bool(open) );
+    BezierPtr ribbon = makeOpenShape(open->getRotoContext(), { {20., 50.}, {80., 50.} }, 3., false);
+    ASSERT_TRUE( bool(ribbon) );
+    ribbon->setScriptName("Open");
+    ribbon->setColor(kTime, 0.5, 0.5, 0.5);
+    ribbon->getOperatorKnob()->setValue( (int)eMergeMultiply, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+    std::string err, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                     appPTR->getTopLevelInstance()->getAppIDString() + ".getNode('OpenRoto').getRotoContext()"
+                     ".getItemByName('Open').getParam('inverted').set(True)\n", &err, &output) ) << err;
+    EXPECT_TRUE( ribbon->getInvertedKnob()->getValue() );
+    EXPECT_FALSE( ribbon->getInverted(kTime) );
+    {
+        const Alpha image( renderFrame( open, 0, RectI(-20, -20, 120, 120) ) );
+        EXPECT_NEAR(0.25, image.channelAt(50, 50, 0), 1e-5) << "on the open shape: multiplied";
+        EXPECT_NEAR(0.5, image.channelAt(50, 80, 0), 1e-5) << "off the open shape: the Bg";
+        EXPECT_NEAR(0.5, image.channelAt(10, 10, 0), 1e-5) << "off the open shape: the Bg";
+    }
+    project->resetProject();
+}
+
+// #2804: an inverted shape follows the format of the node when it changes: the Output Format without a Bg input, a Bg
+// input of another format, and the project format. The format is in no hash of the nodes of the tree, so the region of
+// definition and the mask of the inverted shape were those cached for the former format
+// (RotoPaint::onMetadataRefreshed()).
+TEST_F(RotoRenderTest, InvertedShapeFollowsTheFormatOfTheNode)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "InvertedFormat", 1.) );
+    NodePtr roto = _nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), { {20., 80.}, {80., 80.}, {80., 20.}, {20., 20.} }, 0.);
+    ASSERT_TRUE( bool(shape) );
+    shape->getInvertedKnob()->setValue(true);
+    ASSERT_TRUE( setClipType(roto, "none") );
+    const RectI window(-10, -10, 250, 250);
+    expectRect( RectD(0., 0., 100., 100.), regionOfDefinition(roto), "the project format" );
+    {
+        const Alpha alpha( renderFrame(roto, 0, window) );
+        EXPECT_EQ(1., alpha.at(90, 50)) << "the project format";
+        EXPECT_EQ(0., alpha.at(50, 50)) << "inside the shape";
+    }
+
+    // the Output Format, without a Bg
+    setOutputFormat(roto, 60, 60);
+    expectRect( RectD(0., 0., 60., 60.), regionOfDefinition(roto), "the Output Format" );
+    {
+        const Alpha alpha( renderFrame(roto, 0, window) );
+        EXPECT_EQ(0., alpha.at(70, 50)) << "past the Output Format";
+        EXPECT_EQ(1., alpha.at(10, 10)) << "the Output Format";
+    }
+
+    // a Bg of format 200x200, transparent
+    NodePtr bg = _nodes.create(PLUGINID_OFX_CONSTANT);
+    ASSERT_TRUE( bool(bg) );
+    std::dynamic_pointer_cast<KnobColor>( bg->getKnobByName("color") )->setValues(0., 0., 0., 0., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    std::dynamic_pointer_cast<KnobChoice>( bg->getKnobByName("extent") )->setValueFromID("size", 0);
+    std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("size") )->setValues(200., 200., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    std::dynamic_pointer_cast<KnobBool>( bg->getKnobByName("reformat") )->setValue(true);
+    ASSERT_EQ( RectI(0, 0, 200, 200), bg->getEffectInstance()->getOutputFormat() );
+    ASSERT_TRUE( roto->connectInput(bg, 0) );
+    expectRect( RectD(0., 0., 200., 200.), regionOfDefinition(roto), "the Bg's format" );
+    {
+        const Alpha alpha( renderFrame(roto, 0, window) );
+        EXPECT_EQ(1., alpha.at(150, 150)) << "the Bg's format";
+        EXPECT_EQ(0., alpha.at(50, 50)) << "inside the shape";
+    }
+    roto->disconnectInput(0);
+    expectRect( RectD(0., 0., 60., 60.), regionOfDefinition(roto), "the Output Format again" );
+    {
+        const Alpha alpha( renderFrame(roto, 0, window) );
+        EXPECT_EQ(0., alpha.at(150, 150)) << "past the Output Format";
+        EXPECT_EQ(0., alpha.at(70, 50)) << "past the Output Format";
+    }
+
+    // the project format
+    setOutputFormat(roto);
+    expectRect( RectD(0., 0., 100., 100.), regionOfDefinition(roto), "the project format again" );
+    {
+        ProjectFormatScope larger( Format(0, 0, 150, 150, "InvertedFormatLarger", 1.) );
+        expectRect( RectD(0., 0., 150., 150.), regionOfDefinition(roto), "the new project format" );
+        const Alpha alpha( renderFrame(roto, 0, window) );
+        EXPECT_EQ(1., alpha.at(120, 50)) << "the new project format";
+        EXPECT_EQ(0., alpha.at(170, 50)) << "past the new project format";
+    }
+}
+
+// #2804: Clip To Format clips to the format of the node, which is in no hash of the nodes of the tree. Without a Bg, a
+// change of the project format kept the region of definition and the image cached for the old format, unless the node
+// had an inverted shape: RotoPaint::onMetadataRefreshed() now gives the node a new age when its format changes.
+TEST_F(RotoRenderTest, ClipToFormatFollowsTheProjectFormat)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "ClipToFormatSmall", 1.) );
+    NodePtr roto = _nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE( bool(roto) );
+    ASSERT_TRUE( bool( makePolygon(roto->getRotoContext(), { {10., 60.}, {140., 60.}, {140., 40.}, {10., 40.} }, 0.) ) );
+    ASSERT_TRUE( setClipType(roto, "format") );
+    const RectI window(-10, -10, 250, 250);
+    expectRect( RectD(10., 40., 100., 60.), regionOfDefinition(roto), "clipped to the project format" );
+    {
+        const Alpha alpha( renderFrame(roto, 0, window) );
+        EXPECT_EQ(1., alpha.at(90, 50)) << "inside the project format";
+        EXPECT_EQ(0., alpha.at(120, 50)) << "past the project format";
+    }
+    {
+        ProjectFormatScope larger( Format(0, 0, 150, 150, "ClipToFormatLarger", 1.) );
+        expectRect( RectD(10., 40., 140., 60.), regionOfDefinition(roto), "the whole shape, in the new project format" );
+        const Alpha alpha( renderFrame(roto, 0, window) );
+        EXPECT_EQ(1., alpha.at(120, 50)) << "inside the new project format";
+    }
+    expectRect( RectD(10., 40., 100., 60.), regionOfDefinition(roto), "clipped to the project format again" );
 }
