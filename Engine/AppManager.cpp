@@ -102,6 +102,7 @@
 #include <QDebug>
 #include <QDir>
 #include <QHash>
+#include <QMap>
 #include <QPair>
 #include <QSet>
 #include <QCoreApplication>
@@ -2232,7 +2233,8 @@ AppManager::loadPythonGroups()
     // Python imports a module from the first directory of sys.path that has it, which is the first of the search
     // path: a module of the same name in a later directory (e.g. the same PyPlug in two OFX bundles, or a copy in
     // ~/.Natron of one that ships with Natron or a plug-in) would import the first one again, and register nothing.
-    QSet<QString> loadedModuleNames;
+    // the file of each module name that is loaded
+    QMap<QString, QString> loadedModules;
     Q_FOREACH(const QString &plugin, allPlugins) {
         QString moduleName = plugin;
         QString modulePath;
@@ -2246,11 +2248,6 @@ AppManager::loadPythonGroups()
             modulePath = moduleName.mid(0, lastSlash + 1);
             moduleName = moduleName.remove(0, lastSlash + 1);
         }
-        if ( loadedModuleNames.contains(moduleName) ) {
-            qDebug() << "Not loading" << plugin << ": the PyPlug module" << moduleName << "was loaded from an earlier search path";
-            continue;
-        }
-
         // A project saved as a Python script, e.g. next to the PyPlugs it uses, is not a PyPlug
         if ( Project::isPythonProjectFile(plugin) ) {
             continue;
@@ -2298,6 +2295,16 @@ AppManager::loadPythonGroups()
                 continue;
             }
         }
+        // A PyPlug hidden by another one of the same file name: in the error log, where the problems of the plug-ins
+        // that don't load are, not only in the debug output
+        const QMap<QString, QString>::const_iterator loaded = loadedModules.constFind(moduleName);
+        if ( loaded != loadedModules.constEnd() ) {
+            const QString message = tr("The PyPlug %1 is not loaded: the PyPlug %2, earlier in the PyPlugs search path, has the same file "
+                                       "name, and Python imports only one module of each name. Rename one of the two files to use both.")
+                                    .arg( QDir::toNativeSeparators(plugin), QDir::toNativeSeparators( loaded.value() ) );
+            writeToErrorLog_mt_safe( tr("PyPlug"), QDateTime::currentDateTime(), message );
+            continue;
+        }
 
         std::string pluginLabel, pluginID, pluginGrouping, iconFilePath, pluginDescription;
         unsigned int version = 1;
@@ -2312,7 +2319,7 @@ AppManager::loadPythonGroups()
 
             p->setPythonModule(modulePath + moduleName);
             p->setToolsetScript(isToolset);
-            loadedModuleNames.insert(moduleName);
+            loadedModules.insert(moduleName, plugin);
         }
     }
 } // AppManager::loadPythonGroups
