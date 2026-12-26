@@ -8,13 +8,16 @@
 # pyside2: MSYS2's, built for its own Python, must never replace them, and nothing else links
 # them (../README.md, "Which packages Natron builds"). The patches are MSYS2's, unchanged (its
 # Python 3.14 patches, 020 and 021, are guarded by the Python version or only change the wheel
-# metadata). Changes from MSYS2's PKGBUILD:
+# metadata), and Natron's 023. Changes from MSYS2's PKGBUILD:
 # - names: natron_shiboken2 and natron_pyside2, with provides and conflicts (pkgbase
 #   mingw-w64-natron_pyside2); pkgrel restarts at 1;
 # - Python: python3.13.exe and its library, headers and site-packages are given to CMake
 #   (FindPythonInterp and FindPythonLibs would take MSYS2's newer Python if it is installed); the
 #   packages depend on natron_python3.13 instead of python; no egg-info (it needs setuptools,
-#   which natron_python3.13 doesn't have, and the Natron packages don't ship it);
+#   which natron_python3.13 doesn't have, and the Natron packages don't ship it); 023 lets
+#   build_scripts/utils.py, which the CMake build imports (shiboken's find_llvm_config() at
+#   configure, libshiboken's embedding_generator.py), work without distutils, which Python 3.12
+#   removed and which MSYS2's build gets back from its python-setuptools;
 # - only the Qt modules whose PySide2 modules Natron ships (tools/jenkins/qt-modules.sh and
 #   tools/jenkins/README.md: QtQml from Qt Declarative, QtAxContainer from Qt ActiveQt, a static
 #   library) and those that shiboken2 and pyside2 need (Qt XML Patterns, and Qt Tools for
@@ -74,6 +77,7 @@ source=(
   020-python314.patch
   021-py314-metaclass-compat.patch
   022-fix-hardcoded-compiler.patch
+  023-build_scripts-utils-without-distutils.patch
 )
 noextract=("${_pkgfqn}.tar.xz")
 sha256sums=('c5640f5fc754522d4ac4b21af89d9922f7146fd32ab62d3494f58c7c7055d4c5'
@@ -89,7 +93,8 @@ sha256sums=('c5640f5fc754522d4ac4b21af89d9922f7146fd32ab62d3494f58c7c7055d4c5'
             '0f8549de5c6e98488277de9f6c548443b0ff6eca39a1253aca23b3389febab6f'
             'a94c3f8881c586d5349b5220867bd4c4081dd8816a468530990673e6578860b1'
             '28ddcf088105dcdd7ce8d9938ee49ebebc50c75d565330df8e334354106d5027'
-            'e60382962cd8592ad76c87553f591ae2875eb4ca88e15039fff6fcbf2bc31d0b')
+            'e60382962cd8592ad76c87553f591ae2875eb4ca88e15039fff6fcbf2bc31d0b'
+            '7c62b48a6e69c11050ef8d343f36ba85cd502947c7f3026f910348ddc7a9f638')
 
 apply_patch_with_msg() {
   for _patch in "$@"; do
@@ -132,6 +137,10 @@ prepare() {
 
   apply_patch_with_msg \
     022-fix-hardcoded-compiler.patch
+
+  # Natron: no distutils in natron_python3.13 (no setuptools)
+  apply_patch_with_msg \
+    023-build_scripts-utils-without-distutils.patch
 }
 
 build() {

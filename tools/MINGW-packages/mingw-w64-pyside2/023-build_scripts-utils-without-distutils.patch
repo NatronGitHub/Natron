@@ -1,0 +1,35 @@
+--- a/build_scripts/utils.py
++++ b/build_scripts/utils.py
+@@ -55,9 +55,30 @@
+ except ImportError:
+     import urllib
+ 
+-import distutils.log as log
+-from distutils.errors import DistutilsSetupError
++try:
++    import distutils.log as log
++    from distutils.errors import DistutilsSetupError
++except ImportError:
++    # Python 3.12 removed distutils; setuptools brings it back, but a CMake build of shiboken
++    # and PySide (not setup.py) doesn't need setuptools: its configure step imports this module
++    # for find_llvm_config(), and libshiboken's embedding_generator.py for copydir() and
++    # copyfile(). Like distutils' log, print only warnings and errors.
++    class _Log(object):
++        def debug(self, msg, *args):
++            pass
+ 
++        info = debug
++
++        def warn(self, msg, *args):
++            print(msg % args if args else msg, file=sys.stderr)
++
++        error = fatal = warn
++
++    log = _Log()
++
++    class DistutilsSetupError(Exception):
++        pass
++
+ try:
+     WindowsError
+ except NameError:
