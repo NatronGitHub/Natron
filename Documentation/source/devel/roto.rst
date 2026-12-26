@@ -85,3 +85,52 @@ Most of them are available via a :ref:`parameter<Param>`, e.g.::
 
     colorParam = bezier.getColorParam()
     bezierColor = colorParam.get(time)
+
+Animating shapes
+----------------
+
+Don't edit a shape in a render callback (*beforeFrameRender*, *afterFrameRender*...): the renders use the shapes on
+other threads. Animate it before the render instead, with keyframes on its points. The functions that move the points
+take the *time* of the keyframe, and add it if there is none (if auto-keying is enabled on the node, as it is by
+default).
+
+For example, this makes a square grow into a tall bar::
+
+    import NatronEngine
+
+    roto = app.createNode("fr.inria.built-in.Roto").getRotoContext()
+
+    # A square with its top-left corner at (100,150), and a keyframe at frame 1.
+    # Its points are, in order: top-left, top-right, bottom-right and bottom-left.
+    bar = roto.createRectangle(100, 150, 50, 1)
+
+    # At frame 25, the two points at the top are 200 pixels higher
+    for index in (0, 1):
+        bar.movePointByIndex(index, 25, 0, 200)
+
+    # Grow at a constant speed: the keyframes are smooth by default
+    linear = NatronEngine.Natron.KeyframeTypeEnum.eKeyframeTypeLinear
+    for time in bar.getKeyframes():
+        bar.setKeyframeInterpolation(time, linear)
+
+:func:`movePointByIndex(index,time,dx,dy)<NatronEngine.BezierCurve.movePointByIndex>` moves a point from its position at
+*time*, and by default its feather point with it. To give the positions themselves, e.g. if a function computes them for
+each frame, use :func:`setPointAtIndex(index,time,x,y,lx,ly,rx,ry)<NatronEngine.BezierCurve.setPointAtIndex>`. It
+doesn't move the feather point, so set that one too with
+:func:`setFeatherPointAtIndex(index,time,x,y,lx,ly,rx,ry)<NatronEngine.BezierCurve.setFeatherPointAtIndex>`::
+
+    import math
+
+    # The top of the bar goes up and down between frames 26 and 50
+    for time in range(26, 51):
+        y = 350 + 50 * math.sin(2 * math.pi * (time - 25) / 25)
+        for index, x in ((0, 100), (1, 150)):
+            # the tangents are on the point, for a sharp corner
+            bar.setPointAtIndex(index, time, x, y, x, y, x, y)
+            bar.setFeatherPointAtIndex(index, time, x, y, x, y, x, y)
+
+To move, rotate or scale a whole shape, animate the parameters of its transform instead::
+
+    translate = bar.getParam("translate")
+    translate.setValueAtTime(0, 1, 0)
+    translate.setValueAtTime(300, 50, 0)
