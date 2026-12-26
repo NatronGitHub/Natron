@@ -282,10 +282,17 @@ private:
     KnobIPtr getKnobOfSavedCaseVariant(const KnobSerializationPtr& saved,
                                        const std::list<KnobSerializationPtr>& knobsValues) const;
 
+    // A colorspace parameter (ocioInputSpace, ocioOutputSpace) of an OpenFX plug-in, not animated, that a project saves
+    bool isOfxOcioColorSpaceKnob(const KnobString& knob) const;
+
     // While loadKnob() loads a project saved by Natron 2.5 or earlier: a colorspace parameter of an OpenColorIO plug-in
     // that names a role of the blender configuration of Natron 2.5 gets the colorspace of that role
     // (Project::restoreNatron25OcioColorSpace()). knobsValues: the saved knobs of the node.
     void restoreNatron25OcioColorSpace(KnobString& knob, const std::list<KnobSerializationPtr>& knobsValues);
+
+    // While loadKnob() loads a project: the colorspace that a colorspace parameter of an OpenColorIO plug-in loaded,
+    // before the plug-in may replace a name that its configuration doesn't have (Project::noteLoadedOcioColorSpace())
+    void noteLoadedOcioColorSpace(KnobString& knob);
 
 public:
 
@@ -947,6 +954,10 @@ public:
     /**
      * @brief Calls deactivate() and then remove the node from the project. The object will be destroyed
      * when the caller releases the reference to this Node
+     * @param blockingDestroy If false, the destruction is deferred while the node, or a node in it, processes (until a
+     * watcher thread has quit the processing, see stopDeferredDestruction_blocking()) or while a Python callback runs.
+     * In background mode, where no event loop would end it, a destruction that only the processing defers is done at
+     * once on the main thread, after the processing is quit.
      * @param autoReconnect If set to true, outputs connected to this node will try to connect to the input of this node automatically.
      **/
     void destroyNode(bool blockingDestroy, bool autoReconnect);

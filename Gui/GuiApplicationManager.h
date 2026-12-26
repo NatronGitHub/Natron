@@ -68,9 +68,7 @@ NATRON_NAMESPACE_ENTER
 struct PythonUserCommand
 {
     QString grouping;
-    Qt::Key key;
-    Qt::KeyboardModifiers modifiers;
-    std::string pythonFunction;
+    std::string pythonFunction; // the shortcut is a keybind (addCommand())
 };
 
 struct GuiApplicationManagerPrivate;
@@ -102,6 +100,8 @@ public:
 
     void getIcon(Natron::PixmapEnum e, QPixmap* pix) const;
     void getIcon(Natron::PixmapEnum e, int size, QPixmap* pix) const;
+    // in a light theme, an icon made of light greys (drawn for dark backgrounds) gets dark greys instead
+    static void adjustIconToAppearance(QPixmap* pix);
 
     void setKnobClipBoard(Natron::KnobClipBoardType type,
                           const KnobIPtr& serialization,
@@ -196,6 +196,7 @@ public:
     virtual void reloadStylesheets() OVERRIDE FINAL;
     virtual void reloadScriptEditorColors() OVERRIDE FINAL;
     virtual void repaintAllWidgets() OVERRIDE FINAL;
+    virtual SystemColorScheme getSystemColorScheme() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void reloadScriptEditorFonts() OVERRIDE FINAL;
 
     void clearNodeClipBoard();
@@ -220,11 +221,18 @@ public:
 
     virtual void clearLastRenderedTextures() OVERRIDE FINAL;
 
+protected:
+    // before Qt 6.5, the events after which the operating system's colour scheme may have changed; and the Show
+    // events of the OpenGL widgets that were hidden when the colours they paint with changed
+    virtual bool eventFilter(QObject* watched, QEvent* event) OVERRIDE;
+
 public Q_SLOTS:
 
     void onFontconfigCacheUpdateFinished();
     void onFontconfigTimerTriggered();
     void onAppearanceTimerTriggered();
+    // the operating system may have changed its colour scheme (dark or light mode): the System theme follows it
+    void onSystemColorSchemeMaybeChanged();
 
 #ifdef Q_OS_DARWIN
 Q_SIGNALS:

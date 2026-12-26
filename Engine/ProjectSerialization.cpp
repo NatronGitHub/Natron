@@ -327,6 +327,38 @@ setFilePathsToSave(const std::list<NodeSerializationPtr>& nodes,
 
 NATRON_NAMESPACE_ANONYMOUS_EXIT
 
+KnobIPtr
+ocioConfigKnobToSave(const Project& project,
+                     const std::string& projectFolder)
+{
+    const KnobFilePtr knob = project.getOcioConfigKnob();
+    const std::string value = project.getOcioConfigToSave(projectFolder);
+    if ( value.empty() ) {
+        return KnobIPtr();
+    }
+    if ( value == knob->getValue() ) {
+        return knob;
+    }
+    // a copy without a holder, as for the project paths (ProjectSerialization::initialize()); if it can't be made, the
+    // configuration as it is
+    KnobFilePtr copy = std::dynamic_pointer_cast<KnobFile>( createKnobCopy(knob) );
+    assert(copy);
+    if (!copy) {
+        return knob->getValue().empty() ? KnobIPtr() : knob;
+    }
+    copy->setName( knob->getName() );
+    copy->setLabel( knob->getLabel() );
+    // the state that the file saves with the value (the parameter is read-only while the OCIO environment variable at
+    // startup overrides it): as the parameter saves it, so that saving the project again gives the same file
+    copy->setSecretByDefault( knob->getDefaultIsSecret() );
+    copy->setSecret( knob->getIsSecret() );
+    copy->setDefaultEnabled( 0, knob->isDefaultEnabled(0) );
+    copy->setEnabled( 0, knob->isEnabled(0) );
+    copy->setValue(value);
+
+    return copy;
+}
+
 void
 ProjectSerialization::initialize(const Project* project,
                                  bool withAutomaticPaths,
@@ -353,6 +385,15 @@ ProjectSerialization::initialize(const Project* project,
         KnobGroup* isGroup = dynamic_cast<KnobGroup*>( knobs[i].get() );
         KnobPage* isPage = dynamic_cast<KnobPage*>( knobs[i].get() );
         KnobButton* isButton = dynamic_cast<KnobButton*>( knobs[i].get() );
+        if ( !withAutomaticPaths && ( knobs[i] == project->getOcioConfigKnob() ) ) {
+            // the configuration as the file saves it, which may be the OCIO environment variable at startup
+            // (ocioConfigKnobToSave())
+            const KnobIPtr knob = ocioConfigKnobToSave(*project, projectFolder);
+            if (knob) {
+                _projectKnobs.push_back( std::make_shared<KnobSerialization>(knob) );
+            }
+            continue;
+        }
         if ( knobs[i]->getIsPersistent() &&
              !isGroup && !isPage && !isButton &&
              knobs[i]->hasModificationsForSerialization() ) {

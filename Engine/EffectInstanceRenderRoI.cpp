@@ -3096,11 +3096,19 @@ EffectInstance::renderRoIInternal(EffectInstance* self,
     const bool isDiskRender = rootEffect && rootEffect->isDiskRenderNode();
     const bool isInteractiveRender = !appPTR->isBackground() && !isDiskRender;
 
+    // EndSequenceRender only after a BeginSequenceRender that succeeded (as in the scheduler's sequence renders,
+    // OutputSchedulerThread.cpp): after a successful Begin, "kOfxImageEffectActionEndSequenceRender action will be
+    // called on the instance" (Begin's \post, ofxImageEffect.h), also if the render is aborted or fails; a failed Begin
+    // is followed by no Render, and a precondition of End is that "kOfxImageEffectActionRender action was called at
+    // least once on the instance" (End's \pre)
+    bool beginSucceeded = false;
     if (callBegin) {
         assert( self->isSupportedRenderScale(self->supportsRenderScaleMaybe(), renderMappedScale) );
         if (self->beginSequenceRender_public(time, time, 1, isInteractiveRender, renderMappedScale, isSequentialRender,
                                        isRenderMadeInResponseToUserInteraction, frameArgs->draftMode, view, planesToRender->useOpenGL, planesToRender->glContextData) == eStatusFailed) {
             renderStatus = eRenderingFunctorRetFailed;
+        } else {
+            beginSucceeded = true;
         }
     }
 
@@ -3180,7 +3188,7 @@ EffectInstance::renderRoIInternal(EffectInstance* self,
     } // if (renderStatus != eRenderingFunctorRetFailed) {
 
     ///never call endsequence render here if the render is sequential
-    if (callBegin) {
+    if (beginSucceeded) {
         assert( self->isSupportedRenderScale(self->supportsRenderScaleMaybe(), renderMappedScale) );
         if (self->endSequenceRender_public(time, time, 1, isInteractiveRender, renderMappedScale,
                                      isSequentialRender,

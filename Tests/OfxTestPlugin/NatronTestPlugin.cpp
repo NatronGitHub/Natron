@@ -41,6 +41,8 @@
 //     kOfxActionEndInstanceChanged with the same reason, and counts the errors ("Params.error.*"), among which
 //     these actions on another thread than the one that ran kOfxActionCreateInstance, which are main-thread
 //     actions ("Params.error.offMainThread");
+//   - it counts its kOfxActionInstanceChanged actions per parameter ("Params.instanceChanged.<name>") and per
+//     parameter and reason ("Params.instanceChanged.<name>.<kOfxPropChangeReason>");
 //   - writing "chainSource" makes the plug-in write "chainTarget" in kOfxActionInstanceChanged;
 //   - "preset" (kOfxParamPropCanUndo=0) is the "preset" example of the parameter suite documentation:
 //     choosing a preset sets "presetA", "presetB" and "presetC" in a paramEditBegin/paramEditEnd block,
@@ -55,11 +57,15 @@
 //     (kNatronOfxParamPropDoubleTypeMatrix3x3), one 9-dimensional knob "matrix" (Tests/OfxParamRange_Test.cpp).
 // - net.natron.test.Generator: a generator that fills its output with 0.5, with the pixel aspect ratio of
 //   its "par" parameter (it supports multiple clip PARs, so that it may set its output PAR, and "par" is a
-//   clip preferences slave parameter). If its "fps" parameter (also a slave parameter) is positive, it sets
-//   the output frame rate to it in getClipPreferences (kOfxImageEffectPropSetableFrameRate). If its "fail"
+//   clip preferences slave parameter). If its "fps" parameter (also a slave parameter) is not 0, it sets
+//   the output frame rate to it in getClipPreferences (kOfxImageEffectPropSetableFrameRate); while the counter
+//   "Generator.invalidFps" is 1, 2 or 3, it sets 0, +infinity or NaN instead (Tests/OfxClipPreferences_Test.cpp
+//   InvalidFrameRateIgnored, #1913), which the parameter can't give. If its "fail"
 //   parameter is true, kOfxImageEffectActionGetRegionOfDefinition and kOfxImageEffectActionRender return
 //   kOfxStatFailed, as a Read node whose file is missing does with "On missing frame: Error" (#1602).
-//   It counts its renders ("Generator.render") and the pixels of their render windows ("Generator.renderedPixels").
+//   It counts its renders ("Generator.render") and the pixels of their render windows ("Generator.renderedPixels"),
+//   and the renders whose kOfxImageEffectPropInteractiveRenderStatus is 1 ("Generator.interactiveRender") or absent
+//   ("Generator.interactiveRenderMissing").
 //   It counts its kOfxImageEffectActionGetRegionOfDefinition actions ("Generator.regionOfDefinition"), and that
 //   action also fails while the counter "Generator.failRoD" is set: a file that goes missing and comes back,
 //   without a parameter change (so the hashes stay the same). If its "fielded" parameter (a slave parameter)
@@ -130,6 +136,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <set>
@@ -919,6 +926,7 @@ paramsInstanceChanged(OfxImageEffectHandle effect,
         checkParamsMainThread(effect);
         ++gCounters["Params.instanceChanged"];
         ++gCounters[std::string("Params.instanceChanged.") + name];
+        ++gCounters[std::string("Params.instanceChanged.") + name + "." + reason];
         const std::vector<std::string>& brackets = gParamsBrackets[effect];
         if ( brackets.empty() ) {
             ++gCounters["Params.error.instanceChangedOutsideBracket"];
@@ -1217,8 +1225,21 @@ generatorPluginMain(const char* action,
         if (param) {
             gParamSuite->paramGetValue(param, &fps);
         }
-        if (fps > 0.) {
-            gPropSuite->propSetDouble(outArgs, kOfxImageEffectPropFrameRate, 0, fps);
+        switch ( natronTestGetCounter("Generator.invalidFps") ) {
+        case 1:
+            gPropSuite->propSetDouble(outArgs, kOfxImageEffectPropFrameRate, 0, 0.);
+            break;
+        case 2:
+            gPropSuite->propSetDouble(outArgs, kOfxImageEffectPropFrameRate, 0, std::numeric_limits<double>::infinity() );
+            break;
+        case 3:
+            gPropSuite->propSetDouble(outArgs, kOfxImageEffectPropFrameRate, 0, std::numeric_limits<double>::quiet_NaN() );
+            break;
+        default:
+            if (fps != 0.) {
+                gPropSuite->propSetDouble(outArgs, kOfxImageEffectPropFrameRate, 0, fps);
+            }
+            break;
         }
         int fielded = 0;
         param = getParam(effect, "fielded");
@@ -1246,6 +1267,13 @@ generatorPluginMain(const char* action,
         OfxRectI window = { 0, 0, 0, 0 };
         gPropSuite->propGetIntN(inArgs, kOfxImageEffectPropRenderWindow, 4, &window.x1);
         incrementCounter( "Generator.renderedPixels", (window.x2 - window.x1) * (window.y2 - window.y1) );
+        // 1 if "the instance is being rendered because a user is modifying parameters in an interactive session"
+        int interactiveRender = 0;
+        if (gPropSuite->propGetInt(inArgs, kOfxImageEffectPropInteractiveRenderStatus, 0, &interactiveRender) != kOfxStatOK) {
+            incrementCounter("Generator.interactiveRenderMissing");
+        } else if (interactiveRender) {
+            incrementCounter("Generator.interactiveRender");
+        }
         int opaque = 0;
         OfxParamHandle param = getParam(effect, "opaque");
         if (param) {

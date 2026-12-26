@@ -59,8 +59,9 @@ Each row of the panel is one task, with the following columns:
    The first and last frames of a render.
 
 **Task**
-   For a render, the output file name, as set in the Write node. For other
-   tasks, a description, for example "Tracking...".
+   For a render, the output file name, as set in the Write node (its Proxy
+   File for a render at a render scale). For other tasks, a description, for
+   example "Tracking...".
 
 On Windows, the progress of the tasks is also shown on the Natron button of
 the taskbar, and on macOS on the Natron icon in the Dock.

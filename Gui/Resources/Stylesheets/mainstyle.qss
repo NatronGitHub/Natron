@@ -1,7 +1,8 @@
 /* -*- mode: css -*- */
 /*%1 = selection-color  %2 = medium background  %3 = soft background %4 = strong background %5 = text colour*/
-/*%6 = interpolated value color %7 = keyframe value color %8 = disabled editable text (black) %9 = expression value color*/
+/*%6 = interpolated value color %7 = keyframe value color %8 = the text of a selection (black) %9 = expression value color*/
 /*%10 = altered text colour, %11 = mouse over selection color*/
+/*@extremeBackground@ = black (white in a light theme, whose text is darker than its background), @extremeText@ = white (black in a light theme), @disabledText@ = disabled and read-only text (rgb(0,0,0), grey in a light theme)*/
 /*You have to fill the arguments with  stylesheet-representable colours.*/
 
 QWidget {
@@ -25,7 +26,7 @@ Natron--Label[altered="false"] { color: %5; }
 
 NodeSettingsPanel[_selected="true"],
 Natron--NodeSettingsPanel[_selected="true"] {
-    border:1px solid white;
+    border:1px solid @extremeText@;
     border-radius: 2px;
 }
 NodeSettingsPanel[_selected="false"],
@@ -36,8 +37,8 @@ Natron--NodeSettingsPanel[_selected="false"] {
 
 QToolTip {
    color: %5;
-   background-color: black;
-   border: 2px solid black;
+   background-color: @extremeBackground@;
+   border: 2px solid @extremeBackground@;
    border-radius: 5px;
    opacity: 200;
 }
@@ -215,7 +216,7 @@ Natron--ClickableLabel[dirty="false"][animation="0"][sunkenStyle="true"] {
 /*Multiple selection always have a black background*/
 ClickableLabel[dirty="true"],
 Natron--ClickableLabel[dirty="true"] {
-    background-color: black;
+    background-color: @extremeBackground@;
 }
 
 /*No multiple selection and interpolated*/
@@ -258,14 +259,14 @@ Natron--ClickableLabel[dirty="true"][animation="3"] {
 /*Disabled and no multiple selection: */
 ClickableLabel[readOnly="true"][dirty="false"],
 Natron--ClickableLabel[readOnly="true"][dirty="false"] {
-    color: %8;
+    color: @disabledText@;
 }
 
 /*Disabled and multiple selection: */
 ClickableLabel[readOnly="true"][dirty="true"],
 Natron--ClickableLabel[readOnly="true"][dirty="true"] {
-    background-color: black;
-    color: %8;
+    background-color: @extremeBackground@;
+    color: @disabledText@;
 }
 
 TabWidget,
@@ -296,7 +297,7 @@ QPushButton:focus {
     border: 2px solid %1;
 }
 QPushButton:!enabled {
-    color: %8;
+    color: @disabledText@;
 }
 QPushButton:checked {
     background-color: %4;
@@ -441,11 +442,11 @@ QLineEdit:focus {
     /*padding: 2px 4px;*/
 }
 QLineEdit:!enabled {
-    color: %8;
+    color: @disabledText@;
     background-color: %3;
 }
 QLineEdit:read-only {
-    color: %8;
+    color: @disabledText@;
     background-color: %3;
 }
 
@@ -467,7 +468,11 @@ QSplitter::handle::vertical {
 
 /* http://doc.qt.io/qt-4.8/stylesheet-examples.html#customizing-qtabwidget-and-qtabbar */
 QTabBar {
-    tabbar-prefer-no-arrows: false; /* allow arrows when there are many tabs */
+    /* allow arrows when there are many tabs. A Boolean is 0 or 1 in Qt stylesheets ("List of Property Types",
+       https://doc.qt.io/qt-5/stylesheet-reference.html#list-of-property-types): Qt reads the style hints as
+       integers, and leaves the value of a word such as "false" undefined, which gave the tab bars scroll arrows or
+       not at random */
+    tabbar-prefer-no-arrows: 0;
     background: none; /* color of the background over non-selected window tabs, and to the sides of the tab when there is only one*/
 }
 
@@ -585,7 +590,7 @@ Natron--SpinBox[animation="3"] {
 }
 SpinBox[dirty="true"],
 Natron--SpinBox[dirty="true"] {
-    background-color: black;
+    background-color: @extremeBackground@;
     color: %5;
 }
 
@@ -612,7 +617,7 @@ Natron--LineEdit[animation="3"] {
 }
 LineEdit[dirty="true"],
 Natron--LineEdit[dirty="true"] {
-    background-color: black;
+    background-color: @extremeBackground@;
 }
 
 LineEdit[altered="true"],
@@ -627,10 +632,10 @@ QTextEdit {
     selection-background-color: %1;
 }
 QTextEdit:!enabled{
-    color: %8;
+    color: @disabledText@;
 }
 QTextEdit:read-only{
-    color: %8;
+    color: @disabledText@;
 }
 QTextEdit:focus {
     border: 2px groove %1;
@@ -657,12 +662,12 @@ Natron--AnimatingTextEdit[animation="3"] {
 }
 AnimatingTextEdit[readOnlyNatron="true"],
 Natron--AnimatingTextEdit[readOnlyNatron="true"] {
-    color: %8;
+    color: @disabledText@;
 }
 
 AnimatingTextEdit[dirty="true"],
 Natron--AnimatingTextEdit[dirty="true"] {
-    background-color: black;
+    background-color: @extremeBackground@;
 }
 
 /*AnimatedCheckBox[animation="1"]::indicator:unchecked {

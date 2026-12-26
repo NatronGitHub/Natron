@@ -42,7 +42,7 @@ Functions
 - def :meth:`clearSelection<NatronGui.GuiApp.clearSelection>` ([group=None])
 - def :meth:`registerPythonPanel<NatronGui.GuiApp.registerPythonPanel>` (panel,pythonFunction)
 - def :meth:`unregisterPythonPanel<NatronGui.GuiApp.unregisterPythonPanel>` (panel)
-- def :meth:`renderBlocking<NatronGui.GuiApp.renderBlocking>` (effect,firstFrame,lastFrame,frameStep)
+- def :meth:`renderBlocking<NatronGui.GuiApp.renderBlocking>` (effect,firstFrame,lastFrame[,frameStep[,renderScale]])
 - def :meth:`renderBlocking<NatronGui.GuiApp.renderBlocking>` (tasks)
 
 .. _guiApp.details:
@@ -350,7 +350,7 @@ Returns a user panel matching the given *scriptName* if there is any.
 
 
 
-.. method:: GuiApp.renderBlocking(effect,firstFrame,lastFrame,frameStep)
+.. method:: GuiApp.renderBlocking(effect,firstFrame,lastFrame[,frameStep[,renderScale]])
 
     :param effect: :class:`Effect<NatronEngine.Effect>`
 
@@ -360,11 +360,13 @@ Returns a user panel matching the given *scriptName* if there is any.
 
     :param frameStep: :class:`int`
 
+    :param renderScale: :class:`float`
+
 Starts rendering the given *effect* on the frame-range defined by [*firstFrame*,*lastFrame*].
 The *frameStep* parameter indicates how many frames the timeline should step after rendering
 each frame. The value must be greater or equal to 1.
-The *frameStep* parameter is optional and if not given will default to the value of the
-**Frame Increment** parameter in the Write node.
+The *frameStep* parameter is optional and defaults to 1. (In a task of the list form below, a
+missing *frameStep* defaults to the **Frame Increment** parameter of the Write node.)
 
 For instance::
 
@@ -372,6 +374,12 @@ For instance::
 
 Would render the frames 1,3,5,7,9
 
+The *renderScale* parameter renders and writes the frames at a render scale, 1 by default, as
+:func:`render()<NatronEngine.App.render>` does: to the *Proxy File* of the Write node, for its
+*Proxy Scale*, which this function never sets.
+
+.. versionchanged:: 2.6
+    The *renderScale* parameter.
 
 This is a blocking function.
 A blocking render means that this function returns only when the render finishes (from failure or success).
@@ -386,11 +394,11 @@ This function should only be used to render with a Write node or DiskCache node.
    :param tasks: :class:`list`
 
 This function takes a list of tuples (or of other sequences, such as lists) of the form
-*(effect,firstFrame,lastFrame[,frameStep])*.
+*(effect,firstFrame,lastFrame[,frameStep[,renderScale]])*.
 The *frameStep* is optional in the tuple and if not set will default to the value of the
-**Frame Increment** parameter in the Write node.
-A task whose first item is not an :class:`Effect<NatronEngine.Effect>`, or whose frames are not numbers,
-raises :class:`TypeError`.
+**Frame Increment** parameter in the Write node. The *renderScale* is optional too, 1 by default.
+A task whose first item is not an :class:`Effect<NatronEngine.Effect>`, or whose frames or render scale are not
+numbers, raises :class:`TypeError`.
 
 This is an overloaded function. Same as :func:`render(effect,firstFrame,lastFrame,frameStep)<NatronEngine.App.render>`
 but all *tasks* will be rendered concurrently.

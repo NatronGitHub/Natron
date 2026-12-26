@@ -109,6 +109,10 @@ Gui::stopDragPanel(QSize* initialSize)
 void
 Gui::showAbout()
 {
+    // modal from the start, as exec() means it to be: a modality set on a shown window has no effect, so the main
+    // window stayed usable and a second Help > About ran exec() recursively; nor did the GUI tests see a modal window
+    // (GuiTest.cpp's ModalDialogWatcher, on its Show event)
+    _imp->_aboutWindow->setWindowModality(Qt::ApplicationModal);
     _imp->_aboutWindow->show();
     if ( !GuiApplicationManager::isGuiTestNoFocus() ) {
         _imp->_aboutWindow->raise();
@@ -716,12 +720,13 @@ Gui::onRenderStarted(const QString & sequenceName,
                      int firstFrame,
                      int lastFrame,
                      int frameStep,
+                     unsigned int mipMapLevel,
                      bool canPause,
                      OutputEffectInstance* writer,
                      const ProcessHandlerPtr & process)
 {
     assert( QThread::currentThread() == qApp->thread() );
-    _imp->_progressPanel->startTask(writer->getNode(), firstFrame, lastFrame, frameStep, canPause, true, sequenceName, process);
+    _imp->_progressPanel->startTask(writer->getNode(), firstFrame, lastFrame, frameStep, canPause, true, sequenceName, process, mipMapLevel);
 }
 
 void

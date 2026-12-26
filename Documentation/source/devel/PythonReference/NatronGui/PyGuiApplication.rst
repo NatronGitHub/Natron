@@ -50,6 +50,8 @@ from its parent menu with a */*::
     MyStudio/Scripts/Our special trick
 
 The *function* is the name of a python defined function.
+If the same *grouping* is registered again, for example by two *initGui.py* scripts, the
+menu entry calls the function of the last registration.
 
 .. warning::
 
@@ -80,6 +82,7 @@ excepts that it accepts a default shortcut for the action.
 See the `Qt for Python <https://doc.qt.io/qtforpython-6/>`_ documentation of the ``Qt`` namespace for the possible keys and modifiers.
 
 The user will always be able to modify the shortcut from the built-in shortcut editor of Natron anyway.
+If the same *grouping* is registered more than once, the shortcut of the first registration is the default.
 
 
 

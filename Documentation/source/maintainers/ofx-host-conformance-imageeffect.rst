@@ -102,7 +102,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - 12
      - `ofxImageEffect.h:995-1025 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L995-L1025>`__ host SupportedPixelDepths and SupportedComponents
      - DEFAULT
-     - N OfxHost.cpp ``OfxHost::setProperties``: Float, Short, Byte (no Half); RGBA, Alpha, RGB (setting-dependent) plus extensions.
+     - N OfxHost.cpp ``OfxHost::setProperties``: Float, Short, Byte (no Half); RGBA, Alpha, RGB (setting-dependent) plus extensions. Each SupportedComponents value "must be one of" the components (`ofxImageEffect.h:1015 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1015>`__): when the "RGB components support" preference is off, RGB is left out of the list, which leaves no empty value in its place (test ``OfxHostProperties.SupportedComponentsWithoutRGB``).
      - OK
    * - 13
      - `ofxImageEffect.h:649-675 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L649-L675>`__ host kOfxImageEffectPropSupportsMultipleClipDepths / MultipleClipPARs
@@ -274,7 +274,7 @@ Natron does not use HS ``Instance::getClipPreferences()``. It has its own path: 
    * - 11
      - `ofxClipPreferences.rst:228-263 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxClipPreferences.rst?plain=1#L228-L263>`__ frame rate: SetableFrameRate=1 lets the plug-in change the output FPS, which "is effectively changing the number of frames in the output clip", nFrames' = nFrames\*FPS'/FPS
      - descriptive (consequence)
-     - The FPS is accepted (OfxImageEffectInstance.cpp ``OfxImageEffectInstance::getClipPreferences_safe``), but the output frame range is never remapped (OfxEffectInstance.cpp ``OfxEffectInstance::getFrameRange`` has no FPS term). Input clip frame ranges are not converted to output time either (`ofxCoordSystem.rst:287-321 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxCoordSystem.rst?plain=1#L287-L321>`__; OfxClipInstance.cpp ``OfxClipInstance::getFrameRange``). Differing input FPS are refused at connection (NodeInputs.cpp ``Node::canConnectInput``) and warned about (EffectInstance.cpp ``EffectInstance::Implementation::checkMetadata``). Either implement the mapping or advertise SetableFrameRate=0.
+     - The FPS is accepted (OfxImageEffectInstance.cpp ``OfxImageEffectInstance::getClipPreferences_safe``), but the output frame range is never remapped (OfxEffectInstance.cpp ``OfxEffectInstance::getFrameRange`` has no FPS term). Input clip frame ranges are not converted to output time either (`ofxCoordSystem.rst:287-321 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxCoordSystem.rst?plain=1#L287-L321>`__; OfxClipInstance.cpp ``OfxClipInstance::getFrameRange``). Differing input FPS are refused at connection (NodeInputs.cpp ``Node::canConnectInput``) and warned about (EffectInstance.cpp ``EffectInstance::Implementation::checkMetadata``). Either implement the mapping or advertise SetableFrameRate=0. The output frame rate "must be set to a positive non zero double value" (`ofxImageEffect.h:325 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L325>`__): a frame rate of 0, a negative, an infinite or a NaN one is ignored, with a warning in the error log, the output keeps its default frame rate, and the other results of the action are kept (test ``OfxClipPreferences.InvalidFrameRateIgnored``). Natron reads the frame rate and the clip PARs without HS ``Set::getDoubleProperty``, which throws for a NaN, so that a NaN is ignored like the other invalid values.
 
        Kept at 1 for 2.6: the plug-in's output FPS is honoured, and a plug-in that changes the number of frames maps time itself, with getTimeDomain and getFramesNeeded (openfx-misc Deinterlace "Double Framerate" does; a host-side mapping would apply its mapping a second time). The shipped plug-ins rely on the value 1: the openfx-io readers (GenericReader::getClipPreferences) set the file's FPS whatever the host says, and it is the only way Natron learns it (viewer playback, the writers' frame rate); openfx-misc Deinterlace only doubles the FPS, and NoOp only defines its "Set Frame Rate" parameter, when the host says 1. Advertising 0 would lose the doubled FPS and NoOp's parameter, and ignoring the readers' FPS would play and write every file at the project FPS. Nuke, Resolve, Fusion, Catalyst Edit and Vegas advertise 0 (`openfx-misc README-hosts.txt <https://github.com/NatronGitHub/openfx-misc/blob/master/README-hosts.txt>`__). Implementing the host-side mapping, as the spec models it (the output frame range scaled, input clips in output time), would change what NoOp and the readers expect.
      - PARTIAL (deliberate, won't fix; see :ref:`ofx-host-conformance-ambiguities`)
@@ -296,7 +296,7 @@ Natron does not use HS ``Instance::getClipPreferences()``. It has its own path: 
    * - 15
      - `ofxImageEffect.h:335-343 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L335-L343>`__ return codes: ReplyDefault → defaults; Failed/ErrMemory → error
      - MUST
-     - OfxImageEffectInstance.cpp ``OfxImageEffectInstance::getClipPreferences_safe``. Invalid values are caught there.
+     - OfxImageEffectInstance.cpp ``OfxImageEffectInstance::getClipPreferences_safe``. Invalid values are caught there: a PAR, a field order or a frame rate that the spec does not allow is ignored with a warning (3.8, 3.10, 3.11).
      - OK
    * - 16
      - `ofxClipPreferences.rst:45-49 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxClipPreferences.rst?plain=1#L45-L49>`__ "these properties cannot animate over the duration of an effect"
@@ -386,12 +386,12 @@ N: Engine/OfxClipInstance.cpp. HS: ofxhClip.cpp.
    * - 11
      - `ofxImageEffect.h:1118-1127 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1118-L1127>`__ Connected; "Any clip that is not optional will always be connected during a render action"
      - MUST
-     - ``OfxClipInstance::getConnected``. Viewer renders are blocked when a mandatory input upstream is disconnected (ViewerInstance.cpp ``checkTreeCanRender_internal``).
-     - OK
+     - ``OfxClipInstance::getConnected``. Viewer renders are blocked when a mandatory input upstream is disconnected (ViewerInstance.cpp ``checkTreeCanRender_internal``). Two cases read 0 during a render: the output clip is connected only when a node is connected downstream, so it reads 0 in the render of a node that has no output (its preview, for instance); and a non-optional mask input whose mask checkbox is off reads 0 (``OfxClipInstance::getConnected``, ``Node::isMaskEnabled``).
+     - PARTIAL
    * - 12
      - `ofxImageEffect.h:919-929 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L919-L929>`__ kOfxImagePropUniqueIdentifier
      - MUST
-     - ``OfxImageCommon::OfxImageCommon`` = image hash key (hex).
+     - ``OfxImageCommon::OfxImageCommon``: the hash of the image's cache key (hex), followed by the mipmap level, the plane, the channels, the depth and the premultiplication of the image. The cache key alone is shared by the images that the cache keeps for one node, time and view, which differ in these (tests ``OfxImageIdentifier.DiffersBetweenRenderScales`` and ``OfxImageIdentifier.DiffersBetweenPlanesDepthsAndPremultiplications``).
      - OK
    * - 13
      - `ofxImageEffect.h:1293-1306 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1293-L1306>`__ kOfxImagePropData points to the bottom-left of the bounds
@@ -485,7 +485,7 @@ N: Engine/OfxClipInstance.cpp. HS: ofxhClip.cpp.
    * - 5.7
      - `ofxImageEffect.h:189-220 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L189-L220>`__ GetTimeDomain: "Only effects instantiated in the General Context can have this called on them"; default "the union of all the frame ranges of the non optional input clips", infinite if none
      - MUST/DEFAULT
-     - N ``OfxEffectInstance::getFrameRange()`` also calls it in the Generator context, and in the extension contexts Reader and Writer, for the frame range to generate, read or write. In the General context, the default is the union of the frame ranges of the connected non-optional inputs (an infinite one makes it infinite), and infinite when no non-optional input is connected. In the other contexts, where "the host is in strict control over the temporal duration of the effect", it is the union of all the connected inputs, optional ones included (test ``OfxFrameRange.DefaultTimeDomainOfTheContext``).
+     - N ``OfxEffectInstance::getFrameRange()`` also calls it in the Generator context, and in the extension contexts Reader and Writer, for the frame range to generate, read or write. In the General context, the default is the union of the frame ranges of the connected non-optional inputs (an infinite one makes it infinite), and infinite when no non-optional input is connected. In the other contexts, where "the host is in strict control over the temporal duration of the effect", it is the union of all the connected inputs, optional ones included (test ``OfxFrameRange.DefaultTimeDomainOfTheContext``). An action that fails (kOfxStatFailed or kOfxStatErrMemory, `ofxImageEffect.h:214-215 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L214-L215>`__, or an outArgs range that HostSupport refuses, a NaN for instance) gives the same default (test ``OfxFrameRange.FailedTimeDomainGivesTheDefault``).
      - WRONG (Generator call) / OK (default)
 
        **Deliberate, won't fix** (Generator call).
@@ -502,7 +502,7 @@ N: Engine/OfxClipInstance.cpp. HS: ofxhClip.cpp.
    * - 5.10
      - `ofxImageEffect.h:397-437 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L397-L437>`__ Render: inArgs Time, FieldToRender, RenderWindow, RenderScale, SequentialRenderStatus, InteractiveRenderStatus, RenderQualityDraft, NoSpatialAwareness, ThumbnailRender (opt.); pre: BeginSequenceRender called; post: EndSequenceRender called; must not return ReplyDefault
      - MUST
-     - HS ``Instance::renderAction`` sets all of them. N OfxEffectInstance.cpp ``OfxEffectInstance::render`` treats anything but OK as a failure. Begin/End bracket every renderRoI (EffectInstanceRenderRoI.cpp ``EffectInstance::renderRoIInternal``), or the whole sequence for sequential writers (OutputSchedulerThread.cpp ``OutputSchedulerThread::startRender`` and ``OutputSchedulerThread::stopRender``).
+     - HS ``Instance::renderAction`` sets all of them. N OfxEffectInstance.cpp ``OfxEffectInstance::render`` treats anything but OK as a failure. Begin/End bracket every renderRoI (EffectInstanceRenderRoI.cpp ``EffectInstance::renderRoIInternal``), or the whole sequence for sequential writers (OutputSchedulerThread.cpp ``OutputSchedulerThread::startRender`` and ``OutputSchedulerThread::stopRender``). In both, every successful BeginSequenceRender is followed by an EndSequenceRender, also when the render is aborted or fails before any Render ("kOfxImageEffectActionEndSequenceRender action will be called on the instance", Begin's \\post, `ofxImageEffect.h:465-466 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L465-L466>`__), and a failed BeginSequenceRender is followed by no Render and no EndSequenceRender ("kOfxImageEffectActionRender action was called at least once on the instance", End's \\pre, `ofxImageEffect.h:503-504 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L503-L504>`__; test ``OfxSequenceRenderArgs.NoEndAfterFailedBegin``).
      - OK (values: see 5.12-5.15)
    * - 5.11
      - `ofxImageEffect.h:440-517 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L440-L517>`__ Begin/EndSequenceRender inArgs: FrameRange, FrameStep, IsInteractive, RenderScale, SequentialRenderStatus, InteractiveRenderStatus, ThumbnailRender (opt.); Begin also NoSpatialAwareness (`ofxImageEffect.h:1184 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1184>`__)
@@ -656,7 +656,7 @@ HS ofxhImageEffect.cpp: the suite functions, gathered in ``gImageEffectSuite``. 
    * - 7.6
      - clipGetImage returns: Failed when the image does not exist (plug-in assumes black), ErrMemory on OOM, ErrBadHandle on a bad clip
      - MUST
-     - A NULL image gives kOfxStatFailed, a bad clip kOfxStatErrBadHandle, and a ``std::bad_alloc`` kOfxStatErrMemory, with NULL outputs, in clipGetImage (HS/ofxhImageEffect.cpp), clipGetImagePlane, clipGetStereoscopicImage, clipGetRegionOfDefinition and imageMemoryLock.
+     - A NULL image gives kOfxStatFailed, a bad clip kOfxStatErrBadHandle, and a ``std::bad_alloc`` kOfxStatErrMemory, with NULL outputs, in clipGetImage (HS/ofxhImageEffect.cpp), clipGetImagePlane, clipGetStereoscopicImage, clipGetRegionOfDefinition and imageMemoryLock. Exception: a NaN time gives kOfxStatFailed before the outputs are set, so they keep what the plug-in put there (``clipGetImage`` and ``clipGetRegionOfDefinition``, HS/ofxhImageEffect.cpp).
      - OK
    * - 7.7
      - clipReleaseImage: OK / BadHandle
@@ -666,12 +666,12 @@ HS ofxhImageEffect.cpp: the suite functions, gathered in ``gImageEffectSuite``. 
    * - 7.8
      - clipGetRegionOfDefinition: bounds in canonical coordinates; Failed if it cannot be determined
      - MUST
-     - ``clipGetRegionOfDefinition`` returns Failed for an invalid RoD. N OfxClipInstance.cpp ``OfxClipInstance::getRegionOfDefinitionInternal`` returns 0 for a disconnected input or a failed upstream RoD (status OK with an empty RoD).
-     - OK
+     - ``clipGetRegionOfDefinition`` returns Failed for an invalid RoD. N OfxClipInstance.cpp ``OfxClipInstance::getRegionOfDefinitionInternal`` returns an empty RoD for a disconnected input or a failed upstream RoD, and ``clipGetRegionOfDefinition`` then returns kOfxStatOK with it, not kOfxStatFailed (`ofxImageEffect.h:1647 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1647>`__ "the region could not be determined"). The RoD of the plug-in that asks then usually fails too.
+     - PARTIAL
    * - 7.9
      - abort: returns 0/1
      - MUST
-     - HS ``abort`` → N ``aborted()``. A bad handle returns kOfxStatErrBadHandle (non-zero), which the plug-in reads as "abort".
+     - HS ``effectAbort`` → N ``aborted()``, 1 or 0. A handle that is not an image effect instance (NULL, a descriptor) and an exception give 1, so that the plug-in stops.
      - OK
    * - 7.10
      - imageMemoryAlloc: OK, or "kOfxStatErrMemory if there was not enough memory ..., memoryHandle is set to NULL"
@@ -739,9 +739,9 @@ Verdict counts
    * - verdict
      - count
    * - OK
-     - 94
+     - 92
    * - PARTIAL
-     - 12
+     - 14
    * - WRONG
      - 2
    * - MISSING
@@ -782,5 +782,9 @@ Spec-only
 9. **The FPS is not zeroed for continuous clips** (4.8, PARTIAL). **Deliberate, won't fix.**
 
 10. **The default output premultiplication differs from the spec default** (3.12, PARTIAL). It is shared with HS and is deliberate, won't fix.
+
+11. **A non-optional clip can read as disconnected during a render** (4.11, PARTIAL): the output clip of a node with nothing downstream, and a mask input whose mask checkbox is off.
+
+12. **clipGetRegionOfDefinition returns kOfxStatOK with an empty RoD when the upstream RoD failed** (7.8, PARTIAL), instead of kOfxStatFailed.
 
 NEXT items met: HostSupport descriptor inheritance of SupportsTiles (an upstream HostSupport bug), which is correct in this HostSupport (2.8). kOfxImageEffectPluginPropObsolete: plug-ins that set it are loaded but not offered for new nodes; Natron does not read the Natron extension kNatronOfxImageEffectPropDeprecated.

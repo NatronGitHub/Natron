@@ -25,6 +25,9 @@
 
 #include "ProgressTaskInfo.h"
 
+#include <algorithm> // std::max
+#include <set>
+
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
 #include <QTimer>
@@ -110,7 +113,11 @@ public:
     bool canceled;
     bool canCancel;
     bool updatedProgressOnce;
-    int firstFrame, lastFrame, frameStep, lastRenderedFrame, nFramesRendered;
+    int firstFrame, lastFrame, frameStep, nFramesRendered;
+    // the frames of the task rendered so far (a frame is counted once): a restart goes on from the first one missing
+    std::set<int> renderedFrames;
+    // the render scale of the render (RenderScale::fromMipmapLevel()), kept by a restart
+    unsigned int mipMapLevel;
     std::unique_ptr<TimeLapse> timer;
     std::unique_ptr<QTimer> refreshLabelTimer;
     QString message;
@@ -129,7 +136,8 @@ public:
                             const bool canPause,
                             const bool canCancel,
                             const QString& message,
-                            const ProcessHandlerPtr& process)
+                            const ProcessHandlerPtr& process,
+                            unsigned int mipMapLevel)
         : panel(panel)
         , node(node)
         , _publicInterface(publicInterface)
@@ -156,8 +164,8 @@ public:
         , firstFrame(firstFrame)
         , lastFrame(lastFrame)
         , frameStep(frameStep)
-        , lastRenderedFrame(-1)
         , nFramesRendered(0)
+        , mipMapLevel(mipMapLevel)
         , timer()
         , refreshLabelTimer()
         , message(message)
@@ -184,9 +192,11 @@ ProgressTaskInfo::ProgressTaskInfo(ProgressPanel* panel,
                                    const bool canPause,
                                    const bool canCancel,
                                    const QString& message,
-                                   const ProcessHandlerPtr& process)
+                                   const ProcessHandlerPtr& process,
+                                   unsigned int mipMapLevel)
     : QObject()
-    , _imp( new ProgressTaskInfoPrivate(panel, node, this, firstFrame, lastFrame, frameStep, canPause, canCancel, message, process) )
+    , _imp( new ProgressTaskInfoPrivate(panel, node, this, firstFrame, lastFrame, frameStep, canPause, canCancel, message, process,
+                                        mipMapLevel) )
     , _taskbar(0)
 {
     //We compute the time remaining automatically based on a timer if this is not a render but a general progress dialog
@@ -333,19 +343,27 @@ ProgressTaskInfo::restartTask()
     _imp->restartTasksButton->setEnabled(false);
 
     if ( effect->isOutput() ) {
-        int firstFrame;
-        if ( (_imp->lastRenderedFrame == _imp->lastFrame) || (_imp->lastRenderedFrame == -1) ) {
-            firstFrame = _imp->firstFrame;
-            _imp->nFramesRendered = 0;
-        } else {
-            firstFrame =  _imp->lastRenderedFrame;
+        // go on from the first frame of the task that was not rendered, not from the last frame rendered: frames
+        // finish out of order when several are rendered at once, and with a frame step the last frame rendered may
+        // not be lastFrame; all over again if every frame was rendered
+        int firstFrame = _imp->firstFrame;
+        while ( (firstFrame <= _imp->lastFrame) && _imp->renderedFrames.count(firstFrame) ) {
+            firstFrame += std::max(1, _imp->frameStep);
         }
+        if (firstFrame > _imp->lastFrame) {
+            firstFrame = _imp->firstFrame;
+        }
+        // the frames from firstFrame on are rendered again
+        _imp->renderedFrames.erase( _imp->renderedFrames.lower_bound(firstFrame), _imp->renderedFrames.end() );
+        _imp->nFramesRendered = (int)_imp->renderedFrames.size();
         AppInstance::RenderWork w( dynamic_cast<OutputEffectInstance*>( node->getEffectInstance().get() ),
                                    firstFrame,
                                    _imp->lastFrame,
                                    _imp->frameStep,
                                    node->getApp()->isRenderStatsActionChecked() );
         w.isRestart = true;
+        // at the render scale of the task (App.render()), also when it renders in a separate process
+        w.mipMapLevel = _imp->mipMapLevel;
         _imp->failureMessage.clear();
         _imp->statusItem->setToolTip( QString() );
         if (_imp->taskInfoItem) {
@@ -448,6 +466,12 @@ ProcessHandlerPtr
 ProgressTaskInfo::getProcess() const
 {
     return _imp->process;
+}
+
+QString
+ProgressTaskInfo::getMessage() const
+{
+    return _imp->message;
 }
 
 void
@@ -660,13 +684,15 @@ void
 ProgressTaskInfo::updateProgress(const int frame,
                                  double progress)
 {
-    ++_imp->nFramesRendered;
-    U64 totalFrames = (double)(_imp->lastFrame - _imp->firstFrame + 1) / _imp->frameStep;
+    if ( _imp->renderedFrames.insert(frame).second ) {
+        ++_imp->nFramesRendered;
+    }
+    // the frames firstFrame, firstFrame + frameStep, ... up to lastFrame
+    U64 totalFrames = (_imp->lastFrame >= _imp->firstFrame) ? (U64)( (_imp->lastFrame - _imp->firstFrame) / std::max(1, _imp->frameStep) ) + 1 : 0;
     double percent = 0;
     if (totalFrames > 0) {
         percent = _imp->nFramesRendered / (double)totalFrames;
     }
-    _imp->lastRenderedFrame = frame;
     updateProgressBar(percent, progress);
 }
 

@@ -36,6 +36,7 @@
 #include <ofxImageEffect.h>
 #include <ofxhImageEffect.h>
 
+#include "Engine/AppInstance.h"
 #include "Engine/Curve.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
@@ -114,6 +115,49 @@ TEST(OfxClipPreferences, InvalidFieldOrderIgnored)
     fieldBoth->setValue(true);
     EXPECT_EQ( eImageFieldingOrderNone, generator->getEffectInstance()->getFieldingOrder() );
     EXPECT_EQ( std::string(kOfxImageFieldNone), clipFieldOrder(generator, kOfxImageEffectOutputClipName) );
+}
+
+// The output frame rate of kOfxImageEffectActionGetClipPreferences "must be set to a positive non zero double value"
+// (ofxImageEffect.h): a frame rate that isn't (negative, 0, +infinity or NaN here) is ignored with a warning, and the
+// output keeps its default frame rate, the project's for a generator, and the rest of the action's results. Natron used
+// it (#1913), and a NaN, which HostSupport's Set::getDoubleProperty() throws for, made the whole action fail: the
+// results read after it (here the premultiplication, opaque) were lost.
+TEST(OfxClipPreferences, InvalidFrameRateIgnored)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    ASSERT_TRUE( bool(generator) );
+    const double projectFPS = generator->getApp()->getProjectFrameRate();
+    KnobDoublePtr fps = std::dynamic_pointer_cast<KnobDouble>( generator->getKnobByName("fps") );
+    ASSERT_TRUE( bool(fps) );
+    for (double value : { -24., projectFPS * 2., -1. }) {
+        SCOPED_TRACE(value);
+        fps->setValue(value);
+        EXPECT_EQ( (value > 0.) ? value : projectFPS, generator->getEffectInstance()->getFrameRate() );
+    }
+    // 0, +infinity and NaN, which the "fps" parameter can't give (0 means "not set"): the counter Generator.invalidFps
+    // makes the plug-in set them, in the GetClipPreferences that a change of "fps" calls
+    struct InvalidFpsReset
+    {
+        ~InvalidFpsReset() { NatronTestPlugin::setCounter("Generator.invalidFps", 0); }
+    } invalidFpsReset;
+    KnobBoolPtr opaque = std::dynamic_pointer_cast<KnobBool>( generator->getKnobByName("opaque") );
+    ASSERT_TRUE( bool(opaque) );
+    opaque->setValue(true);
+    ASSERT_EQ( eImagePremultiplicationOpaque, generator->getEffectInstance()->getPremult() );
+    for (int code : { 1, 2, 3 }) {
+        SCOPED_TRACE(code);
+        NatronTestPlugin::setCounter("Generator.invalidFps", 0);
+        fps->setValue(projectFPS * 2.);
+        EXPECT_EQ( projectFPS * 2., generator->getEffectInstance()->getFrameRate() );
+        NatronTestPlugin::setCounter("Generator.invalidFps", code);
+        fps->setValue(projectFPS * 3.);
+        EXPECT_EQ( projectFPS, generator->getEffectInstance()->getFrameRate() );
+        EXPECT_EQ( eImagePremultiplicationOpaque, generator->getEffectInstance()->getPremult() ) << "the rest of the action";
+    }
 }
 
 // "kOfxImageEffectFrameVarying ... default is 0" (ofxImageEffect.h, the outArgs of

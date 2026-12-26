@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <chrono>
 #include <functional>
 #include <vector>
 #include <string>
@@ -614,6 +615,15 @@ public:
      **/
     virtual void deleteValueAtTime(Natron::CurveChangeReason curveChangeReason, double time, ViewSpec view, int dimension, bool copyCurveValueAtTimeToInternalValue) = 0;
     virtual void deleteValuesAtTime(Natron::CurveChangeReason curveChangeReason, const std::list<double>& times, ViewSpec view, int dimension, bool copyCurveValueAtTimeToInternalValue) = 0;
+
+    /**
+     * @brief The same as deleteValueAtTime() and removeAnimation(), for an OpenFX plug-in (paramDeleteKey and
+     * paramDeleteAllKeys): the change is reported with eValueChangedReasonPluginEdited, so that the plug-in's
+     * kOfxActionInstanceChanged gets kOfxChangePluginEdited: "the plugin itself has changed the value of the instance in
+     * some action" (ofxCore.h).
+     **/
+    virtual void deleteValueAtTimeFromPlugin(double time, ViewSpec view, int dimension) = 0;
+    void removeAnimationFromPlugin(ViewSpec view, int dimension);
 
 
     /**
@@ -1418,6 +1428,56 @@ public:
 
     virtual ~KnobHelper();
 
+    /**
+     * @brief Runs read, which reads several dimensions of the knob, so that it sees none of them half set by another
+     * thread, as a seqlock reader: a writer of several dimensions (KnobDimensionsChange_RAII, e.g. Knob<T>::setValues()
+     * and the set() of a multi-dimension Python parameter; MultiDimensionWriteScope) marks its writes
+     * (beginMultiDimensionWrite(), endMultiDimensionWrite()), and read runs again while another thread writes the knob or
+     * the masters of its linked dimensions (and theirs), or if a write began or ended during it. A thread's own writes don't make it
+     * wait, and a thread that holds the Python GIL releases it while it waits (the writer may need it), for the Python
+     * getters as for the OpenFX ones: read may then run without the GIL, and must not use the Python API except through
+     * a PythonGILLocker. read must read each dimension under its lock, as getValue() does; the values of expressions are
+     * not covered.
+     * The OpenFX parameters of 2 to 4 dimensions read their values this way: a render read the red of a new color and
+     * the green and blue of the old one, set by a Python callback during the render.
+     * Returns false if another thread was still writing after patience (e.g. a writer whose handler, called between two
+     * of its writes, waits for this thread): read then ran once more, its values may come from two changes, and a
+     * warning was logged (error log and stderr). No lock is held while read runs: it may read other knobs, and an
+     * exception it throws goes through.
+     **/
+    bool readDimensionsAsOne( const std::function<void()>& read,
+                              std::chrono::milliseconds patience = std::chrono::seconds(1) ) const;
+
+    // For KnobDimensionsChange_RAII and MultiDimensionWriteScope: the writes of several dimensions of this thread (see
+    // readDimensionsAsOne())
+    void beginMultiDimensionWrite();
+    void endMultiDimensionWrite();
+
+    // Marks the writes of several dimensions of a knob made in its scope that no KnobDimensionsChange_RAII collects
+    // (e.g. the queued values set when a render ends, a copy of all the values or curves), for readDimensionsAsOne().
+    // Nothing in its scope may read the knob with readDimensionsAsOne() on the same thread, which doesn't see this mark
+    // as its own: the read would wait for the whole patience. Nothing in it calls handlers; the signals it emits (the
+    // animation level of a curve copy) go to slots that don't read the knob's values.
+    class MultiDimensionWriteScope
+    {
+        KnobHelper* const _knob;
+
+public:
+        explicit MultiDimensionWriteScope(KnobHelper* knob)
+            : _knob(knob)
+        {
+            _knob->beginMultiDimensionWrite();
+        }
+
+        ~MultiDimensionWriteScope()
+        {
+            _knob->endMultiDimensionWrite();
+        }
+
+        MultiDimensionWriteScope(const MultiDimensionWriteScope&) = delete;
+        MultiDimensionWriteScope& operator=(const MultiDimensionWriteScope&) = delete;
+    };
+
 private:
     virtual void deleteKnob() OVERRIDE FINAL;
 
@@ -1557,6 +1617,9 @@ private:
 
     virtual void removeAnimationWithReason(ViewSpec view, int dimension, Natron::ValueChangedReasonEnum reason) OVERRIDE FINAL;
     virtual void deleteValueAtTime(Natron::CurveChangeReason curveChangeReason, double time, ViewSpec view,  int dimension,bool copyCurveValueAtTimeToInternalValue) OVERRIDE FINAL;
+    virtual void deleteValueAtTimeFromPlugin(double time, ViewSpec view, int dimension) OVERRIDE FINAL;
+    void deleteValueAtTimeWithReason(Natron::CurveChangeReason curveChangeReason, double time, ViewSpec view, int dimension,
+                                     bool copyCurveValueAtTimeToInternalValue, Natron::ValueChangedReasonEnum reason);
     virtual void deleteValuesAtTime(Natron::CurveChangeReason curveChangeReason, const std::list<double>& times, ViewSpec view, int dimension, bool copyCurveValueAtTimeToInternalValue) OVERRIDE FINAL;
 
 public:
@@ -3513,8 +3576,15 @@ public:
                         ValueChangedReasonEnum reason, ValueChangedReasonEnum originalReason);
     static bool collectQueued(KnobHelper* knob, double time, ViewSpec view, ValueChangedReasonEnum reason);
 
+    // For KnobHelper::readDimensionsAsOne(): whether this thread is writing several dimensions of the knob
+    static bool marksWrites(const KnobHelper* knob);
+
 private:
     class ReportingScope;
+
+    // the mark of the writes for readDimensionsAsOne(): from the construction to end(), whose reports run unmarked
+    void beginMark();
+    void endMark();
 
     static KnobDimensionsChange_RAII* find(const KnobHelper* knob);
     void reportCollected();
@@ -3524,6 +3594,7 @@ private:
     KnobDimensionsChange_RAII* _previous;
     bool _ended; // end() was called: the destructor does not call it again, also if it threw
     bool _reporting;
+    bool _marking; // its writes are marked (KnobHelper::beginMultiDimensionWrite())
     bool _oneChange; // the changes are reported with the time, view and reason given to the constructor
     std::set<int> _dimensions;
     KnobHolder::ValueChanges* _recording; // the recorder of the collected changes (see reportCollected())

@@ -39,6 +39,7 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QtGlobal> // for Q_OS_*
 #include <QDebug>
 #include <QSettings>
+#include <QStyleHints>
 #include <QFileInfo>
 #include <QApplication>
 #include <QDialog>
@@ -47,6 +48,7 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QFileOpenEvent>
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
+#include <QOpenGLWidget>
 #include <QPointer>
 #include <QSurface>
 #include <QThread>
@@ -413,6 +415,19 @@ GuiApplicationManager::initializeQApp(int &argc,
     setCurrentLogicalDPI(dpiX, dpiY);
 
     app->setQuitOnLastWindowClosed(true);
+
+    // the System theme follows the colour scheme of the operating system (the settings, restored later, read it)
+    _imp->systemColorScheme = getSystemColorScheme();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    QObject::connect( QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, &GuiApplicationManager::onSystemColorSchemeMaybeChanged );
+#else
+    app->installEventFilter(this);
+    QObject::connect( app, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state == Qt::ApplicationActive) {
+            _imp->systemColorSchemeTimer.start();
+        }
+    } );
+#endif
 
     // The OpenGL functions of the viewer and the other OpenGL widgets (glad's) are those of Qt's contexts, with Qt's
     // loader; the renders use HostSupport's contexts and loader (#1984). Load them now, in a context of Qt's on an
@@ -1426,8 +1441,6 @@ GuiApplicationManager::addCommand(const QString& grouping,
     PythonUserCommand c;
     c.grouping = grouping;
     c.pythonFunction = pythonFunction;
-    c.key = key;
-    c.modifiers = modifiers;
     _imp->pythonCommands.push_back(c);
 
 
@@ -1464,6 +1477,85 @@ GuiApplicationManager::repaintAllWidgets()
     _imp->appearanceTimer.start();
 }
 
+SystemColorScheme
+GuiApplicationManager::getSystemColorScheme() const
+{
+    // not the palette: Natron sets its own
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    switch ( QGuiApplication::styleHints()->colorScheme() ) {
+    case Qt::ColorScheme::Dark:
+
+        return SystemColorScheme::Dark;
+    case Qt::ColorScheme::Light:
+
+        return SystemColorScheme::Light;
+    default:
+
+        return SystemColorScheme::Unknown;
+    }
+#elif defined(Q_OS_WIN)
+    // "Choose your default app mode" in the colour settings of Windows 10 and 11
+    QSettings personalize( QString::fromUtf8("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+                           QSettings::NativeFormat );
+    const QVariant appsUseLightTheme = personalize.value( QString::fromUtf8("AppsUseLightTheme") );
+    if ( !appsUseLightTheme.isValid() ) {
+        return SystemColorScheme::Unknown;
+    }
+
+    return (appsUseLightTheme.toInt() == 0) ? SystemColorScheme::Dark : SystemColorScheme::Light;
+#elif defined(Q_OS_DARWIN)
+    return QtMac::systemColorScheme();
+#else
+    // Linux and the other systems before Qt 6.5: the desktop portal would need Qt D-Bus, which Natron doesn't use
+    return SystemColorScheme::Unknown;
+#endif
+}
+
+bool
+GuiApplicationManager::eventFilter(QObject* watched,
+                                   QEvent* event)
+{
+    // a change of the system's theme or of the application palette (also when Natron sets its own): check once,
+    // at the next pass of the event loop
+    if ( (event->type() == QEvent::ThemeChange) || (event->type() == QEvent::ApplicationPaletteChange) ) {
+        _imp->systemColorSchemeTimer.start();
+    }
+    if ( (event->type() == QEvent::Show) && !_imp->staleOpenGLWidgets.isEmpty() ) {
+        for (int i = 0; i < _imp->staleOpenGLWidgets.size(); ++i) {
+            QWidget* w = _imp->staleOpenGLWidgets[i].data();
+            if (w == watched) {
+                _imp->staleOpenGLWidgets.removeAt(i);
+                w->removeEventFilter(this);
+                // once it is shown: an update() from its Show event still shows the last rendering (and one that is
+                // hidden again by then waits for its next Show event)
+                QTimer::singleShot( 0, w, [this, w]() {
+                    if ( w->isVisible() ) {
+                        w->update();
+                    } else {
+                        _imp->staleOpenGLWidgets.push_back(w);
+                        w->installEventFilter(this);
+                    }
+                } );
+                break;
+            }
+        }
+    }
+
+    return AppManager::eventFilter(watched, event);
+}
+
+void
+GuiApplicationManager::onSystemColorSchemeMaybeChanged()
+{
+    const SystemColorScheme scheme = getSystemColorScheme();
+    if (scheme == _imp->systemColorScheme) {
+        return;
+    }
+    _imp->systemColorScheme = scheme;
+    // with the System theme, the colours change, and the application is restyled once, at the next pass
+    getCurrentSettings()->applySystemColorScheme(scheme);
+}
+
 void
 GuiApplicationManager::onAppearanceTimerTriggered()
 {
@@ -1491,8 +1583,18 @@ GuiApplicationManager::onAppearanceTimerTriggered()
     }
     if (repaint) {
         const QWidgetList widgets = QApplication::allWidgets();
+        for (const QPointer<QWidget>& w : _imp->staleOpenGLWidgets) {
+            if (w) {
+                w->removeEventFilter(this);
+            }
+        }
+        _imp->staleOpenGLWidgets.clear();
         for (QWidget* w : widgets) {
             w->update();
+            if ( !w->isVisible() && qobject_cast<QOpenGLWidget*>(w) ) {
+                _imp->staleOpenGLWidgets.push_back(w);
+                w->installEventFilter(this); // its Show event
+            }
         }
     }
 }

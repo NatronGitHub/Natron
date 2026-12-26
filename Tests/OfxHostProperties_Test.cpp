@@ -173,6 +173,43 @@ TEST(OfxHostProperties, SetableFrameRate)
     generator->destroyNode(true, false);
 }
 
+// The host's kOfxImageEffectPropSupportedComponents: each value "must be one of" the components (ofxImageEffect.h).
+// With the "RGB components support" preference off, Natron left an empty string where RGB was (#1913). The test sets
+// the preference off and on, describes the host again (OfxHost::setProperties()) each time, and restores it.
+TEST(OfxHostProperties, SupportedComponentsWithoutRGB)
+{
+    KnobBoolPtr rgbSupport = std::dynamic_pointer_cast<KnobBool>( appPTR->getCurrentSettings()->getKnobByName("rgbSupport") );
+    ASSERT_TRUE( bool(rgbSupport) );
+    NATRON_NAMESPACE::OfxHost* host = const_cast<NATRON_NAMESPACE::OfxHost*>( appPTR->getOFXHost() );
+    ASSERT_TRUE(host != nullptr);
+    // restores the preference, and the host properties, however the test ends
+    struct RestoreRGBSupport
+    {
+        KnobBoolPtr knob;
+        NATRON_NAMESPACE::OfxHost* host;
+        bool saved;
+        ~RestoreRGBSupport()
+        {
+            knob->setValue(saved);
+            host->setProperties();
+        }
+    } restore{ rgbSupport, host, rgbSupport->getValue() };
+    for (bool rgb : { false, true }) {
+        SCOPED_TRACE(rgb);
+        rgbSupport->setValue(rgb);
+        host->setProperties();
+        const int n = hostProps().getDimension(kOfxImageEffectPropSupportedComponents);
+        EXPECT_GE(n, 2);
+        bool hasRGB = false;
+        for (int i = 0; i < n; ++i) {
+            const std::string& c = hostProps().getStringProperty(kOfxImageEffectPropSupportedComponents, i);
+            EXPECT_FALSE( c.empty() ) << i;
+            hasRGB = hasRGB || (c == kOfxImageComponentRGB);
+        }
+        EXPECT_EQ(rgb, hasRGB);
+    }
+}
+
 namespace {
 // make <dir>/<name>.ofx.bundle/Contents/MacOS/<name>.ofx (empty) and its Info.plist, and return the binary path
 std::string

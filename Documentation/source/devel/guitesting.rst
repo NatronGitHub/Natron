@@ -239,8 +239,10 @@ start, if a dialog or menu was unexpected, or if the test runs longer than ``NAT
 seconds (120 by default: the test is then killed, after printing the Python tracebacks of all
 threads). ctest gives each script 180 seconds; a script that needs longer has the line
 ``# NatronGuiTest: timeout <seconds>``, with the reason next to it, which sets both timeouts (Natron's
-30 seconds before ctest's). A crash ends Natron with the signal (ctest reports it as a failure). A
-``sys.exit(status)`` or :meth:`natron.quit(status)<NatronEngine.PyCoreApplication.quit>` in the
+30 seconds before ctest's). A script that needs an environment variable has the line
+``# NatronGuiTest: env <NAME>=<value>``, one per variable, which ctest sets for it: the value is taken
+literally (no quotes, no variable expansion) and can't contain ``;``. A crash ends Natron with the
+signal (ctest reports it as a failure). A ``sys.exit(status)`` or :meth:`natron.quit(status)<NatronEngine.PyCoreApplication.quit>` in the
 script sets the exit status. The script still runs to its end after ``natron.quit()``, and if it
 fails afterwards, the test fails. The Python output is not buffered (``PYTHONUNBUFFERED=1``).
 
@@ -393,7 +395,7 @@ The functional tests of the main panels:
 - Python panels: ``test_pypanel_keys.py`` (the keys that a docked or floating Python panel doesn't take, Escape);
 - Project: ``test_project_file.py`` (new, open, save, save as, recent files), ``test_preferences_dialog.py``,
   ``test_preferences_appearance_colors.py`` (the Appearance colours apply when they change, with one restyle of
-  the application for the changes of one pass of the event loop);
+  the application for the changes of one pass of the event loop, which restyles each widget a few times);
 - Viewer, Roto/RotoPaint and Tracker: the tests listed in `Coverage: Viewer, Roto/RotoPaint and Tracker`_ below.
   They use the helpers of ``natrontest.py`` for the named controls of the viewer: ``find_widget()``,
   ``click_widget()``, ``choose()`` (an item of a menu button), ``menu_items()`` and ``type_in_field()``.
@@ -420,6 +422,19 @@ during a test.
 .. function:: isRendering()
 
    Return ``True`` if a render is running or queued.
+
+.. function:: restartRenderTask(nodeName)
+
+   Restart the Progress panel task of the render of the node *nodeName* (its fully qualified
+   name), as its Restart button does: a finished task renders its frame range again, a paused one
+   goes on from the first frame of the task that was not rendered. Raise :class:`ValueError` if
+   the node has no task.
+
+.. function:: renderTaskMessage(nodeName)
+
+   Return the *Task* column of the Progress panel task of the render of the node *nodeName* (its
+   fully qualified name): the file that the render writes, its *Proxy File* for a render at a
+   render scale. Raise :class:`ValueError` if the node has no task.
 
 .. function:: getTimelineKeyframes()
 

@@ -32,6 +32,7 @@
 #include "Global/Macros.h"
 
 #include <atomic>
+#include <chrono>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -68,6 +69,9 @@ public:
 
     KnobDoublePtr knob;
     std::vector<std::pair<double, double> > changes;
+    // for each change, whether the handler read the knob as one at once (KnobHelper::readDimensionsAsOne()): no write
+    // of the knob was still marked while its handler ran
+    std::vector<bool> readsAsOne;
     bool throwOnChange; // the handler throws after recording the values, as a host error would
 
 protected:
@@ -81,6 +85,7 @@ protected:
     {
         if ( knob && (k == knob.get()) ) {
             changes.push_back( std::make_pair( knob->getValue(0), knob->getValue(1) ) );
+            readsAsOne.push_back( knob->readDimensionsAsOne([]() {}, std::chrono::milliseconds(20)) );
             if (throwOnChange) {
                 throw std::runtime_error("knobChanged failed");
             }
@@ -141,6 +146,9 @@ TEST(KnobDimensionsChange, QueuedDimensionsAreOneChange)
     ASSERT_EQ( 1u, holder.changes.size() );
     EXPECT_EQ( 1., holder.changes[0].first );
     EXPECT_EQ( 2., holder.changes[0].second );
+    // the queued values are set: the handler runs unmarked
+    ASSERT_EQ( 1u, holder.readsAsOne.size() );
+    EXPECT_TRUE(holder.readsAsOne[0]);
 
     holder.changes.clear();
     holder.setCanSetValue(false);

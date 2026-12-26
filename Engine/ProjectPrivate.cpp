@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <iterator> // std::size
 #include <list>
+#include <map>
 #include <set>
 #include <vector>
 #include <cassert>
@@ -53,6 +54,7 @@
 #include "Engine/NodeSerialization.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/Project.h"
+#include "Engine/ProjectLoadReport.h"
 #include "Engine/ProjectSerialization.h"
 #include "Engine/PythonObjectRef.h"
 #include "Engine/RotoLayer.h"
@@ -272,15 +274,25 @@ ProjectPrivate::reportNatron25OcioRoleChanges(const QString& projectName)
                                                       .arg( QString::fromUtf8(NATRON_APPLICATION_NAME), config, changes.join( QString::fromUtf8(", ") ),
                                                             projectName ).toStdString() );
     if ( !missing.empty() ) {
+        // the remedy of the note at the end of the load (reportOcioConfigOfLoadedProject()): the project's own
+        // configuration, unless the OCIO environment variable at startup overrides it
+        QString remedy;
+        if ( appPTR->getCurrentSettings()->getOcioEnvAtStartup().isEmpty() ) {
+            remedy = tr("set the OpenColorIO Configuration of the LUT page of the Project Settings to the config.ocio file of "
+                        "its blender folder, and save the project; then restart %1 and open the project again.");
+        } else {
+            remedy = tr("restart %1 with the OCIO environment variable, which overrides the configuration of the project, "
+                        "set to the config.ocio file of its blender folder, and open the project again.");
+        }
         Dialogs::warningDialog( "OpenColorIO",
                                 tr("The project %4 was saved by %1 2.5 or earlier under the blender OpenColorIO configuration, the "
                                    "default of these versions. These colorspaces that it used have no equivalent in the "
                                    "configuration in use (%2), and their nodes report them as missing: %3\n"
-                                   "Choose other colorspaces in these nodes, or download and unzip %5, select the config.ocio "
-                                   "file of its blender folder in the Preferences (OpenColorIO tab), restart %1, and open the "
-                                   "project again.")
+                                   "Choose other colorspaces in these nodes, or download and unzip %5, and %6")
                                 .arg( QString::fromUtf8(NATRON_APPLICATION_NAME), config, missing.join( QString::fromUtf8(", ") ), projectName,
-                                      Settings::getBlenderOcioConfigUrl() ).toStdString() );
+                                      Settings::getBlenderOcioConfigUrl(), remedy.arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) ).toStdString() );
+        // the note at the end of the load says the same (reportOcioConfigOfLoadedProject()): one warning
+        ocioConfigWarnedOfNatron25Roles = true;
     }
 }
 
@@ -297,6 +309,8 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
     // filled while the nodes are created (Project::restoreNatron25OcioColorSpace()), reported below
     natron25OcioRoles.reset();
     natron25OcioRoleChanges.clear();
+    // filled while the nodes are created (Project::noteLoadedOcioColorSpace()), read at the end of the load
+    loadedOcioColorSpaces.clear();
     // before the [OCIO] project path is set to the configuration in use, below
     natron25SavedUnderBlender = _publicInterface->isLoadingProjectOlderThan26() && isSavedUnderBlenderOcioConfig(obj);
     bool pyPlugsUpdated = false; // a PyPlug of the file has the installed version, not the saved one
@@ -409,6 +423,9 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
             // tells whether the project saves it
             natron25AlphaToColor->computeHasModifications();
         }
+
+        // the OpenColorIO configuration of the project, which its nodes read when they are made
+        _publicInterface->applyOcioConfigOfLoadedProject();
 
         /// 2) restore the timeline
         timeline->seekFrame(obj.getCurrentTime(), false, 0, eTimelineChangeReasonOtherSeek);
@@ -875,6 +892,207 @@ ProjectPrivate::showNatron25AlphaToColorIfOn()
         natron25AlphaToColor->setSecret(false);
     }
 }
+
+void
+ProjectPrivate::beginOcioConfigLoad()
+{
+    // first: a Python project raises no loading flag, and the empty value is not an edit (Project::onKnobValueChanged())
+    ocioConfigApplied = false;
+    ocioConfig->setValue( std::string() );
+    ocioConfigSavedWithProject = true;
+    ocioConfigMissingInNatron25Project = false;
+    ocioConfigWarnedOfNatron25Roles = false;
+    ocioConfigFailure.clear();
+    ocioConfigNote.clear();
+}
+
+void
+ProjectPrivate::endOcioConfigLoad()
+{
+    ocioConfigApplied = true;
+    ocioConfigSavedWithProject = true;
+    ocioConfigMissingInNatron25Project = false;
+    ocioConfigWarnedOfNatron25Roles = false;
+    ocioConfigFailure.clear();
+    ocioConfigNote.clear();
+}
+
+// Whether the project set the OpenColorIO name of str, a string parameter of node: a name other than the one that the
+// plug-in gives a new node, or one that the configuration of the node doesn't have (the plug-in shows it as text, not
+// in its menu). The plug-ins of openfx-io:
+// - follow the type of the file in the input colorspace of a reader and the output colorspace of a writer, unless the
+//   user chose it, which they record (ocioInputSpaceSet, ocioOutputSpaceSet): Natron 2.5.0 saved sRGB for a PNG file,
+//   with the declared default scene_linear, which the load restores (Node::loadKnob());
+// - make the colorspace of a new node the default of the menu of a name (kOcioNameParams), in the configuration of
+//   the node, since openfx-io's commit cbb7bcfb for the readers and writers (before, the default of the menu and of
+//   the string came from the configuration of the first description), and show the colorspace of the value in that
+//   menu; the OCIOColorSpace, OCIODisplay... plug-ins have declared no default since openfx-io's #720;
+// - have an empty menu when the configuration doesn't load: hasModifications() then compares the value with the
+//   declared default (the plug-ins hide and disable a colorspace parameter whose value is valid, which
+//   hasModificationsForSerialization() would count).
+static bool
+isOcioNameSetByProject(const Node& node,
+                       const KnobIPtr& str)
+{
+    const char* const menuName = ocioNameMenu( str->getName() );
+    const KnobIPtr menu = menuName ? node.getKnobByName(menuName) : KnobIPtr();
+    const KnobChoice* const isMenu = dynamic_cast<const KnobChoice*>( menu.get() );
+    const bool hasMenu = isMenu && (isMenu->getNumEntries() > 0);
+    if ( hasMenu && isOcioNameShownAsText(*str, *menu) ) {
+        return true;
+    }
+    const KnobIPtr userSet = node.getKnobByName( str->getName() + "Set" );
+    if ( KnobBool* const isUserSet = dynamic_cast<KnobBool*>( userSet.get() ) ) {
+        return isUserSet->getValue();
+    }
+
+    return hasMenu ? menu->hasModifications() : str->hasModifications();
+}
+
+bool
+ProjectPrivate::hasOcioNodes() const
+{
+    NodesList nodes;
+
+    _publicInterface->getNodes_recursive(nodes, true);
+    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        // an OpenColorIO node: an OpenColorIO plug-in, or a reader or writer, has its own OCIO Config File
+        if ( !(*it)->getKnobByName("ocioConfigFile") ) {
+            continue;
+        }
+        const KnobsVec& knobs = (*it)->getKnobs();
+        for (KnobsVec::const_iterator k = knobs.begin(); k != knobs.end(); ++k) {
+            // a colorspace (ocioInputSpace, ocioOutputSpace...), display, view or look that the project set, which
+            // another configuration may not have. A node that keeps the defaults takes those of the configuration it
+            // gets (isOcioNameSetByProject()). ocioConfigFile is the node's own configuration.
+            const std::string& name = (*k)->getName();
+            // OCIOLookTransform's lookChoice is a menu, the look of its Single Look mode (a modification is a menu
+            // entry that is not the default)
+            const bool lookMenu = (name == "lookChoice");
+            const bool colorParam = ( AppManager::isOCIOParamName(name) && (name != "ocioConfigFile") ) ||
+                                    (name == "display") || (name == "view") || (name == "lookCombination");
+            if ( lookMenu ? (*k)->hasModifications() :
+                 ( colorParam && dynamic_cast<KnobStringBase*>( k->get() ) && isOcioNameSetByProject(**it, *k) ) ) {
+                return true;
+            }
+        }
+    }
+
+    // a colorspace that the project loaded and that the configuration of its node doesn't have, which the plug-in then
+    // replaced by its default (Project::noteLoadedOcioColorSpace()); each configuration file is read once, without
+    // OpenColorIO: a built-in configuration (ocio://...) or an archive (.ocioz) isn't read, and its names aren't
+    // checked
+    std::map<std::string, Natron25OcioRoles::ConfigNames> configs;
+    for (const LoadedOcioColorSpace& loaded : loadedOcioColorSpaces) {
+        const NodePtr node = loaded.node.lock();
+        const KnobIPtr configFile = node ? node->getKnobByName(kOcioParamConfigFile) : KnobIPtr();
+        KnobStringBase* isString = dynamic_cast<KnobStringBase*>( configFile.get() );
+        if (!isString) {
+            continue;
+        }
+        std::string file = isString->getValue(); // as the plug-in reads it ([OCIO]/config.ocio...)
+        _publicInterface->canonicalizePath(file);
+        std::map<std::string, Natron25OcioRoles::ConfigNames>::const_iterator names = configs.find(file);
+        if ( names == configs.end() ) {
+            names = configs.emplace( file, Natron25OcioRoles::readConfigNames( QString::fromUtf8( file.c_str() ) ) ).first;
+        }
+        if ( names->second.read && !names->second.hasColorSpaceOrRole(loaded.value) ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// The note of reportOcioConfigOfLoadedProject() if the project has OpenColorIO nodes, empty if there is none to give
+QString
+ProjectPrivate::ocioConfigNoteOfLoadedProject() const
+{
+    const SettingsPtr settings = appPTR->getCurrentSettings();
+    const QString app = QString::fromUtf8(NATRON_APPLICATION_NAME);
+    const QString used = QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+    const QString usedName = used.isEmpty() ? tr("no configuration") : QString::fromUtf8( settings->ocioConfigName(used).c_str() );
+    const QString overrideEnv = settings->getOcioEnvAtStartup();
+    const std::string config = ocioConfig->getValue();
+    const QString configName = QString::fromUtf8( config.c_str() );
+    QString note;
+    if (!ocioConfigSavedWithProject) {
+        if ( used.isEmpty() || !overrideEnv.isEmpty() ) {
+            // no configuration to tell about, or the OCIO environment variable at startup, which Natron 2.5 used too,
+            // and under which a project of this version is saved without a configuration
+            return QString();
+        }
+        if (ocioConfigMissingInNatron25Project) {
+            if ( settings->isBlenderOcioConfig(used) ) {
+                // the configuration of Natron 2.5
+                return QString();
+            }
+            note = tr("This project was saved by %1 2.5 or earlier, without its OpenColorIO configuration: it now uses %2, "
+                      "the configuration of new projects, and saves it. %1 2.5 used the blender configuration by default, "
+                      "which this version doesn't bundle. If the colorspaces, displays, views or looks of its nodes are not "
+                      "found in %2, download and unzip %3, set the OpenColorIO Configuration of the LUT page of the Project "
+                      "Settings to the config.ocio file of its blender folder, and save the project; then restart %1 and open "
+                      "the project again.").arg( app, usedName, Settings::getBlenderOcioConfigUrl() );
+        } else {
+            // saved by this version while the OCIO environment variable overrode the configuration with a file outside
+            // the project's folder or a built-in one (which the project doesn't save: Project::getOcioConfigToSave()),
+            // or a script without its configuration
+            note = tr("This project was saved without its OpenColorIO configuration, by a script or while the OCIO "
+                      "environment variable overrode it with a configuration outside the folder of the project: it now "
+                      "uses %2, the configuration of new projects, and saves it. "
+                      "If the colorspaces, displays, views or looks of its nodes are not found in %2, set the OpenColorIO "
+                      "Configuration of the LUT page of the Project Settings to the configuration that the project was "
+                      "made with (for a project saved under the OCIO environment variable, the one that the variable "
+                      "gave), and save the project; then restart %1 and open the project again.").arg(app, usedName);
+        }
+    } else if ( !overrideEnv.isEmpty() ) {
+        // a render process that Natron started for the project it has open: that process gave the note
+        const bool inherited = settings->isOcioEnvAtStartupInherited();
+        if ( inherited && (appPTR->getAppType() == AppManager::eAppTypeBackgroundAutoRunLaunchedFromGui) ) {
+            return QString();
+        }
+        QString error;
+        if ( Settings::isSameOcioConfig(settings->resolveOcioConfig(config, _publicInterface, &error), overrideEnv) ) {
+            return QString();
+        }
+        // in a process that a Natron process started, such as NatronRenderer started by a Python script, the
+        // variable is the one of the first process
+        const QString remedy = inherited ?
+                               tr("Start the first %1 process (the one that started this one) without the variable to use "
+                                  "the configuration of the project.").arg(app) :
+                               tr("Start %1 without the variable to use the configuration of the project.").arg(app);
+        note = tr("This project was saved with the OpenColorIO configuration %1, but the OCIO environment variable, set "
+                  "when %2 started, overrides it: its nodes use %3, where its colorspaces, displays, views or looks may "
+                  "not be found. %4").arg(configName, app, overrideEnv, remedy);
+    } else if ( !ocioConfigFailure.isEmpty() ) {
+        note = tr("This project was saved with the OpenColorIO configuration %1, which its nodes don't use: %2\n"
+                  "They use %3, where its colorspaces, displays, views or looks may not be found.")
+               .arg(configName, ocioConfigFailure, usedName);
+    }
+    return note;
+} // ProjectPrivate::ocioConfigNoteOfLoadedProject
+
+// The note, when the project has OpenColorIO nodes and they don't use the configuration it was saved with: its
+// colorspaces, displays, views and looks may then be missing (the OpenColorIO plug-ins show a name that the
+// configuration doesn't have as text, and their render fails). The nodes are checked last: hasOcioNodes() may read
+// their configuration files.
+void
+ProjectPrivate::reportOcioConfigOfLoadedProject()
+{
+    ocioConfigNote.clear();
+    const QString note = ocioConfigNoteOfLoadedProject();
+    const bool ocioNodes = !note.isEmpty() && hasOcioNodes();
+    loadedOcioColorSpaces.clear();
+    if (!ocioNodes) {
+        return;
+    }
+    ocioConfigNote = note;
+    // a project of Natron 2.5 saved under blender whose colorspaces the configuration in use lacks got the warning of
+    // reportNatron25OcioRoleChanges(), with the same remedy and the colorspaces
+    if (!ocioConfigMissingInNatron25Project || !ocioConfigWarnedOfNatron25Roles) {
+        Dialogs::warningDialog( "OpenColorIO", note.toStdString() );
+    }
+} // ProjectPrivate::reportOcioConfigOfLoadedProject
 
 void
 ProjectPrivate::runOnProjectLoadCallback()

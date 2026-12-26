@@ -678,9 +678,11 @@ OfxEffectInstance::createOfxImageEffectInstance(OFX::Host::ImageEffect::ImageEff
     if (context == eContextWriter) {
         _imp->isOutput = true;
     }
-    if (context == eContextWriter || context == eContextReader) {
-        // Writers don't support render scale (full-resolution images are written to disk)
-        // Readers don't support render scale otherwise each mipmap level would require a file decoding
+    if (context == eContextReader) {
+        // Readers don't support render scale otherwise each mipmap level would require a file decoding.
+        // Writers are probed as the other effects are: a render to disk at a render scale (App.render(), NatronRenderer
+        // --render-scale) writes scaled images with a writer that supports it, and fails with one that doesn't. Every
+        // other render calls the actions of a writer at scale 1 (EffectInstance::supportsRenderScaleMaybe())
         setSupportsRenderScaleMaybe(eSupportsNo);
     }
 
@@ -2484,10 +2486,13 @@ OfxEffectInstance::getFrameRange(double *first,
     if (st == kOfxStatOK) {
         *first = range.min;
         *last = range.max;
-    } else if (st == kOfxStatReplyDefault) {
-        // The default, in ofxImageEffect.h: "the union of all the frame ranges of the connected non optional input
-        // clips, infinite if no non optional input clip is connected", for the General context, the only one where
-        // the action is defined: optional inputs (e.g. Mask) don't count. "In all other the host is in strict control over the
+    } else {
+        // kOfxStatReplyDefault, or a failure (kOfxStatFailed, kOfxStatErrMemory, or invalid values in outArgs, which
+        // HostSupport reports as kOfxStatFailed): the action gave no frame range, so the effect gets the default, never
+        // uninitialised values (which getFrameRange_public() would cache, and the clips would show to plug-ins).
+        // The default, in ofxImageEffect.h: "the union of all the frame ranges of the non optional input clips, -
+        // infinite if there are no non optional input clips", for the General context, the only one where the action
+        // is defined; Natron reads it as the connected ones, and optional inputs (e.g. Mask) don't count. "In all other the host is in strict control over the
         // temporal duration of the effect": there, every connected input counts, optional ones included.
         getUnionOfInputFrameRanges( (_imp->context == eContextGeneral) ? eFrameRangeInputsNotOptional : eFrameRangeInputsAll,
                                     first, last );

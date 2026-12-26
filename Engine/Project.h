@@ -227,6 +227,14 @@ public:
     bool restoreNatron25OcioColorSpace(const std::string& param, std::string* value);
 
     /**
+     * @brief While a project loads: value is the colorspace that a colorspace parameter of an OpenColorIO plug-in of
+     * node loaded (after restoreNatron25OcioColorSpace()). The plug-in replaces a name that the configuration of the
+     * node doesn't have by its default colorspace (openfx-io's GenericOCIO::fixColorspaceAtTime()), which may be the
+     * colorspace of a new node: the note at the end of the load (ProjectPrivate::hasOcioNodes()) reads these names.
+     **/
+    void noteLoadedOcioColorSpace(const NodePtr& node, const std::string& value);
+
+    /**
      * @brief While a project loads: the plug-in of one of its nodes changed knob values in its create instance action
      * (OfxEffectInstance::createOfxImageEffectInstance(), #2705), after the node got its saved values and its saved
      * age. As for the changes made once the inputs are restored (ProjectPrivate::restoreFromSerialization()), the nodes
@@ -685,6 +693,51 @@ public:
 
 
     void onOCIOConfigPathChanged(const std::string& path, bool blockevaluation);
+
+    /**
+     * @brief Makes the OpenColorIO configuration config, as the project saves it (Settings::resolveOcioConfig()), the
+     * one that the plug-ins use (Settings::setCurrentOcioConfig()). Returns false, with the reason in *reason, if it
+     * is not found, or if the OpenColorIO plug-ins of this process already use another configuration
+     * (AppManager::isOCIOConfigUsedByPlugins()). If the OCIO environment variable was set when Natron started
+     * (Settings::getOcioEnvAtStartup()), it is used instead of config, and this returns true.
+     **/
+    bool useOcioConfig(const std::string& config, QString* reason);
+
+    /**
+     * @brief The OpenColorIO configuration of a new project: the one of the preferences
+     * (Settings::getOcioConfigForNewProjects()), if the plug-ins can use it, else the one they use. None (an empty
+     * value, which the project doesn't save) if the OCIO environment variable at startup overrides it.
+     **/
+    void setOcioConfigOfNewProject();
+
+    /**
+     * @brief A loaded project uses its saved OpenColorIO configuration, before its nodes are made: called after its
+     * parameters are restored (an .ntp file), or before the first node of its script (a Python project). A project
+     * saved without one (by Natron 2.5 or earlier) gets the configuration of new projects. Once per load.
+     **/
+    void applyOcioConfigOfLoadedProject();
+
+    /**
+     * @brief The note that the last load gave about the OpenColorIO configuration of the project (it was saved with
+     * another one than its nodes use), or an empty string.
+     **/
+    QString getOcioConfigNote() const;
+
+    /**
+     * @brief The OpenColorIO configuration that a project file saved in the folder fileFolder (empty: the project's
+     * folder) saves (ocioConfigKnobToSave()), as the file parameters are saved (filePathToSave()): the project's, a
+     * file in the folder of a project path through it (such as [Project]/...), and in a copy saved elsewhere
+     * (App.saveProjectCopy()) a value through [Project] by the file it names now; or, when the project has none because
+     * the OCIO environment variable at startup overrides it, that variable only if its file is in the folder of the
+     * file, as [Project]/....
+     * Empty: the file saves no configuration.
+     **/
+    std::string getOcioConfigToSave(const std::string& fileFolder = std::string()) const;
+    KnobFilePtr getOcioConfigKnob() const;
+
+    // a new project that has no node but Viewers and was never saved: it follows the OpenColorIO configuration of the
+    // preferences
+    bool isNewAndEmpty() const;
 
 
     static std::string escapeXML(const std::string &input);

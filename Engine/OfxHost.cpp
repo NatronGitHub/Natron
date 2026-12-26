@@ -388,16 +388,27 @@ OfxHost::setProperties()
     _properties.setIntProperty(kOfxImageEffectPropSupportsMultiResolution, 1);
     _properties.setIntProperty(kOfxImageEffectPropSupportsTiles, 1);
     _properties.setIntProperty(kOfxImageEffectPropTemporalClipAccess, 1);
-    _properties.setStringProperty(kOfxImageEffectPropSupportedComponents,  kOfxImageComponentRGBA, 0);
-    _properties.setStringProperty(kOfxImageEffectPropSupportedComponents,  kOfxImageComponentAlpha, 1);
-    if ( appPTR->getCurrentSettings()->areRGBPixelComponentsSupported() ) {
-        _properties.setStringProperty(kOfxImageEffectPropSupportedComponents,  kOfxImageComponentRGB, 2);
-    }
-    _properties.setStringProperty(kOfxImageEffectPropSupportedComponents,  kFnOfxImageComponentMotionVectors, 3);
-    _properties.setStringProperty(kOfxImageEffectPropSupportedComponents,  kFnOfxImageComponentStereoDisparity, 4);
+    {
+        // each value "must be one of" the components (ofxImageEffect.h): no gap where RGB is left out (a fixed index
+        // after it made an empty string)
+        std::vector<const char*> components;
+        components.push_back(kOfxImageComponentRGBA);
+        components.push_back(kOfxImageComponentAlpha);
+        if ( appPTR->getCurrentSettings()->areRGBPixelComponentsSupported() ) {
+            components.push_back(kOfxImageComponentRGB);
+        }
+        components.push_back(kFnOfxImageComponentMotionVectors);
+        components.push_back(kFnOfxImageComponentStereoDisparity);
 #ifdef OFX_EXTENSIONS_NATRON
-    _properties.setStringProperty(kOfxImageEffectPropSupportedComponents,  kNatronOfxImageComponentXY, 5);
+        components.push_back(kNatronOfxImageComponentXY);
 #endif
+        OFX::Host::Property::String* prop = _properties.fetchStringProperty(kOfxImageEffectPropSupportedComponents);
+        assert(prop);
+        if (prop) {
+            // sets the dimension too
+            prop->setValueN( components.data(), static_cast<int>( components.size() ) );
+        }
+    }
     _properties.setStringProperty(kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthFloat, 0);
     _properties.setStringProperty(kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthShort, 1);
     _properties.setStringProperty(kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthByte, 2);
@@ -707,8 +718,10 @@ OfxHost::vmessage(const char* msgtype,
                   const char* format,
                   va_list args)
 {
-    assert(msgtype);
-    assert(format);
+    if (!msgtype || !format) {
+        // "kOfxStatFailed - if the message could not be posted for some reason" (ofxMessage.h); never dereference NULL
+        return kOfxStatFailed;
+    }
     std::string message = StrUtils::vformat(format, args);
     std::string type(msgtype);
 
@@ -917,6 +930,21 @@ OfxHost::getPluginContextAndDescribe(OFX::Host::ImageEffect::ImageEffectPlugin* 
     if (!desc) {
         throw std::runtime_error( tr("Plug-in parameters and inputs description (kOfxImageEffectActionDescribeInContext) failed in context %1.")
                                   .arg( failedContexts.join( QString::fromUtf8(", ") ) ).toStdString() );
+    }
+
+    // The OpenColorIO plug-ins (their parameters are named ocio..., such as ocioConfigFile and ocioInputSpace) read the
+    // OCIO environment variable when they describe their parameters: their menus and the default of their OCIO Config
+    // File keep that configuration in this process (see Project::useOcioConfig()). Those without such parameters
+    // (OCIOFileTransform, OCIOCDLTransform) read it through OCIO::GetCurrentConfig(), which keeps the first
+    // configuration it reads in this process.
+    bool readsOcioConfig = AppManager::isOCIOPluginID( plugin->getIdentifier() );
+    const std::map<std::string, OFX::Host::Param::Descriptor*>& params = desc->getParams();
+    for (std::map<std::string, OFX::Host::Param::Descriptor*>::const_iterator it = params.begin();
+         !readsOcioConfig && it != params.end(); ++it) {
+        readsOcioConfig = AppManager::isOCIOParamName(it->first);
+    }
+    if (readsOcioConfig) {
+        appPTR->noteOCIOConfigUsedByPlugins();
     }
 
     //Create the mask clip if needed

@@ -786,6 +786,11 @@ AnimatedParam::setInterpolationAtTime(double time,
                                       KeyframeTypeEnum interpolation,
                                       int dimension)
 {
+    // KnobHelper::setInterpolationAtTime() and moveDerivativesAtTime() also edit the curves of the GUI: main thread
+    // only (#2523)
+    if ( raiseIfNotMainThread("AnimatedParam.setInterpolationAtTime()") ) {
+        return false;
+    }
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
     if ( !hasDimension(knob, dimension) ) {
@@ -822,6 +827,9 @@ AnimatedParam::setDerivativesAtTime(double time,
                                     double right,
                                     int dimension)
 {
+    if ( raiseIfNotMainThread("AnimatedParam.setDerivativesAtTime()") ) {
+        return false;
+    }
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
     // False, not an exception, for a dimension that does not exist; int, bool and choice curves are constant
@@ -977,8 +985,11 @@ Int2DParam::get() const
         return ret;
     }
 
-    ret.x = knob->getValue(0);
-    ret.y = knob->getValue(1);
+    // all the dimensions, none half set by another thread
+    knob->readDimensionsAsOne([&]() {
+        ret.x = knob->getValue(0);
+        ret.y = knob->getValue(1);
+    });
 
     return ret;
 }
@@ -992,9 +1003,12 @@ Int3DParam::get() const
         return ret;
     }
 
-    ret.x = knob->getValue(0);
-    ret.y = knob->getValue(1);
-    ret.z = knob->getValue(2);
+    // all the dimensions, none half set by another thread
+    knob->readDimensionsAsOne([&]() {
+        ret.x = knob->getValue(0);
+        ret.y = knob->getValue(1);
+        ret.z = knob->getValue(2);
+    });
 
     return ret;
 }
@@ -1019,8 +1033,11 @@ Int2DParam::get(double frame) const
         return ret;
     }
 
-    ret.x = knob->getValueAtTime(frame, 0);
-    ret.y = knob->getValueAtTime(frame, 1);
+    // all the dimensions, none half set by another thread
+    knob->readDimensionsAsOne([&]() {
+        ret.x = knob->getValueAtTime(frame, 0);
+        ret.y = knob->getValueAtTime(frame, 1);
+    });
 
     return ret;
 }
@@ -1034,9 +1051,12 @@ Int3DParam::get(double frame) const
         return ret;
     }
 
-    ret.x = knob->getValueAtTime(frame, 0);
-    ret.y = knob->getValueAtTime(frame, 1);
-    ret.z = knob->getValueAtTime(frame, 2);
+    // all the dimensions, none half set by another thread
+    knob->readDimensionsAsOne([&]() {
+        ret.x = knob->getValueAtTime(frame, 0);
+        ret.y = knob->getValueAtTime(frame, 1);
+        ret.z = knob->getValueAtTime(frame, 2);
+    });
 
     return ret;
 }
@@ -1350,8 +1370,11 @@ Double2DParam::get() const
         return ret;
     }
 
-    ret.x = knob->getValue(0);
-    ret.y = knob->getValue(1);
+    // all the dimensions, none half set by another thread
+    knob->readDimensionsAsOne([&]() {
+        ret.x = knob->getValue(0);
+        ret.y = knob->getValue(1);
+    });
 
     return ret;
 }
@@ -1365,9 +1388,12 @@ Double3DParam::get() const
         return ret;
     }
 
-    ret.x = knob->getValue(0);
-    ret.y = knob->getValue(1);
-    ret.z = knob->getValue(2);
+    // all the dimensions, none half set by another thread
+    knob->readDimensionsAsOne([&]() {
+        ret.x = knob->getValue(0);
+        ret.y = knob->getValue(1);
+        ret.z = knob->getValue(2);
+    });
 
     return ret;
 }
@@ -1391,8 +1417,11 @@ Double2DParam::get(double frame) const
         return ret;
     }
 
-    ret.x = knob->getValueAtTime(frame, 0);
-    ret.y = knob->getValueAtTime(frame, 1);
+    // all the dimensions, none half set by another thread
+    knob->readDimensionsAsOne([&]() {
+        ret.x = knob->getValueAtTime(frame, 0);
+        ret.y = knob->getValueAtTime(frame, 1);
+    });
 
     return ret;
 }
@@ -1406,9 +1435,12 @@ Double3DParam::get(double frame) const
         return ret;
     }
 
-    ret.x = knob->getValueAtTime(frame, 0);
-    ret.y = knob->getValueAtTime(frame, 1);
-    ret.z = knob->getValueAtTime(frame, 2);
+    // all the dimensions, none half set by another thread
+    knob->readDimensionsAsOne([&]() {
+        ret.x = knob->getValueAtTime(frame, 0);
+        ret.y = knob->getValueAtTime(frame, 1);
+        ret.z = knob->getValueAtTime(frame, 2);
+    });
 
     return ret;
 }
@@ -1754,10 +1786,13 @@ ColorParam::get() const
     if (!knob) {
         return ret;
     }
-    ret.r = knob->getValue(0);
-    ret.g = knob->getValue(1);
-    ret.b = knob->getValue(2);
-    ret.a = knob->getDimension() == 4 ? knob->getValue(3) : 1.;
+    // all the dimensions, none half set by another thread
+    knob->readDimensionsAsOne([&]() {
+        ret.r = knob->getValue(0);
+        ret.g = knob->getValue(1);
+        ret.b = knob->getValue(2);
+        ret.a = knob->getDimension() == 4 ? knob->getValue(3) : 1.;
+    });
 
     return ret;
 }
@@ -1770,10 +1805,13 @@ ColorParam::get(double frame) const
     if (!knob) {
         return ret;
     }
-    ret.r = knob->getValueAtTime(frame, 0);
-    ret.g = knob->getValueAtTime(frame, 1);
-    ret.b = knob->getValueAtTime(frame, 2);
-    ret.a = knob->getDimension() == 4 ? knob->getValueAtTime(frame, 3) : 1.;
+    // all the dimensions, none half set by another thread
+    knob->readDimensionsAsOne([&]() {
+        ret.r = knob->getValueAtTime(frame, 0);
+        ret.g = knob->getValueAtTime(frame, 1);
+        ret.b = knob->getValueAtTime(frame, 2);
+        ret.a = knob->getDimension() == 4 ? knob->getValueAtTime(frame, 3) : 1.;
+    });
 
     return ret;
 }
@@ -3286,6 +3324,10 @@ ParametricParam::setCurveColor(int dimension,
                                double g,
                                double b)
 {
+    // KnobParametric::setCurveColor() tells the GUI: main thread only (#2523)
+    if ( raiseIfNotMainThread("ParametricParam.setCurveColor()") ) {
+        return;
+    }
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
     if ( !hasDimension(param, dimension) ) {
         return;

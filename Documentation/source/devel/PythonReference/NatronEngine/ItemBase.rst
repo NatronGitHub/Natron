@@ -37,6 +37,7 @@ This class gathers all common functions to both :doc:`layers<Layer>` and :doc:`b
 An item has both a *script-name* and *label*. The *script-name* uniquely identifies an item
 within a roto node, while several items can have the same *label*.
 
+The functions that edit the items raise :class:`RuntimeError` off the main thread: see :ref:`here<roto.mainThread>`.
 
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

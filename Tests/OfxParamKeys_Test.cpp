@@ -178,6 +178,33 @@ TEST_F(OfxParamKeysTest, DeleteKey)
     EXPECT_EQ( kOfxStatErrBadIndex, suite->paramDeleteKey(p, 5.) );
 }
 
+// paramDeleteKey and paramDeleteAllKeys are changes that "the plug-in itself has changed" (kOfxChangePluginEdited,
+// ofxCore.h): the host issues kOfxActionInstanceChanged "with ... a reason indicating who triggered the change"
+// (ofxParameter.rst), and a plug-in relies on the reason not to apply the side effects of a user edit. Natron
+// reported them as kOfxChangeUserEdited (#1913).
+TEST_F(OfxParamKeysTest, DeleteKeyIsPluginEdited)
+{
+    if ( skipped() ) {
+        return;
+    }
+    const OfxParameterSuiteV1* suite = NatronTestPlugin::parameterSuite();
+    OfxParamHandle p = param("doubleFrom");
+    ASSERT_TRUE(suite && p);
+    ASSERT_EQ( kOfxStatOK, suite->paramSetValueAtTime(p, 1., 0.25) );
+    ASSERT_EQ( kOfxStatOK, suite->paramSetValueAtTime(p, 5., 0.75) );
+    const std::string pluginEdited = "Params.instanceChanged.doubleFrom." kOfxChangePluginEdited;
+    const std::string userEdited = "Params.instanceChanged.doubleFrom." kOfxChangeUserEdited;
+    const int user = NatronTestPlugin::counter(userEdited);
+
+    int plugin = NatronTestPlugin::counter(pluginEdited);
+    ASSERT_EQ( kOfxStatOK, suite->paramDeleteKey(p, 5.) );
+    EXPECT_LT( plugin, NatronTestPlugin::counter(pluginEdited) ) << "paramDeleteKey";
+    plugin = NatronTestPlugin::counter(pluginEdited);
+    ASSERT_EQ( kOfxStatOK, suite->paramDeleteAllKeys(p) );
+    EXPECT_LT( plugin, NatronTestPlugin::counter(pluginEdited) ) << "paramDeleteAllKeys";
+    EXPECT_EQ( user, NatronTestPlugin::counter(userEdited) );
+}
+
 #ifdef OFX_SUPPORTS_PARAMETRIC
 TEST_F(OfxParamKeysTest, ParametricBadIndex)
 {

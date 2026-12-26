@@ -209,9 +209,10 @@ TEST(Settings, RestoreDefaultKeepsSettingsFileUntilSaved)
 }
 
 // #1261: the custom OpenColorIO configuration may be a built-in config of the plug-ins' OpenColorIO, given by its URI
-// ("ocio://default" since OpenColorIO 2.2, "ocio://studio-config-latest" since 2.3), which is not a file: it is passed
-// to the plug-ins in the OCIO environment variable. It was rejected with "No such file". (The startup check,
-// doOCIOStartupCheckIfNeeded(), which accepts it too, asks a question and is not tested here.)
+// ("ocio://default" since OpenColorIO 2.2, "ocio://studio-config-latest" since 2.3), which is not a file: it is the
+// configuration of new projects, which passes it to the plug-ins in the OCIO environment variable. It was rejected with
+// "No such file". (The startup check, doOCIOStartupCheckIfNeeded(), which accepts it too, asks a question and is not
+// tested here.)
 TEST(Settings, CustomOcioConfigAcceptsBuiltinConfigUri)
 {
     ASSERT_TRUE( appPTR );
@@ -225,32 +226,169 @@ TEST(Settings, CustomOcioConfigAcceptsBuiltinConfigUri)
     const int customIndex = config->getNumEntries() - 1; // "Custom config" is the last entry
     const int savedIndex = config->getValue();
     const std::string savedFile = customFile->getValue();
-    const bool hadEnv = qEnvironmentVariableIsSet(NATRON_OCIO_ENV_VAR_NAME);
-    const QByteArray savedEnv = qgetenv(NATRON_OCIO_ENV_VAR_NAME);
+    const QString savedEnvAtStartup = settings->getOcioEnvAtStartup();
+    const bool savedEnvAtStartupInherited = settings->isOcioEnvAtStartupInherited();
+    // the plug-ins keep the configuration of the session: the new project that the change gives doesn't change it
+    QString pluginsConfig;
+    const bool pluginsUsedConfig = appPTR->setOCIOConfigUsedByPluginsForTesting(true, QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) ),
+                                                                                &pluginsConfig);
 
-    // the OCIO environment variable overrides the preferences: unset it while the test chooses the config
-    qunsetenv(NATRON_OCIO_ENV_VAR_NAME);
+    // the OCIO environment variable at startup overrides the preferences: none while the test chooses the config
+    settings->setOcioEnvAtStartupForTesting( QString() );
     config->setValue(customIndex);
     customFile->setValue("ocio://default");
-    const QByteArray env = qgetenv(NATRON_OCIO_ENV_VAR_NAME);
+    const std::string forNewProjects = settings->getOcioConfigForNewProjects();
+    QString error;
+    const QString resolved = settings->resolveOcioConfig(forNewProjects, NULL, &error);
 
-    // restore the environment, then the preferences (which read it first)
-    if (hadEnv) {
-        qputenv(NATRON_OCIO_ENV_VAR_NAME, savedEnv);
-    } else {
-        qunsetenv(NATRON_OCIO_ENV_VAR_NAME);
-    }
+    settings->setOcioEnvAtStartupForTesting(savedEnvAtStartup, savedEnvAtStartupInherited);
     customFile->setValue(savedFile);
     config->setValue(savedIndex);
+    QString ignored;
+    appPTR->setOCIOConfigUsedByPluginsForTesting(pluginsUsedConfig, pluginsConfig, &ignored);
 
-    EXPECT_EQ( QByteArray("ocio://default"), env );
+    EXPECT_EQ( std::string("ocio://default"), forNewProjects );
+    EXPECT_EQ( QString::fromUtf8("ocio://default"), resolved ) << error.toStdString();
+}
+
+// #1261: the menu of the OpenColorIO configuration lists the configurations built into OpenColorIO, by their URIs,
+// before "Custom config", the last entry; choosing one makes it the configuration of new projects, which passes it to
+// the plug-ins as is (Natron doesn't link OpenColorIO: the plug-ins read it).
+TEST(Settings, OcioConfigMenuListsBuiltinConfigs)
+{
+    ASSERT_TRUE( appPTR );
+    SettingsPtr settings = appPTR->getCurrentSettings();
+    ASSERT_TRUE( bool(settings) );
+    ASSERT_FALSE( settings->getSaveSettings() ); // --no-settings: the changes below are not saved
+    KnobChoicePtr config = settings->getKnobByNameAndType<KnobChoice>("ocioConfig");
+    ASSERT_TRUE( bool(config) );
+    KnobFilePtr customFile = settings->getKnobByNameAndType<KnobFile>("ocioCustomConfigFile");
+    ASSERT_TRUE( bool(customFile) );
+    const std::vector<ChoiceOption> entries = config->getEntries_mt_safe();
+    const char* const uris[] = { "ocio://default", "ocio://studio-config-latest", "ocio://cg-config-latest" };
+    const char* const minOcio[] = { "OpenColorIO 2.2 or later", "OpenColorIO 2.3 or later", "OpenColorIO 2.3 or later" };
+    const std::size_t n = sizeof(uris) / sizeof(uris[0]);
+    ASSERT_GE( entries.size(), n + 1 );
+    EXPECT_EQ( std::string("Custom config"), entries.back().id );
+    for (std::size_t i = 0; i < n; ++i) {
+        const ChoiceOption& entry = entries[entries.size() - 1 - n + i];
+        EXPECT_EQ( std::string(uris[i]), entry.id );
+        EXPECT_NE( std::string::npos, entry.tooltip.find(minOcio[i]) ) << entry.tooltip;
+    }
+
+    const int savedIndex = config->getValue();
+    const QString savedEnvAtStartup = settings->getOcioEnvAtStartup();
+    const bool savedEnvAtStartupInherited = settings->isOcioEnvAtStartupInherited();
+    // the plug-ins keep the configuration of the session: the new project that the change gives doesn't change it
+    QString pluginsConfig;
+    const bool pluginsUsedConfig = appPTR->setOCIOConfigUsedByPluginsForTesting(true, QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) ),
+                                                                                &pluginsConfig);
+    // the OCIO environment variable at startup overrides the preferences: none while the test chooses the config
+    settings->setOcioEnvAtStartupForTesting( QString() );
+    std::vector<std::string> forNewProjects, resolved;
+    std::vector<bool> customFileEnabled;
+    QString errors;
+    for (std::size_t i = 0; i < n; ++i) {
+        config->setValue( (int)(entries.size() - 1 - n + i) );
+        customFileEnabled.push_back( customFile->isEnabled(0) );
+        forNewProjects.push_back( settings->getOcioConfigForNewProjects() );
+        QString error;
+        resolved.push_back( settings->resolveOcioConfig(forNewProjects.back(), NULL, &error).toStdString() );
+        errors += error;
+    }
+
+    settings->setOcioEnvAtStartupForTesting(savedEnvAtStartup, savedEnvAtStartupInherited);
+    config->setValue(savedIndex);
+    QString ignored;
+    appPTR->setOCIOConfigUsedByPluginsForTesting(pluginsUsedConfig, pluginsConfig, &ignored);
+
+    for (std::size_t i = 0; i < n; ++i) {
+        SCOPED_TRACE(uris[i]);
+        EXPECT_FALSE( customFileEnabled[i] );
+        EXPECT_EQ( std::string(uris[i]), forNewProjects[i] );
+        EXPECT_EQ( std::string(uris[i]), resolved[i] );
+    }
+    EXPECT_TRUE( errors.isEmpty() ) << errors.toStdString();
+}
+
+// #1261: the startup check (doOCIOStartupCheckIfNeeded(), on by default) offers to switch to the default natron
+// configuration when another bundled one is selected, and keeps a configuration built into OpenColorIO without asking,
+// whether it is chosen in the menu or set as the custom file. It asked at every start when an ocio:// entry of the
+// menu was selected. Without a user interface, the question is answered Yes (AppInstance::questionDialog()): a
+// configuration that the check asks about is replaced by natron.
+TEST(Settings, OcioStartupCheckKeepsBuiltinConfigs)
+{
+    ASSERT_TRUE( appPTR );
+    ASSERT_TRUE( bool( appPTR->getTopLevelInstance() ) );
+    SettingsPtr settings = appPTR->getCurrentSettings();
+    ASSERT_TRUE( bool(settings) );
+    ASSERT_FALSE( settings->getSaveSettings() ); // --no-settings: the changes below are not saved
+    ASSERT_TRUE( settings->getMissingOcioConfig().empty() ); // the check would report it instead
+    KnobChoicePtr config = settings->getKnobByNameAndType<KnobChoice>("ocioConfig");
+    ASSERT_TRUE( bool(config) );
+    KnobFilePtr customFile = settings->getKnobByNameAndType<KnobFile>("ocioCustomConfigFile");
+    ASSERT_TRUE( bool(customFile) );
+    KnobBoolPtr check = settings->getKnobByNameAndType<KnobBool>("startupCheckOCIO");
+    ASSERT_TRUE( bool(check) );
+    const std::vector<ChoiceOption> savedEntries = config->getEntries_mt_safe();
+    const int savedIndex = config->getValue();
+    const int savedDefault = config->getDefaultValue(0);
+    const bool savedCheck = check->getValue();
+    const std::string savedFile = customFile->getValue();
+    const bool savedFileEnabled = customFile->isEnabled(0);
+    QString pluginsConfig;
+    const bool pluginsUsedConfig = appPTR->setOCIOConfigUsedByPluginsForTesting(true, QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) ),
+                                                                                &pluginsConfig);
+
+    // the menu of a Natron 2.6 installation, whose default is natron
+    const std::vector<std::string> menu = { "natron", "nuke-default", "ocio://default", "ocio://studio-config-latest",
+                                            "ocio://cg-config-latest", "Custom config" };
+    std::vector<ChoiceOption> entries;
+    for (const std::string& id : menu) {
+        entries.push_back( ChoiceOption(id) );
+    }
+    config->populateChoices(entries);
+    config->setDefaultValueWithoutApplying(0);
+    check->setValue(true);
+    // what the check leaves selected, for each entry (and, for "Custom config", a built-in URI as the file)
+    std::vector<std::string> after;
+    for (std::size_t i = 0; i < menu.size(); ++i) {
+        config->setValue(0);
+        config->setValue( (int)i );
+        if (menu[i] == "Custom config") {
+            customFile->setValue("ocio://default");
+        }
+        settings->doOCIOStartupCheckIfNeeded();
+        after.push_back( config->getActiveEntry().id );
+    }
+
+    customFile->setValue(savedFile);
+    check->setValue(savedCheck);
+    config->setDefaultValueWithoutApplying(savedDefault);
+    config->populateChoices(savedEntries);
+    // a user edit: not a session-only value (the check's answer, without a user interface, is one)
+    config->setValue( savedIndex == 0 ? 1 : 0, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+    config->setValue( savedIndex, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+    customFile->setAllDimensionsEnabled(savedFileEnabled);
+    QString ignored;
+    appPTR->setOCIOConfigUsedByPluginsForTesting(pluginsUsedConfig, pluginsConfig, &ignored);
+
+    ASSERT_EQ( menu.size(), after.size() );
+    EXPECT_EQ( std::string("natron"), after[0] ); // the default: nothing to ask
+    EXPECT_EQ( std::string("natron"), after[1] ); // another bundled configuration: asked, and replaced
+    for (std::size_t i = 2; i < 5; ++i) {
+        EXPECT_EQ( menu[i], after[i] ); // built into OpenColorIO: kept without asking
+    }
+    EXPECT_EQ( std::string("Custom config"), after[5] ); // a built-in URI as the custom file: kept without asking
 }
 
 #if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
 namespace {
 // Gives the OpenColorIO configuration menu the bundled entries of a Natron 2.6 installation, with saving on, and when
-// destroyed, also after a failed ASSERT, puts back its entries, its value and the saved name it had, and turns saving
-// off (the Tests binary runs with --no-settings)
+// destroyed, also after a failed ASSERT, puts back its entries, its default, its value and active entry, the saved name
+// it had and the state of the custom file, and turns saving off (the Tests binary runs with --no-settings). The tests
+// set the menu's default to its natron entry: the default is an index, which is "Custom config" in a build without the
+// bundled configurations, such as the tests' (a reset to it would select another configuration).
 class OcioConfigMenuGuard
 {
 public:
@@ -260,8 +398,15 @@ public:
         , _knob(knob)
         , _entries( knob->getEntries_mt_safe() )
         , _value( knob->getValue() )
+        , _default( knob->getDefaultValue(0) )
+        , _customFile( settings->getKnobByNameAndType<KnobFile>("ocioCustomConfigFile") )
+        , _customFileEnabled( _customFile && _customFile->isEnabled(0) )
     {
         _settings->setSaveSettings(true);
+        // the plug-ins keep the configuration of the session: the changes of the preference don't change it for the
+        // new project
+        _pluginsUsedConfig = appPTR->setOCIOConfigUsedByPluginsForTesting(true, QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) ),
+                                                                          &_pluginsConfig);
     }
 
     OcioConfigMenuGuard(const OcioConfigMenuGuard&) = delete;
@@ -269,6 +414,7 @@ public:
 
     ~OcioConfigMenuGuard()
     {
+        _knob->setDefaultValueWithoutApplying(_default);
         _knob->populateChoices(_entries);
         // an entry of the menu: no configuration is missing any more
         {
@@ -278,7 +424,17 @@ public:
         }
         std::vector<KnobI*> knobs(1, _knob.get());
         _settings->restoreKnobsFromSettings(knobs);
+        // populateChoices() keeps the test's option as the active entry, missing, when the value stays at its index,
+        // and the custom file keeps its state
+        if ( (_value >= 0) && ( _value < (int)_entries.size() ) ) {
+            _knob->setActiveEntry(_entries[_value]);
+        }
+        if (_customFile) {
+            _customFile->setAllDimensionsEnabled(_customFileEnabled);
+        }
         _settings->setSaveSettings(false);
+        QString ignored;
+        appPTR->setOCIOConfigUsedByPluginsForTesting(_pluginsUsedConfig, _pluginsConfig, &ignored);
     }
 
 private:
@@ -286,6 +442,11 @@ private:
     KnobChoicePtr _knob;
     std::vector<ChoiceOption> _entries;
     int _value;
+    int _default;
+    KnobFilePtr _customFile;
+    bool _customFileEnabled;
+    bool _pluginsUsedConfig = false;
+    QString _pluginsConfig;
 };
 
 std::vector<ChoiceOption>
@@ -333,6 +494,7 @@ TEST(Settings, MissingSavedOcioConfigIsKeptAndReported)
     // the menu of a Natron 2.6 installation: natron is the default
     const std::vector<ChoiceOption> bundled = ocioConfigMenu({"natron", "nuke-default", "Custom config"});
     knob->populateChoices(bundled);
+    knob->setDefaultValueWithoutApplying(0);
     knob->setValue(0);
     {
         QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
@@ -457,6 +619,69 @@ TEST(Settings, MissingSavedOcioConfigIsKeptAndReported)
     EXPECT_EQ( !settings->isOcioSetByEnvironment(), settings->isMissingOcioConfigReported() );
     settings->saveSettings(knobs, false, false);
     EXPECT_EQ( QString::fromUtf8("blender"), savedOcioConfig() );
+#else
+    // On macOS and Windows the native settings are in the system's preferences, which can't be redirected
+    NatronTest::skip("needs file-based native settings (Linux, BSD)");
+#endif
+}
+
+// #1261: the menu gained the built-in configurations before "Custom config", which moved; the preferences save the
+// entry by its name, so that those of Natron 2.5 that select "Custom config" with a file load unchanged, and are saved
+// unchanged.
+TEST(Settings, Natron25CustomOcioConfigFileLoadsUnchanged)
+{
+#if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+    ASSERT_TRUE( appPTR );
+    SettingsPtr settings = appPTR->getCurrentSettings();
+    ASSERT_TRUE( bool(settings) );
+    KnobChoicePtr knob = settings->getKnobByNameAndType<KnobChoice>("ocioConfig");
+    ASSERT_TRUE( bool(knob) );
+    KnobFilePtr customFile = settings->getKnobByNameAndType<KnobFile>("ocioCustomConfigFile");
+    ASSERT_TRUE( bool(customFile) );
+
+    // the native settings are a file, in a temporary directory (see RestoreDefaultKeepsSettingsFileWithNoSettings)
+    QTemporaryDir configDir;
+    ASSERT_TRUE( configDir.isValid() );
+    QSettings::setPath( QSettings::NativeFormat, QSettings::UserScope, configDir.path() );
+    NativeSettingsPathRestorer pathRestorer;
+    const QString file = configDir.path() + QString::fromUtf8("/mine/config.ocio");
+    ASSERT_TRUE( QDir( configDir.path() ).mkpath( QString::fromUtf8("mine") ) );
+    ASSERT_TRUE( NatronTest::writeFile( file, QByteArray("ocio_profile_version: 2\n") ) );
+    const std::string savedFile = customFile->getValue();
+    const QString savedEnvAtStartup = settings->getOcioEnvAtStartup();
+    const bool savedEnvAtStartupInherited = settings->isOcioEnvAtStartupInherited();
+    OcioConfigMenuGuard menuGuard(settings, knob);
+    settings->setOcioEnvAtStartupForTesting( QString() );
+    // the menu of a Natron 2.6 installation, where "Custom config" has another index than in Natron 2.5's menu (the
+    // bundled configurations, then "Custom config")
+    knob->populateChoices( ocioConfigMenu( {"natron", "nuke-default", "ocio://default", "ocio://studio-config-latest",
+                                            "ocio://cg-config-latest", "Custom config"} ) );
+    knob->setDefaultValueWithoutApplying(0);
+    knob->setValue(0); // natron, the default
+    {
+        // saved by Natron 2.5
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        qsettings.setValue( QString::fromUtf8("ocioConfig"), QString::fromUtf8("Custom config") );
+        qsettings.setValue( QString::fromUtf8("ocioCustomConfigFile"), file );
+    }
+    std::vector<KnobI*> knobs;
+    knobs.push_back( knob.get() );
+    knobs.push_back( customFile.get() );
+    settings->restoreKnobsFromSettings(knobs);
+    EXPECT_EQ( std::string("Custom config"), knob->getActiveEntry().id );
+    EXPECT_EQ( file.toStdString(), customFile->getValue() );
+    EXPECT_TRUE( customFile->isEnabled(0) );
+    EXPECT_TRUE( settings->getMissingOcioConfig().empty() );
+    EXPECT_EQ( file.toStdString(), settings->getOcioConfigForNewProjects() );
+    settings->saveSettings(knobs, false, false);
+    EXPECT_EQ( QString::fromUtf8("Custom config"), savedOcioConfig() );
+    {
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        EXPECT_EQ( file, qsettings.value( QString::fromUtf8("ocioCustomConfigFile") ).toString() );
+    }
+
+    customFile->setValue(savedFile);
+    settings->setOcioEnvAtStartupForTesting(savedEnvAtStartup, savedEnvAtStartupInherited);
 #else
     // On macOS and Windows the native settings are in the system's preferences, which can't be redirected
     NatronTest::skip("needs file-based native settings (Linux, BSD)");
@@ -1405,6 +1630,12 @@ TEST(Settings, PreferenceStatesSurviveRestoreDefaults)
         EXPECT_EQ( st.second.first, st.first->getIsSecret() ) << st.first->getName() << " hidden";
         EXPECT_EQ( st.second.second, (st.first->getDimension() > 0) && st.first->isEnabled(0) ) << st.first->getName() << " enabled";
     }
+    // the Appearance colours can be changed only with the Custom theme, and the default theme is Dark
+    for (const char * name : {"sunken", "curveEditorBG", "linkColor"}) {
+        const KnobIPtr knob = settings->getKnobByName(name);
+        ASSERT_TRUE( bool(knob) ) << name;
+        EXPECT_FALSE( knob->isEnabled(0) ) << name << " enabled with the Dark theme after Restore Defaults";
+    }
     for (const char * name : {"useDriveLetters", "enableConsoleWindow"}) {
         const KnobIPtr knob = settings->getKnobByName(name);
         ASSERT_TRUE( bool(knob) ) << name;
@@ -1493,6 +1724,13 @@ TEST(Settings, RestoreDefaultAppearanceResetsNotifiesAndSavesTheColors)
         EXPECT_GT( notified[knob.get()], 0 ) << knob->getName() << " reset without notification";
     }
     EXPECT_FALSE( settings->isDefaultAppearanceOutdated() );
+    // the colours set (by a script, with the Dark theme) selected Custom; the default appearance is Dark's
+    KnobChoicePtr theme = settings->getKnobByNameAndType<KnobChoice>("appearanceTheme");
+    ASSERT_TRUE( bool(theme) );
+    EXPECT_EQ( 0, theme->getValue() ) << "not Dark";
+    for (const KnobColorPtr& knob : colors) {
+        EXPECT_FALSE( knob->isEnabled(0) ) << knob->getName() << " enabled with the Dark theme";
+    }
 
 #if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
     QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
@@ -1505,3 +1743,278 @@ TEST(Settings, RestoreDefaultAppearanceResetsNotifiesAndSavesTheColors)
     }
 #endif
 }
+
+namespace {
+// the entries of Preferences > Appearance > Theme
+const int kThemeDark = 0, kThemeLight = 1, kThemeSystem = 2, kThemeCustom = 3;
+
+// Puts the default colours and theme back when destroyed, also after a failed ASSERT
+class DefaultAppearanceRestorer
+{
+public:
+    explicit DefaultAppearanceRestorer(const SettingsPtr& settings)
+        : _settings(settings)
+    {
+    }
+
+    DefaultAppearanceRestorer(const DefaultAppearanceRestorer&) = delete;
+    DefaultAppearanceRestorer& operator=(const DefaultAppearanceRestorer&) = delete;
+
+    ~DefaultAppearanceRestorer()
+    {
+        // Dark and the default colours (not saved: saving is off in the tests)
+        _settings->restoreDefaultAppearance();
+        _settings->applySystemColorScheme(SystemColorScheme::Unknown);
+    }
+
+private:
+    SettingsPtr _settings;
+};
+// the red of the Sunken colour, as the interface uses it
+double
+sunkenRed(const SettingsPtr& settings)
+{
+    double r, g, b;
+    settings->getSunkenColor(&r, &g, &b);
+
+    return r;
+}
+
+double
+linkRed(const SettingsPtr& settings)
+{
+    double r, g, b;
+    settings->getLinkColor(&r, &g, &b);
+
+    return r;
+}
+
+} // anonymous namespace
+
+// Preferences > Appearance > Theme: Dark and Light use the colours shipped with Natron, Custom those of the Appearance
+// pages, which can be changed only with Custom and keep their values with the other themes (nothing is lost).
+TEST(Settings, ThemeUsesItsColorsAndKeepsTheCustomOnes)
+{
+    ASSERT_TRUE( appPTR );
+    SettingsPtr settings = appPTR->getCurrentSettings();
+    ASSERT_TRUE( bool(settings) );
+    KnobChoicePtr theme = settings->getKnobByNameAndType<KnobChoice>("appearanceTheme");
+    KnobColorPtr sunken = settings->getKnobByNameAndType<KnobColor>("sunken");
+    KnobColorPtr link = settings->getKnobByNameAndType<KnobColor>("linkColor");
+    ASSERT_TRUE( theme && sunken && link );
+    DefaultAppearanceRestorer restorer(settings);
+
+    // --no-settings: Dark, the default colours, which can't be changed
+    EXPECT_EQ( kThemeDark, theme->getValue() );
+    EXPECT_FALSE( settings->isLightAppearance() );
+    EXPECT_EQ( sunken->getDefaultValue(0), sunkenRed(settings) );
+    EXPECT_FALSE( sunken->isEnabled(0) );
+
+    // Custom starts from the stored colours (the default ones), which can now be changed
+    theme->setValue(kThemeCustom);
+    EXPECT_TRUE( sunken->isEnabled(0) );
+    EXPECT_TRUE( link->isEnabled(0) );
+    EXPECT_EQ( sunken->getDefaultValue(0), sunkenRed(settings) );
+    ignore_result( sunken->setValue(0.5, ViewSpec::all(), 0) );
+    ignore_result( link->setValue(0.25, ViewSpec::all(), 0) );
+    EXPECT_EQ( kThemeCustom, theme->getValue() );
+    EXPECT_EQ( 0.5, sunkenRed(settings) );
+    EXPECT_EQ( 0.25, linkRed(settings) );
+
+    std::map<KnobI*, int> notified;
+    QMetaObject::Connection connection = QObject::connect( settings.get(), &Settings::settingChanged,
+                                                           [&notified](KnobI* knob) { ++notified[knob]; } );
+    // Light: its colours (the link's is the same in both themes: the default), the stored ones kept and disabled
+    theme->setValue(kThemeLight);
+    EXPECT_EQ( 1, notified[theme.get()] );
+    EXPECT_EQ( 0, notified[sunken.get()] ) << "choosing a theme changed a stored colour";
+    EXPECT_TRUE( settings->isLightAppearance() );
+    EXPECT_EQ( 0.75, sunkenRed(settings) );
+    EXPECT_EQ( link->getDefaultValue(0), linkRed(settings) );
+    EXPECT_EQ( 0.5, sunken->getValue(0) );
+    EXPECT_EQ( 0.25, link->getValue(0) );
+    EXPECT_FALSE( sunken->isEnabled(0) );
+    EXPECT_FALSE( link->isEnabled(0) );
+
+    // Dark: the default colours
+    theme->setValue(kThemeDark);
+    QObject::disconnect(connection);
+    EXPECT_FALSE( settings->isLightAppearance() );
+    EXPECT_EQ( sunken->getDefaultValue(0), sunkenRed(settings) );
+    EXPECT_EQ( 0.5, sunken->getValue(0) );
+
+    // Custom again: the stored colours
+    theme->setValue(kThemeCustom);
+    EXPECT_EQ( 0.5, sunkenRed(settings) );
+    EXPECT_EQ( 0.25, linkRed(settings) );
+}
+
+// A colour set while the theme is Dark, Light or System (by a script: the Preferences window shows it disabled)
+// selects Custom, which then has the stored colours with that one: one theme change for several colours set in a row,
+// whatever the dimension set. Restoring a default value or reading the settings file doesn't select Custom.
+TEST(Settings, ColorSetWithAThemeSelectsCustom)
+{
+    ASSERT_TRUE( appPTR );
+    SettingsPtr settings = appPTR->getCurrentSettings();
+    ASSERT_TRUE( bool(settings) );
+    KnobChoicePtr theme = settings->getKnobByNameAndType<KnobChoice>("appearanceTheme");
+    KnobColorPtr sunken = settings->getKnobByNameAndType<KnobColor>("sunken");
+    KnobColorPtr base = settings->getKnobByNameAndType<KnobColor>("base");
+    ASSERT_TRUE( theme && sunken && base );
+    DefaultAppearanceRestorer restorer(settings);
+
+    for (int chosen : {kThemeDark, kThemeLight, kThemeSystem}) {
+        theme->setValue(kThemeCustom);
+        settings->restoreDefaultAppearance(); // Dark and the default colours
+        settings->applySystemColorScheme(SystemColorScheme::Light);
+        theme->setValue(kThemeCustom);
+        ignore_result( sunken->setValue(0.125, ViewSpec::all(), 1) );
+        theme->setValue(chosen);
+        // a default restored: the theme stays
+        sunken->resetToDefaultValue(1);
+        EXPECT_EQ( chosen, theme->getValue() ) << chosen;
+        EXPECT_EQ( sunken->getDefaultValue(1), sunken->getValue(1) ) << chosen;
+
+        std::map<KnobI*, int> notified;
+        QMetaObject::Connection connection = QObject::connect( settings.get(), &Settings::settingChanged,
+                                                               [&notified](KnobI* knob) { ++notified[knob]; } );
+        ignore_result( sunken->setValue(0.5, ViewSpec::all(), 1) ); // green
+        ignore_result( base->setValue(0.25, ViewSpec::all(), 0) );
+        ignore_result( base->setValue(0.375, ViewSpec::all(), 2) );
+        QObject::disconnect(connection);
+        EXPECT_EQ( kThemeCustom, theme->getValue() ) << chosen;
+        EXPECT_EQ( 1, notified[theme.get()] ) << chosen;
+        EXPECT_TRUE( sunken->isEnabled(0) ) << chosen;
+        double r, g, b;
+        settings->getSunkenColor(&r, &g, &b);
+        EXPECT_EQ( sunken->getDefaultValue(0), r ) << chosen << ": Custom starts from the stored colours";
+        EXPECT_EQ( 0.5, g ) << chosen;
+        settings->getBaseColor(&r, &g, &b);
+        EXPECT_EQ( 0.25, r ) << chosen;
+        EXPECT_EQ( base->getDefaultValue(1), g ) << chosen;
+        EXPECT_EQ( 0.375, b ) << chosen;
+    }
+}
+
+// The System theme uses the colours of the Dark or the Light theme as the operating system is in dark or light mode,
+// also when the mode changes while Natron runs; when the system doesn't tell (Unknown), those of the Dark theme.
+// Custom doesn't follow the system.
+TEST(Settings, SystemThemeFollowsTheSystemColorScheme)
+{
+    ASSERT_TRUE( appPTR );
+    SettingsPtr settings = appPTR->getCurrentSettings();
+    ASSERT_TRUE( bool(settings) );
+    KnobChoicePtr theme = settings->getKnobByNameAndType<KnobChoice>("appearanceTheme");
+    KnobColorPtr sunken = settings->getKnobByNameAndType<KnobColor>("sunken");
+    ASSERT_TRUE( theme && sunken );
+    DefaultAppearanceRestorer restorer(settings);
+
+    const double dark = sunken->getDefaultValue(0), light = 0.75;
+    settings->applySystemColorScheme(SystemColorScheme::Light);
+    EXPECT_EQ( dark, sunkenRed(settings) ) << "the scheme changed the colours of the Dark theme";
+    theme->setValue(kThemeSystem);
+    EXPECT_FALSE( sunken->isEnabled(0) );
+
+    struct Case { SystemColorScheme scheme; const char* name; bool isLight; };
+    const Case cases[] = {
+        { SystemColorScheme::Light, "Light", true },
+        { SystemColorScheme::Dark, "Dark", false },
+        { SystemColorScheme::Light, "Light", true },
+        { SystemColorScheme::Unknown, "Unknown", false },
+    };
+    for (const Case& c : cases) {
+        settings->applySystemColorScheme(c.scheme);
+        EXPECT_EQ( kThemeSystem, theme->getValue() ) << c.name;
+        EXPECT_EQ( c.isLight, settings->isLightAppearance() ) << c.name;
+        EXPECT_EQ( c.isLight ? light : dark, sunkenRed(settings) ) << c.name;
+    }
+
+    // Custom: the stored colours, whatever the system's scheme
+    theme->setValue(kThemeCustom);
+    ignore_result( sunken->setValue(0.5, ViewSpec::all(), 0) );
+    settings->applySystemColorScheme(SystemColorScheme::Dark);
+    EXPECT_EQ( 0.5, sunkenRed(settings) );
+    settings->applySystemColorScheme(SystemColorScheme::Light);
+    EXPECT_EQ( 0.5, sunkenRed(settings) );
+    EXPECT_EQ( kThemeCustom, theme->getValue() );
+}
+
+#if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+// A settings file of Natron 2.5 has no theme: it opens with the Dark theme when its colours are the default ones, and
+// with Custom, its colours, when they are not. A file with a theme opens with it (System: that of the system's mode),
+// and its colours are kept.
+TEST(Settings, Natron25SettingsOpenWithTheDarkTheme)
+{
+    ASSERT_TRUE( appPTR );
+    SettingsPtr settings = appPTR->getCurrentSettings();
+    ASSERT_TRUE( bool(settings) );
+    KnobChoicePtr theme = settings->getKnobByNameAndType<KnobChoice>("appearanceTheme");
+    KnobColorPtr sunken = settings->getKnobByNameAndType<KnobColor>("sunken");
+    ASSERT_TRUE( theme && sunken );
+    DefaultAppearanceRestorer restorer(settings);
+
+    // the settings file in a temporary directory (see RestoreDefaultKeepsSettingsFileWithNoSettings)
+    QTemporaryDir configDir;
+    ASSERT_TRUE( configDir.isValid() );
+    QSettings::setPath( QSettings::NativeFormat, QSettings::UserScope, configDir.path() );
+    NativeSettingsPathRestorer pathRestorer;
+    std::vector<KnobI*> knobs(1, theme.get());
+    for (const KnobIPtr& knob : settings->getKnobs()) {
+        if ( dynamic_cast<KnobColor*>( knob.get() ) ) {
+            knobs.push_back( knob.get() );
+        }
+    }
+    const QString sunkenRedKey = QString::fromStdString( sunken->getName() + "." + sunken->getDimensionName(0) );
+    {
+        // the default colours, as Natron 2.5 saved them, and no theme
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        for (int j = 0; j < 3; ++j) {
+            qsettings.setValue( QString::fromStdString( sunken->getName() + "." + sunken->getDimensionName(j) ), sunken->getDefaultValue(j) );
+        }
+    }
+    // at startup, the preferences have their default values, then the file's (a light system changes nothing)
+    settings->restoreKnobsFromSettings(knobs);
+    settings->restoreAppearanceTheme(SystemColorScheme::Light);
+    EXPECT_EQ( kThemeDark, theme->getValue() );
+    EXPECT_EQ( sunken->getDefaultValue(0), sunkenRed(settings) );
+    EXPECT_FALSE( sunken->isEnabled(0) );
+
+    // colours of its own: Custom, with them
+    {
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        qsettings.setValue(sunkenRedKey, 0.5);
+    }
+    settings->restoreKnobsFromSettings(knobs);
+    settings->restoreAppearanceTheme(SystemColorScheme::Light);
+    EXPECT_EQ( 0.5, sunken->getValue(0) );
+    EXPECT_EQ( kThemeCustom, theme->getValue() );
+    EXPECT_EQ( 0.5, sunkenRed(settings) );
+    EXPECT_TRUE( sunken->isEnabled(0) );
+
+    // a file of this version, with the Light theme and colours of its own: Light, the colours kept, unused (reading the
+    // file doesn't select Custom)
+    theme->setValue(kThemeDark);
+    {
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        qsettings.setValue( QString::fromStdString( theme->getName() ), QString::fromUtf8("light") );
+        qsettings.setValue(sunkenRedKey, 0.25);
+    }
+    settings->restoreKnobsFromSettings(knobs);
+    settings->restoreAppearanceTheme(SystemColorScheme::Dark);
+    EXPECT_EQ( kThemeLight, theme->getValue() );
+    EXPECT_EQ( 0.25, sunken->getValue(0) );
+    EXPECT_EQ( 0.75, sunkenRed(settings) );
+    EXPECT_FALSE( sunken->isEnabled(0) );
+
+    // ... with the System theme, at startup on a system in light mode: the colours of the Light theme
+    {
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        qsettings.setValue( QString::fromStdString( theme->getName() ), QString::fromUtf8("system") );
+    }
+    settings->restoreKnobsFromSettings(knobs);
+    settings->restoreAppearanceTheme(SystemColorScheme::Light);
+    EXPECT_EQ( kThemeSystem, theme->getValue() );
+    EXPECT_EQ( 0.75, sunkenRed(settings) );
+    EXPECT_TRUE( settings->isLightAppearance() );
+}
+#endif

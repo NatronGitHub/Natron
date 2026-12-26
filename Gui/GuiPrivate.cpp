@@ -251,6 +251,8 @@ GuiPrivate::GuiPrivate(const GuiAppInstancePtr& app,
     , keyUpEventHasVisitedFocusWidget(false)
     , applicationConsoleVisible(true)
 {
+    // the plug-in buttons get the icons of the theme in use when they are created (Gui::findOrCreateToolButton())
+    _lightToolButtonIcons = appPTR->getCurrentSettings()->isLightAppearance();
 }
 
 void

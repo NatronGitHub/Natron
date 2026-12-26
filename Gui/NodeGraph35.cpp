@@ -86,8 +86,10 @@ NodeGraph::getFullSceneScreenShot()
     // Render the scene in an image with the same aspect ratio  as the scene rect
     QImage renderImage(sceneSize, QImage::Format_ARGB32_Premultiplied);
 
-    // Fill the background
-    renderImage.fill( QColor(71, 71, 71, 255) );
+    // Fill the background: dark grey, light grey in a light theme, with a darker highlight and an orange border there
+    const bool light = appPTR->getCurrentSettings()->isLightAppearance();
+    const QColor navigatorBackground = light ? QColor(200, 200, 200, 255) : QColor(71, 71, 71, 255);
+    renderImage.fill(navigatorBackground);
 
     // Offset the visible rect corner as an offset relative to the scene rect corner
     viewRect.setX( viewRect.x() - sceneR.x() );
@@ -116,12 +118,12 @@ NodeGraph::getFullSceneScreenShot()
     scene()->addItem(_imp->_cacheSizeText);
 
     // Fill the highlight with a semi transparent whitish grey
-    painter.fillRect( viewRect_navCoordinates, QColor(200, 200, 200, 100) );
+    painter.fillRect( viewRect_navCoordinates, light ? QColor(0, 0, 0, 40) : QColor(200, 200, 200, 100) );
 
     // Draw a border surrounding the
     QPen p;
     p.setWidth(2);
-    p.setBrush(Qt::yellow);
+    p.setBrush( light ? QColor(243, 137, 0) : QColor(Qt::yellow) );
     painter.setPen(p);
     // Make sure the border is visible
     viewRect_navCoordinates.adjust(2, 2, -2, -2);
@@ -129,7 +131,7 @@ NodeGraph::getFullSceneScreenShot()
 
     // Now make an image of the requested size of the navigator and center the render image into it
     QImage img(navWidth, navHeight, QImage::Format_ARGB32_Premultiplied);
-    img.fill( QColor(71, 71, 71, 255) );
+    img.fill(navigatorBackground);
 
     int xOffset = ( img.width() - renderImage.width() ) / 2;
     int yOffset = ( img.height() - renderImage.height() ) / 2;
@@ -266,6 +268,11 @@ NodeGraph::updateCacheSizeText()
     QString newText = tr("Memory cache: %1 / Disk cache: %2").arg(cacheSizeStr).arg(diskCacheSizeStr);
     if (newText != oldText) {
         _imp->_cacheSizeText->setText(newText);
+    }
+    // light grey on the node graph, dark grey in a light theme (on its light background)
+    const QColor textColor = appPTR->getCurrentSettings()->isLightAppearance() ? QColor(55, 55, 55) : QColor(200, 200, 200);
+    if (_imp->_cacheSizeText->brush().color() != textColor) {
+        _imp->_cacheSizeText->setBrush(textColor);
     }
 }
 

@@ -50,6 +50,7 @@
 #include "Engine/Node.h"
 #include "Engine/Project.h"
 #include "Engine/ReadNode.h"
+#include "Engine/Settings.h"
 #include "Engine/WriteNode.h"
 
 #include "TestUtils.h"
@@ -164,6 +165,8 @@ const char* const kRewritten[] = {
 };
 const char kReport[] = "saved as roles of its";
 const char kWarning[] = "have no equivalent in the configuration in use";
+// the note of a project saved without its configuration (ProjectPrivate::reportOcioConfigOfLoadedProject())
+const char kNoConfigNote[] = "or earlier, without its OpenColorIO configuration";
 
 bool
 havePlugins()
@@ -254,6 +257,16 @@ expectRewritten(const ProjectPtr& project,
     EXPECT_NE( std::string::npos, text.find("OcioRoles-2.") ) << text;
     EXPECT_NE( std::string::npos, text.find("OpenColorIO-Configs-blender-") ) << text;
     EXPECT_NE( std::string::npos, text.find("restart") ) << text;
+    // the only warning: the note about a project of Natron 2.5 without its configuration, which says the same, is
+    // kept but not shown. Its remedy is the project's own configuration (ProjectOcioConfig), or, when the OCIO
+    // environment variable at startup overrides it (and there is no note), that variable.
+    EXPECT_EQ( std::string::npos, output.find(kNoConfigNote) ) << output;
+    if ( appPTR->getCurrentSettings()->getOcioEnvAtStartup().isEmpty() ) {
+        EXPECT_NE( std::string::npos, text.find("of the LUT page of the Project Settings") ) << text;
+        EXPECT_NE( std::string::npos, project->getOcioConfigNote().toStdString().find(kNoConfigNote) ) << project->getOcioConfigNote().toStdString();
+    } else {
+        EXPECT_NE( std::string::npos, text.find("with the OCIO environment variable") ) << text;
+    }
 }
 
 void

@@ -185,6 +185,7 @@ public:
 
     ///a vector of all the toolbuttons
     std::vector<ToolButton* > _toolButtons;
+    bool _lightToolButtonIcons = false; // the plug-in buttons have the icons of a light theme (set by the constructor)
 
     ///holds the properties dock
     PropertiesBinWrapper *_propertiesBin;

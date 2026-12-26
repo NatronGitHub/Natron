@@ -29,6 +29,14 @@ newer OFX API version. Natron advertises OFX API 1.5
    1.0, kOfxParamPropInteractMinimumSize 10,10 and
    kOfxImageEffectPluginPropHostFrameThreading 1); Natron keeps the defaults
    of 1.5.1.
+   A second audit of every host statement of the 1.5.1 spec, of Natron at
+   a1f1f018db (2026-12-25) with HostSupport at 005dec73, found that the rows
+   of core G6, M1 and M3, parameters S8, S13, S14, L7, R5, R9 and R11, and
+   image effects 1.12, 3.11, 3.15, 4.11, 4.12, 5.7, 5.10, 7.6, 7.8 and 7.9
+   were stale or missed a deviation. Those rows now describe the code after
+   the fixes that followed that audit, where the deviation was fixed, and the
+   code as it was, where only the row was corrected; they were checked
+   against that code.
 
    Verdict counts per area, over the table rows. A row with a mixed verdict is
    counted by its first word. The image-effect page has one row without a
@@ -57,16 +65,16 @@ newer OFX API version. Natron advertises OFX API 1.5
         - 0
       * - :ref:`Parameters <ofx-host-conformance-params>`
         - 105
-        - 97
+        - 98
         - 6
         - 0
         - 0
         - 0
-        - 2
+        - 1
       * - :ref:`Image effects <ofx-host-conformance-imageeffect>`
         - 111
-        - 94
-        - 12
+        - 92
+        - 14
         - 2
         - 0
         - 2
@@ -81,12 +89,12 @@ newer OFX API version. Natron advertises OFX API 1.5
         - 0
       * - **Total**
         - 387
-        - 341
-        - 29
+        - 340
+        - 31
         - 2
         - 0
         - 12
-        - 2
+        - 1
 
 .. toctree::
     :maxdepth: 1

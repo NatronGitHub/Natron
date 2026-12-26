@@ -23,6 +23,9 @@
 // (EffectInstance::getFrameRange()).
 // net.natron.test.FrameRange30to40 (Tests/OfxFrameRange_Test.cpp, #3010): the same generator, with the time domain
 // 30..40 and no counters, to tell two inputs' frame ranges apart.
+// net.natron.test.FrameRangeFailed (Tests/OfxFrameRange_Test.cpp, #1913): the same generator, whose
+// kOfxImageEffectActionGetTimeDomain returns kOfxStatFailed ("kOfxStatFailed" is one of its documented return
+// codes, ofxImageEffect.h): the host must then use the default frame range.
 
 #include <cstring>
 #include <limits>
@@ -43,6 +46,7 @@ OfxStatus
 frameRangePluginMain(double first,
                      double last,
                      bool counted,
+                     OfxStatus timeDomainStatus,
                      const char* action,
                      const void* handle,
                      OfxPropertySetHandle inArgs,
@@ -65,7 +69,8 @@ frameRangePluginMain(double first,
         if (stat != kOfxStatOK) {
             return stat;
         }
-        gPropSuite->propSetString(props, kOfxPropLabel, 0, counted ? "FrameRange" : "FrameRange30to40");
+        gPropSuite->propSetString(props, kOfxPropLabel, 0,
+                                  counted ? "FrameRange" : (timeDomainStatus == kOfxStatOK) ? "FrameRange30to40" : "FrameRangeFailed");
         gPropSuite->propSetString(props, kOfxImageEffectPluginPropGrouping, 0, "Other/Test");
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextGenerator);
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat);
@@ -98,6 +103,9 @@ frameRangePluginMain(double first,
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxImageEffectActionGetTimeDomain) == 0) {
+        if (timeDomainStatus != kOfxStatOK) {
+            return timeDomainStatus;
+        }
         double range[2] = { first, last };
         gPropSuite->propSetDoubleN(outArgs, kOfxImageEffectPropFrameRange, 2, range);
 
@@ -116,7 +124,7 @@ frameRangeMain(const char* action,
                OfxPropertySetHandle inArgs,
                OfxPropertySetHandle outArgs)
 {
-    return frameRangePluginMain(10., 20., true, action, handle, inArgs, outArgs);
+    return frameRangePluginMain(10., 20., true, kOfxStatOK, action, handle, inArgs, outArgs);
 }
 
 OfxStatus
@@ -125,7 +133,16 @@ frameRange30to40Main(const char* action,
                      OfxPropertySetHandle inArgs,
                      OfxPropertySetHandle outArgs)
 {
-    return frameRangePluginMain(30., 40., false, action, handle, inArgs, outArgs);
+    return frameRangePluginMain(30., 40., false, kOfxStatOK, action, handle, inArgs, outArgs);
+}
+
+OfxStatus
+frameRangeFailedMain(const char* action,
+                     const void* handle,
+                     OfxPropertySetHandle inArgs,
+                     OfxPropertySetHandle outArgs)
+{
+    return frameRangePluginMain(30., 40., false, kOfxStatFailed, action, handle, inArgs, outArgs);
 }
 
 void
@@ -137,8 +154,9 @@ setHost(OfxHost* host)
 OfxPlugin gPlugins[] = {
     { kOfxImageEffectPluginApi, 1, "net.natron.test.FrameRange", 1, 0, setHost, frameRangeMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.FrameRange30to40", 1, 0, setHost, frameRange30to40Main },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.FrameRangeFailed", 1, 0, setHost, frameRangeFailedMain },
 };
 NatronTestPluginRegistrar gRegistrars[] = {
-    NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]),
+    NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]), NatronTestPluginRegistrar(&gPlugins[2]),
 };
 } // anonymous namespace

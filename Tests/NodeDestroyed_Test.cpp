@@ -39,12 +39,14 @@
 
 #include <QCoreApplication>
 #include <QEvent>
+#include <QTemporaryDir>
 
 #include <ofxGPURender.h>
 
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/ImagePlaneDesc.h"
 #include "Engine/GPURender.h"
@@ -54,6 +56,7 @@
 #include "Engine/ParallelRenderArgs.h"
 #include "Engine/Project.h"
 #include "Engine/TimeLine.h"
+#include "Engine/WriteNode.h"
 
 #include "OfxTestPlugin.h"
 
@@ -257,4 +260,87 @@ TEST(NodeDestroyed, ProjectCloseEndsADeferredDestructionOfAGroup)
     EXPECT_TRUE( weakInner.expired() ) << "the node in the group is still alive";
     // a signal that the watcher queued meanwhile went with the group
     QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+}
+
+// In background mode (NatronRenderer), a destruction that doesn't block, deferred only because the node processes, is
+// done at once: no event loop would deliver the signal of the watcher that ends it. Effect.destroy() just after
+// app.render() deferred the destruction of each Write (its scheduler thread is still there after the render): the Write
+// stayed in the project, and its watcher thread ran, until the project closed at exit, where the eight Writes of
+// headless.roto_shape_after_render raced its close (#2623). A Write is a group that renders with its own engine, with its
+// writer inside: the third case; the first two are an output alone and an output inside a group that doesn't render.
+TEST(NodeDestroyed, DestroyAfterARenderInBackgroundIsImmediate)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    ASSERT_TRUE( appPTR->isBackground() );
+    const NatronTest::SmallProjectScope smallProject("NodeDestroyed");
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    enum class Case
+    {
+        eOutput,
+        eOutputInGroup,
+        eWrite
+    };
+    for ( Case c : { Case::eOutput, Case::eOutputInGroup, Case::eWrite } ) {
+        SCOPED_TRACE(c == Case::eOutput ? "an output" : c == Case::eOutputInGroup ? "an output in a group" : "a Write");
+        if ( (c == Case::eWrite) && !NatronTest::isPluginAvailable(PLUGINID_OFX_WRITEOIIO) ) {
+            NatronTest::skipPart("the Write case: plug-in " PLUGINID_OFX_WRITEOIIO " not found (needs openfx-io in OFX_PLUGIN_PATH)");
+            continue;
+        }
+        NodePtr groupNode;
+        NodeCollectionPtr collection = project;
+        if (c == Case::eOutputInGroup) {
+            groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, project, NatronTest::GroupInitialNodes::eNone);
+            ASSERT_TRUE( bool(groupNode) );
+            collection = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+            ASSERT_TRUE( bool(collection) );
+        }
+        NodePtr generator = NatronTest::createNode(kNatronTestPluginGenerator, collection);
+        NodePtr output;
+        NodePtr inner; // the node inside the destroyed one, if any
+        if (c == Case::eWrite) {
+            CreateNodeArgs args( PLUGINID_NATRON_WRITE, project );
+            args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+            args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+            args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+            args.addParamDefaultValue<std::string>( kOfxImageEffectFileParamName, tmpDir.path().toStdString() + "/out.####.exr" );
+            output = appPTR->getTopLevelInstance()->createNode(args);
+            ASSERT_TRUE( bool(output) );
+            WriteNode* write = dynamic_cast<WriteNode*>( output->getEffectInstance().get() );
+            ASSERT_TRUE(write != NULL);
+            inner = write->getEmbeddedWriter();
+            ASSERT_TRUE( bool(inner) );
+        } else {
+            output = NatronTest::createNode(PLUGINID_NATRON_DISKCACHE, collection);
+        }
+        ASSERT_TRUE( generator && output );
+        ASSERT_TRUE( NodeCollection::connectNodes(0, generator, output) );
+        NatronTestPlugin::renderSequence(output, 1, 1);
+        ASSERT_FALSE( output->areAllProcessingThreadsQuit() ) << "nothing processes after the render: the destruction isn't deferred";
+
+        // what Effect.destroy() does
+        NodePtr destroyed = (c == Case::eOutputInGroup) ? groupNode : output;
+        if (c == Case::eOutputInGroup) {
+            inner = output;
+        }
+        const std::weak_ptr<Node> weakDestroyed = destroyed;
+        const std::weak_ptr<Node> weakInner = inner;
+        destroyed->destroyNode(false /*blockingDestroy*/, false /*autoReconnect*/);
+        EXPECT_FALSE( destroyed->getEffectInstance() ) << "the destruction was deferred";
+        EXPECT_FALSE( isInProject(project, destroyed) );
+        if (c != Case::eOutputInGroup) {
+            generator->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+        }
+        destroyed.reset();
+        generator.reset();
+        output.reset();
+        inner.reset();
+        groupNode.reset();
+        collection.reset();
+        EXPECT_TRUE( weakDestroyed.expired() ) << "the node and its watcher still hold each other";
+        EXPECT_TRUE( weakInner.expired() ) << "the node inside is still alive";
+    }
 }

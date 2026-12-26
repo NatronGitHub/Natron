@@ -277,7 +277,8 @@ deleteKey(const KnobIPtr& knob,
         return kOfxStatErrBadIndex;
     }
     for (int i = startDim; i < endDim; ++i) {
-        knob->deleteValueAtTime(eCurveChangeReasonInternal, time, ViewSpec::all(), i, false);
+        // reported to the plug-in as kOfxChangePluginEdited, as paramCopy()
+        knob->deleteValueAtTimeFromPlugin(time, ViewSpec::all(), i);
     }
 
     return kOfxStatOK;
@@ -297,7 +298,7 @@ deleteAllKeys(const KnobIPtr& knob,
     }
     assert(startDim < endDim && startDim >= 0);
     for (int i = startDim; i < endDim; ++i) {
-        knob->removeAnimation(ViewSpec::all(), i);
+        knob->removeAnimationFromPlugin(ViewSpec::all(), i);
     }
 
     return kOfxStatOK;
@@ -2566,10 +2567,13 @@ OfxRGBAInstance::get(double & r,
 {
     KnobColorPtr color = _knob.lock();
 
-    r = color->getValue(0);
-    g = color->getValue(1);
-    b = color->getValue(2);
-    a = color->getValue(3);
+    // all the dimensions, none half set by another thread
+    color->readDimensionsAsOne([&]() {
+        r = color->getValue(0);
+        g = color->getValue(1);
+        b = color->getValue(2);
+        a = color->getValue(3);
+    });
 
     return kOfxStatOK;
 }
@@ -2583,10 +2587,13 @@ OfxRGBAInstance::get(OfxTime time,
 {
     KnobColorPtr color = _knob.lock();
 
-    r = color->getValueAtTime( time, 0, ViewSpec::current() );
-    g = color->getValueAtTime( time, 1, ViewSpec::current() );
-    b = color->getValueAtTime( time, 2, ViewSpec::current() );
-    a = color->getValueAtTime( time, 3, ViewSpec::current() );
+    // all the dimensions, none half set by another thread
+    color->readDimensionsAsOne([&]() {
+        r = color->getValueAtTime( time, 0, ViewSpec::current() );
+        g = color->getValueAtTime( time, 1, ViewSpec::current() );
+        b = color->getValueAtTime( time, 2, ViewSpec::current() );
+        a = color->getValueAtTime( time, 3, ViewSpec::current() );
+    });
 
     return kOfxStatOK;
 }
@@ -2627,10 +2634,12 @@ OfxRGBAInstance::derive(OfxTime time,
 {
     KnobColorPtr color = _knob.lock();
 
-    r = color->getDerivativeAtTime(time, ViewSpec::current(), 0);
-    g = color->getDerivativeAtTime(time, ViewSpec::current(), 1);
-    b = color->getDerivativeAtTime(time, ViewSpec::current(), 2);
-    a = color->getDerivativeAtTime(time, ViewSpec::current(), 3);
+    color->readDimensionsAsOne([&]() {
+        r = color->getDerivativeAtTime(time, ViewSpec::current(), 0);
+        g = color->getDerivativeAtTime(time, ViewSpec::current(), 1);
+        b = color->getDerivativeAtTime(time, ViewSpec::current(), 2);
+        a = color->getDerivativeAtTime(time, ViewSpec::current(), 3);
+    });
 
     return kOfxStatOK;
 }
@@ -2645,10 +2654,12 @@ OfxRGBAInstance::integrate(OfxTime time1,
 {
     KnobColorPtr color = _knob.lock();
 
-    r = color->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), 0);
-    g = color->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), 1);
-    b = color->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), 2);
-    a = color->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), 3);
+    color->readDimensionsAsOne([&]() {
+        r = color->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), 0);
+        g = color->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), 1);
+        b = color->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), 2);
+        a = color->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), 3);
+    });
 
     return kOfxStatOK;
 }
@@ -2883,9 +2894,12 @@ OfxRGBInstance::get(double & r,
 {
     KnobColorPtr color = _knob.lock();
 
-    r = color->getValue(0);
-    g = color->getValue(1);
-    b = color->getValue(2);
+    // all the dimensions, none half set by another thread
+    color->readDimensionsAsOne([&]() {
+        r = color->getValue(0);
+        g = color->getValue(1);
+        b = color->getValue(2);
+    });
 
     return kOfxStatOK;
 }
@@ -2898,9 +2912,12 @@ OfxRGBInstance::get(OfxTime time,
 {
     KnobColorPtr color = _knob.lock();
 
-    r = color->getValueAtTime(time, 0);
-    g = color->getValueAtTime(time, 1);
-    b = color->getValueAtTime(time, 2);
+    // all the dimensions, none half set by another thread
+    color->readDimensionsAsOne([&]() {
+        r = color->getValueAtTime(time, 0);
+        g = color->getValueAtTime(time, 1);
+        b = color->getValueAtTime(time, 2);
+    });
 
     return kOfxStatOK;
 }
@@ -2938,9 +2955,11 @@ OfxRGBInstance::derive(OfxTime time,
 {
     KnobColorPtr color = _knob.lock();
 
-    r = color->getDerivativeAtTime(time, ViewSpec::current(), 0);
-    g = color->getDerivativeAtTime(time, ViewSpec::current(), 1);
-    b = color->getDerivativeAtTime(time, ViewSpec::current(), 2);
+    color->readDimensionsAsOne([&]() {
+        r = color->getDerivativeAtTime(time, ViewSpec::current(), 0);
+        g = color->getDerivativeAtTime(time, ViewSpec::current(), 1);
+        b = color->getDerivativeAtTime(time, ViewSpec::current(), 2);
+    });
 
     return kOfxStatOK;
 }
@@ -2954,9 +2973,11 @@ OfxRGBInstance::integrate(OfxTime time1,
 {
     KnobColorPtr color = _knob.lock();
 
-    r = color->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), 0);
-    g = color->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), 1);
-    b = color->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), 2);
+    color->readDimensionsAsOne([&]() {
+        r = color->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), 0);
+        g = color->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), 1);
+        b = color->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), 2);
+    });
 
     return kOfxStatOK;
 }
@@ -3260,8 +3281,11 @@ OfxDouble2DInstance::get(double & x1,
 {
     KnobDoublePtr dblKnob = _knob.lock();
 
-    x1 = dblKnob->getValue(_startIndex);
-    x2 = dblKnob->getValue(_startIndex + 1);
+    // all the dimensions, none half set by another thread
+    dblKnob->readDimensionsAsOne([&]() {
+        x1 = dblKnob->getValue(_startIndex);
+        x2 = dblKnob->getValue(_startIndex + 1);
+    });
 
     return kOfxStatOK;
 }
@@ -3273,8 +3297,11 @@ OfxDouble2DInstance::get(OfxTime time,
 {
     KnobDoublePtr dblKnob = _knob.lock();
 
-    x1 = dblKnob->getValueAtTime(time, _startIndex);
-    x2 = dblKnob->getValueAtTime(time, _startIndex + 1);
+    // all the dimensions, none half set by another thread
+    dblKnob->readDimensionsAsOne([&]() {
+        x1 = dblKnob->getValueAtTime(time, _startIndex);
+        x2 = dblKnob->getValueAtTime(time, _startIndex + 1);
+    });
 
     return kOfxStatOK;
 }
@@ -3309,8 +3336,10 @@ OfxDouble2DInstance::derive(OfxTime time,
 {
     KnobDoublePtr knob = _knob.lock();
 
-    x1 = knob->getDerivativeAtTime(time, ViewSpec::current(), _startIndex);
-    x2 = knob->getDerivativeAtTime(time, ViewSpec::current(), 1 + _startIndex);
+    knob->readDimensionsAsOne([&]() {
+        x1 = knob->getDerivativeAtTime(time, ViewSpec::current(), _startIndex);
+        x2 = knob->getDerivativeAtTime(time, ViewSpec::current(), 1 + _startIndex);
+    });
 
     return kOfxStatOK;
 }
@@ -3323,8 +3352,10 @@ OfxDouble2DInstance::integrate(OfxTime time1,
 {
     KnobDoublePtr knob = _knob.lock();
 
-    x1 = knob->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), _startIndex);
-    x2 = knob->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), 1 + _startIndex);
+    knob->readDimensionsAsOne([&]() {
+        x1 = knob->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), _startIndex);
+        x2 = knob->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), 1 + _startIndex);
+    });
 
     return kOfxStatOK;
 }
@@ -3585,8 +3616,11 @@ OfxInteger2DInstance::get(int & x1,
 {
     KnobIntPtr iKnob = _knob.lock();
 
-    x1 = iKnob->getValue(_startIndex);
-    x2 = iKnob->getValue(_startIndex + 1);
+    // all the dimensions, none half set by another thread
+    iKnob->readDimensionsAsOne([&]() {
+        x1 = iKnob->getValue(_startIndex);
+        x2 = iKnob->getValue(_startIndex + 1);
+    });
 
     return kOfxStatOK;
 }
@@ -3598,8 +3632,11 @@ OfxInteger2DInstance::get(OfxTime time,
 {
     KnobIntPtr iKnob = _knob.lock();
 
-    x1 = iKnob->getValueAtTime(time, _startIndex);
-    x2 = iKnob->getValueAtTime(time, _startIndex + 1);
+    // all the dimensions, none half set by another thread
+    iKnob->readDimensionsAsOne([&]() {
+        x1 = iKnob->getValueAtTime(time, _startIndex);
+        x2 = iKnob->getValueAtTime(time, _startIndex + 1);
+    });
 
     return kOfxStatOK;
 }
@@ -3889,9 +3926,12 @@ OfxDouble3DInstance::get(double & x1,
 {
     KnobDoublePtr knob = _knob.lock();
 
-    x1 = knob->getValue(0 + _startIndex);
-    x2 = knob->getValue(1 + _startIndex);
-    x3 = knob->getValue(2 + _startIndex);
+    // all the dimensions, none half set by another thread
+    knob->readDimensionsAsOne([&]() {
+        x1 = knob->getValue(0 + _startIndex);
+        x2 = knob->getValue(1 + _startIndex);
+        x3 = knob->getValue(2 + _startIndex);
+    });
 
     return kOfxStatOK;
 }
@@ -3904,9 +3944,12 @@ OfxDouble3DInstance::get(OfxTime time,
 {
     KnobDoublePtr knob = _knob.lock();
 
-    x1 = knob->getValueAtTime(time, 0 + _startIndex);
-    x2 = knob->getValueAtTime(time, 1 + _startIndex);
-    x3 = knob->getValueAtTime(time, 2 + _startIndex);
+    // all the dimensions, none half set by another thread
+    knob->readDimensionsAsOne([&]() {
+        x1 = knob->getValueAtTime(time, 0 + _startIndex);
+        x2 = knob->getValueAtTime(time, 1 + _startIndex);
+        x3 = knob->getValueAtTime(time, 2 + _startIndex);
+    });
 
     return kOfxStatOK;
 }
@@ -3944,9 +3987,11 @@ OfxDouble3DInstance::derive(OfxTime time,
 {
     KnobDoublePtr knob = _knob.lock();
 
-    x1 = knob->getDerivativeAtTime(time, ViewSpec::current(), 0 + _startIndex);
-    x2 = knob->getDerivativeAtTime(time, ViewSpec::current(), 1 + _startIndex);
-    x3 = knob->getDerivativeAtTime(time, ViewSpec::current(), 2 + _startIndex);
+    knob->readDimensionsAsOne([&]() {
+        x1 = knob->getDerivativeAtTime(time, ViewSpec::current(), 0 + _startIndex);
+        x2 = knob->getDerivativeAtTime(time, ViewSpec::current(), 1 + _startIndex);
+        x3 = knob->getDerivativeAtTime(time, ViewSpec::current(), 2 + _startIndex);
+    });
 
     return kOfxStatOK;
 }
@@ -3960,9 +4005,11 @@ OfxDouble3DInstance::integrate(OfxTime time1,
 {
     KnobDoublePtr knob = _knob.lock();
 
-    x1 = knob->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), 0 + _startIndex);
-    x2 = knob->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), 1 + _startIndex);
-    x3 = knob->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), 2 + _startIndex);
+    knob->readDimensionsAsOne([&]() {
+        x1 = knob->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), 0 + _startIndex);
+        x2 = knob->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), 1 + _startIndex);
+        x3 = knob->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), 2 + _startIndex);
+    });
 
     return kOfxStatOK;
 }
@@ -4207,9 +4254,12 @@ OfxInteger3DInstance::get(int & x1,
 {
     KnobIntPtr knob = _knob.lock();
 
-    x1 = knob->getValue(0);
-    x2 = knob->getValue(1);
-    x3 = knob->getValue(2);
+    // all the dimensions, none half set by another thread
+    knob->readDimensionsAsOne([&]() {
+        x1 = knob->getValue(0);
+        x2 = knob->getValue(1);
+        x3 = knob->getValue(2);
+    });
 
     return kOfxStatOK;
 }
@@ -4222,9 +4272,12 @@ OfxInteger3DInstance::get(OfxTime time,
 {
     KnobIntPtr knob = _knob.lock();
 
-    x1 = knob->getValueAtTime(time, 0);
-    x2 = knob->getValueAtTime(time, 1);
-    x3 = knob->getValueAtTime(time, 2);
+    // all the dimensions, none half set by another thread
+    knob->readDimensionsAsOne([&]() {
+        x1 = knob->getValueAtTime(time, 0);
+        x2 = knob->getValueAtTime(time, 1);
+        x3 = knob->getValueAtTime(time, 2);
+    });
 
     return kOfxStatOK;
 }
@@ -5190,6 +5243,10 @@ OfxStringInstance::get(OfxTime time,
 OfxStatus
 OfxStringInstance::set(const char* str)
 {
+    if (!str) {
+        // a NULL string is not a value (std::string(NULL) is undefined behaviour); as OfxStrChoiceInstance::set()
+        return kOfxStatErrValue;
+    }
     KnobFilePtr fileKnob = _imp->fileKnob.lock();
     KnobOutputFilePtr outputFileKnob = _imp->outputFileKnob.lock();
     KnobStringPtr strknob = _imp->stringKnob.lock();
@@ -5221,6 +5278,10 @@ OfxStatus
 OfxStringInstance::set(OfxTime time,
                        const char* str)
 {
+    if (!str) {
+        // a NULL string is not a value (std::string(NULL) is undefined behaviour); as OfxStrChoiceInstance::set()
+        return kOfxStatErrValue;
+    }
     assert( KnobString::canAnimateStatic() );
 
     KnobFilePtr fileKnob = _imp->fileKnob.lock();
@@ -5632,6 +5693,10 @@ OfxCustomInstance::get(OfxTime time,
 OfxStatus
 OfxCustomInstance::set(const char* str)
 {
+    if (!str) {
+        // a NULL string is not a value (std::string(NULL) is undefined behaviour); as OfxStrChoiceInstance::set()
+        return kOfxStatErrValue;
+    }
     KnobStringPtr knob = _imp->knob.lock();
 
     knob->setValueFromPlugin(str, ViewSpec::current(), 0);
@@ -5643,6 +5708,10 @@ OfxStatus
 OfxCustomInstance::set(OfxTime time,
                        const char* str)
 {
+    if (!str) {
+        // a NULL string is not a value (std::string(NULL) is undefined behaviour); as OfxStrChoiceInstance::set()
+        return kOfxStatErrValue;
+    }
     assert( KnobString::canAnimateStatic() );
     KnobStringPtr knob = _imp->knob.lock();
     knob->setValueAtTimeFromPlugin(time, str, ViewSpec::current(), 0);

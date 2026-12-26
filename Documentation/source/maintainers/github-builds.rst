@@ -712,7 +712,9 @@ up with the package). With ``-S``, it first sends the package's
 corresponding source to the ``natron-sources`` and
 ``natron-sources-upstream-<N>`` releases (a failure stops the job before the
 package is uploaded) and, last, deletes the ``natron-sources`` folders of the
-commits that have nothing published any more (:doc:`sdk-source-mirror`).
+commits that have nothing published any more; when it can't list the published
+commits, or the list is empty, the job fails and nothing is deleted, and a
+failed prune fails it too (:doc:`sdk-source-mirror`).
 ``publish_weekly_test.sh`` tests it with a fake ``gh``, in ``ci.yml``.
 
 .. _maint-tutorial-projects:

@@ -3458,7 +3458,7 @@ exportAllNodeKnobs(int indentLevel,
 
     RotoContextPtr roto = node->getRotoContext();
     if (roto) {
-        const std::list<RotoLayerPtr>& layers = roto->getLayers();
+        const std::list<RotoLayerPtr> layers = roto->getLayers();
 
         if ( !layers.empty() ) {
             WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# For the roto node, create all layers and beziers");
@@ -4406,6 +4406,8 @@ exportProjectSettings(int indentLevel,
                       Project* project,
                       QTextStream& ts)
 {
+    // the folder of the script (Project::exportToPython())
+    const std::string projectFolder = gSavedPathFolders ? gSavedPathFolders->projectFolder : std::string();
     WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# Project settings");
 
     // the formats that the project format may be, before it is set
@@ -4435,7 +4437,7 @@ exportProjectSettings(int indentLevel,
             // computer) before running the script, as the .ntp loader does: add the other project paths to them
             // (projectPathsToSave()). The project's own [OCIO], which a session with a built-in configuration (or
             // none) keeps, replaces the empty [OCIO] that such a session gives, as an .ntp load keeps it.
-            std::list<std::vector<std::string> > table = projectPathsToSave( *project, gSavedPathFolders ? gSavedPathFolders->projectFolder : std::string() );
+            std::list<std::vector<std::string> > table = projectPathsToSave(*project, projectFolder);
             std::string ownOCIO;
             bool hasOwnOCIO = false;
             for (std::list<std::vector<std::string> >::iterator row = table.begin(); row != table.end(); ++row) {
@@ -4457,6 +4459,16 @@ exportProjectSettings(int indentLevel,
                 }
                 WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("del param");
             }
+            continue;
+        }
+        if ( ( *it == project->getOcioConfigKnob() ) && ( project->getOcioConfigToSave(projectFolder) != project->getOcioConfigKnob()->getValue() ) ) {
+            // the value that the .ntp file saves (Project::getOcioConfigToSave(), not empty when it differs from the
+            // parameter's), written as exportKnobValues() writes the value of a project parameter: its value only, not
+            // the state that it would write for a copy of the parameter, which has no holder
+            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = app.getProjectParam(") + ESC(name) + QString::fromUtf8(")") );
+            WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("if param is not None:");
+            WRITE_INDENT(indentLevel + 1); WRITE_STRING( QString::fromUtf8("param.setValue(") + ESC( project->getOcioConfigToSave(projectFolder) ) + QString::fromUtf8(")") );
+            WRITE_INDENT(indentLevel + 1); WRITE_STATIC_LINE("del param");
             continue;
         }
         exportKnobValues(indentLevel, *it, QString::fromUtf8("app.getProjectParam(") + ESC( (*it)->getName() ) + QString::fromUtf8(")"), true, ts);

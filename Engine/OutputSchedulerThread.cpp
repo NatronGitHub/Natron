@@ -155,6 +155,56 @@ renderCallbackSignatureError(const std::string& cb,
     return std::string();
 }
 
+/**
+ * @brief Why the render to disk of output can't render at the render scale mipMapLevel (App.render(), NatronRenderer
+ * --render-scale), or an empty string. writer is the node that writes the frames (the writer that a Write node
+ * contains, else output). The render then fails, instead of writing full-size frames, or reduced frames over the File:
+ * - when writer renders only at scale 1 (its actions fail at another scale, as those of openfx-io's writers did before
+ *   they supported render scale);
+ * - when writer has no Proxy File (kOfxImageEffectProxyParamName), which a render at a render scale writes to, never to
+ *   the File, or no Proxy Scale (kNatronWriterParamProxyScale), the render scale that the Proxy File is for. Their
+ *   values are checked by the writer, which writes to the Proxy File (openfx-io's writers).
+ **/
+static std::string
+renderScaleError(const EffectInstance& output,
+                 const EffectInstance& writer,
+                 unsigned int mipMapLevel)
+{
+    if (mipMapLevel == 0) {
+        return std::string();
+    }
+    // the parameters of a writer are on its Write node for the writers that come with Natron
+    // (WriteNode::isBundledWriter()), else on the writer
+    const auto hasParam = [&](const char* name) {
+        return writer.getKnobByName(name) || output.getKnobByName(name);
+    };
+    std::string why;
+    if (writer.supportsRenderScaleMaybe() == EffectInstance::eSupportsNo) {
+        why = "it only writes full-size images";
+    } else if ( writer.isWriter() && !hasParam(kOfxImageEffectProxyParamName) ) {
+        why = "its writer has no Proxy File, which a render at a render scale writes to, never to the File";
+    } else if ( writer.isWriter() && !hasParam(kNatronWriterParamProxyScale) ) {
+        why = "its writer has no Proxy Scale, the render scale that its Proxy File is for";
+    } else {
+        return std::string();
+    }
+    std::ostringstream message;
+    message << "Error while rendering: " << output.getScriptName_mt_safe() << " cannot render at the render scale "
+            << RenderScale::fromMipmapLevel(mipMapLevel).toOfxPointD().x << ": " << why;
+
+    return message.str();
+}
+
+// The node that writes the frames of a render to disk of output: the writer of a Write node, else output itself
+static EffectInstancePtr
+diskRenderWriter(const EffectInstancePtr& output)
+{
+    WriteNode* isWriteNode = dynamic_cast<WriteNode*>( output.get() );
+    NodePtr embeddedWriter = isWriteNode ? isWriteNode->getEmbeddedWriter() : NodePtr();
+
+    return embeddedWriter ? embeddedWriter->getEffectInstance() : output;
+}
+
 
 NATRON_NAMESPACE_ANONYMOUS_ENTER
 
@@ -1007,14 +1057,7 @@ OutputSchedulerThread::startRender()
 
 
     ///If the output effect is sequential (only WriteFFMPEG for now)
-    EffectInstancePtr effect = _imp->outputEffect.lock();
-    WriteNode* isWriteNode = dynamic_cast<WriteNode*>( effect.get() );
-    if (isWriteNode) {
-        NodePtr embeddedWriter = isWriteNode->getEmbeddedWriter();
-        if (embeddedWriter) {
-            effect = embeddedWriter->getEffectInstance();
-        }
-    }
+    EffectInstancePtr effect = diskRenderWriter( _imp->outputEffect.lock() );
     SequentialPreferenceEnum pref = effect->getSequentialPreference();
     if ( (pref == eSequentialPreferenceOnlySequential) || (pref == eSequentialPreferencePreferSequential) ) {
         // A render on disk: kOfxPropIsInteractive is 0 ("a proper full sequence render") and so is
@@ -1023,7 +1066,7 @@ OutputSchedulerThread::startRender()
         if (effect->beginSequenceRender_public( firstFrame, lastFrame,
                                                 frameStep,
                                                 false, // interactive
-                                                RenderScale::identity, true,
+                                                RenderScale::fromMipmapLevel(args->mipMapLevel), true,
                                                 false, // isRenderResponseToUserInteraction
                                                 false,
                                                 ViewIdx(0),
@@ -1083,14 +1126,7 @@ OutputSchedulerThread::stopRender()
     ///If the output effect is sequential (only WriteFFMPEG for now), and only if its sequence render began
     if (_imp->sequenceRenderBegun) {
         _imp->sequenceRenderBegun = false;
-        EffectInstancePtr effect = _imp->outputEffect.lock();
-        WriteNode* isWriteNode = dynamic_cast<WriteNode*>( effect.get() );
-        if (isWriteNode) {
-            NodePtr embeddedWriter = isWriteNode->getEmbeddedWriter();
-            if (embeddedWriter) {
-                effect = embeddedWriter->getEffectInstance();
-            }
-        }
+        EffectInstancePtr effect = diskRenderWriter( _imp->outputEffect.lock() );
         int firstFrame, lastFrame, frameStep;
         OutputSchedulerThreadStartArgsPtr args = _imp->runArgs.lock();
         firstFrame = args->firstFrame;
@@ -1101,7 +1137,7 @@ OutputSchedulerThread::stopRender()
         if (effect->endSequenceRender_public( firstFrame, lastFrame,
                                               frameStep,
                                               false, // interactive
-                                              RenderScale::identity, true,
+                                              RenderScale::fromMipmapLevel(args->mipMapLevel), true,
                                               false, // isRenderResponseToUserInteraction
                                               false,
                                               ViewIdx(0),
@@ -1832,7 +1868,8 @@ OutputSchedulerThread::renderFrameRange(bool isBlocking,
                                         int lastFrame,
                                         int frameStep,
                                         const std::vector<ViewIdx>& viewsToRender,
-                                        RenderDirectionEnum direction)
+                                        RenderDirectionEnum direction,
+                                        unsigned int mipMapLevel)
 {
     {
         QMutexLocker k(&_imp->lastRunArgsMutex);
@@ -1846,6 +1883,7 @@ OutputSchedulerThread::renderFrameRange(bool isBlocking,
     }
 
     OutputSchedulerThreadStartArgsPtr args = std::make_shared<OutputSchedulerThreadStartArgs>(isBlocking, enableRenderStats, firstFrame, lastFrame, frameStep, viewsToRender, direction);
+    args->mipMapLevel = mipMapLevel;
 
     {
         QMutexLocker k(&_imp->renderFinishedMutex);
@@ -2223,8 +2261,12 @@ private:
         }
 
         try {
-            ////Writers always render at scale 1.
-            const int mipmapLevel = 0;
+            // the render scale of the render (App.render(), NatronRenderer --render-scale), 1 by default. The run
+            // arguments that pickFrameToRender() read for this frame: they change only after stopRender() has waited
+            // for the render threads to quit
+            const OutputSchedulerThreadStartArgsPtr runArgs = _imp->scheduler->getCurrentRunArgs();
+            assert(runArgs);
+            const unsigned int mipmapLevel = runArgs->mipMapLevel;
             const RenderScale scale = RenderScale::fromMipmapLevel(mipmapLevel);
             RectD rod;
             bool isProjectFormat;
@@ -2232,16 +2274,8 @@ private:
             // Do not catch exceptions: if an exception occurs here it is probably fatal, since
             // it comes from Natron itself. All exceptions from plugins are already caught
             // by the HostSupport library.
-            EffectInstancePtr activeInputToRender;
-            //if (renderDirectly) {
-            activeInputToRender = output;
+            const EffectInstancePtr activeInputToRender = diskRenderWriter(output);
             WriteNode* isWriteNode = dynamic_cast<WriteNode*>( output.get() );
-            if (isWriteNode) {
-                NodePtr embeddedWriter = isWriteNode->getEmbeddedWriter();
-                if (embeddedWriter) {
-                    activeInputToRender = embeddedWriter->getEffectInstance();
-                }
-            }
             assert(activeInputToRender);
             NodePtr activeInputNode = activeInputToRender->getNode();
             U64 activeInputToRenderHash = isWriteNode ? isWriteNode->getHash() : activeInputToRender->getHash();
@@ -2276,6 +2310,13 @@ private:
                 StatusEnum stat = activeInputToRender->getRegionOfDefinition_public(activeInputToRenderHash, time, scale, viewsToRender[view], &rod, &isProjectFormat);
                 if (stat == eStatusFailed) {
                     _imp->scheduler->notifyRenderFailure("Error caught while rendering");
+
+                    return;
+                }
+                // the RoD action at that scale may have found that the writer renders only at scale 1
+                const std::string scaleError = renderScaleError(*output, *activeInputToRender, mipmapLevel);
+                if ( !scaleError.empty() ) {
+                    _imp->scheduler->notifyRenderFailure(scaleError);
 
                     return;
                 }
@@ -2398,6 +2439,9 @@ DefaultScheduler::processFrame(const BufferedFrames& frames)
     const double par = effect->getAspectRatio(-1);
     const bool isRenderDueToRenderInteraction = false;
     const bool isSequentialRender = true;
+    const OutputSchedulerThreadStartArgsPtr runArgs = getCurrentRunArgs();
+    assert(runArgs);
+    const unsigned int mipmapLevel = runArgs->mipMapLevel;
 
     for (BufferedFrames::const_iterator it = frames.begin(); it != frames.end(); ++it) {
         AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(true, 0);
@@ -2419,10 +2463,10 @@ DefaultScheduler::processFrame(const BufferedFrames& frames)
                                                  FrameOrderRenderPtr(),
                                                  true /*isFrameRender*/);
         RectD rod;
-        ///Writers render to scale 1 always
-        const RenderScale scale;
+        // the render scale of the render (App.render(), NatronRenderer --render-scale)
+        const RenderScale scale = RenderScale::fromMipmapLevel(mipmapLevel);
         ignore_result( effect->getRegionOfDefinition_public(hash, it->time, scale, it->view, &rod, &isProjectFormat) );
-        const RectI roi = rod.toPixelEnclosing(0, par);
+        const RectI roi = rod.toPixelEnclosing(mipmapLevel, par);
 
 
         RenderingFlagSetter flagIsRendering( effect->getNode() );
@@ -2432,7 +2476,7 @@ DefaultScheduler::processFrame(const BufferedFrames& frames)
         EffectInstance::InputImagesMap inputImages;
         inputImages[0].push_back(inputImage);
         std::unique_ptr<EffectInstance::RenderRoIArgs> renderArgs( new EffectInstance::RenderRoIArgs(frame.time,
-                                                                                                       scale, 0,
+                                                                                                       scale, mipmapLevel,
                                                                                                        it->view,
                                                                                                        true, // for writers, always by-pass cache for the write node only @see renderRoiInternal
                                                                                                        roi,
@@ -2640,6 +2684,16 @@ DefaultScheduler::aboutToStartRender()
         isWriter->onSequenceRenderStarted();
     }
 
+    // a writer that renders only at scale 1, or that has no Proxy File or no Proxy Scale, fails a render at another
+    // scale before it starts (a movie writer would fail to begin the sequence; a writer without a Proxy File would
+    // write the reduced frames over its File)
+    const std::string scaleError = renderScaleError(*effect, *diskRenderWriter(effect), args->mipMapLevel);
+    if ( !scaleError.empty() ) {
+        notifyRenderFailure(scaleError);
+
+        return false;
+    }
+
     bool nameOnly = false;
     std::string cb = effect->getNode()->getBeforeRenderCallback(&nameOnly);
     if ( !cb.empty() ) {
@@ -2696,7 +2750,10 @@ DefaultScheduler::onRenderStopped(bool aborted)
     if ( !cb.empty() ) {
         const std::string signatureError = renderCallbackSignatureError( cb, nameOnly, "afterRender", "after render", {"aborted", "thisNode", "app"} );
         if ( !signatureError.empty() ) {
+            // the frames are written, but the render fails, as with the other render callbacks (the exit status of
+            // NatronRenderer, the Progress panel)
             effect->getApp()->appendToScriptEditor(signatureError);
+            handleRenderFailure(signatureError);
 
             return;
         }
@@ -2714,8 +2771,17 @@ DefaultScheduler::onRenderStopped(bool aborted)
         std::string script = ss.str();
         try {
             ignore_result( runCallbackWithVariables( QString::fromUtf8( script.c_str() ) ) );
+        } catch (const std::exception& e) {
+            // the render is finished: nothing to abort (notifyCallbackFailure() would), but it fails, unless the node
+            // was deleted during the render
+            if ( effect->getNode()->isActivated() ) {
+                handleRenderFailure( e.what() );
+            }
         } catch (...) {
-            //Ignore expcetions in callback since the render is finished anyway
+            // not a std::exception: stopRender() goes on, to signal the end of the render
+            if ( effect->getNode()->isActivated() ) {
+                handleRenderFailure("Error while rendering: the afterRender callback failed");
+            }
         }
     }
 } // DefaultScheduler::onRenderStopped
@@ -3086,7 +3152,8 @@ RenderEngine::renderFrameRange(bool isBlocking,
                                int lastFrame,
                                int frameStep,
                                const std::vector<ViewIdx>& viewsToRender,
-                               RenderDirectionEnum forward)
+                               RenderDirectionEnum forward,
+                               unsigned int mipMapLevel)
 {
     setPlaybackAutoRestartEnabled(true);
 
@@ -3097,7 +3164,7 @@ RenderEngine::renderFrameRange(bool isBlocking,
         }
     }
 
-    return _imp->scheduler->renderFrameRange(isBlocking, enableRenderStats, firstFrame, lastFrame, frameStep, viewsToRender, forward);
+    return _imp->scheduler->renderFrameRange(isBlocking, enableRenderStats, firstFrame, lastFrame, frameStep, viewsToRender, forward, mipMapLevel);
 }
 
 void

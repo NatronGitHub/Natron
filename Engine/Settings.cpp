@@ -26,6 +26,7 @@
 #include "Settings.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cassert>
 #include <iostream>
 #include <limits>
@@ -34,6 +35,8 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QDir>
+#include <QFileInfo>
+#include <QProcessEnvironment>
 #include <QSettings>
 #include <QThread>
 #include <QTextStream>
@@ -83,6 +86,12 @@
 #define NATRON_CUSTOM_OCIO_CONFIG_NAME "Custom config"
 
 #define NATRON_DEFAULT_APPEARANCE_VERSION 1
+
+// the entries of the Theme preference
+#define NATRON_APPEARANCE_THEME_DARK 0
+#define NATRON_APPEARANCE_THEME_LIGHT 1
+#define NATRON_APPEARANCE_THEME_SYSTEM 2
+#define NATRON_APPEARANCE_THEME_CUSTOM 3
 
 #define NATRON_CUSTOM_HOST_NAME_ENTRY "Custom..."
 
@@ -150,13 +159,47 @@ stdOFXPluginsLocationDocText()
 }
 } // anon namespace
 
-// _ocioSetByEnvironment: read before tryLoadOpenColorIOConfig() sets the variable (a render process that Natron
-// starts inherits that value)
+// The OCIO environment variable when the first Natron process started, which overrides the configuration of the
+// projects: read before tryLoadOpenColorIOConfig() sets the variable. The first Natron process is one that no Natron
+// started: the one that the user, a script outside Natron or a farm job starts. Natron then sets OCIO to the
+// configuration of its project and records that value in NATRON_OCIO_SET_BY_NATRON (setCurrentOcioConfig()). The first
+// process records its value in NATRON_OCIO_AT_STARTUP. A process that it starts (NatronRenderer started by a script of
+// Natron) inherits both: while OCIO is the value that Natron set, it is not an override, and that process uses the
+// configuration of the project it opens. A script that sets OCIO to another value for the process it starts makes it an
+// override. A render process gets the OCIO of its parent as an override (setOcioOfRenderProcess()). Both are "="
+// followed by the value (never empty: on Windows, an empty value unsets a variable).
+#define NATRON_OCIO_AT_STARTUP_ENV_VAR_NAME "NATRON_OCIO_AT_STARTUP"
+#define NATRON_OCIO_SET_BY_NATRON_ENV_VAR_NAME "NATRON_OCIO_SET_BY_NATRON"
+// *inherited: whether the value is the one of the process that started this one
+static QString
+ocioEnvAtStartup(bool* inherited)
+{
+    const QByteArray env = qgetenv(NATRON_OCIO_ENV_VAR_NAME);
+    const QByteArray recorded = qgetenv(NATRON_OCIO_AT_STARTUP_ENV_VAR_NAME);
+    const QByteArray setByNatron = qgetenv(NATRON_OCIO_SET_BY_NATRON_ENV_VAR_NAME);
+    *inherited = recorded.startsWith('=') && setByNatron.startsWith('=') && (setByNatron.mid(1) == env);
+    if (*inherited) {
+        return QFile::decodeName( recorded.mid(1) );
+    }
+    qputenv( NATRON_OCIO_AT_STARTUP_ENV_VAR_NAME, QByteArray("=") + env );
+
+    return QFile::decodeName(env);
+}
+
+void
+Settings::setOcioOfRenderProcess(QProcessEnvironment* env)
+{
+    const QString marker = QString::fromUtf8("=") + env->value( QString::fromUtf8(NATRON_OCIO_ENV_VAR_NAME) );
+
+    env->insert(QString::fromUtf8(NATRON_OCIO_AT_STARTUP_ENV_VAR_NAME), marker);
+    env->insert(QString::fromUtf8(NATRON_OCIO_SET_BY_NATRON_ENV_VAR_NAME), marker);
+}
+
 Settings::Settings()
     : KnobHolder( AppInstancePtr() ) // < Settings are process wide and do not belong to a single AppInstance
     , _restoringSettings(false)
     , _ocioRestored(false)
-    , _ocioSetByEnvironment( !qgetenv(NATRON_OCIO_ENV_VAR_NAME).isEmpty() )
+    , _ocioEnvAtStartup( ocioEnvAtStartup(&_ocioEnvAtStartupInherited) )
     , _settingsExisted(false)
     , _defaultAppearanceOutdated(false)
 {
@@ -997,17 +1040,49 @@ Settings::initializeKnobsColorManagement()
             configs.push_back(ChoiceOption( entries[j].toStdString() ));
         }
     }
-    configs.push_back(ChoiceOption(NATRON_CUSTOM_OCIO_CONFIG_NAME));
+    const bool hasBundledConfigs = !configs.empty();
+    // The configurations built into OpenColorIO (#1261): the plug-ins read them, Natron doesn't link OpenColorIO. Each
+    // URI names the newest version of its configuration in the OpenColorIO that reads it.
+    const QString builtinTip = tr("A configuration built into OpenColorIO, which the OpenColorIO plug-ins read: they "
+                                  "need OpenColorIO %1 or later (every plug-in bundled with %2 has OpenColorIO 2.4 "
+                                  "or later). This URI names the newest version of its configuration in the OpenColorIO of "
+                                  "the plug-ins, so a project saved with it may open with another configuration after an "
+                                  "upgrade of OpenColorIO: to keep one configuration, select \"%3\" and set the "
+                                  "versioned name of a built-in configuration.");
+    const struct
+    {
+        const char* uri;
+        const char* minOcio;
+    } builtinConfigs[] = {
+        { "ocio://default", "2.2" },
+        { "ocio://studio-config-latest", "2.3" },
+        { "ocio://cg-config-latest", "2.3" },
+    };
+    for (const auto& builtin : builtinConfigs) {
+        configs.push_back( ChoiceOption( builtin.uri, std::string(),
+                                         builtinTip.arg( QString::fromUtf8(builtin.minOcio), QString::fromUtf8(NATRON_APPLICATION_NAME),
+                                                         QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME) ).toStdString() ) );
+    }
+    configs.push_back(ChoiceOption(NATRON_CUSTOM_OCIO_CONFIG_NAME)); // the last entry
+    if (!hasBundledConfigs) {
+        // without the bundled configurations, the default stays the custom file, as before the built-in entries
+        defaultIndex = (int)configs.size() - 1;
+    }
     _ocioConfigKnob->populateChoices(configs);
     _ocioConfigKnob->setDefaultValue(defaultIndex, 0);
-    _ocioConfigKnob->setHintToolTip( tr("The global OpenColorIO configuration, given to the nodes that use OpenColorIO "
-                                        "through the \"OCIO\" environment variable. The Read and Write nodes and most "
-                                        "OCIO nodes have their own \"OCIO Config File\" parameter, which defaults to this "
-                                        "configuration; OCIOFileTransform and OCIOCDLTransform always use this one. Restart "
-                                        "%2 after changing it. Changing it resets no colorspace: in a project made with "
-                                        "another configuration, a node whose saved colorspace is not in this one fails to "
-                                        "render until a colorspace of this configuration is chosen for it. When \"%1\" is "
-                                        "selected, the \"Custom OpenColorIO configuration file\" parameter is used.")
+    _ocioConfigKnob->setHintToolTip( tr("The OpenColorIO configuration of new projects. Each project saves its own "
+                                        "configuration (the OpenColorIO Configuration of the LUT page of the Project "
+                                        "Settings), which it uses when it is opened again, on this computer or another: "
+                                        "changing this preference doesn't change the configuration of the existing projects. "
+                                        "The nodes that use OpenColorIO get the configuration of the project through the "
+                                        "\"OCIO\" environment variable: the Read and Write nodes and most OCIO nodes have "
+                                        "their own \"OCIO Config File\" parameter, which defaults to it; OCIOFileTransform "
+                                        "and OCIOCDLTransform always use it. If the OCIO environment variable is set when "
+                                        "%2 starts, it overrides this preference and the configuration of the projects. "
+                                        "The ocio:// entries are configurations built into OpenColorIO, which need "
+                                        "OpenColorIO 2.2 or later in the plug-ins (2.3 for the -latest ones). "
+                                        "When \"%1\" is selected, the \"Custom OpenColorIO configuration file\" parameter "
+                                        "is used.")
                                      .arg( QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
 
     _ocioTab->addKnob(_ocioConfigKnob);
@@ -1015,21 +1090,20 @@ Settings::initializeKnobsColorManagement()
     _customOcioConfigFile = AppManager::createKnob<KnobFile>( this, tr("Custom OpenColorIO configuration file") );
     _customOcioConfigFile->setName("ocioCustomConfigFile");
 
-    if (_ocioConfigKnob->getNumEntries() == 1) {
-        _customOcioConfigFile->setDefaultAllDimensionsEnabled(true);
-    } else {
-        _customOcioConfigFile->setDefaultAllDimensionsEnabled(false);
-    }
+    _customOcioConfigFile->setDefaultAllDimensionsEnabled(!hasBundledConfigs); // enabled when "Custom config" is the default
 
     _customOcioConfigFile->setHintToolTip( tr("The OpenColorIO configuration used when \"%1\" is selected: the path of a "
                                               "configuration file (config.ocio), or, if the OpenColorIO plug-ins use "
-                                              "OpenColorIO 2.2 or later, the URI of a built-in configuration, such as "
-                                              "ocio://default (ocio://studio-config-latest needs OpenColorIO 2.3).").arg( QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME) ) );
+                                              "OpenColorIO 2.2 or later, the URI of a built-in configuration, by its "
+                                              "versioned name, such as ocio://studio-config-v5.0.0_aces-v2.1_ocio-v2.6 "
+                                              "(OpenColorIO 2.6): ocio://default and the -latest names give another "
+                                              "configuration after an upgrade of OpenColorIO.").arg( QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME) ) );
     _ocioTab->addKnob(_customOcioConfigFile);
 
     _warnOcioConfigKnobChanged = AppManager::createKnob<KnobBool>( this, tr("Warn on OpenColorIO config change") );
     _warnOcioConfigKnobChanged->setName("warnOCIOChanged");
-    _warnOcioConfigKnobChanged->setHintToolTip( tr("Show a warning dialog when changing the OpenColorIO config to remember that a restart is required.") );
+    _warnOcioConfigKnobChanged->setHintToolTip( tr("Show a reminder, when the preferences are saved after a change of the "
+                                                   "OpenColorIO configuration, that it is the configuration of new projects only.") );
     _ocioTab->addKnob(_warnOcioConfigKnobChanged);
 
     _ocioStartupCheck = AppManager::createKnob<KnobBool>( this, tr("Warn on startup if OpenColorIO config is not the default") );
@@ -1039,7 +1113,8 @@ Settings::initializeKnobsColorManagement()
                                           "If the selected config is invalid, or if \"%3\" is selected but the custom OpenColorIO "
                                           "configuration file is not set or does not exist, the suggested answer is to switch to the "
                                           "default config (the custom file path is kept). If another bundled config is selected, the "
-                                          "suggested answer is to keep it. A custom config whose file exists is kept without asking. "
+                                          "suggested answer is to keep it. A custom config whose file exists, and a configuration built "
+                                          "into OpenColorIO (ocio://), are kept without asking. "
                                           "If the default config is not bundled, a warning is shown only when the selected config "
                                           "cannot be used.\n"
                                           "A config that the saved preferences select but that is not installed (such as blender, "
@@ -1063,6 +1138,27 @@ Settings::initializeKnobsAppearance()
     _defaultAppearanceVersion->setName("appearanceVersion");
     _defaultAppearanceVersion->setSecretByDefault(true);
     _appearanceTab->addKnob(_defaultAppearanceVersion);
+
+    _appearanceTheme = AppManager::createKnob<KnobChoice>( this, tr("Theme") );
+    _appearanceTheme->setName("appearanceTheme");
+    {
+        std::vector<ChoiceOption> themes;
+        themes.push_back( ChoiceOption( "dark", tr("Dark").toStdString(), tr("Light text on dark backgrounds: the colours shipped with %1, the default.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).toStdString() ) );
+        themes.push_back( ChoiceOption( "light", tr("Light").toStdString(), tr("Dark text on light backgrounds: colours shipped with %1.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).toStdString() ) );
+        themes.push_back( ChoiceOption( "system", tr("System").toStdString(), tr("Dark or Light, as the operating system is in dark or light mode; Dark when the system doesn't say.").toStdString() ) );
+        themes.push_back( ChoiceOption( "custom", tr("Custom").toStdString(), tr("The colours set in the Appearance pages.").toStdString() ) );
+        _appearanceTheme->populateChoices(themes);
+    }
+    _appearanceTheme->setHintToolTip( tr("The colours of the interface. Dark and Light use colours shipped with %1, and "
+                                         "System uses Dark or Light as the operating system is in dark or light mode, also when "
+                                         "it changes while %1 runs. Custom uses the colours set in the Appearance pages (Main "
+                                         "Window, Curve Editor, Dope Sheet, Node Graph, Script Editor), which can be changed only "
+                                         "with Custom: with the other themes they keep their values, unused. Custom starts from "
+                                         "those colours, the default ones until they are changed. A script that sets one of them "
+                                         "while another theme is selected selects Custom. The icons drawn for dark backgrounds get "
+                                         "darker colours in a light theme: those of the toolbar at once, the others in the "
+                                         "windows opened afterwards and at the next launch.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
+    _appearanceTab->addKnob(_appearanceTheme);
 
     _systemFontChoice = AppManager::createKnob<KnobChoice>( this, tr("Font") );
     _systemFontChoice->setHintToolTip( tr("List of all fonts available on your system") );
@@ -1985,6 +2081,7 @@ Settings::setDefaultValues()
     // Appearance
     _systemFontChoice->setDefaultValue(0);
     _fontSize->setDefaultValue(NATRON_FONT_SIZE_DEFAULT);
+    _appearanceTheme->setDefaultValue(NATRON_APPEARANCE_THEME_DARK);
     //_qssFile
     //_defaultAppearanceVersion
 
@@ -2178,7 +2275,9 @@ Settings::warnChangedKnobs(const std::vector<KnobI*>& knobs)
             if (warnOcioChanged) {
                 bool stopAsking = false;
                 Dialogs::warningDialog(tr("OCIO config changed").toStdString(),
-                                       tr("The OpenColorIO config change requires a restart of %1 to be effective.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).toStdString(), &stopAsking);
+                                       tr("The OpenColorIO configuration of the preferences is the one of new projects: "
+                                          "the projects that exist keep their own (the OpenColorIO Configuration of the LUT "
+                                          "page of the Project Settings).").toStdString(), &stopAsking);
                 if (stopAsking) {
                     _warnOcioConfigKnobChanged->setValue(false);
                     saveSetting( _warnOcioConfigKnobChanged.get() );
@@ -2434,6 +2533,16 @@ void
 Settings::restoreKnobsFromSettings(const std::vector<KnobI*>& knobs)
 {
     NatronQSettings settings;
+    // the values of the file: an Appearance colour read doesn't select the Custom theme; whether the file has a theme
+    // and colours, for restoreAppearanceTheme() (a file of Natron 2.5 has colours and no theme)
+    const bool loading = _loadingSettings;
+    _loadingSettings = true;
+    _settingsFileHasTheme = settings.contains( QString::fromUtf8( _appearanceTheme->getName().c_str() ) );
+    _settingsFileHasColors = false;
+    for (KnobColor* knob : getAppearanceColorKnobs()) {
+        _settingsFileHasColors = _settingsFileHasColors ||
+                                 settings.contains( QString::fromStdString( knob->getName() + "." + knob->getDimensionName(0) ) );
+    }
 
     for (U32 i = 0; i < knobs.size(); ++i) {
         KnobStringBase* isString = dynamic_cast<KnobStringBase*>(knobs[i]);
@@ -2498,6 +2607,7 @@ Settings::restoreKnobsFromSettings(const std::vector<KnobI*>& knobs)
             }
         }
     }
+    _loadingSettings = loading;
 } // Settings::restoreKnobsFromSettings
 
 void
@@ -2584,8 +2694,42 @@ Settings::restoreSettings(bool useDefault)
         // ignore
     }
 
+    restoreAppearanceTheme( appPTR->getSystemColorScheme() );
+
     _restoringSettings = false;
 } // restoreSettings
+
+void
+Settings::restoreAppearanceTheme(SystemColorScheme scheme)
+{
+    // a settings file of Natron 2.5 has no theme. This version saves the theme once it is chosen, and the colours can
+    // be changed only with Custom, so a file with colours other than the default ones and no theme is of 2.5: Custom,
+    // its colours; otherwise Dark, the default theme.
+    _systemColorScheme = scheme;
+    // the file last read (restoreKnobsFromSettings()), once: none read (--no-settings, no file) keeps the theme
+    const bool fileOf25 = !_settingsFileHasTheme && _settingsFileHasColors;
+    _settingsFileHasTheme = _settingsFileHasColors = false;
+    if (!fileOf25) {
+        updateAppearanceColorsEnabled();
+
+        return;
+    }
+    const std::vector<KnobColor*> colors = getAppearanceColorKnobs();
+    // the 8-bit colours of the interface: values within half a step are the same colour (a saved value comes back
+    // rounded to its text)
+    const double tolerance = 0.5 / 255.;
+    bool isDefault = true;
+    for (KnobColor* knob : colors) {
+        for (int j = 0; j < knob->getDimension(); ++j) {
+            isDefault = isDefault && ( std::abs( knob->getValue(j) - knob->getDefaultValue(j) ) <= tolerance );
+        }
+    }
+    const bool restoring = _restoringSettings;
+    _restoringSettings = true; // the interface is styled after the settings are restored
+    _appearanceTheme->setValue(isDefault ? NATRON_APPEARANCE_THEME_DARK : NATRON_APPEARANCE_THEME_CUSTOM);
+    _restoringSettings = restoring;
+    updateAppearanceColorsEnabled();
+}
 
 // The built-in configs of OpenColorIO ("ocio://default" since 2.2, "ocio://studio-config-latest" since 2.3) are not
 // files: the plug-ins give the URI to OCIO::Config::CreateFromFile(), which resolves it.
@@ -2595,86 +2739,153 @@ isOcioBuiltinConfigUri(const QString& config)
     return config.startsWith( QString::fromUtf8("ocio://") );
 }
 
-bool
-Settings::tryLoadOpenColorIOConfig()
+// The message that tells how to install the blender configuration, which Natron 2.5 used by default and this version
+// doesn't bundle
+static QString
+blenderOcioConfigInstallHint()
 {
-    // the default value is the environment variable "OCIO"
-    QString configFile = QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+    return Settings::tr("The blender OpenColorIO configuration is not bundled with this version of %1: "
+                        "download and unzip %2, and select the config.ocio file of its blender folder.")
+           .arg( QString::fromUtf8(NATRON_APPLICATION_NAME), Settings::getBlenderOcioConfigUrl() );
+}
 
-    // OCIO environment variable overrides everything, then try the custom config...
-    if ( configFile.isEmpty() && _customOcioConfigFile->isEnabled(0) ) {
-        ///try to load from the file
-        std::string file;
-        try {
-            file = _customOcioConfigFile->getValue();
-        } catch (...) {
-            // ignore exceptions
-        }
-        if ( file.empty() ) {
-            return false;
-        }
-        configFile = QString::fromUtf8( file.c_str() );
+std::string
+Settings::getOcioConfigForNewProjects() const
+{
+    if ( !_ocioEnvAtStartup.isEmpty() ) {
+        return ocioConfigName(_ocioEnvAtStartup);
     }
-    if ( !configFile.isEmpty() ) {
-        if ( !isOcioBuiltinConfigUri(configFile) && !QFile::exists(configFile) )  {
-            QString error = tr("%1: No such file.").arg(configFile);
-            if ( QDir::fromNativeSeparators(configFile).endsWith( QString::fromUtf8("/" NATRON_OCIO_BLENDER_CONFIG_NAME "/config.ocio") ) ) {
-                // e.g. the blender configuration of an earlier installation, which this version doesn't bundle
-                error += QLatin1Char('\n');
-                error += tr("The blender OpenColorIO configuration is not bundled with this version of %1: "
-                            "download and unzip %2, and select the config.ocio file of its blender folder.")
-                         .arg( QString::fromUtf8(NATRON_APPLICATION_NAME), getBlenderOcioConfigUrl() );
-            }
-            Dialogs::errorDialog( "OpenColorIO", error.toStdString() );
-
-            return false;
-        }
-    } else {
-        // ... and finally try the setting from the choice menu.
+    // "Custom config" (also the default, without the bundled configurations)
+    if ( _customOcioConfigFile->isEnabled(0) ) {
         try {
-            ///try to load from the combobox
-            QString activeEntryText  = QString::fromUtf8( _ocioConfigKnob->getActiveEntry().id.c_str() );
-            QString configFileName = QString( activeEntryText + QString::fromUtf8(".ocio") );
-            // the folder whose configs the menu lists
-            const QString defaultConfigsDirStr = getDefaultOcioConfigsDir();
-            if ( defaultConfigsDirStr.isEmpty() ) {
-                qDebug() << "Attempt to read an OpenColorIO configuration but none of the configuration directories"
-                         << getDefaultOcioConfigPaths() << "exists.";
-            } else {
-                QDir defaultConfigsDir(defaultConfigsDirStr);
-                ///try to open the .ocio config file first in the defaultConfigsDir
-                ///if we can't find it, try to look in a subdirectory with the name of the config for the file config.ocio
-                if ( !defaultConfigsDir.exists(configFileName) ) {
-                    QDir subDir(defaultConfigsDirStr + QDir::separator() + activeEntryText);
-                    if ( !subDir.exists() ) {
-                        Dialogs::errorDialog( "OpenColorIO", tr("%1: No such file or directory.").arg( subDir.absoluteFilePath( QString::fromUtf8("config.ocio") ) ).toStdString() );
-
-                        return false;
-                    }
-                    if ( !subDir.exists( QString::fromUtf8("config.ocio") ) ) {
-                        Dialogs::errorDialog( "OpenColorIO", tr("%1: No such file or directory.").arg( subDir.absoluteFilePath( QString::fromUtf8("config.ocio") ) ).toStdString() );
-
-                        return false;
-                    }
-                    configFile = subDir.absoluteFilePath( QString::fromUtf8("config.ocio") );
-                } else {
-                    configFile = defaultConfigsDir.absoluteFilePath(configFileName);
-                }
-            }
+            return ocioConfigName( QString::fromUtf8( _customOcioConfigFile->getValue().c_str() ) );
         } catch (...) {
-            // ignore exceptions
-        }
-
-        if ( configFile.isEmpty() ) {
-            return false;
+            return std::string();
         }
     }
-    _ocioRestored = true;
+
+    return _ocioConfigKnob->getActiveEntry().id;
+}
+
+QString
+Settings::resolveOcioConfig(const std::string& config,
+                            Project* project,
+                            QString* error) const
+{
+    assert(error);
+    error->clear();
+    const QString str = QString::fromUtf8( config.c_str() );
+    if ( str.isEmpty() ) {
+        return QString();
+    }
+    if ( isOcioBuiltinConfigUri(str) ) {
+        return str;
+    }
+    // A name, as the menu of the preferences lists the bundled configurations (a path has a folder or the .ocio
+    // extension; [Name] is a project path)
+    if ( !str.contains( QLatin1Char('/') ) && !str.contains( QLatin1Char('\\') ) && !str.contains( QLatin1Char('[') ) &&
+         !str.endsWith( QString::fromUtf8(".ocio") ) ) {
+        const QString configsDir = getDefaultOcioConfigsDir();
+        if ( configsDir.isEmpty() ) {
+            qDebug() << "Attempt to read an OpenColorIO configuration but none of the configuration directories"
+                     << getDefaultOcioConfigPaths() << "exists.";
+            if (str == QString::fromUtf8(NATRON_OCIO_BLENDER_CONFIG_NAME)) {
+                *error = blenderOcioConfigInstallHint();
+            }
+
+            return QString();
+        }
+        // the .ocio config file in the folder of the configurations, or the config.ocio file of its subfolder
+        const QDir dir(configsDir);
+        if ( dir.exists( str + QString::fromUtf8(".ocio") ) ) {
+            return dir.absoluteFilePath( str + QString::fromUtf8(".ocio") );
+        }
+        const QDir subDir( configsDir + QDir::separator() + str );
+        if ( subDir.exists( QString::fromUtf8("config.ocio") ) ) {
+            return subDir.absoluteFilePath( QString::fromUtf8("config.ocio") );
+        }
+        *error = tr("%1: No such file or directory.").arg( subDir.absoluteFilePath( QString::fromUtf8("config.ocio") ) );
+        if (str == QString::fromUtf8(NATRON_OCIO_BLENDER_CONFIG_NAME)) {
+            *error += QLatin1Char('\n');
+            *error += blenderOcioConfigInstallHint();
+        }
+
+        return QString();
+    }
+    std::string path = config;
+    if (project) {
+        project->canonicalizePath(path); // [Name]/... and a path relative to [Project]
+    }
+    const QString file = QString::fromUtf8( path.c_str() );
+    if ( !QFile::exists(file) ) {
+        *error = tr("%1: No such file.").arg(file);
+        if ( QDir::fromNativeSeparators(file).endsWith( QString::fromUtf8("/" NATRON_OCIO_BLENDER_CONFIG_NAME "/config.ocio") ) ) {
+            // e.g. the blender configuration of an earlier installation, which this version doesn't bundle
+            *error += QLatin1Char('\n');
+            *error += blenderOcioConfigInstallHint();
+        }
+
+        return QString();
+    }
+
+    return file;
+} // Settings::resolveOcioConfig
+
+std::string
+Settings::ocioConfigName(const QString& file) const
+{
+    const QString configsDir = getDefaultOcioConfigsDir();
+    if ( !configsDir.isEmpty() && !file.isEmpty() && !isOcioBuiltinConfigUri(file) ) {
+        const QFileInfo info(file);
+        const QString canonicalConfigsDir = QDir(configsDir).canonicalPath();
+        // <configs>/<name>/config.ocio, or <configs>/<name>.ocio
+        if ( ( info.fileName() == QString::fromUtf8("config.ocio") ) &&
+             ( QFileInfo( info.absolutePath() ).dir().canonicalPath() == canonicalConfigsDir ) ) {
+            return info.dir().dirName().toStdString();
+        }
+        if ( ( info.suffix() == QString::fromUtf8("ocio") ) && ( info.dir().canonicalPath() == canonicalConfigsDir ) ) {
+            return info.completeBaseName().toStdString();
+        }
+    }
+
+    return file.toStdString();
+}
+
+bool
+Settings::isSameOcioConfig(const QString& a,
+                           const QString& b)
+{
+    if (a == b) {
+        return true;
+    }
+    if ( a.isEmpty() || b.isEmpty() || isOcioBuiltinConfigUri(a) || isOcioBuiltinConfigUri(b) ) {
+        return false;
+    }
+    const QString canonicalA = QFileInfo(a).canonicalFilePath();
+
+    return !canonicalA.isEmpty() && ( canonicalA == QFileInfo(b).canonicalFilePath() );
+}
+
+bool
+Settings::isBlenderOcioConfig(const QString& file) const
+{
+    return ( ocioConfigName(file) == NATRON_OCIO_BLENDER_CONFIG_NAME ) ||
+           QDir::fromNativeSeparators(file).endsWith( QString::fromUtf8("/" NATRON_OCIO_BLENDER_CONFIG_NAME "/config.ocio") );
+}
+
+// OCIO belongs to the process: every open project gets the [OCIO] path of the new configuration
+// (AppManager::onOCIOConfigPathChanged()), and the OpenColorIO nodes made afterwards in any of them use it. Natron
+// changes it only until the first OpenColorIO node is made (Project::useOcioConfig()): qputenv() on the main thread
+// would otherwise race with the plug-ins' getenv() in render threads.
+void
+Settings::setCurrentOcioConfig(const QString& configFile)
+{
 #ifdef DEBUG
     qDebug() << "setting OCIO=" << configFile;
 #endif
     std::string stdConfigFile = configFile.toStdString();
     qputenv( NATRON_OCIO_ENV_VAR_NAME, stdConfigFile.c_str() );
+    qputenv( NATRON_OCIO_SET_BY_NATRON_ENV_VAR_NAME, QByteArray("=") + QByteArray( stdConfigFile.c_str() ) );
 
     std::string configPath;
     // a built-in config has no folder: the projects keep the value of their [OCIO] path variable
@@ -2686,9 +2897,68 @@ Settings::tryLoadOpenColorIOConfig()
         }
     }
     appPTR->onOCIOConfigPathChanged(configPath);
+}
+
+// The configuration of the session when Natron starts: the OCIO environment variable at startup if it was set, else
+// the configuration of the preferences, which new projects get. A project then uses its own (Project::useOcioConfig()).
+bool
+Settings::tryLoadOpenColorIOConfig()
+{
+    QString configFile = _ocioEnvAtStartup;
+    if ( !configFile.isEmpty() ) {
+        // the OCIO environment variable overrides everything
+        if ( !isOcioBuiltinConfigUri(configFile) && !QFile::exists(configFile) )  {
+            QString error = tr("%1: No such file.").arg(configFile);
+            if ( QDir::fromNativeSeparators(configFile).endsWith( QString::fromUtf8("/" NATRON_OCIO_BLENDER_CONFIG_NAME "/config.ocio") ) ) {
+                error += QLatin1Char('\n');
+                error += blenderOcioConfigInstallHint();
+            }
+            Dialogs::errorDialog( "OpenColorIO", error.toStdString() );
+
+            return false;
+        }
+    } else {
+        // the custom config, or the bundled configuration of the menu
+        QString error;
+        configFile = resolveOcioConfig(getOcioConfigForNewProjects(), NULL, &error);
+        if ( configFile.isEmpty() ) {
+            if ( !error.isEmpty() ) {
+                Dialogs::errorDialog( "OpenColorIO", error.toStdString() );
+            }
+
+            return false;
+        }
+    }
+    _ocioRestored = true;
+    setCurrentOcioConfig(configFile);
 
     return true;
 } // tryLoadOpenColorIOConfig
+
+// The configuration of the preferences is the one of new projects: the projects keep theirs, except a new project that
+// is still empty, which takes the new one (e.g. after the startup check, doOCIOStartupCheckIfNeeded())
+void
+Settings::onOcioConfigPreferenceChanged()
+{
+    if (_restoringSettings) {
+        // restoreSettings() loads the configuration once, after both knobs are set
+        return;
+    }
+    if ( _ocioEnvAtStartup.isEmpty() ) {
+        QString error;
+        const std::string config = getOcioConfigForNewProjects();
+        if ( !config.empty() && resolveOcioConfig(config, NULL, &error).isEmpty() && !error.isEmpty() ) {
+            Dialogs::errorDialog( "OpenColorIO", error.toStdString() );
+        }
+    }
+    const AppInstanceVec apps = appPTR->getAppInstances();
+    for (AppInstanceVec::const_iterator it = apps.begin(); it != apps.end(); ++it) {
+        const ProjectPtr project = (*it)->getProject();
+        if ( project && project->isNewAndEmpty() ) {
+            project->setOcioConfigOfNewProject();
+        }
+    }
+}
 
 bool
 Settings::onKnobValueChanged(KnobI* k,
@@ -2699,6 +2969,23 @@ Settings::onKnobValueChanged(KnobI* k,
 {
     Q_EMIT settingChanged(k);
     bool ret = true;
+
+    // the colours of the Appearance pages are those that the interface uses only with the Custom theme
+    const bool customAppearance = ( effectiveAppearanceTheme() == NATRON_APPEARANCE_THEME_CUSTOM );
+    if ( k == _appearanceTheme.get() ) {
+        updateAppearanceColorsEnabled();
+        if (!_restoringSettings) {
+            refreshAppearance();
+        }
+    } else if ( !customAppearance && !_restoringSettings && !_loadingSettings && (reason != eValueChangedReasonRestoreDefault) &&
+                dynamic_cast<KnobColor*>(k) ) {
+        // a colour set while the theme is Dark, Light or System (from Python: the Preferences window shows it disabled)
+        // selects Custom, whose colours are the stored ones, this one included: a theme change like any other
+        const std::vector<KnobColor*> colors = getAppearanceColorKnobs();
+        if ( std::find( colors.begin(), colors.end(), dynamic_cast<KnobColor*>(k) ) != colors.end() ) {
+            _appearanceTheme->setValue(NATRON_APPEARANCE_THEME_CUSTOM);
+        }
+    }
 
     GPUApi deviceApi = GPUApi::OpenGL;
     const bool isDeviceKnob = isGPUDeviceKnob(k, &deviceApi);
@@ -2760,18 +3047,15 @@ Settings::onKnobValueChanged(KnobI* k,
         } else {
             _customOcioConfigFile->setAllDimensionsEnabled(false);
         }
-        // while the settings are restored, restoreSettings() loads the configuration once, after both knobs are set
-        if (!_restoringSettings) {
-            tryLoadOpenColorIOConfig();
-        }
+        onOcioConfigPreferenceChanged();
     } else if ( k == _useThreadPool.get() ) {
         bool useTP = _useThreadPool->getValue();
         appPTR->setUseThreadPool(useTP);
     } else if ( k == _customOcioConfigFile.get() ) {
-        if ( _customOcioConfigFile->isEnabled(0) && !_restoringSettings ) {
-            tryLoadOpenColorIOConfig();
-            // No "requires a restart" warning here: the file is not saved yet, and restarting now
-            // would lose it (#841). warnChangedKnobs() gives it when the preferences are saved.
+        if ( _customOcioConfigFile->isEnabled(0) ) {
+            onOcioConfigPreferenceChanged();
+            // No warning here: the file is not saved yet (#841). warnChangedKnobs() gives it when the preferences
+            // are saved.
         }
     } else if ( k == _maxUndoRedoNodeGraph.get() ) {
         appPTR->setUndoRedoStackLimit( _maxUndoRedoNodeGraph->getValue() );
@@ -2795,7 +3079,7 @@ Settings::onKnobValueChanged(KnobI* k,
         for (AppInstanceVec::const_iterator it = apps.begin(); it != apps.end(); ++it) {
             (*it)->redrawAllViewers();
         }
-    } else if ( !_restoringSettings &&
+    } else if ( !_restoringSettings && customAppearance &&
                 ( ( k == _sunkenColor.get() ) ||
                   ( k == _baseColor.get() ) ||
                   ( k == _raisedColor.get() ) ||
@@ -2807,7 +3091,7 @@ Settings::onKnobValueChanged(KnobI* k,
                   ( k == _keyframeColor.get() ) ) ) {
         // the colours of the application stylesheet and palette (Gui::loadStyleSheet())
         appPTR->reloadStylesheets();
-    } else if ( !_restoringSettings &&
+    } else if ( !_restoringSettings && customAppearance &&
                 ( ( k == _keywordColor.get() ) ||
                   ( k == _operatorColor.get() ) ||
                   ( k == _curLineColor.get() ) ||
@@ -2818,7 +3102,7 @@ Settings::onKnobValueChanged(KnobI* k,
                   ( k == _selfColor.get() ) ||
                   ( k == _numbersColor.get() ) ) ) {
         appPTR->reloadScriptEditorColors();
-    } else if ( !_restoringSettings &&
+    } else if ( !_restoringSettings && customAppearance &&
                 ( ( k == _timelinePlayheadColor.get() ) ||
                   ( k == _timelineBoundsColor.get() ) ||
                   ( k == _timelineBGColor.get() ) ||
@@ -3291,6 +3575,8 @@ Settings::restoreDefault()
     for (const std::pair<KnobIPtr, bool>& a : availability) {
         a.first->setSecret(a.second);
     }
+    // resetToDefaultValue() enables each colour again: they can be changed only with the Custom theme
+    updateAppearanceColorsEnabled();
     setCachingLabels();
     endChanges();
 }
@@ -3381,9 +3667,9 @@ Settings::getDefaultNodeColor(float *r,
                               float *g,
                               float *b) const
 {
-    *r = _defaultNodeColor->getValue(0);
-    *g = _defaultNodeColor->getValue(1);
-    *b = _defaultNodeColor->getValue(2);
+    *r = appearanceValue(_defaultNodeColor.get(), 0);
+    *g = appearanceValue(_defaultNodeColor.get(), 1);
+    *b = appearanceValue(_defaultNodeColor.get(), 2);
 }
 
 void
@@ -3391,9 +3677,9 @@ Settings::getDefaultBackdropColor(float *r,
                                   float *g,
                                   float *b) const
 {
-    *r = _defaultBackdropColor->getValue(0);
-    *g = _defaultBackdropColor->getValue(1);
-    *b = _defaultBackdropColor->getValue(2);
+    *r = appearanceValue(_defaultBackdropColor.get(), 0);
+    *g = appearanceValue(_defaultBackdropColor.get(), 1);
+    *b = appearanceValue(_defaultBackdropColor.get(), 2);
 }
 
 void
@@ -3401,9 +3687,9 @@ Settings::getGeneratorColor(float *r,
                             float *g,
                             float *b) const
 {
-    *r = _defaultGeneratorColor->getValue(0);
-    *g = _defaultGeneratorColor->getValue(1);
-    *b = _defaultGeneratorColor->getValue(2);
+    *r = appearanceValue(_defaultGeneratorColor.get(), 0);
+    *g = appearanceValue(_defaultGeneratorColor.get(), 1);
+    *b = appearanceValue(_defaultGeneratorColor.get(), 2);
 }
 
 void
@@ -3411,9 +3697,9 @@ Settings::getReaderColor(float *r,
                          float *g,
                          float *b) const
 {
-    *r = _defaultReaderColor->getValue(0);
-    *g = _defaultReaderColor->getValue(1);
-    *b = _defaultReaderColor->getValue(2);
+    *r = appearanceValue(_defaultReaderColor.get(), 0);
+    *g = appearanceValue(_defaultReaderColor.get(), 1);
+    *b = appearanceValue(_defaultReaderColor.get(), 2);
 }
 
 void
@@ -3421,9 +3707,9 @@ Settings::getWriterColor(float *r,
                          float *g,
                          float *b) const
 {
-    *r = _defaultWriterColor->getValue(0);
-    *g = _defaultWriterColor->getValue(1);
-    *b = _defaultWriterColor->getValue(2);
+    *r = appearanceValue(_defaultWriterColor.get(), 0);
+    *g = appearanceValue(_defaultWriterColor.get(), 1);
+    *b = appearanceValue(_defaultWriterColor.get(), 2);
 }
 
 void
@@ -3431,9 +3717,9 @@ Settings::getColorGroupColor(float *r,
                              float *g,
                              float *b) const
 {
-    *r = _defaultColorGroupColor->getValue(0);
-    *g = _defaultColorGroupColor->getValue(1);
-    *b = _defaultColorGroupColor->getValue(2);
+    *r = appearanceValue(_defaultColorGroupColor.get(), 0);
+    *g = appearanceValue(_defaultColorGroupColor.get(), 1);
+    *b = appearanceValue(_defaultColorGroupColor.get(), 2);
 }
 
 void
@@ -3441,9 +3727,9 @@ Settings::getFilterGroupColor(float *r,
                               float *g,
                               float *b) const
 {
-    *r = _defaultFilterGroupColor->getValue(0);
-    *g = _defaultFilterGroupColor->getValue(1);
-    *b = _defaultFilterGroupColor->getValue(2);
+    *r = appearanceValue(_defaultFilterGroupColor.get(), 0);
+    *g = appearanceValue(_defaultFilterGroupColor.get(), 1);
+    *b = appearanceValue(_defaultFilterGroupColor.get(), 2);
 }
 
 void
@@ -3451,9 +3737,9 @@ Settings::getTransformGroupColor(float *r,
                                  float *g,
                                  float *b) const
 {
-    *r = _defaultTransformGroupColor->getValue(0);
-    *g = _defaultTransformGroupColor->getValue(1);
-    *b = _defaultTransformGroupColor->getValue(2);
+    *r = appearanceValue(_defaultTransformGroupColor.get(), 0);
+    *g = appearanceValue(_defaultTransformGroupColor.get(), 1);
+    *b = appearanceValue(_defaultTransformGroupColor.get(), 2);
 }
 
 void
@@ -3461,9 +3747,9 @@ Settings::getTimeGroupColor(float *r,
                             float *g,
                             float *b) const
 {
-    *r = _defaultTimeGroupColor->getValue(0);
-    *g = _defaultTimeGroupColor->getValue(1);
-    *b = _defaultTimeGroupColor->getValue(2);
+    *r = appearanceValue(_defaultTimeGroupColor.get(), 0);
+    *g = appearanceValue(_defaultTimeGroupColor.get(), 1);
+    *b = appearanceValue(_defaultTimeGroupColor.get(), 2);
 }
 
 void
@@ -3471,9 +3757,9 @@ Settings::getDrawGroupColor(float *r,
                             float *g,
                             float *b) const
 {
-    *r = _defaultDrawGroupColor->getValue(0);
-    *g = _defaultDrawGroupColor->getValue(1);
-    *b = _defaultDrawGroupColor->getValue(2);
+    *r = appearanceValue(_defaultDrawGroupColor.get(), 0);
+    *g = appearanceValue(_defaultDrawGroupColor.get(), 1);
+    *b = appearanceValue(_defaultDrawGroupColor.get(), 2);
 }
 
 void
@@ -3481,9 +3767,9 @@ Settings::getKeyerGroupColor(float *r,
                              float *g,
                              float *b) const
 {
-    *r = _defaultKeyerGroupColor->getValue(0);
-    *g = _defaultKeyerGroupColor->getValue(1);
-    *b = _defaultKeyerGroupColor->getValue(2);
+    *r = appearanceValue(_defaultKeyerGroupColor.get(), 0);
+    *g = appearanceValue(_defaultKeyerGroupColor.get(), 1);
+    *b = appearanceValue(_defaultKeyerGroupColor.get(), 2);
 }
 
 void
@@ -3491,9 +3777,9 @@ Settings::getChannelGroupColor(float *r,
                                float *g,
                                float *b) const
 {
-    *r = _defaultChannelGroupColor->getValue(0);
-    *g = _defaultChannelGroupColor->getValue(1);
-    *b = _defaultChannelGroupColor->getValue(2);
+    *r = appearanceValue(_defaultChannelGroupColor.get(), 0);
+    *g = appearanceValue(_defaultChannelGroupColor.get(), 1);
+    *b = appearanceValue(_defaultChannelGroupColor.get(), 2);
 }
 
 void
@@ -3501,9 +3787,9 @@ Settings::getMergeGroupColor(float *r,
                              float *g,
                              float *b) const
 {
-    *r = _defaultMergeGroupColor->getValue(0);
-    *g = _defaultMergeGroupColor->getValue(1);
-    *b = _defaultMergeGroupColor->getValue(2);
+    *r = appearanceValue(_defaultMergeGroupColor.get(), 0);
+    *g = appearanceValue(_defaultMergeGroupColor.get(), 1);
+    *b = appearanceValue(_defaultMergeGroupColor.get(), 2);
 }
 
 void
@@ -3511,9 +3797,9 @@ Settings::getViewsGroupColor(float *r,
                              float *g,
                              float *b) const
 {
-    *r = _defaultViewsGroupColor->getValue(0);
-    *g = _defaultViewsGroupColor->getValue(1);
-    *b = _defaultViewsGroupColor->getValue(2);
+    *r = appearanceValue(_defaultViewsGroupColor.get(), 0);
+    *g = appearanceValue(_defaultViewsGroupColor.get(), 1);
+    *b = appearanceValue(_defaultViewsGroupColor.get(), 2);
 }
 
 void
@@ -3521,9 +3807,9 @@ Settings::getDeepGroupColor(float *r,
                             float *g,
                             float *b) const
 {
-    *r = _defaultDeepGroupColor->getValue(0);
-    *g = _defaultDeepGroupColor->getValue(1);
-    *b = _defaultDeepGroupColor->getValue(2);
+    *r = appearanceValue(_defaultDeepGroupColor.get(), 0);
+    *g = appearanceValue(_defaultDeepGroupColor.get(), 1);
+    *b = appearanceValue(_defaultDeepGroupColor.get(), 2);
 }
 
 bool
@@ -3728,6 +4014,10 @@ Settings::doOCIOStartupCheckIfNeeded()
                               "The custom file path is kept in the preferences.").arg( customFile, QString::fromUtf8(NATRON_DEFAULT_OCIO_CONFIG_NAME) ).toStdString();
             }
             defaultButton = eStandardButtonYes;
+        } else if ( isOcioBuiltinConfigUri( QString::fromUtf8( entries[entry_i].id.c_str() ) ) ) {
+            // a configuration built into OpenColorIO, chosen in the menu: kept without asking, as the same URI set as
+            // the custom file
+            return;
         } else if (entries[entry_i].id != NATRON_DEFAULT_OCIO_CONFIG_NAME) {
             warnText = tr("The current OCIO config selected in the preferences (%1) is not the default one (%2), would you like to set it to the default config?\n"
                           "Answer No to keep the current config.").arg( QString::fromUtf8( entries[entry_i].id.c_str() ), QString::fromUtf8(NATRON_DEFAULT_OCIO_CONFIG_NAME) ).toStdString();
@@ -3805,7 +4095,7 @@ Settings::getMissingOcioConfigMessage() const
         message += tr("To install it, download and unzip %1, then select \"%2\" as the OpenColorIO configuration "
                       "in the Color Management preferences, and the config.ocio file of the unzipped blender "
                       "folder as the custom OpenColorIO configuration file; or set the OCIO environment "
-                      "variable to that file.").arg( QString::fromUtf8(NATRON_OCIO_BLENDER_CONFIG_URL),
+                      "variable to that file.").arg( getBlenderOcioConfigUrl(),
                                                      QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME) );
     } else {
         message += tr("If it was added to the configurations folder of an earlier installation, select its config.ocio "
@@ -3870,7 +4160,7 @@ Settings::getMissingOcioConfigLine() const
 bool
 Settings::isMissingOcioConfigReported() const
 {
-    return !_missingOcioConfig.empty() && !_ocioSetByEnvironment;
+    return !_missingOcioConfig.empty() && !isOcioSetByEnvironment();
 }
 
 void
@@ -4025,9 +4315,9 @@ Settings::getLinkColor(double* r,
                        double* g,
                        double* b) const
 {
-    *r = _linkColor->getValue(0);
-    *g = _linkColor->getValue(1);
-    *b = _linkColor->getValue(2);
+    *r = appearanceValue(_linkColor.get(), 0);
+    *g = appearanceValue(_linkColor.get(), 1);
+    *b = appearanceValue(_linkColor.get(), 2);
 }
 
 double
@@ -4053,9 +4343,9 @@ Settings::getSunkenColor(double* r,
                          double* g,
                          double* b) const
 {
-    *r = _sunkenColor->getValue(0);
-    *g = _sunkenColor->getValue(1);
-    *b = _sunkenColor->getValue(2);
+    *r = appearanceValue(_sunkenColor.get(), 0);
+    *g = appearanceValue(_sunkenColor.get(), 1);
+    *b = appearanceValue(_sunkenColor.get(), 2);
 }
 
 void
@@ -4063,9 +4353,9 @@ Settings::getBaseColor(double* r,
                        double* g,
                        double* b) const
 {
-    *r = _baseColor->getValue(0);
-    *g = _baseColor->getValue(1);
-    *b = _baseColor->getValue(2);
+    *r = appearanceValue(_baseColor.get(), 0);
+    *g = appearanceValue(_baseColor.get(), 1);
+    *b = appearanceValue(_baseColor.get(), 2);
 }
 
 void
@@ -4073,9 +4363,9 @@ Settings::getRaisedColor(double* r,
                          double* g,
                          double* b) const
 {
-    *r = _raisedColor->getValue(0);
-    *g = _raisedColor->getValue(1);
-    *b = _raisedColor->getValue(2);
+    *r = appearanceValue(_raisedColor.get(), 0);
+    *g = appearanceValue(_raisedColor.get(), 1);
+    *b = appearanceValue(_raisedColor.get(), 2);
 }
 
 void
@@ -4083,9 +4373,9 @@ Settings::getSelectionColor(double* r,
                             double* g,
                             double* b) const
 {
-    *r = _selectionColor->getValue(0);
-    *g = _selectionColor->getValue(1);
-    *b = _selectionColor->getValue(2);
+    *r = appearanceValue(_selectionColor.get(), 0);
+    *g = appearanceValue(_selectionColor.get(), 1);
+    *b = appearanceValue(_selectionColor.get(), 2);
 }
 
 void
@@ -4093,9 +4383,9 @@ Settings::getInterpolatedColor(double* r,
                                double* g,
                                double* b) const
 {
-    *r = _interpolatedColor->getValue(0);
-    *g = _interpolatedColor->getValue(1);
-    *b = _interpolatedColor->getValue(2);
+    *r = appearanceValue(_interpolatedColor.get(), 0);
+    *g = appearanceValue(_interpolatedColor.get(), 1);
+    *b = appearanceValue(_interpolatedColor.get(), 2);
 }
 
 void
@@ -4103,9 +4393,9 @@ Settings::getKeyframeColor(double* r,
                            double* g,
                            double* b) const
 {
-    *r = _keyframeColor->getValue(0);
-    *g = _keyframeColor->getValue(1);
-    *b = _keyframeColor->getValue(2);
+    *r = appearanceValue(_keyframeColor.get(), 0);
+    *g = appearanceValue(_keyframeColor.get(), 1);
+    *b = appearanceValue(_keyframeColor.get(), 2);
 }
 
 void
@@ -4113,9 +4403,9 @@ Settings::getTrackerKeyframeColor(double* r,
                                   double* g,
                                   double* b) const
 {
-    *r = _trackerKeyframeColor->getValue(0);
-    *g = _trackerKeyframeColor->getValue(1);
-    *b = _trackerKeyframeColor->getValue(2);
+    *r = appearanceValue(_trackerKeyframeColor.get(), 0);
+    *g = appearanceValue(_trackerKeyframeColor.get(), 1);
+    *b = appearanceValue(_trackerKeyframeColor.get(), 2);
 }
 
 void
@@ -4123,9 +4413,9 @@ Settings::getExprColor(double* r,
                        double* g,
                        double* b) const
 {
-    *r = _exprColor->getValue(0);
-    *g = _exprColor->getValue(1);
-    *b = _exprColor->getValue(2);
+    *r = appearanceValue(_exprColor.get(), 0);
+    *g = appearanceValue(_exprColor.get(), 1);
+    *b = appearanceValue(_exprColor.get(), 2);
 }
 
 void
@@ -4133,9 +4423,9 @@ Settings::getTextColor(double* r,
                        double* g,
                        double* b) const
 {
-    *r = _textColor->getValue(0);
-    *g = _textColor->getValue(1);
-    *b = _textColor->getValue(2);
+    *r = appearanceValue(_textColor.get(), 0);
+    *g = appearanceValue(_textColor.get(), 1);
+    *b = appearanceValue(_textColor.get(), 2);
 }
 
 void
@@ -4143,9 +4433,9 @@ Settings::getAltTextColor(double* r,
                           double* g,
                           double* b) const
 {
-    *r = _altTextColor->getValue(0);
-    *g = _altTextColor->getValue(1);
-    *b = _altTextColor->getValue(2);
+    *r = appearanceValue(_altTextColor.get(), 0);
+    *g = appearanceValue(_altTextColor.get(), 1);
+    *b = appearanceValue(_altTextColor.get(), 2);
 }
 
 void
@@ -4153,9 +4443,9 @@ Settings::getTimelinePlayheadColor(double* r,
                                    double* g,
                                    double* b) const
 {
-    *r = _timelinePlayheadColor->getValue(0);
-    *g = _timelinePlayheadColor->getValue(1);
-    *b = _timelinePlayheadColor->getValue(2);
+    *r = appearanceValue(_timelinePlayheadColor.get(), 0);
+    *g = appearanceValue(_timelinePlayheadColor.get(), 1);
+    *b = appearanceValue(_timelinePlayheadColor.get(), 2);
 }
 
 void
@@ -4163,9 +4453,9 @@ Settings::getTimelineBoundsColor(double* r,
                                  double* g,
                                  double* b) const
 {
-    *r = _timelineBoundsColor->getValue(0);
-    *g = _timelineBoundsColor->getValue(1);
-    *b = _timelineBoundsColor->getValue(2);
+    *r = appearanceValue(_timelineBoundsColor.get(), 0);
+    *g = appearanceValue(_timelineBoundsColor.get(), 1);
+    *b = appearanceValue(_timelineBoundsColor.get(), 2);
 }
 
 void
@@ -4173,9 +4463,9 @@ Settings::getTimelineBGColor(double* r,
                              double* g,
                              double* b) const
 {
-    *r = _timelineBGColor->getValue(0);
-    *g = _timelineBGColor->getValue(1);
-    *b = _timelineBGColor->getValue(2);
+    *r = appearanceValue(_timelineBGColor.get(), 0);
+    *g = appearanceValue(_timelineBGColor.get(), 1);
+    *b = appearanceValue(_timelineBGColor.get(), 2);
 }
 
 void
@@ -4183,9 +4473,9 @@ Settings::getCachedFrameColor(double* r,
                               double* g,
                               double* b) const
 {
-    *r = _cachedFrameColor->getValue(0);
-    *g = _cachedFrameColor->getValue(1);
-    *b = _cachedFrameColor->getValue(2);
+    *r = appearanceValue(_cachedFrameColor.get(), 0);
+    *g = appearanceValue(_cachedFrameColor.get(), 1);
+    *b = appearanceValue(_cachedFrameColor.get(), 2);
 }
 
 void
@@ -4193,9 +4483,9 @@ Settings::getDiskCachedColor(double* r,
                              double* g,
                              double* b) const
 {
-    *r = _diskCachedFrameColor->getValue(0);
-    *g = _diskCachedFrameColor->getValue(1);
-    *b = _diskCachedFrameColor->getValue(2);
+    *r = appearanceValue(_diskCachedFrameColor.get(), 0);
+    *g = appearanceValue(_diskCachedFrameColor.get(), 1);
+    *b = appearanceValue(_diskCachedFrameColor.get(), 2);
 }
 
 void
@@ -4203,9 +4493,9 @@ Settings::getCurveEditorBGColor(double* r,
                                 double* g,
                                 double* b) const
 {
-    *r = _curveEditorBGColor->getValue(0);
-    *g = _curveEditorBGColor->getValue(1);
-    *b = _curveEditorBGColor->getValue(2);
+    *r = appearanceValue(_curveEditorBGColor.get(), 0);
+    *g = appearanceValue(_curveEditorBGColor.get(), 1);
+    *b = appearanceValue(_curveEditorBGColor.get(), 2);
 }
 
 void
@@ -4213,9 +4503,9 @@ Settings::getCurveEditorGridColor(double* r,
                                   double* g,
                                   double* b) const
 {
-    *r = _gridColor->getValue(0);
-    *g = _gridColor->getValue(1);
-    *b = _gridColor->getValue(2);
+    *r = appearanceValue(_gridColor.get(), 0);
+    *g = appearanceValue(_gridColor.get(), 1);
+    *b = appearanceValue(_gridColor.get(), 2);
 }
 
 void
@@ -4223,9 +4513,9 @@ Settings::getCurveEditorScaleColor(double* r,
                                    double* g,
                                    double* b) const
 {
-    *r = _curveEditorScaleColor->getValue(0);
-    *g = _curveEditorScaleColor->getValue(1);
-    *b = _curveEditorScaleColor->getValue(2);
+    *r = appearanceValue(_curveEditorScaleColor.get(), 0);
+    *g = appearanceValue(_curveEditorScaleColor.get(), 1);
+    *b = appearanceValue(_curveEditorScaleColor.get(), 2);
 }
 
 void
@@ -4233,9 +4523,9 @@ Settings::getDopeSheetEditorBackgroundColor(double *r,
                                             double *g,
                                             double *b) const
 {
-    *r = _dopeSheetEditorBackgroundColor->getValue(0);
-    *g = _dopeSheetEditorBackgroundColor->getValue(1);
-    *b = _dopeSheetEditorBackgroundColor->getValue(2);
+    *r = appearanceValue(_dopeSheetEditorBackgroundColor.get(), 0);
+    *g = appearanceValue(_dopeSheetEditorBackgroundColor.get(), 1);
+    *b = appearanceValue(_dopeSheetEditorBackgroundColor.get(), 2);
 }
 
 void
@@ -4244,10 +4534,10 @@ Settings::getDopeSheetEditorRootRowBackgroundColor(double *r,
                                                    double *b,
                                                    double *a) const
 {
-    *r = _dopeSheetEditorRootSectionBackgroundColor->getValue(0);
-    *g = _dopeSheetEditorRootSectionBackgroundColor->getValue(1);
-    *b = _dopeSheetEditorRootSectionBackgroundColor->getValue(2);
-    *a = _dopeSheetEditorRootSectionBackgroundColor->getValue(3);
+    *r = appearanceValue(_dopeSheetEditorRootSectionBackgroundColor.get(), 0);
+    *g = appearanceValue(_dopeSheetEditorRootSectionBackgroundColor.get(), 1);
+    *b = appearanceValue(_dopeSheetEditorRootSectionBackgroundColor.get(), 2);
+    *a = appearanceValue(_dopeSheetEditorRootSectionBackgroundColor.get(), 3);
 }
 
 void
@@ -4256,10 +4546,10 @@ Settings::getDopeSheetEditorKnobRowBackgroundColor(double *r,
                                                    double *b,
                                                    double *a) const
 {
-    *r = _dopeSheetEditorKnobSectionBackgroundColor->getValue(0);
-    *g = _dopeSheetEditorKnobSectionBackgroundColor->getValue(1);
-    *b = _dopeSheetEditorKnobSectionBackgroundColor->getValue(2);
-    *a = _dopeSheetEditorKnobSectionBackgroundColor->getValue(3);
+    *r = appearanceValue(_dopeSheetEditorKnobSectionBackgroundColor.get(), 0);
+    *g = appearanceValue(_dopeSheetEditorKnobSectionBackgroundColor.get(), 1);
+    *b = appearanceValue(_dopeSheetEditorKnobSectionBackgroundColor.get(), 2);
+    *a = appearanceValue(_dopeSheetEditorKnobSectionBackgroundColor.get(), 3);
 }
 
 void
@@ -4267,9 +4557,9 @@ Settings::getDopeSheetEditorScaleColor(double *r,
                                        double *g,
                                        double *b) const
 {
-    *r = _dopeSheetEditorScaleColor->getValue(0);
-    *g = _dopeSheetEditorScaleColor->getValue(1);
-    *b = _dopeSheetEditorScaleColor->getValue(2);
+    *r = appearanceValue(_dopeSheetEditorScaleColor.get(), 0);
+    *g = appearanceValue(_dopeSheetEditorScaleColor.get(), 1);
+    *b = appearanceValue(_dopeSheetEditorScaleColor.get(), 2);
 }
 
 void
@@ -4277,9 +4567,9 @@ Settings::getDopeSheetEditorGridColor(double *r,
                                       double *g,
                                       double *b) const
 {
-    *r = _dopeSheetEditorGridColor->getValue(0);
-    *g = _dopeSheetEditorGridColor->getValue(1);
-    *b = _dopeSheetEditorGridColor->getValue(2);
+    *r = appearanceValue(_dopeSheetEditorGridColor.get(), 0);
+    *g = appearanceValue(_dopeSheetEditorGridColor.get(), 1);
+    *b = appearanceValue(_dopeSheetEditorGridColor.get(), 2);
 }
 
 void
@@ -4287,9 +4577,9 @@ Settings::getSEKeywordColor(double* r,
                             double* g,
                             double* b) const
 {
-    *r = _keywordColor->getValue(0);
-    *g = _keywordColor->getValue(1);
-    *b = _keywordColor->getValue(2);
+    *r = appearanceValue(_keywordColor.get(), 0);
+    *g = appearanceValue(_keywordColor.get(), 1);
+    *b = appearanceValue(_keywordColor.get(), 2);
 }
 
 void
@@ -4297,9 +4587,9 @@ Settings::getSEOperatorColor(double* r,
                              double* g,
                              double* b) const
 {
-    *r = _operatorColor->getValue(0);
-    *g = _operatorColor->getValue(1);
-    *b = _operatorColor->getValue(2);
+    *r = appearanceValue(_operatorColor.get(), 0);
+    *g = appearanceValue(_operatorColor.get(), 1);
+    *b = appearanceValue(_operatorColor.get(), 2);
 }
 
 void
@@ -4307,9 +4597,9 @@ Settings::getSEBraceColor(double* r,
                           double* g,
                           double* b) const
 {
-    *r = _braceColor->getValue(0);
-    *g = _braceColor->getValue(1);
-    *b = _braceColor->getValue(2);
+    *r = appearanceValue(_braceColor.get(), 0);
+    *g = appearanceValue(_braceColor.get(), 1);
+    *b = appearanceValue(_braceColor.get(), 2);
 }
 
 void
@@ -4317,9 +4607,9 @@ Settings::getSEDefClassColor(double* r,
                              double* g,
                              double* b) const
 {
-    *r = _defClassColor->getValue(0);
-    *g = _defClassColor->getValue(1);
-    *b = _defClassColor->getValue(2);
+    *r = appearanceValue(_defClassColor.get(), 0);
+    *g = appearanceValue(_defClassColor.get(), 1);
+    *b = appearanceValue(_defClassColor.get(), 2);
 }
 
 void
@@ -4327,9 +4617,9 @@ Settings::getSEStringsColor(double* r,
                             double* g,
                             double* b) const
 {
-    *r = _stringsColor->getValue(0);
-    *g = _stringsColor->getValue(1);
-    *b = _stringsColor->getValue(2);
+    *r = appearanceValue(_stringsColor.get(), 0);
+    *g = appearanceValue(_stringsColor.get(), 1);
+    *b = appearanceValue(_stringsColor.get(), 2);
 }
 
 void
@@ -4337,9 +4627,9 @@ Settings::getSECommentsColor(double* r,
                              double* g,
                              double* b) const
 {
-    *r = _commentsColor->getValue(0);
-    *g = _commentsColor->getValue(1);
-    *b = _commentsColor->getValue(2);
+    *r = appearanceValue(_commentsColor.get(), 0);
+    *g = appearanceValue(_commentsColor.get(), 1);
+    *b = appearanceValue(_commentsColor.get(), 2);
 }
 
 void
@@ -4347,9 +4637,9 @@ Settings::getSESelfColor(double* r,
                          double* g,
                          double* b) const
 {
-    *r = _selfColor->getValue(0);
-    *g = _selfColor->getValue(1);
-    *b = _selfColor->getValue(2);
+    *r = appearanceValue(_selfColor.get(), 0);
+    *g = appearanceValue(_selfColor.get(), 1);
+    *b = appearanceValue(_selfColor.get(), 2);
 }
 
 void
@@ -4357,9 +4647,9 @@ Settings::getSENumbersColor(double* r,
                             double* g,
                             double* b) const
 {
-    *r = _numbersColor->getValue(0);
-    *g = _numbersColor->getValue(1);
-    *b = _numbersColor->getValue(2);
+    *r = appearanceValue(_numbersColor.get(), 0);
+    *g = appearanceValue(_numbersColor.get(), 1);
+    *b = appearanceValue(_numbersColor.get(), 2);
 }
 
 void
@@ -4367,9 +4657,9 @@ Settings::getSECurLineColor(double* r,
                             double* g,
                             double* b) const
 {
-    *r = _curLineColor->getValue(0);
-    *g = _curLineColor->getValue(1);
-    *b = _curLineColor->getValue(2);
+    *r = appearanceValue(_curLineColor.get(), 0);
+    *g = appearanceValue(_curLineColor.get(), 1);
+    *b = appearanceValue(_curLineColor.get(), 2);
 }
 
 void
@@ -4377,9 +4667,9 @@ Settings::getSliderColor(double* r,
                             double* g,
                             double* b) const
 {
-    *r = _sliderColor->getValue(0);
-    *g = _sliderColor->getValue(1);
-    *b = _sliderColor->getValue(2);
+    *r = appearanceValue(_sliderColor.get(), 0);
+    *g = appearanceValue(_sliderColor.get(), 1);
+    *b = appearanceValue(_sliderColor.get(), 2);
 }
 
 int
@@ -4440,12 +4730,12 @@ Settings::isDefaultAppearanceOutdated() const
     return _defaultAppearanceOutdated;
 }
 
-void
-Settings::restoreDefaultAppearance()
+std::vector<KnobColor*>
+Settings::getAppearanceColorKnobs() const
 {
     // the colours of the Appearance page are on its sub-pages (Main Window, Curve Editor, Dope Sheet,
     // Node Graph, Script Editor): the knobs whose page is the Appearance page or one of its sub-pages
-    std::vector<KnobI*> resetKnobs;
+    std::vector<KnobColor*> colors;
     const std::vector<KnobIPtr>& knobs = getKnobs();
 
     for (std::size_t i = 0; i < knobs.size(); ++i) {
@@ -4457,9 +4747,153 @@ Settings::restoreDefaultAppearance()
         for (KnobIPtr parent = isColorKnob->getParentKnob(); parent && !inAppearance; parent = parent->getParentKnob()) {
             inAppearance = ( parent == _appearanceTab );
         }
-        if (!inAppearance) {
-            continue;
+        if (inAppearance) {
+            colors.push_back(isColorKnob);
         }
+    }
+
+    return colors;
+}
+
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// The colours of the Light theme that differ from the defaults (the Dark theme), by preference name. The others (the
+// default node colours, the links, the slider) are the same in both themes.
+struct ThemeColor
+{
+    const char* name;
+    double rgba[4];
+};
+
+const ThemeColor kLightThemeColors[] = {
+    // Main Window: dark text on light greys; the selection, playhead and keyframes darker, to show on them
+    { "sunken", { 0.75, 0.75, 0.75, 1. } },
+    { "base", { 0.85, 0.85, 0.85, 1. } },
+    { "raised", { 0.93, 0.93, 0.93, 1. } },
+    { "selection", { 0.85, 0.42, 0., 1. } },
+    { "text", { 0.08, 0.08, 0.08, 1. } },
+    { "unmodifiedText", { 0.36, 0.36, 0.36, 1. } },
+    { "timelinePlayhead", { 0.85, 0.42, 0., 1. } },
+    { "timelineBG", { 0.96, 0.96, 0.96, 1. } },
+    { "timelineBound", { 0.7, 0.2, 0., 1. } },
+    { "cachedFrame", { 0.3, 0.62, 0.15, 1. } },
+    { "diskCachedFrame", { 0.45, 0.55, 0.4, 1. } },
+    { "interpValue", { 0.62, 0.74, 0.88, 1. } },
+    { "keyframe", { 0.45, 0.65, 1., 1. } },
+    { "trackUserKeyframe", { 0.45, 0.6, 0.1, 1. } },
+    { "exprColor", { 0.78, 0.86, 0.5, 1. } },
+    // Curve Editor
+    { "curveEditorBG", { 0.96, 0.96, 0.96, 1. } },
+    { "curveditorGrid", { 0.3, 0.55, 0.2, 1. } },
+    { "curveeditorScale", { 0.2, 0.4, 0.15, 1. } },
+    // Dope Sheet
+    { "dopesheetBackground", { 0.9, 0.9, 0.9, 1. } },
+    { "dopesheetRootSectionBackground", { 0.78, 0.78, 0.78, 0.2 } },
+    { "dopesheetKnobSectionBackground", { 0.62, 0.62, 0.62, 0.2 } },
+    { "dopesheetScale", { 0.3, 0.3, 0.3, 1. } },
+    { "dopesheetGrid", { 0.3, 0.3, 0.3, 1. } },
+    // Script Editor: the colours of a light code editor
+    { "currentLineColor", { 0.9, 0.9, 0.82, 1. } },
+    { "keywordColor", { 0.55, 0.35, 0., 1. } },
+    { "operatorColor", { 0.15, 0.15, 0.15, 1. } },
+    { "braceColor", { 0.1, 0.1, 0.1, 1. } },
+    { "classDefColor", { 0.55, 0.35, 0., 1. } },
+    { "stringsColor", { 0.7, 0.1, 0., 1. } },
+    { "commentsColor", { 0.15, 0.45, 0.15, 1. } },
+    { "selfColor", { 0.55, 0.35, 0., 1. } },
+    { "numbersColor", { 0., 0.4, 0.6, 1. } },
+};
+
+// the value of dimension dim of the colour knob in the theme (Dark or Light)
+double
+themeValue(KnobColor* knob,
+           int theme,
+           int dim)
+{
+    assert(theme == NATRON_APPEARANCE_THEME_DARK || theme == NATRON_APPEARANCE_THEME_LIGHT);
+    if (theme == NATRON_APPEARANCE_THEME_LIGHT) {
+        for (const ThemeColor& c : kLightThemeColors) {
+            if (knob->getName() == c.name) {
+                return c.rgba[dim];
+            }
+        }
+    }
+
+    return knob->getDefaultValue(dim);
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+int
+Settings::effectiveAppearanceTheme() const
+{
+    const int theme = _appearanceTheme->getValue();
+    if (theme == NATRON_APPEARANCE_THEME_SYSTEM) {
+        return (_systemColorScheme == SystemColorScheme::Light) ? NATRON_APPEARANCE_THEME_LIGHT : NATRON_APPEARANCE_THEME_DARK;
+    }
+    if ( (theme == NATRON_APPEARANCE_THEME_LIGHT) || (theme == NATRON_APPEARANCE_THEME_CUSTOM) ) {
+        return theme;
+    }
+
+    return NATRON_APPEARANCE_THEME_DARK;
+}
+
+double
+Settings::appearanceValue(KnobColor* knob,
+                          int dim) const
+{
+    const int theme = effectiveAppearanceTheme();
+
+    return (theme == NATRON_APPEARANCE_THEME_CUSTOM) ? knob->getValue(dim) : themeValue(knob, theme, dim);
+}
+
+void
+Settings::updateAppearanceColorsEnabled()
+{
+    // the colours can be changed only with the Custom theme, which uses them; with the others they keep their values
+    const bool custom = ( _appearanceTheme->getValue() == NATRON_APPEARANCE_THEME_CUSTOM );
+    for (KnobColor* knob : getAppearanceColorKnobs()) {
+        knob->setAllDimensionsEnabled(custom);
+    }
+}
+
+void
+Settings::refreshAppearance()
+{
+    // what shows the colours: the stylesheet, the Script Editor, the widgets that paint with them; each refresh is
+    // done once, at the next pass of the event loop
+    appPTR->reloadStylesheets();
+    appPTR->reloadScriptEditorColors();
+    appPTR->repaintAllWidgets();
+}
+
+void
+Settings::applySystemColorScheme(SystemColorScheme scheme)
+{
+    const int before = effectiveAppearanceTheme();
+    _systemColorScheme = scheme;
+    if ( effectiveAppearanceTheme() != before ) {
+        refreshAppearance();
+    }
+}
+
+bool
+Settings::isLightAppearance() const
+{
+    // the text is darker than the background of the widgets
+    const double text = 0.2126 * appearanceValue(_textColor.get(), 0) + 0.7152 * appearanceValue(_textColor.get(), 1) + 0.0722 * appearanceValue(_textColor.get(), 2);
+    const double base = 0.2126 * appearanceValue(_baseColor.get(), 0) + 0.7152 * appearanceValue(_baseColor.get(), 1) + 0.0722 * appearanceValue(_baseColor.get(), 2);
+
+    return text < base;
+}
+
+void
+Settings::restoreDefaultAppearance()
+{
+    std::vector<KnobI*> resetKnobs;
+    const std::vector<KnobColor*> colors = getAppearanceColorKnobs();
+
+    for (KnobColor* isColorKnob : colors) {
         // the changes go through onKnobValueChanged(), which refreshes what shows the colour (the stylesheet,
         // the Script Editor, the widgets that paint with it, the node graph), once for all of them
         for (int j = 0; j < isColorKnob->getDimension(); ++j) {
@@ -4467,6 +4901,10 @@ Settings::restoreDefaultAppearance()
         }
         resetKnobs.push_back(isColorKnob);
     }
+    // the default appearance: that of the Dark theme (resetToDefaultValue() enabled each colour again)
+    _appearanceTheme->resetToDefaultValue(0);
+    updateAppearanceColorsEnabled();
+    resetKnobs.push_back( _appearanceTheme.get() );
     _defaultAppearanceOutdated = false;
     // the new default appearance is kept at the next launch
     saveSettings(resetKnobs, false, false);

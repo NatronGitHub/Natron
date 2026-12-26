@@ -30,6 +30,7 @@
 #include <sstream> // stringstream
 
 #include <climits>
+#include <optional>
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -39,6 +40,7 @@
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/Project.h"
+#include "Engine/RenderScale.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/EffectInstance.h"
@@ -317,7 +319,8 @@ std::list<Param*>
 AppSettings::getParams() const
 {
     std::list<Param*> ret;
-    const KnobsVec& knobs = _settings->getKnobs();
+    // a copy made under the mutex of the settings, as in Effect::getParams()
+    const KnobsVec knobs = _settings->getKnobs_mt_safe();
 
     for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
         Param* p = Effect::createParamWrapperForKnob(*it);
@@ -356,13 +359,31 @@ raiseIfDestroyPending(const NodePtr& node)
     return true;
 }
 
+// The render scale of App.render(): one of the scales of the viewer's proxy mode, else ValueError is raised
+static std::optional<unsigned int>
+mipmapLevelOrRaise(double renderScale)
+{
+    const std::optional<RenderScale> scale = RenderScale::fromProxyScale(renderScale);
+    if (!scale) {
+        // (PyErr_Format() has no %g)
+        std::ostringstream message;
+        message << "Invalid render scale " << renderScale << ": it must be " << RenderScale::proxyScalesText();
+        PyErr_SetString( PyExc_ValueError, message.str().c_str() );
+
+        return std::nullopt;
+    }
+
+    return scale->toMipmapLevel();
+}
+
 void
 App::render(Effect* writeNode,
             int firstFrame,
             int lastFrame,
-            int frameStep)
+            int frameStep,
+            double renderScale)
 {
-    renderInternal(false, writeNode, firstFrame, lastFrame, frameStep);
+    renderInternal(false, writeNode, firstFrame, lastFrame, frameStep, renderScale);
 }
 
 void
@@ -371,7 +392,17 @@ App::render(const std::list<Effect*>& effects,
             const std::list<int>& lastFrames,
             const std::list<int>& frameSteps)
 {
-    renderInternal(false, effects, firstFrames, lastFrames, frameSteps);
+    renderInternal( false, effects, firstFrames, lastFrames, frameSteps, std::list<double>(effects.size(), 1.) );
+}
+
+void
+App::render(const std::list<Effect*>& effects,
+            const std::list<int>& firstFrames,
+            const std::list<int>& lastFrames,
+            const std::list<int>& frameSteps,
+            const std::list<double>& renderScales)
+{
+    renderInternal(false, effects, firstFrames, lastFrames, frameSteps, renderScales);
 }
 
 void
@@ -379,7 +410,8 @@ App::renderInternal(bool forceBlocking,
                     Effect* writeNode,
                     int firstFrame,
                     int lastFrame,
-                    int frameStep)
+                    int frameStep,
+                    double renderScale)
 {
     if (!writeNode) {
         std::cerr << tr("Invalid write node").toStdString() << std::endl;
@@ -398,11 +430,16 @@ App::renderInternal(bool forceBlocking,
 
         return;
     }
+    const std::optional<unsigned int> mipmapLevel = mipmapLevelOrRaise(renderScale);
+    if (!mipmapLevel) {
+        return;
+    }
 
     w.firstFrame = firstFrame;
     w.lastFrame = lastFrame;
     w.frameStep = frameStep;
     w.useRenderStats = false;
+    w.mipMapLevel = *mipmapLevel;
 
     std::list<AppInstance::RenderWork> l;
     l.push_back(w);
@@ -417,16 +454,19 @@ App::renderInternal(bool forceBlocking,
                     const std::list<Effect*>& effects,
                     const std::list<int>& firstFrames,
                     const std::list<int>& lastFrames,
-                    const std::list<int>& frameSteps)
+                    const std::list<int>& frameSteps,
+                    const std::list<double>& renderScales)
 {
     std::list<AppInstance::RenderWork> l;
 
-    assert( effects.size() == firstFrames.size() && effects.size() == lastFrames.size() && frameSteps.size() == effects.size() );
+    assert( effects.size() == firstFrames.size() && effects.size() == lastFrames.size() && frameSteps.size() == effects.size() &&
+            renderScales.size() == effects.size() );
     std::list<Effect*>::const_iterator itE = effects.begin();
     std::list<int>::const_iterator itF = firstFrames.begin();
     std::list<int>::const_iterator itL = lastFrames.begin();
     std::list<int>::const_iterator itS = frameSteps.begin();
-    for (; itE != effects.end(); ++itE, ++itF, ++itL, ++itS) {
+    std::list<double>::const_iterator itR = renderScales.begin();
+    for (; itE != effects.end(); ++itE, ++itF, ++itL, ++itS, ++itR) {
         if (!*itE) {
             std::cerr << tr("Invalid write node").toStdString() << std::endl;
 
@@ -445,10 +485,17 @@ App::renderInternal(bool forceBlocking,
             return;
         }
 
+        // no render starts if a scale is invalid
+        const std::optional<unsigned int> mipmapLevel = mipmapLevelOrRaise(*itR);
+        if (!mipmapLevel) {
+            return;
+        }
+
         w.firstFrame = (*itF);
         w.lastFrame = (*itL);
         w.frameStep = (*itS);
         w.useRenderStats = false;
+        w.mipMapLevel = *mipmapLevel;
 
         l.push_back(w);
     }

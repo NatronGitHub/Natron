@@ -19,6 +19,7 @@
 set(Tests_HEADERS BaseTest.h NaNGuards_FastMath.h OfxTestPlugin.h TestUtils.h)
 set(Tests_SOURCES
     BaseTest.cpp
+    AboutInfo_Test.cpp
     AbortableRenderInfo_Test.cpp
     AlphaToColor25_Test.cpp
     AppTLS_Test.cpp
@@ -114,6 +115,7 @@ set(Tests_SOURCES
     OfxHostCanAddPlanes_Test.cpp
     OfxHostOverlayHandle_Test.cpp
     OfxHostProperties_Test.cpp
+    OfxImageIdentifier_Test.cpp
     OfxImageMemory_Test.cpp
     OfxInstanceChanged_Test.cpp
     OfxInstanceChangedGIL_Test.cpp
@@ -126,6 +128,7 @@ set(Tests_SOURCES
     OfxParamKeys_Test.cpp
     OfxParamAnimating_Test.cpp
     OfxParamNormalisedDefault_Test.cpp
+    OfxParamReadAsOne_Test.cpp
     OfxParamRange_Test.cpp
     OfxParamUI_Test.cpp
     OfxParamScriptName_Test.cpp
@@ -173,6 +176,7 @@ set(Tests_SOURCES
     PyPlugToolset_Test.cpp
     PyExprUtilsNoise_Test.cpp
     PyParamDefault_Test.cpp
+    PyParamReadAsOne_Test.cpp
     PythonGILUnlocker_Test.cpp
     PythonScript_Test.cpp
     PythonUndoGroup_Test.cpp
@@ -180,6 +184,7 @@ set(Tests_SOURCES
     ProjectFileFormat_Test.cpp
     ProjectFormatLoad_Test.cpp
     ProjectObsoleteParams_Test.cpp
+    ProjectOcioConfig_Test.cpp
     ProjectPythonRoundTrip_Test.cpp
     PythonExpressionScope_Test.cpp
     ReadNodeDecoderCreation_Test.cpp
@@ -187,6 +192,7 @@ set(Tests_SOURCES
     ReadNodeOverlay_Test.cpp
     ReadWriteDecoderChoice_Test.cpp
     ReadWriteVersion_Test.cpp
+    RenderScale_Test.cpp
     RenderSetup_Test.cpp
     RenderStatsFile_Test.cpp
     RenderTLSLifetime_Test.cpp
@@ -218,6 +224,8 @@ set(Tests_SOURCES
 )
 # the viewer's shader sources (only strings, no Gui dependency): Lut_Test.cpp checks the shader's curves against the CPU's
 list(APPEND Tests_SOURCES ../Gui/Shaders.cpp)
+# the texts of the About window (Qt Core only, no Gui dependency): AboutInfo_Test.cpp
+list(APPEND Tests_SOURCES ../Gui/AboutInfo.cpp)
 if(WIN32)
     # the application manifest: long paths (#2039)
     list(APPEND Tests_SOURCES ../NatronManifest.rc)
@@ -353,12 +361,17 @@ set_tests_properties(TestsOfxCacheDecline PROPERTIES TIMEOUT 600)
 # the allocator filling new memory with garbage (macOS: MallocScribble; Linux glibc: MALLOC_PERTURB_), it fails without
 # the fix, where in Tests the memory may happen to be zero. On Windows it runs as in Tests. Its own caches, as
 # TestsOfxBundlePyPlugOverride, so that it doesn't rewrite the OFX plug-in cache that TestsOfxCache reads.
-add_test(NAME TestsUninitializedUpscale COMMAND Tests "--gtest_filter=RotoRenderTest.FullScaleThenDownscaleBgStartsOnOddPixel")
+add_test(NAME TestsUninitializedUpscale COMMAND ${CMAKE_COMMAND}
+    "-DTESTS=$<TARGET_FILE:Tests>"
+    "-DFILTER=RotoRenderTest.FullScaleThenDownscaleBgStartsOnOddPixel"
+    "-DREPEAT=1"
+    "-DSKIPPED=RotoRenderTest.FullScaleThenDownscaleBgStartsOnOddPixel"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/TestsSkippedOnlyIfPassed.cmake")
 # It fails if the filter matches no test (e.g. after a rename), and shows as not run when the test is skipped (no
-# openfx-misc plug-ins).
+# openfx-misc plug-ins) and Tests passed (see TestsSkippedOnlyIfPassed.cmake).
 set_tests_properties(TestsUninitializedUpscale PROPERTIES TIMEOUT 600
     FAIL_REGULAR_EXPRESSION "Running 0 tests"
-    SKIP_REGULAR_EXPRESSION "\\[  SKIPPED \\]"
+    SKIP_REGULAR_EXPRESSION "NATRON_CTEST_SKIPPED"
     ENVIRONMENT "MallocScribble=1;MALLOC_PERTURB_=165;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-uninitialized-upscale")
 
 # ProjectFileFormat.LargeProject loads a real project, whose state must not leak into the tests that run after it in
@@ -366,13 +379,34 @@ set_tests_properties(TestsUninitializedUpscale PROPERTIES TIMEOUT 600
 # runs first in Tests depends on the link order, so this runs both twice in one process (--gtest_repeat=2): X Y X Y,
 # so MissingPlugins runs after LargeProject whatever the order.
 # Like LargeProject, it runs only if NATRON_TEST_LARGE_PROJECT is set (the weekly and manual CI runs), and shows as not
-# run otherwise. Its own caches, as TestsUninitializedUpscale.
-add_test(NAME TestsLargeProjectIsolation COMMAND Tests "--gtest_filter=ProjectFileFormat.LargeProject:MissingPlugins.*"
-    --gtest_repeat=2)
+# run otherwise, if the MissingPlugins tests passed: they run in either case, and a failure of theirs fails it (see
+# TestsSkippedOnlyIfPassed.cmake). Its own caches, as TestsUninitializedUpscale.
+add_test(NAME TestsLargeProjectIsolation COMMAND ${CMAKE_COMMAND}
+    "-DTESTS=$<TARGET_FILE:Tests>"
+    "-DFILTER=ProjectFileFormat.LargeProject:MissingPlugins.*"
+    "-DREPEAT=2"
+    "-DSKIPPED=ProjectFileFormat.LargeProject"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/TestsSkippedOnlyIfPassed.cmake")
 set_tests_properties(TestsLargeProjectIsolation PROPERTIES TIMEOUT 600
     FAIL_REGULAR_EXPRESSION "Running 0 tests"
-    SKIP_REGULAR_EXPRESSION "\\[  SKIPPED \\] ProjectFileFormat.LargeProject"
+    SKIP_REGULAR_EXPRESSION "NATRON_CTEST_SKIPPED"
     ENVIRONMENT "NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-large-project-isolation")
+
+# ProjectOcioConfig.OcioPluginWithoutOcioParamsReadsTheConfig checks what the first description of OCIOCDLTransform
+# records, which happens once per process: in Tests, an earlier test may have described it, so it also runs alone
+# here (NATRON_TESTS_OCIO_PLUGIN_RECORD makes it fail instead of skipping that part). It shows as not run without
+# openfx-io, if Tests passed (see TestsSkippedOnlyIfPassed.cmake). Its own caches, as TestsUninitializedUpscale.
+add_test(NAME TestsOcioPluginRecord COMMAND ${CMAKE_COMMAND}
+    "-DTESTS=$<TARGET_FILE:Tests>"
+    "-DFILTER=ProjectOcioConfig.OcioPluginWithoutOcioParamsReadsTheConfig"
+    "-DREPEAT=1"
+    "-DSKIPPED=ProjectOcioConfig.OcioPluginWithoutOcioParamsReadsTheConfig"
+    "-DTIMEOUT=270"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/TestsSkippedOnlyIfPassed.cmake")
+set_tests_properties(TestsOcioPluginRecord PROPERTIES TIMEOUT 300
+    FAIL_REGULAR_EXPRESSION "Running 0 tests"
+    SKIP_REGULAR_EXPRESSION "NATRON_CTEST_SKIPPED"
+    ENVIRONMENT "NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-ocio-plugin-record;NATRON_TESTS_OCIO_PLUGIN_RECORD=1")
 
 # natron.appendToNatronPath() after startup (NatronPath.*): the directory can't be removed from the session's search
 # path, which the tests that run after it in the same process check, so it runs alone, and only here
@@ -557,7 +591,7 @@ if(Python3_Interpreter_FOUND)
     # NatronRenderer exits with status 1 when the render of a Write node failed
     add_test(NAME RenderFailureStatusTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_render_failure_status_test.py $<TARGET_FILE:NatronRenderer>)
-    set_tests_properties(RenderFailureStatusTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800)
+    set_tests_properties(RenderFailureStatusTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 2100)
     # natron.quit() from a render callback stops a NatronRenderer render (headless)
     add_test(NAME RendererQuitTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_quit_test.py $<TARGET_FILE:NatronRenderer>)
@@ -577,6 +611,13 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_delete_during_render_test.py
                 $<TARGET_FILE:NatronRenderer> "${NATRON_TESTS_OFX_PLUGIN_DIR}")
     set_tests_properties(RendererDeleteDuringRenderTest PROPERTIES TIMEOUT 660)
+    # app.render() and NatronRenderer --render-scale render and write the frames at a render scale (#2413), to the
+    # writer's Proxy File (--proxy-file) for its Proxy Scale; a writer that renders only at scale 1, or without a Proxy
+    # File, fails such a render, and -o refuses it. 21 runs of at most 70 s.
+    add_test(NAME RendererScaleTest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_scale_test.py
+                $<TARGET_FILE:NatronRenderer> "${NATRON_TESTS_OFX_PLUGIN_DIR}")
+    set_tests_properties(RendererScaleTest PROPERTIES TIMEOUT 1500)
     # --cache-dir: the cache version of the folder is in the folder (written, compared, the caches restored or
     # cleared), never in the preferences (#2276)
     add_test(NAME RendererCacheDirTest
@@ -734,13 +775,20 @@ foreach(_natron_gui_test ${NatronGuiTests_SCRIPTS})
     else()
         set(_natron_gui_test_timeout 180)
     endif()
+    # A test that needs an environment variable has the line "# NatronGuiTest: env <NAME>=<value>" (one per variable)
+    file(STRINGS "${_natron_gui_test}" _natron_gui_test_env_lines REGEX "^# NatronGuiTest: env [A-Za-z_][A-Za-z0-9_]*=")
+    set(_natron_gui_test_env "")
+    foreach(_natron_gui_test_env_line ${_natron_gui_test_env_lines})
+        string(REGEX REPLACE "^# NatronGuiTest: env " "" _natron_gui_test_env_line "${_natron_gui_test_env_line}")
+        string(APPEND _natron_gui_test_env ";${_natron_gui_test_env_line}")
+    endforeach()
     set_tests_properties(${_natron_gui_test_target} PROPERTIES
         LABELS "${_natron_gui_test_labels}"
         SKIP_RETURN_CODE 77
         TIMEOUT ${_natron_gui_test_timeout}
         # one Natron GUI at a time
         RESOURCE_LOCK NatronGui
-        ENVIRONMENT "NATRON_TESTS_OFX_PLUGIN_BINARY=$<TARGET_FILE:NatronTestPlugin>${_natron_gui_test_own_timeout}${_natron_gui_test_focus}")
+        ENVIRONMENT "NATRON_TESTS_OFX_PLUGIN_BINARY=$<TARGET_FILE:NatronTestPlugin>${_natron_gui_test_own_timeout}${_natron_gui_test_focus}${_natron_gui_test_env}")
     # the test plug-ins first, then the user's OFX_PLUGIN_PATH (e.g. openfx-misc for the Transform test)
     if(NOT CMAKE_VERSION VERSION_LESS 3.22)
         set_property(TEST ${_natron_gui_test_target} PROPERTY ENVIRONMENT_MODIFICATION
@@ -777,6 +825,16 @@ endif()
 if(TEST gui.panes_split_close)
     set_property(TEST gui.panes_split_close PROPERTY FAIL_REGULAR_EXPRESSION
         "Framebuffer incomplete" "GL_ERROR" "ERROR [0-9]+(\\([^)]*\\))? in gl")
+endif()
+# the bug report form whose fields "Report a bug..." of the About window fills in
+if(TEST gui.about_window)
+    set_property(TEST gui.about_window APPEND PROPERTY ENVIRONMENT
+        "NATRON_TEST_BUG_FORM=${PROJECT_SOURCE_DIR}/.github/ISSUE_TEMPLATE/bug.yml")
+endif()
+# the initGui.py that registers a menu entry twice, for test_menu_command_twice.py
+if(TEST gui.menu_command_twice)
+    set_property(TEST gui.menu_command_twice APPEND PROPERTY ENVIRONMENT
+        "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/menu_commands;PYTHONDONTWRITEBYTECODE=1")
 endif()
 # fails on the error that Python printed at each evaluation of a selected shape's parameter before #3141: the shape got
 # a copy of the node's expression (0.25), which it ran as a function call
@@ -838,6 +896,24 @@ set_tests_properties(headless.project_relative_paths_builtin_ocio PROPERTIES
     SKIP_RETURN_CODE 77
     TIMEOUT 120
     ENVIRONMENT "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1;OCIO=ocio://default;NATRON_TEST_OCIO_BUILTIN=1")
+# a PyPlug given to NatronRenderer as its script, exported by Natron 2.5 or 2.6 (Tests/data/pyplug-script): the
+# callbacks that it and its extension module set follow the rule of its exporter, as for an installed PyPlug (#3102);
+# onload_pyplug_script_callbacks.py, run after it (--onload), checks them
+foreach(_natron_pyplug_script_version 25 26)
+    set(_natron_pyplug_script_test "headless.pyplug_script_callbacks_${_natron_pyplug_script_version}")
+    set(_natron_pyplug_script_checker "${CMAKE_CURRENT_SOURCE_DIR}/gui/onload_pyplug_script_callbacks.py")
+    set(_natron_pyplug_script "${CMAKE_CURRENT_SOURCE_DIR}/data/pyplug-script/NatronTestScriptCallbacks${_natron_pyplug_script_version}.py")
+    add_test(NAME ${_natron_pyplug_script_test} COMMAND NatronRenderer --no-settings
+        --cache-dir "${CMAKE_CURRENT_BINARY_DIR}/headless-tests-cache/pyplug_script_callbacks_${_natron_pyplug_script_version}"
+        -l "${_natron_pyplug_script_checker}" -t "${_natron_pyplug_script}")
+    # NatronRenderer ignores a missing --onload script: the test would check nothing
+    set_tests_properties(${_natron_pyplug_script_test} PROPERTIES
+        REQUIRED_FILES "${_natron_pyplug_script_checker};${_natron_pyplug_script}"
+        LABELS headless
+        SKIP_RETURN_CODE 77
+        TIMEOUT 120
+        ENVIRONMENT "NATRON_TEST_PYPLUG_SCRIPT=${_natron_pyplug_script_version};PYTHONDONTWRITEBYTECODE=1")
+endforeach()
 # a project saved by Natron 2.5.0 (Tests/data/Callbacks-2.5.ntp)
 set_property(TEST headless.callbacks_natron25 headless.track_names_not_code headless.keyword_track_attributes APPEND PROPERTY ENVIRONMENT "NATRON_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/data")
 # a project saved by Natron 2.5.0 (Tests/data/OcioRoles-2.5.ntp) under a configuration with the roles of Natron's default

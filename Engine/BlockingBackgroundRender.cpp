@@ -52,7 +52,8 @@ void
 BlockingBackgroundRender::blockingRender(bool enableRenderStats,
                                          int first,
                                          int last,
-                                         int frameStep)
+                                         int frameStep,
+                                         unsigned int mipMapLevel)
 {
     // _running is set before the render starts, and renderFullSequence() is called without the lock: it may call
     // notifyFinished() before it returns, from this thread (a render that the engine refused) or another one, and the
@@ -62,7 +63,7 @@ BlockingBackgroundRender::blockingRender(bool enableRenderStats,
         assert(_running == false);
         _running = true;
     }
-    _writer->renderFullSequence(true, enableRenderStats, this, first, last, frameStep);
+    _writer->renderFullSequence(true, enableRenderStats, this, first, last, frameStep, mipMapLevel);
     QMutexLocker locker(&_runningMutex);
     // Wait for notifyFinished(), also with multithreading off (the noRenderThreads=-1 setting): the sequence
     // is rendered by the scheduler thread of the writer anyway, and the request queued by renderFullSequence()

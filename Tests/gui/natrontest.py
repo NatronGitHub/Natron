@@ -434,6 +434,12 @@ def _shiboken():
     return importlib.import_module("shiboken6" if QtCore.__name__.startswith("PySide6") else "shiboken2")
 
 
+def delete_object(obj):
+    """Deletes the C++ object of a PySide wrapper now, e.g. a QObject that Qt keeps a connection to until it exits,
+    after Python is finalized."""
+    _shiboken().delete(obj)
+
+
 def alive(widget):
     """Whether the C++ object of a PySide wrapper still exists."""
     return _shiboken().isValid(widget)

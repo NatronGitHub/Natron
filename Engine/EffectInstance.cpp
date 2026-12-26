@@ -3309,6 +3309,8 @@ EffectInstance::getInputNumber(const EffectInstance* inputEffect) const
     return -1;
 }
 
+static bool isWriterPulledByAnotherRender(const EffectInstance& writer);
+
 /**
  * @brief Does this effect supports rendering at a different scale than 1 ?
  * There is no OFX property for this purpose. The only solution found for OFX is that if a isIdentity
@@ -3318,6 +3320,10 @@ EffectInstance::getInputNumber(const EffectInstance* inputEffect) const
 bool
 EffectInstance::supportsRenderScale() const
 {
+    // the rule of supportsRenderScaleMaybe(), below, for a writer pulled by another render
+    if ( isWriter() && isWriterPulledByAnotherRender(*this) ) {
+        return false;
+    }
     if (_imp->supportsRenderScale == eSupportsMaybe) {
         qDebug() << "EffectInstance::supportsRenderScale should be set before calling supportsRenderScale(), or use supportsRenderScaleMaybe() instead";
         throw std::runtime_error("supportsRenderScale not set");
@@ -3329,6 +3335,16 @@ EffectInstance::supportsRenderScale() const
 EffectInstance::SupportsEnum
 EffectInstance::supportsRenderScaleMaybe() const
 {
+    // A writer renders at a render scale only in its own render to disk, at the scale of its RenderWork (App.render(),
+    // NatronRenderer --render-scale, the restart of such a task): any other render that pulls it (a Viewer in proxy
+    // mode or zoomed out, a preview, a node downstream) calls its actions at scale 1, as for a writer that doesn't
+    // support render scale, so that its files are never written at a scale that the user didn't ask for. (The probe of
+    // the support, when the writer is made or its inputs change, calls its region of definition at 1/2, which writes
+    // nothing.) supportsRenderScale() follows the same rule.
+    if ( isWriter() && isWriterPulledByAnotherRender(*this) ) {
+        return eSupportsNo;
+    }
+
     QMutexLocker l(&_imp->supportsRenderScaleMutex);
 
     return _imp->supportsRenderScale;

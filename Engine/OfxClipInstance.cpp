@@ -1527,7 +1527,25 @@ OfxImageCommon::OfxImageCommon(OFX::Host::ImageEffect::ImageBase* ofxImageBase,
     // kOfxImageFieldUpper mean "the image is fielded and contains a single field". The clip's
     // kOfxImageClipPropFieldOrder still gives the fielding of the material.
     ofxImageBase->setStringProperty(kOfxImagePropField, kOfxImageFieldNone);
-    ofxImageBase->setStringProperty( kOfxImagePropUniqueIdentifier, QString::number(internalImage->getHashKey(), 16).toStdString() );
+    // "allows a plug-in to differentiate between images ... If ... the image has changed in some way then the plugin can
+    // detect this via an identifier change" (ofxImageEffect.h, kOfxImagePropUniqueIdentifier). The hash of the image's
+    // cache key (node, time, view, ...) is shared by the images that the cache keeps under the same key: the mipmap
+    // levels, the planes, the components, the depths and the premultiplications of one render. They differ in these.
+    {
+        const ImagePlaneDesc& plane = internalImage->getComponents();
+        std::string id = QString::number(internalImage->getHashKey(), 16).toStdString();
+        id += '.';
+        id += QString::number(mipmapLevel).toStdString();
+        id += '.';
+        id += plane.getPlaneID();
+        id += '.';
+        id += plane.getChannelsLabel();
+        id += '.';
+        id += OfxClipInstance::natronsDepthToOfxDepth( internalImage->getBitDepth() );
+        id += '.';
+        id += OfxClipInstance::natronsPremultToOfxPremult( internalImage->getPremultiplication() );
+        ofxImageBase->setStringProperty(kOfxImagePropUniqueIdentifier, id);
+    }
     ofxImageBase->setDoubleProperty( kOfxImagePropPixelAspectRatio, par );
 
     //Attach the transform matrix if any

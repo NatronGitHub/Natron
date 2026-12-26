@@ -74,6 +74,8 @@ NATRON_NAMESPACE_ENTER
 
 //Generic Writer
 #define kParamFilename kOfxImageEffectFileParamName
+#define kParamProxy kOfxImageEffectProxyParamName
+#define kParamProxyScale kNatronWriterParamProxyScale
 #define kParamOutputFormat kNatronParamFormatChoice
 #define kParamFormatType "formatType"
 #define kParamFormatSize kNatronParamFormatSize
@@ -110,50 +112,60 @@ struct GenericKnob
 {
     const char* scriptName;
     bool mustKeepValue;
+    // the value is kept also when another encoder replaces the encoder (the others get its defaults then, a4f90a61a)
+    bool keepWhateverTheEncoder;
 };
 
 static GenericKnob genericWriterKnobNames[] =
 {
-    {kParamFilename, false},
-    {kParamOutputFormat, true},
-    {kParamFormatType, true},
-    {kParamFormatSize, true},
-    {kParamFormatPar, true},
-    {kParamFrameRange, true},
-    {kParamFirstFrame, true},
-    {kParamLastFrame, true},
-    {kParamInputPremult, true}, // keep: don't change useful params behind the user's back
-    {kParamClipInfo, false},
-    {kParamOutputSpaceLabel, false},
-    {kParamClipToProject, true}, // keep: don't change useful params behind the user's back
-    {kNatronOfxParamProcessR, true},
-    {kNatronOfxParamProcessG, true},
-    {kNatronOfxParamProcessB, true},
-    {kNatronOfxParamProcessA, true},
-    {kParamOutputSpaceSet, true}, // keep: don't change useful params behind the user's back
-    {kOfxIOParamExistingInstance, true}, // don't automatically set parameters when changing the filename, see GenericWriterPlugin::outputFileChanged()
+    {kParamFilename, false, false},
+    // keep: the Proxy File that the renders at a render scale write to, and the render scale it is for, are the user's,
+    // whatever the encoder of the File
+    {kParamProxy, true, true},
+    {kParamProxyScale, true, true},
+    {kParamOutputFormat, true, false},
+    {kParamFormatType, true, false},
+    {kParamFormatSize, true, false},
+    {kParamFormatPar, true, false},
+    {kParamFrameRange, true, false},
+    {kParamFirstFrame, true, false},
+    {kParamLastFrame, true, false},
+    {kParamInputPremult, true, false}, // keep: don't change useful params behind the user's back
+    {kParamClipInfo, false, false},
+    {kParamOutputSpaceLabel, false, false},
+    {kParamClipToProject, true, false}, // keep: don't change useful params behind the user's back
+    {kNatronOfxParamProcessR, true, false},
+    {kNatronOfxParamProcessG, true, false},
+    {kNatronOfxParamProcessB, true, false},
+    {kNatronOfxParamProcessA, true, false},
+    {kParamOutputSpaceSet, true, false}, // keep: don't change useful params behind the user's back
+    {kOfxIOParamExistingInstance, true, false}, // don't automatically set parameters when changing the filename, see GenericWriterPlugin::outputFileChanged()
 
 
-    {kOCIOParamConfigFile, true},
-    {kOCIOParamInputSpace, true}, // keep: don't change useful params behind the user's back
-    {kOCIOParamOutputSpace, false}, // don't keep: depends on format
-    {kOCIOParamInputSpaceChoice, true},
-    {kOCIOParamOutputSpaceChoice, false},
-    {kOCIOHelpButton, false},
-    {kOCIOHelpLooksButton, false},
-    {kOCIOHelpDisplaysButton, false},
-    {kOCIOParamContext, false},
-    {0, false}
+    {kOCIOParamConfigFile, true, false},
+    {kOCIOParamInputSpace, true, false}, // keep: don't change useful params behind the user's back
+    {kOCIOParamOutputSpace, false, false}, // don't keep: depends on format
+    {kOCIOParamInputSpaceChoice, true, false},
+    {kOCIOParamOutputSpaceChoice, false, false},
+    {kOCIOHelpButton, false, false},
+    {kOCIOHelpLooksButton, false, false},
+    {kOCIOHelpDisplaysButton, false, false},
+    {kOCIOParamContext, false, false},
+    {0, false, false}
 };
 static bool
 isGenericKnob(const std::string& knobName,
-              bool *mustSerialize)
+              bool *mustSerialize,
+              bool *keepWhateverTheEncoder = nullptr)
 {
     int i = 0;
 
     while (genericWriterKnobNames[i].scriptName) {
         if (genericWriterKnobNames[i].scriptName == knobName) {
             *mustSerialize = genericWriterKnobNames[i].mustKeepValue;
+            if (keepWhateverTheEncoder) {
+                *keepWhateverTheEncoder = genericWriterKnobNames[i].keepWhateverTheEncoder;
+            }
 
             return true;
         }
@@ -298,7 +310,8 @@ public:
      **/
     std::list<KnobSerializationPtr> modifiedGenericKnobs() const;
 
-    void cloneGenericKnobs();
+    // onlyKeptWhateverTheEncoder: only the knobs whose value is kept whatever the encoder (GenericKnob)
+    void cloneGenericKnobs(bool onlyKeptWhateverTheEncoder = false);
 
     // As ReadNodePrivate::refreshPluginSelectorKnob() and setDefaultPluginIDForFile(), for the encoder (#1825)
     void refreshPluginSelectorKnob();
@@ -444,12 +457,18 @@ WriteNodePrivate::placeWriteNodeKnobsInPage()
 }
 
 void
-WriteNodePrivate::cloneGenericKnobs()
+WriteNodePrivate::cloneGenericKnobs(bool onlyKeptWhateverTheEncoder)
 {
     const KnobsVec& knobs = _publicInterface->getKnobs();
 
     for (std::list<KnobSerializationPtr>::iterator it = genericKnobsSerialization.begin(); it != genericKnobsSerialization.end(); ++it) {
         KnobIPtr serializedKnob = (*it)->getKnob();
+        bool mustSerializeKnob = false;
+        bool keepWhateverTheEncoder = false;
+        if ( onlyKeptWhateverTheEncoder &&
+             ( !isGenericKnob(serializedKnob->getName(), &mustSerializeKnob, &keepWhateverTheEncoder) || !keepWhateverTheEncoder ) ) {
+            continue;
+        }
         for (KnobsVec::const_iterator it2 = knobs.begin(); it2 != knobs.end(); ++it2) {
             if ( (*it2)->getName() == serializedKnob->getName() ) {
                 KnobChoice* isChoice = dynamic_cast<KnobChoice*>( (*it2).get() );
@@ -969,8 +988,11 @@ WriteNodePrivate::createWriteNode(bool throwErrors,
         }
     } else if (lastPluginIDCreated == writerPluginID) {
         // Clone the old values of the generic knobs if we created the same encoder as before. With another encoder,
-        // they get its defaults (a4f90a61a).
+        // they get its defaults (a4f90a61a), but for those that are the user's whatever the encoder (the Proxy File
+        // and the Proxy Scale).
         cloneGenericKnobs();
+    } else if ( !lastPluginIDCreated.empty() ) {
+        cloneGenericKnobs(true);
     }
     lastPluginIDCreated = writerPluginID;
 

@@ -140,7 +140,7 @@ public:
     virtual void saveProjectGui(PortableBinaryOArchive & archive) OVERRIDE FINAL;
     virtual void notifyRenderStarted(const QString & sequenceName,
                                      int firstFrame, int lastFrame,
-                                     int frameStep, bool canPause,
+                                     int frameStep, unsigned int mipMapLevel, bool canPause,
                                      OutputEffectInstance* writer,
                                      const ProcessHandlerPtr & process) OVERRIDE FINAL;
     virtual void notifyRenderRestarted( OutputEffectInstance* writer,

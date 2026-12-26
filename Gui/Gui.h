@@ -151,6 +151,8 @@ public:
     static void loadStyleSheet();
     ToolButton* findExistingToolButton(const QString & name) const;
     ToolButton* findOrCreateToolButton(const PluginGroupNodePtr& plugin);
+    // the icons of the plug-in buttons again, after a change between a dark and a light theme
+    void refreshToolButtonIcons();
 
     void sortAllPluginsToolButtons();
 
@@ -357,8 +359,9 @@ public:
 
     void deselectAllNodes() const;
 
+    // mipMapLevel: the render scale of the render (RenderScale::fromMipmapLevel()), which a restart keeps
     void onRenderStarted(const QString & sequenceName,
-                         int firstFrame, int lastFrame, int frameStep,
+                         int firstFrame, int lastFrame, int frameStep, unsigned int mipMapLevel,
                          bool canPause,
                          OutputEffectInstance* writer,
                          const ProcessHandlerPtr & process);
@@ -486,7 +489,7 @@ public:
 
     void exportGroupAsPythonScript(NodeCollection* collection);
 
-    void addMenuEntry(const QString& menuGrouping, const std::string& pythonFunction, Qt::Key key, const Qt::KeyboardModifiers& modifiers);
+    void addMenuEntry(const QString& menuGrouping, const std::string& pythonFunction);
 
     void setTripleSyncEnabled(bool enabled);
     bool isTripleSyncEnabled() const;

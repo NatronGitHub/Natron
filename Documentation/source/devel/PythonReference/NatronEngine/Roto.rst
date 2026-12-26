@@ -45,7 +45,39 @@ accessed by their script-name, e.g.::
 
     Roto1.roto.Layer1.Bezier1
 
+.. _roto.mainThread:
 
+The functions that edit the items must be called from the main thread, since the renders use the items on other threads:
+in a render callback (*beforeFrameRender*, *afterFrameRender*...) or a Python thread, they raise :class:`RuntimeError`
+("... must be called from the main thread"). They are:
+
+- in this class, the *create...()* functions;
+- in :doc:`ItemBase`, *setLabel()*, *setLocked()*, *setScriptName()* and *setVisible()*;
+- in :doc:`Layer`, *addItem()*, *insertItem()* and *removeItem()*;
+- in :doc:`StrokeItem`, *addStroke()*;
+- in :doc:`BezierCurve`, *addControlPoint()*, *addControlPointOnSegment()*, *removeControlPointByIndex()*,
+  *setCurveFinished()*, *movePointByIndex()*, *moveFeatherByIndex()*, *moveLeftBezierPoint()*,
+  *moveRightBezierPoint()*, *setPointAtIndex()*, *setFeatherPointAtIndex()*, *setPointBroken()*,
+  *setFeatherPointBroken()*, *setKeyframeInterpolation()* and *setOverlayColor()*.
+
+These work on any thread:
+
+- looking up and reading the items, e.g. with :func:`getItemByName()<NatronEngine.Roto.getItemByName>`,
+  :func:`getBaseLayer()<NatronEngine.Roto.getBaseLayer>` and
+  :func:`getSelectedItems()<NatronEngine.Roto.getSelectedItems>`;
+- in :doc:`BezierCurve`, the functions that set the value of a parameter: *setActivated()*, *setColor()*,
+  *setCompositingOperator()*, *setFeatherDistance()*, *setFeatherFallOff()* and *setOpacity()*;
+- setting the values of the parameters of an item, e.g. that of
+  :func:`getOpacityParam()<NatronEngine.BezierCurve.getOpacityParam>`, with *set()* or *setValueAtTime()*.
+
+Instead of editing a shape in a render callback, animate it before the render, with keyframes on its points (the *time*
+of :func:`setPointAtIndex()<NatronEngine.BezierCurve.setPointAtIndex>` or
+:func:`movePointByIndex()<NatronEngine.BezierCurve.movePointByIndex>`) or on its parameters, or edit it on the main
+thread, before or between the calls to :func:`App.render()<NatronEngine.App.render>`.
+
+.. versionchanged:: 2.6
+   The functions of the first list raise :class:`RuntimeError` off the main thread. Before, they edited the items on
+   the calling thread, under the renders.
 
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

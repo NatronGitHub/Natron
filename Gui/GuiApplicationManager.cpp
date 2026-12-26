@@ -75,6 +75,9 @@ GuiApplicationManager::GuiApplicationManager()
     _imp->appearanceTimer.setSingleShot(true);
     _imp->appearanceTimer.setInterval(0);
     QObject::connect( &_imp->appearanceTimer, SIGNAL(timeout()), this, SLOT(onAppearanceTimerTriggered()) );
+    _imp->systemColorSchemeTimer.setSingleShot(true);
+    _imp->systemColorSchemeTimer.setInterval(0);
+    QObject::connect( &_imp->systemColorSchemeTimer, SIGNAL(timeout()), this, SLOT(onSystemColorSchemeMaybeChanged()) );
 }
 
 GuiApplicationManager::~GuiApplicationManager()
@@ -93,8 +96,11 @@ GuiApplicationManager::getIcon(PixmapEnum e,
 {
     int iconSet = appPTR->getCurrentSettings()->getIconsBlackAndWhite() ? 2 : 3;
     std::string iconSetStr = QString::number(iconSet).toStdString();
+    // the icons of a light theme are cached apart (adjustIconToAppearance())
+    const bool light = appPTR->getCurrentSettings()->isLightAppearance();
+    const QString cacheKey = QString::number(e) + QString::fromUtf8(light ? "L" : "");
 
-    if ( !QPixmapCache::find(QString::number(e), pix) ) {
+    if ( !QPixmapCache::find(cacheKey, pix) ) {
         std::string path;
         switch (e) {
         case NATRON_PIXMAP_PLAYER_PREVIOUS:
@@ -808,22 +814,73 @@ GuiApplicationManager::getIcon(PixmapEnum e,
 
         // new version:
         pix->load( QString::fromUtf8( path.c_str() ) );
+        // the merge operators are drawn on the nodes, whose colours don't depend on the theme
+        if ( (e < NATRON_PIXMAP_MERGE_ATOP) || (e > NATRON_PIXMAP_MERGE_XOR) ) {
+            adjustIconToAppearance(pix);
+        }
 
-        QPixmapCache::insert(QString::number(e), *pix);
+        QPixmapCache::insert(cacheKey, *pix);
     }
 } // getIcon
+
+void
+GuiApplicationManager::adjustIconToAppearance(QPixmap* pix)
+{
+    // Most icons are drawn for the dark backgrounds of the Dark theme: light grey or white shapes or details on a
+    // transparent background, which vanish on the light backgrounds of a light theme. There, the light greys of an icon
+    // with a transparent background get their lightness inverted (dark greys, same alpha); its dark and coloured pixels
+    // stay as they are, and so do the icons that fill their square (they bring their own background).
+    if ( !pix || pix->isNull() || !appPTR->getCurrentSettings()->isLightAppearance() ) {
+        return;
+    }
+    QImage img = pix->toImage().convertToFormat(QImage::Format_ARGB32);
+    const auto isLightGrey = [](const QColor & c) {
+        return (c.alpha() >= 64) && (c.lightness() >= 140) && (c.hslSaturation() <= 60);
+    };
+    int visible = 0, lightGrey = 0;
+    for (int y = 0; y < img.height(); ++y) {
+        const QRgb* line = reinterpret_cast<const QRgb*>( img.constScanLine(y) );
+        for (int x = 0; x < img.width(); ++x) {
+            const QColor c = QColor::fromRgba(line[x]);
+            if (c.alpha() >= 64) {
+                ++visible;
+            }
+            if ( isLightGrey(c) ) {
+                ++lightGrey;
+            }
+        }
+    }
+    if ( (lightGrey == 0) || (visible >= 0.9 * img.width() * img.height()) ) {
+        return;
+    }
+    for (int y = 0; y < img.height(); ++y) {
+        QRgb* line = reinterpret_cast<QRgb*>( img.scanLine(y) );
+        for (int x = 0; x < img.width(); ++x) {
+            const QColor c = QColor::fromRgba(line[x]);
+            if ( isLightGrey(c) ) {
+                line[x] = QColor::fromHsl( c.hslHue(), c.hslSaturation(), 255 - c.lightness(), c.alpha() ).rgba();
+            }
+        }
+    }
+    *pix = QPixmap::fromImage(img);
+}
 
 void
 GuiApplicationManager::getIcon(PixmapEnum e,
                                int size,
                                QPixmap* pix) const
 {
-    if ( !QPixmapCache::find(QString::number(e) + QLatin1Char('@') + QString::number(size), pix) ) {
+    // the scaled icon under its own key (it replaced the icon of its full size, which getIcon(e, pix) then returned
+    // scaled), the icons of a light theme apart
+    const QString cacheKey = QString::number(e) + QLatin1Char('@') + QString::number(size) +
+                             QString::fromUtf8(appPTR->getCurrentSettings()->isLightAppearance() ? "L" : "");
+
+    if ( !QPixmapCache::find(cacheKey, pix) ) {
         getIcon(e, pix);
         if (std::max( pix->width(), pix->height() ) != size) {
             *pix = pix->scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-            QPixmapCache::insert(QString::number(e), *pix);
         }
+        QPixmapCache::insert(cacheKey, *pix);
     }
 }
 

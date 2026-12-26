@@ -519,6 +519,27 @@ public:
     ///Non MT-safe!
     const std::string& getOCIOConfigPath() const;
 
+    /**
+     * @brief Whether the OpenColorIO plug-ins described their parameters in this process (their colorspace menus, the
+     * default of their OCIO Config File), and if so, the OpenColorIO configuration (the OCIO environment variable) that
+     * they read then, in *config (empty if there was none): the plug-ins keep it, so that a project can't change it
+     * any more (Project::useOcioConfig()).
+     **/
+    bool isOCIOConfigUsedByPlugins(QString* config) const;
+
+    // the OpenColorIO plug-ins describe their parameters now (OfxHost::getPluginContextAndDescribe())
+    void noteOCIOConfigUsedByPlugins();
+
+    // whether a parameter of a plug-in is one of the OpenColorIO plug-ins' (ocioConfigFile, ocioInputSpace...), named ocio...
+    static bool isOCIOParamName(const std::string& name);
+
+    // whether a plug-in is one of the OpenColorIO plug-ins of openfx-io (fr.inria.openfx.OCIO...), which all read the
+    // configuration, also those without an ocio... parameter (OCIOFileTransform, OCIOCDLTransform)
+    static bool isOCIOPluginID(const std::string& pluginID);
+
+    // for the tests: sets what isOCIOConfigUsedByPlugins() returns, and returns its value before
+    bool setOCIOConfigUsedByPluginsForTesting(bool used, const QString& config, QString* oldConfig);
+
 
     int getHardwareIdealThreadCount();
     int getMaxThreadCount(); //!<  actual number of threads in the thread pool (depends on application settings)
@@ -689,6 +710,10 @@ public:
 
     // the colours that the widgets read when they paint (timeline, curve editor, dope sheet, sliders)
     virtual void repaintAllWidgets() {}
+
+    // the colour scheme of the operating system, for the System theme (Unknown without a GUI, or when the system
+    // doesn't say)
+    virtual SystemColorScheme getSystemColorScheme() const { return SystemColorScheme::Unknown; }
 
 #ifdef __NATRON_WIN32__
     void registerUNCPath(const QString& path, const QChar& driveLetter);

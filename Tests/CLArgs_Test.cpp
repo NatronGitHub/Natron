@@ -30,11 +30,13 @@
 
 #include <limits>
 #include <list>
+#include <string>
 #include <utility>
 
 #include <gtest/gtest.h>
 
 #include <QtCore/QByteArray>
+#include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QString>
 #include <QtCore/QStringList>
@@ -162,6 +164,142 @@ TEST(CLArgs, MissingPluginsOption)
         const char* const args[] = { "--missing-plugins", choice, "project.ntp", 0 };
         CLArgs cl(makeArgs(args), true);
         EXPECT_TRUE( bool( cl.getError() ) ) << choice;
+    }
+}
+
+// --render-scale: the render scale of the renders of the command line (#2413), one of the viewer's proxy scales, 1 to
+// 1/32 (mipmap levels 0 to 5); full size without it; an error for another scale or a missing one, and outside background
+// mode. The scale is not taken for a frame range, which follows it here.
+TEST(CLArgs, RenderScaleOption)
+{
+    const struct
+    {
+        const char* scale;
+        unsigned int level;
+    } scales[] = { { "1", 0 }, { "0.5", 1 }, { "0.25", 2 }, { "0.125", 3 }, { "0.0625", 4 }, { "0.03125", 5 } };
+    for (const auto& scale : scales) {
+        const char* const args[] = { "-w", "Write1", "--render-scale", scale.scale, "1-10", "project.ntp", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_FALSE( bool( cl.getError() ) ) << scale.scale;
+        EXPECT_EQ(scale.level, cl.getRenderMipmapLevel()) << scale.scale;
+        ASSERT_EQ( 1u, cl.getFrameRanges().size() ) << scale.scale;
+        EXPECT_EQ( 1, cl.getFrameRanges().front().second.first );
+        EXPECT_EQ( 10, cl.getFrameRanges().front().second.second );
+        EXPECT_TRUE( cl.getScriptFilename().endsWith( QString::fromUtf8("project.ntp") ) );
+    }
+    {
+        const char* const args[] = { "-w", "Write1", "project.ntp", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_FALSE( bool( cl.getError() ) );
+        EXPECT_EQ(0u, cl.getRenderMipmapLevel());
+    }
+    for (const char * scale : { "0.3", "2", "0", "-0.5", "0.015625", "half", "project.ntp" }) {
+        const char* const args[] = { "--render-scale", scale, "project.ntp", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_TRUE( bool( cl.getError() ) ) << scale;
+    }
+    {
+        const char* const args[] = { "project.ntp", "--render-scale", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_TRUE( bool( cl.getError() ) );
+    }
+    // accepted by Natron in background mode: the render processes of App.render() (ProcessHandler::processArguments(),
+    // with the frames of the render after the project)
+    {
+        const char* const args[] = { "-b", "-w", "Write1", "--render-scale", "0.25", "project.ntp", "3-250:2", 0 };
+        CLArgs cl(makeArgs(args), false);
+        EXPECT_FALSE( bool( cl.getError() ) );
+        EXPECT_EQ(2u, cl.getRenderMipmapLevel());
+        ASSERT_EQ( 1u, cl.getFrameRanges().size() );
+        EXPECT_EQ( 2, cl.getFrameRanges().front().first );
+        EXPECT_EQ( 3, cl.getFrameRanges().front().second.first );
+        EXPECT_EQ( 250, cl.getFrameRanges().front().second.second );
+    }
+    // refused, as -w, where there are no renders of the command line: in interactive mode (Natron, not
+    // NatronRenderer) and in interpreter mode
+    {
+        const char* const args[] = { "--render-scale", "0.5", "project.ntp", 0 };
+        CLArgs cl(makeArgs(args), false);
+        EXPECT_TRUE( bool( cl.getError() ) );
+    }
+    {
+        const char* const args[] = { "-t", "--render-scale", "0.5", "script.py", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_TRUE( bool( cl.getError() ) );
+    }
+    // the Write nodes that -o creates have no Proxy File: -o renders only at scale 1, and -o with another scale is an
+    // error of the command line, before the script is run
+    for (const char * scale : { "1", "0.5" }) {
+        const char* const args[] = { "-o", "/tmp/out.exr", "-o2", "/tmp/out2.exr", "--render-scale", scale, "1-10", "script.py", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_EQ( std::string(scale) != "1", bool( cl.getError() ) ) << scale;
+    }
+}
+
+// --proxy-file <Write node> <filename>: the Proxy File of a Write node, which its renders at a render scale other than
+// 1 write to; several of them, for several Write nodes, with names inside groups as -w. An error without the node or
+// the file name, for a relative path, and outside background mode, as -w. The file name is not taken for a frame range
+// or the project, which follow it here.
+TEST(CLArgs, ProxyFileOption)
+{
+    // an absolute path on every platform
+    const QByteArray half = QDir( QDir::tempPath() ).absoluteFilePath( QString::fromUtf8("half###.exr") ).toUtf8();
+    const QByteArray quarter = QDir( QDir::tempPath() ).absoluteFilePath( QString::fromUtf8("quarter.exr") ).toUtf8();
+    {
+        const char* const args[] = {
+            "-w", "Write1", "--proxy-file", "Write1", half.constData(), "--proxy-file", "Group1.Write2",
+            quarter.constData(), "--render-scale", "0.5", "1-10", "project.ntp", 0
+        };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_FALSE( bool( cl.getError() ) );
+        const std::list<CLArgs::ProxyFileArg>& proxies = cl.getProxyFileArgs();
+        ASSERT_EQ( 2u, proxies.size() );
+        EXPECT_EQ( QString::fromUtf8("Write1"), proxies.front().name );
+        EXPECT_EQ( QString::fromUtf8( half.constData() ), proxies.front().filename );
+        EXPECT_EQ( QString::fromUtf8("Group1.Write2"), proxies.back().name );
+        EXPECT_EQ( QString::fromUtf8( quarter.constData() ), proxies.back().filename );
+        ASSERT_EQ( 1u, cl.getWriterArgs().size() );
+        EXPECT_TRUE( cl.getWriterArgs().front().filename.isEmpty() );
+        EXPECT_EQ(1u, cl.getRenderMipmapLevel());
+        ASSERT_EQ( 1u, cl.getFrameRanges().size() );
+        EXPECT_TRUE( cl.getScriptFilename().endsWith( QString::fromUtf8("project.ntp") ) );
+    }
+    {
+        const char* const args[] = { "-w", "Write1", "project.ntp", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_TRUE( cl.getProxyFileArgs().empty() );
+    }
+    // a missing node or file name, a node name that isn't a script name, a relative path
+    {
+        const char* const args[] = { "project.ntp", "--proxy-file", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_TRUE( bool( cl.getError() ) );
+    }
+    {
+        const char* const args[] = { "project.ntp", "--proxy-file", "Write1", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_TRUE( bool( cl.getError() ) );
+    }
+    {
+        const char* const args[] = { "--proxy-file", "1Write", half.constData(), "project.ntp", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_TRUE( bool( cl.getError() ) );
+    }
+    {
+        const char* const args[] = { "--proxy-file", "Write1", "half###.exr", "project.ntp", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_TRUE( bool( cl.getError() ) );
+    }
+    // refused in interactive and interpreter mode
+    {
+        const char* const args[] = { "--proxy-file", "Write1", half.constData(), "project.ntp", 0 };
+        CLArgs cl(makeArgs(args), false);
+        EXPECT_TRUE( bool( cl.getError() ) );
+    }
+    {
+        const char* const args[] = { "-t", "--proxy-file", "Write1", half.constData(), "script.py", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_TRUE( bool( cl.getError() ) );
     }
 }
 
