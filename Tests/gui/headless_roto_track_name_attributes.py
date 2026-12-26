@@ -13,7 +13,7 @@ Skipped without openfx-misc's Roto, Merge and Constant, which the RotoPaint node
 Transform and CornerPin, which the Tracker creates inside it.
 """
 
-import __main__  # app1, whose attributes Natron declares (natron.getInstance(0) is another App object)
+import __main__  # app1, whose attributes Natron declares
 import os
 import tempfile
 

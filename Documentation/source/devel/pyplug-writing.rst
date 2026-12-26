@@ -689,9 +689,11 @@ These mistakes are the most frequent ones, and most of them fail without any mes
 
 **Use the app that Natron gives you.**
     In a PyPlug or a callback, use the ``app`` argument: ``app1`` is only the first project, and
-    the user may have opened several. In a script run by Natron or NatronRenderer, never assign to
-    the global variables ``app`` or ``app1``, e.g. ``app = natron.getInstance(0)``: Natron declares
-    the nodes that a script creates on them. Use another name.
+    the user may have opened several. In a script run by Natron or NatronRenderer, never assign
+    another object to the global variables ``app`` or ``app1``: Natron declares the nodes of the
+    project on the object they are bound to, and the expressions read them there. Use another name.
+    ``natron.getInstance(0)`` returns that object, so ``app = natron.getInstance(0)`` changes
+    nothing.
 
 **Expressions inside a PyPlug start with thisGroup.**
     See :ref:`paramExpr-thisGroup`.

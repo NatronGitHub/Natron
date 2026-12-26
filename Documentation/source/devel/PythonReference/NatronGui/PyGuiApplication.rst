@@ -93,7 +93,8 @@ If the same *grouping* is registered more than once, the shortcut of the first r
     :rtype: :class:`GuiApp<NatronGui.GuiApp>`
 
 Same as :func:`getInstance(idx)<NatronEngine.PyCoreApplication.getInstance>` but returns
-instead an instance of a GUI project.
+instead an instance of a GUI project. Both return the same object, the one that Natron
+declared as *app1*, *app2*...
 
 Basically you should never call this function as Natron pre-declares all opened projects
 with the following variables: *app1* for the first opened project, *app2* for the second, and so on...

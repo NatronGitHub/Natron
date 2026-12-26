@@ -1087,7 +1087,8 @@ GuiAppInstance::declareCurrentAppVariable_Python()
     return;
 #endif
     std::string appIDStr = getAppIDString();
-    /// define the app variable
+    /// define the app variable. natron.getInstance() and the other functions of the Python API that return the App of
+    /// this project return the object bound here (template boundAppObject in Engine/typesystem_engine.xml)
     std::stringstream ss;
 
     ss << appIDStr << " = " << NATRON_GUI_PYTHON_MODULE_NAME << ".natron.getGuiInstance(" << getAppID() << ") \n";
