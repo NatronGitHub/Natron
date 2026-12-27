@@ -383,16 +383,9 @@ App::render(Effect* writeNode,
             int frameStep,
             double renderScale)
 {
-    renderInternal(false, writeNode, firstFrame, lastFrame, frameStep, renderScale);
-}
-
-void
-App::render(const std::list<Effect*>& effects,
-            const std::list<int>& firstFrames,
-            const std::list<int>& lastFrames,
-            const std::list<int>& frameSteps)
-{
-    renderInternal( false, effects, firstFrames, lastFrames, frameSteps, std::list<double>(effects.size(), 1.) );
+    // one task of render(tasks), whose checks it gets: a node that is not an output node renders nothing
+    renderInternal( false, std::list<Effect*>(1, writeNode), std::list<int>(1, firstFrame), std::list<int>(1, lastFrame),
+                    std::list<int>(1, frameStep), std::list<double>(1, renderScale) );
 }
 
 void
@@ -403,50 +396,6 @@ App::render(const std::list<Effect*>& effects,
             const std::list<double>& renderScales)
 {
     renderInternal(false, effects, firstFrames, lastFrames, frameSteps, renderScales);
-}
-
-void
-App::renderInternal(bool forceBlocking,
-                    Effect* writeNode,
-                    int firstFrame,
-                    int lastFrame,
-                    int frameStep,
-                    double renderScale)
-{
-    if (!writeNode) {
-        std::cerr << tr("Invalid write node").toStdString() << std::endl;
-
-        return;
-    }
-    AppInstance::RenderWork w;
-    NodePtr node =  writeNode->getInternalNode();
-    // a destroyed or deleted node can't be rendered, nor one that Effect.destroyLater() is about to delete
-    if ( raiseIfNodeDeleted(node.get(), true) || raiseIfDestroyPending(node) ) {
-        return;
-    }
-    w.writer = dynamic_cast<OutputEffectInstance*>( node->getEffectInstance().get() );
-    if (!w.writer) {
-        std::cerr << tr("Invalid write node").toStdString() << std::endl;
-
-        return;
-    }
-    const std::optional<unsigned int> mipmapLevel = mipmapLevelOrRaise(renderScale);
-    if (!mipmapLevel) {
-        return;
-    }
-
-    w.firstFrame = firstFrame;
-    w.lastFrame = lastFrame;
-    w.frameStep = frameStep;
-    w.useRenderStats = false;
-    w.mipMapLevel = *mipmapLevel;
-
-    std::list<AppInstance::RenderWork> l;
-    l.push_back(w);
-
-    PythonGILUnlocker pgl;
-
-    getInternalApp()->startWritersRendering(forceBlocking, l);
 }
 
 void
@@ -478,8 +427,9 @@ App::renderInternal(bool forceBlocking,
         if ( raiseIfNodeDeleted(node.get(), true) || raiseIfDestroyPending(node) ) {
             return;
         }
+        // a writer or a DiskCache node: another output node (a Viewer, the Output node of a group) renders nothing
         w.writer = dynamic_cast<OutputEffectInstance*>( node->getEffectInstance().get() );
-        if ( !w.writer || !w.writer->isOutput() ) {
+        if ( !w.writer || !w.writer->isDiskRenderNode() ) {
             std::cerr << tr("Invalid write node").toStdString() << std::endl;
 
             return;

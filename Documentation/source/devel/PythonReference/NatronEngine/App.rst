@@ -516,12 +516,15 @@ render. The :option:`--render-scale` and :option:`--proxy-file` options of Natro
 same for the renders of the command line.
 
 .. versionchanged:: 2.6
-    The *renderScale* parameter.
+    The *renderScale* parameter. An *effect* that is not a Write or DiskCache node is refused, in this form and
+    in the list form below; before, this form rendered the frames of another node and wrote nothing, and both
+    forms accepted a Viewer or the Output node of a group.
 
 This is a blocking function only in background mode.
 A blocking render means that this function returns only when the render finishes (from failure or success).
 
-This function should only be used to render with a Write node or DiskCache node.
+The *effect* must be a Write node or a DiskCache node: for another node, a Viewer or the Output node of
+a group included, this function prints "Invalid write node" and renders nothing.
 
 
 .. method:: App.render(tasks)
@@ -537,6 +540,8 @@ The *frameStep* is optional in the tuple and if not set will default to the valu
 above); an invalid one raises :class:`ValueError`, and then no task is rendered.
 A task whose first item is not an :class:`Effect<NatronEngine.Effect>`, or whose frames or render scale are not
 numbers, raises :class:`TypeError`.
+A task whose *effect* is not a Write or DiskCache node prints "Invalid write node", and then no task is
+rendered.
 
 This is an overloaded function. Same as :func:`render(effect,firstFrame,lastFrame,frameStep)<NatronEngine.App.render>`
 but all *tasks* will be rendered concurrently.
