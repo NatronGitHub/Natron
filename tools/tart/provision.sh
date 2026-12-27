@@ -137,9 +137,24 @@ mp_args() {
             case $a in install|upgrade|archivefetch) action=$a ;; esac
             continue
         fi
-        case $a in -*|+*|@*|*=*) ;; *) MP_ARGS+=("${MP_PLATFORM[@]}") ;; esac
+        case $a in
+            -*|+*|@*|*=*) ;;
+            # (MP_NO_LEGACY: the ports built without MacPorts' legacy support, below)
+            *) MP_ARGS+=("${MP_PLATFORM[@]}")
+               if [[ " $MP_NO_LEGACY " == *" $a "* ]]; then MP_ARGS+=("${MP_NO_LEGACY_OPTIONS[@]}"); fi ;;
+        esac
     done
 }
+# With MP_PLATFORM, a port whose Portfile needs MacPorts' legacy support on darwin 23 (its
+# legacysupport PortGroup's newest_darwin_requires_legacy) would link libMacportsLegacySupport,
+# whose Apple files are under the APSL 2.0, and compile against MacPorts' libc++ headers: poppler
+# 26.12 (macports-ports e39186eb0d, for the C++23 that macOS 14's own libc++ headers lack). These
+# ports are built from source here anyway (poppler -boost is not the default variant): build them
+# as on the runner's macOS, with its Xcode's libc++ headers for $macos_target, whose availability
+# markup fails the build on a library feature that $macos_target lacks. port(1)'s key=value
+# options take precedence over the Portfile's (portutil.tcl handle_option, user_options).
+MP_NO_LEGACY="poppler"
+MP_NO_LEGACY_OPTIONS=(legacysupport.newest_darwin_requires_legacy=0 legacysupport.use_mp_libcxx=no legacysupport.use_mp_libcxx_headers=no)
 # The outdated ports, by version: "port outdated" also lists a port whose registered platform
 # (darwin 23, MP_PLATFORM) is not the system's, with the reason "(platform darwin 23 != darwin
 # 24)", which these lines leave out (port.tcl compares with the system's os_major, not with the
