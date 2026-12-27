@@ -1407,7 +1407,7 @@ summary.
   that the tags pin, for the release's bug-fix builds.
 - *Deadlines, save and resume.* A GitHub job may run 360 minutes. Each
   stage runs ``provision.sh`` until it is done or until its budget
-  (``BUDGET_MINUTES``, 290 minutes after the job started), then stops it
+  (``BUDGET_MINUTES``, 325 minutes after the job started), then stops it
   (``macos_sdk.sh run``, exit status 3), saves the whole state
   (``macos_sdk.sh save``: ``/opt/local`` with MacPorts' build
   directories, OSMesa and LLVM, the done markers of ``provision.sh``) as an
@@ -1416,9 +1416,9 @@ summary.
   resumes its build. The last stage fails if the SDK still isn't finished:
   add stages to ``macos_sdk_stages.yml``.
 - *Bounds.* An update that isn't finished after ``UPDATE_MAX_STAGES``
-  stages (2, in ``macos_sdk.yml``) fails: it has then taken as long as a
-  rebuild from scratch on Intel. Raise it if a rebuild from scratch needs
-  more stages. MacPorts' ``rev-upgrade``, which finds the ports whose
+  stages (3, in ``macos_sdk.yml``) fails: it has then taken longer than a
+  rebuild from scratch on Intel. Keep it one more than the stages of a
+  rebuild from scratch. MacPorts' ``rev-upgrade``, which finds the ports whose
   files link a missing library, never runs by itself and only reports
   (``revupgrade_autorun no`` and ``revupgrade_mode report``, set by
   ``provision.sh``'s ``macports_conf`` step): left to itself, it runs after
@@ -1442,8 +1442,9 @@ stage says which case it is (the DMG workflows only use the pinned SDK, and
 fail before building when it is missing or stale, with the way out in their
 error):
 
-- *The update is not finished after two stages*, or *ports with broken links*
-  after an update, even after their rebuild from source: rebuild the SDK
+- *The update is not finished after three stages* (``UPDATE_MAX_STAGES``),
+  or *ports with broken links* after an update, even after their rebuild
+  from source: rebuild the SDK
   from scratch. Run ``macos_sdk_build.yml`` by hand on the same branch with
   mode ``scratch`` (*Actions*, the workflow, *Run workflow*; or
   ``gh workflow run macos_sdk_build.yml --ref <branch> -f mode=scratch``).
@@ -1467,6 +1468,20 @@ error):
 
 Re-running the failed stage resumes the same state: it helps only when the
 stage failed for another reason (a network error, a runner lost).
+
+Rebuild only what failed:
+
+- A failed DMG build or DMG test doesn't call for a new SDK: the SDK stages
+  succeeded and saved it, and the run still prints its pin line, with the
+  DMG result. When the cause is in Natron or Natron-Tests, commit that pin
+  line with the fix: the pull request's CI builds and tests the DMG with
+  it. Re-run the failed DMG jobs alone (``gh run rerun <run> --failed``)
+  when they failed for another reason (a network error, a runner lost).
+  Only a fix that changes what defines the SDK makes it stale and calls for
+  a new one.
+- When one architecture's SDK failed, run ``macos_sdk_build.yml`` again for
+  that architecture only (``-f arch=x86_64`` or ``-f arch=arm64``), and
+  keep the other's pin line from the run where it succeeded.
 
 tart: one-time validation
 ~~~~~~~~~~~~~~~~~~~~~~~~~
