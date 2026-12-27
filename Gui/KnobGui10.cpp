@@ -67,23 +67,10 @@ KnobGui::onCreateAliasOnGroupActionTriggered()
 void
 KnobGui::onRemoveAliasLinkActionTriggered()
 {
-    KnobIPtr thisKnob = getKnob();
-    KnobI::ListenerDimsMap listeners;
+    KnobIPtr alias = getKnob()->getAliasedKnob();
 
-    thisKnob->getListeners(listeners);
-    KnobIPtr aliasMaster;
-    KnobIPtr listener;
-    if ( !listeners.empty() ) {
-        listener = listeners.begin()->first.lock();
-        if (listener) {
-            aliasMaster = listener->getAliasMaster();
-        }
-        if (aliasMaster != thisKnob) {
-            aliasMaster.reset();
-        }
-    }
-    if (aliasMaster && listener) {
-        pushUndoCommand( new UnlinkKnobsCommand(listener) ); // Remove Alias link of the alias
+    if (alias) {
+        pushUndoCommand( new UnlinkKnobsCommand(alias) ); // Remove Alias link of the alias
     }
 }
 

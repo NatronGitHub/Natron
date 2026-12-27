@@ -29,6 +29,7 @@
 
 #include "Global/Macros.h"
 
+#include <iostream>
 #include <iterator>
 #include <list>
 #include <map>
@@ -2753,4 +2754,110 @@ TEST(ProjectPythonRoundTrip, PythonSaveOutsideTheMainThreadFails)
     EXPECT_EQ( saved, NatronTest::readFile( dir + QString::fromUtf8("Thread.py") ) );
     EXPECT_TRUE(savedAsNtp);
     EXPECT_TRUE( QFileInfo::exists( dir + QString::fromUtf8("Thread.ntp") ) );
+}
+
+namespace {
+// A group "Picked" with a menu "menu" that is an alias of the menu "operation" of its node "Aliased", and that the mix
+// of 16 other nodes reads by an expression; they are made before Aliased: their parameters have lower addresses, most
+// often, and come before the alias among the parameters that read the menu (KnobI::getListeners()). The menu, or null
+// if it failed (with a gtest failure).
+KnobIPtr
+makePickedMenu()
+{
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    const std::string a = app->getAppIDString();
+    const std::string script =
+        "g = " + a + ".createNode('" + std::string(PLUGINID_NATRON_GROUP) + "')\n"
+        "g.setScriptName('Picked')\n"
+        "menu = g.createChoiceParam('menu', 'Menu')\n"
+        "g.refreshUserParamsGUI()\n"
+        "for i in range(16):\n"
+        "    n = " + a + ".createNode('" + std::string(PLUGINID_OFX_MERGE) + "', -1, g)\n"
+        "    n.getParam('mix').setExpression('thisGroup.menu.getValue() * 0 + 1', False)\n"
+        "aliased = " + a + ".createNode('" + std::string(PLUGINID_OFX_MERGE) + "', -1, g)\n"
+        "aliased.setScriptName('Aliased')\n"
+        "if not menu.setAsAlias(aliased.getParam('operation')):\n"
+        "    raise RuntimeError('setAsAlias() failed')\n";
+    std::string error, output;
+    const bool ran = NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output);
+    EXPECT_TRUE(ran) << error << output;
+    NodePtr group = app->getProject()->getNodeByName("Picked");
+    EXPECT_TRUE(group);
+    KnobIPtr menu = (ran && group) ? group->getKnobByName("menu") : KnobIPtr();
+    if (!menu) {
+        return KnobIPtr();
+    }
+    KnobI::ListenerDimsMap listeners;
+    menu->getListeners(listeners);
+    EXPECT_GT(listeners.size(), 1u) << "the expressions don't read the menu";
+    NodePtr aliased = app->getProject()->getNodeByFullySpecifiedName("Picked.Aliased");
+    EXPECT_TRUE(aliased);
+    if ( (listeners.size() <= 1) || !aliased ) {
+        return KnobIPtr();
+    }
+    // with the alias first, a lookup that takes the first parameter would pass too: say so, but the allocator decides
+    if ( listeners.begin()->first.lock() == aliased->getKnobByName("operation") ) {
+        std::cout << "note: the alias is the first of the parameters that read the menu: this run doesn't check that it "
+                  << "is found among the others" << std::endl;
+    }
+
+    return menu;
+}
+} // anonymous namespace
+
+// KnobI::getAliasedKnob() finds the alias of a menu among the parameters that read it, also when expressions come first
+// (the Python export, the parameter menu, its Edit dialog and the Manage User Params dialog looked only at the first)
+TEST(ProjectPythonRoundTrip, AliasOfAMenuReadByExpressionsIsFound)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+
+    KnobIPtr menu = makePickedMenu();
+    ASSERT_TRUE(menu);
+    NodePtr aliased = project->getNodeByFullySpecifiedName("Picked.Aliased");
+    ASSERT_TRUE(aliased);
+    EXPECT_EQ( aliased->getKnobByName("operation"), menu->getAliasedKnob() );
+    EXPECT_FALSE( aliased->getKnobByName("mix")->getAliasedKnob() ); // read by nothing
+    EXPECT_FALSE( aliased->getKnobByName("operation")->getAliasedKnob() ); // the alias itself
+}
+
+// A menu of a group that is an alias of a menu of one of its nodes (a picked user parameter, as the Source Layer of
+// ZMask), and that expressions read too: the Python export took the first of the parameters that read the menu, in
+// the order of their addresses, for its alias. In some sessions that was an expression, and the script had the
+// options and the help of the menu, which the alias gives: two saves of the same project differed, and the group got
+// new cache keys at each load of its Python project (#2004).
+TEST(ProjectPythonRoundTrip, AliasMenuReadByExpressionsIsWrittenWithoutItsOptions)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    project->resetProject();
+
+    KnobIPtr menu = makePickedMenu();
+    ASSERT_TRUE(menu);
+
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("Alias.py"), &savedPath, eProjectFileFormatPython ) );
+    const QString saved = QString::fromUtf8( NatronTest::readFile( dir + QString::fromUtf8("Alias.py") ) );
+    const QStringList lines = saved.split( QLatin1Char('\n') );
+    int created = -1;
+    for (int i = 0; i < lines.size(); ++i) {
+        if ( lines[i].contains( QString::fromUtf8(".createChoiceParam(\"menu\", \"Menu\")") ) ) {
+            created = i;
+        }
+    }
+    ASSERT_GE(created, 0) << saved.toStdString();
+    ASSERT_LT( created + 1, lines.size() );
+    EXPECT_FALSE( lines[created + 1].trimmed().startsWith( QString::fromUtf8("entries = [") ) )
+            << "the options of the alias are written:\n" << saved.toStdString();
+    EXPECT_TRUE( saved.contains( QString::fromUtf8("getParam(\"menu\").setAsAlias(param)") ) ) << saved.toStdString();
 }

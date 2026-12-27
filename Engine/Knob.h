@@ -1364,6 +1364,11 @@ public:
      * @brief If a knob was created using createDuplicateOnHolder(effect,true), this function will return true
      **/
     virtual KnobIPtr getAliasMaster() const = 0;
+    /**
+     * @brief The knob that this one is an alias of (setKnobAsAliasOfThis()): the one whose getAliasMaster() is this
+     * one, among all the knobs that read this one (getListeners(): the expressions and links too), or null.
+     **/
+    virtual KnobIPtr getAliasedKnob() const = 0;
     virtual bool setKnobAsAliasOfThis(const KnobIPtr& master, bool doAlias) = 0;
 
     /**
@@ -1892,6 +1897,7 @@ public:
                                             bool refreshParams,
                                             bool isUserKnob) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual KnobIPtr getAliasMaster() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual KnobIPtr getAliasedKnob() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool setKnobAsAliasOfThis(const KnobIPtr& master, bool doAlias) OVERRIDE FINAL;
 
 private:

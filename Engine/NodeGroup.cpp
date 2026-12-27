@@ -2676,17 +2676,8 @@ exportUserKnob(int indentLevel,
     KnobButton* isButton = dynamic_cast<KnobButton*>( knob.get() );
     KnobSeparator* isSep = dynamic_cast<KnobSeparator*>( knob.get() );
     KnobParametric* isParametric = dynamic_cast<KnobParametric*>( knob.get() );
-    KnobIPtr aliasedParam;
-    {
-        KnobI::ListenerDimsMap listeners;
-        knob->getListeners(listeners);
-        if ( !listeners.empty() ) {
-            KnobIPtr listener = listeners.begin()->first.lock();
-            if ( listener && (listener->getAliasMaster() == knob) ) {
-                aliasedParam = listener;
-            }
-        }
-    }
+    // the parameter that knob is an alias of (not the first of the knobs that read it, an expression in some sessions)
+    const KnobIPtr aliasedParam = knob->getAliasedKnob();
 
     if (isInt) {
         QString createToken;
