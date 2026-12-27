@@ -2737,8 +2737,14 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         glRenderScope.reset();
         glActionContext.reset();
         gpuSessionThread.reset();
+        const bool gpuOutOfMemory = gpuSession && gpuSession->outOfMemory();
         gpuSession.reset();
         gpuThreadScope.reset();
+        if (gpuOutOfMemory && frameQueue.queue) {
+            // after the session gave its buffers back: the next renders on the device, the plug-in's own allocations
+            // included, get that memory (GPURenderSession::setOutOfMemory())
+            frameQueue.queue->trimBufferPool();
+        }
         frameQueue.release();
         if (useRenderClone) {
             releaseRenderInstance(renderInstance);

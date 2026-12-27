@@ -234,7 +234,8 @@ comes from the cache.
    plug-ins.
 
 **Clear All Caches** (:kbd:`Ctrl+Shift+K`, :kbd:`Cmd+Shift+K` on macOS)
-   Stops the Viewers, empties all the caches above, then renders the Viewers
+   Stops the Viewers, empties all the caches above, gives back the GPU memory
+   that Natron keeps from the finished GPU renders, then renders the Viewers
    again. It does not delete the auto-save files: Natron deletes a project's
    auto-save when you save it, or when you close it with **Don't Save**. When
    you decline to restore the crash-recovery files at startup, Natron deletes
@@ -294,4 +295,12 @@ Keeping a large script fast
   shown only when Natron found a device for it), and **GPU Rendering** in the
   **Settings** tab of the project settings, which can enable it, disable it,
   or disable it only when rendering with NatronRenderer. It only helps with
-  the plug-ins that support it.
+  the plug-ins that support it. With Metal, CUDA and OpenCL, Natron keeps up
+  to 512 MiB of memory on each GPU that rendered, between renders, so that
+  the next renders don't allocate it again. On Macs with Apple silicon and
+  with integrated GPUs, that memory is system RAM, outside the RAM cache
+  limit. **Clear All Caches**, and unchecking a device in the Preferences,
+  give back the memory of the finished renders. Turning the API off in the
+  Preferences gives it back too, and the memory of the renders still running
+  when they end. Natron also gives it back when the system is short of
+  memory, and after a GPU render that ran out of GPU memory.

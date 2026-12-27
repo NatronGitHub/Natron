@@ -584,6 +584,41 @@ with one mechanism for all of them:
   multi-thread suite, where ``SpawnedThreadEffect_RAII`` opens the session's
   scope), and copies the render window back after the action. Images between
   nodes, and between APIs, are in RAM, and a GPU render isn't cached.
+  HostSupport's ``Device`` of each device keeps the device memory of the
+  finished sessions for the next ones (its buffer pool, at most 512 MiB and
+  64 idle buffers per ``Device`` by default, ``Hooks::bufferPoolBytes``; for
+  CUDA, the release threshold of the ``Device``'s memory pool). On Apple
+  silicon, on integrated GPUs and on a CPU OpenCL device, that memory is
+  system RAM, outside the RAM cache's limit. It stays held until
+  ``Device::trimBufferPool()`` or the ``Device``'s destruction.
+  ``GPUApiBackend::trimBufferPools()`` trims every ``Device`` of the API; a
+  render that runs during a trim gives its buffers back to the pool when it
+  ends, after the trim. Natron trims:
+
+  - on **Clear all caches** (``AppManager::clearAllCaches()``), before
+    ``clearCaches()`` drops the OpenCL and Metal ``Device`` objects from the
+    backend: one that a queue still uses goes, with what its renders give
+    back, when its last queue is given back. CUDA keeps its ``Device``
+    objects, so a CUDA render that ends after the trim fills its pool again;
+  - when the API's **<API> Rendering** setting changes in the Preferences
+    (``Settings::onKnobValueChanged()``). When the API no longer renders,
+    ``GPUApiBackend::dropDevices()`` also drops its ``Device`` objects, CUDA's
+    included, so the memory of the renders still running goes when they end;
+  - when one of the API's device checkboxes changes;
+  - when the system is short of memory (the memory pressure monitor, which
+    also trims the node cache, ``AppManagerPrivate::startMemoryPressureMonitor()``);
+  - after a render that ran out of GPU memory (``kOfxStatGPUOutOfMemory``,
+    ``kOfxStatErrMemory``: ``GPURenderSession::setOutOfMemory()``),
+    once its session has given its buffers back, on the device of its queue
+    (``GPUQueueLease::trimBufferPool()``), so that the next renders, the
+    plug-in's own allocations included, get that memory. The render itself
+    goes on without the API, as for the other failures;
+  - when a device fails: each queue that can't be created
+    (``GPUApiBackend::queueFailed()``, as memory may be short), and a device
+    disabled for the session after a sticky error (``deviceFailed()``).
+
+  The switches of a node, a plug-in or the project don't trim: the device
+  still renders the other nodes, which reuse that memory.
 - **Only the frame's thread renders on a GPU**, with the whole render window
   in one action, as for OpenGL above.
 - **Logging.** HostSupport's messages: errors and warnings in the error log,
@@ -649,9 +684,12 @@ example ``CUDA_ERROR_ILLEGAL_ADDRESS`` from a plug-in's kernel) breaks the
 device's context for the whole process. ``deviceFailed()`` then disables the
 device for the session (``disableDevice()``, with a warning). The render that
 got it renders again without CUDA, and the next frames use the other enabled
-devices. HostSupport frees each session's device memory with ``cuMemFree``,
-which waits for the device's other streams, so frames rendered in parallel on
-one GPU wait for each other at the end of each CUDA node. The tests use a fake
+devices. When the plug-in supports streams and the driver has the
+stream-ordered allocator, a session's device memory is allocated and freed on
+its stream, from the ``Device``'s memory pool. Otherwise HostSupport frees it
+with ``cuMemFree``, which waits for the device's other streams, so frames
+rendered in parallel on one GPU wait for each other at the end of each CUDA
+node. The tests use a fake
 CUDA driver (``Tests/FakeCUDA``), a library that both the ``Tests`` binary
 (through ``setCUDAProcAddressForTests()`` and
 ``AppManager::reprobeGPUApi()``) and the test plug-in load, so they run on any

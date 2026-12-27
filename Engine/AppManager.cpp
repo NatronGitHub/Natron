@@ -1527,9 +1527,12 @@ AppManager::clearAllCaches()
 
     clearDiskCache();
     clearNodeCache();
-    // the GPU APIs' caches (OpenCL's program binaries)
+    // the GPU APIs' caches (OpenCL's program binaries), and the device memory their Devices keep idle between renders:
+    // trimmed first, as clearCaches() drops the OpenCL and Metal Devices from their backend (CUDA keeps them), and a
+    // Device that a render still uses would keep its idle memory until its last queue is given back
     for (GPUApi api : gpuApis()) {
         if (GPUApiBackend* backend = getGPUBackend(api)) {
+            backend->trimBufferPools();
             backend->clearCaches();
         }
     }
@@ -3569,7 +3572,16 @@ AppManagerPrivate::startMemoryPressureMonitor()
     const std::function<U64()> ramToKeepFree = [this] {
         return U64( getSystemTotalRAM() * _settings->getUnreachableRamPercent() );
     };
-    const std::function<void(double)> trim = [](double keepFraction) { appPTR->trimNodeCache(keepFraction); };
+    const std::function<void(double)> trim = [](double keepFraction) {
+        appPTR->trimNodeCache(keepFraction);
+        // the idle device memory of the GPU APIs (GPUApiBackend::trimBufferPools()): system RAM on Apple silicon,
+        // integrated GPUs and CPU OpenCL devices, outside the node cache's limit
+        for (GPUApi api : gpuApis()) {
+            if ( GPUApiBackend * backend = appPTR->getGPUBackend(api) ) {
+                backend->trimBufferPools();
+            }
+        }
+    };
     const std::function<void()> allowGrowth = [] { appPTR->allowNodeCacheGrowth(); };
     memoryPressureMonitor = std::make_unique<MemoryPressureMonitor>(createSystemMemoryPressureSource(ramToKeepFree), trim, allowGrowth);
     memoryPressureMonitor->start();
