@@ -806,6 +806,37 @@ def undo_index(target):
     return NatronGuiTest.getUndoStack(target)["index"]
 
 
+_TARGET_STACK = object()
+
+
+def check_undo_redo(get, before, after, what, target, stack=_TARGET_STACK, same=None, undo_again=False):
+    """The edit what, just made, is one undo step: an undo gives before back, a redo gives after again.
+
+    Args:
+      get: returns the state that the edit changed.
+      before, after: get() before and after the edit.
+      what: the edit, for the messages.
+      target: where the undo and redo shortcuts go (undo(), redo()), or a pair of functions (undo, redo).
+      stack: the undo stack (see undo_index()) whose index the undo lowers by one, the edit's single command, and
+        the redo raises again: by default target; None for a stack that NatronGuiTest can't read.
+      same: same(got, expected) compares the states, by default with ==.
+      undo_again: undo the edit again at the end, and check before once more.
+    """
+    do_undo, do_redo = target if isinstance(target, tuple) else (lambda: undo(target), lambda: redo(target))
+    stack = target if stack is _TARGET_STACK else stack
+    same = same or (lambda got, expected: got == expected)
+    index = None if stack is None else undo_index(stack)
+    steps = [("undo", do_undo, before, -1), ("redo", do_redo, after, 0)]
+    if undo_again:
+        steps.append(("second undo", do_undo, before, -1))
+    for name, step, expected, offset in steps:
+        step()
+        got = get()
+        check(same(got, expected), "the %s of %s gave %r, not %r" % (name, what, got, expected))
+        if index is not None:
+            check(undo_index(stack) == index + offset, "the %s of %s: the undo index is %d, not %d (one command)"
+                  % (name, what, undo_index(stack), index + offset))
+
 
 def key_frames(param, dimension=0):
     """The (time, value) of the keyframes of an animated parameter."""

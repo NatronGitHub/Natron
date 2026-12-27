@@ -85,12 +85,18 @@ def drag_feather_bar(index, distance, keys):
     wait_idle()
 
 
-def check_undo_redo(before, after, what):
-    """The drag just made, from the feather points before to after, is one undo step, and its redo gives after."""
-    undo("Viewer1")
-    check_feathers(ellipse, before, "after the undo of " + what)
-    redo("Viewer1")
-    check_feathers(ellipse, after, "after the redo of " + what)
+def near_feathers(got, expected):
+    """got (outward()) has the feather points expected[i] canvas units out of their control points.
+
+    As check_feathers() checks them.
+    """
+    return all(abs(along - e) <= TOL and abs(across) <= TOL for (along, across), e in zip(got, expected))
+
+
+def check_drag_undo_redo(before, after, what):
+    """The drag just made, from the feather points before to after, is one command of the Roto node (sent to the
+    viewer), and its redo gives after."""
+    check_undo_redo(lambda: outward(ellipse), before, after, what, "Viewer1", stack=roto, same=near_feathers)
 
 
 # an ellipse of 200 canvas units around the centre: its four points are on the axes, and their feather bars along
@@ -108,7 +114,7 @@ right = max(range(4), key=lambda i: control_points(ellipse)[i][0])
 # Shift + drag of the feather bar of the right point, 30 canvas units out: every feather point moves 30 units out
 drag_feather_bar(right, 30.0, ["Shift"])
 check_feathers(ellipse, [30.0] * 4, "after the Shift drag")
-check_undo_redo([0.0] * 4, [30.0] * 4, "the Shift drag")
+check_drag_undo_redo([0.0] * 4, [30.0] * 4, "the Shift drag")
 undo("Viewer1")
 
 # without Shift, the same drag moves the feather point of the right point only
@@ -123,7 +129,7 @@ before = expected
 expected = [50.0 if i == right else 20.0 for i in range(4)]
 drag_feather_bar(upper, 20.0, ["Shift"])
 check_feathers(ellipse, expected, "after the Shift drag of the upper bar")
-check_undo_redo(before, expected, "the Shift drag of the upper bar")
+check_drag_undo_redo(before, expected, "the Shift drag of the upper bar")
 
 # a Shift drag into the ellipse, 40 canvas units: the feather points go 40 units in, those that pass their control point
 # (the dragged one included) as well as the right one, which stays out
@@ -131,7 +137,7 @@ before = expected
 expected = [10.0 if i == right else -20.0 for i in range(4)]
 drag_feather_bar(upper, -40.0, ["Shift"])
 check_feathers(ellipse, expected, "after the Shift drag into the ellipse")
-check_undo_redo(before, expected, "the Shift drag into the ellipse")
+check_drag_undo_redo(before, expected, "the Shift drag into the ellipse")
 
 # Shift counts when the drag starts: pressed during a drag of the right bar, it doesn't move the other feather points
 before = expected
@@ -150,4 +156,4 @@ NatronGuiTest.penEvent("Viewer1", "release", x0 + ux * 20.0, y0 + uy * 20.0, "le
 NatronGuiTest.keyEvent("Viewer1", "release", "Shift")
 wait_idle()
 check_feathers(ellipse, expected, "after Shift pressed during the drag")
-check_undo_redo(before, expected, "the drag with Shift pressed during it")
+check_drag_undo_redo(before, expected, "the drag with Shift pressed during it")
