@@ -713,17 +713,19 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(ProjectPythonTest PROPERTIES TIMEOUT 400)
     # a project saved as Python keeps everything the .ntp keeps: .ntp -> .py -> .ntp, on the built-in projects (#2001;
     # all of Natron-Tests: .github/workflows/project_python_roundtrip.yml), with the test plug-ins (the view params of
-    # Tests/data/ViewParams-2.5.ntp)
+    # Tests/data/ViewParams-2.5.ntp). A step of these projects takes about a second: --timeout 60 stops a hung step,
+    # and runs it again alone, well within the TIMEOUT of the whole test.
     add_test(NAME NtpPythonRoundTripTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_ntp_python_roundtrip_test.py $<TARGET_FILE:NatronRenderer>
-                --ofx-path "${NATRON_TESTS_OFX_PLUGIN_DIR}")
+                --ofx-path "${NATRON_TESTS_OFX_PLUGIN_DIR}" --timeout 60)
     set_tests_properties(NtpPythonRoundTripTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
     # the test plug-ins are given to the built-in projects only: a project named on the command line (Natron-Tests')
     # loads without them, which are the newest ReadKrita and ReadPDF and read nothing (TestImageKRA lost the values that
-    # ReadKrita reads from its file); Tests/data/ViewParams-2.5.ntp, which needs them, is then skipped
+    # ReadKrita reads from its file); Tests/data/ViewParams-2.5.ntp, which needs them, is then skipped (--timeout 60,
+    # as above)
     add_test(NAME NtpPythonRoundTripTestPluginsOnlyBuiltin
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_ntp_python_roundtrip_test.py $<TARGET_FILE:NatronRenderer>
-                ${CMAKE_SOURCE_DIR}/Tests/data/ViewParams-2.5.ntp --ofx-path "${NATRON_TESTS_OFX_PLUGIN_DIR}")
+                ${CMAKE_SOURCE_DIR}/Tests/data/ViewParams-2.5.ntp --ofx-path "${NATRON_TESTS_OFX_PLUGIN_DIR}" --timeout 60)
     set_tests_properties(NtpPythonRoundTripTestPluginsOnlyBuiltin PROPERTIES PASS_REGULAR_EXPRESSION "SKIP: [^\n]*ViewParams-2\\.5\\.ntp" TIMEOUT 300)
 endif()
 if(Python3_Interpreter_FOUND)
