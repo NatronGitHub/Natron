@@ -485,8 +485,9 @@ step_overlay() {
     port file openimageio | grep -q '^/opt/MacPorts-Natron/' || { echo "overlay not used"; exit 1; }
 }
 
-# OSMesa and LLVM are static libraries linked into Natron: build them for $macos_target too
-# (osmesa-install.sh honours MACOSX_DEPLOYMENT_TARGET). Rebuilt if built for a newer macOS, or if
+# OSMesa and LLVM are static libraries linked into Natron: osmesa-install's release archive for
+# $macos_target (osmesa_from_archive), else built for it (osmesa-install.sh honours
+# MACOSX_DEPLOYMENT_TARGET). Rebuilt if built for a newer macOS, or if
 # they are other versions (e.g. the Mesa 18.3.6 / LLVM 6.0.1 of the images made before 2026-11-27).
 # Mesa 25.0.7, the last Mesa with OSMesa, as on Linux (tools/jenkins/include/scripts/pkg/osmesa.sh)
 # and Windows (tools/MINGW-packages/mingw-w64-osmesa); see INSTALL_MACOS.md, install section 4.
@@ -510,12 +511,58 @@ osmesa_ok() {
         { [ -z "$commit" ] || [ "$(cat "$OSMESA_STAMP" 2> /dev/null)" = "$commit" ]; } &&
         "$CHECK_MINOS" -N -t "$macos_target" /opt/osmesa/lib /opt/llvm/lib/libLLVMSupport.a > /dev/null
 }
+# osmesa-install's release archive of the pinned commit (NATRON_OSMESA_INSTALL_TAG and its SHA-256,
+# tools/jenkins/macos-release.sh), built for $macos_target: osmesa/ and llvm/ side by side, as
+# /opt/osmesa and /opt/llvm (osmesa.pc and OSMesaConfig.cmake are relocatable and find LLVM in
+# ../llvm), with link-flags.txt in /opt/osmesa (tools/jenkins/build-plugins.sh), as the Windows
+# osmesa package installs it. Only when the osmesa-install checkout is that commit (a tart VM uses
+# the host's checkout); otherwise, or if the download or a check fails, step_osmesa builds them.
+osmesa_from_archive() {
+    local commit sum name d url
+    [ -n "${NATRON_OSMESA_INSTALL_TAG:-}" ] || return 1
+    commit=$(osmesa_commit)
+    if [ -n "$commit" ] && [ "$commit" != "$NATRON_OSMESA_INSTALL_COMMIT" ]; then
+        echo "osmesa-install $commit is not the commit of $NATRON_OSMESA_INSTALL_TAG ($NATRON_OSMESA_INSTALL_COMMIT): building OSMesa and LLVM"
+        return 1
+    fi
+    case $(uname -m) in
+        arm64) sum=$NATRON_OSMESA_ARCHIVE_SHA256_ARM64 ;;
+        x86_64) sum=$NATRON_OSMESA_ARCHIVE_SHA256_X86_64 ;;
+        *) return 1 ;;
+    esac
+    name=osmesa-install-$NATRON_OSMESA_INSTALL_TAG-macos${macos_target%%.*}-$(uname -m)
+    url=https://github.com/devernay/osmesa-install/releases/download/$NATRON_OSMESA_INSTALL_TAG/$name.tar.xz
+    d=$(mktemp -d /tmp/osmesa-archive.XXXX)
+    if ! curl -fsSL "${CURL_RETRY[@]}" -o "$d/$name.tar.xz" "$url"; then
+        echo "cannot download $url: building OSMesa and LLVM"; rm -rf "$d"; return 1
+    fi
+    if [ "$(shasum -a 256 "$d/$name.tar.xz" | cut -d' ' -f1)" != "$sum" ]; then
+        echo "$name.tar.xz: SHA-256 is not $sum: building OSMesa and LLVM"; rm -rf "$d"; return 1
+    fi
+    tar -C "$d" -xJf "$d/$name.tar.xz"
+    sudo rm -rf /opt/osmesa /opt/llvm
+    sudo mkdir -p /opt/osmesa /opt/llvm
+    sudo chown "$(id -un):staff" /opt/osmesa /opt/llvm
+    cp -R "$d/$name/osmesa/." /opt/osmesa/
+    cp -R "$d/$name/llvm/." /opt/llvm/
+    cp "$d/$name/link-flags.txt" "$d/$name/README.txt" /opt/osmesa/
+    cp -R "$d/$name/licenses" /opt/osmesa/
+    echo "$NATRON_OSMESA_INSTALL_COMMIT" > "$OSMESA_STAMP"
+    rm -rf "$d"
+    if osmesa_ok; then
+        echo "OSMesa $osmesa_version and LLVM $osmesa_llvm_version from $name.tar.xz"
+    else
+        echo "$name.tar.xz: not Mesa $osmesa_version / LLVM $osmesa_llvm_version for macOS $macos_target: building OSMesa and LLVM"
+        return 1
+    fi
+}
 step_osmesa() {
     if osmesa_ok; then return; fi
     if [ -d /opt/osmesa/lib ] || [ -d /opt/llvm/lib ]; then
-        echo "OSMesa/LLVM missing, not Mesa $osmesa_version / LLVM $osmesa_llvm_version, not built by osmesa-install $(osmesa_commit), or built for a macOS newer than $macos_target: rebuilding them"
-        sudo rm -rf /opt/osmesa /opt/llvm
+        echo "OSMesa/LLVM missing, not Mesa $osmesa_version / LLVM $osmesa_llvm_version, not built by osmesa-install $(osmesa_commit), or built for a macOS newer than $macos_target: installing them again"
     fi
+    if osmesa_from_archive; then return; fi
+    sudo rm -rf /opt/osmesa /opt/llvm
     sudo mkdir -p /opt/osmesa /opt/llvm
     sudo chown "$(id -un):staff" /opt/osmesa /opt/llvm
     $PORT install cmake autoconf automake libtool pkgconfig xz meson ninja python$pyv py$pyv-mako py$pyv-yaml py$pyv-packaging
