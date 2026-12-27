@@ -13,12 +13,7 @@ DOT = "fr.inria.built-in.Dot"
 
 def check_raises(call, what):
     """Checks that call() raises the RuntimeError of a destroyed node."""
-    try:
-        call()
-    except RuntimeError as e:
-        assert "destroyed" in str(e), (what, str(e))
-        return
-    raise AssertionError("%s did not raise RuntimeError" % what)
+    natronheadless.check_raises(RuntimeError, call, what, contains="destroyed")
 
 
 def main(app):

@@ -14,16 +14,9 @@ import NatronGuiRecorder
 
 import natronguidata
 import natronheadless
+from natronheadless import check_raises
 
 Orientation = NatronEngine.Natron.OrientationEnum
-
-
-def check_raises(error, call, what):
-    try:
-        call()
-    except error:
-        return
-    raise AssertionError("%s did not raise %s" % (what, error.__name__))
 
 
 def check_errors(app):

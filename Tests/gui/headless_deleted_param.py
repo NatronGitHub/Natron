@@ -11,12 +11,7 @@ GROUP = "fr.inria.built-in.Group"
 
 def check_raises(call, what):
     """Checks that call() raises the RuntimeError of a deleted parameter (not a SystemError, nor no error)."""
-    try:
-        call()
-    except RuntimeError as e:
-        assert "deleted" in str(e), (what, str(e))
-        return
-    raise AssertionError("%s did not raise RuntimeError" % what)
+    natronheadless.check_raises(RuntimeError, call, what, contains="deleted")
 
 
 def check_deleted(param, other):

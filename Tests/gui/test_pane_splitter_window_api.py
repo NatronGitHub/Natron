@@ -12,14 +12,6 @@ Orientation = NatronEngine.Natron.OrientationEnum
 default = layout_description()
 
 
-def check_raises(error, call, what):
-    try:
-        call()
-    except error:
-        return
-    check(False, "%s did not raise %s" % (what, error.__name__))
-
-
 home = app.getTabWidget(pane_of(NODE_GRAPH_LABEL)[0])
 check(not home.isFloating(), "the pane of the node graph is floating")
 

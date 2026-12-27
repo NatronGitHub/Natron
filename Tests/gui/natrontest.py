@@ -13,7 +13,7 @@ import zlib
 import NatronGui
 import NatronGuiTest
 # the helpers that the GUI tests use as the headless tests do
-from natronheadless import TRACKER_PLUGINS, input_index, set_option  # noqa: F401
+from natronheadless import TRACKER_PLUGINS, check_raises, input_index, set_option  # noqa: F401
 
 natron = NatronGui.natron
 
