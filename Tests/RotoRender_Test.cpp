@@ -100,6 +100,7 @@
 #include "Engine/TimeLine.h"
 #include "Engine/Transform.h"
 
+#include "OfxTestPlugin.h"
 #include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
@@ -169,18 +170,13 @@ private:
     ImagePtr _image;
 };
 
-// The RoD of node at time (kTime by default), view 0 and the scale of mipmapLevel: a null rectangle if the action
-// failed
+// NatronTestPlugin::regionOfDefinition() at time (kTime by default)
 RectD
 regionOfDefinition(const NodePtr& node,
                    unsigned int mipmapLevel = 0,
                    double time = kTime)
 {
-    RectD rod;
-    bool isProjectFormat = false;
-    const StatusEnum stat = node->getEffectInstance()->getRegionOfDefinition_public(node->getHashValue(), time, RenderScale::fromMipmapLevel(mipmapLevel), ViewIdx(0), &rod, &isProjectFormat);
-
-    return (stat == eStatusFailed) ? RectD() : rod;
+    return NatronTestPlugin::regionOfDefinition(node, time, mipmapLevel);
 }
 
 // Renders the output of node over window (by default its RoD) at time (kTime by default), view 0 and the scale of
@@ -529,7 +525,7 @@ TEST_F(RotoRenderTest, BowTieOutwardFeather)
         ASSERT_TRUE( bool(roto) );
         // the sides cross at (200, 200): a small lobe on the left, a large one on the right
         BezierPtr shape = makePolygon(roto->getRotoContext(), { {100., 100.}, {400., 400.}, {400., 0.}, {100., 300.} }, 0.,
-                                      { {80., 100.}, {420., 400.}, {420., 0.}, {80., 300.} });
+        { {80., 100.}, {420., 400.}, {420., 0.}, {80., 300.} });
         ASSERT_TRUE( bool(shape) );
         setFallOffCurve(shape, profile.curve);
         const Alpha alpha( renderFrame(roto) );
@@ -856,7 +852,7 @@ makeRotoOverBackground(NatronTest::NodeScope& nodes,
         return NodePtr();
     }
     bgColor->setValues(background[0], background[1], background[2], background[3], ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
-    for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+    for (const char * process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
         KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
         if (knob) {
             knob->setValue(true);
@@ -886,7 +882,7 @@ TEST_F(RotoRenderTest, BlendingModeColorOfASelectedShape)
     ASSERT_TRUE( bool(panelColor) );
     const RectI window(0, 0, 500, 500);
     const double colors[2][3] = { { 1., 0.5, 0.25 }, { 0.5, 0.5, 0.5 } };
-    for (const double* color : colors) {
+    for (const double * color : colors) {
         panelColor->setValues(color[0], color[1], color[2], ViewSpec::all(), eValueChangedReasonUserEdited);
         const Alpha image( renderFrame(roto, 0, window) );
         for (int c = 0; c < 3; ++c) {
@@ -981,7 +977,7 @@ TEST_F(RotoRenderTest, BlendingModeInsideShapeOnly)
 
         NodePtr roto = makeRoto();
         ASSERT_TRUE( bool(roto) );
-        for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+        for (const char * process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
             KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
             ASSERT_TRUE( bool(knob) ) << process;
             knob->setValue(true);
@@ -1141,7 +1137,7 @@ TEST_F(RotoRenderTest, BlendingModeShapeCoveringTheFormatOverASmallerImage)
         bottomLeft->setValues(0., 0., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
         size->setValues(100., 100., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
         BezierPtr shape = makePolygon(roto->getRotoContext(),
-                                      { {box.x1, box.y2}, {box.x2, box.y2}, {box.x2, box.y1}, {box.x1, box.y1} }, 0.);
+        { {box.x1, box.y2}, {box.x2, box.y2}, {box.x2, box.y1}, {box.x1, box.y1} }, 0.);
         ASSERT_TRUE( bool(shape) );
         shape->setColor(kTime, 1., 0., 0.);
         shape->getOperatorKnob()->setValue( (int)eMergeMax, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
@@ -1560,7 +1556,7 @@ TEST_F(RotoRenderTest, FeatheredEdgeHasNoNotchAtARenderScale)
     }
     circle->getFeatherKnob()->setValueAtTime(kTime, 6., ViewSpec::all(), 0);
     // its alpha only, as the case
-    for (const char* name : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+    for (const char * name : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
         KnobBoolPtr process = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(name) );
         ASSERT_TRUE( bool(process) ) << name;
         process->setValue(false);
@@ -1718,7 +1714,7 @@ TEST_F(RotoRenderTest, FromBecomesMinusInA25Project)
         NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
         ASSERT_TRUE( bool(roto) );
         roto->setScriptName("Roto1");
-        for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+        for (const char * process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
             KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
             ASSERT_TRUE( bool(knob) ) << process;
             knob->setValue(true);
@@ -1768,7 +1764,7 @@ TEST_F(RotoRenderTest, FromBecomesMinusInA25Project)
     BezierPtr shape = loadedShape(project);
     ASSERT_TRUE( bool(shape) );
     EXPECT_EQ( (int)eMergeMinus, shape->getCompositingOperator() );
-    for (const char* name : { "Blur1", "Clone1" }) {
+    for (const char * name : { "Blur1", "Clone1" }) {
         RotoDrawableItemPtr stroke = std::dynamic_pointer_cast<RotoDrawableItem>( project->getNodeByName("Roto1")->getRotoContext()->getItemByName(name) );
         ASSERT_TRUE( bool(stroke) ) << name;
         EXPECT_EQ( (int)eMergeFrom, stroke->getCompositingOperator() ) << name;
@@ -1929,7 +1925,7 @@ TEST_F(RotoRenderTest, AnimatedFromBecomesMinusInA25Project)
         NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
         ASSERT_TRUE( bool(roto) );
         roto->setScriptName("Roto1");
-        for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+        for (const char * process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
             KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
             ASSERT_TRUE( bool(knob) ) << process;
             knob->setValue(true);
@@ -1991,12 +1987,12 @@ TEST_F(RotoRenderTest, RGBBgHasNoAlphaOutsideTheShapes)
     KnobBoolPtr setting = std::dynamic_pointer_cast<KnobBool>( project->getKnobByName("natron25AlphaToColor") );
     ASSERT_TRUE( bool(setting) );
     // the channels drawn: A (the default), R, G, B and A, or R, G and B without A
-    for (const char* draw : { "A", "RGBA", "RGB" }) {
+    for (const char * draw : { "A", "RGBA", "RGB" }) {
         const std::string channels(draw);
         const bool drawsAlpha = (channels != "RGB");
         NodePtr roto = makeRoto();
         ASSERT_TRUE( bool(roto) );
-        for (const char* c : { "R", "G", "B", "A" }) {
+        for (const char * c : { "R", "G", "B", "A" }) {
             KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName( std::string("NatronOfxParamProcess") + c ) );
             ASSERT_TRUE( bool(knob) ) << c;
             knob->setValue( channels.find(c) != std::string::npos );
@@ -2098,7 +2094,7 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
         NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
         ASSERT_TRUE( bool(roto) );
         roto->setScriptName("Roto1");
-        for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+        for (const char * process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
             KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
             ASSERT_TRUE( bool(knob) ) << process;
             knob->setValue(true);
@@ -2132,7 +2128,7 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
     file25.close();
 
     // The renders of the nodes named with prefix in the loaded project
-    const auto check = [&](const std::string& prefix, AlphaToColorEnum expected) {
+    const auto check = [&](const std::string & prefix, AlphaToColorEnum expected) {
         const double color = (expected == eAlphaToColorCopyAlpha) ? bgAlpha : 0.;
         {
             const Alpha image( renderFrame( project->getNodeByName(prefix + "Roto1"), 0, RectI(0, 0, 500, 500) ) );
@@ -2185,7 +2181,7 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
     // Copies of Bg, Plate, Merge1 and Roto1 of the loaded project, to paste into another project
     const auto copyNodes = [&]() {
         std::list<NodeSerializationPtr> copies;
-        for (const char* name : { "Bg", "Plate", "Merge1", "Roto1" }) {
+        for (const char * name : { "Bg", "Plate", "Merge1", "Roto1" }) {
             NodePtr node = project->getNodeByName(name);
             EXPECT_TRUE( bool(node) ) << name;
             if (node) {
@@ -2437,7 +2433,7 @@ TEST_F(RotoRenderTest, AnimatedOperatorAcrossBlendingModes)
         { (int)eMergeOver, 0.5 }, { (int)eMergeMultiply, background[0] * 0.5 }, { (int)eMergePlus, 0.5 + background[0] },
     };
     // renders frames 1, 2, 3, then 1 again, the operator of the right item constant between its keyframes
-    const auto checkFrames = [&](const NodePtr& roto, const std::map<double, int>& keys) {
+    const auto checkFrames = [&](const NodePtr & roto, const std::map<double, int>& keys) {
         for (double time : { 1., 2., 3., 1. }) {
             SCOPED_TRACE(time);
             std::map<double, int>::const_iterator key = keys.upper_bound(time);
@@ -2450,7 +2446,7 @@ TEST_F(RotoRenderTest, AnimatedOperatorAcrossBlendingModes)
             EXPECT_NEAR(background[1], image.channelAt(350, 300, 1), 1e-6) << "above the right item";
         }
     };
-    const auto loadRight = [&](RotoContextPtr* context) -> RotoDrawableItemPtr {
+    const auto loadRight = [&](RotoContextPtr * context) -> RotoDrawableItemPtr {
         if ( !project->loadProject( dir, QString::fromUtf8("animated.ntp") ) ) {
             return RotoDrawableItemPtr();
         }
@@ -2478,7 +2474,7 @@ TEST_F(RotoRenderTest, AnimatedOperatorAcrossBlendingModes)
                 NodePtr roto = NatronTest::createNode(stroke ? PLUGINID_NATRON_ROTOPAINT : PLUGINID_NATRON_ROTO);
                 ASSERT_TRUE( bool(roto) );
                 roto->setScriptName("Roto1");
-                for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+                for (const char * process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
                     KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
                     ASSERT_TRUE( bool(knob) ) << process;
                     knob->setValue(true);
@@ -2622,7 +2618,7 @@ TEST_F(RotoRenderTest, PremultiplyByTheShapes)
         NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
         ASSERT_TRUE( bool(roto) );
         roto->setScriptName("Roto1");
-        for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+        for (const char * process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
             KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
             ASSERT_TRUE( bool(knob) ) << process;
             knob->setValue(true);
@@ -2665,7 +2661,7 @@ TEST_F(RotoRenderTest, PremultiplyByTheShapes)
     file25.close();
 
     // loaded as saved by 2.5: Output alpha, and the former values; saved again by 2.6 and loaded: still Output alpha
-    for (const char* name : { "premult-2.5.ntp", "premult-resaved.ntp" }) {
+    for (const char * name : { "premult-2.5.ntp", "premult-resaved.ntp" }) {
         SCOPED_TRACE(name);
         ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(name) ) );
         NodePtr roto = project->getNodeByName("Roto1");
@@ -2871,7 +2867,7 @@ TEST_F(RotoRenderTest, PremultiplyByShapesWithOperatorsAndStrokes)
     // the node from before the first render (without the RoDs) and the tree after the failure (with them) are logged
     // (#2614)
     bool treeLogged = false;
-    const auto expectPremultipliedBy = [&](const NodePtr& roto, const KnobBoolPtr& premultiply, std::initializer_list<MattePoint> points) {
+    const auto expectPremultipliedBy = [&](const NodePtr & roto, const KnobBoolPtr & premultiply, std::initializer_list<MattePoint> points) {
         premultiply->setValue(false);
         const std::string treeBefore = rotoTreeDump(roto, false);
         const Alpha plain( renderFrame(roto, 0, window) );
@@ -4907,10 +4903,11 @@ TEST_F(RotoSelectionTest, PartsOfAColorSetOnEachShape)
         const char* name;
         std::function<void (const KnobColorPtr&)> setWholeColor;
     } cases[] = {
-        { "set()", [](const KnobColorPtr& k) { setColor(k, 0.5, 0.6, 1.); } },
-        { "setValues()", [](const KnobColorPtr& k) {
-              k->setValues(0.5, 0.6, 1., ViewSpec::current(), eValueChangedReasonNatronInternalEdited);
-          } },
+        { "set()", [](const KnobColorPtr & k) { setColor(k, 0.5, 0.6, 1.); } },
+        {   "setValues()", [](const KnobColorPtr & k) {
+                k->setValues(0.5, 0.6, 1., ViewSpec::current(), eValueChangedReasonNatronInternalEdited);
+            }
+        },
     };
     for (const auto& c : cases) {
         SCOPED_TRACE(c.name);

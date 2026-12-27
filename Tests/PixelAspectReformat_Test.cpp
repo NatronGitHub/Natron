@@ -61,6 +61,7 @@
 #include "Engine/Project.h"
 #include "Engine/TimeLine.h"
 
+#include "OfxTestPlugin.h"
 #include "TestUtils.h"
 
 #define PLUGINID_OFX_RECTANGLE "net.sf.openfx.Rectangle"
@@ -113,14 +114,11 @@ parOf(const NodePtr& node)
     return node->getEffectInstance()->getAspectRatio(-1);
 }
 
+// NatronTestPlugin::regionOfDefinition() at kTime
 RectD
 regionOfDefinition(const NodePtr& node)
 {
-    RectD rod;
-    bool isProjectFormat = false;
-    const StatusEnum stat = node->getEffectInstance()->getRegionOfDefinition_public(node->getHashValue(), kTime, RenderScale::fromMipmapLevel(0), ViewIdx(0), &rod, &isProjectFormat);
-
-    return (stat == eStatusFailed) ? RectD() : rod;
+    return NatronTestPlugin::regionOfDefinition(node, kTime);
 }
 
 // Renders the output of node over its region of definition, as an interactive render: a null image if it failed

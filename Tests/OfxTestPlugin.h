@@ -141,7 +141,7 @@ reportMissing(const char* pluginID)
 [[nodiscard]] inline bool
 requireTestPlugins(std::initializer_list<const char*> pluginIDs)
 {
-    for (const char* id : pluginIDs) {
+    for (const char * id : pluginIDs) {
         if ( !isAvailable(id) ) {
             reportMissing(id);
 
@@ -369,6 +369,23 @@ protected:
         return false;
     }
 };
+
+// The region of definition of the output of node at time, view 0 and the scale 1/2^mipmapLevel, or an empty rectangle if
+// its action failed
+inline NATRON_NAMESPACE::RectD
+regionOfDefinition(const NATRON_NAMESPACE::NodePtr& node,
+                   double time,
+                   unsigned int mipmapLevel = 0)
+{
+    NATRON_NAMESPACE_USING
+    RectD rod;
+    bool isProjectFormat = false;
+    const StatusEnum stat = node->getEffectInstance()->getRegionOfDefinition_public(node->getHashValue(), time,
+                                                                                    RenderScale::fromMipmapLevel(mipmapLevel),
+                                                                                    ViewIdx(0), &rod, &isProjectFormat);
+
+    return (stat == eStatusFailed) ? RectD() : rod;
+}
 
 // Render the output of node at time, view viewIndex (0 by default) and scale 1, as an interactive render
 // (like the preview render of Node::makePreviewImage()). allowGPURendering is passed to renderRoI().
