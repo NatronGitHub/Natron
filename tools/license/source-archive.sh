@@ -158,10 +158,12 @@
 #       another: a distfile replaced upstream under the same name (a "stealth update"), whose
 #       new content goes to <dir>/sha256-<sha256>/<name> (resolve_dest). A plug-in repository's
 #       bundles (an -i ID) stage their folder <repo>-<commit>/ only, on SourceForge as on GitHub:
-#       no upstream file or git archive, and check checks the folder only.
+#       no upstream file or git archive.
 #   source-archive.sh check [-u SF_USER] [-L LISTING] DIR...
 #       After the upload: fails if a file of the manifests is not on the mirror (or has another
-#       size than the manifest gives).
+#       size than the manifest gives). For a plug-in repository's bundle (an -i ID): its folder,
+#       and the upstream files that Natron's mirrors keep for it (mirrored_files: not its git
+#       sources, nor the files of plugin_urls, which are at their URLs).
 #   source-archive.sh staged DIR...
 #       Read-only, over HTTPS, without an account (linux_sdk.yml's plan job, before it builds an SDK
 #       image, on the "collect -S" output of the commit): fails unless the mirror has, for each
@@ -169,7 +171,10 @@
 #       source of DIR's manifest (a file by its sha256, or by its name if DIR doesn't pin it; a
 #       git source by its name and commit). The folder <id>/ is uploaded after the upstream files
 #       (stage's rsync commands), so it says that the whole source was uploaded; check, after the
-#       upload, checks every file.
+#       upload, checks every file. For a plug-in repository's bundle (an -i ID; its sources job,
+#       right after collect): fails unless SourceForge has each upstream file that Natron's
+#       mirrors keep for it (as check; a HEAD request each), and says whether its folder is
+#       there yet, which doesn't fail (the plug-in repository's publish and stage upload it).
 #   source-archive.sh prune [-u SF_USER] [-L LISTING] PUBLISHED_COMMIT...
 #       Prints the sftp commands that delete the Natron-<commit> and <repo>-<commit> folders whose
 #       commit has no package left on GitHub (PUBLISHED_COMMIT: the commits, or their 7-character
@@ -207,7 +212,10 @@
 #       check, on GitHub: every file of the manifests, the git archives and the folder's files
 #       included, is a complete asset; its size and sha256 are those that the manifest gives,
 #       if it gives them (a pinned file of another content than GitHub's of that name goes to
-#       its sha256-<sha256>/ path, as on SourceForge).
+#       its sha256-<sha256>/ path, as on SourceForge). A plug-in repository's bundle: its folder
+#       on REPO's releases, the upstream files on the natron-sources-upstream-<N> of
+#       NatronGitHub/Natron (read-only), or else on SourceForge (a warning names each one: a
+#       HEAD request, as staged); a file on neither mirror fails.
 #   source-archive.sh prune -G [-R REPO] [-d DAYS] PUBLISHED_COMMIT...
 #       Delete, on GitHub, the package folders of natron-sources whose newest asset was
 #       uploaded more than DAYS (30) days ago and whose commit is not published. Never an
@@ -988,6 +996,20 @@ plugin_urls() {
     echo '^https?://(([a-z0-9-]+\.)*(ubuntu\.com|debian\.org|launchpad\.net|launchpadlibrarian\.net)/|github\.com/(madler/zlib|pnggroup/libpng)/|download\.sourceforge\.net/libpng/)'
 }
 
+# mirrored_files MANIFEST: the "file" lines of a plug-in bundle's MANIFEST (-: the standard input)
+# that Natron's mirrors have for it: all but those whose URLs are all of plugin_urls (a
+# distribution's source packages, zlib's and libpng's archives), which its SOURCES.txt points to
+# at their URLs
+mirrored_files() {
+    PLUGIN_URLS=$(plugin_urls) awk -F'\t' 'BEGIN { urls = ENVIRON["PLUGIN_URLS"] }
+        $1 != "file" { next }
+        {
+            k = split($4, u, " "); ok = k > 0
+            for (i = 1; i <= k; i++) if (u[i] !~ urls || u[i] ~ /\/\.\.?(\/|$)/) ok = 0
+            if (!ok) print
+        }' "$1"
+}
+
 # plugin_files NATRON_SRC: fails unless each "file" line of the standard input (a plug-in bundle's
 # -f files) is on Natron's mirrors, one of plugin_upstream or of the OSMesa tarballs that
 # NATRON_SRC's osmesa.sh pins (if it has it), by its path and sha256, or has only URLs of
@@ -997,13 +1019,10 @@ plugin_files() {
     known=$(mktemp)
     plugin_upstream > "$known"
     if [ -f "$pins" ]; then (set +u; eval "$(osmesa_pins "$pins")"; osmesa_pin_files) >> "$known"; fi
-    PLUGIN_URLS=$(plugin_urls) awk -F'\t' 'BEGIN { urls = ENVIRON["PLUGIN_URLS"] }
+    mirrored_files - | awk -F'\t' '
         NR == FNR { known[$2 "\t" $3] = 1; sha[$2] = $3; next }
         ($2 "\t" $3) in known { next }
         {
-            k = split($4, u, " "); ok = k > 0
-            for (i = 1; i <= k; i++) if (u[i] !~ urls || u[i] ~ /\/\.\.?(\/|$)/) ok = 0
-            if (ok) next
             if ($2 in sha) print "not on Natron'"'"'s mirrors: " $2 " (sha256 " $3 ", plugin_upstream has " sha[$2] ")" > "/dev/stderr"
             else print "not on Natron'"'"'s mirrors: " $2 > "/dev/stderr"
             bad = 1
@@ -1336,7 +1355,8 @@ gh_retry() {
 # of each natron-sources-upstream-<N>, in order): the files of the upstream releases, and those
 # of the packages' folders on TAG; only the complete assets (state "uploaded": an upload cut
 # short leaves another). A path on two releases (two jobs that uploaded it at once) is that of
-# the first. OUT.count: the number of assets of TAG. Only reads; adds the releases to GH_SEEN.
+# the first. OUT.count: the number of assets of TAG. TAG "-": the upstream releases only. Only
+# reads; adds the releases to GH_SEEN.
 gh_listing() {
     local tag="$1" out="$2" t q
     q='.assets[] | "\(.state) \(.size) \(.digest // "-") \(.name)"'
@@ -1354,7 +1374,7 @@ gh_listing() {
         sed "s|^|u $t |" "$out.one" >> "$out.raw"
         echo "$t $(wc -l < "$out.one" | tr -d ' ')" >> "$out.upstream"
     done < "$out.utags"
-    if grep -qxF -- "$tag" "$out.tags"; then
+    if [ "$tag" != - ] && grep -qxF -- "$tag" "$out.tags"; then
         gh_retry release view "$tag" --json assets --jq "$q" > "$out.one" || die "cannot read the release $tag"
         sed "s|^|c $tag |" "$out.one" >> "$out.raw"
         wc -l < "$out.one" | tr -d ' ' > "$out.count"
@@ -1766,8 +1786,58 @@ check it:
 EOT
 }
 
+# natron_upstream_listing OUT FILES: the upstream files of Natron's GitHub releases (its
+# natron-sources-upstream-<N>, read only), as gh_listing writes them, where check -G looks for the
+# upstream files of a plug-in repository's bundles (FILES: their mirrored_files lines); GH_REPO and
+# GH_SEEN stay those of the plug-in repository. A file of FILES that they lack but SourceForge has
+# (sf_lookup) is added to OUT, and one warning gives their number: the bundle's source is available
+# on one of Natron's mirrors, which GPL-3.0 section 6(d) asks for. OUT.sfonly: those files;
+# OUT.unchecked: those that SourceForge refused or that were not asked for, which stay missing, as
+# does a file on neither mirror
+natron_upstream_listing() {
+    local seen=$GH_SEEN kind dest sha urls size st path note n
+    GH_REPO=NatronGitHub/Natron gh_listing - "$1"
+    GH_SEEN=$seen
+    while IFS=$'\t' read -r kind dest sha urls size; do
+        dest=$(resolve_dest "$1" "$dest" "$sha" "$size")
+        on_mirror "$1" "$dest" || tab "$dest" "${size:--}"
+    done < "$2" | sort -u > "$1.gap"
+    : > "$1.sfonly"; : > "$1.unchecked"
+    if [ -s "$1.gap" ]; then
+        cut -f1 "$1.gap" > "$1.paths"
+        sf_lookup "$1.paths" "$2" > "$1.heads" || true
+        while IFS=$'\t' read -r st size path note; do
+            case $st in
+                ok)
+                    # (SourceForge's size, else the manifest's for the file's name or its
+                    # sha256-<sha256>/ path: check compares it with the manifest)
+                    [ "$size" != - ] || size=$(awk -F'\t' -v p="$path" '{ q = $2; n = q; sub(/.*\//, "", n); d = substr(q, 1, length(q) - length(n))
+                        } $2 == p || d "sha256-" $3 "/" n == p { print $5; exit }' "$2")
+                    [ "$size" != - ] && [ -n "$size" ] || size=0
+                    echo "$size $path" >> "$1"
+                    tab "$path" - >> "$1.sha" ;;
+                error|unchecked) echo "$path" >> "$1.unchecked" ;;
+            esac
+        done < "$1.heads"
+        # (on SourceForge only: those found, but not a name whose content is at its sha256 path)
+        awk -F'\t' 'NR == FNR { if ($4 != "-") { split($4, a, " "); skip[a[2]] = 1 } next }
+            $1 == "ok" && !($3 in skip) { print $3 }' "$1.heads" "$1.heads" > "$1.sfonly"
+        n=$(grep -c '^unchecked' "$1.heads" || true)
+        if grep -q '^error' "$1.heads"; then
+            echo "upstream files that SourceForge refused: $(grep -c '^error' "$1.heads"); not checked on it: $n; they count as missing" >&2
+        fi
+    fi
+    if [ -s "$1.sfonly" ]; then
+        # (one annotation on GitHub; the full list in the log)
+        n=$(wc -l < "$1.sfonly" | tr -d ' ')
+        echo "$([ "${GITHUB_ACTIONS:-}" = true ] && echo ::warning:: || echo "Warning: ")upstream files on SourceForge only, not on NatronGitHub/Natron's releases: $n ($(head -n 3 "$1.sfonly" | paste -sd ' ' -)$([ "$n" -le 3 ] || echo " ..."))" >&2
+        sed 's/^/on SourceForge only: /' "$1.sfonly" >&2
+    fi
+}
+
 cmd_check() {
-    local user="" listing="" opt d dest id platform work kind a b c size sha gh=0 tag=$GH_SOURCES where="the mirror" m natron=0
+    local user="" listing="" opt d dest id platform work kind a b c size sha gh=0 tag=$GH_SOURCES where="the mirror" m
+    local plug=0 natron=0 up l uwhere w f sfonly=0
     OPTIND=1
     while getopts GR:t:u:L: opt; do
         case "$opt" in G) gh=1 where=GitHub ;; R) set_repo "$OPTARG" ;; t) release_tag "$OPTARG"; tag=$(sources_of_tag "$OPTARG") ;; u) user=$OPTARG ;; L) listing=$OPTARG ;; *) die "check: bad option" ;; esac
@@ -1776,48 +1846,190 @@ cmd_check() {
     [ $# -gt 0 ] || die "usage: check [-G [-R REPO] [-t TAG]] [-u SF_USER] [-L LISTING] DIR..."
     work=$(mktemp -d)
     if [ "$gh" = 1 ]; then gh_listing "$tag" "$work/listing"; else mirror_listing "$user" "$listing" "$work/listing"; fi
+    : > "$work/plugin"
     for d in "$@"; do
         id=$(awk -F'\t' '$1 == "id" { print $2 }' "$d/SOURCES-MANIFEST.txt")
-        # (a plug-in repository's bundle: its folder only, its upstream files are Natron's)
-        m=$d/SOURCES-MANIFEST.txt
-        if [ "${id%-*}" = Natron ]; then natron=1; else m=/dev/null; fi
+        if [ "${id%-*}" = Natron ]; then natron=1; else plug=1; mirrored_files "$d/SOURCES-MANIFEST.txt" >> "$work/plugin"; fi
+    done
+    # (a plug-in repository's bundle: its folder on its own repository's releases, its upstream
+    # files on Natron's: on SourceForge, the same tree)
+    up=$work/listing uwhere=$where
+    if [ "$plug" = 1 ] && [ "$gh" = 1 ]; then
+        up=$work/natron uwhere="GitHub (NatronGitHub/Natron)"
+        natron_upstream_listing "$up" "$work/plugin"
+        sfonly=$(wc -l < "$up.sfonly" | tr -d ' ')
+    fi
+    for d in "$@"; do
+        id=$(awk -F'\t' '$1 == "id" { print $2 }' "$d/SOURCES-MANIFEST.txt")
+        m=$d/SOURCES-MANIFEST.txt l=$work/listing
+        if [ "${id%-*}" != Natron ]; then
+            # (its git sources and the files of plugin_urls are at their URLs)
+            mirrored_files "$m" > "$work/m"
+            m=$work/m l=$up
+        fi
         platform=$(awk -F'\t' '$1 == "platform" { print $2 }' "$d/SOURCES-MANIFEST.txt")
         {
             while IFS=$'\t' read -r kind dest a b size; do
                 case "$kind" in
-                    file) tab "$(resolve_dest "$work/listing" "$dest" "$a" "$size")" "${size:--}" "$a" ;;
-                    git) tab "git/$dest-$b.tar.xz" - - ;;
+                    file) tab "$l" "$(resolve_dest "$l" "$dest" "$a" "$size")" "${size:--}" "$a" ;;
+                    git) tab "$l" "git/$dest-$b.tar.xz" - - ;;
                 esac
             done < "$m"
-            for f in "$id/$id-src.tar.xz" "$id/$id-sources-$platform.tar.xz" "$id/SOURCES-MANIFEST-$platform.txt"; do tab "$f" - -; done
-        } | while IFS=$'\t' read -r dest size sha; do
-            if ! on_mirror "$work/listing" "$dest"; then
-                echo "missing on $where: $dest"
-            elif [ "$size" != - ] && [ "$(mirror_size "$work/listing" "$dest")" != "$size" ]; then
-                echo "another size on $where: $dest ($(mirror_size "$work/listing" "$dest") bytes, the manifest gives $size)"
-            elif [ "$sha" != - ] && c=$(mirror_sha "$work/listing" "$dest") && [ -n "$c" ] && [ "$c" != - ] && [ "$c" != "$sha" ]; then
-                echo "another content on $where: $dest (sha256 $c, the manifest gives $sha)"
+            for f in "$id/$id-src.tar.xz" "$id/$id-sources-$platform.tar.xz" "$id/SOURCES-MANIFEST-$platform.txt"; do tab "$work/listing" "$f" - -; done
+        } | while IFS=$'\t' read -r l dest size sha; do
+            # (an upstream file that Natron's GitHub releases lack was looked for on SourceForge)
+            if [ "$l" = "$work/listing" ]; then w=$where
+            elif [ -s "$up.sfonly" ] && grep -qxF -- "$dest" "$up.sfonly"; then w=SourceForge
+            else w=$uwhere
+            fi
+            if ! on_mirror "$l" "$dest"; then
+                if [ "$l" = "$work/listing" ]; then echo "missing on $w: $dest"
+                elif [ -s "$up.unchecked" ] && grep -qxF -- "$dest" "$up.unchecked"; then echo "missing on $w, and not checked on SourceForge: $dest"
+                else echo "missing on Natron's mirrors (NatronGitHub/Natron's releases and SourceForge): $dest"
+                fi
+            elif [ "$size" != - ] && [ "$(mirror_size "$l" "$dest")" != "$size" ]; then
+                echo "another size on $w: $dest ($(mirror_size "$l" "$dest") bytes, the manifest gives $size)"
+            elif [ "$sha" != - ] && c=$(mirror_sha "$l" "$dest") && [ -n "$c" ] && [ "$c" != - ] && [ "$c" != "$sha" ]; then
+                echo "another content on $w: $dest (sha256 $c, the manifest gives $sha)"
             fi
         done
     done > "$work/missing"
-    rm -rf "$work"/listing*
+    rm -rf "$work"/listing* "$work"/natron* "$work/m" "$work/plugin"
     if [ -s "$work/missing" ]; then
         cat "$work/missing" >&2
         rm -rf "$work"
         exit 1
     fi
     rm -rf "$work"
-    if [ "$natron" = 1 ]; then echo "every source of the manifests is on $where"
-    else echo "the folder of each bundle is on $where (no Natron manifest: the upstream files of a plug-in bundle, on Natron's mirrors, were not checked)"; fi
+    if [ "$plug" = 0 ]; then echo "every source of the manifests is on $where"
+    else
+        [ "$natron" = 0 ] || echo "every source of the Natron manifests is on $where"
+        if [ "$sfonly" != 0 ]; then uwhere="$uwhere, or for $sfonly of them on SourceForge only"; fi
+        echo "the folders of the plug-in bundles are on $where, and the upstream files that Natron's mirrors keep for them on $uwhere (their git sources and the files of plugin_urls, at their URLs, were not checked)"
+    fi
+}
+
+# sf_heads N: for each path of the standard input, "ok<TAB><size><TAB><path>" if SourceForge has
+# the file (SF_DOWNLOAD/<path>, over HTTPS: a HEAD request, N at a time; size "-" if the last
+# response gives none), "missing<TAB>-<TAB><path>" if it hasn't (HTTP 404 or 410; a file:// path
+# that doesn't exist), else "error<TAB><why><TAB><path>" (a server or network error on each of 4
+# attempts, SF_RETRY seconds apart). By the final HTTP code, not curl's exit status: with --retry,
+# Apple's curl 8.14.1 exits 0 on an HTTP 404 and on a failed connection (fetch); so the attempts
+# are the script's, without curl's --retry and -f, and the exit status counts only for code 000
+SF_RETRY=${SOURCE_ARCHIVE_SF_RETRY:-10}
+sf_heads() {
+    # shellcheck disable=SC2016 # (the sh -c script's own variables)
+    tr '\n' '\0' | xargs -0 -r -n 1 -P "$1" sh -c '
+        i=1
+        while :; do
+            h=$(curl -sIL --connect-timeout 30 --max-time 120 -w "code=%{http_code}\n" "$0/$2" 2> /dev/null) && rc=0 || rc=$?
+            code=$(printf "%s\n" "$h" | sed -n "s/^code=//p" | tail -n 1)
+            # (the Content-Length of the last response: each redirect has its own headers)
+            size=$(printf "%s\n" "$h" | tr -d "\r" | awk "toupper(\$1) ~ /^HTTP\\// { s = \"\" } tolower(\$1) == \"content-length:\" { s = \$2 } END { print s }" | tr -dc 0-9)
+            case "$code:$rc" in
+                2??:*|000:0) printf "ok\t%s\t%s\n" "${size:--}" "$2"; exit 0 ;;
+                404:*|410:*|000:37) printf "missing\t-\t%s\n" "$2"; exit 0 ;;
+                000:*) why="curl exit status $rc" ;;
+                429:*|5??:*) why="HTTP $code" ;;
+                *) printf "error\tHTTP %s\t%s\n" "$code" "$2"; exit 0 ;;
+            esac
+            [ "$i" -lt 4 ] || { printf "error\t%s\t%s\n" "$why" "$2"; exit 0; }
+            i=$((i + 1))
+            sleep "$1"
+        done' "$SF_DOWNLOAD" "$SF_RETRY"
+}
+
+# sf_lookup PATHS FILE_LINES: sf_heads for each path of the file PATHS, in the order that
+# SourceForge tolerates: the first path alone (if SourceForge refuses it, the others are not
+# asked for), then 4 at a time, then one at a time, in path order, those that it refused (its HTTP
+# 503 when it is busy outlasts the attempts), until one is refused again: the rest are not asked
+# for. For a file that SourceForge has with another size than a "file" line of FILE_LINES
+# (mirrored_files) gives with its sha256, its sha256-<sha256>/ path too (resolve_dest). Prints, in
+# path order, "<status><TAB><size or why><TAB><path><TAB><note>": the status of sf_heads, or
+# "unchecked" for a path not asked for; the note ("-" if none) of a sha256-<sha256>/ path says why
+# it was asked for
+sf_lookup() {
+    local work path r stop=0 st size sha want
+    work=$(mktemp -d)
+    LC_ALL=C sort -u "$1" > "$work/paths"
+    head -n 1 "$work/paths" | sf_heads 1 > "$work/heads"
+    if grep -q '^error' "$work/heads"; then
+        tail -n +2 "$work/paths" | awk '{ print "unchecked\t-\t" $0 }' >> "$work/heads"
+    else
+        tail -n +2 "$work/paths" | sf_heads 4 > "$work/heads4"
+        grep -v '^error' "$work/heads4" >> "$work/heads" || true
+        grep '^error' "$work/heads4" | cut -f3 | LC_ALL=C sort > "$work/again" || true
+        while IFS= read -r path; do
+            if [ "$stop" = 1 ]; then printf 'unchecked\t-\t%s\n' "$path"; continue; fi
+            r=$(sf_heads 1 <<< "$path")
+            echo "$r"
+            case $r in error*) stop=1 ;; esac
+        done < "$work/again" >> "$work/heads"
+    fi
+    while IFS=$'\t' read -r st size path; do
+        printf '%s\t%s\t%s\t-\n' "$st" "$size" "$path"
+        [ "$st" = ok ] && [ "$size" != - ] || continue
+        # (another content of that name: the one of the manifest is at its sha256-<sha256>/ path)
+        while IFS=$'\t' read -r sha want; do
+            [ -n "$want" ] && [ "$sha" != - ] && [ "$size" != "$want" ] || continue
+            printf '%s\tits %s has %s bytes, the manifest gives %s\n' "$(sf_heads 1 <<< "$(sha_dest "$path" "$sha")")" "$path" "$size" "$want"
+        done < <(awk -F'\t' -v p="$path" '$2 == p { print $3 "\t" $5 }' "$2" | sort -u)
+    done < "$work/heads" | LC_ALL=C sort -s -t $'\t' -k3,3
+    rm -rf "$work"
+}
+
+# staged_plugin FILE_LINES: fails unless SourceForge has each upstream file of the "file" lines
+# (mirrored_files of the plug-in bundles' manifests): by its name, or at its sha256-<sha256>/ path
+# if the manifest gives its sha256 and a size that the file of its name doesn't have (sf_lookup).
+# A missing file and a refused request are reported apart
+staged_plugin() {
+    local work st size path note missing=0 err=0 n left
+    work=$(mktemp -d)
+    awk -F'\t' '{ print $2 }' "$1" | sort -u > "$work/paths"
+    n=$(wc -l < "$work/paths" | tr -d ' ')
+    sf_lookup "$work/paths" "$1" > "$work/heads"
+    if ! grep -q -e '^ok' -e '^missing' "$work/heads"; then
+        echo "cannot read from SourceForge ($(grep '^error' "$work/heads" | head -n 1 | cut -f2)): $SF_DOWNLOAD/$(grep '^error' "$work/heads" | head -n 1 | cut -f3); none of the $n upstream files of the plug-in bundles was checked: run this again" >&2
+        rm -rf "$work"
+        return 1
+    fi
+    left=$(grep -c '^unchecked' "$work/heads" || true)
+    while IFS=$'\t' read -r st size path note; do
+        if [ "$note" = - ]; then note=""; else note=" ($note)"; fi
+        case $st in
+            missing) echo "not on Natron's mirror: $path$note" >&2; missing=1 ;;
+            error) echo "cannot read from SourceForge ($size): $path" >&2; err=1 ;;
+        esac
+    done < "$work/heads"
+    rm -rf "$work"
+    [ "$missing" = 0 ] ||
+        echo "upload the plug-in bundles' upstream files above to Natron's mirrors (\"The plug-in repositories' bundles\" in Documentation/source/maintainers/sdk-source-mirror.rst)" >&2
+    if [ "$err" = 1 ] && [ "$left" -gt 0 ]; then
+        echo "SourceForge refused the requests above, and $left more upstream files were not checked: run this again" >&2
+    elif [ "$err" = 1 ]; then
+        echo "SourceForge refused the requests above: run this again" >&2
+    fi
+    [ "$missing" = 0 ] && [ "$err" = 0 ] || return 1
+    echo "Natron's mirror has the $n upstream files of the plug-in bundles (their folders, uploaded with them, are not checked: check does it after the upload)"
 }
 
 cmd_staged() {
-    local d id platform url work bad=0
+    local d id platform url work bad=0 natron=0 plug=0 pbad=0
     [ $# -gt 0 ] || die "usage: staged DIR..."
     work=$(mktemp -d)
+    : > "$work/plugin"; : > "$work/folders"
     for d in "$@"; do
         [ -f "$d/SOURCES-MANIFEST.txt" ] || { rm -rf "$work"; die "$d has no SOURCES-MANIFEST.txt"; }
         id=$(awk -F'\t' '$1 == "id" { print $2 }' "$d/SOURCES-MANIFEST.txt")
+        # (a plug-in repository's bundle, before its folder is uploaded: its upstream files on
+        # Natron's mirror)
+        if [ "${id%-*}" != Natron ]; then
+            mirrored_files "$d/SOURCES-MANIFEST.txt" >> "$work/plugin"
+            echo "$id/SOURCES-MANIFEST-$(awk -F'\t' '$1 == "platform" { print $2 }' "$d/SOURCES-MANIFEST.txt").txt" >> "$work/folders"
+            plug=1
+            continue
+        fi
+        natron=1
         platform=$(awk -F'\t' '$1 == "platform" { print $2 }' "$d/SOURCES-MANIFEST.txt")
         url="$SF_DOWNLOAD/$id/SOURCES-MANIFEST-$platform.txt"
         if ! fetch "$work/remote" "$url"; then
@@ -1841,9 +2053,26 @@ cmd_staged() {
         fi
         rm -f "$work/remote"
     done
+    if [ -s "$work/plugin" ]; then
+        staged_plugin "$work/plugin" || pbad=1
+    elif [ "$plug" = 1 ]; then
+        echo "the plug-in bundles have no upstream file that Natron's mirrors keep (their git sources and the files of plugin_urls are at their URLs)"
+    fi
+    # (a plug-in bundle's folder: said, never a failure; right after collect it isn't there yet,
+    # and the plug-in repository's publish and the maintainer's stage upload it)
+    if [ -s "$work/folders" ]; then
+        sort -u "$work/folders" | sf_heads 1 | while IFS=$'\t' read -r st a d; do
+            case $st in
+                ok) echo "the plug-in folder's $d is on SourceForge" ;;
+                missing) echo "the plug-in folder's $d is not on SourceForge yet (the plug-in repository's publish and the maintainer's stage upload the folder; not checked here)" ;;
+                *) echo "the plug-in folder's $d: cannot read from SourceForge ($a; not checked here)" ;;
+            esac
+        done
+    fi
     rm -rf "$work"
     [ "$bad" = 0 ] || die "stage and upload the source first (sdk-source-mirror.rst), then run this again"
-    echo "the mirror has the source of every manifest"
+    [ "$pbad" = 0 ] || exit 1
+    [ "$natron" = 0 ] || echo "the mirror has the source of every Natron manifest"
 }
 
 cmd_prune() {

@@ -764,7 +764,19 @@ After a change to ``plugin_upstream`` (or the first time), the plug-in
 repository bumps its Natron pin only once Natron's next weekly packages
 have published, which copies the files to GitHub, and the maintainer has
 staged those packages on SourceForge. Until then, openfx-misc keeps its
-``natron-sources-upstream-1``.
+``natron-sources-upstream-1``. ``publish`` checks that the source is
+there: its ``check -G`` fails when an upstream file of the bundles is on
+neither of Natron's mirrors, and the job's bundles are then not published
+(their folder is already uploaded). A file that only SourceForge has, not
+yet Natron's ``natron-sources-upstream-<N>`` releases, gives a warning
+that counts and names those files, and the bundles are published: one
+mirror is enough for GPL-3.0 section 6(d). Natron's releases get the file
+only when the maintainer uploads it by hand (below), or when Natron's own
+packages bring the same file. A file that SourceForge refuses to answer
+for, while it is busy, counts as missing. A
+plug-in repository whose Windows bundles are built on a rolling MSYS2 meets
+this whenever MSYS2 has moved since Natron's last Windows package: the
+maintainer then copies the missing files by hand (below).
 
 This is enough for GPL-3.0 section 6(d), which allows the corresponding
 source on "a different server (operated by you or a third party)", provided
@@ -865,10 +877,53 @@ It stages the ``<repo>-<commit>/`` folder alone, with
 ``<repo>-<commit>-src.tar.xz`` (the plug-in repository with its
 submodules): as on GitHub, it copies no upstream file and no git archive of
 the bundles, whose ``SOURCES.txt`` points to Natron's mirrors, to their
-distribution or to their repository, and ``check`` (``check -G`` in
-``publish`` too) checks only the folder and says so: given only plug-in
-bundles, it reports that it read no Natron manifest, not that every source
-is there. A
+distribution or to their repository. ``check`` (``check -G`` in
+``publish`` too) checks the folder, and that Natron's mirrors have each
+upstream file of the bundles' manifests: SourceForge, the same tree, or,
+with ``-G``, the ``natron-sources-upstream-<N>`` releases of
+NatronGitHub/Natron, read only, or else SourceForge, with a warning. It
+doesn't check the git sources and the files whose URLs are all in
+``plugin_urls``, which are at their URLs, and says so. A
 ``<repo>-<commit>/`` folder stays as long as a bundle of that commit is
 published: ``prune`` deletes it otherwise, and never touches a folder
 without a manifest.
+
+A bundle's sources job can check its upstream files right after
+``collect``, before anything is published::
+
+   tools/license/source-archive.sh staged <the collect -o directory>...
+
+For a plug-in bundle, ``staged`` asks SourceForge over HTTPS, without an
+account, for each upstream file of the manifest that Natron's mirrors keep
+(the same files as ``check``), and fails if one is missing, naming it, or if
+SourceForge can't be read. It also says whether the bundle's
+``<repo>-<commit>/`` folder is on SourceForge yet; a folder that isn't
+there doesn't fail, since the plug-in repository's ``publish`` and the
+maintainer's ``stage`` upload it later. A file that Natron's mirrors lack
+is usually an MSYS2 source package of a Windows bundle built on a rolling
+MSYS2, newer than Natron's last Windows package. The maintainer copies such files to
+both mirrors by hand: ``stage`` doesn't, since a plug-in bundle's ``stage``
+stages its folder only. Each one is downloaded from the URL that the manifest
+gives, under its path in the manifest, into a tree of its own, which then
+goes to SourceForge and to Natron's releases (``upload`` puts each file on
+the newest ``natron-sources-upstream-<N>``, which it creates the first
+time, never replaces an asset, and checks what it sent; it needs ``gh``
+logged in as a maintainer)::
+
+   mkdir -p /tmp/src-up/Third_Party/Sources/MSYS2
+   cd /tmp/src-up/Third_Party/Sources
+   curl -fL -o MSYS2/<file> https://repo.msys2.org/mingw/sources/<file>  # each missing file
+   find . -type f | sed 's|^\./||' > ../../upload-upstream.txt
+   rsync -av --ignore-existing --files-from=../../upload-upstream.txt ./ \
+       <user>@frs.sourceforge.net:/home/frs/project/natron/Third_Party/Sources/
+   <Natron clone>/tools/license/source-archive.sh upload -R NatronGitHub/Natron \
+       /tmp/src-up/Third_Party/Sources
+   <Natron clone>/tools/license/source-archive.sh staged <the sources/ of each bundle>...
+
+On macOS, ``rsync`` is MacPorts' ``/opt/local/bin/rsync``: SourceForge
+refuses macOS's openrsync. Before the upload, check each file that the
+manifest pins (its ``file`` line has a sha256, not ``-``, in the third
+column): ``shasum -a 256 <path>`` must print that sha256. MSYS2's source
+packages are not pinned. ``staged`` checks the SourceForge copy only; when
+the bundle is published, the ``check -G`` of ``publish`` checks the GitHub
+copy, and warns about each file that only SourceForge has.
