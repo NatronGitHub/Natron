@@ -1070,6 +1070,7 @@ u=natron-sources-upstream-1
 s=0; "$script" publish -n "$tmp/nat" "$tmp/m1" "$tmp/m2" > "$tmp/log" 2>&1 || s=$?
 if [ "$s" = 0 ] && grep -q "every source of the manifests is on GitHub" "$tmp/log"; then pass "publish: staged, uploaded and checked"; else fail "publish: status $s" "$(cat "$tmp/log")"; fi
 expect "publish: the uploads checked against the staged files" "$tmp/log" "^uploaded 11 files to GitHub \(0 already there\), checked$"
+if grep -q "Upload it with" "$tmp/log"; then fail "publish: stage's upload hint, although publish uploads" "$(cat "$tmp/log")"; else pass "publish: no upload hint"; fi
 for a in "$u/one.tar.gz" "$u/two.tar.gz" "$u/MSYS2+2Fthree.src.tar.zst" "$u/MacPorts+2Fp+2Ffour.tar.gz" "$u/git+2Fsub-$sc.tar.xz" \
     "natron-sources/Natron-$c-src.tar.xz" "natron-sources/Natron-$c-sources-windows-x86_64.tar.xz" \
     "natron-sources/Natron-$c-SOURCES-MANIFEST-linux-x86_64.txt"; do
@@ -1087,6 +1088,11 @@ mv "$tmp/up/three.src.tar.zst" "$tmp/up/three.away"
 s=0; "$script" publish -n "$tmp/nat" "$tmp/m1" "$tmp/m2" > "$tmp/log" 2>&1 || s=$?
 if [ "$s" = 0 ] && [ ! -s "$tmp/gh.log" ]; then pass "publish again: nothing replaced, an unpinned file not downloaded"; else fail "publish again: status $s" "$(cat "$tmp/log")" "$(cat "$tmp/gh.log")"; fi
 mv "$tmp/up/three.away" "$tmp/up/three.src.tar.zst"
+# stage -G by hand prints the upload command; -q (publish's) doesn't
+s=0; "$script" stage -G -n "$tmp/nat" -o "$tmp/st-g" "$tmp/m1" "$tmp/m2" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && grep -q "^Staged in $tmp/st-g what GitHub lacks\. Upload it with: .* upload " "$tmp/log"; then pass "stage -G: the upload hint"; else fail "stage -G: status $s" "$(cat "$tmp/log")"; fi
+s=0; "$script" stage -G -q -n "$tmp/nat" -o "$tmp/st-gq" "$tmp/m1" "$tmp/m2" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && ! grep -q "Upload it with" "$tmp/log"; then pass "stage -G -q: no upload hint"; else fail "stage -G -q: status $s" "$(cat "$tmp/log")"; fi
 # check -G: a missing asset; another content of the same size, which publish then puts at its
 # sha256-<sha256>/ path
 mv "$tmp/gh/$u/one.tar.gz" "$tmp/one.away"

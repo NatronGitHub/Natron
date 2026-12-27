@@ -180,11 +180,12 @@
 #       upstream file: they are shared by the commits and the SDK, and their clean-up is the
 #       approved list of sdk-source-mirror.rst, which must keep every file that a kept
 #       manifest lists.
-#   source-archive.sh stage -G [-R REPO] [-t TAG] -n GIT -o STAGEDIR DIR...
+#   source-archive.sh stage -G [-q] [-R REPO] [-t TAG] -n GIT -o STAGEDIR DIR...
 #       The same, for the copy on GitHub (gh, read-only): what the GitHub releases lack
 #       (TAG: the release tag vX.Y.Z... of the packages, whose folder goes to the release
 #       sources-vX.Y.Z...; natron-sources without -t). The sha256 of an unpinned file that
-#       GitHub has is its asset's digest.
+#       GitHub has is its asset's digest. -q: no "Upload it with" line, for a caller that
+#       uploads the tree itself (publish).
 #   source-archive.sh upload [-R REPO] [-t TAG] TREE
 #       Upload every file of TREE (a Third_Party/Sources tree of stage) that the GitHub releases
 #       don't have yet, never replacing an asset: a package's folder to natron-sources, or to
@@ -1578,7 +1579,8 @@ cmd_publish() {
     st=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/source-archive.XXXXXX")
     # the staged files (GBs) also go when stage or upload fails (die exits)
     trap 'rm -rf "$st"' EXIT
-    cmd_stage -G ${t[@]+"${t[@]}"} -n "$natron" -o "$st" "$@"
+    # (-q: it uploads the tree next, so no upload hint)
+    cmd_stage -G -q ${t[@]+"${t[@]}"} -n "$natron" -o "$st" "$@"
     cmd_upload ${t[@]+"${t[@]}"} "$st/Third_Party/Sources"
     rm -rf "$st"
     trap - EXIT
@@ -1638,16 +1640,16 @@ gh_prune() {
 
 cmd_stage() {
     local natron="" stage="" user="" listing="" opt d id ids platform m kind dest sha urls fsize name url commit f size bad=0 top r
-    local gh=0 tag=$GH_SOURCES rsync plug=0
+    local gh=0 tag=$GH_SOURCES rsync plug=0 quiet=0
     OPTIND=1
-    while getopts GR:t:n:o:u:L: opt; do
+    while getopts GqR:t:n:o:u:L: opt; do
         case "$opt" in
-            G) gh=1 ;; R) set_repo "$OPTARG" ;; t) release_tag "$OPTARG"; tag=$(sources_of_tag "$OPTARG") ;;
+            G) gh=1 ;; q) quiet=1 ;; R) set_repo "$OPTARG" ;; t) release_tag "$OPTARG"; tag=$(sources_of_tag "$OPTARG") ;;
             n) natron=$OPTARG ;; o) stage=$OPTARG ;; u) user=$OPTARG ;; L) listing=$OPTARG ;; *) die "stage: bad option" ;;
         esac
     done
     shift $((OPTIND - 1))
-    [ -n "$natron" ] && [ -n "$stage" ] && [ $# -gt 0 ] || die "usage: stage [-G [-R REPO] [-t TAG]] -n GIT -o STAGEDIR [-u SF_USER] [-L LISTING] DIR..."
+    [ -n "$natron" ] && [ -n "$stage" ] && [ $# -gt 0 ] || die "usage: stage [-G [-q] [-R REPO] [-t TAG]] -n GIT -o STAGEDIR [-u SF_USER] [-L LISTING] DIR..."
     for d in "$@"; do
         m="$d/SOURCES-MANIFEST.txt"
         [ -f "$m" ] || die "$d has no SOURCES-MANIFEST.txt"
@@ -1751,7 +1753,7 @@ cmd_stage() {
     rm -f "$stage"/.listing*
     [ "$bad" = 0 ] || die "staging failed (see above): nothing to upload"
     if [ "$gh" = 1 ]; then
-        echo "Staged in $stage what GitHub lacks. Upload it with: $0 upload ${GH_REPO:+-R $GH_REPO }${GH_RELEASE_TAG:+-t $GH_RELEASE_TAG }$top"
+        [ "$quiet" = 1 ] || echo "Staged in $stage what GitHub lacks. Upload it with: $0 upload ${GH_REPO:+-R $GH_REPO }${GH_RELEASE_TAG:+-t $GH_RELEASE_TAG }$top"
         return
     fi
     rsync=$(upload_rsync)
