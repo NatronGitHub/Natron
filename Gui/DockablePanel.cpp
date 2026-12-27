@@ -62,6 +62,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Gui/CurveGui.h"
 #include "Gui/DockablePanelPrivate.h"
 #include "Gui/DockablePanelTabWidget.h"
+#include "Gui/DopeSheetEditor.h"
 #include "Gui/FloatingWidget.h"
 #include "Gui/Gui.h"
 #include "Gui/GuiApplicationManager.h"
@@ -620,6 +621,8 @@ DockablePanel::onKnobsRecreated()
             gui->getCurveEditor()->forgetUndoHistoryOf( node->getNode().get() );
             gui->getCurveEditor()->addNode(node);
 
+            // the same for the rows of the Dope Sheet
+            gui->getDopeSheetEditor()->forgetUndoHistoryOf( node->getNode().get() );
             gui->removeNodeGuiFromDopeSheetEditor(node);
             gui->addNodeGuiToDopeSheetEditor(node);
         }

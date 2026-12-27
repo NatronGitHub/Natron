@@ -43,6 +43,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Gui/CurveEditor.h"
+#include "Gui/DopeSheetEditor.h"
 #include "Gui/Gui.h"
 #include "Gui/KnobGui.h"
 #include "Gui/ClickableLabel.h"
@@ -911,11 +912,15 @@ KnobGuiContainerHelper::deleteKnobGui(const KnobIPtr& knob)
 {
     // The undo commands of the Curve Editor hold the curves that they edit, which belong to the GUI of the
     // parameters: a command on a parameter whose GUI is deleted here (Effect.removeParam(), a user parameter edited
-    // or made again) would edit a deleted curve, so the Curve Editor forgets the edits of the node
+    // or made again) would edit a deleted curve, so the Curve Editor forgets the edits of the node; so does the Dope
+    // Sheet, whose commands hold the rows of the parameters
     const EffectInstance* effect = dynamic_cast<const EffectInstance*>( knob->getHolder() );
     Gui* gui = getGui();
     if ( effect && gui && gui->getCurveEditor() ) {
         gui->getCurveEditor()->forgetUndoHistoryOf( effect->getNode().get() );
+    }
+    if ( effect && gui && gui->getDopeSheetEditor() ) {
+        gui->getDopeSheetEditor()->forgetUndoHistoryOf( effect->getNode().get() );
     }
 
     KnobPagePtr isPage = std::dynamic_pointer_cast<KnobPage>(knob);

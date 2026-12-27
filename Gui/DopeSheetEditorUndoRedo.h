@@ -47,10 +47,15 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/Transform.h"
 
 #include "Gui/GuiFwd.h"
+#include "Gui/NodeUndoHistory.h"
 
 NATRON_NAMESPACE_ENTER
 
 typedef std::list<DopeSheetKeyPtr> DopeSheetKeyPtrList;
+
+// The undo commands of the Dope Sheet hold the rows that they edit, whose node or parameter GUI may be gone:
+// DopeSheetEditor::forgetUndoHistoryOf() drops the history when a command edits a node that goes away. Their
+// editsNode() (NodeUndoCommandI) counts a row whose node or parameter GUI is gone as one of that node.
 
 
 /**
@@ -119,10 +124,13 @@ typedef std::list<DopeSheetKeyPtr> DopeSheetKeyPtrList;
  */
 class DSMoveKeysAndNodesCommand
     : public QUndoCommand
+    , public NodeUndoCommandI
 {
     Q_DECLARE_TR_FUNCTIONS(DSMoveKeysAndNodesCommand)
 
 public:
+    virtual bool editsNode(const Node* node) const OVERRIDE FINAL;
+
     DSMoveKeysAndNodesCommand(const DopeSheetKeyPtrList &keys,
                               const std::vector<DSNodePtr>& nodes,
                               double dt,
@@ -163,10 +171,13 @@ private:
 
 class DSTransformKeysCommand
     : public QUndoCommand
+    , public NodeUndoCommandI
 {
     Q_DECLARE_TR_FUNCTIONS(DSTransformKeysCommand)
 
 public:
+    virtual bool editsNode(const Node* node) const OVERRIDE FINAL;
+
     DSTransformKeysCommand(const DopeSheetKeyPtrList &keys,
                            const Transform::Matrix3x3& transform,
                            DopeSheetEditor *model,
@@ -224,10 +235,13 @@ private:
  */
 class DSLeftTrimReaderCommand
     : public QUndoCommand
+    , public NodeUndoCommandI
 {
     Q_DECLARE_TR_FUNCTIONS(DSLeftTrimReaderCommand)
 
 public:
+    virtual bool editsNode(const Node* node) const OVERRIDE FINAL;
+
     DSLeftTrimReaderCommand(const DSNodePtr &reader,
                             double oldTime,
                             double newTime,
@@ -265,10 +279,13 @@ private:
  */
 class DSRightTrimReaderCommand
     : public QUndoCommand
+    , public NodeUndoCommandI
 {
     Q_DECLARE_TR_FUNCTIONS(DSRightTrimReaderCommand)
 
 public:
+    virtual bool editsNode(const Node* node) const OVERRIDE FINAL;
+
     DSRightTrimReaderCommand(const DSNodePtr &reader,
                              double oldTime,
                              double newTime,
@@ -306,10 +323,13 @@ private:
  */
 class DSSlipReaderCommand
     : public QUndoCommand
+    , public NodeUndoCommandI
 {
     Q_DECLARE_TR_FUNCTIONS(DSSlipReaderCommand)
 
 public:
+    virtual bool editsNode(const Node* node) const OVERRIDE FINAL;
+
     DSSlipReaderCommand(const DSNodePtr &reader,
                         double dt,
                         DopeSheetEditor *model,
@@ -349,10 +369,13 @@ private:
  */
 class DSRemoveKeysCommand
     : public QUndoCommand
+    , public NodeUndoCommandI
 {
     Q_DECLARE_TR_FUNCTIONS(DSRemoveKeysCommand)
 
 public:
+    virtual bool editsNode(const Node* node) const OVERRIDE FINAL;
+
     DSRemoveKeysCommand(const std::vector<DopeSheetKey> &keys,
                         DopeSheetEditor *model,
                         QUndoCommand *parent = 0);
@@ -397,10 +420,13 @@ struct DSKeyInterpolationChange
  */
 class DSSetSelectedKeysInterpolationCommand
     : public QUndoCommand
+    , public NodeUndoCommandI
 {
     Q_DECLARE_TR_FUNCTIONS(DSSetSelectedKeysInterpolationCommand)
 
 public:
+    virtual bool editsNode(const Node* node) const OVERRIDE FINAL;
+
     DSSetSelectedKeysInterpolationCommand(const std::list<DSKeyInterpolationChange> &changes,
                                           DopeSheetEditor *model,
                                           QUndoCommand *parent = 0);
@@ -425,10 +451,13 @@ private:
  */
 class DSPasteKeysCommand
     : public QUndoCommand
+    , public NodeUndoCommandI
 {
     Q_DECLARE_TR_FUNCTIONS(DSPasteKeysCommand)
 
 public:
+    virtual bool editsNode(const Node* node) const OVERRIDE FINAL;
+
     DSPasteKeysCommand(const std::vector<DopeSheetKey> &keys,
                        const std::list<DSKnobPtr>& dstKnobs,
                        bool pasteRelativeToRefTime,

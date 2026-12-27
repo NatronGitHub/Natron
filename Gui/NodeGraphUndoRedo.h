@@ -42,6 +42,7 @@
 #include "Engine/EngineFwd.h"
 
 #include "Gui/GuiFwd.h"
+#include "Gui/NodeUndoHistory.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -405,10 +406,13 @@ private:
 
 class RenameNodeUndoRedoCommand
     : public NodeGraphUndoCommand
+    , public NodeUndoCommandI
 {
     Q_DECLARE_TR_FUNCTIONS(RenameNodeUndoRedoCommand)
 
 public:
+    // (the Dope Sheet's N pushes it onto the Dope Sheet's stack: DopeSheetEditor::forgetUndoHistoryOf())
+    virtual bool editsNode(const Node* node) const OVERRIDE FINAL;
 
     RenameNodeUndoRedoCommand(const NodeGuiPtr & node,
                               const QString& oldName,

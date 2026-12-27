@@ -96,7 +96,7 @@ addKeysText(const AddKeysCommand::KeysToAddList& keys)
 }
 
 bool
-AddKeysCommand::editsCurveOf(const Node* node) const
+AddKeysCommand::editsNode(const Node* node) const
 {
     for (KeysToAddList::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
         if ( isCurveOf(it->curveUI, node) ) {
@@ -347,7 +347,7 @@ SetKeysCommand::redo()
 
 //////////////////////////////REMOVE  MULTIPLE KEYS COMMAND//////////////////////////////////////////////
 bool
-RemoveKeysCommand::editsCurveOf(const Node* node) const
+RemoveKeysCommand::editsNode(const Node* node) const
 {
     for (std::map<CurveGuiPtr, std::vector<KeyFrame> >::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
         if ( isCurveOf(it->first, node) ) {
@@ -488,7 +488,7 @@ RemoveKeysCommand::redo()
 
 //////////////////////////////MOVE MULTIPLE KEYS COMMAND//////////////////////////////////////////////
 bool
-MoveKeysCommand::editsCurveOf(const Node* node) const
+MoveKeysCommand::editsNode(const Node* node) const
 {
     for (std::map<CurveGuiPtr, std::vector<MoveKeysCommand::KeyToMove> >::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
         if ( isCurveOf(it->first, node) ) {
@@ -677,7 +677,7 @@ MoveKeysCommand::id() const
 
 //////////////////////////////SET MULTIPLE KEYS INTERPOLATION COMMAND//////////////////////////////////////////////
 bool
-SetKeysInterpolationCommand::editsCurveOf(const Node* node) const
+SetKeysInterpolationCommand::editsNode(const Node* node) const
 {
     for (std::list<KeyInterpolationChange>::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
         if ( it->key && isCurveOf(it->key->curve, node) ) {
@@ -795,7 +795,7 @@ SetKeysInterpolationCommand::redo()
 /////////////////////////// MoveTangentCommand
 
 bool
-MoveTangentCommand::editsCurveOf(const Node* node) const
+MoveTangentCommand::editsNode(const Node* node) const
 {
     return _key && isCurveOf(_key->curve, node);
 }
@@ -998,7 +998,7 @@ MoveTangentCommand::mergeWith(const QUndoCommand * command)
 }
 
 bool
-TransformKeysCommand::editsCurveOf(const Node* node) const
+TransformKeysCommand::editsNode(const Node* node) const
 {
     for (SelectedKeys::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
         if ( isCurveOf(it->first, node) ) {

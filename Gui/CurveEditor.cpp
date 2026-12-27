@@ -1705,40 +1705,10 @@ CurveEditor::getUndoStack() const
     return _imp->curveWidget ? _imp->curveWidget->getUndoStack() : 0;
 }
 
-static bool
-commandEditsCurveOf(const QUndoCommand* command,
-                    const Node* node)
-{
-    const CurveEditorUndoCommandI* isCurveEditorCommand = dynamic_cast<const CurveEditorUndoCommandI*>(command);
-    if ( isCurveEditorCommand && isCurveEditorCommand->editsCurveOf(node) ) {
-        return true;
-    }
-    for (int i = 0; i < command->childCount(); ++i) {
-        if ( commandEditsCurveOf(command->child(i), node) ) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 void
 CurveEditor::forgetUndoHistoryOf(const Node* node)
 {
-    // (A node destroyed by a Python callback during an undo of the Curve Editor would clear the stack inside
-    // QUndoStack::undo(); no callback of a parameter destroys its node, and a clear queued for later would leave the
-    // commands of the destroyed node on the stack meanwhile.)
-    QUndoStack* stack = getUndoStack();
-    if (!stack) {
-        return;
-    }
-    for (int i = 0; i < stack->count(); ++i) {
-        if ( commandEditsCurveOf(stack->command(i), node) ) {
-            stack->clear();
-
-            return;
-        }
-    }
+    forgetUndoHistoryOfNode(getUndoStack(), node);
 }
 
 void

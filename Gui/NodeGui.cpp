@@ -2864,6 +2864,8 @@ NodeGui::destroyGui()
     guiObj->getCurveEditor()->forgetUndoHistoryOf( getNode().get() );
 
     //Remove from dope sheet
+    // (its undo commands hold the rows that they edit, as the Curve Editor's hold the curves)
+    guiObj->getDopeSheetEditor()->forgetUndoHistoryOf( getNode().get() );
     guiObj->getDopeSheetEditor()->removeNode(this);
 
 
