@@ -9,7 +9,7 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin"
 # gh release view TAG [--json assets ...]: the assets in $tmp/assets-TAG ("<date> <name>" lines;
 # none if missing), its isPrerelease in $tmp/prerelease-TAG (true if missing); gh release upload/delete-asset/edit:
-# logged as "TAG upload|delete NAME", "TAG edit ARGS" (an uploaded LATEST_WEEKLY-*.txt is kept in $tmp; the upload
+# logged as "TAG upload|delete NAME", "TAG edit ARGS", gh api -X PATCH .../assets/ID -f name=NAME as "rename ID NAME" (an uploaded LATEST_WEEKLY-*.txt is kept in $tmp; the upload
 # of a file named GH_FAKE_FAIL fails); a release with a $tmp/missing-TAG file doesn't exist (view fails) until
 # "gh release create TAG", logged as "TAG create ARGS"; gh api repos/{owner}/{repo}/commits/TAG: the
 # commit in $tmp/commit-TAG (fails if missing); gh release download TAG -p PATTERN... -D DIR: the
@@ -19,6 +19,8 @@ cat > "$tmp/bin/gh" << 'EOF'
 if [ "$1" = api ]; then
     case $2 in
     "repos/{owner}/{repo}/commits/"*) cat "$GH_FAKE/commit-${2##*/}" 2> /dev/null || exit 1 ;;
+    -X) [ "$3" = PATCH ] || exit 1
+        echo "rename ${4##*/} ${6#name=}" >> "$GH_FAKE/log" ;;
     *) exit 1 ;;
     esac
     exit 0
@@ -31,6 +33,10 @@ view)
     [ ! -e "$GH_FAKE/missing-$tag" ] || exit 1
     case "$*" in
     *createdAt*) cat "$GH_FAKE/assets-$tag" 2> /dev/null || true ;;
+    # (sdk_release.sh replace, for a release with a $tmp/ids-TAG file: "<id> <name>", the id
+    # being the line number; else the names alone, and replace uploads under the names)
+    *apiUrl*) if [ -e "$GH_FAKE/ids-$tag" ]; then awk '{print NR, $2}' "$GH_FAKE/assets-$tag" 2> /dev/null || true
+              else awk '{print $2}' "$GH_FAKE/assets-$tag" 2> /dev/null || true; fi ;;
     *isPrerelease*) cat "$GH_FAKE/prerelease-$tag" 2> /dev/null || echo true ;;
     *--json*) awk '{print $2}' "$GH_FAKE/assets-$tag" 2> /dev/null || true ;;
     esac ;;
@@ -39,6 +45,8 @@ upload) for f in "$@"; do
         [ "$f" != --clobber ] || continue
         [ "$(basename "$f")" != "${GH_FAKE_FAIL:-}" ] || exit 1
         echo "$tag upload $(basename "$f")" >> "$GH_FAKE/log"
+        # (the new copy of a replaced asset: listed, for its rename)
+        [ ! -e "$GH_FAKE/ids-$tag" ] || case $(basename "$f") in uploading-*) echo "2026-12-06T00:00:00Z $(basename "$f")" >> "$GH_FAKE/assets-$tag" ;; esac
         case $(basename "$f") in LATEST_WEEKLY*) cp "$f" "$GH_FAKE/" ;; esac
     done ;;
 edit) echo "$tag edit $*" >> "$GH_FAKE/log" ;;
@@ -144,9 +152,25 @@ check "macOS without -m: stale macOS 15 results deleted" \
 check "macOS: old dated build pruned" \
     "natron-weekly delete Natron-RB-2.6-macOS-arm64-20261001-aaaaaaa.dmg.sha256" \
     "natron-weekly delete Natron-RB-2.6-macOS-arm64-20261001-aaaaaaa.dmg"
-check "macOS: the feed of macOS-arm64" "natron-weekly upload LATEST_WEEKLY-macOS-arm64.txt"
+touch "$tmp/ids-natron-weekly"
+: > "$tmp/log"
+SDK_RELEASE_NOW=$(date -u +%s) "$here/publish_weekly.sh" "$b" macOS-arm64 "$f/$b.dmg" "$f/$b-tests.txt" "$f/$b-tests-summary.txt" > /dev/null
+# (the ids are the line numbers of the fake's asset list, the new copy's included)
+n=$(grep -n ' LATEST_WEEKLY-macOS-arm64.txt$' "$tmp/assets-natron-weekly" | cut -d: -f1)
+u=$(grep -n ' uploading-1-LATEST_WEEKLY-macOS-arm64.txt$' "$tmp/assets-natron-weekly" | cut -d: -f1)
+rm "$tmp/ids-natron-weekly"; sed -i.bak "/ uploading-/d" "$tmp/assets-natron-weekly"
+# (replaced: the new feed uploaded aside, the old one renamed aside, the new one renamed into place)
+check "macOS: the feed of macOS-arm64, replaced" "natron-weekly upload uploading-1-LATEST_WEEKLY-macOS-arm64.txt" \
+    "rename $n replaced-1-LATEST_WEEKLY-macOS-arm64.txt" "rename $u LATEST_WEEKLY-macOS-arm64.txt" \
+    "natron-weekly delete replaced-1-LATEST_WEEKLY-macOS-arm64.txt"
+before "macOS: the old feed renamed only once the new one is up" "natron-weekly upload uploading-1-LATEST_WEEKLY-macOS-arm64.txt" \
+    "rename $n replaced-1-LATEST_WEEKLY-macOS-arm64.txt"
+before "macOS: the new feed renamed into place after the old one is aside" \
+    "rename $n replaced-1-LATEST_WEEKLY-macOS-arm64.txt" "rename $u LATEST_WEEKLY-macOS-arm64.txt"
+before "macOS: the old feed deleted only once the new one is in place" \
+    "rename $u LATEST_WEEKLY-macOS-arm64.txt" "natron-weekly delete replaced-1-LATEST_WEEKLY-macOS-arm64.txt"
 absent "macOS: the feeds never pruned" 'delete LATEST_WEEKLY'
-absent "macOS: no other platform's feed" 'upload LATEST_WEEKLY-Linux'
+absent "macOS: no other platform's feed" 'upload (uploading-1-)?LATEST_WEEKLY-Linux'
 absent "macOS: newest dated builds and stable names kept" 'delete Natron-RB-2.6-macOS-arm64-202611|natron-weekly delete .*arm64(\.dmg|-macos15)'
 
 : > "$tmp/log"

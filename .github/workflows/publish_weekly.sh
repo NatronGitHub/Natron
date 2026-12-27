@@ -118,7 +118,8 @@ fi
 feed=$(mktemp -d "${TMPDIR:-/tmp}/publish_weekly.XXXXXX")
 trap 'rm -rf "$feed"' EXIT
 "$dir/version_feed.sh" "$dir/../.." Snapshot 0 "$BUILD_DATE" "$GITHUB_SHA" > "$feed/LATEST_WEEKLY-$platform.txt"
-gh release upload natron-weekly "$feed/LATEST_WEEKLY-$platform.txt" --clobber
+# (replace: the feed is never missing, not even while a new one is uploaded)
+"$dir/sdk_release.sh" replace natron-weekly "$feed/LATEST_WEEKLY-$platform.txt"
 
 [ -n "$sources" ] || exit 0
 # published D: the commits (or their 7-character prefixes) that have a package on GitHub, read

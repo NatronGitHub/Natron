@@ -88,7 +88,8 @@ if [ -z "$build_name" ]; then
             --notes "Natron $tag (pre-release). Source code: SOURCES.txt in each package;$gh_sources $SOURCES_URL/Natron-$commit/" ||
             gh release view "$tag" > /dev/null
     fi
-    gh release upload "$tag" --clobber "$@"
+    # (replace, not --clobber: a failed upload would leave the name missing)
+    "$(dirname "$0")/sdk_release.sh" replace "$tag" "$@"
     exit 0
 fi
 
