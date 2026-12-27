@@ -283,6 +283,7 @@ TEST(ReadWriteDecoderChoice, ReadKnobsSetBeforeTheFirstFileAreKept)
     ASSERT_TRUE( tmpDir.isValid() );
     const QString dir = tmpDir.path() + QLatin1Char('/');
     ASSERT_TRUE( writePNG( dir + QString::fromUtf8("input.png") ) );
+    const NatronTest::ProjectResetScope resetProject; // the Read node sets the project format to its 1x1 file
     NatronTest::NodeScope nodes;
 
     NodePtr read = nodes.add( createIONode( PLUGINID_NATRON_READ, std::string() ) );
@@ -341,6 +342,7 @@ TEST(ReadWriteDecoderChoice, ReadGuessesFromItsFirstFile)
     ASSERT_TRUE( tmpDir.isValid() );
     const QString dir = tmpDir.path() + QLatin1Char('/');
     ASSERT_TRUE( writePNG( dir + QString::fromUtf8("input.png") ) );
+    const NatronTest::ProjectResetScope resetProject; // the Read node sets the project format to its 1x1 file
     NatronTest::NodeScope nodes;
 
     // the parameters guessed from the file by a Read node created with it
@@ -1366,6 +1368,7 @@ TEST(ReadWriteDecoderChoice, OcioNamesKeptInALoadOverAScript)
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.nodeID);
+        const NatronTest::ProjectResetScope resetProject; // the Read node sets the project format to its 1x1 file
         NatronTest::NodeScope nodes;
         NodePtr node = nodes.add( createIONode(c.nodeID, dir + c.file) );
         ASSERT_TRUE(node);
@@ -1426,6 +1429,7 @@ TEST(ReadWriteDecoderChoice, LoadThatOnlyShowsAKnobDoesNotTellIt)
     ASSERT_TRUE( tmpDir.isValid() );
     const std::string dir = tmpDir.path().toStdString() + '/';
     ASSERT_TRUE( writePNG( QString::fromStdString(dir + "input.png") ) );
+    const NatronTest::ProjectResetScope resetProject; // the Read node sets the project format to its 1x1 file
     NatronTest::NodeScope nodes;
     NodePtr read = nodes.add( createIONode(PLUGINID_NATRON_READ, dir + "input.png") );
     ASSERT_TRUE(read);
