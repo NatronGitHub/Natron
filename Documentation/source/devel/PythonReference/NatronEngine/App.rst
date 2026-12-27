@@ -611,6 +611,14 @@ Example::
 Writes the given *message* to the Script Editor panel of Natron. This can be useful to
 inform the user of various information, warnings or errors.
 
+The *message* is shown as written, as the output of :func:`print()` is: its line breaks and spaces
+are kept, and text that looks like HTML, such as ``"<b>Done</b>"``, is not interpreted. Without a user
+interface (NatronRenderer), the *message* is written to the standard output.
+
+.. versionchanged:: 2.6
+   The *message* is shown as written. Before, a message that Qt took for rich text (one whose first
+   ``<`` opened an HTML tag) was shown as HTML.
+
 
 .. method:: App.saveProject(filename[, format=NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatNone])
 

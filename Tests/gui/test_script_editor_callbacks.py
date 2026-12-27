@@ -5,7 +5,8 @@
 # (EffectInstance::Implementation::runChangedParamCallback()) and the project's afterNodeCreated callback
 # (Node::Implementation::runOnNodeCreatedCBInternal()), which print a text and raise an error; the other callbacks (node
 # deletion, input change, project load, save and close, render) and the other Python output and errors go through the
-# same plain-text path (AppInstance::appendPlainTextToScriptEditor()).
+# same plain-text path (AppInstance::appendPlainTextToScriptEditor()). App.writeToScriptEditor() writes its message as
+# written too: "<b>x</b>" was shown as a bold x, and "&lt;" as "<" when the message looked like HTML.
 import __main__
 
 import NatronGuiTest
@@ -73,3 +74,11 @@ try:
     shown_by("afterNodeCreated", lambda: created.append(app.createNode(GENERATOR)))
 finally:
     app.getProjectParam("afterNodeCreated").set("")
+
+# App.writeToScriptEditor(): the message as written, not as HTML
+for message in ("<b>x</b>", "<p>a &lt; b</p>", "&lt;b&gt;  two  spaces"):
+    out.clear()
+    app.writeToScriptEditor(message)
+    wait_idle()
+    shown = out.toPlainText()
+    check(message in shown, "writeToScriptEditor(%r) is shown as %r, not as written" % (message, shown))

@@ -470,7 +470,8 @@ App::getProjectParam(const QString& name) const
 void
 App::writeToScriptEditor(const QString& message)
 {
-    getInternalApp()->appendToScriptEditor( message.toStdString() );
+    // as written, as the output of print() (appendPlainTextToScriptEditor()): never taken for HTML
+    getInternalApp()->appendPlainTextToScriptEditor( message.toStdString() );
 }
 
 void
