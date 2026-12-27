@@ -97,6 +97,8 @@ The dialog where you choose the files to read or write. It opens from the
 properties of a Read or Write node. See
 :doc:`getstarted-environment-fileselect`.
 
+.. _interface-colors:
+
 Colors of the interface
 #######################
 
