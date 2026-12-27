@@ -172,7 +172,6 @@ jobs:
     env:
       CI: 'True'
       PYTHON_VERSION: ${{ matrix.python-version }}
-      OCIO_CONFIG_VERSION: 2.6_r2
       MATRIX_OS: ${{ matrix.os }}
       # not CONFIG: MSYS2's pacman scripts read $CONFIG as their configuration file
       CI_CONFIG: ${{ matrix.config }}
@@ -310,7 +309,7 @@ jobs:
           glxinfo -B || echo "::warning::no GLX context under Xvfb: the GUI tests will be skipped"
 
       - name: Download OpenColorIO-Configs
-        run: .github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
+        run: .github/workflows/download_test_data.sh ocio OpenColorIO-Configs
 
       # ProjectFileFormat.LargeProject (Tests/ProjectFileFormat_Test.cpp, a few seconds) runs only with
       # NATRON_TEST_LARGE_PROJECT, which this step sets in the weekly and manual runs only, not in pull requests,
@@ -427,7 +426,6 @@ jobs:
     env:
       CI: 'True'
       PYTHON_VERSION: ${{ matrix.python-version }}
-      OCIO_CONFIG_VERSION: 2.6_r2
       MATRIX_OS: ${{ matrix.os }}
       # not CONFIG: MSYS2's pacman scripts read $CONFIG as their configuration file
       CI_CONFIG: ${{ matrix.config }}
@@ -497,7 +495,7 @@ jobs:
           python -c 'import shiboken2; import PySide2.QtCore; print("PySide2", PySide2.__version__, "Qt", PySide2.QtCore.qVersion())'
 
       - name: Download OpenColorIO-Configs
-        run: .github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
+        run: .github/workflows/download_test_data.sh ocio OpenColorIO-Configs
 
       # ProjectFileFormat.LargeProject, in the weekly and manual runs only, not in pull requests, branch pushes or
       # tags: an opt-in test that needs a download runs only there (maintainer decision, 2026-12-04; see unix_test).
@@ -614,7 +612,6 @@ jobs:
         shell: bash
     env:
       CI: 'True'
-      OCIO_CONFIG_VERSION: 2.6_r2
       PYVER: '3.11'
       # not CONFIG: MSYS2's pacman scripts read $CONFIG as their configuration file
       CI_CONFIG: ${{ matrix.config }}
@@ -675,7 +672,7 @@ jobs:
           if command -v brew; then echo "::error::Homebrew is still in PATH"; exit 1; fi
 
       - name: Download OpenColorIO-Configs
-        run: .github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
+        run: .github/workflows/download_test_data.sh ocio OpenColorIO-Configs
 
       # openfx-io's arm64 bundle (macOS 14 and later, its libraries inside IO.ofx.bundle), for the tests that
       # need its readers and writers. openfx-misc's macos_arm64 bundle is not downloaded: the tests that need it

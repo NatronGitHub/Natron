@@ -49,8 +49,8 @@ natron_ocio_configs_version() {
 # moved). 2.6: 2.6_r2, the configs of 2.6_r1 (the minimal default config "natron", with "blender" as a
 # release asset, #3082) plus their BSD 3-Clause LICENSE (#3090) and, in "natron", aliases for the
 # Natron 2.5 colour space names of "blender" and "nuke-default" that have the same transform.
-# Keep in sync: OCIO_CONFIG_VERSION of the workflows (ci.yml, render_soak.yml, tsan.yml, windows_arm64.yml,
-# build_installer.yml, project_python_roundtrip.yml), the configs' sha256 and the bundled configs list in
+# The workflows' test data get it from .github/workflows/download_test_data.sh (its "ocio DIR").
+# Keep in sync: the configs' sha256 and the bundled configs list in
 # tools/jenkins/build-natron.sh, the expected values of tools/jenkins/release-ref_test.sh, and the tag in the
 # blender config's URL (NATRON_OCIO_BLENDER_CONFIG_URL in Engine/Settings.cpp,
 # Documentation/source/guide/compositing-color-management.rst) and in the install notes (INSTALL_*.md,

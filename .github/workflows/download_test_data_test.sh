@@ -1,13 +1,18 @@
 #!/bin/bash
 # Unit test of download_test_data.sh with a fake wget and a fake curl (no network): the URLs that it
-# fetches for each command and platform, the unpacked trees, wget preferred to curl, wget retrying on
-# HTTP 503, the large project's sha256 check, and a non-zero exit when a download fails, the destination
-# of "ocio" exists, the large project's checksum is wrong, or the arguments are wrong.
+# fetches for each command and platform (the OpenColorIO-Configs version of the source tree), the
+# unpacked trees, wget preferred to curl, wget retrying on HTTP 503, the large project's sha256 check,
+# and a non-zero exit when a download fails, the destination of "ocio" exists, the tree has no
+# version, the large project's checksum is wrong, or the arguments are wrong.
 # BASH_UNDER_TEST=/bin/bash runs the script under another bash (macOS's 3.2 in ci.yml's macOS job).
 # Run it after changing download_test_data.sh: .github/workflows/download_test_data_test.sh
 set -euo pipefail
 
 script=$(cd "$(dirname "$0")" && pwd)/download_test_data.sh
+# the version that "ocio DIR" takes from this source tree (2.6_r2 on RB-2.6)
+# shellcheck source=../../tools/jenkins/release-ref.sh
+. "$(dirname "$script")/../../tools/jenkins/release-ref.sh"
+tree_ocio=$(natron_ocio_configs_version "" "$(dirname "$script")/../..")
 bash_under_test=${BASH_UNDER_TEST:-$BASH}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -15,9 +20,9 @@ failed=0
 
 # the archives that the fakes serve, by the last component of the URL (the zip files made with Python:
 # not every Linux host has zip)
-mkdir -p "$tmp/served" "$tmp/src/OpenColorIO-Configs-Natron-v2.6/blender"
-echo config > "$tmp/src/OpenColorIO-Configs-Natron-v2.6/blender/config.ocio"
-tar czf "$tmp/served/Natron-v2.6.tar.gz" -C "$tmp/src" OpenColorIO-Configs-Natron-v2.6
+mkdir -p "$tmp/served" "$tmp/src/OpenColorIO-Configs-Natron-v$tree_ocio/blender"
+echo "config $tree_ocio" > "$tmp/src/OpenColorIO-Configs-Natron-v$tree_ocio/blender/config.ocio"
+tar czf "$tmp/served/Natron-v$tree_ocio.tar.gz" -C "$tmp/src" "OpenColorIO-Configs-Natron-v$tree_ocio"
 for b in openfx-io-build-ubuntu_24-testing openfx-misc-build-rocky9-testing \
     openfx-io-build-windows_ucrt64-testing openfx-misc-build-windows_ucrt64-testing \
     openfx-io-build-macos_arm64-testing; do
@@ -33,7 +38,7 @@ echo 'large project' > "$tmp/served/Spaceship_Natron_23.ntp"
 # for a URL that contains FAIL_ON); the fake wget also fails (as a 503 would) unless it is told to
 # retry on HTTP 503
 mkdir -p "$tmp/bin" "$tmp/bin-curl"
-for t in bash mkdir mktemp mv rm cp tar gzip unzip; do
+for t in bash mkdir mktemp mv rm cp tar gzip unzip sed head dirname; do
     ln -s "$(command -v "$t")" "$tmp/bin/$t"
     ln -s "$(command -v "$t")" "$tmp/bin-curl/$t"
 done
@@ -108,18 +113,28 @@ expect_file() {  # expect_file NAME FILE CONTENT
 }
 
 gh=https://github.com/NatronGitHub
-check "ocio" "$tmp/bin" 0 ocio 2.6 OpenColorIO-Configs
-expect_log "ocio: the tag's archive, with wget" "wget $gh/OpenColorIO-Configs/archive/Natron-v2.6.tar.gz"
-expect_file "ocio: unpacked into the directory" OpenColorIO-Configs/blender/config.ocio config
+ocio_url=$gh/OpenColorIO-Configs/archive/Natron-v$tree_ocio.tar.gz
+check "ocio" "$tmp/bin" 0 ocio OpenColorIO-Configs
+expect_log "ocio: the archive of the source tree's tag ($tree_ocio), with wget" "wget $ocio_url"
+expect_file "ocio: unpacked into the directory" OpenColorIO-Configs/blender/config.ocio "config $tree_ocio"
 
-check "ocio with curl" "$tmp/bin-curl" 0 ocio 2.6 OpenColorIO-Configs
-expect_log "ocio: curl without wget" "curl $gh/OpenColorIO-Configs/archive/Natron-v2.6.tar.gz"
-expect_file "ocio with curl: unpacked" OpenColorIO-Configs/blender/config.ocio config
+check "ocio with curl" "$tmp/bin-curl" 0 ocio OpenColorIO-Configs
+expect_log "ocio: curl without wget" "curl $ocio_url"
+expect_file "ocio with curl: unpacked" OpenColorIO-Configs/blender/config.ocio "config $tree_ocio"
+
+# a tree without Global/Macros.h (a sparse checkout that left it out): an error, not the 3.0 configs
+mkdir -p "$tmp/tree/.github/workflows" "$tmp/tree/tools/jenkins"
+cp "$script" "$tmp/tree/.github/workflows/"
+cp "$(dirname "$script")/../../tools/jenkins/release-ref.sh" "$tmp/tree/tools/jenkins/"
+script_saved=$script script=$tmp/tree/.github/workflows/download_test_data.sh
+check "ocio: no Global/Macros.h" "$tmp/bin" 1 ocio OpenColorIO-Configs
+expect_log "ocio: nothing fetched without Global/Macros.h"
+script=$script_saved
 
 mkdir -p "$tmp/existing"
-check "ocio: the directory exists" "$tmp/bin" 1 ocio 2.6 "$tmp/existing"
-FAIL_ON=Natron-v2.6 check "ocio: a failed download" "$tmp/bin" 8 ocio 2.6 OpenColorIO-Configs
-if grep -q "could not download $gh/OpenColorIO-Configs/archive/Natron-v2.6.tar.gz (status 8)" "$tmp/out"; then
+check "ocio: the directory exists" "$tmp/bin" 1 ocio "$tmp/existing"
+FAIL_ON=Natron-v check "ocio: a failed download" "$tmp/bin" 8 ocio OpenColorIO-Configs
+if grep -q "could not download $ocio_url (status 8)" "$tmp/out"; then
     echo "PASS ocio: a failed download names its URL"
 else
     echo "FAIL ocio: a failed download names its URL"; sed 's/^/  /' "$tmp/out"; failed=1
@@ -182,6 +197,8 @@ script=$script_saved
 
 check "plugins: an unknown platform" "$tmp/bin" 2 plugins freebsd Plugins
 check "an unknown command" "$tmp/bin" 2 sdk 2.6 x
-check "too few arguments" "$tmp/bin" 2 ocio 2.6
+check "too few arguments" "$tmp/bin" 2 ocio
+check "too many arguments" "$tmp/bin" 2 ocio a b
+check "large-project: no file" "$tmp/bin" 2 large-project
 
 exit "$failed"

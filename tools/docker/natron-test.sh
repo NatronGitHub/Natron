@@ -200,11 +200,8 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/natron-test.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 status=0
 if [ -z "${OCIO_CONFIGS_SRC:-}" ]; then
-    # shellcheck source=../jenkins/release-ref.sh
-    . "$(dirname "$0")/../jenkins/release-ref.sh"
     OCIO_CONFIGS_SRC=$WORK/OpenColorIO-Configs
-    "$(dirname "$0")/../../.github/workflows/download_test_data.sh" ocio \
-        "$(natron_ocio_configs_version "" "$(dirname "$0")/../..")" "$OCIO_CONFIGS_SRC"
+    "$(dirname "$0")/../../.github/workflows/download_test_data.sh" ocio "$OCIO_CONFIGS_SRC"
 fi
 OCIO_CONFIGS_SRC=$(cd "$OCIO_CONFIGS_SRC" && pwd)
 [ -f "$OCIO_CONFIGS_SRC/blender/config.ocio" ] || { echo "Error: $OCIO_CONFIGS_SRC has no blender/config.ocio"; exit 1; }

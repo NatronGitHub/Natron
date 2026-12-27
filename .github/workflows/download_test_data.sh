@@ -3,9 +3,11 @@
 # the scripts that run them on a package (tools/docker, tools/tart), so that their URLs, bundle names
 # and checksums are in one place:
 #
-#   download_test_data.sh ocio VERSION DIR
-#     NatronGitHub/OpenColorIO-Configs at its tag Natron-vVERSION, unpacked into DIR (which must not
-#     exist), e.g. "ocio 2.6 OpenColorIO-Configs"
+#   download_test_data.sh ocio DIR
+#     NatronGitHub/OpenColorIO-Configs at its tag Natron-v<version>, unpacked into DIR (which must not
+#     exist), e.g. "ocio OpenColorIO-Configs": the version of the source tree that holds this script
+#     (natron_ocio_configs_version in tools/jenkins/release-ref.sh, from Global/Macros.h: 2.6_r2 on
+#     RB-2.6 and its branches); fails if the tree has no Global/Macros.h with a version.
 #   download_test_data.sh plugins PLATFORM DIR
 #     the OFX plug-in bundles of openfx-io and openfx-misc from their natron_testing pre-releases,
 #     unzipped into DIR (created if needed), for PLATFORM:
@@ -31,7 +33,7 @@
 set -euo pipefail
 
 usage() {
-    echo "usage: $0 ocio VERSION DIR | plugins linux|windows|macos_arm64 DIR | large-project FILE" >&2
+    echo "usage: $0 ocio DIR | plugins linux|windows|macos_arm64 DIR | large-project FILE" >&2
     exit 2
 }
 
@@ -54,8 +56,14 @@ fetch() {  # fetch URL FILE; on a failure, names the URL and exits with the down
 [ $# -ge 2 ] || usage
 case $1 in
 ocio)
-    [ $# = 3 ] || usage
-    version=$2 dir=$3
+    [ $# = 2 ] || usage
+    dir=$2 root=$(cd "$(dirname "$0")/../.." && pwd)
+    # shellcheck source=../../tools/jenkins/release-ref.sh
+    . "$root/tools/jenkins/release-ref.sh"
+    # (without a version, natron_ocio_configs_version would fall back to the 3.0 configs)
+    natron_tree_version "$root" > /dev/null ||
+        { echo "::error::$0: no version in $root/Global/Macros.h" >&2; exit 1; }
+    version=$(natron_ocio_configs_version "" "$root")
     [ ! -e "$dir" ] || { echo "$0: $dir already exists" >&2; exit 1; }
     # next to the destination, so that the mv is a rename (on the Windows runners, MSYS2's /tmp is on
     # another drive than the workspace)

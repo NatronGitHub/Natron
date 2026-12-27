@@ -27,7 +27,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  OCIO_CONFIG_VERSION: 2.6_r2
   # The suites left out of the run of the whole Tests binary, each with its reason; the rest of
   # Tests runs, so that a new test is covered:
   # - DeepGraphRender.VeryDeep*: too slow under ThreadSanitizer (VeryDeepChain takes more than five
@@ -84,7 +83,7 @@ jobs:
       - name: Download OpenColorIO-Configs, the plug-ins and the large test project
         run: |
           .github/workflows/download_test_data.sh large-project Spaceship_Natron_23.ntp
-          .github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
+          .github/workflows/download_test_data.sh ocio OpenColorIO-Configs
           .github/workflows/download_test_data.sh plugins linux Plugins
 
       # MemoryFileTest.ReserveFailsWhenTheDiskIsFull's small volume, as in ci.yml

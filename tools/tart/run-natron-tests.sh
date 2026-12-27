@@ -130,10 +130,8 @@ if [ -z "${OCIO_CONFIGS_SRC:-}" ]; then
     here=$(cd "$(dirname "$0")" && pwd)
     [ -f "$here/../jenkins/release-ref.sh" ] ||
         { echo "OCIO_CONFIGS_SRC is not set, and $0 is not in a Natron checkout: set it to an OpenColorIO-Configs folder" >&2; exit 2; }
-    # shellcheck source=../jenkins/release-ref.sh
-    . "$here/../jenkins/release-ref.sh"
     OCIO_CONFIGS_SRC=$work/OpenColorIO-Configs
-    "$here/../../.github/workflows/download_test_data.sh" ocio "$(natron_ocio_configs_version "" "$here/../..")" "$OCIO_CONFIGS_SRC"
+    "$here/../../.github/workflows/download_test_data.sh" ocio "$OCIO_CONFIGS_SRC"
 fi
 OCIO_CONFIGS_SRC=$(cd "$OCIO_CONFIGS_SRC" && pwd)
 [ -f "$OCIO_CONFIGS_SRC/blender/config.ocio" ] || { echo "$OCIO_CONFIGS_SRC has no blender/config.ocio" >&2; exit 2; }
