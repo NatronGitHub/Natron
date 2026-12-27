@@ -667,6 +667,36 @@ TEST_F(OpenCLRender, ClearAllCachesReleasesIdleDeviceMemory)
     EXPECT_EQ( 0, pools.idle() );
 }
 
+// An OpenCL render that runs out of GPU memory (kOfxStatGPUOutOfMemory) renders again on the CPU, and its device gives
+// back the memory it keeps idle, so that the next renders, the plug-in's own allocations included, get it (ofxGPURender.h:
+// "the host may choose to free resources on the GPU"). Before, the failed render gave its buffers back to the pool,
+// which kept them.
+TEST_F(OpenCLRender, OutOfMemoryReleasesIdleDeviceMemory)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    OpenCLOnly prefs;
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kGPUApis);
+    ASSERT_TRUE(node);
+    const int cl = counter("GPUApis.OpenCL");
+    ASSERT_TRUE( NatronTestPlugin::renderFrame(node, 1.) );
+    ASSERT_EQ( 1, counter("GPUApis.OpenCL") - cl );
+    EnabledDevicePools pools;
+    ASSERT_GT( pools.idle(), 0 ) << "the render's buffers are kept for the next renders";
+
+    ASSERT_TRUE( setBool(node, "outOfMemory", true) );
+    const int outOfMemory = counter("GPUApis.outOfMemory.OpenCL");
+    const int cpu = counter("GPUApis.CPU");
+    ImagePtr image = NatronTestPlugin::renderFrame(node, 2.);
+    ASSERT_TRUE(image);
+    EXPECT_EQ( 1, counter("GPUApis.outOfMemory.OpenCL") - outOfMemory );
+    EXPECT_EQ( 1, counter("GPUApis.CPU") - cpu );
+    EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance );
+    EXPECT_EQ( 0, pools.idle() );
+}
+
 // Turning OpenCL off in the Preferences, or changing its devices, releases the device memory that its Devices keep
 // idle between renders. They kept it until Clear all caches or the end of the session. Turning it off also drops its
 // Devices, so that the buffers of the renders still running go with them: the next leases are on new Devices.

@@ -287,6 +287,9 @@ public:
     virtual std::string error() const = 0;
     /// the queue couldn't be created because the device is gone or unusable (not a transient failure)
     virtual bool deviceLost() const { return false; }
+    /// releases the idle device memory of the queue's Device (HostSupport's Device::trimBufferPool()), e.g. after a
+    /// render on it ran out of GPU memory; nothing if it has no Device
+    virtual void trimBufferPool() {}
 };
 
 /// What a render scope opens on a thread for an API (Metal: an autorelease pool; CUDA: the device's context)
@@ -330,6 +333,13 @@ public:
                                                      OFX::Host::ImageEffect::Image* image,
                                                      const OfxRectI& renderWindow) = 0;
     bool hasOutput() const { return _hasOutput; }
+    /// The render ran out of GPU memory (kOfxStatGPUOutOfMemory or kOfxStatErrMemory from the action or the readback;
+    /// not a failed setOutput(), whose allocations HostSupport retried after clearing the pool): once the session has
+    /// given its buffers back, its renderRoI() trims the Device of its queue (GPUQueueLease::trimBufferPool()), so that
+    /// the next renders, the plug-in's own allocations included, get that memory. ofxGPURender.h: "If a plug-in returns
+    /// kOfxStatGLOutOfMemory, the host may choose to free resources on the GPU"
+    void setOutOfMemory() { _outOfMemory = true; }
+    bool outOfMemory() const { return _outOfMemory; }
     /// clipGetImage during the session (thread-safe): for an input, cpuImage (not consumed) copied to the API; for
     /// the output, the output of setOutput(). A new reference, nullptr if it failed (then failed())
     virtual OFX::Host::ImageEffect::Image* getImage(OFX::Host::ImageEffect::ClipInstance& clip,
@@ -359,6 +369,7 @@ private:
     const GPUApi _api;
     GPUQueueLease& _queue;
     bool _hasOutput = false;
+    bool _outOfMemory = false;
     OFX::Host::ImageEffect::Image* _output = nullptr; ///< the host's output image
 };
 
@@ -511,6 +522,13 @@ public:
     virtual std::string error() const OVERRIDE { return _error; }
     /// no Device: it couldn't be created
     virtual bool deviceLost() const OVERRIDE { return !_device; }
+
+    virtual void trimBufferPool() OVERRIDE
+    {
+        if (_device) {
+            _device->trimBufferPool();
+        }
+    }
 
     /// the Device (nullptr if deviceLost()), shared with the table
     const std::shared_ptr<Device>& sharedDevice() const { return _device; }

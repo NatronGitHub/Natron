@@ -36,6 +36,7 @@
 // the others), which it never renders with; GPUApisNoCPUNoGL declares only the APIs of this OS, as plug-ins built per
 // OS often do.
 // Parameters: failOpenGL, failOpenCL, failMetal, failCUDA (the render with that API returns kOfxStatGPURenderFailed),
+// outOfMemory (a render with any GPU API returns kOfxStatGPUOutOfMemory: counter "<label>.outOfMemory.<api>"),
 // threadedFetch (Source is fetched by thread 0 of 2 of the multi-thread suite, a spawned thread unless the host runs
 // them on the calling thread: counter "GPUApis.fetchOnSpawnedThread"), lateFetch (no region of Source in
 // getRegionsOfInterest: Natron renders Source during the render action, nested in it).
@@ -374,6 +375,11 @@ render(const std::string& label,
 
         return kOfxStatGPURenderFailed;
     }
+    if ( failParam && boolParam(effect, "outOfMemory") ) {
+        natronTestIncrementCounter(label + ".outOfMemory." + api);
+
+        return kOfxStatGPUOutOfMemory;
+    }
 
     OfxPropertySetHandle source = 0;
     OfxStatus stat = fetchSource(effect, time, &source);
@@ -542,6 +548,7 @@ pluginMain(const char* label,
             defineBool(params, "failOpenCL");
             defineBool(params, "failMetal");
             defineBool(params, "failCUDA");
+            defineBool(params, "outOfMemory");
             defineBool(params, "threadedFetch");
             defineBool(params, "lateFetch");
         }

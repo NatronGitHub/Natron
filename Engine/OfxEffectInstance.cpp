@@ -2931,7 +2931,11 @@ OfxEffectInstance::render(const RenderActionArgs& args)
         }
         if ( gpuSession && ( (stat == kOfxStatGPURenderFailed) || (stat == kOfxStatGPUOutOfMemory) || (stat == kOfxStatErrMemory) ) ) {
             // the buffer APIs' failures, as OpenGL's below (HostSupport's <API>::gpuFailed()): render again without the
-            // API (the next one, or the CPU)
+            // API (the next one, or the CPU); out of memory, the device's idle memory is given back too
+            if (stat != kOfxStatGPURenderFailed) {
+                gpuSession->setOutOfMemory();
+            }
+
             return eStatusOutOfMemory;
         }
     }

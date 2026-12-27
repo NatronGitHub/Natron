@@ -604,7 +604,13 @@ with one mechanism for all of them:
     (``Settings::onKnobValueChanged()``). When the API no longer renders,
     ``GPUApiBackend::dropDevices()`` also drops its ``Device`` objects, CUDA's
     included, so the memory of the renders still running goes when they end;
-  - when one of the API's device checkboxes changes.
+  - when one of the API's device checkboxes changes;
+  - after a render that ran out of GPU memory (``kOfxStatGPUOutOfMemory``,
+    ``kOfxStatErrMemory``: ``GPURenderSession::setOutOfMemory()``),
+    once its session has given its buffers back, on the device of its queue
+    (``GPUQueueLease::trimBufferPool()``), so that the next renders, the
+    plug-in's own allocations included, get that memory. The render itself
+    goes on without the API, as for the other failures.
 
   The switches of a node, a plug-in or the project don't trim: the device
   still renders the other nodes, which reuse that memory.

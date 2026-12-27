@@ -410,6 +410,8 @@ struct FakeDevice
 {
     explicit FakeDevice(const FakeInfo& i) : info(i) {}
 
+    void trimBufferPool() {} // (GPUDeviceLease::trimBufferPool())
+
     FakeInfo info;
     bool queuesFail = false;
 };
