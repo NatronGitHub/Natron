@@ -122,9 +122,11 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
   ``tools/sdk-pins.txt`` (the one the DMGs are built with, see `The macOS
   SDK`_), downloaded and restored by ``macos_sdk.sh``: the job never
   installs or upgrades a port, and saves no cache of it. The tests use the
-  ``natron_testing`` macOS arm64 build of openfx-io. openfx-misc's macOS arm64
-  testing build is not downloaded, so the tests that need it skip
-  (``RenderSoak*`` and many ``headless.*`` ones).
+  ``natron_testing`` macOS arm64 builds of openfx-io and openfx-misc.
+  openfx-misc refreshes its macOS testing bundle in its weekly run only, so a
+  test that needs a newer openfx-misc can fail on macOS until that run. The
+  Shadertoy of that bundle is built for OpenGL only, without OSMesa, so the
+  ``ShadertoyOSMesaTest.*`` renders skip there.
 
 The jobs run on pull requests against ``master`` and ``RB-*``, on their merge groups, and on pushes
 to ``master``, ``RB-*`` and ``v*`` tags only: a topic branch is built once,
@@ -209,12 +211,11 @@ Build configurations
   a compiler cache.
 
 The weekly and manual runs also run the gtest ``ProjectFileFormat.LargeProject``
-on Linux and Windows: they download the Spaceship project from Natron-Tests
+on Linux, Windows and macOS: they download the Spaceship project from Natron-Tests
 (pinned commit, SHA-256 checked) and set ``NATRON_TEST_LARGE_PROJECT`` to it.
 It takes a few seconds. Pull requests, pushes to ``master`` and ``RB-*``, and
 tags don't run it (an opt-in test that needs a download runs in the weekly and
-manual runs only). The macOS job doesn't either: it has no OFX plug-ins, which
-the project needs.
+manual runs only).
 
 GUI tests
 ~~~~~~~~~
