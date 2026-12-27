@@ -367,6 +367,81 @@ def check_remove_param_with_selected_keys():
     gen.destroy()
 
 
+def tree_items_named(tree, text):
+    """The top-level items of the tree with that object name whose text is text, hidden ones included: the rows of
+    the nodes of that label (a node of a group is nested in the Dope Sheet, under its group's row; none is counted
+    here), not the rows of parameters of that label."""
+    trees = find_widgets(lambda w: w.objectName() == tree)
+    check(len(trees) == 1, "%d trees named %s" % (len(trees), tree))
+    items = (trees[0].topLevelItem(i) for i in range(trees[0].topLevelItemCount()))
+    return [item for item in items if item.text(0) == text]
+
+
+def check_closed_panel_keeps_its_rows_out():
+    """Effect.removeParam() of an animated parameter, or refreshUserParamsGUI(), on a node whose settings panel is
+    closed: the Dope Sheet (and, through refreshUserParamsGUI(), the Curve Editor) made the rows of the node again,
+    although they hold only the nodes whose panel is open, and opening the panel then added a second row for the
+    node. A node whose panel is closed now stays out of both."""
+    gen = app.createNode(GENERATOR)
+    gen.getParam("par").setValueAtTime(1.0, 10)
+    removed = gen.createDoubleParam("closedValue", "Closed Value")
+    removed.setValueAtTime(1.0, 10)
+    removed.setValueAtTime(3.0, 20)
+    gen.refreshUserParamsGUI()
+    wait_idle()
+    show(gen)
+    label = gen.getLabel()
+    trees = (TREE, "CurveEditorTree")
+    for tree in trees:
+        check(len(tree_items_named(tree, label)) == 1, "%s has %d rows for the node with its panel open"
+              % (tree, len(tree_items_named(tree, label))))
+    close_settings_panel(gen)
+    failures = []
+    for what, edit in (("removeParam()", lambda: check(gen.removeParam(removed), "removeParam() failed")),
+                       ("refreshUserParamsGUI()", gen.refreshUserParamsGUI)):
+        edit()
+        wait_idle()
+        for tree in trees:
+            n = len(tree_items_named(tree, label))
+            if n:
+                failures.append("after %s with the panel closed, %s has %d rows for the node" % (what, tree, n))
+    open_settings_panel(gen)
+    for tree in trees:
+        n = len(tree_items_named(tree, label))
+        if n != 1:
+            failures.append("after the panel was opened again, %s has %d rows for the node, not 1" % (tree, n))
+    check(not failures, "; ".join(failures))
+    gen.destroy()
+
+
+def check_panel_created_closed_has_no_rows():
+    """A node whose settings panel is created closed (the Output node of a Group; also the nodes of a PyPlug) was put
+    into the Curve Editor and the Dope Sheet when the panel was made (NodeGui::ensurePanelCreated()), and again when it
+    opened: two rows. While closed, its rows were not made again when its parameters were, so they could hold deleted
+    parameter GUIs. It now gets its rows when its panel opens, once."""
+    group = app.createNode("fr.inria.built-in.Group")
+    wait_idle()
+    output = group.getNode("Output1")
+    check(output is not None, "the Group has no Output1")
+    output.setLabel("ClosedPanelOutput")  # a label of its own: the Output nodes of other groups are not counted
+    label = output.getLabel()
+    open_settings_panel(group)
+    open_panel_in_group(group.getScriptName(), output)  # makes its panel, closed, then opens it
+    # the Dope Sheet leaves Output nodes out (DopeSheet::addNode()); the Curve Editor shows them
+    failures = []
+    for tree, expected in ((TREE, 0), ("CurveEditorTree", 1)):
+        n = len(tree_items_named(tree, label))
+        if n != expected:
+            failures.append("with its panel open, %s has %d rows for %s, not %d" % (tree, n, label, expected))
+    close_settings_panel(output)
+    for tree in (TREE, "CurveEditorTree"):
+        n = len(tree_items_named(tree, label))
+        if n:
+            failures.append("with its panel closed again, %s has %d rows for %s" % (tree, n, label))
+    check(not failures, "; ".join(failures))
+    group.destroy()
+
+
 def check_undo_after_destroy():
     """Ctrl+Z in the Dope Sheet after Effect.destroy() of a Read whose clip it had moved, or that it had renamed (N):
     the undo command moved the clip of a node that was gone, or renamed it (a crash, also with assertions on). The
@@ -488,6 +563,8 @@ def check_undo_after_remove_param():
 try:
     run_checks([check_scale_keeps_the_fixed_end, check_scale_on_two_rows, check_drags_one_undo_step_each,
                 check_clip_drags_one_undo_step_each, check_ctrl_double_click_on_its_row, check_trim_follows_the_mouse,
-                check_remove_param_with_selected_keys, check_undo_after_destroy, check_undo_after_remove_param])
+                check_remove_param_with_selected_keys, check_closed_panel_keeps_its_rows_out,
+                check_panel_created_closed_has_no_rows, check_undo_after_destroy,
+                check_undo_after_remove_param])
 finally:
     shutil.rmtree(_tmp, ignore_errors=True)

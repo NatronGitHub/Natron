@@ -379,6 +379,11 @@ DopeSheet::addNode(NodeGuiPtr nodeGui)
     }
 
     nodeGui->ensurePanelCreated();
+    // once per node: making its panel may have added it already (NodeGui::ensurePanelCreated(), for the child of a
+    // multi-instance node whose parent's panel is open), and a second row would be left when it is removed
+    if ( findDSNode( node.get() ) ) {
+        return;
+    }
 
     DSNodePtr dsNode = createDSNode(nodeGui, nodeType);
 

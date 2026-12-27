@@ -413,9 +413,17 @@ NodeGui::ensurePanelCreated(bool minimized, bool hideUnmodified)
             _graph->getGui()->setNodeViewerInterface(thisShared);
         }
 
-        // only with a panel: a node without one (a Dot) has no parameter to show there (getKnobs() asserts)
-        gui->addNodeGuiToCurveEditor(thisShared);
-        gui->addNodeGuiToDopeSheetEditor(thisShared);
+        // only with a panel: a node without one (a Dot) has no parameter to show there (getKnobs() asserts); and only
+        // while it is open, as both editors hold only those nodes (DockablePanel::setClosedInternal(), which adds a
+        // panel created closed when it opens: added here too, it had two rows); a multi-instance child, whose panel
+        // is always closed, is shown with its parent's (setClosedInternal() adds the children of a panel that opens)
+        NodePtr parent = internalNode ? internalNode->getParentMultiInstance() : NodePtr();
+        NodeGuiPtr parentGui = parent ? std::dynamic_pointer_cast<NodeGui>( parent->getNodeGui() ) : NodeGuiPtr();
+        if ( parent ? ( parentGui && parentGui->getSettingPanel() && !parentGui->getSettingPanel()->isClosed() )
+             : !_settingsPanel->isClosed() ) {
+            gui->addNodeGuiToCurveEditor(thisShared);
+            gui->addNodeGuiToDopeSheetEditor(thisShared);
+        }
     }
 
     //Ensure panel for all children if multi-instance

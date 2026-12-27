@@ -343,6 +343,17 @@ CurveEditor::addNode(NodeGuiPtr node)
     if (!hasKnobsAnimating) {
         return;
     }
+    // once per node (a second row would be left when it is removed)
+    for (std::list<NodeCurveEditorContext * >::const_iterator it = _imp->nodes.begin(); it != _imp->nodes.end(); ++it) {
+        if ( (*it)->getNode() == node ) {
+            return;
+        }
+    }
+    for (std::list<RotoCurveEditorContext * >::const_iterator it = _imp->rotos.begin(); it != _imp->rotos.end(); ++it) {
+        if ( (*it)->getNode() == node ) {
+            return;
+        }
+    }
 
     RotoContextPtr roto = node->getNode()->getRotoContext();
     if (!roto) {

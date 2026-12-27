@@ -615,16 +615,17 @@ DockablePanel::onKnobsRecreated()
         Gui* gui = getGui();
         if (gui) {
             NodeGuiPtr node = isNodePanel->getNode();
-            gui->getCurveEditor()->removeNode( node.get() );
             // the undo commands of the Curve Editor hold the curves that they edit: those of this node's parameters
-            // are made again, and the old ones are gone
+            // are made again, and the old ones are gone; the same for the rows of the Dope Sheet
             gui->getCurveEditor()->forgetUndoHistoryOf( node->getNode().get() );
-            gui->getCurveEditor()->addNode(node);
-
-            // the same for the rows of the Dope Sheet
             gui->getDopeSheetEditor()->forgetUndoHistoryOf( node->getNode().get() );
-            gui->removeNodeGuiFromDopeSheetEditor(node);
-            gui->addNodeGuiToDopeSheetEditor(node);
+            // the rows of the node are made again only while its panel is open: both editors hold only those nodes
+            // (setClosedInternal()), and a closed panel opened later added a second row
+            if ( !isClosed() ) {
+                gui->getCurveEditor()->remakeNode(node);
+                gui->removeNodeGuiFromDopeSheetEditor(node);
+                gui->addNodeGuiToDopeSheetEditor(node);
+            }
         }
         // A Read/Write node gets the overlay of its new reader/writer (see initializeKnobsInternal())
         NodeGuiPtr nodeUi = isNodePanel->getNode();
