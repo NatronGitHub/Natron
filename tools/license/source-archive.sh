@@ -79,7 +79,7 @@
 # which upload deletes and sends again.
 #
 # Commands:
-#   source-archive.sh collect [-S [-P PREV_SOURCES]] [-N] -p linux|macos|windows -a ARCH[-LABEL]
+#   source-archive.sh collect [-S] [-P PREV_SOURCES] [-N] -p linux|macos|windows -a ARCH[-LABEL]
 #                             -n NATRON_SRC [-c COMMIT] [-i ID] [-K SDK_SOURCES] -o DIR -s SOURCES_TXT
 #                             [-g GITDIR]... [-f FILES]... [-l PORT_OR_PACKAGE]...
 #                             [-M OSMESA_DIR[:LLVM_DIR]] [-x ERE]... [BUNDLED_DIR]...
@@ -148,11 +148,14 @@
 #       tools/MINGW-packages (the package repository zip; runs anywhere). SDK_FLAVOUR (qt5, the
 #       default, or qt6) names the Linux and macOS SDK: qt6's platform is <platform>-qt6-sdk
 #       (Windows has one package repository for both). -K accepts either flavour's SDK.
-#       -P (macOS, with -S): the "collect -S" output (extracted) of the SDK that this one was
-#       updated from. An update keeps some ports (the build tools) at their installed version,
-#       whose Portfile the ports tree no longer has: such a port's Portfile, files/, PortGroups
-#       and distfiles are taken from PREV_SOURCES when it lists the same version and variants
-#       (else collect fails, as without -P).
+#       -P (macOS): with -S, the "collect -S" output (extracted) of the SDK that this one was
+#       updated from; without it (a package), the SDK's own (its natron-sdk-sources.tar.xz,
+#       extracted: macos_sdk.sh sources), which lists every active port at its installed version.
+#       An update keeps some ports (the build tools) at their installed version, whose Portfile
+#       the ports tree no longer has, and a package lists every port owning a file of the name
+#       of a bundled one (index_prefix): such a port's Portfile, files/, PortGroups and distfiles
+#       are taken from PREV_SOURCES when it lists the same version and variants (else collect
+#       fails, as without -P).
 #   source-archive.sh stage -n GIT -o STAGEDIR [-u SF_USER] [-L LISTING] DIR...
 #       Run by the maintainer, after a release, a weekly or an SDK is published, on the DIRs of
 #       the published packages (their docs/sources, or Contents/Resources/sources on macOS), all
@@ -1107,7 +1110,7 @@ cmd_collect() {
     fi
     if [ "$nosdk" = 1 ] && [ -n "$sdkdir" ]; then die "collect: -N (no SDK) and -K (an SDK's sources) together"; fi
     if [ -n "$sdkdir" ] && [ "$platform" != linux ]; then die "collect: -K is for the Linux SDK archive (-p linux)"; fi
-    if [ -n "$PREV_SOURCES" ] && { [ "$SDK" != 1 ] || [ "$platform" != macos ]; }; then die "collect: -P is for a macOS SDK archive (-S -p macos)"; fi
+    if [ -n "$PREV_SOURCES" ] && { [ "$platform" != macos ] || [ "$nosdk" = 1 ]; }; then die "collect: -P is for a macOS SDK archive or package (-p macos, no -N)"; fi
     if [ -n "$PREV_SOURCES" ] && [ ! -f "$PREV_SOURCES/SOURCES-MANIFEST.txt" ]; then die "collect -P: $PREV_SOURCES has no SOURCES-MANIFEST.txt"; fi
     for g in "$@"; do [ -d "$g" ] || die "collect: no directory $g"; done
     # (-c: the commit of NATRON_SRC)

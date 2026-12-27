@@ -32,6 +32,8 @@ finish() { # replace $SDK_IMAGE with $WIP, keep the old one as -prev
         log "warning: tools/ has uncommitted changes, which the image was built with: its natron-sdk-sources names $(git -C "$NATRON_SRC" rev-parse --short HEAD), which doesn't have them; don't push this image"
     fi
     vm_ssh "$WIP" "PATH=/opt/local/bin:/opt/local/sbin:\$PATH SDK_FLAVOUR=$SDK_FLAVOUR bash Documents/third_party/Natron/tools/license/source-archive.sh collect -S -p macos -a \$(uname -m) -c $(git -C "$NATRON_SRC" rev-parse HEAD) -n Documents/third_party/Natron -o natron-sdk-sources -s natron-sdk-sources/SOURCES.txt"
+    # (and in the SDK, for the DMG's licence step: build-OSX-installer.sh, collect -P)
+    vm_ssh "$WIP" "tar -C natron-sdk-sources -cJf natron-sdk-sources.tar.xz . && sudo mv natron-sdk-sources.tar.xz /opt/local/etc/"
     vm_provision "$WIP" -- cleanup
     vm_stop "$WIP"
     if vm_exists "$SDK_IMAGE"; then

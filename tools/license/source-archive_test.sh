@@ -460,8 +460,23 @@ if [ "$s" = 1 ] && grep -q "does not list ImageMagick7 7.1.2-37_0+natron" "$tmp/
 else
     fail "collect -S -P macos: other version: status $s" "$(cat "$tmp/log")"
 fi
-s=0; "$script" collect -P "$prev" -p macos -a arm64 -n "$root" -o "$tmp/macos-p4" -s "$tmp/p4.txt" > "$tmp/log" 2>&1 || s=$?
-if [ "$s" = 1 ] && grep -q "is for a macOS SDK archive" "$tmp/log"; then pass "collect -P without -S fails"; else fail "collect -P without -S: status $s" "$(cat "$tmp/log")"; fi
+sed -i.bak 's/7\.1\.2-36_0+natron/7.1.2-37_0+natron/' "$prev/SOURCES-MANIFEST.txt"
+# a package (no -S) with the SDK's own sources: a port that the tree has at another version
+s=0; PATH="$tmp/bin-conflict:$PATH" SOURCE_ARCHIVE_MACPORTS_PREFIX=$tmp/opt "$script" collect -P "$prev" -p macos -a arm64 -n "$root" -l ImageMagick7 -o "$tmp/macos-p4" -s "$tmp/p4.txt" "$tmp/mac/Frameworks" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && grep -qxF "$(printf 'file\tMacPorts/ImageMagick7/ImageMagick-7.1.2-37.tar.xz\tc909\thttps://old.example/IM.tar.xz\t10')" "$tmp/macos-p4/SOURCES-MANIFEST.txt" &&
+    [ -f "$tmp/macos-p4/macports/ImageMagick7/files/patch-old.diff" ]; then
+    pass "collect -P macos (a package): a port at another version than the tree's, from the SDK's own sources"
+else
+    fail "collect -P macos (a package): status $s" "$(cat "$tmp/log")" "$(cat "$tmp/macos-p4/SOURCES-MANIFEST.txt" 2> /dev/null)"
+fi
+s=0; PATH="$tmp/bin-conflict:$PATH" SOURCE_ARCHIVE_MACPORTS_PREFIX=$tmp/opt "$script" collect -p macos -a arm64 -n "$root" -l ImageMagick7 -o "$tmp/macos-p5" -s "$tmp/p5.txt" "$tmp/mac/Frameworks" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "ImageMagick7 7.1.2-37_0 is installed, but its Portfile" "$tmp/log"; then
+    pass "collect macos (a package): without -P, a port at another version than the tree's fails"
+else
+    fail "collect macos (a package) without -P: status $s" "$(cat "$tmp/log")"
+fi
+s=0; "$script" collect -P "$prev" -p linux -a x86_64 -n "$root" -o "$tmp/linux-p6" -s "$tmp/p6.txt" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "is for a macOS SDK archive or package" "$tmp/log"; then pass "collect -P on Linux fails"; else fail "collect -P on Linux: status $s" "$(cat "$tmp/log")"; fi
 # -c: a copy of Natron's tools/ without git (the tart VM)
 mkdir -p "$tmp/nogit"
 "$script" collect -S -p macos -a arm64 -n "$tmp/nogit" -c "$commit" -o "$tmp/macos-sdk-c" -s "$tmp/macos-sdk-c/SOURCES.txt" > "$tmp/log" 2>&1 ||

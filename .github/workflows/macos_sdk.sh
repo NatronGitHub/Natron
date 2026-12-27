@@ -80,9 +80,12 @@
 #                                    OSMesa and LLVM of osmesa-install; -P ~/provision-logs/from-sources,
 #                                    the sources of the SDK that an update started from, when
 #                                    there) into DIR/SOURCES.txt and
-#                                    DIR/sources.tar.xz, published with the SDK archive; the
-#                                    SOURCES.txt also goes into the SDK, as
-#                                    /opt/local/etc/natron-sdk-SOURCES.txt (run it before save)
+#                                    DIR/sources.tar.xz, published with the SDK archive; both
+#                                    also go into the SDK, as
+#                                    /opt/local/etc/natron-sdk-SOURCES.txt and
+#                                    /opt/local/etc/natron-sdk-sources.tar.xz, which the DMG's
+#                                    licence step reads (build-OSX-installer.sh, collect -P;
+#                                    run it before save)
 #   macos_sdk.sh steps               print the provision.sh steps of the SDK
 set -euo pipefail
 
@@ -570,6 +573,7 @@ sources)
     tar -C "$dir/sources" -cJf "$dir/sources.tar.xz" .
     rm -rf "$dir/sources"
     sudo cp "$dir/SOURCES.txt" /opt/local/etc/natron-sdk-SOURCES.txt
+    sudo cp "$dir/sources.tar.xz" /opt/local/etc/natron-sdk-sources.tar.xz
     ls -l "$dir"
     ;;
 steps)

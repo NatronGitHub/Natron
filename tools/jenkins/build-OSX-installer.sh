@@ -1075,9 +1075,19 @@ done
 source_archive_static=()
 if [ -d "${package}/Contents/Plugins/OFX/Natron/Arena.ofx.bundle" ]; then source_archive_static+=(-l ImageMagick7); fi
 if [ -d "${package}/Contents/Plugins/OFX/Natron/Shadertoy.ofx.bundle" ]; then source_archive_static+=(-M "$OSMESA_PATH:$LLVM_PATH"); fi
+# The SDK's own sources (macos_sdk.sh sources, natron-sdk.sh: every active port at its installed
+# version), for the ports that the ports tree has at another version, such as a build tool that
+# an update of the SDK left at its version and that owns a file of the name of a bundled one (-P)
+source_archive_prev=()
+if [ -f "${MACPORTS}/etc/natron-sdk-sources.tar.xz" ]; then
+    rm -rf "$TMP_PATH/natron-sdk-sources"
+    mkdir -p "$TMP_PATH/natron-sdk-sources"
+    tar -C "$TMP_PATH/natron-sdk-sources" -xJf "${MACPORTS}/etc/natron-sdk-sources.tar.xz"
+    source_archive_prev=(-P "$TMP_PATH/natron-sdk-sources")
+fi
 env NATRON_VERSION="${NATRON_VERSION_STRING:-}" "$LICENSE_TOOLS"/source-archive.sh collect -p macos -a "$(uname -m)" -n "$TMP_PATH/Natron" \
     -o "${package}/Contents/Resources/sources" -s "${package}/Contents/Resources/SOURCES.txt" ${source_archive_git[@]+"${source_archive_git[@]}"} \
-    ${source_archive_static[@]+"${source_archive_static[@]}"} "${package}/Contents"
+    ${source_archive_static[@]+"${source_archive_static[@]}"} ${source_archive_prev[@]+"${source_archive_prev[@]}"} "${package}/Contents"
 # GPL packages: the bundled LibRaw has both GPL demosaic packs (AMaZE included), as the licence
 # notices say
 if [ "${NATRON_LICENSE:-}" = "GPL" ]; then

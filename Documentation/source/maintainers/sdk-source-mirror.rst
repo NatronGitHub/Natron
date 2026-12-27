@@ -275,7 +275,10 @@ output of ``collect -S`` (see below), which ``stage`` reads. They are
 uploaded with the archive, and ``sdk_release.sh prune`` deletes them with it
 (a ``-SOURCES.txt`` suffix would make them an archive of their own). The
 archive has the same ``SOURCES.txt`` at its root (the macOS SDK as
-``/opt/local/etc/natron-sdk-SOURCES.txt``). So do the SDKs that CI keeps:
+``/opt/local/etc/natron-sdk-SOURCES.txt``, with the manifest as
+``/opt/local/etc/natron-sdk-sources.tar.xz``, which the licence step of
+its DMGs reads for the ports that the ports tree has at another version).
+So do the SDKs that CI keeps:
 the Linux SDK image ``ghcr.io/natrongithub/natron-sdk-rockylinux9`` has it
 as ``/opt/Natron-sdk/SOURCES.txt``, the root of the SDK that the Linux
 archive is made from, with the manifest as ``/opt/Natron-sdk.sources.tar.xz``
