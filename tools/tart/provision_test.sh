@@ -31,6 +31,7 @@ for f in mp_args outdated_ports registry_platform_check; do
 done
 args() { mp_args "$@"; echo "${MP_ARGS[*]}"; }
 
+MP_NO_LEGACY="" MP_NO_LEGACY_OPTIONS=()
 MP_PLATFORM=(os.major=23 os.version=23.6.0)
 o="os.major=23 os.version=23.6.0"
 check "mp_args: after the port, before its variants" "install cairo $o -x11" "$(args install cairo -x11)"
@@ -40,8 +41,12 @@ check "mp_args: pseudo-ports take them too" "archivefetch glib2 $o -x11 rdepof:g
 check "mp_args: not after a version or an option" "install p $o @1.0_0 configure.x=y" "$(args install p @1.0_0 configure.x=y)"
 check "mp_args: other actions unchanged" "-f uninstall p @1.0_0" "$(args -f uninstall p @1.0_0)"
 check "mp_args: installed unchanged" "-q installed p" "$(args -q installed p)"
+MP_NO_LEGACY="poppler"
+MP_NO_LEGACY_OPTIONS=(legacysupport.use_mp_libcxx=no)
+check "mp_args: MP_NO_LEGACY after its port only" "install poppler $o legacysupport.use_mp_libcxx=no -boost rdepof:poppler $o libzip $o" "$(args install poppler -boost rdepof:poppler libzip)"
 MP_PLATFORM=()
 check "mp_args: no MP_PLATFORM, unchanged" "install cairo -x11" "$(args install cairo -x11)"
+check "mp_args: no MP_PLATFORM, no MP_NO_LEGACY" "install poppler -boost" "$(args install poppler -boost)"
 
 # port.tcl's outdated lines ("%-30s %-24s %1s")
 port() {
