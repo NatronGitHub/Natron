@@ -282,6 +282,32 @@ jobs:
           . tools/MacPorts/macports-env.sh
           "$SDK_TOOL" sources "$RUNNER_TEMP/out/sdk-sources"
 
+      - name: The archives and the source builds
+        # per step log (the logs of the steps done in an earlier stage come with the state): the
+        # ports installed from MacPorts' archives, by platform (provision.sh MP_PLATFORM: darwin_23
+        # for the 14.0 target, none of the runner's), and those built from source; once the SDK is
+        # finished, the files under /opt/local that name a macOS 14 SDK, which the darwin_23 archives
+        # were built with and the runner doesn't have (build tools' scripts, e.g. glibtool, perl's
+        # Config.pm: none of the DMG's)
+        if: always() && steps.provision.outcome != 'skipped'
+        continue-on-error: true
+        run: |
+          out=~/provision-logs/archives.txt
+          {
+            echo "stage ${{ inputs.stage }}, $(date -u '+%F %T')"
+            for f in ~/provision-logs/*.log; do
+              a=$(grep -oE 'Attempting to fetch [^ ]+\.darwin_[0-9]+\.[a-z0-9_]+\.tbz2' "$f" | sort -u | sed -E 's/.*\.(darwin_[0-9]+)\..*/\1/' | sort | uniq -c | awk '{printf "%s %s, ", $2, $1}')
+              s=$(grep -E '^--->  Building ' "$f" | awk '{print $3}' | sort -u)
+              printf '%s: archives: %s built from source %s: %s\n' "$(basename "$f" .log)" "${a:-none, }" "$(grep -c . <<< "$s")" "$(tr '\n' ' ' <<< "$s")"
+            done
+            if [ "${{ steps.provision.outputs.finished }}" = true ]; then
+              echo "files under /opt/local that name MacOSX14.sdk:"
+              sudo grep -rIl --exclude-dir=build --exclude-dir=logs --exclude-dir=distfiles --exclude-dir=software --exclude-dir=sources \
+                -e 'MacOSX14[.0-9]*\.sdk' /opt/local 2> /dev/null | head -500 || true
+            fi
+          } > "$out"
+          cat "$out"
+
       - name: Upload the provision logs
         if: always()
         uses: actions/upload-artifact@v7
