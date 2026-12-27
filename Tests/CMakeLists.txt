@@ -421,13 +421,14 @@ set_tests_properties(TestsNatronPath PROPERTIES TIMEOUT 300
 
 # The tests of operations that must stay fast (#2215), on graphs of two sizes (NatronTest::growsLinearly() in
 # TestUtils.h): most of them count (calls, render args set up, RoD requests, names read), which a slow runner can't
-# make fail; the time of the parameter reads (OperationCost.ReadingAParameterIsLinear) is a ratio, which a loaded one
-# could, so it runs only here, alone (RUN_SERIAL): it skips itself unless NATRON_TESTS_TIMED is set, which only this
-# entry sets. `ctest -L perf` runs only them; Tests runs the others too. Its own caches, as
-# TestsUninitializedUpscale.
-# It fails if none of them matches the filter; a renamed test must be renamed here too.
-add_test(NAME TestsPerf COMMAND Tests
-    "--gtest_filter=DeepGraphRender.ConnectingAChainIsLinear:DeepGraphRender.SettingAParameterOnEachNodeOfAChainIsLinear:DeepGraphRender.SettingAParameterThatSetsAnotherIsLinear:FailedRoDRender.FailedInputIsNotAskedOncePerPath:FailedRoDRender.ProjectLoadAsksAFailedInputOnce:ProjectDefaultLayers.DecodedOncePerValue:ProjectDefaultLayers.DecodedOnceAlongAChain:ExpressionDepsRenderArgsTest.SetUpWalksOnlyTheParametersThatReadOthers:NodeInputs.CycleCheckOfAConnectionAtTheEndOfAChainVisitsNoNode:DeepGraphRender.InstanceChangedAfterANodeTreeIsLinear:DeepGraphRender.SettingAnExpressionOnEachNodeOfAChainIsLinear:OperationCost.*")
+# make fail, and run in Tests (DeepGraphRender.*IsLinear, OperationCost.*, FailedRoDRender.*, ...). The time of the
+# parameter reads (OperationCost.ReadingAParameterIsLinear) is a ratio, which a loaded runner could make fail, so it
+# runs only here, alone (RUN_SERIAL): it skips itself unless NATRON_TESTS_TIMED is set, which only this entry sets.
+# The filter lists the timed tests, and only them (the counted ones run in Tests): a new timed test (one that calls
+# requireTimedTests()) must be added to it, else it runs nowhere, and a renamed one renamed here. `ctest -L perf` runs
+# the timed tests, not the counted ones. Its own caches, as TestsUninitializedUpscale. It fails if no test matches the
+# filter.
+add_test(NAME TestsPerf COMMAND Tests "--gtest_filter=OperationCost.ReadingAParameterIsLinear")
 set_tests_properties(TestsPerf PROPERTIES TIMEOUT 600 LABELS perf RUN_SERIAL TRUE
     FAIL_REGULAR_EXPRESSION "Running 0 tests"
     ENVIRONMENT "NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-perf;NATRON_TESTS_TIMED=1")
