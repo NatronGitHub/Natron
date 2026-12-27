@@ -39,9 +39,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
-env:
-  OCIO_CONFIG_VERSION: 2.6_r2
-
 jobs:
   windows_arm64:
     name: Windows ARM64 (CLANGARM64, Qt ${{ inputs.qt }}, ${{ inputs.config }})
@@ -153,7 +150,7 @@ jobs:
       - name: Download OpenColorIO-Configs
         run: |
           set -eo pipefail
-          .github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
+          .github/workflows/download_test_data.sh ocio OpenColorIO-Configs
 
       - name: Build Natron (${{ inputs.config }})
         run: |

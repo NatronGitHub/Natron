@@ -54,10 +54,6 @@ concurrency:
 env:
   # projects at a time (each runs NatronRenderer three times)
   JOBS: '3'
-  # the OpenColorIO-Configs tag whose blender config the tests use (Natron-Tests' OCIO references
-  # name blender's color spaces; Natron no longer bundles blender, the tag archive still has it).
-  # Keep in sync with natron_ocio_configs_revision in tools/jenkins/release-ref.sh
-  OCIO_CONFIG_VERSION: 2.6_r2
 
 jobs:
   roundtrip:
@@ -95,7 +91,7 @@ jobs:
 
     - name: Download OpenColorIO-Configs
       # for the blender config of the tests, which the packages don't bundle
-      run: Natron/.github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
+      run: Natron/.github/workflows/download_test_data.sh ocio OpenColorIO-Configs
 
     - uses: actions/setup-python@v7
       with:

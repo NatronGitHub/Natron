@@ -155,10 +155,7 @@ vm_rsync "$VM" "$NT/" Natron-Tests/ --delete
 # the blender OpenColorIO config of the tests, which Natron.app doesn't bundle: from the tag archive
 # of this checkout's OpenColorIO-Configs version (run-natron-tests.sh, in the VM, is not in a checkout)
 ocio_tmp=$(mktemp -d "${TMPDIR:-/tmp}/natron-test-ocio.XXXXXX")
-# shellcheck source=../jenkins/release-ref.sh
-. "$(dirname "$0")/../jenkins/release-ref.sh"
-"$(dirname "$0")/../../.github/workflows/download_test_data.sh" ocio \
-    "$(natron_ocio_configs_version "" "$(dirname "$0")/../..")" "$ocio_tmp/OpenColorIO-Configs" ||
+"$(dirname "$0")/../../.github/workflows/download_test_data.sh" ocio "$ocio_tmp/OpenColorIO-Configs" ||
     die "could not download OpenColorIO-Configs"
 vm_rsync "$VM" "$ocio_tmp/OpenColorIO-Configs/blender/" OpenColorIO-Configs/blender/ --delete
 rm -rf "$ocio_tmp"

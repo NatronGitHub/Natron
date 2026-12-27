@@ -78,7 +78,7 @@
 #define NATRON_DEFAULT_OCIO_CONFIG_NAME "natron"
 
 // Natron 2.5's default OpenColorIO configuration, no longer bundled: a release asset of NatronGitHub/OpenColorIO-Configs
-// (the tag is OCIO_CONFIG_VERSION in .github/workflows/ci.yml and the one of tools/jenkins/build-natron.sh)
+// (the tag is natron_ocio_configs_revision in tools/jenkins/release-ref.sh)
 #define NATRON_OCIO_BLENDER_CONFIG_NAME "blender"
 #define NATRON_OCIO_BLENDER_CONFIG_URL "https://github.com/NatronGitHub/OpenColorIO-Configs/releases/download/Natron-v2.6_r2/OpenColorIO-Configs-blender-Natron-v2.6_r2.zip"
 

@@ -27,7 +27,11 @@
 # SourceForge redirects each download to a mirror it picks, with a signed URL that the other mirrors
 # accept too: that mirror is tried first, then a few others. A mirror slower than 300 kB/s for a
 # minute is given up, and any download after 15 minutes (the BayMax zip is 160 MB, 9 minutes at
-# 300 kB/s; on GitHub's runners a slow mirror took 30 minutes per try, #2068). Exit status 1, with an error naming the zip, if a zip could not be downloaded.
+# 300 kB/s; on GitHub's runners a slow mirror took 30 minutes per try, #2068). A mirror that answers
+# an HTTP 429 or 5xx, or times out connecting, is retried, twice at most and for a minute at most,
+# before the next one; a slow one is not retried (--retry-max-time 60: it failed after a minute at
+# least), nor one that refuses the connection. Exit status 1, with an error naming the zip, if a zip
+# could not be downloaded.
 set -euo pipefail
 
 dir="${1:?usage: $0 <directory> <zip>...}"
@@ -57,7 +61,7 @@ for zip in "$@"; do
         [ "$host" = __auto__ ] || try=$(printf '%s' "$location" | sed -E "s#https?://[^/]+/#https://${host}/#")
         echo "downloading $zip (mirror: $host)"
         rm -f "$file"
-        if curl -fsSL --connect-timeout 30 --speed-limit 300000 --speed-time 60 --max-time 900 -o "$file" "$try" &&
+        if curl -fsSL --retry 2 --retry-delay 10 --retry-max-time 60 --connect-timeout 30 --speed-limit 300000 --speed-time 60 --max-time 900 -o "$file" "$try" &&
                 valid_zip "$file"; then
             ok=true
             break

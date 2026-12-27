@@ -1,10 +1,13 @@
-#!/bin/bash
-# Downloads the test data of the workflows that run Natron's tests (ci.yml, tsan.yml, render_soak.yml,
-# windows_arm64.yml), so that their URLs and bundle names are in one place:
+#!/usr/bin/env bash
+# Downloads the test data of the workflows that run Natron's tests or the Natron-Tests suites, and of
+# the scripts that run them on a package (tools/docker, tools/tart), so that their URLs, bundle names
+# and checksums are in one place:
 #
-#   download_test_data.sh ocio VERSION DIR
-#     NatronGitHub/OpenColorIO-Configs at its tag Natron-vVERSION, unpacked into DIR (which must not
-#     exist), e.g. "ocio 2.6 OpenColorIO-Configs"
+#   download_test_data.sh ocio DIR
+#     NatronGitHub/OpenColorIO-Configs at its tag Natron-v<version>, unpacked into DIR (which must not
+#     exist), e.g. "ocio OpenColorIO-Configs": the version of the source tree that holds this script
+#     (natron_ocio_configs_version in tools/jenkins/release-ref.sh, from Global/Macros.h: 2.6_r2 on
+#     RB-2.6 and its branches); fails if the tree has no Global/Macros.h with a version.
 #   download_test_data.sh plugins PLATFORM DIR
 #     the OFX plug-in bundles of openfx-io and openfx-misc from their natron_testing pre-releases,
 #     unzipped into DIR (created if needed), for PLATFORM:
@@ -18,13 +21,19 @@
 #     so it also renders without OpenGL (ShadertoyOSMesaTest.*).
 #     No checksum is checked (openfx-misc publishes none): curl -f and wget fail on an HTTP error, and
 #     unzip on a truncated or corrupt archive (its CRCs).
+#   download_test_data.sh large-project FILE
+#     Natron-Tests' Spaceship_Natron_23.ntp at a pinned commit, written to FILE, its sha256 checked with
+#     sha256sum (the project of ProjectFileFormat.LargeProject, NATRON_TEST_LARGE_PROJECT, in ci.yml's
+#     Linux and Windows jobs and tsan.yml); on a mismatch FILE is removed.
 #
-# With wget where there is one (Linux, MSYS2), else curl (macOS), both retrying. Exits non-zero on any
-# failure. Runs under bash 3.2 (macOS). Test: .github/workflows/download_test_data_test.sh
+# With wget where there is one (Linux, MSYS2), else curl (macOS), both retrying on network errors and on
+# HTTP 429 and 5xx (raw.githubusercontent.com and the release downloads answer 503 under load; wget,
+# unlike curl, retries an HTTP error only if it is listed). Exits non-zero on any failure. Runs under
+# bash 3.2 (macOS). Test: .github/workflows/download_test_data_test.sh
 set -euo pipefail
 
 usage() {
-    echo "usage: $0 ocio VERSION DIR | plugins linux|windows|macos_arm64 DIR" >&2
+    echo "usage: $0 ocio DIR | plugins linux|windows|macos_arm64 DIR | large-project FILE" >&2
     exit 2
 }
 
@@ -32,7 +41,8 @@ fetch() {  # fetch URL FILE; on a failure, names the URL and exits with the down
     local status=0
     if command -v wget > /dev/null; then
         # -nv: one line per file, and the server's error
-        wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -nv -O "$2" "$1" || status=$?
+        wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused \
+            --retry-on-http-error=429,500,502,503,504 -nv -O "$2" "$1" || status=$?
     else
         # (to a file: after a failed partial transfer, a retry would append a second copy to a pipe)
         curl -fsSL --retry 10 --retry-delay 10 --retry-all-errors -o "$2" "$1" || status=$?
@@ -43,10 +53,17 @@ fetch() {  # fetch URL FILE; on a failure, names the URL and exits with the down
     fi
 }
 
-[ $# = 3 ] || usage
+[ $# -ge 2 ] || usage
 case $1 in
 ocio)
-    version=$2 dir=$3
+    [ $# = 2 ] || usage
+    dir=$2 root=$(cd "$(dirname "$0")/../.." && pwd)
+    # shellcheck source=../../tools/jenkins/release-ref.sh
+    . "$root/tools/jenkins/release-ref.sh"
+    # (without a version, natron_ocio_configs_version would fall back to the 3.0 configs)
+    natron_tree_version "$root" > /dev/null ||
+        { echo "::error::$0: no version in $root/Global/Macros.h" >&2; exit 1; }
+    version=$(natron_ocio_configs_version "" "$root")
     [ ! -e "$dir" ] || { echo "$0: $dir already exists" >&2; exit 1; }
     # next to the destination, so that the mv is a rename (on the Windows runners, MSYS2's /tmp is on
     # another drive than the workspace)
@@ -57,6 +74,7 @@ ocio)
     mv "$tmp/OpenColorIO-Configs-Natron-v$version" "$dir"
     ;;
 plugins)
+    [ $# = 3 ] || usage
     case $2 in
     linux) bundles="openfx-io/openfx-io-build-ubuntu_24-testing openfx-misc/openfx-misc-build-rocky9-testing" ;;
     windows) bundles="openfx-io/openfx-io-build-windows_ucrt64-testing openfx-misc/openfx-misc-build-windows_ucrt64-testing" ;;
@@ -71,6 +89,19 @@ plugins)
         unzip -q -o "$zip" -d "$dir"
         rm "$zip"
     done
+    ;;
+large-project)
+    [ $# = 2 ] || usage
+    file=$2
+    sha256=cee07bb8dc8f29d530ad798f228b4b822c1a30d7a6a2e17646b7d3dbf88d3c70
+    fetch https://raw.githubusercontent.com/NatronGitHub/Natron-Tests/cd2f368f5d61166885d61a488d141500cbe98ba1/Spaceship/Spaceship_Natron_23.ntp "$file"
+    actual=$(sha256sum "$file")
+    actual=${actual%% *}
+    if [ "$actual" != "$sha256" ]; then
+        echo "::error::$0: $file: sha256 $actual, expected $sha256" >&2
+        rm -f "$file"
+        exit 1
+    fi
     ;;
 *)
     usage

@@ -61,10 +61,6 @@ env:
   # (enough to compare two weekly runs; the packages that a run publishes are release assets, and
   # a stable tag's are attached by hand within that time)
   ARTIFACT_RETENTION_DAYS: 14
-  # the OpenColorIO-Configs tag whose blender config the tests use (Natron-Tests' OCIO references
-  # name blender's color spaces; Natron no longer bundles blender, the tag archive still has it).
-  # Keep in sync with natron_ocio_configs_revision in tools/jenkins/release-ref.sh
-  OCIO_CONFIG_VERSION: 2.6_r2
 
 jobs:
   # the inputs of the build key, resolved first: the build and the tests use these commits, and
@@ -229,7 +225,7 @@ jobs:
           INSTALLER_DIR=$(cygpath -u '${{ steps.build.outputs.INSTALLER_DIR }}')/${{ steps.build.outputs.INSTALLER_NAME }}
           OUT=${GITHUB_WORKSPACE}/compare
           mkdir -p ${OUT} baseline
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q -O baseline.zip "${BASELINE_INSTALLER_URL}"
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused --retry-on-http-error=429,500,502,503,504 -q -O baseline.zip "${BASELINE_INSTALLER_URL}"
           unzip -q baseline.zip -d baseline
           BASELINE_DIR=$(ls -d baseline/*/ | head -1)
           cp '${{ steps.build.outputs.DLL_LIST }}' ${OUT}/dlls-new.txt
@@ -533,21 +529,24 @@ jobs:
 
       - name: Check out Natron's headless tests
         # and check_natron_tests.sh, for "Check the Natron-Tests results", run_plugin_suites.sh,
-        # for the plug-in suites, and download_test_data.sh, for the OpenColorIO configs
+        # for the plug-in suites, and download_test_data.sh, for the OpenColorIO configs (with
+        # release-ref.sh and Global/Macros.h, which select their version)
         uses: actions/checkout@v7
         with:
           path: natron-src
           sparse-checkout: |
             Tests/gui
+            Global/Macros.h
             .github/workflows/check_natron_tests.sh
             .github/workflows/download_test_data.sh
+            tools/jenkins/release-ref.sh
             tools/utils/run_plugin_suites.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: Download OpenColorIO-Configs
         # the blender config of the tests, which the zip doesn't bundle
-        run: natron-src/.github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
+        run: natron-src/.github/workflows/download_test_data.sh ocio OpenColorIO-Configs
 
       - name: Unzip the portable zip and run Natron-Tests
         # Fails only if the zip could not be unzipped or Natron-Tests could not start; the results
