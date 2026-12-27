@@ -1306,6 +1306,21 @@ py_getDopeSheetClip(PyObject* /*self*/,
     return Py_BuildValue("(dd)", first, last);
 }
 
+PyObject*
+py_getDopeSheetSelectionCount(PyObject* /*self*/,
+                              PyObject* /*args*/)
+{
+    Gui* gui = getGui();
+    DopeSheetView* view = gui && gui->getDopeSheetEditor() ? gui->getDopeSheetEditor()->findChild<DopeSheetView*>() : 0;
+    if (!view) {
+        PyErr_SetString(PyExc_RuntimeError, "no Dope Sheet");
+
+        return 0;
+    }
+
+    return PyLong_FromLong( view->getSelectedKeyframesCount() );
+}
+
 // ----------------------------------------------------------------- end of Curve Editor, Dope Sheet, timeline
 
 // The widget that receives the mouse events of a pen event target (see findTarget()), and the position in
@@ -2529,6 +2544,9 @@ PyMethodDef guiTestMethods[] = {
       "The selected keyframes of the Curve Editor: dicts with the keys curve (the curve name, e.g. "
       "'Translate.x'), time, value, and leftTangent and rightTangent (the curve coordinates of the handles of "
       "its derivatives)." },
+    { "getDopeSheetSelectionCount", py_getDopeSheetSelectionCount, METH_NOARGS,
+      "getDopeSheetSelectionCount() -> int\n"
+      "The number of keyframes selected in the Dope Sheet." },
     { "getDopeSheetClip", py_getDopeSheetClip, METH_VARARGS,
       "getDopeSheetClip(node) -> (start, end) or None\n"
       "The times of the left and right edges of the clip that the Dope Sheet draws for a node (a Read, a time node "

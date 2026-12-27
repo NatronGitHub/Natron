@@ -357,6 +357,20 @@ CurveEditor::addNode(NodeGuiPtr node)
 void
 CurveEditor::removeNode(NodeGui* node)
 {
+    removeNodeRows(node);
+    _imp->curveWidget->centerOn(-10, 500, -10, 10);
+}
+
+void
+CurveEditor::remakeNode(const NodeGuiPtr& node)
+{
+    removeNodeRows( node.get() );
+    addNode(node);
+}
+
+void
+CurveEditor::removeNodeRows(NodeGui* node)
+{
     RotoContextPtr roto = node->getNode()->getRotoContext();
 
     if (!roto) {
@@ -383,7 +397,6 @@ CurveEditor::removeNode(NodeGui* node)
             }
         }
     }
-    _imp->curveWidget->centerOn(-10, 500, -10, 10);
 }
 
 static void

@@ -1474,13 +1474,17 @@ DopeSheetSelectionModel::emit_keyframeSelectionChanged(bool recurse)
 void
 DopeSheetSelectionModel::onNodeAboutToBeRemoved(const DSNodePtr &removed)
 {
+    // the selected keyframes of the rows of the removed node, found by the rows (findDSNode() finds a row by its
+    // parameter's GUI, which is gone for a parameter that Effect.removeParam() deleted: its selected keyframes stayed,
+    // with no row, and the next paint failed an assertion)
+    const DSTreeItemKnobMap& rows = removed->getItemKnobMap();
     for (DopeSheetKeyPtrList::iterator it = _imp->selectedKeyframes.begin();
          it != _imp->selectedKeyframes.end(); ) {
         DopeSheetKeyPtr key = (*it);
-        DSKnobPtr knobContext = key->context.lock();
-        assert(knobContext);
+        DSKnobPtr knobContext = key->context.lock(); // null if its row is already gone: it goes too
 
-        if (_imp->dopeSheet->findDSNode( knobContext->getInternalKnob() ) == removed) {
+        const DSTreeItemKnobMap::const_iterator row = knobContext ? rows.find( knobContext->getTreeItem() ) : rows.end();
+        if ( !knobContext || ( ( row != rows.end() ) && (row->second == knobContext) ) ) {
             it = _imp->selectedKeyframes.erase(it);
         } else {
             ++it;

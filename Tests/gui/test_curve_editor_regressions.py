@@ -283,13 +283,15 @@ def check_undo_after_destroy():
 def check_undo_after_remove_param():
     """Ctrl+Z in the Curve Editor after Effect.removeParam() of a user parameter whose keyframe it had moved: the
     undo command moved the keyframes of the removed parameter, whose GUI was gone (an assertion, and a crash without
-    assertions). The history is now forgotten when it holds an edit of the node whose parameter's GUI goes."""
+    assertions). The history is now forgotten when it holds an edit of the node whose parameter's GUI goes. The row
+    of the removed parameter goes too, and a click on the node's row shows its other curves, as in the Dope Sheet
+    (test_dope_sheet_regressions.py: check_remove_param_with_selected_keys)."""
     keys = ((10, 1.0), (20, 3.0), (30, 1.0))
     kept = generator(par_keys=keys)
     kept_par = kept.getParam("par")
     drag_key_at_20(kept, kept_par)
     moved = key_frames(kept_par)
-    gen = generator()
+    gen = generator(par_keys=((10, 1.0),))  # an animated parameter that stays: the node keeps its row
     user = gen.createDoubleParam("userValue", "User Value")
     for t, v in keys:
         user.setValueAtTime(v, t)
@@ -302,6 +304,13 @@ def check_undo_after_remove_param():
     wait_idle()
     check(key_frames(kept_par) == moved, "Ctrl+Z after removeParam() of an edited parameter changed another node's "
           "keyframes: %r, not %r" % (key_frames(kept_par), moved))
+    try:
+        NatronGuiTest.getTreeItemPosition(TREE, "%s/%s" % (gen.getLabel(), "User Value"))
+        check(False, "the row of the removed parameter is still shown")
+    except ValueError:
+        pass
+    click_tree_item(TREE, gen.getLabel())  # shows the curves of the node
+    wait_idle()
     gen.destroy()
     kept.destroy()
 

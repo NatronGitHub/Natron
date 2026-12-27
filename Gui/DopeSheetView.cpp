@@ -3130,6 +3130,12 @@ DopeSheetView::getClipRange(const NodePtr& node,
     return true;
 }
 
+int
+DopeSheetView::getSelectedKeyframesCount() const
+{
+    return _imp->model->getSelectionModel()->getSelectedKeyframesCount();
+}
+
 void
 DopeSheetView::refreshSelectionBboxAndRedraw()
 {

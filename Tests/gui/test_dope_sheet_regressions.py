@@ -329,8 +329,47 @@ def check_trim_follows_the_mouse():
     read.destroy()
 
 
+def check_remove_param_with_selected_keys():
+    """Effect.removeParam() of a user parameter whose keyframes were selected in the Dope Sheet: its row stayed until
+    the next refreshUserParamsGUI(), and a click on the node's row failed an assertion
+    (DopeSheetViewPrivate::isNearByKeyframe()). With the row made again, its selected keyframes stayed in the
+    selection without their row, and the next walk of the selection failed another one (the removal of a node from
+    the Dope Sheet, or its next paint). The row and its selected keyframes now go with the parameter."""
+    other = app.createNode(GENERATOR)  # another node in the Dope Sheet, whose removal walks the selection
+    other.getParam("par").setValueAtTime(1.0, 10)
+    gen = app.createNode(GENERATOR)
+    gen.getParam("par").setValueAtTime(1.0, 10)  # an animated parameter that stays: the node keeps its row
+    param = gen.createDoubleParam("selectedValue", "Selected Value")
+    for t, v in ((10, 1.0), (20, 3.0)):
+        param.setValueAtTime(v, t)
+    gen.refreshUserParamsGUI()
+    wait_idle()
+    show(other, gen)
+    removed_row = "%s/%s" % (gen.getLabel(), param.getLabel())
+    y = row_y(removed_row)
+    click(DS, 50, y)  # clears the selection
+    wait_idle()
+    click(DS, 20, y)  # selects its keyframe at 20
+    wait_idle()
+    check(NatronGuiTest.getDopeSheetSelectionCount() == 1, "the click selected %d keyframes, not 1"
+          % NatronGuiTest.getDopeSheetSelectionCount())
+    check(gen.removeParam(param), "removeParam() failed")
+    wait_idle()
+    try:
+        NatronGuiTest.getTreeItemPosition(TREE, removed_row)
+        check(False, "the row of the removed parameter is still shown")
+    except ValueError:
+        pass
+    other.destroy()  # its removal from the Dope Sheet walks the selected keyframes (before the click clears them)
+    wait_idle()
+    click(DS, 50, row_y(gen.getLabel()))  # a click on the node's row, which paints the Dope Sheet again
+    wait_idle()
+    gen.destroy()
+
+
 try:
     run_checks([check_scale_keeps_the_fixed_end, check_scale_on_two_rows, check_drags_one_undo_step_each,
-                check_clip_drags_one_undo_step_each, check_ctrl_double_click_on_its_row, check_trim_follows_the_mouse])
+                check_clip_drags_one_undo_step_each, check_ctrl_double_click_on_its_row, check_trim_follows_the_mouse,
+                check_remove_param_with_selected_keys])
 finally:
     shutil.rmtree(_tmp, ignore_errors=True)
