@@ -28,12 +28,16 @@
 #include "Global/Macros.h"
 
 #include <QDir>
+#include <QFileInfo>
 #include <QString>
 
 NATRON_NAMESPACE_ENTER
 
-// Whether two entries of the recent files are the same file, whatever the spelling of their paths: "dir//comp.ntp" and
-// "dir/comp.ntp", or on Windows, whose file names ignore the case, "C:/Shots/a.ntp" and "c:/shots/a.ntp"
+// Whether two entries of the recent files are the same file, whatever the spelling of their paths. When both files
+// exist, their canonical paths are compared: they follow the symbolic links ("/tmp/x.ntp" and "/private/tmp/x.ntp" on
+// macOS), and give the case of the names on the disk ("A.ntp" and "a.ntp" on a case-insensitive volume of macOS;
+// on Linux, they keep the case as given). Otherwise the clean paths are: "dir//comp.ntp" and "dir/comp.ntp", or on
+// Windows, whose file names ignore the case, "C:/Shots/a.ntp" and "c:/shots/a.ntp".
 inline bool
 isSameRecentFile(const QString& a,
                  const QString& b)
@@ -43,6 +47,12 @@ isSameRecentFile(const QString& a,
 #else
     const Qt::CaseSensitivity cs = Qt::CaseSensitive;
 #endif
+    const QString canonicalA = QFileInfo(a).canonicalFilePath(); // empty if the file doesn't exist
+    const QString canonicalB = QFileInfo(b).canonicalFilePath();
+
+    if ( !canonicalA.isEmpty() && !canonicalB.isEmpty() ) {
+        return QString::compare(canonicalA, canonicalB, cs) == 0;
+    }
 
     return QString::compare(QDir::cleanPath(a), QDir::cleanPath(b), cs) == 0;
 }
