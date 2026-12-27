@@ -1,0 +1,23 @@
+From 650d64ce3355a5663266fac479f1c56798a5bb6c Mon Sep 17 00:00:00 2001
+From: Christoph Reiter <reiter.christoph@gmail.com>
+Date: Sat, 3 Jan 2026 10:47:49 +0100
+Subject: [PATCH 097/N] pycore_time: fix missing timeval
+
+https://github.com/python/cpython/issues/82863
+---
+ Include/internal/pycore_time.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/Include/internal/pycore_time.h b/Include/internal/pycore_time.h
+index 205ac5d..95a52d8 100644
+--- a/Include/internal/pycore_time.h
++++ b/Include/internal/pycore_time.h
+@@ -58,7 +58,7 @@ extern "C" {
+ #endif
+ 
+ 
+-#ifdef __clang__
++#ifdef MS_WINDOWS
+ struct timeval;
+ #endif
+ 

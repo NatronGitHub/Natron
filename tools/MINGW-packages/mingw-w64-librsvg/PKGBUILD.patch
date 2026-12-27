@@ -1,0 +1,95 @@
+--- PKGBUILD.orig	2026-12-25 00:29:29
++++ PKGBUILD	2026-12-25 00:42:51
+@@ -1,5 +1,21 @@
+ # Maintainer: Alexey Pavlov <alexpux@gmail.com>
+ 
++# Natron: MSYS2's mingw-w64-librsvg (PKGBUILD.orig, msys2/MINGW-packages
++# 042aa8bf44), built offline with the Rust crates of Natron's vendor archive
++# (librsvg-<version>-vendor.tar.xz, on the SDK source mirror; the same file as
++# the Linux SDK's pkg/librsvg.sh and the MacPorts overlay's librsvg, made by
++# tools/license/cargo-vendor-archive.sh with the -u of MSYS2's cargo update),
++# instead of downloading them from crates.io in prepare(). The crates are
++# compiled into the DLL, so they are part of its corresponding source, which
++# MSYS2's source package (the tarball and the patch) doesn't contain; the
++# archive is a source of this package, which the repository's source manifest
++# lists. Same pkgname as MSYS2's, so it replaces the system package (openfx-arena
++# and natron_ffmpeg link it). pkgrel is 1.1: above MSYS2's 2.63.5-1,
++# below any MSYS2 rebuild or update, which then stops the repository build (it
++# is in NATRON_REPO_OVERRIDES_REQUIRED, so that the source of the shipped DLL
++# stays complete): rebase this PKGBUILD on MSYS2's, with a new vendor archive
++# (see "Packages that replace MSYS2's" in ../README.md).
++
+ _realname=librsvg
+ pkgbase="mingw-w64-${_realname}"
+ pkgname=(
+@@ -7,10 +23,10 @@
+   "${MINGW_PACKAGE_PREFIX}-${_realname}-docs"
+ )
+ pkgver=2.63.5
+-pkgrel=1
+-pkgdesc="SVG rendering library (mingw-w64)"
++pkgrel=1.1
++pkgdesc="SVG rendering library (mingw-w64, Natron: vendored crates)"
+ arch=('any')
+-mingw_arch=('mingw64' 'ucrt64' 'clang64' 'clangarm64')
++mingw_arch=('ucrt64' 'clangarm64')
+ url="https://wiki.gnome.org/Projects/LibRsvg"
+ msys2_repository_url="https://gitlab.gnome.org/GNOME/librsvg"
+ msys2_references=(
+@@ -44,11 +60,18 @@
+ source=(
+   "https://download.gnome.org/sources/librsvg/${pkgver%.*}/${_realname}-${pkgver}.tar.xz"
+   "0002-avoid-link-whole.patch"
++  "https://downloads.sourceforge.net/project/natron/Third_Party/Sources/${_realname}-${pkgver}-vendor.tar.xz"
+ )
+ noextract=("${_realname}-${pkgver}.tar.xz")
+ sha256sums=('66c5f04477d5a7b12da2d14fc7d7f4773b43ad3db77746d97d5d4c53c9858b2d'
+-            '4cb597eef01a636ad7007b3a47b76e395f30b2347183b5acb1af94d39577a239')
++            '4cb597eef01a636ad7007b3a47b76e395f30b2347183b5acb1af94d39577a239'
++            '8a55f2d1975778119f31186dce686ec73441b678635288b7e5be952badeda845')
+ 
++# cargo: offline, the crates from the vendor archive only, in a CARGO_HOME of its own
++_natron_cargo_env() {
++  export CARGO_HOME="${srcdir}/cargo-home" CARGO_NET_OFFLINE=true
++}
++
+ prepare() {
+   bsdtar -xf "${_realname}-${pkgver}.tar.xz" 2>/dev/null || true
+ 
+@@ -56,11 +79,26 @@
+ 
+   # https://gitlab.gnome.org/GNOME/librsvg/-/issues/1210
+   patch -Np1 -i "${srcdir}/0002-avoid-link-whole.patch"
+-  cargo update -p windows-sys@0.61.2 --precise 0.60.2
+-  cargo fetch --locked
++  _natron_cargo_env
++  mkdir -p "${CARGO_HOME}"
++  cat > "${CARGO_HOME}/config.toml" <<EOF
++[source.crates-io]
++replace-with = "vendored-sources"
++
++[source.vendored-sources]
++directory = "$(cygpath -m "${srcdir}/${_realname}-${pkgver}-vendor/vendor")"
++
++[net]
++offline = true
++EOF
++  # MSYS2's `cargo update -p windows-sys@0.61.2 --precise 0.60.2`: the Cargo.lock it made, from the
++  # archive (cargo can't make it offline)
++  cp "${srcdir}/${_realname}-${pkgver}-vendor/Cargo.lock.update-windows-sys@0.61.2-to-0.60.2" Cargo.lock
++  cargo fetch --frozen
+ }
+ 
+ build() {
++  _natron_cargo_env
+   # https://github.com/msys2/MINGW-packages/pull/13622#issuecomment-1285820970
+   export WINAPI_NO_BUNDLED_LIBRARIES=1
+ 
+@@ -99,6 +137,7 @@
+ package_librsvg() {
+   conflicts=("${MINGW_PACKAGE_PREFIX}-${_realname}-2.40")
+   replaces=("${MINGW_PACKAGE_PREFIX}-${_realname}-2.40")
++  _natron_cargo_env
+ 
+   meson install -C "build-${MSYSTEM}-static" --destdir "${pkgdir}"
+   meson install -C "build-${MSYSTEM}" --destdir "${pkgdir}"

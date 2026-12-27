@@ -1,7 +1,8 @@
 #!/bin/bash
 # Unit test of linux_sdk.sh without GitHub: pin (missing, duplicate, malformed, stale and current
-# pins, another branch's, and any), branch, check, image, tag, docker-arch and delete-stages (stub
-# gh and curl, with fixtures in the format of the GitHub and registry APIs). Run it after changing linux_sdk.sh:
+# pins, another branch's, and any), branch, check, image, tag, docker-arch, delete-stages (stub
+# gh and curl, with fixtures in the format of the GitHub and registry APIs) and the flavours (keys,
+# platforms, ids, tags, pins). Run it after changing linux_sdk.sh:
 # .github/workflows/linux_sdk_test.sh
 set -euo pipefail
 
@@ -242,6 +243,83 @@ mv "$tmp/u1" "$tmp/manifests/$(dg 12)"
 mv "$tmp/manifests/$(dg 7)" "$tmp/i3"
 check "delete-stages: a kept final image whose manifest can't be read, nothing deleted" "1 " "$(dsx "$k1")"
 mv "$tmp/i3" "$tmp/manifests/$(dg 7)"
+# the qt6 flavour's stages (:qt6-<key>-<arch>-stage<N>, its image key): 18, old, with its child 19
+cp "$tmp/fx/versions.json" "$tmp/versions-qt5.json"
+jq --arg n18 "$(dg 18)" --arg n19 "$(dg 19)" --arg t "qt6-$k1-amd64-stage1" --arg u "$old" \
+    '. + [(.[0] | .id = 18 | .name = $n18 | .metadata.container.tags = [$t] | .created_at = $u | .updated_at = $u),
+          (.[1] | .id = 19 | .name = $n19 | .created_at = $u | .updated_at = $u)]' \
+    "$tmp/versions-qt5.json" > "$tmp/fx/versions.json"
+manifest 18 19
+jq -n '{schemaVersion: 2, mediaType: "application/vnd.oci.image.manifest.v1+json", config: {}, layers: []}' > "$tmp/manifests/$(dg 19)"
+check "delete-stages: a qt6 KEY, only its stages" "0 19 18" "$(dsx "qt6-$k1")"
+check "delete-stages: a qt5 KEY leaves the qt6 stages of the same key" "0 2 1 9" "$(dsx "$k1")"
+check "delete-stages: the old stages, qt6 ones included" "0 2 1 14 13 16 15 19 18" "$(dsx -d 2)"
+check "delete-stages: not an image key (qt5-)" "2" "$(ds -x "qt5-$k1" > /dev/null; echo $?)"
+mv "$tmp/versions-qt5.json" "$tmp/fx/versions.json"
+
+# the flavours (SDK_FLAVOUR): qt5, the default, keeps the names of before; qt6 has its own key,
+# platform field, ids and image tags, and each one ignores the lines of the other
+key6=$(SDK_FLAVOUR=qt6 "$script" key)
+check "flavour: the default, RB-2.6's" "qt5" "$(env -u SDK_FLAVOUR "$script" flavour)"
+# the default flavour is the branch's (natron_sdk_flavour): qt6 after RB-2.6, of SDK_BRANCH or of the branch of the run
+check "flavour: RB-2.7's (SDK_BRANCH)" "qt6" "$(env -u SDK_FLAVOUR SDK_BRANCH=RB-2.7 "$script" flavour)"
+check "flavour: RB-2.7's (a push)" "qt6" "$(env -u SDK_FLAVOUR -u SDK_BRANCH -u GITHUB_BASE_REF GITHUB_REF_NAME=RB-2.7 "$script" flavour)"
+check "flavour: a v2.6 tag's" "qt5" "$(env -u SDK_FLAVOUR -u SDK_BRANCH -u GITHUB_BASE_REF GITHUB_REF_NAME=v2.6.1 "$script" flavour)"
+# the pins of a flavour that isn't the branch's are those of the flavour's branch, unless SDK_BRANCH says
+check "branch: qt6 on RB-2.6, RB-2.7's lines" "RB-2.7" "$(env -u SDK_BRANCH -u GITHUB_BASE_REF GITHUB_REF_NAME=RB-2.6 SDK_FLAVOUR=qt6 "$script" branch)"
+check "branch: qt5 on RB-2.7, RB-2.6's lines" "RB-2.6" "$(env -u SDK_BRANCH -u GITHUB_BASE_REF GITHUB_REF_NAME=RB-2.7 SDK_FLAVOUR=qt5 "$script" branch)"
+check "branch: qt6 on RB-2.8, its own lines" "RB-2.8" "$(env -u SDK_BRANCH -u GITHUB_BASE_REF GITHUB_REF_NAME=RB-2.8 SDK_FLAVOUR=qt6 "$script" branch)"
+check "branch: qt6, SDK_BRANCH=RB-2.6 is kept" "RB-2.6" "$(SDK_BRANCH=RB-2.6 SDK_FLAVOUR=qt6 "$script" branch)"
+# a command that doesn't depend on the flavour runs without release-ref.sh (a sparse checkout)
+mkdir -p "$tmp/alone" && cp "$script" "$tmp/alone/"
+check "docker-arch: without SDK_FLAVOUR nor release-ref.sh" "amd64" "$(env -u SDK_FLAVOUR -u SDK_BRANCH "$tmp/alone/linux_sdk.sh" docker-arch x86_64)"
+# the plug-in repositories' jobs check out this script with linux_sdk_hash.sh and tools/sdk-pins.txt
+# only (a git checkout: linux_sdk_hash.sh reads its tree), and set SDK_BRANCH: they read the qt5 pins
+mkdir -p "$tmp/sparse/.github/workflows" && cp "$script" "$(dirname "$script")/linux_sdk_hash.sh" "$tmp/sparse/.github/workflows/"
+git -C "$tmp/sparse" init -q && git -C "$tmp/sparse" add . &&
+    git -C "$tmp/sparse" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m sparse
+echo "RB-2.6 linux-aarch64 $id $digest" > "$tmp/sparse-pins"
+check "without release-ref.sh: the qt5 flavour" "qt5" "$(env -u SDK_FLAVOUR SDK_BRANCH=RB-2.6 "$tmp/sparse/.github/workflows/linux_sdk.sh" flavour 2>&1)"
+check "without release-ref.sh: pin any, SDK_BRANCH=RB-2.6" "$id $digest" \
+    "$(env -u SDK_FLAVOUR SDK_BRANCH=RB-2.6 SDK_PINS="$tmp/sparse-pins" "$tmp/sparse/.github/workflows/linux_sdk.sh" pin aarch64 any 2>&1)"
+check "flavour: not qt5 or qt6" "2" "$(SDK_FLAVOUR=qt7 "$script" flavour > /dev/null 2>&1 || echo $?)"
+check "flavour: qt5 and qt6 keys differ" "yes" "$([ "$key" != "$key6" ] && echo yes)"
+check "image-key: qt5, qt6" "$key qt6-$key6" "$("$script" image-key) $(SDK_FLAVOUR=qt6 "$script" image-key)"
+check "platform and prefix: qt5" "linux-x86_64 natron-sdk-linux-x86_64-" "$("$script" platform x86_64) $("$script" prefix x86_64)"
+check "platform and prefix: qt6" "linux-qt6-aarch64 natron-sdk-linux-qt6-aarch64-" \
+    "$(SDK_FLAVOUR=qt6 "$script" platform aarch64) $(SDK_FLAVOUR=qt6 "$script" prefix aarch64)"
+id6=natron-sdk-linux-qt6-aarch64-$key6-20261217-42
+printf '%s\n' "RB-2.6 linux-qt6-aarch64 $id6 $digest" "RB-2.6 linux-aarch64 $id $digest" > "$SDK_PINS"
+check "pin: qt5 ignores the qt6 line" "$id $digest" "$("$script" pin aarch64)"
+check "pin: qt6 takes its own line" "$id6 $digest" "$(SDK_FLAVOUR=qt6 "$script" pin aarch64)"
+echo "RB-2.6 linux-aarch64 $id $digest" > "$SDK_PINS"
+check "pin: qt6, only a qt5 line" "status 1" "$(SDK_FLAVOUR=qt6 pin aarch64 | tail -1)"
+check "check: a qt6 id, flavour qt6" "0" "$(SDK_FLAVOUR=qt6 "$script" check aarch64 "$id6" > /dev/null 2>&1; echo $?)"
+check "check: a qt6 id, flavour qt5" "1" "$("$script" check aarch64 "$id6" > /dev/null 2>&1; echo $?)"
+check "check: a qt5 id, flavour qt6" "1" "$(SDK_FLAVOUR=qt6 "$script" check aarch64 "$id" > /dev/null 2>&1; echo $?)"
+check "tag: qt6" "qt6-$key6-20261217-42-arm64" "$(SDK_FLAVOUR=qt6 "$script" tag aarch64 "$id6")"
+check "tag: a qt5 id, flavour qt6" "2" "$(SDK_FLAVOUR=qt6 "$script" tag aarch64 "$id" > /dev/null 2>&1 || echo $?)"
+# a commit that changes only a file of the other flavour keeps the key (a throw-away commit of
+# HEAD's tree with one more file, made in a temporary index: nothing in the checkout changes)
+fake_commit() { # PATH: HEAD's tree with a new file PATH
+    local idx=$tmp/index blob tree
+    blob=$(echo "a change" | git -C "$root" hash-object -w --stdin)
+    GIT_INDEX_FILE=$idx git -C "$root" read-tree HEAD
+    GIT_INDEX_FILE=$idx git -C "$root" update-index --add --cacheinfo "100644,$blob,$1"
+    tree=$(GIT_INDEX_FILE=$idx git -C "$root" write-tree)
+    rm -f "$idx"
+    echo "test" | git -C "$root" -c user.name=t -c user.email=t@t commit-tree "$tree" -p HEAD
+}
+root=$(cd "$(dirname "$script")/../.." && pwd)
+c=$(fake_commit tools/jenkins/include/scripts/pkg/pyside6.sh)
+check "key: a qt6 file changes the qt6 key, not the qt5 one" "$key changed" \
+    "$("$script" key "$c") $([ "$(SDK_FLAVOUR=qt6 "$script" key "$c")" != "$key6" ] && echo changed)"
+c=$(fake_commit tools/jenkins/include/patches/Qt5/test.patch)
+check "key: a qt5 patch changes the qt5 key, not the qt6 one" "$key6 changed" \
+    "$(SDK_FLAVOUR=qt6 "$script" key "$c") $([ "$("$script" key "$c")" != "$key" ] && echo changed)"
+c=$(fake_commit tools/jenkins/include/scripts/pkg/test.sh)
+check "key: a shared file changes both keys" "changed changed" \
+    "$([ "$("$script" key "$c")" != "$key" ] && echo changed) $([ "$(SDK_FLAVOUR=qt6 "$script" key "$c")" != "$key6" ] && echo changed)"
 
 if [ "$failed" = 0 ]; then echo "all passed"; else echo "some failed"; fi
 exit "$failed"

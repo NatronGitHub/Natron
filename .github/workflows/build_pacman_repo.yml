@@ -6,7 +6,8 @@ name: Build pacman repo
 # "Rebuilding and publishing it"), with the directions to its source next to it (#2662, GPL-3.0
 # section 6(d)): the artifact natron_package_repo[-<msystem>]-<version>-sources has the zip's
 # <name>.SOURCES.txt and <name>.sources.tar.xz (the manifest of every source,
-# tools/license/source-archive.sh collect -S), and the zip has the SOURCES.txt too. A run on
+# tools/license/source-archive.sh collect -S), and the zip has the SOURCES.txt too; the maintainer
+# tags the commit it names (sdk_release.sh keep) before the upload. A run on
 # RB-2.6 also applies the retention rule of the SDK releases to that release (the prune job,
 # #2156): the zips older than 30 days are deleted, except the two newest of each environment and
 # the versions that RB-2.6 and RB-2.7 pin.
@@ -77,6 +78,10 @@ jobs:
         id: build-package-repo
         # Allow continuing after error so cache gets updated and makes reruns faster.
         continue-on-error: true
+        # below the job's limit, so that a build that runs out of time still saves the packages
+        # built so far to the cache (a full rebuild, with Python's profile-guided build and PySide2,
+        # takes hours)
+        timeout-minutes: 320
         run: |
           tools/MINGW-packages/build_natron_package_repo.sh natron_repo
 

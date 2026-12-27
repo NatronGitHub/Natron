@@ -1,0 +1,252 @@
+# Maintainer: Alexey Pavlov <alexpux@gmail.com>
+# Contributor: Andrew Smeltzov <andrew.smeltzov@gmail.com>
+
+# Natron: MSYS2's mingw-w64-pyside2 (msys2/MINGW-packages 0780fb5bd) built against Natron's
+# Python 3.13 (../mingw-w64-python3.13, natron_python3.13), the VFX Reference Platform CY2027's,
+# instead of MSYS2's Python (3.14), for the Windows packages of Natron 2.6. Its own names,
+# natron_shiboken2 and natron_pyside2, which provide and conflict with MSYS2's shiboken2 and
+# pyside2: MSYS2's, built for its own Python, must never replace them, and nothing else links
+# them (../README.md, "Which packages Natron builds"). The patches are MSYS2's, unchanged (its
+# Python 3.14 patches, 020 and 021, are guarded by the Python version or only change the wheel
+# metadata), and Natron's 023 and 024. Changes from MSYS2's PKGBUILD:
+# - names: natron_shiboken2 and natron_pyside2, with provides and conflicts (pkgbase
+#   mingw-w64-natron_pyside2); pkgrel restarts at 1;
+# - Python: python3.13.exe and its library, headers and site-packages are given to CMake
+#   (FindPythonInterp and FindPythonLibs would take MSYS2's newer Python if it is installed); the
+#   packages depend on natron_python3.13 instead of python; no egg-info (it needs setuptools,
+#   which natron_python3.13 doesn't have, and the Natron packages don't ship it); 023 lets
+#   build_scripts/utils.py, which the CMake build imports (shiboken's find_llvm_config() at
+#   configure, libshiboken's embedding_generator.py), work without distutils, which Python 3.12
+#   removed and which MSYS2's build gets back from its python-setuptools;
+# - 024 includes <cstdlib> and <cctype> where libshiboken and shiboken2 call std::atoi() and
+#   std::isdigit(): libc++ (CLANGARM64) doesn't declare them through the headers they include;
+# - only the Qt modules whose PySide2 modules Natron ships (tools/jenkins/qt-modules.sh and
+#   tools/jenkins/README.md: QtQml from Qt Declarative, QtAxContainer from Qt ActiveQt, a static
+#   library) and those that shiboken2 and pyside2 need (Qt XML Patterns, and Qt Tools for
+#   QtUiTools), instead of every Qt 5 module: the PySide2 modules of the other Qt modules are left
+#   out of the Natron packages anyway;
+# - no pyside2-tools package (Natron doesn't use it);
+# - on x86-64, MSYS2's processor baseline instead of makepkg_natron.conf's x86-64-v2: Natron.exe
+#   loads libshiboken2 and libpyside2 at start, before Natron's processor check
+#   (Global/CpuCheck.c; ../README.md, "Which packages Natron builds").
+# To follow an MSYS2 update, compare MSYS2's new PKGBUILD with its 0780fb5bd one and carry the
+# changes over (tools/check_overlays.py reports MSYS2's version). Delete this directory once the
+# VFX Reference Platform year of the branch's next release allows MSYS2's Python.
+
+_realname=pyside2
+pkgbase="mingw-w64-natron_${_realname}"
+pkgname=(
+  "${MINGW_PACKAGE_PREFIX}-natron_shiboken2"
+  "${MINGW_PACKAGE_PREFIX}-natron_${_realname}"
+)
+pkgdesc="Provides LGPL Qt5 bindings for Python and related tools for binding generation (mingw-w64)"
+pkgver=5.15.19
+pkgrel=1
+arch=('any')
+mingw_arch=('ucrt64' 'clangarm64')
+url="https://doc.qt.io/qtforpython-5/"
+msys2_references=(
+  'purl: pkg:pypi/pyside2'
+)
+license=('spdx:LGPL-3.0-only OR GPL-3.0-or-later')
+makedepends=(
+  "${MINGW_PACKAGE_PREFIX}-cc"
+  "${MINGW_PACKAGE_PREFIX}-clang"
+  "${MINGW_PACKAGE_PREFIX}-cmake"
+  "${MINGW_PACKAGE_PREFIX}-llvm-tools"
+  "${MINGW_PACKAGE_PREFIX}-ninja"
+  "${MINGW_PACKAGE_PREFIX}-natron_python3.13"
+  "${MINGW_PACKAGE_PREFIX}-qt5-activeqt"
+  "${MINGW_PACKAGE_PREFIX}-qt5-declarative"
+  "${MINGW_PACKAGE_PREFIX}-qt5-tools"
+  "${MINGW_PACKAGE_PREFIX}-qt5-xmlpatterns"
+)
+# Natron: the Python that the bindings are built for
+_pybasever=3.13
+_pkgfqn=pyside-setup-opensource-src-$pkgver
+source=(
+  "https://download.qt.io/official_releases/QtForPython/pyside2/PySide2-${pkgver}-src/${_pkgfqn}.tar.xz"
+  001-pyside.patch
+  002-shiboken.patch
+  003-cmake-relative-paths.patch
+  004-llvm-paths.patch
+  010-Python-3.12-Fix-the-structure-of-class-property.patch
+  011-Support-running-PySide-on-Python-3.12.patch
+  012-Final-details-to-enable-3.12-wheel-compatibility.patch
+  Use-public-version-of-PyLong_AsInt-for-Python-3.13.patch
+  Do-the-transition-to-Python-3.13.patch
+  Fix-condition-to-allow-3.13-for-wheel-creation.patch
+  020-python314.patch
+  021-py314-metaclass-compat.patch
+  022-fix-hardcoded-compiler.patch
+  023-build_scripts-utils-without-distutils.patch
+  024-include-the-headers-of-std-C-functions.patch
+)
+noextract=("${_pkgfqn}.tar.xz")
+sha256sums=('c5640f5fc754522d4ac4b21af89d9922f7146fd32ab62d3494f58c7c7055d4c5'
+            '8120f1d29c4fe6928ab58d01586370af6d7c03f5a4c656d3e80ea03965a032d5'
+            '8fe6965a942fd527d77d38c2a0b8e5c4f9bc1b51999f292af7a656b55a443713'
+            '09c076b3fd61d8b972f05996e1383b6f31a695a8ae5db1aa6e0d9512d34db681'
+            '75e720dc346d92167a6b6dde241f467ecdb1d1c4b9085843755b782f8c6c80a8'
+            '77a851ed10997bd4e4990fd9d30f1a727efe4b0b0eb8c86eac9a7d712f88ec96'
+            'b47d8709ecfe7347bb0f4e55ede8d756270ccce6daf5ef18fe503237f60be1bc'
+            '6a904d070d1f25217a0ec58ce903a193369a12a5e6997ed11ccceb497aee7e66'
+            'e6340091cfaf9ab1cb8cf6d60ee60a07a1a38a3dcaf3974a9c4705e1f87df705'
+            'a35ec1dd8b50aa296e775baa389253b42dc3bb1e1cf1c08afc117a03856aaa08'
+            '0f8549de5c6e98488277de9f6c548443b0ff6eca39a1253aca23b3389febab6f'
+            'a94c3f8881c586d5349b5220867bd4c4081dd8816a468530990673e6578860b1'
+            '28ddcf088105dcdd7ce8d9938ee49ebebc50c75d565330df8e334354106d5027'
+            'e60382962cd8592ad76c87553f591ae2875eb4ca88e15039fff6fcbf2bc31d0b'
+            '7c62b48a6e69c11050ef8d343f36ba85cd502947c7f3026f910348ddc7a9f638'
+            'd901368f1e34a3aab859bea144321e2cda95a141a33c1bd2bc67180f16c9b9d2')
+
+apply_patch_with_msg() {
+  for _patch in "$@"; do
+    msg2 "Applying ${_patch}"
+    patch -Nbp1 -i "${srcdir}/${_patch}"
+  done
+}
+
+prepare() {
+  cd "${srcdir}"
+  tar -xJf "${srcdir}"/${_pkgfqn}.tar.xz -C "${srcdir}" || true
+
+  cd "${srcdir}"/${_pkgfqn}
+
+  apply_patch_with_msg \
+    001-pyside.patch \
+    002-shiboken.patch \
+    003-cmake-relative-paths.patch \
+    004-llvm-paths.patch
+
+  # https://salsa.debian.org/qt-kde-team/qt/pyside2/-/commit/34279c27272f57c3be78ed71bde92c477bb3a894
+  apply_patch_with_msg \
+    010-Python-3.12-Fix-the-structure-of-class-property.patch \
+    011-Support-running-PySide-on-Python-3.12.patch \
+    012-Final-details-to-enable-3.12-wheel-compatibility.patch
+
+  # 3.13 (also from Debian)
+  apply_patch_with_msg \
+    Use-public-version-of-PyLong_AsInt-for-Python-3.13.patch \
+    Do-the-transition-to-Python-3.13.patch \
+    Fix-condition-to-allow-3.13-for-wheel-creation.patch
+
+  apply_patch_with_msg \
+    020-python314.patch
+
+  # https://github.com/msys2/MINGW-packages/issues/27991
+  # https://github.com/python/cpython/issues/123909
+  apply_patch_with_msg \
+    021-py314-metaclass-compat.patch
+
+  apply_patch_with_msg \
+    022-fix-hardcoded-compiler.patch
+
+  # Natron: no distutils in natron_python3.13 (no setuptools)
+  apply_patch_with_msg \
+    023-build_scripts-utils-without-distutils.patch
+
+  # Natron: the std:: C functions' headers, which libc++ needs
+  apply_patch_with_msg \
+    024-include-the-headers-of-std-C-functions.patch
+}
+
+build() {
+  # Natron: MSYS2's x86-64 baseline (see the top of this file)
+  if [[ ${CARCH} == x86_64 ]]; then
+    CFLAGS=${CFLAGS/-march=x86-64-v2 -mtune=generic/-march=nocona -msahf -mtune=generic}
+    CXXFLAGS=${CXXFLAGS/-march=x86-64-v2 -mtune=generic/-march=nocona -msahf -mtune=generic}
+    [[ ${CFLAGS}${CXXFLAGS} != *x86-64-v2* ]] || { error "CFLAGS or CXXFLAGS still target x86-64-v2: update the substitution to makepkg_natron.conf's flags"; return 1; }
+  fi
+
+  mkdir -p "${srcdir}"/build-${MSYSTEM} && cd "${srcdir}"/build-${MSYSTEM}
+
+  declare -a _extra_config
+  if check_option "debug" "n"; then
+    _extra_config+=("-DCMAKE_BUILD_TYPE=Release")
+  else
+    _extra_config+=("-DCMAKE_BUILD_TYPE=Debug")
+  fi
+
+  MSYS2_ARG_CONV_EXCL="-DCMAKE_INSTALL_PREFIX;-DPYTHON_SITE_PACKAGES" \
+    ${MINGW_PREFIX}/bin/cmake.exe -Wno-author \
+    -G"Ninja" \
+    -DCMAKE_INSTALL_PREFIX=${MINGW_PREFIX} \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+    ${_extra_config[@]} \
+    -DBUILD_TESTS=OFF \
+    -DPYTHON_EXECUTABLE=${MINGW_PREFIX}/bin/python${_pybasever}.exe \
+    -DPYTHON_LIBRARY=${MINGW_PREFIX}/lib/libpython${_pybasever}.dll.a \
+    -DPYTHON_INCLUDE_DIR=${MINGW_PREFIX}/include/python${_pybasever} \
+    -DPYTHON_SITE_PACKAGES=${MINGW_PREFIX}/lib/python${_pybasever}/site-packages \
+    ../${_pkgfqn}
+
+  MSYS2_ARG_CONV_EXCL="--include-paths=;--typesystem-paths=" \
+    ${MINGW_PREFIX}/bin/cmake.exe --build ./
+}
+
+package_natron_shiboken2() {
+  pkgdesc="CPython bindings generator for C++ libraries, for Natron's Python 3.13 (mingw-w64)"
+  provides=("${MINGW_PACKAGE_PREFIX}-shiboken2=${pkgver}")
+  conflicts=("${MINGW_PACKAGE_PREFIX}-shiboken2")
+  depends=(
+    "${MINGW_PACKAGE_PREFIX}-clang-libs"
+    "${MINGW_PACKAGE_PREFIX}-libxslt"
+    "${MINGW_PACKAGE_PREFIX}-natron_python${_pybasever}"
+    "${MINGW_PACKAGE_PREFIX}-qt5-xmlpatterns"
+  )
+
+  DESTDIR="${pkgdir}" ${MINGW_PREFIX}/bin/cmake.exe --install build-${MSYSTEM}/sources/shiboken2
+
+  local _PREFIX_WIN=$(cygpath -wm ${MINGW_PREFIX})
+  for _f in "${pkgdir}${MINGW_PREFIX}"/lib/pkgconfig/*.pc; do
+    sed -s "s|${_PREFIX_WIN}|${MINGW_PREFIX}|g" -i "${_f}"
+  done
+
+  # Conflicts with shiboken6
+  mv "$pkgdir"${MINGW_PREFIX}/bin/shiboken_tool{,2}.py
+
+  for _f in "${pkgdir}${MINGW_PREFIX}"/lib/cmake/Shiboken2-${pkgver}/*.cmake; do
+    sed -e "s|${MINGW_PREFIX}|\$\{_IMPORT_PREFIX\}|g" -i "${_f}"
+  done
+  # (Natron: no egg-info, see the top of this file)
+}
+
+package_natron_pyside2() {
+  pkgdesc="LGPL Qt5 bindings for Python, for Natron's Python 3.13 (mingw-w64)"
+  provides=("${MINGW_PACKAGE_PREFIX}-pyside2=${pkgver}")
+  conflicts=("${MINGW_PACKAGE_PREFIX}-pyside2")
+  depends=(
+    "${MINGW_PACKAGE_PREFIX}-natron_python${_pybasever}"
+    "${MINGW_PACKAGE_PREFIX}-qt5-declarative"
+    "${MINGW_PACKAGE_PREFIX}-natron_shiboken2"
+  )
+  # Natron: only the Qt modules it is built with (see the top of this file)
+  optdepends=(
+    "${MINGW_PACKAGE_PREFIX}-qt5-tools"
+    "${MINGW_PACKAGE_PREFIX}-qt5-xmlpatterns"
+  )
+
+  DESTDIR="${pkgdir}" ${MINGW_PREFIX}/bin/cmake.exe --install build-${MSYSTEM}/sources/pyside2
+
+  local _PREFIX_WIN=$(cygpath -wm ${MINGW_PREFIX})
+  for _f in "${pkgdir}${MINGW_PREFIX}"/lib/pkgconfig/*.pc; do
+    sed -s "s|${_PREFIX_WIN}|${MINGW_PREFIX}|g" -i "${_f}"
+  done
+
+  for _f in "${pkgdir}${MINGW_PREFIX}"/lib/cmake/PySide2-${pkgver}/*.cmake; do
+    sed -e "s|${MINGW_PREFIX}|\$\{_IMPORT_PREFIX\}|g" -i "${_f}"
+  done
+  # (Natron: no egg-info, see the top of this file)
+}
+
+# template start; name=mingw-w64-splitpkg-wrappers; version=1.0;
+# vim: set ft=bash :
+
+# generate wrappers
+for _name in "${pkgname[@]}"; do
+  _short="package_${_name#${MINGW_PACKAGE_PREFIX}-}"
+  _func="$(declare -f "${_short}")"
+  eval "${_func/#${_short}/package_${_name}}"
+done
+# template end;

@@ -32,6 +32,7 @@
 
 #include "Global/Macros.h"
 
+#include <exception>
 #include <map>
 #include <string>
 #include <utility>
@@ -45,6 +46,7 @@
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Natron25OcioRoles.h"
 #include "Engine/Node.h"
@@ -189,6 +191,59 @@ loadCaptured(const ProjectPtr& project,
     return testing::internal::GetCapturedStdout() + testing::internal::GetCapturedStderr();
 }
 
+// The preference of the configuration of new projects set to "Custom config" (the last entry of its menu) with a file,
+// restored when the scope ends. A project saved without its configuration, as by Natron 2.5, gets that one when no OCIO
+// environment variable at startup overrides it (Project::applyOcioConfigOfLoadedProject()): without it, the project
+// would get the default of the preference, the bundled natron configuration, wherever the bundled configurations are
+// installed next to the test binary, as in the packages, whose builds run the tests.
+class ScopedOcioPreference
+{
+public:
+    explicit ScopedOcioPreference(const char* file)
+        : _menu( appPTR->getCurrentSettings()->getKnobByNameAndType<KnobChoice>("ocioConfig") )
+        , _customFile( appPTR->getCurrentSettings()->getKnobByNameAndType<KnobFile>("ocioCustomConfigFile") )
+        , _menuValue( _menu ? _menu->getValue() : 0 )
+        , _customFileValue( _customFile ? _customFile->getValue() : std::string() )
+    {
+        if (!_menu || !_customFile) {
+            ADD_FAILURE() << "the preferences have no ocioConfig or ocioCustomConfigFile";
+
+            return;
+        }
+        // the file first: selecting the entry gives the new, empty project the configuration of the preference
+        _customFile->setValue(file);
+        _menu->setValue(_menu->getNumEntries() - 1);
+        if ( appPTR->getCurrentSettings()->getOcioEnvAtStartup().isEmpty() ) {
+            EXPECT_EQ( std::string(file), appPTR->getCurrentSettings()->getOcioConfigForNewProjects() );
+        }
+    }
+
+    ScopedOcioPreference(const ScopedOcioPreference&) = delete;
+    ScopedOcioPreference& operator=(const ScopedOcioPreference&) = delete;
+
+    // a destructor must not throw (C.36, C.37): a failure, whatever its type, is reported as a test failure
+    ~ScopedOcioPreference()
+    {
+        if (!_menu || !_customFile) {
+            return;
+        }
+        try {
+            _menu->setValue(_menuValue);
+            _customFile->setValue(_customFileValue);
+        } catch (const std::exception& e) {
+            ADD_FAILURE() << "restoring the OpenColorIO preference: " << e.what();
+        } catch (...) {
+            ADD_FAILURE() << "restoring the OpenColorIO preference: unknown exception";
+        }
+    }
+
+private:
+    KnobChoicePtr _menu;
+    KnobFilePtr _customFile;
+    int _menuValue;
+    std::string _customFileValue;
+};
+
 // Loads the copy of the project saved by 2.minor (with the replacements) under the configuration config, from
 // tmpDir: the output of the load
 std::string
@@ -202,8 +257,10 @@ loadProject(const QTemporaryDir& tmpDir,
     const QString dir = tmpDir.path() + QLatin1Char('/');
     const QString name = QString::fromUtf8("OcioRoles-2.%1.ntp").arg(minor);
     EXPECT_TRUE( copyProject(dir, name, minor, replacements) );
-    // the OCIO environment variable, the configuration of the nodes
+    // the OCIO environment variable, the configuration of the nodes, and the configuration of new projects, which the
+    // project gets since Natron 2.5 saved none (ScopedOcioPreference), unless the variable at startup overrides it
     const NatronTest::ScopedEnv ocio(NATRON_OCIO_ENV_VAR_NAME, config);
+    const ScopedOcioPreference preference(config);
     *project = appPTR->getTopLevelInstance()->getProject();
     bool loaded = false;
     const std::string output = loadCaptured(*project, dir, name, &loaded);

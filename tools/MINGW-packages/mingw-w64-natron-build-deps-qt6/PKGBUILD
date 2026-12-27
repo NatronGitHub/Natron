@@ -2,7 +2,7 @@
 
 pkgname="${MINGW_PACKAGE_PREFIX}-natron-build-deps-qt6"
 pkgver=2026.11
-pkgrel=1
+pkgrel=2
 pkgdesc="Minimal package set for building Natron installer with Qt6"
 url="https://natrongithub.github.io/"
 arch=("any")
@@ -14,7 +14,6 @@ depends=(
   "${MINGW_PACKAGE_PREFIX}-cc"
   # Natron deps
   "${MINGW_PACKAGE_PREFIX}-qt6-base"
-  "${MINGW_PACKAGE_PREFIX}-qt6-5compat"
   "${MINGW_PACKAGE_PREFIX}-pyside6"
   "${MINGW_PACKAGE_PREFIX}-shiboken6"
   # Clang and llvm-tools are needed by shiboken6 for now because shiboken6 can't seem to find g++. It appears

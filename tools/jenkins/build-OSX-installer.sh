@@ -176,18 +176,9 @@ cp -a "${TMP_BINARIES_PATH}/Resources" "${package}/Contents/"
 # #1854) may be packaged (#1923)
 find "${package}/Contents/Plugins" -type d -name __pycache__ -prune -exec rm -rf {} +
 
-NATRON_BIN_VERSION="${NATRON_VERSION_SHORT}"
-if [ "${NATRON_BIN_VERSION}" = "" ]; then
-    NATRON_BIN_VERSION="2.0"
-fi
-
 # move Info.plist and PkgInfo, see "copy Info.plist and PkgInfo" in build-natron.sh
-if [ ! -f "${package}/Contents/Info.plist" ]; then
-    if [ -f "${package}/Contents/MacOS/Info.plist" ]; then
-        mv "${package}/Contents/MacOS/Info.plist" "${package}/Contents/Info.plist"
-    elif [ -f "${INC_PATH}/natron/Info.plist" ]; then
-        ${GSED} "s/_REPLACE_VERSION_/${NATRON_BIN_VERSION:-}/" < "${INC_PATH}/natron/Info.plist" > "${package}/Contents/Info.plist"
-    fi
+if [ ! -f "${package}/Contents/Info.plist" ] && [ -f "${package}/Contents/MacOS/Info.plist" ]; then
+    mv "${package}/Contents/MacOS/Info.plist" "${package}/Contents/Info.plist"
 fi
 if [ -f "${package}/Contents/MacOS/PkgInfo" ]; then
     mv "${package}/Contents/MacOS/PkgInfo" "${package}/Contents/PkgInfo"
@@ -279,6 +270,12 @@ if [ "${QT_VERSION_MAJOR}" -lt 5 ]; then
 fi
 QTDIR=${QTDIR:-${SDK_HOME}/libexec/qt${QT_VERSION_MAJOR}}
 PYTHON_HOME=${PYTHON_HOME:-${SDK_HOME}/Library/Frameworks/Python.framework/Versions/${PYVER}}
+# The package ships the SDK's ssl and hashlib modules: with an OpenSSL that its Python wasn't
+# patched for, they build but don't load (the overlay's python311 and python313 carry the patch).
+if ! "${PYTHON_HOME}/bin/python${PYVER}" -c 'import ssl, _hashlib'; then
+    echo "Error: the SDK's Python ${PYVER} can't load its ssl and _hashlib modules"
+    exit 1
+fi
 
 if [ "${QT_VERSION_MAJOR}" = 4 ]; then
     QT_VERSION=$(pkg-config --modversion QtCore)
@@ -363,16 +360,28 @@ check_qt_refs() {
 # imageformats/, which also has qt5-qtwebengine's libqpdf.dylib, linking QtPdf and embedding
 # PDFium, when that port is installed; the SDK no longer has it), and the frameworks that these
 # plug-ins link: leave out the plug-ins that link a Qt framework that is not shipped
-# (qt-modules.sh) and the plug-in directories of NATRON_QT_PLUGIN_DIRS_LEFT_OUT, then these
-# frameworks. Nothing that stays may load them (check_qt_refs).
+# (qt-modules.sh), the plug-in directories of NATRON_QT_PLUGIN_DIRS_LEFT_OUT and the plug-ins of
+# NATRON_QT_PLUGINS_LEFT_OUT, then these frameworks. Nothing that stays may load them (check_qt_refs).
+# linked_libs FILE...: the file names of the libraries that the Mach-O files FILE... load (not their
+# own ids), one per line
+linked_libs() {
+    local f id
+    for f in "$@"; do
+        id=$(otool -D "${f}" 2>/dev/null | awk 'NR > 1 {print; exit}')
+        otool -L "${f}" 2>/dev/null | awk -v id="${id}" '/^\t/ && $1 != id {n = $1; sub(/.*\//, "", n); print n}'
+    done | sort -u
+}
 echo "*** Removing the Qt plug-ins and frameworks that Natron doesn't ship"
+# (the libraries that they link: the candidates of prune_left_out_libs below)
+left_out_links=""
 for plugin in "${package}/Contents/PlugIns"/*/*.dylib; do
     [ -f "${plugin}" ] || continue
     # (the Qt frameworks that the plug-in links)
     # shellcheck disable=SC2046 # (one framework name per word)
-    if ! natron_qt_plugin_dir_shipped "$(dirname "${plugin}")" ||
+    if ! natron_qt_plugin_shipped "${plugin}" ||
        ! natron_qt_shipped $(otool -L "${plugin}" | grep -o -E '/Qt[0-9A-Za-z]+\.framework/' | tr -d /); then
         echo "* Leaving out the Qt plug-in ${plugin#"${package}/Contents/PlugIns/"}"
+        left_out_links+=$'\n'$(linked_libs "${plugin}")
         rm -f "${plugin}"
         rmdir "$(dirname "${plugin}")" 2>/dev/null || true # (if it is empty now)
     fi
@@ -381,10 +390,57 @@ for fw in "${package}/Contents/Frameworks"/Qt*.framework; do
     [ -d "${fw}" ] || continue
     if ! natron_qt_shipped "${fw}"; then
         echo "* Leaving out $(basename "${fw}")"
+        # shellcheck disable=SC2046 # (the framework's binaries, without spaces in their paths)
+        left_out_links+=$'\n'$(linked_libs $(find "${fw}" -type f -perm -u+x))
         rm -rf "${fw}"
     fi
 done
 unset plugin fw
+
+# prune_left_out_libs DIR CANDIDATES ROOT...: macdeployqt also deploys the libraries that the
+# plug-ins and frameworks left out above linked (libmng for qmng, libjasper for qjp2, ...), which
+# nothing else may load. Remove those of the CANDIDATES (file names, one per line) that are
+# lib*.dylib files of DIR and that no Mach-O file under ROOT... loads (through any name: a symlink
+# of DIR counts for its target); a removed library's own libraries become candidates, until none
+# goes. Only these candidates: a library of DIR that nothing links, but that is loaded by dlopen
+# (e.g. NSS's softokn3 or freebl3), is never removed. The steps below copy every library that they
+# need again.
+prune_left_out_libs() {
+    local dir="$1" candidates="$2" c d f refs lib name removed=1 roots=()
+    shift 2
+    for d in "$@"; do [ -d "${d}" ] && roots+=( "${d}" ); done # (Contents/Plugins may not be there yet)
+    while [ "${removed}" = 1 ]; do
+        removed=0
+        refs=$(find "${roots[@]}" -type f \( -perm -u+x -o -name '*.dylib' -o -name '*.so' -o -name '*.ofx' \) -print0 | xargs -0 file -N -F $'\t' |
+                   awk -F '\t' '$2 ~ /Mach-O/ {sub(/ \(for architecture [^)]*\):?$/, "", $1); print $1}' | sort -u |
+                   while IFS= read -r f; do linked_libs "${f}"; done | sort -u)
+        refs=$(for name in ${refs}; do
+                   echo "${name}"
+                   if [ -L "${dir}/${name}" ]; then basename "$(readlink -f "${dir}/${name}")"; fi
+               done | sort -u)
+        for name in $(for c in ${candidates}; do
+                          echo "${c}"
+                          if [ -L "${dir}/${c}" ]; then basename "$(readlink -f "${dir}/${c}")"; fi
+                      done | sort -u); do
+            lib="${dir}/${name}"
+            case "${name}" in lib*.dylib) ;; *) continue ;; esac
+            [ -f "${lib}" ] && [ ! -L "${lib}" ] || continue
+            if ! grep -q -x -F "${name}" <<< "${refs}"; then
+                echo "* Leaving out ${name}, which only the left-out Qt plug-ins and frameworks loaded"
+                candidates+=$'\n'$(linked_libs "${lib}")
+                rm -f "${lib}"
+                removed=1
+            fi
+        done
+    done
+    # (the symlinks to the removed libraries)
+    find "${dir}" -maxdepth 1 -name 'lib*.dylib' -type l ! -exec test -e {} \; -exec rm -f {} \;
+}
+# (Contents/Plugins, the OFX plug-ins, and Contents/PlugIns, the Qt plug-ins, are one directory on a
+# case-insensitive volume, two on a case-sensitive one)
+prune_left_out_libs "${package}/Contents/Frameworks" "${left_out_links}" \
+    "${package}/Contents/MacOS" "${package}/Contents/Frameworks" "${package}/Contents/PlugIns" "${package}/Contents/Plugins"
+unset left_out_links
 check_qt_refs "${package}/Contents/MacOS" "${package}/Contents/Frameworks" "${package}/Contents/PlugIns"
 
 natron_binary="${package}/Contents/MacOS/Natron"
@@ -493,33 +549,8 @@ for mplib in ${MPLIBS}; do
     done
 done
 
-# qt4-mac@4.8.7_2 doesn't deploy plugins correctly. macdeployqt ${package} -verbose=2 gives:
-# Log: Deploying plugins from "/opt/local/libexec/qt4/Library/Frameworks/plugins" 
-# see https://trac.macports.org/ticket/49344
-if [ ! -d "${package}/Contents/PlugIns" ] && [ -d "${QTDIR}/share/plugins" ]; then
-    echo "Warning: Qt plugins not copied by macdeployqt, see https://trac.macports.org/ticket/49344. Copying them now."
-    mkdir -p "${package}/Contents/PlugIns/sqldrivers"
-    cp -r "${QTDIR}/share/plugins"/{graphicssystems,iconengines,imageformats} "${package}/Contents/PlugIns/"
-    #cp -r "${QTDIR}/share/plugins/sqldrivers/libqsqlite.dylib" "${package}/Contents/PlugIns/sqldrivers/"
-    for binary in "${package}/Contents/PlugIns"/*/*.dylib; do
-        if [ -f "${binary}" ]; then
-            chmod +w "${binary}"
-            for lib in libjpeg.8.dylib libmng.2.dylib libtiff.5.dylib libQGLViewer.2.dylib; do
-                install_name_tool -change "${SDK_HOME}/lib/${lib}" "@executable_path/../Frameworks/${lib}" "${binary}"
-            done
-            for f in "${qt_libs[@]}"; do
-                install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "${binary}"
-            done
-            if otool -L "${binary}" | grep -F "${SDK_HOME}"; then
-                echo "Error: MacPorts libraries remaining in ${binary}, please check"
-                exit 1
-            fi
-        fi
-    done
-fi
-# Now, because plugins were not installed (see see https://trac.macports.org/ticket/49344 ),
-# their dependencies were not installed either (e.g. QtSvg and QtXml for imageformats/libqsvg.dylib)
-# Besides, PySide may also load other Qt Frameworks. We have to make sure they are all present
+# The Qt frameworks that the Qt plug-ins need (e.g. QtDBus for platforms/libqcocoa.dylib), and
+# those that PySide may load: make sure they are all present
 echo "*** Installing Qt plugins dependencies"
 for qtlib in "${qt_libs[@]}"; do
     if [ ! -d "${package}/Contents/Frameworks/${qtlib}.framework" ] && [ -f "${qt_frameworks_dir}/${qtlib}.framework/Versions/${QT_VERSION_MAJOR}/${qtlib}" ]; then
@@ -540,11 +571,11 @@ for qtlib in "${qt_libs[@]}"; do
         for f in "${qt_libs[@]}"; do
             install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "${binary}"
         done
-        for lib in libcrypto.3.dylib libdbus-1.3.dylib libpng16.16.dylib libssl.3.dylib libz.1.dylib; do
+        for lib in libcrypto.4.dylib libdbus-1.3.dylib libpng16.16.dylib libssl.4.dylib libz.1.dylib; do
             install_name_tool -change "${SDK_HOME}/lib/${lib}" "@executable_path/../Frameworks/${lib}" "${binary}"
         done
-        for lib in libcrypto.3.dylib libssl.3.dylib; do
-            install_name_tool -change "${SDK_HOME}/libexec/openssl3/lib/${lib}" "@executable_path/../Frameworks/${lib}" "${binary}"
+        for lib in libcrypto.4.dylib libssl.4.dylib; do
+            install_name_tool -change "${SDK_HOME}/libexec/openssl4/lib/${lib}" "@executable_path/../Frameworks/${lib}" "${binary}"
         done
     fi
 done
@@ -1243,6 +1274,13 @@ if [ "${NATRON_LICENSE:-}" = "COMMERCIAL" ]; then
     echo "*** Checking that the COMMERCIAL app has no GPL component"
     "${CWD}"/check-commercial-bundle.sh "${package}"
 fi
+
+echo "*** Checking that nothing in the app links OpenSSL 3"
+"${CWD}"/check-openssl3.sh "${package}"
+
+# Nothing that the app ships may be past its VFX Reference Platform cap (G49: Python, Boost,
+# NumPy, OpenEXR, Imath, OpenColorIO), read from the names of its files
+python3 -I "${CWD}"/../vfx_caps.py package --platform macos "${package}"
 
 echo "*** Creating the disk image"
 # Make the dmg

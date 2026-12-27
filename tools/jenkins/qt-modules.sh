@@ -9,9 +9,13 @@
 # QtWidgets (typesystem_engine.xml, typesystem_natronGui.xml), and its startup imports qtpy.QtCore
 # and qtpy.QtGui (AppManager.cpp). libpyside2 links the QML engine, Qml (MacPorts and MSYS2: the
 # Linux SDK builds PySide2 without it). The platform plug-ins need DBus (macOS cocoa, Linux xcb and
-# ibus) and PrintSupport (macOS cocoa); the SVG image format and icon engine plug-ins need Svg
-# (Qt 6: SvgWidgets has QSvgWidget). Xml is for PySide's QtUiTools (loading .ui files from Python),
-# which imports PySide's QtXml; in Qt 6, UiTools is a shared library.
+# ibus) and PrintSupport (macOS cocoa). Xml is for PySide's QtUiTools (loading .ui files from
+# Python), which imports PySide's QtXml; in Qt 6, UiTools is a shared library. Natron doesn't use
+# Svg (no QtSvg include, no Qt::Svg link, its icons are PNG files): it is left out, with the SVG
+# image format and icon engine plug-ins and PySide's QtSvg (Qt 6: and SvgWidgets). So are the
+# plug-ins of the qtimageformats module (TIFF, WebP, ICNS, TGA, WBMP, JPEG 2000, MNG, HEIF), which
+# link only shipped modules (NATRON_QT_PLUGINS_LEFT_OUT): Natron reads images through its OpenFX
+# readers, not QImageReader, and qtbase's own PNG, JPEG, GIF and ICO support stays.
 #
 # Every other Qt module is left out, with the Qt plug-ins and the PySide modules that link it:
 # QtWebEngine (Chromium) and QtPdf (PDFium), Qt 3D, Qt Quick, Qt Multimedia, Qt Sql, the
@@ -20,17 +24,21 @@
 # PySide2.QtWebEngineWidgets) gets an ImportError.
 #
 # A Qt plug-in or a PySide module is shipped when every Qt library that it links is shipped
-# (natron_qt_shipped) and present: e.g. PySide2's QtNetwork, QtSvg, QtPrintSupport, QtXml,
-# QtUiTools and QtOpenGLFunctions, which link only modules of the list (Windows: not QtSvg, MSYS2's
-# qt5-svg is not installed). The QML debugging plug-ins (qmltooling) are left out too.
+# (natron_qt_shipped) and present: e.g. PySide2's QtNetwork, QtPrintSupport, QtXml, QtUiTools and
+# QtOpenGLFunctions, which link only modules of the list. The QML debugging plug-ins (qmltooling)
+# are left out too.
 #
-# The Linux SDK builds only the Qt 5 repositories that these modules come from: keep
-# QT5_REPOSITORIES in include/scripts/pkg/qt5.sh and the PySide2 modules in pkg/pyside2.sh in step
-# with this list (the SDK image has no copy of this file).
+# The Linux SDK builds only the Qt repositories that these modules come from (not qtsvg and
+# qtimageformats; its Qt 6, qtbase and qttools, has no Qml either, so its PySide6 has no
+# libpyside6qml); the macOS SDK has them, since MacPorts' py311-pyside2 depends on them (Qt 6:
+# qttools, for UiTools, depends on qtdeclarative, which needs them): keep QT5_REPOSITORIES and
+# QT6_REPOSITORIES in include/scripts/pkg/qt5.sh and pkg/qt6.sh, and the PySide modules in
+# pkg/pyside2.sh, pkg/pyside6.sh and tools/MacPorts/python/py-pyside6, in step with this list (the
+# SDK image has no copy of this file).
 
-NATRON_QT_MODULES=( Core Gui Widgets Network Concurrent DBus PrintSupport Svg Xml Qml )
+NATRON_QT_MODULES=( Core Gui Widgets Network Concurrent DBus PrintSupport Xml Qml )
 if [ "${QT_VERSION_MAJOR:-5}" -ge 6 ]; then
-    NATRON_QT_MODULES+=( OpenGL OpenGLWidgets SvgWidgets UiTools )
+    NATRON_QT_MODULES+=( OpenGL OpenGLWidgets UiTools )
 fi
 # The private libraries of the shipped platform plug-ins: libQt5XcbQpa, for the Linux xcb plug-in
 # and its GLX and EGL integrations. They have no PySide module.
@@ -38,6 +46,12 @@ NATRON_QT_HELPER_LIBS=( XcbQpa )
 # The Qt plug-in directories that are left out even though their plug-ins link only shipped
 # modules: the QML debugger connectors, which only act with -qmljsdebugger.
 NATRON_QT_PLUGIN_DIRS_LEFT_OUT=( qmltooling )
+# The Qt plug-ins that are left out even though they link only shipped modules (DIR/NAME, NAME
+# without "lib" and extension): those of the qtimageformats module (Qt 5 and 6; qjp2 and qmng are
+# Qt 5 only).
+NATRON_QT_PLUGINS_LEFT_OUT=( imageformats/qicns imageformats/qjp2 imageformats/qmacheif
+                             imageformats/qmacjp2 imageformats/qmng imageformats/qtga
+                             imageformats/qtiff imageformats/qwbmp imageformats/qwebp )
 
 # natron_qt_module_of NAME: set REPLY to the Qt module of the Qt library NAME (in the case of NAME),
 # or to "" if NAME is not a Qt library. NAME is a library name, with or without its directory:
@@ -89,6 +103,25 @@ natron_qt_plugin_dir_shipped() {
     d="${d##*/}"
     for m in "${NATRON_QT_PLUGIN_DIRS_LEFT_OUT[@]}"; do
         if [ "$d" = "$m" ]; then
+            return 1
+        fi
+    done
+    return 0
+}
+
+# natron_qt_plugin_shipped PLUGIN: succeed unless the Qt plug-in file PLUGIN (a path ending in
+# DIR/FILE: imageformats/libqtiff.dylib, imageformats/qtiff.dll) is left out by its directory
+# (NATRON_QT_PLUGIN_DIRS_LEFT_OUT) or by its name (NATRON_QT_PLUGINS_LEFT_OUT). It doesn't check
+# the libraries that it links (natron_qt_shipped).
+natron_qt_plugin_shipped() {
+    local dir name m
+    dir="${1%/*}"
+    natron_qt_plugin_dir_shipped "$dir" || return 1
+    name="${1##*/}"
+    name="${name#lib}"
+    name="${name%%.*}"
+    for m in "${NATRON_QT_PLUGINS_LEFT_OUT[@]}"; do
+        if [ "${dir##*/}/$name" = "$m" ]; then
             return 1
         fi
     done

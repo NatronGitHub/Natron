@@ -809,7 +809,7 @@ AppManagerPrivate::softwareOpenGLAdvice(const QString& natronDir)
 {
     const QString appName = QLatin1String(NATRON_APPLICATION_NAME);
     const QDir dir(natronDir);
-    // The software renderer is the DLLs of bin\mesa (opengl32.dll, and on ARM64 the libgallium_wgl.dll that it loads):
+    // The software renderer is the DLLs of bin\mesa (opengl32.dll and the libgallium_wgl.dll that it loads):
     // build-Windows-installer.sh bundles them in the portable tree, Setup.exe installs bin\mesa with the rest of bin, and
     // its "sgl" component, which copies them to bin, exists when they are there (Natron.iss).
     const QStringList dlls = QDir( dir.filePath( QLatin1String("bin/mesa") ) ).entryList(QStringList() << QLatin1String("*.dll"), QDir::Files, QDir::Name);

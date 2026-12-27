@@ -412,7 +412,7 @@ cp -pPR "${SDK_HOME}/qt${QT_VERSION_MAJOR}/plugins"/* "${TMP_PORTABLE_DIR}/bin/"
 for d in "${SDK_HOME}/qt${QT_VERSION_MAJOR}/plugins"/*/; do
     d="${TMP_PORTABLE_DIR}/bin/$(basename "$d")"
     for p in "$d"/*.so; do
-        if [ -f "$p" ] && { ! natron_qt_plugin_dir_shipped "$d" || ! qtLinkedOK "$p"; }; then
+        if [ -f "$p" ] && { ! natron_qt_plugin_shipped "$p" || ! qtLinkedOK "$p"; }; then
             echo "* Leaving out the Qt plug-in ${p#"${TMP_PORTABLE_DIR}/bin/"}"
             rm -f "$p"
         fi
@@ -704,6 +704,22 @@ for b in "${TMP_BINARIES_PATH}"/OFX/Plugins/GMIC*.ofx.bundle; do
 done
 # installPlugin skips a missing bundle: the package must have them all (#2281)
 "$CWD"/check-plugin-bundles.sh "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron"
+
+# Nothing that the package ships may be past its VFX Reference Platform cap (G49: Python, Boost,
+# NumPy, OpenEXR, Imath, OpenColorIO), read from the names of its files,
+# the plug-ins' Libraries included
+python3 -I "$CWD"/../vfx_caps.py package --platform linux "${TMP_PORTABLE_DIR}"
+
+# The SDK has OpenSSL 4. An SDK image updated from OpenSSL 3 keeps libssl.so.3 and libcrypto.so.3
+# for the tools not rebuilt yet; the package copies a library only when something it ships needs
+# it (ldd), so OpenSSL 3 here, in lib/ or in a plug-in's Libraries, means a binary that wasn't
+# rebuilt against OpenSSL 4.
+ossl3=$(find "${TMP_PORTABLE_DIR}" \( -name 'libssl.so.3*' -o -name 'libcrypto.so.3*' \) -print)
+if [ -n "$ossl3" ]; then
+    echo "Error: the package ships OpenSSL 3 (rebuild what needs it against OpenSSL 4):"
+    echo "$ossl3"
+    exit 1
+fi
 
 # Generate documentation
 bash "$CWD"/gen-natron-doc.sh

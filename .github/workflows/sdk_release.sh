@@ -65,10 +65,24 @@
 #       Exit status 0 if the newest archive of PREFIX on TAG has an <ID>-build-key.txt whose
 #       first line is KEY, printing "unchanged since <its upload date> (<KEY>): <ID> on TAG",
 #       else 1 (also when there is no such archive or key).
+#   sdk_release.sh keep NAME COMMIT
+#       Keep COMMIT, the commit that the directions to the source of the archive NAME name (its
+#       <NAME>.SOURCES.txt), reachable once the branch that built it is rebased or deleted: the
+#       lightweight tag sdk/NAME at COMMIT, made (REST API) unless it is there already. Fails,
+#       printing the commands that make it by hand, if it can't be made, or if sdk/NAME is at
+#       another commit. GitHub refuses (HTTP 403) a tag that GITHUB_TOKEN makes at a commit whose
+#       .github/workflows differ from the default branch's (see upload): GH_TOKEN then needs the
+#       workflows permission. An annotated tag counts as the commit it points to. NAME is a letter
+#       or digit, then letters, digits, ".", "_" and "-". The tag is never deleted (prune deletes assets only).
+#   sdk_release.sh keep-all TAG...
+#       keep for every <NAME>.SOURCES.txt asset of each release TAG, at the commit that ends its
+#       first line ("..., commit <sha>:", the SDKs' directions to their source): the tags of the
+#       archives published before keep existed. Fails if one fails, after trying all.
 #
 # For the tests (sdk_release_test.sh): SDK_RELEASE_ASSETS is a file of "<upload date> <name>"
 # lines used instead of the assets of TAG, SDK_RELEASE_NOW the current time (seconds since the
-# epoch), and SDK_RELEASE_FILES a directory that unchanged reads the key from instead of TAG.
+# epoch), and SDK_RELEASE_FILES a directory that unchanged and keep-all read the assets from
+# instead of TAG.
 set -euo pipefail
 
 # the defaults of prune -d and -K
@@ -215,6 +229,46 @@ archives() {
             for (k in files) { split(k, f, SUBSEP); if (!(k in sums) || !(k in data)) incomplete[f[1]] = 1 }
             for (id in prefix) print newest[id], id, (id in incomplete) ? "no" : "yes", prefix[id]
         }' | if [ "${ASSETS:-0}" = 1 ]; then cat; else sort -r; fi
+}
+
+# keep_tag NAME COMMIT: see keep in the usage above
+keep_tag() {
+    local name=$1 commit=$2 ref old
+    [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "Error: keep: '$name' is not an archive name (a letter or digit, then letters, digits, '.', '_' and '-')" >&2; return 1; }
+    [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "Error: keep $name: '$commit' is not a full commit sha" >&2; return 1; }
+    ref=tags/sdk/$name
+    old=$(tag_commit "$ref")
+    if [ -z "$old" ]; then
+        gh api -X POST "repos/{owner}/{repo}/git/refs" -f "ref=refs/$ref" -f "sha=$commit" > /dev/null || true
+        # (or another job made it meanwhile)
+        old=$(tag_commit "$ref")
+    fi
+    if [ "$old" = "$commit" ]; then
+        echo "the tag sdk/$name is at $commit"
+        return 0
+    fi
+    if [ -n "$old" ]; then
+        echo "Error: the tag sdk/$name is at $old, not $commit" >&2
+    else
+        echo "Error: cannot make the tag sdk/$name at $commit${GH_REPO:+ in $GH_REPO}, which keeps the source of $name reachable: make it by hand from a clone (with an account that may push workflow files), then run this again:" >&2
+        printf '  git fetch origin %s && git push origin %s:refs/tags/sdk/%s\n' "$commit" "$commit" "$name" >&2
+    fi
+    return 1
+}
+
+# tag_commit REF: the commit of the tag REF (tags/...), an annotated tag peeled ("" if there is
+# no such tag or it can't be read; the sha of what it points to if that is not a commit). On an
+# error, gh api prints the error's JSON body on stdout, not the --jq result: it is no answer.
+tag_commit() {
+    local obj type sha='' i
+    obj=$(gh api "repos/{owner}/{repo}/git/ref/$1" --jq '"\(.object.type) \(.object.sha)"' 2> /dev/null) || obj=''
+    for i in 1 2 3 4; do
+        read -r type sha <<< "$obj"
+        [ "$type" = tag ] || break
+        obj=$(gh api "repos/{owner}/{repo}/git/tags/$sha" --jq '"\(.object.type) \(.object.sha)"' 2> /dev/null) || obj=''
+    done
+    [[ ${sha:-} =~ ^[0-9a-f]{40}$ ]] || sha=''
+    echo "$sha"
 }
 
 if [ "${1:-}" = -R ]; then
@@ -437,6 +491,34 @@ unchanged)
     fi
     echo "$prefix on $tag: key ${old:-none}${id:+ (${id#"$prefix"})}, now $key"
     exit 1
+    ;;
+keep)
+    [ $# = 2 ] || usage
+    keep_tag "$1" "$2"
+    ;;
+keep-all)
+    [ $# -ge 1 ] || usage
+    failed=0
+    for tag in "$@"; do
+        list=$(assets "$tag") || { echo "Error: cannot read the assets of the release $tag" >&2; failed=1; continue; }
+        # (on fd 3: gh reads stdin)
+        while read -r a <&3; do
+            name=${a%.SOURCES.txt}
+            if [ -n "${SDK_RELEASE_FILES:-}" ]; then
+                first=$(head -1 "$SDK_RELEASE_FILES/$a" 2> /dev/null || true)
+            else
+                first=$(gh release download "$tag" -p "$a" -O - 2> /dev/null | head -1 || true)
+            fi
+            commit=$(sed -n -E 's/.*, commit ([0-9a-f]{40}):$/\1/p' <<< "$first")
+            if [ -z "$commit" ]; then
+                echo "Error: $tag: $a names no commit on its first line (\"..., commit <sha>:\"): ${first:-unreadable}" >&2
+                failed=1
+            elif ! keep_tag "$name" "$commit"; then
+                failed=1
+            fi
+        done 3< <(awk '$2 ~ /\.SOURCES\.txt$/ { print $2 }' <<< "$list")
+    done
+    exit "$failed"
     ;;
 *)
     usage ;;

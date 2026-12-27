@@ -1,0 +1,58 @@
+From e962c813e67ccb7fa3a9a18039a07bbf9fe172d8 Mon Sep 17 00:00:00 2001
+From: Alexey Pavlov <alexpux@gmail.com>
+Date: Mon, 1 Sep 2025 13:23:23 +0300
+Subject: [PATCH 083/N] Fix pragma warnings
+
+---
+ Modules/_winapi.c  | 4 ++++
+ Python/sysmodule.c | 4 ++++
+ 2 files changed, 8 insertions(+)
+
+diff --git a/Modules/_winapi.c b/Modules/_winapi.c
+index 32cf39c..d5b698e 100644
+--- a/Modules/_winapi.c
++++ b/Modules/_winapi.c
+@@ -1719,14 +1719,18 @@ _winapi_GetVersion_impl(PyObject *module)
+ /* Disable deprecation warnings about GetVersionEx as the result is
+    being passed straight through to the caller, who is responsible for
+    using it correctly. */
++#ifdef _MSC_VER
+ #pragma warning(push)
+ #pragma warning(disable:4996)
++#endif
+ 
+ {
+     return GetVersion();
+ }
+ 
++#ifdef _MSC_VER
+ #pragma warning(pop)
++#endif
+ 
+ /*[clinic input]
+ _winapi.MapViewOfFile -> LPVOID
+diff --git a/Python/sysmodule.c b/Python/sysmodule.c
+index 660e09b..67e0310 100644
+--- a/Python/sysmodule.c
++++ b/Python/sysmodule.c
+@@ -1745,8 +1745,10 @@ _sys_getwindowsversion_from_kernel32(void)
+ /* Disable deprecation warnings about GetVersionEx as the result is
+    being passed straight through to the caller, who is responsible for
+    using it correctly. */
++#ifdef _MSC_VER
+ #pragma warning(push)
+ #pragma warning(disable:4996)
++#endif
+ 
+ /*[clinic input]
+ sys.getwindowsversion
+@@ -1840,7 +1842,9 @@ sys_getwindowsversion_impl(PyObject *module)
+     return NULL;
+ }
+ 
++#ifdef _MSC_VER
+ #pragma warning(pop)
++#endif
+ 
+ /*[clinic input]
+ sys._enablelegacywindowsfsencoding

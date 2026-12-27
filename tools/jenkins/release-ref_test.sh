@@ -87,6 +87,20 @@ done
 check "sdk branch feature-x (no tree)" none "$(sdkb feature-x)"
 check "sdk branch of this checkout" "RB-$(treev "$top")" "$(sdkb feature-x "$top")"
 
+# the SDK flavour of a release branch: qt5 up to RB-2.6, qt6 after; none for anything else
+sdkf() { natron_sdk_flavour "$@" || echo none; }
+for t in "RB-2.6 qt5" "RB-2.5 qt5" "RB-1.9 qt5" "RB-2.7 qt6" "RB-2.10 qt6" "RB-3.0 qt6" "RB-2.6-fix none" "v2.6.0 none" "master none"; do
+    read -r b want <<< "$t"
+    check "sdk flavour $b" "$want" "$(sdkf "$b")"
+done
+check "sdk flavour (empty)" none "$(sdkf "")"
+# the pins branch of each flavour (qt5: the last qt5 branch; qt6: the first qt6 one), the inverse of natron_sdk_flavour on it
+for t in "qt5 RB-2.6" "qt6 RB-2.7" "qt7 none"; do
+    read -r f want <<< "$t"
+    check "flavour branch $f" "$want" "$(natron_flavour_branch "$f" || echo none)"
+    [ "$want" = none ] || check "flavour of the flavour branch $f" "$f" "$(natron_sdk_flavour "$want")"
+done
+
 # the release tags: "VERSION STATUS NUMBER", or "none" (not a release tag)
 release() { natron_release_tag "$1" || echo none; }
 check "release v2.6.0-rc1" "2.6.0-rc1 RC 1" "$(release v2.6.0-rc1)"

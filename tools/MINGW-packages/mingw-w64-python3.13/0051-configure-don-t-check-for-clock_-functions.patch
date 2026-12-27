@@ -1,0 +1,33 @@
+From cddcf3c0e108793316351f2be5fdc228c2c219b0 Mon Sep 17 00:00:00 2001
+From: Christoph Reiter <reiter.christoph@gmail.com>
+Date: Sun, 1 Aug 2021 18:35:17 +0200
+Subject: [PATCH 051/N] configure: don't check for clock_ functions
+
+They shouldn't be exposed on Windows and lead to winpthread being linked in
+---
+ configure.ac | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/configure.ac b/configure.ac
+index 67667f0..9946707 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -5848,6 +5848,9 @@ AC_CHECK_FUNCS([setpgrp],
+ # check for namespace functions
+ AC_CHECK_FUNCS([setns unshare])
+ 
++case $host in
++  *-*-mingw*) ;;
++  *)
+ AC_CHECK_FUNCS([clock_gettime], [], [
+     AC_CHECK_LIB([rt], [clock_gettime], [
+         LIBS="$LIBS -lrt"
+@@ -5874,6 +5877,8 @@ then
+       ])
+   ])
+ fi
++  ;;
++esac
+ 
+ # On Android before API level 23, clock_nanosleep returns the wrong value when
+ # interrupted by a signal (https://issuetracker.google.com/issues/216495770).

@@ -3,10 +3,10 @@
 # Install glib
 # see http://www.linuxfromscratch.org/blfs/view/svn/general/glib2.html
 # We explicitly disable SElinux, see https://github.com/NatronGitHub/Natron/issues/265
-GLIB_VERSION=2.88.3 # requires meson, but also a recent version of binutils
+GLIB_VERSION=2.88.4 # requires meson, but also a recent version of binutils
 GLIB_VERSION_SHORT=${GLIB_VERSION%.*}
 GLIB_TAR="glib-${GLIB_VERSION}.tar.xz"
-GLIB_SHA256=ab24d24e698dfa1e408b7bcdb508f4aafc906185a8b8ce72fdf79bbbdc9b383b
+GLIB_SHA256=25fd169f3b2f91fe2391ad297883ce0fcf30c69fc789ffd1c9672d1332b1c5a8
 GLIB_SITE="https://download.gnome.org/sources/glib/${GLIB_VERSION_SHORT}"
 if download_step; then
     download "$GLIB_SITE" "$GLIB_TAR" "$GLIB_SHA256"

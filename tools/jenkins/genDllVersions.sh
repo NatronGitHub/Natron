@@ -173,7 +173,7 @@ NEVER_BUNDLED="opengl32.dll glu32.dll libgallium_wgl.dll vulkan-1.dll d3dcompile
 # patterns, lower case), as in the hand-written lists of Natron 2.5. Whatever else a plug-in needs
 # goes to bin/, as do these if anything in bin/ needs them too.
 # shellcheck disable=SC2034 # (used through a nameref, plugin_dlls)
-ARENA_PRIVATE_DLLS=('libcdr-*.dll' 'libpoppler-*.dll' 'librevenge-*.dll' 'libzip*.dll' 'libmad-*.dll' 'libsox-*.dll')
+ARENA_PRIVATE_DLLS=('libcdr-*.dll' 'libpoppler-*.dll' 'librevenge-*.dll' 'libzip*.dll' 'libmad-*.dll' 'libsox_ng-*.dll')
 # shellcheck disable=SC2034 # (used through a nameref, plugin_dlls)
 GMIC_PRIVATE_DLLS=('libcurl-*.dll')
 
@@ -325,6 +325,12 @@ scan_deps() {
         case "$name" in
             api-ms-win-*|ext-ms-*) continue ;; # API sets, resolved by Windows
         esac
+        # A NEVER_BUNDLED DLL (not indexed) is the system's at run time, wherever ntldd found it: an
+        # MSYS2 package (mesa, vulkan-loader) may have put a copy in $MINGW_PREFIX/bin, the directory
+        # of ntldd.exe, which ntldd searches before the system directories.
+        case " $NEVER_BUNDLED " in
+            *" $name "*) continue ;;
+        esac
         path="${line#* => }"
         if [ "$path" = "not found" ]; then
             missing="$missing$name"$'\n'
@@ -440,8 +446,7 @@ runtime_qt_root() { # runtime_qt_root <file> <its QT_LEFT_OUT entry>
             names+=("$d")
         fi
     done <<< "${DEPS[$1]}"
-    # A missing Qt import, even of a listed module (e.g. Qt5Svg.dll: MSYS2's qt5-svg is not
-    # installed), leaves the module out: it could not load.
+    # A missing Qt import, even of a listed module, leaves the module out: it could not load.
     while IFS= read -r d; do
         natron_qt_module_of "$d"
         if [ -n "$d" ] && [ -n "$REPLY" ]; then
@@ -461,10 +466,10 @@ for m in "$SDK_HOME"/bin/Qt"${QT_VERSION_MAJOR}"*.dll; do
     fi
 done
 for m in "$QT_PLUGINS_DIR"/*/*.dll; do
-    if natron_qt_plugin_dir_shipped "$(dirname "$m")"; then
+    if natron_qt_plugin_shipped "$m"; then
         runtime_qt_root "$m" "${m#"$QT_PLUGINS_DIR"/}"
     else
-        QT_LEFT_OUT+=("${m#"$QT_PLUGINS_DIR"/}") # (e.g. qmltooling)
+        QT_LEFT_OUT+=("${m#"$QT_PLUGINS_DIR"/}") # (e.g. qmltooling, imageformats/qtiff.dll)
     fi
 done
 for m in "$PY_LIBDIR"/lib-dynload/*.pyd "$PY_LIBDIR"/site-packages/shiboken"${PYSIDE_MAJOR}"/*.pyd; do

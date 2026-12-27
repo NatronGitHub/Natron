@@ -1,0 +1,77 @@
+From 950333b57f58822ab63221e4b22d3f417b8f27f0 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=D0=90=D0=BB=D0=B5=D0=BA=D1=81=D0=B5=D0=B9?=
+ <alexey.pawlow@gmail.com>
+Date: Thu, 17 Jun 2021 18:51:38 +0530
+Subject: [PATCH 020/N] sysconfig: treat MINGW builds as POSIX builds
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-authored-by: Алексей <alexey.pawlow@gmail.com>
+Co-authored-by: Naveen M K <naveen521kk@gmail.com>
+---
+ Lib/sysconfig/__init__.py | 14 +++++++-------
+ 1 file changed, 7 insertions(+), 7 deletions(-)
+
+diff --git a/Lib/sysconfig/__init__.py b/Lib/sysconfig/__init__.py
+index 43edebc..de3422f 100644
+--- a/Lib/sysconfig/__init__.py
++++ b/Lib/sysconfig/__init__.py
+@@ -101,7 +101,7 @@
+     }
+ 
+ # For the OS-native venv scheme, we essentially provide an alias:
+-if os.name == 'nt':
++if os.name == 'nt' and not sys._is_mingw:
+     _INSTALL_SCHEMES['venv'] = _INSTALL_SCHEMES['nt_venv']
+ else:
+     _INSTALL_SCHEMES['venv'] = _INSTALL_SCHEMES['posix_venv']
+@@ -123,7 +123,7 @@ def _getuserbase():
+     def joinuser(*args):
+         return os.path.expanduser(os.path.join(*args))
+ 
+-    if os.name == "nt":
++    if os.name == "nt" and not sys._is_mingw:
+         base = os.environ.get("APPDATA") or "~"
+         return joinuser(base,  _get_implementation())
+ 
+@@ -285,7 +285,7 @@ def _expand_vars(scheme, vars):
+ 
+ 
+ def _get_preferred_schemes():
+-    if os.name == 'nt':
++    if os.name == 'nt' and not sys._is_mingw:
+         return {
+             'prefix': 'nt',
+             'home': 'posix_home',
+@@ -426,7 +426,7 @@ def parse_config_h(fp, vars=None):
+ def get_config_h_filename():
+     """Return the path of pyconfig.h."""
+     if _PYTHON_BUILD:
+-        if os.name == "nt":
++        if os.name == "nt" and not sys._is_mingw:
+             inc_dir = os.path.dirname(sys._base_executable)
+         else:
+             inc_dir = _PROJECT_BASE
+@@ -496,10 +496,10 @@ def _init_config_vars():
+     except AttributeError:
+         _CONFIG_VARS['py_version_nodot_plat'] = ''
+ 
+-    if os.name == 'nt':
++    if os.name == 'nt' and not sys._is_mingw:
+         _init_non_posix(_CONFIG_VARS)
+         _CONFIG_VARS['VPATH'] = sys._vpath
+-    if os.name == 'posix':
++    if os.name == 'posix' or sys._is_mingw:
+         _init_posix(_CONFIG_VARS)
+     if _HAS_USER_BASE:
+         # Setting 'userbase' is done below the call to the
+@@ -512,7 +512,7 @@ def _init_config_vars():
+ 
+     # Always convert srcdir to an absolute path
+     srcdir = _CONFIG_VARS.get('srcdir', _PROJECT_BASE)
+-    if os.name == 'posix':
++    if os.name == 'posix' or sys._is_mingw:
+         if _PYTHON_BUILD:
+             # If srcdir is a relative path (typically '.' or '..')
+             # then it should be interpreted relative to the directory

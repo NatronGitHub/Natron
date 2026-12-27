@@ -2,11 +2,11 @@
 
 # Install libjpeg-turbo
 # see http://www.linuxfromscratch.org/blfs/view/svn/general/libjpeg.html
-LIBJPEGTURBO_VERSION=3.2.1
+LIBJPEGTURBO_VERSION=3.2.2
 LIBJPEGTURBO_VERSION_MAJOR=3 # ${LIBJPEGTURBO_VERSION%.*.*} # works for 2.1.5, not for 2.1.5.1
 
 LIBJPEGTURBO_TAR="libjpeg-turbo-${LIBJPEGTURBO_VERSION}.tar.gz"
-LIBJPEGTURBO_SHA256=c27ad72a68da151177929aa969ae773a2da5ac2af9ce946079314fdac8cece7f
+LIBJPEGTURBO_SHA256=6d47c2b56790451c118a7a5d6a905c7a0f0ca51ba7adeaf5321f576d95ed385a
 LIBJPEGTURBO_SITE="https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/${LIBJPEGTURBO_VERSION}"
 if download_step; then
     download "$LIBJPEGTURBO_SITE" "$LIBJPEGTURBO_TAR" "$LIBJPEGTURBO_SHA256"

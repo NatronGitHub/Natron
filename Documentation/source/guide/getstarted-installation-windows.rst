@@ -180,11 +180,13 @@ Software OpenGL
 
 If your graphics driver doesn't provide the OpenGL features that Natron needs,
 use the software OpenGL renderer that comes with Natron. It is much slower
-than a graphics card. Only the x86-64 builds include it: the Windows on Arm
-(ARM64) builds do not have a software renderer yet.
+than a graphics card.
 
 - If you installed Natron: run ``Setup.exe`` again and select the *OpenGL
   Software Renderer (FOR LEGACY HARDWARE ONLY)* component. To use the graphics
   card again, run it again without that component.
-- With the portable zip: copy ``bin\mesa\opengl32.dll`` to ``bin\`` in the
-  Natron folder. To use the graphics card again, delete ``bin\opengl32.dll``.
+- With the portable zip: copy the DLLs of ``bin\mesa\``, ``opengl32.dll``
+  and ``libgallium_wgl.dll``, to ``bin\`` in the Natron folder. To use the
+  graphics card again, delete them from ``bin\``.
+
+This renderer runs on the CPU (Mesa's llvmpipe).

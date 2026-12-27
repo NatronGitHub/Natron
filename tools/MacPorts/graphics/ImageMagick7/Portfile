@@ -20,13 +20,13 @@ legacysupport.newest_darwin_requires_legacy 10
 # Imagick will run but may behave surprisingly in Unknown on line 0.
 
 name                ImageMagick7
-github.setup        ImageMagick ImageMagick 7.1.2-37
+github.setup        ImageMagick ImageMagick 7.1.2-38
 github.tarball_from releases
 revision            0
 use_xz              yes
-checksums           rmd160  5a7517f6d92ca47e89cdd3cac8976ec475b56e6c \
-                    sha256  c90991757eaff744e6a03be56a6ecbce5d72447f009b1e2e742edaabfab4137f \
-                    size    10368160
+checksums           rmd160  c8df2ca997381ac39a696973aadc7993922fd65f \
+                    sha256  5e0a1e8bee1cf891e543e79c14e2f5debd44a40fe6badf6ae4471fdb20581038 \
+                    size    10448444
 
 categories          graphics devel
 maintainers         nomaintainer
@@ -195,6 +195,10 @@ variant natron conflicts x11 openexr requires q32 hdri description {Natron versi
     depends_run-delete      port:jxrlib port:libbpg port:urw-fonts port:xdg-utils
 
     post-destroot {
+        # the ImageMagick License, section 4(d), requires the NOTICE file with every
+        # redistribution (Natron's macOS SDK archive): next to LICENSE.md, the only
+        # licence file that make install puts in the documentation directory
+        xinstall -m 0644 ${worksrcpath}/NOTICE ${destroot}${prefix}/lib/ImageMagick7/share/doc/ImageMagick-7/
         if {${configure.cxx_stdlib} eq "libc++"} {
             # The pkg-config files contain -lgomp instead of -L/opt/local/lib/libomp -lomp
             foreach f [glob -directory ${destroot}${prefix}/lib/ImageMagick7/lib/pkgconfig Magick*pc ImageMagick*pc] {

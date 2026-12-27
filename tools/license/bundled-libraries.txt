@@ -16,8 +16,13 @@
 ^libomp|^libc\+\+|^libunwind                                       ; LLVM runtimes ; LICENSE-LLVM.txt
 ^libmd4c                                                           ; md4c ; LICENSE-md4c.txt
 
+# The software OpenGL renderer of the Windows packages, in bin/mesa: osmesa-install's Mesa WGL build,
+# with LLVM (and on x86_64 winpthreads) linked statically (its own licence files are also in
+# docs/licenses/mesa-wgl)
+^opengl32\.dll$|^libgallium_wgl\.dll$                               ; Mesa software OpenGL renderer ; LICENSE-Mesa.txt LICENSE-LLVM.txt
+
 # openfx-io
-^libOpenImageIO                                                    ; OpenImageIO ; LICENSE-OpenImageIO.txt
+^libOpenImageIO                                                    ; OpenImageIO ; LICENSE-OpenImageIO.txt LICENSE-OpenImageIO-THIRD-PARTY.txt
 ^libOpenColorIO|^libyaml-cpp|^libpystring|^libminizip-ng           ; OpenColorIO ; LICENSE-OpenColorIO.txt
 ^(lib)?(avcodec|avdevice|avfilter|avformat|avutil|swresample|swscale|postproc)[.-] ; FFmpeg ; LICENSE-GPL-2.0.txt LICENSE-LGPL-2.1.txt
 ^libSeExpr                                                         ; SeExpr ; LICENSE-SeExpr.txt LICENSE-Apache-2.0.txt
@@ -66,13 +71,13 @@
 ^libcryptopp                                                       ; Crypto++ ; LICENSE-Boost.txt
 
 # openfx-arena
-^libMagick                                                         ; ImageMagick ; LICENSE-ImageMagick.txt
+^libMagick                                                         ; ImageMagick ; LICENSE-ImageMagick.txt LICENSE-ImageMagick-NOTICE.txt
 ^libfontconfig                                                     ; fontconfig ; LICENSE-fontconfig.txt
 ^libpango                                                          ; Pango ; LICENSE-LGPL-2.1.txt
 ^libfribidi                                                        ; FriBidi ; LICENSE-LGPL-2.1.txt
 ^lib(thai|datrie)                                                  ; libthai ; LICENSE-LGPL-2.1.txt
 ^liblcms2                                                          ; Little CMS ; LICENSE-Little-CMS.txt
-^librsvg                                                           ; librsvg ; LICENSE-LGPL-2.1.txt
+^librsvg                                                           ; librsvg ; LICENSE-LGPL-2.1.txt LICENSE-librsvg-crates.txt LICENSE-MPL-2.0.txt LICENSE-Apache-2.0.txt
 ^libzip[.-]|^libzip\.dll$                                          ; libzip ; LICENSE-libzip.txt
 ^librevenge                                                        ; librevenge ; LICENSE-MPL-2.0.txt
 ^libcdr                                                            ; libcdr ; LICENSE-MPL-2.0.txt
@@ -91,7 +96,7 @@
 ^libgpgme                                                          ; GPGME ; LICENSE-LGPL-2.1.txt
 ^libassuan                                                         ; libassuan ; LICENSE-LGPL-2.1.txt
 ^libgpg-error                                                      ; libgpg-error ; LICENSE-LGPL-2.1.txt
-^libsox                                                            ; SoX ; LICENSE-LGPL-2.1.txt LICENSE-GPL-2.0.txt
+^libsox                                                            ; sox_ng ; LICENSE-LGPL-2.1.txt LICENSE-GPL-2.0.txt
 ^libsndfile                                                        ; libsndfile ; LICENSE-LGPL-2.1.txt
 ^libFLAC                                                           ; FLAC ; LICENSE-FLAC.txt
 ^libmpg123                                                         ; mpg123 ; LICENSE-LGPL-2.1.txt LICENSE-GPL-3.0.txt
@@ -99,20 +104,13 @@
 ^libid3tag                                                         ; libid3tag ; LICENSE-GPL-2.0.txt
 ^libtwolame                                                        ; TwoLAME ; LICENSE-LGPL-2.1.txt
 ^libwavpack                                                        ; WavPack ; LICENSE-WavPack.txt
-^libopusfile                                                       ; opusfile ; LICENSE-opusfile.txt
 ^libgsm                                                            ; libgsm ; LICENSE-libgsm.txt
-^libmagic                                                          ; file ; LICENSE-file.txt
-^libltdl                                                           ; libltdl ; LICENSE-LGPL-2.1.txt
-^libopencore-amr                                                   ; opencore-amr ; LICENSE-Apache-2.0.txt LICENSE-opencore-amr.txt
-^libvo-amrwbenc                                                    ; vo-amrwbenc ; LICENSE-Apache-2.0.txt LICENSE-vo-amrwbenc.txt
-^libao-                                                            ; libao ; LICENSE-GPL-2.0.txt
 
 # Indirect dependencies
 ^libfreetype                                                       ; FreeType ; LICENSE-FreeType.txt
 ^libexpat                                                          ; Expat ; LICENSE-expat.txt
 ^libpixman                                                         ; Pixman ; LICENSE-Pixman.txt
-^libmng                                                            ; libmng ; LICENSE-libmng.txt
-^lib(ssl|crypto)[.-]                                               ; OpenSSL 3 ; LICENSE-OpenSSL.txt
+^lib(ssl|crypto)[.-]                                               ; OpenSSL 4 ; LICENSE-OpenSSL.txt
 ^libgdk_pixbuf                                                     ; gdk_pixbuf ; LICENSE-LGPL-2.1.txt
 ^lib(glib|gio|gmodule|gobject|gthread)-2                           ; GLib ; LICENSE-LGPL-2.1.txt
 ^libharfbuzz                                                       ; HarfBuzz ; LICENSE-HarfBuzz.txt

@@ -3,9 +3,13 @@ name: macOS SDK
 # The only workflow that builds or updates the macOS MacPorts SDKs (Natron's builds use the SDK
 # that tools/sdk-pins.txt pins, and never update it: macos_dmg.yml, ci.yml; the plug-in
 # repositories take SDKs of the macos-sdk release).
-# For each architecture: the SDK (macos_sdk_stages.yml, which chains the stages of macos_sdk.yml),
-# then a DMG built with it and Natron-Tests on that DMG (macos_dmg.yml), then the line of
-# tools/sdk-pins.txt that pins it for the branch (macos_sdk.sh branch; the job summary).
+# For each architecture: the SDK of the flavour (input flavour: qt5, Qt 5.15 + PySide2 + Python
+# 3.11, RB-2.6's; qt6, Qt 6.12 + PySide6 + Python 3.13, RB-2.7's; branch, the default, the flavour
+# of the branch: macos_sdk.sh flavour; macos_sdk_stages.yml, which chains the stages of
+# macos_sdk.yml), then, when it is the branch's flavour, a DMG built with it and Natron-Tests on
+# that DMG (macos_dmg.yml: a qt6 SDK built on RB-2.6 has none, Natron's Qt 6 builds being on
+# RB-2.7), then the line of tools/sdk-pins.txt that pins it (macos_sdk.sh branch: the branch's,
+# or, for the other flavour, the flavour's branch; the job summary).
 #
 # - By hand: after a change of what defines the SDK (tools/MacPorts, provision.sh, ...: the
 #   builds then fail, the pin being stale), on the branch of that change, which then commits the
@@ -13,13 +17,15 @@ name: macOS SDK
 #   asset of the macos-sdk release, e.g. an SDK made before the pins); mode scratch rebuilds it
 #   (about 8.5 hours on Intel, 3.6 on arm64), also the way out of an update that fails
 #   (Documentation/source/maintainers/github-builds.rst, "Recovering the macOS SDK").
-# - Monthly (refresh), on RB-2.6: an update of the pinned SDKs against the current MacPorts ports
-#   tree; when both DMGs and their tests pass, it opens a draft pull request that bumps the pins,
+# - Monthly (refresh), on RB-2.6: an update of the pinned qt5 SDKs against the current MacPorts ports
+#   tree (the qt6 SDKs are updated by hand, flavour qt6, on RB-2.7 or RB-2.6); when both DMGs and
+#   their tests pass, it opens a draft pull request that bumps the pins,
 #   whose evidence is this run (a pull request that a workflow opens starts no workflow runs;
 #   marking it ready runs the CI that the merge queue requires).
 # - On a push to RB-2.6 or RB-2.7 that changes tools/sdk-pins.txt (publish): the SDKs that the
-#   branch's lines pin and that are still artifacts are copied to the macos-sdk release (never
-#   rebuilt), where the later builds, the plug-in repositories and the retention rule
+#   branch's lines pin, and on RB-2.6 the qt6 lines of every branch (as linux_sdk.yml), that are
+#   still artifacts are copied to the macos-sdk release (never rebuilt), after the tag sdk/<id>
+#   at the commit that built each (sdk_release.sh keep, as linux_sdk.yml), where the later builds, the plug-in repositories and the retention rule
 #   (sdk_release.sh prune: 30 days, the two newest of each architecture, and every SDK that a line
 #   of tools/sdk-pins.txt, of any branch, or a v* release tag pins) find them.
 on:
@@ -30,6 +36,11 @@ on:
         type: choice
         options: [both, x86_64, arm64]
         default: both
+      flavour:
+        description: 'branch (the flavour of pins_branch, else of the branch), qt5 (Qt 5.15, PySide2, Python 3.11: RB-2.6) or qt6 (Qt 6.12, PySide6, Python 3.13: RB-2.7; no DMG on RB-2.6)'
+        type: choice
+        options: [branch, qt5, qt6]
+        default: branch
       mode:
         description: 'update (the pinned SDK, or from) or scratch'
         type: choice
@@ -44,7 +55,7 @@ on:
         required: false
         default: ''
       pins_branch:
-        description: 'The branch of the printed pin lines (default: macos_sdk.sh branch, the RB-X.Y of this branch or of its Global/Macros.h), e.g. RB-2.7 on a branch made from the forward merge of RB-2.6 into RB-2.7'
+        description: 'The branch of the printed pin lines (default: macos_sdk.sh branch, the RB-X.Y of this branch or of its Global/Macros.h), e.g. RB-2.7 on a branch made from the forward merge of RB-2.6 into RB-2.7; with flavour branch, also the flavour'
         required: false
         default: ''
       natron_tests_ref:
@@ -67,8 +78,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ inputs.flavour || 'branch' }}-${{ inputs.pins_branch }}
   cancel-in-progress: false
+
+# macos_sdk.sh's flavour: the one given, else the branch's (empty: macos_sdk.sh flavour; the
+# scheduled refresh, on RB-2.6: qt5), which the plan job resolves for the other jobs (the publish
+# of a push loops over both)
+env:
+  SDK_FLAVOUR: ${{ inputs.flavour != 'branch' && inputs.flavour || '' }}
 
 jobs:
   plan:
@@ -81,7 +98,18 @@ jobs:
       refresh: ${{ steps.plan.outputs.refresh }}
       from_x86_64: ${{ steps.plan.outputs.from_x86_64 }}
       from_arm64: ${{ steps.plan.outputs.from_arm64 }}
+      flavour: ${{ steps.plan.outputs.flavour }}
+      dmg: ${{ steps.plan.outputs.dmg }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows/macos_sdk.sh
+            .github/workflows/macos_sdk_definition.sh
+            tools/jenkins/release-ref.sh
+            Global/Macros.h
+          sparse-checkout-cone-mode: false
       - id: plan
         env:
           EVENT: ${{ github.event_name }}
@@ -89,6 +117,8 @@ jobs:
           MODE: ${{ inputs.mode }}
           FROM_X86_64: ${{ inputs.from_x86_64 }}
           FROM_ARM64: ${{ inputs.from_arm64 }}
+          # (with flavour branch, the flavour of pins_branch when it is given)
+          SDK_BRANCH: ${{ inputs.pins_branch }}
         run: |
           x86_64=false arm64=false mode=update refresh=false from_x86_64=$FROM_X86_64 from_arm64=$FROM_ARM64
           case $EVENT in
@@ -103,9 +133,14 @@ jobs:
                 echo "not the first Wednesday of the month: no refresh"
               fi ;;
           esac
-          echo "x86_64 $x86_64, arm64 $arm64, mode $mode, refresh $refresh, from ${from_x86_64:-pinned} ${from_arm64:-pinned}"
+          # the flavour, and a DMG only with the flavour of this checkout's branch, the one that
+          # macos_dmg.yml takes (without pins_branch)
+          flavour=$(.github/workflows/macos_sdk.sh flavour)
+          dmg=false
+          [ "$flavour" != "$(SDK_BRANCH='' SDK_FLAVOUR='' .github/workflows/macos_sdk.sh flavour)" ] || dmg=true
+          echo "flavour $flavour (DMG $dmg), x86_64 $x86_64, arm64 $arm64, mode $mode, refresh $refresh, from ${from_x86_64:-pinned} ${from_arm64:-pinned}"
           { echo "x86_64=$x86_64"; echo "arm64=$arm64"; echo "mode=$mode"; echo "refresh=$refresh"
-            echo "from_x86_64=$from_x86_64"; echo "from_arm64=$from_arm64"; } >> "$GITHUB_OUTPUT"
+            echo "from_x86_64=$from_x86_64"; echo "from_arm64=$from_arm64"; echo "flavour=$flavour"; echo "dmg=$dmg"; } >> "$GITHUB_OUTPUT"
 
   sdk_x86_64:
     needs: plan
@@ -116,6 +151,8 @@ jobs:
       actions: read
     with:
       arch: x86_64
+      flavour: ${{ needs.plan.outputs.flavour }}
+      pins_branch: ${{ inputs.pins_branch }}
       runner: macos-15-intel
       mode: ${{ needs.plan.outputs.mode }}
       from: ${{ needs.plan.outputs.from_x86_64 }}
@@ -128,14 +165,18 @@ jobs:
       actions: read
     with:
       arch: arm64
+      flavour: ${{ needs.plan.outputs.flavour }}
+      pins_branch: ${{ inputs.pins_branch }}
       runner: macos-15
       mode: ${{ needs.plan.outputs.mode }}
       from: ${{ needs.plan.outputs.from_arm64 }}
 
-  # a DMG with each new SDK, and Natron-Tests on it (the evidence of its pin)
+  # a DMG with each new SDK of the branch's flavour, and Natron-Tests on it (the evidence of its
+  # pin; a qt6 SDK built on RB-2.6 has its python_qt step, which imports PySide6, and RB-2.7's
+  # builds)
   dmg_x86_64:
-    needs: sdk_x86_64
-    if: ${{ !cancelled() && needs.sdk_x86_64.outputs.sdk != '' }}
+    needs: [plan, sdk_x86_64]
+    if: ${{ !cancelled() && needs.sdk_x86_64.outputs.sdk != '' && needs.plan.outputs.dmg == 'true' }}
     uses: ./.github/workflows/macos_dmg.yml
     permissions:
       contents: read
@@ -150,8 +191,8 @@ jobs:
       sdk_sha256: ${{ needs.sdk_x86_64.outputs.sdk_sha256 }}
       natron_tests_ref: ${{ inputs.natron_tests_ref || 'master' }}
   dmg_arm64:
-    needs: sdk_arm64
-    if: ${{ !cancelled() && needs.sdk_arm64.outputs.sdk != '' }}
+    needs: [plan, sdk_arm64]
+    if: ${{ !cancelled() && needs.sdk_arm64.outputs.sdk != '' && needs.plan.outputs.dmg == 'true' }}
     uses: ./.github/workflows/macos_dmg.yml
     permissions:
       contents: read
@@ -173,8 +214,9 @@ jobs:
     env:
       X86_64: ${{ needs.sdk_x86_64.outputs.sdk }} ${{ needs.sdk_x86_64.outputs.sdk_sha256 }}
       ARM64: ${{ needs.sdk_arm64.outputs.sdk }} ${{ needs.sdk_arm64.outputs.sdk_sha256 }}
-      X86_64_OK: ${{ needs.dmg_x86_64.result == 'success' }}
-      ARM64_OK: ${{ needs.dmg_arm64.result == 'success' }}
+      X86_64_OK: ${{ needs.dmg_x86_64.result }}
+      ARM64_OK: ${{ needs.dmg_arm64.result }}
+      SDK_FLAVOUR: ${{ needs.plan.outputs.flavour }}
       SDK_BRANCH: ${{ inputs.pins_branch }}
     steps:
       - uses: actions/checkout@v7
@@ -189,17 +231,19 @@ jobs:
       - name: The pin lines
         run: |
           # the branch of the lines (macos_sdk.sh branch: RB-2.6 on a branch made from RB-2.6)
-          branch=$(.github/workflows/macos_sdk.sh branch)
+          tool=.github/workflows/macos_sdk.sh
+          branch=$("$tool" branch)
           {
             echo "### tools/sdk-pins.txt"
             echo
-            echo "The lines that pin the SDKs of this run for $branch (each with its DMG and Natron-Tests result):"
+            echo "The lines that pin the $SDK_FLAVOUR SDKs of this run for $branch (each with its DMG and Natron-Tests result):"
             echo
             echo '```'
-            [ "$X86_64" = " " ] || echo "$branch macos-x86_64 $X86_64"
-            [ "$ARM64" = " " ] || echo "$branch macos-arm64 $ARM64"
+            [ "$X86_64" = " " ] || echo "$branch $("$tool" platform x86_64) $X86_64"
+            [ "$ARM64" = " " ] || echo "$branch $("$tool" platform arm64) $ARM64"
             echo '```'
             echo
+            # (skipped: an SDK of the other flavour, which has no DMG on this branch)
             echo "DMG and tests: x86_64 $X86_64_OK, arm64 $ARM64_OK"
           } >> "$GITHUB_STEP_SUMMARY"
           cat "$GITHUB_STEP_SUMMARY"
@@ -270,6 +314,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Publish the pinned SDKs
+        env:
+          # (optional: a token that may push workflow files, for the tag sdk/<id>; see keep below)
+          SDK_TAG_TOKEN: ${{ secrets.SDK_TAG_TOKEN }}
         run: |
           tool=.github/workflows/macos_sdk.sh
           release=.github/workflows/sdk_release.sh
@@ -277,49 +324,74 @@ jobs:
           assets=$(gh release view macos-sdk --json assets --jq '.assets[].name' 2> /dev/null || true)
           # complete on the release: its .sha256 is uploaded last (sdk_release.sh upload)
           have() { grep -qxF -- "$1.sha256" <<< "$assets"; }
-          # the lines of this branch (none yet: nothing to publish)
-          branch=$("$tool" branch)
-          for arch in x86_64 arm64; do
-            if ! awk -v b="$branch" -v p="macos-$arch" '$1 == b && $2 == p {f = 1} END {exit !f}' tools/sdk-pins.txt; then
-              echo "::notice::tools/sdk-pins.txt has no $branch macos-$arch line: nothing to publish"
-              continue
-            fi
-            # (any: a stale pin is still published)
-            line=$("$tool" pin "$arch" any)
-            read -r id sum <<< "$line"
-            run=${id##*-}
-            # the full archive first: the builds' archive, uploaded after it, is then the newest
-            # asset of the architecture for the plug-in repositories that take the newest one (and
-            # where, which looks for <id>.tar.zst.sha256, says "release" only once it is up)
-            if have "$id-full.tar.zst"; then
-              echo "$id-full: already on the macos-sdk release"
+          # keep ID: the commit that built the SDK ID (its sdk-sources/SOURCES.txt, from either
+          # artifact), often on a pull request's branch: the tag sdk/ID keeps it reachable once
+          # that branch is rebased or deleted, before anything is published (sdk_release.sh keep;
+          # GITHUB_TOKEN may not make a tag at a commit whose workflows differ from the default
+          # branch's: SDK_TAG_TOKEN)
+          keep() {
+            local commit
+            commit=$(sed -n -E '1s/.*, commit ([0-9a-f]{40}):$/\1/p' "$d/sdk-sources/SOURCES.txt" 2> /dev/null || true)
+            [ -n "$commit" ] || { echo "::error::the artifact of $1 names no commit on the first line of its sdk-sources/SOURCES.txt (macos_sdk.sh sources): the SDK is not published without it"; exit 1; }
+            GH_TOKEN=${SDK_TAG_TOKEN:-$GH_TOKEN} "$release" keep "$1" "$commit"
+          }
+          # the lines of each flavour (none yet: nothing to publish): qt5, this branch's
+          # (macos_sdk.sh branch: RB-2.6's); qt6, those of every branch (RB-2.7's Qt 6 builds), as
+          # linux_sdk.yml, so that a push to RB-2.6 publishes them before the forward merge
+          for flavour in qt5 qt6; do
+            export SDK_FLAVOUR=$flavour
+            if [ "$flavour" = qt5 ]; then
+              branches=$(SDK_BRANCH='' "$tool" branch)
             else
-              echo "$id-full: from the artifacts of run $run"
-              df -h "$RUNNER_TEMP"
-              "$tool" download "$id-full" "$run" "$d" "" natron-sdk-full.tar.zst
-              mv "$d/natron-sdk-full.tar.zst" "$d/$id-full.tar.zst"
-              "$release" upload macos-sdk "$d/$id-full.tar.zst"
-              rm -rf "$d"
+              branches=$(awk '!/^#/ && $2 ~ /^macos-qt6-/ {print $1}' tools/sdk-pins.txt | sort -u)
             fi
-            if have "$id.tar.zst"; then
-              echo "$id: already on the macos-sdk release"
-              continue
-            fi
-            echo "$id: from the artifacts of run $run"
-            df -h "$RUNNER_TEMP"
-            # the archive of the builds (checked against the pin), the directions to its source
-            "$tool" download "$id" "$run" "$d" "$sum"
-            if [ ! -s "$d/sdk-sources/SOURCES.txt" ] || [ ! -s "$d/sdk-sources/sources.tar.xz" ]; then
-              echo "::error::the artifact $id has no sdk-sources (macos_sdk.sh sources): the SDK is not published without them"
-              exit 1
-            fi
-            mv "$d/natron-sdk.tar.zst" "$d/$id.tar.zst"
-            mv "$d/sdk-sources/SOURCES.txt" "$d/$id.SOURCES.txt"
-            mv "$d/sdk-sources/sources.tar.xz" "$d/$id.sources.tar.xz"
-            "$release" upload -t "Natron macOS SDKs" \
-              -N "The MacPorts SDKs of the macOS builds of RB-2.6 and RB-2.7 (/opt/local, OSMesa and LLVM), one per architecture: <id>.tar.zst for the builds, <id>-full.tar.zst (with MacPorts' port archives) for the next update, pinned by tools/sdk-pins.txt. Kept 30 days, and while RB-2.6 or RB-2.7 pins them; the SDK of a release (the one that its v* tag pins) is never deleted, for its bug-fix builds; the two newest of each architecture are always kept. Not releases. See \"The SDK releases\" in Documentation/source/maintainers/github-builds.rst." \
-              macos-sdk "$d/$id.tar.zst" "$d/$id.SOURCES.txt" "$d/$id.sources.tar.xz"
-            rm -rf "$d"
+            for branch in $branches; do
+              export SDK_BRANCH=$branch
+              for arch in x86_64 arm64; do
+                platform=$("$tool" platform "$arch")
+                if ! awk -v b="$branch" -v p="$platform" '$1 == b && $2 == p {f = 1} END {exit !f}' tools/sdk-pins.txt; then
+                  echo "::notice::tools/sdk-pins.txt has no $branch $platform line: nothing to publish"
+                  continue
+                fi
+                # (any: a stale pin is still published)
+                line=$("$tool" pin "$arch" any)
+                read -r id sum <<< "$line"
+                run=${id##*-}
+                # the full archive first, then the builds' archive: where, which looks for
+                # <id>.tar.zst.sha256, then says "release" only once both are up
+                if have "$id-full.tar.zst"; then
+                  echo "$id-full: already on the macos-sdk release"
+                else
+                  echo "$id-full: from the artifacts of run $run"
+                  df -h "$RUNNER_TEMP"
+                  "$tool" download "$id-full" "$run" "$d" "" natron-sdk-full.tar.zst
+                  mv "$d/natron-sdk-full.tar.zst" "$d/$id-full.tar.zst"
+                  keep "$id"
+                  "$release" upload macos-sdk "$d/$id-full.tar.zst"
+                  rm -rf "$d"
+                fi
+                if have "$id.tar.zst"; then
+                  echo "$id: already on the macos-sdk release"
+                  continue
+                fi
+                echo "$id: from the artifacts of run $run"
+                df -h "$RUNNER_TEMP"
+                # the archive of the builds (checked against the pin), the directions to its source
+                "$tool" download "$id" "$run" "$d" "$sum"
+                if [ ! -s "$d/sdk-sources/SOURCES.txt" ] || [ ! -s "$d/sdk-sources/sources.tar.xz" ]; then
+                  echo "::error::the artifact $id has no sdk-sources (macos_sdk.sh sources): the SDK is not published without them"
+                  exit 1
+                fi
+                keep "$id"
+                mv "$d/natron-sdk.tar.zst" "$d/$id.tar.zst"
+                mv "$d/sdk-sources/SOURCES.txt" "$d/$id.SOURCES.txt"
+                mv "$d/sdk-sources/sources.tar.xz" "$d/$id.sources.tar.xz"
+                "$release" upload -t "Natron macOS SDKs" \
+                  -N "The MacPorts SDKs of the macOS builds of RB-2.6 and RB-2.7 (/opt/local, OSMesa and LLVM), one per architecture and flavour (natron-sdk-macos-<arch>-...: Qt 5, PySide2 and Python 3.11; natron-sdk-macos-qt6-<arch>-...: Qt 6, PySide6 and Python 3.13): <id>.tar.zst for the builds, <id>-full.tar.zst (with MacPorts' port archives) for the next update, pinned by tools/sdk-pins.txt. Kept 30 days, and while RB-2.6 or RB-2.7 pins them; the SDK of a release (the one that its v* tag pins) is never deleted, for its bug-fix builds; the two newest of each architecture and flavour are always kept. Not releases. See \"The SDK releases\" in Documentation/source/maintainers/github-builds.rst." \
+                  macos-sdk "$d/$id.tar.zst" "$d/$id.SOURCES.txt" "$d/$id.sources.tar.xz"
+                rm -rf "$d"
+              done
+            done
           done
       - name: Retention
         run: |
@@ -343,12 +415,14 @@ jobs:
               echo "::error::cannot read tools/sdk-pins.txt of ${ref#refs/tags/}: nothing pruned"; exit 1
             fi
           done <<< "$tags"
-          # (the macOS ids, whatever the format of the line: with or without its branch)
+          # (the macOS ids of both flavours, whatever the format of the line: with or without its branch)
           keep=()
           while read -r id; do
             keep+=(-k "$id")
-          done < <(printf '%s\n' "${all[@]}" | grep -v '^#' | grep -oE "(^| )natron-sdk-macos-(x86_64|arm64)-[0-9a-f]{16}-[0-9]{8}-[0-9]+( |$)" | tr -d ' ' | sort -u)
+          done < <(printf '%s\n' "${all[@]}" | grep -v '^#' | grep -oE "(^| )natron-sdk-macos-(qt6-)?(x86_64|arm64)-[0-9a-f]{16}-[0-9]{8}-[0-9]+( |$)" | tr -d ' ' | sort -u)
           echo "kept: ${keep[*]:-none}"
+          # (each flavour's prefix: the two newest of each are kept)
           for arch in x86_64 arm64; do
-            .github/workflows/sdk_release.sh prune -u '[0-9a-f]+(-[0-9]+-[0-9]+)?' ${keep[@]+"${keep[@]}"} macos-sdk "natron-sdk-macos-$arch-"
+            .github/workflows/sdk_release.sh prune -u '[0-9a-f]+(-[0-9]+-[0-9]+)?' ${keep[@]+"${keep[@]}"} macos-sdk \
+              "natron-sdk-macos-$arch-" "natron-sdk-macos-qt6-$arch-"
           done

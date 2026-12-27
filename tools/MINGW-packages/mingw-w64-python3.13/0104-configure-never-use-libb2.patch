@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Fr=C3=A9d=C3=A9ric=20Devernay?= <devernay@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:00:00 +0100
+Subject: [PATCH] configure: never use libb2
+
+libb2 builds with -march=native by default (its configure's
+--enable-native), and MSYS2's x86-64 libb2-1.dll uses AVX2 with no
+run-time dispatch, so a _blake2 module linked with it crashes on x86-64-v2
+processors without AVX2 as soon as hashlib.blake2b() or blake2s() runs.
+Set have_libb2=no, as MacPorts' configure-disable-libb2.patch does for its
+python313 (in configure; here in configure.ac, which prepare()
+regenerates with autoreconf): _blake2 then builds its vendored BLAKE2
+code, which needs nothing beyond the compiler's target flags. Python 3.13
+has no configure option for this, and libb2 may be installed in the
+build environment by other packages.
+---
+ configure.ac | 12 ++++--------
+ 1 file changed, 4 insertions(+), 8 deletions(-)
+
+diff --git a/configure.ac b/configure.ac
+--- a/configure.ac
++++ b/configure.ac
+@@ -8086,14 +8086,10 @@
+ done
+ IFS=$as_save_IFS
+ 
+-dnl libb2 for blake2. _blake2 module falls back to vendored copy.
+-AS_VAR_IF([with_builtin_blake2], [yes], [
+-  PKG_CHECK_MODULES([LIBB2], [libb2], [
+-    have_libb2=yes
+-    AC_DEFINE([HAVE_LIBB2], [1],
+-              [Define to 1 if you want to build _blake2 module with libb2])
+-  ], [have_libb2=no])
+-])
++dnl Never use libb2: the _blake2 module uses its vendored copy. A libb2 DLL
++dnl built for the build machine's processor (-march=native, libb2's default)
++dnl would make _blake2 need instructions that not every target processor has.
++have_libb2=no
+ 
+ # Check whether to disable test modules. Once set, setup.py will not build
+ # test extension modules and "make install" will not install test suites.
+-- 
+2.47.1
+
