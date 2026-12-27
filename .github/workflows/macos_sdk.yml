@@ -136,14 +136,15 @@ jobs:
     if: ${{ !cancelled() && (inputs.stage > 1 || needs.find.result == 'success') }}
     runs-on: ${{ inputs.runner }}
     # GitHub's limit is 360 minutes: provision.sh stops at BUDGET_MINUTES after the job start, which
-    # leaves time to save and upload the state
+    # leaves time to save and upload the state (13 minutes at most, measured on Intel)
     timeout-minutes: 358
     env:
-      BUDGET_MINUTES: 290
+      BUDGET_MINUTES: 325
       # An update (find: update) that isn't finished after this many stages fails: it has then
-      # taken as long as a rebuild from scratch (two stages on Intel, one on arm64), which is the
-      # way out (mode scratch). Raise it if a rebuild from scratch on Intel needs more stages.
-      UPDATE_MAX_STAGES: 2
+      # taken longer than a rebuild from scratch (two stages on Intel and one on arm64, before the
+      # SDK took MacPorts' macOS 14 archives and osmesa-install's), which is the way out (mode
+      # scratch). Keep it one more than the stages of a rebuild from scratch on Intel.
+      UPDATE_MAX_STAGES: 3
       SDK_TOOL: ${{ github.workspace }}/.github/workflows/macos_sdk.sh
     outputs:
       sdk: ${{ steps.result.outputs.sdk }}
