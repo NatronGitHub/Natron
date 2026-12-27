@@ -399,7 +399,7 @@ struct EditKeyFrameDialogPrivate
     bool wasAccepted;
     EditKeyFrameDialog::EditModeEnum mode;
     // the edits of this session merge into one undo command, and only with each other (see
-    // MoveKeysCommand::setMergeGroup()); a cancel undoes and removes them
+    // UndoMergeGroupMember); a cancel undoes and removes them
     int mergeGroup;
     int undoIndexAtOpen;
 

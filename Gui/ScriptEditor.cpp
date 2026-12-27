@@ -647,9 +647,12 @@ ScriptEditor::printAutoDeclaredVariable(const QString& str)
     if ( !appPTR->getCurrentSettings()->isAutoDeclaredVariablePrintActivated() ) {
         return;
     }
-    QString cpy = str;
-    cpy.replace( QString::fromUtf8("\n"), QString::fromUtf8("<br/>") );
-    _imp->outputEdit->append( QString::fromUtf8("<font color=grey><b>") + cpy + QString::fromUtf8("</font></b>") );
+    // the script as written, its indentation included, without an empty line after its last line break
+    QString script = str;
+    if ( script.endsWith( QLatin1Char('\n') ) ) {
+        script.chop(1);
+    }
+    _imp->outputEdit->append( QString::fromUtf8("<font color=grey><b>") + plainTextToHtml(script) + QString::fromUtf8("</b></font>") );
     if (_imp->outputAtBottom) {
         _imp->outputEdit->verticalScrollBar()->setValue( _imp->outputEdit->verticalScrollBar()->maximum() );
     }

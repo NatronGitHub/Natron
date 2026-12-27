@@ -1089,9 +1089,9 @@ Gui::addMenuEntry(const QString & menuGrouping,
     QStringList grouping = menuGrouping.split( QLatin1Char('/') );
 
     if ( grouping.isEmpty() ) {
-        getApp()->appendToScriptEditor( tr("Failed to add menu entry for ").toStdString() +
-                                        menuGrouping.toStdString() +
-                                        tr(": incorrect menu grouping").toStdString() );
+        getApp()->appendPlainTextToScriptEditor( tr("Failed to add menu entry for ").toStdString() +
+                                                 menuGrouping.toStdString() +
+                                                 tr(": incorrect menu grouping").toStdString() );
 
         return;
     }

@@ -2090,7 +2090,7 @@ TabWidget::setObjectName_mt_safe(const QString & str)
     if ( !strs.empty() && !NATRON_PYTHON_NAMESPACE::isPythonIdentifier(strs) ) {
         // Report the error instead of throwing: this is called from Qt slots (e.g. splitting a pane),
         // through which an exception must not propagate (#1046, #1436).
-        _imp->gui->getApp()->appendToScriptEditor("TabWidget::setObjectName_mt_safe: " + strs + " is not a Python identifier, or is a keyword");
+        _imp->gui->getApp()->appendPlainTextToScriptEditor("TabWidget::setObjectName_mt_safe: " + strs + " is not a Python identifier, or is a keyword");
 
         return;
     }

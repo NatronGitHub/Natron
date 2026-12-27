@@ -23,12 +23,18 @@
 // ***** END PYTHON BLOCK *****
 
 // File > Open Recent lists each project once, whatever the spelling of its path (isSameRecentFile()): New Project
-// Version followed by a save listed "dir//comp_001.ntp" and "dir/comp_001.ntp". On Windows, whose file names ignore
-// the case, "C:\Shots\a.ntp" and "c:/shots/a.ntp" are the same project; elsewhere the case counts.
+// Version followed by a save listed "dir//comp_001.ntp" and "dir/comp_001.ntp". A file and a symbolic link to it are
+// the same project, and so are two spellings of an existing file that differ by case on a case-insensitive volume
+// (macOS by default). For files that don't exist, on Windows, whose file names ignore the case, "C:\Shots\a.ntp" and
+// "c:/shots/a.ntp" are the same project; elsewhere the case counts.
 
 #include "Global/Macros.h"
 
 #include <gtest/gtest.h>
+
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtCore/QTemporaryDir>
 
 #include "Gui/RecentFiles.h"
 
@@ -49,4 +55,57 @@ TEST(RecentFiles, CaseOfThePath)
 #else
     EXPECT_FALSE( isSameRecentFile( QString::fromUtf8("/x/A.ntp"), QString::fromUtf8("/x/a.ntp") ) );
 #endif
+}
+
+// Two existing projects, Comp.ntp and Other.ntp, in a temporary directory
+class RecentFilesExisting
+    : public ::testing::Test
+{
+protected:
+    void SetUp() OVERRIDE
+    {
+        ASSERT_TRUE( _tmpDir.isValid() );
+        _file = _tmpDir.filePath( QString::fromUtf8("Comp.ntp") );
+        _other = _tmpDir.filePath( QString::fromUtf8("Other.ntp") );
+        for (const QString& path : {_file, _other}) {
+            QFile f(path);
+            ASSERT_TRUE( f.open(QIODevice::WriteOnly) );
+        }
+    }
+
+    QTemporaryDir _tmpDir;
+    QString _file, _other;
+};
+
+TEST_F(RecentFilesExisting, TwoFiles)
+{
+    EXPECT_TRUE( isSameRecentFile(_file, _file) );
+    EXPECT_TRUE( isSameRecentFile( _tmpDir.path() + QString::fromUtf8("/./Comp.ntp"), _file ) );
+    EXPECT_FALSE( isSameRecentFile(_file, _other) );
+}
+
+// a symbolic link to an existing project
+TEST_F(RecentFilesExisting, SymbolicLink)
+{
+    const QString link = _tmpDir.filePath( QString::fromUtf8("link.ntp") );
+    if ( !QFile::link(_file, link) || !QFileInfo(link).isSymLink() ) { // Windows makes a .lnk shortcut, not a link
+        GTEST_SKIP() << "no symbolic link in " << _tmpDir.path().toStdString();
+    }
+    EXPECT_TRUE( isSameRecentFile(link, _file) );
+    EXPECT_FALSE( isSameRecentFile(link, _other) );
+}
+
+// an existing project spelled with another case, on a case-insensitive volume (macOS and Windows by default)
+TEST_F(RecentFilesExisting, OtherCase)
+{
+    const QString upper = _tmpDir.filePath( QString::fromUtf8("COMP.NTP") );
+    if ( !QFileInfo::exists(upper) ) {
+        GTEST_SKIP() << "the volume of " << _tmpDir.path().toStdString() << " is case-sensitive";
+    }
+#ifdef __linux__
+    // a case-insensitive Linux volume (ext4 casefold, exFAT): realpath() keeps the case as given there
+    GTEST_SKIP() << "the canonical path keeps the case as given on Linux";
+#endif
+    EXPECT_TRUE( isSameRecentFile(upper, _file) );
+    EXPECT_FALSE( isSameRecentFile(upper, _other) );
 }

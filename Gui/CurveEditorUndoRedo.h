@@ -45,6 +45,8 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/Transform.h"
 
 #include "Gui/GuiFwd.h"
+#include "Gui/NodeUndoHistory.h"
+#include "Gui/UndoMergeGroup.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -104,28 +106,21 @@ typedef SelectedKeyPtr KeyPtr;
 typedef std::map<CurveGuiPtr, std::list<KeyPtr> > SelectedKeys;
 
 // The undo commands of the Curve Editor hold the curves that they edit: CurveEditor::forgetUndoHistoryOf() drops the
-// history when a command edits a curve of a node whose curves go away
-class CurveEditorUndoCommandI
-{
-public:
-    virtual ~CurveEditorUndoCommandI() {}
-
-    // whether the command edits a curve of that node (or a curve whose parameter is gone)
-    virtual bool editsCurveOf(const Node* node) const = 0;
-};
+// history when a command edits a curve of a node whose curves go away. Their editsNode() (NodeUndoCommandI) says
+// whether the command edits a curve of that node (or a curve whose parameter is gone).
 
 
 //////////////////////////////ADD MULTIPLE KEYS COMMAND//////////////////////////////////////////////
 
 class AddKeysCommand
     : public QUndoCommand
-    , public CurveEditorUndoCommandI
+    , public NodeUndoCommandI
 {
     Q_DECLARE_TR_FUNCTIONS(AddKeysCommand)
 
 public:
 
-    virtual bool editsCurveOf(const Node* node) const OVERRIDE;
+    virtual bool editsNode(const Node* node) const OVERRIDE;
 
     struct KeyToAdd
     {
@@ -205,13 +200,13 @@ private:
 
 class RemoveKeysCommand
     : public QUndoCommand
-    , public CurveEditorUndoCommandI
+    , public NodeUndoCommandI
 {
     Q_DECLARE_TR_FUNCTIONS(RemoveKeysCommand)
 
 public:
 
-    virtual bool editsCurveOf(const Node* node) const OVERRIDE;
+    virtual bool editsNode(const Node* node) const OVERRIDE;
     RemoveKeysCommand(CurveWidget* editor,
                       const std::map<CurveGuiPtr, std::vector<KeyFrame> > & curveEditorElement
                       ,
@@ -238,13 +233,14 @@ private:
 
 class MoveKeysCommand
     : public QUndoCommand
-    , public CurveEditorUndoCommandI
+    , public NodeUndoCommandI
+    , public UndoMergeGroupMember
 {
     Q_DECLARE_TR_FUNCTIONS(MoveKeysCommand)
 
 public:
 
-    virtual bool editsCurveOf(const Node* node) const OVERRIDE;
+    virtual bool editsNode(const Node* node) const OVERRIDE;
 
     struct KeyToMove
     {
@@ -262,14 +258,6 @@ public:
     {
     }
 
-    // Only commands of the same merge group merge. Each mouse press in the curves (a drag) and each session of the
-    // keyframe fields (EditKeyFrameDialog) has its own group, so that an edit doesn't merge into the previous edit of
-    // the same keys.
-    void setMergeGroup(int group)
-    {
-        _mergeGroup = group;
-    }
-
 private:
     virtual void undo() OVERRIDE FINAL;
     virtual void redo() OVERRIDE FINAL;
@@ -285,7 +273,6 @@ private:
     double _dv;
     std::map<CurveGuiPtr, std::vector<MoveKeysCommand::KeyToMove> > _keys;
     CurveWidget* _widget;
-    int _mergeGroup = 0;
 };
 
 
@@ -311,13 +298,13 @@ struct KeyInterpolationChange
 
 class SetKeysInterpolationCommand
     : public QUndoCommand
-    , public CurveEditorUndoCommandI
+    , public NodeUndoCommandI
 {
     Q_DECLARE_TR_FUNCTIONS(SetKeysInterpolationCommand)
 
 public:
 
-    virtual bool editsCurveOf(const Node* node) const OVERRIDE;
+    virtual bool editsNode(const Node* node) const OVERRIDE;
 
     SetKeysInterpolationCommand(CurveWidget* widget,
                                 const std::list<KeyInterpolationChange > & keys,
@@ -340,13 +327,14 @@ private:
 
 class MoveTangentCommand
     : public QUndoCommand
-    , public CurveEditorUndoCommandI
+    , public NodeUndoCommandI
+    , public UndoMergeGroupMember
 {
     Q_DECLARE_TR_FUNCTIONS(MoveTangentCommand)
 
 public:
 
-    virtual bool editsCurveOf(const Node* node) const OVERRIDE;
+    virtual bool editsNode(const Node* node) const OVERRIDE;
 
     enum SelectedTangentEnum
     {
@@ -373,12 +361,6 @@ public:
     {
     }
 
-    // see MoveKeysCommand::setMergeGroup()
-    void setMergeGroup(int group)
-    {
-        _mergeGroup = group;
-    }
-
 private:
 
     virtual void undo() OVERRIDE FINAL;
@@ -398,16 +380,16 @@ private:
     bool _setBoth;
     bool _updateOnFirstRedo;
     bool _firstRedoCalled;
-    int _mergeGroup = 0;
 };
 
 class TransformKeysCommand
     : public QUndoCommand
-    , public CurveEditorUndoCommandI
+    , public NodeUndoCommandI
+    , public UndoMergeGroupMember
 {
 public:
 
-    virtual bool editsCurveOf(const Node* node) const OVERRIDE;
+    virtual bool editsNode(const Node* node) const OVERRIDE;
 
     TransformKeysCommand(CurveWidget* widget,
                          const SelectedKeys & keys,
@@ -420,12 +402,6 @@ public:
                          bool updateOnFirstRedo,
                          QUndoCommand *parent = 0);
     virtual ~TransformKeysCommand();
-
-    // see MoveKeysCommand::setMergeGroup()
-    void setMergeGroup(int group)
-    {
-        _mergeGroup = group;
-    }
 
 private:
     virtual void undo() OVERRIDE FINAL;
@@ -453,7 +429,6 @@ private:
     std::list<std::pair<KeyPtr, KeyFrame> > _newKeys;
     ChoiceKeyframeOptionStates _newOptions;
     BezierShapeStates _oldShapes, _newShapes; // the shapes of the Roto keyframes before and after the transform
-    int _mergeGroup = 0;
 };
 
 NATRON_NAMESPACE_EXIT

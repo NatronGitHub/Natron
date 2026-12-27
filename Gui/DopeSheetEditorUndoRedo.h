@@ -47,10 +47,16 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/Transform.h"
 
 #include "Gui/GuiFwd.h"
+#include "Gui/NodeUndoHistory.h"
+#include "Gui/UndoMergeGroup.h"
 
 NATRON_NAMESPACE_ENTER
 
 typedef std::list<DopeSheetKeyPtr> DopeSheetKeyPtrList;
+
+// The undo commands of the Dope Sheet hold the rows that they edit, whose node or parameter GUI may be gone:
+// DopeSheetEditor::forgetUndoHistoryOf() drops the history when a command edits a node that goes away. Their
+// editsNode() (NodeUndoCommandI) counts a row whose node or parameter GUI is gone as one of that node.
 
 
 /**
@@ -119,10 +125,14 @@ typedef std::list<DopeSheetKeyPtr> DopeSheetKeyPtrList;
  */
 class DSMoveKeysAndNodesCommand
     : public QUndoCommand
+    , public NodeUndoCommandI
+    , public UndoMergeGroupMember
 {
     Q_DECLARE_TR_FUNCTIONS(DSMoveKeysAndNodesCommand)
 
 public:
+    virtual bool editsNode(const Node* node) const OVERRIDE FINAL;
+
     DSMoveKeysAndNodesCommand(const DopeSheetKeyPtrList &keys,
                               const std::vector<DSNodePtr>& nodes,
                               double dt,
@@ -134,12 +144,6 @@ public:
 
     int id() const OVERRIDE FINAL;
     bool mergeWith(const QUndoCommand *other) OVERRIDE FINAL;
-
-    // see DSTransformKeysCommand::setMergeGroup()
-    void setMergeGroup(int group)
-    {
-        _mergeGroup = group;
-    }
 
     // the items of each Roto node in the moved groups whose keyframes the move moves
     typedef std::map<NodeWPtr, std::list<RotoDrawableItemWPtr>, std::owner_less<NodeWPtr> > RotoItemsByNode;
@@ -157,16 +161,19 @@ private:
     double _dt;
     DopeSheetEditor *_model;
     RotoItemsByNode _rotoItems;
-    int _mergeGroup = 0;
 };
 
 
 class DSTransformKeysCommand
     : public QUndoCommand
+    , public NodeUndoCommandI
+    , public UndoMergeGroupMember
 {
     Q_DECLARE_TR_FUNCTIONS(DSTransformKeysCommand)
 
 public:
+    virtual bool editsNode(const Node* node) const OVERRIDE FINAL;
+
     DSTransformKeysCommand(const DopeSheetKeyPtrList &keys,
                            const Transform::Matrix3x3& transform,
                            DopeSheetEditor *model,
@@ -177,14 +184,6 @@ public:
 
     int id() const OVERRIDE FINAL;
     bool mergeWith(const QUndoCommand *other) OVERRIDE FINAL;
-
-    // Only commands of the same merge group merge: each mouse press (a drag of the keyframes, of the edge of the
-    // selection box, or of a clip, its ends included) has its own group, so that a move, scale, trim or slip doesn't
-    // merge into the previous one of the same keys or clip
-    void setMergeGroup(int group)
-    {
-        _mergeGroup = group;
-    }
 
 private:
     /**
@@ -214,7 +213,6 @@ private:
     DopeSheetEditor *_model;
     // the missing options that the keyframes kept before and after the transform (saved at the first redo)
     ChoiceKeyframeOptionStates _oldOptions, _newOptions;
-    int _mergeGroup = 0;
 };
 
 
@@ -224,10 +222,14 @@ private:
  */
 class DSLeftTrimReaderCommand
     : public QUndoCommand
+    , public NodeUndoCommandI
+    , public UndoMergeGroupMember
 {
     Q_DECLARE_TR_FUNCTIONS(DSLeftTrimReaderCommand)
 
 public:
+    virtual bool editsNode(const Node* node) const OVERRIDE FINAL;
+
     DSLeftTrimReaderCommand(const DSNodePtr &reader,
                             double oldTime,
                             double newTime,
@@ -239,12 +241,6 @@ public:
     int id() const OVERRIDE FINAL;
     bool mergeWith(const QUndoCommand *other) OVERRIDE FINAL;
 
-    // see DSTransformKeysCommand::setMergeGroup()
-    void setMergeGroup(int group)
-    {
-        _mergeGroup = group;
-    }
-
 private:
     /**
      * @brief Set the first frame of the handled reader to 'firstFrame'.
@@ -255,7 +251,6 @@ private:
     DSNodeWPtr _readerContext;
     double _oldTime;
     double _newTime;
-    int _mergeGroup = 0;
 };
 
 
@@ -265,10 +260,14 @@ private:
  */
 class DSRightTrimReaderCommand
     : public QUndoCommand
+    , public NodeUndoCommandI
+    , public UndoMergeGroupMember
 {
     Q_DECLARE_TR_FUNCTIONS(DSRightTrimReaderCommand)
 
 public:
+    virtual bool editsNode(const Node* node) const OVERRIDE FINAL;
+
     DSRightTrimReaderCommand(const DSNodePtr &reader,
                              double oldTime,
                              double newTime,
@@ -281,12 +280,6 @@ public:
     int id() const OVERRIDE FINAL;
     bool mergeWith(const QUndoCommand *other) OVERRIDE FINAL;
 
-    // see DSTransformKeysCommand::setMergeGroup()
-    void setMergeGroup(int group)
-    {
-        _mergeGroup = group;
-    }
-
 private:
     /**
      * @brief Set the last frame of the handled reader to 'lastFrame'.
@@ -297,7 +290,6 @@ private:
     DSNodeWPtr _readerContext;
     double _oldTime;
     double _newTime;
-    int _mergeGroup = 0;
 };
 
 /**
@@ -306,10 +298,14 @@ private:
  */
 class DSSlipReaderCommand
     : public QUndoCommand
+    , public NodeUndoCommandI
+    , public UndoMergeGroupMember
 {
     Q_DECLARE_TR_FUNCTIONS(DSSlipReaderCommand)
 
 public:
+    virtual bool editsNode(const Node* node) const OVERRIDE FINAL;
+
     DSSlipReaderCommand(const DSNodePtr &reader,
                         double dt,
                         DopeSheetEditor *model,
@@ -321,12 +317,6 @@ public:
     int id() const OVERRIDE FINAL;
     bool mergeWith(const QUndoCommand *other) OVERRIDE FINAL;
 
-    // see DSTransformKeysCommand::setMergeGroup()
-    void setMergeGroup(int group)
-    {
-        _mergeGroup = group;
-    }
-
 private:
     /**
      * @brief  Offset the first and last frames of the handled reader by 'dt'.
@@ -337,7 +327,6 @@ private:
     DSNodeWPtr _readerContext;
     double _dt;
     DopeSheetEditor *_model;
-    int _mergeGroup = 0;
 };
 
 
@@ -349,10 +338,13 @@ private:
  */
 class DSRemoveKeysCommand
     : public QUndoCommand
+    , public NodeUndoCommandI
 {
     Q_DECLARE_TR_FUNCTIONS(DSRemoveKeysCommand)
 
 public:
+    virtual bool editsNode(const Node* node) const OVERRIDE FINAL;
+
     DSRemoveKeysCommand(const std::vector<DopeSheetKey> &keys,
                         DopeSheetEditor *model,
                         QUndoCommand *parent = 0);
@@ -397,10 +389,13 @@ struct DSKeyInterpolationChange
  */
 class DSSetSelectedKeysInterpolationCommand
     : public QUndoCommand
+    , public NodeUndoCommandI
 {
     Q_DECLARE_TR_FUNCTIONS(DSSetSelectedKeysInterpolationCommand)
 
 public:
+    virtual bool editsNode(const Node* node) const OVERRIDE FINAL;
+
     DSSetSelectedKeysInterpolationCommand(const std::list<DSKeyInterpolationChange> &changes,
                                           DopeSheetEditor *model,
                                           QUndoCommand *parent = 0);
@@ -425,10 +420,13 @@ private:
  */
 class DSPasteKeysCommand
     : public QUndoCommand
+    , public NodeUndoCommandI
 {
     Q_DECLARE_TR_FUNCTIONS(DSPasteKeysCommand)
 
 public:
+    virtual bool editsNode(const Node* node) const OVERRIDE FINAL;
+
     DSPasteKeysCommand(const std::vector<DopeSheetKey> &keys,
                        const std::list<DSKnobPtr>& dstKnobs,
                        bool pasteRelativeToRefTime,

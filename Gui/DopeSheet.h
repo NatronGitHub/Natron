@@ -361,7 +361,7 @@ public:
     // User interaction
     void deleteSelectedKeyframes();
 
-    // mergeGroup: see DSTransformKeysCommand::setMergeGroup()
+    // mergeGroup: see UndoMergeGroupMember
     void moveSelectedKeysAndNodes(double dt, int mergeGroup);
     void trimReaderLeft(const DSNodePtr &reader, double newFirstFrame, int mergeGroup);
     void trimReaderRight(const DSNodePtr &reader, double newLastFrame, int mergeGroup);
@@ -381,7 +381,7 @@ public:
 
     void setSelectedKeysInterpolation(KeyframeTypeEnum keyType);
 
-    // mergeGroup: see DSTransformKeysCommand::setMergeGroup()
+    // mergeGroup: see UndoMergeGroupMember
     void transformSelectedKeys(const Transform::Matrix3x3& transform, int mergeGroup);
 
     void emit_modelChanged();
