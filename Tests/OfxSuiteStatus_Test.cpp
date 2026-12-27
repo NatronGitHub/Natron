@@ -499,7 +499,7 @@ TEST_F(OfxSuiteStatusTest, GotoTime)
 
 // The progress and timeline suites: "kOfxStatErrBadHandle - effectInstance was invalid" (ofxProgress.h), "the effect
 // handle was invalid" (ofxTimeLine.h). A pointer that is not an effect is told by the magic number of
-// ImageEffect::Base (HostSupport's effectBaseFromHandle()); it used to be cast and dynamic_cast.
+// ImageEffect::Base (HostSupport's fromHandle<ImageEffect::Base>()); it used to be cast and dynamic_cast.
 TEST_F(OfxSuiteStatusTest, EffectHandleNotAnEffect)
 {
     if ( skipped() ) {
@@ -599,7 +599,7 @@ TEST_F(OfxSuiteStatusTest, RequestDialog)
     // no handle, and no action of an effect running on this thread: no effect to send it to
     EXPECT_EQ( kOfxStatFailed, suite->requestDialog(0, 0, 0) );
 
-    // a handle that is not an effect (the magic number of ImageEffect::Base, effectBaseFromHandle()): ofxDialog.h has
+    // a handle that is not an effect (the magic number of ImageEffect::Base, fromHandle<ImageEffect::Base>()): ofxDialog.h has
     // no kOfxStatErrBadHandle, so kOfxStatFailed, and no dialog; without the check, it was cast and dynamic_cast
     std::vector<unsigned char> notAnEffect(256, 0);
     EXPECT_EQ( kOfxStatFailed, suite->requestDialog( (OfxImageEffectHandle)&notAnEffect[0], 0, 0 ) );

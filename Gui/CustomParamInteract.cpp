@@ -84,7 +84,7 @@ struct CustomParamInteractPrivate
         , inPaintGL(false)
     {
         // the handle of a param (Natron's own, KnobHelper::getOfxParamHandle())
-        assert( entryPoint && OFX::Host::Param::paramBaseFromHandle( static_cast<OfxParamHandle>(ofxParamHandle) ) );
+        assert( entryPoint && OFX::Host::fromHandle<OFX::Host::Param::Base>( static_cast<OfxParamHandle>(ofxParamHandle) ) );
         Q_UNUSED(ofxParamHandle);
 
         entryPoint->getPixelAspectRatio(par); // kOfxParamPropInteractSizeAspect, a double

@@ -412,7 +412,7 @@ static OfxStatus parametricParamGetValue(OfxParamHandle param,
 #   ifdef OFX_DEBUG_PARAMETERS
     std::cout << "OFX: parametricParamGetValue - " << param << " ...";
 #   endif
-    Param::Base *base = Param::paramBaseFromHandle(param);
+    Param::Base *base = fromHandle<Param::Base>(param);
     if(!base) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
@@ -458,7 +458,7 @@ static  OfxStatus parametricParamGetNControlPoints(OfxParamHandle param,
 #   ifdef OFX_DEBUG_PARAMETERS
     std::cout << "OFX: parametricParamGetNControlPoints - " << param << " ...";
 #   endif
-    Param::Base *base = Param::paramBaseFromHandle(param);
+    Param::Base *base = fromHandle<Param::Base>(param);
     if(!base) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
@@ -536,7 +536,7 @@ static  OfxStatus parametricParamGetNthControlPoint(OfxParamHandle param,
 #   ifdef OFX_DEBUG_PARAMETERS
     std::cout << "OFX: parametricParamGetNthControlPoint - " << param << " ...";
 #   endif
-    Param::Base *base = Param::paramBaseFromHandle(param);
+    Param::Base *base = fromHandle<Param::Base>(param);
     if(!base) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
@@ -662,7 +662,7 @@ static OfxStatus parametricParamSetNthControlPoint(OfxParamHandle param,
 #   ifdef OFX_DEBUG_PARAMETERS
     std::cout << "OFX: parametricParamSetNthControlPoint - " << param << " ...";
 #   endif
-    Param::Base *base = Param::paramBaseFromHandle(param);
+    Param::Base *base = fromHandle<Param::Base>(param);
     if(!base) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
@@ -800,7 +800,7 @@ static OfxStatus parametricParamAddControlPointV2(OfxParamHandle param,
 #   ifdef OFX_DEBUG_PARAMETERS
     std::cout << "OFX: parametricParamAddControlPoint - " << param << " ...";
 #   endif
-    Param::Base *base = Param::paramBaseFromHandle(param);
+    Param::Base *base = fromHandle<Param::Base>(param);
     if(!base) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
@@ -929,7 +929,7 @@ static OfxStatus parametricParamAddControlPoint(OfxParamHandle param,
 #   ifdef OFX_DEBUG_PARAMETERS
     std::cout << "OFX: parametricParamAddControlPoint - " << param << " ...";
 #   endif
-    Param::Base *base = Param::paramBaseFromHandle(param);
+    Param::Base *base = fromHandle<Param::Base>(param);
     if(!base) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
@@ -1039,7 +1039,7 @@ static OfxStatus parametricParamDeleteControlPoint(OfxParamHandle param,
 #   ifdef OFX_DEBUG_PARAMETERS
     std::cout << "OFX: parametricParamDeleteControlPoint - " << param << " ...";
 #   endif
-    Param::Base *base = Param::paramBaseFromHandle(param);
+    Param::Base *base = fromHandle<Param::Base>(param);
     if(!base) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
@@ -1120,7 +1120,7 @@ static OfxStatus parametricParamDeleteAllControlPoints(OfxParamHandle param,
 #   ifdef OFX_DEBUG_PARAMETERS
     std::cout << "OFX: parametricParamDeleteAllControlPoints - " << param << " ...";
 #   endif
-    Param::Base *base = Param::paramBaseFromHandle(param);
+    Param::Base *base = fromHandle<Param::Base>(param);
     if(!base) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;

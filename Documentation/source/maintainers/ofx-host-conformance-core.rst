@@ -567,7 +567,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - S2
      - `ofxProgress.h:46-57 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxProgress.h#L46-L57>`__ progressStart: effectInstance "cannot be NULL"; ErrBadHandle "effectInstance was invalid"; OK or Failed
      - MUST
-     - ``ProgressStartV1`` and ``ProgressStart`` (HS/ofxhImageEffect.cpp) map the handle with ``effectHandleToInstance()`` (HS/ofxhImageEffect.cpp), which checks the magic number of ``ImageEffect::Base`` (``effectBaseFromHandle()``, ofxhImageEffect.h): a NULL or descriptor handle, or a pointer that is not an effect, gives kOfxStatErrBadHandle, and an exception kOfxStatFailed. A deleted effect is not detected. In background mode the start is a no-op, and the suite returns OK (Engine/AppInstance.h ``AppInstance::progressStart``). Test ``OfxSuiteStatusTest.EffectHandleNotAnEffect``.
+     - ``ProgressStartV1`` and ``ProgressStart`` (HS/ofxhImageEffect.cpp) map the handle with ``effectHandleToInstance()`` (HS/ofxhImageEffect.cpp), which checks the magic number of ``ImageEffect::Base`` (``fromHandle<ImageEffect::Base>()``, ofxhPropertySuite.h): a NULL or descriptor handle, or a pointer that is not an effect, gives kOfxStatErrBadHandle, and an exception kOfxStatFailed. A deleted effect is not detected. In background mode the start is a no-op, and the suite returns OK (Engine/AppInstance.h ``AppInstance::progressStart``). Test ``OfxSuiteStatusTest.EffectHandleNotAnEffect``.
      - OK
    * - S3
      - `ofxProgress.h:17-27 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxProgress.h#L17-L27>`__ (API 1.4) "expected that it can be raised in a modal manner and have a 'cancel' button when invoked in instanceChanged… kOfxStatReplyNo should be returned… when the user presses cancel"
@@ -645,7 +645,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - D2
      - `ofxDialog.h:33-42 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxDialog.h#L33-L42>`__ kOfxActionDialog "runs in the host's UI thread… host will not send any other messages asynchronous to this one"
      - MUST (if provided)
-     - V2 → ``requestOFXDIalogOnMainThread`` (``OfxHost::requestDialog``, Engine/OfxHost.cpp). A handle that is not an effect (``effectBaseFromHandle()``) gives kOfxStatFailed, the only failure that ofxDialog.h lists (test ``OfxSuiteStatusTest.RequestDialog``).
+     - V2 → ``requestOFXDIalogOnMainThread`` (``OfxHost::requestDialog``, Engine/OfxHost.cpp). A handle that is not an effect (``fromHandle<ImageEffect::Base>()``) gives kOfxStatFailed, the only failure that ofxDialog.h lists (test ``OfxSuiteStatusTest.RequestDialog``).
      - N/A for V1
    * - D3
      - `ofxDialog.h:57-64 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxDialog.h#L57-L64>`__ NotifyRedrawPending returns kOfxStatReplyDefault
