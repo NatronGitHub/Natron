@@ -112,22 +112,3 @@ Mac:
 ----
 
 See `INSTALL_MACOS.md` in the main Natron repository: libraries are handled by macports. To update a Natron-specific package, the MacPorts `Portfile` located in `Natron/tools/MacPorts` can to be updated.
-
-
-Jenkins
--------
-
-Launching a build manually on the VM on ci-inria:
-Set `DEBUG_SCRIPTS` to 1 to keep all elements built and path checked out so that if re-triggering a jenkins.sh
-call attempts to re-use an existing build.
-```
-export DEBUG_SCRIPTS=1 
-JOB_NAME="CustomBuild" BUILD_NUMBER=1 GIT_URL=https://github.com/NatronGitHub/Natron.git GIT_BRANCH=master GIT_COMMIT=08f891ceb8b21ce83eb224f8e035d700310580d2 UNIT_TESTS=true NATRON_LICENSE=GPL ./jenkins.sh
-```
-
-
-
-
-
-
-

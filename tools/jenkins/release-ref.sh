@@ -52,10 +52,9 @@ natron_ocio_configs_version() {
 # The workflows' test data get it from .github/workflows/download_test_data.sh (its "ocio DIR").
 # Keep in sync: the configs' sha256 and the bundled configs list in
 # tools/jenkins/build-natron.sh, the expected values of tools/jenkins/release-ref_test.sh, and the tag in the
-# blender config's URL (NATRON_OCIO_BLENDER_CONFIG_URL in Engine/Settings.cpp,
-# Documentation/source/guide/compositing-color-management.rst) and in the install notes (INSTALL_*.md,
-# OpenColorIO-Configs-README.md, tools/MINGW-packages/README.md,
-# Documentation/source/maintainers/build-macos.rst).
+# blender config's URL (NATRON_OCIO_BLENDER_CONFIG_URL in Engine/Settings.cpp) and the links of
+# Documentation/source/guide/compositing-ocio-configs.rst. (The install notes run
+# download_test_data.sh, and name no version.)
 natron_ocio_configs_revision() {
     case $1 in
         2.6) echo 2.6_r2 ;;

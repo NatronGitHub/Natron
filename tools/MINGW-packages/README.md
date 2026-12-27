@@ -52,15 +52,13 @@ Start Qt Creator and go to ``Tools`` => ``Options`` => ``Kits``. *It's recommend
 
 ## Project
 
-Clone the Natron source in the MSYS2 UCRT64 shell, and download the OpenColorIO configs (the same version as the CI, `OCIO_CONFIG_VERSION` in `.github/workflows/ci.yml`):
+Clone the Natron source in the MSYS2 UCRT64 shell, and download the OpenColorIO configs (the version that the branch selects, as in the CI):
 
 ```
 git clone https://github.com/NatronGitHub/Natron
 cd Natron
 git submodule update --init --recursive
-wget https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r2.tar.gz
-tar xvf Natron-v2.6_r2.tar.gz
-mv OpenColorIO-Configs-Natron-v2.6_r2 OpenColorIO-Configs
+.github/workflows/download_test_data.sh ocio OpenColorIO-Configs
 ```
 
 Then open ``CMakeLists.txt`` from the Natron source folder in Qt Creator and select the ``Natron UCRT64`` kit. Under ``Projects`` => ``Natron UCRT64`` => ``Run`` => ``Environment``, add ``PYTHONHOME`` with the value ``C:\msys64\ucrt64``, and ``PYTHONLEGACYWINDOWSDLLLOADING`` with the value ``1`` (MSYS2's Python otherwise ignores ``PATH`` when it loads its DLLs, see #1147). Natron also needs ``C:\msys64\ucrt64\bin`` in ``PATH`` to find its DLLs.
