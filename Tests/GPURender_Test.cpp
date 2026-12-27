@@ -371,18 +371,23 @@ public:
 
     virtual bool probe(std::string* /*why*/) OVERRIDE { return true; }
     virtual void setHostProperties(OFX::Host::Property::Set& /*host*/) const OVERRIDE {}
+    virtual void trimBufferPools() OVERRIDE { ++trims; }
+
+    int trims = 0;
 };
 } // anon namespace
 
 // A queue that can't be created fails only the render that wanted it (it renders without the API): the device is
 // disabled for the session when it is lost, or after kMaxQueueFailures failures in a row; a queue created in between
-// starts the count again
+// starts the count again. Each failure trims the API's buffer pools: memory may be short, and a disabled device renders
+// no more frames that would reuse it.
 TEST(GPURender, QueueFailureDisablesTheDeviceOnlyWhenLostOrRepeated)
 {
     TwoDevicesBackend backend;
     for (int i = 0; i < GPUApiBackend::kMaxQueueFailures - 1; ++i) {
         backend.queueFailed(0, "CL_OUT_OF_RESOURCES", false);
         EXPECT_FALSE( backend.isDisabled(0) ) << i + 1 << " failures";
+        EXPECT_EQ(i + 1, backend.trims);
     }
     backend.queueCreated(0);
     for (int i = 0; i < GPUApiBackend::kMaxQueueFailures - 1; ++i) {
@@ -397,6 +402,7 @@ TEST(GPURender, QueueFailureDisablesTheDeviceOnlyWhenLostOrRepeated)
     backend.queueFailed(1, "the device is lost", true);
     EXPECT_TRUE( backend.isDisabled(1) ) << "a lost device at once";
     EXPECT_EQ( -1, backend.nextFrameDevice() );
+    EXPECT_EQ(2 * GPUApiBackend::kMaxQueueFailures, backend.trims);
 }
 
 namespace {
@@ -684,6 +690,78 @@ public:
     bool waitTimedOut = false;
 };
 } // anon namespace
+
+namespace {
+// a queue that counts its trims
+class TrimCountingQueue
+    : public TestQueue
+{
+public:
+    explicit TrimCountingQueue(int* trims) : _trims(trims) {}
+    virtual void trimBufferPool() OVERRIDE { ++*_trims; }
+
+private:
+    int* const _trims;
+};
+
+// a buffer API with one device, whose sessions leave a sticky error (deviceFailed())
+class StickyErrorBackend
+    : public GPUBufferBackend
+{
+public:
+    StickyErrorBackend()
+        : GPUBufferBackend(GPUApi::CUDA)
+    {
+        GPUDeviceInfo d;
+        d.key = "test:0";
+        d.label = "test device 0";
+        setDevices({ d });
+        setEnabledDevices({ 0 });
+    }
+
+    virtual bool probe(std::string* /*why*/) OVERRIDE { return true; }
+    virtual void setHostProperties(OFX::Host::Property::Set& /*host*/) const OVERRIDE {}
+    virtual std::unique_ptr<GPURenderSession> openSession(OFX::Host::ImageEffect::Instance& /*effect*/,
+                                                          GPUQueueLease& /*queue*/,
+                                                          const GPURenderGeometry& /*geometry*/) OVERRIDE
+    {
+        return nullptr;
+    }
+
+    virtual std::unique_ptr<GPUQueueLease> takeQueue(int /*device*/) OVERRIDE
+    {
+        return std::unique_ptr<GPUQueueLease>( new TrimCountingQueue(&trims) );
+    }
+
+    virtual bool deviceFailed(const GPUQueueLease& /*queue*/,
+                              std::string* why) const OVERRIDE
+    {
+        *why = "a sticky error";
+
+        return true;
+    }
+
+    int trims = 0;
+};
+} // anon namespace
+
+// A device that a render left unusable (deviceFailed(), e.g. a sticky CUDA error) is disabled when the frame gives its
+// queues back, and its Device gives back its idle memory: it renders no more frames that would reuse it.
+TEST(GPURender, FailedDeviceIsDisabledAndTrimmed)
+{
+    StickyErrorBackend backend;
+    {
+        GPUFrameResources frame([&backend](GPUApi api) -> GPUApiBackend* {
+            return (api == GPUApi::CUDA) ? &backend : nullptr;
+        });
+        GPUQueueLease* lease = frame.acquire(GPUApi::CUDA);
+        ASSERT_TRUE(lease);
+        EXPECT_EQ(0, backend.trims);
+        frame.release(GPUApi::CUDA, lease);
+    }
+    EXPECT_TRUE( backend.isDisabled(0) );
+    EXPECT_EQ(1, backend.trims);
+}
 
 // A frame whose threads fail to take a queue at the same time counts one failure of its device, as a frame doesn't try
 // the API again (GPUApiBackend::kMaxQueueFailures): two such frames leave the device enabled, a third one disables it.

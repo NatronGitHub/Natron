@@ -364,6 +364,9 @@ GPUApiBackend::queueFailed(int device,
         failures = ++_queueFailures[device];
         label = _devices[device].label;
     }
+    // the idle memory of the API's Devices: the failure may come from memory that is short (and if the device is
+    // disabled, it renders no more frames that would reuse it)
+    trimBufferPools();
     if ( deviceLost || (failures >= kMaxQueueFailures) ) {
         disableDevice(device, why);
     } else {
@@ -575,6 +578,8 @@ GPUFrameResources::release(GPUApi api,
         std::string why;
         if ( buffers && buffers->deviceFailed(*lease.queue, &why) ) {
             buffers->disableDevice(lease.queue->device(), why);
+            // it renders no more frames that would reuse its idle memory
+            lease.queue->trimBufferPool();
         }
     }
 }

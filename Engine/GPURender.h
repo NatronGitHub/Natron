@@ -227,7 +227,7 @@ public:
      * @brief A queue of device couldn't be created (why): only the frame that wanted it renders without the API, as
      * the failure may be transient (memory taken by other frames or applications). The device is disabled when
      * deviceLost, or after kMaxQueueFailures failures in a row (a warning for the others). queueCreated() resets the
-     * count.
+     * count. Each failure also trims the API's buffer pools (trimBufferPools()).
      **/
     void queueFailed(int device, const std::string& why, bool deviceLost);
     void queueCreated(int device);

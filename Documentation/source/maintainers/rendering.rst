@@ -612,7 +612,10 @@ with one mechanism for all of them:
     once its session has given its buffers back, on the device of its queue
     (``GPUQueueLease::trimBufferPool()``), so that the next renders, the
     plug-in's own allocations included, get that memory. The render itself
-    goes on without the API, as for the other failures.
+    goes on without the API, as for the other failures;
+  - when a device fails: each queue that can't be created
+    (``GPUApiBackend::queueFailed()``, as memory may be short), and a device
+    disabled for the session after a sticky error (``deviceFailed()``).
 
   The switches of a node, a plug-in or the project don't trim: the device
   still renders the other nodes, which reuse that memory.
