@@ -1202,7 +1202,7 @@ Project::loadPythonProjectInternal(const QString & path,
     }
     if ( scriptOk && !pyPlugVersions.empty() && getApp()->isBackground() ) {
         // (the GUI lists them in the report of the load, see ProjectPrivate::restoreFromSerialization())
-        getApp()->appendToScriptEditor( PyPlugVersionNode::scriptEditorReport(pyPlugVersions).toStdString() );
+        getApp()->appendPlainTextToScriptEditor( PyPlugVersionNode::scriptEditorReport(pyPlugVersions).toStdString() );
     }
     if (!scriptOk) {
         // the script stopped at the first error: the project is incomplete (loadProjectImpl() sets fileLoadedWithErrors())

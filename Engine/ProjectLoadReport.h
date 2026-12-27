@@ -35,6 +35,7 @@
 #include <QStringList>
 
 #include "Engine/EngineFwd.h"
+#include "Engine/OcioParamNames.h"
 
 // The parts of the report of a project load that the GUI shows (GuiAppInstance::showPluginVersionsReport(), #2951,
 // #3164) and that name the nodes for the user: Project::getPluginVersionsReport() uses them, with the nodes whose
@@ -44,18 +45,16 @@ NATRON_NAMESPACE_ENTER
 
 struct NewerMajorNode; // Engine/Project.h
 
-// The OpenColorIO parameters of the openfx-io plug-ins (IOSupport/GenericOCIO.cpp and OCIO/OCIODisplay.cpp of
-// https://github.com/NatronGitHub/openfx-io): the configuration file, and the names of the configuration, each a
-// string parameter (saved) and the menu of the names of the configuration of the node (a choice parameter, not saved):
-// the input and output color spaces, which GenericOCIO checks, then the display and the view, which OCIODisplay checks
-// in that order (a change of the display may change the view)
-constexpr const char* kOcioParamConfigFile = "ocioConfigFile";
+// The names of the configuration that the OpenColorIO parameters of openfx-io (Engine/OcioParamNames.h) give, besides
+// its file (kOcioParamConfigFile), each a string parameter (saved) and the menu of the names of the configuration of
+// the node (a choice parameter, not saved): the input and output color spaces, which GenericOCIO checks, then the
+// display and the view, which OCIODisplay checks in that order (a change of the display may change the view)
 constexpr std::size_t kOcioColorspaceParamCount = 2; // the first ones of kOcioNameParams
 constexpr const char* kOcioNameParams[][2] = {
-    { "ocioInputSpace", "ocioInputSpaceIndex" },
-    { "ocioOutputSpace", "ocioOutputSpaceIndex" },
-    { "display", "displayIndex" },
-    { "view", "viewIndex" },
+    { kOcioParamInputSpace, kOcioParamInputSpaceChoice },
+    { kOcioParamOutputSpace, kOcioParamOutputSpaceChoice },
+    { kOcioParamDisplay, kOcioParamDisplayChoice },
+    { kOcioParamView, kOcioParamViewChoice },
 };
 
 // The menu of name, a name (a string) of kOcioNameParams; NULL if name is not one of them

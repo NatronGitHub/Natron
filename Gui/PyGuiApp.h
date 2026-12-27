@@ -297,10 +297,10 @@ public:
     PyViewer* getActiveViewer() const;
     PyPanel* getUserPanel(const QString& scriptName) const;
 
-    // renderScale: as in App.render()
+    // renderScale and writeNode: as in App.render()
     void renderBlocking(Effect* writeNode, int firstFrame, int lastFrame, int frameStep = 1, double renderScale = 1.);
-    void renderBlocking(const std::list<Effect*>& effects, const std::list<int>& firstFrames, const std::list<int>& lastFrames, const std::list<int>& frameSteps);
-    // the C++ function of the Python renderBlocking(tasks) (renderTasksFromPyList in Engine/typesystem_engine.xml), not bound
+    // the Python renderBlocking(tasks): renderTasksFromPyList (Engine/typesystem_engine.xml) converts the tasks to the
+    // five lists
     void renderBlocking(const std::list<Effect*>& effects, const std::list<int>& firstFrames, const std::list<int>& lastFrames, const std::list<int>& frameSteps,
                         const std::list<double>& renderScales);
 

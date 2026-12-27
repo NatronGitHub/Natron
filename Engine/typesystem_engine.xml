@@ -970,10 +970,8 @@
             </inject-code>
         </modify-function>
         <modify-function signature="renderInternal(bool,std::list&lt;Effect*&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;,std::list&lt;double&gt;)" remove="all"/>
-        <modify-function signature="renderInternal(bool,Effect*,int,int,int,double)" remove="all"/>
-        <!-- called by render(tasks) (renderTasksFromPyList) -->
-        <modify-function signature="render(std::list&lt;Effect*&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;,std::list&lt;double&gt;)" remove="all"/>
-        <modify-function signature="render(std::list&lt;Effect*&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;)">
+        <!-- bound as render(tasks) (renderTasksFromPyList) -->
+        <modify-function signature="render(std::list&lt;Effect*&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;,std::list&lt;double&gt;)">
             <modify-argument index="1">
                 <replace-type modified-type="PyList"/>
             </modify-argument>
@@ -984,6 +982,9 @@
                 <remove-argument/>
             </modify-argument>
             <modify-argument index="4">
+                <remove-argument/>
+            </modify-argument>
+            <modify-argument index="5">
                 <remove-argument/>
             </modify-argument>
             <inject-code class="target" position="beginning">

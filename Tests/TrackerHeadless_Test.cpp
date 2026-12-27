@@ -109,6 +109,9 @@ protected:
 
     virtual void SetUp() OVERRIDE
     {
+        // the default project: the CheckerBoards of these tests take the project format, which a test run before may
+        // have left small (a Read node of a 1x1 file sets it), and the tracks are at (256, 256)
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
         if ( !NatronTest::isPluginAvailable(PLUGINID_OFX_TRANSFORM) || !NatronTest::isPluginAvailable(PLUGINID_OFX_CORNERPIN) ) {
             return;
         }

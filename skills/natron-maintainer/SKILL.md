@@ -159,3 +159,7 @@ gh issue list -R NatronGitHub/Natron -l prio:high -l difficulty:easy
   project files).
 - Making a core value-type a ``QObject`` for signals — use the
   ``KnobSignalSlotHandler`` companion pattern.
+- Declaring a ``std::recursive_mutex`` or ``std::shared_mutex`` member: use
+  ``RecursiveMutex`` (``Engine/Mutex.h``) or ``SharedMutex``
+  (``Engine/SharedMutex.h``), which don't leak or fail on the MinGW builds
+  (Maintainer Guide, threading chapter, "Mutex types").

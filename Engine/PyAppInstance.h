@@ -334,10 +334,12 @@ public:
 
     void addFormat(const QString& formatSpec);
 
-    // renderScale: one of the scales of the viewer's proxy mode (1, 0.5, ... 0.03125), ValueError for another one
+    // renderScale: one of the scales of the viewer's proxy mode (1, 0.5, ... 0.03125), ValueError for another one.
+    // writeNode must be a writer or a DiskCache node (EffectInstance::isDiskRenderNode()): another node, a Viewer or
+    // the Output node of a group included, prints "Invalid write node", as in a task of render(tasks), and renders
+    // nothing.
     void render(Effect* writeNode, int firstFrame, int lastFrame, int frameStep = 1, double renderScale = 1.);
-    void render(const std::list<Effect*>& effects, const std::list<int>& firstFrames, const std::list<int>& lastFrames, const std::list<int>& frameSteps);
-    // the C++ function of the Python render(tasks) (renderTasksFromPyList in typesystem_engine.xml), not bound
+    // the Python render(tasks): renderTasksFromPyList (typesystem_engine.xml) converts the tasks to the five lists
     void render(const std::list<Effect*>& effects, const std::list<int>& firstFrames, const std::list<int>& lastFrames, const std::list<int>& frameSteps,
                 const std::list<double>& renderScales);
 
@@ -427,7 +429,6 @@ public:
 
 protected:
 
-    void renderInternal(bool forceBlocking, Effect* writeNode, int firstFrame, int lastFrame, int frameStep, double renderScale);
     void renderInternal(bool forceBlocking, const std::list<Effect*>& effects, const std::list<int>& firstFrames, const std::list<int>& lastFrames,
                         const std::list<int>& frameSteps, const std::list<double>& renderScales);
 

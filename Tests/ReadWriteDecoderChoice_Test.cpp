@@ -53,7 +53,9 @@
 #include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/OcioParamNames.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/ReadNode.h"
@@ -281,6 +283,7 @@ TEST(ReadWriteDecoderChoice, ReadKnobsSetBeforeTheFirstFileAreKept)
     ASSERT_TRUE( tmpDir.isValid() );
     const QString dir = tmpDir.path() + QLatin1Char('/');
     ASSERT_TRUE( writePNG( dir + QString::fromUtf8("input.png") ) );
+    const NatronTest::ProjectResetScope resetProject; // the Read node sets the project format to its 1x1 file
     NatronTest::NodeScope nodes;
 
     NodePtr read = nodes.add( createIONode( PLUGINID_NATRON_READ, std::string() ) );
@@ -339,6 +342,7 @@ TEST(ReadWriteDecoderChoice, ReadGuessesFromItsFirstFile)
     ASSERT_TRUE( tmpDir.isValid() );
     const QString dir = tmpDir.path() + QLatin1Char('/');
     ASSERT_TRUE( writePNG( dir + QString::fromUtf8("input.png") ) );
+    const NatronTest::ProjectResetScope resetProject; // the Read node sets the project format to its 1x1 file
     NatronTest::NodeScope nodes;
 
     // the parameters guessed from the file by a Read node created with it
@@ -503,7 +507,7 @@ TEST(ReadWriteDecoderChoice, DecoderDefaultsAreKept)
             frameDefaults[i] = knob->getDefaultValue(0) + 7;
             knob->setDefaultValueWithoutApplying(frameDefaults[i], 0);
         }
-        KnobStringPtr colorspace = std::dynamic_pointer_cast<KnobString>( read->getKnobByName(kNatronReadNodeOCIOParamInputSpace) );
+        KnobStringPtr colorspace = std::dynamic_pointer_cast<KnobString>( read->getKnobByName(kOcioParamInputSpace) );
         ASSERT_TRUE(colorspace);
         const std::string colorspaceDefault = colorspace->getDefaultValue(0) + "_default";
         colorspace->setDefaultValueWithoutApplying(colorspaceDefault, 0);
@@ -521,7 +525,7 @@ TEST(ReadWriteDecoderChoice, DecoderDefaultsAreKept)
             ASSERT_TRUE(knob) << frameNames[i];
             EXPECT_EQ( frameDefaults[i], knob->getDefaultValue(0) ) << frameNames[i];
         }
-        colorspace = std::dynamic_pointer_cast<KnobString>( read->getKnobByName(kNatronReadNodeOCIOParamInputSpace) );
+        colorspace = std::dynamic_pointer_cast<KnobString>( read->getKnobByName(kOcioParamInputSpace) );
         ASSERT_TRUE(colorspace);
         EXPECT_EQ( colorspaceDefault, colorspace->getDefaultValue(0) );
     }
@@ -1364,6 +1368,7 @@ TEST(ReadWriteDecoderChoice, OcioNamesKeptInALoadOverAScript)
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.nodeID);
+        const NatronTest::ProjectResetScope resetProject; // the Read node sets the project format to its 1x1 file
         NatronTest::NodeScope nodes;
         NodePtr node = nodes.add( createIONode(c.nodeID, dir + c.file) );
         ASSERT_TRUE(node);
@@ -1424,6 +1429,7 @@ TEST(ReadWriteDecoderChoice, LoadThatOnlyShowsAKnobDoesNotTellIt)
     ASSERT_TRUE( tmpDir.isValid() );
     const std::string dir = tmpDir.path().toStdString() + '/';
     ASSERT_TRUE( writePNG( QString::fromStdString(dir + "input.png") ) );
+    const NatronTest::ProjectResetScope resetProject; // the Read node sets the project format to its 1x1 file
     NatronTest::NodeScope nodes;
     NodePtr read = nodes.add( createIONode(PLUGINID_NATRON_READ, dir + "input.png") );
     ASSERT_TRUE(read);
@@ -1447,4 +1453,98 @@ TEST(ReadWriteDecoderChoice, LoadThatOnlyShowsAKnobDoesNotTellIt)
     space->unblockValueChanges();
     read->notifyKnobChangesSince(states);
     EXPECT_TRUE( spaceSet->getValue() );
+}
+
+// The decoder of a Read node is in the project, not in the Read node (ReadNodePrivate::createReadNode() creates it with
+// no group): a destroyed Read node destroys it too. It stayed in the project, deactivated, until the project closed.
+TEST(ReadWriteDecoderChoice, DestroyedReadDestroysItsDecoder)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READPNG }, "openfx-io") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const std::string dir = tmpDir.path().toStdString() + '/';
+    ASSERT_TRUE( writePNG( QString::fromStdString(dir + "input.png") ) );
+    const NatronTest::ProjectResetScope resetProject; // the Read node sets the project format to its 1x1 file
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const NodesList before = project->getNodes();
+
+    NodePtr read = createIONode(PLUGINID_NATRON_READ, dir + "input.png");
+    ASSERT_TRUE(read);
+    ASSERT_EQ( std::string(PLUGINID_OFX_READPNG), embeddedPluginID(read) );
+    // a render thread may still hold the effect of the Read node once it is destroyed (Node::doDestroyNodeInternalEnd())
+    const EffectInstancePtr effect = read->getEffectInstance();
+    const ReadNode* const readNode = dynamic_cast<const ReadNode*>( effect.get() );
+    ASSERT_TRUE(readNode);
+    read->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    read.reset();
+    // its forwarders give their defaults: the Read node no longer has a decoder (it pointed to the destroyed one, whose
+    // null effect they dereferenced)
+    EXPECT_FALSE( readNode->getEmbeddedReader() );
+    EXPECT_EQ( effect->EffectInstance::supportsTiles(), effect->supportsTiles() );
+    EXPECT_EQ( effect->EffectInstance::isMultiPlanar(), effect->isMultiPlanar() );
+    EXPECT_EQ( effect->EffectInstance::isViewAware(), effect->isViewAware() );
+
+    const NodesList after = project->getNodes();
+    std::string left;
+    for (NodesList::const_iterator it = after.begin(); it != after.end(); ++it) {
+        if ( std::find( before.begin(), before.end(), *it ) == before.end() ) {
+            left += ' ' + (*it)->getScriptName_mt_safe() + " (" + (*it)->getPluginID() + ')';
+        }
+    }
+    EXPECT_TRUE( left.empty() ) << "left in the project:" << left;
+}
+
+// A decoder (encoder) shares the parameters of its Read (Write) node, and an expression of a parameter of the Group of
+// the node may read them: once the node is destroyed, with its decoder (encoder), the expression is invalid, as for any
+// destroyed node. (Its message is the error of its evaluation, the node no longer being an attribute of the Group,
+// where the expression on the parameter of another destroyed node says "Missing node ... in expression.".)
+TEST(ReadWriteDecoderChoice, ExpressionOnADestroyedReadOrWriteParameterIsInvalid)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READPNG, PLUGINID_OFX_WRITEPNG }, "openfx-io") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const std::string dir = tmpDir.path().toStdString() + '/';
+    ASSERT_TRUE( writePNG( QString::fromStdString(dir + "input.png") ) );
+    const NatronTest::ProjectResetScope resetProject; // the Read node sets the project format to its 1x1 file
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, app->getProject(), NatronTest::GroupInitialNodes::eNone);
+    NodeGroupPtr group = groupNode ? std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() ) : NodeGroupPtr();
+    ASSERT_TRUE(group);
+
+    struct Case
+    {
+        const char* pluginID;
+        const char* file;
+        const char* param; // a parameter of the decoder (encoder), which the node shares
+    };
+    const Case cases[] = {
+        { PLUGINID_NATRON_READ, "input.png", "firstFrame" },
+        { PLUGINID_NATRON_WRITE, "output.png", "firstFrame" },
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.pluginID);
+        CreateNodeArgs args(c.pluginID, group);
+        args.addParamDefaultValue<std::string>( kOfxImageEffectFileParamName, dir + c.file );
+        args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+        args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+        args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+        NodePtr node = app->createNode(args);
+        ASSERT_TRUE(node);
+        ASSERT_TRUE( node->getKnobByName(c.param) ) << c.param;
+        const std::string name = std::string("natronTestFrom") + ( (c.pluginID == std::string(PLUGINID_NATRON_READ)) ? "Read" : "Write" );
+        KnobDoublePtr to = AppManager::createKnob<KnobDouble>(group.get(), name, 1);
+        to->setName(name);
+        groupNode->declarePythonFields();
+        to->setExpression(0, "thisNode." + node->getScriptName_mt_safe() + "." + c.param + ".get()", false /*hasRetVariable*/, false /*failIfInvalid*/);
+        std::string error;
+        ASSERT_TRUE( to->isExpressionValid(0, &error) ) << error;
+
+        node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+        node.reset();
+        EXPECT_FALSE( to->isExpressionValid(0, &error) );
+    }
 }

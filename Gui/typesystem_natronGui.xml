@@ -70,9 +70,8 @@
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
         </modify-function>
-        <!-- called by renderBlocking(tasks) (renderTasksFromPyList) -->
-        <modify-function signature="renderBlocking(std::list&lt;Effect*&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;,std::list&lt;double&gt;)" remove="all"/>
-        <modify-function signature="renderBlocking(std::list&lt;Effect*&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;)">
+        <!-- bound as renderBlocking(tasks) (renderTasksFromPyList) -->
+        <modify-function signature="renderBlocking(std::list&lt;Effect*&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;,std::list&lt;double&gt;)">
             <modify-argument index="1">
                 <replace-type modified-type="PyList"/>
             </modify-argument>
@@ -83,6 +82,9 @@
                 <remove-argument/>
             </modify-argument>
             <modify-argument index="4">
+                <remove-argument/>
+            </modify-argument>
+            <modify-argument index="5">
                 <remove-argument/>
             </modify-argument>
             <inject-code class="target" position="beginning">

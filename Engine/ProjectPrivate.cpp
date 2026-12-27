@@ -52,6 +52,7 @@
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/OcioParamNames.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/Project.h"
 #include "Engine/ProjectLoadReport.h"
@@ -278,12 +279,12 @@ ProjectPrivate::reportNatron25OcioRoleChanges(const QString& projectName)
             missing << line;
         }
     }
-    _publicInterface->getApp()->appendToScriptEditor( tr("Project load (%4): the colorspaces that %1 2.5 or earlier saved as roles of its "
-                                                         "blender OpenColorIO configuration, which the configuration in use (%2) gives "
-                                                         "other colorspaces, now name the colorspaces of these roles in blender (the project "
-                                                         "is marked modified): %3")
-                                                      .arg( QString::fromUtf8(NATRON_APPLICATION_NAME), config, changes.join( QString::fromUtf8(", ") ),
-                                                            projectName ).toStdString() );
+    _publicInterface->getApp()->appendPlainTextToScriptEditor( tr("Project load (%4): the colorspaces that %1 2.5 or earlier saved as roles of its "
+                                                                  "blender OpenColorIO configuration, which the configuration in use (%2) gives "
+                                                                  "other colorspaces, now name the colorspaces of these roles in blender (the project "
+                                                                  "is marked modified): %3")
+                                                               .arg( QString::fromUtf8(NATRON_APPLICATION_NAME), config, changes.join( QString::fromUtf8(", ") ),
+                                                                     projectName ).toStdString() );
     if ( !missing.empty() ) {
         // the remedy of the note at the end of the load (reportOcioConfigOfLoadedProject()): the project's own
         // configuration, unless the OCIO environment variable at startup overrides it
@@ -452,7 +453,7 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
         if ( !status.pyPlugVersions.empty() && _publicInterface->getApp()->isBackground() ) {
             // a message, as for the other changes of the load (see below), not an entry of the error log; the GUI
             // lists them in the report of the load (AppInstance::showPluginVersionsReport()), in the Script Editor too
-            _publicInterface->getApp()->appendToScriptEditor( PyPlugVersionNode::scriptEditorReport(status.pyPlugVersions).toStdString() );
+            _publicInterface->getApp()->appendPlainTextToScriptEditor( PyPlugVersionNode::scriptEditorReport(status.pyPlugVersions).toStdString() );
         }
 
         // restore the Knob links stored in the Knobs during NodeCollectionSerialization::restoreFromSerialization(),
@@ -605,18 +606,18 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
         }
     }
     if ( !changedDuringLoad.empty() ) {
-        _publicInterface->getApp()->appendToScriptEditor( tr("Project load: plug-ins changed parameter values in: %1 (the project is marked modified)")
-                                                          .arg( joinNames(changedDuringLoad) ).toStdString() );
+        _publicInterface->getApp()->appendPlainTextToScriptEditor( tr("Project load: plug-ins changed parameter values in: %1 (the project is marked modified)")
+                                                                   .arg( joinNames(changedDuringLoad) ).toStdString() );
     }
     if (pyPlugsUpdated) {
         // Loading never writes the file (a test run, or a user who only looks at an old project, would change it):
         // the project is modified (above), and the user saves it (or not) to keep the updated PyPlugs
-        _publicInterface->getApp()->appendToScriptEditor( tr("Project load: the project uses the updated PyPlugs (the project is marked modified): save it to keep them.").toStdString() );
+        _publicInterface->getApp()->appendPlainTextToScriptEditor( tr("Project load: the project uses the updated PyPlugs (the project is marked modified): save it to keep them.").toStdString() );
     }
     if ( !animatedNotSet.empty() ) {
         // no keyframe is set while a project is loading (Knob<T>::setValue()): the animation is kept
-        _publicInterface->getApp()->appendToScriptEditor( tr("Project load: plug-ins tried to change animated parameters, which keep their animation, in: %1")
-                                                          .arg( joinNames(animatedNotSet) ).toStdString() );
+        _publicInterface->getApp()->appendPlainTextToScriptEditor( tr("Project load: plug-ins tried to change animated parameters, which keep their animation, in: %1")
+                                                                   .arg( joinNames(animatedNotSet) ).toStdString() );
     }
     if ( !natron25OcioRoleChanges.empty() ) {
         reportNatron25OcioRoleChanges( path.isEmpty() ? name : QDir(path).filePath(name) );
@@ -831,9 +832,9 @@ ProjectPrivate::runOnProjectSaveCallback(const std::string& filename,
             // statement) was taken as the file name "(not a string)", which PyStringToStdString() gives, and the project
             // was saved to that file in the current directory: it is saved under its own name.
             if ( !ret || ( !PyUnicode_Check(ret) && !PyBytes_Check(ret) ) ) {
-                _publicInterface->getApp()->appendToScriptEditor( std::string("The onProjectSave callback returned ")
-                                                                  + ( ret ? Py_TYPE(ret)->tp_name : "nothing" )
-                                                                  + ", not a file name: the project is saved to " + filename );
+                _publicInterface->getApp()->appendPlainTextToScriptEditor( std::string("The onProjectSave callback returned ")
+                                                                           + ( ret ? Py_TYPE(ret)->tp_name : "nothing" )
+                                                                           + ", not a file name: the project is saved to " + filename );
 
                 return filename;
             }
@@ -974,7 +975,7 @@ ProjectPrivate::hasOcioNodes() const
     _publicInterface->getNodes_recursive(nodes, true);
     for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
         // an OpenColorIO node: an OpenColorIO plug-in, or a reader or writer, has its own OCIO Config File
-        if ( !(*it)->getKnobByName("ocioConfigFile") ) {
+        if ( !(*it)->getKnobByName(kOcioParamConfigFile) ) {
             continue;
         }
         const KnobsVec& knobs = (*it)->getKnobs();
@@ -985,9 +986,10 @@ ProjectPrivate::hasOcioNodes() const
             const std::string& name = (*k)->getName();
             // OCIOLookTransform's lookChoice is a menu, the look of its Single Look mode (a modification is a menu
             // entry that is not the default)
-            const bool lookMenu = (name == "lookChoice");
-            const bool colorParam = ( AppManager::isOCIOParamName(name) && (name != "ocioConfigFile") ) ||
-                                    (name == "display") || (name == "view") || (name == "lookCombination");
+            const bool lookMenu = (name == kOcioParamLookChoice);
+            const bool colorParam = ( AppManager::isOCIOParamName(name) && (name != kOcioParamConfigFile) ) ||
+                                    (name == kOcioParamDisplay) || (name == kOcioParamView) ||
+                                    (name == kOcioParamLookCombination);
             if ( lookMenu ? (*k)->hasModifications() :
                  ( colorParam && dynamic_cast<KnobStringBase*>( k->get() ) && isOcioNameSetByProject(**it, *k) ) ) {
                 return true;

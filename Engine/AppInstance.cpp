@@ -3755,8 +3755,8 @@ AppInstance::startWritersRendering(bool doBlockingRender,
             QObject::connect( item.process.get(), SIGNAL(processFinished(int)), this, SLOT(onBackgroundRenderProcessFinished()) );
         } else {
             if (renderInSeparateProcess) {
-                appendToScriptEditor( tr("%1: frames before 0 can't be given to a render process: rendering in this process.")
-                                      .arg( QString::fromUtf8( item.work.writer->getNode()->getFullyQualifiedName().c_str() ) ).toStdString() );
+                appendPlainTextToScriptEditor( tr("%1: frames before 0 can't be given to a render process: rendering in this process.")
+                                               .arg( QString::fromUtf8( item.work.writer->getNode()->getFullyQualifiedName().c_str() ) ).toStdString() );
             }
             QObject::connect(item.work.writer->getRenderEngine().get(), SIGNAL(renderEnded()), this, SLOT(onQueuedRenderEnded()), Qt::UniqueConnection);
         }

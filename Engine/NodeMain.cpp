@@ -852,6 +852,13 @@ Node::doDestroyNodeInternalEnd(bool autoReconnect)
             internalNode->destroyNode(false /*blockingDestroy: they render only for it, and it no longer does*/, false /*autoReconnect*/);
         }
     }
+    // So is the decoder of a Read node (ReadNodePrivate::createReadNode() creates it with no group; the encoder of a
+    // Write node is in the Write node, a group, cleared above): it goes with it. It stayed in the project, deactivated,
+    // until the project closed.
+    ReadNode* isRead = dynamic_cast<ReadNode*>( _imp->effect.get() );
+    if (isRead) {
+        isRead->destroyEmbeddedReader();
+    }
 
 
     ///Quit any rendering

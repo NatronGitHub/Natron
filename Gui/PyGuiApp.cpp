@@ -682,16 +682,9 @@ GuiApp::renderBlocking(Effect* writeNode,
                        int frameStep,
                        double renderScale)
 {
-    renderInternal(true, writeNode, firstFrame, lastFrame, frameStep, renderScale);
-}
-
-void
-GuiApp::renderBlocking(const std::list<Effect*>& effects,
-                       const std::list<int>& firstFrames,
-                       const std::list<int>& lastFrames,
-                       const std::list<int>& frameSteps)
-{
-    renderInternal( true, effects, firstFrames, lastFrames, frameSteps, std::list<double>(effects.size(), 1.) );
+    // one task of renderBlocking(tasks), as in App::render()
+    renderInternal( true, std::list<Effect*>(1, writeNode), std::list<int>(1, firstFrame), std::list<int>(1, lastFrame),
+                    std::list<int>(1, frameStep), std::list<double>(1, renderScale) );
 }
 
 void
