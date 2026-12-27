@@ -1,8 +1,8 @@
 #!/bin/bash
 # Unit test of linux_sdk.sh without GitHub: pin (missing, duplicate, malformed, stale and current
-# pins, another branch's, and any), branch, check, image, tag, docker-arch, delete-stages (stub
-# gh and curl, with fixtures in the format of the GitHub and registry APIs) and the flavours (keys,
-# platforms, ids, tags, pins). Run it after changing linux_sdk.sh:
+# pins, another branch's, and any), branch, check, image, tag, docker-arch, delete-stages and
+# delete-unsourced (stub gh and curl, with fixtures in the format of the GitHub and registry APIs)
+# and the flavours (keys, platforms, ids, tags, pins). Run it after changing linux_sdk.sh:
 # .github/workflows/linux_sdk_test.sh
 set -euo pipefail
 
@@ -173,6 +173,7 @@ runs=repos/NatronGitHub/Natron/actions/workflows/linux_sdk.yml/runs
     echo 'case $url in'
     echo "*/token\\?*) [ -z \"\${NO_TOKEN:-}\" ] || exit 22; [ -z \"\${NULL_TOKEN:-}\" ] || { echo '{}'; exit 0; }; echo '{\"token\":\"t\"}' ;;"
     echo "*/manifests/*) cat '$tmp/manifests/'\"\${url##*/}\" 2> /dev/null || exit 22 ;;"
+    echo "*/blobs/*) cat '$tmp/blobs/'\"\${url##*/}\" 2> /dev/null || exit 22 ;;"
     echo '*) exit 22 ;;'
     echo 'esac'
 } > "$tmp/bin/curl"
@@ -256,6 +257,75 @@ check "delete-stages: a qt5 KEY leaves the qt6 stages of the same key" "0 2 1 9"
 check "delete-stages: the old stages, qt6 ones included" "0 2 1 14 13 16 15 19 18" "$(dsx -d 2)"
 check "delete-stages: not an image key (qt5-)" "2" "$(ds -x "qt5-$k1" > /dev/null; echo $?)"
 mv "$tmp/versions-qt5.json" "$tmp/fx/versions.json"
+
+# delete-unsourced: the SDK images without the label org.natrongithub.sdk.sources (the config
+# blob B90 has none, B91 has it); A: an attestation (platform unknown/unknown)
+# 21 k1, an index: 22 23A     22 k1-20261222-9-amd64,k1-amd64: B91     23 untagged
+# 31 k2, an index: 32 33A     32 k2-20261201-5-amd64,k2-amd64: B90     33 untagged
+# 41 qt6-k1-20261202-7-arm64: B90                                       42 k1-arm64, an index: 43
+# 43 untagged: B90            51 latest: 22     61 k2-arm64-stage1: 62 (B90)     71 foo,k2-arm64: 62
+cp "$tmp/fx/versions.json" "$tmp/versions-stages.json"
+while read -r vid tags; do
+    jq -n --argjson id "$vid" --arg name "$(dg "$vid")" --arg tags "$tags" --arg u "$old" '{id: $id, name: $name,
+        created_at: $u, updated_at: $u, metadata: {package_type: "container",
+        container: {tags: (if $tags == "-" then [] else ($tags | split(",")) end)}}}'
+done <<EOF2 | jq -s . > "$tmp/fx/versions.json"
+21 $k1
+22 $k1-20261222-9-amd64,$k1-amd64
+23 -
+31 $k2
+32 $k2-20261201-5-amd64,$k2-amd64
+33 -
+41 qt6-$k1-20261202-7-arm64
+42 $k1-arm64
+43 -
+51 latest
+61 $k2-arm64-stage1
+62 -
+71 foo,$k2-arm64
+EOF2
+mkdir -p "$tmp/blobs"
+echo '{"config":{"Labels":{"foo":"bar"}}}' > "$tmp/blobs/$(dg 90)"
+echo '{"config":{"Labels":{"org.natrongithub.sdk.sources":"/opt/Natron-sdk/SOURCES.txt: ..."}}}' > "$tmp/blobs/$(dg 91)"
+image() { jq -n --arg c "$(dg "$2")" '{schemaVersion: 2, mediaType: "application/vnd.oci.image.manifest.v1+json", config: {digest: $c}, layers: []}' > "$tmp/manifests/$(dg "$1")"; }
+attested() { # attested N IMAGE ATTESTATION: the index N of an image and its attestation
+    jq -n --arg i "$(dg "$2")" --arg a "$(dg "$3")" '{schemaVersion: 2, mediaType: "application/vnd.oci.image.index.v1+json", manifests: [
+        {mediaType: "application/vnd.oci.image.manifest.v1+json", digest: $a, platform: {os: "unknown", architecture: "unknown"}},
+        {mediaType: "application/vnd.oci.image.manifest.v1+json", digest: $i, platform: {os: "linux", architecture: "amd64"}}]}' > "$tmp/manifests/$(dg "$1")"
+}
+attested 21 22 23; attested 31 32 33; manifest 42 43; manifest 51 22; manifest 61 62; manifest 71 62
+image 22 91; image 32 90; image 41 90; image 43 90; image 62 90
+jq -n '{schemaVersion: 2, mediaType: "application/vnd.oci.image.manifest.v1+json", config: {}, layers: []}' > "$tmp/manifests/$(dg 23)"
+cp "$tmp/manifests/$(dg 23)" "$tmp/manifests/$(dg 33)"
+dun() { : > "$tmp/deleted"; env -u GITHUB_REPOSITORY_OWNER -u GITHUB_REPOSITORY PATH="$tmp/bin:$PATH" "$script" delete-unsourced "$@" 2>&1; }
+dux() { local s=0; dun -x "$@" > "$tmp/out" || s=$?; echo "$s $(tr '\n' ' ' < "$tmp/deleted" | sed 's/ $//')"; }
+check "delete-unsourced: a dry run, kept the labelled and the pinned, an index's attestation with it" "kept 21 $(dg 21) $k1 (has the label org.natrongithub.sdk.sources)
+kept 22 $(dg 22) $k1-20261222-9-amd64,$k1-amd64 (has the label org.natrongithub.sdk.sources)
+kept 41 $(dg 41) qt6-$k1-20261202-7-arm64 (pinned)
+kept 42 $(dg 42) $k1-arm64 (pinned)
+would delete 33 $(dg 33) (untagged, of $k2)
+would delete 31 $(dg 31) $k2
+would delete 32 $(dg 32) $k2-20261201-5-amd64,$k2-amd64
+3 package versions (dry run: -x deletes them), 0 left for the next prune" \
+    "$(dun -k "$(dg 41)" -k "$(dg 43)" | grep -Ev '^(reading the manifests of |  [0-9]+/)')"
+check "delete-unsourced: a dry run deletes nothing" "" "$(cat "$tmp/deleted")"
+check "delete-unsourced: children first; latest, the stages and the other tags kept" "0 33 31 32" "$(dux -k "$(dg 41)" -k "$(dg 43)")"
+check "delete-unsourced: -k of something else, nothing pinned" "0 33 31 32 41 43 42" "$(dux -k "$(dg 99)")"
+check "delete-unsourced: -x without -k refuses, nothing deleted" "2 " "$(dux)"
+check "delete-unsourced: -k is a digest" "2" "$(dun -k 0123 > /dev/null; echo $?)"
+check "delete-unsourced: no KEY" "2" "$(dun "$k1" > /dev/null; echo $?)"
+check "delete-unsourced: no -d" "2" "$(dun -d 2 > /dev/null; echo $?)"
+check "delete-stages: no -k" "2" "$(ds -k "$(dg 41)" > /dev/null; echo $?)"
+mv "$tmp/blobs/$(dg 90)" "$tmp/b90"
+check "delete-unsourced: an image whose config can't be read, nothing deleted" "1 " "$(dux -k "$(dg 99)")"
+mv "$tmp/b90" "$tmp/blobs/$(dg 90)"
+# 41, an image manifest without a config (another kind of manifest): it can't say the label is missing
+cp "$tmp/manifests/$(dg 41)" "$tmp/m41"
+jq -n '{schemaVersion: 2, mediaType: "application/vnd.oci.image.manifest.v1+json", config: {}, layers: []}' > "$tmp/manifests/$(dg 41)"
+check "delete-unsourced: a manifest with no image for a platform and no config, nothing deleted" "1  1" \
+    "$(dux -k "$(dg 99)") $(grep -c 'nothing deleted' "$tmp/out")"
+mv "$tmp/m41" "$tmp/manifests/$(dg 41)"
+mv "$tmp/versions-stages.json" "$tmp/fx/versions.json"
 
 # the flavours (SDK_FLAVOUR): qt5, the default, keeps the names of before; qt6 has its own key,
 # platform field, ids and image tags, and each one ignores the lines of the other

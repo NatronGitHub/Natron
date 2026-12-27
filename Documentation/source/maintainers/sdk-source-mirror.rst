@@ -644,10 +644,60 @@ copy's ``SOURCES-MANIFEST-<platform>.txt`` gives the paths on that copy.
    a commit refuses to run. The block also stops on a published archive that
    has no ``.SOURCES.txt``, and on an SDK image without the label (one
    built before the label): it has no directions to its source, so delete
-   it from the package's versions once no branch builds with its hash. A
-   macOS SDK archive published without them can only be deleted (its
-   sources can be listed only where it was provisioned). For a Linux SDK archive or a zip published without them,
-   either delete it, or run ``collect -S`` at the commit that
+   it once nothing pins it. Two commands list them, as dry runs, and delete
+   them with ``-x``, which they refuse without ``-k``: on a release,
+   ``.github/workflows/sdk_release.sh prune -S -u ERE -k ID... TAG
+   PREFIX...`` (the ERE and PREFIXes of that release's retention step), and
+   in the registry, ``.github/workflows/linux_sdk.sh delete-unsourced -k
+   sha256:DIGEST...`` (``-x`` needs a token with ``delete:packages``). Their
+   ``-k`` are everything pinned: the SDKs and image digests of
+   ``tools/sdk-pins.txt`` and the Windows zips of
+   ``tools/MINGW-packages/windows_pacman_repo_version.txt``, at RB-2.6,
+   RB-2.7, the merge queue's branches, the heads of the open pull requests,
+   the release tags, and the Natron commits that the plug-in repositories'
+   workflows pin. These read-only commands list them, as ``$keep_ids`` (for
+   ``prune -S``) and ``$keep_digests`` (for ``delete-unsourced``). Run them
+   as a bash script, which stops at the first listing or read that fails,
+   just before the deletion, and the two dry runs again with them::
+
+      set -euo pipefail
+      R=NatronGitHub/Natron
+      t=$(mktemp -d)
+      trap 'rm -r "$t"' EXIT
+      # the refs whose pins are kept, one listing per file (a failed listing stops): the maintained
+      # branches, the merge queue's branches, the heads of the open pull requests, the release tags,
+      # and the Natron commits that the plug-in repositories pin
+      printf '%s\n' RB-2.6 RB-2.7 > "$t/branches"
+      gh api "repos/$R/git/matching-refs/heads/gh-readonly-queue/" --jq '.[].object.sha' > "$t/queue"
+      gh pr list -R "$R" --state open --limit 1000 --json headRefOid --jq '.[].headRefOid' > "$t/prs"
+      gh api "repos/$R/git/matching-refs/tags/v" --jq '.[].ref | ltrimstr("refs/tags/")' > "$t/tags"
+      : > "$t/plugins"
+      for p in openfx-io openfx-misc openfx-arena openfx-gmic; do
+        ws=$(gh api "repos/NatronGitHub/$p/contents/.github/workflows" --jq '.[] | select(.name | test("[.]ya?ml$")) | .path')
+        for w in $ws; do
+          y=$(gh api -H 'Accept: application/vnd.github.raw' "repos/NatronGitHub/$p/contents/$w")
+          { grep -oE '(NatronGitHub/Natron[^ ]*@|NATRON_CI[A-Z_]*:? *)[0-9a-f]{40}' <<< "$y" || true; } |
+            grep -oE '[0-9a-f]{40}$' >> "$t/plugins" || true
+        done
+      done
+      refs=$(sort -u "$t"/branches "$t"/queue "$t"/prs "$t"/tags "$t"/plugins)
+      # their pins (a ref without the file: HTTP 404, skipped; any other error stops)
+      : > "$t/pins.txt"
+      for ref in $refs; do
+        for f in tools/sdk-pins.txt tools/MINGW-packages/windows_pacman_repo_version.txt; do
+          if out=$(gh api -H 'Accept: application/vnd.github.raw' "repos/$R/contents/$f?ref=$ref" 2> "$t/err"); then
+            { grep -v '^#' <<< "$out" || true; } >> "$t/pins.txt"
+          elif ! grep -q 'HTTP 404' "$t/err"; then cat "$t/err" >&2; echo "cannot read $f at $ref: stop" >&2; exit 1; fi
+        done
+      done
+      # -k for prune -S (archive ids and zip versions) and for delete-unsourced (image digests)
+      keep_ids=$( { awk 'NF == 4 { print $3 }' "$t/pins.txt"
+        { grep -oE '^[0-9]{8}-[0-9]+$' "$t/pins.txt" || true; } | sed 's/^/natron_package_repo-/; p; s/-/-clangarm64-/'; } | sort -u | sed 's/^/-k /')
+      keep_digests=$(awk 'NF == 4 && $2 ~ /^linux-/ { print "-k sha256:" $4 }' "$t/pins.txt" | sort -u)
+
+   A macOS SDK archive published without them can only be deleted (its
+   sources can be listed only where it was provisioned). For a Linux SDK
+   archive or a zip published without them, either delete it, or run ``collect -S`` at the commit that
    built it (step 2: the ``commit`` line of the Linux archive's
    ``natron-sdk.txt``, the run of ``build_pacman_repo.yml`` for a zip) and
    upload its two files with ``sdk_release.sh upload``. Adding them moves the

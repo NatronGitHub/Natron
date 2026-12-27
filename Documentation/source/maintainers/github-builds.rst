@@ -631,7 +631,9 @@ flavour: Python 3.13, Qt 6.12.1, PySide6 6.12.1, `The SDK flavours`_; see
   ``rebuild`` moves ``:<key>-<arch>``, never a pinned image. The image is
   public: anyone can ``docker pull`` it without logging in; only pushing needs
   a token. The registry's SDK images are never deleted (only the stages are,
-  below): they are the exception to the 30-day retention of the SDKs (`The
+  below, and, by hand, the images built before they had the directions to
+  their source, ``linux_sdk.sh delete-unsourced``, :doc:`sdk-source-mirror`):
+  they are the exception to the 30-day retention of the SDKs (`The
   SDK releases`_), and so are the older versions that a moved tag
   (``:<key>-<arch>``, ``:<key>``, ``:latest``, ``:buildcache-<arch>-<stage>``)
   leaves untagged.

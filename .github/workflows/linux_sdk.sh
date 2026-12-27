@@ -67,6 +67,20 @@
 #                                 delete:packages for -x), or a GITHUB_TOKEN with packages: write
 #                                 and actions: read whose repository has the Admin role in the
 #                                 package's Manage Actions access. linux_sdk_prune.yml runs it.
+#   linux_sdk.sh delete-unsourced [-x] [-n MAX] [-k DIGEST]...
+#                                 the same, for the SDK images built before they had the
+#                                 directions to their source: the package versions whose tags are
+#                                 all SDK image tags (<key>, [qt6-]<key>[-<YYYYMMDD>-<run>]-<docker
+#                                 arch>) and whose image (the first one that an index lists for a
+#                                 platform) has no label org.natrongithub.sdk.sources, except the
+#                                 DIGESTs (the sha256:<hex> digests that tools/sdk-pins.txt pins,
+#                                 of every branch and release tag) and the indexes that list one;
+#                                 dry run without -x, and -x refuses to run without -k (the pins:
+#                                 sdk-source-mirror.rst gives the commands that list them).
+#                                 :latest and every version with another tag (a stage, the layer
+#                                 cache) is kept, as is what a kept version lists. A version whose
+#                                 image or config can't be read, or whose manifest lists no image
+#                                 for a platform and has no config, stops it: nothing deleted.
 # Without SDK_FLAVOUR, every command but docker-arch and image takes the flavour of the branch from
 # tools/jenkins/release-ref.sh (and, without SDK_BRANCH, Global/Macros.h); a sparse checkout without
 # release-ref.sh (the plug-in repositories' jobs, which build with the qt5 SDKs) takes qt5, and sets
@@ -161,11 +175,14 @@ docker-arch)
     arch=${1:-}; arch_ok "$arch"
     docker_arch "$arch"
     ;;
-delete-stages)
-    run=false days='' max=''
-    while getopts xd:n: opt; do
+delete-stages|delete-unsourced)
+    run=false days='' max='' pinned=' '
+    while getopts xd:n:k: opt; do
         case $opt in
         x) run=true ;;
+        k) [ "$cmd" = delete-unsourced ] && [[ $OPTARG =~ ^sha256:[0-9a-f]{64}$ ]] ||
+                { echo "linux_sdk.sh $cmd: -k is a digest (sha256:<64 hex digits>) of delete-unsourced, not $OPTARG" >&2; exit 2; }
+            pinned+="$OPTARG " ;;
         d) [[ $OPTARG =~ ^[0-9]+$ ]] || { echo "linux_sdk.sh delete-stages: DAYS is a number of days, not $OPTARG" >&2; exit 2; }
             days=$OPTARG ;;
         n) [[ $OPTARG =~ ^[1-9][0-9]*$ ]] || { echo "linux_sdk.sh delete-stages: MAX is a number of versions, not $OPTARG" >&2; exit 2; }
@@ -175,15 +192,22 @@ delete-stages)
     done
     shift $((OPTIND - 1))
     key=''
+    if [ "$cmd" = delete-unsourced ] && { [ $# -gt 0 ] || [ -n "$days" ]; }; then
+        echo "linux_sdk.sh delete-unsourced: no KEY and no -d (every SDK image without the label is deleted)" >&2; exit 2
+    fi
+    if [ "$cmd" = delete-unsourced ] && [ "$run" = true ] && [ "$pinned" = ' ' ]; then
+        echo "linux_sdk.sh delete-unsourced: -x deletes only with the pinned digests as -k (none given): nothing deleted" >&2; exit 2
+    fi
     if [ $# -gt 0 ]; then
         [[ $1 =~ ^(qt6-)?[0-9a-f]{16}$ ]] || { echo "linux_sdk.sh delete-stages: KEY is an image key (16 hex digits, after qt6- for qt6), not $1" >&2; exit 2; }
         key=$1
     fi
     # (neither KEY nor -d: every stage, whatever its age)
-    [ -n "$key" ] || [ -n "$days" ] || days=0
+    [ -n "$key" ] || [ -n "$days" ] || [ "$cmd" = delete-unsourced ] || days=0
     # (STAGES_NOW: the time, in seconds since 1970, for linux_sdk_test.sh)
     cutoff=$(( ${STAGES_NOW:-$(date +%s)} - ${days:-0} * 86400 ))
     any_stage='^(qt6-)?[0-9a-f]{16}-(amd64|arm64)-stage[0-9]+$'
+    any_sdk='^(qt6-)?[0-9a-f]{16}((-[0-9]{8}-[0-9]+)?-(amd64|arm64))?$'
     key_stage="^$key-(amd64|arm64)-stage[0-9]+\$"
     owner=${GITHUB_REPOSITORY_OWNER:-NatronGitHub}
     gh_repo=${GITHUB_REPOSITORY:-$owner/Natron}
@@ -220,6 +244,21 @@ delete-stages)
         curl -fsS --retry 5 --retry-delay 10 -H "Authorization: Bearer $token" -H "Accept: $accept" \
             "https://ghcr.io/v2/$repo/manifests/$1" < /dev/null | jq -r '.manifests[]? | "\(.digest) \(.mediaType)"'
     }
+    # sources_label DIGEST: the label org.natrongithub.sdk.sources of the image DIGEST, or of the
+    # first image for a platform that the index DIGEST lists (not an attestation, unknown/unknown)
+    sources_label() {
+        local m d
+        m=$(curl -fsS --retry 5 --retry-delay 10 -H "Authorization: Bearer $token" -H "Accept: $accept" \
+            "https://ghcr.io/v2/$repo/manifests/$1" < /dev/null) || return 1
+        d=$(jq -r '[.manifests[]? | select(.platform.os != "unknown")][0].digest // empty' <<< "$m")
+        if [ -n "$d" ]; then sources_label "$d"; return; fi
+        d=$(jq -r '.config.digest // empty' <<< "$m")
+        # (neither an image for a platform nor a config: a manifest of another kind, which can't
+        # say that the label is missing)
+        [ -n "$d" ] || return 1
+        curl -fsSL --retry 5 --retry-delay 10 -H "Authorization: Bearer $token" "https://ghcr.io/v2/$repo/blobs/$d" < /dev/null |
+            jq -r '.config.Labels["org.natrongithub.sdk.sources"] // empty'
+    }
     # progress, on stderr (stdout is unchanged): a counter of the versions done (their manifest
     # read, or not needed), in place on a terminal, else a line every 25 and at the end
     count=$(grep -c . <<< "$versions") done_n=0
@@ -243,6 +282,24 @@ delete-stages)
     while IFS=$'\t' read -r vid digest updated tags; do
         [ -n "$tags" ] || continue
         t=$(tr ',' '\n' <<< "$tags")
+        if [ "$cmd" = delete-unsourced ]; then
+            grep -Evq "$any_sdk" <<< "$t" && continue
+            c=$(children "$digest") || { mid_count; echo "::error::cannot read the manifest of $tags ($digest): nothing deleted" >&2; exit 1; }
+            why=''
+            for d in $digest $(awk '{print $1}' <<< "$c"); do [[ $pinned != *" $d "* ]] || why=pinned; done
+            if [ -z "$why" ]; then
+                l=$(sources_label "$digest") || { mid_count; echo "::error::cannot read the image of $tags ($digest): nothing deleted" >&2; exit 1; }
+                [ -z "$l" ] || why="has the label org.natrongithub.sdk.sources"
+            fi
+            if [ -n "$why" ]; then
+                kept+="kept $vid $digest $tags ($why)"$'\n'
+                continue
+            fi
+            sel+="$vid $digest $tags $(awk '{print $1}' <<< "$c" | tr '\n' ' ')"$'\n'
+            images+="$(awk '$2 !~ /index|list/ {print $1}' <<< "$c" | tr '\n' ' ')"
+            progress
+            continue
+        fi
         grep -Evq "$any_stage" <<< "$t" && continue
         if [ -n "$key" ] && ! grep -Evq "$key_stage" <<< "$t"; then
             :
@@ -337,7 +394,7 @@ delete-stages)
         del "$vid $digest $tags"
     done <<< "$sel"
     if [ "$i" -lt "$total" ]; then
-        echo "::notice::stopped at $max package versions (-n): $((total - i)) stage images left for the next prune"
+        echo "::notice::stopped at $max package versions (-n): $((total - i)) $([ "$cmd" = delete-stages ] && echo stage || echo SDK) images left for the next prune"
     fi
     echo "$n package versions$([ "$run" = true ] || echo " (dry run: -x deletes them)"), $((total - i)) left for the next prune"
     ;;
