@@ -152,11 +152,42 @@ def make_project(app, folder, outside):
     natronheadless.check(app.getNode("Converted").getPluginID() == GROUP, "Converted is not converted to a Group")
 
 
+def archive_strings(data):
+    """The strings of data, a binary project file (Engine/PortableBinaryArchive.cpp), one per line.
+
+    A string is its length, as every integer of the archive (a byte with the size of the length, then its bytes,
+    little-endian), then its UTF-8 bytes. The other bytes are not text: the knobs' ages, for instance, start at random
+    64-bit numbers (Node::load()), whose bytes are sometimes those of a drive ("X:/"). Every string is found, and only
+    the bytes that are framed as a UTF-8 string without NUL are taken as one.
+    """
+    strings = []
+    for i in range(len(data) - 1):
+        size = data[i]
+        if not 1 <= size <= 3:
+            continue
+        length = int.from_bytes(data[i + 1:i + 1 + size], "little")
+        start = i + 1 + size
+        if length == 0 or start + length > len(data):
+            continue
+        chunk = data[start:start + length]
+        if b"\0" in chunk:
+            continue
+        try:
+            strings.append(chunk.decode("utf-8"))
+        except UnicodeDecodeError:
+            continue
+    return "\n".join(strings)
+
+
 def check_saved(path, folders, outside, kept):
-    """The saved file path has no absolute path, except the [Outside] folder and the paths kept; returns its text."""
+    """The saved file path has no absolute path, except the [Outside] folder and the paths kept; returns its text
+    (of a binary file: its strings)."""
     with open(path, "rb") as f:
-        # (a binary file: its strings)
-        text = f.read().decode("utf-8", errors="replace")
+        data = f.read()
+    if data.startswith(b"\x01\x16serialization::archive"):
+        text = archive_strings(data)
+    else:
+        text = data.decode("utf-8", errors="replace")
     natronheadless.check(outside in text, "%s doesn't have the [Outside] folder %s" % (path, outside))
     for value in kept:
         natronheadless.check(value in text, "%s doesn't have %s" % (path, value))
