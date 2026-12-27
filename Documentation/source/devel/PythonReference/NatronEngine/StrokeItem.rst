@@ -31,7 +31,8 @@ parameters of the stroke (brush size, color, opacity...), which
 :meth:`getParam()<NatronEngine.ItemBase.getParam>` returns. Each line is a list of points
 ``(x, y, pressure, timestamp)``: the position in canonical coordinates, the pen pressure (0 to 1)
 and the time in seconds since the first point of the line, which the brush follows between the
-points.
+points. Its parameters take expressions, which read the stroke as **thisItem** (see :ref:`the expressions of Roto
+shapes<rotoItemExpressions>`).
 
 .. versionadded:: 2.6
 

@@ -204,18 +204,7 @@ PythonUndoGroupCommand::setKnobState(const KnobIPtr& knob,
     knob->cloneAndUpdateGui( state.copy.get() );
     copyCallbackNameOnly(*state.copy, knob.get());
     for (int i = 0; i < nDims; ++i) {
-        if ( state.expressions[i].empty() ) {
-            if ( !knob->getExpression(i).empty() ) {
-                knob->clearExpression(i, true);
-            }
-        } else if ( (knob->getExpression(i) != state.expressions[i]) ||
-                    (knob->isExpressionUsingRetVariable(i) != state.expressionsHaveRet[i]) ) {
-            try {
-                knob->setExpression(i, state.expressions[i], state.expressionsHaveRet[i], false);
-            } catch (const std::exception& e) {
-                qDebug() << "Undo group: could not restore an expression:" << e.what();
-            }
-        }
+        setKnobExpressionIfDifferent(*knob, i, state.expressions[i], state.expressionsHaveRet[i]);
     }
 }
 

@@ -41,15 +41,35 @@ RectD::toPixelEnclosing(const RenderScale& renderScale,
     return toPixelEnclosing(renderScale.toMipmapLevel(), par);
 }
 
+// The int of a whole number v, saturated to the infinite flags of OpenFX: a coordinate beyond the range of int is
+// infinite (#1942: a Roto shape sent close to the line at infinity by a perspective transform has a finite but huge
+// box, and converting it to int was undefined). NaN is infinite too, on the side given by nanValue.
+static int
+saturatedPixelCoordinate(double v,
+                         int nanValue)
+{
+    if ( std::isnan(v) ) {
+        return nanValue;
+    }
+    if (v <= kOfxFlagInfiniteMin) {
+        return kOfxFlagInfiniteMin;
+    }
+    if (v >= kOfxFlagInfiniteMax) {
+        return kOfxFlagInfiniteMax;
+    }
+
+    return (int)v;
+}
+
 RectI
 RectD::toPixelEnclosing(unsigned int mipmapLevel,
                         double par) const
 {
     const double scale = 1. / (1 << mipmapLevel);
-    return RectI(std::floor(x1 * scale / par),
-                 std::floor(y1 * scale),
-                 std::ceil(x2 * scale / par),
-                 std::ceil(y2 * scale));
+    return RectI(saturatedPixelCoordinate(std::floor(x1 * scale / par), kOfxFlagInfiniteMin),
+                 saturatedPixelCoordinate(std::floor(y1 * scale), kOfxFlagInfiniteMin),
+                 saturatedPixelCoordinate(std::ceil(x2 * scale / par), kOfxFlagInfiniteMax),
+                 saturatedPixelCoordinate(std::ceil(y2 * scale), kOfxFlagInfiniteMax));
 }
 
 NATRON_NAMESPACE_EXIT

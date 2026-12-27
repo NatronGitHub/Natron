@@ -32,6 +32,7 @@
 #include <optional>
 #include <QPointF>
 #include <QRectF>
+#include <QMutex>
 
 #include <ofxNatron.h>
 
@@ -156,6 +157,10 @@ NATRON_NAMESPACE_ENTER
 #define kRotoUIParamBlurToolButtonActionLabel "Blur Tool"
 #define kRotoUIParamBlurToolButtonActionHint "Draw with the pen to apply a blur"
 
+#define kRotoUIParamSharpenToolButtonAction "SharpenTool"
+#define kRotoUIParamSharpenToolButtonActionLabel "Sharpen Tool"
+#define kRotoUIParamSharpenToolButtonActionHint "Draw with the pen to sharpen the image (an unsharp mask: the Effect Strength is the size of its blur)"
+
 #define kRotoUIParamSmearToolButtonAction "SmearTool"
 #define kRotoUIParamSmearToolButtonActionLabel "Smear Tool"
 #define kRotoUIParamSmearToolButtonActionHint "Draw with the pen to blur and displace a portion of the source image along the direction of the pen"
@@ -186,6 +191,14 @@ NATRON_NAMESPACE_ENTER
 
 #define kRotoUIParamRightClickMenuActionRemoveItemsFeather "removeItemsFeatherAction"
 #define kRotoUIParamRightClickMenuActionRemoveItemsFeatherLabel "Remove Selected item(s) Feather"
+
+#define kRotoUIParamRightClickMenuActionWidenRibbon "widenRibbonAction"
+#define kRotoUIParamRightClickMenuActionWidenRibbonLabel "Widen Ribbon at Selected Point(s)"
+#define kRotoUIParamRightClickMenuActionWidenRibbonHint "Multiplies the width of the ribbon of an open shape at the selected points by 1.25."
+
+#define kRotoUIParamRightClickMenuActionNarrowRibbon "narrowRibbonAction"
+#define kRotoUIParamRightClickMenuActionNarrowRibbonLabel "Narrow Ribbon at Selected Point(s)"
+#define kRotoUIParamRightClickMenuActionNarrowRibbonHint "Divides the width of the ribbon of an open shape at the selected points by 1.25."
 
 
 #define kRotoUIParamRightClickMenuActionNudgeLeft "nudgeLeftAction"
@@ -409,6 +422,15 @@ struct RotoPaintPrivate
     bool isPaintByDefault;
     KnobBoolWPtr premultKnob;
     KnobChoiceWPtr premultByKnob; //< what Premultiply multiplies by (RotoPaintPremultiplyByEnum, #2418)
+    KnobChoiceWPtr clipTypeKnob; //< the region the output is clipped to (RotoPaintClipTypeEnum, #2330)
+    KnobChoiceWPtr outputFormatTypeKnob; //< the format without a Bg input (RotoPaintOutputFormatTypeEnum, #2804)
+    KnobChoiceWPtr outputFormatKnob; //< its format, when chosen (kNatronParamFormatChoice)
+    KnobIntWPtr outputFormatSizeKnob; //< the size of that format (kNatronParamFormatSize)
+    KnobDoubleWPtr outputFormatParKnob; //< its pixel aspect ratio (kNatronParamFormatPar)
+    // the format of the node (getFormatRegion()) at the last metadata refresh, which the inverted shapes cover
+    // (RotoPaint::onMetadataRefreshed())
+    QMutex formatRegionMutex;
+    RectD formatRegion;
     KnobBoolWPtr enabledKnobs[4];
     RotoPaintInteractPtr ui;
 
@@ -588,6 +610,7 @@ public:
     KnobButtonWPtr revealAction;
     KnobGroupWPtr effectBrushToolGroup;
     KnobButtonWPtr blurAction;
+    KnobButtonWPtr sharpenAction;
     KnobButtonWPtr smearAction;
     KnobGroupWPtr mergeBrushToolGroup;
     KnobButtonWPtr dodgeAction;
@@ -601,6 +624,7 @@ public:
     KnobButtonWPtr cuspItemMenuAction;
     KnobButtonWPtr smoothItemMenuAction;
     KnobButtonWPtr removeItemFeatherMenuAction;
+    KnobButtonWPtr widenRibbonMenuAction, narrowRibbonMenuAction;
     KnobButtonWPtr nudgeLeftMenuAction, nudgeRightMenuAction, nudgeBottomMenuAction, nudgeTopMenuAction;
 
     // Right click on curve
@@ -800,6 +824,9 @@ public:
 
     bool smoothSelectedCurve();
     bool cuspSelectedCurve();
+    // multiplies the width of the ribbon at the selected points of open shapes by factor (an undo step); false if no
+    // selected point is on an open shape
+    bool scaleRibbonWidthOfSelectedPoints(double factor);
     bool removeFeatherForSelectedCurve();
     bool lockSelectedCurves();
 

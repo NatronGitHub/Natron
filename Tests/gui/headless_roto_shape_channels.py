@@ -2,7 +2,7 @@
 
 Each shape is drawn by an internal node of that plug-in (RotoDrawableItem::createNodes()): RotoPaint shapes keep
 their color, Roto shapes are drawn into alpha, and a shape that extends beyond the project format is not clipped
-at its edge, whatever the defaults of the plug-in.
+at its edge, whatever the defaults of the plug-in, when the node's Clip To is No Clip.
 
 Skipped when openfx-misc's Roto, Merge and Transform, or openfx-io's WriteOIIO, are not installed, or without OCIO.
 """
@@ -39,6 +39,11 @@ def make_shape(app, plugin_id):
     """Creates a node of plugin_id with a rectangle beyond the project format, moved into it by a Transform."""
     node = app.createNode(plugin_id)
     natronheadless.check(node is not None, "createNode(%s) failed" % plugin_id)
+    # the node's own Clip To, Format by default, would clip its output at the format: what is checked here is
+    # that its internal nodes don't
+    clip_type = node.getParam("clipType")
+    natronheadless.check(clip_type is not None, "%s has no Clip To parameter (clipType)" % plugin_id)
+    clip_type.set("none")
     rect = node.getRotoContext().createRectangle(-100., 300., 200., FRAME)  # top-left corner and size
     # keyframes: set() without a frame does not change the parameters of a shape
     rect.getFeatherDistanceParam().set(0., FRAME)

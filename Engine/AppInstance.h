@@ -571,6 +571,10 @@ public:
     /// the createInstance() of a PyPlug (not a toolset's, nor a script's) is running
     bool isCreatingPyPlug() const;
 
+    /// the script of a PyPlug that Natron 2.5 or earlier exported is running: the nodes and the items that it creates
+    /// get the defaults of Natron 2.5 where they changed in Natron 2.6
+    bool isCreatingPyPlugExportedBefore26() const;
+
     /// The script of a file that Natron 2.6 or later saved is running (main thread): a PyPlug or a toolset that it
     /// exported, or a Python project. The callback texts that the Python API sets then must be function names
     /// (KnobString::isCallbackNameOnly()).

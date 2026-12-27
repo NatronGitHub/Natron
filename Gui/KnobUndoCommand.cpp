@@ -935,7 +935,8 @@ SetExpressionCommand::undo()
     }
 
     knob->evaluateValueChange(_dimension == -1 ? 0 : _dimension, knob->getCurrentTime(), ViewIdx(0), eValueChangedReasonNatronGuiEdited);
-    // the selected Roto items that kept their own value get it back (#2613)
+    // the selected Roto items that kept their own value and expression get them back (#2613): the node's expression
+    // went to each (RotoContext::onNodeKnobExpressionChanged())
     _itemStates.restore();
 }
 
@@ -947,7 +948,7 @@ SetExpressionCommand::redo()
     if (!knob) {
         return;
     }
-    // the selected Roto items that keep their own value, which the expression replaces
+    // the selected Roto items that keep their own value and expression, which the node's expression replaces
     _itemStates.record(knob);
     if (_dimension == -1) {
         for (int i = 0; i < knob->getDimension(); ++i) {

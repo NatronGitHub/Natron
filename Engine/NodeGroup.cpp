@@ -2493,7 +2493,8 @@ exportKnobValues(int indentLevel,
             // (A link to a node outside the PyPlug node writes the node without its function, with its values.)
             const bool valueFromLink = gPyPlugFunctions && !gPyPlugFunctions->roots.empty() &&
                                        dynamic_cast<const EffectInstance*>( knob->getHolder() ) &&
-                                       ( !knob->getExpression(i).empty() || ( knob->getMaster(i).second && !isKnobOfDeletedNode( *knob->getMaster(i).second ) ) ||
+                                       ( ( !knob->getExpression(i).empty() && !knob->areExpressionsShownOnly() ) ||
+                                         ( knob->getMaster(i).second && !isKnobOfDeletedNode( *knob->getMaster(i).second ) ) ||
                                          isAliasOfAKnobInTheProject(*knob) );
             if ( hasValue && ( !curve || (curve->getKeyFramesCount() == 0) ) && savedInNtp && !valueFromLink ) {
                 defineParam();
@@ -3115,13 +3116,15 @@ exportDrawableItemKnobs(int indentLevel,
             }
             continue;
         }
-        // the Black Outside and the clone Center of a Clone or Reveal stroke, also at their defaults: a new one (the
-        // stroke that the script makes) has Black Outside off when the Transform plug-in has Extend Edges (#2417), and
-        // its clone Center at the centre of the format (#2492, RotoStrokeItem::setNewStrokeDefaults())
+        // the Black Outside, the clone Center and the Source of a Clone or Reveal stroke, also at their defaults: a new
+        // one (the stroke that the script makes) has Black Outside off when the Transform plug-in has Extend Edges
+        // (#2417), its clone Center at the centre of the format (#2492), and a new Clone stroke the foreground as its
+        // Source (#2485, RotoStrokeItem::setNewStrokeDefaults())
         const bool isCloneStroke = isStroke && ( (isStroke->getBrushType() == eRotoStrokeTypeClone) ||
                                                  (isStroke->getBrushType() == eRotoStrokeTypeReveal) );
         const bool isNewStrokeDefault = isCloneStroke && ( ( (*k)->getName() == "blackOutside" ) || // kRotoBrushBlackOutsideParam
-                                                           ( (*k)->getName() == "cloneCenter" ) ); // kRotoBrushCenterParam
+                                                           ( (*k)->getName() == "cloneCenter" ) || // kRotoBrushCenterParam
+                                                           ( (*k)->getName() == "sourceType" ) ); // kRotoBrushSourceColor
         exportKnobValues(indentLevel, *k, getParam + ESC( (*k)->getName() ) + QString::fromUtf8(")"), true, ts,
                          isNewStrokeDefault ? eExportedValuesAll : eExportedValuesModified);
     }
@@ -3262,6 +3265,14 @@ exportRotoLayer(int indentLevel,
                 }
                 if ( (*fpIt)->getBroken() ) {
                     WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("bezier.setFeatherPointBroken(") + NUM_INT(idx) + QString::fromUtf8(", True)") );
+                }
+                // the width and feather of the ribbon of an open shape at the point, when not the defaults, as the .ntp
+                // saves them
+                if ( (*it2)->getOpenSplineWidth() != 1. ) {
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("bezier.setPointOpenSplineWidth(") + NUM_INT(idx) + QString::fromUtf8(", ") + NUM_VALUE( (*it2)->getOpenSplineWidth() ) + QString::fromUtf8(")") );
+                }
+                if ( (*it2)->getOpenSplineFeather() != 0. ) {
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("bezier.setPointOpenSplineFeather(") + NUM_INT(idx) + QString::fromUtf8(", ") + NUM_VALUE( (*it2)->getOpenSplineFeather() ) + QString::fromUtf8(")") );
                 }
             }
             // the keyframes that are not smooth, as a new shape's (e.g. linear, as Natron 2.3.15 and earlier made them)
@@ -3616,7 +3627,8 @@ exportKnobLinks(int indentLevel,
 
             WRITE_INDENT(indentLevel); WRITE_STRING( aliasName + QString::fromUtf8(".setAsAlias(param)") );
         } else {
-            for (int i = 0; i < (*it2)->getDimension(); ++i) {
+            // an expression that is only shown is not saved (KnobI::areExpressionsShownOnly())
+            for (int i = 0; !(*it2)->areExpressionsShownOnly() && i < (*it2)->getDimension(); ++i) {
                 std::string expr = (*it2)->getExpression(i);
                 QString hasRetVar = (*it2)->isExpressionUsingRetVariable(i) ? QString::fromUtf8("True") : QString::fromUtf8("False");
                 if ( !expr.empty() ) {
@@ -3655,6 +3667,56 @@ exportKnobLinks(int indentLevel,
         }
         if (hasDefined) {
             WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("del param");
+        }
+    }
+
+    // The expressions of the shapes and strokes of a Roto node, which may read other nodes too (#3156). A selected
+    // item's parameter has the expressions of the node's that it follows (RotoContext::linkItemKnob()).
+    if ( const RotoContextPtr roto = node->getRotoContext() ) {
+        // every item, also those of the deactivated layers
+        const std::list<RotoDrawableItemPtr> items = roto->getAllDrawableItems();
+        for (std::list<RotoDrawableItemPtr>::const_iterator item = items.begin(); item != items.end(); ++item) {
+            const std::list<KnobIPtr>& itemKnobs = (*item)->getKnobs();
+            for (std::list<KnobIPtr>::const_iterator k = itemKnobs.begin(); k != itemKnobs.end(); ++k) {
+                if ( !(*k)->getIsPersistent() ) {
+                    continue;
+                }
+                bool hasDefinedItemParam = false;
+                for (int i = 0; i < (*k)->getDimension(); ++i) {
+                    const std::string expr = (*k)->getExpression(i);
+                    if ( expr.empty() ) {
+                        continue;
+                    }
+                    if (!hasDefinedItemParam) {
+                        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + nodeName + QString::fromUtf8(".getRotoContext().getItemByName(") +
+                                                                 ESC( (*item)->getScriptName() ) + QString::fromUtf8(").getParam(") + ESC( (*k)->getName() ) +
+                                                                 QString::fromUtf8(")") );
+                        hasDefinedItemParam = true;
+                    }
+                    hasExportedLink = true;
+                    const QString hasRetVar = (*k)->isExpressionUsingRetVariable(i) ? QString::fromUtf8("True") : QString::fromUtf8("False");
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setExpression(") + ESC(expr) + QString::fromUtf8(", ") +
+                                                             hasRetVar + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")") );
+                }
+                if (hasDefinedItemParam) {
+                    WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("del param");
+                }
+            }
+        }
+        // The selection, last: a selected item's parameters follow the node's, which get its values and expressions
+        // (RotoContext::selectInternal()), and the .ntp saves it (#2455). Only in a Python project
+        // (Project::exportToPython(), gSavedPathFolders): an exported PyPlug's nodes are made with nothing selected,
+        // as a script makes them. It is the one saved, exactly: Roto.createLayer() selected the last layer made above.
+        const std::list<RotoItemPtr> selected = gSavedPathFolders ? roto->getSelectedItems() : std::list<RotoItemPtr>(); // a copy
+        if (gSavedPathFolders) {
+            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("roto = ") + nodeName + QString::fromUtf8(".getRotoContext()") );
+            WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("roto.clearSelection()");
+            for (std::list<RotoItemPtr>::const_iterator item = selected.begin(); item != selected.end(); ++item) {
+                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("roto.selectItem(roto.getItemByName(") + ESC( (*item)->getScriptName() ) +
+                                                         QString::fromUtf8("))") );
+            }
+            WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("del roto");
+            hasExportedLink = true;
         }
     }
 

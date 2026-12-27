@@ -31,6 +31,7 @@
 #include <limits>
 #include <cassert>
 #include <stdexcept>
+#include <vector>
 
 #include <QLineF>
 #include <QDebug>
@@ -131,6 +132,14 @@ RotoStrokeItem::setNewStrokeDefaults()
     if ( (_imp->type != eRotoStrokeTypeClone) && (_imp->type != eRotoStrokeTypeReveal) ) {
         return;
     }
+    // The Source of the tool (RotoPaintInteract): a Clone stroke clones the foreground, the image painted by the items
+    // below it, as the reference host's Clone tool does (#2485): a stroke over a shape copies the shape; a Reveal stroke
+    // reveals background 2 (Bg2). The default of the parameter is the background (the image connected to Bg,
+    // unpainted), which the strokes made by Natron 2.5 and earlier have.
+    KnobChoicePtr source = getBrushSourceTypeKnob();
+    if (source) {
+        source->setValue( (_imp->type == eRotoStrokeTypeClone) ? 0 : 2 );
+    }
     const NodePtr transform = getEffectNode();
     if ( transform && transform->getKnobByName(kTransformParamExtendEdges) ) {
         KnobBoolPtr blackOutside = std::dynamic_pointer_cast<KnobBool>( getKnobByName(kRotoBrushBlackOutsideParam) );
@@ -175,7 +184,10 @@ evaluateStrokeInternal(const KeyFrameSet& xCurve,
                        double halfBrushSize,
                        bool pressureAffectsSize,
                        std::list<std::pair<Point, double> >* points,
-                       RectD* bbox)
+                       RectD* bbox,
+                       const RectD* window = NULL,
+                       std::vector<double>* keys = NULL, // the key of each point (Bezier::visiblePortionInWindow())
+                       bool* sampledInWindow = NULL) // set if a segment is sampled only near window
 {
     if (bbox) {
         bbox->setupInfinity();
@@ -212,12 +224,18 @@ evaluateStrokeInternal(const KeyFrameSet& xCurve,
         p.y = yIt->getValue();
         p.z = 1.;
 
-        p = Transform::matApply(transform, p);
+        // with the perspective divide (#1943): a point without an image draws nothing
+        if ( !Transform::mapPoint(transform, &p) ) {
+            return;
+        }
 
         Point pixelPoint;
         pixelPoint.x = p.x / pot;
         pixelPoint.y = p.y / pot;
         points->push_back( std::make_pair( pixelPoint, pIt->getValue() ) );
+        if (keys) {
+            keys->push_back(0.);
+        }
         if (bbox) {
             bbox->x1 = p.x;
             bbox->x2 = p.x;
@@ -235,32 +253,31 @@ evaluateStrokeInternal(const KeyFrameSet& xCurve,
     }
 
     double pressure = 0;
+    int segment = -1;
     for (;
          xNext != xCurve.end() && yNext != yCurve.end() && pNext != pCurve.end();
          ++xIt, ++yIt, ++pIt, ++xNext, ++yNext, ++pNext) {
         assert( xIt != xCurve.end() && yIt != yCurve.end() && pIt != pCurve.end() );
+        ++segment;
 
         double x1 = xIt->getValue();
         double y1 = yIt->getValue();
-        double z1 = 1.;
         double press1 = pIt->getValue();
         double x2 = xNext->getValue();
         double y2 = yNext->getValue();
-        double z2 = 1;
         double press2 = pNext->getValue();
         double dt = ( xNext->getTime() - xIt->getTime() );
         double x1pr = x1 + dt * xIt->getRightDerivative() / 3.;
         double y1pr = y1 + dt * yIt->getRightDerivative() / 3.;
-        double z1pr = 1.;
         double press1pr = press1 + dt * pIt->getRightDerivative() / 3.;
         double x2pl = x2 - dt * xNext->getLeftDerivative() / 3.;
         double y2pl = y2 - dt * yNext->getLeftDerivative() / 3.;
-        double z2pl = 1;
         double press2pl = press2 - dt * pNext->getLeftDerivative() / 3.;
-        Transform::matApply(transform, &x1, &y1, &z1);
-        Transform::matApply(transform, &x1pr, &y1pr, &z1pr);
-        Transform::matApply(transform, &x2pl, &y2pl, &z2pl);
-        Transform::matApply(transform, &x2, &y2, &z2);
+        // the Euclidean images of the control points (#1943): a segment with a point without an image draws nothing
+        if ( !Transform::mapPoint(transform, x1, y1, &x1, &y1) || !Transform::mapPoint(transform, x1pr, y1pr, &x1pr, &y1pr) ||
+             !Transform::mapPoint(transform, x2pl, y2pl, &x2pl, &y2pl) || !Transform::mapPoint(transform, x2, y2, &x2, &y2) ) {
+            continue;
+        }
 
         /*
          * Approximate the necessary number of line segments, using http://antigrain.com/research/adaptive_bezier/
@@ -275,14 +292,31 @@ evaluateStrokeInternal(const KeyFrameSet& xCurve,
         double length = std::sqrt(dx1 * dx1 + dy1 * dy1) +
                         std::sqrt(dx2 * dx2 + dy2 * dy2) +
                         std::sqrt(dx3 * dx3 + dy3 * dy3);
-        double nbPointsPerSegment = (int)std::max(length * 0.25, 2.);
-        double incr = 1. / (double)(nbPointsPerSegment - 1);
+        std::vector<double> parameters;
+        const Point cps[4] = { { x1, y1 }, { x1pr, y1pr }, { x2pl, y2pl }, { x2, y2 } };
+        if ( window && !Bezier::segmentIsNearWindow(cps, NULL, *window) ) {
+            // far from the render window (e.g. near the line at infinity of a perspective extra matrix): the points
+            // follow the part of the segment in the window, at the same density as below
+            Bezier::sampleSegmentInWindow(cps, NULL, 0.25, *window, &parameters);
+            if (sampledInWindow) {
+                *sampledInWindow = true;
+            }
+        } else {
+            // without a render window, at most kMaxPointsPerSegment points, as for the shapes (bezierSegmentEval()): a
+            // perspective transform may make a segment very long
+            const double kMaxPointsPerSegment = 100000.;
+            double nbPointsPerSegment = (int)std::min(std::max(length * 0.25, 2.), kMaxPointsPerSegment);
+            double incr = 1. / (double)(nbPointsPerSegment - 1);
+            parameters.reserve( (std::size_t)nbPointsPerSegment );
+            for (int i = 0; i < nbPointsPerSegment; ++i) {
+                parameters.push_back(incr * i);
+            }
+        }
 
         pressure = std::max(pressure, pressureAffectsSize ? std::max(press1, press2) : 1.);
 
 
-        for (int i = 0; i < nbPointsPerSegment; ++i) {
-            double t = incr * i;
+        for (double t : parameters) {
             Point p;
             p.x = Bezier::bezierEval(x1, x1pr, x2pl, x2, t);
             p.y = Bezier::bezierEval(y1, y1pr, y2pl, y2, t);
@@ -298,6 +332,9 @@ evaluateStrokeInternal(const KeyFrameSet& xCurve,
             p.x /= pot;
             p.y /= pot;
             points->push_back( std::make_pair(p, pi) );
+            if (keys) {
+                keys->push_back(segment + t);
+            }
         }
     } // for (; xNext != xCurve.end() ;++xNext, ++yNext, ++pNext) {
     if (bbox) {
@@ -598,12 +635,19 @@ RotoStrokeItem::getMostRecentStrokeChangesSinceAge(double time,
                                                    int* newAge,
                                                    int* strokeIndex)
 {
+    // the parameters, which an expression may give, are read before the stroke is locked (CP.22: Python takes the GIL,
+    // and a script that holds it may call the item)
     Transform::Matrix3x3 transform;
 
     getTransformAtTime(time, &transform);
+    const bool pressureAffectsSizeAtTime = getPressureSizeKnob()->getValueAtTime(time);
+    const double halfBrushSizeAtTime = getBrushSizeKnob()->getValueAtTime(time) / 2.;
+    const double halfBrushSize = getBrushSizeKnob()->getValue() / 2.;
+    const bool pressureSize = getPressureSizeKnob()->getValue();
 
     if (lastAge == -1) {
-        *wholeStrokeBbox = computeBoundingBox(time);
+        QMutexLocker k(&itemMutex);
+        *wholeStrokeBbox = computeBoundingBoxInternal(transform, pressureAffectsSizeAtTime, halfBrushSizeAtTime);
     } else {
         QMutexLocker k(&itemMutex);
         *wholeStrokeBbox = _imp->wholeStrokeBboxWhilePainting;
@@ -645,7 +689,7 @@ RotoStrokeItem::getMostRecentStrokeChangesSinceAge(double time,
     //We changed stroke index so far, reset the age
     if ( (*strokeIndex != lastMultiStrokeIndex) && (lastAge != -1) ) {
         lastAge = -1;
-        *wholeStrokeBbox = computeBoundingBoxInternal(time);
+        *wholeStrokeBbox = computeBoundingBoxInternal(transform, pressureAffectsSizeAtTime, halfBrushSizeAtTime);
     }
 
     KeyFrameSet xCurve = stroke->xCurve->getKeyFrames_mt_safe();
@@ -684,8 +728,6 @@ RotoStrokeItem::getMostRecentStrokeChangesSinceAge(double time,
         return false;
     }
 
-    double halfBrushSize = getBrushSizeKnob()->getValue() / 2.;
-    bool pressureSize = getPressureSizeKnob()->getValue();
     evaluateStrokeInternal(realX, realY, realP, transform, 0, halfBrushSize, pressureSize, points, pointsBbox);
 
     if ( !wholeStrokeBbox->isNull() ) {
@@ -798,15 +840,12 @@ RotoStrokeItem::load(const RotoItemSerialization & obj)
 }
 
 RectD
-RotoStrokeItem::computeBoundingBoxInternal(double time) const
+RotoStrokeItem::computeBoundingBoxInternal(const Transform::Matrix3x3& transform,
+                                           bool pressureAffectsSize,
+                                           double halfBrushSize) const
 {
     RectD bbox;
-    Transform::Matrix3x3 transform;
-
-    getTransformAtTime(time, &transform);
-    bool pressureAffectsSize = getPressureSizeKnob()->getValueAtTime(time);
     bool bboxSet = false;
-    double halfBrushSize = getBrushSizeKnob()->getValueAtTime(time) / 2.;
 
     for (std::vector<RotoStrokeItemPrivate::StrokeCurves>::const_iterator it = _imp->strokes.begin(); it != _imp->strokes.end(); ++it) {
         KeyFrameSet xCurve = it->xCurve->getKeyFrames_mt_safe();
@@ -834,7 +873,9 @@ RotoStrokeItem::computeBoundingBoxInternal(double time) const
             p.x = xIt->getValue();
             p.y = yIt->getValue();
             p.z = 1.;
-            p = Transform::matApply(transform, p);
+            if ( !Transform::mapPoint(transform, &p) ) {
+                continue; // no image (#1943)
+            }
             double pressure = pressureAffectsSize ? pIt->getValue() : 1.;
             RectD subBox;
             subBox.x1 = p.x;
@@ -871,10 +912,10 @@ RotoStrokeItem::computeBoundingBoxInternal(double time) const
             p2.y = p3.y - dt * yNext->getLeftDerivative() / 3.;
 
 
-            p0 = Transform::matApply(transform, p0);
-            p1 = Transform::matApply(transform, p1);
-            p2 = Transform::matApply(transform, p2);
-            p3 = Transform::matApply(transform, p3);
+            if ( !Transform::mapPoint(transform, &p0) || !Transform::mapPoint(transform, &p1) ||
+                 !Transform::mapPoint(transform, &p2) || !Transform::mapPoint(transform, &p3) ) {
+                continue; // no image (#1943)
+            }
 
             Point p0_, p1_, p2_, p3_;
             p0_.x = p0.x; p0_.y = p0.y;
@@ -903,9 +944,15 @@ RotoStrokeItem::computeBoundingBoxInternal(double time) const
 RectD
 RotoStrokeItem::computeBoundingBox(double time) const
 {
+    // the parameters before the lock (see getMostRecentStrokeChangesSinceAge())
+    Transform::Matrix3x3 transform;
+
+    getTransformAtTime(time, &transform);
+    const bool pressureAffectsSize = getPressureSizeKnob()->getValueAtTime(time);
+    const double halfBrushSize = getBrushSizeKnob()->getValueAtTime(time) / 2.;
     QMutexLocker k(&itemMutex);
 
-    return computeBoundingBoxInternal(time);
+    return computeBoundingBoxInternal(transform, pressureAffectsSize, halfBrushSize);
 }
 
 RectD
@@ -950,13 +997,34 @@ void
 RotoStrokeItem::evaluateStroke(unsigned int mipmapLevel,
                                double time,
                                std::list<std::list<std::pair<Point, double> > >* strokes,
-                               RectD* bbox) const
+                               RectD* bbox,
+                               const RectD* window,
+                               std::vector<std::pair<double, double> >* visiblePortions) const
 {
     double brushSize = getBrushSizeKnob()->getValueAtTime(time) / 2.;
+    // the window, expanded by the radius of the dabs and the margin around them, and by one more pixel: the dabs of
+    // the long segments farther than the radius and 3 pixels from the image are skipped at once
+    // (RotoContextPrivate::renderStrokeCoverage())
+    RectD expandedWindow;
+    if (window) {
+        const double margin = brushSize + (kStrokeBboxMargin + 2.) * (1 << mipmapLevel);
+        expandedWindow = RectD(window->x1 - margin, window->y1 - margin, window->x2 + margin, window->y2 + margin);
+    }
     bool pressureAffectsSize = getPressureSizeKnob()->getValueAtTime(time);
     Transform::Matrix3x3 transform;
 
     getTransformAtTime(time, &transform);
+    double start = 0., end = 1.;
+    bool byCount = false;
+    if (visiblePortions) {
+        visiblePortions->clear();
+        KnobDoublePtr visiblePortionKnob = getBrushVisiblePortionKnob();
+        start = visiblePortionKnob->getValueAtTime(time, 0);
+        end = visiblePortionKnob->getValueAtTime(time, 1);
+        byCount = getNatron25BrushKnob()->getValueAtTime(time);
+    }
+    // a cut of the visible portion where the samples in the window may differ from those without it
+    const bool cut = visiblePortions && window && ( (start > 0.) || (end < 1.) ) && (end > start);
 
     bool bboxSet = false;
     for (std::vector<RotoStrokeItemPrivate::StrokeCurves>::const_iterator it = _imp->strokes.begin(); it != _imp->strokes.end(); ++it) {
@@ -971,8 +1039,32 @@ RotoStrokeItem::evaluateStroke(unsigned int mipmapLevel,
 
         std::list<std::pair<Point, double> > points;
         RectD strokeBbox;
+        std::vector<double> keys;
+        bool sampledInWindow = false;
 
-        evaluateStrokeInternal(xSet, ySet, pSet, transform, mipmapLevel, brushSize, pressureAffectsSize, &points, &strokeBbox);
+        evaluateStrokeInternal(xSet, ySet, pSet, transform, mipmapLevel, brushSize, pressureAffectsSize, &points, &strokeBbox,
+                               window ? &expandedWindow : NULL, cut ? &keys : NULL, &sampledInWindow);
+        if (visiblePortions) {
+            std::pair<double, double> portion(start, end);
+            if (cut && sampledInWindow) {
+                // sampled again without the window, only when a segment was sampled in it
+                std::list<std::pair<Point, double> > freePoints;
+                std::vector<double> freeKeys;
+                evaluateStrokeInternal(xSet, ySet, pSet, transform, mipmapLevel, brushSize, pressureAffectsSize, &freePoints, NULL,
+                                       NULL, &freeKeys);
+                const auto positions = [](const std::list<std::pair<Point, double> >& l) {
+                    std::vector<Point> p;
+                    p.reserve( l.size() );
+                    for (const std::pair<Point, double>& q : l) {
+                        p.push_back(q.first);
+                    }
+
+                    return p;
+                };
+                portion = Bezier::visiblePortionInWindow(positions(freePoints), freeKeys, positions(points), keys, start, end, byCount);
+            }
+            visiblePortions->push_back(portion);
+        }
         if (bbox) {
             if (bboxSet) {
                 bbox->merge(strokeBbox);

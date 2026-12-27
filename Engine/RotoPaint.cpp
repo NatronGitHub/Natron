@@ -194,18 +194,76 @@ RotoPaint::addSupportedBitDepth(std::list<ImageBitDepthEnum>* depths) const
 #define kRotoPaintParamPremultiplyByLabel "Premultiply by"
 #define kRotoPaintParamPremultiplyByHint \
     "What Premultiply multiplies the red, green and blue channels of the output by.\n" \
-    "Projects saved by Natron 2.5 and earlier open with Output alpha, which they were made with; new nodes use Shapes, also " \
-    "those of PyPlugs made with Natron 2.5 when they are added to a project."
+    "The projects, the copies and the PyPlugs that Natron 2.5 and earlier saved open with Output alpha, which they were " \
+    "made with; new nodes use Shapes, and so do the PyPlugs written by hand. A preset saved by Natron 2.5 leaves " \
+    "Premultiply by as it is on the node."
 #define kRotoPaintParamPremultiplyByOptionShapes "shapes", "Shapes", \
     "The alpha that the shapes and paint strokes draw over a transparent image: outside them, the " \
     "colour is black (the alpha of the output is unchanged)."
 #define kRotoPaintParamPremultiplyByOptionOutputAlpha "outputAlpha", "Output alpha", \
     "The alpha of the output, the background's included, as Natron 2.5 and earlier did."
 
+// The format of a Roto or RotoPaint node without a Bg input (#2804), as the reference host's format parameter: with a
+// Bg, the node has the Bg's format
+#define kRotoPaintParamOutputFormatType "outputFormatType"
+#define kRotoPaintParamOutputFormatTypeLabel "Output Format"
+#define kRotoPaintParamOutputFormatTypeHint \
+    "The format of the output when the Bg input is not connected (with a Bg input, the output has the format of the " \
+    "Bg). Clip To Format clips to it, and an inverted shape covers it."
+#define kRotoPaintParamOutputFormatTypeOptionProject "project", "Project", \
+    "The project format, which the output follows when it changes."
+#define kRotoPaintParamOutputFormatTypeOptionFormat "format", "Format", "The format chosen in the next parameter."
+#define kRotoPaintParamOutputFormatTypeOptionInputs "inputs", "Inputs", \
+    "The format of the first input that is connected, in input order (Bg2 to Bg10, then the Mask), or the project " \
+    "format without one, as Natron 2.5 and earlier did."
+#define kRotoPaintParamOutputFormatLabel "Format"
+#define kRotoPaintParamOutputFormatHint "The format of the output without a Bg input, when Output Format is Format."
+
+enum RotoPaintOutputFormatTypeEnum
+{
+    eRotoPaintOutputFormatTypeProject = 0,
+    eRotoPaintOutputFormatTypeFormat,
+    eRotoPaintOutputFormatTypeInputs // Natron 2.5: the default metadata
+};
+
 enum RotoPaintPremultiplyByEnum
 {
     eRotoPaintPremultiplyByShapes = 0,
     eRotoPaintPremultiplyByOutputAlpha
+};
+
+// Clip To of a Roto or RotoPaint node (#2330): the region its output is clipped to, with the options of the reference
+// host and the same IDs as the Clip To of openfx-misc's Roto plug-in
+#define kRotoPaintParamClipType "clipType"
+#define kRotoPaintParamClipTypeLabel "Clip To"
+#define kRotoPaintParamClipTypeHint \
+    "The region the output is clipped to, while a shape or a paint stroke is drawn at the frame: the output is the " \
+    "union of the Bg input and the shapes, clipped to this region, and black outside it. Without any shape or paint " \
+    "stroke, the Bg input is passed through unclipped. With a Mask input, only the shapes and strokes are clipped: " \
+    "outside the region, the output is the Bg input as it comes in. A Mix below 1 mixes the clipped output with the Bg " \
+    "input, outside the region too. The format is that of the Bg input, or the Output Format without a Bg input.\n" \
+    "The projects, the copies and the PyPlugs that Natron 2.5 and earlier saved open with No Clip, which they were made " \
+    "with; new nodes use Format, and so do the PyPlugs written by hand. A preset saved by Natron 2.5 leaves Clip To as " \
+    "it is on the node."
+#define kRotoPaintParamClipTypeOptionNone "none", "No Clip", "Do not clip the output."
+#define kRotoPaintParamClipTypeOptionBBox "bbox", "BBox", \
+    "Clip the output to the region of definition of the Bg input (no clip without a Bg input)."
+#define kRotoPaintParamClipTypeOptionFormat "format", "Format", \
+    "Clip the output to the format of the Bg input (the project format without a Bg input)."
+#define kRotoPaintParamClipTypeOptionUnion "union", "Union BBox+Format", \
+    "Clip the output to the union of the region of definition and the format of the Bg input (the project format " \
+    "without a Bg input)."
+#define kRotoPaintParamClipTypeOptionIntersect "intersect", "Intersect BBox+Format", \
+    "Clip the output to the intersection of the region of definition and the format of the Bg input (the project " \
+    "format without a Bg input)."
+
+enum RotoPaintClipTypeEnum
+{
+    eRotoPaintClipTypeNone = 0,
+    eRotoPaintClipTypeBBox,
+    eRotoPaintClipTypeFormat,
+    eRotoPaintClipTypeUnion,
+    eRotoPaintClipTypeIntersect
 };
 
 void
@@ -270,14 +328,91 @@ RotoPaint::initializeKnobs()
     premultByKnob->setAnimationEnabled(false);
     generalPage->addKnob(premultByKnob);
     _imp->premultByKnob = premultByKnob;
+
+    KnobChoicePtr clipTypeKnob = AppManager::createKnob<KnobChoice>( this, tr(kRotoPaintParamClipTypeLabel) );
+    clipTypeKnob->setName(kRotoPaintParamClipType);
+    clipTypeKnob->setHintToolTip( tr(kRotoPaintParamClipTypeHint) );
+    {
+        std::vector<ChoiceOption> options;
+        assert(options.size() == eRotoPaintClipTypeNone);
+        options.push_back( ChoiceOption(kRotoPaintParamClipTypeOptionNone) );
+        assert(options.size() == eRotoPaintClipTypeBBox);
+        options.push_back( ChoiceOption(kRotoPaintParamClipTypeOptionBBox) );
+        assert(options.size() == eRotoPaintClipTypeFormat);
+        options.push_back( ChoiceOption(kRotoPaintParamClipTypeOptionFormat) );
+        assert(options.size() == eRotoPaintClipTypeUnion);
+        options.push_back( ChoiceOption(kRotoPaintParamClipTypeOptionUnion) );
+        assert(options.size() == eRotoPaintClipTypeIntersect);
+        options.push_back( ChoiceOption(kRotoPaintParamClipTypeOptionIntersect) );
+        clipTypeKnob->populateChoices(options);
+    }
+    // Format, the default of the reference host
+    clipTypeKnob->setDefaultValue( (int)eRotoPaintClipTypeFormat );
+    clipTypeKnob->setAnimationEnabled(false);
+    generalPage->addKnob(clipTypeKnob);
+    _imp->clipTypeKnob = clipTypeKnob;
+
+    // the format without a Bg input: the project's (the default: what Natron 2.5 did) or one of the project's formats
+    // (the knobs named kNatronParamFormatChoice, Size and Par, which Node::findPluginFormatKnobs() fills and keeps in
+    // step)
+    {
+        KnobChoicePtr type = AppManager::createKnob<KnobChoice>( this, tr(kRotoPaintParamOutputFormatTypeLabel) );
+        type->setName(kRotoPaintParamOutputFormatType);
+        type->setHintToolTip( tr(kRotoPaintParamOutputFormatTypeHint) );
+        std::vector<ChoiceOption> options;
+        assert(options.size() == eRotoPaintOutputFormatTypeProject);
+        options.push_back( ChoiceOption(kRotoPaintParamOutputFormatTypeOptionProject) );
+        assert(options.size() == eRotoPaintOutputFormatTypeFormat);
+        options.push_back( ChoiceOption(kRotoPaintParamOutputFormatTypeOptionFormat) );
+        assert(options.size() == eRotoPaintOutputFormatTypeInputs);
+        options.push_back( ChoiceOption(kRotoPaintParamOutputFormatTypeOptionInputs) );
+        type->populateChoices(options);
+        type->setDefaultValue( (int)eRotoPaintOutputFormatTypeProject );
+        type->setAnimationEnabled(false);
+        type->setIsMetadataSlave(true);
+        type->setAddNewLine(false);
+        generalPage->addKnob(type);
+        _imp->outputFormatTypeKnob = type;
+
+        KnobChoicePtr format = AppManager::createKnob<KnobChoice>( this, tr(kRotoPaintParamOutputFormatLabel) );
+        format->setName(kNatronParamFormatChoice);
+        format->setHintToolTip( tr(kRotoPaintParamOutputFormatHint) );
+        format->setAnimationEnabled(false);
+        format->setIsMetadataSlave(true);
+        format->setSecretByDefault(true);
+        generalPage->addKnob(format);
+        _imp->outputFormatKnob = format;
+
+        KnobIntPtr size = AppManager::createKnob<KnobInt>(this, std::string(kNatronParamFormatSize), 2);
+        size->setName(kNatronParamFormatSize);
+        size->setIsMetadataSlave(true);
+        size->setAnimationEnabled(false);
+        generalPage->addKnob(size);
+        _imp->outputFormatSizeKnob = size;
+
+        KnobDoublePtr par = AppManager::createKnob<KnobDouble>(this, std::string(kNatronParamFormatPar), 1);
+        par->setName(kNatronParamFormatPar);
+        par->setDefaultValue(1.);
+        par->setIsMetadataSlave(true);
+        par->setAnimationEnabled(false);
+        generalPage->addKnob(par);
+        _imp->outputFormatParKnob = par;
+    }
+
     // A node made while a project saved by Natron 2.5 or earlier loads (also by its PyPlugs) premultiplies as Natron
-    // 2.5 did, by the output alpha, unless the project saved the parameter
+    // 2.5 did, by the output alpha, doesn't clip its output, and has the format of its inputs without a Bg, unless the
+    // project saved the parameters
     {
         const AppInstancePtr app = getApp();
         if ( app && app->getProject()->isLoadingProjectOlderThan26() ) {
+            // modifications, which the project saves (the changes made while the knobs are made are not counted)
             premultByKnob->setValue( (int)eRotoPaintPremultiplyByOutputAlpha );
-            // a modification, which the project saves (the changes made while the knobs are made are not counted)
             premultByKnob->computeHasModifications();
+            clipTypeKnob->setValue( (int)eRotoPaintClipTypeNone );
+            clipTypeKnob->computeHasModifications();
+            const KnobChoicePtr outputFormatType = _imp->outputFormatTypeKnob.lock();
+            outputFormatType->setValue( (int)eRotoPaintOutputFormatTypeInputs );
+            outputFormatType->computeHasModifications();
         }
     }
 
@@ -1018,6 +1153,19 @@ RotoPaint::initializeKnobs()
             _imp->ui->blurAction = tool;
         }
         {
+            KnobButtonPtr tool = AppManager::createKnob<KnobButton>( this, tr(kRotoUIParamSharpenToolButtonActionLabel) );
+            tool->setName(kRotoUIParamSharpenToolButtonAction);
+            tool->setHintToolTip( tr(kRotoUIParamSharpenToolButtonActionHint) );
+            tool->setCheckable(true);
+            tool->setDefaultValue(false);
+            tool->setSecretByDefault(true);
+            tool->setEvaluateOnChange(false);
+            tool->setIconLabel(NATRON_IMAGES_PATH "rotopaint_sharpen.png");
+            tool->setIsPersistent(false);
+            effectToolButton->addKnob(tool);
+            _imp->ui->sharpenAction = tool;
+        }
+        {
             KnobButtonPtr tool = AppManager::createKnob<KnobButton>( this, tr(kRotoUIParamSmearToolButtonActionLabel) );
             tool->setName(kRotoUIParamSmearToolButtonAction);
             tool->setHintToolTip( tr(kRotoUIParamSmearToolButtonActionHint) );
@@ -1103,6 +1251,17 @@ RotoPaint::initializeKnobs()
         addOverlaySlaveParam(action);
         generalPage->addKnob(action);
         _imp->ui->removeItemFeatherMenuAction = action;
+    }
+    for (int widen = 1; widen >= 0; --widen) {
+        KnobButtonPtr action = AppManager::createKnob<KnobButton>( this, widen ? tr(kRotoUIParamRightClickMenuActionWidenRibbonLabel) : tr(kRotoUIParamRightClickMenuActionNarrowRibbonLabel) );
+        action->setName(widen ? kRotoUIParamRightClickMenuActionWidenRibbon : kRotoUIParamRightClickMenuActionNarrowRibbon);
+        action->setHintToolTip( widen ? tr(kRotoUIParamRightClickMenuActionWidenRibbonHint) : tr(kRotoUIParamRightClickMenuActionNarrowRibbonHint) );
+        action->setSecretByDefault(true);
+        action->setEvaluateOnChange(false);
+        action->setInViewerContextCanHaveShortcut(true);
+        addOverlaySlaveParam(action);
+        generalPage->addKnob(action);
+        (widen ? _imp->ui->widenRibbonMenuAction : _imp->ui->narrowRibbonMenuAction) = action;
     }
     {
         KnobButtonPtr action = AppManager::createKnob<KnobButton>( this, tr(kRotoUIParamRightClickMenuActionNudgeBottomLabel) );
@@ -1247,9 +1406,40 @@ RotoPaint::shouldDrawHostOverlay() const
     return b->getValue();
 }
 
+// A node of a file of Natron 2.5 (a copy, the clipboard, or a PyPlug exported by Natron 2.5; a project of Natron 2.5
+// already gets them in initializeKnobs()) whose file doesn't save Premultiply by, Clip To or Output Format gets the value
+// that Natron 2.5 had, Output alpha, No Clip and Inputs, unless a script set it
+void
+RotoPaint::keepNatron25DefaultValue(const KnobIPtr& knob)
+{
+    const KnobChoicePtr premultBy = _imp->premultByKnob.lock();
+    const KnobChoicePtr clipType = _imp->clipTypeKnob.lock();
+    const KnobChoicePtr outputFormatType = _imp->outputFormatTypeKnob.lock();
+    KnobChoice* choice = nullptr;
+    int value = 0;
+
+    if ( premultBy && (knob.get() == premultBy.get()) ) {
+        choice = premultBy.get();
+        value = (int)eRotoPaintPremultiplyByOutputAlpha;
+    } else if ( clipType && (knob.get() == clipType.get()) ) {
+        choice = clipType.get();
+        value = (int)eRotoPaintClipTypeNone;
+    } else if ( outputFormatType && (knob.get() == outputFormatType.get()) ) {
+        choice = outputFormatType.get();
+        value = (int)eRotoPaintOutputFormatTypeInputs;
+    }
+    if ( choice && !choice->hasModifications() ) {
+        choice->setValue(value);
+        // a modification, which the next save writes
+        choice->computeHasModifications();
+    }
+}
+
 void
 RotoPaint::onKnobsLoaded()
 {
+    refreshOutputFormatVisibility();
+
     _imp->ui->selectedItems = getNode()->getRotoContext()->getSelectedCurves();
 
     // When loading a roto node, always switch to selection mode by default
@@ -1279,6 +1469,11 @@ RotoPaint::knobChanged(KnobI* k,
         return false;
     }
     bool ret = true;
+    if ( k == _imp->outputFormatTypeKnob.lock().get() ) {
+        refreshOutputFormatVisibility();
+
+        return true;
+    }
     KnobIPtr kShared = k->shared_from_this();
     KnobButtonPtr isBtn = std::dynamic_pointer_cast<KnobButton>(kShared);
     KnobGroupPtr isGrp = std::dynamic_pointer_cast<KnobGroup>(kShared);
@@ -1324,9 +1519,11 @@ RotoPaint::knobChanged(KnobI* k,
             if (!isBezier) {
                 continue;
             }
+            // Add: a shape with a point without a keyframe there (a shape keyed only at some of its points gets the
+            // others); Remove: a shape with a keyframe there
             std::set<double> keyframes;
             isBezier->getKeyframeTimes(&keyframes);
-            if ( ( keyframes.count(time) == 0 ) == add ) {
+            if ( add ? !isBezier->hasKeyframeOnEveryPoint(time) : (keyframes.count(time) != 0) ) {
                 shapes.push_back(isBezier);
             }
         }
@@ -1362,6 +1559,11 @@ RotoPaint::knobChanged(KnobI* k,
         }
     } else if ( k == _imp->ui->removeItemFeatherMenuAction.lock().get() ) {
         if ( !_imp->ui->removeFeatherForSelectedCurve() ) {
+            return false;
+        }
+    } else if ( ( k == _imp->ui->widenRibbonMenuAction.lock().get() ) || ( k == _imp->ui->narrowRibbonMenuAction.lock().get() ) ) {
+        const double factor = ( k == _imp->ui->widenRibbonMenuAction.lock().get() ) ? 1.25 : 1. / 1.25;
+        if ( !_imp->ui->scaleRibbonWidthOfSelectedPoints(factor) ) {
             return false;
         }
     } else if ( k == _imp->ui->nudgeLeftMenuAction.lock().get() ) {
@@ -1451,9 +1653,115 @@ RotoPaint::refreshExtraStateAfterTimeChanged(bool isPlayback,
     _imp->ui->computeSelectedCpsBBOX();
 }
 
+// Shows the format of Output Format when it is used, and sets its size from it then (Node::handleFormatKnob() doesn't
+// while it is hidden)
+void
+RotoPaint::refreshOutputFormatVisibility()
+{
+    KnobChoicePtr type = _imp->outputFormatTypeKnob.lock();
+    KnobChoicePtr format = _imp->outputFormatKnob.lock();
+    if (!type || !format) {
+        return;
+    }
+    const bool chosen = ( type->getValue() == (int)eRotoPaintOutputFormatTypeFormat );
+    if ( format->getIsSecret() != !chosen ) {
+        format->setSecret(!chosen);
+        if (chosen) {
+            getNode()->handleFormatKnob( format.get() );
+        }
+    }
+}
+
+// The format of the node without a Bg input, in pixels, and its pixel aspect ratio: the format chosen in Output Format,
+// or the project format; false with Inputs (that of the default metadata)
+bool
+RotoPaint::getOutputFormatWithoutBg(RectI* format,
+                                    double* par) const
+{
+    KnobChoicePtr type = _imp->outputFormatTypeKnob.lock();
+    KnobIntPtr size = _imp->outputFormatSizeKnob.lock();
+    KnobDoublePtr parKnob = _imp->outputFormatParKnob.lock();
+    if ( type && size && parKnob && (type->getValue() == (int)eRotoPaintOutputFormatTypeFormat) &&
+         (size->getValue(0) > 0) && (size->getValue(1) > 0) ) {
+        *format = RectI( 0, 0, size->getValue(0), size->getValue(1) );
+        *par = parKnob->getValue();
+
+        return true;
+    }
+    if ( type && (type->getValue() == (int)eRotoPaintOutputFormatTypeInputs) ) {
+        return false;
+    }
+    AppInstancePtr app = getApp();
+    if (!app) {
+        return false;
+    }
+    Format projectFormat;
+    app->getProject()->getProjectDefaultFormat(&projectFormat);
+    *format = projectFormat;
+    *par = projectFormat.getPixelAspectRatio();
+
+    return true;
+}
+
+RectD
+RotoPaint::getFormatRegion() const
+{
+    const EffectInstancePtr bg = getInput(0);
+    if (bg) {
+        return bg->getOutputFormat().toCanonical_noClipping( 0, bg->getAspectRatio(-1) );
+    }
+    // the Output Format, not that of another input, except with Inputs (Natron 2.5): the format of the node
+    RectI format;
+    double par;
+    if ( !getOutputFormatWithoutBg(&format, &par) ) {
+        return getOutputFormat().toCanonical_noClipping( 0, getAspectRatio(-1) );
+    }
+
+    return format.toCanonical_noClipping(0, par);
+}
+
+// The format of the node (getFormatRegion()) changes with the Output Format, the Bg input or its format, and the
+// project format, but is in no hash of the nodes of the tree. Clip To Format and Union clip to it, an inverted shape
+// covers it, and every item is sampled in it near the line at infinity (RotoContext.cpp, samplingWindow(), #1954): when
+// it changes, the node and every item get new node ages, so that neither a cached region of definition nor a cached
+// image or mask of the old format is used (#2804).
+void
+RotoPaint::onMetadataRefreshed(const NodeMetadata& /*metadata*/)
+{
+    const RectD formatRegion = getFormatRegion();
+    bool changed;
+    {
+        QMutexLocker l(&_imp->formatRegionMutex);
+        changed = formatRegion != _imp->formatRegion;
+        _imp->formatRegion = formatRegion;
+    }
+    const NodePtr node = getNode();
+    if ( !changed || !node || node->getApp()->getProject()->isLoadingProject() ) {
+        return; // while a project loads, nothing is cached yet (as RotoDrawableItem::incrementNodesAge())
+    }
+    const RotoContextPtr roto = node->getRotoContext();
+    if (roto) {
+        roto->onFormatRegionChanged();
+    }
+    node->incrementKnobsAge();
+}
+
 StatusEnum
 RotoPaint::getPreferredMetadata(NodeMetadata& metadata)
 {
+    // Without a Bg input, the Output Format (#2804): the format chosen in it, or the project format, not that of
+    // another input (a Mask, Bg2), which Clip To Format and the inverted shapes don't use either (getFormatRegion());
+    // with Inputs, which the nodes of Natron 2.5 files get, the default metadata, as in Natron 2.5: the format of the
+    // first input that is connected, in input order (Bg2 to Bg10, then the Mask)
+    if ( !getInput(0) ) {
+        RectI format;
+        double par;
+        if ( getOutputFormatWithoutBg(&format, &par) ) {
+            metadata.setOutputFormat(format);
+            metadata.setPixelAspectRatio(-1, par);
+        }
+    }
+
     // Only A drawn, and no colour input (no Bg, or an alpha-only Bg): the output is alpha-only, as in the
     // reference host. Merged over a plate, it gives a black matte (an alpha-only image has no colour, see
     // Image::convertToFormat()).
@@ -1520,15 +1828,115 @@ RotoPaint::getRegionOfDefinition(U64 hash,
     }
     RectD maskRod;
     getNode()->getRotoContext()->getMaskRegionOfDefinition(time, view, &maskRod);
+    if ( maskRod.isNull() ) {
+        // Without shapes or strokes drawn at this time, maskRod is empty, at the origin: merging it would add the
+        // origin to the RoD, larger than the image of the input that the node passes through (#2073). The input is
+        // passed through unclipped, as in the reference host.
+        return eStatusOK;
+    }
     if ( rod->isNull() ) {
         *rod = maskRod;
-    } else if ( !maskRod.isNull() ) {
-        // Without shapes or strokes, maskRod is empty, at the origin: merging it would add the origin to the RoD,
-        // larger than the image of the input that the node passes through (#2073)
+    } else {
         rod->merge(maskRod);
+    }
+    RectD clipRegion;
+    RectD bgRod;
+    if ( getClipRegion(time, scale, view, &clipRegion, &bgRod) ) {
+        // black outside the region, an empty RoD if they don't overlap; where the output is mixed with the Bg input,
+        // the Bg shows outside it too (getClipRegion())
+        rod->clip(clipRegion);
+        if ( !bgRod.isNull() ) {
+            if ( rod->isNull() ) {
+                *rod = bgRod;
+            } else {
+                rod->merge(bgRod);
+            }
+        }
     }
 
     return eStatusOK;
+}
+
+// The region that Clip To clips the output to at time, in canonical coordinates, as the reference host does (#2330):
+// the region of definition of the Bg input (BBox), its format (getFormatRegion(): the Output Format without it, as the
+// reference host uses its own format, not that of another input), their union (the format without a Bg input) or their intersection
+// (the format without a Bg input). False where Clip To doesn't apply: No Clip, BBox without a Bg input, and a time at
+// which no item has a region of definition (no item, or only open shapes whose points coincide), where the Bg input
+// passes through unclipped. A closed shape that is still being drawn (not finished) draws nothing but has the bounding
+// box of its points, so it clips, as it does once finished; so does an open shape whose Visible portion is empty.
+// getRegionOfDefinition() and render() both use it, so that the region of definition and the render agree.
+// With a Mask input or a Mix below 1, the host mixes the clipped output with the Bg input (by the mask, or mix * output
+// + (1 - mix) * Bg; the reference host has no Mix), so the region of definition also covers the Bg's, which is returned
+// in bgOutside (null otherwise). Measured with the reference host, through a Transform after the node (TestRotoParity's
+// clip_mask_island_past and clip_mask_edge_repeat): with Format and a Mask that is 1 everywhere, its bbox grows by the
+// Bg's, and past the format it repeats the last column of the format out to the end of the bbox, over a shape that lies
+// there and the Bg; where the Mask is 0, the Bg shows past the format. That repetition is a defect, which Natron
+// doesn't copy: past the region, the clipped output is black, mixed with the Bg by the mask.
+// With No Clip and no Mask, a file that the reference host writes from the node directly repeats, past the format, the
+// edge pixels of a shape that crosses the format edge; moved into the format by a Transform after the node, the whole
+// shape is there, as in Natron (TestRotoParity's clip_wedge_none_past): that repetition comes from the writing.
+bool
+RotoPaint::getClipRegion(double time,
+                         const RenderScale & scale,
+                         ViewIdx view,
+                         RectD* region,
+                         RectD* bgOutside) const
+{
+    if (bgOutside) {
+        bgOutside->clear();
+    }
+    KnobChoicePtr clipTypeKnob = _imp->clipTypeKnob.lock();
+    const RotoPaintClipTypeEnum clipType = clipTypeKnob ? static_cast<RotoPaintClipTypeEnum>( clipTypeKnob->getValue() ) : eRotoPaintClipTypeNone;
+
+    if (clipType == eRotoPaintClipTypeNone) {
+        return false;
+    }
+    RectD itemsRod;
+    getNode()->getRotoContext()->getMaskRegionOfDefinition(time, view, &itemsRod);
+    if ( itemsRod.isNull() ) {
+        return false;
+    }
+    const EffectInstancePtr bg = getInput(0);
+    RectD bgRod;
+    if (bg) {
+        bool isProjectFormat;
+        if ( bg->getRegionOfDefinition_public(bg->getRenderHash(), time, scale, view, &bgRod, &isProjectFormat) != eStatusOK ) {
+            bgRod.clear();
+        }
+    }
+    const RectD format = getFormatRegion();
+    if ( format.isNull() ) {
+        return false;
+    }
+    switch (clipType) {
+    case eRotoPaintClipTypeBBox:
+        if (!bg) {
+            return false;
+        }
+        *region = bgRod;
+        break;
+    case eRotoPaintClipTypeFormat:
+        *region = format;
+        break;
+    case eRotoPaintClipTypeUnion:
+        *region = format;
+        if ( !bgRod.isNull() ) {
+            region->merge(bgRod);
+        }
+        break;
+    case eRotoPaintClipTypeIntersect:
+        *region = bg ? format.intersect(bgRod) : format;
+        break;
+    case eRotoPaintClipTypeNone:
+        return false;
+    }
+    const bool masked = isMaskEnabled(ROTOPAINT_MASK_INPUT_INDEX) && getInput(ROTOPAINT_MASK_INPUT_INDEX);
+    const bool mixedWithBg = masked || (getNode()->getHostMixingValue(time, view) < 1.);
+    if (mixedWithBg && bgOutside) {
+        *bgOutside = bgRod;
+    }
+
+    return true;
 }
 
 FramesNeededMap
@@ -1672,16 +2080,18 @@ premultiplyImageByShapes(Image& image,
         const RotoStrokeItem* stroke = dynamic_cast<const RotoStrokeItem*>( item.get() );
         const MergingFunctionEnum op = ( stroke && (stroke->getBrushType() != eRotoStrokeTypeSolid) ) ? eMergeOver :
                                        (MergingFunctionEnum)item->getCompositingOperator();
-        const ImagePtr mask = item->renderMaskFromStroke(ImagePlaneDesc::getAlphaComponents(), time, view, eImageBitDepthFloat, mipmapLevel, RectD());
-        // the alpha of the item: its only channel, or its fourth (the cache may give the RGBA mask of the item)
+        const RectD maskRoI = roi.toCanonical_noClipping(mipmapLevel, 1.);
+        const ImagePtr mask = item->renderMaskFromStroke(ImagePlaneDesc::getAlphaComponents(), time, view, eImageBitDepthFloat, mipmapLevel, &maskRoI);
+        // the alpha of the item: its only channel, or its fourth (the cache may give the RGBA mask of the item). No
+        // mask is an alpha of 0 over roi: the item draws nothing there (its box doesn't meet roi, #1942).
         const int nComps = mask ? (int)mask->getComponentsCount() : 0;
-        if ( ( (nComps != 1) && (nComps != 4) ) || (mask->getBitDepth() != eImageBitDepthFloat) ) {
+        if ( mask && ( ( (nComps != 1) && (nComps != 4) ) || (mask->getBitDepth() != eImageBitDepthFloat) ) ) {
             continue;
         }
         const int alpha = nComps - 1;
         // the item's alpha over roi (0 outside its bounds: the operators that cut the alpha below cut it there too)
         std::vector<float> itemAlpha( matte.size(), 0.f );
-        const RectI area = mask->getBounds().intersect(roi);
+        const RectI area = mask ? mask->getBounds().intersect(roi) : RectI();
         if ( !area.isNull() ) {
             Image::ReadAccess acc = mask->getReadRights();
             for (int y = area.y1; y < area.y2; ++y) {
@@ -1712,10 +2122,38 @@ premultiplyImageByShapes(Image& image,
     }
 } // premultiplyImageByShapes
 
+// Calls f(part) for the parts of roi outside region: four disjoint rectangles at most, roi if they don't overlap
+template <typename F>
+static void
+forEachPartOutside(const RectI& roi,
+                   const RectI& region,
+                   F&& f)
+{
+    const RectI inside = roi.intersect(region);
+    if ( inside.isNull() ) {
+        f(roi);
+
+        return;
+    }
+    // the parts of roi below, above, left and right of inside
+    const RectI parts[4] = {
+        RectI(roi.x1, roi.y1, roi.x2, inside.y1), RectI(roi.x1, inside.y2, roi.x2, roi.y2),
+        RectI(roi.x1, inside.y1, inside.x1, inside.y2), RectI(inside.x2, inside.y1, roi.x2, inside.y2)
+    };
+    for (const RectI& part : parts) {
+        if ( !part.isNull() ) {
+            f(part);
+        }
+    }
+}
+
 StatusEnum
 RotoPaint::render(const RenderActionArgs& args)
 {
     RotoContextPtr roto = getNode()->getRotoContext();
+    RectD clipRegion;
+    const bool hasClipRegion = getClipRegion(args.time, args.mappedScale, args.view, &clipRegion);
+    const RectI clipPixels = hasClipRegion ? clipRegion.toPixelEnclosing( args.mappedScale, getAspectRatio(-1) ) : RectI();
     std::list<RotoDrawableItemPtr> items = roto->getCurvesByRenderOrder(false /*onlyActiveItems*/);
     ImageBitDepthEnum bgDepth = getBitDepth(0);
     std::list<ImagePlaneDesc> neededComps;
@@ -1907,6 +2345,12 @@ RotoPaint::render(const RenderActionArgs& args)
                 plane->second->pasteFrom(*(rotoImagesIt->second), args.roi, false);
             }
             plane->second->copyUnProcessedChannels(args.roi, outputPremult, bgImg ? bgImg->getPremultiplication() : eImagePremultiplicationOpaque, copyChannels, bgImg, false, getAlphaToColorOfRender() );
+            if (hasClipRegion) {
+                // outside the Clip To region (getClipRegion()): black
+                forEachPartOutside(args.roi, clipPixels, [&](const RectI& part) {
+                    plane->second->fillZero(part);
+                });
+            }
             if (premultiply) {
                 premultiplyPlane(*plane->second);
             }
@@ -1915,6 +2359,7 @@ RotoPaint::render(const RenderActionArgs& args)
 
     return eStatusOK;
 } // RotoPaint::render
+
 
 void
 RotoPaint::clearLastRenderedImage()
@@ -2082,7 +2527,9 @@ RotoPaint::drawOverlay(double time,
                 }
 
 
-                if (selected && !locked) {
+                // a shape that crosses the line at infinity of its perspective transform draws nothing: nor do its
+                // points, which can't be picked either (#1943)
+                if ( selected && !locked && isBezier->hasFiniteImageAtTime(true, time) ) {
                     Transform::Matrix3x3 transform;
                     isBezier->getTransformAtTime(time, &transform);
 
@@ -2127,8 +2574,20 @@ RotoPaint::drawOverlay(double time,
                         (*itF)->getPositionAtTime(true, time,  ViewIdx(0), &pF.x, &pF.y);
                         pF.z = 1.;
 
-                        p = Transform::matApply(transform, p);
-                        pF = Transform::matApply(transform, pF);
+                        // where the shape is drawn, with the perspective divides (#1943); a point without an image is
+                        // not drawn
+                        if ( !Transform::mapPoint(transform, &p) || !Transform::mapPoint(transform, &pF) ) {
+                            if ( itF != featherPts.end() ) {
+                                ++itF;
+                            }
+                            if ( nextCp != cps.end() ) {
+                                ++nextCp;
+                            }
+                            if ( prevCp != cps.end() ) {
+                                ++prevCp;
+                            }
+                            continue;
+                        }
 
                         x = p.x;
                         y = p.y;

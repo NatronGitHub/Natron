@@ -26,10 +26,13 @@
 //   edge of the image (#2420);
 //   strokes of Natron 2.5 projects keep the Natron 2.5 brush (a hidden parameter), its hard dabs included (#2510);
 // - the interactive render of a stroke on an RGB image, and a Blur stroke loaded from a project;
+// - a Sharpen stroke is an unsharp mask, as the reference host's Sharpen brush (#1909);
 // - a Clone stroke whose rotated and scaled source doesn't cover it extends the edges of the source (#2417), and a
 //   pasted Clone stroke clones as the stroke it copies;
 // - a new Clone or Reveal stroke rotates its source about the centre of the format of its input, and its Transform node
 //   about its Center, also when it is pasted, loaded, or its Time Offset Mode changes (#2492);
+// - a new Clone stroke clones the foreground, as the reference host's Clone tool: over a shape, it copies the shape (#2485);
+// - a Clone stroke of a transformed image resamples it once, the transforms concatenated (#2489);
 // - the mask input of the internal Roto node of a shape is optional, and the shape renders on an alpha-only background.
 
 // ***** BEGIN PYTHON BLOCK *****
@@ -460,6 +463,90 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffset)
     EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 0.), 54, 55), 1e-6);
 }
 
+// #3156: the Translate of a Clone stroke with an expression that reads the stroke (thisItem) moves its source at each
+// frame by the expression's value: the stroke's Transform node follows the stroke's Translate. A copy of the expression
+// on the Transform node, whose thisItem doesn't exist, was invalid there, and the source didn't move. Its Time Offset
+// takes no expression.
+TEST_F(RotoPaintStrokeRenderTest, CloneTranslateExpressionRenders)
+{
+    NodePtr background = makeBackground({ { 0., 50., 40., 80., 70. }, { 1., 50., 40., 80., 70. }, { 2., 50., 40., 80., 70. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(50., 20., 50., 80.));
+    ASSERT_TRUE( bool(stroke) );
+    KnobIPtr translate;
+    for (const KnobIPtr& k : stroke->getKnobs()) {
+        if (k->getName() == "cloneTranslate") {
+            translate = k;
+        }
+    }
+    ASSERT_TRUE( bool(translate) );
+    // frame 1: no move, the Rectangle under the stroke; frame 2: 20 to the right, the dark background at x = 34
+    translate->setExpression(0, "20 * (frame - 1) if thisItem.getScriptName() else 0", false, true);
+    translate->evaluateValueChange(0, 1., ViewIdx(0), eValueChangedReasonNatronInternalEdited);
+    EXPECT_NEAR(kBright, redAt(renderAt(_rotoPaint, 1.), 54, 55), 1e-6);
+    EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 2.), 54, 55), 1e-6) << "the source moved by the expression";
+
+    // the Time Offset and its mode, copied negated or as relative frames into the TimeOffset or FrameHold node, take
+    // no expression
+    EXPECT_THROW( stroke->getTimeOffsetKnob()->setExpression(0, "1", false, true), std::exception );
+    EXPECT_THROW( stroke->getTimeOffsetModeKnob()->setExpression(0, "1", false, true), std::exception );
+    EXPECT_EQ( "", stroke->getTimeOffsetKnob()->getExpression(0) );
+}
+
+// #3156: the Effect strength of a Blur stroke with an expression that reads the stroke (thisItem) blurs by the
+// expression's value at each frame: the Blur node's Size follows it. It was read once, at the current frame.
+TEST_F(RotoPaintStrokeRenderTest, BlurStrengthExpressionRenders)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_BLURCIMG }, "openfx-misc") ) {
+        return;
+    }
+    NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. }, { 2., 50., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeBlur, 20., line(50., 20., 50., 80.));
+    ASSERT_TRUE( bool(stroke) );
+    const KnobDoublePtr strength = stroke->getBrushEffectKnob();
+    strength->setExpression(0, "20 if frame == 2 and thisItem.getScriptName() else 0", false, true);
+    strength->evaluateValueChange(0, 1., ViewIdx(0), eValueChangedReasonNatronInternalEdited);
+    EXPECT_NEAR(kBright, redAt(renderAt(_rotoPaint, 1.), 50, 50), 1e-4) << "frame 1: no blur";
+    EXPECT_NEAR(0.5, redAt(renderAt(_rotoPaint, 2.), 50, 50), 0.02) << "frame 2: the edge blurred";
+}
+
+// #3156, #1909: the same for a Sharpen stroke: both dimensions of its SharpenCImg node's Size follow the Effect,
+// whose expression is evaluated with the stroke, and the node gets no copy of the expression, which it would compile
+// with itself, where thisItem doesn't exist. Frame 1: no sharpening; frame 2: the edge overshoots on both sides (the
+// unsharp mask of SharpenStrokeIsAnUnsharpMask: about 1.09 at x = 50 and -0.09 at x = 49).
+TEST_F(RotoPaintStrokeRenderTest, SharpenStrengthExpressionRenders)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_SHARPENCIMG }, "openfx-misc") ) {
+        return;
+    }
+    NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. }, { 2., 50., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSharpen, 20., line(50., 20., 50., 80.));
+    ASSERT_TRUE( bool(stroke) );
+    ASSERT_TRUE( bool( stroke->getEffectNode() ) );
+    const KnobDoublePtr strength = stroke->getBrushEffectKnob();
+    strength->setExpression(0, "20 if frame == 2 and thisItem.getScriptName() else 0", false, true);
+    strength->evaluateValueChange(0, 1., ViewIdx(0), eValueChangedReasonNatronInternalEdited);
+    const KnobDoublePtr size = std::dynamic_pointer_cast<KnobDouble>( stroke->getEffectNode()->getKnobByName("size") );
+    ASSERT_TRUE( bool(size) );
+    for (int i = 0; i < size->getDimension(); ++i) {
+        EXPECT_EQ( "", size->getExpression(i) ) << "no copy of the stroke's expression, dimension " << i;
+        EXPECT_EQ( KnobIPtr(strength), size->getMaster(i).second ) << "dimension " << i << " follows the Effect";
+    }
+    EXPECT_FALSE( stroke->getEffectNode()->getApp()->isInvalidExpressionKnob( size.get() ) );
+
+    testing::internal::CaptureStdout();
+    const ImagePtr frame1 = renderAt(_rotoPaint, 1.);
+    const ImagePtr frame2 = renderAt(_rotoPaint, 2.);
+    const std::string output = testing::internal::GetCapturedStdout();
+    ASSERT_TRUE(frame1 && frame2) << "the render failed";
+    EXPECT_EQ( std::string::npos, output.find("NameError") ) << output;
+    EXPECT_NEAR(kBright, redAt(frame1, 50, 50), 1e-4) << "frame 1: no sharpening";
+    EXPECT_GT(redAt(frame2, 50, 50), kBright + 0.1) << "frame 2: the bright side overshoots";
+    EXPECT_LT(redAt(frame2, 49, 50), kDark - 0.1) << "frame 2: and the dark side";
+}
+
 // #2930: the internal nodes of a stroke are created at the majors that Natron pins, also when these are deactivated, as
 // openfx-misc's obsolete majors are (FrameHold 1, since FrameHold 2) and as the Preferences can deactivate a plug-in:
 // the Clone stroke is made, and clones the frame of its Absolute offset.
@@ -547,6 +634,20 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
     }
     const std::string solidName = solid->getScriptName();
     solid.reset();
+    // a clone of the current frame (a time offset of 0) from the background, the Source of the Clone strokes of 2.5
+    RotoStrokeItemPtr current = stroke->getContext()->makeStroke(eRotoStrokeTypeClone, "Stroke", false);
+    ASSERT_TRUE( bool(current) );
+    {
+        std::vector<RotoPoint> points;
+        for (const Point& p : line(120., 20., 120., 80.)) {
+            points.push_back( RotoPoint(p, 1., 0.01 * points.size()) );
+        }
+        current->addStroke(points);
+        current->setStrokeFinished();
+    }
+    current->getBrushSourceTypeKnob()->setValue(1);
+    const std::string currentName = current->getScriptName();
+    current.reset();
     KnobBoolPtr strokeBlackOutside = std::dynamic_pointer_cast<KnobBool>( stroke->getKnobByName("blackOutside") );
     ASSERT_TRUE( bool(strokeBlackOutside) );
     const bool savedBlackOutside = strokeBlackOutside->getValue();
@@ -600,6 +701,17 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
         EXPECT_EQ( 2, animatedOffset->getKeyFramesCount(ViewSpec::current(), 0) ) << "the keyframes are kept";
         EXPECT_EQ( (minor == 5) ? 1 : -1, animatedOffset->getValueAtTime(1., 0) );
         EXPECT_EQ( (minor == 5) ? -2 : 2, animatedOffset->getValueAtTime(3., 0) );
+        // the clone of the current frame keeps its Source (#2485); with the Natron 2.5 brush its TimeOffset node stays
+        // between its Transform and its source, as loading a 2.5 project sets that brush with its signals blocked
+        // (#2489)
+        RotoStrokeItemPtr loadedCurrent = std::dynamic_pointer_cast<RotoStrokeItem>( rotoPaint->getRotoContext()->getItemByName(currentName) );
+        ASSERT_TRUE( loadedCurrent && loadedCurrent->getEffectNode() && loadedCurrent->getTimeOffsetNode() );
+        EXPECT_EQ( 1, loadedCurrent->getBrushSourceTypeKnob()->getValue() ) << "the background";
+        if (minor == 5) {
+            EXPECT_EQ( loadedCurrent->getTimeOffsetNode(), loadedCurrent->getEffectNode()->getInput(0) );
+        } else {
+            EXPECT_NE( loadedCurrent->getTimeOffsetNode(), loadedCurrent->getEffectNode()->getInput(0) );
+        }
         // the clone of a 2.5 project keeps the transparent outside of its source, its Black Outside is the saved one
         // (#2417)
         KnobBoolPtr extendEdges = std::dynamic_pointer_cast<KnobBool>( loaded->getEffectNode()->getKnobByName("extendEdges") );
@@ -682,6 +794,7 @@ TEST_F(RotoPaintStrokeRenderTest, SoftStrokeMatchesReferenceHost)
     ASSERT_TRUE( bool(background) );
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 12., line(20., 50., 80., 50.));
     ASSERT_TRUE( bool(stroke) );
+    stroke->getBrushSpacingKnob()->setValue(0.1); // the spacing of the reference render (as refgen.py's)
     stroke->getBrushHardnessKnob()->setValue(0.5);
     const ImagePtr image = renderAt(_rotoPaint, 1.);
     const double reference[] = { 0.104, 0.195, 0.828, 0.999, 1., 1., 1., 1., 0.999, 0.828, 0.195, 0.104 };
@@ -699,6 +812,7 @@ TEST_F(RotoPaintStrokeRenderTest, LastDabOnTheEndOfTheStroke)
     ASSERT_TRUE( bool(background) );
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 24., line(20., 50., 80., 50.));
     ASSERT_TRUE( bool(stroke) );
+    stroke->getBrushSpacingKnob()->setValue(0.1); // the spacing of the reference render (as refgen.py's)
     ImagePtr image = renderAt(_rotoPaint, 1.);
     EXPECT_NEAR(1., redAt(image, 90, 50), 1e-6);
     EXPECT_NEAR(0.55, redAt(image, 91, 50), 1e-6); // the reference host's render: 0.550
@@ -706,6 +820,35 @@ TEST_F(RotoPaintStrokeRenderTest, LastDabOnTheEndOfTheStroke)
 
     stroke->getNatron25BrushKnob()->setValue(true);
     EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 1.), 90, 50), 1e-6) << "the Natron 2.5 brush";
+}
+
+// The default brush spacing is the reference host's, 0.05 of the brush size (measured black-box: a new stroke's spacing
+// and the node's Brush Spacing read 0.05), on the stroke and on the RotoPaint node; it was 0.1. A hard stroke of size 20
+// from x = 20 to x = 79.4 has its dabs 1 px apart, its last one at x = 79, and its edge at x = 88.5, as the reference
+// host's, which covers pixel 88 by half. Every 2 px (0.1), the last dab is at x = 78, the edge at x = 87.5. (At x =
+// 78.6 both spacings end with a dab at x = 78, in Natron and in the reference host, whose edge is at x = 87.5 there.)
+TEST_F(RotoPaintStrokeRenderTest, DefaultSpacingIsTheReferenceHosts)
+{
+    NodePtr background = makeBackground(kDarkBackground);
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 20., line(20., 50., 79.4, 50.));
+    ASSERT_TRUE( bool(stroke) );
+    EXPECT_EQ( 0.05, stroke->getBrushSpacingKnob()->getValue() );
+    KnobDoublePtr nodeSpacing = std::dynamic_pointer_cast<KnobDouble>( _rotoPaint->getKnobByName("brushSpacing") );
+    ASSERT_TRUE( bool(nodeSpacing) );
+    EXPECT_EQ( 0.05, nodeSpacing->getDefaultValue(0) );
+    // the edge: x = 80 plus the painted fraction of the pixels from 80 on
+    const auto edge = [](const ImagePtr & image) {
+        double x = 80.;
+        for (int i = 80; i < 100; ++i) {
+            x += (redAt(image, i, 50) - kDark) / (1. - kDark);
+        }
+
+        return x;
+    };
+    EXPECT_NEAR(88.5, edge( renderAt(_rotoPaint, 1.) ), 0.1);
+    stroke->getBrushSpacingKnob()->setValue(0.1);
+    EXPECT_NEAR(87.5, edge( renderAt(_rotoPaint, 1.) ), 0.1) << "a spacing of 0.1";
 }
 
 // #2330: a hard stroke of size 12 from x = 20 to x = 80 with a spacing of 2: its dabs are 24 px apart, at x = 20, 44
@@ -761,6 +904,7 @@ TEST_F(RotoPaintStrokeRenderTest, PressureOnSizeKeepsTheSpacing)
     }
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 20., points, pressures);
     ASSERT_TRUE( bool(stroke) );
+    stroke->getBrushSpacingKnob()->setValue(0.1); // the spacing of the reference render (as refgen.py's)
     stroke->getPressureSizeKnob()->setValue(true);
     stroke->getPressureOpacityKnob()->setValue(true);
     const ImagePtr image = renderAt(_rotoPaint, 1.);
@@ -782,6 +926,7 @@ TEST_F(RotoPaintStrokeRenderTest, VisiblePortionAlongTheLength)
     ASSERT_TRUE( bool(background) );
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 12., line(20., 50., 80., 50.));
     ASSERT_TRUE( bool(stroke) );
+    stroke->getBrushSpacingKnob()->setValue(0.1); // the spacing of the reference render (as refgen.py's)
     KnobDoublePtr visiblePortion = stroke->getBrushVisiblePortionKnob();
     visiblePortion->setValue(0.25, ViewSpec::all(), 0);
     visiblePortion->setValue(0.75, ViewSpec::all(), 1);
@@ -824,6 +969,111 @@ TEST_F(RotoPaintStrokeRenderTest, StrongBlurNearTheEdgeOfTheImage)
 
     stroke->getNatron25BrushKnob()->setValue(true);
     EXPECT_LT(alphaAt(renderAt(_rotoPaint, 1.), 50, 12), 0.95) << "the Natron 2.5 brush";
+}
+
+// #1909: a Sharpen stroke (size 20, hard, effect 20) along the edge between the dark and the bright regions, from y
+// = 20 to y = 80 (the TestRotoParity case paint_sharpen), as the reference host's Sharpen brush, measured with an
+// impulse and an edge: an unsharp mask, the image plus 0.5 times its difference with its blur, a Gaussian whose full
+// width at half maximum is the effect. The edge overshoots on both sides: Natron's render of row 50 (x = 44 to 56)
+// is that unsharp mask of the edge between x = 49 and x = 50, within the rounding of the discrete Gaussian, and with
+// an effect of 5 the blur is narrower, and with 60 wider. (The reference host's render of that row is the same
+// unsharp mask of an edge half a pixel to the right, at the centre of pixel 50: the parity cases paint_sharpen and
+// rp_sharpen_soft compare with it.) Sharpen strokes had no node to render them, and Natron 2.5 could not make them:
+// no project of an official release has one.
+TEST_F(RotoPaintStrokeRenderTest, SharpenStrokeIsAnUnsharpMask)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_SHARPENCIMG }, "openfx-misc") ) {
+        return;
+    }
+    NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    // the format of the parity case, beyond which the edge pixels are repeated: the bright region reaches it
+    ASSERT_TRUE( setBackgroundFormat(background, 100., 100.) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSharpen, 20., line(50., 20., 50., 80.));
+    ASSERT_TRUE( bool(stroke) );
+    ASSERT_TRUE( bool( stroke->getEffectNode() ) );
+    // the blur is never computed on a reduced image (SharpenCImg's Quality, from openfx-misc 1298378b2 on)
+    KnobIntPtr quality = std::dynamic_pointer_cast<KnobInt>( stroke->getEffectNode()->getKnobByName("quality") );
+    if (quality) {
+        EXPECT_EQ( 1000, quality->getValue() );
+    }
+    // the unsharp mask of the edge at x, with a blur of that full width at half maximum
+    const auto unsharp = [](int x, double effect) {
+        const double sigma = effect / ( 2. * std::sqrt( 2. * std::log(2.) ) );
+        const double value = (x < 50) ? kDark : kBright;
+        const double blur = kDark + (kBright - kDark) * 0.5 * std::erfc( (49.5 - x) / ( sigma * std::sqrt(2.) ) );
+
+        return value + 0.5 * (value - blur);
+    };
+    stroke->getBrushEffectKnob()->setValue(20.);
+    ImagePtr image = renderAt(_rotoPaint, 1.);
+    for (int x = 44; x <= 56; x += 2) {
+        EXPECT_NEAR(unsharp(x, 20.), redAt(image, x, 50), 0.002) << "x = " << x;
+    }
+    EXPECT_NEAR(1., alphaAt(image, 50, 50), 1e-5);
+    EXPECT_NEAR(kDark, redAt(image, 20, 50), 1e-5) << "outside the stroke";
+
+    stroke->getBrushEffectKnob()->setValue(5.);
+    image = renderAt(_rotoPaint, 1.);
+    for (int x : { 49, 50 }) {
+        EXPECT_NEAR(unsharp(x, 5.), redAt(image, x, 50), 0.002) << "effect 5, x = " << x;
+    }
+    EXPECT_NEAR(kBright, redAt(image, 60, 50), 0.002) << "effect 5: the blur is narrower";
+
+    // a large effect, whose blur reaches past the format, and which SharpenCImg (from openfx-misc 1298378b2 on) would
+    // blur on a reduced image above its Quality
+    stroke->getBrushEffectKnob()->setValue(60.);
+    image = renderAt(_rotoPaint, 1.);
+    for (int x = 44; x <= 56; x += 4) {
+        EXPECT_NEAR(unsharp(x, 60.), redAt(image, x, 50), 0.002) << "effect 60, x = " << x;
+    }
+}
+
+// An animated Effect of a Blur or Sharpen stroke (5 at frame 1, 20 at frame 10) animates the size of its BlurCImg or
+// SharpenCImg node, in both dimensions, when it is set and after the project is saved and loaded: the stroke copied
+// only the value at the current frame when the Effect changed (and, for a Sharpen stroke, on load too), so it rendered
+// one size at every frame.
+TEST_F(RotoPaintStrokeRenderTest, AnimatedEffectOfBlurAndSharpen)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_BLURCIMG, PLUGINID_OFX_SHARPENCIMG }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    _nodesInProjectFile = true;
+    const auto checkSizes = [](const RotoStrokeItemPtr & stroke, const char* when) {
+        KnobDoublePtr size = std::dynamic_pointer_cast<KnobDouble>( stroke->getEffectNode()->getKnobByName("size") );
+        ASSERT_TRUE( bool(size) );
+        for (int dim = 0; dim < 2; ++dim) {
+            EXPECT_DOUBLE_EQ( 5., size->getValueAtTime(1., dim) ) << when << ", dimension " << dim;
+            EXPECT_DOUBLE_EQ( 20., size->getValueAtTime(10., dim) ) << when << ", dimension " << dim;
+        }
+    };
+    for (RotoStrokeType type : { eRotoStrokeTypeBlur, eRotoStrokeTypeSharpen }) {
+        SCOPED_TRACE(type == eRotoStrokeTypeBlur ? "Blur" : "Sharpen");
+        NodePtr background = makeBackground(kDarkBackground);
+        ASSERT_TRUE( bool(background) );
+        RotoStrokeItemPtr stroke = makeStroke(background, type, 20., line(50., 20., 50., 80.));
+        ASSERT_TRUE( stroke && stroke->getEffectNode() );
+        KnobDoublePtr effect = stroke->getBrushEffectKnob();
+        KeyFrame key;
+        effect->setValueAtTime(1., 5., ViewSpec::all(), 0, eValueChangedReasonUserEdited, &key);
+        effect->setValueAtTime(10., 20., ViewSpec::all(), 0, eValueChangedReasonUserEdited, &key);
+        checkSizes(stroke, "set");
+
+        const std::string rotoPaintName = _rotoPaint->getScriptName();
+        const std::string strokeName = stroke->getScriptName();
+        ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("effect.ntp"), 0, eProjectFileFormatText) );
+        stroke.reset();
+        background.reset();
+        _rotoPaint.reset();
+        NodePtr rotoPaint;
+        RotoStrokeItemPtr loaded = loadStroke(dir, QString::fromUtf8("effect.ntp"), rotoPaintName, strokeName, &rotoPaint);
+        ASSERT_TRUE( loaded && loaded->getEffectNode() );
+        checkSizes(loaded, "loaded");
+    }
 }
 
 // The strokes of a project saved by Natron 2.5 and earlier keep the Natron 2.5 brush: the soft dab of
@@ -1206,6 +1456,140 @@ TEST_F(RotoPaintStrokeRenderTest, CloneWithATransformedSourceExtendsItsEdges)
     EXPECT_LT(alphaAt(renderAt(_rotoPaint, 1.), 22, 55), 0.5) << "the Natron 2.5 brush: a hole";
 }
 
+// #2485: a Clone stroke at x = 70, over the dark background, whose source is 20 px to its left, at x = 50 in a square
+// shape (red 0.25, from 20 to 60). The reference host's Clone tool clones the foreground, the image
+// painted by the items below the stroke: the stroke copies the shape. A new Clone stroke, made from Python as from the
+// viewer's Clone tool, has the foreground as its Source; a Clone stroke whose Source is the background (as those of
+// Natron 2.5 projects) copies the background, and keeps it in a Python project, which writes the Source of a Clone
+// stroke also at the default of the parameter (the background).
+TEST_F(RotoPaintStrokeRenderTest, CloneStrokeOverAShapeClonesTheShape)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    _nodesInProjectFile = true;
+    NodePtr background = makeBackground({ { 1., 90., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    _rotoPaint = create(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE( _rotoPaint && _rotoPaint->connectInput(background, 0) && _rotoPaint->getRotoContext() );
+    const RotoContextPtr context = _rotoPaint->getRotoContext();
+    BezierPtr square = context->makeBezier(20., 20., kRotoBezierBaseName, 1., false);
+    ASSERT_TRUE( bool(square) );
+    for (const auto& p : { std::make_pair(60., 20.), std::make_pair(60., 80.), std::make_pair(20., 80.) }) {
+        square->addControlPoint(p.first, p.second, 1.);
+    }
+    square->setCurveFinished(true);
+    for (int i = 0; i < 3; ++i) {
+        square->getColorKnob()->setValue(0.25, ViewSpec::all(), i);
+    }
+    RotoStrokeItemPtr stroke = context->makeStroke(eRotoStrokeTypeClone, "Clone", false);
+    ASSERT_TRUE( bool(stroke) );
+    EXPECT_EQ( 0, stroke->getBrushSourceTypeKnob()->getValue() ) << "a new Clone stroke clones the foreground";
+    std::vector<RotoPoint> strokePoints;
+    const std::vector<Point> points = line(70., 30., 70., 70.);
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        strokePoints.push_back( RotoPoint(points[i], 1., 0.01 * i) );
+    }
+    stroke->addStroke(strokePoints);
+    stroke->setStrokeFinished();
+    KnobChoicePtr lifeTime = std::dynamic_pointer_cast<KnobChoice>( stroke->getKnobByName("lifeTime") );
+    KnobDoublePtr translate = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneTranslate") );
+    ASSERT_TRUE(lifeTime && translate);
+    lifeTime->setValue(0); // All
+    stroke->getBrushSizeKnob()->setValue(10.);
+    stroke->getBrushHardnessKnob()->setValue(1.);
+    translate->setValues(20., 0., ViewSpec::all(), eValueChangedReasonNatronInternalEdited); // copies x = 50 to x = 70
+    EXPECT_NEAR(0.25, redAt(renderAt(_rotoPaint, 1.), 70, 50), 1e-5) << "the shape, as composited below the stroke";
+
+    stroke->getBrushSourceTypeKnob()->setValue(1); // background
+    EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 1.), 70, 50), 1e-5) << "the background";
+    const std::string rotoPaintName = _rotoPaint->getScriptName();
+    const std::string strokeName = stroke->getScriptName();
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("clone.py"), 0, eProjectFileFormatPython ) );
+    stroke.reset();
+    square.reset();
+    background.reset();
+    _rotoPaint.reset();
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("clone.py") ) );
+    NodePtr rotoPaint = project->getNodeByName(rotoPaintName);
+    ASSERT_TRUE( rotoPaint && rotoPaint->getRotoContext() );
+    RotoStrokeItemPtr loaded = std::dynamic_pointer_cast<RotoStrokeItem>( rotoPaint->getRotoContext()->getItemByName(strokeName) );
+    ASSERT_TRUE( bool(loaded) );
+    EXPECT_EQ( 1, loaded->getBrushSourceTypeKnob()->getValue() ) << "the background, kept by the Python project";
+    EXPECT_NEAR(kDark, redAt(renderAt(rotoPaint, 1.), 70, 50), 1e-5);
+}
+
+// #2489: a Clone stroke of a RotoPaint node whose input is a Transform (a translation by (0.37, 0.21)), its source
+// rotated 30 degrees and scaled 0.8 about (50, 50). Natron resampled the image twice, the TimeOffset node of the stroke
+// between the two transforms stopping their concatenation, which softens the cloned image. The stroke renders as the
+// same stroke whose Transform does both (its translation plus the rotated and scaled upstream one) on the image itself:
+// within rounding. The reference host resamples twice there (measured black-box: its render equals, to the bit, that of
+// the same two transforms with a Grade between them, which stops its concatenation), a loss of sharpness that Natron
+// does not copy. The Natron 2.5 brush keeps the TimeOffset node, and the two resamplings.
+TEST_F(RotoPaintStrokeRenderTest, CloneConcatenatesWithAnUpstreamTransform)
+{
+    NodePtr background = makeBackground({ { 1., 40., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    const NodePtr transform = create(PLUGINID_OFX_TRANSFORM);
+    ASSERT_TRUE( transform && transform->connectInput(background, 0) );
+    KnobDoublePtr upstreamTranslate = std::dynamic_pointer_cast<KnobDouble>( transform->getKnobByName("translate") );
+    ASSERT_TRUE( bool(upstreamTranslate) );
+    const double tx = 0.37, ty = 0.21;
+    upstreamTranslate->setValues(tx, ty, ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    const double angle = 30., scale = 0.8, cx = 50., cy = 50.;
+    // the stroke, with its Transform's translation (tx2, ty2)
+    const auto clone = [&](const NodePtr & input, double tx2, double ty2) {
+        RotoStrokeItemPtr stroke = makeStroke(input, eRotoStrokeTypeClone, 30., line(50., 20., 50., 80.));
+        if (!stroke) {
+            return stroke;
+        }
+        KnobDoublePtr translate = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneTranslate") );
+        KnobDoublePtr rotate = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneRotate") );
+        KnobDoublePtr scaleKnob = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneScale") );
+        KnobDoublePtr center = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneCenter") );
+        if (!translate || !rotate || !scaleKnob || !center) {
+            ADD_FAILURE() << "no clone transform parameters";
+
+            return RotoStrokeItemPtr();
+        }
+        translate->setValues(tx2, ty2, ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        rotate->setValue(angle);
+        scaleKnob->setValues(scale, scale, ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        center->setValues(cx, cy, ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+
+        return stroke;
+    };
+    const RotoStrokeItemPtr stroke = clone(transform, 0., 0.);
+    ASSERT_TRUE( bool(stroke) );
+    const NodePtr rotoPaint = _rotoPaint;
+    // the stroke's Transform maps p to R S (p - c) + c + t: after the upstream translation u, to R S (p - c) + c + R S u
+    const double a = angle * M_PI / 180.;
+    ASSERT_TRUE( bool( clone(background, scale * (std::cos(a) * tx - std::sin(a) * ty), scale * (std::sin(a) * tx + std::cos(a) * ty) ) ) );
+    const NodePtr once = _rotoPaint;
+
+    const ImagePtr image = renderAt(rotoPaint, 1.);
+    const ImagePtr expected = renderAt(once, 1.);
+    ASSERT_TRUE(image && expected);
+    double largest = 0.;
+    for (int y = 25; y < 76; ++y) {
+        for (int x = 38; x < 63; ++x) {
+            largest = std::max( largest, std::abs( redAt(image, x, y) - redAt(expected, x, y) ) );
+        }
+    }
+    EXPECT_LT(largest, 1e-4) << "the source resampled once";
+
+    // a time offset puts the TimeOffset node back between the transforms, and an offset of 0 takes it out again
+    stroke->getTimeOffsetKnob()->setValue(-1);
+    EXPECT_EQ( stroke->getTimeOffsetNode(), stroke->getEffectNode()->getInput(0) ) << "a time offset";
+    stroke->getTimeOffsetKnob()->setValue(0);
+    EXPECT_EQ( transform, stroke->getEffectNode()->getInput(0) ) << "the time offset back to 0";
+
+    stroke->getNatron25BrushKnob()->setValue(true);
+    EXPECT_EQ( stroke->getTimeOffsetNode(), stroke->getEffectNode()->getInput(0) ) << "the Natron 2.5 brush";
+    EXPECT_EQ( transform, stroke->getTimeOffsetNode()->getInput(0) );
+}
+
 // https://github.com/NatronGitHub/Natron/issues/2558: a Clone stroke set to Downscale Filtering Rows, its source scaled
 // 0.5 about (50, 50), so that the source is scaled down, renders with Rows: its Transform node gets Rows (by option ID) and
 // reports no "Unknown downscale filtering", and the stroke shows the bright rectangle it clones. Skipped with a
@@ -1241,6 +1625,48 @@ TEST_F(RotoPaintStrokeRenderTest, CloneStrokeWithRowsRenders)
     EXPECT_EQ( std::string::npos, output.find("Unknown downscale filtering") ) << output;
     // (50, 55) clones (50, 60), inside the bright rectangle; (50, 65), on the bright rectangle, clones (50, 80), outside it,
     // so it is dark only if the clone draws
+    EXPECT_NEAR(kBright, redAt(image, 50, 55), 1e-5);
+    EXPECT_NEAR(kDark, redAt(image, 50, 65), 1e-5);
+}
+
+// #3156: a Clone stroke's Downscale Filtering with an expression that reads the stroke (thisItem): its Transform node
+// follows the stroke's parameter, whose expression is evaluated with the stroke. It got a copy of the expression,
+// which it compiled with itself, where thisItem doesn't exist: an invalid expression and the first option.
+TEST_F(RotoPaintStrokeRenderTest, CloneDownscaleFilteringExpressionRenders)
+{
+    NodePtr background = makeBackground({ { 1., 40., 40., 70., 70. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(50., 20., 50., 80.));
+    ASSERT_TRUE( bool(stroke) );
+    KnobChoicePtr transformDownscale = std::dynamic_pointer_cast<KnobChoice>( stroke->getEffectNode()->getKnobByName("downscaleFiltering") );
+    if ( !transformDownscale || !transformDownscale->hasOption_mt_safe("rows") ) {
+        GTEST_SKIP() << "the Transform plug-in has no Rows in Downscale Filtering (openfx-misc before openfx-supportext#349)";
+    }
+    KnobChoicePtr strokeDownscale = std::dynamic_pointer_cast<KnobChoice>( stroke->getKnobByName("cloneDownscaleFiltering") );
+    KnobDoublePtr scale = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneScale") );
+    KnobDoublePtr center = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneCenter") );
+    ASSERT_TRUE(strokeDownscale && scale && center);
+    int rows = -1;
+    const std::vector<ChoiceOption> options = strokeDownscale->getEntries_mt_safe();
+    for (std::size_t i = 0; i < options.size(); ++i) {
+        if (options[i].id == "rows") {
+            rows = (int)i;
+        }
+    }
+    ASSERT_GT(rows, 0) << "Rows, not the first option";
+    scale->setValues(0.5, 0.5, ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    center->setValues(50., 50., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    strokeDownscale->setExpression(0, std::to_string(rows) + " if thisItem.getScriptName() else 0", false, true);
+    strokeDownscale->evaluateValueChange(0, 1., ViewIdx(0), eValueChangedReasonNatronInternalEdited);
+    EXPECT_EQ( "", transformDownscale->getExpression(0) ) << "no copy of the stroke's expression";
+    EXPECT_FALSE( stroke->getEffectNode()->getApp()->isInvalidExpressionKnob( transformDownscale.get() ) );
+    EXPECT_EQ( "rows", transformDownscale->getEntry( transformDownscale->getValueAtTime(1.) ).id ) << "the stroke's Transform";
+
+    testing::internal::CaptureStdout();
+    const ImagePtr image = renderAt(_rotoPaint, 1.);
+    const std::string output = testing::internal::GetCapturedStdout();
+    ASSERT_TRUE( bool(image) ) << "the render failed";
+    EXPECT_EQ( std::string::npos, output.find("NameError") ) << output;
     EXPECT_NEAR(kBright, redAt(image, 50, 55), 1e-5);
     EXPECT_NEAR(kDark, redAt(image, 50, 65), 1e-5);
 }
@@ -1816,11 +2242,14 @@ TEST_F(RotoPaintStrokeRenderTest, AnimatedRelativeCloneTimeOffsetBetweenAndPastI
     EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 4.), 54, 55), 1e-6) << "frame 4 clones frame 5";
 }
 
-// #2469: a soft Smear brush (hardness 0, size 20) across the edge at x = 50, from x = 30 to x = 70, near the reference
-// host's render of that scene (row y = 50, and column x = 52 across the stroke). The Smear had the Natron 2.5 dab,
-// wider at hardness 0: it dragged the dark side further (0.34 at x = 52, the reference host 0.21); it has the dab of
-// the other strokes. The rest of the difference is the bilinear move of the image at each dot, which blurs a bit. The
-// column checks at 0.02 are those that the Natron 2.5 dab fails (0.80 at y = 46, 0.68 at y = 52).
+// #2469, #2612: a soft Smear brush (hardness 0, size 20) across the edge at x = 50, from x = 30 to x = 70, as the
+// reference host renders that scene (row y = 50, and column x = 52 across the stroke), at the spacing of its render
+// (0.1) and at the default spacing of a Smear stroke (0.05, the reference host's default). The Smear had the Natron 2.5
+// dab, wider at hardness 0, which dragged the dark side further (0.34 at x = 52, the reference host 0.21 at the spacing
+// 0.1); it has the dab of the other strokes (#2469). The image under each dot moves by half the step from the previous
+// dot, as in the reference host: a stroke of the same spacing renders as its render, within rounding. At 0.05, the dots
+// are 1 px apart, the image moves by half a pixel at each, and the bilinear move blurs the edge more than at 0.1, where
+// it moves by whole pixels: 0.32 at x = 52 (#2612 compared Natron's default spacing with a render at 0.1).
 TEST_F(RotoPaintStrokeRenderTest, SoftSmearMatchesReferenceHost)
 {
     NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
@@ -1828,17 +2257,27 @@ TEST_F(RotoPaintStrokeRenderTest, SoftSmearMatchesReferenceHost)
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSmear, 20., line(30., 50., 70., 50.));
     ASSERT_TRUE( bool(stroke) );
     stroke->getBrushHardnessKnob()->setValue(0.);
-    const ImagePtr image = renderAt(_rotoPaint, 1.);
-    ASSERT_TRUE( bool(image) );
-    // the reference host's render, x = 48 to 62
-    const double row[] = { 0.100, 0.104, 0.210, 0.561, 0.841, 0.897, 0.900, 0.900 };
-    for (int i = 0; i < 8; ++i) {
-        EXPECT_NEAR(row[i], redAt(image, 48 + 2 * i, 50), 0.12) << "x = " << 48 + 2 * i;
-    }
-    // across the stroke, at x = 52, y = 44 to 56: the dab is as wide as the reference host's
-    const double column[] = { 0.899, 0.828, 0.371, 0.210, 0.637, 0.890, 0.900 };
-    for (int i = 0; i < 7; ++i) {
-        EXPECT_NEAR(column[i], redAt(image, 52, 44 + 2 * i), (i == 2 || i == 3) ? 0.12 : 0.02) << "y = " << 44 + 2 * i;
+    EXPECT_EQ( 0.05, stroke->getBrushSpacingKnob()->getValue() ) << "the spacing of a new Smear stroke";
+    // the reference host's renders, x = 48 to 62 and, at x = 52, y = 44 to 56: spacing 0.1, then 0.05
+    const struct
+    {
+        double spacing;
+        double row[8];
+        double column[7];
+    } renders[] = {
+        { 0.1, { 0.100, 0.104, 0.210, 0.561, 0.841, 0.897, 0.900, 0.900 }, { 0.899, 0.828, 0.371, 0.210, 0.637, 0.890, 0.900 } },
+        { 0.05, { 0.100, 0.127, 0.318, 0.576, 0.757, 0.846, 0.882, 0.895 }, { 0.899, 0.818, 0.433, 0.318, 0.641, 0.887, 0.900 } },
+    };
+    for (const auto& r : renders) {
+        stroke->getBrushSpacingKnob()->setValue(r.spacing);
+        const ImagePtr image = renderAt(_rotoPaint, 1.);
+        ASSERT_TRUE( bool(image) );
+        for (int i = 0; i < 8; ++i) {
+            EXPECT_NEAR(r.row[i], redAt(image, 48 + 2 * i, 50), 0.01) << "spacing " << r.spacing << ", x = " << 48 + 2 * i;
+        }
+        for (int i = 0; i < 7; ++i) {
+            EXPECT_NEAR(r.column[i], redAt(image, 52, 44 + 2 * i), 0.01) << "spacing " << r.spacing << ", y = " << 44 + 2 * i;
+        }
     }
 }
 
@@ -1871,7 +2310,7 @@ TEST_F(RotoPaintStrokeRenderTest, ShapeMaskInputIsOptional)
     _rotoPaint = create(PLUGINID_NATRON_ROTOPAINT);
     ASSERT_TRUE( background && _rotoPaint && _rotoPaint->connectInput(background, 0) && _rotoPaint->getRotoContext() );
     const RotoContextPtr context = _rotoPaint->getRotoContext();
-    const BezierPtr square = context->makeBezier(20., 20., kRotoBezierBaseName, 1., false);
+    BezierPtr square = context->makeBezier(20., 20., kRotoBezierBaseName, 1., false);
     ASSERT_TRUE( bool(square) );
     for (const auto& p : { std::make_pair(80., 20.), std::make_pair(80., 80.), std::make_pair(20., 80.) }) {
         square->addControlPoint(p.first, p.second, 1.);

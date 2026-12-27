@@ -26,6 +26,7 @@
 #include "PyRoto.h"
 
 #include <cassert>
+#include <cmath> // isinf
 #include <iterator> // advance
 #include <stdexcept>
 #include <string>
@@ -78,6 +79,21 @@ raiseIfBadPointIndex(const BezierPtr& bezier,
     }
 
     return false;
+}
+
+// A width multiplier or a feather of an open shape that is negative or not finite raises ValueError
+// (Bezier::setPointOpenSplineWidth() and setPointOpenSplineFeather() throw)
+static bool
+raiseIfBadOpenSplineValue(const char* name,
+                          double value)
+{
+    if ( (value >= 0.) && !std::isinf(value) ) {
+        return false;
+    }
+    const std::string message = std::string("BezierCurve: ") + name + " " + std::to_string(value) + " is not finite and 0 or more";
+    PyErr_SetString( PyExc_ValueError, message.c_str() );
+
+    return true;
 }
 
 // The same for the index of a segment (addControlPointOnSegment()): the segment from the point at index to the next
@@ -550,6 +566,46 @@ BezierCurve::isPointBroken(int index) const
     }
 
     return _bezier->isPointBroken(false, index);
+}
+
+void
+BezierCurve::setPointOpenSplineWidth(int index,
+                                     double multiplier)
+{
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) || raiseIfBadOpenSplineValue("the width", multiplier) ) {
+        return;
+    }
+    _bezier->setPointOpenSplineWidth(index, multiplier);
+}
+
+double
+BezierCurve::getPointOpenSplineWidth(int index) const
+{
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
+        return {};
+    }
+
+    return _bezier->getPointOpenSplineWidth(index);
+}
+
+void
+BezierCurve::setPointOpenSplineFeather(int index,
+                                       double feather)
+{
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) || raiseIfBadOpenSplineValue("the feather", feather) ) {
+        return;
+    }
+    _bezier->setPointOpenSplineFeather(index, feather);
+}
+
+double
+BezierCurve::getPointOpenSplineFeather(int index) const
+{
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
+        return {};
+    }
+
+    return _bezier->getPointOpenSplineFeather(index);
 }
 
 void
@@ -1097,6 +1153,55 @@ Roto::getSelectedItems() const
     return ret;
 }
 
+// The item of a Python item that is in context, or null with ValueError set (a removed item, or one of another node)
+static RotoItemPtr
+itemOfContext(const RotoContextPtr& context,
+              const ItemBase& item,
+              const char* function)
+{
+    RotoItemPtr internalItem = item.getInternalItem();
+
+    if ( !internalItem || (context->getItemByName( internalItem->getScriptName() ) != internalItem) ) {
+        const std::string message = std::string("Roto.") + function + "(): the item is not in this Roto node";
+        PyErr_SetString( PyExc_ValueError, message.c_str() );
+
+        return RotoItemPtr();
+    }
+
+    return internalItem;
+}
+
+void
+Roto::selectItem(ItemBase* item)
+{
+    if ( !item || raiseIfContextDeleted(_ctx) || raiseIfNotMainThread("Roto.selectItem()") ) {
+        return;
+    }
+    if ( const RotoItemPtr internalItem = itemOfContext(_ctx, *item, "selectItem") ) {
+        _ctx->selectAlone(internalItem, RotoItem::eSelectionReasonOther); // a layer without its items, as a .ntp saves it
+    }
+}
+
+void
+Roto::deselectItem(ItemBase* item)
+{
+    if ( !item || raiseIfContextDeleted(_ctx) || raiseIfNotMainThread("Roto.deselectItem()") ) {
+        return;
+    }
+    if ( const RotoItemPtr internalItem = itemOfContext(_ctx, *item, "deselectItem") ) {
+        _ctx->deselect(internalItem, RotoItem::eSelectionReasonOther);
+    }
+}
+
+void
+Roto::clearSelection()
+{
+    if ( raiseIfContextDeleted(_ctx) || raiseIfNotMainThread("Roto.clearSelection()") ) {
+        return;
+    }
+    _ctx->clearSelection(RotoItem::eSelectionReasonOther);
+}
+
 Layer*
 Roto::createLayer()
 {
@@ -1109,6 +1214,8 @@ Roto::createLayer()
     RotoLayerPtr  layer = _ctx->addLayer();
 
     if (layer) {
+        _ctx->onLayerMadeByScript();
+
         return new Layer(layer);
     }
 
@@ -1154,6 +1261,7 @@ newShape(const RotoContextPtr& ctx,
     if (!shape) {
         return 0;
     }
+    ctx->onShapeMadeByScript(shape);
 
     return new Wrapper(shape);
 }
@@ -1252,11 +1360,6 @@ Roto::createStroke(RotoStrokeType type)
         return {};
     }
     if ( raiseIfContextDeleted(_ctx) ) {
-        return {};
-    }
-    if (type == eRotoStrokeTypeSharpen) {
-        // RotoPaint has no Sharpen effect yet (#1909): such a stroke has no node to render it
-        PyErr_SetString(PyExc_NotImplementedError, "Roto.createStroke(): Sharpen strokes are not implemented");
         return {};
     }
     return newShape<StrokeItem>( _ctx, [&] { return _ctx->makeStroke(type, strokeBaseName(type), /*selectItem=*/ false); } );

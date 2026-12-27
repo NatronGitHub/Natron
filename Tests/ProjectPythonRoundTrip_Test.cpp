@@ -60,6 +60,8 @@
 #include "Engine/PyNode.h"
 #include "Engine/PyParameter.h"
 #include "Engine/RotoContext.h"
+#include "Engine/RotoPoint.h"
+#include "Engine/RotoStrokeItem.h"
 #include "Engine/WriteNode.h"
 
 #include "OfxTestPlugin.h"
@@ -601,6 +603,8 @@ TEST(ProjectPythonRoundTrip, RotoBrokenTangentsAreKept)
         shape->setPointAtIndex(false, 1, 0., 50., 20., tangents[0][0], tangents[0][1], tangents[1][0], tangents[1][1]);
         shape->setPointBroken(false, 1, true);
         shape->setPointBroken(true, 1, true);
+        shape->setPointOpenSplineWidth(1, 2.5);
+        shape->setPointOpenSplineFeather(2, 3.);
         {
             // a copy of the shape (Bezier::clone(), e.g. the undo of a shape's change) keeps the state too
             BezierPtr copy = context->makeBezier(0., 0., "Copy", 0., false);
@@ -610,6 +614,8 @@ TEST(ProjectPythonRoundTrip, RotoBrokenTangentsAreKept)
             EXPECT_TRUE( copy->isPointBroken(false, 1) );
             EXPECT_TRUE( copy->isPointBroken(true, 1) );
             EXPECT_FALSE( copy->isPointBroken(false, 0) );
+            EXPECT_EQ( 2.5, copy->getPointOpenSplineWidth(1) );
+            EXPECT_EQ( 3., copy->getPointOpenSplineFeather(2) );
             context->removeItem(copy);
         }
         context->clearSelection(RotoItem::eSelectionReasonOther);
@@ -630,6 +636,11 @@ TEST(ProjectPythonRoundTrip, RotoBrokenTangentsAreKept)
         EXPECT_TRUE( shape->isPointBroken(true, 1) );
         EXPECT_FALSE( shape->isPointBroken(false, 0) );
         EXPECT_FALSE( shape->isPointBroken(true, 2) );
+        // the width and feather of the ribbon at the points (BezierCP version 6), the defaults elsewhere
+        EXPECT_EQ( 2.5, shape->getPointOpenSplineWidth(1) );
+        EXPECT_EQ( 3., shape->getPointOpenSplineFeather(2) );
+        EXPECT_EQ( 1., shape->getPointOpenSplineWidth(0) );
+        EXPECT_EQ( 0., shape->getPointOpenSplineFeather(0) );
         const BezierCPPtr point = shape->getControlPointAtIndex(1);
         ASSERT_TRUE(point);
         double lx, ly, rx, ry;
@@ -684,8 +695,8 @@ TEST(ProjectPythonRoundTrip, RotoPointsWithoutBrokenStateLoadUnbroken)
     ASSERT_GE(cp, 0);
     const int tagEnd = text.indexOf(QLatin1Char('>'), cp);
     QString tag = text.mid(cp, tagEnd - cp);
-    ASSERT_TRUE( tag.contains( QString::fromUtf8("version=\"5\"") ) ) << tag.toStdString();
-    tag.replace( QString::fromUtf8("version=\"5\""), QString::fromUtf8("version=\"4\"") );
+    ASSERT_TRUE( tag.contains( QString::fromUtf8("version=\"6\"") ) ) << tag.toStdString();
+    tag.replace( QString::fromUtf8("version=\"6\""), QString::fromUtf8("version=\"4\"") );
     text.replace(cp, tagEnd - cp, tag);
     const QString zero = QString::fromUtf8("0.00000000000000000e+00");
     for (const char * element : { "X", "Right_X" }) {
@@ -698,6 +709,7 @@ TEST(ProjectPythonRoundTrip, RotoPointsWithoutBrokenStateLoadUnbroken)
     ASSERT_GT(brokenCount, 0);
     text.remove( QRegularExpression( QString::fromUtf8("[ \t]*<Broken>[01]</Broken>\r?\n") ) );
     ASSERT_EQ( 0, text.count( QString::fromUtf8("<Broken>") ) );
+    text.remove( QRegularExpression( QString::fromUtf8("[ \t]*<OpenSpline(Width|Feather)>[^<]*</OpenSpline(Width|Feather)>\r?\n") ) );
     ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8("Old.ntp"), text.toUtf8() ) );
 
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("Old.ntp") ) );
@@ -711,6 +723,68 @@ TEST(ProjectPythonRoundTrip, RotoPointsWithoutBrokenStateLoadUnbroken)
     for (int i = 0; i < 3; ++i) {
         EXPECT_FALSE( shape->isPointBroken(false, i) ) << i;
         EXPECT_FALSE( shape->isPointBroken(true, i) ) << i;
+    }
+    shape.reset();
+    roto.reset();
+}
+
+// A control point saved before the width and feather of the ribbon of an open shape were (BezierCP version 5, Natron
+// 2.5) loads with the shape's width and no feather, and keeps the rest of its state (its broken tangents) (#2330).
+TEST(ProjectPythonRoundTrip, RotoPointsOfNatron25HaveTheShapeWidth)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE(roto);
+    RotoContextPtr context = roto->getRotoContext();
+    ASSERT_TRUE(context);
+    BezierPtr shape = context->makeBezier(10., 10., "Bezier", 0., true /*open*/);
+    ASSERT_TRUE(shape);
+    shape->addControlPoint(50., 20., 0.);
+    shape->addControlPoint(50., 50., 0.);
+    shape->setPointBroken(false, 1, true);
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    shape.reset();
+    context.reset();
+    const std::string name = roto->getScriptName();
+    roto.reset();
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("Old.ntp"), &savedPath, eProjectFileFormatText ) );
+
+    // the file of Natron 2.5: version 5 of the points, without the OpenSplineWidth and OpenSplineFeather elements
+    QString text = QString::fromUtf8( NatronTest::readFile( dir + QString::fromUtf8("Old.ntp") ) );
+    const QString cpTag = QString::fromUtf8("<CP class_id=");
+    const int cp = text.indexOf(cpTag);
+    ASSERT_GE(cp, 0);
+    const int tagEnd = text.indexOf(QLatin1Char('>'), cp);
+    QString tag = text.mid(cp, tagEnd - cp);
+    ASSERT_TRUE( tag.contains( QString::fromUtf8("version=\"6\"") ) ) << tag.toStdString();
+    tag.replace( QString::fromUtf8("version=\"6\""), QString::fromUtf8("version=\"5\"") );
+    text.replace(cp, tagEnd - cp, tag);
+    ASSERT_GT( text.count( QString::fromUtf8("<OpenSplineWidth>") ), 0 );
+    text.remove( QRegularExpression( QString::fromUtf8("[ \t]*<OpenSpline(Width|Feather)>[^<]*</OpenSpline(Width|Feather)>\r?\n") ) );
+    ASSERT_EQ( 0, text.count( QString::fromUtf8("<OpenSpline") ) );
+    ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8("Old.ntp"), text.toUtf8() ) );
+
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("Old.ntp") ) );
+    roto = project->getNodeByName(name);
+    ASSERT_TRUE( roto && roto->getRotoContext() );
+    const std::list<RotoDrawableItemPtr> items = roto->getRotoContext()->getCurvesByRenderOrder();
+    ASSERT_EQ( 1u, items.size() );
+    shape = std::dynamic_pointer_cast<Bezier>( items.front() );
+    ASSERT_TRUE(shape);
+    ASSERT_EQ( 3, shape->getControlPointsCount() );
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_EQ( 1., shape->getPointOpenSplineWidth(i) ) << i;
+        EXPECT_EQ( 0., shape->getPointOpenSplineFeather(i) ) << i;
+        EXPECT_EQ( i == 1, shape->isPointBroken(false, i) ) << i;
     }
     shape.reset();
     roto.reset();
@@ -774,6 +848,28 @@ TEST(PyBezierCurve, SetPointBroken)
         "assert o.getNumControlPoints() == 2\n"
         "o.addControlPointOnSegment(0, 0.5)\n"
         "assert o.getNumControlPoints() == 3\n"
+        // the ribbon of an open shape at a point: its width (a multiplier, 1 by default) and feather (0 by default)
+        "assert o.getPointOpenSplineWidth(1) == 1.0 and o.getPointOpenSplineFeather(1) == 0.0\n"
+        "o.setPointOpenSplineWidth(1, 2.5)\n"
+        "o.setPointOpenSplineFeather(1, 4)\n"
+        "assert o.getPointOpenSplineWidth(1) == 2.5 and o.getPointOpenSplineFeather(1) == 4.0\n"
+        "assert o.getPointOpenSplineWidth(0) == 1.0\n"
+        "for f in (lambda: o.setPointOpenSplineWidth(3, 1), lambda: o.getPointOpenSplineWidth(-1),\n"
+        "          lambda: o.setPointOpenSplineFeather(3, 1), lambda: o.getPointOpenSplineFeather(3)):\n"
+        "    try:\n"
+        "        f()\n"
+        "    except IndexError:\n"
+        "        continue\n"
+        "    raise AssertionError('no IndexError for an open-spline point out of range')\n"
+        // negative and non-finite values raise ValueError
+        "for f in (lambda: o.setPointOpenSplineWidth(1, -1), lambda: o.setPointOpenSplineFeather(1, float('nan')),\n"
+        "          lambda: o.setPointOpenSplineWidth(1, float('inf'))):\n"
+        "    try:\n"
+        "        f()\n"
+        "    except ValueError:\n"
+        "        continue\n"
+        "    raise AssertionError('no ValueError for a bad open-spline value')\n"
+        "assert o.getPointOpenSplineWidth(1) == 2.5 and o.getPointOpenSplineFeather(1) == 4.0\n"
         "del b, o\n";
     std::string err, output;
     EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, &output) ) << err << output;
@@ -852,6 +948,201 @@ TEST(ProjectPythonRoundTrip, SelectedRotoShapesKeepTheirValues)
                 }
             }
         }
+        shapes[0].reset();
+        shapes[1].reset();
+        context.reset();
+        roto.reset();
+    }
+}
+
+// The selection of the shapes, strokes and layers of a Roto or RotoPaint node is kept, in both formats, in its order,
+// with the parameters of the selected items following the node's; a layer saved selected alone is loaded alone. A
+// Python project selected nothing (Python had no function to select an item), and a .ntp didn't select a stroke again
+// (#2455).
+TEST(ProjectPythonRoundTrip, RotoSelectionIsKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr paint = NatronTest::createNode(PLUGINID_NATRON_ROTOPAINT);
+        ASSERT_TRUE(paint);
+        RotoContextPtr context = paint->getRotoContext();
+        ASSERT_TRUE(context);
+        std::vector<std::string> names;
+        for (int i = 0; i < 3; ++i) {
+            BezierPtr shape = context->makeBezier(10. * i, 10., "Bezier", 0., false);
+            ASSERT_TRUE(shape);
+            shape->addControlPoint(50., 10., 0.);
+            shape->addControlPoint(50., 50., 0.);
+            shape->setCurveFinished(true);
+            names.push_back( shape->getScriptName() );
+        }
+        RotoStrokeItemPtr stroke = context->makeStroke(eRotoStrokeTypeSolid, "Solid", false);
+        ASSERT_TRUE(stroke);
+        stroke->addStroke( { RotoPoint(10., 10., 1., 0.), RotoPoint(100., 10., 1., 0.1) } );
+        stroke->setStrokeFinished();
+        names.push_back( stroke->getScriptName() );
+        stroke.reset();
+        // a layer, selected alone as a script leaves it (its shape, made in it, is not selected)
+        RotoLayerPtr layer = context->addLayer();
+        ASSERT_TRUE(layer);
+        BezierPtr inLayer = context->makeBezier(10., 60., "Bezier", 0., false);
+        ASSERT_TRUE(inLayer);
+        inLayer->addControlPoint(50., 60., 0.);
+        inLayer->addControlPoint(50., 90., 0.);
+        inLayer->setCurveFinished(true);
+        ASSERT_EQ( layer, inLayer->getParentLayer() );
+        names.push_back( layer->getScriptName() );
+        names.push_back( inLayer->getScriptName() );
+        layer.reset();
+        inLayer.reset();
+        // the stroke, the third shape, the layer and the first shape, in that order
+        const std::vector<std::string> selected = { names[3], names[2], names[4], names[0] };
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        for (const std::string& name : selected) {
+            context->selectAlone(context->getItemByName(name), RotoItem::eSelectionReasonOther);
+        }
+        {
+            std::vector<std::string> before;
+            for (const RotoItemPtr& item : context->getSelectedItems()) {
+                before.push_back( item->getScriptName() );
+            }
+            ASSERT_EQ(selected, before);
+        }
+        context.reset();
+        const std::string name = paint->getScriptName();
+        paint.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        paint = appPTR->getTopLevelInstance()->getProject()->getNodeByName(name);
+        ASSERT_TRUE( paint && paint->getRotoContext() );
+        context = paint->getRotoContext();
+        std::vector<std::string> loaded;
+        for (const RotoItemPtr& item : context->getSelectedItems()) {
+            loaded.push_back( item->getScriptName() );
+        }
+        EXPECT_EQ(selected, loaded);
+        // the first selected shape follows the node's parameters, the shape that was not selected doesn't
+        BezierPtr first = std::dynamic_pointer_cast<Bezier>( context->getItemByName(names[2]) );
+        BezierPtr other = std::dynamic_pointer_cast<Bezier>( context->getItemByName(names[1]) );
+        ASSERT_TRUE(first && other);
+        EXPECT_TRUE( first->getOpacityKnob()->isSlave(0) );
+        EXPECT_FALSE( other->getOpacityKnob()->isSlave(0) );
+        // nor does the shape of the selected layer
+        BezierPtr layerShape = std::dynamic_pointer_cast<Bezier>( context->getItemByName(names[5]) );
+        ASSERT_TRUE(layerShape);
+        EXPECT_FALSE( layerShape->getOpacityKnob()->isSlave(0) );
+        first.reset();
+        other.reset();
+        layerShape.reset();
+        context.reset();
+        paint.reset();
+    }
+}
+
+// The expressions of the parameters of Roto shapes (#3156) are saved and loaded, in both formats: one that reads a node
+// created after the Roto node (restored once all the nodes exist), a multi-line one on one dimension of a color, one
+// that the node's parameter gave to the shape selected when the project was saved, and one of a shape in a deactivated
+// layer.
+TEST(ProjectPythonRoundTrip, RotoShapeExpressionsAreKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        NodePtr other = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        ASSERT_TRUE(roto && other);
+        KnobDoublePtr otherMix = std::dynamic_pointer_cast<KnobDouble>( other->getKnobByName("mix") );
+        ASSERT_TRUE(otherMix);
+        otherMix->setValue(0.4);
+        RotoContextPtr context = roto->getRotoContext();
+        ASSERT_TRUE(context);
+        std::string names[2];
+        BezierPtr shapes[2];
+        for (int i = 0; i < 2; ++i) {
+            shapes[i] = context->makeBezier(10., 10., "Bezier", 0., false);
+            ASSERT_TRUE(shapes[i]);
+            shapes[i]->addControlPoint(50., 10., 0.);
+            shapes[i]->addControlPoint(50., 50., 0.);
+            shapes[i]->setCurveFinished(true);
+            names[i] = shapes[i]->getScriptName();
+        }
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        RotoLayerPtr layer = context->addLayer();
+        ASSERT_TRUE(layer);
+        context->select(layer, RotoItem::eSelectionReasonOther);
+        BezierPtr hidden = context->makeBezier(10., 10., "Bezier", 0., false);
+        ASSERT_TRUE(hidden);
+        hidden->addControlPoint(50., 10., 0.);
+        hidden->addControlPoint(50., 50., 0.);
+        hidden->setCurveFinished(true);
+        ASSERT_EQ( layer, hidden->getParentLayer() );
+        const std::string hiddenName = hidden->getScriptName();
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        hidden->getOpacityKnob()->setExpression(0, "0.45", false, true);
+        layer->setGloballyActivated(false, true);
+        hidden.reset();
+        layer.reset();
+        const std::string readsOther = other->getScriptName() + ".mix.get() / 2";
+        shapes[0]->getOpacityKnob()->setExpression(0, readsOther, false, true);
+        const std::string multiLine = "x = 0.3\nret = x";
+        shapes[0]->getColorKnob()->setExpression(1, multiLine, true, true);
+        context->select(shapes[1], RotoItem::eSelectionReasonOther);
+        KnobIPtr panelOpacity = roto->getKnobByName("opacity");
+        ASSERT_TRUE(panelOpacity);
+        panelOpacity->setExpression(0, "0.6", false, true);
+        ASSERT_EQ( "0.6", shapes[1]->getOpacityKnob()->getExpression(0) );
+        shapes[0].reset();
+        shapes[1].reset();
+        context.reset();
+        panelOpacity.reset();
+        otherMix.reset();
+        const std::string name = roto->getScriptName();
+        roto.reset();
+        other.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        roto = appPTR->getTopLevelInstance()->getProject()->getNodeByName(name);
+        ASSERT_TRUE( roto && roto->getRotoContext() );
+        context = roto->getRotoContext();
+        for (int i = 0; i < 2; ++i) {
+            shapes[i] = std::dynamic_pointer_cast<Bezier>( context->getItemByName(names[i]) );
+            ASSERT_TRUE(shapes[i]) << names[i];
+        }
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        EXPECT_EQ( readsOther, shapes[0]->getOpacityKnob()->getExpression(0) );
+        EXPECT_TRUE( shapes[0]->getOpacityKnob()->isExpressionValid(0, NULL) );
+        EXPECT_DOUBLE_EQ( 0.2, shapes[0]->getOpacity(0.) );
+        EXPECT_EQ( multiLine, shapes[0]->getColorKnob()->getExpression(1) );
+        EXPECT_TRUE( shapes[0]->getColorKnob()->isExpressionUsingRetVariable(1) );
+        EXPECT_EQ( "", shapes[0]->getColorKnob()->getExpression(0) );
+        double color[3];
+        shapes[0]->getColor(0., color);
+        EXPECT_DOUBLE_EQ(0.3, color[1]);
+        EXPECT_EQ( "0.6", shapes[1]->getOpacityKnob()->getExpression(0) );
+        EXPECT_DOUBLE_EQ( 0.6, shapes[1]->getOpacity(0.) );
+        hidden = std::dynamic_pointer_cast<Bezier>( context->getItemByName(hiddenName) );
+        ASSERT_TRUE(hidden) << hiddenName;
+        EXPECT_FALSE( hidden->isGloballyActivated() ) << "the deactivated layer";
+        EXPECT_EQ( "0.45", hidden->getOpacityKnob()->getExpression(0) ) << "the shape of the deactivated layer";
+        EXPECT_DOUBLE_EQ( 0.45, hidden->getOpacity(0.) ) << "the shape of the deactivated layer";
+        hidden.reset();
         shapes[0].reset();
         shapes[1].reset();
         context.reset();

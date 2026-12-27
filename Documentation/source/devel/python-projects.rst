@@ -191,8 +191,8 @@ Writing a project by hand:
 Limitations
 -----------
 
-- The expressions and links of the parameters of Roto shapes, paint strokes and tracks (those of the
-  node parameters are saved).
+- The links of the parameters of Roto shapes and paint strokes (their expressions are saved), and the
+  expressions and links of the parameters of tracks (those of the node parameters are saved).
 - A clone of a node in another group: it is saved with the links of its parameters, not as a clone.
 - A decoder or an encoder that keeps its instance in a file that Natron saved (an expression or a
   link on one of its parameters, see above) gets its values after it created its instance, as in a

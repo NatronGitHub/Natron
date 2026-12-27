@@ -276,6 +276,26 @@ void matApply(const Matrix3x3 & m, double* x, double *y, double *z);
  **/
 bool toEuclidean(const Point3D & p, double* x, double* y) WARN_UNUSED_RETURN;
 
+/**
+ * @brief The image (*ox, *oy) of the Euclidean point (x, y) by the homography m, with the perspective divide
+ * (toEuclidean()). Returns false, leaving *ox and *oy unchanged, if the point has no Euclidean image.
+ * The points that a 3x3 transform maps (a Roto shape's transform with its extra matrix) all go through this or
+ * mapPoint(const Matrix3x3&, Point3D*), so that the shapes, their hit tests and their overlays agree when the
+ * transform has a perspective. Without perspective (the last row of m is 0 0 1), the divide is by 1.
+ **/
+bool mapPoint(const Matrix3x3 & m, double x, double y, double* ox, double* oy) WARN_UNUSED_RETURN;
+
+/**
+ * @brief The same for the homogeneous point *p, which becomes its image (x, y, 1); unchanged if it has none.
+ **/
+bool mapPoint(const Matrix3x3 & m, Point3D* p) WARN_UNUSED_RETURN;
+
+/**
+ * @brief Moves the point *p (x, y, 1) by (dx, dy) where m sends it: *p becomes the preimage (by mInverse, the inverse
+ * of m) of its image moved by (dx, dy). Returns false, leaving *p unchanged, if a point has no Euclidean image.
+ **/
+bool movePointThrough(const Matrix3x3 & m, const Matrix3x3 & mInverse, double dx, double dy, Point3D* p) WARN_UNUSED_RETURN;
+
 struct Matrix4x4
 {
     double data[16];

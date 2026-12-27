@@ -29,6 +29,7 @@
 #include "Global/Macros.h"
 
 #include <list>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -50,7 +51,8 @@ CLANG_DIAG_ON(deprecated-declarations)
 #include "Engine/EngineFwd.h"
 
 
-//#define NATRON_ROTO_INVERTIBLE
+// Inverted shapes (#2804): a shape's Inverted parameter draws everything outside it, within the format of the node
+#define NATRON_ROTO_INVERTIBLE
 //#define NATRON_ROTO_ENABLE_MOTION_BLUR
 
 NATRON_NAMESPACE_ENTER
@@ -229,6 +231,15 @@ public:
     BezierPtr isNearbyBezier(double x, double y, double acceptance, int* index, double* t, bool *feather) const;
 
 
+    /// The region that an inverted shape covers, in canonical coordinates: the format of the node
+    RectD getInvertedShapesRegion() const;
+
+    /// The format of the node changed (RotoPaint::onMetadataRefreshed()): every item gets new node ages, since the
+    /// format is in no hash of the nodes of the tree, so that their cached region of definition and mask are not used
+    /// again: an inverted shape covers the format, and the other items are sampled in it near the line at infinity
+    /// (RotoContext.cpp, samplingWindow())
+    void onFormatRegionChanged();
+
     /**
      * @brief Returns the region of definition of the shape unioned to the region of definition of the node
      * or the project format.
@@ -277,7 +288,12 @@ public:
     void save(RotoContextSerialization* obj) const;
 
     ///Deserialization
-    void load(const RotoContextSerialization & obj);
+    /// savedByNatron25: the serialization is that of a node of a file of Natron 2.5 or earlier (a project, a copy, the
+    /// clipboard, or a preset), whose items render as in Natron 2.5 (isLoadingNatron25Items())
+    void load(const RotoContextSerialization & obj, bool savedByNatron25 = false);
+
+    /// load() is making the items of a file of Natron 2.5 or earlier
+    bool isLoadingNatron25Items() const;
 
 
     /**
@@ -285,6 +301,9 @@ public:
      **/
     void select(const RotoItemPtr & b, RotoItem::SelectionReasonEnum reason);
     void selectFromLayer(const RotoItemPtr & b, RotoItem::SelectionReasonEnum reason);
+    /// Selects item as select() does, but a layer alone, without its items: as a project saved it, and as addLayer()
+    /// leaves a new layer (RotoContext::load(), Python's Roto.selectItem())
+    void selectAlone(const RotoItemPtr & item, RotoItem::SelectionReasonEnum reason);
 
     ///for convenience
     void select(const std::list<RotoDrawableItemPtr> & beziers, RotoItem::SelectionReasonEnum reason);
@@ -334,6 +353,28 @@ public:
      * MT-safe
      **/
     std::list<RotoDrawableItemPtr> getCurvesByRenderOrder(bool onlyActivated = true) const;
+
+    // A parameter of an item may read a parameter of another node: an expression, or a link that is not the one of the
+    // selection to the node's parameters (KnobHelper::addListener(), slaveTo()). The node walks its items from then on,
+    // in the render set-up (KnobHolder::onKnobMayReadOtherParameters()). MT-safe.
+    void onItemKnobMayReadOtherParameters();
+    // Whether the render set-up walks the parameters of the items (KnobHolder::getAllExpressionDependenciesRecursive()).
+    // MT-safe.
+    bool mayItemKnobsReadOtherParameters() const;
+
+    // Every shape and stroke, also those of the deactivated layers (getCurvesByRenderOrder() leaves them out). MT-safe.
+    std::list<RotoDrawableItemPtr> getAllDrawableItems() const;
+
+    // Releases the Python functions of the expressions of every item, which hold their items: called when the node is
+    // destroyed, so that its items are freed
+    void uninstallAllExpressions();
+
+    // The parameter of the first selected item that follows nodeKnob, a parameter of the node, with its expressions:
+    // the one whose expression nodeKnob shows (KnobHelper::getExpressionShownFrom()); with anyExpression, whatever its
+    // expressions. With no item selected, the parameter of the last item that a script made, which gets the
+    // expressions set on nodeKnob (see onNodeKnobExpressionChanged()): with anyExpression, or while it has nodeKnob's
+    // expression (nodeKnob then reads its value). Main thread only.
+    KnobIPtr getItemKnobShownBy(const KnobI& nodeKnob, bool anyExpression = false) const;
 
     int getNCurves() const;
 
@@ -396,6 +437,38 @@ public:
     void onItemKnobChanged();
 
     void declarePythonFields();
+
+    // The expressions of the parameters of the items that load() loaded, once all the nodes exist
+    // (RotoDrawableItem::restoreSavedExpressions()). savedBefore26: the node was saved by Natron 2.5 or earlier
+    // (NodeSerialization::isSavedByNatron26OrLater()), whose items had no expressions: the selected items, which
+    // followed the node's parameters, render with the expressions of those parameters, as in Natron 2.5.
+    void restoreItemsExpressions(const std::map<std::string, std::string>& oldNewScriptNamesMapping,
+                                 bool savedBefore26);
+
+    // Called by Roto.create*() for the shape or stroke that it made, and by Roto.createLayer(): the rule of the scripts
+    // written for Natron 2.5 (see natron25ScriptRule)
+    void onShapeMadeByScript(const RotoDrawableItemPtr& item);
+    void onLayerMadeByScript();
+
+    // Whether, with no item selected, the node's parameters take the expressions that a script written for Natron 2.5
+    // sets, for the next shape or stroke that it makes, as Natron 2.5 kept them on the node: after Roto.createLayer()
+    // (see natron25ScriptRule). Main thread only.
+    bool keepsNatron25ScriptExpressions() const;
+
+    // Held while the node restores the expressions of its parameters (Node::storeKnobsLinks(): load, paste, duplicate):
+    // those of the node's parameters that the selected items follow only show the expression of an item, and are not
+    // given to the items, which restore their own (restoreItemsExpressions()).
+    class RestoringExpressions
+    {
+    public:
+        explicit RestoringExpressions(const RotoContextPtr& context);
+        ~RestoringExpressions();
+        RestoringExpressions(const RestoringExpressions&) = delete;
+        RestoringExpressions& operator=(const RestoringExpressions&) = delete;
+
+    private:
+        const RotoContextPtr _context;
+    };
 
     void changeItemScriptName(const std::string& oldFullyQualifiedName, const std::string& newFullyQUalifiedName);
 
@@ -461,6 +534,12 @@ public:
     // alpha is kept.
     static void renderBrushDab(double radius, double hardness, double opacity, const Point& center, const RectI& bounds, std::vector<float>* alpha);
 
+    // The number of dabs of a paint stroke to skip at once on its segment from p to q, of length dist, whose next dab is
+    // at distToNext from p and the others spacing apart: all those up to dist if they are more than 1024 and the
+    // segment is farther than margin from bounds (so they draw nothing: e.g. the chord of a part of the stroke far from
+    // the render window, Bezier::sampleSegmentInWindow()), otherwise 0, and they are drawn one by one.
+    static double strokeDabsToSkip(const Point& p, const Point& q, double dist, double distToNext, double spacing, double margin, const RectI& bounds);
+
 Q_SIGNALS:
 
     /**
@@ -505,6 +584,13 @@ public Q_SLOTS:
 
     void onNodeKnobValueChanged(ViewSpec view, int dimension, int reason);
     void onNodeKnobEdited();
+    void onNodeKnobExpressionChanged(int dimension);
+
+    // Ends the rule of the scripts written for Natron 2.5 (see natron25ScriptRule): when the selection changes or the
+    // properties panel edits a parameter of the node
+    void endNatron25ScriptRule();
+    // Ends it when the script returns, and logs the expressions kept for a next shape that the script didn't make
+    void onNatron25ScriptReturned();
 
     void onLifeTimeKnobValueChanged(ViewSpec, int, int);
 
@@ -513,7 +599,7 @@ private:
 
     NodePtr getOrCreateGlobalMergeNode(int *availableInputIndex);
 
-    void selectInternal(const RotoItemPtr& b, bool slaveKnobs = true);
+    void selectInternal(const RotoItemPtr& b, bool slaveKnobs = true, bool withLayerItems = true);
     void deselectInternal(RotoItemPtr b);
 
     // The node's parameter of the name of itemKnob, a parameter of an item
@@ -532,6 +618,13 @@ private:
     // routeSelectedItemKnobChange() for the parameter whose signal called the slot
     void routeSenderChange(int dimension, bool keyFrames);
 
+    // Starts the rule of the scripts written for Natron 2.5 (see natron25ScriptRule), until the script returns
+    void startNatron25ScriptRule();
+
+    // Gives dimension (-1: all) of nodeKnob, its values, keyframes and expression, to the parameter of the same name of
+    // the last shape or stroke that a script written for Natron 2.5 made (see natron25ScriptRule)
+    void giveNodeKnobToNatron25ScriptShape(const KnobIPtr& nodeKnob, int dimension);
+
     // Links the parameter of the name of nodeKnob of every selected item to it
     void linkPanelItemsTo(const KnobIPtr& nodeKnob);
 
@@ -539,6 +632,13 @@ private:
     void linkTheOnlyPanelItem();
 
     void removeItemRecursively(const RotoItemPtr& item, RotoItem::SelectionReasonEnum reason);
+
+    // Compiles the expressions of the parameters of item again (renamed, inserted), and of the items in it
+    static void recompileExpressions(const RotoDrawableItem& item);
+    static void recompileExpressionsRecursive(const RotoItemPtr& item);
+    // Releases the Python functions of the expressions of item (a shape or a stroke: removed, or its node destroyed)
+    static void uninstallExpressions(const RotoDrawableItem& item);
+    static void uninstallItemExpressions(const RotoItemPtr& item);
 
 
     std::unique_ptr<RotoContextPrivate> _imp;
@@ -569,6 +669,8 @@ private:
     {
         KnobIWPtr itemKnob;
         KnobIPtr copy; // the value and the animation of itemKnob before the edit
+        // the expression of each dimension of itemKnob before the edit, which the copy, without a holder, can't have
+        std::vector<std::pair<std::string, bool> > expressions;
     };
 
     std::list<std::pair<KnobIWPtr, std::list<Record> > > _records; // by parameter of the node
@@ -593,7 +695,8 @@ public:
         return _records.empty();
     }
 
-    /// Keeps in before and after only the shapes whose keyframe times differ between them
+    /// Keeps in before and after only the shapes whose keyframe times, or those of one of their points, differ between
+    /// them (Add Keyframe on a shape keyed only at some of its points keys the others, and leaves the shape's times)
     static void keepChangedKeyframes(BezierShapeStates* before, BezierShapeStates* after);
 
 private:
@@ -602,6 +705,7 @@ private:
         BezierPtr curve;
         std::list<BezierCPPtr> points, featherPoints; // copies
         std::set<double> keyframes;
+        std::vector<std::set<double> > pointKeyframes; // of each control point, then of each feather point
     };
 
     std::list<Record> _records;

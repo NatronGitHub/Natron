@@ -36,6 +36,8 @@
 #include "Engine/NodeSerialization.h"
 #include "Engine/Project.h"
 #include "Engine/PythonObjectRef.h"
+#include "Engine/RotoContext.h"
+#include "Engine/RotoDrawableItem.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -314,7 +316,15 @@ recompileExpressionsRecursive(Node* node,
                               const KnobI::ListenerDimsMap& recompiled)
 {
     // a copy: the expressions run Python, which may add parameters
-    const KnobsVec knobs = node->getKnobs();
+    KnobsVec knobs = node->getKnobs();
+    // and the parameters of the shapes and strokes of a Roto node, whose expressions are compiled with its name
+    if ( RotoContextPtr roto = node->getRotoContext() ) {
+        const std::list<RotoDrawableItemPtr> items = roto->getAllDrawableItems(); // also those of the deactivated layers
+        for (std::list<RotoDrawableItemPtr>::const_iterator it = items.begin(); it != items.end(); ++it) {
+            const std::list<KnobIPtr>& itemKnobs = (*it)->getKnobs();
+            knobs.insert( knobs.end(), itemKnobs.begin(), itemKnobs.end() );
+        }
+    }
 
     for (std::size_t i = 0; i < knobs.size(); ++i) {
         KnobI::ListenerDimsMap::const_iterator found = recompiled.find(knobs[i]);

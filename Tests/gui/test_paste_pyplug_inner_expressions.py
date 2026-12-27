@@ -8,7 +8,7 @@
 # RefNode10), and only in a paste at the top level. The links of the tracks of a multi-instance node (TrackerPM) are
 # restored as the node's, and a link that the paste can't restore is in the error log, which the paste shows. The
 # PyPlug is Tests/data/pyplugs/NatronTestInnerValues.py (NATRON_PLUGIN_PATH, set by Tests/CMakeLists.txt), with an
-# inner Merge node named Other and a Roto node named Roto, whose opacity follows the PyPlug's "amount" parameter.
+# inner Merge node named Other and a Roto node named Roto, whose shape's opacity follows the PyPlug's "amount" parameter.
 import NatronEngine
 
 from natrontest import *
@@ -149,7 +149,6 @@ link_case("a link to RefNode", inner(to_ref, "Other").getParam("mix"), ref.getPa
 # Other.mix of a second PyPlug node follows the opacity of its own Roto node (a constant), while a pasted top-level node
 # is named Roto too: the copy follows the copy's Roto, not the original's, nor the copy of the top-level Roto.
 roto_opacity = inner(to_roto, "Roto").getParam("opacity")
-roto_opacity.setExpression("", False)  # the script's: thisGroup.amount
 roto_opacity.set(0.3)
 roto_named.getParam("mix").set(0.9)
 

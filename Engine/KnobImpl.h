@@ -521,6 +521,22 @@ Knob<T>::getValueFromExpression(double time,
     if (getExpressionRecursionLevel() > 0) {
         return false;
     }
+    // an expression that is only shown is not evaluated here (KnobI::areExpressionsShownOnly()): the value is the one
+    // of the selected item that it is shown from, which evaluates it with the item
+    if ( areExpressionsShownOnly() ) {
+        const KnobIPtr shownFrom = getExpressionShownFrom();
+        Knob<T>* source = dynamic_cast<Knob<T>*>( shownFrom.get() );
+        if (!source) {
+            return false;
+        }
+        // the item's own value, not its master's, which is this knob: when the item's expression fails, the item
+        // gives its own curve or value. The recursion level makes any read of this knob during the item's
+        // evaluation give this knob's own value.
+        EXPR_RECURSION_LEVEL();
+        *ret = source->getValueAtTime(time, dimension, view, clamp, true /*byPassMaster*/);
+
+        return true;
+    }
 
 
     ///Check first if a value was already computed in the same context (#1578)
@@ -579,6 +595,10 @@ KnobStringBase::getValueFromExpression_pod(double time,
     if (getExpressionRecursionLevel() > 0) {
         return false;
     }
+    // an expression that is only shown is never evaluated (KnobI::areExpressionsShownOnly())
+    if ( areExpressionsShownOnly() ) {
+        return false;
+    }
 
     bool exprWasValid = isExpressionValid(dimension, 0);
     {
@@ -611,6 +631,10 @@ Knob<T>::getValueFromExpression_pod(double time,
 
 
     if (getExpressionRecursionLevel() > 0) {
+        return false;
+    }
+    // an expression that is only shown is never evaluated (KnobI::areExpressionsShownOnly())
+    if ( areExpressionsShownOnly() ) {
         return false;
     }
 

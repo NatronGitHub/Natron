@@ -36,6 +36,7 @@
 #include "Engine/EffectInstance.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
+#include "Engine/RotoDrawableItem.h"
 #include "Engine/AppManager.h"
 #include "Engine/AppInstance.h"
 #include "Engine/KnobFile.h"
@@ -884,7 +885,8 @@ AnimatedParam::setExpression(const QString& expr,
     const std::string oldExpression = thisKnob->getExpression(dimension);
     const bool oldHasRetVariable = thisKnob->isExpressionUsingRetVariable(dimension);
     const bool oldIsValid = thisKnob->isExpressionValid(dimension, 0);
-    KnobHolder* holder = thisKnob->getHolder();
+    // a parameter of a Roto item: its node's application
+    KnobHolder* holder = thisKnob->getExpressionHolder();
     AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
     // While a project or a PyPlug loads (the script of a Python project, of a PyPlug or a toolset, a PyPlug of an .ntp
     // project), the expression is set as an .ntp load sets it: an invalid one keeps its text, and one that fails at the
@@ -905,6 +907,11 @@ AnimatedParam::setExpression(const QString& expr,
     // to miss (#1250)
     if ( !ok && app && !error.empty() ) {
         std::string name = thisKnob->getName();
+        // a parameter of a Roto item: the item's name
+        std::string itemName;
+        if ( thisKnob->getExpressionItemScriptName(&itemName) ) {
+            name = itemName + '.' + name;
+        }
         EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
         if ( effect && effect->getNode() ) {
             name = effect->getNode()->getFullyQualifiedName() + '.' + name;

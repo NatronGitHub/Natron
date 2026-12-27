@@ -43,6 +43,7 @@
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/Bezier.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
@@ -50,6 +51,8 @@
 #include "Engine/NodeSerialization.h"
 #include "Engine/PlaceholderNode.h"
 #include "Engine/Project.h"
+#include "Engine/RotoContext.h"
+#include "Engine/RotoItem.h"
 
 #include "OfxTestPlugin.h"
 #include "TestUtils.h"
@@ -563,7 +566,8 @@ TEST(MissingPlugins, PlaceholderCopyAfterARenameHasTheNewNames)
 // the parameters of a deleted node are dropped with a warning that names them, and the rest of the project loads. The
 // link to the deleted node failed the load as a damaged file (#2280). The same for the parameters of a Group linked to
 // a node inside it, which a deletion keeps for undo (NodeGroup.DeletingAChildKeepsTheGroupParametersForUndo): the
-// load unlinks them, else the next save could not be loaded.
+// load unlinks them, else the next save could not be loaded. A Roto shape's expression:
+// DeleteKeepsTheExpressionOfARotoShapeToADeletedNode.
 TEST(MissingPlugins, DeleteDropsTheLinksAndExpressionsToDeletedNodes)
 {
     if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.ProjectLoad" }) ) {
@@ -661,6 +665,77 @@ TEST(MissingPlugins, DeleteDropsTheLinksAndExpressionsToDeletedNodes)
     const LoadResult reloaded = load( project, dir, QString::fromUtf8("resaved.ntp"), eMissingPluginsActionFail );
     EXPECT_TRUE(reloaded.loaded) << reloaded.output;
     EXPECT_EQ( std::string::npos, reloaded.output.find("Could not restore") ) << reloaded.output;
+}
+
+// Told to delete the nodes whose plug-in is missing: the expression of a Roto shape that reads a deleted node is kept,
+// invalid, the warning names the shape with its parameter (#3156), and the project, saved again, reloads with it and
+// without a "Could not restore". Skipped without openfx-misc, which renders the shapes (RotoDrawableItem::createNodes()).
+TEST(MissingPlugins, DeleteKeepsTheExpressionOfARotoShapeToADeletedNode)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.ProjectLoad" }) ||
+         !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    NatronTest::ProjectResetScope resetProject;
+    project->resetProject();
+
+    {
+        NodePtr missing = NatronTest::createNode("net.natron.test.ProjectLoad");
+        ASSERT_TRUE(missing);
+        missing->setScriptName("Missing");
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( roto && roto->getRotoContext() );
+        roto->setScriptName("RotoReader");
+        BezierPtr shape = roto->getRotoContext()->makeBezier(100., 100., "Bezier", 0., false);
+        ASSERT_TRUE(shape);
+        shape->addControlPoint(400., 100., 0.);
+        shape->addControlPoint(400., 400., 0.);
+        shape->setCurveFinished(true);
+        shape->setScriptName("Bezier1");
+        roto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+        const std::string a = app->getAppIDString();
+        const std::string script =
+            a + ".Missing.getParam('frameRate').set(12.)\n"
+            "assert " + a + ".RotoReader.getRotoContext().getItemByName('Bezier1').getOpacityParam().setExpression('Missing.frameRate.get() / 100', False)\n";
+        std::string error, output;
+        ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+    }
+    QString savedPath;
+    const QString name = QString::fromUtf8("roto.ntp");
+    ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatText ) );
+    const QByteArray contents = withMissingPlugin(NatronTest::readFile(dir + name), "Missing", "net.natron.test.ProjectLoad");
+    ASSERT_FALSE( contents.isEmpty() );
+    ASSERT_TRUE( NatronTest::writeFile(dir + name, contents) );
+    project->resetProject();
+
+    const LoadResult result = load(project, dir, name, eMissingPluginsActionDelete);
+    ASSERT_TRUE(result.loaded) << result.output;
+    EXPECT_FALSE( project->getNodeByName("Missing") );
+    const NodePtr roto = project->getNodeByName("RotoReader");
+    ASSERT_TRUE( roto && roto->getRotoContext() );
+    const BezierPtr shape = std::dynamic_pointer_cast<Bezier>( roto->getRotoContext()->getItemByName("Bezier1") );
+    ASSERT_TRUE(shape);
+    EXPECT_EQ( std::string("Missing.frameRate.get() / 100"), shape->getOpacityKnob()->getExpression(0) ) << "a shape's expression";
+    EXPECT_FALSE( shape->getOpacityKnob()->isExpressionValid(0, nullptr) ) << "a shape's expression";
+    EXPECT_NE( std::string::npos, result.output.find("RotoReader.Bezier1.opacity") ) << result.output;
+    EXPECT_EQ( std::string::npos, result.output.find("Could not restore") ) << result.output;
+
+    // Saved again with its invalid expression, the shape reloads, without the plug-in and without a warning.
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("resaved.ntp"), &savedPath, eProjectFileFormatText ) );
+    EXPECT_FALSE( NatronTest::readFile( dir + QString::fromUtf8("resaved.ntp") ).contains("<HasMaster>1</HasMaster>") );
+    const LoadResult reloaded = load( project, dir, QString::fromUtf8("resaved.ntp"), eMissingPluginsActionFail );
+    ASSERT_TRUE(reloaded.loaded) << reloaded.output;
+    EXPECT_EQ( std::string::npos, reloaded.output.find("Could not restore") ) << reloaded.output;
+    const NodePtr reloadedRoto = project->getNodeByName("RotoReader");
+    ASSERT_TRUE( reloadedRoto && reloadedRoto->getRotoContext() );
+    const BezierPtr reloadedShape = std::dynamic_pointer_cast<Bezier>( reloadedRoto->getRotoContext()->getItemByName("Bezier1") );
+    ASSERT_TRUE(reloadedShape);
+    EXPECT_EQ( std::string("Missing.frameRate.get() / 100"), reloadedShape->getOpacityKnob()->getExpression(0) ) << "a resaved shape's expression";
 }
 
 // A placeholder saves the static value of an animated parameter as the file had it, wherever the timeline is: here

@@ -78,6 +78,7 @@
 #include "Engine/RenderStats.h"
 #include "Engine/RotoContext.h"
 #include "Engine/RotoDrawableItem.h"
+#include "Engine/RotoStrokeItem.h"
 #include "Engine/ReadNode.h"
 #include "Engine/Settings.h"
 #include "Engine/Timer.h"
@@ -890,6 +891,7 @@ EffectInstance::getImage(int inputNb,
     bool roiWasInRequestPass = false;
     bool isAnalysisPass = false;
     RectD thisRod;
+    RectD thisRenderWindow; // the render window of the render action, in canonical coordinates, if there is one
     double thisEffectRenderTime = time;
 
     ///Try to find in the input images thread-local storage if we already pre-computed the image
@@ -939,6 +941,7 @@ EffectInstance::getImage(int inputNb,
             identityInput = renderArgs.identityInput;
             inputImagesThreadLocal = renderArgs.inputImages;
             thisRod = renderArgs.rod;
+            thisRenderWindow = renderArgs.renderWindowPixel.toCanonical_noClipping( mipmapLevel, getAspectRatio(-1) );
         }
     }
 
@@ -977,7 +980,10 @@ EffectInstance::getImage(int inputNb,
             //do not set identity flags, request for RoI the full RoD of the input
             if (useRotoInput) {
                 assert( !thisRod.isNull() );
-                roi = thisRod;
+                // the render window (the default region of interest of an input), not the whole RoD: the RoD of a
+                // shape may be huge (a perspective transform sends it near the line at infinity) or infinite (an
+                // inverted shape), and the mask would be allocated over it (#1942)
+                roi = thisRenderWindow.isNull() ? thisRod : thisRenderWindow.intersect(thisRod);
             } else {
                 if (inputEffect) {
                     StatusEnum stat = inputEffect->getRegionOfDefinition_public(inputEffect->getRenderHash(), time, scale, view, &inputRoD, 0);
@@ -1046,24 +1052,23 @@ EffectInstance::getImage(int inputNb,
             if (duringPaintStroke) {
                 inputImg = node->getOrRenderLastStrokeImage(mipmapLevel, par, components, depth);
             } else {
-                RectD rotoSrcRod;
-                if (inputIsRotoBrush) {
-                    //If the roto is inverted, we need to fill the full RoD of the input
-                    bool inverted = attachedStroke->getInverted(time);
-                    if (inverted) {
-                        EffectInstancePtr rotoInput = getInput(0);
-                        if (rotoInput) {
-                            bool isProjectFormat;
-                            StatusEnum st = rotoInput->getRegionOfDefinition_public(rotoInput->getRenderHash(), time, scale, view, &rotoSrcRod, &isProjectFormat);
-                            (void)st;
-                        }
-                    }
-                }
-
+                // The neat render that follows a paint stroke (RotoContext::evaluateNeatStrokeRender()) renders the
+                // whole stroke being painted: its image is the one that the next strokes are painted onto. The other
+                // items, and that stroke in the other renders, need the mask over the RoI only: their box may be
+                // huge or infinite (#1942). The mask is read by pixel index over pixelRoI (with this input's pixel
+                // aspect ratio), and rendered with a pixel aspect ratio of 1: it is asked for those pixels. An
+                // inverted shape covers the format of the node (renderMaskFromStroke()).
+                NodePtr paintNode;
+                RotoStrokeItemPtr paintedStroke;
+                bool isPainting = false;
+                getApp()->getActiveRotoDrawingStroke(&paintNode, &paintedStroke, &isPainting);
+                const bool neatRenderOfThisStroke = roto->isDoingNeatRender() && paintedStroke && (paintedStroke == attachedStroke);
+                const RectD maskRoI = roi.toPixelEnclosing(mipmapLevel, par).toCanonical_noClipping(mipmapLevel, 1.);
                 inputImg = attachedStroke->renderMaskFromStroke(components,
-                                                                time, view, depth, mipmapLevel, rotoSrcRod);
+                                                                time, view, depth, mipmapLevel,
+                                                                neatRenderOfThisStroke ? NULL : &maskRoI);
 
-                if ( roto->isDoingNeatRender() ) {
+                if (neatRenderOfThisStroke) {
                     getApp()->updateStrokeImage(inputImg, 0, false);
                 }
             }

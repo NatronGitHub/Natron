@@ -646,7 +646,8 @@ Node::getPaintStrokeRoD(double time,
         if (!stroke) {
             throw std::logic_error("");
         }
-        *bbox = stroke->getBoundingBox(time);
+        // an inverted shape covers the format of the node (RotoContext::getInvertedShapesRegion(), #2804)
+        *bbox = stroke->getInverted(time) ? stroke->getContext()->getInvertedShapesRegion() : stroke->getBoundingBox(time);
     }
 }
 
@@ -1985,15 +1986,18 @@ Node::loadKnobs(const NodeSerialization & serialization,
             // a new node from a project or a copy (the clipboard) of Natron 2.5 (a PyPlug:
             // AppInstance::createNodeInternal()). Not a preset, nor the saved values of a PyPlug's inner nodes over its
             // script's: there the knob keeps its value, as Natron 2.5 kept it.
-            if ( creatingNode && _imp->trackContext && knob->getIsPersistent() &&
+            if ( creatingNode && knob->getIsPersistent() &&
                  ( !serialization.isSavedByNatron26OrLater() || ( getApp() && getApp()->getProject()->isLoadingProjectOlderThan26() ) ) ) {
-                _imp->trackContext->keepNatron25DefaultValue(knob);
+                if (_imp->trackContext) {
+                    _imp->trackContext->keepNatron25DefaultValue(knob);
+                }
+                _imp->effect->keepNatron25DefaultValue(knob);
             }
         }
     }
     ///now restore the roto context if the node has a roto context
     if (serialization.hasRotoContext() && _imp->rotoContext) {
-        _imp->rotoContext->load( serialization.getRotoContext() );
+        _imp->rotoContext->load( serialization.getRotoContext(), !serialization.isSavedByNatron26OrLater() );
     }
 
     if (serialization.hasTrackerContext() && _imp->trackContext) {
@@ -2767,10 +2771,10 @@ Node::~Node()
 
 
 
-bool
-isKnobOfDeletedNode(const KnobI& knob)
+// Whether holder is of a node that was deleted, or of a node inside a deleted Group (see isKnobOfDeletedNode())
+static bool
+isHolderOfDeletedNode(const KnobHolder* holder)
 {
-    KnobHolder* holder = knob.getHolder();
     if (!holder) {
         // a node destroyed (Effect.destroy() in Python) while its parent Group's knobs are still linked to it
         return true;
@@ -2791,6 +2795,18 @@ isKnobOfDeletedNode(const KnobI& knob)
     }
 
     return false;
+}
+
+bool
+isKnobOfDeletedNode(const KnobI& knob)
+{
+    return isHolderOfDeletedNode( knob.getHolder() );
+}
+
+bool
+isExpressionOfDeletedNode(const KnobI& knob)
+{
+    return isHolderOfDeletedNode( knob.getExpressionHolder() );
 }
 
 bool
@@ -4334,7 +4350,8 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
                 if (!listener) {
                     continue;
                 }
-                KnobHolder* holder = listener->getHolder();
+                // (a parameter of a Roto shape has no holder: its expressions are its Roto node's)
+                KnobHolder* holder = listener->getExpressionHolder();
                 if (!holder) {
                     continue;
                 }

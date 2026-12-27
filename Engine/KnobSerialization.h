@@ -1095,8 +1095,11 @@ public:
 
         _values.resize(_dimension);
 
+        // an expression that is only shown is not saved (KnobI::areExpressionsShownOnly())
+        const bool savesExpressions = !knob->areExpressionsShownOnly();
         for (int i = 0; i < _dimension; ++i) {
-            _expressions.push_back( std::make_pair( knob->getExpression(i), knob->isExpressionUsingRetVariable(i) ) );
+            _expressions.push_back( savesExpressions ? std::make_pair( knob->getExpression(i), knob->isExpressionUsingRetVariable(i) ) :
+                                    std::make_pair( std::string(), false ) );
             _values[i].initForSave(_knob, i , _expressions[i].second, _expressions[i].first);
             _masters.push_back(_values[i]._master);
         }

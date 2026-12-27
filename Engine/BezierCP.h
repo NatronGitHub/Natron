@@ -92,6 +92,11 @@ public:
 
     void setBroken(bool broken);
 
+    // The ribbon of an open shape at this point (#2330): its width, a multiplier of the shape's Width (1 by default),
+    // and its feather, in pixels beyond the edge of the ribbon (0 by default). Called with the Bezier's itemMutex held.
+    void setOpenSplineWidth(double multiplier);
+    void setOpenSplineFeather(double feather);
+
     void setStaticPosition(bool useGuiCurves, double x, double y);
 
     void setLeftBezierStaticPosition(bool useGuiCurves, double x, double y);
@@ -123,6 +128,9 @@ public:
     bool getRightBezierPointAtTime(bool useGuiCurves, double time, ViewIdx view, double *x, double *y, bool reAlign = true) const;
 
     bool getBroken() const;
+
+    double getOpenSplineWidth() const;
+    double getOpenSplineFeather() const;
     
     bool hasKeyFrameAtTime(bool useGuiCurves, double time) const;
 

@@ -66,6 +66,7 @@
 #define PLUGINID_OFX_COLORCORRECT "net.sf.openfx.ColorCorrectPlugin"
 #define PLUGINID_OFX_COLORLOOKUP  "net.sf.openfx.ColorLookupPlugin"
 #define PLUGINID_OFX_BLURCIMG     "net.sf.cimg.CImgBlur"
+#define PLUGINID_OFX_SHARPENCIMG  "net.sf.cimg.CImgSharpen"
 #define PLUGINID_OFX_CORNERPIN    "net.sf.openfx.CornerPinPlugin"
 #define PLUGINID_OFX_CONSTANT     "net.sf.openfx.ConstantPlugin"
 #define PLUGINID_OFX_TIMEOFFSET   "net.sf.openfx.timeOffset"
@@ -1999,6 +2000,14 @@ public:
     virtual KnobIPtr createKnobForLink(const KnobIPtr& /*slave*/, const std::string& /*name*/) { return KnobIPtr(); }
 
     virtual void onKnobsLoaded() {}
+
+    /**
+     * @brief knob, a knob that a file of Natron 2.5 didn't save, of a node that the file creates (a project, a copy, the
+     * clipboard, or the script of a PyPlug exported by Natron 2.5): reimplement to give it the value that Natron 2.5
+     * gave it where the default changed in Natron 2.6, while it is at its default (Node::loadKnobs(),
+     * AppInstance::createNodeInternal())
+     **/
+    virtual void keepNatron25DefaultValue(const KnobIPtr& /*knob*/) {}
 
     /**
      * @brief Called after all knobs have been loaded and the nod ehas been created

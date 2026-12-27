@@ -146,9 +146,11 @@ RotoSmear::isIdentity(double time,
 
 // The fraction of the step between two dots by which the image under a dot moves. The offset is proportional to the
 // step, so the total drag along a stroke does not depend on the brush spacing; with bilinear sampling, each dot is,
-// to first order, a smudge that blends in the image under the previous dot with this strength. 0.5 was fitted on the
-// smear scene of the Natron-Tests RotoPaint parity tests (one hard, opaque brush across an edge, #2396): a stroke
-// drags the colours under it by about half its brush size.
+// to first order, a smudge that blends in the image under the previous dot with this strength. 0.5, sampled bilinearly,
+// is the reference host's drag, measured on its renders of strokes over images whose values are x, y and an edge
+// (#2612): brush sizes 8 to 33, hardness 0 to 1, opacity 0.5 and 1, spacings 0.05 to 0.33, horizontal and diagonal
+// strokes; a model of these dots reproduces each render within an rms of 0.004. A stroke drags the colours under it by
+// about half its brush size.
 static const double kSmearDrag = 0.5;
 
 // The mask of one dot of the smear, centred at center (in pixels), into mask (by rows from the bottom one); returns its
