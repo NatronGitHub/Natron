@@ -4078,32 +4078,47 @@ exportGroupInternal(int indentLevel,
         const int nodeMajor = isPyPlugGroup ? -1 : (*it)->getMajorVersion();
 
         // A Read (Write) creates its decoder (encoder) when it is created: give it its file and its decoder
-        // (encoder), as the .ntp loader does (ReadNode::onKnobsAboutToBeLoaded()). Set later, while the script
-        // runs, they would not create it (no knob changes are handled then, see EffectInstance::onKnobValueChanged()),
-        // and the node would render nothing.
+        // (encoder), with the version of the decoder (encoder), as the .ntp loader does
+        // (ReadNode::onKnobsAboutToBeLoaded()). Set later, while the script runs, they would not create it (no knob
+        // changes are handled then, see EffectInstance::onKnobValueChanged()), and the node would render nothing; and
+        // the version, which a value set later doesn't change (it follows the decoder), would be the newest one
+        // installed instead of the saved one (#1681).
         QString createProperties;
         {
             const char* pluginIDKnobName = 0;
+            const char* versionKnobName = 0;
             if ( (*it)->getPluginID() == PLUGINID_NATRON_READ ) {
                 pluginIDKnobName = kNatronReadNodeParamDecodingPluginID;
+                versionKnobName = kNatronReadNodeParamDecodingPluginVersion;
             } else if ( (*it)->getPluginID() == PLUGINID_NATRON_WRITE ) {
                 pluginIDKnobName = kNatronWriteNodeParamEncodingPluginID;
+                versionKnobName = kNatronWriteNodeParamEncodingPluginVersion;
             }
             KnobStringBase* pluginIDKnob = pluginIDKnobName ? dynamic_cast<KnobStringBase*>( (*it)->getKnobByName(pluginIDKnobName).get() ) : 0;
             KnobStringBase* fileKnob = pluginIDKnobName ? dynamic_cast<KnobStringBase*>( (*it)->getKnobByName(kOfxImageEffectFileParamName).get() ) : 0;
+            KnobInt* versionKnob = versionKnobName ? dynamic_cast<KnobInt*>( (*it)->getKnobByName(versionKnobName).get() ) : 0;
             if (pluginIDKnob && fileKnob) {
                 // the file as the script sets it (exportKnobValues())
                 std::string file = fileKnob->getValue();
                 if (gSavedPathFolders) {
                     file = filePathToSave(*gSavedPathFolders, file);
                 }
+                // the version, if it is known (-1: the decoder is the newest, see setPluginVersionKnob())
+                const bool hasVersion = versionKnob && (versionKnob->getDimension() == 2) && (versionKnob->getValue(0) >= 0);
                 const QString prop = QString::fromUtf8(NATRON_ENGINE_PYTHON_MODULE_NAME ".StringNodeCreationProperty(");
                 createProperties = QString::fromUtf8(", {\"" kCreateNodeArgsPropNodeInitialParamValues "\": ") + prop + QString::fromUtf8("[") +
-                                   ESC( std::string(pluginIDKnobName) ) + QString::fromUtf8(", ") + ESC( std::string(kOfxImageEffectFileParamName) ) + QString::fromUtf8("]), ") +
+                                   ESC( std::string(pluginIDKnobName) ) + QString::fromUtf8(", ") + ESC( std::string(kOfxImageEffectFileParamName) ) +
+                                   ( hasVersion ? QString::fromUtf8(", ") + ESC( std::string(versionKnobName) ) : QString() ) + QString::fromUtf8("]), ") +
                                    ESC( QString::fromUtf8(kCreateNodeArgsPropParamValue "_") + QString::fromUtf8(pluginIDKnobName) ) + QString::fromUtf8(": ") +
                                    prop + ESC( pluginIDKnob->getValue() ) + QString::fromUtf8("), ") +
                                    ESC( QString::fromUtf8(kCreateNodeArgsPropParamValue "_" kOfxImageEffectFileParamName) ) + QString::fromUtf8(": ") +
-                                   prop + ESC(file) + QString::fromUtf8(")}");
+                                   prop + ESC(file) + QString::fromUtf8(")");
+                if (hasVersion) {
+                    createProperties += QString::fromUtf8(", ") + ESC( QString::fromUtf8(kCreateNodeArgsPropParamValue "_") + QString::fromUtf8(versionKnobName) ) +
+                                        QString::fromUtf8(": " NATRON_ENGINE_PYTHON_MODULE_NAME ".IntNodeCreationProperty([") + NUM_INT( versionKnob->getValue(0) ) +
+                                        QString::fromUtf8(", ") + NUM_INT( versionKnob->getValue(1) ) + QString::fromUtf8("])");
+                }
+                createProperties += QString::fromUtf8("}");
             }
         }
 
