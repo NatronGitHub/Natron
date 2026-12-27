@@ -378,6 +378,12 @@ if [ "$BUILD_MISC" = "1" ] && [ -d "$TMP_PATH/openfx-misc" ]; then
     if [ -n "$misc_link_flags" ]; then
         # the archive's LLVM, not MSYS2's static LLVM of another version in ${MINGW_PREFIX}/lib (#2042)
         misc_osmesa_libs="-L${misc_osmesa}/lib -L${misc_osmesa}/../llvm/lib ${misc_link_flags}"
+        if [ "$PKGOS" = "OSX" ]; then
+            # the link flags' -lz: the SDK's zlib, which the DMG bundles, as without link-flags.txt
+            # (else the linker takes /usr/lib/libz.1.dylib, which tools/tart/check-system-libs.sh
+            # refuses), after the archive's LLVM
+            misc_osmesa_libs="-L${misc_osmesa}/lib -L${misc_osmesa}/../llvm/lib -L${misc_sdk}/lib ${misc_link_flags}"
+        fi
     else
         # LLVM's -L comes before the SDK's, where another LLVM may be
         misc_osmesa_libs="-L${misc_osmesa}/lib ${GLULIB} ${MESALIB} -L${misc_llvm}/lib -L${misc_sdk}/lib -lz ${misc_llvm_lib}"
