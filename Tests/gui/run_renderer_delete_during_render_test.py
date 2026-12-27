@@ -24,26 +24,33 @@ Usage: run_renderer_delete_during_render_test.py /path/to/NatronRenderer /path/t
 
 The script renders Generator -> ClipGetImage -> Write (the test writer of Tests/OfxTestPlugin, which writes nothing)
 with app.render() on a Python thread, and the main thread deletes ClipGetImage when the Write's afterFrameRender
-callback says that the render is in the middle. The render still holds the effect of ClipGetImage then, and drops its
-last reference on a render thread: the effect is destroyed later, on the main thread (GPUContextPool::EffectDeleter). NatronRenderer runs no
-event loop during and after a blocking render, so that destruction must still happen before the plug-ins are unloaded:
-it crashed at exit when it came after (in ~AppManager(), on the plug-in cache already freed).
-With NATRON_TEST_PLUGIN_ACTION_LOG set, the test plug-ins log their kOfxActionLoad and kOfxActionUnload, with the
-number of live instances: each one must be unloaded once, with no instance left. Two runs: the script ends by itself,
-and with sys.exit() (which unloads the plug-ins through another path, see run_renderer_exit_unload_test.py). The exit
-status must be the one of the script.
+callback says that the render is in the middle. The callbacks of that frame and the later ones wait until the deletion
+has returned, so that the render still runs then, also with the frames rendered in parallel (Number of parallel
+renders), and the Write's afterRender callback says whether the deletion had returned when the render ended: the case
+fails if it had not. The render still holds the effect of ClipGetImage then, and drops its last reference on a render
+thread: the effect is destroyed later, on the main thread (GPUContextPool::EffectDeleter). NatronRenderer runs no event
+loop during and after a blocking render, so that destruction must still happen before the plug-ins are unloaded: it
+crashed at exit when it came after (in ~AppManager(), on the plug-in cache already freed). With
+NATRON_TEST_PLUGIN_ACTION_LOG set, the test plug-ins log their kOfxActionLoad and kOfxActionUnload, with the number of
+live instances: each one must be unloaded once, with no instance left. Two runs: the script ends by itself, and with
+sys.exit() (which unloads the plug-ins through another path, see run_renderer_exit_unload_test.py). The exit status must
+be the one of the script.
 A third run deletes the Write node itself (#2524): its deletion removed its Python variable (app.Write1) before its
 render stopped, and its next render callback failed ("Failed to run callback", an AttributeError). Its afterFrameRender
-callback waits until the deletion has started, so that the deletion comes while the render runs (the case fails if
-the callback of the last frame ran: the render ended first). It must not wait for the deletion to end: in
+callback waits until the deletion has started, from the middle frame on, so that the deletion comes while the render
+runs: the frames are rendered in parallel (Number of parallel renders), and the frames after the middle one, rendered by
+the other render threads while the middle one waits, wait too. Otherwise those threads rendered the remaining frames
+meanwhile, and the render could end before the deletion reached it. It must not wait for the deletion to end: in
 NatronRenderer, Effect.destroy() quits the render of the node and waits for it before it destroys the node
-(Node::destroyNode(), #2623), and that render is the one running the callback. The render is aborted then: its
-callbacks don't run once the node is deleted.
+(Node::destroyNode(), #2623), and that render is the one running the callback. The render is aborted then: its callbacks
+don't run once the node is deleted, but its afterRender callback, which runs once its render threads have returned and
+before the node is deleted, says whether it was aborted. The case fails if it was not: the render had ended by itself
+before the deletion reached it, and the case tested nothing.
 A fourth run puts the three nodes in a Group and deletes the Group while a second app.render() of the same Write, from
 another Python thread, waits in the Write's queue (the case checks that it is still waiting before the deletion). The
-deletion quits the Write's render without restarts. The end of the first render then launches the queued one
-(DefaultScheduler::endRender()), which the render engine refuses: the refused render must release its
-app.render(), which waited forever before.
+deletion quits the Write's render without restarts (and fails as the third run does if the render was not aborted). The
+end of the first render then launches the queued one (DefaultScheduler::endRender()), which the render engine refuses:
+the refused render must release its app.render(), which waited forever before.
 A fifth run calls natron.quit() from the afterFrameRender callback of the first render, while a second app.render() of
 the Write waits in its queue. The quit stops the render without waiting, and allows restarts: the end of the first
 render launches the queued one while the Write's thread stops, which accepts it, to run once the stop is over. The
@@ -90,28 +97,44 @@ queued_event = threading.Event()
 quit_event = threading.Event()
 stopping_event = threading.Event()
 closing_event = threading.Event()
+gave_up_event = threading.Event()
 def afterFrame(frame, thisNode, app):
-    if frame == %(frames)d:
-        # the render of the Write ended before its deletion (the callbacks of a deleted node don't run)
-        sys.stdout.write("last frame rendered\\n"); sys.stdout.flush()
     if frame == %(middle)d:
         middle.set()
-        if %(wait)r == "deleted":
-            # the render goes on once the deletion has started, which then waits for this render to stop: waiting for
-            # its end here would hold the deletion until this wait timed out
-            if not deleted_event.wait(30):
+    if frame >= %(middle)d and %(wait)r in ("destroyed", "deleted", "queued") and not gave_up_event.is_set():
+        # the render goes on once the deletion of ClipGetImage has returned, or once the deletion of the Write or its
+        # Group has started (in the case with a render queued, after the second render is queued), which then waits
+        # for this render to stop: waiting for its end here would hold the deletion until this wait timed out. The
+        # frames after the middle one wait too: the other render threads render them while the middle one waits, and
+        # would end the render meanwhile.
+        if not deleted_event.wait(30):
+            # the later frames don't wait: the case fails before its timeout
+            gave_up_event.set()
+            if %(wait)r == "destroyed":
+                sys.stdout.write("TIMEOUT: the deletion did not return\\n"); sys.stdout.flush()
+            else:
                 sys.stdout.write("TIMEOUT: the deletion did not start\\n"); sys.stdout.flush()
-        elif %(wait)r in ("queued", "quit"):
-            # the render goes on once the second render is queued, so that the deletion or the quit comes while it runs
-            if not queued_event.wait(30):
-                sys.stdout.write("TIMEOUT: the second render was not queued\\n"); sys.stdout.flush()
-        if %(wait)r == "quit":
-            natron.quit()
-            quit_event.set()
+    if frame == %(middle)d and %(wait)r == "quit":
+        # the render goes on once the second render is queued, so that the quit comes while it runs
+        if not queued_event.wait(30):
+            sys.stdout.write("TIMEOUT: the second render was not queued\\n"); sys.stdout.flush()
+        natron.quit()
+        quit_event.set()
 __main__.afterFrame = afterFrame
 write.getParam("afterFrameRender").set("afterFrame")
 first_render_ended = threading.Event()
 def afterRender(aborted, thisNode, app):
+    if %(wait)r == "destroyed" and not first_render_ended.is_set():
+        # once its render threads have returned: the deletion of ClipGetImage, which doesn't stop the render, must have
+        # returned before
+        first_render_ended.set()
+        sys.stdout.write("first render ended, ClipGetImage deleted: %%s\\n" %% deleted_event.is_set())
+        sys.stdout.flush()
+    if %(wait)r in ("deleted", "queued") and not first_render_ended.is_set():
+        # the first render's, once its render threads have returned: aborted by the deletion, or ended by itself
+        # before the deletion reached it (then the case tested nothing)
+        first_render_ended.set()
+        sys.stdout.write("first render ended, aborted: %%s\\n" %% aborted); sys.stdout.flush()
     if %(wait)r == "quit" and quit_event.is_set() and not first_render_ended.is_set():
         # the first render's, after the quit: the next queued render is launched, and the Write's thread is stopping
         first_render_ended.set()
@@ -121,7 +144,8 @@ def afterRender(aborted, thisNode, app):
             time.sleep(3)
             sys.stdout.write("the close came while the render stopped\\n"); sys.stdout.flush()
 __main__.afterRender = afterRender
-# it runs when the render stops, but not once the Write node is deleted, as every callback of the node (#2524)
+# it runs when the render stops, before a deleted Write node is destroyed; no callback of the node runs after that
+# (#2524)
 write.getParam("afterRender").set("afterRender")
 # the render on a Python thread, so that the main thread deletes the node during the render, as the Natron GUI does
 # (a node may only be deleted on the main thread)
@@ -151,8 +175,11 @@ if %(wait)r == "quit":
             if not second.is_alive():
                 sys.stdout.write("second render returned\\n"); sys.stdout.flush()
 elif deleted:
-    deleted_event.set()
+    if %(wait)r != "destroyed":
+        deleted_event.set()
     %(victim)s.destroy(True)
+    # ClipGetImage: its deletion returned without waiting for the render of the Write, which goes on now
+    deleted_event.set()
     sys.stdout.write("deleted during the render\\n"); sys.stdout.flush()
 if %(wait)r != "quit":
     render.join()
@@ -163,11 +190,12 @@ if %(wait)r != "quit":
 """
 
 CASES = [
-    # (name, node deleted, the nodes are in a Group, what its afterFrameRender callback waits for at the middle frame
-    #  (None, "deleted": the deletion, "queued": a second render queued, "quit": a second render queued, then
-    #  natron.quit() and app.closeProject()), script ending, expected exit status)
-    ("the script ends", "fetch", False, None, "", 0),
-    ("sys.exit() after the render", "fetch", False, None, "sys.exit(3)\n", 3),
+    # (name, node deleted, the nodes are in a Group, what its afterFrameRender callback waits for from the middle frame
+    #  on ("destroyed": the end of the deletion, "deleted": the start of the deletion, "queued": a second render queued,
+    #  then the start of the deletion, "quit": at the middle frame only, a second render queued, then natron.quit() and
+    #  app.closeProject()), script ending, expected exit status)
+    ("the script ends", "fetch", False, "destroyed", "", 0),
+    ("sys.exit() after the render", "fetch", False, "destroyed", "sys.exit(3)\n", 3),
     # sys.exit(): with the script's Write node gone, NatronRenderer would then fail to render the project's writers
     ("the Write node is deleted", "write", False, "deleted", "sys.exit(0)\n", 0),
     ("the Group of the Write is deleted with a render queued", "group", True, "queued", "sys.exit(0)\n", 0),
@@ -232,8 +260,12 @@ def run_case(renderer, cmd_wrapper, plugin_dir, out_dir, index, case):
     elif "deleted during the render" not in out or "render returned, deleted: True" not in out:
         print("FAILED (%s): the node was not deleted during the render" % name)
         ok = False
-    if victim in ("write", "group") and "last frame rendered" in out:
-        # the deletion came after the render of the Write: the case tested nothing
+    if victim == "fetch" and "first render ended, ClipGetImage deleted: True" not in out:
+        # the deletion came after the render of the Write: the case tested a deletion outside a render
+        print("FAILED (%s): the render of the Write ended before the deletion of ClipGetImage" % name)
+        ok = False
+    if victim in ("write", "group") and "first render ended, aborted: True" not in out:
+        # the render of the Write was not aborted by the deletion: it ended by itself first, and the case tested nothing
         print("FAILED (%s): the render of the Write ended before its deletion" % name)
         ok = False
     if wait in ("queued", "quit") and "second render queued" not in out:
@@ -249,6 +281,10 @@ def run_case(renderer, cmd_wrapper, plugin_dir, out_dir, index, case):
     # a wait of the script timed out: the case went on, but not in the order it tests
     if "TIMEOUT: " in out:
         print("FAILED (%s): a wait of the script timed out" % name)
+        ok = False
+    # a render that failed (a callback, the writer, an exception in a render thread): its abort is not the deletion's
+    if "Error while rendering" in out or "Error caught while rendering" in out:
+        print("FAILED (%s): the render failed" % name)
         ok = False
     # the callbacks of the deleted Write node don't run (#2524)
     if "Failed to run callback" in out:
