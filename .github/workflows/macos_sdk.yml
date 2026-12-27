@@ -3,7 +3,8 @@ name: macOS SDK stage
 # One stage of the macOS MacPorts SDK of one architecture, called by macos_sdk_stages.yml (from
 # macos_sdk_build.yml, the only workflow that builds or updates the SDK: the builds use the SDK
 # that tools/sdk-pins.txt pins, and never update it). MacPorts builds the overlay ports and the
-# ports that go into the DMG from source, which takes longer than GitHub's 6-hour job limit: each
+# ports without a binary archive of macOS 14 from source, which may take longer than GitHub's
+# 6-hour job limit: each
 # stage runs tools/tart/provision.sh until it is done or until its time budget is used, then saves
 # the whole state (/opt/local with the MacPorts build directories, OSMesa/LLVM, provision.sh's
 # done markers) as an artifact, which the next stage restores and resumes. Stage 1 starts from
@@ -141,9 +142,9 @@ jobs:
     env:
       BUDGET_MINUTES: 325
       # An update (find: update) that isn't finished after this many stages fails: it has then
-      # taken longer than a rebuild from scratch (two stages on Intel and one on arm64, before the
-      # SDK took MacPorts' macOS 14 archives and osmesa-install's), which is the way out (mode
-      # scratch). Keep it one more than the stages of a rebuild from scratch on Intel.
+      # taken longer than a rebuild from scratch (one stage, since the SDK takes MacPorts' macOS 14
+      # archives and osmesa-install's), which is the way out (mode scratch). Keep it more than the
+      # stages of a rebuild from scratch on Intel.
       UPDATE_MAX_STAGES: 3
       SDK_TOOL: ${{ github.workspace }}/.github/workflows/macos_sdk.sh
     outputs:

@@ -2,8 +2,9 @@ name: macOS SDK stages
 
 # The macOS MacPorts SDK of one architecture, in up to 4 chained stages of less than 6 hours
 # (macos_sdk.yml, which describes a stage), called by macos_sdk_build.yml. From scratch, the SDK
-# takes about 8.5 hours of runner time in 2 stages on Intel, 3.6 hours in 1 stage on arm64; an
-# update of the pinned SDK takes under an hour with a few upgrades. Outputs the id of the new SDK,
+# takes about 4.2 hours of runner time on Intel and 2.3 hours on arm64, in 1 stage each; an
+# update of the pinned SDK with a few upgrades takes about an hour on arm64 and up to 3 hours on
+# Intel. Outputs the id of the new SDK,
 # the artifact of this run with that name, and the SHA-256 of its archive (the line of
 # tools/sdk-pins.txt).
 on:
