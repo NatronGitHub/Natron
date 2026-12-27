@@ -700,7 +700,7 @@ def _parse_args(argv):
     parser.add_argument("--timeout", type=float, default=TIMEOUT)
     parser.add_argument("--keep")
     parser.add_argument("--report-unused", action="store_true")
-    return parser.parse_args(argv)
+    return parser.parse_intermixed_args(argv)
 
 
 def main(argv):
