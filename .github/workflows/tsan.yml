@@ -56,9 +56,6 @@ env:
   TSAN_CUDA_SUITES: CUDARender.*:GPURender.NodeKeepsTheCheckboxOfAnApiNotBuilt:OfxCPURenderSupport.*
   TSAN_PATH_SUITES: NatronPath.*
   TSAN_DEEP_SUITES: DeepGraphRender.*
-  # as in ci.yml
-  LARGE_PROJECT_URL: https://raw.githubusercontent.com/NatronGitHub/Natron-Tests/cd2f368f5d61166885d61a488d141500cbe98ba1/Spaceship/Spaceship_Natron_23.ntp
-  LARGE_PROJECT_SHA256: cee07bb8dc8f29d530ad798f228b4b822c1a30d7a6a2e17646b7d3dbf88d3c70
 
 jobs:
   tsan:
@@ -86,8 +83,7 @@ jobs:
 
       - name: Download OpenColorIO-Configs, the plug-ins and the large test project
         run: |
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q -O Spaceship_Natron_23.ntp "$LARGE_PROJECT_URL"
-          echo "$LARGE_PROJECT_SHA256  Spaceship_Natron_23.ntp" | sha256sum -c
+          .github/workflows/download_test_data.sh large-project Spaceship_Natron_23.ntp
           .github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
           .github/workflows/download_test_data.sh plugins linux Plugins
 

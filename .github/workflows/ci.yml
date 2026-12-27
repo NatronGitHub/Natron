@@ -91,11 +91,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.pull_request.draft && '-draft' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  # The project of ProjectFileFormat.LargeProject (weekly and manual runs, Linux and Windows), from Natron-Tests
-  LARGE_PROJECT_URL: https://raw.githubusercontent.com/NatronGitHub/Natron-Tests/cd2f368f5d61166885d61a488d141500cbe98ba1/Spaceship/Spaceship_Natron_23.ntp
-  LARGE_PROJECT_SHA256: cee07bb8dc8f29d530ad798f228b4b822c1a30d7a6a2e17646b7d3dbf88d3c70
-
 jobs:
   # The changes job ("Changed files"), on pull requests that are not drafts and on merge groups, decides
   # which build jobs run, from the files that changed (changed_files.sh):
@@ -325,8 +320,7 @@ jobs:
       - name: Download the large test project (weekly)
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -O Spaceship_Natron_23.ntp "$LARGE_PROJECT_URL"
-          echo "$LARGE_PROJECT_SHA256  Spaceship_Natron_23.ntp" | sha256sum -c
+          .github/workflows/download_test_data.sh large-project Spaceship_Natron_23.ntp
           echo "NATRON_TEST_LARGE_PROJECT=$PWD/Spaceship_Natron_23.ntp" >> "$GITHUB_ENV"
 
       # openfx-io and openfx-misc (Misc, CImg and Shadertoy). openfx-misc's Shadertoy is built with OSMesa, as in
@@ -511,8 +505,7 @@ jobs:
       - name: Download the large test project (weekly)
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -O Spaceship_Natron_23.ntp "$LARGE_PROJECT_URL"
-          echo "$LARGE_PROJECT_SHA256  Spaceship_Natron_23.ntp" | sha256sum -c
+          .github/workflows/download_test_data.sh large-project Spaceship_Natron_23.ntp
           echo "NATRON_TEST_LARGE_PROJECT=$(cygpath -m "$PWD")/Spaceship_Natron_23.ntp" >> "$GITHUB_ENV"
 
       - name: Restore ccache

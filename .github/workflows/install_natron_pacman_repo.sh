@@ -45,9 +45,11 @@ if [[ -e "${NATRON_REPO_DIR}/natron.db.tar.gz" ]]; then
     echo "Using the package repository already in ${NATRON_REPO_DIR}"
     REPO_URLS=()
 fi
-# fetch URL FILE: download URL into FILE (-O: never FILE.1)
+# fetch URL FILE: download URL into FILE (-O: never FILE.1), retrying on network errors and on HTTP 429
+# and 5xx (wget retries an HTTP error only if it is listed)
 fetch() {
-    wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused --no-verbose -O "$2" "$1"
+    wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused \
+        --retry-on-http-error=429,500,502,503,504 --no-verbose -O "$2" "$1"
 }
 # sha256_ok ZIP: ZIP matches the checksum of ZIP.sha256 (sha256sum format, uploaded with it by
 # sdk_release.sh). This catches a corrupt or truncated download and a zip replaced without its

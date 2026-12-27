@@ -229,7 +229,7 @@ jobs:
           INSTALLER_DIR=$(cygpath -u '${{ steps.build.outputs.INSTALLER_DIR }}')/${{ steps.build.outputs.INSTALLER_NAME }}
           OUT=${GITHUB_WORKSPACE}/compare
           mkdir -p ${OUT} baseline
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q -O baseline.zip "${BASELINE_INSTALLER_URL}"
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused --retry-on-http-error=429,500,502,503,504 -q -O baseline.zip "${BASELINE_INSTALLER_URL}"
           unzip -q baseline.zip -d baseline
           BASELINE_DIR=$(ls -d baseline/*/ | head -1)
           cp '${{ steps.build.outputs.DLL_LIST }}' ${OUT}/dlls-new.txt

@@ -178,15 +178,15 @@ delete-stages)
     }
     # (first before the reads, which take a while; again just before the deletions)
     [ "$run" != true ] || busy
-    # (the manifests: an anonymous pull token, the package being public)
-    if ! token=$(curl -fsS "https://ghcr.io/token?scope=repository:$repo:pull" < /dev/null | jq -er .token) || [ -z "$token" ]; then
+    # (the manifests: an anonymous pull token, the package being public; --retry: also on HTTP 429 and 5xx)
+    if ! token=$(curl -fsS --retry 5 --retry-delay 10 "https://ghcr.io/token?scope=repository:$repo:pull" < /dev/null | jq -er .token) || [ -z "$token" ]; then
         echo "::error::no registry token for ghcr.io/$repo: nothing deleted (an index can't be deleted without its children)" >&2
         exit 1
     fi
     accept="application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json"
     # children DIGEST: "<digest> <media type>" of each manifest that DIGEST lists (none: an image)
     children() {
-        curl -fsS -H "Authorization: Bearer $token" -H "Accept: $accept" \
+        curl -fsS --retry 5 --retry-delay 10 -H "Authorization: Bearer $token" -H "Accept: $accept" \
             "https://ghcr.io/v2/$repo/manifests/$1" < /dev/null | jq -r '.manifests[]? | "\(.digest) \(.mediaType)"'
     }
     # progress, on stderr (stdout is unchanged): a counter of the versions done (their manifest
