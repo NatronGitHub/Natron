@@ -91,6 +91,7 @@
         <file alias="LICENSE-nghttp3.txt">../tools/license/components/LICENSE-nghttp3.txt</file>
         <file alias="LICENSE-ngtcp2.txt">../tools/license/components/LICENSE-ngtcp2.txt</file>
         <file alias="LICENSE-nv-codec-headers.txt">../tools/license/components/LICENSE-nv-codec-headers.txt</file>
+        <file alias="LICENSE-opencore-amr.txt">../tools/license/components/LICENSE-opencore-amr.txt</file>
         <file alias="LICENSE-openfx.txt">../tools/license/components/LICENSE-openfx.txt</file>
         <file alias="LICENSE-openh264.txt">../tools/license/components/LICENSE-openh264.txt</file>
         <file alias="LICENSE-openjpeg.txt">../tools/license/components/LICENSE-openjpeg.txt</file>
