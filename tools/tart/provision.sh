@@ -15,8 +15,9 @@
 #              SDK_FLAVOUR=qt5 (default: Qt 5.15, PySide2, Python 3.11) or qt6 (Qt 6.12, PySide6,
 #              Python 3.13): the flavour of the SDK, which never changes in an existing SDK
 #              BUNDLE_ONLY_REBUILD=1: on a macOS newer than the target (GitHub's macos-15 runners),
-#              install from MacPorts' binary archives, and rebuild from source only the ports whose
-#              files go into the DMG (bundled_ports), not the build tools; "update" upgrades only
+#              install from MacPorts' binary archives of the target's macOS (MP_PLATFORM), and
+#              rebuild from source only the ports whose files go into the DMG and are still built
+#              for a newer macOS (bundled_ports), not the build tools; "update" upgrades only
 #              those (and their namesakes, bundled_ports -n), and a broken build tool is rebuilt
 #              once from source (step_rebuild_target)
 #   others:    sync (re-publish the overlay), update (refresh an existing SDK), cleanup (shrink the image), build (build Natron)
@@ -59,6 +60,26 @@ if   [ "$os_major" -ge 25 ]; then clang_version=22
 elif [ "$os_major" -ge 24 ]; then clang_version=18
 elif [ "$os_major" -gt 10 ]; then clang_version=17
 else                              clang_version=11; fi
+
+# BUNDLE_ONLY_REBUILD=1 on a macOS newer than $macos_target (GitHub's macOS 15 runners): install
+# MacPorts' binary archives of $macos_target's Darwin (darwin_23 for macOS 14), which are built
+# for it (minos 14.0, with the Command Line Tools' macOS 14 SDK), rather than those of the runner's
+# macOS, which would then have to be rebuilt from source. MacPorts takes the platform of the
+# archive names and of the registry from the port options os.major and os.version
+# (macports-base src/port1.0/portmain.tcl, whose defaults come from uname; portutil.tcl
+# _get_compatible_platform and get_portimage_name), and port(1)'s key=value options take
+# precedence over the Portfile and apply to the port's dependencies (macports.tcl mportdepends).
+# macports.conf can't set them: mp_args adds them after every port name of an install, upgrade or
+# archivefetch, which all go through $PORT (port_retry, prefetch_archives). A port command that
+# installs without them registers the runner's platform: step_fixups fails on it
+# (registry_platform_check). Not a documented MacPorts use (it is described in
+# https://trac.macports.org/ticket/73978): check it again on every MACPORTS_VERSION bump.
+# os.version: macOS 14.6 and later are Darwin 23.6 (the archives record 23.6.0).
+MP_PLATFORM=()
+target_darwin=$(( ${macos_target%%.*} + 9 ))
+if [ "$BUNDLE_ONLY_REBUILD" = 1 ] && [ "$os_major" -gt "$target_darwin" ]; then
+    MP_PLATFORM=("os.major=$target_darwin" "os.version=$target_darwin.6.0")
+fi
 
 # Downloads retry transient network errors (a DNS failure, a reset connection, an HTTP 5xx).
 # --retry-all-errors needs curl 7.71 (macOS 12 and later); output goes to files (-o), which curl
@@ -104,6 +125,29 @@ start_http_proxy() {
     export HTTP_PROXY=$http_proxy HTTPS_PROXY=$https_proxy
 }
 PORT="port_retry"
+# The arguments of a port command, with MP_PLATFORM after each port name (and pseudo-port, e.g.
+# rdepof:) of an install, upgrade or archivefetch, in MP_ARGS: port(1) attaches a key=value option
+# to the port name before it.
+mp_args() {
+    local a action=""
+    MP_ARGS=()
+    for a in "$@"; do
+        MP_ARGS+=("$a")
+        [ ${#MP_PLATFORM[@]} -gt 0 ] || continue
+        if [ -z "$action" ]; then
+            case $a in install|upgrade|archivefetch) action=$a ;; esac
+            continue
+        fi
+        case $a in -*|+*|@*|*=*) ;; *) MP_ARGS+=("${MP_PLATFORM[@]}") ;; esac
+    done
+}
+# The outdated ports, by version: "port outdated" also lists a port whose registered platform
+# (darwin 23, MP_PLATFORM) is not the system's, with the reason "(platform darwin 23 != darwin
+# 24)", which these lines leave out (port.tcl compares with the system's os_major, not with the
+# option).
+outdated_ports() {
+    port -q outdated | awk '!/\(platform [a-z]+ [0-9]+ != [a-z]+ [0-9]+\)/ {print $1}'
+}
 # large downloads through the SOCKS tunnel are sometimes cancelled: retry port commands.
 # MacPorts fetches binary archives in the background while it installs other ports, and when
 # such a fetch fails it silently builds the port from source (e.g. llvm-18, hours instead of
@@ -125,7 +169,8 @@ prefetch_archives() { # [-n] install|upgrade [-f] port [+variant -variant]...
     expr="$expr$deps"
     for i in 1 2 3; do
         # shellcheck disable=SC2086
-        if $SUDO port -N archivefetch $expr; then break; fi
+        mp_args archivefetch $expr
+        if $SUDO port -N "${MP_ARGS[@]}"; then break; fi
         echo "port archivefetch failed (attempt $i)"
         sleep 10
     done
@@ -139,8 +184,9 @@ prefetch_archives() { # [-n] install|upgrade [-f] port [+variant -variant]...
 port_retry() {
     local i
     case " $* " in *" install "*|*" upgrade "*) prefetch_archives "$@" ;; esac
+    mp_args "$@"
     for i in 1 2 3; do
-        $SUDO port -v -N "$@" && return 0
+        $SUDO port -v -N "${MP_ARGS[@]}" && return 0
         echo "port $* failed (attempt $i)"
         sleep 10
     done
@@ -626,6 +672,23 @@ step_fixups() {
     if [ -x /opt/local/bin/dmgbuild-$pyver ]; then sudo ln -sf dmgbuild-$pyver /opt/local/bin/dmgbuild; fi
     prune_boosts
     no_unwanted_ports
+    registry_platform_check
+}
+
+# With MP_PLATFORM, every installed port is registered for it (darwin 23): a port registered for
+# another platform was installed by a command that bypassed $PORT, from the runner's archives or
+# built from source for it, and the next update would rebuild it ("platform mismatch").
+registry_platform_check() {
+    [ ${#MP_PLATFORM[@]} -gt 0 ] || return 0
+    local want="darwin ${MP_PLATFORM[0]#os.major=}" other
+    # (a port that works on any macOS registers "darwin any")
+    other=$(port -v -q installed 2>/dev/null |
+        awk -v w="platform='$want'" '/platform=/ && index($0, w) == 0 && !/platform=.[a-z]+ any./ {print $1}' | sort -u)
+    if [ -n "$other" ]; then
+        echo "Error: ports registered for another platform than $want (installed without MP_PLATFORM: use \$PORT): $(tr '\n' ' ' <<< "$other")"
+        return 1
+    fi
+    echo "all installed ports are registered for $want"
 }
 
 # The GCC ports (compilers, their libc++ and runtimes), as an awk regular expression.
@@ -1097,7 +1160,7 @@ step_update() {
     # qt5-qtwebengine and its libraries, and they would be upgraded (on x86_64, where its new
     # revision has no archive, from source, for hours) only to be removed afterwards. The replaced
     # images go too: they are registered dependents of qt5-qtwebengine.
-    if port -q echo outdated 2>/dev/null | awk '{print $1}' | grep -qx "py$pyv-pyside2"; then
+    if outdated_ports 2>/dev/null | grep -qx "py$pyv-pyside2"; then
         echo "===== upgrading py$pyv-pyside2"
         $PORT upgrade py$pyv-pyside2
     fi
@@ -1160,7 +1223,7 @@ step_update() {
         fi
     done
     local outdated bundled v
-    outdated=$(port -q echo outdated | awk '{print $1}')
+    outdated=$(outdated_ports)
     # BUNDLE_ONLY_REBUILD=1: only the outdated ports whose files go into the DMG and their
     # namesakes (bundled_ports -n), with the dependencies that "port upgrade" upgrades with them. The other build tools stay at
     # their installed version, built from MacPorts' archives: on x86_64, the archives of a newer
