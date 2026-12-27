@@ -3,7 +3,9 @@
 # Unit test of provision.sh's helpers that need no MacPorts (a fake port function stands in for it):
 # mp_args (MP_PLATFORM after each port name of an install, upgrade or archivefetch),
 # outdated_ports (the outdated ports by version, not by platform) and registry_platform_check
-# (every port registered for MP_PLATFORM). provision.sh only runs in a tart VM or on a GitHub
+# (every port registered for MP_PLATFORM), and osmesa_from_archive (osmesa-install's archive, checked
+# against its SHA-256, into /opt/osmesa and /opt/llvm; here into a temporary directory, with fakes
+# for curl, sudo and osmesa_ok). provision.sh only runs in a tart VM or on a GitHub
 # runner, so the functions are read out of it. Run it after changing them:
 # tools/tart/provision_test.sh
 set -euo pipefail
@@ -66,5 +68,58 @@ MP_PLATFORM=()
 rc=0; registry_platform_check > /dev/null || rc=$?
 check "registry_platform_check: nothing to check without MP_PLATFORM" 0 "$rc"
 unset -f port
+
+# osmesa_from_archive, with /opt in a temporary directory
+t=$(mktemp -d /tmp/provision_test.XXXXXX)
+trap 'rm -rf "$t"' EXIT
+for f in osmesa_commit osmesa_from_archive; do
+    body=$(sed -n "/^$f() {/,/^}/p" "$src" | sed "s|/opt/|$t/opt/|g")
+    [ -n "$body" ] || { echo "FAIL $f: not found in $src"; exit 1; }
+    eval "$body"
+done
+OSMESA_STAMP=$t/opt/osmesa/osmesa-install-commit
+OSMESA_SRC=$t/no-checkout
+CURL_RETRY=()
+macos_target=14.0 osmesa_version=25.0.7 osmesa_llvm_version=19.1.7
+NATRON_OSMESA_INSTALL_TAG=osmesa-test-r1
+NATRON_OSMESA_INSTALL_COMMIT=0123456789abcdef
+name=osmesa-install-$NATRON_OSMESA_INSTALL_TAG-macos14-$(uname -m)
+mkdir -p "$t/a/$name/osmesa/lib/pkgconfig" "$t/a/$name/llvm/bin" "$t/a/$name/licenses"
+echo lib > "$t/a/$name/osmesa/lib/libMangledOSMesa32.a"
+echo config > "$t/a/$name/llvm/bin/llvm-config"
+echo "-lMangledOSMesa32" > "$t/a/$name/link-flags.txt"
+echo readme > "$t/a/$name/README.txt"
+echo mesa > "$t/a/$name/licenses/mesa.txt"
+tar -C "$t/a" -cJf "$t/$name.tar.xz" "$name"
+good=$(shasum -a 256 "$t/$name.tar.xz" | cut -d' ' -f1)
+NATRON_OSMESA_ARCHIVE_SHA256_ARM64=$good NATRON_OSMESA_ARCHIVE_SHA256_X86_64=$good
+sudo() { "$@"; }
+id() { if [ "${1:-}" = -un ]; then command id -un; else command id "$@"; fi; }
+chown() { :; }
+curl() { # curl ... -o FILE URL
+    echo "${*: -1}" > "$t/url"; [ "${fail_download:-0}" = 0 ] && cp "$t/$name.tar.xz" "${*: -2:1}"
+}
+osmesa_ok() { [ -f "$t/opt/osmesa/lib/libMangledOSMesa32.a" ] && [ -f "$t/opt/llvm/bin/llvm-config" ]; }
+rc=0; osmesa_from_archive > /dev/null || rc=$?
+check "osmesa_from_archive: installed" "0 https://github.com/devernay/osmesa-install/releases/download/osmesa-test-r1/$name.tar.xz" "$rc $(cat "$t/url")"
+check "osmesa_from_archive: layout" "$t/opt/llvm/bin/llvm-config
+$t/opt/osmesa/README.txt
+$t/opt/osmesa/lib/libMangledOSMesa32.a
+$t/opt/osmesa/licenses/mesa.txt
+$t/opt/osmesa/link-flags.txt
+$t/opt/osmesa/osmesa-install-commit" "$(find "$t/opt" -type f | LC_ALL=C sort)"
+check "osmesa_from_archive: stamp" "$NATRON_OSMESA_INSTALL_COMMIT" "$(cat "$OSMESA_STAMP")"
+NATRON_OSMESA_ARCHIVE_SHA256_ARM64=0000 NATRON_OSMESA_ARCHIVE_SHA256_X86_64=0000
+rc=0; osmesa_from_archive > /dev/null || rc=$?
+check "osmesa_from_archive: a wrong SHA-256 fails, /opt untouched" "1 $NATRON_OSMESA_INSTALL_COMMIT" "$rc $(cat "$OSMESA_STAMP")"
+NATRON_OSMESA_ARCHIVE_SHA256_ARM64=$good NATRON_OSMESA_ARCHIVE_SHA256_X86_64=$good
+fail_download=1
+rc=0; osmesa_from_archive > /dev/null || rc=$?
+check "osmesa_from_archive: a failed download fails" 1 "$rc"
+fail_download=0
+mkdir -p "$OSMESA_SRC"; echo fedcba9876543210 > "$OSMESA_SRC/.osmesa-install-commit"
+rc=0; out=$(osmesa_from_archive) || rc=$?
+check "osmesa_from_archive: another osmesa-install checkout builds" "1 yes" "$rc $(grep -q 'is not the commit' <<< "$out" && echo yes)"
+unset -f sudo id chown curl osmesa_ok
 
 exit "$failed"

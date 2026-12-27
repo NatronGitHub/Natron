@@ -34,3 +34,11 @@ NATRON_MACOS_BASE_IMAGE=ghcr.io/cirruslabs/macos-sonoma-base@sha256:e2ebdfc4d354
 # update rebuilds OSMesa and LLVM when they are not the Mesa/LLVM versions of provision.sh
 # (osmesa_version, osmesa_llvm_version) or were not built by this commit (osmesa_ok, #2050).
 NATRON_OSMESA_INSTALL_COMMIT=0d71274b26e4834226decd532fa7b3e0fef2f206
+# The osmesa-install release of that commit (its tag's commit), whose macOS archives the SDK
+# installs instead of building OSMesa and LLVM (provision.sh osmesa_from_archive; the Windows osmesa
+# package takes the same release's archives, tools/MINGW-packages/mingw-w64-osmesa), and their
+# SHA-256 (the release's SHA256SUMS), for NATRON_MACOS_RELEASE_MIN's macOS (macos14). Move all three
+# together.
+NATRON_OSMESA_INSTALL_TAG=osmesa-mesa-25.0.7-llvm-19.1.7-r3
+NATRON_OSMESA_ARCHIVE_SHA256_ARM64=c7aecf7b672f5260cd30d387ac1927f9974bdc21e45b8c3173d6dd49ed922572
+NATRON_OSMESA_ARCHIVE_SHA256_X86_64=32639b76e5084cfdf3714b2a7dcc31936525fd3531e05a1309c838b9c6c0dccd
