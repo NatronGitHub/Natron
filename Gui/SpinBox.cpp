@@ -25,6 +25,7 @@
 
 #include "SpinBox.h"
 
+#include <cassert>
 #include <cmath>
 #include <algorithm> // min, max
 #include <stdexcept>
@@ -42,6 +43,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include <QDebug>
 #include <QMenu>
 #include <QPainter>
+#include <QThread>
 #include <QTimer>
 #include <QPointer>
 
@@ -1439,6 +1441,7 @@ KnobSpinBox::focusOutEvent(QFocusEvent* e)
 void
 KnobSpinBox::endKeptEdits(const QWidget* newFocus)
 {
+    assert( QThread::currentThread() == qApp->thread() ); // fields, focus events
     if ( newFocus && ( QApplication::activePopupWidget() || QApplication::activeModalWidget() ) ) {
         return;
     }

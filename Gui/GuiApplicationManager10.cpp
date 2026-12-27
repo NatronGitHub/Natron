@@ -132,9 +132,10 @@ GuiApplicationManager::updateAllRecentFileMenus()
 
     for (AppInstanceVec::const_iterator it = instances.begin(); it != instances.end(); ++it) {
         GuiAppInstance* appInstance = dynamic_cast<GuiAppInstance*>( it->get() );
-        if (appInstance) {
-            Gui* gui = appInstance->getGui();
-            assert(gui);
+        // an instance quitting has no Gui any more (GuiAppInstance::aboutToQuit()), e.g. when a save of another thread
+        // updates the recent files later (updateRecentFiles())
+        Gui* gui = appInstance ? appInstance->getGui() : 0;
+        if (gui) {
             gui->updateRecentFileActions();
         }
     }

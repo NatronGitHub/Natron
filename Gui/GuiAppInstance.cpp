@@ -1300,7 +1300,11 @@ bool
 GuiAppInstance::saveTemp(const std::string& filename,
                          ProjectFileFormatEnum format)
 {
-    KnobSpinBox::endKeptEdits(0);
+    // the fields are the main thread's: from another thread (App.saveProjectCopy() in a render callback), the copy
+    // doesn't have their kept edits
+    if ( QThread::currentThread() == qApp->thread() ) {
+        KnobSpinBox::endKeptEdits(0);
+    }
 
     return AppInstance::saveTemp(filename, format);
 }

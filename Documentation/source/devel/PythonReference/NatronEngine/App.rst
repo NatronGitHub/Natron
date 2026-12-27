@@ -646,12 +646,14 @@ interface (NatronRenderer), the *message* is written to the standard output.
 
     A Python project (see :ref:`pythonProjects`) is saved only from the main thread: from another
     thread (a render callback, a Python thread), nothing is saved and it returns *False*. The other
-    formats are saved from any thread.
+    formats are saved from any thread; in GUI mode, from another thread, the save dialog is not shown:
+    a project that was never saved is saved only with a *filename*, else it returns *False*.
 
     This function returns *True* if it saved successfully, *False* otherwise.
 
     .. versionchanged:: 2.6
-       The *format* parameter. Projects are saved in the binary format by default.
+       The *format* parameter. Projects are saved in the binary format by default. In GUI mode, from
+       another thread, a project that was never saved is not saved without a *filename*.
 
 .. method:: App.saveProjectAs(filename[, format=NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatNone])
 
