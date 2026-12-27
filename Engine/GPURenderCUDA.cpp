@@ -219,6 +219,18 @@ public:
         host.setStringProperty(kOfxImageEffectPropCudaStreamSupported, supported);
     }
 
+    void trimBufferPools() override
+    {
+        // the reserved memory of each Device's pool (cuMemPoolTrimTo; nothing for a Device without a pool)
+        _devices.trimBufferPools();
+    }
+
+    void dropDevices() override
+    {
+        // (the primary context of a Device is released when it goes, and retained again by the next one)
+        _devices.clearDevices();
+    }
+
     std::unique_ptr<GPUQueueLease> takeQueue(int device) override
     {
         std::string error;

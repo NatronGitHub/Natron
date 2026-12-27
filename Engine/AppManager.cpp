@@ -1527,9 +1527,12 @@ AppManager::clearAllCaches()
 
     clearDiskCache();
     clearNodeCache();
-    // the GPU APIs' caches (OpenCL's program binaries)
+    // the GPU APIs' caches (OpenCL's program binaries), and the device memory their Devices keep idle between renders:
+    // trimmed first, as clearCaches() drops the OpenCL and Metal Devices from their backend (CUDA keeps them), and a
+    // Device that a render still uses would keep its idle memory until its last queue is given back
     for (GPUApi api : gpuApis()) {
         if (GPUApiBackend* backend = getGPUBackend(api)) {
+            backend->trimBufferPools();
             backend->clearCaches();
         }
     }

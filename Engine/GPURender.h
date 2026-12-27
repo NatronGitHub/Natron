@@ -237,9 +237,24 @@ public:
     /// bufferApiSupport(), of OpenGL OfxEffectInstance::supportsOpenGLRender().
     virtual void setHostProperties(OFX::Host::Property::Set& host) const = 0;
 
-    /// Clear all caches: the API's caches (e.g. OpenCL's program cache). Renders may run (only the viewers' are
-    /// aborted first, AppManager::clearAllCaches()): a queue leased before keeps its device until it is released.
+    /// Clear all caches: the API's caches (e.g. OpenCL's program cache; OpenCL and Metal also drop their Devices from
+    /// the backend, CUDA keeps them). Renders may run (only the viewers' are aborted first,
+    /// AppManager::clearAllCaches()): a queue leased before keeps its device until it is released.
     virtual void clearCaches() {}
+
+    /**
+     * @brief Releases the device memory that the API's Devices keep idle between renders (HostSupport's buffer pools,
+     * Hooks::bufferPoolBytes: 512 MiB per Device by default, which would stay held until the Device goes; system RAM
+     * on Apple silicon, integrated GPUs and CPU OpenCL devices): Clear all caches (before clearCaches()), and a change
+     * of the API's Preferences (Settings::onKnobValueChanged()). Renders may run: the buffers of their sessions go
+     * back to the pool when they end, after the trim. Default: nothing (OpenGL).
+     **/
+    virtual void trimBufferPools() {}
+
+    /// The API was turned off in the Preferences: drops its Devices from the backend (a Device that a queue still
+    /// uses goes, with its pool, when its last queue is given back), so that the buffers that the renders still
+    /// running give back don't stay held. The next render with the API creates them again. Default: nothing (OpenGL).
+    virtual void dropDevices() {}
 
 protected:
     void setDevices(std::vector<GPUDeviceInfo> devices);
@@ -413,6 +428,22 @@ public:
             std::lock_guard<std::mutex> l(_mutex);
             old.swap(_devices);
             _devices.resize( _infos.size() );
+        }
+    }
+
+    /// trimBufferPool() on each Device created and not dropped since (GPUApiBackend::trimBufferPools()), without the
+    /// mutex (it calls the driver)
+    void trimBufferPools()
+    {
+        std::vector<std::shared_ptr<Device> > devices;
+        {
+            std::lock_guard<std::mutex> l(_mutex);
+            devices = _devices;
+        }
+        for (const std::shared_ptr<Device>& d : devices) {
+            if (d) {
+                d->trimBufferPool();
+            }
         }
     }
 

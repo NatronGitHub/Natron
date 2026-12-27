@@ -2997,7 +2997,6 @@ Settings::onKnobValueChanged(KnobI* k,
             isEnableKnob = true;
         }
     }
-    (void)enableApi;
     if ( (reason == eValueChangedReasonUserEdited) && !isDeviceKnob ) {
         _sessionOnlyKnobs.erase(k); // the user chose this value: save it (the device checkboxes: <api>Devices is)
     }
@@ -3154,11 +3153,22 @@ Settings::onKnobValueChanged(KnobI* k,
             }
             knobs.devices->setValue(keys);
             applyGPUDevices(deviceApi, enabled);
+            // the idle device memory of the API's devices (any device change trims: a device that no longer renders
+            // keeps none)
+            backend->trimBufferPools();
         }
     } else if (isEnableKnob) {
         appPTR->refreshOpenGLRenderingFlagOnAllInstances();
         if (!_restoringSettings) {
             appPTR->clearPluginsLoadedCache();
+            // the idle device memory of the finished renders; when the API no longer renders, its Devices too, so that
+            // those of the renders still running go, with the buffers they give back, when these renders end
+            if ( GPUApiBackend * backend = appPTR->getGPUBackend(enableApi) ) {
+                backend->trimBufferPools();
+                if ( !isGPURenderingEnabled(enableApi) ) {
+                    backend->dropDevices();
+                }
+            }
         }
     } else {
         ret = false;

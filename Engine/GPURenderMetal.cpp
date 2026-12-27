@@ -233,6 +233,16 @@ public:
         host.setStringProperty(kOfxImageEffectPropMetalTextureSupported, any);
     }
 
+    virtual void trimBufferPools() OVERRIDE
+    {
+        _devices.trimBufferPools();
+    }
+
+    virtual void dropDevices() OVERRIDE
+    {
+        _devices.clearDevices();
+    }
+
     virtual void clearCaches() OVERRIDE
     {
         // the Devices and their idle queues: a Device in use by a queue goes when its last lease ends

@@ -266,6 +266,16 @@ public:
         host.setStringProperty(kOfxImageEffectPropOpenCLSupported, images ? "true" : "false");
     }
 
+    virtual void trimBufferPools() OVERRIDE
+    {
+        _devices.trimBufferPools();
+    }
+
+    virtual void dropDevices() OVERRIDE
+    {
+        _devices.clearDevices();
+    }
+
     virtual void clearCaches() OVERRIDE
     {
         const QString dir = QString::fromUtf8( _hooks.programCacheDirectory.c_str() );
