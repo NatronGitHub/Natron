@@ -1836,6 +1836,11 @@ Project::saveProjectInternal(const QString & path,
         throw std::invalid_argument( tr("Cannot save the project to %1 as a Python script: its name must have the .%2 extension.")
                                      .arg( filePath, QString::fromUtf8(NATRON_PYTHON_FILE_EXT) ).toStdString() );
     }
+    // exportToPython() writes the script through globals of the main thread (NodeGroup.cpp): a save from another
+    // thread (App.saveProject() in a render callback) fails, the file untouched. The other formats save from any thread.
+    if ( (fileFormat == eProjectFileFormatPython) && ( QThread::currentThread() != qApp->thread() ) ) {
+        throw std::runtime_error( tr("Cannot save the project to %1 as a Python script outside the main thread.").arg(filePath).toStdString() );
+    }
 
     // The file to write. If filePath is a symbolic link (latest.ntp -> v012.ntp), the link is kept: its target
     // is written, and its backups are next to it, as QSaveFile does.

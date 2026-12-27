@@ -644,6 +644,10 @@ interface (NatronRenderer), the *message* is written to the standard output.
     In GUI mode, when *filename* is empty and the project was never saved, the save dialog is shown:
     *format* is the default of its "File format" choice, and the user's choice is used.
 
+    A Python project (see :ref:`pythonProjects`) is saved only from the main thread: from another
+    thread (a render callback, a Python thread), nothing is saved and it returns *False*. The other
+    formats are saved from any thread.
+
     This function returns *True* if it saved successfully, *False* otherwise.
 
     .. versionchanged:: 2.6
@@ -665,6 +669,7 @@ interface (NatronRenderer), the *message* is written to the standard output.
     To write a file that a text tool can read, use
     *NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatText*. Natron 2.5 and earlier cannot
     open the projects saved by Natron 2.6, in any format.
+    A Python project is saved only from the main thread, as in :meth:`saveProject<NatronEngine.App.saveProject>`.
 
     This function returns *True* if it saved successfully, *False* otherwise.
 
@@ -683,6 +688,7 @@ interface (NatronRenderer), the *message* is written to the standard output.
     another one, nothing is saved and it returns *False*.
     Project variables in *filename*, such as ``[Project]``, are expanded, as in
     :meth:`saveProject<NatronEngine.App.saveProject>`.
+    It is saved only from the main thread, as in :meth:`saveProject<NatronEngine.App.saveProject>`.
     It returns *True* if it saved successfully, *False* otherwise.
 
     The format, how to open such a file, and what it doesn't save are described in :ref:`pythonProjects`.
@@ -695,7 +701,8 @@ interface (NatronRenderer), the *message* is written to the standard output.
     :param format: :class:`ProjectFileFormatEnum<NatronEngine.Natron.ProjectFileFormatEnum>`
     :rtype: :class:`bool`
 
-    Same as :meth:`saveProjectCopy<NatronEngine.App.saveProjectCopy>`, kept for compatibility.
+    Same as :meth:`saveProjectCopy<NatronEngine.App.saveProjectCopy>`, kept for compatibility: a copy
+    as a Python project is saved only from the main thread.
 
     .. versionchanged:: 2.6
        The *format* parameter. Project variables in *filename*, such as ``[Project]``, are expanded.
@@ -715,6 +722,8 @@ interface (NatronRenderer), the *message* is written to the standard output.
     The file paths in the copy go through the ``[Project]`` of the copy, the folder it is saved in,
     which is the ``[Project]`` it has when it is opened: a file of the project that is not in that
     folder is saved by its full path, so that the copy finds the same files as the project.
+    A copy as a Python project is saved only from the main thread, as in
+    :meth:`saveProject<NatronEngine.App.saveProject>`.
     This function returns *True* if it saved successfully, *False* otherwise.
 
     .. versionadded:: 2.6

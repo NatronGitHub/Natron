@@ -33,6 +33,7 @@
 #include <list>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <QtCore/QFile>
@@ -2716,4 +2717,40 @@ TEST(ProjectPythonRoundTrip, OnlyPyFilesAreRun)
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("Script.py") ) );
     EXPECT_TRUE( QFileInfo::exists(ran) );
     EXPECT_EQ( eProjectFileFormatPython, project->getFileFormat() );
+}
+
+// A Python project is written through globals of the main thread (exportToPython()): a Python-format save from
+// another thread (App.saveProject() in a render callback) raced with the main thread, and aborted on an assertion in a
+// build with assertions. It fails, and leaves the file as it was; a .ntp is still saved from any thread.
+TEST(ProjectPythonRoundTrip, PythonSaveOutsideTheMainThreadFails)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    project->resetProject();
+
+    ASSERT_TRUE( NatronTest::createNode(PLUGINID_OFX_CONSTANT) );
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("Thread.py"), &savedPath, eProjectFileFormatPython ) );
+    const QByteArray saved = NatronTest::readFile( dir + QString::fromUtf8("Thread.py") );
+    ASSERT_FALSE( saved.isEmpty() );
+    ASSERT_TRUE( NatronTest::createNode(PLUGINID_OFX_CONSTANT) ); // a change that a new save would write
+
+    bool savedAsPython = true;
+    bool savedAsNtp = false;
+    std::thread saver([&]() {
+        QString path;
+        savedAsPython = project->saveProject( dir, QString::fromUtf8("Thread.py"), &path, eProjectFileFormatPython );
+        savedAsNtp = project->saveProject( dir, QString::fromUtf8("Thread.ntp"), &path, eProjectFileFormatText );
+    });
+    saver.join();
+    EXPECT_FALSE(savedAsPython);
+    EXPECT_EQ( saved, NatronTest::readFile( dir + QString::fromUtf8("Thread.py") ) );
+    EXPECT_TRUE(savedAsNtp);
+    EXPECT_TRUE( QFileInfo::exists( dir + QString::fromUtf8("Thread.ntp") ) );
 }
