@@ -163,7 +163,8 @@ def check_saved(path, folders, outside, kept):
         text = text.replace(value, "<a file outside the project>")
     places = absolute_paths(text.replace(outside, "<the outside folder>"), folders)
     for place in places:
-        print("absolute path in %s: ...%s..." % (os.path.basename(path), place))
+        # ascii(): the report must not fail on a console that can't print what it found (cp1252 on Windows)
+        print("absolute path in %s: ...%s..." % (os.path.basename(path), ascii(place)))
     natronheadless.check(not places, "%d absolute paths in %s" % (len(places), path))
     return text
 
