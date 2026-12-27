@@ -605,6 +605,8 @@ with one mechanism for all of them:
     ``GPUApiBackend::dropDevices()`` also drops its ``Device`` objects, CUDA's
     included, so the memory of the renders still running goes when they end;
   - when one of the API's device checkboxes changes;
+  - when the system is short of memory (the memory pressure monitor, which
+    also trims the node cache, ``AppManagerPrivate::startMemoryPressureMonitor()``);
   - after a render that ran out of GPU memory (``kOfxStatGPUOutOfMemory``,
     ``kOfxStatErrMemory``: ``GPURenderSession::setOutOfMemory()``),
     once its session has given its buffers back, on the device of its queue

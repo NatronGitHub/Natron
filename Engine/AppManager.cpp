@@ -3572,7 +3572,16 @@ AppManagerPrivate::startMemoryPressureMonitor()
     const std::function<U64()> ramToKeepFree = [this] {
         return U64( getSystemTotalRAM() * _settings->getUnreachableRamPercent() );
     };
-    const std::function<void(double)> trim = [](double keepFraction) { appPTR->trimNodeCache(keepFraction); };
+    const std::function<void(double)> trim = [](double keepFraction) {
+        appPTR->trimNodeCache(keepFraction);
+        // the idle device memory of the GPU APIs (GPUApiBackend::trimBufferPools()): system RAM on Apple silicon,
+        // integrated GPUs and CPU OpenCL devices, outside the node cache's limit
+        for (GPUApi api : gpuApis()) {
+            if ( GPUApiBackend * backend = appPTR->getGPUBackend(api) ) {
+                backend->trimBufferPools();
+            }
+        }
+    };
     const std::function<void()> allowGrowth = [] { appPTR->allowNodeCacheGrowth(); };
     memoryPressureMonitor = std::make_unique<MemoryPressureMonitor>(createSystemMemoryPressureSource(ramToKeepFree), trim, allowGrowth);
     memoryPressureMonitor->start();

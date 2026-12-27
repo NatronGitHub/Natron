@@ -302,5 +302,5 @@ Keeping a large script fast
   limit. **Clear All Caches**, and unchecking a device in the Preferences,
   give back the memory of the finished renders. Turning the API off in the
   Preferences gives it back too, and the memory of the renders still running
-  when they end. Natron also gives it back after a GPU render that ran out of
-  GPU memory.
+  when they end. Natron also gives it back when the system is short of
+  memory, and after a GPU render that ran out of GPU memory.

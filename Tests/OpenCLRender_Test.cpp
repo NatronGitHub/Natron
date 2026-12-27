@@ -697,6 +697,36 @@ TEST_F(OpenCLRender, OutOfMemoryReleasesIdleDeviceMemory)
     EXPECT_EQ( 0, pools.idle() );
 }
 
+// When the system is short of memory, the memory pressure monitor also releases the device memory that the OpenCL
+// Devices keep idle (system RAM on Apple silicon, integrated GPUs and CPU devices such as PoCL's). It trimmed only the
+// node cache.
+TEST_F(OpenCLRender, MemoryPressureReleasesIdleDeviceMemory)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    OpenCLOnly prefs;
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kGPUApis);
+    ASSERT_TRUE(node);
+    const int cl = counter("GPUApis.OpenCL");
+    ASSERT_TRUE( NatronTestPlugin::renderFrame(node, 1.) );
+    ASSERT_EQ( 1, counter("GPUApis.OpenCL") - cl );
+    EnabledDevicePools pools;
+    ASSERT_GT( pools.idle(), 0 ) << "the render's buffers are kept for the next renders";
+    {
+        // (the monitor's thread looks at its source every second, and trims at most every kTrimInterval)
+        NatronTest::ScopedMemoryPressure warn(eMemoryPressureLevelWarn);
+        ASSERT_TRUE( warn.isValid() ) << "the node cache has a memory pressure monitor";
+        const std::chrono::steady_clock::time_point deadline =
+            std::chrono::steady_clock::now() + 3 * MemoryPressureMonitor::kTrimInterval;
+        while ( (pools.idle() > 0) && (std::chrono::steady_clock::now() < deadline) ) {
+            std::this_thread::sleep_for( std::chrono::milliseconds(10) );
+        }
+    }
+    EXPECT_EQ( 0, pools.idle() );
+}
+
 // Turning OpenCL off in the Preferences, or changing its devices, releases the device memory that its Devices keep
 // idle between renders. They kept it until Clear all caches or the end of the session. Turning it off also drops its
 // Devices, so that the buffers of the renders still running go with them: the next leases are on new Devices.
