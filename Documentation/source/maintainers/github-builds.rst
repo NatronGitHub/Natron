@@ -436,10 +436,18 @@ make the tag, then run the job again. ``source-archive.sh`` also fetches by
 its sha a commit that no branch or tag has any more, which GitHub serves
 until it garbage-collects it.
 
-The macOS and Linux SDKs still build their own OSMesa and LLVM
-(the same Mesa 25.0.7 and LLVM 19.1.7), which their archives carry, so the
-osmesa-install archive is only needed for builds outside these SDKs. CI
-reads the SDKs this way:
+The Linux SDK installs osmesa-install's archive of its architecture
+(``tools/jenkins/include/scripts/pkg/osmesa.sh`` pins its release and its
+SHA-256s), as Windows' ``mingw-w64-osmesa`` package does.
+``OSMESA_FROM_SOURCE=1`` in the environment of a local SDK build builds
+OSMesa and LLVM from source instead; ``linux_sdk.yml`` doesn't pass it, so CI
+falls back to the source build only when the default of
+``OSMESA_FROM_SOURCE`` in ``osmesa.sh`` is set to 1, which changes the SDK
+key and so rebuilds the SDK; the macOS SDKs still
+build their own OSMesa and LLVM, from the same osmesa-install commit (Mesa
+25.0.7 and LLVM 19.1.7). Each SDK archive carries them, so the osmesa-install
+archive is only needed for builds outside these SDKs. CI reads the SDKs this
+way:
 
 - macOS: the DMG workflows and ``ci.yml``'s macOS job use the SDK that
   ``tools/sdk-pins.txt`` pins (``macos_sdk.sh pin``), from ``macos-sdk``, or
@@ -1521,12 +1529,17 @@ plug-ins on machines without a GPU) is OSMesa, built by `osmesa-install
 (``libMangledOSMesa32``) with LLVM's llvmpipe driver. Each platform gets it
 differently:
 
-- **Linux**: the SDK step ``tools/jenkins/include/scripts/pkg/osmesa.sh``,
-  which pins the Mesa, GLU and LLVM tarballs and the Python wheels of Mesa's
-  meson build (with their sha256), and the osmesa-install commit
-  (``OSMESA_INSTALL_COMMIT``). It builds Mesa 25.0.7 with LLVM 19.1.7.
-  Changing it changes the SDK hash: its pull request runs ``linux_sdk.yml``,
-  which rebuilds the SDK, and pins the new images.
+- **Linux**: the SDK step ``tools/jenkins/include/scripts/pkg/osmesa.sh``
+  installs osmesa-install's prebuilt archive of its architecture
+  (``linux-x86_64`` or ``linux-aarch64``, release
+  ``osmesa-mesa-25.0.7-llvm-19.1.7-r3``; ``OSMESA_ARCHIVE_TAG`` and the
+  sha256 of each archive are pinned) into ``/opt/Natron-sdk/osmesa`` and
+  ``/opt/Natron-sdk/llvm``. It also pins the osmesa-install commit
+  (``OSMESA_INSTALL_COMMIT``), the Mesa, GLU and LLVM tarballs and the Python
+  wheels of Mesa's meson build (with their sha256): the corresponding source
+  of the archive, and what ``OSMESA_FROM_SOURCE=1`` builds (Mesa 25.0.7 with
+  LLVM 19.1.7). Changing it changes the SDK hash: its pull request runs
+  ``linux_sdk.yml``, which rebuilds the SDK, and pins the new images.
 - **macOS**: the ``osmesa`` step of ``tools/tart/provision.sh``, with the
   osmesa-install checkout of the tart host, or on GitHub the commit pinned
   by ``NATRON_OSMESA_INSTALL_COMMIT`` in ``tools/jenkins/macos-release.sh``,
@@ -1575,13 +1588,15 @@ osmesa-install also publishes prebuilt archives of Mesa 25.0.7 with LLVM
 pass a `piglit <https://gitlab.freedesktop.org/mesa/piglit>`_ release gate
 before they are published (osmesa-install's ``README.md``, "Testing with
 piglit"). The Windows package uses its Windows archives,
-which piglit doesn't test. The Linux and macOS SDKs build these versions
-themselves.
+which piglit doesn't test, and the Linux SDKs its Linux archives. The macOS
+SDKs build these versions themselves.
 
 **Bumping a pin**: update the osmesa-install commit and the version
-variables in every place above (``pkg/osmesa.sh``, ``provision.sh`` and
-``macos-release.sh``, the ``mingw-w64-osmesa`` PKGBUILD: its release tag and
-archive sha256 of each environment, from the release's ``SHA256SUMS``), then rebuild
+variables in every place above (``pkg/osmesa.sh``: also its release tag
+``OSMESA_ARCHIVE_TAG`` and the archive sha256 of each architecture;
+``provision.sh`` and ``macos-release.sh``; the ``mingw-w64-osmesa``
+PKGBUILD: its release tag and the archive sha256 of each environment; the
+sha256s come from the release's ``SHA256SUMS``), then rebuild
 what uses them: the Linux SDK (automatic, through its hash), the macOS SDK
 (``macos_sdk_build.yml``, mode ``scratch``, and its pins), the Windows package repository (bump
 ``windows_pacman_repo_version.txt`` and republish), and the tart SDK image.
