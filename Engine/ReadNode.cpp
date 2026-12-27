@@ -60,6 +60,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/KnobFile.h"
 #include "Engine/Project.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/OcioParamNames.h"
 #include "Engine/KnobSerialization.h" // createDefaultValueForParam
 #include "Engine/Plugin.h"
 #include "Engine/Settings.h"
@@ -93,17 +94,6 @@ NATRON_NAMESPACE_ENTER
 #define kParamFrameRate "frameRate"
 #define kParamCustomFps "customFps"
 #define kParamInputSpaceSet "ocioInputSpaceSet"
-
-//Generic OCIO
-#define kOCIOParamConfigFile "ocioConfigFile"
-#define kOCIOParamInputSpace "ocioInputSpace"
-#define kOCIOParamOutputSpace "ocioOutputSpace"
-#define kOCIOParamInputSpaceChoice "ocioInputSpaceIndex"
-#define kOCIOParamOutputSpaceChoice "ocioOutputSpaceIndex"
-#define kOCIOHelpButton "ocioHelp"
-#define kOCIOHelpLooksButton "ocioHelpLooks"
-#define kOCIOHelpDisplaysButton "ocioHelpDisplays"
-#define kOCIOParamContext "Context"
 
 /*
    These are names of knobs that are defined in GenericReader and that should stay on the interface
@@ -144,16 +134,15 @@ static GenericKnob genericReaderKnobNames[] =
     {kParamInputSpaceSet, true},
     {kOfxIOParamExistingInstance, true}, // don't automatically set parameters when changing the filename, see GenericReaderPlugin::inputFileChanged()
 
-    {kOCIOParamConfigFile, true},
-    {kNatronReadNodeOCIOParamInputSpace, false},
-    {kOCIOParamInputSpace, false}, // input colorspace must not be kept (depends on file format)
-    {kOCIOParamOutputSpace, true}, // output colorspace must be kept
-    {kOCIOParamInputSpaceChoice, false},
-    {kOCIOParamOutputSpaceChoice, true},
-    {kOCIOHelpButton, false},
-    {kOCIOHelpLooksButton, false},
-    {kOCIOHelpDisplaysButton, false},
-    {kOCIOParamContext, false},
+    {kOcioParamConfigFile, true},
+    {kOcioParamInputSpace, false}, // input colorspace must not be kept (depends on file format)
+    {kOcioParamOutputSpace, true}, // output colorspace must be kept
+    {kOcioParamInputSpaceChoice, false},
+    {kOcioParamOutputSpaceChoice, true},
+    {kOcioParamHelp, false},
+    {kOcioParamHelpLooks, false},
+    {kOcioParamHelpDisplays, false},
+    {kOcioParamContext, false},
     {0, false}
 };
 static bool

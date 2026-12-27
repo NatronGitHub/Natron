@@ -59,6 +59,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/KnobTypes.h"
 #include "Engine/KnobFile.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/OcioParamNames.h"
 #include "Engine/KnobSerialization.h" // createDefaultValueForParam
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/Plugin.h"
@@ -92,17 +93,6 @@ NATRON_NAMESPACE_ENTER
 #define kNatronOfxParamProcessB      "NatronOfxParamProcessB"
 #define kNatronOfxParamProcessA      "NatronOfxParamProcessA"
 #define kParamOutputSpaceSet "ocioOutputSpaceSet"
-
-//Generic OCIO
-#define kOCIOParamConfigFile "ocioConfigFile"
-#define kOCIOParamInputSpace "ocioInputSpace"
-#define kOCIOParamOutputSpace "ocioOutputSpace"
-#define kOCIOParamInputSpaceChoice "ocioInputSpaceIndex"
-#define kOCIOParamOutputSpaceChoice "ocioOutputSpaceIndex"
-#define kOCIOHelpButton "ocioHelp"
-#define kOCIOHelpLooksButton "ocioHelpLooks"
-#define kOCIOHelpDisplaysButton "ocioHelpDisplays"
-#define kOCIOParamContext "Context"
 
 /*
    These are names of knobs that are defined in GenericWriter and that should stay on the interface
@@ -142,15 +132,15 @@ static GenericKnob genericWriterKnobNames[] =
     {kOfxIOParamExistingInstance, true, false}, // don't automatically set parameters when changing the filename, see GenericWriterPlugin::outputFileChanged()
 
 
-    {kOCIOParamConfigFile, true, false},
-    {kOCIOParamInputSpace, true, false}, // keep: don't change useful params behind the user's back
-    {kOCIOParamOutputSpace, false, false}, // don't keep: depends on format
-    {kOCIOParamInputSpaceChoice, true, false},
-    {kOCIOParamOutputSpaceChoice, false, false},
-    {kOCIOHelpButton, false, false},
-    {kOCIOHelpLooksButton, false, false},
-    {kOCIOHelpDisplaysButton, false, false},
-    {kOCIOParamContext, false, false},
+    {kOcioParamConfigFile, true, false},
+    {kOcioParamInputSpace, true, false}, // keep: don't change useful params behind the user's back
+    {kOcioParamOutputSpace, false, false}, // don't keep: depends on format
+    {kOcioParamInputSpaceChoice, true, false},
+    {kOcioParamOutputSpaceChoice, false, false},
+    {kOcioParamHelp, false, false},
+    {kOcioParamHelpLooks, false, false},
+    {kOcioParamHelpDisplays, false, false},
+    {kOcioParamContext, false, false},
     {0, false, false}
 };
 static bool
@@ -759,8 +749,8 @@ WriteNodePrivate::createReadNodeAndConnectGraph(const std::string& filename)
             readNode->replaceInput(input, 0);
             // sync the output colorspace of the reader from input colorspace of the writer
 
-            KnobIPtr outputWriteColorSpace = writeNode->getKnobByName(kOCIOParamOutputSpace);
-            KnobIPtr inputReadColorSpace = readNode->getKnobByName(kNatronReadNodeOCIOParamInputSpace);
+            KnobIPtr outputWriteColorSpace = writeNode->getKnobByName(kOcioParamOutputSpace);
+            KnobIPtr inputReadColorSpace = readNode->getKnobByName(kOcioParamInputSpace);
             if (inputReadColorSpace && outputWriteColorSpace) {
                 inputReadColorSpace->slaveTo(0, outputWriteColorSpace, 0);
             }

@@ -74,7 +74,7 @@
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/PluginMemory.h"
 #include "Engine/Project.h"
-#include "Engine/ProjectLoadReport.h" // kOcioParamConfigFile
+#include "Engine/OcioParamNames.h"
 #include "Engine/RenderStats.h"
 #include "Engine/RotoContext.h"
 #include "Engine/RotoDrawableItem.h"

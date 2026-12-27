@@ -52,6 +52,7 @@
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/OcioParamNames.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/Project.h"
 #include "Engine/ProjectLoadReport.h"
@@ -966,7 +967,7 @@ ProjectPrivate::hasOcioNodes() const
     _publicInterface->getNodes_recursive(nodes, true);
     for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
         // an OpenColorIO node: an OpenColorIO plug-in, or a reader or writer, has its own OCIO Config File
-        if ( !(*it)->getKnobByName("ocioConfigFile") ) {
+        if ( !(*it)->getKnobByName(kOcioParamConfigFile) ) {
             continue;
         }
         const KnobsVec& knobs = (*it)->getKnobs();
@@ -977,9 +978,10 @@ ProjectPrivate::hasOcioNodes() const
             const std::string& name = (*k)->getName();
             // OCIOLookTransform's lookChoice is a menu, the look of its Single Look mode (a modification is a menu
             // entry that is not the default)
-            const bool lookMenu = (name == "lookChoice");
-            const bool colorParam = ( AppManager::isOCIOParamName(name) && (name != "ocioConfigFile") ) ||
-                                    (name == "display") || (name == "view") || (name == "lookCombination");
+            const bool lookMenu = (name == kOcioParamLookChoice);
+            const bool colorParam = ( AppManager::isOCIOParamName(name) && (name != kOcioParamConfigFile) ) ||
+                                    (name == kOcioParamDisplay) || (name == kOcioParamView) ||
+                                    (name == kOcioParamLookCombination);
             if ( lookMenu ? (*k)->hasModifications() :
                  ( colorParam && dynamic_cast<KnobStringBase*>( k->get() ) && isOcioNameSetByProject(**it, *k) ) ) {
                 return true;

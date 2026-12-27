@@ -34,34 +34,20 @@
 #include "Engine/DocumentationPage.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/OcioParamNames.h"
 #include "Engine/Utils.h"
 
 NATRON_NAMESPACE_ENTER
 
 
-// those parameters should be ignored (they are always secret in Natron)
-#define kOCIOParamInputSpace "ocioInputSpace"
-#define kOCIOParamOutputSpace "ocioOutputSpace"
-
-// those parameters should not have their options in the help file if generating markdown,
-// because the options are dinamlically constructed at run-time from the OCIO config.
-#define kOCIOParamInputSpaceChoice "ocioInputSpaceIndex"
-#define kOCIOParamOutputSpaceChoice "ocioOutputSpaceIndex"
-
-#define kOCIODisplayPluginIdentifier "fr.inria.openfx.OCIODisplay"
-#define kOCIODisplayParamDisplay "display"
-#define kOCIODisplayParamDisplayChoice "displayIndex"
-#define kOCIODisplayParamView "view"
-#define kOCIODisplayParamViewChoice "viewIndex"
+// The OpenColorIO parameters of openfx-io (Engine/OcioParamNames.h): their string parameters (the names) are left out
+// of the documentation (they are always secret in Natron), and the options of their menus are not listed in markdown,
+// because they are built at run time from the OCIO configuration.
 
 // not yet implemented (see OCIOCDLTransform.cpp)
 //#define kOCIOCDLTransformPluginIdentifier "fr.inria.openfx.OCIOCDLTransform"
 //#define kOCIOCDLTransformParamCCCID "cccId"
 //#define kOCIOCDLTransformParamCCCIDChoice "cccIdIndex"
-
-#define kOCIOFileTransformPluginIdentifier "fr.inria.openfx.OCIOFileTransform"
-#define kOCIOFileTransformParamCCCID "cccId"
-#define kOCIOFileTransformParamCCCIDChoice "cccIdIndex"
 
 // genHTML: true for live HTML output for the internal web-server, false for markdown output
 QString
@@ -161,16 +147,16 @@ Node::makeDocumentation(bool genHTML) const
         // totally ignore the documentation for these parameters (which are always secret in Natron)
         if ( knobScriptName.startsWith( QString::fromUtf8("NatronOfxParam") ) ||
              knobScriptName == QString::fromUtf8("exportAsPyPlug") ||
-             knobScriptName == QString::fromUtf8(kOCIOParamInputSpace) ||
-             knobScriptName == QString::fromUtf8(kOCIOParamOutputSpace) ||
-             ( ( pluginID == QString::fromUtf8(kOCIODisplayPluginIdentifier) ) &&
-               ( knobScriptName == QString::fromUtf8(kOCIODisplayParamDisplay) ) ) ||
-             ( ( pluginID == QString::fromUtf8(kOCIODisplayPluginIdentifier) ) &&
-               ( knobScriptName == QString::fromUtf8(kOCIODisplayParamView) ) ) ||
+             knobScriptName == QString::fromUtf8(kOcioParamInputSpace) ||
+             knobScriptName == QString::fromUtf8(kOcioParamOutputSpace) ||
+             ( ( pluginID == QString::fromUtf8(kOcioDisplayPluginID) ) &&
+               ( knobScriptName == QString::fromUtf8(kOcioParamDisplay) ) ) ||
+             ( ( pluginID == QString::fromUtf8(kOcioDisplayPluginID) ) &&
+               ( knobScriptName == QString::fromUtf8(kOcioParamView) ) ) ||
              //( ( pluginID == QString::fromUtf8(kOCIOCDLTransformPluginIdentifier) ) &&
              //  ( knobScriptName == QString::fromUtf8(kOCIOCDLTransformParamCCCID) ) ) ||
-             ( ( pluginID == QString::fromUtf8(kOCIOFileTransformPluginIdentifier) ) &&
-               ( knobScriptName == QString::fromUtf8(kOCIOFileTransformParamCCCID) ) ) ||
+             ( ( pluginID == QString::fromUtf8(kOcioFileTransformPluginID) ) &&
+               ( knobScriptName == QString::fromUtf8(kOcioParamCccId) ) ) ||
              false ) {
             continue;
         }
@@ -229,16 +215,16 @@ Node::makeDocumentation(bool genHTML) const
                     // only add the list of entries and their help if this node should not be
                     // ignored (eg. OCIO colorspace knobs).
                     if ( isChoice &&
-                         (genHTML || !( knobScriptName == QString::fromUtf8(kOCIOParamInputSpaceChoice) ||
-                                        knobScriptName == QString::fromUtf8(kOCIOParamOutputSpaceChoice) ||
-                                        ( ( pluginID == QString::fromUtf8(kOCIODisplayPluginIdentifier) ) &&
-                                          ( knobScriptName == QString::fromUtf8(kOCIODisplayParamDisplayChoice) ) ) ||
-                                        ( ( pluginID == QString::fromUtf8(kOCIODisplayPluginIdentifier) ) &&
-                                          ( knobScriptName == QString::fromUtf8(kOCIODisplayParamViewChoice) ) ) ||
+                         (genHTML || !( knobScriptName == QString::fromUtf8(kOcioParamInputSpaceChoice) ||
+                                        knobScriptName == QString::fromUtf8(kOcioParamOutputSpaceChoice) ||
+                                        ( ( pluginID == QString::fromUtf8(kOcioDisplayPluginID) ) &&
+                                          ( knobScriptName == QString::fromUtf8(kOcioParamDisplayChoice) ) ) ||
+                                        ( ( pluginID == QString::fromUtf8(kOcioDisplayPluginID) ) &&
+                                          ( knobScriptName == QString::fromUtf8(kOcioParamViewChoice) ) ) ||
                                         //( ( pluginID == QString::fromUtf8(kOCIOCDLTransformPluginIdentifier) ) &&
                                         //   ( knobScriptName == QString::fromUtf8(kOCIOCDLTransformParamCCCIDChoice) ) ) ||
-                                        ( ( pluginID == QString::fromUtf8(kOCIOFileTransformPluginIdentifier) ) &&
-                                          ( knobScriptName == QString::fromUtf8(kOCIOFileTransformParamCCCIDChoice) ) ) ||
+                                        ( ( pluginID == QString::fromUtf8(kOcioFileTransformPluginID) ) &&
+                                          ( knobScriptName == QString::fromUtf8(kOcioParamCccIdChoice) ) ) ||
                                         ( ( pluginID == QString::fromUtf8("net.fxarena.openfx.Text") ) &&
                                           ( knobScriptName == QString::fromUtf8("name") ) ) || // font family from Text plugin
                                         ( ( pluginID == QString::fromUtf8("net.fxarena.openfx.Polaroid") ) &&

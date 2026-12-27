@@ -274,7 +274,7 @@ appendIfMissingOcioNames(const Node& node,
         param.label = str->getLabel();
         param.value = stringValue(str);
         all.push_back(param);
-        if (param.name == "display") {
+        if (param.name == kOcioParamDisplay) {
             found.display = param.value;
         }
         const bool isColorspace = i < kOcioColorspaceParamCount;
@@ -343,7 +343,7 @@ missingOcioNamesReport(const NodeCollection& project)
             const QString paramName = QString::fromUtf8( param.label.c_str() ) + QString::fromUtf8(" (") +
                                       QString::fromUtf8( param.name.c_str() ) + QLatin1Char(')');
             const QString value = QString::fromUtf8( param.value.c_str() );
-            if ( !node.noConfig && (param.name == "view") && !node.display.empty() ) {
+            if ( !node.noConfig && (param.name == kOcioParamView) && !node.display.empty() ) {
                 // OCIODisplay shows its view as text also when it is a view of the configuration but not of the
                 // display (OCIODisplayPlugin::viewCheck())
                 lines.push_back( QCoreApplication::translate("Project", "%1 (%2): %3 is \"%4\", which is not a view of display \"%5\" in the OpenColorIO configuration %6.")

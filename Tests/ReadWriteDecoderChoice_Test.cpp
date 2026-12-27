@@ -54,6 +54,7 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/OcioParamNames.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/ReadNode.h"
@@ -503,7 +504,7 @@ TEST(ReadWriteDecoderChoice, DecoderDefaultsAreKept)
             frameDefaults[i] = knob->getDefaultValue(0) + 7;
             knob->setDefaultValueWithoutApplying(frameDefaults[i], 0);
         }
-        KnobStringPtr colorspace = std::dynamic_pointer_cast<KnobString>( read->getKnobByName(kNatronReadNodeOCIOParamInputSpace) );
+        KnobStringPtr colorspace = std::dynamic_pointer_cast<KnobString>( read->getKnobByName(kOcioParamInputSpace) );
         ASSERT_TRUE(colorspace);
         const std::string colorspaceDefault = colorspace->getDefaultValue(0) + "_default";
         colorspace->setDefaultValueWithoutApplying(colorspaceDefault, 0);
@@ -521,7 +522,7 @@ TEST(ReadWriteDecoderChoice, DecoderDefaultsAreKept)
             ASSERT_TRUE(knob) << frameNames[i];
             EXPECT_EQ( frameDefaults[i], knob->getDefaultValue(0) ) << frameNames[i];
         }
-        colorspace = std::dynamic_pointer_cast<KnobString>( read->getKnobByName(kNatronReadNodeOCIOParamInputSpace) );
+        colorspace = std::dynamic_pointer_cast<KnobString>( read->getKnobByName(kOcioParamInputSpace) );
         ASSERT_TRUE(colorspace);
         EXPECT_EQ( colorspaceDefault, colorspace->getDefaultValue(0) );
     }
