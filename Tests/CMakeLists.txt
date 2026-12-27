@@ -905,6 +905,10 @@ set_property(TEST headless.pyplug_rebound_app headless.unsaved_project_path head
     headless.table_value_malformed
     APPEND PROPERTY ENVIRONMENT
     "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
+# the test plug-ins (Tests/OfxTestPlugin), which it needs instead of openfx-misc: they replace the user's
+# OFX_PLUGIN_PATH, since it needs nothing else
+set_property(TEST headless.callback_names_only
+    APPEND PROPERTY ENVIRONMENT "OFX_PLUGIN_PATH=${NATRON_TESTS_OFX_PLUGIN_DIR}")
 # the same, with a built-in OCIO config, which has no folder: the project's own [OCIO] path is saved
 add_test(NAME headless.project_relative_paths_builtin_ocio COMMAND NatronRenderer --no-settings
     --cache-dir "${CMAKE_CURRENT_BINARY_DIR}/headless-tests-cache/project_relative_paths_builtin_ocio"
