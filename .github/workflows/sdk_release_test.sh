@@ -173,6 +173,45 @@ natron-sdk-linux-x86_64-1111.tar.zst
 natron-sdk-linux-x86_64-1111.tar.zst.sha256" "$(deleted linux-sdk natron-sdk-linux-x86_64- | LC_ALL=C sort)"
 check "sources: with the zips' version ERE too" "natron_package_repo-20260920-1" \
     "$(run find -u "$VERSION" windows-mingw-package-repo natron_package_repo- | cut -d' ' -f2)"
+# 6c. prune -S: the archives without their SOURCES.txt, whatever their age and however few (the
+# newest included), except -k; an archive with its SOURCES.txt stays, however old
+assets <<'EOF2'
+2026-09-01T00:00:00Z natron-sdk-linux-x86_64-1111.tar.zst +
+2026-09-01T00:00:10Z natron-sdk-linux-x86_64-1111.SOURCES.txt +
+2026-11-29T00:00:00Z natron-sdk-linux-x86_64-2222.tar.zst +
+2026-11-29T00:00:00Z natron-sdk-linux-aarch64-2222.tar.zst +
+2026-09-20T00:00:00Z natron_package_repo-20260920-1.zip +
+2026-09-21T00:00:00Z natron_package_repo-20260921-1.zip +
+2026-09-21T00:00:10Z natron_package_repo-20260921-1.SOURCES.txt +
+2026-09-22T00:00:00Z natron_package_repo-clangarm64-20260922-1.zip +
+EOF2
+check "prune -S: every archive without its SOURCES.txt, the newest included" "natron-sdk-linux-aarch64-2222.tar.zst
+natron-sdk-linux-aarch64-2222.tar.zst.sha256
+natron-sdk-linux-x86_64-2222.tar.zst
+natron-sdk-linux-x86_64-2222.tar.zst.sha256" "$(deleted -S -x -k none linux-sdk natron-sdk-linux-x86_64- natron-sdk-linux-aarch64-)"
+check "prune -S: -k keeps one" "natron-sdk-linux-aarch64-2222.tar.zst
+natron-sdk-linux-aarch64-2222.tar.zst.sha256" \
+    "$(deleted -S -x -k natron-sdk-linux-x86_64-2222 linux-sdk natron-sdk-linux-x86_64- natron-sdk-linux-aarch64-)"
+check "prune -S: the zips, by their version ERE" "natron_package_repo-20260920-1.zip
+natron_package_repo-20260920-1.zip.sha256
+natron_package_repo-clangarm64-20260922-1.zip
+natron_package_repo-clangarm64-20260922-1.zip.sha256" \
+    "$(deleted -S -x -k none -u "$VERSION" windows-mingw-package-repo natron_package_repo- natron_package_repo-clangarm64-)"
+# (prune -n -S -x: deleted() passes -n, so the dry runs below call prune itself, with a gh that fails)
+mkdir -p "$tmp/nogh"; printf '#!/bin/sh\necho "gh $*" >> "%s"\nexit 1\n' "$tmp/gh-calls" > "$tmp/nogh/gh"; chmod +x "$tmp/nogh/gh"
+: > "$tmp/gh-calls"
+check "prune -S without -x deletes nothing" "would delete asset natron-sdk-linux-x86_64-2222.tar.zst.sha256
+0" "$(awk '/would delete/ { print; exit }' <<< "$(PATH="$tmp/nogh:$PATH" run prune -S linux-sdk natron-sdk-linux-x86_64-)"; grep -c . "$tmp/gh-calls")"
+check "prune -S without -x says it lists, not deletes" "linux-sdk: listing (dry run) the archives without a SOURCES.txt, of: natron-sdk-linux-x86_64-" \
+    "$(PATH="$tmp/nogh:$PATH" run prune -S linux-sdk natron-sdk-linux-x86_64- | head -n 1)"
+s=0; PATH="$tmp/nogh:$PATH" run prune -S -x linux-sdk natron-sdk-linux-x86_64- > /dev/null 2>&1 || s=$?
+check "prune -S -x without -k refuses, nothing deleted" "2 0" "$s $(grep -c . "$tmp/gh-calls")"
+s=0; PATH="$tmp/nogh:$PATH" run prune -x linux-sdk natron-sdk-linux-x86_64- > /dev/null 2>&1 || s=$?
+check "prune -x without -S refuses" "2 0" "$s $(grep -c . "$tmp/gh-calls")"
+check "prune -S -x deletes with gh" "gh release delete-asset linux-sdk natron-sdk-linux-x86_64-2222.tar.zst.sha256 -y" \
+    "$(PATH="$tmp/nogh:$PATH" run prune -S -x -k other linux-sdk natron-sdk-linux-x86_64- > /dev/null 2>&1; head -1 "$tmp/gh-calls")"
+check "prune -S: the plan says why each archive stays" "keep 2026-09-21T00:00:10Z natron_package_repo-20260921-1 (has its SOURCES.txt)" \
+    "$(run prune -n -S -u "$VERSION" windows-mingw-package-repo natron_package_repo- | grep '^keep')"
 # 7. an empty release
 : > "$SDK_RELEASE_ASSETS"
 check "empty release: nothing to delete" "" "$(deleted linux-sdk natron-sdk-linux-x86_64-)"

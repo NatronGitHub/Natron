@@ -40,7 +40,8 @@ name: Linux SDK
 #   old or one of the two newest of its arch and flavour (until the next change of the pins), so a
 #   plug-in repository bumps its Natron pin whenever RB-2.6 changes its SDK pins. :latest waits
 #   for every archive of the publish, of both flavours: when one fails, it moves once that job is
-#   re-run. The SDK images in the registry are never deleted, only the stage images.
+#   re-run. The SDK images in the registry are never deleted, only the stage images (and, by hand,
+#   the images without the directions to their source: linux_sdk.sh delete-unsourced).
 on:
   workflow_dispatch:
     inputs:
