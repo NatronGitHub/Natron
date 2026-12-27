@@ -1057,6 +1057,35 @@ the order is:
   ``mustQuitMutex`` and ``abortRequestedMutex``
   (``GenericSchedulerThread.cpp``).
 
+.. _maint-mutex-types:
+
+Mutex types
+~~~~~~~~~~~
+
+Engine code uses ``RecursiveMutex`` (``Engine/Mutex.h``) instead of
+``std::recursive_mutex``, and ``SharedMutex`` (``Engine/SharedMutex.h``)
+instead of ``std::shared_mutex``; they lock with the same ``std::lock_guard``,
+``std::unique_lock`` and ``std::shared_lock`` as the standard types. Both
+matter for the Windows builds made with GCC (MSYS2 UCRT64), whose libstdc++
+builds these types on winpthreads:
+
+- ``std::recursive_mutex`` is initialized statically there and never
+  destroyed, so each one that was locked leaks a heap block and a Windows
+  handle when its object is destroyed, and knobs and curves, which have one
+  each, are created and destroyed by the thousand. ``RecursiveMutex`` destroys
+  the native mutex.
+- ``std::shared_mutex`` is a winpthreads read/write lock, which older
+  winpthreads could fail to lock when two threads locked it for the first
+  time at once, and which is never destroyed either. ``SharedMutex`` is a
+  Windows slim reader/writer lock (``SRWLOCK``) on every Windows build (the
+  GCC, Clang and Microsoft compilers alike; Microsoft's ``std::shared_mutex``
+  is one too), and ``std::shared_mutex`` on the other systems.
+
+``std::mutex`` is fine everywhere: libstdc++ on MinGW initializes and
+destroys it. Qt's locks (``QMutex``, ``QRecursiveMutex``, ``QReadWriteLock``)
+are fine too. The two headers give the details; ``Tests/Mutex_Test.cpp`` and
+``Tests/SharedMutex_Test.cpp`` test the two types.
+
 .. _maint-gil:
 
 Threads and the GIL
@@ -1211,6 +1240,9 @@ the rule of this chapter that it breaks.
 - **A long loop that ignores aborts.** Render code that loops without
   checking ``aborted()`` keeps the renders that the user cancelled alive
   (see :ref:`maint-aborts`).
+- **A ``std::recursive_mutex`` or ``std::shared_mutex`` member.** On the
+  Windows GCC builds, it leaks a handle per object, or may fail to lock: use
+  ``RecursiveMutex`` or ``SharedMutex`` (see :ref:`maint-mutex-types`).
 - **An effect destroyed on a render thread.** The last reference to an
   effect may drop on any thread, for example in a tile that ends after its
   node was deleted. A new effect is owned with ``GPUContextPool::EffectDeleter``
