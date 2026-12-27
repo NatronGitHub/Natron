@@ -280,7 +280,9 @@ pin|check)
     root=$(cd "$(dirname "$0")/../.." && pwd)
     doc="https://natron.readthedocs.io/en/rb-2.6/maintainers/github-builds.html#the-macos-sdk"
     if [ "$cmd" = pin ]; then
-        # (SDK_PINS: another pin file, for macos_sdk_test.sh)
+        # (SDK_PINS: another pin file, for macos_sdk_test.sh). linux_sdk.sh parses the pins the
+        # same way (a copy, so that the plug-in repositories check out one script here):
+        # linux_sdk_test.sh compares the two.
         b=$(branch)
         p=macos$FTAG-$arch
         line=$(awk -v b="$b" -v p="$p" '$1 == b && $2 == p {print $3, $4}' "${SDK_PINS:-$root/tools/sdk-pins.txt}")

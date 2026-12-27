@@ -157,7 +157,9 @@ branch)
 pin|check)
     arch=${1:-}; arch_ok "$arch"
     if [ "$cmd" = pin ]; then
-        # (SDK_PINS: another pin file, for linux_sdk_test.sh)
+        # (SDK_PINS: another pin file, for linux_sdk_test.sh). macos_sdk.sh parses the pins the
+        # same way (a copy, so that the plug-in repositories check out one script there):
+        # linux_sdk_test.sh compares the two.
         any=${2:-}
         [ -z "$any" ] || [ "$any" = any ] || { echo "linux_sdk.sh pin: the second argument is any, not $any" >&2; exit 2; }
         b=$(branch)

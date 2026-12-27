@@ -343,11 +343,13 @@ weekly workflow keeps its list in an issue.
        ./check.sh
 
    ``check.sh`` compares the overlay ports that are installed (all of them
-   with ``--all``) with their upstream MacPorts counterparts, by content. It
-   lists the ports whose upstream Portfile no longer matches
+   with ``--all``) with their upstream MacPorts counterparts, by content,
+   with the rules of ``tools/check_overlays.py``, which it runs on this ports
+   tree. It lists the ports whose upstream Portfile no longer matches
    ``Portfile.orig``, with the command to reintegrate them; the ``files/``
-   entries that upstream added or changed; the ``files/`` entries that no
-   Portfile uses; and whether ``/opt/MacPorts-Natron`` needs a ``./sync.sh``.
+   entries that upstream added or changed; the pinned ports, and those that
+   upstream caught up with; the ``files/`` entries that no Portfile uses; and
+   whether ``/opt/MacPorts-Natron`` needs a ``./sync.sh``.
 
 #. **Reintegrate each listed port.** The usual commands are the ones
    ``check.sh`` prints; spelled out, with ``P`` the port directory::

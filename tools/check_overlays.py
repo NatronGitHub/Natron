@@ -31,10 +31,10 @@ read, the tree's PKGBUILDs are used, and that needs action too.
   package of its _realname; a PKGBUILD that says "Keep pkgver equal to MSYS2's" (libheif-lgpl,
   libtiff-lgpl) needs action when MSYS2's is newer.
 
-Its twin, tools/MacPorts/check.sh, applies the same MacPorts rules to the selfupdate ports tree,
-with what needs the local MacPorts install (installed ports only, unused files/, the qt5 archive
-subports, /opt/MacPorts-Natron) and the commands to reintegrate: a rule change here goes there
-too.
+tools/MacPorts/check.sh applies these MacPorts rules to the ports tree that `port selfupdate`
+keeps (--macports-tree, with the commands to reintegrate), and adds the checks that need the local
+MacPorts install (installed ports only, unused files/, the qt5 archive subports,
+/opt/MacPorts-Natron).
 
 Components that the VFX Reference Platform lists are capped (VFX_CAPS). Ours past the cap needs
 action. Upstream past the cap is only a note on MacPorts (the overlay keeps its version, or is
@@ -42,10 +42,14 @@ pinned, and only backports upstream's fixes), but needs action on MSYS2, whose n
 would replace ours.
 
 Usage: check_overlays.py [--upstream DIR] [--checklist FILE]
+       check_overlays.py --macports-tree DIR [--port CATEGORY/PORT]...
   --upstream DIR    keep the clones in DIR (reused as they are on the next run: delete DIR to
                     fetch upstream again); default: a temporary directory, deleted at the end
   --checklist FILE  also write the items that need action as a Markdown checklist (the body of
                     the "Overlay upgrades" issue, see .github/workflows/overlay_check.yml)
+  --macports-tree DIR  check only the MacPorts overlay, against the ports tree DIR (no clone),
+                    and print one line per finding, with the commands that reintegrate upstream's
+                    changes (relative to tools/MacPorts); --port: only those overlay ports
 The report goes to stdout. Exit status: 0 if nothing needs action, 1 if something does, 2 on
 any error (a clone failed, an unexpected exception): then the report is incomplete.
 """
@@ -60,6 +64,7 @@ import http.client
 import io
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -114,6 +119,7 @@ class Finding:
     actions: list[str] = dataclasses.field(default_factory=list)  # what needs doing
     notes: list[str] = dataclasses.field(default_factory=list)  # information only
     published: dict[str, str] = dataclasses.field(default_factory=dict)  # MSYS2: env: version
+    commands: list[str] = dataclasses.field(default_factory=list)  # MacPorts: how to act
 
     @property
     def action(self) -> bool:
@@ -309,6 +315,27 @@ def portfile_version(path: pathlib.Path) -> tuple[str, int] | None:
     return safe_version(version), revision
 
 
+def port_info_version(port_dir: pathlib.Path) -> tuple[str, int] | None:
+    """The (version, revision) of the port in `port_dir`, as MacPorts evaluates its Portfile.
+
+    `port -q -D DIR info --line --version --revision` runs the Portfile's Tcl, so it gets the
+    versions that a static read can't (a version set by a procedure, or in a branch that isn't
+    the first one). Returns None without MacPorts (`port` not on PATH) or if `port` fails.
+    """
+    port = shutil.which('port')
+    if not port:
+        return None
+    try:
+        words = subprocess.run([port, '-q', '-D', str(port_dir), 'info', '--line', '--version',
+                                '--revision'], capture_output=True, text=True, timeout=300,
+                               check=True).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if not words:
+        return None
+    return words[0], int(words[1]) if len(words) > 1 and words[1].isdigit() else 0
+
+
 def _format_vr(vr: tuple[str, int] | None) -> str:
     return f'{vr[0]}_{vr[1]}' if vr else '?'
 
@@ -344,8 +371,12 @@ def summarize_diff(old: pathlib.Path, new: pathlib.Path) -> str:
     return f'{changed} changed lines, none of them a version or revision'
 
 
-def compare_files(ours: pathlib.Path, upstream: pathlib.Path, skip: set[str]) -> list[str]:
-    """Lists the upstream files (but `skip` and dot files) that ours lacks or has otherwise."""
+def differing_files(ours: pathlib.Path, upstream: pathlib.Path,
+                    skip: set[str]) -> list[tuple[pathlib.Path, str]]:
+    """The upstream files (but `skip` and dot files) that ours lacks or has otherwise.
+
+    Each is (its path relative to upstream, 'missing' or 'differs').
+    """
     problems = []
     if not upstream.is_dir():
         return problems
@@ -355,10 +386,15 @@ def compare_files(ours: pathlib.Path, upstream: pathlib.Path, skip: set[str]) ->
             continue
         mine = ours / rel
         if not mine.is_file():
-            problems.append(f'{quote(str(rel))} missing')
+            problems.append((rel, 'missing'))
         elif not filecmp.cmp(mine, path, shallow=False):
-            problems.append(f'{quote(str(rel))} differs')
+            problems.append((rel, 'differs'))
     return problems
+
+
+def compare_files(ours: pathlib.Path, upstream: pathlib.Path, skip: set[str]) -> list[str]:
+    """Lists the upstream files (but `skip` and dot files) that ours lacks or has otherwise."""
+    return [f'{quote(str(rel))} {state}' for rel, state in differing_files(ours, upstream, skip)]
 
 
 def git(*args: str, cwd: pathlib.Path | None = None) -> str:
@@ -389,19 +425,35 @@ def capped(name: str) -> tuple[str, str] | None:
     return None
 
 
-def check_macports(upstream: pathlib.Path) -> list[Finding]:
-    """Compares each MacPorts overlay port with upstream's."""
+def check_macports(upstream: pathlib.Path, ports: list[str] | None = None,
+                   evaluate: bool = False) -> list[Finding]:
+    """Compares each MacPorts overlay port (or each of `ports`) with upstream's.
+
+    `upstream` is a sparse clone of macports-ports, or a whole ports tree (the one that
+    `port selfupdate` keeps, for tools/MacPorts/check.sh). Each finding also has the commands
+    that reintegrate upstream's changes, relative to tools/MacPorts. With `evaluate` (a machine
+    with MacPorts), the versions are MacPorts' own (port_info_version), else, and where `port`
+    fails, read from the Portfiles (portfile_version).
+    """
     findings = []
-    # every category/port of upstream, by port name (the clone has all trees, only some blobs)
+    # every category/port of upstream, by port name (a clone has all trees, only some blobs)
     by_name = {}
-    for path in git('ls-tree', '-r', '-d', '--name-only', 'HEAD', cwd=upstream).split():
+    if (upstream / '.git').exists():
+        paths = git('ls-tree', '-r', '-d', '--name-only', 'HEAD', cwd=upstream).split()
+    else:
+        paths = [str(d.relative_to(upstream)) for d in upstream.glob('*/*') if d.is_dir()]
+    for path in paths:
         parts = path.split('/')
         if len(parts) == 2 and not parts[0].startswith(('_', '.')):
             by_name.setdefault(parts[1].lower(), []).append(path)
-    for port in macports_ports():
+    for port in (macports_ports() if ports is None else ports):
         ours_dir, up_dir = MACPORTS_DIR / port, upstream / port
-        ours_vr = portfile_version(ours_dir / 'Portfile')
-        up_vr = portfile_version(up_dir / 'Portfile') if (up_dir / 'Portfile').is_file() else None
+        ours_vr = ((evaluate and port_info_version(ours_dir)) or
+                   portfile_version(ours_dir / 'Portfile'))
+        up_vr = None
+        if (up_dir / 'Portfile').is_file():
+            up_vr = ((evaluate and port_info_version(up_dir)) or
+                     portfile_version(up_dir / 'Portfile'))
         finding = Finding(f'MacPorts {port}', 'overlay', _format_vr(ours_vr), _format_vr(up_vr))
         findings.append(finding)
         orig = ours_dir / 'Portfile.orig'
@@ -413,6 +465,8 @@ def check_macports(upstream: pathlib.Path) -> list[Finding]:
                 finding.upstream = ', '.join(quote(path) for path in elsewhere)
                 finding.actions.append('upstream now has a port of this name: compare, then drop '
                                        'ours or add a Portfile.orig')
+                finding.commands += [f'diff -u {upstream / path}/Portfile {port}/Portfile'
+                                     for path in elsewhere]
             else:
                 finding.upstream = 'none'
             continue
@@ -421,17 +475,25 @@ def check_macports(upstream: pathlib.Path) -> list[Finding]:
             finding.actions.append('upstream removed or moved the port')
             continue
         changes = []
-        if not filecmp.cmp(orig, up_dir / 'Portfile', shallow=False):
+        portfile_changed = not filecmp.cmp(orig, up_dir / 'Portfile', shallow=False)
+        if portfile_changed:
             changes.append('Portfile: ' + summarize_diff(orig, up_dir / 'Portfile'))
-        files = compare_files(ours_dir, up_dir, {'Portfile'})
+        files = differing_files(ours_dir, up_dir, {'Portfile'})
         if files:
-            changes.append('files/: ' + ', '.join(files))
+            changes.append('files/: ' + ', '.join(f'{quote(str(rel))} {state}'
+                                                  for rel, state in files))
         cap = capped(finding.name)
         past_cap = cap is not None and exceeds_cap(finding.upstream, cap[1])
+        up_portfile = up_dir / 'Portfile'
         if pinned.is_file():
             finding.kind = 'pinned'
-            kind = (pinned.read_text(encoding='utf-8').splitlines() or [''])[0].strip()
-            finding.notes.append(f'pinned {kind}')
+            pin = pinned.read_text(encoding='utf-8').splitlines() + ['', '']
+            kind, reason = pin[0].strip(), pin[1].strip()
+            # (the second line: why, and when to unpin)
+            finding.notes.append(f'pinned {kind}' + (f' ({reason})' if reason else ''))
+            if kind not in ('ahead', 'older'):
+                finding.actions.append(f"PINNED: the first line must be 'ahead' or 'older', not "
+                                       f"{quote(kind)}")
             if kind == 'ahead' and ours_vr and macports_vercmp(up_vr, ours_vr) >= 0:
                 if past_cap:
                     finding.notes.append("upstream caught up but is past the cap: don't unpin, "
@@ -443,8 +505,20 @@ def check_macports(upstream: pathlib.Path) -> list[Finding]:
                 finding.actions.append('upstream changed: refresh Portfile.orig and '
                                        'Portfile.patch, keep the Portfile (rev-bump it if upstream '
                                        'did): ' + '; '.join(changes))
+                if portfile_changed:
+                    finding.commands.append(f'cp {up_portfile} {port}/Portfile.orig; (cd {port} '
+                                            '&& diff -u Portfile.orig Portfile > Portfile.patch)')
         elif changes:
             finding.actions.append('stale, reintegrate: ' + '; '.join(changes))
+            if portfile_changed and (ours_dir / 'Portfile.patch').is_file():
+                finding.commands.append(f'cp {up_portfile} {port}/Portfile.orig; cp {up_portfile} '
+                                        f'{port}/Portfile; (cd {port} && patch < Portfile.patch)')
+            elif portfile_changed:
+                finding.commands.append(f'cp {up_portfile} {port}/Portfile.orig   # no '
+                                        f'Portfile.patch: merge the upstream changes into '
+                                        f'{port}/Portfile by hand')
+        for rel, _ in files:
+            finding.commands.append(f'mkdir -p {port}/{rel.parent}; cp {up_dir / rel} {port}/{rel}')
         if past_cap:
             # the overlay always wins in MacPorts: upstream's version is never installed
             finding.notes.append(f'upstream is past the {cap[0]} cap ({cap[1]}.x, '
@@ -664,15 +738,15 @@ def report(findings: list[Finding], heads: dict[str, str], published_errors: lis
         header = ['Package', 'Kind'] + columns + ['Status']
         out += [f'## {title}', '', legend, '', '| ' + ' | '.join(header) + ' |',
                 '|' + '---|' * len(header)]
-        for f in findings:
-            if not f.name.startswith(platform + ' '):
+        for finding in findings:
+            if not finding.name.startswith(platform + ' '):
                 continue
-            status = '; '.join([f'**{a}**' for a in f.actions] + f.notes) or 'ok'
-            versions = [f.ours, f.upstream]
+            status = '; '.join([f'**{a}**' for a in finding.actions] + finding.notes) or 'ok'
+            versions = [finding.ours, finding.upstream]
             if platform == 'MSYS2':
-                versions.insert(1, ', '.join(f'{env} {v}' for env, v in f.published.items())
+                versions.insert(1, ', '.join(f'{env} {v}' for env, v in finding.published.items())
                                 or '-')
-            cells = [f.name.split(' ', 1)[1], f.kind] + versions + [status]
+            cells = [finding.name.split(' ', 1)[1], finding.kind] + versions + [status]
             out.append('| ' + ' | '.join(c.replace('|', '\\|') for c in cells) + ' |')
         out.append('')
     out += ['## Needs action', '', checklist(findings) or 'Nothing.', '']
@@ -682,18 +756,48 @@ def report(findings: list[Finding], heads: dict[str, str], published_errors: lis
 def checklist(findings: list[Finding]) -> str:
     """The items that need action, as a Markdown checklist, with the versions of the tables."""
     lines = []
-    for f in findings:
-        if not f.action:
+    for finding in findings:
+        if not finding.action:
             continue
-        if f.name == PUBLISHED_FINDING:
+        if finding.name == PUBLISHED_FINDING:
             versions = ''
-        elif f.name.startswith('MSYS2 '):
-            published = ''.join(f', published {env} {v}' for env, v in f.published.items())
-            versions = f' (ours {f.ours}{published}, MSYS2 {f.upstream})'
+        elif finding.name.startswith('MSYS2 '):
+            published = ''.join(f', published {env} {v}' for env, v in finding.published.items())
+            versions = f' (ours {finding.ours}{published}, MSYS2 {finding.upstream})'
         else:
-            versions = f' (ours {f.ours}, upstream {f.upstream})'
-        lines.append(f'- [ ] {f.name}{versions}: {"; ".join(f.actions + f.notes)}')
+            versions = f' (ours {finding.ours}, upstream {finding.upstream})'
+        lines.append(f'- [ ] {finding.name}{versions}: '
+                     f'{"; ".join(finding.actions + finding.notes)}')
     return '\n'.join(lines)
+
+
+def macports_lines(findings: list[Finding]) -> str:
+    """The MacPorts findings for tools/MacPorts/check.sh: one line each, then its commands."""
+    lines = []
+    for finding in findings:
+        port = finding.name.split(' ', 1)[1]
+        if finding.action:
+            lines.append(f'{port} needs action (ours {finding.ours}, upstream {finding.upstream}): '
+                         f'{"; ".join(finding.actions + finding.notes)}')
+            lines += [f'$ {command}' for command in finding.commands]
+        elif finding.notes:
+            lines.append(f'note: {port} (ours {finding.ours}, upstream {finding.upstream}): '
+                         f'{"; ".join(finding.notes)}')
+    return '\n'.join(lines)
+
+
+def run_macports_tree(tree: pathlib.Path, ports: list[str] | None) -> int:
+    """Checks the MacPorts overlay against a ports tree; returns 0 or 1 (see main)."""
+    if not tree.is_dir():
+        raise FileNotFoundError(f'no ports tree at {tree}')
+    unknown = [p for p in ports or [] if not (MACPORTS_DIR / p / 'Portfile').is_file()]
+    if unknown:
+        raise ValueError(f'not overlay ports: {", ".join(unknown)}')
+    findings = check_macports(tree, ports, evaluate=True)
+    text = macports_lines(findings)
+    if text:
+        print(text)
+    return 1 if any(finding.action for finding in findings) else 0
 
 
 def run(upstream: pathlib.Path | None, checklist_path: pathlib.Path | None) -> int:
@@ -718,7 +822,7 @@ def run(upstream: pathlib.Path | None, checklist_path: pathlib.Path | None) -> i
     print(report(findings, heads, published_errors))
     if checklist_path:
         checklist_path.write_text(checklist(findings) + '\n', encoding='utf-8')
-    return 1 if any(f.action for f in findings) else 0
+    return 1 if any(finding.action for finding in findings) else 0
 
 
 def main() -> int:
@@ -728,8 +832,16 @@ def main() -> int:
                         help='directory for the upstream clones (kept and reused)')
     parser.add_argument('--checklist', type=pathlib.Path,
                         help='also write the items that need action to this file')
+    parser.add_argument('--macports-tree', type=pathlib.Path,
+                        help='check only the MacPorts overlay, against this ports tree')
+    parser.add_argument('--port', action='append',
+                        help='with --macports-tree: only this overlay port (category/port)')
     args = parser.parse_args()
+    if args.port and not args.macports_tree:
+        parser.error('--port needs --macports-tree')
     try:
+        if args.macports_tree:
+            return run_macports_tree(args.macports_tree, args.port)
         return run(args.upstream, args.checklist)
     except subprocess.CalledProcessError as e:
         print(f'Error: {" ".join(e.cmd)} failed:\n{e.stderr}', file=sys.stderr)

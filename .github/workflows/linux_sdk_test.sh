@@ -2,7 +2,8 @@
 # Unit test of linux_sdk.sh without GitHub: pin (missing, duplicate, malformed, stale and current
 # pins, another branch's, and any), branch, check, image, tag, docker-arch, delete-stages (stub
 # gh and curl, with fixtures in the format of the GitHub and registry APIs) and the flavours (keys,
-# platforms, ids, tags, pins). Run it after changing linux_sdk.sh:
+# platforms, ids, tags, pins), and that macos_sdk.sh parses the pin file as it does (pin, branch).
+# Run it after changing linux_sdk.sh, or the pin parsing of macos_sdk.sh:
 # .github/workflows/linux_sdk_test.sh
 set -euo pipefail
 
@@ -320,6 +321,47 @@ check "key: a qt5 patch changes the qt5 key, not the qt6 one" "$key6 changed" \
 c=$(fake_commit tools/jenkins/include/scripts/pkg/test.sh)
 check "key: a shared file changes both keys" "changed changed" \
     "$([ "$("$script" key "$c")" != "$key" ] && echo changed) $([ "$(SDK_FLAVOUR=qt6 "$script" key "$c")" != "$key6" ] && echo changed)"
+
+# linux_sdk.sh and macos_sdk.sh each parse tools/sdk-pins.txt (pin, branch): two copies, so that
+# the plug-in repositories' jobs check out one script. They must choose the same line, and fail on
+# the same pin files: the same pin file for both, with the Linux platform and id of each line
+# turned into macOS's (aarch64 is arm64 there), gives the same status and the same "ID SUM" with
+# the same rewriting. "any": the definition keys differ, and only the parsing is compared.
+mac=$(dirname "$script")/macos_sdk.sh
+to_mac() { sed -e 's/natron-sdk-linux/natron-sdk-macos/g' -e 's/ linux\(-qt6\)*-/ macos\1-/g' -e 's/aarch64/arm64/g'; }
+both_pin() { # NAME [ENV ARGUMENTS...]: compare the two scripts' "pin aarch64 any" on $SDK_PINS
+    local name=$1 l m; shift
+    to_mac < "$SDK_PINS" > "$tmp/mac-pins"
+    l=$(env "$@" "$script" pin aarch64 any 2> /dev/null; echo "status $?")
+    m=$(env "$@" SDK_PINS="$tmp/mac-pins" "$mac" pin arm64 any 2> /dev/null; echo "status $?")
+    check "pin parsing, Linux and macOS: $name" "$(to_mac <<< "$l")" "$m"
+}
+id5=natron-sdk-linux-aarch64-$key-20261214-1
+: > "$SDK_PINS"; both_pin "no line"
+echo "RB-2.6 linux-aarch64 $id5 $digest" > "$SDK_PINS"; both_pin "the line of the branch"
+printf '%s\n' "RB-2.7 linux-aarch64 $id5 $digest" "RB-2.6 linux-x86_64 $id5 $digest" "RB-2.6 linux-aarch64 $id $digest" > "$SDK_PINS"
+both_pin "another branch's and another arch's lines first"
+both_pin "SDK_BRANCH RB-2.7" SDK_BRANCH=RB-2.7
+both_pin "a branch without a line" SDK_BRANCH=RB-2.8
+both_pin "SDK_BRANCH not a release branch" SDK_BRANCH=master
+printf '%s\n' "RB-2.6 linux-aarch64 $id $digest" "RB-2.6 linux-aarch64 $id5 $digest" > "$SDK_PINS"; both_pin "two lines"
+echo "RB-2.6 linux-aarch64 $id sha256:$digest" > "$SDK_PINS"; both_pin "a digest with its sha256: prefix"
+echo "RB-2.6 linux-aarch64 $id" > "$SDK_PINS"; both_pin "no digest"
+echo "RB-2.6 linux-aarch64 natron-sdk-linux-aarch64-$key $digest" > "$SDK_PINS"; both_pin "an id without date and run"
+echo "RB-2.6 linux-aarch64 natron-sdk-linux-x86_64-$key-20261214-1 $digest" > "$SDK_PINS"; both_pin "the id of another arch"
+printf '%s\n' "RB-2.6 linux-qt6-aarch64 $id6 $digest" "RB-2.6 linux-aarch64 $id5 $digest" > "$SDK_PINS"
+both_pin "qt5 ignores the qt6 line"
+both_pin "qt6 takes its own line" SDK_FLAVOUR=qt6
+echo "RB-2.6 linux-qt6-aarch64 $id5 $digest" > "$SDK_PINS"; both_pin "a qt5 id on the qt6 line" SDK_FLAVOUR=qt6
+# without SDK_BRANCH: the branch of the run (or of Global/Macros.h), and the flavour's branch
+printf '%s\n' "RB-2.6 linux-aarch64 $id5 $digest" "RB-2.7 linux-qt6-aarch64 $id6 $digest" "RB-2.7 linux-aarch64 $id $digest" > "$SDK_PINS"
+for vars in "GITHUB_REF_NAME=RB-2.6" "GITHUB_REF_NAME=RB-2.7" "GITHUB_BASE_REF=RB-2.7" "GITHUB_REF_NAME=RB-2.6 SDK_FLAVOUR=qt6" "GITHUB_REF_NAME=RB-2.7 SDK_FLAVOUR=qt5"; do
+    # shellcheck disable=SC2086 # one word per variable
+    both_pin "$vars, no SDK_BRANCH" -u SDK_BRANCH -u SDK_FLAVOUR $vars
+    # shellcheck disable=SC2086
+    check "branch, Linux and macOS: $vars" "$(env -u SDK_BRANCH -u SDK_FLAVOUR $vars "$script" branch 2>&1)" \
+        "$(env -u SDK_BRANCH -u SDK_FLAVOUR $vars "$mac" branch 2>&1)"
+done
 
 if [ "$failed" = 0 ]; then echo "all passed"; else echo "some failed"; fi
 exit "$failed"

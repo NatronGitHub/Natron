@@ -279,7 +279,7 @@ class CheckMacPortsTest(unittest.TestCase):
         self.assertTrue(self.findings['cat/pinrev'].action)  # an upstream revision bump
         self.assertIn('refresh Portfile.orig', self.findings['cat/pinrev'].status)
         self.assertFalse(self.findings['cat/pinok'].action)
-        self.assertEqual(self.findings['cat/pinok'].status, 'pinned ahead')
+        self.assertEqual(self.findings['cat/pinok'].status, 'pinned ahead (why)')
 
     def test_natron_only(self):
         self.assertTrue(self.findings['cat/appeared'].action)
@@ -293,6 +293,90 @@ class CheckMacPortsTest(unittest.TestCase):
         self.assertIn('past the OpenColorIO cap', ocio.status)
         tbb = self.findings['devel/onetbb']
         self.assertEqual(tbb.actions, ['ours is past the oneTBB cap (2023.x, CY2027)'])
+
+
+class MacPortsTreeTest(unittest.TestCase):
+    """--macports-tree (tools/MacPorts/check.sh): a plain ports tree, the commands, --port."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.overlay = pathlib.Path(self.tmp.name) / 'overlay'
+        self.tree = pathlib.Path(self.tmp.name) / 'ports'  # not a git repository
+        p10, p10r1 = _portfile('1.0'), _portfile('1.0', 1)
+        _write(self.overlay, {
+            'cat/stale/Portfile': p10, 'cat/stale/Portfile.orig': p10,
+            'cat/stale/Portfile.patch': '', 'cat/nopatch/Portfile': p10,
+            'cat/nopatch/Portfile.orig': p10,
+            'cat/pin/Portfile': _portfile('3.0'), 'cat/pin/Portfile.orig': p10,
+            'cat/pin/PINNED': 'ahaed\nwhy\n',
+            'cat/appeared/Portfile': p10, 'cat/fine/Portfile': p10, 'cat/fine/Portfile.orig': p10,
+        })
+        _write(self.tree, {
+            'cat/stale/Portfile': p10r1, 'cat/stale/files/patch-a.diff': 'a\n',
+            'cat/nopatch/Portfile': p10r1, 'cat/pin/Portfile': p10r1,
+            'other/appeared/Portfile': p10, 'cat/fine/Portfile': p10,
+        })
+
+    def run_tree(self, ports=None, port=None):
+        """run_macports_tree with `port` as the MacPorts command (None: no MacPorts)."""
+        with mock.patch.object(check_overlays, 'MACPORTS_DIR', self.overlay), \
+                mock.patch.object(check_overlays.shutil, 'which', return_value=port), \
+                mock.patch('sys.stdout', new_callable=io.StringIO) as stdout:
+            status = check_overlays.run_macports_tree(self.tree, ports)
+        return status, stdout.getvalue().splitlines()
+
+    def test_commands(self):
+        status, lines = self.run_tree()
+        self.assertEqual(status, 1)
+        tree = self.tree
+        self.assertIn(f'$ cp {tree}/cat/stale/Portfile cat/stale/Portfile.orig; cp '
+                      f'{tree}/cat/stale/Portfile cat/stale/Portfile; (cd cat/stale && patch < '
+                      'Portfile.patch)', lines)
+        self.assertIn(f'$ mkdir -p cat/stale/files; cp {tree}/cat/stale/files/patch-a.diff '
+                      'cat/stale/files/patch-a.diff', lines)
+        self.assertIn(f'$ cp {tree}/cat/nopatch/Portfile cat/nopatch/Portfile.orig   # no '
+                      'Portfile.patch: merge the upstream changes into cat/nopatch/Portfile by '
+                      'hand', lines)
+        self.assertIn(f'$ cp {tree}/cat/pin/Portfile cat/pin/Portfile.orig; (cd cat/pin && diff '
+                      '-u Portfile.orig Portfile > Portfile.patch)', lines)
+        # a Natron-only port that upstream now has, found without git
+        self.assertIn(f'$ diff -u {tree}/other/appeared/Portfile cat/appeared/Portfile', lines)
+        # the PINNED reason (its second line) is printed with the pin
+        self.assertTrue(any(line.startswith('cat/pin needs action') and
+                            "PINNED: the first line must be 'ahead' or 'older'" in line and
+                            'pinned ahaed (why)' in line for line in lines))
+        self.assertFalse(any(line.startswith('cat/fine') for line in lines))
+
+    def fake_port(self, body):
+        """A `port` script: `body` runs with $dir set to the -D directory."""
+        port = pathlib.Path(self.tmp.name) / 'bin' / 'port'
+        port.parent.mkdir(exist_ok=True)
+        port.write_text('#!/bin/sh\nwhile [ "$1" != -D ]; do shift; done\ndir=$2\n' + body,
+                        encoding='utf-8')
+        port.chmod(0o755)
+        return str(port)
+
+    def test_port_info(self):
+        # MacPorts' evaluated versions win over the static read of the Portfiles: here the
+        # upstream cat/stale is 2.5_3 for MacPorts, though its Portfile reads as 1.0_1.
+        port = self.fake_port(f'case $dir in {self.tree}/cat/stale) echo 2.5 3;; '
+                              '*) echo 1.0 0;; esac\n')
+        _, lines = self.run_tree(['cat/stale'], port)
+        self.assertTrue(lines[0].startswith('cat/stale needs action (ours 1.0_0, upstream 2.5_3)'),
+                        lines[0])
+
+    def test_port_info_fails(self):
+        # Where `port` fails or prints nothing, and without MacPorts, the Portfiles are read.
+        for port in (self.fake_port('exit 1\n'), self.fake_port('true\n'), None):
+            _, lines = self.run_tree(['cat/stale'], port)
+            self.assertTrue(lines[0].startswith('cat/stale needs action (ours 1.0_0, upstream '
+                                                '1.0_1)'), lines[0])
+
+    def test_ports(self):
+        self.assertEqual(self.run_tree(['cat/fine']), (0, []))
+        with self.assertRaises(ValueError):
+            self.run_tree(['cat/none'])
 
 
 def _pkgbuild(name, pkgver, pkgrel, extra=''):
