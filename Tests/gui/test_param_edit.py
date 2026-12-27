@@ -47,19 +47,11 @@ def only(widgets, what):
     return widgets[0]
 
 
-def check_undo_redo(param_get, before, after, what):
-    """Ctrl+Z in the panel restores before, redo sets after again."""
-    undo(panel)
-    check(param_get() == before, "%s: undo gave %r, expected %r" % (what, param_get(), before))
-    redo(panel)
-    check(param_get() == after, "%s: redo gave %r, expected %r" % (what, param_get(), after))
-
-
 # Double: type a value and Return
 box = only(param_widgets("tDouble", "SpinBox"), "tDouble spin box")
 set_field(box, "2.5")
 check_close(p_double.get(), 2.5, 1e-9, "typed Double")
-check_undo_redo(p_double.get, 0.0, 2.5, "Double")
+check_undo_redo(p_double.get, 0.0, 2.5, "Double", panel)
 # an expression typed in the field is evaluated (Python)
 set_field(box, "1+2*3")
 check_close(p_double.get(), 7.0, 1e-9, "typed Double formula")
@@ -81,7 +73,7 @@ wait_idle()
 check(p_int.get() == 13, "Up in the Int field: %r" % p_int.get())
 # the typed value and the Up arrow are two undo steps (the steps of the arrow keys, the wheel and a slider drag merge
 # with each other, a typed value with none)
-check_undo_redo(p_int.get, 12, 13, "Up after 12 typed")
+check_undo_redo(p_int.get, 12, 13, "Up after 12 typed", panel)
 undo(panel)
 check(p_int.get() == 12, "undo of Up after 12 typed: %r" % p_int.get())
 undo(panel)
@@ -95,7 +87,7 @@ check_box = only(param_widgets("tBool", "AnimatedCheckBox"), "tBool checkbox")
 mouse_click(check_box)
 wait_idle()
 check(p_bool.get() is True, "click on the checkbox: %r" % p_bool.get())
-check_undo_redo(p_bool.get, False, True, "Bool")
+check_undo_redo(p_bool.get, False, True, "Bool", panel)
 
 # Choice: the menu of the combo box
 combo = only(param_widgets("tChoice", "ComboBox"), "tChoice combo box")
@@ -105,17 +97,17 @@ mouse_click(combo)  # the menu runs in the press
 wait_idle()
 check(p_choice.get() == 2, "choosing third in the menu: %r (dialogs %r)" % (p_choice.get(),
       NatronGuiTest.getDialogLog()))
-check_undo_redo(p_choice.get, 0, 2, "Choice")
+check_undo_redo(p_choice.get, 0, 2, "Choice", panel)
 
 # String: type and Return
 line = only(param_widgets("tString", "LineEdit"), "tString line edit")
 set_field(line, "hello")
 check(p_string.get() == "hello", "typed String: %r" % p_string.get())
-check_undo_redo(p_string.get, "", "hello", "String")
+check_undo_redo(p_string.get, "", "hello", "String", panel)
 # a second string typed and committed in the same field is its own undo step
 set_field(line, "world")
 check(p_string.get() == "world", "second typed String: %r" % p_string.get())
-check_undo_redo(p_string.get, "hello", "world", "second String")
+check_undo_redo(p_string.get, "hello", "world", "second String", panel)
 undo(panel)
 check(p_string.get() == "hello", "undo of the second String: %r" % p_string.get())
 

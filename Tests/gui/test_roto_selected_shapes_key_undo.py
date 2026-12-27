@@ -63,23 +63,22 @@ def check_values(a, b, a0, b0, what, exprs=("", "")):
           "after %s, the expressions of A and B are %r, not %r" % (what, expressions((a, b)), list(exprs)))
 
 
-def check_undo_redo(a, b, a0, b0, exprs0, exprs1, undo_target, what):
+def opacities(a, b):
+    """The opacities of the shapes A and B, and their expressions."""
+    return values(a), values(b), expressions((a, b))
+
+
+def check_edit_undo_redo(a, b, a0, b0, exprs0, exprs1, undo_target, what):
     """After the edit what of the node's Opacity, A and B selected, which had the opacities a0 and b0 and the
-    expressions exprs0: they have the expressions exprs1, and B a new value. The undo (on undo_target) gives each
-    shape its value and expression back, the redo the edit's again, and a second undo gives them back again."""
+    expressions exprs0: they have the expressions exprs1, and B a new value. The edit is one command: the undo (on
+    undo_target) gives each shape its value and expression back, the redo the edit's again, and a second undo gives
+    them back again."""
     a1, b1 = values(a), values(b)
     check(b1 != b0, "%s left B's opacity %r" % (what, b1))
     check(expressions((a, b)) == list(exprs1),
           "after %s, the expressions of A and B are %r, not %r" % (what, expressions((a, b)), list(exprs1)))
-    n = undo_index(undo_target)
-    undo(undo_target)
-    check(undo_index(undo_target) == n - 1, "the undo of %s undid no command" % what)
-    check_values(a, b, a0, b0, "the undo of " + what, exprs0)
-    redo(undo_target)
-    check_values(a, b, a1, b1, "the redo of " + what, exprs1)
-    undo(undo_target)
-    check(undo_index(undo_target) == n - 1, "the second undo of %s undid no command" % what)
-    check_values(a, b, a0, b0, "the second undo of " + what, exprs0)
+    check_undo_redo(lambda: opacities(a, b), (a0, b0, list(exprs0)), (a1, b1, list(exprs1)), what, undo_target,
+                    undo_again=True)
 
 
 def opacity_menu(item):
@@ -151,7 +150,7 @@ wait_idle()
 check(opacity.getExpression(0)[0] == "0.25", "the expression of Opacity: %r" % (opacity.getExpression(0)[0],))
 check(undo_action_text() == "Undo Set expression", "the undo step of Set expression: %r" % undo_action_text())
 check(values(b) == [0.25] * len(FRAMES), "after Set expression, B's opacity is %r" % (values(b),))
-check_undo_redo(a, b, a0, b0, ("", ""), ("0.25", "0.25"), panel, "Set expression")
+check_edit_undo_redo(a, b, a0, b0, ("", ""), ("0.25", "0.25"), panel, "Set expression")
 
 # Clear expression: only A selected, a script sets an expression on the node's Opacity, which goes to A, and one on
 # B's Opacity, 0.6; then B is selected too. Clear expression removes both, and its undo gives each its own back
@@ -167,7 +166,7 @@ check(opacity.getExpression(0)[0] == "0.25", "the node's Opacity shows %r, not A
 opacity_menu("Clear expression")
 check(opacity.getExpression(0)[0] == "", "Clear expression left %r" % (opacity.getExpression(0)[0],))
 check(undo_action_text() == "Undo Clear expression", "the undo step of Clear expression: %r" % undo_action_text())
-check_undo_redo(a, b, a0, b0, ("0.25", "0.6"), ("", ""), panel, "Clear expression")
+check_edit_undo_redo(a, b, a0, b0, ("0.25", "0.6"), ("", ""), panel, "Clear expression")
 close_settings_panel(roto)
 
 # a script sets an expression on the Opacity of a Roto node with two shapes selected: each shape gets it, and keeps it

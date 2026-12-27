@@ -33,6 +33,8 @@ import signal
 import struct
 import subprocess
 import sys
+import threading
+import time
 import zlib
 
 SKIP = 77
@@ -206,6 +208,56 @@ def run(cmd, env, timeout, stdin=None):
             proc.wait()
             raise
     return status, out.decode(errors="replace").replace("\r\n", "\n")
+
+
+def run_with_progress(cmd, env, idle_timeout, progress):
+    """Runs cmd as run() does, with no time limit while it makes progress.
+
+    The command is stopped as after a timeout of run() when no output line for which progress(line) is true (line is
+    a str without its line end) has come for idle_timeout seconds: a run of many steps that print one such line each
+    is bounded by the time of one step, not by the time of all of them.
+
+    The output read 10 s after the command ended is returned, and a line says when a descendant still held it then.
+
+    Returns:
+      (exit status, output), or (None, output) if the command was stopped.
+    """
+    cmd = with_cache_dir(cmd, env)
+    print("Running: " + " ".join(cmd))
+    sys.stdout.flush()
+    chunks = []
+    last_progress = [time.monotonic()]
+    with open(os.devnull, "rb") as stdin_file:
+        proc = subprocess.Popen(cmd, env=env, stdin=stdin_file, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                start_new_session=(sys.platform != "win32"))
+
+        def read():
+            for line in proc.stdout:
+                chunks.append(line)
+                if progress(line.decode(errors="replace").rstrip("\r\n")):
+                    last_progress[0] = time.monotonic()
+
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        status = None
+        try:
+            while status is None:
+                try:
+                    status = proc.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    if time.monotonic() - last_progress[0] > idle_timeout:
+                        print("no progress for %g s: killing the process and its wrapper" % idle_timeout)
+                        kill_tree(proc)  # a wrapper such as natron-lldb.sh gets 10 s to print its log
+                        break
+        except BaseException:  # e.g. KeyboardInterrupt: don't leave Natron running
+            _kill(proc, descendants(proc.pid) if sys.platform != "win32" else [])
+            proc.wait()
+            raise
+        # the pipe closes when the command and its descendants are gone
+        reader.join(10)
+        if reader.is_alive():
+            chunks.append(b"\n(output cut: a process still held the output 10 s after the command ended)\n")
+    return status, b"".join(list(chunks)).decode(errors="replace").replace("\r\n", "\n")
 
 
 def run_ok(cmd, env, timeout):

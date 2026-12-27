@@ -21,7 +21,7 @@
 // while another thread sets all its dimensions (Knob<T>::setValues(), or the set() of a Python parameter, e.g. by a
 // Python callback during a render), the plug-in gets the old values or the new ones, never some of each. A Constant
 // rendered during the set() of its color by an afterFrameRender callback read the red of the new color and the green
-// and blue of the old one (headless.render_param_change).
+// and blue of the old one (RendererValueChangeTest, "once").
 
 #include <Python.h>
 

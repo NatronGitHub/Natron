@@ -296,14 +296,15 @@ set_tests_properties(TestsOfxCache PROPERTIES FIXTURES_REQUIRED OfxPluginCache T
 # run them (a CMake list: any match fails)
 set(NATRON_TESTS_SKIP_REGEX "\\[  SKIPPED \\];\\[  PARTIAL  \\]")
 # The tests of OpenGL renders (the render locks, #1998; the CPU retry, #1945; the contexts, #1984), of the OpenGL
-# drawing of overlays (OfxDrawSuite) and of the OpenGL part of VeryDeepChainOfDisabledNodes, on Linux, also with a
-# software renderer (Mesa's llvmpipe on CI, through GLX under Xvfb or EGL without a display), which Natron doesn't use
-# for OpenGL otherwise (NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER, #2083): in the Tests test they are skipped there (#2755). The ThreadSanitizer workflow
-# (.github/workflows/tsan.yml) repeats the filters of TestsOpenGLSoftware, TestsOpenCLCPU and TestsCUDAFake:
-# .github/workflows/tsan_filters_test.sh checks that they are the same.
+# drawing of overlays (OfxDrawSuite) and of DeepGraphRender.VeryDeepChainOfDisabledNodesNeedingOpenGL, on Linux, also
+# with a software renderer (Mesa's llvmpipe on CI, through GLX under Xvfb or EGL without a display), which Natron
+# doesn't use for OpenGL otherwise (NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER, #2083): in the Tests test they are skipped
+# there (#2755). The ThreadSanitizer workflow (.github/workflows/tsan.yml) repeats the filters of
+# TestsOpenGLSoftware, TestsOpenCLCPU and TestsCUDAFake: .github/workflows/tsan_filters_test.sh checks that they are
+# the same.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME TestsOpenGLSoftware COMMAND Tests
-        "--gtest_filter=OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled*:OpenGLRenderers.*:OfxCPURenderSupport.*:OfxDrawSuite.*:DeepGraphRender.VeryDeepChainOfDisabledNodes")
+        "--gtest_filter=OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled*:OpenGLRenderers.*:OfxCPURenderSupport.*:OfxDrawSuite.*:DeepGraphRender.VeryDeepChainOfDisabledNodesNeedingOpenGL")
     # A skipped test fails it: it exists to run them. Its own caches: with a software renderer accepted, the plug-ins
     # are described with OpenGL, in another OFX plug-in cache file (OfxHost.cpp, getCacheFilePath()) than the one of
     # Tests, which TestsOfxCacheCorrupt expects alone (it scans the plug-ins itself). It still runs after Tests
@@ -420,13 +421,14 @@ set_tests_properties(TestsNatronPath PROPERTIES TIMEOUT 300
 
 # The tests of operations that must stay fast (#2215), on graphs of two sizes (NatronTest::growsLinearly() in
 # TestUtils.h): most of them count (calls, render args set up, RoD requests, names read), which a slow runner can't
-# make fail; the time of the parameter reads (OperationCost.ReadingAParameterIsLinear) is a ratio, which a loaded one
-# could, so it runs only here, alone (RUN_SERIAL): it skips itself unless NATRON_TESTS_TIMED is set, which only this
-# entry sets. `ctest -L perf` runs only them; Tests runs the others too. Its own caches, as
-# TestsUninitializedUpscale.
-# It fails if none of them matches the filter; a renamed test must be renamed here too.
-add_test(NAME TestsPerf COMMAND Tests
-    "--gtest_filter=DeepGraphRender.ConnectingAChainIsLinear:DeepGraphRender.SettingAParameterOnEachNodeOfAChainIsLinear:DeepGraphRender.SettingAParameterThatSetsAnotherIsLinear:FailedRoDRender.FailedInputIsNotAskedOncePerPath:FailedRoDRender.ProjectLoadAsksAFailedInputOnce:ProjectDefaultLayers.DecodedOncePerValue:ProjectDefaultLayers.DecodedOnceAlongAChain:ExpressionDepsRenderArgsTest.SetUpWalksOnlyTheParametersThatReadOthers:NodeInputs.CycleCheckOfAConnectionAtTheEndOfAChainVisitsNoNode:DeepGraphRender.InstanceChangedAfterANodeTreeIsLinear:DeepGraphRender.SettingAnExpressionOnEachNodeOfAChainIsLinear:OperationCost.*")
+# make fail, and run in Tests (DeepGraphRender.*IsLinear, OperationCost.*, FailedRoDRender.*, ...). The time of the
+# parameter reads (OperationCost.ReadingAParameterIsLinear) is a ratio, which a loaded runner could make fail, so it
+# runs only here, alone (RUN_SERIAL): it skips itself unless NATRON_TESTS_TIMED is set, which only this entry sets.
+# The filter lists the timed tests, and only them (the counted ones run in Tests): a new timed test (one that calls
+# requireTimedTests()) must be added to it, else it runs nowhere, and a renamed one renamed here. `ctest -L perf` runs
+# the timed tests, not the counted ones. Its own caches, as TestsUninitializedUpscale. It fails if no test matches the
+# filter.
+add_test(NAME TestsPerf COMMAND Tests "--gtest_filter=OperationCost.ReadingAParameterIsLinear")
 set_tests_properties(TestsPerf PROPERTIES TIMEOUT 600 LABELS perf RUN_SERIAL TRUE
     FAIL_REGULAR_EXPRESSION "Running 0 tests"
     ENVIRONMENT "NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-perf;NATRON_TESTS_TIMED=1")
@@ -631,7 +633,7 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(RendererCallbacksTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 660)
     # a parameter set by a render callback during an app.render() of NatronRenderer doesn't abort the render: the frames
     # that start after the change read the new value, and a change of the Write node itself is set when its render ends
-    # (#2480). Nine runs of a few seconds.
+    # (#2480). One run of a few seconds per mode of the script.
     add_test(NAME RendererValueChangeTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_value_change_test.py $<TARGET_FILE:NatronRenderer>)
     set_tests_properties(RendererValueChangeTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 420)
@@ -712,17 +714,19 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(ProjectPythonTest PROPERTIES TIMEOUT 400)
     # a project saved as Python keeps everything the .ntp keeps: .ntp -> .py -> .ntp, on the built-in projects (#2001;
     # all of Natron-Tests: .github/workflows/project_python_roundtrip.yml), with the test plug-ins (the view params of
-    # Tests/data/ViewParams-2.5.ntp)
+    # Tests/data/ViewParams-2.5.ntp). A step of these projects takes about a second: --timeout 60 stops a hung step,
+    # and runs it again alone, well within the TIMEOUT of the whole test.
     add_test(NAME NtpPythonRoundTripTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_ntp_python_roundtrip_test.py $<TARGET_FILE:NatronRenderer>
-                --ofx-path "${NATRON_TESTS_OFX_PLUGIN_DIR}")
+                --ofx-path "${NATRON_TESTS_OFX_PLUGIN_DIR}" --timeout 60)
     set_tests_properties(NtpPythonRoundTripTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
     # the test plug-ins are given to the built-in projects only: a project named on the command line (Natron-Tests')
     # loads without them, which are the newest ReadKrita and ReadPDF and read nothing (TestImageKRA lost the values that
-    # ReadKrita reads from its file); Tests/data/ViewParams-2.5.ntp, which needs them, is then skipped
+    # ReadKrita reads from its file); Tests/data/ViewParams-2.5.ntp, which needs them, is then skipped (--timeout 60,
+    # as above)
     add_test(NAME NtpPythonRoundTripTestPluginsOnlyBuiltin
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_ntp_python_roundtrip_test.py $<TARGET_FILE:NatronRenderer>
-                ${CMAKE_SOURCE_DIR}/Tests/data/ViewParams-2.5.ntp --ofx-path "${NATRON_TESTS_OFX_PLUGIN_DIR}")
+                ${CMAKE_SOURCE_DIR}/Tests/data/ViewParams-2.5.ntp --ofx-path "${NATRON_TESTS_OFX_PLUGIN_DIR}" --timeout 60)
     set_tests_properties(NtpPythonRoundTripTestPluginsOnlyBuiltin PROPERTIES PASS_REGULAR_EXPRESSION "SKIP: [^\n]*ViewParams-2\\.5\\.ntp" TIMEOUT 300)
 endif()
 if(Python3_Interpreter_FOUND)
@@ -902,6 +906,10 @@ set_property(TEST headless.pyplug_rebound_app headless.unsaved_project_path head
     headless.table_value_malformed
     APPEND PROPERTY ENVIRONMENT
     "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
+# the test plug-ins (Tests/OfxTestPlugin), which it needs instead of openfx-misc: they replace the user's
+# OFX_PLUGIN_PATH, since it needs nothing else
+set_property(TEST headless.callback_names_only
+    APPEND PROPERTY ENVIRONMENT "OFX_PLUGIN_PATH=${NATRON_TESTS_OFX_PLUGIN_DIR}")
 # the same, with a built-in OCIO config, which has no folder: the project's own [OCIO] path is saved
 add_test(NAME headless.project_relative_paths_builtin_ocio COMMAND NatronRenderer --no-settings
     --cache-dir "${CMAKE_CURRENT_BINARY_DIR}/headless-tests-cache/project_relative_paths_builtin_ocio"

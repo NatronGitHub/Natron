@@ -166,7 +166,13 @@ def edit_in_callback(frame, thisNode, app):
 
 
 def make_items(app):
-    """A RotoPaint node with a layer that has a child, a shape and a stroke, and a Tracker with a track."""
+    """A RotoPaint node with a layer that has a child, a shape and a stroke, and a Tracker with a track.
+
+    The layer is the selected item: Roto.createLayer() selects the layer it creates, and the create*() functions of
+    the shapes and the strokes don't select them (the Python reference, Roto.rst). They create the shape and the
+    stroke at the top of the selected layer, this one: layer.addItem() moves each to the end of the layer, and states
+    that the layer has them without relying on that rule.
+    """
     node = app.createNode("fr.inria.built-in.RotoPaint")
     check(node is not None and node.setScriptName("EditRoto"))
     roto = node.getRotoContext()
@@ -180,9 +186,11 @@ def make_items(app):
         shape.addControlPoint(x, y)
     shape.setCurveFinished(True)
     shape.setScriptName("EditShape")
+    layer.addItem(shape)
     stroke = roto.createStroke(STROKE.eRotoStrokeTypeSolid)
     stroke.setScriptName("EditStroke")
     check(stroke.addStroke([[1., 1., 1., 0.], [9., 9., 1., 1.]]))
+    layer.addItem(stroke)
     node = app.createNode("fr.inria.built-in.Tracker")
     check(node is not None and node.setScriptName("EditTracker"))
     node.getTrackerContext().createTrack(False).setScriptName("EditTrack")
@@ -199,7 +207,8 @@ def main(app):
     param = roto.getItemByName("EditStroke").getParam("opacity")
     values_before = param_values(child)
     found = lookups(app)
-    check(found[2], "no item is selected")
+    # getSelectedItems() off the main thread needs a selection to return: the layer (see make_items())
+    check(found[2] == ["EditLayer"], "the selected items are %r, not the layer that createLayer() selected" % found[2])
     check(found[3], "the track has no parameters")
     import __main__
 

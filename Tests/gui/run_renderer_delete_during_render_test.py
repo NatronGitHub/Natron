@@ -32,11 +32,13 @@ With NATRON_TEST_PLUGIN_ACTION_LOG set, the test plug-ins log their kOfxActionLo
 number of live instances: each one must be unloaded once, with no instance left. Two runs: the script ends by itself,
 and with sys.exit() (which unloads the plug-ins through another path, see run_renderer_exit_unload_test.py). The exit
 status must be the one of the script.
-A third run deletes the Write node itself (#2524): its deletion removes its Python variable (app.Write1) before its
-render stops, and its next render callback failed ("Failed to run callback", an AttributeError). Its afterFrameRender
-callback waits until the deletion is done, so that the next callbacks (afterFrameRender, then afterRender, which runs
-when the render stops) always come after it. The render is aborted now: its callbacks don't run once the node is
-deleted.
+A third run deletes the Write node itself (#2524): its deletion removed its Python variable (app.Write1) before its
+render stopped, and its next render callback failed ("Failed to run callback", an AttributeError). Its afterFrameRender
+callback waits until the deletion has started, so that the deletion comes while the render runs (the case fails if
+the callback of the last frame ran: the render ended first). It must not wait for the deletion to end: in
+NatronRenderer, Effect.destroy() quits the render of the node and waits for it before it destroys the node
+(Node::destroyNode(), #2623), and that render is the one running the callback. The render is aborted then: its
+callbacks don't run once the node is deleted.
 A fourth run puts the three nodes in a Group and deletes the Group while a second app.render() of the same Write, from
 another Python thread, waits in the Write's queue (the case checks that it is still waiting before the deletion). The
 deletion quits the Write's render without restarts. The end of the first render then launches the queued one
@@ -60,6 +62,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 
 import natronrunner
 
@@ -88,14 +91,20 @@ quit_event = threading.Event()
 stopping_event = threading.Event()
 closing_event = threading.Event()
 def afterFrame(frame, thisNode, app):
+    if frame == %(frames)d:
+        # the render of the Write ended before its deletion (the callbacks of a deleted node don't run)
+        sys.stdout.write("last frame rendered\\n"); sys.stdout.flush()
     if frame == %(middle)d:
         middle.set()
         if %(wait)r == "deleted":
-            # the render goes on once the node is deleted, so that its next callback comes after the deletion
-            deleted_event.wait(30)
+            # the render goes on once the deletion has started, which then waits for this render to stop: waiting for
+            # its end here would hold the deletion until this wait timed out
+            if not deleted_event.wait(30):
+                sys.stdout.write("TIMEOUT: the deletion did not start\\n"); sys.stdout.flush()
         elif %(wait)r in ("queued", "quit"):
             # the render goes on once the second render is queued, so that the deletion or the quit comes while it runs
-            queued_event.wait(30)
+            if not queued_event.wait(30):
+                sys.stdout.write("TIMEOUT: the second render was not queued\\n"); sys.stdout.flush()
         if %(wait)r == "quit":
             natron.quit()
             quit_event.set()
@@ -112,7 +121,7 @@ def afterRender(aborted, thisNode, app):
             time.sleep(3)
             sys.stdout.write("the close came while the render stopped\\n"); sys.stdout.flush()
 __main__.afterRender = afterRender
-# it runs when the render stops, also after the deletion of the Write node
+# it runs when the render stops, but not once the Write node is deleted, as every callback of the node (#2524)
 write.getParam("afterRender").set("afterRender")
 # the render on a Python thread, so that the main thread deletes the node during the render, as the Natron GUI does
 # (a node may only be deleted on the main thread)
@@ -142,8 +151,8 @@ if %(wait)r == "quit":
             if not second.is_alive():
                 sys.stdout.write("second render returned\\n"); sys.stdout.flush()
 elif deleted:
-    %(victim)s.destroy(True)
     deleted_event.set()
+    %(victim)s.destroy(True)
     sys.stdout.write("deleted during the render\\n"); sys.stdout.flush()
 if %(wait)r != "quit":
     render.join()
@@ -223,6 +232,10 @@ def run_case(renderer, cmd_wrapper, plugin_dir, out_dir, index, case):
     elif "deleted during the render" not in out or "render returned, deleted: True" not in out:
         print("FAILED (%s): the node was not deleted during the render" % name)
         ok = False
+    if victim in ("write", "group") and "last frame rendered" in out:
+        # the deletion came after the render of the Write: the case tested nothing
+        print("FAILED (%s): the render of the Write ended before its deletion" % name)
+        ok = False
     if wait in ("queued", "quit") and "second render queued" not in out:
         # it returned at once: it was not queued, and the case tested nothing
         print("FAILED (%s): the second render was not waiting in the queue" % name)
@@ -232,6 +245,10 @@ def run_case(renderer, cmd_wrapper, plugin_dir, out_dir, index, case):
         ok = False
     if status != expected_status:
         print("FAILED (%s): the exit status should be %d" % (name, expected_status))
+        ok = False
+    # a wait of the script timed out: the case went on, but not in the order it tests
+    if "TIMEOUT: " in out:
+        print("FAILED (%s): a wait of the script timed out" % name)
         ok = False
     # the callbacks of the deleted Write node don't run (#2524)
     if "Failed to run callback" in out:
@@ -258,8 +275,10 @@ def main(argv):
     try:
         ok = True
         for index, case in enumerate(CASES):
+            start = time.monotonic()
             if not run_case(renderer, cmd_wrapper, plugin_dir, out_dir, index, case):
                 ok = False
+            print("=== %s: %.1f s" % (case[0], time.monotonic() - start))
         if ok:
             print("renderer delete during render test passed")
         return 0 if ok else 1

@@ -52,6 +52,17 @@ def check(condition, message=""):
         raise AssertionError(message)
 
 
+def check_raises(error, call, what, contains=None):
+    """Checks that call() raises error, with contains in its message if contains is given; what names the call."""
+    try:
+        call()
+    except error as e:
+        check(contains is None or contains in str(e),
+              "%s raised %s without %r: %r" % (what, error.__name__, contains, str(e)))
+        return
+    raise AssertionError("%s did not raise %s" % (what, error.__name__))
+
+
 def require_plugins(*plugin_ids):
     """Raises Skipped if one of plugin_ids is not available."""
     ids = natron.getPluginIDs()

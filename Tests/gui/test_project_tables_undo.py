@@ -15,13 +15,14 @@ def click_button(text):
     wait_idle()
 
 
-def check_undo_redo(value, before, after, what):
+# the panel's Undo and Redo buttons (NatronGuiTest can't read the undo stack of the Project Settings panel)
+PANEL_UNDO_REDO = (lambda: click_button("Undo the last change"), lambda: click_button("Redo the last change"))
+
+
+def check_panel_undo_redo(value, before, after, what):
     """The panel's Undo gives before back, its Redo after (value(): the value of the parameter)."""
     check(value() == after, "%s: %r" % (what, value()))
-    click_button("Undo the last change")
-    check(value() == before, "the undo of %s: %r instead of %r" % (what, value(), before))
-    click_button("Redo the last change")
-    check(value() == after, "the redo of %s: %r instead of %r" % (what, value(), after))
+    check_undo_redo(value, before, after, what, PANEL_UNDO_REDO, stack=None)
 
 
 def edit_cell(param_name, row, text):
@@ -46,19 +47,19 @@ def run_checks_on(value, param_name, add_answers):
     click_button("Add...")
     v1 = value()
     check(v1 != v0, "Add... did not change %s" % param_name)
-    check_undo_redo(value, v0, v1, "Add... on %s" % param_name)
+    check_panel_undo_redo(value, v0, v1, "Add... on %s" % param_name)
 
     rows = project_table(param_name).model().rowCount()
     edit_cell(param_name, rows - 1, "Edited")
     v2 = value()
     check(v2 != v1 and "Edited" in str(v2), "the edited cell did not change %s: %r" % (param_name, v2))
-    check_undo_redo(value, v1, v2, "the edited cell of %s" % param_name)
+    check_panel_undo_redo(value, v1, v2, "the edited cell of %s" % param_name)
 
     select_row(param_name, rows - 1)
     click_button("Remove")
     v3 = value()
     check(v3 == v0, "Remove of the added row of %s: %r instead of %r" % (param_name, v3, v0))
-    check_undo_redo(value, v2, v3, "Remove on %s" % param_name)
+    check_panel_undo_redo(value, v2, v3, "Remove on %s" % param_name)
 
 
 def fill_new_layer(title, text, class_name):
