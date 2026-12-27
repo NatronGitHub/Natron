@@ -456,7 +456,7 @@ GuiApp::setSelection(const std::list<Effect*>& nodes)
         selection.push_back(nodeUi);
     }
     if (printWarn) {
-        getInternalGuiApp()->appendToScriptEditor( tr("Python: Invalid selection from setSelection(): Some nodes in the list do not belong to the same group.").toStdString() );
+        getInternalGuiApp()->appendPlainTextToScriptEditor( tr("Python: Invalid selection from setSelection(): Some nodes in the list do not belong to the same group.").toStdString() );
     } else {
         NodeGroup* isGroup = dynamic_cast<NodeGroup*>( collection.get() );
         NodeGraph* graph = 0;

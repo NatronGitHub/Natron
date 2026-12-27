@@ -1097,7 +1097,7 @@ GuiAppInstance::declareCurrentAppVariable_Python()
         const std::string& name = (*it)->getName();
         if ( NATRON_PYTHON_NAMESPACE::isKeyword(name) ) {
             // Report instead of throwing: this is reached from Qt slots (e.g. File > New Project) (#1436).
-            appendToScriptEditor("GuiAppInstance::declareCurrentAppVariable_Python(): " + name + " is a Python keyword");
+            appendPlainTextToScriptEditor("GuiAppInstance::declareCurrentAppVariable_Python(): " + name + " is a Python keyword");
             continue;
         }
         ss << appIDStr << "." << name << " = "  << appIDStr  << ".getProjectParam('" << name << "')\n";

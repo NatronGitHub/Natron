@@ -791,7 +791,7 @@ PyTabWidget::closePane()
         return;
     }
     if (pane->getGui()->getPanes().size() == 1) {
-        pane->getGui()->getApp()->appendToScriptEditor( tr("Cannot close pane when this is the last one remaining.").toStdString() );
+        pane->getGui()->getApp()->appendPlainTextToScriptEditor( tr("Cannot close pane when this is the last one remaining.").toStdString() );
 
         return;
     }

@@ -10,7 +10,7 @@
 #   history and the input area;
 # - Show/Hide Output hides and shows the output area;
 # - "auto-declared variables": while the button is checked, the Python variables that Natron declares for a new node
-#   are printed in the output area, and the button sets the preference.
+#   are printed in the output area, as written, their indentation included, and the button sets the preference.
 import NatronGuiTest
 from natrontest import *
 
@@ -114,5 +114,23 @@ try:
         shown = out.toPlainText()
         check((node.getScriptName() in shown) == checked,
               "auto-declared variables %s: the output is %r" % ("on" if checked else "off", shown))
+        if checked:
+            # the declaration as written (a format check: its quotes are not escaped twice), on its own line
+            declared = 'app1.%s = app1.getNode("%s")' % (node.getScriptName(), node.getScriptName())
+            check(declared in shown.splitlines(), "the auto-declared variable is shown as %r, not %r" % (shown, declared))
+            # a script with an indented line, the rename of a Viewer, which declares its tab again: its indentation
+            # is kept (it was collapsed), and its last line break adds no empty line (it did)
+            viewer = app.createNode("fr.inria.built-in.Viewer")
+            wait_idle()
+            old = viewer.getScriptName()
+            out.clear()
+            viewer.setScriptName(old + "Renamed")
+            wait_idle()
+            lines = out.toPlainText().splitlines()
+            check(any(line.startswith("    del app1.") and line.endswith("." + old) for line in lines),
+                  "the rename of a Viewer shows its script without the indented del line: %r" % lines)
+            check("" not in lines, "the auto-declared variables are shown with empty lines: %r" % lines)
+            viewer.destroy()
+            wait_idle()
 finally:
     pref.setValue(initial)
