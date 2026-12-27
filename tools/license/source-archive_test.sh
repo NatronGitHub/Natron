@@ -893,6 +893,142 @@ else
 fi
 (cd "$top" && find . -type f | sed 's|^\./||' | while read -r f; do echo "$(wc -c < "$f" | tr -d ' ') $f"; done) > "$tmp/listing9"
 if "$script" check -L "$tmp/listing9" "$tmp/m9u" > "$tmp/log" 2>&1; then pass "check -i: the folder alone is enough"; else fail "check -i" "$(cat "$tmp/log")"; fi
+# (its upstream files, on Natron's mirror: not its git sources, nor a distribution's source package)
+manifest "$tmp/m9m" linux-x86_64 "openfx-io-$plc" "$(printf 'git\tNatron\t%s\t%s' "$tmp/nat" "$c")" \
+    "$(printf 'file\tone.tar.gz\t%s\thttp://archive.ubuntu.com/ubuntu/pool/one.tar.gz' "$(sha "$tmp/up/one.tar.gz")")" \
+    "$(printf 'file\tMSYS2/x.src.tar.zst\t-\thttps://repo.msys2.org/mingw/sources/x.src.tar.zst')"
+s=0; "$script" check -L "$tmp/listing9" "$tmp/m9m" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "^missing on the mirror: MSYS2/x\.src\.tar\.zst$" "$tmp/log" && ! grep -q -e "git/" -e "one\.tar\.gz" "$tmp/log"; then
+    pass "check -i: an upstream file missing on Natron's mirror"
+else
+    fail "check -i, a missing upstream file: status $s" "$(cat "$tmp/log")"
+fi
+{ cat "$tmp/listing9"; echo "10 MSYS2/x.src.tar.zst"; } > "$tmp/listing9m"
+if "$script" check -L "$tmp/listing9m" "$tmp/m9m" > "$tmp/log" 2>&1 && grep -q "^the folders of the plug-in bundles are on the mirror, and the upstream files that Natron's mirrors keep for them on the mirror (" "$tmp/log"; then
+    pass "check -i: the folder and the upstream files"
+else
+    fail "check -i, the upstream files" "$(cat "$tmp/log")"
+fi
+# staged, a plug-in bundle (its sources job, after collect, before its folder is uploaded): its
+# upstream files on SourceForge, over HTTP(S); a file of another size on the mirror than the
+# manifest gives: its sha256-<sha256>/ path
+mkdir -p "$tmp/sf-plug/MSYS2"
+echo x > "$tmp/sf-plug/MSYS2/x.src.tar.zst"
+cp "$tmp/up/one.tar.gz" "$tmp/sf-plug/"
+one=$(sha "$tmp/up/one.tar.gz") onesize=$(wc -c < "$tmp/up/one.tar.gz" | tr -d ' ')
+manifest "$tmp/m12" linux-x86_64 "openfx-io-$plc" "$(printf 'git\tNatron\t%s\t%s' "$tmp/nat" "$c")" \
+    "$(printf 'file\tdeb_1.orig.tar.xz\t%s\thttps://deb.debian.org/debian/pool/main/d/deb/deb_1.orig.tar.xz' "$(printf '%064d' 7)")" \
+    "$(printf 'file\tMSYS2/x.src.tar.zst\t-\thttps://repo.msys2.org/mingw/sources/x.src.tar.zst')" \
+    "$(printf 'file\tone.tar.gz\t%s\tfile://%s/up/one.tar.gz\t%s' "$one" "$tmp" "$onesize")"
+if SOURCE_ARCHIVE_SF_DOWNLOAD=file://$tmp/sf-plug "$script" staged "$tmp/m12" > "$tmp/log" 2>&1 &&
+    grep -q "^Natron's mirror has the 2 upstream files of the plug-in bundles" "$tmp/log" &&
+    grep -q "^the plug-in folder's openfx-io-$plc/SOURCES-MANIFEST-linux-x86_64\.txt is not on SourceForge yet (" "$tmp/log"; then
+    pass "staged -i: the upstream files on Natron's mirror, the folder not yet (said, not a failure)"
+else
+    fail "staged -i" "$(cat "$tmp/log")"
+fi
+mkdir -p "$tmp/sf-plug/openfx-io-$plc"; echo m > "$tmp/sf-plug/openfx-io-$plc/SOURCES-MANIFEST-linux-x86_64.txt"
+rm "$tmp/sf-plug/MSYS2/x.src.tar.zst"
+s=0; SOURCE_ARCHIVE_SF_DOWNLOAD=file://$tmp/sf-plug "$script" staged "$tmp/m12" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "^not on Natron's mirror: MSYS2/x\.src\.tar\.zst$" "$tmp/log" && ! grep -q -e deb_1 -e "one\.tar\.gz" -e "stage and upload" "$tmp/log" &&
+    grep -q "^the plug-in folder's openfx-io-$plc/SOURCES-MANIFEST-linux-x86_64\.txt is on SourceForge$" "$tmp/log"; then
+    pass "staged -i: an upstream file missing on Natron's mirror fails"
+else
+    fail "staged -i, a missing file: status $s" "$(cat "$tmp/log")"
+fi
+echo x > "$tmp/sf-plug/MSYS2/x.src.tar.zst"
+echo other > "$tmp/sf-plug/one.tar.gz"
+s=0; SOURCE_ARCHIVE_SF_DOWNLOAD=file://$tmp/sf-plug "$script" staged "$tmp/m12" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "^not on Natron's mirror: sha256-$one/one\.tar\.gz (its one\.tar\.gz has 6 bytes, the manifest gives $onesize)$" "$tmp/log"; then
+    pass "staged -i: another content of that name, its sha256-<sha256>/ path missing"
+else
+    fail "staged -i, another content: status $s" "$(cat "$tmp/log")"
+fi
+# (SourceForge unreachable: said so, not "not on the mirror")
+s=0; SOURCE_ARCHIVE_SF_RETRY=0 SOURCE_ARCHIVE_SF_DOWNLOAD=http://127.0.0.1:1 "$script" staged "$tmp/m12" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "^cannot read from SourceForge (curl exit status 7): http://127\.0\.0\.1:1/MSYS2/x\.src\.tar\.zst; none of the 2 upstream files of the plug-in bundles was checked: run this again$" "$tmp/log" && ! grep -q "^not on Natron's mirror" "$tmp/log"; then
+    pass "staged -i: SourceForge unreachable"
+else
+    fail "staged -i, unreachable: status $s" "$(cat "$tmp/log")"
+fi
+mkdir -p "$tmp/sf-plug/sha256-$one"; cp "$tmp/up/one.tar.gz" "$tmp/sf-plug/sha256-$one/"
+if SOURCE_ARCHIVE_SF_DOWNLOAD=file://$tmp/sf-plug "$script" staged "$tmp/m12" > "$tmp/log" 2>&1; then
+    pass "staged -i: another content of that name, at its sha256-<sha256>/ path"
+else
+    fail "staged -i, at its sha256 path" "$(cat "$tmp/log")"
+fi
+# (a Natron package and a plug-in bundle together; a bundle without a mirrored file)
+manifest "$tmp/m13" linux-x86_64 "Natron-$c" "$(printf 'file\tone.tar.gz\t%s\tfile://%s/up/one.tar.gz' "$one" "$tmp")"
+mkdir -p "$tmp/sf-plug/Natron-$c"; grep '^file' "$tmp/m13/SOURCES-MANIFEST.txt" > "$tmp/sf-plug/Natron-$c/SOURCES-MANIFEST-linux-x86_64.txt"
+if SOURCE_ARCHIVE_SF_DOWNLOAD=file://$tmp/sf-plug "$script" staged "$tmp/m13" "$tmp/m12" > "$tmp/log" 2>&1 &&
+    grep -q "^the mirror has the source of every Natron manifest$" "$tmp/log" && grep -q "^Natron's mirror has the 2 upstream files" "$tmp/log"; then
+    pass "staged: a Natron package and a plug-in bundle"
+else
+    fail "staged, Natron and plug-in" "$(cat "$tmp/log")"
+fi
+rm "$tmp/sf-plug/Natron-$c/SOURCES-MANIFEST-linux-x86_64.txt"
+s=0; SOURCE_ARCHIVE_SF_DOWNLOAD=file://$tmp/sf-plug "$script" staged "$tmp/m13" "$tmp/m12" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "^Error: stage and upload the source first" "$tmp/log"; then pass "staged: a Natron folder missing, said so"; else fail "staged, Natron folder missing: status $s" "$(cat "$tmp/log")"; fi
+if SOURCE_ARCHIVE_SF_DOWNLOAD=file://$tmp/sf-plug "$script" staged "$tmp/m9u" > "$tmp/log" 2>&1 &&
+    grep -q "^the plug-in bundles have no upstream file that Natron's mirrors keep" "$tmp/log"; then
+    pass "staged -i: no mirrored file, said so"
+else
+    fail "staged -i, no mirrored file" "$(cat "$tmp/log")"
+fi
+# (over HTTP(S), with a stub curl: by the final HTTP code, not curl's exit status, which Apple's
+# curl gets wrong with --retry; 404 and 410 missing; a 503 tried again one at a time, and the
+# rest not checked once one is refused again; the Content-Length of the last response only)
+mkdir -p "$tmp/bin-sfcurl"
+cat > "$tmp/bin-sfcurl/curl" <<EOF
+#!/bin/sh
+for u; do :; done
+echo "\$u" >> "$tmp/sfcurl.log"
+n=\$(grep -cxF -- "\$u" "$tmp/sfcurl.log")
+case \$u in
+    *sha256-*|*busy*) printf 'HTTP/1.1 503 Service Unavailable\r\n\r\ncode=503\n' ;;
+    *once*) if [ "\$n" -le 4 ]; then printf 'HTTP/1.1 503 Service Unavailable\r\n\r\ncode=503\n'; else printf 'HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\ncode=200\n'; fi ;;
+    *gone404*) printf 'HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\ncode=404\n' ;;
+    *gone410*) printf 'HTTP/1.1 410 Gone\r\n\r\ncode=410\n' ;;
+    *redirect*) printf 'HTTP/1.1 302 Found\r\nContent-Length: 5\r\nLocation: x\r\n\r\nHTTP/1.1 200 OK\r\n\r\ncode=200\n' ;;
+    *) printf 'HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\ncode=200\n' ;;
+esac
+exit 0
+EOF
+chmod +x "$tmp/bin-sfcurl/curl"
+sfm() { # sfm DIR NAME...: a plug-in manifest of MSYS2 files NAME (unpinned)
+    local d=$1 n l=()
+    shift
+    for n; do l+=("$(printf 'file\tMSYS2/%s\t-\thttps://repo.msys2.org/mingw/sources/%s' "$n" "$n")"); done
+    manifest "$d" windows-x86_64 "openfx-io-$plc" "${l[@]}"
+}
+sfstaged() { : > "$tmp/sfcurl.log"; s=0; SOURCE_ARCHIVE_SF_RETRY=0 SOURCE_ARCHIVE_SF_DOWNLOAD=https://sf.invalid PATH="$tmp/bin-sfcurl:$PATH" "$script" staged "$@" > "$tmp/log" 2>&1 || s=$?; }
+sfm "$tmp/m14" a.zst gone404.zst gone410.zst
+sfstaged "$tmp/m14"
+if [ "$s" = 1 ] && grep -q "^not on Natron's mirror: MSYS2/gone404\.zst$" "$tmp/log" && grep -q "^not on Natron's mirror: MSYS2/gone410\.zst$" "$tmp/log" &&
+    ! grep -q -e "a\.zst" -e "cannot read" -e "stage and upload" "$tmp/log"; then
+    pass "staged -i, HTTP: 404 and 410 missing (curl exiting 0)"
+else
+    fail "staged -i, HTTP 404/410: status $s" "$(cat "$tmp/log")"
+fi
+sfm "$tmp/m15" a.zst b-once.zst
+sfstaged "$tmp/m15"
+if [ "$s" = 0 ] && [ "$(grep -c "b-once" "$tmp/sfcurl.log")" = 5 ]; then pass "staged -i, HTTP: a 503 tried again one at a time"; else fail "staged -i, HTTP 503 once: status $s" "$(cat "$tmp/log")" "$(cat "$tmp/sfcurl.log")"; fi
+sfm "$tmp/m16" a.zst b-busy.zst c-busy.zst d-busy.zst
+sfstaged "$tmp/m16"
+if [ "$s" = 1 ] && grep -q "^cannot read from SourceForge (HTTP 503): MSYS2/b-busy\.zst$" "$tmp/log" &&
+    grep -q "^SourceForge refused the requests above, and 2 more upstream files were not checked: run this again$" "$tmp/log" &&
+    [ "$(grep -c "c-busy" "$tmp/sfcurl.log")" = 4 ] && [ "$(grep -c "b-busy" "$tmp/sfcurl.log")" = 8 ] && ! grep -q "not on Natron's mirror" "$tmp/log"; then
+    pass "staged -i, HTTP: a lasting 503 stops the one-at-a-time pass"
+else
+    fail "staged -i, HTTP lasting 503: status $s" "$(cat "$tmp/log")" "$(cat "$tmp/sfcurl.log")"
+fi
+manifest "$tmp/m17" windows-x86_64 "openfx-io-$plc" "$(printf 'file\tMSYS2/a-redirect.zst\t%s\thttps://x/a\t7' "$one")" "$(printf 'file\tMSYS2/b.zst\t%s\thttps://x/b\t7' "$one")"
+sfstaged "$tmp/m17"
+if [ "$s" = 1 ] && grep -q "^cannot read from SourceForge (HTTP 503): MSYS2/sha256-$one/b\.zst$" "$tmp/log" && ! grep -q -e "a-redirect" -e "not on Natron's mirror" "$tmp/log"; then
+    pass "staged -i, HTTP: the size of the last response; a sha256 path refused is not missing"
+else
+    fail "staged -i, HTTP size and sha256 path: status $s" "$(cat "$tmp/log")"
+fi
 
 # --- the Linux SDK image (tools/docker/natron-sdk-rockylinux/build.sh, PREPARE_ONLY=1, on a copy of
 # the tracked files it uses, committed): the SDK's SOURCES.txt at the root of SDK_HOME, where the
@@ -1380,10 +1516,13 @@ if [ "$s" = 1 ]; then pass "prune -G: refuses a bad commit list"; else fail "pru
 # Natron's; the folder's repository checked; prune -G on its releases, with the commits that
 # published reads there
 export GH_FAKE_REPOS=$tmp/repos
+# (SourceForge, where check -G looks for an upstream file that Natron's releases lack: empty here)
+mkdir -p "$tmp/sf-gh"
+export SOURCE_ARCHIVE_SF_DOWNLOAD=file://$tmp/sf-gh SOURCE_ARCHIVE_SF_RETRY=0
 io=$GH_FAKE_REPOS/NatronGitHub/openfx-io
 nr=$GH_FAKE_REPOS/NatronGitHub/Natron
 s=0; "$script" publish -R NatronGitHub/openfx-io -n "$tmp/plug" "$tmp/m9" > "$tmp/log" 2>&1 || s=$?
-if [ "$s" = 0 ] && grep -q "^the folder of each bundle is on GitHub (no Natron manifest: " "$tmp/log" && ! grep -q "every source" "$tmp/log"; then pass "publish -R: staged, uploaded and checked (the folder only, said so)"; else fail "publish -R: status $s" "$(cat "$tmp/log")"; fi
+if [ "$s" = 0 ] && grep -q "^the folders of the plug-in bundles are on GitHub, and the upstream files that Natron's mirrors keep for them on GitHub (NatronGitHub/Natron) (" "$tmp/log" && ! grep -q "every source" "$tmp/log"; then pass "publish -R: staged, uploaded and checked (the upstream files on Natron's releases, said so)"; else fail "publish -R: status $s" "$(cat "$tmp/log")"; fi
 for a in "natron-sources/openfx-io-$plc-src.tar.xz" "natron-sources/openfx-io-$plc-sources-linux-x86_64.tar.xz" \
     "natron-sources/openfx-io-$plc-SOURCES-MANIFEST-linux-x86_64.txt"; do
     if [ -s "$io/$a" ]; then pass "publish -R: openfx-io's $a"; else fail "publish -R: no $a on openfx-io" "$(cd "$GH_FAKE_REPOS" && find . -type f)"; fi
@@ -1403,12 +1542,101 @@ manifest "$tmp/m10" windows-x86_64 "openfx-io-$plc" \
     "$(printf 'file\tMSYS2/x.src.tar.zst\t-\thttps://repo.msys2.org/mingw/sources/x.src.tar.zst')" \
     "$(printf 'file\tdeb_1.orig.tar.xz\t%s\thttps://deb.debian.org/debian/pool/main/d/deb/deb_1.orig.tar.xz' "$(printf '%064d' 7)")"
 : > "$io.log"
+# (and check -G, at its end, fails: Natron's releases have neither the G'MIC nor the MSYS2 file)
 s=0; "$script" publish -R NatronGitHub/openfx-io -n "$tmp/plug" "$tmp/m10" > "$tmp/log" 2>&1 || s=$?
-if [ "$s" = 0 ] && grep -q "^natron-sources upload openfx-io-$plc-SOURCES-MANIFEST-windows-x86_64\.txt$" "$io.log" && ! grep -q -e "$u" -e gmic -e deb_1 "$io.log"; then
+if [ "$s" = 1 ] && grep -q "^natron-sources upload openfx-io-$plc-SOURCES-MANIFEST-windows-x86_64\.txt$" "$io.log" && ! grep -q -e "$u" -e gmic -e deb_1 "$io.log"; then
     pass "publish -R: the files of Natron's mirrors and a distribution's, not uploaded"
 else
     fail "publish -R m10: status $s" "$(cat "$tmp/log")" "$(cat "$io.log")"
 fi
+if grep -q "^missing on Natron's mirrors (NatronGitHub/Natron's releases and SourceForge): MSYS2/x\.src\.tar\.zst$" "$tmp/log" && grep -q "^missing on Natron's mirrors (NatronGitHub/Natron's releases and SourceForge): .*gmic_4\.1\.1\.tar\.gz$" "$tmp/log" &&
+    ! grep -q deb_1 "$tmp/log" && [ ! -e "$nr" ]; then
+    pass "publish -R: check -G, the upstream files missing on Natron's releases"
+else
+    fail "publish -R m10, check -G: status $s" "$(cat "$tmp/log")"
+fi
+# (check -G: the upstream files on Natron's natron-sources-upstream-<N>, read only)
+manifest "$tmp/m11" windows-x86_64 "openfx-io-$plc" "$(printf 'file\tMSYS2/x.src.tar.zst\t-\thttps://repo.msys2.org/mingw/sources/x.src.tar.zst')" \
+    "$(printf 'file\tone.tar.gz\t%s\tfile://%s/up/one.tar.gz\t%s' "$(sha "$tmp/up/one.tar.gz")" "$tmp" "$(wc -c < "$tmp/up/one.tar.gz" | tr -d ' ')")"
+mkdir -p "$nr/$u"; echo x > "$nr/$u/MSYS2+2Fx.src.tar.zst"; cp "$tmp/up/one.tar.gz" "$nr/$u/"
+s=0; "$script" check -G -R NatronGitHub/openfx-io "$tmp/m11" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && grep -q "and the upstream files that Natron's mirrors keep for them on GitHub (NatronGitHub/Natron) (" "$tmp/log" && ! grep -q Warning "$tmp/log" && [ ! -e "$nr.log" ]; then
+    pass "check -G -R: the upstream files on Natron's releases"
+else
+    fail "check -G -R m11: status $s" "$(cat "$tmp/log")"
+fi
+# (only Natron's upstream releases are read: a file on Natron's natron-sources is not one of them)
+mkdir -p "$nr/natron-sources"; mv "$nr/$u/one.tar.gz" "$nr/natron-sources/"
+s=0; "$script" check -G -R NatronGitHub/openfx-io "$tmp/m11" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "^missing on Natron's mirrors (NatronGitHub/Natron's releases and SourceForge): one\.tar\.gz$" "$tmp/log"; then
+    pass "check -G -R: Natron's upstream releases only"
+else
+    fail "check -G -R m11, natron-sources: status $s" "$(cat "$tmp/log")"
+fi
+rm -rf "$nr/natron-sources"
+echo other > "$nr/$u/one.tar.gz"
+s=0; "$script" check -G -R NatronGitHub/openfx-io "$tmp/m11" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "^missing on Natron's mirrors (NatronGitHub/Natron's releases and SourceForge): sha256-[0-9a-f]*/one\.tar\.gz$" "$tmp/log"; then
+    pass "check -G -R: another content on Natron's releases"
+else
+    fail "check -G -R m11, another content: status $s" "$(cat "$tmp/log")"
+fi
+# (a file that Natron's releases lack but SourceForge has: a warning, no failure; on neither: a failure)
+rm "$nr/$u/one.tar.gz"; cp "$tmp/up/one.tar.gz" "$tmp/sf-gh/"
+s=0; "$script" check -G -R NatronGitHub/openfx-io "$tmp/m11" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && grep -q "^Warning: upstream files on SourceForge only, not on NatronGitHub/Natron's releases: 1 (one\.tar\.gz)$" "$tmp/log" &&
+    grep -q "^on SourceForge only: one\.tar\.gz$" "$tmp/log" &&
+    grep -q "on GitHub (NatronGitHub/Natron), or for 1 of them on SourceForge only (" "$tmp/log" && ! grep -q -e "x\.src" -e "^missing" "$tmp/log"; then
+    pass "check -G -R: an upstream file on SourceForge only, a warning"
+else
+    fail "check -G -R m11, SourceForge only: status $s" "$(cat "$tmp/log")"
+fi
+rm "$tmp/sf-gh/one.tar.gz"
+s=0; "$script" check -G -R NatronGitHub/openfx-io "$tmp/m11" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "^missing on Natron's mirrors (NatronGitHub/Natron's releases and SourceForge): one\.tar\.gz$" "$tmp/log" && ! grep -q Warning "$tmp/log"; then
+    pass "check -G -R: an upstream file on neither mirror fails"
+else
+    fail "check -G -R m11, on neither mirror: status $s" "$(cat "$tmp/log")"
+fi
+# (another content of that name on SourceForge: the manifest's at its sha256 path, or missing)
+echo other > "$tmp/sf-gh/one.tar.gz"
+s=0; "$script" check -G -R NatronGitHub/openfx-io "$tmp/m11" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "^missing on Natron's mirrors (NatronGitHub/Natron's releases and SourceForge): sha256-$one/one\.tar\.gz$" "$tmp/log" && ! grep -q Warning "$tmp/log"; then
+    pass "check -G -R: another content on SourceForge, the sha256 path asked for"
+else
+    fail "check -G -R m11, another content on SourceForge: status $s" "$(cat "$tmp/log")"
+fi
+mkdir -p "$tmp/sf-gh/sha256-$one"; cp "$tmp/up/one.tar.gz" "$tmp/sf-gh/sha256-$one/"
+s=0; "$script" check -G -R NatronGitHub/openfx-io "$tmp/m11" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && grep -q "^Warning: upstream files on SourceForge only, not on NatronGitHub/Natron's releases: 1 (sha256-$one/one\.tar\.gz)$" "$tmp/log"; then
+    pass "check -G -R: the manifest's content at its sha256 path on SourceForge"
+else
+    fail "check -G -R m11, sha256 path on SourceForge: status $s" "$(cat "$tmp/log")"
+fi
+rm -rf "$tmp/sf-gh/one.tar.gz" "$tmp/sf-gh/sha256-$one"
+# (SourceForge refusing: the first file alone, then the one-at-a-time pass stops; those files
+# count as missing)
+sfcheck() { : > "$tmp/sfcurl.log"; s=0; SOURCE_ARCHIVE_SF_RETRY=0 SOURCE_ARCHIVE_SF_DOWNLOAD=https://sf.invalid PATH="$tmp/bin-sfcurl:$PATH" "$script" check -G -R NatronGitHub/openfx-io "$@" > "$tmp/log" 2>&1 || s=$?; }
+sfm "$tmp/m18" a.zst b-busy.zst c-busy.zst d-busy.zst
+sfcheck "$tmp/m18"
+if [ "$s" = 1 ] && grep -q "^upstream files that SourceForge refused: 1; not checked on it: 2; they count as missing$" "$tmp/log" &&
+    grep -q "^missing on GitHub (NatronGitHub/Natron), and not checked on SourceForge: MSYS2/b-busy\.zst$" "$tmp/log" &&
+    grep -q "^missing on GitHub (NatronGitHub/Natron), and not checked on SourceForge: MSYS2/d-busy\.zst$" "$tmp/log" &&
+    [ "$(grep -c "a\.zst" "$tmp/sfcurl.log")" = 1 ] && [ "$(grep -c "b-busy" "$tmp/sfcurl.log")" = 8 ] &&
+    [ "$(grep -c "c-busy" "$tmp/sfcurl.log")" = 4 ] && ! grep -q "^missing.*/a\.zst" "$tmp/log"; then
+    pass "check -G -R: SourceForge refusing stops the one-at-a-time pass, and fails"
+else
+    fail "check -G -R m18: status $s" "$(cat "$tmp/log")" "$(cat "$tmp/sfcurl.log")"
+fi
+sfm "$tmp/m19" a-busy.zst b.zst c.zst
+sfcheck "$tmp/m19"
+if [ "$s" = 1 ] && grep -q "^upstream files that SourceForge refused: 1; not checked on it: 2; they count as missing$" "$tmp/log" &&
+    [ "$(grep -c "a-busy" "$tmp/sfcurl.log")" = 4 ] && [ "$(wc -l < "$tmp/sfcurl.log" | tr -d ' ')" = 4 ]; then
+    pass "check -G -R: SourceForge refusing the first file, the others not asked for"
+else
+    fail "check -G -R m19: status $s" "$(cat "$tmp/log")" "$(cat "$tmp/sfcurl.log")"
+fi
+rm -rf "$nr"
 : > "$io.log"
 mkdir -p "$tmp/t-up/x"; echo x > "$tmp/t-up/x/a.tar.gz"
 s=0; "$script" upload -R NatronGitHub/openfx-io "$tmp/t-up" > "$tmp/log" 2>&1 || s=$?
