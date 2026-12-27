@@ -46,6 +46,29 @@ newUndoMergeGroup()
     return ++lastMergeGroup;
 }
 
+// The merge group of an undo command, which its mergeWith() checks with sameMergeGroup(). Only commands of the same
+// group merge: each edit (a mouse press: a drag of keyframes, of a tangent, of a handle or the edge of the box of the
+// selected keyframes, of a clip or one of its ends; a session of the keyframe fields) sets its own group.
+class UndoMergeGroupMember
+{
+public:
+    void setMergeGroup(int group)
+    {
+        _mergeGroup = group;
+    }
+
+protected:
+    ~UndoMergeGroupMember() = default; // a base of the undo commands, never deleted through it
+
+    bool sameMergeGroup(const UndoMergeGroupMember& other) const
+    {
+        return _mergeGroup == other._mergeGroup;
+    }
+
+private:
+    int _mergeGroup = 0;
+};
+
 NATRON_NAMESPACE_EXIT
 
 #endif // Gui_UndoMergeGroup_h

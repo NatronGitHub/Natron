@@ -521,7 +521,7 @@ DSMoveKeysAndNodesCommand::mergeWith(const QUndoCommand *other)
     const DSMoveKeysAndNodesCommand *cmd = dynamic_cast<const DSMoveKeysAndNodesCommand *>(other);
 
     assert(cmd);
-    if ( !cmd || ( cmd->id() != id() ) || (cmd->_mergeGroup != _mergeGroup) ) {
+    if ( !cmd || ( cmd->id() != id() ) || !sameMergeGroup(*cmd) ) {
         return false;
     }
 
@@ -743,7 +743,7 @@ DSTransformKeysCommand::mergeWith(const QUndoCommand *other)
     const DSTransformKeysCommand *cmd = dynamic_cast<const DSTransformKeysCommand *>(other);
 
     assert(cmd);
-    if ( !cmd || ( cmd->id() != id() ) || (cmd->_mergeGroup != _mergeGroup) ) {
+    if ( !cmd || ( cmd->id() != id() ) || !sameMergeGroup(*cmd) ) {
         return false;
     }
 
@@ -857,7 +857,7 @@ DSLeftTrimReaderCommand::mergeWith(const QUndoCommand *other)
     const DSLeftTrimReaderCommand *cmd = dynamic_cast<const DSLeftTrimReaderCommand *>(other);
 
     assert(cmd);
-    if ( !cmd || ( cmd->id() != id() ) || (cmd->_mergeGroup != _mergeGroup) ) {
+    if ( !cmd || ( cmd->id() != id() ) || !sameMergeGroup(*cmd) ) {
         return false;
     }
 
@@ -953,7 +953,7 @@ DSRightTrimReaderCommand::mergeWith(const QUndoCommand *other)
     const DSRightTrimReaderCommand *cmd = dynamic_cast<const DSRightTrimReaderCommand *>(other);
 
     assert(cmd);
-    if ( !cmd || ( cmd->id() != id() ) || (cmd->_mergeGroup != _mergeGroup) ) {
+    if ( !cmd || ( cmd->id() != id() ) || !sameMergeGroup(*cmd) ) {
         return false;
     }
 
@@ -1016,7 +1016,7 @@ DSSlipReaderCommand::mergeWith(const QUndoCommand *other)
     const DSSlipReaderCommand *cmd = dynamic_cast<const DSSlipReaderCommand *>(other);
 
     assert(cmd);
-    if ( !cmd || ( cmd->id() != id() ) || (cmd->_mergeGroup != _mergeGroup) ) {
+    if ( !cmd || ( cmd->id() != id() ) || !sameMergeGroup(*cmd) ) {
         return false;
     }
 

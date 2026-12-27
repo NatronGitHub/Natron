@@ -313,7 +313,7 @@ public:
     QPointF lastPosOnMouseMove;
     double keyDragLastMovement;
     // the merge group of the moves, scales, trims and slips of this mouse press
-    // (DSTransformKeysCommand::setMergeGroup())
+    // (UndoMergeGroupMember)
     int dragMergeGroup = 0;
     DopeSheetView::EventStateEnum eventState;
 

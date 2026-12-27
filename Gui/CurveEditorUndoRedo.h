@@ -46,6 +46,7 @@ CLANG_DIAG_ON(uninitialized)
 
 #include "Gui/GuiFwd.h"
 #include "Gui/NodeUndoHistory.h"
+#include "Gui/UndoMergeGroup.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -233,6 +234,7 @@ private:
 class MoveKeysCommand
     : public QUndoCommand
     , public NodeUndoCommandI
+    , public UndoMergeGroupMember
 {
     Q_DECLARE_TR_FUNCTIONS(MoveKeysCommand)
 
@@ -256,14 +258,6 @@ public:
     {
     }
 
-    // Only commands of the same merge group merge. Each mouse press in the curves (a drag) and each session of the
-    // keyframe fields (EditKeyFrameDialog) has its own group, so that an edit doesn't merge into the previous edit of
-    // the same keys.
-    void setMergeGroup(int group)
-    {
-        _mergeGroup = group;
-    }
-
 private:
     virtual void undo() OVERRIDE FINAL;
     virtual void redo() OVERRIDE FINAL;
@@ -279,7 +273,6 @@ private:
     double _dv;
     std::map<CurveGuiPtr, std::vector<MoveKeysCommand::KeyToMove> > _keys;
     CurveWidget* _widget;
-    int _mergeGroup = 0;
 };
 
 
@@ -335,6 +328,7 @@ private:
 class MoveTangentCommand
     : public QUndoCommand
     , public NodeUndoCommandI
+    , public UndoMergeGroupMember
 {
     Q_DECLARE_TR_FUNCTIONS(MoveTangentCommand)
 
@@ -367,12 +361,6 @@ public:
     {
     }
 
-    // see MoveKeysCommand::setMergeGroup()
-    void setMergeGroup(int group)
-    {
-        _mergeGroup = group;
-    }
-
 private:
 
     virtual void undo() OVERRIDE FINAL;
@@ -392,12 +380,12 @@ private:
     bool _setBoth;
     bool _updateOnFirstRedo;
     bool _firstRedoCalled;
-    int _mergeGroup = 0;
 };
 
 class TransformKeysCommand
     : public QUndoCommand
     , public NodeUndoCommandI
+    , public UndoMergeGroupMember
 {
 public:
 
@@ -414,12 +402,6 @@ public:
                          bool updateOnFirstRedo,
                          QUndoCommand *parent = 0);
     virtual ~TransformKeysCommand();
-
-    // see MoveKeysCommand::setMergeGroup()
-    void setMergeGroup(int group)
-    {
-        _mergeGroup = group;
-    }
 
 private:
     virtual void undo() OVERRIDE FINAL;
@@ -447,7 +429,6 @@ private:
     std::list<std::pair<KeyPtr, KeyFrame> > _newKeys;
     ChoiceKeyframeOptionStates _newOptions;
     BezierShapeStates _oldShapes, _newShapes; // the shapes of the Roto keyframes before and after the transform
-    int _mergeGroup = 0;
 };
 
 NATRON_NAMESPACE_EXIT
