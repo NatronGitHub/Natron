@@ -1406,10 +1406,12 @@ NodeGui::updatePreviewImage(double time)
     NodePtr node = getNode();
 
     // No preview while a node tree is being created (pasted, cloned, PyPlug...): the graph is incomplete, and the
-    // preview thread would render it while the main thread modifies it (see #814). The previews are refreshed
-    // once the tree is created.
+    // preview thread would render it while the main thread modifies it (see #814). Nor while the plug-ins of a PyPlug
+    // are told of the values that its script set, once the tree is created (isNotifyingKnobsSetByScript()): each value
+    // told would render a node that doesn't have the next ones yet. The previews are refreshed once the tree is
+    // created and told (RefreshPreviewsOfCreatedNodes_RAII).
     if ( isVisible() && node && node->isPreviewEnabled() && node->isActivated() && node->getApp()->getProject()->isAutoPreviewEnabled() &&
-         !node->getApp()->isCreatingNodeTree() ) {
+         !node->getApp()->isCreatingNodeTree() && !node->getApp()->isNotifyingKnobsSetByScript() ) {
         if ( (node->getScriptName().find(NATRON_FILE_DIALOG_PREVIEW_READER_NAME) != std::string::npos) ||
              ( node->getScriptName().find(NATRON_FILE_DIALOG_PREVIEW_VIEWER_NAME) != std::string::npos) ) {
             return;
@@ -1431,11 +1433,12 @@ NodeGui::forceComputePreview(double time)
     if ( !node || !node->isActivated() ) {
         return;
     }
-    // No preview while the project is loading or a node tree is being created (pasted, cloned, PyPlug...):
-    // the graph is incomplete, and the preview thread would render it while the main thread modifies it
-    // (see #814). The previews are refreshed once the project is loaded or the tree is created.
+    // No preview while the project is loading or a node tree is being created (pasted, cloned, PyPlug...), or its
+    // plug-ins are told of the values that its script set: the graph is incomplete, and the preview thread would render
+    // it while the main thread modifies it (see #814 and updatePreviewImage()). The previews are refreshed once the
+    // project is loaded or the tree is created and told.
     if ( isVisible() && node->isPreviewEnabled() && !node->getApp()->getProject()->isLoadingProject() &&
-         !node->getApp()->isCreatingNodeTree() ) {
+         !node->getApp()->isCreatingNodeTree() && !node->getApp()->isNotifyingKnobsSetByScript() ) {
         if ( (node->getScriptName().find(NATRON_FILE_DIALOG_PREVIEW_READER_NAME) != std::string::npos) ||
              ( node->getScriptName().find(NATRON_FILE_DIALOG_PREVIEW_VIEWER_NAME) != std::string::npos) ) {
             return;
