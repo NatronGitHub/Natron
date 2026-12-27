@@ -8,7 +8,13 @@ and nothing changes. The functions that only set a parameter of a shape (BezierC
 parameters themselves, work on any thread, and so do Roto.getItemByName(), getBaseLayer(), getSelectedItems() and
 Track.getParams(), which also aborted a Debug build. All of them work on the main thread.
 
-Skipped without the plug-ins of openfx-misc that a RotoPaint needs, or openfx-io's WriteOIIO, or without OCIO.
+The edits of a track and the start of a tracking (main_with_track_edits(), on a Tracker of their own) raise
+RuntimeError there too and change nothing: Track.setUserKeyframe(), removeUserKeyframe() and reset(), and
+Tracker.startTracking(). Track.getUserKeyframes(), Tracker.isTracking() and Tracker.stopTracking() (which only asks the
+tracking thread to stop) work in the callback, and each edit works on the main thread.
+
+Skipped without the plug-ins of openfx-misc that a RotoPaint or a Tracker needs (natronheadless.TRACKER_PLUGINS:
+Transform and CornerPin), or openfx-io's WriteOIIO, or without OCIO.
 """
 import os
 import tempfile
@@ -237,4 +243,93 @@ def main(app):
     check(param_values(shape) == values, "%s in the callback, %s on the main thread" % (values, param_values(shape)))
 
 
-natronheadless.run(main)
+# The edits of a track and the start of a tracking, which raise off the main thread too, on a Tracker of their own:
+# in the callback, Track.setUserKeyframe(), removeUserKeyframe() and reset(), and Tracker.startTracking(), raise
+# RuntimeError and change nothing, while Track.getUserKeyframes(), Tracker.isTracking() and Tracker.stopTracking() (which
+# only asks the tracking thread to stop) work. On the main thread, each edit works.
+track_seen = {"raised": [], "not_raised": [], "errors": [], "keys": None, "tracking": None}
+
+
+def track_edits(tracker, track):
+    """The edits of a track of a Tracker, and the start of its tracking, by name."""
+    return [
+        ("Track.setUserKeyframe", lambda: track.setUserKeyframe(7)),
+        ("Track.removeUserKeyframe", lambda: track.removeUserKeyframe(5)),
+        ("Track.reset", track.reset),
+        ("Tracker.startTracking", lambda: tracker.startTracking([track], 1, 2, True)),
+    ]
+
+
+def track_edit_in_callback(frame, thisNode, app):
+    """afterFrameRender: every edit of track_edits() raises; the user keyframes are read, and the tracking stopped."""
+    del frame, thisNode  # unused
+    try:
+        tracker = app.getNode("KeyTracker").getTrackerContext()
+        track = tracker.getTrackByName("KeyTrack")
+        refused = track_edits(tracker, track)
+    except Exception as e:  # pylint: disable=broad-except
+        track_seen["errors"].append(("lookups", repr(e)))
+        return
+    for name, edit in refused:
+        try:
+            edit()
+        except RuntimeError as e:
+            if str(e).startswith(name + "() must be called from the main thread"):
+                track_seen["raised"].append(name)
+            else:
+                track_seen["errors"].append((name, repr(e)))
+        except Exception as e:  # pylint: disable=broad-except
+            track_seen["errors"].append((name, repr(e)))
+        else:
+            track_seen["not_raised"].append(name)
+    try:
+        tracker.stopTracking()
+        track_seen["keys"] = track.getUserKeyframes()
+        track_seen["tracking"] = tracker.isTracking()
+    except Exception as e:  # pylint: disable=broad-except
+        track_seen["errors"].append(("stopTracking", repr(e)))
+
+
+def main_with_track_edits(app):
+    # (main() creates a Tracker too: a skip means that nothing ran)
+    natronheadless.require_plugins(*natronheadless.TRACKER_PLUGINS)
+    main(app)
+    node = app.createNode("fr.inria.built-in.Tracker")
+    check(node is not None and node.setScriptName("KeyTracker"))
+    tracker = node.getTrackerContext()
+    track = tracker.createTrack(False)
+    track.setScriptName("KeyTrack")
+    track.setUserKeyframe(5)
+    check(track.getUserKeyframes() == [5], track.getUserKeyframes())
+    import __main__
+
+    __main__.trackEditInCallback = track_edit_in_callback
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as outdir:
+        writer = app.createWriter(os.path.join(outdir, "tracks.####.pfm"))
+        check(writer is not None, "createWriter() failed")
+        check(writer.connectInput(0, app.createNode(CHECKERBOARD)))
+        writer.getParam("outputComponents").set("RGB")  # (a PFM has no alpha)
+        writer.getParam("formatType").set("project")
+        writer.getParam("afterFrameRender").set("trackEditInCallback")
+        app.render(writer, 1, 1)
+        natronheadless.check_rendered(os.path.join(outdir, "tracks.0001.pfm"))
+    app.waitForRenders(0.1)
+    check(not track_seen["errors"], track_seen["errors"])
+    check(not track_seen["not_raised"], "did not raise off the main thread: %s" % track_seen["not_raised"])
+    check(track_seen["raised"] == [name for name, _ in track_edits(tracker, track)], track_seen["raised"])
+    check(track_seen["keys"] == [5], "user keyframes in the callback: %s" % track_seen["keys"])
+    check(track_seen["tracking"] is False, "tracking in the callback: %s" % track_seen["tracking"])
+    check(track.getUserKeyframes() == [5], "the callback changed the user keyframes: %s" % track.getUserKeyframes())
+
+    # on the main thread, each edit works (the Tracker has no input: startTracking() has nothing to track)
+    track.setUserKeyframe(7)
+    check(track.getUserKeyframes() == [5, 7], track.getUserKeyframes())
+    track.removeUserKeyframe(5)
+    check(track.getUserKeyframes() == [7], track.getUserKeyframes())
+    track.reset()
+    check(track.getUserKeyframes() == [], track.getUserKeyframes())
+    tracker.startTracking([track], 1, 2, True)
+    tracker.stopTracking()
+
+
+natronheadless.run(main_with_track_edits)
