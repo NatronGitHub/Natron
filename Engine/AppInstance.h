@@ -290,12 +290,6 @@ public:
     {
     }
 
-    /// fills obj with the GUI data of the project, as a .ntp file saves them; false without a GUI
-    virtual bool getProjectGuiSerialization(ProjectGuiSerialization* /*obj*/) const
-    {
-        return false;
-    }
-
     virtual void saveProjectGui(boost::archive::xml_oarchive & /*archive*/)
     {
     }
