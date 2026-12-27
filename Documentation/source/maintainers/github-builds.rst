@@ -1378,12 +1378,26 @@ summary.
 - *What it is.* The MacPorts SDK of ``tools/tart/provision.sh``
   (``/opt/local``, ``/opt/osmesa``, ``/opt/llvm``, the overlay), for macOS
   14.0, with the Qt, PySide and Python of its flavour. The MacPorts binary
-  archives on macOS 15 are built for macOS 15, so
-  ``provision.sh`` runs with ``BUNDLE_ONLY_REBUILD=1``: the archives are used
-  for the build tools, and the ports whose files go into the DMG (and the
-  overlay ports) are built from source. From scratch, that is about 8.5
-  hours of runner time on Intel (two stages), and 3.6 hours on arm64 (one
-  stage). OSMesa and LLVM are built with ``MACOSX_DEPLOYMENT_TARGET=14.0``.
+  archives of macOS 15 are built for macOS 15, so ``provision.sh`` runs with
+  ``BUNDLE_ONLY_REBUILD=1``: it gives ``port`` the options ``os.major=23
+  os.version=23.6.0``, after every port name, and installs MacPorts'
+  archives of macOS 14 (``darwin_23``, built for 14.0), which are registered
+  as such (``provision.sh``'s ``fixups`` step fails on a port registered for
+  another platform). A ``port install`` or ``port upgrade`` run by hand in
+  such an SDK needs the same options. The ports without such an archive are
+  built from source: the overlay ports and the ports with other variants
+  than the default ones, 36 ports on both architectures. poppler is built
+  without MacPorts' legacy support (``MP_NO_LEGACY``), which its Portfile
+  turns on for macOS 14 and whose Apple files, under the APSL 2.0, can't go
+  into the GPL DMG. ``rebuild_target`` then rebuilds the ports whose files
+  go into the DMG and that are still built for a newer macOS (none, with
+  these archives). From scratch, the qt5 SDK takes about 4.2 hours of runner
+  time on Intel and 2.3 hours on arm64, in one stage each, and the qt6 SDK
+  about 8.5 hours in two stages on Intel and 2.5 hours in one stage on
+  arm64. OSMesa and LLVM come
+  from osmesa-install's archives for macOS 14.0, of the commit that
+  ``tools/jenkins/macos-release.sh`` pins (else they are built with
+  ``MACOSX_DEPLOYMENT_TARGET=14.0``).
   The stage that finishes warns (in the run summary) about the ports still
   built for a newer macOS after a rebuild (``rebuild_target.skip``, e.g.
   librsvg's Rust std objects).
@@ -1424,8 +1438,9 @@ summary.
   that the update started from, when the ports tree has another version, and
   so does the licence step of the DMG (``collect -P``, with the SDK's
   sources) for the ports that own a file of the same name as a bundled one,
-  for example xz-bootstrap's ``liblzma.5.dylib``. Then ``rebuild_target`` runs; with a few
-  upgrades, an update takes under an hour. Mode ``scratch`` rebuilds it. An
+  for example xz-bootstrap's ``liblzma.5.dylib``. Then ``rebuild_target``
+  runs; with a few upgrades, an update takes about an hour on arm64 and up to
+  3 hours on Intel. Mode ``scratch`` rebuilds it. An
   update keeps the OSMesa it restores, and the ports built with the old
   Xcode: after changing the OSMesa pin or ``XCODE_APP``, use ``scratch``.
 - *The monthly refresh.* On the first Wednesday of the month,
@@ -1461,8 +1476,8 @@ summary.
   add stages to ``macos_sdk_stages.yml``.
 - *Bounds.* An update that isn't finished after ``UPDATE_MAX_STAGES``
   stages (3, in ``macos_sdk.yml``) fails: it has then taken longer than a
-  rebuild from scratch on Intel. Keep it one more than the stages of a
-  rebuild from scratch. MacPorts' ``rev-upgrade``, which finds the ports whose
+  rebuild from scratch on Intel (one stage for qt5, two for qt6). Keep it more than the stages
+  of a rebuild from scratch. MacPorts' ``rev-upgrade``, which finds the ports whose
   files link a missing library, never runs by itself and only reports
   (``revupgrade_autorun no`` and ``revupgrade_mode report``, set by
   ``provision.sh``'s ``macports_conf`` step): left to itself, it runs after
@@ -1492,8 +1507,9 @@ error):
   from scratch. Run ``macos_sdk_build.yml`` by hand on the same branch with
   mode ``scratch`` (*Actions*, the workflow, *Run workflow*; or
   ``gh workflow run macos_sdk_build.yml --ref <branch> -f mode=scratch``).
-  That takes about 8.5 hours on Intel (two stages) and 3.6 hours on arm64
-  (one stage), then builds the DMGs and runs their tests. Commit the pin
+  For qt5, that takes about 4.2 hours on Intel and 2.3 hours on arm64, in
+  one stage each (qt6: about 8.5 hours in two stages on Intel, 2.5 hours in
+  one on arm64), then builds the DMGs and runs their tests. Commit the pin
   lines it prints. The update that failed left nothing behind: a stage that
   fails saves no SDK, and the builds keep the SDK they pin.
 - *Ports with broken links* after a rebuild from scratch: the broken links
