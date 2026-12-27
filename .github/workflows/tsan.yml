@@ -40,8 +40,8 @@ env:
   #   software OpenGL and PoCL's CPU OpenCL, and on the tests' fake CUDA driver, as the
   #   TestsOpenGLSoftware, TestsOpenCLCPU and TestsCUDAFake tests of ci.yml do (Tests/CMakeLists.txt:
   #   keep the filters and the environment the same; tsan_filters_test.sh, in ci.yml, checks the filters;
-  #   the drawing of overlays, OfxDrawSuite, is one of them, and VeryDeepChainOfDisabledNodes, which
-  #   TestsOpenGLSoftware runs for its OpenGL part, stays out with TSAN_EXCLUDED);
+  #   the drawing of overlays, OfxDrawSuite, is one of them, and VeryDeepChainOfDisabledNodesNeedingOpenGL, which
+  #   TestsOpenGLSoftware runs, stays out with TSAN_EXCLUDED, as every VeryDeep* test);
   # - TSAN_PATH_SUITES: NatronPath, which changes the search path of the whole process, runs alone with
   #   NATRON_TESTS_SESSION_PATH, as ci.yml's TestsNatronPath.
   # ProjectFileFormat.LargeProject runs in the main run, with the project that ci.yml's weekly run
@@ -51,7 +51,7 @@ env:
   # (NATRON_TESTS_TIMED, ci.yml's TestsPerf), which ThreadSanitizer makes noise.
   TSAN_EXCLUDED: DeepGraphRender.VeryDeep*:DeepGraphRender.RenderTimeIsLinear
   TSAN_GPU_SUITES: >-
-    OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled*:OpenGLRenderers.*:OfxCPURenderSupport.*:OfxDrawSuite.*:DeepGraphRender.VeryDeepChainOfDisabledNodes:OpenCLRender.*:GPURender.*
+    OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled*:OpenGLRenderers.*:OfxCPURenderSupport.*:OfxDrawSuite.*:DeepGraphRender.VeryDeepChainOfDisabledNodesNeedingOpenGL:OpenCLRender.*:GPURender.*
   TSAN_CUDA_SUITES: CUDARender.*:GPURender.NodeKeepsTheCheckboxOfAnApiNotBuilt:OfxCPURenderSupport.*
   TSAN_PATH_SUITES: NatronPath.*
   TSAN_DEEP_SUITES: DeepGraphRender.*
