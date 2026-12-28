@@ -342,10 +342,13 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
                 entries.push_back( ChoiceOption( formatStr.toStdString() ) );
             }
         }
-        additionalFormats = objAdditionalFormats;
+        {
+            QMutexLocker k(&formatMutex);
+            additionalFormats = objAdditionalFormats;
+            autoSetProjectFormat = false;
+        }
 
         formatKnob->populateChoices(entries);
-        autoSetProjectFormat = false;
 
         const std::list<KnobSerializationPtr> & projectSerializedValues = obj.getProjectKnobsValues();
         const std::vector<KnobIPtr> & projectKnobs = _publicInterface->getKnobs();
@@ -577,7 +580,7 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
     }
 
     QDateTime time = QDateTime::currentDateTime();
-    autoSetProjectFormat = false;
+    _publicInterface->setAutoSetProjectFormatEnabled(false);
     hasProjectBeenSavedByUser = true;
     projectName->setValue( name.toStdString() );
     projectPath->setValue( path.toStdString() );
@@ -646,6 +649,7 @@ ProjectPrivate::formatIndexFromBefore22(int savedIndex) const
     }
     if (savedIndex >= nBuiltinFormatsBefore22) {
         const int index = savedIndex + builtinFormatsAddedIn22;
+        QMutexLocker l(&formatMutex);
 
         return ( index < static_cast<int>( builtinFormats.size() + additionalFormats.size() ) ) ? index : -1;
     }

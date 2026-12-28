@@ -1030,7 +1030,7 @@ Project::loadProjectInternal(const QString & path,
 
     _imp->natronVersion->setValue( generateUserFriendlyNatronVersionName() );
     if (isAutoSave) {
-        _imp->autoSetProjectFormat = false;
+        setAutoSetProjectFormatEnabled(false);
         if (!isUntitledAutosave) {
             QString projectFilename = QString::fromUtf8( _imp->getProjectFilename().c_str() );
             int projectNameSize;
@@ -1251,7 +1251,7 @@ Project::loadPythonProjectInternal(const QString & path,
     // Before the script creates the nodes, as ProjectPrivate::restoreFromSerialization() does before it restores
     // them: the project format is the one the script sets, not the one of its first Read, and [Project] is the
     // folder of the file (the script keeps it, see exportToPython()), so that the Reads find their files.
-    _imp->autoSetProjectFormat = false;
+    setAutoSetProjectFormatEnabled(false);
     _imp->setProjectFilename( name.toStdString() );
     _imp->setProjectPath( path.toStdString() );
     if (appPTR->getAppType() != AppManager::eAppTypeBackgroundAutoRunLaunchedFromGui) {
@@ -3262,7 +3262,11 @@ Project::onKnobValueChanged(KnobI* knob,
     } else if ( knob == _imp->formatKnob.get() ) {
         int index = _imp->formatKnob->getValue();
         Format frmt;
-        bool found = _imp->findFormat(index, &frmt);
+        bool found;
+        {
+            QMutexLocker l(&_imp->formatMutex);
+            found = _imp->findFormat(index, &frmt);
+        }
         NodesList nodes;
         getNodes_recursive(nodes, true);
 
@@ -4186,9 +4190,9 @@ Project::doResetEnd(bool aboutToQuit)
 
 
     if (!aboutToQuit) {
+        setAutoSetProjectFormatEnabled( appPTR->getCurrentSettings()->isAutoProjectFormatEnabled() );
         {
             QMutexLocker l(&_imp->projectLock);
-            _imp->autoSetProjectFormat = appPTR->getCurrentSettings()->isAutoProjectFormatEnabled();
             _imp->autoSetProjectFormatPendingReaders.clear();
             _imp->hasProjectBeenSavedByUser = false;
             _imp->fileFormat = eProjectFileFormatNone;
@@ -4204,7 +4208,6 @@ Project::doResetEnd(bool aboutToQuit)
             _imp->setProjectFilename(NATRON_PROJECT_UNTITLED);
             _imp->setProjectPath("");
             _imp->autoSaveTimer->stop();
-            _imp->additionalFormats.clear();
         }
         {
             // The format choices must match builtinFormats + additionalFormats: remove the formats that were added
@@ -4212,6 +4215,7 @@ Project::doResetEnd(bool aboutToQuit)
             std::vector<ChoiceOption> entries;
             {
                 QMutexLocker l(&_imp->formatMutex);
+                _imp->additionalFormats.clear();
                 for (std::list<Format>::const_iterator it = _imp->builtinFormats.begin(); it != _imp->builtinFormats.end(); ++it) {
                     QString formatStr = ProjectPrivate::generateStringFromFormat(*it);
                     if ( !it->getName().empty() ) {

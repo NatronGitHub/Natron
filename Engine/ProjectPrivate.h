@@ -138,8 +138,8 @@ public:
     QDateTime projectCreationTime; //< the project creation time
     std::list<Format> builtinFormats;
     std::list<Format> additionalFormats; //< added by the user
-    // protects builtinFormats, additionalFormats and autoSetProjectFormat (which Project::reset() and the loads write
-    // without it, on the main thread); held while the format menu is read (formatKnob, whose lock comes after it)
+    // protects additionalFormats and autoSetProjectFormat (builtinFormats doesn't change once the project's
+    // parameters are created); held while the format menu is read (formatKnob, whose lock comes after it)
     mutable QRecursiveMutex formatMutex;
 
     ///Project parameters (settings)
