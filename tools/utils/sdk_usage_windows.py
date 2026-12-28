@@ -62,6 +62,9 @@ TOOL_PACKAGES = {
     'python-sphinx': 'sphinx-build, the documentation in the zip'
                      ' (tools/jenkins/gen-natron-doc.sh)',
     'wget': 'downloads in tools/jenkins/build-Windows-installer.sh',
+    'llvm-tools': 'llvm-config, which shiboken2 runs to find Clang\'s'
+                  ' built-in headers when it generates the Python bindings'
+                  ' (its compilersupport.cpp)',
 }
 
 # Packages (without the prefix) whose files the build uses and the zip
@@ -74,6 +77,9 @@ BUILD_INPUT_PACKAGES = {
     'osmesa': 'the static OSMesa and LLVM, linked into Shadertoy.ofx'
               ' (tools/jenkins/build-plugins.sh)',
     'natron_boost': 'Boost\'s headers (its DLLs count when bundled)',
+    'natron_imagemagick': 'the static ImageMagick 7 linked into'
+                          ' openfx-arena\'s Arena.ofx (MAGICK7_PREFIX,'
+                          ' tools/jenkins/common.sh)',
     'natron_libraw-lgpl': 'COMMERCIAL builds (common.sh), not made in CI',
     'natron_ffmpeg-lgpl': 'COMMERCIAL builds (common.sh), not made in CI',
     'natron_libheif-lgpl': 'COMMERCIAL builds (common.sh), not made in CI',
