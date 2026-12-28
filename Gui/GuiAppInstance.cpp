@@ -1377,7 +1377,8 @@ GuiAppInstance::chooseMissingPluginsAction(const QString& projectFile,
                          .arg( QFileInfo(projectFile).fileName() );
     const QString list = MissingPluginNode::describe(nodes);
     const QString question = tr("Use placeholder nodes, which keep their parameters and connections so that saving the project keeps them, "
-                                "but cannot render? Or delete these nodes, and load the rest of the project? Cancel does not load the project.");
+                                "and are disabled (they pass their input through)? Or delete these nodes, and load the rest of the project? "
+                                "Cancel does not load the project.");
     if ( appPTR->isDialogsDisabled() || !_imp->_gui ) {
         // --no-dialogs: Cancel, which loses nothing (the load error lists the nodes again)
         Dialogs::printDismissedDialog( title.toStdString(), ( text + QLatin1Char('\n') + list + QLatin1Char('\n') + question ).toStdString() );

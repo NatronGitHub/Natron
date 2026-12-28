@@ -150,8 +150,9 @@ that are more complicated than a simple boolean value.
    - eMissingPluginsActionFail = 0, (the project does not load, and the error lists these nodes)
    - eMissingPluginsActionDelete = 1, (these nodes are deleted, and the rest of the project is loaded)
    - eMissingPluginsActionPlaceholder = 2 (each one is a placeholder node, which keeps the
-     parameters and the connections of the node, so that saving the project keeps them, and
-     always fails to render; opened where the plug-in is installed, the project has the node again)
+     parameters and the connections of the node, so that saving the project keeps them, and is
+     disabled: it passes its input through, and its error message names the plug-in; opened where
+     the plug-in is installed, the project has the node again)
 
    In Python, a placeholder's :meth:`getPluginID()<NatronEngine.Effect.getPluginID>` is
    ``fr.inria.built-in.Placeholder`` (its ``missingPlugin`` parameter names the missing plug-in).

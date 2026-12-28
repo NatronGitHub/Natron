@@ -2992,10 +2992,10 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
 
     // A plug-in that the host doesn't offer (it can't render on this host, Plugin::isOffered()) gets no new node in the
     // project, even from Python (a toolset, a script given on the command line or --onload), or a paste. The nodes that
-    // a project (.ntp, or the script of a Python project) or a PyPlug brings keep their plug-in: as the nodes that exist
-    // when it stops being offered (AppManager::refreshOfferedPlugins()), their renders fail with an error.
-    // A node out of the project is no new node of the user's: the documentation's, or the decoder that a Read node
-    // chose among the offered ones (AppManager::getReaderPluginIDForFileType()).
+    // a project (.ntp, or the script of a Python project) or a PyPlug brings keep their plug-in: as the nodes that
+    // exist when it stops being offered (AppManager::refreshOfferedPlugins()), they are disabled
+    // (Node::isPluginUnavailable()). A node out of the project is no new node of the user's: the documentation's, or
+    // the decoder that a Read node chose among the offered ones (AppManager::getReaderPluginIDForFileType()).
     std::string notOfferedReason;
     const bool offered = plugin->isOffered(&notOfferedReason);
     if ( !offered &&

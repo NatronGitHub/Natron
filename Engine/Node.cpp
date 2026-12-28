@@ -94,6 +94,7 @@
 #include "Engine/OfxHost.h"
 #include "Engine/OneViewNode.h"
 #include "Engine/OpenGLViewerI.h"
+#include "Engine/PlaceholderNode.h"
 #include "Engine/Plugin.h"
 #include "Engine/PrecompNode.h"
 #include "Engine/Project.h"
@@ -1097,6 +1098,13 @@ Node::computeHashInternal()
         // The conversion of alpha-only images to color changes the render (Project::getAlphaToColor()): the same
         // nodes in a project of Natron 2.5 and in a 2.6 project don't share cached images
         _imp->hash.append( static_cast<U64>( getApp()->getProject()->getAlphaToColor() ) );
+
+        // A node whose plug-in is unavailable (isPluginUnavailable()) passes its input through. It has the knobs age
+        // that the project saved, as the same node has where the plug-in renders: without this, the two would share
+        // the cached images (the caches are restored from disk at start-up). The other nodes keep their hashes.
+        if (_imp->pluginUnavailable) {
+            _imp->hash.append( U64(0x556e617661696c61ULL) ); // "Unavaila"
+        }
 
         _imp->hash.computeHash();
 
@@ -5748,7 +5756,7 @@ Node::hasPersistentMessage() const
     }
     QMutexLocker k(&_imp->persistentMessageMutex);
 
-    return !_imp->persistentMessage.isEmpty();
+    return !_imp->persistentMessage.isEmpty() || !_imp->pluginUnavailableMessage.isEmpty();
 }
 
 U64
@@ -5777,7 +5785,7 @@ bool
 Node::hasAnyPersistentMessage() const
 {
     QMutexLocker k(&_imp->persistentMessageMutex);
-    return !_imp->persistentMessage.isEmpty();
+    return !_imp->persistentMessage.isEmpty() || !_imp->pluginUnavailableMessage.isEmpty();
 }
 
 void
@@ -5790,10 +5798,14 @@ Node::getPersistentMessage(QString* message,
         return ioContainer->getPersistentMessage(message, type, prefixLabelAndType);
     }
     QMutexLocker k(&_imp->persistentMessageMutex);
+    // A node whose plug-in is unavailable says why when it has no other message: it is not cleared, as the messages
+    // of the renders are (the node doesn't render), and it is there from the load on (#2800)
+    const bool unavailable = _imp->persistentMessage.isEmpty() && !_imp->pluginUnavailableMessage.isEmpty();
+    const QString& text = unavailable ? _imp->pluginUnavailableMessage : _imp->persistentMessage;
 
-    *type = _imp->persistentMessageType;
+    *type = unavailable ? (int)eMessageTypeError : _imp->persistentMessageType;
 
-    if ( prefixLabelAndType && !_imp->persistentMessage.isEmpty() ) {
+    if ( prefixLabelAndType && !text.isEmpty() ) {
         message->append( QString::fromUtf8( getLabel_mt_safe().c_str() ) );
         if (*type == eMessageTypeError) {
             message->append( QString::fromUtf8(" error: ") );
@@ -5801,7 +5813,7 @@ Node::getPersistentMessage(QString* message,
             message->append( QString::fromUtf8(" warning: ") );
         }
     }
-    message->append(_imp->persistentMessage);
+    message->append(text);
 }
 
 void
@@ -6824,7 +6836,8 @@ Node::onEffectKnobValueChanged(KnobI* what,
             getApp()->startWritersRendering(false, works);
         }
     } else if ( ( what == _imp->disableNodeKnob.lock().get() ) && !_imp->isMultiInstance && !_imp->multiInstanceParent.lock() ) {
-        Q_EMIT disabledKnobToggled( _imp->disableNodeKnob.lock()->getValue() );
+        // (a node whose plug-in is unavailable stays disabled)
+        Q_EMIT disabledKnobToggled( _imp->disableNodeKnob.lock()->getValue() || isPluginUnavailable() );
         if ( QThread::currentThread() == qApp->thread() ) {
             getApp()->redrawAllViewers();
         }
@@ -7407,8 +7420,60 @@ Node::isNodeDisabledIgnoringLifetime() const
 }
 
 bool
+Node::isPluginUnavailable() const
+{
+    return _imp->pluginUnavailable;
+}
+
+bool
+Node::refreshPluginAvailability()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    bool unavailable = false;
+    QString message;
+    if ( const PlaceholderNode* placeholder = dynamic_cast<const PlaceholderNode*>( _imp->effect.get() ) ) {
+        unavailable = true;
+        message = placeholder->getDisabledMessage();
+    } else if ( _imp->plugin && !_imp->plugin->isOffered() ) {
+        unavailable = true;
+        message = tr("This node is disabled, and passes its input through: %1. It renders again when a device that it can render with is found.")
+                  .arg( PlaceholderNode::getNotOfferedReason(*_imp->plugin) );
+    }
+    bool messageChanged;
+    {
+        QMutexLocker k(&_imp->persistentMessageMutex);
+        messageChanged = (message != _imp->pluginUnavailableMessage);
+        _imp->pluginUnavailableMessage = message;
+    }
+    const bool changed = (_imp->pluginUnavailable.exchange(unavailable) != unavailable);
+    if (!_imp->nodeCreated) {
+        // Node::load(): its GUI and its hash come next
+        return changed;
+    }
+    if (changed) {
+        // as a change of the Disable parameter: the images and the actions cached for the enabled node don't apply
+        _imp->effect->clearActionsCache();
+        incrementKnobsAge();
+        if ( !_imp->isMultiInstance && !_imp->multiInstanceParent.lock() ) {
+            KnobBoolPtr b = _imp->disableNodeKnob.lock();
+            Q_EMIT disabledKnobToggled( unavailable || ( b && b->getValue() ) );
+        }
+        refreshIdentityState();
+    }
+    if (changed || messageChanged) {
+        Q_EMIT persistentMessageChanged();
+    }
+
+    return changed;
+}
+
+bool
 Node::isNodeDisabled_internal(bool atCurrentFrame) const
 {
+    if (_imp->pluginUnavailable) {
+        // (also for the decoder or encoder of a Read or Write node)
+        return true;
+    }
     KnobBoolPtr b = _imp->disableNodeKnob.lock();
     bool thisDisabled = b ? b->getValue() : false;
     const NodeGroupPtr isContainerGrp = std::dynamic_pointer_cast<NodeGroup>( getGroup() );

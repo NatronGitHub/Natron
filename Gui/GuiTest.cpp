@@ -2213,6 +2213,28 @@ py_getEdgeLine(PyObject* /*self*/,
     return Py_BuildValue( "((dd)(dd))", p1.x(), p1.y(), p2.x(), p2.y() );
 }
 
+// getNodeBadges(node): what the node graph shows of the state of a node: {"disabled": the cross of a disabled node,
+// "message": the badge of its persistent message, "toolTip": the message shown as the node's tool tip}
+PyObject*
+py_getNodeBadges(PyObject* /*self*/,
+                 PyObject* args)
+{
+    const char* nodeName = 0;
+
+    if ( !PyArg_ParseTuple(args, "s", &nodeName) ) {
+        return 0;
+    }
+    NodeGuiPtr nodeUi = nodeGuiFromName(nodeName);
+    if (!nodeUi) {
+        return 0;
+    }
+    const QByteArray toolTip = nodeUi->toolTip().toUtf8();
+
+    return Py_BuildValue( "{s:O,s:O,s:s}", "disabled", nodeUi->isDisabledMarkShown() ? Py_True : Py_False,
+                          "message", nodeUi->isPersistentMessageShown() ? Py_True : Py_False,
+                          "toolTip", toolTip.constData() );
+}
+
 // the arrow of an input of a node, from the arguments (node, inputNb), or NULL with a Python error set
 Edge*
 inputArrowFromArgs(PyObject* args)
@@ -2504,6 +2526,10 @@ PyMethodDef guiTestMethods[] = {
       "isEdgeFaded(node, inputNb) -> bool\n"
       "Whether the arrow of the input inputNb of node (its fully qualified name) is drawn faded, as that of an "
       "optional input." },
+    { "getNodeBadges", py_getNodeBadges, METH_VARARGS,
+      "getNodeBadges(node) -> dict\n"
+      "What the node graph shows of the state of node (its fully qualified name): disabled (its cross is drawn), "
+      "message (the badge of its persistent message is shown) and toolTip (the node's tool tip: the message)." },
     { "getEdgeStyle", py_getEdgeStyle, METH_VARARGS,
       "getEdgeStyle(node, inputNb) -> dict\n"
       "How the arrow of the input inputNb of node (its fully qualified name), its output arrow (inputNb -1), or the "

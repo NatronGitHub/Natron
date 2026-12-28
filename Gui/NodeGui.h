@@ -229,6 +229,11 @@ public:
     }
 
     Edge* getOutputArrow() const;
+
+    // the cross of a disabled node is drawn; the badge of its persistent message (ERROR or WARNING) is shown, with the
+    // message as the node's tool tip (the tests)
+    bool isDisabledMarkShown() const;
+    bool isPersistentMessageShown() const;
     Edge* getInputArrow(int inputNb) const;
 
     /*Returns true if the point is included in the rectangle +10px on all edges.*/

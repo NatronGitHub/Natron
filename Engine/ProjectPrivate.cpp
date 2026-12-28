@@ -487,7 +487,7 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
             case eMissingPluginsActionPlaceholder:
                 // nothing is lost: saving the project writes them back
                 appPTR->writeToErrorLog_mt_safe( tr("Project"), QDateTime::currentDateTime(),
-                                                 tr("These nodes are placeholders, which keep their parameters and cannot render:\n%1").arg(list) );
+                                                 tr("These nodes are placeholders, which keep their parameters, and are disabled (they pass their input through):\n%1").arg(list) );
                 break;
             case eMissingPluginsActionDelete:
                 for (std::list<MissingPluginNode>::const_iterator it = status.missingPlugins.begin(); it != status.missingPlugins.end(); ++it) {
@@ -504,7 +504,7 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
             default:
                 throw MissingPluginsError( tr("%1 has nodes whose plug-in is missing or unsupported on this machine:\n%2\n"
                                               "To load it anyway, delete these nodes or replace them with placeholder nodes, "
-                                              "which keep their parameters and cannot render: see the --missing-plugins option of %3Renderer, "
+                                              "which keep their parameters and are disabled: see the --missing-plugins option of %3Renderer, "
                                               "or the missingPlugins argument of App.loadProject().")
                                            .arg(file, list, QString::fromUtf8(NATRON_APPLICATION_NAME)).toStdString(),
                                            listShown );

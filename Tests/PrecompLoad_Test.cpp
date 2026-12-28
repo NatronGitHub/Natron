@@ -310,8 +310,8 @@ TEST_F(PrecompLoadTest, SymbolicLinkIsNotResolved)
 #endif // __NATRON_WIN32__
 
 // A Precomp whose project has a node whose plug-in is missing (#2134): the project loads with a placeholder for that
-// node (see PlaceholderNode), so the rest of the Precomp's project is there, and what reads the node fails to render
-// with a message that names the plug-in. Without --missing-plugins, the Precomp's background app would fail the load.
+// node (see PlaceholderNode), so the rest of the Precomp's project is there, and the node is disabled, with a message
+// that names the plug-in. Without --missing-plugins, the Precomp's background app would fail the load.
 TEST_F(PrecompLoadTest, MissingPluginIsAPlaceholder)
 {
     {

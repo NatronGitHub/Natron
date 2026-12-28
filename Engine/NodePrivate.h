@@ -509,6 +509,10 @@ public:
     int persistentMessageType;
     U64 persistentMessageStamp; // nextPersistentMessageStamp() when it was set
     mutable QMutex persistentMessageMutex;
+    // Node::isPluginUnavailable() (an atomic, set by refreshPluginAvailability() outside the lock), and why (protected
+    // by persistentMessageMutex): the message of the node when it has no other one
+    std::atomic<bool> pluginUnavailable{false};
+    QString pluginUnavailableMessage;
     NodeGuiIWPtr guiPointer;
     // Without a NodeGui (an application without a GUI), the GUI data of the node, null if it has none (see
     // Node::getGuiDataWithoutGui()). Protected by guiDataMutex.

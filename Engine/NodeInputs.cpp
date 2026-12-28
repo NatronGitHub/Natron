@@ -1794,7 +1794,8 @@ Node::getPreferredInputInternal(bool connected) const
             } else {
                 return *first;
             }
-        } else if ( !optionalEmptyMasks.empty() ) {
+        } else if ( !optionalEmptyMasks.empty() && !(connected && _imp->pluginUnavailable) ) {
+            // (a node whose plug-in is unavailable, which passes its preferred input through, never passes a mask)
             return optionalEmptyMasks.front();
         } else {
             return -1;

@@ -1366,9 +1366,25 @@ public:
      **/
     void onMaskChannelChosenByScript(const KnobIPtr& knob, int chosenIndex);
 
-    // Not rendered at the current frame: disabled (its Disable parameter, or a disabled Group or Read or Write node
-    // that contains it), or outside its lifetime
+    // Not rendered at the current frame: disabled (its Disable parameter, its plug-in unavailable, or a disabled Group
+    // or Read or Write node that contains it), or outside its lifetime
     bool isNodeDisabled() const;
+
+    /**
+     * @brief The node can't render on this host: a placeholder (PlaceholderNode), or a node of a plug-in that is not
+     * offered (Plugin::isOffered(): it needs a GPU API that the host has no device for). It is disabled, whatever its
+     * Disable parameter, which keeps its value (a project saves it), and its persistent message says why
+     * (getPersistentMessage()) from the load on, without a render (#2800).
+     **/
+    bool isPluginUnavailable() const;
+
+    /**
+     * @brief Updates isPluginUnavailable() and its message, once the node is made, and after the plug-ins offered
+     * changed (AppManager::refreshOfferedPlugins()): a change of state changes the hash of the node, as a change of its
+     * Disable parameter does, and tells the GUI; the caller renders the viewers again. Returns whether the state
+     * changed. Main thread.
+     **/
+    bool refreshPluginAvailability();
 
     // Disabled at every frame (isNodeDisabled() without the lifetime): the metadata, which doesn't depend on the
     // frame, is the plug-in's only if this is false (EffectInstance::getPreferredMetadata_public())
