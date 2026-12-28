@@ -44,7 +44,9 @@
 // them on the calling thread: counter "GPUApis.fetchOnSpawnedThread"), lateFetch (no region of Source in
 // getRegionsOfInterest: Natron renders Source during the render action, nested in it), fetchWindow (Source is fetched
 // with the render window as its region, clipGetImage's optional bounds, at render scale 1: Natron gives that part of
-// a larger cached image, whose rows are padded; not with threadedFetch, which fetches the whole Source).
+// a larger cached image, whose rows are padded; not with threadedFetch, which fetches the whole Source), leftHalfOnly
+// (a render with a buffer API writes only the left half of the render window, the columns x1 to (x1 + x2) / 2: the
+// host clears the output, so that the pixels of the window that the plug-in does not write are 0).
 // Counters ("<label>.<api>", the label GPUApis, GPUApisNoCPU, GPUApisNoCUDAStream, GPUApisNoCPUNoGL,
 // GPUApisNoCPUTiles, GPUApisCUDAOnly or GPUApisOtherOSOnly, the API CPU, OpenGL, OpenCL, Metal, MetalTextures or
 // CUDA): the render actions with that API; "<label>.failed.<api>": those that failed as asked; "<label>.fetchFailed".
@@ -435,6 +437,9 @@ render(const std::string& label,
         stat = gEffectSuite->clipGetImage(getClip(effect, kOfxImageEffectOutputClipName), time, 0, &output);
         if (stat == kOfxStatOK) {
             r.out = imageOf(output);
+            if ( boolParam(effect, "leftHalfOnly") ) {
+                r.renderWindow.x2 = r.renderWindow.x1 + (r.renderWindow.x2 - r.renderWindow.x1) / 2;
+            }
             if (openCL) {
                 gPropSuite->propGetPointer(inArgs, kOfxImageEffectPropOpenCLCommandQueue, 0, &queue);
                 r.queue = queue;
@@ -564,6 +569,7 @@ pluginMain(const char* label,
             defineBool(params, "threadedFetch");
             defineBool(params, "lateFetch");
             defineBool(params, "fetchWindow");
+            defineBool(params, "leftHalfOnly");
         }
 
         return kOfxStatOK;

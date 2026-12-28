@@ -516,6 +516,43 @@ memsetD2D32Async(Ptr dst,
     return memset2D(dst, pitch, value, width, height);
 }
 
+// cuMemsetD8Async: n bytes of value at dst
+int FAKE_CUDAAPI
+memsetD8Async(Ptr dst,
+              unsigned char value,
+              size_t n,
+              void* stream)
+{
+    std::lock_guard<std::recursive_mutex> lock(g().mutex);
+    const int err = contextError();
+    if (err) {
+        return err;
+    }
+    if ( !validStream(stream) ) {
+        return kInvalidValue;
+    }
+    const auto clear = [ = ] {
+        std::lock_guard<std::recursive_mutex> l(g().mutex);
+        ++g().stats.clears;
+        char* p = n ? at(dst, n) : nullptr;
+        if (n && !p) {
+            return kInvalidValue;
+        }
+        if (p) {
+            std::memset(p, value, n);
+        }
+
+        return kSuccess;
+    };
+    if (stream) {
+        static_cast<Stream*>(stream)->pending.push_back( [ = ] { clear(); } );
+
+        return kSuccess;
+    }
+
+    return clear();
+}
+
 int FAKE_CUDAAPI
 memsetD2D32(Ptr dst,
             size_t pitch,
@@ -552,6 +589,7 @@ natronFakeCudaGetProcAddress(const char* name)
         { "cuMemFree_v2", reinterpret_cast<void*>(&memFree) },
         { "cuMemcpy2DAsync_v2", reinterpret_cast<void*>(&memcpy2DAsync) },
         { "cuMemsetD2D32Async", reinterpret_cast<void*>(&memsetD2D32Async) },
+        { "cuMemsetD8Async", reinterpret_cast<void*>(&memsetD8Async) },
         { "cuMemsetD2D32_v2", reinterpret_cast<void*>(&memsetD2D32) },
     };
     std::map<std::string, void*>::const_iterator it = functions.find(name ? name : "");
