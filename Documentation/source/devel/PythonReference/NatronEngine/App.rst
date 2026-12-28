@@ -1045,8 +1045,12 @@ interface (NatronRenderer), the *message* is written to the standard output.
 
     Groups nest: only the outermost one makes an undo step. The group ends when the block ends, also when
     it raises an exception (the edits made until then are the undo step). The undo step is on the undo
-    stack of the node graph. In background mode (NatronRenderer), where there is no undo stack, it does
-    nothing.
+    stack of the node graph. A group that a callback makes during the user's edit in a node graph (the
+    *onInputChanged* callback of a node that the user connects, for example) is part of that edit's undo
+    step, on the undo stack of that graph (a Group's graph has its own): one undo undoes the edit, then the
+    group. A group made during an edit in a settings panel, the Curve Editor or the Dope Sheet is a step of
+    its own on the stack of the node graph, while the edit is on the stack of its panel. In background mode
+    (NatronRenderer), where there is no undo stack, it does nothing.
 
     Undoing restores, for each parameter, its values, keyframes, expressions and links as they were
     before the group, unless the parameter was changed after the group (e.g. in its settings panel, whose

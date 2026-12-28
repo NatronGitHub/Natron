@@ -1992,7 +1992,13 @@ public:
 void
 GuiAppInstance::pushUndoGroupCommand(const UndoCommandPtr& command)
 {
-    NodeGraph* graph = _imp->_gui ? _imp->_gui->getNodeGraph() : 0;
+    // During a step that a node graph of this project pushes (a connection in a Group's graph, say), the group that a
+    // callback made goes into that step, on that graph's stack (NodeGraph::UndoStep_RAII, #3172)
+    NodeGraph* graph = NodeGraph::getGraphPushingUndoCommand();
+
+    if ( !graph || !_imp->_gui || (graph->getGui() != _imp->_gui) ) {
+        graph = _imp->_gui ? _imp->_gui->getNodeGraph() : 0;
+    }
 
     if (graph) {
         graph->pushUndoCommand( new UndoGroupQtCommand(command) );

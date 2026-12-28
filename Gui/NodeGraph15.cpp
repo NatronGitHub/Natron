@@ -282,7 +282,12 @@ mergeNodes(NodeGraph* graph,
            int bIndex,
            const NodeGuiPtr& other)
 {
+    // declared before the step, so that a discarded step undoes the callbacks' groups while the nodes of the undone
+    // command are only deactivated, as the step's own undo does, before the command's destructor deletes them
     std::unique_ptr<DoneCommand> command( new DoneCommand( QCoreApplication::translate("NodeGraph", "Merge") ) );
+    // the undo groups of the callbacks of the commands done before the push are part of the step (#3172)
+    // (opening it deletes the redo history, also if the drop is then cancelled)
+    NodeGraph::UndoStep_RAII step( graph, QCoreApplication::translate("NodeGraph", "Merge") );
     std::vector<QUndoCommand*> done {
         new AddMultipleNodesCommand(graph, merge, command.get()),
         new ConnectCommand(graph, merge->getInputArrow(aIndex), NodeGuiPtr(), dropped, command.get())
@@ -298,6 +303,7 @@ mergeNodes(NodeGraph* graph,
     }
     if ( (answer == eConnectionAnswerCancel) || (answer == eConnectionAnswerRefused) ) {
         command->undo(); // the Merge is destroyed with the undone command
+        step.discard(); // and the undo groups of the callbacks are undone
 
         return;
     }
@@ -342,7 +348,12 @@ insertNodeOnEdge(NodeGraph* graph,
         }
     }
 
+    // declared before the step, so that a discarded step undoes the callbacks' groups while the nodes of the undone
+    // command are only deactivated, as the step's own undo does, before the command's destructor deletes them
     std::unique_ptr<DoneCommand> command( new DoneCommand( QCoreApplication::translate("NodeGraph", "Insert node") ) );
+    // the undo groups of the callbacks of the commands done before the push are part of the step (#3172)
+    // (opening it deletes the redo history, also if the drop is then cancelled)
+    NodeGraph::UndoStep_RAII step( graph, QCoreApplication::translate("NodeGraph", "Insert node") );
     ( new InsertNodeCommand(graph, edge, node, command.get()) )->redo();
     if (nodeAnswer == eConnectionAnswerInsertReformat) {
         // in their order, as the stack would do them (a failed creation leaves the insertion alone)
@@ -354,6 +365,7 @@ insertNodeOnEdge(NodeGraph* graph,
         const ConnectionAnswerEnum answer = handleConnectionError(graph, dst, node, inputNb, &targetPAR);
         if ( (answer == eConnectionAnswerCancel) || (answer == eConnectionAnswerRefused) ) {
             command->undo(); // also the Reformat of the input of node, which is destroyed with the command
+            step.discard(); // and the undo groups of the callbacks are undone
 
             return;
         }
