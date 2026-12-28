@@ -1167,6 +1167,17 @@ Descriptions and the CHANGELOG
 - **A pull request that fixes several issues** has one "Fixes #a, #b, #c" line
   and a short section per issue. A reference to another repository's issue,
   pull request or commit is a full URL.
+- **Public text never names a reference host,** in every repository: pull
+  requests, issues, issue and review comments, and commit messages say "the
+  reference host" (or "the reference hosts") or describe its behaviour,
+  never its name. The documentation and code comments may name it where
+  readers need it, such as the user guide's :doc:`transition page
+  <../guide/getstarted-transition-nuke>` for users coming from it, but never
+  in text about the parity checks, their results or the decisions based on
+  them (`Shared build machine`_). Paths and file names that contain a name
+  (``parity/nuke/``, ``parity/resolve/``, ``tests/nuke/``), lists of
+  products and OFX API strings (such as ``setPluginHostPath("Nuke")``) stay
+  as they are.
 - **The documentation never cites issues or pull requests** (decided
   2026-12-03, extended 2026-12-04): no ``#NNNN``, ``<repository>#N`` or issue
   or pull-request link, of any repository, in ``Documentation/`` or in the
@@ -1341,7 +1352,7 @@ Reviews
   separate pull request (an Engine change, a shared submodule), the fix goes
   into a pull request that this one is stacked on or bumps. Only what the
   pull request can't resolve becomes an issue: an upstream bug, drafted as
-  described under `Issues`_, or a question or a decision for the maintainer,
+  described under `Issues`_, or a choice that only the maintainer makes,
   labelled ``decision-needed``; the final reconciled review links it.
 - **Weekly code review, after the weekly runs,** in every repository. It
   starts on Sundays at 07:43 (Paris time) and waits until the repository's
@@ -1428,6 +1439,14 @@ Issues
   ``prio:low``, with a minimal reproduction (openfx-gmic: a ``gmic`` command
   line), and filed upstream only with the maintainer's agreement. openfx-io
   files nothing upstream before the 2.6 release.
+- **A question gets the** ``question`` **label, a choice the**
+  ``decision-needed`` **label.** ``question`` is for an issue that needs
+  something found out before any code change (why a behaviour happens, how
+  to test it), which anyone can answer. ``decision-needed`` is for a choice
+  that only the maintainer makes (whether a behaviour should change, which
+  option to take). An issue carries one of the two at a time: once the
+  facts are in and only the choice is left, ``question`` gives way to
+  ``decision-needed``.
 - **Deferred and queued work goes into an issue,** as a checklist, never only
   into a local file. *Why: others see it, and it outlives the machine.*
 - **The labels are the triage:** Natron's open issues by priority are the
@@ -1700,7 +1719,8 @@ hosts on EC2.
   reference host refuses third-party OpenFX plug-ins, so only its built-in
   nodes can be compared. Public text about these checks, their results or a
   decision based on them (issues, pull requests, comments, the
-  documentation) says "the reference host", never its name.
+  documentation) says "the reference host", never its name
+  (`Descriptions and the CHANGELOG`_).
 
 Differences between the repositories
 ------------------------------------
@@ -1748,9 +1768,9 @@ Differences between the repositories
        compatible addition (a new parameter whose default keeps the old
        behaviour, new choice options at the end) gets a **minor** bump, and so
        does a plain bug fix, even when it changes renders. New choice options
-       go at the end: Nuke and Resolve restore a choice by its index, Natron by
-       its option id. openfx-gmic is the exception: its plug-in version is
-       G'MIC's major.minor (see `Releases`_).
+       go at the end: the reference hosts restore a choice by its index,
+       Natron by its option id. openfx-gmic is the exception: its plug-in
+       version is G'MIC's major.minor (see `Releases`_).
        openfx-supportext: a fix that changes plausible output of projects
        saved by an official release keeps the old behaviour behind a flag
        that the plug-in enables for its old version (crash, NaN and garbage
@@ -2144,3 +2164,18 @@ and the rule each one replaced, so that the rules themselves need no dates:
        names both: the plug-in one first, the Natron-Tests one at once after
        it, never during a weekly run of Natron-Tests on that plug-in or in
        the hour before it.
+   * - 2026-12-28
+     - Pull requests, issues, issue and review comments, and commit
+       messages, in every repository, never name a reference host: they say
+       "the reference host" or describe its behaviour. The documentation and
+       code comments may name it where readers need it, never in text about
+       the parity checks; paths and file names that contain a name, lists of
+       products and OFX API strings stay (it extended the 2026-12-04 rule,
+       which covered public text about the reference-host checks).
+   * - 2026-12-28
+     - An issue that needs something found out before any code change gets
+       the ``question`` label, one that waits for a choice that only the
+       maintainer makes gets ``decision-needed``, never both at once (it
+       replaced ``decision-needed`` for "a question or a decision for the
+       maintainer"). The ``low-priority`` label is deleted: ``prio:low``
+       replaces it.
