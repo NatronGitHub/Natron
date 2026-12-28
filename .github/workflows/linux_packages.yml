@@ -593,6 +593,7 @@ jobs:
         persist-credentials: false
         sparse-checkout: |
           .github/workflows/attach_to_prerelease.sh
+          .github/workflows/sdk_release.sh
           tools/license/source-archive.sh
         sparse-checkout-cone-mode: false
     - uses: actions/download-artifact@v8
