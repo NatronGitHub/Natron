@@ -519,41 +519,15 @@ Rendering, reading back the result, undo
 ----------------------------------------
 
 A PyPlug button that renders and reads the result back (e.g. to "bake" a value into a parameter) can
-ask the viewer for the image, once the render is displayed. :meth:`app.waitForRenders()<NatronEngine.App.waitForRenders>`
-returns when no render runs any more and its result is shown, and
-:meth:`PyViewer.getPixel()<NatronGui.PyViewer.getPixel>` returns the linear colour of the image (the value
-of the colour picker, before the display LUT). The button calls a helper from the
-:ref:`param changed callback<pyplugWriting-ext>` of the PyPlug::
-
-    import NatronEngine
-
-    def paramChanged(thisParam, thisNode, thisGroup, app, userEdited):
-        if thisParam.getScriptName() == "bake":
-            bakeMeasuredColor(thisNode, app)
-
-    def bakeMeasuredColor(thisNode, app):
-        # the viewer functions only exist in the user interface
-        if NatronEngine.natron.isBackground():
-            return
-        viewer = app.getViewer("Viewer1")
-        viewer.fit()  # as the F key
-        viewer.renderCurrentFrame()
-        if not app.waitForRenders(30):
-            return  # timeout
-        rod = thisNode.getRegionOfDefinition(app.timelineGetTime(), 0)
-        c = viewer.getPixel((rod.left() + rod.right()) / 2, (rod.bottom() + rod.top()) / 2)
-        thisNode.getParam("measured").set(c.r, c.g, c.b, c.a)
-
-:meth:`PyViewer.getImage()<NatronGui.PyViewer.getImage>` returns the whole image (or a region) as
-32-bit floats, e.g. for a custom scope: ``bounds, data = viewer.getImage(); pixels = array.array('f', data)``.
-:meth:`PyViewer.getZoom()<NatronGui.PyViewer.getZoom>`, :meth:`setZoom()<NatronGui.PyViewer.setZoom>`,
-:meth:`getCenter()<NatronGui.PyViewer.getCenter>` and :meth:`setCenter()<NatronGui.PyViewer.setCenter>`
-set up the view, e.g. for a review tool.
+ask the viewer for the image, once the render is displayed: :ref:`viewersInteraction-image` has an
+example, with :meth:`app.waitForRenders()<NatronEngine.App.waitForRenders>` and
+:meth:`PyViewer.getPixel()<NatronGui.PyViewer.getPixel>`, and :ref:`viewersInteraction` the other viewer
+functions (zoom, pan, inputs, channels).
 
 Edits made from Python are not undoable, unless they are made in an undo group: then they are one
 undo step, which *Edit > Undo* in the node graph (or :meth:`app.undo()<NatronEngine.App.undo>`)
 undoes at once. A button that builds a few nodes makes them one step (called from
-``paramChanged()`` as above, when ``thisParam`` is that button)::
+``paramChanged()``, see :ref:`pyplugWriting-ext`, when ``thisParam`` is that button)::
 
     def buildBlur(thisNode, app):
         with app.undoGroup("Build blur"):
@@ -567,7 +541,8 @@ The group records the parameter changes, and the nodes created, deleted and conn
 :meth:`app.undo()<NatronEngine.App.undo>`, :meth:`app.redo()<NatronEngine.App.redo>` and
 :meth:`app.getUndoHistory()<NatronEngine.App.getUndoHistory>` work on the undo stack of the node graph
 (node creation, deletion, connections, undo groups). These functions must be called from the main thread: from a
-button or param changed callback, not from a render callback such as *afterFrameRender*.
+button or param changed callback, not from a render callback such as *afterFrameRender* (see
+:ref:`callbacks-threads`).
 
 .. _pyplugWriting-distribute:
 

@@ -194,7 +194,8 @@ when the render returns, unless the script that started the render has a bracket
 run when that script ends its bracket. Since it runs in the main thread, it can wait for a render that it started and
 read its result: see :ref:`pyplugWriting-renderReadBack` for
 :meth:`app.waitForRenders()<NatronEngine.App.waitForRenders>` and the viewer functions. The
-*afterFrameRender* callback runs in a render thread: these functions raise :class:`RuntimeError` there.
+*afterFrameRender* callback runs in a render thread: these functions raise :class:`RuntimeError` there
+(see :ref:`callbacks-threads`).
 A callback that edits the graph (e.g. a button that creates nodes) can make its edits one undo step with
 ``with app.undoGroup("text"):``, see :meth:`app.undoGroup()<NatronEngine.App.undoGroup>`.
 
@@ -643,3 +644,107 @@ These callbacks run in GUI and background modes; to run code in one mode only, t
         print("rendered frame", frame, "of", thisNode.getScriptName())
 
     app.Write1.afterFrameRender.set("afterFrame")
+
+.. _callbacks-threads:
+
+Threads: which calls are allowed where
+--------------------------------------
+
+Natron runs Python code on several threads. The **main thread** runs the user interface and the
+project: the scripts given on the command line, the startup scripts (see :ref:`startupScripts`), the
+Script Editor, the menu commands, the PySide panels and their timers, and the callbacks of this page
+that are not render callbacks (param changed, input changed, project and node callbacks, buttons).
+The **render threads** render the frames, many at a time: they evaluate the
+:ref:`expressions<paramExpr>`, and the render callbacks (*beforeRender*, *beforeFrameRender*,
+*afterFrameRender*, *afterRender*) may run there. A script may also start **Python threads** of its own
+(``threading``), which follow the rules of the render threads.
+
+.. mermaid::
+   :alt: The main thread runs the scripts, the user interface callbacks, the param changed callbacks and
+         the graph edits. It starts the renders, which run on the render threads; these evaluate the
+         expressions and may run the render callbacks. A render thread or a Python thread can read the
+         graph and set parameter values; the param changed callbacks of those values, and the edits
+         queued with the Later functions, run later on the main thread.
+   :caption: What runs on the main thread and on the render threads.
+
+   flowchart LR
+       subgraph Main[Main thread]
+           S[scripts, Script Editor,<br/>menus, panels, timers]
+           C[param changed, input changed,<br/>project and node callbacks]
+           E[graph edits, undo,<br/>viewer, project functions]
+       end
+       subgraph Render[Render threads and Python threads]
+           X[expressions]
+           R[render callbacks]
+           V[read the graph,<br/>set parameter values]
+       end
+       S -- "app.render()" --> Render
+       V -- "the param changed callback<br/>runs later" --> C
+       R -- "Effect.destroyLater()<br/>and the other *Later() functions" --> E
+
+On every thread, a script can read the graph and the parameters, and set the values of parameters
+(with *set()* or *setValueAtTime()*). The following calls must be made from the main thread, and raise :class:`RuntimeError`
+("... must be called from the main thread") on another thread:
+
+- the functions that edit the graph: creating, deleting, connecting, renaming and moving nodes, and
+  the others listed in :ref:`the Effect class<effectGraphEdits>`, the functions that edit the items of a Roto node or
+  the tracks of a Tracker, and those that create or remove user parameters, and
+  :func:`refreshUserParamsGUI()<NatronEngine.UserParamHolder.refreshUserParamsGUI>`;
+- :func:`setInterpolationAtTime()<NatronEngine.AnimatedParam.setInterpolationAtTime>` and
+  :func:`setDerivativesAtTime()<NatronEngine.AnimatedParam.setDerivativesAtTime>`;
+- the undo functions (:meth:`app.undoGroup()<NatronEngine.App.undoGroup>`,
+  :meth:`app.undo()<NatronEngine.App.undo>`, :meth:`app.redo()<NatronEngine.App.redo>`,
+  :meth:`app.getUndoHistory()<NatronEngine.App.getUndoHistory>`...), the project functions
+  (:meth:`app.loadProject()<NatronEngine.App.loadProject>`,
+  :meth:`app.closeProject()<NatronEngine.App.closeProject>`,
+  :meth:`app.resetProject()<NatronEngine.App.resetProject>`...) and
+  :meth:`app.waitForRenders()<NatronEngine.App.waitForRenders>`;
+- in the user interface, the functions that change it: the selection, copy and paste functions, the
+  file, directory and colour dialogs of :doc:`GuiApp<PythonReference/NatronGui/GuiApp>`
+  (:meth:`app.getFilenameDialog()<NatronGui.GuiApp.getFilenameDialog>`,
+  :meth:`app.getRGBColorDialog()<NatronGui.GuiApp.getRGBColorDialog>`...) and
+  :meth:`app.createModalDialog()<NatronGui.GuiApp.createModalDialog>`, the layout functions
+  (:meth:`app.moveTab()<NatronGui.GuiApp.moveTab>`,
+  :meth:`app.restoreDefaultLayout()<NatronGui.GuiApp.restoreDefaultLayout>`,
+  :meth:`app.registerPythonPanel()<NatronGui.GuiApp.registerPythonPanel>`,
+  :meth:`app.unregisterPythonPanel()<NatronGui.GuiApp.unregisterPythonPanel>` and the
+  :doc:`PyTabWidget<PythonReference/NatronGui/PyTabWidget>` functions that add, remove, close, float or
+  split tabs and panes, change the current tab or set their sizes), the functions of a
+  :doc:`PyPanel<PythonReference/NatronGui/PyPanel>` or a
+  :doc:`PyModalDialog<PythonReference/NatronGui/PyModalDialog>` that add widgets or set its label, and
+  :func:`exec()<NatronGui.PyModalDialog.exec>`, and the viewer functions that change the viewer, with
+  :func:`getPixel()<NatronGui.PyViewer.getPixel>` and :func:`getImage()<NatronGui.PyViewer.getImage>` (see
+  :ref:`viewersInteraction`). :meth:`app.saveScreenshot()<NatronGui.GuiApp.saveScreenshot>` returns False
+  there, and saves nothing.
+
+The message dialogs of :doc:`natron<PythonReference/NatronGui/PyGuiApplication>`
+(:meth:`natron.informationDialog()<NatronGui.PyGuiApplication.informationDialog>`,
+:meth:`warningDialog()<NatronGui.PyGuiApplication.warningDialog>`,
+:meth:`errorDialog()<NatronGui.PyGuiApplication.errorDialog>` and
+:meth:`questionDialog()<NatronGui.PyGuiApplication.questionDialog>`) don't raise: called from another thread, they
+show the dialog in the main thread and wait for it to close, without keeping Python's lock, so that the main thread
+can run Python meanwhile. They may be called from any thread, a render thread or a Python thread, as long as the main
+thread is not waiting for that thread, which would deadlock.
+
+The rest of NatronGui (the getters, which don't check the thread but read the user interface), and PySide
+(the widgets of a panel or a dialog, and any other Qt object of the user interface), must be called from the
+main thread only, although they don't raise.
+
+To delete, connect, disconnect or rename a node from a render callback or a Python thread, use
+:func:`destroyLater()<NatronEngine.Effect.destroyLater>`,
+:func:`connectInputLater()<NatronEngine.Effect.connectInputLater>`,
+:func:`disconnectInputLater()<NatronEngine.Effect.disconnectInputLater>`,
+:func:`setScriptNameLater()<NatronEngine.Effect.setScriptNameLater>` or
+:func:`setLabelLater()<NatronEngine.Effect.setLabelLater>`: the main thread makes the edit once it runs
+its events. Linking parameters and setting expressions (:func:`slaveTo()<NatronEngine.Param.slaveTo>`,
+:func:`setAsAlias()<NatronEngine.Param.setAsAlias>`, *setExpression()*) are not refused there, but they
+change what the renders read: call them from the main thread.
+
+An expression is evaluated wherever its value is needed, on any thread, at any frame and in any
+order: it should only compute a value from what it reads, and never set values or edit the graph.
+
+The main thread must not wait for something that needs it: a param changed callback that loops on
+``time.sleep()`` freezes the user interface and never sees the render it waits for. Wait for the
+renders with :meth:`app.waitForRenders()<NatronEngine.App.waitForRenders>`, and see
+:ref:`pyplugWriting-pitfalls` for the other ways of waiting. How the C++ code of Natron shares its
+data between these threads is explained in the Maintainers Guide's :ref:`maint-threading`.

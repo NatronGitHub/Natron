@@ -92,7 +92,7 @@ Tips
 
 - Call :meth:`saveScreenshot<NatronGui.GuiApp.saveScreenshot>` from the main thread: from the
   script, a timer or a GUI callback. In render threads (e.g. the *afterFrameRender* callback)
-  it does nothing and returns False.
+  it does nothing and returns False (see :ref:`callbacks-threads`).
 - :meth:`natron.quit()<NatronEngine.PyCoreApplication.quit>` removes the auto-saves of the
   projects, and it waits until Natron has finished loading, no nested event loop of Natron (e.g. a
   modal dialog) is running and no project is being saved. Make it the last call of the callback:
