@@ -84,7 +84,6 @@ MSYS2_URL = 'https://github.com/msys2/MINGW-packages'
 VFX_PLATFORM_YEAR = vfx_caps.VFX_PLATFORM_YEAR
 VFX_CAPS = {component: (vfx_caps.CAPS[component], overlays) for component, overlays in {
     'OpenColorIO': ('MacPorts graphics/opencolorio',),
-    'NumPy': ('MacPorts python/py-numpy',),
     'Python': ('MacPorts lang/python311', 'MacPorts lang/python313'),
     'Boost': ('MSYS2 mingw-w64-boost',),
 }.items()}
