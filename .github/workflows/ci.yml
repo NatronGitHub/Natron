@@ -2,7 +2,7 @@ name: Tests
 
 # Build configurations (matrix.config):
 # - Fast: pull requests, merge groups and pushes to master and RB-*. One build per OS, CMake
-#   Debug (assertions, Q_ASSERT and DEBUG on) but compiled with -O1 and no -g,
+#   Debug (assertions, Q_ASSERT and DEBUG on; on Windows _GLIBCXX_ASSERTIONS too) but compiled with -O1 and no -g,
 #   which compiles and links much faster than -O0 -g or -O2 -g. Linux and
 #   Windows use ccache; every run restores it, and only pushes to master and
 #   RB-* save it, so that pull requests, merge groups and manual runs restore
@@ -541,8 +541,12 @@ jobs:
         id: build
         run: |
           case "$CI_CONFIG" in
-            # CMake Debug (assertions on) without -g and at -O1: much faster to compile and link
+            # CMake Debug (assertions on) without -g and at -O1: much faster to compile and link.
+            # _GLIBCXX_ASSERTIONS: libstdc++ checks its preconditions (operator[] in range, front() of a
+            # non-empty container) and the return values of its pthread calls, which it ignores otherwise
+            # (winpthreads' std::shared_mutex errors went unnoticed, #2124); no ABI change
             Fast) cfg=(-DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS_DEBUG=-O1 -DCMAKE_CXX_FLAGS_DEBUG=-O1
+                       -DCMAKE_CXX_FLAGS=-D_GLIBCXX_ASSERTIONS
                        -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache) ;;
             *) cfg=(-DCMAKE_BUILD_TYPE=$CI_CONFIG) ;;
           esac
