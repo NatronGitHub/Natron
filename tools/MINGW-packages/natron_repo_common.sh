@@ -130,6 +130,36 @@ NATRON_REPO_OVERRIDES_QT5="
 qt5-base
 "
 
+# Packages that the SDK (natron-build-deps-qt5 or -qt6 installed) must not have, names without
+# ${MINGW_PACKAGE_PREFIX}-: Qt SVG and the Qt image formats (Qt 5's qt5-svg and
+# qt5-imageformats, Qt 6's qt6-svg and qt6-imageformats: Natron uses neither, and
+# tools/jenkins/qt-modules.sh leaves them out of the packages), and firebird (only qt5-base's own build uses it, for a SQL driver that the packages
+# leave out). natron_sdk_no_unwanted_packages fails if one is installed, so that a new dependency
+# on it shows.
+NATRON_SDK_UNWANTED="
+qt5-svg
+qt5-imageformats
+qt6-svg
+qt6-imageformats
+firebird
+"
+
+# natron_sdk_no_unwanted_packages: fail, naming them, if packages of NATRON_SDK_UNWANTED are
+# installed (run after installing natron-build-deps-${SDK_FLAVOUR})
+natron_sdk_no_unwanted_packages() {
+  local name found=""
+  for name in ${NATRON_SDK_UNWANTED}; do
+    if pacman -Q "${MINGW_PACKAGE_PREFIX}-${name}" > /dev/null 2>&1; then
+      found+=" ${MINGW_PACKAGE_PREFIX}-${name}"
+    fi
+  done
+  if [[ -n ${found} ]]; then
+    echo "::error::packages that the SDK must not have are installed:${found} (pacman -Qi shows what requires them; natron_repo_common.sh, NATRON_SDK_UNWANTED)"
+    return 1
+  fi
+  return 0
+}
+
 # natron_repo_overrides: the NATRON_REPO_OVERRIDES of the flavour, one per line
 natron_repo_overrides() {
   local name
