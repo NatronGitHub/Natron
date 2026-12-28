@@ -3403,6 +3403,10 @@ public:
     void insertKnob(int idx, const KnobIPtr& k);
     void removeKnobFromList(const KnobI* knob);
 
+    // Keeps knob alive until this holder is destroyed, after it was removed from another holder's list or deleted
+    // (e.g. a parameter of a Read node's decoder, which the renders of the decoder read until they end). Main thread.
+    void retireKnob(const KnobIPtr& knob);
+
 
     void initializeKnobsPublic();
 

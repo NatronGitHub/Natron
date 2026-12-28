@@ -1243,9 +1243,9 @@ OfxImageEffectInstance::getParamsEditHolder() const
     // mainEntry() calls this for every action: only these embedded nodes have an IO container.
     if (effect) {
         NodePtr node = effect->getNode();
-        NodePtr ioContainer = node ? node->getIOContainer() : NodePtr();
+        EffectInstancePtr ioContainer = node ? node->getIOContainerEffect() : EffectInstancePtr();
         if (ioContainer) {
-            return ioContainer->getEffectInstance();
+            return ioContainer;
         }
     }
 
@@ -1534,8 +1534,7 @@ OfxImageEffectInstance::timeLineGotoTime(double t)
         effect->updateThreadLocalRenderTime(frame);
         // the knobs of a decoder or an encoder belong to its Read or Write node (OfxParamToKnob::getKnobHolder()),
         // whose knobChanged() calls the decoder's
-        NodePtr container = effect->getNode()->getIOContainer();
-        EffectInstancePtr containerEffect = container ? container->getEffectInstance() : EffectInstancePtr();
+        EffectInstancePtr containerEffect = effect->getNode()->getIOContainerEffect();
         if (containerEffect) {
             containerEffect->updateThreadLocalRenderTime(frame);
         }

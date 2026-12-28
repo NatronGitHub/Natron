@@ -1795,9 +1795,9 @@ OfxEffectInstance::getInputsWithOutputComponents() const
 static KnobHolder*
 knobsHolderOf(OfxEffectInstance* effect)
 {
-    const NodePtr container = effect->getNode()->getIOContainer();
+    const EffectInstancePtr container = effect->getNode()->getIOContainerEffect();
     if (container) {
-        return container->getEffectInstance().get();
+        return container.get();
     }
 
     return effect;

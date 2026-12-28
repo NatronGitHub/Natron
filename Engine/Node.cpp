@@ -5595,7 +5595,7 @@ void
 Node::setPersistentMessage(MessageTypeEnum type,
                            const std::string & content)
 {
-    if (!_imp->nodeCreated && _imp->wasCreatedSilently) {
+    if ( (!_imp->nodeCreated && _imp->wasCreatedSilently) || _imp->isDetachedFromIOContainer() ) {
         std::cerr << getScriptName_mt_safe() << " message: " << content << std::endl;
         return;
     }
@@ -5653,6 +5653,9 @@ Node::setPersistentMessage(MessageTypeEnum type,
 bool
 Node::hasPersistentMessage() const
 {
+    if ( _imp->isDetachedFromIOContainer() ) {
+        return false;
+    }
     NodePtr ioContainer = getIOContainer();
     if (ioContainer) {
         return ioContainer->hasPersistentMessage();
@@ -5674,6 +5677,9 @@ bool
 Node::hasPersistentMessageSetBefore(U64 stamp) const
 {
 #ifdef NATRON_ENABLE_IO_META_NODES
+    if ( _imp->isDetachedFromIOContainer() ) {
+        return false; // as clearPersistentMessageInternal() clears nothing
+    }
     NodePtr ioContainer = getIOContainer();
     if (ioContainer) {
         return ioContainer->hasPersistentMessageSetBefore(stamp);
@@ -5696,6 +5702,11 @@ Node::getPersistentMessage(QString* message,
                            int* type,
                            bool prefixLabelAndType) const
 {
+    if ( _imp->isDetachedFromIOContainer() ) {
+        *type = eMessageTypeInfo;
+
+        return;
+    }
     NodePtr ioContainer = getIOContainer();
     if (ioContainer) {
         return ioContainer->getPersistentMessage(message, type, prefixLabelAndType);
@@ -5739,6 +5750,9 @@ Node::clearPersistentMessageUpstream()
 void
 Node::clearPersistentMessageInternal()
 {
+    if ( _imp->isDetachedFromIOContainer() ) {
+        return; // the message of the Read or Write node may be its new decoder's or encoder's
+    }
     NodePtr ioContainer = getIOContainer();
     if (ioContainer) {
         ioContainer->clearPersistentMessageInternal();
@@ -6077,6 +6091,21 @@ NodePtr
 Node::getIOContainer() const
 {
     return _imp->ioContainer.lock();
+}
+
+EffectInstancePtr
+Node::getIOContainerEffect() const
+{
+    EffectInstancePtr effect = _imp->ioContainerEffect.lock();
+    if (!effect) {
+        // (none was set: the container had no effect yet when this node was loaded)
+        const NodePtr ioContainer = getIOContainer();
+        if (ioContainer) {
+            effect = ioContainer->getEffectInstance();
+        }
+    }
+
+    return effect;
 }
 
 NodePtr

@@ -393,10 +393,9 @@ OfxParamToKnob::getKnobHolder() const
     bool wasProjectCreatedWithLowerCaseIDs = node->getApp()->wasProjectCreatedWithLowerCaseIDs();
     if ( ReadNode::isBundledReader(pluginID, wasProjectCreatedWithLowerCaseIDs) ||
          WriteNode::isBundledWriter(pluginID, wasProjectCreatedWithLowerCaseIDs) ) {
-        NodePtr iocontainer = node->getIOContainer();
-        assert(iocontainer);
+        EffectInstancePtr iocontainer = node->getIOContainerEffect();
 
-        return iocontainer->getEffectInstance();
+        return iocontainer;
     }
 
     return effect;

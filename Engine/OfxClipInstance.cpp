@@ -1614,9 +1614,9 @@ OfxClipInstance::getEffectHolder() const
         return effect;
     }
     if ( effect->isReader() ) {
-        NodePtr ioContainer = effect->getNode()->getIOContainer();
+        EffectInstancePtr ioContainer = effect->getNode()->getIOContainerEffect();
         if (ioContainer) {
-            return ioContainer->getEffectInstance();
+            return ioContainer;
         }
     }
 

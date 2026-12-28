@@ -63,6 +63,9 @@ Node::load(const CreateNodeArgs& args)
     _imp->isPartOfProject = !args.getProperty<bool>(kCreateNodeArgsPropOutOfProject);
 
     _imp->ioContainer = args.getProperty<NodePtr>(kCreateNodeArgsPropMetaNodeContainer);
+    if ( const NodePtr ioContainer = _imp->ioContainer.lock() ) {
+        _imp->ioContainerEffect = ioContainer->getEffectInstance();
+    }
 
     NodeCollectionPtr group = getGroup();
     std::string multiInstanceParentName = args.getProperty<std::string>(kCreateNodeArgsPropMultiInstanceParentName);

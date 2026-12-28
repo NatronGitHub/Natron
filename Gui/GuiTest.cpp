@@ -801,6 +801,29 @@ py_clearPersistentMessageSetAgain(PyObject* /*self*/,
     return PyUnicode_FromString( message.toUtf8().constData() );
 }
 
+// The persistent message of the node (of its Read or Write node, for a decoder or an encoder), "" if none
+PyObject*
+py_persistentMessage(PyObject* /*self*/,
+                     PyObject* args)
+{
+    const char* name = 0;
+    if ( !PyArg_ParseTuple(args, "s", &name) ) {
+        return NULL;
+    }
+    Gui* gui = getGui();
+    const NodePtr node = gui ? gui->getApp()->getProject()->getNodeByFullySpecifiedName(name) : NodePtr();
+    if (!node) {
+        PyErr_Format(PyExc_ValueError, "no node named %s", name);
+
+        return NULL;
+    }
+    QString message;
+    int type = 0;
+    node->getPersistentMessage(&message, &type, false);
+
+    return PyUnicode_FromString( message.toUtf8().constData() );
+}
+
 PyObject*
 py_isRendering(PyObject* /*self*/,
                PyObject* /*args*/)
@@ -2421,6 +2444,10 @@ PyMethodDef guiTestMethods[] = {
       "Sets the message first on the node of that fully qualified name, then clears it as the plug-ins and Natron do, "
       "with the message again set as soon as first is cleared, as by a render of the node meanwhile. Returns the "
       "message of the node then." },
+    { "persistentMessage", py_persistentMessage, METH_VARARGS,
+      "persistentMessage(name) -> str\n"
+      "The persistent message of the node of that fully qualified name (that of its Read or Write node, for a decoder "
+      "or an encoder), \"\" if none." },
     { "getTimelineKeyframes", py_getTimelineKeyframes, METH_NOARGS,
       "getTimelineKeyframes() -> list of int\n"
       "The frames of the keyframe marks of the timeline, one per key of a parameter of an open settings panel." },

@@ -127,6 +127,13 @@ EffectInstance::EffectInstance(const EffectInstance& other)
     _imp->_publicInterface = this;
 }
 
+void
+EffectInstance::keepNodeAlive()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    _imp->keptNode = getNode();
+}
+
 EffectInstance::~EffectInstance()
 {
     // a render whose end never came (the node was deleted first)
