@@ -135,6 +135,13 @@ class WindowsTest(unittest.TestCase):
         self.assertNotIn('gcc or clang', r.not_found)
         self.assertIn('ninja', r.not_found)
 
+    def test_hidden_uses(self):
+        # uses that neither the zip's DLLs nor the tools' DLLs show:
+        # shiboken2 runs llvm-config, and openfx-arena links ImageMagick
+        # statically
+        self.assertIn('llvm-tools', su.TOOL_PACKAGES)
+        self.assertIn('natron_imagemagick', su.BUILD_INPUT_PACKAGES)
+
     def test_report(self):
         sdk, r = self.analyze()
         text = su.common.report('Windows SDK packages used by x.zip', sdk, r)
