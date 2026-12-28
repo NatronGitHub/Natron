@@ -876,6 +876,10 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
 
     // renderRoI recurses upstream, once per node: stop before the stack overflows (#1440)
     GraphDepthGuard depthGuard(eGraphTraversalRender, this);
+    // the renders nested in this one are upstream of it: if one needs OpenGL and gets no context, this one fails with
+    // it, without a message of its own (OpenGLFrameLease::neededRenderGotNoContext())
+    // (not const: setNeededRenderGotNoContext() writes it through NodeRenderScope::tCurrent)
+    OpenGLFrameLease::NodeRenderScope noContextScope;
     // the render lock of the render action downstream, if it called this (see RenderLock)
     UpstreamRenderLockRelease downstreamRenderLock;
     if ( depthGuard.isTooDeep() ) {

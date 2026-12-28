@@ -331,6 +331,30 @@ setCounter(const std::string& name,
 #endif
 }
 
+// A counter of the test plug-ins set to value while the scope lives, and to 0 again after it, also if an assertion
+// fails. For the status of an action of net.natron.test.ActionStatus ("ActionStatus.status.<action>"), 0 is kOfxStatOK.
+class CounterScope
+{
+public:
+    CounterScope(const std::string& counter,
+                 int value)
+        : _counter(counter)
+    {
+        setCounter(_counter, value);
+    }
+
+    CounterScope(const CounterScope&) = delete;
+    CounterScope& operator=(const CounterScope&) = delete;
+
+    ~CounterScope()
+    {
+        setCounter(_counter, 0);
+    }
+
+private:
+    const std::string _counter;
+};
+
 // A test with a node of the net.natron.test.Params plug-in (_node), destroyed after each test. A test
 // returns at once if skipped() is true (the plug-in was not loaded: see reportMissing()).
 class ParamsNodeTest

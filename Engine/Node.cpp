@@ -63,6 +63,7 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/GPURender.h"
+#include "Engine/GPUContextPool.h"
 #include "Engine/Backdrop.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/DiskCacheNode.h"
@@ -5548,8 +5549,9 @@ Node::message(MessageTypeEnum type,
     }
 
     // See https://github.com/MrKepzie/Natron/issues/1313
-    // Messages posted from a separate thread should be logged and not show a pop-up
-    if ( QThread::currentThread() != qApp->thread() ) {
+    // Messages posted from a separate thread should be logged and not show a pop-up. So are those posted on the main
+    // thread while it has an OpenGL context (OpenGLFrameLease::messageMustBeLogged()).
+    if ( OpenGLFrameLease::messageMustBeLogged() ) {
 
         LogEntry::LogEntryColor c;
         if (getColor(&c.r, &c.g, &c.b)) {
@@ -5609,15 +5611,16 @@ Node::question(const std::string & content) const
         return eStandardButtonNoButton;
     }
 
-    // As for the other messages, a question from a separate thread (e.g. a render thread) is not shown
-    // in a dialog (see https://github.com/MrKepzie/Natron/issues/1313): it is logged, and not answered.
-    if ( QThread::currentThread() != qApp->thread() ) {
+    // As for the other messages, a question from a separate thread (e.g. a render thread), or posted on the main thread
+    // while it has an OpenGL context (OpenGLFrameLease::messageMustBeLogged()), is not shown in a dialog (see
+    // https://github.com/MrKepzie/Natron/issues/1313): it is logged, and not answered.
+    if ( OpenGLFrameLease::messageMustBeLogged() ) {
         LogEntry::LogEntryColor c;
         if ( getColor(&c.r, &c.g, &c.b) ) {
             c.colorSet = true;
         }
         appPTR->writeToErrorLog_mt_safe(QString::fromUtf8( getLabel_mt_safe().c_str() ), QDateTime::currentDateTime(),
-                                        tr("Question not asked (posted from a thread other than the main thread): %1").arg( QString::fromUtf8( content.c_str() ) ),
+                                        tr("Question not asked (posted from a thread other than the main thread, or with an OpenGL context): %1").arg( QString::fromUtf8( content.c_str() ) ),
                                         false, c);
 
         return eStandardButtonNoButton;

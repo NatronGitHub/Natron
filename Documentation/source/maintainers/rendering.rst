@@ -445,11 +445,29 @@ upstream of a GPU action is in :ref:`maint-lock-order`.
 **Without a context.** A plug-in that needs OpenGL and gets no context in its
 action (all are used by other frames, and the render can't wait) fails for that
 render only, and so do the nodes downstream, without a persistent message
-(``OpenGLFrameLease::neededRenderGotNoContext()``). A plug-in that can also
+(``OpenGLFrameLease::neededRenderGotNoContext()``). Only the renders that its
+render is nested in on the frame's thread are downstream of it
+(``OpenGLFrameLease::NodeRenderScope``, one per ``renderRoI``): the other
+renders of the frame, such as another input of a node downstream, still post
+their own errors. A plug-in that can also
 render on the CPU (OpenGL "true", or "needed" with
 ``kOfxImageEffectPropCPURenderSupported`` set to "true" by the plug-in)
 renders that frame on the CPU. The persistent error is for
 OpenGL disabled or unavailable.
+
+**Messages with a context.** A message or a question that a plug-in posts
+with the message suite while its thread has an OpenGL context (in an OpenGL
+render action, in ``kOfxActionOpenGLContextAttached`` or
+``kOfxActionOpenGLContextDetached``, or in a render nested in a fetch of a
+suspended OpenGL render, which reserves its context) is written to the
+error log, as from any render thread, and never shown in a dialog, whether it is
+posted on the instance or on the host (a NULL handle):
+``OpenGLFrameLease::messageMustBeLogged()``, used by ``Node::message()``,
+``Node::question()`` and ``OfxHost::vmessage()``. On the main thread, a modal
+dialog would run the event loop with the context held, which could wait for the
+render locks of a frame that waits for that context, detach another instance
+while a detach holds the pool's lock, or make a viewer's context current in the
+middle of the action.
 
 **Only the frame's thread renders with OpenGL**, so the result
 doesn't depend on the threads, and a context is never current on two threads.
