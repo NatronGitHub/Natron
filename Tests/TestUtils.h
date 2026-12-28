@@ -168,6 +168,27 @@ requirePlugins(std::initializer_list<const char*> pluginIDs,
     return true;
 }
 
+// false, and the test is skipped, if the session has no OpenColorIO configuration: OCIO was not set when the tests
+// started, and the preference names no configuration that Natron finds (none in a build tree, whose bundled
+// configurations are only installed). Not the OCIO variable now: Natron sets it to the configuration of the projects,
+// which may be the small configuration of other tests. The OpenColorIO plug-ins keep the configuration of their first
+// description in the process, so a test that picks one of their colorspaces needs this one.
+[[nodiscard]] inline bool
+requireOcioConfig()
+{
+    const NATRON_NAMESPACE::SettingsPtr settings = NATRON_NAMESPACE::appPTR->getCurrentSettings();
+    QString error;
+
+    if ( settings->getOcioEnvAtStartup().isEmpty() &&
+         settings->resolveOcioConfig(settings->getOcioConfigForNewProjects(), 0, &error).isEmpty() ) {
+        skip("needs an OCIO configuration (set OCIO)");
+
+        return false;
+    }
+
+    return true;
+}
+
 // Whether a new Group node gets its Input and Output nodes, as in the GUI
 enum class GroupInitialNodes
 {

@@ -557,7 +557,7 @@ TEST(ProjectOcioConfig, Natron25ProjectGetsConfigOfNewProjects)
 TEST(ProjectOcioConfig, Natron25ProjectWithRead)
 {
     // ReadOIIO is the placeholder decoder of a Read node without a file (READ_NODE_DEFAULT_READER)
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READOIIO }, "openfx-io") ) {
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READOIIO }, "openfx-io") || !NatronTest::requireOcioConfig() ) {
         return;
     }
     // The OpenColorIO plug-ins keep the configuration of their first description in this process: describe them with
@@ -654,7 +654,7 @@ TEST(ProjectOcioConfig, Natron25ProjectWithOcioPlugins)
 {
     const char* const colorspace = "fr.inria.openfx.OCIOColorSpace";
     const char* const display = "fr.inria.openfx.OCIODisplay";
-    if ( !NatronTest::requirePlugins({ colorspace, display }, "openfx-io") ) {
+    if ( !NatronTest::requirePlugins({ colorspace, display }, "openfx-io") || !NatronTest::requireOcioConfig() ) {
         return;
     }
     // described with the configuration of the process (see Natron25ProjectWithRead)
