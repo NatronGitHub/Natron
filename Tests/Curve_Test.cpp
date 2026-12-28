@@ -516,16 +516,21 @@ TEST(Curve, CubicIsNaturalSpline)
             EXPECT_NEAR(0., atEnd, 1e-12);
         }
     }
-    // the derivative of a middle keyframe is the one of the "cubic, general case" of autoComputeDerivatives() with
-    // its neighbours' derivatives (#1940: it ignored the derivative of the next keyframe)
+    // the derivative d of a middle keyframe solves the equation of a continuous second derivative there, given its
+    // neighbours' derivatives dprev and dnext (#1940: it ignored the derivative of the next keyframe):
+    //   dprev / hprev + 2 d (1 / hprev + 1 / hnext) + dnext / hnext = 3 ((v - vprev) / hprev^2 + (vnext - v) / hnext^2)
     for (int i = 2; i + 2 < n; ++i) {
-        double left, right;
-        Interpolation::autoComputeDerivatives(eKeyframeTypeCubic, eKeyframeTypeCubic, eKeyframeTypeCubic,
-                                              times[i - 1], values[i - 1], times[i], values[i], times[i + 1], values[i + 1],
-                                              k[i - 1].getRightDerivative(), k[i + 1].getLeftDerivative(), &left, &right);
-        EXPECT_NEAR(k[i].getLeftDerivative(), left, 1e-12) << "t=" << times[i];
-        EXPECT_NEAR(k[i].getRightDerivative(), right, 1e-12) << "t=" << times[i];
+        const double hprev = times[i] - times[i - 1];
+        const double hnext = times[i + 1] - times[i];
+        const double d = ( 3. * ( (values[i] - values[i - 1]) / (hprev * hprev) + (values[i + 1] - values[i]) / (hnext * hnext) ) -
+                           k[i - 1].getRightDerivative() / hprev - k[i + 1].getLeftDerivative() / hnext ) / ( 2. * (1. / hprev + 1. / hnext) );
+        EXPECT_NEAR(k[i].getLeftDerivative(), d, 1e-12) << "t=" << times[i];
+        EXPECT_NEAR(k[i].getRightDerivative(), d, 1e-12) << "t=" << times[i];
     }
+    // Interpolation::autoComputeDerivatives() leaves such a keyframe to Curve, which solves the run of them at once
+    double left, right;
+    EXPECT_THROW( Interpolation::autoComputeDerivatives(eKeyframeTypeCubic, eKeyframeTypeCubic, eKeyframeTypeCubic,
+                                                        0., 0., 1., 1., 2., 0., 0., 0., &left, &right), std::runtime_error );
 }
 
 // A Horizontal keyframe at an end of a curve has a zero derivative (#1050), and its neighbours use it: next to Cubic
