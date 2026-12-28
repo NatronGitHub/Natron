@@ -509,7 +509,7 @@ array set modules {
         }
         ""
         ""
-        "qtgraphicaleffects qtimageformats"
+        "qtgraphicaleffects"
         {"Qt Quick Controls 2"}
         ""
         "variant overrides: "
@@ -1008,11 +1008,12 @@ if { ${os.platform} eq "darwin" && ${os.major} < 16 } {
 # regenerate or check it. Only for the modules that the packages ship; qtxmlpatterns has no KDE
 # commit.
 # Natron: no qtsvg and no qtimageformats in the SDK, which Natron neither uses nor ships
-# (tools/jenkins/qt-modules.sh): qtdeclarative and qt3d don't depend on them here (upstream:
-# qtdeclarative on qtsvg, qt3d on qtimageformats, which their libraries don't link: QML's SVG
-# images and Qt 3D's extra texture formats go through those modules' plug-ins, at run time), nor
-# does py311-pyside2. Dependencies only: the subports' archives are the same. Fields: tag commit, kde/5.15
-# commit, rmd160, sha256, size (the sha256 is also in tools/jenkins/include/scripts/pkg/qt5.sh).
+# (tools/jenkins/qt-modules.sh): qtdeclarative, qt3d and qtquickcontrols2 don't depend on them
+# here (upstream: qtdeclarative on qtsvg, qt3d and qtquickcontrols2 on qtimageformats, which
+# their libraries don't link: QML's SVG images and the extra image formats of Qt 3D and Qt Quick
+# go through those modules' plug-ins, at run time), nor does py311-pyside2. Dependencies only:
+# the subports' archives are the same. Fields: tag commit, kde/5.15 commit, rmd160, sha256, size
+# (the sha256 is also in tools/jenkins/include/scripts/pkg/qt5.sh).
 array set kde_patches {
     qtbase {
         c68297f66533200c9ff626b056d096c78b4b94db 46aa5835798404f6608c9c3b881819ee10c5d351

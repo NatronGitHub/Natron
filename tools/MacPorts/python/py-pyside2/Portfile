@@ -100,10 +100,10 @@ if {${name} ne ${subport}} {
         qtwebchannel \
         qtwebsockets
 
-    # Natron: no qtsvg (nor qtimageformats, which the overlay's qt3d no longer pulls in), which
-    # Natron neither uses nor ships (tools/jenkins/qt-modules.sh): QtSvg is one of PySide2's
-    # optional modules, skipped when Qt5Svg is not found (sources/cmake_helpers/helpers.cmake,
-    # ALL_OPTIONAL_MODULES and COLLECT_MODULE_IF_FOUND)
+    # Natron: no qtsvg (nor qtimageformats, which the overlay's qt3d and qtquickcontrols2 no
+    # longer pull in), which Natron neither uses nor ships (tools/jenkins/qt-modules.sh): QtSvg is
+    # one of PySide2's optional modules, skipped when Qt5Svg is not found
+    # (sources/cmake_helpers/helpers.cmake, ALL_OPTIONAL_MODULES and COLLECT_MODULE_IF_FOUND)
 
     # Natron: no QtWebEngine bindings, so no qt5-qtwebengine (with pulseaudio and FFTW) in the
     # SDK; skipped explicitly, since the build would use an installed qt5-qtwebengine anyway
