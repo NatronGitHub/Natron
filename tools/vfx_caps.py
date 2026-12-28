@@ -140,8 +140,8 @@ def tree_versions(top: pathlib.Path = TOOLS_DIR.parent) -> list[tuple[str, str, 
         for value in _shell_values(pkg / script, variable):
             found.append(('linux', component, value, f'pkg/{script}'))
     macports = top / 'tools/MacPorts'
-    for port, component in (('graphics/opencolorio', 'OpenColorIO'), ('python/py-numpy', 'NumPy'),
-                            ('lang/python311', 'Python'), ('lang/python313', 'Python')):
+    for port, component in (('graphics/opencolorio', 'OpenColorIO'), ('lang/python311', 'Python'),
+                            ('lang/python313', 'Python')):
         portfile = macports / port / 'Portfile'
         if portfile.is_file():
             version = check_overlays.portfile_version(portfile)
