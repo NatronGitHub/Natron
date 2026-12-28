@@ -490,17 +490,20 @@ jobs:
 
       - name: Install Natron build dependencies
         run: |
+          # The Qt and PySide of the branch's SDK flavour: Qt 5 and PySide2 (qt5, RB-2.6),
+          # Qt 6 and PySide6 (qt6, RB-2.7), as in mingw-w64-natron-build-deps-qt5 and -qt6.
+          if [ "$(.github/workflows/linux_sdk.sh flavour)" = qt6 ]; then qt=6 pyside=6; else qt=5 pyside=2; fi
           pkgs=(
             git unzip
             ${MINGW_PACKAGE_PREFIX}-cc ${MINGW_PACKAGE_PREFIX}-cmake ${MINGW_PACKAGE_PREFIX}-ninja
             ${MINGW_PACKAGE_PREFIX}-pkgconf ${MINGW_PACKAGE_PREFIX}-wget ${MINGW_PACKAGE_PREFIX}-ccache
             ${MINGW_PACKAGE_PREFIX}-boost ${MINGW_PACKAGE_PREFIX}-cairo ${MINGW_PACKAGE_PREFIX}-fontconfig
             ${MINGW_PACKAGE_PREFIX}-expat ${MINGW_PACKAGE_PREFIX}-python
-            ${MINGW_PACKAGE_PREFIX}-qt5-base ${MINGW_PACKAGE_PREFIX}-pyside2 ${MINGW_PACKAGE_PREFIX}-shiboken2
+            ${MINGW_PACKAGE_PREFIX}-qt$qt-base ${MINGW_PACKAGE_PREFIX}-pyside$pyside ${MINGW_PACKAGE_PREFIX}-shiboken$pyside
             ${MINGW_PACKAGE_PREFIX}-python-qtpy ${MINGW_PACKAGE_PREFIX}-gtest
             # RenderSoakTest takes the backtraces of a stalled NatronRenderer with gdb
             ${MINGW_PACKAGE_PREFIX}-gdb
-            # shiboken2 needs clang and llvm-tools, see tools/MINGW-packages/mingw-w64-natron-build-deps-qt5
+            # shiboken2 and shiboken6 need clang and llvm-tools, see tools/MINGW-packages/mingw-w64-natron-build-deps-qt5 and -qt6
             ${MINGW_PACKAGE_PREFIX}-clang ${MINGW_PACKAGE_PREFIX}-llvm-tools
           )
           # mirror.msys2.org sometimes stalls ("Operation too slow"): retry the
@@ -518,8 +521,8 @@ jobs:
           done
           # Fail loudly here rather than later with "No CMAKE_CXX_COMPILER could be found".
           pacman -Q "${pkgs[@]}"
-          command -v g++ cmake ninja ccache shiboken2 python
-          python -c 'import shiboken2; import PySide2.QtCore; print("PySide2", PySide2.__version__, "Qt", PySide2.QtCore.qVersion())'
+          command -v g++ cmake ninja ccache shiboken$pyside python
+          python -c "import shiboken$pyside; import PySide$pyside.QtCore as c, PySide$pyside as p; print('PySide$pyside', p.__version__, 'Qt', c.qVersion())"
 
       # as build_installer.yml's package tests (the MSYS2 installer job) run it: gdb, attached by Windows
       # pid, on a MinGW-built hung program

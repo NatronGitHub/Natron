@@ -119,7 +119,9 @@ function isSystemLib() {
 # (libqxcb.so, libQt5XcbQpa) and its GLX integration need the libxcb extension libraries
 # (glx, icccm, image, keysyms, randr, render, render-util, shape, shm, sync, util, xfixes,
 # xinerama, xinput, xkb), libxkbcommon and libxkbcommon-x11, and a desktop doesn't always have
-# them all (a clean Ubuntu 26.04 lacks libxcb-shape, -xinerama and -xinput, #2024). As in the
+# them all (a clean Ubuntu 26.04 lacks libxcb-shape, -xinerama and -xinput, #2024). Qt 6's
+# (the qt6 flavour, libQt6XcbQpa) also needs libxcb-cursor (xcb-util-cursor, MIT, its licence in
+# /usr/share/licenses), which minimal EL9 and Debian systems lack: it is bundled too. As in the
 # AppImage excludelist, only libxcb itself, libxcb-dri2 and libxcb-dri3 stay system libraries
 # (SYSTEM_LIBS_RE, which is checked first). The system's Mesa then uses the bundled libxcb-glx,
 # -randr, -shm, -sync and -xfixes (already loaded under the same soname), as in AppImages: it
