@@ -26,8 +26,10 @@ Issues are labeled along several axes, which makes triage tractable:
   ``difficulty:hard``.
 - **Status** — ``status:confirmed``, ``status:in-progress``,
   ``status:fix-commited``.
-- **Maintainer input** — ``decision-needed``: a question or a decision for
-  the maintainer.
+- **Questions and decisions** — ``question``: something to find out
+  before any code change (why a behaviour happens, how to test it), which
+  anyone can answer; ``decision-needed``: a choice that only the maintainer
+  makes. An issue carries one of the two at a time.
 
 Every open issue has one ``prio:`` and one ``difficulty:`` label, each value
 on about a third of the open issues, and all open issues are triaged again

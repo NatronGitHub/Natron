@@ -1352,7 +1352,7 @@ Reviews
   separate pull request (an Engine change, a shared submodule), the fix goes
   into a pull request that this one is stacked on or bumps. Only what the
   pull request can't resolve becomes an issue: an upstream bug, drafted as
-  described under `Issues`_, or a question or a decision for the maintainer,
+  described under `Issues`_, or a choice that only the maintainer makes,
   labelled ``decision-needed``; the final reconciled review links it.
 - **Weekly code review, after the weekly runs,** in every repository. It
   starts on Sundays at 07:43 (Paris time) and waits until the repository's
@@ -1439,6 +1439,14 @@ Issues
   ``prio:low``, with a minimal reproduction (openfx-gmic: a ``gmic`` command
   line), and filed upstream only with the maintainer's agreement. openfx-io
   files nothing upstream before the 2.6 release.
+- **A question gets the** ``question`` **label, a choice the**
+  ``decision-needed`` **label.** ``question`` is for an issue that needs
+  something found out before any code change (why a behaviour happens, how
+  to test it), which anyone can answer. ``decision-needed`` is for a choice
+  that only the maintainer makes (whether a behaviour should change, which
+  option to take). An issue carries one of the two at a time: once the
+  facts are in and only the choice is left, ``question`` gives way to
+  ``decision-needed``.
 - **Deferred and queued work goes into an issue,** as a checklist, never only
   into a local file. *Why: others see it, and it outlives the machine.*
 - **The labels are the triage:** Natron's open issues by priority are the
@@ -2164,3 +2172,10 @@ and the rule each one replaced, so that the rules themselves need no dates:
        the parity checks; paths and file names that contain a name, lists of
        products and OFX API strings stay (it extended the 2026-12-04 rule,
        which covered public text about the reference-host checks).
+   * - 2026-12-28
+     - An issue that needs something found out before any code change gets
+       the ``question`` label, one that waits for a choice that only the
+       maintainer makes gets ``decision-needed``, never both at once (it
+       replaced ``decision-needed`` for "a question or a decision for the
+       maintainer"). The ``low-priority`` label is deleted: ``prio:low``
+       replaces it.
