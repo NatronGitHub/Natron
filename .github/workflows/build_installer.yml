@@ -151,6 +151,12 @@ jobs:
             echo "::error::${MINGW_PACKAGE_PREFIX}-natron-build-deps-${SDK_FLAVOUR} or ${MINGW_PACKAGE_PREFIX}-gtest could not be installed (unresolvable dependencies, see above)"
             exit 1
           fi
+          # the debugger with which a hung Tests.exe prints its backtraces (run-with-backtrace.sh, #2179):
+          # gdb, which has no Windows Arm64 port, else lldb; not part of the SDK, and the build goes on
+          # without it (with no backtraces)
+          case ${MSYSTEM_CARCH} in aarch64) dbg=lldb ;; *) dbg=gdb ;; esac
+          pacman -S --needed --noconfirm ${MINGW_PACKAGE_PREFIX}-${dbg} && pacman -Q ${MINGW_PACKAGE_PREFIX}-${dbg} ||
+            echo "::warning::${MINGW_PACKAGE_PREFIX}-${dbg} could not be installed: a hung Tests.exe will print no backtraces"
 
       - name: Install Inno Setup
         # ISCC.exe, which build-Windows-installer.sh finds in Program Files and runs to make
@@ -579,7 +585,8 @@ jobs:
       - name: Check out Natron's headless tests
         # and check_natron_tests.sh, for "Check the Natron-Tests results", run_plugin_suites.sh,
         # for the plug-in suites, and download_test_data.sh, for the OpenColorIO configs (with
-        # release-ref.sh and Global/Macros.h, which select their version)
+        # release-ref.sh and Global/Macros.h, which select their version), and run-with-backtrace.sh,
+        # the time limit of the suite
         uses: actions/checkout@v7
         with:
           path: natron-src
@@ -589,6 +596,7 @@ jobs:
             .github/workflows/check_natron_tests.sh
             .github/workflows/download_test_data.sh
             tools/jenkins/release-ref.sh
+            tools/jenkins/run-with-backtrace.sh
             tools/utils/run_plugin_suites.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -653,7 +661,12 @@ jobs:
           # (OCIO: a Windows path, as Natron reads it; KNOWN_FAILURES_ARCH: Git Bash sets no
           # MSYSTEM_CARCH, and may run emulated on ARM64)
           status=0
-          (cd Natron-Tests/integration && timeout -s KILL 7200 env PATH="${TESTPATH}" KNOWN_FAILURES_ARCH=${{ matrix.arch }} \
+          # (run-with-backtrace.sh, for the suite and, RUN_WITH_BACKTRACE, for each render: this job
+          # installs no debugger, and the renders run with TESTPATH, so a render still running at the
+          # limit prints no backtraces, but the suite and its renders are stopped, SIGTERM then SIGKILL;
+          # the suite's own limit runs with the runner's PATH, and may use a gdb from it, for 120 s at most)
+          RWB="${GITHUB_WORKSPACE}/natron-src/tools/jenkins/run-with-backtrace.sh"
+          (cd Natron-Tests/integration && bash "${RWB}" 7200 env PATH="${TESTPATH}" RUN_WITH_BACKTRACE="${RWB}" KNOWN_FAILURES_ARCH=${{ matrix.arch }} \
             OCIO="$(cygpath -m "${GITHUB_WORKSPACE}/OpenColorIO-Configs/blender/config.ocio")" \
             FFMPEG="${APP}/bin/ffmpeg.exe" COMPARE="${APP}/bin/idiff.exe" \
             bash runTests.sh "${APP}/bin/NatronRenderer.exe" < /dev/null > "${OUT}/${NAME}-tests.log" 2>&1) || status=$?

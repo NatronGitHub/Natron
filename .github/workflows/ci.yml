@@ -323,6 +323,10 @@ jobs:
             libgl1-mesa-dri mesa-utils x11-utils openbox \
             ocl-icd-libopencl1 pocl-opencl-icd
 
+      # (after the packages: it needs gdb) a hung test prints its backtraces in the package jobs
+      - name: Unit test of run-with-backtrace.sh (gdb)
+        run: tools/jenkins/run-with-backtrace_test.sh
+
       # The GUI tests need an OpenGL context (Mesa llvmpipe under Xvfb, see #536); without one,
       # they are skipped (exit status 77), not failed. This step only explains that in the log.
       - name: Check GLX under Xvfb
@@ -515,6 +519,11 @@ jobs:
           command -v g++ cmake ninja ccache shiboken2 python
           python -c 'import shiboken2; import PySide2.QtCore; print("PySide2", PySide2.__version__, "Qt", PySide2.QtCore.qVersion())'
 
+      # as build_installer.yml's package tests (the MSYS2 installer job) run it: gdb, attached by Windows
+      # pid, on a MinGW-built hung program
+      - name: Unit test of run-with-backtrace.sh (gdb, MSYS2)
+        run: tools/jenkins/run-with-backtrace_test.sh
+
       - name: Download OpenColorIO-Configs
         run: .github/workflows/download_test_data.sh ocio OpenColorIO-Configs
 
@@ -682,6 +691,11 @@ jobs:
             echo "$v=" >> "$GITHUB_ENV"
           done
           echo "New PATH: /opt/local/bin:/opt/local/sbin:$newpath"
+
+      # after the SDK: with its GNU gtimeout (macOS's own /usr/bin/timeout ends, and takes the command
+      # down, as soon as its child is stopped), lldb, and /bin/bash 3.2 (the script's shebang)
+      - name: Unit test of run-with-backtrace.sh (lldb, bash 3.2)
+        run: TIMEOUT=/opt/local/bin/gtimeout tools/jenkins/run-with-backtrace_test.sh
 
       - name: Check the SDK
         run: |

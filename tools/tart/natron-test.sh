@@ -148,9 +148,10 @@ case $NAME in *x86_64*)
     ;;
 esac
 
-log "copying $(basename "$DMG"), run-natron-tests.sh and Natron-Tests into $VM"
+log "copying $(basename "$DMG"), run-natron-tests.sh, run-with-backtrace.sh and Natron-Tests into $VM"
 vm_rsync "$VM" "$DMG" natron.dmg
 vm_rsync "$VM" "$(dirname "$0")/run-natron-tests.sh" run-natron-tests.sh
+vm_rsync "$VM" "$(dirname "$0")/../jenkins/run-with-backtrace.sh" run-with-backtrace.sh
 vm_rsync "$VM" "$NT/" Natron-Tests/ --delete
 # the blender OpenColorIO config of the tests, which Natron.app doesn't bundle: from the tag archive
 # of this checkout's OpenColorIO-Configs version (run-natron-tests.sh, in the VM, is not in a checkout)
