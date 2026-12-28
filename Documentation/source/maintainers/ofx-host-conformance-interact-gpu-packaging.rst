@@ -330,7 +330,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - G16
      - `ofxGPURender.h:769-784 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L769-L784>`__ OfxOpenCLProgramSuiteV1 "optional suite the host can provide"
      - MAY
-     - fetchSuite returns the suite while an OpenCL device can render (``OfxHost::supportsOpenCLProgramSuite``); ``compileProgram`` builds the program for the device of the calling thread's OpenCL render, with the binaries cached per user (``OfxHost::compileOpenCLProgram``, ``Engine/GPURenderOpenCL.cpp``); test ``Tests/OpenCLRender_Test.cpp``.
+     - fetchSuite returns the suite while an OpenCL device can render (``OfxHost::supportsOpenCLProgramSuite``); ``compileProgram`` builds the program for the device of the calling thread's OpenCL render, with the binaries in the ``OpenCL`` folder of the disk caches (per user by default, the ``--cache-dir`` folder otherwise; ``OfxHost::compileOpenCLProgram``, ``Engine/GPURenderOpenCL.cpp``); test ``Tests/OpenCLRender_Test.cpp``.
      - OK
 
 5. ofxColour.h (Natron advertises no colour management)

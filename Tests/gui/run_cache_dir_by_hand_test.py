@@ -47,9 +47,11 @@ from run_gui_smoke_test import has_display
 
 TIMEOUT = 300  # seconds
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cache_dir_by_hand_script.py")
-# what Natron writes in its disk cache folder (AppManager, OfxHost): the folders of the instance files, of the
-# OpenFX plug-in cache and of the image caches, and the file of the cache version of the folder
-NATRON_DISK_CACHES = {"Instances", "OFXLoadCache", "NodeCache", "DiskCache", "ViewerCache", "NatronCacheVersion.txt"}
+# what Natron writes in its disk cache folder (AppManager, OfxHost, GPURenderOpenCL): the folders of the instance
+# files, of the OpenFX plug-in cache, of the image caches and of the OpenCL program binaries, and the file of the cache
+# version of the folder
+NATRON_DISK_CACHES = {"Instances", "OFXLoadCache", "NodeCache", "DiskCache", "ViewerCache", "OpenCL",
+                      "NatronCacheVersion.txt"}
 # Natron's default cache folder in XDG_CACHE_HOME (QStandardPaths::CacheLocation: the organization, then the
 # application, AppManager::loadInternal())
 NATRON_DEFAULT_CACHE = os.path.join("INRIA", "Natron")

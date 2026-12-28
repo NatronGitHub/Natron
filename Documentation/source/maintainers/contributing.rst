@@ -202,9 +202,10 @@ version: two test runs at the same time would rewrite each other's.
 - Every test gives its cache directory with ``--cache-dir`` (``Tests`` in ``wmain.cpp``, the drivers through
   ``natronrunner.with_cache_dir()``). A GUI test run by hand (``Natron --test``) without ``--cache-dir``
   or ``NATRON_DISK_CACHE_PATH`` uses a folder of its own, in the temporary settings directory of the run,
-  removed when it exits, never the user's caches. Outside of the default folder, Natron keeps the cache
-  version in the folder: a test run never writes it to the user's preferences, where it would make an
-  installed Natron of another cache version clear its disk caches.
+  removed when it exits, never the user's caches. The OpenCL program binaries are in that folder too.
+  Outside of the default folder, Natron keeps the cache version in the folder: a test run never writes it
+  to the user's preferences, where it would make an installed Natron of another cache version clear its
+  disk caches.
 
 So ``ctest -j`` can run them in parallel, next to other test runs or a running Natron: the
 CI jobs do, on every OS. Only two ``ctest`` runs in the same build tree at the same time

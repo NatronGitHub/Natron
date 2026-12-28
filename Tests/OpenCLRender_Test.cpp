@@ -55,6 +55,7 @@
 
 #include <ofxhOpenCLDevice.h>
 
+#include <QtCore/QDir>
 #include <QtCore/QTemporaryDir>
 
 #include "Engine/AppInstance.h"
@@ -665,6 +666,32 @@ TEST_F(OpenCLRender, ClearAllCachesReleasesIdleDeviceMemory)
     ASSERT_GT( pools.idle(), 0 ) << "the render's buffers are kept for the next renders";
     appPTR->clearAllCaches();
     EXPECT_EQ( 0, pools.idle() );
+}
+
+// The binaries of the programs that the plug-ins compile with OfxOpenCLProgramSuiteV1 are kept in the "OpenCL" folder
+// of the disk caches (here the tests' own, given with --cache-dir), which Clear all caches empties. They were always in
+// the user's cache location, whatever --cache-dir said, so that a test run read the user's binaries and its Clear all
+// caches deleted them.
+TEST_F(OpenCLRender, ProgramBinariesAreInTheDiskCacheFolder)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    OpenCLOnly prefs;
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kGPUApis);
+    ASSERT_TRUE(node);
+    // new Devices, which compile the kernel again (not from their memory), and no binary in the folder
+    appPTR->clearAllCaches();
+    const QDir dir( appPTR->getDiskCacheLocation() + QString::fromUtf8("/OpenCL") );
+    const QStringList binaries = QStringList() << QString::fromUtf8("*.clbin");
+    EXPECT_TRUE( dir.entryList(binaries, QDir::Files).isEmpty() ) << dir.path().toStdString();
+    const int cl = counter("GPUApis.OpenCL");
+    ASSERT_TRUE( NatronTestPlugin::renderFrame(node, 1.) );
+    ASSERT_EQ( 1, counter("GPUApis.OpenCL") - cl );
+    EXPECT_FALSE( dir.entryList(binaries, QDir::Files).isEmpty() ) << "no program binary in " << dir.path().toStdString();
+    appPTR->clearAllCaches();
+    EXPECT_TRUE( dir.entryList(binaries, QDir::Files).isEmpty() ) << "Clear all caches left binaries in " << dir.path().toStdString();
 }
 
 // An OpenCL render that runs out of GPU memory (kOfxStatGPUOutOfMemory) renders again on the CPU, and its device gives

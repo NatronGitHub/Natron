@@ -272,11 +272,12 @@ and work as usual. The test mode also isolates the test from the user's session:
   save the Natron settings either. The one setting still read from the
   user's preferences is the Windows option that opens a console window at startup, which Natron reads
   before it knows that it runs a test;
-- the disk cache and the OpenFX plug-in cache are in a folder of the run, in its temporary settings
-  directory, removed when Natron exits, unless :option:`--cache-dir` is given (``ctest`` gives a folder
-  of the build tree) or ``NATRON_DISK_CACHE_PATH`` is set: a test run by hand never uses the user's
-  caches. The renders in a separate process that a test starts get the same folder, and keep its cache
-  version in it, not in the user's preferences;
+- the disk caches (the cached images, the OpenFX plug-in cache and the OpenCL program binaries) are in a
+  folder of the run, in its temporary settings directory, removed when Natron exits, unless
+  :option:`--cache-dir` is given (``ctest`` gives a folder of the build tree) or
+  ``NATRON_DISK_CACHE_PATH`` is set: a test run by hand never uses the user's caches. The renders in a
+  separate process that a test starts get the same folder, and keep its cache version in it, not in the
+  user's preferences;
 - the dialogs are recorded (:func:`NatronGuiTest.getDialogLog`).
 
 The test mode does not isolate everything:
