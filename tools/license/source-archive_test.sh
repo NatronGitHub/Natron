@@ -106,7 +106,24 @@ cp "$tmp/opt/lib/libpip.dylib" "$tmp/mac/Frameworks/"
 echo bin > "$tmp/mac/Frameworks/QtFoo.framework/Versions/5/QtFoo"
 chmod +x "$tmp/mac/Frameworks/QtFoo.framework/Versions/5/QtFoo"
 echo lib > "$tmp/mac/Frameworks/a b/libspace.dylib"
-# (port provides: one line per path, as MacPorts prints them; called once, for all the paths)
+# the SDK's registry (registered paths under /opt/local, as MacPorts records them): x264 owns
+# libx264; nothing owns libpip (pip's), which is only on disk
+mkdir -p "$tmp/opt/var/macports/registry"
+python3 -I - "$tmp/opt/var/macports/registry/registry.db" <<'EOF2'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.executescript(
+    "CREATE TABLE ports (id INTEGER PRIMARY KEY, name TEXT, version TEXT, revision INTEGER,"
+    " variants TEXT, requested INTEGER, state TEXT);"
+    "CREATE TABLE files (id INTEGER, path TEXT, actual_path TEXT, active INTEGER, binary BOOL);"
+    "CREATE TABLE dependencies (id INTEGER, name TEXT, variants TEXT);"
+    "INSERT INTO ports VALUES (1, 'x264', '0.165.3222', 0, '+natron', 1, 'installed');"
+    "INSERT INTO ports VALUES (2, 'ImageMagick7', '7.1.2-37', 0, '+natron', 1, 'installed');"
+    "INSERT INTO files VALUES (1, '/opt/local/lib/libx264.165.dylib', '/opt/local/lib/libx264.165.dylib', 1, 1);"
+    "INSERT INTO files VALUES (1, '/opt/local/include/x264.h', '/opt/local/include/x264.h', 1, 0);")
+con.commit()
+EOF2
+# (port provides: not used, the registry gives the owners)
 cat > "$tmp/bin/port" <<EOF
 #!/bin/bash
 if [ "\$1" = provides ]; then
@@ -159,7 +176,9 @@ chmod +x "$tmp/bin/port"
 out=$tmp/macos
 SOURCE_ARCHIVE_MACPORTS_PREFIX=$tmp/opt "$script" collect -p macos -a arm64 -n "$root" -o "$out" -s "$tmp/mac/SOURCES.txt" "$tmp/mac/Frameworks" > "$tmp/log" 2>&1 ||
     fail "collect macos" "$(cat "$tmp/log")"
-if [ "$(wc -l < "$tmp/provides-calls" | tr -d ' ')" = 1 ]; then pass "collect macos: one port provides for all the libraries"; else fail "collect macos: port provides called $(wc -l < "$tmp/provides-calls") times"; fi
+if [ ! -e "$tmp/provides-calls" ]; then pass "collect macos: the owners come from the registry, not port provides"; else fail "collect macos: port provides called $(wc -l < "$tmp/provides-calls") times"; fi
+# (one mapping of the bundled files to the SDK's ports, sdk_usage_macos.py's: no copy here)
+if grep -qE '^(index_prefix|port_owners)\(\)|port provides' "$script"; then fail "collect macos: source-archive.sh keeps its own port lookup"; else pass "collect macos: no copy of the port lookup"; fi
 # -l: a port linked statically (ImageMagick7 +natron in Arena.ofx), which no bundled file belongs to
 if grep -q "^port	ImageMagick7	" "$out/SOURCES-MANIFEST.txt"; then fail "collect macos: ImageMagick7 without -l"; else pass "collect macos: no static port without -l"; fi
 SOURCE_ARCHIVE_MACPORTS_PREFIX=$tmp/opt "$script" collect -p macos -a arm64 -n "$root" -l ImageMagick7 -o "$tmp/macos-l" -s "$tmp/macos-l.txt" "$tmp/mac/Frameworks" > "$tmp/log-l" 2>&1 ||
