@@ -1167,6 +1167,17 @@ Descriptions and the CHANGELOG
 - **A pull request that fixes several issues** has one "Fixes #a, #b, #c" line
   and a short section per issue. A reference to another repository's issue,
   pull request or commit is a full URL.
+- **Public text never names a reference host,** in every repository: pull
+  requests, issues, issue and review comments, and commit messages say "the
+  reference host" (or "the reference hosts") or describe its behaviour,
+  never its name. The documentation and code comments may name it where
+  readers need it, such as the user guide's :doc:`transition page
+  <../guide/getstarted-transition-nuke>` for users coming from it, but never
+  in text about the parity checks, their results or the decisions based on
+  them (`Shared build machine`_). Paths and file names that contain a name
+  (``parity/nuke/``, ``parity/resolve/``, ``tests/nuke/``), lists of
+  products and OFX API strings (such as ``setPluginHostPath("Nuke")``) stay
+  as they are.
 - **The documentation never cites issues or pull requests** (decided
   2026-12-03, extended 2026-12-04): no ``#NNNN``, ``<repository>#N`` or issue
   or pull-request link, of any repository, in ``Documentation/`` or in the
@@ -1700,7 +1711,8 @@ hosts on EC2.
   reference host refuses third-party OpenFX plug-ins, so only its built-in
   nodes can be compared. Public text about these checks, their results or a
   decision based on them (issues, pull requests, comments, the
-  documentation) says "the reference host", never its name.
+  documentation) says "the reference host", never its name
+  (`Descriptions and the CHANGELOG`_).
 
 Differences between the repositories
 ------------------------------------
@@ -1748,9 +1760,9 @@ Differences between the repositories
        compatible addition (a new parameter whose default keeps the old
        behaviour, new choice options at the end) gets a **minor** bump, and so
        does a plain bug fix, even when it changes renders. New choice options
-       go at the end: Nuke and Resolve restore a choice by its index, Natron by
-       its option id. openfx-gmic is the exception: its plug-in version is
-       G'MIC's major.minor (see `Releases`_).
+       go at the end: the reference hosts restore a choice by its index,
+       Natron by its option id. openfx-gmic is the exception: its plug-in
+       version is G'MIC's major.minor (see `Releases`_).
        openfx-supportext: a fix that changes plausible output of projects
        saved by an official release keeps the old behaviour behind a flag
        that the plug-in enables for its old version (crash, NaN and garbage
@@ -2144,3 +2156,11 @@ and the rule each one replaced, so that the rules themselves need no dates:
        names both: the plug-in one first, the Natron-Tests one at once after
        it, never during a weekly run of Natron-Tests on that plug-in or in
        the hour before it.
+   * - 2026-12-28
+     - Pull requests, issues, issue and review comments, and commit
+       messages, in every repository, never name a reference host: they say
+       "the reference host" or describe its behaviour. The documentation and
+       code comments may name it where readers need it, never in text about
+       the parity checks; paths and file names that contain a name, lists of
+       products and OFX API strings stay (it extended the 2026-12-04 rule,
+       which covered public text about the reference-host checks).
