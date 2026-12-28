@@ -217,6 +217,7 @@ TEST(OfxCPURenderSupport, ScanOffersGPUOnlyPluginsWithTheirAPIs)
         // CPU "false", with OpenGL and the buffer APIs, or the buffer APIs only
         { "net.natron.test.GPUApisNoCPU", openGL || buffers },
         { "net.natron.test.GPUApisNoCPUNoGL", buffers },
+        { "net.natron.test.GPUApisNoCPUTiles", buffers },
         // CPU "false", CUDA only (it declares it only where Natron has CUDA: Linux and Windows)
         { "net.natron.test.GPUApisCUDAOnly", cuda },
         // CPU "false", only the buffer API that Natron doesn't build on this OS

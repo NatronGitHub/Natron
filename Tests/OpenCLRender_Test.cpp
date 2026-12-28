@@ -78,6 +78,8 @@ NATRON_NAMESPACE_USING
 
 #define kGPUApis "net.natron.test.GPUApis"
 #define kGPUApisNoCPU "net.natron.test.GPUApisNoCPU"
+#define kGPUApisNoCPUTiles "net.natron.test.GPUApisNoCPUTiles"
+#define kNatronTestPluginRamp "net.natron.test.Ramp"
 #define kGPUApisNoCPUNoGL "net.natron.test.GPUApisNoCPUNoGL"
 #define kTileFetcher "net.natron.test.TileFetcher"
 #define kRenderLockInstanceSafe "net.natron.test.RenderLockInstanceSafe"
@@ -504,6 +506,38 @@ TEST_F(OpenCLRender, NoCPUPluginUnderTilesRendersOnTheFrameThread)
         EXPECT_FALSE( printed.hasPersistentMessage(noCPU) );
         EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 20, 0), kTolerance );
         EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 1000, 500, 1), kTolerance );
+    }
+}
+
+// The padded rows of a CPU image, uploaded in place: the Ramp is rendered whole (cached), then a plug-in that supports
+// tiles renders a window of it and fetches Source with that window as its region (fetchWindow). Natron gives it that
+// part of the cached ramp, whose row bytes (kOfxImagePropRowBytes) are a row of the whole ramp, larger than a row of
+// the window, and the OpenCL upload reads those rows in place, with the row bytes as the host pitch. The output's alpha
+// is Source's red, x / 512 at the pixel centre: with a wrong pitch, most rows of the window above the first one would
+// get the red of other columns (the sampled rows are not among those that land on the same columns).
+TEST_F(OpenCLRender, PaddedInputRowsAreUploadedInPlace)
+{
+    if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ kGPUApisNoCPUTiles, kNatronTestPluginRamp }) ) {
+        return;
+    }
+    OpenCLOnly prefs;
+    NatronTest::NodeScope nodes;
+    NodePtr ramp = nodes.create(kNatronTestPluginRamp);
+    NodePtr gpu = nodes.create(kGPUApisNoCPUTiles);
+    ASSERT_TRUE( connect(ramp, gpu) );
+    ASSERT_TRUE( setBool(gpu, "fetchWindow", true) );
+    ASSERT_TRUE( NatronTestPlugin::renderFrame(ramp, 1.) ) << "the render of the whole ramp failed";
+    const RectI window(100, 50, 300, 150);
+    ImagePtr image = NatronTestPlugin::renderFrame(gpu, 1., true, AbortableRenderInfoPtr(), &window);
+    ASSERT_TRUE(image) << "the render failed";
+    const int pixels[][2] = {
+        { 100, 50 }, { 299, 51 }, { 150, 100 }, { 211, 120 }, { 100, 149 }, { 299, 149 },
+    };
+    for (const int (&p)[2] : pixels) {
+        EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, p[0], p[1], 0), kTolerance )
+                << "(" << p[0] << ", " << p[1] << ")";
+        EXPECT_NEAR( (p[0] + 0.5) / 512., value(image, p[0], p[1], 3), kTolerance )
+                << "(" << p[0] << ", " << p[1] << ") alpha, the input's red";
     }
 }
 
