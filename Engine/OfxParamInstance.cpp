@@ -340,7 +340,7 @@ copyFrom(const OFX::Host::Param::Instance & fromParam,
     if (!source) {
         return kOfxStatFailed;
     }
-    to->beginChanges();
+    KnobChanges_RAII changes( to->getHolder() );
     if (allDims) {
         to->clone(source, dstOffset, frameRange);
     } else {
@@ -358,7 +358,7 @@ copyFrom(const OFX::Host::Param::Instance & fromParam,
         dimensions.insert(toStartDim + i);
     }
     to->evaluateValueChanges(dimensions, to->getCurrentTime(), ViewIdx(0), eValueChangedReasonPluginEdited);
-    to->endChanges();
+    changes.end();
 
     return kOfxStatOK;
 }
@@ -2466,7 +2466,7 @@ OfxStrChoiceInstance::copyFrom(const OFX::Host::Param::Instance &instance,
     // The plug-in gets one change, with the final keyframes and value: each endChanges() calls instanceChanged, nested
     // or not, so the steps are silent and the change comes at the end. OfxKeyFrame::copyFrom() copies the indices of the
     // other param, which are those of its options: the keyframes then get their options here
-    knob->beginChanges();
+    KnobChanges_RAII changes( knob->getHolder() );
     knob->blockValueChanges();
     const OfxStatus stat = OfxKeyFrame::copyFrom(instance, *this, otherKnob, knob, offset, range);
     if (stat == kOfxStatOK) {
@@ -2481,7 +2481,7 @@ OfxStrChoiceInstance::copyFrom(const OFX::Host::Param::Instance &instance,
     if (stat == kOfxStatOK) {
         knob->evaluateValueChange(0, knob->getCurrentTime(), ViewIdx(0), eValueChangedReasonPluginEdited);
     }
-    knob->endChanges();
+    changes.end();
 
     return stat;
 }
@@ -4576,7 +4576,7 @@ OfxParamToKnob::onProjectViewsChanged()
     }
     knob->populateChoices( viewOptions(views) );
     // one change of the holder for all the values and keyframes: one instance-changed action and one render
-    values->beginChanges();
+    const KnobChanges_RAII changes( values->getHolder() );
     for (int i = 0; i < nDims; ++i) {
         if ( (newIndex[i] >= 0) && ( newIndex[i] != values->getValue(i) ) ) {
             values->setValue(newIndex[i], ViewSpec::all(), i, eValueChangedReasonNatronInternalEdited, NULL);
@@ -4590,7 +4590,6 @@ OfxParamToKnob::onProjectViewsChanged()
             knob->warnMissingOption(removed[i], KnobChoice::eMissingOptionUsingMainView, ChoiceOption(views[0]));
         }
     }
-    values->endChanges();
 }
 
 template <class OFXPARAM>

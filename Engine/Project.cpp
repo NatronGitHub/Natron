@@ -4226,7 +4226,7 @@ Project::doResetEnd(bool aboutToQuit)
         // new projects (setOcioConfigOfNewProject()), also after a load that failed before it applied one
         _imp->ocioConfigApplied = false;
 
-        beginChanges();
+        KnobChanges_RAII changes(this, true);
         for (U32 i = 0; i < knobs.size(); ++i) {
             for (int j = 0; j < knobs[i]->getDimension(); ++j) {
                 knobs[i]->resetToDefaultValue(j);
@@ -4240,7 +4240,7 @@ Project::doResetEnd(bool aboutToQuit)
         onOCIOConfigPathChanged(appPTR->getOCIOConfigPath(), true);
         setOcioConfigOfNewProject();
 
-        endChanges(true);
+        changes.end();
         _imp->endOcioConfigLoad();
 
         // A new project starts at its first frame, not at the frame where the closed project left the timeline
@@ -5339,7 +5339,8 @@ void
 Project::onOCIOConfigPathChanged(const std::string& path,
                                  bool block)
 {
-    beginChanges();
+    // ended also when the table can't be decoded (a std::logic_error, ignored below): the block used to stay open
+    const KnobChanges_RAII changes(this, block);
 
     try {
         std::string oldEnv;
@@ -5379,7 +5380,6 @@ Project::onOCIOConfigPathChanged(const std::string& path,
             }
             _imp->envVars->setValue(newEnv);
         }
-        endChanges(block);
     } catch (std::logic_error&) {
         // ignore
     }
@@ -5610,12 +5610,11 @@ void
 Project::setFrameRange(int first,
                        int last)
 {
-    beginChanges();
+    const KnobChanges_RAII changes(this);
     KnobDimensionsChange_RAII change(_imp->frameRange); // one change of the range: its handler sees both ends
     _imp->frameRange->setValue(first, ViewSpec::all(), 0);
     _imp->frameRange->setValue(last, ViewSpec::all(), 1);
     change.end();
-    endChanges();
 }
 
 void

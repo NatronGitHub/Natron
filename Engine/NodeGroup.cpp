@@ -1251,7 +1251,7 @@ NodeCollection::fixRelativeFilePaths(const std::string& projectPathName,
 
     for (NodesList::iterator it = nodes.begin(); it != nodes.end(); ++it) {
         if ( (*it)->isActivated() ) {
-            (*it)->getEffectInstance()->beginChanges();
+            KnobChanges_RAII changes( (*it)->getEffectInstance().get(), blockEval );
 
             // a copy, under its lock: a save may run on another thread (Project::saveProject(), which updates the
             // project's directory; the values changed here are handled on the main thread, at endChanges()) (#3084)
@@ -1272,7 +1272,7 @@ NodeCollection::fixRelativeFilePaths(const std::string& projectPathName,
                     }
                 }
             }
-            (*it)->getEffectInstance()->endChanges(blockEval);
+            changes.end(); // before the nodes of a group, which have their own holders
 
 
             NodeGroup* isGrp = (*it)->isEffectGroup();

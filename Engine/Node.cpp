@@ -240,9 +240,10 @@ Node::createRotoContextConditionnally()
     assert(_imp->effect);
     ///Initialize the roto context if any
     if ( isRotoNode() || isRotoPaintingNode() ) {
-        _imp->effect->beginChanges();
-        _imp->rotoContext = RotoContext::create( shared_from_this() );
-        _imp->effect->endChanges(true);
+        {
+            const KnobChanges_RAII changes(_imp->effect.get(), true);
+            _imp->rotoContext = RotoContext::create( shared_from_this() );
+        }
         _imp->rotoContext->createBaseLayer();
     }
     if ( isRotoPaintingNode() ) {
@@ -4019,7 +4020,7 @@ Node::initializeKnobs(bool loadingSerialization)
     ////Only called by the main-thread
 
 
-    _imp->effect->beginChanges();
+    KnobChanges_RAII changes( _imp->effect.get() );
 
     assert( QThread::currentThread() == qApp->thread() );
     assert(!_imp->knobsInitialized);
@@ -4042,7 +4043,8 @@ Node::initializeKnobs(bool loadingSerialization)
     if (effectIsGroup) {
         _imp->effect->initializeKnobsPublic();
     }
-    _imp->effect->endChanges();
+    // ended while the knobs are still being initialized (__isInitializingKnobsFlag__)
+    changes.end();
 
     checkKnobPythonNames( _imp->effect->getKnobs(), KnobsVec() );
 
@@ -4152,7 +4154,7 @@ Node::handleFormatKnob(KnobI* knob)
     KnobDoublePtr par = _imp->pluginFormatKnobs.par.lock();
     assert(size && par);
 
-    _imp->effect->beginChanges();
+    const KnobChanges_RAII changes( _imp->effect.get() );
     size->blockValueChanges();
     size->setValues(f.width(), f.height(), ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
     size->unblockValueChanges();
@@ -4163,8 +4165,6 @@ Node::handleFormatKnob(KnobI* knob)
     // saves them: the size set from the format was not saved, in an .ntp nor in a Python project (#2017)
     size->computeHasModifications();
     par->computeHasModifications();
-
-    _imp->effect->endChanges();
 
     return true;
 }
@@ -4181,7 +4181,7 @@ Node::refreshFormatParamChoice(const std::vector<ChoiceOption>& entries,
     }
     int curIndex = choice->getValue();
     choice->populateChoices(entries);
-    choice->beginChanges();
+    const KnobChanges_RAII changes( choice->getHolder() );
     choice->setDefaultValueWithoutApplying(defValue);
     if (!loadingProject) {
         //changedKnob was not called because we are initializing knobs
@@ -4191,8 +4191,6 @@ Node::refreshFormatParamChoice(const std::vector<ChoiceOption>& entries,
             choice->setValue(curIndex);
         }
     }
-
-    choice->endChanges();
 }
 
 void
@@ -4391,7 +4389,7 @@ Node::unlinkListenerOfDeletedKnob(EffectInstance* listenerEffect,
                                   const KnobIPtr& knob,
                                   bool recordForActivate)
 {
-    listenerEffect->beginChanges();
+    const KnobChanges_RAII changes(listenerEffect, true);
     // the links that activate() restores (an alias as a whole)
     const bool isAlias = (listener->getAliasMaster() == knob);
     if (isAlias && recordForActivate) {
@@ -4415,7 +4413,6 @@ Node::unlinkListenerOfDeletedKnob(EffectInstance* listenerEffect,
     if (listener->getAliasMaster() == knob) {
         listener->setKnobAsAliasOfThis(knob, false);
     }
-    listenerEffect->endChanges(true);
 }
 
 /*After this call this node still knows the link to the old inputs/outputs
@@ -4819,10 +4816,7 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
             if (!listener || !master) {
                 continue;
             }
-            KnobHolder* holder = listener->getHolder();
-            if (holder) {
-                holder->beginChanges();
-            }
+            const KnobChanges_RAII changes( listener->getHolder() );
             if (link.masterDimension == -1) {
                 bool free = !listener->getAliasMaster();
                 for (int dim = 0; free && dim < listener->getDimension(); ++dim) {
@@ -4834,9 +4828,6 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
             } else if ( (link.dimension < listener->getDimension()) && (link.masterDimension < master->getDimension()) &&
                         !listener->getMaster(link.dimension).second && !listener->getAliasMaster() ) {
                 listener->slaveTo(link.dimension, master, link.masterDimension);
-            }
-            if (holder) {
-                holder->endChanges();
             }
         }
     }

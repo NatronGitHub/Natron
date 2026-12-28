@@ -2555,19 +2555,17 @@ RotoContext::resetTransformsCenter(bool doClone,
     getItemsRegionOfDefinition(getSelectedItems(), time, ViewIdx(0), &bbox);
     if (doTransform) {
         KnobDoublePtr centerKnob = _imp->centerKnob.lock();
-        centerKnob->beginChanges();
+        const KnobChanges_RAII changes( centerKnob->getHolder() );
         dynamic_cast<KnobI*>( centerKnob.get() )->removeAnimation(ViewSpec::all(), 0);
         dynamic_cast<KnobI*>( centerKnob.get() )->removeAnimation(ViewSpec::all(), 1);
         centerKnob->setValues( (bbox.x1 + bbox.x2) / 2., (bbox.y1 + bbox.y2) / 2., ViewSpec::all(), eValueChangedReasonNatronInternalEdited );
-        centerKnob->endChanges();
     }
     if (doClone) {
         KnobDoublePtr centerKnob = _imp->cloneCenterKnob.lock();
-        centerKnob->beginChanges();
+        const KnobChanges_RAII changes( centerKnob->getHolder() );
         dynamic_cast<KnobI*>( centerKnob.get() )->removeAnimation(ViewSpec::all(), 0);
         dynamic_cast<KnobI*>( centerKnob.get() )->removeAnimation(ViewSpec::all(), 1);
         centerKnob->setValues( (bbox.x1 + bbox.x2) / 2., (bbox.y1 + bbox.y2) / 2., ViewSpec::all(), eValueChangedReasonNatronInternalEdited );
-        centerKnob->endChanges();
     }
 }
 

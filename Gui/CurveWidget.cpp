@@ -1193,7 +1193,9 @@ CurveWidget::mouseReleaseEvent(QMouseEvent*)
                 _imp->_gui->setDraftRenderEnabled(false);
             }
 
-            std::map<KnobHolder*, bool> toEvaluate;
+            // by holder: whether a moved knob evaluates on change, and whether one is a metadata slave (the drag's
+            // blocks ended without evaluating, MoveKeysCommand::move(), which dropped their metadata refresh)
+            std::map<KnobHolder*, std::pair<bool, bool> > toEvaluate;
             std::list<RotoContextPtr> rotoToEvaluate;
             for (SelectedKeys::iterator it = _imp->_selectedKeyFrames.begin(); it != _imp->_selectedKeyFrames.end(); ++it) {
                 KnobCurveGui* isKnobCurve = dynamic_cast<KnobCurveGui*>( it->first.get() );
@@ -1208,20 +1210,16 @@ CurveWidget::mouseReleaseEvent(QMouseEvent*)
                         assert(knob);
                         KnobHolder* holder = knob->getHolder();
                         assert(holder);
-                        std::map<KnobHolder*, bool>::iterator found = toEvaluate.find(holder);
-                        bool evaluateOnChange = knob->getEvaluateOnChange();
-                        if ( ( found != toEvaluate.end() ) && !found->second && evaluateOnChange ) {
-                            found->second = true;
-                        } else if ( found == toEvaluate.end() ) {
-                            toEvaluate.insert( std::make_pair(holder, evaluateOnChange) );
-                        }
+                        std::pair<bool, bool>& evaluate = toEvaluate[holder];
+                        evaluate.first |= knob->getEvaluateOnChange();
+                        evaluate.second |= knob->getIsMetadataSlave();
                     }
                 } else if (isBezierCurve) {
                     rotoToEvaluate.push_back( isBezierCurve->getRotoContext() );
                 }
             }
-            for (std::map<KnobHolder*, bool>::iterator it = toEvaluate.begin(); it != toEvaluate.end(); ++it) {
-                it->first->incrHashAndEvaluate(it->second, false);
+            for (std::map<KnobHolder*, std::pair<bool, bool> >::iterator it = toEvaluate.begin(); it != toEvaluate.end(); ++it) {
+                it->first->incrHashAndEvaluate(it->second.first, it->second.second);
             }
             for (std::list<RotoContextPtr>::iterator it = rotoToEvaluate.begin(); it != rotoToEvaluate.end(); ++it) {
                 (*it)->evaluateChange();
@@ -1241,7 +1239,7 @@ CurveWidget::mouseReleaseEvent(QMouseEvent*)
                 } else {
                     KnobIPtr toEvaluate = isKnobCurve->getInternalKnob();
                     assert(toEvaluate);
-                    toEvaluate->getHolder()->incrHashAndEvaluate(true, false);
+                    toEvaluate->getHolder()->incrHashAndEvaluate( true, toEvaluate->getIsMetadataSlave() );
                 }
             } else if (isBezierCurve) {
                 isBezierCurve->getRotoContext()->evaluateChange();

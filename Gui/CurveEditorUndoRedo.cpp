@@ -164,6 +164,10 @@ AddKeysCommand::addOrRemoveKeyframe(bool isSetKeyCommand,
         if (knob) {
             isParametric = std::dynamic_pointer_cast<KnobParametric>(knob);
         }
+        // one block of the knob's holder for the keyframes of the curve: it was begun once per keyframe of a parametric
+        // curve (or of a curve whose knob has no interface) and ended once, which left the others open, and ended
+        // without a begin for the other curves
+        const KnobChanges_RAII changes( knob ? knob->getHolder() : nullptr );
 
         if (add && isSetKeyCommand) {
             if (isKnobCurve) {
@@ -196,8 +200,6 @@ AddKeysCommand::addOrRemoveKeyframe(bool isSetKeyCommand,
         } else {
             for (std::size_t i = 0; i < it->keyframes.size(); ++i) {
                 if (knob) {
-                    knob->beginChanges();
-
                     if (add) {
                         int time = it->keyframes[i].getTime();
                         if (isParametric) {
@@ -245,9 +247,6 @@ AddKeysCommand::addOrRemoveKeyframe(bool isSetKeyCommand,
         if ( add && isChoice && isKnobCurve ) {
             // pasted keyframes get the options of the copied ones
             isChoice->pasteKeyframeOptions( it->options, isKnobCurve->getDimension() );
-        }
-        if (knob) {
-            knob->endChanges();
         }
     }
 
@@ -372,6 +371,9 @@ void
 RemoveKeysCommand::addOrRemoveKeyframe(bool add)
 {
     std::set<KnobIPtr> knobsSet;
+    // a block of the holder of each knob (KnobI::beginChanges()), ended after the knobs' evaluations below (or on an
+    // exception)
+    std::list<KnobChanges_RAII> changes;
     for (std::map<CurveGuiPtr, std::vector<KeyFrame> >::iterator it = _keys.begin(); it != _keys.end(); ++it) {
         KnobCurveGui* isKnobCurve = dynamic_cast<KnobCurveGui*>( it->first.get() );
         BezierCPCurveGui* isBezierCurve = dynamic_cast<BezierCPCurveGui*>( it->first.get() );
@@ -391,7 +393,7 @@ RemoveKeysCommand::addOrRemoveKeyframe(bool add)
         if (knob) {
             insertOk = knobsSet.insert(knob);
             if (insertOk.second) {
-                knob->beginChanges();
+                changes.emplace_back( knob->getHolder() );
                 knob->blockValueChanges();
             }
             isParametric = std::dynamic_pointer_cast<KnobParametric>(knob);
@@ -449,7 +451,9 @@ RemoveKeysCommand::addOrRemoveKeyframe(bool add)
     for (std::set<KnobIPtr>::iterator it = knobsSet.begin(); it!=knobsSet.end(); ++it) {
         (*it)->unblockValueChanges();
         (*it)->evaluateValueChange(0, (*it)->getCurrentTime(), ViewSpec(0), eValueChangedReasonUserEdited);
-        (*it)->endChanges();
+    }
+    for (KnobChanges_RAII& change : changes) {
+        change.end();
     }
 
     _curveWidget->update();
@@ -579,7 +583,12 @@ MoveKeysCommand::move(double dt,
     //Prevent all redraws from moveKey
     _widget->setUpdatesEnabled(false);
 
+    // A block for each holder, ended in this order below (or on an exception). Without an update (the first redo of
+    // a drag when the render waits for the pen up, where CurveWidget::mouseReleaseEvent() evaluates), it ends without
+    // a render: the block was left open, which kept the holder's evaluation blocked for good.
+    const bool update = _firstRedoCalled || _updateOnFirstRedo;
     std::list<KnobHolder*> differentKnobs;
+    std::list<KnobChanges_RAII> changes;
     std::list<RotoContextPtr> rotoToEvaluate;
 
     for (std::map<CurveGuiPtr, std::vector<MoveKeysCommand::KeyToMove> >::iterator it = _keys.begin(); it != _keys.end(); ++it) {
@@ -596,7 +605,7 @@ MoveKeysCommand::move(double dt,
                 if ( k->getHolder() ) {
                     if ( std::find( differentKnobs.begin(), differentKnobs.end(), k->getHolder() ) == differentKnobs.end() ) {
                         differentKnobs.push_back( k->getHolder() );
-                        k->getHolder()->beginChanges();
+                        changes.emplace_back(k->getHolder(), !update);
                     }
                 }
             }
@@ -605,10 +614,8 @@ MoveKeysCommand::move(double dt,
         _widget->updateSelectionAfterCurveChange( it->first.get() );
     }
 
-    if (_firstRedoCalled || _updateOnFirstRedo) {
-        for (std::list<KnobHolder*>::iterator it = differentKnobs.begin(); it != differentKnobs.end(); ++it) {
-            (*it)->endChanges();
-        }
+    for (KnobChanges_RAII& change : changes) {
+        change.end();
     }
 
     _widget->setUpdatesEnabled(true);
@@ -702,6 +709,9 @@ void
 SetKeysInterpolationCommand::setNewInterpolation(bool undo)
 {
     std::list<KnobI*> differentKnobs;
+    // a block of the holder of each knob (KnobI::beginChanges()), ended after the curves' brackets below (or on an
+    // exception)
+    std::list<KnobChanges_RAII> changes;
     std::list<RotoContextPtr> rotoToEvaluate;
 
     for (std::list<KeyInterpolationChange >::iterator it = _keys.begin(); it != _keys.end(); ++it) {
@@ -717,7 +727,7 @@ SetKeysInterpolationCommand::setNewInterpolation(bool undo)
                 KnobI* k = isKnobCurve->getInternalKnob().get();
                 if ( std::find(differentKnobs.begin(), differentKnobs.end(), k) == differentKnobs.end() ) {
                     differentKnobs.push_back(k);
-                    k->beginChanges();
+                    changes.emplace_back( k->getHolder() );
                     // the derivatives of the keyframes are refreshed once, and the knob has one change
                     k->beginCurvesChanges();
                 }
@@ -761,7 +771,9 @@ SetKeysInterpolationCommand::setNewInterpolation(bool undo)
 
     for (std::list<KnobI*>::iterator it = differentKnobs.begin(); it != differentKnobs.end(); ++it) {
         ignore_result( (*it)->endCurvesChanges() );
-        (*it)->endChanges();
+    }
+    for (KnobChanges_RAII& change : changes) {
+        change.end();
     }
     // the keyframes returned in the brackets may have had the derivatives from before their refresh: read them again
     for (std::list<KeyInterpolationChange >::iterator it = _keys.begin(); it != _keys.end(); ++it) {
@@ -934,7 +946,9 @@ MoveTangentCommand::setNewDerivatives(bool undo)
         KeyframeTypeEnum interp = undo ? _oldInterp : _newInterp;
 
         if (!isParametric) {
-            attachedKnob->beginChanges();
+            // the block of the knob's holder (KnobI::beginChanges()), ended without a render when there is no update
+            // (see MoveKeysCommand::move()): it was left open
+            const KnobChanges_RAII changes( attachedKnob->getHolder(), !(_firstRedoCalled || _updateOnFirstRedo) );
             if (_setBoth) {
                 attachedKnob->moveDerivativesAtTime(eCurveChangeReasonCurveEditor, ViewIdx(0), isKnobCurve->getDimension(), _key->key.getTime(), left, right);
             } else {
@@ -943,9 +957,6 @@ MoveTangentCommand::setNewDerivatives(bool undo)
                                                    _deriv == eSelectedTangentLeft);
             }
             attachedKnob->setInterpolationAtTime(eCurveChangeReasonCurveEditor, ViewIdx(0), isKnobCurve->getDimension(), _key->key.getTime(), interp, &_key->key);
-            if (_firstRedoCalled || _updateOnFirstRedo) {
-                attachedKnob->endChanges();
-            }
         } else {
             int keyframeIndexInCurve = _key->curve->getInternalCurve()->keyFrameIndex( _key->key.getTime() );
             _key->key = _key->curve->getInternalCurve()->setKeyFrameInterpolation(interp, keyframeIndexInCurve);
@@ -1125,7 +1136,12 @@ void
 TransformKeysCommand::transformKeys(const Transform::Matrix3x3& matrix,
                                     bool undo)
 {
+    // A block for each holder, ended in this order below (or on an exception). Without an update (the first redo of
+    // a drag when the render waits for the pen up, where CurveWidget::mouseReleaseEvent() evaluates), it ends without
+    // a render: the block was left open, which kept the holder's evaluation blocked for good.
+    const bool update = _firstRedoCalled || _updateOnFirstRedo;
     std::list<KnobHolder*> differentKnobs;
+    std::list<KnobChanges_RAII> changes;
     std::list<RotoContextPtr> rotoToEvaluate;
 
     for (SelectedKeys::iterator it = _keys.begin(); it != _keys.end(); ++it) {
@@ -1142,7 +1158,7 @@ TransformKeysCommand::transformKeys(const Transform::Matrix3x3& matrix,
                 if ( k->getHolder() ) {
                     if ( std::find( differentKnobs.begin(), differentKnobs.end(), k->getHolder() ) == differentKnobs.end() ) {
                         differentKnobs.push_back( k->getHolder() );
-                        k->getHolder()->beginChanges();
+                        changes.emplace_back(k->getHolder(), !update);
                     }
                 }
             }
@@ -1199,10 +1215,8 @@ TransformKeysCommand::transformKeys(const Transform::Matrix3x3& matrix,
     }
 
 
-    if (_firstRedoCalled || _updateOnFirstRedo) {
-        for (std::list<KnobHolder*>::iterator it = differentKnobs.begin(); it != differentKnobs.end(); ++it) {
-            (*it)->endChanges();
-        }
+    for (KnobChanges_RAII& change : changes) {
+        change.end();
     }
 
     for (std::list<RotoContextPtr>::iterator it = rotoToEvaluate.begin(); it != rotoToEvaluate.end(); ++it) {

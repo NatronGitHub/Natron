@@ -2396,13 +2396,13 @@ KnobHelper::reportValueChangeNow(const std::set<int>& dimensions,
     /// the application responsiveness
     if ( ( (originalReason != eValueChangedReasonTimeChanged) || evaluateValueChangeOnTimeChange() ) && _imp->holder ) {
         // one bracket: the holder merges the dimensions into one change of the knob (appendValueChange())
-        _imp->holder->beginChanges();
+        KnobChanges_RAII changes(_imp->holder);
         KnobIPtr thisShared = shared_from_this();
         assert(thisShared);
         for (std::set<int>::const_iterator it = dimensions.begin(); it != dimensions.end(); ++it) {
             _imp->holder->appendValueChange(thisShared, *it, refreshWidget, time, view, originalReason, reason);
         }
-        ret |= _imp->holder->endChanges();
+        ret |= changes.end();
     }
 
 
@@ -4342,9 +4342,7 @@ KnobHelper::replaceNodeNameInExpression(int dimension,
         return;
     }
 
-    if (holder) {
-        holder->beginChanges();
-    }
+    const KnobChanges_RAII changes(holder, true);
     bool hasRetVar = isExpressionUsingRetVariable(dimension);
     try {
         //Change in expressions the script-name
@@ -4353,10 +4351,6 @@ KnobHelper::replaceNodeNameInExpression(int dimension,
         hasExpr = renameNodesInExpression(hasExpr, oldNewNames, eExpressionNodeNamesAll);
         setExpression(dimension, hasExpr, hasRetVar, false);
     } catch (...) {
-    }
-
-    if (holder) {
-        holder->endChanges(true);
     }
 }
 
@@ -7038,7 +7032,7 @@ KnobHelper::setKnobAsAliasOfThis(const KnobIPtr& master,
     if (doAlias) {
         master->onKnobAboutToAlias( shared_from_this() );
     }
-    beginChanges();
+    KnobChanges_RAII changes( getHolder() );
     for (int i = 0; i < getDimension(); ++i) {
         if ( isSlave(i) ) {
             unSlave(i, false);
@@ -7055,7 +7049,7 @@ KnobHelper::setKnobAsAliasOfThis(const KnobIPtr& master,
     }
     handleSignalSlotsForAliasLink(master, doAlias);
 
-    endChanges();
+    changes.end();
 
     // the previous alias master is released after mastersMutex: it may hold the last reference to that knob, and to the
     // function of its expression, which is released with the GIL (see removeListener())
@@ -7980,7 +7974,7 @@ KnobHolder::event(QEvent* e)
     EndChangesEvent* changes = static_cast<EndChangesEvent*>(e);
     // A bracket of this thread, as for a change made on it (beginChanges() reads canSetValue() now): the values that
     // the handlers set are evaluated with these changes, once.
-    beginChanges();
+    const KnobChanges_RAII bracket(this, changes->discardRendering);
     {
         QMutexLocker l(&_imp->evaluationBlockedMutex);
         _imp->knobChanged.splice(_imp->knobChanged.end(), changes->changes);
@@ -7988,7 +7982,6 @@ KnobHolder::event(QEvent* e)
         _imp->nbChangesDuringEvaluationBlock += changes->nbChanges;
         _imp->nbChangesRequiringMetadataRefresh += changes->nbChangesRequiringMetadataRefresh;
     }
-    endChanges(changes->discardRendering);
 
     return true;
 }
@@ -8596,7 +8589,7 @@ KnobHolder::slaveAllKnobs(KnobHolder* other,
     ///When loading a project, we don't need to slave all knobs here because the serialization of each knob separately
     ///will reslave it correctly if needed
     if (!restore) {
-        beginChanges();
+        const KnobChanges_RAII changes(this);
 
         const KnobsVec & otherKnobs = other->getKnobs();
         const KnobsVec & thisKnobs = getKnobs();
@@ -8619,7 +8612,6 @@ KnobHolder::slaveAllKnobs(KnobHolder* other,
                 }
             }
         }
-        endChanges();
     }
     _imp->isSlave = true;
 }
@@ -8637,7 +8629,7 @@ KnobHolder::unslaveAllKnobs()
         return;
     }
     const KnobsVec & thisKnobs = getKnobs();
-    beginChanges();
+    KnobChanges_RAII changes(this);
     for (U32 i = 0; i < thisKnobs.size(); ++i) {
         int dims = thisKnobs[i]->getDimension();
         for (int j = 0; j < dims; ++j) {
@@ -8646,7 +8638,7 @@ KnobHolder::unslaveAllKnobs()
             }
         }
     }
-    endChanges();
+    changes.end();
     _imp->isSlave = false;
     onAllKnobsSlaved(false, (KnobHolder*)NULL);
 }
@@ -8737,10 +8729,7 @@ KnobHolder::resetKnobsToDefaultValues(const std::list<KnobIPtr>& knobs,
         if (!knob) {
             continue;
         }
-        KnobHolder* holder = knob->getHolder();
-        if (holder) {
-            holder->beginChanges();
-        }
+        const KnobChanges_RAII changes(knob->getHolder(), true);
         knob->blockValueChanges();
         for (int d = 0; d < knob->getDimension(); ++d) {
             if ( (d == dimension) || (dimension == -1) ) {
@@ -8748,9 +8737,6 @@ KnobHolder::resetKnobsToDefaultValues(const std::list<KnobIPtr>& knobs,
             }
         }
         knob->unblockValueChanges();
-        if (holder) {
-            holder->endChanges(true);
-        }
     }
 
     // Then call the knob changed handlers; the value changes were blocked above, so the listeners (slaves,
@@ -8796,7 +8782,7 @@ KnobHolder::restoreDefaultValues()
 
     aboutToRestoreDefaultValues();
 
-    beginChanges();
+    const KnobChanges_RAII changes(this);
 
     for (U32 i = 0; i < _imp->knobs.size(); ++i) {
         KnobButton* isBtn = dynamic_cast<KnobButton*>( _imp->knobs[i].get() );
@@ -8809,7 +8795,6 @@ KnobHolder::restoreDefaultValues()
             }
         }
     }
-    endChanges();
 }
 
 void
@@ -8869,7 +8854,7 @@ bool
 KnobHolder::dequeueValuesSet()
 {
     assert( QThread::currentThread() == qApp->thread() );
-    beginChanges();
+    const KnobChanges_RAII changes(this);
     {
         QMutexLocker k(&_imp->overlayRedrawStackMutex);
         _imp->isDequeingValuesSet = true;
@@ -8882,7 +8867,6 @@ KnobHolder::dequeueValuesSet()
         QMutexLocker k(&_imp->overlayRedrawStackMutex);
         _imp->isDequeingValuesSet = false;
     }
-    endChanges();
 
     return ret;
 }

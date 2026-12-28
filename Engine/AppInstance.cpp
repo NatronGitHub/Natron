@@ -2192,9 +2192,10 @@ AppInstance::runPythonProjectScript(const QString& filePath,
             const KnobIPtr fileKnob = isRead ? (*it)->getKnobByName(kOfxImageEffectFileParamName) : KnobIPtr();
             KnobStringBase* file = dynamic_cast<KnobStringBase*>( fileKnob.get() );
             if ( file && isRead->hasPlaceholderReader() && !file->getValue().empty() ) {
-                isRead->beginChanges();
-                isRead->onKnobValueChanged_public(fileKnob.get(), eValueChangedReasonUserEdited, getTimeLine()->currentFrame(), ViewSpec(0), true);
-                isRead->endChanges();
+                {
+                    const KnobChanges_RAII changes(isRead);
+                    isRead->onKnobValueChanged_public(fileKnob.get(), eValueChangedReasonUserEdited, getTimeLine()->currentFrame(), ViewSpec(0), true);
+                }
                 readsGivenTheirDecoder.insert( it->get() );
             }
         }
@@ -2262,10 +2263,9 @@ AppInstance::runPythonProjectScript(const QString& filePath,
                 // load, not as a user edit, which would set from the file the parameters that the project leaves at
                 // their defaults.
                 const bool savedProject = isEmbeddedPluginOfSavedProject(decoder, knobsSetByScript, projectSavedByNatron);
-                isRead->beginChanges();
+                const KnobChanges_RAII changes(isRead);
                 decoder->getEffectInstance()->onKnobValueChanged_public(fileKnob.get(), savedProject ? eValueChangedReasonPluginEdited : eValueChangedReasonUserEdited,
                                                                         getTimeLine()->currentFrame(), ViewSpec(0), true);
-                isRead->endChanges();
             }
         }
         restoreSavedKnobs(readKnobsSetByScript);
@@ -2280,10 +2280,9 @@ AppInstance::runPythonProjectScript(const QString& filePath,
             if (encoder) {
                 // in a begin/end block of the Write node, which holds the knobs of its encoder (see the Reads above)
                 const EffectInstancePtr write = (*it)->getEffectInstance();
-                write->beginChanges();
+                const KnobChanges_RAII changes( write.get() );
                 encoder->getEffectInstance()->onKnobValueChanged_public(fileKnob.get(), eValueChangedReasonPluginEdited, getTimeLine()->currentFrame(),
                                                                         ViewSpec(0), true);
-                write->endChanges();
             }
         }
         restoreSavedKnobs(writeKnobsSetByScript);

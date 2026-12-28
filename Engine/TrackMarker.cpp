@@ -927,7 +927,7 @@ TrackMarker::resetTrack()
     curCenter.y = knob->getValue(1);
 
     EffectInstancePtr effect = getContext()->getNode()->getEffectInstance();
-    effect->beginChanges();
+    KnobChanges_RAII changes( effect.get() );
 
     const KnobsVec& knobs = getKnobs();
     for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
@@ -943,7 +943,7 @@ TrackMarker::resetTrack()
             knob->setValue(curCenter.y, ViewSpec::current(), 1);
         }
     }
-    effect->endChanges();
+    changes.end();
     removeAllUserKeyframes();
 }
 
