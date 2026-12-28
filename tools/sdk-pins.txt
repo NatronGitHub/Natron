@@ -30,8 +30,8 @@
 # digest>": the image ghcr.io/natrongithub/natron-sdk-rockylinux9@sha256:<image digest> (its tag
 # that is never moved: linux_sdk.sh tag ARCH ID), and, for RB-2.6's qt5 lines and every qt6 line,
 # the asset <id>.tar.zst of the linux-sdk release.
-RB-2.6 macos-arm64 natron-sdk-macos-arm64-ca68d06ebed9b639-20261226-52028294345 f164c2c8acd900e628adb5f86d24b19825a3d003cb366ecc63cb87d331862c93
-RB-2.6 macos-x86_64 natron-sdk-macos-x86_64-9dbb8b7c10836769-20261224-51486914270 a15989f9c5cb38a1c365f830bc02badc370b6de6b06537ab8f85196e5a3385c8
+RB-2.6 macos-arm64 natron-sdk-macos-arm64-68e3f0bae7ce5ad2-20261227-52151931910 f65a38eab5bd71ef7566a4d053cef3c08b0d715dd7245ae0a83e2c37a47b64e6
+RB-2.6 macos-x86_64 natron-sdk-macos-x86_64-68e3f0bae7ce5ad2-20261227-52151931910 17dd685e881d614523c8fe92449fadd5956002d8dff60e0e229f70a0bcac7d5a
 RB-2.6 linux-x86_64 natron-sdk-linux-x86_64-56c4c65f76c06393-20261226-51936862978 35c2dc3c70fe8e8adaaae6bad18e7d22b00ddcabbee08edf352c9344363074ed
 RB-2.6 linux-aarch64 natron-sdk-linux-aarch64-56c4c65f76c06393-20261226-51936862978 cc033eb0186f2983dfe13182b045a473e032321d10e553955ba466dc9d8a37c4
 RB-2.7 macos-arm64 natron-sdk-macos-arm64-ca68d06ebed9b639-20261226-52028294345 f164c2c8acd900e628adb5f86d24b19825a3d003cb366ecc63cb87d331862c93
