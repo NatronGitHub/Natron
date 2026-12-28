@@ -412,6 +412,34 @@ without changing their points. Since the transform can be animated, it can be
 linked to a Tracker (see :doc:`compositing-tracking`) to make a shape follow an
 object.
 
+Motion blur
+-----------
+
+A shape moves when its points or its transform are animated. **Motion Blur**,
+in the **Motion Blur** tab, blurs it along that motion: the shape is rendered
+at several times while the shutter is open, and the renders are averaged, so
+that a pixel that the shape covers during half of the shutter gets half of its
+alpha. It is off by default, and off in the projects saved by Natron 2.5 and
+earlier. Each shape has its own settings:
+
+- **Samples** sets how many renders are averaged: floor(20 × Samples), at
+  evenly spaced times over the shutter (20 for 1, the default). Below 0.05
+  (0 included), the shape is rendered once, at the current frame, without
+  blur. Increase it if the steps between the renders of a fast shape show.
+- **Shutter** is how long the shutter stays open, in frames (0.5 by default;
+  0 renders no blur).
+- **Shutter Offset** says when it opens: *Centered* (the default) centres it
+  on the frame, *Start* opens it at the current frame, *End* closes it at the
+  frame, and *Custom* opens it **Custom Offset** frames from the frame (-1 is
+  one frame before it).
+
+Closed shapes and the open shapes drawn as a ribbon are motion blurred; paint
+strokes, and the open shapes painted with the brush (those with the
+**Natron 2.5** fall-off curve), are not. Each shape is blurred on its own and
+then merged with the others: where the blurred edges of two shapes that move
+together overlap, they combine as two semi-transparent shapes, not as one
+moving shape, and the seam between them may show.
+
 
 Merging with the background
 ***************************
@@ -481,8 +509,8 @@ To use a Roto shape as a mask for another node, connect the Roto node to the
 combine a shape with a keyed matte, see :doc:`tutorials-keying-luminance`. See also
 :doc:`compositing-merge` and :doc:`compositing-channels`.
 
-.. note:: Natron 2.6 does not render motion blur on Roto shapes, and it has
-   no B-spline shapes. To invert a whole matte rather than one shape (see
-   `Inverted shapes`_), use the **stencil** or **out** operation of a
-   :ref:`Merge <net.sf.openfx.MergePlugin>` node, or an
+.. note:: Natron 2.6 has no B-spline shapes, and it motion blurs each shape on
+   its own (see `Motion blur`_), not the whole node. To invert a whole matte
+   rather than one shape (see `Inverted shapes`_), use the **stencil** or
+   **out** operation of a :ref:`Merge <net.sf.openfx.MergePlugin>` node, or an
    :ref:`Invert <net.sf.openfx.Invert>` node.

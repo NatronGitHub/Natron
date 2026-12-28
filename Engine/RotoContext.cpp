@@ -1011,65 +1011,11 @@ RotoContext::onRippleEditChanged(bool enabled)
 }
 
 void
-RotoContext::getGlobalMotionBlurSettings(const double time,
-                                         double* startTime,
-                                         double* endTime,
-                                         double* timeStep) const
-{
-    *startTime = time, *timeStep = 1., *endTime = time;
-#ifdef NATRON_ROTO_ENABLE_MOTION_BLUR
-
-    double motionBlurAmnt = _imp->globalMotionBlurKnob.lock()->getValueAtTime(time);
-    if (motionBlurAmnt == 0) {
-        return;
-    }
-    int nbSamples = std::floor(motionBlurAmnt * 10 + 0.5);
-    double shutterInterval = _imp->globalMotionBlurKnob.lock()->getValueAtTime(time);
-    if (shutterInterval == 0) {
-        return;
-    }
-    int shutterType_i = _imp->globalMotionBlurKnob.lock()->getValueAtTime(time);
-    if (nbSamples != 0) {
-        *timeStep = shutterInterval / nbSamples;
-    }
-    if (shutterType_i == 0) { // centered
-        *startTime = time - shutterInterval / 2.;
-        *endTime = time + shutterInterval / 2.;
-    } else if (shutterType_i == 1) { // start
-        *startTime = time;
-        *endTime = time + shutterInterval;
-    } else if (shutterType_i == 2) { // end
-        *startTime = time - shutterInterval;
-        *endTime = time;
-    } else if (shutterType_i == 3) { // custom
-        *startTime = time + _imp->globalCustomOffsetKnob.lock()->getValueAtTime(time);
-        *endTime = *startTime + shutterInterval;
-    } else {
-        assert(false);
-    }
-
-
-#endif
-}
-
-void
 RotoContext::getItemsRegionOfDefinition(const std::list<RotoItemPtr>& items,
                                         double time,
                                         ViewIdx /*view*/,
                                         RectD* rod) const
 {
-    double startTime = time, mbFrameStep = 1., endTime = time;
-
-#ifdef NATRON_ROTO_ENABLE_MOTION_BLUR
-    int mbType_i = getMotionBlurTypeKnob()->getValue();
-    bool applyGlobalMotionBlur = mbType_i == 1;
-    if (applyGlobalMotionBlur) {
-        getGlobalMotionBlurSettings(time, &startTime, &endTime, &mbFrameStep);
-    }
-#endif
-
-
-    bool rodSet = false;
     NodePtr activeRotoPaintNode;
     RotoStrokeItemPtr activeStroke;
     bool isDrawing = false;
@@ -1080,61 +1026,52 @@ RotoContext::getItemsRegionOfDefinition(const std::list<RotoItemPtr>& items,
 
     // No lock: items is a copy, and the parameters of the items, which an expression may give, are read with the
     // Roto locks released (CP.22: Python takes the GIL, and a script that holds it may call the Roto context).
-    for (double t = startTime; t <= endTime; t += mbFrameStep) {
-        bool first = true;
-        RectD bbox;
-        for (std::list<RotoItemPtr>::const_iterator it2 = items.begin(); it2 != items.end(); ++it2) {
-            Bezier* isBezier = dynamic_cast<Bezier*>( it2->get() );
-            RotoStrokeItem* isStroke = dynamic_cast<RotoStrokeItem*>( it2->get() );
-            if (isBezier && !isStroke) {
-                if ( isBezier->isActivated(time)  && (isBezier->getControlPointsCount() > 1) ) {
-                    // an inverted shape covers the format (renderMaskFromStroke())
-                    RectD splineRoD = isBezier->getInverted(t) ? getInvertedShapesRegion() : isBezier->getBoundingBox(t);
-                    if ( splineRoD.isNull() ) {
-                        continue;
-                    }
-
-                    if (first) {
-                        first = false;
-                        bbox = splineRoD;
-                    } else {
-                        bbox.merge(splineRoD);
-                    }
+    // The box of a motion-blurred shape covers its shutter (Bezier::getBoundingBox()).
+    bool first = true;
+    RectD bbox;
+    for (std::list<RotoItemPtr>::const_iterator it2 = items.begin(); it2 != items.end(); ++it2) {
+        Bezier* isBezier = dynamic_cast<Bezier*>( it2->get() );
+        RotoStrokeItem* isStroke = dynamic_cast<RotoStrokeItem*>( it2->get() );
+        if (isBezier && !isStroke) {
+            if ( isBezier->isActivated(time)  && (isBezier->getControlPointsCount() > 1) ) {
+                // an inverted shape covers the format (renderMaskFromStroke())
+                RectD splineRoD = isBezier->getInverted(time) ? getInvertedShapesRegion() : isBezier->getBoundingBox(time);
+                if ( splineRoD.isNull() ) {
+                    continue;
                 }
-            } else if (isStroke) {
-                RectD strokeRod;
-                if ( isStroke->isActivated(time) ) {
-                    if ( isStroke == activeStroke.get() ) {
-                        strokeRod = isStroke->getMergeNode()->getPaintStrokeRoD_duringPainting();
-                    } else {
-                        strokeRod = isStroke->getBoundingBox(t);
-                    }
-                    if ( strokeRod.isNull() ) {
-                        // e.g. a stroke without points: merging it would add the origin (#2144)
-                        continue;
-                    }
-                    if (first) {
-                        first = false;
-                        bbox = strokeRod;
-                    } else {
-                        bbox.merge(strokeRod);
-                    }
+
+                if (first) {
+                    first = false;
+                    bbox = splineRoD;
+                } else {
+                    bbox.merge(splineRoD);
+                }
+            }
+        } else if (isStroke) {
+            RectD strokeRod;
+            if ( isStroke->isActivated(time) ) {
+                if ( isStroke == activeStroke.get() ) {
+                    strokeRod = isStroke->getMergeNode()->getPaintStrokeRoD_duringPainting();
+                } else {
+                    strokeRod = isStroke->getBoundingBox(time);
+                }
+                if ( strokeRod.isNull() ) {
+                    // e.g. a stroke without points: merging it would add the origin (#2144)
+                    continue;
+                }
+                if (first) {
+                    first = false;
+                    bbox = strokeRod;
+                } else {
+                    bbox.merge(strokeRod);
                 }
             }
         }
-        if ( bbox.isNull() ) {
-            // no item at this motion blur step
-            continue;
-        }
-        if (!rodSet) {
-            *rod = bbox;
-            rodSet = true;
-        } else {
-            rod->merge(bbox);
-        }
     }
-    if (!rodSet) {
+    if ( bbox.isNull() ) {
         rod->clear();
+    } else {
+        *rod = bbox;
     }
 } // RotoContext::getItemsRegionOfDefinition
 
@@ -2423,6 +2360,12 @@ RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs, bool with
                         mustDisable |= (it2->lock() == k);
                     }
                 }
+                if ( (nbPaintStrokes || nbBrushOpenShapes) && !mustDisable ) {
+                    // motion blur (#2400): not for the strokes, nor for the open shapes painted with the brush
+                    for (std::list<KnobIWPtr>::iterator it2 = _imp->motionBlurKnobs.begin(); it2 != _imp->motionBlurKnobs.end(); ++it2) {
+                        mustDisable |= (it2->lock() == k);
+                    }
+                }
                 if (nbRibbons && !mustDisable) {
                     // the brush, which a ribbon doesn't use (its Visible portion it does)
                     const std::string& name = k->getName();
@@ -2665,21 +2608,6 @@ RotoContext::knobChanged(KnobI* k,
     } else if ( k == _imp->resetCloneTransformKnob.lock().get() ) {
         resetCloneTransform();
     }
-#ifdef NATRON_ROTO_ENABLE_MOTION_BLUR
-    else if ( k == _imp->motionBlurTypeKnob.lock().get() ) {
-        int mbType_i = getMotionBlurTypeKnob()->getValue();
-        bool isPerShapeMB = mbType_i == 0;
-        _imp->motionBlurKnob.lock()->setSecret(!isPerShapeMB);
-        _imp->shutterKnob.lock()->setSecret(!isPerShapeMB);
-        _imp->shutterTypeKnob.lock()->setSecret(!isPerShapeMB);
-        _imp->customOffsetKnob.lock()->setSecret(!isPerShapeMB);
-
-        _imp->globalMotionBlurKnob.lock()->setSecret(isPerShapeMB);
-        _imp->globalShutterKnob.lock()->setSecret(isPerShapeMB);
-        _imp->globalShutterTypeKnob.lock()->setSecret(isPerShapeMB);
-        _imp->globalCustomOffsetKnob.lock()->setSecret(isPerShapeMB);
-    }
-#endif
     else {
         ret = false;
     }
@@ -3325,18 +3253,6 @@ RotoContext::dequeueGuiActions()
     if (evaluate) {
         evaluateChange();
     }
-}
-
-KnobChoicePtr
-RotoContext::getMotionBlurTypeKnob() const
-{
-#ifdef NATRON_ROTO_ENABLE_MOTION_BLUR
-
-    return _imp->motionBlurTypeKnob.lock();
-#else
-
-    return KnobChoicePtr();
-#endif
 }
 
 bool
@@ -4181,16 +4097,8 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
 
     RotoStrokeItem* isStroke = dynamic_cast<RotoStrokeItem*>(this);
     Bezier* isBezier = dynamic_cast<Bezier*>(this);
-    double startTime = time, mbFrameStep = 1., endTime = time;
-#ifdef NATRON_ROTO_ENABLE_MOTION_BLUR
-    if (isBezier) {
-        int mbType_i = getContext()->getMotionBlurTypeKnob()->getValue();
-        bool applyPerShapeMotionBlur = mbType_i == 0;
-        if (applyPerShapeMotionBlur) {
-            isBezier->getMotionBlurSettings(time, &startTime, &endTime, &mbFrameStep);
-        }
-    }
-#endif
+    // the times at which the shape is rendered: several over the shutter if it is motion blurred (#2400)
+    const std::vector<double> sampleTimes = isBezier ? isBezier->getMotionBlurSampleTimes(time) : std::vector<double>(1, time);
 
 #ifdef NATRON_ROTO_INVERTIBLE
     const bool inverted = getInverted(time);
@@ -4205,16 +4113,7 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
     if (isStroke) {
         rotoBbox = isStroke->getBoundingBox(time);
     } else if (isBezier) {
-        bool bboxSet = false;
-        for (double t = startTime; t <= endTime; t += mbFrameStep) {
-            RectD subBbox = isBezier->getBoundingBox(t);
-            if (!bboxSet) {
-                rotoBbox = subBbox;
-                bboxSet = true;
-            } else {
-                rotoBbox.merge(subBbox);
-            }
-        }
+        rotoBbox = isBezier->getBoundingBox(time); // over the shutter if it is motion blurred
     }
     if (inverted) {
         // an inverted shape covers the format of the node outside the shape, as in the reference host (#2804), and
@@ -4365,7 +4264,7 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
     image->allocateMemory();
 
 
-    image = renderMaskInternal(pixelRod, components, startTime, endTime, mbFrameStep, time, inverted, depth, mipmapLevel, strokes,
+    image = renderMaskInternal(pixelRod, components, sampleTimes, time, inverted, depth, mipmapLevel, strokes,
                                visiblePortions.empty() ? NULL : &visiblePortions, image);
 
     return image;
@@ -4374,9 +4273,7 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
 ImagePtr
 RotoDrawableItem::renderMaskInternal(const RectI & roi,
                                      const ImagePlaneDesc& components,
-                                     const double startTime,
-                                     const double endTime,
-                                     const double timeStep,
+                                     const std::vector<double>& sampleTimes,
                                      const double time,
                                      const bool inverted,
                                      const ImageBitDepthEnum depth,
@@ -4393,8 +4290,8 @@ RotoDrawableItem::renderMaskInternal(const RectI & roi,
     bool doBuildUp = true;
 
     if (isStroke) {
-        //Motion-blur is not supported for strokes
-        assert(startTime == endTime);
+        // paint strokes are not motion blurred
+        assert(sampleTimes.size() == 1);
 
         doBuildUp = getBuildupKnob()->getValueAtTime(time);
         //For the non build-up case, we use the LIGHTEN compositing operator, which only works on colors
@@ -4422,7 +4319,7 @@ RotoDrawableItem::renderMaskInternal(const RectI & roi,
         std::vector<float> coverage( (std::size_t)roi.width() * roi.height(), 0.f );
         if (isBezier) {
             // an open shape: its ribbon, as the reference host's open splines (#2330)
-            RotoContextPrivate::renderOpenSplineCoverage(isBezier, time, startTime, endTime, timeStep, mipmapLevel, roi, &coverage);
+            RotoContextPrivate::renderOpenSplineCoverage(isBezier, time, sampleTimes, mipmapLevel, roi, &coverage);
             convertCoverageToImage(coverage, image.get(), roi, shapeColor, opacity, inverted, depth);
         } else {
             // the brush in floating point (#2398), without cairo
@@ -4474,12 +4371,38 @@ RotoDrawableItem::renderMaskInternal(const RectI & roi,
     } else if (isBezier->getFeatherFallOffCurve(time) != eRotoFeatherFallOffCurveNatron25) {
         // the feather in floating point (#2394)
         std::vector<float> coverage( (std::size_t)roi.width() * roi.height(), 0.f );
-        RotoContextPrivate::renderBezierCoverage(imgWrapper.ctx, isBezier, time, startTime, endTime, timeStep, mipmapLevel, roi, &coverage);
+        RotoContextPrivate::renderBezierCoverage(imgWrapper.ctx, isBezier, time, sampleTimes, mipmapLevel, roi, &coverage);
         convertCoverageToImage(coverage, image.get(), roi, shapeColor, opacity, inverted, depth);
 
         return image;
+    } else if (sampleTimes.size() == 1) {
+        RotoContextPrivate::renderBezier(imgWrapper.ctx, isBezier, opacity, time, sampleTimes.front(), mipmapLevel);
     } else {
-        RotoContextPrivate::renderBezier(imgWrapper.ctx, isBezier, opacity, time, startTime, endTime, timeStep, mipmapLevel);
+        // motion blur (#2400): the average of the shape rendered at each time
+        // (summed in double and divided once, so that a pixel that every render covers is exactly 1)
+        std::vector<double> sum( (std::size_t)roi.width() * roi.height(), 0. );
+        for (double t : sampleTimes) {
+            cairo_save(imgWrapper.ctx);
+            cairo_set_operator(imgWrapper.ctx, CAIRO_OPERATOR_CLEAR);
+            cairo_paint(imgWrapper.ctx);
+            cairo_restore(imgWrapper.ctx);
+            RotoContextPrivate::renderBezier(imgWrapper.ctx, isBezier, opacity, time, t, mipmapLevel);
+            cairo_surface_flush(imgWrapper.cairoImg);
+            const unsigned char* data = cairo_image_surface_get_data(imgWrapper.cairoImg);
+            const int stride = cairo_image_surface_get_stride(imgWrapper.cairoImg);
+            for (int y = 0; y < roi.height(); ++y) {
+                for (int x = 0; x < roi.width(); ++x) {
+                    sum[(std::size_t)y * roi.width() + x] += data[y * stride + x] / 255.;
+                }
+            }
+        }
+        std::vector<float> coverage( sum.size() );
+        for (std::size_t i = 0; i < sum.size(); ++i) {
+            coverage[i] = (float)(sum[i] / sampleTimes.size());
+        }
+        convertCoverageToImage(coverage, image.get(), roi, shapeColor, opacity, inverted, depth);
+
+        return image;
     }
 
     bool useOpacityToConvert = (isBezier != 0);
@@ -5271,9 +5194,7 @@ drawOpenSpline(const std::vector<OpenSplineSample>& samples,
 void
 RotoContextPrivate::renderOpenSplineCoverage(const Bezier* bezier,
                                              double time,
-                                             double startTime,
-                                             double endTime,
-                                             double mbFrameStep,
+                                             const std::vector<double>& sampleTimes,
                                              unsigned int mipmapLevel,
                                              const RectI& roi,
                                              std::vector<float>* coverage)
@@ -5284,7 +5205,11 @@ RotoContextPrivate::renderOpenSplineCoverage(const Bezier* bezier,
     }
     std::vector<float> values( coverage->size() );
     std::vector<OpenSplineSample> samples;
-    for (double t = startTime; t <= endTime; t += mbFrameStep) {
+    // the sum of the times, in double, divided once at the end (motion blur, #2400): a pixel that every time covers
+    // is exactly 1. A single time is written directly
+    const bool average = (sampleTimes.size() > 1);
+    std::vector<double> sum(average ? coverage->size() : 0, 0.);
+    for (double t : sampleTimes) {
         if ( !bezier->hasFiniteImageAtTime(false, t) ) {
             continue;
         }
@@ -5292,11 +5217,16 @@ RotoContextPrivate::renderOpenSplineCoverage(const Bezier* bezier,
         std::fill(values.begin(), values.end(), 0.f);
         drawOpenSpline(samples, bezier->getOpenSplineStartTypeKnob()->getValueAtTime(t) == (int)eRotoOpenSplineEndTypeSquare,
                        bezier->getOpenSplineEndTypeKnob()->getValueAtTime(t) == (int)eRotoOpenSplineEndTypeSquare, roi, &values);
-        // over the previous times (motion blur)
-        for (std::size_t i = 0; i < values.size(); ++i) {
-            float& c = (*coverage)[i];
-            c = c + values[i] * (1.f - c);
+        if (!average) {
+            coverage->swap(values);
+            break;
         }
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            sum[i] += values[i];
+        }
+    }
+    for (std::size_t i = 0; i < sum.size(); ++i) {
+        (*coverage)[i] = (float)(sum[i] / sampleTimes.size());
     }
 } // RotoContextPrivate::renderOpenSplineCoverage
 
@@ -6109,7 +6039,7 @@ RotoContextPrivate::renderBezier(cairo_t* cr,
                                  const Bezier* bezier,
                                  double opacity,
                                  double time,
-                                 double startTime, double endTime, double mbFrameStep,
+                                 double sampleTime,
                                  unsigned int mipmapLevel)
 {
     ///render the bezier only if finished (closed) and activated
@@ -6117,13 +6047,12 @@ RotoContextPrivate::renderBezier(cairo_t* cr,
         return;
     }
 
-
-
-    for (double t = startTime; t <= endTime; t+=mbFrameStep) {
+    {
+        const double t = sampleTime;
 
         if ( !bezier->hasFiniteImageAtTime(false, t) ) {
             // the shape crosses the line at infinity (e.g. with a perspective extra matrix): nothing to render
-            continue;
+            return;
         }
 
         double fallOff = bezier->getFeatherFallOff(t);
@@ -6198,9 +6127,7 @@ void
 RotoContextPrivate::renderBezierCoverage(cairo_t* cr,
                                          const Bezier* bezier,
                                          double time,
-                                         double startTime,
-                                         double endTime,
-                                         double mbFrameStep,
+                                         const std::vector<double>& sampleTimes,
                                          unsigned int mipmapLevel,
                                          const RectI& roi,
                                          std::vector<float>* coverage)
@@ -6216,7 +6143,11 @@ RotoContextPrivate::renderBezierCoverage(cairo_t* cr,
     FeatherRamp ramp;
     ramp.bounds = roi;
     std::vector<unsigned char> covered( (std::size_t)width * height ); // the antialiased fill (#2395)
-    for (double t = startTime; t <= endTime; t += mbFrameStep) {
+    // the sum of the alphas of the times, in double, divided once at the end (motion blur, #2400): a pixel that every
+    // time covers is exactly 1. A single time is written directly
+    const bool average = (sampleTimes.size() > 1);
+    std::vector<double> sum(average ? coverage->size() : 0, 0.);
+    for (double t : sampleTimes) {
         if ( !bezier->hasFiniteImageAtTime(false, t) ) {
             // the shape crosses the line at infinity (e.g. with a perspective extra matrix): nothing to render
             continue;
@@ -6314,7 +6245,7 @@ RotoContextPrivate::renderBezierCoverage(cairo_t* cr,
                    ramp.inside[i] ? featherFallOffValue(curve, 1. - r, fallOff) : featherFallOffValue(curve, r, fallOff);
         };
 
-        // the alpha of this time, over that of the previous ones (motion blur). The pixels on the edge of the shape
+        // the alpha of this time, averaged with the others (motion blur, #2400). The pixels on the edge of the shape
         // are antialiased (#2395): the part c of the pixel inside the shape has the alpha inside the edge there, the
         // rest the alpha outside, each that of the pixel itself on its side of the edge, or else the largest of its
         // neighbours on the other side (1 inside and 0 outside without any): where the feather starts at the edge,
@@ -6346,10 +6277,16 @@ RotoContextPrivate::renderBezierCoverage(cairo_t* cr,
                     const double cov = c8 / 255.;
                     alpha = inside ? cov * alpha + (1. - cov) * other : cov * other + (1. - cov) * alpha;
                 }
-                float& c = (*coverage)[i];
-                c = (float)( c + alpha * (1. - c) );
+                if (average) {
+                    sum[i] += alpha;
+                } else {
+                    (*coverage)[i] = (float)alpha;
+                }
             }
         }
+    }
+    for (std::size_t i = 0; i < sum.size(); ++i) {
+        (*coverage)[i] = (float)(sum[i] / sampleTimes.size());
     }
 } // RotoContextPrivate::renderBezierCoverage
 

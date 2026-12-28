@@ -2395,52 +2395,34 @@ RotoDrawableItem::getLifeTimeFrameKnob() const
     return _imp->lifeTimeFrame;
 }
 
-KnobDoublePtr
-RotoDrawableItem::getMotionBlurAmountKnob() const
+KnobBoolPtr
+RotoDrawableItem::getMotionBlurOnKnob() const
 {
-#ifdef NATRON_ROTO_ENABLE_MOTION_BLUR
+    return _imp->motionBlurOn;
+}
 
+KnobDoublePtr
+RotoDrawableItem::getMotionBlurSamplesKnob() const
+{
     return _imp->motionBlur;
-#else
-
-    return KnobDoublePtr();
-#endif
 }
 
 KnobDoublePtr
-RotoDrawableItem::getShutterOffsetKnob() const
+RotoDrawableItem::getMotionBlurShutterKnob() const
 {
-#ifdef NATRON_ROTO_ENABLE_MOTION_BLUR
-
-    return _imp->customOffset;
-#else
-
-    return KnobDoublePtr();
-#endif
-}
-
-KnobDoublePtr
-RotoDrawableItem::getShutterKnob() const
-{
-#ifdef NATRON_ROTO_ENABLE_MOTION_BLUR
-
     return _imp->shutter;
-#else
-
-    return KnobDoublePtr();
-#endif
 }
 
 KnobChoicePtr
-RotoDrawableItem::getShutterTypeKnob() const
+RotoDrawableItem::getMotionBlurShutterOffsetKnob() const
 {
-#ifdef NATRON_ROTO_ENABLE_MOTION_BLUR
+    return _imp->shutterOffset;
+}
 
-    return _imp->shutterType;
-#else
-
-    return KnobChoicePtr();
-#endif
+KnobDoublePtr
+RotoDrawableItem::getMotionBlurCustomShutterOffsetKnob() const
+{
+    return _imp->customOffset;
 }
 
 void
@@ -2574,7 +2556,9 @@ void
 RotoDrawableItem::resetTransformCenter()
 {
     double time = getContext()->getNode()->getApp()->getTimeLine()->currentFrame();
-    RectD bbox =  getBoundingBox(time);
+    // the shape at this frame, not the box that its motion blur sweeps over the shutter (#2400)
+    const Bezier* isBezier = dynamic_cast<const Bezier*>(this);
+    const RectD bbox = isBezier ? isBezier->getBoundingBoxAtFrame(time) : getBoundingBox(time);
     KnobDoublePtr centerKnob = _imp->center;
 
     const KnobChanges_RAII changes( centerKnob->getHolder() );

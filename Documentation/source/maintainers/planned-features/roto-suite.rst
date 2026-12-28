@@ -172,8 +172,8 @@ control and feather point, but the point setters follow the context's
 auto-key and ripple-edit modes, and every setter must run on the main thread.
 While the node renders, edits go to a second set of curves that is copied to
 the render curves once the render ends. Item names are unique in the whole
-context. Roto motion blur is compiled out today and is planned for Natron 2.6,
-per shape or for the whole node (below).
+context. Natron 2.6 motion blurs each shape with its own parameters (below);
+a node-level mode that blurs the whole node is planned for Natron 2.7.
 The Python API exposes the same model to scripts: :ref:`Roto` creates
 shapes and layers and finds items by name, :ref:`Layer` holds items, and
 :ref:`BezierCurve` sets a point and its absolute handles at a time
@@ -690,17 +690,17 @@ a host provides when it has the attribute, with Natron's names:
 
 The motion-blur settings are parameters of the item too, per shape, listed
 in ``kOfxRotoItemPropParamNames`` when the host has them, as for the
-transform. The recommended names and defaults are those planned for Natron
-2.6: ``motionBlurOn`` (boolean, off), ``motionBlur`` (the number of samples,
-1, displayed from 0 to 4: a plug-in reads its ``kOfxParamPropDisplayMax``,
-since its ``kOfxParamPropMax`` may be unbounded), ``motionBlurShutter`` (0.5
-frames), ``motionBlurShutterOffset`` (choice: centred, start, end, custom;
-start) and ``motionBlurCustomShutterOffset`` (0). They differ from Natron's
-older, compiled-out code, which had no on switch, used a ``motionBlur`` of 0,
-its default, for off, and centred the shutter by default. The host computes
-the blur from the shape's keys. A host may also have a node-level mode that
-overrides them with global settings, as planned for Natron 2.6; the suite
-reports only the per-shape parameters.
+transform. The recommended names and defaults are those of Natron 2.6:
+``motionBlurOn`` (boolean, off), ``motionBlur`` (the samples, 1, displayed
+from 0 to 4: the shape is rendered floor(20 × samples) times over the shutter,
+or once at the current frame below 0.05; its ``kOfxParamPropMax`` is 100,
+its ``kOfxParamPropDisplayMax`` 4), ``motionBlurShutter`` (0.5 frames),
+``motionBlurShutterOffset`` (choice: centered, start, end, custom, as in the
+Shutter Offset of the OpenFX transforms; centered) and
+``motionBlurCustomShutterOffset`` (0). The host computes the blur from the
+shape's keys. A host may also have a node-level mode that overrides them with
+global settings, as planned for Natron 2.7; the suite reports only the
+per-shape parameters.
 
 **The transform.** The suite represents transforms as an optional transform
 per shape and per layer. Each item that has one carries it as keyable

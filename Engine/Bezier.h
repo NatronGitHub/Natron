@@ -396,12 +396,18 @@ public:
      **/
     void cuspPointAtIndex(int index, double time, const std::pair<double, double>& pixelScale);
 
-    void getMotionBlurSettings(const double time,
-                               double* startTime,
-                               double* endTime,
-                               double* timeStep) const;
+    /**
+     * @brief The times at which the shape is rendered for the frame time: time alone, or, if the shape is motion
+     * blurred (#2400), floor(20 x Samples) times evenly spaced over the shutter, the middle of each of as many equal
+     * parts of it (time alone if that is 0); the renders at those times are averaged. Paint strokes and the open
+     * shapes painted with the brush (the Natron 2.5 fall-off curve) are not motion blurred.
+     **/
+    std::vector<double> getMotionBlurSampleTimes(double time) const;
 
 private:
+
+    // the union of the bounding boxes of the shape at times
+    RectD getBoundingBoxAtTimes(const std::vector<double>& times) const;
 
     void smoothOrCuspPointAtIndex(bool isSmooth, int index, double time, const std::pair<double, double>& pixelScale);
 
@@ -596,6 +602,12 @@ public:
      * otherwise if it has never been called, evaluateAtTime_DeCasteljau will be called to compute the bounding box.
      **/
     virtual RectD getBoundingBox(double time) const OVERRIDE;
+
+    /**
+     * @brief The bounding box of the shape at time alone, without the other times of its motion blur (#2400): where
+     * the shape is at that frame, e.g. to centre its transform there.
+     **/
+    RectD getBoundingBoxAtFrame(double time) const;
 
     /**
      * @brief False if the transform of the shape at time (see getTransformAtTime()) doesn't send all its control
