@@ -44,7 +44,12 @@ if build_step && { force_build || [ ! -s "$(qt6_config_version)" ] || ! grep -qF
     pushd "qtbase-everywhere-src-${QT6_VERSION}"
     mkdir _build
     pushd _build
-    env CFLAGS="$BF" CXXFLAGS="$BF" ../configure -prefix "$QT6PREFIX" \
+    # The SDK's pkg-config searches only the SDK, but the xcb plug-in's X11, xcb and xkbcommon
+    # libraries are the system's (YUM_XCB in build-Linux-sdk.sh): without the system directories,
+    # Qt finds no x11.pc or xkbcommon-x11.pc, xkbcommon_x11 is off and -xcb fails. They come
+    # after the SDK's, so that the SDK's libraries still win.
+    env CFLAGS="$BF" CXXFLAGS="$BF" PKG_CONFIG_PATH="$PKG_CONFIG_PATH:/usr/lib64/pkgconfig:/usr/share/pkgconfig" \
+        ../configure -prefix "$QT6PREFIX" \
             -sysconfdir /etc/xdg                      \
             -release                                  \
             -opensource                               \
