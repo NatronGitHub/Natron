@@ -49,6 +49,7 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/Settings.h"
+#include "Global/FloatingPointExceptions.h"
 
 #include "TestUtils.h"
 
@@ -119,6 +120,89 @@ TEST(OpenGLRenderers, SoftwareRefusedByDefault)
     ASSERT_EQ(2u, usable.size());
     EXPECT_EQ("GPU", usable[0].rendererName);
     EXPECT_EQ("llvmpipe", usable[1].rendererName);
+}
+
+// Mesa's llvmpipe, by its GL_RENDERER string: debug builds don't trap floating-point exceptions on it, whose threads
+// inherit the trapping and whose shaders raise them (#1537); real GPUs and the other software renderers keep it.
+TEST(OpenGLRenderers, LlvmpipeIsDetected)
+{
+    EXPECT_TRUE( OpenGLRenderers::isLlvmpipe("llvmpipe (LLVM 15.0.7, 256 bits)") );
+    EXPECT_TRUE( OpenGLRenderers::isLlvmpipe("llvmpipe") );
+    EXPECT_FALSE( OpenGLRenderers::isLlvmpipe("NVIDIA GeForce RTX 3080/PCIe/SSE2") );
+    EXPECT_FALSE( OpenGLRenderers::isLlvmpipe("AMD Radeon Pro 5500M OpenGL Engine") );
+    EXPECT_FALSE( OpenGLRenderers::isLlvmpipe("Apple Software Renderer") );
+    EXPECT_FALSE( OpenGLRenderers::isLlvmpipe("softpipe") );
+    EXPECT_FALSE( OpenGLRenderers::isLlvmpipe("") );
+}
+
+// Only an llvmpipe that Natron uses turns the trapping off: one listed next to a GPU and refused (the software device
+// that GLVND's EGL lists on a desktop with a GPU) is not used, and the GPU keeps the trapping
+TEST(OpenGLRenderers, OnlyAUsedLlvmpipeIsReported)
+{
+    OpenGLRendererInfo gpu;
+    gpu.backend = "egl-device";
+    gpu.id = 0;
+    gpu.vendorName = "NVIDIA Corporation";
+    gpu.rendererName = "NVIDIA GeForce RTX 3080/PCIe/SSE2";
+    OpenGLRendererInfo mesa;
+    mesa.backend = "egl-device";
+    mesa.id = 1;
+    mesa.vendorName = "Mesa";
+    mesa.rendererName = "llvmpipe (LLVM 15.0.7, 256 bits)";
+    mesa.software = true;
+    OpenGLRendererInfo apple;
+    apple.backend = "cgl";
+    apple.vendorName = "Apple Computer, Inc.";
+    apple.rendererName = "Apple Software Renderer";
+    apple.software = true;
+
+    // a GPU, and llvmpipe refused: the GPU is used
+    EXPECT_EQ( OpenGLRenderers::usedLlvmpipe({gpu, mesa}, false), std::string() );
+    // a GPU, and llvmpipe accepted: llvmpipe may render
+    EXPECT_EQ( OpenGLRenderers::usedLlvmpipe({gpu, mesa}, true), mesa.rendererName );
+    // llvmpipe alone, refused or not: no OpenGL rendering when refused, but the viewer's context is llvmpipe
+    EXPECT_EQ( OpenGLRenderers::usedLlvmpipe({mesa}, false), mesa.rendererName );
+    EXPECT_EQ( OpenGLRenderers::usedLlvmpipe({mesa}, true), mesa.rendererName );
+    // GPUs only, another software renderer, or nothing listed
+    EXPECT_EQ( OpenGLRenderers::usedLlvmpipe({gpu}, true), std::string() );
+    EXPECT_EQ( OpenGLRenderers::usedLlvmpipe({apple}, true), std::string() );
+    EXPECT_EQ( OpenGLRenderers::usedLlvmpipe({}, false), std::string() );
+}
+
+// Once llvmpipe turned the trapping off (OpenGLRenderers::untrapForRenderer()), a trapping scope that ends restores no
+// trapping, nor does one that starts trap: else the scope of the thread that saw the renderer (initGl()'s
+// no_exception_trapping) turned it on again. Another renderer changes nothing. (The trapping itself is Linux's.)
+TEST(OpenGLRenderers, LlvmpipeLeavesTheTrappingOff)
+{
+    using boost_adaptbx::floating_point::exception_trapping;
+    using boost_adaptbx::floating_point::is_division_by_zero_trapped;
+    using boost_adaptbx::floating_point::trapping_disabled;
+    const bool disabledBefore = trapping_disabled();
+    trapping_disabled() = false;
+    {
+        exception_trapping trap(exception_trapping::division_by_zero);
+#ifdef __linux
+        EXPECT_TRUE( is_division_by_zero_trapped() );
+#endif
+        OpenGLRenderers::untrapForRenderer("NVIDIA GeForce RTX 3080/PCIe/SSE2");
+        EXPECT_FALSE( trapping_disabled() );
+        {
+            boost_adaptbx::floating_point::no_exception_trapping noTrap;
+#ifdef DEBUG
+            OpenGLRenderers::untrapForRenderer("llvmpipe (LLVM 15.0.7, 256 bits)");
+            EXPECT_TRUE( trapping_disabled() );
+#else
+            trapping_disabled() = true; // what untrapForRenderer() does in a debug build
+#endif
+        }
+        EXPECT_FALSE( is_division_by_zero_trapped() );
+        {
+            exception_trapping inner(exception_trapping::division_by_zero);
+            EXPECT_FALSE( is_division_by_zero_trapped() );
+        }
+        trapping_disabled() = false; // trap restores the trapping that the test started with
+    }
+    trapping_disabled() = disabledBefore;
 }
 
 // Why no renderer is usable, which the GPU Rendering preferences and the plug-ins that need OpenGL say (#2151): not

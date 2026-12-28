@@ -92,6 +92,23 @@ std::string noUsableRendererReason(const std::vector<OpenGLRendererInfo>& listed
 /// NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1: render with a software renderer (e.g. Mesa's llvmpipe on the
 /// Linux CI, #2083). Otherwise the software renderers are refused (Hooks::acceptSoftware false).
 bool softwareAllowed();
+
+/// Whether the GL_RENDERER string renderer is Mesa's software rasterizer llvmpipe (e.g. "llvmpipe (LLVM 15.0.7, 256
+/// bits)"), whose threads inherit the floating-point exception trapping of the thread that starts them, and whose
+/// JIT-compiled shaders raise floating-point exceptions (SIGFPE in a debug build, #1537).
+bool isLlvmpipe(const std::string& renderer);
+
+/// The renderer (GL_RENDERER) of the llvmpipe that Natron will use, from those listRenderers() gave, or "" if it uses
+/// none: an llvmpipe among the usable() renderers (it may render), or, when no listed renderer is hardware, the listed
+/// llvmpipe (the viewer's context will be one too). An llvmpipe listed next to a GPU and refused (allowSoftware false,
+/// e.g. the software device that GLVND's EGL lists on a desktop with a GPU) is not used.
+std::string usedLlvmpipe(const std::vector<OpenGLRendererInfo>& listed, bool allowSoftware);
+
+/// Debug builds: if renderer (GL_RENDERER) is llvmpipe, turns the trapping of floating-point exceptions off, as
+/// NATRON_NO_FP_TRAPS=1 does: in this thread, and in every trapping scope that starts or ends after (the render
+/// threads), with a one-line message. A thread that is already in its trapping scope keeps it until the scope ends.
+/// Other renderers (real GPUs) keep the trapping. Nothing in a release build, which doesn't trap.
+void untrapForRenderer(const std::string& renderer);
 } // namespace OpenGLRenderers
 
 struct GPUContextPoolPrivate;

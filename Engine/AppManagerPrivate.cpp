@@ -1036,6 +1036,18 @@ AppManagerPrivate::initGl()
     if (glLoaded) {
         OfxDrawSuiteGL::loadGLFunctions();
     }
+#ifdef DEBUG
+    // The viewer's renderer (Qt's context), which may be llvmpipe when the renderers that startup listed aren't
+    // (OpenGLRenderers::usedLlvmpipe() in GPUContextPool::probe()): the render threads that start or end their
+    // trapping scope after this get no trapping. The llvmpipe threads of this context, started with it, keep the
+    // trapping that the main thread had.
+    if (glLoaded) {
+        const GLubyte* renderer = glGetString(GL_RENDERER);
+        if (renderer) {
+            OpenGLRenderers::untrapForRenderer( reinterpret_cast<const char*>(renderer) );
+        }
+    }
+#endif
 
     // If only EXT_framebuffer is present and not ARB link functions
     if (glLoaded && GLAD_GL_EXT_framebuffer_object && !GLAD_GL_ARB_framebuffer_object) {
