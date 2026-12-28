@@ -269,6 +269,12 @@ if [ "${QT_VERSION_MAJOR}" -lt 5 ]; then
     exit 1
 fi
 QTDIR=${QTDIR:-${SDK_HOME}/libexec/qt${QT_VERSION_MAJOR}}
+# the version directory of the Qt frameworks (QtCore.framework/Versions/5/QtCore; Qt 6: Versions/A)
+if [ "${QT_VERSION_MAJOR}" = 5 ]; then
+    QT_FW_VERSION=5
+else
+    QT_FW_VERSION=A
+fi
 PYTHON_HOME=${PYTHON_HOME:-${SDK_HOME}/Library/Frameworks/Python.framework/Versions/${PYVER}}
 # The package ships the SDK's ssl and hashlib modules: with an OpenSSL that its Python wasn't
 # patched for, they build but don't load (the overlay's python311 and python313 carry the patch).
@@ -288,7 +294,7 @@ QT_VERSION_MINOR=$(echo $QT_VERSION | cut -d. -f2)
 # shellcheck source=qt-modules.sh
 source "${CWD}/qt-modules.sh"
 case "${QT_VERSION_MAJOR}" in
-5)
+5|6)
     qt_libs=()
     for m in "${NATRON_QT_MODULES[@]}"; do
         qt_libs+=( "Qt${m}" )
@@ -552,23 +558,23 @@ done
 # those that PySide may load: make sure they are all present
 echo "*** Installing Qt plugins dependencies"
 for qtlib in "${qt_libs[@]}"; do
-    if [ ! -d "${package}/Contents/Frameworks/${qtlib}.framework" ] && [ -f "${qt_frameworks_dir}/${qtlib}.framework/Versions/${QT_VERSION_MAJOR}/${qtlib}" ]; then
+    if [ ! -d "${package}/Contents/Frameworks/${qtlib}.framework" ] && [ -f "${qt_frameworks_dir}/${qtlib}.framework/Versions/${QT_FW_VERSION}/${qtlib}" ]; then
         fw="${package}/Contents/Frameworks/${qtlib}.framework"
-        binary="${fw}/Versions/${QT_VERSION_MAJOR}/${qtlib}"
+        binary="${fw}/Versions/${QT_FW_VERSION}/${qtlib}"
         mkdir -p "$(dirname "${binary}")"
-        cp "${qt_frameworks_dir}/${qtlib}.framework/Versions/${QT_VERSION_MAJOR}/${qtlib}" "${binary}"
-        (cd "${fw}/Versions"; ln -sf "${QT_VERSION_MAJOR}" Current)
+        cp "${qt_frameworks_dir}/${qtlib}.framework/Versions/${QT_FW_VERSION}/${qtlib}" "${binary}"
+        (cd "${fw}/Versions"; ln -sf "${QT_FW_VERSION}" Current)
         (cd "${fw}"; ln -sf "Versions/Current/${qtlib}" .)
         # copy resources
-        if [ -e "${qt_frameworks_dir}/${qtlib}.framework/Versions/${QT_VERSION_MAJOR}/Resources" ]; then
-            cp -a "${qt_frameworks_dir}/${qtlib}.framework/Versions/${QT_VERSION_MAJOR}/Resources" "${fw}/Versions/${QT_VERSION_MAJOR}/"
+        if [ -e "${qt_frameworks_dir}/${qtlib}.framework/Versions/${QT_FW_VERSION}/Resources" ]; then
+            cp -a "${qt_frameworks_dir}/${qtlib}.framework/Versions/${QT_FW_VERSION}/Resources" "${fw}/Versions/${QT_FW_VERSION}/"
             (cd "${fw}"; ln -sf "Versions/Current/Resources" .)
         fi
 
         chmod +w "${binary}"
-        install_name_tool -id "@executable_path/../Frameworks/${qtlib}.framework/Versions/${QT_VERSION_MAJOR}/${qtlib}" "${binary}"
+        install_name_tool -id "@executable_path/../Frameworks/${qtlib}.framework/Versions/${QT_FW_VERSION}/${qtlib}" "${binary}"
         for f in "${qt_libs[@]}"; do
-            install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "${binary}"
+            install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_FW_VERSION}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_FW_VERSION}/${f}" "${binary}"
         done
         for lib in libcrypto.4.dylib libdbus-1.3.dylib libpng16.16.dylib libssl.4.dylib libz.1.dylib; do
             install_name_tool -change "${SDK_HOME}/lib/${lib}" "@executable_path/../Frameworks/${lib}" "${binary}"
@@ -589,7 +595,7 @@ if [ "${COMPILER}" = "clang-omp" ]; then
     for l in ${omplibs}; do
         lib="lib${l}.dylib"
         #install_name_tool -change "${SDK_HOME}/lib/libomp/${lib}" "@executable_path/../Frameworks/${lib}" "${natron_binary}"
-        for deplib in "${pkglib}/"*.dylib "${pkglib}/"*".framework/Versions/${QT_VERSION_MAJOR}/"* "${package}/Contents/MacOS/"*; do
+        for deplib in "${pkglib}/"*.dylib "${pkglib}/"*".framework/Versions/${QT_FW_VERSION}/"* "${package}/Contents/MacOS/"*; do
             if [ -f "${deplib}" ] && [ -x "${deplib}" ]; then
                 install_name_tool -change "${SDK_HOME}/lib/libomp/${lib}" "@executable_path/../Frameworks/${lib}" "${deplib}"
             fi
@@ -635,17 +641,33 @@ echo "*** Installing ${PYSIDE_PKG}..."
 
 # the python "system"
 pysys="darwin"
-# The python-specific part in the pyside and shiboken library names
-pypart=".cpython-${PYVERNODOT}-${pysys}"
+# The python-specific part in the pyside and shiboken library names: PySide2's are built for one
+# Python (libpyside2.cpython-311-darwin.5.15.dylib, QtCore.cpython-311-darwin.so), PySide6's for
+# the stable ABI (libpyside6.abi3.6.12.dylib, QtCore.abi3.so)
+if [ "${QT_VERSION_MAJOR}" = 5 ]; then
+    pypart=".cpython-${PYVERNODOT}-${pysys}"
+    PYSIDE_MAJOR=2
+else
+    pypart=".abi3"
+    PYSIDE_MAJOR="${QT_VERSION_MAJOR}"
+fi
 
 PYLIB="Python.framework/Versions/${PYVER}/lib/python${PYVER}"
 PYSIDE="${PYLIB}/site-packages/${PYSIDE_PKG}"
 rm -rf "${package}/Contents/Frameworks/${PYSIDE}"
 cp -a "${SDK_HOME}/Library/Frameworks/${PYSIDE}" "${package}/Contents/Frameworks/${PYSIDE}"
 # Only the PySide modules whose Qt frameworks are all shipped (qt-modules.sh), with their .pyi:
-# not e.g. QtWebEngineWidgets or the GPL-3.0-only QtCharts. Nor PySide2's Designer.app, which
-# links QtDesigner.
+# not e.g. QtWebEngineWidgets or the GPL-3.0-only QtCharts. Nor PySide's Qt tools, which link
+# frameworks that Natron doesn't ship (Designer.app: QtDesigner; PySide6 also has Assistant.app,
+# Linguist.app, the QML tools and svgtoqml), nor what PySide6 has only to build bindings: its
+# headers, documentation, typesystems and glue code, and lib/ (CMake and pkg-config files, and
+# links to its libraries for the linker).
 rm -rf "${package}/Contents/Frameworks/${PYSIDE}/Designer.app"
+if [ "${QT_VERSION_MAJOR}" != 5 ]; then
+    for f in Assistant.app Linguist.app lrelease lupdate qmlformat qmllint qmlls qsb svgtoqml doc include typesystems glue lib; do
+        rm -rf "${package}/Contents/Frameworks/${PYSIDE}/${f}"
+    done
+fi
 for pymod in "${package}/Contents/Frameworks/${PYSIDE}"/Qt*.so; do
     # (the Qt frameworks that the module links)
     # shellcheck disable=SC2046 # (one framework name per word)
@@ -656,18 +678,20 @@ for pymod in "${package}/Contents/Frameworks/${PYSIDE}"/Qt*.so; do
     fi
 done
 unset pymod pyname
-if [ "${QT_VERSION_MAJOR}" = 5 ]; then
-    PYSHIBOKEN="${PYLIB}/site-packages/shiboken2"
+if [ "${QT_VERSION_MAJOR}" = 5 ] || [ "${QT_VERSION_MAJOR}" = 6 ]; then
+    PYSHIBOKEN="${PYLIB}/site-packages/shiboken${PYSIDE_MAJOR}"
     cp -a "${SDK_HOME}/Library/Frameworks/${PYSHIBOKEN}" "${package}/Contents/Frameworks/${PYSHIBOKEN}"
     rm -rf "${package}/Contents/Frameworks/${PYSHIBOKEN}/docs"
-    (cd "${package}/Contents/Frameworks" && ln -sf "${PYLIB}/site-packages/shiboken2/libshiboken2"*.dylib .)
-    (cd "${package}/Contents/Frameworks" && ln -sf "${PYSIDE}/libpyside2"*.dylib .)
-    # The PySide2/Shiboken2 rpaths of every binary (Natron, NatronRenderer, natron-python, ...) are
+    # (Shiboken6: also its headers and lib/, as PySide6's above)
+    [ "${QT_VERSION_MAJOR}" = 5 ] || rm -rf "${package}/Contents/Frameworks/${PYSHIBOKEN}/include" "${package}/Contents/Frameworks/${PYSHIBOKEN}/lib"
+    (cd "${package}/Contents/Frameworks" && ln -sf "${PYSHIBOKEN}/libshiboken${PYSIDE_MAJOR}"*.dylib .)
+    (cd "${package}/Contents/Frameworks" && ln -sf "${PYSIDE}/libpyside${PYSIDE_MAJOR}"*.dylib .)
+    # The PySide/Shiboken rpaths of every binary (Natron, NatronRenderer, natron-python, ...) are
     # rewritten further down, in the loop over "${bins[@]}", with "|| true": binaries built with
     # "cmake -DNATRON_INSTALL_LAYOUT=PORTABLE" have relative rpaths only, and nothing to rewrite.
     for binary in  "${package}/Contents/Frameworks/${PYSHIBOKEN}"/lib*.dylib "${package}/Contents/Frameworks/${PYSIDE}"/lib*.dylib; do
         for f in "${qt_libs[@]}"; do
-            install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "${binary}"
+            install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_FW_VERSION}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_FW_VERSION}/${f}" "${binary}"
         done
         dylib=$(basename "${binary}")
         install_name_tool -id "@executable_path/../Frameworks/${dylib}" "${binary}"
@@ -706,10 +730,10 @@ for qtlib in "${qt_libs[@]}" ;do
         fi
         install_name_tool -id "@executable_path/../Frameworks/${PYSIDE}/${qtlib}.so" "${binary}"
         for f in "${qt_libs[@]}"; do
-            install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "${binary}"
+            install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_FW_VERSION}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_FW_VERSION}/${f}" "${binary}"
         done
 
-        for l in  pyside${pypart}.${SBKVER} shiboken${pypart}.${SBKVER}; do
+        for l in  pyside${PYSIDE_MAJOR}${pypart}.${SBKVER} shiboken${PYSIDE_MAJOR}${pypart}.${SBKVER}; do
             dylib="lib${l}.dylib"
             install_name_tool -change "${SDK_HOME}/lib/${dylib}" "@executable_path/../Frameworks/${dylib}" "${binary}"
         done
@@ -736,9 +760,9 @@ while [ ${#bins[@]} -gt 0 ]; do
         fi
         # Fix Qt libs
         for f in "${qt_libs[@]}"; do
-            install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "${binary}"
+            install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_FW_VERSION}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_FW_VERSION}/${f}" "${binary}"
         done
-        for l in  pyside${pypart}.${SBKVER} shiboken${pypart}.${SBKVER}; do
+        for l in  pyside${PYSIDE_MAJOR}${pypart}.${SBKVER} shiboken${PYSIDE_MAJOR}${pypart}.${SBKVER}; do
             dylib="lib${l}.dylib"
             install_name_tool -change "${SDK_HOME}/lib/${dylib}" "@executable_path/../Frameworks/${dylib}" "${binary}"
         done
@@ -870,7 +894,7 @@ for bin in "${natronbins[@]}" "${otherbins[@]}"; do
         
         # maydeployqt only fixes the main binary, fix others too
         for f in "${qt_libs[@]}"; do
-            install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "${binary}"
+            install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_FW_VERSION}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_FW_VERSION}/${f}" "${binary}"
         done
 
         # Copy and change exec_path of the whole Python framework with libraries
@@ -891,7 +915,7 @@ for bin in "${natronbins[@]}" "${otherbins[@]}"; do
             for l in ${omplibs}; do
                 lib="lib${l}.dylib"
                 install_name_tool -change "${SDK_HOME}/lib/libomp/${lib}" "@executable_path/../Frameworks/${lib}" "${binary}"
-                for deplib in "${pkglib}/"*.dylib "${pkglib}/"*".framework/Versions/${QT_VERSION_MAJOR}/"*; do
+                for deplib in "${pkglib}/"*.dylib "${pkglib}/"*".framework/Versions/${QT_FW_VERSION}/"*; do
                     if [ -f "${deplib}" ]; then
                         install_name_tool -change "${SDK_HOME}/lib/libomp/${lib}" "@executable_path/../Frameworks/${lib}" "${deplib}"
                     fi
@@ -955,7 +979,7 @@ for bin in "${natronbins[@]}" "${otherbins[@]}"; do
 
         # extra steps (maybe not really necessary)
         #Change @executable_path for binary deps
-        for l in boost_serialization-mt boost_thread-mt boost_system-mt expat.1 cairo.2 pyside${pypart}.${SBKVER} shiboken${pypart}.${SBKVER} intl.8; do
+        for l in boost_serialization-mt boost_thread-mt boost_system-mt expat.1 cairo.2 pyside${PYSIDE_MAJOR}${pypart}.${SBKVER} shiboken${PYSIDE_MAJOR}${pypart}.${SBKVER} intl.8; do
                 lib="lib${l}.dylib"
             install_name_tool -change "${SDK_HOME}/lib/${lib}" "@executable_path/../Frameworks/${lib}" "${binary}"
         done
