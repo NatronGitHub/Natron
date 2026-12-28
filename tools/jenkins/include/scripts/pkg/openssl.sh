@@ -3,7 +3,7 @@
 # Install openssl
 # OpenSSL 4.1, the 4.x series with the longest support (to 2027-11-23,
 # https://openssl-library.org/source/), as MSYS2 and the MacPorts overlay's openssl. Its
-# libraries are libssl.so.4 and libcrypto.so.4: everything that links them (curl, libarchive,
+# libraries are libssl.so.4 and libcrypto.so.4: everything that links them (curl,
 # cmake, libzip, git, Python, Qt) is built after this step, and rebuilt in an SDK update when the
 # OpenSSL major version changes (openssl_changed in build-Linux-sdk.sh). Python (3.11 and 3.13)
 # and Qt 5.15 need the patches of pkg/python3.sh and pkg/qt5.sh; Qt 6.12 supports OpenSSL 4.
