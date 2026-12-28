@@ -1,7 +1,8 @@
 #!/bin/bash
 # Unit test of download_test_data.sh with a fake wget and a fake curl (no network): the URLs that it
 # fetches for each command and platform (the OpenColorIO-Configs version of the source tree), the
-# unpacked trees, wget preferred to curl, wget retrying on HTTP 503, the large project's sha256 check,
+# unpacked trees, wget preferred to curl, wget retrying on HTTP 503, the large project's sha256 check
+# (with sha256sum, and with shasum -a 256 where there is no sha256sum),
 # and a non-zero exit when a download fails, the destination of "ocio" exists, the tree has no
 # version, the large project's checksum is wrong, or the arguments are wrong.
 # BASH_UNDER_TEST=/bin/bash runs the script under another bash (macOS's 3.2 in ci.yml's macOS job).
@@ -25,7 +26,7 @@ echo "config $tree_ocio" > "$tmp/src/OpenColorIO-Configs-Natron-v$tree_ocio/blen
 tar czf "$tmp/served/Natron-v$tree_ocio.tar.gz" -C "$tmp/src" "OpenColorIO-Configs-Natron-v$tree_ocio"
 for b in openfx-io-build-ubuntu_24-testing openfx-misc-build-rocky9-testing \
     openfx-io-build-windows_ucrt64-testing openfx-misc-build-windows_ucrt64-testing \
-    openfx-io-build-macos_arm64-testing; do
+    openfx-io-build-macos_arm64-testing openfx-misc-build-macos_arm64-testing; do
     mkdir -p "$tmp/src/$b/$b.ofx.bundle"
     echo "$b" > "$tmp/src/$b/$b.ofx.bundle/Info.plist"
     (cd "$tmp/src/$b" && python3 -m zipfile -c "$tmp/served/$b.zip" "$b.ofx.bundle")
@@ -42,14 +43,22 @@ for t in bash mkdir mktemp mv rm cp tar gzip unzip sed head dirname; do
     ln -s "$(command -v "$t")" "$tmp/bin/$t"
     ln -s "$(command -v "$t")" "$tmp/bin-curl/$t"
 done
-# sha256sum, which the script uses (on a host without it, as older macOS, shasum -a 256 stands in)
+# sha256sum in bin (on a host without it, as older macOS, shasum -a 256 stands in), and shasum
+# without sha256sum in bin-curl, so that the curl runs also check the script's shasum fallback (on a
+# host without shasum, sha256sum stands in for it)
 if command -v sha256sum > /dev/null; then
     ln -s "$(command -v sha256sum)" "$tmp/bin/sha256sum"
 else
     printf '#!/bin/sh\nexec %s -a 256 "$@"\n' "$(command -v shasum)" > "$tmp/bin/sha256sum"
     chmod +x "$tmp/bin/sha256sum"
 fi
-ln -s "$tmp/bin/sha256sum" "$tmp/bin-curl/sha256sum"
+if command -v shasum > /dev/null; then
+    ln -s "$(command -v shasum)" "$tmp/bin-curl/shasum"
+else
+    # shellcheck disable=SC2016 # (the $ are the shim's)
+    printf '#!/bin/sh\n[ "$1 $2" = "-a 256" ] || exit 2\nshift 2\nexec %s "$@"\n' "$(command -v sha256sum)" > "$tmp/bin-curl/shasum"
+    chmod +x "$tmp/bin-curl/shasum"
+fi
 fake() {  # fake NAME OUTPUT_OPTION
     cat > "$tmp/$1" <<EOF
 #!/bin/bash
@@ -167,9 +176,11 @@ FAIL_ON=openfx-io check "plugins: a failed download" "$tmp/bin" 8 plugins linux 
 expect_log "plugins: nothing after a failed download" \
     "wget $gh/openfx-io/releases/download/natron_testing/openfx-io-build-ubuntu_24-testing.zip"
 check "plugins macos_arm64, with curl" "$tmp/bin-curl" 0 plugins macos_arm64 Plugins
-expect_log "plugins macos_arm64: openfx-io only" \
-    "curl $gh/openfx-io/releases/download/natron_testing/openfx-io-build-macos_arm64-testing.zip"
+expect_log "plugins macos_arm64: the URLs" \
+    "curl $gh/openfx-io/releases/download/natron_testing/openfx-io-build-macos_arm64-testing.zip" \
+    "curl $gh/openfx-misc/releases/download/natron_testing/openfx-misc-build-macos_arm64-testing.zip"
 expect_file "plugins macos_arm64: openfx-io" Plugins/openfx-io-build-macos_arm64-testing.ofx.bundle/Info.plist openfx-io-build-macos_arm64-testing
+expect_file "plugins macos_arm64: openfx-misc" Plugins/openfx-misc-build-macos_arm64-testing.ofx.bundle/Info.plist openfx-misc-build-macos_arm64-testing
 
 check "large-project: a wrong checksum" "$tmp/bin" 1 large-project Spaceship_Natron_23.ntp
 if grep -q "Spaceship_Natron_23.ntp: sha256 [0-9a-f]\{64\}, expected [0-9a-f]\{64\}" "$tmp/out"; then
@@ -178,6 +189,7 @@ else
     echo "FAIL large-project: a wrong checksum is named"; sed 's/^/  /' "$tmp/out"; failed=1
 fi
 expect_log "large-project: the pinned URL" "wget $large_url"
+check "large-project: a wrong checksum, with shasum" "$tmp/bin-curl" 1 large-project Spaceship_Natron_23.ntp
 if [ -e "$tmp/work/Spaceship_Natron_23.ntp" ]; then
     echo "FAIL large-project: a file with a wrong checksum is left"; failed=1
 else
@@ -192,7 +204,8 @@ sed "s/$pinned/${sum%% *}/" "$script" > "$tmp/download_test_data.sh"
 script_saved=$script script=$tmp/download_test_data.sh
 check "large-project: the right checksum" "$tmp/bin" 0 large-project Spaceship_Natron_23.ntp
 expect_file "large-project: the file" Spaceship_Natron_23.ntp 'large project'
-check "large-project: the right checksum, with curl" "$tmp/bin-curl" 0 large-project Spaceship_Natron_23.ntp
+check "large-project: the right checksum, with curl and shasum (no sha256sum)" "$tmp/bin-curl" 0 large-project Spaceship_Natron_23.ntp
+expect_file "large-project: the file, with shasum" Spaceship_Natron_23.ntp 'large project'
 script=$script_saved
 
 check "plugins: an unknown platform" "$tmp/bin" 2 plugins freebsd Plugins

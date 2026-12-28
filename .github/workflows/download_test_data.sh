@@ -14,17 +14,21 @@
 #     - linux: openfx-io's ubuntu_24 bundle, openfx-misc's rocky9 one (openfx-misc no longer updates
 #       its ubuntu_24 bundle);
 #     - windows: the windows_ucrt64 bundles of both;
-#     - macos_arm64: openfx-io's macos_arm64 bundle only (macOS 14 and later, arm64, its libraries inside
-#       IO.ofx.bundle): openfx-misc's is not downloaded, so the tests that need it skip there.
+#     - macos_arm64: the macos_arm64 bundles of both (macOS 14 and later, arm64; openfx-io's libraries
+#       are inside IO.ofx.bundle, openfx-misc's bundles need only the system's). openfx-misc refreshes
+#       its macOS testing bundle weekly only, not on every push as its Linux and Windows ones: a test
+#       that needs a newer openfx-misc can fail on macOS until its next weekly run.
 #     Misc, CImg and Shadertoy (in openfx-misc's bundle) are needed by the RotoPaint, Tracker, Shuffle,
-#     Merge... tests; openfx-misc's Linux and Windows Shadertoy is built with OSMesa, as in the packages,
-#     so it also renders without OpenGL (ShadertoyOSMesaTest.*).
+#     Merge... tests; the Shadertoy of openfx-misc's Linux and Windows testing bundles is built with
+#     OSMesa, as in the packages, so it also renders without OpenGL (ShadertoyOSMesaTest.*); the one of
+#     its macOS testing bundle is OpenGL only, so those tests skip there.
 #     No checksum is checked (openfx-misc publishes none): curl -f and wget fail on an HTTP error, and
 #     unzip on a truncated or corrupt archive (its CRCs).
 #   download_test_data.sh large-project FILE
 #     Natron-Tests' Spaceship_Natron_23.ntp at a pinned commit, written to FILE, its sha256 checked with
-#     sha256sum (the project of ProjectFileFormat.LargeProject, NATRON_TEST_LARGE_PROJECT, in ci.yml's
-#     Linux and Windows jobs and tsan.yml); on a mismatch FILE is removed.
+#     sha256sum, or shasum -a 256 where there is no sha256sum (the project of
+#     ProjectFileFormat.LargeProject, NATRON_TEST_LARGE_PROJECT, in ci.yml's Linux, Windows and macOS
+#     jobs and tsan.yml); on a mismatch FILE is removed.
 #
 # With wget where there is one (Linux, MSYS2), else curl (macOS), both retrying on network errors and on
 # HTTP 429 and 5xx (raw.githubusercontent.com and the release downloads answer 503 under load; wget,
@@ -78,7 +82,7 @@ plugins)
     case $2 in
     linux) bundles="openfx-io/openfx-io-build-ubuntu_24-testing openfx-misc/openfx-misc-build-rocky9-testing" ;;
     windows) bundles="openfx-io/openfx-io-build-windows_ucrt64-testing openfx-misc/openfx-misc-build-windows_ucrt64-testing" ;;
-    macos_arm64) bundles="openfx-io/openfx-io-build-macos_arm64-testing" ;;
+    macos_arm64) bundles="openfx-io/openfx-io-build-macos_arm64-testing openfx-misc/openfx-misc-build-macos_arm64-testing" ;;
     *) usage ;;
     esac
     dir=$3
@@ -95,7 +99,7 @@ large-project)
     file=$2
     sha256=cee07bb8dc8f29d530ad798f228b4b822c1a30d7a6a2e17646b7d3dbf88d3c70
     fetch https://raw.githubusercontent.com/NatronGitHub/Natron-Tests/cd2f368f5d61166885d61a488d141500cbe98ba1/Spaceship/Spaceship_Natron_23.ntp "$file"
-    actual=$(sha256sum "$file")
+    actual=$({ if command -v sha256sum > /dev/null; then sha256sum; else shasum -a 256; fi; } < "$file")
     actual=${actual%% *}
     if [ "$actual" != "$sha256" ]; then
         echo "::error::$0: $file: sha256 $actual, expected $sha256" >&2

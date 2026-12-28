@@ -21,7 +21,7 @@ on:
   # weekly (Sunday 03:17 UTC, after the plug-in repos' Saturday runs) Debug and Release builds of the
   # default branch. Never skipped, even if the branch didn't change: every job uses rolling toolchains
   # (MSYS2 and pacman -Syu, apt on the ubuntu-24.04 image, the runner's Xcode) and downloads the
-  # natron_testing builds of openfx-io and openfx-misc (macOS: openfx-io only), none of them pinned.
+  # natron_testing builds of openfx-io and openfx-misc, none of them pinned.
   schedule:
   - cron: '17 3 * * 0'
   # one run per change: push only on the main and release branches and on tags,
@@ -335,8 +335,7 @@ jobs:
       # ProjectFileFormat.LargeProject (Tests/ProjectFileFormat_Test.cpp, a few seconds) runs only with
       # NATRON_TEST_LARGE_PROJECT, which this step sets in the weekly and manual runs only, not in pull requests,
       # branch pushes or tags: an opt-in test that needs a download runs only there (maintainer decision,
-      # 2026-12-04). The project needs the OFX plug-ins (openfx-io, openfx-misc), so the macOS job, which has
-      # no openfx-misc, doesn't run it.
+      # 2026-12-04). The project needs the OFX plug-ins (openfx-io, openfx-misc).
       - name: Download the large test project (weekly)
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
@@ -695,9 +694,17 @@ jobs:
       - name: Download OpenColorIO-Configs
         run: .github/workflows/download_test_data.sh ocio OpenColorIO-Configs
 
-      # openfx-io's arm64 bundle (macOS 14 and later, its libraries inside IO.ofx.bundle), for the tests that
-      # need its readers and writers. openfx-misc's macos_arm64 bundle is not downloaded: the tests that need it
-      # are skipped.
+      # ProjectFileFormat.LargeProject, in the weekly and manual runs only, as on Linux and Windows (see unix_test).
+      - name: Download the large test project (weekly)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          .github/workflows/download_test_data.sh large-project Spaceship_Natron_23.ntp
+          echo "NATRON_TEST_LARGE_PROJECT=$PWD/Spaceship_Natron_23.ntp" >> "$GITHUB_ENV"
+
+      # The arm64 bundles of openfx-io (macOS 14 and later, its libraries inside IO.ofx.bundle) and openfx-misc
+      # (Misc, CImg and Shadertoy; refreshed by openfx-misc's weekly run only). The Shadertoy of openfx-misc's
+      # macOS testing bundle is OpenGL only, not built with OSMesa: ShadertoyOSMesaTest.* skip here
+      # (NATRON_TESTS_REQUIRE_OSMESA unset).
       - name: Download Plugins
         run: .github/workflows/download_test_data.sh plugins macos_arm64 Plugins
 
@@ -723,8 +730,6 @@ jobs:
         id: run-macos-tests
         continue-on-error: true
         run: |
-          # With openfx-io only (BaseTest.* run: SeNoise and the OIIO reader and writer are openfx-io's): the tests
-          # that need openfx-misc are skipped.
           # In parallel, as on Linux and Windows (the GUI tests are skipped here).
           # No GUI tests (NATRON_GUI_TESTS unset): not enabled on macOS yet (#2907)
           cd build
