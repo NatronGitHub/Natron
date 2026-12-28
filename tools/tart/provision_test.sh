@@ -82,7 +82,7 @@ body=$(sed -n "/^no_unwanted_ports() {/,/^}/p" "$src"); [ -n "$body" ] || { echo
 eval "$body"
 installed=""
 port() { for p in $installed; do echo "  $p @1_0 (active)"; done; }
-for p in gcc14 py311-numpy qt5-qtwebengine qt5-qtsvg qt5-qtimageformats giflib5 fftw-3 boost188 gpgmepp gpgme libassuan libgpg-error gnupg2 nss nspr; do
+for p in gcc14 py311-numpy qt5-qtwebengine qt5-qtsvg qt5-qtimageformats giflib5 zstdConfig.cmake fftw-3 boost188 gpgmepp gpgme libassuan libgpg-error gnupg2 nss nspr; do
     installed="poppler boost191 $p"; rc=0; out=$(no_unwanted_ports 2>&1) || rc=$?
     check "no_unwanted_ports: $p fails" "1 $p" "$rc $(sed -n 's/.*are installed: \([^ ]*\) .*/\1/p' <<< "$out")"
 done
