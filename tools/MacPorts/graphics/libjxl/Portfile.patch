@@ -1,0 +1,34 @@
+--- Portfile.orig	2026-12-28 11:40:06
++++ Portfile	2026-12-28 11:40:06
+@@ -5,6 +5,8 @@
+ PortGroup           cmake 1.0
+ 
+ github.setup        libjxl libjxl 0.13.0 v
++# Natron: giflib6 (see below)
++revision            1
+ categories          graphics
+ maintainers         {jmr @jmroot}
+ license             BSD
+@@ -31,7 +33,7 @@
+                     port:asciidoc \
+                     path:bin/pkg-config:pkgconfig
+ depends_lib         port:brotli \
+-                    port:giflib5 \
++                    port:giflib6 \
+                     port:highway \
+                     path:include/turbojpeg.h:libjpeg-turbo \
+                     port:libpng \
+@@ -64,8 +66,11 @@
+                     -DJPEGXL_FORCE_SYSTEM_BROTLI=YES \
+                     -DJPEGXL_FORCE_SYSTEM_HWY=YES \
+                     -DASCIIDOC:FILEPATH=${prefix}/bin/a2x \
+-                    -DGIF_INCLUDE_DIR:FILEPATH=${prefix}/libexec/giflib5/include \
+-                    -DGIF_LIBRARY:FILEPATH=${prefix}/libexec/giflib5/lib/libgif.dylib
++                    -DGIF_INCLUDE_DIR:FILEPATH=${prefix}/libexec/giflib6/include \
++                    -DGIF_LIBRARY:FILEPATH=${prefix}/libexec/giflib6/lib/libgif.dylib
++# Natron: giflib6, as the overlay's webp and openimageio, so that the SDK has one libgif.7.dylib
++# (upstream: giflib5, whose libgif.7.dylib a bundle collection could take for giflib6's, which
++# the DMG links); libjxl's GIF reader is only in its tools (cjxl), the API is giflib 5's
+ 
+ compiler.cxx_standard   2011
+ # Compilation warning (from highway headers):
