@@ -146,6 +146,30 @@ class SdkUsageTest(unittest.TestCase):
                          ['zlib'])
         self.assertEqual(su.resolve(index, '/elsewhere/libz.1.dylib'), {})
 
+    def test_owners_lists_every_candidate(self):
+        # source-archive.sh's rule: every port with a file of that name
+        # (libraw and libraw-lgpl), unlike resolve(); '-' for none
+        bundled = ['/x/Natron.app/Contents/Frameworks/libraw_r.25.dylib',
+                   '/x/Natron.app/Contents/Frameworks/libz.1.dylib',
+                   '/x/Natron.app/Contents/Frameworks/libmystery.dylib']
+        self.assertEqual(su.owners(self.registry, bundled), [
+            ('libraw', bundled[0]), ('libraw-lgpl', bundled[0]),
+            ('zlib', bundled[1]), ('-', bundled[2])])
+
+    def test_owners_main(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, 'var/macports/registry'))
+            _make_registry(os.path.join(d, 'var/macports/registry'))
+            listing = os.path.join(d, 'bundled.txt')
+            with open(listing, 'w', encoding='utf-8') as f:
+                f.write('/b/libz.1.dylib\n/b/libnone.dylib\n')
+            out = os.path.join(d, 'owned.txt')
+            self.assertEqual(su.main(['--prefix', d, '--owners', listing,
+                                      '--output', out]), 0)
+            with open(out, encoding='utf-8') as f:
+                self.assertEqual(f.read(), 'zlib\t/b/libz.1.dylib\n'
+                                 '-\t/b/libnone.dylib\n')
+
     def test_bundled_ports_are_used(self):
         used, unused, unmatched, _, _, _ = self.analyze(
             ['Natron.app/Contents/Frameworks/QtCore.framework/Versions/5/'

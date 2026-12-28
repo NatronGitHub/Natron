@@ -157,9 +157,10 @@
 #       macos-qt6-sdk-ARCH, and which the manifest names in an "sdk" line. An SDK update keeps
 #       some ports (the build tools) at their installed version, whose Portfile the ports tree
 #       may no longer have, and a package maps a bundled file to every port that has a file of
-#       its name: such a port's Portfile, files/, PortGroups and distfiles are taken from
-#       PREV_SOURCES when it lists the same version and variants (else collect fails, as without
-#       -P). A port at its ports tree's version is taken from the tree, as without -P.
+#       its name (sdk_usage_macos.py --owners): such a port's Portfile, files/, PortGroups and
+#       distfiles are taken from PREV_SOURCES when it lists the same version and variants (else
+#       collect fails, as without -P). A port at its ports tree's version is taken from the tree,
+#       as without -P.
 #   source-archive.sh stage -n GIT -o STAGEDIR [-u SF_USER] [-L LISTING] DIR...
 #       Run by the maintainer, after a release, a weekly or an SDK is published, on the DIRs of
 #       the published packages (their docs/sources, or Contents/Resources/sources on macOS), all
@@ -286,6 +287,8 @@ SF_FILES=https://sourceforge.net/projects/natron/files/Third_Party/Sources
 MAX_SIZE=${SOURCE_ARCHIVE_MAX_SIZE:-10000000000}
 # the prefixes of MacPorts and MSYS2 (tests: a made-up tree)
 MACPORTS_PREFIX=${SOURCE_ARCHIVE_MACPORTS_PREFIX:-/opt/local}
+# the owners of a macOS package's files (collect -p macos; a sparse checkout needs it too)
+SDK_USAGE_MACOS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../utils/sdk_usage_macos.py
 PACMAN_DB=${SOURCE_ARCHIVE_PACMAN_DB:-/var/lib/pacman/local}
 MSYS2_SOURCES=https://repo.msys2.org/mingw/sources
 # the packager of MSYS2's packages (%PACKAGER% in pacman's database): its CI, "CI
@@ -385,11 +388,12 @@ unmapped() {
         done
 }
 
-# map_owned INDEX BUNDLED OWNERS_FUNCTION: "owner<TAB>bundled" of every bundled file of BUNDLED
-# (one per line) and every file of INDEX (index_prefix) of the same basename, the owner ("-":
-# none, or no such file in INDEX) given by OWNERS_FUNCTION, which reads paths (one per line) and
-# prints "path<TAB>owner" for those that have one (port_owners, pacman_owners). One join and one
-# owner query for the whole package (one per bundled file would take minutes)
+# map_owned INDEX BUNDLED OWNERS_FUNCTION (Windows): "owner<TAB>bundled" of every bundled file of
+# BUNDLED (one per line) and every file of INDEX ("basename<TAB>path") of the same basename, the
+# owner ("-": none, or no such file in INDEX) given by OWNERS_FUNCTION, which reads paths (one per
+# line) and prints "path<TAB>owner" for those that have one (pacman_owners). One join and one
+# owner query for the whole package (one per bundled file would take minutes). macOS gets the same
+# lines from the MacPorts registry (sdk_usage_macos.py --owners).
 map_owned() {
     local work
     work=$(mktemp -d)
@@ -409,22 +413,9 @@ bundled_binaries() {
         ! -name '*.py' ! -name '*.sh' ! -name '*.txt' 2> /dev/null | sort -u
 }
 
-# index_prefix PREFIX: "basename<TAB>path" of every file under PREFIX's library and program
-# directories, sorted
-index_prefix() {
-    local d
-    for d in "$1/lib" "$1/libexec" "$1/bin" "$1/Library/Frameworks" "$1/share"; do
-        if [ -d "$d" ]; then find "$d" \( -type f -o -type l \) 2> /dev/null; fi
-    done | awk -F/ '{ print $NF "\t" $0 }' | sort -u
-}
-
-# port_owners, pacman_owners: "path<TAB>owner" of the paths of stdin (one per line) that a port
-# or a package owns, in batches ("<path> is provided by: <port>", "<path> is owned by <package>
-# <version>"; a path without an owner gets another line, or an error, which the awk skips)
-port_owners() {
-    tr '\n' '\0' | xargs -0 port provides 2> /dev/null |
-        awk '{ i = index($0, " is provided by: ") } i { print substr($0, 1, i - 1) "\t" substr($0, i + 17) }' || true
-}
+# pacman_owners: "path<TAB>owner" of the paths of stdin (one per line) that a package owns, in
+# batches ("<path> is owned by <package> <version>"; a path without an owner gets an error, which
+# the awk skips). (macOS: sdk_usage_macos.py --owners, which reads the MacPorts registry.)
 pacman_owners() {
     tr '\n' '\0' | xargs -0 pacman -Qo 2> /dev/null |
         awk '{ i = index($0, " is owned by ") } i { split(substr($0, i + 13), a, " "); print substr($0, 1, i - 1) "\t" a[1] }' || true
@@ -711,9 +702,11 @@ collect_macos() { # collect_macos OUTDIR MANIFEST DIR...
         # the SDK archive: every active port
         port -q installed active | awk '{ print $1 }' | sort -u > "$work/ports"
     else
-        index_prefix "$MACPORTS_PREFIX" > "$work/index"
         bundled_binaries "$@" > "$work/bundled"
-        map_owned "$work/index" "$work/bundled" port_owners > "$work/owned"
+        # the ports with a file of the name of a bundled one, from the SDK's registry (the same
+        # code as the DMG's SDK usage report)
+        /usr/bin/python3 -I "$SDK_USAGE_MACOS" --prefix "$MACPORTS_PREFIX" --owners "$work/bundled" \
+            --output "$work/owned" || die "sdk_usage_macos.py --owners failed"
         unmapped "$work/owned" >> "$manifest"
         awk -F'\t' '$1 != "-" { print $1 }' "$work/owned" > "$work/ports.all"
         # (and the ports linked statically, -l)
