@@ -33,6 +33,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <functional>
@@ -41,6 +42,7 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -48,7 +50,7 @@
 #include <vector>
 
 #include <QByteArray>
-#include <QtGlobal> // qputenv(), qunsetenv()
+#include <QtGlobal> // qputenv(), qunsetenv(), qInstallMessageHandler()
 #include <QDir>
 #include <QFile>
 #include <QObject>
@@ -1001,6 +1003,60 @@ public:
     double screenPixelRatio = 1.;
     NATRON_NAMESPACE::ViewerInstance* viewer = nullptr;
     int redraws = 0;
+};
+
+// Records the Qt messages (qDebug(), qWarning()...) printed on any thread while it exists, and prints them as
+// before. The threads that may print must have finished before it is destroyed.
+class QtMessageRecorder
+{
+public:
+    QtMessageRecorder()
+    {
+        s_instance = this;
+        _previous = qInstallMessageHandler(&QtMessageRecorder::handler);
+    }
+
+    ~QtMessageRecorder()
+    {
+        qInstallMessageHandler(_previous);
+        s_instance = nullptr;
+    }
+
+    QtMessageRecorder(const QtMessageRecorder&) = delete;
+    QtMessageRecorder& operator=(const QtMessageRecorder&) = delete;
+
+    std::vector<std::string> messages() const
+    {
+        std::lock_guard<std::mutex> l(_mutex);
+
+        return _messages;
+    }
+
+private:
+    static void handler(QtMsgType type,
+                        const QMessageLogContext& context,
+                        const QString& message)
+    {
+        QtMessageRecorder* recorder = s_instance;
+
+        if (!recorder) {
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> l(recorder->_mutex);
+            recorder->_messages.push_back( message.toStdString() );
+        }
+        if (recorder->_previous) {
+            recorder->_previous(type, context, message);
+        } else {
+            std::fprintf( stderr, "%s\n", message.toLocal8Bit().constData() );
+        }
+    }
+
+    static inline std::atomic<QtMessageRecorder*> s_instance{nullptr};
+    QtMessageHandler _previous = nullptr;
+    mutable std::mutex _mutex; // guards _messages
+    std::vector<std::string> _messages;
 };
 } // namespace NatronTest
 

@@ -466,6 +466,11 @@ public:
      **/
     int getNInputs() const;
 
+    /// Whether the inputs exist (Node::initializeInputs()): before, during the creation of the effect, none is
+    /// connected, and getInput() must not be asked. A multi-instance child answers for its parent, whose inputs
+    /// getInput() gives it.
+    bool areInputsInitialized() const;
+
     /**
      * @brief Returns true if the given input supports the given components. If inputNb equals -1
      * then this function will check whether the effect can produce the given components.

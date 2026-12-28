@@ -2165,9 +2165,11 @@ KnobChoice::hasUnconnectedInput() const
         return false;
     }
     // an optional input (e.g. the A input of a Merge, which is often left empty) doesn't count: a menu that follows
-    // an input follows a required one
+    // an input follows a required one. While the effect is created (the menus of an OpenFX plug-in are populated as
+    // its parameters are made, populateChoices()), the inputs don't exist yet, and none is connected.
+    const bool inputsExist = node->areInputsInitialized();
     for (int i = 0; i < node->getNInputs(); ++i) {
-        if ( !effect->isInputMask(i) && !effect->isInputOptional(i) && !node->getInput(i) ) {
+        if ( !effect->isInputMask(i) && !effect->isInputOptional(i) && ( !inputsExist || !node->getInput(i) ) ) {
             return true;
         }
     }
