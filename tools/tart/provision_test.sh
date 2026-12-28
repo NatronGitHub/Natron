@@ -3,7 +3,8 @@
 # Unit test of provision.sh's helpers that need no MacPorts (a fake port function stands in for it):
 # mp_args (MP_PLATFORM after each port name of an install, upgrade or archivefetch),
 # outdated_ports (the outdated ports by version, not by platform) and registry_platform_check
-# (every port registered for MP_PLATFORM), and osmesa_from_archive (osmesa-install's archive, checked
+# (every port registered for MP_PLATFORM), no_unwanted_ports (the ports the SDK must not have),
+# exclusive_ports (the ports that only some roots need), and osmesa_from_archive (osmesa-install's archive, checked
 # against its SHA-256, into /opt/osmesa and /opt/llvm; here into a temporary directory, with fakes
 # for curl, sudo and osmesa_ok). provision.sh only runs in a tart VM or on a GitHub
 # runner, so the functions are read out of it. Run it after changing them:
@@ -73,6 +74,41 @@ port() { printf '%s\n' "  rust @1.101.0_0 (active) platform='darwin 24' archs='a
 MP_PLATFORM=()
 rc=0; registry_platform_check > /dev/null || rc=$?
 check "registry_platform_check: nothing to check without MP_PLATFORM" 0 "$rc"
+unset -f port
+
+# no_unwanted_ports (with provision.sh's gcc_ports_re), on the "port -q installed" names
+eval "$(grep '^gcc_ports_re=' "$src")"
+body=$(sed -n "/^no_unwanted_ports() {/,/^}/p" "$src"); [ -n "$body" ] || { echo "FAIL no_unwanted_ports: not found in $src"; exit 1; }
+eval "$body"
+installed=""
+port() { for p in $installed; do echo "  $p @1_0 (active)"; done; }
+for p in gcc14 py311-numpy qt5-qtwebengine fftw-3 boost188 gpgmepp gpgme libassuan libgpg-error gnupg2 nss nspr; do
+    installed="poppler boost191 $p"; rc=0; out=$(no_unwanted_ports 2>&1) || rc=$?
+    check "no_unwanted_ports: $p fails" "1 $p" "$rc $(sed -n 's/.*are installed: \([^ ]*\) .*/\1/p' <<< "$out")"
+done
+installed="poppler boost191 libgcrypt nss-pem gnupg"; rc=0; no_unwanted_ports > /dev/null || rc=$?
+check "no_unwanted_ports: boost191 and names that only start the same pass" 0 "$rc"
+
+# exclusive_ports, on a fake registry: a -> b -> c (b also needed by the requested r), a's build
+# dependency d (also d's dependent x, which is not in the set), e requested
+body=$(sed -n "/^exclusive_ports() {/,/^}/p" "$src"); [ -n "$body" ] || { echo "FAIL exclusive_ports: not found in $src"; exit 1; }
+eval "$body"
+port() {
+    case "$2 $3" in
+        "installed "*) case $3 in a|b|c|d|e|f) echo "  $3 @1_0 (active)" ;; esac ;;
+        "rdeps --no-build") case $4 in a) printf '%s\n' b "  c" f ;; esac ;;
+        "info --line") case $5 in a) echo "d, e" ;; esac ;;
+        "echo unrequested") printf '%s\n' "b  @1_0" "c  @1_0" "d  @1_0" "f  @1_0" ;;
+        "dependents b") printf '%s\n' a ;;
+        "dependents c") printf '%s\n' b ;;
+        "dependents d") printf '%s\n' a x ;;
+        "dependents f") printf '%s\n' a c ;;
+        "dependents "*) ;;
+    esac
+}
+check "exclusive_ports: the closure whose dependents are all in the set" "a b c f" "$(exclusive_ports "" a | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ $//')"
+check "exclusive_ports: EXTRA makes a requested port a candidate" "a b c e f" "$(exclusive_ports "e" a | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ $//')"
+check "exclusive_ports: nothing for roots that aren't installed" "" "$(exclusive_ports "" z)"
 unset -f port
 
 # osmesa_from_archive, with /opt in a temporary directory

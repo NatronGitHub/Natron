@@ -93,9 +93,6 @@
 ^libunistring                                                      ; libunistring ; LICENSE-LGPL-3.0.txt LICENSE-GPL-2.0.txt
 ^(lib)?(nss3|nssutil3|smime3|ssl3)\.|^libsoftokn3|^libfreebl3       ; NSS ; LICENSE-MPL-2.0.txt
 ^(lib)?(nspr4|plc4|plds4)\.                                        ; NSPR ; LICENSE-MPL-2.0.txt
-^libgpgme                                                          ; GPGME ; LICENSE-LGPL-2.1.txt
-^libassuan                                                         ; libassuan ; LICENSE-LGPL-2.1.txt
-^libgpg-error                                                      ; libgpg-error ; LICENSE-LGPL-2.1.txt
 ^libsox                                                            ; sox_ng ; LICENSE-LGPL-2.1.txt LICENSE-GPL-2.0.txt
 ^libsndfile                                                        ; libsndfile ; LICENSE-LGPL-2.1.txt
 ^libFLAC                                                           ; FLAC ; LICENSE-FLAC.txt
