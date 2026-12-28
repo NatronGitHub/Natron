@@ -14,7 +14,7 @@ Anaglyph node
 Description
 -----------
 
-Make an anaglyph image out of two views of the input: by default the first two views.
+Combines two views of the input into one anaglyph image, by default the first two.
 
 Inputs
 ------

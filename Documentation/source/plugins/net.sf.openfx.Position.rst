@@ -14,7 +14,7 @@ Position node
 Description
 -----------
 
-Translate an image by an integer number of pixels.
+Moves an image by a whole number of pixels.
 
 The region of definition moves with the image, and outside it the image is black and transparent: the gap between the original and the moved image is not filled. To fill it with the edge pixels, put an AdjustRoD (Border Conditions: Nearest, Add Pixels at least the translation) before Position.
 

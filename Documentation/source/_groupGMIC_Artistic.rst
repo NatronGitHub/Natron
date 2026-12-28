@@ -26,7 +26,6 @@ The following sections contain documentation about every node in the G'MIC / Art
     plugins/eu.gmic.Doodle.rst
     plugins/eu.gmic.DreamSmoothing.rst
     plugins/eu.gmic.DreamSmoothingEnhancedV2.rst
-    plugins/eu.gmic.DreamyWatercolour.rst
     plugins/eu.gmic.Ellipsionism.rst
     plugins/eu.gmic.FeltPen.rst
     plugins/eu.gmic.FingerPaint.rst
@@ -38,7 +37,6 @@ The following sections contain documentation about every node in the G'MIC / Art
     plugins/eu.gmic.HighlightBloom.rst
     plugins/eu.gmic.HopePoster.rst
     plugins/eu.gmic.HoughSketch.rst
-    plugins/eu.gmic.IllustrationLook.rst
     plugins/eu.gmic.Kuwahara.rst
     plugins/eu.gmic.Linify.rst
     plugins/eu.gmic.LylejksPainting.rst

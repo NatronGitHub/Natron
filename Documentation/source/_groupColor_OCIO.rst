@@ -14,4 +14,5 @@ The following sections contain documentation about every node in the Color / OCI
     plugins/fr.inria.openfx.OCIOFileTransform.rst
     plugins/fr.inria.openfx.OCIOLogConvert.rst
     plugins/fr.inria.openfx.OCIOLookTransform.rst
+    plugins/fr.inria.openfx.OCIONamedTransform.rst
 

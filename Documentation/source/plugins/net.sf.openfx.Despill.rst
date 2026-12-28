@@ -9,7 +9,7 @@ Despill node
 
 |pluginIcon| 
 
-*This documentation is for version 1.1 of Despill (net.sf.openfx.Despill).*
+*This documentation is for version 2.0 of Despill (net.sf.openfx.Despill).*
 
 Description
 -----------

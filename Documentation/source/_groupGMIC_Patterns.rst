@@ -64,7 +64,6 @@ The following sections contain documentation about every node in the G'MIC / Pat
     plugins/eu.gmic.SymmetryMaster.rst
     plugins/eu.gmic.TriangularPattern.rst
     plugins/eu.gmic.Truchet.rst
-    plugins/eu.gmic.TurbulentHalftone.rst
     plugins/eu.gmic.Turing.rst
     plugins/eu.gmic.Voronoi.rst
     plugins/eu.gmic.Weave.rst
