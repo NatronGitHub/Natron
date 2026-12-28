@@ -71,7 +71,9 @@ jobs:
     - uses: actions/checkout@v7
       with:
         persist-credentials: false
-        sparse-checkout: .github/workflows/linux_sdk.sh
+        sparse-checkout: |
+          .github/workflows/linux_sdk.sh
+          .github/workflows/sdk_pins.sh
         sparse-checkout-cone-mode: false
     - name: Delete the stage images
       env:

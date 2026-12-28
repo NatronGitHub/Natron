@@ -342,12 +342,13 @@ check "branch: qt6 on RB-2.6, RB-2.7's lines" "RB-2.7" "$(env -u SDK_BRANCH -u G
 check "branch: qt5 on RB-2.7, RB-2.6's lines" "RB-2.6" "$(env -u SDK_BRANCH -u GITHUB_BASE_REF GITHUB_REF_NAME=RB-2.7 SDK_FLAVOUR=qt5 "$script" branch)"
 check "branch: qt6 on RB-2.8, its own lines" "RB-2.8" "$(env -u SDK_BRANCH -u GITHUB_BASE_REF GITHUB_REF_NAME=RB-2.8 SDK_FLAVOUR=qt6 "$script" branch)"
 check "branch: qt6, SDK_BRANCH=RB-2.6 is kept" "RB-2.6" "$(SDK_BRANCH=RB-2.6 SDK_FLAVOUR=qt6 "$script" branch)"
-# a command that doesn't depend on the flavour runs without release-ref.sh (a sparse checkout)
-mkdir -p "$tmp/alone" && cp "$script" "$tmp/alone/"
+# a command that doesn't depend on the flavour runs without release-ref.sh (a sparse checkout of
+# the script and the sdk_pins.sh that it sources)
+mkdir -p "$tmp/alone" && cp "$script" "$(dirname "$script")/sdk_pins.sh" "$tmp/alone/"
 check "docker-arch: without SDK_FLAVOUR nor release-ref.sh" "amd64" "$(env -u SDK_FLAVOUR -u SDK_BRANCH "$tmp/alone/linux_sdk.sh" docker-arch x86_64)"
 # the plug-in repositories' jobs check out this script with linux_sdk_hash.sh and tools/sdk-pins.txt
 # only (a git checkout: linux_sdk_hash.sh reads its tree), and set SDK_BRANCH: they read the qt5 pins
-mkdir -p "$tmp/sparse/.github/workflows" && cp "$script" "$(dirname "$script")/linux_sdk_hash.sh" "$tmp/sparse/.github/workflows/"
+mkdir -p "$tmp/sparse/.github/workflows" && cp "$script" "$(dirname "$script")/linux_sdk_hash.sh" "$(dirname "$script")/sdk_pins.sh" "$tmp/sparse/.github/workflows/"
 git -C "$tmp/sparse" init -q && git -C "$tmp/sparse" add . &&
     git -C "$tmp/sparse" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m sparse
 echo "RB-2.6 linux-aarch64 $id $digest" > "$tmp/sparse-pins"
@@ -432,6 +433,14 @@ for vars in "GITHUB_REF_NAME=RB-2.6" "GITHUB_REF_NAME=RB-2.7" "GITHUB_BASE_REF=R
     # shellcheck disable=SC2086
     check "branch, Linux and macOS: $vars" "$(env -u SDK_BRANCH -u SDK_FLAVOUR $vars "$script" branch 2>&1)" \
         "$(env -u SDK_BRANCH -u SDK_FLAVOUR $vars "$mac" branch 2>&1)"
+done
+
+# one copy of the pin code: sdk_pins.sh, which both scripts source (neither defines its functions,
+# nor reads tools/sdk-pins.txt or checks an id or a key itself)
+for f in "$script" "$mac"; do
+    check "$(basename "$f") sources sdk_pins.sh" 1 "$(grep -c '^\. .*/sdk_pins\.sh"$' "$f")"
+    check "$(basename "$f") has no copy of sdk_pins.sh's code" "" \
+        "$(grep -nE '^ *(release_ref|tree_branch|branch|sdk_flavour|sdk_pin_line|sdk_id_key|sdk_fresh) *\(\)|-v b=|is stale: it was built|is not a .* SDK id \(|has more than one .* line: keep one' "$f")"
 done
 
 if [ "$failed" = 0 ]; then echo "all passed"; else echo "some failed"; fi

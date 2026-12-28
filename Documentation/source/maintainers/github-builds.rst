@@ -481,6 +481,9 @@ still pins only while it is less than 30 days old or one of the two newest
 of its architecture and flavour, that is until RB-2.6 changes that pin once
 more: bump the plug-in repositories' Natron commit whenever RB-2.6 changes
 its SDK pins, otherwise their runs fail to download the SDK.
+A sparse checkout of that commit for these scripts takes
+``.github/workflows/sdk_pins.sh``, which ``linux_sdk.sh`` and
+``macos_sdk.sh`` source, with them and ``tools/sdk-pins.txt``.
 The script is only in Natron: the other repositories call it through the
 reusable workflows ``.github/workflows/weekly_key.yml`` (the build key and
 whether it is unchanged, recorded as the ``weekly-key`` artifact on every run;

@@ -94,60 +94,18 @@ arch_ok() {
     case $1 in x86_64|aarch64) ;; *) echo "linux_sdk.sh: ARCH is x86_64 or aarch64, not $1" >&2; exit 2 ;; esac
 }
 docker_arch() { case $1 in x86_64) echo amd64 ;; aarch64) echo arm64 ;; esac; }
-# release-ref.sh (only here: the jobs that check out this script alone, for the commands that don't
-# read the pins nor take the flavour from the branch, need neither it nor Global/Macros.h)
-release_ref() {
-    # shellcheck source=../../tools/jenkins/release-ref.sh disable=SC1091
-    . "$here/../../tools/jenkins/release-ref.sh"
-}
-# the branch of this checkout (SDK_BRANCH, else natron_sdk_branch)
-tree_branch() {
-    if [ -n "${SDK_BRANCH:-}" ]; then
-        [[ $SDK_BRANCH =~ ^RB-[0-9]+\.[0-9]+$ ]] || { echo "::error::linux_sdk.sh: SDK_BRANCH is a release branch, RB-X.Y, not $SDK_BRANCH" >&2; exit 2; }
-        echo "$SDK_BRANCH"; return
-    fi
-    release_ref
-    natron_sdk_branch "${GITHUB_BASE_REF:-${GITHUB_REF_NAME:-}}" "$here/../.." ||
-        { echo "::error::linux_sdk.sh: no branch for the SDK pins (not a release branch or tag, and no version in Global/Macros.h): set SDK_BRANCH" >&2; exit 1; }
-}
-# the branch of the pins: SDK_BRANCH, else this checkout's, unless the flavour is another branch's
-# (a qt6 SDK built on RB-2.6: the lines of RB-2.7, its first branch; a qt5 SDK on a newer branch:
-# RB-2.6's)
-branch() {
-    local b
-    b=$(tree_branch)
-    if [ -z "${SDK_BRANCH:-}" ] && [ "$(release_ref; natron_sdk_flavour "$b")" != "$FLAVOUR" ]; then
-        b=$(release_ref; natron_flavour_branch "$FLAVOUR")
-    fi
-    echo "$b"
-}
-
-# the flavour: qt5 (the only one before 2026-12-17, whose ids, tags and pin lines keep their
-# names) or qt6, whose suffix goes after "linux" in the platform field and the ids. Without
-# SDK_FLAVOUR, the flavour of the branch (natron_sdk_flavour: qt5 on RB-2.6, qt6 after it), so that
-# the workflows that use the pinned SDK are the same files on every branch; the commands that
-# don't depend on it take qt5 then, and need no release-ref.sh, as does a checkout without
-# release-ref.sh (the plug-in repositories' sparse checkouts).
-FLAVOUR=${SDK_FLAVOUR:-}
-if [ -z "$FLAVOUR" ]; then
-    case ${1:-} in
-        docker-arch|image) FLAVOUR=qt5 ;;
-        *)
-            if [ ! -f "$here/../../tools/jenkins/release-ref.sh" ]; then
-                FLAVOUR=qt5
-            else
-                fbranch=$(tree_branch)
-                FLAVOUR=$(release_ref; natron_sdk_flavour "$fbranch") ||
-                    { echo "::error::linux_sdk.sh: no SDK flavour for the branch $fbranch: set SDK_FLAVOUR" >&2; exit 1; }
-            fi ;;
-    esac
-fi
-case $FLAVOUR in
-    qt5) FTAG='' ;;
-    qt6) FTAG=-qt6 ;;
-    *) echo "::error::linux_sdk.sh: SDK_FLAVOUR is qt5 or qt6, not $FLAVOUR" >&2; exit 2 ;;
-esac
-export SDK_FLAVOUR=$FLAVOUR
+# the branch of the pins, the flavour, the pin lines and the id checks (sdk_pins.sh, shared with
+# macos_sdk.sh). The flavour: qt5 (the only one before 2026-12-17, whose ids, tags and pin lines
+# keep their names) or qt6, whose suffix goes after "linux" in the platform field and the ids.
+# Without SDK_FLAVOUR, the flavour of the branch, so that the workflows that use the pinned SDK are
+# the same files on every branch; the commands that don't depend on it take qt5 then, and need no
+# release-ref.sh, as does a checkout without release-ref.sh (the plug-in repositories' sparse
+# checkouts).
+# shellcheck disable=SC2034 # read by sdk_pins.sh
+SDK_SCRIPT=linux_sdk.sh SDK_ROOT=$here/../..
+# shellcheck source=sdk_pins.sh disable=SC1091
+. "$here/sdk_pins.sh"
+sdk_flavour "${1:-}" docker-arch image
 PREFIX=natron-sdk-linux$FTAG-
 
 cmd=${1:-}; shift || true
@@ -171,18 +129,12 @@ branch)
 pin|check)
     arch=${1:-}; arch_ok "$arch"
     if [ "$cmd" = pin ]; then
-        # (SDK_PINS: another pin file, for linux_sdk_test.sh). macos_sdk.sh parses the pins the
-        # same way (a copy, so that the plug-in repositories check out one script there):
-        # linux_sdk_test.sh compares the two.
+        # (SDK_PINS: another pin file, for linux_sdk_test.sh)
         any=${2:-}
         [ -z "$any" ] || [ "$any" = any ] || { echo "linux_sdk.sh pin: the second argument is any, not $any" >&2; exit 2; }
         b=$(branch)
         p=linux$FTAG-$arch
-        line=$(awk -v b="$b" -v p="$p" '$1 == b && $2 == p {print $3, $4}' "${SDK_PINS:-$here/../../tools/sdk-pins.txt}")
-        if [ "$(grep -c . <<< "$line")" -gt 1 ]; then
-            echo "::error::tools/sdk-pins.txt has more than one $b $p line: keep one ($doc)" >&2
-            exit 1
-        fi
+        line=$(sdk_pin_line "$b" "$p" "$doc")
         read -r id digest <<< "$line"
         if [ -z "${id:-}" ]; then
             echo "::error::tools/sdk-pins.txt pins no Linux $arch${FTAG:+ qt6} SDK for $b (a line \"$b $p <SDK id> <image digest>\"): run linux_sdk.yml (flavour $FLAVOUR) on this branch and commit the line it prints (the lines of a branch newer than RB-2.6: in a pull request on RB-2.6, $doc)" >&2
@@ -194,13 +146,11 @@ pin|check)
     else
         id=${2:-} digest='' what=given
     fi
-    [[ $id =~ ^$PREFIX$arch-([0-9a-f]{16})-[0-9]{8}-[0-9]+$ ]] ||
-        { echo "::error::$id is not a Linux $arch${FTAG:+ qt6} SDK id ($PREFIX$arch-<key>-<YYYYMMDD>-<run>)" >&2; exit 1; }
-    sdk_key=${BASH_REMATCH[1]}
+    sdk_key=$(sdk_id_key "$PREFIX" "$arch" "$id" "Linux $arch${FTAG:+ qt6}")
     key=$("$here/linux_sdk_hash.sh")
-    if [ "$sdk_key" != "$key" ] && [ "${any:-}" != any ]; then
-        echo "::error::the $what Linux $arch${FTAG:+ qt6} SDK $id is stale: it was built from the SDK definition $sdk_key, and this commit's is $key (tools/docker/natron-sdk-rockylinux, build-Linux-sdk.sh, ... changed). Run linux_sdk.yml (flavour $FLAVOUR) on this branch and commit the line it prints in tools/sdk-pins.txt ($doc)" >&2
-        exit 1
+    if [ "${any:-}" != any ]; then
+        sdk_fresh "$what" "Linux $arch${FTAG:+ qt6}" "$id" "$sdk_key" "$key" \
+            "tools/docker/natron-sdk-rockylinux, build-Linux-sdk.sh, ..." "linux_sdk.yml (flavour $FLAVOUR) on this branch" "$doc"
     fi
     if [ "$cmd" = pin ]; then echo "$id $digest"; fi
     ;;

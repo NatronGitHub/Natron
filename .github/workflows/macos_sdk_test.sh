@@ -121,10 +121,10 @@ check "download: after the last attempt, an error that names the 30-day expiry a
 check "where: an unreadable release (gh fails): the artifact, with a warning" "::warning::cannot read the macos-sdk release of o/r: looking for the SDK $id as an artifact of its run
 123456789" "$(SDK_RELEASE_ASSETS='' PATH=$tmp/bin:$PATH GITHUB_REPOSITORY=o/r "$script" where "$id" 2>&1)"
 
-# the plug-in repositories' jobs check out this script with sdk_release.sh (and tools/sdk-pins.txt)
-# only: the commands that don't need macos_sdk_definition.sh work without it
+# the plug-in repositories' jobs check out this script with sdk_pins.sh and sdk_release.sh (and
+# tools/sdk-pins.txt) only: the commands that don't need macos_sdk_definition.sh work without it
 mkdir -p "$tmp/sparse/.github/workflows"
-cp "$script" "$(dirname "$script")/sdk_release.sh" "$tmp/sparse/.github/workflows/"
+cp "$script" "$(dirname "$script")/sdk_pins.sh" "$(dirname "$script")/sdk_release.sh" "$tmp/sparse/.github/workflows/"
 sparse=$tmp/sparse/.github/workflows/macos_sdk.sh
 echo "RB-2.6 macos-arm64 $id $sum" > "$SDK_PINS"
 check "without macos_sdk_definition.sh: pin any" "$id $sum" "$("$sparse" pin arm64 any 2>&1)"
