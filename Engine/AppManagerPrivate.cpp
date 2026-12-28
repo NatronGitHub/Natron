@@ -295,7 +295,11 @@ AppManagerPrivate::~AppManagerPrivate()
         diskCachesInstanceFileToucherCond.notify_all();
         diskCachesInstanceFileToucher.join();
     }
-    
+    // the instance file may be in the folder of the test mode's caches, in testSettingsDir (AppManager::loadFromArgs()):
+    // closed first, so that the folder can be removed (on Windows, an open file can't be)
+    diskCachesInstanceFile.reset();
+    testSettingsDir.reset();
+
 
     for (std::size_t i = 0; i < commandLineArgsUtf8Original.size(); ++i) {
         free(commandLineArgsUtf8Original[i]);
