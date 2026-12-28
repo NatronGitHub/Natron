@@ -30,12 +30,14 @@
 #include <utility>
 
 #include <QCoreApplication>
+#include <QLocale>
 #include <QStringList>
 #include <QThread>
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
+#include "Engine/Curve.h"
 #include "Engine/Knob.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
@@ -131,18 +133,49 @@ isPluginValueKnob(const KnobIPtr& knob)
            !dynamic_cast<const KnobSeparator*>( knob.get() ) && !dynamic_cast<const KnobButton*>( knob.get() );
 }
 
-// The defaults of knob for the user: "1", "(0, 0)", the ID of the option of a menu
+// A double with all its digits, to compare values: the shortest text that reads back as the same double ("0.1")
 QString
-defaultsForUser(const KnobI& knob)
+exactNumber(double value)
+{
+    return QString::number(value, 'g', QLocale::FloatingPointShortest);
+}
+
+// A curve of a parametric knob for the user: its number of points (exact: its points with all their digits, to compare
+// curves)
+QString
+curveForUser(const CurvePtr& curve,
+             bool exact)
+{
+    const KeyFrameSet keys = curve ? curve->getKeyFrames_mt_safe() : KeyFrameSet();
+    if (!exact) {
+        return tr("a curve of %1 points").arg( static_cast<int>( keys.size() ) );
+    }
+    QStringList points;
+    for (const KeyFrame& key : keys) {
+        points.push_back( QString::fromUtf8("%1 %2 %3 %4 %5").arg( exactNumber( key.getTime() ), exactNumber( key.getValue() ),
+                                                                   exactNumber( key.getLeftDerivative() ), exactNumber( key.getRightDerivative() ),
+                                                                   QString::number( static_cast<int>( key.getInterpolation() ) ) ) );
+    }
+
+    return QString::fromUtf8("curve[") + points.join( QString::fromUtf8("; ") ) + QLatin1Char(']');
+}
+
+// The defaults of knob for the user: "1", "(0, 0)", the ID of the option of a menu (exact: a double with all its
+// digits, to compare values)
+QString
+defaultsForUser(const KnobI& knob,
+                bool exact = false)
 {
     QStringList values;
     for (int d = 0; d < knob.getDimension(); ++d) {
-        if ( const KnobChoice * choice = dynamic_cast<const KnobChoice * >(&knob) ) {
+        if ( const KnobParametric * parametric = dynamic_cast<const KnobParametric * >(&knob) ) {
+            values.push_back( curveForUser(parametric->getDefaultParametricCurve(d), exact) );
+        } else if ( const KnobChoice * choice = dynamic_cast<const KnobChoice * >(&knob) ) {
             const int index = choice->getDefaultValue(d);
             const std::vector<ChoiceOption> options = choice->getEntries_mt_safe();
             values.push_back( ( (index >= 0) && ( index < static_cast<int>( options.size() ) ) ) ? toQString(options[index].id) : QString::number(index) );
         } else if ( const Knob<double>* isDouble = dynamic_cast<const Knob<double>*>(&knob) ) {
-            values.push_back( QString::number( isDouble->getDefaultValue(d) ) );
+            values.push_back( exact ? exactNumber( isDouble->getDefaultValue(d) ) : QString::number( isDouble->getDefaultValue(d) ) );
         } else if ( const Knob<int>* isInt = dynamic_cast<const Knob<int>*>(&knob) ) {
             values.push_back( QString::number( isInt->getDefaultValue(d) ) );
         } else if ( const Knob<bool>* isBool = dynamic_cast<const Knob<bool>*>(&knob) ) {
@@ -153,6 +186,29 @@ defaultsForUser(const KnobI& knob)
     }
 
     return (values.size() == 1) ? values.front() : QLatin1Char('(') + values.join( QString::fromUtf8(", ") ) + QLatin1Char(')');
+}
+
+// Adds to report->defaultsChanged the line of the parameter name when its old and new states differ with all their
+// digits (exact, a curve by its points): shown as the user sees them (shown), or with all their digits when they look
+// the same (two values that differ past the sixth digit, two curves of as many points)
+void
+addDefaultChanged(const std::string& name,
+                  const QString& oldExact,
+                  const QString& newExact,
+                  QString oldShown,
+                  QString newShown,
+                  NodeUpgradeResult* report)
+{
+    if (oldExact == newExact) {
+        return;
+    }
+    if (oldShown == newShown) {
+        oldShown = oldExact;
+        newShown = newExact;
+    }
+    report->defaultsChanged.push_back( name + " (" +
+                                       tr("%1 in version %2, %3 in version %4").arg(oldShown).arg(report->oldMajor)
+                                       .arg(newShown).arg(report->newMajor).toStdString() + ')' );
 }
 
 // The knobs of node that other nodes may link to or read in expressions, by their path: the knobs of the node (their
@@ -545,13 +601,8 @@ compareParams(const Node& oldNode,
                   .arg( newKnob->getDimension() ).arg(report->newMajor).arg( knob->getDimension() ).arg(report->oldMajor);
         } else if ( atDefault && isPluginValueKnob(knob) && isPluginValueKnob(newKnob) ) {
             // left at its default, it gets the default of the new version
-            const QString oldDefault = defaultsForUser(*knob);
-            const QString newDefault = defaultsForUser(*newKnob);
-            if (oldDefault != newDefault) {
-                report->defaultsChanged.push_back( knob->getName() + " (" +
-                                                   tr("%1 in version %2, %3 in version %4").arg(oldDefault).arg(report->oldMajor)
-                                                   .arg(newDefault).arg(report->newMajor).toStdString() + ')' );
-            }
+            addDefaultChanged( knob->getName(), defaultsForUser(*knob, true), defaultsForUser(*newKnob, true),
+                               defaultsForUser(*knob), defaultsForUser(*newKnob), report );
         }
         if ( why.isEmpty() ) {
             continue;
@@ -619,13 +670,395 @@ takePlaceInGraph(const Node& oldNode,
     }
 }
 
-// Upgrades the PyPlug node to report->newMajor: not done, the PyPlug's script makes its nodes
+// Whether knob is a user parameter with a value (not a page, a group, a separator or a button)
+bool
+isUserValueKnob(const KnobIPtr& knob)
+{
+    return knob && knob->isUserKnob() &&
+           !dynamic_cast<const KnobPage*>( knob.get() ) && !dynamic_cast<const KnobGroup*>( knob.get() ) &&
+           !dynamic_cast<const KnobSeparator*>( knob.get() ) && !dynamic_cast<const KnobButton*>( knob.get() );
+}
+
+// Whether knob is at its default: no value set, no animation, no expression and no link
+bool
+isAtDefault(const KnobI& knob)
+{
+    if ( knob.hasModifications() ) {
+        return false;
+    }
+    for (int d = 0; d < knob.getDimension(); ++d) {
+        if ( knob.isAnimated(d) || !knob.getExpression(d).empty() || knob.getMaster(d).second ) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// The knob of newNode that stands for knob, a knob of oldNode or of a node inside it (which are destroyed): the knob of
+// the same name of newNode, or of its node of the same path (null if it has none); knob itself if it is of another node
+KnobIPtr
+knobOfNewNode(const KnobIPtr& knob,
+              const Node& oldNode,
+              const NodePtr& newNode)
+{
+    const NodePtr owner = ownerNode(*knob);
+    if ( !isOrIsInside(owner, oldNode) ) {
+        return knob;
+    }
+    std::string path = knob->getName();
+    if ( const TrackMarker * marker = dynamic_cast<const TrackMarker * >( knob->getHolder() ) ) {
+        path = marker->getScriptName_mt_safe() + '.' + path;
+    }
+    if (owner.get() == &oldNode) {
+        return findLinkableKnob(*newNode, path);
+    }
+    // the path of owner inside oldNode
+    const std::string prefix = oldNode.getFullyQualifiedName() + '.';
+    const std::string ownerName = owner->getFullyQualifiedName();
+    const NodeCollectionPtr group = std::dynamic_pointer_cast<NodeCollection>( newNode->getEffectInstance() );
+    if ( !group || (ownerName.compare(0, prefix.size(), prefix) != 0) ) {
+        return KnobIPtr();
+    }
+    const NodePtr newOwner = group->getNodeByFullySpecifiedName( ownerName.substr( prefix.size() ) );
+
+    return newOwner ? findLinkableKnob(*newOwner, path) : KnobIPtr();
+}
+
+// Whether knob is one of the parameters that Natron makes for every node, with a value that the user may set (Disable,
+// Hide inputs, Lifetime...): not a callback, which a PyPlug's script sets
+bool
+isNodeSettingKnob(const KnobIPtr& knob)
+{
+    static const char* const callbacks[] = {
+        "onParamChanged", "onInputChanged", "afterNodeCreated", "beforeNodeRemoval", "beforeFrameRender", "beforeRender",
+        "afterFrameRender", "afterRender"
+    };
+    if ( !knob || knob->isUserKnob() || knob->isDeclaredByPlugin() || !knob->getIsPersistent() ||
+         dynamic_cast<const KnobPage * >( knob.get() ) || dynamic_cast<const KnobGroup * >( knob.get() ) ||
+         dynamic_cast<const KnobSeparator * >( knob.get() ) || dynamic_cast<const KnobButton * >( knob.get() ) ) {
+        return false;
+    }
+    for (const char * callback : callbacks) {
+        if (knob->getName() == callback) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// The value of dimension d of knob for the user, as defaultsForUser() writes a default (exact: a double with all its
+// digits, to compare values)
+QString
+valueForUser(const KnobIPtr& knob,
+             int d,
+             bool exact)
+{
+    if ( KnobParametric * parametric = dynamic_cast<KnobParametric * >( knob.get() ) ) {
+        // its curve, not getValue() (a KnobParametric is a Knob<double>)
+        return curveForUser(parametric->getParametricCurve(d), exact);
+    } else if ( KnobChoice * choice = dynamic_cast<KnobChoice * >( knob.get() ) ) {
+        const int index = choice->getValue(d);
+        const std::vector<ChoiceOption> options = choice->getEntries_mt_safe();
+
+        return ( (index >= 0) && ( index < static_cast<int>( options.size() ) ) ) ? toQString(options[index].id) : QString::number(index);
+    } else if ( Knob<double>* isDouble = dynamic_cast<Knob<double>*>( knob.get() ) ) {
+        return exact ? exactNumber( isDouble->getValue(d) ) : QString::number( isDouble->getValue(d) );
+    } else if ( Knob<int>* isInt = dynamic_cast<Knob<int>*>( knob.get() ) ) {
+        return QString::number( isInt->getValue(d) );
+    } else if ( Knob<bool>* isBool = dynamic_cast<Knob<bool>*>( knob.get() ) ) {
+        return isBool->getValue(d) ? QString::fromUtf8("on") : QString::fromUtf8("off");
+    } else if ( Knob<std::string>* isString = dynamic_cast<Knob<std::string>*>( knob.get() ) ) {
+        return QLatin1Char('"') + toQString( isString->getValue(d) ) + QLatin1Char('"');
+    }
+
+    return QString();
+}
+
+// The name of knob for the user, from node if it is a knob of node or of a node inside it ("thisNode.blur.size"),
+// so that a knob of the old node and the same knob of another instance of its PyPlug have the same name
+std::string
+knobFromNode(const KnobI& knob,
+             const Node& node)
+{
+    const NodePtr owner = ownerNode(knob);
+    if ( !isOrIsInside(owner, node) ) {
+        return knobForUser(knob);
+    }
+    const std::string prefix = node.getFullyQualifiedName();
+    const std::string full = knobForUser(knob);
+
+    return "thisNode" + full.substr( prefix.size() );
+}
+
+// What the user sees of knob of node, a parameter of a PyPlug node, in each dimension: its value, its expression or its
+// link ("1", "(0, expression 1+1)", "link to thisNode.blur.size"); for an alias, the expressions and links of the
+// parameter it is an alias of. exact: the values with all their digits, to compare them.
+QString
+stateForUser(const KnobIPtr& knob,
+             const Node& node,
+             bool exact)
+{
+    const KnobIPtr source = knob->getAliasMaster() ? knob->getAliasMaster() : knob;
+    QStringList values;
+    for (int d = 0; d < knob->getDimension(); ++d) {
+        const std::string expression = source->getExpression(d);
+        const KnobIPtr master = source->getMaster(d).second;
+        if ( !expression.empty() ) {
+            values.push_back( tr("expression %1").arg( toQString(expression) ) );
+        } else if (master) {
+            values.push_back( tr("link to %1").arg( toQString( knobFromNode(*master, node) ) ) );
+        } else {
+            values.push_back( valueForUser(knob, d, exact) );
+        }
+    }
+
+    return (values.size() == 1) ? values.front() : QLatin1Char('(') + values.join( QString::fromUtf8(", ") ) + QLatin1Char(')');
+}
+
+// Whether knob of the old PyPlug node, node, is as the old version made it, as left by the user: the same values,
+// expressions and links as the knob of the same name of probe, a new node of the old version, if there is one;
+// else at its default, which is not what the script made when it set another value (as an exported PyPlug does for an
+// alias, whose default is that of the parameter it is an alias of): it then keeps its value. A knob that follows the
+// parameter it is an alias of keeps it too, and so does an animated knob.
+bool
+isAsTheOldVersionMadeIt(const KnobIPtr& knob,
+                        const Node& node,
+                        const NodePtr& probe)
+{
+    const KnobIPtr source = knob->getAliasMaster() ? knob->getAliasMaster() : knob;
+    for (int d = 0; d < source->getDimension(); ++d) {
+        if ( source->isAnimated(d) ) {
+            return false;
+        }
+    }
+    // a value that valueForUser() can't show can't be compared
+    bool comparable = true;
+    for (int d = 0; d < knob->getDimension(); ++d) {
+        comparable = comparable && !valueForUser(knob, d, true).isEmpty();
+    }
+    const KnobIPtr probeKnob = (probe && comparable) ? probe->getKnobByName( knob->getName() ) : KnobIPtr();
+    if ( probeKnob && ( probeKnob->typeName() == knob->typeName() ) && ( probeKnob->getDimension() == knob->getDimension() ) ) {
+        return stateForUser(knob, node, true) == stateForUser(probeKnob, *probe, true);
+    }
+
+    return !knob->getAliasMaster() && isAtDefault(*knob);
+}
+
+// A node of oldMajor, the version of node, a PyPlug, out of the project, to compare node with: null if that version
+// isn't installed any more, or if it is but its node couldn't be made (*failed)
+NodePtr
+probeOfOldVersion(const NodePtr& node,
+                  int oldMajor,
+                  bool* failed)
+{
+    *failed = false;
+    Plugin* plugin = 0;
+    try {
+        plugin = appPTR->getPluginBinary(toQString( node->getPluginID() ), oldMajor, -1, false);
+    } catch (const std::exception&) {
+    }
+    if ( !plugin || (plugin->getMajorVersion() != oldMajor) || !plugin->isActivated() ) {
+        return NodePtr();
+    }
+    // (silent: an error of its script is printed, AppInstance::createNodeFromPythonModule())
+    const NodePtr probe = createNode(node, oldMajor, NodeSerializationPtr(), true);
+    if ( !probe || (probe->getMajorVersion() != oldMajor) ) {
+        if (probe) {
+            probe->destroyNode(true, false);
+        }
+        *failed = true;
+
+        return NodePtr();
+    }
+
+    return probe;
+}
+
+// Calls upgradeInstance(app, group, fromVersion, old) of the module of the PyPlug of newNode, if it defines it (the
+// PyPlug imports its Ext file's functions): group is newNode, old is oldNode, still readable. Its error, if any, goes
+// to report->upgradeInstanceError.
 void
-upgradePyPlug(const NodePtr& /*node*/,
+callUpgradeInstance(const Node& oldNode,
+                    const Node& newNode,
+                    NodeUpgradeResult* report)
+{
+    Plugin* plugin = 0;
+    try {
+        plugin = appPTR->getPluginBinary(QString::fromUtf8( newNode.getPluginID().c_str() ), report->newMajor, -1, false);
+    } catch (const std::exception&) {
+    }
+    if (!plugin) {
+        return;
+    }
+    QString moduleName, modulePath;
+    plugin->getPythonModuleNameAndPath(&moduleName, &modulePath);
+    const std::string app = newNode.getApp()->getAppIDString();
+    const std::string script = "import sys\n"
+                               "_natronUpgradeInstance = getattr(sys.modules.get(" +
+                               NATRON_PYTHON_NAMESPACE::pythonStringLiteral(moduleName).toStdString() + "), 'upgradeInstance', None)\n"
+                                                                             "try:\n"
+                                                                             "    if callable(_natronUpgradeInstance):\n"
+                                                                             "        _natronUpgradeInstance(" + app + ", " + app + '.' + newNode.getFullyQualifiedName() + ", " +
+                               std::to_string(report->oldMajor) + ", " + app + '.' + oldNode.getFullyQualifiedName() + ")\n"
+                                                                             "finally:\n"
+                                                                             "    del _natronUpgradeInstance\n";
+    std::string error;
+    if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, 0) ) {
+        report->upgradeInstanceError = error;
+    }
+}
+
+// Upgrades node, a PyPlug, to newMajor (report): the installed script of the new version makes the new node and the
+// nodes inside it, which keep the values of that version; the new node gets the label of the old one, and the values,
+// expressions and links of the user parameters of the old one that the new version has (with the same type and
+// dimensions), and of the parameters that Natron makes for every node (Disable...), except those that are as the old
+// version made them, which keep what the new version makes (as a parameter at its default gets the new default in
+// upgrade()). The node's callbacks are those that the script set. upgradeInstance() of the new version is then called,
+// while the old node can still be read.
+void
+upgradePyPlug(const NodePtr& node,
               NodeUpgradeResult* report)
 {
-    report->reason = tr("it is a PyPlug, whose version is the PyPlug's: create it again from the PyPlug");
-}
+    const NodePtr newNode = createNode(node, report->newMajor, NodeSerializationPtr(), false);
+    if ( !newNode || (newNode->getMajorVersion() != report->newMajor) ) {
+        if (newNode) {
+            newNode->destroyNode(true, false);
+        }
+        report->reason = tr("version %1 can't be created").arg(report->newMajor);
+
+        return;
+    }
+    // what the old version makes, to tell what the user changed
+    ProbeNode probe( probeOfOldVersion(node, report->oldMajor, &report->oldVersionNotCompared) );
+
+    // the user parameters of the old node and the settings of every node, those that the new version has with the same
+    // type and dimensions
+    std::vector<std::pair<KnobIPtr, KnobIPtr> > carried;
+    for (const KnobIPtr& knob : node->getKnobs()) {
+        const bool isSetting = isNodeSettingKnob(knob);
+        if ( !isUserValueKnob(knob) && !isSetting ) {
+            continue;
+        }
+        const KnobIPtr newKnob = newNode->getKnobByName( knob->getName() );
+        QString why;
+        if ( isSetting ? !isNodeSettingKnob(newKnob) : !isUserValueKnob(newKnob) ) {
+            why = tr("not in version %1").arg(report->newMajor);
+        } else if ( newKnob->typeName() != knob->typeName() ) {
+            why = tr("type %1 in version %2, %3 in version %4")
+                  .arg( toQString( newKnob->typeName() ) ).arg(report->newMajor)
+                  .arg( toQString( knob->typeName() ) ).arg(report->oldMajor);
+        } else if ( newKnob->getDimension() != knob->getDimension() ) {
+            why = tr("%1 dimensions in version %2, %3 in version %4")
+                  .arg( newKnob->getDimension() ).arg(report->newMajor).arg( knob->getDimension() ).arg(report->oldMajor);
+        }
+        if ( why.isEmpty() ) {
+            carried.push_back( std::make_pair(knob, newKnob) );
+            continue;
+        }
+        if ( isAsTheOldVersionMadeIt( knob, *node, probe.get() ) ) {
+            if (isSetting) {
+                continue; // (e.g. the channels of an input that the new version doesn't have)
+            }
+            why += tr(", at its default");
+        }
+        report->paramsNotCarriedOver.push_back( knob->getName() + " (" + why.toStdString() + ')' );
+    }
+    for (const KnobIPtr& knob : newNode->getKnobs()) {
+        if ( isUserValueKnob(knob) && !node->getKnobByName( knob->getName() ) ) {
+            report->newParams.push_back( knob->getName() );
+        }
+    }
+    // Their values, animations, expressions and links, copied from the old node, which still exists (a PyPlug's
+    // serialization saves its user parameters whole, and loading it would recreate them over those of the script).
+    // A parameter that a script made an alias of a parameter of an inner node is copied through that parameter.
+    std::set<std::string> keptAsMade; // the parameters that keep what the new version makes
+    for (const std::pair<KnobIPtr, KnobIPtr>& knobs : carried) {
+        const KnobIPtr from = knobs.first->getAliasMaster() ? knobs.first->getAliasMaster() : knobs.first;
+        const KnobIPtr to = knobs.second->getAliasMaster() ? knobs.second->getAliasMaster() : knobs.second;
+        if ( (from->typeName() != to->typeName()) || (from->getDimension() != to->getDimension()) ) {
+            report->paramsNotCarriedOver.push_back( knobs.first->getName() + " (" +
+                                                    tr("an alias of another parameter").toStdString() + ')' );
+            continue;
+        }
+        if ( isAsTheOldVersionMadeIt( knobs.first, *node, probe.get() ) ) {
+            // what the new version makes, as for a parameter at its default in upgrade()
+            keptAsMade.insert( knobs.first->getName() );
+            const KnobIPtr probeKnob = probe.get() ? probe.get()->getKnobByName( knobs.first->getName() ) : KnobIPtr();
+            if ( !isNodeSettingKnob(knobs.first) ) {
+                addDefaultChanged( knobs.first->getName(),
+                                   probeKnob ? stateForUser(probeKnob, *probe.get(), true) : defaultsForUser(*knobs.first, true),
+                                   stateForUser(knobs.second, *newNode, true),
+                                   probeKnob ? stateForUser(probeKnob, *probe.get(), false) : defaultsForUser(*knobs.first),
+                                   stateForUser(knobs.second, *newNode, false), report );
+            }
+            continue;
+        }
+        // Without the old version to compare with, an expression or link that the new version's script set wins over
+        // the old one, which the script of the old version may have set
+        bool newHasLinks = false;
+        for (int d = 0; d < to->getDimension(); ++d) {
+            newHasLinks = newHasLinks || !to->getExpression(d).empty() || to->getMaster(d).second;
+        }
+        if ( !probe.get() && newHasLinks && ( stateForUser(knobs.first, *node, true) != stateForUser(knobs.second, *newNode, true) ) ) {
+            keptAsMade.insert( knobs.first->getName() );
+            report->linksNotRestored.push_back( knobForUser(*knobs.first) + ": " +
+                                                tr("%1 isn't carried over: version %2 sets %3")
+                                                .arg( stateForUser(knobs.first, *node, false) ).arg(report->newMajor)
+                                                .arg( stateForUser(knobs.second, *newNode, false) ).toStdString() );
+            continue;
+        }
+        to->cloneAndUpdateGui( from.get() );
+        for (int d = 0; d < from->getDimension(); ++d) {
+            const std::pair<int, KnobIPtr> master = from->getMaster(d);
+            if (!master.second) {
+                continue;
+            }
+            // a link to the old node, or to a node inside it, which are destroyed: to the same knob of the new node
+            const KnobIPtr newMaster = knobOfNewNode(master.second, *node, newNode);
+            const bool linked = newMaster && ( newMaster->typeName() == to->typeName() ) &&
+                                ( master.first < newMaster->getDimension() ) && to->slaveTo(d, newMaster, master.first);
+            // (checkOwnLinks() below reports those of the user parameters themselves)
+            if ( !linked && (from != knobs.first) ) {
+                report->linksNotRestored.push_back( knobForUser(*from) + ": " +
+                                                    tr("its link to %1 isn't restored").arg( toQString( knobForUser(*master.second) ) ).toStdString() );
+            }
+        }
+    }
+    probe.destroy();
+    const std::string oldName = node->getScriptName();
+    // the links and expressions to check once the new node has the old one's name: not those of the parameters that
+    // keep what the new version makes, listed above
+    std::vector<OwnLink> ownLinks;
+    for (const OwnLink& link : ownLinksOf(*node)) {
+        if ( !keptAsMade.count(link.path) ) {
+            ownLinks.push_back(link);
+        }
+    }
+
+    takePlaceInGraph(*node, newNode, report);
+    // (the new node was named after its version, and Natron gave it that name as label)
+    newNode->setLabel( node->getLabel() );
+    callUpgradeInstance(*node, *newNode, report);
+    // as upgrade() does below
+    const std::vector<Dependent> dependents = dependentsOf(*node, *newNode);
+    unlinkDependents(dependents, *node);
+    node->destroyNode(false, false);
+    try {
+        newNode->setScriptName(oldName);
+    } catch (const std::exception& e) {
+        report->linksNotRestored.push_back( tr("the node is named %1: %2").arg( toQString( newNode->getScriptName() ) )
+                                            .arg( toQString( e.what() ) ).toStdString() );
+    }
+    checkOwnLinks(ownLinks, *newNode, report);
+    relinkDependents(dependents, *newNode, report);
+    report->upgraded = true;
+    report->node = newNode;
+    if ( const AppInstancePtr app = newNode->getApp() ) {
+        app->triggerAutoSave();
+    }
+} // upgradePyPlug
 
 // Upgrades node, which can be upgraded, to report->newMajor
 void
@@ -756,6 +1189,7 @@ upgradeNodeToLatestMajor(const NodePtr& node)
     report.pluginID = ( embedded ? embedded : node )->getPluginID();
     report.oldMajor = ( embedded ? embedded : node )->getMajorVersion();
     report.newMajor = latestMajor(report.pluginID);
+    report.isPyPlug = node->isPyPlug();
     if (report.newMajor <= report.oldMajor) {
         // the latest version, or a plug-in that is no longer installed
         report.newMajor = report.oldMajor;
@@ -810,6 +1244,16 @@ describeNodeUpgrade(const NodeUpgradeResult& report)
     appendList(tr("Defaults changed"), report.defaultsChanged);
     appendList(tr("Links and expressions not restored"), report.linksNotRestored);
     appendList(tr("Inputs not reconnected"), report.inputsNotReconnected);
+    if ( report.upgraded && report.isPyPlug ) {
+        text += QString::fromUtf8("\n    ") + tr("The nodes inside it are those of version %1, with its values").arg(report.newMajor);
+    }
+    if (report.oldVersionNotCompared) {
+        text += QString::fromUtf8("\n    ") + tr("Version %1 couldn't make a node to compare with (its error is in the error log): the parameters that its "
+                                                 "script set keep their values").arg(report.oldMajor);
+    }
+    if ( !report.upgradeInstanceError.empty() ) {
+        text += QString::fromUtf8("\n    ") + tr("Error in upgradeInstance(): %1").arg( QString::fromUtf8( report.upgradeInstanceError.c_str() ).trimmed() );
+    }
 
     return text;
 }

@@ -113,8 +113,8 @@ Member functions description
 
     :rtype: :class:`str`
 
-    Why the node was not upgraded, e.g. because it is a PyPlug; empty if it was, or if it already had the latest
-    version.
+    Why the node was not upgraded, e.g. because it is a node inside a PyPlug; empty if it was, or if it already had
+    the latest version.
 
 .. method:: NatronEngine.NodeUpgradeReport.isUpgraded()
 

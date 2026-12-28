@@ -45,6 +45,10 @@
 // The other parameters get the defaults of the new version. The links and expressions of other nodes that read the
 // old node's parameters read the new node's. The old node is then destroyed. Nothing is recorded for undo, and a node
 // is not upgraded while an undo group is open.
+// A PyPlug node (#2994) is made by the installed script of the new version, with the nodes inside it of that version,
+// and gets the values, expressions and links of the user parameters of the old one; the new version's
+// upgradeInstance(app, group, fromVersion, old), if its module defines it, then reads the old node to set the new
+// one (e.g. a renamed or split parameter).
 
 NATRON_NAMESPACE_ENTER
 
@@ -72,23 +76,29 @@ struct NodeUpgradeResult
     std::vector<std::string> linksNotRestored;
     // The inputs of the old node that the new one lacks, with their nodes ("Extra (Blur1)")
     std::vector<std::string> inputsNotReconnected;
+    bool isPyPlug = false; // the node of a PyPlug: the nodes inside the new node are those of the new version
+    // the error of upgradeInstance(app, group, fromVersion, old), which a PyPlug's new version may define (empty: none)
+    std::string upgradeInstanceError;
+    // a PyPlug whose old version is installed but couldn't make a node to compare with (its error is printed): the
+    // parameters that its script set keep their values
+    bool oldVersionNotCompared = false;
     NodeWPtr node; // the node now: the new one if it was upgraded, else the node itself
 };
 
 /**
  * @brief Upgrades node to the latest major version of its plug-in (see the top of this file), on the main thread.
- * Nothing changes if node already has the latest major, or if it can't be upgraded: a PyPlug (it is the PyPlug's
- * version), a node inside a PyPlug or inside a node whose graph the user doesn't edit (they belong to it), a
- * Read (Write) node, whose decoder (encoder) the Decoder (Encoder) menu chooses, a multi-instance tracker of Natron
- * 2.0, a node out of the project, a node whose latest major isn't installed or can't be created here
- * (Plugin::isOffered()), or any node while an undo group is open. The report says which.
+ * Nothing changes if node already has the latest major, or if it can't be upgraded: a node inside a PyPlug or inside
+ * a node whose graph the user doesn't edit (they belong to it), a Read (Write) node, whose decoder (encoder) the
+ * Decoder (Encoder) menu chooses, a multi-instance tracker of Natron 2.0, a node out of the project, a node whose
+ * latest major isn't installed or can't be created here (Plugin::isOffered()), or any node while an undo group is
+ * open. The report says which.
  **/
 NodeUpgradeResult upgradeNodeToLatestMajor(const NodePtr& node);
 
 /**
  * @brief Upgrades the nodes of group, and of the Groups in it, whose plug-in has a later major installed, in the order
- * of the nodes (upgradeNodeToLatestMajor()); the PyPlugs and the Read (Write) nodes whose PyPlug (decoder, encoder)
- * has a later version are reported as not upgraded, and the nodes inside a PyPlug are not listed. One report per such
+ * of the nodes (upgradeNodeToLatestMajor()), the PyPlugs included; the Read (Write) nodes whose decoder (encoder) has
+ * a later version are reported as not upgraded, and the nodes inside a PyPlug are not listed. One report per such
  * node; empty if there are none.
  **/
 std::list<NodeUpgradeResult> upgradeNodesToLatestMajors(const NodeCollectionPtr& group);

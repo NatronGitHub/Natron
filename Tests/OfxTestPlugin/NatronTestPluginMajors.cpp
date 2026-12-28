@@ -21,8 +21,8 @@
 // the major it was created with when its project loads, as Transform 1 or CornerPin 1 of openfx-misc do, the GUI lists
 // the nodes of an older major than the latest one, and a node can be upgraded to the latest one. The two majors
 // differ as two majors of a plug-in may: each has a parameter that the other lacks, a parameter changes its type,
-// another its dimensions, another its default, and the inputs after Source differ (Extra and Spare in major 1, Other
-// in major 2).
+// another its dimensions, another its default, another its default past its sixth digit, and the inputs after Source
+// differ (Extra and Spare in major 1, Other in major 2).
 // net.natron.test.MajorsNotOffered: the same majors, but its major 2 renders only with the GPU API that Natron doesn't
 // build on this OS (CUDA on macOS, Metal on the others), so that Natron never offers it (Plugin::isOffered()).
 
@@ -120,6 +120,8 @@ majorsMain(const char* action,
         } defs[] = {
             { "shared", kOfxParamTypeDouble, true, true },
             { "changedDefault", kOfxParamTypeDouble, true, true },
+            // a double whose default changes past its sixth digit: 0.5 in major 1, 0.5000000001 in major 2
+            { "slightlyChangedDefault", kOfxParamTypeDouble, true, true },
             { "onlyInMajor1", kOfxParamTypeDouble, true, false },
             { "newInMajor2", kOfxParamTypeBoolean, false, true },
             // an integer in major 1, a double in major 2
@@ -137,6 +139,8 @@ majorsMain(const char* action,
             }
             if (std::strcmp(def.name, "changedDefault") == 0) {
                 gPropSuite->propSetDouble(props, kOfxParamPropDefault, 0, Major);
+            } else if (std::strcmp(def.name, "slightlyChangedDefault") == 0) {
+                gPropSuite->propSetDouble(props, kOfxParamPropDefault, 0, (Major == 1) ? 0.5 : 0.5000000001);
             }
         }
 

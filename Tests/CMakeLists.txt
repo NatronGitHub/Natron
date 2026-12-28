@@ -178,6 +178,7 @@ set(Tests_SOURCES
     PyPlugRegisterAgain_Test.cpp
     PyPlugSavedVersion_Test.cpp
     PyPlugToolset_Test.cpp
+    PyPlugUpgrade_Test.cpp
     PyExprUtilsNoise_Test.cpp
     PyParamDefault_Test.cpp
     PyParamReadAsOne_Test.cpp

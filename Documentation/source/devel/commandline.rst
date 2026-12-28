@@ -178,10 +178,11 @@ General options
    dimensions. A parameter left at its default gets the default of the new version. For each
    node, the report lists the parameters that were not carried over, the new parameters (left
    at their defaults), the parameters whose defaults changed, with both defaults, and the links,
-   expressions and inputs that could not be restored. PyPlugs, Read and Write nodes (choose
-   their decoder or encoder again in their *Decoder* or *Encoder* menu to get the latest
-   version), and the multi-instance trackers of Natron 2.0 are listed with the reason, and not
-   upgraded; the nodes inside a PyPlug are the PyPlug's, and are not listed. The project file
+   expressions and inputs that could not be restored. PyPlugs are upgraded to the latest
+   installed version of the PyPlug. Read and Write nodes (choose their decoder or encoder again
+   in their *Decoder* or *Encoder* menu to get the latest version) and the multi-instance
+   trackers of Natron 2.0 are listed with the reason, and not upgraded; the nodes inside a
+   PyPlug are the PyPlug's, and are not listed. The project file
    that was loaded is not changed. This option needs NatronRenderer (or Natron in background
    mode), without :option:`-t`, and without the render options (:option:`-w`, :option:`-i`,
    :option:`-o`, :option:`--proxy-file`, :option:`--render-scale`, :option:`-s`, a frame range):

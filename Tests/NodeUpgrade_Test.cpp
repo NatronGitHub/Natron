@@ -198,8 +198,9 @@ TEST(NodeUpgrade, UpgradesParamsLinksAndConnections)
     newShared->setValueAtTime(11, 8., ViewSpec::all(), 0);
     EXPECT_EQ( 16., linkerExpression->getValueAtTime(11, 0) );
     EXPECT_TRUE( result.linksNotRestored.empty() ) << join(result.linksNotRestored);
-    // changedDefault has an expression: it is not at its default
-    EXPECT_TRUE( result.defaultsChanged.empty() ) << join(result.defaultsChanged);
+    // changedDefault has an expression: it is not at its default; slightlyChangedDefault is, and its defaults differ
+    // past their sixth digit, so they are given with all their digits
+    EXPECT_EQ( (std::vector<std::string> { "slightlyChangedDefault (0.5 in version 1, 0.5000000001 in version 2)" }), result.defaultsChanged );
 
     // the report: the parameters not carried over (at their defaults or not), the new one
     EXPECT_EQ( 3U, result.paramsNotCarriedOver.size() ) << join(result.paramsNotCarriedOver);
@@ -210,6 +211,7 @@ TEST(NodeUpgrade, UpgradesParamsLinksAndConnections)
     EXPECT_EQ( "old (Majors, net.natron.test.Majors): upgraded from version 1 to version 2.\n"
                "    Parameters not carried over: onlyInMajor1 (not in version 2); typeChanged (type Double in version 2, Int in version 1); dimensionsChanged (2 dimensions in version 2, 1 in version 1, at its default)\n"
                "    New parameters, at their defaults: newInMajor2\n"
+               "    Defaults changed: slightlyChangedDefault (0.5 in version 1, 0.5000000001 in version 2)\n"
                "    Inputs not reconnected: Spare (src)",
                describeNodeUpgrade(result).toStdString() );
     EXPECT_TRUE( project->getNodesWithNewerMajors().empty() );
@@ -261,7 +263,11 @@ TEST(NodeUpgrade, AllNodesInGroups)
     std::sort( names.begin(), names.end() );
     EXPECT_EQ( (std::vector<std::string> { "group.inner", "top" }), names );
     // left at its default, changedDefault gets that of major 2, which the report gives with that of major 1
-    EXPECT_EQ( (std::vector<std::string> { "changedDefault (1 in version 1, 2 in version 2)" }), results.front().defaultsChanged );
+    const std::vector<std::string> expectedDefaults = {
+        "changedDefault (1 in version 1, 2 in version 2)",
+        "slightlyChangedDefault (0.5 in version 1, 0.5000000001 in version 2)"
+    };
+    EXPECT_EQ(expectedDefaults, results.front().defaultsChanged);
     EXPECT_NE( std::string::npos, describeNodeUpgrade( results.front() ).toStdString().find("\n    Defaults changed: changedDefault (1 in version 1, 2 in version 2)") )
             << describeNodeUpgrade( results.front() ).toStdString();
     const NodePtr inner = collection->getNodeByName("inner");
@@ -380,7 +386,8 @@ TEST(NodeUpgrade, PythonAPI)
         "assert report.getReason() == ''\n"
         "assert report.getNewParams() == ['newInMajor2'], report.getNewParams()\n"
         "assert 'onlyInMajor1 (not in version 2, at its default)' in report.getParamsNotCarriedOver(), report.getParamsNotCarriedOver()\n"
-        "assert report.getDefaultsChanged() == ['changedDefault (1 in version 1, 2 in version 2)'], report.getDefaultsChanged()\n"
+        "assert report.getDefaultsChanged() == ['changedDefault (1 in version 1, 2 in version 2)',\n"
+        "                                     'slightlyChangedDefault (0.5 in version 1, 0.5000000001 in version 2)'], report.getDefaultsChanged()\n"
         "assert report.getLinksNotRestored() == []\n"
         "assert report.getInputsNotReconnected() == []\n"
         "new = report.getNode()\n"
@@ -448,10 +455,11 @@ TEST(NodeUpgrade, ReportsOwnLinksAndExpressionsNotRestored)
     EXPECT_EQ( "thisNode.onlyInMajor1.get() * 2", doubleKnob(upgraded, "shared")->getExpression(0) );
 }
 
-// A node that can't be upgraded is left as it is, with the reason: a PyPlug (the PyPlug's script makes its nodes,
-// which are not listed), a node inside a PyPlug, a node whose latest major isn't offered on this computer, and any node
-// while an undo group is open. (Read and Write nodes: RefusesReadAndWriteNodes below. The multi-instance trackers of
-// Natron 2.0 are TrackerPM 1, which has no later major, so that refusal can't be reached with the installed plug-ins.)
+// A node that can't be upgraded is left as it is, with the reason: a node inside a PyPlug (the PyPlug's script makes
+// its nodes, which are not listed; the PyPlug itself is upgraded), a node whose latest major isn't offered on this
+// computer, and any node while an undo group is open. (Read and Write nodes: RefusesReadAndWriteNodes below. The
+// multi-instance trackers of Natron 2.0 are TrackerPM 1, which has no later major, so that refusal can't be reached
+// with the installed plug-ins.)
 TEST(NodeUpgrade, RefusesWhatItCantUpgrade)
 {
     if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors, kNatronTestPluginMajorsNotOffered }) ) {
@@ -530,17 +538,20 @@ TEST(NodeUpgrade, RefusesWhatItCantUpgrade)
     }
     ASSERT_TRUE( inner && (inner->getMajorVersion() == 1) );
 
-    const std::list<NodeUpgradeResult> results = upgradeNodesToLatestMajors(project);
-    ASSERT_EQ( 1U, results.size() );
-    EXPECT_EQ( "pyplug", results.front().nodeName );
-    EXPECT_FALSE( results.front().upgraded );
-    EXPECT_EQ( "it is a PyPlug, whose version is the PyPlug's: create it again from the PyPlug", results.front().reason.toStdString() );
-    EXPECT_EQ( pyPlug, project->getNodeByName("pyplug") );
     const NodeUpgradeResult innerResult = upgradeNodeToLatestMajor(inner);
     EXPECT_FALSE(innerResult.upgraded);
     EXPECT_EQ( "it is one of the nodes of a PyPlug or of another node, which made it", innerResult.reason.toStdString() );
     EXPECT_TRUE( inner->isActivated() );
     EXPECT_EQ( 1, inner->getMajorVersion() );
+    // the PyPlug itself is upgraded to version 2 of its script (PyPlugUpgrade_Test.cpp), and the node inside it, which
+    // that script makes, is not listed
+    const std::list<NodeUpgradeResult> results = upgradeNodesToLatestMajors(project);
+    ASSERT_EQ( 1U, results.size() );
+    EXPECT_EQ( "pyplug", results.front().nodeName );
+    EXPECT_TRUE( results.front().upgraded ) << results.front().reason.toStdString();
+    const NodePtr upgradedPyPlug = project->getNodeByName("pyplug");
+    ASSERT_TRUE( upgradedPyPlug && (upgradedPyPlug != pyPlug) );
+    EXPECT_EQ( 2, upgradedPyPlug->getMajorVersion() );
 }
 
 // A Read or Write node whose decoder or encoder has a later major is listed, with the reason, and left as it is: the
