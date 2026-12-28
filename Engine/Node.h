@@ -158,8 +158,10 @@ public:
 
     // Once a serialization (a preset, or the state that its Undo restores) is loaded onto this node: restores its
     // expressions and links (storeKnobsLinks(), restoreKnobsLinks()) to the active nodes of the project; a link that
-    // can't be restored is skipped, as for a paste (#1612).
-    void restoreSerializationLinks(const NodeSerialization & serialization);
+    // can't be restored is skipped, as for a paste (#1612). oldNewScriptNames: the script names of the nodes that the
+    // serialization's expressions and links name, which are now those of other nodes (see storeKnobsLinks()).
+    void restoreSerializationLinks(const NodeSerialization & serialization,
+                                   const std::map<std::string, std::string>& oldNewScriptNames = std::map<std::string, std::string>());
 
     // The values, expressions and links of each knob of a Read (Write) node, those of its decoder (encoder) included,
     // the values as its plug-in sees them (pluginVisibleValues() at the current frame), before values are loaded onto

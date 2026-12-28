@@ -28,6 +28,9 @@
 
 #include "Global/Macros.h"
 
+#include <list>
+#include <vector>
+
 /**
  * @brief Used to wrap all global functions that are in the Natron namespace so shiboken
  * doesn't generate the Natron namespace
@@ -79,6 +82,17 @@ public:
         }
 
         return ret;
+    }
+
+    /**
+     * @brief The major versions of the plug-in pluginID that are installed, activated and not deprecated, in
+     * increasing order: the last one is the version that Effect.upgradeToLatestVersion() gives a node.
+     **/
+    inline std::list<int> getPluginMajorVersions(const QString& pluginID) const
+    {
+        const std::vector<int> majors = appPTR->getPluginMajorVersions( pluginID.toStdString() );
+
+        return std::list<int>( majors.begin(), majors.end() );
     }
 
     inline int getNumInstances() const

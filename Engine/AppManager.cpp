@@ -3858,6 +3858,24 @@ AppManager::getPluginIDs(const std::string& filter)
     return ret;
 }
 
+std::vector<int>
+AppManager::getPluginMajorVersions(const std::string& pluginID) const
+{
+    std::vector<int> majors;
+    const PluginsMap::const_iterator found = _imp->_plugins.find(pluginID);
+
+    if ( found != _imp->_plugins.end() ) {
+        for (const Plugin* plugin : found->second) {
+            if ( plugin->isActivated() && !plugin->getIsDeprecated() &&
+                 ( majors.empty() || (majors.back() != plugin->getMajorVersion()) ) ) {
+                majors.push_back( plugin->getMajorVersion() );
+            }
+        }
+    }
+
+    return majors;
+}
+
 
 void
 AppManager::initPython()

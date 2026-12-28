@@ -84,6 +84,7 @@ public:
     bool isEmpty;
     mutable QString imageFilename;
     QString exportDocsPath;
+    QString upgradeNodesPath; // --upgrade-nodes
     QString testScript;
 
     CLArgsPrivate()
@@ -111,6 +112,7 @@ public:
         , isEmpty(true)
         , imageFilename()
         , exportDocsPath()
+        , upgradeNodesPath()
         , testScript()
     {
     }
@@ -271,6 +273,7 @@ CLArgs::operator=(const CLArgs& other)
     _imp->isEmpty = other._imp->isEmpty;
     _imp->imageFilename = other._imp->imageFilename;
     _imp->exportDocsPath = other._imp->exportDocsPath;
+    _imp->upgradeNodesPath = other._imp->upgradeNodesPath;
     _imp->useDefaultSettings = other._imp->useDefaultSettings;
     _imp->testScript = other._imp->testScript;
 }
@@ -422,6 +425,18 @@ CLArgs::printUsage(const std::string& programName)
         "     parameter, or --proxy-file) that differs from its File, and its Proxy\n"
         "     Scale parameter must be <scale> (this option doesn't set it), else the\n"
         "     render fails. The Write nodes of -o render only at scale 1.\n"
+        "  --upgrade-nodes <filename>\n"
+        "     Upgrade every node of the project, in its Groups too, to the latest\n"
+        "     installed major version of its plug-in, print what changed for each\n"
+        "     node (the parameters not carried over, the new ones, the defaults that\n"
+        "     changed), and save the project to <filename> (.ntp, or .py for a Python\n"
+        "     script), without rendering. PyPlugs, Read and Write nodes, and the\n"
+        "     multi-instance trackers of Natron 2.0 that have a later version are\n"
+        "     listed with the reason, and not upgraded; the nodes inside a PyPlug are\n"
+        "     its own and are not listed. The render options (-w, -i, -o,\n"
+        "     --proxy-file, --render-scale, -s, a frame range) are refused with it;\n"
+        "     -c runs before the project loads and -l after, before the upgrade. The\n"
+        "     exit status is 0 if the project was saved.\n"
         "  --proxy-file <Writer node script name> <filename>\n"
         "     Set the Proxy File of the given Write node: the file that its renders at a\n"
         "     render scale other than 1 (--render-scale) write to, as -w sets its File.\n"
@@ -665,6 +680,12 @@ const QString &
 CLArgs::getExportDocsPath() const
 {
     return _imp->exportDocsPath;
+}
+
+const QString&
+CLArgs::getUpgradeNodesPath() const
+{
+    return _imp->upgradeNodesPath;
 }
 
 const QString&
@@ -993,6 +1014,29 @@ CLArgsPrivate::parse()
                 return;
             }
             renderMipmapLevel = renderScale->toMipmapLevel();
+            it = args.erase(it);
+        }
+    }
+
+    {
+        QStringList::iterator it = hasToken( QString::fromUtf8("upgrade-nodes"), QString() );
+        if ( it != args.end() ) {
+            // it loads the project in background mode, as the renders of the command line do
+            if (!isBackground || isInterpreterMode) {
+                std::cout << tr("You cannot use the --upgrade-nodes option in interactive or interpreter mode").toStdString() << std::endl;
+                error = 1;
+
+                return;
+            }
+            it = args.erase(it);
+            if ( it == args.end() || it->startsWith( QChar::fromLatin1('-') ) ) {
+                std::cout << tr("--upgrade-nodes must be followed by the file name of the upgraded project").toStdString() << std::endl;
+                error = 1;
+
+                return;
+            }
+            // the working directory of the process may change
+            upgradeNodesPath = QFileInfo(*it).absoluteFilePath();
             it = args.erase(it);
         }
     }
@@ -1486,6 +1530,7 @@ CLArgsPrivate::parse()
     qDebug() << "noDialogs:" << noDialogs;
     qDebug() << "missingPluginsAction:" << ( missingPluginsAction ? (int)*missingPluginsAction : -1 );
     qDebug() << "exportDocsPath:" << exportDocsPath;
+    qDebug() << "upgradeNodesPath:" << upgradeNodesPath;
     qDebug() << "ipcPipe:" << ipcPipe;
     qDebug() << "defaultOnProjectLoadedScript:" << defaultOnProjectLoadedScript;
     qDebug() << "settingCommands:";
@@ -1523,6 +1568,15 @@ CLArgsPrivate::parse()
     }
     qDebug() << "* End of command-line parsing results.";
 #endif // DEBUG
+
+    // --upgrade-nodes saves the project and renders nothing: a render option would be ignored
+    if ( !upgradeNodesPath.isEmpty() &&
+         ( !writers.empty() || !readers.empty() || !proxyFiles.empty() || rangeSet || (renderMipmapLevel != 0) || enableRenderStats ) ) {
+        std::cout << tr("You cannot use the --upgrade-nodes option with the render options (-w, -i, -o, --proxy-file, --render-scale, -s, a frame range)").toStdString() << std::endl;
+        error = 1;
+
+        return;
+    }
 
     // In interpreter mode, -o renders nothing, and a frame range after the script is the script's: 2.5.0 accepted
     // "-t script.py -o out.exr 1-10"

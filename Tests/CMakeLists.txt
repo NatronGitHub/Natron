@@ -94,6 +94,7 @@ set(Tests_SOURCES
     NodePreview_Test.cpp
     NodeScriptName_Test.cpp
     NodeTreeHash_Test.cpp
+    NodeUpgrade_Test.cpp
     NoDialogs_Test.cpp
     OfxBundlePyPlugs_Test.cpp
     OfxBytesParam_Test.cpp
@@ -627,6 +628,13 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_scale_test.py
                 $<TARGET_FILE:NatronRenderer> "${NATRON_TESTS_OFX_PLUGIN_DIR}")
     set_tests_properties(RendererScaleTest PROPERTIES TIMEOUT 1500)
+    # NatronRenderer --upgrade-nodes upgrades the nodes of a project (its Groups included) to the latest major of their
+    # plug-in, prints what changed, and saves the project to another file; without a file name, with -t, or with a
+    # render option, it is refused (#3219). Seven runs of at most 130 s.
+    add_test(NAME RendererUpgradeNodesTest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_upgrade_nodes_test.py
+                $<TARGET_FILE:NatronRenderer> "${NATRON_TESTS_OFX_PLUGIN_DIR}")
+    set_tests_properties(RendererUpgradeNodesTest PROPERTIES TIMEOUT 960)
     # --cache-dir: the cache version of the folder is in the folder (written, compared, the caches restored or
     # cleared), never in the preferences (#2276)
     add_test(NAME RendererCacheDirTest

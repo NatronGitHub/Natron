@@ -56,6 +56,7 @@ Functions
 - def :meth:`timelineSetTime<NatronEngine.App.timelineSetTime>` (frame)
 - def :meth:`undo<NatronEngine.App.undo>` ()
 - def :meth:`undoGroup<NatronEngine.App.undoGroup>` (text)
+- def :meth:`upgradeAllNodes<NatronEngine.App.upgradeAllNodes>` ([group=None])
 - def :meth:`waitForRenders<NatronEngine.App.waitForRenders>` ([timeout=-1.0])
 - def :meth:`writeToScriptEditor<NatronEngine.App.writeToScriptEditor>` (message)
 
@@ -576,6 +577,30 @@ To change it, set the project's frame-range parameter: ``app.getProjectParam("fr
 Returns the *right bound* of the timeline, that is, the second member of the project's frame-range parameter.
 To change it, set the project's frame-range parameter: ``app.getProjectParam("frameRange").set(first, last)``.
 
+
+
+.. method:: App.upgradeAllNodes([group=None])
+
+    :param group: :class:`Group<NatronEngine.Group>`
+    :rtype: :class:`list` of :class:`NodeUpgradeReport<NatronEngine.NodeUpgradeReport>`
+
+    Upgrades each node of *group* (the project if it is None), and of the Groups inside it, whose plug-in has a
+    later major version installed, as :func:`Effect.upgradeToLatestVersion()<NatronEngine.Effect.upgradeToLatestVersion>`
+    does, and returns one report per such node, in the order of the nodes: the nodes that can't be upgraded (a
+    PyPlug, a Read or Write node whose decoder or encoder has a later version, a multi-instance tracker of Natron
+    2.0) are reported too, with the reason. The nodes inside a PyPlug, which the PyPlug makes, are neither upgraded
+    nor listed. The list is empty if every node has the latest version. NatronRenderer's ``--upgrade-nodes``
+    option does the same on a project and saves it (see :ref:`natronExec`).
+
+    It must be called from the main thread, and it can't be undone: it raises a :class:`RuntimeError` while an undo
+    group is open (:func:`App.beginUndoGroup()<NatronEngine.App.beginUndoGroup>`).
+
+    Example::
+
+        for report in app.upgradeAllNodes():
+            print(report.getDescription())
+
+    .. versionadded:: 2.6
 
 
 .. method:: App.timelineGetTime()

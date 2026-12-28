@@ -1243,11 +1243,11 @@ Node::computeHashAfterInputChange()
 
 
 void
-Node::restoreSerializationLinks(const NodeSerialization & serialization)
+Node::restoreSerializationLinks(const NodeSerialization & serialization,
+                                const std::map<std::string, std::string>& oldNewScriptNames)
 {
     NodesList allNodes;
     getApp()->getProject()->getActiveNodesExpandGroups(&allNodes);
-    std::map<std::string, std::string> oldNewScriptNames;
     storeKnobsLinks(serialization, oldNewScriptNames);
     restoreKnobsLinks(allNodes, oldNewScriptNames, false);
 }

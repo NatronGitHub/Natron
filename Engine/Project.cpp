@@ -3458,19 +3458,9 @@ namespace {
 int
 newestInstalledMajor(const std::string& pluginID)
 {
-    const PluginsMap& plugins = appPTR->getPluginsList();
-    const PluginsMap::const_iterator found = plugins.find(pluginID);
-    int newest = -1;
+    const std::vector<int> majors = appPTR->getPluginMajorVersions(pluginID);
 
-    if ( found != plugins.end() ) {
-        for (const Plugin* plugin : found->second) {
-            if ( plugin->isActivated() && !plugin->getIsDeprecated() ) {
-                newest = std::max( newest, plugin->getMajorVersion() );
-            }
-        }
-    }
-
-    return newest;
+    return majors.empty() ? -1 : majors.back();
 }
 
 // If a newer major of the plug-in of node is installed: node, named name, in nodes

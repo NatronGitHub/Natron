@@ -1076,6 +1076,132 @@ Effect::getPluginID() const
     return QString::fromUtf8( getInternalNode()->getPluginID().c_str() );
 }
 
+int
+Effect::getPluginMajorVersion() const
+{
+    if ( raiseIfEffectDeleted(this, true) ) {
+        return -1;
+    }
+
+    return getInternalNode()->getMajorVersion();
+}
+
+NodeUpgradeReport
+Effect::upgradeToLatestVersion()
+{
+    // it replaces the node in the graph, which the renders read
+    if ( raiseIfNotMainThread("Effect.upgradeToLatestVersion()") || raiseIfEffectDeleted(this) ) {
+        return NodeUpgradeReport();
+    }
+    // the upgrade destroys the node, which an undo group would have to bring back
+    const AppInstancePtr app = getInternalNode()->getApp();
+    if ( app && (app->getUndoGroupDepth() > 0) ) {
+        PyErr_SetString(PyExc_RuntimeError, "Effect.upgradeToLatestVersion(): an undo group is open, and the upgrade can't be undone");
+
+        return NodeUpgradeReport();
+    }
+
+    return NodeUpgradeReport( upgradeNodeToLatestMajor( getInternalNode() ) );
+}
+
+NodeUpgradeReport::NodeUpgradeReport(const NodeUpgradeResult& result)
+    : _result(result)
+{
+}
+
+namespace {
+std::list<QString>
+toQStrings(const std::vector<std::string>& strings)
+{
+    std::list<QString> list;
+    for (const std::string& str : strings) {
+        list.push_back( QString::fromUtf8( str.c_str() ) );
+    }
+
+    return list;
+}
+} // anonymous namespace
+
+QString
+NodeUpgradeReport::getNodeName() const
+{
+    return QString::fromUtf8( _result.nodeName.c_str() );
+}
+
+QString
+NodeUpgradeReport::getPluginID() const
+{
+    return QString::fromUtf8( _result.pluginID.c_str() );
+}
+
+int
+NodeUpgradeReport::getOldVersion() const
+{
+    return _result.oldMajor;
+}
+
+int
+NodeUpgradeReport::getNewVersion() const
+{
+    return _result.newMajor;
+}
+
+bool
+NodeUpgradeReport::isUpgraded() const
+{
+    return _result.upgraded;
+}
+
+QString
+NodeUpgradeReport::getReason() const
+{
+    return _result.reason;
+}
+
+std::list<QString>
+NodeUpgradeReport::getParamsNotCarriedOver() const
+{
+    return toQStrings(_result.paramsNotCarriedOver);
+}
+
+std::list<QString>
+NodeUpgradeReport::getNewParams() const
+{
+    return toQStrings(_result.newParams);
+}
+
+std::list<QString>
+NodeUpgradeReport::getDefaultsChanged() const
+{
+    return toQStrings(_result.defaultsChanged);
+}
+
+std::list<QString>
+NodeUpgradeReport::getLinksNotRestored() const
+{
+    return toQStrings(_result.linksNotRestored);
+}
+
+std::list<QString>
+NodeUpgradeReport::getInputsNotReconnected() const
+{
+    return toQStrings(_result.inputsNotReconnected);
+}
+
+Effect*
+NodeUpgradeReport::getNode() const
+{
+    const NodePtr node = _result.node.lock();
+
+    return ( node && node->isActivated() ) ? new Effect(node) : NULL;
+}
+
+QString
+NodeUpgradeReport::getDescription() const
+{
+    return describeNodeUpgrade(_result);
+}
+
 Param*
 Effect::createParamWrapperForKnob(const KnobIPtr& knob)
 {

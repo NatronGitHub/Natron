@@ -172,6 +172,12 @@ public:
     const QString& getExportDocsPath() const;
 
     /*
+     * @brief The file of --upgrade-nodes (absolute, empty if it wasn't given): the project, once its nodes are upgraded
+     * to the latest majors of their plug-ins (upgradeNodesToLatestMajors()), is saved there, and nothing renders.
+     */
+    const QString& getUpgradeNodesPath() const;
+
+    /*
      * @brief The GUI test script given with --test (empty if none).
      */
     const QString& getTestScript() const;

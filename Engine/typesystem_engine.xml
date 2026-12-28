@@ -823,6 +823,14 @@
 
     <value-type name="ImageLayer" copyable="true" hash-function="ImageLayer::getHash">
     </value-type>
+
+    <value-type name="NodeUpgradeReport" copyable="true">
+        <modify-function signature="getNode()const">
+            <modify-argument index="return">
+                <define-ownership class="target" owner="target"/>
+            </modify-argument>
+        </modify-function>
+    </value-type>
     
     <object-type name="Group" copyable="false">
         <inject-documentation format="target">

@@ -9,7 +9,7 @@
 # are the presets of a multi-instance node (with its instances, which load only on an existing node); presets of the
 # same major load on the node.
 # The plug-in is net.natron.test.Majors (Tests/OfxTestPlugin/NatronTestPluginMajors.cpp): major 2 has the parameter
-# newInMajor2, major 1 has none; both have the host's parameters, e.g. Disable (disableNode), which the presets set
+# newInMajor2, which major 1 lacks; both have the host's parameters, e.g. Disable (disableNode), which the presets set
 # too. Tests/data/Tracker-2.5.nps (made by Tests/data/Tracker-2.5-presets.py) has the presets of a Tracker of Natron
 # 2.5.0, with the tracks track1 and "if". The Tracker part needs NATRON_TEST_DATA (Tests/data, set by
 # Tests/CMakeLists.txt) and openfx-misc's Transform and CornerPin, which the Tracker creates inside it; without them it

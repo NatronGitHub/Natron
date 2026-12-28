@@ -16,13 +16,20 @@
  * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
  * ***** END LICENSE BLOCK ***** */
 
-// Two majors of one plug-in (Tests/NewerMajorNodes_Test.cpp, #2951): net.natron.test.Majors versions 1 and 2,
-// generators that fill their output with 0. A node keeps the major it was created with when its project loads, as
-// Transform 1 or CornerPin 1 of openfx-misc do, and the GUI lists the nodes of an older major than the newest one.
+// Two majors of one plug-in (Tests/NewerMajorNodes_Test.cpp, #2951; Tests/NodeUpgrade_Test.cpp, #3219):
+// net.natron.test.Majors versions 1 and 2, filters in the general context that fill their output with 0. A node keeps
+// the major it was created with when its project loads, as Transform 1 or CornerPin 1 of openfx-misc do, the GUI lists
+// the nodes of an older major than the latest one, and a node can be upgraded to the latest one. The two majors
+// differ as two majors of a plug-in may: each has a parameter that the other lacks, a parameter changes its type,
+// another its dimensions, another its default, and the inputs after Source differ (Extra and Spare in major 1, Other
+// in major 2).
+// net.natron.test.MajorsNotOffered: the same majors, but its major 2 renders only with the GPU API that Natron doesn't
+// build on this OS (CUDA on macOS, Metal on the others), so that Natron never offers it (Plugin::isOffered()).
 
 #include <cstring>
 
 #include <ofxCore.h>
+#include <ofxGPURender.h>
 #include <ofxImageEffect.h>
 #include <ofxParam.h>
 #include <ofxProperty.h>
@@ -35,8 +42,7 @@ const OfxPropertySuiteV1* gPropSuite = 0;
 const OfxImageEffectSuiteV1* gEffectSuite = 0;
 const OfxParameterSuiteV1* gParamSuite = 0;
 
-// major 2 has a parameter that major 1 lacks, so that a script can tell which major a node has
-template <int Major>
+template <int Major, bool NotOffered>
 OfxStatus
 majorsMain(const char* action,
            const void* handle,
@@ -61,11 +67,21 @@ majorsMain(const char* action,
         if (stat != kOfxStatOK) {
             return stat;
         }
-        gPropSuite->propSetString(props, kOfxPropLabel, 0, "Majors");
+        gPropSuite->propSetString(props, kOfxPropLabel, 0, NotOffered ? "MajorsNotOffered" : "Majors");
         gPropSuite->propSetString(props, kOfxImageEffectPluginPropGrouping, 0, "Other/Test");
-        gPropSuite->propSetString(props, kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextGenerator);
+        gPropSuite->propSetString(props, kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextGeneral);
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat);
         gPropSuite->propSetString(props, kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe);
+        if ( NotOffered && (Major == 2) ) {
+            gPropSuite->propSetString(props, kOfxImageEffectPropCPURenderSupported, 0, "false");
+            gPropSuite->propSetString(props, kOfxImageEffectPropOpenGLRenderSupported, 0, "false");
+            gPropSuite->propSetString(props, kOfxImageEffectPropOpenCLRenderSupported, 0, "false");
+#ifdef __APPLE__
+            gPropSuite->propSetString(props, kOfxImageEffectPropCudaRenderSupported, 0, "true");
+#else
+            gPropSuite->propSetString(props, kOfxImageEffectPropMetalRenderSupported, 0, "true");
+#endif
+        }
 
         return kOfxStatOK;
     }
@@ -76,15 +92,51 @@ majorsMain(const char* action,
             return stat;
         }
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
-        if (Major >= 2) {
-            OfxParamSetHandle params;
-            stat = gEffectSuite->getParamSet(effect, &params);
+        const char* const clips[] = {
+            kOfxImageEffectSimpleSourceClipName, (Major == 1) ? "Extra" : "Other", (Major == 1) ? "Spare" : nullptr
+        };
+        for (const char* clip : clips) {
+            if (!clip) {
+                continue;
+            }
+            stat = gEffectSuite->clipDefine(effect, clip, &props);
             if (stat != kOfxStatOK) {
                 return stat;
             }
-            stat = gParamSuite->paramDefine(params, kOfxParamTypeBoolean, "newInMajor2", &props);
+            gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
+            gPropSuite->propSetInt(props, kOfxImageClipPropOptional, 0, 1);
+        }
+        OfxParamSetHandle params;
+        stat = gEffectSuite->getParamSet(effect, &params);
+        if (stat != kOfxStatOK) {
+            return stat;
+        }
+        // in both majors: "shared" (a double) and "changedDefault" (a double whose default is the major)
+        const struct
+        {
+            const char* name;
+            const char* type;
+            bool inMajor1, inMajor2;
+        } defs[] = {
+            { "shared", kOfxParamTypeDouble, true, true },
+            { "changedDefault", kOfxParamTypeDouble, true, true },
+            { "onlyInMajor1", kOfxParamTypeDouble, true, false },
+            { "newInMajor2", kOfxParamTypeBoolean, false, true },
+            // an integer in major 1, a double in major 2
+            { "typeChanged", (Major == 1) ? kOfxParamTypeInteger : kOfxParamTypeDouble, true, true },
+            // one dimension in major 1, two in major 2
+            { "dimensionsChanged", (Major == 1) ? kOfxParamTypeDouble : kOfxParamTypeDouble2D, true, true },
+        };
+        for (const auto& def : defs) {
+            if ( !( (Major == 1) ? def.inMajor1 : def.inMajor2 ) ) {
+                continue;
+            }
+            stat = gParamSuite->paramDefine(params, def.type, def.name, &props);
             if (stat != kOfxStatOK) {
                 return stat;
+            }
+            if (std::strcmp(def.name, "changedDefault") == 0) {
+                gPropSuite->propSetDouble(props, kOfxParamPropDefault, 0, Major);
             }
         }
 
@@ -104,10 +156,13 @@ setHost(OfxHost* host)
 }
 
 OfxPlugin gPlugins[] = {
-    { kOfxImageEffectPluginApi, 1, "net.natron.test.Majors", 1, 0, setHost, majorsMain<1> },
-    { kOfxImageEffectPluginApi, 1, "net.natron.test.Majors", 2, 0, setHost, majorsMain<2> },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.Majors", 1, 0, setHost, majorsMain<1, false> },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.Majors", 2, 0, setHost, majorsMain<2, false> },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.MajorsNotOffered", 1, 0, setHost, majorsMain<1, true> },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.MajorsNotOffered", 2, 0, setHost, majorsMain<2, true> },
 };
 NatronTestPluginRegistrar gRegistrars[] = {
     NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]),
+    NatronTestPluginRegistrar(&gPlugins[2]), NatronTestPluginRegistrar(&gPlugins[3]),
 };
 } // anonymous namespace

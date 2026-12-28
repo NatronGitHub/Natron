@@ -67,6 +67,7 @@
 #define kNatronTestPluginParams "net.natron.test.Params"
 #define kNatronTestPluginGenerator "net.natron.test.Generator"
 #define kNatronTestPluginMajors "net.natron.test.Majors" // majors 1 and 2
+#define kNatronTestPluginMajorsNotOffered "net.natron.test.MajorsNotOffered" // majors 1 and 2, 2 never offered
 #define kNatronTestPluginMultiPAR "net.natron.test.MultiPAR"
 #define kNatronTestPluginClipGetImage "net.natron.test.ClipGetImage"
 #define kNatronTestPluginInputFetcher "net.natron.test.InputFetcher"
