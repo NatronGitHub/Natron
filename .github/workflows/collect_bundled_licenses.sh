@@ -19,11 +19,13 @@
 # -f <sources>: "<bundled library> <path it was copied from>" lines (paths as cygpath -u or
 # Windows paths); without it, each library is looked up by name in <SDK>'s lib, lib64, bin,
 # libexec and Library/Frameworks, then below them, then (linux) in the system library
-# directories. Pass -f when the libraries come from several prefixes (e.g. an FFmpeg built into
-# its own prefix), or when <SDK> holds two copies of a library (MacPorts' qt5 and qt6): the
-# lookup by name would find another copy (with two copies below one directory, a warning).
+# directories. When <SDK> has several copies of that name (MacPorts' qt5 and qt6 frameworks,
+# giflib5's and giflib6's libgif.7.dylib), the one the bundled copy was made from: identical
+# content, or the same LC_UUID (macos) or GNU build-id (linux), which install_name_tool, strip,
+# patchelf and codesign keep; none or several matching is an error (status 2) that names them.
+# Pass -f when the libraries come from several prefixes (e.g. an FFmpeg built into its own prefix).
 # -s: strict: exit with status 1 if there was any warning (a missing licence text, a failed SPDX
-# download, several installed versions or copies of a library).
+# download, several installed versions of a library).
 #
 # The package of each library (the file a symlink points to, readlink -f):
 # - a Debian package (dpkg): its copyright file, and the texts of /usr/share/common-licenses that
@@ -280,31 +282,79 @@ dpkg_owner() {
     return 1
 }
 
-# source_of LIB: set src to the path that LIB was copied from (the sources file, else a search
-# below the SDK; empty if not found). In the main shell, so that its warning counts for -s.
+# binary_of PATH: the file whose identity stands for PATH (a framework: its binary)
+binary_of() {
+    local n
+    case $1 in
+    *.framework) n=$(basename "$1" .framework); readlink -f "$1/$n" 2> /dev/null || echo "$1/$n" ;;
+    *) readlink -f "$1" 2> /dev/null || echo "$1" ;;
+    esac
+}
+# binary_ids FILE: its build identities, one per line (macOS: the LC_UUID of each architecture;
+# linux: the GNU build-id; none on windows, where only identical content matches)
+binary_ids() {
+    case $platform in
+    macos) otool -l "$1" 2> /dev/null | awk '$1 == "uuid" {print $2}' | sort -u || true ;;
+    linux) file -L "$1" 2> /dev/null | sed -n 's/.*BuildID\[[a-z0-9]*\]=\([0-9a-f]*\).*/\1/p' || true ;;
+    esac
+}
+# same_binary BUNDLED CANDIDATE: whether the bundled copy was copied from CANDIDATE: identical
+# content, or a common build identity (install_name_tool, strip, patchelf and codesign change
+# the content, not the LC_UUID or the build-id; a thinned universal binary keeps one of its)
+same_binary() {
+    local a b ids
+    a=$(binary_of "$1") b=$(binary_of "$2")
+    cmp -s "$a" "$b" && return 0
+    ids=$(binary_ids "$a")
+    [ -n "$ids" ] && [ -n "$(comm -12 <(echo "$ids") <(binary_ids "$b"))" ]
+}
+# sdk_index: every file and directory below the SDK's library directories, "name<TAB>path",
+# listed once (in $sdk_files)
+sdk_files=''
+trap '[ -z "$sdk_files" ] || rm -f "$sdk_files"' EXIT
+sdk_index() {
+    local d
+    [ -z "$sdk_files" ] || return 0
+    sdk_files=$(mktemp)
+    for d in ${sdk:+"$sdk/lib" "$sdk/lib64" "$sdk/bin" "$sdk/libexec" "$sdk/Library/Frameworks"}; do
+        if [ -d "$d" ]; then find "$d" \( -type f -o -type l -o -name '*.framework' \) 2> /dev/null; fi
+    done | awk -F/ '{print $NF "\t" $0}' > "$sdk_files"
+}
+
+# source_of LIB FILE: set src to the path that LIB (the bundled FILE) was copied from: the sources
+# file, else the SDK's copy of that name: the one directly in its library directories if FILE
+# matches it (same_binary), else the only one below them, else the one of those that FILE
+# matches (none or several matching is an error, exit status 2); empty if not found. In the main
+# shell, so that its warning counts for -s.
 source_of() {
-    local lib=$1 d found
+    local lib=$1 bundled=$2 found c d match='' n=0
     src=''
     if [ -n "$sources" ]; then
         src=$(awk -v l="$lib" '$1 == l {sub(/^[^ ]+ +/, ""); print; exit}' "$sources" | tr -d '\r')
         case $src in [A-Za-z]:[\\/]*) ! command -v cygpath > /dev/null || src=$(cygpath -u "$src") ;; esac
         return
     fi
-    # (the directories themselves first: below them, e.g. in Python's site-packages, there can be
-    # other copies)
-    for d in ${sdk:+"$sdk/lib" "$sdk/lib64" "$sdk/bin" "$sdk/libexec" "$sdk/Library/Frameworks"}; do
-        [ ! -e "$d/$lib" ] || { src=$d/$lib; return; }
-    done
-    for d in ${sdk:+"$sdk/lib" "$sdk/lib64" "$sdk/bin" "$sdk/libexec" "$sdk/Library/Frameworks"}; do
-        [ -d "$d" ] || continue
-        # (|| true: head may close the pipe on find, a SIGPIPE status under pipefail)
-        found=$(find "$d" -name "$lib" 2> /dev/null | head -2 || true)
-        [ -n "$found" ] || continue
-        src=$(head -1 <<< "$found")
-        [ "$(wc -l <<< "$found")" -eq 1 ] ||
-            warn "$lib: several copies below $d ($(tr '\n' ' ' <<< "$found")...): pass -f; taking $src"
-        return
-    done
+    if [ -n "$sdk" ]; then
+        # the directories themselves first, if the bundled copy is that one (below them, e.g. in
+        # Python's site-packages, there can be identical copies)
+        for d in "$sdk/lib" "$sdk/lib64" "$sdk/bin" "$sdk/libexec" "$sdk/Library/Frameworks"; do
+            if [ -e "$d/$lib" ] && same_binary "$bundled" "$d/$lib"; then src=$d/$lib; return; fi
+        done
+        sdk_index
+        # (copies of one file through symbolic links count once)
+        found=$(awk -F'\t' -v l="$lib" '$1 == l {print $2}' "$sdk_files" | while IFS= read -r c; do
+                    printf '%s\t%s\n' "$(binary_of "$c")" "$c"
+                done | sort -t$'\t' -k1,1 -u | cut -f2)
+        if [ -n "$found" ] && [ "$(wc -l <<< "$found")" -eq 1 ]; then src=$found; return; fi
+        if [ -n "$found" ]; then
+            while IFS= read -r c; do
+                if same_binary "$bundled" "$c"; then match="$match$c"$'\n'; n=$((n + 1)); fi
+            done <<< "$found"
+            if [ "$n" -eq 1 ]; then src=${match%$'\n'}; return; fi
+            echo "Error: $lib: the SDK has several copies ($(tr '\n' ' ' <<< "$found")), and $n of them match the bundled one${match:+ ($(tr '\n' ' ' <<< "${match%$'\n'}"))}: pass -f" >&2
+            exit 2
+        fi
+    fi
     if [ "$platform" = linux ]; then
         for d in /usr/lib64 /lib64 /usr/lib/*-linux-gnu /lib/*-linux-gnu /usr/lib /lib; do
             [ ! -e "$d/$lib" ] || { src=$d/$lib; return; }
@@ -322,7 +372,7 @@ for dir in "${libdirs[@]}"; do
         lib=$(basename "$f")
         case $lib in *.dylib | *.so | *.so.[0-9]* | *.dll | *.DLL | *.framework) ;; *) continue ;; esac
         n=$((n + 1))
-        source_of "$lib"
+        source_of "$lib" "$f"
         if [ -z "$src" ]; then
             warn "$lib: not found below ${sdk:-(no SDK)}${sources:+ nor in $sources}"
             src=/nonexistent/$lib

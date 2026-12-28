@@ -455,16 +455,47 @@ spdx/LGPL-2.1-or-later.txt" "$(files "$lic")"
 check "macos: a listed port's licence category: no SPDX text" "Licence texts (SPDX): none" \
     "$(tail -1 "$lic/bzip2/PORT-INFO.txt")"
 
-# a second copy of a framework below the SDK (MacPorts' qt5 and qt6), without -f: a warning, the
-# first copy kept; a transfer that breaks after the HTTP 200: a warning, no truncated text
-mklib "$m/libexec/qt5/lib/QtCore.framework/Versions/5/QtCore"
+# a second copy of a framework below the SDK (MacPorts' qt5 and qt6), without -f: the copy that
+# the bundled one matches (here, identical content), no warning; a transfer that breaks after the
+# HTTP 200: a warning, no truncated text
+mkdir -p "$m/libexec/qt5/lib/QtCore.framework/Versions/5"
+echo "another QtCore" > "$m/libexec/qt5/lib/QtCore.framework/Versions/5/QtCore"
+ln -s Versions/5/QtCore "$m/libexec/qt5/lib/QtCore.framework/QtCore"
 sed "s/^I myth .*/I myth {LGPL-2.1+ MPL-1.1}/" "$db/port" > "$db/port.new" && mv "$db/port.new" "$db/port"
 collect mac2 -s -o "$tmp/mac/lic2" macos "$b" "$m"
-check "macos, two copies: -s fails" 1 "$status"
-check "macos, two copies: a warning" 1 \
-    "$(grep -c '^::warning::QtCore.framework: several copies below '"$m"'/libexec (.*): pass -f' "$tmp/mac2.out")"
+check "macos, two copies: the matching one, qt6's (-s: only the SPDX warning)" "1 QtCore.framework qt6-qtbase 6.9.3_0 0" \
+    "$status $(grep '^QtCore' "$tmp/mac/lic2/LIBRARIES.txt") $(grep -c 'several copies' "$tmp/mac2.out")"
 check "macos, a broken SPDX transfer: a warning, no text" "1 no" \
     "$(grep -c '^::warning::MacPorts port myth (libmyth.0.dylib): could not download the SPDX text of MPL-1.1 ' "$tmp/mac2.out") $([ -e "$tmp/mac/lic2/spdx/MPL-1.1.txt" ] && echo yes || echo no)"
+# two copies of a library of the same name (giflib5's and giflib6's libgif.7.dylib), the bundled
+# one changed (install_name_tool, codesign): the one whose LC_UUID it has (a fake otool -l)
+cat > "$tmp/bin/otool" <<'EOF2'
+#!/bin/bash
+[ "$1" = -l ] && sed -n 's/^uuid=/    uuid /p' "$2"
+EOF2
+chmod +x "$tmp/bin/otool"
+for v in 5 6; do
+    mkdir -p "$m/libexec/giflib$v/lib"
+    printf '%s\n' "giflib $v" "uuid=0000000$v-AAAA" > "$m/libexec/giflib$v/lib/libgif.7.dylib"
+    echo "$m/libexec/giflib$v/lib/libgif.7.dylib giflib$v @$v.0_0" >> "$db/port"
+done
+gb=$tmp/mac/Gif.ofx.bundle
+mklib "$gb/Contents/MacOS/Gif.ofx"
+mkdir -p "$gb/Contents/Libraries"
+printf '%s\n' "giflib 6, relinked" "uuid=00000006-AAAA" > "$gb/Contents/Libraries/libgif.7.dylib"
+collect gif -o "$tmp/mac/lic-gif" macos "$gb" "$m"
+check "macos, two same-name libraries: the one with the bundled LC_UUID" "giflib6" \
+    "$(awk '$1 == "libgif.7.dylib" {print $2}' "$tmp/mac/lic-gif/LIBRARIES.txt")"
+printf '%s\n' "giflib 7?" "uuid=00000007-AAAA" > "$gb/Contents/Libraries/libgif.7.dylib"
+collect gif2 -o "$tmp/mac/lic-gif2" macos "$gb" "$m"
+check "macos, two same-name libraries, none matching: status 2, both paths" "2 1" \
+    "$status $(grep -c "^Error: libgif.7.dylib: the SDK has several copies (.*giflib5/lib/libgif.7.dylib .*giflib6/lib/libgif.7.dylib .*), and 0 of them match" "$tmp/gif2.out")"
+cp "$m/libexec/giflib6/lib/libgif.7.dylib" "$m/libexec/giflib5/lib/libgif.7.dylib"
+cp "$m/libexec/giflib6/lib/libgif.7.dylib" "$gb/Contents/Libraries/libgif.7.dylib"
+collect gif3 -o "$tmp/mac/lic-gif3" macos "$gb" "$m"
+check "macos, two same-name libraries, both matching: status 2" "2 1" \
+    "$status $(grep -c '^Error: libgif.7.dylib: .*, and 2 of them match' "$tmp/gif3.out")"
+rm -rf "$m/libexec/giflib5" "$m/libexec/giflib6"
 
 # 5. usage errors
 collect usage1 solaris "$b"
