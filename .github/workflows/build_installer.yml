@@ -151,7 +151,7 @@ jobs:
             echo "::error::${MINGW_PACKAGE_PREFIX}-natron-build-deps-${SDK_FLAVOUR} or ${MINGW_PACKAGE_PREFIX}-gtest could not be installed (unresolvable dependencies, see above)"
             exit 1
           fi
-          # nothing that the SDK must not have (Qt SVG and the Qt image formats, firebird)
+          # nothing that the SDK must not have (poppler's signature backends, Qt SVG and image formats)
           source ${GITHUB_WORKSPACE}/tools/MINGW-packages/natron_repo_common.sh
           natron_sdk_no_unwanted_packages || exit 1
           # the debugger with which a hung Tests.exe prints its backtraces (run-with-backtrace.sh, #2179):

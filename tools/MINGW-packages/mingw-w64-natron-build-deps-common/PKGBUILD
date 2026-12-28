@@ -40,7 +40,7 @@ depends=(
   "${MINGW_PACKAGE_PREFIX}-opencolorio"
   "${MINGW_PACKAGE_PREFIX}-openexr"
   "${MINGW_PACKAGE_PREFIX}-imath"
-  # openfx-arena deps (poppler is MSYS2's own; SoX is Natron's sox_ng build)
+  # openfx-arena deps (poppler is Natron's, without PDF-signature backends; SoX is Natron's sox_ng build)
   "${MINGW_PACKAGE_PREFIX}-natron_imagemagick"
   "${MINGW_PACKAGE_PREFIX}-poppler"
   "${MINGW_PACKAGE_PREFIX}-poppler-data"
