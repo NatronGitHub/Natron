@@ -121,7 +121,9 @@ for f in osmesa_commit osmesa_from_archive; do
 done
 OSMESA_STAMP=$t/opt/osmesa/osmesa-install-commit
 OSMESA_SRC=$t/no-checkout
-CURL_RETRY=()
+# (not empty: bash 3.2, macOS's /bin/bash, takes "${CURL_RETRY[@]}" of an empty array for an unbound
+# variable under set -u; the fake curl below ignores its options)
+CURL_RETRY=(--retry 0)
 macos_target=14.0 osmesa_version=25.0.7 osmesa_llvm_version=19.1.7
 NATRON_OSMESA_INSTALL_TAG=osmesa-test-r1
 NATRON_OSMESA_INSTALL_COMMIT=0123456789abcdef
