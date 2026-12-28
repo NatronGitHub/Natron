@@ -661,9 +661,10 @@ unless ``NATRON_OPENCL_ALLOW_CPU_DEVICE=1`` is set before Natron starts. Each
 device gets one OpenCL context, created on first use. A plug-in gets OpenCL
 buffers, or OpenCL Images if it supports only those. Natron provides the
 OpenCL program suite: the programs are built for the device of the render
-of the calling thread, and their binaries are kept in the per-user cache
-location (``OpenCL``, private to the user), which **Clear all caches**
-empties.
+of the calling thread, and their binaries are kept in the ``OpenCL`` folder
+of the disk caches (the per-user cache location by default, or the folder
+of ``--cache-dir``, ``NATRON_DISK_CACHE_PATH`` or the *Disk cache path*
+preference), private to the user, which **Clear all caches** empties.
 
 **CUDA** (``Engine/GPURenderCUDA.cpp``, openfx HostSupport's CUDA component;
 Linux and Windows only, nothing CUDA is built on macOS). The CUDA driver

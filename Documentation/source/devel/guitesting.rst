@@ -272,18 +272,21 @@ and work as usual. The test mode also isolates the test from the user's session:
   save the Natron settings either. The one setting still read from the
   user's preferences is the Windows option that opens a console window at startup, which Natron reads
   before it knows that it runs a test;
+- the disk caches (the cached images, the OpenFX plug-in cache and the OpenCL program binaries) are in a
+  folder of the run, in its temporary settings directory, removed when Natron exits, unless
+  :option:`--cache-dir` is given (``ctest`` gives a folder of the build tree) or
+  ``NATRON_DISK_CACHE_PATH`` is set: a test run by hand never uses the user's caches. The renders in a
+  separate process that a test starts get the same folder, and keep its cache version in it, not in the
+  user's preferences;
 - the dialogs are recorded (:func:`NatronGuiTest.getDialogLog`).
 
 The test mode does not isolate everything:
 
-- a test run by hand (not through ``ctest``) uses the user's disk cache and OpenFX plug-in cache,
-  unless :option:`--cache-dir` is given or ``NATRON_DISK_CACHE_PATH`` is set (``ctest`` gives a folder
-  of the build tree). Without them, the renders in a separate process that such a test starts, which
-  are not in test mode, also record the cache version of the default cache folder in the user's
-  preferences, as any :option:`--no-settings` render does: run the tests by hand with
-  :option:`--cache-dir`;
 - a test that opens a project file, and is ended by the watchdog or a crash, leaves that project's
   ``.lock`` file: give the tests copies of the projects;
+- a test run by hand that is ended by the watchdog or a crash leaves its temporary settings directory
+  (``NatronGuiTest-settings-*`` in the temporary folder), with the disk caches of the run, which can be
+  large: delete it by hand;
 - ``NATRON_TEST_NO_FOCUS=0`` (set explicitly) lets the windows take the focus;
 - debug builds do not trap floating point exceptions in test mode: the OpenGL driver's threads (e.g.
   Mesa llvmpipe's, under Xvfb) inherit the trapping, and their shaders raise exceptions.

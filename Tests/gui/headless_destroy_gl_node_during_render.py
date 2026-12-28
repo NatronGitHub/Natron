@@ -2,11 +2,12 @@
 
 A frame that needs an OpenGL context reads its tree, then waits for a context (all are used by the other frames):
 when the node was deleted meanwhile, its effect was gone when the frame set up its render arguments (a crash on the
-render thread). Such a node gets none now. Needs a Shadertoy that renders with OpenGL (openfx-misc) and an OpenGL
-renderer. (The effects whose last reference drops on an OpenGL render thread are destroyed before the plug-ins are
-unloaded at exit: OpenGLRenderAtExit.* in the Tests binary, which can make that happen.) The render runs on a
-Python thread, so that the main thread can delete the node while it renders: a render callback can't (it runs on a
-render thread, where Effect.destroy() raises, and Effect.destroyLater() waits for the main thread).
+render thread). Such a node gets none now. Needs a Shadertoy that renders with OpenGL (openfx-misc), the EXR writer
+of the Write node (openfx-io's WriteOIIO) and an OpenGL renderer: skipped without them. (The effects whose last
+reference drops on an OpenGL render thread are destroyed before the plug-ins are unloaded at exit:
+OpenGLRenderAtExit.* in the Tests binary, which can make that happen.) The render runs on a Python thread, so that the
+main thread can delete the node while it renders: a render callback can't (it runs on a render thread, where
+Effect.destroy() raises, and Effect.destroyLater() waits for the main thread).
 """
 
 import os
@@ -19,6 +20,7 @@ SHADERTOY = "net.sf.openfx.Shadertoy"
 CHECKERBOARD = "net.sf.openfx.CheckerBoardPlugin"
 GRADE = "net.sf.openfx.GradePlugin"
 WRITE = "fr.inria.built-in.Write"
+WRITER = "fr.inria.openfx.WriteOIIO"  # the writer of the .exr files of WRITE
 FRAMES = 40
 
 # set by afterFrameRender in the middle of the render, which then waits until the main thread has deleted the node
@@ -28,7 +30,7 @@ state = {"destroyed": False, "error": None}
 
 
 def main(app):
-    natronheadless.require_plugins(SHADERTOY, CHECKERBOARD, GRADE)
+    natronheadless.require_plugins(SHADERTOY, CHECKERBOARD, GRADE, WRITER)
     gl = natronheadless.natron.getSettings().getParam("enableOpenGLRendering")
     if not gl.getIsVisible():
         # (hidden when no OpenGL renderer can render)

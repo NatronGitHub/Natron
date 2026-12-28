@@ -435,6 +435,22 @@ AppManager::loadFromArgs(const CLArgs& cl)
         if ( _imp->testSettingsDir->isValid() ) {
             QSettings::setDefaultFormat(QSettings::IniFormat);
             QSettings::setPath( QSettings::IniFormat, QSettings::UserScope, _imp->testSettingsDir->path() );
+            // The disk caches and the OFX plug-in cache too, unless --cache-dir (which ctest gives) or
+            // NATRON_DISK_CACHE_PATH names their folder: a test run by hand never uses the user's caches, whose
+            // cache version a test build of another version would change, which would make the installed Natron
+            // clear them. The render processes get the folder with --cache-dir (ProcessHandler). As with --cache-dir,
+            // no fallback on another folder if it can't be created.
+            if ( _imp->cacheDirOption.isEmpty() && qEnvironmentVariableIsEmpty(NATRON_DISK_CACHE_PATH_ENV_VAR) ) {
+                _imp->cacheDirOption = _imp->testSettingsDir->path() + QString::fromUtf8("/cache");
+                if ( !QDir().mkpath(_imp->cacheDirOption) ) {
+                    std::cout << "NatronGuiTest: FAIL: cannot create the folder of the disk caches "
+                              << _imp->cacheDirOption.toStdString() << std::endl;
+                    _imp->requestedExitCode = 1;
+                    _imp->quitRequested = true;
+
+                    return false;
+                }
+            }
         } else {
             std::cout << "NatronGuiTest: FAIL: cannot create a temporary settings directory in "
                       << QDir::tempPath().toStdString() << std::endl;
@@ -3189,7 +3205,7 @@ AppManager::isDiskCacheUsedByAnotherProcess() const
     return false;
 }
 
-const QString&
+QString
 AppManager::getDiskCacheLocation() const
 {
     QMutexLocker k(&_imp->diskCachesLocationMutex);
