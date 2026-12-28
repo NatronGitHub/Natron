@@ -4,16 +4,19 @@
 # usage: ./check.sh [-a|--all]
 #
 # For each overlay port, by default only the ports that are installed (use
-# -a/--all to check every overlay port), report:
-# - "is obsolete": Portfile.orig differs from the upstream Portfile (the
-#   overlay must be reintegrated, see the printed command), or, for a port
-#   without Portfile.orig, the Portfile differs from upstream;
+# -a/--all to check every overlay port), report what ../check_overlays.py
+# --macports-tree reports against this ports tree, with the commands that fix
+# it (the rules are only there; the weekly overlay check runs them on a clone
+# of upstream):
+# - a stale port: Portfile.orig or a files/ entry differs from upstream's (the
+#   overlay must be reintegrated, see the printed command);
 # - pinned ports (a PINNED file in the port directory, see below) keep their
 #   Portfile: only Portfile.orig and Portfile.patch follow upstream. The
 #   versions are reported, and "upstream caught up: unpin" when a port pinned
 #   ahead of upstream has been reached or overtaken by upstream;
-# - "is missing" / "differs from upstream": files/ entries of the upstream
-#   port that the overlay lacks or has in another version;
+# - a port without Portfile.orig of which upstream now has a port of the same
+#   name; the ports past their VFX Reference Platform cap.
+# Then, what needs the local install and tree:
 # - "is unused": files/ entries whose name doesn't appear in the port's
 #   Portfile and that upstream doesn't ship either. This is a name search: a
 #   file referenced only through a variable (patch-${version}.diff, a foreach
@@ -33,15 +36,12 @@
 #   drop patches that upstream integrated) as soon as upstream catches up.
 # - "older": our Portfile is held at an older version until the reason is gone.
 #
-# Its twin, ../check_overlays.py, reports the same stale and pinned ports (and the MSYS2
-# packages) without `port selfupdate`, from sparse clones of upstream, and runs weekly in CI: a
-# change to the rules here goes there too.
-#
 # All comparisons are by content, not by date, so the result doesn't depend on
 # when the files were checked out. Nothing is modified. The printed commands
 # are relative to this directory (tools/MacPorts).
 # Exit status: 0 if nothing needs action, 1 if something does, 2 on usage or
-# environment errors (no upstream ports tree, `port` missing or failing).
+# environment errors (no upstream ports tree, `port` missing or failing,
+# check_overlays.py failing: it needs python3, 3.9 or later).
 
 set -u # Treat unset variables as an error when substituting.
 cd "$(dirname "$0")" || exit 2
@@ -50,7 +50,7 @@ all=no
 for arg in "$@"; do
     case "$arg" in
         -a|--all) all=yes ;;
-        -h|--help) sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,/^$/{/^#/p;}' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "usage: $0 [-a|--all]" >&2; exit 2 ;;
     esac
 done
@@ -113,30 +113,9 @@ is_installed() {
     return 1
 }
 
-# port_version DIR: "version revision" of the port in DIR (empty if unknown)
-port_version() {
-    command -v port > /dev/null || return 0
-    port -q -D "$1" info --line --version --revision 2> /dev/null | awk '{print $1, ($2 == "" ? 0 : $2)}'
-}
-
-# vr "V R": V_R, as MacPorts prints it (? if unknown)
-vr() {
-    if [ -n "$1" ]; then echo "${1% *}_${1##* }"; else echo "?"; fi
-}
-
-# version_ge "V1 R1" "V2 R2": true if version V1 (revision R1) >= V2 (R2)
-version_ge() {
-    local v1 r1 v2 r2
-    v1=${1% *}; r1=${1##* }; v2=${2% *}; r2=${2##* }
-    if [ "$v1" = "$v2" ]; then
-        [ "$r1" -ge "$r2" ]
-    else
-        [ "$(printf '%s\n%s\n' "$v1" "$v2" | sort -V | tail -1)" = "$v1" ]
-    fi
-}
-
 checked=0
 skipped=0
+ports_checked=()
 for p in $(find . -name Portfile -not -path './skills/*' | sed 's@^\./@@' | sort); do
     d=$(dirname "$p")
     name=$(awk '$1 == "name" {print $2; exit}' "$p")
@@ -148,67 +127,26 @@ for p in $(find . -name Portfile -not -path './skills/*' | sed 's@^\./@@' | sort
         continue
     fi
     checked=$((checked + 1))
+    ports_checked+=("$d")
+done
 
-    # pinned ports: how far from upstream
-    if [ -f "$d/PINNED" ]; then
-        kind=$(sed -n 1p "$d/PINNED")
-        why=$(sed -n 2p "$d/PINNED")
-        ours=$(port_version "$d")
-        theirs=
-        [ -f "$ports/$p" ] && theirs=$(port_version "$ports/$d")
-        case "$kind" in
-            ahead)
-                if [ -n "$ours" ] && [ -n "$theirs" ] && version_ge "$theirs" "$ours"; then
-                    need_action "$d: upstream caught up: unpin (upstream $(vr "$theirs"), ours $(vr "$ours")): delete $d/PINNED, take upstream's Portfile, keep Natron's changes in Portfile.patch, drop patches that upstream integrated"
-                else
-                    echo "note: $d is pinned ahead of upstream (ours $(vr "$ours"), upstream $(vr "$theirs")): $why"
-                fi
-                ;;
-            older)
-                echo "note: $d is held at an older version (ours $(vr "$ours"), upstream $(vr "$theirs")): $why"
-                ;;
-            *)
-                need_action "$d/PINNED: the first line must be 'ahead' or 'older' (found '$kind')"
-                ;;
-        esac
-    fi
+# the rules against upstream (stale and pinned ports, files/ entries, ports that appeared
+# upstream, the VFX Reference Platform caps), with the commands that fix them: ../check_overlays.py,
+# which the weekly overlay check runs on a clone of upstream
+if [ ${#ports_checked[@]} -gt 0 ]; then
+    args=()
+    for d in "${ports_checked[@]}"; do args+=(--port "$d"); done
+    python3 ../check_overlays.py --macports-tree "$ports" "${args[@]}"
+    case $? in
+        0) ;;
+        1) status=1 ;;
+        *) echo "Error: ../check_overlays.py --macports-tree failed" >&2; exit 2 ;;
+    esac
+fi
 
-    # the Portfile
-    if [ -f "${p}.orig" ]; then
-        if [ ! -f "$ports/$p" ]; then
-            need_action "$p is obsolete: upstream has no $p any more (the port was moved or removed)"
-        elif ! cmp -s "$ports/$p" "${p}.orig"; then
-            if [ -f "$d/PINNED" ]; then
-                need_action "$p is obsolete: upstream changed since Portfile.orig (pinned: keep Portfile, update Portfile.orig and Portfile.patch only)"
-                echo "\$ cp $ports/$p ${p}.orig; (cd $d && diff -u Portfile.orig Portfile > Portfile.patch)"
-            else
-                need_action "$p is obsolete: upstream changed since Portfile.orig"
-                if [ -f "${p}.patch" ]; then
-                    echo "\$ cp $ports/$p ${p}.orig; cp $ports/$p ${p}; (cd $d && patch < Portfile.patch)"
-                else
-                    echo "\$ cp $ports/$p ${p}.orig   # no Portfile.patch: merge the upstream changes into $p by hand"
-                fi
-            fi
-        fi
-    elif [ -f "$ports/$p" ] && ! cmp -s "$ports/$p" "$p"; then
-        need_action "$p is obsolete: it differs from upstream and has no Portfile.orig (add one, or copy upstream)"
-        echo "\$ diff -u $ports/$p $p"
-    fi
-
-    # files/ entries of the upstream port
-    if [ -d "$ports/$d/files" ]; then
-        for q in $(cd "$ports/$d" && find files -type f | sort); do
-            if [ ! -f "$d/$q" ]; then
-                need_action "$d/$q is missing (upstream has it)"
-                echo "\$ mkdir -p $(dirname "$d/$q"); cp $ports/$d/$q $d/$q"
-            elif ! cmp -s "$ports/$d/$q" "$d/$q"; then
-                need_action "$d/$q differs from upstream"
-                echo "\$ cp $ports/$d/$q $d/$q"
-            fi
-        done
-    fi
-
-    # files/ entries that nothing uses (name search, see the header)
+# files/ entries that nothing uses (name search, see the header)
+for d in ${ports_checked[@]+"${ports_checked[@]}"}; do
+    p=$d/Portfile
     if [ -d "$d/files" ]; then
         for q in $(cd "$d" && find files -type f | sort); do
             grep -q -F -- "$(basename "$q")" "$p" && continue
