@@ -672,6 +672,37 @@ Project::loadProjectImpl(const QString & pathArg,
     _imp->missingPluginsAction = missingPluginsAction;
     // the auto-save being restored, set aside if its load fails (setAsideFailedAutoSave())
     QString restoredAutoSave;
+    // A load that failed with the error what (null if unknown). With keepLoaded, the project loaded so far stays
+    // open, as after a load that succeeds (finishLoad()), without the keyframes that the PyPlugs of the load set on
+    // other nodes (loadProjectInternal()); else nothing of it is kept. With failed, the error is shown and the
+    // auto-save that was restored is set aside; else (the user cancelled the load) the error is only printed. A Viewer
+    // is created in the GUI. Returns false, the result of the load.
+    const auto loadFailed = [&](const char* what, bool keepLoaded, bool failed) {
+        if (!keepLoaded) {
+            reset(false, true);
+        }
+        forgetLoadedAutoSave();
+        setFileLoadedWithErrors();
+        if (keepLoaded) {
+            _imp->showNatron25AlphaToColorIfOn();
+            applyOcioConfigOfLoadedProject();
+            dropKeyFramesOfNonAnimatingKnobs();
+        }
+        if (failed) {
+            const QString message = what ? tr("Error while loading project: %1").arg( QString::fromUtf8(what) ) : tr("Unknown error while loading project.");
+            Dialogs::errorDialog( tr("Project loader").toStdString(), withSetAside( message, setAsideFailedAutoSave(restoredAutoSave) ).toStdString() );
+        } else {
+            std::cerr << tr("Project loader").toStdString() << ": " << (what ? what : "") << std::endl;
+        }
+        if ( !getApp()->isBackground() ) {
+            CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
+            args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+            args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+            getApp()->createNode(args);
+        }
+
+        return false;
+    };
 
     try {
         QString realPath = path;
@@ -786,59 +817,14 @@ Project::loadProjectImpl(const QString & pathArg,
         // another version than the installed one (#2951): named by the project, not by its auto-save
         getApp()->showPluginVersionsReport(realPath + name, status.pyPlugVersions);
     } catch (const MissingPluginsError & e) {
-        // the project does not load: nothing of it is kept
-        reset(false, true);
-        forgetLoadedAutoSave();
-        setFileLoadedWithErrors();
-        if ( e.isListShown() ) {
-            // the user cancelled the load in the dialog that lists the nodes: the auto-save didn't fail, it stays
-            // where it is and is offered again (e.g. after the user installs the plug-ins)
-            std::cerr << tr("Project loader").toStdString() << ": " << e.what() << std::endl;
-        } else {
-            const QString setAside = setAsideFailedAutoSave(restoredAutoSave);
-            Dialogs::errorDialog( tr("Project loader").toStdString(), withSetAside( tr("Error while loading project: %1").arg( QString::fromUtf8( e.what() ) ), setAside ).toStdString() );
-        }
-        if ( !getApp()->isBackground() ) {
-            CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
-            args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
-            args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
-            getApp()->createNode(args);
-        }
-
-        return false;
+        // the project does not load: nothing of it is kept. If the user cancelled the load in the dialog that lists the
+        // nodes, the auto-save didn't fail: it stays where it is and is offered again (e.g. after the user installs the
+        // plug-ins).
+        return loadFailed( e.what(), /*keepLoaded=*/false, /*failed=*/!e.isListShown() );
     } catch (const std::exception & e) {
-        forgetLoadedAutoSave();
-        setFileLoadedWithErrors();
-        // the project loaded so far stays open, as after a load that succeeds (finishLoad())
-        _imp->showNatron25AlphaToColorIfOn();
-        applyOcioConfigOfLoadedProject();
-        // the nodes loaded so far stay: without the keyframes that the PyPlugs of the load set on other nodes, as
-        // after a load that succeeds (loadProjectInternal())
-        dropKeyFramesOfNonAnimatingKnobs();
-        Dialogs::errorDialog( tr("Project loader").toStdString(), withSetAside( tr("Error while loading project: %1").arg( QString::fromUtf8( e.what() ) ), setAsideFailedAutoSave(restoredAutoSave) ).toStdString() );
-        if ( !getApp()->isBackground() ) {
-            CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
-            args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
-            args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
-            getApp()->createNode(args);
-        }
-
-        return false;
+        return loadFailed(e.what(), /*keepLoaded=*/true, /*failed=*/true);
     } catch (...) {
-        forgetLoadedAutoSave();
-        setFileLoadedWithErrors();
-        dropKeyFramesOfNonAnimatingKnobs(); // as above
-        _imp->showNatron25AlphaToColorIfOn(); // as above
-        applyOcioConfigOfLoadedProject(); // as above
-        Dialogs::errorDialog( tr("Project loader").toStdString(), withSetAside( tr("Unknown error while loading project."), setAsideFailedAutoSave(restoredAutoSave) ).toStdString() );
-        if ( !getApp()->isBackground() ) {
-            CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
-            args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
-            args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
-            getApp()->createNode(args);
-        }
-
-        return false;
+        return loadFailed(nullptr, /*keepLoaded=*/true, /*failed=*/true);
     }
 
     refreshViewersAndPreviews();
