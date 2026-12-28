@@ -224,6 +224,10 @@ jobs:
         # a release tag (v2.6.0-rc1) is a release build of the tag, with the plug-ins at their
         # Natron-2.6.0-rc1 tags (launchBuildMain.sh, tools/jenkins/release-ref.sh), as on macOS and Windows
         opts=(-e GIT_BRANCH="$GITHUB_REF_NAME" -e GIT_COMMIT="$GITHUB_SHA")
+        # the SDK flavour of this branch (qt5 on RB-2.6, qt6 after it), whose Qt the build uses
+        # (common.sh's QT_VERSION_MAJOR): tools/jenkins is copied without the rest of the tree
+        flavour=$(.github/workflows/linux_sdk.sh flavour)
+        opts+=(-e SDK_FLAVOUR="$flavour")
         df -h /
         docker pull -q "$SDK_IMAGE"
         # launchBuildMain.sh checks out Natron and the plug-ins. It runs with the tools/jenkins

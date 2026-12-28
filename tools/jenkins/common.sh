@@ -283,7 +283,20 @@ PY_EXE="$SDK_HOME/bin/python${PYV}"
 # export PYTHON_PATH PYTHON_INCLUDE
 
 
-QT_VERSION_MAJOR=${QT_VERSION_MAJOR:-5}
+# The Qt major version: QT_VERSION_MAJOR, else that of the SDK flavour (SDK_FLAVOUR, else the
+# flavour of this tree's branch, natron_sdk_flavour of release-ref.sh: qt5, Qt 5, up to RB-2.6;
+# qt6, Qt 6, after it), so that the package workflows build Qt 6 on RB-2.7 with the same files;
+# 5 when neither is known.
+if [ -z "${QT_VERSION_MAJOR:-}" ]; then
+    _natron_flavour=${SDK_FLAVOUR:-}
+    if [ -z "$_natron_flavour" ] && [ -f "$(dirname "${BASH_SOURCE[0]}")/release-ref.sh" ]; then
+        _natron_flavour=$(. "$(dirname "${BASH_SOURCE[0]}")/release-ref.sh" &&
+            natron_sdk_flavour "$(natron_sdk_branch "" "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" 2> /dev/null)") || _natron_flavour=
+    fi
+    case $_natron_flavour in qt6) QT_VERSION_MAJOR=6 ;; *) QT_VERSION_MAJOR=5 ;; esac
+    unset _natron_flavour
+fi
+export QT_VERSION_MAJOR
 if [[ ${QT_VERSION_MAJOR} -lt 5 ]]; then
     echo "QT_VERSION_MAJOR ${QT_VERSION_MAJOR} not supported."
     exit 1

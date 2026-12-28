@@ -259,7 +259,7 @@ jobs:
           [ -z "${CCACHE:-}" ] || "$CCACHE" -z
           [[ $PLUGIN_COMMITS =~ ^([A-Z]+_COMMIT=[0-9a-f]{40}( |$))*$ ]] || { echo "::error::bad plugin_commits: $PLUGIN_COMMITS"; exit 1; }
           # shellcheck disable=SC2086 # one NAME=VALUE per word
-          env $PLUGIN_COMMITS GIT_BRANCH="$GITHUB_REF_NAME" GIT_COMMIT="$GITHUB_SHA" UNIT_TESTS=false NATRON_LICENSE=GPL \
+          env $PLUGIN_COMMITS SDK_FLAVOUR="$("$SDK_TOOL" flavour)" GIT_BRANCH="$GITHUB_REF_NAME" GIT_COMMIT="$GITHUB_SHA" UNIT_TESTS=false NATRON_LICENSE=GPL \
             tools/tart/provision.sh fixups build
           cd ~/Development/workspace/builds_archive/natron_github_RB2/1
           ls -l
