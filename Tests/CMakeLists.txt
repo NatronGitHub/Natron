@@ -313,6 +313,18 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         FAIL_REGULAR_EXPRESSION "${NATRON_TESTS_SKIP_REGEX}"
         ENVIRONMENT "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-opengl-software")
 endif()
+# The Metal render tests that also render with OpenGL (MetalRender.MetalFirst, MixedMetalAndOpenGL, and the retry with
+# OpenGL of FailedRenderIsRetriedWithoutMetal), on macOS, also with a software renderer, which Natron doesn't use for
+# OpenGL otherwise (NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER). In the Tests test they are skipped on GitHub's macOS runners,
+# whose only OpenGL renderer is the Apple Software Renderer (#2906); that this renderer runs them is a guess, which the
+# macOS CI jobs check. As TestsOpenGLSoftware: a skipped test or part fails it, and it has its own caches.
+if(APPLE)
+    add_test(NAME TestsMetalOpenGLSoftware COMMAND Tests
+        "--gtest_filter=MetalRender.MetalFirst:MetalRender.MixedMetalAndOpenGL:MetalRender.FailedRenderIsRetriedWithoutMetal")
+    set_tests_properties(TestsMetalOpenGLSoftware PROPERTIES FIXTURES_REQUIRED OfxPluginCache TIMEOUT 600
+        FAIL_REGULAR_EXPRESSION "${NATRON_TESTS_SKIP_REGEX}"
+        ENVIRONMENT "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-metal-opengl-software")
+endif()
 # The OpenCL render tests on a CPU OpenCL device (PoCL on the Linux CI), which Natron doesn't use for rendering otherwise
 # (NATRON_OPENCL_ALLOW_CPU_DEVICE): in the Tests test they are skipped without an OpenCL GPU. As TestsOpenGLSoftware: a
 # skipped test fails it, and it has its own caches (the plug-ins are described with OpenCL there).
