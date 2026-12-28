@@ -938,6 +938,7 @@ bool
 isAnimationTargetName(const std::string& name)
 {
     return (name == kCurveEditorObjectName) || (name == "CurveEditorCurves") ||
+           (name.compare(0, 17, "ParametricCurves.") == 0) || // the curves of a parametric parameter (KnobGuiParametric)
            (name == kDopeSheetEditorObjectName) || (name == "DopeSheetView") || (name == "TimeLine");
 }
 
@@ -2477,10 +2478,10 @@ PyMethodDef guiTestMethods[] = {
       "penEvent(target, type, x, y, button='left', modifiers='', windowSystem=False)\n"
       "Send a mouse event to target: a viewer (its node script name), at the canvas coordinates (x, y); "
       "the node graph ('nodeGraph' or 'NodeGraph') or another node graph by its object name, at the node "
-      "graph coordinates (x, y) (as Effect.getPosition()); the Curve Editor ('curveEditor') at the curve "
-      "coordinates (time, value); the Dope Sheet ('dopeSheetEditor') or a timeline ('TimeLine') at a time x "
-      "and a widget y; or another widget by its object name, at its widget coordinates (for a tree, the "
-      "coordinates of getTreeItemPosition()). "
+      "graph coordinates (x, y) (as Effect.getPosition()); the Curve Editor ('curveEditor') or the curves of a "
+      "parametric parameter ('ParametricCurves.<its script name>') at the curve coordinates (time, value); the "
+      "Dope Sheet ('dopeSheetEditor') or a timeline ('TimeLine') at a time x and a widget y; or another widget by "
+      "its object name, at its widget coordinates (for a tree, the coordinates of getTreeItemPosition()). "
       "type is 'press', 'doubleclick', 'move' or 'release'; button is 'left', 'middle', 'right' or 'none' (the button "
       "of a press or release; a move has the pressed buttons); modifiers is e.g. 'Shift+Ctrl'. "
       "windowSystem=True delivers the event through QGuiApplication, as one of the window system (no doubleclick). "

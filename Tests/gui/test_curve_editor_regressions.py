@@ -435,9 +435,51 @@ def check_frame_far_from_the_origin():
     gen.destroy()
 
 
+CONSTANT = "net.sf.openfx.ConstantPlugin"
+COLORLOOKUP = "net.sf.openfx.ColorLookupPlugin"
+
+
+def lookup_chain():
+    """A grey Constant into a ColorLookup into Viewer1, whose master curve maps 1 to 0.5 (the viewer shows about
+    0.4): the Constant, the ColorLookup, its lookupTable parameter, and the canvas position of the centre of the
+    image."""
+    require_plugin(CONSTANT)
+    require_plugin(COLORLOOKUP)
+    constant = app.createNode(CONSTANT)
+    constant.getParam("color").set(0.8, 0.8, 0.8, 1.)
+    lookup = app.createNode(COLORLOOKUP)
+    lookup.connectInput(0, constant)
+    curves = lookup.getParam("lookupTable")
+    curves.deleteAllControlPoints(0)
+    curves.addControlPoint(0, 0.0, 0.0)
+    curves.addControlPoint(0, 1.0, 0.5)
+    viewer_node(app).connectInput(0, lookup)
+    wait_idle()
+    fit_viewer()
+    return constant, lookup, curves, rod_center(constant)
+
+
+def check_parametric_panel_forgets_its_undo_stack():
+    """A keyframe added to a parametric curve in the curve view of its settings panel (a double click) makes the
+    undo stack of the curve view the active one; the node is then destroyed with its settings panel. That stack
+    stayed registered, and its deleted undo and redo actions stayed those of the Edit menu, which crashed Natron when
+    the project was closed (when the test quits)."""
+    constant, lookup, curves, centre = lookup_chain()
+    open_settings_panel(lookup)
+    pc = "ParametricCurves.lookupTable"
+    check(is_visible_in(pc, 0.5, curves.getValue(0, 0.5)), "the master curve is not in its view")
+    double_click(pc, 0.5, curves.getValue(0, 0.5))
+    wait_idle()
+    check(curves.getNControlPoints(0) == 3, "the double click left %d control points" % curves.getNControlPoints(0))
+    lookup.destroy()
+    constant.destroy()
+    wait_idle()
+
+
 run_checks([check_add_key_on_a_frame, check_exact_undo_of_a_box_transform, check_undo_after_destroy,
             check_undo_after_remove_param,
             check_keyframe_fields_one_undo_step_per_session, check_keyframe_fields_escape, check_export_end_value_tooltip,
             check_drags_one_undo_step_each, check_box_transforms_one_undo_step_each,
             check_click_on_an_expression_curve, check_expression_field_one_undo_step,
-            check_removed_animation_hides_the_row, check_frame_expression_curves, check_frame_far_from_the_origin])
+            check_removed_animation_hides_the_row, check_frame_expression_curves, check_frame_far_from_the_origin,
+            check_parametric_panel_forgets_its_undo_stack])

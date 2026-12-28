@@ -140,6 +140,8 @@ KnobGuiParametric::createWidget(QHBoxLayout* layout)
     layout->addWidget(treeColumn);
 
     _curveWidget = new CurveWidget( getGui(), this, TimeLinePtr(), layout->parentWidget() );
+    // "ParametricCurves.<script name>": the GUI tests send it events at curve coordinates (NatronGuiTest.penEvent())
+    _curveWidget->setObjectName( QString::fromUtf8( ( "ParametricCurves." + knob->getName() ).c_str() ) );
     _curveWidget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     if (interact) {
         _curveWidget->setCustomInteract(interact);
