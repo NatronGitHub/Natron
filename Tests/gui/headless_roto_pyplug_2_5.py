@@ -78,7 +78,7 @@ def main(app):
         check(app.saveProjectCopy(path26, FORMATS.eProjectFileFormatText), "save failed")
         with open(path26, encoding="utf-8") as f:
             text = f.read()
-        check("<VersionMinor>6</VersionMinor>" in text, "not saved by 2.6")
+        check("<VersionMinor>%d</VersionMinor>" % natron.getNatronVersionMinor() in text, "not saved by this version")
         text25 = as_saved_by_2_5(text)
         path25 = os.path.join(tmp, "project-2.5.ntp")
         with open(path25, "w", encoding="utf-8") as f:
