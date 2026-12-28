@@ -569,17 +569,10 @@ Node::initializeInputs()
     // inputs and in that of the GUI inputs (they stayed listed for good, and the cycle check, Node::isUpstreamOf(),
     // reads them)
     for (std::size_t i = inputCount; i < oldInputs.size(); ++i) {
-        const NodePtr input = oldInputs[i].lock();
-        if (input) {
-            QMutexLocker k(&input->_imp->outputsMutex);
-            removeOneOutput(&input->_imp->outputs, this);
-        }
+        removeFromOutputsOf( oldInputs[i].lock(), NodePtr() );
     }
     for (std::size_t i = inputCount; i < oldGuiInputs.size(); ++i) {
-        const NodePtr input = oldGuiInputs[i].lock();
-        if (input) {
-            input->disconnectOutput(true /*useGuiValues: the GUI outputs only*/, this);
-        }
+        removeFromOutputsOf( NodePtr(), oldGuiInputs[i].lock() );
     }
 
     Q_EMIT inputsInitialized();
@@ -786,8 +779,8 @@ Node::isUpstreamOf(const Node* output) const
     // reaches the render inputs when the render ends, #2233), and the render inputs, which may still differ from them
     // when another node connects (a connection to a node that doesn't render goes to both). A path that mixes them
     // counts as well (it may not be a path once the renders end: a cautious refusal). The outputs and GUI outputs of a
-    // node list the nodes that have it in their render and GUI inputs, once per input (connectOutput(),
-    // disconnectOutput(), dequeueActions(), initializeInputs()), so that the walk downstream sees the same paths, except
+    // node list the nodes that have it in their render and GUI inputs, once per input (addToOutputsOf(),
+    // removeFromOutputsOf()), so that the walk downstream sees the same paths, except
     // those through a node that deactivate() removed from the outputs of its inputs (a deleted node, kept for undo; not
     // a multi-instance node deactivated without hiding its GUI, which stays in the graph): such a path doesn't count in
     // either walk, and activate() checks the inputs it restores. If the walk downstream finds output, the walk upstream
@@ -1069,22 +1062,26 @@ Node::connectInput(const NodePtr & input,
         }
 
         ///Set the input
+        NodePtr oldGuiInput;
         if (!useGuiInputs) {
+            // the GUI input that a connection made during a render that ended set, not yet dequeued, is replaced too
+            oldGuiInput = _imp->guiInputs[inputNumber].lock();
             _imp->inputs[inputNumber] = input;
             _imp->guiInputs[inputNumber] = input;
         } else {
             _imp->guiInputs[inputNumber] = input;
         }
+        removeFromOutputsOf(NodePtr(), oldGuiInput);
         // a node that deactivate() took out of the graph is not in the outputs of its inputs: activate() adds it
         if (!_imp->removedFromInputsOutputs) {
-            input->connectOutput( useGuiInputs, shared_from_this() );
+            addToOutputsOf(useGuiInputs ? NodePtr() : input, input);
         }
     }
 
     getApp()->recheckInvalidExpressions();
 
     ///Get notified when the input name has changed
-    QObject::connect( input.get(), SIGNAL(labelChanged(QString)), this, SLOT(onInputLabelChanged(QString)) );
+    followInputLabel(input);
 
     ///Notify the GUI
     Q_EMIT inputChanged(inputNumber);
@@ -1156,39 +1153,38 @@ Node::replaceInputInternal(const NodePtr& input, int inputNumber, bool useGuiInp
     {
         ///Check for invalid index
         QMutexLocker l(&_imp->inputsMutex);
-        if ( (inputNumber < 0) || ( inputNumber > (int)_imp->inputs.size() ) ) {
+        if ( (inputNumber < 0) || ( inputNumber >= (int)_imp->inputs.size() ) ) {
             return false;
         }
     }
 
+    NodePtr replacedInput, replacedGuiInput;
     {
         QMutexLocker l(&_imp->inputsMutex);
         ///Set the input
 
         if (!useGuiInputs) {
-            NodePtr curIn = _imp->inputs[inputNumber].lock();
-            if (curIn) {
-                QObject::connect( curIn.get(), SIGNAL(labelChanged(QString)), this, SLOT(onInputLabelChanged(QString)) );
-                curIn->disconnectOutput(useGuiInputs, this);
-            }
+            replacedInput = _imp->inputs[inputNumber].lock();
+            replacedGuiInput = _imp->guiInputs[inputNumber].lock();
+            // (and the GUI input, which may differ from it: see connectInput())
+            removeFromOutputsOf(replacedInput, replacedGuiInput);
             _imp->inputs[inputNumber] = input;
             _imp->guiInputs[inputNumber] = input;
         } else {
-            NodePtr curIn = _imp->guiInputs[inputNumber].lock();
-            if (curIn) {
-                QObject::connect( curIn.get(), SIGNAL(labelChanged(QString)), this, SLOT(onInputLabelChanged(QString)) );
-                curIn->disconnectOutput(useGuiInputs, this);
-            }
+            replacedGuiInput = _imp->guiInputs[inputNumber].lock();
+            removeFromOutputsOf(NodePtr(), replacedGuiInput);
             _imp->guiInputs[inputNumber] = input;
         }
         // as in connectInput()
         if (!_imp->removedFromInputsOutputs) {
-            input->connectOutput( useGuiInputs, shared_from_this() );
+            addToOutputsOf(useGuiInputs ? NodePtr() : input, input);
         }
     }
 
     ///Get notified when the input name has changed
-    QObject::connect( input.get(), SIGNAL(labelChanged(QString)), this, SLOT(onInputLabelChanged(QString)) );
+    stopFollowingInputLabelUnlessInput(replacedInput);
+    stopFollowingInputLabelUnlessInput(replacedGuiInput);
+    followInputLabel(input);
 
     ///Notify the GUI
     Q_EMIT inputChanged(inputNumber);
@@ -1316,6 +1312,32 @@ Node::switchInput0And1()
 
 
 void
+Node::followInputLabel(const NodePtr& input)
+{
+    if (input) {
+        QObject::connect( input.get(), SIGNAL(labelChanged(QString)), this, SLOT(onInputLabelChanged(QString)),
+                          Qt::UniqueConnection );
+    }
+}
+
+void
+Node::stopFollowingInputLabelUnlessInput(const NodePtr& input)
+{
+    if (!input) {
+        return;
+    }
+    {
+        QMutexLocker l(&_imp->inputsMutex);
+        for (const NodeWPtr& guiInput : _imp->guiInputs) {
+            if (guiInput.lock() == input) {
+                return;
+            }
+        }
+    }
+    QObject::disconnect( input.get(), SIGNAL(labelChanged(QString)), this, SLOT(onInputLabelChanged(QString)) );
+}
+
+void
 Node::onInputLabelChanged(const QString & name)
 {
     assert( QThread::currentThread() == qApp->thread() );
@@ -1342,21 +1364,40 @@ Node::onInputLabelChanged(const QString & name)
 }
 
 void
-Node::connectOutput(bool useGuiValues,
-                    const NodePtr& output)
+Node::addToOutputsOf(const NodePtr& renderInput,
+                     const NodePtr& guiInput)
 {
-    assert(output);
+    const NodePtr thisShared = shared_from_this();
 
-    {
-        QMutexLocker l(&_imp->outputsMutex);
-        if (!useGuiValues) {
-            _imp->outputs.push_back(output);
-            _imp->guiOutputs.push_back(output);
-        } else {
-            _imp->guiOutputs.push_back(output);
-        }
+    if (renderInput) {
+        QMutexLocker l(&renderInput->_imp->outputsMutex);
+        renderInput->_imp->outputs.push_back(thisShared);
     }
-    Q_EMIT outputsChanged();
+    if (guiInput) {
+        {
+            QMutexLocker l(&guiInput->_imp->outputsMutex);
+            guiInput->_imp->guiOutputs.push_back(thisShared);
+        }
+        // (the GUI draws the GUI outputs)
+        Q_EMIT guiInput->outputsChanged();
+    }
+}
+
+void
+Node::removeFromOutputsOf(const NodePtr& renderInput,
+                          const NodePtr& guiInput)
+{
+    if (renderInput) {
+        QMutexLocker l(&renderInput->_imp->outputsMutex);
+        removeOneOutput(&renderInput->_imp->outputs, this);
+    }
+    if (guiInput) {
+        {
+            QMutexLocker l(&guiInput->_imp->outputsMutex);
+            removeOneOutput(&guiInput->_imp->guiOutputs, this);
+        }
+        Q_EMIT guiInput->outputsChanged();
+    }
 }
 
 int
@@ -1368,6 +1409,7 @@ Node::disconnectInput(int inputNumber)
     }
 
     NodePtr inputShared;
+    NodePtr guiInputShared;
     bool useGuiValues = isNodeRendering();
     bool destroyed;
     {
@@ -1387,11 +1429,13 @@ Node::disconnectInput(int inputNumber)
             return -1;
         }
         inputShared = useGuiValues ? _imp->guiInputs[inputNumber].lock() : _imp->inputs[inputNumber].lock();
+        // both inputs are reset below: the GUI input may still differ from the render input (a connection made during
+        // a render that ended, not yet dequeued)
+        guiInputShared = _imp->guiInputs[inputNumber].lock();
     }
 
 
-    QObject::disconnect( inputShared.get(), SIGNAL(labelChanged(QString)), this, SLOT(onInputLabelChanged(QString)) );
-    inputShared->disconnectOutput(useGuiValues, this);
+    removeFromOutputsOf(useGuiValues ? NodePtr() : inputShared, guiInputShared);
 
     {
         QMutexLocker l(&_imp->inputsMutex);
@@ -1402,6 +1446,8 @@ Node::disconnectInput(int inputNumber)
             _imp->guiInputs[inputNumber].reset();
         }
     }
+    stopFollowingInputLabelUnlessInput(inputShared);
+    stopFollowingInputLabelUnlessInput(guiInputShared);
 
     {
         QMutexLocker k(&_imp->isBeingDestroyedMutex);
@@ -1463,8 +1509,11 @@ Node::disconnectInputInternal(Node* input, bool useGuiValues)
         }
     }
     if (found != -1) {
+        NodePtr guiInputShared;
         {
             QMutexLocker l(&_imp->inputsMutex);
+            // (the GUI input of a render input may differ from it, see disconnectInput())
+            guiInputShared = _imp->guiInputs[found].lock();
             if (!useGuiValues) {
                 _imp->inputs[found].reset();
                 _imp->guiInputs[found].reset();
@@ -1472,7 +1521,9 @@ Node::disconnectInputInternal(Node* input, bool useGuiValues)
                 _imp->guiInputs[found].reset();
             }
         }
-        input->disconnectOutput(useGuiValues, this);
+        removeFromOutputsOf(useGuiValues ? NodePtr() : inputShared, guiInputShared);
+        stopFollowingInputLabelUnlessInput(inputShared);
+        stopFollowingInputLabelUnlessInput(guiInputShared);
         Q_EMIT inputChanged(found);
         bool mustCallEnd = false;
         if (!useGuiValues) {
@@ -1511,36 +1562,6 @@ Node::disconnectInput(Node* input)
     _imp->effect->abortAnyEvaluation();
     return disconnectInputInternal(input, useGuiValues);
 } // Node::disconnectInput
-
-int
-Node::disconnectOutput(bool useGuiValues,
-                       const Node* output)
-{
-    assert(output);
-    int ret = -1;
-    {
-        QMutexLocker l(&_imp->outputsMutex);
-        if (!useGuiValues) {
-            for (NodesWList::iterator it = _imp->outputs.begin(); it != _imp->outputs.end(); ++it) {
-                if (it->lock().get() == output) {
-                    _imp->outputs.erase(it);
-                    break;
-                }
-            }
-        }
-        for (NodesWList::iterator it = _imp->guiOutputs.begin(); it != _imp->guiOutputs.end(); ++it) {
-            if (it->lock().get() == output) {
-                _imp->guiOutputs.erase(it);
-                break;
-            }
-        }
-    }
-
-    //Will just refresh the gui
-    Q_EMIT outputsChanged();
-
-    return ret;
-}
 
 int
 Node::inputIndex(const NodePtr& n) const

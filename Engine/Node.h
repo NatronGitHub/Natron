@@ -863,14 +863,23 @@ protected:
 private:
 
     /**
-     * @brief Adds an output to this node.
+     * @brief Adds this node once to the render outputs of renderInput and once to the GUI outputs of guiInput (either
+     * may be null, or both the same node). The render outputs of a node list the nodes that have it in their render
+     * inputs, its GUI outputs those that have it in their GUI inputs, once per input: each list follows its own inputs,
+     * which differ while a connection made during a render waits for dequeueActions().
      **/
-    void connectOutput(bool useGuiValues, const NodePtr& output);
+    void addToOutputsOf(const NodePtr& renderInput, const NodePtr& guiInput);
 
-    /** @brief Removes the node output of the
-     * node outputs. Returns the outputNumber if it could remove it,
-       otherwise returns -1.*/
-    int disconnectOutput(bool useGuiValues, const Node* output);
+    // Removes this node once from the render outputs of renderInput and once from the GUI outputs of guiInput.
+    void removeFromOutputsOf(const NodePtr& renderInput, const NodePtr& guiInput);
+
+    /**
+     * @brief Follows the label of input (onInputLabelChanged()), or stops following it unless it is still in a slot of
+     * the GUI inputs: one connection per node, however many slots it holds (two inputs of a viewer, A and B of a
+     * Merge). Call them after the slots changed, without inputsMutex.
+     **/
+    void followInputLabel(const NodePtr& input);
+    void stopFollowingInputLabelUnlessInput(const NodePtr& input);
 
 public:
 
