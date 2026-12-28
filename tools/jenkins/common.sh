@@ -605,6 +605,11 @@ LICENSE_TOOLS="$TMP_PATH/Natron/tools/license"
 if [ ! -x "$LICENSE_TOOLS/check-static-lgpl.sh" ]; then
     LICENSE_TOOLS="$CWD/../license"
 fi
+# tools/vfx_caps.py, the installers' check of the VFX Reference Platform caps: found the same way
+VFX_CAPS="$TMP_PATH/Natron/tools/vfx_caps.py"
+if [ ! -f "$VFX_CAPS" ]; then
+    VFX_CAPS="$CWD/../vfx_caps.py"
+fi
 
 # Load compiler related stuff
 source $CWD/compiler-common.sh

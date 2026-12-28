@@ -921,11 +921,31 @@ else
     fail "stage no platform: status $s" "$(cat "$tmp/log")"
 fi
 manifest "$tmp/m4" linux-x86_64 "Natron-$c" "$(printf 'file\tone.tar.gz\t%s\tfile://%s/up/one.tar.gz' "$(sha "$tmp/up/two.tar.gz")" "$tmp")"
-s=0; "$script" stage -n "$tmp/nat" -o "$tmp/st4" -L "$tmp/listing" "$tmp/m4" > "$tmp/log" 2>&1 || s=$?
-if [ "$s" = 1 ] && grep -q "one.tar.gz: sha256 .*, expected $(sha "$tmp/up/two.tar.gz")" "$tmp/log" && ! grep -q "^Staged" "$tmp/log"; then
-    pass "stage: a wrong sha256 fails"
+# (and the mirror doesn't have it either: SOURCE_ARCHIVE_SF_DOWNLOAD, the URL tried after the
+# manifest's, is an empty directory)
+mkdir -p "$tmp/sf-empty"
+s=0; SOURCE_ARCHIVE_SF_DOWNLOAD=file://$tmp/sf-empty "$script" stage -n "$tmp/nat" -o "$tmp/st4" -L "$tmp/listing" "$tmp/m4" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q -F "file://$tmp/up/one.tar.gz: sha256 $(sha "$tmp/up/one.tar.gz"), expected $(sha "$tmp/up/two.tar.gz"): trying the next URL" "$tmp/log" &&
+    grep -q -x "Error: cannot download one.tar.gz with sha256 $(sha "$tmp/up/two.tar.gz") from any of its URLs" "$tmp/log" && ! grep -q "^Staged" "$tmp/log" &&
+    [ ! -e "$tmp/st4/Third_Party/Sources/one.tar.gz" ] && ! grep -qx one.tar.gz "$tmp/st4/upload-upstream.txt"; then
+    pass "stage: a wrong sha256 fails, and the rejected file is neither kept nor uploaded"
 else
     fail "stage wrong sha256: status $s" "$(cat "$tmp/log")"
+fi
+# a URL that serves other bytes than the pinned file (Codeberg's archive/<tag>.tar.gz, built on the
+# fly, while distfiles.macports.org keeps the pinned file): the next URL is tried
+mkdir -p "$tmp/up/rebuilt"
+echo eight > "$tmp/up/eight.tar.gz"; echo eight-rebuilt > "$tmp/up/rebuilt/eight.tar.gz"
+manifest "$tmp/m4b" linux-x86_64 "Natron-$c" \
+    "$(printf 'file\teight.tar.gz\t%s\tfile://%s/up/rebuilt/eight.tar.gz file://%s/up/eight.tar.gz' "$(sha "$tmp/up/eight.tar.gz")" "$tmp" "$tmp")"
+s=0; SOURCE_ARCHIVE_SF_DOWNLOAD=file://$tmp/sf-empty "$script" stage -n "$tmp/nat" -o "$tmp/st4b" -L "$tmp/listing" "$tmp/m4b" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && cmp -s "$tmp/st4b/Third_Party/Sources/eight.tar.gz" "$tmp/up/eight.tar.gz" &&
+    grep -q -F "file://$tmp/up/rebuilt/eight.tar.gz: sha256 $(sha "$tmp/up/rebuilt/eight.tar.gz"), expected $(sha "$tmp/up/eight.tar.gz"): trying the next URL" "$tmp/log" &&
+    grep -q -x eight.tar.gz "$tmp/st4b/upload-upstream.txt" &&
+    grep -q -F "$(printf 'file\teight.tar.gz\t%s\t' "$(sha "$tmp/up/eight.tar.gz")")" "$tmp/st4b/Third_Party/Sources/Natron-$c/SOURCES-MANIFEST-linux-x86_64.txt"; then
+    pass "stage: a URL that serves other bytes than the pinned file tries the next URL"
+else
+    fail "stage: other bytes at the first URL: status $s" "$(cat "$tmp/log")"
 fi
 s=0; SOURCE_ARCHIVE_MAX_SIZE=3 "$script" stage -n "$tmp/nat" -o "$tmp/st5" -L "$tmp/listing" "$tmp/m2" > "$tmp/log" 2>&1 || s=$?
 if [ "$s" = 1 ] && grep -q "over SourceForge's 10 GB limit" "$tmp/log"; then pass "stage: SourceForge's file size limit"; else fail "stage size limit: status $s" "$(cat "$tmp/log")"; fi

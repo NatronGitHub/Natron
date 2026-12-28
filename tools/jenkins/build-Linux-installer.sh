@@ -708,7 +708,7 @@ done
 # Nothing that the package ships may be past its VFX Reference Platform cap (G49: Python, Boost,
 # NumPy, OpenEXR, Imath, OpenColorIO), read from the names of its files,
 # the plug-ins' Libraries included
-python3 -I "$CWD"/../vfx_caps.py package --platform linux "${TMP_PORTABLE_DIR}"
+python3 -I "$VFX_CAPS" package --platform linux "${TMP_PORTABLE_DIR}"
 
 # The SDK has OpenSSL 4. An SDK image updated from OpenSSL 3 keeps libssl.so.3 and libcrypto.so.3
 # for the tools not rebuilt yet; the package copies a library only when something it ships needs
