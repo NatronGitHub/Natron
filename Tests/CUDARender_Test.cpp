@@ -804,6 +804,41 @@ TEST_F(CUDARender, PaddedInputRowsAreUploadedInPlace)
     }
 }
 
+// The pixels of the render window that the plug-in doesn't write are 0 in every channel: HostSupport clears the
+// output on the device (cuMemsetD8Async) instead of uploading Natron's output image
+// (https://github.com/NatronGitHub/openfx/pull/635). The plug-in writes only the left half of the window
+// (leftHalfOnly). With the fake driver, the clear ran on the device.
+TEST_F(CUDARender, UnwrittenOutputPixelsAreZero)
+{
+    CUDAScope cuda;
+    if ( !cuda.ok() || !NatronTestPlugin::requireTestPlugins({ kGPUApisNoCPUTiles, kNatronTestPluginRamp }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr ramp = nodes.create(kNatronTestPluginRamp);
+    NodePtr gpu = nodes.create(kGPUApisNoCPUTiles);
+    ASSERT_TRUE( connect(ramp, gpu) ) << "Source gives the plug-in its region of definition";
+    ASSERT_TRUE( setBool(gpu, "leftHalfOnly", true) );
+    const int clears = cuda.isFake() ? fake().stats().clears : 0;
+    const RectI window(100, 50, 300, 150);
+    ImagePtr image = NatronTestPlugin::renderFrame(gpu, 1., true, AbortableRenderInfoPtr(), &window);
+    ASSERT_TRUE(image) << "the render failed";
+    const int written[][2] = { { 100, 50 }, { 150, 100 }, { 199, 149 } };
+    for (const int (&p)[2] : written) {
+        EXPECT_NEAR( kNatronTestGPUApisCUDA, value(image, p[0], p[1], 0), kTolerance )
+                << "(" << p[0] << ", " << p[1] << ")";
+    }
+    const int unwritten[][2] = { { 200, 50 }, { 250, 100 }, { 299, 149 } };
+    for (const int (&p)[2] : unwritten) {
+        for (int c = 0; c < 4; ++c) {
+            EXPECT_EQ( 0.f, value(image, p[0], p[1], c) ) << "(" << p[0] << ", " << p[1] << ") channel " << c;
+        }
+    }
+    if ( cuda.isFake() ) {
+        EXPECT_LE( clears + 1, fake().stats().clears ) << "the output was cleared on the device";
+    }
+}
+
 // The host doesn't offer a plug-in that can't render on the CPU and shares no GPU API with it ("A host SHOULD NOT offer
 // a plug-in that sets this property to "false" if none of these GPU APIs is supported by both the host (on its
 // descriptor) and the plug-in", ofxGPURender.h): a re-probe that changes the host's CUDA properties changes the

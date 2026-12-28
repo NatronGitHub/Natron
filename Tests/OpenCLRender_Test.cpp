@@ -541,6 +541,37 @@ TEST_F(OpenCLRender, PaddedInputRowsAreUploadedInPlace)
     }
 }
 
+// The pixels of the render window that the plug-in doesn't write are 0 in every channel: HostSupport clears the
+// output buffer on the device (clEnqueueFillBuffer) instead of uploading Natron's output image
+// (https://github.com/NatronGitHub/openfx/pull/635 and https://github.com/NatronGitHub/openfx/pull/637). The plug-in
+// writes only the left half of the window (leftHalfOnly).
+TEST_F(OpenCLRender, UnwrittenOutputPixelsAreZero)
+{
+    if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ kGPUApisNoCPUTiles, kNatronTestPluginRamp }) ) {
+        return;
+    }
+    OpenCLOnly prefs;
+    NatronTest::NodeScope nodes;
+    NodePtr ramp = nodes.create(kNatronTestPluginRamp);
+    NodePtr gpu = nodes.create(kGPUApisNoCPUTiles);
+    ASSERT_TRUE( connect(ramp, gpu) ) << "Source gives the plug-in its region of definition";
+    ASSERT_TRUE( setBool(gpu, "leftHalfOnly", true) );
+    const RectI window(100, 50, 300, 150);
+    ImagePtr image = NatronTestPlugin::renderFrame(gpu, 1., true, AbortableRenderInfoPtr(), &window);
+    ASSERT_TRUE(image) << "the render failed";
+    const int written[][2] = { { 100, 50 }, { 150, 100 }, { 199, 149 } };
+    for (const int (&p)[2] : written) {
+        EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, p[0], p[1], 0), kTolerance )
+                << "(" << p[0] << ", " << p[1] << ")";
+    }
+    const int unwritten[][2] = { { 200, 50 }, { 250, 100 }, { 299, 149 } };
+    for (const int (&p)[2] : unwritten) {
+        for (int c = 0; c < 4; ++c) {
+            EXPECT_EQ( 0.f, value(image, p[0], p[1], c) ) << "(" << p[0] << ", " << p[1] << ") channel " << c;
+        }
+    }
+}
+
 // The same plug-in fetched by a thread function of the multi-thread suite, in the OpenCL action of the node downstream
 // (threadedFetch, and lateFetch: it is not rendered before the action): the thread functions run on the frame's
 // thread, where it renders with OpenCL (nested, on its own queue). On a spawned thread it failed with a message.
