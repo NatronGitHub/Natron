@@ -136,7 +136,7 @@ Member functions description
 
     Signed 1D noise, between about -0.5 and 0.5: original perlin noise at location (C2 interpolant)
 
-    Every ``noise`` function returns a signed value, and 0 when all the coordinates are integers. This is
+    Every overload of ``noise`` returns a signed value, and 0 when all the coordinates are integers. This is
     not the ``noise`` function of SeExpr, which maps the value to the range from 0 to 1: for that, use
     ``0.5 * ExprUtils.noise(p) + 0.5``.
 
