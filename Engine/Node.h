@@ -1277,6 +1277,10 @@ public:
 
     //When creating a Reader or Writer node, this is a pointer to the "bundle" node that the user actually see.
     NodePtr getIOContainer() const;
+    // The effect of getIOContainer(), null if none, which the render threads use: a render through the Read or Write
+    // node holds that effect, also once the Read or Write node has let it go (it is being destroyed, while its decoder
+    // or encoder still renders for it, see ReadNode::destroyEmbeddedReader())
+    EffectInstancePtr getIOContainerEffect() const;
 
     /**
      * @brief Attempts to lock an image for render. If it successfully obtained the lock,

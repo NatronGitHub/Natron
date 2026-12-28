@@ -509,6 +509,8 @@ ReadNodePrivate::destroyReadNode()
     if (!embeddedPlugin) {
         return;
     }
+    const EffectInstancePtr decoderEffect = embeddedPlugin->getEffectInstance();
+    assert(decoderEffect);
     KnobsVec knobs = _publicInterface->getKnobs();
 
     // the parameters of the decoder that this node keeps for the next one (see copyKnobSerializations())
@@ -516,12 +518,11 @@ ReadNodePrivate::destroyReadNode()
     for (KnobsVec::iterator it = knobs.begin(); it != knobs.end(); ++it) {
         // The internal node still holds a shared ptr to the knob.
         // Since we want to keep some knobs around, ensure they do not get deleted in the destructor of the embedded node
-        embeddedPlugin->getEffectInstance()->removeKnobFromList(it->get());
+        decoderEffect->removeKnobFromList(it->get());
 
         if ( !(*it)->isDeclaredByPlugin() ) {
             continue;
         }
-
         //If it is a knob of this ReadNode, do not destroy it
         bool isReadNodeKnob = false;
         for (std::list<KnobIWPtr>::iterator it2 = readNodeKnobs.begin(); it2 != readNodeKnobs.end(); ++it2) {
@@ -556,6 +557,11 @@ ReadNodePrivate::destroyReadNode()
             serialized.push_back(s);
         }
         if (!isGeneric) {
+            // The renders that run the decoder now (the preview of this node or of a node downstream, a Viewer, a
+            // Write) read its parameters until they end: the decoder's effect, which each of them holds
+            // (ReadNode::getEmbeddedReaderEffect()), keeps those deleted here until it is destroyed. The others stay in
+            // this node.
+            decoderEffect->retireKnob(*it);
             try {
                 _publicInterface->deleteKnob(it->get(), false);
             } catch (...) {
@@ -580,6 +586,9 @@ ReadNodePrivate::destroyReadNode()
     }
     if (decoder) {
         decoder->destroyNode(true, false);
+        // The renders that still run the decoder reach its node through its effect (see retireKnob() above). After the
+        // destroy, which has taken the effect from the node: no cycle, even if the destroy throws.
+        decoderEffect->keepNodeAlive();
     }
 } // ReadNodePrivate::destroyReadNode
 
@@ -1696,7 +1705,16 @@ ReadNode::destroyEmbeddedReader()
         decoder.swap(_imp->embeddedPlugin);
     }
     if (decoder) {
+        // The renders that still run the decoder (a Viewer's or a preview's, which this node's destroy doesn't wait
+        // for) reach its node through its effect, as in ReadNodePrivate::destroyReadNode(). A destroy that is deferred
+        // (a Python callback runs, or the decoder processes) leaves the effect in the node until it ends: the two hold
+        // each other until then, as the node and its watcher already do (if no event loop ends it, at exit, neither
+        // pair is freed).
+        const EffectInstancePtr decoderEffect = decoder->getEffectInstance();
         decoder->destroyNode(false /*blockingDestroy: it renders only for this node*/, false /*autoReconnect*/);
+        if (decoderEffect) {
+            decoderEffect->keepNodeAlive();
+        }
     }
 }
 

@@ -1318,17 +1318,25 @@ Knob<T>::setValue(const T & v,
         // else, e.g., in a project loaded over a PyPlug's script, the reset to its default of the render button of a
         // Write node started a render, and the decoder choice of a Read node, loaded again, made the decoder read its
         // file as a user edit, which guessed its color space again). The queued value is then one already told
-        // (QueuedSetValue::valueChangeTold()): dequeueValuesSet() evaluates it without telling the holder again.
+        // (QueuedSetValue::valueChangeTold()): dequeueValuesSet() evaluates it without telling the holder again. Unless the
+        // holder asks to be told when the render ends (KnobHolder::tellsHeldChangeAtRenderEnd()): the value is then one
+        // not told yet, which dequeueValuesSet() tells.
         const bool onMainThread = QThread::currentThread() == qApp->thread();
         const bool loadingProject = onMainThread && holder->getApp() && holder->getApp()->getProject()->isLoadingProject();
         bool tell = false;
         if (onMainThread) {
             tell = !isValueChangesBlocked() && !holder->isInitializingKnobs() && !loadingProject;
         }
+        const bool tellAtRenderEnd = tell && holder->tellsHeldChangeAtRenderEnd(this);
+        if (tellAtRenderEnd) {
+            tell = false;
+        }
         QueuedSetValuePtr qv = std::make_shared<QueuedSetValue>( view, dimension, v, k, returnValue != eValueChangedReturnCodeNoKeyframeAdded, reason,
                                                                  isValueChangesBlocked() );
-        if (onMainThread) {
+        if (onMainThread && !tellAtRenderEnd) {
             qv->setValueChangeTold();
+        }
+        if (onMainThread) {
             // the load's: set by the load itself on the main thread, outside the plug-in actions that it judges (a
             // KnobHolder::ValueChangesRecorder records their changes, which mark the project), or given back by it
             // (queueLoadedValues()); not a value that a render thread set meanwhile

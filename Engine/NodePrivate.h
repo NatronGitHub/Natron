@@ -432,6 +432,8 @@ public:
 
     //When creating a Reader or Writer node, this is a pointer to the "bundle" node that the user actually see.
     NodeWPtr ioContainer;
+    // Its effect, set with it (see Node::getIOContainerEffect())
+    EffectInstanceWPtr ioContainerEffect;
 
     KnobPageWPtr nodeSettingsPage;
     KnobStringWPtr nodeLabelKnob;
@@ -544,6 +546,16 @@ public:
     bool useAlpha0ToConvertFromRGBToRGBA;
     mutable QMutex isBeingDestroyedMutex;
     bool isBeingDestroyed;
+
+    // A decoder or encoder that its Read or Write node has destroyed (ReadNodePrivate::destroyReadNode()), which a
+    // render that still runs it may make post messages: they no longer concern the Read or Write node, which drops them
+    bool isDetachedFromIOContainer() const
+    {
+        QMutexLocker k(&isBeingDestroyedMutex);
+
+        return isBeingDestroyed && !ioContainer.expired();
+    }
+
     // Effect.destroyLater() was called: the main thread deletes the node later (see Node::markDestroyPending())
     std::atomic<bool> destroyPending{false};
     // The number of render callbacks of the node that run (Node::RenderCallbackScope)

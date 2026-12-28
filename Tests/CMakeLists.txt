@@ -681,6 +681,13 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME RendererSettingsTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_settings_test.py $<TARGET_FILE:NatronRenderer>)
     set_tests_properties(RendererSettingsTest PROPERTIES TIMEOUT 360)
+    # a crash on a thread ends NatronRenderer by SIGSEGV after one report, without exit(), whose static destructors
+    # crashed the other threads (Linux only: there only Natron has a SIGSEGV handler)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME RendererCrashStatusTest
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_crash_status_test.py $<TARGET_FILE:NatronRenderer>)
+        set_tests_properties(RendererCrashStatusTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
+    endif()
     # preferences that select an OpenColorIO configuration that is not installed (blender, saved by Natron 2.5):
     # NatronRenderer prints one warning line at each start, not the full message of the user interface (#3165)
     add_test(NAME RendererOcioWarningTest
@@ -831,11 +838,13 @@ endif()
 # creates with the Tab dialog, the one that test_paste_pyplug_inner_edits.py copies (#2541), the ones whose Roto
 # nodes test_roto_pyplug_base_layer_removed.py empties (#2540), the one that test_paste_pyplug_log_wording.py and
 # test_paste_pyplug_inner_expressions.py paste (#3029), the one with a secret page that test_page_secret_tab.py
-# opens, and the one with OpenColorIO nodes of test_load_report_ocio.py and test_pyplug_ocio_queued_values.py
+# opens, the one with OpenColorIO nodes of test_load_report_ocio.py and test_pyplug_ocio_queued_values.py, and the one
+# whose script sets the values of test_pyplug_preview_script_values.py
 if(TEST gui.pyplug_export_version)
     set_property(TEST gui.pyplug_export_version gui.graph_par_reformat gui.paste_pyplug_inner_edits
         gui.roto_pyplug_base_layer_removed gui.paste_pyplug_log_wording gui.paste_pyplug_inner_expressions
-        gui.page_secret_tab gui.load_report_ocio gui.pyplug_ocio_queued_values APPEND PROPERTY ENVIRONMENT
+        gui.page_secret_tab gui.load_report_ocio gui.pyplug_ocio_queued_values gui.pyplug_preview_script_values
+        APPEND PROPERTY ENVIRONMENT
         "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
 endif()
 # splitting a pane with an OpenGL view in it gives no OpenGL error: an incomplete framebuffer (Qt's warning),

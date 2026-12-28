@@ -310,7 +310,17 @@ backTraceSigSegvHandler(int sig,
     for (i = 1; i < trace_size; ++i) {
         std::cerr << "[Frame " << i << "]: " << messages[i] << std::endl;
     }
-    exit(1);
+    // End the process by the signal, as without this handler. Not with exit(), which would run the static destructors
+    // and the atexit handlers on this thread while the other threads go on: they then crash in the objects destroyed
+    // under them (e.g. the global thread pool of a plug-in's OpenEXR), and the second report hides the first crash.
+    std::fflush(stdout);
+    // as handleShutDownSignal() does
+    struct sigaction sa;
+    sa.sa_flags = 0;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_handler = SIG_DFL;
+    sigaction(SIGSEGV, &sa, NULL);
+    raise(SIGSEGV); // blocked in its handler: delivered, with the default action, when the handler returns
 }
 
 static void

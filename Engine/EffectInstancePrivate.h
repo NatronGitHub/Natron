@@ -206,6 +206,9 @@ public:
     // this node's render to disk is counted in KnobHelper::countDiskRender()
     std::atomic<bool> diskRenderCounted{false};
 
+    // the node of this effect, kept by keepNodeAlive() until this effect is destroyed (main thread)
+    NodePtr keptNode;
+
     ///Current chunks of memory held by the plug-in
     mutable QMutex pluginMemoryChunksMutex;
     std::list<PluginMemoryWPtr> pluginMemoryChunks;

@@ -1327,6 +1327,13 @@ WriteNode::onKnobsLoaded()
 }
 
 bool
+WriteNode::tellsHeldChangeAtRenderEnd(const KnobI* knob) const
+{
+    return knob && ( ( knob == _imp->outputFileKnob.lock().get() ) || ( knob == _imp->pluginSelectorKnob.lock().get() ) ) &&
+           isDiskRenderInProgress();
+}
+
+bool
 WriteNode::knobChanged(KnobI* k,
                        ValueChangedReasonEnum reason,
                        ViewSpec view,

@@ -7183,6 +7183,8 @@ struct KnobHolder::KnobHolderPrivate
     AppInstanceWPtr app;
     QMutex knobsMutex;
     std::vector<KnobIPtr> knobs;
+    // the knobs that retireKnob() keeps alive, main thread only
+    std::vector<KnobIPtr> retiredKnobs;
 
     // True once a parameter of the holder may read another parameter (see KnobHelperPrivate::mayReadOtherParameters);
     // never cleared.
@@ -7407,6 +7409,13 @@ KnobHolder::removeKnobFromList(const KnobI* knob)
             return;
         }
     }
+}
+
+void
+KnobHolder::retireKnob(const KnobIPtr& knob)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    _imp->retiredKnobs.push_back(knob);
 }
 
 void

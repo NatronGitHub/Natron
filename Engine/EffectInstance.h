@@ -294,6 +294,14 @@ public:
     }
 
     /**
+     * @brief Keeps the node of this effect alive until this effect is destroyed: the renders that hold this effect
+     * reach the node through getNode(), also once the node is destroyed (the decoder of a Read node,
+     * ReadNodePrivate::destroyReadNode()). The node no longer holds this effect then, so neither keeps the other
+     * forever. Main thread.
+     **/
+    void keepNodeAlive();
+
+    /**
      * @brief Returns the "real" hash of the node synchronized with the gui state
      **/
     U64 getHash() const WARN_UNUSED_RETURN;
