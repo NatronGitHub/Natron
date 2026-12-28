@@ -192,9 +192,6 @@ EOF
     fi
     # Rust (cargo, rustc), to build librsvg >= 2.41 (see pkg/librsvg.sh)
     DTSYUM+="dnf -y install rust-toolset && "
-    # doxygen (CRB): the Python bindings of libxml2 >= 2.14, needed by itstool, are
-    # generated from its doxygen XML (see pkg/libxml2.sh)
-    DTSYUM+="dnf -y install doxygen && "
     # The xcb platform plug-in of Qt 5.15 (pkg/qt5.sh) needs libxcb with its extensions
     # (randr, render, shape, shm, sync, xfixes, xinerama, xkb, xinput, glx), the xcb-util
     # libraries (icccm/wm, image, keysyms, renderutil), libX11-xcb and libxkbcommon-x11.
@@ -325,7 +322,7 @@ function download_step ()
 }
 
 # is build forced?
-# The OpenSSL users (curl, libarchive, cmake, libzip, git, python3, qt5, qt6) record the OpenSSL major
+# The OpenSSL users (curl, cmake, libzip, git, python3, qt5, qt6) record the OpenSSL major
 # version that they were built with, and are rebuilt when it changes (OpenSSL 3 -> 4: new SONAMEs),
 # also in an SDK update, where their own versions don't change.
 function openssl_major()
@@ -738,7 +735,7 @@ build pkg-config
 build libtool
 build expat # (for perl)
 build gperf # (used by fontconfig) as well as assemblers (yasm and nasm)
-build perl # (required to install XML:Parser perl module used by intltool)
+build perl # (for OpenSSL's Configure, autoconf and others)
 build autoconf
 build automake
 build yasm
@@ -746,9 +743,8 @@ build nasm # (for x264, lame, and others)
 build openssl
 build patchelf
 build gettext
-build intltool
 build zlib
-build zstd # (for tiff, curl, libarchive, boost_iostreams, Qt and others: they would link the system libzstd otherwise)
+build zstd # (for tiff, curl, boost_iostreams, Qt and others: they would link the system libzstd otherwise)
 
 checkpoint
 
@@ -760,8 +756,8 @@ build ninja # (with the system python3; for the CMake builds below, and meson)
 # "cmake --install", which work with any generator (cmake.sh's bootstrap and osmesa-install's LLVM
 # build choose Unix Makefiles themselves).
 export CMAKE_GENERATOR=Ninja
-build libarchive # (for cmake)
 #build libuv # (for cmake but we use the one bundled with cmake)
+# (no libarchive either: cmake.sh's --no-system-libs uses the one bundled with cmake)
 build cmake
 build libzip # (requires cmake)
 #build berkeleydb # (optional for python3)
@@ -805,7 +801,6 @@ build libxml2
 build libxslt # (required by glib)
 build dbus # (for QtDBus and glib)
 build glib
-build itstool # (required by shared-mime-info)
 build boost
 
 checkpoint
@@ -813,7 +808,6 @@ checkpoint
 build libjpeg-turbo
 build giflib
 build tiff
-build jasper
 build lcms2
 build librevenge
 build libcdr
