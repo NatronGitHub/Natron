@@ -200,4 +200,27 @@ for t in "msys2|$want" "msys2+deps|$want" "msys2+inkscape|error;returned 1" "msy
     fi
 done
 
+# natron_sdk_no_unwanted_packages with a stub pacman -Q that knows the packages of $INSTALLED
+no_unwanted() {
+    # shellcheck source=tools/MINGW-packages/natron_repo_common.sh
+    (MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64
+     pacman() { [ "$1" = -Q ] && [[ " $INSTALLED " == *" ${2#mingw-w64-ucrt-x86_64-} "* ]]; }
+     source "$(dirname "$script")/../../tools/MINGW-packages/natron_repo_common.sh"
+     natron_sdk_no_unwanted_packages; echo "returned $?")
+}
+for t in "poppler qt5-base|returned 0" \
+         "qt5-svg qt5-imageformats|::error::packages that the SDK must not have are installed: mingw-w64-ucrt-x86_64-qt5-svg mingw-w64-ucrt-x86_64-qt5-imageformats" \
+         "qt6-base qt6-svg|::error::packages that the SDK must not have are installed: mingw-w64-ucrt-x86_64-qt6-svg"; do
+    i=${t%%|*} want=${t#*|}
+    got=$(INSTALLED=$i no_unwanted | head -n 1)
+    got=${got%% (pacman*}
+    if [ "$got" = "$want" ]; then
+        echo "PASS no unwanted SDK packages (installed: $i)"
+    else
+        echo "FAIL no unwanted SDK packages (installed: $i): $got, expected $want"; failed=1
+    fi
+done
+INSTALLED=firebird
+if no_unwanted | grep -q -x "returned 1"; then echo "PASS no unwanted SDK packages fails (installed: firebird)"; else echo "FAIL no unwanted SDK packages (installed: firebird): returned 0"; failed=1; fi
+
 exit "$failed"
