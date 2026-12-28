@@ -5,8 +5,10 @@
 #
 #   check_natron_tests.sh RESULTS SUMMARY
 #
-# RESULTS is runTests.sh's result.txt ("<test> : PASS|FAIL|KNOWN FAIL|UNEXPECTED PASS" lines) and
-# SUMMARY its summary.txt (the counts, then "RESULT: PASS|FAIL"), written last. Prints a GitHub
+# RESULTS is runTests.sh's result.txt ("<test> : PASS|FAIL|KNOWN FAIL|UNEXPECTED PASS|SKIP" lines;
+# SKIP: every conf of the test needs a later Natron, neither a pass nor a failure) and SUMMARY its
+# summary.txt (the counts, then "RESULT: PASS|FAIL"; a CONF ERRORS line, a conf that runTests.sh
+# can't use, makes it FAIL), written last. Prints a GitHub
 # Actions error for each test that failed and isn't a known failure, and for each known failure
 # that passed (UNEXPECTED PASS). Exit status 1 if SUMMARY is missing (runTests.sh did not finish)
 # or RESULTS is missing, if a result line ends in CR (runTests.sh could not count it: a
