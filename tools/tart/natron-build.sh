@@ -2,7 +2,8 @@
 # Build Natron (plugins + app + DMG) in a throw-away clone of the Natron SDK tart image.
 #
 #   natron-build.sh [options]
-#     -b BRANCH   Natron branch or tag to build (default: RB-2.6; v2.6.0-rc1: a release build)
+#     -b BRANCH   Natron branch or tag to build (default: the release branch of this checkout,
+#                 TREE_BRANCH in tart-common.sh; v2.6.0-rc1: a release build)
 #     -t          also run the unit/regression tests (UNIT_TESTS=true)
 #     -o DIR      where to copy the results (default: ./natron-builds/<VM name>)
 #     -k          keep the build VM afterwards (default: delete it)
@@ -18,7 +19,7 @@
 set -euo pipefail
 . "$(dirname "$0")/tart-common.sh"
 
-BRANCH=RB-2.6
+BRANCH=$TREE_BRANCH
 UNIT_TESTS=false
 OUT=
 KEEP=0
@@ -31,7 +32,7 @@ while getopts "b:to:ki:l:h" opt; do
         k) KEEP=1 ;;
         i) SDK_IMAGE=$OPTARG ;;
         l) LICENSE=$OPTARG ;;
-        *) sed -n 2,17p "$0"; exit 1 ;;
+        *) sed -n 2,18p "$0"; exit 1 ;;
     esac
 done
 case "$LICENSE" in
