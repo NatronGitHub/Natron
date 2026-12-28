@@ -617,7 +617,7 @@ public:
     bool isAggressiveCachingEnabled() const;
 
     void refreshDiskCacheLocation();
-    const QString& getDiskCacheLocation() const;
+    QString getDiskCacheLocation() const;
 
     /**
      * @brief The folder of the disk caches: the --cache-dir option if it is given (loadFromArgs() fails if its folder

@@ -3195,7 +3195,7 @@ AppManager::isDiskCacheUsedByAnotherProcess() const
     return false;
 }
 
-const QString&
+QString
 AppManager::getDiskCacheLocation() const
 {
     QMutexLocker k(&_imp->diskCachesLocationMutex);
