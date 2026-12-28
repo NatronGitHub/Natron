@@ -327,6 +327,10 @@ Here is an example on how to pass properties to the createNode function::
 
   *Description*: When True the node will not be part of the project. The node can be used for internal used, e.g. in a Python script but will
   not appear to the user. It will also not be saved in the project.
+  The nodes that a script makes inside such a node (a Group or a PyPlug) are out of the project too: they have no
+  user interface, the *afterNodeCreated* and *beforeNodeRemoval* callbacks of the project and of the Group don't run
+  for them, and they are not saved. When the node is also made with *CreateNodeArgsPropSilent* and the script of its
+  PyPlug fails, the error is printed and written to the error log instead of being shown in a dialog.
 
 
 - *Name*: **CreateNodeArgsPropNoNodeGUI**

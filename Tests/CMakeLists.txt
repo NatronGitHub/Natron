@@ -174,6 +174,7 @@ set(Tests_SOURCES
     ProjectDefaultLayers_Test.cpp
     PyEffectEquality_Test.cpp
     PyPlugExportVersion_Test.cpp
+    PyPlugOutOfProject_Test.cpp
     PyPlugRegisterAgain_Test.cpp
     PyPlugSavedVersion_Test.cpp
     PyPlugToolset_Test.cpp

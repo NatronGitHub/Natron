@@ -825,6 +825,36 @@ private:
     bool _had = false;
 };
 
+// Swaps the buffer of a stream (std::cout, std::cerr) for a string's while it lives, also when an ASSERT returns early
+// (R.1: a resource handle)
+class CaptureStream
+{
+public:
+    explicit CaptureStream(std::ostream& stream)
+        : _stream(stream)
+        , _old( stream.rdbuf( _captured.rdbuf() ) )
+    {
+    }
+
+    ~CaptureStream()
+    {
+        _stream.rdbuf(_old);
+    }
+
+    CaptureStream(const CaptureStream&) = delete;
+    CaptureStream& operator=(const CaptureStream&) = delete;
+
+    std::string text() const
+    {
+        return _captured.str();
+    }
+
+private:
+    std::ostringstream _captured; // (before _old, which it initializes)
+    std::ostream& _stream;
+    std::streambuf* _old;
+};
+
 // If the threads deadlock, nothing else can report it: abort after a while.
 // Stops (and joins its thread) when destroyed, also when the test exits early.
 class Watchdog
