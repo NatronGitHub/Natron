@@ -1089,14 +1089,15 @@ Node::computeHashInternal()
         ///Also append the effect's label to distinguish 2 instances with the same parameters
         Hash64_appendQString( &_imp->hash, QString::fromUtf8( getScriptName().c_str() ) );
 
-        ///Also append the project's creation time in the hash because 2 projects opened concurrently
-        ///could reproduce the same (especially simple graphs like Viewer-Reader)
-        qint64 creationTime =  getApp()->getProject()->getProjectCreationTime();
-        _imp->hash.append(creationTime);
+        ///Also append the project's creation time and cache ID tag in the hash because 2 projects opened concurrently
+        ///could reproduce the same (especially simple graphs like Viewer-Reader), also in two processes
+        const ProjectPtr project = getApp()->getProject();
+        _imp->hash.append( project->getProjectCreationTime() );
+        _imp->hash.append( project->getCacheIDTag() );
 
         // The conversion of alpha-only images to color changes the render (Project::getAlphaToColor()): the same
         // nodes in a project of Natron 2.5 and in a 2.6 project don't share cached images
-        _imp->hash.append( static_cast<U64>( getApp()->getProject()->getAlphaToColor() ) );
+        _imp->hash.append( static_cast<U64>( project->getAlphaToColor() ) );
 
         _imp->hash.computeHash();
 

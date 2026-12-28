@@ -188,7 +188,7 @@ Writing a project by hand:
 - Files saved by Natron are a good reference for the parameters of a node: save a small project
   as Python and read it.
 - A saved project keeps the keys of the images of its nodes in the caches: the project creation
-  time, with the project settings
+  time and cache ID tag, with the project settings
   (:meth:`App.setProjectCreationTime()<NatronEngine.App.setProjectCreationTime>`), and at its end the
   cache ID, the parameters age and the digest of the values of each node
   (:meth:`Effect.setCacheKeys()<NatronEngine.Effect.setCacheKeys>`), with which reopening it reuses the

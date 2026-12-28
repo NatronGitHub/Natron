@@ -4496,9 +4496,9 @@ exportProjectSettings(int indentLevel,
     // the folder of the script (Project::exportToPython())
     const std::string projectFolder = gSavedPathFolders ? gSavedPathFolders->projectFolder : std::string();
     WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# Project settings");
-    // first, before any node: the hashes of the nodes include it, and their cache keys (exportCacheKeys()) are those of
-    // this time (#2004)
-    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("app.setProjectCreationTime(") + QString::number( project->getProjectCreationTime() ) + QLatin1Char(')') );
+    // first, before any node: the hashes of the nodes include the creation time and the cache ID tag, and their cache
+    // keys (exportCacheKeys()) are those of this time and tag (#2004)
+    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("app.setProjectCreationTime(") + QString::number( project->getProjectCreationTime() ) + QString::fromUtf8(", ") + QString::number( project->getCacheIDTag() ) + QLatin1Char(')') );
 
     // the formats that the project format may be, before it is set
     std::list<Format> formats;
@@ -4573,8 +4573,8 @@ exportProjectSettings(int indentLevel,
 // age of each node, and the digest of its values (Node::getCacheKeysValuesDigest()), with which the load keeps that age
 // only if the node has the saved values. Last, once every node is made and set, the links included, which change the
 // knobs ages, so that reopening the project reuses its cached images (#2004). A node that the script doesn't make (a
-// Viewer in NatronRenderer, the internal nodes of other nodes) keeps the keys that it gets. The project creation time,
-// which every node hash includes, is a project setting (exportProjectSettings()).
+// Viewer in NatronRenderer, the internal nodes of other nodes) keeps the keys that it gets. The project creation time
+// and cache ID tag, which every node hash includes, are project settings (exportProjectSettings()).
 static void
 exportCacheKeys(int indentLevel,
                 const Project* project,

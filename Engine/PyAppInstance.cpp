@@ -563,13 +563,14 @@ App::getProjectCreationTime() const
 }
 
 void
-App::setProjectCreationTime(long long msecsSinceEpoch)
+App::setProjectCreationTime(long long msecsSinceEpoch,
+                            unsigned int cacheIDTag)
 {
     // the renders read the hashes (#2515)
     if ( raiseIfNotMainThread("App.setProjectCreationTime()") ) {
         return;
     }
-    getInternalApp()->getProject()->setProjectCreationTime(msecsSinceEpoch);
+    getInternalApp()->getProject()->setProjectCreationTime(msecsSinceEpoch, cacheIDTag);
 }
 
 void

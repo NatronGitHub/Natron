@@ -187,11 +187,14 @@ IGNORED_TAGS = frozenset((
     "count", "item_version", "NodesCount", "KnobsCount", "ProjectKnobsCount",
     "UserPagesCount", "PagesCount", "NbChildren", "Children",
 ))
-# Elements that must differ: the creation time of the project, the default
-# of its creationDate parameter (the time the session started), and what each
-# save sets (Project::saveProjectInternal()): the date and the author
+# Elements that must differ: the default of the creationDate parameter of the
+# project (the time the session started), and what each save sets
+# (Project::saveProjectInternal()): the date and the author. The creation time
+# and the cache ID tag of the project (CreationDate, CacheIDTag), which the
+# Python project keeps (App.setProjectCreationTime()), must not differ: the
+# cache IDs and the node hashes include them
 IGNORED_PATHS = frozenset((
-    "/Project/CreationDate", "/Project/{creationDate}/#0/Default",
+    "/Project/{creationDate}/#0/Default",
     "/Project/{lastSaveDate}", "/Project/{lastAuthor}",
 ))
 # The elements whose text names their list item (a node, a parameter)

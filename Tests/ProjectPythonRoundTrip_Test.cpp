@@ -1834,8 +1834,8 @@ TEST(ProjectPythonRoundTrip, CacheKeysOfReadsAreKept)
 
 namespace {
 // A cache ID that no node has and that was not retired (AppManager::reserveCacheID()): base, or base followed by a
-// number. A test that ran before, in the same millisecond, had the same prefix (Project::getCacheIDPrefix()), and may
-// have retired base.
+// number. Each project that the process creates has a prefix of its own (Project::getCacheIDPrefix()), but a project
+// loaded from a file has the prefix that the file saved, which an earlier load of it may have used.
 std::string
 freeCacheID(const std::string& base)
 {
@@ -1926,9 +1926,8 @@ TEST(ProjectPythonRoundTrip, CacheIDsOfOtherProjectsAreReplaced)
     ASSERT_TRUE( NatronTest::createNode(PLUGINID_NATRON_DOT) );
     const std::string savedCacheID = project->getNodeByFullySpecifiedName("Dot1")->getCacheID();
     const std::string prefix = project->getCacheIDPrefix();
-    // prefix + "Dot1", or a number after it when a test that ran before in the same millisecond (the same prefix)
-    // retired it
-    ASSERT_EQ( 0u, savedCacheID.rfind(prefix + "Dot1", 0) ) << savedCacheID;
+    // the project that the reset made has a prefix of its own
+    ASSERT_EQ( prefix + "Dot1", savedCacheID );
     const QString fileName = QString::fromUtf8("OtherProject.py");
     QString savedPath;
     ASSERT_TRUE( project->saveProject(dir, fileName, &savedPath, eProjectFileFormatPython) );
@@ -1943,6 +1942,58 @@ TEST(ProjectPythonRoundTrip, CacheIDsOfOtherProjectsAreReplaced)
         EXPECT_EQ( prefix, project->getCacheIDPrefix() );
         EXPECT_EQ( savedCacheID, dot->getCacheID() );
     }
+}
+
+// A Python project keeps the cache ID tag of the project (App.setProjectCreationTime()), as a .ntp does: the cache ID
+// prefix and the node hashes include it (#3312). Without it, the load of the script in another process than the one
+// that saved it gave the project the tag of that process: the nodes got new cache IDs and hashes, and didn't find the
+// images that they left in the disk caches. The test loads a copy of a .ntp with another tag than the one of this
+// process, as the project of another process, and saves it as Python.
+TEST(ProjectPythonRoundTrip, CacheIDTagIsKept)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    ASSERT_TRUE( NatronTest::createNode(PLUGINID_NATRON_DOT) );
+    const QString ntpName = QString::fromUtf8("OtherProcess.ntp");
+    const QString pyName = QString::fromUtf8("OtherProcess.py");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, ntpName, &savedPath, eProjectFileFormatText) );
+    const quint32 processTag = project->getCacheIDTag();
+    // another tag, above INT_MAX, which the script gives back as a Python int (App.setProjectCreationTime())
+    const quint32 otherTag = (processTag ^ 1u) | 0x80000000u;
+    ASSERT_TRUE( editFile( dir + ntpName, QString::fromUtf8("<CacheIDTag>%1</CacheIDTag>").arg(processTag),
+                           QString::fromUtf8("<CacheIDTag>%1</CacheIDTag>").arg(otherTag) ) );
+
+    ASSERT_TRUE( project->loadProject(dir, ntpName) );
+    ASSERT_EQ( otherTag, project->getCacheIDTag() );
+    const qint64 creationTime = project->getProjectCreationTime();
+    const std::string prefix = project->getCacheIDPrefix();
+    NodePtr dot = project->getNodeByFullySpecifiedName("Dot1");
+    ASSERT_TRUE(dot);
+    const std::string cacheID = dot->getCacheID();
+    ASSERT_EQ( 0u, cacheID.rfind(prefix, 0) ) << cacheID;
+    const U64 knobsAge = dot->getKnobsAge();
+    const U64 hash = dot->getHashValue();
+    dot.reset();
+    ASSERT_TRUE( project->saveProject(dir, pyName, &savedPath, eProjectFileFormatPython) );
+    const QByteArray script = NatronTest::readFile(dir + pyName);
+    EXPECT_TRUE( script.contains( QString::fromUtf8("app.setProjectCreationTime(%1, %2)").arg(creationTime).arg(otherTag).toUtf8() ) ) << script.constData();
+
+    project->resetProject();
+    ASSERT_EQ( processTag, project->getCacheIDTag() );
+    ASSERT_TRUE( project->loadProject(dir, pyName) );
+    EXPECT_EQ( creationTime, project->getProjectCreationTime() );
+    EXPECT_EQ( otherTag, project->getCacheIDTag() );
+    EXPECT_EQ( prefix, project->getCacheIDPrefix() );
+    dot = project->getNodeByFullySpecifiedName("Dot1");
+    ASSERT_TRUE(dot);
+    EXPECT_EQ( cacheID, dot->getCacheID() );
+    EXPECT_EQ( knobsAge, dot->getKnobsAge() );
+    EXPECT_EQ( hash, dot->getHashValue() );
 }
 
 // A Python project that sets the creation time after it made the nodes (a script written by hand, without
@@ -1967,6 +2018,7 @@ TEST(ProjectPythonRoundTrip, CacheIDsMadeBeforeTheCreationTimeAreReplaced)
 
     ASSERT_TRUE( project->loadProject(dir, fileName) );
     EXPECT_EQ( 12345, project->getProjectCreationTime() );
+    EXPECT_EQ( 0u, project->getCacheIDTag() ); // not given, as in a .ntp of Natron 2.5
     const NodePtr dot = project->getNodeByFullySpecifiedName("Dot1");
     ASSERT_TRUE(dot);
     // prefix + "Dot1", or a number after it when another test of this process used this creation time

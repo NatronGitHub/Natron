@@ -4210,7 +4210,8 @@ Project::doResetEnd(bool aboutToQuit)
             _imp->fileLoadedWithErrors = false;
             _imp->guiDataWithoutGui.reset();
             _imp->guiDataLoadedFromCode = false;
-            _imp->projectCreationTime = QDateTime::currentDateTime();
+            _imp->projectCreationTime = QDateTime::fromMSecsSinceEpoch( ProjectPrivate::newCreationTime() );
+            _imp->cacheIDTag = ProjectPrivate::processCacheIDTag();
             // the new project is up to date until its first change, which marks it (markModified()) and shows it in
             // the window title: the closed project's stamps (modified, or never saved) are not the new one's
             _imp->ageSinceLastSave = _imp->projectCreationTime;
@@ -4555,14 +4556,16 @@ Project::unlock() const
 }
 
 void
-Project::setProjectCreationTime(qint64 msecsSinceEpoch)
+Project::setProjectCreationTime(qint64 msecsSinceEpoch,
+                                quint32 cacheIDTag)
 {
     assert( QThread::currentThread() == qApp->thread() );
     {
         QMutexLocker l(&_imp->projectLock);
         _imp->projectCreationTime = QDateTime::fromMSecsSinceEpoch(msecsSinceEpoch);
+        _imp->cacheIDTag = cacheIDTag;
     }
-    // The creation time is in the hash of every node: new hashes, as when the project's alpha to color changes
+    // The creation time and the tag are in the hash of every node: new hashes, as when the project's alpha to color changes
     // (onKnobValueChanged()). A Python project then restores the saved ages (Effect.setCacheKeys()).
     NodesList nodes;
     getNodes_recursive(nodes, false);
@@ -4579,11 +4582,27 @@ Project::getProjectCreationTime() const
     return _imp->projectCreationTime.toMSecsSinceEpoch();
 }
 
+quint32
+Project::getCacheIDTag() const
+{
+    QMutexLocker l(&_imp->projectLock);
+
+    return _imp->cacheIDTag;
+}
+
 std::string
 Project::getCacheIDPrefix() const
 {
+    qint64 creationTime;
+    quint32 tag;
+    {
+        QMutexLocker l(&_imp->projectLock);
+        creationTime = _imp->projectCreationTime.toMSecsSinceEpoch();
+        tag = _imp->cacheIDTag;
+    }
+
     // Script names have no '/'
-    return QString::number(getProjectCreationTime(), 16).toStdString() + '/';
+    return QString::number(creationTime, 16).toStdString() + '-' + QString::number(tag, 16).toStdString() + '/';
 }
 
 bool

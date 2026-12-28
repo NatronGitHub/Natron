@@ -543,24 +543,43 @@ public:
     void unlock() const;
 
     /**
-     * @brief Sets the creation time that a project saved, in ms since the epoch, which the hashes of the nodes, the keys
-     * of their cached images, include (App.setProjectCreationTime(), which a Python project calls, as a .ntp load
-     * sets it, #2004). Gives every node a new knobs age, hence a new hash. Main thread only.
+     * @brief Sets the creation time and the cache ID tag that a project saved, the time in ms since the epoch, which
+     * the hashes of the nodes, the keys of their cached images, include (App.setProjectCreationTime(), which a Python
+     * project calls, as a .ntp load sets them, #2004; a tag of 0 for a script that gives none, as for a .ntp saved
+     * before the tag). Gives every node a new knobs age, hence a new hash. Main thread only.
      **/
-    void setProjectCreationTime(qint64 msecsSinceEpoch);
+    void setProjectCreationTime(qint64 msecsSinceEpoch, quint32 cacheIDTag);
 
+    /**
+     * @brief The creation time of the project, in ms since the epoch, saved in the project file. The projects that a
+     * process creates (or resets) get increasing creation times, also within one tick of the clock.
+     **/
     qint64 getProjectCreationTime() const;
 
     /**
+     * @brief A random number that the process which created (or reset) the project drew, saved in the project file
+     * with the creation time: two processes that create a project in the same ms give them different tags.
+     **/
+    quint32 getCacheIDTag() const;
+
+    /**
      * @brief The start of the cache IDs of the nodes of this project (see Node::getCacheID()), made from its creation
-     * time, which is saved in the project file. The viewer cache and the disk cache keep their entries across sessions,
-     * by cache ID: the cache IDs of two projects must differ, else a node of one removes the entries of the node with
-     * the same name in the other one (#2173).
+     * time and its cache ID tag, which are saved in the project file. The viewer cache and the disk cache keep their
+     * entries across sessions, by cache ID: the cache IDs of two projects must differ, else a node of one removes the
+     * entries of the node with the same name in the other one (#2173). Two loads of one project file (or of its
+     * copies) share it by design.
      **/
     std::string getCacheIDPrefix() const;
 
     /// True if the cache ID starts with getCacheIDPrefix(): this project gave it
     bool isCacheIDOfProject(const std::string& cacheID) const;
+
+    /**
+     * @brief The clock that the creation times are read from, in ms since the epoch (QDateTime by default). A test
+     * sets one that stands still, as within one tick of the clock. Returns the previous clock.
+     **/
+    typedef qint64 (*CreationClock)();
+    static CreationClock setCreationClockForTesting(CreationClock clock);
 
 
     /**

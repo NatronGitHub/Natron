@@ -987,19 +987,19 @@ called from another thread than the main thread.
     :param valuesDigest: :class:`int`
 
 Gives the node the keys of its images in the caches that a project saved: its cache ID (a prefix
-made from the creation time of the project, then the script name that the node first had, by its
-path, e.g. ``18c3e5f02a1/Group1.Blur1``) and the age of its
+made from the creation time and the cache ID tag of the project, then the script name that the node
+first had, by its path, e.g. ``18c3e5f02a1-9f3b2c1d/Group1.Blur1``) and the age of its
 parameters (a number that changes when a parameter changes, from 0 to 2\ :sup:`64`-1), with the
 digest of the values, the expressions and the links that the node had then (a number from 0 to
 2\ :sup:`64`-1, which only Natron computes). The images that the node rendered in an earlier session, which the disk and viewer
 caches keep, are found again when the node and the nodes upstream have the saved keys and the
-project has its saved creation time
+project has its saved creation time and cache ID tag
 (:meth:`App.setProjectCreationTime()<NatronEngine.App.setProjectCreationTime>`). The node gets
 the age only if it has the values of the digest: a node whose values differ, e.g. in a script
 edited by hand, keeps its own age, and doesn't get the images of the other values. The node keeps
 its cache ID if another node of this process has *cacheID*, e.g. when the same project is opened
 twice, or if *cacheID* doesn't start with the cache-ID prefix of the project, made from its
-creation time: a cache ID of another project, or one saved by Natron 2.5.
+creation time and its cache ID tag: a cache ID of another project, or one saved by Natron 2.5.
 
 A project saved as a Python script calls it for each node once all the nodes are made and set, as
 a *.ntp* file restores the keys. When a project script calls it while the project loads, the load
