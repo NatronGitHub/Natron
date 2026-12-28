@@ -140,12 +140,10 @@ jobs:
           # still leaves the reports and the summary), in the log $3, through the command that follows (if
           # any); fails if fewer tests ran than it lists. The summary has the peak memory of Tests (its maximum
           # resident set size, from /usr/bin/time), against the runner's memory.
-          # The status is that of the pipeline, except when the command before Tests (xvfb-run) fails after
-          # Tests passed, as /usr/bin/time tells (xvfb-run exits with 1, and no message, when its X server is
-          # gone by the time it cleans up: its EXIT trap, under set -e, fails to kill it). That run doesn't
-          # fail: it gives a warning with the X server's messages (xvfb-run -e "$log.xvfb"). A Tests that
-          # exited with another status, was killed by a signal or went past the deadline keeps the status of
-          # the pipeline. The summary line has both statuses.
+          # The status is that of the pipeline. When the command before Tests (xvfb-run) fails after Tests
+          # passed, as /usr/bin/time tells (xvfb-run exits with 1, and no message, when its X server is gone by
+          # the time it cleans up: its EXIT trap, under set -e, fails to kill it), the error says so and gives
+          # the X server's messages (xvfb-run -e "$log.xvfb"). The summary line has both statuses.
           run() {
             local filter=$1 minutes=$2 log=$3 expected ran rss tests_status wrapper=$4 note='' status=0
             shift 3
@@ -162,9 +160,8 @@ jobs:
             fi
             if [ -n "$wrapper" ] && [ "$status" != 0 ] && [ "$status" != 124 ] && [ "$tests_status" = 0 ] && ! grep -q '^Command ' "$log.time"; then
               note=" ($wrapper exited with status $status after Tests passed)"
-              echo "::warning::$log: Tests passed, but $wrapper exited with status $status; its X server's messages:"
+              echo "::error::$log: Tests passed, but $wrapper exited with status $status; its X server's messages:"
               grep -v 'Could not resolve keysym' "$log.xvfb" 2>/dev/null || true
-              status=0
             fi
             if [[ "$rss" =~ ^[0-9]+$ ]]; then rss="$((rss / 1024)) MB"; else rss=unknown; fi
             echo "$log: exit status $status$([ "$status" = 124 ] && echo ' (past the deadline)')$note, Tests' status ${tests_status:-unknown}, ${ran:-no} test(s) run of $expected, peak memory $rss" >> summary.txt
