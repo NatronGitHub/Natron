@@ -2231,6 +2231,23 @@ Knob<T>::getRawValue(int dimension) const
 }
 
 template<typename T>
+T
+Knob<T>::getValueIncludingQueued(int dimension)
+{
+    if ( (dimension >= 0) && ( dimension < getDimension() ) && !isAnimated(dimension) && getExpression(dimension).empty() &&
+         !getMaster(dimension).second ) {
+        std::lock_guard<std::recursive_mutex> kql(_setValuesQueueMutex);
+        for (typename std::list<std::shared_ptr<QueuedSetValue> >::const_reverse_iterator it = _setValuesQueue.rbegin(); it != _setValuesQueue.rend(); ++it) {
+            if ( ( (*it)->dimension() == dimension ) && !(*it)->isSetValueAtTime() && !(*it)->useKey() ) {
+                return (*it)->value();
+            }
+        }
+    }
+
+    return getValue(dimension);
+}
+
+template<typename T>
 std::vector<T>
 Knob<T>::getDefaultValues_mt_safe() const
 {

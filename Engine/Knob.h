@@ -2467,6 +2467,17 @@ public:
     T getRawValue(int dimension) const WARN_UNUSED_RETURN;
 
     /**
+     * @brief The value that the dimension will have once the values queued during a render are set
+     * (dequeueValuesSet()): the last value queued for it, as it was given (not clamped), if the dimension is not
+     * animated, has no expression and is not linked, else getValue(). A value queued from the main thread is also the
+     * one that getValue() returns there (the GUI value), but not one queued from another thread, and getValue() on
+     * another thread returns the value that the render reads. Only for the file paths that a save writes and makes
+     * relative to the project's folder (KnobSerialization::setFilePathsToSave(), NodeCollection::fixRelativeFilePaths(),
+     * the Python export): the project file has the paths that the project has after the render (#3143).
+     **/
+    T getValueIncludingQueued(int dimension) WARN_UNUSED_RETURN;
+
+    /**
      * @brief Get Default values
      **/
     std::vector<T> getDefaultValues_mt_safe() const WARN_UNUSED_RETURN;

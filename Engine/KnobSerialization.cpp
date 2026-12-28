@@ -181,8 +181,13 @@ KnobSerialization::setFilePathsToSave(const std::function<std::string(const std:
     const bool loadedValue = !_knob->getHolder();
     for (std::size_t i = 0; i < _values.size(); ++i) {
         const int dim = static_cast<int>(i);
+        // value: the one that save() writes unless it differs from saved, the path as the file has it. pathToSave()
+        // takes the value that the parameter has after the render that queued its last change (file paths only, this
+        // function), which a save to another folder makes relative to it ([Project]): getValue() is the value before
+        // that change from another thread, and from the main thread too when another thread queued it, relative to the
+        // old folder (#3143)
         const std::string value = loadedValue ? isString->getRawValue(dim) : isString->getValue(dim);
-        const std::string saved = pathToSave(value);
+        const std::string saved = pathToSave( loadedValue ? value : isString->getValueIncludingQueued(dim) );
         if (saved != value) {
             _values[i]._hasSavedString = true;
             _values[i]._savedString = saved;

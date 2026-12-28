@@ -371,6 +371,71 @@ TEST(ProjectAutoSave, SaveFromAnotherThreadFixesRelativePaths)
     QCoreApplication::processEvents();
 }
 
+// A save to another folder while the node renders (here a render to disk, which holds its values as a render does):
+// the change of the file path relative to [Project] is queued until the render ends, and the file has the path
+// relative to the folder it is saved in: as a .ntp and as a Python project from the main thread, and as a .ntp from
+// another one (a Python project is saved only from the main thread: ProjectPythonRoundTrip.
+// PythonSaveOutsideTheMainThreadFails). From another thread, the save wrote the new [Project] with the old relative
+// path, which names another file at the next load (#3143). Also when the path itself was set during the render (queued too): from another thread, the save
+// wrote the path that the parameter had before, relative to the new folder, and set it at the end of the render,
+// instead of the new one.
+TEST(ProjectAutoSave, SaveDuringRenderFixesRelativePaths)
+{
+    for (const bool mainThread : { true, false }) {
+        for (const char * name : { "b.ntp", "b.py" }) {
+            if ( !mainThread && (std::string(name) == "b.py") ) {
+                continue; // refused
+            }
+            for (const bool setDuringRender : { false, true }) {
+                SCOPED_TRACE(mainThread ? "save from the main thread" : "save from another thread");
+                SCOPED_TRACE(name);
+                SCOPED_TRACE(setDuringRender ? "path set during the render" : "path set before the render");
+                const NatronTest::ProjectResetScope resetProject;
+                QTemporaryDir tmpDir;
+                ASSERT_TRUE( tmpDir.isValid() );
+                const QString dirA = tmpDir.path() + QString::fromUtf8("/a/");
+                const QString dirB = tmpDir.path() + QString::fromUtf8("/b/");
+                ASSERT_TRUE( QDir().mkpath(dirA) && QDir().mkpath(dirB) );
+                ASSERT_TRUE( appPTR->getCurrentSettings()->isAutoFixRelativeFilePathEnabled() );
+                ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+                project->resetProject();
+                NodePtr group = NatronTest::createNode(PLUGINID_NATRON_GROUP, project, NatronTest::GroupInitialNodes::eNone);
+                ASSERT_TRUE(group);
+                const EffectInstancePtr effect = group->getEffectInstance();
+                KnobFilePtr file = AppManager::createKnob<KnobFile>( effect.get(), std::string("file") );
+                ASSERT_TRUE(file);
+                ASSERT_TRUE( project->saveProject( dirA, QString::fromUtf8("a.ntp"), 0 ) );
+                file->setValue(setDuringRender ? "[Project]/old.png" : "[Project]/image.png");
+
+                effect->setDiskRenderInProgress(true);
+                ASSERT_FALSE( effect->isSetValueCurrentlyPossible() );
+                if (setDuringRender) {
+                    file->setValue("[Project]/image.png"); // queued
+                }
+                const QString fileName = QString::fromUtf8(name);
+                if (mainThread) {
+                    EXPECT_TRUE( project->saveProject(dirB, fileName, 0) );
+                } else {
+                    EXPECT_TRUE( runWithTimeout([&]() { return project->saveProject(dirB, fileName, 0); }, 30) );
+                }
+                const std::string expected("[Project]/../a/image.png");
+                QFile saved(dirB + fileName);
+                ASSERT_TRUE( saved.open(QIODevice::ReadOnly) );
+                const QByteArray contents = saved.readAll();
+                EXPECT_TRUE( contents.contains( expected.c_str() ) ) << fileName.toStdString() << " doesn't have " << expected;
+                EXPECT_FALSE( contents.contains("[Project]/image.png") ) << fileName.toStdString() << " has the path relative to the old folder";
+                EXPECT_FALSE( contents.contains("old.png") ) << fileName.toStdString() << " has the path set before the render";
+
+                // the queued change is set when the render ends
+                effect->setDiskRenderInProgress(false);
+                effect->applyValuesQueuedDuringDiskRender();
+                QCoreApplication::processEvents();
+                EXPECT_EQ( expected, file->getValue() );
+            }
+        }
+    }
+}
+
 // A save from the main thread waiting for the auto-save processes events: if one of them resets
 // (or closes) the project, the save must not write the new, empty project over the file.
 TEST(ProjectAutoSave, ResetDuringWaitingSave)

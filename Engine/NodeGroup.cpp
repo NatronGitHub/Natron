@@ -1259,7 +1259,9 @@ NodeCollection::fixRelativeFilePaths(const std::string& projectPathName,
                     continue;
                 }
 
-                std::string filepath = isString->getValue();
+                // after a change queued during a render, as a save writes it (KnobSerialization::setFilePathsToSave()):
+                // from another thread, getValue() is the value before that change (#3143)
+                std::string filepath = isString->getValueIncludingQueued(0);
 
                 if ( !filepath.empty() ) {
                     if ( project->fixFilePath(projectPathName, newProjectPath, filepath) ) {
@@ -2523,10 +2525,11 @@ exportKnobValues(int indentLevel,
                     }
                 } else if (isStr) {
                     std::string v = isStr->getValue(i, ViewIdx(0), true);
-                    // the file parameters of the nodes, as the .ntp file saves them (ProjectSerialization::initialize())
+                    // the file parameters of the nodes, as the .ntp file saves them (ProjectSerialization::initialize(),
+                    // KnobSerialization::setFilePathsToSave(): after a change queued during a render, #3143)
                     if ( gSavedPathFolders && dynamic_cast<const EffectInstance*>( knob->getHolder() ) &&
                          ( dynamic_cast<KnobFile * >(isStr) || dynamic_cast<KnobOutputFile * >(isStr) ) ) {
-                        v = filePathToSave(*gSavedPathFolders, v);
+                        v = filePathToSave( *gSavedPathFolders, isStr->getValueIncludingQueued(i) );
                     }
                     WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + ESC(v)  + QString::fromUtf8(")") );
                 } else if (isDouble) {
@@ -4092,7 +4095,8 @@ exportGroupInternal(int indentLevel,
                 // the file as the script sets it (exportKnobValues())
                 std::string file = fileKnob->getValue();
                 if (gSavedPathFolders) {
-                    file = filePathToSave(*gSavedPathFolders, file);
+                    // after a change queued during a render, as exportKnobValues() writes it (#3143)
+                    file = filePathToSave( *gSavedPathFolders, fileKnob->getValueIncludingQueued(0) );
                 }
                 // the version, if it is known (-1: the decoder is the newest, see setPluginVersionKnob())
                 const bool hasVersion = versionKnob && (versionKnob->getDimension() == 2) && (versionKnob->getValue(0) >= 0);
