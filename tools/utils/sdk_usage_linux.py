@@ -101,6 +101,8 @@ SDK_BUILD_STEPS = {
                 ' pkg/fribidi.sh',
     'automake': 'autoreconf in pkg/libraw.sh, pkg/cairo.sh and'
                 ' pkg/fribidi.sh',
+    'libtool': 'libtoolize, which autoreconf runs in pkg/libraw.sh'
+               ' (libraw.log)',
     'yasm': 'aom, libvpx and xvid (their logs)',
     'nasm': 'x264, FFmpeg, lame, libjpeg-turbo, dav1d and others (their'
             ' logs)',
