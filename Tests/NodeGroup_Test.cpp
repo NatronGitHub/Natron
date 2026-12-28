@@ -214,8 +214,9 @@ TEST(NodeGroup, ExportedPyPlugLinksToVersionDocumentation)
     QString output;
     group->exportGroupToPython( QString::fromUtf8("fr.inria.test.ExportTest"), QString::fromUtf8("ExportTest"), QString(),
                                 QString(), QString::fromUtf8("Other"), 1, output );
-    const QString docUrl = QString::fromUtf8("# See https://natron.readthedocs.io/en/rb-%1.%2/devel/pyplug-writing.html#pyplugwriting-ext")
-                           .arg(NATRON_VERSION_MAJOR).arg(NATRON_VERSION_MINOR);
+    // the documentation that Natron's Help links (NATRON_DOCUMENTATION_ONLINE: 2.7 uses 2.6's)
+    const QString docUrl = QString::fromUtf8("# See " NATRON_DOCUMENTATION_ONLINE "/devel/pyplug-writing.html#pyplugwriting-ext");
+    EXPECT_TRUE( docUrl.contains( QString::fromUtf8("https://natron.readthedocs.io/en/rb-") ) ) << docUrl.toStdString();
     EXPECT_TRUE( output.contains(docUrl) ) << output.left(600).toStdString();
     EXPECT_FALSE( output.contains( QString::fromUtf8("/en/master/") ) );
     EXPECT_TRUE( output.contains( QString::fromUtf8("named ExportTestExt.py") ) );

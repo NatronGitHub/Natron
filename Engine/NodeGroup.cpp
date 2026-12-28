@@ -4403,8 +4403,8 @@ exportGroupToPythonScript(const NodeCollection* collection,
     WRITE_STATIC_LINE("");
     QString handWrittenStr = QString::fromUtf8("# Hand-written code should be added in a separate file named %1.py").arg(extModule);
     WRITE_STRING(handWrittenStr);
-    // The documentation of this Natron version (#1272)
-    QString docLine = QString::fromUtf8("# See https://natron.readthedocs.io/en/rb-%1.%2/devel/pyplug-writing.html#pyplugwriting-ext").arg(NATRON_VERSION_MAJOR).arg(NATRON_VERSION_MINOR);
+    // The documentation of this Natron version (#1272), or the one it uses until it has its own
+    QString docLine = QString::fromUtf8("# See " NATRON_DOCUMENTATION_ONLINE "/devel/pyplug-writing.html#pyplugwriting-ext");
     WRITE_STRING(docLine);
     WRITE_STATIC_LINE("# Note that Viewers are never exported");
     WRITE_STATIC_LINE("");
