@@ -239,7 +239,7 @@ array set modules {
         }
         ""
         "port:assimp"
-        "qtbase qtdeclarative qtimageformats qtgamepad"
+        "qtbase qtdeclarative qtgamepad"
         {"Qt 3D"}
         ""
         "variant overrides: "
@@ -314,7 +314,7 @@ array set modules {
         }
         "port:python314"
         ""
-        "qtbase qtsvg"
+        "qtbase"
         {"Qt QML" "Qt Quick" "Qt Quick Layouts" "Qt Quick Widgets"}
         ""
         "variant overrides: "
@@ -1005,9 +1005,13 @@ if { ${os.platform} eq "darwin" && ${os.major} < 16 } {
 # (the "dummy" parameter takes the distfile name that MacPorts appends to the site), or else
 # from Natron's SDK source mirror on SourceForge, where the Linux SDK also finds it. Each diff
 # is `git diff --full-index <tag commit> <kde/5.15 commit>` of the module's KDE clone, which can
-# regenerate or check it. Only for the modules that the packages ship: qtsvg and qtimageformats
-# are installed only because py311-pyside2 depends on them, and the packages leave them out
-# (tools/jenkins/qt-modules.sh); qtxmlpatterns has no KDE commit. Fields: tag commit, kde/5.15
+# regenerate or check it. Only for the modules that the packages ship; qtxmlpatterns has no KDE
+# commit.
+# Natron: no qtsvg and no qtimageformats in the SDK, which Natron neither uses nor ships
+# (tools/jenkins/qt-modules.sh): qtdeclarative and qt3d don't depend on them here (upstream:
+# qtdeclarative on qtsvg, qt3d on qtimageformats, which their libraries don't link: QML's SVG
+# images and Qt 3D's extra texture formats go through those modules' plug-ins, at run time), nor
+# does py311-pyside2. Dependencies only: the subports' archives are the same. Fields: tag commit, kde/5.15
 # commit, rmd160, sha256, size (the sha256 is also in tools/jenkins/include/scripts/pkg/qt5.sh).
 array set kde_patches {
     qtbase {

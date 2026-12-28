@@ -771,13 +771,14 @@ gcc_ports_re='gcc[0-9]+(-libcxx)?|libgcc[0-9]*'
 # Ports that the SDK must not have: GCC (its runtime came only with the +gfortran variants of NumPy
 # and FFTW), NumPy (the overlay's py$pyv-$pyside and openimageio without python variants don't
 # need it), QtWebEngine (qt5-qtwebengine, qt6-qtwebengine) with pulseaudio and FFTW (the overlay's
-# py$pyv-$pyside doesn't need it), the Boosts other than boost191 (prune_boosts), and poppler's
-# PDF-signature backends with their chains (the overlay's poppler has neither GPGME nor NSS:
-# prune_signature_ports). Fail if one is installed, so that a new dependency on it, or a skipped
-# cleanup in step_update, shows.
+# py$pyv-$pyside doesn't need it), qt5-qtsvg and qt5-qtimageformats (Natron uses neither, and the
+# overlay's py$pyv-pyside2, qt3d and qtdeclarative don't depend on them), the Boosts other than
+# boost191 (prune_boosts), and poppler's PDF-signature backends with their chains (the overlay's
+# poppler has neither GPGME nor NSS: prune_signature_ports). Fail if one is installed, so that a
+# new dependency on it, or a skipped cleanup in step_update, shows.
 no_unwanted_ports() {
     local ports
-    ports=$(port -q installed 2>/dev/null | awk -v re="^($gcc_ports_re|py[0-9]+-numpy|qt5-qtwebengine|qt6[0-9]*-qtwebengine|pulseaudio|fftw-3|fftw-3-single|boost[0-9]*|gpgmepp|gpgme|libassuan|libgpg-error|gnupg2|nss|nspr)\$" '$1 ~ re && $1 != "boost191" {print $1}' | sort -u) || return 1
+    ports=$(port -q installed 2>/dev/null | awk -v re="^($gcc_ports_re|py[0-9]+-numpy|qt5-qtwebengine|qt6[0-9]*-qtwebengine|qt5-qtsvg|qt5-qtimageformats|pulseaudio|fftw-3|fftw-3-single|boost[0-9]*|gpgmepp|gpgme|libassuan|libgpg-error|gnupg2|nss|nspr)\$" '$1 ~ re && $1 != "boost191" {print $1}' | sort -u) || return 1
     if [ -n "$ports" ]; then
         ports=$(tr '\n' ' ' <<< "$ports")
         echo "Error: ports that the SDK must not have are installed: ${ports% } (port -q dependents ${ports% } shows what needs them)"
@@ -881,7 +882,7 @@ step_python_migrate() {
 # libraries that their Mach-O files link (otool -L), recursively. When this list misses a port,
 # the minos check of the DMG fails and lists its files: add the port to bundle_roots. (Every Qt
 # subport counts, also those whose modules or plug-ins the DMG leaves out, tools/jenkins/qt-modules.sh:
-# qt5-qtsvg, or qt6's qtdeclarative, qtsvg, qtimageformats, qtshadertools and
+# qt5's qtdeclarative, or qt6's qtdeclarative, qtsvg, qtimageformats, qtshadertools and
 # qtlanguageserver, which qttools pulls in. They are rebuilt for the target without need, but the
 # list can't miss a Qt library that the DMG ships.)
 bundle_roots() {
@@ -1243,6 +1244,12 @@ step_update() {
         $PORT -f uninstall py$pyv-pyside2 "$v"
     done
     prune_qtwebengine
+    # qt5-qtsvg and qt5-qtimageformats, once the py$pyv-pyside2 above (rebuilt without QtSvg) no
+    # longer links QtSvg (qt3d and qtdeclarative never linked them)
+    if group_unused qt5-qtsvg qt5-qtimageformats; then
+        echo "===== uninstalling qt5-qtsvg and qt5-qtimageformats (unused)"
+        uninstall_all qt5-qtsvg qt5-qtimageformats
+    fi
     # still there: something else links it (e.g. a py310-pyside2), and the upgrades below would
     # upgrade it (from source on x86_64) before the fixups step fails on it
     if [ -n "$(port -q installed qt5-qtwebengine 2>/dev/null)" ]; then
