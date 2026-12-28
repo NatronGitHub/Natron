@@ -2684,6 +2684,56 @@ TEST(ProjectPythonRoundTrip, KeptViewersSaveTheirConnectedInputs)
     EXPECT_EQ( dot2, keptViewerInputs("Viewer1") );
 }
 
+// A Viewer node has no parameters: the GUI drops those that Natron 1 saved for it when it loads the project, and saves
+// none. NatronRenderer, which keeps the Viewers of a project without creating them, saved them in the .ntp, which its
+// Python script doesn't write (Natron-Tests' Spaceship_Natron.ntp has four, #2730): it drops them too.
+TEST(ProjectPythonRoundTrip, KeptViewersHaveNoParameters)
+{
+    ASSERT_TRUE( appPTR->isBackground() );
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    // kNatron10ViewerProject with two parameters on Viewer1, as Natron 1 saved them (a value without a <Default>
+    // element), one of them not at its default
+    const QByteArray viewer = "<Plugin_label>Viewer1</Plugin_label><Plugin_id>fr.inria.built-in.Viewer</Plugin_id>\n"
+                              "<Plugin_major_version>1</Plugin_major_version><Plugin_minor_version>0</Plugin_minor_version>";
+    const QByteArray knobs =
+        "<KnobsCount>2</KnobsCount>\n"
+        "<item class_id=\"3\" tracking_level=\"0\" version=\"4\"><Name>disableNode</Name><Type>Bool</Type><Dimension>1</Dimension><Secret>0</Secret>"
+        "<item class_id=\"4\" tracking_level=\"0\" version=\"2\"><Enabled>1</Enabled><HasAnimation>0</HasAnimation><Value>1</Value><HasMaster>0</HasMaster></item></item>\n"
+        "<item><Name>forceCaching</Name><Type>Bool</Type><Dimension>1</Dimension><Secret>0</Secret>"
+        "<item><Enabled>1</Enabled><HasAnimation>0</HasAnimation><Value>0</Value><HasMaster>0</HasMaster></item></item>\n";
+    QByteArray contents(kNatron10ViewerProject);
+    ASSERT_EQ( 1, contents.count(viewer + "<KnobsCount>0</KnobsCount>\n") );
+    contents.replace(viewer + "<KnobsCount>0</KnobsCount>\n", viewer + knobs);
+    // the knob and value classes (3 and 4) come before AdditionalFormats and NodeCounters
+    ASSERT_EQ( 1, contents.count("<AdditionalFormats class_id=\"3\"") );
+    ASSERT_EQ( 1, contents.count("<NodeCounters class_id=\"4\"") );
+    contents.replace("<AdditionalFormats class_id=\"3\"", "<AdditionalFormats class_id=\"5\"");
+    contents.replace("<NodeCounters class_id=\"4\"", "<NodeCounters class_id=\"6\"");
+    const QString fileName = QString::fromUtf8("Natron10Knobs.ntp");
+    ASSERT_TRUE( NatronTest::writeFile(dir + fileName, contents) );
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    ASSERT_TRUE( project->loadProject(dir, fileName) );
+    const std::map<std::string, std::string> dot1 = { { "2", "Dot1" } };
+    EXPECT_EQ( dot1, keptViewerInputs("Viewer1") );
+
+    // the .ntp that NatronRenderer saves has the Viewer with its inputs and without parameters, as the GUI saves it
+    ASSERT_TRUE( saveAndLoad(dir, "Saved.ntp", eProjectFileFormatText) );
+    const QByteArray saved = NatronTest::readFile( dir + QString::fromUtf8("Saved.ntp") );
+    const int at = saved.indexOf("<Plugin_script_name>Viewer1</Plugin_script_name>");
+    ASSERT_GE(at, 0) << saved.constData();
+    const int knobsCount = saved.indexOf("<KnobsCount>", at);
+    ASSERT_GE(knobsCount, 0);
+    // its line (a text archive saves an element per line)
+    EXPECT_EQ( std::string("<KnobsCount>0</KnobsCount>"),
+               saved.mid( knobsCount, saved.indexOf('\n', knobsCount) - knobsCount ).trimmed().toStdString() );
+    EXPECT_FALSE( saved.contains("<Name>disableNode</Name>") );
+    EXPECT_EQ( dot1, keptViewerInputs("Viewer1") );
+}
+
 // A Python project runs its code when it is loaded: only a file whose name has the .py extension is run. A .ntp file
 // whose content is a Python project fails to load without running, and a save in the Python format to a name without
 // the .py extension is refused (#3061).

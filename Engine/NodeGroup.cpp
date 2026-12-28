@@ -618,6 +618,11 @@ NodeCollection::addViewerWithoutGui(const NodeSerializationPtr& viewer)
     NodeSerializationPtr serialization = std::make_shared<NodeSerialization>(*viewer);
     serialization->setInputs(inputs);
     serialization->clearOldInputs();
+    // A Viewer node has no parameters (ViewerInstance::getMakeSettingsPanel()): those of a file of Natron 1, which
+    // saved its node parameters, are dropped when the GUI loads it (Node::loadKnobs() loads the knobs that the node
+    // has), and the GUI saves none. Without them, the project saves the Viewer as the GUI does, and as its Python
+    // script writes it (#2730).
+    serialization->clearKnobsValues();
 
     NodeCollectionPrivate::ViewerWithoutGui v;
     v.serialization = serialization;

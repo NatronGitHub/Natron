@@ -109,7 +109,7 @@ public:
      * their serialization, and their GUI data (the entries of the ProjectGui part named after them), which saving the
      * project writes back (see NodeCollectionSerialization::initialize() and Project::saveProjectInternal()). Until
      * the nodes are cleared. It keeps the connected inputs, by label, as a Viewer node saves them (also those of a
-     * file of Natron 1, saved by index). MT-safe.
+     * file of Natron 1, saved by index), and no parameters, which a Viewer node doesn't have. MT-safe.
      **/
     void addViewerWithoutGui(const NodeSerializationPtr& viewer);
     // Once the nodes of the collection are created: the Viewers follow their input nodes, renamed or deleted later

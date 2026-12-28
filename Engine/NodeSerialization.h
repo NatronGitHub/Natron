@@ -249,6 +249,13 @@ public:
         _oldInputs.clear();
     }
 
+    // Without the values of the knobs (see NodeCollection::addViewerWithoutGui())
+    void clearKnobsValues()
+    {
+        _knobsValues.clear();
+        _nbKnobs = 0;
+    }
+
     int getPluginMajorVersion() const
     {
         return _pluginMajorVersion;

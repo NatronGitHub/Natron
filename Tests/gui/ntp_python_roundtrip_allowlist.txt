@@ -39,10 +39,6 @@
 # a node that the script doesn't make (Effect.setCacheKeys()), which it would make with the Viewer settings above
 #1937 /Project/NodesCollection/*{Viewer*}/KnobsAge
 #1937 /Project/NodesCollection/*{Viewer*}/CacheID
-# The parameters of a Viewer that NatronRenderer keeps without creating it: the .py doesn't write them
-# (Group.setViewerWithoutGui() sets its inputs and its position only). Natron 1 saved every parameter of a node:
-# the Viewer of Spaceship_Natron.ntp has four, at their defaults
-#1937 /Project/NodesCollection/{Viewer2}/{*} Spaceship/Spaceship_Natron.ntp
 
 # Kept by design (#2009 is fixed): an older project keeps the derivatives that it saved, which 2.6 no longer
 # computes (they depended on the order the keyframes were set in), so that it renders as before; the Python

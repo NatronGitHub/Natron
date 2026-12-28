@@ -211,6 +211,7 @@ Limitations
   (see :meth:`App.projectFileHasGuiData()<NatronEngine.App.projectFileHasGuiData>`). A project saved
   by NatronRenderer keeps the positions, sizes and colours of the nodes that it loaded, and the
   Viewer nodes (their name, position and inputs), which the GUI creates when it opens the project.
+  A Viewer node has no parameters: those that a project of Natron 1 saved for it are dropped.
   NatronRenderer doesn't create Viewers: it keeps those of a project, and a Python project sets
   their positions and inputs with
   :meth:`Group.setViewerWithoutGui()<NatronEngine.Group.setViewerWithoutGui>` when the Viewer is
