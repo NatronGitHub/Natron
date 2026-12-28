@@ -1,5 +1,5 @@
 --- Portfile.orig	2026-12-27 18:27:37
-+++ Portfile	2026-12-27 18:31:34
++++ Portfile	2026-12-28 15:40:27
 @@ -89,6 +89,13 @@
      # Backport fix for bundled libpng
      patchfiles-append   patch-qtwebengine-libpng.diff
@@ -33,6 +33,15 @@
  
  ############################################################################### Modules Not Considered
  #
+@@ -230,7 +239,7 @@
+         }
+         ""
+         "port:assimp"
+-        "qtbase qtdeclarative qtimageformats qtgamepad"
++        "qtbase qtdeclarative qtgamepad"
+         {"Qt 3D"}
+         ""
+         "variant overrides: "
 @@ -249,7 +258,7 @@
          {"Qt Core" "Qt GUI" "Qt Network" "Qt SQL" "Qt Test" "Qt Widgets" "Qt Concurrent" "Qt D-Bus" "Qt OpenGL" "Qt Platform Headers" "Qt Print Support" "Qt XML"}
          ""
@@ -42,6 +51,24 @@
          "License: "
      }
      qtcharts {
+@@ -305,7 +314,7 @@
+         }
+         "port:python314"
+         ""
+-        "qtbase qtsvg"
++        "qtbase"
+         {"Qt QML" "Qt Quick" "Qt Quick Layouts" "Qt Quick Widgets"}
+         ""
+         "variant overrides: "
+@@ -500,7 +509,7 @@
+         }
+         ""
+         ""
+-        "qtgraphicaleffects qtimageformats"
++        "qtgraphicaleffects"
+         {"Qt Quick Controls 2"}
+         ""
+         "variant overrides: "
 @@ -654,7 +663,7 @@
          {"Qt Designer" "Qt Help" "Qt UI Tools"}
          ""
@@ -51,7 +78,7 @@
          "License: "
      }
      qttranslations {
-@@ -988,6 +997,33 @@
+@@ -988,6 +997,38 @@
      }
  }
  
@@ -63,10 +90,15 @@
 +# (the "dummy" parameter takes the distfile name that MacPorts appends to the site), or else
 +# from Natron's SDK source mirror on SourceForge, where the Linux SDK also finds it. Each diff
 +# is `git diff --full-index <tag commit> <kde/5.15 commit>` of the module's KDE clone, which can
-+# regenerate or check it. Only for the modules that the packages ship: qtsvg and qtimageformats
-+# are installed only because py311-pyside2 depends on them, and the packages leave them out
-+# (tools/jenkins/qt-modules.sh); qtxmlpatterns has no KDE commit. Fields: tag commit, kde/5.15
-+# commit, rmd160, sha256, size (the sha256 is also in tools/jenkins/include/scripts/pkg/qt5.sh).
++# regenerate or check it. Only for the modules that the packages ship; qtxmlpatterns has no KDE
++# commit.
++# Natron: no qtsvg and no qtimageformats in the SDK, which Natron neither uses nor ships
++# (tools/jenkins/qt-modules.sh): qtdeclarative, qt3d and qtquickcontrols2 don't depend on them
++# here (upstream: qtdeclarative on qtsvg, qt3d and qtquickcontrols2 on qtimageformats, which
++# their libraries don't link: QML's SVG images and the extra image formats of Qt 3D and Qt Quick
++# go through those modules' plug-ins, at run time), nor does py311-pyside2. Dependencies only:
++# the subports' archives are the same. Fields: tag commit, kde/5.15 commit, rmd160, sha256, size
++# (the sha256 is also in tools/jenkins/include/scripts/pkg/qt5.sh).
 +array set kde_patches {
 +    qtbase {
 +        c68297f66533200c9ff626b056d096c78b4b94db 46aa5835798404f6608c9c3b881819ee10c5d351
@@ -85,7 +117,7 @@
  foreach {module module_info} [array get modules] {
  
      set revision_string [string trim [lindex ${module_info} 7]]
-@@ -1007,7 +1043,32 @@
+@@ -1007,7 +1048,32 @@
          # see https://bugreports.qt.io/browse/QTBUG-35514
          build.target
  
@@ -119,7 +151,7 @@
              checksums                                        \
                  rmd160  [lindex [lindex ${module_info} 0] 0] \
                  sha256  [lindex [lindex ${module_info} 0] 1] \
-@@ -1088,6 +1149,20 @@
+@@ -1088,6 +1154,20 @@
              # https://trac.macports.org/ticket/72729
              patchfiles-append patch-qtbase-tahoe-no-agl-framework.diff
  
@@ -140,21 +172,21 @@
              # find the Rez program
              patchfiles-append patch-find_rez.diff
              post-patch {
-@@ -1095,6 +1170,13 @@
-                     "s|__MACPORTS_Rez__|[exec -ignorestderr xcrun --find Rez]|g" \
-                     mkspecs/common/mac.conf \
+@@ -1097,6 +1177,13 @@
                      mkspecs/features/mac/rez.prf
-+            }
-+
+             }
+ 
 +            # Natron: the forwarding headers of the release tarball (include/) don't have the ones
 +            # of the headers that KDE's patches add (QtCore/qtsan_impl.h): generate them, as
 +            # configure does in a git checkout (system Perl: syncqt.pl only uses core modules)
 +            post-patch {
 +                system -W ${worksrcpath} "/usr/bin/perl bin/syncqt.pl -version ${version} ."
-             }
- 
++            }
++
              #-----------------------------------------------------------------------------
-@@ -1408,9 +1490,14 @@
+             # qtbase is used for:
+             #    1) building qtbase
+@@ -1408,9 +1495,14 @@
                  configure.args-delete -securetransport -no-openssl
                  configure.args-append -openssl-linked
  
@@ -172,7 +204,7 @@
              }
              default_variants-append +openssl
  
-@@ -1550,7 +1637,8 @@
+@@ -1550,7 +1642,8 @@
              if { ${module} eq "qtlocation" } {
                  PortGroup   boost 1.0
  
@@ -182,7 +214,7 @@
                  # remove the includes of headers of vendored version, and since nothing links with boost set it as build dependency
                  patchfiles-append patch-qt5location-boost.diff
                  boost.depends_type build
-@@ -2364,4 +2452,39 @@
+@@ -2364,4 +2457,39 @@
              conflicts-delete ${qt_replace_name}-qtbase
          }
      }

@@ -393,7 +393,9 @@ sudo port -v -N install py311-sphinx
 # meta-port isn't needed: its other modules (qttranslations, qtimageformats, qtquickcontrols,
 # qtconnectivity, ...) are unused; an older install: sudo port uninstall --follow-dependencies qt5
 # The overlay's py311-pyside2 doesn't depend on NumPy: shiboken2 builds without its NumPy array
-# converters when NumPy is not installed.
+# converters when NumPy is not installed. Nor on qt5-qtsvg and qt5-qtimageformats, which Natron
+# doesn't use (PySide2 skips its QtSvg module); an older install:
+# sudo port uninstall qt5-qtsvg qt5-qtimageformats
 sudo port -v -N install py311-pyside2   # its shiboken2 builds against the clang/llvm it depends on
 # The overlay's py311-pyside2 has no QtWebEngine bindings, so the SDK has no qt5-qtwebengine, nor
 # the pulseaudio, FFTW, ffmpeg4, gtk3, mesa and X11 libraries that come with it. On an SDK

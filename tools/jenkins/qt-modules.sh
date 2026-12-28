@@ -30,8 +30,9 @@
 #
 # The Linux SDK builds only the Qt repositories that these modules come from (not qtsvg and
 # qtimageformats; its Qt 6, qtbase and qttools, has no Qml either, so its PySide6 has no
-# libpyside6qml); the macOS SDK has them, since MacPorts' py311-pyside2 depends on them (Qt 6:
-# qttools, for UiTools, depends on qtdeclarative, which needs them): keep QT5_REPOSITORIES and
+# libpyside6qml); the macOS qt5 SDK doesn't have them either (the overlay's py311-pyside2, qt3d
+# and qtdeclarative don't depend on them), the qt6 one does (qttools, for UiTools, depends on
+# qtdeclarative, which needs them): keep QT5_REPOSITORIES and
 # QT6_REPOSITORIES in include/scripts/pkg/qt5.sh and pkg/qt6.sh, and the PySide modules in
 # pkg/pyside2.sh, pkg/pyside6.sh and tools/MacPorts/python/py-pyside6, in step with this list (the
 # SDK image has no copy of this file).

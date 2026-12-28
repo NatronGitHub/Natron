@@ -82,11 +82,11 @@ body=$(sed -n "/^no_unwanted_ports() {/,/^}/p" "$src"); [ -n "$body" ] || { echo
 eval "$body"
 installed=""
 port() { for p in $installed; do echo "  $p @1_0 (active)"; done; }
-for p in gcc14 py311-numpy qt5-qtwebengine fftw-3 boost188 gpgmepp gpgme libassuan libgpg-error gnupg2 nss nspr; do
+for p in gcc14 py311-numpy qt5-qtwebengine qt5-qtsvg qt5-qtimageformats fftw-3 boost188 gpgmepp gpgme libassuan libgpg-error gnupg2 nss nspr; do
     installed="poppler boost191 $p"; rc=0; out=$(no_unwanted_ports 2>&1) || rc=$?
     check "no_unwanted_ports: $p fails" "1 $p" "$rc $(sed -n 's/.*are installed: \([^ ]*\) .*/\1/p' <<< "$out")"
 done
-installed="poppler boost191 libgcrypt nss-pem gnupg"; rc=0; no_unwanted_ports > /dev/null || rc=$?
+installed="poppler boost191 libgcrypt nss-pem gnupg qt5-qtbase qt6-qtsvg"; rc=0; no_unwanted_ports > /dev/null || rc=$?
 check "no_unwanted_ports: boost191 and names that only start the same pass" 0 "$rc"
 
 # exclusive_ports, on a fake registry: a -> b -> c (b also needed by the requested r), a's build
