@@ -159,10 +159,12 @@
 #       of one commit, one DIR per platform (it refuses two DIRs of the same platform, which would
 #       write the same files: collect each bundle with its own -a ARCH-LABEL). It downloads every
 #       upstream file that the mirror doesn't have yet (from its own URLs, else the mirror),
-#       checks its sha256, archives the git sources and the commit with its submodules (GIT: a
-#       clone of Natron, or of the plug-in repository of an -i ID, that has the commit), checks
-#       that every file is below SourceForge's 10 GB limit, and prints the rsync commands that
-#       upload STAGEDIR (with rsync 3, not openrsync: see upload_rsync). It uploads nothing.
+#       checks its sha256 (a URL that serves other bytes than the pinned file is skipped for the
+#       next one, e.g. an archive that its server builds on the fly), archives the git sources and
+#       the commit with its submodules (GIT: a clone of Natron, or of the plug-in repository of an
+#       -i ID, that has the commit), checks that every file is below SourceForge's 10 GB limit, and
+#       prints the rsync commands that upload STAGEDIR (with rsync 3, not openrsync: see
+#       upload_rsync). It uploads nothing.
 #       LISTING: the mirror's listing, "<size> <path>" lines (else read, read-only, with sftp as
 #       SF_USER: mirror_listing). A file of the mirror is the file of its name, unless the
 #       manifest gives its size (MacPorts) and the mirror's copy has another: a distfile replaced
@@ -1271,10 +1273,13 @@ resolve_dest() {
     fi
 }
 
-# fetch DEST URL...: download the first URL that works into DEST
+# fetch DEST SHA URL...: download into DEST the first URL that works and, unless SHA is -, gives
+# the file of sha256 SHA: a URL that serves other bytes is skipped for the next one (a server that
+# builds its archives on the fly, such as Codeberg's archive/<tag>.tar.gz, can change them, while
+# a mirror such as distfiles.macports.org keeps the pinned file)
 fetch() {
-    local dest="$1" url
-    shift
+    local dest="$1" want="$2" url got
+    shift 2
     mkdir -p "$(dirname "$dest")"
     for url in "$@"; do
         # (a download that leaves no file, or an empty one, fails too, whatever curl's status: a
@@ -1285,7 +1290,12 @@ fetch() {
         # (a stalled server: the next URL)
         if curl -fsSL --retry 3 --retry-delay 10 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 120 -o "$dest.part" "$url"; then
             mv "$dest.part" "$dest"
-            [ ! -s "$dest" ] || return 0
+            if [ -s "$dest" ]; then
+                [ "$want" != - ] || return 0
+                got=$(sha256 "$dest")
+                [ "$got" != "$want" ] || return 0
+                echo "$url: sha256 $got, expected $want: trying the next URL" >&2
+            fi
         fi
     done
     rm -f "$dest.part" "$dest"
@@ -1779,11 +1789,18 @@ cmd_stage() {
                         if [ ! -s "$f" ]; then
                             if on_mirror "$stage/.listing" "$dest"; then
                                 # shellcheck disable=SC2086,SC2046
-                                fetch "$f" "$SF_DOWNLOAD/$dest" $urls $(macports_url "$dest")
+                                fetch "$f" "$sha" "$SF_DOWNLOAD/$dest" $urls $(macports_url "$dest")
                             else
                                 # shellcheck disable=SC2086,SC2046
-                                fetch "$f" $urls "$SF_DOWNLOAD/$dest" $(macports_url "$dest")
-                            fi || { echo "Error: cannot download $dest" >&2; bad=1; continue; }
+                                fetch "$f" "$sha" $urls "$SF_DOWNLOAD/$dest" $(macports_url "$dest")
+                            fi || {
+                                if [ "$sha" = - ]; then
+                                    echo "Error: cannot download $dest" >&2
+                                else
+                                    echo "Error: cannot download $dest with sha256 $sha from any of its URLs" >&2
+                                fi
+                                bad=1; continue
+                            }
                         fi
                         if [ "$sha" != - ] && [ "$(sha256 "$f")" != "$sha" ]; then
                             echo "Error: $dest: sha256 $(sha256 "$f"), expected $sha" >&2
@@ -2088,7 +2105,7 @@ cmd_staged() {
         natron=1
         platform=$(awk -F'\t' '$1 == "platform" { print $2 }' "$d/SOURCES-MANIFEST.txt")
         url="$SF_DOWNLOAD/$id/SOURCES-MANIFEST-$platform.txt"
-        if ! fetch "$work/remote" "$url"; then
+        if ! fetch "$work/remote" - "$url"; then
             echo "not staged: $url can't be downloaded (the source of $id for $platform isn't on SourceForge yet, or SourceForge is unreachable)" >&2
             bad=1
             continue
