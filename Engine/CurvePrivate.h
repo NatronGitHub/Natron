@@ -66,6 +66,9 @@ struct CurvePrivate
     double yMin, yMax;
     // std::recursive_mutex (RecursiveMutex) rather than QRecursiveMutex: render threads lock it for every curve
     // evaluation, and the non-futex QMutex of Qt 5 (macOS) can lose a wake-up on arm64 (#1451).
+    // _lock protects the members of the curve once it is shared (keyFrames, the ranges, the flags, the brackets of
+    // changes). Taken after the owner knob's _valueMutex and before its _exprResMutex, and never with another curve's
+    // _lock (clone() copies the other curve's keyframes first)
     mutable RecursiveMutex _lock;
 
     bool isParametric;

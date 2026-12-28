@@ -529,7 +529,7 @@ struct BezierPrivate
     bool autoRecomputeOrientation; // when true, orientation will be computed automatically on editing
     bool finished; //< when finished is true, the last point of the list is connected to the first point of the list.
     bool isOpenBezier;
-    mutable QMutex guiCopyMutex;
+    mutable QMutex guiCopyMutex; //< protects mustCopyGui; a leaf
     bool mustCopyGui;
 
     BezierPrivate(bool isOpenBezier)
@@ -957,7 +957,8 @@ public:
     // the saved expressions of the knobs, which a load restores once all the nodes exist (restoreSavedExpressions())
     std::list<std::pair<KnobIWPtr, KnobSerializationPtr> > savedExpressions;
 
-    //Used to prevent 2 threads from writing the same image in the rotocontext
+    // Used to prevent 2 threads from writing the same image in the rotocontext: protects the masks cached by
+    // RotoDrawableItem::renderMaskFromStroke() (read to look one up, written while one is rendered and stored)
     mutable QReadWriteLock cacheAccessMutex;
 
     RotoDrawableItemPrivate(bool isPaintingNode)
@@ -1502,6 +1503,7 @@ struct RotoStrokeItemPrivate
     double lastTimestamp;
     RectD bbox;
     RectD wholeStrokeBboxWhilePainting;
+    // protects strokeDotPatterns (held while RotoStrokeItem::renderSingleStroke() draws with cairo)
     mutable QMutex strokeDotPatternsMutex;
     std::vector<cairo_pattern_t*> strokeDotPatterns;
 
@@ -1525,6 +1527,8 @@ struct RotoContextPrivate
     Q_DECLARE_TR_FUNCTIONS(RotoContext)
 
 public:
+    // protects layers, selectedItems, autoKeying, rippleEdit, featherLink, age, globalMergeNodes, lastInsertedItem and
+    // lastLockedItem (the items have their own itemMutex)
     mutable QMutex rotoContextMutex;
 
     /*
@@ -1650,6 +1654,7 @@ public:
     KnobIPtr expressionEditState;
     RotoItemPtr lastInsertedItem;
     RotoItemPtr lastLockedItem;
+    // protects doingNeatRender and mustDoNeatRender (doingNeatRenderCond: the neat render ended)
     mutable QMutex doingNeatRenderMutex;
     QWaitCondition doingNeatRenderCond;
     bool doingNeatRender;

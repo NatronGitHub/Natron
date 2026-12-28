@@ -210,11 +210,11 @@ public:
     NodePtr keptNode;
 
     ///Current chunks of memory held by the plug-in
-    mutable QMutex pluginMemoryChunksMutex;
+    mutable QMutex pluginMemoryChunksMutex; //< protects pluginMemoryChunks
     std::list<PluginMemoryWPtr> pluginMemoryChunks;
 
     ///Does this plug-in supports render scale ?
-    QMutex supportsRenderScaleMutex;
+    QMutex supportsRenderScaleMutex; //< protects supportsRenderScale
     SupportsEnum supportsRenderScale;
 
     /// Mt-Safe actions cache
@@ -234,7 +234,7 @@ public:
     struct ImageBeingRendered
     {
         QWaitCondition cond;
-        QMutex lock;
+        QMutex lock; // see above: imagesBeingRenderedMutex may be taken under it, never the reverse
         std::atomic<int> refCount; // written under imagesBeingRenderedMutex, read anywhere
 
         ImageBeingRendered()
@@ -243,6 +243,8 @@ public:
         }
     };
 
+    // protects imagesBeingRendered and the refCount of its entries; may be taken while an ImageBeingRendered::lock is
+    // held, and before an image's _replacementsMutex (Image.h)
     QMutex imagesBeingRenderedMutex;
     typedef std::shared_ptr<ImageBeingRendered> ImageBeingRenderedPtr;
     typedef std::map<ImagePtr, ImageBeingRenderedPtr> ImageBeingRenderedMap;
@@ -251,7 +253,7 @@ public:
 
     ///A cache for components available
     std::list<KnobIWPtr> overlaySlaves;
-    mutable QMutex metadataMutex;
+    mutable QMutex metadataMutex; //< protects metadata
     NodeMetadata metadata;
     bool runningClipPreferences; //only used on main thread
 
@@ -261,6 +263,9 @@ public:
     // eRenderSafetyInstanceSafe or lower
     EffectInstance* mainInstance; // pointer to the main-instance if this instance is a clone
     bool isDoingInstanceSafeRender; // true if this instance is rendering
+    // protects renderClonesPool, and isDoingInstanceSafeRender of this instance and of its clones (the main
+    // instance's mutex). Held while a clone is created (createRenderClone(), which calls the plug-in), never while one
+    // is destroyed or detached from its OpenGL context (clearRenderInstances())
     mutable QMutex renderClonesMutex;
     std::list<EffectInstancePtr> renderClonesPool;
     bool mustSyncPrivateData; //!< true if the effect's knobs were changed but instanceChanged could not be called (e.g. when loading a PyPlug), so that syncPrivateData should be called in getPreferredMetadata_public before calling getPreferredMetadata

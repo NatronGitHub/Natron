@@ -55,6 +55,8 @@ public:
     friend class QMutex;
     static T* instance();
     static void Destroy();
+    // never set (null), and its locker in instance() is released at once: instance() is not thread-safe, the
+    // singleton must be created before other threads use it
     static QMutex* _mutex;
 
 private:

@@ -90,7 +90,7 @@ trackerCornerPinMajorVersion(int trackerMajorVersion)
 
 class TrackerParamsProvider
 {
-    mutable QMutex _trackParamsMutex;
+    mutable QMutex _trackParamsMutex; //< protects _centerTrack and _updateViewer
     bool _centerTrack;
     bool _updateViewer;
 

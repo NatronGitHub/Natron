@@ -86,6 +86,7 @@ public:
 #endif
     AppTLS globalTLS;
     AppManager::AppTypeEnum _appType; //< the type of app
+    // protects _appInstances, _topLevelInstanceID and _internalInstanceIDs (_availableID is main thread only)
     mutable QMutex _appInstancesMutex;
     std::vector<AppInstancePtr> _appInstances; //< the instances mapped against their ID
     int _availableID; //< the ID for the next instance
@@ -111,6 +112,7 @@ public:
     QMutex cacheIDsMutex;
     std::set<std::string> liveCacheIDs;
     std::set<std::string> retiredCacheIDs;
+    // protects diskCachesLocation and diskCachesInstanceFile
     mutable QMutex diskCachesLocationMutex;
     QString diskCachesLocation;
     // --cache-dir (#2276): set before the first refreshDiskCacheLocation()
@@ -122,6 +124,7 @@ public:
     // hosts consider it stale if it is not touched. It is a thread because NatronRenderer and the background renders
     // never run an event loop (the main thread blocks while rendering), so a QTimer would never fire there.
     std::thread diskCachesInstanceFileToucher;
+    // protects the two members below (diskCachesInstanceFileToucherCond); released while the thread touches the file
     std::mutex diskCachesInstanceFileToucherMutex;
     std::condition_variable diskCachesInstanceFileToucherCond;
     bool diskCachesInstanceFileToucherMustQuit; // protected by diskCachesInstanceFileToucherMutex
@@ -142,7 +145,7 @@ public:
     bool pythonInterpreterRunning; //< Py_Main() of the -t option is running
     QString _binaryPath; //< the path to the application's binary
     U64 _nodesGlobalMemoryUse; //< how much memory all the nodes are using (besides the cache)
-    mutable QMutex errorLogMutex;
+    mutable QMutex errorLogMutex; //< protects errorLog
     std::list<LogEntry> errorLog;
     size_t maxCacheFiles; //< the maximum number of files the application can open for caching. This is the hard limit * 0.9
     size_t currentCacheFilesCount; //< the number of cache files currently opened in the application
@@ -207,6 +210,7 @@ public:
     QStringList sessionPyPlugsPaths;
     QStringList pyPlugsPathsAddedAfterStartup; // those of sessionPyPlugsPaths that the next start won't have
     bool pyPlugsSearched = false; // loadPythonGroups() has collected the PyPlugs (guarded by sessionPyPlugsPathsMutex)
+    // protects sessionPyPlugsPaths, pyPlugsPathsAddedAfterStartup and pyPlugsSearched
     mutable QMutex sessionPyPlugsPathsMutex;
 
     // True if we can use OpenGL
@@ -225,6 +229,8 @@ public:
     std::map<OpenGLRequirementsTypeEnum, OpenGLRequirementsData> glRequirements;
     bool glHasTextureFloat;
     bool hasInitializedOpenGLFunctions;
+    // protects hasInitializedOpenGLFunctions, and glRequirements and glHasTextureFloat while initGl() and
+    // setViewerOpenGLUnavailable() write them (initGl() runs under it)
     mutable QMutex openGLFunctionsMutex;
 
     AppManager::OpenGLFunctionLoader openGLFunctionLoader;

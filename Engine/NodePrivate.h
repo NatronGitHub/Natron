@@ -78,7 +78,7 @@ public:
 
     KnobBoolWPtr enabled;
     KnobChoiceWPtr channel;
-    mutable QMutex compsMutex;
+    mutable QMutex compsMutex; //< protects compsAvailable
     //Stores the components available at build time of the choice menu
     std::vector<std::pair<ImagePlaneDesc, NodeWPtr> > compsAvailable;
     // the channel was left at its default by a project older than Natron 2.6: it is the 5th entry of the menu, as in
@@ -348,9 +348,11 @@ public:
     // (Node::recordKnobsSeenByCreateInstance(), main thread only, #2796)
     std::vector<std::pair<KnobIWPtr, std::string> > knobsSeenByCreateInstance;
     std::atomic<bool> inputsInitialized; // written by the main thread, read by render threads
-    mutable QMutex outputsMutex;
+    mutable QMutex outputsMutex; //< protects outputs and guiOutputs
     NodesWList outputs, guiOutputs;
-    mutable QMutex inputsMutex; //< protects guiInputs so the serialization thread can access them
+    // protects inputs, guiInputs, inputsVisibility, inputsComponents and outputComponents. Taken before the group's
+    // nodesLock (NodeGroup.cpp); the input redirections are applied without it (Node::getInputInternal())
+    mutable QMutex inputsMutex;
 
     ///The  inputs are the ones used while rendering and guiInputs the ones used by the gui whenever
     ///the node is currently rendering. Once the render is finished, inputs are refreshed automatically to the value of
@@ -367,8 +369,8 @@ public:
     ///These two are also protected by inputsMutex
     std::vector<std::list<ImagePlaneDesc> > inputsComponents;
     std::list<ImagePlaneDesc> outputComponents;
-    mutable QMutex nameMutex;
-    mutable QMutex inputsLabelsMutex;
+    mutable QMutex nameMutex; //< protects scriptName, label, cacheID and cacheIDReserved
+    mutable QMutex inputsLabelsMutex; //< protects inputLabels and inputHints
     std::vector<std::string> inputLabels; // inputs name, protected by inputsLabelsMutex
     std::vector<std::string> inputHints; // protected by inputsLabelsMutex
     std::vector<bool> inputsVisibility; // protected by inputsMutex
@@ -402,10 +404,10 @@ public:
         int masterDimension;
     };
     std::vector<RemovedLink> linksRemovedByDeactivate;
-    mutable QMutex activatedMutex;
+    mutable QMutex activatedMutex; //< protects activated
     bool activated;
     Plugin* plugin; //< the plugin which stores the function to instantiate the effect
-    mutable QMutex pyPluginInfoMutex;
+    mutable QMutex pyPluginInfoMutex; //< protects pyPlugInfo
     PyPlugInfo pyPlugInfo;
     // The preview state, guarded by computingPreviewMutex: computingPreview is true while
     // makePreviewImage() computes a preview, previewThreadQuit is true while no preview may start;
@@ -415,9 +417,13 @@ public:
     mutable QMutex computingPreviewMutex;
     QWaitCondition computingPreviewCond;
     size_t pluginInstanceMemoryUsed; //< global count on all EffectInstance's of the memory they use.
-    QMutex memoryUsedMutex; //< protects _pluginInstanceMemoryUsed
-    QMutex renderInstancesSharedMutex; //< see eRenderSafetyInstanceSafe in EffectInstance::renderRoI
-    //only 1 clone can render at any time
+    QMutex memoryUsedMutex; //< protects pluginInstanceMemoryUsed
+    // The node's render lock (Node::getRenderInstancesSharedMutex(), see eRenderSafetyInstanceSafe in
+    // EffectInstance::renderRoI): held for the whole render action of an Unsafe or Instance-safe effect, so that only 1
+    // clone renders at any time. First in the lock order of a render (the threading chapter of the Maintainer Guide):
+    // before the plug-in lock, the GPU queue or context, the clip preferences and the GIL; along the graph, from
+    // downstream to upstream
+    QMutex renderInstancesSharedMutex;
     U64 knobsAge; //< the age of the knobs in this effect. It gets incremented every times the effect has its evaluate() function called.
     // False while knobsAge is a value that was loaded (from a project, a clipboard or a master node) or the initial 0:
     // that value may also have been reached in another session with different parameter values (see #1124).
@@ -477,6 +483,8 @@ public:
     std::vector<KnobChoiceWPtr> olderProjectChoices;
     RotoContextPtr rotoContext; //< valid when the node has a rotoscoping context (i.e: paint context)
     TrackerContextPtr trackContext;
+    // protects imagesBeingRendered, the images that a thread holds through Node::lock() (ImageLocker): another
+    // lock() of the same image waits on imagesBeingRenderedCond until unlock()
     mutable QMutex imagesBeingRenderedMutex;
     QWaitCondition imagesBeingRenderedCond;
     std::list<ImagePtr> imagesBeingRendered; ///< a list of all the images being rendered simultaneously
@@ -485,7 +493,7 @@ public:
     ///True when several effect instances are represented under the same node.
     bool isMultiInstance;
     NodeWPtr multiInstanceParent;
-    mutable QMutex childrenMutex;
+    mutable QMutex childrenMutex; //< protects children
     NodesWList children;
 
     ///the name of the parent at the time this node was created
@@ -493,7 +501,9 @@ public:
     bool keyframesDisplayedOnTimeline;
 
     ///This is to avoid the slots connected to the main-thread to be called too much
-    QMutex lastRenderStartedMutex; //< protects lastRenderStartedSlotCallTime & lastInputNRenderStartedSlotCallTime
+    // protects lastRenderStartedSlotCallTime, renderStartedCounter, inputIsRenderingCounter and
+    // lastInputNRenderStartedSlotCallTime
+    QMutex lastRenderStartedMutex;
     timeval lastRenderStartedSlotCallTime;
     int renderStartedCounter;
     std::vector<int> inputIsRenderingCounter;
@@ -501,31 +511,34 @@ public:
 
     ///True when the node is dequeuing the connectionQueue and no render should be started 'til it is empty
     bool nodeIsDequeuing;
-    QMutex nodeIsDequeuingMutex;
+    QMutex nodeIsDequeuingMutex; //< protects nodeIsDequeuing (nodeIsDequeuingCond: it became false)
     QWaitCondition nodeIsDequeuingCond;
 
     ///Counter counting how many parallel renders are active on the node
     int nodeIsRendering;
-    mutable QMutex nodeIsRenderingMutex;
+    mutable QMutex nodeIsRenderingMutex; //< protects nodeIsRendering
     QString persistentMessage;
     int persistentMessageType;
     U64 persistentMessageStamp; // nextPersistentMessageStamp() when it was set
+    // protects persistentMessage, persistentMessageType and persistentMessageStamp
     mutable QMutex persistentMessageMutex;
     NodeGuiIWPtr guiPointer;
     // Without a NodeGui (an application without a GUI), the GUI data of the node, null if it has none (see
     // Node::getGuiDataWithoutGui()). Protected by guiDataMutex.
     NodeGuiSerializationPtr guiDataWithoutGui;
-    mutable QMutex guiDataMutex;
+    mutable QMutex guiDataMutex; //< protects guiDataWithoutGui
     std::list<HostOverlayKnobsPtr> nativeOverlays;
     // Set on the main thread at the end of Node::load(); atomic: other threads read it (e.g. the Read and Write
     // nodes, to hide a decoder or encoder that is published before it is created, see ReadNode::getEmbeddedReader())
     std::atomic<bool> nodeCreated;
     bool wasCreatedSilently;
-    mutable QMutex createdComponentsMutex;
+    mutable QMutex createdComponentsMutex; //< protects createdComponents
     std::list<ImagePlaneDesc> createdComponents; // comps created by the user
     RotoDrawableItemWPtr paintStroke;
 
-    // These are dynamic props
+    // These are dynamic props, protected by pluginsPropMutex: pluginSafety, currentThreadSafety, currentSupportTiles,
+    // currentSupportOpenGLRender, openGLContextAttachFailed, currentCanTransform, draftModeUsed and
+    // mustComputeInputRelatedData
     mutable QMutex pluginsPropMutex;
     RenderSafetyEnum pluginSafety, currentThreadSafety;
     bool currentSupportTiles;
@@ -536,7 +549,7 @@ public:
     bool currentCanTransform;
     bool draftModeUsed, mustComputeInputRelatedData;
     bool duringPaintStrokeCreation; // protected by lastStrokeMovementMutex
-    mutable QMutex lastStrokeMovementMutex;
+    mutable QMutex lastStrokeMovementMutex; //< protects duringPaintStrokeCreation and strokeBitmapCleared
     bool strokeBitmapCleared;
 
 
@@ -544,7 +557,7 @@ public:
     //so that if the input of the roto node is RGB, it gets converted with alpha = 0, otherwise the user
     //won't be able to paint the alpha channel
     bool useAlpha0ToConvertFromRGBToRGBA;
-    mutable QMutex isBeingDestroyedMutex;
+    mutable QMutex isBeingDestroyedMutex; //< protects isBeingDestroyed
     bool isBeingDestroyed;
 
     // A decoder or encoder that its Read or Write node has destroyed (ReadNodePrivate::destroyReadNode()), which a

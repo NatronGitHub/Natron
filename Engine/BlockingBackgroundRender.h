@@ -39,7 +39,7 @@ class BlockingBackgroundRender
 {
     bool _running;
     QWaitCondition _runningCond;
-    mutable QMutex _runningMutex;
+    mutable QMutex _runningMutex; // protects _running (_runningCond); not held while the render starts
     OutputEffectInstance* _writer;
 
 public:

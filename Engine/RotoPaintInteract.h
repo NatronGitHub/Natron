@@ -428,7 +428,7 @@ struct RotoPaintPrivate
     KnobIntWPtr outputFormatSizeKnob; //< the size of that format (kNatronParamFormatSize)
     KnobDoubleWPtr outputFormatParKnob; //< its pixel aspect ratio (kNatronParamFormatPar)
     // the format of the node (getFormatRegion()) at the last metadata refresh, which the inverted shapes cover
-    // (RotoPaint::onMetadataRefreshed())
+    // (RotoPaint::onMetadataRefreshed()); protected by formatRegionMutex
     QMutex formatRegionMutex;
     RectD formatRegion;
     KnobBoolWPtr enabledKnobs[4];

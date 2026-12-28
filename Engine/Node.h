@@ -2150,7 +2150,7 @@ private:
     int getPreferredInputInternal(bool connected) const;
 
 
-    mutable QMutex _activeInputsMutex;
+    mutable QMutex _activeInputsMutex; //< protects _activeInputs; not held while refreshOptionalState() is emitted
     int _activeInputs[2]; //< indexes of the inputs used for the wipe
 };
 

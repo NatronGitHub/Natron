@@ -459,6 +459,8 @@ public:
     KnobBoolWPtr enableTransform;
     KnobDoubleWPtr cornerPinMatrix;
     KnobChoiceWPtr cornerPinOverlayPoints;
+    // protects markers, selectedMarkers, markersToSlave, markersToUnslave, beginSelectionCounter and
+    // selectionRecursion (a marker has its own lock)
     mutable QMutex trackerContextMutex;
     std::vector<TrackMarkerPtr> markers;
     std::list<TrackMarkerPtr> selectedMarkers, markersToSlave, markersToUnslave;

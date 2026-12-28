@@ -92,7 +92,10 @@ struct ProjectPrivate
 
 public:
     Project* _publicInterface;
-    mutable QMutex projectLock; //< protects the whole project
+    // protects the state of the project file: lastAutoSaveFilePath, autoSavesWrittenBySession,
+    // hasProjectBeenSavedByUser, fileFormat, fileHasGuiData, fileLoadedWithErrors, ageSinceLastSave, lastAutoSave and
+    // projectCreationTime (not the nodes or the knobs); a short lock
+    mutable QMutex projectLock;
     QString lastAutoSaveFilePath; //< absolute file path of the last auto-save file
     std::set<QString> autoSavesWrittenBySession; //< the auto-save files this session wrote (protected by projectLock)
     // --no-dialogs kept an existing auto-save of this project: do not overwrite it. Atomic: autoSave() reads it in the
@@ -135,6 +138,8 @@ public:
     QDateTime projectCreationTime; //< the project creation time
     std::list<Format> builtinFormats;
     std::list<Format> additionalFormats; //< added by the user
+    // protects builtinFormats, additionalFormats and autoSetProjectFormat (which Project::reset() and the loads write
+    // without it, on the main thread); held while the format menu is read (formatKnob, whose lock comes after it)
     mutable QRecursiveMutex formatMutex;
 
     ///Project parameters (settings)
@@ -146,7 +151,7 @@ public:
     KnobPathPtr viewsList;
     KnobLayersPtr defaultLayersList;
     // the layers decoded from defaultLayersList by Project::getProjectDefaultLayers(), and the value they were decoded from
-    mutable QMutex defaultLayersCacheMutex;
+    mutable QMutex defaultLayersCacheMutex; //< protects defaultLayersCacheKey and defaultLayersCache
     mutable std::string defaultLayersCacheKey;
     mutable std::list<ImagePlaneDesc> defaultLayersCache;
     // tests only: the number of times getProjectDefaultLayers() decoded defaultLayersList, see
@@ -183,7 +188,7 @@ public:
     bool autoSetProjectFormat;
     std::list<NodeWPtr> autoSetProjectFormatPendingReaders; // Readers whose format was not auto-set because a sequence render was running (#1294)
     bool autoSetProjectFormatRetryScheduled;
-    mutable QMutex isLoadingProjectMutex;
+    mutable QMutex isLoadingProjectMutex; //< protects isLoadingProject and isLoadingProjectInternal
     bool isLoadingProject; //< true when the project is loading
     bool isLoadingProjectInternal; //< true when loading the internal project (not gui)
     // While the project loads: the nodes whose plug-in changed saved values in its create instance action, and those
@@ -213,6 +218,7 @@ public:
         std::string value;
     };
     std::vector<LoadedOcioColorSpace> loadedOcioColorSpaces;
+    // protects isSavingProject, savingProjectThread and waitingSaves (isSavingProjectCond)
     mutable QMutex isSavingProjectMutex;
     bool isSavingProject; //< true when the project is saving
     QWaitCondition isSavingProjectCond; //< signaled when isSavingProject becomes false
@@ -221,7 +227,7 @@ public:
     std::atomic<unsigned int> resetCount; //< incremented by Project::reset(): a waiting save must not save another project
     std::shared_ptr<QTimer> autoSaveTimer;
     std::list<std::shared_ptr<QFutureWatcher<void> > > autoSaveFutures;
-    mutable QMutex projectClosingMutex;
+    mutable QMutex projectClosingMutex; //< protects projectClosing
     bool projectClosing;
     bool resetting; // Project::reset() is running (main thread only)
     std::shared_ptr<TLSHolder<Project::ProjectTLSData> > tlsData;

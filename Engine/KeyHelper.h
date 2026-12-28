@@ -169,7 +169,7 @@ protected:
     std::string _holderID; // protected by _holderIDMutex, except in the serialization (see getCacheHolderID())
 
 private:
-    mutable std::mutex _holderIDMutex;
+    mutable std::mutex _holderIDMutex; // protects _holderID; a leaf
     mutable hash_type _hash;
     mutable bool _hashComputed;
 };
