@@ -56,6 +56,7 @@ import argparse
 import dataclasses
 import difflib
 import filecmp
+import functools
 import http.client
 import io
 import pathlib
@@ -280,8 +281,9 @@ _VERSION_CHANGE = re.compile(
 def portfile_version(path: pathlib.Path) -> tuple[str, int] | None:
     """The (version, revision) of a Portfile's main port, without running it.
 
-    That is the first top-level version or *.setup line, or else the first indented one (a
-    Portfile that sets its version in a platform branch), and the first revision line after it.
+    That is the first top-level version or *.setup line, or else the newest of the indented ones
+    (a Portfile that sets its version in branches: per platform, or a fallback to an older
+    version on old systems, which may come first), and the first revision line after it.
     The versions and revisions of subports (qt5's modules) are not read.
     Variables set at the top level with `set` are expanded.
     """
@@ -291,14 +293,23 @@ def portfile_version(path: pathlib.Path) -> tuple[str, int] | None:
         match = re.match(r'^set\s+(\w+)\s+(\S+)\s*$', line)
         if match:
             variables.setdefault(match.group(1), match.group(2))
+
+    def version_of(match: re.Match) -> str:
+        words = match.group(3).split()
+        version = words[0] if match.group(2) == 'version' else (words[2] if len(words) > 2
+                                                                 else '?')
+        return re.sub(r'\$\{(\w+)\}', lambda m: variables.get(m.group(1), m.group(0)), version)
+
     candidates = [(n, m) for n, m in enumerate(map(_VERSION_LINE.match, lines)) if m]
     if not candidates:
         return None
     top = [c for c in candidates if not c[1].group(1)]
-    n, match = (top or candidates)[0]
-    words = match.group(3).split()
-    version = words[0] if match.group(2) == 'version' else (words[2] if len(words) > 2 else '?')
-    version = re.sub(r'\$\{(\w+)\}', lambda m: variables.get(m.group(1), m.group(0)), version)
+    if top:
+        n, match = top[0]
+    else:
+        n, match = max(candidates, key=functools.cmp_to_key(
+            lambda a, b: rpmvercmp(version_of(a[1]), version_of(b[1]))))
+    version = version_of(match)
     revision = 0
     for line in lines[n + 1:]:
         if _VERSION_LINE.match(line):

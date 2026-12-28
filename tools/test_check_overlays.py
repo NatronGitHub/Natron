@@ -174,10 +174,13 @@ pkgrel=4.1
             ('set qt_version      5.15.19\nversion             ${qt_version}\n', ('5.15.19', 0)),
             ('github.setup        ImageMagick ImageMagick 7.1.2-37\nrevision 0\n',
              ('7.1.2-37', 0)),
-            # the version is set in a branch: the first one, with its own revision
+            # the version is set in a branch: the newest one, with its own revision
             ('if {${os.major} >= 20} {\n    github.setup  A OpenImageIO 3.1.17.0 v\n'
              '    revision 3\n} else {\n    github.setup  A OpenImageIO 2.1.20.0 v\n'
              '    revision 21\n}\n', ('3.1.17.0', 3)),
+            # a fallback to an older version first (librsvg): the newest one
+            ('if {${fallback}} {\n    version 2.40.21\n    revision 1\n} else {\n'
+             '    version 2.58.5\n    revision 2\n}\n', ('2.58.5', 2)),
             ('PortSystem 1.0\n', None),
         ]
         for text, expected in cases:
