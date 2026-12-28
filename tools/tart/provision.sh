@@ -771,11 +771,13 @@ gcc_ports_re='gcc[0-9]+(-libcxx)?|libgcc[0-9]*'
 # Ports that the SDK must not have: GCC (its runtime came only with the +gfortran variants of NumPy
 # and FFTW), NumPy (the overlay's py$pyv-$pyside and openimageio without python variants don't
 # need it), QtWebEngine (qt5-qtwebengine, qt6-qtwebengine) with pulseaudio and FFTW (the overlay's
-# py$pyv-$pyside doesn't need it), and the Boosts other than boost191 (prune_boosts). Fail if one
-# is installed, so that a new dependency on it, or a skipped cleanup in step_update, shows.
+# py$pyv-$pyside doesn't need it), the Boosts other than boost191 (prune_boosts), and poppler's
+# PDF-signature backends with their chains (the overlay's poppler has neither GPGME nor NSS:
+# prune_signature_ports). Fail if one is installed, so that a new dependency on it, or a skipped
+# cleanup in step_update, shows.
 no_unwanted_ports() {
     local ports
-    ports=$(port -q installed 2>/dev/null | awk -v re="^($gcc_ports_re|py[0-9]+-numpy|qt5-qtwebengine|qt6[0-9]*-qtwebengine|pulseaudio|fftw-3|fftw-3-single|boost[0-9]*)\$" '$1 ~ re && $1 != "boost191" {print $1}' | sort -u) || return 1
+    ports=$(port -q installed 2>/dev/null | awk -v re="^($gcc_ports_re|py[0-9]+-numpy|qt5-qtwebengine|qt6[0-9]*-qtwebengine|pulseaudio|fftw-3|fftw-3-single|boost[0-9]*|gpgmepp|gpgme|libassuan|libgpg-error|gnupg2|nss|nspr)\$" '$1 ~ re && $1 != "boost191" {print $1}' | sort -u) || return 1
     if [ -n "$ports" ]; then
         ports=$(tr '\n' ' ' <<< "$ports")
         echo "Error: ports that the SDK must not have are installed: ${ports% } (port -q dependents ${ports% } shows what needs them)"
@@ -1142,20 +1144,25 @@ uninstall_all() { # port...
     done
 }
 
-# Uninstall qt5-qtwebengine, if nothing links it, with the ports that only it needed: the
-# unrequested ports of its library and run dependency closure, and its build dependencies, whose
-# registered dependents are all in that set (added until none is left; the registry, not the
-# linkage, since many of them are used without being linked, e.g. as tools). fftw-3 and
-# fftw-3-single are candidates even if requested: provision.sh installed them before openfx-gmic
-# moved to pocketfft.
-prune_qtwebengine() {
-    local set=qt5-qtwebengine cands c dependents changed=1
-    [ -n "$(port -q installed qt5-qtwebengine 2>/dev/null)" ] || return 0
-    group_unused qt5-qtwebengine || return 0
-    cands=$({ port -q rdeps --no-build qt5-qtwebengine | sed 's/^[[:space:]]*//'
-              port -q info --line --depends_build qt5-qtwebengine | tr -s ', \t' '\n'
+# Print the installed ports ROOT... with the ports that only they need: the unrequested ports of
+# their library and run dependency closure, and their build dependencies, whose registered
+# dependents are all in that set (added until none is left; the registry, not the linkage, since
+# many of them are used without being linked, e.g. as tools). The ports EXTRA are candidates even
+# if requested.
+exclusive_ports() { # "EXTRA..." ROOT...
+    local extra=$1 set="" cands c r dependents changed=1
+    shift
+    for r in "$@"; do
+        if [ -n "$(port -q installed "$r" 2>/dev/null)" ]; then set="$set $r"; fi
+    done
+    [ -n "$set" ] || return 0
+    # shellcheck disable=SC2086 # one word per port
+    cands=$({ for r in $set; do
+                  port -q rdeps --no-build "$r" | sed 's/^[[:space:]]*//'
+                  port -q info --line --depends_build "$r" | tr -s ', \t' '\n'
+              done
             } | sed '/^$/d' | LC_ALL=C sort -u |
-            LC_ALL=C comm -12 - <({ port -q echo unrequested | awk '{print $1}'; echo fftw-3; echo fftw-3-single; } |
+            LC_ALL=C comm -12 - <({ port -q echo unrequested | awk '{print $1}'; printf '%s\n' $extra; } |
                                  LC_ALL=C sort -u)) || return 1
     while [ "$changed" = 1 ]; do
         changed=0
@@ -1169,10 +1176,34 @@ prune_qtwebengine() {
             fi
         done
     done
+    echo "${set# }"
+}
+
+# Uninstall qt5-qtwebengine, if nothing links it, with the ports that only it needed
+# (exclusive_ports). fftw-3 and fftw-3-single are candidates even if requested: provision.sh
+# installed them before openfx-gmic moved to pocketfft.
+prune_qtwebengine() {
+    local set
+    [ -n "$(port -q installed qt5-qtwebengine 2>/dev/null)" ] || return 0
+    group_unused qt5-qtwebengine || return 0
+    set=$(exclusive_ports "fftw-3 fftw-3-single" qt5-qtwebengine) || return 1
     echo "===== uninstalling qt5-qtwebengine and the ports that only it needed: $set"
     # qt5-qtwebengine last, so that an interrupted run computes the rest again
     # shellcheck disable=SC2086
     uninstall_all ${set#qt5-qtwebengine } qt5-qtwebengine
+}
+
+# Uninstall poppler's PDF-signature backends of the SDKs made before the overlay's poppler
+# dropped them (GPGME and NSS: gpgmepp and nss), once nothing links them, with the ports that only
+# they needed (exclusive_ports: gpgme, libassuan, libgpg-error, gnupg2 and its chain, nspr).
+prune_signature_ports() {
+    local set
+    group_unused gpgmepp nss || return 0
+    set=$(exclusive_ports "" gpgmepp nss) || return 1
+    echo "===== uninstalling poppler's former signature backends and the ports that only they needed: $set"
+    # the roots last, so that an interrupted run computes the rest again
+    # shellcheck disable=SC2046 # one word per port
+    uninstall_all $(tr ' ' '\n' <<< "$set" | grep -vxE 'gpgmepp|nss') gpgmepp nss
 }
 
 # Update an existing SDK image: refresh MacPorts and the overlay, upgrade outdated ports.
@@ -1230,6 +1261,13 @@ step_update() {
         $PORT -n upgrade --enforce-variants poppler -boost
     fi
     prune_boosts
+    # poppler without GPGME and NSS (the overlay's): upgrade it before the outdated ports are
+    # listed, then remove its former signature backends, so that they aren't upgraded first
+    if grep -qx poppler <<< "$(outdated_ports 2>/dev/null)"; then
+        echo "===== upgrading poppler (without GPGME and NSS)"
+        $PORT upgrade poppler
+    fi
+    prune_signature_ports
     # privoxy: part of the tart-only layer (tart_layer), installed on top of the SDK in the VMs
     # that use it, never in the SDK: uninstall it from the SDKs made before, before the outdated
     # ports are upgraded (an older privoxy would be upgraded with its +https_inspection, and

@@ -308,7 +308,6 @@ app_for_macdeployqt="$(dirname "${package}")/Natron.app"
 # make a temporary link to Natron.app
 ln -sf "${package}" "${app_for_macdeployqt}"
 MACDEPLOYQT_OPTS=( -no-strip )
-MACDEPLOYQT_OPTS+=( -libpath="${SDK_HOME}/lib/nss" -libpath="${SDK_HOME}/lib/nspr" )
 
 for bin in "${natronbins[@]}" "${otherbins[@]}"; do
     binary="$app_for_macdeployqt/Contents/MacOS/${bin}"
@@ -403,7 +402,7 @@ unset plugin fw
 # lib*.dylib files of DIR and that no Mach-O file under ROOT... loads (through any name: a symlink
 # of DIR counts for its target); a removed library's own libraries become candidates, until none
 # goes. Only these candidates: a library of DIR that nothing links, but that is loaded by dlopen
-# (e.g. NSS's softokn3 or freebl3), is never removed. The steps below copy every library that they
+# (a plug-in's optional module), is never removed. The steps below copy every library that they
 # need again.
 prune_left_out_libs() {
     local dir="$1" candidates="$2" c d f refs lib name removed=1 roots=()
