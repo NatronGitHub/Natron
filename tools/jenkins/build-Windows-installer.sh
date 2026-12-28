@@ -235,9 +235,14 @@ cp "$CWD/include/config/natronProjectIcon_windows.ico" "$location/Resources/pixm
 cp "${TMP_BINARIES_PATH}/Resources/stylesheets/mainstyle.qss" "$location/Resources/stylesheets/"
 cp -LR "${TMP_BINARIES_PATH}/Resources/OpenColorIO-Configs" "$location/Resources/"
 cp -a "${TMP_BINARIES_PATH}/Resources/etc/fonts"/* "$location/Resources/etc/fonts/"
-# poppler-data, for Arena's ReadPDF, which only GPL builds have (parts of poppler-data are GPL)
+# poppler-data, for Arena's ReadPDF, which only GPL builds have (poppler-data's cidToUnicode,
+# nameToUnicode and unicodeMap are GPL-2.0 or GPL-3.0, its COPYING; its cMap is Adobe's)
 if [ "$NATRON_LICENSE" = "GPL" ]; then
     cp -a "$SDK_HOME/share/poppler" "$location/Resources/"
+    # Arena's ReadPDF reads poppler-data from <the host's directory>/../Resources/poppler: without its
+    # CMaps, a PDF whose CJK fonts are not embedded renders blank ("Missing language pack"), #2922
+    [ -s "$location/Resources/poppler/cMap/Adobe-Japan1/UniJIS-UCS2-H" ] ||
+        { echo "Error: $SDK_HOME/share/poppler has no cMap/Adobe-Japan1/UniJIS-UCS2-H (poppler-data)"; exit 1; }
 fi
 
 # Qt plug-ins, and the DLLs of genDllVersions.sh (the Qt DLLs of qt-modules.sh among them, for

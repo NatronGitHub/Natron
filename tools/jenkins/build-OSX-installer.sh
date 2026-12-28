@@ -613,9 +613,16 @@ done
 popd # pushd "${pkglib}"
 
 
-echo "*** Copying poppler resources"
-#cp "Gui/Resources/Stylesheets/mainstyle.qss" "${package}/Contents/Resources/"
-cp -a "${SDK_HOME}/share/poppler" "${package}/Contents/Resources/"
+# poppler-data, for Arena's ReadPDF, which only GPL builds have (poppler-data's cidToUnicode,
+# nameToUnicode and unicodeMap are GPL-2.0 or GPL-3.0, its COPYING; its cMap is Adobe's)
+if [ "${NATRON_LICENSE:-}" = "GPL" ]; then
+    echo "*** Copying poppler resources"
+    cp -a "${SDK_HOME}/share/poppler" "${package}/Contents/Resources/"
+    # Arena's ReadPDF reads poppler-data from <the host's directory>/../Resources/poppler: without its
+    # CMaps, a PDF whose CJK fonts are not embedded renders blank ("Missing language pack"), #2922
+    [ -s "${package}/Contents/Resources/poppler/cMap/Adobe-Japan1/UniJIS-UCS2-H" ] ||
+        { echo "Error: ${SDK_HOME}/share/poppler has no cMap/Adobe-Japan1/UniJIS-UCS2-H (poppler-data)"; exit 1; }
+fi
 
 
 # install PySide in site-packages
