@@ -265,7 +265,9 @@ refuses an empty *Unique ID*.
 
 The *Label* is the name of the plug-in in the user interface, and the name of the Python file,
 ``<Label>.py``. Natron first makes it a valid Python module name (see :ref:`pyplugWriting-ext`),
-and the menus show the result: ``My Blur`` becomes ``My_Blur``.
+and the menus show the result: ``My Blur`` becomes ``My_Blur``. When the *Directory* already has
+the PyPlug file of another version of the same plug-in ID, the file is ``<Label>_v<Version>.py`` instead (see
+:ref:`pyplugWriting-update`).
 
 The *Grouping* is the menu where the plug-in appears, with ``/`` between the sub-menus, e.g.
 ``Filter/MyStudio`` (see :ref:`pyplugWriting-menus`).
@@ -299,7 +301,8 @@ Exported PyPlugs and the Ext.py file
 
 The **Export as PyPlug** button, in the *Node* tab of a Group's settings panel, writes the
 Group as a PyPlug (see :ref:`pyplugWriting-exportDialog`). The *Label* is also the file name,
-``<Label>.py``, so Natron makes it a valid Python module name: spaces become underscores, the
+``<Label>.py`` (``<Label>_v<Version>.py`` next to the file of another version, see
+:ref:`pyplugWriting-update`), so Natron makes it a valid Python module name: spaces become underscores, the
 other characters that a module name can't contain are removed, a leading digit gets a ``p``
 prefix, and ``from`` and ``lambda`` become ``pFrom`` and ``pLambda``. ``getLabel()`` returns the
 label after this change, and the menus show it.
@@ -329,8 +332,9 @@ doesn't have, such as ``setSavedGroupPyPlug()`` and the *dimension* of
 :meth:`createDoubleParam()<NatronEngine.UserParamHolder.createDoubleParam>`. Natron 2.6 loads the
 PyPlugs that Natron 2.5 exported.
 
-Exporting the Group again overwrites the file, so don't edit it.
-Put hand-written code in a second file, ``<Label>Ext.py``, in the same directory. The exported
+Exporting the Group again with the same version overwrites the file, so don't edit it.
+Put hand-written code in a second file, ``<Label>Ext.py``, in the same directory (the Ext file is
+named after the PyPlug file: ``<Label>_v<Version>Ext.py`` for ``<Label>_v<Version>.py``). The exported
 script imports everything from it (``from <Label>Ext import *``) if it exists, and its
 ``createInstance()`` ends by calling ``createInstanceExt(app, group)`` if the Ext module defines it.
 Use it to set callbacks, or to change the group after it is built. A hand-written PyPlug only gets
@@ -379,8 +383,9 @@ side: new nodes use the highest version, a project uses the file of the name tha
 file has the saved version (see :ref:`natronPath` for a file of another version), and
 ``app.createNode(pluginID, majorVersion)`` picks a given one. If two files have the same plug-in ID
 and version, Natron uses the first one found in the search paths. The two versions must be in
-files with different names, e.g. ``MyEffect.py`` and ``MyEffect2.py``: Natron loads only one file
-of each name (see :ref:`pyplugWriting-pitfalls`).
+files with different names, e.g. ``MyEffect.py`` and ``MyEffect_v2.py``: Natron loads only one file
+of each name (see :ref:`pyplugWriting-pitfalls`). *Export as PyPlug* names a new version this way
+(see :ref:`pyplugWriting-update`).
 
 .. _pyplugWriting-update:
 
@@ -396,8 +401,37 @@ inside it nor its list of parameters. Its node graph shows a lock at the top rig
 3. click **Export as PyPlug**: the dialog starts with the values of the PyPlug, so OK overwrites
    the same file (after the project was reopened, choose the *Directory* again: see
    :ref:`pyplugWriting-exportDialog`). Increase the *Version* if the change modifies the result
-   of existing projects (see :ref:`pyplugWriting-versions`);
+   of existing projects (see :ref:`pyplugWriting-versions`): the old file is then kept, and the new
+   version is written next to it (see below);
 4. restart Natron: PyPlugs are read only at startup, and so are their Ext files.
+
+When the *Directory* has the PyPlug file of another version of the same plug-in ID, *Export as
+PyPlug* doesn't overwrite it: it writes ``<Label>_v<Version>.py`` next to it (``MyEffect_v2.py`` next to
+``MyEffect.py``, then ``MyEffect_v3.py`` next to ``MyEffect_v2.py``), and a message names the files. The
+file it keeps is the one of the version that the Group was made from, else the highest version below
+the exported one, else the lowest version above it; the files are told apart by the plug-in ID and
+version they return, whatever their names. A file of the exported version is overwritten in place,
+whatever its name, after a question. If ``<Label>_v<Version>.py`` is the file of another plug-in, or
+of another version of this one (renamed or edited by hand), the export stops with an error; a
+``<Label>.py`` of another plug-in ID is not a version of this one, and is overwritten after a
+question, as with a single version.
+
+The new file imports its own Ext file, ``<Label>_v<Version>Ext.py``. If the kept file has an Ext
+file next to it, the export copies it to that name, unless that file already exists (exporting the
+same version again keeps it as you edited it). The copy must be UTF-8 text, with or without a byte
+order mark: the export stops with an error otherwise. In the copy and in the new PyPlug file, the
+callback and expression names that name the old module or its Ext module are renamed inside strings:
+``"MyEffect.paramChanged"`` becomes ``"MyEffect_v2.paramChanged"``, and
+``"MyEffectExt.paramChanged"`` becomes ``"MyEffect_v2Ext.paramChanged"``, while ``"MyEffect.png"``
+stays. Only the names of the functions defined with ``def`` at the top of the old PyPlug file or of
+its Ext file are renamed (not a function assigned to a name, or defined inside an ``if``), names
+that a script builds while it runs are not renamed, and an Ext file elsewhere on the Python path is
+not copied.
+
+Each version keeps its own files and its own Ext file, so the nodes of the old version, such as those
+that a project keeps at the saved version (below), keep calling the old version's callbacks. Natron
+2.5 also loads two such files side by side, but the file that Natron 2.6 writes may need Natron 2.6
+(see above). Remove the old files only when no project uses the old version.
 
 A PyPlug can hide the lock of its node graph with
 :func:`group.setSubGraphEditable(False)<NatronEngine.Effect.setSubGraphEditable>`, e.g. in
@@ -408,9 +442,11 @@ A project stores the whole content of each PyPlug node (its nodes, parameters an
 with the path and the version of the PyPlug file. A project therefore opens on a computer where the
 PyPlug isn't installed: its nodes are loaded from that content, and keep their PyPlug ID and version,
 but the callbacks defined in the PyPlug's files don't run. When another version of the PyPlug is
-installed, the node is loaded from that content too, but its callbacks are those of the installed
-version: Python has one module per name, so the callbacks that the node saved call the functions of
-the installed files, on nodes that these files didn't make. A copy of such a node (copy and paste,
+installed instead, the node is loaded from that content too, but its callbacks are those of the
+installed version: Python has one module per name, so the callbacks that the node saved call the
+functions of the installed files, on nodes that these files didn't make. When the old version's
+files stay installed next to the new ones, as *Export as PyPlug* keeps them when the version is
+increased, the node uses the old version, with its own callbacks. A copy of such a node (copy and paste,
 duplicate, clone, or *Group from selection*) keeps its nodes, its PyPlug ID and its version. A
 project saved as a Python script, and *Export as PyPlug*, write every PyPlug node with its nodes,
 whichever version of the PyPlug is installed, so that it loads with the saved version; the

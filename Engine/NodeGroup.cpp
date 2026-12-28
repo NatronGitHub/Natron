@@ -4363,9 +4363,11 @@ exportGroupToPythonScript(const NodeCollection* collection,
                           const QString& pluginIconPath,
                           const QString& pluginGrouping,
                           int version,
+                          const QString& moduleName,
                           QTextStream& ts)
 {
-    QString extModule(pluginLabel);
+    // named after the file, so that a version written next to another one has its own (PyPlugExportTarget)
+    QString extModule( moduleName.isEmpty() ? pluginLabel : moduleName );
 
     extModule.append( QString::fromUtf8("Ext") );
 
@@ -4446,13 +4448,14 @@ NodeCollection::exportGroupToPython(const QString& pluginID,
                                     const QString& pluginIconPath,
                                     const QString& pluginGrouping,
                                     int version,
-                                    QString& output)
+                                    QString& output,
+                                    const QString& moduleName)
 {
     QString script;
     QString definitions;
 
     exportWithPyPlugFunctions([&](QTextStream& ts) {
-        exportGroupToPythonScript(this, pluginID, pluginLabel, pluginDescription, pluginIconPath, pluginGrouping, version, ts);
+        exportGroupToPythonScript(this, pluginID, pluginLabel, pluginDescription, pluginIconPath, pluginGrouping, version, moduleName, ts);
     }, script, definitions);
     output.append(script);
     if ( !definitions.isEmpty() ) {

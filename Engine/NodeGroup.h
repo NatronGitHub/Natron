@@ -315,13 +315,18 @@ public:
      **/
     virtual void notifyNodeNameChanged(const NodePtr& /*node*/) {}
 
+    /**
+     * @brief Appends to output the PyPlug script of this collection, as Export as PyPlug writes it. moduleName is the
+     * base name of the file it is written to, which names its Ext file, <moduleName>Ext.py (empty: pluginLabel).
+     **/
     void exportGroupToPython(const QString& pluginID,
                              const QString& pluginLabel,
                              const QString& pluginDescription,
                              const QString& pluginIconPath,
                              const QString& pluginGrouping,
                              int version,
-                             QString& output);
+                             QString& output,
+                             const QString& moduleName = QString());
 
 private:
     /// Quits the processing of the nodes, recursively (groups, Precomp projects). Blocking: waits for it, and forbids
