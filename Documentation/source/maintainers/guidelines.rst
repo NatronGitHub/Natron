@@ -1012,6 +1012,20 @@ openfx-arena's OpenFX-IO): a change to
 one is made in its own repository first, in its own pull request, and the
 submodule is then bumped.
 
+**Plug-in and Natron-Tests pull requests that go together:** a plug-in pull
+request that changes rendered output merges together with its Natron-Tests
+pull request (its new references and its known-failure, xfail or twin
+changes), and the maintainer's approval names both. The plug-in pull request
+merges first (through its queue where it has one), and the person coordinating
+the reviews then merges the Natron-Tests one at once; if the plug-in pull
+request leaves its queue or goes back to draft, the Natron-Tests one waits for
+it. Neither merges while a weekly run of Natron-Tests on that plug-in is
+going, or in the hour before its scheduled start (see `CI and packages`_). How
+the plug-in fix is tested with its Natron-Tests pull request: `Natron-Tests:
+integration and parity`_. *Why: GitHub has no atomic merge across
+repositories, and a weekly run that builds one of the two without the other
+fails, as one did when such a pair merged out of step.*
+
 **Fewer pull requests, more issues fixed in each.** Group related fixes (same
 area, same files, or the same kind of change) into one pull request, one
 commit per issue, each with its test. Open a separate pull request only for
@@ -1529,12 +1543,13 @@ Natron-Tests: integration and parity
   the pull request's build of the plug-in, with and without the fix, and
   give both results in the final reconciled review (see `Reviews`_). The
   Natron-Tests test lands in a Natron-Tests pull request of its own, linked
-  from that review, merged after the plug-in fix (before it, the next weekly
-  run fails). A plug-in change that changes what an existing Natron test
-  checks updates that test in a Natron-Tests pull request merged together
-  with it. *Why: no CI runs the test before the next weekly run, so the
-  local run is the only check that the test fails without the fix and
-  passes with it.*
+  from that review. A plug-in change that changes what an existing Natron
+  test checks updates that test in a Natron-Tests pull request. When the
+  plug-in change alters rendered output, either one merges together with
+  the plug-in pull request, as `Pull requests`_ says under "Plug-in and
+  Natron-Tests pull requests that go together". *Why: no CI runs the test
+  before the next weekly run, so the local run is the only check that the
+  test fails without the fix and passes with it.*
 - **A parity test that runs through Natron belongs in Natron-Tests,** a
   plug-in's included: a test that renders with NatronRenderer or reads a
   ``.ntp`` project goes in Natron-Tests' ``parity/``, under the directory of
@@ -2123,3 +2138,9 @@ and the rule each one replaced, so that the rules themselves need no dates:
        pull request, in its own commit with its test; only an upstream bug or
        a question for the maintainer becomes an issue (it replaced
        "unresolved findings become issues", 2026-11-29).
+   * - 2026-12-28
+     - A plug-in pull request that changes rendered output merges together
+       with its Natron-Tests pull request, and the maintainer's approval
+       names both: the plug-in one first, the Natron-Tests one at once after
+       it, never during a weekly run of Natron-Tests on that plug-in or in
+       the hour before it.
