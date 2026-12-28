@@ -1,0 +1,103 @@
+/* ***** BEGIN LICENSE BLOCK *****
+ * This file is part of Natron <https://natrongithub.github.io/>,
+ * (C) 2018-2027 The Natron developers
+ *
+ * Natron is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * Natron is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
+ * ***** END LICENSE BLOCK ***** */
+
+#ifndef NATRON_ENGINE_NODEUPGRADE_H
+#define NATRON_ENGINE_NODEUPGRADE_H
+
+// ***** BEGIN PYTHON BLOCK *****
+// from <https://docs.python.org/3/c-api/intro.html#include-files>:
+// "Since Python may define some pre-processor definitions which affect the standard headers on some systems, you must include Python.h before any standard headers are included."
+#include <Python.h>
+// ***** END PYTHON BLOCK *****
+
+#include "Global/Macros.h"
+
+#include <list>
+#include <string>
+#include <vector>
+
+#include <QString>
+
+#include "Engine/EngineFwd.h"
+
+// Upgrading a node to the latest major version of its plug-in (#3219). A project keeps the major version that each
+// node was created with (an OpenFX plug-in changes its major when it breaks the compatibility of its renders or of
+// its parameters, see kOfxPropVersion in ofxCore.h), and the load report lists the nodes of an older major
+// (Project::getNodesWithNewerMajors()). Upgrading such a node replaces it with a node of the latest major, as if the
+// project had been saved with that version: the new node gets the script name, label, position, colour, inputs and
+// outputs of the old one, the values, animation, expressions and links of the parameters that both versions have
+// (with the same type and dimensions) and that the old node didn't have at their defaults, and its user parameters.
+// The other parameters get the defaults of the new version. The links and expressions of other nodes that read the
+// old node's parameters read the new node's. The old node is then destroyed. Nothing is recorded for undo, and a node
+// is not upgraded while an undo group is open.
+
+NATRON_NAMESPACE_ENTER
+
+/**
+ * @brief What upgradeNodeToLatestMajor() did to a node, or why it didn't upgrade it.
+ **/
+struct NodeUpgradeResult
+{
+    std::string nodeName; // the fully qualified script name of the node, which the new node has too
+    std::string pluginID; // that of the decoder (encoder) of a Read (Write) node
+    int oldMajor = -1; // the node's major version
+    int newMajor = -1; // the latest installed major (activated and not deprecated, AppManager::getPluginMajorVersions())
+    bool upgraded = false;
+    QString reason; // why the node wasn't upgraded (empty if it was, or if it already has the latest major)
+    // The parameters of the old version that the new one lacks or declares with another type or other dimensions,
+    // with why ("not in version 2", ...); the new node has their defaults
+    std::vector<std::string> paramsNotCarriedOver;
+    // The parameters of the new version that the old one lacks: the new node has their defaults
+    std::vector<std::string> newParams;
+    // The parameters that the old node had at their defaults, whose defaults differ between the two versions, with
+    // both ("size (1 in version 1, 2 in version 2)"): the new node has the default of the new version
+    std::vector<std::string> defaultsChanged;
+    // The links and expressions that the upgrade could not restore, with why ("Blur1.size: ..."): those of other nodes
+    // that read a parameter of the old node, and those of the node itself
+    std::vector<std::string> linksNotRestored;
+    // The inputs of the old node that the new one lacks, with their nodes ("Extra (Blur1)")
+    std::vector<std::string> inputsNotReconnected;
+    NodeWPtr node; // the node now: the new one if it was upgraded, else the node itself
+};
+
+/**
+ * @brief Upgrades node to the latest major version of its plug-in (see the top of this file), on the main thread.
+ * Nothing changes if node already has the latest major, or if it can't be upgraded: a PyPlug (it is the PyPlug's
+ * version), a node inside a PyPlug or inside a node whose graph the user doesn't edit (they belong to it), a
+ * Read (Write) node, whose decoder (encoder) the Decoder (Encoder) menu chooses, a multi-instance tracker of Natron
+ * 2.0, a node out of the project, a node whose latest major isn't installed or can't be created here
+ * (Plugin::isOffered()), or any node while an undo group is open. The report says which.
+ **/
+NodeUpgradeResult upgradeNodeToLatestMajor(const NodePtr& node);
+
+/**
+ * @brief Upgrades the nodes of group, and of the Groups in it, whose plug-in has a later major installed, in the order
+ * of the nodes (upgradeNodeToLatestMajor()); the PyPlugs and the Read (Write) nodes whose PyPlug (decoder, encoder)
+ * has a later version are reported as not upgraded, and the nodes inside a PyPlug are not listed. One report per such
+ * node; empty if there are none.
+ **/
+std::list<NodeUpgradeResult> upgradeNodesToLatestMajors(const NodeCollectionPtr& group);
+
+/**
+ * @brief The report for the user, one line, then one indented line per list of the report that isn't empty.
+ **/
+QString describeNodeUpgrade(const NodeUpgradeResult& report);
+
+NATRON_NAMESPACE_EXIT
+
+#endif // NATRON_ENGINE_NODEUPGRADE_H

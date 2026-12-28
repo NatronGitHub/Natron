@@ -321,6 +321,13 @@ public:
                          Group* group = 0,
                          const std::map<QString, NodeCreationProperty*>& props = std::map<QString, NodeCreationProperty*>()) const;
 
+    /**
+     * @brief Upgrades the nodes of group (the project if None), and of the Groups in it, whose plug-in has a newer
+     * major version installed (Effect.upgradeToLatestVersion()): one report per such node, in the order of the nodes,
+     * those that can't be upgraded included (the report says why). Main thread only; it can't be undone.
+     **/
+    std::list<NodeUpgradeReport> upgradeAllNodes(Group* group = 0);
+
     int timelineGetTime() const;
 
     /**

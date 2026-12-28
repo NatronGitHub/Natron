@@ -43,6 +43,7 @@
 #include "Engine/RenderScale.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
+#include "Engine/NodeUpgrade.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/Settings.h"
 
@@ -264,6 +265,31 @@ App::createWriter(const QString& filename,
     } else {
         return NULL;
     }
+}
+
+std::list<NodeUpgradeReport>
+App::upgradeAllNodes(Group* group)
+{
+    std::list<NodeUpgradeReport> reports;
+    // it replaces nodes in the graph, which the renders read
+    if ( raiseIfNotMainThread("App.upgradeAllNodes()") ) {
+        return reports;
+    }
+    // the upgrades destroy nodes, which an undo group would have to bring back
+    if (getInternalApp()->getUndoGroupDepth() > 0) {
+        PyErr_SetString(PyExc_RuntimeError, "App.upgradeAllNodes(): an undo group is open, and the upgrades can't be undone");
+
+        return reports;
+    }
+    const NodeCollectionPtr collection = group ? getCollectionFromGroup(group) : getCollectionFromGroup(this);
+    if (!collection) {
+        return reports;
+    }
+    for (const NodeUpgradeResult& result : upgradeNodesToLatestMajors(collection)) {
+        reports.push_back( NodeUpgradeReport(result) );
+    }
+
+    return reports;
 }
 
 int

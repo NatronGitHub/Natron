@@ -94,6 +94,7 @@ CLANG_DIAG_ON(unknown-pragmas)
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/NodeGroupSerialization.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/NodeUpgrade.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/ProjectLoadReport.h"
@@ -1187,6 +1188,25 @@ AppInstance::loadInternal(const CLArgs& cl,
             }
         }
 
+
+        // --upgrade-nodes: the nodes are upgraded and the project saved, nothing renders
+        const QString& upgradedPath = cl.getUpgradeNodesPath();
+        if ( !upgradedPath.isEmpty() ) {
+            if ( appPTR->isQuitRequested() ) {
+                return;
+            }
+            for (const NodeUpgradeResult& result : upgradeNodesToLatestMajors( getProject() )) {
+                std::cout << describeNodeUpgrade(result).toStdString() << std::endl;
+            }
+            const QFileInfo upgraded(upgradedPath);
+            QString savedPath;
+            if ( !getProject()->saveProject(upgraded.path() + QLatin1Char('/'), upgraded.fileName(), &savedPath) ) {
+                throw std::invalid_argument( tr("%1: the upgraded project could not be saved.").arg(upgradedPath).toStdString() );
+            }
+            std::cout << tr("The upgraded project is saved as %1.").arg(savedPath).toStdString() << std::endl;
+
+            return;
+        }
 
         getWritersWorkForCL(cl, writersWork);
 

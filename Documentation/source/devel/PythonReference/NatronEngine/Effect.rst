@@ -45,6 +45,7 @@ Functions
 - def :meth:`getParam<NatronEngine.Effect.getParam>` (name)
 - def :meth:`getParams<NatronEngine.Effect.getParams>` ()
 - def :meth:`getPluginID<NatronEngine.Effect.getPluginID>` ()
+- def :meth:`getPluginMajorVersion<NatronEngine.Effect.getPluginMajorVersion>` ()
 - def :meth:`getPosition<NatronEngine.Effect.getPosition>` ()
 - def :meth:`getPremult<NatronEngine.Effect.getPremult>` ()
 - def :meth:`getPixelAspectRatio<NatronEngine.Effect.getPixelAspectRatio>` ()
@@ -71,6 +72,7 @@ Functions
 - def :meth:`setConvertedPyPlugInfo<NatronEngine.Effect.setConvertedPyPlugInfo>` (pluginID, version[, label=""[, grouping=""[, description=""[, iconFilePath=""]]]])
 - def :meth:`setSavedGroupPyPlug<NatronEngine.Effect.setSavedGroupPyPlug>` (pluginID, version, pythonModule)
 - def :meth:`setCacheKeys<NatronEngine.Effect.setCacheKeys>` (cacheID, knobsAge, valuesDigest)
+- def :meth:`upgradeToLatestVersion<NatronEngine.Effect.upgradeToLatestVersion>` ()
 
 .. _Effectdetails:
 
@@ -653,6 +655,54 @@ Returns all the :class:`Param<NatronEngine.Param>` of this Effect as a sequence.
 
 
 Returns the ID of the plug-in that this node instantiate.
+
+
+.. method:: Effect.getPluginMajorVersion()
+
+    :rtype: :class:`int`
+
+    Returns the major version of the plug-in of this node: the version that the node was created with, which a
+    project keeps when it is saved and loaded again, even when a later major version of the plug-in is installed
+    (a plug-in changes its major version when its renders or its parameters are no longer compatible with the
+    previous one). For a Read or Write node, it is the version of the Read or Write node, not that of its decoder
+    or encoder. :func:`natron.getPluginMajorVersions()<NatronEngine.PyCoreApplication.getPluginMajorVersions>`
+    gives the installed major versions (it leaves out the deprecated ones, so it may lack this node's own version),
+    and :func:`upgradeToLatestVersion()<NatronEngine.Effect.upgradeToLatestVersion>` upgrades the node to the
+    latest one.
+
+    .. versionadded:: 2.6
+
+
+.. method:: Effect.upgradeToLatestVersion()
+
+    :rtype: :class:`NodeUpgradeReport<NatronEngine.NodeUpgradeReport>`
+
+    Replaces this node with a node of the latest installed major version of its plug-in, and returns what it did.
+    The new node gets the script name, label, position, colour and inputs of this node (the inputs by their labels,
+    else by their numbers), and the outputs of this node are connected to it. It gets the values, animation,
+    expressions and links of the parameters that both versions have, with the same type and the same number of
+    dimensions, and that this node didn't have at their defaults, and the user parameters of this node; its other
+    parameters have the defaults of the new version (the report lists those whose defaults changed). The links and
+    the expressions of the other nodes that read the parameters of this node read those of the new node. This node
+    is then deleted: this Effect refers to a deleted node, and
+    :func:`NodeUpgradeReport.getNode()<NatronEngine.NodeUpgradeReport.getNode>` returns the new one.
+
+    Nothing changes if the node already has the latest major version, or if it can't be upgraded:
+    a PyPlug (its version is the PyPlug's), a node inside a PyPlug or inside a node whose graph can't be edited
+    (they are made by it), a Read or Write node (choose its decoder or encoder again in its Decoder or Encoder menu
+    to get the latest version), a multi-instance tracker of Natron 2.0, or a node whose latest version isn't
+    installed or can't be used on this computer. The report says why.
+
+    It must be called from the main thread, and it can't be undone: it raises a :class:`RuntimeError` while an undo
+    group is open (:func:`App.beginUndoGroup()<NatronEngine.App.beginUndoGroup>`).
+
+    Example::
+
+        report = app.Transform1.upgradeToLatestVersion()
+        print(report.getDescription())
+        transform = report.getNode()
+
+    .. versionadded:: 2.6
 
 
 

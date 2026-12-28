@@ -166,6 +166,34 @@ General options
 
    .. versionadded:: 2.6
 
+.. option:: --upgrade-nodes <filename>
+
+   Load the project, upgrade each of its nodes, the nodes of its Groups included, to the latest
+   installed major version of its plug-in, print what changed for each upgraded node, and save
+   the project to *filename* (a ``.ntp`` file, or a ``.py`` file for a Python project), without
+   rendering. A node keeps its script name, label, position, colour and connections; its
+   parameters are carried over by script name, with their values, animation, expressions and
+   links, unless the parameter is missing in the new version or has another type or number of
+   dimensions. A parameter left at its default gets the default of the new version. For each
+   node, the report lists the parameters that were not carried over, the new parameters (left
+   at their defaults), the parameters whose defaults changed, with both defaults, and the links,
+   expressions and inputs that could not be restored. PyPlugs, Read and Write nodes (choose
+   their decoder or encoder again in their *Decoder* or *Encoder* menu to get the latest
+   version), and the multi-instance trackers of Natron 2.0 are listed with the reason, and not
+   upgraded; the nodes inside a PyPlug are the PyPlug's, and are not listed. The project file
+   that was loaded is not changed. This option needs NatronRenderer (or Natron in background
+   mode), without :option:`-t`, and without the render options (:option:`-w`, :option:`-i`,
+   :option:`-o`, :option:`--proxy-file`, :option:`--render-scale`, :option:`-s`, a frame range):
+   it renders nothing. :option:`-c` runs before the project loads, and :option:`-l` after it
+   loads, before the upgrade. The exit status is 0 when the project was saved.
+   Python scripts do the same with :meth:`app.upgradeAllNodes()<NatronEngine.App.upgradeAllNodes>`.
+
+   Example::
+
+       NatronRenderer --upgrade-nodes MyProject-upgraded.ntp MyProject.ntp
+
+   .. versionadded:: 2.6
+
 .. option:: --clear-cache
 
    Clear the image cache on startup.

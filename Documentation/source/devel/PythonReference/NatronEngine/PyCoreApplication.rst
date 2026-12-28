@@ -31,6 +31,7 @@ Functions
 - def :meth:`getNumInstances<NatronEngine.PyCoreApplication.getNumInstances>` ()
 - def :meth:`getPluginIDs<NatronEngine.PyCoreApplication.getPluginIDs>` ()
 - def :meth:`getPluginIDs<NatronEngine.PyCoreApplication.getPluginIDs>` (filter)
+- def :meth:`getPluginMajorVersions<NatronEngine.PyCoreApplication.getPluginMajorVersions>` (pluginID)
 - def :meth:`isBackground<NatronEngine.PyCoreApplication.isBackground>` ()
 - def :meth:`is64Bit<NatronEngine.PyCoreApplication.is64Bit>` ()
 - def :meth:`isLinux<NatronEngine.PyCoreApplication.isLinux>` ()
@@ -296,6 +297,27 @@ Returns a sequence of strings with all plugin-IDs currently loaded.
 
 Same as :func:`getPluginIDs()<NatronEngine.PyCoreApplication.getPluginIDs>` but returns
 only plug-ins *containing* the given *filter*. Comparison is done **without** case-sensitivity.
+
+
+.. method:: PyCoreApplication.getPluginMajorVersions(pluginID)
+
+    :param pluginID: :class:`str`
+    :rtype: :class:`list` of :class:`int`
+
+Returns the major versions of the plug-in *pluginID* that are installed, activated and not deprecated, in increasing
+order. The list is empty for a plug-in that isn't installed. The last one is the latest version, which
+:func:`Effect.upgradeToLatestVersion()<NatronEngine.Effect.upgradeToLatestVersion>` gives a node. A node's own
+version is :func:`Effect.getPluginMajorVersion()<NatronEngine.Effect.getPluginMajorVersion>`. Since the deprecated
+majors are left out, it may be missing from the list: a node of Merge 1 when the list is ``[3]``.
+
+Example::
+
+    node = app.Transform1
+    majors = natron.getPluginMajorVersions(node.getPluginID())
+    if majors and node.getPluginMajorVersion() < majors[-1]:
+        print("%s can be upgraded to version %d" % (node.getScriptName(), majors[-1]))
+
+.. versionadded:: 2.6
 
 
 .. method:: PyCoreApplication.isBackground()

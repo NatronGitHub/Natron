@@ -575,6 +575,14 @@ public:
      * @brief Returns all plugin-ids containing the given filter string. This function compares without case sensitivity.
      **/
     std::list<std::string> getPluginIDs(const std::string& filter);
+
+    /**
+     * @brief The major versions of the plug-in pluginID that are installed, activated and not deprecated, in
+     * increasing order (empty if there are none): the latest one is the version that upgrading a node gives it (see
+     * Engine/NodeUpgrade.h).
+     **/
+    std::vector<int> getPluginMajorVersions(const std::string& pluginID) const;
+
     virtual QString getAppFont() const { return QString(); }
 
     virtual int getAppFontSize() const { return 11; }
