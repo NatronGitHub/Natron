@@ -2220,7 +2220,9 @@ public:
 
     // Maps the RoIs of the inputs that hold a folded transform by the inverse of its matrix, onto the source of
     // the fold. When the receiver repeats the source's edges (InputMatrix::repeatsEdges), a mapped RoI that misses
-    // the source's RoD (at time, view) on an axis is clamped to the source's edge there instead (#2564).
+    // the source's RoD (at time, view) on an axis is clamped to the source's edge there instead (#2564). A source
+    // that already has a RoI (another input reads it directly) gets the union. Called by the request pass
+    // (getInputsRoIsFunctor()) and by a render without one (renderInputImagesForRoI()).
     static void transformInputRois(const EffectInstance* self,
                                    const InputMatrixMapPtr& inputTransforms,
                                    double par,

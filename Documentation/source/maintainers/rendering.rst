@@ -788,8 +788,8 @@ Suppose the Viewer needs the visible region of a Blur node at frame 10.
    Edges), which the receiving plug-in may apply instead of its own. When the
    receiver repeats the source's edges (a folded Extend Edges, or a folded value
    of 0 and the receiver's transform action reports an edge value that isn't
-   Black Outside, or fails for a receiver that only applies transforms), the
-   request pass (``transformInputRois``) clamps its region of interest, mapped
+   Black Outside, or fails for a receiver that only applies transforms),
+   ``transformInputRois`` clamps its region of interest, mapped
    by the inverse of the folded matrix, into the source's RoD
    (``clampRoIToSourceEdges``). On each side of each axis where the region's
    near end is before the RoD's edge plus a strip 2 source pixels thick
@@ -817,7 +817,10 @@ Suppose the Viewer needs the visible region of a Blur node at frame 10.
    instead of none, but can still differ from a whole-frame render, because
    its own clamp moved the region to the edge of the folded node's RoD; a
    plug-in that leaves the clamp to the host doesn't have that problem.
-   Without a request pass, the receiver gets the folded source's whole RoD.
+   ``transformInputRois`` runs in the request pass (``getInputsRoIsFunctor``)
+   and in a render without one (``renderInputImagesForRoI``): either way, the
+   folded input's region goes to the source of the fold, where it is merged
+   with the region of any other input that reads that source directly.
    Then the RoI is computed: if the effect supports tiles, the requested RoI is
    clipped to the image bounds; otherwise the RoI becomes the full image bounds.
 

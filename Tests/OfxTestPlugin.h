@@ -92,6 +92,7 @@
 #define kNatronTestPluginActionStatus "net.natron.test.ActionStatus"
 #define kNatronTestPluginTransformEdges "net.natron.test.TransformEdges"
 #define kNatronTestPluginTransformEdgesApplies "net.natron.test.TransformEdgesApplies"
+#define kNatronTestPluginTransformEdgesFullSize "net.natron.test.TransformEdgesFullSize"
 #define kNatronTestPluginEdgeCopy "net.natron.test.EdgeCopy"
 #define kNatronTestPluginThreadedFetch "net.natron.test.ThreadedFetch"
 #define kNatronTestPluginChoiceRestore "net.natron.test.ChoiceRestore"

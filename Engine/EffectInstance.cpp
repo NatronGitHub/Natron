@@ -2262,9 +2262,9 @@ EffectInstance::transformInputRois(const EffectInstance* self,
 
         const EffectInstancePtr source = it->second.newInputEffect->getInput(it->second.newInputNbToFetchFrom);
         if ( it->second.repeatsEdges && source && !foundRoI->second.isNull() ) {
-            // the receiver repeats the edges of the source: here in the request pass, so that the source, and its own
-            // inputs through its RoI, are requested and rendered for the strip. A null RoI needs no pixels (its mapped
-            // box need not be null)
+            // the receiver repeats the edges of the source: here, in the request pass or in a render without one, so
+            // that the source, and its own inputs through its RoI, are requested and rendered for the strip. A null RoI
+            // needs no pixels (its mapped box need not be null)
             clampRoIToSourceEdges(source, time, scale, view, &transformedRenderWindow);
         }
 
@@ -2307,6 +2307,14 @@ EffectInstance::renderInputImagesForRoI(const FrameViewRequest* request,
         getRegionsOfInterest_public(time, renderMappedScale, rod, canonicalRenderWindow, view, inputsRoi);
         clampOwnTransformInputRoI(getOwnTransformRepeatedEdgesInput(time, renderMappedScale, view),
                                   useTransforms ? inputTransforms : InputMatrixMapPtr(), time, renderMappedScale, view, inputsRoi);
+        // a folded input is read from the source of its chain: its RoI, mapped by the inverse of the folded matrix
+        // (and clamped to the source's edges where the receiver repeats them), goes to that source, as in the request
+        // pass (getInputsRoIsFunctor()). Otherwise the source would get the RoI of another input that reads it directly,
+        // or none (its whole RoD)
+        if (useTransforms && inputTransforms) {
+            std::map<int, EffectInstancePtr> reroutes;
+            transformInputRois(this, inputTransforms, getAspectRatio(-1), renderMappedScale, time, view, inputsRoi, &reroutes);
+        }
     }
 #ifdef DEBUG
     if ( !inputsRoi->empty() && framesNeeded.empty() && !isReader() && !isRotoPaintNode() ) {
