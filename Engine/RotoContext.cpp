@@ -4863,18 +4863,15 @@ RotoContext::strokeDabsToSkip(const Point& p,
 }
 
 double
-RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Point, double> > >& strokes,
-                                         double distToNext,
-                                         const RotoDrawableItem* stroke,
-                                         bool doBuildup,
-                                         double alpha,
-                                         double time,
-                                         unsigned int mipmapLevel,
-                                         const RectI& bounds,
-                                         std::vector<float>* coverage,
-                                         const std::vector<std::pair<double, double> >* visiblePortions)
+RotoContext::walkStrokeDabs(const std::list<std::list<std::pair<Point, double> > >& strokes,
+                            double distToNext,
+                            const RotoDrawableItem* stroke,
+                            double time,
+                            unsigned int mipmapLevel,
+                            const RectI& bounds,
+                            const std::vector<std::pair<double, double> >* visiblePortions,
+                            const std::function<void(const Point& center, double pressure)>& dab)
 {
-    assert( coverage->size() == (std::size_t)bounds.width() * bounds.height() );
     assert( !visiblePortions || visiblePortions->size() == strokes.size() );
     if ( strokes.empty() || !stroke || !stroke->isActivated(time) ) {
         return distToNext;
@@ -4884,29 +4881,18 @@ RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Poi
         return distToNext;
     }
     brushSpacing = std::max(brushSpacing, 0.05);
-    const double brushHardness = stroke->getBrushHardnessKnob()->getValueAtTime(time);
     KnobDoublePtr visiblePortionKnob = stroke->getBrushVisiblePortionKnob();
     const double writeOnStart = visiblePortionKnob->getValueAtTime(time, 0);
     const double writeOnEnd = visiblePortionKnob->getValueAtTime(time, 1);
     if ( (writeOnEnd - writeOnStart) <= 0. ) {
         return distToNext;
     }
-    const bool pressureAffectsOpacity = stroke->getPressureOpacityKnob()->getValueAtTime(time);
-    const bool pressureAffectsSize = stroke->getPressureSizeKnob()->getValueAtTime(time);
-    const bool pressureAffectsHardness = stroke->getPressureHardnessKnob()->getValueAtTime(time);
     double brushSizePixel = stroke->getBrushSizeKnob()->getValueAtTime(time);
     if (mipmapLevel != 0) {
         brushSizePixel = std::max( 1., brushSizePixel / (1 << mipmapLevel) );
     }
     // the dabs are spaced by the size of the brush, whatever the pressure (#2421)
     const double spacing = brushSizePixel * brushSpacing;
-    BrushDab dab;
-    const auto drawDab = [&](const Point& center, double pressure) {
-        pressure = std::max( 0., std::min(pressure, 1.) ); // sometimes, Qt gives a pressure level > 1
-        const double size = pressureAffectsSize ? brushSizePixel * pressure : brushSizePixel;
-        dab.setShape(size / 2., pressureAffectsHardness ? brushHardness * pressure : brushHardness);
-        dab.draw(center, pressureAffectsOpacity ? alpha * pressure : alpha, doBuildup, bounds, coverage);
-    };
 
     std::size_t strokeIndex = 0;
     for (std::list<std::list<std::pair<Point, double> > >::const_iterator strokeIt = strokes.begin(); strokeIt != strokes.end(); ++strokeIt, ++strokeIndex) {
@@ -4917,7 +4903,7 @@ RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Poi
             continue;
         }
         if (points.size() == 1) {
-            drawDab(points.front().first, points.front().second);
+            dab(points.front().first, points.front().second);
             continue;
         }
         // The visible portion (#2422), as the reference host draws it: the dabs are where they are on the whole stroke,
@@ -4941,7 +4927,7 @@ RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Poi
             // of radius r draws at most r + 2.5 pixels from its centre (BrushDab::draw()).
             distToNext += RotoContext::strokeDabsToSkip(it->first, next->first, dist + kStrokeDabTolerance, distToNext, spacing,
                                                         brushSizePixel / 2. + 3., bounds) * spacing;
-            // while the next dab is on this segment, draw it and advance
+            // while the next dab is on this segment (its end included, #2419), draw it and advance
             while (distToNext <= dist + kStrokeDabTolerance) {
                 const double a = (dist == 0.) ? 0. : std::min(distToNext / dist, 1.);
                 const double dabS = s + distToNext;
@@ -4949,7 +4935,7 @@ RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Poi
                     Point center;
                     center.x = it->first.x * (1. - a) + next->first.x * a;
                     center.y = it->first.y * (1. - a) + next->first.y * a;
-                    drawDab(center, it->second * (1. - a) + next->second * a);
+                    dab(center, it->second * (1. - a) + next->second * a);
                 }
                 distToNext += spacing;
             }
@@ -4960,6 +4946,41 @@ RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Poi
     }
 
     return distToNext;
+} // RotoContext::walkStrokeDabs
+
+double
+RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Point, double> > >& strokes,
+                                         double distToNext,
+                                         const RotoDrawableItem* stroke,
+                                         bool doBuildup,
+                                         double alpha,
+                                         double time,
+                                         unsigned int mipmapLevel,
+                                         const RectI& bounds,
+                                         std::vector<float>* coverage,
+                                         const std::vector<std::pair<double, double> >* visiblePortions)
+{
+    assert( coverage->size() == (std::size_t)bounds.width() * bounds.height() );
+    if ( strokes.empty() || !stroke || !stroke->isActivated(time) ) {
+        return distToNext;
+    }
+    const double brushHardness = stroke->getBrushHardnessKnob()->getValueAtTime(time);
+    const bool pressureAffectsOpacity = stroke->getPressureOpacityKnob()->getValueAtTime(time);
+    const bool pressureAffectsSize = stroke->getPressureSizeKnob()->getValueAtTime(time);
+    const bool pressureAffectsHardness = stroke->getPressureHardnessKnob()->getValueAtTime(time);
+    double brushSizePixel = stroke->getBrushSizeKnob()->getValueAtTime(time);
+    if (mipmapLevel != 0) {
+        brushSizePixel = std::max( 1., brushSizePixel / (1 << mipmapLevel) );
+    }
+    BrushDab dab;
+    const auto drawDab = [&](const Point& center, double pressure) {
+        pressure = std::max( 0., std::min(pressure, 1.) ); // sometimes, Qt gives a pressure level > 1
+        const double size = pressureAffectsSize ? brushSizePixel * pressure : brushSizePixel;
+        dab.setShape(size / 2., pressureAffectsHardness ? brushHardness * pressure : brushHardness);
+        dab.draw(center, pressureAffectsOpacity ? alpha * pressure : alpha, doBuildup, bounds, coverage);
+    };
+
+    return RotoContext::walkStrokeDabs(strokes, distToNext, stroke, time, mipmapLevel, bounds, visiblePortions, drawDab);
 } // RotoContextPrivate::renderStrokeCoverage
 
 namespace {

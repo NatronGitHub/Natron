@@ -2298,6 +2298,53 @@ TEST_F(RotoPaintStrokeRenderTest, SmearOfNatron25ProjectKeepsItsDot)
     EXPECT_NEAR(0.681, redAt(image, 52, 52), 0.01);
 }
 
+// #2513 (#2419 for Smear): a hard Smear stroke of size 24 from x = 20 to x = 80 into the bright region at x >= 85: its
+// length, 60 px, is a multiple of the spacing (24 x 0.1 = 2.4 px). Its last dot was dropped, as the other strokes' last
+// dab was: the dark side reached x = 87 only in part (0.65 there, 0.88 at x = 88). Its dots are those of the other
+// strokes (the dab walker), the last one on the end of the stroke: x = 87 is dark, and the dark side reaches x = 88,
+// with the Natron 2.5 dot too.
+TEST_F(RotoPaintStrokeRenderTest, SmearLastDotOnTheEndOfTheStroke)
+{
+    NodePtr background = makeBackground({ { 1., 85., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSmear, 24., line(20., 50., 80., 50.));
+    ASSERT_TRUE( bool(stroke) );
+    stroke->getBrushSpacingKnob()->setValue(0.1);
+    ImagePtr image = renderAt(_rotoPaint, 1.);
+    ASSERT_TRUE( bool(image) );
+    EXPECT_NEAR(kDark, redAt(image, 87, 50), 1e-6); // 0.650 without the last dot
+    EXPECT_NEAR(0.540, redAt(image, 88, 50), 0.01); // 0.878 without the last dot
+    EXPECT_NEAR(kBright, redAt(image, 91, 50), 1e-6);
+
+    stroke->getNatron25BrushKnob()->setValue(true);
+    image = renderAt(_rotoPaint, 1.);
+    EXPECT_NEAR(kDark, redAt(image, 87, 50), 1e-6) << "the Natron 2.5 dot"; // 0.612 without the last dot
+    EXPECT_NEAR(0.510, redAt(image, 88, 50), 0.01) << "the Natron 2.5 dot"; // 0.868 without the last dot
+}
+
+// #2513 (#2422 for Smear): the visible portion 0.25 to 0.75 of a hard Smear stroke of size 12 from x = 20 to x = 80,
+// into the bright region at x >= 60, its dots 1.2 px apart. The portion was counted in the points evaluated along the
+// stroke; it is a fraction of the length, as for the other strokes (VisiblePortionAlongTheLength): the dots go from
+// x = 34.4 to x = 64.4, and drag the dark side into the bright one up to about x = 68.
+TEST_F(RotoPaintStrokeRenderTest, SmearVisiblePortionAlongTheLength)
+{
+    NodePtr background = makeBackground({ { 1., 60., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSmear, 12., line(20., 50., 80., 50.));
+    ASSERT_TRUE( bool(stroke) );
+    stroke->getBrushSpacingKnob()->setValue(0.1);
+    KnobDoublePtr visiblePortion = stroke->getBrushVisiblePortionKnob();
+    visiblePortion->setValue(0.25, ViewSpec::all(), 0);
+    visiblePortion->setValue(0.75, ViewSpec::all(), 1);
+    ImagePtr image = renderAt(_rotoPaint, 1.);
+    ASSERT_TRUE( bool(image) );
+    EXPECT_NEAR(kDark, redAt(image, 59, 50), 1e-6);
+    EXPECT_NEAR(0.225, redAt(image, 63, 50), 0.01); // 0.270 along the evaluated points
+    EXPECT_NEAR(0.401, redAt(image, 64, 50), 0.01); // 0.472 along the evaluated points
+    EXPECT_NEAR(0.799, redAt(image, 66, 50), 0.01); // 0.838 along the evaluated points
+    EXPECT_NEAR(kBright, redAt(image, 70, 50), 1e-6);
+}
+
 // The "Roto" input of the internal Roto node of a shape takes the shape's rasterised mask from Natron, not from a
 // connection: it is optional (OfxEffectInstance::createOfxImageEffectInstance() read the flag before setting it, and
 // Node::hasMandatoryInputDisconnected() said that the node missed a mandatory input). Its metadata are those of the

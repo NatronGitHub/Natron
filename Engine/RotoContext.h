@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <functional>
 #include <list>
 #include <map>
 #include <set>
@@ -539,6 +540,22 @@ public:
     // segment is farther than margin from bounds (so they draw nothing: e.g. the chord of a part of the stroke far from
     // the render window, Bezier::sampleSegmentInWindow()), otherwise 0, and they are drawn one by one.
     static double strokeDabsToSkip(const Point& p, const Point& q, double dist, double distToNext, double spacing, double margin, const RectI& bounds);
+
+    // Walks the dabs of the paint strokes (in pixels at mipmapLevel) of stroke at time: one every brush spacing times
+    // brush size pixels along each stroke, starting at distToNext from its first point (0: at it), up to its last
+    // point included, and only those in the visible portion of each stroke (visiblePortions, one [start, end] fraction
+    // of the length per stroke, else the stroke's visible portion), calling dab with the centre and the pressure of
+    // each. The dabs of a long segment that is far outside bounds are skipped without a call. Returns the distance from
+    // the last point to the next dab, the distToNext of the points that continue the strokes (the next tick of a
+    // stroke being painted).
+    static double walkStrokeDabs(const std::list<std::list<std::pair<Point, double> > >& strokes,
+                                 double distToNext,
+                                 const RotoDrawableItem* stroke,
+                                 double time,
+                                 unsigned int mipmapLevel,
+                                 const RectI& bounds,
+                                 const std::vector<std::pair<double, double> >* visiblePortions,
+                                 const std::function<void(const Point& center, double pressure)>& dab);
 
 Q_SIGNALS:
 
