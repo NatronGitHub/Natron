@@ -937,6 +937,17 @@ public:
                     bool triggerRender = true,
                     bool unslaveKnobs = true);
 
+    /**
+     * @brief Unlinks listener, a parameter of another node (its expressions' holder is listenerEffect), from knob, a
+     * parameter of this node, which is deleted: its dimensions linked to knob are unlinked, keeping their values, its
+     * expressions are invalid ("Missing node"), and it is no longer an alias of knob. With recordForActivate, the links
+     * removed are recorded for activate(), which restores them (an undo of the deletion).
+     */
+    void unlinkListenerOfDeletedKnob(EffectInstance* listenerEffect,
+                                     const KnobIPtr& listener,
+                                     const KnobIPtr& knob,
+                                     bool recordForActivate);
+
 
     /* @brief Make this node active. It will appear
        again on the node graph.
