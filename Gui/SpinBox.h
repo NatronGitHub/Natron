@@ -191,8 +191,13 @@ public:
     // Ends, as a real focus out, the edits kept by fields (focusOutEvent()) other than newFocus, the widget that gets
     // the focus: when the user works in another widget or window of Natron, the edit is committed, not left half-done
     // in a window that is no longer active. Nothing ends while a popup or a modal dialog is open, which give the
-    // focus back. With no newFocus, every kept edit ends, before the project is saved or closed.
+    // focus back. With no newFocus, every kept edit ends.
     static void endKeptEdits(const QWidget* newFocus);
+
+    // Ends, as a real focus out, the edits kept by the fields of app's parameters only, before its project is saved
+    // or closed: a field of another project's window keeps its edit, which a Save of this project has nothing to do
+    // with (#3128).
+    static void endKeptEditsOfProject(const AppInstance* app);
 
 private:
 
@@ -210,6 +215,13 @@ private:
     virtual void focusInEvent(QFocusEvent* e) OVERRIDE FINAL;
     virtual void focusOutEvent(QFocusEvent* e) OVERRIDE FINAL;
     virtual void hideEvent(QHideEvent* e) OVERRIDE FINAL;
+
+    // endKeptEdits() and endKeptEditsOfProject(): the kept edits end, except that of newFocus and, with an app, those
+    // of the fields of another project's parameters
+    static void endKeptEditsExcept(const QWidget* newFocus, const AppInstance* app);
+
+    // Whether the field's parameter belongs to another project than app's
+    bool isOfOtherProject(const AppInstance* app) const;
 
     // A FocusOut after which editing continues when the focus comes back: a switch to another application or a modal
     // dialog (not to another window of Natron), or the field's own right-click menu (not another popup, such as a menu

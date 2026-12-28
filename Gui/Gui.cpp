@@ -64,7 +64,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Gui/ProjectGui.h"
 #include "Gui/ToolButton.h"
 #include "Gui/RenderStatsDialog.h"
-#include "Gui/SpinBox.h" // KnobSpinBox::endKeptEdits()
+#include "Gui/SpinBox.h" // KnobSpinBox::endKeptEditsOfProject()
 #include "Gui/PythonPanels.h"
 #include "Gui/ViewerTab.h"
 
@@ -270,9 +270,9 @@ Gui::abortProject(bool quitApp,
         return quitApp;
     }
 
-    // a parameter's edit kept in an inactive window is committed: the question whether to save the project
-    // includes it
-    KnobSpinBox::endKeptEdits(0);
+    // a parameter's edit kept in an inactive window of this project is committed: the question whether to save the
+    // project includes it (an edit kept in another project's window stays)
+    KnobSpinBox::endKeptEditsOfProject( app.get() );
     // and so is the text typed in the field that has the focus, not committed yet (no Return), while the windows,
     // the panel and the node are still there: the focus out of the closing window would commit it into a Gui being
     // torn down (a crash at exit, #2850), or with the synthetic focus of the GUI tests drop it. Only a field of this
