@@ -789,11 +789,18 @@ path that the manifest gives. Their manifests come from these sources:
   openfx-arena's Windows builds install MSYS2's packages of the week), whose
   package may be newer than Natron's last one;
 - the ``-f`` files that the plug-in's build downloads. ``collect -i`` fails
-  unless each one is in ``plugin_upstream``, a list in ``source-archive.sh``
-  of the upstream files that the plug-ins build from and that Natron's SDK
-  doesn't have (G'MIC's tarball, CImg's headers and pocketfft's header), or
-  in the OSMesa pins of the Natron tree, by its path and sha256 (a listed
-  path with another sha256 is reported with both), or unless every one of
+  unless each one is, by its path and sha256, in one of three lists:
+  ``plugin_upstream``, a list in ``source-archive.sh`` of the upstream files
+  that the plug-ins build from and that Natron's SDK doesn't have (G'MIC's
+  tarball, CImg's headers and pocketfft's header); the OSMesa pins of the
+  Natron tree; or the Linux SDK's list of sources at the Natron tree's
+  commit. That last list is the one of the Linux SDK that
+  ``tools/sdk-pins.txt`` pins there for the ``SDK_FLAVOUR`` flavour (by
+  default qt5), because the SDK's key hashes the scripts that write it, and
+  every Natron Linux package lists it. openfx-io's FFmpeg, OpenColorIO,
+  OpenImageIO, libjxl and SeExpr tarballs, which its Ubuntu bundle builds
+  from, are in it. A listed path with another sha256 is reported with both
+  checksums. A file also passes when every one of
   its URLs is in ``plugin_urls``, the upstream servers that keep their
   releases: Ubuntu's, Debian's and Launchpad's for a distribution's source
   packages, and zlib's and libpng's (``github.com/madler/zlib``,
@@ -804,9 +811,13 @@ path that the manifest gives. Their manifests come from these sources:
   referenced by their upstream URLs, not mirrored, as is the vcpkg tree
   that openfx-gmic gives with ``-g`` (``github.com/microsoft/vcpkg``, at
   its baseline commit). The check is local, with no network, and needs nothing
-  of the Natron checkout but ``tools/license/source-archive.sh``, and
+  of the Natron checkout but ``tools/license/source-archive.sh``,
   ``tools/jenkins/include/scripts/pkg/osmesa.sh`` for the OSMesa tarballs,
-  so a plug-in's sparse checkout of Natron needs no new path.
+  and ``tools/jenkins/sdk-common.sh`` and ``tools/jenkins/include/scripts/``
+  for the Linux SDK's files. It reads that list with
+  ``build-Linux-sdk.sh``'s ``SOURCES_LIST`` mode, for both architectures,
+  and only when a file is in none of the other lists; when it can't read
+  the list, it reports the files and says why.
 
 Every Natron package lists ``plugin_upstream``'s files in its manifest, so
 that the ``publish`` and ``stage`` that copy Natron's own upstream files

@@ -106,11 +106,13 @@
 #       SDK's, and Natron's tree is also recorded at the SDK's commit. With -i, Linux needs -K or
 #       -N (macOS and Windows map the bundled libraries to the ports and packages of the SDK).
 #       With -i, SOURCES.txt points to Natron's mirrors for the upstream files, which a plug-in
-#       repository doesn't copy, and each -f file must be one of plugin_upstream (its path and
-#       sha256), of NATRON_SRC's osmesa.sh pins, or have only URLs of plugin_urls (a Linux
-#       distribution's, zlib's, libpng's; no "." or ".." segment): else collect fails. Add it
-#       to plugin_upstream, whose files every Natron package lists, so that Natron's mirrors
-#       have them. No network.
+#       repository doesn't copy, and each -f file must be, by its path and sha256, one of
+#       plugin_upstream, of NATRON_SRC's osmesa.sh pins, or of the Linux SDK's sources at
+#       NATRON_SRC, of SDK_FLAVOUR's flavour (default qt5; if NATRON_SRC has
+#       tools/jenkins/sdk-common.sh and tools/jenkins/include/scripts/), or have only URLs of
+#       plugin_urls (a Linux distribution's, zlib's, libpng's; no "." or ".." segment): else
+#       collect fails. Add it to plugin_upstream, whose files every Natron
+#       package lists, so that Natron's mirrors have them. No network.
 #       -f: more upstream sources (a tarball that a plug-in build downloads, such as G'MIC's),
 #       "<name><TAB><sha256><TAB><urls>[<TAB><size>]" lines (extra_files).
 #       -l (macOS and Windows, without -S or -N): a port or package that a bundled binary links
@@ -1025,25 +1027,51 @@ mirrored_files() {
         }' "$1"
 }
 
+# unlisted LIST: the "file" lines of the standard input whose path and sha256 are not in LIST
+unlisted() {
+    awk -F'\t' 'NR == FNR { if ($1 == "file") k[$2 "\t" $3] = 1; next } !(($2 "\t" $3) in k)' "$1" -
+}
+
 # plugin_files NATRON_SRC: fails unless each "file" line of the standard input (a plug-in bundle's
-# -f files) is on Natron's mirrors, one of plugin_upstream or of the OSMesa tarballs that
-# NATRON_SRC's osmesa.sh pins (if it has it), by its path and sha256, or has only URLs of
-# plugin_urls. Local: no network
+# -f files) is on Natron's mirrors, by its path and sha256: one of plugin_upstream, of the OSMesa
+# tarballs that NATRON_SRC's osmesa.sh pins (if it has it), or of the Linux SDK's sources at
+# NATRON_SRC (if it has the SDK's scripts: the list of the Linux SDK that tools/sdk-pins.txt pins
+# there for SDK_FLAVOUR, default qt5, whose key hashes these scripts, and which every Linux
+# package lists); or has only URLs of plugin_urls. Local: no network
 plugin_files() {
-    local pins="$1/tools/jenkins/include/scripts/pkg/osmesa.sh" known
+    local pins="$1/tools/jenkins/include/scripts/pkg/osmesa.sh" known rest a hint=""
     known=$(mktemp)
+    rest=$(mktemp)
     plugin_upstream > "$known"
     if [ -f "$pins" ]; then (set +u; eval "$(osmesa_pins "$pins")"; osmesa_pin_files) >> "$known"; fi
-    mirrored_files - | awk -F'\t' '
-        NR == FNR { known[$2 "\t" $3] = 1; sha[$2] = $3; next }
-        ($2 "\t" $3) in known { next }
+    mirrored_files - | unlisted "$known" > "$rest"
+    # (the Linux SDK's list, only if a file is in none of these: build-Linux-sdk.sh's SOURCES_LIST,
+    # which reads no other file, for both architectures, whose files Natron's mirrors both have; if
+    # it can't be read, the files are reported below, with the reason)
+    if [ -s "$rest" ]; then
+        if [ ! -f "$1/tools/jenkins/include/scripts/build-Linux-sdk.sh" ] || [ ! -f "$1/tools/jenkins/sdk-common.sh" ]; then
+            hint=" (the Linux SDK's list, whose files pass by their path and sha256, was not read: the Natron checkout has no tools/jenkins/sdk-common.sh or tools/jenkins/include/scripts/)"
+        elif (for a in x86_64 aarch64; do collect_linux "$1" "$known.sdk" "$a"; done); then
+            cat "$known.sdk" >> "$known"
+            unlisted "$known" < "$rest" > "$rest.2"
+            mv "$rest.2" "$rest"
+        else
+            hint=" (the Linux SDK's list, whose files pass by their path and sha256, was not read: its SOURCES_LIST failed, above)"
+        fi
+        rm -f "$known.sdk"
+    fi
+    awk -F'\t' '
+        NR == FNR { if ($1 == "file") sha[$2] = $3; next }
         {
-            if ($2 in sha) print "not on Natron'"'"'s mirrors: " $2 " (sha256 " $3 ", plugin_upstream has " sha[$2] ")" > "/dev/stderr"
+            if ($2 in sha) print "not on Natron'"'"'s mirrors: " $2 " (sha256 " $3 ", Natron'"'"'s list has " sha[$2] ")" > "/dev/stderr"
             else print "not on Natron'"'"'s mirrors: " $2 > "/dev/stderr"
             bad = 1
         }
-        END { exit bad }' "$known" - || { rm -f "$known"; die "a plug-in bundle copies no upstream file: add the files above to plugin_upstream in Natron's tools/license/source-archive.sh (\"The plug-in repositories' bundles\" in Documentation/source/maintainers/sdk-source-mirror.rst), then use that Natron commit"; }
-    rm -f "$known"
+        END { exit bad }' "$known" "$rest" || {
+        rm -f "$known" "$rest"
+        die "a plug-in bundle copies no upstream file: add the files above to plugin_upstream in Natron's tools/license/source-archive.sh (\"The plug-in repositories' bundles\" in Documentation/source/maintainers/sdk-source-mirror.rst), then use that Natron commit$hint"
+    }
+    rm -f "$known" "$rest"
 }
 
 # sdk_sources DIR PLATFORM ARCH: the sources of the SDK whose "collect -S" output is DIR (its

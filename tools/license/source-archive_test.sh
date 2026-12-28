@@ -627,7 +627,7 @@ if [ "$s" = 0 ]; then pass "collect -i: a sparse Natron checkout, source-archive
 # (a listed file of another content: both checksums)
 printf 'gmic_4.1.1.tar.gz\t%s\thttps://gmic.eu/files/source/gmic_4.1.1.tar.gz\n' "$(printf '%064d' 9)" > "$tmp/gmic-other.txt"
 s=0; "$tmp/sparse/tools/license/source-archive.sh" collect -N -p linux -a x86_64 -n "$tmp/sparse" -c "$commit" -i "openfx-gmic-$pc" -f "$tmp/gmic-other.txt" -o "$tmp/plugin-sparse2" -s "$tmp/plugin-sparse2.txt" > "$tmp/log" 2>&1 || s=$?
-if [ "$s" = 1 ] && grep -q "^not on Natron's mirrors: gmic_4\.1\.1\.tar\.gz (sha256 0\{63\}9, plugin_upstream has $gsha)$" "$tmp/log"; then
+if [ "$s" = 1 ] && grep -q "^not on Natron's mirrors: gmic_4\.1\.1\.tar\.gz (sha256 0\{63\}9, Natron's list has $gsha)$" "$tmp/log"; then
     pass "collect -i: a listed file of another sha256 fails, with both checksums"
 else
     fail "collect -i: a listed file of another sha256: status $s" "$(cat "$tmp/log")"
@@ -655,6 +655,46 @@ if [ "$s" = 1 ] && grep -q "^not on Natron's mirrors: zz-1\.0\.tar\.gz$" "$tmp/l
     pass "collect -i: a file of no known location fails, naming it and the list"
 else
     fail "collect -i: a file of no known location: status $s" "$(cat "$tmp/log")"
+fi
+# (openfx-io's -f files that Natron's Linux SDK builds from, FFmpeg's and SeExpr's: on Natron's
+# mirrors, by the path and sha256 of the SDK's list at the checkout, which a sparse checkout without
+# the SDK's scripts can't read; a file of that name and another sha256 fails, with both)
+awk -F'\t' '$1 == "file" && $2 ~ /^(ffmpeg|SeExpr)-[0-9.]+\.tar\.[a-z]+$/ { print $2 "\t" $3 "\t" $4 }' "$tmp/linux/SOURCES-MANIFEST.txt" > "$tmp/sdk-files.txt"
+s=0; "$script" collect -N -p linux -a x86_64-ubuntu24 -n "$root" -i "openfx-io-$pc" -f "$tmp/sdk-files.txt" -o "$tmp/plugin-sdkf" -s "$tmp/plugin-sdkf.txt" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && [ "$(wc -l < "$tmp/sdk-files.txt" | tr -d ' ')" = 2 ]; then pass "collect -i: files of the Linux SDK's list, by path and sha256"; else fail "collect -i: the Linux SDK's files: status $s" "$(cat "$tmp/sdk-files.txt" "$tmp/log")"; fi
+fsha=$(awk -F'\t' '$1 ~ /^ffmpeg-/ { print $2 }' "$tmp/sdk-files.txt")
+awk -F'\t' -v z="$(printf '%064d' 14)" '$1 ~ /^ffmpeg-/ { $2 = z } { print }' OFS='\t' "$tmp/sdk-files.txt" > "$tmp/sdk-other.txt"
+s=0; "$script" collect -N -p linux -a x86_64-ubuntu24 -n "$root" -i "openfx-io-$pc" -f "$tmp/sdk-other.txt" -o "$tmp/plugin-sdko" -s "$tmp/plugin-sdko.txt" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && [ "$(grep -c "^not on Natron's mirrors: " "$tmp/log")" = 1 ] &&
+    grep -q "^not on Natron's mirrors: ffmpeg-[0-9.]*\.tar\.xz (sha256 0\{62\}14, Natron's list has $fsha)$" "$tmp/log"; then
+    pass "collect -i: a Linux SDK file of another sha256 fails, with both checksums"
+else
+    fail "collect -i: a Linux SDK file of another sha256: status $s" "$(cat "$tmp/log")"
+fi
+s=0; "$tmp/sparse/tools/license/source-archive.sh" collect -N -p linux -a x86_64 -n "$tmp/sparse" -c "$commit" -i "openfx-io-$pc" -f "$tmp/sdk-files.txt" -o "$tmp/plugin-sdks" -s "$tmp/plugin-sdks.txt" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && [ "$(grep -c "^not on Natron's mirrors: " "$tmp/log")" = 2 ] && grep -q "the Natron checkout has no tools/jenkins/sdk-common\.sh or tools/jenkins/include/scripts/" "$tmp/log"; then
+    pass "collect -i: without the SDK's scripts, the Linux SDK's files fail, naming what to check out"
+else
+    fail "collect -i: the Linux SDK's files in a sparse checkout: status $s" "$(cat "$tmp/log")"
+fi
+# (the sparse checkout that a plug-in repository's Linux job uses for them: source-archive.sh,
+# tools/jenkins/sdk-common.sh and tools/jenkins/include/scripts/, nothing else)
+mkdir -p "$tmp/sparse-sdk/tools/license" "$tmp/sparse-sdk/tools/jenkins/include"
+cp "$script" "$tmp/sparse-sdk/tools/license/"
+cp "$root/tools/jenkins/sdk-common.sh" "$tmp/sparse-sdk/tools/jenkins/"
+cp -R "$root/tools/jenkins/include/scripts" "$tmp/sparse-sdk/tools/jenkins/include/"
+s=0; "$tmp/sparse-sdk/tools/license/source-archive.sh" collect -N -p linux -a x86_64-ubuntu24 -n "$tmp/sparse-sdk" -c "$commit" -i "openfx-io-$pc" -f "$tmp/sdk-files.txt" -o "$tmp/plugin-sdkp" -s "$tmp/plugin-sdkp.txt" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ]; then pass "collect -i: the Linux SDK's files in a checkout of source-archive.sh, sdk-common.sh and include/scripts/"; else fail "collect -i: the Linux SDK's files in the documented sparse checkout: status $s" "$(cat "$tmp/log")"; fi
+# (a SOURCES_LIST that fails, here without pkg/: the files are reported, with the reason)
+mkdir -p "$tmp/sparse-nopkg/tools/license" "$tmp/sparse-nopkg/tools/jenkins/include/scripts"
+cp "$script" "$tmp/sparse-nopkg/tools/license/"
+cp "$root/tools/jenkins/sdk-common.sh" "$tmp/sparse-nopkg/tools/jenkins/"
+cp "$root/tools/jenkins/include/scripts/build-Linux-sdk.sh" "$tmp/sparse-nopkg/tools/jenkins/include/scripts/"
+s=0; "$tmp/sparse-nopkg/tools/license/source-archive.sh" collect -N -p linux -a x86_64 -n "$tmp/sparse-nopkg" -c "$commit" -i "openfx-io-$pc" -f "$tmp/sdk-files.txt" -o "$tmp/plugin-sdkn" -s "$tmp/plugin-sdkn.txt" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && [ "$(grep -c "^not on Natron's mirrors: " "$tmp/log")" = 2 ] && grep -q "its SOURCES_LIST failed, above)" "$tmp/log"; then
+    pass "collect -i: a failed SOURCES_LIST reports the files, with the reason"
+else
+    fail "collect -i: a failed SOURCES_LIST: status $s" "$(cat "$tmp/log")"
 fi
 "$script" collect -N -p linux -a x86_64 -n "$root" -i "openfx-misc-$pc" -o "$tmp/plugin-nodir" -s "$tmp/plugin-nodir.txt" > "$tmp/log" 2>&1 ||
     fail "collect -N without a bundled directory" "$(cat "$tmp/log")"
