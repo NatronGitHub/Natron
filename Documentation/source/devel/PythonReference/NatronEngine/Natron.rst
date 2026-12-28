@@ -112,13 +112,18 @@ that are more complicated than a simple boolean value.
 
 .. attribute:: Natron.ViewerCompositingOperatorEnum
 
-   Can have the following values:
+   How the viewer shows its inputs A and B together: the entries of the viewer's menu, given in
+   brackets (W- with the wipe, S- stacked), whose tooltips describe them.
 
-   - eViewerCompositingOperatorNone,
-   - eViewerCompositingOperatorOver,
-   - eViewerCompositingOperatorMinus,
-   - eViewerCompositingOperatorUnder,
-   - eViewerCompositingOperatorWipe
+   - eViewerCompositingOperatorNone (-): A only,
+   - eViewerCompositingOperatorWipeUnder (W-Under),
+   - eViewerCompositingOperatorWipeOver (W-Over),
+   - eViewerCompositingOperatorWipeMinus (W-Minus),
+   - eViewerCompositingOperatorWipeOnionSkin (W-OnionSkin),
+   - eViewerCompositingOperatorStackUnder (S-Under),
+   - eViewerCompositingOperatorStackOver (S-Over),
+   - eViewerCompositingOperatorStackMinus (S-Minus),
+   - eViewerCompositingOperatorStackOnionSkin (S-OnionSkin)
 
 .. attribute:: Natron.PlaybackModeEnum
 
