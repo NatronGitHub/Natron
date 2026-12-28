@@ -52,9 +52,16 @@
 // not saved, as GenericWriter: the host sets it to the name of its file (Node::onFileNameParameterChanged()) and shows
 // it in the label of the Write node; its change is not recorded in kParamUserEdits, and a begin/end pair that has only
 // that change is not recorded either.
+// For Tests/gui/test_write_file_change_render.py, the writer counts its instances destroyed in "VersionWriter.destroyed"
+// and the renders of each frame N in "VersionWriter.frameN", and while "VersionWriter.wait" is set, its render sets
+// "VersionWriter.started", waits up to 5 s for "VersionWriter.go", then 500 ms more, and only then reads kParamDependent,
+// as a writer reads its parameters in its render: it adds 1 to "VersionWriter.read", or to "VersionWriter.readFailed"
+// if it can't.
 
+#include <chrono>
 #include <cstring>
 #include <string>
+#include <thread>
 
 #include <ofxCore.h>
 #include <ofxImageEffect.h>
@@ -426,8 +433,36 @@ versionPluginMain(bool isReader,
         return kOfxStatReplyDefault;
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
+        if ( !isReader && natronTestGetCounter("VersionWriter.wait") ) {
+            // reads a parameter late, see the comment at the top
+            natronTestSetCounter("VersionWriter.started", 1);
+            for (int i = 0; i < 500 && !natronTestGetCounter("VersionWriter.go"); ++i) {
+                std::this_thread::sleep_for( std::chrono::milliseconds(10) );
+            }
+            std::this_thread::sleep_for( std::chrono::milliseconds(500) );
+            OfxParamSetHandle paramSet = 0;
+            OfxParamHandle param = 0;
+            int value = 0;
+            if ( (gEffectSuite->getParamSet(effect, &paramSet) == kOfxStatOK) &&
+                 (gParamSuite->paramGetHandle(paramSet, kParamDependent, &param, 0) == kOfxStatOK) &&
+                 (gParamSuite->paramGetValue(param, &value) == kOfxStatOK) ) {
+                natronTestIncrementCounter("VersionWriter.read");
+            } else {
+                natronTestIncrementCounter("VersionWriter.readFailed");
+            }
+        }
+        double time = 0.;
+        if ( !isReader && (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) == kOfxStatOK) ) {
+            natronTestIncrementCounter( "VersionWriter.frame" + std::to_string( static_cast<int>(time) ) );
+        }
+
         // nothing is read or written, but the host reads the output image (#2571)
         return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
+    }
+    if ( !isReader && (std::strcmp(action, kOfxActionDestroyInstance) == 0) ) {
+        natronTestIncrementCounter("VersionWriter.destroyed");
+
+        return kOfxStatReplyDefault;
     }
 
     return kOfxStatReplyDefault;

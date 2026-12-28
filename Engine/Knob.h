@@ -3232,6 +3232,14 @@ public:
 
     bool isSetValueCurrentlyPossible() const;
 
+    // Whether a change of knob, set on the main thread while its value is held (isSetValueCurrentlyPossible()), is told
+    // to this holder when the value is set (Knob<T>::dequeueValuesSet()), rather than at once with the value still held:
+    // e.g. the file of a Write node during its render to disk, whose change replaces its encoder (WriteNode)
+    virtual bool tellsHeldChangeAtRenderEnd(const KnobI* /*knob*/) const
+    {
+        return false;
+    }
+
     // Whether this holder (an effect) renders to disk (EffectInstance::setDiskRenderInProgress())
     virtual bool isDiskRenderInProgress() const
     {
