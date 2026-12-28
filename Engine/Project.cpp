@@ -2900,7 +2900,7 @@ Project::getFormatNameFromRect(const RectI& rect, double par, std::string* name)
         QMutexLocker k(&_imp->formatMutex);
 
         for (std::list<Format>::const_iterator it = _imp->builtinFormats.begin(); it!=_imp->builtinFormats.end(); ++it) {
-            if (it->x1 == rect.x1 && it->y1 == rect.x1 && it->x2 == rect.x2 && it->y2 == rect.y2 && par == it->getPixelAspectRatio()) {
+            if (it->x1 == rect.x1 && it->y1 == rect.y1 && it->x2 == rect.x2 && it->y2 == rect.y2 && par == it->getPixelAspectRatio()) {
                 f = *it;
                 foundFormat = true;
                 break;
@@ -2908,7 +2908,7 @@ Project::getFormatNameFromRect(const RectI& rect, double par, std::string* name)
         }
         if (!foundFormat) {
             for (std::list<Format>::const_iterator it = _imp->additionalFormats.begin(); it!=_imp->additionalFormats.end(); ++it) {
-                if (it->x1 == rect.x1 && it->y1 == rect.x1 && it->x2 == rect.x2 && it->y2 == rect.y2 && par == it->getPixelAspectRatio()) {
+                if (it->x1 == rect.x1 && it->y1 == rect.y1 && it->x2 == rect.x2 && it->y2 == rect.y2 && par == it->getPixelAspectRatio()) {
                     f = *it;
                     foundFormat = true;
                     break;
