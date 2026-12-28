@@ -91,6 +91,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
+      flavour: ${{ steps.pin.outputs.flavour }}
       sdk: ${{ steps.pin.outputs.sdk }}
       sha256: ${{ steps.pin.outputs.sha256 }}
       run: ${{ steps.pin.outputs.run }}
@@ -115,8 +116,9 @@ jobs:
             read -r sdk sum <<< "$line"
           fi
           run=$("$tool" where "$sdk")
-          echo "$ARCH SDK $sdk ($run), SHA-256 $sum"
-          { echo "sdk=$sdk"; echo "sha256=$sum"; echo "run=$run"; } >> "$GITHUB_OUTPUT"
+          flavour=$("$tool" flavour)
+          echo "$ARCH $flavour SDK $sdk ($run), SHA-256 $sum"
+          { echo "flavour=$flavour"; echo "sdk=$sdk"; echo "sha256=$sum"; echo "run=$run"; } >> "$GITHUB_OUTPUT"
 
   dmg:
     name: Build the ${{ inputs.arch }} DMG
@@ -134,6 +136,9 @@ jobs:
       SDK: ${{ needs.resolve.outputs.sdk }}
       SDK_RUN_ID: ${{ needs.resolve.outputs.run }}
       SDK_SHA256: ${{ needs.resolve.outputs.sha256 }}
+      # the flavour of the SDK (qt5 or qt6, the branch's), for macos_sdk.sh, provision.sh's fixups
+      # and build-dmg.sh (Qt 5 and PySide2, or Qt 6 and PySide6)
+      SDK_FLAVOUR: ${{ needs.resolve.outputs.flavour }}
       SDK_TOOL: ${{ github.workspace }}/.github/workflows/macos_sdk.sh
     steps:
       - uses: actions/checkout@v7
