@@ -5763,7 +5763,8 @@ featherFallOffValue(RotoFeatherFallOffCurveEnum curve,
 
 // The ramp of a feather, sampled at the pixel centres of bounds: 1 at the shape, 0 at the feather distance (the
 // largest value where pieces of the feather overlap, #147). inside says which pixels the shape fills: a piece of an
-// outward feather sets the pixels outside the shape, a piece of an inward one (#157) the pixels inside.
+// outward feather sets the pixels outside the shape, a piece of an inward one (#157) the pixels inside, and a piece
+// whose feather crosses the shape (#2428) the pixels on both sides.
 struct FeatherRamp
 {
     RectI bounds;
@@ -5823,11 +5824,125 @@ drawRampTriangle(const Point& p0,
     }
 } // drawRampTriangle
 
+// Draws into ramp the ramp between the shape segment s0 s1 and the feather segment f0 f1: the point
+// s(u) + v (f(u) - s(u)), where s(u) and f(u) are the points at the fraction u of the two segments, has the value
+// 1 - v, from 1 on the shape to 0 on the feather. This is the bilinear patch of the four points, so the ramp is the
+// same whichever way the shape goes: two triangles split along a diagonal would change with the direction wherever
+// the feather segment is not parallel to the shape segment (a diagonal from s0 to f1 is not one from s1 to f0), by
+// up to 0.9 where a feather crosses the shape (#2428). Where
+// the patch folds over itself (a feather segment that crosses the shape segment), a pixel takes the largest value.
+// The patch sets the pixels inside the shape on the inner side of the line of the shape segment (orientation is that
+// of the shape, as in drawFeatherRamp()), with the inward rule (#157), and those outside it on the outer side, with the
+// outward rule; a patch whose feather crosses the shape sets both (#2428). Where the shape is not on the inner side
+// next to the segment (shapeOnInnerSide false: a lobe of a shape that crosses itself, whose orientation is the other
+// one), the whole patch is outward. Where the shape is concave, a patch on the inner side may lie over pixels outside
+// the shape, and one on the outer side over pixels inside it: those are another part of the feather, which the patch
+// doesn't set.
+void
+drawRampQuad(const Point& s0,
+             const Point& s1,
+             const Point& f1,
+             const Point& f0,
+             double orientation,
+             bool shapeOnInnerSide,
+             FeatherRamp* ramp)
+{
+    const RectI& bounds = ramp->bounds;
+    // the pixels whose centre (x + 0.5, y + 0.5) may be in the patch, which is inside the box of its corners
+    const double xMin = std::max( std::floor(std::min( std::min(s0.x, s1.x), std::min(f0.x, f1.x) ) - 0.5), (double)bounds.x1 );
+    const double xMax = std::min( std::ceil(std::max( std::max(s0.x, s1.x), std::max(f0.x, f1.x) ) - 0.5), (double)bounds.x2 - 1. );
+    const double yMin = std::max( std::floor(std::min( std::min(s0.y, s1.y), std::min(f0.y, f1.y) ) - 0.5), (double)bounds.y1 );
+    const double yMax = std::min( std::ceil(std::max( std::max(s0.y, s1.y), std::max(f0.y, f1.y) ) - 0.5), (double)bounds.y2 - 1. );
+    if ( !(xMin <= xMax) || !(yMin <= yMax) ) {
+        // the patch doesn't meet bounds (or a corner is NaN): its range, which may be beyond the range of int, isn't
+        // converted
+        return;
+    }
+    // p = s0 + u e + v f + u v g
+    const double ex = s1.x - s0.x;
+    const double ey = s1.y - s0.y;
+    const double fx = f0.x - s0.x;
+    const double fy = f0.y - s0.y;
+    const double gx = (f1.x - f0.x) - ex;
+    const double gy = (f1.y - f0.y) - ey;
+    const auto cross = [](double ax, double ay, double bx, double by) {
+        return ax * by - ay * bx;
+    };
+    // the coefficients of the quadratic in v, k2 v^2 + k1 v + k0 = 0, that do not depend on p, and the scale of the
+    // patch
+    const double k2 = cross(gx, gy, fx, fy);
+    const double k1Base = cross(ex, ey, fx, fy);
+    const double size = std::max( std::max( std::abs(ex), std::abs(ey) ), std::max( std::abs(fx), std::abs(fy) ) ) +
+                        std::max( std::abs(gx), std::abs(gy) );
+    if ( !(size > 1e-9) ) {
+        return; // a point
+    }
+    // a pixel centre on a side of the patch is in it: neighbouring patches may both draw it
+    const double epsilon = 1e-9;
+    for (int y = (int)yMin; y <= (int)yMax; ++y) {
+        const double hy = y + 0.5 - s0.y;
+        const std::size_t row = (std::size_t)(y - bounds.y1) * (std::size_t)bounds.width();
+        for (int x = (int)xMin; x <= (int)xMax; ++x) {
+            const std::size_t i = row + (std::size_t)(x - bounds.x1);
+            const double hx = x + 0.5 - s0.x;
+            // whether the centre is on the inner side of the line of the shape segment (the normal of
+            // drawFeatherRamp()), where the shape is next to the segment
+            const bool inward = shapeOnInnerSide && (orientation * (hx * ey - hy * ex) < 0.);
+            if ( inward != (bool)ramp->inside[i] ) {
+                continue;
+            }
+            const double k1 = k1Base + cross(hx, hy, gx, gy);
+            const double k0 = cross(hx, hy, ex, ey);
+            // the roots, computed so that neither loses its precision (Numerical Recipes, 5.6), or the root of the
+            // linear equation if the patch is a parallelogram (k2 = 0)
+            double roots[2];
+            int count = 0;
+            if ( std::abs(k2) <= 1e-12 * size * size ) {
+                if (k1 != 0.) {
+                    roots[count++] = -k0 / k1;
+                }
+            } else {
+                const double discriminant = k1 * k1 - 4. * k2 * k0;
+                if ( !(discriminant >= 0.) ) {
+                    continue;
+                }
+                const double q = -0.5 * ( k1 + std::copysign(std::sqrt(discriminant), k1) );
+                roots[count++] = q / k2;
+                if (q != 0.) {
+                    roots[count++] = k0 / q;
+                }
+            }
+            double value = -1.;
+            for (int k = 0; k < count; ++k) {
+                const double v = roots[k];
+                if ( !(v >= -epsilon) || !(v <= 1. + epsilon) ) { // also NaN
+                    continue;
+                }
+                // u, from the larger component of the side of the patch at v
+                const double dx = ex + gx * v;
+                const double dy = ey + gy * v;
+                const double u = ( std::abs(dx) >= std::abs(dy) ) ? (hx - fx * v) / dx : (hy - fy * v) / dy;
+                if ( !(u >= -epsilon) || !(u <= 1. + epsilon) ) {
+                    continue;
+                }
+                value = std::max(value, 1. - v);
+            }
+            if (value >= 0.) {
+                ramp->values[i] = std::max( ramp->values[i], (float)std::min(value, 1.) );
+            }
+        }
+    }
+} // drawRampQuad
+
 // Draws the feather of sampled into ramp, as the reference host has it (#2394): a linear ramp along each segment of
 // the shape, from the shape (1) to the matching segment of the feather polygon moved by the feather distance along its
 // normal (0); and at each point, a triangle from the shape point (1) to the ends of the two moved feather segments
-// there (0), which bevels the corner where they diverge, and is below them where they overlap. A segment is inward
-// (#157) if its moved feather segment is on the inner side of the shape segment, and inside the shape.
+// there (0), which bevels the corner where they diverge, and is below them where they overlap. Each end of a moved
+// feather segment is inward (#157) if it is on the inner side of the shape segment, where the shape is next to it
+// (not on a lobe of a shape that crosses itself whose orientation is the other one); a segment whose two ends are on
+// either side crosses the shape (#2428), and its ramp sets the pixels on both sides.
+// Near such a crossing, the reference host's ramp depends on how the shape lies on the pixel grid: a shape and the
+// same shape turned by a quarter turn have ramps that differ by up to 0.9 there, once turned back. That is not copied.
 void
 drawFeatherRamp(const SampledFeather& sampled,
                 FeatherRamp* ramp)
@@ -5836,7 +5951,8 @@ drawFeatherRamp(const SampledFeather& sampled,
     {
         std::size_t a, b; // the points
         Point featherA, featherB; // the moved feather segment
-        bool inward;
+        bool shapeOnInnerSide; // whether the shape is next to the segment on its inner side (not on a reversed lobe)
+        bool inwardA, inwardB; // the side of each end of the moved feather segment
     };
 
     const std::vector<Point>& shape = sampled.shape;
@@ -5872,24 +5988,39 @@ drawFeatherRamp(const SampledFeather& sampled,
         s.featherA.y = feather[a].y + oy;
         s.featherB.x = feather[b].x + ox;
         s.featherB.y = feather[b].y + oy;
-        // inward, as the points are in sampleFeather()
-        Point middle;
-        middle.x = (s.featherA.x + s.featherB.x) / 2.;
-        middle.y = (s.featherA.y + s.featherB.y) / 2.;
+        // whether the shape is next to the segment on its inner side, for the orientation of the shape as a whole: not
+        // on a lobe of a shape that crosses itself whose orientation is the other one, where a feather on the inner
+        // side is outside the shape, outward
         const double normalX = shape[b].y - shape[a].y;
         const double normalY = -(shape[b].x - shape[a].x);
-        const double offset = ( middle.x - (shape[a].x + shape[b].x) / 2. ) * normalX + ( middle.y - (shape[a].y + shape[b].y) / 2. ) * normalY;
-        s.inward = (orientation * offset < 0.) && isInsidePolygon(middle, shape);
+        const double normalLength = std::sqrt(normalX * normalX + normalY * normalY);
+        // the side of each end of the moved feather segment: inward if it is on the inner side of the line of the shape
+        // segment, where the shape is. Such an end may be outside the shape (in a notch of a concave shape), where the
+        // ramp sets nothing (drawRampQuad())
+        const bool innerA = orientation * ( (s.featherA.x - shape[a].x) * normalX + (s.featherA.y - shape[a].y) * normalY ) < 0.;
+        const bool innerB = orientation * ( (s.featherB.x - shape[b].x) * normalX + (s.featherB.y - shape[b].y) * normalY ) < 0.;
+        // (only needed if an end is on the inner side: otherwise the patch is on the outer side of the line, outward
+        // whatever it is, and the test, linear in the number of points, is not made for most pieces of most shapes)
+        s.shapeOnInnerSide = innerA || innerB;
+        if ( s.shapeOnInnerSide && (normalLength > 1e-9) ) {
+            const double step = (orientation > 0. ? -1e-3 : 1e-3) / normalLength;
+            Point probe;
+            probe.x = (shape[a].x + shape[b].x) / 2. + step * normalX;
+            probe.y = (shape[a].y + shape[b].y) / 2. + step * normalY;
+            s.shapeOnInnerSide = isInsidePolygon(probe, shape);
+        }
+        s.inwardA = s.shapeOnInnerSide && innerA;
+        s.inwardB = s.shapeOnInnerSide && innerB;
         segments.push_back(s);
     }
     for (std::size_t k = 0; k < segments.size(); ++k) {
         const Segment& s = segments[k];
-        drawRampTriangle(shape[s.a], shape[s.b], s.featherB, 1., 1., 0., s.inward, ramp);
-        drawRampTriangle(shape[s.a], s.featherB, s.featherA, 1., 0., 0., s.inward, ramp);
-        // the corner at the start of the next segment
+        drawRampQuad(shape[s.a], shape[s.b], s.featherB, s.featherA, orientation, s.shapeOnInnerSide, ramp);
+        // the corner at the start of the next segment, on the side of the feather there: that of the ends of the two
+        // segments at the corner (#2428: the other end of a feather segment that crosses the shape is on the other side)
         const Segment& next = segments[(k + 1) % segments.size()];
-        if ( (segments.size() > 1) && (next.inward == s.inward) ) {
-            drawRampTriangle(shape[next.a], s.featherB, next.featherA, 1., 0., 0., s.inward, ramp);
+        if ( (segments.size() > 1) && (next.inwardA == s.inwardB) ) {
+            drawRampTriangle(shape[next.a], s.featherB, next.featherA, 1., 0., 0., s.inwardB, ramp);
         }
     }
 } // drawFeatherRamp

@@ -30,6 +30,7 @@
 //   a shape that covers the format, over a smaller image (#2902);
 // - the feather fall-off curves, the fall-off and the bevelled corners against the reference host's renders (#2394);
 // - a negative feather distance, an inward feather (#2397);
+// - the feather ramp is the same whichever way the shape goes, a feather that crosses the shape included (#2428);
 // - the circle of the ellipse tool of Python (#2415);
 // - an animated operator of shapes that would share one Merge node (#2406);
 // - the antialiased edge of a shape without feather (#2395);
@@ -1250,6 +1251,123 @@ TEST_F(RotoRenderTest, FeatherCornerIsBevelled)
             const double dy = std::max(20. - (y + 0.5), 0.);
             EXPECT_NEAR(std::max(1. - (dx + dy) / 10., 0.), alpha.at(x, y), 2e-6) << "x=" << x << " y=" << y;
         }
+    }
+}
+
+namespace {
+// #2428: the largest difference, over the box from (90, 90) to (410, 410), between the alpha of a polygon with the
+// Linear fall-off curve and the given feather points, and the alpha of the same polygon drawn the other way round
+// (from the same first point), each in a Roto node made by makeRoto; where is the pixel where it is reached, and alpha
+// the alpha of the polygon.
+double
+largestDifferenceWithReversed(const std::function<NodePtr()>& makeRoto,
+                              const std::vector<XY>& points,
+                              const std::vector<XY>& feather,
+                              std::unique_ptr<Alpha>* alpha,
+                              std::string* where,
+                              double featherDistance = 0.)
+{
+    std::vector<XY> reversedPoints(1, points[0]);
+    reversedPoints.insert( reversedPoints.end(), points.rbegin(), std::prev( points.rend() ) );
+    std::vector<XY> reversedFeather(1, feather[0]);
+    reversedFeather.insert( reversedFeather.end(), feather.rbegin(), std::prev( feather.rend() ) );
+    NodePtr roto = makeRoto();
+    NodePtr reversedRoto = makeRoto();
+    if (!roto || !reversedRoto) {
+        ADD_FAILURE() << "makeRoto() failed";
+
+        return 1.;
+    }
+    BezierPtr shape = makePolygon(roto->getRotoContext(), points, featherDistance, feather);
+    BezierPtr reversed = makePolygon(reversedRoto->getRotoContext(), reversedPoints, featherDistance, reversedFeather);
+    if (!shape || !reversed) {
+        ADD_FAILURE() << "makePolygon() failed";
+
+        return 1.;
+    }
+    setFallOffCurve(shape, eRotoFeatherFallOffCurveLinear);
+    setFallOffCurve(reversed, eRotoFeatherFallOffCurveLinear);
+    alpha->reset( new Alpha( renderFrame(roto) ) );
+    const Alpha reversedAlpha( renderFrame(reversedRoto) );
+    double largest = 0.;
+    for (int y = 90; y < 410; ++y) {
+        for (int x = 90; x < 410; ++x) {
+            const double d = std::abs( reversedAlpha.at(x, y) - (*alpha)->at(x, y) );
+            if (d > largest) {
+                largest = d;
+                *where = "x=" + std::to_string(x) + " y=" + std::to_string(y);
+            }
+        }
+    }
+
+    return largest;
+}
+} // anonymous namespace
+
+// #2428: the feather ramp of a polygon is the same whichever way the polygon goes. The ramp of each side was two
+// triangles, split along a diagonal of the quadrilateral between the side and its feather segment, which changed with
+// the direction wherever the feather segment is not parallel to the side; it is now the bilinear patch of the four
+// points, where the point s(u) + v (f(u) - s(u)) of the side s and the feather segment f has the alpha 1 - v.
+// - A feather that crosses the shape, outside at one end of each side and inside at the other: the two directions were
+//   up to 0.93 apart, near where the feather crosses a side.
+// - Feather points all outside, dragged by uneven amounts: up to 0.009 apart.
+TEST_F(RotoRenderTest, FeatherRampDoesNotDependOnTheDirection)
+{
+    const auto make = [this]() {
+        return makeRoto();
+    };
+    const std::vector<XY> square = { {150., 150.}, {350., 150.}, {350., 350.}, {150., 350.} };
+    {
+        SCOPED_TRACE("crossing");
+        std::unique_ptr<Alpha> alpha;
+        std::string where;
+        const std::vector<XY> feather = { {100., 100.}, {300., 200.}, {400., 400.}, {200., 300.} };
+        EXPECT_LE(largestDifferenceWithReversed(make, square, feather, &alpha, &where), 1e-5) << "at " << where;
+        // the feather crosses the bottom side at (200, 150): a ramp on both sides of it
+        EXPECT_GT(alpha->at(190, 148), 0.5);
+        EXPECT_LT(alpha->at(240, 151), 0.5);
+    }
+    {
+        SCOPED_TRACE("uneven outward feather");
+        std::unique_ptr<Alpha> alpha;
+        std::string where;
+        const std::vector<XY> feather = { {100., 100.}, {400., 100.}, {475., 475.}, {100., 400.} };
+        EXPECT_LE(largestDifferenceWithReversed(make, square, feather, &alpha, &where), 1e-5) << "at " << where;
+        // below the bottom side, the point of the patch at v is at y = 150 - 50 v, whatever u: the alpha at the centre
+        // (x + 0.5, y + 0.5) of a pixel is 1 - v = (y + 0.5 - 100) / 50
+        for (int y = 101; y < 150; y += 12) {
+            EXPECT_NEAR( (y + 0.5 - 100.) / 50., alpha->at(250, y), 1e-5 ) << "y=" << y;
+        }
+    }
+    {
+        // each side crosses the shape off its middle, which is inside the shape, with a feather distance: the corners
+        // (150, 150) and (350, 350), where the feather is outside at both ends that meet, are bevelled outside the
+        // shape, in the wedges between the moved feather segments (about 1 - 27.6 / 40.8 at (130, 130) and (369, 369)).
+        // Their side was that of the middles of the segments, inside, which left them out: alpha 0 there
+        SCOPED_TRACE("asymmetric crossing with a feather distance");
+        std::unique_ptr<Alpha> alpha;
+        std::string where;
+        const std::vector<XY> feather = { {120., 120.}, {300., 220.}, {380., 380.}, {200., 300.} };
+        EXPECT_LE(largestDifferenceWithReversed(make, square, feather, &alpha, &where, 5.), 1e-5) << "at " << where;
+        EXPECT_GT(alpha->at(130, 130), 0.2);
+        EXPECT_GT(alpha->at(369, 369), 0.2);
+    }
+    {
+        // a concave shape (a notch from the top down to (250, 250)) whose bottom side's feather crosses it, from
+        // (50, 100) outside to (345, 340) inside, through the notch: the ramp of that side on its inner side lies over
+        // the notch, outside the shape, which it set with the outward rule, and inside the shape beside the notch,
+        // where the side, outward as a whole, left alpha 1. The notch keeps the ramp of its own sides (none here:
+        // alpha 0), and the inside ramps down under the feather, as in the reference render of this case
+        // (TestRotoParity's feather_points_concave_notch, the same shape at a fifth of the size)
+        SCOPED_TRACE("concave shape, crossing feather");
+        const std::vector<XY> notched = { {150., 150.}, {350., 150.}, {350., 350.}, {250., 250.}, {150., 350.} };
+        std::unique_ptr<Alpha> alpha;
+        std::string where;
+        const std::vector<XY> feather = { {50., 100.}, {345., 340.}, {350., 350.}, {250., 250.}, {150., 350.} };
+        EXPECT_LE(largestDifferenceWithReversed(make, notched, feather, &alpha, &where), 1e-5) << "at " << where;
+        EXPECT_EQ( 0., alpha->at(255, 259) ) << "in the notch, under the feather segment";
+        EXPECT_GT(alpha->at(300, 200), 0.) << "inside the shape, on the inner half of the patch";
+        EXPECT_LT(alpha->at(280, 190), 0.9) << "inside the shape, under the inward feather beside the notch";
     }
 }
 
