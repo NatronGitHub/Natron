@@ -36,6 +36,10 @@
 #   drop patches that upstream integrated) as soon as upstream catches up.
 # - "older": our Portfile is held at an older version until the reason is gone.
 #
+# On a ports tree older than some Portfile.orig files (port selfupdate not run since they were
+# copied), the first line says so and no commands are printed: the tree is one snapshot, so the
+# other differences may come from its age too, and their commands would go back.
+#
 # All comparisons are by content, not by date, so the result doesn't depend on
 # when the files were checked out. Nothing is modified. The printed commands
 # are relative to this directory (tools/MacPorts).
@@ -133,15 +137,21 @@ done
 # the rules against upstream (stale and pinned ports, files/ entries, ports that appeared
 # upstream, the VFX Reference Platform caps), with the commands that fix them: ../check_overlays.py,
 # which the weekly overlay check runs on a clone of upstream
+# On a ports tree older than the overlay's Portfile.orig files, it prints a warning first and no
+# commands (they would go back); the "is unused" check below prints none either then.
+tree_older=no
 if [ ${#ports_checked[@]} -gt 0 ]; then
     args=()
     for d in "${ports_checked[@]}"; do args+=(--port "$d"); done
-    python3 ../check_overlays.py --macports-tree "$ports" "${args[@]}"
-    case $? in
+    out=$(python3 ../check_overlays.py --macports-tree "$ports" "${args[@]}")
+    rc=$?
+    [ -n "$out" ] && echo "$out"
+    case $rc in
         0) ;;
         1) status=1 ;;
         *) echo "Error: ../check_overlays.py --macports-tree failed" >&2; exit 2 ;;
     esac
+    case "$out" in "warning: the ports tree is older than the overlay"*) tree_older=yes ;; esac
 fi
 
 # files/ entries that nothing uses (name search, see the header)
@@ -152,7 +162,7 @@ for d in ${ports_checked[@]+"${ports_checked[@]}"}; do
             grep -q -F -- "$(basename "$q")" "$p" && continue
             [ -f "$ports/$d/$q" ] && continue
             need_action "$d/$q is unused: its name doesn't appear in $p and upstream doesn't ship it (check the Portfile before removing it)"
-            echo "\$ git rm $d/$q"
+            [ "$tree_older" = yes ] || echo "\$ git rm $d/$q"
         done
     fi
 done

@@ -123,6 +123,8 @@ class Finding:
     why: str = ''  # MacPorts, pinned: the reason, the second line of PINNED
     # MacPorts: the shell commands that fix it (from tools/MacPorts), which check.sh prints
     commands: list[str] = dataclasses.field(default_factory=list)
+    # MacPorts, a ports tree that is no git clone: the tree is older than Portfile.orig's
+    older_tree: bool = False
 
     @property
     def action(self) -> bool:
@@ -466,28 +468,42 @@ def check_macports(upstream: pathlib.Path, ports: list[str] | None = None) -> li
             finding.upstream = 'none'
             finding.actions.append('upstream removed or moved the port')
             continue
+        orig_vr = portfile_version(orig)
         changes = []
-        portfile_changed = not filecmp.cmp(orig, up_dir / 'Portfile', shallow=False)
-        if portfile_changed:
-            changes.append('Portfile: ' + summarize_diff(orig, up_dir / 'Portfile'))
-        differences = file_differences(ours_dir, up_dir, {'Portfile'})
-        if differences:
-            changes.append('files/: ' + ', '.join(f'{quote(rel)} {how}'
-                                                  for rel, how in differences))
-        up, mine = up_dir / 'Portfile', f'{port}/Portfile'
-        if portfile_changed and pinned.is_file():
-            finding.commands.append(f'cp {up} {mine}.orig; '
-                                    f'(cd {port} && diff -u Portfile.orig Portfile '
-                                    '> Portfile.patch)')
-        elif portfile_changed and (ours_dir / 'Portfile.patch').is_file():
-            finding.commands.append(
-                f'cp {up} {mine}.orig; cp {up} {mine}; (cd {port} && patch < Portfile.patch)')
-        elif portfile_changed:
-            finding.commands.append(f'cp {up} {mine}.orig   # no Portfile.patch: merge the '
-                                    f'upstream changes into {mine} by hand')
-        for rel, _ in differences:
-            finding.commands.append(f'mkdir -p {port}/{pathlib.PurePath(rel).parent}; '
-                                    f'cp {up_dir / rel} {port}/{rel}')
+        if up_vr and orig_vr and macports_vercmp(up_vr, orig_vr) < 0:
+            # no changes nor commands: they would take the older version; the pin and cap
+            # checks below still run
+            if (upstream / '.git').exists():
+                what = "upstream went back from Portfile.orig's version"
+                how = 'compare by hand'
+            else:
+                what = 'the ports tree is older than Portfile.orig'
+                how = "run 'sudo port selfupdate'"
+                finding.older_tree = True
+            finding.actions.append(f'{what} (upstream {finding.upstream}, Portfile.orig '
+                                   f'{_format_vr(orig_vr)}): {how}')
+        else:
+            portfile_changed = not filecmp.cmp(orig, up_dir / 'Portfile', shallow=False)
+            if portfile_changed:
+                changes.append('Portfile: ' + summarize_diff(orig, up_dir / 'Portfile'))
+            differences = file_differences(ours_dir, up_dir, {'Portfile'})
+            if differences:
+                changes.append('files/: ' + ', '.join(f'{quote(rel)} {how}'
+                                                      for rel, how in differences))
+            up, mine = up_dir / 'Portfile', f'{port}/Portfile'
+            if portfile_changed and pinned.is_file():
+                finding.commands.append(f'cp {up} {mine}.orig; '
+                                        f'(cd {port} && diff -u Portfile.orig Portfile '
+                                        '> Portfile.patch)')
+            elif portfile_changed and (ours_dir / 'Portfile.patch').is_file():
+                finding.commands.append(f'cp {up} {mine}.orig; cp {up} {mine}; '
+                                        f'(cd {port} && patch < Portfile.patch)')
+            elif portfile_changed:
+                finding.commands.append(f'cp {up} {mine}.orig   # no Portfile.patch: merge the '
+                                        f'upstream changes into {mine} by hand')
+            for rel, _ in differences:
+                finding.commands.append(f'mkdir -p {port}/{pathlib.PurePath(rel).parent}; '
+                                        f'cp {up_dir / rel} {port}/{rel}')
         cap = capped(finding.name)
         past_cap = cap is not None and exceeds_cap(finding.upstream, cap[1])
         if pinned.is_file():
@@ -813,10 +829,23 @@ def run(upstream: pathlib.Path | None, checklist_path: pathlib.Path | None) -> i
     return 1 if any(f.action for f in findings) else 0
 
 
+# the first line of run_tree's output on an old ports tree, which check.sh looks for
+TREE_OLDER_WARNING = 'warning: the ports tree is older than the overlay'
+
+
 def run_tree(tree: pathlib.Path, ports: list[str] | None) -> int:
     """Compares the MacPorts overlay (or `ports`) with the ports tree `tree`, as check.sh prints
     it (check_sh_lines); returns 0, or 1 if something needs action."""
     findings = check_macports(tree, ports)
+    older = sum(f.older_tree for f in findings)
+    if older:
+        # the tree is one snapshot: the other ports' differences may come from its age too (a
+        # revision in a subport, which older_tree can't see), and their commands would go back
+        newer = '1 Portfile.orig is' if older == 1 else f'{older} Portfile.orig files are'
+        print(f"{TREE_OLDER_WARNING} ({newer} newer): run 'sudo port selfupdate' and check "
+              'again; no commands printed')
+        for f in findings:
+            f.commands = []
     text = check_sh_lines(findings)
     if text:
         print(text)
