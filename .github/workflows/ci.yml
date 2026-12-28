@@ -263,6 +263,7 @@ jobs:
           .github/workflows/download_test_data_test.sh
           .github/workflows/tsan_filters_test.sh
           .github/workflows/with-window-manager_test.sh
+          .github/workflows/weekly_key_test.sh
           # the SDKs that tools/sdk-pins.txt pins for this branch (the base branch of a pull request;
           # the other branches' lines are ignored) must be built from this commit's SDK definitions
           # (macos_sdk.sh key, linux_sdk.sh key): a change of a definition re-pins them in its pull request

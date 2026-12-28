@@ -474,12 +474,14 @@ of its architecture and flavour, that is until RB-2.6 changes that pin once
 more: bump the plug-in repositories' Natron commit whenever RB-2.6 changes
 its SDK pins, otherwise their runs fail to download the SDK.
 The script is only in Natron: the other repositories call it through the
-reusable workflows ``.github/workflows/weekly_key.yml`` (the build key and
-whether it is unchanged, recorded as the ``weekly-key`` artifact on every run;
-read-only) and ``.github/workflows/weekly_release.yml`` (the publication of
-the ``pkg-*`` artifacts with the retention rule, and with ``sources: true``
-their corresponding source first, see :doc:`sdk-source-mirror`; the caller
-grants it ``contents: write``), both pinned to the same Natron commit, or run it
+reusable workflows ``.github/workflows/weekly_key.yml`` (the build key,
+whether it is unchanged, and the published builds that have it, which a
+rolling test job tests on a week whose build skips; the key is recorded as
+the ``weekly-key`` artifact on every run; read-only) and
+``.github/workflows/weekly_release.yml`` (the publication of the ``pkg-*``
+artifacts with the retention rule, and with ``sources: true`` their
+corresponding source first, see :doc:`sdk-source-mirror`; the caller grants
+it ``contents: write``), both pinned to the same Natron commit, or run it
 from a checkout of that commit (``gh`` needs a token: ``GH_TOKEN``, or
 ``gh auth login``):
 
