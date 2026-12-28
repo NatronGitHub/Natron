@@ -208,6 +208,7 @@ set(Tests_SOURCES
     ShadertoyOSMesa_Test.cpp
     SharedMutex_Test.cpp
     ShuffleAutoConnect_Test.cpp
+    Singleton_Test.cpp
     StrUtilsFormat_Test.cpp
     Timer_Test.cpp
     LibMVTrackRegion_Test.cpp
