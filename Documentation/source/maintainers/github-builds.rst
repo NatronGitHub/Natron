@@ -1386,10 +1386,12 @@ summary.
   another platform). A ``port install`` or ``port upgrade`` run by hand in
   such an SDK needs the same options. The ports without such an archive are
   built from source: the overlay ports and the ports with other variants
-  than the default ones, 36 ports on both architectures. poppler is built
-  without MacPorts' legacy support (``MP_NO_LEGACY``), which its Portfile
-  turns on for macOS 14 and whose Apple files, under the APSL 2.0, can't go
-  into the GPL DMG. ``rebuild_target`` then rebuilds the ports whose files
+  than the default ones, 36 ports on both architectures. Some ports get
+  their own options (``MP_PORT_OPTIONS``): poppler is built without
+  MacPorts' legacy support, which its Portfile turns on for macOS 14 and
+  whose Apple files, under the APSL 2.0, can't go into the GPL DMG, and
+  ImageMagick 7 with the SDK's MacPorts clang, rather than the older one
+  that MacPorts would add for it. ``rebuild_target`` then rebuilds the ports whose files
   go into the DMG and that are still built for a newer macOS (none, with
   these archives). From scratch, the qt5 SDK takes about 4.2 hours of runner
   time on Intel and 2.3 hours on arm64, in one stage each, and the qt6 SDK

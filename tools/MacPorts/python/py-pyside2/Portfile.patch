@@ -1,15 +1,29 @@
---- Portfile.orig	2026-12-15 09:07:28
-+++ Portfile	2026-12-15 09:07:39
+--- Portfile.orig	2026-12-27 18:27:37
++++ Portfile	2026-12-28 09:43:31
 @@ -5,7 +5,7 @@
  
  name                    py-pyside2
  version                 5.15.19
 -revision                0
-+revision                1
++revision                2
  
  categories-append       devel aqua
  maintainers             {pmetzger @pmetzger} {mcalhoun @MarcusCalhoun-Lopez} openmaintainer
-@@ -97,9 +97,12 @@
+@@ -70,9 +70,11 @@
+         port:libxml2 \
+         port:libxslt \
+         port:clang-${llvm_version} \
+-        port:llvm-${llvm_version} \
+-        port:py${python.version}-numpy
++        port:llvm-${llvm_version}
+ 
++    # Natron: no NumPy (the SDK has no other use for it): shiboken2 builds without its NumPy array
++    # converters when NumPy is not installed (sources/shiboken2/libshiboken/CMakeLists.txt)
++
+     # only find the llvm-config from the version we intend to
+     patchfiles-append   patch-find-llvm-config.diff
+     build.env-append    PATH=${prefix}/libexec/llvm-${llvm_version}/bin:$env(PATH)
+@@ -97,9 +99,12 @@
          qtsvg \
          qttools \
          qtwebchannel \

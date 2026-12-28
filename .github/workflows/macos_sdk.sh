@@ -180,7 +180,7 @@ deep_clean() {
         echo "uninstalling the inactive ports: $(tr -s ' \n' ' ' <<< "$inactive")"
         # -f: an inactive image that other ports are registered against (the registry records a
         # dependency by name, which the active image of the same port satisfies), as step_update
-        # does for py-numpy; every port that is still needed is active
+        # does for vala's +valadoc images; every port that is still needed is active
         sudo "$port" -N -f uninstall inactive || { echo "::error::deep_clean: port uninstall inactive failed" >&2; return 1; }
     fi
     keep=$(installed_images) || return 1
