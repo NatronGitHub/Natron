@@ -5,7 +5,7 @@ PortGroup               python 1.0
 
 name                    py-pyside2
 version                 5.15.19
-revision                1
+revision                2
 
 categories-append       devel aqua
 maintainers             {pmetzger @pmetzger} {mcalhoun @MarcusCalhoun-Lopez} openmaintainer
@@ -70,8 +70,10 @@ if {${name} ne ${subport}} {
         port:libxml2 \
         port:libxslt \
         port:clang-${llvm_version} \
-        port:llvm-${llvm_version} \
-        port:py${python.version}-numpy
+        port:llvm-${llvm_version}
+
+    # Natron: no NumPy (the SDK has no other use for it): shiboken2 builds without its NumPy array
+    # converters when NumPy is not installed (sources/shiboken2/libshiboken/CMakeLists.txt)
 
     # only find the llvm-config from the version we intend to
     patchfiles-append   patch-find-llvm-config.diff

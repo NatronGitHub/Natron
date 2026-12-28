@@ -128,7 +128,7 @@ PORT="port_retry"
 # rdepof:) of an install, upgrade or archivefetch, in MP_ARGS: port(1) attaches a key=value option
 # to the port name before it.
 mp_args() {
-    local a action=""
+    local a e action=""
     MP_ARGS=()
     for a in "$@"; do
         MP_ARGS+=("$a")
@@ -139,22 +139,32 @@ mp_args() {
         fi
         case $a in
             -*|+*|@*|*=*) ;;
-            # (MP_NO_LEGACY: the ports built without MacPorts' legacy support, below)
+            # (MP_PORT_OPTIONS: the options of some ports, below)
             *) MP_ARGS+=("${MP_PLATFORM[@]}")
-               if [[ " $MP_NO_LEGACY " == *" $a "* ]]; then MP_ARGS+=("${MP_NO_LEGACY_OPTIONS[@]}"); fi ;;
+               for e in ${MP_PORT_OPTIONS[@]+"${MP_PORT_OPTIONS[@]}"}; do
+                   # shellcheck disable=SC2206 # one word per option
+                   if [ "${e%% *}" = "$a" ]; then MP_ARGS+=(${e#* }); fi
+               done ;;
         esac
     done
 }
-# With MP_PLATFORM, a port whose Portfile needs MacPorts' legacy support on darwin 23 (its
-# legacysupport PortGroup's newest_darwin_requires_legacy) would link libMacportsLegacySupport,
-# whose Apple files are under the APSL 2.0, and compile against MacPorts' libc++ headers: poppler
-# 26.12 (macports-ports e39186eb0d, for the C++23 that macOS 14's own libc++ headers lack). These
-# ports are built from source here anyway (poppler -boost is not the default variant): build them
-# as on the runner's macOS, with its Xcode's libc++ headers for $macos_target, whose availability
-# markup fails the build on a library feature that $macos_target lacks. port(1)'s key=value
-# options take precedence over the Portfile's (portutil.tcl handle_option, user_options).
-MP_NO_LEGACY="poppler"
-MP_NO_LEGACY_OPTIONS=(legacysupport.newest_darwin_requires_legacy=0 legacysupport.use_mp_libcxx=no legacysupport.use_mp_libcxx_headers=no)
+# With MP_PLATFORM, the options of some ports, after their name ("port option..."); port(1)'s
+# key=value options take precedence over the Portfile's (portutil.tcl handle_option, user_options):
+# - poppler: a port whose Portfile needs MacPorts' legacy support on darwin 23 (its legacysupport
+#   PortGroup's newest_darwin_requires_legacy) would link libMacportsLegacySupport, whose Apple
+#   files are under the APSL 2.0, and compile against MacPorts' libc++ headers: poppler 26.12
+#   (macports-ports e39186eb0d, for the C++23 that macOS 14's own libc++ headers lack). It is built
+#   from source here anyway (poppler -boost is not the default variant): build it as on the
+#   runner's macOS, with its Xcode's libc++ headers for $macos_target, whose availability markup
+#   fails the build on a library feature that $macos_target lacks.
+# - ImageMagick7: its +natron variant blacklists Apple clang (OpenMP), and MacPorts' compiler
+#   fallback for darwin 23 then picks macports-clang-17, which pulled clang-17 and llvm-17 (900 MB,
+#   used by nothing else) into the SDK next to step_compiler's clang-$clang_version: build it
+#   with the latter.
+MP_PORT_OPTIONS=(
+    "poppler legacysupport.newest_darwin_requires_legacy=0 legacysupport.use_mp_libcxx=no legacysupport.use_mp_libcxx_headers=no"
+    "ImageMagick7 configure.compiler=macports-clang-$clang_version"
+)
 # The outdated ports, by version: "port outdated" also lists a port whose registered platform
 # (darwin 23, MP_PLATFORM) is not the system's, with the reason "(platform darwin 23 != darwin
 # 24)", which these lines leave out (port.tcl compares with the system's os_major, not with the
@@ -224,11 +234,11 @@ pyv=${pyver/./}
 # PySide2 or PySide6, shiboken2 or shiboken6
 pysidemod=PySide${pyside#pyside}
 shiboken=shiboken${pyside#pyside}
-# openimageio's python variants: only the SDK's (its Portfile defaults to the newest Python)
+# openimageio's python variants: none (its Portfile defaults to the newest Python's). The SDK
+# uses its library and oiiotool (build-OSX-installer.sh), never its Python module, whose NumPy
+# the DMG doesn't ship either.
 oiio_python_variants() {
-    local v out=+python$pyv
-    for v in 310 311 312 313 314; do [ "$v" = "$pyv" ] || out="$out -python$v"; done
-    echo "$out"
+    echo -python310 -python311 -python312 -python313 -python314
 }
 
 # Grow the APFS container to the (possibly enlarged) virtual disk (see tart docs, "disk resizing").
@@ -605,8 +615,10 @@ step_compiler() {
     otool -L /tmp/t
 }
 
+# (no wget: the macOS scripts download with curl, and wget's gnutls and libproxy pulled in
+# cairo +x11 and X11 libraries)
 step_tools() {
-    $PORT install gsed gawk coreutils findutils gzip bash wget bison flex doxygen \
+    $PORT install gsed gawk coreutils findutils gzip bash bison flex doxygen \
         texinfo meson ninja help2man unzip
     # Google Test for the Tests binary (Tests/CMakeLists.txt; a static library, not in the DMG)
     $PORT install gtest
@@ -642,6 +654,9 @@ step_libs() {
     $PORT install opencolorio  -quartz $nopy
     $PORT install seexpr211
     pango_no_x11
+    # vala (to build librsvg) without its default +valadoc, which pulls in graphviz with gd2 and
+    # X11 libraries, built from source
+    $PORT install vala -valadoc
     $PORT install librsvg -quartz
     # poppler -boost: its Splash backend works without Boost, which would pull in boost188
     $PORT install poppler -boost librevenge libcdr-0.1 sox libzip
@@ -650,10 +665,8 @@ step_libs() {
     $PORT install ffmpeg +gpl2 +highbitdepth +natronmini
     # COMMERCIAL builds (NATRON_LICENSE=COMMERCIAL): LGPL FFmpeg, LibRaw and libheif in libexec
     $PORT install ffmpeg-lgpl libraw-lgpl libheif-lgpl
-    # openimageio +python$pyv (and py$pyv-$pyside, step_python_qt) pull NumPy in: install it first,
-    # without gfortran, to keep gcc15 and libgcc out. The VFX Reference Platform CY2027 allows
-    # NumPy 2.4 (https://vfxplatform.com/#reference-platform): the overlay's py-numpy pins 2.4.6.
-    $PORT install py$pyv-numpy -gfortran
+    # openimageio without Python bindings (oiio_python_variants): nothing uses them, and they
+    # pulled NumPy in
     $PORT install openimageio +freetype +natron +opencolorio +openjpeg $(oiio_python_variants)
 }
 
@@ -677,10 +690,10 @@ print(u["url"], u["digests"]["sha256"])' < "$d/release.json")
 step_python_qt() {
     $PORT install py$pyv-pip
     $PORT install py$pyv-sphinx
-    # qt5: every module of the overlay's qt5 (the ones that the packages ship: tools/jenkins/qt-modules.sh);
-    # qt6: only the qt6 ports that py313-pyside6 depends on (qtbase, and qttools for UiTools, with
-    # what qttools needs: qtdeclarative, qtsvg, qtimageformats, qtshadertools, qtlanguageserver)
-    if [ "$SDK_FLAVOUR" = qt5 ]; then $PORT install qt5; fi
+    # Only the Qt ports that py$pyv-$pyside depends on: they have every module that Natron
+    # builds with and that the packages ship (tools/jenkins/qt-modules.sh), and macdeployqt
+    # (qttools). Not the qt5 meta-port, whose other modules (qttranslations, qtimageformats,
+    # qtquickcontrols, qtconnectivity, ...) nothing uses.
     $PORT install py$pyv-$pyside
     sudo port select --set python python$pyv
     sudo port select --set python3 python$pyv
@@ -756,13 +769,13 @@ registry_platform_check() {
 gcc_ports_re='gcc[0-9]+(-libcxx)?|libgcc[0-9]*'
 
 # Ports that the SDK must not have: GCC (its runtime came only with the +gfortran variants of NumPy
-# and FFTW; py$pyv-numpy is installed -gfortran), QtWebEngine (qt5-qtwebengine,
-# qt6-qtwebengine) with pulseaudio and FFTW (the overlay's py$pyv-$pyside doesn't need it), and
-# the Boosts other than boost191 (prune_boosts). Fail if one is installed, so that a new
-# dependency on it, or a skipped cleanup in step_update, shows.
+# and FFTW), NumPy (the overlay's py$pyv-$pyside and openimageio without python variants don't
+# need it), QtWebEngine (qt5-qtwebengine, qt6-qtwebengine) with pulseaudio and FFTW (the overlay's
+# py$pyv-$pyside doesn't need it), and the Boosts other than boost191 (prune_boosts). Fail if one
+# is installed, so that a new dependency on it, or a skipped cleanup in step_update, shows.
 no_unwanted_ports() {
     local ports
-    ports=$(port -q installed 2>/dev/null | awk -v re="^($gcc_ports_re|qt5-qtwebengine|qt6[0-9]*-qtwebengine|pulseaudio|fftw-3|fftw-3-single|boost[0-9]*)\$" '$1 ~ re && $1 != "boost191" {print $1}' | sort -u) || return 1
+    ports=$(port -q installed 2>/dev/null | awk -v re="^($gcc_ports_re|py[0-9]+-numpy|qt5-qtwebengine|qt6[0-9]*-qtwebengine|pulseaudio|fftw-3|fftw-3-single|boost[0-9]*)\$" '$1 ~ re && $1 != "boost191" {print $1}' | sort -u) || return 1
     if [ -n "$ports" ]; then
         ports=$(tr '\n' ' ' <<< "$ports")
         echo "Error: ports that the SDK must not have are installed: ${ports% } (port -q dependents ${ports% } shows what needs them)"
@@ -838,7 +851,8 @@ step_pins() {
 }
 
 # An SDK provisioned with an older Python (qt5: 3.10 until 2026-11-17): install the py$pyv ports
-# and switch openimageio's python variant. Each check looks at the result of the step, not at
+# and build openimageio without its python variant (an SDK made before oiio_python_variants
+# dropped it). Each check looks at the result of the step, not at
 # a marker, so that an interrupted migration is completed by the next update (python_qt and
 # dmgtools are idempotent). The fixups step, run after update, then selects python$pyv and
 # re-creates the links. The old pyNNN ports are left installed (see INSTALL_MACOS.md to remove them).
@@ -848,16 +862,14 @@ step_python_migrate() {
         ! [ -x $site/${shiboken}_generator/$shiboken ] ||
         ! python$pyver -c "import qtpy, $pysidemod.QtCore" 2>/dev/null; then
         echo "===== installing the Python $pyver ports"
-        # NumPy without gfortran before py$pyv-$pyside and openimageio pull it in (see step_libs)
-        $PORT install py$pyv-numpy -gfortran
         step_python_qt
     fi
     if ! [ -x /opt/local/bin/dmgbuild-$pyver ]; then
         echo "===== installing dmgbuild for Python $pyver"
         step_dmgtools
     fi
-    if ! port -q installed openimageio 2>/dev/null | grep '(active)' | grep -q "+python$pyv"; then
-        echo "===== switching openimageio to +python$pyv"
+    if awk '/\(active\)/ && /\+python[0-9]+/ {ok = 1} END {exit !ok}' <<< "$(port -q installed openimageio 2>/dev/null)"; then
+        echo "===== switching openimageio to no python variant"
         $PORT -n upgrade --enforce-variants openimageio +freetype +natron +opencolorio +openjpeg $(oiio_python_variants)
     fi
 }
@@ -867,7 +879,7 @@ step_python_migrate() {
 # libraries that their Mach-O files link (otool -L), recursively. When this list misses a port,
 # the minos check of the DMG fails and lists its files: add the port to bundle_roots. (Every Qt
 # subport counts, also those whose modules or plug-ins the DMG leaves out, tools/jenkins/qt-modules.sh:
-# qt5-qtsvg and qt5-qtimageformats, or qt6's qtdeclarative, qtsvg, qtimageformats, qtshadertools and
+# qt5-qtsvg, or qt6's qtdeclarative, qtsvg, qtimageformats, qtshadertools and
 # qtlanguageserver, which qttools pulls in. They are rebuilt for the target without need, but the
 # list can't miss a Qt library that the DMG ships.)
 bundle_roots() {
@@ -1311,21 +1323,40 @@ step_update() {
     done
     step_python_migrate
     # The ports that the SDK no longer needs, for the images created before (qt5-qtwebengine went
-    # above): NumPy without gfortran (step_libs; installing the other variant of the same version
-    # activates it), then the GCC runtime that the +gfortran variants pulled in, onetbb and
-    # openvdb (openimageio is built without TBB and OpenVDB), if still installed and unused.
-    local images gcc_ports
-    # NumPy without gfortran (step_libs): installed, and no active image without +gfortran (also
-    # an interrupted reinstall, which left no image active); then the replaced +gfortran images
-    # (inactive; -f: they are registered dependents of libgcc)
-    images=$(port -q installed py$pyv-numpy 2>/dev/null) || images=""
-    if [ -n "$images" ] && ! awk '/\(active\)/ && !/\+gfortran/ {ok = 1} END {exit !ok}' <<< "$images"; then
-        echo "===== reinstalling py$pyv-numpy without gfortran"
-        $PORT install py$pyv-numpy -gfortran
+    # above), if still installed and unused: NumPy (step_python_migrate built openimageio without
+    # its python variant; the registry still lists it as a dependency of py$pyv-$pyside, which
+    # only uses it if it is there), then the GCC runtime that its +gfortran variants pulled in,
+    # onetbb and openvdb (openimageio is built without TBB and OpenVDB); wget (step_tools), the
+    # qt5 meta-port (step_python_qt) and vala +valadoc's graphviz (step_libs), with the ports
+    # that only they needed; and the MacPorts clang that ImageMagick7 pulled in before
+    # MP_PORT_OPTIONS built it with clang-$clang_version.
+    local images gcc_ports v
+    if group_unused py$pyv-numpy py$pyv-oldest-supported-numpy; then
+        echo "===== uninstalling NumPy (unused)"
+        uninstall_all py$pyv-numpy py$pyv-oldest-supported-numpy
     fi
-    for v in $(port -q installed py$pyv-numpy 2>/dev/null | awk '!/\(active\)/ && /\+gfortran/ {print $2}'); do
-        $PORT -f uninstall py$pyv-numpy "$v"
+    for p in wget qt5; do
+        if [ -n "$(port -q installed "$p" 2>/dev/null)" ] && [ -z "$(port -q dependents "$p" 2>/dev/null)" ]; then
+            echo "===== uninstalling $p and the ports that only it needed"
+            $PORT uninstall --follow-dependencies "$p"
+        fi
     done
+    images=$(port -q installed vala 2>/dev/null) || images=""
+    if awk '/\(active\)/ && /\+valadoc/ {ok = 1} END {exit !ok}' <<< "$images"; then
+        echo "===== reinstalling vala without valadoc"
+        $PORT install vala -valadoc
+    fi
+    for v in $(port -q installed vala 2>/dev/null | awk '!/\(active\)/ && /\+valadoc/ {print $2}'); do
+        $PORT -f uninstall vala "$v"
+    done
+    if [ -n "$(port -q installed graphviz 2>/dev/null)" ] && [ -z "$(port -q dependents graphviz 2>/dev/null)" ]; then
+        echo "===== uninstalling graphviz and the ports that only it needed"
+        $PORT uninstall --follow-dependencies graphviz
+    fi
+    if [ "$clang_version" != 17 ] && group_unused clang-17 llvm-17; then
+        echo "===== uninstalling clang-17 and llvm-17 (unused)"
+        uninstall_all clang-17 llvm-17 clang_select-17 llvm_select-17
+    fi
     gcc_ports=$(port -q installed 2>/dev/null | awk -v re="^($gcc_ports_re)\$" '$1 ~ re {print $1}' | LC_ALL=C sort -u) || gcc_ports=""
     # shellcheck disable=SC2086 # one word per port
     if [ -n "$gcc_ports" ] && group_unused $gcc_ports; then
