@@ -650,7 +650,6 @@ step_libs() {
     $PORT install -f openexr
     $PORT install minizip-ng pystring
     [ -e /opt/local/include/minizip-ng ] || sudo ln -s . /opt/local/include/minizip-ng
-    sudo sed -i '' -e 's/^find_dependency(zstd/#find_dependency(zstd/' /opt/local/lib/cmake/minizip-ng/minizip-ng-config.cmake
     $PORT install opencolorio  -quartz $nopy
     $PORT install seexpr211
     pango_no_x11
@@ -736,7 +735,6 @@ prune_boosts() {
 step_fixups() {
     system_proxy off   # only step_clt turns it on, for softwareupdate
     [ -e /opt/local/include/minizip-ng ] || sudo ln -s . /opt/local/include/minizip-ng
-    sudo sed -i '' -e 's/^find_dependency(zstd/#find_dependency(zstd/' /opt/local/lib/cmake/minizip-ng/minizip-ng-config.cmake
     sudo sed -i '' -e 's/Zstd::Zstd/zstd/' /opt/local/lib/pkgconfig/libzip.pc
     sudo port select --set python python$pyv
     sudo port select --set python3 python$pyv
@@ -774,12 +772,13 @@ gcc_ports_re='gcc[0-9]+(-libcxx)?|libgcc[0-9]*'
 # py$pyv-$pyside doesn't need it), qt5-qtsvg and qt5-qtimageformats (Natron uses neither, and the
 # overlay's py$pyv-pyside2, qt3d and qtdeclarative don't depend on them), the Boosts other than
 # boost191 (prune_boosts), poppler's PDF-signature backends with their chains (the overlay's
-# poppler has neither GPGME nor NSS: prune_signature_ports), and giflib5 (the overlay's libjxl
-# uses giflib6: one libgif.7.dylib in the SDK). Fail if one is installed, so that a new dependency
+# poppler has neither GPGME nor NSS: prune_signature_ports), giflib5 (the overlay's libjxl
+# uses giflib6: one libgif.7.dylib in the SDK), and zstdConfig.cmake (the qt6 ports can't be built
+# while it is active, and the overlay's minizip-ng doesn't need it). Fail if one is installed, so that a new dependency
 # on it, or a skipped cleanup in step_update, shows.
 no_unwanted_ports() {
     local ports
-    ports=$(port -q installed 2>/dev/null | awk -v re="^($gcc_ports_re|py[0-9]+-numpy|qt5-qtwebengine|qt6[0-9]*-qtwebengine|qt5-qtsvg|qt5-qtimageformats|pulseaudio|fftw-3|fftw-3-single|boost[0-9]*|gpgmepp|gpgme|libassuan|libgpg-error|gnupg2|nss|nspr|giflib5)\$" '$1 ~ re && $1 != "boost191" {print $1}' | sort -u) || return 1
+    ports=$(port -q installed 2>/dev/null | awk -v re="^($gcc_ports_re|py[0-9]+-numpy|qt5-qtwebengine|qt6[0-9]*-qtwebengine|qt5-qtsvg|qt5-qtimageformats|pulseaudio|fftw-3|fftw-3-single|boost[0-9]*|gpgmepp|gpgme|libassuan|libgpg-error|gnupg2|nss|nspr|giflib5|zstdConfig\.cmake)\$" '$1 ~ re && $1 != "boost191" {print $1}' | sort -u) || return 1
     if [ -n "$ports" ]; then
         ports=$(tr '\n' ' ' <<< "$ports")
         echo "Error: ports that the SDK must not have are installed: ${ports% } (port -q dependents ${ports% } shows what needs them)"
@@ -1424,6 +1423,12 @@ step_update() {
     if group_unused giflib5; then
         echo "===== uninstalling giflib5 (unused: the overlay's libjxl uses giflib6)"
         uninstall_all giflib5
+    fi
+    # zstdConfig.cmake, which upstream's minizip-ng pulled in: the overlay's, upgraded above,
+    # doesn't need it, and the qt6 ports can't be built while it is active
+    if group_unused zstdConfig.cmake; then
+        echo "===== uninstalling zstdConfig.cmake (unused: the overlay's minizip-ng doesn't need it)"
+        uninstall_all zstdConfig.cmake
     fi
     # OpenColorIO 1, for the images created before step_libs dropped it (nothing links it; it
     # pulled in tinyxml 2.6.2, which has known CVEs), with tinyxml if nothing else uses it
