@@ -42,7 +42,7 @@ Functions
 - def :meth:`getProjectFormat<NatronEngine.App.getProjectFormat>` ()
 - def :meth:`setProjectFormat<NatronEngine.App.setProjectFormat>` (format)
 - def :meth:`getProjectCreationTime<NatronEngine.App.getProjectCreationTime>` ()
-- def :meth:`setProjectCreationTime<NatronEngine.App.setProjectCreationTime>` (msecsSinceEpoch)
+- def :meth:`setProjectCreationTime<NatronEngine.App.setProjectCreationTime>` (msecsSinceEpoch[, cacheIDTag=0])
 - def :meth:`setProjectSettingsDigest<NatronEngine.App.setProjectSettingsDigest>` (settingsDigest)
 - def :meth:`projectFileHasGuiData<NatronEngine.App.projectFileHasGuiData>` ()
 - def :meth:`projectLoadedWithErrors<NatronEngine.App.projectLoadedWithErrors>` ()
@@ -771,20 +771,24 @@ interface (NatronRenderer), the *message* is written to the standard output.
 
     .. versionadded:: 2.6
 
-.. method:: App.setProjectCreationTime(msecsSinceEpoch)
+.. method:: App.setProjectCreationTime(msecsSinceEpoch[, cacheIDTag=0])
 
     :param msecsSinceEpoch: :class:`int`
+    :param cacheIDTag: :class:`int`
 
     Sets the creation time of the project, in milliseconds since 1970-01-01T00:00:00 UTC (see
-    :meth:`getProjectCreationTime<NatronEngine.App.getProjectCreationTime>`). A project saved as a
-    Python script sets the saved one with its other settings, before it makes its nodes, as a
-    *.ntp* file restores it, and ends with the keys of the nodes
-    (:meth:`Effect.setCacheKeys()<NatronEngine.Effect.setCacheKeys>`): reopening the project then
-    reuses the images that its nodes left in the disk and viewer caches. The cache IDs of the nodes
-    start with a prefix made from the creation time: a node made before it is set keeps a cache ID
-    with the old prefix, which the next load of the project replaces (a Python project load
-    replaces it at its end). Raises a RuntimeError if it is called from another thread than the
-    main thread.
+    :meth:`getProjectCreationTime<NatronEngine.App.getProjectCreationTime>`), and its cache ID tag,
+    a number from 0 to 2\ :sup:`32`-1 that the Natron process which created the project drew at
+    random, so that two projects created in the same millisecond by two processes don't share images
+    (0 when it is not given, as in a *.ntp* file saved by Natron 2.5). The keys of the cached images
+    of the nodes include both. A project saved as a Python script sets the saved ones with its other
+    settings, before it makes its nodes, as a *.ntp* file restores them, and ends with the keys of
+    the nodes (:meth:`Effect.setCacheKeys()<NatronEngine.Effect.setCacheKeys>`): reopening the
+    project then reuses the images that its nodes left in the disk and viewer caches. The cache IDs
+    of the nodes start with a prefix made from the creation time and the tag: a node made before it
+    is set keeps a cache ID with the old prefix, which the next load of the project replaces (a
+    Python project load replaces it at its end). Raises a RuntimeError if it is called from another
+    thread than the main thread.
 
     .. versionadded:: 2.6
 

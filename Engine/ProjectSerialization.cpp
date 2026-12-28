@@ -425,6 +425,7 @@ ProjectSerialization::initialize(const Project* project,
     _timelineCurrent = project->currentFrame();
 
     _creationDate = project->getProjectCreationTime();
+    _cacheIDTag = project->getCacheIDTag();
 }
 
 NATRON_NAMESPACE_EXIT

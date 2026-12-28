@@ -30,7 +30,8 @@ XML archives (``boost::archive::xml_oarchive`` / ``xml_iarchive``).
    ``VersionMinor``, ``VersionRev``, git branch and commit, OS), the nodes
    (``NodeCollectionSerialization`` → ``NodeSerialization`` →
    ``KnobSerialization``, recursively for groups), the project knobs, the
-   additional formats, the current frame and the creation date;
+   additional formats, the current frame, the creation date and the cache ID
+   tag (see :ref:`maint-cache`);
 3. unless it is a background project, the window layout
    (``ProjectGuiSerialization``, through ``AppInstance::saveProjectGui`` /
    ``loadProjectGui``, implemented in ``Gui``).

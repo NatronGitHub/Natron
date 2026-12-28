@@ -375,10 +375,11 @@ public:
     // See Project::fileLoadedWithErrors() and App.rst.
     bool projectLoadedWithErrors() const;
 
-    // The creation time of the project, in ms since the epoch, which a Python project sets as a .ntp load does: the
-    // keys of the cached images of its nodes include it (see Project::setProjectCreationTime(), #2004)
+    // The creation time of the project, in ms since the epoch, which a Python project sets as a .ntp load does, with
+    // the cache ID tag of the project: the keys of the cached images of its nodes include both (see
+    // Project::setProjectCreationTime(), #2004)
     long long getProjectCreationTime() const;
-    void setProjectCreationTime(long long msecsSinceEpoch);
+    void setProjectCreationTime(long long msecsSinceEpoch, unsigned int cacheIDTag = 0);
 
     // The digest of the project settings that the nodes read, with which a Python project gives new ages to the nodes
     // that read a setting that is not the saved one (see Project::setCacheKeysSettingsDigest(), #2004)

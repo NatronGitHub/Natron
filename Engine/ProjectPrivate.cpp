@@ -29,6 +29,7 @@
 #include <iterator> // std::size
 #include <list>
 #include <map>
+#include <mutex>
 #include <set>
 #include <vector>
 #include <cassert>
@@ -40,6 +41,7 @@
 #include <QDateTime>
 #include <QFile>
 #include <QDir>
+#include <QRandomGenerator>
 #include <QStringList>
 
 #include "Global/PythonUtils.h"
@@ -124,16 +126,55 @@ joinNames(const std::vector<std::string>& names)
     return QString::fromUtf8( joined.c_str() );
 }
 
+qint64
+currentMSecsSinceEpoch()
+{
+    return QDateTime::currentMSecsSinceEpoch();
+}
+
+std::mutex creationClockMutex;
+Project::CreationClock creationClock = currentMSecsSinceEpoch; // protected by creationClockMutex
+qint64 lastCreationTime = 0; // protected by creationClockMutex
+
 NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+qint64
+ProjectPrivate::newCreationTime()
+{
+    std::lock_guard<std::mutex> l(creationClockMutex);
+    lastCreationTime = std::max(creationClock(), lastCreationTime + 1);
+
+    return lastCreationTime;
+}
+
+quint32
+ProjectPrivate::processCacheIDTag()
+{
+    // Not the PID: processes in containers that share a disk cache folder may have the same PID
+    static const quint32 tag = QRandomGenerator::system()->generate();
+
+    return tag;
+}
+
+Project::CreationClock
+Project::setCreationClockForTesting(CreationClock clock)
+{
+    std::lock_guard<std::mutex> l(creationClockMutex);
+    CreationClock previous = creationClock;
+    creationClock = clock ? clock : currentMSecsSinceEpoch;
+
+    return previous;
+}
 
 ProjectPrivate::ProjectPrivate(Project* project)
     : _publicInterface(project)
     , projectLock()
     , hasProjectBeenSavedByUser(false)
     , fileFormat(eProjectFileFormatNone)
-    , ageSinceLastSave( QDateTime::currentDateTime() )
+    , ageSinceLastSave( QDateTime::fromMSecsSinceEpoch( newCreationTime() ) )
     , lastAutoSave(ageSinceLastSave) // a new project is up to date until its first change (markModified())
     , projectCreationTime(ageSinceLastSave)
+    , cacheIDTag( processCacheIDTag() )
     , builtinFormats()
     , additionalFormats()
     , formatMutex()
@@ -330,7 +371,11 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
     {
         CreatingNodeTreeFlag_RAII creatingNodeTreeFlag( _publicInterface->getApp() );
 
-        projectCreationTime = QDateTime::fromMSecsSinceEpoch( obj.getCreationDate() );
+        {
+            QMutexLocker l(&projectLock);
+            projectCreationTime = QDateTime::fromMSecsSinceEpoch( obj.getCreationDate() );
+            cacheIDTag = obj.getCacheIDTag();
+        }
 
         _publicInterface->getApp()->updateProjectLoadStatus( tr("Restoring project settings...") );
 

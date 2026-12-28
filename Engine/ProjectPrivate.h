@@ -132,7 +132,8 @@ public:
     bool fileLoadedWithErrors = false; //< see Project::fileLoadedWithErrors(), protected by projectLock
     QDateTime ageSinceLastSave; //< the last time the user saved
     QDateTime lastAutoSave; //< the last time since autosave
-    QDateTime projectCreationTime; //< the project creation time
+    QDateTime projectCreationTime; //< the project creation time, see newCreationTime()
+    quint32 cacheIDTag; //< see Project::getCacheIDTag()
     std::list<Format> builtinFormats;
     std::list<Format> additionalFormats; //< added by the user
     mutable QRecursiveMutex formatMutex;
@@ -302,6 +303,14 @@ public:
 
     void setProjectPath(const std::string& path);
     std::string getProjectPath() const;
+    // A creation time for a new (or reset) project: the time of the clock (Project::setCreationClockForTesting()), but later
+    // than every creation time that this process gave before, so that two projects created within one clock tick
+    // (about 15.6 ms on Windows) don't share their cache ID prefix (Project::getCacheIDPrefix()). Thread-safe.
+    static qint64 newCreationTime();
+
+    // The cache ID tag of the projects that this process creates (Project::getCacheIDTag()), drawn once
+    static quint32 processCacheIDTag();
+
     static QString generateStringFromFormat(const Format & f)
     {
         QString formatStr;
