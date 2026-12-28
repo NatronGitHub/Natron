@@ -51,6 +51,7 @@ Natron binaries include components from the following libraries:
 * libtheora (3-clause BSD) http://www.theora.org/ (used by openfx-io via FFmpeg)
 * libspeex (3-clause BSD) http://www.speex.org/ (used by openfx-io via FFmpeg)
 * libopus (3-clause BSD) http://opus-codec.org/ (used by openfx-io via FFmpeg)
+* opencore-amr (Apache 2.0) https://sourceforge.net/projects/opencore-amr/ (used by openfx-io via MSYS2's FFmpeg, in its Windows bundles; not in Natron's packages)
 * libmodplug (Public Domain) http://modplug-xmms.sourceforge.net/ (used by openfx-io via FFmpeg) 
 * libmp3lame (LGPL 2.0 or later) http://lame.sourceforge.net/ (used by openfx-io via FFmpeg) 
 * openh264 (BSD) http://www.openh264.org/ (used by openfx-io via FFmpeg)

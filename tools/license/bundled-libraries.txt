@@ -33,6 +33,9 @@
 ^libtheora                                                         ; libtheora ; LICENSE-libtheora.txt
 ^libspeex                                                          ; libspeex ; LICENSE-libspeex.txt
 ^libopus[.-]                                                       ; libopus ; LICENSE-libopus.txt
+# (not in Natron's packages, whose FFmpeg is built without it; openfx-io's Windows bundles have it,
+# through MSYS2's FFmpeg)
+^libopencore-amr                                                   ; opencore-amr ; LICENSE-Apache-2.0.txt LICENSE-opencore-amr.txt
 ^libmodplug                                                        ; libmodplug ;
 ^libmp3lame                                                        ; libmp3lame ; LICENSE-LGPL-2.1.txt
 ^libopenh264                                                       ; openh264 ; LICENSE-openh264.txt

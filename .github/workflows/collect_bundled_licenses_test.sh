@@ -355,6 +355,36 @@ check "windows, a legacy licence name: no SPDX text" "Licence texts (SPDX): none
     "$(tail -1 "$lic/mingw-w64-ucrt-x86_64-natron_seexpr-git/PACKAGE-INFO.txt")"
 check "windows, declared licences: the notice names both" 1 \
     "$(grep -c '^::notice::MSYS2 package mingw-w64-ucrt-x86_64-ffmpeg (avcodec-62.dll) has no licence file: Natron.s licence texts of FFmpeg: LICENSE-GPL-2.0.txt LICENSE-LGPL-2.1.txt; the SPDX texts spdx/GPL-3.0-or-later.txt$' "$tmp/win4.out")"
+# a library that a plug-in repository's MSYS2 bundle has and Natron's packages don't: openfx-io's
+# opencore-amr, through MSYS2's FFmpeg, whose package installs no licence file and has pacman's
+# legacy "Apache". Natron's lists have its component: it gets its texts (the NOTICE that the Apache
+# 2.0 asks for), not the SPDX Apache-2.0 text alone
+amr="libopencore-amrnb-0.dll libopencore-amrwb-0.dll"
+for l in $amr; do mklib "$u/bin/$l"; done
+cat >> "$db/pacman" <<EOF2
+$u/bin/libopencore-amrnb-0.dll mingw-w64-ucrt-x86_64-opencore-amr 0.1.6-1
+$u/bin/libopencore-amrwb-0.dll mingw-w64-ucrt-x86_64-opencore-amr 0.1.6-1
+I mingw-w64-ucrt-x86_64-opencore-amr Apache
+EOF2
+b=$tmp/win/Amr.ofx.bundle
+mklib "$b/Contents/Win64/Amr.ofx"
+for l in $amr; do cp "$u/bin/$l" "$b/Contents/Win64/"; done
+collect win-amr -s windows "$b" "$u"
+lic=$b/Contents/Resources/Licenses
+check "windows, opencore-amr (openfx-io's MSYS2 FFmpeg): status, LIBRARIES.txt, licence files" "0
+libopencore-amrnb-0.dll mingw-w64-ucrt-x86_64-opencore-amr 0.1.6-1
+libopencore-amrwb-0.dll mingw-w64-ucrt-x86_64-opencore-amr 0.1.6-1
+LIBRARIES.txt
+mingw-w64-ucrt-x86_64-opencore-amr/LICENSE-Apache-2.0.txt
+mingw-w64-ucrt-x86_64-opencore-amr/LICENSE-opencore-amr.txt
+mingw-w64-ucrt-x86_64-opencore-amr/PACKAGE-INFO.txt
+mingw-w64-ucrt-x86_64-opencore-amr/README.md" "$status
+$(LC_ALL=C sort "$lic/LIBRARIES.txt")
+$(files "$lic")"
+check "windows, opencore-amr: in Natron's lists" 0 "$(grep -c '^::notice::not in Natron' "$tmp/win-amr.out")"
+check "windows, opencore-amr: PACKAGE-INFO.txt names its component's texts" \
+    "Licence texts (Natron's tools/license/components): opencore-amr: LICENSE-Apache-2.0.txt LICENSE-opencore-amr.txt
+Licence texts (SPDX): none" "$(tail -2 "$lic/mingw-w64-ucrt-x86_64-opencore-amr/PACKAGE-INFO.txt")"
 # a package that ships its own licence files, Cairo's (COPYING and the LGPL-2.1, as MSYS2's cairo
 # and mpg123): also Natron's texts of its component, the README.md that conveys it under the GPL
 # 3.0 and the GPL 3.0 text
