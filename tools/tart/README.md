@@ -6,7 +6,7 @@ These scripts build Natron for macOS in [tart](https://tart.run) virtual machine
 
 | | Docker (Linux) | tart (macOS) |
 |---|---|---|
-| SDK image (all build dependencies) | `natron-sdk` | `natron-sdk.sh` → local image `natron-sdk-sonoma` |
+| SDK image (all build dependencies) | `natron-sdk` | `natron-sdk.sh` → local image `natron-sdk-sonoma` (`natron-sdk-sonoma-qt6` for the qt6 SDK) |
 | build | `natron-build` | `natron-build.sh` |
 | regression tests of a DMG on a bare macOS | | `natron-test.sh` |
 
@@ -36,6 +36,8 @@ tools/tart/natron-sdk.sh update [STEP…]  # MacPorts pkg if MACPORTS_VERSION ch
 tools/tart/natron-sdk.sh push ghcr.io/<org>/natron-sdk-sonoma:<tag>   # optional, to share it
 ```
 
+The scripts take the SDK flavour of the checkout's release branch, as the SDK workflows do: the release branch is the checked-out branch when it is one (`RB-2.7`), else the version in `Global/Macros.h`. Up to RB-2.6 that is `qt5` (Qt 5.15, PySide2, Python 3.11, the image `natron-sdk-sonoma`), and after it `qt6` (Qt 6.12, PySide6, Python 3.13, the image `natron-sdk-sonoma-qt6`). `SDK_FLAVOUR=qt5` or `qt6` sets the flavour, and `SDK_BRANCH=RB-X.Y` the release branch. `natron-build.sh` builds that release branch by default.
+
 Both `create` and `update` work on a copy named `natron-sdk-sonoma-wip`. The image is replaced only when every step succeeded, and the previous image is kept as `natron-sdk-sonoma-prev`. Before that, they list the sources of every active port in `~admin/natron-sdk-sources` inside the image (`tools/license/source-archive.sh collect -S`, which only works where the SDK was provisioned, at the host checkout's commit). The image holds GPL and LGPL code: before sharing it with `push`, stage that directory on SourceForge (see "The corresponding source of the packages" in `Documentation/source/maintainers/sdk-source-mirror.rst`), from an image made from a clean checkout of a published commit (`tools/` is copied with its local changes).
 
 If a step fails, the `-wip` VM is left running. Fix the cause on the host (for example in `tools/MacPorts`), then resume with `natron-sdk.sh create`, for both `create` and `update` (an interrupted update is finished first): steps that already succeeded are skipped, and `REDO="step…"` re-runs some of them. `update` re-runs only new steps and the steps you name: after adding a port to an existing step (e.g. `libs`), run `natron-sdk.sh update libs`. The logs are in `~admin/provision-logs/<step>.log` inside the VM. To look at them, source `tart-common.sh` and run `vm_ssh natron-sdk-sonoma-wip`.
@@ -49,7 +51,7 @@ Before `update`, reintegrate upstream MacPorts changes into the overlay on the h
 ## Build Natron
 
 ```sh
-tools/tart/natron-build.sh                 # RB-2.6, release, no tests
+tools/tart/natron-build.sh                 # this checkout's release branch (RB-2.6), release, no tests
 tools/tart/natron-build.sh -b RB-2.6 -t    # also run the unit/regression tests
 tools/tart/natron-build.sh -l COMMERCIAL   # a COMMERCIAL DMG, without GPL components (needs the ffmpeg-lgpl, libraw-lgpl and libheif-lgpl subports)
 ```
