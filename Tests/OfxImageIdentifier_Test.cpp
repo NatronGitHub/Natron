@@ -104,8 +104,8 @@ std::string
 identifierOf(const ImagePtr& image)
 {
     const RectI bounds = image->getBounds();
-    OfxImage ofxImage(OfxClipInstance::RenderActionDataPtr(), image, OfxImageCommon::eAccessRead, bounds,
-                      Transform::Matrix3x3Ptr(), 0, kOfxImageComponentRGBA, 4, 1.);
+    OfxImage ofxImage(image, OfxImageCommon::eAccessRead, bounds, Transform::Matrix3x3Ptr(), 0, kOfxImageComponentRGBA,
+                      4, 1.);
 
     return ofxImage.getStringProperty(kOfxImagePropUniqueIdentifier);
 }

@@ -465,6 +465,67 @@ TEST(OfxMultiThreadSuite, ThreadFunctionsReadTheStorageOfTheRender)
     }
 }
 
+// An image that a thread function of multiThread() fetched is released on another thread, while the thread that
+// fetched it keeps fetching and releasing images: HostSupport does that when it keeps a source image until a GPU
+// device has read it, and releases it on the thread that waits for the copy. The destructor of the image erased it from
+// the list of images of the fetching thread's render storage, which that thread was changing at the same time (a data
+// race, which ThreadSanitizer reports); the image no longer touches the render storage. No image is left.
+TEST(OfxMultiThreadSuite, ImagesAreReleasedOnAnotherThread)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginThreadedFetch, kNatronTestPluginParamRoD }) ) {
+        return;
+    }
+    const OfxMultiThreadSuiteV1* suite = fetchMultiThreadSuite();
+    ASSERT_TRUE(suite != 0);
+    const int liveImages = OfxImageCommon::liveCount();
+    unsigned int nCPUs = 0;
+    {
+        NatronTest::NodeScope nodes;
+        NodePtr source = nodes.create(kNatronTestPluginParamRoD);
+        NodePtr fetch = nodes.create(kNatronTestPluginThreadedFetch);
+        ASSERT_TRUE(source && fetch);
+        ASSERT_TRUE( fetch->connectInput(source, 0) );
+        KnobBoolPtr handOff = std::dynamic_pointer_cast<KnobBool>( fetch->getKnobByName("handOff") );
+        ASSERT_TRUE(handOff);
+        handOff->setValue(true);
+
+        int nThreadsToRender = 0;
+        int nThreadsPerEffect = 0;
+        appPTR->getNThreadsSettings(&nThreadsToRender, &nThreadsPerEffect);
+        appPTR->setNThreadsPerEffect(2);
+        QThreadPool* pool = QThreadPool::globalInstance();
+        const int maxThreadCount = pool->maxThreadCount();
+        pool->setMaxThreadCount( std::max(maxThreadCount, 4) );
+        const bool oldUseThreadPool = appPTR->getUseThreadPool();
+        EXPECT_EQ( kOfxStatOK, suite->multiThreadNumCPUs(&nCPUs) );
+        const std::string prefix = "ThreadedFetch.";
+        for (int useThreadPool = 1; (nCPUs == 2) && (useThreadPool >= 0); --useThreadPool) {
+            SCOPED_TRACE(useThreadPool ? "thread pool" : "threads of their own");
+            appPTR->setUseThreadPool( (bool)useThreadPool );
+            appPTR->clearAllCaches(); // the render action runs at each pass
+            const int failed = NatronTestPlugin::counter(prefix + "multiThread.failed");
+            const int noImage = NatronTestPlugin::counter(prefix + "noImage");
+            const int released = NatronTestPlugin::counter(prefix + "handOff.released");
+            const int otherThread = NatronTestPlugin::counter(prefix + "handOff.otherThread");
+            const int notTaken = NatronTestPlugin::counter(prefix + "handOff.notTaken");
+            EXPECT_TRUE( bool( NatronTestPlugin::renderFrame(fetch, 1.) ) );
+            EXPECT_EQ( failed, NatronTestPlugin::counter(prefix + "multiThread.failed") );
+            EXPECT_EQ( noImage, NatronTestPlugin::counter(prefix + "noImage") ) << "a thread function got no Source image";
+            EXPECT_EQ( notTaken, NatronTestPlugin::counter(prefix + "handOff.notTaken") ) << "the image was not handed off";
+            EXPECT_EQ( released + 1, NatronTestPlugin::counter(prefix + "handOff.released") );
+            EXPECT_EQ( otherThread + 1, NatronTestPlugin::counter(prefix + "handOff.otherThread") )
+                    << "the image was released on the thread that fetched it";
+        }
+        appPTR->setUseThreadPool(oldUseThreadPool);
+        appPTR->setNThreadsPerEffect(nThreadsPerEffect);
+        pool->setMaxThreadCount(maxThreadCount);
+    }
+    EXPECT_EQ( liveImages, OfxImageCommon::liveCount() ) << "an OfxImage of the renders is left";
+    if (nCPUs != 2) {
+        GTEST_SKIP() << "multiThreadNumCPUs gives " << nCPUs << ", not 2: the global thread pool is busy";
+    }
+}
+
 // The thread functions of multiThread() in a render action fetch the image of the view and mipmap level of the
 // render, as the render action itself does: the copy of the render's thread-local storage includes the clip thread
 // storage (TLSHolder<OfxClipInstance::ClipTLSData>::copyTLS()). That copy was missing, so that a thread function that
