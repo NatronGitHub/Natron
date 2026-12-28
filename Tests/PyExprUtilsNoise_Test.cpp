@@ -72,3 +72,19 @@ TEST(ExprUtilsNoise, CCellNoiseHasThreeComponents)
     EXPECT_DOUBLE_EQ(expected[2], c.z);
     EXPECT_DOUBLE_EQ(ExprUtils::cellnoise(p), c.x);
 }
+
+// noise() is signed, unlike SeExpr's, which is in [0, 1]: saved expressions depend on its values (#3023).
+TEST(ExprUtilsNoise, NoiseIsSigned)
+{
+    bool negative = false;
+    for (int i = 0; i < 100; ++i) {
+        const double x = i * 0.37;
+        const Double3DTuple p3 = {x, 1.7, 2.45};
+        const ColorTuple p4 = {x, 1.7, 2.45, 0.6};
+
+        EXPECT_DOUBLE_EQ(ExprUtils::snoise(p3), ExprUtils::noise(p3));
+        EXPECT_DOUBLE_EQ(ExprUtils::snoise4(p4), ExprUtils::noise(p4));
+        negative = negative || ExprUtils::noise(p3) < 0.;
+    }
+    EXPECT_TRUE(negative);
+}
