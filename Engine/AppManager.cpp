@@ -1081,12 +1081,18 @@ AppManager::isOpenGLLoaded() const
 bool
 AppManager::isTextureFloatSupported() const
 {
+    // (written by initGl(), under the lock)
+    QMutexLocker k(&_imp->openGLFunctionsMutex);
+
     return _imp->glHasTextureFloat;
 }
 
 bool
 AppManager::hasOpenGLForRequirements(OpenGLRequirementsTypeEnum type, QString* missingOpenGLError ) const
 {
+    // (written by initGl() and setViewerOpenGLUnavailable(), under the lock: e.g. the viewer's on the main thread while
+    // a render reads them)
+    QMutexLocker k(&_imp->openGLFunctionsMutex);
     std::map<OpenGLRequirementsTypeEnum,AppManagerPrivate::OpenGLRequirementsData>::const_iterator found =  _imp->glRequirements.find(type);
     assert(found != _imp->glRequirements.end());
     if (found == _imp->glRequirements.end()) {

@@ -229,8 +229,7 @@ public:
     std::map<OpenGLRequirementsTypeEnum, OpenGLRequirementsData> glRequirements;
     bool glHasTextureFloat;
     bool hasInitializedOpenGLFunctions;
-    // protects hasInitializedOpenGLFunctions, and glRequirements and glHasTextureFloat while initGl() and
-    // setViewerOpenGLUnavailable() write them (initGl() runs under it)
+    // protects hasInitializedOpenGLFunctions, glRequirements and glHasTextureFloat (initGl() runs under it)
     mutable QMutex openGLFunctionsMutex;
 
     AppManager::OpenGLFunctionLoader openGLFunctionLoader;
