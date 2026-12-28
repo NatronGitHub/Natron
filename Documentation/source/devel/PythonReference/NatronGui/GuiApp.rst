@@ -67,6 +67,16 @@ To create a new custom python panel, there are several ways to do it:
 Once created, you can register the panel in the project so that it gets saved into the layout
 by calling :func:`registerPythonPanel(panel,pythonFunction)<NatronGui.GuiApp.registerPythonPanel>`
 
+The user interface may only be used from the main thread. The functions that change it (the dialogs,
+:func:`createModalDialog()<NatronGui.GuiApp.createModalDialog>`,
+:func:`moveTab()<NatronGui.GuiApp.moveTab>`, :func:`restoreDefaultLayout()<NatronGui.GuiApp.restoreDefaultLayout>`,
+:func:`registerPythonPanel()<NatronGui.GuiApp.registerPythonPanel>` and
+:func:`unregisterPythonPanel()<NatronGui.GuiApp.unregisterPythonPanel>`, the selection and copy and paste functions)
+raise :class:`RuntimeError` when not called from the main thread, e.g. from a callback that runs in a render
+thread; :func:`saveScreenshot()<NatronGui.GuiApp.saveScreenshot>` returns False there. The getters don't check the
+thread: call them from the main thread too.
+
+
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

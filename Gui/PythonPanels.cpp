@@ -310,12 +310,18 @@ void
 PyModalDialog::insertWidget(int index,
                             QWidget* widget)
 {
+    if ( raiseIfNotMainThread("PyModalDialog.insertWidget()") ) {
+        return;
+    }
     _imp->centerLayout->insertWidget(index, widget);
 }
 
 void
 PyModalDialog::addWidget(QWidget* widget)
 {
+    if ( raiseIfNotMainThread("PyModalDialog.addWidget()") ) {
+        return;
+    }
     _imp->centerLayout->addWidget(widget);
 }
 
@@ -346,6 +352,9 @@ PyModalDialog::minimumSizeHint() const
 int
 PyModalDialog::exec()
 {
+    if ( raiseIfNotMainThread("PyModalDialog.exec()") ) {
+        return QDialog::Rejected;
+    }
     if ( appPTR->isDialogsDisabled() ) {
         // --no-dialogs: the dialog counts as rejected (cancelled)
         Dialogs::printDismissedDialog( windowTitle().toStdString(), tr("Dialog not shown, rejected.").toStdString() );
@@ -462,6 +471,9 @@ PyPanel::getPanelScriptName() const
 void
 PyPanel::setPanelLabel(const QString& label)
 {
+    if ( raiseIfNotMainThread("PyPanel.setPanelLabel()") ) {
+        return;
+    }
     setLabel( label.toStdString() );
     TabWidget* parent = dynamic_cast<TabWidget*>( parentWidget() );
     if (parent) {
@@ -520,6 +532,9 @@ void
 PyPanel::insertWidget(int index,
                       QWidget* widget)
 {
+    if ( raiseIfNotMainThread("PyPanel.insertWidget()") ) {
+        return;
+    }
     if (!_imp->centerLayout) {
         return;
     }
@@ -529,6 +544,9 @@ PyPanel::insertWidget(int index,
 void
 PyPanel::addWidget(QWidget* widget)
 {
+    if ( raiseIfNotMainThread("PyPanel.addWidget()") ) {
+        return;
+    }
     if (!_imp->centerLayout) {
         return;
     }
@@ -642,6 +660,9 @@ paneOfTab(const TabWidget* anyPane,
 bool
 PyTabWidget::appendTab(PyPanel* tab)
 {
+    if ( raiseIfNotMainThread("PyTabWidget.appendTab()") ) {
+        return false;
+    }
     TabWidget* pane = paneOrRaise();
 
     if (!pane || !tab) {
@@ -662,6 +683,9 @@ void
 PyTabWidget::insertTab(int index,
                        PyPanel* tab)
 {
+    if ( raiseIfNotMainThread("PyTabWidget.insertTab()") ) {
+        return;
+    }
     TabWidget* pane = paneOrRaise();
 
     if (!pane || !tab) {
@@ -680,6 +704,9 @@ PyTabWidget::insertTab(int index,
 void
 PyTabWidget::removeTab(QWidget* tab)
 {
+    if ( raiseIfNotMainThread("PyTabWidget.removeTab()") ) {
+        return;
+    }
     TabWidget* pane = paneOrRaise();
     PyPanel* isPanel = dynamic_cast<PyPanel*>(tab);
 
@@ -692,6 +719,9 @@ PyTabWidget::removeTab(QWidget* tab)
 void
 PyTabWidget::removeTab(int index)
 {
+    if ( raiseIfNotMainThread("PyTabWidget.removeTab()") ) {
+        return;
+    }
     TabWidget* pane = paneOrRaise();
 
     if (pane) {
@@ -702,6 +732,9 @@ PyTabWidget::removeTab(int index)
 void
 PyTabWidget::closeTab(int index)
 {
+    if ( raiseIfNotMainThread("PyTabWidget.closeTab()") ) {
+        return;
+    }
     TabWidget* pane = paneOrRaise();
 
     if (pane) {
@@ -741,6 +774,9 @@ PyTabWidget::currentWidget()
 void
 PyTabWidget::setCurrentIndex(int index)
 {
+    if ( raiseIfNotMainThread("PyTabWidget.setCurrentIndex()") ) {
+        return;
+    }
     TabWidget* pane = paneOrRaise();
 
     if (pane) {
@@ -759,6 +795,9 @@ PyTabWidget::getCurrentIndex() const
 PyTabWidget*
 PyTabWidget::splitHorizontally()
 {
+    if ( raiseIfNotMainThread("PyTabWidget.splitHorizontally()") ) {
+        return 0;
+    }
     TabWidget* pane = paneOrRaise();
     TabWidget* ret = pane ? pane->splitHorizontally() : 0;
 
@@ -772,6 +811,9 @@ PyTabWidget::splitHorizontally()
 PyTabWidget*
 PyTabWidget::splitVertically()
 {
+    if ( raiseIfNotMainThread("PyTabWidget.splitVertically()") ) {
+        return 0;
+    }
     TabWidget* pane = paneOrRaise();
     TabWidget* ret = pane ? pane->splitVertically() : 0;
 
@@ -785,6 +827,9 @@ PyTabWidget::splitVertically()
 void
 PyTabWidget::closePane()
 {
+    if ( raiseIfNotMainThread("PyTabWidget.closePane()") ) {
+        return;
+    }
     TabWidget* pane = paneOrRaise();
 
     if (!pane) {
@@ -802,6 +847,9 @@ PyTabWidget::closePane()
 void
 PyTabWidget::floatPane()
 {
+    if ( raiseIfNotMainThread("PyTabWidget.floatPane()") ) {
+        return;
+    }
     TabWidget* pane = paneOrRaise();
 
     if (pane) {
@@ -812,6 +860,9 @@ PyTabWidget::floatPane()
 void
 PyTabWidget::setNextTabCurrent()
 {
+    if ( raiseIfNotMainThread("PyTabWidget.setNextTabCurrent()") ) {
+        return;
+    }
     TabWidget* pane = paneOrRaise();
 
     if (pane) {
@@ -822,6 +873,9 @@ PyTabWidget::setNextTabCurrent()
 void
 PyTabWidget::floatCurrentTab()
 {
+    if ( raiseIfNotMainThread("PyTabWidget.floatCurrentTab()") ) {
+        return;
+    }
     TabWidget* pane = paneOrRaise();
 
     if (pane) {
@@ -832,6 +886,9 @@ PyTabWidget::floatCurrentTab()
 void
 PyTabWidget::closeCurrentTab()
 {
+    if ( raiseIfNotMainThread("PyTabWidget.closeCurrentTab()") ) {
+        return;
+    }
     TabWidget* pane = paneOrRaise();
 
     if (pane) {

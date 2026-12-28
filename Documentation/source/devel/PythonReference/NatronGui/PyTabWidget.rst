@@ -104,6 +104,14 @@ Managing the pane
 To close the pane permanently, use the :func:`closePane()<NatronGui.PyTabWidget.closePane>` function.
 To float the pane into a new floating window with all its tabs, use the :func:`floatPane()<NatronGui.PyTabWidget.floatPane>` function.
 
+A pane may only be used from the main thread: its functions that change the layout (adding, inserting,
+removing and closing tabs, :func:`setCurrentIndex()<NatronGui.PyTabWidget.setCurrentIndex>` and
+:func:`setNextTabCurrent()<NatronGui.PyTabWidget.setNextTabCurrent>`, splitting,
+floating and closing the pane, :func:`setSplitterSizes()<NatronGui.PyTabWidget.setSplitterSizes>` and
+:func:`setWindowGeometry()<NatronGui.PyTabWidget.setWindowGeometry>`) raise :class:`RuntimeError` when not called
+from the main thread. The getters don't check the thread: call them from the main thread too.
+
+
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

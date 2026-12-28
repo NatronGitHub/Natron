@@ -183,6 +183,13 @@ a value that you want to be persistent has changed (unless this is a user parame
     If you do not call   :func:`onUserDataChanged()<NatronGui.PyPanel.onUserDataChanged>`, the :func:`save()<NatronGui.PyPanel.save>` function
     will never be called, and the data never serialized.
 
+A panel is a Qt widget, which may only be used from the main thread:
+:func:`setPanelLabel()<NatronGui.PyPanel.setPanelLabel>`, :func:`insertWidget()<NatronGui.PyPanel.insertWidget>`
+and :func:`addWidget()<NatronGui.PyPanel.addWidget>` raise :class:`RuntimeError` when not called from the main
+thread. The other functions, and the Qt functions of the panel and its widgets, don't check the thread: call them
+from the main thread too.
+
+
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
