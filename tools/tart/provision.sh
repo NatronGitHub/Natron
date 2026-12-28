@@ -773,12 +773,13 @@ gcc_ports_re='gcc[0-9]+(-libcxx)?|libgcc[0-9]*'
 # need it), QtWebEngine (qt5-qtwebengine, qt6-qtwebengine) with pulseaudio and FFTW (the overlay's
 # py$pyv-$pyside doesn't need it), qt5-qtsvg and qt5-qtimageformats (Natron uses neither, and the
 # overlay's py$pyv-pyside2, qt3d and qtdeclarative don't depend on them), the Boosts other than
-# boost191 (prune_boosts), and poppler's PDF-signature backends with their chains (the overlay's
-# poppler has neither GPGME nor NSS: prune_signature_ports). Fail if one is installed, so that a
-# new dependency on it, or a skipped cleanup in step_update, shows.
+# boost191 (prune_boosts), poppler's PDF-signature backends with their chains (the overlay's
+# poppler has neither GPGME nor NSS: prune_signature_ports), and giflib5 (the overlay's libjxl
+# uses giflib6: one libgif.7.dylib in the SDK). Fail if one is installed, so that a new dependency
+# on it, or a skipped cleanup in step_update, shows.
 no_unwanted_ports() {
     local ports
-    ports=$(port -q installed 2>/dev/null | awk -v re="^($gcc_ports_re|py[0-9]+-numpy|qt5-qtwebengine|qt6[0-9]*-qtwebengine|qt5-qtsvg|qt5-qtimageformats|pulseaudio|fftw-3|fftw-3-single|boost[0-9]*|gpgmepp|gpgme|libassuan|libgpg-error|gnupg2|nss|nspr)\$" '$1 ~ re && $1 != "boost191" {print $1}' | sort -u) || return 1
+    ports=$(port -q installed 2>/dev/null | awk -v re="^($gcc_ports_re|py[0-9]+-numpy|qt5-qtwebengine|qt6[0-9]*-qtwebengine|qt5-qtsvg|qt5-qtimageformats|pulseaudio|fftw-3|fftw-3-single|boost[0-9]*|gpgmepp|gpgme|libassuan|libgpg-error|gnupg2|nss|nspr|giflib5)\$" '$1 ~ re && $1 != "boost191" {print $1}' | sort -u) || return 1
     if [ -n "$ports" ]; then
         ports=$(tr '\n' ' ' <<< "$ports")
         echo "Error: ports that the SDK must not have are installed: ${ports% } (port -q dependents ${ports% } shows what needs them)"
@@ -1417,6 +1418,12 @@ step_update() {
     if port -q installed giflib 2>/dev/null | grep -q '@5\.' && group_unused giflib; then
         echo "===== uninstalling giflib 5 (the overlay's former port, unused)"
         uninstall_all giflib
+    fi
+    # giflib5, which upstream's libjxl pulled in: the overlay's libjxl, upgraded above, links
+    # giflib6, the SDK's only libgif.7.dylib
+    if group_unused giflib5; then
+        echo "===== uninstalling giflib5 (unused: the overlay's libjxl uses giflib6)"
+        uninstall_all giflib5
     fi
     # OpenColorIO 1, for the images created before step_libs dropped it (nothing links it; it
     # pulled in tinyxml 2.6.2, which has known CVEs), with tinyxml if nothing else uses it

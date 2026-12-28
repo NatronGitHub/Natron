@@ -1,0 +1,93 @@
+# -*- coding: utf-8; mode: tcl; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- vim:fenc=utf-8:ft=tcl:et:sw=4:ts=4:sts=4
+
+PortSystem          1.0
+PortGroup           github 1.0
+PortGroup           cmake 1.0
+
+github.setup        libjxl libjxl 0.13.0 v
+categories          graphics
+maintainers         {jmr @jmroot}
+license             BSD
+
+description         JPEG XL reference implementation
+
+long_description    A reference implementation of JPEG XL.
+
+github.tarball_from archive
+# No option to use external skcms
+set skcms_commit    96d9171c94b937a1b5f0293de7309ac16311b722
+master_sites-append sourceforge:project/macports/distfiles/${name}:skcms
+# googlesource doesn't provide stable tarballs
+# https://skia.googlesource.com/skcms/+archive/${skcms_commit}.tar.gz?dummy=
+distfiles-append    skcms-${skcms_commit}${extract.suffix}:skcms
+checksums           ${name}-${version}${extract.suffix} \
+                        rmd160 addc99ce2717e3947ddd30e97675ff3d488cca96 \
+                        sha256 24d18c9af2d1f5a17730b3f8d3f70a5c16e5ac303f5d9d5fe9dc00cf7ca82af2 \
+                    skcms-${skcms_commit}${extract.suffix} \
+                        rmd160 37bc097e2e14e5bfb0421f3a44ac008534bb6153 \
+                        sha256 8c3d6d79ba4c49e9dc6b8dca435c75730c53b500ef0c450fae1957e25e04bdb3
+
+depends_build-append \
+                    port:asciidoc \
+                    path:bin/pkg-config:pkgconfig
+depends_lib         port:brotli \
+                    port:giflib5 \
+                    port:highway \
+                    path:include/turbojpeg.h:libjpeg-turbo \
+                    port:libpng
+
+extract.only        ${name}-${version}${extract.suffix}
+post-extract {
+    system -W ${worksrcpath}/third_party/skcms \
+        "tar -xzf ${distpath}/skcms-${skcms_commit}${extract.suffix}"
+}
+
+patchfiles          include_order.patch \
+                    find_asciidoc.patch
+
+if {${os.platform} eq "darwin" && ${os.major} <= 15} {
+    # No support for sized operator delete
+    patchfiles-append   sized-deallocation.patch
+}
+
+cmake.out_of_source yes
+configure.args-append \
+                    -DBUILD_TESTING=NO \
+                    -DAVIF_FOUND=NO \
+                    -DWebP_FOUND=NO \
+                    -DJPEGXL_ENABLE_DOXYGEN=NO \
+                    -DJPEGXL_ENABLE_JNI=NO \
+                    -DJPEGXL_ENABLE_OPENEXR=NO \
+                    -DJPEGXL_ENABLE_SJPEG=NO \
+                    -DJPEGXL_ENABLE_SKCMS=YES \
+                    -DJPEGXL_FORCE_SYSTEM_BROTLI=YES \
+                    -DJPEGXL_FORCE_SYSTEM_HWY=YES \
+                    -DASCIIDOC:FILEPATH=${prefix}/bin/a2x \
+                    -DGIF_INCLUDE_DIR:FILEPATH=${prefix}/libexec/giflib5/include \
+                    -DGIF_LIBRARY:FILEPATH=${prefix}/libexec/giflib5/lib/libgif.dylib
+
+compiler.cxx_standard   2011
+# Compilation warning (from highway headers):
+# "x86 Clang <= 6: define HWY_COMPILE_ONLY_SCALAR or upgrade."
+# (Xcode Clang 10.0.1 ~= llvm.org Clang 7.0)
+compiler.blacklist  {clang < 1001}
+
+default_variants-append +openexr
+
+variant openexr description {Enable testing with openexr} {
+    depends_lib-append      port:openexr
+    configure.args-replace  -DJPEGXL_ENABLE_OPENEXR=NO \
+                            -DJPEGXL_ENABLE_OPENEXR=YES
+}
+
+variant tests description {Enable building of test code} {
+    depends_build-append    port:gtest
+    configure.args-replace  -DBUILD_TESTING=NO \
+                            -DBUILD_TESTING=YES \
+                            -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+                            -DCMAKE_BUILD_WITH_INSTALL_RPATH=OFF
+    configure.args-append   -DJPEGXL_FORCE_SYSTEM_GTEST=YES
+    test.run        yes
+}
+
+github.livecheck.regex  {([\d.]+)}

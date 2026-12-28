@@ -1,0 +1,61 @@
+--- Portfile.orig	2026-12-29 07:48:07
++++ Portfile	2026-12-29 07:02:38
+@@ -5,6 +5,8 @@
+ PortGroup           cmake 1.0
+ 
+ github.setup        libjxl libjxl 0.13.0 v
++# Natron: giflib6 (see below)
++revision            1
+ categories          graphics
+ maintainers         {jmr @jmroot}
+ license             BSD
+@@ -31,10 +33,11 @@
+                     port:asciidoc \
+                     path:bin/pkg-config:pkgconfig
+ depends_lib         port:brotli \
+-                    port:giflib5 \
++                    port:giflib6 \
+                     port:highway \
+                     path:include/turbojpeg.h:libjpeg-turbo \
+-                    port:libpng
++                    port:libpng \
++                    port:openexr
+ 
+ extract.only        ${name}-${version}${extract.suffix}
+ post-extract {
+@@ -57,14 +60,17 @@
+                     -DWebP_FOUND=NO \
+                     -DJPEGXL_ENABLE_DOXYGEN=NO \
+                     -DJPEGXL_ENABLE_JNI=NO \
+-                    -DJPEGXL_ENABLE_OPENEXR=NO \
++                    -DJPEGXL_ENABLE_OPENEXR=YES \
+                     -DJPEGXL_ENABLE_SJPEG=NO \
+                     -DJPEGXL_ENABLE_SKCMS=YES \
+                     -DJPEGXL_FORCE_SYSTEM_BROTLI=YES \
+                     -DJPEGXL_FORCE_SYSTEM_HWY=YES \
+                     -DASCIIDOC:FILEPATH=${prefix}/bin/a2x \
+-                    -DGIF_INCLUDE_DIR:FILEPATH=${prefix}/libexec/giflib5/include \
+-                    -DGIF_LIBRARY:FILEPATH=${prefix}/libexec/giflib5/lib/libgif.dylib
++                    -DGIF_INCLUDE_DIR:FILEPATH=${prefix}/libexec/giflib6/include \
++                    -DGIF_LIBRARY:FILEPATH=${prefix}/libexec/giflib6/lib/libgif.dylib
++# Natron: giflib6, as the overlay's webp and openimageio, so that the SDK has one libgif.7.dylib
++# (upstream: giflib5, whose libgif.7.dylib a bundle collection could take for giflib6's, which
++# the DMG links); libjxl's GIF reader is only in its tools (cjxl), the API is giflib 5's
+ 
+ compiler.cxx_standard   2011
+ # Compilation warning (from highway headers):
+@@ -72,14 +78,6 @@
+ # (Xcode Clang 10.0.1 ~= llvm.org Clang 7.0)
+ compiler.blacklist  {clang < 1001}
+ 
+-default_variants-append +openexr
+-
+-variant openexr description {Enable testing with openexr} {
+-    depends_lib-append      port:openexr
+-    configure.args-replace  -DJPEGXL_ENABLE_OPENEXR=NO \
+-                            -DJPEGXL_ENABLE_OPENEXR=YES
+-}
+-
+ variant tests description {Enable building of test code} {
+     depends_build-append    port:gtest
+     configure.args-replace  -DBUILD_TESTING=NO \
