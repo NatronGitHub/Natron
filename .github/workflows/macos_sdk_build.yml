@@ -386,9 +386,12 @@ jobs:
                 mv "$d/natron-sdk.tar.zst" "$d/$id.tar.zst"
                 mv "$d/sdk-sources/SOURCES.txt" "$d/$id.SOURCES.txt"
                 mv "$d/sdk-sources/sources.tar.xz" "$d/$id.sources.tar.xz"
+                # (its sources before the archive, whose .sha256 says that the SDK is published
+                # (have, where): a publish cut short is completed by the next run, and the DMG
+                # builds, which need the sources of their SDK, never find an SDK without them)
                 "$release" upload -t "Natron macOS SDKs" \
                   -N "The MacPorts SDKs of the macOS builds of RB-2.6 and RB-2.7 (/opt/local, OSMesa and LLVM), one per architecture and flavour (natron-sdk-macos-<arch>-...: Qt 5, PySide2 and Python 3.11; natron-sdk-macos-qt6-<arch>-...: Qt 6, PySide6 and Python 3.13): <id>.tar.zst for the builds, <id>-full.tar.zst (with MacPorts' port archives) for the next update, pinned by tools/sdk-pins.txt. Kept 30 days, and while RB-2.6 or RB-2.7 pins them; the SDK of a release (the one that its v* tag pins) is never deleted, for its bug-fix builds; the two newest of each architecture and flavour are always kept. Not releases. See \"The SDK releases\" in Documentation/source/maintainers/github-builds.rst." \
-                  macos-sdk "$d/$id.tar.zst" "$d/$id.SOURCES.txt" "$d/$id.sources.tar.xz"
+                  macos-sdk "$d/$id.SOURCES.txt" "$d/$id.sources.tar.xz" "$d/$id.tar.zst"
                 rm -rf "$d"
               done
             done

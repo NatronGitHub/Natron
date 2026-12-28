@@ -150,6 +150,29 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: '"$SDK_TOOL" download "$SDK" "$SDK_RUN_ID" "$RUNNER_TEMP/sdk" "$SDK_SHA256"'
 
+      # the sources of the SDK (macos_sdk.sh sources: its "collect -S" output), for the DMG's licence
+      # step (build-OSX-installer.sh, collect -P): the ports that the SDK left at their installed
+      # version, whose Portfile this commit's ports tree may no longer have, are listed from them.
+      # The release's <id>.sources.tar.xz, else the sdk-sources of the artifact that "Download the
+      # SDK" got (macos_sdk_build.yml publishes no SDK without them). (Before hide-homebrew: gh is
+      # Homebrew's.)
+      - name: The sources of the SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dest=$RUNNER_TEMP/sdk-sources
+          rm -rf "$dest"; mkdir -p "$dest"
+          if [ "$SDK_RUN_ID" = release ]; then
+            .github/workflows/sdk_release.sh download macos-sdk "$SDK.sources.tar.xz" "$RUNNER_TEMP/sdk-sources-download"
+            tar -C "$dest" -xJf "$RUNNER_TEMP/sdk-sources-download/$SDK.sources.tar.xz"
+            rm -rf "$RUNNER_TEMP/sdk-sources-download"
+          elif [ -f "$RUNNER_TEMP/sdk/sdk-sources/sources.tar.xz" ]; then
+            tar -C "$dest" -xJf "$RUNNER_TEMP/sdk/sdk-sources/sources.tar.xz"
+          fi
+          [ -f "$dest/SOURCES-MANIFEST.txt" ] || { echo "::error::no sources of the SDK $SDK (its sources.tar.xz): the DMG's licence step needs them"; exit 1; }
+          echo "the sources of $SDK: $(grep -c $'^port\t' "$dest/SOURCES-MANIFEST.txt") ports"
+          echo "MACOS_SDK_SOURCES=$dest" >> "$GITHUB_ENV"
+
       # ccache (#2894): Natron and the plug-ins compile through a ccache kept across runs, except on
       # tags, whose release builds start from their sources alone. It is kept as the artifact
       # ccache-macos-ARCH (15 days), not with actions/cache: ci.yml's caches fill the repository's

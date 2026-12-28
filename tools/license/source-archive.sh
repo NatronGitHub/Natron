@@ -79,7 +79,7 @@
 # which upload deletes and sends again.
 #
 # Commands:
-#   source-archive.sh collect [-S [-P PREV_SOURCES]] [-N] -p linux|macos|windows -a ARCH[-LABEL]
+#   source-archive.sh collect [-S] [-P PREV_SOURCES] [-N] -p linux|macos|windows -a ARCH[-LABEL]
 #                             -n NATRON_SRC [-c COMMIT] [-i ID] [-K SDK_SOURCES] -o DIR -s SOURCES_TXT
 #                             [-g GITDIR]... [-f FILES]... [-l PORT_OR_PACKAGE]...
 #                             [-M OSMESA_DIR[:LLVM_DIR]] [-x ERE]... [BUNDLED_DIR]...
@@ -150,11 +150,16 @@
 #       tools/MINGW-packages (the package repository zip; runs anywhere). SDK_FLAVOUR (qt5, the
 #       default, or qt6) names the Linux and macOS SDK: qt6's platform is <platform>-qt6-sdk
 #       (Windows has one package repository for both). -K accepts either flavour's SDK.
-#       -P (macOS, with -S): the "collect -S" output (extracted) of the SDK that this one was
-#       updated from. An update keeps some ports (the build tools) at their installed version,
-#       whose Portfile the ports tree no longer has: such a port's Portfile, files/, PortGroups
-#       and distfiles are taken from PREV_SOURCES when it lists the same version and variants
-#       (else collect fails, as without -P).
+#       -P (macOS, no -N): the "collect -S" output (extracted) of an SDK whose ports are installed.
+#       With -S, the SDK that this one was updated from; without -S (a package or a plug-in
+#       bundle), the SDK it is built with (its <id>.sources.tar.xz on the macos-sdk release, or
+#       the sdk-sources of its artifact), whose platform must be macos-sdk-ARCH or
+#       macos-qt6-sdk-ARCH, and which the manifest names in an "sdk" line. An SDK update keeps
+#       some ports (the build tools) at their installed version, whose Portfile the ports tree
+#       may no longer have, and a package maps a bundled file to every port that has a file of
+#       its name: such a port's Portfile, files/, PortGroups and distfiles are taken from
+#       PREV_SOURCES when it lists the same version and variants (else collect fails, as without
+#       -P). A port at its ports tree's version is taken from the tree, as without -P.
 #   source-archive.sh stage -n GIT -o STAGEDIR [-u SF_USER] [-L LISTING] DIR...
 #       Run by the maintainer, after a release, a weekly or an SDK is published, on the DIRs of
 #       the published packages (their docs/sources, or Contents/Resources/sources on macOS), all
@@ -1076,21 +1081,28 @@ plugin_files() {
     rm -f "$known" "$rest"
 }
 
-# sdk_sources DIR PLATFORM ARCH: the sources of the SDK whose "collect -S" output is DIR (its
-# sources.tar.xz, extracted), and its "sdk" line; PLATFORM and ARCH: the bundle's, and the SDK's
-# platform is <PLATFORM>-sdk-<ARCH> or <PLATFORM>-qt6-sdk-<ARCH> (either flavour)
-sdk_sources() {
+# sdk_line DIR PLATFORM ARCH OPTION: the "sdk" line of the SDK whose "collect -S" output is DIR
+# (its sources.tar.xz, extracted), given to collect with OPTION (-K, -P); PLATFORM and ARCH: the
+# bundle's, and the SDK's platform must be <PLATFORM>-sdk-<ARCH> or <PLATFORM>-qt6-sdk-<ARCH> (either
+# flavour)
+sdk_line() {
     local m="$1/SOURCES-MANIFEST.txt" want="$2-sdk-$3" want6="$2-qt6-sdk-$3"
-    [ -f "$m" ] || die "collect -K: $1 has no SOURCES-MANIFEST.txt"
+    [ -f "$m" ] || die "collect $4: $1 has no SOURCES-MANIFEST.txt"
     grep -q -x -F -e "$(tab platform "$want")" -e "$(tab platform "$want6")" "$m" ||
-        die "collect -K: $m is not the $want or $want6 SDK's (collect -S): $(awk -F'\t' '$1 == "platform" { print $2 }' "$m")"
+        die "collect $4: $m is not the $want or $want6 SDK's (collect -S): $(awk -F'\t' '$1 == "platform" { print $2 }' "$m")"
     tab sdk "$(awk -F'\t' '$1 == "id" { print $2 }' "$m")" "$(awk -F'\t' '$1 == "platform" { print $2 }' "$m")"
-    awk -F'\t' '$1 ~ /^(file|git|port|portstree|package)$/' "$m"
+}
+
+# sdk_sources DIR PLATFORM ARCH: the "sdk" line (sdk_line) and the sources of the SDK whose
+# "collect -S" output is DIR (-K)
+sdk_sources() {
+    sdk_line "$1" "$2" "$3" -K
+    awk -F'\t' '$1 ~ /^(file|git|port|portstree|package)$/' "$1/SOURCES-MANIFEST.txt"
 }
 
 cmd_collect() {
     local platform="" arch="" natron="" out="" sources_txt="" gitdirs=() files=() opt g commit="" id="" manifest
-    local nosdk=0 sdkdir="" ncommit nurl c sdkcommit sdkplat re barch version=${NATRON_VERSION:-}
+    local nosdk=0 sdkdir="" sdkline="" ncommit nurl c sdkcommit sdkplat re barch version=${NATRON_VERSION:-}
     SDK=0
     NOSDK=0
     NOSOURCE_RE=""
@@ -1109,7 +1121,7 @@ cmd_collect() {
     done
     shift $((OPTIND - 1))
     [ -n "$platform" ] && [ -n "$arch" ] && [ -d "$natron" ] && [ -n "$out" ] && [ -n "$sources_txt" ] ||
-        die "usage: collect [-S] [-N] -p linux|macos|windows -a ARCH[-LABEL] -n NATRON_SRC [-c COMMIT] [-i ID] [-K SDK_SOURCES] -o DIR -s SOURCES_TXT [-g GITDIR]... [-f FILES]... [-l PORT_OR_PACKAGE]... [-M OSMESA_DIR[:LLVM_DIR]] [-x ERE]... [DIR]..."
+        die "usage: collect [-S] [-P PREV_SOURCES] [-N] -p linux|macos|windows -a ARCH[-LABEL] -n NATRON_SRC [-c COMMIT] [-i ID] [-K SDK_SOURCES] -o DIR -s SOURCES_TXT [-g GITDIR]... [-f FILES]... [-l PORT_OR_PACKAGE]... [-M OSMESA_DIR[:LLVM_DIR]] [-x ERE]... [DIR]..."
     case "$platform" in linux|macos|windows) ;; *) die "collect: unknown platform $platform" ;; esac
     # -a ARCH[-LABEL]: the platform is <platform>-ARCH[-LABEL], so that two bundles of one commit
     # and one architecture (openfx-io's Rocky Linux 9 and Ubuntu 24.04 ones) have their own
@@ -1137,8 +1149,12 @@ cmd_collect() {
     fi
     if [ "$nosdk" = 1 ] && [ -n "$sdkdir" ]; then die "collect: -N (no SDK) and -K (an SDK's sources) together"; fi
     if [ -n "$sdkdir" ] && [ "$platform" != linux ]; then die "collect: -K is for the Linux SDK archive (-p linux)"; fi
-    if [ -n "$PREV_SOURCES" ] && { [ "$SDK" != 1 ] || [ "$platform" != macos ]; }; then die "collect: -P is for a macOS SDK archive (-S -p macos)"; fi
+    if [ -n "$PREV_SOURCES" ] && { [ "$platform" != macos ] || [ "$nosdk" = 1 ]; }; then die "collect: -P is for macOS, with the sources of an SDK (-p macos, no -N)"; fi
     if [ -n "$PREV_SOURCES" ] && [ ! -f "$PREV_SOURCES/SOURCES-MANIFEST.txt" ]; then die "collect -P: $PREV_SOURCES has no SOURCES-MANIFEST.txt"; fi
+    # (a package's or bundle's: the sources of the SDK of its architecture, either flavour; checked
+    # before anything is written)
+    sdkline=""
+    if [ -n "$PREV_SOURCES" ] && [ "$SDK" = 0 ]; then sdkline=$(sdk_line "$PREV_SOURCES" macos "$barch" -P); fi
     for g in "$@"; do [ -d "$g" ] || die "collect: no directory $g"; done
     # (-c: the commit of NATRON_SRC)
     ncommit=${commit:-$(git -C "$natron" rev-parse HEAD)}
@@ -1206,7 +1222,10 @@ cmd_collect() {
     else
         case "$platform" in
             linux) collect_linux "$natron" "$manifest" "$barch" ;;
-            macos) collect_macos "$out" "$manifest" "$@" ;;
+            macos)
+                # (the SDK whose sources -P gives, for a package or a bundle)
+                if [ -n "$sdkline" ]; then echo "$sdkline" >> "$manifest"; fi
+                collect_macos "$out" "$manifest" "$@" ;;
             windows) collect_windows "$natron" "$manifest" "$@" ;;
         esac
     fi

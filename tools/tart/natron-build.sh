@@ -58,8 +58,16 @@ vm_configure "$VM"
 vm_start "$VM"
 vm_sync "$VM"
 status=0
+# the sources of the image's SDK (natron-sdk.sh: collect -S), for the DMG's licence step
+# (build-OSX-installer.sh, collect -P): sync may bring a ports tree newer than the installed ports
+sdk_sources=
+if vm_ssh "$VM" test -f natron-sdk-sources/SOURCES-MANIFEST.txt; then
+    sdk_sources=/Users/admin/natron-sdk-sources
+else
+    log "warning: $SDK_IMAGE has no ~admin/natron-sdk-sources: a bundled port whose Portfile the synced ports tree no longer has fails the DMG's licence step"
+fi
 vm_provision "$VM" GIT_BRANCH="$BRANCH" UNIT_TESTS="$UNIT_TESTS" NATRON_LICENSE="$LICENSE" \
-    NATRON_EXTRA_CMAKE_FLAGS="${NATRON_EXTRA_CMAKE_FLAGS:-}" -- sync build || status=$?
+    NATRON_EXTRA_CMAKE_FLAGS="${NATRON_EXTRA_CMAKE_FLAGS:-}" MACOS_SDK_SOURCES="$sdk_sources" -- sync build || status=$?
 
 log "copying results to $OUT"
 mkdir -p "$OUT"
