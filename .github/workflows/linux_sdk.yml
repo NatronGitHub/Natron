@@ -270,6 +270,7 @@ jobs:
         persist-credentials: false
         sparse-checkout: |
           .github/workflows/linux_sdk.sh
+          .github/workflows/sdk_pins.sh
           .github/workflows/linux_sdk_hash.sh
           tools/jenkins/release-ref.sh
           Global/Macros.h
@@ -364,6 +365,7 @@ jobs:
         sparse-checkout: |
           .github/workflows/sdk_release.sh
           .github/workflows/linux_sdk.sh
+          .github/workflows/sdk_pins.sh
           .github/workflows/linux_sdk_hash.sh
           tools/docker/natron-sdk-setup.sh
           tools/jenkins/release-ref.sh
@@ -505,6 +507,7 @@ jobs:
         persist-credentials: false
         sparse-checkout: |
           .github/workflows/linux_sdk.sh
+          .github/workflows/sdk_pins.sh
           .github/workflows/linux_sdk_hash.sh
           tools/jenkins/release-ref.sh
           Global/Macros.h

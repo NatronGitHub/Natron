@@ -1,6 +1,7 @@
 #!/bin/bash
 # Unit test of macos_sdk.sh without GitHub: pin (missing, duplicate, malformed, stale and current
-# pins, another branch's), branch, the flavours (keys, platforms, ids, pins), where (the macos-sdk
+# pins, another branch's: sdk_pins.sh, which linux_sdk_test.sh tests through linux_sdk.sh too),
+# branch, the flavours (keys, platforms, ids, pins), where (the macos-sdk
 # release, or the run of an artifact), download of an artifact (a fake gh: checked against a
 # SHA-256, or the artifact's own .sha256; never one of a fork's run), and the commands that run
 # without macos_sdk_definition.sh and release-ref.sh (the plug-in repositories' sparse checkouts).
@@ -58,12 +59,14 @@ echo "RB-2.6 macos-arm64 natron-sdk-macos-arm64-0123456789abcdef-20261214-123456
 check "pin: stale" "::error::the pinned macOS arm64 SDK natr
 status 1" "$(pin arm64)"
 echo "RB-2.6 macos-arm64 $id 0123" > "$SDK_PINS"
-check "pin: no SHA-256" "status 1" "$(pin arm64 | tail -1)"
+check "pin: no SHA-256, its own error" "::error::the RB-2.6 macos-arm64 line of 
+status 1" "$(pin arm64)"
 echo "RB-2.6 macos-arm64 natron-sdk-macos-arm64-$key $sum" > "$SDK_PINS"
 check "pin: an id without date and run" "status 1" "$(pin arm64 | tail -1)"
 
 echo "RB-2.6 macos-arm64 natron-sdk-macos-arm64-0123456789abcdef-20261214-123456789 $sum" > "$SDK_PINS"
 check "pin any: a stale pin, for an update" "natron-sdk-macos-arm64-0123456789abcdef-20261214-123456789 $sum" "$("$script" pin arm64 any)"
+check "pin: a second argument that isn't any" "2" "$("$script" pin arm64 all > /dev/null 2>&1 || echo $?)"
 check "check: the current definition" "0" "$("$script" check arm64 "$id" > /dev/null 2>&1; echo $?)"
 check "check: stale" "1" "$("$script" check arm64 natron-sdk-macos-arm64-0123456789abcdef-20261214-1 > /dev/null 2>&1; echo $?)"
 check "check: another arch" "1" "$("$script" check x86_64 "$id" > /dev/null 2>&1; echo $?)"
@@ -121,12 +124,16 @@ check "download: after the last attempt, an error that names the 30-day expiry a
 check "where: an unreadable release (gh fails): the artifact, with a warning" "::warning::cannot read the macos-sdk release of o/r: looking for the SDK $id as an artifact of its run
 123456789" "$(SDK_RELEASE_ASSETS='' PATH=$tmp/bin:$PATH GITHUB_REPOSITORY=o/r "$script" where "$id" 2>&1)"
 
-# the plug-in repositories' jobs check out this script with sdk_release.sh (and tools/sdk-pins.txt)
-# only: the commands that don't need macos_sdk_definition.sh work without it
+# the plug-in repositories' jobs check out this script with sdk_release.sh, sdk_pins.sh (and
+# tools/sdk-pins.txt) only: the commands that don't need macos_sdk_definition.sh work without it
 mkdir -p "$tmp/sparse/.github/workflows"
 cp "$script" "$(dirname "$script")/sdk_release.sh" "$tmp/sparse/.github/workflows/"
 sparse=$tmp/sparse/.github/workflows/macos_sdk.sh
 echo "RB-2.6 macos-arm64 $id $sum" > "$SDK_PINS"
+# (without sdk_pins.sh, the commands that read no pin and take no flavour from the branch still work)
+check "without sdk_pins.sh: where" "123456789" "$(env -u SDK_FLAVOUR "$sparse" where "$id" 2>&1)"
+check "without sdk_pins.sh: pin fails, and names it" "1" "$("$sparse" pin arm64 any 2>&1 | grep -c 'sdk_pins.sh is missing')"
+cp "$(dirname "$script")/sdk_pins.sh" "$tmp/sparse/.github/workflows/"
 check "without macos_sdk_definition.sh: pin any" "$id $sum" "$("$sparse" pin arm64 any 2>&1)"
 check "without release-ref.sh: the qt5 flavour" "qt5" "$(env -u SDK_FLAVOUR "$sparse" flavour 2>&1)"
 check "without release-ref.sh: pin, SDK_BRANCH=RB-2.6" "$id $sum" "$(env -u SDK_FLAVOUR SDK_BRANCH=RB-2.6 "$sparse" pin arm64 any 2>&1)"

@@ -106,6 +106,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/workflows/macos_sdk.sh
+            .github/workflows/sdk_pins.sh
             .github/workflows/macos_sdk_definition.sh
             tools/jenkins/release-ref.sh
             Global/Macros.h
@@ -224,6 +225,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/workflows/macos_sdk.sh
+            .github/workflows/sdk_pins.sh
             .github/workflows/macos_sdk_definition.sh
             tools/jenkins/release-ref.sh
             Global/Macros.h

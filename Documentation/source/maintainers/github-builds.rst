@@ -466,7 +466,9 @@ pin one Natron (RB-2.6) commit for all of Natron's scripts and pins, and
 take the SDKs that the RB-2.6 lines of that commit's ``tools/sdk-pins.txt``
 name (``SDK_BRANCH=RB-2.6 linux_sdk.sh pin <arch> any`` and ``macos_sdk.sh
 pin <arch> any``), never the newest archive of the release: two runs at one
-Natron commit build against the same SDKs. The SDK id is an input of their
+Natron commit build against the same SDKs. A job that checks out these
+scripts alone lists ``.github/workflows/sdk_pins.sh`` next to them: the code
+of the pin lines, which both share. The SDK id is an input of their
 build key (``sdk.linux=natron-sdk-linux-x86_64-<id>``). Once RB-2.6 pins
 another SDK, the retention rule keeps the archive that a plug-in repository
 still pins only while it is less than 30 days old or one of the two newest

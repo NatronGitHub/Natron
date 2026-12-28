@@ -273,9 +273,15 @@ check "branch: qt6, SDK_BRANCH=RB-2.6 is kept" "RB-2.6" "$(SDK_BRANCH=RB-2.6 SDK
 # a command that doesn't depend on the flavour runs without release-ref.sh (a sparse checkout)
 mkdir -p "$tmp/alone" && cp "$script" "$tmp/alone/"
 check "docker-arch: without SDK_FLAVOUR nor release-ref.sh" "amd64" "$(env -u SDK_FLAVOUR -u SDK_BRANCH "$tmp/alone/linux_sdk.sh" docker-arch x86_64)"
-# the plug-in repositories' jobs check out this script with linux_sdk_hash.sh and tools/sdk-pins.txt
-# only (a git checkout: linux_sdk_hash.sh reads its tree), and set SDK_BRANCH: they read the qt5 pins
-mkdir -p "$tmp/sparse/.github/workflows" && cp "$script" "$(dirname "$script")/linux_sdk_hash.sh" "$tmp/sparse/.github/workflows/"
+check "image: without SDK_FLAVOUR, release-ref.sh nor sdk_pins.sh" "ghcr.io/natrongithub/natron-sdk-rockylinux9" \
+    "$(env -u SDK_FLAVOUR -u SDK_BRANCH -u GITHUB_REPOSITORY_OWNER "$tmp/alone/linux_sdk.sh" image)"
+check "pin: without sdk_pins.sh, an error that names it" "1" \
+    "$(SDK_BRANCH=RB-2.6 "$tmp/alone/linux_sdk.sh" pin aarch64 any 2>&1 | grep -c 'sdk_pins.sh is missing')"
+# the plug-in repositories' jobs check out this script with linux_sdk_hash.sh, sdk_pins.sh and
+# tools/sdk-pins.txt only (a git checkout: linux_sdk_hash.sh reads its tree), and set SDK_BRANCH:
+# they read the qt5 pins
+mkdir -p "$tmp/sparse/.github/workflows" &&
+    cp "$script" "$(dirname "$script")/linux_sdk_hash.sh" "$(dirname "$script")/sdk_pins.sh" "$tmp/sparse/.github/workflows/"
 git -C "$tmp/sparse" init -q && git -C "$tmp/sparse" add . &&
     git -C "$tmp/sparse" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m sparse
 echo "RB-2.6 linux-aarch64 $id $digest" > "$tmp/sparse-pins"
