@@ -29,11 +29,13 @@
 #include "Global/Macros.h"
 
 #include <map>
+#include <optional>
 #include <list>
 #include <atomic>
 #include <memory>
 #include <set>
 #include <stdexcept>
+#include <string>
 
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
@@ -104,6 +106,18 @@ public:
     // While a Python project runs, the PyPlug nodes that its script asked for with a version that is not installed,
     // with that version (Project::notePyPlugVersionOfPythonProject(), main thread)
     std::list<std::pair<NodeWPtr, int> > pythonProjectPyPlugVersions;
+    // While a Python project runs, the cache IDs, the knobs ages and the digests of the values that its script restored
+    // (Project::noteCacheKeysOfPythonProject(), main thread)
+    struct NodeCacheKeys
+    {
+        NodeWPtr node;
+        std::string cacheID;
+        U64 knobsAge{0};
+        U64 valuesDigest{0};
+    };
+    std::list<NodeCacheKeys> pythonProjectCacheKeys;
+    // and the digest of the project settings that the nodes read (Project::setCacheKeysSettingsDigest()), if it did
+    std::optional<U64> pythonProjectSettingsDigest;
     // > 0 while a script replays the keyframes of a project or a PyPlug (Project::keepsKeysOfNonAnimatingKnobs())
     std::atomic<int> keepingKeysOfNonAnimatingKnobs{0};
     std::atomic<bool> pythonProjectSetGuiData{false};

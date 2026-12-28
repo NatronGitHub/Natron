@@ -41,6 +41,9 @@ Functions
 - def :meth:`saveProjectAsPython<NatronEngine.App.saveProjectAsPython>` (filename)
 - def :meth:`getProjectFormat<NatronEngine.App.getProjectFormat>` ()
 - def :meth:`setProjectFormat<NatronEngine.App.setProjectFormat>` (format)
+- def :meth:`getProjectCreationTime<NatronEngine.App.getProjectCreationTime>` ()
+- def :meth:`setProjectCreationTime<NatronEngine.App.setProjectCreationTime>` (msecsSinceEpoch)
+- def :meth:`setProjectSettingsDigest<NatronEngine.App.setProjectSettingsDigest>` (settingsDigest)
 - def :meth:`projectFileHasGuiData<NatronEngine.App.projectFileHasGuiData>` ()
 - def :meth:`projectLoadedWithErrors<NatronEngine.App.projectLoadedWithErrors>` ()
 - def :meth:`loadProject<NatronEngine.App.loadProject>` (filename[, missingPlugins])
@@ -641,10 +644,16 @@ interface (NatronRenderer), the *message* is written to the standard output.
     In GUI mode, when *filename* is empty and the project was never saved, the save dialog is shown:
     *format* is the default of its "File format" choice, and the user's choice is used.
 
+    A Python project (see :ref:`pythonProjects`) is saved only from the main thread: from another
+    thread (a render callback, a Python thread), nothing is saved and it returns *False*. The other
+    formats are saved from any thread; in GUI mode, from another thread, the save dialog is not shown:
+    a project that was never saved is saved only with a *filename*, else it returns *False*.
+
     This function returns *True* if it saved successfully, *False* otherwise.
 
     .. versionchanged:: 2.6
-       The *format* parameter. Projects are saved in the binary format by default.
+       The *format* parameter. Projects are saved in the binary format by default. In GUI mode, from
+       another thread, a project that was never saved is not saved without a *filename*.
 
 .. method:: App.saveProjectAs(filename[, format=NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatNone])
 
@@ -662,6 +671,7 @@ interface (NatronRenderer), the *message* is written to the standard output.
     To write a file that a text tool can read, use
     *NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatText*. Natron 2.5 and earlier cannot
     open the projects saved by Natron 2.6, in any format.
+    A Python project is saved only from the main thread, as in :meth:`saveProject<NatronEngine.App.saveProject>`.
 
     This function returns *True* if it saved successfully, *False* otherwise.
 
@@ -680,6 +690,7 @@ interface (NatronRenderer), the *message* is written to the standard output.
     another one, nothing is saved and it returns *False*.
     Project variables in *filename*, such as ``[Project]``, are expanded, as in
     :meth:`saveProject<NatronEngine.App.saveProject>`.
+    It is saved only from the main thread, as in :meth:`saveProject<NatronEngine.App.saveProject>`.
     It returns *True* if it saved successfully, *False* otherwise.
 
     The format, how to open such a file, and what it doesn't save are described in :ref:`pythonProjects`.
@@ -692,7 +703,8 @@ interface (NatronRenderer), the *message* is written to the standard output.
     :param format: :class:`ProjectFileFormatEnum<NatronEngine.Natron.ProjectFileFormatEnum>`
     :rtype: :class:`bool`
 
-    Same as :meth:`saveProjectCopy<NatronEngine.App.saveProjectCopy>`, kept for compatibility.
+    Same as :meth:`saveProjectCopy<NatronEngine.App.saveProjectCopy>`, kept for compatibility: a copy
+    as a Python project is saved only from the main thread.
 
     .. versionchanged:: 2.6
        The *format* parameter. Project variables in *filename*, such as ``[Project]``, are expanded.
@@ -712,6 +724,8 @@ interface (NatronRenderer), the *message* is written to the standard output.
     The file paths in the copy go through the ``[Project]`` of the copy, the folder it is saved in,
     which is the ``[Project]`` it has when it is opened: a file of the project that is not in that
     folder is saved by its full path, so that the copy finds the same files as the project.
+    A copy as a Python project is saved only from the main thread, as in
+    :meth:`saveProject<NatronEngine.App.saveProject>`.
     This function returns *True* if it saved successfully, *False* otherwise.
 
     .. versionadded:: 2.6
@@ -743,6 +757,49 @@ interface (NatronRenderer), the *message* is written to the standard output.
     :param format: :class:`ProjectFileFormatEnum<NatronEngine.Natron.ProjectFileFormatEnum>`
 
     Sets the format of the next saves of the project (see :meth:`getProjectFormat<NatronEngine.App.getProjectFormat>`).
+
+    .. versionadded:: 2.6
+
+.. method:: App.getProjectCreationTime()
+
+    :rtype: :class:`int`
+
+    Returns the time the project was created (a new project, when Natron starts or after
+    :meth:`resetProject<NatronEngine.App.resetProject>`), in milliseconds since
+    1970-01-01T00:00:00 UTC, which its saves keep. The keys of the cached images of the nodes
+    include it, so that two projects with the same nodes don't share images.
+
+    .. versionadded:: 2.6
+
+.. method:: App.setProjectCreationTime(msecsSinceEpoch)
+
+    :param msecsSinceEpoch: :class:`int`
+
+    Sets the creation time of the project, in milliseconds since 1970-01-01T00:00:00 UTC (see
+    :meth:`getProjectCreationTime<NatronEngine.App.getProjectCreationTime>`). A project saved as a
+    Python script sets the saved one with its other settings, before it makes its nodes, as a
+    *.ntp* file restores it, and ends with the keys of the nodes
+    (:meth:`Effect.setCacheKeys()<NatronEngine.Effect.setCacheKeys>`): reopening the project then
+    reuses the images that its nodes left in the disk and viewer caches. The cache IDs of the nodes
+    start with a prefix made from the creation time: a node made before it is set keeps a cache ID
+    with the old prefix, which the next load of the project replaces (a Python project load
+    replaces it at its end). Raises a RuntimeError if it is called from another thread than the
+    main thread.
+
+    .. versionadded:: 2.6
+
+.. method:: App.setProjectSettingsDigest(settingsDigest)
+
+    :param settingsDigest: :class:`int`
+
+    Sets the digest of the values of the project settings that the expressions of the nodes read
+    (such as the frame range), as the project was saved. The keys of the cached images of a node
+    don't include the project settings: a node that reads a setting that is not the saved one gets
+    a new parameters age, and new images, as a change of that setting gives it. A project saved as
+    a Python script calls it after the keys of its nodes
+    (:meth:`Effect.setCacheKeys()<NatronEngine.Effect.setCacheKeys>`), when a node reads a project
+    setting; a project written by hand doesn't need it. Raises a RuntimeError if it is called from
+    another thread than the main thread.
 
     .. versionadded:: 2.6
 

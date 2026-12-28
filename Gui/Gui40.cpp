@@ -41,6 +41,7 @@
 
 #include <QAction>
 #include <QApplication> // qApp
+#include <QThread>
 
 
 #include "Engine/CreateNodeArgs.h"
@@ -142,6 +143,7 @@ Gui::openRecentFile()
 void
 Gui::updateRecentFileActions()
 {
+    assert( QThread::currentThread() == qApp->thread() ); // the menus
     // if there are two files with the same filename, give the dirname too
     QStringList files;
     QStringList fileNames;

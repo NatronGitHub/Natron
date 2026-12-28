@@ -1108,6 +1108,39 @@ Project::notePyPlugVersionOfPythonProject(const NodePtr& node,
     _imp->pythonProjectPyPlugVersions.push_back( std::make_pair(NodeWPtr(node), askedVersion) );
 }
 
+void
+Project::noteCacheKeysOfPythonProject(const NodePtr& node,
+                                      const std::string& cacheID,
+                                      U64 knobsAge,
+                                      U64 valuesDigest)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    _imp->pythonProjectCacheKeys.push_back( {NodeWPtr(node), cacheID, knobsAge, valuesDigest} );
+}
+
+void
+Project::setCacheKeysSettingsDigest(U64 settingsDigest)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    if ( isRunningPythonProjectScript() ) {
+        // at the end of the load (restoreCacheKeysOfPythonProject()), once the script has set the settings
+        _imp->pythonProjectSettingsDigest = settingsDigest;
+
+        return;
+    }
+    if ( settingsDigest != getCacheKeysSettingsDigest() ) {
+        for (const NodePtr& node : getNodesReadingKnobs()) {
+            node->incrementKnobsAge();
+        }
+    }
+}
+
+NodesList
+Project::getNodesReadingKnobs() const
+{
+    return Node::getNodesReadingKnobs( getKnobs() );
+}
+
 namespace {
 // The PyPlug nodes of collection (and of the Groups inside it) that the script of a Python project made from their
 // Groups (Effect.setSavedGroupPyPlug()) and whose version is not the installed one, or that are not installed, as a
@@ -1139,6 +1172,87 @@ appendSavedGroupPyPlugVersions(const NodeCollection& collection,
 }
 } // anonymous namespace
 
+// The end of a Python project load: the cache keys that its script restored (noteCacheKeysOfPythonProject()), while
+// isRunningPythonProjectScript() keeps the hash changes from removing cached images, which they would remove by the
+// cache IDs that the nodes have then: those of other nodes, before the IDs are restored, and the images of the saved
+// hashes of the nodes downstream, before all the ages are (#2004).
+void
+Project::restoreCacheKeysOfPythonProject()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    assert( isRunningPythonProjectScript() );
+    std::list<std::pair<NodePtr, const ProjectPrivate::NodeCacheKeys*> > nodes;
+    for (const ProjectPrivate::NodeCacheKeys& keys : _imp->pythonProjectCacheKeys) {
+        if ( const NodePtr node = keys.node.lock() ) {
+            nodes.push_back( std::make_pair(node, &keys) );
+        }
+    }
+    // the IDs, all at once; also those without the prefix of the project, which the nodes made before the script set
+    // the creation time have (App.setProjectCreationTime()), and which a .ntp load would replace (initNodeScriptName())
+    NodesList otherProjectIDs;
+    NodesList all;
+    getNodes_recursive(all, false);
+    for (const NodePtr& node : all) {
+        const std::string cacheID = node->getCacheID();
+        if ( !cacheID.empty() && !isCacheIDOfProject(cacheID) ) {
+            node->releaseCacheIDForPythonProject();
+            otherProjectIDs.push_back(node);
+        }
+    }
+    for (const auto& node : nodes) {
+        if ( !node.second->cacheID.empty() && (node.first->getCacheID() != node.second->cacheID) ) {
+            node.first->releaseCacheIDForPythonProject();
+        }
+    }
+    for (const auto& node : nodes) {
+        node.first->reserveCacheIDForPythonProject(node.second->cacheID);
+    }
+    for (const NodePtr& node : otherProjectIDs) {
+        node->reserveCacheIDForPythonProject( std::string() ); // nothing for those that just took theirs
+    }
+    // the ages of the nodes that have the saved values: the others (a script edited by hand, a plug-in that changed a
+    // value after the script, a value that the script can't give back) get a new one, unique to the session, so that
+    // they don't get the images of the saved values (as a .ntp load gives one to a node whose values a plug-in changes).
+    // So do the nodes that read a value of such a node, or of a node of the project without saved keys, by an
+    // expression or a link, and those that read theirs, and so on: they are not always downstream of it, and its
+    // new hash doesn't reach them, as a value change in a session does (evaluateValueChange())
+    std::set<NodePtr> withKeys;
+    for (const auto& node : nodes) {
+        withKeys.insert(node.first);
+    }
+    std::set<NodePtr> newAges;
+    for (const NodePtr& node : all) {
+        if ( node->isActivated() && node->isPartOfProject() && !withKeys.count(node) ) {
+            newAges.insert(node);
+        }
+    }
+    for (const auto& node : nodes) {
+        if ( node.first->getCacheKeysValuesDigest() != node.second->valuesDigest ) {
+            newAges.insert(node.first);
+        }
+    }
+    // the nodes that read a project setting that is not the saved one
+    if ( _imp->pythonProjectSettingsDigest && (*_imp->pythonProjectSettingsDigest != getCacheKeysSettingsDigest()) ) {
+        for (const NodePtr& node : getNodesReadingKnobs()) {
+            newAges.insert(node);
+        }
+    }
+    for (std::list<NodePtr> pending( newAges.begin(), newAges.end() ); !pending.empty(); pending.pop_front()) {
+        for (const NodePtr& reader : pending.front()->getNodesReadingKnobs()) {
+            if ( newAges.insert(reader).second ) {
+                pending.push_back(reader);
+            }
+        }
+    }
+    for (const auto& node : nodes) {
+        if ( newAges.count(node.first) ) {
+            node.first->incrementKnobsAge();
+        } else {
+            node.first->setKnobsAge(node.second->knobsAge);
+        }
+    }
+}
+
 std::list<PyPlugVersionNode>
 Project::loadPythonProjectInternal(const QString & path,
                                    const QString & name)
@@ -1168,9 +1282,11 @@ Project::loadPythonProjectInternal(const QString & path,
     std::string error;
     bool scriptOk;
     _imp->pythonProjectPyPlugVersions.clear();
+    _imp->pythonProjectCacheKeys.clear();
+    _imp->pythonProjectSettingsDigest.reset();
     {
-        // raised while the script runs, also if it throws: createNodeInternal() exempts its nodes
-        // (isRunningPythonProjectScript())
+        // raised while the script runs, also if it throws: createNodeInternal() exempts its nodes, and no hash change
+        // removes cached images (isRunningPythonProjectScript())
         struct RunningScript
         {
             std::atomic<bool>& flag;
@@ -1178,7 +1294,12 @@ Project::loadPythonProjectInternal(const QString & path,
             ~RunningScript() { flag = false; }
         } running(_imp->runningPythonProjectScript);
         scriptOk = getApp()->runPythonProjectScript(filePath, &error);
+        if (scriptOk) {
+            restoreCacheKeysOfPythonProject();
+        }
     }
+    _imp->pythonProjectCacheKeys.clear();
+    _imp->pythonProjectSettingsDigest.reset();
     const bool hasGuiData = _imp->pythonProjectSetGuiData;
     // the PyPlugs of another version than the script asked for, named as the script left them (a script that Natron
     // wrote before it wrote every PyPlug node as its Group, or that another program wrote), then those made from
@@ -1715,6 +1836,11 @@ Project::saveProjectInternal(const QString & path,
         throw std::invalid_argument( tr("Cannot save the project to %1 as a Python script: its name must have the .%2 extension.")
                                      .arg( filePath, QString::fromUtf8(NATRON_PYTHON_FILE_EXT) ).toStdString() );
     }
+    // exportToPython() writes the script through globals of the main thread (NodeGroup.cpp): a save from another
+    // thread (App.saveProject() in a render callback) fails, the file untouched. The other formats save from any thread.
+    if ( (fileFormat == eProjectFileFormatPython) && ( QThread::currentThread() != qApp->thread() ) ) {
+        throw std::runtime_error( tr("Cannot save the project to %1 as a Python script outside the main thread.").arg(filePath).toStdString() );
+    }
 
     // The file to write. If filePath is a symbolic link (latest.ntp -> v012.ntp), the link is kept: its target
     // is written, and its backups are next to it, as QSaveFile does.
@@ -1893,6 +2019,20 @@ Project::saveProjectInternal(const QString & path,
             throw std::runtime_error( messages.join( QLatin1Char('\n') ).toStdString() );
         }
         QThread::msleep(200 * attempt);
+    }
+
+    if (fileFormat == eProjectFileFormatPython) {
+        // The Python format has no window layout and no viewer settings: say that the file lacks them (#1937), in the
+        // GUI, which has them, and in background mode if the loaded file had them (it keeps them for the .ntp saves)
+        const std::shared_ptr<ProjectGuiSerialization> kept = _imp->guiDataWithoutGui;
+        const bool hasDroppedGuiData = !getApp()->isBackground() ||
+                                       ( kept && ( !kept->getViewersProjections().empty() || !kept->getGuiLayout()._windows.empty() ||
+                                                   !kept->getGuiLayout()._layout.empty() ) );
+        if (hasDroppedGuiData) {
+            getApp()->appendPlainTextToScriptEditor( tr("%1: the Python project format doesn't keep the window layout and the viewer settings: "
+                                                        "they are not saved in this file (save a .%2 project to keep them).")
+                                                     .arg( filePath, QString::fromUtf8(NATRON_PROJECT_FILE_EXT) ).toStdString() );
+        }
     }
 
     if ( !backupErrors.isEmpty() && warnings ) {
@@ -4414,6 +4554,23 @@ Project::unlock() const
     _imp->projectLock.unlock();
 }
 
+void
+Project::setProjectCreationTime(qint64 msecsSinceEpoch)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    {
+        QMutexLocker l(&_imp->projectLock);
+        _imp->projectCreationTime = QDateTime::fromMSecsSinceEpoch(msecsSinceEpoch);
+    }
+    // The creation time is in the hash of every node: new hashes, as when the project's alpha to color changes
+    // (onKnobValueChanged()). A Python project then restores the saved ages (Effect.setCacheKeys()).
+    NodesList nodes;
+    getNodes_recursive(nodes, false);
+    for (const NodePtr& node : nodes) {
+        node->incrementKnobsAge();
+    }
+}
+
 qint64
 Project::getProjectCreationTime() const
 {
@@ -4427,6 +4584,14 @@ Project::getCacheIDPrefix() const
 {
     // Script names have no '/'
     return QString::number(getProjectCreationTime(), 16).toStdString() + '/';
+}
+
+bool
+Project::isCacheIDOfProject(const std::string& cacheID) const
+{
+    const std::string prefix = getCacheIDPrefix();
+
+    return cacheID.compare(0, prefix.size(), prefix) == 0;
 }
 
 inline ViewerColorSpaceEnum colorspaceParamIndexToEnum(int index)

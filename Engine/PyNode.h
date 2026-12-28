@@ -499,6 +499,13 @@ public:
                              int version,
                              const QString& pythonModule);
 
+    // The keys of the node's images in the disk and viewer caches, as a project saved them, with the digest of the
+    // values that they are the images of (Node::setCacheKeys()): Python projects call it once the project's nodes are
+    // made, so that reopening the project reuses its cached images, as with a .ntp project (#2004)
+    void setCacheKeys(const QString& cacheID,
+                      unsigned long long knobsAge,
+                      unsigned long long valuesDigest);
+
 private:
 
     // before the input inputNumber changes: records the inputs for an undo group (App.beginUndoGroup())

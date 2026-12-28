@@ -254,6 +254,61 @@ TEST(ReadWriteVersion, ProjectLoadsSavedVersion)
     EXPECT_EQ( kNewestMajor, embeddedMajor( project->getNodeByName(newestWriteName) ) );
 }
 
+// The same for a Python project (#1681): its script creates each Read (Write) node with the version of its decoder
+// (encoder), as the .ntp loader does, and not with the newest one installed, which the value that the script sets
+// later doesn't replace (see above). The script created it with the newest one, and gave the saved version only
+// after: a decoder that the load created again from the node's state got it back, but not one that the Read
+// replaced, e.g. when the newest major doesn't read the file (Natron-Tests' TestImageKRA lost the values of its
+// ReadKrita 2 with Tests/OfxTestPlugin/NatronTestPluginGotoTime.cpp, a ReadKrita 90.0 that reads only its own
+// extension, installed).
+TEST(ReadWriteVersion, PythonProjectLoadsSavedVersion)
+{
+    if ( !versionsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const std::string filename = dir.toStdString() + "image.natrontestversion";
+
+    project->resetProject();
+    NodePtr oldRead = createIONode(PLUGINID_OFX_READCDR, kOldMajor, filename);
+    NodePtr newestRead = createIONode(PLUGINID_OFX_READCDR, -1, filename);
+    NodePtr oldWrite = createIONode(PLUGINID_OFX_WRITEPFM, kOldMajor, filename);
+    NodePtr newestWrite = createIONode(PLUGINID_OFX_WRITEPFM, -1, filename);
+    ASSERT_TRUE(oldRead && newestRead && oldWrite && newestWrite);
+    ASSERT_EQ( kOldMajor, embeddedMajor(oldRead) );
+    ASSERT_EQ( kOldMajor, embeddedMajor(oldWrite) );
+    const std::string oldReadName = oldRead->getScriptName();
+    const std::string newestReadName = newestRead->getScriptName();
+    const std::string oldWriteName = oldWrite->getScriptName();
+    const std::string newestWriteName = newestWrite->getScriptName();
+    oldRead.reset();
+    newestRead.reset();
+    oldWrite.reset();
+    newestWrite.reset();
+    const QString pyName = QString::fromUtf8("ReadWriteVersion.py");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, pyName, &savedPath, eProjectFileFormatPython) );
+    // the node is created with the version of its decoder (encoder)
+    const QString script = QString::fromUtf8( NatronTest::readFile(dir + pyName) );
+    const QString oldVersion = QString::fromUtf8(".IntNodeCreationProperty([%1, 0])").arg(kOldMajor);
+    const QString newestVersion = QString::fromUtf8(".IntNodeCreationProperty([%1, 0])").arg(kNewestMajor);
+    for (const char* name : { kNatronReadNodeParamDecodingPluginVersion, kNatronWriteNodeParamEncodingPluginVersion }) {
+        const QString property = QString::fromUtf8("\"" kCreateNodeArgsPropParamValue "_%1\": " NATRON_ENGINE_PYTHON_MODULE_NAME).arg( QString::fromUtf8(name) );
+        EXPECT_TRUE( script.contains(property + oldVersion) ) << name << "\n" << script.toStdString();
+        EXPECT_TRUE( script.contains(property + newestVersion) ) << name << "\n" << script.toStdString();
+    }
+
+    ASSERT_TRUE( project->loadProject(dir, pyName) );
+    EXPECT_EQ( kOldMajor, embeddedMajor( project->getNodeByName(oldReadName) ) );
+    EXPECT_EQ( kNewestMajor, embeddedMajor( project->getNodeByName(newestReadName) ) );
+    EXPECT_EQ( kOldMajor, embeddedMajor( project->getNodeByName(oldWriteName) ) );
+    EXPECT_EQ( kNewestMajor, embeddedMajor( project->getNodeByName(newestWriteName) ) );
+}
+
 // A project saved by a Natron older than 2.6 has no version parameter: it loads the lowest major of
 // the decoder and encoder, which is the one those versions created (e.g. ReadSVG 3, openfx-arena#224),
 // while a new node still gets the newest.

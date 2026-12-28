@@ -11,9 +11,20 @@
 # every project).
 # Lines that start with "# " are comments.
 
-# The disk-cache keys of the nodes
-#2004 */CacheID
-#2004 */KnobsAge
+# Kept by design: a node whose values after the .py load are not those of the session that saved it gets a new
+# parameters age (Effect.setCacheKeys()). A Read's decoder sets values after a .py load that a .ntp load leaves as saved
+# (the original frame range, the parameters that the decoder adds): the first .py saved from a .ntp gives its Reads
+# new ages, and the .py saved from that session keeps them (ProjectPythonRoundTrip.CacheKeysOfReadsAreKept). The
+# difference paths name the nodes by their script names, not by their plug-ins: this entry matches the Reads by their
+# default names, and a renamed Read fails
+#2004 */{Read*}/KnobsAge
+# Kept by design: Natron 2.1's conversion of these projects from 2.0 saved the Bit Depth of a WriteOIIO node with the
+# option label "16-bit" of WritePNG, which WriteOIIO never had. Every official release (2.1.9, 2.2.8, 2.5.0) loads it
+# at its index, 1, which is 8i, the 8 bits that the 1.0 and 2.0 versions of these projects chose, and so does this one,
+# which keeps "16-bit" as a missing option of the menu (the GUI warns of it). The .py load doesn't keep that missing
+# option and ends at 8i: the values of the session loaded from the .ntp differ from those of the .py load (their
+# digests), and the Write gets a new parameters age. It renders at 8i in both: no value is lost
+#2004 /Project/NodesCollection/{WriteOIIO3}/KnobsAge Spaceship/Spaceship_Natron_2[12]_fixed.ntp
 
 # The Viewer settings and the window layout
 #1937 /ProjectGui/Gui_Layout/*
@@ -24,6 +35,10 @@
 #1937 /ProjectGui/NodesGui/*{Viewer*}/[rgb]
 #1937 /ProjectGui/NodesGui/*{Viewer*}/Width
 #1937 /ProjectGui/NodesGui/*{Viewer*}/Height
+# The keys of the cached images of a Viewer that NatronRenderer keeps without creating it: the .py can't give them to
+# a node that the script doesn't make (Effect.setCacheKeys()), which it would make with the Viewer settings above
+#1937 /Project/NodesCollection/*{Viewer*}/KnobsAge
+#1937 /Project/NodesCollection/*{Viewer*}/CacheID
 # The parameters of a Viewer that NatronRenderer keeps without creating it: the .py doesn't write them
 # (Group.setViewerWithoutGui() sets its inputs and its position only). Natron 1 saved every parameter of a node:
 # the Viewer of Spaceship_Natron.ntp has four, at their defaults

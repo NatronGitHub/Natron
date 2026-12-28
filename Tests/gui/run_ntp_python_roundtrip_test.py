@@ -22,16 +22,19 @@
 Usage: run_ntp_python_roundtrip_test.py /path/to/NatronRenderer [options] [project...]
 
 For each project P (.ntp, text or binary, or .py), NatronRenderer does:
-1. load P and save it as a text .ntp (A): saving after loading normalises it;
-2. load P and save it as Python (P.py, App.saveProjectAsPython());
-3. load P.py and save it as a text .ntp (B);
-4. for a .ntp P saved by Natron 2.5 or older (_saved_before_26()), load A and
-   save it again (A2): the .ntp of Natron 2.6 that step 3 is the Python
+1. load P, save it as a text .ntp (A): saving after loading normalises it, and
+   save it as Python (P.py, App.saveProjectAsPython()), from the same load: a
+   node that a plug-in changes during the load gets a knobs age that is new
+   and unique to the session (ProjectPrivate::restoreFromSerialization()),
+   which the Python project keeps, and which another load wouldn't give;
+2. load P.py and save it as a text .ntp (B);
+3. for a .ntp P saved by Natron 2.5 or older (_saved_before_26()), load A and
+   save it again (A2): the .ntp of Natron 2.6 that step 2 is the Python
    counterpart of.
 Each step loads its project into a project that NatronRenderer has reset
 (App.loadProject() in background mode), so the steps of all the projects (of a
-job, see --jobs) run in two NatronRenderer processes: steps 1 and 2, then
-steps 3 and 4. The built-in projects, which get the test plug-ins of
+job, see --jobs) run in two NatronRenderer processes: step 1, then steps 2
+and 3. The built-in projects, which get the test plug-ins of
 --ofx-path, and the others run in separate processes, each set with its own
 plug-in cache. A step that doesn't end "ok" there (a failure, load errors, a
 crash, a hang at exit, or no step ended for --timeout seconds) runs again
@@ -41,7 +44,10 @@ costs about two --timeout (see _run_jobs()). A project that fails with a step
 that ran in a shared process (a difference between A and B, most often) is
 checked again with each of its steps alone, and that result counts: a state
 that the projects before it left in the process can't fail it (a project that
-passes in a shared process is not checked again).
+passes in a shared process is not checked again). The summary lists the
+projects that passed only alone, with the differences they had in the shared
+process, and counts those with a cache ID or a knobs age among them: the cache
+keys that the projects before it left would have changed its own.
 Text saves are deterministic (the ProjectFileFormat.RoundTrip test), so A and
 B must be the same. A project of Natron 2.5 or older loads as Natron 2.5 loaded
 it: a menu whose saved option its node doesn't have until an input is connected
@@ -58,7 +64,7 @@ issue that tracks the loss (see ntp_python_roundtrip_allowlist.txt).
 A .ntp whose nodes need a missing plug-in is skipped: they are deleted
 (App.loadProject() with eMissingPluginsActionDelete), so it loads with
 errors. A project that doesn't load fails, a Python project with a missing
-plug-in included. A Python project P.py that doesn't load (step 3) is the
+plug-in included. A Python project P.py that doesn't load (step 2) is the
 difference "/(PythonProjectLoad)".
 
 Without a project (or with --builtin): the built-in corpus, which needs no
@@ -117,14 +123,15 @@ TIMEOUT = 600
 DATA_DIR = os.path.join(os.path.dirname(natronrunner.HERE), "data")
 PYPLUGS_DIR = os.path.join(DATA_DIR, "pyplugs")
 DEFAULT_ALLOWLIST = os.path.join(natronrunner.HERE, "ntp_python_roundtrip_allowlist.txt")
-# The difference of a project whose Python project doesn't load (step 3)
+# The difference of a project whose Python project doesn't load (step 2)
 LOAD_FAILURE_PATH = "/(PythonProjectLoad)"
 # The exit status of SAVE when the project loaded with errors
 LOAD_ERRORS = 3
 
-# For each step of the JSON list in RT_JOBS, [source, output, format], loads source and saves it to output, as a text
-# .ntp or as Python (format). Each step prints its result between JOB_BEGIN and JOB_END lines, whose status is 0
-# (saved), LOAD_ERRORS or 1 (an exception). Everything is local to run_jobs(): a Python project runs in this namespace.
+# For each step of the JSON list in RT_JOBS, [source, output, format, python_output], loads source and saves it to
+# output, as a text .ntp or as Python (format), and then, if python_output isn't null, as Python to python_output.
+# Each step prints its result between JOB_BEGIN and JOB_END lines, whose status is 0 (saved), LOAD_ERRORS or 1 (an
+# exception). Everything is local to run_jobs(): a Python project runs in this namespace.
 JOB_BEGIN = "ROUNDTRIP-JOB-BEGIN"
 JOB_END = "ROUNDTRIP-JOB-END"
 SAVE = r'''
@@ -139,7 +146,7 @@ def run_jobs():
 
     with open(os.environ["RT_JOBS"], encoding="utf-8") as f:
         jobs = json.load(f)
-    for index, (source, output, fmt) in enumerate(jobs):
+    for index, (source, output, fmt, python_output) in enumerate(jobs):
         print("%s %%d" %% index)
         sys.stdout.flush()
         status = 1
@@ -160,6 +167,8 @@ def run_jobs():
                         output, NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatText)
                 if not saved:
                     raise RuntimeError("could not save " + output)
+                if python_output and not project.saveProjectAsPython(python_output):
+                    raise RuntimeError("could not save " + python_output)
                 status = 0
         except Exception:  # pylint: disable=broad-except
             traceback.print_exc()
@@ -416,9 +425,10 @@ def _summary(element):
     return " (values %s)" % ", ".join(repr(v) for v in values[:8]) if values else ""
 
 
-def _job_status(status, output):
-    """The result of a step whose end SAVE reported: "ok", "load errors" or a failure message."""
-    if status == 0 and os.path.isfile(output):
+def _job_status(status, job):
+    """The result of a step (job) whose end SAVE reported: "ok", "load errors" or a failure message."""
+    _, output, _, python_output = job
+    if status == 0 and os.path.isfile(output) and (not python_output or os.path.isfile(python_output)):
         return "ok"
     if status == LOAD_ERRORS:
         return "load errors"
@@ -434,7 +444,7 @@ def _parse_jobs(log, jobs):
         if len(words) == 2 and words[0] == JOB_BEGIN:
             current, lines = int(words[1]), []
         elif len(words) == 3 and words[0] == JOB_END and current == int(words[1]):
-            results[current] = (_job_status(int(words[2]), jobs[current][1]), "\n".join(lines), False)
+            results[current] = (_job_status(int(words[2]), jobs[current]), "\n".join(lines), False)
             current = None
         elif current is not None:
             lines.append(line)
@@ -442,7 +452,7 @@ def _parse_jobs(log, jobs):
 
 
 def _run_jobs(renderer, env, script, jobs, jobs_file, timeout):
-    """Runs the steps of jobs ([(source, output, format)]) in one NatronRenderer process, see SAVE.
+    """Runs the steps of jobs ([(source, output, format, python_output)]) in one NatronRenderer process, see SAVE.
 
     The process is stopped when no step has ended for timeout seconds: the step that was running then runs alone, the
     steps after it run in a new process, in the same way, and if the step timed out alone too, those that load the same
@@ -528,7 +538,7 @@ class Check:
     file_a2: str
     file_b: str
     python_file: str
-    # P is a .ntp of Natron 2.5 or older: step 4 reloads A
+    # P is a .ntp of Natron 2.5 or older: step 3 reloads A
     reloads_a: bool
 
     @classmethod
@@ -544,13 +554,13 @@ class Check:
                    not natronrunner.is_python_project(project) and _saved_before_26(project))
 
     def first_steps(self):
-        """Steps 1 and 2, [(source, output, format)]: they read P."""
-        return [(self.project, self.file_a, "text"), (self.project, self.python_file, "python")]
+        """Step 1, [(source, output, format, python_output)]: it reads P, and saves A and P.py from the same load."""
+        return [(self.project, self.file_a, "text", self.python_file)]
 
     def last_steps(self):
-        """Steps 3 and 4: they read what steps 1 and 2 saved."""
-        steps = [(self.python_file, self.file_b, "text")]
-        return steps + [(self.file_a, self.file_a2, "text")] if self.reloads_a else steps
+        """Steps 2 and 3: they read what step 1 saved."""
+        steps = [(self.python_file, self.file_b, "text", None)]
+        return steps + [(self.file_a, self.file_a2, "text", None)] if self.reloads_a else steps
 
 
 def check_project(check, results, allowlist, keep):
@@ -558,29 +568,30 @@ def check_project(check, results, allowlist, keep):
 
     Args:
       check: the Check of the project.
-      results: [(source, output, format, status, log)] of its steps, in order: status is "ok", "load errors" or a
-        failure message (see _run_jobs()); the steps after a step that ends the check are not read.
+      results: [(source, output, format, python_output, status, log)] of its steps, in order: status is "ok", "load
+        errors" or a failure message (see _run_jobs()); the steps after a step that ends the check are not read.
       allowlist: the Allowlist.
       keep: the folder where A, B, A2 and P.py are copied if they differ, or None.
 
     Returns:
-      (result, report): result is "pass", "fail" or "skip".
+      (result, report, failed): result is "pass", "fail" or "skip", and failed the (path, description) of the
+      differences that failed it.
     """
     label = check.label
     lines = ["*** %s" % label]
     file_a, file_a2, file_b, python_file = check.file_a, check.file_a2, check.file_b, check.python_file
     try:
         differences = None
-        for source, _, fmt, status, log in results:
+        for source, _, fmt, _, status, log in results:
             if status != "ok":
                 lines.append(log)
                 if status == "load errors" and source == check.project:
                     lines.append("SKIP: %s loads with errors" % label)
-                    return "skip", lines
+                    return "skip", lines, []
                 if source != python_file:
                     lines.append("FAIL: %s: loading %s and saving it as %s: %s"
                                  % (label, os.path.basename(source), fmt, status))
-                    return "fail", lines
+                    return "fail", lines, []
                 # the Python project doesn't load: a loss, which the allowlist may have
                 differences = [(LOAD_FAILURE_PATH, "the Python project didn't load: %s" % status)]
         restored_as_26 = set()
@@ -594,8 +605,8 @@ def check_project(check, results, allowlist, keep):
                         path for path, _ in compare(ET.parse(file_a2).getroot(), root_b)}
         except ET.ParseError as e:
             lines.append("FAIL: %s: %s" % (label, e))
-            return "fail", lines
-        failed = False
+            return "fail", lines, []
+        failed = []
         for path, description in differences:
             issue = allowlist.issue(label, path)
             if path in restored_as_26:
@@ -604,7 +615,7 @@ def check_project(check, results, allowlist, keep):
                 lines.append("  allowed (%s): %s: %s" % (issue, path, description))
             else:
                 lines.append("  %s: %s" % (path, description))
-                failed = True
+                failed.append((path, description))
         if failed and keep:
             keep_dir = os.path.join(keep, re.sub(r"[^\w.-]", "_", label))
             os.makedirs(keep_dir, exist_ok=True)
@@ -612,37 +623,40 @@ def check_project(check, results, allowlist, keep):
                 if os.path.exists(f):
                     shutil.copy(f, keep_dir)
         lines.append("%s: %s" % ("FAIL" if failed else "PASS", label))
-        return ("fail" if failed else "pass"), lines
+        return ("fail" if failed else "pass"), lines, failed
     finally:
         if check.next_to_project and os.path.exists(python_file):
             os.remove(python_file)
 
 
 def check_projects(checks, renderer, env, script, jobs_file, timeout, allowlist, keep):
-    """Runs the steps of checks (Check) in two NatronRenderer processes, steps 1 and 2, then 3 and 4.
+    """Runs the steps of checks (Check) in two NatronRenderer processes, step 1, then steps 2 and 3.
 
     A project that fails with a step that ran in a shared process (on a difference between its files, most often) is
     checked again with each of its steps alone, and that result counts: a state that an earlier project or step left
     in the process can't fail it. A project that passes in a shared process is not checked again.
 
     Returns:
-      [(result, report)] for each check, see check_project().
+      [(result, report, shared)] for each check, see check_project(): shared is, for a project that passed only
+      alone, the (path, description) of the differences that failed it in the shared process, else [].
     """
     def run(steps):
         return _run_jobs(renderer, env, script, steps, jobs_file, timeout)
 
     def results_of(check, first, last):
-        """[(source, output, format, status, log)] of the steps of check, and True if one ran in a shared process."""
+        """[(source, output, format, python_output, status, log)] of the steps of check, and True if one ran in a shared
+        process."""
         steps = check.first_steps() + (check.last_steps() if last is not None else [])
         results = first + (last or [])
         return [step + result[:2] for step, result in zip(steps, results)], not all(r[2] for r in results)
 
     def going_on(first):
-        # steps 3 and 4 only if steps 1 and 2 saved their files: else the check ends there
+        # steps 2 and 3 only if step 1 saved its files: else the check ends there
         return all(status == "ok" for status, _, _ in first)
 
     first = run([step for c in checks for step in c.first_steps()])
-    first = [first[2 * i:2 * i + 2] for i in range(len(checks))]
+    counts = [len(c.first_steps()) for c in checks]
+    first = [first[sum(counts[:i]):sum(counts[:i + 1])] for i in range(len(checks))]
     on = [i for i in range(len(checks)) if going_on(first[i])]
     last = run([step for i in on for step in checks[i].last_steps()])
     reports = []
@@ -653,17 +667,20 @@ def check_projects(checks, renderer, env, script, jobs_file, timeout, allowlist,
             check_last, last = last[:count], last[count:]
         results, shared = results_of(check, first[i], check_last)
         # files are kept only from the check that counts
-        result, report = check_project(check, results, allowlist, None if shared else keep)
+        result, report, failed = check_project(check, results, allowlist, None if shared else keep)
+        shared_failed = []
         if result == "fail" and shared:
+            shared_failed = failed
             alone_first = [r for step in check.first_steps() for r in run([step])]
             alone_last = [r for step in check.last_steps() for r in run([step])] if going_on(alone_first) else None
-            result, report = check_project(check, results_of(check, alone_first, alone_last)[0], allowlist, keep)
+            result, report, _ = check_project(check, results_of(check, alone_first, alone_last)[0], allowlist, keep)
             report.insert(1, "  checked again with each step alone, after it failed in a shared process:"
                              " this result counts")
             if result != "fail":
                 report.append("  (it failed in a shared process: a state that an earlier project or step left"
                               " there changed its files)")
-        reports.append((result, report))
+                report += ["  in the shared process: %s: %s" % difference for difference in shared_failed]
+        reports.append((result, report, shared_failed if result != "fail" else []))
     return reports
 
 
@@ -766,12 +783,20 @@ def main(argv):
         with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
             reports = list(pool.map(run_job, range(jobs)))
         results = {"pass": [], "fail": [], "skip": []}
+        alone = []  # the projects that passed only alone: (label, the paths that failed them in a shared process)
         for index, check in enumerate(checks):
-            result, lines = reports[index % jobs][index]
+            result, lines, shared_failed = reports[index % jobs][index]
             print("\n".join(lines))
             sys.stdout.flush()
             results[result].append(check.label)
+            if shared_failed:
+                alone.append((check.label, [path for path, _ in shared_failed]))
         print("\n*** %d passed, %d failed, %d skipped" % tuple(len(results[r]) for r in ("pass", "fail", "skip")))
+        keys = [label for label, paths in alone if any(p.endswith(("/CacheID", "/KnobsAge")) for p in paths)]
+        print("%d passed only alone, after a difference in a shared process; %d of them on a cache ID or a knobs age%s"
+              % (len(alone), len(keys), ":" if alone else ""))
+        for label, paths in alone:
+            print("  %s%s: %s" % ("CACHE KEYS " if label in keys else "", label, ", ".join(paths)))
         for result in ("fail", "skip"):
             for label in results[result]:
                 print("%s: %s" % (result.upper(), label))

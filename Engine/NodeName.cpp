@@ -27,6 +27,7 @@
 
 #include <QThread>
 
+#include <algorithm>
 #include <set>
 #include <sstream>
 
@@ -86,16 +87,6 @@ availableScriptName(const NodeCollection& group,
     });
 }
 
-// True if the cache ID was given by the project (see Project::getCacheIDPrefix())
-static bool
-isCacheIDOfProject(const std::string& cacheID,
-                   const AppInstancePtr& app)
-{
-    const std::string prefix = app ? app->getProject()->getCacheIDPrefix() : std::string();
-
-    return cacheID.compare(0, prefix.size(), prefix) == 0;
-}
-
 void
 Node::initNodeScriptName(const NodeSerialization* serialization, const QString& fixedName)
 {
@@ -126,7 +117,8 @@ Node::initNodeScriptName(const NodeSerialization* serialization, const QString& 
         // gives the node another one. So does a cache ID that another project gave (pasted from another project), or
         // that has no project prefix (saved by Natron 2.5, whose disk caches 2.6 does not restore, #2173).
         const std::string& serializedCacheID = serialization->getCacheID();
-        if ( group && !serializedCacheID.empty() && isCacheIDOfProject( serializedCacheID, getApp() ) &&
+        const AppInstancePtr app = getApp();
+        if ( group && !serializedCacheID.empty() && ( !app || app->getProject()->isCacheIDOfProject(serializedCacheID) ) &&
              appPTR->reserveCacheID(serializedCacheID) ) {
             QMutexLocker k(&_imp->nameMutex);
             assert(!_imp->cacheIDReserved);
@@ -307,6 +299,67 @@ insertDependenciesRecursive(Node* node,
             insertDependenciesRecursive(it->get(), dependencies);
         }
     }
+}
+
+// Appends to nodes the active nodes that hold a listener of knob that listens (an expression or a link that reads
+// it), once each: not a stale entry, nor a node that the undo stack keeps. Each parameter's listeners on their own:
+// a merged map would keep only one entry per listener, which may be one that doesn't listen. The nodes that are not
+// part of the project (the internal nodes of a node) stay in, so that a walk over the readers of the readers goes
+// through them; they have no saved keys, and the Python project load renews only nodes that have them
+static void
+appendNodesListening(const KnobIPtr& knob,
+                     NodesList* nodes)
+{
+    KnobI::ListenerDimsMap listeners;
+    knob->getListeners(listeners);
+    for (KnobI::ListenerDimsMap::const_iterator it = listeners.begin(); it != listeners.end(); ++it) {
+        const KnobIPtr listener = it->first.lock();
+        const EffectInstance* holder = listener ? dynamic_cast<const EffectInstance*>( listener->getHolder() ) : NULL;
+        const NodePtr node = holder ? holder->getNode() : NodePtr();
+        if ( !node || !node->isActivated() ) {
+            continue;
+        }
+        const bool listening = std::any_of( it->second.begin(), it->second.end(), [](const KnobI::ListenerDim & d) { return d.isListening; } );
+        if ( listening && ( std::find(nodes->begin(), nodes->end(), node) == nodes->end() ) ) {
+            nodes->push_back(node);
+        }
+    }
+}
+
+// The same for the parameters of node and of the nodes inside it
+static void
+appendNodesReadingKnobsRecursive(Node* node,
+                                 NodesList* nodes)
+{
+    for (const KnobIPtr& knob : node->getKnobs()) {
+        appendNodesListening(knob, nodes);
+    }
+    NodeGroup* group = node->isEffectGroup();
+    if (group) {
+        for (const NodePtr& child : group->getNodes()) {
+            appendNodesReadingKnobsRecursive(child.get(), nodes);
+        }
+    }
+}
+
+NodesList
+Node::getNodesReadingKnobs()
+{
+    NodesList nodes;
+    appendNodesReadingKnobsRecursive(this, &nodes);
+
+    return nodes;
+}
+
+NodesList
+Node::getNodesReadingKnobs(const KnobsVec& knobs)
+{
+    NodesList nodes;
+    for (const KnobIPtr& knob : knobs) {
+        appendNodesListening(knob, &nodes);
+    }
+
+    return nodes;
 }
 
 // Recompiles the expressions of the knobs of node and of the nodes inside it, except those of
@@ -507,6 +560,13 @@ Node::setNameInternal(const std::string& name,
                 }
             }
         }
+    }
+
+    if ( _imp->nodeCreated && !oldName.empty() ) {
+        // The script name is in the hash (computeHashInternal()): a renamed node kept the hash of its old name until
+        // another change, and got another one when its project was loaded, which then didn't find the images that the
+        // disk cache and the viewer cache kept for it (#2004)
+        computeHash();
     }
 
     QString qnewName = QString::fromUtf8( newName.c_str() );

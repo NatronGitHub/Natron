@@ -1231,6 +1231,44 @@ public:
 
     U64 getKnobsAge() const;
 
+    /**
+     * @brief Gives this node the keys of its images in the caches that a project saved (its cache ID and its knobs
+     * age), so that reopening the project reuses them, as Node::load() does for a .ntp (Effect.setCacheKeys(), which
+     * a Python project calls once its nodes are made, #2004). The knobs age is given only if valuesDigest is the
+     * digest of the values that the node has (getCacheKeysValuesDigest()): a node whose values are not the saved ones
+     * (a script edited by hand, a plug-in that changed them) keeps its own age, so that it doesn't get the images of
+     * the saved values. The cache ID is kept if another node has the given one (see initNodeScriptName()). While the
+     * script of a Python project runs, the project sets them at the end of the load instead
+     * (Project::noteCacheKeysOfPythonProject()). Main thread only.
+     **/
+    void setCacheKeys(const std::string& cacheID, U64 knobsAge, U64 valuesDigest);
+
+    /**
+     * @brief A digest of the values of the node, as a Python project writes them (exportAllNodeKnobs()), without the
+     * state of its parameters (visible, enabled), which it saves with the knobs age of the node (see setCacheKeys()).
+     * Main thread only.
+     **/
+    U64 getCacheKeysValuesDigest();
+
+    /**
+     * @brief The active nodes (internal nodes included) with a parameter that reads a parameter of this node, or of a
+     * node inside it, by an expression or a link (KnobI::getListeners()): their images depend on its values, although
+     * they may not be downstream of it.
+     **/
+    NodesList getNodesReadingKnobs();
+
+    /// The same for the given parameters (those of the project, for example), without the nodes inside it
+    static NodesList getNodesReadingKnobs(const KnobsVec& knobs);
+
+    /**
+     * @brief The two steps of the end of a Python project load that give the nodes the cache IDs that the script asked
+     * for: first every node gives its ID back, then each one takes the one it asked for, so that the ID that a node
+     * got when it was made, e.g. "Group1" for a Group renamed later, doesn't keep another node of the project from
+     * getting its own ID. A node whose ID another node of this process holds gets the one it had, or another one.
+     **/
+    void releaseCacheIDForPythonProject();
+    void reserveCacheIDForPythonProject(const std::string& cacheID);
+
     void onAllKnobsSlaved(bool isSlave, KnobHolder* master);
 
     void onKnobSlaved(const KnobIPtr& slave, const KnobIPtr& master, int dimension, bool isSlave);

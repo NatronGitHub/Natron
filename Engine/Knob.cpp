@@ -7076,6 +7076,22 @@ KnobHelper::getAliasMaster()  const
     return _imp->slaveForAlias;
 }
 
+KnobIPtr
+KnobHelper::getAliasedKnob() const
+{
+    KnobI::ListenerDimsMap listeners;
+
+    getListeners(listeners);
+    for (KnobI::ListenerDimsMap::const_iterator it = listeners.begin(); it != listeners.end(); ++it) {
+        KnobIPtr listener = it->first.lock();
+        if ( listener && (listener->getAliasMaster().get() == this) ) {
+            return listener;
+        }
+    }
+
+    return KnobIPtr();
+}
+
 void
 KnobHelper::getAllExpressionDependenciesRecursive(std::set<NodePtr>& nodes) const
 {

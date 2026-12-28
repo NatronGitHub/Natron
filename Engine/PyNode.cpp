@@ -2100,5 +2100,21 @@ Effect::setSavedGroupPyPlug(const QString& pluginID,
     app->setSavedGroupPyPlug( node, pythonModule.toStdString(), pluginID.toStdString(), static_cast<unsigned int>(version) );
 }
 
+void
+Effect::setCacheKeys(const QString& cacheID,
+                     unsigned long long knobsAge,
+                     unsigned long long valuesDigest)
+{
+    // the renders read the hashes (#2515)
+    if ( raiseIfNotMainThread("Effect.setCacheKeys()") ) {
+        return;
+    }
+    NodePtr node = getInternalNode();
+    if ( raiseIfNodeDeleted( node.get() ) ) {
+        return;
+    }
+    node->setCacheKeys( cacheID.toStdString(), static_cast<U64>(knobsAge), static_cast<U64>(valuesDigest) );
+}
+
 NATRON_PYTHON_NAMESPACE_EXIT
 NATRON_NAMESPACE_EXIT

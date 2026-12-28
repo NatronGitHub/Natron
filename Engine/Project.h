@@ -211,6 +211,37 @@ public:
                                           int askedVersion);
 
     /**
+     * @brief While the script of a Python project runs: it restored the cache ID and the knobs age of node, with the
+     * digest of its saved values (Node::setCacheKeys()). The load sets them at its end, after the work that follows
+     * the script (the decoders of the Reads, the encoders of the Writes, ...), which changes the ages, so that the
+     * nodes whose values are the saved ones get the hashes they had when the project was saved, and all the IDs at
+     * once (see Node::releaseCacheIDForPythonProject()) (#2004).
+     **/
+    void noteCacheKeysOfPythonProject(const NodePtr& node,
+                                      const std::string& cacheID,
+                                      U64 knobsAge,
+                                      U64 valuesDigest);
+
+    /**
+     * @brief A digest of the values of the project parameters that the nodes read by expressions or links (the frame
+     * range, the format, ...), as a Python project writes them: a node that reads one of them is not downstream of
+     * anything, and its hash doesn't include them (see Node::getCacheKeysValuesDigest()). Main thread only.
+     **/
+    U64 getCacheKeysSettingsDigest() const;
+
+    /**
+     * @brief The digest of getCacheKeysSettingsDigest() that a project saved (App.setProjectSettingsDigest()): if the
+     * project settings differ, the nodes that read them get new knobs ages, as a change of a setting gives them in a
+     * session. While a Python project loads, at the end of the load, with the other keys
+     * (noteCacheKeysOfPythonProject()); else at once. Main thread only (#2004).
+     **/
+    void setCacheKeysSettingsDigest(U64 settingsDigest);
+
+    /// The active nodes (internal nodes included) with a parameter that reads a project parameter, by an expression or
+    /// a link
+    NodesList getNodesReadingKnobs() const;
+
+    /**
      * @brief Whether a project saved by Natron 2.5 or earlier (or by an unknown version) is loading: the items and
      * nodes made during that load keep the render of Natron 2.5 (#2393, #2394, #2398, #2416, #2418).
      **/
@@ -511,6 +542,13 @@ public:
 
     void unlock() const;
 
+    /**
+     * @brief Sets the creation time that a project saved, in ms since the epoch, which the hashes of the nodes, the keys
+     * of their cached images, include (App.setProjectCreationTime(), which a Python project calls, as a .ntp load
+     * sets it, #2004). Gives every node a new knobs age, hence a new hash. Main thread only.
+     **/
+    void setProjectCreationTime(qint64 msecsSinceEpoch);
+
     qint64 getProjectCreationTime() const;
 
     /**
@@ -520,6 +558,9 @@ public:
      * the same name in the other one (#2173).
      **/
     std::string getCacheIDPrefix() const;
+
+    /// True if the cache ID starts with getCacheIDPrefix(): this project gave it
+    bool isCacheIDOfProject(const std::string& cacheID) const;
 
 
     /**
@@ -880,6 +921,8 @@ private:
     // Loads a project saved in eProjectFileFormatPython (see loadProjectImpl()): the PyPlug nodes that its script asked
     // for with a version that is not installed
     std::list<PyPlugVersionNode> loadPythonProjectInternal(const QString & path, const QString & name) WARN_UNUSED_RETURN;
+    // the cache keys that the script of a Python project restored (noteCacheKeysOfPythonProject())
+    void restoreCacheKeysOfPythonProject();
 
     // The end of both loads: takes the project lock (a lock file), unless an auto-save was loaded, and processes the
     // pending events, while an .ntp project still counts as loading (isLoadingProject()). The afterProjectLoad callback

@@ -53,8 +53,9 @@ NatronRenderer keeps the GUI data of a .ntp project (node positions, sizes
 and colours, Viewers, viewer settings, window layout) and saves them back, and
 a Python project keeps the positions, sizes and colours of its nodes and its
 Viewers, with their names, positions and inputs (the Python format has no
-viewer settings or window layout). NatronRenderer has no Viewers, but keeps
-those that a Python project creates, as those of a .ntp project.
+viewer settings or window layout: converting a .ntp project that has them to
+Python prints that they are not kept). NatronRenderer has no Viewers, but
+keeps those that a Python project creates, as those of a .ntp project.
 """
 
 import os

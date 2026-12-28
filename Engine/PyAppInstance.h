@@ -375,6 +375,15 @@ public:
     // See Project::fileLoadedWithErrors() and App.rst.
     bool projectLoadedWithErrors() const;
 
+    // The creation time of the project, in ms since the epoch, which a Python project sets as a .ntp load does: the
+    // keys of the cached images of its nodes include it (see Project::setProjectCreationTime(), #2004)
+    long long getProjectCreationTime() const;
+    void setProjectCreationTime(long long msecsSinceEpoch);
+
+    // The digest of the project settings that the nodes read, with which a Python project gives new ages to the nodes
+    // that read a setting that is not the saved one (see Project::setCacheKeysSettingsDigest(), #2004)
+    void setProjectSettingsDigest(unsigned long long settingsDigest);
+
     // Without missingPlugins: as the --missing-plugins option of the command line says (the load fails without it)
     // in background mode; with a GUI, the user is asked. See Project::loadProject().
     App* loadProject(const QString& filename);

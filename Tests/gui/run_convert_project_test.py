@@ -43,7 +43,10 @@ colours, and a Viewer), keep their GUI data in text -> binary -> text, and
 keep the positions, sizes and colours of their nodes in conversions to and
 from the Python format. The .ntp ones converted to Python keep the Viewer
 (#2007), also one saved with the plug-in ID of Natron 0.9, and the Python
-projects keep it when they are converted back (#2241).
+projects keep it when they are converted back (#2241). A conversion to Python
+of a project that has a window layout or viewer settings says that they are
+not kept (#1937); one of a project that has none (saved from a Python project)
+doesn't.
 A copy with a node whose plug-in is missing (.ntp or .py) is not converted
 (exit status 1, no output file). The other load errors are tested by
 run_project_load_info_test.py.
@@ -66,6 +69,9 @@ BINARY_MAGIC = b"\x01\x16serialization::archive"
 PROMPT_STDIN = 'import sys; sys.stdout.write("PROMPT STARTED\\n")\n'
 PROMPT_MARKER = "PROMPT STARTED"
 TIMEOUT = 60  # seconds, for each run of NatronRenderer (about 2 s here)
+# printed when a project that has a window layout or viewer settings is saved as Python (#1937)
+DROPPED_GUI_DATA_TEXT = ("the Python project format doesn't keep the window layout and the "
+                         "viewer settings")
 
 # Loads NATRON_DUMP_INPUT and writes a description of its nodes and
 # parameters to NATRON_DUMP_OUTPUT (JSON).
@@ -374,11 +380,15 @@ class ConvertProjectTest:
         self.check(has_viewer == expected, "%s: %s %s a Viewer" % (
             what, path, "has no" if expected else "has"))
 
-    def convert_gui_project(self, src, dst, to, what):
+    def convert_gui_project(self, src, dst, to, what, drops_gui_data=False):
         """Converts src, which has GUI data, to dst; checks dst.
 
         dst must have the node positions, sizes and colours of src (the
         callers check its Viewer, see check_viewer()).
+
+        Args:
+            drops_gui_data: Whether the conversion must say that dst lacks
+                the window layout and the viewer settings of src (#1937).
 
         Returns:
             True if dst was converted.
@@ -386,6 +396,10 @@ class ConvertProjectTest:
         result = self.runner.convert(src, dst, to)
         if not self.check_converted(result, dst, to, what):
             return False
+        self.check((DROPPED_GUI_DATA_TEXT in result[1]) == drops_gui_data,
+                   "%s: %r is %sin the output" % (
+                       what, DROPPED_GUI_DATA_TEXT,
+                       "not " if drops_gui_data else ""))
         self.check_gui_data(dst, what)
         return True
 
@@ -408,11 +422,11 @@ class ConvertProjectTest:
         # a .ntp project, text or binary, keeps its Viewer in Python (#2007)
         dst = self.path("gui.bin.py")
         if self.convert_gui_project(binary, dst, "python",
-                                    "GUI binary -> python"):
+                                    "GUI binary -> python", True):
             self.check_viewer(dst, True, "GUI binary -> python")
         python = self.path("gui.py")
         if self.convert_gui_project(ntp, python, "python",
-                                    "GUI .ntp -> python"):
+                                    "GUI .ntp -> python", True):
             self.check_viewer(python, True, "GUI .ntp -> python")
             # which NatronRenderer keeps when it loads it (#2241)
             back = self.path("gui.py.ntp")
@@ -437,7 +451,7 @@ class ConvertProjectTest:
             f.write(old_id)
         python = self.path("gui09.py")
         if self.convert_gui_project(old, python, "python", "GUI .ntp with "
-                                    "the 0.9 Viewer ID -> python"):
+                                    "the 0.9 Viewer ID -> python", True):
             self.check_viewer(python, True, "GUI .ntp with the 0.9 Viewer "
                               "ID -> python")
             dst = self.path("gui09.py.ntp")

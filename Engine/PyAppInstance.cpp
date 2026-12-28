@@ -556,6 +556,32 @@ App::projectLoadedWithErrors() const
     return getInternalApp()->getProject()->fileLoadedWithErrors();
 }
 
+long long
+App::getProjectCreationTime() const
+{
+    return getInternalApp()->getProject()->getProjectCreationTime();
+}
+
+void
+App::setProjectCreationTime(long long msecsSinceEpoch)
+{
+    // the renders read the hashes (#2515)
+    if ( raiseIfNotMainThread("App.setProjectCreationTime()") ) {
+        return;
+    }
+    getInternalApp()->getProject()->setProjectCreationTime(msecsSinceEpoch);
+}
+
+void
+App::setProjectSettingsDigest(unsigned long long settingsDigest)
+{
+    // the renders read the hashes (#2515)
+    if ( raiseIfNotMainThread("App.setProjectSettingsDigest()") ) {
+        return;
+    }
+    getInternalApp()->getProject()->setCacheKeysSettingsDigest( static_cast<U64>(settingsDigest) );
+}
+
 // The project, undo/redo and wait functions work with the GUI, on the main thread, and the project functions free
 // the nodes that other threads may be rendering: raises RuntimeError otherwise (e.g. from a render callback, #2495).
 static bool

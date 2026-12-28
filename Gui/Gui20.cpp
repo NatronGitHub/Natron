@@ -31,10 +31,13 @@
 #include <cstdlib> // atoi
 #include <map>
 #include <vector>
+#include <iostream>
 #include <list>
+#include <optional>
 #include <utility>
 #include <stdexcept>
 
+#include <QDateTime>
 #include <QThread>
 #include <QTextStream>
 #include <QSettings>
@@ -163,6 +166,7 @@ class SaveWaitCursor
 public:
     SaveWaitCursor()
     {
+        assert( QThread::currentThread() == qApp->thread() );
         QApplication::setOverrideCursor(Qt::WaitCursor);
     }
 
@@ -190,10 +194,16 @@ withProjectFileExtension(const QString& fileName,
     return fileName.left(fileName.size() - suffix.size()) + wanted;
 }
 
-// fileName first in the recent files menus
+// fileName first in the recent files menus. From another thread (App.saveProject() in a render callback), later on the
+// main thread, which has the menus.
 void
 updateRecentFiles(const QString & filename)
 {
+    if ( QThread::currentThread() != qApp->thread() ) {
+        QMetaObject::invokeMethod(qApp, [filename]() { updateRecentFiles(filename); }, Qt::QueuedConnection);
+
+        return;
+    }
     QSettings settings;
     QStringList recentFiles = settings.value( QString::fromUtf8("recentFileList") ).toStringList();
     // one entry per file, whatever the spelling of its path (isSameRecentFile())
@@ -1293,7 +1303,13 @@ Gui::openProjectInternal(const std::string & absoluteFileName,
 bool
 Gui::saveProject(ProjectFileFormatEnum format)
 {
-    KnobSpinBox::endKeptEdits(0); // a parameter's edit kept in an inactive window is saved
+    // From another thread (App.saveProject() in a render callback, a Python thread), the same save, without what only
+    // the main thread may do: the kept edits of the fields and the wait cursor; the recent files are updated later, on
+    // the main thread (updateRecentFiles()), and the lock question waits for it (Gui::questionDialog()).
+    const bool isMainThread = ( QThread::currentThread() == qApp->thread() );
+    if (isMainThread) {
+        KnobSpinBox::endKeptEdits(0); // a parameter's edit kept in an inactive window is saved
+    }
     ProjectPtr project = getApp()->getProject();
 
     if ( project->hasProjectBeenSavedByUser() ) {
@@ -1306,7 +1322,10 @@ Gui::saveProject(ProjectFileFormatEnum format)
 
         bool ret;
         {
-            SaveWaitCursor waitCursor;
+            std::optional<SaveWaitCursor> waitCursor;
+            if (isMainThread) {
+                waitCursor.emplace();
+            }
             ret = project->saveProject(projectPath, projectFilename, 0, format);
         }
 
@@ -1335,7 +1354,11 @@ bool
 Gui::saveProjectAs(const std::string& filename,
                    ProjectFileFormatEnum format)
 {
-    KnobSpinBox::endKeptEdits(0); // a parameter's edit kept in an inactive window is saved
+    // from another thread, as Gui::saveProject()
+    const bool isMainThread = ( QThread::currentThread() == qApp->thread() );
+    if (isMainThread) {
+        KnobSpinBox::endKeptEdits(0); // a parameter's edit kept in an inactive window is saved
+    }
     std::string fileCopy = filename;
     ProjectPtr project = getApp()->getProject();
     const QString fileName = QString::fromUtf8( fileCopy.c_str() );
@@ -1357,11 +1380,20 @@ Gui::saveProjectAs(const std::string& filename,
     if ( !_imp->checkProjectLockAndWarn( QString::fromUtf8( path.c_str() ), QString::fromUtf8( fileCopy.c_str() ) ) ) {
         return false;
     }
-    _imp->_lastSaveProjectOpenedDir = QString::fromUtf8( path.c_str() );
+    const QString lastDir = QString::fromUtf8( path.c_str() );
+    if (isMainThread) {
+        _imp->_lastSaveProjectOpenedDir = lastDir;
+    } else {
+        // read by the dialogs of the main thread
+        QMetaObject::invokeMethod(this, [this, lastDir]() { _imp->_lastSaveProjectOpenedDir = lastDir; }, Qt::QueuedConnection);
+    }
 
     bool ret;
     {
-        SaveWaitCursor waitCursor;
+        std::optional<SaveWaitCursor> waitCursor;
+        if (isMainThread) {
+            waitCursor.emplace();
+        }
         // the format becomes the format of the project if the save succeeds
         ret = project->saveProject(QString::fromUtf8( path.c_str() ), QString::fromUtf8( fileCopy.c_str() ), 0, format);
     }
@@ -1377,6 +1409,15 @@ Gui::saveProjectAs(const std::string& filename,
 bool
 Gui::saveProjectAs(ProjectFileFormatEnum defaultFormat)
 {
+    if ( QThread::currentThread() != qApp->thread() ) {
+        // App.saveProject() of a project that has no file yet, from another thread: no dialog there, nothing saved
+        const QString message = tr("The project has no file yet: from another thread than the main thread, it is saved only "
+                                   "with a file name (App.saveProjectAs()).");
+        std::cerr << "ERROR: " << tr("Save").toStdString() << ": " << message.toStdString() << std::endl;
+        appPTR->writeToErrorLog_mt_safe( tr("Save"), QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/ );
+
+        return false;
+    }
     std::vector<std::string> filter;
     ProjectPtr project = getApp()->getProject();
     if (defaultFormat == eProjectFileFormatNone) {
