@@ -15,6 +15,7 @@ mingw-w64-boost
 mingw-w64-openjpeg2
 mingw-w64-libsndfile
 mingw-w64-librsvg
+mingw-w64-poppler
 mingw-w64-libraw-gpl3
 mingw-w64-libraw-lgpl
 mingw-w64-openimageio

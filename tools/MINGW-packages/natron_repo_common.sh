@@ -102,6 +102,7 @@ natron_boost
 openjpeg2
 libsndfile
 librsvg
+poppler
 "
 # Overrides whose fix must not be lost: if MSYS2's package is not older than
 # Natron's, natron_repo_install_overrides fails instead of keeping MSYS2's, until
@@ -115,6 +116,8 @@ librsvg
 # would drop them.
 # librsvg: built from Natron's archive of its Rust crates, which are part of the DLL's source and
 # are not in MSYS2's source package; rebase Natron's, with a new archive.
+# poppler: built without the NSS backend of PDF signatures, which MSYS2's has; an MSYS2 rebuild
+# would bring NSS and NSPR back into the packages: rebase Natron's instead.
 NATRON_REPO_OVERRIDES_REQUIRED="
 qt5-base
 libultrahdr
@@ -122,6 +125,7 @@ x265
 openjpeg2
 libsndfile
 librsvg
+poppler
 "
 # Overrides that only the qt5 flavour installs (SDK_FLAVOUR, default qt5; the repository has the
 # packages of both, natron-build-deps-qt5 and natron-build-deps-qt6): the Qt 6 builds (RB-2.7)
@@ -131,12 +135,19 @@ qt5-base
 "
 
 # Packages that the SDK (natron-build-deps-qt5 or -qt6 installed) must not have, names without
-# ${MINGW_PACKAGE_PREFIX}-: Qt SVG and the Qt image formats (Qt 5's qt5-svg and
+# ${MINGW_PACKAGE_PREFIX}-: poppler's PDF-signature backends (NSS and NSPR, GPGME and its
+# libassuan and libgpg-error; Natron's poppler has neither, so they would come from MSYS2's),
+# Qt SVG and the Qt image formats (Qt 5's qt5-svg and
 # qt5-imageformats, Qt 6's qt6-svg and qt6-imageformats: Natron uses neither, and
 # tools/jenkins/qt-modules.sh leaves them out of the packages), and firebird (only qt5-base's own build uses it, for a SQL driver that the packages
 # leave out). natron_sdk_no_unwanted_packages fails if one is installed, so that a new dependency
 # on it shows.
 NATRON_SDK_UNWANTED="
+nss
+nspr
+gpgme
+libassuan
+libgpg-error
 qt5-svg
 qt5-imageformats
 qt6-svg

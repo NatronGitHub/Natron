@@ -125,7 +125,7 @@ overrides() {
     # shellcheck source=tools/MINGW-packages/natron_repo_common.sh
     (export SDK_FLAVOUR=$1; source "$(dirname "$script")/../../tools/MINGW-packages/natron_repo_common.sh"; natron_repo_overrides | paste -sd' ' -)
 }
-for t in "qt5|freetype qt5-base libultrahdr x265 natron_boost-libs natron_boost openjpeg2 libsndfile librsvg" "|freetype qt5-base libultrahdr x265 natron_boost-libs natron_boost openjpeg2 libsndfile librsvg" "qt6|freetype libultrahdr x265 natron_boost-libs natron_boost openjpeg2 libsndfile librsvg"; do
+for t in "qt5|freetype qt5-base libultrahdr x265 natron_boost-libs natron_boost openjpeg2 libsndfile librsvg poppler" "|freetype qt5-base libultrahdr x265 natron_boost-libs natron_boost openjpeg2 libsndfile librsvg poppler" "qt6|freetype libultrahdr x265 natron_boost-libs natron_boost openjpeg2 libsndfile librsvg poppler"; do
     f=${t%%|*} want=${t#*|}
     got=$(overrides "$f")
     if [ "$got" = "$want" ]; then
@@ -209,8 +209,9 @@ no_unwanted() {
      natron_sdk_no_unwanted_packages; echo "returned $?")
 }
 for t in "poppler qt5-base|returned 0" \
+         "poppler nss nspr qt5-base|::error::packages that the SDK must not have are installed: mingw-w64-ucrt-x86_64-nss mingw-w64-ucrt-x86_64-nspr" \
          "qt5-svg qt5-imageformats|::error::packages that the SDK must not have are installed: mingw-w64-ucrt-x86_64-qt5-svg mingw-w64-ucrt-x86_64-qt5-imageformats" \
-         "qt6-base qt6-svg|::error::packages that the SDK must not have are installed: mingw-w64-ucrt-x86_64-qt6-svg"; do
+         "qt6-base qt6-svg gpgme|::error::packages that the SDK must not have are installed: mingw-w64-ucrt-x86_64-gpgme mingw-w64-ucrt-x86_64-qt6-svg"; do
     i=${t%%|*} want=${t#*|}
     got=$(INSTALLED=$i no_unwanted | head -n 1)
     got=${got%% (pacman*}
