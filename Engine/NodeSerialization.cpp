@@ -43,6 +43,7 @@
 #include "Engine/NodeGroup.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/PlaceholderNode.h"
+#include "Engine/Project.h"
 #include "Engine/Plugin.h"
 #include "Engine/RotoLayer.h"
 #include "Engine/NodeGroupSerialization.h"
@@ -113,6 +114,9 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
                 _nodeLabel = n->getLabel_mt_safe();
                 _nodeScriptName = n->getScriptName_mt_safe();
                 _cacheID = n->getCacheID();
+                if ( Project::getSourceDateEpoch() ) {
+                    _knobsAge = 0; // as below
+                }
                 _inputs.clear();
                 // the inputs of a project of Natron 1 are by index, those of the plug-in by label: lost
                 if ( serializeInputs && saved->getOldInputs().empty() ) {
@@ -196,7 +200,8 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
             _userPages.push_back(s);
         }
 
-        _knobsAge = n->getKnobsAge();
+        // not saved for a reproducible file (SOURCE_DATE_EPOCH): the load gives an age unique to its session (#3111)
+        _knobsAge = Project::getSourceDateEpoch() ? 0 : n->getKnobsAge();
 
         _nodeLabel = n->getLabel_mt_safe();
 

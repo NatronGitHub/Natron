@@ -4591,7 +4591,8 @@ exportCacheKeys(int indentLevel,
         const std::string cacheID = node->getCacheID();
         if ( node->isPartOfProject() && !cacheID.empty() ) {
             keys.push_back( QString::fromUtf8("(") + ESC( node->getFullyQualifiedName() ) + QString::fromUtf8(", ") + ESC(cacheID) + QString::fromUtf8(", ") +
-                            QString::number( static_cast<qulonglong>( node->getKnobsAge() ) ) + QString::fromUtf8(", ") +
+                            // (0 for a reproducible file, as an .ntp saves it: NodeSerialization)
+                            QString::number( static_cast<qulonglong>( Project::getSourceDateEpoch() ? 0 : node->getKnobsAge() ) ) + QString::fromUtf8(", ") +
                             QString::number( static_cast<qulonglong>( node->getCacheKeysValuesDigest() ) ) + QString::fromUtf8("),") );
         }
     }

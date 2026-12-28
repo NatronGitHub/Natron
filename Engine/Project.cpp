@@ -27,6 +27,8 @@
 
 #include <fstream>
 #include <algorithm> // min, max, sort
+#include <atomic>
+#include <iostream>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -1248,7 +1250,7 @@ Project::restoreCacheKeysOfPythonProject()
         if ( newAges.count(node.first) ) {
             node.first->incrementKnobsAge();
         } else {
-            node.first->setKnobsAge(node.second->knobsAge);
+            node.first->setLoadedKnobsAge(node.second->knobsAge);
         }
     }
 }
@@ -1875,7 +1877,9 @@ Project::saveProjectInternal(const QString & path,
     const std::string savedProjectFolder = QFileInfo(filePath).absolutePath().toStdString();
     if (!autoSave && updateProjectProperties) {
         _imp->autoSetProjectDirectory(path);
-        _imp->saveDate->setValue( timeStr.toStdString() );
+        // (at SOURCE_DATE_EPOCH, for a reproducible file, #3111)
+        QDateTime saveTime;
+        _imp->saveDate->setValue( ( getSourceDateEpoch(&saveTime) ? saveTime.toString() : timeStr ).toStdString() );
         _imp->lastAuthorName->setValue( generateGUIUserName() );
         _imp->natronVersion->setValue( generateUserFriendlyNatronVersionName() );
     }
@@ -4211,6 +4215,8 @@ Project::doResetEnd(bool aboutToQuit)
             _imp->guiDataWithoutGui.reset();
             _imp->guiDataLoadedFromCode = false;
             _imp->projectCreationTime = QDateTime::currentDateTime();
+            // a reproducible project file: created at SOURCE_DATE_EPOCH (#3111)
+            getSourceDateEpoch(&_imp->projectCreationTime);
             // the new project is up to date until its first change, which marks it (markModified()) and shows it in
             // the window title: the closed project's stamps (modified, or never saved) are not the new one's
             _imp->ageSinceLastSave = _imp->projectCreationTime;
@@ -4577,6 +4583,31 @@ Project::getProjectCreationTime() const
     QMutexLocker l(&_imp->projectLock);
 
     return _imp->projectCreationTime.toMSecsSinceEpoch();
+}
+
+bool
+Project::getSourceDateEpoch(QDateTime* time)
+{
+    const QByteArray value = qgetenv("SOURCE_DATE_EPOCH");
+    if ( value.isEmpty() ) {
+        return false;
+    }
+    bool ok = false;
+    // a whole number of seconds, as "date +%s" prints it
+    const qlonglong seconds = QString::fromLatin1(value).toLongLong(&ok);
+    if ( !ok || (seconds < 0) ) {
+        static std::atomic<bool> warned(false);
+        if ( !warned.exchange(true) ) {
+            std::cerr << "Warning: SOURCE_DATE_EPOCH (" << value.constData() << ") is not a whole number of seconds since 1970-01-01 00:00 UTC, it is ignored" << std::endl;
+        }
+
+        return false;
+    }
+    if (time) {
+        *time = QDateTime::fromSecsSinceEpoch(seconds).toUTC();
+    }
+
+    return true;
 }
 
 std::string

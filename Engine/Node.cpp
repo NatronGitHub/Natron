@@ -2027,7 +2027,7 @@ Node::loadKnobs(const NodeSerialization & serialization,
         }
     }
 
-    setKnobsAge( serialization.getKnobsAge() );
+    setLoadedKnobsAge( serialization.getKnobsAge() );
 
 
     _imp->effect->onKnobsLoaded();
@@ -2550,6 +2550,16 @@ Node::setKnobsAge(U64 newAge)
 }
 
 void
+Node::setLoadedKnobsAge(U64 age)
+{
+    setKnobsAge(age);
+    if (age == 0) {
+        // setKnobsAge() made the next change jump to a random age: now
+        incrementKnobsAge();
+    }
+}
+
+void
 Node::incrementKnobsAge_internal()
 {
     {
@@ -2613,7 +2623,7 @@ Node::setCacheKeys(const std::string& cacheID,
         }
     }
     if ( valuesDigest == getCacheKeysValuesDigest() ) {
-        setKnobsAge(knobsAge);
+        setLoadedKnobsAge(knobsAge);
     }
 }
 

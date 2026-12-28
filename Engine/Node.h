@@ -1231,6 +1231,12 @@ public:
 
     U64 getKnobsAge() const;
 
+    // The age that a project load gives: a saved age of 0 (a project saved with SOURCE_DATE_EPOCH set,
+    // Project::getSourceDateEpoch(), or a node that Natron 2.5 never changed) gets an age unique to this session, as a
+    // node created from scratch, so that the images that another session cached for other values are not found
+    // (#1124, #3111)
+    void setLoadedKnobsAge(U64 age);
+
     /**
      * @brief Gives this node the keys of its images in the caches that a project saved (its cache ID and its knobs
      * age), so that reopening the project reuses them, as Node::load() does for a .ntp (Effect.setCacheKeys(), which

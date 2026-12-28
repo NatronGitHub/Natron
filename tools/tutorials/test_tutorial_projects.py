@@ -12,6 +12,7 @@ Run from anywhere:
 from __future__ import annotations
 
 import contextlib
+import datetime
 import io
 import os
 import random
@@ -21,6 +22,7 @@ import tempfile
 import textwrap
 import unittest
 import zipfile
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_tutorial_project as check  # noqa: E402  # pyright: ignore[reportMissingImports]  (next to this file)
@@ -305,6 +307,21 @@ class RunAllTest(unittest.TestCase):
                 self.assertEqual(len(problems), 1, problems)
                 self.assertIn("is not a valid zip file name", problems[0])
                 self.assertFalse(os.path.exists(os.path.join(self.dest, name)))
+
+    def test_source_date_epoch(self):
+        # the generators run with SOURCE_DATE_EPOCH, the date of the zip entries, unless it is set
+        self.generator("A/tutorial/make_epoch.py",
+                       "import os\nwith open('epoch.ntp', 'w') as f:\n    f.write(os.environ['SOURCE_DATE_EPOCH'])\n")
+        for value, expected in ((None, make.SOURCE_DATE_EPOCH), ("1700000000", "1700000000")):
+            with self.subTest(value=value), mock.patch.dict(os.environ):
+                os.environ.pop("SOURCE_DATE_EPOCH", None)
+                if value:
+                    os.environ["SOURCE_DATE_EPOCH"] = value
+                self.assertEqual(self.run_all(), [])
+                with zipfile.ZipFile(os.path.join(self.dest, "epoch.zip")) as z:
+                    self.assertEqual(z.read("epoch.ntp").decode(), expected)
+        epoch = datetime.datetime.fromtimestamp(int(make.SOURCE_DATE_EPOCH), datetime.timezone.utc)
+        self.assertEqual(epoch.timetuple()[:6], make.ZIP_DATE)
 
     def test_no_generator(self):
         self.generator("A/tutorial/figures.py", "")

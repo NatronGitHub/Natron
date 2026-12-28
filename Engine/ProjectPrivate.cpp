@@ -176,6 +176,8 @@ ProjectPrivate::ProjectPrivate(Project* project)
 
 {
     autoSaveTimer->setSingleShot(true);
+    // a reproducible project file: created at SOURCE_DATE_EPOCH (#3111)
+    Project::getSourceDateEpoch(&projectCreationTime);
 }
 
 // The links, aliases and expressions of the other nodes to the parameters of node, which the load deletes (its plug-in

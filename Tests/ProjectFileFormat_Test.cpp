@@ -1208,6 +1208,8 @@ TEST(ProjectFileFormat, CommittedBinaryProject)
                           QString::fromUtf8("\\1\\2") );
         contents.replace( alphaToColorKnob, QString() );
         contents.replace( QRegularExpression( QString::fromUtf8("<ProjectKnobsCount>[0-9]+</ProjectKnobsCount>") ), QString() );
+        // the nodes saved with a knobs age of 0 get a new age at each load, unique to the session (#3111)
+        contents.replace( QRegularExpression( QString::fromUtf8("<KnobsAge>[0-9]+</KnobsAge>") ), QString() );
 
         return contents;
     };
@@ -2122,4 +2124,58 @@ TEST(ProjectFileFormat, UserNameFallback)
     EXPECT_EQ( "carol", Project::chooseUserName( { "", nullptr, "carol" }, "1000" ) );
     EXPECT_EQ( "1000", Project::chooseUserName( { nullptr, "", nullptr }, "1000" ) );
     EXPECT_EQ( "1000", Project::chooseUserName( {}, "1000" ) );
+}
+
+// SOURCE_DATE_EPOCH makes the project files reproducible (#3111): a new project is created at that time (its creation
+// date, with which the cache IDs of its nodes start), its "Saved on" date is that time, and the knobs age of every
+// node is saved as 0, in a .ntp and in a Python project; a load gives each node an age unique to its session (#1124),
+// not 0. Without it, a new project is created now and the ages are saved. Tests/gui/run_reproducible_project_test.py
+// checks that the same project built twice gives the same bytes.
+TEST(ProjectFileFormat, SourceDateEpoch)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    const qint64 epoch = 1767225600; // 2026-01-01 00:00 UTC
+    const QByteArray savedOn = QDateTime::fromSecsSinceEpoch(epoch).toUTC().toString().toUtf8();
+
+    for (const bool set : { true, false }) {
+        SCOPED_TRACE(set ? "SOURCE_DATE_EPOCH set" : "SOURCE_DATE_EPOCH not set");
+        const NatronTest::ScopedEnv env("SOURCE_DATE_EPOCH", set ? "1767225600" : nullptr);
+        EXPECT_EQ( set, Project::getSourceDateEpoch() );
+        project->resetProject();
+        EXPECT_EQ( set, project->getProjectCreationTime() == epoch * 1000 );
+        createTestProject(app);
+        for (const char * name : { "project.ntp", "project.py" }) {
+            SCOPED_TRACE(name);
+            const bool python = QString::fromUtf8(name).endsWith( QString::fromUtf8(".py") );
+            ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8(name), 0, python ? eProjectFileFormatPython : eProjectFileFormatText ) );
+            const QByteArray contents = readFile( dir + QString::fromUtf8(name) );
+            // the ages of the nodes, as each format writes them
+            const QRegularExpression ageRe( QString::fromUtf8( python ? "\\(\"[^\"]+\", \"[^\"]+\", (\\d+), \\d+\\)," : "<KnobsAge>(\\d+)</KnobsAge>" ) );
+            int ages = 0, zeroAges = 0;
+            for (QRegularExpressionMatchIterator it = ageRe.globalMatch( QString::fromUtf8(contents) ); it.hasNext(); ) {
+                ++ages;
+                zeroAges += ( it.next().captured(1) == QString::fromUtf8("0") ) ? 1 : 0;
+            }
+            EXPECT_LT(0, ages);
+            EXPECT_EQ(set ? ages : 0, zeroAges);
+            if (!python) {
+                EXPECT_EQ( set, contents.contains( "<CreationDate>" + QByteArray::number(epoch * 1000) + "</CreationDate>" ) );
+                EXPECT_EQ( set, contents.contains(savedOn) ) << "Saved on " << savedOn.constData();
+            }
+
+            ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(name) ) );
+            NodesList nodes;
+            project->getNodes_recursive(nodes, false);
+            ASSERT_FALSE( nodes.empty() );
+            for (const NodePtr& node : nodes) {
+                EXPECT_NE( 0u, node->getKnobsAge() ) << node->getScriptName_mt_safe() << ": the loaded age is 0";
+            }
+            EXPECT_EQ( set, project->getProjectCreationTime() == epoch * 1000 ) << "the saved creation date";
+        }
+    }
+    project->resetProject();
 }

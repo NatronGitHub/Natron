@@ -698,6 +698,10 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME PyPlugSameFileNameTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_pyplug_same_file_name_test.py $<TARGET_FILE:NatronRenderer>)
     set_tests_properties(PyPlugSameFileNameTest PROPERTIES TIMEOUT 660)
+    # the same project built twice with SOURCE_DATE_EPOCH set gives the same .ntp and Python files (#3111)
+    add_test(NAME ReproducibleProjectTest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_reproducible_project_test.py $<TARGET_FILE:NatronRenderer>)
+    set_tests_properties(ReproducibleProjectTest PROPERTIES TIMEOUT 660)
     # App.projectFileHasGuiData() and App.projectLoadedWithErrors() in NatronRenderer
     add_test(NAME ProjectLoadInfoTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_project_load_info_test.py $<TARGET_FILE:NatronRenderer>)

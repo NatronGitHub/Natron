@@ -20,7 +20,9 @@ run runs each generator, in sorted order, as
     NatronRenderer -t <generator> </dev/null
 
 in a new empty folder, its output folder (a generator saves its files in the current folder), with a
-new home and cache folder. What it leaves
+new home and cache folder, and with SOURCE_DATE_EPOCH set to the date of the zip entries (unless it
+is already set), so that the projects that Natron saves are the same at each run (their creation and
+save dates, and no knobs age of the nodes). What it leaves
 there is what is published:
 - the zip files it writes, each one the download of a tutorial (<tutorial>.zip);
 - or, if it writes no zip file, its whole output folder, zipped as <name>.zip (make_<name>.py), with
@@ -55,6 +57,10 @@ DESCRIPTION = "Find the tutorial project generators, run them under NatronRender
 
 # The date of every entry of the zip files made here, so that a rebuild gives the same file.
 ZIP_DATE = (2026, 1, 1, 0, 0, 0)
+# The same date, in seconds since 1970-01-01 00:00 UTC: the SOURCE_DATE_EPOCH of the generators, which makes the
+# projects that Natron saves the same at each run.
+SOURCE_DATE_EPOCH = "1767225600"
+
 # The seconds that a generator may take.
 GENERATOR_TIMEOUT = 1800
 # The names of the zip files: release asset names and download URLs, which the publish scripts split on spaces.
@@ -142,6 +148,7 @@ def run_generator(renderer: str, generator: str, label: str, work: str, log: str
     os.makedirs(out)
     os.makedirs(home)
     env = dict(os.environ, HOME=home, NATRON_DISK_CACHE_PATH=os.path.join(home, "cache"), PYTHONDONTWRITEBYTECODE="1")
+    env.setdefault("SOURCE_DATE_EPOCH", SOURCE_DATE_EPOCH)
     with open(log, "wb") as f:
         try:
             run = subprocess.run([renderer, "-t", os.path.abspath(generator)], cwd=out, env=env,

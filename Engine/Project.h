@@ -552,6 +552,17 @@ public:
     qint64 getProjectCreationTime() const;
 
     /**
+     * @brief The time that the environment variable SOURCE_DATE_EPOCH gives, in seconds since 1970-01-01 00:00 UTC
+     * (https://reproducible-builds.org/specs/source-date-epoch/), for reproducible project files: a new project is
+     * created at that time (its creation date, from which the cache IDs of its nodes are made), the project settings'
+     * "Saved on" date is that time, and the knobs age of each node is saved as 0, which a load replaces with an age
+     * unique to its session (Node::setLoadedKnobsAge()). The same project built twice then gives the same file (#3111).
+     * Returns false if the variable is not set, or is not a whole number of seconds (it is then ignored, with a
+     * warning on the standard error).
+     **/
+    static bool getSourceDateEpoch(QDateTime* time = 0);
+
+    /**
      * @brief The start of the cache IDs of the nodes of this project (see Node::getCacheID()), made from its creation
      * time, which is saved in the project file. The viewer cache and the disk cache keep their entries across sessions,
      * by cache ID: the cache IDs of two projects must differ, else a node of one removes the entries of the node with
