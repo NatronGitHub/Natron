@@ -601,6 +601,10 @@ public:
 
     bool isDriveLetterToUNCPathConversionEnabled() const;
 
+    // the colours of the Dark or the Light theme, whatever the selected theme: those of each Appearance colour knob,
+    // by knob name (the knobs hold the colours of the Custom theme)
+    std::map<std::string, std::vector<double> > getThemeColors(bool light) const;
+
 Q_SIGNALS:
 
     void settingChanged(KnobI* knob);
@@ -635,6 +639,9 @@ private:
     void updateAppearanceColorsEnabled();
     // refreshes what shows the Appearance colours (after a change of the theme)
     void refreshAppearance();
+    // the Start from Dark and Start from Light buttons: the theme's colours become the Custom colours, then Custom is
+    // selected
+    void startCustomThemeFrom(int theme);
     void initializeKnobsGuiColors();
     void initializeKnobsCurveEditorColors();
     void initializeKnobsDopeSheetColors();
@@ -831,6 +838,8 @@ private:
     KnobFilePtr _qssFile;
     KnobIntPtr _defaultAppearanceVersion;
     KnobChoicePtr _appearanceTheme; // Dark, Light, System (that of the operating system), or Custom: the colours of the Appearance pages
+    KnobButtonPtr _appearanceStartFromDark; // copy the Dark theme's colours to the Custom colours, select Custom
+    KnobButtonPtr _appearanceStartFromLight; // the same with the Light theme's colours
 
     // Appearance/Main Window
     KnobPagePtr _guiColorsTab;
