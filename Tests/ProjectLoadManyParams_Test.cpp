@@ -25,6 +25,11 @@
 // a few times per saved knob, not once per pair of a knob and a saved knob. The filters themselves, and the rules
 // of the case variants, are tested with the plug-ins that they are about (ProjectObsoleteParams_Test.cpp,
 // OfxStrChoiceParam_Test.cpp).
+// The same plug-in, edited whole (every param set in one beginChanges()/endChanges() block, as a script that moves
+// every point of the grid): each instance changed action no longer copies every knob of the node to find its
+// parametric ones (KnobHolder::getParametricKnobs()), and each change no longer goes over every knob to find the
+// parameter interacts to redraw (KnobHolder::getKnobsWithCustomInteract()). The test counts the knobs copied and the
+// knobs whose interact was looked at.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -36,6 +41,7 @@
 
 #include <list>
 #include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -45,6 +51,7 @@
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/EffectInstance.h"
 #include "Engine/KnobSerialization.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/LogEntry.h"
@@ -181,4 +188,44 @@ TEST(ProjectLoadManyParams, ValuesRestoredInLinearTime)
     // after it (Node::loadKnobs()), and for the links (Node::storeKnobsLinks()). One call per pair of a knob and a
     // saved knob before it is half a million.
     EXPECT_LE( calls, 4 * savedKnobs ) << savedKnobs << " saved knobs at most";
+}
+
+TEST(ProjectLoadManyParams, SetAllValuesInLinearTime)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginManyParams }) ) {
+        return;
+    }
+    NodePtr node = NatronTestPlugin::createNode(kNatronTestPluginManyParams);
+    ASSERT_TRUE( bool(node) );
+    EffectInstancePtr effect = node->getEffectInstance();
+    std::vector<KnobDoublePtr> knobs;
+    for (int i = 0; i < kParamCount; ++i) {
+        knobs.push_back( std::dynamic_pointer_cast<KnobDouble>( node->getKnobByName( paramName(i) ) ) );
+        ASSERT_TRUE( bool( knobs.back() ) ) << paramName(i);
+    }
+    const std::size_t nodeKnobs = node->getKnobs().size();
+
+    const unsigned long long copiedBefore = KnobHolder::knobsCopied();
+    const unsigned long long interactsBefore = EffectInstance::paramInteractsChecked();
+    effect->beginChanges();
+    for (int i = 0; i < kParamCount; ++i) {
+        knobs[i]->setValues( valueOf(i, 0, 0.), valueOf(i, 1, 0.), ViewSpec::current(), eValueChangedReasonNatronInternalEdited );
+    }
+    effect->endChanges();
+    const unsigned long long copied = KnobHolder::knobsCopied() - copiedBefore;
+    const unsigned long long interacts = EffectInstance::paramInteractsChecked() - interactsBefore;
+
+    int wrong = 0;
+    for (int i = 0; i < kParamCount; ++i) {
+        wrong += ( knobs[i]->getValue(0) != valueOf(i, 0, 0.) ) || ( knobs[i]->getValue(1) != valueOf(i, 1, 0.) );
+    }
+    EXPECT_EQ(0, wrong);
+    // One copy of the knobs of the node per edited param is a million knobs here
+    EXPECT_LE( copied, 4 * nodeKnobs ) << nodeKnobs << " knobs";
+    // nor a pass over the knobs to find their parameter interacts (it has none)
+    EXPECT_LE( interacts, 4 * nodeKnobs ) << nodeKnobs << " knobs";
+
+    knobs.clear();
+    effect.reset();
+    node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
 }
