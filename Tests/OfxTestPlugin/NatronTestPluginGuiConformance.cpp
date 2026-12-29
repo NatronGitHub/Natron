@@ -31,7 +31,8 @@
 // - The push button "swap" (its kOfxActionInstanceChanged) calls interactSwapBuffers on the overlay and on the
 //   background interact, outside their Draw action: a swap there asks for a redraw.
 // - "step" (double, default 1) has the increment 0.5 ("The granularity of a slider used to represent a numeric
-//   parameter", ofxParam.h).
+//   parameter", ofxParam.h), and "count" (integer, default 10) the increment 1 (integer parameters have no
+//   kOfxParamPropIncrement).
 // - "normX" (double, kOfxParamDoubleTypeNormalisedX, default 0.25) has the increment 2, which is in canonical
 //   coordinates: "Normalised parameters specify their increments in canonical coordinates, rather than in normalised
 //   coordinates. So an increment of '1' means 1 pixel, not '1 project width'" (ofxParameter.rst).
@@ -172,6 +173,11 @@ defineParams(OfxImageEffectHandle effect)
     gPropSuite->propSetDouble(props, kOfxParamPropDefault, 0, 1.);
     gPropSuite->propSetDouble(props, kOfxParamPropIncrement, 0, 0.5);
     gPropSuite->propSetInt(props, kOfxParamPropDigits, 0, 3);
+
+    if (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, "count", &props) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    gPropSuite->propSetInt(props, kOfxParamPropDefault, 0, 10);
 
     if (gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble, "normX", &props) != kOfxStatOK) {
         return kOfxStatFailed;

@@ -9,6 +9,11 @@
 #   "Normalised parameters specify their increments in canonical coordinates, rather than in normalised coordinates.
 #   So an increment of '1' means 1 pixel, not '1 project width', otherwise sliders would be a bit wild"
 #   (ofxParameter.rst). The field steps by 2 pixels, not by 2 project widths.
+# - "count" (integer) has the increment 1: Control+Up steps by a tenth of it, so that ten of them step by 1. The field
+#   kept the steps it had not applied yet in wheel units without the Control factor, which hit an assertion at the
+#   first Control+Up (Debug builds), and stepped by 1 at every Control+Up after the tenth one. The tenths not applied
+#   yet are dropped when the direction changes (three Control+Up, then Down steps by -1, not 0) and when the value
+#   changes from elsewhere (a typed value).
 from natrontest import *
 
 PLUGIN = "net.natron.test.GuiConformance"
@@ -41,6 +46,12 @@ try:
     check(node is not None, "createNode(%s) failed" % PLUGIN)
     open_settings_panel(node)
     check_steps("step", ("Up", "Shift+Up", "Down", "Shift+Down"), (0.5, 5.0, -0.5, -5.0))
+    check_steps("count", ("Up", "Shift+Up") + ("Ctrl+Up",) * 20 + ("Ctrl+Down",) * 5 + ("Down",),
+                (1, 10) + (0,) * 9 + (1,) + (0,) * 9 + (1,) + (0,) * 5 + (-1,))
+    check_steps("count", ("Ctrl+Up",) * 3 + ("Down", "Up"), (0, 0, 0, -1, 1))
+    check_steps("count", ("Ctrl+Up",) * 9, (0,) * 9)
+    set_field(param_field("count"), "50")
+    check_steps("count", ("Ctrl+Up",) * 9 + ("Ctrl+Up",), (0,) * 9 + (1,))
     check_steps("normX", ("Up", "Down"), (2.0, -2.0))
 finally:
     cursor_increments.setValue(saved_cursor_increments)

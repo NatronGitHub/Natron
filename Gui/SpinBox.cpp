@@ -97,6 +97,12 @@ struct SpinBoxPrivate
     int decimals; // for the double spinbox only
     double increment;
     int currentDelta; // accumulates the deltas from wheelevents
+    // the part of the steps of an integer spin box that is not a whole number yet, in units of its value (a step of
+    // a tenth of the increment, with Control, moves it after ten steps), when the increments don't depend on the
+    // position of the cursor, and the value it was left at: it is dropped when the value changed since, from
+    // elsewhere (typed, undone), when the direction changes, and at a whole step
+    double intStepRemainder;
+    double intStepValue;
     Variant mini, maxi;
     QDoubleValidator* doubleValidator;
     QIntValidator* intValidator;
@@ -117,6 +123,8 @@ struct SpinBoxPrivate
         , decimals(2)
         , increment(1.0)
         , currentDelta(0)
+        , intStepRemainder(0.)
+        , intStepValue(0.)
         , mini()
         , maxi()
         , doubleValidator(0)
@@ -348,8 +356,7 @@ SpinBox::increment(int delta,
     // First, treat the standard case: use the Knob increment
     if (!useCursorPositionIncr) {
         double val = oldVal;
-        _imp->currentDelta += delta;
-        double inc = ipow(10., shift) * _imp->currentDelta * _imp->increment / 120.;
+        const double inc = ipow(10., shift) * delta * _imp->increment / 120.;
         double maxiD = 0.;
         double miniD = 0.;
         switch (_imp->type) {
@@ -357,20 +364,33 @@ SpinBox::increment(int delta,
             maxiD = _imp->maxi.toDouble();
             miniD = _imp->mini.toDouble();
             val += inc;
-            _imp->currentDelta = 0;
             break;
         }
         case eSpinBoxTypeInt: {
             maxiD = _imp->maxi.toInt();
             miniD = _imp->mini.toInt();
-            val += (int)inc;         // round towards zero
-            // Update the current delta, which contains the accumulated error
-            _imp->currentDelta -= ( (int)inc ) * 120. / _imp->increment;
-            assert(std::abs(_imp->currentDelta) < 120);
+            // the whole part of the steps so far (rounded towards zero), the rest for the next ones; ten tenths
+            // make one, not 0.999...
+            if ( (oldVal != _imp->intStepValue) || (inc * _imp->intStepRemainder < 0.) || (std::abs(inc) >= 1.) ) {
+                _imp->intStepRemainder = 0.;
+            }
+            _imp->intStepRemainder += inc;
+            const double nearest = std::round(_imp->intStepRemainder);
+            if (std::abs(_imp->intStepRemainder - nearest) < 1e-9) {
+                _imp->intStepRemainder = nearest;
+            }
+            const int whole = (int)_imp->intStepRemainder;
+            val += whole;
+            _imp->intStepRemainder -= whole;
             break;
         }
         }
+        const double unclamped = val;
         val = std::max( miniD, std::min(val, maxiD) );
+        if (val != unclamped) {
+            _imp->intStepRemainder = 0.; // at the minimum or the maximum
+        }
+        _imp->intStepValue = val;
         if (val != oldVal) {
             setValue(val);
             Q_EMIT valueChanged(val);
