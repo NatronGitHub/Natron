@@ -2618,14 +2618,30 @@ OfxEffectInstance::isIdentity(double time,
 } // isIdentity
 
 // OFX after 1.5.1 (openfx main, ofxCore.h): "kOfxStatUnlicensed: OfxStatus returned indicating that the plug-in is
-// unlicensed". Natron does not set kOfxImageEffectPropBehaviourWhenUnlicensed, so a plug-in should then render a
-// watermarked image and return kOfxStatOK ("If kOfxImageEffectPropBehaviourWhenUnlicensed is not set [...] plug-in
-// should render an image (typically watermarked or a placeholder) and return kOfxStatOK", ofxImageEffect.h). An action
-// that returns kOfxStatUnlicensed anyway failed: say why, instead of a generic error (#1142).
+// unlicensed". kOfxActionCreateInstance that returns it failed: say why, instead of a generic error (#1142).
 QString
 OfxEffectInstance::unlicensedMessage() const
 {
     return tr("The plug-in %1 is not licensed.").arg( QString::fromUtf8( getPluginLabel().c_str() ) );
+}
+
+// Natron sets kOfxImageEffectPropBehaviourWhenUnlicensed to kOfxUnlicensedContinue in the inArgs of
+// kOfxImageEffectActionBeginSequenceRender and kOfxImageEffectActionRender
+// (OfxImageEffectInstance::getBehaviourWhenUnlicensed()): "plug-in should render an image (typically watermarked or a
+// placeholder) and return kOfxStatUnlicensed, which allows the host to (for example) warn the user, or fail an
+// offline render" (ofxImageEffect.h, OFX after 1.5.1). The action rendered: kOfxStatUnlicensed becomes kOfxStatOK, and
+// the node remembers it, so that a render to disk downstream warns (Node::setRenderedUnlicensed(),
+// DefaultScheduler::onRenderStopped()) (#1142). Other statuses are returned unchanged.
+static OfxStatus
+acceptUnlicensedRender(OfxStatus stat,
+                       Node& node)
+{
+    if (stat != kOfxStatUnlicensed) {
+        return stat;
+    }
+    node.setRenderedUnlicensed();
+
+    return kOfxStatOK;
 }
 
 StatusEnum
@@ -2662,11 +2678,8 @@ OfxEffectInstance::beginSequenceRender(double first,
                                                    isOpenGLRender, oglData, draftMode, view);
     }
 
+    stat = acceptUnlicensedRender(stat, *getNode());
     if ( (stat != kOfxStatOK) && (stat != kOfxStatReplyDefault) ) {
-        if ( (stat == kOfxStatUnlicensed) && !getNode()->hasPersistentMessage() ) {
-            setPersistentMessage( eMessageTypeError, unlicensedMessage().toStdString() );
-        }
-
         return eStatusFailed;
     }
 
@@ -2907,6 +2920,7 @@ OfxEffectInstance::render(const RenderActionArgs& args)
                                            args.view,
                                            viewsCount,
                                            ofxPlanes );
+        stat = acceptUnlicensedRender(stat, *getNode());
         if (glOutput.image) {
             if ( glScope->session().inputFailed() || glScope->contextLost() ) {
                 // An input couldn't be given as a texture (#1945), or the context was lost after a fetch: render again
@@ -2982,8 +2996,6 @@ OfxEffectInstance::render(const RenderActionArgs& args)
             err = tr("Bad image format was supplied by %1.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) );
         } else if (stat == kOfxStatErrMemory) {
             err = tr("Out of memory!");
-        } else if (stat == kOfxStatUnlicensed) {
-            err = unlicensedMessage();
         } else if ( !aborted() ) {
             // A plug-in may stop a render that the host aborted (abort() returns "1 if the effect should
             // abort whatever processing it is doing", ofxImageEffect.h) with kOfxStatFailed: not an error.

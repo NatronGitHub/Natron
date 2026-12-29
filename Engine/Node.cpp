@@ -476,6 +476,24 @@ Node::hasOpenGLContextAttachFailed() const
     return _imp->openGLContextAttachFailed;
 }
 
+void
+Node::setRenderedUnlicensed()
+{
+    _imp->renderedUnlicensed.store(true);
+}
+
+void
+Node::resetRenderedUnlicensed()
+{
+    _imp->renderedUnlicensed.store(false);
+}
+
+bool
+Node::hasRenderedUnlicensed() const
+{
+    return _imp->renderedUnlicensed.load();
+}
+
 QString
 Node::getOpenGLRenderUnavailableMessage() const
 {

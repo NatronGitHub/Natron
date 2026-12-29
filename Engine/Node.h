@@ -640,6 +640,20 @@ public:
     bool hasOpenGLContextAttachFailed() const;
 
     /**
+     * @brief The plug-in of the node returned kOfxStatUnlicensed from kOfxImageEffectActionBeginSequenceRender or
+     * kOfxImageEffectActionRender, which Natron calls with kOfxImageEffectPropBehaviourWhenUnlicensed set to
+     * kOfxUnlicensedContinue: it rendered, "typically watermarked or a placeholder" (ofxImageEffect.h, OFX after
+     * 1.5.1). Kept while its images may stay in the cache: a render to disk of a node downstream warns that its frames
+     * may be degraded or watermarked (DefaultScheduler::onRenderStopped()). Reset when every cache is cleared
+     * (AppManager::clearAllCaches()), not when only this node's images are removed (removeAllImagesFromCache()): the
+     * images of the nodes downstream may keep its watermark. The next unlicensed render sets it again. Not saved: images
+     * of a DiskCache node restored in a later session don't warn. Thread-safe.
+     **/
+    void setRenderedUnlicensed();
+    void resetRenderedUnlicensed();
+    bool hasRenderedUnlicensed() const;
+
+    /**
      * @brief If the plug-in, or its instance (CPU "false" with OpenGL "true"), needs OpenGL rendering and this
      * process can't render with OpenGL, the reason, for the user. Empty otherwise.
      **/

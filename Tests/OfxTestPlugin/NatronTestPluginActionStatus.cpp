@@ -23,7 +23,10 @@
 // - "render": kOfxImageEffectActionRender. It counts its calls ("ActionStatus.render"). If the counter
 //   "ActionStatus.render.waitForAbort" is set, it first counts "ActionStatus.render.waiting" and waits
 //   (at most 10 s) until abort() returns 1, as a plug-in that stops a render the host aborted does, and
-//   counts "ActionStatus.render.aborted" if it did. If its status is kOfxStatOK, it writes a black output image.
+//   counts "ActionStatus.render.aborted" if it did. If its status is kOfxStatOK, it writes a black output image;
+//   if it is kOfxStatUnlicensed, it writes it too, as a plug-in asked to continue when unlicensed does
+//   (kOfxImageEffectPropBehaviourWhenUnlicensed = kOfxUnlicensedContinue: "render an image (typically watermarked or a
+//   placeholder) and return kOfxStatUnlicensed", ofxImageEffect.h, OFX after 1.5.1).
 // - "rodScaleOne" and "rodOtherScale": kOfxImageEffectActionGetRegionOfDefinition at a render scale of 1,
 //   and at another scale. It counts its calls ("ActionStatus.rod.scaleOne", "ActionStatus.rod.otherScale").
 //   When the status is kOfxStatOK, it sets the region of definition: (0, 0, kSize, kSize) with kSize 8 at
@@ -35,6 +38,8 @@
 //   matrix to kTransform (a scale by 2), and otherwise sets neither.
 // - "createInstance" and "beginSequenceRender": kOfxActionCreateInstance and kOfxImageEffectActionBeginSequenceRender
 //   (kOfxStatReplyDefault when the counter is 0, as the plug-in does nothing in them).
+// - Render and BeginSequenceRender count the kOfxImageEffectPropBehaviourWhenUnlicensed of their inArgs:
+//   "ActionStatus.<render|beginSequenceRender>.behaviourWhenUnlicensed.<continue|fail|other|unset>".
 // - "purgeCaches" and "syncPrivateData": kOfxActionPurgeCaches and kOfxActionSyncPrivateData. They count their
 //   calls ("ActionStatus.purgeCaches", "ActionStatus.syncPrivateData"), and return kOfxStatReplyDefault when the
 //   counter is 0.
@@ -97,11 +102,27 @@ waitForAbort(OfxImageEffectHandle effect)
     return false;
 }
 
+// count the kOfxImageEffectPropBehaviourWhenUnlicensed of the inArgs of action ("render" or "beginSequenceRender")
+void
+countBehaviourWhenUnlicensed(const char* action,
+                             OfxPropertySetHandle inArgs)
+{
+    const char* value = 0;
+    const char* seen = "unset";
+
+    if ( (gPropSuite->propGetString(inArgs, kOfxImageEffectPropBehaviourWhenUnlicensed, 0, &value) == kOfxStatOK) && value ) {
+        seen = (std::strcmp(value, kOfxUnlicensedContinue) == 0) ? "continue" :
+               (std::strcmp(value, kOfxUnlicensedFail) == 0) ? "fail" : "other";
+    }
+    natronTestIncrementCounter( std::string("ActionStatus.") + action + ".behaviourWhenUnlicensed." + seen );
+}
+
 OfxStatus
 render(OfxImageEffectHandle effect,
        OfxPropertySetHandle inArgs)
 {
     natronTestIncrementCounter("ActionStatus.render");
+    countBehaviourWhenUnlicensed("render", inArgs);
     if (natronTestGetCounter("ActionStatus.render.waitForAbort") != 0) {
         natronTestIncrementCounter("ActionStatus.render.waiting");
         if ( waitForAbort(effect) ) {
@@ -110,8 +131,12 @@ render(OfxImageEffectHandle effect,
     }
 
     const OfxStatus stat = chosenStatus("render");
+    if ( (stat != kOfxStatOK) && (stat != kOfxStatUnlicensed) ) {
+        return stat;
+    }
+    const OfxStatus filled = natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
 
-    return (stat == kOfxStatOK) ? natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f) : stat;
+    return (filled == kOfxStatOK) ? stat : filled;
 }
 
 OfxStatus
@@ -203,6 +228,9 @@ actionStatusMain(const char* action,
         const OfxStatus stat = chosenStatus(name);
 
         return (stat == kOfxStatOK) ? kOfxStatReplyDefault : stat;
+    }
+    if (std::strcmp(action, kOfxImageEffectActionBeginSequenceRender) == 0) {
+        countBehaviourWhenUnlicensed("beginSequenceRender", inArgs);
     }
     if ( (std::strcmp(action, kOfxActionCreateInstance) == 0) ||
          (std::strcmp(action, kOfxImageEffectActionBeginSequenceRender) == 0) ) {

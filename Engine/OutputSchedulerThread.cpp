@@ -41,6 +41,7 @@
 #include <QMutex>
 #include <QWaitCondition>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QString>
 #include <QStringList>
 #include <QThreadPool>
@@ -2593,6 +2594,36 @@ findSequentialOnlyNodesUpstream(const NodePtr& node,
     return isAffected;
 }
 
+// Adds to names, once each, node and the nodes upstream of it (through the inputs that Node::getInput() follows, into
+// groups) that are not disabled and whose plug-in rendered unlicensed (Node::setRenderedUnlicensed()), as "Script name
+// (Plug-in label)"; the reader of a Read node and the writer of a Write node count as theirs. Every input is followed,
+// rendered or not (e.g. the inputs of a Switch that are not selected): the warning says "may". visited: the nodes seen
+// (the graph may have diamonds).
+static void
+findUnlicensedNodesUpstream(const NodePtr& node,
+                            std::set<const Node*>& visited,
+                            QStringList& names)
+{
+    if ( !node || !visited.insert( node.get() ).second ) {
+        return;
+    }
+    const NodePtr embedded = node->getEmbeddedPluginNode();
+    const NodePtr rendered = embedded ? embedded : node;
+    // a disabled node is not rendered (it is the identity of an input, as in findSequentialOnlyNodesUpstream()): its
+    // inputs are
+    if ( !node->isNodeDisabled() && ( node->hasRenderedUnlicensed() || rendered->hasRenderedUnlicensed() ) ) {
+        names.push_back( QString::fromUtf8( node->getFullyQualifiedName().c_str() ) + QString::fromUtf8(" (") +
+                         QString::fromUtf8( rendered->getPluginLabel().c_str() ) + QLatin1Char(')') );
+    }
+    const int nInputs = node->getNInputs();
+    for (int i = 0; i < nInputs; ++i) {
+        NodePtr input = node->getInput(i);
+        if ( input && input->isActivated() ) {
+            findUnlicensedNodesUpstream(input, visited, names);
+        }
+    }
+}
+
 FrameOrderRenderPtr
 DefaultScheduler::createFrameOrderRender() const
 {
@@ -2660,6 +2691,9 @@ DefaultScheduler::aboutToStartRender()
 {
     OutputSchedulerThreadStartArgsPtr args = getCurrentRunArgs();
     OutputEffectInstancePtr effect = _effect.lock();
+
+    // before this render can post a message on the node
+    clearUnlicensedWarning();
 
     {
         QMutexLocker k(&_currentTimeMutex);
@@ -2730,6 +2764,64 @@ DefaultScheduler::aboutToStartRender()
 } // DefaultScheduler::aboutToStartRender
 
 void
+DefaultScheduler::warnIfUnlicensedPluginsRendered()
+{
+    // Once per render to disk (a Write node or a DiskCache node, from the GUI, app.render() or NatronRenderer): the
+    // nodes upstream whose plug-in returned kOfxStatUnlicensed from a render action, which Natron calls with
+    // kOfxImageEffectPropBehaviourWhenUnlicensed set to kOfxUnlicensedContinue: they rendered, "typically watermarked
+    // or a placeholder" (ofxImageEffect.h, OFX after 1.5.1). Also for an aborted render, whose first frames were
+    // written. It goes to the error log, which prints it on stderr in background mode (NatronRenderer, and the render
+    // process of "Render in a separate process", whose stderr is in its process log); in the GUI, it is also the
+    // persistent warning of the output node, unless the render left another message there (the reason of a failure),
+    // until the next render to disk of the node starts (clearUnlicensedWarning()).
+    OutputEffectInstancePtr effect = _effect.lock();
+    if (!effect) {
+        return;
+    }
+    const NodePtr output = effect->getNode();
+    std::set<const Node*> visited;
+    QStringList names;
+    findUnlicensedNodesUpstream(output, visited, names);
+    if ( names.isEmpty() ) {
+        return;
+    }
+    const QString warning = tr("These plug-ins are not licensed: %1. The rendered frames may be degraded or watermarked.")
+                            .arg( names.join( QString::fromUtf8(", ") ) );
+    appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( output->getFullyQualifiedName().c_str() ), QDateTime::currentDateTime(), warning );
+    // (in background mode, a persistent message is only printed: the log entry was)
+    if ( !appPTR->isBackground() && ( !output->hasPersistentMessage() || hasUnlicensedWarning(*output) ) ) {
+        output->setPersistentMessage( eMessageTypeWarning, warning.toStdString() );
+        _unlicensedWarning = warning;
+    }
+}
+
+bool
+DefaultScheduler::hasUnlicensedWarning(const Node& output) const
+{
+    if ( _unlicensedWarning.isEmpty() ) {
+        return false;
+    }
+    QString message;
+    int type = eMessageTypeInfo;
+    output.getPersistentMessage(&message, &type, false);
+
+    return (type == eMessageTypeWarning) && (message == _unlicensedWarning);
+}
+
+void
+DefaultScheduler::clearUnlicensedWarning()
+{
+    // the warning of the last render, unless another message replaced it since: while it is there, the encoder of a
+    // Write node would post no message of its own (it posts one only when the node has none)
+    OutputEffectInstancePtr effect = _effect.lock();
+    const NodePtr output = effect ? effect->getNode() : NodePtr();
+    if ( output && hasUnlicensedWarning(*output) ) {
+        output->clearPersistentMessage(false);
+    }
+    _unlicensedWarning.clear();
+}
+
+void
 DefaultScheduler::onRenderStopped(bool aborted)
 {
     OutputEffectInstancePtr effect = _effect.lock();
@@ -2743,6 +2835,8 @@ DefaultScheduler::onRenderStopped(bool aborted)
         QString longText = QString::fromUtf8( effect->getScriptName_mt_safe().c_str() ) + tr(" ==> Rendering finished");
         appPTR->writeToOutputPipe(longText, QString::fromUtf8(kRenderingFinishedStringShort), true);
     }
+
+    warnIfUnlicensedPluginsRendered();
 
     // The values that afterRender sets are held too, after those set during the render, so they win (endRender())
     bool nameOnly = false;

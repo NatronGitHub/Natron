@@ -19,6 +19,18 @@ demo version first (see the :doc:`FAQ <getstarted-about-faq>`). To install a
 plug-in, see :ref:`devel-openfx` for the folders where Natron looks for
 plug-ins.
 
+A demo or unlicensed commercial plug-in usually still renders, but its images
+may be degraded or watermarked. Natron shows those images, and when a render to
+disk (a Write node, from the GUI or NatronRenderer) used such a plug-in, it
+warns at the end of the render, naming the nodes. In the GUI, the warning is
+written to the error log and shown on the Write node until the next render of
+that node starts (a render that failed shows its error there instead).
+NatronRenderer prints it on its standard error output. With "Render in a
+separate process" (Preferences > Threading), the render's process prints it:
+right-click the render in the Progress panel and choose "Show Process Log".
+When a plug-in refuses to create its node without a licence, the node is not
+created, and Natron says that the plug-in is not licensed.
+
 Plug-ins
 --------
 
