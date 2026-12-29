@@ -282,6 +282,12 @@ These cache variables select the build options. Their defaults give a plain deve
 ``NATRON_COVERAGE`` (``OFF``)
    Instrument for code coverage with ``--coverage`` (GCC and Clang). Use it
    with a ``Debug`` build.
+``NATRON_THREAD_SAFETY_ANALYSIS`` (``ON``)
+   Warn with Clang's ``-Wthread-safety`` where the compiler supports the
+   annotations of ``Global/QtLocks.h`` (Clang 21 and later, Apple clang 21
+   included); other compilers ignore it. Add ``-Werror=thread-safety`` to
+   ``CMAKE_CXX_FLAGS`` to make the warnings errors. See
+   :ref:`maint-thread-safety-analysis`.
 
 Release builds
 --------------

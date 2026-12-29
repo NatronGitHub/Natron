@@ -538,7 +538,8 @@ private:
         return lock;
     }
 
-    void lock(Mode mode)
+    // _locked says whether the lock is held, across the RenderLock's lifetime: not analysed
+    void lock(Mode mode) NO_THREAD_SAFETY_ANALYSIS
     {
         assert(!_locked);
         if (_pluginLock) {
@@ -556,7 +557,7 @@ private:
         }
     }
 
-    void unlock()
+    void unlock() NO_THREAD_SAFETY_ANALYSIS
     {
         if (!_locked) {
             return;

@@ -231,11 +231,12 @@ public:
     virtual OfxStatus multiThreadNumCPUS(unsigned int *nCPUs) const OVERRIDE;
     virtual OfxStatus multiThreadIndex(unsigned int *threadIndex) const OVERRIDE;
     virtual int multiThreadIsSpawnedThread() const OVERRIDE;
-    virtual OfxStatus mutexCreate(OfxMutexHandle *mutex, int lockCount) OVERRIDE;
+    // The mutexes of the suite are locked and unlocked by the plug-in, in separate calls: not analysed.
+    virtual OfxStatus mutexCreate(OfxMutexHandle *mutex, int lockCount) OVERRIDE NO_THREAD_SAFETY_ANALYSIS;
     virtual OfxStatus mutexDestroy(const OfxMutexHandle mutex) OVERRIDE;
-    virtual OfxStatus mutexLock(const OfxMutexHandle mutex) OVERRIDE;
-    virtual OfxStatus mutexUnLock(const OfxMutexHandle mutex) OVERRIDE;
-    virtual OfxStatus mutexTryLock(const OfxMutexHandle mutex) OVERRIDE;
+    virtual OfxStatus mutexLock(const OfxMutexHandle mutex) OVERRIDE NO_THREAD_SAFETY_ANALYSIS;
+    virtual OfxStatus mutexUnLock(const OfxMutexHandle mutex) OVERRIDE NO_THREAD_SAFETY_ANALYSIS;
+    virtual OfxStatus mutexTryLock(const OfxMutexHandle mutex) OVERRIDE NO_THREAD_SAFETY_ANALYSIS;
 #endif
 #ifdef OFX_SUPPORTS_DIALOG
     // dialog suite

@@ -4522,14 +4522,15 @@ Project::setOrAddProjectFormat(const Format & frmt,
     }
 }
 
+// The project lock, held by the caller between tryLock() and unlock(): not analysed
 bool
-Project::tryLock() const
+Project::tryLock() const NO_THREAD_SAFETY_ANALYSIS
 {
     return _imp->projectLock.tryLock();
 }
 
 void
-Project::unlock() const
+Project::unlock() const NO_THREAD_SAFETY_ANALYSIS
 {
     assert( !_imp->projectLock.tryLock() );
     _imp->projectLock.unlock();
