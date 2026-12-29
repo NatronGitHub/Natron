@@ -115,6 +115,10 @@ PyPlugs
   only after you restart Natron, and only if you saved it in a folder of the
   PyPlug search path. If the folder you choose is not in the search path, the
   export dialog offers to add it.
+  When you export a new version of a PyPlug into the folder of its old
+  version, Natron keeps the old file and writes the new one next to it, with
+  the version in its name (``MyEffect_v2.py`` next to ``MyEffect.py``), so that
+  the projects that use the old version keep working as before.
   Use a preset to reuse the settings of one node, and a PyPlug to make a new
   tool out of several nodes. See :ref:`groups` in the Developers Guide.
 
