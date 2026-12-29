@@ -29,6 +29,7 @@
 
 #include "Global/Macros.h"
 
+#include <stdexcept>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -131,4 +132,88 @@ TEST_F(KnobHolderCreateKnobTest, FewerDimensionsIsAnError)
     ASSERT_TRUE( bool( holder()->createIntKnob("userInt", "userInt", 1) ) );
     EXPECT_FALSE( bool( holder()->createIntKnob("userInt", "userInt", 2) ) );
     EXPECT_EQ( 1, NatronTest::errorLogCount("userInt") );
+}
+
+// KnobHolder::getKnobByName() and getOtherKnobByName() look the name up in an index of the knobs, which follows their
+// renames (KnobHelper::setName()), their removal and their deletion; of several knobs of the same name (e.g. a knob
+// added back after another got its name), the first in the order of the holder is found, as before the index.
+TEST_F(KnobHolderCreateKnobTest, NameLookupFollowsRenamesAndRemovals)
+{
+    if ( skipped() ) {
+        return;
+    }
+    EffectInstance* h = holder();
+    KnobDoublePtr a = h->createDoubleKnob("userA", "userA", 1);
+    ASSERT_TRUE( bool(a) );
+    EXPECT_EQ( KnobIPtr(a), h->getKnobByName("userA") );
+    EXPECT_FALSE( bool( h->getOtherKnobByName( "userA", a.get() ) ) );
+
+    a->setName("userB");
+    EXPECT_FALSE( bool( h->getKnobByName("userA") ) );
+    EXPECT_EQ( KnobIPtr(a), h->getKnobByName("userB") );
+    // a name taken by another knob gets a number
+    KnobDoublePtr c = h->createDoubleKnob("userC", "userC", 1);
+    ASSERT_TRUE( bool(c) );
+    c->setName("userB");
+    EXPECT_EQ( std::string("userB2"), c->getName() );
+    EXPECT_EQ( KnobIPtr(c), h->getKnobByName("userB2") );
+    EXPECT_EQ( KnobIPtr(a), h->getKnobByName("userB") );
+    EXPECT_EQ( KnobIPtr(a), h->getOtherKnobByName( "userB", c.get() ) );
+
+    // removed, and added back after another knob got its name: two knobs of that name, the first one is found
+    h->removeKnobFromList( c.get() );
+    EXPECT_FALSE( bool( h->getKnobByName("userB2") ) );
+    KnobDoublePtr d = h->createDoubleKnob("userB2", "userB2", 1);
+    ASSERT_TRUE( bool(d) );
+    ASSERT_NE(d, c);
+    h->addKnob(c);
+    EXPECT_EQ( KnobIPtr(d), h->getKnobByName("userB2") );
+    EXPECT_EQ( KnobIPtr(c), h->getOtherKnobByName( "userB2", d.get() ) );
+    h->addKnob(c); // already there: not added twice
+    h->removeKnobFromList( d.get() );
+    EXPECT_EQ( KnobIPtr(c), h->getKnobByName("userB2") );
+    h->removeKnobFromList( c.get() );
+    EXPECT_FALSE( bool( h->getKnobByName("userB2") ) );
+
+    // a rename refused because of a Python attribute (a method of Effect) keeps the old name, also in the index
+    EXPECT_THROW(a->setName("getParam", true /*throwExceptions*/), std::runtime_error);
+    EXPECT_EQ( std::string("userB"), a->getName() );
+    EXPECT_EQ( KnobIPtr(a), h->getKnobByName("userB") );
+    EXPECT_FALSE( bool( h->getKnobByName("getParam") ) );
+
+    h->deleteKnob(a.get(), false);
+    EXPECT_FALSE( bool( h->getKnobByName("userB") ) );
+}
+
+namespace {
+// EffectInstance::createRenderClone(), which is protected, for the test below
+struct RenderCloneAccess
+    : public EffectInstance
+{
+    static EffectInstancePtr createRenderCloneOf(EffectInstance* effect)
+    {
+        EffectInstancePtr (EffectInstance::* const create)() = &RenderCloneAccess::createRenderClone;
+
+        return (effect->*create)();
+    }
+};
+} // anonymous namespace
+
+// a render clone (createRenderClone(), a copy of the main instance) shares its knobs, and finds them by name
+TEST_F(KnobHolderCreateKnobTest, RenderCloneFindsKnobsByName)
+{
+    if ( skipped() ) {
+        return;
+    }
+    EffectInstance* h = holder();
+    EffectInstancePtr clone = RenderCloneAccess::createRenderCloneOf(h);
+    ASSERT_TRUE( bool(clone) );
+    const KnobsVec& knobs = h->getKnobs();
+    ASSERT_FALSE( knobs.empty() );
+    int missing = 0;
+    for (const KnobIPtr& knob : knobs) {
+        missing += clone->getKnobByName( knob->getName() ) != h->getKnobByName( knob->getName() );
+    }
+    EXPECT_EQ(0, missing) << knobs.size() << " knobs";
+    clone.reset();
 }
