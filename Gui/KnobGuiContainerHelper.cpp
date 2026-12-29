@@ -25,6 +25,9 @@
 
 #include "KnobGuiContainerHelper.h"
 
+#include <iterator>
+#include <unordered_map>
+
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
 #include <QScrollArea>
@@ -66,6 +69,9 @@ struct KnobGuiContainerHelperPrivate
 
     // Stores our KnobGui referred to by the internal Knob
     KnobsGuiMapping knobsMap;
+    // The entry of knobsMap of each knob, by its address: a panel with thousands of params looked them up in the
+    // list several times per param when it was built
+    std::unordered_map<const KnobI*, KnobsGuiMapping::iterator> knobsIndex;
     KnobPageGuiWPtr currentPage;
     PagesMap pages;
     QUndoStackPtr undoStack; /*!< undo/redo stack*/
@@ -79,6 +85,7 @@ struct KnobGuiContainerHelperPrivate
         : _p(p)
         , holder(holder)
         , knobsMap()
+        , knobsIndex()
         , currentPage()
         , pages()
         , undoStack()
@@ -96,6 +103,8 @@ struct KnobGuiContainerHelperPrivate
     KnobGuiPtr createKnobGui(const KnobIPtr &knob);
 
     KnobsGuiMapping::iterator findKnobGui(const KnobIPtr& knob);
+
+    void eraseKnobGui(const KnobIPtr& knob, KnobsGuiMapping::iterator it);
 
     void refreshPagesEnabledness();
 };
@@ -129,13 +138,9 @@ KnobGuiContainerHelper::getPages() const
 KnobGuiPtr
 KnobGuiContainerHelper::getKnobGui(const KnobIPtr& knob) const
 {
-    for (KnobsGuiMapping::const_iterator it = _imp->knobsMap.begin(); it != _imp->knobsMap.end(); ++it) {
-        if (it->first.lock() == knob) {
-            return it->second;
-        }
-    }
+    KnobsGuiMapping::iterator found = _imp->findKnobGui(knob);
 
-    return KnobGuiPtr();
+    return found != _imp->knobsMap.end() ? found->second : KnobGuiPtr();
 }
 
 int
@@ -160,6 +165,7 @@ KnobGuiContainerHelperPrivate::createKnobGui(const KnobIPtr &knob)
     }
     ret->initialize();
     knobsMap.push_back( std::make_pair(knob, ret) );
+    knobsIndex[knob.get()] = std::prev( knobsMap.end() );
 
     return ret;
 }
@@ -167,13 +173,26 @@ KnobGuiContainerHelperPrivate::createKnobGui(const KnobIPtr &knob)
 KnobsGuiMapping::iterator
 KnobGuiContainerHelperPrivate::findKnobGui(const KnobIPtr& knob)
 {
-    for (KnobsGuiMapping::iterator it = knobsMap.begin(); it != knobsMap.end(); ++it) {
-        if (it->first.lock() == knob) {
-            return it;
-        }
+    std::unordered_map<const KnobI*, KnobsGuiMapping::iterator>::const_iterator found = knobsIndex.find( knob.get() );
+
+    // an entry of a deleted knob whose address was given to another one is not that knob's
+    if ( knob && ( found != knobsIndex.end() ) && (found->second->first.lock() == knob) ) {
+        return found->second;
     }
 
     return knobsMap.end();
+}
+
+void
+KnobGuiContainerHelperPrivate::eraseKnobGui(const KnobIPtr& knob,
+                                            KnobsGuiMapping::iterator it)
+{
+    std::unordered_map<const KnobI*, KnobsGuiMapping::iterator>::iterator found = knobsIndex.find( knob.get() );
+
+    if ( ( found != knobsIndex.end() ) && (found->second == it) ) {
+        knobsIndex.erase(found);
+    }
+    knobsMap.erase(it);
 }
 
 KnobPageGuiPtr
@@ -328,20 +347,28 @@ getStandardIcon(QMessageBox::Icon icon,
 /**
  * @brief Given a knob "ref" within a vector of knobs, returns a vector
  * of all knobs that should be on the same horizontal line as this knob.
+ * *hint is where ref is looked for first, and is set to the index after it: the knobs are usually
+ * given in the order of the vector, which made a group of thousands of params quadratic.
  **/
 static void
 findKnobsOnSameLine(const KnobsVec& knobs,
                     const KnobIPtr& ref,
-                    KnobsVec& knobsOnSameLine)
+                    KnobsVec& knobsOnSameLine,
+                    std::size_t* hint)
 {
     int idx = -1;
 
-    for (U32 k = 0; k < knobs.size(); ++k) {
-        if (knobs[k] == ref) {
-            idx = k;
-            break;
+    if ( (*hint < knobs.size()) && (knobs[*hint] == ref) ) {
+        idx = static_cast<int>(*hint);
+    } else {
+        for (U32 k = 0; k < knobs.size(); ++k) {
+            if (knobs[k] == ref) {
+                idx = k;
+                break;
+            }
         }
     }
+    *hint = static_cast<std::size_t>(idx + 1);
     assert(idx != -1);
     if (idx < 0) {
         return;
@@ -413,6 +440,13 @@ KnobGuiContainerHelper::initializeKnobVectorInternal(const KnobsVec& siblingsVec
     // Hold a pointer to the previous child if the previous child did not want to create a new line
     KnobsVec::const_iterator prev = siblingsVec.end();
 
+    // The children of the parent group of the last knob, and where to look for the next knob in them or in
+    // siblingsVec (see findKnobsOnSameLine()): read once per group, not once per knob
+    KnobGroup* lastParentGroup = 0;
+    KnobsVec groupsiblings;
+    std::size_t groupHint = 0;
+    std::size_t siblingsHint = 0;
+
     for (KnobsVec::const_iterator it2 = siblingsVec.begin(); it2 != siblingsVec.end(); ++it2) {
         bool makeNewLine = true;
         int lastKnobSpacing = 0;
@@ -435,11 +469,15 @@ KnobGuiContainerHelper::initializeKnobVectorInternal(const KnobsVec& siblingsVec
             if (isParentGroup) {
                 // If the parent knob is a group, knobs on the same line have to be found in the children
                 // of the parent
-                KnobsVec groupsiblings = isParentGroup->getChildren();
-                findKnobsOnSameLine(groupsiblings, *it2, knobsOnSameLine);
+                if (isParentGroup != lastParentGroup) {
+                    groupsiblings = isParentGroup->getChildren();
+                    lastParentGroup = isParentGroup;
+                    groupHint = 0;
+                }
+                findKnobsOnSameLine(groupsiblings, *it2, knobsOnSameLine, &groupHint);
             } else {
                 // Parent is a page, find the siblings in the children of the page
-                findKnobsOnSameLine(siblingsVec, *it2, knobsOnSameLine);
+                findKnobsOnSameLine(siblingsVec, *it2, knobsOnSameLine, &siblingsHint);
             }
         }
 
@@ -506,29 +544,28 @@ workAroundGridLayoutBug(QGridLayout* layout)
 {
     // See http://stackoverflow.com/questions/14033902/qt-qgridlayout-automatically-centers-moves-items-to-the-middle for
     // a bug of QGridLayout: basically all items are centered, but we would like to add stretch in the bottom of the layout.
-    // To do this we add an empty widget with an expanding vertical size policy.
-    QWidget* foundSpacer = 0;
+    // To do this we add an empty widget with an expanding vertical size policy, moved to a new last row after each row.
+    // The layout keeps it in a property: looking for it row by row, with one QGridLayout::itemAtPosition() (a walk of
+    // all the items) per row, made the panel of a plug-in with thousands of params (most of them secret, each with its
+    // own row) take minutes to open. Its item was added before the widgets of the last row, near the end of the items.
+    const char* const spacerProperty = "natronBottomSpacer";
+    QWidget* foundSpacer = qobject_cast<QWidget*>( layout->property(spacerProperty).value<QObject*>() );
 
-    for (int i = 0; i < layout->rowCount(); ++i) {
-        QLayoutItem* item = layout->itemAtPosition(i, 0);
-        if (!item) {
-            continue;
-        }
-        QWidget* w = item->widget();
-        if (!w) {
-            continue;
-        }
-        if ( w->objectName() == QString::fromUtf8("emptyWidget") ) {
-            foundSpacer = w;
-            break;
-        }
-    }
     if (foundSpacer) {
-        layout->removeWidget(foundSpacer);
+        // as layout->removeWidget(foundSpacer), from the end
+        for (int i = layout->count() - 1; i >= 0; --i) {
+            if (layout->itemAt(i)->widget() == foundSpacer) {
+                delete layout->takeAt(i);
+                layout->invalidate();
+                break;
+            }
+        }
     } else {
         foundSpacer = new QWidget( layout->parentWidget() );
         foundSpacer->setObjectName( QString::fromUtf8("emptyWidget") );
         foundSpacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        // the spacer is a child of the widget of the layout: it lives as long as the layout
+        layout->setProperty( spacerProperty, QVariant::fromValue<QObject*>(foundSpacer) );
     }
 
     ///And add our stretch
@@ -549,16 +586,15 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
     KnobPagePtr isPage = std::dynamic_pointer_cast<KnobPage>(knob);
 
     // Is this knob already described in the gui ?
-    for (KnobsGuiMapping::const_iterator it = _imp->knobsMap.begin(); it != _imp->knobsMap.end(); ++it) {
-        if ( (it->first.lock() == knob) && it->second ) {
+    {
+        KnobsGuiMapping::const_iterator it = _imp->findKnobGui(knob);
+        if ( ( it != _imp->knobsMap.end() ) && it->second ) {
             if (isPage) {
                 return it->second;
             } else if ( isGroup && ( ( !isGroup->isTab() && it->second->hasWidgetBeenCreated() ) || isGroup->isTab() ) ) {
                 return it->second;
             } else if ( it->second->hasWidgetBeenCreated() ) {
                 return it->second;
-            } else {
-                break;
             }
         }
     }
@@ -986,13 +1022,13 @@ KnobGuiContainerHelper::deleteKnobGui(const KnobIPtr& knob)
 
             KnobsGuiMapping::iterator it  = _imp->findKnobGui(knob);
             if ( it != _imp->knobsMap.end() ) {
-                _imp->knobsMap.erase(it);
+                _imp->eraseKnobGui(knob, it);
             }
         } else {
             KnobsGuiMapping::iterator it  = _imp->findKnobGui(knob);
             if ( it != _imp->knobsMap.end() ) {
                 it->second->removeGui();
-                _imp->knobsMap.erase(it);
+                _imp->eraseKnobGui(knob, it);
             }
         }
     }
@@ -1030,6 +1066,7 @@ KnobGuiContainerHelper::refreshGuiForKnobsChanges(bool restorePageIndex)
     {
         KnobsGuiMapping mapping = _imp->knobsMap;
         _imp->knobsMap.clear();
+        _imp->knobsIndex.clear();
         for (KnobsGuiMapping::iterator it = mapping.begin(); it != mapping.end(); ++it) {
             assert(it->second);
             KnobIPtr knob = it->first.lock();
