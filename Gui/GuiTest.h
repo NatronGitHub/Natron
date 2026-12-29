@@ -34,6 +34,7 @@
 #include "Gui/GuiFwd.h"
 
 class QDrag;
+class QInputEvent;
 class QMessageBox;
 class QWidget;
 
@@ -108,6 +109,14 @@ bool isActiveWindow(const QWidget* w);
  * synthetic pen events (NatronGuiTest.penEvent()), which Qt does not count.
  **/
 Qt::MouseButtons mouseButtons();
+
+/**
+ * @brief Whether e is the mouse event that NatronGuiTest.penEvent(windowSystem=True) is delivering through
+ * QGuiApplication, as one of the window system (it has the timestamp that penEvent() gave it): in test mode without
+ * the focus (NATRON_TEST_NO_FOCUS), the only spontaneous mouse events that reach Natron's windows; those of the real
+ * pointer are dropped, also during an event loop that the test's event runs (QMenu::exec()).
+ **/
+bool isTestWindowSystemMouseEvent(const QInputEvent& e);
 
 /**
  * @brief Starts a drag and drop, as QDrag::exec(supportedActions), which follows the real mouse. In test mode, it
