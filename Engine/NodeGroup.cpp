@@ -1268,7 +1268,9 @@ fixedFilePaths(const NodeCollection& collection,
                 continue;
             }
 
-            std::string filepath = isString->getValue();
+            // with the value queued while the node renders (a path that an earlier save fixed during the render),
+            // which it gets when the render ends: the fixed value, queued too, is set after it (#3143)
+            std::string filepath = isString->getValueWithQueuedSets(0);
 
             if ( !filepath.empty() ) {
                 if ( project.fixFilePath(projectPathName, newProjectPath, filepath) ) {

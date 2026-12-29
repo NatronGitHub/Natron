@@ -434,25 +434,27 @@ public:
 
         // The static value. A knob without a holder is the one of a serialization that was loaded and is saved again
         // (PlaceholderNode): the value of the file, not the value of its animation at the time 0, which getValue()
-        // returns for such a knob, whatever the current frame of the timeline.
+        // returns for such a knob, whatever the current frame of the timeline. A knob of a node that renders: with the
+        // values queued during the render, which it sets when the render ends (a save from another thread read the
+        // value before them, e.g. a file path that a Save As rebased on the new project folder, #3143).
         const bool loadedValue = !_knob->getHolder();
         if (isInt && !isChoice) {
-            int v = loadedValue ? isInt->getRawValue(_dimension) : isInt->getValue(_dimension);
+            int v = loadedValue ? isInt->getRawValue(_dimension) : isInt->getValueWithQueuedSets(_dimension);
             int defV = isInt->getDefaultValue(_dimension);
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
         } else if (isBool && !isPage && !isGrp && !isSep && !btn) {
-            bool v = loadedValue ? isBool->getRawValue(_dimension) : isBool->getValue(_dimension);
+            bool v = loadedValue ? isBool->getRawValue(_dimension) : isBool->getValueWithQueuedSets(_dimension);
             bool defV = isBool->getDefaultValue(_dimension);
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
         } else if (isDouble && !isParametric) {
-            double v = loadedValue ? isDouble->getRawValue(_dimension) : isDouble->getValue(_dimension);
+            double v = loadedValue ? isDouble->getRawValue(_dimension) : isDouble->getValueWithQueuedSets(_dimension);
             double defV = isDouble->getDefaultValue(_dimension);
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
         } else if (isChoice) {
-            int v = loadedValue ? isChoice->getRawValue(_dimension) : isChoice->getValue(_dimension);
+            int v = loadedValue ? isChoice->getRawValue(_dimension) : isChoice->getValueWithQueuedSets(_dimension);
             int defV = isChoice->getDefaultValue(_dimension);
             std::vector<ChoiceOption> entries = isChoice->getEntries_mt_safe();
             std::string label;
@@ -464,12 +466,12 @@ public:
         } else if (isBytes) {
             // raw bytes: XML text can't hold them (NUL bytes, invalid UTF-8). Saved as the value of a String knob
             // (see KnobSerialization::save()): the text of KnobBytes::encodeForSerialization().
-            std::string v = KnobBytes::encodeForSerialization( loadedValue ? isBytes->getRawValue(_dimension) : isBytes->getValue(_dimension) );
+            std::string v = KnobBytes::encodeForSerialization( loadedValue ? isBytes->getRawValue(_dimension) : isBytes->getValueWithQueuedSets(_dimension) );
             std::string defV = KnobBytes::encodeForSerialization( isBytes->getDefaultValue(_dimension) );
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
         } else if (isString) {
-            std::string v = _hasSavedString ? _savedString : ( loadedValue ? isString->getRawValue(_dimension) : isString->getValue(_dimension) );
+            std::string v = _hasSavedString ? _savedString : ( loadedValue ? isString->getRawValue(_dimension) : isString->getValueWithQueuedSets(_dimension) );
             std::string defV = isString->getDefaultValue(_dimension);
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
@@ -1128,7 +1130,8 @@ public:
             }
             extraData->_dimensionChoiceStrings.resize(_dimension);
             for (int i = 0; i < _dimension; ++i) {
-                int idx = isChoice->getValue(i);
+                // the option of the saved index (ValueSerialization::save())
+                int idx = isChoice->getValueWithQueuedSets(i);
                 if ( (idx >= 0) && ( idx < (int)extraData->_entries.size() ) ) {
                     extraData->_dimensionChoiceStrings[i] = extraData->_entries[idx];
                 }
