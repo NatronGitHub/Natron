@@ -16,6 +16,7 @@
 # - The names of the nodes on their colours.
 # - The rows of the Dope Sheet on the colours of their nodes.
 # - The actions of the Shortcut Editor of the Preferences.
+# - A combo box of Qt (the Look in menu of the file dialogs, those of Python panels).
 import os
 import tempfile
 
@@ -128,7 +129,7 @@ main = main_window()
 
 
 # the application palette: the colours of the theme, and what draws from it (an unstyled dialog of a Python script, with a
-# link, a selected item)
+# link, a selected item, a combo box)
 for name, value in THEMES:
     set_theme(value)
     pal = qapp.palette()
@@ -153,6 +154,9 @@ for name, value in THEMES:
     lst.addItems(["the first item", "the selected item"])
     lst.setCurrentRow(1)
     lay.addWidget(lst)
+    combo = QtWidgets.QComboBox()  # as the Look in menu of the file dialogs
+    combo.addItems(["a combo box"])
+    lay.addWidget(combo)
     dlg.show()
     wait_idle()
     expect_readable(nc.samples([dlg]), "%s, a Python dialog" % name)
