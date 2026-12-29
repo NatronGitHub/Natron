@@ -374,9 +374,12 @@ The NatronGuiTest module
 ``NatronGuiTest`` is a test-only module: it exists only in Natron's test mode (:option:`--test`) and is
 not part of the Natron Python API, which keeps its backward compatibility commitment. It sends
 synthetic Qt events to the widgets; the real mouse cursor and the keyboard are not used. With the
-synthetic focus (``NATRON_TEST_NO_FOCUS``), the Enter and Leave events that the window system sends for
-the real mouse cursor are dropped, so that the panel under it never takes the undo stack or the focus
-during a test.
+synthetic focus (``NATRON_TEST_NO_FOCUS``), the events that the window system sends for the real mouse
+cursor (Enter and Leave, the mouse buttons, its moves and its wheel) are dropped, so that the panel under it
+never takes the undo stack or the focus during a test, and a click in another application doesn't close
+a popup of the test (on macOS, Qt gives such clicks to an open popup whose window is not active). Only
+their delivery is dropped: Qt's own record of the pointer, its position and its buttons
+(``QCursor::pos()``, ``QGuiApplication::mouseButtons()``) still follows the real mouse cursor.
 
 .. module:: NatronGuiTest
 
@@ -409,7 +412,7 @@ during a test.
    Return the frames of the timeline's keyframe marks, as a list of integers: one per key of a parameter shown in
    an open settings panel, so that a frame where two parameters have a key is listed twice.
 
-.. function:: penEvent(target, type, x, y, button='left', modifiers='', windowSystem=False)
+.. function:: penEvent(target, type, x, y, button='left', modifiers='', windowSystem=False, realPointer=False)
 
    Send a mouse event to *target*: a viewer (its node script name, e.g. ``"Viewer1"``), at the
    canvas coordinates (*x*, *y*) (the coordinates of the image and of the overlays); the node graph
@@ -460,6 +463,8 @@ during a test.
    the menu opened. Qt also sends its own *Enter* and *Leave* events then. The press comes later than the
    double-click interval after the previous one, so Qt never makes it a double click, and *type* can't be
    ``"doubleclick"``; a drag started by the test takes no such events.
+   With *realPointer* ``True``, the event goes through ``QGuiApplication`` in the same way, but as one of the
+   real mouse cursor, which the synthetic focus drops: a test of that.
 
 .. function:: drag(target, x0, y0, x1, y1, steps=10, button='left', modifiers='')
 

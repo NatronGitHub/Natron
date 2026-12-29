@@ -139,6 +139,7 @@ struct GuiTestState
     QPointer<QWidget> dragOver; // the widget the drag is over (for DragEnter/DragLeave)
     bool dragAccepted; // whether dragOver accepted the last DragEnter/DragMove (else it gets no Drop)
     int windowSystemTimestamp; // the timestamp of the last penEvent(windowSystem=True), in ms
+    bool windowSystemDelivering; // penEvent(windowSystem=True) is delivering its event (isTestWindowSystemMouseEvent())
     int quitHoldMs; // see holdQuitAfterGuiClosing()
     bool quitHoldAfterProjectReset;
 
@@ -159,6 +160,7 @@ struct GuiTestState
         , dragOver()
         , dragAccepted(false)
         , windowSystemTimestamp(0)
+        , windowSystemDelivering(false)
         , quitHoldMs(0)
         , quitHoldAfterProjectReset(false)
     {
@@ -172,6 +174,29 @@ state()
 
     return s;
 }
+
+// GuiTestState::windowSystemDelivering for the time of a delivery of penEvent(windowSystem=True), restored after it:
+// the event may run an event loop (QMenu::exec()) in which the test sends events of its own
+class WindowSystemDelivery
+{
+public:
+    explicit WindowSystemDelivery(bool delivering)
+        : _previous(state().windowSystemDelivering)
+    {
+        state().windowSystemDelivering = delivering;
+    }
+
+    ~WindowSystemDelivery()
+    {
+        state().windowSystemDelivering = _previous;
+    }
+
+    WindowSystemDelivery(const WindowSystemDelivery&) = delete;
+    WindowSystemDelivery& operator=(const WindowSystemDelivery&) = delete;
+
+private:
+    const bool _previous;
+};
 
 struct ButtonName
 {
@@ -1571,17 +1596,22 @@ py_penEvent(PyObject* /*self*/,
             PyObject* args,
             PyObject* kwds)
 {
-    static const char* kwlist[] = { "target", "type", "x", "y", "button", "modifiers", "windowSystem", 0 };
+    static const char* kwlist[] = { "target", "type", "x", "y", "button", "modifiers", "windowSystem", "realPointer", 0 };
     const char* targetName = 0;
     const char* typeStr = 0;
     double x = 0., y = 0.;
     const char* buttonStr = "left";
     const char* modsStr = "";
     int windowSystem = 0;
+    int realPointer = 0;
 
-    if ( !PyArg_ParseTupleAndKeywords(args, kwds, "ssdd|ssp", const_cast<char**>(kwlist),
-                                      &targetName, &typeStr, &x, &y, &buttonStr, &modsStr, &windowSystem) ) {
+    if ( !PyArg_ParseTupleAndKeywords(args, kwds, "ssdd|sspp", const_cast<char**>(kwlist),
+                                      &targetName, &typeStr, &x, &y, &buttonStr, &modsStr, &windowSystem, &realPointer) ) {
         return 0;
+    }
+    if (realPointer) {
+        // an event of the window system, which the test mode without the focus drops as one of the real pointer
+        windowSystem = 1;
     }
     QPointF pos;
     QWidget* target = 0;
@@ -1659,6 +1689,9 @@ py_penEvent(PyObject* /*self*/,
         int& timestamp = state().windowSystemTimestamp;
         const int doubleClickInterval = QGuiApplication::styleHints()->mouseDoubleClickInterval();
         timestamp += (evType == QEvent::MouseButtonPress) ? doubleClickInterval + 1 : 1;
+        // let it through the filter of the real pointer's events (isTestWindowSystemMouseEvent()), unless it
+        // stands for one of them
+        WindowSystemDelivery delivery(!realPointer);
         qt_handleMouseEvent( handle, QPointF( handle->mapFromGlobal(global) ), QPointF(global), pressed, button, evType,
                              mods, timestamp );
     } else {
@@ -2560,7 +2593,7 @@ PyMethodDef guiTestMethods[] = {
       "getTimelineKeyframes() -> list of int\n"
       "The frames of the keyframe marks of the timeline, one per key of a parameter of an open settings panel." },
     { "penEvent", (PyCFunction)(void (*)(void))py_penEvent, METH_VARARGS | METH_KEYWORDS,
-      "penEvent(target, type, x, y, button='left', modifiers='', windowSystem=False)\n"
+      "penEvent(target, type, x, y, button='left', modifiers='', windowSystem=False, realPointer=False)\n"
       "Send a mouse event to target: a viewer (its node script name), at the canvas coordinates (x, y); "
       "the node graph ('nodeGraph' or 'NodeGraph') or another node graph by its object name, at the node "
       "graph coordinates (x, y) (as Effect.getPosition()); the Curve Editor ('curveEditor') or the curves of a "
@@ -2570,6 +2603,7 @@ PyMethodDef guiTestMethods[] = {
       "type is 'press', 'doubleclick', 'move' or 'release'; button is 'left', 'middle', 'right' or 'none' (the button "
       "of a press or release; a move has the pressed buttons); modifiers is e.g. 'Shift+Ctrl'. "
       "windowSystem=True delivers the event through QGuiApplication, as one of the window system (no doubleclick). "
+      "realPointer=True delivers it so, as an event of the real pointer, which the synthetic focus drops. "
       "The real cursor is not moved." },
     { "sendKey", py_sendKey, METH_VARARGS,
       "sendKey(target, keys)\n"
@@ -3051,6 +3085,14 @@ mouseButtons()
     }
 
     return QGuiApplication::mouseButtons();
+}
+
+bool
+isTestWindowSystemMouseEvent(const QInputEvent& e)
+{
+    // the real pointer's events, delivered during the test's (in an event loop that it runs), have the timestamps of
+    // the window system
+    return state().windowSystemDelivering && ( e.timestamp() == static_cast<ulong>(state().windowSystemTimestamp) );
 }
 
 void
