@@ -470,6 +470,21 @@ public:
     int getDisplayMaximum(int dimension) const;
 
     /**
+     * @brief Set the interpolation of the keyframes added to this parameter from now on, in every dimension, by
+     * whoever adds them (setValueAtTime(), the user, the plug-in): eKeyframeTypeConstant, eKeyframeTypeLinear,
+     * eKeyframeTypeSmooth, eKeyframeTypeCatmullRom, eKeyframeTypeCubic or eKeyframeTypeHorizontal; another value
+     * raises ValueError. The existing keyframes keep theirs. An OpenFX plug-in may choose it for its parameter
+     * (kOfxParamInterpType); a user parameter saves it with the project, and an exported group or PyPlug sets it.
+     **/
+    void setDefaultInterpolation(Natron::KeyframeTypeEnum interpolation);
+
+    /**
+     * @brief Returns the interpolation of the keyframes added to this parameter: the one that
+     * setDefaultInterpolation() or the plug-in set, else Natron's default, eKeyframeTypeConstant.
+     **/
+    Natron::KeyframeTypeEnum getDefaultInterpolation() const;
+
+    /**
      * @brief Adds this Param as a dependency of the given Param. This is used mainly by the GUI to notify the user
      * when a dependency (through expressions) is destroyed (because the holding node has been removed).
      * You should not call this directly.
@@ -623,6 +638,21 @@ public:
      * @brief Get the display maximum for the given dimension
      **/
     double getDisplayMaximum(int dimension) const;
+
+    /**
+     * @brief Set the interpolation of the keyframes added to this parameter from now on, in every dimension, by
+     * whoever adds them (setValueAtTime(), the user, the plug-in): eKeyframeTypeConstant, eKeyframeTypeLinear,
+     * eKeyframeTypeSmooth, eKeyframeTypeCatmullRom, eKeyframeTypeCubic or eKeyframeTypeHorizontal; another value
+     * raises ValueError. The existing keyframes keep theirs. An OpenFX plug-in may choose it for its parameter
+     * (kOfxParamInterpType); a user parameter saves it with the project, and an exported group or PyPlug sets it.
+     **/
+    void setDefaultInterpolation(Natron::KeyframeTypeEnum interpolation);
+
+    /**
+     * @brief Returns the interpolation of the keyframes added to this parameter: the one that
+     * setDefaultInterpolation() or the plug-in set, else Natron's default, eKeyframeTypeSmooth.
+     **/
+    Natron::KeyframeTypeEnum getDefaultInterpolation() const;
 
     /**
      * @brief Set the axis (the width or height of the node's input, or of the project format without an input) that
@@ -804,6 +834,21 @@ public:
      * @brief Get the display maximum for the given dimension
      **/
     double getDisplayMaximum(int dimension) const;
+
+    /**
+     * @brief Set the interpolation of the keyframes added to this parameter from now on, in every dimension, by
+     * whoever adds them (setValueAtTime(), the user, the plug-in): eKeyframeTypeConstant, eKeyframeTypeLinear,
+     * eKeyframeTypeSmooth, eKeyframeTypeCatmullRom, eKeyframeTypeCubic or eKeyframeTypeHorizontal; another value
+     * raises ValueError. The existing keyframes keep theirs. An OpenFX plug-in may choose it for its parameter
+     * (kOfxParamInterpType); a user parameter saves it with the project, and an exported group or PyPlug sets it.
+     **/
+    void setDefaultInterpolation(Natron::KeyframeTypeEnum interpolation);
+
+    /**
+     * @brief Returns the interpolation of the keyframes added to this parameter: the one that
+     * setDefaultInterpolation() or the plug-in set, else Natron's default, eKeyframeTypeSmooth.
+     **/
+    Natron::KeyframeTypeEnum getDefaultInterpolation() const;
 
     /**
      * @brief Adds this Param as a dependency of the given Param. This is used mainly by the GUI to notify the user
