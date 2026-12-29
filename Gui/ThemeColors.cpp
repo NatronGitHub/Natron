@@ -26,7 +26,7 @@
 #include "ThemeColors.h"
 
 #include <algorithm> // clamp, max, min
-#include <cmath> // pow
+#include <cmath> // pow, sqrt
 
 #include "Engine/AppManager.h"
 #include "Engine/Settings.h"
@@ -73,6 +73,26 @@ readableOn(const QColor& color,
     }
 
     return mixed;
+}
+
+QColor
+pickReadable(std::initializer_list<QColor> candidates,
+             const QColor& background,
+             double minContrast,
+             const QColor& avoid)
+{
+    for (const QColor& c : candidates) {
+        const double dr = c.redF() - avoid.redF();
+        const double dg = c.greenF() - avoid.greenF();
+        const double db = c.blueF() - avoid.blueF();
+        if ( (contrastRatio(c, background) >= minContrast) && (std::sqrt(dr * dr + dg * dg + db * db) >= 0.4) ) {
+            return c;
+        }
+    }
+
+    const QColor black(Qt::black), white(Qt::white);
+
+    return ( contrastRatio(black, background) >= contrastRatio(white, background) ) ? black : white;
 }
 
 QColor
