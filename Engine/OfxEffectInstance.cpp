@@ -585,14 +585,12 @@ class ParametricChanges_RAII
     std::vector<KnobParametricPtr> _knobs;
 
 public:
-    explicit ParametricChanges_RAII(const KnobsVec& knobs)
+    // knobs: the parametric knobs of the effect (KnobHolder::getParametricKnobs())
+    explicit ParametricChanges_RAII(const std::vector<KnobParametricPtr>& knobs)
     {
-        for (const KnobIPtr& knob : knobs) {
-            KnobParametricPtr parametric = std::dynamic_pointer_cast<KnobParametric>(knob);
-            if (parametric) {
-                parametric->beginCurvesChanges();
-                _knobs.push_back(parametric);
-            }
+        for (const KnobParametricPtr& parametric : knobs) {
+            parametric->beginCurvesChanges();
+            _knobs.push_back(parametric);
         }
     }
 
@@ -3561,7 +3559,7 @@ OfxEffectInstance::knobChanged(KnobI* k,
     // the control points that the action sets: one change of each parametric param, after the action
     std::unique_ptr<ParametricChanges_RAII> parametricChanges;
     if (callsPlugin) {
-        parametricChanges = std::make_unique<ParametricChanges_RAII>( getKnobs_mt_safe() );
+        parametricChanges = std::make_unique<ParametricChanges_RAII>( getParametricKnobs() );
     }
     if (recursionLevel == 1) {
         SET_CAN_SET_VALUE(true);

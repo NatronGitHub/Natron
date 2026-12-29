@@ -5467,7 +5467,7 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
     // the parameter interacts slaved to k (on a time change: refreshExtraStateAfterTimeChanged())
     if ( kh && ( QThread::currentThread() == qApp->thread() ) ) {
         const std::string& name = k->getOriginalName();
-        redrawParamInteractsSlavedTo( getKnobs(), [&name](const std::string & slave) {
+        redrawParamInteractsSlavedTo( getKnobsWithCustomInteract(), [&name](const std::string & slave) {
             return slave == name;
         } );
     }
