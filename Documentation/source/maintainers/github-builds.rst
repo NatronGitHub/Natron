@@ -476,12 +476,14 @@ of its architecture and flavour, that is until RB-2.6 changes that pin once
 more: bump the plug-in repositories' Natron commit whenever RB-2.6 changes
 its SDK pins, otherwise their runs fail to download the SDK.
 The script is only in Natron: the other repositories call it through the
-reusable workflows ``.github/workflows/weekly_key.yml`` (the build key and
-whether it is unchanged, recorded as the ``weekly-key`` artifact on every run;
-read-only) and ``.github/workflows/weekly_release.yml`` (the publication of
-the ``pkg-*`` artifacts with the retention rule, and with ``sources: true``
-their corresponding source first, see :doc:`sdk-source-mirror`; the caller
-grants it ``contents: write``), both pinned to the same Natron commit, or run it
+reusable workflows ``.github/workflows/weekly_key.yml`` (the build key,
+whether it is unchanged, and the published builds that have it, which a
+rolling test job tests on a week whose build skips; the key is recorded as
+the ``weekly-key`` artifact on every run; read-only) and
+``.github/workflows/weekly_release.yml`` (the publication of the ``pkg-*``
+artifacts with the retention rule, and with ``sources: true`` their
+corresponding source first, see :doc:`sdk-source-mirror`; the caller grants
+it ``contents: write``), both pinned to the same Natron commit, or run it
 from a checkout of that commit (``gh`` needs a token: ``GH_TOKEN``, or
 ``gh auth login``):
 
@@ -750,6 +752,27 @@ The archives and their tests
   libraries than Rocky Linux 9's). The runner image has much
   more than a desktop, so only the Rocky Linux 9 job (and ``checkBundle``)
   catches a library missing from the archive.
+
+**Hung tests.** The package tests of every OS (the bundled unit tests, the
+Natron-Tests suite and the plug-in suites) run under
+``tools/jenkins/run-with-backtrace.sh LIMIT COMMAND``, which ``common.sh``
+also provides as the ``run_with_backtrace`` function. When the command still
+runs at its limit, the script prints, on stderr, the backtraces of all the
+threads of the programs under it (gdb on Linux and Windows x86-64, lldb on
+macOS and Windows Arm64; the package jobs install them, except the Windows
+zip test, whose renders get no backtraces), then stops the
+whole command; it needs a GNU ``timeout`` (``gtimeout`` from MacPorts'
+coreutils on macOS). Natron-Tests' ``runTests.sh`` limits each render and
+each custom test the same way when ``RUN_WITH_BACKTRACE`` names the script,
+with ``TEST_TIME_LIMIT`` seconds (default 3600). On macOS with SIP enabled
+(the tart VM, users' Macs), lldb can't attach to a program signed with the
+hardened runtime without the ``get-task-allow`` entitlement:
+``build-OSX-installer.sh`` re-signs ``Tests`` with it for its run (``Tests``
+is removed before the package is sealed and notarized), while the DMG's
+``NatronRenderer`` keeps its signature, so a hung render of the DMG is
+stopped without backtraces there. GitHub's macOS runners have SIP disabled:
+lldb attaches to any program, and the DMG's renders get their backtraces.
+``run-with-backtrace_test.sh`` tests the script on Linux, macOS and Windows.
 
 **Bundled libraries.** The archives bundle the SDK's libraries, but never the
 system libraries that must match the user's system: glibc and the compiler

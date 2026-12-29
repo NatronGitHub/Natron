@@ -1254,9 +1254,22 @@ if [ ! -e "${PORTABLE_DIRNAME}.app/Contents/MacOS/Tests" ]; then
     exit 1
 fi
 # The only run of the unit tests in the build (build-natron.sh doesn't run them): a failed test
-# fails the build, with Qt 5 too, as on Linux and Windows
+# fails the build, with Qt 5 too, as on Linux and Windows. run_with_backtrace (common.sh): a hung
+# test prints the backtraces of all threads (lldb) before it is stopped (#2179). lldb can't attach
+# to a program signed with the hardened runtime (above) unless it has the get-task-allow
+# entitlement, which notarization refuses: Tests, deleted below before the package is sealed and
+# notarized, is re-signed with it for this run. The shipped binaries (NatronRenderer, which the
+# Natron-Tests suites run from the DMG) keep their signature: a hung one is stopped without
+# backtraces.
+if [ -f "${TMP_BINARIES_PATH}/natron.entitlements" ]; then
+    sed 's|^</dict>|    <key>com.apple.security.get-task-allow</key>\
+    <true/>\
+</dict>|' "${TMP_BINARIES_PATH}/natron.entitlements" > "${TMP_BINARIES_PATH}/natron-tests.entitlements"
+    "${CODESIGN}" "${CODE_SIGN_OPTS[@]}" --options runtime --entitlements "${TMP_BINARIES_PATH}/natron-tests.entitlements" \
+        "${PORTABLE_DIRNAME}.app/Contents/MacOS/Tests"
+fi
 rm -rf "$HOME/Library/Caches/INRIA/Natron"* &> /dev/null || true
-${TIMEOUT} -s KILL 1800 "${PORTABLE_DIRNAME}.app/Contents/MacOS/Tests"
+run_with_backtrace 1800 "${PORTABLE_DIRNAME}.app/Contents/MacOS/Tests"
 rm "${PORTABLE_DIRNAME}.app/Contents/MacOS/Tests"
 
 # Issue with __pycache__ being generated inside the python directories:

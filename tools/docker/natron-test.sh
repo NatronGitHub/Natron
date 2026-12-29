@@ -21,6 +21,7 @@
 #                 In host mode, the caller installs Xvfb, xauth, Mesa's GL drivers, curl and
 #                 a python3 with pytest (which drives openfx-misc's suite).
 #                 PLUGIN_SUITES_TIMEOUT (seconds, default 3600) limits all the plug-in suites
+#                 (through run-with-backtrace.sh: a hung suite prints its backtraces)
 #
 # The tests use the blender OpenColorIO config (Natron-Tests' OCIO references name its color
 # spaces), which the archive doesn't bundle: OCIO_CONFIGS_SRC is an OpenColorIO-Configs folder that
@@ -64,6 +65,9 @@ done
 shift $((OPTIND - 1))
 [ $# = 1 ] && [ -f "$1" ] || { sed -n 2,40p "$0"; exit 1; }
 PLUGIN_SUITES=$(cd "$(dirname "$0")/../utils" && pwd)/run_plugin_suites.sh
+# the time limit of the suite and, through runTests.sh's RUN_WITH_BACKTRACE, of each render: a hung
+# render prints its backtraces (gdb) before it is stopped (#2179)
+RUN_WITH_BACKTRACE=$(cd "$(dirname "$0")/../jenkins" && pwd)/run-with-backtrace.sh
 ARCHIVE=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 NAME=$(basename "$ARCHIVE" .tar.xz)
 NAME=${NAME%-no-installer}
@@ -95,12 +99,13 @@ echo "*** Natron-Tests: $(git -C "$NATRON_TESTS_SRC" log -1 --format='%h %cs %s'
 SETUP='set -euo pipefail
 # the system libraries that are never bundled (see SYSTEM_LIBS_RE in build-Linux-installer.sh;
 # not the xcb-util and xkbcommon libraries, which are bundled, #2024),
-# fontconfig and a font (every desktop has them), and the tools that runTests.sh uses
+# fontconfig and a font (every desktop has them), the tools that runTests.sh uses, and gdb, with
+# which run-with-backtrace.sh prints the backtraces of a hung render
 dnf -y -q install libgomp libglvnd-glx libglvnd-egl libglvnd-opengl \
     libX11 libX11-xcb libXext libXrender libXi libXfixes libXrandr libXcursor libXinerama \
     libXcomposite libXdamage libXtst libSM libICE libxcb alsa-lib \
     fontconfig dejavu-sans-fonts \
-    findutils diffutils procps-ng xz unzip zip shadow-utils util-linux > /dev/null
+    findutils diffutils procps-ng xz unzip zip shadow-utils util-linux gdb > /dev/null
 # the plug-in suites (-p): an X server for the GUI tests, with Mesa'"'"'s GL drivers (llvmpipe), and
 # curl, with which they fetch Natron'"'"'s Tests/gui helpers, and pytest, which drives some of them
 # (openfx-misc'"'"'s), with the system python3
@@ -131,14 +136,14 @@ done)
 status=0
 [ -z "$missing" ] || { echo "Error: missing system libraries:"; echo "$missing"; status=1; }
 # cmd is parsed again by su or bash: quote the paths (TMPDIR may contain spaces in host mode)
-qH=$(printf %q "$H"); qU=$(printf %q "$U"); qP=$(printf %q "$P"); qO=$(printf %q "$IN/OpenColorIO-Configs/blender/config.ocio")
+qH=$(printf %q "$H"); qU=$(printf %q "$U"); qP=$(printf %q "$P"); qO=$(printf %q "$IN/OpenColorIO-Configs/blender/config.ocio"); qI=$(printf %q "$IN")
 cmd="cd Natron-Tests/integration && env -i HOME=$qH USER=$qU LOGNAME=$qU SHELL=/bin/bash \
     LANG=C.UTF-8 PATH=/usr/bin:/bin:/usr/sbin:/sbin \
     ${TEST:+TEST=\"$TEST\"} ${TESTCUSTOM:+TESTCUSTOM=\"$TESTCUSTOM\"} \
     NATRON_DISK_CACHE_PATH=$qH/NatronTmpCacheDir \
     OCIO=$qO \
-    FFMPEG=$qP/bin/ffmpeg COMPARE=$qP/bin/idiff \
-    timeout -s KILL $TEST_TIMEOUT /bin/bash runTests.sh $qP/NatronRenderer"
+    FFMPEG=$qP/bin/ffmpeg COMPARE=$qP/bin/idiff RUN_WITH_BACKTRACE=$qI/run-with-backtrace.sh \
+    /bin/bash $qI/run-with-backtrace.sh $TEST_TIMEOUT /bin/bash runTests.sh $qP/NatronRenderer"
 if [ -n "$RUNAS" ]; then
     su "$RUNAS" -c "$cmd"
 else
@@ -174,15 +179,16 @@ if [ -n "$(ls -A failed 2> /dev/null)" ]; then
     (cd "$OUTD" && zip -r -q "$NAME-unit_tests_failures.zip" "$NAME-unit_tests_failures" && rm -rf "$NAME-unit_tests_failures")
 fi
 if [ "$PLUGINS" = true ]; then
-    # the plug-in suites, on the archive'"'"'s Natron and bundled plug-ins, in a display of their own;
-    # their results go to $H/plugin-results (the user may not write to $OUTD), then to $OUTD
+    # the plug-in suites, on the archive'"'"'s Natron and bundled plug-ins, in a display of their own,
+    # under run-with-backtrace.sh (a suite that hangs prints its backtraces); their results go to
+    # $H/plugin-results (the user may not write to $OUTD), then to $OUTD
     mkdir -p "$H/plugin-results"
     [ -z "$RUNAS" ] || chown "$RUNAS": "$H/plugin-results"
-    qN=$(printf %q "$NAME"); qC=$(printf %q "$NATRON_COMMIT"); qI=$(printf %q "$IN")
+    qN=$(printf %q "$NAME"); qC=$(printf %q "$NATRON_COMMIT")
     pcmd="cd $qH && env -i HOME=$qH USER=$qU LOGNAME=$qU SHELL=/bin/bash \
         LANG=C.UTF-8 PATH=/usr/bin:/bin:/usr/sbin:/sbin ${NATRON_COMMIT:+NATRON_COMMIT=$qC} \
         OCIO=$qO \
-        timeout -s TERM -k 60 $PLUGIN_SUITES_TIMEOUT xvfb-run -a -s \"-screen 0 1920x1200x24\" /bin/bash $qI/run_plugin_suites.sh \
+        /bin/bash $qI/run-with-backtrace.sh $PLUGIN_SUITES_TIMEOUT xvfb-run -a -s \"-screen 0 1920x1200x24\" /bin/bash $qI/run_plugin_suites.sh \
         $qH/Natron-Tests $qP $qP/Plugins/OFX/Natron $qH/plugin-results $qN"
     pstatus=0
     if [ -n "$RUNAS" ]; then
@@ -213,6 +219,7 @@ if [ "$HOST" = true ]; then
     ln -s "$ARCHIVE" "$WORK/in/archive.tar.xz"
     ln -s "$NATRON_TESTS_SRC" "$WORK/in/Natron-Tests"
     ln -s "$PLUGIN_SUITES" "$WORK/in/run_plugin_suites.sh"
+    ln -s "$RUN_WITH_BACKTRACE" "$WORK/in/run-with-backtrace.sh"
     ln -s "$OCIO_CONFIGS_SRC" "$WORK/in/OpenColorIO-Configs"
     # env -i: neither the missing-library check nor the suite sees this shell's environment
     # (e.g. a LD_LIBRARY_PATH that would hide a library missing from the archive)
@@ -225,6 +232,7 @@ else
     # shellcheck disable=SC2086 # DOCKER may have options, e.g. "podman --connection NAME"
     $DOCKER run --rm --pull always \
         -v "$ARCHIVE:/in/archive.tar.xz:ro" -v "$NATRON_TESTS_SRC:/in/Natron-Tests:ro" -v "$PLUGIN_SUITES:/in/run_plugin_suites.sh:ro" \
+        -v "$RUN_WITH_BACKTRACE:/in/run-with-backtrace.sh:ro" \
         -v "$OCIO_CONFIGS_SRC:/in/OpenColorIO-Configs:ro" -v "$WORK:/out" \
         -e NAME="$NAME" -e TEST_TIMEOUT="$TEST_TIMEOUT" -e TEST="${TEST:-}" -e TESTCUSTOM="${TESTCUSTOM:-}" \
         -e PLUGINS="$PLUGINS" -e NATRON_COMMIT="$NATRON_COMMIT" -e PLUGIN_SUITES_TIMEOUT="$PLUGIN_SUITES_TIMEOUT" -e IN=/in -e OUTD=/out -e H=/home/natron -e U=natron -e RUNAS=natron \

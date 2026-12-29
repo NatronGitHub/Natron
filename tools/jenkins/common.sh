@@ -33,76 +33,14 @@ function version_gt() { test "$(printf '%s\n' "$@" | $GSORT -V | head -n 1)" != 
 #   valgrind, one load of its 50-filter project takes 10 s.
 NATRON_VALGRIND_GTEST_FILTER="-DeepGraphRender.VeryDeepChain:DeepGraphRender.VeryDeepMaskChainLayers:DeepGraphRender.VeryDeepChainOfDisabledNodes:DeepGraphRender.VeryDeepChainOfDisabledNodesNeedingOpenGL:NodeGroup.DeactivateGroupInputDoesNotDeadlockWithRenderThread:OperationCost.*"
 
-# run_with_backtrace LIMIT COMMAND [ARGS...] (Linux): runs the command with a time limit of LIMIT
-# seconds. If it is still running at the limit, the backtraces of all its threads are printed
-# first, so that a hang can be diagnosed from the log (#2137): with vgdb ("v.info scheduler", the
-# stacks of the program's threads, not valgrind's) if the command runs valgrind, else with gdb
-# ("thread apply all bt"); the debugger then kills it. Without a debugger, or if the debugger fails,
-# timeout stops the command with SIGTERM 180 s after the limit, then SIGKILL 60 s later, and the
-# function waits for that. A hung debugger blocks the function until the job's time limit (it
-# can't run under timeout: it would no longer be an ancestor of the command). Returns the
-# command's exit status, or 124 if it reached the limit (the old "timeout -s KILL" returned 137).
-# COMMAND must exec the program (env and valgrind do): the debugger attaches to timeout's child,
-# so a wrapper that starts the program as a separate process (bash -c, xvfb-run) gets the wrong pid.
-run_with_backtrace() {
-    local limit="$1"
-    shift
-    local valgrind=0 arg hung tpid waited status=0
-    for arg in "$@"; do
-        [ "${arg##*/}" != valgrind ] || valgrind=1
-    done
-    hung=$(mktemp "${TMPDIR:-/tmp}/run_with_backtrace.XXXXXX")
-    (
-        # no xtrace of the polling loop (when the caller runs under set -x)
-        { set +x; } 2> /dev/null
-        "$TIMEOUT" -s TERM -k 60 $((limit + 180)) "$@" &
-        tpid=$!
-        SECONDS=0
-        while [ "$SECONDS" -lt "$limit" ] && kill -0 "$tpid" 2> /dev/null; do
-            sleep 5
-        done
-        # the command is the child of timeout (pgrep is in procps-ng; /proc needs no package)
-        if command -v pgrep > /dev/null 2>&1; then
-            pid=$(pgrep -P "$tpid" | head -n 1)
-        else
-            pid=$(cut -d ' ' -f 1 "/proc/$tpid/task/$tpid/children" 2> /dev/null)
-        fi
-        if [ -z "$pid" ]; then
-            wait "$tpid"
-            exit
-        fi
-        echo "$tpid" > "$hung"
-        echo "*** Still running after $limit s, backtraces of all threads: $*"
-        # gdb and vgdb may only attach to a descendant (Yama ptrace_scope 1, and no CAP_SYS_PTRACE
-        # in a container): they replace this subshell, an ancestor of the command
-        if [ "$valgrind" = 1 ] && command -v vgdb > /dev/null 2>&1; then
-            exec vgdb --pid="$pid" v.info scheduler -c v.kill
-        elif [ "$valgrind" = 0 ] && command -v gdb > /dev/null 2>&1; then
-            exec gdb -q -batch -p "$pid" -ex "set pagination off" -ex "info threads" -ex "thread apply all bt" -ex kill
-        fi
-        if [ "$valgrind" = 1 ]; then
-            echo "*** No backtraces: vgdb (valgrind's gdbserver client) is not installed"
-        else
-            echo "*** No backtraces: gdb is not installed"
-        fi
-        echo "*** timeout stops the command with SIGTERM 180 s after the limit"
-        wait "$tpid"
-    ) || status=$?
-    if [ -s "$hung" ]; then
-        status=124
-        # If the debugger could not attach, or exited before killing the command, the command
-        # still runs (timeout, now orphaned, stops it at the latest 240 s after the limit): wait
-        # for it, at most 300 s (an orphan that nobody reaps stays a zombie).
-        tpid=$(cat "$hung")
-        waited=0
-        while [ "$waited" -lt 300 ] && kill -0 "$tpid" 2> /dev/null; do
-            sleep 5
-            waited=$((waited + 5))
-        done
-    fi
-    rm -f "$hung"
-    return "$status"
-}
+# run_with_backtrace LIMIT COMMAND [ARGS...]: runs the command with a time limit of LIMIT seconds;
+# if it is still running at the limit, the backtraces of all the threads of its programs are printed
+# first (#2137, #2179), then it is stopped, and the function returns 124 (the old "timeout -s
+# KILL" returned 137). Linux, macOS and Windows: see run-with-backtrace.sh. RUN_WITH_BACKTRACE, its
+# path, is what Natron-Tests' runTests.sh runs each render and custom test with.
+RUN_WITH_BACKTRACE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-with-backtrace.sh"
+# shellcheck source=run-with-backtrace.sh
+source "$RUN_WITH_BACKTRACE"
 
 # The paths, the platform (PKGOS), the Linux SDK prefix and architecture, the pinned pip versions,
 # MKJOBS: the settings that the Linux SDK build shares with these scripts

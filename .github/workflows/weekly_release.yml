@@ -26,10 +26,30 @@ name: Weekly release
 #       if: github.event_name != 'schedule' || needs.key.outputs.unchanged != 'true'
 #       ...  # uploads pkg-* artifacts with files named <PREFIX><YYYYMMDD>-<short sha><suffix>
 #     test:
-#       needs: build
-#       ...
+#       needs: [key, build]
+#       # a rolling test job (a -latest runner image, packages installed at run time) runs every
+#       # week: on the build of this run, or on an unchanged week (build skipped) on the published
+#       # build of the key (key's builds output); never after a failed build
+#       if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped' && needs.key.outputs.unchanged == 'true') }}
+#       strategy:
+#         matrix:
+#           prefix: [openfx-io-master-Linux-x86_64-, openfx-io-master-Linux-aarch64-]
+#       steps:
+#         - if: needs.build.result == 'success'
+#           uses: actions/download-artifact@v8
+#           with: { pattern: pkg-*, path: dist, merge-multiple: true }
+#         - if: needs.build.result == 'skipped'
+#           env:
+#             GH_TOKEN: ${{ github.token }}
+#             GH_REPO: ${{ github.repository }}
+#             BUILD: ${{ fromJSON(needs.key.outputs.builds)[matrix.prefix] }}
+#           # (a checkout of NatronGitHub/Natron at <sha> in natron-ci; download checks the .sha256
+#           # and empties its directory first: one directory per file)
+#           run: natron-ci/.github/workflows/sdk_release.sh download natron_testing "$BUILD.tar.xz" dist
+#         ...  # tests dist/<PREFIX><id><suffix>
 #     publish:
 #       needs: [key, build, test]  # every job whose failure must hold the packages back
+#       # (skipped with build on an unchanged week: nothing new to publish)
 #       uses: NatronGitHub/Natron/.github/workflows/weekly_release.yml@<sha>
 #       permissions:
 #         contents: write        # the only job that writes

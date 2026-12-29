@@ -413,13 +413,14 @@ jobs:
         # fontconfig with a font. Most of them are already on the runner image. Plus the tools
         # that runTests.sh uses (zip, unzip, xz), and for the GUI tests of the plug-in suites
         # (natron-test.sh -p) an X server (Xvfb, xauth for xvfb-run), Mesa's GL drivers, curl and
-        # pytest (which drives openfx-misc's suite, with the system python3).
+        # pytest (which drives openfx-misc's suite, with the system python3); and gdb, with which
+        # a hung render prints its backtraces (run-with-backtrace.sh).
         sudo apt-get update -q
         sudo apt-get install -y -q --no-install-recommends libgomp1 libgl1 libegl1 libopengl0 \
             libx11-6 libx11-xcb1 libxext6 libxrender1 libxi6 libxfixes3 libxrandr2 libxcursor1 \
             libxinerama1 libxcomposite1 libxdamage1 libxtst6 libsm6 libice6 libxcb1 \
             libasound2t64 fontconfig fonts-dejavu-core zip unzip xz-utils \
-            xvfb xauth libgl1-mesa-dri curl python3-pytest
+            xvfb xauth libgl1-mesa-dri curl python3-pytest gdb
         . /etc/os-release
         echo "$PRETTY_NAME, $(ldd --version | head -1), $(uname -m)"
     - name: Run Natron-Tests on the latest Ubuntu

@@ -87,7 +87,7 @@ if [ "$FAIL" = "0" ]; then
         if [ ! -f "$bin" ]; then
             printStatusMessage "*** Error: NatronRenderer binary $bin is missing"
         fi
-        env SRCDIR="$SRC_PATH" OCIO="$ocio" FFMPEG="$TMP_PORTABLE_DIR/bin/ffmpeg" COMPARE="$TMP_PORTABLE_DIR/bin/idiff"  $TIMEOUT -s KILL 7200 bash runTests.sh "$bin" || FAIL=$?
+        run_with_backtrace 7200 env RUN_WITH_BACKTRACE="$RUN_WITH_BACKTRACE" SRCDIR="$SRC_PATH" OCIO="$ocio" FFMPEG="$TMP_PORTABLE_DIR/bin/ffmpeg" COMPARE="$TMP_PORTABLE_DIR/bin/idiff" bash runTests.sh "$bin" || FAIL=$?
         #FAIL=0
     elif [ "$PKGOS" = "Windows" ] && [ "${BITS}" = "64" ]; then
         # (the tests run the portable tree, TMP_PORTABLE_DIR, from which the zip is made)
@@ -97,7 +97,7 @@ if [ "$FAIL" = "0" ]; then
         if [ ! -f "$bin" ]; then
             echo "*** Error: NatronRenderer binary $bin is missing" >> "$ULOG"
         fi
-        env SRCDIR="$SRC_PATH" OCIO="$ocio" FFMPEG="$TMP_PORTABLE_DIR/bin/ffmpeg.exe" COMPARE="$TMP_PORTABLE_DIR/bin/idiff.exe" $TIMEOUT -s KILL 7200 bash runTests.sh "$bin" || FAIL=$?
+        run_with_backtrace 7200 env RUN_WITH_BACKTRACE="$RUN_WITH_BACKTRACE" SRCDIR="$SRC_PATH" OCIO="$ocio" FFMPEG="$TMP_PORTABLE_DIR/bin/ffmpeg.exe" COMPARE="$TMP_PORTABLE_DIR/bin/idiff.exe" bash runTests.sh "$bin" || FAIL=$?
         # sometimes NatronRenderer just hangs. Try taskkill first, then tskill if it fails because of a message like:
         # $ taskkill -f -im NatronRenderer.exe -t
         # ERROR: The process with PID 3260 (child process of PID 3816) could not be terminated.
@@ -115,7 +115,7 @@ if [ "$FAIL" = "0" ]; then
         if [ ! -f "$bin" ]; then
             echo "*** Error: NatronRenderer binary $bin is missing"
         fi
-        env SRCDIR="$SRC_PATH" OCIO="$ocio" FFMPEG="${TMP_PORTABLE_DIR}.app/Contents/MacOS/ffmpeg" COMPARE="${TMP_PORTABLE_DIR}.app/Contents/MacOS/idiff" $TIMEOUT -s KILL 7200 bash runTests.sh "$bin" || FAIL=$?
+        run_with_backtrace 7200 env RUN_WITH_BACKTRACE="$RUN_WITH_BACKTRACE" SRCDIR="$SRC_PATH" OCIO="$ocio" FFMPEG="${TMP_PORTABLE_DIR}.app/Contents/MacOS/ffmpeg" COMPARE="${TMP_PORTABLE_DIR}.app/Contents/MacOS/idiff" bash runTests.sh "$bin" || FAIL=$?
         #FAIL=0
     fi
     popd
