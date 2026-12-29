@@ -349,11 +349,35 @@ def samples(roots):
     return out
 
 
+def _glyphs_drawn(counts, color, bg, others=()):
+    """Whether at least two pixels mix color with bg at least 80 % of the way, as the antialiased glyphs of text in
+    color on bg (within 8 levels of the mix in each component), leaving out the pixels within 8 levels of a colour of
+    others (the colours of the links, one of which crosses its label)."""
+    n = 0
+    span = [c - b for c, b in zip(color, bg)]
+    main = max(range(3), key=lambda i: abs(span[i]))
+    for pixel, count in counts.items():
+        if any(all(abs(p - o) <= 8 for p, o in zip(pixel, other)) for other in others):
+            continue
+        t = (pixel[main] - bg[main]) / float(span[main])
+        if 0.8 <= t <= 1.05 and all(abs(p - (b + t * d)) <= 8 for p, b, d in zip(pixel, bg, span)):
+            n += count
+    return n >= 2
+
+
 def graphics_samples(view):
     """The samples of the text items of a QGraphicsView (e.g. the node graph): the labels of the nodes and of the
-    links, on what is drawn under them."""
+    links, on what is drawn under them. The text of a QGraphicsSimpleTextItem is its brush colour when its glyphs are
+    drawn in its rectangle, the pixels of the links' colours left out (a link crosses its own label, and small glyphs
+    never reach their full colour)."""
     out = []
     px = Pixels(view.viewport().grab())
+    # the colours of the links (not through parentItem(): its wrapper would own, and delete, the link)
+    links = set()
+    for item in view.scene().items():
+        if isinstance(item, QtWidgets.QGraphicsLineItem):
+            c = item.pen().color()
+            links.add((c.red(), c.green(), c.blue()))
     for item in view.scene().items():
         if not item.isVisible():
             continue
@@ -372,6 +396,11 @@ def graphics_samples(view):
         if m is None:
             continue
         fg, bg, ratio = m
+        if isinstance(item, QtWidgets.QGraphicsSimpleTextItem):
+            brush = item.brush().color()
+            text_color = (brush.red(), brush.green(), brush.blue())
+            if text_color != bg and _glyphs_drawn(px.colors(r), text_color, bg, links):
+                fg, ratio = text_color, contrast(text_color, bg)
         out.append(Sample(where(view), "graph text", text.strip().replace("\n", " ")[:40], hex_color(fg),
                           hex_color(bg), round(ratio, 2), required_for(item.font()), True))
     return out

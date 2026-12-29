@@ -3486,6 +3486,12 @@ NodeGui::getCurrentColor() const
     return _currentColor;
 }
 
+QColor
+NodeGui::getFillColor() const
+{
+    return _boundingBox ? _boundingBox->brush().color() : getCurrentColor();
+}
+
 void
 NodeGui::setCurrentColor(const QColor & c)
 {

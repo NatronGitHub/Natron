@@ -25,16 +25,18 @@
 
 #include "Edge.h"
 
-#include <algorithm> // min, max
+#include <algorithm> // min, max, find
 #include <cmath>
 #include <optional>
 #include <stdexcept>
+#include <vector>
 
 #include <QSize>
 #include <QPainter>
 #include <QApplication>
 #include <QGraphicsScene>
 
+#include "Gui/BackdropGui.h"
 #include "Gui/DotGui.h"
 #include "Gui/NodeGui.h"
 #include "Gui/NodeGraph.h"
@@ -908,9 +910,39 @@ Edge::paint(QPainter *painter,
             return;
         }
     }
-    // the label follows a change of the text colour (a theme chosen in the Preferences repaints the node graph)
+    // the label follows a change of the text colour (a theme chosen in the Preferences repaints the node graph); over a
+    // Backdrop, it is black or white, whichever reads better on the Backdrop's colour, as the names of the nodes
     if (_imp->label) {
-        const QColor txt = labelTextColor();
+        QColor txt = labelTextColor();
+        if ( dst && _imp->label->isVisible() && !_imp->label->text().isEmpty() && !_imp->label->isTextTooSmall() ) {
+            // the topmost visible Backdrop under the label's centre; the node graph's scene has no index (NoIndex), so
+            // the Backdrops are found among the nodes, and when several are under the label (nested ones), the topmost
+            // is the last of them among their parent's children, which Qt sorts by stacking order
+            const QPointF center = _imp->label->sceneBoundingRect().center();
+            std::vector<const BackdropGui*> under;
+            const NodesGuiList& nodes = dst->getDagGui()->getAllActiveNodes();
+            for (NodesGuiList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+                const BackdropGui* backdrop = dynamic_cast<const BackdropGui*>( it->get() );
+                if ( backdrop && backdrop->isVisible() && backdrop->sceneBoundingRect().contains(center) ) {
+                    under.push_back(backdrop);
+                }
+            }
+            const BackdropGui* top = under.empty() ? nullptr : under.back();
+            if ( (under.size() > 1) && top->parentItem() ) {
+                const QList<QGraphicsItem*> stack = top->parentItem()->childItems();
+                for (int i = stack.size() - 1; i >= 0; --i) {
+                    const std::vector<const BackdropGui*>::const_iterator found =
+                        std::find( under.begin(), under.end(), dynamic_cast<const BackdropGui*>(stack[i]) );
+                    if ( found != under.end() ) {
+                        top = *found;
+                        break;
+                    }
+                }
+            }
+            if (top) {
+                txt = ThemeColors::blackOrWhiteOn( top->getFillColor() );
+            }
+        }
         if (_imp->label->brush().color() != txt) {
             _imp->label->setBrush(txt);
         }
