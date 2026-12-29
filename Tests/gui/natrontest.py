@@ -440,6 +440,15 @@ def delete_object(obj):
     _shiboken().delete(obj)
 
 
+def forget_wrappers(objs):
+    """Drops the PySide wrappers of objects that are not QObjects (e.g. QTreeWidgetItem), before Qt deletes them:
+    PySide is not told of their deletion, and would give their stale wrapper to the next object made at the same
+    address (e.g. a node: "selectNode(QTreeWidgetItem, bool)")."""
+    for obj in objs:
+        if _shiboken().isValid(obj):
+            _shiboken().invalidate(obj)
+
+
 def alive(widget):
     """Whether the C++ object of a PySide wrapper still exists."""
     return _shiboken().isValid(widget)
