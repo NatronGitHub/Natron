@@ -1,13 +1,15 @@
 #!/bin/bash
+# shellcheck disable=SC2031 # (false positives: the variables that the subshells of the sourced
+# run-with-backtrace.sh set are not this script's)
 # Test of run-with-backtrace.sh: a deliberately hung program (built here with cc) gets its backtrace
 # printed by the debugger (gdb on Linux, lldb on macOS) before it is stopped, also when a script
 # runs it, and two hung programs get one each; a command that ends in time keeps its exit status;
 # without a debugger, or with one that can't attach, the command is still stopped at the limit; on
 # macOS, a program signed with the hardened runtime gets its backtrace only with get-task-allow
 # (that case is skipped where SIP is disabled). About 40 s. Linux, macOS and Windows
-# (MSYS2). Needs a C compiler (cc or gcc), a GNU timeout (TIMEOUT, else gtimeout or timeout) and gdb
-# (Linux, Windows x86-64) or lldb (macOS, Windows Arm64): the test fails without them, as the package
-# jobs would print no backtrace.
+# (MSYS2). Needs a C compiler (cc or gcc), a GNU or uutils timeout (TIMEOUT, else gtimeout or
+# timeout) and gdb (Linux, Windows x86-64) or lldb (macOS, Windows Arm64): the test fails without
+# them, as the package jobs would print no backtrace.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -43,14 +45,26 @@ esac
 # build_installer.yml installs (gdb has no Arm64 port)
 case ${MSYSTEM_CARCH:-} in aarch64) debugger=lldb ;; esac
 command -v "$debugger" > /dev/null || { echo "FAIL $debugger is not installed"; exit 1; }
-# the GNU timeout that run-with-backtrace.sh takes (macOS's own /usr/bin/timeout isn't GNU's)
-t=${TIMEOUT:-}
-if [ -z "$t" ]; then
-    for c in gtimeout timeout; do
-        if grep -q GNU <<< "$("$c" --version 2> /dev/null || true)"; then t=$c; break; fi
-    done
-fi
-[ -n "$t" ] || { echo "FAIL no GNU timeout (on macOS: gtimeout, MacPorts' coreutils; or set TIMEOUT)"; exit 1; }
+# the timeout that run-with-backtrace.sh takes: GNU's or uutils' (Ubuntu 25.10 and later), not
+# macOS's own /usr/bin/timeout, which exits as soon as its child is stopped
+# shellcheck source-path=SCRIPTDIR source=run-with-backtrace.sh
+. "$script"
+mkdir "$tmp/fake"
+# timeout_for GTIMEOUT_VERSION TIMEOUT_VERSION: the one rwb_timeout takes, given what each prints
+# for --version (none: not installed)
+timeout_for() {
+    rm -f "$tmp/fake/gtimeout" "$tmp/fake/timeout"
+    [ "$1" = none ] || { printf '#!/bin/sh\necho "%s"\n' "$1" > "$tmp/fake/gtimeout"; chmod +x "$tmp/fake/gtimeout"; }
+    [ "$2" = none ] || { printf '#!/bin/sh\necho "%s"\n' "$2" > "$tmp/fake/timeout"; chmod +x "$tmp/fake/timeout"; }
+    PATH=$tmp/fake rwb_timeout
+}
+check "the timeout taken: GNU's" timeout "$(timeout_for none 'timeout (GNU coreutils) 9.7')"
+check "the timeout taken: uutils'" timeout "$(timeout_for none 'timeout (uutils coreutils) 0.10.0')"
+check "the timeout taken: gtimeout first" gtimeout "$(timeout_for 'timeout (GNU coreutils) 9.7' 'timeout (uutils coreutils) 0.10.0')"
+check "the timeout taken: not another one (macOS's)" "" "$(timeout_for none 'usage: timeout [-f] [-k time] [-s sig] duration command')"
+t=${TIMEOUT:-$(rwb_timeout)}
+[ -n "$t" ] || { echo "FAIL no GNU or uutils timeout (on macOS: gtimeout, MacPorts' coreutils; or set TIMEOUT)"; exit 1; }
+echo "timeout: $("$t" --version 2> /dev/null | head -n 1 || true)"
 t=$(command -v "$t")
 
 # the hung program: its own function in the backtrace (pause or Sleep: no CPU)
@@ -152,6 +166,21 @@ has "a hung program under the script's own timeout: its backtrace" 'natron_test_
 hasnt "a hung program under the script's own timeout: the script is stopped too" '^next test'
 soon "a hung program under the script's own timeout: stopped soon after the limit"
 gone "a hung program under the script's own timeout"
+
+# Ubuntu 25.10 and later also have GNU's timeout as gnutimeout: a tool, not the hung program (gdb,
+# which kills each program it has printed, would kill it first, and then could no longer attach to
+# its child, no longer a descendant of gdb's: Yama)
+if command -v gnutimeout > /dev/null; then
+    run 2 bash -c "gnutimeout -s KILL 3600 \"$tmp/hang\"; echo next test"
+    check "a hung program under gnutimeout: status 124" 124 "$status"
+    has "a hung program under gnutimeout: its backtrace" 'natron_test_hang_here'
+    check "a hung program under gnutimeout: one process debugged" 1 "$(grep -c '^\*\*\* process' "$tmp/log" || true)"
+    hasnt "a hung program under gnutimeout: the script is stopped too" '^next test'
+    soon "a hung program under gnutimeout: stopped soon after the limit"
+    gone "a hung program under gnutimeout"
+else
+    echo "SKIP a hung program under gnutimeout (not installed: Ubuntu 25.10 and later have it)"
+fi
 
 RUN_WITH_BACKTRACE_DEBUGGERS=none run 2 bash -c "\"$t\" -s KILL 3600 \"$tmp/hang\"; echo next test"
 check "no debugger, under the script's own timeout: status 124" 124 "$status"
