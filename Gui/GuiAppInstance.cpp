@@ -61,6 +61,7 @@
 #include "Engine/NodeGroup.h"
 #include "Engine/NodeGroupSerialization.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/NodeUpgrade.h"
 #include "Engine/Plugin.h"
 #include "Engine/ProcessHandler.h"
 #include "Engine/ProjectGuiSerialization.h"
@@ -84,6 +85,7 @@
 #include "Gui/GuiTest.h"
 #include "Gui/BackdropGui.h"
 #include "Gui/NodeGraph.h"
+#include "Gui/NodeGraphUndoRedo.h"
 #include "Gui/NodeGui.h"
 #include "Gui/KnobGuiFile.h"
 #include "Gui/MultiInstancePanel.h"
@@ -171,6 +173,8 @@ struct GuiAppInstancePrivate
     KnobDnDData knobDnd;
     // the report of the last project load (showPluginVersionsReport()), while it is shown
     QPointer<QDialog> loadReport;
+    // the report of the last upgrade of nodes (upgradeNodes()), while it is shown
+    QPointer<QDialog> upgradeReport;
 
     GuiAppInstancePrivate()
         : _gui(NULL)
@@ -1479,40 +1483,75 @@ GuiAppInstance::showPluginVersionsReport(const QString& projectFile,
         return;
     }
     appPTR->hideSplashScreen();
+    QDialog* dialog = reportDialog(_imp->loadReport, QString::fromUtf8("loadReport"));
+    QPushButton* upgrade = dialog->findChild<QPushButton*>( QString::fromUtf8("loadReportUpgradeAll") );
+    if (!upgrade) {
+        DialogButtonBox* buttons = dialog->findChild<DialogButtonBox*>();
+        assert(buttons);
+        upgrade = buttons->addButton(tr("Upgrade All Nodes"), QDialogButtonBox::ActionRole);
+        upgrade->setObjectName( QString::fromUtf8("loadReportUpgradeAll") );
+        upgrade->setToolTip( tr("Upgrade the nodes whose plug-in or PyPlug has a newer version installed to that version, as "
+                                "Edit > Upgrade to Latest Version in the right-click menu of the Node Graph does. "
+                                "Edit > Undo in the Node Graph puts the old nodes back.") );
+        QObject::connect( upgrade, &QPushButton::clicked, dialog, [this]() {
+            upgradeAllNodesFromLoadReport();
+        } );
+    }
+    // the nodes that can be upgraded: not a Read or Write node, whose decoder or encoder has another version
+    upgrade->setVisible( hasUpgradableNodes( getProject() ) );
+    upgrade->setEnabled(true);
+    showReportDialog(dialog, title, text);
+}
+
+QDialog*
+GuiAppInstance::reportDialog(QPointer<QDialog>& current,
+                             const QString& name)
+{
     // not modal, so that the user can look for the nodes in the Node Graph while it is open; its text can be selected
     // and copied
-    QDialog* dialog = _imp->loadReport.data();
-    if (!dialog) {
-        dialog = new QDialog(_imp->_gui);
-        dialog->setObjectName( QString::fromUtf8("loadReport") );
-        dialog->setAttribute(Qt::WA_DeleteOnClose);
-        QVBoxLayout* layout = new QVBoxLayout(dialog);
-        QPlainTextEdit* edit = new QPlainTextEdit(dialog);
-        edit->setObjectName( QString::fromUtf8("loadReportText") );
-        edit->setReadOnly(true);
-        edit->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-        layout->addWidget(edit);
-        DialogButtonBox* buttons = new DialogButtonBox(QDialogButtonBox::Close, Qt::Horizontal, dialog);
-        QPushButton* copy = buttons->addButton(tr("Copy"), QDialogButtonBox::ActionRole);
-        copy->setObjectName( QString::fromUtf8("loadReportCopy") );
-        copy->setToolTip( tr("Copy the whole text to the clipboard.") );
-        QObject::connect( copy, &QPushButton::clicked, edit, [edit]() {
-            QApplication::clipboard()->setText( edit->toPlainText() );
-        } );
-        QObject::connect( buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close );
-        layout->addWidget(buttons);
-        // its nodes are those of the project: closed with it, and before the next load, which may come before the
-        // event loop deletes it (a load in the same window, e.g. App.loadProject()): that load makes a new one
-        QObject::connect( getProject().get(), &Project::projectReset, dialog, [this, dialog]() {
-            if (_imp->loadReport.data() == dialog) {
-                _imp->loadReport.clear();
-            }
-            dialog->close();
-        } );
-        _imp->loadReport = dialog;
+    QDialog* dialog = current.data();
+    if (dialog) {
+        return dialog;
     }
+    dialog = new QDialog(_imp->_gui);
+    dialog->setObjectName(name);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    QVBoxLayout* layout = new QVBoxLayout(dialog);
+    QPlainTextEdit* edit = new QPlainTextEdit(dialog);
+    edit->setObjectName( name + QString::fromUtf8("Text") );
+    edit->setReadOnly(true);
+    edit->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    layout->addWidget(edit);
+    DialogButtonBox* buttons = new DialogButtonBox(QDialogButtonBox::Close, Qt::Horizontal, dialog);
+    QPushButton* copy = buttons->addButton(tr("Copy"), QDialogButtonBox::ActionRole);
+    copy->setObjectName( name + QString::fromUtf8("Copy") );
+    copy->setToolTip( tr("Copy the whole text to the clipboard.") );
+    QObject::connect( copy, &QPushButton::clicked, edit, [edit]() {
+        QApplication::clipboard()->setText( edit->toPlainText() );
+    } );
+    QObject::connect( buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close );
+    layout->addWidget(buttons);
+    // its nodes are those of the project: closed with it, and before the next load, which may come before the
+    // event loop deletes it (a load in the same window, e.g. App.loadProject()): that load makes a new one
+    QPointer<QDialog>* pointer = &current;
+    QObject::connect( getProject().get(), &Project::projectReset, dialog, [pointer, dialog]() {
+        if (pointer->data() == dialog) {
+            pointer->clear();
+        }
+        dialog->close();
+    } );
+    current = dialog;
+
+    return dialog;
+}
+
+void
+GuiAppInstance::showReportDialog(QDialog* dialog,
+                                 const QString& title,
+                                 const QString& text)
+{
     dialog->setWindowTitle(title);
-    QPlainTextEdit* edit = dialog->findChild<QPlainTextEdit*>( QString::fromUtf8("loadReportText") );
+    QPlainTextEdit* edit = dialog->findChild<QPlainTextEdit*>();
     assert(edit);
     edit->setPlainText(text);
     // wide enough for a line of a node, and as high as the text, within the main window
@@ -1525,6 +1564,93 @@ GuiAppInstance::showPluginVersionsReport(const QString& projectFile,
     if ( !GuiApplicationManager::isGuiTestNoFocus() ) {
         dialog->raise();
         dialog->activateWindow();
+    }
+}
+
+namespace {
+QString
+nodeUpgradeReportText(const std::list<NodeUpgradeResult>& reports)
+{
+    QStringList lines;
+    for (const NodeUpgradeResult& report : reports) {
+        lines.push_back( describeNodeUpgrade(report) );
+    }
+    if ( lines.empty() ) {
+        lines.push_back( GuiAppInstance::tr("No node has a newer version of its plug-in or PyPlug installed.") );
+    }
+
+    return lines.join( QLatin1Char('\n') );
+}
+
+// The title of the report of an upgrade of nodes, which the tests read in the Qt messages
+QString
+nodeUpgradeReportTitle()
+{
+    return GuiAppInstance::tr("Upgrade to Latest Version");
+}
+} // anonymous namespace
+
+void
+GuiAppInstance::printNodeUpgradeReport(const QString& text)
+{
+    const QString title = nodeUpgradeReportTitle();
+    appendPlainTextToScriptEditor( ( title + QLatin1Char('\n') + text ).toStdString() );
+    if ( appPTR->isTestMode() ) {
+        qInfo().noquote() << title + QLatin1Char('\n') + text;
+    }
+}
+
+void
+GuiAppInstance::upgradeNodes(const NodesList& nodes,
+                             NodeGraph* graph)
+{
+    if ( !_imp->_gui || !graph || nodes.empty() ) {
+        return;
+    }
+    std::unique_ptr<NodeUpgradeUndo> undo(new NodeUpgradeUndo);
+    std::list<NodeUpgradeResult> reports;
+    for (const NodePtr& node : nodes) {
+        // (a node of the selection may be inside another one that an upgrade replaced)
+        if ( node->isActivated() ) {
+            reports.push_back( upgradeNodeToLatestMajor( node, undo.get() ) );
+        }
+    }
+    if ( !undo->empty() ) {
+        graph->pushUndoCommand( new UpgradeNodesCommand( graph, std::move(undo) ) );
+    }
+    const QString text = nodeUpgradeReportText(reports);
+    printNodeUpgradeReport(text);
+    if ( appPTR->isDialogsDisabled() && !appPTR->isTestMode() ) {
+        Dialogs::printDismissedDialog( nodeUpgradeReportTitle().toStdString(), text.toStdString() );
+
+        return;
+    }
+    showReportDialog(reportDialog( _imp->upgradeReport, QString::fromUtf8("upgradeReport") ), nodeUpgradeReportTitle(), text);
+}
+
+void
+GuiAppInstance::upgradeAllNodesFromLoadReport()
+{
+    QDialog* dialog = _imp->loadReport.data();
+    if ( !_imp->_gui || !dialog ) {
+        return;
+    }
+    NodeGraph* graph = _imp->_gui->getNodeGraph();
+    std::unique_ptr<NodeUpgradeUndo> undo(new NodeUpgradeUndo);
+    const std::list<NodeUpgradeResult> reports = upgradeNodesToLatestMajors( getProject(), undo.get() );
+    if ( graph && !undo->empty() ) {
+        graph->pushUndoCommand( new UpgradeNodesCommand( graph, std::move(undo) ) );
+    }
+    const QString text = nodeUpgradeReportText(reports);
+    printNodeUpgradeReport(text);
+    // the dialog keeps the report of the load, under that of the upgrades
+    QPlainTextEdit* edit = dialog->findChild<QPlainTextEdit*>();
+    assert(edit);
+    edit->setPlainText( nodeUpgradeReportTitle() + QLatin1Char('\n') + text + QString::fromUtf8("\n\n") +
+                        tr("When the project was opened:") + QLatin1Char('\n') + edit->toPlainText() );
+    if ( QPushButton * upgrade = dialog->findChild<QPushButton * >( QString::fromUtf8("loadReportUpgradeAll") ) ) {
+        // (an undo gives the old nodes back: their right-click menu upgrades them again)
+        upgrade->setEnabled(false);
     }
 }
 

@@ -41,6 +41,7 @@ CLANG_DIAG_ON(uninitialized)
 
 #include "Engine/KnobSerialization.h" // createDefaultValueForParam
 #include "Engine/Node.h"
+#include "Engine/NodeUpgrade.h" // isNodeUpgradable
 #include "Engine/Project.h"
 #include "Engine/Settings.h"
 #include "Engine/FileSystemModel.h"
@@ -410,6 +411,17 @@ NodeGraph::showMenu(const QPoint & pos)
     selectSimilarAction->setEnabled( !_imp->_selection.empty() );
     QObject::connect( selectSimilarAction, SIGNAL(triggered()), this, SLOT(selectSimilarNodes()) );
     editMenu->addAction(selectSimilarAction);
+
+    // (#2994) a selected node whose plug-in or PyPlug has a newer version installed, which it can get
+    QAction* upgradeAction = new ActionWithShortcut(kShortcutGroupNodegraph, kShortcutIDActionGraphUpgradeNodes,
+                                                    kShortcutDescActionGraphUpgradeNodes, editMenu);
+    bool upgradable = false;
+    for (NodesGuiList::const_iterator it = _imp->_selection.begin(); !upgradable && it != _imp->_selection.end(); ++it) {
+        upgradable = isNodeUpgradable( (*it)->getNode() );
+    }
+    upgradeAction->setEnabled(upgradable);
+    QObject::connect( upgradeAction, SIGNAL(triggered()), this, SLOT(upgradeSelectedNodes()) );
+    editMenu->addAction(upgradeAction);
 
 
     //QFont font(appFont,appFontSize);

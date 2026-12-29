@@ -31,12 +31,15 @@
 #include <map>
 #include <optional>
 
+#include <QPointer>
+
 #include "Engine/AppInstance.h"
 #include "Engine/ViewIdx.h"
 
 #include "Gui/GuiFwd.h"
 
 class QDrag;
+class QDialog;
 
 NATRON_NAMESPACE_ENTER
 
@@ -236,6 +239,13 @@ public Q_SLOTS:
     virtual void showPluginVersionsReport(const QString& projectFile,
                                           const std::list<PyPlugVersionNode>& pyPlugVersions) OVERRIDE FINAL;
 
+    /**
+     * @brief Upgrades nodes to the latest versions of their plug-ins or PyPlugs (upgradeNodeToLatestMajor()), as one
+     * command of the undo stack of graph, and shows the report (#2994): the node graph menu's "Upgrade to Latest
+     * Version".
+     **/
+    void upgradeNodes(const NodesList& nodes, NodeGraph* graph);
+
     ///Close the current project but keep the window
     virtual bool resetProject()  OVERRIDE FINAL;
 
@@ -304,6 +314,17 @@ private:
     virtual void createNodeGui(const NodePtr &node,
                                const NodePtr&  parentMultiInstance,
                                const CreateNodeArgs& args) OVERRIDE FINAL;
+
+    // A report dialog, not modal (the report of a project load, that of an upgrade of nodes): current, or a new one,
+    // named name, with a read-only text area (name + "Text") and Copy (name + "Copy") and Close buttons, which current
+    // names until it is closed or the project is reset
+    QDialog* reportDialog(QPointer<QDialog>& current, const QString& name);
+    void showReportDialog(QDialog* dialog, const QString& title, const QString& text);
+    // the report of an upgrade of nodes in the Script Editor, and in the Qt messages in test mode
+    void printNodeUpgradeReport(const QString& text);
+    // the "Upgrade All Nodes" button of the report of a project load
+    void upgradeAllNodesFromLoadReport();
+
     std::unique_ptr<GuiAppInstancePrivate> _imp;
 };
 

@@ -431,6 +431,9 @@ CLANG_DIAG_ON(uninitialized)
 #define kShortcutIDActionGraphSelectSimilar "selectSimilar"
 #define kShortcutDescActionGraphSelectSimilar "Select Similar Nodes"
 
+#define kShortcutIDActionGraphUpgradeNodes "upgradeNodes"
+#define kShortcutDescActionGraphUpgradeNodes "Upgrade to Latest Version"
+
 #define kShortcutIDActionGraphAutoHideInputs "autoHideInputs"
 #define kShortcutDescActionGraphAutoHideInputs "Auto-Hide Optional Inputs"
 
