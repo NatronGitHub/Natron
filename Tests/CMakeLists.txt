@@ -215,6 +215,7 @@ set(Tests_SOURCES
     ShuffleAutoConnect_Test.cpp
     Singleton_Test.cpp
     StrUtilsFormat_Test.cpp
+    StrUtilsUnicode_Test.cpp
     Timer_Test.cpp
     LibMVTrackRegion_Test.cpp
     RobustSampling_Test.cpp
