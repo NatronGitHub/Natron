@@ -36,6 +36,7 @@
 #include <cmath>
 #include <limits>
 #include <list>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -71,6 +72,7 @@
 #include "Engine/PlaceholderNode.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
+#include "Engine/Settings.h"
 #include "Engine/TimeLine.h"
 #include "Engine/Transform.h"
 #include "Engine/WriteNode.h"
@@ -714,6 +716,45 @@ renderAndCaptureMessages(const NodePtr& node,
 
 const char kUnknownFailure[] = "Unknown failure reason.";
 const char kUnlicensed[] = "The plug-in ActionStatus is not licensed.";
+const char kUnlicensedRenderWarning[] = "may be degraded or watermarked";
+
+// the entries of the error log that warn that a render to disk used unlicensed plug-ins (DefaultScheduler)
+std::list<std::string>
+unlicensedRenderWarnings()
+{
+    std::list<LogEntry> entries;
+    appPTR->getErrorLog_mt_safe(&entries);
+    std::list<std::string> warnings;
+    for (const LogEntry& e : entries) {
+        const std::string message = e.message.toStdString();
+        if (message.find(kUnlicensedRenderWarning) != std::string::npos) {
+            warnings.push_back(message);
+        }
+    }
+
+    return warnings;
+}
+
+// a Write node of .natrontestversion files in dir (its encoder PLUGINID_OFX_WRITEPFM writes nothing, it counts the
+// frames it renders, "VersionWriter.frameN"), with source on its input, destroyed with nodes
+NodePtr
+createTestWriteNode(NatronTest::NodeScope& nodes,
+                    const NodePtr& source,
+                    const QString& dir)
+{
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    CreateNodeArgs args( PLUGINID_NATRON_WRITE, app->getProject() );
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+    args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+    args.addParamDefaultValue<std::string>( kOfxImageEffectFileParamName, dir.toStdString() + "/out####.natrontestversion" );
+    NodePtr write = nodes.add( app->createNode(args) );
+    if ( !write || !app->getProject()->connectNodes(0, source, write) ) {
+        return NodePtr();
+    }
+
+    return write;
+}
 
 // the elements of m, row by row
 std::array<double, 9>
@@ -745,8 +786,7 @@ TEST(OfxActionStatus, RenderFailureMessage)
         { "ErrFatal", kOfxStatErrFatal, kUnknownFailure },
         { "ErrImageFormat", kOfxStatErrImageFormat, "Bad image format was supplied by " NATRON_APPLICATION_NAME "." },
         { "ErrMemory", kOfxStatErrMemory, "Out of memory!" },
-        // #1142 (https://github.com/NatronGitHub/Natron/issues/1142)
-        { "Unlicensed", kOfxStatUnlicensed, kUnlicensed },
+        // (kOfxStatUnlicensed is not a failure: see UnlicensedRenderContinues)
     };
 
     for (const Case& c : cases) {
@@ -788,25 +828,340 @@ TEST(OfxActionStatus, PurgeCachesAndSyncPrivateDataFailures)
     }
 }
 
-// Regression test for #1142 (https://github.com/NatronGitHub/Natron/issues/1142): kOfxStatUnlicensed (OFX after
-// 1.5.1, openfx main, ofxCore.h: "the plug-in is unlicensed") from kOfxImageEffectActionBeginSequenceRender, which
-// may return it (ofxImageEffect.h), or kOfxActionCreateInstance, fails with a message that says so, not a generic
-// one. (For kOfxImageEffectActionRender, see RenderFailureMessage.)
-TEST(OfxActionStatus, UnlicensedMessage)
+namespace {
+// Preferences > Rendering > Unlicensed plug-ins set to value (0: "Render and warn", kOfxUnlicensedContinue; 1: "Fail
+// the render", kOfxUnlicensedFail) while it exists
+class UnlicensedPluginsSettingScope
+{
+public:
+    explicit UnlicensedPluginsSettingScope(int value)
+        : _knob( std::dynamic_pointer_cast<KnobChoice>( appPTR->getCurrentSettings()->getKnobByName("unlicensedPlugins") ) )
+        , _old(_knob ? _knob->getValue() : 0)
+    {
+        if (_knob) {
+            _knob->setValue(value);
+        }
+    }
+
+    ~UnlicensedPluginsSettingScope()
+    {
+        if (_knob) {
+            _knob->setValue(_old);
+        }
+    }
+
+    bool isValid() const { return bool(_knob); }
+
+    UnlicensedPluginsSettingScope(const UnlicensedPluginsSettingScope&) = delete;
+    UnlicensedPluginsSettingScope& operator=(const UnlicensedPluginsSettingScope&) = delete;
+
+private:
+    const KnobChoicePtr _knob;
+    const int _old;
+};
+} // anonymous namespace
+
+// Regression test for #1142 (https://github.com/NatronGitHub/Natron/issues/1142): Natron sets
+// kOfxImageEffectPropBehaviourWhenUnlicensed (OFX after 1.5.1, openfx main, ofxImageEffect.h: "The host's behaviour
+// when the plug-in is unlicensed", in the inArgs of kOfxImageEffectActionBeginSequenceRender and
+// kOfxImageEffectActionRender) to kOfxUnlicensedContinue, the default of Preferences > Rendering > Unlicensed plug-ins,
+// in a render as the viewer's and in a render to disk. (kOfxUnlicensedFail: UnlicensedFailFailsTheRender.)
+TEST(OfxActionStatus, BehaviourWhenUnlicensedIsContinue)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginActionStatus, kNatronTestPluginGenerator, PLUGINID_OFX_WRITEPFM }) ) {
+        return;
+    }
+    const UnlicensedPluginsSettingScope renderAndWarn(0);
+    ASSERT_TRUE( renderAndWarn.isValid() );
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    NatronTest::NodeScope nodes;
+    NodePtr node = createActionStatusNode(nodes);
+    ASSERT_TRUE( bool(node) );
+    NodePtr write = createTestWriteNode( nodes, node, tmpDir.path() );
+    ASSERT_TRUE( bool(write) );
+    for (const char * action : { "render", "beginSequenceRender" }) {
+        for (const char * seen : { "continue", "fail", "other", "unset" }) {
+            NatronTestPlugin::setCounter(std::string("ActionStatus.") + action + ".behaviourWhenUnlicensed." + seen, 0);
+        }
+    }
+
+    // as the viewer renders
+    EXPECT_TRUE( bool( NatronTestPlugin::renderFrame(node, kActionTime, true) ) );
+    EXPECT_LE( 1, NatronTestPlugin::counter("ActionStatus.render.behaviourWhenUnlicensed.continue") );
+    EXPECT_LE( 1, NatronTestPlugin::counter("ActionStatus.beginSequenceRender.behaviourWhenUnlicensed.continue") );
+    // on disk (the cache would answer the frame rendered above)
+    appPTR->clearAllCaches();
+    const int renders = NatronTestPlugin::counter("ActionStatus.render.behaviourWhenUnlicensed.continue");
+    NatronTestPlugin::renderSequence(write, 1, 1);
+    EXPECT_LT( renders, NatronTestPlugin::counter("ActionStatus.render.behaviourWhenUnlicensed.continue") );
+    for (const char * action : { "render", "beginSequenceRender" }) {
+        for (const char * seen : { "fail", "other", "unset" }) {
+            const std::string name = std::string("ActionStatus.") + action + ".behaviourWhenUnlicensed." + seen;
+            EXPECT_EQ( 0, NatronTestPlugin::counter(name) ) << name;
+        }
+    }
+}
+
+// Regression test for #1142: with kOfxImageEffectPropBehaviourWhenUnlicensed = kOfxUnlicensedContinue, an unlicensed
+// plug-in "should render an image (typically watermarked or a placeholder) and return kOfxStatUnlicensed, which allows
+// the host to (for example) warn the user, or fail an offline render" (OFX after 1.5.1, ofxImageEffect.h).
+// kOfxStatUnlicensed from kOfxImageEffectActionRender or kOfxImageEffectActionBeginSequenceRender is then a render, not
+// a failure ("not licensed"), and a render that writes nothing to disk (here as the viewer renders) doesn't warn.
+TEST(OfxActionStatus, UnlicensedRenderContinues)
 {
     if ( !canRunActionStatusTest() ) {
         return;
     }
+    const UnlicensedPluginsSettingScope renderAndWarn(0);
+    ASSERT_TRUE( renderAndWarn.isValid() );
+    for (const char * action : { "render", "beginSequenceRender" }) {
+        NatronTest::NodeScope nodes;
+        NodePtr node = createActionStatusNode(nodes);
+        ASSERT_TRUE( bool(node) ) << action;
+        EXPECT_FALSE( node->hasRenderedUnlicensed() ) << action;
+        CounterScope status(std::string("ActionStatus.status.") + action, kOfxStatUnlicensed);
+        const std::list<std::string>::size_type warnings = unlicensedRenderWarnings().size();
+        const int renders = NatronTestPlugin::counter("ActionStatus.render");
+        testing::internal::CaptureStdout();
+        const ImagePtr image = NatronTestPlugin::renderFrame(node, kActionTime, true);
+        const std::string output = testing::internal::GetCapturedStdout();
+        EXPECT_TRUE( bool(image) ) << action << ": " << output;
+        EXPECT_EQ( 1, NatronTestPlugin::counter("ActionStatus.render") - renders ) << action;
+        EXPECT_EQ( std::string::npos, output.find(kUnlicensed) ) << action << ": " << output;
+        EXPECT_TRUE( node->hasRenderedUnlicensed() ) << action;
+        EXPECT_EQ( warnings, unlicensedRenderWarnings().size() ) << action;
+    }
+}
+
+// Regression test for #1142: a render to disk (a Write node, from the GUI, app.render() or NatronRenderer) of a graph
+// where a plug-in returned kOfxStatUnlicensed from a render action (Render or BeginSequenceRender) warns once, naming the
+// node and its plug-in, that the frames may be degraded or watermarked: in the error log, which background mode
+// (NatronRenderer, the tests) prints on stderr. (In the GUI, it is also the persistent warning of the Write node:
+// Tests/gui/test_unlicensed_write_warning.py.) Its frames are written. The frames may also come from the cache, rendered
+// unlicensed by the viewer: the node keeps the warning until every cache is cleared (Clear All Caches, which also resets
+// the decoder of a Read node). A licensed graph gets no warning, and neither does a disabled node, which is not
+// rendered. (Each case runs even when an earlier one fails.)
+TEST(OfxActionStatus, UnlicensedWriteRenderWarns)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginActionStatus, kNatronTestPluginGenerator,
+                                                 PLUGINID_OFX_WRITEPFM, PLUGINID_OFX_READCDR }) ) {
+        return;
+    }
+    const UnlicensedPluginsSettingScope renderAndWarn(0);
+    ASSERT_TRUE( renderAndWarn.isValid() );
+    enum Before
     {
+        eNothing, // the caches are cleared before the render to disk
+        eViewer, // the viewer renders frames 1 and 2 unlicensed first, then the plug-in is licensed
+        eViewerThenDisabled, // and the node is disabled
+        eViewerThenCleared, // and the caches are cleared (Clear All Caches)
+    };
+    struct Case
+    {
+        const char* id;
+        const char* unlicensedAction; // the action that returns kOfxStatUnlicensed in the render to disk, or NULL
+        Before before;
+        bool warns;
+    };
+    const Case cases[] = {
+        { "Licensed", NULL, eNothing, false },
+        { "Render", "render", eNothing, true },
+        { "BeginSequenceRender", "beginSequenceRender", eNothing, true },
+        { "FromTheViewerCache", NULL, eViewer, true },
+        { "Disabled", NULL, eViewerThenDisabled, false },
+        { "CachesCleared", NULL, eViewerThenCleared, false },
+    };
+
+    for (const Case& c : cases) {
+        QTemporaryDir tmpDir;
+        ASSERT_TRUE( tmpDir.isValid() ) << c.id;
+        NatronTest::NodeScope nodes;
+        NodePtr node = createActionStatusNode(nodes);
+        ASSERT_TRUE( bool(node) ) << c.id;
+        NodePtr write = createTestWriteNode( nodes, node, tmpDir.path() );
+        ASSERT_TRUE( bool(write) ) << c.id;
+        appPTR->clearAllCaches();
+        if (c.before != eNothing) {
+            CounterScope status("ActionStatus.status.render", kOfxStatUnlicensed);
+            testing::internal::CaptureStdout();
+            EXPECT_TRUE( bool( NatronTestPlugin::renderFrame(node, 1.) ) ) << c.id;
+            EXPECT_TRUE( bool( NatronTestPlugin::renderFrame(node, 2.) ) ) << c.id;
+            testing::internal::GetCapturedStdout();
+            EXPECT_TRUE( node->hasRenderedUnlicensed() ) << c.id;
+        }
+        if (c.before == eViewerThenDisabled) {
+            node->setNodeDisabled(true);
+        } else if (c.before == eViewerThenCleared) {
+            // the decoder of a Read node, which the user doesn't see (it is in the project's list of nodes all the same),
+            // as if it had rendered unlicensed
+            AppInstancePtr app = appPTR->getTopLevelInstance();
+            CreateNodeArgs args( PLUGINID_OFX_READCDR, app->getProject() );
+            args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+            args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+            args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+            args.addParamDefaultValue<std::string>( kOfxImageEffectFileParamName,
+                                                    tmpDir.path().toStdString() + "/in.natrontestversion" );
+            const NodePtr read = nodes.add( app->createNode(args) );
+            const NodePtr decoder = read ? read->getEmbeddedPluginNode() : NodePtr();
+            EXPECT_TRUE( bool(decoder) ) << c.id;
+            if (decoder) {
+                decoder->setRenderedUnlicensed();
+            }
+            appPTR->clearAllCaches();
+            EXPECT_FALSE( node->hasRenderedUnlicensed() ) << c.id;
+            if (decoder) {
+                EXPECT_FALSE( decoder->hasRenderedUnlicensed() ) << c.id << ": the decoder";
+            }
+        }
+        CounterScope status(std::string("ActionStatus.status.") + (c.unlicensedAction ? c.unlicensedAction : "render"),
+                            c.unlicensedAction ? kOfxStatUnlicensed : kOfxStatOK);
+        const std::list<std::string>::size_type warnings = unlicensedRenderWarnings().size();
+        const int renders = NatronTestPlugin::counter("ActionStatus.render");
+        const int written = NatronTestPlugin::counter("VersionWriter.frame2");
+        testing::internal::CaptureStdout();
+        testing::internal::CaptureStderr();
+        NatronTestPlugin::renderSequence(write, 1, 2);
+        const std::string errors = testing::internal::GetCapturedStderr();
+        const std::string output = testing::internal::GetCapturedStdout();
+        if (c.before == eViewer) {
+            EXPECT_EQ( renders, NatronTestPlugin::counter("ActionStatus.render") ) << c.id << ": the frames are not the viewer's";
+        } else if ( (c.before == eNothing) || (c.before == eViewerThenCleared) ) {
+            // (the plug-in is not frame varying: the second frame may be the image of the first)
+            EXPECT_LE( 1, NatronTestPlugin::counter("ActionStatus.render") - renders ) << c.id;
+        }
+        EXPECT_EQ( std::string::npos, output.find(kUnlicensed) ) << c.id << ": " << output;
+        // the writer rendered the last frame
+        EXPECT_EQ( 1, NatronTestPlugin::counter("VersionWriter.frame2") - written ) << c.id << ": " << output << errors;
+        const std::list<std::string> after = unlicensedRenderWarnings();
+        if (!c.warns) {
+            EXPECT_EQ( warnings, after.size() ) << c.id << ": " << ( after.empty() ? std::string() : after.back() );
+            EXPECT_EQ( std::string::npos, errors.find(kUnlicensedRenderWarning) ) << c.id << ": " << errors;
+            continue;
+        }
+        // once for the render of the two frames
+        EXPECT_EQ( warnings + 1, after.size() ) << c.id;
+        if ( after.size() <= warnings ) {
+            continue;
+        }
+        const std::string named = node->getFullyQualifiedName() + " (ActionStatus)";
+        EXPECT_NE( std::string::npos, after.back().find(named) ) << c.id << ": " << after.back();
+        const std::string::size_type first = errors.find(kUnlicensedRenderWarning);
+        EXPECT_NE( std::string::npos, first ) << c.id << ": " << errors;
+        EXPECT_EQ( std::string::npos, errors.find(kUnlicensedRenderWarning, first + 1) ) << c.id << ": " << errors;
+    }
+}
+
+// Regression test for #1142: with Preferences > Rendering > Unlicensed plug-ins set to "Fail the render", Natron sets
+// kOfxImageEffectPropBehaviourWhenUnlicensed to kOfxUnlicensedFail (openfx main, ofxImageEffect.h: the plug-in "should
+// return kOfxStatUnlicensed and may do this without any rendering, because it knows the host will fail the render").
+// kOfxStatUnlicensed from kOfxImageEffectActionRender or kOfxImageEffectActionBeginSequenceRender then fails the render,
+// saying that the plug-in is not licensed; the node is not marked as rendered unlicensed, and a render to disk fails
+// without the end-of-render warning, which is for renders that went on. The status is read with the value the plug-in
+// was told, the one of the preference when the render of the frame started: a change of the preference while the
+// plug-in renders (here while it waits in its Render action) doesn't turn its kOfxStatUnlicensed, which may come
+// "without any rendering", into a render.
+TEST(OfxActionStatus, UnlicensedFailFailsTheRender)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginActionStatus, kNatronTestPluginGenerator,
+                                                 PLUGINID_OFX_WRITEPFM }) ) {
+        return;
+    }
+    const UnlicensedPluginsSettingScope fail(1);
+    ASSERT_TRUE( fail.isValid() );
+    for (const char * action : { "render", "beginSequenceRender" }) {
+        for (const char * seen : { "continue", "fail", "other", "unset" }) {
+            NatronTestPlugin::setCounter(std::string("ActionStatus.") + action + ".behaviourWhenUnlicensed." + seen, 0);
+        }
+    }
+    {
+        // the property, in a render that succeeds
         NatronTest::NodeScope nodes;
         NodePtr node = createActionStatusNode(nodes);
         ASSERT_TRUE( bool(node) );
-        CounterScope status("ActionStatus.status.beginSequenceRender", kOfxStatUnlicensed);
-        const int renders = NatronTestPlugin::counter("ActionStatus.render");
+        appPTR->clearAllCaches();
+        EXPECT_TRUE( bool( NatronTestPlugin::renderFrame(node, kActionTime, true) ) );
+        for (const char * action : { "render", "beginSequenceRender" }) {
+            const std::string name = std::string("ActionStatus.") + action + ".behaviourWhenUnlicensed.";
+            EXPECT_LE( 1, NatronTestPlugin::counter(name + "fail") ) << action;
+            EXPECT_EQ( 0, NatronTestPlugin::counter(name + "continue") ) << action;
+        }
+    }
+    for (const char * action : { "render", "beginSequenceRender" }) {
+        NatronTest::NodeScope nodes;
+        NodePtr node = createActionStatusNode(nodes);
+        ASSERT_TRUE( bool(node) ) << action;
+        appPTR->clearAllCaches();
+        CounterScope status(std::string("ActionStatus.status.") + action, kOfxStatUnlicensed);
         const std::string output = renderAndCaptureMessages(node);
-        EXPECT_EQ( renders, NatronTestPlugin::counter("ActionStatus.render") ) << "rendered after a failed BeginSequenceRender";
-        const std::string line = "Persistent message: " + node->getScriptName_mt_safe() + " error: " + kUnlicensed + "\n";
-        EXPECT_NE( std::string::npos, output.find(line) ) << output;
+        EXPECT_NE( std::string::npos, output.find(kUnlicensed) ) << action << ": " << output;
+        EXPECT_FALSE( node->hasRenderedUnlicensed() ) << action;
+    }
+    {
+        // the preference set to "Render and warn" while the Render action runs, told kOfxUnlicensedFail
+        NatronTest::NodeScope nodes;
+        NodePtr node = createActionStatusNode(nodes);
+        ASSERT_TRUE( bool(node) );
+        appPTR->clearAllCaches();
+        CounterScope status("ActionStatus.status.render", kOfxStatUnlicensed);
+        CounterScope waitForGo("ActionStatus.render.waitForGo", 1);
+        CounterScope go("ActionStatus.render.go", 0);
+        const int paused = NatronTestPlugin::counter("ActionStatus.render.paused");
+        const int toldFail = NatronTestPlugin::counter("ActionStatus.render.behaviourWhenUnlicensed.fail");
+        const int toldContinue = NatronTestPlugin::counter("ActionStatus.render.behaviourWhenUnlicensed.continue");
+        std::atomic<bool> rendered(true);
+        std::unique_ptr<UnlicensedPluginsSettingScope> renderAndWarn; // (destroyed after the render thread)
+        {
+            NatronTest::JoiningThread renderer([node, &rendered]() {
+                rendered = bool( NatronTestPlugin::renderFrame(node, kActionTime, true) );
+            });
+            const std::chrono::steady_clock::time_point end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while ( (NatronTestPlugin::counter("ActionStatus.render.paused") == paused) &&
+                    (std::chrono::steady_clock::now() < end) ) {
+                std::this_thread::sleep_for( std::chrono::milliseconds(1) );
+            }
+            EXPECT_EQ( paused + 1, NatronTestPlugin::counter("ActionStatus.render.paused") ) << "the Render action did not run";
+            renderAndWarn = std::make_unique<UnlicensedPluginsSettingScope>(0);
+            NatronTestPlugin::setCounter("ActionStatus.render.go", 1);
+        }
+        EXPECT_LT( toldFail, NatronTestPlugin::counter("ActionStatus.render.behaviourWhenUnlicensed.fail") );
+        EXPECT_EQ( toldContinue, NatronTestPlugin::counter("ActionStatus.render.behaviourWhenUnlicensed.continue") );
+        EXPECT_FALSE(rendered) << "the status was read with the new preference";
+        EXPECT_FALSE( node->hasRenderedUnlicensed() );
+    }
+    {
+        // a render to disk
+        QTemporaryDir tmpDir;
+        ASSERT_TRUE( tmpDir.isValid() );
+        NatronTest::NodeScope nodes;
+        NodePtr node = createActionStatusNode(nodes);
+        ASSERT_TRUE( bool(node) );
+        NodePtr write = createTestWriteNode( nodes, node, tmpDir.path() );
+        ASSERT_TRUE( bool(write) );
+        appPTR->clearAllCaches();
+        CounterScope status("ActionStatus.status.render", kOfxStatUnlicensed);
+        const std::list<std::string>::size_type warnings = unlicensedRenderWarnings().size();
+        const int written = NatronTestPlugin::counter("VersionWriter.frame1");
+        testing::internal::CaptureStdout();
+        testing::internal::CaptureStderr();
+        NatronTestPlugin::renderSequence(write, 1, 1);
+        const std::string errors = testing::internal::GetCapturedStderr();
+        const std::string output = testing::internal::GetCapturedStdout();
+        EXPECT_NE( std::string::npos, (output + errors).find(kUnlicensed) ) << output << errors;
+        EXPECT_EQ( written, NatronTestPlugin::counter("VersionWriter.frame1") ) << "the frame was written";
+        EXPECT_EQ( warnings, unlicensedRenderWarnings().size() );
+        EXPECT_FALSE( node->hasRenderedUnlicensed() );
+    }
+}
+
+// Regression test for #1142 (https://github.com/NatronGitHub/Natron/issues/1142): kOfxStatUnlicensed (OFX after
+// 1.5.1, openfx main, ofxCore.h: "the plug-in is unlicensed") from kOfxActionCreateInstance fails with a message that
+// says so, not a generic one. (From the render actions, it is a render with the default "Render and warn": see
+// UnlicensedRenderContinues; with "Fail the render", see UnlicensedFailFailsTheRender.)
+TEST(OfxActionStatus, UnlicensedMessage)
+{
+    if ( !canRunActionStatusTest() ) {
+        return;
     }
     {
         NatronTest::NodeScope nodes;

@@ -918,6 +918,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         frameArgs->isSequentialRender = false;
         frameArgs->isRenderResponseToUserInteraction = true;
         frameArgs->alphaToColor = getApp()->getProject()->getAlphaToColor();
+        frameArgs->unlicensedRenderContinued = appPTR->getCurrentSettings()->isUnlicensedRenderContinued();
         ownFrameArgs = std::make_unique<Implementation::ScopedFrameArgs>(tls, frameArgs);
     } else {
         //The hash must not have changed if we did a pre-pass.

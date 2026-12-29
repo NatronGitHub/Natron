@@ -92,6 +92,10 @@ When checked Natron is able to process images with only RGB components (support 
 
 When checked Natron is able to concatenate transform effects when they are chained in the compositing tree. This yields better results and faster render times because the image is only filtered once instead of as many times as there are transformations.
 
+**Unlicensed plug-ins**
+
+What Natron asks an OpenFX plug-in that is not licensed (a demo, or a commercial plug-in without its licence) to do when it renders. Plug-ins that don’t read this choice (OpenFX 1.4 and 1.5.1 plug-ins) render as before, usually a watermark, and Natron neither warns nor fails. Frames rendered before a change stay in the caches: use Cache > Clear All Caches after changing it.
+
 GPU Rendering
 -------------
 

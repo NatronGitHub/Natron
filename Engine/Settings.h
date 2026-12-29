@@ -292,6 +292,11 @@ public:
 
     bool isTransformConcatenationEnabled() const;
 
+    // What Natron asks an unlicensed OpenFX plug-in to do in a render (kOfxImageEffectPropBehaviourWhenUnlicensed,
+    // OFX after 1.5.1): true for kOfxUnlicensedContinue (render, typically watermarked, and the render goes on), false
+    // for kOfxUnlicensedFail (the render fails)
+    bool isUnlicensedRenderContinued() const;
+
     bool useInputAForMergeAutoConnect() const;
 
     /**
@@ -682,6 +687,7 @@ private:
     KnobBoolPtr _pluginUseImageCopyForSource;
     KnobBoolPtr _activateRGBSupport;
     KnobBoolPtr _activateTransformConcatenationSupport;
+    KnobChoicePtr _unlicensedPlugins; // Continue (0) or Fail (1)
 
     // General/GPU rendering
     KnobPagePtr _gpuPage;

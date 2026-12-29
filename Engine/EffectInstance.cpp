@@ -422,6 +422,14 @@ EffectInstance::getAlphaToColorOfRender() const
     return args ? args->alphaToColor : getApp()->getProject()->getAlphaToColor();
 }
 
+bool
+EffectInstance::isUnlicensedRenderContinuedOfRender() const
+{
+    const ParallelRenderArgsPtr args = getParallelRenderArgsTLS();
+
+    return args ? args->unlicensedRenderContinued : appPTR->getCurrentSettings()->isUnlicensedRenderContinued();
+}
+
 U64
 EffectInstance::getHash() const
 {

@@ -32,6 +32,7 @@
 
 #include <QThread>
 #include <QMutex>
+#include <QString>
 
 #include "Global/GlobalDefines.h"
 
@@ -534,7 +535,17 @@ private:
     virtual FrameOrderRenderPtr createFrameOrderRender() const OVERRIDE FINAL;
     virtual void onRenderStopped(bool aborted) OVERRIDE FINAL;
     virtual void endRender() OVERRIDE FINAL;
+    // at the end of each render (onRenderStopped()): a warning in the error log (on stderr in background mode) that
+    // names the nodes upstream whose plug-in rendered unlicensed (Node::hasRenderedUnlicensed())
+    // in the GUI, also the persistent warning of the output node, unless the node has another message
+    void warnIfUnlicensedPluginsRendered();
+    // whether the persistent message of output is still the warning that warnIfUnlicensedPluginsRendered() set
+    bool hasUnlicensedWarning(const Node& output) const WARN_UNUSED_RETURN;
+    // at the start of each render (aboutToStartRender()): removes that warning, if it is still the node's message
+    void clearUnlicensedWarning();
     OutputEffectInstanceWPtr _effect;
+    // the warning that warnIfUnlicensedPluginsRendered() set on the output node, or empty (the scheduler thread only)
+    QString _unlicensedWarning;
     mutable QMutex _currentTimeMutex; //< protects _currentTime
     int _currentTime;
 };
