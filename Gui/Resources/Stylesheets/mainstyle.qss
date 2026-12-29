@@ -405,6 +405,19 @@ QComboBox {
     background-color: palette(light);
     selection-color: @selectionText@;
     selection-background-color: palette(light);
+    /* flat, as Natron's combo boxes: the style's bevel (a lighter gradient in Fusion) left the text below 4.5:1 */
+    border: 1px solid palette(dark);
+    border-radius: 3px;
+    padding: 1px 18px 1px 4px;
+}
+QComboBox::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    width: 16px;
+    border: none;
+}
+QComboBox::down-arrow {
+    image: url(:/Resources/Images/combobox.png);
 }
 QComboBox QAbstractItemView  {
     border-radius:0px;
