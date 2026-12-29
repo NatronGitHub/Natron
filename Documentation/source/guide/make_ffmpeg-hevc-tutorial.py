@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import Any, Optional
+from typing import Any
 
 
 def _generator_folder() -> str:
@@ -102,11 +102,9 @@ SOURCE = "Comp (stand-in)"
 HEVC_SECTION = "Writing HEVC from Natron"
 FFMPEG_SECTION = "Encoding an image sequence with ffmpeg"
 
-# One tuple per Write node, as tutorial_project.check_writes takes them:
-# label, file name, File Colorspace names, settings, and the pixel coding that
-# WriteFFmpeg selects (or None).
-Write = tuple[str, str, tuple[str, ...], dict[str, Any], Optional[str]]
-HEVC_WRITES: tuple[Write, ...] = (
+# One tutorial_project.WriteSpec per Write node; the pixel coding is the one
+# that WriteFFmpeg selects (or None).
+HEVC_WRITES: tuple[tutorial_project.WriteSpec, ...] = (
     (
         "Write HEVC 10-bit (WriteFFmpeg)",
         "render/output.mp4",
@@ -136,7 +134,7 @@ HEVC_WRITES: tuple[Write, ...] = (
         "YUV444/10",
     ),
 )
-FFMPEG_WRITES: tuple[Write, ...] = (
+FFMPEG_WRITES: tuple[tutorial_project.WriteSpec, ...] = (
     (
         "Write TIFF 16-bit for ffmpeg (WriteOIIO)",
         "render/render.####.tif",
@@ -166,22 +164,7 @@ def build(app: Any) -> None:
     source = tutorial_project.create(
         app, "net.sf.openfx.ColorBars", None, SOURCE, 350, -150
     )
-    for title, left, width, writes in SECTIONS:
-        tutorial_project.section(app, None, title, left, 0, width, 300)
-        for i, (label, filename, colorspaces, settings, _) in enumerate(writes):
-            write = tutorial_project.create(
-                app,
-                "fr.inria.built-in.Write",
-                None,
-                label,
-                left + 100 + 250 * i,
-                150,
-                {"filename": "[Project]/" + filename},
-            )
-            # the writer's parameters exist once the file name has chosen it
-            tutorial_project.set_params(write, settings)
-            tutorial_project.set_colorspace(write, colorspaces)
-            tutorial_project.connect(write, "Source", source)
+    tutorial_project.create_writes(app, source, SECTIONS)
 
 
 def check(app: Any, path: str) -> None:
@@ -219,11 +202,7 @@ def main() -> None:
     target = os.path.join(os.getcwd(), NAME + ".ntp")
     had_backup = tutorial_project.start_project(app, target)
     tutorial_project.set_format(app, FORMAT)
-    frame_range = app.getProjectParam("frameRange")
-    if frame_range is None:
-        raise SystemExit("the project has no frameRange parameter")
-    frame_range.setValue(FRAMES[0], 0)
-    frame_range.setValue(FRAMES[1], 1)
+    tutorial_project.set_frame_range(app, FRAMES)
     build(app)
     tutorial_project.finish_project(app, target, had_backup)
     check(app, target)

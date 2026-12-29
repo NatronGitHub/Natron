@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Unit tests of make_tutorial_projects.py, check_tutorial_project.py and of set_params, set_colorspace,
-check_colorspace and the clear_project_path splice of the User Guide's Documentation/source/guide/tutorial_project.py,
-without Natron.
+"""Unit tests of make_tutorial_projects.py, check_tutorial_project.py and of set_params, check_params, set_curve,
+check_curve, set_keys, check_keys, set_colorspace, check_colorspace and the clear_project_path splice of the User
+Guide's Documentation/source/guide/tutorial_project.py, without Natron.
 
 A fake NatronRenderer (a Python script) stands for Natron: it runs the generators with Python, and
 for the load check prints the line of a passing project unless the project holds UNLOADABLE.
@@ -442,6 +442,39 @@ class HelperProject:
         return [self.node]
 
 
+class CheckParamsTest(unittest.TestCase):
+    """tutorial_project.check_params: option IDs, numbers within 1e-6, one number for every dimension."""
+
+    def setUp(self):
+        engine = type("NatronEngine", (), {"ChoiceParam": HelperChoiceParam})
+        sys.modules["NatronEngine"] = engine  # type: ignore[assignment]
+        self.addCleanup(sys.modules.pop, "NatronEngine", None)
+        node = HelperNode()
+        tutorial_project.set_params(node, {"operation": "plus", "color": (0.1, 0.2, 0.3, 1.0), "size": 3.0})
+        self.project = HelperProject(node)
+
+    def test_same(self):
+        """The values set, a number within 1e-6 and a choice by its option ID pass."""
+        tutorial_project.check_params(
+            self.project, "p.ntp", "Node1", {"operation": "plus", "color": [0.1, 0.2, 0.3 + 5e-7, 1.0], "size": 3}
+        )
+        tutorial_project.set_params(self.project.node, {"color": 0.5})
+        tutorial_project.check_params(self.project, "p.ntp", "Node1", {"color": 0.5})
+
+    def test_differs(self):
+        """Another option, a number off by more than 1e-6, a missing dimension or parameter, or no node stops."""
+        for label, values in (
+            ("Node1", {"operation": "over"}),
+            ("Node1", {"color": (0.1, 0.2, 0.3 + 2e-6, 1.0)}),
+            ("Node1", {"color": (0.1, 0.2, 0.3)}),
+            ("Node1", {"color": 0.1}),
+            ("Node1", {"blur": 1}),
+            ("Node2", {"size": 3}),
+        ):
+            with self.subTest(label=label, values=values), self.assertRaises(SystemExit):
+                tutorial_project.check_params(self.project, "p.ntp", label, values)
+
+
 class HelperColorspaceParam(HelperChoiceParam):
     """A File Colorspace menu: option IDs are colour space names after their family, if any."""
 
@@ -538,6 +571,95 @@ class SetColorspaceTest(unittest.TestCase):
         del self.node.params["ocioOutputSpaceIndex"]
         with self.assertRaises(SystemExit):
             tutorial_project.set_colorspace(self.node, ("sRGB",))
+
+
+class HelperCurveParam:
+    """A parametric parameter: control points per curve; a point at an x already used is refused."""
+
+    def __init__(self):
+        self.curves = {}
+
+    def deleteAllControlPoints(self, curve: int) -> None:  # noqa: N802
+        self.curves[curve] = []
+
+    def addControlPoint(self, curve: int, x: float, y: float):  # noqa: N802
+        points = self.curves.setdefault(curve, [])
+        if any(px == x for px, _ in points):
+            return "eStatusFailed"
+        points.append((x, y))
+        points.sort()
+        return "eStatusOK"
+
+    def getNControlPoints(self, curve: int) -> int:  # noqa: N802
+        return len(self.curves.get(curve, []))
+
+    def getNthControlPoint(self, curve: int, i: int):  # noqa: N802
+        x, y = self.curves[curve][i]
+        return "eStatusOK", x, y, 0.0, 0.0
+
+
+class HelperAnimatedParam:
+    """An animated parameter: a value per frame and dimension, held after the last key."""
+
+    def __init__(self, dimensions: int):
+        self.keys = [{} for _ in range(dimensions)]
+
+    def getNumDimensions(self) -> int:  # noqa: N802
+        return len(self.keys)
+
+    def setValueAtTime(self, value: float, frame: int, dimension: int) -> None:  # noqa: N802
+        self.keys[dimension][frame] = value
+
+    def getValueAtTime(self, frame: int, dimension: int) -> float:  # noqa: N802
+        keys = self.keys[dimension]
+        return keys[max(f for f in keys if f <= frame)]
+
+
+class CurveAndKeysTest(unittest.TestCase):
+    """tutorial_project.set_curve, check_curve, set_keys and check_keys."""
+
+    def setUp(self):
+        status = type("StatusEnum", (), {"eStatusOK": "eStatusOK"})
+        engine = type(
+            "NatronEngine", (), {"ChoiceParam": HelperChoiceParam, "Natron": type("Natron", (), {"StatusEnum": status})}
+        )
+        sys.modules["NatronEngine"] = engine  # type: ignore[assignment]
+        self.addCleanup(sys.modules.pop, "NatronEngine", None)
+        self.node = HelperNode()
+        self.node.params.update(lookup=HelperCurveParam(), translate=HelperAnimatedParam(2))
+        self.project = HelperProject(self.node)
+
+    def test_curve(self):
+        """set_curve replaces the points of one curve; check_curve stops on a moved, missing or extra point."""
+        points = ((0.0, 0.0), (0.45, 0.0), (1.0, 1.0))
+        tutorial_project.set_curve(self.node, "lookup", 4, ((0.5, 0.5),))
+        tutorial_project.set_curve(self.node, "lookup", 4, points)
+        self.assertEqual(tutorial_project.curve_points(self.node, "lookup", 4), list(points))
+        close = ((0.0, 0.0), (0.45, 5e-7), (1.0, 1.0))
+        tutorial_project.check_curve(self.project, "p.ntp", "Node1", "lookup", 4, close)
+        for wrong in (((0.0, 0.0), (0.45, 2e-6), (1.0, 1.0)), points[:2], points + ((2.0, 1.0),)):
+            with self.subTest(points=wrong), self.assertRaises(SystemExit):
+                tutorial_project.check_curve(self.project, "p.ntp", "Node1", "lookup", 4, wrong)
+        with self.assertRaises(SystemExit):
+            tutorial_project.check_curve(self.project, "p.ntp", "Node1", "lookup", 3, points)
+
+    def test_curve_refused(self):
+        """A point that the parameter refuses stops."""
+        with self.assertRaises(SystemExit):
+            tutorial_project.set_curve(self.node, "lookup", 0, ((0.0, 0.0), (0.0, 1.0)))
+
+    def test_keys(self):
+        """A tuple per dimension or one number for all; check_keys stops on another value or tuple length."""
+        keys = ((1, (0.0, -160.0)), (20, 3.0))
+        tutorial_project.set_keys(self.node, "translate", keys)
+        self.assertEqual(self.node.params["translate"].keys, [{1: 0.0, 20: 3.0}, {1: -160.0, 20: 3.0}])
+        close = ((1, (0.0, -160.0 + 5e-7)), (20, 3.0))
+        tutorial_project.check_keys(self.project, "p.ntp", "Node1", "translate", close)
+        for wrong in (((20, (3.0, 3.1)),), ((1, 0.0),), ((20, (3.0,)),)):
+            with self.subTest(keys=wrong), self.assertRaises(SystemExit):
+                tutorial_project.check_keys(self.project, "p.ntp", "Node1", "translate", wrong)
+        with self.assertRaises(SystemExit):
+            tutorial_project.set_keys(self.node, "translate", ((1, (1.0, 2.0, 3.0)),))
 
 
 class ClearProjectPathTest(unittest.TestCase):

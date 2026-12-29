@@ -21,8 +21,10 @@ Keep it in step with openfx-misc's doc/tutorial_project.py, which does the
 same for the plug-in tutorials: the functions of the same name do the same
 thing, with the same arguments first (this module's create also takes the
 parameter values, its load_project the labels of the nodes to find, and it
-adds set_format, colorspace_option_is, file_colorspace, set_colorspace,
-check_colorspace, check_writes, node_by_label and write_text).
+adds set_format, set_frame_range, set_curve, curve_points, check_params,
+check_curve, set_keys, check_keys, colorspace_option_is, file_colorspace,
+set_colorspace, check_colorspace, WriteSpec, create_writes, check_writes,
+node_by_label and write_text).
 
 NatronRenderer -t runs a generator without __file__, so a generator finds
 this module from its own path on the command line, the argument after -t,
@@ -35,6 +37,17 @@ import os
 import re
 import sys
 from typing import Any, Sequence, cast
+
+# A Write node of a tutorial, as create_writes and check_writes take it: its
+# label, its file name below [Project] (with #### for the frame number of a
+# sequence), the names of its File Colorspace, its settings as set_params
+# takes them, and the pixel coding that WriteFFmpeg selects (its Selected
+# Pixel Coding, such as YUV422/10), or None not to check it.
+WriteSpec = tuple[str, str, Sequence[str], dict[str, Any], str | None]
+# The keys of a parameter, as set_keys and check_keys take them: (frame,
+# value) pairs, where a value is a number for every dimension or a tuple with
+# one number per dimension.
+Keys = Sequence[tuple[int, Any]]
 
 # The project holds no absolute path. Natron keeps the [OCIO] and [Project]
 # folders in the projectPaths parameter and sets both when it loads a
@@ -171,6 +184,198 @@ def set_params(node: Any, values: dict[str, Any]) -> None:
             p.set(value)
 
 
+def set_curve(
+    node: Any,
+    name: str,
+    curve: int,
+    points: Sequence[tuple[float, float]],
+) -> None:
+    """Replaces the control points of one curve of a parametric parameter.
+
+    The curves of a node's curve parameter (the lookupTable of ColorLookup,
+    the hue of HueCorrect and HueKeyer) are numbered as the plug-in numbers
+    them: in ColorLookup, 0 is the master curve and 4 the alpha one.
+
+    Args:
+        node: The node.
+        name: The script name of the parametric parameter.
+        curve: The index of the curve.
+        points: The (x, y) control points.
+
+    Raises:
+        SystemExit: A control point can't be added.
+    """
+    p = param(node, name)
+    p.deleteAllControlPoints(curve)
+    ok = natron_engine().Natron.StatusEnum.eStatusOK
+    for x, y in points:
+        if p.addControlPoint(curve, x, y) != ok:
+            raise SystemExit(
+                "%s.%s: cannot add the point (%s, %s) to curve %d"
+                % (node.getScriptName(), name, x, y, curve)
+            )
+
+
+def curve_points(node: Any, name: str, curve: int) -> list[tuple[float, float]]:
+    """Returns the control points of one curve of a parametric parameter.
+
+    Args:
+        node: The node.
+        name: The script name of the parametric parameter.
+        curve: The index of the curve.
+
+    Returns:
+        The (x, y) control points.
+    """
+    p = param(node, name)
+    points = []
+    for i in range(p.getNControlPoints(curve)):
+        _, x, y, _, _ = p.getNthControlPoint(curve, i)
+        points.append((x, y))
+    return points
+
+
+def check_params(
+    project: Any, path: str, label: str, values: dict[str, Any]
+) -> None:
+    """Checks parameters of a node of a loaded project.
+
+    Args:
+        project: The app that holds the loaded project.
+        path: The .ntp file, for the messages.
+        label: The label of the node.
+        values: The expected values by script name, as set_params takes
+            them (a choice parameter by its option ID); numbers are compared
+            within 1e-6, and a number given to a parameter of several
+            dimensions is expected in all of them.
+
+    Raises:
+        SystemExit: The node is missing or lacks a parameter, or a parameter
+            has another value.
+    """
+    node = node_by_label(project, label)
+    choice = natron_engine().ChoiceParam
+    for name, value in values.items():
+        p = param(node, name)
+        if isinstance(p, choice):
+            got: Any = p.getValueID()
+            same = got == value
+        elif isinstance(value, (bool, str)):
+            got = p.getValue()
+            same = got == value
+        else:
+            n = p.getNumDimensions()
+            want = (
+                tuple(value)
+                if isinstance(value, (tuple, list))
+                else (value,) * n
+            )
+            got = (
+                tuple(p.getValue(d) for d in range(n))
+                if n > 1
+                else (p.getValue(),)
+            )
+            same = len(got) == len(want) and all(
+                abs(a - b) <= 1e-6 for a, b in zip(got, want)
+            )
+        if not same:
+            raise SystemExit(
+                "%s: %s.%s is %s, not %s" % (path, label, name, got, value)
+            )
+
+
+def check_curve(
+    project: Any,
+    path: str,
+    label: str,
+    name: str,
+    curve: int,
+    points: Sequence[tuple[float, float]],
+) -> None:
+    """Checks the control points of one curve of a node of a loaded project.
+
+    Args:
+        project: The app that holds the loaded project.
+        path: The .ntp file, for the messages.
+        label: The label of the node.
+        name: The script name of the parametric parameter.
+        curve: The index of the curve, as set_curve takes it.
+        points: The expected (x, y) control points, compared within 1e-6.
+
+    Raises:
+        SystemExit: The node is missing, or the curve has other points.
+    """
+    got = curve_points(node_by_label(project, label), name, curve)
+    if len(got) != len(points) or any(
+        abs(a - b) > 1e-6 for p, q in zip(got, points) for a, b in zip(p, q)
+    ):
+        raise SystemExit(
+            "%s: curve %d of %s.%s is %s, not %s"
+            % (path, curve, label, name, got, list(points))
+        )
+
+
+def set_keys(node: Any, name: str, keys: Keys) -> None:
+    """Sets keyframes on a parameter.
+
+    Args:
+        node: The node.
+        name: The script name of the parameter.
+        keys: The keys: a number is set in every dimension, a tuple gives
+            one number per dimension.
+
+    Raises:
+        SystemExit: The node has no such parameter, or a tuple has the wrong
+            length.
+    """
+    p = param(node, name)
+    n = p.getNumDimensions()
+    for frame, value in keys:
+        values = (
+            tuple(value) if isinstance(value, (tuple, list)) else (value,) * n
+        )
+        if len(values) != n:
+            raise SystemExit(
+                "%s.%s has %d dimensions, not %d"
+                % (node.getScriptName(), name, n, len(values))
+            )
+        for dimension, v in enumerate(values):
+            p.setValueAtTime(v, frame, dimension)
+
+
+def check_keys(
+    project: Any, path: str, label: str, name: str, keys: Keys
+) -> None:
+    """Checks the keyframes of a parameter of a node of a loaded project.
+
+    Args:
+        project: The app that holds the loaded project.
+        path: The .ntp file, for the messages.
+        label: The label of the node.
+        name: The script name of the parameter.
+        keys: The keys, as set_keys takes them; values are compared within
+            1e-6.
+
+    Raises:
+        SystemExit: The node or the parameter is missing, or the parameter
+            has another value at a key.
+    """
+    p = param(node_by_label(project, label), name)
+    n = p.getNumDimensions()
+    for frame, value in keys:
+        values = (
+            tuple(value) if isinstance(value, (tuple, list)) else (value,) * n
+        )
+        got = tuple(p.getValueAtTime(frame, d) for d in range(n))
+        if len(got) != len(values) or any(
+            abs(a - b) > 1e-6 for a, b in zip(got, values)
+        ):
+            raise SystemExit(
+                "%s: %s.%s is %s at frame %d, not %s"
+                % (path, label, name, got, frame, values)
+            )
+
+
 def colorspace_option_is(option: str, name: str) -> bool:
     """Tells whether an option of a File Colorspace menu is a colour space.
 
@@ -279,9 +484,7 @@ def check_colorspace(
 def check_writes(
     project: Any,
     path: str,
-    writes: Sequence[
-        tuple[str, str, Sequence[str], dict[str, Any], str | None]
-    ],
+    writes: Sequence[WriteSpec],
     frame: int,
 ) -> None:
     """Checks the Write nodes of a loaded project and renders one frame.
@@ -293,11 +496,7 @@ def check_writes(
     Args:
         project: The app that holds the loaded project.
         path: The .ntp file.
-        writes: One tuple per Write node: its label, its file name below
-            [Project] (with #### for the frame number of a sequence), the
-            names of its File Colorspace, its settings as set_params takes
-            them, and the pixel coding that WriteFFmpeg selects (its Selected
-            Pixel Coding, such as YUV422/10), or None not to check it.
+        writes: The Write nodes, a WriteSpec each.
         frame: The frame to render.
 
     Raises:
@@ -305,19 +504,14 @@ def check_writes(
             another pixel coding, or a Write node renders no file.
     """
     folder = os.path.dirname(path)
-    choice = natron_engine().ChoiceParam
     for label, filename, colorspaces, settings, coding in writes:
         node = node_by_label(project, label)
-        got = param(node, "filename").getValue()
-        if got != "[Project]/" + filename:
-            raise SystemExit("%s: %s writes %s" % (path, label, got))
-        for name, value in settings.items():
-            p = param(node, name)
-            got = p.getValueID() if isinstance(p, choice) else p.getValue()
-            if got != value:
-                raise SystemExit(
-                    "%s: %s.%s is %s, not %s" % (path, label, name, got, value)
-                )
+        check_params(
+            project,
+            path,
+            label,
+            dict(settings, filename="[Project]/" + filename),
+        )
         check_colorspace(project, path, label, colorspaces)
         if coding is not None:
             got = param(node, "infoPixelFormat").getValue()
@@ -332,6 +526,42 @@ def check_writes(
         if not os.path.isfile(rendered) or os.path.getsize(rendered) == 0:
             raise SystemExit("%s: %s rendered no %s" % (path, label, rendered))
         os.remove(rendered)
+
+
+def create_writes(
+    app: Any,
+    source: Any,
+    sections: Sequence[tuple[str, float, float, Sequence[WriteSpec]]],
+) -> None:
+    """Creates the Write nodes of a tutorial, one Backdrop per section.
+
+    Args:
+        app: Natron's app.
+        source: The node that every Write node renders.
+        sections: One tuple per section: its title, the left and the width
+            of its Backdrop, and its Write nodes, a WriteSpec each (the
+            pixel coding is not used here).
+
+    Raises:
+        SystemExit: A node can't be created, set or connected, or the config
+            lacks a colour space.
+    """
+    for title, left, width, writes in sections:
+        section(app, None, title, left, 0, width, 300)
+        for i, (label, filename, colorspaces, settings, _) in enumerate(writes):
+            write = create(
+                app,
+                "fr.inria.built-in.Write",
+                None,
+                label,
+                left + 100 + 250 * i,
+                150,
+                {"filename": "[Project]/" + filename},
+            )
+            # the writer's parameters exist once the file name has chosen it
+            set_params(write, settings)
+            set_colorspace(write, colorspaces)
+            connect(write, "Source", source)
 
 
 def create(
@@ -451,6 +681,23 @@ def set_format(
     output_format.set(format_id)
     if output_format.getValueID() != format_id:
         raise SystemExit("cannot set the project format to %s" % format_id)
+
+
+def set_frame_range(app: Any, frames: tuple[int, int]) -> None:
+    """Sets the frame range of the project.
+
+    Args:
+        app: Natron's app.
+        frames: The first and last frames.
+
+    Raises:
+        SystemExit: The project has no frame range parameter.
+    """
+    frame_range = app.getProjectParam("frameRange")
+    if frame_range is None:
+        raise SystemExit("the project has no frameRange parameter")
+    frame_range.setValue(frames[0], 0)
+    frame_range.setValue(frames[1], 1)
 
 
 def encode_length(length: int) -> bytes:

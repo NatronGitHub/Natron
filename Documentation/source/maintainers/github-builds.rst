@@ -887,10 +887,13 @@ the user's settings, ``init.py`` and plug-in paths play no part. The names of
 the zip files may use only letters, digits, ``.``, ``_`` and ``-``, because
 they become release asset names; a run that finds no generator at all fails.
 
-A project saved by a plain ``app.saveProject()`` or ``app.saveProjectAs()``
-fails the byte check today: Natron saves the absolute folders of the
-``[Project]`` and ``[OCIO]`` variables in it (and the install paths of the
-PyPlugs it uses). A generator must remove them: empty ``[OCIO]`` in the
+Natron 2.5 saves the absolute folders of the ``[Project]`` and ``[OCIO]``
+variables in a project (and the install paths of the PyPlugs it uses), so a
+project saved there by a plain ``app.saveProject()`` or
+``app.saveProjectAs()`` fails the byte check; Natron 2.6 saves none of
+them. The generators still remove the two folders, so that they also run
+with an older NatronRenderer, such as a natron-weekly archive from before
+that change: they empty ``[OCIO]`` in the
 ``projectPaths`` project parameter before saving, then empty the saved
 ``[Project]`` value in the file, and load the result again to check it.
 openfx-misc's tutorial generators share these steps in
@@ -907,8 +910,12 @@ nodes are created, so that ``[Project]`` is the project's folder while the
 Read nodes are made; ``finish_project`` saves it with no absolute path (it
 calls ``clear_ocio_path``, saves, then calls ``clear_project_path``); and
 ``load_project`` loads it again and checks it. These helpers don't remove
-the install path of a PyPlug, so a tutorial project that uses a PyPlug needs
-that step too; none of the current ones does.
+the install path of a PyPlug: the Hue Keyer tutorial's project, which uses
+the Glow PyPlug, passes the byte check only with a NatronRenderer that
+saves a PyPlug by the file name of its script, as Natron 2.6 does. The
+tutorials job always has one: it uses the NatronRenderer built from the
+same commit (on an unchanged week, the natron-weekly archive of that
+commit).
 
 Both scripts are tested by ``test_tutorial_projects.py``
 (with a fake NatronRenderer), in ``ci.yml``. Run them locally with a built
