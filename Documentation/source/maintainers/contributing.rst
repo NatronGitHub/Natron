@@ -226,12 +226,13 @@ regression), write new ones with
 ``NATRON_TESTS_OSMESA_OUTPUT_DIR=<dir> Tests --gtest_filter='ShadertoyOSMesaTest.*'``, look at
 them, and copy them to ``Tests/data/osmesa/``.
 
+.. _maint-debugging:
+
 Debugging and profiling
 -----------------------
 
 The tools for diagnosing a Natron bug are spread across the code base; this is
-the consolidated list (several are referenced from the P0 leads in
-:ref:`maint-issue-triage`):
+the consolidated list:
 
 - **Debug build.** Build with ``-DCMAKE_BUILD_TYPE=Debug``. This defines ``DEBUG`` and
   enables **floating-point exception trapping** at startup

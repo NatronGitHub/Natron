@@ -896,8 +896,12 @@ Suppose the Viewer needs the visible region of a Blur node at frame 10.
     only changed under ``imagesBeingRenderedMutex``, and no thread waits for an
     image's ``ImageBeingRendered::lock`` while holding that mutex.
 
-    A render that stalls with the CPU idle may be related (see
-    :ref:`maint-issue-triage`).
+    A render that stops with the CPU idle is waiting, not busy: this wait,
+    a cache entry and the scheduler's condition variables are the places to
+    check, against the lock order of :ref:`maint-threading`. The *Render
+    soak* workflow (``render_soak.yml``, see :doc:`github-builds`) renders for
+    hours and saves the backtraces of all the threads of a render that stops
+    making progress, and :ref:`maint-debugging` lists the other tools.
 
     **Render locks.** The render action of an Unsafe or Instance-safe effect
     runs under its node's render lock, and that of an Unsafe plug-in also under

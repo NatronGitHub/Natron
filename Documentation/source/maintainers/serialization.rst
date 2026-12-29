@@ -143,6 +143,10 @@ serialization problem, but it is the other half of what users mean by
 "compatibility": changes of plug-in output should be mentioned in the release
 notes.
 
-There is no automated test that loads old project files yet (see
-:ref:`maint-todo`). Until there is one, test format changes by hand with
-projects saved by the previous releases.
+The ``Tests`` suite loads projects in the formats of Natron 0.9, 1.0, 2.0 and
+2.5 (in ``Tests/data``; ``ProjectFormatLoad_Test``,
+``ProjectObsoleteParams_Test``, ``ProjectFileFormat_Test`` and others), and the
+Natron-Tests render suite and the ``project_python_roundtrip.yml`` workflow
+load the Natron-Tests projects. No test checks every ``BOOST_CLASS_VERSION``
+of every ``*Serialization`` class, so a format change is also tested by hand
+with projects saved by the previous releases (step 5 above).

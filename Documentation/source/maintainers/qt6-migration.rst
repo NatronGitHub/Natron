@@ -142,8 +142,8 @@ Done: module/include changes
 Lower-risk, non-blocking cleanups
     ``foreach`` / ``Q_FOREACH`` (~70 uses) still compile under Qt 6 but are
     deprecated; migrate to range-based ``for`` opportunistically. ``QStyle``
-    state flags (11) and ``Qt::SkipEmptyParts`` (already using the scoped form)
-    are fine.
+    state flags (12 uses) and ``Qt::SkipEmptyParts`` (already using the scoped
+    form) are fine.
 
 Verified replacement snippets
 -----------------------------
