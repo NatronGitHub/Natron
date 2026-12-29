@@ -187,12 +187,22 @@ Writing a project by hand:
   nodes with :meth:`Effect.connectInput()<NatronEngine.Effect.connectInput>`.
 - Files saved by Natron are a good reference for the parameters of a node: save a small project
   as Python and read it.
+- A saved project keeps the keys of the images of its nodes in the caches: the project creation
+  time and cache ID tag, with the project settings
+  (:meth:`App.setProjectCreationTime()<NatronEngine.App.setProjectCreationTime>`), and at its end the
+  cache ID, the parameters age and the digest of the values of each node
+  (:meth:`Effect.setCacheKeys()<NatronEngine.Effect.setCacheKeys>`), with which reopening it reuses the
+  images that it left in the disk and viewer caches, as with a *.ntp* file. A node whose values were
+  edited in the script gets a new age, and new images, and so do the nodes that read its values by
+  an expression or a link, and the nodes that read a project setting that was edited
+  (:meth:`App.setProjectSettingsDigest()<NatronEngine.App.setProjectSettingsDigest>`). A project
+  written by hand doesn't need the keys: its nodes get new ones.
 
 Limitations
 -----------
 
-- The expressions and links of the parameters of Roto shapes, paint strokes and tracks (those of the
-  node parameters are saved).
+- The links of the parameters of Roto shapes and paint strokes (their expressions are saved), and the
+  expressions and links of the parameters of tracks (those of the node parameters are saved).
 - A clone of a node in another group: it is saved with the links of its parameters, not as a clone.
 - A decoder or an encoder that keeps its instance in a file that Natron saved (an expression or a
   link on one of its parameters, see above) gets its values after it created its instance, as in a
@@ -201,10 +211,13 @@ Limitations
   (see :meth:`App.projectFileHasGuiData()<NatronEngine.App.projectFileHasGuiData>`). A project saved
   by NatronRenderer keeps the positions, sizes and colours of the nodes that it loaded, and the
   Viewer nodes (their name, position and inputs), which the GUI creates when it opens the project.
+  A Viewer node has no parameters: those that a project of Natron 1 saved for it are dropped.
   NatronRenderer doesn't create Viewers: it keeps those of a project, and a Python project sets
   their positions and inputs with
   :meth:`Group.setViewerWithoutGui()<NatronEngine.Group.setViewerWithoutGui>` when the Viewer is
-  *None*.
+  *None*. Saving a project that has a window layout or viewer settings as Python (in the GUI, or a
+  *.ntp* file with them in NatronRenderer) writes in the Script Editor, or on the standard output,
+  that the file doesn't keep them.
 - What the script of a PyPlug does when it makes a node, and its callbacks. The script writes each
   PyPlug node, edited or not, as a Group with all its parameters and its nodes, PyPlugs inside it
   included, then makes it that PyPlug again with

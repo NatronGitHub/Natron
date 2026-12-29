@@ -1104,6 +1104,8 @@ private:
 
 private:
 
+    // protects _entries and the members below that say so. Never the _entriesMutex of two menus at once (cloning
+    // another menu reads its state first)
     mutable QMutex _entriesMutex;
     std::vector<ChoiceOption> _entries;
     std::vector<int> _displayOrder; // protected by _entriesMutex; empty: the natural order (never the identity)
@@ -1715,7 +1717,8 @@ GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
 GCC_DIAG_SUGGEST_OVERRIDE_ON
 
-    // protects the brackets of changes of the curves (beginCurvesChanges())
+    // protects the brackets of changes of the curves (beginCurvesChanges()): _curvesChangesBrackets and
+    // _curvesChangedInBrackets; not held while the curves are called (each curve has its own lock)
     mutable QMutex _curvesMutex;
     std::vector<CurvePtr> _curves, _defaultCurves;
     std::vector<RGBAColourD> _curvesColor;

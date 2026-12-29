@@ -6,7 +6,8 @@ project was loaded or nodes were pasted. A text that the Python API sets still r
 included (#3070: headless_callbacks_natron25.py tests the files of Natron 2.5), but once the project is saved and
 loaded again, such a callback is an invalid one, which does nothing. A callback named by a name, or by a dotted name,
 runs, also after the reload.
-Needs openfx-misc (NoOp: a Dot has no onInputChanged parameter).
+The nodes with an onInputChanged callback are filters of the test plug-ins (Tests/OfxTestPlugin, MultiPAR: a Dot has
+no onInputChanged parameter), which Tests/CMakeLists.txt puts in OFX_PLUGIN_PATH.
 """
 
 import builtins
@@ -18,7 +19,7 @@ import natronheadless
 
 DOT = "fr.inria.built-in.Dot"
 GROUP = "fr.inria.built-in.Group"
-NOOP = "net.sf.openfx.NoOpPlugin"
+FILTER = "net.natron.test.MultiPAR"
 RAN = "natronTest3051Ran"  # the list in builtins that the side effects and the callbacks append to
 callbacks_run = []
 
@@ -47,12 +48,14 @@ def side_effects():
 
 
 def main(app):
-    natronheadless.require_plugins(NOOP)
+    # built with the tests: missing, it is a broken build, not a reason to skip
+    natronheadless.check(FILTER in natronheadless.natron.getPluginIDs(),
+                         "no %s: the test plug-ins are not in OFX_PLUGIN_PATH" % FILTER)
     group = app.createNode(GROUP)
     group.setScriptName("CallbackGroup")
     source = app.createNode(DOT)
     source.setScriptName("Source")
-    hostile = app.createNode(NOOP)
+    hostile = app.createNode(FILTER)
     hostile.setScriptName("Hostile")
     for node, name in ((group, "afterNodeCreated"), (hostile, "onInputChanged")):
         natronheadless.check(node.getParam(name) is not None, "%s has no %s parameter" % (node.getScriptName(), name))
@@ -68,10 +71,10 @@ def main(app):
     getattr(builtins, RAN)[:] = []
 
     # callbacks that are names still run
-    named = app.createNode(NOOP)
+    named = app.createNode(FILTER)
     named.setScriptName("Named")
     named.getParam("onInputChanged").setValue("on_input_changed")
-    dotted = app.createNode(NOOP)
+    dotted = app.createNode(FILTER)
     dotted.setScriptName("Dotted")
     dotted.getParam("onInputChanged").setValue("callbacks.on_input_changed ")  # trailing spaces are allowed
     named_group = app.createNode(GROUP)

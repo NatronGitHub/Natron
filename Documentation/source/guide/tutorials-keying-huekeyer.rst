@@ -83,7 +83,19 @@ The node graph is a chain Read1, HueCorrect1,
 :ref:`Blur1 <net.sf.cimg.CImgBlur>`, :ref:`Glow1 <fr.inria.Glow>` and
 :ref:`ColorCorrect1 <net.sf.openfx.ColorCorrectPlugin>`. HueKeyer1 takes its
 Source from Read1, and its output is connected to the Mask inputs of Blur1 and
-Glow1 (the Mask input of ColorCorrect1 is not connected). The settings are:
+Glow1 (the Mask input of ColorCorrect1 is not connected):
+
+.. mermaid::
+   :alt: The chain Read1, HueCorrect1, Blur1, Glow1, ColorCorrect1. HueKeyer1 takes its Source from Read1, and its output goes to the Mask inputs of Blur1 and Glow1.
+   :caption: The node graph of the rose example.
+
+   flowchart TD
+       R["Read1"] --> H["HueCorrect1"] --> B["Blur1"] --> G["Glow1"] --> C["ColorCorrect1"]
+       R --> K["HueKeyer1"]
+       K -- Mask --> B
+       K -- Mask --> G
+
+The settings are:
 
 - HueCorrect1: the ``sat`` curve has control points at 0 and 1.3 with value 0,
   at 2 and 4.4 with value 1, and at 5.1 with value 0. On the hue axis, 1 is
@@ -100,7 +112,7 @@ Glow1 (the Mask input of ColorCorrect1 is not connected). The settings are:
 .. Screenshots wanted here (not made yet, the previous ones showed a photo that
    could not be redistributed): the whole Natron window with this project
    (Viewer on ColorCorrect1, node graph, HueKeyer1 and ColorCorrect1
-   properties), and a close-up of the node graph.
+   properties). The node graph is drawn above.
 
 A masked effect applies where the mask is opaque (alpha 1), that is, outside
 the keyed hues: here, on the rose. This is why Glow1 makes the rose glow. In

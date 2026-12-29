@@ -1,29 +1,157 @@
---- Portfile.orig	2026-12-15 18:49:28
-+++ Portfile	2026-12-15 18:49:28
-@@ -88,6 +88,13 @@
- 
+--- Portfile.orig	2026-12-27 18:27:37
++++ Portfile	2026-12-28 15:40:27
+@@ -89,6 +89,13 @@
      # Backport fix for bundled libpng
      patchfiles-append   patch-qtwebengine-libpng.diff
-+
+ 
 +    # Natron: the macOS 27 SDK no longer declares the kSBXProfile* constants
 +    # in <sandbox.h> (libsystem_sandbox still exports them). Kept next to
 +    # upstream's patch-qtwebengine-seatbelt-macos27.diff, which is applied only
 +    # on a Darwin >= 27 host: this one also covers a macOS 27 SDK on an older
 +    # host. Both apply together.
 +    patchfiles-append   patch-qtwebengine-sandbox-kSBXProfile-macos27.diff
- 
++
      # fixes for newer LLVM/Clang; Sequoia or newer
      if {${os.platform} eq "darwin" && ${os.major} >= 24} {
-@@ -249,7 +256,7 @@
+         patchfiles-append \
+@@ -136,11 +143,13 @@
+ 
+ # MacPorts LLVM/Clang version to use when required.
+ # see: https://trac.macports.org/ticket/70682
+-if {${os.platform} eq "darwin" && ${os.major} < 19} {
+-    set llvm_version 18
+-} else {
+-    set llvm_version 19
+-}
++# Natron: LLVM 18 on every macOS (upstream: 18 before macOS 10.15, 19 after), for qttools' qdoc
++# (LLVM_INSTALL_DIR) and its clang dependency: the SDK then has one MacPorts clang, the clang-18
++# of PySide2's shiboken2 (python/py-pyside2) and of provision.sh's compiler step, and doesn't
++# build llvm-19 and clang-19 from source on x86_64, where MacPorts has no archive of clang-19
++# 19.1.7_5 (neither darwin_23 nor darwin_24) nor of llvm-19 19.1.7_4 for darwin_23. Natron
++# doesn't ship qdoc, and upstream builds it with LLVM 18 on the older macOS already.
++set llvm_version 18
+ 
+ ############################################################################### Modules Not Considered
+ #
+@@ -230,7 +239,7 @@
+         }
+         ""
+         "port:assimp"
+-        "qtbase qtdeclarative qtimageformats qtgamepad"
++        "qtbase qtdeclarative qtgamepad"
+         {"Qt 3D"}
+         ""
+         "variant overrides: "
+@@ -249,7 +258,7 @@
          {"Qt Core" "Qt GUI" "Qt Network" "Qt SQL" "Qt Test" "Qt Widgets" "Qt Concurrent" "Qt D-Bus" "Qt OpenGL" "Qt Platform Headers" "Qt Print Support" "Qt XML"}
          ""
          "variant overrides: "
 -        "revision 0"
-+        "revision 1"
++        "revision 3"
          "License: "
      }
      qtcharts {
-@@ -1088,6 +1095,13 @@
+@@ -305,7 +314,7 @@
+         }
+         "port:python314"
+         ""
+-        "qtbase qtsvg"
++        "qtbase"
+         {"Qt QML" "Qt Quick" "Qt Quick Layouts" "Qt Quick Widgets"}
+         ""
+         "variant overrides: "
+@@ -500,7 +509,7 @@
+         }
+         ""
+         ""
+-        "qtgraphicaleffects qtimageformats"
++        "qtgraphicaleffects"
+         {"Qt Quick Controls 2"}
+         ""
+         "variant overrides: "
+@@ -654,7 +663,7 @@
+         {"Qt Designer" "Qt Help" "Qt UI Tools"}
+         ""
+         "variant overrides: "
+-        "revision 0"
++        "revision 2"
+         "License: "
+     }
+     qttranslations {
+@@ -988,6 +997,38 @@
+     }
+ }
+ 
++# Natron: KDE's Qt5 Patch Collection (https://community.kde.org/Qt5PatchCollection): the fixes
++# that KDE backports from Qt 6 to its kde/5.15 branch of each module, on top of the last
++# open-source 5.15 release (the v5.15.19-lts-lgpl tag), as in Natron's Linux SDK
++# (tools/jenkins/include/scripts/pkg/qt5.sh) and MINGW-packages' qt5-base. Each diff is
++# invent.kde.org's comparison of the tag with a pinned kde/5.15 commit, fetched as a distfile
++# (the "dummy" parameter takes the distfile name that MacPorts appends to the site), or else
++# from Natron's SDK source mirror on SourceForge, where the Linux SDK also finds it. Each diff
++# is `git diff --full-index <tag commit> <kde/5.15 commit>` of the module's KDE clone, which can
++# regenerate or check it. Only for the modules that the packages ship; qtxmlpatterns has no KDE
++# commit.
++# Natron: no qtsvg and no qtimageformats in the SDK, which Natron neither uses nor ships
++# (tools/jenkins/qt-modules.sh): qtdeclarative, qt3d and qtquickcontrols2 don't depend on them
++# here (upstream: qtdeclarative on qtsvg, qt3d and qtquickcontrols2 on qtimageformats, which
++# their libraries don't link: QML's SVG images and the extra image formats of Qt 3D and Qt Quick
++# go through those modules' plug-ins, at run time), nor does py311-pyside2. Dependencies only:
++# the subports' archives are the same. Fields: tag commit, kde/5.15 commit, rmd160, sha256, size
++# (the sha256 is also in tools/jenkins/include/scripts/pkg/qt5.sh).
++array set kde_patches {
++    qtbase {
++        c68297f66533200c9ff626b056d096c78b4b94db 46aa5835798404f6608c9c3b881819ee10c5d351
++        d301432f8446725222a23932f63a2f6795eaf2e7
++        cb1eb226c027b628c2f9ed4b9a796666e60129e7f04b2285943cfc78fbbbfd0a
++        4786541
++    }
++    qttools {
++        58e16bdc8e3e05dcf1770475237cb876044abc36 3e3ab58b40734a1b9bbb7e72b2969d1f752351b1
++        6a6a2c414d81433e347f149d17b1311a714dff97
++        e0ffe7e10cb5af5477faa8096c9f3b8b8c1fad40af7c14c7ce0d44faf7404238
++        2845
++    }
++}
++
+ foreach {module module_info} [array get modules] {
+ 
+     set revision_string [string trim [lindex ${module_info} 7]]
+@@ -1007,7 +1048,32 @@
+         # see https://bugreports.qt.io/browse/QTBUG-35514
+         build.target
+ 
+-        if { ${module} ne "qtwebengine" } {
++        if { ${module} ne "qtwebengine" && [info exists kde_patches(${module})] } {
++            lassign $kde_patches(${module}) kde_tag kde_commit kde_rmd160 kde_sha256 kde_size
++            set kde_distfile ${subport}-${version}-kde-[string range ${kde_commit} 0 11].diff
++            distfiles-append    ${kde_distfile}:kde
++            master_sites-append https://invent.kde.org/qt/qt/${module}/-/compare/${kde_tag}...${kde_commit}?format=diff&dummy=:kde \
++                                sourceforge:project/natron/Third_Party/Sources:kde
++            extract.only        ${distname}${extract.suffix}
++            checksums                                            \
++                ${distname}${extract.suffix}                     \
++                    rmd160  [lindex [lindex ${module_info} 0] 0] \
++                    sha256  [lindex [lindex ${module_info} 0] 1] \
++                    size    [lindex [lindex ${module_info} 0] 2] \
++                ${kde_distfile}                                  \
++                    rmd160  ${kde_rmd160}                        \
++                    sha256  ${kde_sha256}                        \
++                    size    ${kde_size}
++            # Before the patchfiles, which apply on top of KDE's patches. git apply, not patch:
++            # the qtbase diff renames files (the print dialog's icons), which patch doesn't do.
++            # GIT_CEILING_DIRECTORIES: inside a git repository, git apply would take the paths
++            # as relative to its top and skip them all without an error. The tests are not
++            # built: leave them out.
++            pre-patch {
++                system -W ${worksrcpath} \
++                    "GIT_CEILING_DIRECTORIES=${workpath} /usr/bin/git apply -p1 --exclude='tests/*' ${distpath}/${kde_distfile}"
++            }
++        } elseif { ${module} ne "qtwebengine" } {
+             checksums                                        \
+                 rmd160  [lindex [lindex ${module_info} 0] 0] \
+                 sha256  [lindex [lindex ${module_info} 0] 1] \
+@@ -1088,6 +1154,20 @@
              # https://trac.macports.org/ticket/72729
              patchfiles-append patch-qtbase-tahoe-no-agl-framework.diff
  
@@ -34,10 +162,59 @@
 +            # patch in tools/qt-mutex-repro is for upstream.
 +            patchfiles-append patch-qtbase-qmutex-arm64-lost-wakeup.diff
 +
++            # Natron: OpenSSL 4 (the openssl variant links openssl4): Qt's backports of qtbase 0e240204b59c
++            # (ASN.1 times parsed by OpenSSL) and e806630e694d (QTBUG-145221: the const X.509 API and
++            # the opaque ASN1_STRING of OpenSSL 4), the same as MINGW-packages' qt5-base 0101 and 0102
++            # and the Linux SDK's patches/Qt5/qtbase-5.15.19-openssl4-*.patch.
++            patchfiles-append patch-qtbase-openssl4-1-asn1-time.diff \
++                              patch-qtbase-openssl4-2.diff
++
              # find the Rez program
              patchfiles-append patch-find_rez.diff
              post-patch {
-@@ -2364,4 +2378,38 @@
+@@ -1097,6 +1177,13 @@
+                     mkspecs/features/mac/rez.prf
+             }
+ 
++            # Natron: the forwarding headers of the release tarball (include/) don't have the ones
++            # of the headers that KDE's patches add (QtCore/qtsan_impl.h): generate them, as
++            # configure does in a git checkout (system Perl: syncqt.pl only uses core modules)
++            post-patch {
++                system -W ${worksrcpath} "/usr/bin/perl bin/syncqt.pl -version ${version} ."
++            }
++
+             #-----------------------------------------------------------------------------
+             # qtbase is used for:
+             #    1) building qtbase
+@@ -1408,9 +1495,14 @@
+                 configure.args-delete -securetransport -no-openssl
+                 configure.args-append -openssl-linked
+ 
+-                # see https://trac.macports.org/ticket/51358
+-                #     for why not a path dependency
+-                depends_lib-append path:lib/libssl.dylib:openssl
++                # Natron: OpenSSL 4.1 (port openssl4, the 4.x series with the longest support): the
++                # headers and libraries of its libexec area, found before ${prefix}/include (CPATH)
++                # and ${prefix}/lib, whose openssl shim links may still point at OpenSSL 3 when the
++                # shim was installed before the overlay's
++                depends_lib-append port:openssl4
++                configure.args-append \
++                    OPENSSL_INCDIR=${prefix}/libexec/openssl4/include \
++                    OPENSSL_LIBDIR=${prefix}/libexec/openssl4/lib
+             }
+             default_variants-append +openssl
+ 
+@@ -1550,7 +1642,8 @@
+             if { ${module} eq "qtlocation" } {
+                 PortGroup   boost 1.0
+ 
+-                # use MacPorts' default version of boost
++                # Natron: the SDK's single Boost (tools/tart/provision.sh), not MacPorts' default 1.76
++                boost.version 1.91
+                 # remove the includes of headers of vendored version, and since nothing links with boost set it as build dependency
+                 patchfiles-append patch-qt5location-boost.diff
+                 boost.depends_type build
+@@ -2364,4 +2457,39 @@
              conflicts-delete ${qt_replace_name}-qtbase
          }
      }
@@ -48,7 +225,8 @@
 +# qt5-qtwebengine needs a full Xcode to build (use_xcode yes), which Natron's macOS 14 SDK image
 +# doesn't have (Command Line Tools only). The subports listed here are unchanged in the overlay,
 +# so they may come from MacPorts' archives (when there is one for this macOS and these variants);
-+# qt5-qtbase, which has Natron patches, is always built here. The only Natron patch outside
++# qt5-qtbase and qt5-qttools, which have KDE's patches (kde_patches above) and, for qtbase,
++# Natron's, are always built here. The only Natron patch outside
 +# qtbase, ${natron_archive_build_only_patches}, only fixes the qtwebengine build with the macOS 27
 +# SDK, not what it installs. A Natron change to one of these subports must bump its revision
 +# (MacPorts then finds no archive for it), or remove it from the list. tools/MacPorts/check.sh
@@ -65,7 +243,7 @@
 +    qt5-qtgraphicaleffects qt5-qtimageformats qt5-qtlocation qt5-qtlottie qt5-qtmacextras
 +    qt5-qtmultimedia qt5-qtnetworkauth qt5-qtquick3d qt5-qtquickcontrols qt5-qtquickcontrols2
 +    qt5-qtquicktimeline qt5-qtremoteobjects qt5-qtscript qt5-qtscxml qt5-qtsensors qt5-qtserialbus
-+    qt5-qtserialport qt5-qtspeech qt5-qtsvg qt5-qttools qt5-qttranslations qt5-qtvirtualkeyboard
++    qt5-qtserialport qt5-qtspeech qt5-qtsvg qt5-qttranslations qt5-qtvirtualkeyboard
 +    qt5-qtwebchannel qt5-qtwebengine qt5-qtwebsockets qt5-qtwebview qt5-qtxmlpatterns
 +    qt5-sqlite-plugin
  }

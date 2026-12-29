@@ -20,12 +20,13 @@ Overview
 
 The build system is based on `MacPorts <https://www.macports.org>`_ plus a
 set of **custom ports** in ``tools/MacPorts``. Homebrew is intentionally not
-used for releases (MacPorts is easier to customize and can build universal
-binaries). ``launchBuildMain.sh`` performs six steps: checkout sources, build
-the plugins, build Natron, build the installer/DMG, run unit tests, archive
-artifacts. The plugins are built by ``tools/jenkins/build-plugins.sh``:
-openfx-misc, openfx-io, openfx-arena and openfx-gmic with CMake (Natron
-builds the plug-ins with CMake only), all at ``-O3`` without fast math.
+used for releases (MacPorts is easier to customize). Natron ships separate
+arm64 and x86_64 DMGs, not universal binaries. ``launchBuildMain.sh``
+performs six steps: checkout sources, build the plugins, build Natron, build
+the installer/DMG, run unit tests, archive artifacts. The plugins are built
+by ``tools/jenkins/build-plugins.sh``: openfx-misc, openfx-io, openfx-arena
+and openfx-gmic with CMake (Natron builds the plug-ins with CMake only), all
+at ``-O3`` without fast math.
 Natron and the plug-ins are configured with the Ninja generator (MacPorts
 ``ninja``). To
 build them by hand, see "Developing with the MacPorts SDK" in
@@ -218,7 +219,8 @@ decision, 2026-11-18), and macOS 14 is the **distribution baseline**
 built on GitHub** (2026-11-28): GitHub has no macOS 14 runners, so the
 arm64 and x86_64 DMGs are built on its pinned ``macos-15`` and
 ``macos-15-intel`` runners with Xcode 16.4 (a build runner is at most one
-macOS release above the deployment target, and moves with it), with a
+macOS release above the deployment target, and moves with it; the SDK and
+DMG jobs fail otherwise), with a
 MacPorts and OSMesa SDK built for macOS 14.0 and pinned in
 ``tools/sdk-pins.txt`` (``macos_sdk_build.yml``, see :doc:`github-builds`). ``tools/tart`` is not part of
 the release path: its macOS 14 VMs validated the GitHub-built arm64 DMG once,
@@ -242,8 +244,13 @@ Every Mach-O file in the ``.dmg`` must have a minimum macOS (``minos`` in
 - The bundled libraries, Qt, PySide2 and the Python framework come from
   MacPorts. ``macports.conf`` has ``macosx_deployment_target 14.0``. On macOS
   14 that is MacPorts' default, and its binary archives (built for the macOS
-  they were made on) are used. On a newer build macOS, ``buildfromsource
-  always`` is needed too (``step_macports_conf`` sets it there).
+  they were made on) are used. On a newer build macOS (GitHub's macOS 15
+  runners), ``provision.sh`` (``BUNDLE_ONLY_REBUILD=1``) installs MacPorts'
+  archives of macOS 14 instead, with the port options ``os.major=23
+  os.version=23.6.0``, and builds from source the ports that have no such
+  archive and those of the DMG still built for a newer macOS; without
+  ``BUNDLE_ONLY_REBUILD``, ``step_macports_conf`` sets ``buildfromsource
+  always`` there.
   ``macosx_sdk_version`` keeps its default (the build OS's SDK).
   ``rev-upgrade`` only reports (``revupgrade_autorun no``, ``revupgrade_mode
   report``): ``provision.sh``'s ``rebuild_target`` step runs it, rebuilds
@@ -328,7 +335,9 @@ default source in ``/opt/local/etc/macports/sources.conf`` is the HTTPS one.
 
 ``tools/check_overlays.py`` lists the stale ports without ``port
 selfupdate``, from a sparse clone of upstream (:ref:`maint-overlay-check`); a
-weekly workflow keeps its list in an issue.
+weekly workflow keeps its list in an issue. ``check.sh`` applies its rules, the
+same, to the ports tree of ``port selfupdate`` (``check_overlays.py
+--macports-tree``), and adds the checks that need the local install.
 
 #. **Update MacPorts and list what changed upstream**::
 
@@ -340,8 +349,10 @@ weekly workflow keeps its list in an issue.
    with ``--all``) with their upstream MacPorts counterparts, by content. It
    lists the ports whose upstream Portfile no longer matches
    ``Portfile.orig``, with the command to reintegrate them; the ``files/``
-   entries that upstream added or changed; the ``files/`` entries that no
-   Portfile uses; and whether ``/opt/MacPorts-Natron`` needs a ``./sync.sh``.
+   entries that upstream added or changed; the ports without
+   ``Portfile.orig`` that upstream now has; the ports past their VFX
+   Reference Platform cap; the ``files/`` entries that no Portfile uses; and
+   whether ``/opt/MacPorts-Natron`` needs a ``./sync.sh``.
 
 #. **Reintegrate each listed port.** The usual commands are the ones
    ``check.sh`` prints; spelled out, with ``P`` the port directory::
@@ -564,7 +575,7 @@ doesn't bundle it, the OpenColorIO-Configs tag archive has it)::
 
     # in the Natron source tree: the OpenColorIO-Configs tag of the tests
     configs=$(mktemp -d /tmp/ocio-tests.XXXXXX)/OpenColorIO-Configs
-    .github/workflows/download_test_data.sh ocio 2.6_r2 "$configs"
+    .github/workflows/download_test_data.sh ocio "$configs"
     git clone https://github.com/NatronGitHub/Natron-Tests.git /tmp/Natron-Tests
     cd /tmp/Natron-Tests/integration
     APP=.../Natron.app

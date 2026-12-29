@@ -373,6 +373,96 @@ TEST(PythonUndoGroup, LaterStepInputs)
     }
 }
 
+// #2551: undo and redo of a group restore only the inputs that the group changed, and keep an input changed since, as
+// they keep a knob changed since (restoreKnobs()). They set every input of the node back to its value from before
+// the group (undo) or after it (redo), which reverted a connection made outside the group: on another input of the
+// node, after the group ("after"), or while it was open, as a queued edit of a *Later() function makes it
+// ("queued"), and on the input that the group changed, after it ("changed since"). The group connects input 0 of a
+// Merge X to A; the other connection is made to input 1 (B), or to input 0 (C) for "changed since". "later step":
+// a callback's step C connects input 1 to B, then the script's S connects input 0 to A; S takes C's record, and
+// undoing both still gives back the state before both (S restores the inputs that C changed too).
+TEST(PythonUndoGroup, UndoRestoresOnlyTheInputsTheGroupChanged)
+{
+    NatronTest::ProjectResetScope resetProject;
+    NatronTest::NodeScope nodes;
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    NodePtr x = nodes.create(PLUGINID_OFX_MERGE);
+    NodePtr a = nodes.create(PLUGINID_NATRON_DOT);
+    NodePtr b = nodes.create(PLUGINID_NATRON_DOT);
+    NodePtr c = nodes.create(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE(x && a && b && c);
+    ASSERT_GE(x->getNInputs(), 2);
+    const auto disconnectAll = [&]() {
+        x->disconnectInput(0);
+        x->disconnectInput(1);
+        ASSERT_FALSE( x->getInput(0) || x->getInput(1) );
+    };
+    const auto expectInputs = [&](const NodePtr & in0, const NodePtr & in1, const char* when) {
+        EXPECT_EQ( in0.get(), x->getInput(0).get() ) << "input 0, " << when;
+        EXPECT_EQ( in1.get(), x->getInput(1).get() ) << "input 1, " << when;
+    };
+
+    for (const char * when : { "after", "queued" }) {
+        SCOPED_TRACE(when);
+        disconnectAll();
+        CommandPtr s = std::make_shared<PythonUndoGroupCommand>("S");
+        s->recordInputs(x, PythonUndoGroupCommands(), 0);
+        x->connectInput(a, 0);
+        const bool queued = std::string(when) == "queued";
+        if (queued) {
+            x->connectInput(b, 1); // not recorded: a queued edit while the group is open
+        }
+        s->finish();
+        push( {s} );
+        if (!queued) {
+            x->connectInput(b, 1); // outside any group
+        }
+        s->undo();
+        expectInputs(NodePtr(), b, "the undo");
+        s->redo();
+        expectInputs(a, b, "the redo");
+    }
+
+    {
+        SCOPED_TRACE("changed since");
+        disconnectAll();
+        CommandPtr s = std::make_shared<PythonUndoGroupCommand>("S");
+        s->recordInputs(x, PythonUndoGroupCommands(), 0);
+        x->connectInput(a, 0);
+        s->finish();
+        push( {s} );
+        x->replaceInput(c, 0); // outside any group
+        s->undo();
+        expectInputs(c, NodePtr(), "the undo");
+        s->redo();
+        expectInputs(c, NodePtr(), "the redo");
+    }
+
+    {
+        SCOPED_TRACE("later step");
+        disconnectAll();
+        CommandPtr s = std::make_shared<PythonUndoGroupCommand>("S");
+        CommandPtr cb = std::make_shared<PythonUndoGroupCommand>("C");
+        cb->recordInputs(x, PythonUndoGroupCommands(), 1);
+        x->connectInput(b, 1);
+        cb->finish();
+        const PythonUndoGroupCommands later = { cb };
+        s->recordInputs(x, later, 0);
+        x->connectInput(a, 0);
+        s->finish(later);
+        EXPECT_TRUE( cb->isEmpty() ) << "its only record is taken";
+        push( {s, cb} );
+        cb->undo();
+        s->undo();
+        expectInputs(NodePtr(), NodePtr(), "the undo of both");
+        s->redo();
+        cb->redo();
+        expectInputs(a, b, "the redo of both");
+    }
+}
+
 // A node created then deleted, in both orders: S creates it and C deletes it, then C creates it and S deletes it
 // (S takes C's record). After undoing both, and after redoing both, the node is not there; it is freed once, when the
 // commands go, in both states (the commands destroy what the current state does not have).

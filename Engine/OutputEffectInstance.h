@@ -59,8 +59,11 @@ private:
         int frameStep;
         bool useStats;
         bool blocking;
+        unsigned int mipMapLevel = 0; // the render scale (RenderScale::fromMipmapLevel())
     };
 
+    // protects _renderSequenceRequests, _nextRenderWaitsForHeldValues and _renderEndSerial; never held while a
+    // render starts or a waiting caller is released (notifyFinished())
     mutable QMutex _outputEffectDataLock;
     // the front one renders; the others wait for it, and, once it ended, for launchRenderIfNothingHeld() on the
     // scheduler thread, or for onRenderEnded() on the main thread when values were held
@@ -108,8 +111,10 @@ public:
     /**
      * @brief Starts rendering of all the sequence available, from start to end.
      * This function is meant to be called for on-disk renderer only (i.e: not viewers).
+     * mipMapLevel: the render scale (RenderScale::fromMipmapLevel()) at which the frames are rendered and written
      **/
-    void renderFullSequence(bool isBlocking, bool enableRenderStats, BlockingBackgroundRender* renderController, int first, int last, int frameStep);
+    void renderFullSequence(bool isBlocking, bool enableRenderStats, BlockingBackgroundRender* renderController, int first, int last, int frameStep,
+                            unsigned int mipMapLevel = 0);
 
     /**
      * @brief Called by the scheduler at the end of a render, before it posts onRenderEnded(serial) to the main thread:

@@ -363,7 +363,8 @@ NodeGui::restoreStateAfterCreation()
         setCurrentColor(color);
     }
     KnobBoolPtr disabledknob = internalNode->getDisabledKnob();
-    if ( disabledknob && disabledknob->getValue() ) {
+    // (a node whose plug-in is unavailable is disabled from the load on, #2800; its message is shown below)
+    if ( ( disabledknob && disabledknob->getValue() ) || internalNode->isPluginUnavailable() ) {
         onDisabledKnobToggled(true);
     }
     if ( !internalNode->isMultiInstance() ) {
@@ -413,9 +414,17 @@ NodeGui::ensurePanelCreated(bool minimized, bool hideUnmodified)
             _graph->getGui()->setNodeViewerInterface(thisShared);
         }
 
-        // only with a panel: a node without one (a Dot) has no parameter to show there (getKnobs() asserts)
-        gui->addNodeGuiToCurveEditor(thisShared);
-        gui->addNodeGuiToDopeSheetEditor(thisShared);
+        // only with a panel: a node without one (a Dot) has no parameter to show there (getKnobs() asserts); and only
+        // while it is open, as both editors hold only those nodes (DockablePanel::setClosedInternal(), which adds a
+        // panel created closed when it opens: added here too, it had two rows); a multi-instance child, whose panel
+        // is always closed, is shown with its parent's (setClosedInternal() adds the children of a panel that opens)
+        NodePtr parent = internalNode ? internalNode->getParentMultiInstance() : NodePtr();
+        NodeGuiPtr parentGui = parent ? std::dynamic_pointer_cast<NodeGui>( parent->getNodeGui() ) : NodeGuiPtr();
+        if ( parent ? ( parentGui && parentGui->getSettingPanel() && !parentGui->getSettingPanel()->isClosed() )
+             : !_settingsPanel->isClosed() ) {
+            gui->addNodeGuiToCurveEditor(thisShared);
+            gui->addNodeGuiToDopeSheetEditor(thisShared);
+        }
     }
 
     //Ensure panel for all children if multi-instance
@@ -1398,10 +1407,12 @@ NodeGui::updatePreviewImage(double time)
     NodePtr node = getNode();
 
     // No preview while a node tree is being created (pasted, cloned, PyPlug...): the graph is incomplete, and the
-    // preview thread would render it while the main thread modifies it (see #814). The previews are refreshed
-    // once the tree is created.
+    // preview thread would render it while the main thread modifies it (see #814). Nor while the plug-ins of a PyPlug
+    // are told of the values that its script set, once the tree is created (isNotifyingKnobsSetByScript()): each value
+    // told would render a node that doesn't have the next ones yet. The previews are refreshed once the tree is
+    // created and told (RefreshPreviewsOfCreatedNodes_RAII).
     if ( isVisible() && node && node->isPreviewEnabled() && node->isActivated() && node->getApp()->getProject()->isAutoPreviewEnabled() &&
-         !node->getApp()->isCreatingNodeTree() ) {
+         !node->getApp()->isCreatingNodeTree() && !node->getApp()->isNotifyingKnobsSetByScript() ) {
         if ( (node->getScriptName().find(NATRON_FILE_DIALOG_PREVIEW_READER_NAME) != std::string::npos) ||
              ( node->getScriptName().find(NATRON_FILE_DIALOG_PREVIEW_VIEWER_NAME) != std::string::npos) ) {
             return;
@@ -1423,11 +1434,12 @@ NodeGui::forceComputePreview(double time)
     if ( !node || !node->isActivated() ) {
         return;
     }
-    // No preview while the project is loading or a node tree is being created (pasted, cloned, PyPlug...):
-    // the graph is incomplete, and the preview thread would render it while the main thread modifies it
-    // (see #814). The previews are refreshed once the project is loaded or the tree is created.
+    // No preview while the project is loading or a node tree is being created (pasted, cloned, PyPlug...), or its
+    // plug-ins are told of the values that its script set: the graph is incomplete, and the preview thread would render
+    // it while the main thread modifies it (see #814 and updatePreviewImage()). The previews are refreshed once the
+    // project is loaded or the tree is created and told.
     if ( isVisible() && node->isPreviewEnabled() && !node->getApp()->getProject()->isLoadingProject() &&
-         !node->getApp()->isCreatingNodeTree() ) {
+         !node->getApp()->isCreatingNodeTree() && !node->getApp()->isNotifyingKnobsSetByScript() ) {
         if ( (node->getScriptName().find(NATRON_FILE_DIALOG_PREVIEW_READER_NAME) != std::string::npos) ||
              ( node->getScriptName().find(NATRON_FILE_DIALOG_PREVIEW_VIEWER_NAME) != std::string::npos) ) {
             return;
@@ -2261,6 +2273,10 @@ NodeGui::onPersistentMessageChanged()
 
     if ( !node || message.isEmpty() ) {
         setToolTip( QString() );
+        if (node) {
+            // back to the stream warnings, if any
+            onStreamWarningsChanged();
+        }
     } else {
         if (type == 1) {
             _persistentMessage->setText( tr("ERROR") );
@@ -2859,8 +2875,13 @@ NodeGui::destroyGui()
 
     //Remove from curve editor
     guiObj->getCurveEditor()->removeNode(this);
+    // the undo commands hold the curves that they edit: one that edits the parameters of the node destroyed here
+    // would edit them after (an undo there after Effect.destroy() crashed), so the history goes when one does
+    guiObj->getCurveEditor()->forgetUndoHistoryOf( getNode().get() );
 
     //Remove from dope sheet
+    // (its undo commands hold the rows that they edit, as the Curve Editor's hold the curves)
+    guiObj->getDopeSheetEditor()->forgetUndoHistoryOf( getNode().get() );
     guiObj->getDopeSheetEditor()->removeNode(this);
 
 
@@ -2967,6 +2988,18 @@ NodeGui::setSize(double w,
     resize(w, h);
 }
 
+bool
+NodeGui::isDisabledMarkShown() const
+{
+    return _disabledTopLeftBtmRight && _disabledTopLeftBtmRight->isVisible();
+}
+
+bool
+NodeGui::isPersistentMessageShown() const
+{
+    return _persistentMessage && _persistentMessage->isVisible();
+}
+
 void
 NodeGui::onDisabledKnobToggled(bool disabled)
 {
@@ -3012,11 +3045,6 @@ NodeGui::onStreamWarningsChanged()
         return;
     }
     node->getStreamWarnings(&warnings);
-    if ( warnings.empty() ) {
-        _streamIssuesWarning->setActive(false);
-
-        return;
-    }
     QString tooltip;
     for (std::map<Node::StreamWarningEnum, QString>::iterator it = warnings.begin(); it != warnings.end(); ++it) {
         if ( it->second.isEmpty() ) {
@@ -3026,7 +3054,11 @@ NodeGui::onStreamWarningsChanged()
         tt += NATRON_NAMESPACE::convertFromPlainText(it->second.trimmed(), NATRON_NAMESPACE::WhiteSpaceNormal);
         tooltip += tt;
     }
-    setToolTip(tooltip);
+    // the tool tip of the node is its persistent message when it has one (onPersistentMessageChanged()): a refresh
+    // of the warnings (every metadata refresh, with empty warnings) doesn't erase it
+    if ( !node->hasPersistentMessage() ) {
+        setToolTip(tooltip);
+    }
     _streamIssuesWarning->setToolTip(tooltip);
     _streamIssuesWarning->setActive( !tooltip.isEmpty() );
 }

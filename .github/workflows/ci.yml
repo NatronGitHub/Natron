@@ -2,7 +2,7 @@ name: Tests
 
 # Build configurations (matrix.config):
 # - Fast: pull requests, merge groups and pushes to master and RB-*. One build per OS, CMake
-#   Debug (assertions, Q_ASSERT and DEBUG on) but compiled with -O1 and no -g,
+#   Debug (assertions, Q_ASSERT and DEBUG on; on Windows _GLIBCXX_ASSERTIONS too) but compiled with -O1 and no -g,
 #   which compiles and links much faster than -O0 -g or -O2 -g. Linux and
 #   Windows use ccache; every run restores it, and only pushes to master and
 #   RB-* save it, so that pull requests, merge groups and manual runs restore
@@ -21,7 +21,7 @@ on:
   # weekly (Sunday 03:17 UTC, after the plug-in repos' Saturday runs) Debug and Release builds of the
   # default branch. Never skipped, even if the branch didn't change: every job uses rolling toolchains
   # (MSYS2 and pacman -Syu, apt on the ubuntu-26.04 image, the runner's Xcode) and downloads the
-  # natron_testing builds of openfx-io and openfx-misc (macOS: openfx-io only), none of them pinned.
+  # natron_testing builds of openfx-io and openfx-misc, none of them pinned.
   schedule:
   - cron: '17 3 * * 0'
   # one run per change: push only on the main and release branches and on tags,
@@ -90,11 +90,6 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.pull_request.draft && '-draft' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-env:
-  # The project of ProjectFileFormat.LargeProject (weekly and manual runs, Linux and Windows), from Natron-Tests
-  LARGE_PROJECT_URL: https://raw.githubusercontent.com/NatronGitHub/Natron-Tests/cd2f368f5d61166885d61a488d141500cbe98ba1/Spaceship/Spaceship_Natron_23.ntp
-  LARGE_PROJECT_SHA256: cee07bb8dc8f29d530ad798f228b4b822c1a30d7a6a2e17646b7d3dbf88d3c70
 
 jobs:
   # RB-2.7 is the Qt6 branch: its Linux job builds with Qt6 + PySide6 (-DNATRON_QT6=ON, C++20).
@@ -180,7 +175,6 @@ jobs:
     env:
       CI: 'True'
       PYTHON_VERSION: ${{ matrix.python-version }}
-      OCIO_CONFIG_VERSION: 2.6_r2
       MATRIX_OS: ${{ matrix.os }}
       # not CONFIG: MSYS2's pacman scripts read $CONFIG as their configuration file
       CI_CONFIG: ${{ matrix.config }}
@@ -216,12 +210,15 @@ jobs:
         uses: actions/checkout@v7
         with:
           submodules: recursive
-      - name: Unit tests of the Python tools (tools/utils, tools/md2rst.py, tools/check_overlays.py, tools/tutorials, the docs' plug-in tutorials)
+      - name: Unit tests of the Python tools (tools/utils, tools/md2rst.py, tools/check_overlays.py, tools/check_patch_copies.py and its check of the SDK patches' copies, tools/vfx_caps.py and its check of the SDK pins, tools/check_recipe_files.py and its check of the SDK recipes, tools/tutorials, the docs' plug-in tutorials)
         shell: bash
         run: |
           python3 -m unittest discover -s tools/utils -p 'test_*.py' -v
           python3 -m unittest discover -s tools -p 'test_md2rst.py' -v
           python3 -m unittest discover -s tools -p 'test_check_overlays.py' -v
+          python3 -m unittest discover -s tools -p 'test_check_patch_copies.py' -v
+          python3 -m unittest discover -s tools -p 'test_vfx_caps.py' -v
+          python3 -m unittest discover -s tools -p 'test_check_recipe_files.py' -v
           python3 -m unittest discover -s tools/tutorials -p 'test_*.py' -v
           python3 -m unittest discover -s Documentation/source/_ext -p 'test_natron_plugin_tutorials.py' -v
       - name: Check that the SIGNAL()/SLOT() strings are normalized
@@ -258,9 +255,12 @@ jobs:
           .github/workflows/macos_sdk_test.sh
           .github/workflows/linux_sdk_test.sh
           .github/workflows/install_natron_pacman_repo_test.sh
+          .github/workflows/git_sources_test.sh
           .github/workflows/publish_weekly_test.sh
           tools/jenkins/release-ref_test.sh
           tools/jenkins/check-plugin-bundles_test.sh
+          tools/tart/provision_test.sh
+          tools/jenkins/check-openssl3_test.sh
           tools/jenkins/check-gpl-libraw_test.sh
           tools/jenkins/include/scripts/build-Linux-sdk_test.sh
           .github/workflows/check_natron_tests_test.sh
@@ -269,11 +269,24 @@ jobs:
           .github/workflows/download_test_data_test.sh
           .github/workflows/tsan_filters_test.sh
           .github/workflows/with-window-manager_test.sh
+          .github/workflows/weekly_key_test.sh
           # the SDKs that tools/sdk-pins.txt pins for this branch (the base branch of a pull request;
           # the other branches' lines are ignored) must be built from this commit's SDK definitions
           # (macos_sdk.sh key, linux_sdk.sh key): a change of a definition re-pins them in its pull request
-          for a in x86_64 arm64; do .github/workflows/macos_sdk.sh pin "$a" > /dev/null; done
+          for a in arm64 x86_64; do .github/workflows/macos_sdk.sh pin "$a" > /dev/null; done
           for a in x86_64 aarch64; do .github/workflows/linux_sdk.sh pin "$a" > /dev/null; done
+          # the SDKs of the other flavour (on RB-2.6, RB-2.7's qt6 lines; macos_sdk.sh branch), whose
+          # definitions are on this branch too: a stale or missing pin is a warning, not a failure (the
+          # pull request may leave their re-pin to the other branch)
+          if [ "$(.github/workflows/linux_sdk.sh flavour)" = qt5 ]; then other=qt6; else other=qt5; fi
+          for a in x86_64 arm64; do
+            SDK_FLAVOUR=$other .github/workflows/macos_sdk.sh pin "$a" > /dev/null 2> "$RUNNER_TEMP/pin.txt" ||
+              echo "::warning::$other macOS $a SDK: $(sed 's/^::error:://' "$RUNNER_TEMP/pin.txt")"
+          done
+          for a in x86_64 aarch64; do
+            SDK_FLAVOUR=$other .github/workflows/linux_sdk.sh pin "$a" > /dev/null 2> "$RUNNER_TEMP/pin.txt" ||
+              echo "::warning::$other Linux $a SDK: $(sed 's/^::error:://' "$RUNNER_TEMP/pin.txt")"
+          done
       # Since Ubuntu 26.04, apt installs the amd64v3 builds of the packages (-march=x86-64-v3) on the CPUs that
       # support them, the GitHub runners included. The amd64v3 libcairo2 1.18.4-3 rasterizes mesh patterns with
       # holes (most pixels of a patch stay empty), so the Roto feathers render transparent (RotoRenderTest,
@@ -330,6 +343,10 @@ jobs:
           ldd /usr/bin/shiboken6 | grep -i clang || true
           python3 -c 'import shiboken6, PySide6, PySide6.QtCore; print("PySide6", PySide6.__version__, "Qt", PySide6.QtCore.qVersion())'
 
+      # (after the packages: it needs gdb) a hung test prints its backtraces in the package jobs
+      - name: Unit test of run-with-backtrace.sh (gdb)
+        run: tools/jenkins/run-with-backtrace_test.sh
+
       # The GUI tests need an OpenGL context (Mesa llvmpipe under Xvfb, see #536); without one,
       # they are skipped (exit status 77), not failed. This step only explains that in the log.
       - name: Check GLX under Xvfb
@@ -338,18 +355,16 @@ jobs:
           glxinfo -B || echo "::warning::no GLX context under Xvfb: the GUI tests will be skipped"
 
       - name: Download OpenColorIO-Configs
-        run: .github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
+        run: .github/workflows/download_test_data.sh ocio OpenColorIO-Configs
 
       # ProjectFileFormat.LargeProject (Tests/ProjectFileFormat_Test.cpp, a few seconds) runs only with
       # NATRON_TEST_LARGE_PROJECT, which this step sets in the weekly and manual runs only, not in pull requests,
       # branch pushes or tags: an opt-in test that needs a download runs only there (maintainer decision,
-      # 2026-12-04). The project needs the OFX plug-ins (openfx-io, openfx-misc), so the macOS job, which has
-      # no openfx-misc, doesn't run it.
+      # 2026-12-04). The project needs the OFX plug-ins (openfx-io, openfx-misc).
       - name: Download the large test project (weekly)
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -O Spaceship_Natron_23.ntp "$LARGE_PROJECT_URL"
-          echo "$LARGE_PROJECT_SHA256  Spaceship_Natron_23.ntp" | sha256sum -c
+          .github/workflows/download_test_data.sh large-project Spaceship_Natron_23.ntp
           echo "NATRON_TEST_LARGE_PROJECT=$PWD/Spaceship_Natron_23.ntp" >> "$GITHUB_ENV"
 
       # openfx-io and openfx-misc (Misc, CImg and Shadertoy). openfx-misc's Shadertoy is built with OSMesa, as in
@@ -469,7 +484,6 @@ jobs:
     env:
       CI: 'True'
       PYTHON_VERSION: ${{ matrix.python-version }}
-      OCIO_CONFIG_VERSION: 2.6_r2
       MATRIX_OS: ${{ matrix.os }}
       # not CONFIG: MSYS2's pacman scripts read $CONFIG as their configuration file
       CI_CONFIG: ${{ matrix.config }}
@@ -507,17 +521,20 @@ jobs:
 
       - name: Install Natron build dependencies
         run: |
+          # The Qt and PySide of the branch's SDK flavour: Qt 5 and PySide2 (qt5, RB-2.6),
+          # Qt 6 and PySide6 (qt6, RB-2.7), as in mingw-w64-natron-build-deps-qt5 and -qt6.
+          if [ "$(.github/workflows/linux_sdk.sh flavour)" = qt6 ]; then qt=6 pyside=6; else qt=5 pyside=2; fi
           pkgs=(
             git unzip
             ${MINGW_PACKAGE_PREFIX}-cc ${MINGW_PACKAGE_PREFIX}-cmake ${MINGW_PACKAGE_PREFIX}-ninja
             ${MINGW_PACKAGE_PREFIX}-pkgconf ${MINGW_PACKAGE_PREFIX}-wget ${MINGW_PACKAGE_PREFIX}-ccache
             ${MINGW_PACKAGE_PREFIX}-boost ${MINGW_PACKAGE_PREFIX}-cairo ${MINGW_PACKAGE_PREFIX}-fontconfig
             ${MINGW_PACKAGE_PREFIX}-expat ${MINGW_PACKAGE_PREFIX}-python
-            ${MINGW_PACKAGE_PREFIX}-qt5-base ${MINGW_PACKAGE_PREFIX}-pyside2 ${MINGW_PACKAGE_PREFIX}-shiboken2
+            ${MINGW_PACKAGE_PREFIX}-qt$qt-base ${MINGW_PACKAGE_PREFIX}-pyside$pyside ${MINGW_PACKAGE_PREFIX}-shiboken$pyside
             ${MINGW_PACKAGE_PREFIX}-python-qtpy ${MINGW_PACKAGE_PREFIX}-gtest
             # RenderSoakTest takes the backtraces of a stalled NatronRenderer with gdb
             ${MINGW_PACKAGE_PREFIX}-gdb
-            # shiboken2 needs clang and llvm-tools, see tools/MINGW-packages/mingw-w64-natron-build-deps-qt5
+            # shiboken2 and shiboken6 need clang and llvm-tools, see tools/MINGW-packages/mingw-w64-natron-build-deps-qt5 and -qt6
             ${MINGW_PACKAGE_PREFIX}-clang ${MINGW_PACKAGE_PREFIX}-llvm-tools
           )
           # mirror.msys2.org sometimes stalls ("Operation too slow"): retry the
@@ -535,11 +552,16 @@ jobs:
           done
           # Fail loudly here rather than later with "No CMAKE_CXX_COMPILER could be found".
           pacman -Q "${pkgs[@]}"
-          command -v g++ cmake ninja ccache shiboken2 python
-          python -c 'import shiboken2; import PySide2.QtCore; print("PySide2", PySide2.__version__, "Qt", PySide2.QtCore.qVersion())'
+          command -v g++ cmake ninja ccache shiboken$pyside python
+          python -c "import shiboken$pyside; import PySide$pyside.QtCore as c, PySide$pyside as p; print('PySide$pyside', p.__version__, 'Qt', c.qVersion())"
+
+      # as build_installer.yml's package tests (the MSYS2 installer job) run it: gdb, attached by Windows
+      # pid, on a MinGW-built hung program
+      - name: Unit test of run-with-backtrace.sh (gdb, MSYS2)
+        run: tools/jenkins/run-with-backtrace_test.sh
 
       - name: Download OpenColorIO-Configs
-        run: .github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
+        run: .github/workflows/download_test_data.sh ocio OpenColorIO-Configs
 
       # ProjectFileFormat.LargeProject, in the weekly and manual runs only, not in pull requests, branch pushes or
       # tags: an opt-in test that needs a download runs only there (maintainer decision, 2026-12-04; see unix_test).
@@ -547,8 +569,7 @@ jobs:
       - name: Download the large test project (weekly)
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -O Spaceship_Natron_23.ntp "$LARGE_PROJECT_URL"
-          echo "$LARGE_PROJECT_SHA256  Spaceship_Natron_23.ntp" | sha256sum -c
+          .github/workflows/download_test_data.sh large-project Spaceship_Natron_23.ntp
           echo "NATRON_TEST_LARGE_PROJECT=$(cygpath -m "$PWD")/Spaceship_Natron_23.ntp" >> "$GITHUB_ENV"
 
       - name: Restore ccache
@@ -566,8 +587,12 @@ jobs:
         id: build
         run: |
           case "$CI_CONFIG" in
-            # CMake Debug (assertions on) without -g and at -O1: much faster to compile and link
+            # CMake Debug (assertions on) without -g and at -O1: much faster to compile and link.
+            # _GLIBCXX_ASSERTIONS: libstdc++ checks its preconditions (operator[] in range, front() of a
+            # non-empty container) and the return values of its pthread calls, which it ignores otherwise
+            # (winpthreads' std::shared_mutex errors went unnoticed, #2124); no ABI change
             Fast) cfg=(-DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS_DEBUG=-O1 -DCMAKE_CXX_FLAGS_DEBUG=-O1
+                       -DCMAKE_CXX_FLAGS=-D_GLIBCXX_ASSERTIONS
                        -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache) ;;
             *) cfg=(-DCMAKE_BUILD_TYPE=$CI_CONFIG) ;;
           esac
@@ -657,7 +682,6 @@ jobs:
         shell: bash
     env:
       CI: 'True'
-      OCIO_CONFIG_VERSION: 2.6_r2
       PYVER: '3.11'
       # not CONFIG: MSYS2's pacman scripts read $CONFIG as their configuration file
       CI_CONFIG: ${{ matrix.config }}
@@ -708,6 +732,11 @@ jobs:
           done
           echo "New PATH: /opt/local/bin:/opt/local/sbin:$newpath"
 
+      # after the SDK: with its GNU gtimeout (macOS's own /usr/bin/timeout ends, and takes the command
+      # down, as soon as its child is stopped), lldb, and /bin/bash 3.2 (the script's shebang)
+      - name: Unit test of run-with-backtrace.sh (lldb, bash 3.2)
+        run: TIMEOUT=/opt/local/bin/gtimeout tools/jenkins/run-with-backtrace_test.sh
+
       - name: Check the SDK
         run: |
           python3 --version
@@ -718,11 +747,19 @@ jobs:
           if command -v brew; then echo "::error::Homebrew is still in PATH"; exit 1; fi
 
       - name: Download OpenColorIO-Configs
-        run: .github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
+        run: .github/workflows/download_test_data.sh ocio OpenColorIO-Configs
 
-      # openfx-io's arm64 bundle (macOS 14 and later, its libraries inside IO.ofx.bundle), for the tests that
-      # need its readers and writers. openfx-misc's macos_arm64 bundle is not downloaded: the tests that need it
-      # are skipped.
+      # ProjectFileFormat.LargeProject, in the weekly and manual runs only, as on Linux and Windows (see unix_test).
+      - name: Download the large test project (weekly)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          .github/workflows/download_test_data.sh large-project Spaceship_Natron_23.ntp
+          echo "NATRON_TEST_LARGE_PROJECT=$PWD/Spaceship_Natron_23.ntp" >> "$GITHUB_ENV"
+
+      # The arm64 bundles of openfx-io (macOS 14 and later, its libraries inside IO.ofx.bundle) and openfx-misc
+      # (Misc, CImg and Shadertoy; refreshed by openfx-misc's weekly run only). The Shadertoy of openfx-misc's
+      # macOS testing bundle is OpenGL only, not built with OSMesa: ShadertoyOSMesaTest.* skip here
+      # (NATRON_TESTS_REQUIRE_OSMESA unset).
       - name: Download Plugins
         run: .github/workflows/download_test_data.sh plugins macos_arm64 Plugins
 
@@ -740,7 +777,7 @@ jobs:
           esac
           cmake -S . -B build -G Ninja "${cfg[@]}" -DNATRON_BUILD_TESTS=ON \
             -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
-            -DCMAKE_PREFIX_PATH="/opt/local/libexec/qt5;/opt/local" \
+            -DCMAKE_PREFIX_PATH="/opt/local/libexec/qt5;/opt/local" -DBoost_ROOT=/opt/local/libexec/boost/1.91 \
             -DPython3_EXECUTABLE=/opt/local/bin/python${PYVER}
           cmake --build build -j$(sysctl -n hw.ncpu)
 
@@ -748,8 +785,6 @@ jobs:
         id: run-macos-tests
         continue-on-error: true
         run: |
-          # With openfx-io only (BaseTest.* run: SeNoise and the OIIO reader and writer are openfx-io's): the tests
-          # that need openfx-misc are skipped.
           # In parallel, as on Linux and Windows (the GUI tests are skipped here).
           # No GUI tests (NATRON_GUI_TESTS unset): not enabled on macOS yet (#2907)
           cd build

@@ -176,18 +176,9 @@ cp -a "${TMP_BINARIES_PATH}/Resources" "${package}/Contents/"
 # #1854) may be packaged (#1923)
 find "${package}/Contents/Plugins" -type d -name __pycache__ -prune -exec rm -rf {} +
 
-NATRON_BIN_VERSION="${NATRON_VERSION_SHORT}"
-if [ "${NATRON_BIN_VERSION}" = "" ]; then
-    NATRON_BIN_VERSION="2.0"
-fi
-
 # move Info.plist and PkgInfo, see "copy Info.plist and PkgInfo" in build-natron.sh
-if [ ! -f "${package}/Contents/Info.plist" ]; then
-    if [ -f "${package}/Contents/MacOS/Info.plist" ]; then
-        mv "${package}/Contents/MacOS/Info.plist" "${package}/Contents/Info.plist"
-    elif [ -f "${INC_PATH}/natron/Info.plist" ]; then
-        ${GSED} "s/_REPLACE_VERSION_/${NATRON_BIN_VERSION:-}/" < "${INC_PATH}/natron/Info.plist" > "${package}/Contents/Info.plist"
-    fi
+if [ ! -f "${package}/Contents/Info.plist" ] && [ -f "${package}/Contents/MacOS/Info.plist" ]; then
+    mv "${package}/Contents/MacOS/Info.plist" "${package}/Contents/Info.plist"
 fi
 if [ -f "${package}/Contents/MacOS/PkgInfo" ]; then
     mv "${package}/Contents/MacOS/PkgInfo" "${package}/Contents/PkgInfo"
@@ -278,7 +269,19 @@ if [ "${QT_VERSION_MAJOR}" -lt 5 ]; then
     exit 1
 fi
 QTDIR=${QTDIR:-${SDK_HOME}/libexec/qt${QT_VERSION_MAJOR}}
+# the version directory of the Qt frameworks (QtCore.framework/Versions/5/QtCore; Qt 6: Versions/A)
+if [ "${QT_VERSION_MAJOR}" = 5 ]; then
+    QT_FW_VERSION=5
+else
+    QT_FW_VERSION=A
+fi
 PYTHON_HOME=${PYTHON_HOME:-${SDK_HOME}/Library/Frameworks/Python.framework/Versions/${PYVER}}
+# The package ships the SDK's ssl and hashlib modules: with an OpenSSL that its Python wasn't
+# patched for, they build but don't load (the overlay's python311 and python313 carry the patch).
+if ! "${PYTHON_HOME}/bin/python${PYVER}" -c 'import ssl, _hashlib'; then
+    echo "Error: the SDK's Python ${PYVER} can't load its ssl and _hashlib modules"
+    exit 1
+fi
 
 if [ "${QT_VERSION_MAJOR}" = 4 ]; then
     QT_VERSION=$(pkg-config --modversion QtCore)
@@ -291,7 +294,7 @@ QT_VERSION_MINOR=$(echo $QT_VERSION | cut -d. -f2)
 # shellcheck source=qt-modules.sh
 source "${CWD}/qt-modules.sh"
 case "${QT_VERSION_MAJOR}" in
-5)
+5|6)
     qt_libs=()
     for m in "${NATRON_QT_MODULES[@]}"; do
         qt_libs+=( "Qt${m}" )
@@ -311,7 +314,6 @@ app_for_macdeployqt="$(dirname "${package}")/Natron.app"
 # make a temporary link to Natron.app
 ln -sf "${package}" "${app_for_macdeployqt}"
 MACDEPLOYQT_OPTS=( -no-strip )
-MACDEPLOYQT_OPTS+=( -libpath="${SDK_HOME}/lib/nss" -libpath="${SDK_HOME}/lib/nspr" )
 
 for bin in "${natronbins[@]}" "${otherbins[@]}"; do
     binary="$app_for_macdeployqt/Contents/MacOS/${bin}"
@@ -363,16 +365,28 @@ check_qt_refs() {
 # imageformats/, which also has qt5-qtwebengine's libqpdf.dylib, linking QtPdf and embedding
 # PDFium, when that port is installed; the SDK no longer has it), and the frameworks that these
 # plug-ins link: leave out the plug-ins that link a Qt framework that is not shipped
-# (qt-modules.sh) and the plug-in directories of NATRON_QT_PLUGIN_DIRS_LEFT_OUT, then these
-# frameworks. Nothing that stays may load them (check_qt_refs).
+# (qt-modules.sh), the plug-in directories of NATRON_QT_PLUGIN_DIRS_LEFT_OUT and the plug-ins of
+# NATRON_QT_PLUGINS_LEFT_OUT, then these frameworks. Nothing that stays may load them (check_qt_refs).
+# linked_libs FILE...: the file names of the libraries that the Mach-O files FILE... load (not their
+# own ids), one per line
+linked_libs() {
+    local f id
+    for f in "$@"; do
+        id=$(otool -D "${f}" 2>/dev/null | awk 'NR > 1 {print; exit}')
+        otool -L "${f}" 2>/dev/null | awk -v id="${id}" '/^\t/ && $1 != id {n = $1; sub(/.*\//, "", n); print n}'
+    done | sort -u
+}
 echo "*** Removing the Qt plug-ins and frameworks that Natron doesn't ship"
+# (the libraries that they link: the candidates of prune_left_out_libs below)
+left_out_links=""
 for plugin in "${package}/Contents/PlugIns"/*/*.dylib; do
     [ -f "${plugin}" ] || continue
     # (the Qt frameworks that the plug-in links)
     # shellcheck disable=SC2046 # (one framework name per word)
-    if ! natron_qt_plugin_dir_shipped "$(dirname "${plugin}")" ||
+    if ! natron_qt_plugin_shipped "${plugin}" ||
        ! natron_qt_shipped $(otool -L "${plugin}" | grep -o -E '/Qt[0-9A-Za-z]+\.framework/' | tr -d /); then
         echo "* Leaving out the Qt plug-in ${plugin#"${package}/Contents/PlugIns/"}"
+        left_out_links+=$'\n'$(linked_libs "${plugin}")
         rm -f "${plugin}"
         rmdir "$(dirname "${plugin}")" 2>/dev/null || true # (if it is empty now)
     fi
@@ -381,10 +395,57 @@ for fw in "${package}/Contents/Frameworks"/Qt*.framework; do
     [ -d "${fw}" ] || continue
     if ! natron_qt_shipped "${fw}"; then
         echo "* Leaving out $(basename "${fw}")"
+        # shellcheck disable=SC2046 # (the framework's binaries, without spaces in their paths)
+        left_out_links+=$'\n'$(linked_libs $(find "${fw}" -type f -perm -u+x))
         rm -rf "${fw}"
     fi
 done
 unset plugin fw
+
+# prune_left_out_libs DIR CANDIDATES ROOT...: macdeployqt also deploys the libraries that the
+# plug-ins and frameworks left out above linked (libmng for qmng, libjasper for qjp2, ...), which
+# nothing else may load. Remove those of the CANDIDATES (file names, one per line) that are
+# lib*.dylib files of DIR and that no Mach-O file under ROOT... loads (through any name: a symlink
+# of DIR counts for its target); a removed library's own libraries become candidates, until none
+# goes. Only these candidates: a library of DIR that nothing links, but that is loaded by dlopen
+# (a plug-in's optional module), is never removed. The steps below copy every library that they
+# need again.
+prune_left_out_libs() {
+    local dir="$1" candidates="$2" c d f refs lib name removed=1 roots=()
+    shift 2
+    for d in "$@"; do [ -d "${d}" ] && roots+=( "${d}" ); done # (Contents/Plugins may not be there yet)
+    while [ "${removed}" = 1 ]; do
+        removed=0
+        refs=$(find "${roots[@]}" -type f \( -perm -u+x -o -name '*.dylib' -o -name '*.so' -o -name '*.ofx' \) -print0 | xargs -0 file -N -F $'\t' |
+                   awk -F '\t' '$2 ~ /Mach-O/ {sub(/ \(for architecture [^)]*\):?$/, "", $1); print $1}' | sort -u |
+                   while IFS= read -r f; do linked_libs "${f}"; done | sort -u)
+        refs=$(for name in ${refs}; do
+                   echo "${name}"
+                   if [ -L "${dir}/${name}" ]; then basename "$(readlink -f "${dir}/${name}")"; fi
+               done | sort -u)
+        for name in $(for c in ${candidates}; do
+                          echo "${c}"
+                          if [ -L "${dir}/${c}" ]; then basename "$(readlink -f "${dir}/${c}")"; fi
+                      done | sort -u); do
+            lib="${dir}/${name}"
+            case "${name}" in lib*.dylib) ;; *) continue ;; esac
+            [ -f "${lib}" ] && [ ! -L "${lib}" ] || continue
+            if ! grep -q -x -F "${name}" <<< "${refs}"; then
+                echo "* Leaving out ${name}, which only the left-out Qt plug-ins and frameworks loaded"
+                candidates+=$'\n'$(linked_libs "${lib}")
+                rm -f "${lib}"
+                removed=1
+            fi
+        done
+    done
+    # (the symlinks to the removed libraries)
+    find "${dir}" -maxdepth 1 -name 'lib*.dylib' -type l ! -exec test -e {} \; -exec rm -f {} \;
+}
+# (Contents/Plugins, the OFX plug-ins, and Contents/PlugIns, the Qt plug-ins, are one directory on a
+# case-insensitive volume, two on a case-sensitive one)
+prune_left_out_libs "${package}/Contents/Frameworks" "${left_out_links}" \
+    "${package}/Contents/MacOS" "${package}/Contents/Frameworks" "${package}/Contents/PlugIns" "${package}/Contents/Plugins"
+unset left_out_links
 check_qt_refs "${package}/Contents/MacOS" "${package}/Contents/Frameworks" "${package}/Contents/PlugIns"
 
 natron_binary="${package}/Contents/MacOS/Natron"
@@ -493,58 +554,33 @@ for mplib in ${MPLIBS}; do
     done
 done
 
-# qt4-mac@4.8.7_2 doesn't deploy plugins correctly. macdeployqt ${package} -verbose=2 gives:
-# Log: Deploying plugins from "/opt/local/libexec/qt4/Library/Frameworks/plugins" 
-# see https://trac.macports.org/ticket/49344
-if [ ! -d "${package}/Contents/PlugIns" ] && [ -d "${QTDIR}/share/plugins" ]; then
-    echo "Warning: Qt plugins not copied by macdeployqt, see https://trac.macports.org/ticket/49344. Copying them now."
-    mkdir -p "${package}/Contents/PlugIns/sqldrivers"
-    cp -r "${QTDIR}/share/plugins"/{graphicssystems,iconengines,imageformats} "${package}/Contents/PlugIns/"
-    #cp -r "${QTDIR}/share/plugins/sqldrivers/libqsqlite.dylib" "${package}/Contents/PlugIns/sqldrivers/"
-    for binary in "${package}/Contents/PlugIns"/*/*.dylib; do
-        if [ -f "${binary}" ]; then
-            chmod +w "${binary}"
-            for lib in libjpeg.8.dylib libmng.2.dylib libtiff.5.dylib libQGLViewer.2.dylib; do
-                install_name_tool -change "${SDK_HOME}/lib/${lib}" "@executable_path/../Frameworks/${lib}" "${binary}"
-            done
-            for f in "${qt_libs[@]}"; do
-                install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "${binary}"
-            done
-            if otool -L "${binary}" | grep -F "${SDK_HOME}"; then
-                echo "Error: MacPorts libraries remaining in ${binary}, please check"
-                exit 1
-            fi
-        fi
-    done
-fi
-# Now, because plugins were not installed (see see https://trac.macports.org/ticket/49344 ),
-# their dependencies were not installed either (e.g. QtSvg and QtXml for imageformats/libqsvg.dylib)
-# Besides, PySide may also load other Qt Frameworks. We have to make sure they are all present
+# The Qt frameworks that the Qt plug-ins need (e.g. QtDBus for platforms/libqcocoa.dylib), and
+# those that PySide may load: make sure they are all present
 echo "*** Installing Qt plugins dependencies"
 for qtlib in "${qt_libs[@]}"; do
-    if [ ! -d "${package}/Contents/Frameworks/${qtlib}.framework" ] && [ -f "${qt_frameworks_dir}/${qtlib}.framework/Versions/${QT_VERSION_MAJOR}/${qtlib}" ]; then
+    if [ ! -d "${package}/Contents/Frameworks/${qtlib}.framework" ] && [ -f "${qt_frameworks_dir}/${qtlib}.framework/Versions/${QT_FW_VERSION}/${qtlib}" ]; then
         fw="${package}/Contents/Frameworks/${qtlib}.framework"
-        binary="${fw}/Versions/${QT_VERSION_MAJOR}/${qtlib}"
+        binary="${fw}/Versions/${QT_FW_VERSION}/${qtlib}"
         mkdir -p "$(dirname "${binary}")"
-        cp "${qt_frameworks_dir}/${qtlib}.framework/Versions/${QT_VERSION_MAJOR}/${qtlib}" "${binary}"
-        (cd "${fw}/Versions"; ln -sf "${QT_VERSION_MAJOR}" Current)
+        cp "${qt_frameworks_dir}/${qtlib}.framework/Versions/${QT_FW_VERSION}/${qtlib}" "${binary}"
+        (cd "${fw}/Versions"; ln -sf "${QT_FW_VERSION}" Current)
         (cd "${fw}"; ln -sf "Versions/Current/${qtlib}" .)
         # copy resources
-        if [ -e "${qt_frameworks_dir}/${qtlib}.framework/Versions/${QT_VERSION_MAJOR}/Resources" ]; then
-            cp -a "${qt_frameworks_dir}/${qtlib}.framework/Versions/${QT_VERSION_MAJOR}/Resources" "${fw}/Versions/${QT_VERSION_MAJOR}/"
+        if [ -e "${qt_frameworks_dir}/${qtlib}.framework/Versions/${QT_FW_VERSION}/Resources" ]; then
+            cp -a "${qt_frameworks_dir}/${qtlib}.framework/Versions/${QT_FW_VERSION}/Resources" "${fw}/Versions/${QT_FW_VERSION}/"
             (cd "${fw}"; ln -sf "Versions/Current/Resources" .)
         fi
 
         chmod +w "${binary}"
-        install_name_tool -id "@executable_path/../Frameworks/${qtlib}.framework/Versions/${QT_VERSION_MAJOR}/${qtlib}" "${binary}"
+        install_name_tool -id "@executable_path/../Frameworks/${qtlib}.framework/Versions/${QT_FW_VERSION}/${qtlib}" "${binary}"
         for f in "${qt_libs[@]}"; do
-            install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "${binary}"
+            install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_FW_VERSION}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_FW_VERSION}/${f}" "${binary}"
         done
-        for lib in libcrypto.3.dylib libdbus-1.3.dylib libpng16.16.dylib libssl.3.dylib libz.1.dylib; do
+        for lib in libcrypto.4.dylib libdbus-1.3.dylib libpng16.16.dylib libssl.4.dylib libz.1.dylib; do
             install_name_tool -change "${SDK_HOME}/lib/${lib}" "@executable_path/../Frameworks/${lib}" "${binary}"
         done
-        for lib in libcrypto.3.dylib libssl.3.dylib; do
-            install_name_tool -change "${SDK_HOME}/libexec/openssl3/lib/${lib}" "@executable_path/../Frameworks/${lib}" "${binary}"
+        for lib in libcrypto.4.dylib libssl.4.dylib; do
+            install_name_tool -change "${SDK_HOME}/libexec/openssl4/lib/${lib}" "@executable_path/../Frameworks/${lib}" "${binary}"
         done
     fi
 done
@@ -559,7 +595,7 @@ if [ "${COMPILER}" = "clang-omp" ]; then
     for l in ${omplibs}; do
         lib="lib${l}.dylib"
         #install_name_tool -change "${SDK_HOME}/lib/libomp/${lib}" "@executable_path/../Frameworks/${lib}" "${natron_binary}"
-        for deplib in "${pkglib}/"*.dylib "${pkglib}/"*".framework/Versions/${QT_VERSION_MAJOR}/"* "${package}/Contents/MacOS/"*; do
+        for deplib in "${pkglib}/"*.dylib "${pkglib}/"*".framework/Versions/${QT_FW_VERSION}/"* "${package}/Contents/MacOS/"*; do
             if [ -f "${deplib}" ] && [ -x "${deplib}" ]; then
                 install_name_tool -change "${SDK_HOME}/lib/libomp/${lib}" "@executable_path/../Frameworks/${lib}" "${deplib}"
             fi
@@ -582,9 +618,16 @@ done
 popd # pushd "${pkglib}"
 
 
-echo "*** Copying poppler resources"
-#cp "Gui/Resources/Stylesheets/mainstyle.qss" "${package}/Contents/Resources/"
-cp -a "${SDK_HOME}/share/poppler" "${package}/Contents/Resources/"
+# poppler-data, for Arena's ReadPDF, which only GPL builds have (poppler-data's cidToUnicode,
+# nameToUnicode and unicodeMap are GPL-2.0 or GPL-3.0, its COPYING; its cMap is Adobe's)
+if [ "${NATRON_LICENSE:-}" = "GPL" ]; then
+    echo "*** Copying poppler resources"
+    cp -a "${SDK_HOME}/share/poppler" "${package}/Contents/Resources/"
+    # Arena's ReadPDF reads poppler-data from <the host's directory>/../Resources/poppler: without its
+    # CMaps, a PDF whose CJK fonts are not embedded renders blank ("Missing language pack"), #2922
+    [ -s "${package}/Contents/Resources/poppler/cMap/Adobe-Japan1/UniJIS-UCS2-H" ] ||
+        { echo "Error: ${SDK_HOME}/share/poppler has no cMap/Adobe-Japan1/UniJIS-UCS2-H (poppler-data)"; exit 1; }
+fi
 
 
 # install PySide in site-packages
@@ -598,17 +641,33 @@ echo "*** Installing ${PYSIDE_PKG}..."
 
 # the python "system"
 pysys="darwin"
-# The python-specific part in the pyside and shiboken library names
-pypart=".cpython-${PYVERNODOT}-${pysys}"
+# The python-specific part in the pyside and shiboken library names: PySide2's are built for one
+# Python (libpyside2.cpython-311-darwin.5.15.dylib, QtCore.cpython-311-darwin.so), PySide6's for
+# the stable ABI (libpyside6.abi3.6.12.dylib, QtCore.abi3.so)
+if [ "${QT_VERSION_MAJOR}" = 5 ]; then
+    pypart=".cpython-${PYVERNODOT}-${pysys}"
+    PYSIDE_MAJOR=2
+else
+    pypart=".abi3"
+    PYSIDE_MAJOR="${QT_VERSION_MAJOR}"
+fi
 
 PYLIB="Python.framework/Versions/${PYVER}/lib/python${PYVER}"
 PYSIDE="${PYLIB}/site-packages/${PYSIDE_PKG}"
 rm -rf "${package}/Contents/Frameworks/${PYSIDE}"
 cp -a "${SDK_HOME}/Library/Frameworks/${PYSIDE}" "${package}/Contents/Frameworks/${PYSIDE}"
 # Only the PySide modules whose Qt frameworks are all shipped (qt-modules.sh), with their .pyi:
-# not e.g. QtWebEngineWidgets or the GPL-3.0-only QtCharts. Nor PySide2's Designer.app, which
-# links QtDesigner.
+# not e.g. QtWebEngineWidgets or the GPL-3.0-only QtCharts. Nor PySide's Qt tools, which link
+# frameworks that Natron doesn't ship (Designer.app: QtDesigner; PySide6 also has Assistant.app,
+# Linguist.app, the QML tools and svgtoqml), nor what PySide6 has only to build bindings: its
+# headers, documentation, typesystems and glue code, and lib/ (CMake and pkg-config files, and
+# links to its libraries for the linker).
 rm -rf "${package}/Contents/Frameworks/${PYSIDE}/Designer.app"
+if [ "${QT_VERSION_MAJOR}" != 5 ]; then
+    for f in Assistant.app Linguist.app lrelease lupdate qmlformat qmllint qmlls qsb svgtoqml doc include typesystems glue lib; do
+        rm -rf "${package}/Contents/Frameworks/${PYSIDE}/${f}"
+    done
+fi
 for pymod in "${package}/Contents/Frameworks/${PYSIDE}"/Qt*.so; do
     # (the Qt frameworks that the module links)
     # shellcheck disable=SC2046 # (one framework name per word)
@@ -619,18 +678,20 @@ for pymod in "${package}/Contents/Frameworks/${PYSIDE}"/Qt*.so; do
     fi
 done
 unset pymod pyname
-if [ "${QT_VERSION_MAJOR}" = 5 ]; then
-    PYSHIBOKEN="${PYLIB}/site-packages/shiboken2"
+if [ "${QT_VERSION_MAJOR}" = 5 ] || [ "${QT_VERSION_MAJOR}" = 6 ]; then
+    PYSHIBOKEN="${PYLIB}/site-packages/shiboken${PYSIDE_MAJOR}"
     cp -a "${SDK_HOME}/Library/Frameworks/${PYSHIBOKEN}" "${package}/Contents/Frameworks/${PYSHIBOKEN}"
     rm -rf "${package}/Contents/Frameworks/${PYSHIBOKEN}/docs"
-    (cd "${package}/Contents/Frameworks" && ln -sf "${PYLIB}/site-packages/shiboken2/libshiboken2"*.dylib .)
-    (cd "${package}/Contents/Frameworks" && ln -sf "${PYSIDE}/libpyside2"*.dylib .)
-    # The PySide2/Shiboken2 rpaths of every binary (Natron, NatronRenderer, natron-python, ...) are
+    # (Shiboken6: also its headers and lib/, as PySide6's above)
+    [ "${QT_VERSION_MAJOR}" = 5 ] || rm -rf "${package}/Contents/Frameworks/${PYSHIBOKEN}/include" "${package}/Contents/Frameworks/${PYSHIBOKEN}/lib"
+    (cd "${package}/Contents/Frameworks" && ln -sf "${PYSHIBOKEN}/libshiboken${PYSIDE_MAJOR}"*.dylib .)
+    (cd "${package}/Contents/Frameworks" && ln -sf "${PYSIDE}/libpyside${PYSIDE_MAJOR}"*.dylib .)
+    # The PySide/Shiboken rpaths of every binary (Natron, NatronRenderer, natron-python, ...) are
     # rewritten further down, in the loop over "${bins[@]}", with "|| true": binaries built with
     # "cmake -DNATRON_INSTALL_LAYOUT=PORTABLE" have relative rpaths only, and nothing to rewrite.
     for binary in  "${package}/Contents/Frameworks/${PYSHIBOKEN}"/lib*.dylib "${package}/Contents/Frameworks/${PYSIDE}"/lib*.dylib; do
         for f in "${qt_libs[@]}"; do
-            install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "${binary}"
+            install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_FW_VERSION}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_FW_VERSION}/${f}" "${binary}"
         done
         dylib=$(basename "${binary}")
         install_name_tool -id "@executable_path/../Frameworks/${dylib}" "${binary}"
@@ -669,10 +730,10 @@ for qtlib in "${qt_libs[@]}" ;do
         fi
         install_name_tool -id "@executable_path/../Frameworks/${PYSIDE}/${qtlib}.so" "${binary}"
         for f in "${qt_libs[@]}"; do
-            install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "${binary}"
+            install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_FW_VERSION}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_FW_VERSION}/${f}" "${binary}"
         done
 
-        for l in  pyside${pypart}.${SBKVER} shiboken${pypart}.${SBKVER}; do
+        for l in  pyside${PYSIDE_MAJOR}${pypart}.${SBKVER} shiboken${PYSIDE_MAJOR}${pypart}.${SBKVER}; do
             dylib="lib${l}.dylib"
             install_name_tool -change "${SDK_HOME}/lib/${dylib}" "@executable_path/../Frameworks/${dylib}" "${binary}"
         done
@@ -699,9 +760,9 @@ while [ ${#bins[@]} -gt 0 ]; do
         fi
         # Fix Qt libs
         for f in "${qt_libs[@]}"; do
-            install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "${binary}"
+            install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_FW_VERSION}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_FW_VERSION}/${f}" "${binary}"
         done
-        for l in  pyside${pypart}.${SBKVER} shiboken${pypart}.${SBKVER}; do
+        for l in  pyside${PYSIDE_MAJOR}${pypart}.${SBKVER} shiboken${PYSIDE_MAJOR}${pypart}.${SBKVER}; do
             dylib="lib${l}.dylib"
             install_name_tool -change "${SDK_HOME}/lib/${dylib}" "@executable_path/../Frameworks/${dylib}" "${binary}"
         done
@@ -833,7 +894,7 @@ for bin in "${natronbins[@]}" "${otherbins[@]}"; do
         
         # maydeployqt only fixes the main binary, fix others too
         for f in "${qt_libs[@]}"; do
-            install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "${binary}"
+            install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_FW_VERSION}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_FW_VERSION}/${f}" "${binary}"
         done
 
         # Copy and change exec_path of the whole Python framework with libraries
@@ -854,7 +915,7 @@ for bin in "${natronbins[@]}" "${otherbins[@]}"; do
             for l in ${omplibs}; do
                 lib="lib${l}.dylib"
                 install_name_tool -change "${SDK_HOME}/lib/libomp/${lib}" "@executable_path/../Frameworks/${lib}" "${binary}"
-                for deplib in "${pkglib}/"*.dylib "${pkglib}/"*".framework/Versions/${QT_VERSION_MAJOR}/"*; do
+                for deplib in "${pkglib}/"*.dylib "${pkglib}/"*".framework/Versions/${QT_FW_VERSION}/"*; do
                     if [ -f "${deplib}" ]; then
                         install_name_tool -change "${SDK_HOME}/lib/libomp/${lib}" "@executable_path/../Frameworks/${lib}" "${deplib}"
                     fi
@@ -918,7 +979,7 @@ for bin in "${natronbins[@]}" "${otherbins[@]}"; do
 
         # extra steps (maybe not really necessary)
         #Change @executable_path for binary deps
-        for l in boost_serialization-mt boost_thread-mt boost_system-mt expat.1 cairo.2 pyside${pypart}.${SBKVER} shiboken${pypart}.${SBKVER} intl.8; do
+        for l in boost_serialization-mt boost_thread-mt boost_system-mt expat.1 cairo.2 pyside${PYSIDE_MAJOR}${pypart}.${SBKVER} shiboken${PYSIDE_MAJOR}${pypart}.${SBKVER} intl.8; do
                 lib="lib${l}.dylib"
             install_name_tool -change "${SDK_HOME}/lib/${lib}" "@executable_path/../Frameworks/${lib}" "${binary}"
         done
@@ -1044,9 +1105,15 @@ done
 source_archive_static=()
 if [ -d "${package}/Contents/Plugins/OFX/Natron/Arena.ofx.bundle" ]; then source_archive_static+=(-l ImageMagick7); fi
 if [ -d "${package}/Contents/Plugins/OFX/Natron/Shadertoy.ofx.bundle" ]; then source_archive_static+=(-M "$OSMESA_PATH:$LLVM_PATH"); fi
+# MACOS_SDK_SOURCES: the sources of the SDK (its "collect -S" output, extracted: macos_dmg.yml, and
+# ~admin/natron-sdk-sources in the tart image, natron-build.sh), which list every port at its
+# installed version: a bundled file's port (or a port with a file of the same name) that the SDK
+# left at its version, whose Portfile the ports tree no longer has, is taken from them (-P)
+source_archive_sdk=()
+if [ -n "${MACOS_SDK_SOURCES:-}" ]; then source_archive_sdk=(-P "$MACOS_SDK_SOURCES"); fi
 env NATRON_VERSION="${NATRON_VERSION_STRING:-}" "$LICENSE_TOOLS"/source-archive.sh collect -p macos -a "$(uname -m)" -n "$TMP_PATH/Natron" \
     -o "${package}/Contents/Resources/sources" -s "${package}/Contents/Resources/SOURCES.txt" ${source_archive_git[@]+"${source_archive_git[@]}"} \
-    ${source_archive_static[@]+"${source_archive_static[@]}"} "${package}/Contents"
+    ${source_archive_static[@]+"${source_archive_static[@]}"} ${source_archive_sdk[@]+"${source_archive_sdk[@]}"} "${package}/Contents"
 # GPL packages: the bundled LibRaw has both GPL demosaic packs (AMaZE included), as the licence
 # notices say
 if [ "${NATRON_LICENSE:-}" = "GPL" ]; then
@@ -1210,9 +1277,22 @@ if [ ! -e "${PORTABLE_DIRNAME}.app/Contents/MacOS/Tests" ]; then
     exit 1
 fi
 # The only run of the unit tests in the build (build-natron.sh doesn't run them): a failed test
-# fails the build, with Qt 5 too, as on Linux and Windows
+# fails the build, with Qt 5 too, as on Linux and Windows. run_with_backtrace (common.sh): a hung
+# test prints the backtraces of all threads (lldb) before it is stopped (#2179). lldb can't attach
+# to a program signed with the hardened runtime (above) unless it has the get-task-allow
+# entitlement, which notarization refuses: Tests, deleted below before the package is sealed and
+# notarized, is re-signed with it for this run. The shipped binaries (NatronRenderer, which the
+# Natron-Tests suites run from the DMG) keep their signature: a hung one is stopped without
+# backtraces.
+if [ -f "${TMP_BINARIES_PATH}/natron.entitlements" ]; then
+    sed 's|^</dict>|    <key>com.apple.security.get-task-allow</key>\
+    <true/>\
+</dict>|' "${TMP_BINARIES_PATH}/natron.entitlements" > "${TMP_BINARIES_PATH}/natron-tests.entitlements"
+    "${CODESIGN}" "${CODE_SIGN_OPTS[@]}" --options runtime --entitlements "${TMP_BINARIES_PATH}/natron-tests.entitlements" \
+        "${PORTABLE_DIRNAME}.app/Contents/MacOS/Tests"
+fi
 rm -rf "$HOME/Library/Caches/INRIA/Natron"* &> /dev/null || true
-${TIMEOUT} -s KILL 1800 "${PORTABLE_DIRNAME}.app/Contents/MacOS/Tests"
+run_with_backtrace 1800 "${PORTABLE_DIRNAME}.app/Contents/MacOS/Tests"
 rm "${PORTABLE_DIRNAME}.app/Contents/MacOS/Tests"
 
 # Issue with __pycache__ being generated inside the python directories:
@@ -1243,6 +1323,13 @@ if [ "${NATRON_LICENSE:-}" = "COMMERCIAL" ]; then
     echo "*** Checking that the COMMERCIAL app has no GPL component"
     "${CWD}"/check-commercial-bundle.sh "${package}"
 fi
+
+echo "*** Checking that nothing in the app links OpenSSL 3"
+"${CWD}"/check-openssl3.sh "${package}"
+
+# Nothing that the app ships may be past its VFX Reference Platform cap (G49: Python, Boost,
+# NumPy, OpenEXR, Imath, OpenColorIO), read from the names of its files
+python3 -I "$VFX_CAPS" package --platform macos "${package}"
 
 echo "*** Creating the disk image"
 # Make the dmg

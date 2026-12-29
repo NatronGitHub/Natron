@@ -77,6 +77,34 @@ missingGPUApis()
 } // anonymous namespace
 
 QString
+PlaceholderNode::getNotOfferedReason(const Plugin& plugin)
+{
+    std::string notOfferedReason;
+    if ( plugin.isOffered(&notOfferedReason) ) {
+        return QString();
+    }
+    // AppInstance::createNodeInternal() refused it (Plugin::isOffered()): name the GPU APIs that it needs
+    // (OfxHost::canOfferPlugin()), rather than its properties
+    QString why = QString::fromUtf8( notOfferedReason.c_str() );
+    if ( (plugin.getPluginOpenGLRenderSupport() == ePluginOpenGLRenderSupportNeeded) && ( missingGPUApis() & gpuApiBit(GPUApi::OpenGL) ) ) {
+        why = QCoreApplication::translate("PlaceholderNode", "it needs OpenGL, which this host does not have");
+    } else if ( !plugin.isCPURenderSupported() ) {
+        GPUApiSet declared = 0;
+        for (GPUApi api : gpuApis()) {
+            if ( plugin.declaresGPUApi(api) ) {
+                declared |= gpuApiBit(api);
+            }
+        }
+        if (declared != 0) {
+            why = QCoreApplication::translate("PlaceholderNode", "it can't render on the CPU, and it needs %1, which this host does not have")
+                  .arg( QString::fromUtf8( gpuApiNames(declared).c_str() ) );
+        }
+    }
+
+    return QCoreApplication::translate("PlaceholderNode", "the plug-in %1 is not offered on this host: %2").arg(plugin.getPluginID(), why);
+}
+
+QString
 PlaceholderNode::getMissingPluginReason(const std::string& pluginID,
                                         int majorVersion,
                                         int minorVersion)
@@ -95,27 +123,8 @@ PlaceholderNode::getMissingPluginReason(const std::string& pluginID,
             // the user needs a licence, not the plug-in (#2290)
             return QCoreApplication::translate("PlaceholderNode", "the plug-in %1 is not licensed").arg(id);
         }
-        std::string notOfferedReason;
-        if ( !plugin->isOffered(&notOfferedReason) ) {
-            // AppInstance::createNodeInternal() refused it (Plugin::isOffered()): name the GPU APIs that it needs
-            // (OfxHost::canOfferPlugin()), rather than its properties
-            QString why = QString::fromUtf8( notOfferedReason.c_str() );
-            if ( (plugin->getPluginOpenGLRenderSupport() == ePluginOpenGLRenderSupportNeeded) && ( missingGPUApis() & gpuApiBit(GPUApi::OpenGL) ) ) {
-                why = QCoreApplication::translate("PlaceholderNode", "it needs OpenGL, which this host does not have");
-            } else if ( !plugin->isCPURenderSupported() ) {
-                GPUApiSet declared = 0;
-                for (GPUApi api : gpuApis()) {
-                    if ( plugin->declaresGPUApi(api) ) {
-                        declared |= gpuApiBit(api);
-                    }
-                }
-                if (declared != 0) {
-                    why = QCoreApplication::translate("PlaceholderNode", "it can't render on the CPU, and it needs %1, which this host does not have")
-                          .arg( QString::fromUtf8( gpuApiNames(declared).c_str() ) );
-                }
-            }
-
-            return QCoreApplication::translate("PlaceholderNode", "the plug-in %1 is not offered on this host: %2").arg(id, why);
+        if ( !plugin->isOffered() ) {
+            return getNotOfferedReason(*plugin);
         }
 
         return QCoreApplication::translate("PlaceholderNode", "the plug-in %1 could not be created (see the error log)").arg(id);
@@ -185,13 +194,13 @@ PlaceholderNode::getMissingPluginID() const
 }
 
 QString
-PlaceholderNode::getRenderErrorMessage() const
+PlaceholderNode::getDisabledMessage() const
 {
     if (!_savedNode) {
-        return QCoreApplication::translate("PlaceholderNode", "This placeholder node does not stand for any node.");
+        return QCoreApplication::translate("PlaceholderNode", "This placeholder node does not stand for any node. It is disabled.");
     }
 
-    return QCoreApplication::translate("PlaceholderNode", "This node is a placeholder, which cannot render: %1. Install the plug-in, or delete the node.")
+    return QCoreApplication::translate("PlaceholderNode", "This node is a placeholder: %1. It is disabled, and passes its input through. Install the plug-in, or delete the node.")
            .arg( getMissingPluginReason( _savedNode->getPluginID(), _savedNode->getPluginMajorVersion(), _savedNode->getPluginMinorVersion() ) );
 }
 
@@ -199,8 +208,8 @@ std::string
 PlaceholderNode::getPluginDescription() const
 {
     return QCoreApplication::translate("PlaceholderNode", "A node of the project whose plug-in is missing or unsupported on this machine. "
-                                       "It keeps the parameters and the connections of the node, which are saved unchanged with the project, "
-                                       "and it fails to render.").toStdString();
+                                       "It keeps the parameters and the connections of the node, which are saved unchanged with the project. "
+                                       "It is disabled: it passes its input through.").toStdString();
 }
 
 void
@@ -217,6 +226,15 @@ PlaceholderNode::getInputLabel(int inputNb) const
     }
 
     return _inputLabels[inputNb];
+}
+
+bool
+PlaceholderNode::isInputMask(int inputNb) const
+{
+    const std::string label = getInputLabel(inputNb);
+    const std::string mask = "Mask";
+
+    return ( label.size() >= mask.size() ) && ( label.compare(label.size() - mask.size(), mask.size(), mask) == 0 );
 }
 
 void
@@ -390,7 +408,8 @@ PlaceholderNode::onKnobsLoaded()
 StatusEnum
 PlaceholderNode::render(const RenderActionArgs& /*args*/)
 {
-    setPersistentMessage( eMessageTypeError, getRenderErrorMessage().toStdString() );
+    // never called: the node is disabled (Node::isPluginUnavailable())
+    setPersistentMessage( eMessageTypeError, getDisabledMessage().toStdString() );
 
     return eStatusFailed;
 }

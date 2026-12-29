@@ -74,10 +74,11 @@
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/PluginMemory.h"
 #include "Engine/Project.h"
-#include "Engine/ProjectLoadReport.h" // kOcioParamConfigFile
+#include "Engine/OcioParamNames.h"
 #include "Engine/RenderStats.h"
 #include "Engine/RotoContext.h"
 #include "Engine/RotoDrawableItem.h"
+#include "Engine/RotoStrokeItem.h"
 #include "Engine/ReadNode.h"
 #include "Engine/Settings.h"
 #include "Engine/Timer.h"
@@ -124,6 +125,13 @@ EffectInstance::EffectInstance(const EffectInstance& other)
     , _imp( new Implementation(*other._imp) )
 {
     _imp->_publicInterface = this;
+}
+
+void
+EffectInstance::keepNodeAlive()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    _imp->keptNode = getNode();
 }
 
 EffectInstance::~EffectInstance()
@@ -890,6 +898,7 @@ EffectInstance::getImage(int inputNb,
     bool roiWasInRequestPass = false;
     bool isAnalysisPass = false;
     RectD thisRod;
+    RectD thisRenderWindow; // the render window of the render action, in canonical coordinates, if there is one
     double thisEffectRenderTime = time;
 
     ///Try to find in the input images thread-local storage if we already pre-computed the image
@@ -939,6 +948,7 @@ EffectInstance::getImage(int inputNb,
             identityInput = renderArgs.identityInput;
             inputImagesThreadLocal = renderArgs.inputImages;
             thisRod = renderArgs.rod;
+            thisRenderWindow = renderArgs.renderWindowPixel.toCanonical_noClipping( mipmapLevel, getAspectRatio(-1) );
         }
     }
 
@@ -977,7 +987,10 @@ EffectInstance::getImage(int inputNb,
             //do not set identity flags, request for RoI the full RoD of the input
             if (useRotoInput) {
                 assert( !thisRod.isNull() );
-                roi = thisRod;
+                // the render window (the default region of interest of an input), not the whole RoD: the RoD of a
+                // shape may be huge (a perspective transform sends it near the line at infinity) or infinite (an
+                // inverted shape), and the mask would be allocated over it (#1942)
+                roi = thisRenderWindow.isNull() ? thisRod : thisRenderWindow.intersect(thisRod);
             } else {
                 if (inputEffect) {
                     StatusEnum stat = inputEffect->getRegionOfDefinition_public(inputEffect->getRenderHash(), time, scale, view, &inputRoD, 0);
@@ -1046,24 +1059,23 @@ EffectInstance::getImage(int inputNb,
             if (duringPaintStroke) {
                 inputImg = node->getOrRenderLastStrokeImage(mipmapLevel, par, components, depth);
             } else {
-                RectD rotoSrcRod;
-                if (inputIsRotoBrush) {
-                    //If the roto is inverted, we need to fill the full RoD of the input
-                    bool inverted = attachedStroke->getInverted(time);
-                    if (inverted) {
-                        EffectInstancePtr rotoInput = getInput(0);
-                        if (rotoInput) {
-                            bool isProjectFormat;
-                            StatusEnum st = rotoInput->getRegionOfDefinition_public(rotoInput->getRenderHash(), time, scale, view, &rotoSrcRod, &isProjectFormat);
-                            (void)st;
-                        }
-                    }
-                }
-
+                // The neat render that follows a paint stroke (RotoContext::evaluateNeatStrokeRender()) renders the
+                // whole stroke being painted: its image is the one that the next strokes are painted onto. The other
+                // items, and that stroke in the other renders, need the mask over the RoI only: their box may be
+                // huge or infinite (#1942). The mask is read by pixel index over pixelRoI (with this input's pixel
+                // aspect ratio), and rendered with a pixel aspect ratio of 1: it is asked for those pixels. An
+                // inverted shape covers the format of the node (renderMaskFromStroke()).
+                NodePtr paintNode;
+                RotoStrokeItemPtr paintedStroke;
+                bool isPainting = false;
+                getApp()->getActiveRotoDrawingStroke(&paintNode, &paintedStroke, &isPainting);
+                const bool neatRenderOfThisStroke = roto->isDoingNeatRender() && paintedStroke && (paintedStroke == attachedStroke);
+                const RectD maskRoI = roi.toPixelEnclosing(mipmapLevel, par).toCanonical_noClipping(mipmapLevel, 1.);
                 inputImg = attachedStroke->renderMaskFromStroke(components,
-                                                                time, view, depth, mipmapLevel, rotoSrcRod);
+                                                                time, view, depth, mipmapLevel,
+                                                                neatRenderOfThisStroke ? NULL : &maskRoI);
 
-                if ( roto->isDoingNeatRender() ) {
+                if (neatRenderOfThisStroke) {
                     getApp()->updateStrokeImage(inputImg, 0, false);
                 }
             }
@@ -2207,6 +2219,23 @@ EffectInstance::clampOwnTransformInputRoI(int ownInput,
 }
 
 void
+EffectInstance::mergeRoI(RoIMap* rois,
+                         const EffectInstancePtr& effect,
+                         const RectD& roi)
+{
+    std::pair<RoIMap::iterator, bool> inserted = rois->insert( std::make_pair(effect, roi) );
+
+    if ( !inserted.second && !roi.isNull() ) {
+        RectD& existing = inserted.first->second;
+        if ( existing.isNull() ) {
+            existing = roi;
+        } else {
+            existing.merge(roi);
+        }
+    }
+}
+
+void
 EffectInstance::transformInputRois(const EffectInstance* self,
                                    const InputMatrixMapPtr & inputTransforms,
                                    double par,
@@ -2250,24 +2279,24 @@ EffectInstance::transformInputRois(const EffectInstance* self,
 
         const EffectInstancePtr source = it->second.newInputEffect->getInput(it->second.newInputNbToFetchFrom);
         if ( it->second.repeatsEdges && source && !foundRoI->second.isNull() ) {
-            // the receiver repeats the edges of the source: here in the request pass, so that the source, and its own
-            // inputs through its RoI, are requested and rendered for the strip. A null RoI needs no pixels (its mapped
-            // box need not be null)
+            // the receiver repeats the edges of the source: here, in the request pass or in a render without one, so
+            // that the source, and its own inputs through its RoI, are requested and rendered for the strip. A null RoI
+            // needs no pixels (its mapped box need not be null)
             clampRoIToSourceEdges(source, time, scale, view, &transformedRenderWindow);
         }
 
-        //Replace the original RoI by the transformed RoI
-        inputsRoi->erase(foundRoI);
-        // the source may already have a RoI (another input of this effect is the same node, e.g. a mask): merge
-        std::pair<RoIMap::iterator, bool> inserted = inputsRoi->insert( std::make_pair(source, transformedRenderWindow) );
-        if ( !inserted.second && !transformedRenderWindow.isNull() ) {
-            RectD& existing = inserted.first->second;
-            if ( existing.isNull() ) {
-                existing = transformedRenderWindow;
-            } else {
-                existing.merge(transformedRenderWindow);
-            }
+        // Replace the original RoI by the transformed RoI, unless an input that isn't folded (e.g. a mask) reads the
+        // folded node directly: that input still needs the node's own image
+        bool readDirectly = false;
+        for (int i = 0; i < self->getNInputs() && !readDirectly; ++i) {
+            readDirectly = ( inputTransforms->find(i) == inputTransforms->end() ) &&
+                           (self->getInput(i) == effectInTransformInput);
         }
+        if (!readDirectly) {
+            inputsRoi->erase(foundRoI);
+        }
+        // the source may already have a RoI (another input of this effect is the same node, e.g. a mask): merge
+        mergeRoI(inputsRoi, source, transformedRenderWindow);
         reroutesMap->insert( std::make_pair(it->first, it->second.newInputEffect) );
     }
 }
@@ -2295,6 +2324,14 @@ EffectInstance::renderInputImagesForRoI(const FrameViewRequest* request,
         getRegionsOfInterest_public(time, renderMappedScale, rod, canonicalRenderWindow, view, inputsRoi);
         clampOwnTransformInputRoI(getOwnTransformRepeatedEdgesInput(time, renderMappedScale, view),
                                   useTransforms ? inputTransforms : InputMatrixMapPtr(), time, renderMappedScale, view, inputsRoi);
+        // a folded input is read from the source of its chain: its RoI, mapped by the inverse of the folded matrix
+        // (and clamped to the source's edges where the receiver repeats them), goes to that source, as in the request
+        // pass (getInputsRoIsFunctor()). Otherwise the source would get the RoI of another input that reads it directly,
+        // or none (its whole RoD)
+        if (useTransforms && inputTransforms) {
+            std::map<int, EffectInstancePtr> reroutes;
+            transformInputRois(this, inputTransforms, getAspectRatio(-1), renderMappedScale, time, view, inputsRoi, &reroutes);
+        }
     }
 #ifdef DEBUG
     if ( !inputsRoi->empty() && framesNeeded.empty() && !isReader() && !isRotoPaintNode() ) {
@@ -3183,7 +3220,8 @@ EffectInstance::openImageFileKnob()
 }
 
 void
-EffectInstance::onSignificantEvaluateAboutToBeCalled(KnobI* knob)
+EffectInstance::onSignificantEvaluateAboutToBeCalled(KnobI* knob,
+                                                     bool marksProjectModified)
 {
     //We changed, abort any ongoing current render to refresh them with a newer version (not the renders to disk: their
     //next frames use the new value)
@@ -3196,7 +3234,7 @@ EffectInstance::onSignificantEvaluateAboutToBeCalled(KnobI* knob)
 
     bool isMT = QThread::currentThread() == qApp->thread();
 
-    if ( isMT && ( !knob || knob->getEvaluateOnChange() ) ) {
+    if ( isMT && ( !knob || knob->getEvaluateOnChange() ) && marksProjectModified ) {
         getApp()->triggerAutoSave();
     }
 
@@ -3309,6 +3347,8 @@ EffectInstance::getInputNumber(const EffectInstance* inputEffect) const
     return -1;
 }
 
+static bool isWriterPulledByAnotherRender(const EffectInstance& writer);
+
 /**
  * @brief Does this effect supports rendering at a different scale than 1 ?
  * There is no OFX property for this purpose. The only solution found for OFX is that if a isIdentity
@@ -3318,6 +3358,10 @@ EffectInstance::getInputNumber(const EffectInstance* inputEffect) const
 bool
 EffectInstance::supportsRenderScale() const
 {
+    // the rule of supportsRenderScaleMaybe(), below, for a writer pulled by another render
+    if ( isWriter() && isWriterPulledByAnotherRender(*this) ) {
+        return false;
+    }
     if (_imp->supportsRenderScale == eSupportsMaybe) {
         qDebug() << "EffectInstance::supportsRenderScale should be set before calling supportsRenderScale(), or use supportsRenderScaleMaybe() instead";
         throw std::runtime_error("supportsRenderScale not set");
@@ -3329,6 +3373,16 @@ EffectInstance::supportsRenderScale() const
 EffectInstance::SupportsEnum
 EffectInstance::supportsRenderScaleMaybe() const
 {
+    // A writer renders at a render scale only in its own render to disk, at the scale of its RenderWork (App.render(),
+    // NatronRenderer --render-scale, the restart of such a task): any other render that pulls it (a Viewer in proxy
+    // mode or zoomed out, a preview, a node downstream) calls its actions at scale 1, as for a writer that doesn't
+    // support render scale, so that its files are never written at a scale that the user didn't ask for. (The probe of
+    // the support, when the writer is made or its inputs change, calls its region of definition at 1/2, which writes
+    // nothing.) supportsRenderScale() follows the same rule.
+    if ( isWriter() && isWriterPulledByAnotherRender(*this) ) {
+        return eSupportsNo;
+    }
+
     QMutexLocker l(&_imp->supportsRenderScaleMutex);
 
     return _imp->supportsRenderScale;

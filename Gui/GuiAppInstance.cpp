@@ -90,7 +90,7 @@
 #include "Gui/ProgressPanel.h"
 #include "Gui/ViewerTab.h"
 #include "Gui/SplashScreen.h"
-#include "Gui/SpinBox.h" // KnobSpinBox::endKeptEdits()
+#include "Gui/SpinBox.h" // KnobSpinBox::endKeptEditsOfProject()
 #include "Gui/ScriptEditor.h"
 #include "Gui/ViewerGL.h"
 
@@ -854,17 +854,6 @@ GuiAppInstance::loadProjectGui(const ProjectGuiSerialization& obj) const
     }
 }
 
-bool
-GuiAppInstance::getProjectGuiSerialization(ProjectGuiSerialization* obj) const
-{
-    if (!_imp->_gui) {
-        return false;
-    }
-    _imp->_gui->saveProjectGui(obj);
-
-    return true;
-}
-
 void
 GuiAppInstance::saveProjectGui(boost::archive::xml_oarchive & archive)
 {
@@ -898,11 +887,12 @@ GuiAppInstance::notifyRenderStarted(const QString & sequenceName,
                                     int firstFrame,
                                     int lastFrame,
                                     int frameStep,
+                                    unsigned int mipMapLevel,
                                     bool canPause,
                                     OutputEffectInstance* writer,
                                     const ProcessHandlerPtr & process)
 {
-    _imp->_gui->onRenderStarted(sequenceName, firstFrame, lastFrame, frameStep, canPause, writer, process);
+    _imp->_gui->onRenderStarted(sequenceName, firstFrame, lastFrame, frameStep, mipMapLevel, canPause, writer, process);
 }
 
 void
@@ -1029,7 +1019,7 @@ GuiAppInstance::appendPlainTextToScriptEditor(const std::string& str)
 {
     if (_imp->_gui) {
         // The Script Editor output auto-detects rich text
-        _imp->_gui->appendToScriptEditor( NATRON_NAMESPACE::convertFromPlainText(QString::fromUtf8( str.c_str() ), NATRON_NAMESPACE::WhiteSpacePre).toStdString() );
+        _imp->_gui->appendToScriptEditor( ScriptEditor::plainTextToHtml( QString::fromUtf8( str.c_str() ) ).toStdString() );
     } else {
         AppInstance::appendPlainTextToScriptEditor(str);
     }
@@ -1086,7 +1076,8 @@ GuiAppInstance::declareCurrentAppVariable_Python()
     return;
 #endif
     std::string appIDStr = getAppIDString();
-    /// define the app variable
+    /// define the app variable. natron.getInstance() and the other functions of the Python API that return the App of
+    /// this project return the object bound here (template boundAppObject in Engine/typesystem_engine.xml)
     std::stringstream ss;
 
     ss << appIDStr << " = " << NATRON_GUI_PYTHON_MODULE_NAME << ".natron.getGuiInstance(" << getAppID() << ") \n";
@@ -1095,7 +1086,7 @@ GuiAppInstance::declareCurrentAppVariable_Python()
         const std::string& name = (*it)->getName();
         if ( NATRON_PYTHON_NAMESPACE::isKeyword(name) ) {
             // Report instead of throwing: this is reached from Qt slots (e.g. File > New Project) (#1436).
-            appendToScriptEditor("GuiAppInstance::declareCurrentAppVariable_Python(): " + name + " is a Python keyword");
+            appendPlainTextToScriptEditor("GuiAppInstance::declareCurrentAppVariable_Python(): " + name + " is a Python keyword");
             continue;
         }
         ss << appIDStr << "." << name << " = "  << appIDStr  << ".getProjectParam('" << name << "')\n";
@@ -1108,7 +1099,7 @@ GuiAppInstance::declareCurrentAppVariable_Python()
     if (!ok) {
         // Report instead of throwing: this is reached from Qt slots (e.g. File > New Project), and the
         // exception would abort the creation of the project window (#1436).
-        appendToScriptEditor("GuiAppInstance::declareCurrentAppVariable_Python(): " + err);
+        appendPlainTextToScriptEditor("GuiAppInstance::declareCurrentAppVariable_Python(): " + err);
     }
 }
 
@@ -1309,7 +1300,11 @@ bool
 GuiAppInstance::saveTemp(const std::string& filename,
                          ProjectFileFormatEnum format)
 {
-    KnobSpinBox::endKeptEdits(0);
+    // the fields are the main thread's: from another thread (App.saveProjectCopy() in a render callback), the copy
+    // doesn't have their kept edits
+    if ( QThread::currentThread() == qApp->thread() ) {
+        KnobSpinBox::endKeptEditsOfProject(this);
+    }
 
     return AppInstance::saveTemp(filename, format);
 }
@@ -1382,7 +1377,8 @@ GuiAppInstance::chooseMissingPluginsAction(const QString& projectFile,
                          .arg( QFileInfo(projectFile).fileName() );
     const QString list = MissingPluginNode::describe(nodes);
     const QString question = tr("Use placeholder nodes, which keep their parameters and connections so that saving the project keeps them, "
-                                "but cannot render? Or delete these nodes, and load the rest of the project? Cancel does not load the project.");
+                                "and are disabled (they pass their input through)? Or delete these nodes, and load the rest of the project? "
+                                "Cancel does not load the project.");
     if ( appPTR->isDialogsDisabled() || !_imp->_gui ) {
         // --no-dialogs: Cancel, which loses nothing (the load error lists the nodes again)
         Dialogs::printDismissedDialog( title.toStdString(), ( text + QLatin1Char('\n') + list + QLatin1Char('\n') + question ).toStdString() );
@@ -1997,7 +1993,13 @@ public:
 void
 GuiAppInstance::pushUndoGroupCommand(const UndoCommandPtr& command)
 {
-    NodeGraph* graph = _imp->_gui ? _imp->_gui->getNodeGraph() : 0;
+    // During a step that a node graph of this project pushes (a connection in a Group's graph, say), the group that a
+    // callback made goes into that step, on that graph's stack (NodeGraph::UndoStep_RAII, #3172)
+    NodeGraph* graph = NodeGraph::getGraphPushingUndoCommand();
+
+    if ( !graph || !_imp->_gui || (graph->getGui() != _imp->_gui) ) {
+        graph = _imp->_gui ? _imp->_gui->getNodeGraph() : 0;
+    }
 
     if (graph) {
         graph->pushUndoCommand( new UndoGroupQtCommand(command) );

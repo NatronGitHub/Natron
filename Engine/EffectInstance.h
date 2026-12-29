@@ -66,6 +66,7 @@
 #define PLUGINID_OFX_COLORCORRECT "net.sf.openfx.ColorCorrectPlugin"
 #define PLUGINID_OFX_COLORLOOKUP  "net.sf.openfx.ColorLookupPlugin"
 #define PLUGINID_OFX_BLURCIMG     "net.sf.cimg.CImgBlur"
+#define PLUGINID_OFX_SHARPENCIMG  "net.sf.cimg.CImgSharpen"
 #define PLUGINID_OFX_CORNERPIN    "net.sf.openfx.CornerPinPlugin"
 #define PLUGINID_OFX_CONSTANT     "net.sf.openfx.ConstantPlugin"
 #define PLUGINID_OFX_TIMEOFFSET   "net.sf.openfx.timeOffset"
@@ -291,6 +292,14 @@ public:
     {
         return _node.lock();
     }
+
+    /**
+     * @brief Keeps the node of this effect alive until this effect is destroyed: the renders that hold this effect
+     * reach the node through getNode(), also once the node is destroyed (the decoder of a Read node,
+     * ReadNodePrivate::destroyReadNode()). The node no longer holds this effect then, so neither keeps the other
+     * forever. Main thread.
+     **/
+    void keepNodeAlive();
 
     /**
      * @brief Returns the "real" hash of the node synchronized with the gui state
@@ -2001,6 +2010,14 @@ public:
     virtual void onKnobsLoaded() {}
 
     /**
+     * @brief knob, a knob that a file of Natron 2.5 didn't save, of a node that the file creates (a project, a copy, the
+     * clipboard, or the script of a PyPlug exported by Natron 2.5): reimplement to give it the value that Natron 2.5
+     * gave it where the default changed in Natron 2.6, while it is at its default (Node::loadKnobs(),
+     * AppInstance::createNodeInternal())
+     **/
+    virtual void keepNatron25DefaultValue(const KnobIPtr& /*knob*/) {}
+
+    /**
      * @brief Called after all knobs have been loaded and the nod ehas been created
      **/
     virtual void onEffectCreated(bool /*mayCreateFileDialog*/,
@@ -2201,9 +2218,17 @@ public:
                                    ViewIdx view,
                                    RoIMap* inputsRoi);
 
+    // Adds roi to the RoI of effect in rois: the union with the RoI that effect already has (two inputs read it). A
+    // null roi is stored if effect has no RoI yet (it needs nothing, where no RoI means its whole region of definition)
+    // and adds nothing to one it has.
+    static void mergeRoI(RoIMap* rois, const EffectInstancePtr& effect, const RectD& roi);
+
     // Maps the RoIs of the inputs that hold a folded transform by the inverse of its matrix, onto the source of
     // the fold. When the receiver repeats the source's edges (InputMatrix::repeatsEdges), a mapped RoI that misses
-    // the source's RoD (at time, view) on an axis is clamped to the source's edge there instead (#2564).
+    // the source's RoD (at time, view) on an axis is clamped to the source's edge there instead (#2564). A source
+    // that already has a RoI (another input reads it directly) gets the union (mergeRoI()). The folded input keeps its
+    // own RoI when another input of self that isn't folded (a mask) reads it directly. Called by the request pass
+    // (getInputsRoIsFunctor()) and by a render without one (renderInputImagesForRoI()).
     static void transformInputRois(const EffectInstance* self,
                                    const InputMatrixMapPtr& inputTransforms,
                                    double par,
@@ -2608,7 +2633,7 @@ private:
                             ImagePtr* downscaleImage);
 
 
-    virtual void onSignificantEvaluateAboutToBeCalled(KnobI* knob) OVERRIDE FINAL;
+    virtual void onSignificantEvaluateAboutToBeCalled(KnobI* knob, bool marksProjectModified) OVERRIDE FINAL;
     virtual void onAllKnobsSlaved(bool isSlave, KnobHolder* master) OVERRIDE FINAL;
     enum RenderingFunctorRetEnum
     {

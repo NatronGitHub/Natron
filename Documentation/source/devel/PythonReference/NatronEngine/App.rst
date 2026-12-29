@@ -32,7 +32,7 @@ Functions
 - def :meth:`getUndoIndex<NatronEngine.App.getUndoIndex>` ()
 - def :meth:`getViewNames<NatronEngine.App.getViewNames>` ()
 - def :meth:`redo<NatronEngine.App.redo>` ()
-- def :meth:`render<NatronEngine.App.render>` (effect,firstFrame,lastFrame[,frameStep])
+- def :meth:`render<NatronEngine.App.render>` (effect,firstFrame,lastFrame[,frameStep[,renderScale]])
 - def :meth:`render<NatronEngine.App.render>` (tasks)
 - def :meth:`saveProjectCopy<NatronEngine.App.saveProjectCopy>` (filename[, format=NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatNone])
 - def :meth:`saveTempProject<NatronEngine.App.saveTempProject>` (filename[, format=NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatNone])
@@ -41,6 +41,9 @@ Functions
 - def :meth:`saveProjectAsPython<NatronEngine.App.saveProjectAsPython>` (filename)
 - def :meth:`getProjectFormat<NatronEngine.App.getProjectFormat>` ()
 - def :meth:`setProjectFormat<NatronEngine.App.setProjectFormat>` (format)
+- def :meth:`getProjectCreationTime<NatronEngine.App.getProjectCreationTime>` ()
+- def :meth:`setProjectCreationTime<NatronEngine.App.setProjectCreationTime>` (msecsSinceEpoch[, cacheIDTag=0])
+- def :meth:`setProjectSettingsDigest<NatronEngine.App.setProjectSettingsDigest>` (settingsDigest)
 - def :meth:`projectFileHasGuiData<NatronEngine.App.projectFileHasGuiData>` ()
 - def :meth:`projectLoadedWithErrors<NatronEngine.App.projectLoadedWithErrors>` ()
 - def :meth:`loadProject<NatronEngine.App.loadProject>` (filename[, missingPlugins])
@@ -53,6 +56,7 @@ Functions
 - def :meth:`timelineSetTime<NatronEngine.App.timelineSetTime>` (frame)
 - def :meth:`undo<NatronEngine.App.undo>` ()
 - def :meth:`undoGroup<NatronEngine.App.undoGroup>` (text)
+- def :meth:`upgradeAllNodes<NatronEngine.App.upgradeAllNodes>` ([group=None])
 - def :meth:`waitForRenders<NatronEngine.App.waitForRenders>` ([timeout=-1.0])
 - def :meth:`writeToScriptEditor<NatronEngine.App.writeToScriptEditor>` (message)
 
@@ -72,7 +76,16 @@ App instance, so Natron will make the following assignment before running any ot
 
     app = app1
 
-So you don't have to bother on which instance you're in. For :doc:`Group` Python plug-ins exported
+So you don't have to bother on which instance you're in.
+
+Natron declares the variables of the nodes of the project (``app1.Blur1``), which the
+expressions read, as attributes of the object bound as *app1* (and *app* in background
+mode), *app2*...: never bind these variables to anything else, use another name.
+:func:`natron.getInstance(index)<NatronEngine.PyCoreApplication.getInstance>` returns that
+same object (a :class:`GuiApp<NatronGui.GuiApp>` in the GUI), so ``app = natron.getInstance(0)``
+changes nothing.
+
+For :doc:`Group` Python plug-ins exported
 from Natron, they have a function with the following signature::
 
     def createInstance(app,group):
@@ -314,6 +327,10 @@ Here is an example on how to pass properties to the createNode function::
 
   *Description*: When True the node will not be part of the project. The node can be used for internal used, e.g. in a Python script but will
   not appear to the user. It will also not be saved in the project.
+  The nodes that a script makes inside such a node (a Group or a PyPlug) are out of the project too: they have no
+  user interface, the *afterNodeCreated* and *beforeNodeRemoval* callbacks of the project and of the Group don't run
+  for them, and they are not saved. When the node is also made with *CreateNodeArgsPropSilent* and the script of its
+  PyPlug fails, the error is printed and written to the error log instead of being shown in a dialog.
 
 
 - *Name*: **CreateNodeArgsPropNoNodeGUI**
@@ -458,7 +475,7 @@ an explanation of *script-name* vs. *label*.
 Returns a sequence with the name of all the views in the project as setup by the user
 in the "Views" tab of the Project Settings.
 
-.. method:: App.render(effect,firstFrame,lastFrame[,frameStep])
+.. method:: App.render(effect,firstFrame,lastFrame[,frameStep[,renderScale]])
 
 
     :param effect: :class:`Effect<NatronEngine.Effect>`
@@ -469,12 +486,14 @@ in the "Views" tab of the Project Settings.
 
     :param frameStep: :class:`int`
 
+    :param renderScale: :class:`float`
+
 
 Starts rendering the given *effect* on the frame-range defined by [*firstFrame*,*lastFrame*].
 The *frameStep* parameter indicates how many frames the timeline should step after rendering
 each frame. The value must be greater or equal to 1.
-The *frameStep* parameter is optional and if not given will default to the value of the
-**Frame Increment** parameter in the Write node.
+The *frameStep* parameter is optional and defaults to 1. (In a task of the list form below, a
+missing *frameStep* defaults to the **Frame Increment** parameter of the Write node.)
 
 For instance::
 
@@ -482,11 +501,38 @@ For instance::
 
 Would render the frames 1,3,5,7,9
 
+The *renderScale* parameter renders and writes the frames at a render scale, as the proxy mode of the
+viewer does: the images are the size of the full-size images times *renderScale*, which can be 1 (the
+default: full-size images), 0.5, 0.25, 0.125, 0.0625 or 0.03125. Another value raises
+:class:`ValueError`. ``render(effect,1,10,1,0.5)``, or ``render(effect,1,10,renderScale=0.5)``,
+renders the frames 1 to 10 at half size. At a render scale other than 1, the frames are written to
+the *Proxy File* of the Write node (its ``proxy`` parameter), never to its *File*, so that a reduced
+render never overwrites the full-size images::
+
+    effect.getParam("proxy").set("/FastDisk/half###.exr")
+    effect.getParam("proxyScale").set(0.5)
+    render(effect,1,10,1,0.5)
+
+The writer must support rendering at a render scale and have a *Proxy File* and a *Proxy Scale*; its
+*Proxy File* must be set, with the extension of its *File* but another file, and its *Proxy Scale*
+(``proxyScale``, the render scale that the *Proxy File* is for, between 0 and 1, excluded, 0.5 by
+default) must be the render scale: otherwise the render fails (see :ref:`cl-exit-status`).
+:func:`render()<NatronEngine.App.render>` never sets the *Proxy Scale*: the script sets it, as
+above. The Write plug-ins that come with Natron (WriteOIIO, WritePNG, WriteFFmpeg...) write the
+images at the render scale, to their *Proxy File*; a movie is written at the scale of the whole
+render. The :option:`--render-scale` and :option:`--proxy-file` options of NatronRenderer do the
+same for the renders of the command line.
+
+.. versionchanged:: 2.6
+    The *renderScale* parameter. An *effect* that is not a Write or DiskCache node is refused, in this form and
+    in the list form below; before, this form rendered the frames of another node and wrote nothing, and both
+    forms accepted a Viewer or the Output node of a group.
 
 This is a blocking function only in background mode.
 A blocking render means that this function returns only when the render finishes (from failure or success).
 
-This function should only be used to render with a Write node or DiskCache node.
+The *effect* must be a Write node or a DiskCache node: for another node, a Viewer or the Output node of
+a group included, this function prints "Invalid write node" and renders nothing.
 
 
 .. method:: App.render(tasks)
@@ -496,11 +542,14 @@ This function should only be used to render with a Write node or DiskCache node.
     :param tasks: :class:`list`
 
 This function takes a list of tuples (or of other sequences, such as lists) of the form
-*(effect,firstFrame,lastFrame[,frameStep])*.
+*(effect,firstFrame,lastFrame[,frameStep[,renderScale]])*.
 The *frameStep* is optional in the tuple and if not set will default to the value of the
-**Frame Increment** parameter in the Write node.
-A task whose first item is not an :class:`Effect<NatronEngine.Effect>`, or whose frames are not numbers,
-raises :class:`TypeError`.
+**Frame Increment** parameter in the Write node. The *renderScale* is optional too, 1 by default (see
+above); an invalid one raises :class:`ValueError`, and then no task is rendered.
+A task whose first item is not an :class:`Effect<NatronEngine.Effect>`, or whose frames or render scale are not
+numbers, raises :class:`TypeError`.
+A task whose *effect* is not a Write or DiskCache node prints "Invalid write node", and then no task is
+rendered.
 
 This is an overloaded function. Same as :func:`render(effect,firstFrame,lastFrame,frameStep)<NatronEngine.App.render>`
 but all *tasks* will be rendered concurrently.
@@ -532,6 +581,31 @@ To change it, set the project's frame-range parameter: ``app.getProjectParam("fr
 Returns the *right bound* of the timeline, that is, the second member of the project's frame-range parameter.
 To change it, set the project's frame-range parameter: ``app.getProjectParam("frameRange").set(first, last)``.
 
+
+
+.. method:: App.upgradeAllNodes([group=None])
+
+    :param group: :class:`Group<NatronEngine.Group>`
+    :rtype: :class:`list` of :class:`NodeUpgradeReport<NatronEngine.NodeUpgradeReport>`
+
+    Upgrades each node of *group* (the project if it is None), and of the Groups inside it, whose plug-in has a
+    later major version installed, as :func:`Effect.upgradeToLatestVersion()<NatronEngine.Effect.upgradeToLatestVersion>`
+    does, and returns one report per such node, in the order of the nodes: the nodes that can't be upgraded (a
+    Read or Write node whose decoder or encoder has a later version, a multi-instance tracker of Natron 2.0) are
+    reported too, with the reason. PyPlugs are upgraded to the latest installed version of the PyPlug. The nodes
+    inside a PyPlug, which the PyPlug makes, are neither upgraded nor listed. The list is empty if every node has the
+    latest version. NatronRenderer's ``--upgrade-nodes`` option does the same on a project and saves it (see
+    :ref:`natronExec`).
+
+    It must be called from the main thread, and it can't be undone: it raises a :class:`RuntimeError` while an undo
+    group is open (:func:`App.beginUndoGroup()<NatronEngine.App.beginUndoGroup>`).
+
+    Example::
+
+        for report in app.upgradeAllNodes():
+            print(report.getDescription())
+
+    .. versionadded:: 2.6
 
 
 .. method:: App.timelineGetTime()
@@ -570,6 +644,14 @@ Example::
 Writes the given *message* to the Script Editor panel of Natron. This can be useful to
 inform the user of various information, warnings or errors.
 
+The *message* is shown as written, as the output of :func:`print()` is: its line breaks and spaces
+are kept, and text that looks like HTML, such as ``"<b>Done</b>"``, is not interpreted. Without a user
+interface (NatronRenderer), the *message* is written to the standard output.
+
+.. versionchanged:: 2.6
+   The *message* is shown as written. Before, a message that Qt took for rich text (one whose first
+   ``<`` opened an HTML tag) was shown as HTML.
+
 
 .. method:: App.saveProject(filename[, format=NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatNone])
 
@@ -592,10 +674,16 @@ inform the user of various information, warnings or errors.
     In GUI mode, when *filename* is empty and the project was never saved, the save dialog is shown:
     *format* is the default of its "File format" choice, and the user's choice is used.
 
+    A Python project (see :ref:`pythonProjects`) is saved only from the main thread: from another
+    thread (a render callback, a Python thread), nothing is saved and it returns *False*. The other
+    formats are saved from any thread; in GUI mode, from another thread, the save dialog is not shown:
+    a project that was never saved is saved only with a *filename*, else it returns *False*.
+
     This function returns *True* if it saved successfully, *False* otherwise.
 
     .. versionchanged:: 2.6
-       The *format* parameter. Projects are saved in the binary format by default.
+       The *format* parameter. Projects are saved in the binary format by default. In GUI mode, from
+       another thread, a project that was never saved is not saved without a *filename*.
 
 .. method:: App.saveProjectAs(filename[, format=NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatNone])
 
@@ -613,6 +701,7 @@ inform the user of various information, warnings or errors.
     To write a file that a text tool can read, use
     *NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatText*. Natron 2.5 and earlier cannot
     open the projects saved by Natron 2.6, in any format.
+    A Python project is saved only from the main thread, as in :meth:`saveProject<NatronEngine.App.saveProject>`.
 
     This function returns *True* if it saved successfully, *False* otherwise.
 
@@ -631,6 +720,7 @@ inform the user of various information, warnings or errors.
     another one, nothing is saved and it returns *False*.
     Project variables in *filename*, such as ``[Project]``, are expanded, as in
     :meth:`saveProject<NatronEngine.App.saveProject>`.
+    It is saved only from the main thread, as in :meth:`saveProject<NatronEngine.App.saveProject>`.
     It returns *True* if it saved successfully, *False* otherwise.
 
     The format, how to open such a file, and what it doesn't save are described in :ref:`pythonProjects`.
@@ -643,7 +733,8 @@ inform the user of various information, warnings or errors.
     :param format: :class:`ProjectFileFormatEnum<NatronEngine.Natron.ProjectFileFormatEnum>`
     :rtype: :class:`bool`
 
-    Same as :meth:`saveProjectCopy<NatronEngine.App.saveProjectCopy>`, kept for compatibility.
+    Same as :meth:`saveProjectCopy<NatronEngine.App.saveProjectCopy>`, kept for compatibility: a copy
+    as a Python project is saved only from the main thread.
 
     .. versionchanged:: 2.6
        The *format* parameter. Project variables in *filename*, such as ``[Project]``, are expanded.
@@ -663,6 +754,8 @@ inform the user of various information, warnings or errors.
     The file paths in the copy go through the ``[Project]`` of the copy, the folder it is saved in,
     which is the ``[Project]`` it has when it is opened: a file of the project that is not in that
     folder is saved by its full path, so that the copy finds the same files as the project.
+    A copy as a Python project is saved only from the main thread, as in
+    :meth:`saveProject<NatronEngine.App.saveProject>`.
     This function returns *True* if it saved successfully, *False* otherwise.
 
     .. versionadded:: 2.6
@@ -694,6 +787,53 @@ inform the user of various information, warnings or errors.
     :param format: :class:`ProjectFileFormatEnum<NatronEngine.Natron.ProjectFileFormatEnum>`
 
     Sets the format of the next saves of the project (see :meth:`getProjectFormat<NatronEngine.App.getProjectFormat>`).
+
+    .. versionadded:: 2.6
+
+.. method:: App.getProjectCreationTime()
+
+    :rtype: :class:`int`
+
+    Returns the time the project was created (a new project, when Natron starts or after
+    :meth:`resetProject<NatronEngine.App.resetProject>`), in milliseconds since
+    1970-01-01T00:00:00 UTC, which its saves keep. The keys of the cached images of the nodes
+    include it, so that two projects with the same nodes don't share images.
+
+    .. versionadded:: 2.6
+
+.. method:: App.setProjectCreationTime(msecsSinceEpoch[, cacheIDTag=0])
+
+    :param msecsSinceEpoch: :class:`int`
+    :param cacheIDTag: :class:`int`
+
+    Sets the creation time of the project, in milliseconds since 1970-01-01T00:00:00 UTC (see
+    :meth:`getProjectCreationTime<NatronEngine.App.getProjectCreationTime>`), and its cache ID tag,
+    a number from 0 to 2\ :sup:`32`-1 that the Natron process which created the project drew at
+    random, so that two projects created in the same millisecond by two processes don't share images
+    (0 when it is not given, as in a *.ntp* file saved by Natron 2.5). The keys of the cached images
+    of the nodes include both. A project saved as a Python script sets the saved ones with its other
+    settings, before it makes its nodes, as a *.ntp* file restores them, and ends with the keys of
+    the nodes (:meth:`Effect.setCacheKeys()<NatronEngine.Effect.setCacheKeys>`): reopening the
+    project then reuses the images that its nodes left in the disk and viewer caches. The cache IDs
+    of the nodes start with a prefix made from the creation time and the tag: a node made before it
+    is set keeps a cache ID with the old prefix, which the next load of the project replaces (a
+    Python project load replaces it at its end). Raises a RuntimeError if it is called from another
+    thread than the main thread.
+
+    .. versionadded:: 2.6
+
+.. method:: App.setProjectSettingsDigest(settingsDigest)
+
+    :param settingsDigest: :class:`int`
+
+    Sets the digest of the values of the project settings that the expressions of the nodes read
+    (such as the frame range), as the project was saved. The keys of the cached images of a node
+    don't include the project settings: a node that reads a setting that is not the saved one gets
+    a new parameters age, and new images, as a change of that setting gives it. A project saved as
+    a Python script calls it after the keys of its nodes
+    (:meth:`Effect.setCacheKeys()<NatronEngine.Effect.setCacheKeys>`), when a node reads a project
+    setting; a project written by hand doesn't need it. Raises a RuntimeError if it is called from
+    another thread than the main thread.
 
     .. versionadded:: 2.6
 
@@ -753,7 +893,10 @@ inform the user of various information, warnings or errors.
     In GUI mode, this will open a new window only if the current window has modifications.
     In background mode this will close the current project of this :class:`App<NatronEngine.App>`
     and open the project indicated by *filename* in it.
-    This function returns the :class:`App<NatronEngine.App>` object upon success, *None* otherwise.
+    This function returns the :class:`App<NatronEngine.App>` object upon success, *None* otherwise:
+    the object that Natron declared as *app1*, *app2*... for the project (a
+    :class:`GuiApp<NatronGui.GuiApp>` in the GUI), as
+    :func:`natron.getInstance()<NatronEngine.PyCoreApplication.getInstance>` returns.
 
     *missingPlugins* says what to do with the nodes of a *.ntp* project whose plug-in is missing
     or unsupported on this machine: fail (the load fails, and the error lists them), delete them,
@@ -815,7 +958,9 @@ inform the user of various information, warnings or errors.
 
     Creates a new :class:`App<NatronEngine.App>`. In GUI mode, this will open a new window.
     Upon success, the :class:`App<NatronEngine.App>` object is returned, otherwise *None*
-    is returned.
+    is returned: the object that Natron declared as *app2*, *app3*... for the new project (a
+    :class:`GuiApp<NatronGui.GuiApp>` in the GUI), as
+    :func:`natron.getInstance()<NatronEngine.PyCoreApplication.getInstance>` returns.
 
     It must be called from the main thread: in a render callback or a Python thread, it raises
     :class:`RuntimeError`.
@@ -934,12 +1079,18 @@ inform the user of various information, warnings or errors.
 
     Groups nest: only the outermost one makes an undo step. The group ends when the block ends, also when
     it raises an exception (the edits made until then are the undo step). The undo step is on the undo
-    stack of the node graph. In background mode (NatronRenderer), where there is no undo stack, it does
-    nothing.
+    stack of the node graph. A group that a callback makes during the user's edit in a node graph (the
+    *onInputChanged* callback of a node that the user connects, for example) is part of that edit's undo
+    step, on the undo stack of that graph (a Group's graph has its own): one undo undoes the edit, then the
+    group. A group made during an edit in a settings panel, the Curve Editor or the Dope Sheet is a step of
+    its own on the stack of the node graph, while the edit is on the stack of its panel. In background mode
+    (NatronRenderer), where there is no undo stack, it does nothing.
 
     Undoing restores, for each parameter, its values, keyframes, expressions and links as they were
     before the group, unless the parameter was changed after the group (e.g. in its settings panel, whose
-    undo stack is another one): it then keeps its value. Redo does the same the other way round.
+    undo stack is another one): it then keeps its value. Likewise for the connections: undoing restores
+    the inputs that the group connected or disconnected, unless one was changed after the group, and
+    keeps the other inputs of the node as they are. Redo does the same the other way round.
 
     Not recorded: the changes that a plug-in makes by itself in reaction to an edit (e.g. a Read node's
     format after its file name changes), which happen again or not when the edit is undone or redone;

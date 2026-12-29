@@ -16,13 +16,13 @@ Description
 
 Compute a key depending on hue value.
 
-Hue and saturation are computed from the the source RGB values. Depending on the hue value, the various adjustment values are computed, and then applied:
+Hue and saturation are computed from the red, green and blue channels of the source: the key is 0 unless R, G and B are all checked. Depending on the hue value, the various adjustment values are computed, and then applied:
 
 amount: the key for the given hue.
 
 sat_thrsh: if source saturation is below this value, the key is gradually decreased.
 
-The output alpha is 1 - key when Invert is checked (the default: amount=1 means alpha=0, which mattes a foreground from a bluescreen), and the key itself otherwise.
+The Output channel (alpha by default) receives 1 - key when Invert is checked (the default: amount=1 means alpha=0, which mattes a foreground from a bluescreen), and the key itself otherwise; the other channels are the source’s, and None outputs the source. With Output Alpha, the output is unpremultiplied: its colour is the source’s, and its alpha the key.
 
 Inputs
 ------
@@ -40,15 +40,22 @@ Controls
 
 .. cssclass:: longtable
 
-+-------------------------+------------+------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------+
-| Parameter / script name | Type       | Default                | Function                                                                                                                                          |
-+=========================+============+========================+===================================================================================================================================================+
-| Hue Curves / ``hue``    | Parametric | amount:   sat_thrsh:   | | Hue-dependent alpha lookup curves:                                                                                                              |
-|                         |            |                        | | amount: the key for the given hue (1-alpha when Invert is checked)                                                                              |
-|                         |            |                        | | sat_thrsh: if source saturation is below this value, the key is decreased progressively.                                                        |
-+-------------------------+------------+------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------+
-| Invert / ``invert``     | Boolean    | On                     | Output 1 - key in alpha (the default), which is useful for matting a foreground from a bluescreen. Unchecked, the output alpha is the key itself. |
-+-------------------------+------------+------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------+
++-------------------------+------------+------------------------+-------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Parameter / script name | Type       | Default                | Function                                                                                                                                              |
++=========================+============+========================+=======================================================================================================================================================+
+| Hue Curves / ``hue``    | Parametric | amount:   sat_thrsh:   | | Hue-dependent key lookup curves:                                                                                                                    |
+|                         |            |                        | | amount: the key for the given hue (1 - key in the Output channel when Invert is checked)                                                            |
+|                         |            |                        | | sat_thrsh: if source saturation is below this value, the key is decreased progressively.                                                            |
++-------------------------+------------+------------------------+-------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Output / ``output``     | Choice     | Alpha                  | | The channel that receives the key (1 - key when Invert is checked). The other channels are the source’s; with None, the output is the source.       |
+|                         |            |                        | | **None (none)**: The output is the source.                                                                                                          |
+|                         |            |                        | | **Red (red)**: The key goes to the red channel.                                                                                                     |
+|                         |            |                        | | **Green (green)**: The key goes to the green channel.                                                                                               |
+|                         |            |                        | | **Blue (blue)**: The key goes to the blue channel.                                                                                                  |
+|                         |            |                        | | **Alpha (alpha)**: The key goes to the alpha channel, and the output is unpremultiplied.                                                            |
++-------------------------+------------+------------------------+-------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Invert / ``invert``     | Boolean    | On                     | Output 1 - key (the default), so that the selected hues, such as those of a blue screen, become transparent. Unchecked, the output is the key itself. |
++-------------------------+------------+------------------------+-------------------------------------------------------------------------------------------------------------------------------------------------------+
 
 .. |pluginIcon| image:: net.sf.openfx.HueKeyer.png
    :width: 10.0%

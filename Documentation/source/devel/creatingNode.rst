@@ -166,7 +166,8 @@ dimension.
 
 Other properties keep the node out of the project (``CreateNodeArgsPropOutOfProject``: the node
 gets a script name and is returned by ``getChildren()``, but it is not shown in the node graph and
-not saved, which is useful for a temporary node that a script uses internally), or act on the
+not saved, which is useful for a temporary node that a script uses internally; the nodes that a
+script makes inside such a Group or PyPlug are out of the project too), or act on the
 user interface only, e.g. ``CreateNodeArgsPropSettingsOpened`` (open the settings panel) and
 ``CreateNodeArgsPropNodeInitialPosition`` (the position in the node graph). In background mode,
 set the position with :func:`setPosition()<NatronEngine.Effect.setPosition>` instead. A property

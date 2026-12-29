@@ -67,6 +67,7 @@
 
 #define kNatronTestPluginFrameRange "net.natron.test.FrameRange"
 #define kNatronTestPluginFrameRange30to40 "net.natron.test.FrameRange30to40"
+#define kNatronTestPluginFrameRangeFailed "net.natron.test.FrameRangeFailed"
 #define kNatronTestPluginInfinite "net.natron.test.AlphaGenerator"
 #define kNatronTestPluginMasked "net.natron.test.Masked"
 #define kNatronTestPluginTransition "net.natron.test.ComponentsTransition"
@@ -111,6 +112,22 @@ frameRange(const NodePtr& node)
     return range;
 }
 } // anonymous namespace
+
+// kOfxImageEffectActionGetTimeDomain may return kOfxStatFailed (ofxImageEffect.h, the action's return codes). The
+// effect then gets the default frame range of its context (a generator without inputs: infinite), not the values
+// that the caller's variables happened to hold, which the host cached and showed in the clips' frame ranges (#1913).
+TEST(OfxFrameRange, FailedTimeDomainGivesTheDefault)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginFrameRangeFailed }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kNatronTestPluginFrameRangeFailed);
+    ASSERT_TRUE( bool(node) );
+    EXPECT_EQ( std::make_pair(kInfiniteFirst, kInfiniteLast), frameRange(node) );
+    // the cached result, too
+    EXPECT_EQ( std::make_pair(kInfiniteFirst, kInfiniteLast), frameRange(node) );
+}
 
 TEST(OfxFrameRange, DefaultTimeDomainOfTheContext)
 {

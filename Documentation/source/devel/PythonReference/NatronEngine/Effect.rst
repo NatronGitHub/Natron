@@ -45,6 +45,7 @@ Functions
 - def :meth:`getParam<NatronEngine.Effect.getParam>` (name)
 - def :meth:`getParams<NatronEngine.Effect.getParams>` ()
 - def :meth:`getPluginID<NatronEngine.Effect.getPluginID>` ()
+- def :meth:`getPluginMajorVersion<NatronEngine.Effect.getPluginMajorVersion>` ()
 - def :meth:`getPosition<NatronEngine.Effect.getPosition>` ()
 - def :meth:`getPremult<NatronEngine.Effect.getPremult>` ()
 - def :meth:`getPixelAspectRatio<NatronEngine.Effect.getPixelAspectRatio>` ()
@@ -70,6 +71,8 @@ Functions
 - def :meth:`setPagesOrder<NatronEngine.Effect.setPagesOrder>` (pages)
 - def :meth:`setConvertedPyPlugInfo<NatronEngine.Effect.setConvertedPyPlugInfo>` (pluginID, version[, label=""[, grouping=""[, description=""[, iconFilePath=""]]]])
 - def :meth:`setSavedGroupPyPlug<NatronEngine.Effect.setSavedGroupPyPlug>` (pluginID, version, pythonModule)
+- def :meth:`setCacheKeys<NatronEngine.Effect.setCacheKeys>` (cacheID, knobsAge, valuesDigest)
+- def :meth:`upgradeToLatestVersion<NatronEngine.Effect.upgradeToLatestVersion>` ()
 
 .. _Effectdetails:
 
@@ -122,11 +125,16 @@ threads: in a render callback (*beforeFrameRender*, *afterFrameRender*...) or a 
 (:func:`GuiApp.selectNode()<NatronGui.GuiApp.selectNode>`, :func:`GuiApp.deselectNode()<NatronGui.GuiApp.deselectNode>`,
 :func:`GuiApp.setSelection()<NatronGui.GuiApp.setSelection>`,
 :func:`GuiApp.selectAllNodes()<NatronGui.GuiApp.selectAllNodes>` and
-:func:`GuiApp.clearSelection()<NatronGui.GuiApp.clearSelection>`). Reading the graph, and setting the values of
-parameters, work on any thread. Linking parameters, setting their expressions
-(:func:`Param.slaveTo()<NatronEngine.Param.slaveTo>`, :func:`Param.setAsAlias()<NatronEngine.Param.setAsAlias>`,
-*setExpression()*...) and changing the options of a choice parameter are not refused off the main thread, but they
-change what the renders read: call them from the main thread.
+:func:`GuiApp.clearSelection()<NatronGui.GuiApp.clearSelection>`), the functions that edit the items of a
+:ref:`Roto<roto.mainThread>` node or the tracks of a :doc:`Tracker`, and the functions that change the interpolation
+or the derivatives of a keyframe, or the color of a curve:
+:func:`AnimatedParam.setInterpolationAtTime()<NatronEngine.AnimatedParam.setInterpolationAtTime>`,
+:func:`AnimatedParam.setDerivativesAtTime()<NatronEngine.AnimatedParam.setDerivativesAtTime>` and
+:func:`ParametricParam.setCurveColor()<NatronEngine.ParametricParam.setCurveColor>`. Reading the graph, and setting
+the values of parameters, at a time too (*setValueAtTime()*), work on any thread. Linking parameters, setting their
+expressions (:func:`Param.slaveTo()<NatronEngine.Param.slaveTo>`,
+:func:`Param.setAsAlias()<NatronEngine.Param.setAsAlias>`, *setExpression()*...) and changing the options of a choice
+parameter are not refused off the main thread, but they change what the renders read: call them from the main thread.
 From a render callback, use the functions that queue the edit to the main thread:
 :func:`destroyLater()<NatronEngine.Effect.destroyLater>`,
 :func:`connectInputLater()<NatronEngine.Effect.connectInputLater>`,
@@ -142,11 +150,10 @@ outside a render callback, when no queued edit waits, each one is the function i
 and raises its errors; otherwise it is queued after the others. A queued edit is never part of an undo group
 (:func:`App.beginUndoGroup()<NatronEngine.App.beginUndoGroup>`), even one that the main thread has open when it makes
 the edit: a queued deletion destroys the node, as outside a group, and undoing the group does not undo the other
-queued edits, except on a node whose inputs the script also changed in the group: undo restores that node's inputs
-as they were before the group, which undoes the queued connections and disconnections of its inputs (redo makes
-them again). A callback that a queued edit runs (*onInputChanged*, or *beforeNodeRemoval* for a queued deletion) is
-not in that group either, but it can make its own undo step with an undo group of its own, as when no undo group is
-open: a node that it destroys in that group is kept so that undo can restore it. Its step comes after the one of the
+queued edits, also on a node whose other inputs the script changed in the group. A callback that a queued edit
+runs (*onInputChanged*, or *beforeNodeRemoval* for a queued deletion) is not in that group either, but it can make
+its own undo step with an undo group of its own, as when no undo group is open: a node that it destroys in that
+group is kept so that undo can restore it. Its step comes after the one of the
 script's group, when that group ends: undo reverts the callback's edits first, then the script's. Undoing both gives
 back the state before the script's group, and redoing both the state after it, also for what both changed, in
 either order (e.g. a parameter that both set, a node that one created and the other destroyed, also inside a
@@ -557,8 +564,10 @@ thread.
     Returns the group that contains this node: the group node (an :class:`Effect<NatronEngine.Effect>`)
     for a node inside a group or a PyPlug, or the :class:`App<NatronEngine.App>` for a node at the top level
     of the project. It can be passed as the *group* of :func:`App.createNode()<NatronEngine.App.createNode>`
-    to create a node next to this one. In the GUI, the App is an :class:`App<NatronEngine.App>`, not a
-    :class:`GuiApp<NatronGui.GuiApp>`: use ``natron.getGuiInstance()`` for the GUI functions.
+    to create a node next to this one. The App is the object that Natron declared as *app1*,
+    *app2*... for the project (see
+    :func:`natron.getInstance()<NatronEngine.PyCoreApplication.getInstance>`): in the GUI, it is
+    a :class:`GuiApp<NatronGui.GuiApp>`.
 
     .. versionadded:: 2.6
 
@@ -646,6 +655,73 @@ Returns all the :class:`Param<NatronEngine.Param>` of this Effect as a sequence.
 
 
 Returns the ID of the plug-in that this node instantiate.
+
+
+.. method:: Effect.getPluginMajorVersion()
+
+    :rtype: :class:`int`
+
+    Returns the major version of the plug-in of this node: the version that the node was created with, which a
+    project keeps when it is saved and loaded again, even when a later major version of the plug-in is installed
+    (a plug-in changes its major version when its renders or its parameters are no longer compatible with the
+    previous one). For a Read or Write node, it is the version of the Read or Write node, not that of its decoder
+    or encoder. :func:`natron.getPluginMajorVersions()<NatronEngine.PyCoreApplication.getPluginMajorVersions>`
+    gives the installed major versions (it leaves out the deprecated ones, so it may lack this node's own version),
+    and :func:`upgradeToLatestVersion()<NatronEngine.Effect.upgradeToLatestVersion>` upgrades the node to the
+    latest one.
+
+    .. versionadded:: 2.6
+
+
+.. method:: Effect.upgradeToLatestVersion()
+
+    :rtype: :class:`NodeUpgradeReport<NatronEngine.NodeUpgradeReport>`
+
+    Replaces this node with a node of the latest installed major version of its plug-in, and returns what it did.
+    The new node gets the script name, label, position, colour and inputs of this node (the inputs by their labels,
+    else by their numbers), and the outputs of this node are connected to it. It gets the values, animation,
+    expressions and links of the parameters that both versions have, with the same type and the same number of
+    dimensions, and that this node didn't have at their defaults, and the user parameters of this node; its other
+    parameters have the defaults of the new version (the report lists those whose defaults changed). The links and
+    the expressions of the other nodes that read the parameters of this node read those of the new node. This node
+    is then deleted: this Effect refers to a deleted node, and
+    :func:`NodeUpgradeReport.getNode()<NatronEngine.NodeUpgradeReport.getNode>` returns the new one.
+
+    A PyPlug node is upgraded to the latest installed version of the PyPlug: the script of that version makes the
+    new node and the nodes inside it, with the values of that version. The new node gets the values, expressions
+    and links of the user parameters of this node that it has, with the same type and number of dimensions, and
+    those of the parameters that Natron makes for every node, such as Disable, except those that are as the old
+    version made them: these keep what the new version makes, as a parameter left at its default gets the new
+    default (the report lists those that changed). To tell them apart, Natron compares this node with a new node of
+    its version, if that version is still installed (its script runs once more, on a node out of the project); if
+    it isn't, or if that node can't be made (the report says so), a parameter at its default keeps the new version's
+    default, a parameter that the script of the old version set to another value (an alias, for example) keeps its
+    value, and an expression or a link that the script of the new version sets is kept, the old one being listed in
+    the report. A link to a parameter of this node, or of a node inside it, links to the parameter of the same name
+    of the new node, or of its node of the same name. The values set inside this node are not copied. Then, if the
+    module of the new version defines ``upgradeInstance(app, group, fromVersion, old)`` (usually in its Ext file,
+    whose functions the PyPlug imports), it is called with the new node as *group*, the major version of this node
+    as *fromVersion*, and this node, which can still be read, as *old*, so that it can carry over a parameter that
+    the new version renamed or changed (see :ref:`pyplugWriting-update`). While it runs, the new node has a
+    temporary name, and *old* still has its name; the new node gets that name afterwards.
+    An error in it is in the report.
+
+    Nothing changes if the node already has the latest major version, or if it can't be upgraded:
+    a node inside a PyPlug or inside a node whose graph can't be edited
+    (they are made by it), a Read or Write node (choose its decoder or encoder again in its Decoder or Encoder menu
+    to get the latest version), a multi-instance tracker of Natron 2.0, or a node whose latest version isn't
+    installed or can't be used on this computer. The report says why.
+
+    It must be called from the main thread, and it can't be undone: it raises a :class:`RuntimeError` while an undo
+    group is open (:func:`App.beginUndoGroup()<NatronEngine.App.beginUndoGroup>`).
+
+    Example::
+
+        report = app.Transform1.upgradeToLatestVersion()
+        print(report.getDescription())
+        transform = report.getNode()
+
+    .. versionadded:: 2.6
 
 
 
@@ -973,3 +1049,38 @@ called from another thread than the main thread.
 .. versionadded:: 2.6
 
 
+.. method:: Effect.setCacheKeys(cacheID, knobsAge, valuesDigest)
+
+    :param cacheID: :class:`str`
+    :param knobsAge: :class:`int`
+    :param valuesDigest: :class:`int`
+
+Gives the node the keys of its images in the caches that a project saved: its cache ID (a prefix
+made from the creation time and the cache ID tag of the project, then the script name that the node
+first had, by its path, e.g. ``18c3e5f02a1-9f3b2c1d/Group1.Blur1``) and the age of its
+parameters (a number that changes when a parameter changes, from 0 to 2\ :sup:`64`-1), with the
+digest of the values, the expressions and the links that the node had then (a number from 0 to
+2\ :sup:`64`-1, which only Natron computes). The images that the node rendered in an earlier session, which the disk and viewer
+caches keep, are found again when the node and the nodes upstream have the saved keys and the
+project has its saved creation time and cache ID tag
+(:meth:`App.setProjectCreationTime()<NatronEngine.App.setProjectCreationTime>`). The node gets
+the age only if it has the values of the digest: a node whose values differ, e.g. in a script
+edited by hand, keeps its own age, and doesn't get the images of the other values. The node keeps
+its cache ID if another node of this process has *cacheID*, e.g. when the same project is opened
+twice, or if *cacheID* doesn't start with the cache-ID prefix of the project, made from its
+creation time and its cache ID tag: a cache ID of another project, or one saved by Natron 2.5.
+
+A project saved as a Python script calls it for each node once all the nodes are made and set, as
+a *.ntp* file restores the keys. When a project script calls it while the project loads, the load
+gives the nodes these keys at its end, all the cache IDs at once (a node made as ``Group1`` and
+renamed doesn't keep another node from getting the saved ``Group1``), after the decoders of the
+Reads and the encoders of the Writes have read their files, which may change their parameters.
+A node that reads a parameter of a node that gets a new age, by an expression or a link, gets a
+new age too, as a change of that parameter gives it in a session, and so do the nodes that read
+its parameters, and so on. Called at another time, e.g. by a script that runs the ``createProject()`` function of a saved
+project into the current one, it gives the keys to that node only, at once: a node whose saved cache ID
+another node still has keeps its own. A parameter change after that gives the node a new age, as
+in any project. Raises a RuntimeError if the node was deleted or if it is called from another
+thread than the main thread.
+
+.. versionadded:: 2.6

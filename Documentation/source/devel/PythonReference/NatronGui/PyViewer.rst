@@ -105,6 +105,14 @@ While the viewer node is deleted but kept for undo, the functions of its PyViewe
 destroyed (freed, see :func:`Effect.destroy()<NatronEngine.Effect.destroy>`), they raise :class:`RuntimeError`
 ("The node was destroyed").
 
+A PyViewer drives the user interface, which only the main thread may use: the functions that change the viewer
+(the setters, :func:`seek()<NatronGui.PyViewer.seek>`, the playback functions,
+:func:`redraw()<NatronGui.PyViewer.redraw>`, :func:`renderCurrentFrame()<NatronGui.PyViewer.renderCurrentFrame>`
+and :func:`fit()<NatronGui.PyViewer.fit>`), :func:`getPixel()<NatronGui.PyViewer.getPixel>` and
+:func:`getImage()<NatronGui.PyViewer.getImage>` raise :class:`RuntimeError` when not called from the main thread,
+e.g. from a callback that runs in a render thread. The getters don't check the thread, but read the user interface
+too: call them from the main thread as well.
+
 
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -150,8 +158,9 @@ provided for convenience as sometimes the viewer might need refreshing for OpenG
 
     :param useCache: :class:`bool`
 
-Renders the current frame on the timeline. If *useCache* is False, the cache will not be used
-and the frame will be completely re-rendered.
+    Renders the current frame on the timeline. If *useCache* is False, the cache will not be used
+    and the frame will be completely re-rendered. A viewer in a tab behind another tab
+    of its pane doesn't render its current frame, and keeps its last image.
 
 
 .. method:: PyViewer.setFrameRange(firstFrame,lastFrame)

@@ -445,11 +445,29 @@ upstream of a GPU action is in :ref:`maint-lock-order`.
 **Without a context.** A plug-in that needs OpenGL and gets no context in its
 action (all are used by other frames, and the render can't wait) fails for that
 render only, and so do the nodes downstream, without a persistent message
-(``OpenGLFrameLease::neededRenderGotNoContext()``). A plug-in that can also
+(``OpenGLFrameLease::neededRenderGotNoContext()``). Only the renders that its
+render is nested in on the frame's thread are downstream of it
+(``OpenGLFrameLease::NodeRenderScope``, one per ``renderRoI``): the other
+renders of the frame, such as another input of a node downstream, still post
+their own errors. A plug-in that can also
 render on the CPU (OpenGL "true", or "needed" with
 ``kOfxImageEffectPropCPURenderSupported`` set to "true" by the plug-in)
 renders that frame on the CPU. The persistent error is for
 OpenGL disabled or unavailable.
+
+**Messages with a context.** A message or a question that a plug-in posts
+with the message suite while its thread has an OpenGL context (in an OpenGL
+render action, in ``kOfxActionOpenGLContextAttached`` or
+``kOfxActionOpenGLContextDetached``, or in a render nested in a fetch of a
+suspended OpenGL render, which reserves its context) is written to the
+error log, as from any render thread, and never shown in a dialog, whether it is
+posted on the instance or on the host (a NULL handle):
+``OpenGLFrameLease::messageMustBeLogged()``, used by ``Node::message()``,
+``Node::question()`` and ``OfxHost::vmessage()``. On the main thread, a modal
+dialog would run the event loop with the context held, which could wait for the
+render locks of a frame that waits for that context, detach another instance
+while a detach holds the pool's lock, or make a viewer's context current in the
+middle of the action.
 
 **Only the frame's thread renders with OpenGL**, so the result
 doesn't depend on the threads, and a context is never current on two threads.
@@ -553,19 +571,22 @@ with one mechanism for all of them:
   ``createNodeInternal()``); the error log says so, and a placeholder made for
   such a node gives the reason. A project that loads, and a PyPlug's
   ``createInstance()``, keep their nodes of that plug-in, and NatronRenderer
-  loads such a project. A node of a plug-in that can't render on the CPU never
-  renders on the CPU: when none of the GPU APIs it supports can render in this
-  build, or none can render the frame, its render fails with a persistent
-  message. A node out of the project (the documentation's) is made all the
-  same. A new node gets an offered version of the plug-in, if one exists, and
-  the Read and Write nodes only use the offered readers and writers of a
-  format (``AppManager::getPluginBinary()``,
+  loads such a project. Such a node is disabled (``Node::isPluginUnavailable()``),
+  as a placeholder is: it passes its input through, and its persistent message
+  says why from the load on; it is enabled again when a re-probe offers the
+  plug-in (``Node::refreshPluginAvailability()``), unless its Disable parameter
+  is checked. A node of a plug-in that can't render on the CPU never renders on
+  the CPU: when none of the GPU APIs it supports can render the frame, its
+  render fails with a persistent message. A node out of the project (the
+  documentation's) is made all the same. A new node gets an offered version of
+  the plug-in, if one exists, and the Read and Write nodes only use the offered
+  readers and writers of a format (``AppManager::getPluginBinary()``,
   ``AppManager::getReaderPluginIDForFileType()``). A re-probe of an API
   (``AppManager::reprobeGPUApi()``) applies the rule again with the new host
   properties (``AppManager::refreshOfferedPlugins()``): the error log names
   each plug-in that is now offered or no longer, and the plug-in menus are
   made again (``GuiApplicationManager::onOfferedPluginsChanged()``). The nodes
-  of a plug-in that is no longer offered stay.
+  of a plug-in that is no longer offered stay, disabled.
 - **The buffer APIs** (OpenCL, Metal, CUDA: ``GPUBufferBackend``). A frame tree
   uses one device per API, chosen round-robin among the enabled devices, and
   takes a queue (or stream) from that device's unbounded pool only for its GPU
@@ -584,6 +605,41 @@ with one mechanism for all of them:
   multi-thread suite, where ``SpawnedThreadEffect_RAII`` opens the session's
   scope), and copies the render window back after the action. Images between
   nodes, and between APIs, are in RAM, and a GPU render isn't cached.
+  HostSupport's ``Device`` of each device keeps the device memory of the
+  finished sessions for the next ones (its buffer pool, at most 512 MiB and
+  64 idle buffers per ``Device`` by default, ``Hooks::bufferPoolBytes``; for
+  CUDA, the release threshold of the ``Device``'s memory pool). On Apple
+  silicon, on integrated GPUs and on a CPU OpenCL device, that memory is
+  system RAM, outside the RAM cache's limit. It stays held until
+  ``Device::trimBufferPool()`` or the ``Device``'s destruction.
+  ``GPUApiBackend::trimBufferPools()`` trims every ``Device`` of the API; a
+  render that runs during a trim gives its buffers back to the pool when it
+  ends, after the trim. Natron trims:
+
+  - on **Clear all caches** (``AppManager::clearAllCaches()``), before
+    ``clearCaches()`` drops the OpenCL and Metal ``Device`` objects from the
+    backend: one that a queue still uses goes, with what its renders give
+    back, when its last queue is given back. CUDA keeps its ``Device``
+    objects, so a CUDA render that ends after the trim fills its pool again;
+  - when the API's **<API> Rendering** setting changes in the Preferences
+    (``Settings::onKnobValueChanged()``). When the API no longer renders,
+    ``GPUApiBackend::dropDevices()`` also drops its ``Device`` objects, CUDA's
+    included, so the memory of the renders still running goes when they end;
+  - when one of the API's device checkboxes changes;
+  - when the system is short of memory (the memory pressure monitor, which
+    also trims the node cache, ``AppManagerPrivate::startMemoryPressureMonitor()``);
+  - after a render that ran out of GPU memory (``kOfxStatGPUOutOfMemory``,
+    ``kOfxStatErrMemory``: ``GPURenderSession::setOutOfMemory()``),
+    once its session has given its buffers back, on the device of its queue
+    (``GPUQueueLease::trimBufferPool()``), so that the next renders, the
+    plug-in's own allocations included, get that memory. The render itself
+    goes on without the API, as for the other failures;
+  - when a device fails: each queue that can't be created
+    (``GPUApiBackend::queueFailed()``, as memory may be short), and a device
+    disabled for the session after a sticky error (``deviceFailed()``).
+
+  The switches of a node, a plug-in or the project don't trim: the device
+  still renders the other nodes, which reuse that memory.
 - **Only the frame's thread renders on a GPU**, with the whole render window
   in one action, as for OpenGL above.
 - **Logging.** HostSupport's messages: errors and warnings in the error log,
@@ -626,9 +682,10 @@ unless ``NATRON_OPENCL_ALLOW_CPU_DEVICE=1`` is set before Natron starts. Each
 device gets one OpenCL context, created on first use. A plug-in gets OpenCL
 buffers, or OpenCL Images if it supports only those. Natron provides the
 OpenCL program suite: the programs are built for the device of the render
-of the calling thread, and their binaries are kept in the per-user cache
-location (``OpenCL``, private to the user), which **Clear all caches**
-empties.
+of the calling thread, and their binaries are kept in the ``OpenCL`` folder
+of the disk caches (the per-user cache location by default, or the folder
+of ``--cache-dir``, ``NATRON_DISK_CACHE_PATH`` or the *Disk cache path*
+preference), private to the user, which **Clear all caches** empties.
 
 **CUDA** (``Engine/GPURenderCUDA.cpp``, openfx HostSupport's CUDA component;
 Linux and Windows only, nothing CUDA is built on macOS). The CUDA driver
@@ -649,9 +706,12 @@ example ``CUDA_ERROR_ILLEGAL_ADDRESS`` from a plug-in's kernel) breaks the
 device's context for the whole process. ``deviceFailed()`` then disables the
 device for the session (``disableDevice()``, with a warning). The render that
 got it renders again without CUDA, and the next frames use the other enabled
-devices. HostSupport frees each session's device memory with ``cuMemFree``,
-which waits for the device's other streams, so frames rendered in parallel on
-one GPU wait for each other at the end of each CUDA node. The tests use a fake
+devices. When the plug-in supports streams and the driver has the
+stream-ordered allocator, a session's device memory is allocated and freed on
+its stream, from the ``Device``'s memory pool. Otherwise HostSupport frees it
+with ``cuMemFree``, which waits for the device's other streams, so frames
+rendered in parallel on one GPU wait for each other at the end of each CUDA
+node. The tests use a fake
 CUDA driver (``Tests/FakeCUDA``), a library that both the ``Tests`` binary
 (through ``setCUDAProcAddressForTests()`` and
 ``AppManager::reprobeGPUApi()``) and the test plug-in load, so they run on any
@@ -750,8 +810,8 @@ Suppose the Viewer needs the visible region of a Blur node at frame 10.
    Edges), which the receiving plug-in may apply instead of its own. When the
    receiver repeats the source's edges (a folded Extend Edges, or a folded value
    of 0 and the receiver's transform action reports an edge value that isn't
-   Black Outside, or fails for a receiver that only applies transforms), the
-   request pass (``transformInputRois``) clamps its region of interest, mapped
+   Black Outside, or fails for a receiver that only applies transforms),
+   ``transformInputRois`` clamps its region of interest, mapped
    by the inverse of the folded matrix, into the source's RoD
    (``clampRoIToSourceEdges``). On each side of each axis where the region's
    near end is before the RoD's edge plus a strip 2 source pixels thick
@@ -779,7 +839,10 @@ Suppose the Viewer needs the visible region of a Blur node at frame 10.
    instead of none, but can still differ from a whole-frame render, because
    its own clamp moved the region to the edge of the folded node's RoD; a
    plug-in that leaves the clamp to the host doesn't have that problem.
-   Without a request pass, the receiver gets the folded source's whole RoD.
+   ``transformInputRois`` runs in the request pass (``getInputsRoIsFunctor``)
+   and in a render without one (``renderInputImagesForRoI``): either way, the
+   folded input's region goes to the source of the fold, where it is merged
+   with the region of any other input that reads that source directly.
    Then the RoI is computed: if the effect supports tiles, the requested RoI is
    clipped to the image bounds; otherwise the RoI becomes the full image bounds.
 
@@ -857,8 +920,12 @@ Suppose the Viewer needs the visible region of a Blur node at frame 10.
     only changed under ``imagesBeingRenderedMutex``, and no thread waits for an
     image's ``ImageBeingRendered::lock`` while holding that mutex.
 
-    A render that stalls with the CPU idle may be related (see
-    :ref:`maint-issue-triage`).
+    A render that stops with the CPU idle is waiting, not busy: this wait,
+    a cache entry and the scheduler's condition variables are the places to
+    check, against the lock order of :ref:`maint-threading`. The *Render
+    soak* workflow (``render_soak.yml``, see :doc:`github-builds`) renders for
+    hours and saves the backtraces of all the threads of a render that stops
+    making progress, and :ref:`maint-debugging` lists the other tools.
 
     **Render locks.** The render action of an Unsafe or Instance-safe effect
     runs under its node's render lock, and that of an Unsafe plug-in also under

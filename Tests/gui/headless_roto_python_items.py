@@ -7,10 +7,11 @@
   (RotoContext::refreshRotoPaintTree(), issue #2390).
 - "Pressure alters opacity" makes a hard brush (hardness 1) lighter where the pressure is low, as it does a soft
   one (issue #2391).
-- Roto.createStroke() of a Sharpen stroke, which RotoPaint can't render yet (#1909), raises NotImplementedError
-  instead of aborting (issue #2392).
+- Roto.createStroke() makes a Sharpen stroke, with its Brush effect (the size of the blur of its unsharp mask, #1909);
+  before RotoPaint could render one, it raised NotImplementedError instead of aborting (issue #2392).
 
-Skipped when openfx-misc's Roto, Merge and Constant, or openfx-io's WriteOIIO, are not installed, or without OCIO.
+Skipped when openfx-misc's Roto, Merge, Constant and SharpenCImg, or openfx-io's WriteOIIO, are not installed, or
+without OCIO.
 """
 import os
 import tempfile
@@ -20,7 +21,7 @@ import natronheadless
 from natronheadless import check
 
 PLUGINS = ("net.sf.openfx.RotoPlugin", "net.sf.openfx.MergePlugin", "net.sf.openfx.ConstantPlugin",
-           "fr.inria.openfx.WriteOIIO")
+           "net.sf.cimg.CImgSharpen", "fr.inria.openfx.WriteOIIO")
 STROKE = NatronEngine.Natron.RotoStrokeType
 BG = (0.1, 0.2, 0.3)
 FRAME = 1
@@ -111,13 +112,11 @@ def check_pressure_opacity(app, outdir):
 
 
 def check_sharpen(app):
-    """createStroke(Sharpen) raises NotImplementedError."""
+    """createStroke(Sharpen) makes a Sharpen stroke, with a Brush effect."""
     roto = app.createNode("fr.inria.built-in.RotoPaint").getRotoContext()
-    try:
-        roto.createStroke(STROKE.eRotoStrokeTypeSharpen)
-    except NotImplementedError:
-        return
-    raise AssertionError("createStroke(Sharpen) did not raise NotImplementedError")
+    stroke = roto.createStroke(STROKE.eRotoStrokeTypeSharpen)
+    check(stroke is not None, "createStroke(Sharpen) made no stroke")
+    check(stroke.getParam("brushEffect") is not None, "the Sharpen stroke has no Brush effect")
 
 
 def main(app):

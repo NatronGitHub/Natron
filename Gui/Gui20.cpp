@@ -31,20 +31,28 @@
 #include <cstdlib> // atoi
 #include <map>
 #include <vector>
+#include <iostream>
 #include <list>
+#include <optional>
 #include <utility>
 #include <stdexcept>
 
+#include <QDateTime>
 #include <QThread>
 #include <QTextStream>
 #include <QSettings>
 #include <QFile>
 #include <QDir>
 #include <QFileInfo>
+#include <QRegularExpression>
+#include <QTemporaryDir>
 
 #include <QAction>
 #include <QApplication>
 #include <QHBoxLayout>
+#include <QMenu>
+#include <QToolBar>
+#include <QToolButton>
 
 #include "Engine/CLArgs.h"
 #include "Engine/CreateNodeArgs.h"
@@ -71,7 +79,7 @@
 #include "Gui/ProjectGui.h"
 #include "Gui/PropertiesBinWrapper.h"
 #include "Gui/SequenceFileDialog.h"
-#include "Gui/SpinBox.h" // KnobSpinBox::endKeptEdits()
+#include "Gui/SpinBox.h" // KnobSpinBox::endKeptEditsOfProject()
 #include "Gui/Splitter.h"
 #include "Gui/TabWidget.h"
 #include "Gui/ToolButton.h"
@@ -158,6 +166,7 @@ class SaveWaitCursor
 public:
     SaveWaitCursor()
     {
+        assert( QThread::currentThread() == qApp->thread() );
         QApplication::setOverrideCursor(Qt::WaitCursor);
     }
 
@@ -185,15 +194,27 @@ withProjectFileExtension(const QString& fileName,
     return fileName.left(fileName.size() - suffix.size()) + wanted;
 }
 
-// fileName first in the recent files menus
+// fileName first in the recent files menus. From another thread (App.saveProject() in a render callback), later on the
+// main thread, which has the menus.
 void
 updateRecentFiles(const QString & filename)
 {
+    if ( QThread::currentThread() != qApp->thread() ) {
+        QMetaObject::invokeMethod(qApp, [filename]() { updateRecentFiles(filename); }, Qt::QueuedConnection);
+
+        return;
+    }
     QSettings settings;
     QStringList recentFiles = settings.value( QString::fromUtf8("recentFileList") ).toStringList();
+    // one entry per file, whatever the spelling of its path (isSameRecentFile())
+    const QString file = QDir::cleanPath(filename);
 
-    recentFiles.removeAll(filename);
-    recentFiles.prepend(filename);
+    for (int i = recentFiles.size() - 1; i >= 0; --i) {
+        if ( isSameRecentFile(recentFiles[i], file) ) {
+            recentFiles.removeAt(i);
+        }
+    }
+    recentFiles.prepend(file);
     while (recentFiles.size() > NATRON_MAX_RECENT_FILES) {
         recentFiles.removeLast();
     }
@@ -208,6 +229,13 @@ void
 Gui::reloadStylesheet()
 {
     Gui::loadStyleSheet();
+    // the icons of the plug-in groups and plug-ins (the toolbar on the left, its menus): those made of light greys are
+    // dark greys in a light theme (GuiApplicationManager::adjustIconToAppearance())
+    const bool light = appPTR->getCurrentSettings()->isLightAppearance();
+    if (light != _imp->_lightToolButtonIcons) {
+        _imp->_lightToolButtonIcons = light;
+        refreshToolButtonIcons();
+    }
 
     if (_imp->_scriptEditor) {
         _imp->_scriptEditor->reloadHighlighter();
@@ -230,10 +258,54 @@ to_qcolor(double r,
     return QColor( Color::floatToInt<256>(r), Color::floatToInt<256>(g), Color::floatToInt<256>(b) );
 }
 
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// The stylesheet of a light theme: its images made of light greys (tab close buttons, group boxes, tree view
+// branches...), drawn for dark backgrounds, replaced by copies in dark greys (adjustIconToAppearance()), written once to
+// a temporary folder that lives as long as the application
+QString
+lightThemeImages(const QString& styleSheet)
+{
+    static QTemporaryDir dir( QDir::tempPath() + QString::fromUtf8("/NatronLightTheme-XXXXXX") );
+    static std::map<QString, QString> copies; // resource -> copy, or the resource itself if it stays
+    if ( !dir.isValid() ) {
+        return styleSheet;
+    }
+    QString result = styleSheet;
+    const QRegularExpression urlRe( QString::fromUtf8("url\\((:/Resources/Images/[^)]+\\.png)\\)") );
+    QRegularExpressionMatchIterator it = urlRe.globalMatch(styleSheet);
+    while ( it.hasNext() ) {
+        const QString resource = it.next().captured(1);
+        std::map<QString, QString>::iterator found = copies.find(resource);
+        if ( found == copies.end() ) {
+            QString copy = resource;
+            QPixmap pix(resource);
+            const QImage before = pix.toImage();
+            GuiApplicationManager::adjustIconToAppearance(&pix);
+            if ( pix.toImage() != before ) {
+                const QString path = dir.filePath( QFileInfo(resource).fileName() );
+                if ( pix.save(path, "PNG") ) {
+                    copy = path;
+                }
+            }
+            found = copies.insert( std::make_pair(resource, copy) ).first;
+        }
+        if (found->second != resource) {
+            // quoted: the temporary folder's path may have spaces
+            result.replace( QString::fromUtf8("url(") + resource + QLatin1Char(')'), QString::fromUtf8("url(\"") + found->second + QString::fromUtf8("\")") );
+        }
+    }
+
+    return result;
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
 void
 Gui::loadStyleSheet()
 {
     SettingsPtr settings = appPTR->getCurrentSettings();
+    const bool light = settings->isLightAppearance();
     QColor selCol, sunkCol, baseCol, raisedCol, txtCol, intCol, kfCol, disCol, eCol, altCol, lightSelCol;
 
     //settings->
@@ -342,7 +414,7 @@ Gui::loadStyleSheet()
 #ifdef DEBUG
         boost_adaptbx::floating_point::exception_trapping trap(0);
 #endif
-        const QString styleSheet = content
+        QString styleSheet = content
                                    .arg( qcolor_to_qstring(selCol) ) // %1: selection-color
                                    .arg( qcolor_to_qstring(baseCol) ) // %2: medium background
                                    .arg( qcolor_to_qstring(raisedCol) ) // %3: soft background
@@ -350,11 +422,30 @@ Gui::loadStyleSheet()
                                    .arg( qcolor_to_qstring(txtCol) ) // %5: text colour
                                    .arg( qcolor_to_qstring(intCol) ) // %6: interpolated value color
                                    .arg( qcolor_to_qstring(kfCol) ) // %7: keyframe value color
-                                   .arg( qcolor_to_qstring(disCol) ) // %8: disabled editable text
+                                   .arg( qcolor_to_qstring(disCol) ) // %8: the text of a selection
                                    .arg( qcolor_to_qstring(eCol) ) // %9: expression background color
                                    .arg( qcolor_to_qstring(altCol) ) // %10 = altered text color
-                                   .arg( qcolor_to_qstring(lightSelCol) ); // %11 = mouse over selection color
+                                   .arg( qcolor_to_qstring(lightSelCol) ) // %11 = mouse over selection color
+                                   // the colours farthest from the background and from the text: black and white,
+                                   // the other way round in a light theme
+                                   .replace( QString::fromUtf8("@extremeBackground@"), QString::fromUtf8(light ? "white" : "black") )
+                                   .replace( QString::fromUtf8("@extremeText@"), QString::fromUtf8(light ? "black" : "white") )
+                                   // black is the colour of the text in a light theme: grey there
+                                   .replace( QString::fromUtf8("@disabledText@"), QString::fromUtf8(light ? "rgb(128,128,128)" : "rgb(0,0,0)") );
+        if (light) {
+            styleSheet = lightThemeImages(styleSheet);
+        }
         if ( styleSheet != qApp->styleSheet() ) {
+            // Qt applies a changed application stylesheet (QStyleSheetStyle::repolish(QApplication*)) by
+            // polishing each widget once for itself and once more for each widget that contains it: the 6000
+            // widgets of the Preferences window, nested up to 20 deep, were polished 6 times each on average,
+            // which took seconds. Removing the stylesheet, then setting the new one, goes twice through
+            // QApplication::setStyle(), which polishes each widget once, and a few times more the widgets inside
+            // a widget with a stylesheet of its own: about 2.5 times per widget on average. Nothing is painted in
+            // between.
+            if ( !qApp->styleSheet().isEmpty() ) {
+                qApp->setStyleSheet( QString() );
+            }
             qApp->setStyleSheet(styleSheet);
         }
     } else {
@@ -915,6 +1006,68 @@ Gui::rebuildPluginsToolButtons()
     addToolButttonsToToolBar();
 }
 
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// the icons of the button of a plug-in or plug-in group, in the toolbar and in the menus
+void
+getToolButtonIcons(const PluginGroupNodePtr & plugin,
+                   QIcon* toolButtonIcon,
+                   QIcon* menuIcon)
+{
+    *toolButtonIcon = *menuIcon = QIcon();
+    if ( !plugin->getIconPath().isEmpty() && QFile::exists( plugin->getIconPath() ) ) {
+        QPixmap pix( plugin->getIconPath() );
+        GuiApplicationManager::adjustIconToAppearance(&pix);
+        int menuSize = TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE);
+        int toolButtonSize = !plugin->hasParent() ? TO_DPIX(NATRON_TOOL_BUTTON_ICON_SIZE) : TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE);
+        QPixmap menuPix = pix, toolbuttonPix = pix;
+        if ( (std::max( menuPix.width(), menuPix.height() ) != menuSize) && !menuPix.isNull() ) {
+            menuPix = menuPix.scaled(menuSize, menuSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        }
+        if ( (std::max( toolbuttonPix.width(), toolbuttonPix.height() ) != toolButtonSize) && !toolbuttonPix.isNull() ) {
+            toolbuttonPix = toolbuttonPix.scaled(toolButtonSize, toolButtonSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        }
+        menuIcon->addPixmap(menuPix);
+        toolButtonIcon->addPixmap(toolbuttonPix);
+    } else {
+        //add the default group icon only if it has no parent
+        if ( !plugin->hasParent() ) {
+            QPixmap toolbuttonPix, menuPix;
+            getPixmapForGrouping( &toolbuttonPix, TO_DPIX(NATRON_TOOL_BUTTON_ICON_SIZE), plugin->getLabel() );
+            toolButtonIcon->addPixmap(toolbuttonPix);
+            getPixmapForGrouping( &menuPix, TO_DPIX(NATRON_TOOL_BUTTON_ICON_SIZE), plugin->getLabel() );
+            menuIcon->addPixmap(menuPix);
+        }
+    }
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+void
+Gui::refreshToolButtonIcons()
+{
+    const QList<QToolButton*> toolbarButtons = _imp->_toolBox ? _imp->_toolBox->findChildren<QToolButton*>() : QList<QToolButton*>();
+    for (ToolButton* tool : _imp->_toolButtons) {
+        QIcon toolButtonIcon, menuIcon;
+        getToolButtonIcons(tool->getPluginToolButton(), &toolButtonIcon, &menuIcon);
+        tool->setIcons(toolButtonIcon, menuIcon);
+        // a group has a menu (findOrCreateToolButton()), a plug-in an action
+        if ( tool->getPluginToolButton()->getChildren().empty() ) {
+            if ( tool->getAction() ) {
+                tool->getAction()->setIcon(menuIcon);
+            }
+            continue;
+        }
+        QMenu* menu = tool->getMenu();
+        menu->setIcon(menuIcon);
+        for (QToolButton* button : toolbarButtons) {
+            if (button->menu() == menu) {
+                button->setIcon(toolButtonIcon);
+            }
+        }
+    }
+}
+
 ToolButton*
 Gui::findOrCreateToolButton(const PluginGroupNodePtr & plugin)
 {
@@ -938,29 +1091,7 @@ Gui::findOrCreateToolButton(const PluginGroupNodePtr & plugin)
     }
 
     QIcon toolButtonIcon, menuIcon;
-    if ( !plugin->getIconPath().isEmpty() && QFile::exists( plugin->getIconPath() ) ) {
-        QPixmap pix( plugin->getIconPath() );
-        int menuSize = TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE);
-        int toolButtonSize = !plugin->hasParent() ? TO_DPIX(NATRON_TOOL_BUTTON_ICON_SIZE) : TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE);
-        QPixmap menuPix = pix, toolbuttonPix = pix;
-        if ( (std::max( menuPix.width(), menuPix.height() ) != menuSize) && !menuPix.isNull() ) {
-            menuPix = menuPix.scaled(menuSize, menuSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        }
-        if ( (std::max( toolbuttonPix.width(), toolbuttonPix.height() ) != toolButtonSize) && !toolbuttonPix.isNull() ) {
-            toolbuttonPix = toolbuttonPix.scaled(toolButtonSize, toolButtonSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        }
-        menuIcon.addPixmap(menuPix);
-        toolButtonIcon.addPixmap(toolbuttonPix);
-    } else {
-        //add the default group icon only if it has no parent
-        if ( !plugin->hasParent() ) {
-            QPixmap toolbuttonPix, menuPix;
-            getPixmapForGrouping( &toolbuttonPix, TO_DPIX(NATRON_TOOL_BUTTON_ICON_SIZE), plugin->getLabel() );
-            toolButtonIcon.addPixmap(toolbuttonPix);
-            getPixmapForGrouping( &menuPix, TO_DPIX(NATRON_TOOL_BUTTON_ICON_SIZE), plugin->getLabel() );
-            menuIcon.addPixmap(menuPix);
-        }
-    }
+    getToolButtonIcons(plugin, &toolButtonIcon, &menuIcon);
     //if the tool-button has no children, this is a leaf, we must create an action
     bool isLeaf = false;
     if ( plugin->getChildren().empty() ) {
@@ -1172,7 +1303,13 @@ Gui::openProjectInternal(const std::string & absoluteFileName,
 bool
 Gui::saveProject(ProjectFileFormatEnum format)
 {
-    KnobSpinBox::endKeptEdits(0); // a parameter's edit kept in an inactive window is saved
+    // From another thread (App.saveProject() in a render callback, a Python thread), the same save, without what only
+    // the main thread may do: the kept edits of the fields and the wait cursor; the recent files are updated later, on
+    // the main thread (updateRecentFiles()), and the lock question waits for it (Gui::questionDialog()).
+    const bool isMainThread = ( QThread::currentThread() == qApp->thread() );
+    if (isMainThread) {
+        KnobSpinBox::endKeptEditsOfProject( getApp().get() ); // this project's kept edits are saved
+    }
     ProjectPtr project = getApp()->getProject();
 
     if ( project->hasProjectBeenSavedByUser() ) {
@@ -1185,7 +1322,10 @@ Gui::saveProject(ProjectFileFormatEnum format)
 
         bool ret;
         {
-            SaveWaitCursor waitCursor;
+            std::optional<SaveWaitCursor> waitCursor;
+            if (isMainThread) {
+                waitCursor.emplace();
+            }
             ret = project->saveProject(projectPath, projectFilename, 0, format);
         }
 
@@ -1214,7 +1354,11 @@ bool
 Gui::saveProjectAs(const std::string& filename,
                    ProjectFileFormatEnum format)
 {
-    KnobSpinBox::endKeptEdits(0); // a parameter's edit kept in an inactive window is saved
+    // from another thread, as Gui::saveProject()
+    const bool isMainThread = ( QThread::currentThread() == qApp->thread() );
+    if (isMainThread) {
+        KnobSpinBox::endKeptEditsOfProject( getApp().get() ); // this project's kept edits are saved
+    }
     std::string fileCopy = filename;
     ProjectPtr project = getApp()->getProject();
     const QString fileName = QString::fromUtf8( fileCopy.c_str() );
@@ -1236,11 +1380,20 @@ Gui::saveProjectAs(const std::string& filename,
     if ( !_imp->checkProjectLockAndWarn( QString::fromUtf8( path.c_str() ), QString::fromUtf8( fileCopy.c_str() ) ) ) {
         return false;
     }
-    _imp->_lastSaveProjectOpenedDir = QString::fromUtf8( path.c_str() );
+    const QString lastDir = QString::fromUtf8( path.c_str() );
+    if (isMainThread) {
+        _imp->_lastSaveProjectOpenedDir = lastDir;
+    } else {
+        // read by the dialogs of the main thread
+        QMetaObject::invokeMethod(this, [this, lastDir]() { _imp->_lastSaveProjectOpenedDir = lastDir; }, Qt::QueuedConnection);
+    }
 
     bool ret;
     {
-        SaveWaitCursor waitCursor;
+        std::optional<SaveWaitCursor> waitCursor;
+        if (isMainThread) {
+            waitCursor.emplace();
+        }
         // the format becomes the format of the project if the save succeeds
         ret = project->saveProject(QString::fromUtf8( path.c_str() ), QString::fromUtf8( fileCopy.c_str() ), 0, format);
     }
@@ -1256,6 +1409,15 @@ Gui::saveProjectAs(const std::string& filename,
 bool
 Gui::saveProjectAs(ProjectFileFormatEnum defaultFormat)
 {
+    if ( QThread::currentThread() != qApp->thread() ) {
+        // App.saveProject() of a project that has no file yet, from another thread: no dialog there, nothing saved
+        const QString message = tr("The project has no file yet: from another thread than the main thread, it is saved only "
+                                   "with a file name (App.saveProjectAs()).");
+        std::cerr << "ERROR: " << tr("Save").toStdString() << ": " << message.toStdString() << std::endl;
+        appPTR->writeToErrorLog_mt_safe( tr("Save"), QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/ );
+
+        return false;
+    }
     std::vector<std::string> filter;
     ProjectPtr project = getApp()->getProject();
     if (defaultFormat == eProjectFileFormatNone) {
@@ -1340,11 +1502,19 @@ Gui::saveProjectAs(ProjectFileFormatEnum defaultFormat)
 void
 Gui::saveAndIncrVersion()
 {
-    KnobSpinBox::endKeptEdits(0); // a parameter's edit kept in an inactive window is saved
+    KnobSpinBox::endKeptEditsOfProject( getApp().get() ); // this project's kept edits are saved
     ProjectPtr project = getApp()->getProject();
+    if ( !project->hasProjectBeenSavedByUser() ) {
+        // no file yet, so no version to increment: ask for the file, as Save does (the project path was empty, and
+        // Untitled_001.ntp went to the working directory)
+        saveProjectAs();
+
+        return;
+    }
     QString path = project->getProjectPath();
     QString name = project->getProjectFilename();
     int currentVersion = 0;
+    int versionDigits = 3; // at least three digits, else as many as the current version has (comp_0009 -> comp_0010)
     int positionToInsertVersion;
     bool mustAppendFileExtension = false;
 
@@ -1373,34 +1543,36 @@ Gui::saveAndIncrVersion()
                 name.remove(i, 1);
             }
             currentVersion = versionStr.toInt();
+            versionDigits = std::max( versionDigits, (int)versionStr.size() );
         }
 
         positionToInsertVersion = i;
     }
 
-    //Incr version
-    ++currentVersion;
-
-    QString newVersionStr = QString::number(currentVersion);
-
-    //Add enough 0s in the beginning of the version number to have at least 3 digits
-    int nb0s = 3 - newVersionStr.size();
-    nb0s = std::max(0, nb0s);
-
-    QString toInsert( QLatin1Char('_') );
-    for (int c = 0; c < nb0s; ++c) {
-        toInsert.append( QLatin1Char('0') );
+    // the version after the newest one whose file exists, whatever its number of digits: an existing version (e.g.
+    // comp_002.ntp, made from comp_001.ntp before comp_001.ntp was opened again) is never overwritten
+    const QString prefix = name.left(positionToInsertVersion) + QLatin1Char('_');
+    const QString suffix = name.mid(positionToInsertVersion) + ( mustAppendFileExtension ? QString::fromUtf8("." NATRON_PROJECT_FILE_EXT) : QString() );
+    // (no name filter: the brackets of a name such as shot[A]_001.ntp are wildcards there)
+    const QStringList existing = QDir(path).entryList(QDir::Files);
+    for (const QString& file : existing) {
+        if ( ( file.size() <= prefix.size() + suffix.size() ) || !file.startsWith(prefix) || !file.endsWith(suffix) ) {
+            continue;
+        }
+        const QString digits = file.mid( prefix.size(), file.size() - prefix.size() - suffix.size() );
+        bool isNumber = true;
+        for (const QChar& c : digits) {
+            isNumber = isNumber && c.isDigit();
+        }
+        if (isNumber) {
+            currentVersion = std::max( currentVersion, digits.toInt() );
+        }
     }
-    toInsert.append(newVersionStr);
-    if (mustAppendFileExtension) {
-        toInsert.append( QString::fromUtf8("." NATRON_PROJECT_FILE_EXT) );
-    }
-
-    if ( positionToInsertVersion >= name.size() ) {
-        name.append(toInsert);
-    } else {
-        name.insert(positionToInsertVersion, toInsert);
-    }
+    // and never over a file that exists (e.g. Comp_002.ntp on a file system that ignores case)
+    do {
+        ++currentVersion;
+        name = prefix + QString::number(currentVersion).rightJustified( versionDigits, QLatin1Char('0') ) + suffix;
+    } while ( QDir(path).exists(name) );
 
     bool ret;
     {
@@ -1408,8 +1580,9 @@ Gui::saveAndIncrVersion()
         ret = project->saveProject(path, name, 0);
     }
     if (ret) {
-        QString filename = path + QLatin1Char('/') + name;
-        updateRecentFiles(filename);
+        // the project path ends with a separator: path + '/' + name gave "dir//comp_001.ntp", a second entry of the
+        // file in the recent files once it was saved again
+        updateRecentFiles( QDir(path).filePath(name) );
     }
 } // Gui::saveAndIncrVersion
 
@@ -1621,13 +1794,6 @@ Gui::loadProjectGui(const ProjectGuiSerialization& obj) const
 {
     assert(_imp->_projectGui);
     _imp->_projectGui->restore(false, obj);
-}
-
-void
-Gui::saveProjectGui(ProjectGuiSerialization* obj) const
-{
-    assert(_imp->_projectGui);
-    obj->initialize(_imp->_projectGui);
 }
 
 void

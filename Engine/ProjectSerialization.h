@@ -74,7 +74,11 @@ GCC_DIAG_ON(unused-parameter)
 #define PROJECT_SERIALIZATION_REMOVES_TIMELINE_BOUNDS 4
 #define PROJECT_SERIALIZATION_INTRODUCES_GROUPS 5
 #define PROJECT_SERIALIZATION_CHANGE_VERSION_SERIALIZATION 6
-#define PROJECT_SERIALIZATION_VERSION PROJECT_SERIALIZATION_CHANGE_VERSION_SERIALIZATION
+// The changes since Natron 2.5, which saved version 6, in one version, since no release saved the versions between
+// (a version that no release saved changes in place): the cache ID tag of the project (CacheIDTag,
+// Project::getCacheIDTag())
+#define PROJECT_SERIALIZATION_NATRON26 7
+#define PROJECT_SERIALIZATION_VERSION PROJECT_SERIALIZATION_NATRON26
 
 NATRON_NAMESPACE_ENTER
 
@@ -106,6 +110,7 @@ class ProjectSerialization
     std::list<KnobSerializationPtr> _projectKnobs;
     SequenceTime _timelineCurrent;
     qint64 _creationDate;
+    unsigned int _cacheIDTag; // Project::getCacheIDTag(), 0 in the files saved before it
     AppInstanceWPtr _app;
     unsigned int _version;
 
@@ -116,6 +121,7 @@ public:
     ProjectSerialization(const AppInstancePtr& app)
         : _timelineCurrent(0)
         , _creationDate(0)
+        , _cacheIDTag(0)
         , _app(app)
         , _version(0)
     {
@@ -163,6 +169,11 @@ public:
     qint64 getCreationDate() const
     {
         return _creationDate;
+    }
+
+    unsigned int getCacheIDTag() const
+    {
+        return _cacheIDTag;
     }
 
 private:
@@ -228,6 +239,7 @@ public:
         ar & ::boost::serialization::make_nvp("AdditionalFormats", _additionalFormats);
         ar & ::boost::serialization::make_nvp("Timeline_current_time", _timelineCurrent);
         ar & ::boost::serialization::make_nvp("CreationDate", _creationDate);
+        ar & ::boost::serialization::make_nvp("CacheIDTag", _cacheIDTag);
     }
 
     template<class Archive>
@@ -312,6 +324,9 @@ public:
             ar & ::boost::serialization::make_nvp("NodeCounters", _nodeCounters);
         }
         ar & ::boost::serialization::make_nvp("CreationDate", _creationDate);
+        if (version >= PROJECT_SERIALIZATION_NATRON26) {
+            ar & ::boost::serialization::make_nvp("CacheIDTag", _cacheIDTag);
+        }
     } // load
 
     BOOST_SERIALIZATION_SPLIT_MEMBER()

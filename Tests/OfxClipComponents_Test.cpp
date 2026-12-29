@@ -648,8 +648,8 @@ TEST(OfxClipComponents, PluginCannotChangeThePixelPreferences)
 // rejects a zero, negative, infinite or NaN request and keeps its own value, as HostSupport does for the output, with a
 // warning (#2530). Natron replaced it with 1 (Format::validPixelAspectRatio()), which loses the PAR of an anamorphic
 // input. The Source of the filter has the PAR 2 (a ComponentsGenerator that requests it), and the host gives the
-// unconnected Extra and the Output that PAR too; a NaN request makes the action fail (HostSupport's property suite
-// refuses it), and the defaults stay.
+// unconnected Extra and the Output that PAR too. A NaN request is ignored with the same warning: HostSupport's
+// Set::getDoubleProperty() throws for a NaN, which made the whole action fail, without a warning (#1913).
 TEST(OfxClipComponents, InvalidPixelAspectRatioIsIgnored)
 {
     if ( !NatronTestPlugin::requireTestPlugins({ kComponentsFilter, kComponentsGenerator }) ) {
@@ -660,7 +660,7 @@ TEST(OfxClipComponents, InvalidPixelAspectRatioIsIgnored)
         int request; // NatronTestPluginComponents.cpp
         const char* value; // as the warning prints it, NULL: no warning
     } cases[] = {
-        { 2, "0" }, { 3, "-1" }, { 4, "inf" }, { 5, 0 },
+        { 2, "0" }, { 3, "-1" }, { 4, "inf" }, { 5, "nan" },
     };
     RequestScope anamorphic(kComponentsGenerator, 1);
     for (const auto& c : cases) {

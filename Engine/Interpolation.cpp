@@ -946,21 +946,7 @@ Interpolation::integrate_clamp(double tcur,
    solve({curvatureAtCurRight = 0, curvatureAtCurLeft = 0, curvatureAtPrevRight = 0, curvatureAtNextLeft = 0}, {P0pr, Q3pl, Q0pr, P3pl});
    map(C,%):
 
-   printf("cubic, general case:"):
-   solve({curvatureAtCurRight = curvatureAtCurLeft, derivativeAtCurRight = derivativeAtCurLeft}, {P0pr, Q3pl});
-   map(C,%):
-
-   printf("cubic, prev is linear:"):
-   solve({curvatureAtCurRight = curvatureAtCurLeft, derivativeAtCurRight = derivativeAtCurLeft, curvatureAtPrevRight = 0},{P0pr, Q3pl, Q0pr});
-   map(C,%):
-
-   printf("cubic, next is linear:"):
-   solve({curvatureAtCurRight = curvatureAtCurLeft, derivativeAtCurRight = derivativeAtCurLeft, curvatureAtNextLeft = 0}, {P0pr, Q3pl, P3pl});
-   map(C,%):
-
-   printf("cubic, prev and next are linear"):
-   solve({curvatureAtCurRight = curvatureAtCurLeft, derivativeAtCurRight = derivativeAtCurLeft, curvatureAtPrevRight = 0, curvatureAtNextLeft = 0},{P0pr, Q3pl, Q0pr, P3pl});
-   map(C,%):
+   (A Cubic keyframe between two keyframes is solved with the other Cubic keyframes of its run, by Curve.)
 
  */
 void
@@ -1116,39 +1102,13 @@ Interpolation::autoComputeDerivatives(KeyframeTypeEnum interpPrev,
         Q3pl = 0.;
         break;
 
+    // Cubic: between two keyframes (else it is Linear, above), Curve solves the Cubic keyframes of a run together
+    // (solveCubicDerivatives() in Curve.cpp)
     case eKeyframeTypeCubic:
-        /* Cubic means the the 2nd derivative of the cubic curve at the point 'cur' are equal. */
-        if ( ( interpPrev == eKeyframeTypeLinear) && ( interpNext == eKeyframeTypeLinear) ) {
-            // cubic, prev and next are linear
-            P0pr = -(Q0 * tnext * tnext - 2 * Q0 * tnext * tcur - 2 * P0 * tcur * tprev + 2 * P3 * tcur * tprev + 2 * P0 * tnext * tcur - P3 * tprev * tprev + P0 * tprev * tprev - P0 * tnext * tnext + Q0 * tcur * tcur - P3 * tcur * tcur) / (tcur - tprev) / (tnext - tprev);
-            Q3pl = (Q0 * tnext * tnext - 2 * Q0 * tnext * tcur - 2 * P0 * tcur * tprev + 2 * P3 * tcur * tprev + 2 * P0 * tnext * tcur - P3 * tprev * tprev + P0 * tprev * tprev - P0 * tnext * tnext + Q0 * tcur * tcur - P3 * tcur * tcur) / (-tnext * tnext + tnext * tcur + tprev * tnext - tcur * tprev);
-        } else if (interpPrev == eKeyframeTypeLinear) {
-            // cubic, prev is linear:
-            P0pr = -(2 * P3pl * tcur * tcur + 3 * P0 * tcur * tcur - 6 * P3 * tcur * tcur + 3 * Q0 * tcur * tcur - 6 * Q0 * tnext * tcur - 4 * P3pl * tcur * tprev - 12 * P0 * tcur * tprev + 6 * P0 * tnext * tcur + 12 * P3 * tcur * tprev + 2 * P3pl * tprev * tprev + 3 * Q0 * tnext * tnext - 6 * P3 * tprev * tprev + 6 * P0 * tprev * tprev - 3 * P0 * tnext * tnext) / (tcur - tprev) / (tcur - 4 * tprev + 3 * tnext);
-            Q3pl = (2 * P3pl * tcur * tcur + 3 * P0 * tcur * tcur - 6 * P3 * tcur * tcur + 3 * Q0 * tcur * tcur - 6 * Q0 * tnext * tcur - 4 * P3pl * tcur * tprev - 12 * P0 * tcur * tprev + 6 * P0 * tnext * tcur + 12 * P3 * tcur * tprev + 2 * P3pl * tprev * tprev + 3 * Q0 * tnext * tnext - 6 * P3 * tprev * tprev + 6 * P0 * tprev * tprev - 3 * P0 * tnext * tnext) / (2 * tnext * tcur - 4 * tcur * tprev + 4 * tprev * tnext + tcur * tcur - 3 * tnext * tnext);
-        } else if (interpNext == eKeyframeTypeLinear) {
-            // cubic, next is linear:
-            P0pr = -(6 * P0 * tcur * tprev - 6 * P3 * tcur * tprev + 12 * Q0 * tnext * tcur + 4 * Q0pr * tnext * tcur - 12 * P0 * tnext * tcur - 2 * Q0pr * tnext * tnext + 3 * P3 * tcur * tcur + 3 * P3 * tprev * tprev - 2 * Q0pr * tcur * tcur + 6 * P0 * tnext * tnext + 3 * P0 * tcur * tcur - 3 * P0 * tprev * tprev - 6 * Q0 * tnext * tnext - 6 * Q0 * tcur * tcur) / (tcur - tprev) / (tcur - 4 * tnext + 3 * tprev);
-            Q3pl = (6 * P0 * tcur * tprev - 6 * P3 * tcur * tprev + 12 * Q0 * tnext * tcur + 4 * Q0pr * tnext * tcur - 12 * P0 * tnext * tcur - 2 * Q0pr * tnext * tnext + 3 * P3 * tcur * tcur + 3 * P3 * tprev * tprev - 2 * Q0pr * tcur * tcur + 6 * P0 * tnext * tnext + 3 * P0 * tcur * tcur - 3 * P0 * tprev * tprev - 6 * Q0 * tnext * tnext - 6 * Q0 * tcur * tcur) / (-5 * tnext * tcur - 3 * tprev * tnext + 3 * tcur * tprev + 4 * tnext * tnext + tcur * tcur);
-        } else {
-            // cubic, general case: the same derivative d on both sides and the same curvature, given the
-            // derivatives of the neighbours, dprev = Q0pr / hprev and dnext = P3pl / hnext:
-            // dprev / hprev + 2 d (1 / hprev + 1 / hnext) + dnext / hnext = 3 ((P0 - Q0) / hprev^2 + (P3 - P0) / hnext^2).
-            // (This used to be the "next is linear" formula, which ignores P3pl, #1940.) Curve solves this
-            // equation for all the Cubic keyframes of a curve at once (Curve::refreshAutomaticDerivatives_internal()).
-            const double hprev = tcur - tprev;
-            const double hnext = tnext - tcur;
-            const double d = ( 3. * ( (P0 - Q0) / (hprev * hprev) + (P3 - P0) / (hnext * hnext) ) - Q0pr / (hprev * hprev) - P3pl / (hnext * hnext) ) /
-                             ( 2. * (1. / hprev + 1. / hnext) );
-            P0pr = d * hnext;
-            Q3pl = d * hprev;
-        }
-        break;
-
     case eKeyframeTypeNone:
     case eKeyframeTypeFree:
     case eKeyframeTypeBroken:
-        throw std::runtime_error("Cannot compute derivatives at eKeyframeTypeNone, eKeyframeTypeFree or eKeyframeTypeBroken");
+        throw std::runtime_error("Cannot compute derivatives at eKeyframeTypeNone, eKeyframeTypeFree, eKeyframeTypeBroken, or eKeyframeTypeCubic between two keyframes");
     } // switch
 
     *vcurDerivRight = P0pr / (tnext - tcur); // denormalize for t \in [tcur,tnext]

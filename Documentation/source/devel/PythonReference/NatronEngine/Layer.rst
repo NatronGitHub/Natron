@@ -36,6 +36,8 @@ To remove an item from the layer, use the :func:`removeItem(item)<NatronEngine.L
 Items in a layer are rendered from top to bottom, meaning the bottom-most items will always
 be drawn on top of other items. 
 
+The functions that edit the items raise :class:`RuntimeError` off the main thread: see :ref:`here<roto.mainThread>`.
+
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

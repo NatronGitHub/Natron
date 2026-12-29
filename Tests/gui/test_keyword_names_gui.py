@@ -4,7 +4,7 @@
 # - a Python panel named "if" (PyPanel(), which allows keywords) gets its attribute on its pane,
 #   getattr(app1.pane1, "if"): "app1.pane1.if = ..." was refused with an error, and closing the panel printed a
 #   SyntaxError ("del app1.pane1.if").
-import __main__  # app1, whose attributes Natron declares (natron.getGuiInstance(0) is another App object)
+import __main__  # app1, whose attributes Natron declares
 
 import NatronGui
 import NatronGuiTest

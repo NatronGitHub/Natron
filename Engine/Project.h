@@ -211,6 +211,37 @@ public:
                                           int askedVersion);
 
     /**
+     * @brief While the script of a Python project runs: it restored the cache ID and the knobs age of node, with the
+     * digest of its saved values (Node::setCacheKeys()). The load sets them at its end, after the work that follows
+     * the script (the decoders of the Reads, the encoders of the Writes, ...), which changes the ages, so that the
+     * nodes whose values are the saved ones get the hashes they had when the project was saved, and all the IDs at
+     * once (see Node::releaseCacheIDForPythonProject()) (#2004).
+     **/
+    void noteCacheKeysOfPythonProject(const NodePtr& node,
+                                      const std::string& cacheID,
+                                      U64 knobsAge,
+                                      U64 valuesDigest);
+
+    /**
+     * @brief A digest of the values of the project parameters that the nodes read by expressions or links (the frame
+     * range, the format, ...), as a Python project writes them: a node that reads one of them is not downstream of
+     * anything, and its hash doesn't include them (see Node::getCacheKeysValuesDigest()). Main thread only.
+     **/
+    U64 getCacheKeysSettingsDigest() const;
+
+    /**
+     * @brief The digest of getCacheKeysSettingsDigest() that a project saved (App.setProjectSettingsDigest()): if the
+     * project settings differ, the nodes that read them get new knobs ages, as a change of a setting gives them in a
+     * session. While a Python project loads, at the end of the load, with the other keys
+     * (noteCacheKeysOfPythonProject()); else at once. Main thread only (#2004).
+     **/
+    void setCacheKeysSettingsDigest(U64 settingsDigest);
+
+    /// The active nodes (internal nodes included) with a parameter that reads a project parameter, by an expression or
+    /// a link
+    NodesList getNodesReadingKnobs() const;
+
+    /**
      * @brief Whether a project saved by Natron 2.5 or earlier (or by an unknown version) is loading: the items and
      * nodes made during that load keep the render of Natron 2.5 (#2393, #2394, #2398, #2416, #2418).
      **/
@@ -225,6 +256,14 @@ public:
      * load, and returns true.
      **/
     bool restoreNatron25OcioColorSpace(const std::string& param, std::string* value);
+
+    /**
+     * @brief While a project loads: value is the colorspace that a colorspace parameter of an OpenColorIO plug-in of
+     * node loaded (after restoreNatron25OcioColorSpace()). The plug-in replaces a name that the configuration of the
+     * node doesn't have by its default colorspace (openfx-io's GenericOCIO::fixColorspaceAtTime()), which may be the
+     * colorspace of a new node: the note at the end of the load (ProjectPrivate::hasOcioNodes()) reads these names.
+     **/
+    void noteLoadedOcioColorSpace(const NodePtr& node, const std::string& value);
 
     /**
      * @brief While a project loads: the plug-in of one of its nodes changed knob values in its create instance action
@@ -503,15 +542,44 @@ public:
 
     void unlock() const;
 
+    /**
+     * @brief Sets the creation time and the cache ID tag that a project saved, the time in ms since the epoch, which
+     * the hashes of the nodes, the keys of their cached images, include (App.setProjectCreationTime(), which a Python
+     * project calls, as a .ntp load sets them, #2004; a tag of 0 for a script that gives none, as for a .ntp saved
+     * before the tag). Gives every node a new knobs age, hence a new hash. Main thread only.
+     **/
+    void setProjectCreationTime(qint64 msecsSinceEpoch, quint32 cacheIDTag);
+
+    /**
+     * @brief The creation time of the project, in ms since the epoch, saved in the project file. The projects that a
+     * process creates (or resets) get increasing creation times, also within one tick of the clock.
+     **/
     qint64 getProjectCreationTime() const;
 
     /**
+     * @brief A random number that the process which created (or reset) the project drew, saved in the project file
+     * with the creation time: two processes that create a project in the same ms give them different tags.
+     **/
+    quint32 getCacheIDTag() const;
+
+    /**
      * @brief The start of the cache IDs of the nodes of this project (see Node::getCacheID()), made from its creation
-     * time, which is saved in the project file. The viewer cache and the disk cache keep their entries across sessions,
-     * by cache ID: the cache IDs of two projects must differ, else a node of one removes the entries of the node with
-     * the same name in the other one (#2173).
+     * time and its cache ID tag, which are saved in the project file. The viewer cache and the disk cache keep their
+     * entries across sessions, by cache ID: the cache IDs of two projects must differ, else a node of one removes the
+     * entries of the node with the same name in the other one (#2173). Two loads of one project file (or of its
+     * copies) share it by design.
      **/
     std::string getCacheIDPrefix() const;
+
+    /// True if the cache ID starts with getCacheIDPrefix(): this project gave it
+    bool isCacheIDOfProject(const std::string& cacheID) const;
+
+    /**
+     * @brief The clock that the creation times are read from, in ms since the epoch (QDateTime by default). A test
+     * sets one that stands still, as within one tick of the clock. Returns the previous clock.
+     **/
+    typedef qint64 (*CreationClock)();
+    static CreationClock setCreationClockForTesting(CreationClock clock);
 
 
     /**
@@ -686,6 +754,51 @@ public:
 
     void onOCIOConfigPathChanged(const std::string& path, bool blockevaluation);
 
+    /**
+     * @brief Makes the OpenColorIO configuration config, as the project saves it (Settings::resolveOcioConfig()), the
+     * one that the plug-ins use (Settings::setCurrentOcioConfig()). Returns false, with the reason in *reason, if it
+     * is not found, or if the OpenColorIO plug-ins of this process already use another configuration
+     * (AppManager::isOCIOConfigUsedByPlugins()). If the OCIO environment variable was set when Natron started
+     * (Settings::getOcioEnvAtStartup()), it is used instead of config, and this returns true.
+     **/
+    bool useOcioConfig(const std::string& config, QString* reason);
+
+    /**
+     * @brief The OpenColorIO configuration of a new project: the one of the preferences
+     * (Settings::getOcioConfigForNewProjects()), if the plug-ins can use it, else the one they use. None (an empty
+     * value, which the project doesn't save) if the OCIO environment variable at startup overrides it.
+     **/
+    void setOcioConfigOfNewProject();
+
+    /**
+     * @brief A loaded project uses its saved OpenColorIO configuration, before its nodes are made: called after its
+     * parameters are restored (an .ntp file), or before the first node of its script (a Python project). A project
+     * saved without one (by Natron 2.5 or earlier) gets the configuration of new projects. Once per load.
+     **/
+    void applyOcioConfigOfLoadedProject();
+
+    /**
+     * @brief The note that the last load gave about the OpenColorIO configuration of the project (it was saved with
+     * another one than its nodes use), or an empty string.
+     **/
+    QString getOcioConfigNote() const;
+
+    /**
+     * @brief The OpenColorIO configuration that a project file saved in the folder fileFolder (empty: the project's
+     * folder) saves (ocioConfigKnobToSave()), as the file parameters are saved (filePathToSave()): the project's, a
+     * file in the folder of a project path through it (such as [Project]/...), and in a copy saved elsewhere
+     * (App.saveProjectCopy()) a value through [Project] by the file it names now; or, when the project has none because
+     * the OCIO environment variable at startup overrides it, that variable only if its file is in the folder of the
+     * file, as [Project]/....
+     * Empty: the file saves no configuration.
+     **/
+    std::string getOcioConfigToSave(const std::string& fileFolder = std::string()) const;
+    KnobFilePtr getOcioConfigKnob() const;
+
+    // a new project that has no node but Viewers and was never saved: it follows the OpenColorIO configuration of the
+    // preferences
+    bool isNewAndEmpty() const;
+
 
     static std::string escapeXML(const std::string &input);
     static std::string unescapeXML(const std::string &input);
@@ -827,6 +940,8 @@ private:
     // Loads a project saved in eProjectFileFormatPython (see loadProjectImpl()): the PyPlug nodes that its script asked
     // for with a version that is not installed
     std::list<PyPlugVersionNode> loadPythonProjectInternal(const QString & path, const QString & name) WARN_UNUSED_RETURN;
+    // the cache keys that the script of a Python project restored (noteCacheKeysOfPythonProject())
+    void restoreCacheKeysOfPythonProject();
 
     // The end of both loads: takes the project lock (a lock file), unless an auto-save was loaded, and processes the
     // pending events, while an .ntp project still counts as loading (isLoadingProject()). The afterProjectLoad callback

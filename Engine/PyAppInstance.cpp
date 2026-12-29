@@ -30,6 +30,7 @@
 #include <sstream> // stringstream
 
 #include <climits>
+#include <optional>
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -39,8 +40,10 @@
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/Project.h"
+#include "Engine/RenderScale.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
+#include "Engine/NodeUpgrade.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/Settings.h"
 
@@ -154,7 +157,7 @@ static void makeCreateNodeArgs(const AppInstancePtr& app,
             ss << ("Error while setting property ");
             ss << it->first.toStdString();
             ss << ": " << e.what();
-            app->appendToScriptEditor(ss.str());
+            app->appendPlainTextToScriptEditor(ss.str());
         }
     }
 
@@ -264,6 +267,31 @@ App::createWriter(const QString& filename,
     }
 }
 
+std::list<NodeUpgradeReport>
+App::upgradeAllNodes(Group* group)
+{
+    std::list<NodeUpgradeReport> reports;
+    // it replaces nodes in the graph, which the renders read
+    if ( raiseIfNotMainThread("App.upgradeAllNodes()") ) {
+        return reports;
+    }
+    // the upgrades destroy nodes, which an undo group would have to bring back
+    if (getInternalApp()->getUndoGroupDepth() > 0) {
+        PyErr_SetString(PyExc_RuntimeError, "App.upgradeAllNodes(): an undo group is open, and the upgrades can't be undone");
+
+        return reports;
+    }
+    const NodeCollectionPtr collection = group ? getCollectionFromGroup(group) : getCollectionFromGroup(this);
+    if (!collection) {
+        return reports;
+    }
+    for (const NodeUpgradeResult& result : upgradeNodesToLatestMajors(collection)) {
+        reports.push_back( NodeUpgradeReport(result) );
+    }
+
+    return reports;
+}
+
 int
 App::timelineGetTime() const
 {
@@ -317,7 +345,8 @@ std::list<Param*>
 AppSettings::getParams() const
 {
     std::list<Param*> ret;
-    const KnobsVec& knobs = _settings->getKnobs();
+    // a copy made under the mutex of the settings, as in Effect::getParams()
+    const KnobsVec knobs = _settings->getKnobs_mt_safe();
 
     for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
         Param* p = Effect::createParamWrapperForKnob(*it);
@@ -356,60 +385,43 @@ raiseIfDestroyPending(const NodePtr& node)
     return true;
 }
 
+// The render scale of App.render(): one of the scales of the viewer's proxy mode, else ValueError is raised
+static std::optional<unsigned int>
+mipmapLevelOrRaise(double renderScale)
+{
+    const std::optional<RenderScale> scale = RenderScale::fromProxyScale(renderScale);
+    if (!scale) {
+        // (PyErr_Format() has no %g)
+        std::ostringstream message;
+        message << "Invalid render scale " << renderScale << ": it must be " << RenderScale::proxyScalesText();
+        PyErr_SetString( PyExc_ValueError, message.str().c_str() );
+
+        return std::nullopt;
+    }
+
+    return scale->toMipmapLevel();
+}
+
 void
 App::render(Effect* writeNode,
             int firstFrame,
             int lastFrame,
-            int frameStep)
+            int frameStep,
+            double renderScale)
 {
-    renderInternal(false, writeNode, firstFrame, lastFrame, frameStep);
+    // one task of render(tasks), whose checks it gets: a node that is not an output node renders nothing
+    renderInternal( false, std::list<Effect*>(1, writeNode), std::list<int>(1, firstFrame), std::list<int>(1, lastFrame),
+                    std::list<int>(1, frameStep), std::list<double>(1, renderScale) );
 }
 
 void
 App::render(const std::list<Effect*>& effects,
             const std::list<int>& firstFrames,
             const std::list<int>& lastFrames,
-            const std::list<int>& frameSteps)
+            const std::list<int>& frameSteps,
+            const std::list<double>& renderScales)
 {
-    renderInternal(false, effects, firstFrames, lastFrames, frameSteps);
-}
-
-void
-App::renderInternal(bool forceBlocking,
-                    Effect* writeNode,
-                    int firstFrame,
-                    int lastFrame,
-                    int frameStep)
-{
-    if (!writeNode) {
-        std::cerr << tr("Invalid write node").toStdString() << std::endl;
-
-        return;
-    }
-    AppInstance::RenderWork w;
-    NodePtr node =  writeNode->getInternalNode();
-    // a destroyed or deleted node can't be rendered, nor one that Effect.destroyLater() is about to delete
-    if ( raiseIfNodeDeleted(node.get(), true) || raiseIfDestroyPending(node) ) {
-        return;
-    }
-    w.writer = dynamic_cast<OutputEffectInstance*>( node->getEffectInstance().get() );
-    if (!w.writer) {
-        std::cerr << tr("Invalid write node").toStdString() << std::endl;
-
-        return;
-    }
-
-    w.firstFrame = firstFrame;
-    w.lastFrame = lastFrame;
-    w.frameStep = frameStep;
-    w.useRenderStats = false;
-
-    std::list<AppInstance::RenderWork> l;
-    l.push_back(w);
-
-    PythonGILUnlocker pgl;
-
-    getInternalApp()->startWritersRendering(forceBlocking, l);
+    renderInternal(false, effects, firstFrames, lastFrames, frameSteps, renderScales);
 }
 
 void
@@ -417,16 +429,19 @@ App::renderInternal(bool forceBlocking,
                     const std::list<Effect*>& effects,
                     const std::list<int>& firstFrames,
                     const std::list<int>& lastFrames,
-                    const std::list<int>& frameSteps)
+                    const std::list<int>& frameSteps,
+                    const std::list<double>& renderScales)
 {
     std::list<AppInstance::RenderWork> l;
 
-    assert( effects.size() == firstFrames.size() && effects.size() == lastFrames.size() && frameSteps.size() == effects.size() );
+    assert( effects.size() == firstFrames.size() && effects.size() == lastFrames.size() && frameSteps.size() == effects.size() &&
+            renderScales.size() == effects.size() );
     std::list<Effect*>::const_iterator itE = effects.begin();
     std::list<int>::const_iterator itF = firstFrames.begin();
     std::list<int>::const_iterator itL = lastFrames.begin();
     std::list<int>::const_iterator itS = frameSteps.begin();
-    for (; itE != effects.end(); ++itE, ++itF, ++itL, ++itS) {
+    std::list<double>::const_iterator itR = renderScales.begin();
+    for (; itE != effects.end(); ++itE, ++itF, ++itL, ++itS, ++itR) {
         if (!*itE) {
             std::cerr << tr("Invalid write node").toStdString() << std::endl;
 
@@ -438,10 +453,17 @@ App::renderInternal(bool forceBlocking,
         if ( raiseIfNodeDeleted(node.get(), true) || raiseIfDestroyPending(node) ) {
             return;
         }
+        // a writer or a DiskCache node: another output node (a Viewer, the Output node of a group) renders nothing
         w.writer = dynamic_cast<OutputEffectInstance*>( node->getEffectInstance().get() );
-        if ( !w.writer || !w.writer->isOutput() ) {
+        if ( !w.writer || !w.writer->isDiskRenderNode() ) {
             std::cerr << tr("Invalid write node").toStdString() << std::endl;
 
+            return;
+        }
+
+        // no render starts if a scale is invalid
+        const std::optional<unsigned int> mipmapLevel = mipmapLevelOrRaise(*itR);
+        if (!mipmapLevel) {
             return;
         }
 
@@ -449,6 +471,7 @@ App::renderInternal(bool forceBlocking,
         w.lastFrame = (*itL);
         w.frameStep = (*itS);
         w.useRenderStats = false;
+        w.mipMapLevel = *mipmapLevel;
 
         l.push_back(w);
     }
@@ -473,7 +496,8 @@ App::getProjectParam(const QString& name) const
 void
 App::writeToScriptEditor(const QString& message)
 {
-    getInternalApp()->appendToScriptEditor( message.toStdString() );
+    // as written, as the output of print() (appendPlainTextToScriptEditor()): never taken for HTML
+    getInternalApp()->appendPlainTextToScriptEditor( message.toStdString() );
 }
 
 void
@@ -483,7 +507,7 @@ App::addFormat(const QString& formatSpec)
 
     // an invalid spec adds no format: say why, as a script can't tell otherwise (addFormat returns nothing)
     if ( !getInternalApp()->getProject()->addFormat(formatSpec.toStdString(), &error) ) {
-        getInternalApp()->appendToScriptEditor("app.addFormat(): " + error);
+        getInternalApp()->appendPlainTextToScriptEditor("app.addFormat(): " + error);
     }
 }
 
@@ -556,6 +580,33 @@ bool
 App::projectLoadedWithErrors() const
 {
     return getInternalApp()->getProject()->fileLoadedWithErrors();
+}
+
+long long
+App::getProjectCreationTime() const
+{
+    return getInternalApp()->getProject()->getProjectCreationTime();
+}
+
+void
+App::setProjectCreationTime(long long msecsSinceEpoch,
+                            unsigned int cacheIDTag)
+{
+    // the renders read the hashes (#2515)
+    if ( raiseIfNotMainThread("App.setProjectCreationTime()") ) {
+        return;
+    }
+    getInternalApp()->getProject()->setProjectCreationTime(msecsSinceEpoch, cacheIDTag);
+}
+
+void
+App::setProjectSettingsDigest(unsigned long long settingsDigest)
+{
+    // the renders read the hashes (#2515)
+    if ( raiseIfNotMainThread("App.setProjectSettingsDigest()") ) {
+        return;
+    }
+    getInternalApp()->getProject()->setCacheKeysSettingsDigest( static_cast<U64>(settingsDigest) );
 }
 
 // The project, undo/redo and wait functions work with the GUI, on the main thread, and the project functions free

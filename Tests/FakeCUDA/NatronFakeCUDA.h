@@ -28,8 +28,8 @@
 //
 // The device memory is CPU memory. Each call checks that a context is current on the thread, and each copy and
 // memset that it stays in its allocation (badCalls otherwise). A copy enqueued on a stream behind other work, and
-// every memset on a stream (a kernel), run when the stream is synchronized: a host that reads back without waiting
-// reads stale pixels.
+// every memset on a stream (a kernel, or the clear of an output), run when the stream is synchronized: a host that
+// reads back without waiting reads stale pixels.
 
 // The Tests binary and the plug-in load it by its path (NATRON_TESTS_FAKE_CUDA_LIBRARY, a definition of the Tests
 // target) and find these functions by name: nothing links to it.
@@ -46,6 +46,7 @@ struct NatronFakeCudaStats
     int streamsCreated, streamsDestroyed, liveStreams;
     int syncs;            ///< cuStreamSynchronize of a stream
     int memsets;          ///< cuMemsetD2D32[Async]
+    int clears;           ///< cuMemsetD8Async (HostSupport clears an output with it)
     int badCalls;         ///< calls without a current context, copies or memsets out of their allocation
     int retains, releases; ///< primary contexts
 };

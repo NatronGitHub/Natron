@@ -23,9 +23,10 @@ check() {
 
 # the OpenColorIO-Configs version, as launchBuildMain.sh (NATRON_GIT_BRANCH) and
 # natron_key_inputs.sh name the refs, without a source tree
-# (2.6 uses the revised configs, tag Natron-v2.6_r2)
+# (2.6 uses the revised configs, tag Natron-v2.6_r2, and 2.7 the same as 2.6)
 for t in "tags/v2.6.0-rc1 2.6_r2" "v2.6.0-rc1 2.6_r2" "refs/tags/v2.6.0-beta2 2.6_r2" "v2.6.0 2.6_r2" \
-    "v2.10.1-alpha.1 2.10" "RB-2.6 2.6_r2" "origin/RB-2.6 2.6_r2" "refs/heads/RB-2.7 2.7" \
+    "v2.10.1-alpha.1 2.10" "RB-2.6 2.6_r2" "origin/RB-2.6 2.6_r2" "refs/heads/RB-2.7 2.6_r2" \
+    "v2.7.0-beta1 2.6_r2" "RB-2.8 2.8" \
     "RB-2.6-fix 2.6_r2" "master 3.0" "release-packaging 3.0" "v-test 3.0" " 3.0"; do
     ref=${t% *}
     check "ocio $ref" "${t##* }" "$(natron_ocio_configs_version "$ref")"
@@ -44,6 +45,7 @@ make_tree() {
         "#define NATRON_VERSION_MINOR NATRON_VERSION_MINOR_$2$3" > "$1/Global/Macros.h"
 }
 make_tree "$tmp/t26" 2 6
+make_tree "$tmp/t27" 2 7
 make_tree "$tmp/t210" 2 10
 mkdir -p "$tmp/broken/Global"
 echo '#define NATRON_VERSION_MAJOR 2' > "$tmp/broken/Global/Macros.h"
@@ -60,7 +62,7 @@ check "tree of this checkout" ok "$v"
 
 # a branch that is neither a release branch nor a version tag (a pull request branch): the
 # version of its tree, the one of the branch it was made from; 3.0 only when the tree has none
-for t in "feature-x t26 2.6_r2" "master t210 2.10" "origin/fix-1 t26 2.6_r2" "feature-x none 3.0" \
+for t in "feature-x t26 2.6_r2" "feature-x t27 2.6_r2" "master t210 2.10" "origin/fix-1 t26 2.6_r2" "feature-x none 3.0" \
     "feature-x broken 3.0"; do
     read -r ref dir want <<< "$t"
     check "ocio $ref (tree $dir)" "$want" "$(natron_ocio_configs_version "$ref" "$tmp/$dir" 2> /dev/null)"
@@ -70,7 +72,7 @@ err=$(natron_ocio_configs_version feature-x "$tmp/broken" 2>&1 > /dev/null)
 check "ocio feature-x (tree broken) warns" "release-ref.sh: no version in $tmp/broken/Global/Macros.h: OpenColorIO-Configs 3.0" "$err"
 check "ocio feature-x (tree t26) is silent" "" "$(natron_ocio_configs_version feature-x "$tmp/t26" 2>&1 > /dev/null)"
 # tags and release branches: the version of the ref, whatever the tree says
-for t in "v2.6.0-rc1 t210 2.6_r2" "tags/v2.6.0 t210 2.6_r2" "RB-2.7 t26 2.7" "origin/RB-2.6 t210 2.6_r2"; do
+for t in "v2.6.0-rc1 t210 2.6_r2" "tags/v2.6.0 t210 2.6_r2" "RB-2.7 t210 2.6_r2" "RB-2.8 t26 2.8" "origin/RB-2.6 t210 2.6_r2"; do
     read -r ref dir want <<< "$t"
     check "ocio $ref (tree $dir)" "$want" "$(natron_ocio_configs_version "$ref" "$tmp/$dir")"
 done
@@ -86,6 +88,20 @@ for t in "v2.6.0-rc1 t210 RB-2.6" "refs/tags/v2.6.0 t210 RB-2.6" "RB-2.7 t26 RB-
 done
 check "sdk branch feature-x (no tree)" none "$(sdkb feature-x)"
 check "sdk branch of this checkout" "RB-$(treev "$top")" "$(sdkb feature-x "$top")"
+
+# the SDK flavour of a release branch: qt5 up to RB-2.6, qt6 after; none for anything else
+sdkf() { natron_sdk_flavour "$@" || echo none; }
+for t in "RB-2.6 qt5" "RB-2.5 qt5" "RB-1.9 qt5" "RB-2.7 qt6" "RB-2.10 qt6" "RB-3.0 qt6" "RB-2.6-fix none" "v2.6.0 none" "master none"; do
+    read -r b want <<< "$t"
+    check "sdk flavour $b" "$want" "$(sdkf "$b")"
+done
+check "sdk flavour (empty)" none "$(sdkf "")"
+# the pins branch of each flavour (qt5: the last qt5 branch; qt6: the first qt6 one), the inverse of natron_sdk_flavour on it
+for t in "qt5 RB-2.6" "qt6 RB-2.7" "qt7 none"; do
+    read -r f want <<< "$t"
+    check "flavour branch $f" "$want" "$(natron_flavour_branch "$f" || echo none)"
+    [ "$want" = none ] || check "flavour of the flavour branch $f" "$f" "$(natron_sdk_flavour "$want")"
+done
 
 # the release tags: "VERSION STATUS NUMBER", or "none" (not a release tag)
 release() { natron_release_tag "$1" || echo none; }

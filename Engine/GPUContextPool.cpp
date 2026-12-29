@@ -555,7 +555,7 @@ GPUContextPool::destroyLater(EffectInstance* effect) noexcept
     }
     QThread* const mainThread = qApp->thread();
     QThread* const thisThread = QThread::currentThread();
-    if ( (thisThread == mainThread) && !GL::heldContext() && !GL::reservedContext() && !OpenGLFrameLease::contextOfThisThread() ) {
+    if ( (thisThread == mainThread) && !OpenGLFrameLease::thisThreadHasAContext() ) {
         return false;
     }
     // The events posted to it (queued signals, the changes of a parameter set by another thread: KnobHolder::endChanges())
@@ -835,32 +835,63 @@ OpenGLActionContext::~OpenGLActionContext()
     }
 }
 
+thread_local OpenGLFrameLease::NodeRenderScope* OpenGLFrameLease::NodeRenderScope::tCurrent = nullptr;
+
+OpenGLFrameLease::NodeRenderScope::NodeRenderScope()
+    : _previous(tCurrent)
+{
+    tCurrent = this;
+}
+
+OpenGLFrameLease::NodeRenderScope::~NodeRenderScope()
+{
+    assert(tCurrent == this);
+    tCurrent = _previous;
+}
+
 void
 OpenGLFrameLease::setNeededRenderGotNoContext()
 {
-    // the outer frame renders fail too
-    for (OpenGLFrameLease* lease = tCurrent; lease; lease = lease->_previous) {
-        lease->_neededRenderGotNoContext = true;
+    // the renders downstream fail too: those that this one is nested in, also across the frame renders nested in their
+    // actions. Not the renders that are not nested in it, such as another input of a node downstream, rendered after
+    // it: they are not downstream of it.
+    for (NodeRenderScope * scope = NodeRenderScope::tCurrent; scope; scope = scope->_previous) {
+        scope->_neededRenderGotNoContext = true;
     }
 }
 
 bool
 OpenGLFrameLease::neededRenderGotNoContext()
 {
-    // (a frame render nested after the failure, e.g. in an action of a node downstream: its outer frame's)
-    for (const OpenGLFrameLease* lease = tCurrent; lease; lease = lease->_previous) {
-        if (lease->_neededRenderGotNoContext) {
-            return true;
-        }
-    }
+    // (set on every enclosing scope: the innermost one says it for the node that renders now)
+    const NodeRenderScope* scope = NodeRenderScope::tCurrent;
 
-    return false;
+    return scope && scope->_neededRenderGotNoContext;
 }
 
 GL::Context*
 OpenGLFrameLease::contextOfThisThread()
 {
     return OpenGLActionContext::tHeld.context;
+}
+
+bool
+OpenGLFrameLease::thisThreadHasAContext()
+{
+    return GL::heldContext() || GL::reservedContext() || contextOfThisThread();
+}
+
+bool
+OpenGLFrameLease::messageMustBeLogged()
+{
+    // A dialog from another thread waits for the main thread. On the main thread, a modal dialog runs its event loop,
+    // which must not run while this thread has an OpenGL context: in an OpenGL render action on the main thread (e.g.
+    // in a render of an action), or while it sends kOfxActionOpenGLContextDetached (detachDeferredClonesOf(), with
+    // detachMutex locked, CP.22). What the event loop runs may wait for the render locks of a frame render that waits
+    // for that context, with its locks held, or lock detachMutex again (a deadlock: a thread that has a context waits
+    // for nothing), and may make another context current (a viewer's), where the host makes the plug-in's context
+    // current for the whole action (ofxGPURender.h, "OpenGL Current Context").
+    return !qApp || ( QThread::currentThread() != qApp->thread() ) || thisThreadHasAContext();
 }
 
 thread_local int OpenGLParallelWork::tDepth = 0;

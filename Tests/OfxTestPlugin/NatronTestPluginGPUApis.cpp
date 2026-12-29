@@ -25,6 +25,9 @@
 // - net.natron.test.GPUApisNoCPU: kOfxImageEffectPropCPURenderSupported "false" (it can't render on the CPU);
 // - net.natron.test.GPUApisNoCUDAStream: kOfxImageEffectPropCudaStreamSupported "false" (CUDA without a stream);
 // - net.natron.test.GPUApisNoCPUNoGL: CPU "false" and no OpenGL (a plug-in that only renders with a buffer API);
+// - net.natron.test.GPUApisNoCPUTiles: GPUApisNoCPUNoGL with kOfxImageEffectPropSupportsTiles 1 (the others render
+//   their whole region of definition), so that with fetchWindow, a window of a larger cached Source gives it padded
+//   rows (Tests/CUDARender_Test.cpp, Tests/OpenCLRender_Test.cpp);
 // - net.natron.test.GPUApisCUDAOnly: CPU "false" and CUDA only, where it is built (Linux and Windows): the host offers
 //   it only while it has a CUDA device (Tests/CUDARender_Test.cpp);
 // - net.natron.test.GPUApisOtherOSOnly: CPU "false" and only the buffer API that Natron doesn't build on this OS: never
@@ -32,16 +35,21 @@
 // - net.natron.test.GPUApisDescribeRefused: refuses to be described (kOfxStatErrMissingHostFeature), as a plug-in that
 //   can't work without a GPU API that the host lacks may do: the scan leaves it out, and the placeholder of its nodes
 //   says why (Tests/OfxCPURenderSupport_Test.cpp).
-// Each but GPUApisNoCPUNoGL, GPUApisCUDAOnly and GPUApisOtherOSOnly also declares the buffer API that Natron doesn't build on this OS (CUDA on macOS, Metal on
-// the others), which it never renders with; GPUApisNoCPUNoGL declares only the APIs of this OS, as plug-ins built per
-// OS often do.
+// Each but GPUApisNoCPUNoGL, GPUApisNoCPUTiles, GPUApisCUDAOnly and GPUApisOtherOSOnly also declares the buffer API
+// that Natron doesn't build on this OS (CUDA on macOS, Metal on the others), which it never renders with;
+// GPUApisNoCPUNoGL and GPUApisNoCPUTiles declare only the APIs of this OS, as plug-ins built per OS often do.
 // Parameters: failOpenGL, failOpenCL, failMetal, failCUDA (the render with that API returns kOfxStatGPURenderFailed),
+// outOfMemory (a render with any GPU API returns kOfxStatGPUOutOfMemory: counter "<label>.outOfMemory.<api>"),
 // threadedFetch (Source is fetched by thread 0 of 2 of the multi-thread suite, a spawned thread unless the host runs
 // them on the calling thread: counter "GPUApis.fetchOnSpawnedThread"), lateFetch (no region of Source in
-// getRegionsOfInterest: Natron renders Source during the render action, nested in it).
-// Counters ("<label>.<api>", the label GPUApis, GPUApisNoCPU, GPUApisNoCUDAStream, GPUApisNoCPUNoGL, GPUApisCUDAOnly or GPUApisOtherOSOnly, the API CPU,
-// OpenGL, OpenCL, Metal, MetalTextures or CUDA): the render actions with that API; "<label>.failed.<api>": those
-// that failed as asked; "<label>.fetchFailed".
+// getRegionsOfInterest: Natron renders Source during the render action, nested in it), fetchWindow (Source is fetched
+// with the render window as its region, clipGetImage's optional bounds, at render scale 1: Natron gives that part of
+// a larger cached image, whose rows are padded; not with threadedFetch, which fetches the whole Source), leftHalfOnly
+// (a render with a buffer API writes only the left half of the render window, the columns x1 to (x1 + x2) / 2: the
+// host clears the output, so that the pixels of the window that the plug-in does not write are 0).
+// Counters ("<label>.<api>", the label GPUApis, GPUApisNoCPU, GPUApisNoCUDAStream, GPUApisNoCPUNoGL,
+// GPUApisNoCPUTiles, GPUApisCUDAOnly or GPUApisOtherOSOnly, the API CPU, OpenGL, OpenCL, Metal, MetalTextures or
+// CUDA): the render actions with that API; "<label>.failed.<api>": those that failed as asked; "<label>.fetchFailed".
 // The OpenCL kernel is built with the host's OfxOpenCLProgramSuiteV1 when it has one, else with clBuildProgram; the
 // OpenCL library is loaded at run time (no SDK).
 
@@ -305,10 +313,12 @@ threadedFetch(unsigned int threadIndex,
     }
 }
 
-// the Source image of the render (on a thread of the multi-thread suite if threadedFetch), null if not connected
+// the Source image of the render (on a thread of the multi-thread suite if threadedFetch; of the render window only if
+// fetchWindow), null if not connected
 OfxStatus
 fetchSource(OfxImageEffectHandle effect,
             OfxTime time,
+            const OfxRectI& window,
             OfxPropertySetHandle* image)
 {
     *image = 0;
@@ -328,8 +338,12 @@ fetchSource(OfxImageEffectHandle effect,
             return kOfxStatFailed;
         }
         *image = f.image;
-    } else if (gEffectSuite->clipGetImage(source, time, 0, image) != kOfxStatOK) {
-        *image = 0;
+    } else {
+        const OfxRectD region = { (double)window.x1, (double)window.y1, (double)window.x2, (double)window.y2 };
+        const OfxRectD* bounds = boolParam(effect, "fetchWindow") ? &region : nullptr;
+        if (gEffectSuite->clipGetImage(source, time, bounds, image) != kOfxStatOK) {
+            *image = 0;
+        }
     }
 
     return *image ? kOfxStatOK : kOfxStatErrMemory;
@@ -374,9 +388,14 @@ render(const std::string& label,
 
         return kOfxStatGPURenderFailed;
     }
+    if ( failParam && boolParam(effect, "outOfMemory") ) {
+        natronTestIncrementCounter(label + ".outOfMemory." + api);
+
+        return kOfxStatGPUOutOfMemory;
+    }
 
     OfxPropertySetHandle source = 0;
-    OfxStatus stat = fetchSource(effect, time, &source);
+    OfxStatus stat = fetchSource(effect, time, window, &source);
     if (stat != kOfxStatOK) {
         natronTestIncrementCounter(label + ".fetchFailed");
 
@@ -418,6 +437,9 @@ render(const std::string& label,
         stat = gEffectSuite->clipGetImage(getClip(effect, kOfxImageEffectOutputClipName), time, 0, &output);
         if (stat == kOfxStatOK) {
             r.out = imageOf(output);
+            if ( boolParam(effect, "leftHalfOnly") ) {
+                r.renderWindow.x2 = r.renderWindow.x1 + (r.renderWindow.x2 - r.renderWindow.x1) / 2;
+            }
             if (openCL) {
                 gPropSuite->propGetPointer(inArgs, kOfxImageEffectPropOpenCLCommandQueue, 0, &queue);
                 r.queue = queue;
@@ -466,6 +488,7 @@ struct Variant
     bool metal = true;      ///< kOfxImageEffectPropMetalRenderSupported and MetalTextureSupported "true" (with Metal)
     bool cuda = true;       ///< kOfxImageEffectPropCudaRenderSupported "true" (with CUDA)
     bool otherOsApi = true; ///< the buffer API that Natron doesn't build on this OS, declared "true"
+    bool tiles = false;     ///< kOfxImageEffectPropSupportsTiles 1
 };
 
 OfxStatus
@@ -499,7 +522,7 @@ pluginMain(const char* label,
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextGeneral);
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat);
         gPropSuite->propSetString(props, kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe);
-        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 0);
+        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, variant.tiles ? 1 : 0);
         gPropSuite->propSetString(props, kOfxImageEffectPropCPURenderSupported, 0, variant.cpu ? "true" : "false");
         gPropSuite->propSetString(props, kOfxImageEffectPropOpenGLRenderSupported, 0, variant.openGL ? "true" : "false");
         gPropSuite->propSetString(props, kOfxImageEffectPropOpenCLRenderSupported, 0, variant.openCL ? "true" : "false");
@@ -542,8 +565,11 @@ pluginMain(const char* label,
             defineBool(params, "failOpenCL");
             defineBool(params, "failMetal");
             defineBool(params, "failCUDA");
+            defineBool(params, "outOfMemory");
             defineBool(params, "threadedFetch");
             defineBool(params, "lateFetch");
+            defineBool(params, "fetchWindow");
+            defineBool(params, "leftHalfOnly");
         }
 
         return kOfxStatOK;
@@ -631,6 +657,21 @@ gpuApisNoCPUNoGLMain(const char* action,
 }
 
 OfxStatus
+gpuApisNoCPUTilesMain(const char* action,
+                      const void* handle,
+                      OfxPropertySetHandle inArgs,
+                      OfxPropertySetHandle outArgs)
+{
+    Variant v;
+    v.cpu = false;
+    v.openGL = false;
+    v.otherOsApi = false;
+    v.tiles = true;
+
+    return pluginMain("GPUApisNoCPUTiles", v, action, (OfxImageEffectHandle)handle, inArgs, outArgs);
+}
+
+OfxStatus
 gpuApisCUDAOnlyMain(const char* action,
                     const void* handle,
                     OfxPropertySetHandle inArgs,
@@ -689,11 +730,12 @@ OfxPlugin gPlugins[] = {
     { kOfxImageEffectPluginApi, 1, "net.natron.test.GPUApisCUDAOnly", 1, 0, setHost, gpuApisCUDAOnlyMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.GPUApisOtherOSOnly", 1, 0, setHost, gpuApisOtherOSOnlyMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.GPUApisDescribeRefused", 1, 0, setHost, gpuApisDescribeRefusedMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.GPUApisNoCPUTiles", 1, 0, setHost, gpuApisNoCPUTilesMain },
 };
 NatronTestPluginRegistrar gRegistrars[] = {
     NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]), NatronTestPluginRegistrar(&gPlugins[2]),
     NatronTestPluginRegistrar(&gPlugins[3]), NatronTestPluginRegistrar(&gPlugins[4]), NatronTestPluginRegistrar(&gPlugins[5]),
-    NatronTestPluginRegistrar(&gPlugins[6]),
+    NatronTestPluginRegistrar(&gPlugins[6]), NatronTestPluginRegistrar(&gPlugins[7]),
 };
 } // anonymous namespace
 

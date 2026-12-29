@@ -21,14 +21,6 @@ fit_viewer()
 check(app.waitForRenders(30), "waitForRenders()")
 
 
-def check_raises(error, call, what):
-    try:
-        call()
-    except error:
-        return
-    check(False, "%s did not raise %s" % (what, error.__name__))
-
-
 def check_bool(getter, setter, what):
     """setter(b) makes getter() return b, both ways, from the default."""
     default = getter()

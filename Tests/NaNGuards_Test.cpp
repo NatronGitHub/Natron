@@ -55,6 +55,8 @@
 #include "Engine/KnobSerialization.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Lut.h"
+#include "Engine/RectD.h"
+#include "Engine/RectI.h"
 #include "Engine/Transform.h"
 #include "Engine/ViewIdx.h"
 #include "Gui/ZoomContext.h"
@@ -873,6 +875,29 @@ TEST(NaNGuards, PerspectiveDivide)
         EXPECT_EQ(7., x);
         EXPECT_EQ(7., y);
     }
+}
+
+// #1942: a box beyond the range of int (a Roto shape sent close to the line at infinity by a perspective extra matrix)
+// is infinite in pixels: the conversion saturates to the infinite flags of OpenFX instead of being undefined.
+TEST(NaNGuards, PixelEnclosingSaturates)
+{
+    const double huge = 1e15;
+    const RectI pixels = RectD(-huge, -huge, huge, huge).toPixelEnclosing(0, 1.);
+    EXPECT_EQ(kOfxFlagInfiniteMin, pixels.x1);
+    EXPECT_EQ(kOfxFlagInfiniteMin, pixels.y1);
+    EXPECT_EQ(kOfxFlagInfiniteMax, pixels.x2);
+    EXPECT_EQ(kOfxFlagInfiniteMax, pixels.y2);
+    // just inside the range, at a mipmap level and with a pixel aspect ratio
+    const RectI inRange = RectD(-4e9, 1.5, 4e9, 2.5).toPixelEnclosing(1, 2.);
+    EXPECT_EQ(-1000000000, inRange.x1);
+    EXPECT_EQ(0, inRange.y1);
+    EXPECT_EQ(1000000000, inRange.x2);
+    EXPECT_EQ(2, inRange.y2);
+    // NaN is infinite
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const RectI nanPixels = RectD(nan, nan, nan, nan).toPixelEnclosing(0, 1.);
+    EXPECT_EQ(kOfxFlagInfiniteMin, nanPixels.x1);
+    EXPECT_EQ(kOfxFlagInfiniteMax, nanPixels.x2);
 }
 
 static BezierCPs

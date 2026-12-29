@@ -79,6 +79,8 @@ NATRON_NAMESPACE_USING
 
 #define kGPUApis "net.natron.test.GPUApis"
 #define kGPUApisNoCPU "net.natron.test.GPUApisNoCPU"
+#define kGPUApisNoCPUTiles "net.natron.test.GPUApisNoCPUTiles"
+#define kNatronTestPluginRamp "net.natron.test.Ramp"
 #define kGPUApisNoCUDAStream "net.natron.test.GPUApisNoCUDAStream"
 #define kGPUApisCUDAOnly "net.natron.test.GPUApisCUDAOnly"
 #define kTileFetcher "net.natron.test.TileFetcher"
@@ -770,14 +772,81 @@ TEST_F(CUDARender, NoCPUPluginUnderTilesAndThreadFunctions)
     EXPECT_NEAR( kNatronTestGPUApisCUDA, value(image, 10, 10, 3), kTolerance ) << "Source, rendered with CUDA";
 }
 
+// The padded rows of a CPU image, uploaded in place: the Ramp is rendered whole (cached), then a plug-in that supports
+// tiles renders a window of it and fetches Source with that window as its region (fetchWindow). Natron gives it that
+// part of the cached ramp, whose row bytes (kOfxImagePropRowBytes) are a row of the whole ramp, larger than a row of
+// the window, and the CUDA upload reads those rows in place, with the row bytes as the host pitch. The output's alpha
+// is Source's red, x / 512 at the pixel centre: with a wrong pitch, most rows of the window above the first one would
+// get the red of other columns (the sampled rows are not among those that land on the same columns).
+TEST_F(CUDARender, PaddedInputRowsAreUploadedInPlace)
+{
+    CUDAScope cuda;
+    if ( !cuda.ok() || !NatronTestPlugin::requireTestPlugins({ kGPUApisNoCPUTiles, kNatronTestPluginRamp }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr ramp = nodes.create(kNatronTestPluginRamp);
+    NodePtr gpu = nodes.create(kGPUApisNoCPUTiles);
+    ASSERT_TRUE( connect(ramp, gpu) );
+    ASSERT_TRUE( setBool(gpu, "fetchWindow", true) );
+    ASSERT_TRUE( NatronTestPlugin::renderFrame(ramp, 1.) ) << "the render of the whole ramp failed";
+    const RectI window(100, 50, 300, 150);
+    ImagePtr image = NatronTestPlugin::renderFrame(gpu, 1., true, AbortableRenderInfoPtr(), &window);
+    ASSERT_TRUE(image) << "the render failed";
+    const int pixels[][2] = {
+        { 100, 50 }, { 299, 51 }, { 150, 100 }, { 211, 120 }, { 100, 149 }, { 299, 149 },
+    };
+    for (const int (&p)[2] : pixels) {
+        EXPECT_NEAR( kNatronTestGPUApisCUDA, value(image, p[0], p[1], 0), kTolerance )
+                << "(" << p[0] << ", " << p[1] << ")";
+        EXPECT_NEAR( (p[0] + 0.5) / 512., value(image, p[0], p[1], 3), kTolerance )
+                << "(" << p[0] << ", " << p[1] << ") alpha, the input's red";
+    }
+}
+
+// The pixels of the render window that the plug-in doesn't write are 0 in every channel: HostSupport clears the
+// output on the device (cuMemsetD8Async) instead of uploading Natron's output image
+// (https://github.com/NatronGitHub/openfx/pull/635). The plug-in writes only the left half of the window
+// (leftHalfOnly). With the fake driver, the clear ran on the device.
+TEST_F(CUDARender, UnwrittenOutputPixelsAreZero)
+{
+    CUDAScope cuda;
+    if ( !cuda.ok() || !NatronTestPlugin::requireTestPlugins({ kGPUApisNoCPUTiles, kNatronTestPluginRamp }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr ramp = nodes.create(kNatronTestPluginRamp);
+    NodePtr gpu = nodes.create(kGPUApisNoCPUTiles);
+    ASSERT_TRUE( connect(ramp, gpu) ) << "Source gives the plug-in its region of definition";
+    ASSERT_TRUE( setBool(gpu, "leftHalfOnly", true) );
+    const int clears = cuda.isFake() ? fake().stats().clears : 0;
+    const RectI window(100, 50, 300, 150);
+    ImagePtr image = NatronTestPlugin::renderFrame(gpu, 1., true, AbortableRenderInfoPtr(), &window);
+    ASSERT_TRUE(image) << "the render failed";
+    const int written[][2] = { { 100, 50 }, { 150, 100 }, { 199, 149 } };
+    for (const int (&p)[2] : written) {
+        EXPECT_NEAR( kNatronTestGPUApisCUDA, value(image, p[0], p[1], 0), kTolerance )
+                << "(" << p[0] << ", " << p[1] << ")";
+    }
+    const int unwritten[][2] = { { 200, 50 }, { 250, 100 }, { 299, 149 } };
+    for (const int (&p)[2] : unwritten) {
+        for (int c = 0; c < 4; ++c) {
+            EXPECT_EQ( 0.f, value(image, p[0], p[1], c) ) << "(" << p[0] << ", " << p[1] << ") channel " << c;
+        }
+    }
+    if ( cuda.isFake() ) {
+        EXPECT_LE( clears + 1, fake().stats().clears ) << "the output was cleared on the device";
+    }
+}
+
 // The host doesn't offer a plug-in that can't render on the CPU and shares no GPU API with it ("A host SHOULD NOT offer
 // a plug-in that sets this property to "false" if none of these GPU APIs is supported by both the host (on its
 // descriptor) and the plug-in", ofxGPURender.h): a re-probe that changes the host's CUDA properties changes the
 // plug-ins offered (#2688). GPUApisCUDAOnly (CPU "false", CUDA only) is offered while the host has a CUDA device: a
-// device found later offers it again, and when the last one is gone, its node stays (its renders fail) but no new node
-// is made. In Tests the scan ran without CUDA (unless the machine has a device), so the re-probe of CUDAScope offers
-// it; in TestsCUDAFake the scan had the fake devices. OpenGL "needed" (GLDrawNeeded) follows the host's OpenGL, which a
-// CUDA re-probe doesn't change.
+// device found later offers it again, and when the last one is gone, its node stays, disabled (it passes its input
+// through, #2800), but no new node is made. In Tests the scan ran without CUDA (unless the machine has a device), so
+// the re-probe of CUDAScope offers it; in TestsCUDAFake the scan had the fake devices. OpenGL "needed" (GLDrawNeeded)
+// follows the host's OpenGL, which a CUDA re-probe doesn't change.
 TEST_F(CUDARender, ReprobeChangesThePluginsOffered)
 {
     Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8(kGPUApisCUDAOnly), -1, -1, false);
@@ -829,10 +898,24 @@ TEST_F(CUDARender, ReprobeChangesThePluginsOffered)
     const std::string err = testing::internal::GetCapturedStderr();
     EXPECT_NE( std::string::npos, err.find("none of its GPU APIs") ) << err;
     EXPECT_TRUE( node->isActivated() ) << "its node stays";
+    // disabled by the re-probe (Node::refreshPluginAvailability(), #2800), with the reason as its message
+    EXPECT_TRUE( node->isPluginUnavailable() );
+    EXPECT_TRUE( node->isNodeDisabled() );
+    {
+        QString message;
+        int type = 0;
+        node->getPersistentMessage(&message, &type, false);
+        EXPECT_EQ( (int)eMessageTypeError, type );
+        EXPECT_TRUE( message.startsWith( QString::fromUtf8("This node is disabled, and passes its input through: ") ) )
+            << message.toStdString();
+        EXPECT_TRUE( message.contains( QString::fromUtf8("it can't render on the CPU, and it needs CUDA,") ) )
+            << message.toStdString();
+    }
     testing::internal::CaptureStdout();
     image = NatronTestPlugin::renderFrame(node, 2.);
-    testing::internal::GetCapturedStdout();
-    EXPECT_FALSE(image) << "it can't render on the CPU: its render fails";
+    const std::string renderOutput = testing::internal::GetCapturedStdout();
+    EXPECT_FALSE(image) << "disabled, with no input: it outputs nothing";
+    EXPECT_EQ( std::string::npos, renderOutput.find("cannot render on the CPU") ) << "no render, no error: " << renderOutput;
     EXPECT_TRUE( NatronTest::isPluginAvailable(kGPUApis) ) << "a plug-in that renders on the CPU stays offered";
     EXPECT_EQ( openGL, NatronTest::isPluginAvailable("net.natron.test.GLDrawNeeded") ) << "OpenGL \"needed\"";
     EXPECT_EQ( glNeededOffered, NatronTest::isPluginAvailable("net.natron.test.GLDrawNeeded") );
@@ -844,6 +927,9 @@ TEST_F(CUDARender, ReprobeChangesThePluginsOffered)
     EXPECT_TRUE( plugin->isOffered() );
     EXPECT_TRUE( plugin->getIsUserCreatable() );
     EXPECT_TRUE( NatronTest::notOfferedReason(*plugin).empty() );
+    EXPECT_FALSE( node->isPluginUnavailable() ) << "enabled again";
+    EXPECT_FALSE( node->isNodeDisabled() );
+    EXPECT_FALSE( node->hasPersistentMessage() );
     NodePtr again = nodes.create(kGPUApisCUDAOnly);
     EXPECT_TRUE(again) << "offered again";
     image = NatronTestPlugin::renderFrame(node, 3.);

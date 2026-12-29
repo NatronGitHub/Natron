@@ -45,6 +45,7 @@ without importing anything.
     Layer
     Natron
     NodeCreationProperty
+    NodeUpgradeReport
     OutputFileParam
     PageParam
     Param

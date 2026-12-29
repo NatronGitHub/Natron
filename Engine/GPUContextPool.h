@@ -244,13 +244,49 @@ public:
     int maxTextureSize() const;
     std::thread::id owner() const { return _owner; }
 
-    /// A plug-in that needs OpenGL got no context in the frame render of this thread (all were used by other frames,
-    /// and this render could not wait): its render failed, and so do the renders of the nodes downstream, for this
-    /// render only. None of them is the node's error (no persistent message, like isUpstreamOfRefusedGPUWait()).
+    /**
+     * @brief The render of a node on this thread (EffectInstance::renderRoI()), for setNeededRenderGotNoContext(). The
+     * renders that it needs and that run on this thread, the nodes upstream of it, are nested in it. The nodes downstream
+     * of a plug-in that needs OpenGL render on the frame's thread (ParallelRenderArgs::upstreamNeedsGPU), so the renders
+     * that are nested on this thread are the only ones that fail with it.
+     **/
+    class NodeRenderScope
+    {
+    public:
+        NodeRenderScope();
+        ~NodeRenderScope();
+
+        NodeRenderScope(const NodeRenderScope&) = delete;
+        NodeRenderScope& operator=(const NodeRenderScope&) = delete;
+
+    private:
+        friend class OpenGLFrameLease;
+        bool _neededRenderGotNoContext = false;
+        NodeRenderScope* const _previous;
+        static thread_local NodeRenderScope* tCurrent;
+    };
+
+    /// A plug-in that needs OpenGL got no context in the render of its node on this thread (all were used by other
+    /// frames, and this render could not wait): its render failed, and so do the renders of the nodes downstream, which
+    /// it is nested in (NodeRenderScope), for this render only. None of them is the node's error (no persistent
+    /// message, like isUpstreamOfRefusedGPUWait()). The other renders of the frame, e.g. of another input of a node
+    /// downstream, still report their own failures.
     static void setNeededRenderGotNoContext();
+    /// whether a render nested in the innermost NodeRenderScope of this thread (the node that renders now, or one
+    /// upstream of it) got no context, or the node itself
     static bool neededRenderGotNoContext();
     /// the context that an OpenGL render action of this thread holds (also during a fetch), nullptr if none
     static OFX::Host::OpenGL::Context* contextOfThisThread();
+    /// whether this thread has an OpenGL context: it holds one (a CurrentContext of HostSupport, e.g. while it sends
+    /// kOfxActionOpenGLContextAttached or kOfxActionOpenGLContextDetached), reserves one (a suspended render, during a
+    /// fetch), or an OpenGL render action of it holds one (contextOfThisThread()). Such a thread waits for nothing that
+    /// may wait for a context, and must not run an event loop.
+    static bool thisThreadHasAContext();
+    /// whether a message or a question that a plug-in posts now must go to the error log rather than to a dialog: on
+    /// another thread than the main one (a dialog would wait for the main thread), or while this thread has an OpenGL
+    /// context (thisThreadHasAContext(): a modal dialog runs an event loop). Node::message(), Node::question() and
+    /// OfxHost::vmessage().
+    static bool messageMustBeLogged();
 
     /// The frame's resources of the other GPU APIs (GPURender.h), for a render on the calling thread: on the frame's
     /// thread outside a parallel work only, as mayUseOpenGLOnThisThread(); nullptr on another thread (the CPU)
@@ -264,7 +300,6 @@ private:
     mutable int _device = -1;           ///< the frame's device, from its first context (one device per frame)
     mutable bool _usedContext = false;  ///< an action of this lease took a context
     std::thread::id _owner;
-    bool _neededRenderGotNoContext = false;
     OpenGLFrameLease* _previous = nullptr;
     /// the devices and queues of the buffer APIs of the frame (taking them never waits). This lease is the frame's GPU
     /// slot for every API: the render args hold it const, and its mutable members are the frame's GPU state (not

@@ -1,0 +1,10 @@
+# The copies of makepkg's git clones on the SDK source mirror (sdk-source-mirror.rst), which
+# build_natron_package_repo.sh takes when makepkg can't clone a git source (git_sources.sh,
+# seed_git_sources_from_mirror): "<pkgbase> <name> <commit> <sha256>" for the file
+# MSYS2-natron/<pkgbase>/<name>-<commit>.git.tar.xz, a tar of the bare clone <name>/ (shallow: the
+# commits from the release tag that the PKGBUILD's pkgver() counts from to the commit that it pins,
+# and the tag). README.md, "A git source on the SDK source mirror", says how to
+# make one. Upload it before the PKGBUILD that pins its commit is built, and keep its line while a
+# maintained branch's PKGBUILD pins that commit.
+# qt5-base (CLANGARM64): invent.kde.org refuses GitHub's runners (HTTP 403)
+mingw-w64-qt5-base qtbase 46aa5835798404f6608c9c3b881819ee10c5d351 3cb30fc3737855679d0deacd9eb9a64076248b91d8a15c3c408a4af35b4bd1eb

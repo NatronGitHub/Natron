@@ -73,7 +73,10 @@ public:
     // and the result will be a random function based on all the seeds.
     static double hash(const std::vector<double>& args);
 
-    // Original perlin noise at location (C2 interpolant)
+    // Original perlin noise at location (C2 interpolant), signed: about -0.5 to 0.5 in 1D, and mostly
+    // between -0.5 and 0.5 and at most about -0.7 to 0.7 in 2D, 3D and 4D. In 3D it is the same function
+    // as snoise(), and in 4D as snoise4(). SeExpr's noise() is 0.5 * noise + 0.5, in [0, 1]: Natron's stays
+    // signed, because saved expressions depend on it.
     static double noise(double x);
     static double noise(const Double2DTuple& p);
     static double noise(const Double3DTuple& p);

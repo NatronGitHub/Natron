@@ -5,7 +5,7 @@ PortGroup               python 1.0
 
 name                    py-pyside2
 version                 5.15.19
-revision                1
+revision                3
 
 categories-append       devel aqua
 maintainers             {pmetzger @pmetzger} {mcalhoun @MarcusCalhoun-Lopez} openmaintainer
@@ -70,8 +70,10 @@ if {${name} ne ${subport}} {
         port:libxml2 \
         port:libxslt \
         port:clang-${llvm_version} \
-        port:llvm-${llvm_version} \
-        port:py${python.version}-numpy
+        port:llvm-${llvm_version}
+
+    # Natron: no NumPy (the SDK has no other use for it): shiboken2 builds without its NumPy array
+    # converters when NumPy is not installed (sources/shiboken2/libshiboken/CMakeLists.txt)
 
     # only find the llvm-config from the version we intend to
     patchfiles-append   patch-find-llvm-config.diff
@@ -94,10 +96,14 @@ if {${name} ne ${subport}} {
         qtsensors \
         qtserialport \
         qtspeech \
-        qtsvg \
         qttools \
         qtwebchannel \
         qtwebsockets
+
+    # Natron: no qtsvg (nor qtimageformats, which the overlay's qt3d and qtquickcontrols2 no
+    # longer pull in), which Natron neither uses nor ships (tools/jenkins/qt-modules.sh): QtSvg is
+    # one of PySide2's optional modules, skipped when Qt5Svg is not found
+    # (sources/cmake_helpers/helpers.cmake, ALL_OPTIONAL_MODULES and COLLECT_MODULE_IF_FOUND)
 
     # Natron: no QtWebEngine bindings, so no qt5-qtwebengine (with pulseaudio and FFTW) in the
     # SDK; skipped explicitly, since the build would use an installed qt5-qtwebengine anyway

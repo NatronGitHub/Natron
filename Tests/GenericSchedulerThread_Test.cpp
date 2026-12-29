@@ -159,16 +159,38 @@ private:
     }
 };
 
-// Its first task waits for a quit, then, once resolveState() has stopped the thread, goes on for stopDelayMs before it
-// returns, as OutputSchedulerThread's stopRender() does (it waits for its render threads, then calls the plug-ins and
-// the Python callbacks). With selfStart, it starts a task on itself in that window. The next tasks only count.
+// Whether pred() became true within 10 s, yielding between the checks
+template <typename Pred>
+bool
+waitFor10s(Pred pred)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while ( !pred() ) {
+        if (timer.elapsed() > 10000) {
+            return false;
+        }
+        QThread::yieldCurrentThread();
+    }
+
+    return true;
+}
+
+// Its first task waits for a quit, then, once resolveState() has stopped the thread, goes on until the test opens its
+// gate (openGate()) before it returns, as OutputSchedulerThread's stopRender() does (it waits for its render threads,
+// then calls the plug-ins and the Python callbacks): the test makes its calls in that window, which lasts as long as
+// it needs. With selfStart, the thread starts a task on itself in that window. The next tasks only count. The gate
+// opens by itself after 10 s (gateTimedOut), so that a test whose call blocks until the stop is over fails instead of
+// hanging.
 class StoppingThread final
     : public GenericSchedulerThread
 {
 public:
-    static const int stopDelayMs = 1000;
     std::atomic<bool> started{false};
     std::atomic<bool> stoppingNow{false};
+    // the first task has left the stop window: the gate opened, or timed out
+    std::atomic<bool> leftStop{false};
+    std::atomic<bool> gateTimedOut{false};
     std::atomic<bool> selfStart{false};
     std::atomic<bool> selfStartAccepted{false};
     std::atomic<int> tasksRun{0};
@@ -180,11 +202,19 @@ public:
 
     virtual ~StoppingThread() OVERRIDE FINAL
     {
+        openGate();
         quitThread(false);
         wait();
     }
 
+    void openGate()
+    {
+        gateOpen = true;
+    }
+
 private:
+    std::atomic<bool> gateOpen{false};
+
     virtual TaskQueueBehaviorEnum tasksQueueBehaviour() const OVERRIDE FINAL
     {
         return eTaskQueueBehaviorProcessInOrder;
@@ -205,7 +235,8 @@ private:
         if (selfStart) {
             selfStartAccepted = startTask( std::make_shared<GenericThreadStartArgs>() );
         }
-        QThread::msleep(stopDelayMs);
+        gateTimedOut = !waitFor10s([this]() { return (bool)gateOpen; });
+        leftStop = true;
 
         return state;
     }
@@ -221,23 +252,6 @@ private:
         ++droppedNotices;
     }
 };
-
-// Whether pred() became true within 10 s, yielding between the checks
-template <typename Pred>
-bool
-waitFor10s(Pred pred)
-{
-    QElapsedTimer timer;
-    timer.start();
-    while ( !pred() ) {
-        if (timer.elapsed() > 10000) {
-            return false;
-        }
-        QThread::yieldCurrentThread();
-    }
-
-    return true;
-}
 
 // the test threads set their member started when their task starts
 template <typename Thread>
@@ -969,14 +983,12 @@ TEST(GenericSchedulerThread, TaskStartedWhileThreadStopsNeitherBlocksNorIsLost)
     ASSERT_TRUE( thread.quitThread(true) );
     ASSERT_TRUE( waitFor10s([&thread]() { return (bool)thread.stoppingNow; }) );
 
-    QElapsedTimer timer;
-    timer.start();
     EXPECT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
-    const qint64 waitedMs = timer.elapsed();
-    RecordProperty("startTaskWaitMs", (int)waitedMs);
-    // the subclass stops for StoppingThread::stopDelayMs (1 s)
-    EXPECT_LT(waitedMs, 500) << "startTask() waited for the subclass to stop";
+    // the subclass stops until the gate opens: startTask() returned without waiting for it
+    EXPECT_FALSE(thread.leftStop) << "startTask() waited for the subclass to stop";
+    thread.openGate();
     EXPECT_TRUE( waitFor10s([&thread]() { return thread.tasksRun >= 2; }) ) << "the task started while the thread stopped did not run";
+    EXPECT_FALSE(thread.gateTimedOut);
 }
 
 // The same when the thread starts the task on itself while it stops
@@ -988,6 +1000,9 @@ TEST(GenericSchedulerThread, TaskStartedOnItselfWhileThreadStopsRuns)
     ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
     ASSERT_TRUE( waitUntilStarted(thread) );
     ASSERT_TRUE( thread.quitThread(true) );
+    // the thread starts its task before it waits at the gate
+    ASSERT_TRUE( waitFor10s([&thread]() { return (bool)thread.stoppingNow; }) );
+    thread.openGate();
     EXPECT_TRUE( waitFor10s([&thread]() { return thread.tasksRun >= 2; }) ) << "the task the thread started on itself while it stopped did not run";
     EXPECT_TRUE(thread.selfStartAccepted);
 }
@@ -1004,6 +1019,8 @@ TEST(GenericSchedulerThread, QuitWhileThreadStopsCancelsTheTaskStartedMeanwhile)
     ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
     // false: the thread was stopping
     EXPECT_FALSE( thread.quitThread(true) );
+    EXPECT_FALSE(thread.leftStop) << "quitThread() waited for the subclass to stop";
+    thread.openGate();
     EXPECT_TRUE( thread.wait(10000) );
     EXPECT_EQ(thread.tasksRun, 1);
 }
@@ -1020,10 +1037,25 @@ TEST(GenericSchedulerThread, WaitForQuitEndsWhenThreadRestartsInPlace)
     ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
     ASSERT_TRUE( waitUntilStarted(thread) );
     ASSERT_TRUE( thread.quitThread(true) );
+    ASSERT_TRUE( waitFor10s([&thread]() { return (bool)thread.stoppingNow; }) );
     {
         NatronTest::Watchdog watchdog("waitForThreadToQuit_enforce_blocking() on a thread that restarts in place");
+        // The wait must begin while the thread stops, and nothing tells the helper thread when the wait has begun:
+        // it opens the gate 500 ms after this thread is about to call it. This is the only timed step of these tests
+        // (the stop lasted a fixed second before, for every test of StoppingThread). A wait that began after the
+        // restart would pass without testing anything.
+        std::atomic<bool> aboutToWait(false);
+        NatronTest::JoiningThread opener([&thread, &aboutToWait]() {
+            if ( waitFor10s([&aboutToWait]() { return (bool)aboutToWait; }) ) {
+                QThread::msleep(500);
+            }
+            thread.openGate();
+        });
+        aboutToWait = true;
+        EXPECT_FALSE(thread.leftStop) << "the gate opened before the wait began";
         // true: the quit is over (the thread restarted in place)
         EXPECT_TRUE( thread.waitForThreadToQuit_enforce_blocking() );
+        EXPECT_TRUE(thread.leftStop) << "the wait ended before the thread left its stop";
     }
     EXPECT_TRUE( waitFor10s([&thread]() { return thread.tasksRun >= 2; }) )
             << "the task the thread started on itself while it stopped did not run";
@@ -1045,8 +1077,10 @@ TEST(GenericSchedulerThread, QuitWithoutRestartsWhileThreadStopsIsPassedOn)
     ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
     // false: the thread was stopping; its restart is cancelled
     EXPECT_FALSE( thread.quitThread(false) );
+    EXPECT_FALSE(thread.leftStop) << "quitThread() waited for the subclass to stop";
     EXPECT_EQ(thread.quitsPassedOn, 2);
     EXPECT_FALSE(thread.lastQuitPassedOnAllowedRestarts);
+    thread.openGate();
     ASSERT_TRUE( thread.wait(10000) );
     // and once it has stopped
     EXPECT_FALSE( thread.quitThread(false) );
@@ -1071,7 +1105,9 @@ TEST(GenericSchedulerThread, QuitThatCancelsTheRestartReportsTheDroppedTask)
     ASSERT_TRUE( waitFor10s([&thread]() { return (bool)thread.stoppingNow; }) );
     ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
     EXPECT_FALSE( thread.quitThread(false) );
+    EXPECT_FALSE(thread.leftStop) << "quitThread() waited for the subclass to stop";
     EXPECT_EQ(thread.droppedNotices, 1);
+    thread.openGate();
     ASSERT_TRUE( thread.wait(10000) );
     EXPECT_EQ(thread.tasksRun, 1);
     EXPECT_EQ(thread.droppedNotices, 1);

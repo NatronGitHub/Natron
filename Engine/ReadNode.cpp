@@ -60,6 +60,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/KnobFile.h"
 #include "Engine/Project.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/OcioParamNames.h"
 #include "Engine/KnobSerialization.h" // createDefaultValueForParam
 #include "Engine/Plugin.h"
 #include "Engine/Settings.h"
@@ -93,17 +94,6 @@ NATRON_NAMESPACE_ENTER
 #define kParamFrameRate "frameRate"
 #define kParamCustomFps "customFps"
 #define kParamInputSpaceSet "ocioInputSpaceSet"
-
-//Generic OCIO
-#define kOCIOParamConfigFile "ocioConfigFile"
-#define kOCIOParamInputSpace "ocioInputSpace"
-#define kOCIOParamOutputSpace "ocioOutputSpace"
-#define kOCIOParamInputSpaceChoice "ocioInputSpaceIndex"
-#define kOCIOParamOutputSpaceChoice "ocioOutputSpaceIndex"
-#define kOCIOHelpButton "ocioHelp"
-#define kOCIOHelpLooksButton "ocioHelpLooks"
-#define kOCIOHelpDisplaysButton "ocioHelpDisplays"
-#define kOCIOParamContext "Context"
 
 /*
    These are names of knobs that are defined in GenericReader and that should stay on the interface
@@ -144,16 +134,15 @@ static GenericKnob genericReaderKnobNames[] =
     {kParamInputSpaceSet, true},
     {kOfxIOParamExistingInstance, true}, // don't automatically set parameters when changing the filename, see GenericReaderPlugin::inputFileChanged()
 
-    {kOCIOParamConfigFile, true},
-    {kNatronReadNodeOCIOParamInputSpace, false},
-    {kOCIOParamInputSpace, false}, // input colorspace must not be kept (depends on file format)
-    {kOCIOParamOutputSpace, true}, // output colorspace must be kept
-    {kOCIOParamInputSpaceChoice, false},
-    {kOCIOParamOutputSpaceChoice, true},
-    {kOCIOHelpButton, false},
-    {kOCIOHelpLooksButton, false},
-    {kOCIOHelpDisplaysButton, false},
-    {kOCIOParamContext, false},
+    {kOcioParamConfigFile, true},
+    {kOcioParamInputSpace, false}, // input colorspace must not be kept (depends on file format)
+    {kOcioParamOutputSpace, true}, // output colorspace must be kept
+    {kOcioParamInputSpaceChoice, false},
+    {kOcioParamOutputSpaceChoice, true},
+    {kOcioParamHelp, false},
+    {kOcioParamHelpLooks, false},
+    {kOcioParamHelpDisplays, false},
+    {kOcioParamContext, false},
     {0, false}
 };
 static bool
@@ -520,6 +509,8 @@ ReadNodePrivate::destroyReadNode()
     if (!embeddedPlugin) {
         return;
     }
+    const EffectInstancePtr decoderEffect = embeddedPlugin->getEffectInstance();
+    assert(decoderEffect);
     KnobsVec knobs = _publicInterface->getKnobs();
 
     // the parameters of the decoder that this node keeps for the next one (see copyKnobSerializations())
@@ -527,12 +518,11 @@ ReadNodePrivate::destroyReadNode()
     for (KnobsVec::iterator it = knobs.begin(); it != knobs.end(); ++it) {
         // The internal node still holds a shared ptr to the knob.
         // Since we want to keep some knobs around, ensure they do not get deleted in the destructor of the embedded node
-        embeddedPlugin->getEffectInstance()->removeKnobFromList(it->get());
+        decoderEffect->removeKnobFromList(it->get());
 
         if ( !(*it)->isDeclaredByPlugin() ) {
             continue;
         }
-
         //If it is a knob of this ReadNode, do not destroy it
         bool isReadNodeKnob = false;
         for (std::list<KnobIWPtr>::iterator it2 = readNodeKnobs.begin(); it2 != readNodeKnobs.end(); ++it2) {
@@ -567,6 +557,11 @@ ReadNodePrivate::destroyReadNode()
             serialized.push_back(s);
         }
         if (!isGeneric) {
+            // The renders that run the decoder now (the preview of this node or of a node downstream, a Viewer, a
+            // Write) read its parameters until they end: the decoder's effect, which each of them holds
+            // (ReadNode::getEmbeddedReaderEffect()), keeps those deleted here until it is destroyed. The others stay in
+            // this node.
+            decoderEffect->retireKnob(*it);
             try {
                 _publicInterface->deleteKnob(it->get(), false);
             } catch (...) {
@@ -591,6 +586,9 @@ ReadNodePrivate::destroyReadNode()
     }
     if (decoder) {
         decoder->destroyNode(true, false);
+        // The renders that still run the decoder reach its node through its effect (see retireKnob() above). After the
+        // destroy, which has taken the effect from the node: no cycle, even if the destroy throws.
+        decoderEffect->keepNodeAlive();
     }
 } // ReadNodePrivate::destroyReadNode
 
@@ -1073,9 +1071,9 @@ ReadNode::isReader() const
 bool
 ReadNode::isOutputFormatFromFile() const
 {
-    NodePtr p = getEmbeddedReader();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
 
-    return p ? p->getEffectInstance()->isOutputFormatFromFile() : false;
+    return p ? p->isOutputFormatFromFile() : false;
 }
 
 // static
@@ -1108,43 +1106,43 @@ ReadNode::isOutput() const
 bool
 ReadNode::isMultiPlanar() const
 {
-    NodePtr p = getEmbeddedReader();
-    return p ? p->getEffectInstance()->isMultiPlanar() : EffectInstance::isMultiPlanar();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
+    return p ? p->isMultiPlanar() : EffectInstance::isMultiPlanar();
 }
 
 bool
 ReadNode::isViewAware() const
 {
-    NodePtr p = getEmbeddedReader();
-    return p ? p->getEffectInstance()->isViewAware() : EffectInstance::isViewAware();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
+    return p ? p->isViewAware() : EffectInstance::isViewAware();
 }
 
 bool
 ReadNode::supportsTiles() const
 {
-    NodePtr p = getEmbeddedReader();
-    return p ? p->getEffectInstance()->supportsTiles() : EffectInstance::supportsTiles();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
+    return p ? p->supportsTiles() : EffectInstance::supportsTiles();
 }
 
 bool
 ReadNode::supportsMultiResolution() const
 {
-    NodePtr p = getEmbeddedReader();
-    return p ? p->getEffectInstance()->supportsMultiResolution() : EffectInstance::supportsMultiResolution();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
+    return p ? p->supportsMultiResolution() : EffectInstance::supportsMultiResolution();
 }
 
 bool
 ReadNode::supportsMultipleClipDepths() const
 {
-    NodePtr p = getEmbeddedReader();
-    return p ? p->getEffectInstance()->supportsMultipleClipDepths() : EffectInstance::supportsMultipleClipDepths();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
+    return p ? p->supportsMultipleClipDepths() : EffectInstance::supportsMultipleClipDepths();
 }
 
 RenderSafetyEnum
 ReadNode::renderThreadSafety() const
 {
-    NodePtr p = getEmbeddedReader();
-    return p ? p->getEffectInstance()->renderThreadSafety() : eRenderSafetyFullySafe;
+    EffectInstancePtr p = getEmbeddedReaderEffect();
+    return p ? p->renderThreadSafety() : eRenderSafetyFullySafe;
 }
 
 bool
@@ -1156,22 +1154,22 @@ ReadNode::getCanTransform() const
 SequentialPreferenceEnum
 ReadNode::getSequentialPreference() const
 {
-    NodePtr p = getEmbeddedReader();
-    return p ? p->getEffectInstance()->getSequentialPreference() : EffectInstance::getSequentialPreference();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
+    return p ? p->getSequentialPreference() : EffectInstance::getSequentialPreference();
 }
 
 EffectInstance::ViewInvarianceLevel
 ReadNode::isViewInvariant() const
 {
-    NodePtr p = getEmbeddedReader();
-    return p ? p->getEffectInstance()->isViewInvariant() : EffectInstance::isViewInvariant();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
+    return p ? p->isViewInvariant() : EffectInstance::isViewInvariant();
 }
 
 EffectInstance::PassThroughEnum
 ReadNode::isPassThroughForNonRenderedPlanes() const
 {
-    NodePtr p = getEmbeddedReader();
-    return p ? p->getEffectInstance()->isPassThroughForNonRenderedPlanes() : EffectInstance::isPassThroughForNonRenderedPlanes();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
+    return p ? p->isPassThroughForNonRenderedPlanes() : EffectInstance::isPassThroughForNonRenderedPlanes();
 }
 
 bool
@@ -1246,10 +1244,10 @@ void
 ReadNode::addAcceptedComponents(int inputNb,
                                 std::list<ImagePlaneDesc>* comps)
 {
-    NodePtr p = getEmbeddedReader();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
     // The input of this node is input 0 of the decoder, which a reader doesn't have to define (#1826)
-    if ( p && ( inputNb < p->getEffectInstance()->getNInputs() ) ) {
-        p->getEffectInstance()->addAcceptedComponents(inputNb, comps);
+    if ( p && ( inputNb < p->getNInputs() ) ) {
+        p->addAcceptedComponents(inputNb, comps);
     } else {
         comps->push_back( ImagePlaneDesc::getRGBAComponents() );
     }
@@ -1258,9 +1256,9 @@ ReadNode::addAcceptedComponents(int inputNb,
 void
 ReadNode::addSupportedBitDepth(std::list<ImageBitDepthEnum>* depths) const
 {
-    NodePtr p = getEmbeddedReader();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
     if (p) {
-        p->getEffectInstance()->addSupportedBitDepth(depths);
+        p->addSupportedBitDepth(depths);
     } else {
         depths->push_back(eImageBitDepthFloat);
     }
@@ -1269,36 +1267,36 @@ ReadNode::addSupportedBitDepth(std::list<ImageBitDepthEnum>* depths) const
 void
 ReadNode::onInputChanged(int inputNo)
 {
-    NodePtr p = getEmbeddedReader();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
     // as in addAcceptedComponents()
-    if ( p && ( inputNo < p->getEffectInstance()->getNInputs() ) ) {
-        p->getEffectInstance()->onInputChanged(inputNo);
+    if ( p && ( inputNo < p->getNInputs() ) ) {
+        p->onInputChanged(inputNo);
     }
 }
 
 void
 ReadNode::purgeCaches()
 {
-    NodePtr p = getEmbeddedReader();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
     if (p) {
-        p->getEffectInstance()->purgeCaches();
+        p->purgeCaches();
     }
 }
 
 StatusEnum
 ReadNode::getPreferredMetadata(NodeMetadata& metadata)
 {
-    NodePtr p = getEmbeddedReader();
-    return p ? p->getEffectInstance()->getPreferredMetadata(metadata) : EffectInstance::getPreferredMetadata(metadata);
+    EffectInstancePtr p = getEmbeddedReaderEffect();
+    return p ? p->getPreferredMetadata(metadata) : EffectInstance::getPreferredMetadata(metadata);
 }
 
 void
 ReadNode::onMetadataRefreshed(const NodeMetadata& metadata)
 {
-    NodePtr p = getEmbeddedReader();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
     if (p) {
-        p->getEffectInstance()->setMetadataInternal(metadata);
-        p->getEffectInstance()->onMetadataRefreshed(metadata);
+        p->setMetadataInternal(metadata);
+        p->onMetadataRefreshed(metadata);
     }
 }
 
@@ -1451,9 +1449,9 @@ ReadNode::knobChanged(KnobI* k,
             unslaveAllKnobs();
         }
         if (_imp->creatingReadNode) {
-            NodePtr p = getEmbeddedReader();
+            EffectInstancePtr p = getEmbeddedReaderEffect();
             if (p) {
-                p->getEffectInstance()->knobChanged(k, reason, view, time, originatedFromMainThread);
+                p->knobChanged(k, reason, view, time, originatedFromMainThread);
             }
 
             return false;
@@ -1548,9 +1546,9 @@ ReadNode::knobChanged(KnobI* k,
         ret = false;
     }
 
-    NodePtr p = getEmbeddedReader();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
     if (!ret && p) {
-        ret |= p->getEffectInstance()->knobChanged(k, reason, view, time, originatedFromMainThread);
+        ret |= p->knobChanged(k, reason, view, time, originatedFromMainThread);
     }
 
     return ret;
@@ -1566,9 +1564,9 @@ ReadNode::getRegionOfDefinition(U64 hash,
     if ( !_imp->checkDecoderCreated(time, view) ) {
         return eStatusFailed;
     }
-    NodePtr p = getEmbeddedReader();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
     if (p) {
-        return p->getEffectInstance()->getRegionOfDefinition(hash, time, scale, view, rod);
+        return p->getRegionOfDefinition(hash, time, scale, view, rod);
     } else {
         return eStatusFailed;
     }
@@ -1578,9 +1576,9 @@ void
 ReadNode::getFrameRange(double *first,
                         double *last)
 {
-    NodePtr p = getEmbeddedReader();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
     if (p) {
-        return p->getEffectInstance()->getFrameRange(first, last);
+        return p->getFrameRange(first, last);
     } else {
         *first = *last = 1;
     }
@@ -1594,9 +1592,9 @@ ReadNode::getComponentsNeededAndProduced(double time,
                                          int* passThroughView,
                                          int* passThroughInput)
 {
-    NodePtr p = getEmbeddedReader();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
     if (p) {
-        return p->getEffectInstance()->getComponentsNeededAndProduced(time, view, comps, passThroughTime, passThroughView, passThroughInput);
+        return p->getComponentsNeededAndProduced(time, view, comps, passThroughTime, passThroughView, passThroughInput);
     }
 
     return eComponentsNeededStatusOK;
@@ -1615,9 +1613,9 @@ ReadNode::beginSequenceRender(double first,
                               bool isOpenGLRender,
                               void* glContextData)
 {
-    NodePtr p = getEmbeddedReader();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
     if (p) {
-        return p->getEffectInstance()->beginSequenceRender(first, last, step, interactive, scale, isSequentialRender, isRenderResponseToUserInteraction, draftMode, view, isOpenGLRender, glContextData);
+        return p->beginSequenceRender(first, last, step, interactive, scale, isSequentialRender, isRenderResponseToUserInteraction, draftMode, view, isOpenGLRender, glContextData);
     } else {
         return eStatusFailed;
     }
@@ -1636,9 +1634,9 @@ ReadNode::endSequenceRender(double first,
                             bool isOpenGLRender,
                             void* glContextData)
 {
-    NodePtr p = getEmbeddedReader();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
     if (p) {
-        return p->getEffectInstance()->endSequenceRender(first, last, step, interactive, scale, isSequentialRender, isRenderResponseToUserInteraction, draftMode, view, isOpenGLRender, glContextData);
+        return p->endSequenceRender(first, last, step, interactive, scale, isSequentialRender, isRenderResponseToUserInteraction, draftMode, view, isOpenGLRender, glContextData);
     } else {
         return eStatusFailed;
     }
@@ -1651,9 +1649,9 @@ ReadNode::render(const RenderActionArgs& args)
         return eStatusFailed;
     }
 
-    NodePtr p = getEmbeddedReader();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
     if (p) {
-        return p->getEffectInstance()->render(args);
+        return p->render(args);
     } else {
         return eStatusFailed;
     }
@@ -1667,9 +1665,9 @@ ReadNode::getRegionsOfInterest(double time,
                                ViewIdx view,
                                RoIMap* ret)
 {
-    NodePtr p = getEmbeddedReader();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
     if (p) {
-        p->getEffectInstance()->getRegionsOfInterest(time, scale, outputRoD, renderWindow, view, ret);
+        p->getRegionsOfInterest(time, scale, outputRoD, renderWindow, view, ret);
     }
 }
 
@@ -1677,9 +1675,9 @@ FramesNeededMap
 ReadNode::getFramesNeeded(double time,
                           ViewIdx view)
 {
-    NodePtr p = getEmbeddedReader();
+    EffectInstancePtr p = getEmbeddedReaderEffect();
     if (p) {
-        return p->getEffectInstance()->getFramesNeeded(time, view);
+        return p->getFramesNeeded(time, view);
     } else {
         return FramesNeededMap();
     }
@@ -1694,6 +1692,33 @@ ReadNode::getFramesNeeded(double time,
 // The embedded reader may change when the file type changes: it is fetched on every call, and the
 // new one gets its viewport before each draw or event (see setCurrentViewportForOverlays).
 
+void
+ReadNode::destroyEmbeddedReader()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    // Other threads see no decoder from here on, as in ReadNodePrivate::destroyReadNode(): the forwarders give their
+    // defaults. A thread that got the decoder just before gets its effect from getEmbeddedReaderEffect(), null once the
+    // decoder is destroyed.
+    NodePtr decoder;
+    {
+        QMutexLocker k(&_imp->embeddedPluginMutex);
+        decoder.swap(_imp->embeddedPlugin);
+    }
+    if (decoder) {
+        // The renders that still run the decoder (a Viewer's or a preview's, which this node's destroy doesn't wait
+        // for) reach its node through its effect, as in ReadNodePrivate::destroyReadNode(). A destroy that is deferred
+        // (a Python callback runs, or the decoder processes) leaves the effect in the node until it ends: the two hold
+        // each other until then, as the node and its watcher already do (if no event loop ends it, at exit, neither
+        // pair is freed).
+        const EffectInstancePtr decoderEffect = decoder->getEffectInstance();
+        decoder->destroyNode(false /*blockingDestroy: it renders only for this node*/, false /*autoReconnect*/);
+        if (decoderEffect) {
+            decoderEffect->keepNodeAlive();
+        }
+    }
+}
+
+// The effect of the decoder, or null: none, or one that is being destroyed
 EffectInstancePtr
 ReadNode::getEmbeddedReaderEffect() const
 {

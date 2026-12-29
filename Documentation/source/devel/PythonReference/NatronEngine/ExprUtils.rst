@@ -134,7 +134,11 @@ Member functions description
     :param x: :class:`float`
     :rtype: :class:`float`
 
-    Original perlin noise at location (C2 interpolant)
+    Signed 1D noise, between about -0.5 and 0.5: original perlin noise at location (C2 interpolant)
+
+    Every overload of ``noise`` returns a signed value, and 0 when all the coordinates are integers. This is
+    not the ``noise`` function of SeExpr, which maps the value to the range from 0 to 1: for that, use
+    ``0.5 * ExprUtils.noise(p) + 0.5``.
 
 .. method:: ExprUtils.noise(p)
     :noindex:
@@ -142,7 +146,8 @@ Member functions description
     :param p: :class:`Double2DTuple<NatronEngine.Double2DTuple>`
     :rtype: :class:`float`
 
-    Original perlin noise at location (C2 interpolant)
+    Signed 2D noise, mostly between -0.5 and 0.5 and at most about -0.7 to 0.7: original perlin noise at
+    location (C2 interpolant)
 
 .. method:: ExprUtils.noise(p)
     :noindex:
@@ -150,7 +155,8 @@ Member functions description
     :param p: :class:`Double3DTuple<NatronEngine.Double3DTuple>`
     :rtype: :class:`float`
 
-    Original perlin noise at location (C2 interpolant)
+    Signed 3D noise, mostly between -0.5 and 0.5 and at most about -0.7 to 0.7: original perlin noise at
+    location (C2 interpolant). This is the same function as :meth:`snoise<NatronEngine.ExprUtils.snoise>`.
 
 
 .. method:: ExprUtils.noise(p)
@@ -159,7 +165,8 @@ Member functions description
     :param p: :class:`ColorTuple<NatronEngine.ColorTuple>`
     :rtype: :class:`float`
 
-    Original perlin noise at location (C2 interpolant)
+    Signed 4D noise, mostly between -0.5 and 0.5 and at most about -0.7 to 0.7: original perlin noise at
+    location (C2 interpolant). This is the same function as :meth:`snoise4<NatronEngine.ExprUtils.snoise4>`.
 
 
 .. method:: ExprUtils.snoise(p)

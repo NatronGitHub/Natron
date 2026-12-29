@@ -321,6 +321,13 @@ public:
                          Group* group = 0,
                          const std::map<QString, NodeCreationProperty*>& props = std::map<QString, NodeCreationProperty*>()) const;
 
+    /**
+     * @brief Upgrades the nodes of group (the project if None), and of the Groups in it, whose plug-in has a newer
+     * major version installed (Effect.upgradeToLatestVersion()): one report per such node, in the order of the nodes,
+     * those that can't be upgraded included (the report says why). Main thread only; it can't be undone.
+     **/
+    std::list<NodeUpgradeReport> upgradeAllNodes(Group* group = 0);
+
     int timelineGetTime() const;
 
     /**
@@ -334,8 +341,14 @@ public:
 
     void addFormat(const QString& formatSpec);
 
-    void render(Effect* writeNode, int firstFrame, int lastFrame, int frameStep = 1);
-    void render(const std::list<Effect*>& effects, const std::list<int>& firstFrames, const std::list<int>& lastFrames, const std::list<int>& frameSteps);
+    // renderScale: one of the scales of the viewer's proxy mode (1, 0.5, ... 0.03125), ValueError for another one.
+    // writeNode must be a writer or a DiskCache node (EffectInstance::isDiskRenderNode()): another node, a Viewer or
+    // the Output node of a group included, prints "Invalid write node", as in a task of render(tasks), and renders
+    // nothing.
+    void render(Effect* writeNode, int firstFrame, int lastFrame, int frameStep = 1, double renderScale = 1.);
+    // the Python render(tasks): renderTasksFromPyList (typesystem_engine.xml) converts the tasks to the five lists
+    void render(const std::list<Effect*>& effects, const std::list<int>& firstFrames, const std::list<int>& lastFrames, const std::list<int>& frameSteps,
+                const std::list<double>& renderScales);
 
     Param* getProjectParam(const QString& name) const;
 
@@ -368,6 +381,16 @@ public:
 
     // See Project::fileLoadedWithErrors() and App.rst.
     bool projectLoadedWithErrors() const;
+
+    // The creation time of the project, in ms since the epoch, which a Python project sets as a .ntp load does, with
+    // the cache ID tag of the project: the keys of the cached images of its nodes include both (see
+    // Project::setProjectCreationTime(), #2004)
+    long long getProjectCreationTime() const;
+    void setProjectCreationTime(long long msecsSinceEpoch, unsigned int cacheIDTag = 0);
+
+    // The digest of the project settings that the nodes read, with which a Python project gives new ages to the nodes
+    // that read a setting that is not the saved one (see Project::setCacheKeysSettingsDigest(), #2004)
+    void setProjectSettingsDigest(unsigned long long settingsDigest);
 
     // Without missingPlugins: as the --missing-plugins option of the command line says (the load fails without it)
     // in background mode; with a GUI, the user is asked. See Project::loadProject().
@@ -423,9 +446,8 @@ public:
 
 protected:
 
-    void renderInternal(bool forceBlocking, Effect* writeNode, int firstFrame, int lastFrame, int frameStep);
     void renderInternal(bool forceBlocking, const std::list<Effect*>& effects, const std::list<int>& firstFrames, const std::list<int>& lastFrames,
-                        const std::list<int>& frameSteps);
+                        const std::list<int>& frameSteps, const std::list<double>& renderScales);
 
     NodeCollectionPtr getCollectionFromGroup(Group* group) const;
 };

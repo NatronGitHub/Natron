@@ -6,8 +6,11 @@ name: Weekly build key
 # from another repository, pinned to a commit, with script_ref set to the same commit; the header
 # of weekly_release.yml (the publication) shows a whole weekly run.
 #
-# Outputs the build key (key), its inputs (inputs) and whether the newest published build of
-# every PREFIX of pattern has that key (unchanged: 'true' or 'false'). Records the key on every
+# Outputs the build key (key), its inputs (inputs), whether the newest published build of every
+# PREFIX of pattern has that key (unchanged: 'true' or 'false') and those builds (builds: a JSON
+# object, PREFIX to the build ID <PREFIX><id> of each PREFIX whose newest build has the key, '{}'
+# when none has), which the rolling test jobs of an unchanged week test (see weekly_release.yml's
+# header). Records the key on every
 # run as the weekly-key artifact (build-key.txt, build-inputs.txt). Writes the job summary when
 # the key is unchanged: only the fully pinned jobs may skip a scheduled run then; the rolling jobs
 # rebuild every week. A repository that publishes nothing (openfx, openfx-supportext) passes only
@@ -46,6 +49,9 @@ on:
       unchanged:
         description: "'true' if the newest build of every PREFIX has this key"
         value: ${{ jobs.check.outputs.unchanged }}
+      builds:
+        description: "A JSON object: each PREFIX whose newest build has this key, to that build's ID <PREFIX><id> (e.g. fromJSON(needs.key.outputs.builds)[matrix.prefix]); '{}' when none has"
+        value: ${{ jobs.check.outputs.builds }}
 
 permissions:
   contents: read
@@ -57,6 +63,7 @@ jobs:
       key: ${{ steps.key.outputs.key }}
       inputs: ${{ steps.key.outputs.inputs }}
       unchanged: ${{ steps.key.outputs.unchanged }}
+      builds: ${{ steps.key.outputs.builds }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -81,18 +88,25 @@ jobs:
           echo "build key $key:"; cat "$RUNNER_TEMP/build-inputs.txt"
           # no PREFIX (a repository that publishes nothing, or a blank pattern): nothing to compare,
           # so changed, never vacuously unchanged
-          unchanged=false lines=''
+          unchanged=false lines='' builds='{}'
           [ -z "${PATTERN//[[:space:]]}" ] || unchanged=true
           for prefix in $PATTERN; do
             # "unchanged since <date> (<key>): <build> on <tag>"
-            u=$("$tool" unchanged -u "$ID_REGEX" "$TAG" "$prefix" "$key") || unchanged=false
+            if u=$("$tool" unchanged -u "$ID_REGEX" "$TAG" "$prefix" "$key"); then
+              # the build that the rolling tests then test
+              b=${u##*): }; b=${b% on "$TAG"}
+              builds=$(jq -c --arg p "$prefix" --arg b "$b" '. + {($p): $b}' <<< "$builds")
+            else
+              unchanged=false
+            fi
             echo "$u"; lines="$lines$u"$'\n'
           done
           if [ "$unchanged" = true ]; then
-            { echo "### $(head -1 <<< "$lines" | sed "s|): .*|)|"): only the fully pinned jobs may skip a scheduled run; the rolling jobs rebuild every week"
+            { echo "### $(head -1 <<< "$lines" | sed "s|): .*|)|"): only the fully pinned jobs may skip a scheduled run; the rolling jobs rebuild every week, and the rolling tests test these builds"
               echo; echo '```'; echo "$lines"; cat "$RUNNER_TEMP/build-inputs.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
-          { echo "key=$key"; echo "unchanged=$unchanged"
+          echo "builds: $builds"
+          { echo "key=$key"; echo "unchanged=$unchanged"; echo "builds=$builds"
             echo "inputs<<EOF_INPUTS"; cat "$RUNNER_TEMP/build-inputs.txt"; echo "EOF_INPUTS"; } >> "$GITHUB_OUTPUT"
           mkdir "$RUNNER_TEMP/weekly-key"
           echo "$key" > "$RUNNER_TEMP/weekly-key/build-key.txt"

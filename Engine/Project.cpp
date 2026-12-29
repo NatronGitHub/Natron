@@ -107,6 +107,7 @@
 #include "Engine/RectDSerialization.h"
 #include "Engine/RectISerialization.h"
 #include "Engine/RotoLayer.h"
+#include "Engine/SavedPaths.h"
 #include "Engine/Settings.h"
 #include "Engine/StandardPaths.h"
 #include "Engine/ViewerInstance.h"
@@ -671,6 +672,37 @@ Project::loadProjectImpl(const QString & pathArg,
     _imp->missingPluginsAction = missingPluginsAction;
     // the auto-save being restored, set aside if its load fails (setAsideFailedAutoSave())
     QString restoredAutoSave;
+    // A load that failed with the error what (null if unknown). With keepLoaded, the project loaded so far stays
+    // open, as after a load that succeeds (finishLoad()), without the keyframes that the PyPlugs of the load set on
+    // other nodes (loadProjectInternal()); else nothing of it is kept. With failed, the error is shown and the
+    // auto-save that was restored is set aside; else (the user cancelled the load) the error is only printed. A Viewer
+    // is created in the GUI. Returns false, the result of the load.
+    const auto loadFailed = [&](const char* what, bool keepLoaded, bool failed) {
+        if (!keepLoaded) {
+            reset(false, true);
+        }
+        forgetLoadedAutoSave();
+        setFileLoadedWithErrors();
+        if (keepLoaded) {
+            _imp->showNatron25AlphaToColorIfOn();
+            applyOcioConfigOfLoadedProject();
+            dropKeyFramesOfNonAnimatingKnobs();
+        }
+        if (failed) {
+            const QString message = what ? tr("Error while loading project: %1").arg( QString::fromUtf8(what) ) : tr("Unknown error while loading project.");
+            Dialogs::errorDialog( tr("Project loader").toStdString(), withSetAside( message, setAsideFailedAutoSave(restoredAutoSave) ).toStdString() );
+        } else {
+            std::cerr << tr("Project loader").toStdString() << ": " << (what ? what : "") << std::endl;
+        }
+        if ( !getApp()->isBackground() ) {
+            CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
+            args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+            args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+            getApp()->createNode(args);
+        }
+
+        return false;
+    };
 
     try {
         QString realPath = path;
@@ -785,57 +817,14 @@ Project::loadProjectImpl(const QString & pathArg,
         // another version than the installed one (#2951): named by the project, not by its auto-save
         getApp()->showPluginVersionsReport(realPath + name, status.pyPlugVersions);
     } catch (const MissingPluginsError & e) {
-        // the project does not load: nothing of it is kept
-        reset(false, true);
-        forgetLoadedAutoSave();
-        setFileLoadedWithErrors();
-        if ( e.isListShown() ) {
-            // the user cancelled the load in the dialog that lists the nodes: the auto-save didn't fail, it stays
-            // where it is and is offered again (e.g. after the user installs the plug-ins)
-            std::cerr << tr("Project loader").toStdString() << ": " << e.what() << std::endl;
-        } else {
-            const QString setAside = setAsideFailedAutoSave(restoredAutoSave);
-            Dialogs::errorDialog( tr("Project loader").toStdString(), withSetAside( tr("Error while loading project: %1").arg( QString::fromUtf8( e.what() ) ), setAside ).toStdString() );
-        }
-        if ( !getApp()->isBackground() ) {
-            CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
-            args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
-            args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
-            getApp()->createNode(args);
-        }
-
-        return false;
+        // the project does not load: nothing of it is kept. If the user cancelled the load in the dialog that lists the
+        // nodes, the auto-save didn't fail: it stays where it is and is offered again (e.g. after the user installs the
+        // plug-ins).
+        return loadFailed( e.what(), /*keepLoaded=*/false, /*failed=*/!e.isListShown() );
     } catch (const std::exception & e) {
-        forgetLoadedAutoSave();
-        setFileLoadedWithErrors();
-        // the project loaded so far stays open, as after a load that succeeds (finishLoad())
-        _imp->showNatron25AlphaToColorIfOn();
-        // the nodes loaded so far stay: without the keyframes that the PyPlugs of the load set on other nodes, as
-        // after a load that succeeds (loadProjectInternal())
-        dropKeyFramesOfNonAnimatingKnobs();
-        Dialogs::errorDialog( tr("Project loader").toStdString(), withSetAside( tr("Error while loading project: %1").arg( QString::fromUtf8( e.what() ) ), setAsideFailedAutoSave(restoredAutoSave) ).toStdString() );
-        if ( !getApp()->isBackground() ) {
-            CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
-            args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
-            args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
-            getApp()->createNode(args);
-        }
-
-        return false;
+        return loadFailed(e.what(), /*keepLoaded=*/true, /*failed=*/true);
     } catch (...) {
-        forgetLoadedAutoSave();
-        setFileLoadedWithErrors();
-        dropKeyFramesOfNonAnimatingKnobs(); // as above
-        _imp->showNatron25AlphaToColorIfOn(); // as above
-        Dialogs::errorDialog( tr("Project loader").toStdString(), withSetAside( tr("Unknown error while loading project."), setAsideFailedAutoSave(restoredAutoSave) ).toStdString() );
-        if ( !getApp()->isBackground() ) {
-            CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
-            args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
-            args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
-            getApp()->createNode(args);
-        }
-
-        return false;
+        return loadFailed(nullptr, /*keepLoaded=*/true, /*failed=*/true);
     }
 
     refreshViewersAndPreviews();
@@ -879,6 +868,8 @@ Project::loadProjectInternal(const QString & path,
     if (fileFormat == eProjectFileFormatNone) {
         throw std::runtime_error( tr("%1 is not a %2 project file: it is neither a text (XML) nor a binary project.").arg( filePath, QString::fromUtf8(NATRON_APPLICATION_NAME) ).toStdString() );
     }
+    // the file is a project: its configuration replaces the one of the open project (applyOcioConfigOfLoadedProject())
+    _imp->beginOcioConfigLoad();
     // The format of the project file this file is, or was an auto-save of.
     ProjectFileFormatEnum projectFormat = fileFormat;
 
@@ -1039,7 +1030,7 @@ Project::loadProjectInternal(const QString & path,
 
     _imp->natronVersion->setValue( generateUserFriendlyNatronVersionName() );
     if (isAutoSave) {
-        _imp->autoSetProjectFormat = false;
+        setAutoSetProjectFormatEnabled(false);
         if (!isUntitledAutosave) {
             QString projectFilename = QString::fromUtf8( _imp->getProjectFilename().c_str() );
             int projectNameSize;
@@ -1053,8 +1044,11 @@ Project::loadProjectInternal(const QString & path,
             _imp->setProjectFilename(NATRON_PROJECT_UNTITLED);
             _imp->setProjectPath("");
         }
-        _imp->lastAutoSave = QDateTime::currentDateTime();
-        _imp->ageSinceLastSave = QDateTime();
+        {
+            QMutexLocker l(&_imp->projectLock);
+            _imp->lastAutoSave = QDateTime::currentDateTime();
+            _imp->ageSinceLastSave = QDateTime();
+        }
         _imp->lastAutoSaveFilePath = filePath;
 
         QString projectPath = QString::fromUtf8( _imp->getProjectPath().c_str() );
@@ -1078,6 +1072,8 @@ Project::finishLoad(bool isAutoSave)
     }
 
     _imp->showNatron25AlphaToColorIfOn(); // which the afterProjectLoad callback may read
+    applyOcioConfigOfLoadedProject(); // a project without nodes
+    _imp->reportOcioConfigOfLoadedProject();
 
     ///Process all events before flagging that we're no longer loading the project
     ///to avoid multiple renders being called because of reshape events of viewers
@@ -1096,6 +1092,39 @@ Project::notePyPlugVersionOfPythonProject(const NodePtr& node,
 {
     assert( QThread::currentThread() == qApp->thread() );
     _imp->pythonProjectPyPlugVersions.push_back( std::make_pair(NodeWPtr(node), askedVersion) );
+}
+
+void
+Project::noteCacheKeysOfPythonProject(const NodePtr& node,
+                                      const std::string& cacheID,
+                                      U64 knobsAge,
+                                      U64 valuesDigest)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    _imp->pythonProjectCacheKeys.push_back( {NodeWPtr(node), cacheID, knobsAge, valuesDigest} );
+}
+
+void
+Project::setCacheKeysSettingsDigest(U64 settingsDigest)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    if ( isRunningPythonProjectScript() ) {
+        // at the end of the load (restoreCacheKeysOfPythonProject()), once the script has set the settings
+        _imp->pythonProjectSettingsDigest = settingsDigest;
+
+        return;
+    }
+    if ( settingsDigest != getCacheKeysSettingsDigest() ) {
+        for (const NodePtr& node : getNodesReadingKnobs()) {
+            node->incrementKnobsAge();
+        }
+    }
+}
+
+NodesList
+Project::getNodesReadingKnobs() const
+{
+    return Node::getNodesReadingKnobs( getKnobs() );
 }
 
 namespace {
@@ -1129,6 +1158,87 @@ appendSavedGroupPyPlugVersions(const NodeCollection& collection,
 }
 } // anonymous namespace
 
+// The end of a Python project load: the cache keys that its script restored (noteCacheKeysOfPythonProject()), while
+// isRunningPythonProjectScript() keeps the hash changes from removing cached images, which they would remove by the
+// cache IDs that the nodes have then: those of other nodes, before the IDs are restored, and the images of the saved
+// hashes of the nodes downstream, before all the ages are (#2004).
+void
+Project::restoreCacheKeysOfPythonProject()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    assert( isRunningPythonProjectScript() );
+    std::list<std::pair<NodePtr, const ProjectPrivate::NodeCacheKeys*> > nodes;
+    for (const ProjectPrivate::NodeCacheKeys& keys : _imp->pythonProjectCacheKeys) {
+        if ( const NodePtr node = keys.node.lock() ) {
+            nodes.push_back( std::make_pair(node, &keys) );
+        }
+    }
+    // the IDs, all at once; also those without the prefix of the project, which the nodes made before the script set
+    // the creation time have (App.setProjectCreationTime()), and which a .ntp load would replace (initNodeScriptName())
+    NodesList otherProjectIDs;
+    NodesList all;
+    getNodes_recursive(all, false);
+    for (const NodePtr& node : all) {
+        const std::string cacheID = node->getCacheID();
+        if ( !cacheID.empty() && !isCacheIDOfProject(cacheID) ) {
+            node->releaseCacheIDForPythonProject();
+            otherProjectIDs.push_back(node);
+        }
+    }
+    for (const auto& node : nodes) {
+        if ( !node.second->cacheID.empty() && (node.first->getCacheID() != node.second->cacheID) ) {
+            node.first->releaseCacheIDForPythonProject();
+        }
+    }
+    for (const auto& node : nodes) {
+        node.first->reserveCacheIDForPythonProject(node.second->cacheID);
+    }
+    for (const NodePtr& node : otherProjectIDs) {
+        node->reserveCacheIDForPythonProject( std::string() ); // nothing for those that just took theirs
+    }
+    // the ages of the nodes that have the saved values: the others (a script edited by hand, a plug-in that changed a
+    // value after the script, a value that the script can't give back) get a new one, unique to the session, so that
+    // they don't get the images of the saved values (as a .ntp load gives one to a node whose values a plug-in changes).
+    // So do the nodes that read a value of such a node, or of a node of the project without saved keys, by an
+    // expression or a link, and those that read theirs, and so on: they are not always downstream of it, and its
+    // new hash doesn't reach them, as a value change in a session does (evaluateValueChange())
+    std::set<NodePtr> withKeys;
+    for (const auto& node : nodes) {
+        withKeys.insert(node.first);
+    }
+    std::set<NodePtr> newAges;
+    for (const NodePtr& node : all) {
+        if ( node->isActivated() && node->isPartOfProject() && !withKeys.count(node) ) {
+            newAges.insert(node);
+        }
+    }
+    for (const auto& node : nodes) {
+        if ( node.first->getCacheKeysValuesDigest() != node.second->valuesDigest ) {
+            newAges.insert(node.first);
+        }
+    }
+    // the nodes that read a project setting that is not the saved one
+    if ( _imp->pythonProjectSettingsDigest && (*_imp->pythonProjectSettingsDigest != getCacheKeysSettingsDigest()) ) {
+        for (const NodePtr& node : getNodesReadingKnobs()) {
+            newAges.insert(node);
+        }
+    }
+    for (std::list<NodePtr> pending( newAges.begin(), newAges.end() ); !pending.empty(); pending.pop_front()) {
+        for (const NodePtr& reader : pending.front()->getNodesReadingKnobs()) {
+            if ( newAges.insert(reader).second ) {
+                pending.push_back(reader);
+            }
+        }
+    }
+    for (const auto& node : nodes) {
+        if ( newAges.count(node.first) ) {
+            node.first->incrementKnobsAge();
+        } else {
+            node.first->setKnobsAge(node.second->knobsAge);
+        }
+    }
+}
+
 std::list<PyPlugVersionNode>
 Project::loadPythonProjectInternal(const QString & path,
                                    const QString & name)
@@ -1141,13 +1251,15 @@ Project::loadPythonProjectInternal(const QString & path,
     // Before the script creates the nodes, as ProjectPrivate::restoreFromSerialization() does before it restores
     // them: the project format is the one the script sets, not the one of its first Read, and [Project] is the
     // folder of the file (the script keeps it, see exportToPython()), so that the Reads find their files.
-    _imp->autoSetProjectFormat = false;
+    setAutoSetProjectFormatEnabled(false);
     _imp->setProjectFilename( name.toStdString() );
     _imp->setProjectPath( path.toStdString() );
     if (appPTR->getAppType() != AppManager::eAppTypeBackgroundAutoRunLaunchedFromGui) {
         _imp->autoSetProjectDirectory(path);
     }
     onOCIOConfigPathChanged(appPTR->getOCIOConfigPath(), false);
+    // the script sets the configuration before it makes its first node (AppInstance::createNodeInternal())
+    _imp->beginOcioConfigLoad();
 
     _imp->guiDataWithoutGui.reset();
     _imp->guiDataLoadedFromCode = false;
@@ -1156,9 +1268,11 @@ Project::loadPythonProjectInternal(const QString & path,
     std::string error;
     bool scriptOk;
     _imp->pythonProjectPyPlugVersions.clear();
+    _imp->pythonProjectCacheKeys.clear();
+    _imp->pythonProjectSettingsDigest.reset();
     {
-        // raised while the script runs, also if it throws: createNodeInternal() exempts its nodes
-        // (isRunningPythonProjectScript())
+        // raised while the script runs, also if it throws: createNodeInternal() exempts its nodes, and no hash change
+        // removes cached images (isRunningPythonProjectScript())
         struct RunningScript
         {
             std::atomic<bool>& flag;
@@ -1166,7 +1280,12 @@ Project::loadPythonProjectInternal(const QString & path,
             ~RunningScript() { flag = false; }
         } running(_imp->runningPythonProjectScript);
         scriptOk = getApp()->runPythonProjectScript(filePath, &error);
+        if (scriptOk) {
+            restoreCacheKeysOfPythonProject();
+        }
     }
+    _imp->pythonProjectCacheKeys.clear();
+    _imp->pythonProjectSettingsDigest.reset();
     const bool hasGuiData = _imp->pythonProjectSetGuiData;
     // the PyPlugs of another version than the script asked for, named as the script left them (a script that Natron
     // wrote before it wrote every PyPlug node as its Group, or that another program wrote), then those made from
@@ -1190,7 +1309,7 @@ Project::loadPythonProjectInternal(const QString & path,
     }
     if ( scriptOk && !pyPlugVersions.empty() && getApp()->isBackground() ) {
         // (the GUI lists them in the report of the load, see ProjectPrivate::restoreFromSerialization())
-        getApp()->appendToScriptEditor( PyPlugVersionNode::scriptEditorReport(pyPlugVersions).toStdString() );
+        getApp()->appendPlainTextToScriptEditor( PyPlugVersionNode::scriptEditorReport(pyPlugVersions).toStdString() );
     }
     if (!scriptOk) {
         // the script stopped at the first error: the project is incomplete (loadProjectImpl() sets fileLoadedWithErrors())
@@ -1638,6 +1757,8 @@ Project::saveProjectInternal(const QString & path,
     bool isRenderSave = name.contains( QString::fromUtf8("RENDER_SAVE") );
     QDateTime time = QDateTime::currentDateTime();
     QString timeStr = time.toString();
+    // a background auto-save of a project that was closed meanwhile doesn't stamp the new project (see the end)
+    const unsigned int resetCount = _imp->resetCount;
     QString filePath;
 
     if (autoSave) {
@@ -1700,6 +1821,11 @@ Project::saveProjectInternal(const QString & path,
     if ( (fileFormat == eProjectFileFormatPython) && !hasPythonFileExtension(filePath) ) {
         throw std::invalid_argument( tr("Cannot save the project to %1 as a Python script: its name must have the .%2 extension.")
                                      .arg( filePath, QString::fromUtf8(NATRON_PYTHON_FILE_EXT) ).toStdString() );
+    }
+    // exportToPython() writes the script through globals of the main thread (NodeGroup.cpp): a save from another
+    // thread (App.saveProject() in a render callback) fails, the file untouched. The other formats save from any thread.
+    if ( (fileFormat == eProjectFileFormatPython) && ( QThread::currentThread() != qApp->thread() ) ) {
+        throw std::runtime_error( tr("Cannot save the project to %1 as a Python script outside the main thread.").arg(filePath).toStdString() );
     }
 
     // The file to write. If filePath is a symbolic link (latest.ntp -> v012.ntp), the link is kept: its target
@@ -1881,6 +2007,20 @@ Project::saveProjectInternal(const QString & path,
         QThread::msleep(200 * attempt);
     }
 
+    if (fileFormat == eProjectFileFormatPython) {
+        // The Python format has no window layout and no viewer settings: say that the file lacks them (#1937), in the
+        // GUI, which has them, and in background mode if the loaded file had them (it keeps them for the .ntp saves)
+        const std::shared_ptr<ProjectGuiSerialization> kept = _imp->guiDataWithoutGui;
+        const bool hasDroppedGuiData = !getApp()->isBackground() ||
+                                       ( kept && ( !kept->getViewersProjections().empty() || !kept->getGuiLayout()._windows.empty() ||
+                                                   !kept->getGuiLayout()._layout.empty() ) );
+        if (hasDroppedGuiData) {
+            getApp()->appendPlainTextToScriptEditor( tr("%1: the Python project format doesn't keep the window layout and the viewer settings: "
+                                                        "they are not saved in this file (save a .%2 project to keep them).")
+                                                     .arg( filePath, QString::fromUtf8(NATRON_PROJECT_FILE_EXT) ).toStdString() );
+        }
+    }
+
     if ( !backupErrors.isEmpty() && warnings ) {
         // The project was saved, but its previous versions may not have been kept
         warnings->append( tr("The project was saved to %1, but its backups could not be updated:").arg(filePath) );
@@ -1921,7 +2061,13 @@ Project::saveProjectInternal(const QString & path,
         }
     }
     if (updateProjectProperties) {
-        _imp->lastAutoSave = time;
+        // (the auto-save runs in another thread, and the main thread marks changes: ProjectPrivate::markModified());
+        // not if the project was reset since the save started: the auto-save was of the closed project, and the
+        // stamp would make the new project count as modified
+        QMutexLocker l(&_imp->projectLock);
+        if (_imp->resetCount == resetCount) {
+            _imp->lastAutoSave = time;
+        }
     }
 
     return filePath;
@@ -1932,6 +2078,13 @@ Project::autoSave()
 {
     ///don't autosave in background mode...
     if ( getApp()->isBackground() || _imp->autoSaveDisabled ) {
+        return;
+    }
+    // nor while the project is closed (Project::reset(), which may wait for the renders in the event loop): the
+    // auto-save would be of the closed project, and could finish after the new project is there (this runs in the
+    // auto-save thread: an auto-save that started before the reset doesn't stamp the new project, see
+    // saveProjectInternal())
+    if ( isProjectClosing() ) {
         return;
     }
 
@@ -1946,20 +2099,32 @@ Project::triggerAutoSave()
     ///Should only be called in the main-thread, that is upon user interaction.
     assert( QThread::currentThread() == qApp->thread() );
 
-    // no auto-saves in test mode (--test): a crash would leave one for the user's next session
-    if ( getApp()->isBackground() || !appPTR->isLoaded() || isProjectClosing() || _imp->autoSaveDisabled || appPTR->isTestMode() ) {
+    if ( getApp()->isBackground() || !appPTR->isLoaded() || isProjectClosing() ) {
         return;
     }
-
-    if ( !hasProjectBeenSavedByUser() && !appPTR->getCurrentSettings()->isAutoSaveEnabledForUnsavedProjects() ) {
-        return;
-    }
-
     {
         QMutexLocker l(&_imp->isLoadingProjectMutex);
         if (_imp->isLoadingProject) {
             return;
         }
+    }
+
+    // The project is modified now, not when the auto-save runs: a project closed, reloaded or quit before the
+    // auto-save delay, during a playback (which delays the auto-save), or without auto-saves (test mode, a project
+    // never saved) didn't ask whether to save the change.
+    if ( _imp->markModified() ) {
+        QString projectPath = QString::fromUtf8( _imp->getProjectPath().c_str() );
+        QString projectFilename = QString::fromUtf8( _imp->getProjectFilename().c_str() );
+        Q_EMIT projectNameChanged(projectPath + projectFilename, true); // the title shows the change
+    }
+
+    // no auto-saves in test mode (--test): a crash would leave one for the user's next session
+    if ( _imp->autoSaveDisabled || appPTR->isTestMode() ) {
+        return;
+    }
+
+    if ( !hasProjectBeenSavedByUser() && !appPTR->getCurrentSettings()->isAutoSaveEnabledForUnsavedProjects() ) {
+        return;
     }
 
     _imp->autoSaveTimer->start( appPTR->getCurrentSettings()->getAutoSaveDelayMS() );
@@ -1971,6 +2136,10 @@ Project::onAutoSaveTimerTriggered()
     assert( !getApp()->isBackground() );
 
     if ( !getApp() ) {
+        return;
+    }
+    // no auto-save of a project being closed (see autoSave())
+    if ( _imp->resetting || isProjectClosing() ) {
         return;
     }
 
@@ -2333,6 +2502,44 @@ Project::initializeKnobs()
     _imp->colorSpace32f->setDefaultValue(0);
     lutPages->addKnob(_imp->colorSpace32f);
 
+    // The OpenColorIO configuration, which the project saves (Project::useOcioConfig(), getOcioConfigToSave()); empty
+    // in a project saved without one (by Natron 2.5 or earlier, under the OCIO environment variable, or by a script),
+    // which gets the one of new projects (applyOcioConfigOfLoadedProject())
+    const QString ocioEnvAtStartup = appPTR->getCurrentSettings()->getOcioEnvAtStartup();
+    _imp->ocioConfig = AppManager::createKnob<KnobFile>( this, tr("OpenColorIO Configuration") );
+    _imp->ocioConfig->setName("ocioConfig");
+    _imp->ocioConfig->setHintToolTip( tr("The OpenColorIO configuration of the project, which it saves and uses when it "
+                                         "is opened again, on this computer or another: the name of a configuration bundled "
+                                         "with %1 (such as natron or nuke-default), the path of a config.ocio file (it may "
+                                         "start with a project path, such as [Project]/; a file in the folder of the project "
+                                         "is saved as [Project]/...), or the URI of a configuration "
+                                         "built into OpenColorIO, by its versioned name (such as "
+                                         "ocio://studio-config-v5.0.0_aces-v2.1_ocio-v2.6). A new project gets the "
+                                         "configuration of the preferences (Color Management), or none while the OCIO "
+                                         "environment variable overrides it: the project then saves the variable only if "
+                                         "it names a file in the folder of the project. The OpenColorIO plug-ins read the configuration "
+                                         "when the first OpenColorIO node of the session is made: after a "
+                                         "change, or to open a project with another configuration once OpenColorIO nodes have "
+                                         "been made in this session, restart %1 and open the project first. If the OCIO environment variable was set when %1 started, it "
+                                         "overrides this parameter, which is then read-only.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
+    _imp->ocioConfig->setAnimationEnabled(false);
+    _imp->ocioConfig->setEvaluateOnChange(false);
+    _imp->ocioConfig->setDefaultEnabled( 0, ocioEnvAtStartup.isEmpty() );
+    lutPages->addKnob(_imp->ocioConfig);
+
+    _imp->ocioConfigOverride = AppManager::createKnob<KnobString>( this, tr("OCIO Environment Variable") );
+    _imp->ocioConfigOverride->setName("ocioConfigOverride");
+    _imp->ocioConfigOverride->setHintToolTip( tr("The OCIO environment variable, set when %1 started: it overrides the "
+                                                 "OpenColorIO configuration of the project, which saves it only if it names a "
+                                                 "file in the folder of the project, as [Project]/...").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
+    _imp->ocioConfigOverride->setIsPersistent(false);
+    _imp->ocioConfigOverride->setAnimationEnabled(false);
+    _imp->ocioConfigOverride->setEvaluateOnChange(false);
+    _imp->ocioConfigOverride->setDefaultEnabled(0, false);
+    _imp->ocioConfigOverride->setDefaultValue( ocioEnvAtStartup.toStdString() );
+    _imp->ocioConfigOverride->setSecretByDefault( ocioEnvAtStartup.isEmpty() );
+    lutPages->addKnob(_imp->ocioConfigOverride);
+
     KnobPagePtr infoPage = AppManager::createKnob<KnobPage>( this, tr("Info").toStdString() );
 
     _imp->projectName = AppManager::createKnob<KnobString>( this, tr("Project Name") );
@@ -2484,6 +2691,8 @@ Project::initializeKnobs()
     comments->setAsMultiLine();
     comments->setAnimationEnabled(false);
     infoPage->addKnob(comments);
+
+    setOcioConfigOfNewProject();
 
     Q_EMIT knobsInitialized();
 } // initializeKnobs
@@ -2691,7 +2900,7 @@ Project::getFormatNameFromRect(const RectI& rect, double par, std::string* name)
         QMutexLocker k(&_imp->formatMutex);
 
         for (std::list<Format>::const_iterator it = _imp->builtinFormats.begin(); it!=_imp->builtinFormats.end(); ++it) {
-            if (it->x1 == rect.x1 && it->y1 == rect.x1 && it->x2 == rect.x2 && it->y2 == rect.y2 && par == it->getPixelAspectRatio()) {
+            if (it->x1 == rect.x1 && it->y1 == rect.y1 && it->x2 == rect.x2 && it->y2 == rect.y2 && par == it->getPixelAspectRatio()) {
                 f = *it;
                 foundFormat = true;
                 break;
@@ -2699,7 +2908,7 @@ Project::getFormatNameFromRect(const RectI& rect, double par, std::string* name)
         }
         if (!foundFormat) {
             for (std::list<Format>::const_iterator it = _imp->additionalFormats.begin(); it!=_imp->additionalFormats.end(); ++it) {
-                if (it->x1 == rect.x1 && it->y1 == rect.x1 && it->x2 == rect.x2 && it->y2 == rect.y2 && par == it->getPixelAspectRatio()) {
+                if (it->x1 == rect.x1 && it->y1 == rect.y1 && it->x2 == rect.x2 && it->y2 == rect.y2 && par == it->getPixelAspectRatio()) {
                     f = *it;
                     foundFormat = true;
                     break;
@@ -3053,7 +3262,11 @@ Project::onKnobValueChanged(KnobI* knob,
     } else if ( knob == _imp->formatKnob.get() ) {
         int index = _imp->formatKnob->getValue();
         Format frmt;
-        bool found = _imp->findFormat(index, &frmt);
+        bool found;
+        {
+            QMutexLocker l(&_imp->formatMutex);
+            found = _imp->findFormat(index, &frmt);
+        }
         NodesList nodes;
         getNodes_recursive(nodes, true);
 
@@ -3141,6 +3354,28 @@ Project::onKnobValueChanged(KnobI* knob,
 
         refreshOpenGLRenderingFlagOnNodes();
         shouldAutoSave = true;
+    } else if ( ( knob == _imp->ocioConfig.get() ) && (reason != eValueChangedReasonTimeChanged) ) {
+        const std::string config = _imp->ocioConfig->getValue();
+        if (!_imp->ocioConfigApplied) {
+            // a project loads: applyOcioConfigOfLoadedProject() uses it
+        } else if ( config.empty() ) {
+            // Restore Defaults: the configuration of new projects
+            setOcioConfigOfNewProject();
+        } else if ( isRunningPythonProjectScript() ) {
+            // a Python project that sets its configuration after its first node: it is the configuration that the
+            // project was saved with, which the note at the end of the load tells about if its nodes don't use it
+            _imp->ocioConfigSavedWithProject = true;
+            useOcioConfig(config, &_imp->ocioConfigFailure);
+        } else {
+            QString reason;
+            if ( !useOcioConfig(config, &reason) ) {
+                // the project keeps it, and uses it when it is opened again
+                _imp->ocioConfigNote = tr("The project's OpenColorIO configuration is now %1, but its nodes keep using %2: %3")
+                                       .arg( QString::fromUtf8( config.c_str() ), QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) ), reason );
+                Dialogs::warningDialog( "OpenColorIO", _imp->ocioConfigNote.toStdString() );
+            }
+        }
+        shouldAutoSave = true;
     } else {
         ret = false;
     }
@@ -3160,9 +3395,16 @@ Project::onKnobValueChanged(KnobI* knob,
         shouldAutoSave = true;
     }
 
-    // auto save on project knobs change
+    // a change of the project's settings: modified (triggerAutoSave() shows it in the title), and auto-saved
     if (shouldAutoSave) {
-        _imp->lastAutoSave = QDateTime();
+        if ( QThread::currentThread() == qApp->thread() ) {
+            triggerAutoSave();
+        }
+        // also where triggerAutoSave() doesn't mark it (in background mode); not while the project closes: the reset of
+        // its settings (doResetEnd()) is no edit of the new project
+        if ( !isProjectClosing() ) {
+            _imp->markModified();
+        }
     }
 
     return ret;
@@ -3206,19 +3448,9 @@ namespace {
 int
 newestInstalledMajor(const std::string& pluginID)
 {
-    const PluginsMap& plugins = appPTR->getPluginsList();
-    const PluginsMap::const_iterator found = plugins.find(pluginID);
-    int newest = -1;
+    const std::vector<int> majors = appPTR->getPluginMajorVersions(pluginID);
 
-    if ( found != plugins.end() ) {
-        for (const Plugin* plugin : found->second) {
-            if ( plugin->isActivated() && !plugin->getIsDeprecated() ) {
-                newest = std::max( newest, plugin->getMajorVersion() );
-            }
-        }
-    }
-
-    return newest;
+    return majors.empty() ? -1 : majors.back();
 }
 
 // If a newer major of the plug-in of node is installed: node, named name, in nodes
@@ -3332,9 +3564,10 @@ Project::restoreNatron25OcioColorSpace(const std::string& param,
     }
     assert( QThread::currentThread() == qApp->thread() );
     if (!_imp->natron25OcioRoles) {
-        // The configuration of the nodes: the OCIO environment variable, which the plug-ins read, and which Natron sets
-        // at startup to the configuration of the preferences (Settings::tryLoadOpenColorIOConfig()), unless it was set
-        // before Natron started. A project saved by Natron 2.5 saves no configuration file.
+        // The configuration of the nodes: the OCIO environment variable, which the plug-ins read. Before the nodes are
+        // made, the project set it to its configuration (applyOcioConfigOfLoadedProject()): a project saved by Natron
+        // 2.5 saves none and gets the configuration of new projects, unless the variable was set before Natron started
+        // or the plug-ins already use another one (useOcioConfig() then leaves it as it is).
         _imp->natron25OcioRoles.reset( new Natron25OcioRoles( QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) ) ) );
     }
     const std::optional<Natron25OcioRoles::Rewrite> rewrite = _imp->natron25OcioRoles->rewrite(*value);
@@ -3345,6 +3578,17 @@ Project::restoreNatron25OcioColorSpace(const std::string& param,
     *value = rewrite->colorspace;
 
     return true;
+}
+
+void
+Project::noteLoadedOcioColorSpace(const NodePtr& node,
+                                  const std::string& value)
+{
+    if ( !isLoadingProject() || value.empty() ) {
+        return;
+    }
+    assert( QThread::currentThread() == qApp->thread() );
+    _imp->loadedOcioColorSpaces.push_back( { node, value } );
 }
 
 void
@@ -3936,9 +4180,9 @@ Project::doResetEnd(bool aboutToQuit)
 
 
     if (!aboutToQuit) {
+        setAutoSetProjectFormatEnabled( appPTR->getCurrentSettings()->isAutoProjectFormatEnabled() );
         {
             QMutexLocker l(&_imp->projectLock);
-            _imp->autoSetProjectFormat = appPTR->getCurrentSettings()->isAutoProjectFormatEnabled();
             _imp->autoSetProjectFormatPendingReaders.clear();
             _imp->hasProjectBeenSavedByUser = false;
             _imp->fileFormat = eProjectFileFormatNone;
@@ -3946,11 +4190,15 @@ Project::doResetEnd(bool aboutToQuit)
             _imp->fileLoadedWithErrors = false;
             _imp->guiDataWithoutGui.reset();
             _imp->guiDataLoadedFromCode = false;
-            _imp->projectCreationTime = QDateTime::currentDateTime();
+            _imp->projectCreationTime = QDateTime::fromMSecsSinceEpoch( ProjectPrivate::newCreationTime() );
+            _imp->cacheIDTag = ProjectPrivate::processCacheIDTag();
+            // the new project is up to date until its first change, which marks it (markModified()) and shows it in
+            // the window title: the closed project's stamps (modified, or never saved) are not the new one's
+            _imp->ageSinceLastSave = _imp->projectCreationTime;
+            _imp->lastAutoSave = _imp->projectCreationTime;
             _imp->setProjectFilename(NATRON_PROJECT_UNTITLED);
             _imp->setProjectPath("");
             _imp->autoSaveTimer->stop();
-            _imp->additionalFormats.clear();
         }
         {
             // The format choices must match builtinFormats + additionalFormats: remove the formats that were added
@@ -3958,6 +4206,7 @@ Project::doResetEnd(bool aboutToQuit)
             std::vector<ChoiceOption> entries;
             {
                 QMutexLocker l(&_imp->formatMutex);
+                _imp->additionalFormats.clear();
                 for (std::list<Format>::const_iterator it = _imp->builtinFormats.begin(); it != _imp->builtinFormats.end(); ++it) {
                     QString formatStr = ProjectPrivate::generateStringFromFormat(*it);
                     if ( !it->getName().empty() ) {
@@ -3973,6 +4222,9 @@ Project::doResetEnd(bool aboutToQuit)
 
         Q_EMIT projectNameChanged(QString::fromUtf8(NATRON_PROJECT_UNTITLED), false);
         const KnobsVec & knobs = getKnobs();
+        // the reset of ocioConfig below is not an edit (onKnobValueChanged()): the new project gets the configuration of
+        // new projects (setOcioConfigOfNewProject()), also after a load that failed before it applied one
+        _imp->ocioConfigApplied = false;
 
         beginChanges();
         for (U32 i = 0; i < knobs.size(); ++i) {
@@ -3986,8 +4238,10 @@ Project::doResetEnd(bool aboutToQuit)
 
 
         onOCIOConfigPathChanged(appPTR->getOCIOConfigPath(), true);
+        setOcioConfigOfNewProject();
 
         endChanges(true);
+        _imp->endOcioConfigLoad();
 
         // A new project starts at its first frame, not at the frame where the closed project left the timeline
         // (#2355). A project being loaded then goes to the frame saved with it (restoreFromSerialization(), the
@@ -4281,6 +4535,25 @@ Project::unlock() const
     _imp->projectLock.unlock();
 }
 
+void
+Project::setProjectCreationTime(qint64 msecsSinceEpoch,
+                                quint32 cacheIDTag)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    {
+        QMutexLocker l(&_imp->projectLock);
+        _imp->projectCreationTime = QDateTime::fromMSecsSinceEpoch(msecsSinceEpoch);
+        _imp->cacheIDTag = cacheIDTag;
+    }
+    // The creation time and the tag are in the hash of every node: new hashes, as when the project's alpha to color changes
+    // (onKnobValueChanged()). A Python project then restores the saved ages (Effect.setCacheKeys()).
+    NodesList nodes;
+    getNodes_recursive(nodes, false);
+    for (const NodePtr& node : nodes) {
+        node->incrementKnobsAge();
+    }
+}
+
 qint64
 Project::getProjectCreationTime() const
 {
@@ -4289,11 +4562,35 @@ Project::getProjectCreationTime() const
     return _imp->projectCreationTime.toMSecsSinceEpoch();
 }
 
+quint32
+Project::getCacheIDTag() const
+{
+    QMutexLocker l(&_imp->projectLock);
+
+    return _imp->cacheIDTag;
+}
+
 std::string
 Project::getCacheIDPrefix() const
 {
+    qint64 creationTime;
+    quint32 tag;
+    {
+        QMutexLocker l(&_imp->projectLock);
+        creationTime = _imp->projectCreationTime.toMSecsSinceEpoch();
+        tag = _imp->cacheIDTag;
+    }
+
     // Script names have no '/'
-    return QString::number(getProjectCreationTime(), 16).toStdString() + '/';
+    return QString::number(creationTime, 16).toStdString() + '-' + QString::number(tag, 16).toStdString() + '/';
+}
+
+bool
+Project::isCacheIDOfProject(const std::string& cacheID) const
+{
+    const std::string prefix = getCacheIDPrefix();
+
+    return cacheID.compare(0, prefix.size(), prefix) == 0;
 }
 
 inline ViewerColorSpaceEnum colorspaceParamIndexToEnum(int index)
@@ -5086,6 +5383,149 @@ Project::onOCIOConfigPathChanged(const std::string& path,
     } catch (std::logic_error&) {
         // ignore
     }
+}
+
+// The OpenColorIO configuration of a project: the project saves it, by name (a bundled configuration), path or URI
+// (Settings::resolveOcioConfig()), and uses it when it is loaded. The plug-ins read the configuration from the OCIO
+// environment variable when they describe their parameters, once per process (AppManager::isOCIOConfigUsedByPlugins()):
+// after that, a project with another configuration gets a note that tells to restart Natron.
+bool
+Project::useOcioConfig(const std::string& config,
+                       QString* reason)
+{
+    assert(reason);
+    reason->clear();
+    const SettingsPtr settings = appPTR->getCurrentSettings();
+    if ( !settings->getOcioEnvAtStartup().isEmpty() ) {
+        // the OCIO environment variable at startup overrides the project's configuration (reportOcioConfigOfLoadedProject())
+        return true;
+    }
+    QString error;
+    const QString file = settings->resolveOcioConfig(config, this, &error);
+    if ( file.isEmpty() ) {
+        *reason = error.isEmpty() ? tr("the OpenColorIO configurations bundled with %1 are not installed.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) : error;
+
+        return false;
+    }
+    const QString current = QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+    if ( Settings::isSameOcioConfig(file, current) ) {
+        return true;
+    }
+    QString ofPlugins;
+    if ( appPTR->isOCIOConfigUsedByPlugins(&ofPlugins) && !Settings::isSameOcioConfig(file, ofPlugins) ) {
+        *reason = tr("the OpenColorIO nodes of this session already use %1, which they read when the first of them was made; "
+                     "to use %2, restart %3 and open this project first.")
+                  .arg( ofPlugins.isEmpty() ? tr("no configuration") : ofPlugins, file, QString::fromUtf8(NATRON_APPLICATION_NAME) );
+
+        return false;
+    }
+    settings->setCurrentOcioConfig(file);
+
+    return true;
+}
+
+void
+Project::setOcioConfigOfNewProject()
+{
+    const SettingsPtr settings = appPTR->getCurrentSettings();
+    if ( !settings->getOcioEnvAtStartup().isEmpty() ) {
+        // The OCIO environment variable at startup overrides the configuration (useOcioConfig()), and the project
+        // saves it only if it names a file in the project's folder (getOcioConfigToSave()): otherwise a project saves
+        // a configuration only if it was saved with one or one is set in it, so that a project opened and saved again
+        // is the same file, without a path that may not exist on another computer
+        // (a value only after a script set one in the new, empty project, before a change of the preference:
+        // Settings::onOcioConfigPreferenceChanged())
+        if ( !_imp->ocioConfig->getValue().empty() ) {
+            _imp->ocioConfig->setValue( std::string() );
+        }
+
+        return;
+    }
+    std::string config = settings->getOcioConfigForNewProjects();
+    QString reason;
+    if ( !useOcioConfig(config, &reason) ) {
+        // the configuration that its nodes will use
+        config = settings->ocioConfigName( QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) ) );
+    }
+    _imp->ocioConfig->setValue(config);
+}
+
+void
+Project::applyOcioConfigOfLoadedProject()
+{
+    if (_imp->ocioConfigApplied) {
+        return;
+    }
+    _imp->ocioConfigApplied = true;
+    const std::string saved = _imp->ocioConfig->getValue();
+    _imp->ocioConfigFailure.clear();
+    if ( saved.empty() ) {
+        // saved without a configuration (by Natron 2.5 or earlier, under the OCIO environment variable, or by a
+        // script): it gets the configuration of new projects, which it saves from now on, unless the OCIO environment
+        // variable at startup overrides it (after it, since a Python project's handler of the value takes it for one
+        // that the script set)
+        setOcioConfigOfNewProject();
+        _imp->ocioConfigSavedWithProject = false;
+        // (a Python project raises no loading flag: Natron 2.5 saved none)
+        _imp->ocioConfigMissingInNatron25Project = isLoadingProjectOlderThan26();
+    } else {
+        _imp->ocioConfigSavedWithProject = true;
+        useOcioConfig(saved, &_imp->ocioConfigFailure);
+    }
+}
+
+QString
+Project::getOcioConfigNote() const
+{
+    return _imp->ocioConfigNote;
+}
+
+std::string
+Project::getOcioConfigToSave(const std::string& fileFolder) const
+{
+    // as the file parameters of the nodes are saved (filePathToSave()): a file in the folder of a project path, such as
+    // [Project], through that project path, also for a copy saved in another folder
+    const SavedPathFolders folders = savedPathFolders(*this, fileFolder);
+    const std::string config = _imp->ocioConfig->getValue();
+    if ( !config.empty() ) {
+        return filePathToSave(folders, config);
+    }
+    // empty while the OCIO environment variable at startup overrides the configuration (setOcioConfigOfNewProject()):
+    // the project saves the variable only if its file is in the folder of the file, as [Project]/..., where the project
+    // finds it again without the variable, on any computer
+    SavedPathFolders projectFolder = folders;
+    projectFolder.folders.clear();
+    const std::map<std::string, std::string>::const_iterator inProject = folders.folders.find(NATRON_PROJECT_ENV_VAR_NAME);
+    if ( inProject == folders.folders.end() ) {
+        return std::string();
+    }
+    projectFolder.folders.insert(*inProject);
+    const std::string saved = filePathToSave( projectFolder, appPTR->getCurrentSettings()->getOcioEnvAtStartup().toStdString() );
+
+    return ( saved.compare(0, sizeof("[" NATRON_PROJECT_ENV_VAR_NAME "]") - 1, "[" NATRON_PROJECT_ENV_VAR_NAME "]") == 0 ) ? saved : std::string();
+}
+
+KnobFilePtr
+Project::getOcioConfigKnob() const
+{
+    return _imp->ocioConfig;
+}
+
+bool
+Project::isNewAndEmpty() const
+{
+    if ( isLoadingProject() || isRunningPythonProjectScript() || hasProjectBeenSavedByUser() ) {
+        return false;
+    }
+    // the Viewer that a new project of the GUI has (resetProject()) doesn't count
+    const NodesList nodes = getNodes();
+    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        if ( !(*it)->isEffectViewer() ) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 double

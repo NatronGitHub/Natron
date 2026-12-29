@@ -164,9 +164,13 @@ module layout (QtWidgets for widgets)::
     label = QtWidgets.QLabel("Hello")
 
 The Natron packages ship only these PySide2 modules: QtCore, QtGui, QtWidgets, QtNetwork,
-QtConcurrent, QtPrintSupport, QtXml, QtUiTools and QtOpenGLFunctions, plus QtSvg on macOS and
-Linux, QtQml on macOS and Windows, and QtAxContainer (ActiveX) on Windows. Importing any other one
-(QtWebEngineWidgets, QtSql, QtTest, QtOpenGL, QtMultimedia, QtQuick...) raises ``ImportError``.
+QtConcurrent, QtPrintSupport, QtXml, QtUiTools and QtOpenGLFunctions, plus QtQml on macOS and
+Windows, and QtAxContainer (ActiveX) on Windows. Importing any other one (QtSvg,
+QtWebEngineWidgets, QtSql, QtTest, QtOpenGL, QtMultimedia, QtQuick...) raises ``ImportError``.
+
+Qt itself reads only the PNG, JPEG, GIF, ICO, BMP, PPM, PGM, PBM, XBM and XPM image formats in
+Natron's Python: ``QtGui.QImage`` and ``QtGui.QPixmap`` give a null image for the others (TIFF,
+WebP, SVG...), without an error. Read those files with Natron's Read node instead.
 
 Don't install another PySide or PyQt into Natron's Python: the bindings must be the ones that
 Natron was built with.

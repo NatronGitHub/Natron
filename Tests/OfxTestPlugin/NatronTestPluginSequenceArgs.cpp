@@ -27,6 +27,8 @@
 //   from those of the last Begin of the same instance
 //   (End is called "after a sequence of renders" with the same arguments);
 // - "SequenceArgs.interactive": a Begin with kOfxPropIsInteractive set.
+// While the counter "SequenceArgs.failBegin" is set, Begin returns kOfxStatFailed (#1913): a precondition of End is that
+// "kOfxImageEffectActionRender action was called at least once on the instance" (ofxImageEffect.h).
 // Its render action writes a black output image.
 
 #include <cstring>
@@ -124,6 +126,9 @@ sequenceArgsMain(const char* action,
     }
     if (std::strcmp(action, kOfxImageEffectActionBeginSequenceRender) == 0) {
         natronTestIncrementCounter("SequenceArgs.begin");
+        if (natronTestGetCounter("SequenceArgs.failBegin") != 0) {
+            return kOfxStatFailed;
+        }
         SequenceArgs args;
         if ( !getSequenceArgs(inArgs, &args) ) {
             return kOfxStatFailed;

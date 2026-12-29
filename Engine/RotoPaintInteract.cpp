@@ -77,7 +77,7 @@ RotoPaintInteract::RotoPaintInteract(RotoPaintPrivate* p)
     , click()
     , selectedTool(eRotoToolSelectAll)
     , selectedRole(eRotoRoleSelection)
-    , cloneSourceType(1) // background
+    , cloneSourceType(0) // foreground, as the reference host's Clone tool (#2485)
     , revealSourceType(2) // background 2
     , state(eEventStateNone)
     , hoverState(eHoverStateNothing)
@@ -216,11 +216,13 @@ RotoPaintInteract::drawSelectedCp(double time,
     leftDeriv.z = rightDeriv.z = 1.;
     cp->getLeftBezierPointAtTime(true, time, ViewIdx(0), &leftDeriv.x, &leftDeriv.y);
     cp->getRightBezierPointAtTime(true, time, ViewIdx(0), &rightDeriv.x, &rightDeriv.y);
-    leftDeriv = Transform::matApply(transform, leftDeriv);
-    rightDeriv = Transform::matApply(transform, rightDeriv);
+    // the tangents where the shape is drawn, with the perspective divides (#1943)
+    if ( !Transform::mapPoint(transform, &leftDeriv) || !Transform::mapPoint(transform, &rightDeriv) ) {
+        return;
+    }
 
     bool drawLeftHandle = leftDeriv.x != x || leftDeriv.y != y;
-    bool drawRightHandle = rightDeriv.y != x || rightDeriv.y != y;
+    bool drawRightHandle = rightDeriv.x != x || rightDeriv.y != y;
     glBegin(GL_POINTS);
     if (drawLeftHandle) {
         if (colorLeftTangent) {
@@ -642,6 +644,8 @@ RotoPaintInteract::getToolForAction(const KnobButtonPtr& k,
         *tool = eRotoToolReveal;
     } else if ( k == blurAction.lock() ) {
         *tool = eRotoToolBlur;
+    } else if ( k == sharpenAction.lock() ) {
+        *tool = eRotoToolSharpen;
     } else if ( k == smearAction.lock() ) {
         *tool = eRotoToolSmear;
     } else if ( k == dodgeAction.lock() ) {
@@ -738,7 +742,7 @@ RotoPaintInteract::onToolChangedInternal(const KnobButtonPtr& actionButton)
     bool isPaintRole = (selectedRole == eRotoRolePaintBrush) || (selectedRole == eRotoRoleCloneBrush) || (selectedRole == eRotoRoleMergeBrush) ||
                        (selectedRole == eRotoRoleEffectBrush);
     if (isPaintRole) {
-        effectSpinBox.lock()->setInViewerContextSecret(tool != eRotoToolBlur);
+        effectSpinBox.lock()->setInViewerContextSecret( (tool != eRotoToolBlur) && (tool != eRotoToolSharpen) );
         // the Pencil draws an open Bezier, which lives at every frame, as the shapes do: the menu is for the strokes
         lifeTimeChoice.lock()->setInViewerContextSecret(tool == eRotoToolOpenBezier);
         timeOffsetModeChoice.lock()->setInViewerContextSecret(selectedRole != eRotoRoleCloneBrush);
@@ -1056,7 +1060,7 @@ RotoPaintInteract::handleControlPointSelection(const std::pair<BezierCPPtr,
 }
 
 void
-RotoPaintInteract::showMenuForControlPoint(const BezierCPPtr& /*cp*/)
+RotoPaintInteract::showMenuForControlPoint(const BezierCPPtr& cp)
 {
     KnobChoicePtr menu = rightClickMenuKnob.lock();
 
@@ -1069,6 +1073,14 @@ RotoPaintInteract::showMenuForControlPoint(const BezierCPPtr& /*cp*/)
     menuKnobs.push_back( smoothItemMenuAction.lock());
     menuKnobs.push_back( cuspItemMenuAction.lock());
     menuKnobs.push_back( removeItemFeatherMenuAction.lock());
+    {
+        const BezierPtr curve = cp ? cp->getBezier() : BezierPtr();
+        if ( curve && curve->isOpenBezier() ) {
+            // the width of the ribbon at the point (Bezier::setPointOpenSplineWidth())
+            menuKnobs.push_back( widenRibbonMenuAction.lock() );
+            menuKnobs.push_back( narrowRibbonMenuAction.lock() );
+        }
+    }
     menuKnobs.push_back( nudgeLeftMenuAction.lock());
     menuKnobs.push_back( nudgeBottomMenuAction.lock() );
     menuKnobs.push_back( nudgeRightMenuAction.lock());
@@ -1648,6 +1660,11 @@ RotoPaintInteract::isNearbyFeatherBar(double time,
            hence in this loop we compute the polygon for each bezier.
          */
 
+        // a shape that crosses the line at infinity of its perspective transform draws nothing, and has nothing to
+        // hit (#1943)
+        if ( !isBezier->hasFiniteImageAtTime(true, time) ) {
+            continue;
+        }
         Transform::Matrix3x3 transform;
         isBezier->getTransformAtTime(time, &transform);
 
@@ -1671,10 +1688,22 @@ RotoPaintInteract::isNearbyFeatherBar(double time,
             --prevF;
         }
         bool isClockWiseOriented = isBezier->isFeatherPolygonClockwiseOriented(true, time);
+        // the feather points of the next control point
+        const auto nextFeatherPoints = [&]() {
+            if ( itF != fps.end() ) {
+                ++itF;
+            }
+            if ( nextF != fps.end() ) {
+                ++nextF;
+            }
+            if ( prevF != fps.end() ) {
+                ++prevF;
+            }
+        };
 
         for (std::list<BezierCPPtr>::const_iterator itCp = cps.begin();
              itCp != cps.end();
-             ++itCp) {
+             ++itCp, nextFeatherPoints()) {
             if ( prevF == fps.end() ) {
                 prevF = fps.begin();
             }
@@ -1691,8 +1720,9 @@ RotoPaintInteract::isNearbyFeatherBar(double time,
             (*itCp)->getPositionAtTime(true, time, ViewIdx(0), &controlPoint.x, &controlPoint.y);
             (*itF)->getPositionAtTime(true, time, ViewIdx(0), &featherPoint.x, &featherPoint.y);
 
-            controlPoint = Transform::matApply(transform, controlPoint);
-            featherPoint = Transform::matApply(transform, featherPoint);
+            if ( !Transform::mapPoint(transform, &controlPoint) || !Transform::mapPoint(transform, &featherPoint) ) {
+                continue; // no image, nothing to hit (#1943)
+            }
             {
                 Point cp, fp;
                 cp.x = controlPoint.x;
@@ -1737,18 +1767,6 @@ RotoPaintInteract::isNearbyFeatherBar(double time,
                         return std::make_pair(*itCp, *itF);
                     }
                 }
-            }
-
-            // increment for next iteration
-            // ++itF, ++nextF, ++prevF
-            if ( itF != fps.end() ) {
-                ++itF;
-            }
-            if ( nextF != fps.end() ) {
-                ++nextF;
-            }
-            if ( prevF != fps.end() ) {
-                ++prevF;
             }
         } // for(itCp)
     }
@@ -1852,6 +1870,39 @@ RotoPaintInteract::smoothSelectedCurve()
     }
 
     return false;
+}
+
+bool
+RotoPaintInteract::scaleRibbonWidthOfSelectedPoints(double factor)
+{
+    std::list<RibbonWidthUndoCommand::Point> points;
+
+    for (SelectedCPs::const_iterator it = selectedCps.begin(); it != selectedCps.end(); ++it) {
+        const BezierPtr curve = it->first ? it->first->getBezier() : BezierPtr();
+        if ( !curve || !curve->isOpenBezier() ) {
+            continue;
+        }
+        // the selection holds the control point, or the feather point (the same index)
+        int index = curve->getControlPointIndex(it->first);
+        if (index < 0) {
+            index = curve->getFeatherPointIndex(it->first);
+        }
+        if (index < 0) {
+            continue;
+        }
+        RibbonWidthUndoCommand::Point point;
+        point.curve = curve;
+        point.index = index;
+        point.oldWidth = curve->getPointOpenSplineWidth(index);
+        point.newWidth = point.oldWidth * factor;
+        points.push_back(point);
+    }
+    if ( points.empty() ) {
+        return false;
+    }
+    p->publicInterface->pushUndoCommand( new RibbonWidthUndoCommand(points) );
+
+    return true;
 }
 
 bool

@@ -26,6 +26,7 @@
 #include "PyRoto.h"
 
 #include <cassert>
+#include <cmath> // isinf
 #include <iterator> // advance
 #include <stdexcept>
 #include <string>
@@ -80,6 +81,21 @@ raiseIfBadPointIndex(const BezierPtr& bezier,
     return false;
 }
 
+// A width multiplier or a feather of an open shape that is negative or not finite raises ValueError
+// (Bezier::setPointOpenSplineWidth() and setPointOpenSplineFeather() throw)
+static bool
+raiseIfBadOpenSplineValue(const char* name,
+                          double value)
+{
+    if ( (value >= 0.) && !std::isinf(value) ) {
+        return false;
+    }
+    const std::string message = std::string("BezierCurve: ") + name + " " + std::to_string(value) + " is not finite and 0 or more";
+    PyErr_SetString( PyExc_ValueError, message.c_str() );
+
+    return true;
+}
+
 // The same for the index of a segment (addControlPointOnSegment()): the segment from the point at index to the next
 // one, -1 for the one from the last point to the first. A shape that is not finished has no segment from its last point
 // to the first (index -1 or the last point), and a shape without points has none: Bezier::addControlPointAfterIndex()
@@ -113,9 +129,15 @@ ItemBase::~ItemBase()
 {
 }
 
+// The functions that edit the items raise RuntimeError off the main thread (raiseIfNotMainThread()): the renders use
+// the items and their internal nodes on other threads (#2523). Those that only set a parameter of an item, e.g.
+// BezierCurve::setOpacity(), work on any thread, as the parameter itself does.
 void
 ItemBase::setLabel(const QString & name)
 {
+    if ( raiseIfNotMainThread("ItemBase.setLabel()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_item) ) {
         return;
     }
@@ -132,6 +154,9 @@ ItemBase::getLabel() const
 bool
 ItemBase::setScriptName(const QString& name)
 {
+    if ( raiseIfNotMainThread("ItemBase.setScriptName()") ) {
+        return {};
+    }
     if ( raiseIfItemDeleted(_item) ) {
         return {};
     }
@@ -148,6 +173,9 @@ ItemBase::getScriptName() const
 void
 ItemBase::setLocked(bool locked)
 {
+    if ( raiseIfNotMainThread("ItemBase.setLocked()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_item) ) {
         return;
     }
@@ -175,6 +203,9 @@ ItemBase::getLockedRecursive() const
 void
 ItemBase::setVisible(bool activated)
 {
+    if ( raiseIfNotMainThread("ItemBase.setVisible()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_item) ) {
         return;
     }
@@ -267,6 +298,9 @@ addItemToLayer(const RotoLayerPtr& layer,
 void
 Layer::addItem(ItemBase* item)
 {
+    if ( raiseIfNotMainThread("Layer.addItem()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_layer) ) {
         return;
     }
@@ -277,6 +311,9 @@ void
 Layer::insertItem(int pos,
                   ItemBase* item)
 {
+    if ( raiseIfNotMainThread("Layer.insertItem()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_layer) ) {
         return;
     }
@@ -286,6 +323,9 @@ Layer::insertItem(int pos,
 void
 Layer::removeItem(ItemBase* item)
 {
+    if ( raiseIfNotMainThread("Layer.removeItem()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_layer) ) {
         return;
     }
@@ -332,6 +372,9 @@ BezierCurve::~BezierCurve()
 void
 BezierCurve::setCurveFinished(bool finished)
 {
+    if ( raiseIfNotMainThread("BezierCurve.setCurveFinished()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) ) {
         return;
     }
@@ -362,6 +405,9 @@ void
 BezierCurve::addControlPoint(double x,
                              double y)
 {
+    if ( raiseIfNotMainThread("BezierCurve.addControlPoint()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) ) {
         return;
     }
@@ -380,6 +426,9 @@ void
 BezierCurve::addControlPointOnSegment(int index,
                                       double t)
 {
+    if ( raiseIfNotMainThread("BezierCurve.addControlPointOnSegment()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) || raiseIfBadSegmentIndex(_bezier, index) ) {
         return;
     }
@@ -389,6 +438,9 @@ BezierCurve::addControlPointOnSegment(int index,
 void
 BezierCurve::removeControlPointByIndex(int index)
 {
+    if ( raiseIfNotMainThread("BezierCurve.removeControlPointByIndex()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) ) {
         return;
     }
@@ -401,6 +453,9 @@ BezierCurve::movePointByIndex(int index,
                               double dx,
                               double dy)
 {
+    if ( raiseIfNotMainThread("BezierCurve.movePointByIndex()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
@@ -413,6 +468,9 @@ BezierCurve::moveFeatherByIndex(int index,
                                 double dx,
                                 double dy)
 {
+    if ( raiseIfNotMainThread("BezierCurve.moveFeatherByIndex()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
@@ -425,6 +483,9 @@ BezierCurve::moveLeftBezierPoint(int index,
                                  double dx,
                                  double dy)
 {
+    if ( raiseIfNotMainThread("BezierCurve.moveLeftBezierPoint()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
@@ -437,6 +498,9 @@ BezierCurve::moveRightBezierPoint(int index,
                                   double dx,
                                   double dy)
 {
+    if ( raiseIfNotMainThread("BezierCurve.moveRightBezierPoint()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
@@ -453,6 +517,9 @@ BezierCurve::setPointAtIndex(int index,
                              double rx,
                              double ry)
 {
+    if ( raiseIfNotMainThread("BezierCurve.setPointAtIndex()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
@@ -469,6 +536,9 @@ BezierCurve::setFeatherPointAtIndex(int index,
                                     double rx,
                                     double ry)
 {
+    if ( raiseIfNotMainThread("BezierCurve.setFeatherPointAtIndex()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
@@ -479,6 +549,9 @@ void
 BezierCurve::setPointBroken(int index,
                             bool broken)
 {
+    if ( raiseIfNotMainThread("BezierCurve.setPointBroken()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
@@ -496,9 +569,52 @@ BezierCurve::isPointBroken(int index) const
 }
 
 void
+BezierCurve::setPointOpenSplineWidth(int index,
+                                     double multiplier)
+{
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) || raiseIfBadOpenSplineValue("the width", multiplier) ) {
+        return;
+    }
+    _bezier->setPointOpenSplineWidth(index, multiplier);
+}
+
+double
+BezierCurve::getPointOpenSplineWidth(int index) const
+{
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
+        return {};
+    }
+
+    return _bezier->getPointOpenSplineWidth(index);
+}
+
+void
+BezierCurve::setPointOpenSplineFeather(int index,
+                                       double feather)
+{
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) || raiseIfBadOpenSplineValue("the feather", feather) ) {
+        return;
+    }
+    _bezier->setPointOpenSplineFeather(index, feather);
+}
+
+double
+BezierCurve::getPointOpenSplineFeather(int index) const
+{
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
+        return {};
+    }
+
+    return _bezier->getPointOpenSplineFeather(index);
+}
+
+void
 BezierCurve::setFeatherPointBroken(int index,
                                    bool broken)
 {
+    if ( raiseIfNotMainThread("BezierCurve.setFeatherPointBroken()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
@@ -542,6 +658,9 @@ bool
 BezierCurve::setKeyframeInterpolation(double time,
                                       KeyframeTypeEnum interpolation)
 {
+    if ( raiseIfNotMainThread("BezierCurve.setKeyframeInterpolation()") ) {
+        return {};
+    }
     if ( raiseIfItemDeleted(_bezier) ) {
         return {};
     }
@@ -693,6 +812,9 @@ BezierCurve::setOverlayColor(double r,
                              double g,
                              double b)
 {
+    if ( raiseIfNotMainThread("BezierCurve.setOverlayColor()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) ) {
         return;
     }
@@ -930,6 +1052,9 @@ StrokeItem::getPoints(int index,
 bool
 StrokeItem::addStroke(const std::list<std::vector<double> >& points)
 {
+    if ( raiseIfNotMainThread("StrokeItem.addStroke()") ) {
+        return {};
+    }
     if ( raiseIfItemDeleted(_stroke) ) {
         return {};
     }
@@ -968,7 +1093,7 @@ Roto::getBaseLayer() const
     if ( raiseIfContextDeleted(_ctx) ) {
         return {};
     }
-    const std::list<RotoLayerPtr>& layers = _ctx->getLayers();
+    const std::list<RotoLayerPtr> layers = _ctx->getLayers();
 
     if ( !layers.empty() ) {
         return new Layer( layers.front() );
@@ -1016,7 +1141,6 @@ Roto::getSelectedItems() const
         return {};
     }
     std::list<ItemBase*> ret;
-    // A copy of the selection, which getSelectedItems() returns by reference
     const std::list<RotoItemPtr> items = _ctx->getSelectedItems();
 
     for (std::list<RotoItemPtr>::const_iterator it = items.begin(); it != items.end(); ++it) {
@@ -1029,15 +1153,69 @@ Roto::getSelectedItems() const
     return ret;
 }
 
+// The item of a Python item that is in context, or null with ValueError set (a removed item, or one of another node)
+static RotoItemPtr
+itemOfContext(const RotoContextPtr& context,
+              const ItemBase& item,
+              const char* function)
+{
+    RotoItemPtr internalItem = item.getInternalItem();
+
+    if ( !internalItem || (context->getItemByName( internalItem->getScriptName() ) != internalItem) ) {
+        const std::string message = std::string("Roto.") + function + "(): the item is not in this Roto node";
+        PyErr_SetString( PyExc_ValueError, message.c_str() );
+
+        return RotoItemPtr();
+    }
+
+    return internalItem;
+}
+
+void
+Roto::selectItem(ItemBase* item)
+{
+    if ( !item || raiseIfContextDeleted(_ctx) || raiseIfNotMainThread("Roto.selectItem()") ) {
+        return;
+    }
+    if ( const RotoItemPtr internalItem = itemOfContext(_ctx, *item, "selectItem") ) {
+        _ctx->selectAlone(internalItem, RotoItem::eSelectionReasonOther); // a layer without its items, as a .ntp saves it
+    }
+}
+
+void
+Roto::deselectItem(ItemBase* item)
+{
+    if ( !item || raiseIfContextDeleted(_ctx) || raiseIfNotMainThread("Roto.deselectItem()") ) {
+        return;
+    }
+    if ( const RotoItemPtr internalItem = itemOfContext(_ctx, *item, "deselectItem") ) {
+        _ctx->deselect(internalItem, RotoItem::eSelectionReasonOther);
+    }
+}
+
+void
+Roto::clearSelection()
+{
+    if ( raiseIfContextDeleted(_ctx) || raiseIfNotMainThread("Roto.clearSelection()") ) {
+        return;
+    }
+    _ctx->clearSelection(RotoItem::eSelectionReasonOther);
+}
+
 Layer*
 Roto::createLayer()
 {
+    if ( raiseIfNotMainThread("Roto.createLayer()") ) {
+        return {};
+    }
     if ( raiseIfContextDeleted(_ctx) ) {
         return {};
     }
     RotoLayerPtr  layer = _ctx->addLayer();
 
     if (layer) {
+        _ctx->onLayerMadeByScript();
+
         return new Layer(layer);
     }
 
@@ -1083,6 +1261,7 @@ newShape(const RotoContextPtr& ctx,
     if (!shape) {
         return 0;
     }
+    ctx->onShapeMadeByScript(shape);
 
     return new Wrapper(shape);
 }
@@ -1092,6 +1271,9 @@ Roto::createBezier(double x,
                    double y,
                    double time)
 {
+    if ( raiseIfNotMainThread("Roto.createBezier()") ) {
+        return {};
+    }
     if ( raiseIfContextDeleted(_ctx) ) {
         return {};
     }
@@ -1103,6 +1285,9 @@ Roto::createOpenBezier(double x,
                        double y,
                        double time)
 {
+    if ( raiseIfNotMainThread("Roto.createOpenBezier()") ) {
+        return {};
+    }
     if ( raiseIfContextDeleted(_ctx) ) {
         return {};
     }
@@ -1116,6 +1301,9 @@ Roto::createEllipse(double x,
                     bool fromCenter,
                     double time)
 {
+    if ( raiseIfNotMainThread("Roto.createEllipse()") ) {
+        return {};
+    }
     if ( raiseIfContextDeleted(_ctx) ) {
         return {};
     }
@@ -1128,6 +1316,9 @@ Roto::createRectangle(double x,
                       double size,
                       double time)
 {
+    if ( raiseIfNotMainThread("Roto.createRectangle()") ) {
+        return {};
+    }
     if ( raiseIfContextDeleted(_ctx) ) {
         return {};
     }
@@ -1165,12 +1356,10 @@ strokeBaseName(RotoStrokeType type)
 StrokeItem*
 Roto::createStroke(RotoStrokeType type)
 {
-    if ( raiseIfContextDeleted(_ctx) ) {
+    if ( raiseIfNotMainThread("Roto.createStroke()") ) {
         return {};
     }
-    if (type == eRotoStrokeTypeSharpen) {
-        // RotoPaint has no Sharpen effect yet (#1909): such a stroke has no node to render it
-        PyErr_SetString(PyExc_NotImplementedError, "Roto.createStroke(): Sharpen strokes are not implemented");
+    if ( raiseIfContextDeleted(_ctx) ) {
         return {};
     }
     return newShape<StrokeItem>( _ctx, [&] { return _ctx->makeStroke(type, strokeBaseName(type), /*selectItem=*/ false); } );

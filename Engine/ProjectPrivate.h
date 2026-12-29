@@ -29,11 +29,13 @@
 #include "Global/Macros.h"
 
 #include <map>
+#include <optional>
 #include <list>
 #include <atomic>
 #include <memory>
 #include <set>
 #include <stdexcept>
+#include <string>
 
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
@@ -90,7 +92,10 @@ struct ProjectPrivate
 
 public:
     Project* _publicInterface;
-    mutable QMutex projectLock; //< protects the whole project
+    // protects the state of the project file: lastAutoSaveFilePath, autoSavesWrittenBySession,
+    // hasProjectBeenSavedByUser, fileFormat, fileHasGuiData, fileLoadedWithErrors, ageSinceLastSave, lastAutoSave and
+    // projectCreationTime (not the nodes or the knobs); a short lock
+    mutable QMutex projectLock;
     QString lastAutoSaveFilePath; //< absolute file path of the last auto-save file
     std::set<QString> autoSavesWrittenBySession; //< the auto-save files this session wrote (protected by projectLock)
     // --no-dialogs kept an existing auto-save of this project: do not overwrite it. Atomic: autoSave() reads it in the
@@ -104,6 +109,18 @@ public:
     // While a Python project runs, the PyPlug nodes that its script asked for with a version that is not installed,
     // with that version (Project::notePyPlugVersionOfPythonProject(), main thread)
     std::list<std::pair<NodeWPtr, int> > pythonProjectPyPlugVersions;
+    // While a Python project runs, the cache IDs, the knobs ages and the digests of the values that its script restored
+    // (Project::noteCacheKeysOfPythonProject(), main thread)
+    struct NodeCacheKeys
+    {
+        NodeWPtr node;
+        std::string cacheID;
+        U64 knobsAge{0};
+        U64 valuesDigest{0};
+    };
+    std::list<NodeCacheKeys> pythonProjectCacheKeys;
+    // and the digest of the project settings that the nodes read (Project::setCacheKeysSettingsDigest()), if it did
+    std::optional<U64> pythonProjectSettingsDigest;
     // > 0 while a script replays the keyframes of a project or a PyPlug (Project::keepsKeysOfNonAnimatingKnobs())
     std::atomic<int> keepingKeysOfNonAnimatingKnobs{0};
     std::atomic<bool> pythonProjectSetGuiData{false};
@@ -118,9 +135,12 @@ public:
     bool fileLoadedWithErrors = false; //< see Project::fileLoadedWithErrors(), protected by projectLock
     QDateTime ageSinceLastSave; //< the last time the user saved
     QDateTime lastAutoSave; //< the last time since autosave
-    QDateTime projectCreationTime; //< the project creation time
+    QDateTime projectCreationTime; //< the project creation time, see newCreationTime()
+    quint32 cacheIDTag; //< see Project::getCacheIDTag()
     std::list<Format> builtinFormats;
     std::list<Format> additionalFormats; //< added by the user
+    // protects additionalFormats and autoSetProjectFormat (builtinFormats doesn't change once the project's
+    // parameters are created); held while the format menu is read (formatKnob, whose lock comes after it)
     mutable QRecursiveMutex formatMutex;
 
     ///Project parameters (settings)
@@ -132,7 +152,7 @@ public:
     KnobPathPtr viewsList;
     KnobLayersPtr defaultLayersList;
     // the layers decoded from defaultLayersList by Project::getProjectDefaultLayers(), and the value they were decoded from
-    mutable QMutex defaultLayersCacheMutex;
+    mutable QMutex defaultLayersCacheMutex; //< protects defaultLayersCacheKey and defaultLayersCache
     mutable std::string defaultLayersCacheKey;
     mutable std::list<ImagePlaneDesc> defaultLayersCache;
     // tests only: the number of times getProjectDefaultLayers() decoded defaultLayersList, see
@@ -143,6 +163,14 @@ public:
     KnobChoicePtr colorSpace8u;
     KnobChoicePtr colorSpace16u;
     KnobChoicePtr colorSpace32f;
+    KnobFilePtr ocioConfig; //< the OpenColorIO configuration of the project, as Settings::resolveOcioConfig() takes it
+    KnobStringPtr ocioConfigOverride; //< the OCIO environment variable at startup, which overrides it (read-only)
+    bool ocioConfigApplied = true; //< not while a project loads, until applyOcioConfigOfLoadedProject()
+    bool ocioConfigSavedWithProject = true; //< the loaded project had its configuration
+    bool ocioConfigMissingInNatron25Project = false; //< the loaded project without one was saved by Natron 2.5 or earlier
+    bool ocioConfigWarnedOfNatron25Roles = false; //< reportNatron25OcioRoleChanges() showed its warning for the loaded project
+    QString ocioConfigFailure; //< why the loaded project's configuration is not used (Project::useOcioConfig())
+    QString ocioConfigNote; //< see Project::getOcioConfigNote()
     KnobDoublePtr frameRate;
     KnobChoicePtr gpuSupport;
     KnobBoolPtr natron25AlphaToColor; //< alpha-only images converted to color as Natron 2.5 did (getAlphaToColor())
@@ -161,7 +189,7 @@ public:
     bool autoSetProjectFormat;
     std::list<NodeWPtr> autoSetProjectFormatPendingReaders; // Readers whose format was not auto-set because a sequence render was running (#1294)
     bool autoSetProjectFormatRetryScheduled;
-    mutable QMutex isLoadingProjectMutex;
+    mutable QMutex isLoadingProjectMutex; //< protects isLoadingProject and isLoadingProjectInternal
     bool isLoadingProject; //< true when the project is loading
     bool isLoadingProjectInternal; //< true when loading the internal project (not gui)
     // While the project loads: the nodes whose plug-in changed saved values in its create instance action, and those
@@ -182,6 +210,16 @@ public:
         bool inConfig{false};
     };
     std::vector<Natron25OcioRoleChange> natron25OcioRoleChanges;
+    // While a project loads: the colorspaces that the colorspace parameters of the OpenColorIO plug-ins loaded
+    // (Project::noteLoadedOcioColorSpace()), which the note at the end of the load reads (hasOcioNodes()). Main thread
+    // only.
+    struct LoadedOcioColorSpace
+    {
+        NodeWPtr node;
+        std::string value;
+    };
+    std::vector<LoadedOcioColorSpace> loadedOcioColorSpaces;
+    // protects isSavingProject, savingProjectThread and waitingSaves (isSavingProjectCond)
     mutable QMutex isSavingProjectMutex;
     bool isSavingProject; //< true when the project is saving
     QWaitCondition isSavingProjectCond; //< signaled when isSavingProject becomes false
@@ -190,7 +228,7 @@ public:
     std::atomic<unsigned int> resetCount; //< incremented by Project::reset(): a waiting save must not save another project
     std::shared_ptr<QTimer> autoSaveTimer;
     std::list<std::shared_ptr<QFutureWatcher<void> > > autoSaveFutures;
-    mutable QMutex projectClosingMutex;
+    mutable QMutex projectClosingMutex; //< protects projectClosing
     bool projectClosing;
     bool resetting; // Project::reset() is running (main thread only)
     std::shared_ptr<TLSHolder<Project::ProjectTLSData> > tlsData;
@@ -243,11 +281,42 @@ public:
 
     void reportNatron25OcioRoleChanges(const QString& projectName);
 
+    // the start of a load: the OpenColorIO configuration is the one of the file, empty if it has none
+    // (Project::applyOcioConfigOfLoadedProject())
+    void beginOcioConfigLoad();
+    // the project has its configuration (after a reset): its edits apply
+    void endOcioConfigLoad();
+
+    // the end of a load: the note about the OpenColorIO configuration (Project::getOcioConfigNote()), shown in a
+    // warning
+    void reportOcioConfigOfLoadedProject();
+    QString ocioConfigNoteOfLoadedProject() const;
+
+    // whether a node of the project (also in a Group) has an OpenColorIO parameter (see
+    // OfxHost::getPluginContextAndDescribe())
+    bool hasOcioNodes() const;
+
+    /**
+     * @brief Marks the project modified, unless it is already. The project is up to date when ageSinceLastSave and
+     * lastAutoSave are equal (Project::isSaveUpToDate()), and all invalid QDateTimes are equal: lastAutoSave becomes
+     * invalid, or the current time if ageSinceLastSave is invalid (e.g. a project that loaded modified). Returns
+     * whether it was up to date. Takes projectLock.
+     **/
+    bool markModified();
+
     void setProjectFilename(const std::string& filename);
     std::string getProjectFilename() const;
 
     void setProjectPath(const std::string& path);
     std::string getProjectPath() const;
+    // A creation time for a new (or reset) project: the time of the clock (Project::setCreationClockForTesting()), but later
+    // than every creation time that this process gave before, so that two projects created within one clock tick
+    // (about 15.6 ms on Windows) don't share their cache ID prefix (Project::getCacheIDPrefix()). Thread-safe.
+    static qint64 newCreationTime();
+
+    // The cache ID tag of the projects that this process creates (Project::getCacheIDTag()), drawn once
+    static quint32 processCacheIDTag();
+
     static QString generateStringFromFormat(const Format & f)
     {
         QString formatStr;

@@ -42,7 +42,6 @@
 
 #include <QtCore/QFile>
 #include <QtCore/QTemporaryDir>
-#include <QtCore/QThread>
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
@@ -181,16 +180,31 @@ struct PersistentEntries
     }
 };
 
-// A new project, whose creation time differs from the given one, as for any two projects created at different times
-void
-newProjectCreatedAfter(const ProjectPtr& project,
-                       qint64 creationTime)
+// A clock that stands still, as within one tick of the clock (about 15.6 ms on Windows), in the past: the creation
+// times that the process gives afterwards stay those of the system clock
+qint64
+stillClock()
 {
-    do {
-        QThread::msleep(2);
-        project->resetProject();
-    } while (project->getProjectCreationTime() == creationTime);
+    return Q_INT64_C(1700000000000); // 2023-11-14
 }
+
+// Uses stillClock() for the creation times of the projects until it is destroyed
+class StillClockScope
+{
+public:
+    StillClockScope()
+        : _previous( Project::setCreationClockForTesting(stillClock) )
+    {
+    }
+
+    ~StillClockScope()
+    {
+        Project::setCreationClockForTesting(_previous);
+    }
+
+private:
+    Project::CreationClock _previous;
+};
 
 // Each cache ID of the nodes of the projects, with the first node that has it: a failure names both nodes
 void
@@ -407,7 +421,7 @@ TEST(CacheIDUnique, TwoProjectsInSequence)
     const QString dir = tmpDir.path() + QLatin1Char('/');
     const QString name = QString::fromUtf8("first.ntp");
     ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
-    newProjectCreatedAfter( project, project->getProjectCreationTime() );
+    project->resetProject();
 
     // The first project, saved with the entries of its node in the caches, then closed (the entries stay)
     NodePtr first = NatronTest::createNode(PLUGINID_NATRON_DOT);
@@ -420,9 +434,8 @@ TEST(CacheIDUnique, TwoProjectsInSequence)
         return;
     }
     ASSERT_TRUE( project->saveProject(dir, name, 0) );
-    const qint64 firstCreationTime = project->getProjectCreationTime();
     first.reset();
-    newProjectCreatedAfter(project, firstCreationTime);
+    project->resetProject();
 
     // The second project, with the same graph
     NodePtr second = NatronTest::createNode(PLUGINID_NATRON_DOT);
@@ -457,6 +470,80 @@ TEST(CacheIDUnique, TwoProjectsInSequence)
 
     // Its entries are removed, also when an EXPECT failed: the next tests must not see them
     appPTR->removeAllCacheEntriesForHolder(loaded.get(), true);
+}
+
+// Two projects created (or reset) within one tick of the clock got the same creation time, hence the same cache ID
+// prefix and the same hashes for their nodes of the same name: a node of the second project then found the images of
+// the node of the first one, and a cache ID that a destroyed node released without retiring. Now each one gets a
+// later creation time than the previous one.
+TEST(CacheIDUnique, TwoResetsInOneClockTick)
+{
+    NatronTest::ProjectResetScope resetProject; // removes the nodes, also when an ASSERT fails
+    const StillClockScope stillClockScope;
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const std::string firstPrefix = project->getCacheIDPrefix();
+    NodePtr first = NatronTest::createNode(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( bool(first) );
+    const std::string scriptName = first->getScriptName();
+    // The same knobs age for both nodes, as two loads of files that saved it: a new node draws a random one at its
+    // first change (Node::advanceKnobsAge()), whose hashes differ anyway
+    first->setKnobsAge(1);
+    const U64 firstHash = first->getHashValue();
+    first.reset();
+
+    project->resetProject();
+    EXPECT_NE( firstPrefix, project->getCacheIDPrefix() );
+    NodePtr second = NatronTest::createNode(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( bool(second) );
+    ASSERT_EQ( scriptName, second->getScriptName() );
+    second->setKnobsAge(1);
+    EXPECT_NE( firstHash, second->getHashValue() ) << "the second project got the hashes of the first one";
+}
+
+// Two processes that create a project in the same ms give them the same creation time, but their cache ID tags
+// differ. The disk caches keep the entries of a process for the next one (their restore file names the cache ID of the
+// owner of each entry), which may open the project of the other process. The test makes the file of the other process
+// from a saved project, with another tag.
+TEST(CacheIDUnique, ProjectsOfTwoProcessesInOneMs)
+{
+    NatronTest::ProjectResetScope resetProject; // removes the nodes, also when an ASSERT fails
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const QString name = QString::fromUtf8("first.ntp");
+    const QString otherName = QString::fromUtf8("other.ntp");
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    NodePtr dot = NatronTest::createNode(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( bool(dot) );
+    const std::string scriptName = dot->getScriptName();
+    dot.reset();
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, name, &savedPath, eProjectFileFormatText) );
+    const quint32 tag = project->getCacheIDTag();
+    const QByteArray tagElement = QString::fromUtf8("<CacheIDTag>%1</CacheIDTag>").arg(tag).toUtf8();
+    QByteArray contents = NatronTest::readFile(dir + name);
+    ASSERT_EQ( 1, contents.count(tagElement) ) << contents.constData();
+    contents.replace( tagElement, QString::fromUtf8("<CacheIDTag>%1</CacheIDTag>").arg(tag ^ 1u).toUtf8() );
+    ASSERT_TRUE( NatronTest::writeFile(dir + otherName, contents) );
+
+    ASSERT_TRUE( project->loadProject(dir, name) );
+    const qint64 creationTime = project->getProjectCreationTime();
+    const std::string prefix = project->getCacheIDPrefix();
+    NodePtr loaded = project->getNodeByName(scriptName);
+    ASSERT_TRUE( bool(loaded) );
+    const U64 hash = loaded->getHashValue();
+    loaded.reset();
+
+    ASSERT_TRUE( project->loadProject(dir, otherName) );
+    EXPECT_EQ( creationTime, project->getProjectCreationTime() );
+    EXPECT_EQ( tag ^ 1u, project->getCacheIDTag() );
+    EXPECT_NE( prefix, project->getCacheIDPrefix() );
+    NodePtr other = project->getNodeByName(scriptName);
+    ASSERT_TRUE( bool(other) );
+    EXPECT_EQ( project->getCacheIDPrefix() + scriptName, other->getCacheID() );
+    EXPECT_NE( hash, other->getHashValue() ) << "the project of the other process got the hashes of the first one";
 }
 
 // #2173: the cache IDs that Natron 2.5 saved have no prefix of the project (they are the fully qualified names of the
@@ -507,7 +594,7 @@ TEST(CacheIDUnique, CacheIDsOfOtherProjectsAreReplaced)
     const std::string otherProjectCacheID = dot->getCacheID();
     NodeSerializationPtr serialization = std::make_shared<NodeSerialization>(dot);
     dot.reset();
-    newProjectCreatedAfter( project, project->getProjectCreationTime() );
+    project->resetProject();
     NodePtr copy = pasteNode(serialization, project);
     ASSERT_TRUE( bool(copy) );
     EXPECT_EQ( project->getCacheIDPrefix() + copy->getFullyQualifiedName(), copy->getCacheID() );

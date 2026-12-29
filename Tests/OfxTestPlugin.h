@@ -67,6 +67,7 @@
 #define kNatronTestPluginParams "net.natron.test.Params"
 #define kNatronTestPluginGenerator "net.natron.test.Generator"
 #define kNatronTestPluginMajors "net.natron.test.Majors" // majors 1 and 2
+#define kNatronTestPluginMajorsNotOffered "net.natron.test.MajorsNotOffered" // majors 1 and 2, 2 never offered
 #define kNatronTestPluginMultiPAR "net.natron.test.MultiPAR"
 #define kNatronTestPluginClipGetImage "net.natron.test.ClipGetImage"
 #define kNatronTestPluginInputFetcher "net.natron.test.InputFetcher"
@@ -92,6 +93,8 @@
 #define kNatronTestPluginActionStatus "net.natron.test.ActionStatus"
 #define kNatronTestPluginTransformEdges "net.natron.test.TransformEdges"
 #define kNatronTestPluginTransformEdgesApplies "net.natron.test.TransformEdgesApplies"
+#define kNatronTestPluginTransformEdgesFullSize "net.natron.test.TransformEdgesFullSize"
+#define kNatronTestPluginTransformEdgesTiles "net.natron.test.TransformEdgesTiles"
 #define kNatronTestPluginEdgeCopy "net.natron.test.EdgeCopy"
 #define kNatronTestPluginThreadedFetch "net.natron.test.ThreadedFetch"
 #define kNatronTestPluginChoiceRestore "net.natron.test.ChoiceRestore"
@@ -141,7 +144,7 @@ reportMissing(const char* pluginID)
 [[nodiscard]] inline bool
 requireTestPlugins(std::initializer_list<const char*> pluginIDs)
 {
-    for (const char* id : pluginIDs) {
+    for (const char * id : pluginIDs) {
         if ( !isAvailable(id) ) {
             reportMissing(id);
 
@@ -331,6 +334,30 @@ setCounter(const std::string& name,
 #endif
 }
 
+// A counter of the test plug-ins set to value while the scope lives, and to 0 again after it, also if an assertion
+// fails. For the status of an action of net.natron.test.ActionStatus ("ActionStatus.status.<action>"), 0 is kOfxStatOK.
+class CounterScope
+{
+public:
+    CounterScope(const std::string& counter,
+                 int value)
+        : _counter(counter)
+    {
+        setCounter(_counter, value);
+    }
+
+    CounterScope(const CounterScope&) = delete;
+    CounterScope& operator=(const CounterScope&) = delete;
+
+    ~CounterScope()
+    {
+        setCounter(_counter, 0);
+    }
+
+private:
+    const std::string _counter;
+};
+
 // A test with a node of the net.natron.test.Params plug-in (_node), destroyed after each test. A test
 // returns at once if skipped() is true (the plug-in was not loaded: see reportMissing()).
 class ParamsNodeTest
@@ -370,15 +397,32 @@ protected:
     }
 };
 
-// Render the output of node at time, view viewIndex (0 by default) and scale 1, as an interactive render
-// (like the preview render of Node::makePreviewImage()). allowGPURendering is passed to renderRoI().
-// abortInfo, if not null, is the abort info of the render, which a test may abort; otherwise the render
-// can't be aborted. window, if not null, is the region to render (pixels), instead of the whole region of
-// definition. requestPass false renders without a request pass, as an analysis render (like the tracker's,
-// TrackerFrameAccessor), where each effect computes its inputs' regions of interest as it renders. isFrameRender true
-// renders as a render thread's frame (ParallelRenderArgsSetter): its OpenGL actions may wait for a context.
-// mipmapLevel, if not 0, renders at the scale 1/2^mipmapLevel instead (window is then in the pixels of that scale). Returns
-// the rendered image, or a null image if the render failed.
+// The region of definition of the output of node at time, view 0 and the scale 1/2^mipmapLevel, or an empty rectangle if
+// its action failed
+inline NATRON_NAMESPACE::RectD
+regionOfDefinition(const NATRON_NAMESPACE::NodePtr& node,
+                   double time,
+                   unsigned int mipmapLevel = 0)
+{
+    NATRON_NAMESPACE_USING
+    RectD rod;
+    bool isProjectFormat = false;
+    const StatusEnum stat = node->getEffectInstance()->getRegionOfDefinition_public(node->getHashValue(), time,
+                                                                                    RenderScale::fromMipmapLevel(mipmapLevel),
+                                                                                    ViewIdx(0), &rod, &isProjectFormat);
+
+    return (stat == eStatusFailed) ? RectD() : rod;
+}
+
+// Render the output of node at time, view viewIndex (0 by default) and scale 1, as an interactive render (like the
+// preview render of Node::makePreviewImage()). allowGPURendering is passed to renderRoI(). abortInfo, if not null, is
+// the abort info of the render, which a test may abort; otherwise the render can't be aborted. window, if not null, is
+// the region to render (pixels), instead of the whole region of definition, which the request pass then covers too (as
+// the viewer's covers its region of interest). requestPass false renders without a request pass, as an analysis render
+// (like the tracker's, TrackerFrameAccessor), where each effect computes its inputs' regions of interest as it renders.
+// isFrameRender true renders as a render thread's frame (ParallelRenderArgsSetter): its OpenGL actions may wait for a
+// context. mipmapLevel, if not 0, renders at the scale 1/2^mipmapLevel instead (window is then in the pixels of that
+// scale). Returns the rendered image, or a null image if the render failed.
 inline NATRON_NAMESPACE::ImagePtr
 renderFrame(const NATRON_NAMESPACE::NodePtr& node,
             double time,
@@ -421,7 +465,9 @@ renderFrame(const NATRON_NAMESPACE::NodePtr& node,
                                               isFrameRender );
     if (requestPass) {
         FrameRequestMap request;
-        stat = EffectInstance::computeRequestPass(time, view, mipmapLevel, rod, node, request);
+        // the request pass covers the render window, as the viewer's (ViewerInstance::renderViewer_internal())
+        const RectD requestRoI = window ? window->toCanonical( mipmapLevel, effect->getAspectRatio(-1), rod ) : rod;
+        stat = EffectInstance::computeRequestPass(time, view, mipmapLevel, requestRoI, node, request);
         if (stat == eStatusFailed) {
             return ImagePtr();
         }

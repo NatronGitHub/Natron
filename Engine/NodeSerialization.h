@@ -145,6 +145,14 @@ public:
         _nbKnobs = (int)_knobsValues.size();
     }
 
+    // Removes the values of the knob named name, if the serialization has them (e.g. a parameter that another version
+    // of the plug-in declares with another type: Engine/NodeUpgrade.cpp)
+    void removeKnobValues(const std::string& name)
+    {
+        _knobsValues.remove_if([&name](const KnobSerializationPtr& knob) { return knob->getName() == name; });
+        _nbKnobs = (int)_knobsValues.size();
+    }
+
     // The values, the user pages and the child nodes become copies (KnobSerialization::clone()), which can be changed
     // without changing the serialization this one was copied from (see PlaceholderNode::refreshLinksAndExpressions())
     void copyKnobSerializations();
@@ -247,6 +255,13 @@ public:
     void clearOldInputs()
     {
         _oldInputs.clear();
+    }
+
+    // Without the values of the knobs (see NodeCollection::addViewerWithoutGui())
+    void clearKnobsValues()
+    {
+        _knobsValues.clear();
+        _nbKnobs = 0;
     }
 
     int getPluginMajorVersion() const

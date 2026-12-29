@@ -14,15 +14,18 @@ See detailed :ref:`description<roto.details>` below.
 Functions
 ^^^^^^^^^
 
+- def :meth:`clearSelection<NatronEngine.Roto.clearSelection>` ()
 - def :meth:`createBezier<NatronEngine.Roto.createBezier>` (x, y, time)
 - def :meth:`createEllipse<NatronEngine.Roto.createEllipse>` (x, y, diameter, fromCenter, time)
 - def :meth:`createLayer<NatronEngine.Roto.createLayer>` ()
 - def :meth:`createOpenBezier<NatronEngine.Roto.createOpenBezier>` (x, y, time)
 - def :meth:`createRectangle<NatronEngine.Roto.createRectangle>` (x, y, size, time)
 - def :meth:`createStroke<NatronEngine.Roto.createStroke>` (type)
+- def :meth:`deselectItem<NatronEngine.Roto.deselectItem>` (item)
 - def :meth:`getBaseLayer<NatronEngine.Roto.getBaseLayer>` ()
 - def :meth:`getItemByName<NatronEngine.Roto.getItemByName>` (name)
 - def :meth:`getSelectedItems<NatronEngine.Roto.getSelectedItems>` ()
+- def :meth:`selectItem<NatronEngine.Roto.selectItem>` (item)
 
 .. _roto.details:
 
@@ -45,7 +48,39 @@ accessed by their script-name, e.g.::
 
     Roto1.roto.Layer1.Bezier1
 
+.. _roto.mainThread:
 
+The functions that edit the items must be called from the main thread, since the renders use the items on other threads:
+in a render callback (*beforeFrameRender*, *afterFrameRender*...) or a Python thread, they raise :class:`RuntimeError`
+("... must be called from the main thread"). They are:
+
+- in this class, the *create...()* functions;
+- in :doc:`ItemBase`, *setLabel()*, *setLocked()*, *setScriptName()* and *setVisible()*;
+- in :doc:`Layer`, *addItem()*, *insertItem()* and *removeItem()*;
+- in :doc:`StrokeItem`, *addStroke()*;
+- in :doc:`BezierCurve`, *addControlPoint()*, *addControlPointOnSegment()*, *removeControlPointByIndex()*,
+  *setCurveFinished()*, *movePointByIndex()*, *moveFeatherByIndex()*, *moveLeftBezierPoint()*,
+  *moveRightBezierPoint()*, *setPointAtIndex()*, *setFeatherPointAtIndex()*, *setPointBroken()*,
+  *setFeatherPointBroken()*, *setKeyframeInterpolation()* and *setOverlayColor()*.
+
+These work on any thread:
+
+- looking up and reading the items, e.g. with :func:`getItemByName()<NatronEngine.Roto.getItemByName>`,
+  :func:`getBaseLayer()<NatronEngine.Roto.getBaseLayer>` and
+  :func:`getSelectedItems()<NatronEngine.Roto.getSelectedItems>`;
+- in :doc:`BezierCurve`, the functions that set the value of a parameter: *setActivated()*, *setColor()*,
+  *setCompositingOperator()*, *setFeatherDistance()*, *setFeatherFallOff()* and *setOpacity()*;
+- setting the values of the parameters of an item, e.g. that of
+  :func:`getOpacityParam()<NatronEngine.BezierCurve.getOpacityParam>`, with *set()* or *setValueAtTime()*.
+
+Instead of editing a shape in a render callback, animate it before the render, with keyframes on its points (the *time*
+of :func:`setPointAtIndex()<NatronEngine.BezierCurve.setPointAtIndex>` or
+:func:`movePointByIndex()<NatronEngine.BezierCurve.movePointByIndex>`) or on its parameters, or edit it on the main
+thread, before or between the calls to :func:`App.render()<NatronEngine.App.render>`.
+
+.. versionchanged:: 2.6
+   The functions of the first list raise :class:`RuntimeError` off the main thread. Before, they edited the items on
+   the calling thread, under the renders.
 
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -66,6 +101,21 @@ ones of the Roto node), so its own parameters can be set, and the selection does
 :meth:`createEllipse<NatronEngine.Roto.createEllipse>`,
 :meth:`createRectangle<NatronEngine.Roto.createRectangle>` and
 :meth:`createStroke<NatronEngine.Roto.createStroke>`).
+While no item is selected, a script written for Natron 2.5 still works as it did, because the new shape or
+stroke is treated as Natron 2.5 treated the shape it selected. The parameters of the Roto node take the new
+item's values and animation and keep their expressions, which the item gets. The values, animation and
+expressions that the script then sets on the parameters of the Roto node go to that item, and a parameter of the
+node with such an expression reads the item's value, as in Natron 2.5. This lasts until the selection changes, until
+the properties panel edits the node, or until the script returns: the outermost script, also when it runs an event
+loop meanwhile (:meth:`loadProject<NatronEngine.App.loadProject>`, :meth:`waitForRenders<NatronEngine.App.waitForRenders>`,
+a render with a progress bar). After :meth:`createLayer<NatronEngine.Roto.createLayer>` (Natron 2.5 selected the new
+layer), no item follows the node: the expressions that the script then sets on the node go to the next shape or
+stroke that it makes. If the script makes none, these expressions are not kept, and the error log says so: Natron
+2.5 saved them on the node, which no shape followed. Unlike in Natron 2.5, an item keeps the expressions it got once
+the script makes another one, as a deselected item does.
+The scripts of the files that Natron 2.6 or later writes (a Python project, a PyPlug that it exported) set the
+items' own parameters, and don't do that. This includes a ``createInstanceExt()`` function written by hand in a
+PyPlug file that Natron 2.6 or later exported: the file's exporter version makes it a script of Natron 2.6.
 
 .. versionchanged:: 2.6
    The new shape is not selected.
@@ -133,7 +183,8 @@ Creates a new layer, and selects it: the next shapes and strokes are created at 
 
 Creates a new rectangle. This is a convenience function that uses :func:`createBezier(x,y,time)<NatronEngine.Roto.createBezier>`
 to create a new :doc:`BezierCurve` and then adds 3 other control points to the Bezier so that it forms a
-rectangle of the given *size* on each of its sides. A new keyframe will be set at the given *time*.
+square of the given *size* on each of its sides, whose top-left corner is (*x*, *y*): it spans *x* to
+*x* + *size* and *y* - *size* to *y*. A new keyframe will be set at the given *time*.
 
 
 
@@ -148,8 +199,9 @@ Creates a new paint stroke of a RotoPaint node, with the brush *type* (e.g.
 of the base layer). It has no line yet: add them with
 :meth:`StrokeItem.addStroke()<NatronEngine.StrokeItem.addStroke>`. As for
 :meth:`createBezier<NatronEngine.Roto.createBezier>`, the new stroke is not selected, and it returns
-None, and prints why, if a plug-in that renders the stroke is not installed. It raises
-:class:`NotImplementedError` for ``eRotoStrokeTypeSharpen``, which RotoPaint does not render yet. E.g.::
+None, and prints why, if a plug-in that renders the stroke is not installed. A new Clone stroke clones the
+foreground (its ``sourceType`` is ``foreground``), and a new Reveal stroke reveals ``background 2`` (**Bg2**), as
+the Clone and Reveal tools do. E.g.::
 
     stroke = app1.RotoPaint1.getRotoContext().createStroke(NatronEngine.Natron.RotoStrokeType.eRotoStrokeTypeSolid)
     stroke.addStroke([(100, 100, 1, 0), (150, 120, 0.8, 0.05), (200, 160, 0.5, 0.1)])
@@ -194,6 +246,55 @@ selected in the Roto panel or in the viewer. E.g::
 
     for item in app1.Roto1.getRotoContext().getSelectedItems():
         print(item.getScriptName())
+
+.. versionadded:: 2.6
+
+
+
+
+.. method:: Roto.selectItem(item)
+
+
+    :param item: :class:`ItemBase<NatronEngine.ItemBase>`
+
+Selects *item* (a :doc:`layer<Layer>`, a :doc:`Bezier<BezierCurve>` or a :doc:`stroke<StrokeItem>`), as a click
+in the list of the Roto panel does, and keeps the items that are already selected. The parameters of the Roto node
+show those of the first selected item, and a selected item's parameters follow them: an item selected next that
+has other values keeps them until the node's parameter is changed. A layer is selected alone, without its shapes and
+strokes, as :func:`createLayer()<NatronEngine.Roto.createLayer>` leaves a new layer and as a project saves it: select
+its items with this function too.
+*item* must be an item of this node (ValueError otherwise); None does nothing. Like :func:`deselectItem()
+<NatronEngine.Roto.deselectItem>` and :func:`clearSelection()<NatronEngine.Roto.clearSelection>`, it must be called
+from the main thread (RuntimeError otherwise). E.g.::
+
+    roto = app1.Roto1.getRotoContext()
+    roto.clearSelection()
+    roto.selectItem(roto.getItemByName("Bezier1"))
+
+A project saved as Python keeps the selection with this function, as a .ntp project does.
+
+.. versionadded:: 2.6
+
+
+
+
+.. method:: Roto.deselectItem(item)
+
+
+    :param item: :class:`ItemBase<NatronEngine.ItemBase>`
+
+Deselects *item*, which keeps the values of its parameters. *item* must be an item of this node (ValueError
+otherwise); None, or an item that is not selected, does nothing.
+
+.. versionadded:: 2.6
+
+
+
+
+.. method:: Roto.clearSelection()
+
+
+Deselects all the items of the node, which keep the values of their parameters.
 
 .. versionadded:: 2.6
 

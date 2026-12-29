@@ -1880,7 +1880,7 @@ computeKeyDerivatives(KeySlice* s,
 // the position of keyframe i in cubicKeys, or -1), together: the derivative d_i of each one is such that the curve
 // has a continuous second derivative there (a cubic spline):
 //   d_prev / hprev + 2 d_i (1 / hprev + 1 / hnext) + d_next / hnext = 3 ((v_i - v_prev) / hprev^2 + (v_next - v_i) / hnext^2)
-// (the "cubic, general case" of Interpolation::autoComputeDerivatives()). A neighbour seen as linear has no curvature
+// (Interpolation::autoComputeDerivatives() leaves these keyframes to this function). A neighbour seen as linear has no curvature
 // (d_prev = (3 (v_i - v_prev) / hprev - d_i) / 2: the end of a natural spline, as the reference host does), and the
 // derivative of any other neighbour that isn't one of them is known.
 void

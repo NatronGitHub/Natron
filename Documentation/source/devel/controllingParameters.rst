@@ -16,7 +16,9 @@ Note that you can also access a parameter with the :func:`getParam(scriptName)<N
 
     param = app.Blur1.getParam("size")
 
-but you should not ever need it because Natron pre-declared all variables for you.
+Use it when the script-name is in a variable, or in code that gets the node as an argument, such as
+a :ref:`callback<callbacks>` (``thisNode.getParam("size")``) or the ``createInstance()`` function of a
+:ref:`PyPlug<pyplugWriting>`. It returns ``None`` if the node has no parameter of that name.
 
 The *script-name* of a parameter is visible in the user interface when hovering the parameter
 in the settings panel with the mouse. This is the name in **bold**:
@@ -65,7 +67,9 @@ all existing parameters:
 
     * :doc:`PageParam<PythonReference/NatronEngine/PageParam>` to store parameters into a page
 
-    * SeparatorParam to draw a horizontal separator line between parameters
+    * :doc:`SeparatorParam<PythonReference/NatronEngine/SeparatorParam>` to draw a horizontal separator line between parameters
+
+    * :doc:`BytesParam<PythonReference/NatronEngine/BytesParam>` to store binary data of an OpenFX plug-in (it has no user interface)
 
 
 Retrieving a parameter's value:
@@ -107,6 +111,57 @@ If you want to remove all the animation on the parameter at a given *dimension*,
     To set a value on **x** you would use *dimension = 0*, to set a value on **y** you would use *dimension = 1*.
 
 
+.. _controlParams-animation:
+
+Animation:
+----------
+
+A parameter is animated when it has one or more keyframes; between two keyframes, the curve follows
+the tangents of both, which their interpolations set, and after a constant keyframe the value stays
+until the next keyframe. This script animates the size of a
+Blur node from 0 at frame 1 to 10 at frame 50, prints the keyframes, then makes the change linear::
+
+    import NatronEngine
+
+    size = app.Blur1.size
+    size.setValueAtTime(0, 1, 0)     # value, frame, dimension (x)
+    size.setValueAtTime(10, 50, 0)
+    for i in range(size.getNumKeys(0)):
+        found, frame = size.getKeyTime(i, 0)  # (True, frame) if the keyframe exists
+        print(frame, size.getValueAtTime(frame, 0))
+    linear = NatronEngine.Natron.KeyframeTypeEnum.eKeyframeTypeLinear
+    for frame in (1, 50):
+        size.setInterpolationAtTime(frame, linear, 0)
+    print(size.getValueAtTime(25, 0))  # halfway: 10 * 24 / 49
+
+A new keyframe of a floating-point parameter is *smooth*; the curves of the integer, boolean and
+choice parameters are constant between their keyframes. The interpolations are the values of
+:attr:`KeyframeTypeEnum<NatronEngine.Natron.KeyframeTypeEnum>`;
+:func:`getInterpolationAtTime()<NatronEngine.AnimatedParam.getInterpolationAtTime>` returns that of
+a keyframe, and :func:`setDerivativesAtTime()<NatronEngine.AnimatedParam.setDerivativesAtTime>` sets
+its tangents. :func:`setInterpolationAtTime()<NatronEngine.AnimatedParam.setInterpolationAtTime>` and
+*setDerivativesAtTime()* must be called from the main thread (see :ref:`callbacks-threads`); setting
+values (with *set()* or *setValueAtTime()*) works on any thread.
+
+To give a parameter its default value back, call its ``restoreDefaultValue()`` function (with the
+*dimension* for a parameter of several dimensions, e.g.
+:func:`DoubleParam.restoreDefaultValue(dimension)<NatronEngine.DoubleParam.restoreDefaultValue>`).
+
+Expressions and links:
+----------------------
+
+A parameter can also follow other parameters:
+
+- an :ref:`expression<paramExpr>`, set with
+  :func:`setExpression(expr, hasRetVariable, dimension)<NatronEngine.AnimatedParam.setExpression>`,
+  computes its value at each frame;
+- :func:`slaveTo(otherParam, thisDimension, otherDimension)<NatronEngine.Param.slaveTo>` links one of its
+  dimensions to a dimension of another parameter;
+- :func:`setAsAlias(otherParam)<NatronEngine.Param.setAsAlias>` makes it an alias of another parameter of
+  the same type and dimension: it controls that parameter entirely, its animation and the options of
+  its menu included. It is what the *Pick* option of the *Manage User Parameters* dialog does for
+  the parameters of a group (see :ref:`pyplugWriting-params`).
+
 Controlling other properties of parameters:
 -------------------------------------------
 
@@ -126,6 +181,23 @@ In the Python API, to create a new *user parameter*, you would need to call one 
 
 These parameters can have their default values and properties changed as explained in the
 documentation page of the :doc:`PythonReference/NatronEngine/Param` class.
+
+Once the parameters are created (or removed), call
+:func:`refreshUserParamsGUI()<NatronEngine.UserParamHolder.refreshUserParamsGUI>` on the node, once for
+all of them: it makes their user interface, and can be slow. Set their label, animation, layout
+(``setAddNewLine()``) and type (``setType()``, ``setAsTab()``, ``setAsMultiPathTable()``) before that
+call; their help, range, visibility and value can change at any time (see
+:ref:`pyplugWriting-params`)::
+
+    group = app.Group1
+    page = group.createPageParam("controls", "Controls")
+    amount = group.createDoubleParam("amount", "Amount")
+    amount.setMaximum(10)
+    page.addParam(amount)
+    group.refreshUserParamsGUI()
+
+Creating, removing and refreshing user parameters must be done from the main thread (see
+:ref:`callbacks-threads`).
 
 To remove a user created parameter you would need to call the :func:`removeParam(param)<NatronEngine.UserParamHolder.removeParam>` function
 of the :doc:`PythonReference/NatronEngine/Effect` class.

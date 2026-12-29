@@ -444,7 +444,8 @@ ProgressPanel::startTask(const NodePtr& node,
                          const bool canPause,
                          const bool canCancel,
                          const QString& message,
-                         const ProcessHandlerPtr& process)
+                         const ProcessHandlerPtr& process,
+                         unsigned int mipMapLevel)
 {
     assert( QThread::currentThread() == qApp->thread() );
     if (!node) {
@@ -472,7 +473,8 @@ ProgressPanel::startTask(const NodePtr& node,
                                      frameStep,
                                      canPause,
                                      canCancel,
-                                     message, process) );
+                                     message, process,
+                                     mipMapLevel) );
 
     task->setTaskBar(_taskbar);
 
@@ -505,6 +507,14 @@ ProgressPanel::startTask(const NodePtr& node,
     }
     _imp->tasks[node] = task;
 } // ProgressPanel::startTask
+
+ProgressTaskInfoPtr
+ProgressPanel::getTask(const NodePtr& node) const
+{
+    QMutexLocker k(&_imp->tasksMutex);
+
+    return _imp->findTask(node);
+}
 
 void
 ProgressPanel::onLastTaskAddedFinished(const ProgressTaskInfo* task)

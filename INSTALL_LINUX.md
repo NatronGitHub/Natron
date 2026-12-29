@@ -61,7 +61,7 @@ include/scripts/build-Linux-sdk.sh
 
 It puts build logs and the list of files installed by each package in the directory `/opt/Natron-sdk/var/log/Natron-Linux-<arch>-SDK`, where `<arch>` is `x86_64` or `aarch64`.
 
-The official Linux binaries are built with the Rocky Linux 9 SDK (`ROCKY=9`). It uses GCC 14 from `gcc-toolset-14`, Python 3.11, Qt 5.15.19, PySide2/Shiboken2 5.15.19 (built from source with EPEL's libclang 19), and librsvg 2.58 (built with Rust from `rust-toolset`). It doesn't build the Qt installer framework: the Linux releases are portable archives. It builds natively on x86_64 and aarch64: the Docker image is built by `tools/docker/natron-sdk-rockylinux/build.sh [amd64|arm64]` (see `tools/docker/README.md`). The `Linux SDK` GitHub workflow (`.github/workflows/linux_sdk.yml`) builds the Rocky Linux 9 image for both architectures and publishes it as `ghcr.io/natrongithub/natron-sdk-rockylinux9`; `tools/sdk-pins.txt` pins one image of each architecture by its digest, and the `Linux packages` workflow (`.github/workflows/linux_packages.yml`) builds and tests the portable archives in that image.
+The official Linux binaries are built with the Rocky Linux 9 SDK (`ROCKY=9`). It uses GCC 14 from `gcc-toolset-14`, Python 3.11, Qt 5.15.19, PySide2/Shiboken2 5.15.19 (built from source with EPEL's libclang 19), and librsvg 2.58 (built with Rust from `rust-toolset`). It doesn't build the Qt installer framework: the Linux releases are portable archives. It builds natively on x86_64 and aarch64: the Docker image is built by `tools/docker/natron-sdk-rockylinux/build.sh [amd64|arm64]` (see `tools/docker/README.md`). The `Linux SDK` GitHub workflow (`.github/workflows/linux_sdk.yml`) builds the Rocky Linux 9 image for both architectures and publishes it as `ghcr.io/natrongithub/natron-sdk-rockylinux9`; `tools/sdk-pins.txt` pins one image of each architecture by its digest, and the `Linux packages` workflow (`.github/workflows/linux_packages.yml`) builds and tests the portable archives in that image. The same scripts build the Qt 6 SDK of RB-2.7's builds with `SDK_FLAVOUR=qt6`: Python 3.13, Qt 6.12.1 (only its `qtbase` and `qttools` repositories) and PySide6 6.12.1, in `/opt/Natron-sdk/qt6`, tagged `qt6-<key>-...` and pinned by the `RB-2.7 linux-qt6-<arch>` lines; its archives are `natron-sdk-linux-qt6-<arch>-...`.
 
 Some packages have Natron-specific patches (in `tools/jenkins/include/patches`). Take a look at the SDK script to see which patches are applied to each package, and what configuration options are used.
 
@@ -73,7 +73,7 @@ The release scripts (`tools/jenkins/launchBuildMain.sh`) build Natron with CMake
 
 Building the SDK takes many hours. The prebuilt one is two downloads (see "The SDK releases" in `Documentation/source/maintainers/github-builds.rst`):
 
-1. OSMesa and LLVM: `osmesa-install-osmesa-mesa-<Mesa>-llvm-<LLVM>-r<N>-linux-<arch>.tar.xz` from the [osmesa-install releases](https://github.com/devernay/osmesa-install/releases), checked with its `SHA256SUMS`; Natron pins `osmesa-mesa-25.0.7-llvm-19.1.7-r3`. Link it with its `link-flags.txt`, which includes `-lz`: it needs the system's zlib (`libz.so.1`, for Mesa's shader cache, compiled in but off). The Natron SDK archive below has its own OSMesa and LLVM (the same versions, built by `tools/jenkins/include/scripts/pkg/osmesa.sh` in `/opt/Natron-sdk/osmesa` and `/opt/Natron-sdk/llvm`), so this download is only needed for builds outside that SDK.
+1. OSMesa and LLVM: `osmesa-install-osmesa-mesa-<Mesa>-llvm-<LLVM>-r<N>-linux-<arch>.tar.xz` from the [osmesa-install releases](https://github.com/devernay/osmesa-install/releases), checked with its `SHA256SUMS`; Natron pins `osmesa-mesa-25.0.7-llvm-19.1.7-r3`. Link it with its `link-flags.txt`, which includes `-lz`: it needs the system's zlib (`libz.so.1`, for Mesa's shader cache, compiled in but off). The Natron SDK archive below already has this archive in `/opt/Natron-sdk/osmesa` and `/opt/Natron-sdk/llvm` (installed by `tools/jenkins/include/scripts/pkg/osmesa.sh`), so this download is only needed for builds outside that SDK.
 2. The Natron SDK: `<id>.tar.zst` of the [linux-sdk release](https://github.com/NatronGitHub/Natron/releases/tag/linux-sdk), where `<id>`, `natron-sdk-linux-<arch>-<key>-<YYYYMMDD>-<run>` (`<arch>` is `x86_64` or `aarch64`), is the SDK id of the `RB-2.6 linux-<arch>` line of `tools/sdk-pins.txt`: the `/opt/Natron-sdk` of the SDK image that this line pins by its digest (also tagged `ghcr.io/natrongithub/natron-sdk-rockylinux9:<key>-<YYYYMMDD>-<run>-<amd64|arm64>`). The release keeps the SDKs of the last 30 days, always the two newest of each arch, and every SDK that a maintained branch or a release pins. The SDK only works at `/opt/Natron-sdk` (its prefix is built into its files), in Rocky Linux 9 (or the image itself, which CI uses).
 
 The commands below download and unpack the SDK, then start a Rocky Linux 9 container that uses it. They use `gh`, which needs a token (`gh auth login`). Without one, download `https://github.com/NatronGitHub/Natron/releases/download/linux-sdk/<asset>` for the archive (or its `.partaa`, `.partab`, ... joined with `cat`) and its `.sha256`, and check it with `sha256sum -c`.
@@ -190,17 +190,13 @@ git submodule update --init --recursive
 
 ### Download OpenColorIO-Configs
 
-The OCIO configs used to be a submodule. Because of the size of their repository, they are now a tarball release, which you can download [here](https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r2.tar.gz).
-Unpack it at the root of the Natron repository.
-
-***note:*** *If it is named something like: `OpenColorIO-Configs-Natron-v2.6_r2` rename it to `OpenColorIO-Configs`*
-
+The OCIO configs are not in the Natron repository: they are the archive of a `Natron-v<version>` tag of [NatronGitHub/OpenColorIO-Configs](https://github.com/NatronGitHub/OpenColorIO-Configs/tags), the version that this source tree uses. In a git clone of Natron, from its root, this command downloads that archive and unpacks it into `OpenColorIO-Configs`, with wget or curl:
 
 ```
-wget https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r2.tar.gz
-tar -xvzf Natron-v2.6_r2.tar.gz
-mv OpenColorIO-Configs-Natron-v2.6_r2 OpenColorIO-Configs
+.github/workflows/download_test_data.sh ocio OpenColorIO-Configs
 ```
+
+The script is only in a git clone (source archives leave out `.github`). From a source archive, download instead the `.tar.gz` archive of the latest `Natron-v<X.Y>` or `Natron-v<X.Y>_r<N>` tag of the [tags page](https://github.com/NatronGitHub/OpenColorIO-Configs/tags) for your Natron version X.Y, unpack it at the root of the source tree, and rename its folder `OpenColorIO-Configs`.
 
 ***note:*** In order to reclaim disk space, you may keep only the following subfolders: natron and nuke-default, which Natron bundles, and blender, which the tests use (Natron no longer bundles it). This command removes everything else, in any POSIX shell:
 
@@ -360,9 +356,7 @@ Get Natron:
 ```
 git clone https://github.com/NatronGitHub/Natron && cd Natron
 git submodule update --init --recursive
-wget https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r2.tar.gz
-tar xzf Natron-v2.6_r2.tar.gz
-mv OpenColorIO-Configs-Natron-v2.6_r2 OpenColorIO-Configs
+.github/workflows/download_test_data.sh ocio OpenColorIO-Configs
 ```
 
 Build:

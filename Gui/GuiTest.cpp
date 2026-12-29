@@ -92,6 +92,8 @@
 #include "Gui/NodeGraph.h"
 #include "Gui/NodeGui.h"
 #include "Gui/PanelWidget.h"
+#include "Gui/ProgressPanel.h"
+#include "Gui/ProgressTaskInfo.h"
 #include "Gui/TimeLineGui.h"
 #include "Gui/QtEnumConvert.h"
 #include "Gui/SpinBox.h" // KnobSpinBox::endKeptEdits()
@@ -302,6 +304,9 @@ rejectUnexpected(QWidget* window,
               << text.toStdString().substr(0, 300) << std::endl;
     ++state().unexpectedDialogs;
     recordDialog( "unexpected", title, text, "reject" );
+    if (!window) {
+        return; // already deleted (e.g. a popup that its handler closed, then deleteLater())
+    }
     QDialog* d = qobject_cast<QDialog*>(window);
     if (d) {
         d->reject();
@@ -418,6 +423,9 @@ handleWindow(QWidget* window)
     const QString title = requestedTitle.isValid() ? requestedTitle.toString() : window->windowTitle();
     const QString text = isMenu ? QString::fromUtf8( window->metaObject()->className() ) : dialogText(window);
     std::string answer;
+    // a handler may process the events (e.g. waitIdle()), which can delete the window: a non-modal popup that it
+    // closed, such as the keyframe fields of the Curve Editor, deletes itself later
+    QPointer<QWidget> guard(window);
     {
         PythonGILLocker pgl;
         PyObject* a = popAnswer();
@@ -432,7 +440,7 @@ handleWindow(QWidget* window)
             Py_DECREF(a);
             if (!r) {
                 PyErr_Print();
-                rejectUnexpected(window, title, text, "the dialog handler raised an exception for");
+                rejectUnexpected(guard.data(), title, text, "the dialog handler raised an exception for");
 
                 return;
             }
@@ -453,7 +461,7 @@ handleWindow(QWidget* window)
             Py_DECREF(a);
         }
     }
-    if ( !window->isVisible() ) {
+    if ( !guard || !window->isVisible() ) {
         return; // the handler closed it
     }
     if (isMenu) {
@@ -793,11 +801,80 @@ py_clearPersistentMessageSetAgain(PyObject* /*self*/,
     return PyUnicode_FromString( message.toUtf8().constData() );
 }
 
+// The persistent message of the node (of its Read or Write node, for a decoder or an encoder), "" if none
+PyObject*
+py_persistentMessage(PyObject* /*self*/,
+                     PyObject* args)
+{
+    const char* name = 0;
+    if ( !PyArg_ParseTuple(args, "s", &name) ) {
+        return NULL;
+    }
+    Gui* gui = getGui();
+    const NodePtr node = gui ? gui->getApp()->getProject()->getNodeByFullySpecifiedName(name) : NodePtr();
+    if (!node) {
+        PyErr_Format(PyExc_ValueError, "no node named %s", name);
+
+        return NULL;
+    }
+    QString message;
+    int type = 0;
+    node->getPersistentMessage(&message, &type, false);
+
+    return PyUnicode_FromString( message.toUtf8().constData() );
+}
+
 PyObject*
 py_isRendering(PyObject* /*self*/,
                PyObject* /*args*/)
 {
     return PyBool_FromLong( appPTR->hasRenderInProgress() );
+}
+
+// restartRenderTask(nodeName): the Restart button of the Progress panel task of the render of the node of that fully
+// qualified name, which must have one (ValueError otherwise)
+PyObject*
+py_restartRenderTask(PyObject* /*self*/,
+                     PyObject* args)
+{
+    const char* nodeName = 0;
+
+    if ( !PyArg_ParseTuple(args, "s", &nodeName) ) {
+        return 0;
+    }
+    GuiAppInstancePtr app = std::dynamic_pointer_cast<GuiAppInstance>( appPTR->getTopLevelInstance() );
+    NodePtr node = app ? app->getNodeByFullySpecifiedName(nodeName) : NodePtr();
+    ProgressTaskInfoPtr task = ( node && app->getGui() ) ? app->getGui()->getProgressPanel()->getTask(node) : ProgressTaskInfoPtr();
+    if (!task) {
+        PyErr_Format(PyExc_ValueError, "no render task of a node named %s in the Progress panel", nodeName);
+
+        return 0;
+    }
+    task->restartTask();
+    Py_RETURN_NONE;
+}
+
+// renderTaskMessage(nodeName): the Task column of the Progress panel task of the render of the node of that fully
+// qualified name (the file that it writes), which must have one (ValueError otherwise)
+PyObject*
+py_renderTaskMessage(PyObject* /*self*/,
+                     PyObject* args)
+{
+    const char* nodeName = 0;
+
+    if ( !PyArg_ParseTuple(args, "s", &nodeName) ) {
+        return 0;
+    }
+    GuiAppInstancePtr app = std::dynamic_pointer_cast<GuiAppInstance>( appPTR->getTopLevelInstance() );
+    NodePtr node = app ? app->getNodeByFullySpecifiedName(nodeName) : NodePtr();
+    ProgressTaskInfoPtr task = ( node && app->getGui() ) ? app->getGui()->getProgressPanel()->getTask(node) : ProgressTaskInfoPtr();
+    if (!task) {
+        PyErr_Format(PyExc_ValueError, "no render task of a node named %s in the Progress panel", nodeName);
+
+        return 0;
+    }
+
+    return PyUnicode_FromString( task->getMessage().toUtf8().constData() );
 }
 
 // ----- timeline keyframe marks (#1955) -----
@@ -1250,6 +1327,21 @@ py_getDopeSheetClip(PyObject* /*self*/,
     }
 
     return Py_BuildValue("(dd)", first, last);
+}
+
+PyObject*
+py_getDopeSheetSelectionCount(PyObject* /*self*/,
+                              PyObject* /*args*/)
+{
+    Gui* gui = getGui();
+    DopeSheetView* view = gui && gui->getDopeSheetEditor() ? gui->getDopeSheetEditor()->findChild<DopeSheetView*>() : 0;
+    if (!view) {
+        PyErr_SetString(PyExc_RuntimeError, "no Dope Sheet");
+
+        return 0;
+    }
+
+    return PyLong_FromLong( view->getSelectedKeyframesCount() );
 }
 
 // ----------------------------------------------------------------- end of Curve Editor, Dope Sheet, timeline
@@ -2144,6 +2236,28 @@ py_getEdgeLine(PyObject* /*self*/,
     return Py_BuildValue( "((dd)(dd))", p1.x(), p1.y(), p2.x(), p2.y() );
 }
 
+// getNodeBadges(node): what the node graph shows of the state of a node: {"disabled": the cross of a disabled node,
+// "message": the badge of its persistent message, "toolTip": the message shown as the node's tool tip}
+PyObject*
+py_getNodeBadges(PyObject* /*self*/,
+                 PyObject* args)
+{
+    const char* nodeName = 0;
+
+    if ( !PyArg_ParseTuple(args, "s", &nodeName) ) {
+        return 0;
+    }
+    NodeGuiPtr nodeUi = nodeGuiFromName(nodeName);
+    if (!nodeUi) {
+        return 0;
+    }
+    const QByteArray toolTip = nodeUi->toolTip().toUtf8();
+
+    return Py_BuildValue( "{s:O,s:O,s:s}", "disabled", nodeUi->isDisabledMarkShown() ? Py_True : Py_False,
+                          "message", nodeUi->isPersistentMessageShown() ? Py_True : Py_False,
+                          "toolTip", toolTip.constData() );
+}
+
 // the arrow of an input of a node, from the arguments (node, inputNb), or NULL with a Python error set
 Edge*
 inputArrowFromArgs(PyObject* args)
@@ -2352,6 +2466,10 @@ PyMethodDef guiTestMethods[] = {
       "Sets the message first on the node of that fully qualified name, then clears it as the plug-ins and Natron do, "
       "with the message again set as soon as first is cleared, as by a render of the node meanwhile. Returns the "
       "message of the node then." },
+    { "persistentMessage", py_persistentMessage, METH_VARARGS,
+      "persistentMessage(name) -> str\n"
+      "The persistent message of the node of that fully qualified name (that of its Read or Write node, for a decoder "
+      "or an encoder), \"\" if none." },
     { "getTimelineKeyframes", py_getTimelineKeyframes, METH_NOARGS,
       "getTimelineKeyframes() -> list of int\n"
       "The frames of the keyframe marks of the timeline, one per key of a parameter of an open settings panel." },
@@ -2435,6 +2553,10 @@ PyMethodDef guiTestMethods[] = {
       "isEdgeFaded(node, inputNb) -> bool\n"
       "Whether the arrow of the input inputNb of node (its fully qualified name) is drawn faded, as that of an "
       "optional input." },
+    { "getNodeBadges", py_getNodeBadges, METH_VARARGS,
+      "getNodeBadges(node) -> dict\n"
+      "What the node graph shows of the state of node (its fully qualified name): disabled (its cross is drawn), "
+      "message (the badge of its persistent message is shown) and toolTip (the node's tool tip: the message)." },
     { "getEdgeStyle", py_getEdgeStyle, METH_VARARGS,
       "getEdgeStyle(node, inputNb) -> dict\n"
       "How the arrow of the input inputNb of node (its fully qualified name), its output arrow (inputNb -1), or the "
@@ -2475,11 +2597,23 @@ PyMethodDef guiTestMethods[] = {
       "The selected keyframes of the Curve Editor: dicts with the keys curve (the curve name, e.g. "
       "'Translate.x'), time, value, and leftTangent and rightTangent (the curve coordinates of the handles of "
       "its derivatives)." },
+    { "getDopeSheetSelectionCount", py_getDopeSheetSelectionCount, METH_NOARGS,
+      "getDopeSheetSelectionCount() -> int\n"
+      "The number of keyframes selected in the Dope Sheet." },
     { "getDopeSheetClip", py_getDopeSheetClip, METH_VARARGS,
       "getDopeSheetClip(node) -> (start, end) or None\n"
       "The times of the left and right edges of the clip that the Dope Sheet draws for a node (a Read, a time node "
       "or a group; node: its fully qualified name; end is one frame after the last frame shown), or None if it has "
       "none." },
+    { "restartRenderTask", py_restartRenderTask, METH_VARARGS,
+      "restartRenderTask(nodeName)\n"
+      "Restarts the Progress panel task of the render of the node of that fully qualified name, as its Restart button "
+      "does: a finished task renders its frame range again, a paused one goes on from the first frame of the task that "
+      "was not rendered. ValueError if the node has no task." },
+    { "renderTaskMessage", py_renderTaskMessage, METH_VARARGS,
+      "renderTaskMessage(nodeName) -> str\n"
+      "The Task column of the Progress panel task of the render of the node of that fully qualified name: the file "
+      "that the render writes (the Proxy File of a render at a render scale). ValueError if the node has no task." },
     { "getPluginFlags", py_getPluginFlags, METH_VARARGS,
       "getPluginFlags(pluginID, majorVersion=-1) -> dict\n"
       "The flags of a plug-in version that Preferences > Plug-ins edits (the one that a new node of majorVersion gets, "

@@ -23,10 +23,20 @@
 //   paramEditBegin/paramEditEnd block. After each control point, it reads the number of control points and the
 //   control point that it added ("ParametricSamples.error.readBack" counts the differences).
 // - "samples" (parametric, 2 curves, kOfxParamPropEvaluateOnChange = 0: the output doesn't depend on it).
+// - "described" (parametric, 2 curves, Tests/CurveChanges_Test.cpp OfxParametricDescriptorControlPoints, #1913): its
+//   default control points are edited on the descriptor, in kOfxImageEffectActionDescribeInContext ("it can use the suite to set key/value pairs on
+//   the descriptor of the param", ofxParametricParam.h): curve 0 gets a point that
+//   it deletes, two points that it deletes with DeleteAllControlPoints, then the point (0.5, 0.25); curve 1 gets
+//   (0, 0), (0.5, 0.5) and (1, 1), then its last point moves to (0.25, 0.9) with SetNthControlPoint, and (0.25, 0.8)
+//   is added, which replaces it ("If a key exists sufficiently close to 'key', then it will be set to the indicated
+//   control point", ofxParametricParam.h) if the points stayed sorted. "ParametricSamples.error.descriptor" counts the suite calls that fail.
+//   Then it adds and sets points with a NaN or an infinite key or value, which must fail with kOfxStatErrValue and
+//   leave the curves as they are ("ParametricSamples.error.nonFinite" counts the calls that return another status).
 // It counts its kOfxActionInstanceChanged actions per parameter ("ParametricSamples.instanceChanged.<name>").
 
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <string>
 
 #include <ofxCore.h>
@@ -79,6 +89,47 @@ describeInContext(OfxImageEffectHandle effect)
     gPropSuite->propSetDouble(props, kOfxParamPropParametricRange, 0, 0.);
     gPropSuite->propSetDouble(props, kOfxParamPropParametricRange, 1, 1.);
     gPropSuite->propSetInt(props, kOfxParamPropEvaluateOnChange, 0, 0);
+
+    OfxParamHandle described = nullptr;
+    if ( (gParamSuite->paramDefine(paramSet, kOfxParamTypeParametric, "described", &props) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, "described", &described, nullptr) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+    gPropSuite->propSetInt(props, kOfxParamPropParametricDimension, 0, kCurves);
+    gPropSuite->propSetDouble(props, kOfxParamPropParametricRange, 0, 0.);
+    gPropSuite->propSetDouble(props, kOfxParamPropParametricRange, 1, 1.);
+    const OfxStatus calls[] = {
+        gParametricSuite->parametricParamAddControlPoint(described, 0, 0., 0., 0., false),
+        gParametricSuite->parametricParamDeleteControlPoint(described, 0, 0), // the last point: no point left
+        gParametricSuite->parametricParamAddControlPoint(described, 0, 0., 0.2, 0.3, false),
+        gParametricSuite->parametricParamAddControlPoint(described, 0, 0., 1., 1., false),
+        gParametricSuite->parametricParamDeleteAllControlPoints(described, 0),
+        gParametricSuite->parametricParamAddControlPoint(described, 0, 0., 0.5, 0.25, false),
+        gParametricSuite->parametricParamAddControlPoint(described, 1, 0., 0., 0., false),
+        gParametricSuite->parametricParamAddControlPoint(described, 1, 0., 0.5, 0.5, false),
+        gParametricSuite->parametricParamAddControlPoint(described, 1, 0., 1., 1., false),
+        gParametricSuite->parametricParamSetNthControlPoint(described, 1, 0., 2, 0.25, 0.9, false),
+        gParametricSuite->parametricParamAddControlPoint(described, 1, 0., 0.25, 0.8, false),
+    };
+    for (OfxStatus st : calls) {
+        if (st != kOfxStatOK) {
+            natronTestIncrementCounter("ParametricSamples.error.descriptor");
+        }
+    }
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    const OfxStatus nonFiniteCalls[] = {
+        gParametricSuite->parametricParamAddControlPoint(described, 0, 0., nan, 0.5, false),
+        gParametricSuite->parametricParamAddControlPoint(described, 0, 0., 0.75, nan, false),
+        gParametricSuite->parametricParamAddControlPoint(described, 1, 0., -inf, 0.5, false),
+        gParametricSuite->parametricParamSetNthControlPoint(described, 1, 0., 2, 0.5, inf, false),
+        gParametricSuite->parametricParamSetNthControlPoint(described, 1, 0., 0, nan, 0., false),
+    };
+    for (OfxStatus st : nonFiniteCalls) {
+        if (st != kOfxStatErrValue) {
+            natronTestIncrementCounter("ParametricSamples.error.nonFinite");
+        }
+    }
 
     return kOfxStatOK;
 }

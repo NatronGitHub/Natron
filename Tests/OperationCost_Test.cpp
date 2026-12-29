@@ -79,7 +79,8 @@ bestTimeOf(const std::function<void()>& f)
 }
 
 // false, and the test is skipped, unless NATRON_TESTS_TIMED is set: a test that times runs in the ctest entry TestsPerf
-// only, alone (Tests/CMakeLists.txt), where a time ratio is not changed by the other tests
+// only, alone (Tests/CMakeLists.txt), where a time ratio is not changed by the other tests. Add a new timed test to the
+// filter of TestsPerf: it runs nowhere else.
 [[nodiscard]] bool
 requireTimedTests()
 {

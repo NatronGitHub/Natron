@@ -64,6 +64,10 @@ public:
 
     void appendToScriptEditor(const QString& str);
 
+    // Plain text (a script, Python output or error) as the HTML that appendToScriptEditor() shows as written: escaped,
+    // with its spaces, tabs and line breaks, and long lines wrapped at their spaces
+    static QString plainTextToHtml(const QString& text);
+
     void printAutoDeclaredVariable(const QString& str);
 
     void reloadHighlighter();

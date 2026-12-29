@@ -19,16 +19,16 @@
 # a package (not a .txt file or the failures zip), NAME-commit.txt is uploaded too: the Natron
 # commit (GITHUB_SHA), BUILD_NAME and the URL of this run, one per line. If no FILE is the
 # failures zip, the NAME-tests-failures.zip of an earlier run is deleted, so that all the NAME
-# assets come from the same run. An asset is replaced only once its new file is up (sdk_release.sh
-# replace, next to this script). A missing release is created, with its tag at the head of the
-# default branch (as in sdk_release.sh upload: a tag at GITHUB_SHA can be refused); an existing
-# one keeps its title and notes (maintained by hand). The notes of a new release say where the
-# source code of its packages is (GPL-3.0 section 6(d): "clear directions next to the object
-# code"): the assets Natron-<commit>-* of the release of its sources (-S; source-archive.sh
-# sources-release TAG: sources-TAG, apart: the release has no source archive) and the
-# SourceForge folder of the tag's commit (tools/license/source-archive.sh), the commit that gh
-# api gives (GITHUB_SHA if it can't: a dispatched run, such as macos_arm64.yml's release tests,
-# runs on a branch, whose head GITHUB_SHA is).
+# assets come from the same run. With or without -r, an asset is replaced only once its new file is
+# up (sdk_release.sh replace, next to this script). A missing release is created, with its tag at
+# the head of the default branch (as in sdk_release.sh upload: a tag at GITHUB_SHA can be refused);
+# an existing one keeps its title and notes (maintained by hand). The notes of a new release say
+# where the source code of its packages is (GPL-3.0 section 6(d): "clear directions next to the
+# object code"): the assets Natron-<commit>-* of the release of its sources (-S; source-archive.sh
+# sources-release TAG: sources-TAG, apart: the release has no source archive) and the SourceForge
+# folder of the tag's commit (tools/license/source-archive.sh), the commit that gh api gives
+# (GITHUB_SHA if it can't: a dispatched run, such as macos_arm64.yml's release tests, runs on a
+# branch, whose head GITHUB_SHA is).
 #
 # -S (release tags vX.Y.Z... only): the docs/sources (macOS: Contents/Resources/sources) of a
 # package among the FILEs, all of one commit, whose corresponding source goes to GitHub before
@@ -88,7 +88,8 @@ if [ -z "$build_name" ]; then
             --notes "Natron $tag (pre-release). Source code: SOURCES.txt in each package;$gh_sources $SOURCES_URL/Natron-$commit/" ||
             gh release view "$tag" > /dev/null
     fi
-    gh release upload "$tag" --clobber "$@"
+    # (not --clobber: a failed upload of a package run again would leave its asset missing)
+    "$(dirname "$0")/sdk_release.sh" replace "$tag" "$@"
     exit 0
 fi
 

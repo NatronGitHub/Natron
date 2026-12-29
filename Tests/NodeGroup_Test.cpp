@@ -54,6 +54,7 @@
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/Bezier.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/GroupInput.h"
@@ -61,6 +62,9 @@
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/Project.h"
+#include "Engine/RotoContext.h"
+#include "Engine/RotoDrawableItem.h"
+#include "Engine/RotoLayer.h"
 
 #include "OfxTestPlugin.h"
 #include "TestUtils.h"
@@ -210,8 +214,9 @@ TEST(NodeGroup, ExportedPyPlugLinksToVersionDocumentation)
     QString output;
     group->exportGroupToPython( QString::fromUtf8("fr.inria.test.ExportTest"), QString::fromUtf8("ExportTest"), QString(),
                                 QString(), QString::fromUtf8("Other"), 1, output );
-    const QString docUrl = QString::fromUtf8("# See https://natron.readthedocs.io/en/rb-%1.%2/devel/pyplug-writing.html#pyplugwriting-ext")
-                           .arg(NATRON_VERSION_MAJOR).arg(NATRON_VERSION_MINOR);
+    // the documentation that Natron's Help links (NATRON_DOCUMENTATION_ONLINE: 2.7 uses 2.6's)
+    const QString docUrl = QString::fromUtf8("# See " NATRON_DOCUMENTATION_ONLINE "/devel/pyplug-writing.html#pyplugwriting-ext");
+    EXPECT_TRUE( docUrl.contains( QString::fromUtf8("https://natron.readthedocs.io/en/rb-") ) ) << docUrl.toStdString();
     EXPECT_TRUE( output.contains(docUrl) ) << output.left(600).toStdString();
     EXPECT_FALSE( output.contains( QString::fromUtf8("/en/master/") ) );
     EXPECT_TRUE( output.contains( QString::fromUtf8("named ExportTestExt.py") ) );
@@ -1127,4 +1132,63 @@ TEST(NodeGroup, NestedGroupsMetadataRefreshedAfterAnEdit)
 
     ASSERT_TRUE( setGeneratorFrameRate(generator, otherFps) );
     EXPECT_EQ( "", staleNodes(nodes, otherFps) ) << "after the change of the frame rate of the generator";
+}
+
+// #3156: a PyPlug made of a group with a Roto node writes the expressions of its shapes, also those of a shape in a
+// deactivated layer, and not the copy that the node's parameter shows of the expression of a selected shape. It
+// doesn't write the selection, which only a Python project keeps (#2455).
+TEST(NodeGroup, ExportedPyPlugWritesTheExpressionsOfRotoShapes)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, app->getProject(), kNoInitialNodes);
+    ASSERT_TRUE( bool(groupNode) );
+    NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+    ASSERT_TRUE( bool(group) );
+    NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO, group);
+    ASSERT_TRUE( roto && roto->getRotoContext() );
+    RotoContextPtr context = roto->getRotoContext();
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    BezierPtr shape = context->makeBezier(10., 10., "Bezier", 0., false);
+    RotoLayerPtr layer = context->addLayer();
+    ASSERT_TRUE(shape && layer);
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    context->select(layer, RotoItem::eSelectionReasonOther);
+    BezierPtr hidden = context->makeBezier(10., 10., "Bezier", 0., false);
+    ASSERT_TRUE(hidden);
+    ASSERT_EQ( layer, hidden->getParentLayer() );
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    shape->getOpacityKnob()->setExpression(0, "0.25 + 0 * 7", false, true);
+    hidden->getOpacityKnob()->setExpression(0, "0.45", false, true);
+    layer->setGloballyActivated(false, true);
+    context->select(shape, RotoItem::eSelectionReasonOther);
+    ASSERT_EQ( "0.25 + 0 * 7", roto->getKnobByName("opacity")->getExpression(0) ) << "the node shows the shape's";
+
+    QString output;
+    group->exportGroupToPython( QString::fromUtf8("fr.inria.test.RotoExpressions"), QString::fromUtf8("RotoExpressions"), QString(),
+                                QString(), QString::fromUtf8("Other"), 1, output );
+    const std::string text = output.toStdString();
+    const auto count = [&text](const std::string & what) {
+        int n = 0;
+        for (std::size_t i = text.find(what); i != std::string::npos; i = text.find(what, i + 1)) {
+            ++n;
+        }
+
+        return n;
+    };
+    EXPECT_EQ( 1, count("getItemByName(\"" + shape->getScriptName() + "\").getParam(\"opacity\")") ) << text;
+    EXPECT_EQ( 1, count("param.setExpression(\"0.25 + 0 * 7\", False, 0)") ) << "the shape's, not the node's copy: " << text;
+    EXPECT_EQ( 1, count("getItemByName(\"" + hidden->getScriptName() + "\").getParam(\"opacity\")") ) << text;
+    EXPECT_EQ( 1, count("param.setExpression(\"0.45\", False, 0)") ) << "the deactivated layer: " << text;
+    EXPECT_EQ( 0, count("selectItem(") ) << "a PyPlug's nodes are made with nothing selected (#2455): " << text;
+
+    shape.reset();
+    hidden.reset();
+    layer.reset();
+    context.reset();
+    roto.reset();
+    groupNode->destroyNode(true, false);
 }

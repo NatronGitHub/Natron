@@ -1,23 +1,40 @@
 #!/bin/bash
 # Helpers of the Linux SDK workflow (linux_sdk.yml) and of its users (linux_packages.yml, ci.yml):
-# the Rocky Linux 9 SDK image of one architecture (x86_64 or aarch64), built by
+# the Rocky Linux 9 SDK image of one architecture (x86_64 or aarch64) and one flavour
+# (SDK_FLAVOUR: qt5, Qt 5.15, PySide2 and Python 3.11, the SDK of RB-2.6's packages; qt6, Qt 6.12,
+# PySide6 and Python 3.13, for RB-2.7's Qt 6 packages; default: the flavour of the branch,
+# natron_sdk_flavour), built by
 # tools/docker/natron-sdk-rockylinux in the stages of linux_sdk_stage.yml, only by linux_sdk.yml.
 # The packages build in the image that tools/sdk-pins.txt pins, by its digest, and never build or
-# update it. The SDK of ARCH is natron-sdk-linux-ARCH-<key>-<YYYYMMDD>-<run> (its definition key,
-# linux_sdk_hash.sh, and the UTC date and the run of linux_sdk.yml that pinned it): the image
-# ghcr.io/<owner>/natron-sdk-rockylinux9:<key>-<YYYYMMDD>-<run>-<docker arch>, a tag that is
+# update it. The SDK of ARCH is natron-sdk-linux-ARCH-<key>-<YYYYMMDD>-<run> (qt6:
+# natron-sdk-linux-qt6-ARCH-..., so that a consumer that takes the newest natron-sdk-linux-ARCH-
+# never gets a Qt 6 SDK; its definition key, linux_sdk_hash.sh, and the UTC date and the run of
+# linux_sdk.yml that pinned it): the image
+# ghcr.io/<owner>/natron-sdk-rockylinux9:[qt6-]<key>-<YYYYMMDD>-<run>-<docker arch>, a tag that is
 # never moved, of the digest that the pin records; and, once pinned on RB-2.6, its archive (the
 # image's SDK_HOME) <id>.tar.zst on the linux-sdk release.
 #
-#   linux_sdk.sh key [COMMIT]     print the definition key of the SDK at COMMIT (linux_sdk_hash.sh)
+#   linux_sdk.sh key [COMMIT]     print the definition key of the SDK of the flavour at COMMIT
+#                                 (linux_sdk_hash.sh)
+#   linux_sdk.sh image-key        print the key of the image tags of this commit's SDK:
+#                                 <key> (qt5) or qt6-<key>
+#   linux_sdk.sh flavour          print the flavour (SDK_FLAVOUR, default the branch's:
+#                                 natron_sdk_flavour of tools/jenkins/release-ref.sh, of
+#                                 SDK_BRANCH or of natron_sdk_branch below)
+#   linux_sdk.sh platform ARCH    print the platform field of its pin lines, linux-ARCH (qt5) or
+#                                 linux-qt6-ARCH
+#   linux_sdk.sh prefix ARCH      print the start of its SDK ids, natron-sdk-<platform>-
 #   linux_sdk.sh branch           print the branch whose lines of tools/sdk-pins.txt this build
 #                                 uses (SDK_BRANCH, else natron_sdk_branch of
 #                                 tools/jenkins/release-ref.sh: of the base branch of a pull
-#                                 request, of the branch or tag of a run, else of Global/Macros.h)
+#                                 request, of the branch or tag of a run, else of Global/Macros.h;
+#                                 for a flavour that is not that branch's, the flavour's: qt5
+#                                 RB-2.6, qt6 RB-2.7)
 #   linux_sdk.sh pin ARCH [any]   print "ID DIGEST" of the SDK of ARCH that the line
-#                                 "<branch> linux-ARCH <id> <digest>" of tools/sdk-pins.txt pins
+#                                 "<branch> <platform> <id> <digest>" of tools/sdk-pins.txt pins
 #                                 (DIGEST: the 64 hex digits of the sha256 digest of its image;
-#                                 the lines of the other branches are ignored); fail if there is
+#                                 the lines of the other branches and flavours are ignored);
+#                                 fail if there is
 #                                 none or more than one, or if it is stale (unless any: the
 #                                 publish job, which archives the pinned SDK whatever the key of
 #                                 the commit)
@@ -27,10 +44,11 @@
 #                                 natron-sdk-rockylinux9; owner: GITHUB_REPOSITORY_OWNER, else
 #                                 NatronGitHub)
 #   linux_sdk.sh tag ARCH ID      print the tag of the image of the SDK ID that is never moved
-#                                 (<key>-<YYYYMMDD>-<run>-<docker arch>)
+#                                 ([qt6-]<key>-<YYYYMMDD>-<run>-<docker arch>)
 #   linux_sdk.sh docker-arch ARCH print the docker architecture of ARCH (amd64, arm64)
 #   linux_sdk.sh delete-stages [-x] [-d DAYS] [-n MAX] [KEY]
-#                                 list the stage images (:<key>-<docker arch>-stage<N>) in the
+#                                 list the stage images (:<key>-<docker arch>-stage<N>, KEY and
+#                                 <key> being image keys: image-key, qt6-<key> for qt6) in the
 #                                 registry: the package versions whose tags are all stage tags, of
 #                                 KEY, or last pushed DAYS days ago or more (with neither: every
 #                                 stage), with the untagged platform and attestation manifests of
@@ -49,9 +67,27 @@
 #                                 delete:packages for -x), or a GITHUB_TOKEN with packages: write
 #                                 and actions: read whose repository has the Admin role in the
 #                                 package's Manage Actions access. linux_sdk_prune.yml runs it.
+#   linux_sdk.sh delete-unsourced [-x] [-n MAX] [-k DIGEST]...
+#                                 the same, for the SDK images built before they had the
+#                                 directions to their source: the package versions whose tags are
+#                                 all SDK image tags (<key>, [qt6-]<key>[-<YYYYMMDD>-<run>]-<docker
+#                                 arch>) and whose image (the first one that an index lists for a
+#                                 platform) has no label org.natrongithub.sdk.sources, except the
+#                                 DIGESTs (the sha256:<hex> digests that tools/sdk-pins.txt pins,
+#                                 of every branch and release tag) and the indexes that list one;
+#                                 dry run without -x, and -x refuses to run without -k (the pins:
+#                                 sdk-source-mirror.rst gives the commands that list them).
+#                                 :latest and every version with another tag (a stage, the layer
+#                                 cache) is kept, as is what a kept version lists. A version whose
+#                                 image or config can't be read, or whose manifest lists no image
+#                                 for a platform and has no config, stops it: nothing deleted.
+# Without SDK_FLAVOUR, every command but docker-arch and image takes the flavour of the branch from
+# tools/jenkins/release-ref.sh (and, without SDK_BRANCH, Global/Macros.h); a sparse checkout without
+# release-ref.sh (the plug-in repositories' jobs, which build with the qt5 SDKs) takes qt5, and sets
+# SDK_BRANCH. Those commands (but in such a sparse checkout), and branch, pin and check, also need
+# sdk_pins.sh next to this script (the pin lines and the branch, shared with macos_sdk.sh).
 set -euo pipefail
 
-PREFIX=natron-sdk-linux-
 here=$(cd "$(dirname "$0")" && pwd)
 doc="https://natron.readthedocs.io/en/rb-2.6/maintainers/github-builds.html#the-sdk-image"
 
@@ -59,58 +95,67 @@ arch_ok() {
     case $1 in x86_64|aarch64) ;; *) echo "linux_sdk.sh: ARCH is x86_64 or aarch64, not $1" >&2; exit 2 ;; esac
 }
 docker_arch() { case $1 in x86_64) echo amd64 ;; aarch64) echo arm64 ;; esac; }
-branch() {
-    if [ -n "${SDK_BRANCH:-}" ]; then
-        [[ $SDK_BRANCH =~ ^RB-[0-9]+\.[0-9]+$ ]] || { echo "::error::linux_sdk.sh: SDK_BRANCH is a release branch, RB-X.Y, not $SDK_BRANCH" >&2; exit 2; }
-        echo "$SDK_BRANCH"; return
+# the pins, the branch and the default flavour (sdk_pins.sh, shared with macos_sdk.sh), loaded by
+# the commands that use them
+PINS_TOOL=linux_sdk.sh
+PINS_ROOT=$(cd "$here/../.." && pwd)
+pins() {
+    if ! declare -F sdk_pin > /dev/null; then
+        [ -f "$here/sdk_pins.sh" ] ||
+            { echo "::error::linux_sdk.sh: $here/sdk_pins.sh is missing (a sparse checkout lists it next to linux_sdk.sh)" >&2; exit 1; }
+        # shellcheck source=sdk_pins.sh
+        . "$here/sdk_pins.sh"
     fi
-    # (only here: the jobs that check out this script alone and don't read the pins need neither)
-    # shellcheck source=../../tools/jenkins/release-ref.sh disable=SC1091
-    . "$here/../../tools/jenkins/release-ref.sh"
-    natron_sdk_branch "${GITHUB_BASE_REF:-${GITHUB_REF_NAME:-}}" "$here/../.." ||
-        { echo "::error::linux_sdk.sh: no branch for the SDK pins (not a release branch or tag, and no version in Global/Macros.h): set SDK_BRANCH" >&2; exit 1; }
+    "$@"
 }
+
+# the flavour: qt5 (the only one before 2026-12-17, whose ids, tags and pin lines keep their
+# names) or qt6, whose suffix goes after "linux" in the platform field and the ids. Without
+# SDK_FLAVOUR, the flavour of the branch (sdk_tree_flavour), so that the workflows that use the
+# pinned SDK are the same files on every branch; the commands that don't depend on it take qt5
+# then, and need neither release-ref.sh nor sdk_pins.sh. So does every command in a checkout
+# without release-ref.sh (the plug-in repositories' sparse checkouts); those that run pin, check
+# or branch list sdk_pins.sh.
+FLAVOUR=${SDK_FLAVOUR:-}
+if [ -z "$FLAVOUR" ]; then
+    case ${1:-} in
+        docker-arch|image) FLAVOUR=qt5 ;;
+        *) if [ -f "$PINS_ROOT/tools/jenkins/release-ref.sh" ]; then pins sdk_tree_flavour; else FLAVOUR=qt5; fi ;;
+    esac
+fi
+case $FLAVOUR in
+    qt5) FTAG='' ;;
+    qt6) FTAG=-qt6 ;;
+    *) echo "::error::linux_sdk.sh: SDK_FLAVOUR is qt5 or qt6, not $FLAVOUR" >&2; exit 2 ;;
+esac
+export SDK_FLAVOUR=$FLAVOUR
+PREFIX=natron-sdk-linux$FTAG-
 
 cmd=${1:-}; shift || true
 case $cmd in
 key)
     exec "$here/linux_sdk_hash.sh" "$@"
     ;;
+image-key)
+    echo "${FTAG#-}${FTAG:+-}$("$here/linux_sdk_hash.sh")"
+    ;;
+flavour)
+    echo "$FLAVOUR"
+    ;;
+platform|prefix)
+    arch=${1:-}; arch_ok "$arch"
+    if [ "$cmd" = platform ]; then echo "linux$FTAG-$arch"; else echo "$PREFIX$arch-"; fi
+    ;;
 branch)
-    branch
+    pins sdk_branch
     ;;
 pin|check)
     arch=${1:-}; arch_ok "$arch"
-    if [ "$cmd" = pin ]; then
-        # (SDK_PINS: another pin file, for linux_sdk_test.sh)
-        any=${2:-}
-        [ -z "$any" ] || [ "$any" = any ] || { echo "linux_sdk.sh pin: the second argument is any, not $any" >&2; exit 2; }
-        b=$(branch)
-        line=$(awk -v b="$b" -v p="linux-$arch" '$1 == b && $2 == p {print $3, $4}' "${SDK_PINS:-$here/../../tools/sdk-pins.txt}")
-        if [ "$(grep -c . <<< "$line")" -gt 1 ]; then
-            echo "::error::tools/sdk-pins.txt has more than one $b linux-$arch line: keep one ($doc)" >&2
-            exit 1
-        fi
-        read -r id digest <<< "$line"
-        if [ -z "${id:-}" ]; then
-            echo "::error::tools/sdk-pins.txt pins no Linux $arch SDK for $b (a line \"$b linux-$arch <SDK id> <image digest>\"): run linux_sdk.yml on this branch and commit the line it prints (the lines of a branch newer than RB-2.6: in a pull request on RB-2.6, $doc)" >&2
-            exit 1
-        fi
-        [[ ${digest:-} =~ ^[0-9a-f]{64}$ ]] ||
-            { echo "::error::the $b linux-$arch line of tools/sdk-pins.txt has no image digest (64 hex digits, without sha256:): ${digest:-none} ($doc)" >&2; exit 1; }
-        what=pinned
-    else
-        id=${2:-} digest='' what=given
-    fi
-    [[ $id =~ ^$PREFIX$arch-([0-9a-f]{16})-[0-9]{8}-[0-9]+$ ]] ||
-        { echo "::error::$id is not a Linux $arch SDK id ($PREFIX$arch-<key>-<YYYYMMDD>-<run>)" >&2; exit 1; }
-    sdk_key=${BASH_REMATCH[1]}
-    key=$("$here/linux_sdk_hash.sh")
-    if [ "$sdk_key" != "$key" ] && [ "${any:-}" != any ]; then
-        echo "::error::the $what Linux $arch SDK $id is stale: it was built from the SDK definition $sdk_key, and this commit's is $key (tools/docker/natron-sdk-rockylinux, build-Linux-sdk.sh, ... changed). Run linux_sdk.yml on this branch and commit the line it prints in tools/sdk-pins.txt ($doc)" >&2
-        exit 1
-    fi
-    if [ "$cmd" = pin ]; then echo "$id $digest"; fi
+    PINS_OS=Linux PINS_SUM="image digest" PINS_SUM_DESC="image digest (64 hex digits, without sha256:)"
+    PINS_DOC=$doc PINS_WORKFLOW=linux_sdk.yml PINS_FIRST='' PINS_MODE=''
+    PINS_CHANGED="tools/docker/natron-sdk-rockylinux, build-Linux-sdk.sh, ..."
+    sdk_key() { "$here/linux_sdk_hash.sh"; }
+    pins sdk_pin "$cmd" "linux$FTAG-$arch" "$PREFIX$arch-" "${2:-}"
     ;;
 image)
     owner=$(echo "${GITHUB_REPOSITORY_OWNER:-NatronGitHub}" | tr '[:upper:]' '[:lower:]')
@@ -123,18 +168,21 @@ tag)
     arch=${1:-}; arch_ok "$arch"
     id=${2:-}
     [[ $id =~ ^$PREFIX$arch-([0-9a-f]{16}-[0-9]{8}-[0-9]+)$ ]] ||
-        { echo "linux_sdk.sh tag: $id is not a Linux $arch SDK id" >&2; exit 2; }
-    echo "${BASH_REMATCH[1]}-$(docker_arch "$arch")"
+        { echo "linux_sdk.sh tag: $id is not a Linux $arch${FTAG:+ qt6} SDK id" >&2; exit 2; }
+    echo "${FTAG#-}${FTAG:+-}${BASH_REMATCH[1]}-$(docker_arch "$arch")"
     ;;
 docker-arch)
     arch=${1:-}; arch_ok "$arch"
     docker_arch "$arch"
     ;;
-delete-stages)
-    run=false days='' max=''
-    while getopts xd:n: opt; do
+delete-stages|delete-unsourced)
+    run=false days='' max='' pinned=' '
+    while getopts xd:n:k: opt; do
         case $opt in
         x) run=true ;;
+        k) [ "$cmd" = delete-unsourced ] && [[ $OPTARG =~ ^sha256:[0-9a-f]{64}$ ]] ||
+                { echo "linux_sdk.sh $cmd: -k is a digest (sha256:<64 hex digits>) of delete-unsourced, not $OPTARG" >&2; exit 2; }
+            pinned+="$OPTARG " ;;
         d) [[ $OPTARG =~ ^[0-9]+$ ]] || { echo "linux_sdk.sh delete-stages: DAYS is a number of days, not $OPTARG" >&2; exit 2; }
             days=$OPTARG ;;
         n) [[ $OPTARG =~ ^[1-9][0-9]*$ ]] || { echo "linux_sdk.sh delete-stages: MAX is a number of versions, not $OPTARG" >&2; exit 2; }
@@ -144,15 +192,22 @@ delete-stages)
     done
     shift $((OPTIND - 1))
     key=''
+    if [ "$cmd" = delete-unsourced ] && { [ $# -gt 0 ] || [ -n "$days" ]; }; then
+        echo "linux_sdk.sh delete-unsourced: no KEY and no -d (every SDK image without the label is deleted)" >&2; exit 2
+    fi
+    if [ "$cmd" = delete-unsourced ] && [ "$run" = true ] && [ "$pinned" = ' ' ]; then
+        echo "linux_sdk.sh delete-unsourced: -x deletes only with the pinned digests as -k (none given): nothing deleted" >&2; exit 2
+    fi
     if [ $# -gt 0 ]; then
-        [[ $1 =~ ^[0-9a-f]{16}$ ]] || { echo "linux_sdk.sh delete-stages: KEY is 16 hex digits, not $1" >&2; exit 2; }
+        [[ $1 =~ ^(qt6-)?[0-9a-f]{16}$ ]] || { echo "linux_sdk.sh delete-stages: KEY is an image key (16 hex digits, after qt6- for qt6), not $1" >&2; exit 2; }
         key=$1
     fi
     # (neither KEY nor -d: every stage, whatever its age)
-    [ -n "$key" ] || [ -n "$days" ] || days=0
+    [ -n "$key" ] || [ -n "$days" ] || [ "$cmd" = delete-unsourced ] || days=0
     # (STAGES_NOW: the time, in seconds since 1970, for linux_sdk_test.sh)
     cutoff=$(( ${STAGES_NOW:-$(date +%s)} - ${days:-0} * 86400 ))
-    any_stage='^[0-9a-f]{16}-(amd64|arm64)-stage[0-9]+$'
+    any_stage='^(qt6-)?[0-9a-f]{16}-(amd64|arm64)-stage[0-9]+$'
+    any_sdk='^(qt6-)?[0-9a-f]{16}((-[0-9]{8}-[0-9]+)?-(amd64|arm64))?$'
     key_stage="^$key-(amd64|arm64)-stage[0-9]+\$"
     owner=${GITHUB_REPOSITORY_OWNER:-NatronGitHub}
     gh_repo=${GITHUB_REPOSITORY:-$owner/Natron}
@@ -178,16 +233,31 @@ delete-stages)
     }
     # (first before the reads, which take a while; again just before the deletions)
     [ "$run" != true ] || busy
-    # (the manifests: an anonymous pull token, the package being public)
-    if ! token=$(curl -fsS "https://ghcr.io/token?scope=repository:$repo:pull" < /dev/null | jq -er .token) || [ -z "$token" ]; then
+    # (the manifests: an anonymous pull token, the package being public; --retry: also on HTTP 429 and 5xx)
+    if ! token=$(curl -fsS --retry 5 --retry-delay 10 "https://ghcr.io/token?scope=repository:$repo:pull" < /dev/null | jq -er .token) || [ -z "$token" ]; then
         echo "::error::no registry token for ghcr.io/$repo: nothing deleted (an index can't be deleted without its children)" >&2
         exit 1
     fi
     accept="application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json"
     # children DIGEST: "<digest> <media type>" of each manifest that DIGEST lists (none: an image)
     children() {
-        curl -fsS -H "Authorization: Bearer $token" -H "Accept: $accept" \
+        curl -fsS --retry 5 --retry-delay 10 -H "Authorization: Bearer $token" -H "Accept: $accept" \
             "https://ghcr.io/v2/$repo/manifests/$1" < /dev/null | jq -r '.manifests[]? | "\(.digest) \(.mediaType)"'
+    }
+    # sources_label DIGEST: the label org.natrongithub.sdk.sources of the image DIGEST, or of the
+    # first image for a platform that the index DIGEST lists (not an attestation, unknown/unknown)
+    sources_label() {
+        local m d
+        m=$(curl -fsS --retry 5 --retry-delay 10 -H "Authorization: Bearer $token" -H "Accept: $accept" \
+            "https://ghcr.io/v2/$repo/manifests/$1" < /dev/null) || return 1
+        d=$(jq -r '[.manifests[]? | select(.platform.os != "unknown")][0].digest // empty' <<< "$m")
+        if [ -n "$d" ]; then sources_label "$d"; return; fi
+        d=$(jq -r '.config.digest // empty' <<< "$m")
+        # (neither an image for a platform nor a config: a manifest of another kind, which can't
+        # say that the label is missing)
+        [ -n "$d" ] || return 1
+        curl -fsSL --retry 5 --retry-delay 10 -H "Authorization: Bearer $token" "https://ghcr.io/v2/$repo/blobs/$d" < /dev/null |
+            jq -r '.config.Labels["org.natrongithub.sdk.sources"] // empty'
     }
     # progress, on stderr (stdout is unchanged): a counter of the versions done (their manifest
     # read, or not needed), in place on a terminal, else a line every 25 and at the end
@@ -212,6 +282,24 @@ delete-stages)
     while IFS=$'\t' read -r vid digest updated tags; do
         [ -n "$tags" ] || continue
         t=$(tr ',' '\n' <<< "$tags")
+        if [ "$cmd" = delete-unsourced ]; then
+            grep -Evq "$any_sdk" <<< "$t" && continue
+            c=$(children "$digest") || { mid_count; echo "::error::cannot read the manifest of $tags ($digest): nothing deleted" >&2; exit 1; }
+            why=''
+            for d in $digest $(awk '{print $1}' <<< "$c"); do [[ $pinned != *" $d "* ]] || why=pinned; done
+            if [ -z "$why" ]; then
+                l=$(sources_label "$digest") || { mid_count; echo "::error::cannot read the image of $tags ($digest): nothing deleted" >&2; exit 1; }
+                [ -z "$l" ] || why="has the label org.natrongithub.sdk.sources"
+            fi
+            if [ -n "$why" ]; then
+                kept+="kept $vid $digest $tags ($why)"$'\n'
+                continue
+            fi
+            sel+="$vid $digest $tags $(awk '{print $1}' <<< "$c" | tr '\n' ' ')"$'\n'
+            images+="$(awk '$2 !~ /index|list/ {print $1}' <<< "$c" | tr '\n' ' ')"
+            progress
+            continue
+        fi
         grep -Evq "$any_stage" <<< "$t" && continue
         if [ -n "$key" ] && ! grep -Evq "$key_stage" <<< "$t"; then
             :
@@ -306,7 +394,7 @@ delete-stages)
         del "$vid $digest $tags"
     done <<< "$sel"
     if [ "$i" -lt "$total" ]; then
-        echo "::notice::stopped at $max package versions (-n): $((total - i)) stage images left for the next prune"
+        echo "::notice::stopped at $max package versions (-n): $((total - i)) $([ "$cmd" = delete-stages ] && echo stage || echo SDK) images left for the next prune"
     fi
     echo "$n package versions$([ "$run" = true ] || echo " (dry run: -x deletes them)"), $((total - i)) left for the next prune"
     ;;

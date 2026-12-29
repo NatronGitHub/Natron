@@ -1,0 +1,30 @@
+--- Portfile.orig	2026-12-27 18:27:38
++++ Portfile	2026-12-28 22:04:11
+@@ -6,7 +6,12 @@
+ PortGroup           openssl 1.0
+ 
+ github.setup        zlib-ng minizip-ng 4.2.2
+-revision            0
++revision            2
++
++# Natron: OpenSSL 4, as the overlay's openssl shim (OpenColorIO links minizip-ng, which the DMG
++# bundles). Drop this port when upstream's default OpenSSL branch is 4.
++openssl.branch      4
++
+ checksums           rmd160  41561c2aa39a12ca68e088c305e2f1251fef0654 \
+                     sha256  71af7b9799856d8b03619df3949e9c1be9703f8de0795af71399ba283cb27aac \
+                     size    611941
+@@ -29,8 +34,11 @@
+                     port:xz \
+                     port:zstd
+ 
+-# see https://lists.macports.org/pipermail/macports-dev/2023-May/045008.html
+-depends_run-append  port:zstdConfig.cmake
++# Natron: no zstdConfig.cmake (upstream: a run dependency,
++# https://lists.macports.org/pipermail/macports-dev/2023-May/045008.html): the qt6 ports can't be
++# built while it is active (conflicts_build, https://trac.macports.org/ticket/72923). minizip-ng's
++# CMake package doesn't load zstd's (4.2.2's minizip-ng-config.cmake has no find_dependency): it
++# names zstd's target only in IMPORTED_LINK_DEPENDENT_LIBRARIES, which macOS links don't use.
+ 
+ configure.args      -DBUILD_SHARED_LIBS=ON \
+                     -DMZ_BUILD_TEST=OFF \

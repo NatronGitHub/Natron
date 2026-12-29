@@ -886,17 +886,6 @@ OfxClipInstance::getInputImageInternal(const OfxTime time,
     assert(retImage);
 
     ClipDataTLSPtr tls = _imp->tlsData->getTLSData();
-    RenderActionDataPtr renderData;
-
-    //If components param is not set (i.e: the plug-in uses regular clipGetImage call) then figure out the plane from the TLS set in OfxEffectInstance::render
-    //otherwise use the param sent by the plug-in call of clipGetImagePlane
-    if (tls) {
-        if ( !tls->renderData.empty() ) {
-            renderData = tls->renderData.back();
-            assert(renderData);
-        }
-    }
-
 
     EffectInstancePtr effect = getEffectHolder();
     assert(effect);
@@ -980,9 +969,10 @@ OfxClipInstance::getInputImageInternal(const OfxTime time,
 #ifdef DEBUG
     if ( !tls || tls->view.empty() ) {
         if ( QThread::currentThread() != qApp->thread() ) {
-            qDebug() << effect->getNode()->getScriptName_mt_safe().c_str() << " is trying to call clipGetImage on a thread "
-                "not controlled by Natron (a thread of its own, not one of the multi-thread suite).\n If you're a developer of that plug-in, please "
-                "fix it. Natron is now going to try to recover from that mistake but doing so can yield unpredictable results.";
+            qDebug() << effect->getNode()->getScriptName_mt_safe().c_str()
+                     << " is trying to call clipGetImage on a thread not controlled by Natron (a thread of its own, not "
+               "one of the multi-thread suite).\n If you're a developer of that plug-in, please fix it. Natron is "
+               "now going to try to recover from that mistake but doing so can yield unpredictable results.";
         }
     }
 #endif
@@ -1086,13 +1076,7 @@ OfxClipInstance::getInputImageInternal(const OfxTime time,
     // the earlier frames, with its source images. An earlier frame may have to render other pixels of one of them (a
     // cached image of a node upstream that both frames use, e.g. one that a Transform passes through, #248), or to grow
     // it: the image is only pinned (Image::BufferPin), which no render waits for (#2556), so no copy is needed.
-    OfxImage* ofxImage = new OfxImage(renderData, image, OfxImageCommon::eAccessRead, renderWindow, transform, transformEdges, components, nComps,
-                                      par);
-    *retImage = ofxImage;
-    OfxImageCommon* retCommon = ofxImage;
-    if (renderData) {
-        renderData->imagesBeingRendered.push_back(retCommon);
-    }
+    *retImage = new OfxImage(image, OfxImageCommon::eAccessRead, renderWindow, transform, transformEdges, components, nComps, par);
 
     return true;
 } // OfxClipInstance::getInputImageInternal
@@ -1206,13 +1190,7 @@ OfxClipInstance::getOutputImageInternal(const std::string* ofxPlane,
 
     //The output clip doesn't have any transform matrix
     double par = getAspectRatio();
-    OfxImage* ret =  new OfxImage(renderData, outputImage, OfxImageCommon::eAccessWrite, renderWindow, Transform::Matrix3x3Ptr(), 0, ofxComponents, nComps, par);
-    *retImage = ret;
-    OfxImageCommon* retCommon = ret;
-
-    if (renderData) {
-        renderData->imagesBeingRendered.push_back(retCommon);
-    }
+    *retImage = new OfxImage(outputImage, OfxImageCommon::eAccessWrite, renderWindow, Transform::Matrix3x3Ptr(), 0, ofxComponents, nComps, par);
 
     return true;
 } // OfxClipInstance::getOutputImageInternal
@@ -1350,17 +1328,14 @@ struct OfxImageCommonPrivate
     OFX::Host::ImageEffect::ImageBase* ofxImageBase;
     ImagePtr natronImage;
     GenericAccessPtr access;
-    OfxClipInstance::RenderActionDataPtr tls;
     std::string components;
     std::unique_ptr<RamBuffer<unsigned char> > localBuffer;
 
     OfxImageCommonPrivate(OFX::Host::ImageEffect::ImageBase* ofxImageBase,
-                          const ImagePtr& image,
-                          const OfxClipInstance::RenderActionDataPtr& tls)
+                          const ImagePtr& image)
         : ofxImageBase(ofxImageBase)
         , natronImage(image)
         , access()
-        , tls(tls)
         , components()
         , localBuffer()
     {
@@ -1396,7 +1371,6 @@ OfxImageCommon::getComponentsString() const
 }
 
 OfxImageCommon::OfxImageCommon(OFX::Host::ImageEffect::ImageBase* ofxImageBase,
-                               const OfxClipInstance::RenderActionDataPtr& renderData,
                                const NATRON_NAMESPACE::ImagePtr& internalImage,
                                AccessEnum accessMode,
                                const RectI& renderWindow,
@@ -1405,7 +1379,7 @@ OfxImageCommon::OfxImageCommon(OFX::Host::ImageEffect::ImageBase* ofxImageBase,
                                const std::string& components,
                                int nComps,
                                double par)
-    : _imp( new OfxImageCommonPrivate(ofxImageBase, internalImage, renderData) )
+    : _imp( new OfxImageCommonPrivate(ofxImageBase, internalImage) )
 {
     const bool isSrcImage = accessMode != eAccessWrite;
     _imp->components = components;
@@ -1483,7 +1457,7 @@ OfxImageCommon::OfxImageCommon(OFX::Host::ImageEffect::ImageBase* ofxImageBase,
 
         // row bytes
         ofxImageBase->setIntProperty(kOfxImagePropRowBytes, srcRowSize);
-        
+
         const NATRON_NAMESPACE::Image::BufferPinPtr& access = pin;
 
         unsigned char* ptr = access->pixelAt( pluginsSeenBounds.left(), pluginsSeenBounds.bottom() );
@@ -1527,7 +1501,25 @@ OfxImageCommon::OfxImageCommon(OFX::Host::ImageEffect::ImageBase* ofxImageBase,
     // kOfxImageFieldUpper mean "the image is fielded and contains a single field". The clip's
     // kOfxImageClipPropFieldOrder still gives the fielding of the material.
     ofxImageBase->setStringProperty(kOfxImagePropField, kOfxImageFieldNone);
-    ofxImageBase->setStringProperty( kOfxImagePropUniqueIdentifier, QString::number(internalImage->getHashKey(), 16).toStdString() );
+    // "allows a plug-in to differentiate between images ... If ... the image has changed in some way then the plugin can
+    // detect this via an identifier change" (ofxImageEffect.h, kOfxImagePropUniqueIdentifier). The hash of the image's
+    // cache key (node, time, view, ...) is shared by the images that the cache keeps under the same key: the mipmap
+    // levels, the planes, the components, the depths and the premultiplications of one render. They differ in these.
+    {
+        const ImagePlaneDesc& plane = internalImage->getComponents();
+        std::string id = QString::number(internalImage->getHashKey(), 16).toStdString();
+        id += '.';
+        id += QString::number(mipmapLevel).toStdString();
+        id += '.';
+        id += plane.getPlaneID();
+        id += '.';
+        id += plane.getChannelsLabel();
+        id += '.';
+        id += OfxClipInstance::natronsDepthToOfxDepth( internalImage->getBitDepth() );
+        id += '.';
+        id += OfxClipInstance::natronsPremultToOfxPremult( internalImage->getPremultiplication() );
+        ofxImageBase->setStringProperty(kOfxImagePropUniqueIdentifier, id);
+    }
     ofxImageBase->setDoubleProperty( kOfxImagePropPixelAspectRatio, par );
 
     //Attach the transform matrix if any
@@ -1567,14 +1559,11 @@ OfxImageCommon::OfxImageCommon(OFX::Host::ImageEffect::ImageBase* ofxImageBase,
     }
 }
 
+// The image touches no render or thread state here: HostSupport may release it on another thread than the one that
+// fetched it (a GPU session keeps a source image until the device has read it, and releases it on the thread that
+// waits for that), so the destructor only releases the access and the pixels that it holds.
 OfxImageCommon::~OfxImageCommon()
 {
-    if (_imp->tls) {
-        std::list<OfxImageCommon*>::iterator found = std::find(_imp->tls->imagesBeingRendered.begin(), _imp->tls->imagesBeingRendered.end(), this);
-        if ( found != _imp->tls->imagesBeingRendered.end() ) {
-            _imp->tls->imagesBeingRendered.erase(found);
-        }
-    }
 }
 
 int
@@ -1596,9 +1585,9 @@ OfxClipInstance::getEffectHolder() const
         return effect;
     }
     if ( effect->isReader() ) {
-        NodePtr ioContainer = effect->getNode()->getIOContainer();
+        EffectInstancePtr ioContainer = effect->getNode()->getIOContainerEffect();
         if (ioContainer) {
-            return ioContainer->getEffectInstance();
+            return ioContainer;
         }
     }
 

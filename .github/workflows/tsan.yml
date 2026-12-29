@@ -27,7 +27,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  OCIO_CONFIG_VERSION: 2.6_r2
   # The suites left out of the run of the whole Tests binary, each with its reason; the rest of
   # Tests runs, so that a new test is covered:
   # - DeepGraphRender.VeryDeep*: too slow under ThreadSanitizer (VeryDeepChain takes more than five
@@ -41,8 +40,8 @@ env:
   #   software OpenGL and PoCL's CPU OpenCL, and on the tests' fake CUDA driver, as the
   #   TestsOpenGLSoftware, TestsOpenCLCPU and TestsCUDAFake tests of ci.yml do (Tests/CMakeLists.txt:
   #   keep the filters and the environment the same; tsan_filters_test.sh, in ci.yml, checks the filters;
-  #   the drawing of overlays, OfxDrawSuite, is one of them, and VeryDeepChainOfDisabledNodes, which
-  #   TestsOpenGLSoftware runs for its OpenGL part, stays out with TSAN_EXCLUDED);
+  #   the drawing of overlays, OfxDrawSuite, is one of them, and VeryDeepChainOfDisabledNodesNeedingOpenGL, which
+  #   TestsOpenGLSoftware runs, stays out with TSAN_EXCLUDED, as every VeryDeep* test);
   # - TSAN_PATH_SUITES: NatronPath, which changes the search path of the whole process, runs alone with
   #   NATRON_TESTS_SESSION_PATH, as ci.yml's TestsNatronPath.
   # ProjectFileFormat.LargeProject runs in the main run, with the project that ci.yml's weekly run
@@ -52,13 +51,10 @@ env:
   # (NATRON_TESTS_TIMED, ci.yml's TestsPerf), which ThreadSanitizer makes noise.
   TSAN_EXCLUDED: DeepGraphRender.VeryDeep*:DeepGraphRender.RenderTimeIsLinear
   TSAN_GPU_SUITES: >-
-    OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled*:OpenGLRenderers.*:OfxCPURenderSupport.*:OfxDrawSuite.*:DeepGraphRender.VeryDeepChainOfDisabledNodes:OpenCLRender.*:GPURender.*
+    OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled*:OpenGLRenderers.*:OfxCPURenderSupport.*:OfxDrawSuite.*:DeepGraphRender.VeryDeepChainOfDisabledNodesNeedingOpenGL:OpenCLRender.*:GPURender.*
   TSAN_CUDA_SUITES: CUDARender.*:GPURender.NodeKeepsTheCheckboxOfAnApiNotBuilt:OfxCPURenderSupport.*
   TSAN_PATH_SUITES: NatronPath.*
   TSAN_DEEP_SUITES: DeepGraphRender.*
-  # as in ci.yml
-  LARGE_PROJECT_URL: https://raw.githubusercontent.com/NatronGitHub/Natron-Tests/cd2f368f5d61166885d61a488d141500cbe98ba1/Spaceship/Spaceship_Natron_23.ntp
-  LARGE_PROJECT_SHA256: cee07bb8dc8f29d530ad798f228b4b822c1a30d7a6a2e17646b7d3dbf88d3c70
 
 jobs:
   tsan:
@@ -86,9 +82,8 @@ jobs:
 
       - name: Download OpenColorIO-Configs, the plug-ins and the large test project
         run: |
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q -O Spaceship_Natron_23.ntp "$LARGE_PROJECT_URL"
-          echo "$LARGE_PROJECT_SHA256  Spaceship_Natron_23.ntp" | sha256sum -c
-          .github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
+          .github/workflows/download_test_data.sh large-project Spaceship_Natron_23.ntp
+          .github/workflows/download_test_data.sh ocio OpenColorIO-Configs
           .github/workflows/download_test_data.sh plugins linux Plugins
 
       # MemoryFileTest.ReserveFailsWhenTheDiskIsFull's small volume, as in ci.yml
@@ -145,12 +140,10 @@ jobs:
           # still leaves the reports and the summary), in the log $3, through the command that follows (if
           # any); fails if fewer tests ran than it lists. The summary has the peak memory of Tests (its maximum
           # resident set size, from /usr/bin/time), against the runner's memory.
-          # The status is that of the pipeline, except when the command before Tests (xvfb-run) fails after
-          # Tests passed, as /usr/bin/time tells (xvfb-run exits with 1, and no message, when its X server is
-          # gone by the time it cleans up: its EXIT trap, under set -e, fails to kill it). That run doesn't
-          # fail: it gives a warning with the X server's messages (xvfb-run -e "$log.xvfb"). A Tests that
-          # exited with another status, was killed by a signal or went past the deadline keeps the status of
-          # the pipeline. The summary line has both statuses.
+          # The status is that of the pipeline. When the command before Tests (xvfb-run) fails after Tests
+          # passed, as /usr/bin/time tells (xvfb-run exits with 1, and no message, when its X server is gone by
+          # the time it cleans up: its EXIT trap, under set -e, fails to kill it), the error says so and gives
+          # the X server's messages (xvfb-run -e "$log.xvfb"). The summary line has both statuses.
           run() {
             local filter=$1 minutes=$2 log=$3 expected ran rss tests_status wrapper=$4 note='' status=0
             shift 3
@@ -167,9 +160,8 @@ jobs:
             fi
             if [ -n "$wrapper" ] && [ "$status" != 0 ] && [ "$status" != 124 ] && [ "$tests_status" = 0 ] && ! grep -q '^Command ' "$log.time"; then
               note=" ($wrapper exited with status $status after Tests passed)"
-              echo "::warning::$log: Tests passed, but $wrapper exited with status $status; its X server's messages:"
+              echo "::error::$log: Tests passed, but $wrapper exited with status $status; its X server's messages:"
               grep -v 'Could not resolve keysym' "$log.xvfb" 2>/dev/null || true
-              status=0
             fi
             if [[ "$rss" =~ ^[0-9]+$ ]]; then rss="$((rss / 1024)) MB"; else rss=unknown; fi
             echo "$log: exit status $status$([ "$status" = 124 ] && echo ' (past the deadline)')$note, Tests' status ${tests_status:-unknown}, ${ran:-no} test(s) run of $expected, peak memory $rss" >> summary.txt

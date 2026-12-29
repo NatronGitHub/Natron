@@ -109,7 +109,7 @@ public:
      * their serialization, and their GUI data (the entries of the ProjectGui part named after them), which saving the
      * project writes back (see NodeCollectionSerialization::initialize() and Project::saveProjectInternal()). Until
      * the nodes are cleared. It keeps the connected inputs, by label, as a Viewer node saves them (also those of a
-     * file of Natron 1, saved by index). MT-safe.
+     * file of Natron 1, saved by index), and no parameters, which a Viewer node doesn't have. MT-safe.
      **/
     void addViewerWithoutGui(const NodeSerializationPtr& viewer);
     // Once the nodes of the collection are created: the Viewers follow their input nodes, renamed or deleted later
@@ -315,13 +315,18 @@ public:
      **/
     virtual void notifyNodeNameChanged(const NodePtr& /*node*/) {}
 
+    /**
+     * @brief Appends to output the PyPlug script of this collection, as Export as PyPlug writes it. moduleName is the
+     * base name of the file it is written to, which names its Ext file, <moduleName>Ext.py (empty: pluginLabel).
+     **/
     void exportGroupToPython(const QString& pluginID,
                              const QString& pluginLabel,
                              const QString& pluginDescription,
                              const QString& pluginIconPath,
                              const QString& pluginGrouping,
                              int version,
-                             QString& output);
+                             QString& output,
+                             const QString& moduleName = QString());
 
 private:
     /// Quits the processing of the nodes, recursively (groups, Precomp projects). Blocking: waits for it, and forbids

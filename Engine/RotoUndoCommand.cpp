@@ -26,6 +26,7 @@
 #include "RotoUndoCommand.h"
 
 #include <algorithm> // find
+#include <set>
 #include <stdexcept>
 #include <vector>
 
@@ -762,9 +763,13 @@ getDeltaForPoint(const BezierCP& p,
     p.getRightBezierPointAtTime(true, time, ViewIdx(0), &rtan.x, &rtan.y);
     p.getPositionAtTime(true, time, ViewIdx(0), &pos.x, &pos.y);
 
-    pos = Transform::matApply(transform, pos);
-    ltan = Transform::matApply(transform, ltan);
-    rtan = Transform::matApply(transform, rtan);
+    // where the shape is drawn, with the perspective divides (#1943); without an image, the other tangent stays
+    if ( !Transform::mapPoint(transform, &pos) || !Transform::mapPoint(transform, &ltan) || !Transform::mapPoint(transform, &rtan) ) {
+        *otherDiffX = 0.;
+        *otherDiffY = 0.;
+
+        return;
+    }
 
     double dist = isLeft ?  sqrt( (rtan.x - pos.x) * (rtan.x - pos.x) + (rtan.y - pos.y) * (rtan.y - pos.y) )
                   : sqrt( (ltan.x - pos.x) * (ltan.x - pos.x) + (ltan.y - pos.y) * (ltan.y - pos.y) );
@@ -960,8 +965,9 @@ outwardFeatherBarDirection(double time,
     c.z = f.z = 1.;
     cp->getPositionAtTime(true, time, ViewIdx(0), &c.x, &c.y);
     fp->getPositionAtTime(true, time, ViewIdx(0), &f.x, &f.y);
-    c = Transform::matApply(transform, c);
-    f = Transform::matApply(transform, f);
+    if ( !Transform::mapPoint(transform, &c) || !Transform::mapPoint(transform, &f) ) {
+        return false; // no image (#1943)
+    }
     const Point controlPoint = {c.x, c.y};
     const Point featherPoint = {f.x, f.y};
 
@@ -1772,6 +1778,49 @@ MakeRectangleUndoCommand::mergeWith(const UndoCommandPtr &other)
 }
 
 ////////////////////////////////////
+
+RibbonWidthUndoCommand::RibbonWidthUndoCommand(const std::list<Point>& points)
+    : UndoCommand()
+    , _points(points)
+{
+    setText( tr("Ribbon width").toStdString() );
+}
+
+RibbonWidthUndoCommand::~RibbonWidthUndoCommand()
+{
+}
+
+void
+RibbonWidthUndoCommand::set(bool newWidths) const
+{
+    std::set<RotoContextPtr> contexts;
+
+    for (std::list<Point>::const_iterator it = _points.begin(); it != _points.end(); ++it) {
+        if ( it->index >= it->curve->getControlPointsCount() ) {
+            continue; // the shape has fewer points: not the state the command was made for
+        }
+        it->curve->setPointOpenSplineWidth(it->index, newWidths ? it->newWidth : it->oldWidth);
+        RotoContextPtr context = it->curve->getContext();
+        if (context) {
+            contexts.insert(context);
+        }
+    }
+    for (std::set<RotoContextPtr>::const_iterator it = contexts.begin(); it != contexts.end(); ++it) {
+        (*it)->evaluateChange();
+    }
+}
+
+void
+RibbonWidthUndoCommand::undo()
+{
+    set(false);
+}
+
+void
+RibbonWidthUndoCommand::redo()
+{
+    set(true);
+}
 
 ShapeKeyframesUndoCommand::ShapeKeyframesUndoCommand(const RotoContextPtr& context,
                                                      const std::string& text,

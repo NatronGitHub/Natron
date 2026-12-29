@@ -93,10 +93,12 @@ template <typename T>
 class DeleterThread
     : public QThread
 {
+    // protects _entriesQueue (_entriesQueueNotEmptyCond); taken after mustQuitMutex, never before it
     mutable QMutex _entriesQueueMutex;
     std::list<std::shared_ptr<T> >_entriesQueue;
     QWaitCondition _entriesQueueNotEmptyCond;
     CacheAPI* cache;
+    // protects mustQuit (mustQuitCond); taken before _entriesQueueMutex
     QMutex mustQuitMutex;
     QWaitCondition mustQuitCond;
     bool mustQuit;
@@ -219,7 +221,8 @@ private:
 class CacheCleanerThread
     : public QThread
 {
-    // Taken after Cache::_lock (latestNodeHash()), never before it
+    // protects _requestsQueues, _pendingHashes and _paused (_requestsQueueNotEmptyCond). Taken after Cache::_lock
+    // (latestNodeHash()) and after mustQuitMutex, never before them
     mutable QMutex _requestQueueMutex;
     struct CleanRequest
     {
@@ -244,6 +247,7 @@ class CacheCleanerThread
     bool _paused;
     QWaitCondition _requestsQueueNotEmptyCond;
     CacheAPI* cache;
+    // protects mustQuit (mustQuitCond); taken before _requestQueueMutex
     QMutex mustQuitMutex;
     QWaitCondition mustQuitCond;
     bool mustQuit;
@@ -506,9 +510,14 @@ private:
      */
     mutable std::size_t _memoryCacheSize;     // current size of the cache in bytes
     mutable std::size_t _diskCacheSize;
-    mutable QMutex _sizeLock; // protects _memoryCacheSize & _diskCacheSize & _maximumInMemorySize & _maximumCacheSize & _memoryPressureCap
-    mutable QMutex _lock; //protects _memoryCache & _diskCache
-    mutable QMutex _getLock;  //prevents get() and getOrCreate() to be called simultaneously
+    // protects _memoryCacheSize, _diskCacheSize, _maximumInMemorySize, _maximumCacheSize and _memoryPressureCap
+    // (_memoryFullCondition); a leaf among the cache's locks: taken after _lock, never before it
+    mutable QMutex _sizeLock;
+    // protects _memoryCache, _diskCache and _replacedEntries. Lock order: _getLock, then _lock, then _sizeLock,
+    // _tileCacheMutex or CacheCleanerThread's _requestQueueMutex
+    mutable QMutex _lock;
+    // keeps get() and getOrCreate() from running at the same time; taken before _lock
+    mutable QMutex _getLock;
 
 
     /*These 2 are mutable because we need to modify the LRU list even
@@ -534,6 +543,8 @@ private:
 
     // If tiled, the cache will consist only of a few large files that each contain tiles of the same size.
     // This is useful to cache chunks of data that always have the same size.
+    // _tileCacheMutex protects _isTiled and _tileByteSize (setTiled()), _cacheFiles and the tiles allocated in them,
+    // _nextAvailableCacheFile(Index), _clearingCache and _nextCacheFileIndex; taken after _lock, never before it
     mutable QMutex _tileCacheMutex;
     bool _isTiled;
     std::size_t _tileByteSize;

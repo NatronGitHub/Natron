@@ -31,6 +31,7 @@ Functions
 - def :meth:`getNumInstances<NatronEngine.PyCoreApplication.getNumInstances>` ()
 - def :meth:`getPluginIDs<NatronEngine.PyCoreApplication.getPluginIDs>` ()
 - def :meth:`getPluginIDs<NatronEngine.PyCoreApplication.getPluginIDs>` (filter)
+- def :meth:`getPluginMajorVersions<NatronEngine.PyCoreApplication.getPluginMajorVersions>` (pluginID)
 - def :meth:`isBackground<NatronEngine.PyCoreApplication.isBackground>` ()
 - def :meth:`is64Bit<NatronEngine.PyCoreApplication.is64Bit>` ()
 - def :meth:`isLinux<NatronEngine.PyCoreApplication.isLinux>` ()
@@ -156,12 +157,25 @@ release candidates, e.g.::
 Returns the :doc:`App` instance at the given *idx*. Note that *idx* is 0-based, e.g.:
 0 would return what's pointed to by *app1*.
 
+The result is the object that Natron declared as *app1*, *app2*... (and as *app* in
+background mode), not a new object: ``natron.getInstance(0) is app1`` is ``True``. In the
+GUI, it is a :class:`GuiApp<NatronGui.GuiApp>`, as
+:func:`natron.getGuiInstance(idx)<NatronGui.PyGuiApplication.getGuiInstance>` returns. The
+variables of the nodes of the project (``app1.Blur1``), which the expressions read, are
+attributes of that object, so ``app = natron.getInstance(0)`` changes nothing. Never bind
+*app* or *app1*, *app2*... to anything else (use another name): the expressions and the
+scripts that use them would no longer find the nodes. If such a variable is not an
+object of the project, this function returns a new :doc:`App` object of the project,
+which doesn't have these variables.
+
 
 .. method:: PyCoreApplication.getActiveInstance()
 
     :rtype: :class:`App<NatronEngine.App>`
 
-Returns the :doc:`App` instance corresponding to the last project the user interacted with.
+Returns the :doc:`App` instance corresponding to the last project the user interacted with:
+the object that Natron declared for it, as :func:`getInstance(idx)<NatronEngine.PyCoreApplication.getInstance>`
+returns (a :class:`GuiApp<NatronGui.GuiApp>` in the GUI).
 
 
 .. method:: PyCoreApplication.getNatronDevelopmentStatus()
@@ -283,6 +297,27 @@ Returns a sequence of strings with all plugin-IDs currently loaded.
 
 Same as :func:`getPluginIDs()<NatronEngine.PyCoreApplication.getPluginIDs>` but returns
 only plug-ins *containing* the given *filter*. Comparison is done **without** case-sensitivity.
+
+
+.. method:: PyCoreApplication.getPluginMajorVersions(pluginID)
+
+    :param pluginID: :class:`str`
+    :rtype: :class:`list` of :class:`int`
+
+Returns the major versions of the plug-in *pluginID* that are installed, activated and not deprecated, in increasing
+order. The list is empty for a plug-in that isn't installed. The last one is the latest version, which
+:func:`Effect.upgradeToLatestVersion()<NatronEngine.Effect.upgradeToLatestVersion>` gives a node. A node's own
+version is :func:`Effect.getPluginMajorVersion()<NatronEngine.Effect.getPluginMajorVersion>`. Since the deprecated
+majors are left out, it may be missing from the list: a node of Merge 1 when the list is ``[3]``.
+
+Example::
+
+    node = app.Transform1
+    majors = natron.getPluginMajorVersions(node.getPluginID())
+    if majors and node.getPluginMajorVersion() < majors[-1]:
+        print("%s can be upgraded to version %d" % (node.getScriptName(), majors[-1]))
+
+.. versionadded:: 2.6
 
 
 .. method:: PyCoreApplication.isBackground()

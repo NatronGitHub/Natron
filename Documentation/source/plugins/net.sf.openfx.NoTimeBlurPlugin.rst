@@ -32,15 +32,15 @@ Controls
 
 .. cssclass:: longtable
 
-+-------------------------+--------+---------+-------------------------------------------------------------------+
-| Parameter / script name | Type   | Default | Function                                                          |
-+=========================+========+=========+===================================================================+
-| Rounding / ``rounding`` | Choice | rint    | | Rounding type/operation to use when blocking fractional frames. |
-|                         |        |         | | **rint**: Round to the nearest integer value.                   |
-|                         |        |         | | **floor**: Round dound to the nearest integer value.            |
-|                         |        |         | | **ceil**: Round up to the nearest integer value.                |
-|                         |        |         | | **none**: Do not round.                                         |
-+-------------------------+--------+---------+-------------------------------------------------------------------+
++-------------------------+--------+---------+------------------------------------------------------------------------------------------------------------+
+| Parameter / script name | Type   | Default | Function                                                                                                   |
++=========================+========+=========+============================================================================================================+
+| Rounding / ``rounding`` | Choice | rint    | | How a fractional frame number is turned into a whole one.                                                |
+|                         |        |         | | **rint**: The nearest whole frame; a half goes to the even one (9.5 and 10.5 give 10), as C’s rint does. |
+|                         |        |         | | **floor**: The whole frame at or below it.                                                               |
+|                         |        |         | | **ceil**: The whole frame at or above it.                                                                |
+|                         |        |         | | **none**: Do not round.                                                                                  |
++-------------------------+--------+---------+------------------------------------------------------------------------------------------------------------+
 
 .. |pluginIcon| image:: net.sf.openfx.NoTimeBlurPlugin.png
    :width: 10.0%

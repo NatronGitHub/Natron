@@ -41,10 +41,17 @@
 // - net.natron.test.InputFetcher: a CPU filter whose kOfxActionInstanceChanged fetches the image of Source when Source
 //   or its "fetch" parameter changed (#2201), and counts the images it got ("InputFetcher.fetched") and the fetches
 //   that failed ("InputFetcher.fetchFailed"); output = Source.
+// - net.natron.test.PairFetcher: a CPU filter without tiles with two inputs, Source and Other, which asks for no region
+//   of them in getRegionsOfInterest and fetches the render window of Source, then of Other, in its render action, so
+//   that Natron renders them there, one after the other (#2129); it fails if either fetch failed; output = Source.
 // Counters ("<label>.*", the label is GLDraw, GLDrawXY, GLDrawNeeded or GLDrawMasked): glRenders, cpuRenders, attach,
 // detach, and textureFailed (a clipLoadTexture or clipGetImage of mode 0 or 1 that failed); attachData, the attachments
 // whose outArgs have Natron's context data (kNatronOfxImageEffectPropOpenGLContextData, ofxNatron.h, left NULL), and
-// detachData, the detachments whose inArgs give it back (NULL).
+// detachData, the detachments whose inArgs give it back (NULL). While the counter "<label>.messageInGLRender" (or
+// "<label>.messageInDetach") is set, the OpenGL render (or kOfxActionOpenGLContextDetached) posts a message with the
+// message suite, "<label>: a message in the OpenGL render" (or "... in Detached"), as a plug-in that reports a problem
+// to the user: 1, an error on the instance; 2, a question on the instance; 3, a message (kOfxMessageMessage) with a
+// NULL handle, on the host. It counts them (messages) and keeps the status of the last one (messageStatus).
 // A test can give a function that the next kOfxActionDestroyInstance of one of them calls, once
 // (NatronTestPluginSetGLDrawDestroyHook(), e.g. what a dialog opened there would do: run the host's event loop, #2133).
 
@@ -69,6 +76,7 @@
 #include <ofxCore.h>
 #include <ofxGPURender.h>
 #include <ofxImageEffect.h>
+#include <ofxMessage.h>
 #include <ofxMultiThread.h>
 #include <ofxNatron.h>
 #include <ofxParam.h>
@@ -103,6 +111,7 @@ const OfxImageEffectSuiteV1* gEffectSuite = 0;
 const OfxParameterSuiteV1* gParamSuite = 0;
 const OfxImageEffectOpenGLRenderSuiteV1* gGLSuite = 0;
 const OfxMultiThreadSuiteV1* gThreadSuite = 0;
+const OfxMessageSuiteV1* gMessageSuite = 0;
 
 // (OpenGL clamps the vertex colours to [0, 1]: for images up to 4096 pixels)
 const double kGradientScale = 4096.;
@@ -209,6 +218,25 @@ renderCPU(OfxImageEffectHandle effect,
     return kOfxStatOK;
 }
 
+// the message that the counter label + counter asks for (see above), "<label>: a message <where>"
+void
+postMessage(OfxImageEffectHandle effect,
+            const std::string& label,
+            const char* counter,
+            const char* where)
+{
+    const int kind = natronTestGetCounter(label + counter);
+
+    if ( !gMessageSuite || (kind < 1) || (kind > 3) ) {
+        return;
+    }
+    const char* const type = kind == 1 ? kOfxMessageError : (kind == 2 ? kOfxMessageQuestion : kOfxMessageMessage);
+    void* const handle = kind == 3 ? 0 : (void*)effect;
+    const OfxStatus stat = gMessageSuite->message(handle, type, 0, "%s: a message %s", label.c_str(), where);
+    natronTestSetCounter(label + ".messageStatus", stat);
+    natronTestIncrementCounter(label + ".messages");
+}
+
 // the OpenGL render of the render window: the host bound the output texture as the render target, with the viewport
 // on it, and Natron set an orthographic projection of the render window
 OfxStatus
@@ -220,6 +248,7 @@ renderGL(OfxImageEffectHandle effect,
 {
     const double x1 = window[0], y1 = window[1], x2 = window[2], y2 = window[3];
 
+    postMessage(effect, label, ".messageInGLRender", "in the OpenGL render");
     if (mode == 0) {
         OfxPropertySetHandle texture = 0;
         if ( gGLSuite->clipLoadTexture(getClip(effect, kOfxImageEffectSimpleSourceClipName), time, kOfxBitDepthFloat, 0, &texture) !=
@@ -293,6 +322,7 @@ loadSuites()
     gParamSuite = (const OfxParameterSuiteV1*)gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1);
     gGLSuite = (const OfxImageEffectOpenGLRenderSuiteV1*)gHost->fetchSuite(gHost->host, kOfxOpenGLRenderSuite, 1);
     gThreadSuite = (const OfxMultiThreadSuiteV1*)gHost->fetchSuite(gHost->host, kOfxMultiThreadSuite, 1);
+    gMessageSuite = (const OfxMessageSuiteV1*)gHost->fetchSuite(gHost->host, kOfxMessageSuite, 1);
 
     return (gPropSuite && gEffectSuite && gParamSuite) ? kOfxStatOK : kOfxStatErrMissingHostFeature;
 }
@@ -595,6 +625,76 @@ inputFetcherMain(const char* action,
     return kOfxStatReplyDefault;
 }
 
+// net.natron.test.PairFetcher
+#define kPairFetcherOtherClipName "Other"
+OfxStatus
+pairFetcherMain(const char* action,
+                const void* handle,
+                OfxPropertySetHandle inArgs,
+                OfxPropertySetHandle outArgs)
+{
+    OfxImageEffectHandle effect = (OfxImageEffectHandle)handle;
+
+    if (std::strcmp(action, kOfxActionLoad) == 0) {
+        return loadSuites();
+    }
+    if (std::strcmp(action, kOfxActionDescribe) == 0) {
+        OfxPropertySetHandle props;
+        OfxStatus stat = gEffectSuite->getPropertySet(effect, &props);
+        if (stat != kOfxStatOK) {
+            return stat;
+        }
+        gPropSuite->propSetString(props, kOfxPropLabel, 0, "PairFetcher");
+        gPropSuite->propSetString(props, kOfxImageEffectPluginPropGrouping, 0, "Other/Test");
+        gPropSuite->propSetString(props, kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextGeneral);
+        gPropSuite->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat);
+        gPropSuite->propSetString(props, kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe);
+        gPropSuite->propSetInt(props, kOfxImageEffectPluginPropHostFrameThreading, 0, 0);
+        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 0);
+        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsMultiResolution, 0, 1);
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxImageEffectActionDescribeInContext) == 0) {
+        OfxPropertySetHandle props;
+        for (const char * name : { kOfxImageEffectSimpleSourceClipName, kPairFetcherOtherClipName, kOfxImageEffectOutputClipName }) {
+            if (gEffectSuite->clipDefine(effect, name, &props) != kOfxStatOK) {
+                return kOfxStatFailed;
+            }
+            gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
+            gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 0);
+        }
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxImageEffectActionGetRegionsOfInterest) == 0) {
+        const OfxRectD empty = { 0., 0., 0., 0. };
+        gPropSuite->propSetDoubleN(outArgs, "OfxImageClipPropRoI_" kOfxImageEffectSimpleSourceClipName, 4, &empty.x1);
+        gPropSuite->propSetDoubleN(outArgs, "OfxImageClipPropRoI_" kPairFetcherOtherClipName, 4, &empty.x1);
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
+        OfxTime time = 0.;
+        int window[4] = { 0, 0, 0, 0 };
+        gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time);
+        gPropSuite->propGetIntN(inArgs, kOfxImageEffectPropRenderWindow, 4, window);
+        // Source (and the output), rendered now, then Other, whether Source rendered or not
+        const OfxStatus stat = copySource(effect, time, window);
+        const OfxRectD region = { (double)window[0], (double)window[1], (double)window[2], (double)window[3] };
+        OfxPropertySetHandle other = 0;
+        if ( (gEffectSuite->clipGetImage(getClip(effect, kPairFetcherOtherClipName), time, &region, &other) != kOfxStatOK) ||
+             !other ) {
+            return kOfxStatFailed;
+        }
+        gEffectSuite->clipReleaseImage(other);
+
+        return stat;
+    }
+
+    return kOfxStatReplyDefault;
+}
+
 OfxStatus
 pluginMain(const char* action,
            OfxImageEffectHandle effect,
@@ -671,6 +771,7 @@ pluginMain(const char* action,
     }
     if (std::strcmp(action, kOfxActionOpenGLContextDetached) == 0) {
         natronTestIncrementCounter(label + ".detach");
+        postMessage(effect, label, ".messageInDetach", "in Detached");
         void* contextData = 0;
         if ( inArgs &&
              (gPropSuite->propGetPointer(inArgs, kNatronOfxImageEffectPropOpenGLContextData, 0, &contextData) == kOfxStatOK) &&
@@ -772,11 +873,12 @@ OfxPlugin gPlugins[] = {
     { kOfxImageEffectPluginApi, 1, "net.natron.test.ThreadFetcher", 1, 0, setHost, threadFetcherMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.GLDrawMasked", 1, 0, setHost, glDrawMaskedMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.InputFetcher", 1, 0, setHost, inputFetcherMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.PairFetcher", 1, 0, setHost, pairFetcherMain },
 };
 NatronTestPluginRegistrar gRegistrars[] = {
     NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]),
     NatronTestPluginRegistrar(&gPlugins[2]), NatronTestPluginRegistrar(&gPlugins[3]),
     NatronTestPluginRegistrar(&gPlugins[4]), NatronTestPluginRegistrar(&gPlugins[5]),
-    NatronTestPluginRegistrar(&gPlugins[6]),
+    NatronTestPluginRegistrar(&gPlugins[6]), NatronTestPluginRegistrar(&gPlugins[7]),
 };
 } // anonymous namespace

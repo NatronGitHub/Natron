@@ -102,6 +102,7 @@
 #include <QDebug>
 #include <QDir>
 #include <QHash>
+#include <QMap>
 #include <QPair>
 #include <QSet>
 #include <QCoreApplication>
@@ -309,7 +310,17 @@ backTraceSigSegvHandler(int sig,
     for (i = 1; i < trace_size; ++i) {
         std::cerr << "[Frame " << i << "]: " << messages[i] << std::endl;
     }
-    exit(1);
+    // End the process by the signal, as without this handler. Not with exit(), which would run the static destructors
+    // and the atexit handlers on this thread while the other threads go on: they then crash in the objects destroyed
+    // under them (e.g. the global thread pool of a plug-in's OpenEXR), and the second report hides the first crash.
+    std::fflush(stdout);
+    // as handleShutDownSignal() does
+    struct sigaction sa;
+    sa.sa_flags = 0;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_handler = SIG_DFL;
+    sigaction(SIGSEGV, &sa, NULL);
+    raise(SIGSEGV); // blocked in its handler: delivered, with the default action, when the handler returns
 }
 
 static void
@@ -424,6 +435,22 @@ AppManager::loadFromArgs(const CLArgs& cl)
         if ( _imp->testSettingsDir->isValid() ) {
             QSettings::setDefaultFormat(QSettings::IniFormat);
             QSettings::setPath( QSettings::IniFormat, QSettings::UserScope, _imp->testSettingsDir->path() );
+            // The disk caches and the OFX plug-in cache too, unless --cache-dir (which ctest gives) or
+            // NATRON_DISK_CACHE_PATH names their folder: a test run by hand never uses the user's caches, whose
+            // cache version a test build of another version would change, which would make the installed Natron
+            // clear them. The render processes get the folder with --cache-dir (ProcessHandler). As with --cache-dir,
+            // no fallback on another folder if it can't be created.
+            if ( _imp->cacheDirOption.isEmpty() && qEnvironmentVariableIsEmpty(NATRON_DISK_CACHE_PATH_ENV_VAR) ) {
+                _imp->cacheDirOption = _imp->testSettingsDir->path() + QString::fromUtf8("/cache");
+                if ( !QDir().mkpath(_imp->cacheDirOption) ) {
+                    std::cout << "NatronGuiTest: FAIL: cannot create the folder of the disk caches "
+                              << _imp->cacheDirOption.toStdString() << std::endl;
+                    _imp->requestedExitCode = 1;
+                    _imp->quitRequested = true;
+
+                    return false;
+                }
+            }
         } else {
             std::cout << "NatronGuiTest: FAIL: cannot create a temporary settings directory in "
                       << QDir::tempPath().toStdString() << std::endl;
@@ -1070,12 +1097,18 @@ AppManager::isOpenGLLoaded() const
 bool
 AppManager::isTextureFloatSupported() const
 {
+    // (written by initGl(), under the lock)
+    QMutexLocker k(&_imp->openGLFunctionsMutex);
+
     return _imp->glHasTextureFloat;
 }
 
 bool
 AppManager::hasOpenGLForRequirements(OpenGLRequirementsTypeEnum type, QString* missingOpenGLError ) const
 {
+    // (written by initGl() and setViewerOpenGLUnavailable(), under the lock: e.g. the viewer's on the main thread while
+    // a render reads them)
+    QMutexLocker k(&_imp->openGLFunctionsMutex);
     std::map<OpenGLRequirementsTypeEnum,AppManagerPrivate::OpenGLRequirementsData>::const_iterator found =  _imp->glRequirements.find(type);
     assert(found != _imp->glRequirements.end());
     if (found == _imp->glRequirements.end()) {
@@ -1526,9 +1559,12 @@ AppManager::clearAllCaches()
 
     clearDiskCache();
     clearNodeCache();
-    // the GPU APIs' caches (OpenCL's program binaries)
+    // the GPU APIs' caches (OpenCL's program binaries), and the device memory their Devices keep idle between renders:
+    // trimmed first, as clearCaches() drops the OpenCL and Metal Devices from their backend (CUDA keeps them), and a
+    // Device that a render still uses would keep its idle memory until its last queue is given back
     for (GPUApi api : gpuApis()) {
         if (GPUApiBackend* backend = getGPUBackend(api)) {
+            backend->trimBufferPools();
             backend->clearCaches();
         }
     }
@@ -1782,14 +1818,34 @@ AppManager::refreshOfferedPlugins()
             }
             changed = true;
             const QString id = plugin->getPluginID() + QString::fromUtf8(" %1.%2").arg( plugin->getMajorVersion() ).arg( plugin->getMinorVersion() );
-            const QString message = offered ? tr("%1 is now offered for new nodes: a GPU device that it can render with was found.").arg(id)
-                                    : tr("%1 is no longer offered for new nodes: %2. Its nodes stay, but their renders fail until a device is found again.")
+            const QString message = offered ? tr("%1 is now offered for new nodes: a GPU device that it can render with was found. Its nodes render again.").arg(id)
+                                    : tr("%1 is no longer offered for new nodes: %2. Its nodes stay, disabled, and pass their input through until a device is found again.")
                                     .arg( id, QString::fromUtf8( reason.c_str() ) );
             writeToErrorLog_mt_safe( QLatin1String("OpenFX"), QDateTime::currentDateTime(), message );
         }
     }
-    if (changed) {
-        onOfferedPluginsChanged();
+    if (!changed) {
+        return;
+    }
+    onOfferedPluginsChanged();
+    // the nodes of these plug-ins are disabled, or enabled again (Node::isPluginUnavailable(), #2800), also those in
+    // the undo history
+    AppInstanceVec apps;
+    {
+        QMutexLocker k(&_imp->_appInstancesMutex);
+        apps = _imp->_appInstances;
+    }
+    for (const AppInstancePtr& app : apps) {
+        NodesList nodes;
+        app->getProject()->getNodes_recursive(nodes, false);
+        bool nodeChanged = false;
+        for (const NodePtr& node : nodes) {
+            nodeChanged |= node->refreshPluginAvailability();
+        }
+        if (nodeChanged) {
+            app->redrawAllViewers();
+            app->renderAllViewers(true);
+        }
     }
 }
 
@@ -1891,7 +1947,7 @@ AppManager::findAndRunScriptFile(const QString& path,
                     message.append( QString::fromUtf8(": ") );
                     message.append( QString::fromUtf8( output.c_str() ) );
                     if ( appPTR->getTopLevelInstance() ) {
-                        appPTR->getTopLevelInstance()->appendToScriptEditor( message.toStdString() );
+                        appPTR->getTopLevelInstance()->appendPlainTextToScriptEditor( message.toStdString() );
                     }
                     std::cout << message.toStdString() << std::endl;
                 }
@@ -2060,7 +2116,7 @@ addToPythonPathFunctor(const QDir& directory)
         std::cerr << message << std::endl;
         AppInstancePtr topLevel = appPTR->getTopLevelInstance();
         if (topLevel) {
-            topLevel->appendToScriptEditor( message.c_str() );
+            topLevel->appendPlainTextToScriptEditor( message.c_str() );
         }
     }
 }
@@ -2232,7 +2288,8 @@ AppManager::loadPythonGroups()
     // Python imports a module from the first directory of sys.path that has it, which is the first of the search
     // path: a module of the same name in a later directory (e.g. the same PyPlug in two OFX bundles, or a copy in
     // ~/.Natron of one that ships with Natron or a plug-in) would import the first one again, and register nothing.
-    QSet<QString> loadedModuleNames;
+    // the file of each module name that is loaded
+    QMap<QString, QString> loadedModules;
     Q_FOREACH(const QString &plugin, allPlugins) {
         QString moduleName = plugin;
         QString modulePath;
@@ -2246,11 +2303,6 @@ AppManager::loadPythonGroups()
             modulePath = moduleName.mid(0, lastSlash + 1);
             moduleName = moduleName.remove(0, lastSlash + 1);
         }
-        if ( loadedModuleNames.contains(moduleName) ) {
-            qDebug() << "Not loading" << plugin << ": the PyPlug module" << moduleName << "was loaded from an earlier search path";
-            continue;
-        }
-
         // A project saved as a Python script, e.g. next to the PyPlugs it uses, is not a PyPlug
         if ( Project::isPythonProjectFile(plugin) ) {
             continue;
@@ -2298,6 +2350,16 @@ AppManager::loadPythonGroups()
                 continue;
             }
         }
+        // A PyPlug hidden by another one of the same file name: in the error log, where the problems of the plug-ins
+        // that don't load are, not only in the debug output
+        const QMap<QString, QString>::const_iterator loaded = loadedModules.constFind(moduleName);
+        if ( loaded != loadedModules.constEnd() ) {
+            const QString message = tr("The PyPlug %1 is not loaded: the PyPlug %2, earlier in the PyPlugs search path, has the same file "
+                                       "name, and Python imports only one module of each name. Rename one of the two files to use both.")
+                                    .arg( QDir::toNativeSeparators(plugin), QDir::toNativeSeparators( loaded.value() ) );
+            writeToErrorLog_mt_safe( tr("PyPlug"), QDateTime::currentDateTime(), message );
+            continue;
+        }
 
         std::string pluginLabel, pluginID, pluginGrouping, iconFilePath, pluginDescription;
         unsigned int version = 1;
@@ -2312,7 +2374,7 @@ AppManager::loadPythonGroups()
 
             p->setPythonModule(modulePath + moduleName);
             p->setToolsetScript(isToolset);
-            loadedModuleNames.insert(moduleName);
+            loadedModules.insert(moduleName, plugin);
         }
     }
 } // AppManager::loadPythonGroups
@@ -3169,7 +3231,7 @@ AppManager::isDiskCacheUsedByAnotherProcess() const
     return false;
 }
 
-const QString&
+QString
 AppManager::getDiskCacheLocation() const
 {
     QMutexLocker k(&_imp->diskCachesLocationMutex);
@@ -3562,7 +3624,16 @@ AppManagerPrivate::startMemoryPressureMonitor()
     const std::function<U64()> ramToKeepFree = [this] {
         return U64( getSystemTotalRAM() * _settings->getUnreachableRamPercent() );
     };
-    const std::function<void(double)> trim = [](double keepFraction) { appPTR->trimNodeCache(keepFraction); };
+    const std::function<void(double)> trim = [](double keepFraction) {
+        appPTR->trimNodeCache(keepFraction);
+        // the idle device memory of the GPU APIs (GPUApiBackend::trimBufferPools()): system RAM on Apple silicon,
+        // integrated GPUs and CPU OpenCL devices, outside the node cache's limit
+        for (GPUApi api : gpuApis()) {
+            if ( GPUApiBackend * backend = appPTR->getGPUBackend(api) ) {
+                backend->trimBufferPools();
+            }
+        }
+    };
     const std::function<void()> allowGrowth = [] { appPTR->allowNodeCacheGrowth(); };
     memoryPressureMonitor = std::make_unique<MemoryPressureMonitor>(createSystemMemoryPressureSource(ramToKeepFree), trim, allowGrowth);
     memoryPressureMonitor->start();
@@ -3598,6 +3669,58 @@ const std::string&
 AppManager::getOCIOConfigPath() const
 {
     return _imp->currentOCIOConfigPath;
+}
+
+bool
+AppManager::isOCIOConfigUsedByPlugins(QString* config) const
+{
+    QMutexLocker l(&_imp->ocioConfigOfPluginsMutex);
+
+    *config = _imp->ocioConfigOfPlugins;
+
+    return _imp->ocioConfigUsedByPlugins;
+}
+
+bool
+AppManager::isOCIOParamName(const std::string& name)
+{
+    static const std::string prefix("ocio");
+
+    return name.compare(0, prefix.size(), prefix) == 0;
+}
+
+bool
+AppManager::isOCIOPluginID(const std::string& pluginID)
+{
+    static const std::string prefix("fr.inria.openfx.OCIO");
+
+    return pluginID.compare(0, prefix.size(), prefix) == 0;
+}
+
+void
+AppManager::noteOCIOConfigUsedByPlugins()
+{
+    QMutexLocker l(&_imp->ocioConfigOfPluginsMutex);
+
+    if (!_imp->ocioConfigUsedByPlugins) {
+        _imp->ocioConfigUsedByPlugins = true;
+        _imp->ocioConfigOfPlugins = QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+    }
+}
+
+bool
+AppManager::setOCIOConfigUsedByPluginsForTesting(bool used,
+                                                 const QString& config,
+                                                 QString* oldConfig)
+{
+    QMutexLocker l(&_imp->ocioConfigOfPluginsMutex);
+    const bool oldUsed = _imp->ocioConfigUsedByPlugins;
+
+    *oldConfig = _imp->ocioConfigOfPlugins;
+    _imp->ocioConfigUsedByPlugins = used;
+    _imp->ocioConfigOfPlugins = config;
+
+    return oldUsed;
 }
 
 namespace {
@@ -3761,6 +3884,24 @@ AppManager::getPluginIDs(const std::string& filter)
     return ret;
 }
 
+std::vector<int>
+AppManager::getPluginMajorVersions(const std::string& pluginID) const
+{
+    std::vector<int> majors;
+    const PluginsMap::const_iterator found = _imp->_plugins.find(pluginID);
+
+    if ( found != _imp->_plugins.end() ) {
+        for (const Plugin* plugin : found->second) {
+            if ( plugin->isActivated() && !plugin->getIsDeprecated() &&
+                 ( majors.empty() || (majors.back() != plugin->getMajorVersion()) ) ) {
+                majors.push_back( plugin->getMajorVersion() );
+            }
+        }
+    }
+
+    return majors;
+}
+
 
 void
 AppManager::initPython()
@@ -3906,8 +4047,6 @@ addedPythonModules()
 
     return modules;
 }
-
-AppManager::ProjectGuiPythonWriter projectGuiPythonWriter = nullptr;
 } // anonymous namespace
 
 void
@@ -3915,18 +4054,6 @@ AppManager::addBuiltinPythonModule(const char* name,
                                    PythonModuleInitFunction init)
 {
     addedPythonModules().push_back( std::make_pair(name, init) );
-}
-
-void
-AppManager::setProjectGuiPythonWriter(ProjectGuiPythonWriter writer)
-{
-    projectGuiPythonWriter = writer;
-}
-
-AppManager::ProjectGuiPythonWriter
-AppManager::getProjectGuiPythonWriter()
-{
-    return projectGuiPythonWriter;
 }
 
 void
@@ -4774,6 +4901,62 @@ public:
     }
 };
 
+// The number of interpretPythonScript() calls running on the main thread, and what to call when the outermost one
+// returns (callWhenMainThreadScriptReturns()). Main thread only.
+int mainThreadScriptDepth = 0;
+std::vector<std::function<void()> > mainThreadScriptReturnCalls;
+
+// Logs the exception that a call made when the outermost script returned threw (what: its message).
+void
+logScriptReturnCallError(const char* what) noexcept
+{
+    try {
+        if (appPTR) {
+            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8("Python Script"), QDateTime::currentDateTime(),
+                                             QString::fromUtf8("A call made when the script returned failed: ") + QString::fromUtf8(what) );
+        }
+    } catch (...) {
+        // nothing more can be done in a destructor
+    }
+}
+
+// Counts a script run on the main thread (only there: a script in another thread doesn't nest in it)
+class MainThreadScript_RAII
+{
+    const bool _mainThread;
+
+public:
+    MainThreadScript_RAII()
+        : _mainThread( qApp && ( QThread::currentThread() == qApp->thread() ) )
+    {
+        if (_mainThread) {
+            ++mainThreadScriptDepth;
+        }
+    }
+
+    ~MainThreadScript_RAII()
+    {
+        if ( !_mainThread || (--mainThreadScriptDepth > 0) ) {
+            return;
+        }
+        std::vector<std::function<void()> > calls;
+        calls.swap(mainThreadScriptReturnCalls);
+        // a destructor must not throw (C.36, E.16): log and go on with the next call
+        for (const std::function<void()>& f : calls) {
+            try {
+                f();
+            } catch (const std::exception& e) {
+                logScriptReturnCallError( e.what() );
+            } catch (...) {
+                logScriptReturnCallError("unknown exception");
+            }
+        }
+    }
+
+    MainThreadScript_RAII(const MainThreadScript_RAII&) = delete;
+    MainThreadScript_RAII& operator=(const MainThreadScript_RAII&) = delete;
+};
+
 // Converts a Python str to UTF-8. Characters that cannot be encoded (lone surrogates, e.g. from a
 // non-UTF-8 file name decoded with surrogateescape) are written as backslash escapes, rather than
 // making the whole conversion fail (PyStringToStdString() returns an empty string then).
@@ -4992,6 +5175,8 @@ interpretPythonScriptImpl(const std::string& script,
 
         return false;
     }
+    // destroyed after the GIL is released: what it calls may not need the GIL
+    const MainThreadScript_RAII mainThreadScript;
     PythonGILLocker pgl;
     // Re-entrant: the script may call the Natron API, which may run other scripts through this function
     // (e.g. app.createNode() declares the node variable).
@@ -5114,6 +5299,20 @@ NATRON_PYTHON_NAMESPACE::runPythonScriptFile(const std::string& script,
                                              std::string* output)
 {
     return interpretPythonScriptImpl(script, error, output, NULL, NULL, ePythonScriptKindFile);
+}
+
+bool
+NATRON_PYTHON_NAMESPACE::isRunningMainThreadScript()
+{
+    return mainThreadScriptDepth > 0;
+}
+
+void
+NATRON_PYTHON_NAMESPACE::callWhenMainThreadScriptReturns(const std::function<void()>& f)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    assert(mainThreadScriptDepth > 0);
+    mainThreadScriptReturnCalls.push_back(f);
 }
 
 static std::string

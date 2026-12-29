@@ -62,7 +62,7 @@ TEST_F(OfxStringValuesTest, UnchangedValueStaysValid)
     }
     const std::string value = "a value longer than the short-string buffer of std::string";
     const std::string other = "another value, also longer than the short-string buffer";
-    for (const char* name : { "stringFrom", "customFrom" }) {
+    for (const char * name : { "stringFrom", "customFrom" }) {
         OFX::Host::Param::Instance* param = NatronTestPlugin::ofxParam(_node, name);
         ASSERT_TRUE(param != 0) << name;
         const OfxParamHandle handle = param->getHandle();
@@ -84,6 +84,31 @@ TEST_F(OfxStringValuesTest, UnchangedValueStaysValid)
         ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValue(handle, &changed) ) << name;
         ASSERT_TRUE(changed != 0) << name;
         EXPECT_EQ( other, std::string(changed) ) << name;
+    }
+}
+
+// A NULL string given to paramSetValue or paramSetValueAtTime of a String or Custom parameter is refused with
+// kOfxStatErrValue and leaves the value unchanged, as for a StrChoice parameter (OfxStrChoiceInstance::set()). The
+// spec gives no meaning to NULL here (paramSetValue, ofxParam.h); Natron built a std::string from it, which is
+// undefined behaviour: a crash with libc++, a caught exception with libstdc++ (#1913).
+TEST_F(OfxStringValuesTest, NullStringIsRefused)
+{
+    if ( skipped() ) {
+        return;
+    }
+    const std::string value = "the value before";
+    for (const char * name : { "stringFrom", "customFrom" }) {
+        OFX::Host::Param::Instance* param = NatronTestPlugin::ofxParam(_node, name);
+        ASSERT_TRUE(param != 0) << name;
+        const OfxParamHandle handle = param->getHandle();
+        ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue( handle, value.c_str() ) ) << name;
+        const char* const null = nullptr;
+        EXPECT_EQ( kOfxStatErrValue, NatronTestPlugin::parameterSuite()->paramSetValue(handle, null) ) << name;
+        EXPECT_EQ( kOfxStatErrValue, NatronTestPlugin::parameterSuite()->paramSetValueAtTime(handle, 1., null) ) << name;
+        const char* now = 0;
+        ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValue(handle, &now) ) << name;
+        ASSERT_TRUE(now != 0) << name;
+        EXPECT_EQ( value, std::string(now) ) << name;
     }
 }
 

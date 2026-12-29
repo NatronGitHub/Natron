@@ -193,6 +193,219 @@ TEST(NodeInputs, DeletedNodeRenderInputChangeAddsNoOutput)
     EXPECT_EQ( 0, count( a->getGuiOutputs() ) );
 }
 
+// Deleting and restoring (undo) a node whose input was changed during a render, before the render ends: its render
+// input is still the old one, its GUI input the new one. deactivate() took the node out of the GUI outputs of the GUI
+// input only, and activate() put it back into both outputs of the render input, so that the old input listed it twice
+// as a render output, and once as a GUI output, and the new one not at all; dequeueActions() then left one of each on
+// the old input (#2586). Each list of outputs follows its own inputs, at every step.
+TEST(NodeInputs, DeleteAndUndoDuringARenderKeepTheOutputsOfBothGraphs)
+{
+    NatronTest::NodeScope nodes;
+    NodePtr a = nodes.create(PLUGINID_NATRON_DOT);
+    NodePtr b = nodes.create(PLUGINID_NATRON_DOT);
+    NodePtr x = nodes.create(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( a && b && x );
+    ASSERT_TRUE( x->connectInput(a, 0) );
+    const auto count = [&x](const NodesWList& outputs) {
+        return std::count_if( outputs.begin(), outputs.end(), [&x](const NodeWPtr& o) { return o.lock() == x; } );
+    };
+    {
+        const RenderingFlagSetter render(x);
+        ASSERT_TRUE( x->replaceInput(b, 0) ); // during the render: the GUI input only
+        ASSERT_EQ( a, x->getInput(0) );
+        ASSERT_EQ( b, x->getGuiInput(0) );
+        EXPECT_EQ( 1, count( a->getOutputs() ) );
+        EXPECT_EQ( 0, count( a->getGuiOutputs() ) );
+        EXPECT_EQ( 0, count( b->getOutputs() ) );
+        EXPECT_EQ( 1, count( b->getGuiOutputs() ) );
+
+        x->deactivate(std::list<NodePtr>(), true, false, true, true); // deleted, as the node graph and undo groups do
+        EXPECT_EQ( 0, count( a->getOutputs() ) ) << "the deleted X is a render output of A";
+        EXPECT_EQ( 0, count( a->getGuiOutputs() ) );
+        EXPECT_EQ( 0, count( b->getOutputs() ) );
+        EXPECT_EQ( 0, count( b->getGuiOutputs() ) ) << "the deleted X is a GUI output of B";
+
+        x->activate(); // undo, still during the render
+        EXPECT_EQ( a, x->getInput(0) );
+        EXPECT_EQ( b, x->getGuiInput(0) );
+        EXPECT_EQ( 1, count( a->getOutputs() ) ) << "X reads A in its render inputs";
+        EXPECT_EQ( 0, count( a->getGuiOutputs() ) ) << "X doesn't read A in its GUI inputs";
+        EXPECT_EQ( 0, count( b->getOutputs() ) ) << "X doesn't read B in its render inputs";
+        EXPECT_EQ( 1, count( b->getGuiOutputs() ) ) << "X reads B in its GUI inputs";
+    }
+    x->dequeueActions(); // the end of the render: the GUI inputs go to the render inputs
+    EXPECT_EQ( b, x->getInput(0) );
+    EXPECT_EQ( 0, count( a->getOutputs() ) );
+    EXPECT_EQ( 0, count( a->getGuiOutputs() ) );
+    EXPECT_EQ( 1, count( b->getOutputs() ) );
+    EXPECT_EQ( 1, count( b->getGuiOutputs() ) );
+}
+
+// A connection made after a render ended, before its GUI inputs are dequeued (the node doesn't render: both inputs
+// change): the GUI input that the render set, which differs from the render input, loses the node from its GUI
+// outputs as well. A disconnection and a replacement then did not, so that it listed the node for good (#2586).
+TEST(NodeInputs, ChangeAfterARenderBeforeTheDequeueKeepsTheOutputsOfBothGraphs)
+{
+    NatronTest::NodeScope nodes;
+    NodePtr a = nodes.create(PLUGINID_NATRON_DOT);
+    NodePtr b = nodes.create(PLUGINID_NATRON_DOT);
+    NodePtr c = nodes.create(PLUGINID_NATRON_DOT);
+    NodePtr x = nodes.create(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( a && b && c && x );
+    const auto count = [&x](const NodesWList& outputs) {
+        return std::count_if( outputs.begin(), outputs.end(), [&x](const NodeWPtr& o) { return o.lock() == x; } );
+    };
+    const auto expectNoOutputs = [&count](const NodePtr& node, const char* what) {
+        EXPECT_EQ( 0, count( node->getOutputs() ) ) << what << ": " << node->getScriptName();
+        EXPECT_EQ( 0, count( node->getGuiOutputs() ) ) << what << ": " << node->getScriptName();
+    };
+
+    // replaceInput(): A in the render inputs, B in the GUI inputs, C replaces both
+    ASSERT_TRUE( x->connectInput(a, 0) );
+    {
+        const RenderingFlagSetter render(x);
+        ASSERT_TRUE( x->replaceInput(b, 0) );
+    }
+    ASSERT_EQ( a, x->getInput(0) );
+    ASSERT_EQ( b, x->getGuiInput(0) );
+    ASSERT_TRUE( x->replaceInput(c, 0) );
+    expectNoOutputs(a, "replaceInput()");
+    expectNoOutputs(b, "replaceInput()");
+    EXPECT_EQ( 1, count( c->getOutputs() ) );
+    EXPECT_EQ( 1, count( c->getGuiOutputs() ) );
+
+    // disconnectInput(int)
+    {
+        const RenderingFlagSetter render(x);
+        ASSERT_TRUE( x->replaceInput(b, 0) );
+    }
+    ASSERT_EQ( c, x->getInput(0) );
+    ASSERT_EQ( 0, x->disconnectInput(0) );
+    expectNoOutputs(b, "disconnectInput(int)");
+    expectNoOutputs(c, "disconnectInput(int)");
+
+    // disconnectInput(Node*)
+    ASSERT_TRUE( x->connectInput(a, 0) );
+    {
+        const RenderingFlagSetter render(x);
+        ASSERT_TRUE( x->replaceInput(b, 0) );
+    }
+    ASSERT_EQ( 0, x->disconnectInput( a.get() ) );
+    expectNoOutputs(a, "disconnectInput(Node*)");
+    expectNoOutputs(b, "disconnectInput(Node*)");
+
+    // connectInput() to an empty render input whose GUI input was set during a render
+    ASSERT_FALSE( x->getInput(0) );
+    ASSERT_FALSE( x->getGuiInput(0) );
+    {
+        const RenderingFlagSetter render(x);
+        ASSERT_TRUE( x->connectInput(b, 0) );
+    }
+    ASSERT_FALSE( x->getInput(0) );
+    ASSERT_EQ( b, x->getGuiInput(0) );
+    ASSERT_TRUE( x->connectInput(c, 0) );
+    expectNoOutputs(b, "connectInput()");
+    EXPECT_EQ( 1, count( c->getOutputs() ) );
+    EXPECT_EQ( 1, count( c->getGuiOutputs() ) );
+
+    x->dequeueActions();
+    expectNoOutputs(a, "dequeueActions()");
+    expectNoOutputs(b, "dequeueActions()");
+    EXPECT_EQ( 1, count( c->getOutputs() ) );
+    EXPECT_EQ( 1, count( c->getGuiOutputs() ) );
+}
+
+// replaceInput() refuses an input number past the last input (it wrote past the end of the inputs), and the node
+// follows the label of its new input only: the one that it replaced was connected again instead of disconnected, so
+// that each replacement added a connection, and a rename of a node that was replaced, then connected again, was
+// reported once more each time.
+TEST(NodeInputs, ReplaceInputChecksItsInputNumberAndFollowsTheLabelOfItsNewInputOnly)
+{
+    NatronTest::NodeScope nodes;
+    NodePtr a = nodes.create(PLUGINID_NATRON_DOT);
+    NodePtr b = nodes.create(PLUGINID_NATRON_DOT);
+    NodePtr x = nodes.create(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( a && b && x );
+    ASSERT_EQ( 1, x->getNInputs() );
+    EXPECT_FALSE( x->replaceInput( a, x->getNInputs() ) ) << "no such input";
+    EXPECT_FALSE( x->replaceInput(a, -1) ) << "no such input";
+
+    ASSERT_TRUE( x->connectInput(a, 0) );
+    int renamesOfA = 0;
+    int renamesOfB = 0;
+    const auto countRenames = [&](int inputNb, const QString& label) {
+        EXPECT_EQ(0, inputNb);
+        if ( label.startsWith( QString::fromUtf8("A") ) ) {
+            ++renamesOfA;
+        } else {
+            ++renamesOfB;
+        }
+    };
+    const QMetaObject::Connection counter = QObject::connect(x.get(), &Node::inputLabelChanged, countRenames);
+    ASSERT_TRUE( x->replaceInput(b, 0) );
+    ASSERT_TRUE( x->replaceInput(a, 0) );
+    ASSERT_TRUE( x->replaceInput(b, 0) );
+    ASSERT_TRUE( x->replaceInput(a, 0) );
+    a->setLabel("A1");
+    EXPECT_EQ(1, renamesOfA) << "reported once";
+    b->setLabel("B1");
+    EXPECT_EQ(0, renamesOfB) << "B is no longer an input";
+    ASSERT_TRUE( x->replaceInput(b, 0) );
+    b->setLabel("B2");
+    EXPECT_EQ(1, renamesOfB) << "reported once";
+    a->setLabel("A2");
+    EXPECT_EQ(1, renamesOfA) << "A is no longer an input";
+    QObject::disconnect(counter);
+}
+
+// A node that is two inputs of a node (its Source and its Mask here; two inputs of a viewer, A and B of a Merge) stays
+// followed while it holds one of them: the replacement or the disconnection of the other one stopped following it, so
+// that a rename was no longer reported for the input that it still is; its rename is reported once, and no longer
+// once it is in neither.
+TEST(NodeInputs, NodeOnTwoInputsIsFollowedUntilItLeavesBoth)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMaskIdentity }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr a = nodes.create(PLUGINID_NATRON_DOT);
+    NodePtr b = nodes.create(PLUGINID_NATRON_DOT);
+    NodePtr x = nodes.create(kNatronTestPluginMaskIdentity);
+    ASSERT_TRUE( a && b && x );
+    int source = -1;
+    int mask = -1;
+    for (int i = 0; i < x->getNInputs(); ++i) {
+        if (x->getInputLabel(i) == "Source") {
+            source = i;
+        } else if (x->getInputLabel(i) == "Mask") {
+            mask = i;
+        }
+    }
+    ASSERT_TRUE(source >= 0 && mask >= 0);
+    int renames = 0;
+    const auto countRenames = [&renames](int, const QString&) { ++renames; };
+    const QMetaObject::Connection counter = QObject::connect(x.get(), &Node::inputLabelChanged, countRenames);
+    const auto renameA = [&a, &renames](const char* label) {
+        renames = 0;
+        a->setLabel(label);
+
+        return renames;
+    };
+
+    ASSERT_TRUE( x->connectInput(a, source) );
+    ASSERT_TRUE( x->connectInput(a, mask) );
+    EXPECT_EQ( 1, renameA("A1") ) << "one report for a node on two inputs";
+    ASSERT_TRUE( x->replaceInput(b, source) );
+    EXPECT_EQ( 1, renameA("A2") ) << "still the Mask after the replacement of the Source";
+    ASSERT_TRUE( x->replaceInput(a, source) );
+    EXPECT_EQ( 1, renameA("A3") );
+    EXPECT_EQ( source, x->disconnectInput(source) );
+    EXPECT_EQ( 1, renameA("A4") ) << "still the Mask after the disconnection of the Source";
+    EXPECT_EQ( mask, x->disconnectInput( a.get() ) );
+    EXPECT_EQ( 0, renameA("A5") ) << "in neither input";
+    QObject::disconnect(counter);
+}
+
 namespace {
 bool
 runPython(const std::string& script)

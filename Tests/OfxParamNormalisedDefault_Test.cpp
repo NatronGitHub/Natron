@@ -35,6 +35,8 @@
 
 #include <gtest/gtest.h>
 
+#include <QDir>
+#include <QFileInfo>
 #include <QTemporaryDir>
 
 GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_OFF
@@ -702,7 +704,9 @@ TEST_F(OfxParamNormalisedDefaultTest, TrackerOfANatron25FileKeepsItsValues)
 // #3160: a PyPlug that the exporter of Natron 2.5 wrote (version 10) sets only the values that differed from their 2.5
 // defaults, dimension by dimension (exportKnobValues()): a Tracker point that it doesn't set has the value of Natron 2.5
 // (its normalised default in pixels, 1 for from3), and the dimension of to3 that it doesn't set too. A PyPlug of Natron
-// 2.6 (version 11) and one written by hand give them their defaults.
+// 2.6 (version 11) and one written by hand give them their defaults. The same holds for the PyPlug given to
+// NatronRenderer as its script (AppInstance::loadPythonScript(), which calls createInstance(app, app): the Tracker is
+// in the project, #3102).
 TEST_F(OfxParamNormalisedDefaultTest, TrackerOfANatron25PyPlugKeepsItsValues)
 {
     if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
@@ -752,6 +756,34 @@ TEST_F(OfxParamNormalisedDefaultTest, TrackerOfANatron25PyPlugKeepsItsValues)
             { "center", { 960, 540 } }, { "from1", { 0, 0 } }, { "from2", { c.from3[0], 0 } },
             { "from3", { c.from3[0], c.from3[1] } }, { "to3", { c.to3[0], c.to3[1] } },
         }, c.id);
+
+        // the same script given to NatronRenderer, from a directory of its own (loadPythonScript() adds it to
+        // sys.path, and registers the module under the name of the file)
+        const std::string scriptModule = "NatronTestScript" + std::string(c.id).substr(std::string(c.id).rfind('.') + 1);
+        const QString scriptDir = tmpDir.path() + QString::fromUtf8("/script");
+        ASSERT_TRUE( QDir().mkpath(scriptDir) );
+        const QString scriptPath = scriptDir + QLatin1Char('/') + QString::fromStdString(scriptModule) + QString::fromUtf8(".py");
+        const std::string script = c.header + "from NatronEngine import *\ndef createInstance(app, group):\n" + body;
+        ASSERT_TRUE( NatronTest::writeFile( scriptPath, QByteArray( script.c_str() ) ) );
+        EXPECT_TRUE( _project->getApp()->loadPythonScript( QFileInfo(scriptPath) ) );
+        NodePtr scriptTracker = _project->getNodeByName("Tracker1");
+        EXPECT_TRUE( bool(scriptTracker) );
+        if (scriptTracker) {
+            expectPoints(scriptTracker, {
+                { "center", { 960, 540 } }, { "from1", { 0, 0 } }, { "from2", { c.from3[0], 0 } },
+                { "from3", { c.from3[0], c.from3[1] } }, { "to3", { c.to3[0], c.to3[1] } },
+            }, std::string(c.id) + " given as the script");
+            scriptTracker->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+        }
+        // what loadPythonScript() left: the directory in sys.path, the module in sys.modules and in __main__
+        const std::string dirLiteral = NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::pythonStringLiteral(scriptDir).toStdString();
+        std::string err, output;
+        EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\n"
+                                                                                      "while " + dirLiteral + " in sys.path:\n"
+                                                                                      "    sys.path.remove(" + dirLiteral + ")\n"
+                                                                                      "sys.modules.pop('" + scriptModule + "', None)\n"
+                                                                                      "globals().pop('" + scriptModule + "', None)\n",
+                                                                                      &err, &output) ) << err;
     }
     _project->resetProject();
 }

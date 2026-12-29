@@ -41,6 +41,7 @@
 
 #include <QAction>
 #include <QApplication> // qApp
+#include <QThread>
 
 
 #include "Engine/CreateNodeArgs.h"
@@ -109,6 +110,10 @@ Gui::stopDragPanel(QSize* initialSize)
 void
 Gui::showAbout()
 {
+    // modal from the start, as exec() means it to be: a modality set on a shown window has no effect, so the main
+    // window stayed usable and a second Help > About ran exec() recursively; nor did the GUI tests see a modal window
+    // (GuiTest.cpp's ModalDialogWatcher, on its Show event)
+    _imp->_aboutWindow->setWindowModality(Qt::ApplicationModal);
     _imp->_aboutWindow->show();
     if ( !GuiApplicationManager::isGuiTestNoFocus() ) {
         _imp->_aboutWindow->raise();
@@ -138,6 +143,7 @@ Gui::openRecentFile()
 void
 Gui::updateRecentFileActions()
 {
+    assert( QThread::currentThread() == qApp->thread() ); // the menus
     // if there are two files with the same filename, give the dirname too
     QStringList files;
     QStringList fileNames;
@@ -151,8 +157,14 @@ Gui::updateRecentFileActions()
         int iTotal = 0;
 
         for (int i = 0; i < numFiles && iTotal < NATRON_MAX_RECENT_FILES; ++i) {
+            // an entry of a file listed already, with another spelling (isSameRecentFile()), which an earlier version
+            // saved: listed once
+            bool listed = false;
+            for (const QString& file : files) {
+                listed = listed || isSameRecentFile(file, allfiles[i]);
+            }
             QFileInfo fi(allfiles[i]);
-            if ( fi.exists() ) {
+            if ( !listed && fi.exists() ) {
                 files.push_back(allfiles[i]);
                 fileNames.push_back(fi.fileName());
                 QString dirName = fi.dir().canonicalPath();
@@ -716,12 +728,13 @@ Gui::onRenderStarted(const QString & sequenceName,
                      int firstFrame,
                      int lastFrame,
                      int frameStep,
+                     unsigned int mipMapLevel,
                      bool canPause,
                      OutputEffectInstance* writer,
                      const ProcessHandlerPtr & process)
 {
     assert( QThread::currentThread() == qApp->thread() );
-    _imp->_progressPanel->startTask(writer->getNode(), firstFrame, lastFrame, frameStep, canPause, true, sequenceName, process);
+    _imp->_progressPanel->startTask(writer->getNode(), firstFrame, lastFrame, frameStep, canPause, true, sequenceName, process, mipMapLevel);
 }
 
 void

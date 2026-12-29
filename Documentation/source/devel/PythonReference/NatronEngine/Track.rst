@@ -70,6 +70,12 @@ Here is an example briefly explaining how to retrieve the tracking data for a tr
 
     print(keyframes)
 
+The functions that edit a track (:func:`setScriptName()<NatronEngine.Track.setScriptName>`,
+:func:`setLabel()<NatronEngine.Track.setLabel>`, :func:`setUserKeyframe()<NatronEngine.Track.setUserKeyframe>`,
+:func:`removeUserKeyframe()<NatronEngine.Track.removeUserKeyframe>` and :func:`reset()<NatronEngine.Track.reset>`)
+raise :class:`RuntimeError` off the main thread, while its parameters can be set on any thread: see
+:ref:`here<tracker.mainThread>`.
+
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

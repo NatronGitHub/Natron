@@ -12,22 +12,22 @@ TimeDissolve node
 Description
 -----------
 
-Dissolves between two inputs, starting the dissolve at the in frame and ending at the out frame.
+Cross-fades from input A to input B over the frames from In to Out.
 
 The In and Out frames are part of the dissolve: the frame before In shows only A, and the frame after Out shows only B. For example, with In 1 and Out 10, frame 0 is A, frames 1 to 10 mix A and B, and frame 11 is B.
 
-You can specify the dissolve curve over time, if the OFX host supports it (else it is a traditional smoothstep).
+The Curve parameter shapes the dissolve on hosts that support parametric parameters (elsewhere, the dissolve is a smoothstep).
 
 Inputs
 ------
 
-+-------+----------------------------------------+----------+
-| Input | Description                            | Optional |
-+=======+========================================+==========+
-| B     | The input you intend to dissolve to.   | Yes      |
-+-------+----------------------------------------+----------+
-| A     | The input you intend to dissolve from. | Yes      |
-+-------+----------------------------------------+----------+
++-------+----------------------------------------------------------------+----------+
+| Input | Description                                                    | Optional |
++=======+================================================================+==========+
+| B     | The clip shown after the dissolve, from the frame after Out.   | Yes      |
++-------+----------------------------------------------------------------+----------+
+| A     | The clip shown before the dissolve, up to the frame before In. | Yes      |
++-------+----------------------------------------------------------------+----------+
 
 Controls
 --------
@@ -36,12 +36,12 @@ Controls
 
 .. cssclass:: longtable
 
-+---------------------------+------------+---------+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Parameter / script name   | Type       | Default | Function                                                                                                                                                                                  |
-+===========================+============+=========+===========================================================================================================================================================================================+
-| In / ``dissolveIn``       | Integer    | 1       | First frame of the dissolve: the frame before it shows only A, and with the default curve this frame already shows some of B.                                                             |
-+---------------------------+------------+---------+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Out / ``dissolveOut``     | Integer    | 10      | Last frame of the dissolve: with the default curve this frame still shows some of A, and the frame after it shows only B.                                                                 |
-+---------------------------+------------+---------+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Curve / ``dissolveCurve`` | Parametric |         | Shape of the dissolve. Horizontal value is from 0 to 1: 0 is the frame before the In frame and should have a value of 0; 1 is the frame after the Out frame and should have a value of 1. |
-+---------------------------+------------+---------+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
++---------------------------+------------+---------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Parameter / script name   | Type       | Default | Function                                                                                                                                                                                                                                                 |
++===========================+============+=========+==========================================================================================================================================================================================================================================================+
+| In / ``dissolveIn``       | Integer    | 1       | First frame of the dissolve: the frame before it shows only A, and with the default curve this frame already shows some of B.                                                                                                                            |
++---------------------------+------------+---------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Out / ``dissolveOut``     | Integer    | 10      | Last frame of the dissolve: with the default curve this frame still shows some of A, and the frame after it shows only B.                                                                                                                                |
++---------------------------+------------+---------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Curve / ``dissolveCurve`` | Parametric |         | Shape of the dissolve: the amount of B (vertical, clamped to [0, 1]) as a function of time (horizontal, from 0 at the frame before In to 1 at the frame after Out). For a dissolve that starts on A and ends on B, the curve goes from 0 at 0 to 1 at 1. |
++---------------------------+------------+---------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+

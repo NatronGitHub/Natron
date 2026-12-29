@@ -1,0 +1,28 @@
+--- Portfile.orig	2026-12-24 22:41:58
++++ Portfile	2026-12-24 22:47:31
+@@ -3,10 +3,23 @@
+ PortSystem          1.0
+ PortGroup           openssl 1.0
+ 
++# Natron: the shim points to openssl4 (OpenSSL 4.1, the 4.x series with the longest support,
++# https://openssl-library.org/source/), not to MacPorts' default openssl3 (the 3.6 series, out of
++# support), so that ${prefix}/include/openssl and ${prefix}/lib/libssl.dylib are OpenSSL 4: the
++# ports that depend on path:lib/libssl.dylib:openssl (openimageio) are rebuilt against it, and a
++# link line that has -L${prefix}/lib (openfx-arena's, through poppler's libcurl) finds OpenSSL 4.
++# The other bundled ports that link OpenSSL are in this overlay and pick openssl4 themselves:
++# openssl.branch 4 (python311, python313, qt6-qtbase, minizip-ng), or an explicit libexec/openssl4
++# path (curl's --with-openssl, qt5's OPENSSL_INCDIR and OPENSSL_LIBDIR); python311, python313 and
++# qt5 also need a patch for it. The other users of openssl3 (cargo, wget, libssh2) are build tools.
++# Drop this port when upstream's default branch is 4 (openssl::default_branch in
++# _resources/port1.0/group/openssl-1.0.tcl).
++openssl.branch      4
++
+ name                openssl
+ epoch               2
+-version             [openssl::default_branch]
+-revision            33
++version             4
++revision            0
+ 
+ categories          devel security
+ license             MIT

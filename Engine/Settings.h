@@ -41,6 +41,8 @@
 #include "Engine/ViewIdx.h"
 #include "Engine/EngineFwd.h"
 
+class QProcessEnvironment;
+
 
 #define kQSettingsSoftwareMajorVersionSettingName "SoftwareVersionMajor"
 
@@ -339,8 +341,81 @@ public:
      **/
     bool isOcioSetByEnvironment() const
     {
-        return _ocioSetByEnvironment;
+        return !_ocioEnvAtStartup.isEmpty();
     }
+
+    /**
+     * @brief The value of the OCIO environment variable when Natron started, or an empty string if it was not set (not
+     * the value that Natron sets, see setCurrentOcioConfig(); a process that Natron started gets the value of the
+     * first Natron process while OCIO is the value that Natron set). It overrides the OpenColorIO configuration of the
+     * projects (Project::useOcioConfig()) and of the preferences.
+     **/
+    const QString& getOcioEnvAtStartup() const
+    {
+        return _ocioEnvAtStartup;
+    }
+
+    /**
+     * @brief Whether getOcioEnvAtStartup() is the one of the Natron process that started this one (a render process,
+     * NatronRenderer started by a script of Natron) rather than the OCIO variable of this process.
+     **/
+    bool isOcioEnvAtStartupInherited() const
+    {
+        return _ocioEnvAtStartupInherited;
+    }
+
+    // for the tests: what getOcioEnvAtStartup() and isOcioEnvAtStartupInherited() return
+    void setOcioEnvAtStartupForTesting(const QString& value,
+                                       bool inherited = false)
+    {
+        _ocioEnvAtStartup = value;
+        _ocioEnvAtStartupInherited = inherited;
+    }
+
+    /**
+     * @brief The OpenColorIO configuration that new projects use, as a project saves it: getOcioEnvAtStartup() if it
+     * was set (which overrides the configuration and is not saved: Project::setOcioConfigOfNewProject()), else the one
+     * of the preferences; the name of a bundled configuration (ocioConfigName()), or the custom file or URI. An empty
+     * string if "Custom config" is selected without a file.
+     **/
+    std::string getOcioConfigForNewProjects() const;
+
+    /**
+     * @brief The file (or the ocio:// URI) of the OpenColorIO configuration config, as a project saves it (see
+     * getOcioConfigForNewProjects()): a name is a bundled configuration, a path is expanded with the project paths of
+     * project, if any (relative to [Project]). An empty string, and the reason in *error (empty if there is none to
+     * tell), if it is not found.
+     **/
+    QString resolveOcioConfig(const std::string& config, Project* project, QString* error) const;
+
+    /**
+     * @brief The name of the bundled OpenColorIO configuration whose file is file, or file itself.
+     **/
+    std::string ocioConfigName(const QString& file) const;
+
+    /**
+     * @brief Whether a and b, two files or URIs of OpenColorIO configurations, are the same configuration.
+     **/
+    static bool isSameOcioConfig(const QString& a, const QString& b);
+
+    /**
+     * @brief Whether file (or a name, see resolveOcioConfig()) is the blender OpenColorIO configuration, the default of
+     * Natron 2.5, which this version doesn't bundle (getBlenderOcioConfigUrl()).
+     **/
+    bool isBlenderOcioConfig(const QString& file) const;
+
+    /**
+     * @brief Sets the OpenColorIO configuration that the plug-ins use, the OCIO environment variable, to file, and the
+     * [OCIO] project path of the projects to its folder.
+     **/
+    void setCurrentOcioConfig(const QString& file);
+
+    /**
+     * @brief Makes the OCIO variable of env, the environment of a render process that Natron starts
+     * (ProcessHandler), its OCIO at startup (see getOcioEnvAtStartup()): the process renders with the configuration
+     * that the nodes of this process use, which a project opened after OpenColorIO nodes were made doesn't change.
+     **/
+    static void setOcioOfRenderProcess(QProcessEnvironment* env);
 
     /**
      * @brief The user keeps the configuration that is used instead of getMissingOcioConfig(): it replaces the missing
@@ -466,6 +541,20 @@ public:
     bool isDefaultAppearanceOutdated() const;
     void restoreDefaultAppearance();
 
+    // the interface is light (dark text on a light background), as with the Light theme: the colours that the
+    // preferences don't give (borders, shadows, text drawn on the interface's backgrounds) are chosen for it
+    bool isLightAppearance() const;
+
+    // the colour scheme of the operating system changed (or is first known): the System theme uses the colours of
+    // the Dark theme (Dark or Unknown) or of the Light theme
+    void applySystemColorScheme(SystemColorScheme scheme);
+
+    // after the colours and the theme are restored (restoreSettings()), with the scheme of the operating system: a
+    // settings file with colours and no theme (Natron 2.5) gets Custom if its colours are not the default ones,
+    // otherwise Dark; without a settings file read (--no-settings, none yet), the theme stays. The colours can be
+    // changed only with Custom
+    void restoreAppearanceTheme(SystemColorScheme scheme);
+
     std::string getUserStyleSheetFilePath() const;
 
 #ifdef NATRON_DOCUMENTATION_ONLINE
@@ -534,6 +623,18 @@ private:
     void initializeKnobsPlugins();
     void initializeKnobsPython();
     void initializeKnobsAppearance();
+
+    // the colour knobs of the Appearance page and its sub-pages: the colours of the Custom theme
+    std::vector<KnobColor*> getAppearanceColorKnobs() const;
+    // the theme whose colours the interface uses: Dark, Light or Custom (System: Dark or Light, as the system's mode)
+    int effectiveAppearanceTheme() const;
+    // the value of dimension dim of an Appearance colour, as the interface uses it: the theme's colour, or the
+    // knob's with the Custom theme
+    double appearanceValue(KnobColor* knob, int dim) const;
+    // the Appearance colours can be changed only with the Custom theme
+    void updateAppearanceColorsEnabled();
+    // refreshes what shows the Appearance colours (after a change of the theme)
+    void refreshAppearance();
     void initializeKnobsGuiColors();
     void initializeKnobsCurveEditorColors();
     void initializeKnobsDopeSheetColors();
@@ -547,6 +648,9 @@ private:
     void setDefaultValues();
 
     bool tryLoadOpenColorIOConfig();
+
+    // after a change of the OpenColorIO configuration of the preferences
+    void onOcioConfigPreferenceChanged();
 
 
     KnobBoolPtr _natronSettingsExist;
@@ -726,6 +830,7 @@ private:
     KnobIntPtr _fontSize;
     KnobFilePtr _qssFile;
     KnobIntPtr _defaultAppearanceVersion;
+    KnobChoicePtr _appearanceTheme; // Dark, Light, System (that of the operating system), or Custom: the colours of the Appearance pages
 
     // Appearance/Main Window
     KnobPagePtr _guiColorsTab;
@@ -797,7 +902,8 @@ private:
     std::vector<ChoiceOption> _knownHostNames;
     bool _restoringSettings;
     bool _ocioRestored;
-    bool _ocioSetByEnvironment;
+    bool _ocioEnvAtStartupInherited = false; // see isOcioEnvAtStartupInherited(), set before _ocioEnvAtStartup
+    QString _ocioEnvAtStartup; // see getOcioEnvAtStartup()
     bool _settingsExisted;
     bool _usingDefaultSettings = false;
     // set by an answer that --no-dialogs gave, for this session only: never saved
@@ -805,6 +911,10 @@ private:
     // the saved OpenColorIO configuration that is not installed (see getMissingOcioConfig())
     std::string _missingOcioConfig;
     bool _defaultAppearanceOutdated;
+    bool _loadingSettings = false; // restoreKnobsFromSettings() sets the values of the settings file
+    bool _settingsFileHasTheme = false; // the settings file last read has a theme
+    bool _settingsFileHasColors = false; // ... Appearance colours (only those changed, as every preference)
+    SystemColorScheme _systemColorScheme = SystemColorScheme::Unknown;
 };
 
 NATRON_NAMESPACE_EXIT

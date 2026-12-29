@@ -52,9 +52,22 @@
 // not saved, as GenericWriter: the host sets it to the name of its file (Node::onFileNameParameterChanged()) and shows
 // it in the label of the Write node; its change is not recorded in kParamUserEdits, and a begin/end pair that has only
 // that change is not recorded either.
+// For Tests/OfxInstanceChangedLock_Test.cpp (EncoderInsideAWrite, #2479): while "VersionWriter.setOnClipChange" is set,
+// the writer sets kParamSetByPlugin to 2, a clip preferences parameter (kOfxImageEffectPropClipPreferencesSlaveParam),
+// in the kOfxActionInstanceChanged of a clip changed by the user, while it holds a "lock" that its clip preferences
+// action would take, and it counts the clip preferences actions run on the same thread while it holds it
+// ("VersionWriter.clipPreferencesUnderLock"; "VersionWriter.clipPreferences" counts them all), as
+// net.natron.test.InstanceChangedLock does.
+// For Tests/gui/test_write_file_change_render.py, the writer counts its instances destroyed in "VersionWriter.destroyed"
+// and the renders of each frame N in "VersionWriter.frameN", and while "VersionWriter.wait" is set, its render sets
+// "VersionWriter.started", waits up to 5 s for "VersionWriter.go", then 500 ms more, and only then reads kParamDependent,
+// as a writer reads its parameters in its render: it adds 1 to "VersionWriter.read", or to "VersionWriter.readFailed"
+// if it can't.
 
+#include <chrono>
 #include <cstring>
 #include <string>
+#include <thread>
 
 #include <ofxCore.h>
 #include <ofxImageEffect.h>
@@ -92,6 +105,8 @@ const char* const kParamEmptyMenu = "natronTestEmptyMenu";
 // the writer's boolean that says whether it set its parameters from its file (kOfxIOParamExistingInstance,
 // Engine/EffectInstance.h; GenericWriter in openfx-io)
 const char* const kParamExistingInstance = "ParamExistingInstance";
+// the "lock" held by this thread while the writer sets kParamSetByPlugin in a clip change (see the comment at the top)
+thread_local int tLockHeld = 0;
 
 // sets the integer parameter name to value
 OfxStatus
@@ -347,6 +362,12 @@ versionPluginMain(bool isReader,
                            kOfxStatOK) ) {
             return kOfxStatFailed;
         }
+        if (!isReader) {
+            if (gEffectSuite->getPropertySet(effect, &props) != kOfxStatOK) {
+                return kOfxStatFailed;
+            }
+            gPropSuite->propSetString(props, kOfxImageEffectPropClipPreferencesSlaveParam, 0, kParamSetByPlugin);
+        }
 
         return kOfxStatOK;
     }
@@ -388,6 +409,15 @@ versionPluginMain(bool isReader,
         if ( hasChangeReason(inArgs, kOfxChangePluginEdited) && isClipChange(inArgs) ) {
             return recordUserEdit(effect, std::string(name) + ";", kParamPluginEdits);
         }
+        if ( !isReader && isUserEdit(inArgs) && isClipChange(inArgs) && natronTestGetCounter("VersionWriter.setOnClipChange") ) {
+            // a clip preferences parameter set under the lock (see the comment at the top)
+            ++tLockHeld;
+            const OfxStatus stat = setIntParam(effect, kParamSetByPlugin, 2);
+            --tLockHeld;
+            if (stat != kOfxStatOK) {
+                return kOfxStatFailed;
+            }
+        }
         // the sublabel, which the host sets when the file changes, only gets a mark (recordUserEdit())
         if ( isUserEdit(inArgs) && (std::strcmp(name, kNatronOfxParamStringSublabelName) == 0) ) {
             return recordUserEdit(effect, kSublabelMark);
@@ -426,8 +456,44 @@ versionPluginMain(bool isReader,
         return kOfxStatReplyDefault;
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
+        if ( !isReader && natronTestGetCounter("VersionWriter.wait") ) {
+            // reads a parameter late, see the comment at the top
+            natronTestSetCounter("VersionWriter.started", 1);
+            for (int i = 0; i < 500 && !natronTestGetCounter("VersionWriter.go"); ++i) {
+                std::this_thread::sleep_for( std::chrono::milliseconds(10) );
+            }
+            std::this_thread::sleep_for( std::chrono::milliseconds(500) );
+            OfxParamSetHandle paramSet = 0;
+            OfxParamHandle param = 0;
+            int value = 0;
+            if ( (gEffectSuite->getParamSet(effect, &paramSet) == kOfxStatOK) &&
+                 (gParamSuite->paramGetHandle(paramSet, kParamDependent, &param, 0) == kOfxStatOK) &&
+                 (gParamSuite->paramGetValue(param, &value) == kOfxStatOK) ) {
+                natronTestIncrementCounter("VersionWriter.read");
+            } else {
+                natronTestIncrementCounter("VersionWriter.readFailed");
+            }
+        }
+        double time = 0.;
+        if ( !isReader && (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) == kOfxStatOK) ) {
+            natronTestIncrementCounter( "VersionWriter.frame" + std::to_string( static_cast<int>(time) ) );
+        }
+
         // nothing is read or written, but the host reads the output image (#2571)
         return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
+    }
+    if ( !isReader && (std::strcmp(action, kOfxImageEffectActionGetClipPreferences) == 0) ) {
+        natronTestIncrementCounter("VersionWriter.clipPreferences");
+        if (tLockHeld) {
+            natronTestIncrementCounter("VersionWriter.clipPreferencesUnderLock");
+        }
+
+        return kOfxStatReplyDefault;
+    }
+    if ( !isReader && (std::strcmp(action, kOfxActionDestroyInstance) == 0) ) {
+        natronTestIncrementCounter("VersionWriter.destroyed");
+
+        return kOfxStatReplyDefault;
     }
 
     return kOfxStatReplyDefault;

@@ -44,7 +44,8 @@ curves is static and you may only specify the number of curves via the *nbCurves
 of the :func:`createParametricParam(name,label,nbCurves)<NatronEngine.UserParamHolder.createParametricParam>` function.
 
 Parametric curves work almost the same way that animation curves do: you can add
-control points and remove them.
+control points and remove them. A curve without control points is the identity, within the
+curve's minimum and maximum.
 
 You can peak the value of the curve at a special *parametric position*  with the :func:`getValue(dimension,parametricPosition)<NatronEngine.ParametricParam.getValue>`
 function. The *parametric position* is represented by the X axis on the graphical user interface.
@@ -169,6 +170,8 @@ NatronEngine.Natron.StatusEnum.eStatusFailed is returned upon failure.
 
 Returns the Y value of the curve at the given *parametricPosition* (on the X axis) of the
 curve at the given *dimension*.
+A curve without control points is the identity, within the curve's minimum and maximum: it
+returns *parametricPosition*, clamped to them.
 
 
 
@@ -182,6 +185,11 @@ curve at the given *dimension*.
     :param b: :class:`float`
 
 Set the color of the curve at the given *dimension*.
+It must be called from the main thread: in a render callback or a Python thread, it raises
+:class:`RuntimeError` (see :ref:`here<effectGraphEdits>`).
+
+.. versionchanged:: 2.6
+   Raises :class:`RuntimeError` off the main thread. Before, it ran on the calling thread.
 
 
 

@@ -105,7 +105,7 @@ class OfxParamToKnob
     };
 
     OFX::Host::Interact::Descriptor interactDesc;
-    mutable QMutex dynamicPropModifiedMutex;
+    mutable QMutex dynamicPropModifiedMutex; //< protects _dynamicPropModified
     int _dynamicPropModified;
     EffectInstanceWPtr _effect;
     AnimationPropertiesHook _animationPropertiesHook;

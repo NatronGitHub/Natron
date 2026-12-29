@@ -1,0 +1,25 @@
+From 8483e4334ad44b3ee77354528da439c1d2328d34 Mon Sep 17 00:00:00 2001
+From: Christoph Reiter <reiter.christoph@gmail.com>
+Date: Sun, 1 Aug 2021 15:18:50 +0200
+Subject: [PATCH 095/N] configure: set _WIN32_WINNT version
+
+---
+ configure.ac | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/configure.ac b/configure.ac
+index 8f585cf..3bf2117 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -4875,6 +4875,11 @@ done
+ IFS=$as_save_IFS
+ AC_MSG_RESULT([$DBM_CFLAGS $DBM_LIBS])
+ 
++case $host in
++  *-*-mingw*)
++    CFLAGS_NODIST="$CFLAGS_NODIST -D_WIN32_WINNT=0x0602";;
++esac
++
+ # Templates for things AC_DEFINEd more than once.
+ # For a single AC_DEFINE, no template is needed.
+ AH_TEMPLATE([_REENTRANT],

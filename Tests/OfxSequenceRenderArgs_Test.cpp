@@ -79,3 +79,26 @@ TEST(OfxSequenceRenderArgs, SingleFrameRender)
     EXPECT_EQ( 0, NatronTestPlugin::counter("SequenceArgs.interactive") );
     node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
 }
+
+// A BeginSequenceRender that fails is followed by no render and no EndSequenceRender: a precondition of End is that
+// "kOfxImageEffectActionRender action was called at least once on the instance" (End's \pre, ofxImageEffect.h); only
+// a successful Begin promises that "kOfxImageEffectActionEndSequenceRender action will be called" (Begin's \post).
+// Natron called End after a failed Begin of a single frame render (#1913).
+TEST(OfxSequenceRenderArgs, NoEndAfterFailedBegin)
+{
+    if ( !NatronTestPlugin::isAvailable(kSequenceArgsPluginID) ) {
+        NatronTestPlugin::reportMissing(kSequenceArgsPluginID);
+
+        return;
+    }
+    NodePtr node = NatronTestPlugin::createNode(kSequenceArgsPluginID);
+    ASSERT_TRUE(node != 0);
+    resetCounters();
+    NatronTestPlugin::setCounter("SequenceArgs.failBegin", 1);
+    // the render fails
+    EXPECT_TRUE( NatronTestPlugin::renderFrame(node, 7.) == nullptr );
+    NatronTestPlugin::setCounter("SequenceArgs.failBegin", 0);
+    EXPECT_GE(NatronTestPlugin::counter("SequenceArgs.begin"), 1);
+    EXPECT_EQ( 0, NatronTestPlugin::counter("SequenceArgs.end") );
+    node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+}

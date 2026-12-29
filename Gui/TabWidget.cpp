@@ -1442,6 +1442,7 @@ TabBar::TabBar(TabWidget* tabWidget,
                QWidget* parent)
     : QTabBar(parent)
     , _dragPos()
+    , _dragTab(-1)
     , _dragPix(0)
     , _tabWidget(tabWidget)
     , _processingLeaveEvent(false)
@@ -1478,10 +1479,23 @@ TabBar::setClickFocus(bool focus)
 void
 TabBar::mousePressEvent(QMouseEvent* e)
 {
+    // the tab pressed, before QTabBar scrolls it into view (QTabBarPrivate::makeVisible()) when the scroll buttons cut
+    // it: the tab then moves, and the mouse may no longer be over it when the drag starts
+    _dragTab = buttonDownIsLeft(e) ? tabAt( e->pos() ) : -1;
     if ( buttonDownIsLeft(e) ) {
         _dragPos = e->pos();
     }
     QTabBar::mousePressEvent(e);
+}
+
+QSize
+TabBar::minimumSizeHint() const
+{
+    // QTabBar's minimum, with scroll buttons, is the width of its two scroll buttons plus 75 pixels, wider than one or
+    // two tabs; the layout then made the bar that wide, and its tabs expanded to fill it. That width came from the size
+    // hint that the hidden scroll buttons cached, which a restyle may leave at the default style's (Gui::loadStyleSheet()
+    // clears the stylesheet before setting it): never more than the tabs need, which follow the stylesheet
+    return QTabBar::minimumSizeHint().boundedTo( sizeHint() );
 }
 
 void
@@ -1589,8 +1603,10 @@ TabBar::mouseMoveEvent(QMouseEvent* e)
 
         return;
     }
-    int selectedTabIndex = tabAt( e->pos() );
-    if (selectedTabIndex != -1) {
+    // the tab pressed, wherever the press scrolled it (mousePressEvent())
+    const int selectedTabIndex = _dragTab;
+    _dragTab = -1;
+    if ( (selectedTabIndex != -1) && ( selectedTabIndex < count() ) ) {
         QPixmap pixmap = makePixmapForDrag(selectedTabIndex);
 
         _tabWidget->startDragTab(selectedTabIndex);
@@ -1665,6 +1681,7 @@ TabBar::mouseReleaseEvent(QMouseEvent* e)
 {
     bool hasClosedTabWidget = false;
 
+    _dragTab = -1;
     if ( _tabWidget->getGui()->isDraggingPanel() ) {
         releaseMouse();
         const QPoint & p = e->globalPos();
@@ -2073,7 +2090,7 @@ TabWidget::setObjectName_mt_safe(const QString & str)
     if ( !strs.empty() && !NATRON_PYTHON_NAMESPACE::isPythonIdentifier(strs) ) {
         // Report the error instead of throwing: this is called from Qt slots (e.g. splitting a pane),
         // through which an exception must not propagate (#1046, #1436).
-        _imp->gui->getApp()->appendToScriptEditor("TabWidget::setObjectName_mt_safe: " + strs + " is not a Python identifier, or is a keyword");
+        _imp->gui->getApp()->appendPlainTextToScriptEditor("TabWidget::setObjectName_mt_safe: " + strs + " is not a Python identifier, or is a keyword");
 
         return;
     }
@@ -2106,7 +2123,7 @@ TabWidget::setObjectName_mt_safe(const QString & str)
     std::string err;
     bool ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, 0);
     if (!ok) {
-        _imp->gui->getApp()->appendToScriptEditor(err);
+        _imp->gui->getApp()->appendPlainTextToScriptEditor(err);
     }
 }
 
@@ -2218,7 +2235,7 @@ TabWidget::onTabScriptNameChanged(PanelWidget* tab,
     bool ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, 0);
     if (!ok) {
         // This is called from a Qt slot: an exception must not propagate through Qt or Python (#1046).
-        _imp->gui->getApp()->appendToScriptEditor("TabWidget::onTabScriptNameChanged: " + err);
+        _imp->gui->getApp()->appendPlainTextToScriptEditor("TabWidget::onTabScriptNameChanged: " + err);
     }
 }
 
@@ -2245,7 +2262,7 @@ TabWidgetPrivate::declareTabToPython(PanelWidget* widget,
     gui->printAutoDeclaredVariable(script);
     bool ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, 0);
     if (!ok) {
-        gui->getApp()->appendToScriptEditor("TabWidget::declareTabToPython: " + err);
+        gui->getApp()->appendPlainTextToScriptEditor("TabWidget::declareTabToPython: " + err);
     }
 }
 
@@ -2279,7 +2296,7 @@ TabWidgetPrivate::removeTabToPython(PanelWidget* widget,
     if (!ok) {
         // Report the error instead of throwing: this is called from Qt slots (e.g. closePane())
         // and from the Python API, through which an exception must not propagate (#1046).
-        gui->getApp()->appendToScriptEditor("TabWidget::removeTabToPython: " + err);
+        gui->getApp()->appendPlainTextToScriptEditor("TabWidget::removeTabToPython: " + err);
     }
 }
 

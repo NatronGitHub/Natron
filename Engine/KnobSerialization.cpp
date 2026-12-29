@@ -117,8 +117,11 @@ void
 ValueSerialization::setLinkAndExpressionFrom(const KnobIPtr & knob,
                                              int dimension)
 {
-    _expression = knob->getExpression(dimension);
-    _exprHasRetVar = knob->isExpressionUsingRetVariable(dimension);
+    // an expression that is only shown is not saved (KnobI::areExpressionsShownOnly())
+    if ( !knob->areExpressionsShownOnly() ) {
+        _expression = knob->getExpression(dimension);
+        _exprHasRetVar = knob->isExpressionUsingRetVariable(dimension);
+    }
     setMasterFrom(knob, dimension);
 }
 

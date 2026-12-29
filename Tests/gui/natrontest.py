@@ -13,7 +13,7 @@ import zlib
 import NatronGui
 import NatronGuiTest
 # the helpers that the GUI tests use as the headless tests do
-from natronheadless import TRACKER_PLUGINS, input_index, set_option  # noqa: F401
+from natronheadless import TRACKER_PLUGINS, check_raises, input_index, set_option  # noqa: F401
 
 natron = NatronGui.natron
 
@@ -434,6 +434,12 @@ def _shiboken():
     return importlib.import_module("shiboken6" if QtCore.__name__.startswith("PySide6") else "shiboken2")
 
 
+def delete_object(obj):
+    """Deletes the C++ object of a PySide wrapper now, e.g. a QObject that Qt keeps a connection to until it exits,
+    after Python is finalized."""
+    _shiboken().delete(obj)
+
+
 def alive(widget):
     """Whether the C++ object of a PySide wrapper still exists."""
     return _shiboken().isValid(widget)
@@ -800,6 +806,37 @@ def undo_index(target):
     return NatronGuiTest.getUndoStack(target)["index"]
 
 
+_TARGET_STACK = object()
+
+
+def check_undo_redo(get, before, after, what, target, stack=_TARGET_STACK, same=None, undo_again=False):
+    """The edit what, just made, is one undo step: an undo gives before back, a redo gives after again.
+
+    Args:
+      get: returns the state that the edit changed.
+      before, after: get() before and after the edit.
+      what: the edit, for the messages.
+      target: where the undo and redo shortcuts go (undo(), redo()), or a pair of functions (undo, redo).
+      stack: the undo stack (see undo_index()) whose index the undo lowers by one, the edit's single command, and
+        the redo raises again: by default target; None for a stack that NatronGuiTest can't read.
+      same: same(got, expected) compares the states, by default with ==.
+      undo_again: undo the edit again at the end, and check before once more.
+    """
+    do_undo, do_redo = target if isinstance(target, tuple) else (lambda: undo(target), lambda: redo(target))
+    stack = target if stack is _TARGET_STACK else stack
+    same = same or (lambda got, expected: got == expected)
+    index = None if stack is None else undo_index(stack)
+    steps = [("undo", do_undo, before, -1), ("redo", do_redo, after, 0)]
+    if undo_again:
+        steps.append(("second undo", do_undo, before, -1))
+    for name, step, expected, offset in steps:
+        step()
+        got = get()
+        check(same(got, expected), "the %s of %s gave %r, not %r" % (name, what, got, expected))
+        if index is not None:
+            check(undo_index(stack) == index + offset, "the %s of %s: the undo index is %d, not %d (one command)"
+                  % (name, what, undo_index(stack), index + offset))
+
 
 def key_frames(param, dimension=0):
     """The (time, value) of the keyframes of an animated parameter."""
@@ -808,6 +845,54 @@ def key_frames(param, dimension=0):
         t = param.getKeyTime(i, dimension)[1]
         keys.append((t, param.getValueAtTime(t, dimension)))
     return keys
+
+
+def curve_offset(target, t, v, dx, dy):
+    """The curve coordinates of the point dx, dy pixels from (t, v) in the Curve Editor's view target (y down, as in
+    the widget)."""
+    wx0, wy0, _, _ = NatronGuiTest.getWidgetPosition(target, t, v)
+    wx1, wy1, _, _ = NatronGuiTest.getWidgetPosition(target, t + 1.0, v + 1.0)
+    return t + dx / float(wx1 - wx0), v + dy / float(wy1 - wy0)
+
+
+def keyframe_fields_answer(edits, final_key):
+    """An answer to the keyframe fields popup of the Curve Editor: for each (index, text), type text in that field
+    and press Return there (which closes the popup), or with final_key "Escape", press Up in each field (which changes
+    the value at once), then Escape. Returns the answer and the list to which it adds the texts of the fields."""
+    QtWidgets = qt_modules()[2]
+    shown = []
+
+    def answer(title, text, class_name):
+        del title, text  # unused
+        popup = QtWidgets.QApplication.activePopupWidget() or QtWidgets.QApplication.activeModalWidget()
+        check(popup is not None, "no keyframe fields popup (%s)" % class_name)
+        boxes = [w for w in popup.findChildren(QtWidgets.QLineEdit) if w.metaObject().className() == "Natron::SpinBox"]
+        _kept_wrappers.append(boxes)  # see find_widgets()
+        shown.append([b.text() for b in boxes])
+        for i, value in edits:
+            if final_key == "Escape":
+                press_key(boxes[i], "Up")
+            else:
+                boxes[i].setText(value)
+                press_key(boxes[i], "Return")
+        if final_key == "Escape":
+            press_key(popup, "Escape")
+        wait_idle()
+        check(not alive(popup) or not popup.isVisible(), "the keyframe fields are still shown")
+        return None
+    return answer, shown
+
+
+def open_keyframe_fields(target, t, v, answer):
+    """A double click on the text drawn under the right of the selected keyframe (or derivative handle) at (t, v) of
+    the Curve Editor's view target, which opens its fields, answered with answer (keyframe_fields_answer())."""
+    NatronGuiTest.clearDialogLog()
+    NatronGuiTest.setDialogAnswers([answer])
+    x, y = curve_offset(target, t, v, 12, 10)
+    double_click(target, x, y)
+    wait_idle()
+    check([d.get("answer") for d in NatronGuiTest.getDialogLog()] == ["handler"],
+          "the double click on the text of the keyframe at %g: %r" % (t, NatronGuiTest.getDialogLog()))
 
 
 # The sizes, in widget pixels, of the handles that the Dope Sheet draws (Gui/DopeSheetView.cpp): a keyframe is
@@ -821,6 +906,35 @@ DOPE_SHEET_HANDLE_WIDTH = 14
 def frames_per_pixel(target, y=0.0):
     """The frames per widget pixel of a view with a time axis (the Dope Sheet, the timeline, the Curve Editor)."""
     return 1.0 / (NatronGuiTest.getWidgetPosition(target, 1, y)[0] - NatronGuiTest.getWidgetPosition(target, 0, y)[0])
+
+
+def curve_file_dialog_fields(dialog):
+    """The fields of the Curve Editor's dialog that imports or exports a curve as an ASCII file, by the text of their
+    label (find_widgets() keeps the wrappers: PySide invalidates those of the children of a deleted wrapper)."""
+    QtWidgets = qt_modules()[2]
+    widgets = find_widgets(lambda w: _has_ancestor(w, lambda a: a is dialog))
+    labels = dict((w.parentWidget(), w.text()) for w in reversed(widgets)
+                  if isinstance(w, QtWidgets.QLabel) and w.text())
+    return dict((labels[w.parentWidget()], w) for w in widgets
+                if isinstance(w, QtWidgets.QLineEdit) and w.parentWidget() in labels)
+
+
+def curve_file_dialog_answer(values, seen):
+    """An answer to that dialog: types values ({label: text}) in its fields and presses OK, after adding to seen the
+    {label: (text, tooltip)} of its fields."""
+    QtWidgets = qt_modules()[2]
+
+    def answer(title, text, class_name):
+        del title, text  # unused
+        dialog = QtWidgets.QApplication.activeModalWidget()
+        check(dialog is not None, "no import/export dialog (%s)" % class_name)
+        fields = curve_file_dialog_fields(dialog)
+        seen.append(dict((k, (f.text(), f.toolTip())) for k, f in fields.items()))
+        for label, value in values.items():
+            check(label in fields, "no field %r in the dialog: %r" % (label, sorted(fields)))
+            fields[label].setText(value)
+        return "ok"
+    return answer
 
 
 def run_checks(checks):
@@ -1145,3 +1259,36 @@ def dialog_log(node, slot):
     log = list(NatronGuiTest.getDialogLog())
     print("%s on %s: dialogs %r" % (slot, node.getScriptName(), log))
     return log
+
+
+def script_editor_widget(class_name):
+    """The widget of the Script Editor of class Natron::class_name (InputScriptTextEdit, OutputScriptTextEdit)."""
+    found = find_widgets(lambda w: w.metaObject().className() == "Natron::" + class_name)
+    check(len(found) == 1, "%s widgets: %d" % (class_name, len(found)))
+    return found[0]
+
+
+def script_editor_button(tooltip_part):
+    """The button of the Script Editor whose tooltip has tooltip_part."""
+    QtWidgets = qt_modules()[2]
+    found = find_widgets(lambda w: isinstance(w, QtWidgets.QAbstractButton) and tooltip_part in w.toolTip()
+                         and w.parentWidget() is not None and w.parentWidget().parentWidget() is not None
+                         and w.parentWidget().parentWidget().metaObject().className() == "Natron::ScriptEditor")
+    check(len(found) == 1, "Script Editor buttons with %r in the tooltip: %d" % (tooltip_part, len(found)))
+    return found[0]
+
+
+class ScriptEditorOutput(object):
+    """While Natron runs Python (a script of the Script Editor, a callback, a pasted text): the Python output goes to
+    the catchers that Natron reads and shows in the Script Editor's output area.
+
+    The test runner sends the output to the terminal (sys.__stdout__), which Natron does not read.
+    """
+
+    def __enter__(self):
+        import __main__
+        self.saved = (sys.stdout, sys.stderr)
+        sys.stdout, sys.stderr = __main__.catchOut, __main__.catchErr
+
+    def __exit__(self, *args):
+        sys.stdout, sys.stderr = self.saved

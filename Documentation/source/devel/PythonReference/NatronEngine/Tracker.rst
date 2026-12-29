@@ -30,6 +30,26 @@ The Tracker is a special class attached to :doc:`effects<Effect>` that needs
 tracking capabilities. It contains all :doc:`tracks<Track>` for this node
 and also allows one to start and stop tracking from a Python script.
 
+.. _tracker.mainThread:
+
+:func:`createTrack()<NatronEngine.Tracker.createTrack>`, :func:`startTracking()<NatronEngine.Tracker.startTracking>`
+and the functions that edit a track, :func:`Track.setScriptName()<NatronEngine.Track.setScriptName>`,
+:func:`Track.setLabel()<NatronEngine.Track.setLabel>`, :func:`Track.setUserKeyframe()<NatronEngine.Track.setUserKeyframe>`,
+:func:`Track.removeUserKeyframe()<NatronEngine.Track.removeUserKeyframe>` and
+:func:`Track.reset()<NatronEngine.Track.reset>`, must be called from the main thread: in a render callback
+(*beforeFrameRender*, *afterFrameRender*...) or a Python thread, they raise :class:`RuntimeError` ("... must be called
+from the main thread"). Create, edit and track the tracks on the main thread instead, before or between the calls to
+:func:`App.render()<NatronEngine.App.render>`. The values of the parameters of a track
+(:func:`Track.getParam()<NatronEngine.Track.getParam>`) can be set on any thread, and
+:func:`stopTracking()<NatronEngine.Tracker.stopTracking>` can be called on any thread: it only asks the tracking to
+stop, as the *Stop* button does.
+
+.. versionchanged:: 2.6
+   :func:`createTrack()<NatronEngine.Tracker.createTrack>`, :func:`startTracking()<NatronEngine.Tracker.startTracking>`,
+   :func:`Track.setScriptName()<NatronEngine.Track.setScriptName>` and :func:`Track.reset()<NatronEngine.Track.reset>`
+   raise :class:`RuntimeError` off the main thread. Before, they edited the tracks, or started the tracking, on the
+   calling thread. (The other functions of this list are new in 2.6.)
+
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

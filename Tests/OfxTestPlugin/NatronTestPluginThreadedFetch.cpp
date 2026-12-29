@@ -32,7 +32,15 @@
 // - "render.image.<x1>_<y1>_<x2>_<y2>", "render.noImage": the Source image that the render action itself fetches,
 //   before it calls multiThread(): the image of the view and mipmap level of the render, which the thread functions
 //   must get too (#2603).
+// - with the "handOff" parameter on, the thread functions don't do the above: thread function 0 fetches the Source
+//   image and hands it to thread function 1, which releases it on its own thread while thread function 0 keeps
+//   fetching and releasing Source images (as HostSupport releases an image on the thread that waits for the GPU
+//   copy of it): "handOff.released" when thread function 1 released it, "handOff.otherThread" when that was on
+//   another thread than the one that fetched it, "handOff.notTaken" when thread function 1 didn't take it within 10 s
+//   (thread function 0 then released it).
 
+#include <atomic>
+#include <chrono>
 #include <cstring>
 #include <sstream>
 #include <string>
@@ -61,6 +69,12 @@ struct RenderCall
     OfxImageEffectHandle effect;
     OfxTime time;
     std::thread::id callingThread;
+    bool handOff = false;
+    // with handOff: the image that thread function 0 fetched, until thread function 1 takes it; the thread that
+    // fetched it; and whether thread function 1 released it
+    std::atomic<OfxPropertySetHandle> handedImage { nullptr };
+    std::thread::id fetchingThread;
+    std::atomic<bool> released { false };
 };
 
 // fetch the Source image at the time of the render, and count whether it was there
@@ -87,13 +101,71 @@ fetchSource(const RenderCall* call,
     return true;
 }
 
+// the "handOff" variant of the thread functions (see the top of the file)
 void
-fetchFunction(unsigned int /*threadIndex*/,
+handOffFunction(unsigned int threadIndex,
+                RenderCall* call)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    OfxImageClipHandle source = 0;
+
+    if (gEffectSuite->clipGetHandle(call->effect, kOfxImageEffectSimpleSourceClipName, &source, 0) != kOfxStatOK) {
+        natronTestIncrementCounter(kPrefix + "noImage");
+
+        return;
+    }
+    if (threadIndex == 0) {
+        OfxPropertySetHandle image = 0;
+        if ( (gEffectSuite->clipGetImage(source, call->time, 0, &image) != kOfxStatOK) || !image ) {
+            natronTestIncrementCounter(kPrefix + "noImage");
+
+            return;
+        }
+        call->fetchingThread = std::this_thread::get_id();
+        call->handedImage.store(image);
+        // fetch and release other images of this thread while the other thread function releases the first one
+        while ( !call->released.load() && (std::chrono::steady_clock::now() < deadline) ) {
+            OfxPropertySetHandle other = 0;
+            if ( (gEffectSuite->clipGetImage(source, call->time, 0, &other) == kOfxStatOK) && other ) {
+                gEffectSuite->clipReleaseImage(other);
+            }
+        }
+        OfxPropertySetHandle notTaken = call->handedImage.exchange(nullptr);
+        if (notTaken) {
+            natronTestIncrementCounter(kPrefix + "handOff.notTaken");
+            gEffectSuite->clipReleaseImage(notTaken);
+        }
+
+        return;
+    }
+    if (threadIndex == 1) {
+        OfxPropertySetHandle image = 0;
+        while ( !( image = call->handedImage.exchange(nullptr) ) && (std::chrono::steady_clock::now() < deadline) ) {
+            std::this_thread::yield();
+        }
+        if (image) {
+            if (std::this_thread::get_id() != call->fetchingThread) {
+                natronTestIncrementCounter(kPrefix + "handOff.otherThread");
+            }
+            gEffectSuite->clipReleaseImage(image);
+            natronTestIncrementCounter(kPrefix + "handOff.released");
+            call->released.store(true);
+        }
+    }
+}
+
+void
+fetchFunction(unsigned int threadIndex,
               unsigned int /*threadMax*/,
               void* customArg)
 {
-    const RenderCall* call = static_cast<const RenderCall*>(customArg);
+    RenderCall* call = static_cast<RenderCall*>(customArg);
 
+    if (call->handOff) {
+        handOffFunction(threadIndex, call);
+
+        return;
+    }
     if (std::this_thread::get_id() != call->callingThread) {
         natronTestIncrementCounter(kPrefix + "otherThread");
     }
@@ -158,7 +230,8 @@ threadedFetchMain(const char* action,
         }
         OfxParamSetHandle paramSet = 0;
         if ( (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
-             (gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble, "value", &props) != kOfxStatOK) ) {
+             (gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble, "value", &props) != kOfxStatOK) ||
+             (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "handOff", &props) != kOfxStatOK) ) {
             return kOfxStatFailed;
         }
 
@@ -169,18 +242,30 @@ threadedFetchMain(const char* action,
         call.effect = effect;
         call.time = 0.;
         call.callingThread = std::this_thread::get_id();
+        OfxParamSetHandle paramSet = 0;
+        OfxParamHandle handOff = 0;
+        int handOffValue = 0;
+        if ( (gEffectSuite->getParamSet(effect, &paramSet) == kOfxStatOK) &&
+             (gParamSuite->paramGetHandle(paramSet, "handOff", &handOff, 0) == kOfxStatOK) &&
+             (gParamSuite->paramGetValue(handOff, &handOffValue) == kOfxStatOK) ) {
+            call.handOff = (handOffValue != 0);
+        }
         if (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &call.time) != kOfxStatOK) {
             natronTestIncrementCounter(kPrefix + "multiThread.failed");
         } else {
-            (void)fetchSource(&call, "render.");
+            if (!call.handOff) {
+                (void)fetchSource(&call, "render.");
+            }
             if (gThreadSuite->multiThread(fetchFunction, 2, &call) != kOfxStatOK) {
                 natronTestIncrementCounter(kPrefix + "multiThread.failed");
             }
         }
-        std::thread pluginThread([&call]() {
-            (void)fetchSource(&call, "pluginThread.");
-        });
-        pluginThread.join();
+        if (!call.handOff) {
+            std::thread pluginThread([&call]() {
+                (void)fetchSource(&call, "pluginThread.");
+            });
+            pluginThread.join();
+        }
 
         return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }

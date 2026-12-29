@@ -8,10 +8,21 @@ or :func:`render(tasks)<NatronEngine.App.render>` functions
 of the :ref:`App<App>` class.
 The parameters passed are:
 
-* The *writeNode*: This should point to the node you want to start rendering with
+* The *effect*: the Write node (or DiskCache node) to render. Another node, a Viewer or the Output
+  node of a group included, is refused: Natron prints "Invalid write node" and renders nothing
 * The *firstFrame*: This is the first frame to render in the sequence
 * The *lastFrame*: This is the last frame to render in the sequence
 * The *frameStep*: This is the number of frames the timeline should step before rendering a new frame, e.g. To render frames 1,3,5,7,9, you can use a frameStep of 2
+* The *renderScale* (optional, 1 by default): renders smaller images, written to the *Proxy File* of
+  the Write node (see :func:`render()<NatronEngine.App.render>`)
+
+A script can make the Write node with
+:func:`createWriter(filename)<NatronEngine.App.createWriter>`, which chooses the writer plug-in from
+the extension of the file and sets its file name::
+
+    writer = app.createWriter("/tmp/out/frame####.exr")
+    writer.connectInput(0, app.Blur1)
+    app.render(writer, 1, 10)
 
 Natron always renders from the *firstFrame* to the *lastFrame*.
 Generally Natron uses multiple threads to render concurrently several frames, you can control
@@ -41,7 +52,13 @@ This function can take an optional *frameStep* parameter::
 
 
 You can use the :ref:`after render callback<afterRenderCallback>` to call code to be run once the render
-is finished.
+is finished: its *aborted* argument tells whether the render was stopped.
+
+:func:`render()<NatronEngine.App.render>` returns nothing. When the render of a Write node fails (a
+file that can't be written, an error upstream, an exception in a render callback), Natron prints an
+error, and NatronRenderer exits with status 1, also if the script rendered
+other Write nodes successfully: see :ref:`cl-exit-status`. A script can choose the status itself with
+:meth:`natron.quit(status)<NatronEngine.PyCoreApplication.quit>`.
 
 
 For convenience, the :ref:`App<App>` class also have a :func:`render(tasks)<NatronEngine.App.render>` function taking

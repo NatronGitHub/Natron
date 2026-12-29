@@ -388,16 +388,27 @@ OfxHost::setProperties()
     _properties.setIntProperty(kOfxImageEffectPropSupportsMultiResolution, 1);
     _properties.setIntProperty(kOfxImageEffectPropSupportsTiles, 1);
     _properties.setIntProperty(kOfxImageEffectPropTemporalClipAccess, 1);
-    _properties.setStringProperty(kOfxImageEffectPropSupportedComponents,  kOfxImageComponentRGBA, 0);
-    _properties.setStringProperty(kOfxImageEffectPropSupportedComponents,  kOfxImageComponentAlpha, 1);
-    if ( appPTR->getCurrentSettings()->areRGBPixelComponentsSupported() ) {
-        _properties.setStringProperty(kOfxImageEffectPropSupportedComponents,  kOfxImageComponentRGB, 2);
-    }
-    _properties.setStringProperty(kOfxImageEffectPropSupportedComponents,  kFnOfxImageComponentMotionVectors, 3);
-    _properties.setStringProperty(kOfxImageEffectPropSupportedComponents,  kFnOfxImageComponentStereoDisparity, 4);
+    {
+        // each value "must be one of" the components (ofxImageEffect.h): no gap where RGB is left out (a fixed index
+        // after it made an empty string)
+        std::vector<const char*> components;
+        components.push_back(kOfxImageComponentRGBA);
+        components.push_back(kOfxImageComponentAlpha);
+        if ( appPTR->getCurrentSettings()->areRGBPixelComponentsSupported() ) {
+            components.push_back(kOfxImageComponentRGB);
+        }
+        components.push_back(kFnOfxImageComponentMotionVectors);
+        components.push_back(kFnOfxImageComponentStereoDisparity);
 #ifdef OFX_EXTENSIONS_NATRON
-    _properties.setStringProperty(kOfxImageEffectPropSupportedComponents,  kNatronOfxImageComponentXY, 5);
+        components.push_back(kNatronOfxImageComponentXY);
 #endif
+        OFX::Host::Property::String* prop = _properties.fetchStringProperty(kOfxImageEffectPropSupportedComponents);
+        assert(prop);
+        if (prop) {
+            // sets the dimension too
+            prop->setValueN( components.data(), static_cast<int>( components.size() ) );
+        }
+    }
     _properties.setStringProperty(kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthFloat, 0);
     _properties.setStringProperty(kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthShort, 1);
     _properties.setStringProperty(kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthByte, 2);
@@ -707,8 +718,10 @@ OfxHost::vmessage(const char* msgtype,
                   const char* format,
                   va_list args)
 {
-    assert(msgtype);
-    assert(format);
+    if (!msgtype || !format) {
+        // "kOfxStatFailed - if the message could not be posted for some reason" (ofxMessage.h); never dereference NULL
+        return kOfxStatFailed;
+    }
     std::string message = StrUtils::vformat(format, args);
     std::string type(msgtype);
 
@@ -728,13 +741,20 @@ OfxHost::vmessage(const char* msgtype,
         //        Dialogs::warningDialog(NATRON_APPLICATION_NAME, message);
         appPTR->writeToErrorLog_mt_safe( tr("Plug-in"), QDateTime::currentDateTime(), QString::fromUtf8( message.c_str() ) );
     } else if (type == kOfxMessageMessage) {
-        Dialogs::informationDialog(NATRON_APPLICATION_NAME, message);
+        // as Node::message(): logged from another thread, which a dialog would make wait for the main thread, or while
+        // this thread has an OpenGL context, where a modal dialog must not run its event loop
+        if ( OpenGLFrameLease::messageMustBeLogged() ) {
+            appPTR->writeToErrorLog_mt_safe( tr("Plug-in"), QDateTime::currentDateTime(), QString::fromUtf8( message.c_str() ) );
+        } else {
+            Dialogs::informationDialog(NATRON_APPLICATION_NAME, message);
+        }
     } else if (type == kOfxMessageQuestion) {
         // As for a question posted on an effect (OfxImageEffectInstance::vmessage(), Node::question()): the user's
         // reply, or an error if nobody can answer: in background mode or before the first project window (where
-        // Dialogs::questionDialog() answers yes, e.g. during the plug-in scan), or from another thread. "It is an
-        // error to post a question message if the plugin is not in an interactive session" (ofxMessage.h).
-        if ( appPTR->isBackground() || ( QThread::currentThread() != qApp->thread() ) || !appPTR->getTopLevelInstance() ) {
+        // Dialogs::questionDialog() answers yes, e.g. during the plug-in scan), or from another thread or while this
+        // thread has an OpenGL context (OpenGLFrameLease::messageMustBeLogged()). "It is an error to post a question
+        // message if the plugin is not in an interactive session" (ofxMessage.h).
+        if ( appPTR->isBackground() || OpenGLFrameLease::messageMustBeLogged() || !appPTR->getTopLevelInstance() ) {
             // as Node::question(): say which question was not asked
             const QString notAsked = QString::fromUtf8("Question not asked (nobody can answer it): %1").arg( QString::fromUtf8( message.c_str() ) );
             // (printed on stderr too in background mode, by writeToErrorLog_mt_safe())
@@ -917,6 +937,21 @@ OfxHost::getPluginContextAndDescribe(OFX::Host::ImageEffect::ImageEffectPlugin* 
     if (!desc) {
         throw std::runtime_error( tr("Plug-in parameters and inputs description (kOfxImageEffectActionDescribeInContext) failed in context %1.")
                                   .arg( failedContexts.join( QString::fromUtf8(", ") ) ).toStdString() );
+    }
+
+    // The OpenColorIO plug-ins (their parameters are named ocio..., such as ocioConfigFile and ocioInputSpace) read the
+    // OCIO environment variable when they describe their parameters: their menus and the default of their OCIO Config
+    // File keep that configuration in this process (see Project::useOcioConfig()). Those without such parameters
+    // (OCIOFileTransform, OCIOCDLTransform) read it through OCIO::GetCurrentConfig(), which keeps the first
+    // configuration it reads in this process.
+    bool readsOcioConfig = AppManager::isOCIOPluginID( plugin->getIdentifier() );
+    const std::map<std::string, OFX::Host::Param::Descriptor*>& params = desc->getParams();
+    for (std::map<std::string, OFX::Host::Param::Descriptor*>::const_iterator it = params.begin();
+         !readsOcioConfig && it != params.end(); ++it) {
+        readsOcioConfig = AppManager::isOCIOParamName(it->first);
+    }
+    if (readsOcioConfig) {
+        appPTR->noteOCIOConfigUsedByPlugins();
     }
 
     //Create the mask clip if needed
@@ -2444,7 +2479,7 @@ OfxHost::requestDialog(OfxImageEffectHandle instance,
         if (instance) {
             // NULL if the handle is not an effect (its magic number): kOfxStatFailed below, ofxDialog.h has no
             // kOfxStatErrBadHandle
-            OFX::Host::ImageEffect::Base *effectBase = OFX::Host::ImageEffect::effectBaseFromHandle(instance);
+            OFX::Host::ImageEffect::Base *effectBase = OFX::Host::fromHandle<OFX::Host::ImageEffect::Base>(instance);
             effectInstance = dynamic_cast<OfxImageEffectInstance*>(effectBase);
         } else {
             // A NULL instance handle (OfxDialogSuiteV2 with a NULL handle; HostSupport also passes NULL for

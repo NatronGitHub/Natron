@@ -64,6 +64,8 @@ NATRON_NAMESPACE_USING
 
 #define kGPUApis "net.natron.test.GPUApis"
 #define kGPUApisNoCPU "net.natron.test.GPUApisNoCPU"
+#define kGPUApisNoCPUTiles "net.natron.test.GPUApisNoCPUTiles"
+#define kNatronTestPluginRamp "net.natron.test.Ramp"
 #define kParamRoD "net.natron.test.ParamRoD"
 
 // (not compiled without Metal: on the other OSes, its tests could never run)
@@ -328,6 +330,43 @@ TEST_F(MetalRender, BuffersOrTextures)
     size->setValue(16384.);
     image = NatronTestPlugin::renderFrame(node, 4.);
     EXPECT_NEAR( kNatronTestGPUApisMetalTextures, value(image, 16380, 1, 0), kTolerance ) << "the largest texture";
+}
+
+// The pixels of the render window that the plug-in doesn't write are 0 in every channel, with Metal buffers and
+// textures: HostSupport clears the output on the device (a clear pass of the texture, or a clear of the shared
+// buffer) instead of uploading Natron's output image (https://github.com/NatronGitHub/openfx/pull/635). The plug-in
+// writes only the left half of the window (leftHalfOnly).
+TEST_F(MetalRender, UnwrittenOutputPixelsAreZero)
+{
+    if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ kGPUApisNoCPUTiles, kNatronTestPluginRamp }) ) {
+        return;
+    }
+    MetalOnly prefs;
+    NatronTest::NodeScope nodes;
+    NodePtr ramp = nodes.create(kNatronTestPluginRamp);
+    NodePtr gpu = nodes.create(kGPUApisNoCPUTiles);
+    ASSERT_TRUE( connect(ramp, gpu) ) << "Source gives the plug-in its region of definition";
+    ASSERT_TRUE( setBool(gpu, "leftHalfOnly", true) );
+    const RectI window(100, 50, 300, 150);
+    for (int textures = 0; textures < 2; ++textures) {
+        SCOPED_TRACE(textures ? "textures" : "buffers");
+        ScopedBoolPreference prefer("preferMetalTextures", textures != 0);
+        ASSERT_TRUE( prefer.ok() );
+        appPTR->clearAllCaches();
+        ImagePtr image = NatronTestPlugin::renderFrame(gpu, 1. + textures, true, AbortableRenderInfoPtr(), &window);
+        ASSERT_TRUE(image) << "the render failed";
+        const float api = textures ? kNatronTestGPUApisMetalTextures : kNatronTestGPUApisMetal;
+        const int written[][2] = { { 100, 50 }, { 150, 100 }, { 199, 149 } };
+        for (const int (&p)[2] : written) {
+            EXPECT_NEAR( api, value(image, p[0], p[1], 0), kTolerance ) << "(" << p[0] << ", " << p[1] << ")";
+        }
+        const int unwritten[][2] = { { 200, 50 }, { 250, 100 }, { 299, 149 } };
+        for (const int (&p)[2] : unwritten) {
+            for (int c = 0; c < 4; ++c) {
+                EXPECT_EQ( 0.f, value(image, p[0], p[1], c) ) << "(" << p[0] << ", " << p[1] << ") channel " << c;
+            }
+        }
+    }
 }
 
 // kOfxStatGPURenderFailed from the Metal render: the node renders again without Metal, with the next API (OpenGL),

@@ -25,7 +25,10 @@
 // "layer":
 // - in kOfxActionInstanceChanged, for its "trigger" parameter and for its Source clip;
 // - in kOfxActionEndInstanceChanged, after a kOfxActionInstanceChanged for its "triggerEnd" parameter;
-// - in kOfxActionSyncPrivateData.
+// - in kOfxActionSyncPrivateData;
+// - in the actions of its overlay interact (pen down, motion and up, key down, up and repeat, focus gained and lost;
+//   "Setting Parameters", ofxParameter.rst), which counts them ("InstanceChangedLock.interactActions", #2479), and in
+//   the same actions of the parameter interact of "trigger" (Tests/gui/test_param_interact_changes.py).
 // A reader variant, which the Read node wraps as its decoder (the path of ReadOIIO), sets "layer" in
 // kOfxActionInstanceChanged for its file parameter. The Read node only wraps the bundled readers
 // (ReadNode::isBundledReader()), so it has the ID of the Blackmagic RAW reader, which is not open source (no bundle
@@ -37,6 +40,7 @@
 
 #include <ofxCore.h>
 #include <ofxImageEffect.h>
+#include <ofxInteract.h>
 #include <ofxParam.h>
 #include <ofxProperty.h>
 #include <tuttle/ofxReadWrite.h>
@@ -49,6 +53,7 @@ OfxHost* gHost = 0;
 const OfxPropertySuiteV1* gPropSuite = 0;
 const OfxImageEffectSuiteV1* gEffectSuite = 0;
 const OfxParameterSuiteV1* gParamSuite = 0;
+const OfxInteractSuiteV1* gInteractSuite = 0;
 
 // the instances that set "layer" in their next kOfxActionEndInstanceChanged
 std::mutex gMutex;
@@ -102,6 +107,37 @@ setLayerUnderLock(OfxImageEffectHandle effect)
     return stat;
 }
 
+// the overlay interact of the filter, and the parameter interact of its "trigger": each of its actions in which a
+// plug-in may set parameters sets "layer" under the lock
+OfxStatus
+overlayMain(const char* action,
+            const void* handle,
+            OfxPropertySetHandle /*inArgs*/,
+            OfxPropertySetHandle /*outArgs*/)
+{
+    const char* const setting[] = {
+        kOfxInteractActionPenDown, kOfxInteractActionPenMotion, kOfxInteractActionPenUp, kOfxInteractActionKeyDown,
+        kOfxInteractActionKeyUp, kOfxInteractActionKeyRepeat, kOfxInteractActionGainFocus, kOfxInteractActionLoseFocus
+    };
+
+    for (const char * name : setting) {
+        if (std::strcmp(action, name) == 0) {
+            OfxPropertySetHandle props = 0;
+            void* effect = 0;
+            if ( (gInteractSuite->interactGetPropertySet( (OfxInteractHandle)handle, &props ) != kOfxStatOK) ||
+                 (gPropSuite->propGetPointer(props, kOfxPropEffectInstance, 0, &effect) != kOfxStatOK) || !effect ) {
+                return kOfxStatFailed;
+            }
+            natronTestIncrementCounter("InstanceChangedLock.interactActions");
+
+            // kOfxStatOK: the action is trapped (the host stops there)
+            return (setLayerUnderLock( (OfxImageEffectHandle)effect ) == kOfxStatOK) ? kOfxStatOK : kOfxStatFailed;
+        }
+    }
+
+    return kOfxStatReplyDefault;
+}
+
 OfxStatus
 lockPluginMain(bool isReader,
                const char* action,
@@ -116,8 +152,9 @@ lockPluginMain(bool isReader,
         gPropSuite = (const OfxPropertySuiteV1*)gHost->fetchSuite(gHost->host, kOfxPropertySuite, 1);
         gEffectSuite = (const OfxImageEffectSuiteV1*)gHost->fetchSuite(gHost->host, kOfxImageEffectSuite, 1);
         gParamSuite = (const OfxParameterSuiteV1*)gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1);
+        gInteractSuite = (const OfxInteractSuiteV1*)gHost->fetchSuite(gHost->host, kOfxInteractSuite, 1);
 
-        return (gPropSuite && gEffectSuite && gParamSuite) ? kOfxStatOK : kOfxStatErrMissingHostFeature;
+        return (gPropSuite && gEffectSuite && gParamSuite && gInteractSuite) ? kOfxStatOK : kOfxStatErrMissingHostFeature;
     }
 
     if (std::strcmp(action, kOfxActionDescribe) == 0) {
@@ -138,6 +175,9 @@ lockPluginMain(bool isReader,
         }
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat);
         gPropSuite->propSetString(props, kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe);
+        if (!isReader) {
+            gPropSuite->propSetPointer(props, kOfxImageEffectPluginPropOverlayInteractV1, 0, (void*)&overlayMain);
+        }
 
         return kOfxStatOK;
     }
@@ -162,6 +202,9 @@ lockPluginMain(bool isReader,
         for (const char*  name : params) {
             if (!paramSet || (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, name, &props) != kOfxStatOK)) {
                 return kOfxStatFailed;
+            }
+            if ( !isReader && (std::strcmp(name, "trigger") == 0) ) {
+                gPropSuite->propSetPointer(props, kOfxParamPropInteractV1, 0, (void*)&overlayMain);
             }
         }
 

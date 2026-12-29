@@ -12,11 +12,13 @@
 #   SDK steps: disk nobrew clt macports macports_conf overlay sync pins osmesa compiler tools libs python_qt
 #              dmgtools rebuild_target fixups
 #   env:       REDO="step..." re-runs steps already marked done; PROXY=socks5h://... for internet access
+#              SDK_FLAVOUR=qt5 (default: Qt 5.15, PySide2, Python 3.11) or qt6 (Qt 6.12, PySide6,
+#              Python 3.13): the flavour of the SDK, which never changes in an existing SDK
 #              BUNDLE_ONLY_REBUILD=1: on a macOS newer than the target (GitHub's macos-15 runners),
-#              install from MacPorts' binary archives, and rebuild from source only the ports whose
-#              files go into the DMG (bundled_ports), not the build tools; "update" upgrades only
-#              those (and their namesakes, bundled_ports -n), and a broken build tool is rebuilt
-#              once from source (step_rebuild_target)
+#              install from MacPorts' binary archives of the target's macOS (MP_PLATFORM), and
+#              rebuild from source only the ports whose files go into the DMG and are still built
+#              for a newer macOS (bundled_ports), not the build tools; "update" upgrades only
+#              those, and a broken build tool is rebuilt once from source (step_rebuild_target)
 #   others:    sync (re-publish the overlay), update (refresh an existing SDK), cleanup (shrink the image), build (build Natron)
 # Logs:  ~/provision-logs/<step>.log ; done markers in ~/provision-logs/<step>.done
 set -euo pipefail
@@ -58,6 +60,26 @@ elif [ "$os_major" -ge 24 ]; then clang_version=18
 elif [ "$os_major" -gt 10 ]; then clang_version=17
 else                              clang_version=11; fi
 
+# BUNDLE_ONLY_REBUILD=1 on a macOS newer than $macos_target (GitHub's macOS 15 runners): install
+# MacPorts' binary archives of $macos_target's Darwin (darwin_23 for macOS 14), which are built
+# for it (minos 14.0, with the Command Line Tools' macOS 14 SDK), rather than those of the runner's
+# macOS, which would then have to be rebuilt from source. MacPorts takes the platform of the
+# archive names and of the registry from the port options os.major and os.version
+# (macports-base src/port1.0/portmain.tcl, whose defaults come from uname; portutil.tcl
+# _get_compatible_platform and get_portimage_name), and port(1)'s key=value options take
+# precedence over the Portfile and apply to the port's dependencies (macports.tcl mportdepends).
+# macports.conf can't set them: mp_args adds them after every port name of an install, upgrade or
+# archivefetch, which all go through $PORT (port_retry, prefetch_archives). A port command that
+# installs without them registers the runner's platform: step_fixups fails on it
+# (registry_platform_check). Not a documented MacPorts use (it is described in
+# https://trac.macports.org/ticket/73978): check it again on every MACPORTS_VERSION bump.
+# os.version: macOS 14.6 and later are Darwin 23.6 (the archives record 23.6.0).
+MP_PLATFORM=()
+target_darwin=$(( ${macos_target%%.*} + 9 ))
+if [ "$BUNDLE_ONLY_REBUILD" = 1 ] && [ "$os_major" -gt "$target_darwin" ]; then
+    MP_PLATFORM=("os.major=$target_darwin" "os.version=$target_darwin.6.0")
+fi
+
 # Downloads retry transient network errors (a DNS failure, a reset connection, an HTTP 5xx).
 # --retry-all-errors needs curl 7.71 (macOS 12 and later); output goes to files (-o), which curl
 # truncates before a retry, never to a pipe, where a retry would append a second copy.
@@ -74,11 +96,22 @@ else
 fi
 HTTP_PROXY_PORT=8118
 
+# The tart-only layer: what only the tart VMs need, installed on top of the SDK when it is first
+# needed, in the VM that needs it (a clone of the SDK image), never in the SDK itself, which the
+# GitHub runners share. Only with a proxy (PROXY, which tart-common.sh's vm_provision always sets).
+# - privoxy, the HTTP->SOCKS proxy of start_http_proxy: without its default +https_inspection,
+#   which links OpenSSL (privoxy 4.2.0's openssl.c doesn't build against the overlay's OpenSSL 4).
+#   Built from source (no binary archive: GPL-2 with OpenSSL, or a non-default variant).
+tart_layer() {
+    [ -n "$PROXY" ] || return 0
+    command -v privoxy > /dev/null || $PORT install privoxy -https_inspection
+}
+
 # pip can't use a SOCKS proxy (bug in its vendored urllib3), but it handles HTTP proxies:
 # run privoxy on the guest's loopback, forwarding to the SOCKS proxy, for the build scripts' pip.
 start_http_proxy() {
     [ -n "$PROXY" ] || return 0
-    command -v privoxy > /dev/null || { echo "privoxy is missing (run: natron-sdk.sh update tools)"; return 1; }
+    tart_layer
     if ! nc -z 127.0.0.1 $HTTP_PROXY_PORT 2> /dev/null; then
         local socks=${PROXY#*://}
         mkdir -p "$HOME/.privoxy"
@@ -91,6 +124,54 @@ start_http_proxy() {
     export HTTP_PROXY=$http_proxy HTTPS_PROXY=$https_proxy
 }
 PORT="port_retry"
+# The arguments of a port command, with MP_PLATFORM after each port name (and pseudo-port, e.g.
+# rdepof:) of an install, upgrade or archivefetch, in MP_ARGS: port(1) attaches a key=value option
+# to the port name before it.
+mp_args() {
+    local a e action=""
+    MP_ARGS=()
+    for a in "$@"; do
+        MP_ARGS+=("$a")
+        [ ${#MP_PLATFORM[@]} -gt 0 ] || continue
+        if [ -z "$action" ]; then
+            case $a in install|upgrade|archivefetch) action=$a ;; esac
+            continue
+        fi
+        case $a in
+            -*|+*|@*|*=*) ;;
+            # (MP_PORT_OPTIONS: the options of some ports, below)
+            *) MP_ARGS+=("${MP_PLATFORM[@]}")
+               for e in ${MP_PORT_OPTIONS[@]+"${MP_PORT_OPTIONS[@]}"}; do
+                   # shellcheck disable=SC2206 # one word per option
+                   if [ "${e%% *}" = "$a" ]; then MP_ARGS+=(${e#* }); fi
+               done ;;
+        esac
+    done
+}
+# With MP_PLATFORM, the options of some ports, after their name ("port option..."); port(1)'s
+# key=value options take precedence over the Portfile's (portutil.tcl handle_option, user_options):
+# - poppler: a port whose Portfile needs MacPorts' legacy support on darwin 23 (its legacysupport
+#   PortGroup's newest_darwin_requires_legacy) would link libMacportsLegacySupport, whose Apple
+#   files are under the APSL 2.0, and compile against MacPorts' libc++ headers: poppler 26.12
+#   (macports-ports e39186eb0d, for the C++23 that macOS 14's own libc++ headers lack). It is built
+#   from source here anyway (poppler -boost is not the default variant): build it as on the
+#   runner's macOS, with its Xcode's libc++ headers for $macos_target, whose availability markup
+#   fails the build on a library feature that $macos_target lacks.
+# - ImageMagick7: its +natron variant blacklists Apple clang (OpenMP), and MacPorts' compiler
+#   fallback for darwin 23 then picks macports-clang-17, which pulled clang-17 and llvm-17 (900 MB,
+#   used by nothing else) into the SDK next to step_compiler's clang-$clang_version: build it
+#   with the latter.
+MP_PORT_OPTIONS=(
+    "poppler legacysupport.newest_darwin_requires_legacy=0 legacysupport.use_mp_libcxx=no legacysupport.use_mp_libcxx_headers=no"
+    "ImageMagick7 configure.compiler=macports-clang-$clang_version"
+)
+# The outdated ports, by version: "port outdated" also lists a port whose registered platform
+# (darwin 23, MP_PLATFORM) is not the system's, with the reason "(platform darwin 23 != darwin
+# 24)", which these lines leave out (port.tcl compares with the system's os_major, not with the
+# option).
+outdated_ports() {
+    port -q outdated | awk '!/\(platform [a-z]+ [0-9]+ != [a-z]+ [0-9]+\)/ {print $1}'
+}
 # large downloads through the SOCKS tunnel are sometimes cancelled: retry port commands.
 # MacPorts fetches binary archives in the background while it installs other ports, and when
 # such a fetch fails it silently builds the port from source (e.g. llvm-18, hours instead of
@@ -112,7 +193,8 @@ prefetch_archives() { # [-n] install|upgrade [-f] port [+variant -variant]...
     expr="$expr$deps"
     for i in 1 2 3; do
         # shellcheck disable=SC2086
-        if $SUDO port -N archivefetch $expr; then break; fi
+        mp_args archivefetch $expr
+        if $SUDO port -N "${MP_ARGS[@]}"; then break; fi
         echo "port archivefetch failed (attempt $i)"
         sleep 10
     done
@@ -126,22 +208,37 @@ prefetch_archives() { # [-n] install|upgrade [-f] port [+variant -variant]...
 port_retry() {
     local i
     case " $* " in *" install "*|*" upgrade "*) prefetch_archives "$@" ;; esac
+    mp_args "$@"
     for i in 1 2 3; do
-        $SUDO port -v -N "$@" && return 0
+        $SUDO port -v -N "${MP_ARGS[@]}" && return 0
         echo "port $* failed (attempt $i)"
         sleep 10
     done
     return 1
 }
 nopy="-python27 -python38 -python39 -python310 -python311 -python312 -python313 -python314"
-# Python of the Qt5 SDK: 3.11 (Python version policy, see INSTALL_MACOS.md section 8; 3.10 is EOL)
-pyver=3.11
+# The flavour (Python version policy, see INSTALL_MACOS.md section 8; VFX Reference Platform
+# CY2027, except Qt 6): qt5, the overlay's qt5 (Qt 5.15) with py311-pyside2 and Python 3.11 (3.10
+# is EOL), the SDK of RB-2.6's builds; qt6, MacPorts' qt6 ports (the latest Qt 6.x release, 6.12.1 today) with the
+# overlay's py313-pyside6 (MacPorts' PySide6 with only the shipped modules) and Python 3.13, the SDK
+# of RB-2.7's Qt 6 builds. pyside: the
+# PySide port, its Python module and the generator's name; qtports: the prefix of the Qt ports;
+# qtpy: the QtPy wheel (QtPy 2 for PySide6) and its sha256.
+SDK_FLAVOUR=${SDK_FLAVOUR:-qt5}
+case $SDK_FLAVOUR in
+    qt5) pyver=3.11 pyside=pyside2 qtports=qt5- qtpy="1.11.2 83c502973e9fdd7b648d8267a421229ea3d9a0651c22e4c65a4d9228479c39b6" ;;
+    qt6) pyver=3.13 pyside=pyside6 qtports=qt6- qtpy="2.4.3 72095afe13673e017946cc258b8d5da43314197b741ed2890e563cf384b51aa1" ;;
+    *) echo "provision.sh: SDK_FLAVOUR is qt5 or qt6, not $SDK_FLAVOUR" >&2; exit 2 ;;
+esac
 pyv=${pyver/./}
-# openimageio's python variants: only the SDK's (its Portfile defaults to the newest Python)
+# PySide2 or PySide6, shiboken2 or shiboken6
+pysidemod=PySide${pyside#pyside}
+shiboken=shiboken${pyside#pyside}
+# openimageio's python variants: none (its Portfile defaults to the newest Python's). The SDK
+# uses its library and oiiotool (build-OSX-installer.sh), never its Python module, whose NumPy
+# the DMG doesn't ship either.
 oiio_python_variants() {
-    local v out=+python$pyv
-    for v in 310 311 312 313 314; do [ "$v" = "$pyv" ] || out="$out -python$v"; done
-    echo "$out"
+    echo -python310 -python311 -python312 -python313 -python314
 }
 
 # Grow the APFS container to the (possibly enlarged) virtual disk (see tart docs, "disk resizing").
@@ -412,8 +509,9 @@ step_overlay() {
     port file openimageio | grep -q '^/opt/MacPorts-Natron/' || { echo "overlay not used"; exit 1; }
 }
 
-# OSMesa and LLVM are static libraries linked into Natron: build them for $macos_target too
-# (osmesa-install.sh honours MACOSX_DEPLOYMENT_TARGET). Rebuilt if built for a newer macOS, or if
+# OSMesa and LLVM are static libraries linked into Natron: osmesa-install's release archive for
+# $macos_target (osmesa_from_archive), else built for it (osmesa-install.sh honours
+# MACOSX_DEPLOYMENT_TARGET). Rebuilt if built for a newer macOS, or if
 # they are other versions (e.g. the Mesa 18.3.6 / LLVM 6.0.1 of the images made before 2026-11-27).
 # Mesa 25.0.7, the last Mesa with OSMesa, as on Linux (tools/jenkins/include/scripts/pkg/osmesa.sh)
 # and Windows (tools/MINGW-packages/mingw-w64-osmesa); see INSTALL_MACOS.md, install section 4.
@@ -437,12 +535,58 @@ osmesa_ok() {
         { [ -z "$commit" ] || [ "$(cat "$OSMESA_STAMP" 2> /dev/null)" = "$commit" ]; } &&
         "$CHECK_MINOS" -N -t "$macos_target" /opt/osmesa/lib /opt/llvm/lib/libLLVMSupport.a > /dev/null
 }
+# osmesa-install's release archive of the pinned commit (NATRON_OSMESA_INSTALL_TAG and its SHA-256,
+# tools/jenkins/macos-release.sh), built for $macos_target: osmesa/ and llvm/ side by side, as
+# /opt/osmesa and /opt/llvm (osmesa.pc and OSMesaConfig.cmake are relocatable and find LLVM in
+# ../llvm), with link-flags.txt in /opt/osmesa (tools/jenkins/build-plugins.sh), as the Windows
+# osmesa package installs it. Only when the osmesa-install checkout is that commit (a tart VM uses
+# the host's checkout); otherwise, or if the download or a check fails, step_osmesa builds them.
+osmesa_from_archive() {
+    local commit sum name d url
+    [ -n "${NATRON_OSMESA_INSTALL_TAG:-}" ] || return 1
+    commit=$(osmesa_commit)
+    if [ -n "$commit" ] && [ "$commit" != "$NATRON_OSMESA_INSTALL_COMMIT" ]; then
+        echo "osmesa-install $commit is not the commit of $NATRON_OSMESA_INSTALL_TAG ($NATRON_OSMESA_INSTALL_COMMIT): building OSMesa and LLVM"
+        return 1
+    fi
+    case $(uname -m) in
+        arm64) sum=$NATRON_OSMESA_ARCHIVE_SHA256_ARM64 ;;
+        x86_64) sum=$NATRON_OSMESA_ARCHIVE_SHA256_X86_64 ;;
+        *) return 1 ;;
+    esac
+    name=osmesa-install-$NATRON_OSMESA_INSTALL_TAG-macos${macos_target%%.*}-$(uname -m)
+    url=https://github.com/devernay/osmesa-install/releases/download/$NATRON_OSMESA_INSTALL_TAG/$name.tar.xz
+    d=$(mktemp -d /tmp/osmesa-archive.XXXX)
+    if ! curl -fsSL "${CURL_RETRY[@]}" -o "$d/$name.tar.xz" "$url"; then
+        echo "cannot download $url: building OSMesa and LLVM"; rm -rf "$d"; return 1
+    fi
+    if [ "$(shasum -a 256 "$d/$name.tar.xz" | cut -d' ' -f1)" != "$sum" ]; then
+        echo "$name.tar.xz: SHA-256 is not $sum: building OSMesa and LLVM"; rm -rf "$d"; return 1
+    fi
+    tar -C "$d" -xJf "$d/$name.tar.xz"
+    sudo rm -rf /opt/osmesa /opt/llvm
+    sudo mkdir -p /opt/osmesa /opt/llvm
+    sudo chown "$(id -un):staff" /opt/osmesa /opt/llvm
+    cp -R "$d/$name/osmesa/." /opt/osmesa/
+    cp -R "$d/$name/llvm/." /opt/llvm/
+    cp "$d/$name/link-flags.txt" "$d/$name/README.txt" /opt/osmesa/
+    cp -R "$d/$name/licenses" /opt/osmesa/
+    echo "$NATRON_OSMESA_INSTALL_COMMIT" > "$OSMESA_STAMP"
+    rm -rf "$d"
+    if osmesa_ok; then
+        echo "OSMesa $osmesa_version and LLVM $osmesa_llvm_version from $name.tar.xz"
+    else
+        echo "$name.tar.xz: not Mesa $osmesa_version / LLVM $osmesa_llvm_version for macOS $macos_target: building OSMesa and LLVM"
+        return 1
+    fi
+}
 step_osmesa() {
     if osmesa_ok; then return; fi
     if [ -d /opt/osmesa/lib ] || [ -d /opt/llvm/lib ]; then
-        echo "OSMesa/LLVM missing, not Mesa $osmesa_version / LLVM $osmesa_llvm_version, not built by osmesa-install $(osmesa_commit), or built for a macOS newer than $macos_target: rebuilding them"
-        sudo rm -rf /opt/osmesa /opt/llvm
+        echo "OSMesa/LLVM missing, not Mesa $osmesa_version / LLVM $osmesa_llvm_version, not built by osmesa-install $(osmesa_commit), or built for a macOS newer than $macos_target: installing them again"
     fi
+    if osmesa_from_archive; then return; fi
+    sudo rm -rf /opt/osmesa /opt/llvm
     sudo mkdir -p /opt/osmesa /opt/llvm
     sudo chown "$(id -un):staff" /opt/osmesa /opt/llvm
     $PORT install cmake autoconf automake libtool pkgconfig xz meson ninja python$pyv py$pyv-mako py$pyv-yaml py$pyv-packaging
@@ -471,12 +615,13 @@ step_compiler() {
     otool -L /tmp/t
 }
 
+# (no wget: the macOS scripts download with curl, and wget's gnutls and libproxy pulled in
+# cairo +x11 and X11 libraries)
 step_tools() {
-    $PORT install gsed gawk coreutils findutils keychain tmux gzip bash wget bison flex doxygen \
-        texinfo ncdu1 meson ninja help2man unzip tcl expect
+    $PORT install gsed gawk coreutils findutils gzip bash bison flex doxygen \
+        texinfo meson ninja help2man unzip
     # Google Test for the Tests binary (Tests/CMakeLists.txt; a static library, not in the DMG)
     $PORT install gtest
-    $PORT install privoxy     # HTTP->SOCKS proxy for pip in VMs without direct internet access
 }
 
 # pango without X11, like cairo and glib2 (its default +x11, which librsvg's binary archive brings
@@ -492,7 +637,11 @@ pango_no_x11() {
 step_libs() {
     $PORT install dbus
     $PORT install glib2 -x11
-    $PORT install libjpeg-turbo libpng tiff expat libmng boost
+    # Boost: boost191 alone (CY2027's 1.91, as the Linux SDK's), in /opt/local/libexec/boost/1.91,
+    # where common.sh's BOOST_ROOT points; not the "boost" meta-port (boost176, MacPorts' default
+    # version). The ports that only build against Boost's headers (librevenge, libcdr-0.1) pull in
+    # boost176 to build: prune_boosts removes it afterwards (step_fixups).
+    $PORT install libjpeg-turbo libpng tiff expat boost191
     $PORT install cairo -x11
     $PORT install x264 x265
     $PORT install libvpx +highbitdepth
@@ -501,22 +650,22 @@ step_libs() {
     $PORT install -f openexr
     $PORT install minizip-ng pystring
     [ -e /opt/local/include/minizip-ng ] || sudo ln -s . /opt/local/include/minizip-ng
-    sudo sed -i '' -e 's/^find_dependency(zstd/#find_dependency(zstd/' /opt/local/lib/cmake/minizip-ng/minizip-ng-config.cmake
     $PORT install opencolorio  -quartz $nopy
-    $PORT install opencolorio1 -quartz $nopy
     $PORT install seexpr211
     pango_no_x11
+    # vala (to build librsvg) without its default +valadoc, which pulls in graphviz with gd2 and
+    # X11 libraries, built from source
+    $PORT install vala -valadoc
     $PORT install librsvg -quartz
-    $PORT install poppler librevenge libcdr-0.1 sox libzip
+    # poppler -boost: its Splash backend works without Boost, which would pull in boost188
+    $PORT install poppler -boost librevenge libcdr-0.1 sox libzip
     sudo sed -i '' -e 's/Zstd::Zstd/zstd/' /opt/local/lib/pkgconfig/libzip.pc
     $PORT install ImageMagick7 +natron -x11 -openexr
     $PORT install ffmpeg +gpl2 +highbitdepth +natronmini
     # COMMERCIAL builds (NATRON_LICENSE=COMMERCIAL): LGPL FFmpeg, LibRaw and libheif in libexec
     $PORT install ffmpeg-lgpl libraw-lgpl libheif-lgpl
-    # openimageio +python$pyv (and py$pyv-pyside2, step_python_qt) pull NumPy in: install it first,
-    # without gfortran, to keep gcc15 and libgcc out. The VFX Reference Platform CY2027 allows
-    # NumPy 2.4 (https://vfxplatform.com/#reference-platform); nothing here pins the version.
-    $PORT install py$pyv-numpy -gfortran
+    # openimageio without Python bindings (oiio_python_variants): nothing uses them, and they
+    # pulled NumPy in
     $PORT install openimageio +freetype +natron +opencolorio +openjpeg $(oiio_python_variants)
 }
 
@@ -540,17 +689,45 @@ print(u["url"], u["digests"]["sha256"])' < "$d/release.json")
 step_python_qt() {
     $PORT install py$pyv-pip
     $PORT install py$pyv-sphinx
-    $PORT install qt5
-    $PORT install py$pyv-pyside2
+    # Only the Qt ports that py$pyv-$pyside depends on: they have every module that Natron
+    # builds with and that the packages ship (tools/jenkins/qt-modules.sh), and macdeployqt
+    # (qttools). Not the qt5 meta-port, whose other modules (qttranslations, qtimageformats,
+    # qtquickcontrols, qtconnectivity, ...) nothing uses.
+    $PORT install py$pyv-$pyside
     sudo port select --set python python$pyv
     sudo port select --set python3 python$pyv
     sudo port select --set sphinx py$pyv-sphinx
-    pip_install_wheel QtPy 1.11.2 83c502973e9fdd7b648d8267a421229ea3d9a0651c22e4c65a4d9228479c39b6
+    # shellcheck disable=SC2086 # the version and the sha256
+    pip_install_wheel QtPy $qtpy
     local py=/opt/local/Library/Frameworks/Python.framework/Versions/$pyver
-    sudo ln -sf shiboken2-$pyver /opt/local/bin/shiboken2
+    if [ "$SDK_FLAVOUR" = qt5 ]; then sudo ln -sf shiboken2-$pyver /opt/local/bin/shiboken2; fi
     [ -e /opt/local/Library/lib ] || sudo ln -s Frameworks /opt/local/Library/lib
-    # the generator that Natron's CMake build uses (cmake/PySide2FromPython.cmake)
-    [ -x $py/lib/python$pyver/site-packages/shiboken2_generator/shiboken2 ]
+    # the generator that Natron's CMake build uses (qt5: cmake/PySide2FromPython.cmake; qt6: the
+    # Shiboken6Tools CMake package of py313-pyside6 +extracmakepcfiles, in /opt/local/lib/cmake)
+    [ -x $py/lib/python$pyver/site-packages/${shiboken}_generator/$shiboken ]
+    if [ "$SDK_FLAVOUR" = qt6 ]; then
+        for f in PySide6/PySide6Config.cmake Shiboken6/Shiboken6Config.cmake Shiboken6Tools/Shiboken6ToolsConfig.cmake; do
+            [ -f "/opt/local/lib/cmake/$f" ] || { echo "Error: no /opt/local/lib/cmake/$f (py$pyv-pyside6 +extracmakepcfiles)"; return 1; }
+        done
+    fi
+    # the PySide modules that Natron loads (typesystem_*.xml, AppManager.cpp's qtpy imports)
+    python$pyver -c "import $pysidemod.QtCore, $pysidemod.QtGui, $pysidemod.QtWidgets, $pysidemod.QtUiTools, qtpy.QtCore, qtpy.QtGui; print('$pysidemod', $pysidemod.__version__, 'Qt', $pysidemod.QtCore.qVersion())"
+}
+
+# The Boosts other than boost191 (step_libs): the "boost" meta-port (boost176) of the SDKs made
+# before, poppler +boost's boost188, and the boost176 that MacPorts installs to build the ports
+# that use the boost PortGroup's default version as a build dependency (librevenge, libcdr-0.1),
+# when nothing links them (no_unwanted_ports fails if one stays).
+prune_boosts() {
+    local ports
+    ports=$(port -q installed 2>/dev/null | awk '$1 ~ /^boost[0-9]*$/ && $1 != "boost191" {print $1}' | sort -u) || return 1
+    [ -n "$ports" ] || return 0
+    # shellcheck disable=SC2086 # one word per port
+    if group_unused $ports; then
+        echo "===== uninstalling the Boosts other than boost191 (unused): $(tr '\n' ' ' <<< "$ports")"
+        # shellcheck disable=SC2086
+        uninstall_all $ports
+    fi
 }
 
 # Idempotent fixes of installed files that a port upgrade may undo, and the port selections
@@ -558,27 +735,50 @@ step_python_qt() {
 step_fixups() {
     system_proxy off   # only step_clt turns it on, for softwareupdate
     [ -e /opt/local/include/minizip-ng ] || sudo ln -s . /opt/local/include/minizip-ng
-    sudo sed -i '' -e 's/^find_dependency(zstd/#find_dependency(zstd/' /opt/local/lib/cmake/minizip-ng/minizip-ng-config.cmake
     sudo sed -i '' -e 's/Zstd::Zstd/zstd/' /opt/local/lib/pkgconfig/libzip.pc
     sudo port select --set python python$pyv
     sudo port select --set python3 python$pyv
     sudo port select --set sphinx py$pyv-sphinx
-    sudo ln -sf shiboken2-$pyver /opt/local/bin/shiboken2
+    if [ "$SDK_FLAVOUR" = qt5 ]; then sudo ln -sf shiboken2-$pyver /opt/local/bin/shiboken2; fi
     [ -e /opt/local/Library/lib ] || sudo ln -s Frameworks /opt/local/Library/lib
     if [ -x /opt/local/bin/dmgbuild-$pyver ]; then sudo ln -sf dmgbuild-$pyver /opt/local/bin/dmgbuild; fi
+    prune_boosts
     no_unwanted_ports
+    registry_platform_check
+}
+
+# With MP_PLATFORM, every installed port is registered for it (darwin 23): a port registered for
+# another platform was installed by a command that bypassed $PORT, from the runner's archives or
+# built from source for it, and the next update would rebuild it ("platform mismatch").
+registry_platform_check() {
+    [ ${#MP_PLATFORM[@]} -gt 0 ] || return 0
+    local want="darwin ${MP_PLATFORM[0]#os.major=}" other
+    # (a port that works on any macOS registers "darwin any")
+    other=$(port -v -q installed 2>/dev/null |
+        awk -v w="platform='$want'" '/platform=/ && index($0, w) == 0 && !/platform=.[a-z]+ any./ {print $1}' | sort -u)
+    if [ -n "$other" ]; then
+        echo "Error: ports registered for another platform than $want (installed without MP_PLATFORM: use \$PORT): $(tr '\n' ' ' <<< "$other")"
+        return 1
+    fi
+    echo "all installed ports are registered for $want"
 }
 
 # The GCC ports (compilers, their libc++ and runtimes), as an awk regular expression.
 gcc_ports_re='gcc[0-9]+(-libcxx)?|libgcc[0-9]*'
 
 # Ports that the SDK must not have: GCC (its runtime came only with the +gfortran variants of NumPy
-# and FFTW; py$pyv-numpy is installed -gfortran), and qt5-qtwebengine with pulseaudio and FFTW
-# (the overlay's py$pyv-pyside2 doesn't need it). Fail if one is installed, so that a new
-# dependency on it, or a skipped cleanup in step_update, shows.
+# and FFTW), NumPy (the overlay's py$pyv-$pyside and openimageio without python variants don't
+# need it), QtWebEngine (qt5-qtwebengine, qt6-qtwebengine) with pulseaudio and FFTW (the overlay's
+# py$pyv-$pyside doesn't need it), qt5-qtsvg and qt5-qtimageformats (Natron uses neither, and the
+# overlay's py$pyv-pyside2, qt3d and qtdeclarative don't depend on them), the Boosts other than
+# boost191 (prune_boosts), poppler's PDF-signature backends with their chains (the overlay's
+# poppler has neither GPGME nor NSS: prune_signature_ports), giflib5 (the overlay's libjxl
+# uses giflib6: one libgif.7.dylib in the SDK), and zstdConfig.cmake (the qt6 ports can't be built
+# while it is active, and the overlay's minizip-ng doesn't need it). Fail if one is installed, so that a new dependency
+# on it, or a skipped cleanup in step_update, shows.
 no_unwanted_ports() {
     local ports
-    ports=$(port -q installed 2>/dev/null | awk -v re="^($gcc_ports_re|qt5-qtwebengine|pulseaudio|fftw-3|fftw-3-single)\$" '$1 ~ re {print $1}' | sort -u) || return 1
+    ports=$(port -q installed 2>/dev/null | awk -v re="^($gcc_ports_re|py[0-9]+-numpy|qt5-qtwebengine|qt6[0-9]*-qtwebengine|qt5-qtsvg|qt5-qtimageformats|pulseaudio|fftw-3|fftw-3-single|boost[0-9]*|gpgmepp|gpgme|libassuan|libgpg-error|gnupg2|nss|nspr|giflib5|zstdConfig\.cmake)\$" '$1 ~ re && $1 != "boost191" {print $1}' | sort -u) || return 1
     if [ -n "$ports" ]; then
         ports=$(tr '\n' ' ' <<< "$ports")
         echo "Error: ports that the SDK must not have are installed: ${ports% } (port -q dependents ${ports% } shows what needs them)"
@@ -653,54 +853,53 @@ step_pins() {
     done
 }
 
-# An SDK provisioned with an older Python (3.10 until 2026-11-17): install the py$pyv ports
-# and switch openimageio's python variant. Each check looks at the result of the step, not at
+# An SDK provisioned with an older Python (qt5: 3.10 until 2026-11-17): install the py$pyv ports
+# and build openimageio without its python variant (an SDK made before oiio_python_variants
+# dropped it). Each check looks at the result of the step, not at
 # a marker, so that an interrupted migration is completed by the next update (python_qt and
 # dmgtools are idempotent). The fixups step, run after update, then selects python$pyv and
 # re-creates the links. The old pyNNN ports are left installed (see INSTALL_MACOS.md to remove them).
 step_python_migrate() {
     local site=/opt/local/Library/Frameworks/Python.framework/Versions/$pyver/lib/python$pyver/site-packages
-    if ! port -q installed py$pyv-pyside2 2>/dev/null | grep -q '(active)' ||
-        ! [ -x $site/shiboken2_generator/shiboken2 ] ||
-        ! python$pyver -c 'import qtpy, PySide2.QtCore' 2>/dev/null; then
+    if ! port -q installed py$pyv-$pyside 2>/dev/null | grep -q '(active)' ||
+        ! [ -x $site/${shiboken}_generator/$shiboken ] ||
+        ! python$pyver -c "import qtpy, $pysidemod.QtCore" 2>/dev/null; then
         echo "===== installing the Python $pyver ports"
-        # NumPy without gfortran before py$pyv-pyside2 and openimageio pull it in (see step_libs)
-        $PORT install py$pyv-numpy -gfortran
         step_python_qt
     fi
     if ! [ -x /opt/local/bin/dmgbuild-$pyver ]; then
         echo "===== installing dmgbuild for Python $pyver"
         step_dmgtools
     fi
-    if ! port -q installed openimageio 2>/dev/null | grep '(active)' | grep -q "+python$pyv"; then
-        echo "===== switching openimageio to +python$pyv"
+    if awk '/\(active\)/ && /\+python[0-9]+/ {ok = 1} END {exit !ok}' <<< "$(port -q installed openimageio 2>/dev/null)"; then
+        echo "===== switching openimageio to no python variant"
         $PORT -n upgrade --enforce-variants openimageio +freetype +natron +opencolorio +openjpeg $(oiio_python_variants)
     fi
 }
 
 # The ports whose files go into the DMG (tools/jenkins/build-OSX-installer.sh): the ports that
-# step_libs and step_python_qt install, libomp, every qt5 subport, and the ports owning the
+# step_libs and step_python_qt install, libomp, every Qt subport (qt5- or qt6-), and the ports owning the
 # libraries that their Mach-O files link (otool -L), recursively. When this list misses a port,
-# the minos check of the DMG fails and lists its files: add the port to bundle_roots.
-# bundled_ports -n (for step_update) adds the ports owning a file of the same name as one of their
-# libraries or executables (Mach-O or not), whose sources the licence step of the DMG
-# (source-archive.sh collect) lists too, and which must then be at their Portfile's version; not
-# for step_rebuild_target, which would rebuild them from source (other Pythons, Boosts...).
+# the minos check of the DMG fails and lists its files: add the port to bundle_roots. (Every Qt
+# subport counts, also those whose modules or plug-ins the DMG leaves out, tools/jenkins/qt-modules.sh:
+# qt5's qtdeclarative, or qt6's qtdeclarative, qtsvg, qtimageformats, qtshadertools and
+# qtlanguageserver, which qttools pulls in. They are rebuilt for the target without need, but the
+# list can't miss a Qt library that the DMG ships.)
 bundle_roots() {
-    echo dbus glib2 libjpeg-turbo libpng tiff expat libmng boost cairo x264 x265 libvpx libraw \
-        openexr minizip-ng pystring opencolorio opencolorio1 seexpr211 librsvg poppler librevenge \
-        libcdr-0.1 sox libzip ImageMagick7 ffmpeg openimageio python$pyv py$pyv-pyside2 libomp
-    port -q installed active | awk '$1 ~ /^qt5-/ {print $1}'
+    echo dbus glib2 libjpeg-turbo libpng tiff expat boost191 cairo x264 x265 libvpx libraw \
+        openexr minizip-ng pystring opencolorio seexpr211 librsvg poppler librevenge \
+        libcdr-0.1 sox libzip ImageMagick7 ffmpeg openimageio python$pyv py$pyv-$pyside libomp
+    port -q installed active | awk -v p="$qtports" 'index($1, p) == 1 {print $1}'
 }
 macho_files() { # NUL-separated paths on stdin: print the Mach-O files
     LC_ALL=C xargs -0 file -N -F $'\t' | LC_ALL=C awk -F '\t' '$2 ~ /Mach-O/ && $1 !~ / \(for architecture [^)]*\):?$/ {print $1}'
 }
 bundled_ports() {
     { set +x; } 2> /dev/null   # one trace line per file (100k) otherwise; this runs in a subshell
-    local p roots seen todo deps others linked linked_all="" names namesakes=""
+    local p roots seen todo deps others linked
     roots=$(for p in $(bundle_roots); do port -q installed "$p" 2> /dev/null | grep -q '(active)' && echo "$p"; done | sort -u)
     # shellcheck disable=SC2086
-    # symlinks are resolved: e.g. boost's libboost_*.dylib point into boost176's libexec/boost/1.76
+    # symlinks are resolved: e.g. python311's bin/python3.11 points into its Python.framework
     seen=$(port -q contents $roots | sed 's/^[[:space:]]*//' | while IFS= read -r f; do
                [ ! -L "$f" ] || f=$(realpath "$f" 2> /dev/null) || continue
                [ -f "$f" ] && printf '%s\0' "$f"
@@ -708,38 +907,13 @@ bundled_ports() {
     todo=$seen
     while [ -n "$todo" ]; do
         linked=$(echo "$todo" | while IFS= read -r f; do otool -L "$f" 2> /dev/null | awk 'NR > 1 && $1 ~ "^/opt/local/" {print $1}'; done | sort -u)
-        linked_all=$(printf '%s\n%s\n' "$linked_all" "$linked" | sed '/^$/d' | sort -u)
         deps=$(echo "$linked" | while IFS= read -r f; do [ -z "$f" ] || realpath "$f" 2> /dev/null || true; done | sort -u)
         todo=$(comm -13 <(echo "$seen") <(echo "$deps"))
         seen=$(printf '%s\n%s\n' "$seen" "$todo" | sed '/^$/d' | sort -u)
     done
-    # the files of the same name as those, as the paths they are linked with (which the DMG keeps)
-    # or as the libraries and executables of the root ports: the package's licence step
-    # (source-archive.sh collect) maps a bundled file to every file of its name under the prefix
-    # (index_prefix), e.g. liblzma.5.dylib to xz's and to xz-bootstrap's, and needs all their ports
-    # at their Portfile's version (the directories of index_prefix: keep them the same)
-    if [ "${1:-}" = -n ]; then
-        # the names of the root ports' libraries and executables, Mach-O or not, but not their
-        # symlinks (source-archive.sh's bundled_binaries: e.g. Python's
-        # config-3.11-darwin/install-sh, also automake's)
-        # shellcheck disable=SC2086
-        names=$(port -q contents $roots | sed 's/^[[:space:]]*//' | while IFS= read -r f; do
-                    [ -f "$f" ] && [ ! -L "$f" ] || continue
-                    case "${f##*/}" in
-                    (*.py|*.sh|*.txt) continue ;;
-                    (*.dylib|*.so|*.so.*) ;;
-                    (*) [ -x "$f" ] || continue ;;
-                    esac
-                    echo "${f##*/}"
-                done | sort -u)
-        names=$(printf '%s\n%s\n%s\n' "$seen" "$linked_all" "$names" | awk -F/ 'NF {print $NF}' | sort -u)
-        namesakes=$(for d in /opt/local/lib /opt/local/libexec /opt/local/bin /opt/local/Library/Frameworks /opt/local/share; do
-                        if [ -d "$d" ]; then find "$d" \( -type f -o -type l \) 2> /dev/null; fi
-                    done | awk -F/ 'NR == FNR { n[$0] = 1; next } $NF in n' <(echo "$names") - | sort -u)
-    fi
     # the files outside the root ports: their owners
     # shellcheck disable=SC2086
-    others=$(comm -13 <(port -q contents $roots | sed 's/^[[:space:]]*//' | sort -u) <(printf '%s\n%s\n' "$seen" "$namesakes" | sed '/^$/d' | sort -u))
+    others=$(comm -13 <(port -q contents $roots | sed 's/^[[:space:]]*//' | sort -u) <(echo "$seen"))
     {
         echo "$roots"
         [ -z "$others" ] || echo "$others" | tr '\n' '\0' | xargs -0 port provides | sed -n 's/.* is provided by: //p'
@@ -971,20 +1145,25 @@ uninstall_all() { # port...
     done
 }
 
-# Uninstall qt5-qtwebengine, if nothing links it, with the ports that only it needed: the
-# unrequested ports of its library and run dependency closure, and its build dependencies, whose
-# registered dependents are all in that set (added until none is left; the registry, not the
-# linkage, since many of them are used without being linked, e.g. as tools). fftw-3 and
-# fftw-3-single are candidates even if requested: provision.sh installed them before openfx-gmic
-# moved to pocketfft.
-prune_qtwebengine() {
-    local set=qt5-qtwebengine cands c dependents changed=1
-    [ -n "$(port -q installed qt5-qtwebengine 2>/dev/null)" ] || return 0
-    group_unused qt5-qtwebengine || return 0
-    cands=$({ port -q rdeps --no-build qt5-qtwebengine | sed 's/^[[:space:]]*//'
-              port -q info --line --depends_build qt5-qtwebengine | tr -s ', \t' '\n'
+# Print the installed ports ROOT... with the ports that only they need: the unrequested ports of
+# their library and run dependency closure, and their build dependencies, whose registered
+# dependents are all in that set (added until none is left; the registry, not the linkage, since
+# many of them are used without being linked, e.g. as tools). The ports EXTRA are candidates even
+# if requested.
+exclusive_ports() { # "EXTRA..." ROOT...
+    local extra=$1 set="" cands c r dependents changed=1
+    shift
+    for r in "$@"; do
+        if [ -n "$(port -q installed "$r" 2>/dev/null)" ]; then set="$set $r"; fi
+    done
+    [ -n "$set" ] || return 0
+    # shellcheck disable=SC2086 # one word per port
+    cands=$({ for r in $set; do
+                  port -q rdeps --no-build "$r" | sed 's/^[[:space:]]*//'
+                  port -q info --line --depends_build "$r" | tr -s ', \t' '\n'
+              done
             } | sed '/^$/d' | LC_ALL=C sort -u |
-            LC_ALL=C comm -12 - <({ port -q echo unrequested | awk '{print $1}'; echo fftw-3; echo fftw-3-single; } |
+            LC_ALL=C comm -12 - <({ port -q echo unrequested | awk '{print $1}'; printf '%s\n' $extra; } |
                                  LC_ALL=C sort -u)) || return 1
     while [ "$changed" = 1 ]; do
         changed=0
@@ -998,10 +1177,34 @@ prune_qtwebengine() {
             fi
         done
     done
+    echo "${set# }"
+}
+
+# Uninstall qt5-qtwebengine, if nothing links it, with the ports that only it needed
+# (exclusive_ports). fftw-3 and fftw-3-single are candidates even if requested: provision.sh
+# installed them before openfx-gmic moved to pocketfft.
+prune_qtwebengine() {
+    local set
+    [ -n "$(port -q installed qt5-qtwebengine 2>/dev/null)" ] || return 0
+    group_unused qt5-qtwebengine || return 0
+    set=$(exclusive_ports "fftw-3 fftw-3-single" qt5-qtwebengine) || return 1
     echo "===== uninstalling qt5-qtwebengine and the ports that only it needed: $set"
     # qt5-qtwebengine last, so that an interrupted run computes the rest again
     # shellcheck disable=SC2086
     uninstall_all ${set#qt5-qtwebengine } qt5-qtwebengine
+}
+
+# Uninstall poppler's PDF-signature backends of the SDKs made before the overlay's poppler
+# dropped them (GPGME and NSS: gpgmepp and nss), once nothing links them, with the ports that only
+# they needed (exclusive_ports: gpgme, libassuan, libgpg-error, gnupg2 and its chain, nspr).
+prune_signature_ports() {
+    local set
+    group_unused gpgmepp nss || return 0
+    set=$(exclusive_ports "" gpgmepp nss) || return 1
+    echo "===== uninstalling poppler's former signature backends and the ports that only they needed: $set"
+    # the roots last, so that an interrupted run computes the rest again
+    # shellcheck disable=SC2046 # one word per port
+    uninstall_all $(tr ' ' '\n' <<< "$set" | grep -vxE 'gpgmepp|nss') gpgmepp nss
 }
 
 # Update an existing SDK image: refresh MacPorts and the overlay, upgrade outdated ports.
@@ -1033,7 +1236,7 @@ step_update() {
     # qt5-qtwebengine and its libraries, and they would be upgraded (on x86_64, where its new
     # revision has no archive, from source, for hours) only to be removed afterwards. The replaced
     # images go too: they are registered dependents of qt5-qtwebengine.
-    if port -q echo outdated 2>/dev/null | awk '{print $1}' | grep -qx "py$pyv-pyside2"; then
+    if outdated_ports 2>/dev/null | grep -qx "py$pyv-pyside2"; then
         echo "===== upgrading py$pyv-pyside2"
         $PORT upgrade py$pyv-pyside2
     fi
@@ -1041,21 +1244,84 @@ step_update() {
         $PORT -f uninstall py$pyv-pyside2 "$v"
     done
     prune_qtwebengine
+    # qt5-qtsvg and qt5-qtimageformats, once the py$pyv-pyside2 above (rebuilt without QtSvg) no
+    # longer links QtSvg (qt3d and qtdeclarative never linked them)
+    if group_unused qt5-qtsvg qt5-qtimageformats; then
+        echo "===== uninstalling qt5-qtsvg and qt5-qtimageformats (unused)"
+        uninstall_all qt5-qtsvg qt5-qtimageformats
+    fi
     # still there: something else links it (e.g. a py310-pyside2), and the upgrades below would
     # upgrade it (from source on x86_64) before the fixups step fails on it
     if [ -n "$(port -q installed qt5-qtwebengine 2>/dev/null)" ]; then
         echo "Error: qt5-qtwebengine is still installed: a port other than py$pyv-pyside2 links it (see the group_unused line above); remove that port, then run the update again"
         exit 1
     fi
+    # Boost: boost191 alone (step_libs), for the images made with the "boost" meta-port (boost176)
+    # and poppler +boost (boost188), before the outdated ports are listed, so that the other
+    # Boosts aren't upgraded only to be removed; Natron is rebuilt against boost191 by the DMG build
+    if ! port -q installed boost191 2>/dev/null | grep -q '(active)'; then
+        echo "===== installing boost191"
+        $PORT install boost191
+    fi
+    if port -q installed poppler 2>/dev/null | grep '(active)' | grep -q '+boost'; then
+        echo "===== switching poppler to -boost"
+        $PORT -n upgrade --enforce-variants poppler -boost
+    fi
+    prune_boosts
+    # poppler without GPGME and NSS (the overlay's): upgrade it before the outdated ports are
+    # listed, then remove its former signature backends, so that they aren't upgraded first
+    if grep -qx poppler <<< "$(outdated_ports 2>/dev/null)"; then
+        echo "===== upgrading poppler (without GPGME and NSS)"
+        $PORT upgrade poppler
+    fi
+    prune_signature_ports
+    # privoxy: part of the tart-only layer (tart_layer), installed on top of the SDK in the VMs
+    # that use it, never in the SDK: uninstall it from the SDKs made before, before the outdated
+    # ports are upgraded (an older privoxy would be upgraded with its +https_inspection, and
+    # 4.2.0's openssl.c doesn't build against OpenSSL 4) and before the OpenSSL 3 rebuild below.
+    # Then the ports that only its HTTPS inspection variant pulled in, if unrequested and unused.
+    local pv pleft="" prequested
+    if [ -n "$(port -q installed privoxy 2>/dev/null)" ]; then
+        echo "===== uninstalling privoxy (tart-only, installed on top of the SDK by tart_layer)"
+        uninstall_all privoxy
+    fi
+    prequested=$(port -q echo requested 2>/dev/null | awk '{print $1}') || prequested=""
+    for pv in privoxy-pki-bundle apple-pki-bundle sf-pwgen; do
+        if [ -n "$(port -q installed "$pv" 2>/dev/null)" ] && ! grep -qx "$pv" <<< "$prequested"; then
+            pleft="$pleft $pv"
+        fi
+    done
+    # shellcheck disable=SC2086 # one word per port
+    if [ -n "$pleft" ] && group_unused $pleft; then
+        echo "===== uninstalling the ports of privoxy's HTTPS inspection (unused):$pleft"
+        uninstall_all $pleft
+    fi
+    # the tools that step_tools no longer installs (interactive ones, and keychain, which only a
+    # build host with Jenkins' upload key uses), for the images created before, before the
+    # outdated ports are upgraded: each one that no installed port depends on (expect before tcl,
+    # which it depends on)
+    local tp tdeps
+    for tp in keychain tmux ncdu1 expect tcl; do
+        [ -n "$(port -q installed "$tp" 2>/dev/null)" ] || continue
+        tdeps=$(port -q dependents "$tp" 2>/dev/null) || continue
+        if [ -z "$tdeps" ]; then
+            echo "===== uninstalling $tp (no longer in the SDK, and no installed port depends on it)"
+            uninstall_all "$tp"
+        else
+            echo "===== keeping $tp, which these installed ports depend on: $(tr '\n' ' ' <<< "$tdeps")"
+        fi
+    done
     local outdated bundled v
-    outdated=$(port -q echo outdated | awk '{print $1}')
-    # BUNDLE_ONLY_REBUILD=1: only the outdated ports whose files go into the DMG and their
-    # namesakes (bundled_ports -n), with the dependencies that "port upgrade" upgrades with them. The other build tools stay at
-    # their installed version, built from MacPorts' archives: on x86_64, the archives of a newer
-    # version are often missing, and upgrading them all built about ten from source. One that a
-    # changed dependency breaks is rebuilt once from source by step_rebuild_target.
+    outdated=$(outdated_ports)
+    # BUNDLE_ONLY_REBUILD=1: only the outdated ports whose files go into the DMG, with the
+    # dependencies that "port upgrade" upgrades with them. The other build tools stay at their
+    # installed version, built from MacPorts' archives: on x86_64, the archives of a newer version
+    # are often missing, and upgrading them all built about ten from source. One that a changed
+    # dependency breaks is rebuilt once from source by step_rebuild_target. The sources of such a
+    # port, when the DMG's licence step lists it (a file of the name of a bundled one), come from
+    # the SDK's own sources (macos_sdk.sh sources, build-OSX-installer.sh: collect -P).
     if [ "$BUNDLE_ONLY_REBUILD" = 1 ] && [ -n "$outdated" ]; then
-        bundled=$(bundled_ports -n)
+        bundled=$(bundled_ports)
         echo "===== outdated build tools left at their installed version: $(LC_ALL=C comm -23 <(echo "$outdated" | LC_ALL=C sort -u) <(echo "$bundled" | LC_ALL=C sort -u) | tr '\n' ' ')"
         outdated=$(LC_ALL=C comm -12 <(echo "$outdated" | LC_ALL=C sort -u) <(echo "$bundled" | LC_ALL=C sort -u))
     fi
@@ -1102,21 +1368,40 @@ step_update() {
     done
     step_python_migrate
     # The ports that the SDK no longer needs, for the images created before (qt5-qtwebengine went
-    # above): NumPy without gfortran (step_libs; installing the other variant of the same version
-    # activates it), then the GCC runtime that the +gfortran variants pulled in, onetbb and
-    # openvdb (openimageio is built without TBB and OpenVDB), if still installed and unused.
-    local images gcc_ports
-    # NumPy without gfortran (step_libs): installed, and no active image without +gfortran (also
-    # an interrupted reinstall, which left no image active); then the replaced +gfortran images
-    # (inactive; -f: they are registered dependents of libgcc)
-    images=$(port -q installed py$pyv-numpy 2>/dev/null) || images=""
-    if [ -n "$images" ] && ! awk '/\(active\)/ && !/\+gfortran/ {ok = 1} END {exit !ok}' <<< "$images"; then
-        echo "===== reinstalling py$pyv-numpy without gfortran"
-        $PORT install py$pyv-numpy -gfortran
+    # above), if still installed and unused: NumPy (step_python_migrate built openimageio without
+    # its python variant; the registry still lists it as a dependency of py$pyv-$pyside, which
+    # only uses it if it is there), then the GCC runtime that its +gfortran variants pulled in,
+    # onetbb and openvdb (openimageio is built without TBB and OpenVDB); wget (step_tools), the
+    # qt5 meta-port (step_python_qt) and vala +valadoc's graphviz (step_libs), with the ports
+    # that only they needed; and the MacPorts clang that ImageMagick7 pulled in before
+    # MP_PORT_OPTIONS built it with clang-$clang_version.
+    local images gcc_ports v
+    if group_unused py$pyv-numpy py$pyv-oldest-supported-numpy; then
+        echo "===== uninstalling NumPy (unused)"
+        uninstall_all py$pyv-numpy py$pyv-oldest-supported-numpy
     fi
-    for v in $(port -q installed py$pyv-numpy 2>/dev/null | awk '!/\(active\)/ && /\+gfortran/ {print $2}'); do
-        $PORT -f uninstall py$pyv-numpy "$v"
+    for p in wget qt5; do
+        if [ -n "$(port -q installed "$p" 2>/dev/null)" ] && [ -z "$(port -q dependents "$p" 2>/dev/null)" ]; then
+            echo "===== uninstalling $p and the ports that only it needed"
+            $PORT uninstall --follow-dependencies "$p"
+        fi
     done
+    images=$(port -q installed vala 2>/dev/null) || images=""
+    if awk '/\(active\)/ && /\+valadoc/ {ok = 1} END {exit !ok}' <<< "$images"; then
+        echo "===== reinstalling vala without valadoc"
+        $PORT install vala -valadoc
+    fi
+    for v in $(port -q installed vala 2>/dev/null | awk '!/\(active\)/ && /\+valadoc/ {print $2}'); do
+        $PORT -f uninstall vala "$v"
+    done
+    if [ -n "$(port -q installed graphviz 2>/dev/null)" ] && [ -z "$(port -q dependents graphviz 2>/dev/null)" ]; then
+        echo "===== uninstalling graphviz and the ports that only it needed"
+        $PORT uninstall --follow-dependencies graphviz
+    fi
+    if [ "$clang_version" != 17 ] && group_unused clang-17 llvm-17; then
+        echo "===== uninstalling clang-17 and llvm-17 (unused)"
+        uninstall_all clang-17 llvm-17 clang_select-17 llvm_select-17
+    fi
     gcc_ports=$(port -q installed 2>/dev/null | awk -v re="^($gcc_ports_re)\$" '$1 ~ re {print $1}' | LC_ALL=C sort -u) || gcc_ports=""
     # shellcheck disable=SC2086 # one word per port
     if [ -n "$gcc_ports" ] && group_unused $gcc_ports; then
@@ -1132,6 +1417,50 @@ step_update() {
     if port -q installed giflib 2>/dev/null | grep -q '@5\.' && group_unused giflib; then
         echo "===== uninstalling giflib 5 (the overlay's former port, unused)"
         uninstall_all giflib
+    fi
+    # giflib5, which upstream's libjxl pulled in: the overlay's libjxl, upgraded above, links
+    # giflib6, the SDK's only libgif.7.dylib
+    if group_unused giflib5; then
+        echo "===== uninstalling giflib5 (unused: the overlay's libjxl uses giflib6)"
+        uninstall_all giflib5
+    fi
+    # zstdConfig.cmake, which upstream's minizip-ng pulled in: the overlay's, upgraded above,
+    # doesn't need it, and the qt6 ports can't be built while it is active
+    if group_unused zstdConfig.cmake; then
+        echo "===== uninstalling zstdConfig.cmake (unused: the overlay's minizip-ng doesn't need it)"
+        uninstall_all zstdConfig.cmake
+    fi
+    # OpenColorIO 1, for the images created before step_libs dropped it (nothing links it; it
+    # pulled in tinyxml 2.6.2, which has known CVEs), with tinyxml if nothing else uses it
+    if group_unused opencolorio1 tinyxml; then
+        echo "===== uninstalling opencolorio1 and tinyxml (unused)"
+        uninstall_all opencolorio1 tinyxml
+    elif group_unused opencolorio1; then
+        echo "===== uninstalling opencolorio1 (unused)"
+        uninstall_all opencolorio1
+    fi
+    # OpenSSL 3, for the images created before the overlay's openssl shim selected OpenSSL 4. The
+    # ports that linked it through the shim record libexec/openssl3's install names, which stay
+    # valid while openssl3 is installed, so rev-upgrade doesn't rebuild them: rebuild the shim's
+    # dependents that still link libexec/openssl3 (INSTALL_MACOS.md), then uninstall openssl3 if
+    # nothing uses it. build-OSX-installer.sh fails if the app links OpenSSL 3.
+    local p stale=""
+    for p in $(port -q dependents openssl 2>/dev/null); do
+        # Under pipefail: otool fails on the scripts in bin/, and grep -q would kill it with
+        # SIGPIPE, so the inner pipeline's status is ignored and grep reads all its input.
+        if { port -q contents "$p" | grep -E '\.(dylib|so)$|/bin/[^/]+$' |
+                xargs otool -L 2>/dev/null || true; } | grep 'libexec/openssl3/' >/dev/null; then
+            stale="$stale $p"
+        fi
+    done
+    if [ -n "$stale" ]; then
+        echo "===== rebuilding the ports that still link OpenSSL 3:$stale"
+        # shellcheck disable=SC2086 # one word per port
+        $PORT -n upgrade --force $stale
+    fi
+    if group_unused openssl3; then
+        echo "===== uninstalling openssl3 (unused)"
+        uninstall_all openssl3
     fi
     # ImageMagick 7 for openfx-arena (Natron 2.6), for the images created before step_libs had it
     if ! port -q installed ImageMagick7 2>/dev/null | grep -q '+natron.*(active)'; then

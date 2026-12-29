@@ -63,6 +63,7 @@
 #include "Engine/ViewIdx.h"
 
 #include "OfxTestPlugin.h"
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
@@ -171,6 +172,43 @@ TEST(OfxHostProperties, SetableFrameRate)
 
     filter->destroyNode(true, false);
     generator->destroyNode(true, false);
+}
+
+// The host's kOfxImageEffectPropSupportedComponents: each value "must be one of" the components (ofxImageEffect.h).
+// With the "RGB components support" preference off, Natron left an empty string where RGB was (#1913). The test sets
+// the preference off and on, describes the host again (OfxHost::setProperties()) each time, and restores it.
+TEST(OfxHostProperties, SupportedComponentsWithoutRGB)
+{
+    KnobBoolPtr rgbSupport = std::dynamic_pointer_cast<KnobBool>( appPTR->getCurrentSettings()->getKnobByName("rgbSupport") );
+    ASSERT_TRUE( bool(rgbSupport) );
+    NATRON_NAMESPACE::OfxHost* host = const_cast<NATRON_NAMESPACE::OfxHost*>( appPTR->getOFXHost() );
+    ASSERT_TRUE(host != nullptr);
+    // restores the preference, and the host properties, however the test ends
+    struct RestoreRGBSupport
+    {
+        KnobBoolPtr knob;
+        NATRON_NAMESPACE::OfxHost* host;
+        bool saved;
+        ~RestoreRGBSupport()
+        {
+            knob->setValue(saved);
+            host->setProperties();
+        }
+    } restore{ rgbSupport, host, rgbSupport->getValue() };
+    for (bool rgb : { false, true }) {
+        SCOPED_TRACE(rgb);
+        rgbSupport->setValue(rgb);
+        host->setProperties();
+        const int n = hostProps().getDimension(kOfxImageEffectPropSupportedComponents);
+        EXPECT_GE(n, 2);
+        bool hasRGB = false;
+        for (int i = 0; i < n; ++i) {
+            const std::string& c = hostProps().getStringProperty(kOfxImageEffectPropSupportedComponents, i);
+            EXPECT_FALSE( c.empty() ) << i;
+            hasRGB = hasRGB || (c == kOfxImageComponentRGB);
+        }
+        EXPECT_EQ(rgb, hasRGB);
+    }
 }
 
 namespace {
@@ -415,79 +453,8 @@ TEST(OfxHostProperties, HostNameAfterEffectDestroyed)
     EXPECT_EQ( appPTR->getCurrentSettings()->getHostName(), hostProps().getStringProperty(kOfxPropName) );
 }
 
-namespace {
 // Tests/OfxTestPlugin/NatronTestPluginHostName.cpp: its ID gets the Nuke host name (getHostNameProxy())
 #define kNatronTestPluginHostName "com.digitalfilmtools.NatronTestHostName"
-
-// A viewport that does not draw anything: only what an OFX overlay interact queries.
-class HostNameViewport
-    : public OverlaySupport
-{
-public:
-    virtual void swapOpenGLBuffers() OVERRIDE FINAL {}
-
-    virtual void redraw() OVERRIDE FINAL {}
-
-    virtual void getViewportSize(double &width,
-                                 double &height) const OVERRIDE FINAL
-    {
-        width = 800.;
-        height = 600.;
-    }
-
-    virtual void getPixelScale(double & xScale,
-                               double & yScale) const OVERRIDE FINAL
-    {
-        xScale = yScale = 1.;
-    }
-
-#ifdef OFX_EXTENSIONS_NATRON
-    virtual double getScreenPixelRatio() const OVERRIDE FINAL
-    {
-        return 1.;
-    }
-
-#endif
-
-    virtual void getBackgroundColour(double &r,
-                                     double &g,
-                                     double &b) const OVERRIDE FINAL
-    {
-        r = g = b = 0.;
-    }
-
-    virtual void saveOpenGLContext() OVERRIDE FINAL {}
-
-    virtual void restoreOpenGLContext() OVERRIDE FINAL {}
-
-    virtual RectD getViewportRect() const OVERRIDE FINAL
-    {
-        return RectD(0., 0., 800., 600.);
-    }
-
-    virtual void getCursorPosition(double& x,
-                                   double& y) const OVERRIDE FINAL
-    {
-        x = y = 0.;
-    }
-
-    virtual void toWidgetCoordinates(double * /*x*/,
-                                     double * /*y*/) const OVERRIDE FINAL {}
-
-    virtual void toCanonicalCoordinates(double * /*x*/,
-                                        double * /*y*/) const OVERRIDE FINAL {}
-
-    virtual int getWidgetFontHeight() const OVERRIDE FINAL
-    {
-        return 10;
-    }
-
-    virtual int getStringWidthForCurrentFont(const std::string& /*string*/) const OVERRIDE FINAL
-    {
-        return 10;
-    }
-};
-} // anonymous namespace
 
 // A plug-in gets its own host name (here, Nuke's) in the actions of its overlay interact, which don't go
 // through the effect's mainEntry(), and in the thread functions of the multithread suite, in spawned threads
@@ -514,7 +481,7 @@ TEST(OfxHostProperties, HostNameInInteractAndThreads)
     ASSERT_EQ( createInstanceNuke + 1, NatronTestPlugin::counter(createInstance + nuke) );
     EffectInstancePtr effect = node->getEffectInstance();
     ASSERT_TRUE( effect->hasOverlay() );
-    HostNameViewport viewport;
+    NatronTest::MockViewport viewport(800., 600.);
     effect->setCurrentViewportForOverlays_public(&viewport);
 
     const std::string penDown = "HostName.penDown.name.";

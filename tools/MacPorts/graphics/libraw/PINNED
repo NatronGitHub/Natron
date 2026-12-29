@@ -1,2 +1,2 @@
 ahead
-LibRaw 0.22.3 (upstream 0.22.2) with the GPL demosaic packs restored by a Natron patch, and the half-size image with the three colours at the middle of each 2x2 block (another Natron patch, for Bayer and X-Trans sensors)
+LibRaw 0.22.3 (upstream: 0.22.3 without these patches) with the GPL demosaic packs restored by a Natron patch, and the half-size image with the three colours at the middle of each 2x2 block (another Natron patch, for Bayer and X-Trans sensors), and the fixes for CVE-2026-135167, -135177, -150694 and -150718 (upstream commits) and CVE-2026-135176 (a Natron patch); unpin when upstream reaches a LibRaw release with these fixes, keeping the Natron patches

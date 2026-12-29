@@ -63,6 +63,7 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/GPURender.h"
+#include "Engine/GPUContextPool.h"
 #include "Engine/Backdrop.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/DiskCacheNode.h"
@@ -94,6 +95,7 @@
 #include "Engine/OfxHost.h"
 #include "Engine/OneViewNode.h"
 #include "Engine/OpenGLViewerI.h"
+#include "Engine/PlaceholderNode.h"
 #include "Engine/Plugin.h"
 #include "Engine/PrecompNode.h"
 #include "Engine/Project.h"
@@ -646,7 +648,8 @@ Node::getPaintStrokeRoD(double time,
         if (!stroke) {
             throw std::logic_error("");
         }
-        *bbox = stroke->getBoundingBox(time);
+        // an inverted shape covers the format of the node (RotoContext::getInvertedShapesRegion(), #2804)
+        *bbox = stroke->getInverted(time) ? stroke->getContext()->getInvertedShapesRegion() : stroke->getBoundingBox(time);
     }
 }
 
@@ -1088,14 +1091,22 @@ Node::computeHashInternal()
         ///Also append the effect's label to distinguish 2 instances with the same parameters
         Hash64_appendQString( &_imp->hash, QString::fromUtf8( getScriptName().c_str() ) );
 
-        ///Also append the project's creation time in the hash because 2 projects opened concurrently
-        ///could reproduce the same (especially simple graphs like Viewer-Reader)
-        qint64 creationTime =  getApp()->getProject()->getProjectCreationTime();
-        _imp->hash.append(creationTime);
+        ///Also append the project's creation time and cache ID tag in the hash because 2 projects opened concurrently
+        ///could reproduce the same (especially simple graphs like Viewer-Reader), also in two processes
+        const ProjectPtr project = getApp()->getProject();
+        _imp->hash.append( project->getProjectCreationTime() );
+        _imp->hash.append( project->getCacheIDTag() );
 
         // The conversion of alpha-only images to color changes the render (Project::getAlphaToColor()): the same
         // nodes in a project of Natron 2.5 and in a 2.6 project don't share cached images
-        _imp->hash.append( static_cast<U64>( getApp()->getProject()->getAlphaToColor() ) );
+        _imp->hash.append( static_cast<U64>( project->getAlphaToColor() ) );
+
+        // A node whose plug-in is unavailable (isPluginUnavailable()) passes its input through. It has the knobs age
+        // that the project saved, as the same node has where the plug-in renders: without this, the two would share
+        // the cached images (the caches are restored from disk at start-up). The other nodes keep their hashes.
+        if (_imp->pluginUnavailable) {
+            _imp->hash.append( U64(0x556e617661696c61ULL) ); // "Unavaila"
+        }
 
         _imp->hash.computeHash();
 
@@ -1173,7 +1184,8 @@ Node::removeAllImagesFromCacheWithMatchingIDAndDifferentKey(U64 nodeHashKey)
     }
     ProjectPtr proj = app->getProject();
 
-    if ( proj->isProjectClosing() || proj->isLoadingProject() ) {
+    // nor while a Python project makes its nodes, which then get the saved keys (setCacheKeys(), #2004)
+    if ( proj->isProjectClosing() || proj->isLoadingProject() || proj->isRunningPythonProjectScript() ) {
         return;
     }
     appPTR->removeAllImagesFromCacheWithMatchingIDAndDifferentKey(this, nodeHashKey);
@@ -1240,11 +1252,11 @@ Node::computeHashAfterInputChange()
 
 
 void
-Node::restoreSerializationLinks(const NodeSerialization & serialization)
+Node::restoreSerializationLinks(const NodeSerialization & serialization,
+                                const std::map<std::string, std::string>& oldNewScriptNames)
 {
     NodesList allNodes;
     getApp()->getProject()->getActiveNodesExpandGroups(&allNodes);
-    std::map<std::string, std::string> oldNewScriptNames;
     storeKnobsLinks(serialization, oldNewScriptNames);
     restoreKnobsLinks(allNodes, oldNewScriptNames, false);
 }
@@ -1592,6 +1604,8 @@ queueLoadedValuesOf(const KnobIPtr& knob)
     // setQueuedValuesBeforeLoad() (the render thread may end it at any time), the plug-in's values are still queued
     // (the node dequeues them later, from the event loop): the set dequeues them first (Knob<T>::setValue()), then sets
     // the loaded values. (No test can end the render inside the load.)
+    // (queued, they are the saved values: dequeued, they don't mark the project modified, Knob<T>::dequeueValuesSet())
+    const typename Knob<T>::LoadedValuesScope loadedValues(live);
     live->blockValueChanges();
     for (std::size_t i = 0; i < loaded.size(); ++i) {
         live->setValue(loaded[i].second, ViewSpec::all(), loaded[i].first, eValueChangedReasonPluginEdited, NULL);
@@ -1983,15 +1997,18 @@ Node::loadKnobs(const NodeSerialization & serialization,
             // a new node from a project or a copy (the clipboard) of Natron 2.5 (a PyPlug:
             // AppInstance::createNodeInternal()). Not a preset, nor the saved values of a PyPlug's inner nodes over its
             // script's: there the knob keeps its value, as Natron 2.5 kept it.
-            if ( creatingNode && _imp->trackContext && knob->getIsPersistent() &&
+            if ( creatingNode && knob->getIsPersistent() &&
                  ( !serialization.isSavedByNatron26OrLater() || ( getApp() && getApp()->getProject()->isLoadingProjectOlderThan26() ) ) ) {
-                _imp->trackContext->keepNatron25DefaultValue(knob);
+                if (_imp->trackContext) {
+                    _imp->trackContext->keepNatron25DefaultValue(knob);
+                }
+                _imp->effect->keepNatron25DefaultValue(knob);
             }
         }
     }
     ///now restore the roto context if the node has a roto context
     if (serialization.hasRotoContext() && _imp->rotoContext) {
-        _imp->rotoContext->load( serialization.getRotoContext() );
+        _imp->rotoContext->load( serialization.getRotoContext(), !serialization.isSavedByNatron26OrLater() );
     }
 
     if (serialization.hasTrackerContext() && _imp->trackContext) {
@@ -2131,6 +2148,13 @@ Node::getKnobByNameUpToCase(const std::string& name) const
     return match;
 }
 
+bool
+Node::isOfxOcioColorSpaceKnob(const KnobString& knob) const
+{
+    return Natron25OcioRoles::isColorSpaceParam( knob.getName() ) && !knob.isUserKnob() && knob.getIsPersistent() &&
+           !knob.isAnimated(0) && dynamic_cast<OfxEffectInstance*>( _imp->effect.get() );
+}
+
 // A colorspace parameter of an OpenColorIO plug-in, in a project saved by Natron 2.5 or earlier, that names a role of
 // the blender configuration: it gets the colorspace of that role in blender (Project::restoreNatron25OcioColorSpace()),
 // before the plug-in instance is created. An animated value is left as it is. So is the value of a node that saved its
@@ -2140,8 +2164,7 @@ void
 Node::restoreNatron25OcioColorSpace(KnobString& knob,
                                     const std::list<KnobSerializationPtr>& knobsValues)
 {
-    if ( !Natron25OcioRoles::isColorSpaceParam( knob.getName() ) || knob.isUserKnob() || !knob.getIsPersistent() ||
-         knob.isAnimated(0) || !dynamic_cast<OfxEffectInstance*>( _imp->effect.get() ) ) {
+    if ( !isOfxOcioColorSpaceKnob(knob) ) {
         return;
     }
     std::string value = knob.getValue();
@@ -2165,6 +2188,18 @@ Node::restoreNatron25OcioColorSpace(KnobString& knob,
     const std::string param = ( container ? container->getFullyQualifiedName() : getFullyQualifiedName() ) + '.' + knob.getName();
     if ( app->getProject()->restoreNatron25OcioColorSpace(param, &value) ) {
         knob.setValue(value, ViewSpec::all(), 0, eValueChangedReasonNatronInternalEdited, nullptr);
+    }
+}
+
+void
+Node::noteLoadedOcioColorSpace(KnobString& knob)
+{
+    if ( !isOfxOcioColorSpaceKnob(knob) ) {
+        return;
+    }
+    const AppInstancePtr app = getApp();
+    if (app) {
+        app->getProject()->noteLoadedOcioColorSpace( shared_from_this(), knob.getValue() );
     }
 }
 
@@ -2366,6 +2401,7 @@ Node::loadKnob(const KnobIPtr & knob,
             });
             if (isString) {
                 restoreNatron25OcioColorSpace(*isString, knobsValues);
+                noteLoadedOcioColorSpace(*isString);
             }
             // The interface of an OpenFX custom parameter is the plug-in's: hidden without an interact, the
             // plug-in's kOfxParamPropSecret and kOfxParamPropEnabled with one. Projects saved before custom
@@ -2552,6 +2588,82 @@ Node::getKnobsAge() const
     QReadLocker l(&_imp->knobsAgeMutex);
 
     return _imp->knobsAge;
+}
+
+void
+Node::setCacheKeys(const std::string& cacheID,
+                   U64 knobsAge,
+                   U64 valuesDigest)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    const AppInstancePtr app = getApp();
+    if ( app && app->getProject()->isRunningPythonProjectScript() ) {
+        // set at the end of the load, once the work that follows the script has changed the knobs ages
+        app->getProject()->noteCacheKeysOfPythonProject(shared_from_this(), cacheID, knobsAge, valuesDigest);
+
+        return;
+    }
+    // not the ID of another project (Project::getCacheIDPrefix()), as a .ntp load (initNodeScriptName())
+    if ( !cacheID.empty() && ( cacheID != getCacheID() ) && ( !app || app->getProject()->isCacheIDOfProject(cacheID) ) &&
+         appPTR->reserveCacheID(cacheID) ) {
+        // The images cached under the current ID are removed, as when the node is destroyed, and the ID is then given
+        // to no other node of this process (#1848)
+        const bool cacheEntriesRemoved = removeAllImagesFromCache(false);
+        std::string oldCacheID;
+        bool oldReserved;
+        {
+            QMutexLocker l(&_imp->nameMutex);
+            oldCacheID = _imp->cacheID;
+            oldReserved = _imp->cacheIDReserved;
+            _imp->cacheID = cacheID;
+            _imp->cacheIDReserved = true;
+        }
+        if (oldReserved) {
+            appPTR->releaseCacheID(oldCacheID, cacheEntriesRemoved);
+        }
+    }
+    if ( valuesDigest == getCacheKeysValuesDigest() ) {
+        setKnobsAge(knobsAge);
+    }
+}
+
+void
+Node::releaseCacheIDForPythonProject()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    QMutexLocker l(&_imp->nameMutex);
+    if (_imp->cacheIDReserved) {
+        // made by the script: no image is cached under it, the ID is not retired
+        appPTR->releaseCacheID(_imp->cacheID, false);
+        _imp->cacheIDReserved = false;
+    }
+}
+
+void
+Node::reserveCacheIDForPythonProject(const std::string& cacheID)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    const AppInstancePtr app = getApp();
+    const ProjectPtr project = app ? app->getProject() : ProjectPtr();
+    // as Node::setNameInternal() makes one, with the prefix of the project, which the script may have set after it
+    // made the node (App.setProjectCreationTime())
+    const std::string baseCacheID = ( project ? project->getCacheIDPrefix() : std::string() ) + getFullyQualifiedName();
+    // lock order: nameMutex, then the cacheIDsMutex of AppManager::reserveCacheID() and releaseCacheID(), which take no
+    // other lock
+    QMutexLocker l(&_imp->nameMutex);
+    if (_imp->cacheIDReserved) {
+        return;
+    }
+    std::string id = cacheID;
+    // not the ID of another project, as a .ntp load (initNodeScriptName())
+    if ( id.empty() || ( project && !project->isCacheIDOfProject(id) ) || !appPTR->reserveCacheID(id) ) {
+        id = baseCacheID;
+        for (int i = 1; !appPTR->reserveCacheID(id); ++i) {
+            id = baseCacheID + std::to_string(i);
+        }
+    }
+    _imp->cacheID = id;
+    _imp->cacheIDReserved = true;
 }
 
 bool
@@ -2746,10 +2858,10 @@ Node::~Node()
 
 
 
-bool
-isKnobOfDeletedNode(const KnobI& knob)
+// Whether holder is of a node that was deleted, or of a node inside a deleted Group (see isKnobOfDeletedNode())
+static bool
+isHolderOfDeletedNode(const KnobHolder* holder)
 {
-    KnobHolder* holder = knob.getHolder();
     if (!holder) {
         // a node destroyed (Effect.destroy() in Python) while its parent Group's knobs are still linked to it
         return true;
@@ -2770,6 +2882,18 @@ isKnobOfDeletedNode(const KnobI& knob)
     }
 
     return false;
+}
+
+bool
+isKnobOfDeletedNode(const KnobI& knob)
+{
+    return isHolderOfDeletedNode( knob.getHolder() );
+}
+
+bool
+isExpressionOfDeletedNode(const KnobI& knob)
+{
+    return isHolderOfDeletedNode( knob.getExpressionHolder() );
 }
 
 bool
@@ -4261,6 +4385,39 @@ Node::clearLastRenderedImage()
     effect->clearLastRenderedImage();
 }
 
+void
+Node::unlinkListenerOfDeletedKnob(EffectInstance* listenerEffect,
+                                  const KnobIPtr& listener,
+                                  const KnobIPtr& knob,
+                                  bool recordForActivate)
+{
+    listenerEffect->beginChanges();
+    // the links that activate() restores (an alias as a whole)
+    const bool isAlias = (listener->getAliasMaster() == knob);
+    if (isAlias && recordForActivate) {
+        _imp->linksRemovedByDeactivate.push_back( Node::Implementation::RemovedLink{ listener, -1, knob, -1 } );
+    }
+    for (int dim = 0; dim < listener->getDimension(); ++dim) {
+        const std::pair<int, KnobIPtr> master = listener->getMaster(dim);
+        if (master.second == knob) {
+            if (!isAlias && recordForActivate) {
+                _imp->linksRemovedByDeactivate.push_back( Node::Implementation::RemovedLink{ listener, dim, knob, master.first } );
+            }
+            listener->unSlave(dim, true);
+        }
+        if ( !listener->getExpression(dim).empty() ) {
+            listener->setExpressionInvalid( dim, false, tr("Missing node %1 in expression.")
+                                            .arg( QString::fromUtf8( getFullyQualifiedName().c_str() ) ).toStdString() );
+        }
+    }
+    // an alias of the knob: unlinked above, with its values, and no longer an alias (which saving would write, with
+    // the name of this node)
+    if (listener->getAliasMaster() == knob) {
+        listener->setKnobAsAliasOfThis(knob, false);
+    }
+    listenerEffect->endChanges(true);
+}
+
 /*After this call this node still knows the link to the old inputs/outputs
    but no other node knows this node.*/
 void
@@ -4313,7 +4470,8 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
                 if (!listener) {
                     continue;
                 }
-                KnobHolder* holder = listener->getHolder();
+                // (a parameter of a Roto shape has no holder: its expressions are its Roto node's)
+                KnobHolder* holder = listener->getExpressionHolder();
                 if (!holder) {
                     continue;
                 }
@@ -4339,37 +4497,7 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
                     continue;
                 }
 
-                isEffect->beginChanges();
-                // the links that activate() restores (an alias as a whole)
-                const bool isAlias = (listener->getAliasMaster() == knobs[i]);
-                if (isAlias) {
-                    _imp->linksRemovedByDeactivate.push_back( Node::Implementation::RemovedLink{ listener, -1, knobs[i], -1 } );
-                }
-                for (int dim = 0; dim < listener->getDimension(); ++dim) {
-                    std::pair<int, KnobIPtr> master = listener->getMaster(dim);
-                    if (master.second == knobs[i]) {
-                        if (!isAlias) {
-                            _imp->linksRemovedByDeactivate.push_back( Node::Implementation::RemovedLink{ listener, dim, knobs[i], master.first } );
-                        }
-                        listener->unSlave(dim, true);
-                    }
-
-                    std::string hasExpr = listener->getExpression(dim);
-                    if ( !hasExpr.empty() ) {
-                        std::stringstream ss;
-                        ss << tr("Missing node ").toStdString();
-                        ss << getFullyQualifiedName();
-                        ss << ' ';
-                        ss << tr("in expression.").toStdString();
-                        listener->setExpressionInvalid( dim, false, ss.str() );
-                    }
-                }
-                // an alias of the knob: unlinked above, with its values, and no longer an alias (which saving would
-                // write, with the name of this node)
-                if (listener->getAliasMaster() == knobs[i]) {
-                    listener->setKnobAsAliasOfThis(knobs[i], false);
-                }
-                isEffect->endChanges(true);
+                unlinkListenerOfDeletedKnob(isEffect, listener, knobs[i], /*recordForActivate=*/true);
             }
         }
     }
@@ -4421,12 +4549,11 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
 
     ///For multi-instances, if we deactivate the main instance without hiding the GUI (the default state of the tracker node)
     ///then don't remove it from outputs of the inputs
+    // Each list of outputs follows its own inputs: the render inputs may differ from the GUI inputs while a connection
+    // made during a render waits for dequeueActions() (#2586)
     if (hideGui || !_imp->isMultiInstance) {
         for (std::size_t i = 0; i < _imp->guiInputs.size(); ++i) {
-            NodePtr input = _imp->guiInputs[i].lock();
-            if (input) {
-                input->disconnectOutput(false, this);
-            }
+            removeFromOutputsOf( _imp->inputs[i].lock(), _imp->guiInputs[i].lock() );
         }
         _imp->removedFromInputsOutputs = true;
     }
@@ -4578,33 +4705,46 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
     ///No need to lock, guiInputs is only written to by the main-thread
     NodePtr thisShared = shared_from_this();
 
-    // For all inputs, reconnect their output to this node, if deactivate() disconnected it. An input that would make
-    // a cycle is dropped: while this node was out of the graph, the cycle check of the connections ignored it
-    // (isUpstreamOf()), so that a node downstream of it may have been connected upstream of it, e.g. with a script,
-    // outside of the undo stack, after this node and the nodes between them were deleted.
+    // For all inputs, reconnect their output to this node, if deactivate() disconnected it: the render outputs of the
+    // render inputs, the GUI outputs of the GUI inputs, which differ while a connection made during a render waits for
+    // dequeueActions() (#2586). An input that would make a cycle is dropped: while this node was out of the graph, the
+    // cycle check of the connections ignored it (isUpstreamOf()), so that a node downstream of it may have been
+    // connected upstream of it, e.g. with a script, outside of the undo stack, after this node and the nodes between
+    // them were deleted.
     std::vector<std::pair<int, NodePtr> > droppedInputs;
     if (_imp->removedFromInputsOutputs) {
         _imp->removedFromInputsOutputs = false;
+        const auto makesCycle = [this](const NodePtr& input) {
+            return input && ( ( input.get() == this ) || isUpstreamOf( input.get() ) );
+        };
         for (std::size_t i = 0; i < _imp->inputs.size(); ++i) {
             NodePtr input = _imp->inputs[i].lock();
-            if (!input) {
-                continue;
-            }
-            if ( (input.get() != this) && !isUpstreamOf( input.get() ) ) {
-                input->connectOutput(false, thisShared);
-                continue;
-            }
-            {
+            NodePtr guiInput = _imp->guiInputs[i].lock();
+            NodePtr dropped;
+            if ( makesCycle(input) ) {
+                dropped = input;
+                input.reset();
                 QMutexLocker l(&_imp->inputsMutex);
                 _imp->inputs[i].reset();
+            }
+            if ( makesCycle(guiInput) ) {
+                if (!dropped) {
+                    dropped = guiInput;
+                }
+                guiInput.reset();
+                QMutexLocker l(&_imp->inputsMutex);
                 _imp->guiInputs[i].reset();
+            }
+            addToOutputsOf(input, guiInput);
+            if (!dropped) {
+                continue;
             }
             const QString message = tr("Input %1 (%2) was not restored: it is downstream of this node, and connecting it would make a cycle.")
                                     .arg(i)
-                                    .arg( QString::fromUtf8( input->getFullyQualifiedName().c_str() ) );
+                                    .arg( QString::fromUtf8( dropped->getFullyQualifiedName().c_str() ) );
             appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getFullyQualifiedName().c_str() ), QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/ );
             std::cerr << getFullyQualifiedName() << ": " << message.toStdString() << std::endl;
-            droppedInputs.push_back( std::make_pair( (int)i, input ) );
+            droppedInputs.push_back( std::make_pair( (int)i, dropped ) );
         }
     }
 
@@ -4708,7 +4848,7 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
     // no longer includes the input (images cached with it must not be used), and the Python inputChanged callback is
     // called, now that the node is in its group and its Python variable is declared again
     for (std::vector<std::pair<int, NodePtr> >::const_iterator it = droppedInputs.begin(); it != droppedInputs.end(); ++it) {
-        QObject::disconnect( it->second.get(), SIGNAL(labelChanged(QString)), this, SLOT(onInputLabelChanged(QString)) );
+        stopFollowingInputLabelUnlessInput(it->second);
         Q_EMIT inputChanged(it->first);
         beginInputEdition();
         onInputChanged(it->first);
@@ -5433,8 +5573,9 @@ Node::message(MessageTypeEnum type,
     }
 
     // See https://github.com/MrKepzie/Natron/issues/1313
-    // Messages posted from a separate thread should be logged and not show a pop-up
-    if ( QThread::currentThread() != qApp->thread() ) {
+    // Messages posted from a separate thread should be logged and not show a pop-up. So are those posted on the main
+    // thread while it has an OpenGL context (OpenGLFrameLease::messageMustBeLogged()).
+    if ( OpenGLFrameLease::messageMustBeLogged() ) {
 
         LogEntry::LogEntryColor c;
         if (getColor(&c.r, &c.g, &c.b)) {
@@ -5494,15 +5635,16 @@ Node::question(const std::string & content) const
         return eStandardButtonNoButton;
     }
 
-    // As for the other messages, a question from a separate thread (e.g. a render thread) is not shown
-    // in a dialog (see https://github.com/MrKepzie/Natron/issues/1313): it is logged, and not answered.
-    if ( QThread::currentThread() != qApp->thread() ) {
+    // As for the other messages, a question from a separate thread (e.g. a render thread), or posted on the main thread
+    // while it has an OpenGL context (OpenGLFrameLease::messageMustBeLogged()), is not shown in a dialog (see
+    // https://github.com/MrKepzie/Natron/issues/1313): it is logged, and not answered.
+    if ( OpenGLFrameLease::messageMustBeLogged() ) {
         LogEntry::LogEntryColor c;
         if ( getColor(&c.r, &c.g, &c.b) ) {
             c.colorSet = true;
         }
         appPTR->writeToErrorLog_mt_safe(QString::fromUtf8( getLabel_mt_safe().c_str() ), QDateTime::currentDateTime(),
-                                        tr("Question not asked (posted from a thread other than the main thread): %1").arg( QString::fromUtf8( content.c_str() ) ),
+                                        tr("Question not asked (posted from a thread other than the main thread, or with an OpenGL context): %1").arg( QString::fromUtf8( content.c_str() ) ),
                                         false, c);
 
         return eStandardButtonNoButton;
@@ -5557,7 +5699,7 @@ void
 Node::setPersistentMessage(MessageTypeEnum type,
                            const std::string & content)
 {
-    if (!_imp->nodeCreated && _imp->wasCreatedSilently) {
+    if ( (!_imp->nodeCreated && _imp->wasCreatedSilently) || _imp->isDetachedFromIOContainer() ) {
         std::cerr << getScriptName_mt_safe() << " message: " << content << std::endl;
         return;
     }
@@ -5615,13 +5757,16 @@ Node::setPersistentMessage(MessageTypeEnum type,
 bool
 Node::hasPersistentMessage() const
 {
+    if ( _imp->isDetachedFromIOContainer() ) {
+        return false;
+    }
     NodePtr ioContainer = getIOContainer();
     if (ioContainer) {
         return ioContainer->hasPersistentMessage();
     }
     QMutexLocker k(&_imp->persistentMessageMutex);
 
-    return !_imp->persistentMessage.isEmpty();
+    return !_imp->persistentMessage.isEmpty() || !_imp->pluginUnavailableMessage.isEmpty();
 }
 
 U64
@@ -5636,6 +5781,9 @@ bool
 Node::hasPersistentMessageSetBefore(U64 stamp) const
 {
 #ifdef NATRON_ENABLE_IO_META_NODES
+    if ( _imp->isDetachedFromIOContainer() ) {
+        return false; // as clearPersistentMessageInternal() clears nothing
+    }
     NodePtr ioContainer = getIOContainer();
     if (ioContainer) {
         return ioContainer->hasPersistentMessageSetBefore(stamp);
@@ -5650,7 +5798,7 @@ bool
 Node::hasAnyPersistentMessage() const
 {
     QMutexLocker k(&_imp->persistentMessageMutex);
-    return !_imp->persistentMessage.isEmpty();
+    return !_imp->persistentMessage.isEmpty() || !_imp->pluginUnavailableMessage.isEmpty();
 }
 
 void
@@ -5658,15 +5806,24 @@ Node::getPersistentMessage(QString* message,
                            int* type,
                            bool prefixLabelAndType) const
 {
+    if ( _imp->isDetachedFromIOContainer() ) {
+        *type = eMessageTypeInfo;
+
+        return;
+    }
     NodePtr ioContainer = getIOContainer();
     if (ioContainer) {
         return ioContainer->getPersistentMessage(message, type, prefixLabelAndType);
     }
     QMutexLocker k(&_imp->persistentMessageMutex);
+    // A node whose plug-in is unavailable says why when it has no other message: it is not cleared, as the messages
+    // of the renders are (the node doesn't render), and it is there from the load on (#2800)
+    const bool unavailable = _imp->persistentMessage.isEmpty() && !_imp->pluginUnavailableMessage.isEmpty();
+    const QString& text = unavailable ? _imp->pluginUnavailableMessage : _imp->persistentMessage;
 
-    *type = _imp->persistentMessageType;
+    *type = unavailable ? (int)eMessageTypeError : _imp->persistentMessageType;
 
-    if ( prefixLabelAndType && !_imp->persistentMessage.isEmpty() ) {
+    if ( prefixLabelAndType && !text.isEmpty() ) {
         message->append( QString::fromUtf8( getLabel_mt_safe().c_str() ) );
         if (*type == eMessageTypeError) {
             message->append( QString::fromUtf8(" error: ") );
@@ -5674,7 +5831,7 @@ Node::getPersistentMessage(QString* message,
             message->append( QString::fromUtf8(" warning: ") );
         }
     }
-    message->append(_imp->persistentMessage);
+    message->append(text);
 }
 
 void
@@ -5701,6 +5858,9 @@ Node::clearPersistentMessageUpstream()
 void
 Node::clearPersistentMessageInternal()
 {
+    if ( _imp->isDetachedFromIOContainer() ) {
+        return; // the message of the Read or Write node may be its new decoder's or encoder's
+    }
     NodePtr ioContainer = getIOContainer();
     if (ioContainer) {
         ioContainer->clearPersistentMessageInternal();
@@ -6039,6 +6199,21 @@ NodePtr
 Node::getIOContainer() const
 {
     return _imp->ioContainer.lock();
+}
+
+EffectInstancePtr
+Node::getIOContainerEffect() const
+{
+    EffectInstancePtr effect = _imp->ioContainerEffect.lock();
+    if (!effect) {
+        // (none was set: the container had no effect yet when this node was loaded)
+        const NodePtr ioContainer = getIOContainer();
+        if (ioContainer) {
+            effect = ioContainer->getEffectInstance();
+        }
+    }
+
+    return effect;
 }
 
 NodePtr
@@ -6697,7 +6872,8 @@ Node::onEffectKnobValueChanged(KnobI* what,
             getApp()->startWritersRendering(false, works);
         }
     } else if ( ( what == _imp->disableNodeKnob.lock().get() ) && !_imp->isMultiInstance && !_imp->multiInstanceParent.lock() ) {
-        Q_EMIT disabledKnobToggled( _imp->disableNodeKnob.lock()->getValue() );
+        // (a node whose plug-in is unavailable stays disabled)
+        Q_EMIT disabledKnobToggled( _imp->disableNodeKnob.lock()->getValue() || isPluginUnavailable() );
         if ( QThread::currentThread() == qApp->thread() ) {
             getApp()->redrawAllViewers();
         }
@@ -7280,8 +7456,60 @@ Node::isNodeDisabledIgnoringLifetime() const
 }
 
 bool
+Node::isPluginUnavailable() const
+{
+    return _imp->pluginUnavailable;
+}
+
+bool
+Node::refreshPluginAvailability()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    bool unavailable = false;
+    QString message;
+    if ( const PlaceholderNode* placeholder = dynamic_cast<const PlaceholderNode*>( _imp->effect.get() ) ) {
+        unavailable = true;
+        message = placeholder->getDisabledMessage();
+    } else if ( _imp->plugin && !_imp->plugin->isOffered() ) {
+        unavailable = true;
+        message = tr("This node is disabled, and passes its input through: %1. It renders again when a device that it can render with is found.")
+                  .arg( PlaceholderNode::getNotOfferedReason(*_imp->plugin) );
+    }
+    bool messageChanged;
+    {
+        QMutexLocker k(&_imp->persistentMessageMutex);
+        messageChanged = (message != _imp->pluginUnavailableMessage);
+        _imp->pluginUnavailableMessage = message;
+    }
+    const bool changed = (_imp->pluginUnavailable.exchange(unavailable) != unavailable);
+    if (!_imp->nodeCreated) {
+        // Node::load(): its GUI and its hash come next
+        return changed;
+    }
+    if (changed) {
+        // as a change of the Disable parameter: the images and the actions cached for the enabled node don't apply
+        _imp->effect->clearActionsCache();
+        incrementKnobsAge();
+        if ( !_imp->isMultiInstance && !_imp->multiInstanceParent.lock() ) {
+            KnobBoolPtr b = _imp->disableNodeKnob.lock();
+            Q_EMIT disabledKnobToggled( unavailable || ( b && b->getValue() ) );
+        }
+        refreshIdentityState();
+    }
+    if (changed || messageChanged) {
+        Q_EMIT persistentMessageChanged();
+    }
+
+    return changed;
+}
+
+bool
 Node::isNodeDisabled_internal(bool atCurrentFrame) const
 {
+    if (_imp->pluginUnavailable) {
+        // (also for the decoder or encoder of a Read or Write node)
+        return true;
+    }
     KnobBoolPtr b = _imp->disableNodeKnob.lock();
     bool thisDisabled = b ? b->getValue() : false;
     const NodeGroupPtr isContainerGrp = std::dynamic_pointer_cast<NodeGroup>( getGroup() );
@@ -7598,20 +7826,11 @@ Node::dequeueActions()
     // cycle check walks them, Node::isUpstreamOf(), #2186). Copying the GUI outputs of this node to its render outputs
     // dropped an output whose render inputs were not dequeued yet.
     for (std::vector<std::pair<NodePtr, NodePtr> >::const_iterator it = renderInputChanges.begin(); it != renderInputChanges.end(); ++it) {
-        if (it->first) {
-            QMutexLocker k(&it->first->_imp->outputsMutex);
-            NodesWList& outputs = it->first->_imp->outputs;
-            for (NodesWList::iterator o = outputs.begin(); o != outputs.end(); ++o) {
-                if (o->lock().get() == this) {
-                    outputs.erase(o);
-                    break;
-                }
-            }
-        }
+        // (nothing to remove for a node that deactivate() took out of the graph: it removed it)
+        removeFromOutputsOf( it->first, NodePtr() );
         // as in connectInput(): a node that deactivate() took out of the graph is not in the outputs of its inputs
-        if (it->second && !_imp->removedFromInputsOutputs) {
-            QMutexLocker k(&it->second->_imp->outputsMutex);
-            it->second->_imp->outputs.push_back( shared_from_this() );
+        if (!_imp->removedFromInputsOutputs) {
+            addToOutputsOf( it->second, NodePtr() );
         }
     }
 
@@ -8109,9 +8328,14 @@ Node::refreshAllInputRelatedData(bool /*canChangeValues*/,
     const bool canCallRefreshMetadata = true; // = !hasMandatoryInputDisconnected();
 
     if (canCallRefreshMetadata) {
-        if (loadingProject) {
-            //Nb: we clear the action cache because when creating the node many calls to getRoD and stuff might have returned
-            //empty rectangles, but since we force the hash to remain what was in the project file, we might then get wrong RoDs returned
+        // While a project loads, the actions run before this node's clip preferences may have cached results that don't
+        // hold under the hash it keeps: forget them. An .ntp load forces the hash saved in the file, while the actions
+        // run when the nodes were created may have failed (e.g. empty RoDs). A Python project's nodes have their
+        // hashes, but a plug-in's clip preferences may set what its getClipComponents reads (the options of its layer
+        // menus) without changing its hash, and the encoder of a Write created again from its node's state
+        // (AppInstance::runPythonProjectScript()) asks the nodes upstream for their layers before they had their clip
+        // preferences: the Support library's default reply to a failure of their getClipComponents was cached.
+        if ( loadingProject || getApp()->getProject()->isRunningPythonProjectScript() ) {
             _imp->effect->clearActionsCache();
         }
 
@@ -9086,14 +9310,14 @@ Node::Implementation::runOnNodeCreatedCBInternal(const std::string& cb,
     try {
         NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args, nameOnly);
     } catch (const std::exception& e) {
-        _publicInterface->getApp()->appendToScriptEditor( std::string("Failed to get signature onNodeCreated callback: ")
-                                                          + e.what() );
+        _publicInterface->getApp()->appendPlainTextToScriptEditor( std::string("Failed to get signature onNodeCreated callback: ")
+                                                                   + e.what() );
 
         return;
     }
 
     if ( !error.empty() ) {
-        _publicInterface->getApp()->appendToScriptEditor("Failed to get signature onNodeCreated callback: " + error);
+        _publicInterface->getApp()->appendPlainTextToScriptEditor("Failed to get signature onNodeCreated callback: " + error);
 
         return;
     }
@@ -9102,13 +9326,13 @@ Node::Implementation::runOnNodeCreatedCBInternal(const std::string& cb,
     signatureError.append("The on node created callback supports the following signature(s):\n");
     signatureError.append("- callback(thisNode,app,userEdited)");
     if (args.size() != 3) {
-        _publicInterface->getApp()->appendToScriptEditor("Wrong signature of onNodeCreated callback: " + signatureError);
+        _publicInterface->getApp()->appendPlainTextToScriptEditor("Wrong signature of onNodeCreated callback: " + signatureError);
 
         return;
     }
 
     if ( (args[0] != "thisNode") || (args[1] != "app") || (args[2] != "userEdited") ) {
-        _publicInterface->getApp()->appendToScriptEditor("Wrong signature of onNodeCreated callback: " + signatureError);
+        _publicInterface->getApp()->appendPlainTextToScriptEditor("Wrong signature of onNodeCreated callback: " + signatureError);
 
         return;
     }
@@ -9130,9 +9354,9 @@ Node::Implementation::runOnNodeCreatedCBInternal(const std::string& cb,
     std::string script = ss.str();
     PythonCallbackScope callbackScope;
     if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) {
-        _publicInterface->getApp()->appendToScriptEditor("Failed to run onNodeCreated callback: " + error);
+        _publicInterface->getApp()->appendPlainTextToScriptEditor("Failed to run onNodeCreated callback: " + error);
     } else if ( !output.empty() ) {
-        _publicInterface->getApp()->appendToScriptEditor(output);
+        _publicInterface->getApp()->appendPlainTextToScriptEditor(output);
     }
 } // Node::Implementation::runOnNodeCreatedCBInternal
 
@@ -9146,14 +9370,14 @@ Node::Implementation::runOnNodeDeleteCBInternal(const std::string& cb,
     try {
         NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args, nameOnly);
     } catch (const std::exception& e) {
-        _publicInterface->getApp()->appendToScriptEditor( std::string("Failed to get signature of onNodeDeletion callback: ")
-                                                          + e.what() );
+        _publicInterface->getApp()->appendPlainTextToScriptEditor( std::string("Failed to get signature of onNodeDeletion callback: ")
+                                                                   + e.what() );
 
         return;
     }
 
     if ( !error.empty() ) {
-        _publicInterface->getApp()->appendToScriptEditor("Failed to get signature of onNodeDeletion callback: " + error);
+        _publicInterface->getApp()->appendPlainTextToScriptEditor("Failed to get signature of onNodeDeletion callback: " + error);
 
         return;
     }
@@ -9162,13 +9386,13 @@ Node::Implementation::runOnNodeDeleteCBInternal(const std::string& cb,
     signatureError.append("The on node deletion callback supports the following signature(s):\n");
     signatureError.append("- callback(thisNode,app)");
     if (args.size() != 2) {
-        _publicInterface->getApp()->appendToScriptEditor("Wrong signature of onNodeDeletion callback: " + signatureError);
+        _publicInterface->getApp()->appendPlainTextToScriptEditor("Wrong signature of onNodeDeletion callback: " + signatureError);
 
         return;
     }
 
     if ( (args[0] != "thisNode") || (args[1] != "app") ) {
-        _publicInterface->getApp()->appendToScriptEditor("Wrong signature of onNodeDeletion callback: " + signatureError);
+        _publicInterface->getApp()->appendPlainTextToScriptEditor("Wrong signature of onNodeDeletion callback: " + signatureError);
 
         return;
     }
@@ -9181,9 +9405,9 @@ Node::Implementation::runOnNodeDeleteCBInternal(const std::string& cb,
     std::string output;
     PythonCallbackScope callbackScope;
     if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(ss.str(), &err, &output) ) {
-        _publicInterface->getApp()->appendToScriptEditor("Failed to run onNodeDeletion callback: " + err);
+        _publicInterface->getApp()->appendPlainTextToScriptEditor("Failed to run onNodeDeletion callback: " + err);
     } else if ( !output.empty() ) {
-        _publicInterface->getApp()->appendToScriptEditor(output);
+        _publicInterface->getApp()->appendPlainTextToScriptEditor(output);
     }
 }
 
@@ -9319,14 +9543,14 @@ Node::Implementation::runInputChangedCallback(int index,
     try {
         NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args, nameOnly);
     } catch (const std::exception& e) {
-        _publicInterface->getApp()->appendToScriptEditor( std::string("Failed to get signature of onInputChanged callback: ")
-                                                          + e.what() );
+        _publicInterface->getApp()->appendPlainTextToScriptEditor( std::string("Failed to get signature of onInputChanged callback: ")
+                                                                   + e.what() );
 
         return;
     }
 
     if ( !error.empty() ) {
-        _publicInterface->getApp()->appendToScriptEditor("Failed to get signature of onInputChanged callback: " + error);
+        _publicInterface->getApp()->appendPlainTextToScriptEditor("Failed to get signature of onInputChanged callback: " + error);
 
         return;
     }
@@ -9335,13 +9559,13 @@ Node::Implementation::runInputChangedCallback(int index,
     signatureError.append("The on input changed callback supports the following signature(s):\n");
     signatureError.append("- callback(inputIndex,thisNode,thisGroup,app)");
     if (args.size() != 4) {
-        _publicInterface->getApp()->appendToScriptEditor("Wrong signature of onInputChanged callback: " + signatureError);
+        _publicInterface->getApp()->appendPlainTextToScriptEditor("Wrong signature of onInputChanged callback: " + signatureError);
 
         return;
     }
 
     if ( (args[0] != "inputIndex") || (args[1] != "thisNode") || (args[2] != "thisGroup") || (args[3] != "app") ) {
-        _publicInterface->getApp()->appendToScriptEditor("Wrong signature of onInputChanged callback: " + signatureError);
+        _publicInterface->getApp()->appendPlainTextToScriptEditor("Wrong signature of onInputChanged callback: " + signatureError);
 
         return;
     }
@@ -9370,10 +9594,10 @@ Node::Implementation::runInputChangedCallback(int index,
     std::string output;
     PythonCallbackScope callbackScope;
     if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) {
-        _publicInterface->getApp()->appendToScriptEditor( tr("Failed to execute callback: %1").arg( QString::fromUtf8( error.c_str() ) ).toStdString() );
+        _publicInterface->getApp()->appendPlainTextToScriptEditor( tr("Failed to execute callback: %1").arg( QString::fromUtf8( error.c_str() ) ).toStdString() );
     } else {
         if ( !output.empty() ) {
-            _publicInterface->getApp()->appendToScriptEditor(output);
+            _publicInterface->getApp()->appendPlainTextToScriptEditor(output);
         }
     }
 } // Node::Implementation::runInputChangedCallback

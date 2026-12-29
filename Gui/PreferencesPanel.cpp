@@ -1405,11 +1405,19 @@ PreferencesPanel::closeEvent(QCloseEvent*)
             // the values when the window was shown, not those of the settings file: with --no-settings, there
             // is none, and the saved settings may differ from the session's ("Save settings" unchecked)
             settings->beginChanges();
-            for (std::vector<KnobI*>::const_iterator it = _imp->changedKnobs.begin(); it != _imp->changedKnobs.end(); ++it) {
-                std::map<KnobI*, std::vector<QVariant> >::const_iterator found = _imp->shownValues.find(*it);
-                if ( found != _imp->shownValues.end() ) {
-                    setKnobValues(*it, found->second);
+            // by index: setting a value back can change another setting, which joins the list and is set back too.
+            // The Theme last: a colour set back while the theme is not Custom selects Custom
+            KnobI* theme = settings->getKnobByName("appearanceTheme").get();
+            for (std::size_t i = 0; i < _imp->changedKnobs.size(); ++i) {
+                KnobI* knob = _imp->changedKnobs[i];
+                std::map<KnobI*, std::vector<QVariant> >::const_iterator found = _imp->shownValues.find(knob);
+                if ( (knob != theme) && ( found != _imp->shownValues.end() ) ) {
+                    setKnobValues(knob, found->second);
                 }
+            }
+            std::map<KnobI*, std::vector<QVariant> >::const_iterator shownTheme = _imp->shownValues.find(theme);
+            if ( theme && ( shownTheme != _imp->shownValues.end() ) ) {
+                setKnobValues(theme, shownTheme->second);
             }
             settings->endChanges();
             // selecting another OpenColorIO configuration replaced the missing one: Discard keeps it in the preferences

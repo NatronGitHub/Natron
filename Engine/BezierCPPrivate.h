@@ -46,6 +46,9 @@ struct BezierCPPrivate
     double x, y; //< used when there is no keyframe
     double guiX, guiY;
     bool broken; //< true if both tangents are independent
+    // the ribbon of an open shape at this point (#2330): its width, a multiplier of the shape's Width, and its feather,
+    // in pixels beyond its edge, as the reference host's open splines have them; not animated
+    double openSplineWidth, openSplineFeather;
 
     ///the animation curves for the derivatives
     ///They do not need to be protected as Curve is a thread-safe class.
@@ -66,6 +69,8 @@ struct BezierCPPrivate
         , guiX(0)
         , guiY(0)
         , broken(false)
+        , openSplineWidth(1.)
+        , openSplineFeather(0.)
         , curveLeftBezierX()
         , curveRightBezierX()
         , curveLeftBezierY()

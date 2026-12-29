@@ -89,83 +89,11 @@ double integrate_clamp(double tcur, const double vcur, //start control point
                        KeyframeTypeEnum interpNext) WARN_UNUSED_RETURN;
 
 /**
- * @brief This function will set the left and right derivative of 'cur', depending on the interpolation method 'interp' and the
- * previous and next key frames.
- * ----------------------------------------------------------------------------
- * Using the Bezier cubic equation, its 2nd derivative can be expressed as such:
- * B''(t) = 6(1-t)(P2 - 2P1 + P0) + 6t(P3 - 2P2 + P1)
- * We have P1 = P0 + P0'_r / 3
- * and Q2 = Q3 - Q3'_l / 3
- * We can insert it in the 2nd derivative form, which yields:
- * B''(t) = 6(1-t)(P3 - P3'_l/3 - P0 - 2P0'_r/3) + 6t(P0 - P3 + 2P3'_l/3 + P0'_r/3)
- *
- * So for t = 0, we have:
- * B''(0) = 6(P3 - P0 - P3'_l / 3 - 2P0'_r / 3)
- * and for t = 1 , we have:
- * Q''(1) = 6(Q0 - Q3 + 2Q3'_l / 3 + Q0'_r / 3)
- *
- * We also know that the 1st derivative of B(t) at 0 is the derivative to P0
- * and the 1st derivative of B(t) at 1 is the derivative to P3, i.e:
- * B'(0) = P0'_r
- * B'(1) = P3'_l
- **/
-/*
-   Maple code to compute the values for each case:
-   with(CodeGeneration):
-
-   P := t -> (1-t)**3 * P0 + 3 * (1-t)**2 * t * P1 + 3 * (1-t) * t**2 * P2 + t**3 * P3:
-   Q := t -> (1-t)**3 * Q0 + 3 * (1-t)**2 * t * Q1 + 3 * (1-t) * t**2 * Q2 + t**3 * Q3:
-
-   dP := D(P):
-   dP2 := D(dP):
-   dQ := D(Q):
-   dQ2 := D(dQ):
-
-   P1 := P0 + P0pr / 3:
-   Q2 := Q3 - Q3pl / 3:
-   Q1 := Q0 + Q0pr / 3:
-   P2 := P3 - P3pl / 3:
-   Q3 := P0:
-
-   derivativeAtCurRight := dP(0)/(tnext-tcur):
-   curvatureAtCurRight := dP2(0)/(tnext-tcur):
-   curvatureAtNextLeft:= dP2(1)/(tnext - tcur):
-   derivativeAtCurLeft := dQ(1)/(tcur-tprev):
-   curvatureAtCurLeft:= dQ2(1)/(tcur - tprev):
-   curvatureAtPrevRight:= dQ2(0)/(tcur - tprev):
-
-   printf("linear, general case:"):
-   solve( {curvatureAtCurRight = 0, curvatureAtCurLeft = 0}, { P0pr, Q3pl });
-   map(C,%):
-
-   printf("linear, prev is linear:"):
-   solve({curvatureAtCurRight = 0, curvatureAtCurLeft = 0, curvatureAtPrevRight = 0}, { P0pr, Q3pl, Q0pr});
-   map(C,%):
-
-   printf("linear, next is linear:"):
-   solve({curvatureAtCurRight = 0, curvatureAtCurLeft = 0, curvatureAtNextLeft = 0}, {P0pr, Q3pl, P3pl});
-   map(C,%):
-
-   printf("linear, prev and next are linear:"):
-   solve({curvatureAtCurRight = 0, curvatureAtCurLeft = 0, curvatureAtPrevRight = 0, curvatureAtNextLeft = 0}, {P0pr, Q3pl, Q0pr, P3pl});
-   map(C,%):
-
-   printf("cubic, general case:"):
-   solve({curvatureAtCurRight = curvatureAtCurLeft, derivativeAtCurRight = derivativeAtCurLeft}, {P0pr, Q3pl});
-   map(C,%):
-
-   printf("cubic, prev is linear:"):
-   solve({curvatureAtCurRight = curvatureAtCurLeft, derivativeAtCurRight = derivativeAtCurLeft, curvatureAtPrevRight = 0},{P0pr, Q3pl, Q0pr});
-   map(C,%):
-
-   printf("cubic, next is linear:"):
-   solve({curvatureAtCurRight = curvatureAtCurLeft, derivativeAtCurRight = derivativeAtCurLeft, curvatureAtNextLeft = 0}, {P0pr, Q3pl, P3pl});
-   map(C,%):
-
-   printf("cubic, prev and next are linear"):
-   solve({curvatureAtCurRight = curvatureAtCurLeft, derivativeAtCurRight = derivativeAtCurLeft, curvatureAtPrevRight = 0, curvatureAtNextLeft = 0},{P0pr, Q3pl, Q0pr, P3pl});
-   map(C,%):
-
+ * @brief Sets the left and right derivatives of the keyframe 'cur', from its interpolation 'interp' and its previous
+ * and next keyframes (eKeyframeTypeNone if there is none). The derivation is in Interpolation.cpp.
+ * A Cubic keyframe that has a keyframe on each side is not computed here: its derivatives depend on those of the whole
+ * run of Cubic keyframes around it, which Curve computes at once (a cubic spline); this throws std::runtime_error, as
+ * for a Free, Broken or None 'interp'. A Cubic keyframe without a keyframe on one side is computed as a Linear one.
  */
 void autoComputeDerivatives(KeyframeTypeEnum interpPrev,
                             KeyframeTypeEnum interp,

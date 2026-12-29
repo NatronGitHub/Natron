@@ -158,8 +158,10 @@ public:
 
     // Once a serialization (a preset, or the state that its Undo restores) is loaded onto this node: restores its
     // expressions and links (storeKnobsLinks(), restoreKnobsLinks()) to the active nodes of the project; a link that
-    // can't be restored is skipped, as for a paste (#1612).
-    void restoreSerializationLinks(const NodeSerialization & serialization);
+    // can't be restored is skipped, as for a paste (#1612). oldNewScriptNames: the script names of the nodes that the
+    // serialization's expressions and links name, which are now those of other nodes (see storeKnobsLinks()).
+    void restoreSerializationLinks(const NodeSerialization & serialization,
+                                   const std::map<std::string, std::string>& oldNewScriptNames = std::map<std::string, std::string>());
 
     // The values, expressions and links of each knob of a Read (Write) node, those of its decoder (encoder) included,
     // the values as its plug-in sees them (pluginVisibleValues() at the current frame), before values are loaded onto
@@ -282,10 +284,17 @@ private:
     KnobIPtr getKnobOfSavedCaseVariant(const KnobSerializationPtr& saved,
                                        const std::list<KnobSerializationPtr>& knobsValues) const;
 
+    // A colorspace parameter (ocioInputSpace, ocioOutputSpace) of an OpenFX plug-in, not animated, that a project saves
+    bool isOfxOcioColorSpaceKnob(const KnobString& knob) const;
+
     // While loadKnob() loads a project saved by Natron 2.5 or earlier: a colorspace parameter of an OpenColorIO plug-in
     // that names a role of the blender configuration of Natron 2.5 gets the colorspace of that role
     // (Project::restoreNatron25OcioColorSpace()). knobsValues: the saved knobs of the node.
     void restoreNatron25OcioColorSpace(KnobString& knob, const std::list<KnobSerializationPtr>& knobsValues);
+
+    // While loadKnob() loads a project: the colorspace that a colorspace parameter of an OpenColorIO plug-in loaded,
+    // before the plug-in may replace a name that its configuration doesn't have (Project::noteLoadedOcioColorSpace())
+    void noteLoadedOcioColorSpace(KnobString& knob);
 
 public:
 
@@ -856,14 +865,23 @@ protected:
 private:
 
     /**
-     * @brief Adds an output to this node.
+     * @brief Adds this node once to the render outputs of renderInput and once to the GUI outputs of guiInput (either
+     * may be null, or both the same node). The render outputs of a node list the nodes that have it in their render
+     * inputs, its GUI outputs those that have it in their GUI inputs, once per input: each list follows its own inputs,
+     * which differ while a connection made during a render waits for dequeueActions().
      **/
-    void connectOutput(bool useGuiValues, const NodePtr& output);
+    void addToOutputsOf(const NodePtr& renderInput, const NodePtr& guiInput);
 
-    /** @brief Removes the node output of the
-     * node outputs. Returns the outputNumber if it could remove it,
-       otherwise returns -1.*/
-    int disconnectOutput(bool useGuiValues, const Node* output);
+    // Removes this node once from the render outputs of renderInput and once from the GUI outputs of guiInput.
+    void removeFromOutputsOf(const NodePtr& renderInput, const NodePtr& guiInput);
+
+    /**
+     * @brief Follows the label of input (onInputLabelChanged()), or stops following it unless it is still in a slot of
+     * the GUI inputs: one connection per node, however many slots it holds (two inputs of a viewer, A and B of a
+     * Merge). Call them after the slots changed, without inputsMutex.
+     **/
+    void followInputLabel(const NodePtr& input);
+    void stopFollowingInputLabelUnlessInput(const NodePtr& input);
 
 public:
 
@@ -930,6 +948,17 @@ public:
                     bool triggerRender = true,
                     bool unslaveKnobs = true);
 
+    /**
+     * @brief Unlinks listener, a parameter of another node (its expressions' holder is listenerEffect), from knob, a
+     * parameter of this node, which is deleted: its dimensions linked to knob are unlinked, keeping their values, its
+     * expressions are invalid ("Missing node"), and it is no longer an alias of knob. With recordForActivate, the links
+     * removed are recorded for activate(), which restores them (an undo of the deletion).
+     */
+    void unlinkListenerOfDeletedKnob(EffectInstance* listenerEffect,
+                                     const KnobIPtr& listener,
+                                     const KnobIPtr& knob,
+                                     bool recordForActivate);
+
 
     /* @brief Make this node active. It will appear
        again on the node graph.
@@ -947,6 +976,10 @@ public:
     /**
      * @brief Calls deactivate() and then remove the node from the project. The object will be destroyed
      * when the caller releases the reference to this Node
+     * @param blockingDestroy If false, the destruction is deferred while the node, or a node in it, processes (until a
+     * watcher thread has quit the processing, see stopDeferredDestruction_blocking()) or while a Python callback runs.
+     * In background mode, where no event loop would end it, a destruction that only the processing defers is done at
+     * once on the main thread, after the processing is quit.
      * @param autoReconnect If set to true, outputs connected to this node will try to connect to the input of this node automatically.
      **/
     void destroyNode(bool blockingDestroy, bool autoReconnect);
@@ -1149,7 +1182,7 @@ public:
     /**
      * @brief Ask the user a yes/no question, in a modal dialog. Returns eStandardButtonYes or eStandardButtonNo,
      * the user's answer, or eStandardButtonNoButton if the user could not be asked: in background mode, from a
-     * thread other than the main thread, or while the node is aborted.
+     * thread other than the main thread or one that holds an OpenGL context, or while the node is aborted.
      * message(eMessageTypeQuestion, content) is question(content) == eStandardButtonYes.
      **/
     StandardButtonEnum question(const std::string & content) const;
@@ -1220,6 +1253,44 @@ public:
 
     U64 getKnobsAge() const;
 
+    /**
+     * @brief Gives this node the keys of its images in the caches that a project saved (its cache ID and its knobs
+     * age), so that reopening the project reuses them, as Node::load() does for a .ntp (Effect.setCacheKeys(), which
+     * a Python project calls once its nodes are made, #2004). The knobs age is given only if valuesDigest is the
+     * digest of the values that the node has (getCacheKeysValuesDigest()): a node whose values are not the saved ones
+     * (a script edited by hand, a plug-in that changed them) keeps its own age, so that it doesn't get the images of
+     * the saved values. The cache ID is kept if another node has the given one (see initNodeScriptName()). While the
+     * script of a Python project runs, the project sets them at the end of the load instead
+     * (Project::noteCacheKeysOfPythonProject()). Main thread only.
+     **/
+    void setCacheKeys(const std::string& cacheID, U64 knobsAge, U64 valuesDigest);
+
+    /**
+     * @brief A digest of the values of the node, as a Python project writes them (exportAllNodeKnobs()), without the
+     * state of its parameters (visible, enabled), which it saves with the knobs age of the node (see setCacheKeys()).
+     * Main thread only.
+     **/
+    U64 getCacheKeysValuesDigest();
+
+    /**
+     * @brief The active nodes (internal nodes included) with a parameter that reads a parameter of this node, or of a
+     * node inside it, by an expression or a link (KnobI::getListeners()): their images depend on its values, although
+     * they may not be downstream of it.
+     **/
+    NodesList getNodesReadingKnobs();
+
+    /// The same for the given parameters (those of the project, for example), without the nodes inside it
+    static NodesList getNodesReadingKnobs(const KnobsVec& knobs);
+
+    /**
+     * @brief The two steps of the end of a Python project load that give the nodes the cache IDs that the script asked
+     * for: first every node gives its ID back, then each one takes the one it asked for, so that the ID that a node
+     * got when it was made, e.g. "Group1" for a Group renamed later, doesn't keep another node of the project from
+     * getting its own ID. A node whose ID another node of this process holds gets the one it had, or another one.
+     **/
+    void releaseCacheIDForPythonProject();
+    void reserveCacheIDForPythonProject(const std::string& cacheID);
+
     void onAllKnobsSlaved(bool isSlave, KnobHolder* master);
 
     void onKnobSlaved(const KnobIPtr& slave, const KnobIPtr& master, int dimension, bool isSlave);
@@ -1228,6 +1299,10 @@ public:
 
     //When creating a Reader or Writer node, this is a pointer to the "bundle" node that the user actually see.
     NodePtr getIOContainer() const;
+    // The effect of getIOContainer(), null if none, which the render threads use: a render through the Read or Write
+    // node holds that effect, also once the Read or Write node has let it go (it is being destroyed, while its decoder
+    // or encoder still renders for it, see ReadNode::destroyEmbeddedReader())
+    EffectInstancePtr getIOContainerEffect() const;
 
     /**
      * @brief Attempts to lock an image for render. If it successfully obtained the lock,
@@ -1308,9 +1383,25 @@ public:
      **/
     void onMaskChannelChosenByScript(const KnobIPtr& knob, int chosenIndex);
 
-    // Not rendered at the current frame: disabled (its Disable parameter, or a disabled Group or Read or Write node
-    // that contains it), or outside its lifetime
+    // Not rendered at the current frame: disabled (its Disable parameter, its plug-in unavailable, or a disabled Group
+    // or Read or Write node that contains it), or outside its lifetime
     bool isNodeDisabled() const;
+
+    /**
+     * @brief The node can't render on this host: a placeholder (PlaceholderNode), or a node of a plug-in that is not
+     * offered (Plugin::isOffered(): it needs a GPU API that the host has no device for). It is disabled, whatever its
+     * Disable parameter, which keeps its value (a project saves it), and its persistent message says why
+     * (getPersistentMessage()) from the load on, without a render (#2800).
+     **/
+    bool isPluginUnavailable() const;
+
+    /**
+     * @brief Updates isPluginUnavailable() and its message, once the node is made, and after the plug-ins offered
+     * changed (AppManager::refreshOfferedPlugins()): a change of state changes the hash of the node, as a change of its
+     * Disable parameter does, and tells the GUI; the caller renders the viewers again. Returns whether the state
+     * changed. Main thread.
+     **/
+    bool refreshPluginAvailability();
 
     // Disabled at every frame (isNodeDisabled() without the lifetime): the metadata, which doesn't depend on the
     // frame, is the plug-in's only if this is false (EffectInstance::getPreferredMetadata_public())
@@ -2086,7 +2177,7 @@ private:
     int getPreferredInputInternal(bool connected) const;
 
 
-    mutable QMutex _activeInputsMutex;
+    mutable QMutex _activeInputsMutex; //< protects _activeInputs; not held while refreshOptionalState() is emitted
     int _activeInputs[2]; //< indexes of the inputs used for the wipe
 };
 

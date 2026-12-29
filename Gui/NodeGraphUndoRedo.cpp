@@ -1295,11 +1295,22 @@ RenameNodeUndoRedoCommand::~RenameNodeUndoRedoCommand()
 {
 }
 
+bool
+RenameNodeUndoRedoCommand::editsNode(const Node* node) const
+{
+    const NodeGuiPtr nodeGui = _node.lock();
+
+    return !nodeGui || (nodeGui->getNode().get() == node);
+}
+
 void
 RenameNodeUndoRedoCommand::undoEdit()
 {
     NodeGuiPtr node = _node.lock();
 
+    if (!node) {
+        return; // destroyed (Effect.destroy())
+    }
     node->setName(_oldName);
 }
 
@@ -1308,6 +1319,9 @@ RenameNodeUndoRedoCommand::redoEdit()
 {
     NodeGuiPtr node = _node.lock();
 
+    if (!node) {
+        return; // destroyed (Effect.destroy())
+    }
     if ( !node->setName(_newName) ) {
         // refused (NodeGui::setName() said why): no undo step that renames nothing
         setObsolete(true);

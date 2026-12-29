@@ -401,6 +401,52 @@ toEuclidean(const Point3D & p,
     return true;
 }
 
+bool
+mapPoint(const Matrix3x3 & m,
+         double x,
+         double y,
+         double* ox,
+         double* oy)
+{
+    return toEuclidean(matApply( m, Point3D(x, y, 1.) ), ox, oy);
+}
+
+bool
+mapPoint(const Matrix3x3 & m,
+         Point3D* p)
+{
+    double x, y;
+
+    if ( !toEuclidean(matApply(m, *p), &x, &y) ) {
+        return false;
+    }
+    *p = Point3D(x, y, 1.);
+
+    return true;
+}
+
+bool
+movePointThrough(const Matrix3x3 & m,
+                 const Matrix3x3 & mInverse,
+                 double dx,
+                 double dy,
+                 Point3D* p)
+{
+    Point3D q = *p;
+
+    if ( !mapPoint(m, &q) ) {
+        return false;
+    }
+    q.x += dx;
+    q.y += dy;
+    if ( !mapPoint(mInverse, &q) ) {
+        return false;
+    }
+    *p = q;
+
+    return true;
+}
+
 Matrix4x4::Matrix4x4()
 {
     std::fill(data, data + 16, 0.);

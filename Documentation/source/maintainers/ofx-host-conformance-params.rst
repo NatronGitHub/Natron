@@ -449,7 +449,7 @@ Table 4: OfxParameterSuiteV1 (`ofxParam.h:905-1278 <https://github.com/AcademySo
    * - S8
      - paramSetValue / AtTime `ofxParam.h:1075-1117 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1075-L1117>`__; only in InstanceChanged / interact actions
      - MUST
-     - hP.cpp ``paramSetValue`` and ``paramSetValueAtTime`` → ``setValueFromPlugin`` / ``setValueAtTimeFromPlugin``. Natron doesn't reject calls from other actions: writes made where a set isn't possible are queued (KnobImpl.h ``Knob<T>::setValue``), and there is a DEBUG-only warning (KnobImpl.h ``Knob<T>::setValue``). ``paramChangedByPlugin`` is a no-op (OIEI.cpp ``OfxImageEffectInstance::paramChangedByPlugin``), instanceChanged is sent by ``OfxEffectInstance::knobChanged`` (OEI.cpp). Choice out of range → ErrBadIndex
+     - hP.cpp ``paramSetValue`` and ``paramSetValueAtTime`` → ``setValueFromPlugin`` / ``setValueAtTimeFromPlugin``. Natron doesn't reject calls from other actions: writes made where a set isn't possible are queued (KnobImpl.h ``Knob<T>::setValue``), and there is a DEBUG-only warning (KnobImpl.h ``Knob<T>::setValue``). ``paramChangedByPlugin`` is a no-op (OIEI.cpp ``OfxImageEffectInstance::paramChangedByPlugin``), instanceChanged is sent by ``OfxEffectInstance::knobChanged`` (OEI.cpp). Choice out of range → ErrBadIndex. A NULL string given to a String or Custom param (``OfxStringInstance::set`` and ``OfxCustomInstance::set``, at a time or not, OPI.cpp) → ErrValue, as for a StrChoice param, and the value is kept (test ``OfxStringValuesTest.NullStringIsRefused``)
      - OK
    * - S9
      - Keyframe ordering `ofxParam.h:1120-1131 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1120-L1131>`__: "time(kf[i]) < time(kf[i+1])", indices stable within an action
@@ -476,12 +476,12 @@ Table 4: OfxParameterSuiteV1 (`ofxParam.h:905-1278 <https://github.com/AcademySo
    * - S13
      - paramDeleteKey `ofxParam.h:1187-1198 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1187-L1198>`__: **ErrBadIndex if no key at the given time**
      - MUST
-     - ``OfxKeyFrame::deleteKey`` (OPI.cpp), used by every param type: kOfxStatErrBadIndex when no key is at ``time``; parametric params (no keys) also return kOfxStatErrBadIndex (oPP.cpp)
+     - ``OfxKeyFrame::deleteKey`` (OPI.cpp), used by every param type: kOfxStatErrBadIndex when no key is at ``time``; parametric params (no keys) also return kOfxStatErrBadIndex (oPP.cpp). The InstanceChanged that follows has the reason kOfxChangePluginEdited (``KnobI::deleteValueAtTimeFromPlugin``, Knob.cpp), as for paramSetValue and paramCopy: "the plugin itself has changed the value of the instance in some action" (`ofxCore.h:418-419 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L418-L419>`__; test ``OfxParamKeysTest.DeleteKeyIsPluginEdited``)
      - OK
    * - S14
      - paramDeleteAllKeys `ofxParam.h:1200-1212 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1200-L1212>`__
      - MUST
-     - OPI.cpp ``OfxKeyFrame::deleteAllKeys``: ``removeAnimation`` on each dimension
+     - OPI.cpp ``OfxKeyFrame::deleteAllKeys``: ``KnobI::removeAnimationFromPlugin`` (Knob.cpp) on each dimension, so that the InstanceChanged that follows has the reason kOfxChangePluginEdited, as in S13 (test ``OfxParamKeysTest.DeleteKeyIsPluginEdited``)
      - OK
    * - S15
      - paramCopy `ofxParam.h:1216-1237 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1216-L1237>`__: "copies the value of paramFrom to paramTo, including any animation... All the previous values in paramTo will be lost"; frameRange NULL or **[0,0] = all**; dstOffset
@@ -557,8 +557,8 @@ Table 5: Parameter persistence / project load (`ofxParameter.rst:612-640 <https:
    * - L7
      - instanceChanged after project load
      -
-     - NEXT, out of scope
-     - NEXT
+     - Once the inputs, links and expressions of a loaded project are restored, ``Node::onInputsRestoredAfterProjectLoad`` (NodeInputs.cpp) sends an InstanceChanged with kOfxChangePluginEdited for each parameter whose value differs from the value that CreateInstance saw, before those of the clips: see core A1
+     - OK
 
 Table 6: ofxParametricParam.h (+ `ofxParameter.rst:929-1117 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L929-L1117>`__)
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -594,10 +594,10 @@ Table 6: ofxParametricParam.h (+ `ofxParameter.rst:929-1117 <https://github.com/
      - hP.cpp ``Descriptor::addStandardParamProps``; OPI.cpp ``OfxParametricInstance::OfxParametricInstance`` applied only if max>min
      - OK
    * - R5
-     - `ofxParametricParam.h:136-139 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L136-L139>`__, `ofxParameter.rst:1027-1031 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L1027-L1031>`__ defaults: identity curve unless the plug-in sets control points on the **descriptor**; instances get that curve
+     - `ofxParametricParam.h:135-139 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L135-L139>`__, `ofxParameter.rst:1027-1031 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L1027-L1031>`__ defaults: identity curve unless the plug-in sets control points on the **descriptor**; instances get that curve
      - MUST
-     - Descriptor control points stored as ``kOfxParamPropControlPoints_<i>`` and replayed into the instance (oPP.cpp ``ParametricInstance::defaultInitializeFromDescriptor``, OIEI.cpp ``OfxImageEffectInstance::newParam`` ``defaultInitializeAllCurves`` + ``setDefaultCurvesFromCurves``). Not checked: whether an empty descriptor gives an identity curve rather than an empty one (KnobParametric code)
-     - OK (partly checked)
+     - Descriptor control points stored as ``kOfxParamPropControlPoints_<i>`` and replayed into the instance (oPP.cpp ``ParametricInstance::defaultInitializeFromDescriptor``, OIEI.cpp ``OfxImageEffectInstance::newParam`` ``defaultInitializeAllCurves`` + ``setDefaultCurvesFromCurves``). A curve whose control points the plug-in deleted on the descriptor, all of them or the last one, has none in the instance (test ``CurveChanges.OfxParametricDescriptorControlPoints``). A curve with no control point, on a descriptor where the plug-in set none or deleted them all, or in an instance whose points the plug-in deleted, is the identity, within the curve's minimum and maximum (kOfxParamPropMin and kOfxParamPropMax), as a curve with points is (``KnobParametric::getValue``, used by parametricParamGetValue and the Python API; test ``CurveChanges.OfxParametricEmptyCurveIsIdentity``). The curve editor applies the same rule in ``KnobCurveGui::evaluate`` (CurveGui.cpp), without the clamp, as for a curve with points, and draws the identity line
+     - OK
    * - R6
      - parametricParamGetValue `ofxParametricParam.h:143-160 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L143-L160>`__: OK / ErrBadHandle / **ErrBadIndex for a bad curve index**
      - MUST
@@ -616,7 +616,7 @@ Table 6: ofxParametricParam.h (+ `ofxParameter.rst:929-1117 <https://github.com/
    * - R9
      - SetNthControlPoint `ofxParametricParam.h:201-229 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L201-L229>`__ (addAnimationKey meaningless without parametric animation)
      - MUST
-     - oPP.cpp ``parametricParamSetNthControlPoint`` → OPI.cpp ``OfxParametricInstance::setNthControlPoint``
+     - oPP.cpp ``parametricParamSetNthControlPoint`` → OPI.cpp ``OfxParametricInstance::setNthControlPoint``. On a descriptor, the points stay sorted by key (oPP.cpp ``parametricParamSetNthControlPoint``), so that a later AddControlPoint finds the point close to its key (R10), and SetNthControlPoint and AddControlPoint return kOfxStatErrValue for a NaN or infinite key or value, which an instance refuses too (test ``CurveChanges.OfxParametricDescriptorControlPoints``)
      - OK
    * - R10
      - AddControlPoint `ofxParametricParam.h:231-256 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L231-L256>`__: "If a key exists sufficiently close to 'key', then it will be set"
@@ -626,7 +626,7 @@ Table 6: ofxParametricParam.h (+ `ofxParameter.rst:929-1117 <https://github.com/
    * - R11
      - DeleteControlPoint / DeleteAllControlPoints `ofxParametricParam.h:258-274 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L258-L274>`__
      - MUST
-     - oPP.cpp ``parametricParamDeleteControlPoint`` and ``parametricParamDeleteAllControlPoints`` → OPI.cpp ``OfxParametricInstance::deleteControlPoint`` and ``OfxParametricInstance::deleteAllControlPoints``
+     - oPP.cpp ``parametricParamDeleteControlPoint`` and ``parametricParamDeleteAllControlPoints`` → OPI.cpp ``OfxParametricInstance::deleteControlPoint`` and ``OfxParametricInstance::deleteAllControlPoints``. On a descriptor, they work on the stored points, and a curve left with no point can get new ones from AddControlPoint (test ``CurveChanges.OfxParametricDescriptorControlPoints``)
      - OK
    * - R12
      - `ofxParameter.rst:971-982 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L971-L982>`__: paramGetValue/AtTime/Derivative/Integral/SetValue/AtTime are invalid on parametric params
@@ -665,11 +665,11 @@ Spec-only / UI / return codes
 
 **Problem 7. Small ones (PARTIAL, low):** ShowTimeMarker is ignored (P17).
 
-NEXT items seen (out of scope): kOfxParamInterpType (HostSupport hP.cpp ``Descriptor::addNumericParamProps``). InstanceChanged after project load is sent for clips only: params whose value changes after createInstance (links and expressions restored later) are not notified.
+NEXT items seen (out of scope): kOfxParamInterpType (HostSupport hP.cpp ``Descriptor::addNumericParamProps``).
 
 Counts
 ------
 
-Table rows (105): OK 97, PARTIAL 6, NEXT 2. Some topics appear in more than one row: paramCopy in S15 and R13, custom interpolation in H1, T15 and P32, ChoiceOrder in T9 and P25, the project defaults (problem 6) in P13 and L5.
+Table rows (105): OK 98, PARTIAL 6, NEXT 1. Some topics appear in more than one row: paramCopy in S15 and R13, custom interpolation in H1, T15 and P32, ChoiceOrder in T9 and P25, the project defaults (problem 6) in P13 and L5.
 
 Distinct problems (1, 2, 4, 6 and 7): 5 PARTIAL (1; 2, 4 and 6 deliberate; 7).

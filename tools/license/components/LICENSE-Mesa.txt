@@ -1,16 +1,18 @@
 Mesa 25.0.7 (https://www.mesa3d.org), built with the patches of osmesa-install
 (https://github.com/devernay/osmesa-install): OSMesa with its llvmpipe and
-softpipe drivers, linked statically into the Shadertoy plug-in.
+softpipe drivers, linked statically into the Shadertoy plug-in; and, in the
+Windows packages, Mesa's WGL driver with its llvmpipe and softpipe drivers in
+bin\mesa (opengl32.dll and libgallium_wgl.dll), built from the same Mesa tree.
 
 Below: Mesa's docs/license.rst; the copyright notice of the core Mesa
-library; the notices of the BSD-licensed Mesa code in Shadertoy, which
+library; the notices of the BSD-licensed code of that Mesa tree, which
 their licences require in binary distributions (Berkeley SoftFloat 3e,
 BSD-3-Clause: src/util/softfloat.c and src/compiler/glsl/float64.glsl;
 xxHash, BSD-2-Clause: src/util/xxhash.h; Jimenez's MLAA:
 src/gallium/auxiliary/postprocess/pp_mlaa.c); and the texts of the
-licences, from Mesa's licenses/ directory, of the rest of the Mesa code in
-Shadertoy: the MIT license (most of the code, with each file's copyright
-notice in its sources), the Boost Software License 1.0 (the C11 threads
+licences, from Mesa's licenses/ directory, of the rest of the Mesa code:
+the MIT license (most of the code, with each file's copyright notice in its
+sources), the Boost Software License 1.0 (the C11 threads
 implementation, src/c11) and the Apache License 2.0 (the Khronos OpenGL
 registry, src/mapi/glapi/registry/gl.xml, from which Mesa generates its
 table of GL enums, and the Khronos Vulkan headers used by the shader

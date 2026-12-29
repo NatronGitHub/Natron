@@ -39,6 +39,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include <QThread>
 #include <QSettings>
 #include <QDebug>
+#include <QUndoStack>
 
 #include "Engine/AppManager.h" // appPTR
 #include "Engine/Knob.h"
@@ -55,6 +56,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Gui/Label.h" // Label
 #include "Gui/Gui.h" // Gui
 #include "Gui/GuiAppInstance.h"
+#include "Gui/UndoMergeGroup.h"
 #include "Engine/Project.h"
 
 NATRON_NAMESPACE_ENTER
@@ -178,7 +180,7 @@ ImportExportCurveDialog::ImportExportCurveDialog(bool isExportDialog,
         _endLayout->addWidget(_endLabel);
         _endLineEdit = new LineEdit(_endContainer);
         _endLineEdit->setText(QString::number(xend,'g',10));
-        _incrLineEdit->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("The X of the last value in the ASCII file. This can be a python expression."), NATRON_NAMESPACE::WhiteSpaceNormal) );
+        _endLineEdit->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("The X of the last value in the ASCII file. This can be a python expression."), NATRON_NAMESPACE::WhiteSpaceNormal) );
         _endLayout->addWidget(_endLineEdit);
         _mainLayout->addWidget(_endContainer);
     }
@@ -396,6 +398,10 @@ struct EditKeyFrameDialogPrivate
     SpinBox* ySpinbox;
     bool wasAccepted;
     EditKeyFrameDialog::EditModeEnum mode;
+    // the edits of this session merge into one undo command, and only with each other (see
+    // UndoMergeGroupMember); a cancel undoes and removes them
+    int mergeGroup;
+    int undoIndexAtOpen;
 
     EditKeyFrameDialogPrivate(EditKeyFrameDialog::EditModeEnum mode,
                               CurveWidget* curveWidget,
@@ -413,6 +419,8 @@ struct EditKeyFrameDialogPrivate
         , ySpinbox(0)
         , wasAccepted(false)
         , mode(mode)
+        , mergeGroup( newUndoMergeGroup() )
+        , undoIndexAtOpen( curveWidget->getUndoStack()->index() )
     {
         if (mode == EditKeyFrameDialog::eEditModeLeftDerivative) {
             originalX = key->key.getLeftDerivative();
@@ -541,7 +549,9 @@ EditKeyFrameDialog::moveKeyTo(double newX,
 
     // the value of string keyframes cannot change (see StringAnimationManager)
     double dv = _imp->key->curve->isYComponentMovable() ? newY - curY : 0.;
-    _imp->curveWidget->pushUndoCommand( new MoveKeysCommand(_imp->curveWidget, keysToMove, newX - curX, dv, true) );
+    MoveKeysCommand* command = new MoveKeysCommand(_imp->curveWidget, keysToMove, newX - curX, dv, true);
+    command->setMergeGroup(_imp->mergeGroup);
+    _imp->curveWidget->pushUndoCommand(command);
 }
 
 void
@@ -554,7 +564,24 @@ EditKeyFrameDialog::moveDerivativeTo(double d)
     } else {
         deriv = MoveTangentCommand::eSelectedTangentRight;
     }
-    _imp->curveWidget->pushUndoCommand( new MoveTangentCommand(_imp->curveWidget, deriv, _imp->key, d) );
+    MoveTangentCommand* command = new MoveTangentCommand(_imp->curveWidget, deriv, _imp->key, d);
+    command->setMergeGroup(_imp->mergeGroup);
+    _imp->curveWidget->pushUndoCommand(command);
+}
+
+void
+EditKeyFrameDialog::cancelEdits()
+{
+    // undo the edits of this session and remove them from the undo stack: a revert pushed as another edit left them
+    // there, and an undo after the cancel made them again. QUndoStack::undo() deletes an obsolete command without
+    // undoing it: the command is undone first.
+    QUndoStack* stack = _imp->curveWidget->getUndoStack();
+    while ( stack->index() > _imp->undoIndexAtOpen ) {
+        QUndoCommand* command = const_cast<QUndoCommand*>( stack->command(stack->index() - 1) );
+        command->undo();
+        command->setObsolete(true);
+        stack->undo();
+    }
 }
 
 void
@@ -587,11 +614,7 @@ EditKeyFrameDialog::keyPressEvent(QKeyEvent* e)
         _imp->wasAccepted = true;
         accept();
     } else if (e->key() == Qt::Key_Escape) {
-        if (_imp->mode == eEditModeKeyframePosition) {
-            moveKeyTo(_imp->originalX, _imp->originalY);
-        } else {
-            moveDerivativeTo(_imp->originalX);
-        }
+        cancelEdits();
         _imp->xSpinbox->blockSignals(true);
         if (_imp->ySpinbox) {
             _imp->ySpinbox->blockSignals(true);
@@ -607,11 +630,7 @@ EditKeyFrameDialog::changeEvent(QEvent* e)
 {
     if ( (e->type() == QEvent::ActivationChange) && !_imp->wasAccepted ) {
         if ( !isActiveWindow() ) {
-            if (_imp->mode == eEditModeKeyframePosition) {
-                moveKeyTo(_imp->originalX, _imp->originalY);
-            } else {
-                moveDerivativeTo(_imp->originalX);
-            }
+            cancelEdits();
             _imp->xSpinbox->blockSignals(true);
             if (_imp->ySpinbox) {
                 _imp->ySpinbox->blockSignals(true);

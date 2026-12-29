@@ -3,14 +3,15 @@ name: macOS SDK stage
 # One stage of the macOS MacPorts SDK of one architecture, called by macos_sdk_stages.yml (from
 # macos_sdk_build.yml, the only workflow that builds or updates the SDK: the builds use the SDK
 # that tools/sdk-pins.txt pins, and never update it). MacPorts builds the overlay ports and the
-# ports that go into the DMG from source, which takes longer than GitHub's 6-hour job limit: each
+# ports without a binary archive of macOS 14 from source, which may take longer than GitHub's
+# 6-hour job limit: each
 # stage runs tools/tart/provision.sh until it is done or until its time budget is used, then saves
 # the whole state (/opt/local with the MacPorts build directories, OSMesa/LLVM, provision.sh's
 # done markers) as an artifact, which the next stage restores and resumes. Stage 1 starts from
 # the pinned SDK (mode update: its full archive, <id>-full.tar.zst, with MacPorts' port archives),
 # from another one (from: an asset of the macos-sdk release), or from nothing (mode scratch). The
 # stage that finishes lists the SDK's sources (macos_sdk.sh sources) and saves the SDK as the
-# artifact <id>, natron-sdk-macos-<arch>-<key>-<YYYYMMDD>-<run> (macos_sdk.sh save): its
+# artifact <id>, natron-sdk-macos[-qt6]-<arch>-<key>-<YYYYMMDD>-<run> (macos_sdk.sh save): its
 # archive for the builds, its full archive, the SHA-256 that a pin records, and the directions to
 # its source. Two bounds make a run that would rebuild for days fail early, with the recovery in
 # its error: an update fails after UPDATE_MAX_STAGES stages, and provision.sh fails on ports whose
@@ -23,6 +24,11 @@ on:
       arch:
         type: string
         required: true
+      # qt5 or qt6 (macos_sdk.sh's and provision.sh's SDK_FLAVOUR); a later stage continues the
+      # flavour of the first
+      flavour:
+        type: string
+        default: qt5
       # the runner that builds it: macOS 15 for the 14.0 target (see macos_dmg.yml)
       runner:
         type: string
@@ -38,6 +44,12 @@ on:
       # <id>-full.tar.zst), or an SDK made before the pins (<from>.tar.zst, which has MacPorts'
       # port archives); empty: the pinned one
       from:
+        type: string
+        default: ''
+      # stage 1, mode update, no from: the branch of the pin line of the SDK to start from
+      # (macos_sdk.sh SDK_BRANCH); empty: macos_sdk.sh branch (for the other flavour than the
+      # branch's, the flavour's branch: a qt6 SDK on RB-2.6 starts from RB-2.7's pin)
+      pins_branch:
         type: string
         default: ''
       # stages > 1: the state artifact of the previous stage, in this run
@@ -65,6 +77,9 @@ permissions:
   # the SDK artifacts of earlier runs
   actions: read
 
+env:
+  SDK_FLAVOUR: ${{ inputs.flavour }}
+
 jobs:
   # stage 1: the id of the new SDK and the SDK to start from, on a Linux runner
   find:
@@ -87,15 +102,17 @@ jobs:
           ARCH: ${{ inputs.arch }}
           MODE: ${{ inputs.mode }}
           FROM: ${{ inputs.from }}
+          SDK_BRANCH: ${{ inputs.pins_branch }}
         run: |
           tool=.github/workflows/macos_sdk.sh
-          # the new SDK: its definition key, the UTC date and this run
-          id=natron-sdk-macos-$ARCH-$("$tool" key)-$(date -u +%Y%m%d)-$GITHUB_RUN_ID
+          # the new SDK: its flavour's prefix, its definition key, the UTC date and this run
+          prefix=$("$tool" prefix "$ARCH")
+          id=$prefix$("$tool" key)-$(date -u +%Y%m%d)-$GITHUB_RUN_ID
           case $MODE in
             scratch) name=- run=- file=- what=scratch ;;
             update)
               what=update
-              if [[ $FROM =~ ^natron-sdk-macos-$ARCH-[0-9a-f]+-[0-9]+-[0-9]+$ ]]; then
+              if [[ $FROM =~ ^${prefix}[0-9a-f]+-[0-9]+-[0-9]+$ ]]; then
                 # an SDK id: its full archive (port needs the port archives to update it)
                 name=$FROM-full run=release file=natron-sdk-full.tar.zst
               elif [ -n "$FROM" ]; then
@@ -110,7 +127,7 @@ jobs:
               fi ;;
             *) echo "::error::mode is update or scratch, not $MODE"; exit 1 ;;
           esac
-          echo "$ARCH SDK $id: $what ${name} (run ${run})"
+          echo "$ARCH $SDK_FLAVOUR SDK $id: $what ${name} (run ${run})"
           { echo "id=$id"; echo "name=$name"; echo "run=$run"; echo "file=$file"; echo "what=$what"; } >> "$GITHUB_OUTPUT"
 
   sdk:
@@ -120,14 +137,15 @@ jobs:
     if: ${{ !cancelled() && (inputs.stage > 1 || needs.find.result == 'success') }}
     runs-on: ${{ inputs.runner }}
     # GitHub's limit is 360 minutes: provision.sh stops at BUDGET_MINUTES after the job start, which
-    # leaves time to save and upload the state
+    # leaves time to save and upload the state (13 minutes at most, measured on Intel)
     timeout-minutes: 358
     env:
-      BUDGET_MINUTES: 290
+      BUDGET_MINUTES: 325
       # An update (find: update) that isn't finished after this many stages fails: it has then
-      # taken as long as a rebuild from scratch (two stages on Intel, one on arm64), which is the
-      # way out (mode scratch). Raise it if a rebuild from scratch on Intel needs more stages.
-      UPDATE_MAX_STAGES: 2
+      # taken longer than a rebuild from scratch (since the SDK takes MacPorts' macOS 14 archives
+      # and osmesa-install's: one stage for qt5, two for qt6 on Intel), which is the way out (mode
+      # scratch). Keep it more than the stages of a rebuild from scratch on Intel.
+      UPDATE_MAX_STAGES: 3
       SDK_TOOL: ${{ github.workspace }}/.github/workflows/macos_sdk.sh
     outputs:
       sdk: ${{ steps.result.outputs.sdk }}
@@ -195,6 +213,7 @@ jobs:
       - name: Prepare the runner
         run: |
           "$SDK_TOOL" select-xcode
+          "$SDK_TOOL" check-runner
           "$SDK_TOOL" hide-homebrew
           # provision.sh's layout (tools/tart/tart-common.sh)
           mkdir -p ~/Documents/third_party
@@ -264,6 +283,32 @@ jobs:
         run: |
           . tools/MacPorts/macports-env.sh
           "$SDK_TOOL" sources "$RUNNER_TEMP/out/sdk-sources"
+
+      - name: The archives and the source builds
+        # per step log (the logs of the steps done in an earlier stage come with the state): the
+        # ports installed from MacPorts' archives, by platform (provision.sh MP_PLATFORM: darwin_23
+        # for the 14.0 target, none of the runner's), and those built from source; once the SDK is
+        # finished, the files under /opt/local that name a macOS 14 SDK, which the darwin_23 archives
+        # were built with and the runner doesn't have (build tools' scripts, e.g. glibtool, perl's
+        # Config.pm: none of the DMG's)
+        if: always() && steps.provision.outcome != 'skipped'
+        continue-on-error: true
+        run: |
+          out=~/provision-logs/archives.txt
+          {
+            echo "stage ${{ inputs.stage }}, $(date -u '+%F %T')"
+            for f in ~/provision-logs/*.log; do
+              a=$(grep -oE 'Attempting to fetch [^ ]+\.darwin_[0-9]+\.[a-z0-9_]+\.tbz2' "$f" | sort -u | sed -E 's/.*\.(darwin_[0-9]+)\..*/\1/' | sort | uniq -c | awk '{printf "%s %s, ", $2, $1}')
+              s=$(grep -E '^--->  Building ' "$f" | awk '{print $3}' | sort -u)
+              printf '%s: archives: %s built from source %s: %s\n' "$(basename "$f" .log)" "${a:-none, }" "$(grep -c . <<< "$s")" "$(tr '\n' ' ' <<< "$s")"
+            done
+            if [ "${{ steps.provision.outputs.finished }}" = true ]; then
+              echo "files under /opt/local that name MacOSX14.sdk:"
+              sudo grep -rIl --exclude-dir=build --exclude-dir=logs --exclude-dir=distfiles --exclude-dir=software --exclude-dir=sources \
+                -e 'MacOSX14[.0-9]*\.sdk' /opt/local 2> /dev/null | head -500 || true
+            fi
+          } > "$out"
+          cat "$out"
 
       - name: Upload the provision logs
         if: always()

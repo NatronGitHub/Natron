@@ -19,7 +19,7 @@
 // A project whose nodes have a plug-in that is missing or unsupported on this machine (#2134, #2174): the load fails
 // with the list of these nodes, unless it is told to delete them, or to keep a placeholder node for each one
 // (PlaceholderNode), which keeps the node's name, connections and serialization, so that saving the project writes
-// it back unchanged, and which always fails to render.
+// it back unchanged, and which is disabled: it passes its input through (#2800).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -35,6 +35,8 @@
 
 #include <gtest/gtest.h>
 
+#include <ofxImageEffect.h>
+
 #include <QtCore/QByteArray>
 #include <QtCore/QFile>
 #include <QtCore/QRegularExpression>
@@ -43,6 +45,7 @@
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/Bezier.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
@@ -50,6 +53,8 @@
 #include "Engine/NodeSerialization.h"
 #include "Engine/PlaceholderNode.h"
 #include "Engine/Project.h"
+#include "Engine/RotoContext.h"
+#include "Engine/RotoItem.h"
 
 #include "OfxTestPlugin.h"
 #include "TestUtils.h"
@@ -285,9 +290,11 @@ TEST(MissingPlugins, PlaceholderSavesItsCacheID)
     project->resetProject();
 }
 
-// A placeholder fails to render, and so does what is downstream, with a message that names the node and its
-// plug-in; the rest of the project renders.
-TEST(MissingPlugins, PlaceholderFailsToRender)
+// A placeholder is disabled from the load on, with an error message that names its plug-in, before any render: it
+// passes its input through, as a disabled node does, so that what is downstream renders; one with no input renders
+// nothing. Its Disable parameter is not changed (saving the project writes the node as it was). It failed to render,
+// with its message set by the failed render only, and so did what is downstream of it (#2800).
+TEST(MissingPlugins, PlaceholderIsDisabledAndPassesItsInputThrough)
 {
     if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator }) ) {
         return;
@@ -303,17 +310,20 @@ TEST(MissingPlugins, PlaceholderFailsToRender)
         NodePtr generator = NatronTest::createNode(kNatronTestPluginGenerator);
         NodePtr missing = NatronTest::createNode(PLUGINID_NATRON_DOT);
         NodePtr downstream = NatronTest::createNode(PLUGINID_NATRON_DOT);
-        ASSERT_TRUE(generator && missing && downstream);
+        NodePtr alone = NatronTest::createNode(PLUGINID_NATRON_DOT);
+        ASSERT_TRUE(generator && missing && downstream && alone);
         generator->setScriptName("Generator");
         missing->setScriptName("Missing");
         downstream->setScriptName("Downstream");
+        alone->setScriptName("Alone");
         ASSERT_TRUE( missing->connectInput(generator, 0) );
         ASSERT_TRUE( downstream->connectInput(missing, 0) );
     }
     QString savedPath;
     const QString name = QString::fromUtf8("render.ntp");
     ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatText ) );
-    const QByteArray contents = withMissingPlugin(NatronTest::readFile(dir + name), "Missing", PLUGINID_NATRON_DOT);
+    QByteArray contents = withMissingPlugin(NatronTest::readFile(dir + name), "Missing", PLUGINID_NATRON_DOT);
+    contents = withMissingPlugin(contents, "Alone", PLUGINID_NATRON_DOT);
     ASSERT_FALSE( contents.isEmpty() );
     ASSERT_TRUE( NatronTest::writeFile(dir + name, contents) );
     project->resetProject();
@@ -323,19 +333,122 @@ TEST(MissingPlugins, PlaceholderFailsToRender)
     NodePtr generator = project->getNodeByName("Generator");
     NodePtr missing = project->getNodeByName("Missing");
     NodePtr downstream = project->getNodeByName("Downstream");
-    ASSERT_TRUE(generator && missing && downstream);
-    ASSERT_TRUE( isPlaceholder(missing) );
+    NodePtr alone = project->getNodeByName("Alone");
+    ASSERT_TRUE(generator && missing && downstream && alone);
+    ASSERT_TRUE( isPlaceholder(missing) && isPlaceholder(alone) );
 
-    EXPECT_TRUE( bool( NatronTestPlugin::renderFrame(generator, 1.) ) );
-    for (const NodePtr& node : { missing, downstream }) {
-        testing::internal::CaptureStdout();
-        const bool rendered = bool( NatronTestPlugin::renderFrame(node, 1.) );
-        const std::string output = testing::internal::GetCapturedStdout();
-        EXPECT_FALSE(rendered) << node->getScriptName();
-        // the persistent message, printed in background mode, names the node (and its label, which it keeps)
-        EXPECT_NE( std::string::npos, output.find("Persistent message: Missing (Dot1) error: This node is a placeholder, which cannot render") ) << output;
-        EXPECT_NE( std::string::npos, output.find(kMissingPluginID) ) << output;
+    // from the load on, before any render
+    for (const NodePtr& node : { missing, alone }) {
+        EXPECT_TRUE( node->isNodeDisabled() ) << node->getScriptName();
+        const KnobBoolPtr disable = node->getDisabledKnob();
+        EXPECT_TRUE( disable && !disable->getValue() ) << node->getScriptName() << ": its Disable parameter is not changed";
+        QString message;
+        int type = 0;
+        node->getPersistentMessage(&message, &type, false);
+        EXPECT_EQ( (int)eMessageTypeError, type ) << node->getScriptName();
+        EXPECT_TRUE( message.startsWith( QString::fromUtf8("This node is a placeholder: the plug-in ") ) ) << message.toStdString();
+        EXPECT_TRUE( message.contains( QString::fromUtf8(kMissingPluginID) ) ) << message.toStdString();
+        EXPECT_TRUE( message.contains( QString::fromUtf8("It is disabled, and passes its input through.") ) ) << message.toStdString();
     }
+    EXPECT_FALSE( generator->isNodeDisabled() );
+    EXPECT_FALSE( downstream->isNodeDisabled() );
+
+    // the input of the placeholder, through it and downstream of it: the Generator's 0.5
+    for (const NodePtr& node : { generator, missing, downstream }) {
+        testing::internal::CaptureStdout();
+        const ImagePtr image = NatronTestPlugin::renderFrame(node, 1.);
+        const std::string output = testing::internal::GetCapturedStdout();
+        ASSERT_TRUE( bool(image) ) << node->getScriptName() << ": " << output;
+        EXPECT_EQ( std::string::npos, output.find("Persistent message") ) << node->getScriptName() << ": " << output;
+        const RectI bounds = image->getBounds();
+        ASSERT_FALSE( bounds.isNull() ) << node->getScriptName();
+        Image::ReadAccess access = image->getReadRights();
+        const float* pixel = reinterpret_cast<const float*>( access.pixelAt(bounds.x1, bounds.y1) );
+        ASSERT_TRUE(pixel) << node->getScriptName();
+        EXPECT_FLOAT_EQ( 0.5f, pixel[0] ) << node->getScriptName();
+    }
+    // no input: nothing, and no failure
+    testing::internal::CaptureStdout();
+    EXPECT_FALSE( bool( NatronTestPlugin::renderFrame(alone, 1.) ) );
+    const std::string output = testing::internal::GetCapturedStdout();
+    EXPECT_EQ( std::string::npos, output.find("Persistent message") ) << output;
+    project->resetProject();
+}
+
+// A placeholder passes through the input that a disabled node passes (Node::getPreferredInput()), never a mask: its
+// inputs are the saved ones, in the order of their labels, and those labelled "Mask" or "...Mask" are its masks. Of a
+// masked filter with its Source and its Mask connected, it passes the Source; with only its Mask connected, it outputs
+// nothing (it used to pass the mask through).
+TEST(MissingPlugins, PlaceholderPassesItsSourceAndNeverItsMask)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, "net.natron.test.MaskIdentity" }) ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    NatronTest::ProjectResetScope resetProject;
+    const auto inputNamed = [](const NodePtr& node, const std::string& label) {
+        for (int i = 0; i < node->getNInputs(); ++i) {
+            if (node->getInputLabel(i) == label) {
+                return i;
+            }
+        }
+
+        return -1;
+    };
+    {
+        NodePtr generator = NatronTest::createNode(kNatronTestPluginGenerator);
+        NodePtr masked = NatronTest::createNode("net.natron.test.MaskIdentity");
+        NodePtr maskOnly = NatronTest::createNode("net.natron.test.MaskIdentity");
+        ASSERT_TRUE(generator && masked && maskOnly);
+        generator->setScriptName("Generator");
+        masked->setScriptName("Masked");
+        maskOnly->setScriptName("MaskOnly");
+        const int source = inputNamed(masked, kOfxImageEffectSimpleSourceClipName);
+        const int mask = inputNamed(masked, "Mask");
+        ASSERT_TRUE(source >= 0 && mask >= 0);
+        ASSERT_TRUE( masked->connectInput(generator, source) );
+        ASSERT_TRUE( masked->connectInput(generator, mask) );
+        ASSERT_TRUE( maskOnly->connectInput(generator, mask) );
+    }
+    QString savedPath;
+    const QString name = QString::fromUtf8("masks.ntp");
+    ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatText ) );
+    QByteArray contents = withMissingPlugin(NatronTest::readFile(dir + name), "Masked", "net.natron.test.MaskIdentity");
+    contents = withMissingPlugin(contents, "MaskOnly", "net.natron.test.MaskIdentity");
+    ASSERT_FALSE( contents.isEmpty() );
+    ASSERT_TRUE( NatronTest::writeFile(dir + name, contents) );
+    project->resetProject();
+
+    const LoadResult result = load(project, dir, name, eMissingPluginsActionPlaceholder);
+    ASSERT_TRUE(result.loaded) << result.output;
+    NodePtr masked = project->getNodeByName("Masked");
+    NodePtr maskOnly = project->getNodeByName("MaskOnly");
+    ASSERT_TRUE( isPlaceholder(masked) && isPlaceholder(maskOnly) );
+    ASSERT_EQ( 2, masked->getNInputs() ) << "its Source and its Mask";
+    ASSERT_EQ( 1, maskOnly->getNInputs() ) << "its Mask";
+    const int mask = inputNamed(masked, "Mask");
+    const int source = inputNamed(masked, kOfxImageEffectSimpleSourceClipName);
+    ASSERT_TRUE(source >= 0 && mask >= 0);
+    EXPECT_TRUE( masked->getEffectInstance()->isInputMask(mask) );
+    EXPECT_FALSE( masked->getEffectInstance()->isInputMask(source) );
+    EXPECT_EQ( source, masked->getPreferredInput() );
+    EXPECT_EQ( -1, maskOnly->getPreferredInput() ) << "never the mask";
+
+    testing::internal::CaptureStdout();
+    const ImagePtr image = NatronTestPlugin::renderFrame(masked, 1.);
+    EXPECT_FALSE( bool( NatronTestPlugin::renderFrame(maskOnly, 1.) ) ) << "nothing, rather than the mask";
+    const std::string output = testing::internal::GetCapturedStdout();
+    ASSERT_TRUE( bool(image) ) << output;
+    EXPECT_EQ( std::string::npos, output.find("Persistent message") ) << output;
+    const RectI bounds = image->getBounds();
+    ASSERT_FALSE( bounds.isNull() );
+    Image::ReadAccess access = image->getReadRights();
+    const float* pixel = reinterpret_cast<const float*>( access.pixelAt(bounds.x1, bounds.y1) );
+    ASSERT_TRUE(pixel);
+    EXPECT_FLOAT_EQ( 0.5f, pixel[0] ) << "the Source";
     project->resetProject();
 }
 
@@ -563,7 +676,8 @@ TEST(MissingPlugins, PlaceholderCopyAfterARenameHasTheNewNames)
 // the parameters of a deleted node are dropped with a warning that names them, and the rest of the project loads. The
 // link to the deleted node failed the load as a damaged file (#2280). The same for the parameters of a Group linked to
 // a node inside it, which a deletion keeps for undo (NodeGroup.DeletingAChildKeepsTheGroupParametersForUndo): the
-// load unlinks them, else the next save could not be loaded.
+// load unlinks them, else the next save could not be loaded. A Roto shape's expression:
+// DeleteKeepsTheExpressionOfARotoShapeToADeletedNode.
 TEST(MissingPlugins, DeleteDropsTheLinksAndExpressionsToDeletedNodes)
 {
     if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.ProjectLoad" }) ) {
@@ -661,6 +775,77 @@ TEST(MissingPlugins, DeleteDropsTheLinksAndExpressionsToDeletedNodes)
     const LoadResult reloaded = load( project, dir, QString::fromUtf8("resaved.ntp"), eMissingPluginsActionFail );
     EXPECT_TRUE(reloaded.loaded) << reloaded.output;
     EXPECT_EQ( std::string::npos, reloaded.output.find("Could not restore") ) << reloaded.output;
+}
+
+// Told to delete the nodes whose plug-in is missing: the expression of a Roto shape that reads a deleted node is kept,
+// invalid, the warning names the shape with its parameter (#3156), and the project, saved again, reloads with it and
+// without a "Could not restore". Skipped without openfx-misc, which renders the shapes (RotoDrawableItem::createNodes()).
+TEST(MissingPlugins, DeleteKeepsTheExpressionOfARotoShapeToADeletedNode)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.ProjectLoad" }) ||
+         !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    NatronTest::ProjectResetScope resetProject;
+    project->resetProject();
+
+    {
+        NodePtr missing = NatronTest::createNode("net.natron.test.ProjectLoad");
+        ASSERT_TRUE(missing);
+        missing->setScriptName("Missing");
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( roto && roto->getRotoContext() );
+        roto->setScriptName("RotoReader");
+        BezierPtr shape = roto->getRotoContext()->makeBezier(100., 100., "Bezier", 0., false);
+        ASSERT_TRUE(shape);
+        shape->addControlPoint(400., 100., 0.);
+        shape->addControlPoint(400., 400., 0.);
+        shape->setCurveFinished(true);
+        shape->setScriptName("Bezier1");
+        roto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+        const std::string a = app->getAppIDString();
+        const std::string script =
+            a + ".Missing.getParam('frameRate').set(12.)\n"
+            "assert " + a + ".RotoReader.getRotoContext().getItemByName('Bezier1').getOpacityParam().setExpression('Missing.frameRate.get() / 100', False)\n";
+        std::string error, output;
+        ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+    }
+    QString savedPath;
+    const QString name = QString::fromUtf8("roto.ntp");
+    ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatText ) );
+    const QByteArray contents = withMissingPlugin(NatronTest::readFile(dir + name), "Missing", "net.natron.test.ProjectLoad");
+    ASSERT_FALSE( contents.isEmpty() );
+    ASSERT_TRUE( NatronTest::writeFile(dir + name, contents) );
+    project->resetProject();
+
+    const LoadResult result = load(project, dir, name, eMissingPluginsActionDelete);
+    ASSERT_TRUE(result.loaded) << result.output;
+    EXPECT_FALSE( project->getNodeByName("Missing") );
+    const NodePtr roto = project->getNodeByName("RotoReader");
+    ASSERT_TRUE( roto && roto->getRotoContext() );
+    const BezierPtr shape = std::dynamic_pointer_cast<Bezier>( roto->getRotoContext()->getItemByName("Bezier1") );
+    ASSERT_TRUE(shape);
+    EXPECT_EQ( std::string("Missing.frameRate.get() / 100"), shape->getOpacityKnob()->getExpression(0) ) << "a shape's expression";
+    EXPECT_FALSE( shape->getOpacityKnob()->isExpressionValid(0, nullptr) ) << "a shape's expression";
+    EXPECT_NE( std::string::npos, result.output.find("RotoReader.Bezier1.opacity") ) << result.output;
+    EXPECT_EQ( std::string::npos, result.output.find("Could not restore") ) << result.output;
+
+    // Saved again with its invalid expression, the shape reloads, without the plug-in and without a warning.
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("resaved.ntp"), &savedPath, eProjectFileFormatText ) );
+    EXPECT_FALSE( NatronTest::readFile( dir + QString::fromUtf8("resaved.ntp") ).contains("<HasMaster>1</HasMaster>") );
+    const LoadResult reloaded = load( project, dir, QString::fromUtf8("resaved.ntp"), eMissingPluginsActionFail );
+    ASSERT_TRUE(reloaded.loaded) << reloaded.output;
+    EXPECT_EQ( std::string::npos, reloaded.output.find("Could not restore") ) << reloaded.output;
+    const NodePtr reloadedRoto = project->getNodeByName("RotoReader");
+    ASSERT_TRUE( reloadedRoto && reloadedRoto->getRotoContext() );
+    const BezierPtr reloadedShape = std::dynamic_pointer_cast<Bezier>( reloadedRoto->getRotoContext()->getItemByName("Bezier1") );
+    ASSERT_TRUE(reloadedShape);
+    EXPECT_EQ( std::string("Missing.frameRate.get() / 100"), reloadedShape->getOpacityKnob()->getExpression(0) ) << "a resaved shape's expression";
 }
 
 // A placeholder saves the static value of an animated parameter as the file had it, wherever the timeline is: here

@@ -455,6 +455,35 @@ private:
 };
 
 
+// The width of the ribbon of open shapes at some of their points (Widen and Narrow Ribbon at Selected Point(s))
+class RibbonWidthUndoCommand
+    : public UndoCommand
+{
+    Q_DECLARE_TR_FUNCTIONS(RibbonWidthUndoCommand)
+
+public:
+
+    struct Point
+    {
+        BezierPtr curve;
+        int index;
+        double oldWidth, newWidth; // Bezier::getPointOpenSplineWidth()
+    };
+
+    explicit RibbonWidthUndoCommand(const std::list<Point>& points);
+
+    virtual ~RibbonWidthUndoCommand();
+
+    virtual void undo() OVERRIDE FINAL;
+    virtual void redo() OVERRIDE FINAL;
+
+private:
+    void set(bool newWidths) const;
+
+    std::list<Point> _points;
+};
+
+
 class MakeBezierUndoCommand
     : public UndoCommand
 {

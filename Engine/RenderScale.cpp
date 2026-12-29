@@ -24,6 +24,8 @@
 
 #include "RenderScale.h"
 
+#include <sstream>
+
 #include "Global/Macros.h"
 
 #include "Engine/Image.h"
@@ -32,5 +34,18 @@ NATRON_NAMESPACE_ENTER
 
 // static
 const RenderScale RenderScale::identity;
+
+// static
+std::string
+RenderScale::proxyScalesText()
+{
+    std::ostringstream text;
+
+    for (unsigned int level = 0; level <= kMaxProxyMipmapLevel; ++level) {
+        text << ( (level == 0) ? "" : (level == kMaxProxyMipmapLevel) ? " or " : ", " ) << 1. / (1 << level);
+    }
+
+    return text.str();
+}
 
 NATRON_NAMESPACE_EXIT

@@ -72,8 +72,10 @@ public:
      **/
     void recordKnob( const KnobIPtr& knob, const PythonUndoGroupCommands& later = PythonUndoGroupCommands() );
 
-    /// before a change of the inputs of node in the group: records them, the first time
-    void recordInputs( const NodePtr& node, const PythonUndoGroupCommands& later = PythonUndoGroupCommands() );
+    /// before a change of the input inputNumber of node in the group (-1: of any of its inputs): records the inputs of
+    /// node, the first time, and that the group changes that input, which undo() and redo() restore (#2551)
+    void recordInputs( const NodePtr& node, const PythonUndoGroupCommands& later = PythonUndoGroupCommands(),
+                       int inputNumber = -1 );
 
     /// node was created in the group
     void recordNodeCreated(const NodePtr& node);
@@ -126,6 +128,9 @@ private:
     {
         NodeWPtr node;
         std::vector<NodeWPtr> before, after;
+        // the inputs that the group changes: undo() and redo() restore only those, so that a connection made outside
+        // the group (by a queued edit, or after the group) is kept (#2551)
+        std::set<int> changed;
         // a record of a later command that the script's command took over (recordInputs()): its redo() sets the
         // inputs after the script, its undo() leaves them to the script's command
         bool taken = false;

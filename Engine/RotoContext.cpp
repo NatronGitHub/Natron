@@ -35,11 +35,15 @@
 #include <cmath> // exp, hypot
 #include <cstring> // for std::memcpy, std::memset
 #include <optional>
+#include <set>
 #include <sstream> // stringstream
+#include <iterator> // prev, next
 #include <utility> // pair
 
+#include <QDateTime>
 #include <QLineF>
 #include <QDebug>
+#include <QTimer>
 
 //#define ROTO_RENDER_TRIANGLES_ONLY
 
@@ -66,6 +70,7 @@
 #include "Engine/RotoContextSerialization.h"
 #include "Engine/RotoDrawableItem.h"
 #include "Engine/RotoLayer.h"
+#include "Engine/RotoPaint.h"
 #include "Engine/RotoStrokeItem.h"
 #include "Engine/Settings.h"
 #include "Engine/TimeLine.h"
@@ -108,10 +113,49 @@ NATRON_NAMESPACE_ENTER
 
 ////////////////////////////////////RotoContext////////////////////////////////////
 
+namespace {
+// The names of the parameters of a shape or a stroke: those that RotoDrawableItemPrivate makes, the same for both
+// (its argument, whether the item is a stroke, only changes a default value), read once per process
+std::set<std::string>
+knobNamesOfAnItem()
+{
+    const RotoDrawableItemPrivate item(false);
+    std::set<std::string> names;
+    for (const KnobIPtr& k : item.knobs) {
+        names.insert( k->getName() );
+    }
+
+    return names;
+}
+
+const std::set<std::string>&
+itemKnobNames()
+{
+    static const std::set<std::string> names = knobNamesOfAnItem();
+
+    return names;
+}
+} // anonymous namespace
+
 
 RotoContext::RotoContext(const NodePtr& node)
     : _imp( new RotoContextPrivate(node) )
 {
+    // The node's parameters that the selected items follow (getNodeKnobFollowedBy(): the first of each name in
+    // _imp->knobs that an item has) only show the expression of the selected item, and give the one set on them to the
+    // selected items, where each is evaluated with its item (onNodeKnobExpressionChanged()): they compile, evaluate,
+    // save and report none themselves. The others (the buttons, the pressure separator, Interactive, the motion blur
+    // of the node) keep their own expressions.
+    {
+        const std::set<std::string>& itemNames = itemKnobNames();
+        std::set<std::string> flagged;
+        for (std::list<KnobIWPtr>::const_iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
+            KnobHelper* k = dynamic_cast<KnobHelper*>( it->lock().get() );
+            if ( k && itemNames.count( k->getName() ) && flagged.insert( k->getName() ).second ) {
+                k->setExpressionsShownOnly(true);
+            }
+        }
+    }
     QObject::connect( _imp->lifeTime.lock()->getSignalSlotHandler().get(), SIGNAL(valueChanged(ViewSpec,int,int)), this, SLOT(onLifeTimeKnobValueChanged(ViewSpec,int,int)) );
     // the edits of the parameters of the node, which set the selected items (see onNodeKnobEdited())
     for (std::list<KnobIWPtr>::const_iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
@@ -127,7 +171,7 @@ RotoContext::RotoContext(const NodePtr& node)
         QObject::connect( handler, SIGNAL(animationRemoved(ViewSpec,int)), this, SLOT(onNodeKnobEdited()) );
         QObject::connect( handler, SIGNAL(derivativeMoved(double,ViewSpec,int)), this, SLOT(onNodeKnobEdited()) );
         QObject::connect( handler, SIGNAL(keyFrameInterpolationChanged(double,ViewSpec,int)), this, SLOT(onNodeKnobEdited()) );
-        QObject::connect( handler, SIGNAL(expressionChanged(int)), this, SLOT(onNodeKnobEdited()) );
+        QObject::connect( handler, SIGNAL(expressionChanged(int)), this, SLOT(onNodeKnobExpressionChanged(int)) );
     }
 }
 
@@ -752,6 +796,8 @@ RotoContext::removeItemRecursively(const RotoItemPtr& item,
     if (foundSelected) {
         deselectInternal(foundSelected);
     }
+    // the functions of its expressions hold the item (a removed item's are compiled again if it comes back, addItem())
+    uninstallItemExpressions(item);
 
     if (isLayer) {
         const RotoItems & items = isLayer->getItems();
@@ -833,14 +879,16 @@ RotoContext::addItem(const RotoLayerPtr& layer,
         }
         _imp->lastInsertedItem = item;
     }
+    // the expressions of the item and of those in it, compiled with the item in its context (thisItem): a copy
+    // (duplicate, paste) was compiled with the name of the original, and a removed item's were removed
+    recompileExpressionsRecursive(item);
     Q_EMIT itemInserted(indexInLayer, reason);
 }
 
-const std::list<RotoLayerPtr> &
+std::list<RotoLayerPtr>
 RotoContext::getLayers() const
 {
-    ///MT-safe: only called on the main-thread
-    assert( QThread::currentThread() == qApp->thread() );
+    QMutexLocker l(&_imp->rotoContextMutex);
 
     return _imp->layers;
 }
@@ -1028,7 +1076,8 @@ RotoContext::getItemsRegionOfDefinition(const std::list<RotoItemPtr>& items,
         activeStroke.reset();
     }
 
-    QMutexLocker l(&_imp->rotoContextMutex);
+    // No lock: items is a copy, and the parameters of the items, which an expression may give, are read with the
+    // Roto locks released (CP.22: Python takes the GIL, and a script that holds it may call the Roto context).
     for (double t = startTime; t <= endTime; t += mbFrameStep) {
         bool first = true;
         RectD bbox;
@@ -1037,7 +1086,8 @@ RotoContext::getItemsRegionOfDefinition(const std::list<RotoItemPtr>& items,
             RotoStrokeItem* isStroke = dynamic_cast<RotoStrokeItem*>( it2->get() );
             if (isBezier && !isStroke) {
                 if ( isBezier->isActivated(time)  && (isBezier->getControlPointsCount() > 1) ) {
-                    RectD splineRoD = isBezier->getBoundingBox(t);
+                    // an inverted shape covers the format (renderMaskFromStroke())
+                    RectD splineRoD = isBezier->getInverted(t) ? getInvertedShapesRegion() : isBezier->getBoundingBox(t);
                     if ( splineRoD.isNull() ) {
                         continue;
                     }
@@ -1086,6 +1136,23 @@ RotoContext::getItemsRegionOfDefinition(const std::list<RotoItemPtr>& items,
     }
 } // RotoContext::getItemsRegionOfDefinition
 
+RectD
+RotoContext::getInvertedShapesRegion() const
+{
+    // the format of the node: the Bg's, or the Output Format without a Bg
+    const RotoPaint* rotoPaint = dynamic_cast<const RotoPaint*>( getNode()->getEffectInstance().get() );
+
+    return rotoPaint ? rotoPaint->getFormatRegion() : RectD();
+}
+
+void
+RotoContext::onFormatRegionChanged()
+{
+    for (const RotoDrawableItemPtr& item : getCurvesByRenderOrder(false /*onlyActivated*/)) {
+        item->incrementNodesAge();
+    }
+}
+
 void
 RotoContext::getMaskRegionOfDefinition(double time,
                                        ViewIdx view,
@@ -1115,6 +1182,12 @@ RotoContext::isRotoPaintTreeConcatenatableInternal(const std::list<RotoDrawableI
     int comp_i = -1;
 
     for (std::list<RotoDrawableItemPtr>::const_iterator it = items.begin(); it != items.end(); ++it) {
+        KnobBoolPtr invertedKnob = (*it)->getInvertedKnob();
+        if ( invertedKnob && (*it)->canBeInverted() && (invertedKnob->getValue() || invertedKnob->isAnimated(0)) ) {
+            // an inverted shape: its own Merge, whose mask renderMaskFromStroke() inverts (the Inverted parameter of
+            // a paint stroke or an open shape is ignored)
+            return false;
+        }
         int op = (*it)->getCompositingOperator();
         if ( rotoBlendsColor( (MergingFunctionEnum)op ) ) {
             // a blending mode is masked by each item (RotoDrawableItem::refreshNodesConnections())
@@ -1199,6 +1272,8 @@ RotoContext::save(RotoContextSerialization* obj) const
     }
 }
 
+// A selected layer of a project of Natron 2.5, loaded as Natron 2.5 loaded it: its shapes are selected, also those of its
+// layers, not the layer itself nor its strokes
 static void
 linkItemsKnobsRecursively(RotoContext* ctx,
                           const RotoLayerPtr & layer)
@@ -1217,13 +1292,21 @@ linkItemsKnobsRecursively(RotoContext* ctx,
     }
 }
 
+bool
+RotoContext::isLoadingNatron25Items() const
+{
+    return _imp->loadingNatron25Items;
+}
+
 void
-RotoContext::load(const RotoContextSerialization & obj)
+RotoContext::load(const RotoContextSerialization & obj,
+                  bool savedByNatron25)
 {
     assert( QThread::currentThread() == qApp->thread() );
     ///no need to lock here, when this is called the main-thread is the only active thread
 
     _imp->isCurrentlyLoading = true;
+    _imp->loadingNatron25Items = savedByNatron25;
     _imp->autoKeying = obj._autoKeying;
     _imp->featherLink = obj._featherLink;
     _imp->rippleEdit = obj._rippleEdit;
@@ -1267,12 +1350,16 @@ RotoContext::load(const RotoContextSerialization & obj)
 
     for (std::list<std::string>::const_iterator it = obj._selectedItems.begin(); it != obj._selectedItems.end(); ++it) {
         RotoItemPtr item = getItemByName(*it);
-        BezierPtr isBezier = std::dynamic_pointer_cast<Bezier>(item);
+        // the shapes and the strokes (a selected stroke was not selected again, #2455), and the layers, alone: the
+        // selection is the one saved, in its order (the Roto panel saves the items of a layer that it selects with it)
+        RotoDrawableItemPtr isDrawable = std::dynamic_pointer_cast<RotoDrawableItem>(item);
         RotoLayerPtr isLayer = std::dynamic_pointer_cast<RotoLayer>(item);
-        if (isBezier) {
-            select(isBezier, RotoItem::eSelectionReasonOther);
-        } else if (isLayer) {
+        if (isDrawable) {
+            select(isDrawable, RotoItem::eSelectionReasonOther);
+        } else if (isLayer && savedByNatron25) {
             linkItemsKnobsRecursively(this, isLayer);
+        } else if (isLayer) {
+            selectAlone(isLayer, RotoItem::eSelectionReasonOther);
         }
     }
     // A node that is already created had its items declared to Python
@@ -1283,6 +1370,7 @@ RotoContext::load(const RotoContextSerialization & obj)
     }
 
     _imp->isCurrentlyLoading = false;
+    _imp->loadingNatron25Items = false;
     refreshRotoPaintTree();
 }
 
@@ -1291,6 +1379,16 @@ RotoContext::select(const RotoItemPtr & b,
                     RotoItem::SelectionReasonEnum reason)
 {
     selectInternal(b);
+    endNatron25ScriptRule();
+    Q_EMIT selectionChanged( (int)reason );
+}
+
+void
+RotoContext::selectAlone(const RotoItemPtr & item,
+                         RotoItem::SelectionReasonEnum reason)
+{
+    selectInternal(item, true, false);
+    endNatron25ScriptRule();
     Q_EMIT selectionChanged( (int)reason );
 }
 
@@ -1299,6 +1397,7 @@ RotoContext::selectFromLayer(const RotoItemPtr & b,
                     RotoItem::SelectionReasonEnum reason)
 {
     selectInternal(b, false);
+    endNatron25ScriptRule();
     Q_EMIT selectionChanged( (int)reason );
 }
 
@@ -1310,6 +1409,7 @@ RotoContext::select(const std::list<RotoDrawableItemPtr> & beziers,
         selectInternal(*it);
     }
 
+    endNatron25ScriptRule();
     Q_EMIT selectionChanged( (int)reason );
 }
 
@@ -1321,6 +1421,7 @@ RotoContext::select(const std::list<RotoItemPtr> & items,
         selectInternal(*it);
     }
 
+    endNatron25ScriptRule();
     Q_EMIT selectionChanged( (int)reason );
 }
 
@@ -1330,6 +1431,7 @@ RotoContext::deselect(const RotoItemPtr & b,
 {
     deselectInternal(b);
 
+    endNatron25ScriptRule();
     Q_EMIT selectionChanged( (int)reason );
 }
 
@@ -1341,6 +1443,7 @@ RotoContext::deselect(const std::list<BezierPtr> & beziers,
         deselectInternal(*it);
     }
 
+    endNatron25ScriptRule();
     Q_EMIT selectionChanged( (int)reason );
 }
 
@@ -1352,6 +1455,7 @@ RotoContext::deselect(const std::list<RotoItemPtr> & items,
         deselectInternal(*it);
     }
 
+    endNatron25ScriptRule();
     Q_EMIT selectionChanged( (int)reason );
 }
 
@@ -1387,6 +1491,7 @@ RotoContext::clearSelection(RotoItem::SelectionReasonEnum reason)
         QMutexLocker l(&_imp->rotoContextMutex);
         empty = _imp->selectedItems.empty();
     }
+    endNatron25ScriptRule();
     Q_EMIT selectionChanged( (int)reason );
 }
 
@@ -1465,14 +1570,50 @@ keyFramesDiffer(const KnobI& a,
     return ( ka.size() != kb.size() ) || !std::equal( ka.begin(), ka.end(), kb.begin() );
 }
 
+// Whether the own expressions of dimension of knobs a and b differ (their text, and whether they use ret).
+bool
+expressionsDiffer(const KnobI& a,
+                  const KnobI& b,
+                  int dimension)
+{
+    const std::string ea = a.getExpression(dimension);
+    const std::string eb = b.getExpression(dimension);
+
+    return (ea != eb) || ( !ea.empty() && ( a.isExpressionUsingRetVariable(dimension) != b.isExpressionUsingRetVariable(dimension) ) );
+}
+
+// Gives dimension (-1: all) of to the expression of from, or none if from has none (Knob<T>::clone() only copies an
+// expression, and keeps the one of to when from has none). Returns whether an expression of to changed.
+bool
+copyExpressions(KnobI& to,
+                const KnobI& from,
+                int dimension)
+{
+    bool changed = false;
+    const int dims = std::min( to.getDimension(), from.getDimension() );
+
+    for (int i = 0; i < dims; ++i) {
+        if ( ( (dimension != -1) && (i != dimension) ) || !expressionsDiffer(to, from, i) ) {
+            continue;
+        }
+        changed = setKnobExpressionIfDifferent( to, i, from.getExpression(i), from.isExpressionUsingRetVariable(i) ) || changed;
+    }
+
+    return changed;
+}
+
 // Whether a value set on dimension of a parameter of an item differs from the node's parameter that it follows. When
 // either is animated, the keyframes are compared: setValueAtTime() at the time of an existing keyframe changes it and
-// only emits valueChanged (keyFrameSet is for a new keyframe), and an animated parameter shows its keyframes.
+// only emits valueChanged (keyFrameSet is for a new keyframe), and an animated parameter shows its keyframes. An
+// expression set on the item's parameter (from Python) differs too.
 bool
 setValueDiffers(const KnobI& itemKnob,
                 const KnobI& nodeKnob,
                 int dimension)
 {
+    if ( expressionsDiffer(itemKnob, nodeKnob, dimension) ) {
+        return true;
+    }
     const CurvePtr ownCurve = itemKnob.getCurve(ViewIdx(0), dimension, true /*byPassMaster*/);
     if ( ( ownCurve && ownCurve->isAnimated() ) || nodeKnob.isAnimated(dimension) ) {
         return keyFramesDiffer(itemKnob, nodeKnob, dimension);
@@ -1481,14 +1622,13 @@ setValueDiffers(const KnobI& itemKnob,
     return rawValuesDiffer(itemKnob, nodeKnob, dimension);
 }
 
-// Whether the item's parameter has the values and keyframes of the node's. (An item's parameter has no holder, so it
-// can't have an expression: KnobHelperPrivate::declarePythonVariables() refuses it.)
+// Whether the item's parameter has the values, keyframes and expressions of the node's.
 bool
 sameState(const KnobI& itemKnob,
           const KnobI& nodeKnob)
 {
     for (int i = 0; i < itemKnob.getDimension(); ++i) {
-        if ( rawValuesDiffer(itemKnob, nodeKnob, i) || keyFramesDiffer(itemKnob, nodeKnob, i) ) {
+        if ( rawValuesDiffer(itemKnob, nodeKnob, i) || keyFramesDiffer(itemKnob, nodeKnob, i) || expressionsDiffer(itemKnob, nodeKnob, i) ) {
             return false;
         }
     }
@@ -1525,6 +1665,43 @@ RotoContext::getNodeKnobFollowedBy(const KnobIPtr& itemKnob) const
     return KnobIPtr();
 }
 
+KnobIPtr
+RotoContext::getItemKnobShownBy(const KnobI& nodeKnob,
+                                bool anyExpression) const
+{
+    for (std::list<RotoDrawableItemWPtr>::const_iterator it = _imp->panelItems.begin(); it != _imp->panelItems.end(); ++it) {
+        const RotoDrawableItemPtr item = it->lock();
+        const KnobIPtr k = item ? itemKnobNamed(*item, nodeKnob) : KnobIPtr();
+        if ( !k || (k->getMaster(0).second.get() != &nodeKnob) ) {
+            continue;
+        }
+        bool same = true;
+        for (int i = 0; !anyExpression && same && i < std::min( k->getDimension(), nodeKnob.getDimension() ); ++i) {
+            same = !expressionsDiffer(*k, nodeKnob, i);
+        }
+        if (same) {
+            return k;
+        }
+    }
+    // an expression that a script sets goes to the last item that it made, if no item is selected (see
+    // natron25ScriptRule and onNodeKnobExpressionChanged())
+    const RotoDrawableItemPtr scriptShape = _imp->panelItems.empty() ? _imp->natron25ScriptShape.lock() : RotoDrawableItemPtr();
+    const KnobIPtr scriptKnob = scriptShape ? itemKnobNamed(*scriptShape, nodeKnob) : KnobIPtr();
+    if (!scriptKnob || anyExpression) {
+        return scriptKnob;
+    }
+    // and its value, while it has the node's expression, as the node's parameter gave the value of its expression in
+    // Natron 2.5, which the shape followed: a script that reads it gets the expression's value
+    bool anyNodeExpression = false;
+    bool same = true;
+    for (int i = 0; same && i < std::min( scriptKnob->getDimension(), nodeKnob.getDimension() ); ++i) {
+        anyNodeExpression = anyNodeExpression || !nodeKnob.getExpression(i).empty();
+        same = !expressionsDiffer(*scriptKnob, nodeKnob, i);
+    }
+
+    return (anyNodeExpression && same) ? scriptKnob : KnobIPtr();
+}
+
 int
 RotoContext::countItemsFollowing(const KnobIPtr& nodeKnob) const
 {
@@ -1540,7 +1717,9 @@ RotoContext::countItemsFollowing(const KnobIPtr& nodeKnob) const
     return count;
 }
 
-// All the dimensions: a parameter of a selected item follows the node's or keeps its own value, never a part of each
+// All the dimensions: a parameter of a selected item follows the node's or keeps its own value, never a part of each.
+// A parameter that follows the node's has its expressions too: its own, evaluated with the item (thisItem, thisParam),
+// which it keeps when the item is deselected (#3156).
 void
 RotoContext::linkItemKnob(const KnobIPtr& itemKnob,
                           const KnobIPtr& nodeKnob)
@@ -1549,6 +1728,7 @@ RotoContext::linkItemKnob(const KnobIPtr& itemKnob,
     for (int i = 0; i < itemKnob->getDimension(); ++i) {
         itemKnob->slaveTo(i, nodeKnob, i);
     }
+    copyExpressions(*itemKnob, *nodeKnob, -1);
 }
 
 // The parameters of the selected items follow the node's parameters of the same name (see selectInternal()): the
@@ -1591,6 +1771,7 @@ RotoContext::routeSelectedItemKnobChange(const KnobIPtr& itemKnob,
     } else {
         for (std::size_t i = 0; i < changed.size(); ++i) {
             nodeKnob->clone(itemKnob.get(), changed[i], changed[i]);
+            copyExpressions(*nodeKnob, *itemKnob, changed[i]);
         }
     }
 }
@@ -1643,6 +1824,9 @@ RotoItemKnobStates::record(const KnobIPtr& nodeKnob)
         Record r;
         r.itemKnob = k;
         r.copy = createKnobCopy(k);
+        for (int i = 0; i < k->getDimension(); ++i) {
+            r.expressions.push_back( std::make_pair( k->getExpression(i), k->isExpressionUsingRetVariable(i) ) );
+        }
         if (r.copy) {
             records.push_back(r);
         }
@@ -1685,6 +1869,16 @@ RotoItemKnobStates::restore() const
                 }
             }
             k->cloneAndUpdateGui( record.copy.get() );
+            // the copy has no expression (it has no holder): the item's own are set back after it, as
+            // PythonUndoGroupCommand does, and the item renders with them
+            bool changed = false;
+            for (std::size_t i = 0; i < record.expressions.size() && (int)i < k->getDimension(); ++i) {
+                const std::pair<std::string, bool>& e = record.expressions[i];
+                changed = setKnobExpressionIfDifferent(*k, (int)i, e.first, e.second) || changed;
+            }
+            if (changed) {
+                k->evaluateValueChange(-1, k->getCurrentTime(), ViewIdx(0), eValueChangedReasonNatronInternalEdited);
+            }
         }
     }
 }
@@ -1710,17 +1904,28 @@ RotoContext::linkPanelItemsTo(const KnobIPtr& nodeKnob)
 
 void
 RotoContext::onNodeKnobValueChanged(ViewSpec /*view*/,
-                                    int /*dimension*/,
+                                    int dimension,
                                     int reason)
 {
     switch ( (ValueChangedReasonEnum)reason ) {
     case eValueChangedReasonUserEdited:
-    case eValueChangedReasonPluginEdited:
     case eValueChangedReasonNatronGuiEdited:
-    case eValueChangedReasonNatronInternalEdited:
-    case eValueChangedReasonRestoreDefault:
+        // an edit in the properties panel, which shows no item, is not one of the script (see natron25ScriptRule)
+        if (_imp->changingLinks == 0) {
+            endNatron25ScriptRule();
+        }
         onNodeKnobEdited();
         break;
+    case eValueChangedReasonPluginEdited:
+    case eValueChangedReasonNatronInternalEdited:
+    case eValueChangedReasonRestoreDefault: {
+        onNodeKnobEdited();
+        KnobSignalSlotHandler* handler = qobject_cast<KnobSignalSlotHandler*>( sender() );
+        if ( const KnobIPtr knob = handler ? handler->getKnob() : KnobIPtr() ) {
+            giveNodeKnobToNatron25ScriptShape(knob, dimension);
+        }
+        break;
+    }
     default: // a slave refresh, the time changed...
         break;
     }
@@ -1732,9 +1937,225 @@ RotoContext::onNodeKnobEdited()
     KnobSignalSlotHandler* handler = qobject_cast<KnobSignalSlotHandler*>( sender() );
     const KnobIPtr knob = handler ? handler->getKnob() : KnobIPtr();
 
-    if (knob) {
-        linkPanelItemsTo(knob);
+    if (!knob) {
+        return;
     }
+    // the evaluation of an expression set on knob, its values and keyframes unchanged, is no edit of them
+    const KnobIPtr expressionEditState = _imp->expressionEditState;
+    const bool afterExpressionEdit = expressionEditState && (_imp->expressionEditKnob.lock() == knob);
+    _imp->expressionEditKnob.reset();
+    _imp->expressionEditState.reset();
+    if (afterExpressionEdit) {
+        bool edited = false;
+        for (int i = 0; !edited && i < knob->getDimension(); ++i) {
+            edited = rawValuesDiffer(*knob, *expressionEditState, i) || keyFramesDiffer(*knob, *expressionEditState, i);
+        }
+        if (!edited) {
+            return;
+        }
+    }
+    linkPanelItemsTo(knob);
+}
+
+// An expression set on (or removed from) the node's parameter, from a script or from the properties panel, goes to
+// the parameter of every selected item, where it is evaluated with the item (thisItem), and which keeps it when it is
+// deselected, as in the reference host (#3156). Unlike a value, it doesn't link the items that kept their own value to
+// the node's parameter (linkPanelItemsTo()): each keeps its own value and keyframes under the expression (curve()).
+void
+RotoContext::onNodeKnobExpressionChanged(int dimension)
+{
+    KnobSignalSlotHandler* handler = qobject_cast<KnobSignalSlotHandler*>( sender() );
+    const KnobIPtr nodeKnob = handler ? handler->getKnob() : KnobIPtr();
+
+    // while the node restores its expressions (load, paste, duplicate), each item restores its own
+    // (restoreItemsExpressions()): the node's parameter only shows that of the selected item
+    if ( !nodeKnob || (_imp->changingLinks > 0) || _imp->isCurrentlyLoading || (_imp->restoringExpressions > 0) ) {
+        return;
+    }
+    _imp->expressionEditKnob = nodeKnob;
+    _imp->expressionEditState = createKnobCopy(nodeKnob);
+    const ChangingLinks changingLinks(&_imp->changingLinks);
+    std::list<RotoDrawableItemWPtr> items = _imp->panelItems;
+    // with no item selected, the last one that a script made, as Natron 2.5 selected it (see natron25ScriptRule)
+    if ( items.empty() ) {
+        items.push_back(_imp->natron25ScriptShape);
+    }
+    for (std::list<RotoDrawableItemWPtr>::const_iterator it = items.begin(); it != items.end(); ++it) {
+        const RotoDrawableItemPtr item = it->lock();
+        const KnobIPtr k = item ? itemKnobNamed(*item, *nodeKnob) : KnobIPtr();
+        if (!k) {
+            continue;
+        }
+        const KnobIPtr master = k->getMaster(dimension).second;
+        if ( master && (master != nodeKnob) ) {
+            continue; // linked to another parameter by the user or a script
+        }
+        if ( copyExpressions(*k, *nodeKnob, dimension) ) {
+            // the item renders with its new expression (RotoDrawableItem::rotoKnobChanged())
+            k->evaluateValueChange(dimension, k->getCurrentTime(), ViewIdx(0), eValueChangedReasonNatronInternalEdited);
+        }
+    }
+    // kept for the next shape that the script makes, after Roto.createLayer() (see natron25ScriptRule)
+    if ( keepsNatron25ScriptExpressions() && ( (dimension < 0) || !nodeKnob->getExpression(dimension).empty() ) ) {
+        _imp->natron25KeptExpressions.push_back( std::make_pair(KnobIWPtr(nodeKnob), dimension) );
+    }
+}
+
+void
+RotoContext::onShapeMadeByScript(const RotoDrawableItemPtr& item)
+{
+    const NodePtr node = getNode();
+    const AppInstancePtr app = node ? node->getApp() : AppInstancePtr();
+
+    // not by the script of a file of Natron 2.6 or later (a Python project, a PyPlug that it exported), which sets the
+    // items' own parameters
+    if ( !item || !app || app->isRunningScriptOfNatron26File() ) {
+        endNatron25ScriptRule();
+
+        return;
+    }
+    startNatron25ScriptRule();
+    _imp->natron25ScriptShape = item;
+    if ( !_imp->panelItems.empty() || _imp->isCurrentlyLoading ) {
+        return;
+    }
+    // As Natron 2.5 selected it (selectInternal()): the node's parameters take its values and keyframes, and keep their
+    // expressions (Knob<T>::clone() copies only an expression), which it gets
+    _imp->natron25KeptExpressions.clear();
+    const ChangingLinks changingLinks(&_imp->changingLinks);
+    const std::list<KnobIPtr>& knobs = item->getKnobs();
+    for (std::list<KnobIPtr>::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+        const KnobIPtr nodeKnob = getNodeKnobFollowedBy(*it);
+        if (!nodeKnob) {
+            continue;
+        }
+        nodeKnob->cloneAndUpdateGui( it->get() );
+        if ( copyExpressions(**it, *nodeKnob, -1) ) {
+            for (int i = 0; i < (*it)->getDimension(); ++i) {
+                (*it)->evaluateValueChange(i, (*it)->getCurrentTime(), ViewIdx(0), eValueChangedReasonNatronInternalEdited);
+            }
+        }
+    }
+}
+
+void
+RotoContext::onLayerMadeByScript()
+{
+    const NodePtr node = getNode();
+    const AppInstancePtr app = node ? node->getApp() : AppInstancePtr();
+
+    // Natron 2.5 selected the new layer alone (addLayer() still does), whose items don't follow the node's parameters:
+    // they keep the expressions then set, for the next shape (see natron25ScriptRule)
+    if ( !app || app->isRunningScriptOfNatron26File() ) {
+        endNatron25ScriptRule();
+
+        return;
+    }
+    startNatron25ScriptRule();
+    _imp->natron25ScriptShape.reset();
+}
+
+bool
+RotoContext::keepsNatron25ScriptExpressions() const
+{
+    return _imp->natron25ScriptRule && _imp->panelItems.empty() && !_imp->natron25ScriptShape.lock();
+}
+
+void
+RotoContext::startNatron25ScriptRule()
+{
+    if (_imp->natron25ScriptRule) {
+        return;
+    }
+    _imp->natron25ScriptRule = true;
+    // when the script returns: the outermost one, also after a nested event loop (app.loadProject(),
+    // app.waitForRenders(), a progress bar); otherwise (the -t prompt, which runs no event loop while it waits), when
+    // the main thread gets back to its event loop
+    if ( NATRON_PYTHON_NAMESPACE::isRunningMainThreadScript() ) {
+        const RotoContextWPtr weakThis = shared_from_this();
+        NATRON_PYTHON_NAMESPACE::callWhenMainThreadScriptReturns([weakThis]() {
+            if ( const RotoContextPtr context = weakThis.lock() ) {
+                context->onNatron25ScriptReturned();
+            }
+        });
+    } else {
+        QTimer::singleShot( 0, this, SLOT(onNatron25ScriptReturned()) );
+    }
+}
+
+void
+RotoContext::endNatron25ScriptRule()
+{
+    _imp->natron25ScriptRule = false;
+    _imp->natron25ScriptShape.reset();
+}
+
+void
+RotoContext::onNatron25ScriptReturned()
+{
+    endNatron25ScriptRule();
+    // the expressions that the script set after Roto.createLayer() and that no shape got: Natron 2.5 saved them on the
+    // node, which no shape followed; only the items' expressions are saved now
+    std::list<std::pair<KnobIWPtr, int> > kept;
+    kept.swap(_imp->natron25KeptExpressions);
+    const NodePtr node = getNode();
+    if (!node) {
+        return;
+    }
+    std::set<std::pair<KnobIPtr, int> > logged;
+    for (std::list<std::pair<KnobIWPtr, int> >::const_iterator it = kept.begin(); it != kept.end(); ++it) {
+        const KnobIPtr nodeKnob = it->first.lock();
+        if (!nodeKnob) {
+            continue;
+        }
+        for (int i = 0; i < nodeKnob->getDimension(); ++i) {
+            const std::string expression = nodeKnob->getExpression(i);
+            if ( ( (it->second >= 0) && (i != it->second) ) || expression.empty() ||
+                 !logged.insert( std::make_pair(nodeKnob, i) ).second ) {
+                continue;
+            }
+            // (a shape selected since then has it, and the node shows it)
+            bool given = false;
+            for (std::list<RotoDrawableItemWPtr>::const_iterator p = _imp->panelItems.begin(); !given && p != _imp->panelItems.end(); ++p) {
+                const RotoDrawableItemPtr item = p->lock();
+                const KnobIPtr itemKnob = item ? itemKnobNamed(*item, *nodeKnob) : KnobIPtr();
+                given = itemKnob && (i < itemKnob->getDimension()) && (itemKnob->getExpression(i) == expression);
+            }
+            if (given) {
+                continue;
+            }
+            const QString message = tr("The expression %1 of the parameter %2, which a script set after it made a "
+                                       "layer, and which no shape got, is not kept: the shapes and strokes have their "
+                                       "own expressions, which the node's parameters show for the selected shape.")
+                                    .arg( QString::fromUtf8( expression.c_str() ), QString::fromUtf8( nodeKnob->getName().c_str() ) );
+            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( node->getScriptName_mt_safe().c_str() ), QDateTime::currentDateTime(), message );
+        }
+    }
+}
+
+// A value or keyframes set on the node's parameter with no item selected go to the last item that a script made, as
+// in Natron 2.5, which selected it (see natron25ScriptRule): copied, not linked, so that the item keeps them once the
+// selection changes, as a deselected item does, and the node's parameter doesn't stay linked to an unselected item.
+void
+RotoContext::giveNodeKnobToNatron25ScriptShape(const KnobIPtr& nodeKnob,
+                                               int dimension)
+{
+    if ( (_imp->changingLinks > 0) || _imp->isCurrentlyLoading || (_imp->restoringExpressions > 0) ||
+         !_imp->panelItems.empty() ) {
+        return;
+    }
+    const RotoDrawableItemPtr item = _imp->natron25ScriptRule ? _imp->natron25ScriptShape.lock() : RotoDrawableItemPtr();
+    const KnobIPtr k = item ? itemKnobNamed(*item, *nodeKnob) : KnobIPtr();
+    if ( !k || ( (dimension >= k->getDimension()) || (dimension >= nodeKnob->getDimension()) ) ) {
+        return;
+    }
+    for (int i = 0; i < k->getDimension(); ++i) {
+        if ( ( (dimension < 0) || (i == dimension) ) && k->getMaster(i).second ) {
+            return; // linked to another parameter by the user or a script
+        }
+    }
+    const ChangingLinks changingLinks(&_imp->changingLinks);
+    k->cloneAndCheckIfChanged(nodeKnob.get(), dimension, dimension);
 }
 
 void
@@ -1823,13 +2244,16 @@ RotoContext::linkTheOnlyPanelItem()
         const KnobIPtr nodeKnob = getNodeKnobFollowedBy(*it);
         if ( nodeKnob && ( (*it)->getMaster(0).second != nodeKnob ) ) {
             nodeKnob->cloneAndUpdateGui( it->get() );
+            copyExpressions(*nodeKnob, **it, -1);
             linkItemKnob(*it, nodeKnob);
         }
     }
 }
 
+static bool usesNatron25Brush(const RotoDrawableItem& item, double time);
+
 void
-RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs)
+RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs, bool withLayerItems)
 {
     ///only called on the main-thread
     assert( QThread::currentThread() == qApp->thread() );
@@ -1838,6 +2262,10 @@ RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs)
     int nbUnlockedStrokes = 0;
     int nbStrokeWithoutStrength = 0;
     int nbStrokeWithoutCloneFunctions = 0;
+    int nbPaintStrokes = 0; // the strokes, not the open shapes
+    int nbRibbons = 0; // the open shapes drawn as a ribbon
+    int nbBrushOpenShapes = 0; // the open shapes painted with the brush, as in Natron 2.5
+    const double time = getTimelineCurrentTime();
     bool foundItem = false;
 
     {
@@ -1848,11 +2276,13 @@ RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs)
             if ( !isStroke && isBezier && !isBezier->isLockedRecursive() ) {
                 if ( isBezier->isOpenBezier() ) {
                     ++nbUnlockedStrokes;
+                    ++( usesNatron25Brush(*isBezier, time) ? nbBrushOpenShapes : nbRibbons );
                 } else {
                     ++nbUnlockedBeziers;
                 }
             } else if (isStroke) {
                 ++nbUnlockedStrokes;
+                ++nbPaintStrokes;
             }
             if ( it->get() == item.get() ) {
                 foundItem = true;
@@ -1874,6 +2304,7 @@ RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs)
         if ( !isStroke && isBezier && !isBezier->isLockedRecursive() ) {
             if ( isBezier->isOpenBezier() ) {
                 ++nbUnlockedStrokes;
+                ++( usesNatron25Brush(*isBezier, time) ? nbBrushOpenShapes : nbRibbons );
             } else {
                 ++nbUnlockedBeziers;
             }
@@ -1881,6 +2312,7 @@ RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs)
             ++nbStrokeWithoutStrength;
         } else if (isStroke) {
             ++nbUnlockedStrokes;
+            ++nbPaintStrokes;
             if ( (isStroke->getBrushType() != eRotoStrokeTypeBlur) && (isStroke->getBrushType() != eRotoStrokeTypeSharpen) ) {
                 ++nbStrokeWithoutStrength;
             }
@@ -1905,6 +2337,7 @@ RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs)
             if (!followed) {
                 //Clone current state
                 thisKnob->cloneAndUpdateGui( it->get() );
+                copyExpressions(*thisKnob, **it, -1);
             }
             //Slave internal knobs of the bezier
             if ( slaveKnobs && ( !followed || sameState(**it, *thisKnob) ) ) {
@@ -1928,7 +2361,7 @@ RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs)
         if (slaveKnobs) {
             _imp->panelItems.push_back( std::dynamic_pointer_cast<RotoDrawableItem>(item) );
         }
-    } else if (isLayer) {
+    } else if (isLayer && withLayerItems) {
         const RotoItems & children = isLayer->getItems();
         for (RotoItems::const_iterator it = children.begin(); it != children.end(); ++it) {
             selectInternal(*it, false);
@@ -1981,6 +2414,20 @@ RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs)
                         }
                     }
                     mustDisable |= isBezierKnob;
+                }
+                if ( (nbUnlockedBeziers || nbPaintStrokes || nbBrushOpenShapes) && !mustDisable ) {
+                    // the ribbon of an open shape: not for the others, nor for the open shapes painted with the brush
+                    for (std::list<KnobIWPtr>::iterator it2 = _imp->openSplineKnobs.begin(); it2 != _imp->openSplineKnobs.end(); ++it2) {
+                        mustDisable |= (it2->lock() == k);
+                    }
+                }
+                if (nbRibbons && !mustDisable) {
+                    // the brush, which a ribbon doesn't use (its Visible portion it does)
+                    const std::string& name = k->getName();
+                    mustDisable |= (name == kRotoBrushSizeParam) || (name == kRotoBrushSpacingParam) ||
+                                   (name == kRotoBrushHardnessParam) || (name == kRotoBrushPressureLabelParam) ||
+                                   (name == kRotoBrushPressureOpacityParam) || (name == kRotoBrushPressureSizeParam) ||
+                                   (name == kRotoBrushPressureHardnessParam) || (name == kRotoBrushBuildupParam);
                 }
                 k->setAllDimensionsEnabled(!mustDisable);
             }
@@ -2432,11 +2879,12 @@ RotoContext::goToNextKeyframe()
     }
 }
 
+// The drawable items of isLayer and of its active layers, in the order of the render. Called with rotoContextMutex
+// held: it reads no parameter of an item (isActivated() reads them, and an expression may give them), the callers
+// keep the activated items once the lock is released (filterActivated()).
 static void
 appendToSelectedCurvesRecursively(std::list<RotoDrawableItemPtr> * curves,
                                   const RotoLayerPtr& isLayer,
-                                  double time,
-                                  bool onlyActives,
                                   bool addStrokes)
 {
     RotoItems items = isLayer->getItems_mt_safe();
@@ -2449,20 +2897,30 @@ appendToSelectedCurvesRecursively(std::list<RotoDrawableItemPtr> * curves,
             continue;
         }
         if (isDrawable) {
-            if ( !onlyActives || isDrawable->isActivated(time) ) {
-                curves->push_front(isDrawable);
-            }
+            curves->push_front(isDrawable);
         } else if ( layer && layer->isGloballyActivated() ) {
-            appendToSelectedCurvesRecursively(curves, layer, time, onlyActives, addStrokes);
+            appendToSelectedCurvesRecursively(curves, layer, addStrokes);
         }
     }
 }
 
-const std::list<RotoItemPtr> &
+// Removes the items that are not activated at time (isActivated()), without a Roto lock
+static void
+filterActivated(std::list<RotoDrawableItemPtr>* curves,
+                double time)
+{
+    for (std::list<RotoDrawableItemPtr>::iterator it = curves->begin(); it != curves->end(); ) {
+        if ( (*it)->isActivated(time) ) {
+            ++it;
+        } else {
+            it = curves->erase(it);
+        }
+    }
+}
+
+std::list<RotoItemPtr>
 RotoContext::getSelectedItems() const
 {
-    ///only called on the main-thread
-    assert( QThread::currentThread() == qApp->thread() );
     QMutexLocker l(&_imp->rotoContextMutex);
 
     return _imp->selectedItems;
@@ -2474,7 +2932,6 @@ RotoContext::getSelectedCurves() const
     ///only called on the main-thread
     assert( QThread::currentThread() == qApp->thread() );
     std::list<RotoDrawableItemPtr> drawables;
-    double time = getTimelineCurrentTime();
     {
         QMutexLocker l(&_imp->rotoContextMutex);
         for (std::list<RotoItemPtr>::iterator it = _imp->selectedItems.begin(); it != _imp->selectedItems.end(); ++it) {
@@ -2486,7 +2943,7 @@ RotoContext::getSelectedCurves() const
             } else {
                 assert(isLayer);
                 if (isLayer) {
-                    appendToSelectedCurvesRecursively(&drawables, isLayer, time, false, true);
+                    appendToSelectedCurvesRecursively(&drawables, isLayer, true);
                 }
             }
         }
@@ -2513,11 +2970,51 @@ RotoContext::getCurvesByRenderOrder(bool onlyActivated) const
     {
         QMutexLocker l(&_imp->rotoContextMutex);
         if ( !_imp->layers.empty() ) {
-            appendToSelectedCurvesRecursively(&ret, _imp->layers.front(), time, onlyActivated, true);
+            appendToSelectedCurvesRecursively(&ret, _imp->layers.front(), true);
+        }
+    }
+    if (onlyActivated) {
+        filterActivated(&ret, time);
+    }
+
+    return ret;
+}
+
+std::list<RotoDrawableItemPtr>
+RotoContext::getAllDrawableItems() const
+{
+    std::list<RotoLayerPtr> layers;
+    {
+        QMutexLocker l(&_imp->rotoContextMutex);
+        layers = _imp->layers;
+    }
+    std::list<RotoDrawableItemPtr> ret;
+    for (std::list<RotoLayerPtr>::const_iterator layer = layers.begin(); layer != layers.end(); ++layer) {
+        const RotoItems items = (*layer)->getItems_mt_safe();
+        for (RotoItems::const_iterator it = items.begin(); it != items.end(); ++it) {
+            if ( const RotoDrawableItemPtr isDrawable = std::dynamic_pointer_cast<RotoDrawableItem>(*it) ) {
+                ret.push_back(isDrawable);
+            }
         }
     }
 
     return ret;
+}
+
+void
+RotoContext::onItemKnobMayReadOtherParameters()
+{
+    _imp->itemKnobsMayReadOtherParameters.store(true);
+    const NodePtr node = getNode();
+    if ( const EffectInstancePtr effect = node ? node->getEffectInstance() : EffectInstancePtr() ) {
+        effect->onKnobMayReadOtherParameters();
+    }
+}
+
+bool
+RotoContext::mayItemKnobsReadOtherParameters() const
+{
+    return _imp->itemKnobsMayReadOtherParameters.load();
 }
 
 int
@@ -2550,7 +3047,7 @@ findItemRecursively(const std::string & n,
     if (layer->getScriptName() == n) {
         *ret = std::dynamic_pointer_cast<RotoItem>(layer);
     } else {
-        const RotoItems & items = layer->getItems();
+        const RotoItems items = layer->getItems_mt_safe();
         for (RotoItems::const_iterator it2 = items.begin(); it2 != items.end(); ++it2) {
             RotoLayerPtr isLayer = std::dynamic_pointer_cast<RotoLayer>(*it2);
             if ( (*it2)->getScriptName() == n ) {
@@ -2575,14 +3072,6 @@ RotoContext::getItemByName(const std::string & n) const
     }
 
     return ret;
-}
-
-RotoLayerPtr
-RotoContext::getDeepestSelectedLayer() const
-{
-    QMutexLocker l(&_imp->rotoContextMutex);
-
-    return findDeepestSelectedLayer();
 }
 
 RotoLayerPtr
@@ -2679,7 +3168,75 @@ RotoContext::onItemGloballyActivatedChanged(const RotoItemPtr& item)
 void
 RotoContext::onItemScriptNameChanged(const RotoItemPtr& item)
 {
+    // the expressions of the item's parameters are compiled with its name (thisItem, see
+    // KnobHelper::validateExpressionInternal()): they are compiled again once the item is in this context (a copy not
+    // inserted yet is compiled by addItem())
+    if ( const RotoDrawableItem * drawable = dynamic_cast<const RotoDrawableItem * >( item.get() ) ) {
+        if ( isOnlyItemNamed( item.get(), item->getScriptName() ) ) {
+            recompileExpressions(*drawable);
+        }
+    }
     Q_EMIT itemScriptNameChanged(item);
+}
+
+void
+RotoContext::recompileExpressions(const RotoDrawableItem& item)
+{
+    const std::list<KnobIPtr>& knobs = item.getKnobs();
+
+    for (std::list<KnobIPtr>::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+        for (int d = 0; d < (*it)->getDimension(); ++d) {
+            const std::string expr = (*it)->getExpression(d);
+            if ( !expr.empty() ) {
+                try {
+                    (*it)->setExpression(d, expr, (*it)->isExpressionUsingRetVariable(d), false);
+                } catch (const std::exception& e) {
+                    qDebug() << "Roto: cannot compile the expression of" << (*it)->getName().c_str() << ':' << e.what();
+                }
+            }
+        }
+    }
+}
+
+void
+RotoContext::recompileExpressionsRecursive(const RotoItemPtr& item)
+{
+    if ( const RotoDrawableItem * drawable = dynamic_cast<const RotoDrawableItem * >( item.get() ) ) {
+        recompileExpressions(*drawable);
+    } else if ( const RotoLayer * layer = dynamic_cast<const RotoLayer * >( item.get() ) ) {
+        const RotoItems children = layer->getItems_mt_safe();
+        for (RotoItems::const_iterator it = children.begin(); it != children.end(); ++it) {
+            recompileExpressionsRecursive(*it);
+        }
+    }
+}
+
+// Releases the Python functions of the expressions of item's parameters: their arguments hold the item (thisItem), and
+// the item holds them (KnobHelper::releaseExpressionFunctions()).
+void
+RotoContext::uninstallExpressions(const RotoDrawableItem& item)
+{
+    for (const KnobIPtr& knob : item.getKnobs()) {
+        if ( KnobHelper * helper = dynamic_cast<KnobHelper * >( knob.get() ) ) {
+            helper->releaseExpressionFunctions();
+        }
+    }
+}
+
+void
+RotoContext::uninstallAllExpressions()
+{
+    for (const RotoDrawableItemPtr& item : getAllDrawableItems()) {
+        uninstallExpressions(*item);
+    }
+}
+
+void
+RotoContext::uninstallItemExpressions(const RotoItemPtr& item)
+{
+    if ( const RotoDrawableItem * drawable = dynamic_cast<const RotoDrawableItem * >( item.get() ) ) {
+        uninstallExpressions(*drawable);
+    }
 }
 
 void
@@ -2691,6 +3248,18 @@ RotoContext::onItemLabelChanged(const RotoItemPtr& item)
 void
 RotoContext::onItemKnobChanged()
 {
+    if ( QThread::currentThread() != qApp->thread() ) {
+        // A script set a parameter of an item in a render callback or a Python thread (#2523). The context is the
+        // receiver, so the call is dropped if the context is deleted first.
+        QMetaObject::invokeMethod(this, [this]() {
+            // the node may have been deleted since, if something else keeps the context alive
+            if ( getNode() ) {
+                onItemKnobChanged();
+            }
+        }, Qt::QueuedConnection);
+
+        return;
+    }
     emitRefreshViewerOverlays();
     evaluateChange();
 }
@@ -3445,16 +4014,94 @@ RotoStrokeItem::renderSingleStroke(const RectD& pointsBbox,
     return distToNext;
 } // RotoStrokeItem::renderSingleStroke
 
+namespace {
+// The area of r in pixels, in floating point: the width of a saturated box overflows an int
+double
+pixelArea(const RectI& r)
+{
+    return r.isNull() ? 0. : ( (double)r.x2 - r.x1 ) * ( (double)r.y2 - r.y1 );
+}
+
+// The mask of an item covers its whole box, in pixels, as it always did, unless the box is unreasonable for a render of
+// the pixels request: infinite (saturated to the infinite flags of OpenFX: an inverted shape over an infinite source,
+// a shape sent close to the line at infinity by a perspective transform, #1942), or more than kMaxMaskAreaRatio times
+// as large as the request and as the project format. The mask then covers only the part of the box in the request.
+const double kMaxMaskAreaRatio = 4.;
+
+bool
+maskIsClippedToRequest(const RectI& pixelBox,
+                       const RectI& request,
+                       const RectI& format)
+{
+    return pixelBox.isInfinite() ||
+           pixelArea(pixelBox) > kMaxMaskAreaRatio * std::max( pixelArea(request), pixelArea(format) );
+}
+} // anonymous namespace
+
+// The samples of a curve, one list per segment, and their keys, the index of the segment plus the parameter
+// (Bezier::visiblePortionInWindow())
+static void
+keyedSamples(const std::list<std::list<ParametricPoint> >& curve,
+             std::vector<Point>* points,
+             std::vector<double>* keys)
+{
+    std::size_t k = 0;
+
+    for (std::list<std::list<ParametricPoint> >::const_iterator it = curve.begin(); it != curve.end(); ++it, ++k) {
+        for (const ParametricPoint& q : *it) {
+            const Point p = { q.x, q.y };
+            points->push_back(p);
+            keys->push_back(k + q.t);
+        }
+    }
+}
+
+// The window, in pixels at mipmapLevel, in which the parts of item far from it (near the line at infinity of a
+// perspective extra matrix) are sampled only where they may draw (Bezier::sampleSegmentInWindow()), for a render of
+// request: the format of its node joined with request, if request meets it, so that every tile of a render inside the
+// format gets the same samples, and so the same dabs and Visible portion (#1954); else request alone. A tile that
+// reaches past the format (No Clip, or a region grown by a Mask or a Mix), one that straddles its edge included, gets
+// its own samples: the dabs after a part left out may differ from the next tile's by rounding.
+static RectI
+samplingWindow(const RotoDrawableItem& item,
+               unsigned int mipmapLevel,
+               const RectI& request)
+{
+    const RotoContextPtr context = item.getContext();
+    if (!context) {
+        return request;
+    }
+    RectI window = context->getInvertedShapesRegion().toPixelEnclosing(mipmapLevel, 1.); // the format of the node
+    if ( window.isNull() || !window.intersects(request) ) {
+        return request;
+    }
+    window.merge(request);
+
+    return window;
+}
+
 ImagePtr
 RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
                                        const double time,
                                        const ViewIdx view,
                                        const ImageBitDepthEnum depth,
                                        const unsigned int mipmapLevel,
-                                       const RectD& rotoNodeSrcRod)
+                                       const RectD* roi)
 {
     NodePtr node = getContext()->getNode();
     ImagePtr image; // = stroke->getStrokeTimePreview();
+    // the pixels of the mask that the render needs (the masks are rendered with a pixel aspect ratio of 1, below), or
+    // without roi the project format, to which an unreasonable box is clipped (maskIsClippedToRequest())
+    RectI format;
+    {
+        Format f;
+        node->getApp()->getProject()->getProjectDefaultFormat(&f);
+        format = f.toCanonicalFormat().toPixelEnclosing(mipmapLevel, 1.);
+    }
+    const RectI request = roi ? roi->toPixelEnclosing(mipmapLevel, 1.) : format;
+    if ( roi && request.isNull() ) {
+        return ImagePtr(); // no pixel needed
+    }
 
     ///compute an enhanced hash different from the one of the merge node of the item in order to differentiate within the cache
     ///the output image of the node and the mask image.
@@ -3479,13 +4126,31 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
 
     {
         QReadLocker k(&_imp->cacheAccessMutex);
-        node->getEffectInstance()->getImageFromCacheAndConvertIfNeeded(true, eStorageModeRAM, *key, mipmapLevel, NULL, NULL, depth, components, EffectInstance::InputImagesMap(), RenderStatsPtr(), &image);
+        // The colour channels of a mask are its alpha (renderMaskInternal()), but a cached mask with fewer channels
+        // than asked would be converted up with black colour channels: the Alpha mask that Premultiply by the shapes
+        // asks for, then the RGBA one that the item's effect asks for. When there is such a mask, only a cached mask
+        // with the channels asked, at this level, is used (and returned below if it covers the pixels needed);
+        // otherwise the mask is rendered with those channels (below), next to the other.
+        bool lacksChannels = false;
+        ImagePtr asked;
+        {
+            ImageList cached;
+            appPTR->getImage(*key, &cached);
+            for (const ImagePtr& c : cached) {
+                if ( (int)c->getComponentsCount() < components.getNumComponents() ) {
+                    lacksChannels = true;
+                } else if ( !asked && (c->getComponents() == components) && (c->getMipmapLevel() == mipmapLevel) &&
+                            (c->getBitDepth() == depth) && !c->getBounds().isNull() ) {
+                    asked = c;
+                }
+            }
+        }
+        if (lacksChannels) {
+            image = asked;
+        } else {
+            node->getEffectInstance()->getImageFromCacheAndConvertIfNeeded(true, eStorageModeRAM, *key, mipmapLevel, NULL, NULL, depth, components, EffectInstance::InputImagesMap(), RenderStatsPtr(), &image);
+        }
     }
-
-    if (image) {
-        return image;
-    }
-
 
     RotoStrokeItem* isStroke = dynamic_cast<RotoStrokeItem*>(this);
     Bezier* isBezier = dynamic_cast<Bezier*>(this);
@@ -3501,16 +4166,17 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
 #endif
 
 #ifdef NATRON_ROTO_INVERTIBLE
-    const bool inverted = isStroke->getInverted(time);
+    const bool inverted = getInverted(time);
 #else
     const bool inverted = false;
 #endif
 
+    // The box of the item, from its control points (a stroke's box from its points is below), which says whether the
+    // mask is clipped to the request (maskIsClippedToRequest()) before the stroke is sampled: its parts far from the
+    // mask are then sampled only where they may draw in it.
     RectD rotoBbox;
-    std::list<std::list<std::pair<Point, double> > > strokes;
-
     if (isStroke) {
-        isStroke->evaluateStroke(mipmapLevel, time, &strokes, &rotoBbox);
+        rotoBbox = isStroke->getBoundingBox(time);
     } else if (isBezier) {
         bool bboxSet = false;
         for (double t = startTime; t <= endTime; t += mbFrameStep) {
@@ -3522,9 +4188,74 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
                 rotoBbox.merge(subBbox);
             }
         }
-        if ( isBezier->isOpenBezier() ) {
+    }
+    if (inverted) {
+        // an inverted shape covers the format of the node outside the shape, as in the reference host (#2804), and
+        // nothing past it
+        rotoBbox = getContext()->getInvertedShapesRegion();
+    }
+    const bool clipped = maskIsClippedToRequest(rotoBbox.toPixelEnclosing(mipmapLevel, 1.), request, format);
+
+    // The cached mask is returned if it has the pixels needed: its whole box (its RoD, the same box as below, since
+    // the key is the same), or the part of an unreasonable box in the request. Otherwise it is rendered again (below).
+    RectI cachedBounds;
+    if (image) {
+        const RectI cachedBox = image->getRoD().toPixelEnclosing(mipmapLevel, 1.);
+        const RectI needed = clipped ? cachedBox.intersect(request) : cachedBox;
+        if ( needed.isNull() || image->getBounds().contains(needed) ) {
+            return image;
+        }
+        cachedBounds = image->getBounds();
+    }
+
+    // The mask covers the box, or if it is unreasonable only its part in the request, and in the cached mask that it
+    // replaces unless they are far apart: the mask then covers only the request, so that two renders far apart (two
+    // viewers, a downstream transform) don't make it cover the huge box between them.
+    RectI wanted;
+    if (clipped) {
+        wanted = request;
+        if ( !cachedBounds.isNull() ) {
+            RectI both = request;
+            both.merge(cachedBounds);
+            if ( pixelArea(both) <= 2. * ( pixelArea(request) + pixelArea(cachedBounds) ) ) {
+                wanted = both;
+            }
+        }
+    }
+
+    std::list<std::list<std::pair<Point, double> > > strokes;
+    // with a window, the Visible portion of each stroke, cut where it is without the window (renderStroke())
+    std::vector<std::pair<double, double> > visiblePortions;
+    if (isStroke) {
+        // the parts of the stroke far from the mask are sampled only where they may draw in it. The box of those
+        // samples depends on the window (the stroke between the ends of a part left out may go beyond it): a clipped
+        // mask keeps the box of the stroke (above), the one that the cached mask is checked against.
+        if (clipped) {
+            const RectD strokeWindow = samplingWindow(*this, mipmapLevel, wanted).toCanonical_noClipping(mipmapLevel, 1.);
+            RectD samplesBox;
+            isStroke->evaluateStroke(mipmapLevel, time, &strokes, &samplesBox, &strokeWindow, &visiblePortions);
+        } else {
+            rotoBbox = RectD();
+            isStroke->evaluateStroke(mipmapLevel, time, &strokes, &rotoBbox, NULL); // a stroke is never inverted
+        }
+    } else if (isBezier) {
+        if ( isBezier->isOpenBezier() && usesNatron25Brush(*isBezier, time) ) {
+            // painted with the brush, as in Natron 2.5 (the others are drawn as a ribbon, renderOpenSplineCoverage()):
+            // the parts of the curve far from the mask are sampled only where they may draw in it
+            // (the window in pixels, expanded by the radius of the dabs and the margin of
+            // RotoContextPrivate::dabsToSkip())
+            RectD curveWindow;
+            if (clipped) {
+                double margin = getBrushSizeKnob()->getValueAtTime(time) / 2.;
+                if (mipmapLevel != 0) {
+                    margin /= (1 << mipmapLevel);
+                }
+                margin += 4.;
+                const RectI window = samplingWindow(*this, mipmapLevel, wanted);
+                curveWindow = RectD(window.x1 - margin, window.y1 - margin, window.x2 + margin, window.y2 + margin);
+            }
             std::list<std::list<ParametricPoint> > decastelJauPolygon;
-            isBezier->evaluateAtTime_DeCasteljau_autoNbPoints(false, time, mipmapLevel, &decastelJauPolygon, 0);
+            isBezier->evaluateAtTime_DeCasteljau_autoNbPoints(false, time, mipmapLevel, &decastelJauPolygon, 0, clipped ? &curveWindow : NULL);
             std::list<std::pair<Point, double> > points;
             for (std::list<std::list<ParametricPoint> > ::iterator it = decastelJauPolygon.begin(); it != decastelJauPolygon.end(); ++it) {
                 for (std::list<ParametricPoint>::iterator it2 = it->begin(); it2 != it->end(); ++it2) {
@@ -3534,17 +4265,31 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
             }
             if ( !points.empty() ) {
                 strokes.push_back(points);
+                KnobDoublePtr visiblePortionKnob = getBrushVisiblePortionKnob();
+                const double start = visiblePortionKnob->getValueAtTime(time, 0);
+                const double end = visiblePortionKnob->getValueAtTime(time, 1);
+                if ( clipped && ( (start > 0.) || (end < 1.) ) && (end > start) &&
+                     !isBezier->isNearWindow(time, mipmapLevel, curveWindow) ) {
+                    // cut where the curve sampled without the window is cut, by count of samples
+                    std::list<std::list<ParametricPoint> > freePolygon;
+                    isBezier->evaluateAtTime_DeCasteljau_autoNbPoints(false, time, mipmapLevel, &freePolygon, 0, NULL);
+                    std::vector<Point> freePoints, windowPoints;
+                    std::vector<double> freeKeys, windowKeys;
+                    keyedSamples(freePolygon, &freePoints, &freeKeys);
+                    keyedSamples(decastelJauPolygon, &windowPoints, &windowKeys);
+                    visiblePortions.push_back( Bezier::visiblePortionInWindow(freePoints, freeKeys, windowPoints, windowKeys, start, end, true) );
+                }
             }
         }
     }
 
-
-    if (inverted) {
-        // When inverted we at least need to have the RoD of the source of the Roto inverted
-        rotoBbox.merge(rotoNodeSrcRod);
+    RectI pixelRod = rotoBbox.toPixelEnclosing(mipmapLevel, 1.);
+    if (clipped) {
+        pixelRod = pixelRod.intersect(wanted);
+        if ( pixelRod.isNull() ) {
+            return ImagePtr();
+        }
     }
-
-    const RectI pixelRod = rotoBbox.toPixelEnclosing(mipmapLevel, 1.);
 
     ImageParamsPtr params = Image::makeParams( rotoBbox,
                                                                pixelRod,
@@ -3562,6 +4307,22 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
        it once, which is fine.
      */
     QWriteLocker k(&_imp->cacheAccessMutex);
+    {
+        // The masks of this level cached meanwhile by other threads, or before: one that covers these bounds is
+        // returned, the others lack pixels and are replaced by this one (a render that holds one keeps it alive).
+        ImageList cached;
+        appPTR->getImage(*key, &cached);
+        for (const ImagePtr& c : cached) {
+            if ( (c->getMipmapLevel() != mipmapLevel) || (c->getBitDepth() != depth) || (c->getComponents() != components) ) {
+                continue;
+            }
+            if ( c->getBounds().contains(pixelRod) ) {
+                return c;
+            }
+            appPTR->removeFromNodeCache(c);
+        }
+    }
+    image.reset();
     appPTR->getImageOrCreate(*key, params, &image);
     if (!image) {
         std::stringstream ss;
@@ -3577,7 +4338,8 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
     image->allocateMemory();
 
 
-    image = renderMaskInternal(pixelRod, components, startTime, endTime, mbFrameStep, time, inverted, depth, mipmapLevel, strokes, image);
+    image = renderMaskInternal(pixelRod, components, startTime, endTime, mbFrameStep, time, inverted, depth, mipmapLevel, strokes,
+                               visiblePortions.empty() ? NULL : &visiblePortions, image);
 
     return image;
 } // RotoDrawableItem::renderMaskFromStroke
@@ -3593,11 +4355,9 @@ RotoDrawableItem::renderMaskInternal(const RectI & roi,
                                      const ImageBitDepthEnum depth,
                                      const unsigned int mipmapLevel,
                                      const std::list<std::list<std::pair<Point, double> > >& strokes,
+                                     const std::vector<std::pair<double, double> >* visiblePortions,
                                      const ImagePtr &image)
 {
-    Q_UNUSED(startTime);
-    Q_UNUSED(endTime);
-    Q_UNUSED(timeStep);
     NodePtr node = getContext()->getNode();
     RotoStrokeItem* isStroke = dynamic_cast<RotoStrokeItem*>(this);
     Bezier* isBezier = dynamic_cast<Bezier*>(this);
@@ -3632,10 +4392,17 @@ RotoDrawableItem::renderMaskInternal(const RectI & roi,
     assert(isStroke || isBezier);
     const bool isPaintStroke = isStroke || !isBezier || isBezier->isOpenBezier();
     if ( isPaintStroke && !usesNatron25Brush(*this, time) ) {
-        // the brush in floating point (#2398), without cairo
         std::vector<float> coverage( (std::size_t)roi.width() * roi.height(), 0.f );
-        RotoContextPrivate::renderStrokeCoverage(strokes, 0, this, doBuildUp, opacity, time, mipmapLevel, roi, &coverage);
-        convertCoverageToImage(coverage, image.get(), roi, shapeColor, 1., inverted, depth);
+        if (isBezier) {
+            // an open shape: its ribbon, as the reference host's open splines (#2330)
+            RotoContextPrivate::renderOpenSplineCoverage(isBezier, time, startTime, endTime, timeStep, mipmapLevel, roi, &coverage);
+            convertCoverageToImage(coverage, image.get(), roi, shapeColor, opacity, inverted, depth);
+        } else {
+            // the brush in floating point (#2398), without cairo
+            RotoContextPrivate::renderStrokeCoverage(strokes, 0, this, doBuildUp, opacity, time, mipmapLevel, roi, &coverage,
+                                                     visiblePortions);
+            convertCoverageToImage(coverage, image.get(), roi, shapeColor, 1., inverted, depth);
+        }
 
         return image;
     }
@@ -3668,7 +4435,8 @@ RotoDrawableItem::renderMaskInternal(const RectI & roi,
         for (std::size_t i = 0; i < dotPatterns.size(); ++i) {
             dotPatterns[i] = (cairo_pattern_t*)0;
         }
-        RotoContextPrivate::renderStroke(imgWrapper.ctx, dotPatterns, strokes, 0, this, doBuildUp, opacity, time, mipmapLevel);
+        RotoContextPrivate::renderStroke(imgWrapper.ctx, dotPatterns, strokes, 0, this, doBuildUp, opacity, time, mipmapLevel,
+                                         visiblePortions);
 
         for (std::size_t i = 0; i < dotPatterns.size(); ++i) {
             if (dotPatterns[i]) {
@@ -3762,11 +4530,14 @@ RotoContextPrivate::renderDot(cairo_t* cr,
                     cairo_pattern_add_color_stop_rgba(pattern, opacityStops[i].first, opacityStops[i].second, opacityStops[i].second, opacityStops[i].second, 1);
                 }
             }
-            //dotPatterns[pressureInt] = pattern;
         }
         cairo_translate(cr, center.x, center.y);
         cairo_set_source(cr, pattern);
         cairo_translate(cr, -center.x, -center.y);
+        if ( !dotPatterns || ( (*dotPatterns)[pressureInt] != pattern ) ) {
+            // made for this dot: cr holds it as its source until the next one
+            cairo_pattern_destroy(pattern);
+        }
     } else {
         if (doBuildUp) {
             cairo_set_source_rgba(cr, 1., 1., 1., opacity);
@@ -3774,16 +4545,8 @@ RotoContextPrivate::renderDot(cairo_t* cr,
             cairo_set_source_rgba(cr, opacity, opacity, opacity, 1.);
         }
     }
-#ifdef DEBUG
-    //Make sure the dot we are about to render falls inside the clip region, otherwise the bounds of the image are mis-calculated.
-    cairo_surface_t* target = cairo_get_target(cr);
-    int w = cairo_image_surface_get_width(target);
-    int h = cairo_image_surface_get_height(target);
-    double x1, y1;
-    cairo_surface_get_device_offset(target, &x1, &y1);
-    assert(std::floor(center.x - externalDotRadius) >= -x1 && std::floor(center.x + externalDotRadius) < -x1 + w &&
-           std::floor(center.y - externalDotRadius) >= -y1 && std::floor(center.y + externalDotRadius) < -y1 + h);
-#endif
+    // the dot may be partly or wholly outside the image: the mask of a shape whose box is unreasonable covers only the
+    // RoI (RotoDrawableItem::renderMaskFromStroke())
     cairo_arc(cr, center.x, center.y, externalDotRadius, 0, M_PI * 2);
     cairo_fill(cr);
 }
@@ -3840,11 +4603,13 @@ RotoContextPrivate::renderStroke(cairo_t* cr,
                                  bool doBuildup,
                                  double alpha,
                                  double time,
-                                 unsigned int mipmapLevel)
+                                 unsigned int mipmapLevel,
+                                 const std::vector<std::pair<double, double> >* visiblePortions)
 {
     if ( strokes.empty() ) {
         return distToNext;
     }
+    assert( !visiblePortions || visiblePortions->size() == strokes.size() );
 
     if ( !stroke || !stroke->isActivated(time) ) {
         return distToNext;
@@ -3883,11 +4648,24 @@ RotoContextPrivate::renderStroke(cairo_t* cr,
         brushSizePixel = std::max( 1., brushSizePixel / (1 << mipmapLevel) );
     }
     cairo_set_operator(cr, doBuildup ? CAIRO_OPERATOR_OVER : CAIRO_OPERATOR_LIGHTEN);
+    // the pixels of the image (the surface of cr, at the coordinates of the strokes)
+    RectI bounds;
+    {
+        double x1, y1, x2, y2;
+        cairo_clip_extents(cr, &x1, &y1, &x2, &y2);
+        bounds = RectI( (int)std::floor(x1), (int)std::floor(y1), (int)std::ceil(x2), (int)std::ceil(y2) );
+    }
 
 
-    for (std::list<std::list<std::pair<Point, double> > >::const_iterator strokeIt = strokes.begin(); strokeIt != strokes.end(); ++strokeIt) {
-        int firstPoint = (int)std::floor( (strokeIt->size() * writeOnStart) );
-        int endPoint = (int)std::ceil( (strokeIt->size() * writeOnEnd) );
+    std::size_t strokeIndex = 0;
+    for (std::list<std::list<std::pair<Point, double> > >::const_iterator strokeIt = strokes.begin(); strokeIt != strokes.end(); ++strokeIt, ++strokeIndex) {
+        const double strokeStart = visiblePortions ? (*visiblePortions)[strokeIndex].first : writeOnStart;
+        const double strokeEnd = visiblePortions ? (*visiblePortions)[strokeIndex].second : writeOnEnd;
+        if (strokeEnd <= strokeStart) {
+            continue; // nothing of it in the visible portion
+        }
+        int firstPoint = (int)std::floor( (strokeIt->size() * strokeStart) );
+        int endPoint = (int)std::ceil( (strokeIt->size() * strokeEnd) );
         assert( firstPoint >= 0 && firstPoint < (int)strokeIt->size() && endPoint > firstPoint && endPoint <= (int)strokeIt->size() );
 
 
@@ -3923,6 +4701,21 @@ RotoContextPrivate::renderStroke(cairo_t* cr,
             //Spacing at 0 we do not render the stroke
 
             double dist = std::sqrt( (next->first.x - it->first.x) * (next->first.x - it->first.x) +  (next->first.y - it->first.y) * (next->first.y - it->first.y) );
+
+            // A long segment outside the image (e.g. the chord of a part of the stroke near the line at infinity of a
+            // perspective extra matrix) may hold billions of dots, which draw nothing: they are skipped at once, at the
+            // spacing of the mean pressure of the segment (the spacing changes along it only if the pressure changes the
+            // size). The segments of an ordinary stroke, sampled a few pixels apart, have fewer dots, which are drawn
+            // one by one as they always were.
+            {
+                double internalDotRadius, externalDotRadius, spacing;
+                std::vector<std::pair<double, double> > opacityStops;
+                getRenderDotParams(alpha, brushSizePixel, brushHardness, brushSpacing, (it->second + next->second) / 2., pressureAffectsOpacity,
+                                   pressureAffectsSize, pressureAffectsHardness, &internalDotRadius, &externalDotRadius, &spacing, &opacityStops);
+                // a dot draws within its external radius, at most that of the largest pressure, which is at an end
+                const double margin = std::max( brushSizePixel * std::max( 1., std::max(it->second, next->second) ), 1. ) / 2. + 3.;
+                distToNext += RotoContext::strokeDabsToSkip(it->first, next->first, dist, distToNext, spacing, margin, bounds) * spacing;
+            }
 
             // while the next point can be drawn on this segment, draw a point and advance
             while (distToNext <= dist) {
@@ -4046,17 +4839,40 @@ private:
 } // anonymous namespace
 
 double
-RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Point, double> > >& strokes,
-                                         double distToNext,
-                                         const RotoDrawableItem* stroke,
-                                         bool doBuildup,
-                                         double alpha,
-                                         double time,
-                                         unsigned int mipmapLevel,
-                                         const RectI& bounds,
-                                         std::vector<float>* coverage)
+RotoContext::strokeDabsToSkip(const Point& p,
+                              const Point& q,
+                              double dist,
+                              double distToNext,
+                              double spacing,
+                              double margin,
+                              const RectI& bounds)
 {
-    assert( coverage->size() == (std::size_t)bounds.width() * bounds.height() );
+    // the number of dabs on a segment from which they are skipped at once if the segment is outside the image: the
+    // dabs of the segments of an ordinary stroke, sampled a few pixels apart, are fewer, and are drawn one by one as
+    // they always were, so that their positions don't change
+    const double kManyDabs = 1024.;
+
+    if ( !(spacing > 0.) || (distToNext > dist) || ( (dist - distToNext) / spacing <= kManyDabs ) ) {
+        return 0.;
+    }
+    // whether the segment is farther than margin from bounds (all on one side of it)
+    const bool outside = std::max(p.x, q.x) < bounds.x1 - margin || std::min(p.x, q.x) > bounds.x2 + margin ||
+                         std::max(p.y, q.y) < bounds.y1 - margin || std::min(p.y, q.y) > bounds.y2 + margin;
+
+    return outside ? std::floor( (dist - distToNext) / spacing ) + 1. : 0.;
+}
+
+double
+RotoContext::walkStrokeDabs(const std::list<std::list<std::pair<Point, double> > >& strokes,
+                            double distToNext,
+                            const RotoDrawableItem* stroke,
+                            double time,
+                            unsigned int mipmapLevel,
+                            const RectI& bounds,
+                            const std::vector<std::pair<double, double> >* visiblePortions,
+                            const std::function<void(const Point& center, double pressure)>& dab)
+{
+    assert( !visiblePortions || visiblePortions->size() == strokes.size() );
     if ( strokes.empty() || !stroke || !stroke->isActivated(time) ) {
         return distToNext;
     }
@@ -4065,37 +4881,29 @@ RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Poi
         return distToNext;
     }
     brushSpacing = std::max(brushSpacing, 0.05);
-    const double brushHardness = stroke->getBrushHardnessKnob()->getValueAtTime(time);
     KnobDoublePtr visiblePortionKnob = stroke->getBrushVisiblePortionKnob();
     const double writeOnStart = visiblePortionKnob->getValueAtTime(time, 0);
     const double writeOnEnd = visiblePortionKnob->getValueAtTime(time, 1);
     if ( (writeOnEnd - writeOnStart) <= 0. ) {
         return distToNext;
     }
-    const bool pressureAffectsOpacity = stroke->getPressureOpacityKnob()->getValueAtTime(time);
-    const bool pressureAffectsSize = stroke->getPressureSizeKnob()->getValueAtTime(time);
-    const bool pressureAffectsHardness = stroke->getPressureHardnessKnob()->getValueAtTime(time);
     double brushSizePixel = stroke->getBrushSizeKnob()->getValueAtTime(time);
     if (mipmapLevel != 0) {
         brushSizePixel = std::max( 1., brushSizePixel / (1 << mipmapLevel) );
     }
     // the dabs are spaced by the size of the brush, whatever the pressure (#2421)
     const double spacing = brushSizePixel * brushSpacing;
-    BrushDab dab;
-    const auto drawDab = [&](const Point& center, double pressure) {
-        pressure = std::max( 0., std::min(pressure, 1.) ); // sometimes, Qt gives a pressure level > 1
-        const double size = pressureAffectsSize ? brushSizePixel * pressure : brushSizePixel;
-        dab.setShape(size / 2., pressureAffectsHardness ? brushHardness * pressure : brushHardness);
-        dab.draw(center, pressureAffectsOpacity ? alpha * pressure : alpha, doBuildup, bounds, coverage);
-    };
 
-    for (std::list<std::list<std::pair<Point, double> > >::const_iterator strokeIt = strokes.begin(); strokeIt != strokes.end(); ++strokeIt) {
+    std::size_t strokeIndex = 0;
+    for (std::list<std::list<std::pair<Point, double> > >::const_iterator strokeIt = strokes.begin(); strokeIt != strokes.end(); ++strokeIt, ++strokeIndex) {
         const std::list<std::pair<Point, double> >& points = *strokeIt;
+        const double strokeStart = visiblePortions ? (*visiblePortions)[strokeIndex].first : writeOnStart;
+        const double strokeEnd = visiblePortions ? (*visiblePortions)[strokeIndex].second : writeOnEnd;
         if ( points.empty() ) {
             continue;
         }
         if (points.size() == 1) {
-            drawDab(points.front().first, points.front().second);
+            dab(points.front().first, points.front().second);
             continue;
         }
         // The visible portion (#2422), as the reference host draws it: the dabs are where they are on the whole stroke,
@@ -4107,14 +4915,19 @@ RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Poi
         for (++next; next != points.end(); ++it, ++next) {
             length += std::hypot(next->first.x - it->first.x, next->first.y - it->first.y);
         }
-        const double visibleStart = (writeOnStart > 0.) ? writeOnStart * length - spacing + kStrokeDabTolerance : -std::numeric_limits<double>::infinity();
-        const double visibleEnd = (writeOnEnd < 1.) ? writeOnEnd * length - kStrokeDabTolerance : std::numeric_limits<double>::infinity();
+        const double visibleStart = (writeOnStart > 0.) ? strokeStart * length - spacing + kStrokeDabTolerance : -std::numeric_limits<double>::infinity();
+        const double visibleEnd = (writeOnEnd < 1.) ? strokeEnd * length - kStrokeDabTolerance : std::numeric_limits<double>::infinity();
         double s = 0.; // the length of the stroke up to it
         it = points.begin();
         next = it;
         for (++next; next != points.end(); ++it, ++next) {
             const double dist = std::hypot(next->first.x - it->first.x, next->first.y - it->first.y);
-            // while the next dab is on this segment, draw it and advance
+            // A long segment outside bounds (e.g. the chord of a part of the stroke near the line at infinity of a
+            // perspective extra matrix) may hold billions of dabs, which draw nothing: they are skipped at once. A dab
+            // of radius r draws at most r + 2.5 pixels from its centre (BrushDab::draw()).
+            distToNext += RotoContext::strokeDabsToSkip(it->first, next->first, dist + kStrokeDabTolerance, distToNext, spacing,
+                                                        brushSizePixel / 2. + 3., bounds) * spacing;
+            // while the next dab is on this segment (its end included, #2419), draw it and advance
             while (distToNext <= dist + kStrokeDabTolerance) {
                 const double a = (dist == 0.) ? 0. : std::min(distToNext / dist, 1.);
                 const double dabS = s + distToNext;
@@ -4122,7 +4935,7 @@ RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Poi
                     Point center;
                     center.x = it->first.x * (1. - a) + next->first.x * a;
                     center.y = it->first.y * (1. - a) + next->first.y * a;
-                    drawDab(center, it->second * (1. - a) + next->second * a);
+                    dab(center, it->second * (1. - a) + next->second * a);
                 }
                 distToNext += spacing;
             }
@@ -4133,7 +4946,332 @@ RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Poi
     }
 
     return distToNext;
+} // RotoContext::walkStrokeDabs
+
+double
+RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Point, double> > >& strokes,
+                                         double distToNext,
+                                         const RotoDrawableItem* stroke,
+                                         bool doBuildup,
+                                         double alpha,
+                                         double time,
+                                         unsigned int mipmapLevel,
+                                         const RectI& bounds,
+                                         std::vector<float>* coverage,
+                                         const std::vector<std::pair<double, double> >* visiblePortions)
+{
+    assert( coverage->size() == (std::size_t)bounds.width() * bounds.height() );
+    if ( strokes.empty() || !stroke || !stroke->isActivated(time) ) {
+        return distToNext;
+    }
+    const double brushHardness = stroke->getBrushHardnessKnob()->getValueAtTime(time);
+    const bool pressureAffectsOpacity = stroke->getPressureOpacityKnob()->getValueAtTime(time);
+    const bool pressureAffectsSize = stroke->getPressureSizeKnob()->getValueAtTime(time);
+    const bool pressureAffectsHardness = stroke->getPressureHardnessKnob()->getValueAtTime(time);
+    double brushSizePixel = stroke->getBrushSizeKnob()->getValueAtTime(time);
+    if (mipmapLevel != 0) {
+        brushSizePixel = std::max( 1., brushSizePixel / (1 << mipmapLevel) );
+    }
+    BrushDab dab;
+    const auto drawDab = [&](const Point& center, double pressure) {
+        pressure = std::max( 0., std::min(pressure, 1.) ); // sometimes, Qt gives a pressure level > 1
+        const double size = pressureAffectsSize ? brushSizePixel * pressure : brushSizePixel;
+        dab.setShape(size / 2., pressureAffectsHardness ? brushHardness * pressure : brushHardness);
+        dab.draw(center, pressureAffectsOpacity ? alpha * pressure : alpha, doBuildup, bounds, coverage);
+    };
+
+    return RotoContext::walkStrokeDabs(strokes, distToNext, stroke, time, mipmapLevel, bounds, visiblePortions, drawDab);
 } // RotoContextPrivate::renderStrokeCoverage
+
+namespace {
+// A point of the curve of an open shape, in the pixels of the mipmap level, with the width and the feather of its
+// ribbon there (#2330)
+struct OpenSplineSample
+{
+    double x, y;
+    double width; // from the curve to the edge
+    double feather; // beyond the edge
+};
+
+// The curve of the open shape bezier at time as a polyline, with the width and the feather of its ribbon at each
+// point, in the pixels of the mipmap level: the shape's Width times the width of each control point, and the feather of
+// each control point, interpolated along each segment by its parameter (as in the reference host); only the part
+// between the start and the end of its Visible portion, by length along the curve (as for paint strokes), which a
+// write-on animates; cut where the curve sampled without a window is cut, so that the cut doesn't move from a tile to
+// the next. region is the sampling window of the render (samplingWindow())
+void
+sampleOpenSpline(const Bezier& bezier,
+                 double time,
+                 unsigned int mipmapLevel,
+                 const RectI& region,
+                 std::vector<OpenSplineSample>* samples)
+{
+    samples->clear();
+    std::vector<std::pair<double, double> > points; // the width multiplier and the feather of each control point
+    bezier.getOpenSplinePoints(&points);
+    if ( points.empty() ) {
+        return;
+    }
+    const double scale = (mipmapLevel != 0) ? 1. / (1 << mipmapLevel) : 1.;
+    const double width = bezier.getOpenSplineWidthKnob()->getValueAtTime(time) * scale;
+    // The segments far from region (e.g. near the line at infinity of a perspective extra matrix) are sampled only where
+    // they may draw in it (Bezier::sampleSegmentInWindow(), #1954): region expanded by the widest ribbon and its feather,
+    // the pixel of antialiasing and the margin of the brush (renderMaskFromStroke()). The segments near it are sampled
+    // as without a window.
+    double pad = 0.;
+    for (const std::pair<double, double>& p : points) {
+        pad = std::max(pad, width * p.first + scale * p.second);
+    }
+    pad += 1.5 + 4.;
+    const RectD window(region.x1 - pad, region.y1 - pad, region.x2 + pad, region.y2 + pad);
+    std::list<std::list<ParametricPoint> > segments;
+    bezier.evaluateAtTime_DeCasteljau_autoNbPoints(false, time, mipmapLevel, &segments, 0, &window);
+    std::size_t k = 0; // the segment, from control point k to k + 1
+    for (std::list<std::list<ParametricPoint> >::const_iterator it = segments.begin(); it != segments.end(); ++it, ++k) {
+        const std::pair<double, double>& a = points[std::min(k, points.size() - 1)];
+        const std::pair<double, double>& b = points[std::min(k + 1, points.size() - 1)];
+        for (std::list<ParametricPoint>::const_iterator it2 = it->begin(); it2 != it->end(); ++it2) {
+            const double t = it2->t;
+            const OpenSplineSample sample = {
+                it2->x, it2->y, width * ( (1. - t) * a.first + t * b.first ), scale * ( (1. - t) * a.second + t * b.second )
+            };
+            samples->push_back(sample);
+        }
+    }
+
+    // the visible portion
+    KnobDoublePtr visiblePortion = bezier.getBrushVisiblePortionKnob();
+    double start = visiblePortion->getValueAtTime(time, 0);
+    double end = visiblePortion->getValueAtTime(time, 1);
+    if ( (start <= 0.) && (end >= 1.) ) {
+        return;
+    }
+    if ( (end <= start) || (samples->size() < 2) ) {
+        samples->clear();
+
+        return;
+    }
+    if ( !bezier.isNearWindow(time, mipmapLevel, window) ) {
+        // cut where the curve sampled without the window is cut, whatever the window
+        std::list<std::list<ParametricPoint> > freeSegments;
+        bezier.evaluateAtTime_DeCasteljau_autoNbPoints(false, time, mipmapLevel, &freeSegments, 0, NULL);
+        std::vector<Point> freePoints, windowPoints;
+        std::vector<double> freeKeys, windowKeys;
+        keyedSamples(freeSegments, &freePoints, &freeKeys);
+        keyedSamples(segments, &windowPoints, &windowKeys);
+        const std::pair<double, double> portion = Bezier::visiblePortionInWindow(freePoints, freeKeys, windowPoints, windowKeys, start, end, false);
+        start = portion.first;
+        end = portion.second;
+        if (end <= start) {
+            samples->clear();
+
+            return;
+        }
+    }
+    std::vector<double> along(samples->size(), 0.); // the length of the curve up to each sample
+    for (std::size_t i = 1; i < samples->size(); ++i) {
+        const OpenSplineSample& p = (*samples)[i - 1];
+        const OpenSplineSample& q = (*samples)[i];
+        along[i] = along[i - 1] + std::hypot(q.x - p.x, q.y - p.y);
+    }
+    const double length = along.back();
+    const double from = std::max(start, 0.) * length;
+    const double to = std::min(end, 1.) * length;
+    // the sample at the length l along the curve, between samples i - 1 and i
+    const auto at = [&](std::size_t i, double l) {
+        const OpenSplineSample& p = (*samples)[i - 1];
+        const OpenSplineSample& q = (*samples)[i];
+        const double u = (along[i] > along[i - 1]) ? (l - along[i - 1]) / (along[i] - along[i - 1]) : 0.;
+        const OpenSplineSample r = {
+            p.x + u * (q.x - p.x), p.y + u * (q.y - p.y), p.width + u * (q.width - p.width), p.feather + u * (q.feather - p.feather)
+        };
+
+        return r;
+    };
+    std::vector<OpenSplineSample> visible;
+    for (std::size_t i = 1; i < samples->size(); ++i) {
+        if ( (along[i] < from) || (along[i - 1] > to) ) {
+            continue;
+        }
+        if ( visible.empty() ) {
+            visible.push_back( at(i, from) );
+        }
+        if (along[i] < to) {
+            visible.push_back( (*samples)[i] );
+        } else {
+            visible.push_back( at(i, to) );
+            break;
+        }
+    }
+    samples->swap(visible);
+} // sampleOpenSpline
+
+// The alpha of the ribbon at the distance d from the curve, where its width is w and its feather f: 1 up to the edge,
+// antialiased over a pixel, then the feather, linear from 1 at the edge to 0 at f beyond it
+inline double
+openSplineValue(double d,
+                double w,
+                double f)
+{
+    const double core = std::min(std::max(w + 0.5 - d, 0.), 1.);
+
+    return (f > 0.) ? std::max( core, std::min(std::max( (w + f - d) / f, 0. ), 1.) ) : core;
+}
+
+// Draws the ribbon of the polyline samples into values (the bounds.width() x bounds.height() pixels of bounds, from the
+// bottom row), as the reference host draws an open spline (measured with it, 17.1v3): along each piece of the polyline,
+// the pixels whose centre projects onto it get the value at their distance from it, with the width and the feather
+// interpolated along the piece; at a corner, the gap outside both pieces is filled around the corner; a rounded end is
+// a half disc around the end point, a square end cuts the ribbon at the end point, perpendicular to the curve, with a
+// pixel of antialiasing. Where the pieces overlap, the larger value is kept.
+void
+drawOpenSpline(const std::vector<OpenSplineSample>& samples,
+               bool squareStart,
+               bool squareEnd,
+               const RectI& bounds,
+               std::vector<float>* values)
+{
+    struct Piece
+    {
+        double ax, ay, aw, af, bw, bf; // the start, the width and feather at the start and at the end
+        double tx, ty, length; // the unit direction and the length
+    };
+    std::vector<Piece> pieces;
+    for (std::size_t i = 0; i + 1 < samples.size(); ++i) {
+        const OpenSplineSample& a = samples[i];
+        const OpenSplineSample& b = samples[i + 1];
+        const double length = std::hypot(b.x - a.x, b.y - a.y);
+        if (length > 0.) {
+            const Piece piece = { a.x, a.y, a.width, a.feather, b.width, b.feather, (b.x - a.x) / length, (b.y - a.y) / length, length };
+            pieces.push_back(piece);
+        }
+    }
+    if ( pieces.empty() ) {
+        return;
+    }
+    const int width = bounds.width();
+    // calls f(x, y, value) for the pixels of bounds whose centre (x, y) is in the box x1 y1 x2 y2, which may reach
+    // beyond the range of int on either side (a piece near the line at infinity of a perspective extra matrix): each
+    // coordinate is clamped to the range of bounds before the conversion (a NaN to its low end, an empty range)
+    const auto clampTo = [](double v, int lo, int hi) {
+        return (int)std::min( (double)hi, std::max( (double)lo, v ) );
+    };
+    const auto forPixels = [&](double x1, double y1, double x2, double y2, auto&& f) {
+        const int px1 = clampTo(std::floor(x1), bounds.x1, bounds.x2);
+        const int py1 = clampTo(std::floor(y1), bounds.y1, bounds.y2);
+        const int px2 = clampTo(std::ceil(x2) + 1., bounds.x1, bounds.x2);
+        const int py2 = clampTo(std::ceil(y2) + 1., bounds.y1, bounds.y2);
+        for (int y = py1; y < py2; ++y) {
+            for (int x = px1; x < px2; ++x) {
+                f( x + 0.5, y + 0.5, (*values)[(std::size_t)(y - bounds.y1) * width + (x - bounds.x1)] );
+            }
+        }
+    };
+    // the position of the projection of (x, y) along piece p: 0 at its start, 1 at its end
+    const auto along = [](const Piece& p, double x, double y) {
+        return ( (x - p.ax) * p.tx + (y - p.ay) * p.ty ) / p.length;
+    };
+    const std::size_t last = pieces.size() - 1;
+
+    // the pieces
+    for (std::size_t k = 0; k < pieces.size(); ++k) {
+        const Piece& p = pieces[k];
+        const double pad = std::max(p.aw, p.bw) + std::max(p.af, p.bf) + 1.5;
+        const double bx = p.ax + p.tx * p.length;
+        const double by = p.ay + p.ty * p.length;
+        // a square end goes half a pixel past the end point, where it is antialiased (below)
+        const double lo = ( (k == 0) && squareStart ) ? -0.5 / p.length : 0.;
+        const double hi = ( (k == last) && squareEnd ) ? 1. + 0.5 / p.length : 1.;
+        forPixels(std::min(p.ax, bx) - pad, std::min(p.ay, by) - pad, std::max(p.ax, bx) + pad, std::max(p.ay, by) + pad,
+                  [&](double x, double y, float& v) {
+            const double u = along(p, x, y);
+            if ( (u < lo) || (u > hi) ) {
+                return;
+            }
+            const double d = std::abs( -(x - p.ax) * p.ty + (y - p.ay) * p.tx );
+            const double uc = std::min(std::max(u, 0.), 1.);
+            v = (float)std::max( (double)v, openSplineValue( d, p.aw + uc * (p.bw - p.aw), p.af + uc * (p.bf - p.af) ) );
+        });
+    }
+    // the corners, the rounded ends
+    const auto disc = [&](double cx, double cy, double w, double f, auto&& where) {
+        const double pad = w + f + 1.5;
+        forPixels(cx - pad, cy - pad, cx + pad, cy + pad, [&](double x, double y, float& v) {
+            if ( where(x, y) ) {
+                v = (float)std::max( (double)v, openSplineValue(std::hypot(x - cx, y - cy), w, f) );
+            }
+        });
+    };
+    for (std::size_t k = 1; k < pieces.size(); ++k) {
+        const Piece& prev = pieces[k - 1];
+        const Piece& next = pieces[k];
+        disc(next.ax, next.ay, next.aw, next.af, [&](double x, double y) {
+            return (along(prev, x, y) > 1.) && (along(next, x, y) < 0.);
+        });
+    }
+    const Piece& first = pieces.front();
+    const Piece& end = pieces.back();
+    const double ex = end.ax + end.tx * end.length;
+    const double ey = end.ay + end.ty * end.length;
+    if (!squareStart) {
+        disc(first.ax, first.ay, first.aw, first.af, [&](double x, double y) {
+            return along(first, x, y) < 0.;
+        });
+    }
+    if (!squareEnd) {
+        disc(ex, ey, end.bw, end.bf, [&](double x, double y) {
+            return along(end, x, y) > 1.;
+        });
+    }
+    // the square ends: the cut through the end point, antialiased over a pixel
+    const auto cut = [&](double cx, double cy, double w, double f, double tx, double ty) {
+        const double radius = w + f + 1.5;
+        forPixels(cx - radius, cy - radius, cx + radius, cy + radius, [&](double x, double y, float& v) {
+            if (std::hypot(x - cx, y - cy) <= radius) {
+                v = (float)( v * std::min(std::max( (x - cx) * tx + (y - cy) * ty + 0.5, 0. ), 1.) );
+            }
+        });
+    };
+    if (squareStart) {
+        cut(first.ax, first.ay, first.aw, first.af, first.tx, first.ty);
+    }
+    if (squareEnd) {
+        cut(ex, ey, end.bw, end.bf, -end.tx, -end.ty);
+    }
+} // drawOpenSpline
+} // anonymous namespace
+
+void
+RotoContextPrivate::renderOpenSplineCoverage(const Bezier* bezier,
+                                             double time,
+                                             double startTime,
+                                             double endTime,
+                                             double mbFrameStep,
+                                             unsigned int mipmapLevel,
+                                             const RectI& roi,
+                                             std::vector<float>* coverage)
+{
+    assert( coverage->size() == (std::size_t)roi.width() * roi.height() );
+    if ( !bezier->isActivated(time) || (bezier->getControlPointsCount() <= 1) ) {
+        return;
+    }
+    std::vector<float> values( coverage->size() );
+    std::vector<OpenSplineSample> samples;
+    for (double t = startTime; t <= endTime; t += mbFrameStep) {
+        if ( !bezier->hasFiniteImageAtTime(false, t) ) {
+            continue;
+        }
+        sampleOpenSpline(*bezier, t, mipmapLevel, samplingWindow(*bezier, mipmapLevel, roi), &samples);
+        std::fill(values.begin(), values.end(), 0.f);
+        drawOpenSpline(samples, bezier->getOpenSplineStartTypeKnob()->getValueAtTime(t) == (int)eRotoOpenSplineEndTypeSquare,
+                       bezier->getOpenSplineEndTypeKnob()->getValueAtTime(t) == (int)eRotoOpenSplineEndTypeSquare, roi, &values);
+        // over the previous times (motion blur)
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            float& c = (*coverage)[i];
+            c = c + values[i] * (1.f - c);
+        }
+    }
+} // RotoContextPrivate::renderOpenSplineCoverage
 
 bool
 RotoContext::allocateAndRenderSingleDotStroke(int brushSizePixel,
@@ -4204,6 +5342,11 @@ struct SampledFeather
     // segment, feather moves each point
     std::vector<Point> featherPolygon;
     double featherOffset = 0.;
+    // twice the signed area of the shape (its orientation), and whether some segments are sampled only where they
+    // are near the render window (Bezier::evaluateShapeAndFeatherInWindow()): the polygon of the samples then leaves
+    // out parts of the shape far from the window, and is not fit for the area
+    double orientation = 0.;
+    bool sampledInWindow = false;
 };
 
 std::vector<Point>
@@ -4251,13 +5394,53 @@ isInsidePolygon(const Point& p,
     return winding != 0;
 }
 
+#ifdef ROTO_BEZIER_EVAL_ITERATIVE
+// The largest distance between a curve and the polygon of its points sampled at a uniform step of t (that of
+// Bezier::evaluateAtTime_DeCasteljau(), where each segment starts at t = 0), estimated from the second differences:
+// the distance of a chord to the curve is |B''| h^2 / 8, and the second difference of the points around it is
+// B'' h^2. The second difference at a point that starts a segment (a corner) is not a curvature.
+double
+largestChordDeviation(const std::list<ParametricPoint>& polygon)
+{
+    double deviation = 0.;
+
+    if (polygon.size() < 3) {
+        return deviation;
+    }
+    std::list<ParametricPoint>::const_iterator prev = std::prev( polygon.end() ); // closed: the last point
+    for (std::list<ParametricPoint>::const_iterator cur = polygon.begin(); cur != polygon.end(); ++cur) {
+        std::list<ParametricPoint>::const_iterator next = std::next(cur);
+        if ( next == polygon.end() ) {
+            next = polygon.begin();
+        }
+        if (cur->t != 0.) {
+            deviation = std::max( deviation, std::hypot(prev->x - 2. * cur->x + next->x, prev->y - 2. * cur->y + next->y) / 8. );
+        }
+        prev = cur;
+    }
+
+    return deviation;
+}
+
+#endif
+
 // Empty if there is nothing to render, e.g. if the shape crosses the line at infinity of a perspective transform (see
 // Bezier::hasFiniteImageAtTime()), which may have changed since renderBezier() checked it.
+// window: if not null, the render window, in pixels at mipmapLevel: the segments far from it are sampled only where
+// they may draw in it (Bezier::evaluateShapeAndFeatherInWindow()).
+// With closeToTheCurves, the curves are sampled densely enough for both polygons to be within cairo's flattening
+// tolerance (0.1 px) of them, so that the polygon of the shape agrees with cairo's fill of the curves: 50 points per
+// segment are enough for a shape of a few hundred pixels, but not for a larger or more curved one (about 1.5 px on the
+// arch of RotoRenderTest.LargeCurvedEdgeHasNoHoleAndNoStrayPixel, 2 px on a quarter circle of radius 16 000 px). When
+// the segments are sampled in the window, they already follow their curves at one point per pixel there, and the
+// fill is the polygon of the samples, not the curves.
 SampledFeather
 sampleFeather(const Bezier& bezier,
               double time,
               unsigned int mipmapLevel,
-              double featherDist)
+              double featherDist,
+              const RectI* window = nullptr,
+              bool closeToTheCurves = false)
 {
     /*
      * We descretize the feather control points to obtain a polygon so that the feather distance will be of the same thickness around all the shape.
@@ -4266,26 +5449,64 @@ sampleFeather(const Bezier& bezier,
      */
     std::list<ParametricPoint> featherPolygon;
     std::list<ParametricPoint> bezierPolygon;
-    RectD featherPolyBBox;
-
-    featherPolyBBox.setupInfinity();
-
-    bezier.evaluateFeatherPointsAtTime_DeCasteljau(false, time, mipmapLevel,
-#ifdef ROTO_BEZIER_EVAL_ITERATIVE
-                                                   50,
-#else
-                                                   1,
-#endif
-                                                   true, &featherPolygon, &featherPolyBBox);
-    bezier.evaluateAtTime_DeCasteljau(false, time, mipmapLevel,
-#ifdef ROTO_BEZIER_EVAL_ITERATIVE
-                                      50,
-#else
-                                      1,
-#endif
-                                      &bezierPolygon, NULL);
-
     SampledFeather sampled;
+
+#ifdef ROTO_BEZIER_EVAL_ITERATIVE
+    int pointsPerSegment = 50;
+#else
+    const double errorScale = 1.;
+    (void)closeToTheCurves; // the recursive sampling has its own tolerance
+#endif
+    double exactDoubleArea = 0.;
+    const auto evaluate = [&]() {
+        featherPolygon.clear();
+        bezierPolygon.clear();
+        if (window) {
+            // the window, expanded by the feather distance and a margin for the antialiasing and the corner triangles
+            const double margin = std::abs(featherDist) + 2.;
+            const RectD expanded(window->x1 - margin, window->y1 - margin, window->x2 + margin, window->y2 + margin);
+            sampled.sampledInWindow = !bezier.evaluateShapeAndFeatherInWindow(time, mipmapLevel,
+#ifdef ROTO_BEZIER_EVAL_ITERATIVE
+                                                                              pointsPerSegment,
+#else
+                                                                              1,
+#endif
+                                                                              expanded, &bezierPolygon, &featherPolygon, &exactDoubleArea);
+        } else {
+            RectD featherPolyBBox;
+
+            featherPolyBBox.setupInfinity();
+            bezier.evaluateFeatherPointsAtTime_DeCasteljau(false, time, mipmapLevel,
+#ifdef ROTO_BEZIER_EVAL_ITERATIVE
+                                                           pointsPerSegment,
+#else
+                                                           errorScale,
+#endif
+                                                           true, &featherPolygon, &featherPolyBBox);
+            bezier.evaluateAtTime_DeCasteljau(false, time, mipmapLevel,
+#ifdef ROTO_BEZIER_EVAL_ITERATIVE
+                                              pointsPerSegment,
+#else
+                                              errorScale,
+#endif
+                                              &bezierPolygon, NULL);
+        }
+    };
+
+    evaluate();
+#ifdef ROTO_BEZIER_EVAL_ITERATIVE
+    if (closeToTheCurves && !sampled.sampledInWindow) {
+        const double kTolerance = 0.1; // cairo's default tolerance, in pixels
+        const double kMaxPointsPerSegment = 10000.; // 0.1 px on a quarter circle of radius 3*10^7 px
+        const double deviation = std::max( largestChordDeviation(bezierPolygon), largestChordDeviation(featherPolygon) );
+        if (deviation > kTolerance) {
+            // the deviation goes as the square of the step
+            pointsPerSegment = (int)std::min( std::ceil( (pointsPerSegment - 1) * std::sqrt(deviation / kTolerance) ) + 1., kMaxPointsPerSegment );
+            evaluate();
+        }
+    }
+#endif
+
     // both have the same number of points per segment, or are empty
     assert( featherPolygon.empty() || bezierPolygon.empty() || featherPolygon.size() == bezierPolygon.size() );
     if ( (featherPolygon.size() < 2) || ( featherPolygon.size() != bezierPolygon.size() ) ) {
@@ -4323,7 +5544,8 @@ sampleFeather(const Bezier& bezier,
     // shape, for its orientation as a whole), and inside the shape. Both are needed: on a lobe of a self-intersecting
     // shape that turns the other way, the normal points inward; and a long outward feather may end inside another
     // part of the shape.
-    const double orientation = signedDoubleArea(sampled.shape);
+    sampled.orientation = sampled.sampledInWindow ? exactDoubleArea : signedDoubleArea(sampled.shape);
+    const double orientation = sampled.orientation;
     sampled.inward.reserve(n);
     for (std::size_t i = 0; i < n; ++i) {
         const Point& prev = sampled.shape[(i + n - 1) % n];
@@ -4545,6 +5767,10 @@ drawRampTriangle(const Point& p0,
     const double xMax = std::min( std::ceil(std::max( p0.x, std::max(p1.x, p2.x) ) - 0.5), (double)bounds.x2 - 1. );
     const double yMin = std::max( std::floor(std::min( p0.y, std::min(p1.y, p2.y) ) - 0.5), (double)bounds.y1 );
     const double yMax = std::min( std::ceil(std::max( p0.y, std::max(p1.y, p2.y) ) - 0.5), (double)bounds.y2 - 1. );
+    if ( !(xMin <= xMax) || !(yMin <= yMax) ) {
+        // the triangle doesn't meet bounds: its range, which may be beyond the range of int, isn't converted
+        return;
+    }
     const unsigned char side = inward ? 1 : 0;
     // a pixel centre on a side of the triangle is in it: neighbouring triangles may both draw it
     const double epsilon = -1e-9;
@@ -4592,7 +5818,7 @@ drawFeatherRamp(const SampledFeather& sampled,
     if ( (n < 2) || (feather.size() != n) ) {
         return;
     }
-    const double orientation = signedDoubleArea(shape);
+    const double orientation = sampled.orientation;
     std::vector<Segment> segments;
     segments.reserve(n);
     for (std::size_t a = 0; a < n; ++a) {
@@ -4652,6 +5878,58 @@ setPolygonPath(cairo_t* cr,
     }
     cairo_close_path(cr);
 }
+// The closed polygon clipped to box (Sutherland-Hodgman, one side of box at a time). The winding number of every
+// point inside box is unchanged, so the fill there is too, even for a polygon that is not convex or crosses itself:
+// clipping by a half-plane replaces the parts outside it by pieces of its boundary line.
+std::vector<Point>
+clipPolygonToBox(const std::vector<Point>& polygon,
+                 const RectD& box)
+{
+    std::vector<Point> clipped = polygon;
+
+    for (int side = 0; side < 4; ++side) {
+        // the signed distance of p to the side, positive inside
+        const auto inside = [&](const Point & p) {
+            switch (side) {
+            case 0: return p.x - box.x1;
+            case 1: return box.x2 - p.x;
+            case 2: return p.y - box.y1;
+            default: return box.y2 - p.y;
+            }
+        };
+        const std::vector<Point> input = clipped;
+        clipped.clear();
+        for (std::size_t i = 0, n = input.size(); i < n; ++i) {
+            const Point& p = input[i];
+            const Point& q = input[(i + 1) % n];
+            const double dp = inside(p);
+            const double dq = inside(q);
+            if (dp >= 0.) {
+                clipped.push_back(p);
+            }
+            if ( (dp >= 0.) != (dq >= 0.) ) {
+                // where the edge crosses the side, computed from the inner end, so that it is on the side
+                const Point& in = (dp >= 0.) ? p : q;
+                const Point& out = (dp >= 0.) ? q : p;
+                const double din = (dp >= 0.) ? dp : dq;
+                const double dout = (dp >= 0.) ? dq : dp;
+                const double a = din / (din - dout);
+                Point c;
+                c.x = in.x + a * (out.x - in.x);
+                c.y = in.y + a * (out.y - in.y);
+                if (side < 2) {
+                    c.x = (side == 0) ? box.x1 : box.x2;
+                } else {
+                    c.y = (side == 2) ? box.y1 : box.y2;
+                }
+                clipped.push_back(c);
+            }
+        }
+    }
+
+    return clipped;
+}
+
 // The contour of the opaque part of the shape: the shape, with its inward points moved to the feather
 std::vector<Point>
 opaqueContour(const SampledFeather& sampled)
@@ -4796,15 +6074,52 @@ RotoContextPrivate::renderBezierCoverage(cairo_t* cr,
         Transform::Matrix3x3 transform;
         bezier->getTransformAtTime(t, &transform);
 
-        // the fill of the shape, without antialiasing: a pixel is in it if its centre is (for the feather)
+        // the shape and its feather, sampled where they may draw in roi, densely enough to follow the curves
+        const SampledFeather feather = sampleFeather(*bezier, t, mipmapLevel, featherDist, &roi, true);
+        // the antialiased fill: the curves of the shape, or, if some of its segments are far from roi (e.g. near the
+        // line at infinity of a perspective extra matrix), beyond the range of cairo's coordinates, the polygon of its
+        // samples clipped to a box around roi, where it is the same
+        BezierCPs cps = bezier->getControlPoints_mt_safe();
+        std::vector<Point> fillPolygon;
+        if (feather.sampledInWindow) {
+            const double margin = Bezier::kSamplingSafeMargin;
+            fillPolygon = clipPolygonToBox( feather.shape, RectD(roi.x1 - margin, roi.y1 - margin, roi.x2 + margin, roi.y2 + margin) );
+        }
+        const auto fillShape = [&]() {
+            if (feather.sampledInWindow) {
+                if ( !fillPolygon.empty() ) {
+                    cairo_set_source_rgba(cr, 1, 1, 1, 1);
+                    setPolygonPath(cr, fillPolygon);
+                    cairo_fill(cr);
+                }
+            } else {
+                renderInternalShape(t, mipmapLevel, shapeColor, 1., transform, cr, nullptr, cps);
+            }
+        };
+
+        // the fill of the shape, without antialiasing: a pixel is in it if its centre is (for the feather). It is the
+        // polygon that the feather ramp starts from: the curves that cairo flattens are another polygon, and a pixel
+        // centre between the two was in neither the fill nor the ramp, which left a notch on the edge (at a render
+        // scale, where the pixels are larger, half of a pixel of the edge, #2413). The antialiased fill below is that
+        // of the curves (fillShape()), which keeps the edge of a shape without feather where it was: the polygon is
+        // sampled densely enough to be within cairo's flattening tolerance of them, so that a pixel that the curves
+        // cover entirely has its centre inside the polygon, and one that they don't touch has it outside. When the
+        // shape is sampled in the window, both fills are the polygon of the samples
         cairo_save(cr);
         cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
         cairo_paint(cr);
         cairo_restore(cr);
         cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
         cairo_new_path(cr);
-        BezierCPs cps = bezier->getControlPoints_mt_safe();
-        renderInternalShape(t, mipmapLevel, shapeColor, 1., transform, cr, nullptr, cps);
+        if ( feather.sampledInWindow || feather.shape.empty() ) {
+            fillShape();
+        } else {
+            cairo_save(cr);
+            cairo_set_source_rgba(cr, 1., 1., 1., 1.);
+            setPolygonPath(cr, feather.shape);
+            cairo_fill(cr);
+            cairo_restore(cr);
+        }
         cairo_surface_flush(surface);
         const unsigned char* fill = cairo_image_surface_get_data(surface);
         const int stride = cairo_image_surface_get_stride(surface);
@@ -4822,7 +6137,7 @@ RotoContextPrivate::renderBezierCoverage(cairo_t* cr,
         cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
         cairo_set_antialias(cr, CAIRO_ANTIALIAS_GOOD);
         cairo_new_path(cr);
-        renderInternalShape(t, mipmapLevel, shapeColor, 1., transform, cr, nullptr, cps);
+        fillShape();
         cairo_restore(cr);
         cairo_surface_flush(surface);
         for (int y = 0; y < height; ++y) {
@@ -4831,7 +6146,6 @@ RotoContextPrivate::renderBezierCoverage(cairo_t* cr,
 
         // the feather ramp, outward and inward
         ramp.values.assign( (std::size_t)width * height, 0.f );
-        const SampledFeather feather = sampleFeather(*bezier, t, mipmapLevel, featherDist);
         drawFeatherRamp(feather, &ramp);
 
         // the alpha at the centre of pixel i
@@ -5651,7 +6965,11 @@ RotoContextPrivate::renderInternalShape(double time,
     Transform::Point3D initCp;
     (*point)->getPositionAtTime(false, time, ViewIdx(0), &initCp.x, &initCp.y);
     initCp.z = 1.;
-    initCp = Transform::matApply(transform, initCp);
+    // the fill goes through the Euclidean images of the control points, as the feather does (bezierSegmentEval(),
+    // #1943); the caller checked that they have one (Bezier::hasFiniteImageAtTime())
+    if ( !Transform::mapPoint(transform, &initCp) ) {
+        return;
+    }
 
     adjustToPointToScale(mipmapLevel, initCp.x, initCp.y);
 
@@ -5670,9 +6988,11 @@ RotoContextPrivate::renderInternalShape(double time,
         (*nextPoint)->getPositionAtTime(false, time, ViewIdx(0), &next.x, &next.y);
         next.z = 1;
 
-        right = Transform::matApply(transform, right);
-        nextLeft = Transform::matApply(transform, nextLeft);
-        next = Transform::matApply(transform, next);
+        if ( !Transform::mapPoint(transform, &right) || !Transform::mapPoint(transform, &nextLeft) || !Transform::mapPoint(transform, &next) ) {
+            cairo_new_path(cr);
+
+            return;
+        }
 
         adjustToPointToScale(mipmapLevel, right.x, right.y);
         adjustToPointToScale(mipmapLevel, next.x, next.y);
@@ -5983,7 +7303,7 @@ RotoContext::changeItemScriptName(const std::string& oldFullyQualifiedName,
         getNode()->getApp()->printAutoDeclaredVariable(script);
     }
     if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, 0) ) {
-        getNode()->getApp()->appendToScriptEditor(err);
+        getNode()->getApp()->appendPlainTextToScriptEditor(err);
     }
 }
 
@@ -6006,7 +7326,7 @@ RotoContext::removeItemAsPythonField(const RotoItemPtr& item)
         getNode()->getApp()->printAutoDeclaredVariable(script);
     }
     if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, 0) ) {
-        getNode()->getApp()->appendToScriptEditor(err);
+        getNode()->getApp()->appendPlainTextToScriptEditor(err);
     }
 }
 
@@ -6169,7 +7489,7 @@ RotoContext::declareItemAsPythonField(const RotoItemPtr& item)
         getNode()->getApp()->printAutoDeclaredVariable(script);
     }
     if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, 0) ) {
-        getNode()->getApp()->appendToScriptEditor(err);
+        getNode()->getApp()->appendPlainTextToScriptEditor(err);
     }
 
     if (isLayer) {
@@ -6177,6 +7497,111 @@ RotoContext::declareItemAsPythonField(const RotoItemPtr& item)
         for (RotoItems::const_iterator it = items.begin(); it != items.end(); ++it) {
             declareItemAsPythonField(*it);
         }
+    }
+}
+
+namespace {
+// The Beziers that the load of Natron 2.5 selected for the saved selected item: a Bezier, or every Bezier of a layer
+// and of its layers (its linkItemsKnobsRecursively()); not a stroke. Once each.
+void
+appendNatron25Followers(const RotoItemPtr& item,
+                        std::list<BezierPtr>* followers)
+{
+    if ( const RotoLayerPtr layer = std::dynamic_pointer_cast<RotoLayer>(item) ) {
+        const RotoItems items = layer->getItems(); // a copy
+        for (RotoItems::const_iterator it = items.begin(); it != items.end(); ++it) {
+            appendNatron25Followers(*it, followers);
+        }
+    } else if ( const BezierPtr bezier = std::dynamic_pointer_cast<Bezier>(item) ) {
+        if ( std::find(followers->begin(), followers->end(), bezier) == followers->end() ) {
+            followers->push_back(bezier);
+        }
+    }
+}
+} // anonymous namespace
+
+void
+RotoContext::restoreItemsExpressions(const std::map<std::string, std::string>& oldNewScriptNamesMapping,
+                                     bool savedBefore26)
+{
+    // every item, also those of the deactivated layers
+    const std::list<RotoDrawableItemPtr> items = getAllDrawableItems();
+
+    for (std::list<RotoDrawableItemPtr>::const_iterator it = items.begin(); it != items.end(); ++it) {
+        (*it)->restoreSavedExpressions(oldNewScriptNamesMapping);
+    }
+    std::list<BezierPtr> natron25Followers;
+    if (savedBefore26) {
+        const std::list<RotoItemPtr> selected = getSelectedItems(); // a copy
+        for (std::list<RotoItemPtr>::const_iterator it = selected.begin(); it != selected.end(); ++it) {
+            appendNatron25Followers(*it, &natron25Followers);
+        }
+    }
+    const ChangingLinks changingLinks(&_imp->changingLinks);
+    for (std::list<KnobIWPtr>::const_iterator k = _imp->knobs.begin(); k != _imp->knobs.end(); ++k) {
+        const KnobIPtr nodeKnob = k->lock();
+        if ( !nodeKnob || !nodeKnob->areExpressionsShownOnly() ) {
+            continue;
+        }
+        if (savedBefore26) {
+            // Natron 2.5 saved the expression of the node's parameter, and none of the items' that it rendered with:
+            // its load selected the saved selection's Beziers, and every Bezier of its selected layers, whose
+            // parameters then followed the node's (a stroke wasn't selected again, and kept its own values), linked
+            // or not now (selectInternal() links only those of the node's state): each of them gets it
+            for (int i = 0; i < nodeKnob->getDimension(); ++i) {
+                const std::string expression = nodeKnob->getExpression(i);
+                if ( expression.empty() ) {
+                    continue;
+                }
+                bool given = false;
+                for (std::list<BezierPtr>::const_iterator it = natron25Followers.begin(); it != natron25Followers.end(); ++it) {
+                    const KnobIPtr itemKnob = itemKnobNamed(**it, *nodeKnob);
+                    if (!itemKnob) {
+                        continue;
+                    }
+                    copyExpressions(*itemKnob, *nodeKnob, i);
+                    if ( !itemKnob->getExpression(i).empty() ) {
+                        (*it)->refreshInternalNodesExpressions();
+                        given = true;
+                    }
+                }
+                if (!given) {
+                    // no item renders with it, as in Natron 2.5, but only the items' expressions are saved now: say
+                    // that the next save doesn't keep it
+                    const QString message = tr("The expression %1 of the parameter %2, which no shape follows (none "
+                                               "was selected when Natron 2.5 saved the project), is not kept: the "
+                                               "shapes and strokes have their own expressions, which the node's "
+                                               "parameters show for the selected shape.")
+                                            .arg( QString::fromUtf8( expression.c_str() ), QString::fromUtf8( nodeKnob->getName().c_str() ) );
+                    appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getNode()->getScriptName_mt_safe().c_str() ), QDateTime::currentDateTime(), message );
+                }
+            }
+        }
+        // the node's parameters show the expressions of the selected item that they show the values of
+        // (selectInternal())
+        for (std::list<RotoDrawableItemWPtr>::const_iterator it = _imp->panelItems.begin(); it != _imp->panelItems.end(); ++it) {
+            const RotoDrawableItemPtr item = it->lock();
+            const KnobIPtr itemKnob = item ? itemKnobNamed(*item, *nodeKnob) : KnobIPtr();
+            if ( itemKnob && (itemKnob->getMaster(0).second == nodeKnob) ) {
+                copyExpressions(*nodeKnob, *itemKnob, -1);
+                break;
+            }
+        }
+    }
+}
+
+RotoContext::RestoringExpressions::RestoringExpressions(const RotoContextPtr& context)
+    : _context(context)
+{
+    if (_context) {
+        ++_context->_imp->restoringExpressions;
+    }
+}
+
+RotoContext::RestoringExpressions::~RestoringExpressions()
+{
+    if (_context) {
+        --_context->_imp->restoringExpressions;
     }
 }
 
@@ -6212,6 +7637,12 @@ BezierShapeStates::record(const BezierPtr& curve)
         r.featherPoints.push_back(fp);
     }
     curve->getKeyframeTimes(&r.keyframes);
+    for (const std::list<BezierCPPtr>* list : { &points, &featherPoints }) {
+        for (std::list<BezierCPPtr>::const_iterator it = list->begin(); it != list->end(); ++it) {
+            r.pointKeyframes.push_back( std::set<double>() );
+            (*it)->getKeyframeTimes(false, &r.pointKeyframes.back());
+        }
+    }
     _records.push_back(r);
 }
 
@@ -6279,7 +7710,7 @@ BezierShapeStates::keepChangedKeyframes(BezierShapeStates* before,
         bool same = false;
         for (std::list<Record>::const_iterator itA = after->_records.begin(); itA != after->_records.end(); ++itA) {
             if (itA->curve == itB->curve) {
-                same = (itA->keyframes == itB->keyframes);
+                same = (itA->keyframes == itB->keyframes) && (itA->pointKeyframes == itB->pointKeyframes);
                 break;
             }
         }

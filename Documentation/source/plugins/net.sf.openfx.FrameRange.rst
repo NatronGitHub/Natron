@@ -14,7 +14,7 @@ FrameRange node
 Description
 -----------
 
-Set the frame range for a clip. Useful in conjunction with AppendClipOFX.
+Restricts a clip to a range of frames. Useful in conjunction with AppendClipOFX.
 
 By default (Before and After: Black), frames outside the range render black. To only change the frame range and let the input through, set Before and After to Original.
 
@@ -39,21 +39,21 @@ Controls
 +==============================+=========+==================+=============================================================================================================================================================================================+
 | Frame Range / ``frameRange`` | Integer | first: 1 last: 1 | Output frame range. Connecting the Source sets it to the input frame range if it was never set.                                                                                             |
 +------------------------------+---------+------------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Reset / ``reset``            | Button  |                  | Resets the frame range to its initial value.                                                                                                                                                |
+| Reset / ``reset``            | Button  |                  | Sets the frame range back to its initial value.                                                                                                                                             |
 +------------------------------+---------+------------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 | Before / ``before``          | Choice  | Black            | | What the plugin should return for frames before the first frame. The default, Black, renders those frames black; Original passes the input through, so that only the frame range changes. |
 |                              |         |                  | | **Original (original)**: Return the original frame from the source, even if it is out of the frame range.                                                                                 |
 |                              |         |                  | | **Hold (hold)**: Return the nearest frame within the frame range.                                                                                                                         |
 |                              |         |                  | | **Black (black)**: Return an empty frame.                                                                                                                                                 |
-|                              |         |                  | | **Loop (loop)**: Substitutes an equal number of frames, effectively creating a clip loop.                                                                                                 |
-|                              |         |                  | | **Bounce (loop)**: Substitutes a reversed equal number of frames, creating a clip bounce.                                                                                                 |
+|                              |         |                  | | **Loop (loop)**: Repeat the frame range over and over, so that the clip loops.                                                                                                            |
+|                              |         |                  | | **Bounce (loop)**: Play the frame range alternately backwards and forwards, so that the clip bounces.                                                                                     |
 +------------------------------+---------+------------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 | After / ``after``            | Choice  | Black            | | What the plugin should return for frames after the last frame. The default, Black, renders those frames black; Original passes the input through, so that only the frame range changes.   |
 |                              |         |                  | | **Original (original)**: Return the original frame from the source, even if it is out of the frame range.                                                                                 |
 |                              |         |                  | | **Hold (hold)**: Return the nearest frame within the frame range.                                                                                                                         |
 |                              |         |                  | | **Black (black)**: Return an empty frame.                                                                                                                                                 |
-|                              |         |                  | | **Loop (loop)**: Substitutes an equal number of frames, effectively creating a clip loop.                                                                                                 |
-|                              |         |                  | | **Bounce (loop)**: Substitutes a reversed equal number of frames, creating a clip bounce.                                                                                                 |
+|                              |         |                  | | **Loop (loop)**: Repeat the frame range over and over, so that the clip loops.                                                                                                            |
+|                              |         |                  | | **Bounce (loop)**: Play the frame range alternately backwards and forwards, so that the clip bounces.                                                                                     |
 +------------------------------+---------+------------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 
 .. |pluginIcon| image:: net.sf.openfx.FrameRange.png

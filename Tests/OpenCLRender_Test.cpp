@@ -27,7 +27,8 @@
 // thread; an OpenCL action waits, with its queue, for an upstream render in progress on another thread, and compiles
 // its kernel on the device of its queue after the caches were cleared during the action; an Unsafe plug-in's OpenCL
 // action releases its plug-in lock for the renders upstream, as on the CPU; a stored device that is gone is reported,
-// and the other devices chosen render; and projects
+// and the other devices chosen render; Clear all caches and a change of the OpenCL Preferences release the device memory
+// that the Devices keep idle between renders; and projects
 // saved before the per-API node checkboxes load with the same node settings. Each test checks that no OfxImage of
 // its renders is left alive. They run on any OpenCL device (Apple's on macOS, PoCL
 // on the Linux CI with NATRON_OPENCL_ALLOW_CPU_DEVICE=1), and are skipped without one.
@@ -40,6 +41,7 @@
 
 #include "Global/Macros.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -51,6 +53,9 @@
 
 #include <gtest/gtest.h>
 
+#include <ofxhOpenCLDevice.h>
+
+#include <QtCore/QDir>
 #include <QtCore/QTemporaryDir>
 
 #include "Engine/AppInstance.h"
@@ -74,6 +79,8 @@ NATRON_NAMESPACE_USING
 
 #define kGPUApis "net.natron.test.GPUApis"
 #define kGPUApisNoCPU "net.natron.test.GPUApisNoCPU"
+#define kGPUApisNoCPUTiles "net.natron.test.GPUApisNoCPUTiles"
+#define kNatronTestPluginRamp "net.natron.test.Ramp"
 #define kGPUApisNoCPUNoGL "net.natron.test.GPUApisNoCPUNoGL"
 #define kTileFetcher "net.natron.test.TileFetcher"
 #define kRenderLockInstanceSafe "net.natron.test.RenderLockInstanceSafe"
@@ -138,6 +145,54 @@ struct NoMetalNorCUDA
     NatronTest::ScopedGPURendering cuda{ Settings::eEnableOpenGLDisabled, "enableCUDARendering" };
 };
 
+// The buffer pools of the OpenCL Devices of the enabled devices (HostSupport's Device::bufferPoolStats()), each through
+// a queue lease on it, which keeps the Device alive also when Clear all caches drops it from the backend
+class EnabledDevicePools
+{
+public:
+    EnabledDevicePools()
+    {
+        GPUBufferBackend* backend = dynamic_cast<GPUBufferBackend*>( appPTR->getGPUBackend(GPUApi::OpenCL) );
+        if (!backend) {
+            return;
+        }
+        for (int d : backend->enabledDevices()) {
+            std::unique_ptr<GPUQueueLease> lease = backend->takeQueue(d);
+            if ( dynamic_cast<Lease * >( lease.get() ) && lease->ok() ) {
+                _leases.push_back( std::move(lease) );
+            }
+        }
+    }
+
+    bool empty() const { return _leases.empty(); }
+
+    /// the idle buffers and Images kept by the Devices now
+    int idle() const
+    {
+        int n = 0;
+        for (const std::unique_ptr<GPUQueueLease>& l : _leases) {
+            n += static_cast<const Lease&>(*l).apiDevice().bufferPoolStats().idle;
+        }
+
+        return n;
+    }
+
+    /// the Devices
+    std::vector<const OFX::Host::OpenCL::Device*> devices() const
+    {
+        std::vector<const OFX::Host::OpenCL::Device*> d;
+        for (const std::unique_ptr<GPUQueueLease>& l : _leases) {
+            d.push_back( &static_cast<const Lease&>(*l).apiDevice() );
+        }
+
+        return d;
+    }
+
+private:
+    typedef GPUDeviceQueueLease<OFX::Host::OpenCL::Device, OFX::Host::OpenCL::Queue> Lease;
+    std::vector<std::unique_ptr<GPUQueueLease> > _leases;
+};
+
 // OpenCL on, Metal, CUDA and OpenGL off in the Preferences (so that the next API is the CPU), for the lifetime of the
 // object
 struct OpenCLOnly
@@ -148,10 +203,14 @@ struct OpenCLOnly
 };
 } // anon namespace
 
-// the tests of the suite check that no OfxImage of their renders is left (NoImageLeftTest)
+// the tests of the suite check that no OfxImage of their renders is left (NoImageLeftTest), and see no memory pressure:
+// the monitor would trim the GPU pools whose contents some of them check (MemoryPressureReleasesIdleDeviceMemory
+// installs its own level)
 class OpenCLRender
     : public NatronTestPlugin::NoImageLeftTest
 {
+private:
+    NatronTest::ScopedMemoryPressure _noPressure{ eMemoryPressureLevelNormal };
 };
 
 // Every level allows OpenCL: the node renders with it; its OpenCL checkbox, the Preferences, the plug-in's switch and
@@ -451,6 +510,69 @@ TEST_F(OpenCLRender, NoCPUPluginUnderTilesRendersOnTheFrameThread)
     }
 }
 
+// The padded rows of a CPU image, uploaded in place: the Ramp is rendered whole (cached), then a plug-in that supports
+// tiles renders a window of it and fetches Source with that window as its region (fetchWindow). Natron gives it that
+// part of the cached ramp, whose row bytes (kOfxImagePropRowBytes) are a row of the whole ramp, larger than a row of
+// the window, and the OpenCL upload reads those rows in place, with the row bytes as the host pitch. The output's alpha
+// is Source's red, x / 512 at the pixel centre: with a wrong pitch, most rows of the window above the first one would
+// get the red of other columns (the sampled rows are not among those that land on the same columns).
+TEST_F(OpenCLRender, PaddedInputRowsAreUploadedInPlace)
+{
+    if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ kGPUApisNoCPUTiles, kNatronTestPluginRamp }) ) {
+        return;
+    }
+    OpenCLOnly prefs;
+    NatronTest::NodeScope nodes;
+    NodePtr ramp = nodes.create(kNatronTestPluginRamp);
+    NodePtr gpu = nodes.create(kGPUApisNoCPUTiles);
+    ASSERT_TRUE( connect(ramp, gpu) );
+    ASSERT_TRUE( setBool(gpu, "fetchWindow", true) );
+    ASSERT_TRUE( NatronTestPlugin::renderFrame(ramp, 1.) ) << "the render of the whole ramp failed";
+    const RectI window(100, 50, 300, 150);
+    ImagePtr image = NatronTestPlugin::renderFrame(gpu, 1., true, AbortableRenderInfoPtr(), &window);
+    ASSERT_TRUE(image) << "the render failed";
+    const int pixels[][2] = {
+        { 100, 50 }, { 299, 51 }, { 150, 100 }, { 211, 120 }, { 100, 149 }, { 299, 149 },
+    };
+    for (const int (&p)[2] : pixels) {
+        EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, p[0], p[1], 0), kTolerance )
+                << "(" << p[0] << ", " << p[1] << ")";
+        EXPECT_NEAR( (p[0] + 0.5) / 512., value(image, p[0], p[1], 3), kTolerance )
+                << "(" << p[0] << ", " << p[1] << ") alpha, the input's red";
+    }
+}
+
+// The pixels of the render window that the plug-in doesn't write are 0 in every channel: HostSupport clears the
+// output buffer on the device (clEnqueueFillBuffer) instead of uploading Natron's output image
+// (https://github.com/NatronGitHub/openfx/pull/635 and https://github.com/NatronGitHub/openfx/pull/637). The plug-in
+// writes only the left half of the window (leftHalfOnly).
+TEST_F(OpenCLRender, UnwrittenOutputPixelsAreZero)
+{
+    if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ kGPUApisNoCPUTiles, kNatronTestPluginRamp }) ) {
+        return;
+    }
+    OpenCLOnly prefs;
+    NatronTest::NodeScope nodes;
+    NodePtr ramp = nodes.create(kNatronTestPluginRamp);
+    NodePtr gpu = nodes.create(kGPUApisNoCPUTiles);
+    ASSERT_TRUE( connect(ramp, gpu) ) << "Source gives the plug-in its region of definition";
+    ASSERT_TRUE( setBool(gpu, "leftHalfOnly", true) );
+    const RectI window(100, 50, 300, 150);
+    ImagePtr image = NatronTestPlugin::renderFrame(gpu, 1., true, AbortableRenderInfoPtr(), &window);
+    ASSERT_TRUE(image) << "the render failed";
+    const int written[][2] = { { 100, 50 }, { 150, 100 }, { 199, 149 } };
+    for (const int (&p)[2] : written) {
+        EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, p[0], p[1], 0), kTolerance )
+                << "(" << p[0] << ", " << p[1] << ")";
+    }
+    const int unwritten[][2] = { { 200, 50 }, { 250, 100 }, { 299, 149 } };
+    for (const int (&p)[2] : unwritten) {
+        for (int c = 0; c < 4; ++c) {
+            EXPECT_EQ( 0.f, value(image, p[0], p[1], c) ) << "(" << p[0] << ", " << p[1] << ") channel " << c;
+        }
+    }
+}
+
 // The same plug-in fetched by a thread function of the multi-thread suite, in the OpenCL action of the node downstream
 // (threadedFetch, and lateFetch: it is not rendered before the action): the thread functions run on the frame's
 // thread, where it renders with OpenCL (nested, on its own queue). On a spawned thread it failed with a message.
@@ -587,6 +709,171 @@ TEST_F(OpenCLRender, CachesClearedDuringAnActionKeepItsDevice)
     EXPECT_EQ( 0, counter("RenderLock.InstanceSafe.waitTimeout") );
     EXPECT_EQ( 1, counter("GPUApis.OpenCL") - cl ) << "the OpenCL action";
     EXPECT_EQ( 0, counter("GPUApis.CPU") - cpu ) << "rendered again on the CPU";
+}
+
+// Clear all caches releases the device memory that the OpenCL Devices keep idle between renders (HostSupport's buffer
+// pools), also that of a Device a queue still uses: the Device was dropped from the backend, and kept its idle buffers
+// until its last queue was given back.
+TEST_F(OpenCLRender, ClearAllCachesReleasesIdleDeviceMemory)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    OpenCLOnly prefs;
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kGPUApis);
+    ASSERT_TRUE(node);
+    const int cl = counter("GPUApis.OpenCL");
+    ASSERT_TRUE( NatronTestPlugin::renderFrame(node, 1.) );
+    ASSERT_EQ( 1, counter("GPUApis.OpenCL") - cl );
+    EnabledDevicePools pools; // (after the render: the queues of its frame were given back)
+    ASSERT_FALSE( pools.empty() );
+    ASSERT_GT( pools.idle(), 0 ) << "the render's buffers are kept for the next renders";
+    appPTR->clearAllCaches();
+    EXPECT_EQ( 0, pools.idle() );
+}
+
+// The binaries of the programs that the plug-ins compile with OfxOpenCLProgramSuiteV1 are kept in the "OpenCL" folder
+// of the disk caches (here the tests' own, given with --cache-dir), which Clear all caches empties. They were always in
+// the user's cache location, whatever --cache-dir said, so that a test run read the user's binaries and its Clear all
+// caches deleted them.
+TEST_F(OpenCLRender, ProgramBinariesAreInTheDiskCacheFolder)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    OpenCLOnly prefs;
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kGPUApis);
+    ASSERT_TRUE(node);
+    // new Devices, which compile the kernel again (not from their memory), and no binary in the folder
+    appPTR->clearAllCaches();
+    const QDir dir( appPTR->getDiskCacheLocation() + QString::fromUtf8("/OpenCL") );
+    const QStringList binaries = QStringList() << QString::fromUtf8("*.clbin");
+    EXPECT_TRUE( dir.entryList(binaries, QDir::Files).isEmpty() ) << dir.path().toStdString();
+    const int cl = counter("GPUApis.OpenCL");
+    ASSERT_TRUE( NatronTestPlugin::renderFrame(node, 1.) );
+    ASSERT_EQ( 1, counter("GPUApis.OpenCL") - cl );
+    EXPECT_FALSE( dir.entryList(binaries, QDir::Files).isEmpty() ) << "no program binary in " << dir.path().toStdString();
+    appPTR->clearAllCaches();
+    EXPECT_TRUE( dir.entryList(binaries, QDir::Files).isEmpty() ) << "Clear all caches left binaries in " << dir.path().toStdString();
+}
+
+// An OpenCL render that runs out of GPU memory (kOfxStatGPUOutOfMemory) renders again on the CPU, and its device gives
+// back the memory it keeps idle, so that the next renders, the plug-in's own allocations included, get it (ofxGPURender.h:
+// "the host may choose to free resources on the GPU"). Before, the failed render gave its buffers back to the pool,
+// which kept them.
+TEST_F(OpenCLRender, OutOfMemoryReleasesIdleDeviceMemory)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    OpenCLOnly prefs;
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kGPUApis);
+    ASSERT_TRUE(node);
+    const int cl = counter("GPUApis.OpenCL");
+    ASSERT_TRUE( NatronTestPlugin::renderFrame(node, 1.) );
+    ASSERT_EQ( 1, counter("GPUApis.OpenCL") - cl );
+    EnabledDevicePools pools;
+    ASSERT_GT( pools.idle(), 0 ) << "the render's buffers are kept for the next renders";
+
+    ASSERT_TRUE( setBool(node, "outOfMemory", true) );
+    const int outOfMemory = counter("GPUApis.outOfMemory.OpenCL");
+    const int cpu = counter("GPUApis.CPU");
+    ImagePtr image = NatronTestPlugin::renderFrame(node, 2.);
+    ASSERT_TRUE(image);
+    EXPECT_EQ( 1, counter("GPUApis.outOfMemory.OpenCL") - outOfMemory );
+    EXPECT_EQ( 1, counter("GPUApis.CPU") - cpu );
+    EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance );
+    EXPECT_EQ( 0, pools.idle() );
+}
+
+// When the system is short of memory, the memory pressure monitor also releases the device memory that the OpenCL
+// Devices keep idle (system RAM on Apple silicon, integrated GPUs and CPU devices such as PoCL's). It trimmed only the
+// node cache.
+TEST_F(OpenCLRender, MemoryPressureReleasesIdleDeviceMemory)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    OpenCLOnly prefs;
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kGPUApis);
+    ASSERT_TRUE(node);
+    const int cl = counter("GPUApis.OpenCL");
+    ASSERT_TRUE( NatronTestPlugin::renderFrame(node, 1.) );
+    ASSERT_EQ( 1, counter("GPUApis.OpenCL") - cl );
+    EnabledDevicePools pools;
+    ASSERT_GT( pools.idle(), 0 ) << "the render's buffers are kept for the next renders";
+    {
+        // (the monitor's thread looks at its source every second, and trims at most every kTrimInterval)
+        NatronTest::ScopedMemoryPressure warn(eMemoryPressureLevelWarn);
+        ASSERT_TRUE( warn.isValid() ) << "the node cache has a memory pressure monitor";
+        const std::chrono::steady_clock::time_point deadline =
+            std::chrono::steady_clock::now() + 3 * MemoryPressureMonitor::kTrimInterval;
+        while ( (pools.idle() > 0) && (std::chrono::steady_clock::now() < deadline) ) {
+            std::this_thread::sleep_for( std::chrono::milliseconds(10) );
+        }
+    }
+    EXPECT_EQ( 0, pools.idle() );
+}
+
+// Turning OpenCL off in the Preferences, or changing its devices, releases the device memory that its Devices keep
+// idle between renders. They kept it until Clear all caches or the end of the session. Turning it off also drops its
+// Devices, so that the buffers of the renders still running go with them: the next leases are on new Devices.
+TEST_F(OpenCLRender, GPUPreferencesReleaseIdleDeviceMemory)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    Settings* settings = appPTR->getCurrentSettings().get();
+    GPUApiBackend* backend = appPTR->getGPUBackend(GPUApi::OpenCL);
+    ASSERT_TRUE(backend);
+    const std::vector<int> savedEnabled = backend->enabledDevices();
+    ASSERT_FALSE( savedEnabled.empty() );
+    KnobStringPtr stored = std::dynamic_pointer_cast<KnobString>( settings->getKnobByName("openCLDevices") );
+    KnobChoicePtr enable = std::dynamic_pointer_cast<KnobChoice>( settings->getKnobByName("enableOpenCLRendering") );
+    KnobBoolPtr device = std::dynamic_pointer_cast<KnobBool>( settings->getKnobByName( "openCLDevice" + std::to_string(savedEnabled[0]) ) );
+    ASSERT_TRUE(stored && enable && device);
+    const std::string saved = stored->getValue();
+    OpenCLOnly prefs;
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kGPUApis);
+    ASSERT_TRUE(node);
+    const int cl = counter("GPUApis.OpenCL");
+
+    // OpenCL Rendering: Disabled
+    ASSERT_TRUE( NatronTestPlugin::renderFrame(node, 1.) );
+    ASSERT_EQ( 1, counter("GPUApis.OpenCL") - cl );
+    {
+        EnabledDevicePools pools;
+        ASSERT_GT( pools.idle(), 0 ) << "the render's buffers are kept for the next renders";
+        enable->setValue( (int)Settings::eEnableOpenGLDisabled );
+        EXPECT_EQ( 0, pools.idle() ) << "OpenCL turned off";
+        const EnabledDevicePools after;
+        EXPECT_FALSE( after.empty() );
+        for (const OFX::Host::OpenCL::Device * d : after.devices() ) {
+            const std::vector<const OFX::Host::OpenCL::Device*> before = pools.devices();
+            EXPECT_EQ( before.end(), std::find(before.begin(), before.end(), d) ) << "the Devices were dropped";
+        }
+        enable->setValue( (int)Settings::eEnableOpenGLEnabled );
+    }
+
+    // a device checkbox
+    ASSERT_TRUE( NatronTestPlugin::renderFrame(node, 2.) );
+    ASSERT_EQ( 2, counter("GPUApis.OpenCL") - cl );
+    {
+        EnabledDevicePools pools;
+        ASSERT_GT( pools.idle(), 0 );
+        // (none checked: the default device, the same one on a single-device machine such as the CI's: any device
+        // change trims)
+        device->setValue(false);
+        EXPECT_EQ( 0, pools.idle() ) << "a device unchecked";
+    }
+    stored->setValue(saved);
+    settings->restoreGPUDevices(GPUApi::OpenCL);
+    EXPECT_EQ( savedEnabled, backend->enabledDevices() );
 }
 
 // A stored device that is gone is reported in the error log: the other devices chosen render, or the default device
@@ -763,7 +1050,7 @@ TEST_F(OpenCLRender, OldProjectsKeepTheirNodeSetting)
         gpu = std::dynamic_pointer_cast<KnobChoice>( loaded->getKnobByName("enableGPURendering") );
         ASSERT_TRUE(gpu);
         EXPECT_EQ( v, gpu->getValue() );
-        for (const char* checkbox : { "enableOpenCLRendering", "enableOpenGLRendering" }) {
+        for (const char * checkbox : { "enableOpenCLRendering", "enableOpenGLRendering" }) {
             KnobBoolPtr b = std::dynamic_pointer_cast<KnobBool>( loaded->getKnobByName(checkbox) );
             ASSERT_TRUE(b) << checkbox;
             EXPECT_TRUE( b->getValue() ) << checkbox;

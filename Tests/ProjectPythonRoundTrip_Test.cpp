@@ -29,14 +29,18 @@
 
 #include "Global/Macros.h"
 
+#include <iostream>
 #include <iterator>
 #include <list>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QRegularExpression>
+#include <QtCore/QStringList>
 #include <QtCore/QTemporaryDir>
 
 #include <gtest/gtest.h>
@@ -48,18 +52,25 @@
 #include "Engine/AppManager.h"
 #include "Engine/Bezier.h"
 #include "Engine/BezierCP.h"
+#include "Engine/CLArgs.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/Curve.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/Image.h"
+#include "Engine/ImageKey.h"
+#include "Engine/ImagePlaneDesc.h"
 #include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/PyNode.h"
 #include "Engine/PyParameter.h"
 #include "Engine/RotoContext.h"
+#include "Engine/RotoPoint.h"
+#include "Engine/RotoStrokeItem.h"
 #include "Engine/WriteNode.h"
 
 #include "OfxTestPlugin.h"
@@ -601,6 +612,8 @@ TEST(ProjectPythonRoundTrip, RotoBrokenTangentsAreKept)
         shape->setPointAtIndex(false, 1, 0., 50., 20., tangents[0][0], tangents[0][1], tangents[1][0], tangents[1][1]);
         shape->setPointBroken(false, 1, true);
         shape->setPointBroken(true, 1, true);
+        shape->setPointOpenSplineWidth(1, 2.5);
+        shape->setPointOpenSplineFeather(2, 3.);
         {
             // a copy of the shape (Bezier::clone(), e.g. the undo of a shape's change) keeps the state too
             BezierPtr copy = context->makeBezier(0., 0., "Copy", 0., false);
@@ -610,6 +623,8 @@ TEST(ProjectPythonRoundTrip, RotoBrokenTangentsAreKept)
             EXPECT_TRUE( copy->isPointBroken(false, 1) );
             EXPECT_TRUE( copy->isPointBroken(true, 1) );
             EXPECT_FALSE( copy->isPointBroken(false, 0) );
+            EXPECT_EQ( 2.5, copy->getPointOpenSplineWidth(1) );
+            EXPECT_EQ( 3., copy->getPointOpenSplineFeather(2) );
             context->removeItem(copy);
         }
         context->clearSelection(RotoItem::eSelectionReasonOther);
@@ -630,6 +645,11 @@ TEST(ProjectPythonRoundTrip, RotoBrokenTangentsAreKept)
         EXPECT_TRUE( shape->isPointBroken(true, 1) );
         EXPECT_FALSE( shape->isPointBroken(false, 0) );
         EXPECT_FALSE( shape->isPointBroken(true, 2) );
+        // the width and feather of the ribbon at the points (BezierCP version 6), the defaults elsewhere
+        EXPECT_EQ( 2.5, shape->getPointOpenSplineWidth(1) );
+        EXPECT_EQ( 3., shape->getPointOpenSplineFeather(2) );
+        EXPECT_EQ( 1., shape->getPointOpenSplineWidth(0) );
+        EXPECT_EQ( 0., shape->getPointOpenSplineFeather(0) );
         const BezierCPPtr point = shape->getControlPointAtIndex(1);
         ASSERT_TRUE(point);
         double lx, ly, rx, ry;
@@ -684,8 +704,8 @@ TEST(ProjectPythonRoundTrip, RotoPointsWithoutBrokenStateLoadUnbroken)
     ASSERT_GE(cp, 0);
     const int tagEnd = text.indexOf(QLatin1Char('>'), cp);
     QString tag = text.mid(cp, tagEnd - cp);
-    ASSERT_TRUE( tag.contains( QString::fromUtf8("version=\"5\"") ) ) << tag.toStdString();
-    tag.replace( QString::fromUtf8("version=\"5\""), QString::fromUtf8("version=\"4\"") );
+    ASSERT_TRUE( tag.contains( QString::fromUtf8("version=\"6\"") ) ) << tag.toStdString();
+    tag.replace( QString::fromUtf8("version=\"6\""), QString::fromUtf8("version=\"4\"") );
     text.replace(cp, tagEnd - cp, tag);
     const QString zero = QString::fromUtf8("0.00000000000000000e+00");
     for (const char * element : { "X", "Right_X" }) {
@@ -698,6 +718,7 @@ TEST(ProjectPythonRoundTrip, RotoPointsWithoutBrokenStateLoadUnbroken)
     ASSERT_GT(brokenCount, 0);
     text.remove( QRegularExpression( QString::fromUtf8("[ \t]*<Broken>[01]</Broken>\r?\n") ) );
     ASSERT_EQ( 0, text.count( QString::fromUtf8("<Broken>") ) );
+    text.remove( QRegularExpression( QString::fromUtf8("[ \t]*<OpenSpline(Width|Feather)>[^<]*</OpenSpline(Width|Feather)>\r?\n") ) );
     ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8("Old.ntp"), text.toUtf8() ) );
 
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("Old.ntp") ) );
@@ -711,6 +732,68 @@ TEST(ProjectPythonRoundTrip, RotoPointsWithoutBrokenStateLoadUnbroken)
     for (int i = 0; i < 3; ++i) {
         EXPECT_FALSE( shape->isPointBroken(false, i) ) << i;
         EXPECT_FALSE( shape->isPointBroken(true, i) ) << i;
+    }
+    shape.reset();
+    roto.reset();
+}
+
+// A control point saved before the width and feather of the ribbon of an open shape were (BezierCP version 5, Natron
+// 2.5) loads with the shape's width and no feather, and keeps the rest of its state (its broken tangents) (#2330).
+TEST(ProjectPythonRoundTrip, RotoPointsOfNatron25HaveTheShapeWidth)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE(roto);
+    RotoContextPtr context = roto->getRotoContext();
+    ASSERT_TRUE(context);
+    BezierPtr shape = context->makeBezier(10., 10., "Bezier", 0., true /*open*/);
+    ASSERT_TRUE(shape);
+    shape->addControlPoint(50., 20., 0.);
+    shape->addControlPoint(50., 50., 0.);
+    shape->setPointBroken(false, 1, true);
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    shape.reset();
+    context.reset();
+    const std::string name = roto->getScriptName();
+    roto.reset();
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("Old.ntp"), &savedPath, eProjectFileFormatText ) );
+
+    // the file of Natron 2.5: version 5 of the points, without the OpenSplineWidth and OpenSplineFeather elements
+    QString text = QString::fromUtf8( NatronTest::readFile( dir + QString::fromUtf8("Old.ntp") ) );
+    const QString cpTag = QString::fromUtf8("<CP class_id=");
+    const int cp = text.indexOf(cpTag);
+    ASSERT_GE(cp, 0);
+    const int tagEnd = text.indexOf(QLatin1Char('>'), cp);
+    QString tag = text.mid(cp, tagEnd - cp);
+    ASSERT_TRUE( tag.contains( QString::fromUtf8("version=\"6\"") ) ) << tag.toStdString();
+    tag.replace( QString::fromUtf8("version=\"6\""), QString::fromUtf8("version=\"5\"") );
+    text.replace(cp, tagEnd - cp, tag);
+    ASSERT_GT( text.count( QString::fromUtf8("<OpenSplineWidth>") ), 0 );
+    text.remove( QRegularExpression( QString::fromUtf8("[ \t]*<OpenSpline(Width|Feather)>[^<]*</OpenSpline(Width|Feather)>\r?\n") ) );
+    ASSERT_EQ( 0, text.count( QString::fromUtf8("<OpenSpline") ) );
+    ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8("Old.ntp"), text.toUtf8() ) );
+
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("Old.ntp") ) );
+    roto = project->getNodeByName(name);
+    ASSERT_TRUE( roto && roto->getRotoContext() );
+    const std::list<RotoDrawableItemPtr> items = roto->getRotoContext()->getCurvesByRenderOrder();
+    ASSERT_EQ( 1u, items.size() );
+    shape = std::dynamic_pointer_cast<Bezier>( items.front() );
+    ASSERT_TRUE(shape);
+    ASSERT_EQ( 3, shape->getControlPointsCount() );
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_EQ( 1., shape->getPointOpenSplineWidth(i) ) << i;
+        EXPECT_EQ( 0., shape->getPointOpenSplineFeather(i) ) << i;
+        EXPECT_EQ( i == 1, shape->isPointBroken(false, i) ) << i;
     }
     shape.reset();
     roto.reset();
@@ -774,6 +857,28 @@ TEST(PyBezierCurve, SetPointBroken)
         "assert o.getNumControlPoints() == 2\n"
         "o.addControlPointOnSegment(0, 0.5)\n"
         "assert o.getNumControlPoints() == 3\n"
+        // the ribbon of an open shape at a point: its width (a multiplier, 1 by default) and feather (0 by default)
+        "assert o.getPointOpenSplineWidth(1) == 1.0 and o.getPointOpenSplineFeather(1) == 0.0\n"
+        "o.setPointOpenSplineWidth(1, 2.5)\n"
+        "o.setPointOpenSplineFeather(1, 4)\n"
+        "assert o.getPointOpenSplineWidth(1) == 2.5 and o.getPointOpenSplineFeather(1) == 4.0\n"
+        "assert o.getPointOpenSplineWidth(0) == 1.0\n"
+        "for f in (lambda: o.setPointOpenSplineWidth(3, 1), lambda: o.getPointOpenSplineWidth(-1),\n"
+        "          lambda: o.setPointOpenSplineFeather(3, 1), lambda: o.getPointOpenSplineFeather(3)):\n"
+        "    try:\n"
+        "        f()\n"
+        "    except IndexError:\n"
+        "        continue\n"
+        "    raise AssertionError('no IndexError for an open-spline point out of range')\n"
+        // negative and non-finite values raise ValueError
+        "for f in (lambda: o.setPointOpenSplineWidth(1, -1), lambda: o.setPointOpenSplineFeather(1, float('nan')),\n"
+        "          lambda: o.setPointOpenSplineWidth(1, float('inf'))):\n"
+        "    try:\n"
+        "        f()\n"
+        "    except ValueError:\n"
+        "        continue\n"
+        "    raise AssertionError('no ValueError for a bad open-spline value')\n"
+        "assert o.getPointOpenSplineWidth(1) == 2.5 and o.getPointOpenSplineFeather(1) == 4.0\n"
         "del b, o\n";
     std::string err, output;
     EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, &output) ) << err << output;
@@ -857,6 +962,1148 @@ TEST(ProjectPythonRoundTrip, SelectedRotoShapesKeepTheirValues)
         context.reset();
         roto.reset();
     }
+}
+
+// The selection of the shapes, strokes and layers of a Roto or RotoPaint node is kept, in both formats, in its order,
+// with the parameters of the selected items following the node's; a layer saved selected alone is loaded alone. A
+// Python project selected nothing (Python had no function to select an item), and a .ntp didn't select a stroke again
+// (#2455).
+TEST(ProjectPythonRoundTrip, RotoSelectionIsKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr paint = NatronTest::createNode(PLUGINID_NATRON_ROTOPAINT);
+        ASSERT_TRUE(paint);
+        RotoContextPtr context = paint->getRotoContext();
+        ASSERT_TRUE(context);
+        std::vector<std::string> names;
+        for (int i = 0; i < 3; ++i) {
+            BezierPtr shape = context->makeBezier(10. * i, 10., "Bezier", 0., false);
+            ASSERT_TRUE(shape);
+            shape->addControlPoint(50., 10., 0.);
+            shape->addControlPoint(50., 50., 0.);
+            shape->setCurveFinished(true);
+            names.push_back( shape->getScriptName() );
+        }
+        RotoStrokeItemPtr stroke = context->makeStroke(eRotoStrokeTypeSolid, "Solid", false);
+        ASSERT_TRUE(stroke);
+        stroke->addStroke( { RotoPoint(10., 10., 1., 0.), RotoPoint(100., 10., 1., 0.1) } );
+        stroke->setStrokeFinished();
+        names.push_back( stroke->getScriptName() );
+        stroke.reset();
+        // a layer, selected alone as a script leaves it (its shape, made in it, is not selected)
+        RotoLayerPtr layer = context->addLayer();
+        ASSERT_TRUE(layer);
+        BezierPtr inLayer = context->makeBezier(10., 60., "Bezier", 0., false);
+        ASSERT_TRUE(inLayer);
+        inLayer->addControlPoint(50., 60., 0.);
+        inLayer->addControlPoint(50., 90., 0.);
+        inLayer->setCurveFinished(true);
+        ASSERT_EQ( layer, inLayer->getParentLayer() );
+        names.push_back( layer->getScriptName() );
+        names.push_back( inLayer->getScriptName() );
+        layer.reset();
+        inLayer.reset();
+        // the stroke, the third shape, the layer and the first shape, in that order
+        const std::vector<std::string> selected = { names[3], names[2], names[4], names[0] };
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        for (const std::string& name : selected) {
+            context->selectAlone(context->getItemByName(name), RotoItem::eSelectionReasonOther);
+        }
+        {
+            std::vector<std::string> before;
+            for (const RotoItemPtr& item : context->getSelectedItems()) {
+                before.push_back( item->getScriptName() );
+            }
+            ASSERT_EQ(selected, before);
+        }
+        context.reset();
+        const std::string name = paint->getScriptName();
+        paint.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        paint = appPTR->getTopLevelInstance()->getProject()->getNodeByName(name);
+        ASSERT_TRUE( paint && paint->getRotoContext() );
+        context = paint->getRotoContext();
+        std::vector<std::string> loaded;
+        for (const RotoItemPtr& item : context->getSelectedItems()) {
+            loaded.push_back( item->getScriptName() );
+        }
+        EXPECT_EQ(selected, loaded);
+        // the first selected shape follows the node's parameters, the shape that was not selected doesn't
+        BezierPtr first = std::dynamic_pointer_cast<Bezier>( context->getItemByName(names[2]) );
+        BezierPtr other = std::dynamic_pointer_cast<Bezier>( context->getItemByName(names[1]) );
+        ASSERT_TRUE(first && other);
+        EXPECT_TRUE( first->getOpacityKnob()->isSlave(0) );
+        EXPECT_FALSE( other->getOpacityKnob()->isSlave(0) );
+        // nor does the shape of the selected layer
+        BezierPtr layerShape = std::dynamic_pointer_cast<Bezier>( context->getItemByName(names[5]) );
+        ASSERT_TRUE(layerShape);
+        EXPECT_FALSE( layerShape->getOpacityKnob()->isSlave(0) );
+        first.reset();
+        other.reset();
+        layerShape.reset();
+        context.reset();
+        paint.reset();
+    }
+}
+
+// The expressions of the parameters of Roto shapes (#3156) are saved and loaded, in both formats: one that reads a node
+// created after the Roto node (restored once all the nodes exist), a multi-line one on one dimension of a color, one
+// that the node's parameter gave to the shape selected when the project was saved, and one of a shape in a deactivated
+// layer.
+TEST(ProjectPythonRoundTrip, RotoShapeExpressionsAreKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        NodePtr other = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        ASSERT_TRUE(roto && other);
+        KnobDoublePtr otherMix = std::dynamic_pointer_cast<KnobDouble>( other->getKnobByName("mix") );
+        ASSERT_TRUE(otherMix);
+        otherMix->setValue(0.4);
+        RotoContextPtr context = roto->getRotoContext();
+        ASSERT_TRUE(context);
+        std::string names[2];
+        BezierPtr shapes[2];
+        for (int i = 0; i < 2; ++i) {
+            shapes[i] = context->makeBezier(10., 10., "Bezier", 0., false);
+            ASSERT_TRUE(shapes[i]);
+            shapes[i]->addControlPoint(50., 10., 0.);
+            shapes[i]->addControlPoint(50., 50., 0.);
+            shapes[i]->setCurveFinished(true);
+            names[i] = shapes[i]->getScriptName();
+        }
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        RotoLayerPtr layer = context->addLayer();
+        ASSERT_TRUE(layer);
+        context->select(layer, RotoItem::eSelectionReasonOther);
+        BezierPtr hidden = context->makeBezier(10., 10., "Bezier", 0., false);
+        ASSERT_TRUE(hidden);
+        hidden->addControlPoint(50., 10., 0.);
+        hidden->addControlPoint(50., 50., 0.);
+        hidden->setCurveFinished(true);
+        ASSERT_EQ( layer, hidden->getParentLayer() );
+        const std::string hiddenName = hidden->getScriptName();
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        hidden->getOpacityKnob()->setExpression(0, "0.45", false, true);
+        layer->setGloballyActivated(false, true);
+        hidden.reset();
+        layer.reset();
+        const std::string readsOther = other->getScriptName() + ".mix.get() / 2";
+        shapes[0]->getOpacityKnob()->setExpression(0, readsOther, false, true);
+        const std::string multiLine = "x = 0.3\nret = x";
+        shapes[0]->getColorKnob()->setExpression(1, multiLine, true, true);
+        context->select(shapes[1], RotoItem::eSelectionReasonOther);
+        KnobIPtr panelOpacity = roto->getKnobByName("opacity");
+        ASSERT_TRUE(panelOpacity);
+        panelOpacity->setExpression(0, "0.6", false, true);
+        ASSERT_EQ( "0.6", shapes[1]->getOpacityKnob()->getExpression(0) );
+        shapes[0].reset();
+        shapes[1].reset();
+        context.reset();
+        panelOpacity.reset();
+        otherMix.reset();
+        const std::string name = roto->getScriptName();
+        roto.reset();
+        other.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        roto = appPTR->getTopLevelInstance()->getProject()->getNodeByName(name);
+        ASSERT_TRUE( roto && roto->getRotoContext() );
+        context = roto->getRotoContext();
+        for (int i = 0; i < 2; ++i) {
+            shapes[i] = std::dynamic_pointer_cast<Bezier>( context->getItemByName(names[i]) );
+            ASSERT_TRUE(shapes[i]) << names[i];
+        }
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        EXPECT_EQ( readsOther, shapes[0]->getOpacityKnob()->getExpression(0) );
+        EXPECT_TRUE( shapes[0]->getOpacityKnob()->isExpressionValid(0, NULL) );
+        EXPECT_DOUBLE_EQ( 0.2, shapes[0]->getOpacity(0.) );
+        EXPECT_EQ( multiLine, shapes[0]->getColorKnob()->getExpression(1) );
+        EXPECT_TRUE( shapes[0]->getColorKnob()->isExpressionUsingRetVariable(1) );
+        EXPECT_EQ( "", shapes[0]->getColorKnob()->getExpression(0) );
+        double color[3];
+        shapes[0]->getColor(0., color);
+        EXPECT_DOUBLE_EQ(0.3, color[1]);
+        EXPECT_EQ( "0.6", shapes[1]->getOpacityKnob()->getExpression(0) );
+        EXPECT_DOUBLE_EQ( 0.6, shapes[1]->getOpacity(0.) );
+        hidden = std::dynamic_pointer_cast<Bezier>( context->getItemByName(hiddenName) );
+        ASSERT_TRUE(hidden) << hiddenName;
+        EXPECT_FALSE( hidden->isGloballyActivated() ) << "the deactivated layer";
+        EXPECT_EQ( "0.45", hidden->getOpacityKnob()->getExpression(0) ) << "the shape of the deactivated layer";
+        EXPECT_DOUBLE_EQ( 0.45, hidden->getOpacity(0.) ) << "the shape of the deactivated layer";
+        hidden.reset();
+        shapes[0].reset();
+        shapes[1].reset();
+        context.reset();
+        roto.reset();
+    }
+}
+
+namespace {
+// The keys of the cached images of the nodes of the project of the top-level app
+struct CacheKeys
+{
+    std::string cacheID;
+    U64 knobsAge;
+    U64 hash;
+};
+
+// by fully qualified name
+std::map<std::string, CacheKeys>
+cacheKeysOfNodes()
+{
+    std::map<std::string, CacheKeys> keys;
+    NodesList nodes;
+    appPTR->getTopLevelInstance()->getProject()->getNodes_recursive(nodes, true);
+    for (const NodePtr& node : nodes) {
+        if ( node->isPartOfProject() ) {
+            keys[node->getFullyQualifiedName()] = { node->getCacheID(), node->getKnobsAge(), node->getHashValue() };
+        }
+    }
+
+    return keys;
+}
+
+// The key of an image of node with the given hash, as a render makes it
+ImageKey
+imageKey(const NodePtr& node,
+         U64 hash)
+{
+    return ImageKey(node.get(), hash, false, 0., ViewIdx(0), 1., false, false, false);
+}
+
+// Puts an image of node, with its hash, in the node cache, which removes the images of a node by its cache ID and hash
+// as the disk and viewer caches do (Node::removeAllImagesFromCacheWithMatchingIDAndDifferentKey()), and keeps them
+// when a project closes, as they do
+bool
+cacheImage(const NodePtr& node)
+{
+    ImagePtr image;
+    const ImageParamsPtr params = Image::makeParams(RectD(0., 0., 16., 16.), 1., 0, false, ImagePlaneDesc::getRGBAComponents(), eImageBitDepthByte,
+                                                    eImagePremultiplicationPremultiplied, eImageFieldingOrderNone, eStorageModeRAM);
+    if ( appPTR->getImageOrCreate(imageKey( node, node->getHashValue() ), params, &image) || !image ) {
+        return false;
+    }
+    image->allocateMemory();
+
+    return true;
+}
+} // anonymous namespace
+
+// The keys of the cached images of the nodes, which a .ntp keeps, so that reopening a project reuses the images of its
+// disk and viewer caches: the cache ID and the knobs age of each node, and the project creation time, which the node
+// hashes include. A Python project kept none: its nodes got a new cache ID (the inner nodes of a Group renamed after
+// it was made: Grp.Output1 instead of Group1.Output1), a knobs age of the session and a new hash (#2004). The cached
+// images are kept too: the hash changes of the load, while the cache IDs and the ages were set node by node, removed
+// those of other nodes and of the nodes downstream.
+TEST(ProjectPythonRoundTrip, CacheKeysAreKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_CONSTANT, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    // no trim of the caches, whatever memory the machine has free (MemoryPressureMonitor)
+    NatronTest::ScopedMemoryPressure noPressure(eMemoryPressureLevelNormal);
+    ASSERT_TRUE( noPressure.isValid() );
+    appPTR->waitForCacheThreads();
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+        project->resetProject();
+        NodePtr constant = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
+        NodePtr merge = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        NodePtr group = NatronTest::createNode(PLUGINID_NATRON_GROUP);
+        ASSERT_TRUE(constant && merge && group);
+        ASSERT_TRUE( merge->connectInput(constant, 0) );
+        group->setScriptName("Grp");
+        ASSERT_EQ( "Grp", group->getScriptName() );
+        // named Group1, the first name of Grp, whose cache ID it can't have: a Python project makes Grp as Group1 first,
+        // which must not keep this one from getting its own ID
+        NodePtr group1 = NatronTest::createNode(PLUGINID_NATRON_GROUP);
+        ASSERT_TRUE(group1);
+        ASSERT_EQ( "Group1", group1->getScriptName() );
+        ASSERT_NE( "Group1", group1->getCacheID() );
+        group1.reset();
+        KnobDoublePtr mix = std::dynamic_pointer_cast<KnobDouble>( merge->getKnobByName("mix") );
+        ASSERT_TRUE(mix);
+        mix->setValue(0.5); // a knobs age unique to the session
+        mix.reset();
+        constant.reset();
+        merge.reset();
+        group.reset();
+        const std::map<std::string, CacheKeys> saved = cacheKeysOfNodes();
+        ASSERT_EQ( 8u, saved.size() ); // Constant1, Merge1, Grp, Grp.Input1, Grp.Output1, Group1 and its two
+        {
+            NodesList nodes;
+            project->getNodes_recursive(nodes, true);
+            for (const NodePtr& node : nodes) {
+                ASSERT_TRUE( cacheImage(node) ) << node->getFullyQualifiedName();
+            }
+        }
+        // its first name (after a prefix of the project, if any)
+        const std::string& outputCacheID = saved.at("Grp.Output1").cacheID;
+        const std::string firstName = "Group1.Output1";
+        ASSERT_TRUE( ( outputCacheID.size() >= firstName.size() ) &&
+                     (outputCacheID.compare(outputCacheID.size() - firstName.size(), firstName.size(), firstName) == 0) ) << outputCacheID;
+        const qint64 creationTime = project->getProjectCreationTime();
+        project.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        project = appPTR->getTopLevelInstance()->getProject();
+        EXPECT_EQ( creationTime, project->getProjectCreationTime() );
+        const std::map<std::string, CacheKeys> loaded = cacheKeysOfNodes();
+        ASSERT_EQ( saved.size(), loaded.size() );
+        appPTR->waitForCacheThreads(); // the removals that the hash changes queued
+        for (const auto& node : saved) {
+            SCOPED_TRACE(node.first);
+            ASSERT_EQ( 1u, loaded.count(node.first) );
+            const CacheKeys& keys = loaded.at(node.first);
+            EXPECT_EQ(node.second.cacheID, keys.cacheID);
+            EXPECT_EQ(node.second.knobsAge, keys.knobsAge);
+            EXPECT_EQ(node.second.hash, keys.hash);
+            const NodePtr loadedNode = project->getNodeByFullySpecifiedName(node.first);
+            ASSERT_TRUE(loadedNode);
+            std::list<ImagePtr> images;
+            EXPECT_TRUE( appPTR->getImage(imageKey(loadedNode, node.second.hash), &images) );
+            // for the next tests and formats
+            loadedNode->removeAllImagesFromCache(true);
+        }
+        project.reset();
+    }
+}
+
+// A node whose values are not the ones that the project saved with its cache keys, here edited in the script, gets
+// another knobs age, and so another hash: the images of the saved values (in the disk cache) are not the images of its
+// values. The nodes upstream keep their keys (#2004).
+TEST(ProjectPythonRoundTrip, CacheKeysOfEditedValuesAreNotKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_CONSTANT, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    NodePtr constant = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
+    NodePtr merge = NatronTest::createNode(PLUGINID_OFX_MERGE);
+    ASSERT_TRUE(constant && merge);
+    ASSERT_TRUE( merge->connectInput(constant, 0) );
+    KnobDoublePtr mix = std::dynamic_pointer_cast<KnobDouble>( merge->getKnobByName("mix") );
+    ASSERT_TRUE(mix);
+    mix->setValue(0.5);
+    const std::string constantName = constant->getFullyQualifiedName();
+    const std::string mergeName = merge->getFullyQualifiedName();
+    mix.reset();
+    constant.reset();
+    merge.reset();
+    const std::map<std::string, CacheKeys> saved = cacheKeysOfNodes();
+    const QString fileName = QString::fromUtf8("Edited.py");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, fileName, &savedPath, eProjectFileFormatPython) );
+
+    // the mix of the Merge, edited by hand
+    QFile file(dir + fileName);
+    ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+    QString script = QString::fromUtf8( file.readAll() );
+    file.close();
+    const QString line = QString::fromUtf8("param.setValue(0.5, 0)");
+    ASSERT_EQ( 1, script.count(line) ) << script.toStdString();
+    script.replace( line, QString::fromUtf8("param.setValue(0.25, 0)") );
+    ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Truncate) );
+    ASSERT_EQ( script.toUtf8().size(), file.write( script.toUtf8() ) );
+    file.close();
+
+    ASSERT_TRUE( project->loadProject(dir, fileName) );
+    const std::map<std::string, CacheKeys> loaded = cacheKeysOfNodes();
+    ASSERT_EQ( 1u, loaded.count(constantName) );
+    ASSERT_EQ( 1u, loaded.count(mergeName) );
+    EXPECT_EQ( saved.at(constantName).knobsAge, loaded.at(constantName).knobsAge );
+    EXPECT_EQ( saved.at(constantName).hash, loaded.at(constantName).hash );
+    EXPECT_EQ( saved.at(mergeName).cacheID, loaded.at(mergeName).cacheID );
+    EXPECT_NE( saved.at(mergeName).knobsAge, loaded.at(mergeName).knobsAge );
+    EXPECT_NE( saved.at(mergeName).hash, loaded.at(mergeName).hash );
+    mix = std::dynamic_pointer_cast<KnobDouble>( knobOf(mergeName, "mix") );
+    ASSERT_TRUE(mix);
+    EXPECT_EQ( 0.25, mix->getValue() );
+}
+
+namespace {
+// Saves the project as fileName in dir, replaces the first from (or all of them) by to in the script, and loads it
+::testing::AssertionResult
+saveEditAndLoad(const QString& dir,
+                const QString& fileName,
+                const QString& from,
+                const QString& to,
+                bool all = false)
+{
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    QString savedPath;
+    if ( !project->saveProject(dir, fileName, &savedPath, eProjectFileFormatPython) ) {
+        return ::testing::AssertionFailure() << "save";
+    }
+    QFile file(dir + fileName);
+    if ( !file.open(QIODevice::ReadOnly) ) {
+        return ::testing::AssertionFailure() << "read";
+    }
+    QString script = QString::fromUtf8( file.readAll() );
+    file.close();
+    const int at = script.indexOf(from);
+    if (at < 0) {
+        return ::testing::AssertionFailure() << from.toStdString() << " is not in " << script.toStdString();
+    }
+    if (all) {
+        script.replace(from, to);
+    } else {
+        script.replace(at, from.size(), to);
+    }
+    const QByteArray bytes = script.toUtf8();
+    if ( !file.open(QIODevice::WriteOnly | QIODevice::Truncate) || (file.write(bytes) != bytes.size()) ) {
+        return ::testing::AssertionFailure() << "write";
+    }
+    file.close();
+    if ( !project->loadProject(dir, fileName) ) {
+        return ::testing::AssertionFailure() << "load";
+    }
+
+    return ::testing::AssertionSuccess();
+}
+} // anonymous namespace
+
+// A node that reads a value of another node by an expression or a link, which is not downstream of it, and whose
+// images depend on that value: when the value is not the saved one (here edited in the script), the node gets another
+// knobs age and hash as well, as a value change in a session gives it; and so does a node whose expression is not the
+// saved one. The edits keep the values of the node that reads (which the script writes too, and which its digest has):
+// only the control's are edited, the first in the script (#2004)
+TEST(ProjectPythonRoundTrip, CacheKeysOfNodesReadingEditedValuesAreNotKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const struct
+    {
+        const char* name;
+        bool link; // else an expression
+        const char* from; // in the script
+        const char* to;
+    } kCases[] = {
+        { "value read by an expression", false, "param.setValueAtTime(0.5, ", "param.setValueAtTime(0.75, " },
+        { "value read by a link", true, "param.setValueAtTime(0.5, ", "param.setValueAtTime(0.75, " },
+        { "edited expression", false, "Controls.mix.get()\"", "Controls.mix.getValueAtTime(1)\"" },
+    };
+    for (const auto& c : kCases) {
+        SCOPED_TRACE(c.name);
+        ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+        project->resetProject();
+        NodePtr controls = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        NodePtr reader = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        NodePtr other = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        ASSERT_TRUE(controls && reader && other);
+        controls->setScriptName("Controls");
+        KnobDoublePtr controlsMix = std::dynamic_pointer_cast<KnobDouble>( controls->getKnobByName("mix") );
+        KnobDoublePtr readerMix = std::dynamic_pointer_cast<KnobDouble>( reader->getKnobByName("mix") );
+        ASSERT_TRUE(controlsMix && readerMix);
+        controlsMix->setValueAtTime(1, 0.375, ViewSpec::all(), 0);
+        controlsMix->setValueAtTime(10, 0.5, ViewSpec::all(), 0);
+        if (c.link) {
+            ASSERT_TRUE( readerMix->slaveTo(0, controlsMix, 0) );
+        } else {
+            readerMix->setExpression(0, "Controls.mix.get()", false /*hasRetVariable*/, true /*failIfInvalid*/);
+        }
+        const std::string readerName = reader->getFullyQualifiedName();
+        const std::string otherName = other->getFullyQualifiedName();
+        controlsMix.reset();
+        readerMix.reset();
+        controls.reset();
+        reader.reset();
+        other.reset();
+        const std::map<std::string, CacheKeys> saved = cacheKeysOfNodes();
+        project.reset();
+
+        ASSERT_TRUE( saveEditAndLoad( dir, QString::fromUtf8("Reading.py"), QString::fromUtf8(c.from), QString::fromUtf8(c.to) ) );
+        const std::map<std::string, CacheKeys> loaded = cacheKeysOfNodes();
+        ASSERT_EQ( 1u, loaded.count(readerName) );
+        ASSERT_EQ( 1u, loaded.count(otherName) );
+        EXPECT_NE( saved.at(readerName).knobsAge, loaded.at(readerName).knobsAge );
+        EXPECT_NE( saved.at(readerName).hash, loaded.at(readerName).hash );
+        // a node that reads nothing keeps its keys
+        EXPECT_EQ( saved.at(otherName).knobsAge, loaded.at(otherName).knobsAge );
+        EXPECT_EQ( saved.at(otherName).hash, loaded.at(otherName).hash );
+    }
+}
+
+// Without an edit, the nodes that read others by expressions and links keep their keys
+TEST(ProjectPythonRoundTrip, CacheKeysOfNodesReadingValuesAreKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    NodePtr controls = NatronTest::createNode(PLUGINID_OFX_MERGE);
+    NodePtr byExpression = NatronTest::createNode(PLUGINID_OFX_MERGE);
+    NodePtr byLink = NatronTest::createNode(PLUGINID_OFX_MERGE);
+    ASSERT_TRUE(controls && byExpression && byLink);
+    controls->setScriptName("Controls");
+    KnobDoublePtr controlsMix = std::dynamic_pointer_cast<KnobDouble>( controls->getKnobByName("mix") );
+    ASSERT_TRUE(controlsMix);
+    controlsMix->setValueAtTime(1, 0.375, ViewSpec::all(), 0);
+    controlsMix->setValueAtTime(10, 0.5, ViewSpec::all(), 0);
+    std::dynamic_pointer_cast<KnobDouble>( byExpression->getKnobByName("mix") )->setExpression(0, "Controls.mix.get()", false, true);
+    ASSERT_TRUE( byLink->getKnobByName("mix")->slaveTo(0, controlsMix, 0) );
+    controlsMix.reset();
+    controls.reset();
+    byExpression.reset();
+    byLink.reset();
+    const std::map<std::string, CacheKeys> saved = cacheKeysOfNodes();
+    project.reset();
+
+    ASSERT_TRUE( saveEditAndLoad( dir, QString::fromUtf8("Reading.py"), QString::fromUtf8("param.setExpression("), QString::fromUtf8("param.setExpression(") ) );
+    const std::map<std::string, CacheKeys> loaded = cacheKeysOfNodes();
+    ASSERT_EQ( saved.size(), loaded.size() );
+    for (const auto& node : saved) {
+        SCOPED_TRACE(node.first);
+        ASSERT_EQ( 1u, loaded.count(node.first) );
+        EXPECT_EQ( node.second.knobsAge, loaded.at(node.first).knobsAge );
+        EXPECT_EQ( node.second.hash, loaded.at(node.first).hash );
+    }
+}
+
+// A menu of a layer that its plug-in doesn't have yet (the node has no input), restored by its option, which the load
+// appends to the menu until the plug-in gives it (Tests/data/LayerHelpers-2.0.ntp, as in ProjectObsoleteParams): saved
+// as .py and loaded, the node keeps its knobs age and hash. The index of such a menu is the one that the plug-in gives
+// it when the digest is computed, not the same at the save and at the load: the digest had it, and the node got a new
+// age (#2004)
+TEST(ProjectPythonRoundTrip, CacheKeysOfMenusWithAPendingOption)
+{
+    const char* const pluginID = "net.natron.test.ChoiceRestore";
+    if ( !NatronTestPlugin::isAvailable(pluginID) ) {
+        NatronTestPlugin::reportMissing(pluginID);
+
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const QString ntpName = QString::fromUtf8("LayerHelpers-2.0.ntp");
+    // a copy: the project is not modified by the test
+    ASSERT_TRUE( QFile::copy(QString::fromUtf8(NATRON_TESTS_DATA_DIR "/") + ntpName, dir + ntpName) );
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    ASSERT_TRUE( project->loadProject(dir, ntpName) );
+    {
+        const NodePtr node = project->getNodeByName("ChoiceRestore1");
+        ASSERT_TRUE(node);
+        const KnobChoicePtr kept = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("keptLayers") );
+        ASSERT_TRUE(kept);
+        // (the case: z, not an option yet)
+        ASSERT_EQ( std::string("z"), kept->getActiveEntry().id );
+        ASSERT_FALSE( kept->isActiveEntryPresentInEntries() );
+    }
+    const std::map<std::string, CacheKeys> saved = cacheKeysOfNodes();
+    ASSERT_EQ( 1u, saved.count("ChoiceRestore1") );
+    project.reset();
+
+    ASSERT_TRUE( saveAndLoad(dir, "LayerHelpers.py", eProjectFileFormatPython) );
+    const std::map<std::string, CacheKeys> loaded = cacheKeysOfNodes();
+    ASSERT_EQ( saved.size(), loaded.size() );
+    for (const auto& node : saved) {
+        SCOPED_TRACE(node.first);
+        ASSERT_EQ( 1u, loaded.count(node.first) );
+        EXPECT_EQ( node.second.knobsAge, loaded.at(node.first).knobsAge );
+        EXPECT_EQ( node.second.hash, loaded.at(node.first).hash );
+    }
+}
+
+// A clone (Clone Nodes) of a .ntp session, saved as .py: its keys are kept. The .py load makes it a clone again with
+// Effect.setCloneOf(), which links all its parameters to the original's, the pages included, whose links a .ntp
+// doesn't keep: the digest of its links had them, and the clone, its inner nodes and the nodes that read them got new
+// ages, and the next .py wrote the links of the pages (#2004)
+TEST(ProjectPythonRoundTrip, CacheKeysOfClonesAreKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    {
+        NodePtr original = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        NodePtr clone = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        ASSERT_TRUE(original && clone);
+        clone->getEffectInstance()->slaveAllKnobs(original->getEffectInstance().get(), false); // as Clone Nodes
+    }
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("Clones.ntp"), &savedPath, eProjectFileFormatText) );
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("Clones.ntp") ) );
+    const std::map<std::string, CacheKeys> saved = cacheKeysOfNodes();
+    ASSERT_EQ( 2u, saved.size() );
+    for (const QString& name : { QString::fromUtf8("Clones1.py"), QString::fromUtf8("Clones2.py") }) {
+        SCOPED_TRACE( name.toStdString() );
+        ASSERT_TRUE( project->saveProject(dir, name, &savedPath, eProjectFileFormatPython) );
+        ASSERT_TRUE( project->loadProject(dir, name) );
+        const std::map<std::string, CacheKeys> loaded = cacheKeysOfNodes();
+        ASSERT_EQ( saved.size(), loaded.size() );
+        for (const auto& node : saved) {
+            SCOPED_TRACE(node.first);
+            ASSERT_EQ( 1u, loaded.count(node.first) );
+            EXPECT_EQ( node.second.knobsAge, loaded.at(node.first).knobsAge );
+            EXPECT_EQ( node.second.hash, loaded.at(node.first).hash );
+        }
+    }
+    // no link: those of the clone are those of setCloneOf(), and those of its pages are not written
+    for (const QString& name : { QString::fromUtf8("Clones1.py"), QString::fromUtf8("Clones2.py") }) {
+        QFile file(dir + name);
+        ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+        EXPECT_EQ( 0, QString::fromUtf8( file.readAll() ).count( QString::fromUtf8("slaveTo(") ) ) << name.toStdString();
+    }
+
+    // another original, with another value (the script edited): the clone gets the values of the new original, and
+    // another age. Its digest has its values (not which node it is a clone of, since its images don't depend on it);
+    // the age that it ends with is also the one of its new original, which gives its age to its clones
+    // (Node::knobsAgeChanged())
+    {
+        const NodePtr third = NatronTest::createNode(PLUGINID_OFX_MERGE); // Merge3
+        ASSERT_TRUE(third);
+        KnobDoublePtr mix = std::dynamic_pointer_cast<KnobDouble>( third->getKnobByName("mix") );
+        ASSERT_TRUE(mix);
+        mix->setValue(0.25);
+    }
+    // first unedited, which keeps every key: the new age below comes from the edit
+    const std::map<std::string, CacheKeys> beforeThird = cacheKeysOfNodes();
+    ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("Clones3a.py"), &savedPath, eProjectFileFormatPython) );
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("Clones3a.py") ) );
+    const std::map<std::string, CacheKeys> withThird = cacheKeysOfNodes();
+    ASSERT_EQ( 1u, withThird.count("Merge3") );
+    for (const auto& node : beforeThird) {
+        SCOPED_TRACE(node.first);
+        ASSERT_EQ( 1u, withThird.count(node.first) );
+        EXPECT_EQ( node.second.knobsAge, withThird.at(node.first).knobsAge );
+        EXPECT_EQ( node.second.hash, withThird.at(node.first).hash );
+    }
+    ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("Clones3.py"), &savedPath, eProjectFileFormatPython) );
+    {
+        QFile file( dir + QString::fromUtf8("Clones3.py") );
+        ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+        QStringList lines = QString::fromUtf8( file.readAll() ).split( QLatin1Char('\n') );
+        file.close();
+        int cloneLines = 0;
+        for (QString& line : lines) {
+            if ( line.contains( QString::fromUtf8(".setCloneOf(") ) ) {
+                ASSERT_TRUE( line.contains( QString::fromUtf8("Merge1") ) ) << line.toStdString();
+                line.replace( QString::fromUtf8("Merge1"), QString::fromUtf8("Merge3") );
+                ++cloneLines;
+            }
+        }
+        ASSERT_EQ(1, cloneLines);
+        const QByteArray bytes = lines.join( QLatin1Char('\n') ).toUtf8();
+        ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Truncate) );
+        ASSERT_EQ( bytes.size(), file.write(bytes) );
+    }
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("Clones3.py") ) );
+    const std::map<std::string, CacheKeys> retargeted = cacheKeysOfNodes();
+    ASSERT_EQ( 1u, retargeted.count("Merge2") );
+    {
+        KnobDoublePtr mix = std::dynamic_pointer_cast<KnobDouble>( knobOf("Merge2", "mix") );
+        ASSERT_TRUE(mix);
+        EXPECT_EQ( 0.25, mix->getValue() );
+    }
+    EXPECT_NE( withThird.at("Merge2").knobsAge, retargeted.at("Merge2").knobsAge );
+    EXPECT_NE( withThird.at("Merge2").hash, retargeted.at("Merge2").hash );
+    EXPECT_EQ( withThird.at("Merge1").knobsAge, retargeted.at("Merge1").knobsAge );
+    EXPECT_EQ( withThird.at("Merge3").knobsAge, retargeted.at("Merge3").knobsAge );
+}
+
+// A clone of a node of another group: the script doesn't make it a clone but writes all its links, and so does its
+// digest, as the writer: it keeps its keys (#2004)
+TEST(ProjectPythonRoundTrip, CacheKeysOfClonesOfOtherGroupsAreKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    {
+        NodePtr group = NatronTest::createNode(PLUGINID_NATRON_GROUP);
+        ASSERT_TRUE(group);
+        NodeGroupPtr groupCollection = std::dynamic_pointer_cast<NodeGroup>( group->getEffectInstance() );
+        ASSERT_TRUE(groupCollection);
+        NodePtr original = NatronTest::createNode(PLUGINID_OFX_MERGE, groupCollection);
+        NodePtr clone = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        ASSERT_TRUE(original && clone);
+        clone->getEffectInstance()->slaveAllKnobs(original->getEffectInstance().get(), false); // as Clone Nodes
+        ASSERT_EQ( original, clone->getMasterNode() );
+    }
+    const std::map<std::string, CacheKeys> saved = cacheKeysOfNodes();
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("OtherGroup.py"), &savedPath, eProjectFileFormatPython) );
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("OtherGroup.py") ) );
+    const std::map<std::string, CacheKeys> loaded = cacheKeysOfNodes();
+    ASSERT_EQ( saved.size(), loaded.size() );
+    for (const auto& node : saved) {
+        SCOPED_TRACE(node.first);
+        ASSERT_EQ( 1u, loaded.count(node.first) );
+        EXPECT_EQ( node.second.knobsAge, loaded.at(node.first).knobsAge );
+        EXPECT_EQ( node.second.hash, loaded.at(node.first).hash );
+    }
+}
+
+// A node whose expression reads a project setting (here the frame range), which no node hash includes: when the
+// setting is not the saved one (edited in the script), the node gets a new age, as a change of the setting gives it in
+// a session; else it keeps its keys. The node's own values don't change (#2004)
+TEST(ProjectPythonRoundTrip, CacheKeysOfNodesReadingProjectSettings)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    for (bool edited : { false, true }) {
+        SCOPED_TRACE(edited ? "edited" : "not edited");
+        ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+        project->resetProject();
+        NodePtr reader = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        NodePtr other = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        ASSERT_TRUE(reader && other);
+        KnobDoublePtr mix = std::dynamic_pointer_cast<KnobDouble>( reader->getKnobByName("mix") );
+        ASSERT_TRUE(mix);
+        // the same value for the two frame ranges
+        project->setFrameRange(1, 300); // not the default
+        mix->setExpression(0, "0.5 if app.frameRange.getValue(1) > 100 else 0.25", false /*hasRetVariable*/, true /*failIfInvalid*/);
+        ASSERT_EQ( 0.5, mix->getValue() );
+        ASSERT_FALSE( project->getNodesReadingKnobs().empty() );
+        const std::string readerName = reader->getFullyQualifiedName();
+        const std::string otherName = other->getFullyQualifiedName();
+        mix.reset();
+        reader.reset();
+        other.reset();
+        const std::map<std::string, CacheKeys> saved = cacheKeysOfNodes();
+        project.reset();
+
+        ASSERT_TRUE( saveEditAndLoad( dir, QString::fromUtf8("Settings.py"), QString::fromUtf8("param.setValue(300, 1)"),
+                                      QString::fromUtf8(edited ? "param.setValue(200, 1)" : "param.setValue(300, 1)"),
+                                      true /*all: the script sets the frame range before and after the nodes*/ ) );
+        const std::map<std::string, CacheKeys> loaded = cacheKeysOfNodes();
+        ASSERT_EQ( 1u, loaded.count(readerName) );
+        ASSERT_EQ( 1u, loaded.count(otherName) );
+        if (edited) {
+            EXPECT_NE( saved.at(readerName).knobsAge, loaded.at(readerName).knobsAge );
+            EXPECT_NE( saved.at(readerName).hash, loaded.at(readerName).hash );
+        } else {
+            EXPECT_EQ( saved.at(readerName).knobsAge, loaded.at(readerName).knobsAge );
+            EXPECT_EQ( saved.at(readerName).hash, loaded.at(readerName).hash );
+        }
+        EXPECT_EQ( saved.at(otherName).knobsAge, loaded.at(otherName).knobsAge );
+        EXPECT_EQ( saved.at(otherName).hash, loaded.at(otherName).hash );
+    }
+}
+
+// The same, with a deactivated node (deleted, which the undo stack keeps) whose expression reads another project
+// setting: it is not saved, and the digest of the settings doesn't cover what only it reads, so that the active reader
+// keeps its keys (#2004)
+TEST(ProjectPythonRoundTrip, CacheKeysOfNodesReadingProjectSettingsWithADeactivatedReader)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    NodePtr reader = NatronTest::createNode(PLUGINID_OFX_MERGE);
+    NodePtr deleted = NatronTest::createNode(PLUGINID_OFX_MERGE);
+    ASSERT_TRUE(reader && deleted);
+    KnobDoublePtr mix = std::dynamic_pointer_cast<KnobDouble>( reader->getKnobByName("mix") );
+    KnobDoublePtr deletedMix = std::dynamic_pointer_cast<KnobDouble>( deleted->getKnobByName("mix") );
+    ASSERT_TRUE(mix && deletedMix);
+    mix->setExpression(0, "0.5 if app.frameRange.getValue(1) > 100 else 0.25", false /*hasRetVariable*/, true /*failIfInvalid*/);
+    deletedMix->setExpression(0, "0.5 if app.frameRate.getValue() > 1 else 0.25", false /*hasRetVariable*/, true /*failIfInvalid*/);
+    ASSERT_EQ( 0.5, deletedMix->getValue() );
+    deleted->deactivate();
+    // the listener stays (the undo stack can activate the node again), but it is not a reader
+    const KnobIPtr frameRate = project->getKnobByName("frameRate");
+    ASSERT_TRUE(frameRate);
+    KnobI::ListenerDimsMap listeners;
+    frameRate->getListeners(listeners);
+    ASSERT_FALSE( listeners.empty() );
+    EXPECT_TRUE( Node::getNodesReadingKnobs( KnobsVec(1, frameRate) ).empty() );
+    EXPECT_EQ( NodesList(1, reader), project->getNodesReadingKnobs() );
+    const std::string readerName = reader->getFullyQualifiedName();
+    mix.reset();
+    deletedMix.reset();
+    reader.reset();
+    deleted.reset();
+    const std::map<std::string, CacheKeys> saved = cacheKeysOfNodes();
+    project.reset();
+
+    ASSERT_TRUE( saveEditAndLoad( dir, QString::fromUtf8("Deactivated.py"), QString::fromUtf8("app.setProjectSettingsDigest("),
+                                  QString::fromUtf8("app.setProjectSettingsDigest(") ) );
+    const std::map<std::string, CacheKeys> loaded = cacheKeysOfNodes();
+    ASSERT_EQ( 1u, loaded.count(readerName) );
+    EXPECT_EQ( saved.at(readerName).knobsAge, loaded.at(readerName).knobsAge );
+    EXPECT_EQ( saved.at(readerName).hash, loaded.at(readerName).hash );
+}
+
+// A Read: its decoder sets values once its file is read, after the script of a Python project (the original frame
+// range, the parameters that it adds), which a .ntp load leaves as saved, so that a .py saved from a .ntp gives the
+// Read a new age when it is opened. A .py saved from a session of a .py has the values that the decoder sets: it
+// keeps the keys of the Read and of the nodes downstream (#2004)
+TEST(ProjectPythonRoundTrip, CacheKeysOfReadsAreKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READOIIO, PLUGINID_OFX_MERGE }, "openfx-io, openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    {
+        CreateNodeArgs args( PLUGINID_NATRON_READ, project );
+        args.addParamDefaultValue<std::string>(kOfxImageEffectFileParamName, NATRON_TESTS_DATA_DIR "/PlaneToColor.exr");
+        args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+        args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+        args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+        NodePtr read = appPTR->getTopLevelInstance()->createNode(args);
+        NodePtr merge = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        ASSERT_TRUE(read && merge);
+        ASSERT_TRUE( merge->connectInput(read, 0) );
+    }
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("Read1.py"), &savedPath, eProjectFileFormatPython) );
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("Read1.py") ) );
+    const std::map<std::string, CacheKeys> saved = cacheKeysOfNodes();
+    ASSERT_EQ( 2u, saved.size() );
+    ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("Read2.py"), &savedPath, eProjectFileFormatPython) );
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("Read2.py") ) );
+    const std::map<std::string, CacheKeys> loaded = cacheKeysOfNodes();
+    ASSERT_EQ( saved.size(), loaded.size() );
+    for (const auto& node : saved) {
+        SCOPED_TRACE(node.first);
+        ASSERT_EQ( 1u, loaded.count(node.first) );
+        EXPECT_EQ( node.second.cacheID, loaded.at(node.first).cacheID );
+        EXPECT_EQ( node.second.knobsAge, loaded.at(node.first).knobsAge );
+        EXPECT_EQ( node.second.hash, loaded.at(node.first).hash );
+    }
+}
+
+namespace {
+// A cache ID that no node has and that was not retired (AppManager::reserveCacheID()): base, or base followed by a
+// number. Each project that the process creates has a prefix of its own (Project::getCacheIDPrefix()), but a project
+// loaded from a file has the prefix that the file saved, which an earlier load of it may have used.
+std::string
+freeCacheID(const std::string& base)
+{
+    std::string id = base;
+    for (int i = 1; !appPTR->reserveCacheID(id); ++i) {
+        id = base + std::to_string(i);
+    }
+    appPTR->releaseCacheID(id, false);
+
+    return id;
+}
+} // anonymous namespace
+
+// Effect.setCacheKeys() outside a load, e.g. from a script that runs the createProject() function of a saved project in
+// the current one: the node gets the saved cache ID if no node has it, and the age if it has the saved values (#2004)
+TEST(ProjectPythonRoundTrip, SetCacheKeysOutsideALoad)
+{
+    const NatronTest::ProjectResetScope resetProject;
+    appPTR->getTopLevelInstance()->getProject()->resetProject();
+    NodePtr dot = NatronTest::createNode(PLUGINID_NATRON_DOT);
+    NodePtr other = NatronTest::createNode(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE(dot && other);
+    const U64 digest = dot->getCacheKeysValuesDigest();
+    // a free cache ID: the node takes it, and the one it had is given to no other node (its images were removed)
+    const std::string oldCacheID = dot->getCacheID();
+    const std::string prefix = appPTR->getTopLevelInstance()->getProject()->getCacheIDPrefix();
+    const std::string freeID = freeCacheID(prefix + "natronTestSetCacheKeysOutsideALoad");
+    dot->setCacheKeys(freeID, 12345, digest);
+    EXPECT_EQ( freeID, dot->getCacheID() );
+    EXPECT_EQ( 12345u, dot->getKnobsAge() );
+    EXPECT_FALSE( appPTR->reserveCacheID(oldCacheID) );
+    // the cache ID of another node: the node keeps its own
+    dot->setCacheKeys(other->getCacheID(), 777, digest);
+    EXPECT_EQ( freeID, dot->getCacheID() );
+    EXPECT_NE( dot->getCacheID(), other->getCacheID() );
+    EXPECT_EQ( 777u, dot->getKnobsAge() );
+    // the digest of other values: the node keeps its age
+    const std::string freeID2 = freeCacheID(freeID + "-2");
+    dot->setCacheKeys(freeID2, 888, digest + 1);
+    EXPECT_EQ( freeID2, dot->getCacheID() );
+    EXPECT_EQ( 777u, dot->getKnobsAge() );
+    // a free cache ID of another project (another prefix, Project::getCacheIDPrefix()), or of Natron 2.5 (none): the
+    // node keeps its own, as in a .ntp load, so that it doesn't remove the images that the other project left in the
+    // disk and viewer caches (#2173)
+    for ( const std::string& otherProjectCacheID : { std::string("1/natronTestSetCacheKeysOutsideALoad"), std::string("natronTestSetCacheKeysOutsideALoad") } ) {
+        SCOPED_TRACE(otherProjectCacheID);
+        ASSERT_NE( prefix, otherProjectCacheID.substr( 0, prefix.size() ) );
+        dot->setCacheKeys(otherProjectCacheID, 999, digest);
+        EXPECT_EQ( freeID2, dot->getCacheID() );
+        EXPECT_EQ( 999u, dot->getKnobsAge() );
+    }
+}
+
+namespace {
+// Replaces the text from by to in the file, which has it once at least
+bool
+editFile(const QString& path,
+         const QString& from,
+         const QString& to)
+{
+    QFile file(path);
+    if ( !file.open(QIODevice::ReadOnly) ) {
+        return false;
+    }
+    QString text = QString::fromUtf8( file.readAll() );
+    file.close();
+    if ( !text.contains(from) ) {
+        return false;
+    }
+    text.replace(from, to);
+    const QByteArray bytes = text.toUtf8();
+
+    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && (file.write(bytes) == bytes.size());
+}
+} // anonymous namespace
+
+// A Python project that gives a node the cache ID of another project (another prefix than the one of its creation
+// time, Project::getCacheIDPrefix()), e.g. a script copied from another project and edited: the node gets a new one,
+// as in a .ntp load, which is the same each time the project is opened (#2173)
+TEST(ProjectPythonRoundTrip, CacheIDsOfOtherProjectsAreReplaced)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    ASSERT_TRUE( NatronTest::createNode(PLUGINID_NATRON_DOT) );
+    const std::string savedCacheID = project->getNodeByFullySpecifiedName("Dot1")->getCacheID();
+    const std::string prefix = project->getCacheIDPrefix();
+    // the project that the reset made has a prefix of its own
+    ASSERT_EQ( prefix + "Dot1", savedCacheID );
+    const QString fileName = QString::fromUtf8("OtherProject.py");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, fileName, &savedPath, eProjectFileFormatPython) );
+    ASSERT_TRUE( editFile( dir + fileName, QString::fromUtf8("\"%1\"").arg( QString::fromUtf8( savedCacheID.c_str() ) ),
+                           QString::fromUtf8("\"1/Dot1\"") ) );
+
+    for (int i = 0; i < 2; ++i) {
+        SCOPED_TRACE(i);
+        ASSERT_TRUE( project->loadProject(dir, fileName) );
+        const NodePtr dot = project->getNodeByFullySpecifiedName("Dot1");
+        ASSERT_TRUE(dot);
+        EXPECT_EQ( prefix, project->getCacheIDPrefix() );
+        EXPECT_EQ( savedCacheID, dot->getCacheID() );
+    }
+}
+
+// A Python project keeps the cache ID tag of the project (App.setProjectCreationTime()), as a .ntp does: the cache ID
+// prefix and the node hashes include it (#3312). Without it, the load of the script in another process than the one
+// that saved it gave the project the tag of that process: the nodes got new cache IDs and hashes, and didn't find the
+// images that they left in the disk caches. The test loads a copy of a .ntp with another tag than the one of this
+// process, as the project of another process, and saves it as Python.
+TEST(ProjectPythonRoundTrip, CacheIDTagIsKept)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    ASSERT_TRUE( NatronTest::createNode(PLUGINID_NATRON_DOT) );
+    const QString ntpName = QString::fromUtf8("OtherProcess.ntp");
+    const QString pyName = QString::fromUtf8("OtherProcess.py");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, ntpName, &savedPath, eProjectFileFormatText) );
+    const quint32 processTag = project->getCacheIDTag();
+    // another tag, above INT_MAX, which the script gives back as a Python int (App.setProjectCreationTime())
+    const quint32 otherTag = (processTag ^ 1u) | 0x80000000u;
+    ASSERT_TRUE( editFile( dir + ntpName, QString::fromUtf8("<CacheIDTag>%1</CacheIDTag>").arg(processTag),
+                           QString::fromUtf8("<CacheIDTag>%1</CacheIDTag>").arg(otherTag) ) );
+
+    ASSERT_TRUE( project->loadProject(dir, ntpName) );
+    ASSERT_EQ( otherTag, project->getCacheIDTag() );
+    const qint64 creationTime = project->getProjectCreationTime();
+    const std::string prefix = project->getCacheIDPrefix();
+    NodePtr dot = project->getNodeByFullySpecifiedName("Dot1");
+    ASSERT_TRUE(dot);
+    const std::string cacheID = dot->getCacheID();
+    ASSERT_EQ( 0u, cacheID.rfind(prefix, 0) ) << cacheID;
+    const U64 knobsAge = dot->getKnobsAge();
+    const U64 hash = dot->getHashValue();
+    dot.reset();
+    ASSERT_TRUE( project->saveProject(dir, pyName, &savedPath, eProjectFileFormatPython) );
+    const QByteArray script = NatronTest::readFile(dir + pyName);
+    EXPECT_TRUE( script.contains( QString::fromUtf8("app.setProjectCreationTime(%1, %2)").arg(creationTime).arg(otherTag).toUtf8() ) ) << script.constData();
+
+    project->resetProject();
+    ASSERT_EQ( processTag, project->getCacheIDTag() );
+    ASSERT_TRUE( project->loadProject(dir, pyName) );
+    EXPECT_EQ( creationTime, project->getProjectCreationTime() );
+    EXPECT_EQ( otherTag, project->getCacheIDTag() );
+    EXPECT_EQ( prefix, project->getCacheIDPrefix() );
+    dot = project->getNodeByFullySpecifiedName("Dot1");
+    ASSERT_TRUE(dot);
+    EXPECT_EQ( cacheID, dot->getCacheID() );
+    EXPECT_EQ( knobsAge, dot->getKnobsAge() );
+    EXPECT_EQ( hash, dot->getHashValue() );
+}
+
+// A Python project that sets the creation time after it made the nodes (a script written by hand, without
+// Effect.setCacheKeys()): the nodes had the cache-ID prefix of the time before, which is another project's, and get one
+// with the prefix of the project at the end of the load (#2173)
+TEST(ProjectPythonRoundTrip, CacheIDsMadeBeforeTheCreationTimeAreReplaced)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    ASSERT_TRUE( NatronTest::createNode(PLUGINID_NATRON_DOT) );
+    const QString fileName = QString::fromUtf8("LateCreationTime.py");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, fileName, &savedPath, eProjectFileFormatPython) );
+    // the time set once the nodes exist, and no cache keys
+    const QString loop = QString::fromUtf8("for name, cacheID, knobsAge, valuesDigest in (");
+    ASSERT_TRUE( editFile( dir + fileName, loop, QString::fromUtf8("app.setProjectCreationTime(12345)\n    ") + loop ) );
+    ASSERT_TRUE( editFile( dir + fileName, QString::fromUtf8("node.setCacheKeys(cacheID, knobsAge, valuesDigest)"), QString::fromUtf8("pass") ) );
+
+    ASSERT_TRUE( project->loadProject(dir, fileName) );
+    EXPECT_EQ( 12345, project->getProjectCreationTime() );
+    EXPECT_EQ( 0u, project->getCacheIDTag() ); // not given, as in a .ntp of Natron 2.5
+    const NodePtr dot = project->getNodeByFullySpecifiedName("Dot1");
+    ASSERT_TRUE(dot);
+    // prefix + "Dot1", or a number after it when another test of this process used this creation time
+    EXPECT_EQ( 0u, dot->getCacheID().rfind(project->getCacheIDPrefix() + "Dot1", 0) ) << dot->getCacheID();
+}
+
+// A Roto node with a selected shape keeps its keys: the selection that a Python project writes (Roto.selectItem()) is
+// not in the digest of its values (Node::getCacheKeysValuesDigest()), at its save as at its load. The save, inside the
+// writing of the script, had it, and the load, outside, didn't: every Roto node with a selection got a new age (#2004).
+TEST(ProjectPythonRoundTrip, CacheKeysOfRotoNodesWithASelectionAreKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    appPTR->getTopLevelInstance()->getProject()->resetProject();
+    NodePtr paint = NatronTest::createNode(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE(paint);
+    RotoContextPtr context = paint->getRotoContext();
+    ASSERT_TRUE(context);
+    std::vector<std::string> names;
+    for (int i = 0; i < 2; ++i) {
+        BezierPtr shape = context->makeBezier(10. * i, 10., "Bezier", 0., false);
+        ASSERT_TRUE(shape);
+        shape->addControlPoint(50., 10., 0.);
+        shape->addControlPoint(50., 50., 0.);
+        shape->setCurveFinished(true);
+        names.push_back( shape->getScriptName() );
+    }
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    context->selectAlone(context->getItemByName(names[1]), RotoItem::eSelectionReasonOther);
+    ASSERT_EQ( 1u, context->getSelectedItems().size() );
+    context.reset();
+    paint.reset();
+    const std::map<std::string, CacheKeys> saved = cacheKeysOfNodes();
+
+    ASSERT_TRUE( saveAndLoad(dir, "RotoSelection.py", eProjectFileFormatPython) );
+    const std::map<std::string, CacheKeys> loaded = cacheKeysOfNodes();
+    ASSERT_EQ( saved.size(), loaded.size() );
+    for (const auto& node : saved) {
+        SCOPED_TRACE(node.first);
+        ASSERT_EQ( 1u, loaded.count(node.first) );
+        EXPECT_EQ(node.second.knobsAge, loaded.at(node.first).knobsAge);
+        EXPECT_EQ(node.second.hash, loaded.at(node.first).hash);
+    }
+}
+
+// The same Python project opened twice in one process, in two apps: the nodes of the second can't have the cache IDs that
+// the first holds, and get others, so that the two projects share no image (#2004)
+TEST(ProjectPythonRoundTrip, CacheKeysOfAProjectOpenedTwice)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    NodePtr dot = NatronTest::createNode(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE(dot);
+    const QString fileName = QString::fromUtf8("Twice.py");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, fileName, &savedPath, eProjectFileFormatPython) );
+    ASSERT_TRUE( project->loadProject(dir, fileName) );
+    dot = project->getNodeByFullySpecifiedName("Dot1");
+    ASSERT_TRUE(dot);
+
+    AppInstancePtr app2 = appPTR->newBackgroundInstance(CLArgs(), true);
+    ASSERT_TRUE(app2);
+    // Quits the second app when the test ends, also when an ASSERT fails: its nodes would keep their cache IDs
+    struct QuitOnExit
+    {
+        AppInstancePtr app;
+        ~QuitOnExit() { app->quitNow(); }
+    } quitApp2 = { app2 };
+    ASSERT_TRUE( app2->getProject()->loadProject(dir, fileName) );
+    const NodePtr dot2 = app2->getProject()->getNodeByFullySpecifiedName("Dot1");
+    ASSERT_TRUE(dot2);
+    EXPECT_NE( dot->getCacheID(), dot2->getCacheID() );
+    EXPECT_FALSE( dot2->getCacheID().empty() );
+    // the same values: the saved age
+    EXPECT_EQ( dot->getKnobsAge(), dot2->getKnobsAge() );
 }
 
 // A clone (Clone Nodes, MasterNode in the .ntp) stays a clone, whose parameters follow its original's, also a
@@ -1489,6 +2736,56 @@ TEST(ProjectPythonRoundTrip, KeptViewersSaveTheirConnectedInputs)
     EXPECT_EQ( dot2, keptViewerInputs("Viewer1") );
 }
 
+// A Viewer node has no parameters: the GUI drops those that Natron 1 saved for it when it loads the project, and saves
+// none. NatronRenderer, which keeps the Viewers of a project without creating them, saved them in the .ntp, which its
+// Python script doesn't write (Natron-Tests' Spaceship_Natron.ntp has four, #2730): it drops them too.
+TEST(ProjectPythonRoundTrip, KeptViewersHaveNoParameters)
+{
+    ASSERT_TRUE( appPTR->isBackground() );
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    // kNatron10ViewerProject with two parameters on Viewer1, as Natron 1 saved them (a value without a <Default>
+    // element), one of them not at its default
+    const QByteArray viewer = "<Plugin_label>Viewer1</Plugin_label><Plugin_id>fr.inria.built-in.Viewer</Plugin_id>\n"
+                              "<Plugin_major_version>1</Plugin_major_version><Plugin_minor_version>0</Plugin_minor_version>";
+    const QByteArray knobs =
+        "<KnobsCount>2</KnobsCount>\n"
+        "<item class_id=\"3\" tracking_level=\"0\" version=\"4\"><Name>disableNode</Name><Type>Bool</Type><Dimension>1</Dimension><Secret>0</Secret>"
+        "<item class_id=\"4\" tracking_level=\"0\" version=\"2\"><Enabled>1</Enabled><HasAnimation>0</HasAnimation><Value>1</Value><HasMaster>0</HasMaster></item></item>\n"
+        "<item><Name>forceCaching</Name><Type>Bool</Type><Dimension>1</Dimension><Secret>0</Secret>"
+        "<item><Enabled>1</Enabled><HasAnimation>0</HasAnimation><Value>0</Value><HasMaster>0</HasMaster></item></item>\n";
+    QByteArray contents(kNatron10ViewerProject);
+    ASSERT_EQ( 1, contents.count(viewer + "<KnobsCount>0</KnobsCount>\n") );
+    contents.replace(viewer + "<KnobsCount>0</KnobsCount>\n", viewer + knobs);
+    // the knob and value classes (3 and 4) come before AdditionalFormats and NodeCounters
+    ASSERT_EQ( 1, contents.count("<AdditionalFormats class_id=\"3\"") );
+    ASSERT_EQ( 1, contents.count("<NodeCounters class_id=\"4\"") );
+    contents.replace("<AdditionalFormats class_id=\"3\"", "<AdditionalFormats class_id=\"5\"");
+    contents.replace("<NodeCounters class_id=\"4\"", "<NodeCounters class_id=\"6\"");
+    const QString fileName = QString::fromUtf8("Natron10Knobs.ntp");
+    ASSERT_TRUE( NatronTest::writeFile(dir + fileName, contents) );
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    ASSERT_TRUE( project->loadProject(dir, fileName) );
+    const std::map<std::string, std::string> dot1 = { { "2", "Dot1" } };
+    EXPECT_EQ( dot1, keptViewerInputs("Viewer1") );
+
+    // the .ntp that NatronRenderer saves has the Viewer with its inputs and without parameters, as the GUI saves it
+    ASSERT_TRUE( saveAndLoad(dir, "Saved.ntp", eProjectFileFormatText) );
+    const QByteArray saved = NatronTest::readFile( dir + QString::fromUtf8("Saved.ntp") );
+    const int at = saved.indexOf("<Plugin_script_name>Viewer1</Plugin_script_name>");
+    ASSERT_GE(at, 0) << saved.constData();
+    const int knobsCount = saved.indexOf("<KnobsCount>", at);
+    ASSERT_GE(knobsCount, 0);
+    // its line (a text archive saves an element per line)
+    EXPECT_EQ( std::string("<KnobsCount>0</KnobsCount>"),
+               saved.mid( knobsCount, saved.indexOf('\n', knobsCount) - knobsCount ).trimmed().toStdString() );
+    EXPECT_FALSE( saved.contains("<Name>disableNode</Name>") );
+    EXPECT_EQ( dot1, keptViewerInputs("Viewer1") );
+}
+
 // A Python project runs its code when it is loaded: only a file whose name has the .py extension is run. A .ntp file
 // whose content is a Python project fails to load without running, and a save in the Python format to a name without
 // the .py extension is refused (#3061).
@@ -1523,4 +2820,146 @@ TEST(ProjectPythonRoundTrip, OnlyPyFilesAreRun)
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("Script.py") ) );
     EXPECT_TRUE( QFileInfo::exists(ran) );
     EXPECT_EQ( eProjectFileFormatPython, project->getFileFormat() );
+}
+
+// A Python project is written through globals of the main thread (exportToPython()): a Python-format save from
+// another thread (App.saveProject() in a render callback) raced with the main thread, and aborted on an assertion in a
+// build with assertions. It fails, and leaves the file as it was; a .ntp is still saved from any thread.
+TEST(ProjectPythonRoundTrip, PythonSaveOutsideTheMainThreadFails)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    project->resetProject();
+
+    ASSERT_TRUE( NatronTest::createNode(PLUGINID_OFX_CONSTANT) );
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("Thread.py"), &savedPath, eProjectFileFormatPython ) );
+    const QByteArray saved = NatronTest::readFile( dir + QString::fromUtf8("Thread.py") );
+    ASSERT_FALSE( saved.isEmpty() );
+    ASSERT_TRUE( NatronTest::createNode(PLUGINID_OFX_CONSTANT) ); // a change that a new save would write
+
+    bool savedAsPython = true;
+    bool savedAsNtp = false;
+    std::thread saver([&]() {
+        QString path;
+        savedAsPython = project->saveProject( dir, QString::fromUtf8("Thread.py"), &path, eProjectFileFormatPython );
+        savedAsNtp = project->saveProject( dir, QString::fromUtf8("Thread.ntp"), &path, eProjectFileFormatText );
+    });
+    saver.join();
+    EXPECT_FALSE(savedAsPython);
+    EXPECT_EQ( saved, NatronTest::readFile( dir + QString::fromUtf8("Thread.py") ) );
+    EXPECT_TRUE(savedAsNtp);
+    EXPECT_TRUE( QFileInfo::exists( dir + QString::fromUtf8("Thread.ntp") ) );
+}
+
+namespace {
+// A group "Picked" with a menu "menu" that is an alias of the menu "operation" of its node "Aliased", and that the mix
+// of 16 other nodes reads by an expression; they are made before Aliased: their parameters have lower addresses, most
+// often, and come before the alias among the parameters that read the menu (KnobI::getListeners()). The menu, or null
+// if it failed (with a gtest failure).
+KnobIPtr
+makePickedMenu()
+{
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    const std::string a = app->getAppIDString();
+    const std::string script =
+        "g = " + a + ".createNode('" + std::string(PLUGINID_NATRON_GROUP) + "')\n"
+        "g.setScriptName('Picked')\n"
+        "menu = g.createChoiceParam('menu', 'Menu')\n"
+        "g.refreshUserParamsGUI()\n"
+        "for i in range(16):\n"
+        "    n = " + a + ".createNode('" + std::string(PLUGINID_OFX_MERGE) + "', -1, g)\n"
+        "    n.getParam('mix').setExpression('thisGroup.menu.getValue() * 0 + 1', False)\n"
+        "aliased = " + a + ".createNode('" + std::string(PLUGINID_OFX_MERGE) + "', -1, g)\n"
+        "aliased.setScriptName('Aliased')\n"
+        "if not menu.setAsAlias(aliased.getParam('operation')):\n"
+        "    raise RuntimeError('setAsAlias() failed')\n";
+    std::string error, output;
+    const bool ran = NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output);
+    EXPECT_TRUE(ran) << error << output;
+    NodePtr group = app->getProject()->getNodeByName("Picked");
+    EXPECT_TRUE(group);
+    KnobIPtr menu = (ran && group) ? group->getKnobByName("menu") : KnobIPtr();
+    if (!menu) {
+        return KnobIPtr();
+    }
+    KnobI::ListenerDimsMap listeners;
+    menu->getListeners(listeners);
+    EXPECT_GT(listeners.size(), 1u) << "the expressions don't read the menu";
+    NodePtr aliased = app->getProject()->getNodeByFullySpecifiedName("Picked.Aliased");
+    EXPECT_TRUE(aliased);
+    if ( (listeners.size() <= 1) || !aliased ) {
+        return KnobIPtr();
+    }
+    // with the alias first, a lookup that takes the first parameter would pass too: say so, but the allocator decides
+    if ( listeners.begin()->first.lock() == aliased->getKnobByName("operation") ) {
+        std::cout << "note: the alias is the first of the parameters that read the menu: this run doesn't check that it "
+                  << "is found among the others" << std::endl;
+    }
+
+    return menu;
+}
+} // anonymous namespace
+
+// KnobI::getAliasedKnob() finds the alias of a menu among the parameters that read it, also when expressions come first
+// (the Python export, the parameter menu, its Edit dialog and the Manage User Params dialog looked only at the first)
+TEST(ProjectPythonRoundTrip, AliasOfAMenuReadByExpressionsIsFound)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+
+    KnobIPtr menu = makePickedMenu();
+    ASSERT_TRUE(menu);
+    NodePtr aliased = project->getNodeByFullySpecifiedName("Picked.Aliased");
+    ASSERT_TRUE(aliased);
+    EXPECT_EQ( aliased->getKnobByName("operation"), menu->getAliasedKnob() );
+    EXPECT_FALSE( aliased->getKnobByName("mix")->getAliasedKnob() ); // read by nothing
+    EXPECT_FALSE( aliased->getKnobByName("operation")->getAliasedKnob() ); // the alias itself
+}
+
+// A menu of a group that is an alias of a menu of one of its nodes (a picked user parameter, as the Source Layer of
+// ZMask), and that expressions read too: the Python export took the first of the parameters that read the menu, in
+// the order of their addresses, for its alias. In some sessions that was an expression, and the script had the
+// options and the help of the menu, which the alias gives: two saves of the same project differed, and the group got
+// new cache keys at each load of its Python project (#2004).
+TEST(ProjectPythonRoundTrip, AliasMenuReadByExpressionsIsWrittenWithoutItsOptions)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    project->resetProject();
+
+    KnobIPtr menu = makePickedMenu();
+    ASSERT_TRUE(menu);
+
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("Alias.py"), &savedPath, eProjectFileFormatPython ) );
+    const QString saved = QString::fromUtf8( NatronTest::readFile( dir + QString::fromUtf8("Alias.py") ) );
+    const QStringList lines = saved.split( QLatin1Char('\n') );
+    int created = -1;
+    for (int i = 0; i < lines.size(); ++i) {
+        if ( lines[i].contains( QString::fromUtf8(".createChoiceParam(\"menu\", \"Menu\")") ) ) {
+            created = i;
+        }
+    }
+    ASSERT_GE(created, 0) << saved.toStdString();
+    ASSERT_LT( created + 1, lines.size() );
+    EXPECT_FALSE( lines[created + 1].trimmed().startsWith( QString::fromUtf8("entries = [") ) )
+            << "the options of the alias are written:\n" << saved.toStdString();
+    EXPECT_TRUE( saved.contains( QString::fromUtf8("getParam(\"menu\").setAsAlias(param)") ) ) << saved.toStdString();
 }

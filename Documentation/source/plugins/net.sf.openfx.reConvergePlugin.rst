@@ -12,7 +12,7 @@ ReConverge node
 Description
 -----------
 
-Shift convergence so that a tracked point appears at screen-depth.
+Shifts the views horizontally, so that a chosen point, usually a tracked one, sits on the screen plane.
 
 The views are shifted horizontally so that the point at “Converge Upon” gets a zero disparity (it appears at screen depth), and then by the Convergence Offset. Mode selects the view that is shifted.
 

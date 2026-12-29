@@ -87,7 +87,7 @@ Q_SIGNALS:
 
 private:
 
-    mutable QMutex _lock; // protects the following SequenceTime members
+    mutable QMutex _lock; // protects _currentFrame
     Project* _project;
     SequenceTime _currentFrame;
 };
