@@ -202,8 +202,10 @@ mkdir -p "$tmp/nogh"; printf '#!/bin/sh\necho "gh $*" >> "%s"\nexit 1\n' "$tmp/g
 : > "$tmp/gh-calls"
 check "prune -S without -x deletes nothing" "would delete asset natron-sdk-linux-x86_64-2222.tar.zst.sha256
 0" "$(awk '/would delete/ { print; exit }' <<< "$(PATH="$tmp/nogh:$PATH" run prune -S linux-sdk natron-sdk-linux-x86_64-)"; grep -c . "$tmp/gh-calls")"
+# (head on the whole output, not on a pipe: prune writes more lines after the first, which would
+# then get a SIGPIPE, a misleading "Broken pipe" in the log)
 check "prune -S without -x says it lists, not deletes" "linux-sdk: listing (dry run) the archives without a SOURCES.txt, of: natron-sdk-linux-x86_64-" \
-    "$(PATH="$tmp/nogh:$PATH" run prune -S linux-sdk natron-sdk-linux-x86_64- | head -n 1)"
+    "$(head -n 1 <<< "$(PATH="$tmp/nogh:$PATH" run prune -S linux-sdk natron-sdk-linux-x86_64-)")"
 s=0; PATH="$tmp/nogh:$PATH" run prune -S -x linux-sdk natron-sdk-linux-x86_64- > /dev/null 2>&1 || s=$?
 check "prune -S -x without -k refuses, nothing deleted" "2 0" "$s $(grep -c . "$tmp/gh-calls")"
 s=0; PATH="$tmp/nogh:$PATH" run prune -x linux-sdk natron-sdk-linux-x86_64- > /dev/null 2>&1 || s=$?
