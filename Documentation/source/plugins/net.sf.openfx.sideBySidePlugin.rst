@@ -14,7 +14,7 @@ SideBySide node
 Description
 -----------
 
-Put two views of the input next to each other: by default the first two views.
+Places two views of the input side by side, by default the first two.
 
 Inputs
 ------

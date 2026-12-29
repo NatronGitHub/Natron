@@ -9,7 +9,6 @@ The following sections contain documentation about every node in the G'MIC / Tes
     :maxdepth: 1
 
     plugins/eu.gmic.CharredPlastic.rst
-    plugins/eu.gmic.DreamyAbstraction.rst
     plugins/eu.gmic.HardPainting.rst
     plugins/eu.gmic.Neon.rst
     plugins/eu.gmic.NeonAlpha.rst

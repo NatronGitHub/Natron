@@ -11,7 +11,6 @@ The following sections contain documentation about every node in the G'MIC / Det
     plugins/eu.gmic.DCPDehaze.rst
     plugins/eu.gmic.DetailsEqualizer.rst
     plugins/eu.gmic.DynamicRangeIncrease.rst
-    plugins/eu.gmic.EasySkinRetouch.rst
     plugins/eu.gmic.EmbossRelief.rst
     plugins/eu.gmic.EqualizeLocalHistograms.rst
     plugins/eu.gmic.FreakyDetails.rst
@@ -40,12 +39,10 @@ The following sections contain documentation about every node in the G'MIC / Det
     plugins/eu.gmic.SharpenUnsharpMask.rst
     plugins/eu.gmic.SharpenWhiten.rst
     plugins/eu.gmic.SimpleDehaze.rst
-    plugins/eu.gmic.SimpleLocalContrast.rst
     plugins/eu.gmic.SplitDetailsAlpha.rst
     plugins/eu.gmic.SplitDetailsGaussian.rst
     plugins/eu.gmic.SplitDetailsWavelets.rst
     plugins/eu.gmic.Spotify.rst
-    plugins/eu.gmic.TextureEnhance.rst
     plugins/eu.gmic.ToneEnhance.rst
     plugins/eu.gmic.ToneMapping.rst
     plugins/eu.gmic.ToneMappingFast.rst

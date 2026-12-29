@@ -15,7 +15,6 @@ The following sections contain documentation about every node in the G'MIC / Tes
     Gentlemanbeggar nodes <_groupGMIC_Testing_Gentlemanbeggar.rst>
     GiniArt nodes <_groupGMIC_Testing_GiniArt.rst>
     Gmic Tutorials nodes <_groupGMIC_Testing_GmicTutorials.rst>
-    Iain Fergusson nodes <_groupGMIC_Testing_IainFergusson.rst>
     Jayprich nodes <_groupGMIC_Testing_Jayprich.rst>
     Joan Rake nodes <_groupGMIC_Testing_JoanRake.rst>
     JéJé nodes <_groupGMIC_Testing_Jx00E9Jx00E9.rst>

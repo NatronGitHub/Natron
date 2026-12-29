@@ -24,7 +24,6 @@ The following sections contain documentation about every node in the G'MIC / Tes
     plugins/eu.gmic.DoNothing.rst
     plugins/eu.gmic.Polygonize.rst
     plugins/eu.gmic.Recolorize20130115.rst
-    plugins/eu.gmic.ReliefA.rst
     plugins/eu.gmic.SegmentsPointsTSP.rst
     plugins/eu.gmic.TestA.rst
     plugins/eu.gmic.TestB.rst

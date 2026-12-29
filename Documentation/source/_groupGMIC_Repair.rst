@@ -9,7 +9,6 @@ The following sections contain documentation about every node in the G'MIC / Rep
     :maxdepth: 1
 
     plugins/eu.gmic.AntiAlias.rst
-    plugins/eu.gmic.BandingDenoise.rst
     plugins/eu.gmic.BayerReconstruction.rst
     plugins/eu.gmic.CleanText.rst
     plugins/eu.gmic.CompressionBlur.rst
@@ -18,15 +17,12 @@ The following sections contain documentation about every node in the G'MIC / Rep
     plugins/eu.gmic.DenoiseCNN.rst
     plugins/eu.gmic.Descreen.rst
     plugins/eu.gmic.Despeckle.rst
-    plugins/eu.gmic.IainNoiseReduction2019.rst
-    plugins/eu.gmic.IainsFastDenoise.rst
     plugins/eu.gmic.InpaintHoles.rst
     plugins/eu.gmic.InpaintMorphological.rst
     plugins/eu.gmic.InpaintMultiScale.rst
     plugins/eu.gmic.InpaintPatchBased.rst
     plugins/eu.gmic.InpaintTransportDiffusion.rst
     plugins/eu.gmic.JPEGSmooth.rst
-    plugins/eu.gmic.MoireRemoval.rst
     plugins/eu.gmic.RedEyeAttenuation.rst
     plugins/eu.gmic.RemoveHotPixels.rst
     plugins/eu.gmic.RemoveScratches.rst

@@ -158,8 +158,9 @@ provided for convenience as sometimes the viewer might need refreshing for OpenG
 
     :param useCache: :class:`bool`
 
-Renders the current frame on the timeline. If *useCache* is False, the cache will not be used
-and the frame will be completely re-rendered.
+    Renders the current frame on the timeline. If *useCache* is False, the cache will not be used
+    and the frame will be completely re-rendered. A viewer in a tab behind another tab
+    of its pane doesn't render its current frame, and keeps its last image.
 
 
 .. method:: PyViewer.setFrameRange(firstFrame,lastFrame)

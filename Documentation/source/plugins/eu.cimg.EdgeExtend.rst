@@ -9,7 +9,7 @@ EdgeExtend node
 
 |pluginIcon| 
 
-*This documentation is for version 4.1 of EdgeExtend (eu.cimg.EdgeExtend).*
+*This documentation is for version 5.0 of EdgeExtend (eu.cimg.EdgeExtend).*
 
 Description
 -----------
