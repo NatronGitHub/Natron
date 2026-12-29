@@ -260,7 +260,9 @@ The functional tests of the main panels:
   theme: the selected nodes and links of the node graph, also with a light selection colour, the derivative
   handles of the Curve Editor, the text of the tables, the curves of the parametric parameters and of the Curve
   Editor, also when selected, new backdrops; and, in both themes, the selected, highlighted and rendering links;
-  the Start from Dark and Start from Light buttons);
+  the Start from Dark and Start from Light buttons),
+  ``test_theme_contrast.py`` (in both themes, the contrast of the text of the main window, its menus, panels and
+  dialogs with its background, measured on the rendered pixels with ``natroncontrast.py``, after a theme change too);
 - Viewer, Roto/RotoPaint and Tracker: the tests listed in `Coverage: Viewer, Roto/RotoPaint and Tracker`_ below.
   They use the helpers of ``natrontest.py`` for the named controls of the viewer: ``find_widget()``,
   ``click_widget()``, ``choose()`` (an item of a menu button), ``menu_items()`` and ``type_in_field()``.
