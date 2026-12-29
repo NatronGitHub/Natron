@@ -2124,9 +2124,9 @@ Settings::setDefaultValues()
     _textColor->setDefaultValue(0.78, 0);
     _textColor->setDefaultValue(0.78, 1);
     _textColor->setDefaultValue(0.78, 2);
-    _altTextColor->setDefaultValue(0.6, 0);
-    _altTextColor->setDefaultValue(0.6, 1);
-    _altTextColor->setDefaultValue(0.6, 2);
+    _altTextColor->setDefaultValue(0.71, 0);
+    _altTextColor->setDefaultValue(0.71, 1);
+    _altTextColor->setDefaultValue(0.71, 2);
     _timelinePlayheadColor->setDefaultValue(0.95, 0);
     _timelinePlayheadColor->setDefaultValue(0.54, 1);
     _timelinePlayheadColor->setDefaultValue(0., 2);
