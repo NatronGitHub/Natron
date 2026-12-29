@@ -243,7 +243,9 @@ The functional tests of the main panels:
   ``test_interact_swap_buffers.py`` (an interact that swaps the buffers in its Draw action, in the viewer and in the
   curve widget of a parametric parameter, is not drawn again and again; a swap outside a paint redraws),
   ``test_field_increment.py`` (the step of the numeric fields when it doesn't depend on the cursor position:
-  the plug-in's increment, in pixels for a normalised parameter, and tenths of it with *Control*);
+  the plug-in's increment, in pixels for a normalised parameter, and tenths of it with *Control*),
+  ``test_param_parametric.py`` (the curve view of a parametric parameter: deleting and adding control points, the
+  Reset button for one, all or some of the curves, with their undo);
 - Script Editor: ``test_script_editor.py`` (running a script, its output and errors, the history, script files),
   ``test_script_editor_output.py`` (the output shown as written, also that of pasted Python, the history,
   Show/Hide Output and auto-declared variables buttons), ``test_script_editor_callbacks.py`` (the output and errors

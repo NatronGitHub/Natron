@@ -28,6 +28,7 @@
 #include <cfloat>
 #include <algorithm> // min, max
 #include <stdexcept>
+#include <vector>
 
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
@@ -299,16 +300,34 @@ KnobGuiParametric::resetSelectedCurves()
 {
     QList<QTreeWidgetItem*> selected = _tree->selectedItems();
     KnobParametricPtr k = _knob.lock();
+    if (!k) {
+        return;
+    }
+    // the selected curves, reset in one undo step of the panel (the reset was not undoable)
+    std::vector<int> dimensions;
     for (int i = 0; i < selected.size(); ++i) {
         //find the items in the curves
         for (CurveGuis::iterator it = _curves.begin(); it != _curves.end(); ++it) {
             if ( it->treeItem == selected.at(i) ) {
-                k->resetToDefaultValue( it->curve->getDimension() );
+                dimensions.push_back( it->curve->getDimension() );
                 break;
             }
         }
     }
-    k->evaluateValueChange(0, k->getCurrentTime(), ViewIdx(0), eValueChangedReasonUserEdited);
+    if ( dimensions.empty() ) {
+        return;
+    }
+    const std::list<KnobIPtr> knobs(1, k);
+    if ( ( dimensions.size() == 1 ) || ( static_cast<int>( dimensions.size() ) == k->getDimension() ) ) {
+        pushUndoCommand( new RestoreDefaultsCommand(false, knobs, (dimensions.size() == 1) ? dimensions.front() : -1) );
+
+        return;
+    }
+    QUndoCommand* group = new QUndoCommand( tr("Reset %1 to default").arg( QString::fromUtf8( k->getLabel().c_str() ) ) );
+    for (int dimension : dimensions) {
+        new RestoreDefaultsCommand(false, knobs, dimension, group);
+    }
+    pushUndoCommand(group);
 }
 
 KnobIPtr
