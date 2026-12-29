@@ -28,6 +28,8 @@
 
 #include "Global/Macros.h"
 
+#include <initializer_list>
+
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
 #include <QColor>
@@ -49,6 +51,12 @@ double contrastRatio(const QColor& a, const QColor& b);
 /// color, or, if its contrast with background is below minContrast, color mixed with black (white on a dark
 /// background) in steps of a tenth until it reaches minContrast, black (white) at most.
 QColor readableOn(const QColor& color, const QColor& background, double minContrast);
+
+/// The first of candidates that has a contrast of at least minContrast with background and differs from avoid (by a
+/// distance of at least 0.4 between their RGB values, from 0 to 1 each), or, if none does, the one of black and white
+/// that has the most contrast with background.
+QColor pickReadable(std::initializer_list<QColor> candidates, const QColor& background, double minContrast,
+                    const QColor& avoid);
 
 /// A colour of the preferences, such as &Settings::getTextColor, clamped to [0, 1].
 QColor settingsColor(void (Settings::*getter)(double*, double*, double*) const);
