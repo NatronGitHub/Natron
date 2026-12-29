@@ -17,8 +17,8 @@
  * ***** END LICENSE BLOCK ***** */
 
 // net.natron.test.ManyParams (Tests/ProjectLoadManyParams_Test.cpp): a generator with 1000 Double2D params, "p0" to
-// "p999", as a plug-in that stores a grid of points in its params has (openfx-misc's GridWarp). It does nothing
-// else; written against the C API.
+// "p999", as a plug-in that stores a grid of points in its params has (openfx-misc's GridWarp): the first half in the
+// group "grid0", the second in "grid1", both on the page "Controls". It does nothing else; written against the C API.
 
 #include <cstdio>
 #include <cstring>
@@ -54,6 +54,20 @@ describeInContext(OfxImageEffectHandle effect)
     if (stat != kOfxStatOK) {
         return stat;
     }
+    // a page with two groups, each with half of the params, as a plug-in that stores two grids of points
+    OfxPropertySetHandle pageProps;
+    stat = gParamSuite->paramDefine(paramSet, kOfxParamTypePage, "Controls", &pageProps);
+    if (stat != kOfxStatOK) {
+        return stat;
+    }
+    const char* const groups[2] = { "grid0", "grid1" };
+    for (int g = 0; g < 2; ++g) {
+        stat = gParamSuite->paramDefine(paramSet, kOfxParamTypeGroup, groups[g], &props);
+        if (stat != kOfxStatOK) {
+            return stat;
+        }
+        gPropSuite->propSetString(pageProps, kOfxParamPropPageChild, g, groups[g]);
+    }
     for (int i = 0; i < kParamCount; ++i) {
         char name[16];
         std::snprintf(name, sizeof(name), "p%d", i);
@@ -61,6 +75,7 @@ describeInContext(OfxImageEffectHandle effect)
         if (stat != kOfxStatOK) {
             return stat;
         }
+        gPropSuite->propSetString(props, kOfxParamPropParent, 0, groups[i < kParamCount / 2 ? 0 : 1]);
     }
 
     return kOfxStatOK;
