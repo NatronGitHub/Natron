@@ -17,6 +17,7 @@ Functions
 
 - def :meth:`get<NatronEngine.ColorParam.get>` ()
 - def :meth:`get<NatronEngine.ColorParam.get>` (frame)
+- def :meth:`getDefaultInterpolation<NatronEngine.ColorParam.getDefaultInterpolation>` ()
 - def :meth:`getDefaultValue<NatronEngine.ColorParam.getDefaultValue>` ([dimension=0])
 - def :meth:`getDisplayMaximum<NatronEngine.ColorParam.getDisplayMaximum>` (dimension)
 - def :meth:`getDisplayMinimum<NatronEngine.ColorParam.getDisplayMinimum>` (dimension)
@@ -27,6 +28,7 @@ Functions
 - def :meth:`restoreDefaultValue<NatronEngine.ColorParam.restoreDefaultValue>` ([dimension=0])
 - def :meth:`set<NatronEngine.ColorParam.set>` (r, g, b, a)
 - def :meth:`set<NatronEngine.ColorParam.set>` (r, g, b, a, frame)
+- def :meth:`setDefaultInterpolation<NatronEngine.ColorParam.setDefaultInterpolation>` (interpolation)
 - def :meth:`setDefaultValue<NatronEngine.ColorParam.setDefaultValue>` (value[, dimension=0])
 - def :meth:`setDisplayMaximum<NatronEngine.ColorParam.setDisplayMaximum>` (maximum[, dimension=0])
 - def :meth:`setDisplayMinimum<NatronEngine.ColorParam.setDisplayMinimum>` (minimum[, dimension=0])
@@ -71,6 +73,20 @@ Returns a :doc:`ColorTuple` of the color held by the parameter at the given *fra
 
 Returns a :doc:`ColorTuple` of the color held by the parameter at the current timeline's time.
 
+
+
+
+.. method:: ColorParam.getDefaultInterpolation()
+
+
+    :rtype: :class:`KeyframeTypeEnum<NatronEngine.Natron.KeyframeTypeEnum>`
+
+
+Returns the interpolation of the keyframes added to this parameter from now on: the one that
+:func:`setDefaultInterpolation()<NatronEngine.ColorParam.setDefaultInterpolation>` set, or that the
+OpenFX plug-in of the parameter chose (``kOfxParamInterpType``), else Natron's default, ``eKeyframeTypeSmooth``.
+
+.. versionadded:: 2.6
 
 
 
@@ -201,6 +217,28 @@ Set the value of this parameter to be [*r*,*g*,*b*,*a*].
 If this parameter is animated (see :func:`getIsAnimated(dimension)<NatronEngine.AnimatedParam.getIsAnimated>`
 then this function will automatically add a keyframe at the timeline's current time.
 
+
+
+
+.. method:: ColorParam.setDefaultInterpolation(interpolation)
+
+
+    :param interpolation: :class:`KeyframeTypeEnum<NatronEngine.Natron.KeyframeTypeEnum>`
+
+
+Sets the interpolation of the keyframes added to this parameter from now on, in every dimension,
+whoever adds them: :func:`setValueAtTime()<NatronEngine.ColorParam.setValueAtTime>`, the user, or
+the plug-in. It is one of ``eKeyframeTypeConstant``, ``eKeyframeTypeLinear``,
+``eKeyframeTypeSmooth``, ``eKeyframeTypeCatmullRom``, ``eKeyframeTypeCubic`` and
+``eKeyframeTypeHorizontal``; another value raises :class:`ValueError`. The existing keyframes keep
+their interpolation (see
+:func:`setInterpolationAtTime()<NatronEngine.AnimatedParam.setInterpolationAtTime>`).
+
+A user parameter saves it with the project, and a Group exported as a PyPlug sets it on its
+parameters (see :ref:`pyplugWriting-ext`). On a parameter of a plug-in, it lasts until the node is
+created again: the plug-in then sets its own.
+
+.. versionadded:: 2.6
 
 
 

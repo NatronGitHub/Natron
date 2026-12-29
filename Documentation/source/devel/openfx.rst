@@ -86,7 +86,9 @@ Default interpolation of keyframes
     says which (``Smooth`` or ``ConstantStep``). The property is newer than
     OpenFX 1.5.1, so a host may not know it: set it with ``propSetString``
     and ignore a ``kOfxStatErrUnknown`` status (the Support library's
-    ``setInterpType()`` returns false then).
+    ``setInterpType()`` returns false then). Python scripts read and change
+    it with ``getDefaultInterpolation()`` and ``setDefaultInterpolation()``
+    (``IntParam``, ``DoubleParam``, ``ColorParam``).
 
 Change reasons
     Natron reports every change that the plug-in doesn't make itself with

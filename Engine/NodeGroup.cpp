@@ -2385,6 +2385,13 @@ exportKnobValues(int indentLevel,
                 }
                 KeyFrameSet::const_iterator computedKey = computedKeys.begin();
                 std::list<KeyFrame> derivatives;
+                // the interpolation that setValueAtTime() gives a new keyframe (Knob<T>::makeKeyFrame(),
+                // Curve::addKeyFrame()): the param's (kOfxParamInterpType, or setDefaultInterpolation(), which
+                // exportUserKnob() writes before the values), else Constant on an int param and Smooth on the others
+                KeyframeTypeEnum newKeyInterpolation = eKeyframeTypeNone;
+                if ( !knob->getDefaultKeyFrameInterpolation(&newKeyInterpolation) ) {
+                    newKeyInterpolation = isInt ? eKeyframeTypeConstant : eKeyframeTypeSmooth;
+                }
                 // the option ID of each keyframe, as the .ntp file saves it (KnobChoice::getKeyframeOptionIDs()), also
                 // one that the plug-in removed from a StrChoice param, which the keyframe keeps: a newer version of the
                 // plug-in may have it at another index (ChoiceParam.setValueAtTime() takes it). For the menus whose
@@ -2439,8 +2446,8 @@ exportKnobValues(int indentLevel,
                         if (ownDerivatives) {
                             // after all the keyframes are set, which change the derivatives of their neighbours
                             derivatives.push_back(*it3);
-                        } else if ( isDouble && (it3->getInterpolation() != eKeyframeTypeSmooth) ) {
-                            // a new keyframe is smooth (KeyFrame::KeyFrame())
+                        } else if ( (isDouble || isInt) && (it3->getInterpolation() != newKeyInterpolation) ) {
+                            // a keyframe whose interpolation differs from the one that setValueAtTime() gives it
                             WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setInterpolationAtTime(") + NUM_TIME( it3->getTime() ) + QString::fromUtf8(", ") +
                                                                     keyframeTypeToPython( it3->getInterpolation() ) + QString::fromUtf8(", ") + NUM_INT(i) + QLatin1Char(')') );
                         }
@@ -3052,6 +3059,14 @@ exportUserKnob(int indentLevel,
     if ( knob->canAnimate() ) {
         QString animStr = knob->isAnimationEnabled() ? QString::fromUtf8("True") : QString::fromUtf8("False");
         WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setAnimationEnabled(") + animStr + QString::fromUtf8(")") );
+    }
+
+    // the interpolation of the new keyframes, which the plug-in of an exposed param may have chosen
+    // (kOfxParamInterpType), or a script (setDefaultInterpolation()); before the values, whose keyframes keep their own
+    KeyframeTypeEnum newKeysInterpolation = eKeyframeTypeNone;
+    if ( knob->getDefaultKeyFrameInterpolation(&newKeysInterpolation) ) {
+        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDefaultInterpolation(") + keyframeTypeToPython(newKeysInterpolation) +
+                                                 QString::fromUtf8(")") );
     }
 
     if (withValues) {

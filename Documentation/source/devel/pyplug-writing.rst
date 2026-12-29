@@ -318,6 +318,11 @@ The exported file has this layout:
   ``getIconPath()`` and ``getPluginDescription()`` if you gave an icon and a description;
 - ``createInstance(app, group)``, which creates the user parameters of the group, then each node
   with its parameters, then the connections and the expressions. Viewer nodes are not exported.
+  A parameter of the Group (a user parameter, or one exposed from a node inside it) keeps the
+  interpolation of its new keyframes when the OpenFX plug-in of that node chose one, or a script
+  set it: the exported script sets it with
+  :func:`setDefaultInterpolation()<NatronEngine.DoubleParam.setDefaultInterpolation>`, before the
+  keyframes, which keep their own interpolation.
   A link to a parameter of a node outside the Group names that node by its path in the project
   (``app.getNode("Transform1")``), so it works only in a project that has that node.
   A PyPlug node inside the Group is written with all its nodes, then made that PyPlug again with

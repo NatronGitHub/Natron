@@ -147,6 +147,53 @@ raiseIfOfDifferentApps(const KnobI* thisKnob,
     return true;
 }
 
+// The interpolation of the keyframes added to a numeric parameter (KnobI::setDefaultKeyFrameInterpolation()): one that
+// a keyframe can have without its own tangents. Free, Broken and None set a ValueError, which the binding raises.
+static void
+setDefaultInterpolationOrRaise(const KnobIPtr& knob,
+                               KeyframeTypeEnum interpolation,
+                               const char* function)
+{
+    if (!knob) {
+        return;
+    }
+    switch (interpolation) {
+    case eKeyframeTypeConstant:
+    case eKeyframeTypeLinear:
+    case eKeyframeTypeSmooth:
+    case eKeyframeTypeCatmullRom:
+    case eKeyframeTypeCubic:
+    case eKeyframeTypeHorizontal:
+        knob->setDefaultKeyFrameInterpolation(interpolation);
+
+        return;
+    case eKeyframeTypeFree:
+    case eKeyframeTypeBroken:
+    case eKeyframeTypeNone:
+        break;
+    }
+    const std::string message = std::string(function) + ": the interpolation of new keyframes must be eKeyframeTypeConstant, "
+                                "eKeyframeTypeLinear, eKeyframeTypeSmooth, eKeyframeTypeCatmullRom, eKeyframeTypeCubic or "
+                                "eKeyframeTypeHorizontal";
+    PyErr_SetString( PyExc_ValueError, message.c_str() );
+}
+
+// The interpolation of the keyframes added to a numeric parameter: the one set, else Natron's default, Constant on an
+// Int parameter (Curve::addKeyFrame()) and Smooth on the others
+static KeyframeTypeEnum
+defaultInterpolationOf(const KnobIPtr& knob)
+{
+    if (!knob) {
+        return eKeyframeTypeNone;
+    }
+    KeyframeTypeEnum interpolation = eKeyframeTypeNone;
+    if ( knob->getDefaultKeyFrameInterpolation(&interpolation) ) {
+        return interpolation;
+    }
+
+    return dynamic_cast<KnobInt*>( knob.get() ) ? eKeyframeTypeConstant : eKeyframeTypeSmooth;
+}
+
 Param::Param(const KnobIPtr& knob)
     : _knob(knob)
 {
@@ -1330,6 +1377,18 @@ IntParam::getDisplayMaximum(int dimension) const
     return knob->getDisplayMaximum(dimension);
 }
 
+void
+IntParam::setDefaultInterpolation(KeyframeTypeEnum interpolation)
+{
+    setDefaultInterpolationOrRaise(knobOrRaise( _intKnob.lock() ), interpolation, "IntParam.setDefaultInterpolation()");
+}
+
+KeyframeTypeEnum
+IntParam::getDefaultInterpolation() const
+{
+    return defaultInterpolationOf( knobOrRaise( _intKnob.lock() ) );
+}
+
 int
 IntParam::addAsDependencyOf(int fromExprDimension,
                             Param* param,
@@ -1757,6 +1816,18 @@ DoubleParam::getDisplayMaximum(int dimension) const
     return knob->getDisplayMaximum(dimension);
 }
 
+void
+DoubleParam::setDefaultInterpolation(KeyframeTypeEnum interpolation)
+{
+    setDefaultInterpolationOrRaise(knobOrRaise( _doubleKnob.lock() ), interpolation, "DoubleParam.setDefaultInterpolation()");
+}
+
+KeyframeTypeEnum
+DoubleParam::getDefaultInterpolation() const
+{
+    return defaultInterpolationOf( knobOrRaise( _doubleKnob.lock() ) );
+}
+
 double
 DoubleParam::addAsDependencyOf(int fromExprDimension,
                                Param* param,
@@ -2030,6 +2101,18 @@ ColorParam::getDisplayMaximum(int dimension) const
         return 0.;
     }
     return knob->getDisplayMaximum(dimension);
+}
+
+void
+ColorParam::setDefaultInterpolation(KeyframeTypeEnum interpolation)
+{
+    setDefaultInterpolationOrRaise(knobOrRaise( _colorKnob.lock() ), interpolation, "ColorParam.setDefaultInterpolation()");
+}
+
+KeyframeTypeEnum
+ColorParam::getDefaultInterpolation() const
+{
+    return defaultInterpolationOf( knobOrRaise( _colorKnob.lock() ) );
 }
 
 double
