@@ -45,8 +45,11 @@
 // NodeUpgradeResult::paramsConverted) and that the old node didn't have at their defaults, and its user parameters.
 // A parameter that the old node had at a default that the new version changed gets the old default, so that the new
 // node renders as the old one did; the other parameters get the defaults of the new version. The links and
-// expressions of other nodes that read the old node's parameters read the new node's. The old node is then destroyed. Nothing is recorded for undo, and a node
-// is not upgraded while an undo group is open.
+// expressions of other nodes that read the old node's parameters read the new node's. The old node is then destroyed.
+// The new node and the nodes downstream of it are connected as a paste connects them: their plug-ins are told of
+// their inputs once the upgrade is done, as after a project load, so that a plug-in that sets parameters from an
+// input that the user connects doesn't replace the values carried over (upgradeAsNodeTree()). Nothing is recorded
+// for undo, and a node is not upgraded while an undo group is open.
 // A PyPlug node (#2994) is made by the installed script of the new version, with the nodes inside it of that version,
 // and gets the values, expressions and links of the user parameters of the old one; the new version's
 // upgradeInstance(app, group, fromVersion, old), if its module defines it, then reads the old node to set the new

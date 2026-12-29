@@ -1427,36 +1427,10 @@ upgrade(const NodePtr& node,
     }
 } // upgrade
 
-void
-appendUpgrades(const NodeCollectionPtr& group,
-               std::list<NodeUpgradeResult>* reports)
-{
-    // a copy: the upgrades replace nodes
-    const NodesList nodes = group->getNodes();
-    for (const NodePtr& node : nodes) {
-        if ( !node->isPartOfProject() || !node->isActivated() ) {
-            continue;
-        }
-        const NodePtr embedded = embeddedReaderOrWriter(*node);
-        const std::string pluginID = ( embedded ? embedded : node )->getPluginID();
-        const int major = ( embedded ? embedded : node )->getMajorVersion();
-        if ( latestMajor(pluginID) > major ) {
-            reports->push_back( upgradeNodeToLatestMajor(node) );
-            continue;
-        }
-        // (the nodes of a PyPlug, a Write node and a Tracker are their own)
-        NodeGroup* isGroup = node->isEffectGroup();
-        if ( isGroup && !node->isPyPlug() && isGroup->isSubGraphUserVisible() ) {
-            appendUpgrades(std::dynamic_pointer_cast<NodeCollection>( node->getEffectInstance() ), reports);
-        }
-    }
-}
-} // anonymous namespace
-
+// upgradeNodeToLatestMajor() inside a node tree creation (upgradeAsNodeTree())
 NodeUpgradeResult
-upgradeNodeToLatestMajor(const NodePtr& node)
+upgradeNode(const NodePtr& node)
 {
-    assert( QThread::currentThread() == qApp->thread() );
     NodeUpgradeResult report;
     if (!node) {
         return report;
@@ -1482,13 +1456,123 @@ upgradeNodeToLatestMajor(const NodePtr& node)
     return report;
 }
 
+// The new nodes of the reports
+NodesList
+createdNodes(const std::list<NodeUpgradeResult>& reports)
+{
+    NodesList nodes;
+    for (const NodeUpgradeResult& report : reports) {
+        const NodePtr node = report.node.lock();
+        if (report.upgraded && node) {
+            nodes.push_back(node);
+        }
+    }
+
+    return nodes;
+}
+
+// Runs upgrades, which create nodes and connect them, as a node tree creation (a paste, CreatingNodeTreeFlag_RAII):
+// the effects whose inputs the upgrades connect, the new nodes and the nodes downstream of them, are told of them once
+// the upgrades are done (AppInstance::notifyInputsConnectedInNodeTree(), kProjectLoadChangeReason), not as of inputs
+// that the user connects, where plug-ins set parameters from their inputs and would replace the values that the
+// upgrade carried over (Transform centres itself on its input and keys its translation, CornerPin sets its points from
+// the input's region of definition, Grade and the other colour plug-ins set (Un)premult from the input's
+// premultiplication).
+// OFX 1.5.1 has no rule for this. Its kOfxActionInstanceChanged gives kOfxChangeUserEdited as "the user or host
+// changed the instance somehow and caused a change to something, this includes undo/redos, resets and loading values
+// from files or presets", and kOfxChangePluginEdited as "the plugin itself has changed the value of the instance in
+// some action". openfx main (after 1.5.1) adds to kOfxActionInstanceChanged: "when a host loads a plugin instance from
+// a saved project, if the input clips are not connected at that time, the host must call `instanceChanged` after
+// kOfxActionCreateInstance and after the host has hooked up all clips, with property kOfxPropType = kOfxTypeClip and
+// kOfxPropChangeReason = kOfxChangePluginEdited". Natron extends that rule to the nodes that a paste, a clone or a
+// PyPlug creates and to the nodes downstream of them (OfxEffectInstance.cpp, kProjectLoadChangeReason); an upgrade
+// loads the new node as a project saved with the new version would be loaded, one more case of that extension.
+// A PyPlug's upgradeInstance() runs inside it too, as its createInstance() does: the data that depend on the inputs
+// of the new node's nodes are computed, and their plug-ins told of their inputs, once the upgrade is done.
+// upgrades returns the new nodes. Inside an enclosing node tree creation (a Python project's script that upgrades
+// nodes), that creation tells the nodes and refreshes the previews once it ends. If an upgrade throws, the nodes that
+// it connected are neither refreshed nor told (InputsConnectedInNodeTree_RAII discards them), as after a paste that
+// fails; the upgrades report their errors rather than throw.
+template <typename Upgrades>
+void
+upgradeAsNodeTree(const AppInstancePtr& app,
+                  const Upgrades& upgrades)
+{
+    if (!app) {
+        ignore_result( upgrades() );
+
+        return;
+    }
+    InputsConnectedInNodeTree_RAII inputsConnected( app.get() );
+    NodesList created;
+    {
+        const CreatingNodeTreeFlag_RAII createNodeTree(app);
+        created = upgrades();
+    }
+    if ( created.empty() ) {
+        return;
+    }
+    inputsConnected.keep(); // told by forceComputeInputDependentDataOnAllTrees(), or by the enclosing tree creation
+    if ( app->isCreatingNodeTree() ) {
+        return;
+    }
+    // after the tree creation, which skips the refresh of every node (Node::refreshInputRelatedDataRecursiveInternal())
+    app->getProject()->forceComputeInputDependentDataOnAllTrees();
+    // and the previews, which are not computed while a node tree is being created (RefreshPreviewsOfCreatedNodes_RAII)
+    refreshPreviewsOfNodes(app, created);
+}
+
+void
+appendUpgrades(const NodeCollectionPtr& group,
+               std::list<NodeUpgradeResult>* reports)
+{
+    // a copy: the upgrades replace nodes
+    const NodesList nodes = group->getNodes();
+    for (const NodePtr& node : nodes) {
+        if ( !node->isPartOfProject() || !node->isActivated() ) {
+            continue;
+        }
+        const NodePtr embedded = embeddedReaderOrWriter(*node);
+        const std::string pluginID = ( embedded ? embedded : node )->getPluginID();
+        const int major = ( embedded ? embedded : node )->getMajorVersion();
+        if ( latestMajor(pluginID) > major ) {
+            reports->push_back( upgradeNode(node) );
+            continue;
+        }
+        // (the nodes of a PyPlug, a Write node and a Tracker are their own)
+        NodeGroup* isGroup = node->isEffectGroup();
+        if ( isGroup && !node->isPyPlug() && isGroup->isSubGraphUserVisible() ) {
+            appendUpgrades(std::dynamic_pointer_cast<NodeCollection>( node->getEffectInstance() ), reports);
+        }
+    }
+}
+} // anonymous namespace
+
+NodeUpgradeResult
+upgradeNodeToLatestMajor(const NodePtr& node)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    NodeUpgradeResult report;
+    upgradeAsNodeTree(node ? node->getApp() : AppInstancePtr(), [&]() {
+        report = upgradeNode(node);
+
+        return createdNodes( std::list<NodeUpgradeResult>(1, report) );
+    });
+
+    return report;
+}
+
 std::list<NodeUpgradeResult>
 upgradeNodesToLatestMajors(const NodeCollectionPtr& group)
 {
     assert( QThread::currentThread() == qApp->thread() );
     std::list<NodeUpgradeResult> reports;
     if (group) {
-        appendUpgrades(group, &reports);
+        upgradeAsNodeTree(group->getApplication(), [&]() {
+            appendUpgrades(group, &reports);
+
+            return createdNodes(reports);
+        });
     }
 
     return reports;

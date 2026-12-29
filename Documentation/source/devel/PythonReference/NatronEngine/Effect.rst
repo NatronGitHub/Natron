@@ -706,7 +706,9 @@ Returns the ID of the plug-in that this node instantiate.
     whose functions the PyPlug imports), it is called with the new node as *group*, the major version of this node
     as *fromVersion*, and this node, which can still be read, as *old*, so that it can carry over a parameter that
     the new version renamed or changed (see :ref:`pyplugWriting-update`). While it runs, the new node has a
-    temporary name, and *old* still has its name; the new node gets that name afterwards.
+    temporary name, and *old* still has its name; the new node gets that name afterwards. It runs while the upgrade
+    is being made, as ``createInstance()`` does: the data that depend on the inputs (regions of definition,
+    metadata, layer menus) are computed, and the plug-ins are told of their inputs, once the upgrade is done.
     An error in it is in the report.
 
     Nothing changes if the node already has the latest major version, or if it can't be upgraded:

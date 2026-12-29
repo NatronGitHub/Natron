@@ -415,6 +415,75 @@ TEST(NodeUpgrade, ConvertsKeyframesNaNsAndOwnLinks)
                linkedResult.linksNotRestored );
 }
 
+// The upgrade connects the new node, and connects the nodes downstream to it, as a paste does: their plug-ins are told
+// of their inputs as after a project load, not as of inputs that the user connects, where a plug-in sets parameters
+// from its input (major 2 sets centre, as Transform centres itself on its input) and replaced the values carried over;
+// premult, left at its default with premultChanged unset, as a project of Natron 2.0 has (Un)premult of Grade, is kept
+// too, where major 2 sets it from the input as the colour plug-ins of SupportExt do
+TEST(NodeUpgrade, ReconnectionKeepsTheValuesCarriedOver)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr src = createNamed(kNatronTestPluginMajors, 2, project, "src");
+    const NodePtr old = createNamed(kNatronTestPluginMajors, 1, project, "old");
+    const NodePtr down = createNamed(kNatronTestPluginMajors, 2, project, "down");
+    ASSERT_TRUE(src && old && down);
+    ASSERT_TRUE( old->connectInput(src, 0) );
+    ASSERT_TRUE( down->connectInput(old, 0) );
+    // what the user's connection does
+    EXPECT_EQ( 100., doubleKnob(down, "centre")->getValue(0) );
+    EXPECT_TRUE( boolKnob(down, "premult")->getValue(0) );
+    EXPECT_FALSE( boolKnob(old, "premult")->getValue(0) );
+    doubleKnob(old, "centre")->setValue(5.);
+    doubleKnob(down, "centre")->setValue(7.);
+
+    const NodeUpgradeResult result = upgradeNodeToLatestMajor(old);
+    ASSERT_TRUE(result.upgraded) << describeNodeUpgrade(result).toStdString();
+    const NodePtr upgraded = result.node.lock();
+    ASSERT_TRUE( bool(upgraded) );
+    EXPECT_EQ( src, upgraded->getInput(0) );
+    EXPECT_EQ( upgraded, down->getInput(0) );
+    EXPECT_EQ( 5., doubleKnob(upgraded, "centre")->getValue(0) );
+    EXPECT_FALSE( boolKnob(upgraded, "premult")->getValue(0) );
+    EXPECT_EQ( 7., doubleKnob(down, "centre")->getValue(0) );
+
+    // and so does an upgrade of all the nodes
+    const NodePtr other = createNamed(kNatronTestPluginMajors, 1, project, "other");
+    ASSERT_TRUE(other);
+    ASSERT_TRUE( other->connectInput(src, 0) );
+    doubleKnob(other, "centre")->setValue(3.);
+    const std::list<NodeUpgradeResult> results = upgradeNodesToLatestMajors(project);
+    ASSERT_EQ( 1U, results.size() );
+    ASSERT_TRUE( results.front().upgraded ) << describeNodeUpgrade( results.front() ).toStdString();
+    EXPECT_EQ( 3., doubleKnob(project->getNodeByName("other"), "centre")->getValue(0) );
+    EXPECT_FALSE( boolKnob(project->getNodeByName("other"), "premult")->getValue(0) );
+
+    // and so does an upgrade inside an enclosing node tree creation (a Python project's script that upgrades nodes),
+    // which tells the nodes once it ends
+    const NodePtr nested = createNamed(kNatronTestPluginMajors, 1, project, "nested");
+    ASSERT_TRUE(nested);
+    ASSERT_TRUE( nested->connectInput(src, 0) );
+    doubleKnob(nested, "centre")->setValue(4.);
+    const AppInstancePtr app = appPTR->getTopLevelInstance();
+    {
+        InputsConnectedInNodeTree_RAII inputsConnected( app.get() );
+        {
+            const CreatingNodeTreeFlag_RAII createNodeTree(app);
+            const NodeUpgradeResult nestedResult = upgradeNodeToLatestMajor(nested);
+            ASSERT_TRUE(nestedResult.upgraded) << describeNodeUpgrade(nestedResult).toStdString();
+            EXPECT_TRUE( app->isCreatingNodeTree() );
+        }
+        inputsConnected.keep();
+        project->forceComputeInputDependentDataOnAllTrees();
+    }
+    EXPECT_EQ( 4., doubleKnob(project->getNodeByName("nested"), "centre")->getValue(0) );
+    EXPECT_FALSE( boolKnob(project->getNodeByName("nested"), "premult")->getValue(0) );
+}
+
 // The nodes of the project and of its Groups whose plug-in has a newer major are upgraded, each reported; a node of
 // the latest major is left as it is, and upgrading it reports that it has the latest version.
 TEST(NodeUpgrade, AllNodesInGroups)

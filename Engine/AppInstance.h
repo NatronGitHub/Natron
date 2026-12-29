@@ -908,6 +908,13 @@ public:
     ~RefreshPreviewsOfCreatedNodes_RAII();
 };
 
+/**
+ * @brief Computes the previews of the nodes (and, for groups, of the nodes inside them), as
+ * RefreshPreviewsOfCreatedNodes_RAII does for the nodes that it saw created. Does nothing in a background app or
+ * while a node tree is being created: the outermost tree creation refreshes them once complete.
+ **/
+void refreshPreviewsOfNodes(const AppInstancePtr& app, const NodesList& nodes);
+
 NATRON_NAMESPACE_EXIT
 
 #endif // APPINSTANCE_H

@@ -387,14 +387,30 @@ RefreshPreviewsOfCreatedNodes_RAII::~RefreshPreviewsOfCreatedNodes_RAII()
     AppInstancePtr app = _app.lock();
     NodeCollectionPtr collection = _collection.lock();
 
-    if ( !app || !collection || app->isBackground() || app->isCreatingNodeTree() ) {
+    if (!app || !collection) {
         return;
     }
     std::set<NodePtr> nodesBefore( _nodesBefore.begin(), _nodesBefore.end() );
+    NodesList created;
+    const NodesList nodes = collection->getNodes();
+    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        if ( *it && ( nodesBefore.find(*it) == nodesBefore.end() ) ) {
+            created.push_back(*it);
+        }
+    }
+    refreshPreviewsOfNodes(app, created);
+}
+
+void
+refreshPreviewsOfNodes(const AppInstancePtr& app,
+                       const NodesList& nodes)
+{
+    if ( !app || app->isBackground() || app->isCreatingNodeTree() ) {
+        return;
+    }
     const double time = app->getTimeLine()->currentFrame();
-    NodesList nodes = collection->getNodes();
-    for (NodesList::iterator it = nodes.begin(); it != nodes.end(); ++it) {
-        if ( !*it || ( nodesBefore.find(*it) != nodesBefore.end() ) ) {
+    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        if (!*it) {
             continue;
         }
         // NodeGui::forceComputePreview() checks that the preview is enabled and the node is activated

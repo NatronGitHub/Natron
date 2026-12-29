@@ -24,7 +24,9 @@
 // integer becomes a double, a double an integer, a checkbox a menu, a string a double), another its dimensions,
 // another its default, another its default past its sixth digit, a menu its default option, another menu loses its
 // default option, a third has no options in major 2 (as a menu that the plug-in fills from its inputs), and the inputs
-// after Source differ (Extra and Spare in major 1, Other in major 2).
+// after Source differ (Extra and Spare in major 1, Other in major 2). Major 2 sets centre when the user connects its
+// Source input, as Transform sets its centre from its input, and premult unless premultChanged is set, as the colour
+// plug-ins of SupportExt set (Un)premult from their input's premultiplication.
 // net.natron.test.MajorsNotOffered: the same majors, but its major 2 renders only with the GPU API that Natron doesn't
 // build on this OS (CUDA on macOS, Metal on the others), so that Natron never offers it (Plugin::isOffered()).
 
@@ -142,6 +144,13 @@ majorsMain(const char* action,
             { "doubleToInt", (Major == 1) ? kOfxParamTypeDouble : kOfxParamTypeInteger, true, true },
             { "checkboxToMenu", (Major == 1) ? kOfxParamTypeBoolean : kOfxParamTypeChoice, true, true },
             { "stringToDouble", (Major == 1) ? kOfxParamTypeString : kOfxParamTypeDouble, true, true },
+            // set to 100 by major 2 when the user connects its Source clip (kOfxChangeUserEdited), as Transform sets
+            // its centre from its input
+            { "centre", kOfxParamTypeDouble, true, true },
+            // set to true by major 2 when the user connects its Source clip, unless premultChanged is set
+            // (ofxsPremultUpdateFromSourceClip() of SupportExt), both off by default
+            { "premult", kOfxParamTypeBoolean, true, true },
+            { "premultChanged", kOfxParamTypeBoolean, true, true },
         };
         for (const auto& def : defs) {
             if ( !( (Major == 1) ? def.inMajor1 : def.inMajor2 ) ) {
@@ -173,6 +182,35 @@ majorsMain(const char* action,
                 gPropSuite->propSetString(props, kOfxParamPropChoiceOption, 0, "a");
                 gPropSuite->propSetString(props, kOfxParamPropChoiceOption, 1, "b");
                 gPropSuite->propSetInt(props, kOfxParamPropDefault, 0, 1);
+            }
+        }
+
+        return kOfxStatOK;
+    }
+    if ( (Major == 2) && (std::strcmp(action, kOfxActionInstanceChanged) == 0) ) {
+        const char* type = nullptr;
+        const char* name = nullptr;
+        const char* reason = nullptr;
+        if ( inArgs && (gPropSuite->propGetString(inArgs, kOfxPropType, 0, &type) == kOfxStatOK) &&
+             (gPropSuite->propGetString(inArgs, kOfxPropName, 0, &name) == kOfxStatOK) &&
+             (gPropSuite->propGetString(inArgs, kOfxPropChangeReason, 0, &reason) == kOfxStatOK) && type && name && reason &&
+             (std::strcmp(type, kOfxTypeClip) == 0) && (std::strcmp(name, kOfxImageEffectSimpleSourceClipName) == 0) &&
+             (std::strcmp(reason, kOfxChangeUserEdited) == 0) ) {
+            OfxParamSetHandle params;
+            if (gEffectSuite->getParamSet(effect, &params) != kOfxStatOK) {
+                return kOfxStatOK;
+            }
+            OfxParamHandle centre;
+            if (gParamSuite->paramGetHandle(params, "centre", &centre, nullptr) == kOfxStatOK) {
+                gParamSuite->paramSetValue(centre, 100.);
+            }
+            OfxParamHandle premult;
+            OfxParamHandle premultChanged;
+            int changed = 0;
+            if ( (gParamSuite->paramGetHandle(params, "premult", &premult, nullptr) == kOfxStatOK) &&
+                 (gParamSuite->paramGetHandle(params, "premultChanged", &premultChanged, nullptr) == kOfxStatOK) &&
+                 (gParamSuite->paramGetValue(premultChanged, &changed) == kOfxStatOK) && !changed ) {
+                gParamSuite->paramSetValue(premult, 1);
             }
         }
 
