@@ -33,12 +33,16 @@
 #include <objc/message.h>
 #endif
 
+#include <cstring>
+
 ///gui
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
 #include <QtGlobal> // for Q_OS_*
 #include <QDebug>
 #include <QSettings>
+#include <QStyle>
+#include <QStyleFactory>
 #include <QStyleHints>
 #include <QFileInfo>
 #include <QApplication>
@@ -400,7 +404,23 @@ GuiApplicationManager::initializeQApp(int &argc,
         // so the OpenGL objects of the widgets and of the OFX overlays drawn in them stay valid
         // (#536). This must be set before the QApplication is created.
         QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
+        // a style asked for on the command line (-style), read by the QApplication constructor, which removes it
+        bool styleArgument = false;
+        for (int i = 1; i < argc; ++i) {
+            if ( (std::strcmp(argv[i], "-style") == 0) || (std::strncmp(argv[i], "-style=", 7) == 0) ||
+                 (std::strcmp(argv[i], "--style") == 0) || (std::strncmp(argv[i], "--style=", 8) == 0) ) {
+                styleArgument = true;
+            }
+        }
         app = new Application(this, argc, argv);
+        // the Fusion style on every platform: it draws from the application palette, which follows the theme
+        // (Gui::loadStyleSheet()), where the macOS and Windows styles draw parts with the system's colours; a style
+        // asked for with -style or QT_STYLE_OVERRIDE is kept
+        if ( !styleArgument && qEnvironmentVariableIsEmpty("QT_STYLE_OVERRIDE") ) {
+            if ( QStyle * fusion = QStyleFactory::create( QString::fromUtf8("Fusion") ) ) {
+                QApplication::setStyle(fusion);
+            }
+        }
     }
     // QDesktopWidget is gone in Qt6. Its logicalDpiX()/logicalDpiY() rounded
     // the primary screen's QScreen values, and returned 72 when there was no
