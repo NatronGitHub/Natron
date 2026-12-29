@@ -86,24 +86,36 @@ public:
     void informationDialog(const QString& title,
                            const QString& message)
     {
+        // Off the main thread, this waits for the main thread to show the dialog, which may run Python.
+        PythonGILUnlocker pgl;
+
         Dialogs::informationDialog( title.toStdString(), message.toStdString() );
     }
 
     void warningDialog(const QString& title,
                        const QString& message)
     {
+        // Off the main thread, this waits for the main thread to show the dialog, which may run Python.
+        PythonGILUnlocker pgl;
+
         Dialogs::warningDialog( title.toStdString(), message.toStdString() );
     }
 
     void errorDialog(const QString& title,
                      const QString& message)
     {
+        // Off the main thread, this waits for the main thread to show the dialog, which may run Python.
+        PythonGILUnlocker pgl;
+
         Dialogs::errorDialog( title.toStdString(), message.toStdString() );
     }
 
     Natron::StandardButtonEnum questionDialog(const QString& title,
                                                         const QString& message)
     {
+        // Off the main thread, this waits for the main thread to show the dialog, which may run Python.
+        PythonGILUnlocker pgl;
+
         return Dialogs::questionDialog(title.toStdString(), message.toStdString(), false);
     }
 
