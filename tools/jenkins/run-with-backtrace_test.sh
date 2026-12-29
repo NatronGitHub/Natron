@@ -167,6 +167,21 @@ hasnt "a hung program under the script's own timeout: the script is stopped too"
 soon "a hung program under the script's own timeout: stopped soon after the limit"
 gone "a hung program under the script's own timeout"
 
+# Ubuntu 25.10 and later also have GNU's timeout as gnutimeout: a tool, not the hung program (gdb,
+# which kills each program it has printed, would kill it first, and then could no longer attach to
+# its child, no longer a descendant of gdb's: Yama)
+if command -v gnutimeout > /dev/null; then
+    run 2 bash -c "gnutimeout -s KILL 3600 \"$tmp/hang\"; echo next test"
+    check "a hung program under gnutimeout: status 124" 124 "$status"
+    has "a hung program under gnutimeout: its backtrace" 'natron_test_hang_here'
+    check "a hung program under gnutimeout: one process debugged" 1 "$(grep -c '^\*\*\* process' "$tmp/log" || true)"
+    hasnt "a hung program under gnutimeout: the script is stopped too" '^next test'
+    soon "a hung program under gnutimeout: stopped soon after the limit"
+    gone "a hung program under gnutimeout"
+else
+    echo "SKIP a hung program under gnutimeout (not installed: Ubuntu 25.10 and later have it)"
+fi
+
 RUN_WITH_BACKTRACE_DEBUGGERS=none run 2 bash -c "\"$t\" -s KILL 3600 \"$tmp/hang\"; echo next test"
 check "no debugger, under the script's own timeout: status 124" 124 "$status"
 hasnt "no debugger, under the script's own timeout: the script is stopped too" '^next test'
