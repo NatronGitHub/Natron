@@ -567,6 +567,9 @@ struct KnobHelperPrivate
     std::string tooltipHint;
     bool hintIsMarkdown;
     bool isAnimationEnabled;
+    // see setDefaultKeyFrameInterpolation(): a KeyframeTypeEnum, or -1 if it was never called (read by any thread
+    // that sets a value)
+    std::atomic<int> defaultKeyFrameInterpolation;
     int dimension;
     /* the keys for a specific dimension*/
     CurvesMap curves;
@@ -694,6 +697,7 @@ struct KnobHelperPrivate
         , tooltipHint()
         , hintIsMarkdown(false)
         , isAnimationEnabled(true)
+        , defaultKeyFrameInterpolation(-1)
         , dimension(dimension_)
         , curves(dimension_)
         , mastersMutex()
@@ -4800,6 +4804,33 @@ KnobHelper::isAnimationEnabled() const
 }
 
 void
+KnobHelper::setDefaultKeyFrameInterpolation(KeyframeTypeEnum interp)
+{
+    _imp->defaultKeyFrameInterpolation = static_cast<int>(interp);
+}
+
+bool
+KnobHelper::getDefaultKeyFrameInterpolation(KeyframeTypeEnum* interp) const
+{
+    const int value = _imp->defaultKeyFrameInterpolation;
+    if (value < 0) {
+        return false;
+    }
+    *interp = static_cast<KeyframeTypeEnum>(value);
+
+    return true;
+}
+
+KeyframeTypeEnum
+KnobI::getKeyFrameInterpolationForNewKey() const
+{
+    KeyframeTypeEnum interp = eKeyframeTypeSmooth;
+    ignore_result( getDefaultKeyFrameInterpolation(&interp) );
+
+    return interp;
+}
+
+void
 KnobHelper::setName(const std::string & name,
                     bool throwExceptions)
 {
@@ -6831,6 +6862,10 @@ KnobHelper::createDuplicateOnHolder(KnobHolder* otherHolder,
     output->clone(this);
     if ( canAnimate() ) {
         output->setAnimationEnabled( isAnimationEnabled() );
+    }
+    KeyframeTypeEnum interp;
+    if ( getDefaultKeyFrameInterpolation(&interp) ) {
+        output->setDefaultKeyFrameInterpolation(interp);
     }
     output->setEvaluateOnChange( getEvaluateOnChange() );
     output->setHintToolTip(newToolTip);

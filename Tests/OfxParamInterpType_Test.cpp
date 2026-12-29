@@ -1,0 +1,411 @@
+/* ***** BEGIN LICENSE BLOCK *****
+ * This file is part of Natron <https://natrongithub.github.io/>,
+ * (C) 2018-2027 The Natron developers
+ *
+ * Natron is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * Natron is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
+ * ***** END LICENSE BLOCK ***** */
+
+// kOfxParamInterpType "Sets the default interpolation type of a Integer or Double parameter" (ofxParam.h of upstream
+// OpenFX main, https://github.com/AcademySoftwareFoundation/openfx/blob/main/include/ofxParam.h; not in OFX 1.5.1), and
+// Natron's fork generalises it to every dimension. The keyframes that the plug-in, the user or Python add to such a
+// parameter get that interpolation, on each of its dimensions; each keyframe keeps its own, which the user can change.
+// The property is optional: unset, or set to a value that isn't one of the three, the keyframes get Natron's default
+// (Smooth, Constant for an integer parameter), with no warning. The test plug-in is net.natron.test.ParamInterpType
+// (Tests/OfxTestPlugin/NatronTestPluginInterpType.cpp).
+
+// ***** BEGIN PYTHON BLOCK *****
+// from <https://docs.python.org/3/c-api/intro.html#include-files>:
+// "Since Python may define some pre-processor definitions which affect the standard headers on some systems, you must include Python.h before any standard headers are included."
+#include <Python.h>
+// ***** END PYTHON BLOCK *****
+
+#include "Global/Macros.h"
+
+#include <list>
+#include <string>
+
+#include <gtest/gtest.h>
+
+GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_OFF
+// clang-format off
+GCC_DIAG_OFF(unused-parameter)
+GCC_DIAG_OFF(sign-compare)
+#include <boost/archive/xml_iarchive.hpp>
+#include <boost/archive/xml_oarchive.hpp>
+#include <boost/serialization/list.hpp>
+#include <boost/serialization/map.hpp>
+#include <boost/serialization/string.hpp>
+#include <boost/serialization/vector.hpp>
+#include <boost/serialization/version.hpp>
+GCC_DIAG_ON(sign-compare)
+GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_ON
+GCC_DIAG_ON(unused-parameter)
+// clang-format on
+
+#include <ofxCore.h>
+#include <ofxParam.h>
+
+#include "Engine/AppInstance.h"
+#include "Engine/AppManager.h"
+#include "Engine/CreateNodeArgs.h"
+#include "Engine/Curve.h"
+#include "Engine/KnobSerialization.h"
+#include "Engine/KnobTypes.h"
+#include "Engine/LogEntry.h"
+#include "Engine/Node.h"
+#include "Engine/NodeSerialization.h"
+
+#include "OfxTestPlugin.h"
+#include "TestUtils.h"
+
+#define kNatronTestPluginParamInterpType "net.natron.test.ParamInterpType"
+
+NATRON_NAMESPACE_USING
+
+namespace {
+class OfxParamInterpTypeTest
+    : public ::testing::Test
+{
+protected:
+    NatronTest::NodeScope _nodes;
+    NodePtr _node;
+
+    virtual void SetUp() OVERRIDE
+    {
+        if ( NatronTestPlugin::requireTestPlugins({ kNatronTestPluginParamInterpType }) ) {
+            _node = _nodes.create(kNatronTestPluginParamInterpType);
+            ASSERT_TRUE( bool(_node) );
+        }
+    }
+
+    // a node of the plug-in made from serialization (a node saved in a project), destroyed with the test
+    NodePtr createFrom(const NodeSerializationPtr& serialization)
+    {
+        AppInstancePtr app = appPTR->getTopLevelInstance();
+        CreateNodeArgs args( kNatronTestPluginParamInterpType, app->getProject() );
+
+        args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+        args.setProperty<NodeSerializationPtr>(kCreateNodeArgsPropNodeSerialization, serialization);
+        args.setProperty<bool>(kCreateNodeArgsPropSilent, true);
+
+        return _nodes.add( app->createNode(args) );
+    }
+
+    // the value of the param's instance property kOfxParamInterpType, as the plug-in reads it
+    std::string instanceInterp(const char* name)
+    {
+        OfxPropertySetHandle props = 0;
+        const char* value = 0;
+
+        if ( (NatronTestPlugin::parameterSuite()->paramGetPropertySet(param(name), &props) != kOfxStatOK) ||
+             (NatronTestPlugin::propertySuite()->propGetString(props, kOfxParamInterpType, 0, &value) != kOfxStatOK) ||
+             !value ) {
+            return std::string();
+        }
+
+        return value;
+    }
+
+    // the handle of a parameter, or NULL
+    OfxParamHandle param(const char* name)
+    {
+        OFX::Host::Param::Instance* p = NatronTestPlugin::ofxParam(_node, name);
+
+        return p ? (OfxParamHandle)p->getHandle() : 0;
+    }
+
+    KnobIPtr knob(const std::string& name)
+    {
+        KnobIPtr k = _node->getKnobByName(name);
+
+        EXPECT_TRUE( bool(k) ) << name;
+
+        return k;
+    }
+
+    // the interpolation of the keyframe of the param at time in dimension, or eKeyframeTypeNone if it has none there
+    KeyframeTypeEnum interpAt(const std::string& name,
+                              double time,
+                              int dimension = 0)
+    {
+        return interpAt(_node, name, time, dimension);
+    }
+
+    KeyframeTypeEnum interpAt(const NodePtr& node,
+                              const std::string& name,
+                              double time,
+                              int dimension = 0)
+    {
+        KnobIPtr k = node->getKnobByName(name);
+        EXPECT_TRUE( bool(k) ) << name;
+        CurvePtr curve = k ? k->getCurve(ViewIdx(0), dimension) : CurvePtr();
+        KeyFrame key;
+
+        if ( !curve || !curve->getKeyFrameWithTime(time, &key) ) {
+            return eKeyframeTypeNone;
+        }
+
+        return key.getInterpolation();
+    }
+
+    // the status of the plug-in's write of kOfxParamInterpType on the param: 1 if it succeeded
+    static int setStatus(const std::string& name)
+    {
+        return NatronTestPlugin::counter("ParamInterpType.set." + name);
+    }
+};
+} // anonymous namespace
+
+// The keyframes that the plug-in sets (paramSetValueAtTime) on a 1D and a 2D double param and on an integer param get
+// their kOfxParamInterpType, Linear or ConstantStep, in every dimension; between two Linear keyframes of an integer
+// param, the value is interpolated (and rounded).
+TEST_F(OfxParamInterpTypeTest, PluginKeys)
+{
+    if (!_node) {
+        return;
+    }
+    const char* const set[] = {
+        "linearDouble", "constantDouble", "smoothDouble", "linearDouble2D", "constantDouble2D", "linearDouble3D",
+        "linearInt", "constantInt", "smoothInt", "linearInt2D", "constantInt3D", "linearRGBA", "constantRGB"
+    };
+    for (auto name : set) {
+        EXPECT_EQ( 1, setStatus(name) ) << name;
+    }
+    const OfxParameterSuiteV1* suite = NatronTestPlugin::parameterSuite();
+    ASSERT_TRUE(suite);
+    const char* const doubles[] = { "linearDouble", "constantDouble", "smoothDouble" };
+    for (auto name : doubles) {
+        OfxParamHandle p = param(name);
+        ASSERT_TRUE(p) << name;
+        EXPECT_EQ( kOfxStatOK, suite->paramSetValueAtTime(p, 1., 0.) );
+        EXPECT_EQ( kOfxStatOK, suite->paramSetValueAtTime(p, 5., 4.) );
+    }
+    const char* const doubles2D[] = { "linearDouble2D", "constantDouble2D" };
+    for (auto name : doubles2D) {
+        OfxParamHandle p = param(name);
+        ASSERT_TRUE(p) << name;
+        EXPECT_EQ( kOfxStatOK, suite->paramSetValueAtTime(p, 1., 0., 10.) );
+        EXPECT_EQ( kOfxStatOK, suite->paramSetValueAtTime(p, 5., 4., 20.) );
+    }
+    const char* const ints[] = { "linearInt", "constantInt", "smoothInt" };
+    for (auto name : ints) {
+        OfxParamHandle p = param(name);
+        ASSERT_TRUE(p) << name;
+        EXPECT_EQ( kOfxStatOK, suite->paramSetValueAtTime(p, 1., 0) );
+        EXPECT_EQ( kOfxStatOK, suite->paramSetValueAtTime(p, 5., 4) );
+    }
+    // the other numeric types
+    EXPECT_EQ( kOfxStatOK, suite->paramSetValueAtTime(param("linearDouble3D"), 1., 0., 0., 0.) );
+    EXPECT_EQ( kOfxStatOK, suite->paramSetValueAtTime(param("linearDouble3D"), 5., 4., 8., 12.) );
+    EXPECT_EQ( kOfxStatOK, suite->paramSetValueAtTime(param("linearInt2D"), 1., 0, 0) );
+    EXPECT_EQ( kOfxStatOK, suite->paramSetValueAtTime(param("linearInt2D"), 5., 4, 8) );
+    EXPECT_EQ( kOfxStatOK, suite->paramSetValueAtTime(param("constantInt3D"), 1., 0, 0, 0) );
+    EXPECT_EQ( kOfxStatOK, suite->paramSetValueAtTime(param("constantInt3D"), 5., 4, 8, 12) );
+    EXPECT_EQ( kOfxStatOK, suite->paramSetValueAtTime(param("linearRGBA"), 1., 0., 0., 0., 0.) );
+    EXPECT_EQ( kOfxStatOK, suite->paramSetValueAtTime(param("linearRGBA"), 5., 1., 1., 1., 1.) );
+    EXPECT_EQ( kOfxStatOK, suite->paramSetValueAtTime(param("constantRGB"), 1., 0., 0., 0.) );
+    EXPECT_EQ( kOfxStatOK, suite->paramSetValueAtTime(param("constantRGB"), 5., 1., 1., 1.) );
+    for (double time : { 1., 5. }) {
+        EXPECT_EQ( eKeyframeTypeLinear, interpAt("linearDouble", time) ) << time;
+        EXPECT_EQ( eKeyframeTypeConstant, interpAt("constantDouble", time) ) << time;
+        EXPECT_EQ( eKeyframeTypeSmooth, interpAt("smoothDouble", time) ) << time;
+        for (int dim = 0; dim < 2; ++dim) {
+            EXPECT_EQ( eKeyframeTypeLinear, interpAt("linearDouble2D", time, dim) ) << time << ' ' << dim;
+            EXPECT_EQ( eKeyframeTypeConstant, interpAt("constantDouble2D", time, dim) ) << time << ' ' << dim;
+        }
+        EXPECT_EQ( eKeyframeTypeLinear, interpAt("linearInt", time) ) << time;
+        EXPECT_EQ( eKeyframeTypeConstant, interpAt("constantInt", time) ) << time;
+        EXPECT_EQ( eKeyframeTypeSmooth, interpAt("smoothInt", time) ) << time;
+        for (int dim = 0; dim < 3; ++dim) {
+            EXPECT_EQ( eKeyframeTypeLinear, interpAt("linearDouble3D", time, dim) ) << time << ' ' << dim;
+            EXPECT_EQ( eKeyframeTypeConstant, interpAt("constantInt3D", time, dim) ) << time << ' ' << dim;
+            EXPECT_EQ( eKeyframeTypeConstant, interpAt("constantRGB", time, dim) ) << time << ' ' << dim;
+        }
+        for (int dim = 0; dim < 2; ++dim) {
+            EXPECT_EQ( eKeyframeTypeLinear, interpAt("linearInt2D", time, dim) ) << time << ' ' << dim;
+        }
+        for (int dim = 0; dim < 4; ++dim) {
+            EXPECT_EQ( eKeyframeTypeLinear, interpAt("linearRGBA", time, dim) ) << time << ' ' << dim;
+        }
+    }
+    // the instances report the plug-in's values
+    EXPECT_EQ( std::string(kOfxParamInterpTypeLinear), instanceInterp("linearDouble2D") );
+    EXPECT_EQ( std::string(kOfxParamInterpTypeConstantStep), instanceInterp("constantInt") );
+
+    // the values between the keyframes
+    double d = -1.;
+    EXPECT_EQ( kOfxStatOK, suite->paramGetValueAtTime(param("linearDouble"), 2., &d) );
+    EXPECT_DOUBLE_EQ(1., d);
+    EXPECT_EQ( kOfxStatOK, suite->paramGetValueAtTime(param("constantDouble"), 4.5, &d) );
+    EXPECT_DOUBLE_EQ(0., d);
+    double x = -1., y = -1.;
+    EXPECT_EQ( kOfxStatOK, suite->paramGetValueAtTime(param("linearDouble2D"), 2., &x, &y) );
+    EXPECT_DOUBLE_EQ(1., x);
+    EXPECT_DOUBLE_EQ(12.5, y);
+    int i = -1;
+    EXPECT_EQ( kOfxStatOK, suite->paramGetValueAtTime(param("linearInt"), 3., &i) );
+    EXPECT_EQ(2, i);
+    int ix = -1, iy = -1;
+    EXPECT_EQ( kOfxStatOK, suite->paramGetValueAtTime(param("linearInt2D"), 2., &ix, &iy) );
+    EXPECT_EQ(1, ix);
+    EXPECT_EQ(2, iy);
+    EXPECT_EQ( kOfxStatOK, suite->paramGetValueAtTime(param("constantInt"), 4.5, &i) );
+    EXPECT_EQ(0, i);
+}
+
+// The keyframes that the user sets, by a value at a time and with Set Key, get the interpolation too; each keyframe
+// keeps its own interpolation, which the user can change (the Curve Editor and the Dope Sheet use
+// setInterpolationAtTime()), and the next keyframe again gets the param's.
+TEST_F(OfxParamInterpTypeTest, UserKeys)
+{
+    if (!_node) {
+        return;
+    }
+    KnobDoublePtr linear2D = std::dynamic_pointer_cast<KnobDouble>( knob("linearDouble2D") );
+    KnobIntPtr linearInt = std::dynamic_pointer_cast<KnobInt>( knob("linearInt") );
+    KnobDoublePtr constant = std::dynamic_pointer_cast<KnobDouble>( knob("constantDouble") );
+    ASSERT_TRUE(linear2D && linearInt && constant);
+
+    KeyFrame key;
+    ignore_result( linear2D->setValueAtTime(1., 3., ViewSpec::all(), 1, eValueChangedReasonUserEdited, &key) );
+    EXPECT_EQ( eKeyframeTypeLinear, interpAt("linearDouble2D", 1., 1) );
+    ignore_result( linearInt->setValueAtTime(1., 3, ViewSpec::all(), 0, eValueChangedReasonUserEdited, &key) );
+    EXPECT_EQ( eKeyframeTypeLinear, interpAt("linearInt", 1.) );
+    ignore_result( constant->setValueAtTime(1., 3., ViewSpec::all(), 0, eValueChangedReasonUserEdited, &key) );
+    EXPECT_EQ( eKeyframeTypeConstant, interpAt("constantDouble", 1.) );
+    // Set Key
+    EXPECT_TRUE( linear2D->onKeyFrameSet(7., ViewIdx(0), 0) );
+    EXPECT_EQ( eKeyframeTypeLinear, interpAt("linearDouble2D", 7., 0) );
+    EXPECT_TRUE( linearInt->onKeyFrameSet(7., ViewIdx(0), 0) );
+    EXPECT_EQ( eKeyframeTypeLinear, interpAt("linearInt", 7.) );
+
+    // editable per keyframe
+    KeyFrame changed;
+    EXPECT_TRUE( linear2D->setInterpolationAtTime(eCurveChangeReasonCurveEditor, ViewSpec::all(), 0, 7., eKeyframeTypeSmooth, &changed) );
+    EXPECT_EQ( eKeyframeTypeSmooth, interpAt("linearDouble2D", 7., 0) );
+    EXPECT_TRUE( linearInt->setInterpolationAtTime(eCurveChangeReasonCurveEditor, ViewSpec::all(), 0, 7., eKeyframeTypeConstant, &changed) );
+    EXPECT_EQ( eKeyframeTypeConstant, interpAt("linearInt", 7.) );
+    EXPECT_EQ( eKeyframeTypeLinear, interpAt("linearInt", 1.) );
+    ignore_result( linearInt->setValueAtTime(9., 5, ViewSpec::all(), 0, eValueChangedReasonUserEdited, &key) );
+    EXPECT_EQ( eKeyframeTypeLinear, interpAt("linearInt", 9.) );
+}
+
+// Without the property, or with a value that isn't one of the three, the keyframes get Natron's default: Smooth, and
+// Constant on an integer param. The plug-in's write of an unknown value is not an error, and Natron doesn't warn.
+TEST_F(OfxParamInterpTypeTest, UnsetOrUnknownUsesTheDefault)
+{
+    if (!_node) {
+        return;
+    }
+    std::list<LogEntry> log;
+    appPTR->getErrorLog_mt_safe(&log);
+    for (const LogEntry& entry : log) {
+        EXPECT_EQ( std::string::npos, entry.message.toStdString().find("InterpType") ) << entry.message.toStdString();
+    }
+    const OfxParameterSuiteV1* suite = NatronTestPlugin::parameterSuite();
+    ASSERT_TRUE(suite);
+    const char* const doubles[] = { "plainDouble", "unknownDouble" };
+    for (auto name : doubles) {
+        OfxParamHandle p = param(name);
+        ASSERT_TRUE(p) << name;
+        EXPECT_EQ( kOfxStatOK, suite->paramSetValueAtTime(p, 1., 0.) );
+        EXPECT_EQ( eKeyframeTypeSmooth, interpAt(name, 1.) ) << name;
+    }
+    OfxParamHandle p = param("plainInt");
+    ASSERT_TRUE(p);
+    EXPECT_EQ( kOfxStatOK, suite->paramSetValueAtTime(p, 1., 0) );
+    EXPECT_EQ( eKeyframeTypeConstant, interpAt("plainInt", 1.) );
+    // the instance property, which the plug-in reads, says what Natron does, not HostSupport's default, Linear
+    EXPECT_EQ( std::string(kOfxParamInterpTypeSmooth), instanceInterp("plainDouble") );
+    EXPECT_EQ( std::string(kOfxParamInterpTypeSmooth), instanceInterp("unknownDouble") );
+    EXPECT_EQ( std::string(kOfxParamInterpTypeConstantStep), instanceInterp("plainInt") );
+    // a key that the user sets, too
+    KnobDoublePtr plain = std::dynamic_pointer_cast<KnobDouble>( knob("plainDouble") );
+    ASSERT_TRUE(plain);
+    EXPECT_TRUE( plain->onKeyFrameSet(4., ViewIdx(0), 0) );
+    EXPECT_EQ( eKeyframeTypeSmooth, interpAt("plainDouble", 4.) );
+}
+
+// The keyframes that Python sets (Param.setValueAtTime()) get the interpolation too, as getInterpolationAtTime()
+// reports it.
+TEST_F(OfxParamInterpTypeTest, PythonKeys)
+{
+    if (!_node) {
+        return;
+    }
+    const std::string script =
+        "n = " + _node->getApp()->getAppIDString() + "." + _node->getScriptName() + "\n"
+        "K = NatronEngine.Natron.KeyframeTypeEnum\n"
+        "n.linearDouble.setValueAtTime(2., 3.)\n"
+        "n.constantDouble.setValueAtTime(2., 3.)\n"
+        "n.linearDouble2D.setValueAtTime(2., 3., 1)\n"
+        "n.linearInt.setValueAtTime(2, 3.)\n"
+        "n.plainDouble.setValueAtTime(2., 3.)\n"
+        "n.plainInt.setValueAtTime(2, 3.)\n"
+        "got = (n.linearDouble.getInterpolationAtTime(3.), n.constantDouble.getInterpolationAtTime(3.),\n"
+        "       n.linearDouble2D.getInterpolationAtTime(3., 1), n.linearInt.getInterpolationAtTime(3.),\n"
+        "       n.plainDouble.getInterpolationAtTime(3.), n.plainInt.getInterpolationAtTime(3.))\n"
+        "expected = (K.eKeyframeTypeLinear, K.eKeyframeTypeConstant, K.eKeyframeTypeLinear, K.eKeyframeTypeLinear,\n"
+        "            K.eKeyframeTypeSmooth, K.eKeyframeTypeConstant)\n"
+        "del n, K\n"
+        "assert got == expected, (got, expected)\n"
+        "del got, expected\n";
+    std::string error, output;
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+}
+
+
+// A copy of a param on another node (KnobI::createDuplicateOnHolder(): Expose to group, a link) gives its keyframes the
+// param's interpolation too, and keeps it in a project: the copy is a user param, whose serialization saves it. A copy
+// of a param without the property keeps Natron's default.
+TEST_F(OfxParamInterpTypeTest, CopyKeepsTheInterpolation)
+{
+    if (!_node) {
+        return;
+    }
+    NodePtr other = _nodes.create(kNatronTestPluginParamInterpType);
+    ASSERT_TRUE( bool(other) );
+    const char* const copies[][2] = {
+        { "linearDouble2D", "linearCopy" }, { "plainDouble", "plainCopy" }, { "linearInt", "linearIntCopy" }
+    };
+    for (const auto& names : copies) {
+        KnobIPtr original = _node->getKnobByName(names[0]);
+        ASSERT_TRUE( bool(original) ) << names[0];
+        KnobIPtr copy = original->createDuplicateOnHolder(other->getEffectInstance().get(), KnobPagePtr(), KnobGroupPtr(), -1,
+                                                          false /*makeAlias*/, names[1], names[1], std::string(),
+                                                          true /*refreshParams*/, true /*isUserKnob*/);
+        ASSERT_TRUE( bool(copy) ) << names[1];
+    }
+    for (int pass = 0; pass < 2; ++pass) {
+        // pass 1: the node made again from its project serialization
+        NodePtr node = other;
+        if (pass == 1) {
+            node = createFrom( NatronTest::loadNode( NatronTest::saveNode(other) ) );
+            ASSERT_TRUE( bool(node) );
+        }
+        KnobDoublePtr linearCopy = std::dynamic_pointer_cast<KnobDouble>( node->getKnobByName("linearCopy") );
+        KnobDoublePtr plainCopy = std::dynamic_pointer_cast<KnobDouble>( node->getKnobByName("plainCopy") );
+        KnobIntPtr linearIntCopy = std::dynamic_pointer_cast<KnobInt>( node->getKnobByName("linearIntCopy") );
+        ASSERT_TRUE(linearCopy && plainCopy && linearIntCopy) << pass;
+        const double time = 10. + pass;
+        KeyFrame key;
+        ignore_result( linearCopy->setValueAtTime(time, 1., ViewSpec::all(), 1, eValueChangedReasonUserEdited, &key) );
+        ignore_result( plainCopy->setValueAtTime(time, 1., ViewSpec::all(), 0, eValueChangedReasonUserEdited, &key) );
+        ignore_result( linearIntCopy->setValueAtTime(time, 1, ViewSpec::all(), 0, eValueChangedReasonUserEdited, &key) );
+        EXPECT_EQ( eKeyframeTypeLinear, interpAt(node, "linearCopy", time, 1) ) << pass;
+        EXPECT_EQ( eKeyframeTypeSmooth, interpAt(node, "plainCopy", time) ) << pass;
+        EXPECT_EQ( eKeyframeTypeLinear, interpAt(node, "linearIntCopy", time) ) << pass;
+    }
+}
+

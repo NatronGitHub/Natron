@@ -134,6 +134,7 @@ set(Tests_SOURCES
     OfxParamRange_Test.cpp
     OfxParamUI_Test.cpp
     OfxParamScriptName_Test.cpp
+    OfxParamInterpType_Test.cpp
     OfxStringValues_Test.cpp
     OfxParamCopy_Test.cpp
     OfxOpenGLSupport_Test.cpp

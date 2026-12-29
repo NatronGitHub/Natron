@@ -127,6 +127,35 @@ setKnobDisplayRange(Knob<T>& knob,
     }
 }
 
+// kOfxParamInterpType ("Sets the default interpolation type of a Integer or Double parameter", ofxParam.h of upstream
+// OpenFX main; not in OFX 1.5.1; Natron's fork extends it to every dimension, and to the colour params): the
+// interpolation of the keyframes added to the parameter, for every dimension. The property is optional: when the
+// plug-in leaves it unset, or sets a value that isn't one of the three, the keyframes get Natron's default (Smooth,
+// Constant on an integer param), with no warning, and the instance's property, which the plug-in can only read, says
+// so. HostSupport gives the descriptor the property with the value Linear, its documented default, so only a value
+// that the plug-in set counts (isSetByPlugin()): a plug-in that doesn't know the property keeps the keyframes it had.
+static void
+setKnobDefaultKeyFrameInterpolation(KnobI& knob,
+                                    OFX::Host::Property::Set& properties)
+{
+    OFX::Host::Property::String* prop = properties.fetchStringProperty(kOfxParamInterpType);
+    if (!prop) {
+        return;
+    }
+    const std::string value = ( prop->isSetByPlugin() && (prop->getDimension() > 0) ) ? prop->getValue(0) : std::string();
+    if (value == kOfxParamInterpTypeConstantStep) {
+        knob.setDefaultKeyFrameInterpolation(eKeyframeTypeConstant);
+    } else if (value == kOfxParamInterpTypeLinear) {
+        knob.setDefaultKeyFrameInterpolation(eKeyframeTypeLinear);
+    } else if (value == kOfxParamInterpTypeSmooth) {
+        knob.setDefaultKeyFrameInterpolation(eKeyframeTypeSmooth);
+    } else {
+        // what Natron gives the new keyframes (Curve::addKeyFrame() makes those of an integer param Constant)
+        const bool isInt = dynamic_cast<KnobInt*>(&knob) != NULL;
+        prop->setValue(isInt ? kOfxParamInterpTypeConstantStep : kOfxParamInterpTypeSmooth, 0);
+    }
+}
+
 // kOfxParamPropIncrement and kOfxParamPropDigits of a double parameter: "instance (read/write)" (ofxParam.h), one value
 // for all its dimensions (dimension 1, Descriptor::addNumericParamProps() in ofxhParam.cpp), which goes to the
 // parameter's own dimensions of the knob, from first, in the constructors and when the plug-in sets it. A value that
@@ -985,6 +1014,8 @@ OfxIntegerInstance::OfxIntegerInstance(const OfxEffectInstancePtr& node,
     KnobIntPtr k = checkIfKnobExistsWithNameOrCreate<KnobInt>(descriptor.getName(), this, 1);
 
     _knob = k;
+
+    setKnobDefaultKeyFrameInterpolation(*k, getProperties());
     setRange();
     setDisplayRange();
 
@@ -1226,6 +1257,8 @@ OfxDoubleInstance::OfxDoubleInstance(const OfxEffectInstancePtr& node,
     KnobDoublePtr dblKnob = checkIfKnobExistsWithNameOrCreate<KnobDouble>(descriptor.getName(), this, 1);
 
     _knob = dblKnob;
+
+    setKnobDefaultKeyFrameInterpolation(*dblKnob, getProperties());
     setRange();
     setDisplayRange();
 
@@ -2586,6 +2619,8 @@ OfxRGBAInstance::OfxRGBAInstance(const OfxEffectInstancePtr& node,
     KnobColorPtr knob = checkIfKnobExistsWithNameOrCreate<KnobColor>(descriptor.getName(), this, 4);
 
     _knob = knob;
+
+    setKnobDefaultKeyFrameInterpolation(*knob, getProperties());
     setRange();
     setDisplayRange();
 
@@ -2915,6 +2950,8 @@ OfxRGBInstance::OfxRGBInstance(const OfxEffectInstancePtr& node,
     KnobColorPtr knob  = checkIfKnobExistsWithNameOrCreate<KnobColor>(descriptor.getName(), this, 3);
 
     _knob = knob;
+
+    setKnobDefaultKeyFrameInterpolation(*knob, getProperties());
     setRange();
     setDisplayRange();
 
@@ -3256,6 +3293,7 @@ OfxDouble2DInstance::OfxDouble2DInstance(const OfxEffectInstancePtr& node,
         dblKnob = checkIfKnobExistsWithNameOrCreate<KnobDouble>(paramName, this, knobDims);
     }
     _knob = dblKnob;
+    setKnobDefaultKeyFrameInterpolation(*dblKnob, getProperties());
     setRange();
     setDisplayRange();
 
@@ -3647,6 +3685,7 @@ OfxInteger2DInstance::OfxInteger2DInstance(const OfxEffectInstancePtr& node,
         iKnob = checkIfKnobExistsWithNameOrCreate<KnobInt>(paramName, this, knobDims);
     }
     _knob = iKnob;
+    setKnobDefaultKeyFrameInterpolation(*iKnob, getProperties());
     setRange();
     setDisplayRange();
 
@@ -3949,6 +3988,7 @@ OfxDouble3DInstance::OfxDouble3DInstance(const OfxEffectInstancePtr& node,
         knob = checkIfKnobExistsWithNameOrCreate<KnobDouble>(paramName, this, knobDims);
     }
     _knob = knob;
+    setKnobDefaultKeyFrameInterpolation(*knob, getProperties());
     setRange();
     setDisplayRange();
 
@@ -4300,6 +4340,8 @@ OfxInteger3DInstance::OfxInteger3DInstance(const OfxEffectInstancePtr&node,
     KnobIntPtr knob = checkIfKnobExistsWithNameOrCreate<KnobInt>(descriptor.getName(), this, dims);
 
     _knob = knob;
+
+    setKnobDefaultKeyFrameInterpolation(*knob, getProperties());
     setRange();
     setDisplayRange();
 

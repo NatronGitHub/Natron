@@ -2503,6 +2503,14 @@ CurveWidget::addKey(const CurveGuiPtr& curve, double xCurve, double yCurve)
     }
     std::vector<KeyFrame> keys(1);
     keys[0] = KeyFrame(xCurve, yCurve, 0, 0);
+    KnobCurveGui* isKnobCurveGui = dynamic_cast<KnobCurveGui*>( curve.get() );
+    if (isKnobCurveGui) {
+        KnobIPtr knob = isKnobCurveGui->getInternalKnob();
+        if (knob) {
+            // the parameter's interpolation (a plug-in's kOfxParamInterpType), else Natron's default
+            keys[0].setInterpolation( knob->getKeyFrameInterpolationForNewKey() );
+        }
+    }
     if ( isStringCurve(curve) ) {
         // yCurve is the displayed value (the keyframe index): the keyframe value must reference the string
         // at that time (see StringAnimationManager)

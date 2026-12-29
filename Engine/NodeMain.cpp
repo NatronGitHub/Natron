@@ -667,6 +667,11 @@ Node::Implementation::restoreUserKnobsRecursive(const std::list<KnobSerializatio
 
             knob->setIsPersistent( isRegular->isPersistent() );
             knob->setAnimationEnabled( isRegular->isAnimationEnabled() );
+            // the interpolation of the new keyframes of a copy of a param whose plug-in set kOfxParamInterpType
+            const ValueExtraData* valueData = dynamic_cast<const ValueExtraData*>( isRegular->getExtraData() );
+            if ( valueData && (valueData->keyFrameInterpolation >= 0) && (valueData->keyFrameInterpolation < eKeyframeTypeNone) ) {
+                knob->setDefaultKeyFrameInterpolation( static_cast<KeyframeTypeEnum>(valueData->keyFrameInterpolation) );
+            }
             knob->dropKeyFramesIfNotAnimating();
             knob->setEvaluateOnChange( isRegular->getEvaluatesOnChange() );
             knob->setName( isRegular->getName() );
