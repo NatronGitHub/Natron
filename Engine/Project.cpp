@@ -1038,18 +1038,17 @@ Project::loadProjectInternal(const QString & path,
                 // keep the .ntp (or .py) extension
                 _imp->setProjectFilename( projectFilename.left(projectNameSize).toStdString() );
             }
-            _imp->hasProjectBeenSavedByUser = true;
         } else {
-            _imp->hasProjectBeenSavedByUser = false;
             _imp->setProjectFilename(NATRON_PROJECT_UNTITLED);
             _imp->setProjectPath("");
         }
         {
             QMutexLocker l(&_imp->projectLock);
+            _imp->hasProjectBeenSavedByUser = !isUntitledAutosave;
             _imp->lastAutoSave = QDateTime::currentDateTime();
             _imp->ageSinceLastSave = QDateTime();
+            _imp->lastAutoSaveFilePath = filePath;
         }
-        _imp->lastAutoSaveFilePath = filePath;
 
         QString projectPath = QString::fromUtf8( _imp->getProjectPath().c_str() );
         QString projectFilename = QString::fromUtf8( _imp->getProjectFilename().c_str() );

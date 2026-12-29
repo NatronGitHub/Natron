@@ -626,12 +626,12 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
 
     QDateTime time = QDateTime::currentDateTime();
     _publicInterface->setAutoSetProjectFormatEnabled(false);
-    hasProjectBeenSavedByUser = true;
     projectName->setValue( name.toStdString() );
     projectPath->setValue( path.toStdString() );
     {
         // (the stamps are protected by projectLock: see markModified())
         QMutexLocker l(&projectLock);
+        hasProjectBeenSavedByUser = true;
         ageSinceLastSave = time;
         lastAutoSave = time;
         if ( !changedDuringLoad.empty() || pyPlugsUpdated ) {
