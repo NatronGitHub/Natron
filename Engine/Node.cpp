@@ -1780,6 +1780,8 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
                 fileAndChoice.push_back(choice);
             }
         }
+        // indexed once for all the knobs (SavedKnobs)
+        const SavedKnobs saved(*this, values);
         for (const KnobIPtr& fileOrChoice : fileAndChoice) {
             const KnobIPtr knob = getKnobByName( fileOrChoice->getName() );
             if (!knob) {
@@ -1787,7 +1789,7 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
             }
             if ( knob->getName() != kOfxImageEffectFileParamName ) {
                 const std::string choiceBefore = knobStateString(knob);
-                loadKnob(knob, values, major, minor);
+                loadKnob(knob, saved, major, minor);
                 if ( !choiceChanged && (knobStateString(knob) == choiceBefore) ) {
                     continue; // the file kept the loaded choice
                 }
@@ -1804,7 +1806,7 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
             // (or the knob of a parameter renamed by letter case only, as loadKnobs() loaded it, #2935)
             KnobIPtr knob = getKnobByName( value->getName() );
             if (!knob) {
-                knob = getKnobOfSavedCaseVariant(value, values);
+                knob = getKnobOfSavedCaseVariant(value, saved);
             }
             if ( knob && !isFileOrDecoderChoice( knob->getName() ) ) {
                 // (after the values that the plug-in set for the file, also while the node renders)
@@ -1818,7 +1820,7 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
                 }
                 {
                     const BlockedPluginMenuChanges_RAII blocked( KnobsVec(1, knob) ); // told below if it changed
-                    loadKnob(knob, values, major, minor);
+                    loadKnob(knob, saved, major, minor);
                 }
                 queueLoadedValues(knob);
                 knob->setSecret(secret);
@@ -1967,6 +1969,8 @@ Node::loadKnobs(const NodeSerialization & serialization,
     // a copy: loading a knob may change the knobs of the node, e.g. the decoder choice of a Read (Write) node, which
     // replaces its decoder (encoder, ReadNode::knobChanged()); the knobs of a replaced decoder are skipped
     const std::vector<KnobIPtr> nodeKnobs = getKnobs();
+    // indexed once for all the knobs (SavedKnobs)
+    const SavedKnobs saved( *this, serialization.getKnobsValues() );
     ///for all knobs of the node
     for (U32 j = 0; j < nodeKnobs.size(); ++j) {
         const KnobIPtr& knob = nodeKnobs[j];
@@ -1988,7 +1992,7 @@ Node::loadKnobs(const NodeSerialization & serialization,
                 }
             }
         }
-        if ( !loadKnob(knob, serialization, updateKnobGui) ) {
+        if ( !loadKnob( knob, saved, serialization.getPluginMajorVersion(), serialization.getPluginMinorVersion() ) ) {
             if ( savable && knob->getIsPersistent() ) {
                 // not saved: it had its default value, with no expression and no link (NodeSerialization)
                 for (int d = 0; d < knob->getDimension(); ++d) {
@@ -2082,42 +2086,117 @@ Node::restoreSublabel()
     }
 }
 
-KnobSerializationPtr
-Node::getSavedCaseVariant(const KnobIPtr& knob,
-                          const std::list<KnobSerializationPtr>& knobsValues) const
+namespace {
+// the key of a name in the index of the names up to letter case: equal keys for the names that StrUtils::iequals() finds
+// equal
+std::string
+lowerCaseKey(const std::string& name,
+             const std::locale& locale)
 {
-    const std::string& name = knob->getName();
-    KnobSerializationPtr caseVariant;
+    std::string key(name);
 
-    for (const KnobSerializationPtr& saved : knobsValues) {
-        if (saved->getName() == name) {
-            // the exact name
+    for (char& c : key) {
+        c = std::tolower(c, locale);
+    }
 
-            return KnobSerializationPtr();
+    return key;
+}
+} // anonymous namespace
+
+Node::SavedKnobs::SavedKnobs(const Node& node,
+                             const std::list<KnobSerializationPtr>& values)
+    : _values(values)
+{
+    const ProjectBeingLoadedInfo projectInfos = node.getApp()->getProjectBeingLoadedInfo();
+    const std::string pluginID = node.getPluginID();
+    const int major = node.getMajorVersion();
+    const int minor = node.getMinorVersion();
+    const std::locale locale;
+
+    _entries.reserve( values.size() );
+    for (const KnobSerializationPtr& saved : values) {
+        const std::size_t i = _entries.size();
+        const std::string& name = saved->getName();
+        std::string compatName = name;
+        const bool renamed = filterKnobNameCompat(pluginID, major, minor, projectInfos.vMajor, projectInfos.vMinor,
+                                                  projectInfos.vRev, &compatName);
+        _entries.push_back( Entry{saved, renamed} );
+        _byName[name].push_back(i);
+        if (renamed) {
+            _byCompatName[compatName].push_back(i);
         }
-        if ( StrUtils::iequals(saved->getName(), name) ) {
-            if (caseVariant) {
-                // two case variants
+        _byLowerCaseName[lowerCaseKey(name, locale)].push_back(i);
+        _position.emplace(saved.get(), i); // (the first: the only one of a case variant, onlyUpToCase())
+    }
+}
 
-                return KnobSerializationPtr();
-            }
-            caseVariant = saved;
+std::vector<KnobSerializationPtr>
+Node::SavedKnobs::candidates(const std::string& name,
+                             const KnobSerializationPtr& caseVariant) const
+{
+    std::vector<std::size_t> positions;
+
+    for (const Positions* index : { &_byName, &_byCompatName }) {
+        const Positions::const_iterator found = index->find(name);
+        if ( found != index->end() ) {
+            positions.insert( positions.end(), found->second.begin(), found->second.end() );
         }
     }
+    if (caseVariant) {
+        const std::unordered_map<const KnobSerialization*, std::size_t>::const_iterator found = _position.find( caseVariant.get() );
+        if ( found != _position.end() ) {
+            positions.push_back(found->second);
+        }
+    }
+    std::sort( positions.begin(), positions.end() );
+    positions.erase( std::unique( positions.begin(), positions.end() ), positions.end() );
+    std::vector<KnobSerializationPtr> saved;
+    saved.reserve( positions.size() );
+    for (std::size_t i : positions) {
+        saved.push_back(_entries[i].saved);
+    }
+
+    return saved;
+}
+
+KnobSerializationPtr
+Node::SavedKnobs::onlyUpToCase(const std::string& name,
+                               bool* renamed) const
+{
+    const Positions::const_iterator found = _byLowerCaseName.find( lowerCaseKey( name, std::locale() ) );
+
+    if ( ( found == _byLowerCaseName.end() ) || (found->second.size() != 1) ) {
+        return KnobSerializationPtr();
+    }
+    const Entry& entry = _entries[found->second.front()];
+    *renamed = entry.renamed;
+
+    return entry.saved;
+}
+
+KnobSerializationPtr
+Node::getSavedCaseVariant(const KnobIPtr& knob,
+                          const SavedKnobs& knobsValues) const
+{
+    const std::string& name = knob->getName();
+
+    if ( knobsValues.hasName(name) ) {
+        // the exact name
+
+        return KnobSerializationPtr();
+    }
+    bool renamed = false;
+    // none, or two case variants
+    const KnobSerializationPtr caseVariant = knobsValues.onlyUpToCase(name, &renamed);
     if ( !caseVariant || (getKnobByNameUpToCase( caseVariant->getName() ) != knob) ) {
         // none, or also the case variant of another knob
 
         return KnobSerializationPtr();
     }
-    const ProjectBeingLoadedInfo projectInfos = getApp()->getProjectBeingLoadedInfo();
-    for (const KnobSerializationPtr& saved : knobsValues) {
-        std::string compatName = saved->getName();
-        if ( filterKnobNameCompat(getPluginID(), getMajorVersion(), getMinorVersion(), projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, &compatName) &&
-             ( (compatName == name) || (saved == caseVariant) ) ) {
-            // a saved knob that the filters rename to knob, or the case variant renamed to another knob
+    if ( renamed || knobsValues.isRenamedTo(name) ) {
+        // a saved knob that the filters rename to knob, or the case variant renamed to another knob
 
-            return KnobSerializationPtr();
-        }
+        return KnobSerializationPtr();
     }
 
     return caseVariant;
@@ -2125,7 +2204,7 @@ Node::getSavedCaseVariant(const KnobIPtr& knob,
 
 KnobIPtr
 Node::getKnobOfSavedCaseVariant(const KnobSerializationPtr& saved,
-                                const std::list<KnobSerializationPtr>& knobsValues) const
+                                const SavedKnobs& knobsValues) const
 {
     const KnobIPtr knob = getKnobByNameUpToCase( saved->getName() );
 
@@ -2226,22 +2305,23 @@ Node::loadKnob(const KnobIPtr & knob,
                int pluginMajorVersion,
                int pluginMinorVersion)
 {
+    return loadKnob(knob, SavedKnobs(*this, knobsValues), pluginMajorVersion, pluginMinorVersion);
+}
+
+bool
+Node::loadKnob(const KnobIPtr & knob,
+               const SavedKnobs& saved,
+               int pluginMajorVersion,
+               int pluginMinorVersion)
+{
 
     ///try to find a serialized value for this knob
     const ProjectBeingLoadedInfo projectInfos = getApp()->getProjectBeingLoadedInfo();
+    const std::list<KnobSerializationPtr>& knobsValues = saved.values();
 
-    const KnobSerializationPtr caseVariant = getSavedCaseVariant(knob, knobsValues);
-    // whether saved is the serialization of knob: by its name, by its letter case, or by its name before a rename
-    auto savesKnob = [&](const KnobSerializationPtr& saved) {
-        std::string serializedName = saved->getName();
-        if ( (serializedName == knob->getName()) || (saved == caseVariant) ) {
-            return true;
-        }
-
-        return filterKnobNameCompat(getPluginID(), getMajorVersion(), getMinorVersion(), projectInfos.vMajor,
-                                    projectInfos.vMinor, projectInfos.vRev, &serializedName) &&
-               (serializedName == knob->getName());
-    };
+    const KnobSerializationPtr caseVariant = getSavedCaseVariant(knob, saved);
+    // the serializations of knob, in their saved order: by its name, by its letter case, or by its name before a rename
+    const std::vector<KnobSerializationPtr> savesKnob = saved.candidates(knob->getName(), caseVariant);
 
     KnobChoice* isChoice = dynamic_cast<KnobChoice*>( knob.get() );
     // A menu of a project of Natron 2.5 or older is restored as Natron 2.5 restored it, so that a project of an
@@ -2300,11 +2380,7 @@ Node::loadKnob(const KnobIPtr & knob,
     }
 
     bool loaded = false;
-    for (NodeSerialization::KnobValues::const_iterator it = knobsValues.begin(); it != knobsValues.end(); ++it) {
-
-        if ( !savesKnob(*it) ) {
-            continue;
-        }
+    for (std::vector<KnobSerializationPtr>::const_iterator it = savesKnob.begin(); it != savesKnob.end(); ++it) {
         const std::string& serializedName = (*it)->getName();
 
         // don't load the value if the Knob is not persistent! (it is just the default value in this case)

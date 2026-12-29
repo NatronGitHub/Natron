@@ -28,6 +28,7 @@
 #include <iostream>
 
 #include <algorithm> // min, max
+#include <atomic>
 #include <cassert>
 #include <sstream>
 #include <stdexcept>
@@ -1027,12 +1028,21 @@ bool matchKnobFilterInternal(const FILTER& filter, const std::string& name, cons
     return true;
 }
 
+std::atomic<unsigned long long> gFilterKnobNameCompatCalls(0);
+
 NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+unsigned long long
+filterKnobNameCompatCalls()
+{
+    return gFilterKnobNameCompatCalls.load(std::memory_order_relaxed);
+}
 
 bool
 filterKnobNameCompat(const std::string& pluginID, int pluginVersionMajor, int pluginVersionMinor,
                      int natronVersionMajor, int natronVersionMinor, int natronVersionRevision, std::string* name)
 {
+    gFilterKnobNameCompatCalls.fetch_add(1, std::memory_order_relaxed);
     for (std::size_t i = 0; i < knobNameFilters.filters.size(); ++i) {
         const KnobNameFilter& filter = knobNameFilters.filters[i];
         assert(!filter.replacement.empty());
