@@ -87,6 +87,11 @@ settingsColor(void (Settings::*getter)(double*, double*, double*) const)
     return c;
 }
 
+QColor
+disabledTextColor(bool light)
+{
+    return light ? QColor(128, 128, 128) : QColor(Qt::black);
+}
 } // namespace ThemeColors
 
 NATRON_NAMESPACE_EXIT
