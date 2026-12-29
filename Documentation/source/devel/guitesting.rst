@@ -382,6 +382,12 @@ during a test.
 
    Return ``True`` if a render is running or queued.
 
+.. function:: neatRenderPending(nodeName)
+
+   Whether the neat render of the last paint stroke of the RotoPaint node *nodeName* (its fully qualified
+   name) is asked for or running: the render of the whole stroke that follows its pen-up. ``False`` once the
+   pen-up has returned, since the pen-up waits for that render.
+
 .. function:: restartRenderTask(nodeName)
 
    Restart the Progress panel task of the render of the node *nodeName* (its fully qualified

@@ -78,6 +78,7 @@
 #include "Engine/Plugin.h"
 #include "Engine/ViewerInstance.h"
 #include "Engine/Project.h"
+#include "Engine/RotoContext.h"
 
 #include "Gui/CurveEditor.h"
 #include "Gui/CurveEditorUndoRedo.h"
@@ -822,6 +823,28 @@ py_persistentMessage(PyObject* /*self*/,
     node->getPersistentMessage(&message, &type, false);
 
     return PyUnicode_FromString( message.toUtf8().constData() );
+}
+
+// neatRenderPending(nodeName): whether the neat render of the last paint stroke of the RotoPaint node of that fully
+// qualified name is asked for or running (RotoContext::evaluateNeatStrokeRender()): False once its pen-up is done
+PyObject*
+py_neatRenderPending(PyObject* /*self*/,
+                     PyObject* args)
+{
+    const char* name = 0;
+    if ( !PyArg_ParseTuple(args, "s", &name) ) {
+        return NULL;
+    }
+    Gui* gui = getGui();
+    const NodePtr node = gui ? gui->getApp()->getProject()->getNodeByFullySpecifiedName(name) : NodePtr();
+    const RotoContextPtr context = node ? node->getRotoContext() : RotoContextPtr();
+    if (!context) {
+        PyErr_Format(PyExc_ValueError, "no Roto or RotoPaint node named %s", name);
+
+        return NULL;
+    }
+
+    return PyBool_FromLong( context->mustDoNeatRender() || context->isDoingNeatRender() );
 }
 
 PyObject*
@@ -2502,6 +2525,9 @@ PyMethodDef guiTestMethods[] = {
       "syntheticFocus() -> bool\n"
       "True with the synthetic keyboard focus (NATRON_TEST_NO_FOCUS, the default in test mode), False with the real "
       "one (NATRON_TEST_NO_FOCUS=0)." },
+    { "neatRenderPending", py_neatRenderPending, METH_VARARGS,
+      "neatRenderPending(nodeName) -> bool\n"
+      "Whether the neat render of the last paint stroke of that RotoPaint node is asked for or running." },
     { "draftRender", py_draftRender, METH_NOARGS,
       "draftRender() -> bool\n"
       "Whether the viewers render in draft mode, as during a drag of an overlay." },

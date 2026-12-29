@@ -40,6 +40,7 @@
 #include <iterator> // prev, next
 #include <utility> // pair
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QLineF>
 #include <QDebug>
@@ -64,6 +65,7 @@
 #include "Engine/ImageParams.h"
 #include "Engine/MemoryInfo.h" // printAsRAM
 #include "Engine/NodeSerialization.h"
+#include "Engine/OutputSchedulerThread.h" // RenderEngine
 #include "Engine/Interpolation.h"
 #include "Engine/Project.h"
 #include "Engine/RenderStats.h"
@@ -3371,17 +3373,36 @@ RotoContext::setIsDoingNeatRender(bool doing)
 void
 RotoContext::evaluateNeatStrokeRender()
 {
+    assert( QThread::currentThread() == qApp->thread() );
     {
         QMutexLocker k(&_imp->doingNeatRenderMutex);
         _imp->mustDoNeatRender = true;
     }
     evaluateChange();
 
-    //EvaluateChange will call setIsDoingNeatRender(true);
-    {
-        QMutexLocker k(&_imp->doingNeatRenderMutex);
-        while (_imp->doingNeatRender) {
-            _imp->doingNeatRenderCond.wait(k.mutex());
+    // evaluateChange() only posts the render requests of the viewers (RenderEngine::renderCurrentFrame()): start them
+    // now, so that the neat render has started (setIsDoingNeatRender(true)) when the wait below begins. Otherwise the
+    // wait returned at once, and a pen-down that came before the posted request started the next stroke before the
+    // neat render of this one, or while it ran. The request posted stays, and finds nothing left to render.
+    std::list<ViewerInstance*> viewers = getNode()->getConnectedViewers();
+    for (std::list<ViewerInstance*>::iterator it = viewers.begin(); it != viewers.end(); ++it) {
+        RenderEnginePtr engine = (*it)->getRenderEngine();
+        if (engine) {
+            engine->onCurrentFrameRenderRequestPosted();
+        }
+    }
+
+    // Wait for the end of the neat render. The render may need the main thread (a plug-in's message dialog) or the
+    // Python GIL (an expression): release the GIL, and serve the events, but not the user input, which waits until
+    // the neat render is done, as Project::saveProject_imp() does for a running save.
+    AppManager::NestedEventLoopRAII nestedLoop; // natron.quit() waits for the end of this loop
+    PythonGILUnlocker gilUnlocker; // if this thread holds the GIL; before the mutex, which the render takes
+    QMutexLocker k(&_imp->doingNeatRenderMutex);
+    while (_imp->doingNeatRender) {
+        if ( !_imp->doingNeatRenderCond.wait(k.mutex(), 50) ) {
+            k.unlock();
+            QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 50);
+            k.relock();
         }
     }
 }
