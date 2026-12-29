@@ -2367,6 +2367,46 @@ py_getEdgeStyle(PyObject* /*self*/,
                           "dpiScale", appPTR->getLogicalDPIXRATIO() );
 }
 
+// getEdgeStateColor(node, inputNb, state): the colour of the arrow of input inputNb of node (-1: its output arrow)
+// when it is in state, "selected", "highlighted" (a connection hint) or "rendering", as (r, g, b, a) from 0 to 1,
+// whatever its state is now.
+PyObject*
+py_getEdgeStateColor(PyObject* /*self*/,
+                     PyObject* args)
+{
+    const char* nodeName = 0;
+    int inputNb = 0;
+    const char* state = 0;
+
+    if ( !PyArg_ParseTuple(args, "sis", &nodeName, &inputNb, &state) ) {
+        return 0;
+    }
+    NodeGuiPtr nodeUi = nodeGuiFromName(nodeName);
+    if (!nodeUi) {
+        return 0;
+    }
+    if ( (inputNb < -1) || ( inputNb >= nodeUi->getNode()->getNInputs() ) ) {
+        PyErr_Format(PyExc_ValueError, "%s has no input %d", nodeName, inputNb);
+
+        return 0;
+    }
+    Edge* edge = (inputNb < 0) ? nodeUi->getOutputArrow() : nodeUi->getInputArrow(inputNb);
+    if (!edge) {
+        PyErr_Format(PyExc_ValueError, "%s has no arrow %d", nodeName, inputNb);
+
+        return 0;
+    }
+    const std::string s(state);
+    if ( (s != "selected") && (s != "highlighted") && (s != "rendering") ) {
+        PyErr_Format(PyExc_ValueError, "unknown state %s (selected, highlighted or rendering)", state);
+
+        return 0;
+    }
+    const QColor c = edge->stateColor(s == "selected", s == "highlighted", s == "rendering");
+
+    return Py_BuildValue( "(dddd)", c.redF(), c.greenF(), c.blueF(), c.alphaF() );
+}
+
 // getVisibleRect(graph="NodeGraph"): the part of a node graph shown in its view, as (x, y, width, height) in
 // the node graph coordinates of penEvent().
 PyObject*
@@ -2591,6 +2631,11 @@ PyMethodDef guiTestMethods[] = {
       "connection hint of its node graph to an input (-2) or from an output (-3), is drawn when it is not selected, "
       "highlighted or rendering: width (the pen width), color (r, g, b, a), from 0 to 1, and dpiScale (the interface "
       "scale that the width preference is multiplied by)." },
+    { "getEdgeStateColor", py_getEdgeStateColor, METH_VARARGS,
+      "getEdgeStateColor(node, inputNb, state) -> (r, g, b, a)\n"
+      "The colour of the arrow of the input inputNb of node (its fully qualified name), or of its output arrow (inputNb "
+      "-1), when it is in state: 'selected', 'highlighted' (a connection hint) or 'rendering', from 0 to 1, whatever "
+      "its state is now." },
     { "getVisibleRect", py_getVisibleRect, METH_VARARGS,
       "getVisibleRect(graph='NodeGraph') -> (x, y, width, height)\n"
       "The part of a node graph (as for penEvent()) shown in its view, in the node graph coordinates of "
