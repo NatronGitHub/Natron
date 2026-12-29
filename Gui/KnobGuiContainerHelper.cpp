@@ -698,6 +698,9 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
                     }
                     groupAsTab->refreshTabSecretNess( isGroup.get() );
                 }
+                // the group shows and hides the tab with its other children, which shows and hides its params
+                // (this runs once per tab: the early return above catches the tabs that have a KnobGui)
+                parentGui->addKnob(ret);
             }
         }
     }
@@ -874,11 +877,29 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
             if (closestParentGroupTab) {
                 rowIndex = layout->rowCount();
             } else if ( parentGui && knob->isDynamicallyCreated() ) {
+                // after the row of the last child of the group that has one: a tab has no row of its own (its params
+                // are in the tab group of the group), and a deleted child has none either
+                rowIndex = -1;
                 const std::list<KnobGuiWPtr>& children = parentGui->getChildren();
-                if ( children.empty() ) {
+                for (std::list<KnobGuiWPtr>::const_reverse_iterator it = children.rbegin();
+                     it != children.rend() && rowIndex < 0; ++it) {
+                    KnobGuiPtr child = it->lock();
+                    if (!child) {
+                        continue;
+                    }
+                    KnobGroupPtr childIsGroup = std::dynamic_pointer_cast<KnobGroup>( child->getKnob() );
+                    if ( childIsGroup && childIsGroup->isTab() ) {
+                        const int tabsIndex = layout->indexOf( parentGui->getOrCreateTabWidget() );
+                        if (tabsIndex >= 0) {
+                            int column, rowSpan, columnSpan;
+                            layout->getItemPosition(tabsIndex, &rowIndex, &column, &rowSpan, &columnSpan);
+                        }
+                    } else if ( child->hasWidgetBeenCreated() ) {
+                        rowIndex = child->getActualIndexInLayout();
+                    }
+                }
+                if (rowIndex < 0) {
                     rowIndex = parentGui->getActualIndexInLayout();
-                } else {
-                    rowIndex = children.back().lock()->getActualIndexInLayout();
                 }
                 ++rowIndex;
             } else {
