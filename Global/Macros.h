@@ -808,4 +808,12 @@ ignore_result(T x)
 #define FINAL final
 
 
+// Qt's lock types annotated for Clang's -Wthread-safety, with Qt's names in namespace Natron (C++ only).
+// Not in resource scripts: Natron.rc includes this file for the version macros, and the resource compiler
+// (windres, llvm-windres and rc define RC_INVOKED) runs without the source tree on its include path.
+#ifndef RC_INVOKED
+#include "Global/QtLocks.h"
+#endif
+
+
 #endif // ifndef NATRON_GLOBAL_MACROS_H

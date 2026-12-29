@@ -647,17 +647,17 @@ private:
      * that held an image locked there made the threads that render other pixels of it wait (to mark them for
      * rendering, write them, mark them as rendered), and the thread could be waiting for them.
      **/
-    void lockForRead() const
+    void lockForRead() const ACQUIRE_SHARED(_entryLock)
     {
         _entryLock.lockForRead();
     }
 
-    void lockForWrite() const
+    void lockForWrite() const ACQUIRE(_entryLock)
     {
         _entryLock.lockForWrite();
     }
 
-    void unlock() const
+    void unlock() const RELEASE_GENERIC(_entryLock)
     {
         _entryLock.unlock();
     }

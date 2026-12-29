@@ -538,7 +538,8 @@ private:
         return lock;
     }
 
-    void lock(Mode mode)
+    // _locked says whether the lock is held, across the RenderLock's lifetime: not analysed
+    void lock(Mode mode) NO_THREAD_SAFETY_ANALYSIS
     {
         assert(!_locked);
         if (_pluginLock) {
@@ -556,7 +557,7 @@ private:
         }
     }
 
-    void unlock()
+    void unlock() NO_THREAD_SAFETY_ANALYSIS
     {
         if (!_locked) {
             return;
@@ -762,17 +763,18 @@ GPURenderAction::refuseWait()
 
 /**
  * @brief Holds, while it exists, the clip preferences lock of an effect (EffectInstance::getClipPreferencesLock()) for
- * reading, taken by tryLock() (#2701).
+ * reading, taken by tryLock() (#2701). Held in a std::optional set on some branches only, which the thread-safety
+ * analysis can't follow: the lock that lockForRender() takes belongs to the hold, and neither is analysed.
  **/
 class ClipPreferencesHold
 {
 public:
-    explicit ClipPreferencesHold(QReadWriteLock* lock)
+    explicit ClipPreferencesHold(QRecursiveReadWriteLock* lock)
         : _lock(lock)
     {
     }
 
-    ~ClipPreferencesHold()
+    ~ClipPreferencesHold() NO_THREAD_SAFETY_ANALYSIS
     {
         if (_lock) {
             _lock->unlock();
@@ -784,7 +786,7 @@ public:
 
     /// Locks lock for reading: waits for it outside a GPU render action, else only tries it. NULL if not locked (a GPU
     /// render action of this thread, and another thread holds it for writing or waits for it), else lock.
-    static QReadWriteLock* lockForRender(QReadWriteLock* lock)
+    static QRecursiveReadWriteLock* lockForRender(QRecursiveReadWriteLock* lock) NO_THREAD_SAFETY_ANALYSIS
     {
         if ( !GPURenderAction::isRunning() ) {
             lock->lockForRead();
@@ -797,7 +799,7 @@ public:
     }
 
 private:
-    QReadWriteLock* const _lock;
+    QRecursiveReadWriteLock* const _lock;
 };
 
 /**
@@ -841,7 +843,7 @@ EffectInstance::isRenderLockHeldByThisThread()
 }
 
 void
-EffectInstance::lockForReadInAction(QReadWriteLock* lock)
+EffectInstance::lockForReadInAction(QRecursiveReadWriteLock* lock)
 {
     assert(lock);
     if ( !GPURenderAction::isRunning() ) {
@@ -2512,7 +2514,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         // for theirs. Upstream of an OpenGL action, only tried, as the render locks.
         std::optional<ClipPreferencesHold> preferencesHold;
         if (useOpenGL) {
-            if ( QReadWriteLock * preferencesLock = getClipPreferencesLock() ) {
+            if ( QRecursiveReadWriteLock * preferencesLock = getClipPreferencesLock() ) {
                 if ( !ClipPreferencesHold::lockForRender(preferencesLock) ) {
                     pluginLock.reset();
                     nodeLock.reset();
@@ -3086,7 +3088,7 @@ EffectInstance::renderRoIInternal(EffectInstance* self,
     // here would make them wait for this thread behind a writer.
     std::optional<ClipPreferencesHold> preferencesHold;
     if ( GPURenderAction::isRunning() ) {
-        if ( QReadWriteLock * preferencesLock = self->getClipPreferencesLock() ) {
+        if ( QRecursiveReadWriteLock * preferencesLock = self->getClipPreferencesLock() ) {
             if ( !ClipPreferencesHold::lockForRender(preferencesLock) ) {
                 // renderRoI() fails, and the GPU render action downstream renders again without the GPU
                 GPURenderAction::markWaitRefused();

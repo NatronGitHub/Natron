@@ -82,12 +82,13 @@ Done: removed Qt APIs that have a Qt 5.15 equivalent
 Done: Engine, Gui and the Python bindings compile with Qt 6
     The Qt 6 port, in three parts. Qt 5 builds and behaves as before.
 
-    - Engine: ``QtCompat::MutexLock`` in ``Global/QtCompat.h`` holds a
-      ``QMutex`` or a ``QRecursiveMutex`` (Qt 6 no longer derives one from the
-      other, and made ``QMutexLocker`` a template); like ``QMutexLocker``, a
-      null mutex locks nothing. ``QtConcurrent::run`` on member functions goes
-      through lambdas, ``Variant`` has its own ``QDebug`` operator, Qt is
-      included before X11 in ``OSGLContext_x11.cpp`` (since removed), and libmv's unused
+    - Engine: Natron's ``QMutexLocker`` (``Global/QtLocks.h``) is a plain
+      class that holds a ``QMutex`` or a ``QRecursiveMutex`` with Qt 5 and
+      Qt 6 alike (Qt 6 no longer derives one from the other, and made its
+      ``QMutexLocker`` a template); as with Qt's, a null mutex locks nothing.
+      ``QtConcurrent::run`` on member functions goes through lambdas,
+      ``Variant`` has its own ``QDebug`` operator, Qt is included before X11
+      in ``OSGLContext_x11.cpp`` (since removed), and libmv's unused
       ``V0``/``V1``/``V2`` macros are gone.
     - ``QtCompat::QEnterEvent`` is the argument type of
       ``QWidget::enterEvent()`` overrides: ``QEnterEvent`` on Qt 6, ``QEvent``

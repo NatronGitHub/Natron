@@ -1109,12 +1109,13 @@ AppManagerPrivate::initGl()
 void
 AppManagerPrivate::probeOpenGLRendering()
 {
-    OpenGLRequirementsData& renderingReq = glRequirements[eOpenGLRequirementsTypeRendering];
     std::string error;
     // the renderers without OpenGL 2.0, framebuffer objects or float textures are not listed
     // (OpenGL's backend of the GPU APIs, GPURender.h, on the pool)
     gpuBackends[static_cast<int>(GPUApi::OpenGL)].reset( new OpenGLBackend( renderingContextPool.get() ) );
     const bool ok = gpuBackends[static_cast<int>(GPUApi::OpenGL)]->probe(&error);
+    QMutexLocker k(&openGLFunctionsMutex);
+    OpenGLRequirementsData& renderingReq = glRequirements[eOpenGLRequirementsTypeRendering];
     renderingReq.hasRequirements = ok;
     if (!ok) {
         // OpenGL may load (the viewer may run, e.g. on a software renderer), but plug-ins can't render with it: say

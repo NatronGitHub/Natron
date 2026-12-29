@@ -605,7 +605,7 @@ Mapping: N OfxEffectInstance.cpp ``OfxEffectInstance::renderThreadSafety`` maps 
    * - 6.6
      - `ofxThreadSafety.rst:41-57 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxThreadSafety.rst?plain=1#L41-L57>`__ host locking of API calls: fine-grained, readers do not block readers
      - SHOULD
-     - ``preferencesLock`` is a QReadWriteLock, read-locked in render actions and write-locked only when clip prefs are pushed (OfxEffectInstance.cpp ``OfxEffectInstance::onMetadataRefreshed``).
+     - ``preferencesLock`` is a QRecursiveReadWriteLock (a QReadWriteLock in recursive mode), read-locked in render actions and write-locked only when clip prefs are pushed (OfxEffectInstance.cpp ``OfxEffectInstance::onMetadataRefreshed``).
      - OK
    * - 6.7
      - `ofxThreadSafety.rst:59-62 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxThreadSafety.rst?plain=1#L59-L62>`__ abort the render thread when the user changes a value
