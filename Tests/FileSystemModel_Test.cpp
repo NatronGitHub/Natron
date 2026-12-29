@@ -456,11 +456,37 @@ TEST(FileSystemModelTest, SwitchingDirectoriesDoesNotHang) {
             EXPECT_TRUE(model->setRootPath((i % 2) ? dirB.path() : dirA.path()));
             ++switches;
         }
-    }  // the model quits its gatherer
+        model->quitGatherer(); // here, as its owners do (see FileSystemModel::quitGatherer())
+    }
     {
         std::lock_guard<std::mutex> lock(mutex);
         done = true;
     }
     cond.notify_one();
     watchdog.join();
+}
+
+// The thread that lists a directory holds the model while it lists it. A model let go of during a listing was
+// destroyed on that thread, whose quitGatherer() then waited for the thread itself: the thread never ended (a file
+// dialog closed while it listed a large folder). The owner quits the gatherer on the main thread first
+// (FileSystemModel::quitGatherer(), as ~SequenceFileDialog() does): the model is then the owner's alone, and it is
+// destroyed here. quitGatherer() asserts that it doesn't run on the gatherer's own thread.
+TEST(FileSystemModelTest, ModelLetGoOfWhileListingIsDestroyedByItsOwner) {
+    QTemporaryDir dir;
+    ASSERT_TRUE( dir.isValid() );
+    for (int i = 0; i < 3000; ++i) {
+        QFile file( QDir( dir.path() ).filePath( QString::fromUtf8("f%1.txt").arg(i) ) );
+        ASSERT_TRUE( file.open(QIODevice::WriteOnly) );
+    }
+
+    for (int i = 0; i < 100; ++i) {
+        MockSortableView sortableView;
+        auto model = std::make_shared<FileSystemModel>();
+        model->initialize(&sortableView);
+        EXPECT_TRUE( model->setRootPath( dir.path() ) );
+        std::this_thread::sleep_for( std::chrono::milliseconds(2) ); // the gatherer is listing the folder
+        model->quitGatherer();
+        EXPECT_EQ(model.use_count(), 1); // the gatherer no longer holds it
+        model.reset(); // destroyed here, on this thread
+    }
 }

@@ -651,6 +651,12 @@ FileSystemModel::mapPathWithDriveLetterToPathWithNetworkShareName(const QString&
 
 FileSystemModel::~FileSystemModel()
 {
+    quitGatherer();
+}
+
+void
+FileSystemModel::quitGatherer()
+{
     if (_imp->gatherer) {
         _imp->gatherer->quitGatherer();
     }
@@ -1646,6 +1652,9 @@ FileGathererThread::abortGathering()
 void
 FileGathererThread::quitGatherer()
 {
+    // the thread can't wait for itself: the model was let go of while the thread held it (see
+    // FileSystemModel::quitGatherer())
+    assert(QThread::currentThread() != this);
     if ( !isRunning() ) {
         return;
     }

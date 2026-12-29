@@ -224,6 +224,11 @@ public:
 
     void initialize(SortableViewI* view);
 
+    /// Stops the thread that lists the directories, and waits for it. The owner calls it on the main thread before
+    /// it lets go of the model: the thread holds the model while it lists a directory, and the destructor must not
+    /// run there (it would wait for that thread to stop).
+    void quitGatherer();
+
     ////////////////////////////////////// Overridden from QAbstractItemModel ///////////////////////////////
 
     virtual ~FileSystemModel();

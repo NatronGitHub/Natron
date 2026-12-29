@@ -576,6 +576,8 @@ SequenceFileDialog::SequenceFileDialog( QWidget* parent, // necessary to transmi
 
 SequenceFileDialog::~SequenceFileDialog()
 {
+    // here, on the main thread: the listing of a directory holds the model, and would otherwise destroy it
+    _model->quitGatherer();
     _model->resetCompletly(false);
 
     // Scripts and tests (--no-dialogs), a GUI test (Natron --test), or a session with the default
