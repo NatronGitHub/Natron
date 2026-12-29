@@ -21,7 +21,8 @@
 // evaluation refreshes the clip preferences, and a plug-in may hold, while it sets the parameter, a lock that its clip
 // preferences action takes. ReadOIIO sets its layer under the lock of its layer menu, which its getClipComponents
 // takes: a call outside a beginChanges()/endChanges() block of the node deadlocked when a Python project loaded
-// (#2099), and the other such paths could deadlock the same way (#2102). The plug-in,
+// (#2099), and the other such paths could deadlock the same way (#2102), the actions of its overlay interact
+// included (#2479). The plug-in,
 // net.natron.test.InstanceChangedLock (Tests/OfxTestPlugin/NatronTestPluginInstanceChangedLock.cpp), counts the clip
 // preferences actions run while it holds its "lock", instead of deadlocking.
 
@@ -40,6 +41,8 @@
 #include <gtest/gtest.h>
 
 #include <QFile>
+#include <QPointF>
+#include <QString>
 #include <QTemporaryDir>
 
 #include "Engine/AppInstance.h"
@@ -51,6 +54,8 @@
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/Project.h"
 #include "Engine/ReadNode.h"
+#include "Engine/RenderScale.h"
+#include "Engine/WriteNode.h"
 
 #include "OfxTestPlugin.h"
 
@@ -224,4 +229,143 @@ TEST(OfxInstanceChangedLock, DecoderInsideARead)
         << "the clip preferences were refreshed inside the action, under the decoder's lock (the deadlock of #2099)";
     EXPECT_LT( clipPreferences, NatronTestPlugin::counter("InstanceChangedLock.clipPreferences") )
         << "the clip preferences were not refreshed";
+}
+
+// The encoder inside a Write node sets a clip preferences parameter under its lock in the kOfxActionInstanceChanged of its
+// Source clip, when its input changes (Node::onInputChanged()). The input edition keeps the encoder's node from being
+// evaluated, but the knobs of the encoder belong to the Write node, so the block must be the Write node's (#2479). The
+// test writer has the ID of WritePFM (Tests/OfxTestPlugin/NatronTestPluginVersions.cpp), whose newest major it is in
+// this process.
+TEST(OfxInstanceChangedLock, EncoderInsideAWrite)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ PLUGINID_OFX_WRITEPFM }) ) {
+        return;
+    }
+    QTemporaryDir dir;
+    ASSERT_TRUE( dir.isValid() );
+    NatronTest::NodeScope nodes;
+    // a Write node with the test encoder, as app.createWriter() creates it
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    CreateNodeArgs args( PLUGINID_OFX_WRITEPFM, app->getProject() );
+    args.addParamDefaultValue<std::string>( kOfxImageEffectFileParamName,
+                                            dir.filePath( QString::fromUtf8("image.natrontestversion") ).toStdString() );
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+    args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+    NodePtr write = nodes.add( app->createNode(args) );
+    ASSERT_TRUE(write);
+    WriteNode* isWrite = dynamic_cast<WriteNode*>( write->getEffectInstance().get() );
+    ASSERT_TRUE(isWrite);
+    const NodePtr encoder = isWrite->getEmbeddedWriter();
+    ASSERT_TRUE(encoder);
+    ASSERT_EQ( std::string(PLUGINID_OFX_WRITEPFM), encoder->getPluginID() );
+    ASSERT_LE( 90, encoder->getMajorVersion() ) << "the Write node did not take the test encoder";
+    const KnobIntPtr setByPlugin = std::dynamic_pointer_cast<KnobInt>( encoder->getKnobByName("natronTestSetByPlugin") );
+    ASSERT_TRUE(setByPlugin);
+    ASSERT_EQ( write->getEffectInstance().get(), setByPlugin->getHolder() ) << "the knobs of the encoder are not the Write node's";
+
+    const int clipPreferences = NatronTestPlugin::counter("VersionWriter.clipPreferences");
+    const int underLock = NatronTestPlugin::counter("VersionWriter.clipPreferencesUnderLock");
+    NatronTestPlugin::setCounter("VersionWriter.setOnClipChange", 1);
+    encoder->onInputChanged(0);
+    NatronTestPlugin::setCounter("VersionWriter.setOnClipChange", 0);
+    EXPECT_EQ( 2, setByPlugin->getValue() ) << "the encoder did not set its parameter";
+    EXPECT_EQ( underLock, NatronTestPlugin::counter("VersionWriter.clipPreferencesUnderLock") )
+        << "the clip preferences were refreshed inside the action, under the encoder's lock";
+    EXPECT_LT( clipPreferences, NatronTestPlugin::counter("VersionWriter.clipPreferences") )
+        << "the clip preferences were not refreshed";
+}
+
+// The actions of the plug-in's overlay interact, in which it sets "layer" under its lock (#2479): as in the
+// instance-changed actions, the clip preferences are refreshed after the action, never inside it.
+TEST(OfxInstanceChangedLock, OverlayActions)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kInstanceChangedLock }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr source = nodes.create(kNatronTestPluginGenerator);
+    NodePtr node = nodes.create(kInstanceChangedLock);
+    ASSERT_TRUE(source && node);
+    ASSERT_TRUE( node->getApp()->getProject()->connectNodes(0, source, node) );
+    const EffectInstancePtr effect = node->getEffectInstance();
+    const KnobIntPtr layer = std::dynamic_pointer_cast<KnobInt>( node->getKnobByName("layer") );
+    ASSERT_TRUE(effect && layer);
+    ASSERT_TRUE( effect->hasOverlay() );
+    const double time = effect->getCurrentTime();
+    const RenderScale scale;
+    const QPointF viewportPos(10., 20.);
+    const QPointF pos(0., 0.);
+    const QString a = QString::fromUtf8("a");
+
+    struct Case
+    {
+        const char* name;
+        std::function<bool()> action;
+    };
+    const Case cases[] = {
+        {
+            "pen down", [&]()
+            {
+                return effect->onOverlayPenDown_public(time, scale, ViewIdx(0), viewportPos, pos, 1., 0., ePenTypeLMB, KeyboardModifiers());
+            }
+        },
+        {
+            "pen motion", [&]()
+            {
+                return effect->onOverlayPenMotion_public(time, scale, ViewIdx(0), viewportPos, pos, 1., 0., KeyboardModifiers());
+            }
+        },
+        {
+            "pen up", [&]()
+            {
+                return effect->onOverlayPenUp_public(time, scale, ViewIdx(0), viewportPos, pos, 0., 0., KeyboardModifiers());
+            }
+        },
+        {
+            "key down", [&]()
+            {
+                return effect->onOverlayKeyDown_public(time, scale, ViewIdx(0), Key_a, KeyboardModifiers(), a);
+            }
+        },
+        {
+            "key repeat", [&]()
+            {
+                return effect->onOverlayKeyRepeat_public(time, scale, ViewIdx(0), Key_a, KeyboardModifiers(), a);
+            }
+        },
+        {
+            "key up", [&]()
+            {
+                return effect->onOverlayKeyUp_public(time, scale, ViewIdx(0), Key_a, KeyboardModifiers(), a);
+            }
+        },
+        {
+            "focus gained", [&]()
+            {
+                return effect->onOverlayFocusGained_public(time, scale, ViewIdx(0));
+            }
+        },
+        {
+            "focus lost", [&]()
+            {
+                return effect->onOverlayFocusLost_public(time, scale, ViewIdx(0));
+            }
+        },
+    };
+
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        const int actions = NatronTestPlugin::counter("InstanceChangedLock.interactActions");
+        const int layerBefore = layer->getValue();
+        const int clipPreferences = NatronTestPlugin::counter("InstanceChangedLock.clipPreferences");
+        const int underLock = NatronTestPlugin::counter("InstanceChangedLock.clipPreferencesUnderLock");
+        ignore_result( c.action() );
+        ASSERT_EQ( actions + 1, NatronTestPlugin::counter("InstanceChangedLock.interactActions") ) << "the interact action was not called";
+        EXPECT_LT( layerBefore, layer->getValue() ) << "the plug-in did not set its parameter";
+        EXPECT_EQ( underLock, NatronTestPlugin::counter("InstanceChangedLock.clipPreferencesUnderLock") )
+                << "the clip preferences were refreshed inside the interact action, under the plug-in's lock";
+        EXPECT_LT( clipPreferences, NatronTestPlugin::counter("InstanceChangedLock.clipPreferences") )
+                << "the clip preferences were not refreshed";
+    }
 }

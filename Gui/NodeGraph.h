@@ -309,6 +309,39 @@ public:
     // public, for Gui::removeGroupGui()
     virtual QUndoStack* getUndoStack() const OVERRIDE FINAL WARN_UNUSED_RETURN;
 
+    // Pushes command on the stack of the node graph as one step (UndoStep_RAII), with what is pushed while
+    // QUndoStack::push() runs its first redo()
+    virtual void pushUndoCommand(QUndoCommand* command) OVERRIDE FINAL;
+
+    // The node graph whose undo step is open (UndoStep_RAII), NULL if none: an undo group that a Python callback makes
+    // then is part of that step (GuiAppInstance::pushUndoGroupCommand())
+    static NodeGraph* getGraphPushingUndoCommand();
+
+    // One undo step of the graph while it lives, a macro of the graph's stack (see the definition): what is pushed then,
+    // such as the commands of an edit done before their push (NodeGraph15.cpp) and the undo groups of the Python
+    // callbacks, is that step. An empty step is removed, and so is a discarded one. Opening a step deletes the redo
+    // history, as a push does, even if the step is then removed.
+    class UndoStep_RAII
+    {
+        QUndoStack* const _stack;
+        NodeGraph* const _previous;
+        // the macro, only compared with the stack's commands (a command that clears the stack deletes it)
+        const QUndoCommand* _macro;
+        bool _discarded;
+
+    public:
+        UndoStep_RAII(NodeGraph* graph, const QString& text);
+        ~UndoStep_RAII();
+
+        // The edit is cancelled, and undone: what was pushed in the step (the undo groups of the callbacks that the
+        // edit ran) is undone at its end, and the step removed. Only the outermost step of a graph has a macro: in a
+        // nested one, discard() does nothing, and the outer step keeps what was pushed
+        void discard();
+
+        UndoStep_RAII(const UndoStep_RAII&) = delete;
+        UndoStep_RAII& operator=(const UndoStep_RAII&) = delete;
+    };
+
 private:
 
     NodeGraph(const NodeGraph&) = delete;

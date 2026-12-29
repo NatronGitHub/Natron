@@ -79,7 +79,7 @@
 #include "Gui/ProjectGui.h"
 #include "Gui/PropertiesBinWrapper.h"
 #include "Gui/SequenceFileDialog.h"
-#include "Gui/SpinBox.h" // KnobSpinBox::endKeptEdits()
+#include "Gui/SpinBox.h" // KnobSpinBox::endKeptEditsOfProject()
 #include "Gui/Splitter.h"
 #include "Gui/TabWidget.h"
 #include "Gui/ToolButton.h"
@@ -1308,7 +1308,7 @@ Gui::saveProject(ProjectFileFormatEnum format)
     // the main thread (updateRecentFiles()), and the lock question waits for it (Gui::questionDialog()).
     const bool isMainThread = ( QThread::currentThread() == qApp->thread() );
     if (isMainThread) {
-        KnobSpinBox::endKeptEdits(0); // a parameter's edit kept in an inactive window is saved
+        KnobSpinBox::endKeptEditsOfProject( getApp().get() ); // this project's kept edits are saved
     }
     ProjectPtr project = getApp()->getProject();
 
@@ -1357,7 +1357,7 @@ Gui::saveProjectAs(const std::string& filename,
     // from another thread, as Gui::saveProject()
     const bool isMainThread = ( QThread::currentThread() == qApp->thread() );
     if (isMainThread) {
-        KnobSpinBox::endKeptEdits(0); // a parameter's edit kept in an inactive window is saved
+        KnobSpinBox::endKeptEditsOfProject( getApp().get() ); // this project's kept edits are saved
     }
     std::string fileCopy = filename;
     ProjectPtr project = getApp()->getProject();
@@ -1502,7 +1502,7 @@ Gui::saveProjectAs(ProjectFileFormatEnum defaultFormat)
 void
 Gui::saveAndIncrVersion()
 {
-    KnobSpinBox::endKeptEdits(0); // a parameter's edit kept in an inactive window is saved
+    KnobSpinBox::endKeptEditsOfProject( getApp().get() ); // this project's kept edits are saved
     ProjectPtr project = getApp()->getProject();
     if ( !project->hasProjectBeenSavedByUser() ) {
         // no file yet, so no version to increment: ask for the file, as Save does (the project path was empty, and

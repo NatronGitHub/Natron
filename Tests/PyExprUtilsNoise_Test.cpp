@@ -18,7 +18,9 @@
 
 // Regression tests for ExprUtils::cnoise() (#1683) and ExprUtils::ccellnoise() (#1684),
 // which must match SeExpr's cnoise and ccellnoise. The point has non-negative coordinates:
-// CellNoise of a negative coordinate is the subject of #1678.
+// CellNoise of a negative coordinate is the subject of #1678. And ExprUtils::noise() is signed, unlike SeExpr's noise
+// (#3023, #1740): every overload takes negative values and is 0 at integer coordinates, and in 3D and 4D it is
+// snoise() and snoise4().
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -76,15 +78,34 @@ TEST(ExprUtilsNoise, CCellNoiseHasThreeComponents)
 // noise() is signed, unlike SeExpr's, which is in [0, 1]: saved expressions depend on its values (#3023).
 TEST(ExprUtilsNoise, NoiseIsSigned)
 {
-    bool negative = false;
+    bool negative1 = false, negative2 = false, negative3 = false, negative4 = false;
     for (int i = 0; i < 100; ++i) {
         const double x = i * 0.37;
+        const Double2DTuple p2 = {x, 1.7};
         const Double3DTuple p3 = {x, 1.7, 2.45};
         const ColorTuple p4 = {x, 1.7, 2.45, 0.6};
 
         EXPECT_DOUBLE_EQ(ExprUtils::snoise(p3), ExprUtils::noise(p3));
         EXPECT_DOUBLE_EQ(ExprUtils::snoise4(p4), ExprUtils::noise(p4));
-        negative = negative || ExprUtils::noise(p3) < 0.;
+        negative1 = negative1 || ExprUtils::noise(x + 0.5) < 0.;
+        negative2 = negative2 || ExprUtils::noise(p2) < 0.;
+        negative3 = negative3 || ExprUtils::noise(p3) < 0.;
+        negative4 = negative4 || ExprUtils::noise(p4) < 0.;
     }
-    EXPECT_TRUE(negative);
+    EXPECT_TRUE(negative1);
+    EXPECT_TRUE(negative2);
+    EXPECT_TRUE(negative3);
+    EXPECT_TRUE(negative4);
+    // 0 at integer coordinates, negative ones included
+    for (int i = -3; i <= 3; ++i) {
+        const double x = i;
+        const Double2DTuple p2 = {x, 2.};
+        const Double3DTuple p3 = {x, 2., -1.};
+        const ColorTuple p4 = {x, 2., -1., 5.};
+
+        EXPECT_EQ(0., ExprUtils::noise(x)) << "x = " << x;
+        EXPECT_EQ(0., ExprUtils::noise(p2)) << "x = " << x;
+        EXPECT_EQ(0., ExprUtils::noise(p3)) << "x = " << x;
+        EXPECT_EQ(0., ExprUtils::noise(p4)) << "x = " << x;
+    }
 }

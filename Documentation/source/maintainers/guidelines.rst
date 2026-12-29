@@ -160,13 +160,18 @@ Code (Natron)
   footage, for example), with instructions on where to put them. Every file
   path in a tutorial project is relative to the project (``[Project]/…``),
   never absolute. The projects are generated, for every tutorial where it can
-  be done: a headless ``make_*.py`` generator in git next to the tutorial
-  builds them under NatronRenderer, and no ``.ntp`` is kept in git. A Natron
-  workflow runs the generators at each release and every week, and publishes
-  one zip file per tutorial on a GitHub release, which the pages link (see
-  :ref:`maint-tutorial-projects`). *Why: the reader starts from the
-  tutorial's own state instead of rebuilding it from the pictures, and a
-  generated project keeps up with the nodes of each release.*
+  be done: a headless ``make_*.py`` generator in git next to the tutorial,
+  in a folder whose path has ``tutorial`` in it, builds them under
+  NatronRenderer, and no ``.ntp`` is kept in git. The tutorial's download is
+  the zip file that the generator writes, or ``<name>.zip`` for
+  ``make_<name>.py``. A Natron workflow runs the generators at each release
+  and every week, and publishes one zip file per tutorial on a GitHub
+  release, which the pages link; the release that the pages link is
+  replaced at every tag of the series until its first stable release, then
+  at stable tags only (see :ref:`maint-tutorial-projects`). *Why: the
+  reader starts from the tutorial's own state instead of rebuilding it from
+  the pictures, and a generated project keeps up with the nodes of each
+  release.*
 - **OpenFX:** see `OpenFX specification and ABI`_.
 
 .. _maint-guidelines-code-plugins:
@@ -2179,3 +2184,9 @@ and the rule each one replaced, so that the rules themselves need no dates:
        replaced ``decision-needed`` for "a question or a decision for the
        maintainer"). The ``low-priority`` label is deleted: ``prio:low``
        replaces it.
+   * - 2026-12-28
+     - The release of tutorial projects that the tutorial pages link is
+       replaced at every tag of its series until the series' first stable
+       release, then at stable tags only. A tutorial's generator is any
+       ``make_*.py`` in a folder whose path has ``tutorial`` in it (it
+       refined the 2026-12-18 rule).

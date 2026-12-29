@@ -37,7 +37,6 @@ connected = counter.getValue()
 check(connected >= 1, "the connection did not run the callback")
 history = app.getUndoHistory()
 index = app.getUndoIndex()
-# (the callback's group of the connection itself is its own step: #3172)
 check(history[-1].startswith("Connect"), "the last step is not the connection: %r" % history)
 
 for i in range(2):

@@ -515,7 +515,9 @@ jobs:
   #   copies on natron-weekly age out with the prune).
   # - a v<X.Y>.* tag (pre-release tags, and a stable tag run by hand): the zips are attached to the release of the
   #   tag, and replace those of the rolling tutorials-<X.Y> pre-release (<tutorial>.zip and .sha256: stable names,
-  #   which the tutorial pages link), where a tutorial that is no longer made is deleted.
+  #   which the tutorial pages link), where a tutorial that is no longer made is deleted. They replace them at every
+  #   tag until a stable v<X.Y>.<Z> tag exists, then at stable tags only (#3112): a later pre-release that saves
+  #   projects in a newer format never replaces the files that the users of the stable release download.
   tutorials_publish:
     needs: [build_key, package, tutorials, natron_testing]
     if: ${{ !cancelled() && needs.tutorials.result == 'success' && (inputs.natron_tests_ref || 'master') == 'master' && ((startsWith(github.ref, 'refs/tags/v') && needs.package.result != 'skipped') || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/RB-2.6' && needs.natron_testing.result == 'success')) }}
@@ -559,7 +561,8 @@ jobs:
             gh release view "$1" --json assets --jq '.assets[].name' | while read -r a; do
                 case $a in "$2"*"$3" | "$2"*"$3".sha256) ;; *) continue ;; esac
                 t=${a#"$2"}; t=${t%.sha256}; t=${t%"$3"}
-                printf '%s\n' "${zips[@]}" | grep -qxF -- "tutorials/$t.zip" ||
+                # (not printf | grep -q: under pipefail, printf's SIGPIPE once grep -q has matched would delete it)
+                grep -qxF -- "tutorials/$t.zip" < <(printf '%s\n' "${zips[@]}") ||
                     { echo "deleting $a (no longer made)"; gh release delete-asset "$1" "$a" -y; }
             done
         }
@@ -567,8 +570,17 @@ jobs:
         refs/tags/v*)
             series=$(sed -E 's/^v([0-9]+\.[0-9]+).*/\1/' <<< "$GITHUB_REF_NAME")
             .github/workflows/attach_to_prerelease.sh "$GITHUB_REF_NAME" "${zips[@]}"
+            # a pre-release tag (v2.6.1-rc1) replaces them only while no stable tag of the series (v2.6.0) exists
+            if [[ $GITHUB_REF_NAME == *-* ]]; then
+                # the tags that start with v<X.Y>. (a failed query fails the step)
+                refs=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v$series." --jq '.[].ref')
+                if grep -Exq 'refs/tags/v[0-9]+\.[0-9]+\.[0-9]+' <<< "$refs"; then
+                    echo "a stable v$series tag exists: tutorials-$series is replaced at stable tags only"
+                    exit 0
+                fi
+            fi
             "$tool" upload -t "Natron $series tutorial projects" \
-                -N "The projects of the Natron $series tutorials, one zip file each, made by the Natron of the latest $series tag ($GITHUB_REF_NAME) and replaced at each $series tag. The tutorial pages of the user guide link them. Not a release." \
+                -N "The projects of the Natron $series tutorials, one zip file each, made by the Natron of $GITHUB_REF_NAME. They are replaced at every $series tag until the first stable $series release, then at its stable tags only. The tutorial pages of the user guide link them. Not a release." \
                 "tutorials-$series" "${zips[@]}"
             delete_stale "tutorials-$series" "" .zip ;;
         *)

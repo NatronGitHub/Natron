@@ -29,13 +29,15 @@
 # test (see runTests.sh); the results are then named <name>-partial-<test>-*.
 # runTests.sh reports the tests listed in Natron-Tests' integration/known_failures/common.txt and linux.txt as
 # "KNOWN FAIL", and those of them that passed as "UNEXPECTED PASS" (also arm64.txt or x86_64.txt).
+# A test whose every conf needs a later Natron (min-natron-version) is a "SKIP", which doesn't fail.
 # Exit status: 0 if every test passed or is a known failure, 1 otherwise: a test failed that isn't
-# a known failure, a known failure passed (UNEXPECTED PASS), or the suite did not run.
+# a known failure, a known failure passed (UNEXPECTED PASS), a conf can't be used (CONF ERRORS), or
+# the suite did not run.
 # Results, named after the archive (<name> is the archive name without -no-installer.tar.xz):
 #   <name>-tests.txt                  runTests.sh's result.txt
 #   <name>-unit_tests_failures.zip    the failed tests' outputs and references
 #   <name>-tests.log                  runTests.sh's output
-#   <name>-tests-summary.txt          the counts of PASS, FAIL, KNOWN FAIL, UNEXPECTED PASS
+#   <name>-tests-summary.txt          the counts of PASS, FAIL, KNOWN FAIL, UNEXPECTED PASS, SKIP
 #   <name>-plugins-<repository>.*     with -p, each plug-in suite's results (run_plugin_suites.sh);
 #                                     a failed plug-in suite also makes the exit status 1
 set -euo pipefail

@@ -362,7 +362,8 @@ The :ref:`ExprUtils<ExprUtils>` class has the noise functions of SeExpr: Perlin 
 (``noise``, ``snoise``, ``vnoise``...), fractal sums of noise (``fbm``, ``turbulence``...),
 cell noise, and functions to shape a value (``smoothstep``, ``remap``...). Call them as
 ``NatronEngine.ExprUtils.<function>`` in an expression. Their result only depends on their arguments, so a
-frame always gets the same value, in every render and after the project is reopened.
+frame always gets the same value, in every render and after the project is reopened. Unlike SeExpr's,
+``noise`` is signed, as ``snoise`` is: SeExpr's ``noise(p)`` is ``0.5 * NatronEngine.ExprUtils.noise(p) + 0.5``.
 
 For example, a camera shake: this expression on the first dimension of the *Translate*
 parameter of a Transform node moves the image horizontally by up to about 20 pixels, smoothly from frame

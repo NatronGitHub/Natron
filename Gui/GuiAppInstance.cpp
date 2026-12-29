@@ -90,7 +90,7 @@
 #include "Gui/ProgressPanel.h"
 #include "Gui/ViewerTab.h"
 #include "Gui/SplashScreen.h"
-#include "Gui/SpinBox.h" // KnobSpinBox::endKeptEdits()
+#include "Gui/SpinBox.h" // KnobSpinBox::endKeptEditsOfProject()
 #include "Gui/ScriptEditor.h"
 #include "Gui/ViewerGL.h"
 
@@ -1303,7 +1303,7 @@ GuiAppInstance::saveTemp(const std::string& filename,
     // the fields are the main thread's: from another thread (App.saveProjectCopy() in a render callback), the copy
     // doesn't have their kept edits
     if ( QThread::currentThread() == qApp->thread() ) {
-        KnobSpinBox::endKeptEdits(0);
+        KnobSpinBox::endKeptEditsOfProject(this);
     }
 
     return AppInstance::saveTemp(filename, format);
@@ -1993,7 +1993,13 @@ public:
 void
 GuiAppInstance::pushUndoGroupCommand(const UndoCommandPtr& command)
 {
-    NodeGraph* graph = _imp->_gui ? _imp->_gui->getNodeGraph() : 0;
+    // During a step that a node graph of this project pushes (a connection in a Group's graph, say), the group that a
+    // callback made goes into that step, on that graph's stack (NodeGraph::UndoStep_RAII, #3172)
+    NodeGraph* graph = NodeGraph::getGraphPushingUndoCommand();
+
+    if ( !graph || !_imp->_gui || (graph->getGui() != _imp->_gui) ) {
+        graph = _imp->_gui ? _imp->_gui->getNodeGraph() : 0;
+    }
 
     if (graph) {
         graph->pushUndoCommand( new UndoGroupQtCommand(command) );

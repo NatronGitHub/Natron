@@ -860,10 +860,12 @@ The tutorial projects
 Each tutorial comes with a project that the reader downloads: a zip file with
 the ``.ntp`` files (a start and an end state, or one), the assets that its
 generator makes and empty folders for the footage that the page says where to
-download. A generator is a Python script, ``make_<name>.py``, kept in git next
-to its tutorial, that builds the project under NatronRenderer, headless; no
-``.ntp`` is kept in git. Every file path in a tutorial project is relative to
-it (``[Project]/...``).
+download. A generator is a Python script, ``make_*.py``, kept in git next to
+its tutorial in a folder whose path has "tutorial" in it, that builds the
+project under NatronRenderer, headless; no ``.ntp`` is kept in git. The
+tutorial's download is the zip file that the generator writes, or
+``<name>.zip`` for ``make_<name>.py``. Every file path in a tutorial project
+is relative to it (``[Project]/...``).
 
 The ``tutorials`` job of ``linux_packages.yml`` makes them with the x86_64
 archive's NatronRenderer, so that they are saved in the format of that build.
@@ -935,10 +937,15 @@ and only the zip files that ``tutorials.txt`` lists:
   replace those of the rolling ``tutorials-<X.Y>`` pre-release, under their
   stable names ``<tutorial>.zip``, which the tutorial pages link
   (``https://github.com/NatronGitHub/Natron/releases/download/tutorials-2.6/<tutorial>.zip``).
-  A tutorial that is no longer made is deleted from ``tutorials-<X.Y>``. A
-  stable tag doesn't run ``linux_packages.yml`` by itself: its run by hand on
-  the tag (see `Releases`_) is the one that replaces the ``tutorials-<X.Y>``
-  zip files.
+  A tutorial that is no longer made is deleted from ``tutorials-<X.Y>``. The
+  zip files of ``tutorials-<X.Y>`` are replaced at every ``v<X.Y>.*`` tag
+  until a stable ``v<X.Y>.<Z>`` tag exists (``v2.6.0``), then at stable tags
+  only: the projects are saved by the Natron of the tag, and a later
+  pre-release that saves projects in a newer format must not replace the
+  files that the users of the stable release download (a pre-release tag
+  still gets them on its own release). A stable tag doesn't run
+  ``linux_packages.yml`` by itself: its run by hand on the tag (see
+  `Releases`_) is the one that replaces the ``tutorials-<X.Y>`` zip files.
 
 The update feeds
 ~~~~~~~~~~~~~~~~

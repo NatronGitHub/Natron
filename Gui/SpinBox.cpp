@@ -1445,6 +1445,19 @@ KnobSpinBox::endKeptEdits(const QWidget* newFocus)
     if ( newFocus && ( QApplication::activePopupWidget() || QApplication::activeModalWidget() ) ) {
         return;
     }
+    endKeptEditsExcept(newFocus, 0);
+}
+
+void
+KnobSpinBox::endKeptEditsOfProject(const AppInstance* app)
+{
+    endKeptEditsExcept(0, app);
+}
+
+void
+KnobSpinBox::endKeptEditsExcept(const QWidget* newFocus,
+                                const AppInstance* app)
+{
     std::vector<QPointer<KnobSpinBox> > fields;
     fields.swap( keptEditFields() );
     for (std::size_t i = 0; i < fields.size(); ++i) {
@@ -1452,13 +1465,25 @@ KnobSpinBox::endKeptEdits(const QWidget* newFocus)
         if ( !field || !field->editAway ) {
             continue; // deleted, or the focus came back to it
         }
-        if (field == newFocus) {
+        if ( (field == newFocus) || ( app && field->isOfOtherProject(app) ) ) {
             keptEditFields().push_back(fields[i]);
             continue;
         }
         QFocusEvent out(QEvent::FocusOut, Qt::OtherFocusReason);
         field->focusOutEvent(&out);
     }
+}
+
+bool
+KnobSpinBox::isOfOtherProject(const AppInstance* app) const
+{
+    KnobGuiPtr knobUI = knob.lock();
+    KnobIPtr internalKnob = knobUI ? knobUI->getKnob() : KnobIPtr();
+    KnobHolder* holder = internalKnob ? internalKnob->getHolder() : 0;
+    AppInstancePtr fieldApp = holder ? holder->getApp() : AppInstancePtr();
+
+    // a field whose parameter or project is gone belongs to no other project: its edit ends, as before
+    return fieldApp && (fieldApp.get() != app);
 }
 
 bool

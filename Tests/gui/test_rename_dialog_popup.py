@@ -4,6 +4,9 @@
 # click outside of it (in another window too) closes it and keeps the typed name, as a click elsewhere did, Escape
 # cancels, and its handler runs once. Near an edge of the screen the popup stays on it.
 # The field opens at the node to the pixel, no longer one pixel up and to the left of it.
+# A node deleted while its rename popup is open (by a script, or with the project when Natron quits with the popup
+# open) is not renamed: the close of the popup crashed Natron, as the rename read the label of the deleted node. The
+# script ends with a popup open, so that the quit closes it.
 import NatronGuiTest
 from natrontest import *
 
@@ -95,3 +98,25 @@ rect = QtCore.QRect(dialog.mapToGlobal(QtCore.QPoint(0, 0)), dialog.size())
 check(available.contains(rect), "the rename dialog %r of a node at %r is not in the screen %r" % (rect, at, available))
 press_key(field, "Escape")
 check_closed_once("Escape near the corner")
+
+# the node deleted by a script while its popup is open: the close renames nothing and adds no undo step
+deleted = dot("Deleted", 200, 300)
+wait_idle()
+dialog, field, at = rename(deleted)
+type_text(field, "Renamed")
+index = undo_index("NodeGraph")
+deleted.destroy()
+wait_idle()
+press_key(field, "Return")
+check_closed_once("Return after the node was deleted")
+check(undo_index("NodeGraph") == index, "Return after the node was deleted: the undo index went from %d to %d"
+      % (index, undo_index("NodeGraph")))
+check(app.getNode("Renamed") is None, "Return after the node was deleted renamed a node")
+
+# the last: a popup left open with a typed name, which the quit closes once the project's nodes are deleted
+kept = dot("Kept", 200, 500)
+wait_idle()
+dialog, field, at = rename(kept)
+type_text(field, "Unconfirmed")
+wait_idle()
+check(rename_dialogs(), "the rename dialog closed before the quit")
