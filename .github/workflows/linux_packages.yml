@@ -449,10 +449,11 @@ jobs:
   # projects are saved in its format) from the generators of Natron (Documentation/) and of the four bundled
   # plug-in repositories, at the commits of the build key (on a release tag, their Natron-<version> tags). A
   # generator that fails, or a project that holds an absolute path or doesn't load back, fails the job (the other
-  # tutorials are still zipped). On an unchanged week, on the natron-weekly archive, as the tests.
+  # tutorials are still zipped). On an unchanged week, on the natron-weekly archive, as the tests. Only once the
+  # package job has succeeded, as the tests: after a failed one, the x86_64 archive may not exist.
   tutorials:
     needs: [build_key, package]
-    if: ${{ !cancelled() && (needs.package.result != 'skipped' || needs.build_key.outputs.skip == 'true') }}
+    if: ${{ !cancelled() && (needs.package.result == 'success' || needs.build_key.outputs.skip == 'true') }}
     name: Tutorial projects
     timeout-minutes: 90
     strategy:
