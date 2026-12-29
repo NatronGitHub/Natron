@@ -36,6 +36,7 @@
 #include <mutex>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <future>
 #include <iostream>
 #include <map>
@@ -212,7 +213,8 @@ runWithTimeout(F f,
     return result.get();
 }
 
-// Exits the test binary if not destroyed within timeoutS seconds, for a save on the main thread that would hang.
+// Exits the test binary if not destroyed within timeoutS seconds, for a save on the main thread that would hang (what:
+// what did not finish; progress, if set: what was done, printed then, which tells a slow run from a hang).
 class Watchdog
 {
     std::mutex _mutex;
@@ -221,13 +223,19 @@ class Watchdog
     std::thread _thread;
 
 public:
-    explicit Watchdog(int timeoutS)
+    explicit Watchdog(int timeoutS,
+                      std::string what = "the save (the project stayed marked as being saved)",
+                      std::function<std::string()> progress = {})
         : _done(false)
     {
-        _thread = std::thread([this, timeoutS]() {
+        _thread = std::thread([this, timeoutS, what = std::move(what), progress = std::move(progress)]() {
             std::unique_lock<std::mutex> l(_mutex);
             if ( !_cond.wait_for(l, std::chrono::seconds(timeoutS), [this]() { return _done; }) ) {
-                std::cerr << "FAILURE: the save did not finish after " << timeoutS << " s: the project stayed marked as being saved" << std::endl;
+                std::cerr << "FAILURE: " << what << " did not finish after " << timeoutS << " s";
+                if (progress) {
+                    std::cerr << " (" << progress() << ")";
+                }
+                std::cerr << std::endl;
                 std::fflush(stdout);
                 std::_Exit(1);
             }
@@ -423,7 +431,11 @@ TEST(ProjectAutoSave, SaveAfterFailedAutoSave)
 // statements of a script, so that each could read the other's ret (the auto-save then saved to a file named
 // "(not a string)" in the current directory, from a ret of True), or find it deleted (the other's "del ret" then failed
 // an assert, or getGroupInfos() called PyObject_IsTrue(NULL) in a release build). Each now reads its own result. The
-// short switch interval makes Python switch threads often.
+// short switch interval makes Python switch threads often. Where threads run one at a time (valgrind), the loop of
+// lookups ran for whole time slices that the auto-saver could hardly get between: about 17 s per auto-save, more than
+// 20 minutes for the 100. There, the main thread sleeps 1 ms after a lookup during which no auto-save ended: a yield
+// can leave it the turn (on the GitHub runner, 100 auto-saves were not done after 10 minutes), a sleep can't. A hang
+// still fails, after 10 minutes.
 TEST(ProjectAutoSave, CallbackDuringPyPlugInfos)
 {
     QTemporaryDir tmpDir;
@@ -471,18 +483,32 @@ TEST(ProjectAutoSave, CallbackDuringPyPlugInfos)
 
     constexpr int autoSaves = 100;
     std::atomic<bool> saving(true);
+    std::atomic<int> saves(0);
     std::atomic<int> failedSaves(0);
+    Watchdog watchdog(600, "the auto-saves and the PyPlug lookups", [&saves]() {
+        return std::to_string( saves.load() ) + " of the " + std::to_string(autoSaves) + " auto-saves done";
+    });
     std::thread autoSaver([&]() {
         for (int i = 0; i < autoSaves; ++i) {
             if ( !project->saveProject_imp(dir, name, true /*autoSave*/, true /*updateProjectProperties*/) ) {
                 ++failedSaves;
             }
+            ++saves;
         }
         saving = false;
     });
     int lookups = 0;
     int wrongInfos = 0;
+    const bool waitForAutoSaver = NatronTest::runningOnValgrind();
+    int savesSeen = 0;
     while ( saving || (lookups < autoSaves) ) {
+        if (waitForAutoSaver) {
+            const int savesNow = saves;
+            if (savesNow == savesSeen) {
+                std::this_thread::sleep_for( std::chrono::milliseconds(1) );
+            }
+            savesSeen = savesNow;
+        }
         std::string pluginID, pluginLabel, iconFilePath, grouping, description;
         bool isToolset = false;
         unsigned int version = 0;

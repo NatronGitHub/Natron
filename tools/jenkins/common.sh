@@ -21,8 +21,14 @@
 # see https://stackoverflow.com/a/24067243
 function version_gt() { test "$(printf '%s\n' "$@" | $GSORT -V | head -n 1)" != "$1"; }
 
+# The time limit, in seconds, of the Linux x86_64 package script's (build-Linux-installer.sh) unit tests under valgrind
+# (run_with_backtrace): the suite, without NATRON_VALGRIND_GTEST_FILTER's tests, took 40 minutes on a GitHub x86_64
+# runner on 2026-12-20 (1411 tests), and 6041 s (1786 tests) on 2026-12-29 on an 8-core x86_64 host, in the Rocky 9
+# SDK image of 2026-12-22; the package job allows 345 minutes (linux_packages.yml)
+NATRON_VALGRIND_TIME_LIMIT=7200
+
 # The Tests that the Linux x86_64 package script (build-Linux-installer.sh) doesn't run
-# under valgrind, which must fit the whole suite in 60 minutes (run_with_backtrace 3600); all of them run without valgrind in CI
+# under valgrind, where the whole suite must fit in NATRON_VALGRIND_TIME_LIMIT; all of them run without valgrind in CI
 # (ci.yml) and in the package runs on the other platforms:
 # - DeepGraphRender.VeryDeepChain (a 5000-node graph) takes 7 minutes without valgrind and more than
 #   the whole limit with it; VeryDeepMaskChainLayers and VeryDeepChainOfDisabledNodes(NeedingOpenGL) (long chains too)
@@ -53,11 +59,24 @@ source "$(dirname "${BASH_SOURCE[0]}")/sdk-common.sh"
 #   ones, so that an error repeated in a loop hides all the later ones), and exit status 99 if any
 #   error remains outside the suppressions, which fails the job (valgrind_status explains it);
 # - each error printed with its suppression and 40 frames, so that an exact one can be added to
-#   include/natron/valgrind.supp.
+#   include/natron/valgrind.supp;
+# - the fair scheduler: valgrind runs one thread at a time, and by default it passes the turn
+#   through a pipe, which the thread that gives it up (by a yield, or at the end of its time slice)
+#   can take back at once. On the GitHub runner, the loop of a race test then kept it for most of
+#   the time, so that the other thread, which the test waits for, barely ran
+#   (OfxParamReadAsOne.LinkedValueSetByAnotherThread and .AnimationKeyedByAnotherThread: 113 and
+#   148 of their 200 writes in 60 s; ProjectAutoSave.CallbackDuringPyPlugInfos: not done after
+#   600 s; OfxMultiThreadSuite.ImagesAreReleasedOnAnotherThread: the image not taken in 10 s;
+#   ReadWriteDecoderChoice.PluginReadOnAnotherThreadWhileTheMainThreadReplacesIt: 3178 s), while
+#   on another host they took seconds. --fair-sched=yes gives the turn to the threads in the order they asked for it
+#   (https://valgrind.org/docs/manual/manual-core.html#manual-core.pthreads_perf_sched), in every
+#   test; those race tests also sleep briefly under valgrind (NatronTest::runningOnValgrind()),
+#   which gives the turn with either scheduler. On the 615 tests that came before
+#   CallbackDuringPyPlugInfos in that run, it took 1 % longer.
 # QT_ENABLE_REGEXP_JIT=0: the PCRE2 JIT of QRegularExpression generates code that valgrind can't
 # follow (frames "???" with no object) and that reads 16 bytes at a time past the end of the string;
 # without it, PCRE2's interpreter gives the same matches, and valgrind checks them.
-NATRON_VALGRIND=(valgrind --tool=memcheck --error-limit=no --error-exitcode=99 --num-callers=40 --gen-suppressions=all --suppressions="$INC_PATH/natron/valgrind.supp")
+NATRON_VALGRIND=(valgrind --tool=memcheck --fair-sched=yes --error-limit=no --error-exitcode=99 --num-callers=40 --gen-suppressions=all --suppressions="$INC_PATH/natron/valgrind.supp")
 NATRON_VALGRIND_ENV=(QT_ENABLE_REGEXP_JIT=0)
 
 # valgrind_status STATUS: prints why a NATRON_VALGRIND run failed, returns STATUS

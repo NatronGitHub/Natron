@@ -46,6 +46,14 @@
 #include <string>
 #include <thread>
 
+// RUNNING_ON_VALGRIND, where valgrind's header was there at build time (as in Tests/TestUtils.h, which the plug-in
+// doesn't include)
+#if defined(__has_include)
+#if __has_include(<valgrind/valgrind.h>)
+#include <valgrind/valgrind.h>
+#endif
+#endif
+
 #include <ofxCore.h>
 #include <ofxImageEffect.h>
 #include <ofxMultiThread.h>
@@ -76,6 +84,20 @@ struct RenderCall
     std::thread::id fetchingThread;
     std::atomic<bool> released { false };
 };
+
+// Whether the plug-in runs under valgrind, which runs one thread at a time (false where valgrind's header was not there
+// at build time)
+bool
+runningOnValgrind()
+{
+#ifdef RUNNING_ON_VALGRIND
+
+    return RUNNING_ON_VALGRIND != 0;
+#else
+
+    return false;
+#endif
+}
 
 // fetch the Source image at the time of the render, and count whether it was there
 bool
@@ -123,8 +145,15 @@ handOffFunction(unsigned int threadIndex,
         }
         call->fetchingThread = std::this_thread::get_id();
         call->handedImage.store(image);
-        // fetch and release other images of this thread while the other thread function releases the first one
+        // fetch and release other images of this thread while the other thread function releases the first one. Under
+        // valgrind, which runs one thread at a time, this loop kept the turn from thread function 1 for the whole 10 s
+        // on the GitHub runner: there, it sleeps 1 ms at each turn until thread function 1 takes the image (a yield can
+        // leave it the turn, a sleep can't).
+        const bool waitForTaker = runningOnValgrind();
         while ( !call->released.load() && (std::chrono::steady_clock::now() < deadline) ) {
+            if ( waitForTaker && call->handedImage.load() ) {
+                std::this_thread::sleep_for( std::chrono::milliseconds(1) );
+            }
             OfxPropertySetHandle other = 0;
             if ( (gEffectSuite->clipGetImage(source, call->time, 0, &other) == kOfxStatOK) && other ) {
                 gEffectSuite->clipReleaseImage(other);
