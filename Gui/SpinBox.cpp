@@ -1004,11 +1004,7 @@ SpinBox::setMinimum(double b)
 void
 SpinBox::setIncrement(double d)
 {
-#ifdef OLD_SPINBOX_INCREMENT
     _imp->increment = d;
-#else
-    Q_UNUSED(d);
-#endif
 }
 
 void

@@ -74,8 +74,8 @@ public:
         return text().toDouble();
     }
 
-    ///If OLD_SPINBOX_INCREMENT is defined in SpinBox.cpp, this function does nothing
-    ///as the increments are relative to the position of the cursor in the spinbox.
+    // The step of the mouse wheel and of the Up and Down keys when the increments don't depend on the position of
+    // the cursor (Settings::useCursorPositionIncrements()). It is 1 by default.
     void setIncrement(double d);
 
     ///For the stylesheet: it controls the background color to represent the animated states of parameters

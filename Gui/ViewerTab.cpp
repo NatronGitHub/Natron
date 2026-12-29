@@ -795,7 +795,7 @@ ViewerTab::ViewerTab(const std::list<NodeGuiPtr> & existingNodesContext,
     _imp->fpsBox->decimals(1);
     _imp->userFps = 24.;
     _imp->fpsBox->setValue(_imp->userFps);
-    _imp->fpsBox->setIncrement(0.1);
+    _imp->fpsBox->setIncrement(1.); // whole frame rates, 0.1 with Control
     _imp->fpsBox->setToolTip( QString::fromUtf8("<p><b>") + tr("fps:") + QString::fromUtf8("</b></p>") + tr(
                                   "Viewer playback framerate, in frames per second.") );
 

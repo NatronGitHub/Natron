@@ -363,9 +363,9 @@ Table 3: ofxParam.h, parameter properties
      - Defaults OK (hP.cpp ``Descriptor::addNumericParamProps``; colour display range 0..1). Notify hooks → setRange/setDisplayRange in each OPI class. The plug-in's setting of Min/Max sets DisplayMin/Max to the new value, per dimension, on descriptors and instances (a linked-property hook in hP.cpp; instances: setRange(), then setDisplayRange()); Natron's own updates of the OFX range from a knob (``OfxParamToKnob::onMinMaxChanged()``) don't (tests ``OfxParamRange.RangeResetsDisplayRange``, ``OfxParamLinkedProperties``)
      - OK
    * - P28
-     - `ofxParam.h:744-753 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L744-L753>`__ Increment default 1, >0
+     - `ofxParam.h:744-753 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L744-L753>`__ Increment default 1, >0; `ofxParameter.rst:922-925 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L922-L925>`__ "Normalised parameters specify their increments in canonical coordinates, rather than in normalised coordinates"
      - DEFAULT
-     - hP.cpp ``Descriptor::addNumericParamProps``; OPI.cpp ``OfxDoubleInstance::OfxDoubleInstance`` (applied only if >0). Not re-read after creation (no notify hook)
+     - hP.cpp ``Descriptor::addNumericParamProps``; OPI.cpp ``OfxDoubleInstance::OfxDoubleInstance`` (applied only if >0). Not re-read after creation (no notify hook). When "Value increments based on cursor position" is off in the preferences, the Up and Down keys and the mouse wheel step the field of a double parameter by its increment (SpinBox.cpp ``SpinBox::increment``), and that of a normalised parameter, which shows its value in canonical coordinates, by its increment as it is (KnobGuiValue.cpp ``KnobGuiValue::createWidget``, ``KnobGuiValue::onIncrementChanged``); test Tests/gui/test_field_increment.py
      - OK
    * - P29
      - `ofxParam.h:755-764 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L755-L764>`__ Digits default 2

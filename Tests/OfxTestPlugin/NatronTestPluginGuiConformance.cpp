@@ -16,8 +16,8 @@
  * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
  * ***** END LICENSE BLOCK ***** */
 
-// net.natron.test.GuiConformance (Tests/gui/test_parametric_background_time.py and
-// test_interact_swap_buffers.py): an identity filter for the OpenFX rules that the GUI applies to interacts.
+// net.natron.test.GuiConformance (Tests/gui/test_parametric_background_time.py, test_interact_swap_buffers.py and
+// test_field_increment.py): an identity filter for the OpenFX rules that the GUI applies to interacts and parameters.
 // - Its overlay interact counts its Draw actions in "GuiConformance.overlayDraw" and calls interactSwapBuffers at the
 //   end of each one. An overlay "should never swap buffers, that is for the host to do" (ofxInteracts.rst), but the
 //   host must not repaint because of it: a repaint is a new Draw, and so on forever.
@@ -30,6 +30,11 @@
 //   "GuiConformance.paramDraw"; each one sets "GuiConformance.paramTime" to its kOfxPropTime, times 1000 and rounded.
 // - The push button "swap" (its kOfxActionInstanceChanged) calls interactSwapBuffers on the overlay and on the
 //   background interact, outside their Draw action: a swap there asks for a redraw.
+// - "step" (double, default 1) has the increment 0.5 ("The granularity of a slider used to represent a numeric
+//   parameter", ofxParam.h).
+// - "normX" (double, kOfxParamDoubleTypeNormalisedX, default 0.25) has the increment 2, which is in canonical
+//   coordinates: "Normalised parameters specify their increments in canonical coordinates, rather than in normalised
+//   coordinates. So an increment of '1' means 1 pixel, not '1 project width'" (ofxParameter.rst).
 
 #include <cmath>
 #include <cstring>
@@ -39,6 +44,7 @@
 #include <ofxCore.h>
 #include <ofxImageEffect.h>
 #include <ofxInteract.h>
+#include <ofxOld.h> // kOfxParamDoubleTypeNormalisedX
 #include <ofxParam.h>
 #include <ofxParametricParam.h>
 #include <ofxProperty.h>
@@ -159,6 +165,21 @@ defineParams(OfxImageEffectHandle effect)
     if (gParamSuite->paramDefine(paramSet, kOfxParamTypePushButton, "swap", &props) != kOfxStatOK) {
         return kOfxStatFailed;
     }
+
+    if (gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble, "step", &props) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    gPropSuite->propSetDouble(props, kOfxParamPropDefault, 0, 1.);
+    gPropSuite->propSetDouble(props, kOfxParamPropIncrement, 0, 0.5);
+    gPropSuite->propSetInt(props, kOfxParamPropDigits, 0, 3);
+
+    if (gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble, "normX", &props) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    gPropSuite->propSetString(props, kOfxParamPropDoubleType, 0, kOfxParamDoubleTypeNormalisedX);
+    gPropSuite->propSetDouble(props, kOfxParamPropDefault, 0, 0.25);
+    gPropSuite->propSetDouble(props, kOfxParamPropIncrement, 0, 2.);
+    gPropSuite->propSetInt(props, kOfxParamPropDigits, 0, 3);
 
     return kOfxStatOK;
 }
