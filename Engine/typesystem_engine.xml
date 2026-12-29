@@ -1598,6 +1598,11 @@
         </modify-function>
     </object-type>
     <object-type name="IntParam">
+        <modify-function signature="getDefaultInterpolation()const">
+            <inject-code class="target" position="beginning">
+                <insert-template name="enumResultOrRaise"/>
+            </inject-code>
+        </modify-function>
         <modify-function signature="set(int)">
             <inject-code class="target" position="beginning">
                 %CPPSELF.%FUNCTION_NAME(%1);
@@ -1694,6 +1699,11 @@
         </modify-function>
     </object-type>
     <object-type name="DoubleParam">
+        <modify-function signature="getDefaultInterpolation()const">
+            <inject-code class="target" position="beginning">
+                <insert-template name="enumResultOrRaise"/>
+            </inject-code>
+        </modify-function>
     </object-type>
     <object-type name="Double2DTuple">
         <add-function signature="__getitem__(int)"  return-type="PyObject*">
@@ -1783,6 +1793,11 @@
         </add-function>
     </object-type>
     <object-type name="ColorParam">
+        <modify-function signature="getDefaultInterpolation()const">
+            <inject-code class="target" position="beginning">
+                <insert-template name="enumResultOrRaise"/>
+            </inject-code>
+        </modify-function>
     </object-type>
     <object-type name="BooleanParam">
     </object-type>

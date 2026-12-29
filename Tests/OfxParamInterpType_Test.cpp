@@ -37,6 +37,8 @@
 
 #include <gtest/gtest.h>
 
+#include <QtCore/QTemporaryDir>
+
 GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_OFF
 // clang-format off
 GCC_DIAG_OFF(unused-parameter)
@@ -64,7 +66,10 @@ GCC_DIAG_ON(unused-parameter)
 #include "Engine/KnobTypes.h"
 #include "Engine/LogEntry.h"
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/TrackMarker.h"
+#include "Engine/TrackerContext.h"
 
 #include "OfxTestPlugin.h"
 #include "TestUtils.h"
@@ -436,6 +441,228 @@ TEST_F(OfxParamInterpTypeTest, PyPlugOfNatron25KeepsItsInterpolation)
     }
 }
 
+
+// Python reads and sets the interpolation of a numeric param's new keyframes (IntParam, DoubleParam and ColorParam,
+// every dimension): getDefaultInterpolation() is the plug-in's (kOfxParamInterpType), else Natron's default (Smooth,
+// Constant on an Int param); setDefaultInterpolation() takes the interpolations a keyframe can have without its own
+// tangents, and raises ValueError for the others (Free, Broken, None), which leave it unchanged.
+TEST_F(OfxParamInterpTypeTest, PythonDefaultInterpolation)
+{
+    if (!_node) {
+        return;
+    }
+    const std::string script =
+        "def _natronTestDefaultInterpolation(n):\n"
+        "    K = NatronEngine.Natron.KeyframeTypeEnum\n"
+        "    got = (n.plainDouble.getDefaultInterpolation(), n.plainInt.getDefaultInterpolation(),\n"
+        "           n.linearDouble.getDefaultInterpolation(), n.smoothInt.getDefaultInterpolation(),\n"
+        "           n.linearInt2D.getDefaultInterpolation(), n.constantInt3D.getDefaultInterpolation(),\n"
+        "           n.linearDouble3D.getDefaultInterpolation(), n.constantRGB.getDefaultInterpolation(),\n"
+        "           n.linearRGBA.getDefaultInterpolation(), n.unknownDouble.getDefaultInterpolation())\n"
+        "    expected = (K.eKeyframeTypeSmooth, K.eKeyframeTypeConstant, K.eKeyframeTypeLinear, K.eKeyframeTypeSmooth,\n"
+        "                K.eKeyframeTypeLinear, K.eKeyframeTypeConstant, K.eKeyframeTypeLinear, K.eKeyframeTypeConstant,\n"
+        "                K.eKeyframeTypeLinear, K.eKeyframeTypeSmooth)\n"
+        "    assert got == expected, (got, expected)\n"
+        "    n.plainDouble.setDefaultInterpolation(K.eKeyframeTypeLinear)\n"
+        "    n.plainInt.setDefaultInterpolation(K.eKeyframeTypeSmooth)\n"
+        "    n.constantRGB.setDefaultInterpolation(K.eKeyframeTypeCatmullRom)\n"
+        "    for bad in (K.eKeyframeTypeFree, K.eKeyframeTypeBroken, K.eKeyframeTypeNone):\n"
+        "        for p in (n.plainDouble, n.plainInt, n.constantRGB):\n"
+        "            try:\n"
+        "                p.setDefaultInterpolation(bad)\n"
+        "            except ValueError:\n"
+        "                pass\n"
+        "            else:\n"
+        "                raise AssertionError('setDefaultInterpolation(%r) did not raise ValueError' % (bad,))\n"
+        "    got = (n.plainDouble.getDefaultInterpolation(), n.plainInt.getDefaultInterpolation(),\n"
+        "           n.constantRGB.getDefaultInterpolation())\n"
+        "    expected = (K.eKeyframeTypeLinear, K.eKeyframeTypeSmooth, K.eKeyframeTypeCatmullRom)\n"
+        "    assert got == expected, (got, expected)\n"
+        "    n.plainDouble.setValueAtTime(2., 4.)\n"
+        "    n.plainInt.setValueAtTime(2, 4.)\n"
+        "    n.constantRGB.setValueAtTime(0.5, 4., 2)\n"
+        "    got = (n.plainDouble.getInterpolationAtTime(4.), n.plainInt.getInterpolationAtTime(4.),\n"
+        "           n.constantRGB.getInterpolationAtTime(4., 2))\n"
+        "    assert got == expected, (got, expected)\n"
+        "    u = n.createDoubleParam('userDouble', 'User Double')\n"
+        "    assert u.getDefaultInterpolation() == K.eKeyframeTypeSmooth\n"
+        "    u.setDefaultInterpolation(K.eKeyframeTypeLinear)\n"
+        "    u = n.createIntParam('userInt', 'User Int')\n"
+        "    assert u.getDefaultInterpolation() == K.eKeyframeTypeConstant\n"
+        "    u.setDefaultInterpolation(K.eKeyframeTypeHorizontal)\n"
+        "_natronTestDefaultInterpolation(" + _node->getApp()->getAppIDString() + "." + _node->getScriptName() + ")\n"
+        "del _natronTestDefaultInterpolation\n";
+    std::string error, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+    // the user params keep it in a project
+    NodePtr node = createFrom( NatronTest::loadNode( NatronTest::saveNode(_node) ) );
+    ASSERT_TRUE( bool(node) );
+    const char* const userParams[][2] = { { "userDouble", "linear" }, { "userInt", "horizontal" } };
+    for (const auto& userParam : userParams) {
+        KnobIPtr k = node->getKnobByName(userParam[0]);
+        ASSERT_TRUE( bool(k) ) << userParam[0];
+        KeyframeTypeEnum interp = eKeyframeTypeNone;
+        EXPECT_TRUE( k->getDefaultKeyFrameInterpolation(&interp) ) << userParam[0];
+        EXPECT_EQ( (std::string(userParam[1]) == "linear") ? eKeyframeTypeLinear : eKeyframeTypeHorizontal, interp ) << userParam[0];
+    }
+}
+
+// A group exported as a PyPlug keeps the interpolation of the new keyframes of its params: of a param exposed from a
+// node whose plug-in chose it (kOfxParamInterpType), of a user param that a script set (setDefaultInterpolation()),
+// and of a param of a node inside it that a script set. Its keyframes keep their own interpolation, also one that
+// differs from the param's.
+TEST_F(OfxParamInterpTypeTest, PyPlugExportKeepsTheInterpolation)
+{
+    if (!_node) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    NatronTest::ScopedPyPlugTestEnv env( tmpDir.path(), QString::fromUtf8("NatronTestInterpExport") );
+    ASSERT_TRUE( env.isValid() );
+    env.setLoadFromPyFile(true);
+    NatronTest::NodeScope nodes; // after env: its nodes go first
+    const NodePtr groupNode = nodes.add( NatronTest::createNode(PLUGINID_NATRON_GROUP, NodeCollectionPtr(), NatronTest::GroupInitialNodes::eNone) );
+    const NodeGroupPtr group = groupNode ? std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() ) : NodeGroupPtr();
+    ASSERT_TRUE(group);
+    const NodePtr inner = NatronTest::createNode(kNatronTestPluginParamInterpType, group);
+    const NodePtr output = NatronTest::createNode(PLUGINID_NATRON_OUTPUT, group);
+    ASSERT_TRUE(inner && output);
+    // Expose: an alias of the inner node's param, on the group
+    KnobIPtr exposed = inner->getKnobByName("linearDouble")->createDuplicateOnHolder(group.get(), KnobPagePtr(), KnobGroupPtr(), -1,
+                                                                                      true /*makeAlias*/, "exposedLinear", "Exposed Linear",
+                                                                                      std::string(), true /*refreshParams*/, true /*isUserKnob*/);
+    ASSERT_TRUE( bool(exposed) );
+    const std::string script =
+        "def _natronTestExport(g):\n"
+        "    K = NatronEngine.Natron.KeyframeTypeEnum\n"
+        "    d = g.createDoubleParam('userLinear', 'User Linear')\n"
+        "    d.setDefaultInterpolation(K.eKeyframeTypeLinear)\n"
+        "    d.setValueAtTime(1., 1.)\n"
+        "    d.setValueAtTime(2., 2.)\n"
+        "    d.setInterpolationAtTime(2., K.eKeyframeTypeSmooth)\n"
+        "    i = g.createIntParam('userInt', 'User Int')\n"
+        "    i.setValueAtTime(1, 1.)\n"
+        "    i.setValueAtTime(2, 2.)\n"
+        "    i.setInterpolationAtTime(2., K.eKeyframeTypeLinear)\n"
+        "    p = g.getNode('" + inner->getScriptName() + "').getParam('plainDouble')\n"
+        "    p.setDefaultInterpolation(K.eKeyframeTypeLinear)\n"
+        "    p.setValueAtTime(1., 1.)\n"
+        "    p.setValueAtTime(2., 2.)\n"
+        "    p.setValueAtTime(3., 3.)\n"
+        "    p.setInterpolationAtTime(2., K.eKeyframeTypeSmooth)\n"
+        "    g.refreshUserParamsGUI()\n"
+        "_natronTestExport(" + groupNode->getApp()->getAppIDString() + "." + groupNode->getScriptName() + ")\n"
+        "del _natronTestExport\n";
+    std::string error, pyOutput;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &pyOutput) ) << error << pyOutput;
+    QString exported;
+    group->exportGroupToPython( QString::fromUtf8("net.natron.test.InterpExport"), QString::fromUtf8("NatronTestInterpExport"), QString(),
+                                QString(), QString::fromUtf8("Other/Test"), 1, exported );
+    EXPECT_TRUE( exported.contains( QString::fromUtf8("param.setDefaultInterpolation(NatronEngine.Natron.KeyframeTypeEnum.eKeyframeTypeLinear)") ) )
+        << exported.toStdString();
+    ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8("NatronTestInterpExport.py"), exported.toUtf8() ) );
+    ASSERT_TRUE( env.registerPyPlug("net.natron.test.InterpExport", "NatronTestInterpExport") != nullptr );
+
+    const NodePtr pyPlug = nodes.create("net.natron.test.InterpExport");
+    ASSERT_TRUE(pyPlug);
+    for (const char* name : { "exposedLinear", "userLinear", "userInt" }) {
+        KnobIPtr k = pyPlug->getKnobByName(name);
+        ASSERT_TRUE( bool(k) ) << name;
+        KeyframeTypeEnum interp = eKeyframeTypeNone;
+        const bool hasInterp = k->getDefaultKeyFrameInterpolation(&interp);
+        if (std::string(name) == "userInt") {
+            EXPECT_FALSE(hasInterp) << name;
+        } else {
+            EXPECT_TRUE(hasInterp) << name;
+            EXPECT_EQ(eKeyframeTypeLinear, interp) << name;
+        }
+    }
+    // the keyframes, as they were
+    EXPECT_EQ( eKeyframeTypeLinear, interpAt(pyPlug, "userLinear", 1.) );
+    EXPECT_EQ( eKeyframeTypeSmooth, interpAt(pyPlug, "userLinear", 2.) );
+    EXPECT_EQ( eKeyframeTypeConstant, interpAt(pyPlug, "userInt", 1.) );
+    EXPECT_EQ( eKeyframeTypeLinear, interpAt(pyPlug, "userInt", 2.) );
+    NodeGroup* pyPlugGroup = pyPlug->isEffectGroup();
+    ASSERT_TRUE(pyPlugGroup);
+    const NodePtr pyPlugInner = pyPlugGroup->getNodeByName( inner->getScriptName() );
+    ASSERT_TRUE( bool(pyPlugInner) );
+    KeyframeTypeEnum innerInterp = eKeyframeTypeNone;
+    EXPECT_TRUE( pyPlugInner->getKnobByName("plainDouble")->getDefaultKeyFrameInterpolation(&innerInterp) );
+    EXPECT_EQ(eKeyframeTypeLinear, innerInterp);
+    EXPECT_EQ( eKeyframeTypeLinear, interpAt(pyPlugInner, "plainDouble", 1.) );
+    EXPECT_EQ( eKeyframeTypeSmooth, interpAt(pyPlugInner, "plainDouble", 2.) );
+    EXPECT_EQ( eKeyframeTypeLinear, interpAt(pyPlugInner, "plainDouble", 3.) );
+    // a new keyframe gets the param's interpolation
+    KnobDoublePtr exposedCopy = std::dynamic_pointer_cast<KnobDouble>( pyPlug->getKnobByName("exposedLinear") );
+    KnobDoublePtr userLinear = std::dynamic_pointer_cast<KnobDouble>( pyPlug->getKnobByName("userLinear") );
+    ASSERT_TRUE(exposedCopy && userLinear);
+    KeyFrame key;
+    ignore_result( exposedCopy->setValueAtTime(7., 1., ViewSpec::all(), 0, eValueChangedReasonUserEdited, &key) );
+    ignore_result( userLinear->setValueAtTime(7., 1., ViewSpec::all(), 0, eValueChangedReasonUserEdited, &key) );
+    EXPECT_EQ( eKeyframeTypeLinear, interpAt(pyPlug, "exposedLinear", 7.) );
+    EXPECT_EQ( eKeyframeTypeLinear, interpAt(pyPlug, "userLinear", 7.) );
+}
+
+// The same for a param of a track of a Tracker inside the group, which the export writes with the tracks.
+TEST_F(OfxParamInterpTypeTest, PyPlugExportKeepsTheInterpolationOfATrack)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    NatronTest::ScopedPyPlugTestEnv env( tmpDir.path(), QString::fromUtf8("NatronTestInterpTrackExport") );
+    ASSERT_TRUE( env.isValid() );
+    env.setLoadFromPyFile(true);
+    NatronTest::NodeScope nodes; // after env: its nodes go first
+    const NodePtr groupNode = nodes.add( NatronTest::createNode(PLUGINID_NATRON_GROUP, NodeCollectionPtr(), NatronTest::GroupInitialNodes::eNone) );
+    const NodeGroupPtr group = groupNode ? std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() ) : NodeGroupPtr();
+    ASSERT_TRUE(group);
+    const NodePtr tracker = NatronTest::createNode(PLUGINID_NATRON_TRACKER, group);
+    const NodePtr output = NatronTest::createNode(PLUGINID_NATRON_OUTPUT, group);
+    ASSERT_TRUE(tracker && output && tracker->getTrackerContext());
+    const std::string script =
+        "def _natronTestExportTrack(t):\n"
+        "    K = NatronEngine.Natron.KeyframeTypeEnum\n"
+        "    track = t.getTrackerContext().createTrack()\n"
+        "    track.setScriptName('track1')\n"
+        "    p = track.getParam('offset')\n"
+        "    p.setDefaultInterpolation(K.eKeyframeTypeLinear)\n"
+        "    p.setValueAtTime(1., 1., 0)\n"
+        "    p.setValueAtTime(2., 2., 0)\n"
+        "    p.setInterpolationAtTime(2., K.eKeyframeTypeSmooth, 0)\n"
+        "_natronTestExportTrack(" + tracker->getApp()->getAppIDString() + "." + groupNode->getScriptName() + "." + tracker->getScriptName() + ")\n"
+        "del _natronTestExportTrack\n";
+    std::string error, pyOutput;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &pyOutput) ) << error << pyOutput;
+    QString exported;
+    group->exportGroupToPython( QString::fromUtf8("net.natron.test.InterpTrackExport"), QString::fromUtf8("NatronTestInterpTrackExport"), QString(),
+                                QString(), QString::fromUtf8("Other/Test"), 1, exported );
+    ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8("NatronTestInterpTrackExport.py"), exported.toUtf8() ) );
+    ASSERT_TRUE( env.registerPyPlug("net.natron.test.InterpTrackExport", "NatronTestInterpTrackExport") != nullptr );
+
+    const NodePtr pyPlug = nodes.create("net.natron.test.InterpTrackExport");
+    ASSERT_TRUE(pyPlug);
+    NodeGroup* pyPlugGroup = pyPlug->isEffectGroup();
+    ASSERT_TRUE(pyPlugGroup);
+    const NodePtr pyPlugTracker = pyPlugGroup->getNodeByName( tracker->getScriptName() );
+    ASSERT_TRUE( pyPlugTracker && pyPlugTracker->getTrackerContext() );
+    const TrackMarkerPtr track = pyPlugTracker->getTrackerContext()->getMarkerByName("track1");
+    ASSERT_TRUE( bool(track) ) << exported.toStdString();
+    const KnobDoublePtr offset = track->getOffsetKnob();
+    ASSERT_TRUE( bool(offset) );
+    KeyframeTypeEnum interp = eKeyframeTypeNone;
+    EXPECT_TRUE( offset->getDefaultKeyFrameInterpolation(&interp) );
+    EXPECT_EQ(eKeyframeTypeLinear, interp);
+    KeyFrame key;
+    ASSERT_TRUE( offset->getCurve(ViewIdx(0), 0)->getKeyFrameWithTime(1., &key) );
+    EXPECT_EQ( eKeyframeTypeLinear, key.getInterpolation() );
+    ASSERT_TRUE( offset->getCurve(ViewIdx(0), 0)->getKeyFrameWithTime(2., &key) );
+    EXPECT_EQ( eKeyframeTypeSmooth, key.getInterpolation() );
+}
 
 // A copy of a param on another node (KnobI::createDuplicateOnHolder(): Expose to group, a link) gives its keyframes the
 // param's interpolation too, and keeps it in a project: the copy is a user param, whose serialization saves it. A copy
