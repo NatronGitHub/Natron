@@ -16,7 +16,8 @@
 #   graphics), also with a light selection colour of a custom theme, and the links differ from the links that are not
 #   selected (they were white, as in the Dark theme, where they stay white); the handles of the derivatives of a
 #   selected keyframe in the Curve Editor are not white on its light background (they were); the text of a table (the
-#   paths of a multi-path parameter) has a contrast of at least 4.5:1 with it (it was light grey).
+#   paths of a multi-path parameter) has a contrast of at least 4.5:1 with it (it was light grey); a parametric curve
+#   without a UI colour has a contrast of at least 3:1 with its view (it was white).
 import collections
 import os
 import shutil
@@ -343,6 +344,54 @@ text = max((QtGui.QColor(image.pixel(x, y)) for y in range(int(row.top() * ratio
            key=lambda c: contrast(c, row_background))
 check(contrast(text, row_background) >= 4.5, "in the Light theme, the text of a table (%s) has a contrast of %.2f with "
       "its background (%s)" % (text.name(), contrast(text, row_background), row_background.name()))
+
+# a parametric curve without a UI colour (white by default) on the light background of its view: the pixels of the
+# diagonal are those that differ from the view with the curve bent down and with it bent up (where a bent curve
+# covers the grid instead, the other one leaves the grid as the diagonal does; the view keeps its frame)
+curves_node = app.createNode("fr.inria.built-in.Group")
+curves = curves_node.createParametricParam("tLightCurves", "Light curves", 1)
+curves.addControlPoint(0, 0.0, 0.0)
+curves.addControlPoint(0, 1.0, 1.0)
+curves_node.refreshUserParamsGUI()
+open_settings_panel(curves_node)
+click_page(curves_node, "User")
+views = [w for w in param_widgets("tLightCurves") if w.metaObject().className() == "Natron::CurveWidget"]
+check(len(views) == 1, "curve views of tLightCurves: %d" % len(views))
+curve_view = views[0]
+
+
+def curve_view_image():
+    """The curve view of tLightCurves as shown, from a screenshot of the main window, in device pixels."""
+    wait_idle()
+    path = os.path.join(tempfile.mkdtemp(), "main.png")
+    check(app.saveScreenshot(path), "no screenshot of the main window")
+    image = QtGui.QImage(path)
+    shutil.rmtree(os.path.dirname(path))
+    window = curve_view.window()
+    ratio = image.width() / float(window.width())
+    origin = curve_view.mapTo(window, QtCore.QPoint(0, 0))
+    return image.copy(int(origin.x() * ratio), int(origin.y() * ratio), int(curve_view.width() * ratio),
+                      int(curve_view.height() * ratio))
+
+
+diagonal = curve_view_image()
+curves.addControlPoint(0, 0.5, 0.0)
+down = curve_view_image()
+check(curves.getNControlPoints(0) == 3, "%d control points" % curves.getNControlPoints(0))
+curves.deleteControlPoint(0, 1)
+curves.addControlPoint(0, 0.5, 1.0)
+up = curve_view_image()
+check(diagonal.size() == down.size() == up.size(), "the curve view changed size")
+# the background: the most common colour of the view (a corner may be on a grid line or an axis label)
+view_background = QtGui.QColor(collections.Counter(diagonal.pixel(x, y) for y in range(diagonal.height())
+                                                   for x in range(diagonal.width())).most_common(1)[0][0])
+changed = [QtGui.QColor(diagonal.pixel(x, y)) for y in range(diagonal.height()) for x in range(diagonal.width())
+           if diagonal.pixel(x, y) != down.pixel(x, y) and diagonal.pixel(x, y) != up.pixel(x, y)]
+check(len(changed) > 20, "%d pixels of the diagonal" % len(changed))
+# the most common colour: that of the curve, without its antialiased edges (blended with the grid lines it crosses)
+drawn = QtGui.QColor(collections.Counter(c.rgb() for c in changed).most_common(1)[0][0])
+check(contrast(drawn, view_background) >= 3.0, "in the Light theme, a parametric curve without a UI colour (%s) has a "
+      "contrast of %.2f with its view (%s)" % (drawn.name(), contrast(drawn, view_background), view_background.name()))
 
 # a light selection colour in a custom theme (the Light theme's colours otherwise): the selected link still reaches 3:1
 custom_colors = {name: settings.getParam(name) for name in ("text", "base", "selection")}

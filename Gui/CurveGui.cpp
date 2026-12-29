@@ -47,6 +47,7 @@
 #include "Gui/CurveWidget.h"
 #include "Gui/CurveWidgetPrivate.h"
 #include "Gui/KnobGui.h"
+#include "Gui/ThemeColors.h"
 
 #include <QOpenGLContext>
 
@@ -311,7 +312,12 @@ CurveGui::drawCurve(int curveIndex,
 
     QPointF btmLeft = _curveWidget->toZoomCoordinates(0, _curveWidget->height() - 1);
     QPointF topRight = _curveWidget->toZoomCoordinates(_curveWidget->width() - 1, 0);
-    const QColor & curveColor = _selected ?  _curveWidget->getSelectedCurveColor() : _color;
+    // in a light theme, a curve colour too light for its background (the white of a parametric curve without a UI
+    // colour) is darkened to a contrast of 3:1 with it
+    const bool light = appPTR->getCurrentSettings()->isLightAppearance();
+    const QColor background = ThemeColors::settingsColor(&Settings::getCurveEditorBGColor);
+    const QColor color = light ? ThemeColors::readableOn(_color, background, 3.) : _color;
+    const QColor & curveColor = _selected ?  _curveWidget->getSelectedCurveColor() : color;
 
     {
         GLProtectAttrib a(GL_HINT_BIT | GL_ENABLE_BIT | GL_LINE_BIT | GL_COLOR_BUFFER_BIT | GL_POINT_BIT | GL_CURRENT_BIT);
@@ -380,14 +386,13 @@ CurveGui::drawCurve(int curveIndex,
         }
 
         if ( ( textX >= btmLeft.x() ) && ( textX <= topRight.x() ) && ( textY >= btmLeft.y() ) && ( textY <= topRight.y() ) ) {
-            _curveWidget->renderText( textX, textY, _name, _color, _curveWidget->getFont() );
+            _curveWidget->renderText( textX, textY, _name, color, _curveWidget->getFont() );
         }
         glColor4f( curveColor.redF(), curveColor.greenF(), curveColor.blueF(), curveColor.alphaF() );
 
         //draw keyframes
         glEnable(GL_POINT_SMOOTH);
         // the selected keyframes and their values: white (light grey for the text), black in a light theme
-        const bool light = appPTR->getCurrentSettings()->isLightAppearance();
         const float selectedKey = light ? 0.f : 1.f;
         const QColor keyText = light ? QColor(15, 15, 15) : QColor(240, 240, 240);
 
@@ -410,7 +415,7 @@ CurveGui::drawCurve(int curveIndex,
                 continue;
             }
 
-            glColor4f( _color.redF(), _color.greenF(), _color.blueF(), _color.alphaF() );
+            glColor4f( color.redF(), color.greenF(), color.blueF(), color.alphaF() );
 
             //if the key is selected change its color to white (black on the light background of a light theme)
             KeyPtr isSelected;
