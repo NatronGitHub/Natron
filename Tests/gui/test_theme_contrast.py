@@ -208,6 +208,23 @@ for name, value in THEMES:
                     "%s, the parameters" % name)
 
 
+# a Custom theme with light animation colours on the dark backgrounds: the text on them is black (it was the white of
+# the Dark theme, whatever the colours)
+set_theme(DARK)
+set_theme(CUSTOM)
+saved_colors = {}
+for param_name, color in (("interpValue", (0.85, 0.9, 0.6)), ("keyframe", (0.6, 0.95, 0.95))):
+    param = settings.getParam(param_name)
+    saved_colors[param_name] = [param.getValue(i) for i in range(3)]
+    param.set(color[0], color[1], color[2], 1.)
+wait_idle()
+expect_readable([s for s in nc.samples([main]) if "NodeSettingsPanel(%s)" % grp.getScriptName() in s.where],
+                "Custom with light animation colours, the parameters")
+for param_name, color in saved_colors.items():
+    settings.getParam(param_name).set(color[0], color[1], color[2], 1.)
+set_theme(DARK)
+
+
 # a choice parameter with its menu open
 for name, value in THEMES:
     set_theme(value)
