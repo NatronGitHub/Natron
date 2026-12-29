@@ -114,7 +114,10 @@ check(once > 0, "a change of the Sunken colour didn't restyle the main window")
 check(theme.getValue() == CUSTOM, "a colour set from Python: the theme is %d, not Custom" % theme.getValue())
 check(sunken.getIsEnabled(0), "the Sunken colour is disabled with the Custom theme")
 custom_sheet = qapp.styleSheet()
-check(custom_sheet != dark_sheet, "the Sunken colour changed: still the stylesheet of the Dark theme")
+# the strong background, palette(dark) in the stylesheet
+strong = qapp.palette().color(QtGui.QPalette.Dark)
+check(max(abs(strong.redF() - 0.3), abs(strong.greenF() - 0.31), abs(strong.blueF() - 0.32)) < 0.01,
+      "the Sunken colour changed: the strong background of the palette is %s" % strong.name())
 # Dark: its own colours, the Sunken colour kept, disabled and unused
 theme.setValue(DARK)
 wait_idle()

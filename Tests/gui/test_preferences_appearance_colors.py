@@ -30,6 +30,12 @@ def rgb(r, g, b):
     return "rgb(%d,%d,%d)" % (r, g, b)
 
 
+def sunken_shown(r, g, b):
+    """Whether the Sunken colour (r, g, b) is the strong background of the application: its palette's Dark role,
+    which the stylesheet uses (palette(dark))."""
+    return qapp.palette().color(QtGui.QPalette.Dark) == QtGui.QColor(r, g, b)
+
+
 def set_color(name, r, g, b):
     """Sets the colour preference name to the 8-bit colour (r, g, b)."""
     param = settings.getParam(name)
@@ -131,7 +137,7 @@ set_color("sunken", 30, 31, 32)
 wait_idle()
 once = changes.count
 check(once > 0, "a change of the Sunken colour didn't restyle the Preferences window")
-check(rgb(30, 31, 32) in qapp.styleSheet(), "the stylesheet doesn't have the new Sunken colour")
+check(sunken_shown(30, 31, 32), "the application palette doesn't have the new Sunken colour")
 
 # a restyle restyles each widget a few times, not once more for each widget that contains it: Qt's update of a
 # changed application stylesheet did, and the widgets of the Preferences window are nested up to 20 deep, which
@@ -156,7 +162,7 @@ for i in range(20):
 check(changes.count == 0, "restyled %d times during the changes, before the event loop ran" % changes.count)
 wait_idle()
 check(changes.count == once, "20 changes restyled the window %d times, one change %d times" % (changes.count, once))
-check(rgb(59, 41, 42) in qapp.styleSheet(), "the stylesheet doesn't have the last Sunken colour")
+check(sunken_shown(59, 41, 42), "the application palette doesn't have the last Sunken colour")
 
 # changed and set back in one pass: the same stylesheet, nothing restyled
 changes.count = 0
