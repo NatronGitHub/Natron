@@ -20,8 +20,8 @@
 #define NATRON_TESTS_TESTUTILS_H
 
 // Helpers shared by the tests (Tests/*_Test.cpp): skipping a test, the plug-ins it needs, the nodes
-// it creates and the project it changes, reading and writing files, OpenGL rendering, a deadlock watchdog
-// and a joining thread. The helpers for the OFX test plug-ins are in OfxTestPlugin.h.
+// it creates and the project it changes, reading and writing files, OpenGL rendering, a deadlock watchdog,
+// a joining thread and the death-test style. The helpers for the OFX test plug-ins are in OfxTestPlugin.h.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -83,6 +83,31 @@ currentTestName()
 
     return info ? std::string( info->test_suite_name() ) + '.' + info->name() : std::string();
 }
+
+// For the scope of the object, death tests run in a new process ("threadsafe"), not in a fork() of this one, which
+// has threads (on Windows, the only style)
+class ThreadsafeDeathTests
+{
+public:
+    ThreadsafeDeathTests()
+        : _style( GTEST_FLAG_GET(death_test_style) )
+    {
+        GTEST_FLAG_SET(death_test_style, "threadsafe");
+    }
+
+    ~ThreadsafeDeathTests()
+    {
+        GTEST_FLAG_SET(death_test_style, _style);
+    }
+
+    ThreadsafeDeathTests(const ThreadsafeDeathTests&) = delete;
+    ThreadsafeDeathTests& operator=(const ThreadsafeDeathTests&) = delete;
+    ThreadsafeDeathTests(ThreadsafeDeathTests&&) = delete;
+    ThreadsafeDeathTests& operator=(ThreadsafeDeathTests&&) = delete;
+
+private:
+    const std::string _style;
+};
 
 // Says that the current test did not run, and why: google-test reports it as skipped ("[  SKIPPED ]",
 // with the reason), not as passed, unless it also failed. GTEST_SKIP() returns only from this function,
