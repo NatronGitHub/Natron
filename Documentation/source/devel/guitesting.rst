@@ -362,7 +362,8 @@ For the named controls of the viewer, ``natrontest.py`` has ``find_widget()``, `
 ``natroncontrast.py`` measures how readable the GUI is, on its rendered pixels: ``samples()`` grabs the
 widgets under the given windows and gives, for each piece of text, its colour, the colour under it and their
 contrast ratio (WCAG 2.x), ``graphics_samples()`` does the same for the text items of a graphics view (the
-labels of the nodes and links of the node graph), and ``failures()`` keeps the samples below the ratio that
+labels of the nodes and links of the node graph; the text colour of a link's label is that of its item, since
+the link crosses its label and small glyphs never reach their full colour), and ``failures()`` keeps the samples below the ratio that
 WCAG asks for (4.5:1 for text, 3:1 for large text), leaving out texts shorter than three characters, and
 disabled and read-only controls. WCAG 2.x exempts only the disabled ones (an inactive part of the interface): the
 read-only values (a linked or read-only parameter) are content that WCAG doesn't exempt, but Natron draws them in

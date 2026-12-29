@@ -14,6 +14,7 @@
 #   the selection colour (the menu item and the tab under the pointer).
 # - The status of a finished render in the Progress panel.
 # - The names of the nodes on their colours, and a colour chosen in a node's label kept.
+# - The labels of the links over a Backdrop, on its colour.
 # - The rows of the Dope Sheet on the colours of their nodes.
 # - The actions of the Shortcut Editor of the Preferences.
 # - A combo box of Qt (the Look in menu of the file dialogs, those of Python panels).
@@ -332,6 +333,22 @@ red.setLabel("Red")
 red.setColor(0.3, 0.37, 0.78)
 red.setPosition(0, 200)
 red.getParam("userTextArea").setValue('<font size="6" color="#ff0000" face="Droid Sans">chosen</font>')
+# the label of a link over a Backdrop ("Plate", the label of the Input node of the group "Linked")
+linked = app.createNode("fr.inria.built-in.Group")
+linked.setLabel("Linked")
+plate = app.createNode("fr.inria.built-in.Input", -1, linked)
+check(plate is not None, "createNode(Input) failed")
+plate.setLabel("Plate")
+linked.setPosition(300, 350)
+source = app.createNode("fr.inria.built-in.Dot")
+source.setPosition(340, 150)
+check(linked.connectInput(0, source), "the Dot cannot be connected to the group")
+backdrop = app.createNode("fr.inria.built-in.BackDrop")
+check(backdrop is not None, "createNode(BackDrop) failed")
+backdrop.setPosition(250, 120)
+backdrop.setSize(250, 320)
+backdrop.setColor(0.45, 0.45, 0.45)  # the default of the Dark theme, also in the Light theme
+show_tab("nodeGraph")  # the creation of a node in a group showed the group's node graph
 wait_idle()
 for name, value in THEMES:
     set_theme(value)
@@ -346,7 +363,11 @@ for name, value in THEMES:
     fg = QtGui.QColor(reds[0].fg)
     expect(fg.red() >= 0xd0 and fg.green() <= 0x40 and fg.blue() <= 0x40,
            "%s: the name of the node with a red label is %s, not red" % (name, reds[0].fg))
-red.destroy()
+    labels = [s for s in samples if s.text == "Plate"]
+    check(len(labels) == 1, "%s: the labels of the links: %r" % (name, [s.text for s in samples]))
+    expect_readable(labels, "%s, the label of a link over a Backdrop" % name)
+for n in (backdrop, linked, source, red):
+    n.destroy()
 wait_idle()
 
 
