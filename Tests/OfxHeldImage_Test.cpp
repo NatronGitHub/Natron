@@ -430,3 +430,55 @@ TEST_F(OfxHeldImage, PixelsBeingRenderedThatNoRenderOwnsAreRenderedAgain)
     }
 }
 #endif
+
+#if NATRON_ENABLE_TRIMAP
+// An aborted render of pixels that another render is rendering: it doesn't wait for them, as an abort must not wait, so
+// its image misses them. It returned that image as rendered all the same, and the viewer showed it and kept it in its
+// texture cache: after a parameter change during a playback stopped at once, the viewer showed black or an older image
+// (whatever the missing pixels' memory held), and the frame kept it from the cache. The aborted render now returns no
+// image. gui.viewer_frame_stepping failed now and then on it (macOS arm64 Debug): "a colour change to 0.7 then K: the
+// displayed grey: 0, expected 218".
+TEST_F(OfxHeldImage, AnAbortedRenderOfPixelsBeingRenderedElsewhereReturnsNoImage)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginGatedRender }) ) {
+        return;
+    }
+    NatronTest::Watchdog watchdog("OfxHeldImage.AnAbortedRenderOfPixelsBeingRenderedElsewhereReturnsNoImage");
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr gated = nodes.create(kNatronTestPluginGatedRender);
+    ASSERT_TRUE(generator && gated);
+    ASSERT_TRUE( gated->getApp()->getProject()->connectNodes(0, generator, gated) );
+    KnobBoolPtr forceCaching = std::dynamic_pointer_cast<KnobBool>( gated->getKnobByName("forceCaching") );
+    ASSERT_TRUE(forceCaching);
+    forceCaching->setValue(true);
+    NatronTest::ScopedMemoryPressure noPressure(eMemoryPressureLevelNormal);
+    ASSERT_TRUE( noPressure.isValid() );
+    for (const char * counter : {
+             "GatedRender.inRender", "GatedRender.go", "GatedRender.waitTimeout", "GatedRender.gateRenders",
+             "GatedRender.otherRenders"
+         }) {
+        NatronTestPlugin::setCounter(counter, 0);
+    }
+
+    const RectI region(0, 0, 64, 64);
+    ImagePtr first;
+    ImagePtr aborted;
+    {
+        NatronTest::JoiningThread firstRender([&gated, &first, &region]() {
+            first = NatronTestPlugin::renderFrame(gated, 1., false, AbortableRenderInfoPtr(), &region);
+        });
+        ASSERT_TRUE( waitUntil([]() { return NatronTestPlugin::counter("GatedRender.inRender") != 0; }, std::chrono::seconds(5) ) );
+        // the same pixels, by a render aborted before it starts (as the renders of a playback that a stop aborts)
+        AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(true, 0);
+        abortInfo->setAborted();
+        aborted = NatronTestPlugin::renderFrame(gated, 1., false, abortInfo, &region);
+        NatronTestPlugin::setCounter("GatedRender.go", 1);
+    } // joins the render (the watchdog aborts on a deadlock)
+    EXPECT_FALSE(aborted) << "the aborted render returned an image without the pixels that the other render was rendering";
+    EXPECT_EQ( 0, NatronTestPlugin::counter("GatedRender.waitTimeout") );
+    EXPECT_EQ( 1, NatronTestPlugin::counter("GatedRender.gateRenders") );
+    ASSERT_TRUE(first);
+    EXPECT_EQ( 0.5f, redAt(first, 32, 32) );
+}
+#endif

@@ -333,6 +333,9 @@ struct OutputSchedulerThreadPrivate
     // a frame or a seek restarts it (INT_MIN otherwise): a restart from it, before any frame is displayed, starts
     // where that start did.
     int playbackStartTimelineFrame;
+    // Scheduler thread only: the playback start count of this run (OutputSchedulerThreadStartArgs::playbackStartCount),
+    // set by startRender()
+    U64 playbackStartCount;
     RenderDirectionEnum playbackDirection;
     OutputEffectInstanceWPtr outputEffect; //< The effect used as output device
     RenderEngine* engine;
@@ -374,6 +377,7 @@ struct OutputSchedulerThreadPrivate
         , expectFrameToRender(0)
         , playbackTimelineFrame( std::numeric_limits<int>::min() )
         , playbackStartTimelineFrame( std::numeric_limits<int>::min() )
+        , playbackStartCount(0)
         , playbackDirection(eRenderDirectionForward)
         , outputEffect(effect)
         , engine(engine)
@@ -961,6 +965,7 @@ OutputSchedulerThread::startRender()
     int frameStep;
     bool forward;
     OutputSchedulerThreadStartArgsPtr args = _imp->runArgs.lock();
+    _imp->playbackStartCount = args->playbackStartCount;
     ///Copy the last requested run args
 
     firstFrame = args->firstFrame;
@@ -1200,9 +1205,11 @@ OutputSchedulerThread::stopRender()
         }, Qt::QueuedConnection );
     }
 
-    // When playing once disable auto-restart
+    // When playing once disable auto-restart, unless a playback was started or restarted meanwhile (e.g. once the end
+    // above was reported, or by a seek or a parameter change since wasAborted was read): a change during that playback
+    // restarts it
     if (!wasAborted && _imp->engine->getPlaybackMode() == ePlaybackModeOnce) {
-        _imp->engine->setPlaybackAutoRestartEnabled(false);
+        _imp->engine->disablePlaybackAutoRestartUnlessStartedSince(_imp->playbackStartCount);
     }
 
 
@@ -1869,7 +1876,8 @@ OutputSchedulerThread::renderFrameRange(bool isBlocking,
                                         int frameStep,
                                         const std::vector<ViewIdx>& viewsToRender,
                                         RenderDirectionEnum direction,
-                                        unsigned int mipMapLevel)
+                                        unsigned int mipMapLevel,
+                                        U64 playbackStartCount)
 {
     {
         QMutexLocker k(&_imp->lastRunArgsMutex);
@@ -1884,6 +1892,7 @@ OutputSchedulerThread::renderFrameRange(bool isBlocking,
 
     OutputSchedulerThreadStartArgsPtr args = std::make_shared<OutputSchedulerThreadStartArgs>(isBlocking, enableRenderStats, firstFrame, lastFrame, frameStep, viewsToRender, direction);
     args->mipMapLevel = mipMapLevel;
+    args->playbackStartCount = playbackStartCount;
 
     {
         QMutexLocker k(&_imp->renderFinishedMutex);
@@ -1898,7 +1907,8 @@ void
 OutputSchedulerThread::renderFromCurrentFrame(bool enableRenderStats,
                                               const std::vector<ViewIdx>& viewsToRender,
                                               RenderDirectionEnum timelineDirection,
-                                              bool isPlaybackRestart)
+                                              bool isPlaybackRestart,
+                                              U64 playbackStartCount)
 {
     {
         QMutexLocker k(&_imp->lastRunArgsMutex);
@@ -1912,6 +1922,7 @@ OutputSchedulerThread::renderFromCurrentFrame(bool enableRenderStats,
     // startRender() starts from the timeline's frame, moved into the range (#2856)
     OutputSchedulerThreadStartArgsPtr args = std::make_shared<OutputSchedulerThreadStartArgs>(false, enableRenderStats, firstFrame, lastFrame, 1, viewsToRender, timelineDirection);
     args->isPlaybackRestart = isPlaybackRestart;
+    args->playbackStartCount = playbackStartCount;
     startTask(args);
 }
 
@@ -3074,9 +3085,12 @@ struct RenderEnginePrivate
     QMutex schedulerCreationLock;
     OutputSchedulerThread* scheduler;
 
-    //If true then a current frame render can start playback, protected by abortedRequestedMutex
+    //If true then a current frame render can start playback, protected by canAutoRestartPlaybackMutex
     bool canAutoRestartPlayback;
-    QMutex canAutoRestartPlaybackMutex; // protects abortRequested
+    // the number of playback starts, restarts included (enablePlaybackAutoRestartAndNoteStart(),
+    // noteRestartIfPlaybackAutoRestartEnabled()), protected by canAutoRestartPlaybackMutex
+    U64 playbackStartCount;
+    QMutex canAutoRestartPlaybackMutex; // protects canAutoRestartPlayback and playbackStartCount
     OutputEffectInstanceWPtr output;
     mutable QMutex pbModeMutex;
     PlaybackModeEnum pbMode;
@@ -3101,6 +3115,7 @@ struct RenderEnginePrivate
         : schedulerCreationLock()
         , scheduler(0)
         , canAutoRestartPlayback(false)
+        , playbackStartCount(0)
         , canAutoRestartPlaybackMutex()
         , output(output)
         , pbModeMutex()
@@ -3155,7 +3170,7 @@ RenderEngine::renderFrameRange(bool isBlocking,
                                RenderDirectionEnum forward,
                                unsigned int mipMapLevel)
 {
-    setPlaybackAutoRestartEnabled(true);
+    const U64 startCount = enablePlaybackAutoRestartAndNoteStart();
 
     {
         QMutexLocker k(&_imp->schedulerCreationLock);
@@ -3164,7 +3179,8 @@ RenderEngine::renderFrameRange(bool isBlocking,
         }
     }
 
-    return _imp->scheduler->renderFrameRange(isBlocking, enableRenderStats, firstFrame, lastFrame, frameStep, viewsToRender, forward, mipMapLevel);
+    return _imp->scheduler->renderFrameRange(isBlocking, enableRenderStats, firstFrame, lastFrame, frameStep,
+                                             viewsToRender, forward, mipMapLevel, startCount);
 }
 
 void
@@ -3172,7 +3188,7 @@ RenderEngine::renderFromCurrentFrame(bool enableRenderStats,
                                      const std::vector<ViewIdx>& viewsToRender,
                                      RenderDirectionEnum forward)
 {
-    setPlaybackAutoRestartEnabled(true);
+    const U64 startCount = enablePlaybackAutoRestartAndNoteStart();
 
     {
         QMutexLocker k(&_imp->schedulerCreationLock);
@@ -3181,7 +3197,7 @@ RenderEngine::renderFromCurrentFrame(bool enableRenderStats,
         }
     }
 
-    _imp->scheduler->renderFromCurrentFrame(enableRenderStats, viewsToRender, forward);
+    _imp->scheduler->renderFromCurrentFrame(enableRenderStats, viewsToRender, forward, false, startCount);
 }
 
 void
@@ -3231,15 +3247,21 @@ RenderEngine::renderCurrentFrameInternal(bool enableRenderStats,
                 // change, so it renders it, and a restart here would replace it
                 return;
             }
-            if ( _imp->scheduler->isWorking() ) {
-                _imp->scheduler->abortThreadedTask();
-            }
-            RenderDirectionEnum lastDirection;
-            std::vector<ViewIdx> lastViews;
-            _imp->scheduler->getLastRunArgs(&lastDirection, &lastViews);
-            _imp->scheduler->renderFromCurrentFrame(enableRenderStats, lastViews, lastDirection, true);
+            // counted only if auto-restart is still on, in the same critical section as the check: the end of a
+            // playback played once, which may turn it off meanwhile, then sees the restart (a restart doesn't turn it
+            // on, which abortRenderingNoRestart() may have turned off, also from other threads)
+            U64 startCount = 0;
+            if ( noteRestartIfPlaybackAutoRestartEnabled(&startCount) ) {
+                if ( _imp->scheduler->isWorking() ) {
+                    _imp->scheduler->abortThreadedTask();
+                }
+                RenderDirectionEnum lastDirection;
+                std::vector<ViewIdx> lastViews;
+                _imp->scheduler->getLastRunArgs(&lastDirection, &lastViews);
+                _imp->scheduler->renderFromCurrentFrame(enableRenderStats, lastViews, lastDirection, true, startCount);
 
-            return;
+                return;
+            }
         }
     }
 
@@ -3289,6 +3311,39 @@ RenderEngine::setPlaybackAutoRestartEnabled(bool enabled)
     QMutexLocker k(&_imp->canAutoRestartPlaybackMutex);
 
     _imp->canAutoRestartPlayback = enabled;
+}
+
+U64
+RenderEngine::enablePlaybackAutoRestartAndNoteStart()
+{
+    QMutexLocker k(&_imp->canAutoRestartPlaybackMutex);
+
+    _imp->canAutoRestartPlayback = true;
+
+    return ++_imp->playbackStartCount;
+}
+
+bool
+RenderEngine::noteRestartIfPlaybackAutoRestartEnabled(U64* startCount)
+{
+    QMutexLocker k(&_imp->canAutoRestartPlaybackMutex);
+
+    if (!_imp->canAutoRestartPlayback) {
+        return false;
+    }
+    *startCount = ++_imp->playbackStartCount;
+
+    return true;
+}
+
+void
+RenderEngine::disablePlaybackAutoRestartUnlessStartedSince(U64 startCount)
+{
+    QMutexLocker k(&_imp->canAutoRestartPlaybackMutex);
+
+    if (_imp->playbackStartCount == startCount) {
+        _imp->canAutoRestartPlayback = false;
+    }
 }
 
 bool
