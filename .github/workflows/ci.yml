@@ -664,7 +664,7 @@ jobs:
     if: >-
       false && !cancelled() && github.event_name != 'merge_group' && (github.event_name == 'schedule' ||
       (needs.unix_test.result == 'success' && needs.win-test.result == 'success'))
-    name: Test macos-15 arm64 MacPorts Python 3.11 ${{ matrix.config }}
+    name: Test macos-15 arm64 MacPorts ${{ matrix.config }}
     runs-on: macos-15
     strategy:
       fail-fast: false
@@ -682,7 +682,6 @@ jobs:
         shell: bash
     env:
       CI: 'True'
-      PYVER: '3.11'
       # not CONFIG: MSYS2's pacman scripts read $CONFIG as their configuration file
       CI_CONFIG: ${{ matrix.config }}
     steps:
@@ -690,6 +689,19 @@ jobs:
         uses: actions/checkout@v7
         with:
           submodules: recursive
+
+      # The Qt, PySide and Python of the SDK flavour that macos_sdk.sh pins for this branch (qt5 up
+      # to RB-2.6, qt6 after it), as tools/tart/provision.sh installs them
+      - name: SDK flavour
+        run: |
+          flavour=$(.github/workflows/macos_sdk.sh flavour)
+          case "$flavour" in
+            qt5) vars="PYVER=3.11 PYSIDE=PySide2 QTDIR=/opt/local/libexec/qt5 NATRON_QT6=OFF" ;;
+            qt6) vars="PYVER=3.13 PYSIDE=PySide6 QTDIR=/opt/local/libexec/qt6 NATRON_QT6=ON" ;;
+            *) echo "::error::unknown SDK flavour: $flavour"; exit 1 ;;
+          esac
+          echo "SDK flavour $flavour: $vars"
+          for v in $vars; do echo "$v" >> "$GITHUB_ENV"; done
 
       # unix_test runs them on Linux; here they run under macOS's bash 3.2 and BSD tools (before the
       # SDK, which they don't need)
@@ -740,10 +752,11 @@ jobs:
       - name: Check the SDK
         run: |
           python3 --version
-          python3 -c 'import PySide2.QtCore, qtpy; print("PySide2", PySide2.__version__)'
+          "python$PYVER" -c "import $PYSIDE.QtCore, qtpy; print('$PYSIDE', $PYSIDE.__version__)"
           command -v python3 pkg-config cmake ninja
           cmake --version
-          test -x /opt/local/Library/Frameworks/Python.framework/Versions/$PYVER/lib/python$PYVER/site-packages/shiboken2_generator/shiboken2
+          shiboken=shiboken${PYSIDE#PySide}
+          test -x "/opt/local/Library/Frameworks/Python.framework/Versions/$PYVER/lib/python$PYVER/site-packages/${shiboken}_generator/$shiboken"
           if command -v brew; then echo "::error::Homebrew is still in PATH"; exit 1; fi
 
       - name: Download OpenColorIO-Configs
@@ -767,6 +780,8 @@ jobs:
         run: |
           # The MacPorts PySide2 has no CMake config files: CMake finds Shiboken2
           # and PySide2 through Python3_EXECUTABLE (cmake/PySide2FromPython.cmake).
+          # The overlay's py313-pyside6 has them (Shiboken6, Shiboken6Tools and PySide6 in
+          # /opt/local/lib/cmake).
           # Natron is built with the system (Xcode) clang, which fully supports C++20 on
           # macOS 15; MacPorts only provides the libraries (see #1134).
           /usr/bin/clang++ --version
@@ -777,8 +792,8 @@ jobs:
           esac
           cmake -S . -B build -G Ninja "${cfg[@]}" -DNATRON_BUILD_TESTS=ON \
             -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
-            -DCMAKE_PREFIX_PATH="/opt/local/libexec/qt5;/opt/local" -DBoost_ROOT=/opt/local/libexec/boost/1.91 \
-            -DPython3_EXECUTABLE=/opt/local/bin/python${PYVER}
+            -DCMAKE_PREFIX_PATH="$QTDIR;/opt/local" -DBoost_ROOT=/opt/local/libexec/boost/1.91 \
+            -DPython3_EXECUTABLE="/opt/local/bin/python$PYVER" -DNATRON_QT6="$NATRON_QT6"
           cmake --build build -j$(sysctl -n hw.ncpu)
 
       - name: Run macOS Tests (${{ matrix.config }})
