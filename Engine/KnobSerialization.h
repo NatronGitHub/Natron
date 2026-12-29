@@ -326,6 +326,10 @@ bool filterKnobNameCompat(const std::string& pluginID,
                           int natronVersionMajor, int natronVersionMinor, int natronVersionRevision,
                           std::string* name);
 
+// The number of calls of filterKnobNameCompat() since the start of the process (thread-safe): the tests check with it
+// that the load of a node costs a number of calls proportional to its number of saved knobs (Node::SavedKnobs)
+unsigned long long filterKnobNameCompatCalls();
+
 /*
  * @brief Maps a KnobChoice option ID that existed in a specific version of Natron to the actual option in the current version.
  * @param pluginID The plugin ID of the plug-in being loaded
