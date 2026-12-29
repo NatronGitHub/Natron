@@ -109,7 +109,7 @@ namespace {
 QString
 ocioConfigDescription()
 {
-    const QString ocio = QString::fromLocal8Bit( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+    const QString ocio = qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME);
     if ( ocio.startsWith( QString::fromUtf8("ocio://") ) ) {
         return ocio;
     }

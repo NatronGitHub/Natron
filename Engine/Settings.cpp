@@ -45,6 +45,7 @@
 #include <tchar.h>
 #endif
 
+#include "Global/ProcInfo.h"
 #include "Global/StrUtils.h"
 
 #include "Engine/AppManager.h"
@@ -167,23 +168,26 @@ stdOFXPluginsLocationDocText()
 // Natron) inherits both: while OCIO is the value that Natron set, it is not an override, and that process uses the
 // configuration of the project it opens. A script that sets OCIO to another value for the process it starts makes it an
 // override. A render process gets the OCIO of its parent as an override (setOcioOfRenderProcess()). Both are "="
-// followed by the value (never empty: on Windows, an empty value unsets a variable).
+// followed by the value (never empty: on Windows, an empty value unsets a variable). On Windows, they are read and
+// written in the wide environment (qEnvironmentVariable(), ProcInfo::putenv_wrapper()), which OpenColorIO, the plug-ins
+// and the child processes read: qgetenv() and qputenv() would give the path in the ANSI code page, which changes a
+// character that is not ASCII, e.g. in a user folder's name.
 #define NATRON_OCIO_AT_STARTUP_ENV_VAR_NAME "NATRON_OCIO_AT_STARTUP"
 #define NATRON_OCIO_SET_BY_NATRON_ENV_VAR_NAME "NATRON_OCIO_SET_BY_NATRON"
 // *inherited: whether the value is the one of the process that started this one
 static QString
 ocioEnvAtStartup(bool* inherited)
 {
-    const QByteArray env = qgetenv(NATRON_OCIO_ENV_VAR_NAME);
-    const QByteArray recorded = qgetenv(NATRON_OCIO_AT_STARTUP_ENV_VAR_NAME);
-    const QByteArray setByNatron = qgetenv(NATRON_OCIO_SET_BY_NATRON_ENV_VAR_NAME);
-    *inherited = recorded.startsWith('=') && setByNatron.startsWith('=') && (setByNatron.mid(1) == env);
+    const QString env = qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME);
+    const QString recorded = qEnvironmentVariable(NATRON_OCIO_AT_STARTUP_ENV_VAR_NAME);
+    const QString setByNatron = qEnvironmentVariable(NATRON_OCIO_SET_BY_NATRON_ENV_VAR_NAME);
+    *inherited = recorded.startsWith( QLatin1Char('=') ) && setByNatron.startsWith( QLatin1Char('=') ) && (setByNatron.mid(1) == env);
     if (*inherited) {
-        return QFile::decodeName( recorded.mid(1) );
+        return recorded.mid(1);
     }
-    qputenv( NATRON_OCIO_AT_STARTUP_ENV_VAR_NAME, QByteArray("=") + env );
+    ProcInfo::putenv_wrapper( NATRON_OCIO_AT_STARTUP_ENV_VAR_NAME, '=' + env.toStdString() );
 
-    return QFile::decodeName(env);
+    return env;
 }
 
 void
@@ -249,7 +253,7 @@ getDefaultOcioConfigsDir()
 static QString
 getOcioConfigInUse()
 {
-    return QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+    return qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME);
 }
 
 void
@@ -2872,7 +2876,7 @@ Settings::isBlenderOcioConfig(const QString& file) const
 
 // OCIO belongs to the process: every open project gets the [OCIO] path of the new configuration
 // (AppManager::onOCIOConfigPathChanged()), and the OpenColorIO nodes made afterwards in any of them use it. Natron
-// changes it only until the first OpenColorIO node is made (Project::useOcioConfig()): qputenv() on the main thread
+// changes it only until the first OpenColorIO node is made (Project::useOcioConfig()): setting it on the main thread
 // would otherwise race with the plug-ins' getenv() in render threads.
 void
 Settings::setCurrentOcioConfig(const QString& configFile)
@@ -2881,8 +2885,9 @@ Settings::setCurrentOcioConfig(const QString& configFile)
     qDebug() << "setting OCIO=" << configFile;
 #endif
     std::string stdConfigFile = configFile.toStdString();
-    qputenv( NATRON_OCIO_ENV_VAR_NAME, stdConfigFile.c_str() );
-    qputenv( NATRON_OCIO_SET_BY_NATRON_ENV_VAR_NAME, QByteArray("=") + QByteArray( stdConfigFile.c_str() ) );
+    // (in the wide environment on Windows: see ocioEnvAtStartup())
+    ProcInfo::putenv_wrapper(NATRON_OCIO_ENV_VAR_NAME, stdConfigFile);
+    ProcInfo::putenv_wrapper(NATRON_OCIO_SET_BY_NATRON_ENV_VAR_NAME, '=' + stdConfigFile);
 
     std::string configPath;
     // a built-in config has no folder: the projects keep the value of their [OCIO] path variable

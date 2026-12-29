@@ -3370,7 +3370,7 @@ Project::onKnobValueChanged(KnobI* knob,
             if ( !useOcioConfig(config, &reason) ) {
                 // the project keeps it, and uses it when it is opened again
                 _imp->ocioConfigNote = tr("The project's OpenColorIO configuration is now %1, but its nodes keep using %2: %3")
-                                       .arg( QString::fromUtf8( config.c_str() ), QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) ), reason );
+                                       .arg( QString::fromUtf8( config.c_str() ), qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME), reason );
                 Dialogs::warningDialog( "OpenColorIO", _imp->ocioConfigNote.toStdString() );
             }
         }
@@ -3567,7 +3567,7 @@ Project::restoreNatron25OcioColorSpace(const std::string& param,
         // made, the project set it to its configuration (applyOcioConfigOfLoadedProject()): a project saved by Natron
         // 2.5 saves none and gets the configuration of new projects, unless the variable was set before Natron started
         // or the plug-ins already use another one (useOcioConfig() then leaves it as it is).
-        _imp->natron25OcioRoles.reset( new Natron25OcioRoles( QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) ) ) );
+        _imp->natron25OcioRoles.reset( new Natron25OcioRoles( qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME) ) );
     }
     const std::optional<Natron25OcioRoles::Rewrite> rewrite = _imp->natron25OcioRoles->rewrite(*value);
     if (!rewrite) {
@@ -5407,7 +5407,7 @@ Project::useOcioConfig(const std::string& config,
 
         return false;
     }
-    const QString current = QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+    const QString current = qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME);
     if ( Settings::isSameOcioConfig(file, current) ) {
         return true;
     }
@@ -5445,7 +5445,7 @@ Project::setOcioConfigOfNewProject()
     QString reason;
     if ( !useOcioConfig(config, &reason) ) {
         // the configuration that its nodes will use
-        config = settings->ocioConfigName( QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) ) );
+        config = settings->ocioConfigName( qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME) );
     }
     _imp->ocioConfig->setValue(config);
 }

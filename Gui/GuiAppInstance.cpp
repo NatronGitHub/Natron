@@ -1443,7 +1443,7 @@ GuiAppInstance::showPluginVersionsReport(const QString& projectFile,
                                  "A new node gets the newest version.") );
     }
     if ( !ocio.empty() ) {
-        QString used = QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+        QString used = qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME);
         if ( !used.isEmpty() ) {
             // canonical, as the lines of the nodes give their configuration file (Project::canonicalizePath(), as the
             // plug-in reads it): one spelling of the same file
