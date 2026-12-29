@@ -152,15 +152,15 @@ environmentWithoutBundledPython()
     if ( !NATRON_PYTHON_NAMESPACE::pythonPathWithoutBundledPython(&value) ) {
         return nullptr;
     }
-    // setupPythonEnv() set PYTHONPATH with putenv(), in the ANSI code page
+    // UTF-8, as setupPythonEnv() read it (ProcInfo::getenv_wrapper())
     std::wstring pythonPath;
     if ( !value.empty() ) {
-        const int n = MultiByteToWideChar(CP_ACP, 0, value.c_str(), -1, NULL, 0);
+        const int n = MultiByteToWideChar(CP_UTF8, 0, value.c_str(), -1, NULL, 0);
         if (n <= 1) {
             return nullptr; // not converted: the command inherits the environment, rather than losing PYTHONPATH
         }
         pythonPath.assign(n, L'\0');
-        MultiByteToWideChar(CP_ACP, 0, value.c_str(), -1, &pythonPath[0], n);
+        MultiByteToWideChar(CP_UTF8, 0, value.c_str(), -1, &pythonPath[0], n);
         pythonPath.resize(n - 1);
     }
     LPWCH environment = GetEnvironmentStringsW();

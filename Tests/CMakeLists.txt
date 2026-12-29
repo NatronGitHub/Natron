@@ -182,6 +182,7 @@ set(Tests_SOURCES
     PyExprUtilsNoise_Test.cpp
     PyParamDefault_Test.cpp
     PyParamReadAsOne_Test.cpp
+    PythonEnvPaths_Test.cpp
     PythonGILUnlocker_Test.cpp
     PythonScript_Test.cpp
     PythonUndoGroup_Test.cpp

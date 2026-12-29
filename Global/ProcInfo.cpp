@@ -480,8 +480,11 @@ ProcInfo::applicationDirPath(const char* argv0Param)
 bool
 ProcInfo::putenv_wrapper(const char *varName, const std::string& value)
 {
-#if defined(_MSC_VER) && _MSC_VER >= 1400
-    return _putenv_s(varName, value.c_str()) == 0;
+#if defined(__NATRON_WIN32__)
+    // value is UTF-8, as Natron's other strings: set it in the wide environment, which Python, Qt and the child
+    // processes read (putenv() would take its bytes in the ANSI code page, and a path with a character that is not
+    // ASCII would get other characters there, e.g. an install folder under a user folder named with an accent)
+    return _wputenv_s( StrUtils::utf8_to_utf16(varName).c_str(), StrUtils::utf8_to_utf16(value).c_str() ) == 0;
 #else
     std::string buffer(varName);
     buffer += '=';
@@ -499,18 +502,10 @@ ProcInfo::putenv_wrapper(const char *varName, const std::string& value)
 std::string
 ProcInfo::getenv_wrapper(const char *varName)
 {
-#if defined(_MSC_VER) && _MSC_VER >= 1400
-    size_t requiredSize = 0;
-    std::vector<char> buffer;
-    getenv_s(&requiredSize, 0, 0, varName);
-    if (requiredSize == 0)
-        return std::string();
-    buffer.resize(requiredSize);
-    getenv_s(&requiredSize, &buffer[0], requiredSize, varName);
-    // requiredSize includes the terminating null, which we don't want.
-    assert(buffer[requiredSize - 1] == '\0');
-    std::string ret(&buffer[0]);
-    return ret;
+#if defined(__NATRON_WIN32__)
+    // in UTF-8, from the wide environment (see putenv_wrapper())
+    const wchar_t* v = _wgetenv( StrUtils::utf8_to_utf16(varName).c_str() );
+    return v ? StrUtils::utf16_to_utf8(v) : std::string();
 #else
     char* v = ::getenv(varName);
     if (!v) {
