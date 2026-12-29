@@ -53,6 +53,9 @@ public:
     virtual int getItemsSpacingOnSameLine() const = 0;
     virtual void refreshTabWidgetMaxHeight() {}
 
+    // Create the widgets of a param whose row was reserved by KnobGui::reserveRowForLaterWidgets()
+    virtual void createDeferredKnobWidgets(const KnobGuiPtr& /*knobGui*/) {}
+
 
     virtual bool isInViewerUIKnob() const
     {

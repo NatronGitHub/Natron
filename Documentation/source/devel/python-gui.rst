@@ -30,7 +30,9 @@ accessibility tools and GUI tests can find them (e.g. with ``QWidget.findChild()
 - the widgets of a parameter in a settings panel: the first one that has no other name (e.g. not the
   ``dim-0`` field of a dimension) gets the script name of the parameter, e.g. ``translate``, so that the
   name is unique in the panel; every widget of the parameter has the Qt property ``paramName``, the
-  script name of the parameter. A row of parameters is named ``<param>Row``, after its first parameter;
+  script name of the parameter. A row of parameters is named ``<param>Row``, after its first parameter.
+  A secret floating-point or integer parameter of a plug-in that has a row of its own gets its widgets,
+  and these names, only when it is first shown;
 - a viewer tab and its OpenGL widget: the script name of the tab, e.g. ``Viewer1`` (as for
   :meth:`GuiApp.getTabWidget()<NatronGui.GuiApp.getTabWidget>`); the timeline of a viewer: ``TimeLine``;
 - the controls of a viewer, the same in every viewer tab: the menus ``viewerLayer``, ``viewerAlphaChannel``,

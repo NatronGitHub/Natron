@@ -133,6 +133,22 @@ public:
 
     virtual bool shouldAddStretch() const { return true; }
 
+    /**
+     * @brief Whether the widgets of a secret param may be created only when it is first shown: the subclass's
+     * slots and the KnobGuiI functions it overrides must work before createWidget() (see areWidgetsDeferred()).
+     **/
+    virtual bool canCreateWidgetsLater() const { return false; }
+
+    /**
+     * @brief Reserve the row of a secret param: fieldContainer and labelContainer (0 if the param has no label) are
+     * in the layout, empty and hidden, until the param is first shown, which creates its widgets in them.
+     **/
+    void reserveRowForLaterWidgets(QWidget* fieldContainer, QWidget* labelContainer);
+
+    // True between reserveRowForLaterWidgets() and the creation of the widgets: the functions that update the
+    // widgets do nothing, as the widgets are created from the current state of the param.
+    bool areWidgetsDeferred() const;
+
     void pushUndoCommand(QUndoCommand* cmd);
     const QUndoCommand* getLastUndoCommand() const;
 
@@ -162,6 +178,7 @@ public:
     virtual bool isLabelBold() const;
     virtual std::string getDescriptionLabel() const;
     QWidget* getFieldContainer() const;
+    QWidget* getLabelContainer() const;
 
     /**
      * @brief Returns the row index of the knob in the layout.
@@ -205,7 +222,7 @@ public:
             }
             Q_EMIT keyFrameSet();
         }
-        if (refreshGui) {
+        if ( refreshGui && !areWidgetsDeferred() ) {
             updateGUI(dimension);
         }
 
@@ -234,7 +251,7 @@ public:
             assert(newKey);
             setKeyframeMarkerOnTimeline( newKey->getTime() );
         }
-        if (refreshGui) {
+        if ( refreshGui && !areWidgetsDeferred() ) {
             updateGUI(dimension);
         }
 

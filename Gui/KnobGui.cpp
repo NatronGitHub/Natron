@@ -145,6 +145,8 @@ KnobGui::removeGui()
         }
     }
     removeSpecificGui();
+    // the reserved row is deleted with the containers: a later show() must not create the widgets
+    _imp->widgetsDeferred = false;
     _imp->guiRemoved = true;
 }
 
@@ -189,6 +191,8 @@ KnobGui::createGUI(QWidget* fieldContainer,
                    const std::vector<KnobIPtr> & knobsOnSameLine)
 {
     _imp->guiRemoved = false;
+    const bool wasDeferred = _imp->widgetsDeferred;
+    _imp->widgetsDeferred = false;
     KnobIPtr knob = getKnob();
 
     _imp->fieldLayout = layout;
@@ -281,12 +285,20 @@ KnobGui::createGUI(QWidget* fieldContainer,
             onAnimationLevelChanged(ViewSpec::all(), i);
            }*/
     }
+
+    if (wasDeferred) {
+        // what the param was told while its row was reserved and that createWidget() doesn't read from it
+        refreshKnobWarningIndicatorVisibility();
+        if ( isGuiFrozenForPlayback() ) {
+            onFrozenChanged(true);
+        }
+    }
 } // KnobGui::createGUI
 
 void
 KnobGui::updateGuiInternal(int dimension)
 {
-    if (!_imp->customInteract) {
+    if (!_imp->customInteract && !_imp->widgetsDeferred) {
         updateGUI(dimension);
     } else {
         _imp->customInteract->update();

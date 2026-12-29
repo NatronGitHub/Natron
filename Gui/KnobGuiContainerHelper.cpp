@@ -572,6 +572,78 @@ workAroundGridLayoutBug(QGridLayout* layout)
     layout->addWidget(foundSpacer, layout->rowCount(), 0, 1, 2);
 }
 
+// The label of a param and its warning indicator, in labelLayout if it is not 0
+static void
+createKnobLabel(const KnobGuiPtr& ret,
+                QWidget* parent,
+                QHBoxLayout* labelLayout,
+                KnobClickableLabel** labelOut,
+                Label** warningLabelOut)
+{
+    KnobIPtr knob = ret->getKnob();
+    const std::string& labelIconFilePath = knob->getIconLabel();
+    KnobClickableLabel* label = new KnobClickableLabel(QString(), ret, parent);
+    Label* warningLabel = new Label(parent);
+    warningLabel->setVisible(false);
+    QFontMetrics fm(label->font(), 0);
+    int pixSize = fm.height();
+    QPixmap stdErrorPix;
+    stdErrorPix = getStandardIcon(QMessageBox::Critical, pixSize, label);
+    warningLabel->setPixmap(stdErrorPix);
+
+    bool pixmapSet = false;
+    if ( !labelIconFilePath.empty() ) {
+        QPixmap pix;
+
+        if (labelIconFilePath == "dialog-warning") {
+            pix = getStandardIcon(QMessageBox::Warning, pixSize, label);
+        } else if (labelIconFilePath == "dialog-question") {
+            pix = getStandardIcon(QMessageBox::Question, pixSize, label);
+        } else if (labelIconFilePath == "dialog-error") {
+            pix = stdErrorPix;
+        } else if (labelIconFilePath == "dialog-information") {
+            pix = getStandardIcon(QMessageBox::Information, pixSize, label);
+        } else {
+            pix.load( QString::fromUtf8( labelIconFilePath.c_str() ) );
+            if (pix.width() != pixSize) {
+                pix = pix.scaled(pixSize, pixSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            }
+        }
+        if ( !pix.isNull() ) {
+            pixmapSet = true;
+            label->setPixmap(pix);
+        }
+    }
+    if (!pixmapSet) {
+        QString labelStr( QString::fromUtf8( ret->getDescriptionLabel().c_str() ) );
+        /*labelStr += ":";*/
+        if ( ret->isLabelBold() ) {
+            label->setBold(true);
+        }
+        label->setText_overload(labelStr );
+    }
+    QObject::connect( label, SIGNAL(clicked(bool)), ret.get(), SIGNAL(labelClicked(bool)) );
+
+    if (labelLayout) {
+        labelLayout->addWidget(warningLabel);
+        labelLayout->addWidget(label);
+    }
+    *labelOut = label;
+    *warningLabelOut = warningLabel;
+}
+
+// The layout of a row (fieldContainer) or of its label (labelContainer)
+static QHBoxLayout*
+createKnobRowLayout(QWidget* container)
+{
+    QHBoxLayout* layout = new QHBoxLayout(container);
+
+    layout->setContentsMargins( TO_DPIX(3), 0, 0, TO_DPIY(NATRON_SETTINGS_VERTICAL_SPACING_PIXELS) );
+    layout->setSpacing( TO_DPIY(2) );
+
+    return layout;
+}
+
 KnobGuiPtr
 KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
                                             bool makeNewLine,
@@ -593,7 +665,7 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
                 return it->second;
             } else if ( isGroup && ( ( !isGroup->isTab() && it->second->hasWidgetBeenCreated() ) || isGroup->isTab() ) ) {
                 return it->second;
-            } else if ( it->second->hasWidgetBeenCreated() ) {
+            } else if ( it->second->hasWidgetBeenCreated() || it->second->areWidgetsDeferred() ) {
                 return it->second;
             }
         }
@@ -741,16 +813,21 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
             --page->currentRow;
         }
 
+        // A secret param that has its own row gets an empty row, and its widgets when it is first shown: most of the
+        // params of a plug-in with thousands of them are secret, and their widgets made its panel slow to open
+        const bool deferWidgets = makeNewLine && knob->isNewLineActivated() && knobsOnSameLine.empty() && !isGroup &&
+                                  !knob->isDynamicallyCreated() && !knob->getCustomInteract() && knob->getIsSecret() &&
+                                  !ret->isLabelOnSameColumn() && ret->canCreateWidgetsLater();
         QWidget* fieldContainer = 0;
         QHBoxLayout* fieldLayout = 0;
 
         if (makeNewLine) {
             ///if new line is not turned off, create a new line
             fieldContainer = createKnobHorizontalFieldContainer(page->tab);
-            fieldLayout = new QHBoxLayout(fieldContainer);
-            fieldLayout->setContentsMargins( TO_DPIX(3), 0, 0, TO_DPIY(NATRON_SETTINGS_VERTICAL_SPACING_PIXELS) );
-            fieldLayout->setSpacing( TO_DPIY(2) );
-            fieldLayout->setAlignment(Qt::AlignLeft);
+            if (!deferWidgets) {
+                fieldLayout = createKnobRowLayout(fieldContainer);
+                fieldLayout->setAlignment(Qt::AlignLeft);
+            }
         } else {
             ///otherwise re-use the last row's widget and layout
             assert(lastRowWidget);
@@ -759,70 +836,23 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
         }
 
         assert(fieldContainer);
-        assert(fieldLayout);
+        assert(fieldLayout || deferWidgets);
 
         ///Create the label if needed
         KnobClickableLabel* label = 0;
         Label* warningLabel = 0;
-        std::string descriptionLabel = ret->getDescriptionLabel();
-        const std::string& labelIconFilePath = knob->getIconLabel();
         QWidget *labelContainer = 0;
         QHBoxLayout *labelLayout = 0;
         const bool hasLabel = ret->shouldCreateLabel();
         if (hasLabel) {
             if (makeNewLine) {
                 labelContainer = new QWidget(page->tab);
-                labelLayout = new QHBoxLayout(labelContainer);
-                labelLayout->setContentsMargins( TO_DPIX(3), 0, 0, TO_DPIY(NATRON_SETTINGS_VERTICAL_SPACING_PIXELS) );
-                labelLayout->setSpacing( TO_DPIY(2) );
-            }
-
-            label = new KnobClickableLabel(QString(), ret, page->tab);
-            warningLabel = new Label(page->tab);
-            warningLabel->setVisible(false);
-            QFontMetrics fm(label->font(), 0);
-            int pixSize = fm.height();
-            QPixmap stdErrorPix;
-            stdErrorPix = getStandardIcon(QMessageBox::Critical, pixSize, label);
-            warningLabel->setPixmap(stdErrorPix);
-
-            bool pixmapSet = false;
-            if ( !labelIconFilePath.empty() ) {
-                QPixmap pix;
-
-                if (labelIconFilePath == "dialog-warning") {
-                    pix = getStandardIcon(QMessageBox::Warning, pixSize, label);
-                } else if (labelIconFilePath == "dialog-question") {
-                    pix = getStandardIcon(QMessageBox::Question, pixSize, label);
-                } else if (labelIconFilePath == "dialog-error") {
-                    pix = stdErrorPix;
-                } else if (labelIconFilePath == "dialog-information") {
-                    pix = getStandardIcon(QMessageBox::Information, pixSize, label);
-                } else {
-                    pix.load( QString::fromUtf8( labelIconFilePath.c_str() ) );
-                    if (pix.width() != pixSize) {
-                        pix = pix.scaled(pixSize, pixSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-                    }
-                }
-                if ( !pix.isNull() ) {
-                    pixmapSet = true;
-                    label->setPixmap(pix);
+                if (!deferWidgets) {
+                    labelLayout = createKnobRowLayout(labelContainer);
                 }
             }
-            if (!pixmapSet) {
-                QString labelStr( QString::fromUtf8( descriptionLabel.c_str() ) );
-                /*labelStr += ":";*/
-                if ( ret->isLabelBold() ) {
-                    label->setBold(true);
-                }
-                label->setText_overload(labelStr );
-            }
-            QObject::connect( label, SIGNAL(clicked(bool)), ret.get(), SIGNAL(labelClicked(bool)) );
-
-
-            if (makeNewLine) {
-                labelLayout->addWidget(warningLabel);
-                labelLayout->addWidget(label);
+            if (!deferWidgets) {
+                createKnobLabel(ret, page->tab, labelLayout, &label, &warningLabel);
             }
         } // hasLabel
 
@@ -875,10 +905,15 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
             assert(layout);
         }
 
-        // Fill the fieldLayout with the widgets
-        ret->createGUI(fieldContainer, labelContainer, label, warningLabel, fieldLayout, makeNewLine, lastKnobLineSpacing, knobsOnSameLine);
+        if (deferWidgets) {
+            ret->reserveRowForLaterWidgets(fieldContainer, labelContainer);
+        } else {
+            // Fill the fieldLayout with the widgets
+            ret->createGUI(fieldContainer, labelContainer, label, warningLabel, fieldLayout, makeNewLine, lastKnobLineSpacing,
+                           knobsOnSameLine);
 
-        ret->setEnabledSlot();
+            ret->setEnabledSlot();
+        }
 
         // Must add the row to the layout before calling setSecret()
         if (makeNewLine) {
@@ -910,7 +945,7 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
             if (!hasLabel) {
                 layout->addWidget(fieldContainer, rowIndex, 0, 1, 2);
             } else {
-                if (label) {
+                if (labelContainer) {
                     if (labelOnSameColumn) {
                         labelLayout->addWidget(fieldContainer);
                         layout->addWidget(labelContainer, rowIndex, 0, 1, 2);
@@ -926,7 +961,7 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
 
         ret->setSecret();
 
-        if ( knob->isNewLineActivated() && ret->shouldAddStretch() ) {
+        if ( !deferWidgets && knob->isNewLineActivated() && ret->shouldAddStretch() ) {
             fieldLayout->addStretch();
         }
 
@@ -948,6 +983,30 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
 
     return ret;
 } // findKnobGuiOrCreate
+
+void
+KnobGuiContainerHelper::createDeferredKnobWidgets(const KnobGuiPtr& knobGui)
+{
+    // as findKnobGuiOrCreate() does for a param that has its own row, in the containers that it reserved
+    assert( knobGui->areWidgetsDeferred() );
+    QWidget* fieldContainer = knobGui->getFieldContainer();
+    QWidget* labelContainer = knobGui->getLabelContainer();
+    assert(fieldContainer);
+    QHBoxLayout* fieldLayout = createKnobRowLayout(fieldContainer);
+    fieldLayout->setAlignment(Qt::AlignLeft);
+
+    KnobClickableLabel* label = 0;
+    Label* warningLabel = 0;
+    if (labelContainer) {
+        createKnobLabel( knobGui, labelContainer, createKnobRowLayout(labelContainer), &label, &warningLabel );
+    }
+    knobGui->createGUI( fieldContainer, labelContainer, label, warningLabel, fieldLayout, true /*isOnNewLine*/, 0,
+                        KnobsVec() );
+    knobGui->setEnabledSlot();
+    if ( knobGui->shouldAddStretch() ) {
+        fieldLayout->addStretch();
+    }
+}
 
 QWidget*
 KnobGuiContainerHelper::createKnobHorizontalFieldContainer(QWidget* parent) const
