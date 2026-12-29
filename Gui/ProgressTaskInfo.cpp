@@ -57,6 +57,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/GuiDefines.h"
 #include "Gui/Gui.h"
 #include "Gui/TabWidget.h"
+#include "Gui/ThemeColors.h"
 #include "Gui/PanelWidget.h"
 #include "Gui/GuiApplicationManager.h"
 #include "Gui/Button.h"
@@ -101,6 +102,8 @@ public:
     TableItem* taskInfoItem;
     TableItem* frameRangeItem;
     ProgressTaskInfo::ProgressTaskStatusEnum status;
+    // the colour of the status text, made readable on the panel (statusTextColor()); invalid: the text colour
+    QColor statusColor;
     QProgressBar* progressBar;
     double progressPercent;
     QWidget* controlsButtonsContainer;
@@ -127,6 +130,25 @@ public:
 
     PanelWidget* lastWidgetCurrentWhenShowingProgressDialog;
 
+    // color (an invalid colour: the text colour), as text on the panel: darker in a light theme, lighter in a dark
+    // one, as needed for the contrast of text (the yellow of Queued or the green of Running don't show on a light
+    // background, the black of Finished on a dark one)
+    static QColor statusTextColor(const QColor& color)
+    {
+        const QColor background = ThemeColors::settingsColor(&Settings::getRaisedColor); // the background of the views
+        const QColor c = color.isValid() ? color : ThemeColors::settingsColor(&Settings::getTextColor);
+
+        return ThemeColors::readableOn(c, background, 4.5);
+    }
+
+    void setStatusColor(const QColor& color)
+    {
+        statusColor = color;
+        if (statusItem) {
+            statusItem->setTextColor( statusTextColor(color) );
+        }
+    }
+
     ProgressTaskInfoPrivate(ProgressPanel* panel,
                             const NodePtr& node,
                             ProgressTaskInfo* publicInterface,
@@ -149,6 +171,7 @@ public:
         , taskInfoItem(0)
         , frameRangeItem(0)
         , status(ProgressTaskInfo::eProgressTaskStatusQueued)
+        , statusColor(Qt::yellow)
         , progressBar(0)
         , progressPercent(0)
         , controlsButtonsContainer(0)
@@ -263,7 +286,7 @@ ProgressTaskInfo::cancelTask(bool calledFromRenderEngine,
     }
     if (_imp->statusItem) {
         if (!calledFromRenderEngine) {
-            _imp->statusItem->setTextColor( QColor(243, 147, 0) );
+            _imp->setStatusColor( QColor(243, 147, 0) );
             if (_imp->canBePaused) {
                 _imp->statusItem->setText( tr("Paused") );
                 _imp->status = eProgressTaskStatusPaused;
@@ -276,7 +299,7 @@ ProgressTaskInfo::cancelTask(bool calledFromRenderEngine,
         } else {
             // a writer that could not finish its file fails after the last frame, with retCode 0
             if ( (retCode == 0) && _imp->failureMessage.isEmpty() ) {
-                _imp->statusItem->setTextColor(Qt::black);
+                _imp->setStatusColor( QColor() ); // the text colour
                 _imp->statusItem->setText( tr("Finished") );
                 _imp->status = eProgressTaskStatusFinished;
                 if (_imp->progressBar) {
@@ -284,7 +307,7 @@ ProgressTaskInfo::cancelTask(bool calledFromRenderEngine,
                 }
                 updateTaskBarState(TaskBar::NormalProgress);
             } else {
-                _imp->statusItem->setTextColor(Qt::red);
+                _imp->setStatusColor(Qt::red);
                 _imp->statusItem->setText( tr("Failed") );
                 _imp->status = eProgressTaskStatusFinished;
                 if ( !_imp->failureMessage.isEmpty() ) {
@@ -370,7 +393,7 @@ ProgressTaskInfo::restartTask()
             _imp->taskInfoItem->setText(_imp->message);
             _imp->taskInfoItem->setToolTip( QString() );
         }
-        _imp->statusItem->setTextColor(Qt::yellow);
+        _imp->setStatusColor(Qt::yellow);
         _imp->status = eProgressTaskStatusQueued;
         _imp->statusItem->setText( tr("Queued") );
         _imp->refreshButtons();
@@ -592,7 +615,7 @@ ProgressTaskInfoPrivate::createItems()
         TableItem* item = new TableItem;
         item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled);
         assert(item);
-        item->setTextColor(Qt::yellow);
+        item->setTextColor( statusTextColor(statusColor) );
         item->setText( tr("Queued") );
         statusItem = item;
     }
@@ -671,7 +694,7 @@ ProgressTaskInfo::updateProgressBar(double totalProgress,
 
     if (!_imp->updatedProgressOnce && _imp->statusItem) {
         _imp->updatedProgressOnce = true;
-        _imp->statusItem->setTextColor(Qt::green);
+        _imp->setStatusColor(Qt::green);
         _imp->status = eProgressTaskStatusRunning;
         _imp->statusItem->setText( tr("Running") );
         _imp->refreshButtons();
@@ -856,4 +879,10 @@ ProgressTaskInfoPrivate::refreshButtons()
 NATRON_NAMESPACE_EXIT
 
 NATRON_NAMESPACE_USING
+void
+ProgressTaskInfo::refreshStatusColor()
+{
+    _imp->setStatusColor(_imp->statusColor);
+}
+
 #include "moc_ProgressTaskInfo.cpp"

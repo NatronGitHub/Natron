@@ -681,4 +681,12 @@ NATRON_NAMESPACE_EXIT
 
 
 NATRON_NAMESPACE_USING
+void
+ProgressPanel::refreshStatusColors()
+{
+    for (const ProgressTaskInfoPtr& task : _imp->tasksOrdered) {
+        task->refreshStatusColor();
+    }
+}
+
 #include "moc_ProgressPanel.cpp"
