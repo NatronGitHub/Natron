@@ -78,6 +78,7 @@
 #include "Engine/Plugin.h"
 #include "Engine/ViewerInstance.h"
 #include "Engine/Project.h"
+#include "Engine/Settings.h"
 
 #include "Gui/CurveEditor.h"
 #include "Gui/CurveEditorUndoRedo.h"
@@ -2383,6 +2384,50 @@ py_getEdgeStateColor(PyObject* /*self*/,
     return Py_BuildValue( "(dddd)", c.redF(), c.greenF(), c.blueF(), c.alphaF() );
 }
 
+// getThemeColors(theme): the colours of the "dark" or "light" theme, whatever the selected one, as a dict that maps
+// the script name of each Appearance colour preference to its value in that theme: (r, g, b) or (r, g, b, a), as many
+// values from 0 to 1 as the preference has.
+PyObject*
+py_getThemeColors(PyObject* /*self*/,
+                  PyObject* args)
+{
+    const char* theme = 0;
+
+    if ( !PyArg_ParseTuple(args, "s", &theme) ) {
+        return 0;
+    }
+    const std::string t(theme);
+    if ( (t != "dark") && (t != "light") ) {
+        PyErr_Format(PyExc_ValueError, "unknown theme %s (dark or light)", theme);
+
+        return 0;
+    }
+    PyObject* colors = PyDict_New();
+    if (!colors) {
+        return 0;
+    }
+    for (const auto& color : appPTR->getCurrentSettings()->getThemeColors(t == "light")) {
+        PyObject* value = PyTuple_New( color.second.size() );
+        if (!value) {
+            Py_DECREF(colors);
+
+            return 0;
+        }
+        for (std::size_t i = 0; i < color.second.size(); ++i) {
+            PyTuple_SET_ITEM( value, i, PyFloat_FromDouble(color.second[i]) );
+        }
+        const int failed = PyDict_SetItemString(colors, color.first.c_str(), value);
+        Py_DECREF(value);
+        if (failed < 0) {
+            Py_DECREF(colors);
+
+            return 0;
+        }
+    }
+
+    return colors;
+}
+
 // getVisibleRect(graph="NodeGraph"): the part of a node graph shown in its view, as (x, y, width, height) in
 // the node graph coordinates of penEvent().
 PyObject*
@@ -2613,6 +2658,12 @@ PyMethodDef guiTestMethods[] = {
       "getVisibleRect(graph='NodeGraph') -> (x, y, width, height)\n"
       "The part of a node graph (as for penEvent()) shown in its view, in the node graph coordinates of "
       "penEvent()." },
+    // Preferences (#2316)
+    { "getThemeColors", py_getThemeColors, METH_VARARGS,
+      "getThemeColors(theme) -> dict\n"
+      "The colours of the 'dark' or 'light' theme, whatever the selected one: the value in that theme of each "
+      "Appearance colour preference, by script name: (r, g, b) or (r, g, b, a), as many values from 0 to 1 as the "
+      "preference has." },
     // Viewer
     { "getOverlayInfo", py_getOverlayInfo, METH_VARARGS,
       "getOverlayInfo(viewer) -> list of dict\n"
