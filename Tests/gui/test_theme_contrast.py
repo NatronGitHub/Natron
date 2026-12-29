@@ -6,6 +6,8 @@
 # - The stylesheet takes the colours of the palette (palette(text), palette(window), ...): a theme change from Dark to
 #   Light, then Custom, then Dark again gives every widget the colours of the theme; a user stylesheet of Natron 2.5,
 #   with its %1 ... %11 colour markers, still applies.
+# - The fields of an animated parameter, on a keyframe or between keyframes, show their text on the interpolated and
+#   keyframe colours, and those of an expression on the expression colour.
 import os
 import tempfile
 
@@ -185,6 +187,13 @@ expect(same(QtGui.QColor(*field_colors()), setting_color("raised")),
 expect("%" not in qapp.styleSheet().split("}")[-2], "a stylesheet of Natron 2.5: a %N marker is left")
 sheet.setValue("")
 wait_idle()
+
+
+# the parameters: the interpolated, keyframe and expression fields
+for name, value in THEMES:
+    set_theme(value)
+    expect_readable([s for s in nc.samples([main]) if "NodeSettingsPanel(%s)" % grp.getScriptName() in s.where],
+                    "%s, the parameters" % name)
 
 set_theme(DARK)
 check(not errors, "%d elements are not readable:\n%s" % (len(errors), "\n".join(errors)))
