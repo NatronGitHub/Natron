@@ -37,12 +37,14 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/Curve.h"
+#include "Engine/Hash64.h"
 #include "Engine/Knob.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/PlaceholderNode.h"
+#include "Engine/PortableBinaryArchive.h"
 #include "Engine/Plugin.h"
 #include "Engine/RotoLayer.h"
 #include "Engine/NodeGroupSerialization.h"
@@ -83,6 +85,7 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
     , _nbKnobs(0)
     , _knobsValues()
     , _knobsAge(0)
+    , _knobsAgeIsUniqueToSession(false)
     , _nodeLabel()
     , _nodeScriptName()
     , _pluginID()
@@ -196,7 +199,7 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
             _userPages.push_back(s);
         }
 
-        _knobsAge = n->getKnobsAge();
+        _knobsAge = n->getKnobsAge(&_knobsAgeIsUniqueToSession);
 
         _nodeLabel = n->getLabel_mt_safe();
 
@@ -418,6 +421,47 @@ NodeSerialization::copyKnobSerializations()
             *it = copy;
         }
     }
+}
+
+void
+NodeSerialization::setKnobsAgesFromContents()
+{
+    for (const NodeSerializationPtr& child : _children) {
+        if (child) {
+            child->setKnobsAgesFromContents();
+        }
+    }
+    if (!_knobsAgeIsUniqueToSession) {
+        return;
+    }
+    // the node as the file saves it, without its age, in the portable binary format, the same on every system
+    std::ostringstream ss;
+    _knobsAge = 0;
+    try {
+        PortableBinaryOArchive oArchive(ss);
+        oArchive << boost::serialization::make_nvp("Node", *this);
+    } catch (const std::exception& e) {
+        qDebug() << "NodeSerialization::setKnobsAgesFromContents():" << e.what();
+    }
+    _knobsAge = digestOfArchiveBytes( ss.str() );
+}
+
+U64
+digestOfArchiveBytes(const std::string& bytes)
+{
+    Hash64 hash;
+    // 8 bytes in each value, the first one lowest, as on every system
+    for (std::size_t i = 0; i < bytes.size(); i += 8) {
+        U64 word = 0;
+        for (std::size_t j = 0; (j < 8) && (i + j < bytes.size()); ++j) {
+            word |= U64( static_cast<unsigned char>(bytes[i + j]) ) << (8 * j);
+        }
+        hash.append(word);
+    }
+    hash.append( U64( bytes.size() ) );
+    hash.computeHash();
+
+    return hash.value();
 }
 
 std::string

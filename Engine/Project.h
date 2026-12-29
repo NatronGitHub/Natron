@@ -571,6 +571,9 @@ public:
      **/
     std::string getCacheIDPrefix() const;
 
+    /// The start of the cache IDs of a project created at creationTime (ms since the epoch) with that cache ID tag
+    static std::string cacheIDPrefix(qint64 creationTime, quint32 tag);
+
     /// True if the cache ID starts with getCacheIDPrefix(): this project gave it
     bool isCacheIDOfProject(const std::string& cacheID) const;
 
@@ -580,6 +583,19 @@ public:
      **/
     typedef qint64 (*CreationClock)();
     static CreationClock setCreationClockForTesting(CreationClock clock);
+
+    /**
+     * @brief The time that the environment variable SOURCE_DATE_EPOCH gives, in seconds since the epoch
+     * (https://reproducible-builds.org/specs/source-date-epoch/): false if it is not set, or not a number of seconds.
+     * While it is set, the same project saved twice, in two sessions, gives the same file: a new project is created at
+     * that time (getProjectCreationTime()), a save gives it as the date of the save, saves a cache ID tag made from the
+     * whole project as the file saves it instead of the random one of the session (getCacheIDTag(); the cache IDs of
+     * the nodes are saved with it), and saves, for each node changed in the session, a knobs age made from what the
+     * file saves of the node instead of the age of the session, which is random (#3111). Two projects that differ
+     * anywhere get different tags, so they never share cached images or cache IDs (#1124, #2173). A malformed value
+     * is ignored, with a warning, once per process.
+     **/
+    static bool getSourceDateEpoch(qint64* secsSinceEpoch);
 
 
     /**

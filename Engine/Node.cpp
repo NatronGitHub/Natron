@@ -2689,6 +2689,16 @@ Node::getKnobsAge() const
     return _imp->knobsAge;
 }
 
+U64
+Node::getKnobsAge(bool* uniqueToSession) const
+{
+    QReadLocker l(&_imp->knobsAgeMutex);
+
+    *uniqueToSession = _imp->knobsAgeIsUniqueToSession;
+
+    return _imp->knobsAge;
+}
+
 void
 Node::setCacheKeys(const std::string& cacheID,
                    U64 knobsAge,

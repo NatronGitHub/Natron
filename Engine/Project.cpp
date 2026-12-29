@@ -58,7 +58,9 @@
 
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QTimer>
+#include <QTimeZone>
 #include <QThread>
 #include <QDir>
 #include <QDirIterator>
@@ -1860,7 +1862,11 @@ Project::saveProjectInternal(const QString & path,
     const std::string savedProjectFolder = QFileInfo(filePath).absolutePath().toStdString();
     if (!autoSave && updateProjectProperties) {
         _imp->autoSetProjectDirectory(path);
-        _imp->saveDate->setValue( timeStr.toStdString() );
+        // the time of SOURCE_DATE_EPOCH, if set, in UTC (getSourceDateEpoch())
+        qint64 sourceDateEpoch;
+        const QString saveDate = getSourceDateEpoch(&sourceDateEpoch) ?
+                                 QDateTime::fromSecsSinceEpoch( sourceDateEpoch, QTimeZone::utc() ).toString() : timeStr;
+        _imp->saveDate->setValue( saveDate.toStdString() );
         _imp->lastAuthorName->setValue( generateGUIUserName() );
         _imp->natronVersion->setValue( generateUserFriendlyNatronVersionName() );
     }
@@ -4581,6 +4587,14 @@ Project::getCacheIDPrefix() const
         tag = _imp->cacheIDTag;
     }
 
+    return cacheIDPrefix(creationTime, tag);
+}
+
+// static
+std::string
+Project::cacheIDPrefix(qint64 creationTime,
+                       quint32 tag)
+{
     // Script names have no '/'
     return QString::number(creationTime, 16).toStdString() + '-' + QString::number(tag, 16).toStdString() + '/';
 }

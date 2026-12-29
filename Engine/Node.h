@@ -1284,6 +1284,8 @@ public:
 
 
     U64 getKnobsAge() const;
+    // and whether it was drawn in this session (a change of the node since its creation or its load, #1124)
+    U64 getKnobsAge(bool* uniqueToSession) const;
 
     /**
      * @brief Gives this node the keys of its images in the caches that a project saved (its cache ID and its knobs

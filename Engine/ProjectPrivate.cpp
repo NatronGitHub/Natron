@@ -26,6 +26,7 @@
 #include "ProjectPrivate.h"
 
 #include <algorithm>
+#include <iostream>
 #include <iterator> // std::size
 #include <list>
 #include <map>
@@ -126,9 +127,15 @@ joinNames(const std::vector<std::string>& names)
     return QString::fromUtf8( joined.c_str() );
 }
 
+// the time of SOURCE_DATE_EPOCH, if set (Project::getSourceDateEpoch())
 qint64
 currentMSecsSinceEpoch()
 {
+    qint64 secs;
+    if ( Project::getSourceDateEpoch(&secs) ) {
+        return secs * 1000;
+    }
+
     return QDateTime::currentMSecsSinceEpoch();
 }
 
@@ -150,10 +157,39 @@ ProjectPrivate::newCreationTime()
 quint32
 ProjectPrivate::processCacheIDTag()
 {
+    // (also while SOURCE_DATE_EPOCH is set: a save gives the file a tag made from the project, ProjectSerialization)
     // Not the PID: processes in containers that share a disk cache folder may have the same PID
     static const quint32 tag = QRandomGenerator::system()->generate();
 
     return tag;
+}
+
+bool
+Project::getSourceDateEpoch(qint64* secsSinceEpoch)
+{
+    // read at each use: a test or a script may set it
+    const QByteArray value = qgetenv("SOURCE_DATE_EPOCH").trimmed();
+    if ( value.isEmpty() ) {
+        return false;
+    }
+    bool ok = false;
+    const qint64 secs = value.toLongLong(&ok);
+    // a number of seconds, a time that QDateTime can hold (the spec: an integer, no sign)
+    if ( !ok || (secs < 0) || (secs > Q_INT64_C(253402300799)) ) { // 9999-12-31T23:59:59Z
+        // The spec says that a malformed value SHOULD make the tool fail: a warning, once per process, as a save
+        // doesn't fail for it
+        static std::once_flag warned;
+        std::call_once(warned, [&value]() {
+            std::cerr << "Warning: SOURCE_DATE_EPOCH=" << value.constData()
+                      << " is not a number of seconds since 1970-01-01 00:00:00 UTC: it is ignored, and project files are not reproducible."
+                      << std::endl;
+        });
+
+        return false;
+    }
+    *secsSinceEpoch = secs;
+
+    return true;
 }
 
 Project::CreationClock

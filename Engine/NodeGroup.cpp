@@ -30,6 +30,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -2243,6 +2244,10 @@ static PyPlugFunctions* gPyPlugFunctions = 0;
 // While Project::exportToPython() writes the project: its project paths, through which the values of the file
 // parameters are written (filePathToSave(), as the .ntp file saves them, #3097)
 static const SavedPathFolders* gSavedPathFolders = 0;
+// While Project::exportToPython() writes the project with SOURCE_DATE_EPOCH set: the cache ID tag that the script
+// saves, made from the script (as a .ntp file saves one made from what it saves, ProjectSerialization), which the
+// script writes with its cache IDs, else null
+static const quint32* gSavedCacheIDTag = 0;
 // While Node::getCacheKeysValuesDigest() writes the values of a node: what makes its images only, at the save of a
 // project as at its load (outside the writing of a script, where gSavedPathFolders is null)
 static bool gWritingValuesDigest = false;
@@ -4589,7 +4594,8 @@ exportProjectSettings(int indentLevel,
     WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# Project settings");
     // first, before any node: the hashes of the nodes include the creation time and the cache ID tag, and their cache
     // keys (exportCacheKeys()) are those of this time and tag (#2004)
-    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("app.setProjectCreationTime(") + QString::number( project->getProjectCreationTime() ) + QString::fromUtf8(", ") + QString::number( project->getCacheIDTag() ) + QLatin1Char(')') );
+    const quint32 tag = gSavedCacheIDTag ? *gSavedCacheIDTag : project->getCacheIDTag();
+    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("app.setProjectCreationTime(") + QString::number( project->getProjectCreationTime() ) + QString::fromUtf8(", ") + QString::number(tag) + QLatin1Char(')') );
 
     // the formats that the project format may be, before it is set
     std::list<Format> formats;
@@ -4673,13 +4679,28 @@ exportCacheKeys(int indentLevel,
 {
     NodesList nodes;
     project->getNodes_recursive(nodes, true);
+    // while SOURCE_DATE_EPOCH is set, the age of a node changed in the session, which is random (#1124), is the digest
+    // of its values, as the .ntp saves an age made from its contents (NodeSerialization::setKnobsAgesFromContents()):
+    // the same project written twice, in two sessions, gives the same script (#3111)
+    qint64 sourceDateEpoch;
+    const bool reproducible = Project::getSourceDateEpoch(&sourceDateEpoch);
+    // and the cache IDs that the project gave with the tag of exportProjectSettings(), as the .ntp file saves them
+    const std::string sessionPrefix = project->getCacheIDPrefix();
+    const std::string savedPrefix = gSavedCacheIDTag ? Project::cacheIDPrefix(project->getProjectCreationTime(), *gSavedCacheIDTag) : sessionPrefix;
     QStringList keys;
     for (const NodePtr& node : nodes) {
-        const std::string cacheID = node->getCacheID();
+        std::string cacheID = node->getCacheID();
+        if ( cacheID.compare(0, sessionPrefix.size(), sessionPrefix) == 0 ) {
+            cacheID = savedPrefix + cacheID.substr( sessionPrefix.size() );
+        }
         if ( node->isPartOfProject() && !cacheID.empty() ) {
+            bool ageIsUniqueToSession;
+            const U64 sessionAge = node->getKnobsAge(&ageIsUniqueToSession);
+            const U64 valuesDigest = node->getCacheKeysValuesDigest();
+            const U64 knobsAge = (reproducible && ageIsUniqueToSession) ? valuesDigest : sessionAge;
             keys.push_back( QString::fromUtf8("(") + ESC( node->getFullyQualifiedName() ) + QString::fromUtf8(", ") + ESC(cacheID) + QString::fromUtf8(", ") +
-                            QString::number( static_cast<qulonglong>( node->getKnobsAge() ) ) + QString::fromUtf8(", ") +
-                            QString::number( static_cast<qulonglong>( node->getCacheKeysValuesDigest() ) ) + QString::fromUtf8("),") );
+                            QString::number( static_cast<qulonglong>(knobsAge) ) + QString::fromUtf8(", ") +
+                            QString::number( static_cast<qulonglong>(valuesDigest) ) + QString::fromUtf8("),") );
         }
     }
     if ( keys.isEmpty() ) {
@@ -4862,24 +4883,46 @@ Project::exportToPython(const std::string& projectFolder)
     QString output;
     QString definitions;
     const SavedPathFolders folders = savedPathFolders(*this, projectFolder);
-    // gSavedPathFolders while the script is written
+    // while SOURCE_DATE_EPOCH is set, the cache ID tag that the script saves, instead of the random one of the session:
+    // the digest of the script written with the tag 0, so that two projects that differ anywhere get different tags
+    // and the same project, written in two sessions or loaded from the script and written again, gets the same one
+    // (#3111). (A .ntp file makes its tag from what it saves, ProjectSerialization::setReproducibleCacheKeys(): a
+    // project loaded from a script doesn't save the same .ntp file as the project that wrote the script, so the
+    // script can't take the tag of the .ntp file.)
+    qint64 sourceDateEpoch;
+    std::optional<quint32> savedTag;
+    if ( getSourceDateEpoch(&sourceDateEpoch) ) {
+        savedTag = 0;
+    }
+    // gSavedPathFolders and gSavedCacheIDTag while the script is written
     struct SavedPathFoldersScope
     {
-        explicit SavedPathFoldersScope(const SavedPathFolders* folders)
+        SavedPathFoldersScope(const SavedPathFolders* folders,
+                              const quint32* tag)
         {
             gSavedPathFolders = folders;
+            gSavedCacheIDTag = tag;
         }
 
         ~SavedPathFoldersScope()
         {
             gSavedPathFolders = 0;
+            gSavedCacheIDTag = 0;
         }
     };
-    {
-        const SavedPathFoldersScope scope(&folders);
+    const auto write = [&]() {
+        output.clear();
+        definitions.clear();
+        const SavedPathFoldersScope scope( &folders, savedTag ? &*savedTag : 0 );
         exportWithPyPlugFunctions([this](QTextStream & ts) {
             exportProjectScript(this, ts);
         }, output, definitions);
+    };
+    write();
+    if (savedTag) {
+        const U64 digest = digestOfArchiveBytes( ( output + definitions ).toStdString() );
+        savedTag = static_cast<quint32>( digest ^ (digest >> 32) );
+        write();
     }
     // the functions of the PyPlugs, before they are called
     output.append(definitions);
