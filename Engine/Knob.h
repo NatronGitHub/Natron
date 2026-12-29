@@ -3000,19 +3000,8 @@ public:
     template <typename TYPE>
     std::shared_ptr<TYPE> getKnobByNameAndType(const std::string & name) const
     {
-        const KnobsVec& knobs = getKnobs();
-
-        for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
-            if ( (*it)->getName() == name ) {
-                std::shared_ptr<TYPE> isType = std::dynamic_pointer_cast<TYPE>(*it);
-                if (isType) {
-                    return isType;
-                }
-                break;
-            }
-        }
-
-        return std::shared_ptr<TYPE>();
+        // the first knob of that name (getKnobByName(), which finds it without a pass over the knobs), if a TYPE
+        return std::dynamic_pointer_cast<TYPE>( getKnobByName(name) );
     }
 
     const std::vector<KnobIPtr> & getKnobs() const WARN_UNUSED_RETURN;
@@ -3422,6 +3411,8 @@ public:
 
     void insertKnob(int idx, const KnobIPtr& k);
     void removeKnobFromList(const KnobI* knob);
+    // KnobHelper::setName() renamed knob, one of the knobs of the holder or not yet, from oldName
+    void onKnobRenamed(const KnobI* knob, const std::string& oldName);
 
     // Keeps knob alive until this holder is destroyed, after it was removed from another holder's list or deleted
     // (e.g. a parameter of a Read node's decoder, which the renders of the decoder read until they end). Main thread.
