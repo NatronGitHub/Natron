@@ -357,6 +357,12 @@ public:
     void setOverlayLocked(bool locked);
 
     virtual void refreshStateIndicator();
+
+    /**
+     * @brief The colour of the selected nodes' frame and links: white on the dark node graph of the Dark theme, the
+     * selection colour of the preferences, darker, in a light theme, where white doesn't show on the light background.
+     **/
+    static QColor selectedColor();
     virtual void exportGroupAsPythonScript() OVERRIDE FINAL;
     virtual void setPyPlugUIEnabled(bool enabled) OVERRIDE FINAL;
 

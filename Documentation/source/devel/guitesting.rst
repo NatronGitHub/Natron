@@ -405,7 +405,9 @@ The functional tests of the main panels:
   (reload, close, new project version, open in an empty window, a recent file that is gone),
   ``test_preferences_dialog.py``, ``test_preferences_appearance_colors.py`` (the Appearance colours apply when they
   change, with one restyle of the application for the changes of one pass of the event loop, which restyles each
-  widget a few times);
+  widget a few times),
+  ``test_preferences_theme.py`` (the Dark, Light and Custom themes, and what must stay readable in the Light
+  theme: the selected nodes and links of the node graph, also with a light selection colour);
 - Viewer, Roto/RotoPaint and Tracker: the tests listed in `Coverage: Viewer, Roto/RotoPaint and Tracker`_ below.
   They use the helpers of ``natrontest.py`` for the named controls of the viewer: ``find_widget()``,
   ``click_widget()``, ``choose()`` (an item of a menu button), ``menu_items()`` and ``type_in_field()``.

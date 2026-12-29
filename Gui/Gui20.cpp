@@ -240,6 +240,12 @@ Gui::reloadStylesheet()
     if (_imp->_scriptEditor) {
         _imp->_scriptEditor->reloadHighlighter();
     }
+    // the frame of the selected nodes follows the theme (NodeGui::selectedColor()); their links take it when painted
+    for (NodeGraph* graph : _imp->_groups) {
+        for (const NodeGuiPtr& node : graph->getSelectedNodes()) {
+            node->refreshStateIndicator();
+        }
+    }
 }
 
 static
