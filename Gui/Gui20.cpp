@@ -519,7 +519,12 @@ Gui::loadStyleSheet()
                                    .replace( QString::fromUtf8("@extremeBackground@"), QString::fromUtf8(light ? "white" : "black") )
                                    .replace( QString::fromUtf8("@extremeText@"), QString::fromUtf8(light ? "black" : "white") )
                                    // black is the colour of the text in a light theme: grey there
-                                   .replace( QString::fromUtf8("@disabledText@"), qcolor_to_qstring( ThemeColors::disabledTextColor(light) ) );
+                                   .replace( QString::fromUtf8("@disabledText@"), qcolor_to_qstring( ThemeColors::disabledTextColor(light) ) )
+                                   // the animation colours of a multiple selection, drawn as text on the extreme
+                                   // background, made readable there
+                                   .replace( QString::fromUtf8("@interpolatedText@"), qcolor_to_qstring( readableText(intCol, {extremeBg}) ) )
+                                   .replace( QString::fromUtf8("@keyframeText@"), qcolor_to_qstring( readableText(kfCol, {extremeBg}) ) )
+                                   .replace( QString::fromUtf8("@expressionText@"), qcolor_to_qstring( readableText(eCol, {extremeBg}) ) );
         if (light) {
             styleSheet = lightThemeImages(styleSheet);
         }

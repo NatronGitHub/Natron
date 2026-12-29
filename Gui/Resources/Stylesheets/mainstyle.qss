@@ -226,37 +226,39 @@ Natron--ClickableLabel[dirty="true"] {
 ClickableLabel[dirty="false"][animation="1"],
 Natron--ClickableLabel[dirty="false"][animation="1"] {
     background-color: %6;
+    color: @extremeText@; /* white on the dark blues of the Dark theme */
 }
 
 /*Multiple selection and interpolated: change text color instead*/
 ClickableLabel[dirty="true"][animation="1"],
 Natron--ClickableLabel[dirty="true"][animation="1"] {
-    color: %6;
+    color: @interpolatedText@;
 }
 
 /*No multiple selection and keyframe*/
 ClickableLabel[dirty="false"][animation="2"],
 Natron--ClickableLabel[dirty="false"][animation="2"] {
     background-color: %7;
+    color: @extremeText@; /* white on the dark blues of the Dark theme */
 }
 
 /*Multiple selection and keyframe: change text color instead*/
 ClickableLabel[dirty="true"][animation="2"],
 Natron--ClickableLabel[dirty="true"][animation="2"] {
-    color: %7;
+    color: @keyframeText@;
 }
 
-/*No multiple selection and expr. Change also text colour otherwise the default white is not perceptible*/
+/*No multiple selection and expr: black text on the expression colour, as the fields*/
 ClickableLabel[dirty="false"][animation="3"],
 Natron--ClickableLabel[dirty="false"][animation="3"] {
-    background-color: %7;
-    color: %9;
+    background-color: %9;
+    color: black;
 }
 
 /*Multiple selection and expr: change text color instead*/
 ClickableLabel[dirty="true"][animation="3"],
 Natron--ClickableLabel[dirty="true"][animation="3"] {
-    color: %9;
+    color: @expressionText@;
 }
 
 /*Disabled and no multiple selection: */
@@ -580,10 +582,12 @@ Natron--SpinBox[animation="0"] {
 SpinBox[animation="1"],
 Natron--SpinBox[animation="1"] {
     background-color: %6;
+    color: @extremeText@; /* white on the dark blues of the Dark theme */
 }
 SpinBox[animation="2"],
 Natron--SpinBox[animation="2"] {
     background-color: %7;
+    color: @extremeText@; /* white on the dark blues of the Dark theme */
 }
 
 SpinBox[animation="3"],
@@ -609,10 +613,12 @@ Natron--LineEdit[animation="0"] {
 LineEdit[animation="1"],
 Natron--LineEdit[animation="1"] {
     background-color: %6;
+    color: @extremeText@; /* white on the dark blues of the Dark theme */
 }
 LineEdit[animation="2"],
 Natron--LineEdit[animation="2"] {
     background-color: %7;
+    color: @extremeText@; /* white on the dark blues of the Dark theme */
 }
 LineEdit[animation="3"],
 Natron--LineEdit[animation="3"] {
@@ -651,20 +657,26 @@ Natron--AnimatingTextEdit[animation="0"] {
     background-color: palette(light);
 }
 AnimatingTextEdit[animation="1"],
-Natron--AnimatingTextEdit[animation="1"] {
+Natron--AnimatingTextEdit[animation="1"],
+Natron--AnimatingTextEdit[animation="1"][plainText] {
     background-color: %6;
+    color: @extremeText@; /* white on the dark blues of the Dark theme */
 }
 AnimatingTextEdit[animation="2"],
-Natron--AnimatingTextEdit[animation="2"] {
+Natron--AnimatingTextEdit[animation="2"],
+Natron--AnimatingTextEdit[animation="2"][plainText] {
     background-color: %7;
+    color: @extremeText@; /* white on the dark blues of the Dark theme */
 }
 AnimatingTextEdit[animation="3"],
-Natron--AnimatingTextEdit[animation="3"] {
+Natron--AnimatingTextEdit[animation="3"],
+Natron--AnimatingTextEdit[animation="3"][plainText] {
     background-color: %9;
     color: black;
 }
 AnimatingTextEdit[readOnlyNatron="true"],
-Natron--AnimatingTextEdit[readOnlyNatron="true"] {
+Natron--AnimatingTextEdit[readOnlyNatron="true"],
+Natron--AnimatingTextEdit[readOnlyNatron="true"][plainText] {
     color: @disabledText@;
 }
 
@@ -765,6 +777,7 @@ QPlainTextEdit {
     selection-background-color: palette(highlight);
 }
 
+/* (the colour rules of AnimatingTextEdit add [plainText] to their selectors, to be more specific than these) */
 QTextEdit[html],
 QTextEdit[plainText],
 QTextBrowser[html],
