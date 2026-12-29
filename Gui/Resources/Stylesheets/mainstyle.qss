@@ -1,13 +1,16 @@
 /* -*- mode: css -*- */
-/*%1 = selection-color  %2 = medium background  %3 = soft background %4 = strong background %5 = text colour*/
-/*%6 = interpolated value color %7 = keyframe value color %8 = the text of a selection (black) %9 = expression value color*/
-/*%10 = altered text colour, %11 = mouse over selection color*/
+/*The colours that have a role in the application palette, which Natron sets from the theme (Gui::loadStyleSheet()):
+ palette(highlight) = selection, palette(window) = medium background, palette(light) = soft background,
+ palette(dark) = strong background, palette(text) = text, palette(highlighted-text) = the text of a selection (black).
+ The other colours are substituted: %6 = interpolated value color, %7 = keyframe value color, %9 = expression value color,
+ %10 = altered text colour, %11 = mouse over selection color. A user stylesheet may also use %1 = selection, %2 = medium
+ background, %3 = soft background, %4 = strong background, %5 = text colour and %8 = the text of a selection, as in Natron 2.5.*/
 /*@extremeBackground@ = black (white in a light theme, whose text is darker than its background), @extremeText@ = white (black in a light theme), @disabledText@ = disabled and read-only text (rgb(0,0,0), grey in a light theme)*/
 /*You have to fill the arguments with  stylesheet-representable colours.*/
 
 QWidget {
-    color: %5;
-    background-color: %2;
+    color: palette(text);
+    background-color: palette(window);
 }
 
 QFrame {
@@ -16,13 +19,13 @@ QFrame {
 
 /*QLabel inherits QFrame so we put it afterwards, otherwise the label text will be black too.*/
 QLabel {
-    color: %5;
+    color: palette(text);
 }
 
 Label[altered="true"],
 Natron--Label[altered="true"] { color: %10; }
 Label[altered="false"],
-Natron--Label[altered="false"] { color: %5; }
+Natron--Label[altered="false"] { color: palette(text); }
 
 NodeSettingsPanel[_selected="true"],
 Natron--NodeSettingsPanel[_selected="true"] {
@@ -36,7 +39,7 @@ Natron--NodeSettingsPanel[_selected="false"] {
 }
 
 QToolTip {
-   color: %5;
+   color: palette(text);
    background-color: @extremeBackground@;
    border: 2px solid @extremeBackground@;
    border-radius: 5px;
@@ -44,7 +47,7 @@ QToolTip {
 }
 
 QToolBar {
-    color: %2;
+    color: palette(window);
     spacing: 3px; /* spacing between items in the tool bar */
     border: 0px solid black;
 }
@@ -53,8 +56,8 @@ image: url(handle.png);
 }TODO*/
 
 QGroupBox {
-    color: %5;
-    background-color: %2;
+    color: palette(text);
+    background-color: palette(window);
 }
 
 QGroupBox::title {
@@ -75,8 +78,8 @@ QGroupBox::indicator:checked {
 }
 
 QScrollBar:vertical {
-    border: 1px solid %1 ;
-    background: %3;
+    border: 1px solid palette(highlight) ;
+    background: palette(light);
     width: 15px;
     margin: 23px 0px 23px 0px;
 }
@@ -96,26 +99,26 @@ QScrollBar::down-arrow:vertical {
 }
 QScrollBar::add-page:vertical,
 QScrollBar::sub-page:vertical {
-    background: %2;
+    background: palette(window);
 }
 QScrollBar::add-line:vertical {
-    border: 1px solid %1;
-    background: %3;
+    border: 1px solid palette(highlight);
+    background: palette(light);
     height: 20px;
     subcontrol-position: bottom;
     subcontrol-origin: margin;
 }
 
 QScrollBar::sub-line:vertical {
-    border: 1px solid %1;
-    background: %3;
+    border: 1px solid palette(highlight);
+    background: palette(light);
     height: 20px;
     subcontrol-position: top;
     subcontrol-origin: margin;
 }
 QScrollBar:horizontal {
-    border: 1px solid %1 ;
-    background: %3;
+    border: 1px solid palette(highlight) ;
+    background: palette(light);
     height: 15px;
     margin: 0px 23px 0px 23px;
 }
@@ -135,36 +138,36 @@ QScrollBar::right-arrow:horizontal {
 }
 QScrollBar::add-page:horizontal,
 QScrollBar::sub-page:horizontal {
-    background: %2;
+    background: palette(window);
 }
 QScrollBar::add-line:horizontal {
-    border: 1px solid %1;
-    background: %3;
+    border: 1px solid palette(highlight);
+    background: palette(light);
     width: 20px;
     subcontrol-position: left;
     subcontrol-origin: margin;
 }
 
 QScrollBar::sub-line:horizontal {
-    border: 1px solid %1;
-    background: %3;
+    border: 1px solid palette(highlight);
+    background: palette(light);
     width: 20px;
     subcontrol-position: right;
     subcontrol-origin: margin;
 }
 
 QTreeView,QListView,QHeaderView {
-    color: %5;
-    background-color: %3;
-    selection-color: %8;
-    selection-background-color: %1;
+    color: palette(text);
+    background-color: palette(light);
+    selection-color: palette(highlighted-text);
+    selection-background-color: palette(highlight);
 }
 
 QTreeWidget::item:selected {
-    background: %1;
+    background: palette(highlight);
 }
 QTreeWidget::branch:selected {
-    background: %1;
+    background: palette(highlight);
 }
 QTreeWidget::branch:has-siblings:!adjoins-item {
     border-image: url(:/Resources/Images/treeview_vline.png);
@@ -187,10 +190,10 @@ QTreeWidget::branch:open:has-children:has-siblings  {
 }
 
 QHeaderView:section {
-    color: %5;
-    background-color: %2;
-    selection-color: %1;
-    selection-background-color: %1; /* same as selection-color??? */
+    color: palette(text);
+    background-color: palette(window);
+    selection-color: palette(highlight);
+    selection-background-color: palette(highlight); /* same as selection-color??? */
 }
 
 ComboBox,
@@ -204,13 +207,13 @@ Natron--ComboBox {
 /*Basic background: No multiple selection, no animation, no sunken style*/
 ClickableLabel[dirty="false"][animation="0"][sunkenStyle="false"],
 Natron--ClickableLabel[dirty="false"][animation="0"][sunkenStyle="false"] {
-    background-color: %2;
+    background-color: palette(window);
 }
 
 /*Basic background: No multiple selection, no animation but sunken style*/
 ClickableLabel[dirty="false"][animation="0"][sunkenStyle="true"],
 Natron--ClickableLabel[dirty="false"][animation="0"][sunkenStyle="true"] {
-    background-color: %3;
+    background-color: palette(light);
 }
 
 /*Multiple selection always have a black background*/
@@ -271,71 +274,71 @@ Natron--ClickableLabel[readOnly="true"][dirty="true"] {
 
 TabWidget,
 Natron--TabWidget {
-    background-color: %4;
+    background-color: palette(dark);
 }
 
 NodeSettingsPanel,
 Natron--NodeSettingsPanel {
-    background-color: %2;
-    color: %5;
+    background-color: palette(window);
+    color: palette(text);
 }
 
 QPushButton{
-    background-color: %3;
-    color: %5;
+    background-color: palette(light);
+    color: palette(text);
     border: 0.5px solid black;
     border-radius: 3px;
     padding: 3px;
 }
 QPushButton:pressed{
-    background-color: %4;
+    background-color: palette(dark);
 }
 QPushButton:hover {
     border: 1px solid gray;
 }
 QPushButton:focus {
-    border: 2px solid %1;
+    border: 2px solid palette(highlight);
 }
 QPushButton:!enabled {
     color: @disabledText@;
 }
 QPushButton:checked {
-    background-color: %4;
+    background-color: palette(dark);
 }
 
 QHeaderView:section {
-    color: %5;
-    background-color: %2;
-    selection-color: %1;
-    selection-background-color: %1; /* same as selection-color ??? */
+    color: palette(text);
+    background-color: palette(window);
+    selection-color: palette(highlight);
+    selection-background-color: palette(highlight); /* same as selection-color ??? */
 }
 
 QDialog {
-    background-color: %2;
+    background-color: palette(window);
 }
 
 NodeCreationDialog,
 Natron--NodeCreationDialog {
-    background-color: %2;
+    background-color: palette(window);
     border: 5px black;
     border-radius:2px;
 }
 
 QToolButton {
-    background-color: %3;
+    background-color: palette(light);
 }
 
 QToolButton:pressed {
-    border: 1px solid %1;
+    border: 1px solid palette(highlight);
 }
 
 QToolButton:focus {
-    border: 1px solid %1;
+    border: 1px solid palette(highlight);
 }
 
 ViewerToolButton[isSelected="true"],
 Natron--ViewerToolButton[isSelected="true"] {
-    border: 1px solid %1;
+    border: 1px solid palette(highlight);
 }
 
 ViewerToolButton,
@@ -349,7 +352,7 @@ Natron--ViewerToolButton[isSelected="false"]:pressed {
 }
 ViewerToolButton[isSelected="true"]:pressed,
 Natron--ViewerToolButton[isSelected="true"]:pressed {
-    border: 1px solid %1;
+    border: 1px solid palette(highlight);
 }
 
 ViewerToolButton:focus,
@@ -358,11 +361,11 @@ Natron--ViewerToolButton:focus {
 }
 
 QDialogButtonBox {
-    background-color: %3;
+    background-color: palette(light);
 }
 
 QMainWindow {
-    background-color: %2;
+    background-color: palette(window);
 }
 
 QCheckBox::indicator:unchecked {
@@ -384,39 +387,39 @@ QCheckBox::indicator:unchecked:focus {
     image: url(:/Resources/Images/checkbox_hovered.png);
 }
 QCheckBox {
-    color: %5
+    color: palette(text)
 }
 
 QGraphicsView {
-    background-color: %2;
+    background-color: palette(window);
 }
 
 QScrollArea {
-    background-color: %2;
+    background-color: palette(window);
 }
 
 QComboBox {
-    color: %5;
-    background-color: %3;
-    selection-color: %1;
-    selection-background-color: %3;
+    color: palette(text);
+    background-color: palette(light);
+    selection-color: palette(highlight);
+    selection-background-color: palette(light);
 }
 QComboBox QAbstractItemView  {
     border-radius:0px;
     border:0px;
-    /*background: %3; ??? */
-    color: %5;
-    background-color: %3;
-    selection-color: %1;
-    selection-background-color: %3;
+    /*background: palette(light); ??? */
+    color: palette(text);
+    background-color: palette(light);
+    selection-color: palette(highlight);
+    selection-background-color: palette(light);
 }
 
 QDockWidget::title {
-    /*background: %3; ????*/
+    /*background: palette(light); ????*/
 }
 
 QDockWidget {
-    color: %5;
+    color: palette(text);
     /* no background-color? */
 }
 
@@ -430,32 +433,32 @@ QLineEdit {
     border: 1px solid;
     border-radius: 1px;
     padding: 1px;
-    color: %5;
-    background-color: %3;
-    selection-color: %8;
-    selection-background-color: %1;
+    color: palette(text);
+    background-color: palette(light);
+    selection-color: palette(highlighted-text);
+    selection-background-color: palette(highlight);
 }
 
 QLineEdit:focus {
-    border: 2px groove %1;
+    border: 2px groove palette(highlight);
     border-radius: 2px;
     /*padding: 2px 4px;*/
 }
 QLineEdit:!enabled {
     color: @disabledText@;
-    background-color: %3;
+    background-color: palette(light);
 }
 QLineEdit:read-only {
     color: @disabledText@;
-    background-color: %3;
+    background-color: palette(light);
 }
 
 QSplitter::handle:horizontal {
-    background-color: qlineargradient(spread:pad, x1:0, y1:0, x2:1, y2:0, stop:0 %3, stop:0.55 %2,stop:0.98 black, stop:1 black);
+    background-color: qlineargradient(spread:pad, x1:0, y1:0, x2:1, y2:0, stop:0 palette(light), stop:0.55 palette(window),stop:0.98 black, stop:1 black);
     border: 0px;
 }
 QSplitter::handle:vertical {
-    background-color: qlineargradient(spread:pad, x1:0, y1:0, x2:0, y2:1, stop:0 %3, stop:0.55 %2, stop:0.98 black, stop:1 black);
+    background-color: qlineargradient(spread:pad, x1:0, y1:0, x2:0, y2:1, stop:0 palette(light), stop:0.55 palette(window), stop:0.98 black, stop:1 black);
     border: 0px;
 }
 
@@ -477,7 +480,7 @@ QTabBar {
 }
 
 QTabBar::tab {
-    background: %4; /* the background of non-selected tabs */
+    background: palette(dark); /* the background of non-selected tabs */
     border: 1px solid;
     min-width: 5em;
     padding-left: 9px;
@@ -494,16 +497,16 @@ QTabBar::tab#Natron--DockablePanelTabWidget {
 }
 
 QTabBar::tab:hover {
-    background: %1;
+    background: palette(highlight);
 }
 QTabBar::tab:selected {
-    background: %2; /* the background of the selected tab */
+    background: palette(window); /* the background of the selected tab */
     border-bottom-style:none;
-    /*border-color: %1;*/
+    /*border-color: palette(highlight);*/
 }
 
 QTabBar::tab:!selected {
-    color: %5;  /* color of the text on deselected tabs */
+    color: palette(text);  /* color of the text on deselected tabs */
 }
 
 /* make use of negative margins for overlapping tabs */
@@ -538,12 +541,12 @@ Natron--TabBar[mouseOverFocus="true"][clickFocus="false"] {
 
 TabBar[clickFocus="true"],
 Natron--TabBar[clickFocus="true"] {
-    color: %1;
+    color: palette(highlight);
 }
 
 TabBar[mouseOverFocus="false"][clickFocus="false"],
 Natron--TabBar[mouseOverFocus="false"][clickFocus="false"] {
-    color: %5;
+    color: palette(text);
 }
 
 QTabWidget::tab-bar {
@@ -551,28 +554,28 @@ QTabWidget::tab-bar {
 }
 
 QMenu {
-    background-color: %2; /* sets background of the menu */
+    background-color: palette(window); /* sets background of the menu */
     border: 0px;
     padding: 1px 0px 0px 1px; /* [top+bottom] [ignored] [ignored] [left+right] (QMenu box model is buggy) top must be > 1px or the first item is selected when clicking */
     margin: 0px;
-    color: %5;
+    color: palette(text);
     menu-scrollable: 1;
 }
 QMenu::item:selected { /* when user selects item using mouse or keyboard */
-    background-color: %1;
+    background-color: palette(highlight);
 }
 QMenu::item:!enabled { /* when user selects item using mouse or keyboard */
     color: rgb(120,120,120);
 }
 
 QToolButton {
-    background-color: %2;
-    color: %5;
+    background-color: palette(window);
+    color: palette(text);
 }
 
 SpinBox[animation="0"],
 Natron--SpinBox[animation="0"] {
-    background-color: %3;
+    background-color: palette(light);
 }
 SpinBox[animation="1"],
 Natron--SpinBox[animation="1"] {
@@ -591,7 +594,7 @@ Natron--SpinBox[animation="3"] {
 SpinBox[dirty="true"],
 Natron--SpinBox[dirty="true"] {
     background-color: @extremeBackground@;
-    color: %5;
+    color: palette(text);
 }
 
 SpinBox[altered="true"][dirty="false"],
@@ -601,7 +604,7 @@ Natron--SpinBox[altered="true"][dirty="false"] {
 
 LineEdit[animation="0"],
 Natron--LineEdit[animation="0"] {
-    background-color: %3;
+    background-color: palette(light);
 }
 LineEdit[animation="1"],
 Natron--LineEdit[animation="1"] {
@@ -626,10 +629,10 @@ Natron--LineEdit[altered="true"] {
 }
 
 QTextEdit {
-    color: %5;
-    background-color: %3;
-    selection-color: %8;
-    selection-background-color: %1;
+    color: palette(text);
+    background-color: palette(light);
+    selection-color: palette(highlighted-text);
+    selection-background-color: palette(highlight);
 }
 QTextEdit:!enabled{
     color: @disabledText@;
@@ -638,14 +641,14 @@ QTextEdit:read-only{
     color: @disabledText@;
 }
 QTextEdit:focus {
-    border: 2px groove %1;
+    border: 2px groove palette(highlight);
     border-radius: 4px;
     padding: 2px 4px;
 }
 
 AnimatingTextEdit[animation="0"],
 Natron--AnimatingTextEdit[animation="0"] {
-    background-color: %3;
+    background-color: palette(light);
 }
 AnimatingTextEdit[animation="1"],
 Natron--AnimatingTextEdit[animation="1"] {
@@ -739,43 +742,43 @@ AnimatedCheckBox[dirty="true"]::indicator:unchecked{
 
 QMenuBar
 {
-    color: %5;
-    background-color: %2;
+    color: palette(text);
+    background-color: palette(window);
 }
 
 QMenuBar::item
 {
-    color: %5;
-    background-color: %2;
+    color: palette(text);
+    background-color: palette(window);
 }
 
 QMenuBar::item:selected
 {
-	color: %5;
-    background: %1;
+	color: palette(text);
+    background: palette(highlight);
 }
 
 QPlainTextEdit {
-    color: %5;
-    background-color: %3;
-    selection-color: %8;
-    selection-background-color: %1;
+    color: palette(text);
+    background-color: palette(light);
+    selection-color: palette(highlighted-text);
+    selection-background-color: palette(highlight);
 }
 
 QTextEdit[html],
 QTextEdit[plainText],
 QTextBrowser[html],
 QTextBrowser[plainText] {
-    color: %5;
+    color: palette(text);
 }
 
 OutputScriptTextEdit,
 Natron--OutputScriptTextEdit,
 Natron--OutputScriptTextEdit[plainText] {
-    color: %5;
-    background-color: %2;
-    selection-color: %8;
-    selection-background-color: %1;
+    color: palette(text);
+    background-color: palette(window);
+    selection-color: palette(highlighted-text);
+    selection-background-color: palette(highlight);
 }
 
 /*

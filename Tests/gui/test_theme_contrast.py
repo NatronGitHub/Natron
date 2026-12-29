@@ -4,6 +4,9 @@
 # (which it doesn't: Natron draws them in the disabled text colour) are not judged.
 # - The application palette follows the theme (what draws from the palette and not from the stylesheet: the links of
 #   rich text, widgets that no rule styles, the selection of a Python panel).
+# - The stylesheet takes the colours of the palette (palette(text), palette(window), ...): a theme change from Dark to
+#   Light, then Custom, then Dark again gives every widget the colours of the theme; a user stylesheet of Natron 2.5,
+#   with its %1 ... %11 colour markers, still applies.
 import os
 import tempfile
 
@@ -146,6 +149,43 @@ for name, value in THEMES:
     expect_readable(nc.samples([dlg]), "%s, a Python dialog" % name)
     dlg.close()
     delete_object(dlg)
+
+
+# palette() in the stylesheet: Dark -> Light -> Custom -> Dark, a field gets the colours of each theme
+def field_colors():
+    fields = [w for w in param_widgets("tModified") if w.metaObject().className() == "Natron::SpinBox"]
+    check(fields, "no field of tModified")
+    shot = nc.Shot(main)
+    r = shot.rect(fields[0], fields[0].rect().adjusted(2, 2, -2, -2))
+    return shot.pixels.colors(r).most_common(1)[0][0]
+
+
+for name, value in (("Dark", DARK), ("Light", LIGHT), ("Custom", CUSTOM), ("Dark", DARK)):
+    set_theme(value)
+    if value == CUSTOM:
+        raised = settings.getParam("raised")
+        saved = [raised.getValue(i) for i in range(3)]
+        raised.set(0.5, 0.2, 0.2, 1.)
+        wait_idle()
+    expect(same(QtGui.QColor(*field_colors()), setting_color("raised")),
+           "%s: a field's background is %s, not the Raised colour %s" % (name, field_colors(), rgb(setting_color("raised"))))
+    if value == CUSTOM:
+        raised.set(saved[0], saved[1], saved[2], 1.)
+        wait_idle()
+
+# a stylesheet of Natron 2.5, with %N colour markers
+set_theme(DARK)
+qss = os.path.join(tempfile.mkdtemp(), "user25.qss")
+with open(qss, "w") as f:
+    f.write("QWidget { color: %5; background-color: %2; }\nNatron--SpinBox { background-color: %3; color: %10; }\n")
+sheet = settings.getParam("stylesheetFile")
+sheet.setValue(qss)
+wait_idle()
+expect(same(QtGui.QColor(*field_colors()), setting_color("raised")),
+       "a stylesheet of Natron 2.5: a field's background is %s, not the Raised colour" % (field_colors(),))
+expect("%" not in qapp.styleSheet().split("}")[-2], "a stylesheet of Natron 2.5: a %N marker is left")
+sheet.setValue("")
+wait_idle()
 
 set_theme(DARK)
 check(not errors, "%d elements are not readable:\n%s" % (len(errors), "\n".join(errors)))
