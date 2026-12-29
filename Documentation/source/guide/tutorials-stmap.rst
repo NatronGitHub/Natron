@@ -140,14 +140,16 @@ The graph is::
    ``A.ViewLayer.UV.U``, **G** to ``A.ViewLayer.UV.V``, **B** to ``0`` and
    **A** to ``A.ViewLayer.UV.A``: the UV pass is now in the color channels,
    where STMap reads it by default (**U Channel** is the red channel, **V
-   Channel** the green one). Keep the Shuffle node: in Natron 2.6, choosing a
-   channel of another layer than **Color** in the **U Channel**, **V
-   Channel** or **Alpha Channel** menus of STMap or IDistort reads that
-   channel as a constant 1, alone or mixed with channels of the **Color**
-   layer, and gives a wrong image.
-3. Add an STMap node (**Transform > STMap**). Connect the Shuffle node to its
-   **UV** input and the texture to its **Source** input. In the example, the
-   texture is a :ref:`CheckerBoard <net.sf.openfx.CheckerBoardPlugin>` with a
+   Channel** the green one), and the Viewer shows it as on the figure above.
+   The Shuffle node is optional: STMap and IDistort read the UV pass from
+   its own layer too. Without it, connect the Read node directly to the
+   **UV** input of STMap in the next step, and choose ``ViewLayer.UV.U``,
+   ``ViewLayer.UV.V`` and ``ViewLayer.UV.A`` in its **U Channel**, **V
+   Channel** and **Alpha Channel** menus.
+3. Add an STMap node (**Transform > STMap**). Connect the Shuffle node (or
+   the Read node) to its **UV** input and the texture to its **Source**
+   input. In the example, the texture is a
+   :ref:`CheckerBoard <net.sf.openfx.CheckerBoardPlugin>` with a
    :ref:`Text <net.fxarena.openfx.Text>` merged over it: a checkerboard shows
    the distortion clearly while you set up the shot. Check **Premultiplied**:
    the UV pass is premultiplied by the coverage of the objects, and STMap then

@@ -23,7 +23,24 @@ The caches
 ----------
 
 Natron uses three caches. They are shared by all the projects open in the same
-Natron session.
+Natron session. The Viewer first looks for the frame in the playback cache;
+each node asked for an image then looks for it in the per-node RAM cache, and
+a DiskCache node in its files, before computing it:
+
+.. mermaid::
+   :alt: The Viewer needs a frame. If the frame is in the playback cache, it is displayed. Otherwise the Viewer asks the node connected to it. If that node's image is in the per-node RAM cache, or in the files of a DiskCache node, it is returned. Otherwise the node computes it, asking its own inputs in the same way, up to the Read nodes. The image is then displayed and kept in the playback cache.
+   :caption: Where an image is looked for before it is computed.
+
+   flowchart TD
+       V["The Viewer needs a frame"] --> P{"In the playback cache?"}
+       P -- yes --> D["Display it"]
+       P -- no --> N["Ask the node connected to the Viewer"]
+       N --> C{"In the per-node RAM cache,<br/>or in a DiskCache node's files?"}
+       C -- yes --> U["Return the image to the Viewer"]
+       C -- no --> R["Compute it, asking its inputs<br/>the same way, up to the Read nodes"]
+       R --> U
+       U --> K["Keep the frame in the playback cache"]
+       K --> D
 
 Per-node RAM cache
 ~~~~~~~~~~~~~~~~~~

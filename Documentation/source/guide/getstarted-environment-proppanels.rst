@@ -34,7 +34,9 @@ The numbers in the image above show:
 10. Open the documentation of the node.
 11. Show or hide the parameters that still have their default value.
 12. Minimize the panel (flat line), float it in its own window, or close it.
-13. to 16. The parameters of the node (see :ref:`proppanel_parameters`).
+13. to 17. The parameters of the node (see :ref:`proppanel_parameters`): the
+    channels that it processes (13), the parameters of the effect (14 and
+    15), the output layer and the mask (16), and the mix (17).
 
 .. _proppanel_parameters:
 
