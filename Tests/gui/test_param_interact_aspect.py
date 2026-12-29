@@ -182,7 +182,10 @@ for width in (window.width(), 200, 120, 600, window.width()):
     what = "floating window %dx%d" % (window.width(), window.height())
     settle(what)
     page_height_ok(what)
-    aspect_kept(what)
+    # near the height where the scroll bar appears (where scroll bars take room, as in the Fusion style), the
+    # interacts may keep the height they had with or without it, as in the loop below
+    near = abs(panel.minimumSizeHint().height() - area.viewport().height()) <= 2 * bar.sizeHint().width()
+    aspect_kept(what, slack=bar.sizeHint().width() if near else 0)
     print("%s: square %dx%d, scroll bar %s" % (what, interact("square").width(), interact("square").height(),
                                                "shown" if bar.isVisible() else "hidden"))
 if interact("wide").width() >= 120:
