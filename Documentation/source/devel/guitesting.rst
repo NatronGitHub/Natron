@@ -393,7 +393,9 @@ The functional tests of the main panels:
   ``test_param_drag_link.py`` (*Ctrl+drag* and *Ctrl+Shift+drag* links), ``test_properties_bin.py``
   (several panels and the buttons of their header), ``test_hover_focus_committed_field.py`` (a field keeps the
   keyboard focus until Return, then the viewer under the mouse gets it, unless a modal dialog shows),
-  ``test_param_interact_aspect.py`` (the size and aspect ratio of an OpenFX parameter interact);
+  ``test_param_interact_aspect.py`` (the size and aspect ratio of an OpenFX parameter interact),
+  ``test_param_parametric.py`` (the curve view of a parametric parameter: deleting and adding control points, the
+  Reset button for one, all or some of the curves, with their undo);
 - Script Editor: ``test_script_editor.py`` (running a script, its output and errors, the history, script files),
   ``test_script_editor_output.py`` (the output shown as written, also that of pasted Python, the history,
   Show/Hide Output and auto-declared variables buttons), ``test_script_editor_callbacks.py`` (the output and errors
