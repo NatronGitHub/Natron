@@ -31,8 +31,8 @@
 // changes by a pass over them (KnobHolder::appendValueChange()), nor goes over every knob to find the parameter
 // interacts to redraw (KnobHolder::getKnobsWithCustomInteract()). The test counts the copies of the knobs.
 // The creation of the node lays its params out in their groups and page as the plug-in describes them, in their
-// order: each param is no longer checked against those added before it to its group by locking each of them
-// (KnobGroup::addKnob()).
+// order: each param is no longer looked for among those added before it, in its group's children
+// (KnobGroup::addKnob()) and in the main page's list (OfxImageEffectInstance::addParamsToTheirParents()).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
