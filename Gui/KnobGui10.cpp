@@ -700,7 +700,12 @@ KnobGui::show(int /*index*/)
 int
 KnobGui::getActualIndexInLayout() const
 {
-    QWidget* parent = isLabelOnSameColumn() ? _imp->labelContainer->parentWidget() : _imp->field->parentWidget();
+    // none after removeGui()
+    QWidget* container = isLabelOnSameColumn() ? _imp->labelContainer : _imp->field;
+    if (!container) {
+        return -1;
+    }
+    QWidget* parent = container->parentWidget();
 
     if (!parent) {
         return -1;

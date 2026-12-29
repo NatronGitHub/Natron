@@ -59,11 +59,24 @@ struct TabGroupPrivate
 {
     QTabWidget* tabWidget;
     std::vector<TabGroupTab> tabs;
+    bool shownByOwner;
 
     TabGroupPrivate()
         : tabWidget(0)
         , tabs()
+        , shownByOwner(true)
     {
+    }
+
+    bool oneTabVisible() const
+    {
+        for (std::size_t i = 0; i < tabs.size(); ++i) {
+            if (tabs[i].visible) {
+                return true;
+            }
+        }
+
+        return false;
     }
 };
 
@@ -141,7 +154,6 @@ TabGroup::refreshTabSecretNess(KnobGroup* groupKnob,
                                bool secret)
 {
     bool isVisible = !secret;
-    bool oneVisible = false;
 
     for (std::size_t i = 0; i < _imp->tabs.size(); ++i) {
         if (_imp->tabs[i].groupKnob.lock().get() == groupKnob) {
@@ -154,15 +166,15 @@ TabGroup::refreshTabSecretNess(KnobGroup* groupKnob,
                 _imp->tabWidget->insertTab( i, _imp->tabs[i].tab, _imp->tabs[i].tab->objectName() );
             }
         }
-        if (_imp->tabs[i].visible) {
-            oneVisible = true;
-        }
     }
-    if (!oneVisible) {
-        hide();
-    } else {
-        show();
-    }
+    setVisible( _imp->shownByOwner && _imp->oneTabVisible() );
+}
+
+void
+TabGroup::setShownByOwner(bool shown)
+{
+    _imp->shownByOwner = shown;
+    setVisible( shown && _imp->oneTabVisible() );
 }
 
 void

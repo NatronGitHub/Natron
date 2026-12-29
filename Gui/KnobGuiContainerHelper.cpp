@@ -572,6 +572,50 @@ workAroundGridLayoutBug(QGridLayout* layout)
     layout->addWidget(foundSpacer, layout->rowCount(), 0, 1, 2);
 }
 
+// Whether the param has a row in the layout of the panel
+static bool
+hasKnobRow(const KnobGuiPtr& knobGui)
+{
+    return knobGui->hasWidgetBeenCreated();
+}
+
+// The row, in layout, of the last child of group that has one, or -1 if none has: a tab has no row of its own (its
+// params are in the tab group of its group, whose row it gives), and a deleted child has none either
+static int
+lastRowOfChildren(KnobGuiGroup* group,
+                  QGridLayout* layout)
+{
+    const std::list<KnobGuiWPtr>& children = group->getChildren();
+
+    for (std::list<KnobGuiWPtr>::const_reverse_iterator it = children.rbegin(); it != children.rend(); ++it) {
+        KnobGuiPtr child = it->lock();
+        if (!child) {
+            continue;
+        }
+        KnobGroupPtr childIsGroup = std::dynamic_pointer_cast<KnobGroup>( child->getKnob() );
+        if ( childIsGroup && childIsGroup->isTab() ) {
+            TabGroup* tabs = group->getTabWidget();
+            const int tabsIndex = tabs ? layout->indexOf(tabs) : -1;
+            if (tabsIndex >= 0) {
+                int row, column, rowSpan, columnSpan;
+                layout->getItemPosition(tabsIndex, &row, &column, &rowSpan, &columnSpan);
+
+                return row;
+            }
+            continue;
+        }
+        if ( !hasKnobRow(child) ) {
+            continue;
+        }
+        const int row = child->getActualIndexInLayout();
+        if (row >= 0) {
+            return row;
+        }
+    }
+
+    return -1;
+}
+
 KnobGuiPtr
 KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
                                             bool makeNewLine,
@@ -698,6 +742,9 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
                     }
                     groupAsTab->refreshTabSecretNess( isGroup.get() );
                 }
+                // the group shows and hides the tab with its other children, which shows and hides its params
+                // (this runs once per tab: the early return above catches the tabs that have a KnobGui)
+                parentGui->addKnob(ret);
             }
         }
     }
@@ -874,11 +921,10 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
             if (closestParentGroupTab) {
                 rowIndex = layout->rowCount();
             } else if ( parentGui && knob->isDynamicallyCreated() ) {
-                const std::list<KnobGuiWPtr>& children = parentGui->getChildren();
-                if ( children.empty() ) {
+                // after the last row of the group's children and of the rows under them
+                rowIndex = lastRowOfChildren(parentGui, layout);
+                if (rowIndex < 0) {
                     rowIndex = parentGui->getActualIndexInLayout();
-                } else {
-                    rowIndex = children.back().lock()->getActualIndexInLayout();
                 }
                 ++rowIndex;
             } else {

@@ -83,6 +83,8 @@ public:
     virtual KnobIPtr getKnob() const OVERRIDE FINAL;
     TabGroup* getOrCreateTabWidget();
 
+    TabGroup* getTabWidget() const { return _tabGroup; }
+
     void removeTabWidget();
 
 public Q_SLOTS:
