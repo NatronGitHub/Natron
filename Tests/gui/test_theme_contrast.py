@@ -12,6 +12,7 @@
 # - A choice parameter whose menu is open shows its text on the background of a multiple selection.
 # - The selection colour as text (the tab of the pane that has the focus, the tab under the pointer) and the text on
 #   the selection colour (the menu item and the tab under the pointer).
+# - The status of a finished render in the Progress panel.
 import os
 import tempfile
 
@@ -255,6 +256,26 @@ for name, value in THEMES:
             expect_readable([s for s in nc.widget_samples(m) if s.text == items[0].text().replace("&", "")[:40]],
                             "%s, the item under the pointer of the %s menu" % (name, a.text().replace("&", "")))
             m.setActiveAction(None)
+
+
+# the status of a finished render in the Progress panel (its text was black, as on the light backgrounds)
+if GENERATOR in natron.getPluginIDs():
+    gen = app.createNode(GENERATOR)
+    cache = app.createNode("fr.inria.built-in.DiskCache")
+    cache.connectInput(0, gen)
+    wait_idle()
+    app.render(cache, 1, 1)
+    check(app.waitForRenders(60.), "the render is still running")
+    pane = app.getTabWidget("pane1") or app.getTabWidget("pane2")
+    check(pane is not None and app.moveTab("progress", pane), "the Progress panel cannot be shown")
+    pane.setCurrentIndex(pane.count() - 1)  # moveTab() appends it
+    wait_idle()
+    for name, value in THEMES:
+        set_theme(value)
+        statuses = [s for s in nc.samples([main]) if s.text in ("Finished", "Failed", "Queued", "Running", "Canceled")]
+        expect_readable(statuses, "%s, the status of a render in the Progress panel" % name)
+else:
+    print("the Progress panel check needs the test plug-ins (%s)" % GENERATOR)
 
 set_theme(DARK)
 check(not errors, "%d elements are not readable:\n%s" % (len(errors), "\n".join(errors)))
