@@ -78,8 +78,10 @@ def check_row(index, cols):
 
 
 def click_cell(view, index):
-    """A click on the checkbox of a cell, where the style draws it."""
-    view.scrollTo(index)
+    """A click on the checkbox of a cell, where the style draws it. The cell is scrolled to the middle of the list:
+    scrolled into view at the bottom, a row is only partly visible when the height of the list is not a multiple of
+    the height of the rows (the list scrolls by whole rows), and a click below the bottom of the list hits nothing."""
+    view.scrollTo(index, QtWidgets.QAbstractItemView.PositionAtCenter)
     wait_idle()
     option = QtWidgets.QStyleOptionViewItem()
     option.rect = view.visualRect(index)
@@ -87,6 +89,7 @@ def click_cell(view, index):
     option.state = QtWidgets.QStyle.State_Enabled
     rect = QtWidgets.QApplication.style().subElementRect(QtWidgets.QStyle.SE_ItemViewItemCheckIndicator, option, view)
     check(rect.isValid() and option.rect.contains(rect.center()), "no checkbox in the cell: %r" % rect)
+    check(view.viewport().rect().contains(rect.center()), "the checkbox %r is out of the list %r" % (rect, view.viewport().rect()))
     mouse_click(view.viewport(), rect.center().x(), rect.center().y())
     wait_idle()
 
