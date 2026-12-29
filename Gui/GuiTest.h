@@ -110,6 +110,13 @@ bool isActiveWindow(const QWidget* w);
 Qt::MouseButtons mouseButtons();
 
 /**
+ * @brief Whether NatronGuiTest.penEvent(windowSystem=True) is delivering its mouse event through QGuiApplication, as
+ * one of the window system: in test mode without the focus (NATRON_TEST_NO_FOCUS), the only spontaneous mouse events
+ * that reach Natron's windows; those of the real pointer are dropped.
+ **/
+bool deliveringWindowSystemMouseEvent();
+
+/**
  * @brief Starts a drag and drop, as QDrag::exec(supportedActions), which follows the real mouse. In test mode, it
  * returns at once and keeps the drag: the next synthetic pen events (NatronGuiTest.penEvent()) send drag events to
  * their target (enter, leave and move events, and a drop event on release), with the modifiers of the pen event

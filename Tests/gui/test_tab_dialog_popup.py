@@ -79,6 +79,19 @@ wait_idle()
 check(not dialog_shown(), "the click outside did not close the dialog")
 check(new_plugins(before) == [], "the click outside created %r" % new_plugins(before))
 
+# a click of the real pointer, outside: one in another application, which Qt gives an open popup whose window is not
+# active (macOS), as here. With the synthetic focus, the events of the real pointer are dropped (NATRON_TEST_NO_FOCUS),
+# so that someone using the desktop doesn't close the popups of the tests: the dialog stays open
+if synthetic_focus():
+    dialog, edit, view = open_and_type("D, O, T")
+    for event in ("press", "release"):
+        NatronGuiTest.penEvent("nodeCreationDialog", event, -20, -20, realPointer=True)
+        wait_idle()
+        check(dialog_shown(), "a %s of the real pointer outside closed the dialog" % event)
+    NatronGuiTest.sendKey("NodeCreationDialogLineEdit", "Escape")
+    wait_idle()
+    check(not dialog_shown(), "Escape did not close the dialog")
+
 # nothing matches: the list is hidden, not left empty below the field, and the popup shrinks to the field
 dialog, edit, view = open_and_type("D, O, T")
 height, width = dialog.height(), dialog.width()

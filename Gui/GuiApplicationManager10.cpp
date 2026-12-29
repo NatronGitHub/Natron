@@ -340,18 +340,23 @@ public:
 };
 
 /**
- * @brief In GUI test mode (GuiApplicationManager::isGuiTestNoFocus()), drop the Enter and Leave events that the
- * window system sends to Natron's windows for the real pointer. The tests drive Natron with synthetic pointer
- * events, which send their own Enter and Leave events to the widgets (GuiTest), while the real pointer is wherever
- * the person using the desktop left it. Inside Natron the undo stack and the focus follow the pointer
- * (PanelWidget::enterEventBase()), so an Enter for the real pointer would make the stack of the panel under it
- * active in the middle of a test: Qt 6 on macOS sends one to the window under the pointer when a popup menu closes.
+ * @brief In GUI test mode (GuiApplicationManager::isGuiTestNoFocus()), drop the events that the window system sends
+ * to Natron's windows for the real pointer: Enter and Leave, and the mouse and wheel events. The tests drive Natron
+ * with synthetic pointer events, which send their own Enter and Leave events to the widgets (GuiTest), while the
+ * real pointer is wherever the person using the desktop left it, and moves and clicks there. Inside Natron the undo
+ * stack and the focus follow the pointer (PanelWidget::enterEventBase()), so an Enter for the real pointer would
+ * make the stack of the panel under it active in the middle of a test: Qt 6 on macOS sends one to the window under
+ * the pointer when a popup menu closes. On macOS, Qt also gives an open popup whose parent window is not active, as
+ * here, the presses and moves of the pointer in the other applications (QCocoaWindow's global event monitor): a
+ * click in another application would close the popup of a test (the node creation dialog of the node graph).
+ * The mouse events of NatronGuiTest.penEvent(windowSystem=True) still go through
+ * (GuiTest::deliveringWindowSystemMouseEvent()).
  **/
-class RealPointerEnterLeaveFilter
+class RealPointerFilter
     : public QObject
 {
 public:
-    explicit RealPointerEnterLeaveFilter(QObject* parent)
+    explicit RealPointerFilter(QObject* parent)
         : QObject(parent)
     {
     }
@@ -361,9 +366,15 @@ public:
     {
         // the window system's Enter and Leave are sent spontaneously to a QWindow (QGuiApplicationPrivate::
         // processEnterEvent() and processLeaveEvent()), and QWidgetWindow passes them to its widgets
-        const bool enterOrLeave = (e->type() == QEvent::Enter) || (e->type() == QEvent::Leave);
+        const QEvent::Type type = e->type();
+        const bool enterOrLeave = (type == QEvent::Enter) || (type == QEvent::Leave);
+        // and so are its mouse and wheel events (QGuiApplicationPrivate::processMouseEvent() and processWheelEvent())
+        const bool mouse = ( (type == QEvent::MouseButtonPress) || (type == QEvent::MouseButtonRelease) ||
+                             (type == QEvent::MouseButtonDblClick) || (type == QEvent::MouseMove) ||
+                             (type == QEvent::Wheel) );
+        const bool realPointer = enterOrLeave || ( mouse && !GuiTest::deliveringWindowSystemMouseEvent() );
 
-        return enterOrLeave && e->spontaneous() && watched->isWindowType();
+        return realPointer && e->spontaneous() && watched->isWindowType();
     }
 };
 
@@ -491,7 +502,7 @@ GuiApplicationManager::initializeQApp(int &argc,
         QtMac::setupGuiTestNoFocus();
 #endif
         app->installEventFilter( new ShowWithoutActivatingFilter(app) );
-        app->installEventFilter( new RealPointerEnterLeaveFilter(app) );
+        app->installEventFilter( new RealPointerFilter(app) );
     }
 
     // use namespace workaround
