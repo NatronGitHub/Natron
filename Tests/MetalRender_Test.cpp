@@ -25,7 +25,8 @@
 // can't render on the CPU; images go between Metal nodes, and between Metal and OpenGL nodes, through host memory; a
 // Metal node rendered during the action of another one (nested, on its own queue) and a fetch on a thread of the
 // multi-thread suite see their own images; a stored device that is gone gives the default device, with a warning, and
-// one whose registryID changed is found by its name. They are skipped without a Metal device (a CI virtual machine may
+// one whose registryID changed is found by its name; what a GPU render (Metal, OpenCL or OpenGL) autoreleases on
+// Natron's threads is released when the render ends. They are skipped without a Metal device (a CI virtual machine may
 // have none), except the device-identity test, which needs none. Not compiled on the other OSes.
 
 // ***** BEGIN PYTHON BLOCK *****
@@ -37,6 +38,7 @@
 #include "Global/Macros.h"
 
 #include <cmath>
+#include <iostream>
 #include <list>
 #include <string>
 #include <vector>
@@ -475,6 +477,60 @@ TEST_F(MetalRender, ThreadedFetch)
     EXPECT_EQ( 0, counter("GPUApis.fetchFailed") - fetchFailed );
     EXPECT_NEAR( kNatronTestGPUApisMetal, value(image, 10, 10, 0), kTolerance );
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 3), kTolerance ) << "rendered on a thread of the multi-thread suite";
+}
+
+// Metal, and Apple's OpenCL and OpenGL drivers, which run on Metal, autorelease objects on the calling thread, and
+// Natron's threads have no autorelease pool of their own: each GPU render runs in one (GPUAutoreleasePool; openfx
+// HostSupport's guide: "a host keeps one around each render on its render threads, for its OpenCL and OpenGL renders
+// too"), so that what it autoreleases, on its thread and on the threads of the multi-thread suite (threadedFetch), is
+// released when it ends rather than when the thread ends. The plug-in autoreleases an object at the start of each GPU
+// render action, outside any pool of its own (natronTestGPUApisAutorelease). Each API is tested if it has a device.
+TEST_F(MetalRender, AutoreleasedObjectsReleasedWhenTheGPURenderEnds)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    struct Api
+    {
+        GPUApi api;
+        const char* name; // the counter of the plug-in's render actions with the API
+    };
+    const Api apis[] = { { GPUApi::Metal, "Metal" }, { GPUApi::OpenCL, "OpenCL" }, { GPUApi::OpenGL, "OpenGL" } };
+    double t = 1.;
+    int tested = 0;
+    for (const Api& a : apis) {
+        const GPUApiBackend* backend = appPTR->getGPUBackend(a.api);
+        if ( !backend || !backend->hasUsableDevice() ) {
+            std::cout << "(" << a.name << ": no device, not tested)" << std::endl;
+            continue;
+        }
+        ++tested;
+        const Settings::EnableOpenGLEnum on = Settings::eEnableOpenGLEnabled, off = Settings::eEnableOpenGLDisabled;
+        NatronTest::ScopedGPURendering metal( (a.api == GPUApi::Metal) ? on : off, "enableMetalRendering" );
+        NatronTest::ScopedGPURendering openCL( (a.api == GPUApi::OpenCL) ? on : off, "enableOpenCLRendering" );
+        NatronTest::ScopedGPURendering openGL( (a.api == GPUApi::OpenGL) ? on : off, "enableOpenGLRendering" );
+        NatronTest::NodeScope nodes;
+        NodePtr up = nodes.create(kGPUApis);
+        NodePtr down = nodes.create(kGPUApis);
+        ASSERT_TRUE( connect(up, down) );
+        for (int threaded = 0; threaded < 2; ++threaded) {
+            ASSERT_TRUE( setBool(down, "lateFetch", threaded != 0) );
+            ASSERT_TRUE( setBool(down, "threadedFetch", threaded != 0) );
+            const int renders = counter( std::string("GPUApis.") + a.name );
+            const int autoreleased = counter("GPUApis.autoreleased");
+            const int drained = counter("GPUApis.autoreleaseDrained");
+            ImagePtr image = NatronTestPlugin::renderFrame(down, t);
+            t += 1.;
+            ASSERT_TRUE(image) << a.name << " " << threaded;
+            // (both nodes, or with threadedFetch, down only where up renders on the CPU on the fetch thread)
+            const int gpuRenders = counter( std::string("GPUApis.") + a.name ) - renders;
+            EXPECT_GE(gpuRenders, 1) << a.name << " " << threaded;
+            const int n = counter("GPUApis.autoreleased") - autoreleased;
+            EXPECT_EQ(gpuRenders + threaded, n) << a.name << " " << threaded << ": an object per render, and one on the fetch thread";
+            EXPECT_EQ( n, counter("GPUApis.autoreleaseDrained") - drained ) << a.name << " " << threaded << ": released";
+        }
+    }
+    EXPECT_GT(tested, 0);
 }
 
 // A stored device that is gone: the default device renders, with a warning in the error log; a stored device whose

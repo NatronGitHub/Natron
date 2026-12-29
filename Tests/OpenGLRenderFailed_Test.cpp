@@ -23,7 +23,8 @@
 // The same for kOfxStatErrMemory, which a plug-in returns when it can't load an input texture ("The plug-in
 // should abort the GL render and return kOfxStatErrMemory, after which the host can decide to retry the
 // operation with CPU based processing", clipLoadTexture), and for an input that can't be loaded into a
-// texture, whatever the plug-in returns (#1945).
+// texture, whatever the plug-in returns (#1945). Out of memory, the contexts give back the textures they keep idle for
+// later renders, as the GPU APIs give back their idle device memory.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -34,10 +35,14 @@
 #include "Global/Macros.h"
 
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
+
+#include <ofxhOpenGLContext.h>
+#include <ofxhOpenGLTexture.h>
 
 #include <QByteArray>
 #include <QDir>
@@ -201,6 +206,158 @@ TEST_F(OpenGLRenderFailed, ErrMemoryRetriedOnTheCPU)
     EXPECT_TRUE( isCPURender(image) );
 }
 
+namespace {
+// The OpenGL contexts that can be acquired now (all of them when no render runs), each with a texture of kIdleBounds
+// given back to its pool of idle textures (a size that no render of these tests has), released when the object goes
+class ContextsWithAnIdleTexture
+{
+public:
+    ContextsWithAnIdleTexture()
+        : _pool( *appPTR->getGPUContextPool() )
+    {
+        for (;;) {
+            Held held;
+            held.key.reset(new char);
+            held.context = _pool.acquire(held.key.get(), &held.device, false);
+            if (!held.context) {
+                break;
+            }
+            {
+                OFX::Host::OpenGL::CurrentContext current(*held.context);
+                if ( current.ok() ) {
+                    OFX::Host::OpenGL::Texture texture(*held.context, kIdleBounds, OFX::Host::OpenGL::PixelDepth::Float,
+                                                       OFX::Host::OpenGL::Components::RGBA);
+                }
+            }
+            held.textures = textures(*held.context);
+            _held.push_back( std::move(held) );
+        }
+    }
+
+    ~ContextsWithAnIdleTexture()
+    {
+        release();
+    }
+
+    ContextsWithAnIdleTexture(const ContextsWithAnIdleTexture&) = delete;
+    ContextsWithAnIdleTexture& operator=(const ContextsWithAnIdleTexture&) = delete;
+
+    /// gives the contexts back (a render can take them)
+    void release()
+    {
+        for (Held& held : _held) {
+            if (held.key) {
+                _pool.release(held.key.get(), held.device);
+                held.key.reset();
+            }
+        }
+    }
+
+    std::vector<OFX::Host::OpenGL::Context*> contexts() const
+    {
+        std::vector<OFX::Host::OpenGL::Context*> ret;
+        for (const Held& held : _held) {
+            ret.push_back(held.context);
+        }
+
+        return ret;
+    }
+
+    /// the contexts that made or reused a texture since the object was made (those of the renders since then), with
+    /// the others()
+    std::vector<OFX::Host::OpenGL::Context*> used() const
+    {
+        return select(true);
+    }
+
+    std::vector<OFX::Host::OpenGL::Context*> others() const
+    {
+        return select(false);
+    }
+
+    /// whether a new texture of kIdleBounds on context takes an idle one (its pool kept the one given back), on a
+    /// context that no thread holds
+    static bool reusesAnIdleTexture(OFX::Host::OpenGL::Context& context)
+    {
+        OFX::Host::OpenGL::CurrentContext current(context);
+        if ( !current.ok() ) {
+            return false;
+        }
+        const long long reuses = context.texturePoolStats().reuses;
+        OFX::Host::OpenGL::Texture texture(context, kIdleBounds, OFX::Host::OpenGL::PixelDepth::Float,
+                                           OFX::Host::OpenGL::Components::RGBA);
+
+        return context.texturePoolStats().reuses > reuses;
+    }
+
+private:
+    static constexpr OfxRectI kIdleBounds = {0, 0, 61, 67};
+    struct Held
+    {
+        std::unique_ptr<char> key;
+        OFX::Host::OpenGL::Context* context = nullptr;
+        int device = -1;
+        long long textures = 0; ///< textures(context) when the object was made
+    };
+
+    /// the textures made or reused on context so far (read when no render uses it)
+    static long long textures(const OFX::Host::OpenGL::Context& context)
+    {
+        const OFX::Host::GPUBufferPoolStats stats = context.texturePoolStats();
+
+        return stats.allocations + stats.reuses;
+    }
+
+    std::vector<OFX::Host::OpenGL::Context*> select(bool used) const
+    {
+        std::vector<OFX::Host::OpenGL::Context*> ret;
+        for (const Held& held : _held) {
+            if ( (textures(*held.context) > held.textures) == used ) {
+                ret.push_back(held.context);
+            }
+        }
+
+        return ret;
+    }
+
+    GPUContextPool& _pool;
+    std::vector<Held> _held;
+};
+} // anon namespace
+
+// kOfxStatErrMemory from the OpenGL render (the plug-in ran out of OpenGL memory): the textures that the render's
+// context keeps idle, the render's own output included, are given back at once, before the CPU render ("the host may
+// choose to free resources on the GPU", ofxGPURender.h); the other contexts keep theirs
+TEST_F(OpenGLRenderFailed, ErrMemoryGivesBackTheIdleTextures)
+{
+    if ( !canRunTest(kNatronTestPluginGLErrMemory) ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    ASSERT_TRUE( enabler.isEnabled() );
+    NatronTest::NodeScope nodes;
+    const NodePtr node = createGraph(nodes, kNatronTestPluginGLErrMemory, false);
+    ASSERT_TRUE( bool(node) );
+
+    ContextsWithAnIdleTexture idle;
+    ASSERT_FALSE( idle.contexts().empty() );
+    for (OFX::Host::OpenGL::Context* context : idle.contexts()) {
+        EXPECT_GE(context->texturePoolStats().idle, 1);
+    }
+    idle.release();
+    const GLCounters counters("GLErrMemory");
+    EXPECT_TRUE( isCPURender( NatronTestPlugin::renderFrame(node, 1.) ) );
+    ASSERT_EQ( 1, counters.glRendersSince() );
+    const std::vector<OFX::Host::OpenGL::Context*> used = idle.used();
+    ASSERT_EQ( 1u, used.size() ) << "the render didn't run on one of the contexts";
+    // (read with no render on it) its idle textures, those of the render that ran out of memory included
+    EXPECT_EQ( 0, used[0]->texturePoolStats().idle ) << "the render's context kept idle textures";
+    EXPECT_FALSE( ContextsWithAnIdleTexture::reusesAnIdleTexture(*used[0]) ) << "an idle texture was kept";
+    for (OFX::Host::OpenGL::Context* context : idle.others()) {
+        EXPECT_TRUE( ContextsWithAnIdleTexture::reusesAnIdleTexture(*context) ) << "another context's idle texture was deleted";
+    }
+}
+
 // kOfxStatErrMemory from the OpenGL render of a plug-in that can't render on the CPU: the render fails.
 TEST_F(OpenGLRenderFailed, ErrMemoryNoCPURenderIsAnError)
 {
@@ -236,6 +393,9 @@ TEST_F(OpenGLRenderFailed, InputTextureFailedRetriedOnTheCPU)
     ASSERT_TRUE( bool(node) );
     ASSERT_EQ( ePluginOpenGLRenderSupportYes, node->getCurrentOpenGLRenderSupport() );
 
+    ContextsWithAnIdleTexture idle;
+    ASSERT_FALSE( idle.contexts().empty() );
+    idle.release();
     const GLCounters counters("GLTextureFailed");
     ImagePtr image = NatronTestPlugin::renderFrame(node, 1.);
     EXPECT_EQ( 0, counters.textureOKSince() ) << "the plug-in got a texture of an input larger than GL_MAX_TEXTURE_SIZE";
@@ -244,6 +404,11 @@ TEST_F(OpenGLRenderFailed, InputTextureFailedRetriedOnTheCPU)
     EXPECT_EQ( 1, counters.textureErrMemorySince() );
     EXPECT_EQ( 1, counters.cpuRendersSince() ) << "the render was not retried on the CPU";
     EXPECT_TRUE( isCPURender(image) ) << "black frame";
+    // the plug-in went on and returned kOfxStatOK, but its input ran out of OpenGL memory: the render's context gave
+    // back its idle textures, its output's included, as for a render that returns kOfxStatErrMemory
+    const std::vector<OFX::Host::OpenGL::Context*> used = idle.used();
+    ASSERT_EQ( 1u, used.size() ) << "the render didn't run on one of the contexts";
+    EXPECT_EQ( 0, used[0]->texturePoolStats().idle ) << "the render's context kept idle textures";
 }
 
 // The same, with the input region asked for in the OpenGL render only (clipLoadTexture's bounds), so that Natron
@@ -262,6 +427,9 @@ TEST_F(OpenGLRenderFailed, InputTextureFailedInRenderRetriedOnTheCPU)
     ASSERT_TRUE( bool(node) );
     ASSERT_EQ( ePluginOpenGLRenderSupportYes, node->getCurrentOpenGLRenderSupport() );
 
+    ContextsWithAnIdleTexture idle;
+    ASSERT_FALSE( idle.contexts().empty() );
+    idle.release();
     const GLCounters counters("GLTextureFailedInRender");
     ImagePtr image = NatronTestPlugin::renderFrame(node, 1.);
     EXPECT_EQ( 1, counters.glRendersSince() );
@@ -272,6 +440,10 @@ TEST_F(OpenGLRenderFailed, InputTextureFailedInRenderRetriedOnTheCPU)
     EXPECT_EQ( 1, counters.textureErrMemorySince() );
     EXPECT_EQ( 1, counters.cpuRendersSince() ) << "the render was not retried on the CPU";
     EXPECT_TRUE( isCPURender(image) ) << "black frame";
+    // the input texture of the action ran out of OpenGL memory: the render's context gave back its idle textures
+    const std::vector<OFX::Host::OpenGL::Context*> used = idle.used();
+    ASSERT_EQ( 1u, used.size() ) << "the render didn't run on one of the contexts";
+    EXPECT_EQ( 0, used[0]->texturePoolStats().idle ) << "the render's context kept idle textures";
 }
 
 // An input too large for a texture, for a plug-in that can't render on the CPU: the render fails.
