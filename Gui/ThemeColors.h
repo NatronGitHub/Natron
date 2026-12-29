@@ -53,6 +53,9 @@ QColor readableOn(const QColor& color, const QColor& background, double minContr
 /// A colour of the preferences, such as &Settings::getTextColor, clamped to [0, 1].
 QColor settingsColor(void (Settings::*getter)(double*, double*, double*) const);
 
+/// The text colour of a disabled control: black on the dark backgrounds of the Dark theme, grey in a light theme,
+/// where black is the text colour. The stylesheet's @disabledText@ is this colour too.
+QColor disabledTextColor(bool light);
 } // namespace ThemeColors
 
 NATRON_NAMESPACE_EXIT
