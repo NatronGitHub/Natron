@@ -57,6 +57,7 @@ CLANG_DIAG_ON(deprecated-register)
 #include "Gui/GuiMacros.h"
 #include "Gui/KnobWidgetDnD.h"
 #include "Gui/Menu.h"
+#include "Gui/ThemeColors.h"
 
 
 NATRON_NAMESPACE_ENTER
@@ -272,11 +273,11 @@ ComboBox::paintEvent(QPaintEvent* /*e*/)
 
     QPainter p(this);
     QRectF bRect = rect();
+    QColor fillColor; // the background of the box, under its text
 
     {
         ///Now draw the frame
 
-        QColor fillColor;
         if (_clicked || _dirty) {
             // as the fields of a multiple selection in the stylesheet (@extremeBackground@): black, white in a light
             // theme, whose text is dark
@@ -344,9 +345,9 @@ ComboBox::paintEvent(QPaintEvent* /*e*/)
     } else if (!_enabled) {
         textColor = Qt::black;
     } else if ( ( (_animation == 1) || (_animation == 2) ) && !_clicked && !_dirty ) {
-        // on the interpolated and keyframe colours, as the fields in the stylesheet (@extremeText@): white on the dark
-        // blues of the Dark theme, black in a light theme
-        textColor = appPTR->getCurrentSettings()->isLightAppearance() ? Qt::black : Qt::white;
+        // on the interpolated and keyframe colours, as the fields in the stylesheet (@onInterpolatedText@ and
+        // @onKeyframeText@): black or white, whichever reads better on them
+        textColor = ThemeColors::blackOrWhiteOn(fillColor);
     } else {
         double r, g, b;
         appPTR->getCurrentSettings()->getTextColor(&r, &g, &b);
