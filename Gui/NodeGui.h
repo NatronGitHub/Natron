@@ -636,6 +636,8 @@ private:
     QGraphicsRectItem* _pluginIconFrame;
     QGraphicsPixmapItem* _presetIcon;
     NodeGraphTextItem *_nameItem;
+    // the colour of the name comes from the font of the label (else it follows the colour of the node, applyBrush())
+    bool _nameColorFromLabel;
     QGraphicsRectItem *_nameFrame;
     QGraphicsPolygonItem* _resizeHandle;
 
