@@ -6,7 +6,8 @@ Documentation/source/maintainers/contributing.rst).
 -->
 # Known Bugs
 
-- https://github.com/NatronGitHub/Natron/issues/504
+- The known issues of each version are listed under its "Known issues" heading below (for this version, under "Version 2.6.0").
+- All the open bug reports are on [GitHub](https://github.com/NatronGitHub/Natron/issues?q=is%3Aissue+is%3Aopen+label%3Atype%3Abug).
 
 # History
 
@@ -65,6 +66,10 @@ Documentation/source/maintainers/contributing.rst).
 - OpenFX host: third-party plug-ins that break the OpenFX rules on threads or memory (a nested `multiThread()` call, a `memoryAlloc` block freed with `free()`) now fail; no bundled plug-in does. #1385
 - Linux: toolbar icons are small on HiDPI displays. #770
 - Python projects (projects saved as Python scripts) don't keep the window layout and the viewer settings; saving one warns about it. #1937
+- Projects: a Save As during a render can save a file path whose change is still queued relative to the old project folder. #3143
+- Projects: saving the same project twice gives `.ntp` files that differ in a few bytes per node, so a generated project can't be compared by its checksum. #3111
+- Roto: a feather whose points are inside the shape at one end of a segment and outside at the other renders slightly differently from other compositing applications (at most 0.075, where the feather crosses the edge). #2428
+- Settings panels: a click in a parameter field while a dialog is shown gives the field the focus only after the dialog closes, and the field then loses it when the mouse moves over the viewer. #2851
 - The G'MIC nodes are grouped under "G'MIC" instead of "GMIC": a PyPlug whose grouping starts with "GMIC/" gets its own "GMIC" toolbar button; change its grouping to "G'MIC/...". #1226
 
 ### Changes
