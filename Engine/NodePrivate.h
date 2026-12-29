@@ -30,6 +30,10 @@
 
 #include <array>
 #include <atomic>
+#include <list>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 #include "Node.h"
 #include "Timer.h" // gettimeofday()
@@ -150,6 +154,58 @@ struct FormatKnob
     KnobIntWPtr size;
     KnobDoubleWPtr par;
     KnobChoiceWPtr formatChoice;
+};
+
+
+// The saved knobs of a node (NodeSerialization::getKnobsValues()), indexed once by the names under which loadKnob()
+// may load each: its saved name, the name that filterKnobNameCompat() gives it, and its name up to letter case
+// (StrUtils::iequals()). With it, loading the knobs of a node costs one lookup per knob, instead of one pass over the
+// saved knobs per knob, which made the load of a node with thousands of parameters take seconds. The filters are those
+// of the node and of the project being loaded when it is built.
+class Node::SavedKnobs
+{
+public:
+    SavedKnobs(const Node& node, const std::list<KnobSerializationPtr>& values);
+
+    // the saved knobs, in their saved order
+    const std::list<KnobSerializationPtr>& values() const
+    {
+        return *_values;
+    }
+
+    // The saved knobs that loadKnob() may load into a knob named name, in their saved order: those saved under name,
+    // those that filterKnobNameCompat() renames to name, and caseVariant (getSavedCaseVariant()), if not null
+    std::vector<KnobSerializationPtr> candidates(const std::string& name, const KnobSerializationPtr& caseVariant) const;
+
+    // whether a saved knob has the name, exactly
+    bool hasName(const std::string& name) const
+    {
+        return _byName.count(name) != 0;
+    }
+
+    // whether filterKnobNameCompat() renames a saved knob to name
+    bool isRenamedTo(const std::string& name) const
+    {
+        return _byCompatName.count(name) != 0;
+    }
+
+    // The only saved knob whose name equals name up to letter case, or null if none or several do; renamed: whether
+    // filterKnobNameCompat() renames it
+    KnobSerializationPtr onlyUpToCase(const std::string& name, bool* renamed) const;
+
+private:
+    typedef std::unordered_map<std::string, std::vector<std::size_t> > Positions;
+
+    struct Entry
+    {
+        KnobSerializationPtr saved;
+        bool renamed; // by filterKnobNameCompat()
+    };
+
+    const std::list<KnobSerializationPtr>* _values; // the caller's, which outlives this index
+    std::vector<Entry> _entries; // in the order of _values
+    Positions _byName, _byCompatName, _byLowerCaseName;
+    std::unordered_map<const KnobSerialization*, std::size_t> _position; // in _entries
 };
 
 
