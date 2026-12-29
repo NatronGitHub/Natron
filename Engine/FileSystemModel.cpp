@@ -1549,8 +1549,9 @@ struct FileGathererThreadPrivate
     bool mustQuit;
     mutable QMutex mustQuitMutex;
     QWaitCondition mustQuitCond;
+    // working and abortRequests are under the same mutex: an abort asked while the thread works is answered by the
+    // thread, at the latest when it stops working (WorkingSetter), and one asked once it stopped doesn't wait
     bool working;
-    mutable QMutex workingMutex;
     int abortRequests;
     mutable QMutex abortRequestsMutex;
     QWaitCondition abortRequestsCond;
@@ -1566,7 +1567,6 @@ struct FileGathererThreadPrivate
         , mustQuitMutex()
         , mustQuitCond()
         , working(false)
-        , workingMutex()
         , abortRequests(0)
         , abortRequestsMutex()
         , abortRequestsCond()
@@ -1624,22 +1624,19 @@ FileGathererThread::~FileGathererThread()
     quitGatherer();
 }
 
-bool
-FileGathererThread::isWorking() const
-{
-    QMutexLocker k(&_imp->workingMutex);
-
-    return _imp->working;
-}
-
 void
 FileGathererThread::abortGathering()
 {
-    if ( !isRunning() || !isWorking() ) {
+    if ( !isRunning() ) {
         return;
     }
 
+    // working is read under the lock that the thread takes to stop working: a thread that stopped working between
+    // a check and the request would never answer it, and this would wait forever
     QMutexLocker k(&_imp->abortRequestsMutex);
+    if (!_imp->working) {
+        return;
+    }
     ++_imp->abortRequests;
     while (_imp->abortRequests > 0) {
         _imp->abortRequestsCond.wait(k.mutex());
@@ -1682,16 +1679,21 @@ struct WorkingSetter
     WorkingSetter(FileGathererThreadPrivate* imp)
         : _imp(imp)
     {
-        QMutexLocker k(&imp->workingMutex);
+        QMutexLocker k(&imp->abortRequestsMutex);
 
         imp->working = true;
     }
 
+    // answers an abort asked while the thread worked that the gathering didn't see
     ~WorkingSetter()
     {
-        QMutexLocker k(&_imp->workingMutex);
+        QMutexLocker k(&_imp->abortRequestsMutex);
 
         _imp->working = false;
+        if (_imp->abortRequests > 0) {
+            _imp->abortRequests = 0;
+            _imp->abortRequestsCond.wakeOne();
+        }
     }
 };
 
@@ -1720,9 +1722,7 @@ FileGathererThread::run()
             ///Doesn't need to be protected under requestedDirMutex since it is written to only by this thread
             gatheringKernel(_imp->itemBeingFetched);
             _imp->itemBeingFetched.reset();
-        } //WorkingSetter
-
-        _imp->checkForAbort();
+        } //WorkingSetter: answers an abort request
 
         {
             QMutexLocker l(&_imp->startCountMutex);

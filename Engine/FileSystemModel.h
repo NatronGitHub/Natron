@@ -148,7 +148,6 @@ public:
 
     void fetchDirectory(const FileSystemItemPtr& item);
 
-    bool isWorking() const;
 Q_SIGNALS:
 
     void directoryLoaded(QString);

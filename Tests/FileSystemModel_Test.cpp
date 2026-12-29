@@ -26,7 +26,17 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+#include <thread>
+
 #include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
 
 #include "Engine/FileSystemModel.h"
 
@@ -402,4 +412,55 @@ TEST(FileSystemModelTest, AddFileExtension) {
         EXPECT_EQ(std::string(testCase.expectedOutput), output.toStdString())
                 << " filePath '" << testCase.filePath << "' extension '" << testCase.extension << "'";
     }
+}
+
+// A new directory request aborts the gathering of the previous one (FileGathererThread::abortGathering()). An abort
+// asked just as the gatherer finished its directory waited forever for the gatherer, which no longer answered it, and
+// froze the file dialog (Save As in the GUI test gui.project_file, on a loaded machine). The window is short: switch
+// between two directories many times; a watchdog fails the test when the switches make no progress for 30 s (it
+// checks every 30 s, so a hang fails 30 to 60 s after the last switch).
+TEST(FileSystemModelTest, SwitchingDirectoriesDoesNotHang) {
+    QTemporaryDir dirA, dirB;
+    ASSERT_TRUE(dirA.isValid() && dirB.isValid());
+    for (const QTemporaryDir * dir : {&dirA, &dirB}) {
+        for (int i = 0; i < 3; ++i) {
+            QFile file(QDir(dir->path()).filePath(QString::fromUtf8("f%1.txt").arg(i)));
+            ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+        }
+    }
+
+    const int kSwitches = 2000;
+    std::atomic<int> switches(0);
+    std::mutex mutex;
+    std::condition_variable cond;
+    bool done = false;
+    std::thread watchdog([&]() {
+        std::unique_lock<std::mutex> lock(mutex);
+        int last = -1;
+        while (!cond.wait_for(lock, std::chrono::seconds(30), [&]() { return done; })) {
+            const int now = switches.load();
+            if (now == last) {
+                // the main thread is stuck in abortGathering(): nothing else can report it
+                std::cerr << "FileSystemModelTest.SwitchingDirectoriesDoesNotHang: directory switch " << now
+                          << " did not return in 30 s (the file gatherer deadlocked)" << std::endl;
+                std::_Exit(1);
+            }
+            last = now;
+        }
+    });
+    {
+        MockSortableView sortableView;
+        auto model = std::make_shared<FileSystemModel>();
+        model->initialize(&sortableView);
+        for (int i = 0; i < kSwitches; ++i) {
+            EXPECT_TRUE(model->setRootPath((i % 2) ? dirB.path() : dirA.path()));
+            ++switches;
+        }
+    }  // the model quits its gatherer
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        done = true;
+    }
+    cond.notify_one();
+    watchdog.join();
 }
