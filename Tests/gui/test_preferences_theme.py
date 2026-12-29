@@ -11,6 +11,12 @@
 # - The labels of the links (the input names), made in the Dark theme, are dark in the Light theme.
 # - Choosing Dark again gives exactly the stylesheet and the look of the Dark theme back.
 # - Discard in the Preferences window gives back the theme and the colours of when it opened.
+# - Readability in the Light theme (#2316): the frame of a selected node, of a selected Dot and the links of a selected
+#   node show on the light node graph, with a contrast of at least 3:1 with its background (the WCAG minimum for
+#   graphics), also with a light selection colour of a custom theme, and the links differ from the links that are not
+#   selected (they were white, as in the Dark theme, where they stay white).
+import collections
+
 import NatronGuiTest
 from natrontest import *
 
@@ -174,3 +180,127 @@ check(all(abs(sunken.getValue(i) - saved[i]) < 1e-6 for i in range(3)),
       "Discard gave the Sunken colour %r, not %r" % ([sunken.getValue(i) for i in range(3)], saved))
 check(not sunken.getIsEnabled(0), "the Sunken colour is enabled with the Dark theme after Discard")
 check(qapp.styleSheet() == dark_sheet, "Discard didn't give the stylesheet of the Dark theme back")
+
+
+# Readability in the Light theme (#2316)
+def luminance(c):
+    """The relative luminance of a QColor (WCAG 2)."""
+    def lin(v):
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    return 0.2126 * lin(c.redF()) + 0.7152 * lin(c.greenF()) + 0.0722 * lin(c.blueF())
+
+
+def contrast(a, b):
+    """The contrast ratio of two QColors (WCAG 2), from 1 to 21."""
+    la, lb = luminance(a), luminance(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+
+def graph_image():
+    """An image of the project's node graph (its view widget, at the device pixel ratio), and that ratio."""
+    graphs = [w for w in all_widgets() if w.objectName() == "nodeGraph" and w.isVisible()]
+    check(len(graphs) == 1, "visible node graphs named nodeGraph: %d" % len(graphs))
+    wait_idle()
+    pixmap = graphs[0].grab()
+    return pixmap.toImage(), pixmap.devicePixelRatio()
+
+
+def link_color(image, ratio, background, point):
+    """The colour of the pixel around point (node graph coordinates) that differs most from the background: the
+    link."""
+    point = NatronGuiTest.getWidgetPosition("NodeGraph", point[0], point[1])[:2]  # in the view
+    best = None
+    for dx in range(-3, 4):
+        for dy in range(-3, 4):
+            x, y = int((point[0] + dx) * ratio), int((point[1] + dy) * ratio)
+            if 0 <= x < image.width() and 0 <= y < image.height():
+                c = QtGui.QColor(image.pixel(x, y))
+                if best is None or contrast(c, background) > contrast(best, background):
+                    best = c
+    check(best is not None, "the link point %r is out of the node graph" % (point,))
+    return best
+
+
+def band_color(image, ratio, points):
+    """The most common colour of the pixels at points (node graph coordinates): that of a frame drawn across them,
+    without the pixels of its outline or its antialiased edges."""
+    counts = collections.Counter()
+    for x, y in points:
+        point = NatronGuiTest.getWidgetPosition("NodeGraph", x, y)[:2]
+        px, py = int(point[0] * ratio), int(point[1] * ratio)
+        check(0 <= px < image.width() and 0 <= py < image.height(), "(%g, %g) is out of the node graph" % (x, y))
+        counts[image.pixel(px, py)] += 1
+    return QtGui.QColor(counts.most_common(1)[0][0])
+
+
+def frame_colors():
+    """The colours of the frames of the selected Group b and Dot d as drawn, composited on the node graph, and the
+    node graph's background. The frames are 5 units wide around the node (NATRON_STATE_INDICATOR_OFFSET), with an
+    outline: their middle is sampled, from 1.5 to 3.5 units outside the node, above the right part of b (away from its
+    input link and the left edge of the view) and left of d."""
+    image, ratio = graph_image()
+    background = QtGui.QColor(image.pixel(int(10 * ratio), int(10 * ratio)))
+    (bx, by), (bw, bh) = b.getPosition(), b.getSize()
+    (dx, dy), (dw, dh) = d.getPosition(), d.getSize()
+    offsets = [1.5 + 0.25 * i for i in range(9)]
+    return (band_color(image, ratio, [(bx + 0.85 * bw, by - o) for o in offsets]),
+            band_color(image, ratio, [(dx - o, dy + dh / 2.) for o in offsets]), background)
+
+
+def selection_colors():
+    """The colours of the selected link (the input of b, away from its label), of a link that is not selected (the
+    input of c), and of the node graph's background (a corner of the view)."""
+    image, ratio = graph_image()
+    background = QtGui.QColor(image.pixel(int(10 * ratio), int(10 * ratio)))
+    return (link_color(image, ratio, background, edge_point(b, 0, 0.25)),
+            link_color(image, ratio, background, edge_point(c, 0, 0.25)), background)
+
+
+# the links of a selected node (a Group with an input) are drawn as selected (those of a selected Dot are not); the
+# frames of the selected Group and Dot are checked too
+a = dot("ThemeA", 0, 300)
+b = app.createNode("fr.inria.built-in.Group")
+b.setPosition(0, 500)
+check(b.getMaxInputCount() >= 1, "a new Group has no input")
+c = dot("ThemeC", 300, 500)
+d = dot("ThemeD", 300, 300)
+check(b.connectInput(0, a), "cannot connect the Group to a Dot")
+c.connectInput(0, a)
+show_tab("nodeGraph")  # the Group's own graph opened in the pane
+app.clearSelection()
+app.selectNode(b, False)
+app.selectNode(d, False)
+NatronGuiTest.sendKey("NodeGraph", "F")  # frame all
+wait_idle()
+selected, unselected, background = selection_colors()
+check(selected.lightness() > 240, "a selected link is %s, not white, in the Dark theme" % selected.name())
+theme.setValue(LIGHT)
+wait_idle()
+selected, unselected, background = selection_colors()
+check(contrast(selected, background) >= 3.0, "in the Light theme, a selected link (%s) has a contrast of %.2f with the "
+      "node graph (%s)" % (selected.name(), contrast(selected, background), background.name()))
+check(contrast(selected, unselected) >= 1.5, "in the Light theme, a selected link (%s) looks like the others (%s)"
+      % (selected.name(), unselected.name()))
+node_frame, dot_frame, background = frame_colors()
+for what, color in (("Group", node_frame), ("Dot", dot_frame)):
+    check(contrast(color, background) >= 3.0, "in the Light theme, the frame of a selected %s (%s) has a contrast of "
+          "%.2f with the node graph (%s)" % (what, color.name(), contrast(color, background), background.name()))
+
+# a light selection colour in a custom theme (the Light theme's colours otherwise): the selected link still reaches 3:1
+custom_colors = {name: settings.getParam(name) for name in ("text", "base", "selection")}
+stored = {name: [param.getValue(i) for i in range(3)] for name, param in custom_colors.items()}
+theme.setValue(CUSTOM)
+custom_colors["text"].set(0.1, 0.1, 0.1, 1.)
+custom_colors["base"].set(0.85, 0.85, 0.85, 1.)
+custom_colors["selection"].set(1., 1., 0., 1.)  # yellow: darker(150) alone gives 1.8:1
+show_tab("nodeGraph")
+app.clearSelection()
+app.selectNode(b, False)
+wait_idle()
+selected, unselected, background = selection_colors()
+check(contrast(selected, background) >= 3.0, "with a yellow selection colour, a selected link (%s) has a contrast of "
+      "%.2f with the node graph (%s)" % (selected.name(), contrast(selected, background), background.name()))
+for name, param in custom_colors.items():
+    param.set(stored[name][0], stored[name][1], stored[name][2], 1.)
+theme.setValue(DARK)
+wait_idle()
