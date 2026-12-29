@@ -118,7 +118,12 @@ colors:
 The colors of the *Appearance* pages can be changed only with *Custom*.
 With the other themes they are disabled and keep their values, so that
 choosing *Custom* again gives them back. *Custom* starts from them: the
-default colors, those of Dark, until they are changed. A Python script
+default colors, those of Dark, until they are changed. The *Start from
+Dark* and *Start from Light* buttons, next to *Theme*, copy the colors of
+that theme to the *Appearance* pages and select *Custom*, to make a theme
+from one of the shipped ones; with *Custom* already selected, they replace
+its colors (*Discard* gives the earlier colors back until the preferences
+are saved). A Python script
 that sets one of them while the theme is Dark, Light or System selects
 *Custom*, with the other colors as they were stored. The preferences of
 Natron 2.5 open with Dark, or with Custom if their colors are not the
