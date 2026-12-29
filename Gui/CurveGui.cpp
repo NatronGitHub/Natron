@@ -465,7 +465,6 @@ CurveGui::drawCurve(int curveIndex,
                     double yRightWidgetCoord = _curveWidget->toWidgetCoordinates(0, isSelected->rightTan.second).y();
                     yRightWidgetCoord += (m.height() + 4);
 
-                    glColor4f(1., 1., 1., 1.);
                     glCheckFramebufferError();
                     _curveWidget->renderText( isSelected->leftTan.first, _curveWidget->toZoomCoordinates(0, yLeftWidgetCoord).y(),
                                               leftDerivStr, keyText, _curveWidget->getFont() );
@@ -479,10 +478,16 @@ CurveGui::drawCurve(int curveIndex,
                     coordStr = coordStr.arg(x).arg(y);
                     double yWidgetCoord = _curveWidget->toWidgetCoordinates( 0, key.getValue() ).y();
                     yWidgetCoord += (m.height() + 4);
-                    glColor4f(1., 1., 1., 1.);
                     glCheckFramebufferError();
                     _curveWidget->renderText( x, _curveWidget->toZoomCoordinates(0, yWidgetCoord).y(),
                                               coordStr, keyText, _curveWidget->getFont() );
+                }
+                // the derivative handles: the colour of the selected key for a single key (white, black in a light theme),
+                // that of the derivative lines for several
+                if (singleKey) {
+                    glColor4f(selectedKey, selectedKey, selectedKey, 1.f);
+                } else {
+                    glColor4f(1., 0.35, 0.35, 1.);
                 }
                 glPointSize(7.f * screenPixelRatio);
                 glBegin(GL_POINTS);
