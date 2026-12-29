@@ -2218,10 +2218,16 @@ public:
                                    ViewIdx view,
                                    RoIMap* inputsRoi);
 
+    // Adds roi to the RoI of effect in rois: the union with the RoI that effect already has (two inputs read it). A
+    // null roi is stored if effect has no RoI yet (it needs nothing, where no RoI means its whole region of definition)
+    // and adds nothing to one it has.
+    static void mergeRoI(RoIMap* rois, const EffectInstancePtr& effect, const RectD& roi);
+
     // Maps the RoIs of the inputs that hold a folded transform by the inverse of its matrix, onto the source of
     // the fold. When the receiver repeats the source's edges (InputMatrix::repeatsEdges), a mapped RoI that misses
     // the source's RoD (at time, view) on an axis is clamped to the source's edge there instead (#2564). A source
-    // that already has a RoI (another input reads it directly) gets the union. Called by the request pass
+    // that already has a RoI (another input reads it directly) gets the union (mergeRoI()). The folded input keeps its
+    // own RoI when another input of self that isn't folded (a mask) reads it directly. Called by the request pass
     // (getInputsRoIsFunctor()) and by a render without one (renderInputImagesForRoI()).
     static void transformInputRois(const EffectInstance* self,
                                    const InputMatrixMapPtr& inputTransforms,

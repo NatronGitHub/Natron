@@ -2219,6 +2219,23 @@ EffectInstance::clampOwnTransformInputRoI(int ownInput,
 }
 
 void
+EffectInstance::mergeRoI(RoIMap* rois,
+                         const EffectInstancePtr& effect,
+                         const RectD& roi)
+{
+    std::pair<RoIMap::iterator, bool> inserted = rois->insert( std::make_pair(effect, roi) );
+
+    if ( !inserted.second && !roi.isNull() ) {
+        RectD& existing = inserted.first->second;
+        if ( existing.isNull() ) {
+            existing = roi;
+        } else {
+            existing.merge(roi);
+        }
+    }
+}
+
+void
 EffectInstance::transformInputRois(const EffectInstance* self,
                                    const InputMatrixMapPtr & inputTransforms,
                                    double par,
@@ -2268,18 +2285,18 @@ EffectInstance::transformInputRois(const EffectInstance* self,
             clampRoIToSourceEdges(source, time, scale, view, &transformedRenderWindow);
         }
 
-        //Replace the original RoI by the transformed RoI
-        inputsRoi->erase(foundRoI);
-        // the source may already have a RoI (another input of this effect is the same node, e.g. a mask): merge
-        std::pair<RoIMap::iterator, bool> inserted = inputsRoi->insert( std::make_pair(source, transformedRenderWindow) );
-        if ( !inserted.second && !transformedRenderWindow.isNull() ) {
-            RectD& existing = inserted.first->second;
-            if ( existing.isNull() ) {
-                existing = transformedRenderWindow;
-            } else {
-                existing.merge(transformedRenderWindow);
-            }
+        // Replace the original RoI by the transformed RoI, unless an input that isn't folded (e.g. a mask) reads the
+        // folded node directly: that input still needs the node's own image
+        bool readDirectly = false;
+        for (int i = 0; i < self->getNInputs() && !readDirectly; ++i) {
+            readDirectly = ( inputTransforms->find(i) == inputTransforms->end() ) &&
+                           (self->getInput(i) == effectInTransformInput);
         }
+        if (!readDirectly) {
+            inputsRoi->erase(foundRoI);
+        }
+        // the source may already have a RoI (another input of this effect is the same node, e.g. a mask): merge
+        mergeRoI(inputsRoi, source, transformedRenderWindow);
         reroutesMap->insert( std::make_pair(it->first, it->second.newInputEffect) );
     }
 }

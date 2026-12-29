@@ -93,6 +93,7 @@
 #define kNatronTestPluginTransformEdges "net.natron.test.TransformEdges"
 #define kNatronTestPluginTransformEdgesApplies "net.natron.test.TransformEdgesApplies"
 #define kNatronTestPluginTransformEdgesFullSize "net.natron.test.TransformEdgesFullSize"
+#define kNatronTestPluginTransformEdgesTiles "net.natron.test.TransformEdgesTiles"
 #define kNatronTestPluginEdgeCopy "net.natron.test.EdgeCopy"
 #define kNatronTestPluginThreadedFetch "net.natron.test.ThreadedFetch"
 #define kNatronTestPluginChoiceRestore "net.natron.test.ChoiceRestore"
@@ -388,15 +389,15 @@ regionOfDefinition(const NATRON_NAMESPACE::NodePtr& node,
     return (stat == eStatusFailed) ? RectD() : rod;
 }
 
-// Render the output of node at time, view viewIndex (0 by default) and scale 1, as an interactive render
-// (like the preview render of Node::makePreviewImage()). allowGPURendering is passed to renderRoI().
-// abortInfo, if not null, is the abort info of the render, which a test may abort; otherwise the render
-// can't be aborted. window, if not null, is the region to render (pixels), instead of the whole region of
-// definition. requestPass false renders without a request pass, as an analysis render (like the tracker's,
-// TrackerFrameAccessor), where each effect computes its inputs' regions of interest as it renders. isFrameRender true
-// renders as a render thread's frame (ParallelRenderArgsSetter): its OpenGL actions may wait for a context.
-// mipmapLevel, if not 0, renders at the scale 1/2^mipmapLevel instead (window is then in the pixels of that scale). Returns
-// the rendered image, or a null image if the render failed.
+// Render the output of node at time, view viewIndex (0 by default) and scale 1, as an interactive render (like the
+// preview render of Node::makePreviewImage()). allowGPURendering is passed to renderRoI(). abortInfo, if not null, is
+// the abort info of the render, which a test may abort; otherwise the render can't be aborted. window, if not null, is
+// the region to render (pixels), instead of the whole region of definition, which the request pass then covers too (as
+// the viewer's covers its region of interest). requestPass false renders without a request pass, as an analysis render
+// (like the tracker's, TrackerFrameAccessor), where each effect computes its inputs' regions of interest as it renders.
+// isFrameRender true renders as a render thread's frame (ParallelRenderArgsSetter): its OpenGL actions may wait for a
+// context. mipmapLevel, if not 0, renders at the scale 1/2^mipmapLevel instead (window is then in the pixels of that
+// scale). Returns the rendered image, or a null image if the render failed.
 inline NATRON_NAMESPACE::ImagePtr
 renderFrame(const NATRON_NAMESPACE::NodePtr& node,
             double time,
@@ -439,7 +440,9 @@ renderFrame(const NATRON_NAMESPACE::NodePtr& node,
                                               isFrameRender );
     if (requestPass) {
         FrameRequestMap request;
-        stat = EffectInstance::computeRequestPass(time, view, mipmapLevel, rod, node, request);
+        // the request pass covers the render window, as the viewer's (ViewerInstance::renderViewer_internal())
+        const RectD requestRoI = window ? window->toCanonical( mipmapLevel, effect->getAspectRatio(-1), rod ) : rod;
+        stat = EffectInstance::computeRequestPass(time, view, mipmapLevel, requestRoI, node, request);
         if (stat == eStatusFailed) {
             return ImagePtr();
         }
