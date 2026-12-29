@@ -90,6 +90,12 @@ pickReadable(std::initializer_list<QColor> candidates,
         }
     }
 
+    return blackOrWhiteOn(background);
+}
+
+QColor
+blackOrWhiteOn(const QColor& background)
+{
     const QColor black(Qt::black), white(Qt::white);
 
     return ( contrastRatio(black, background) >= contrastRatio(white, background) ) ? black : white;
