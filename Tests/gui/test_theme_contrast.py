@@ -14,6 +14,7 @@
 # - The status of a finished render in the Progress panel.
 # - The names of the nodes on their colours.
 # - The rows of the Dope Sheet on the colours of their nodes.
+# - The actions of the Shortcut Editor of the Preferences.
 import os
 import tempfile
 
@@ -292,6 +293,16 @@ for name, value in THEMES:
     set_theme(value)
     rows = [s for s in nc.samples([main]) if "HierarchyView" in s.where]
     expect_readable(rows, "%s, the rows of the Dope Sheet" % name)
+
+
+# the actions of the Shortcut Editor of the Preferences
+for name, value in THEMES:
+    set_theme(value)
+    pref = open_preferences()
+    show_preferences_page("Shortcut Editor")
+    expect_readable([s for s in nc.samples([pref]) if "QTreeWidget" in s.where], "%s, the Shortcut Editor" % name)
+    preferences_button("Discard").click()
+    wait_idle()
 
 set_theme(DARK)
 check(not errors, "%d elements are not readable:\n%s" % (len(errors), "\n".join(errors)))
