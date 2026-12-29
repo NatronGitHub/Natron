@@ -1,0 +1,150 @@
+# Readability of the GUI in the Dark and Light themes (#2316, https://github.com/NatronGitHub/Natron/issues/2316): the
+# text of the widgets has a contrast of at least 4.5:1 with what is drawn under it, 3:1 for large text (WCAG 2.x),
+# measured on the rendered pixels (natroncontrast.py). Disabled and read-only controls are exempt, as in WCAG.
+# - The application palette follows the theme (what draws from the palette and not from the stylesheet: the links of
+#   rich text, widgets that no rule styles, the selection of a Python panel).
+import os
+import tempfile
+
+import NatronEngine
+import NatronGuiTest
+from natrontest import *
+import natroncontrast as nc
+
+QtCore, QtGui, QtWidgets = qt_modules()
+qapp = QtWidgets.QApplication.instance()
+settings = natron.getSettings()
+theme = settings.getParam("appearanceTheme")
+DARK, LIGHT, CUSTOM = 0, 1, 3
+THEMES = (("Dark", DARK), ("Light", LIGHT))
+errors = []
+
+
+def expect(cond, msg):
+    """Record a failure, so that every element below its contrast is reported in one run."""
+    if not cond:
+        errors.append(msg)
+        print("FAIL: " + msg)
+
+
+def expect_readable(samples, what):
+    """Every sample (natroncontrast.Sample) that is judged is readable; with NATRON_CONTRAST_VERBOSE set, print them."""
+    print("%s: %d texts measured, %d not readable" % (what, len(samples), len(nc.failures(samples))))
+    if os.environ.get("NATRON_CONTRAST_VERBOSE"):
+        for s in samples:
+            print("  %s %r %s on %s: %.2f" % (s.kind, s.text, s.fg, s.bg, s.ratio))
+    expect(samples, "%s: nothing measured" % what)
+    for s in nc.failures(samples):
+        expect(False, "%s: %s %r (%s) is %s on %s, a contrast of %.2f < %.1f" % (what, s.kind, s.text, s.where, s.fg,
+                                                                                 s.bg, s.ratio, s.required))
+
+
+# the colours of the Light theme that the checks use (kLightThemeColors in Engine/Settings.cpp; the colour settings keep
+# the Custom colours, and Dark is their default values)
+LIGHT_COLORS = {"base": (0.85, 0.85, 0.85), "raised": (0.93, 0.93, 0.93), "selection": (0.85, 0.42, 0.)}
+
+
+def setting_color(name):
+    """The colour name (e.g. "base") of the current theme, as an 8-bit QColor."""
+    p = settings.getParam(name)
+    if theme.getValue() == LIGHT:
+        rgbf = LIGHT_COLORS[name]
+    elif theme.getValue() == DARK:
+        rgbf = [p.getDefaultValue(i) for i in range(3)]
+    else:
+        rgbf = [p.getValue(i) for i in range(3)]
+    c = QtGui.QColor()
+    c.setRgbF(*[min(max(v, 0.), 1.) for v in rgbf])
+    return c
+
+
+def main_window():
+    return [w for w in top_level_widgets() if w.isVisible() and w.metaObject().className() == "Natron::Gui"][0]
+
+
+def set_theme(value):
+    theme.setValue(value)
+    wait_idle()
+
+
+def rgb(c):
+    return (c.red(), c.green(), c.blue())
+
+
+def same(c, d):
+    """Whether two QColors are the same 8-bit colour, within the rounding of a setting (0 ... 1) to 8 bits."""
+    return all(abs(x - y) <= 1 for x, y in zip(rgb(c), rgb(d)))
+
+
+# a group with a parameter of each kind, in each state (none at its default value: its text, in the Unmodified Text
+# colour, has a contrast of 3.3:1 in the Dark theme, a default of the settings to decide)
+grp = app.createNode("fr.inria.built-in.Group")
+grp.setLabel("Params")
+p_anim = grp.createDoubleParam("tInterp", "Interpolated")
+p_anim.setValueAtTime(1., 5)  # frame 1 is not a keyframe: the interpolated colour
+p_anim.setValueAtTime(5., 20)
+p_key = grp.createDoubleParam("tKey", "Keyframe")
+p_key.setValueAtTime(2., 1)
+p_expr = grp.createIntParam("tExpr", "Expression")
+p_expr.setExpression("frame", False, 0)
+p_mod = grp.createDoubleParam("tModified", "Modified")
+p_mod.setValue(3.5)
+p_choice = grp.createChoiceParam("tChoiceKey", "Choice keyframe")
+p_choice.setOptions([("first", ""), ("second", "")])
+p_choice.setValueAtTime(1, 1)
+p_choice_interp = grp.createChoiceParam("tChoiceInterp", "Choice interpolated")
+p_choice_interp.setOptions([("first", ""), ("second", "")])
+p_choice_interp.setValueAtTime(1, 1)
+p_choice_interp.setValueAtTime(0, 20)
+p_str = grp.createStringParam("tStrKey", "String keyframe")
+p_str.setValueAtTime("on a key", 1)
+p_text = grp.createStringParam("tText", "Text")
+p_text.setType(NatronEngine.StringParam.TypeEnum.eStringTypeMultiLine)
+p_text.setValue("some text")
+p_text.setValueAtTime("on a key", 1)
+grp.refreshUserParamsGUI()
+grp.setPosition(0, 0)
+dark = app.createNode("fr.inria.built-in.Group")  # a node of a dark colour (the default colour of Merge)
+dark.setLabel("Dark")
+dark.setColor(0.3, 0.37, 0.78)
+dark.setPosition(300, 0)
+open_settings_panel(grp)
+click_page(grp, "User")
+wait_idle()
+main = main_window()
+
+
+# the application palette: the colours of the theme, and what draws from it (an unstyled dialog of a Python script, with a
+# link, a selected item)
+for name, value in THEMES:
+    set_theme(value)
+    pal = qapp.palette()
+    expect(same(pal.color(QtGui.QPalette.Window), setting_color("base")),
+           "%s: the palette's Window is %s, not the Base colour %s" % (name, pal.color(QtGui.QPalette.Window).name(),
+                                                                       setting_color("base").name()))
+    expect(same(pal.color(QtGui.QPalette.Highlight), setting_color("selection")),
+           "%s: the palette's Highlight is %s, not the Selection colour" % (name, pal.color(QtGui.QPalette.Highlight).name()))
+    expect(rgb(pal.color(QtGui.QPalette.HighlightedText)) == (0, 0, 0),
+           "%s: the palette's HighlightedText is %s, not black" % (name, pal.color(QtGui.QPalette.HighlightedText).name()))
+    tip_bg = QtGui.QColor(QtCore.Qt.white if value == LIGHT else QtCore.Qt.black)
+    expect(rgb(pal.color(QtGui.QPalette.ToolTipBase)) == rgb(tip_bg),
+           "%s: the palette's ToolTipBase is %s" % (name, pal.color(QtGui.QPalette.ToolTipBase).name()))
+    expect(nc.contrast(rgb(pal.color(QtGui.QPalette.Disabled, QtGui.QPalette.Text)), rgb(pal.color(QtGui.QPalette.Text))) > 1.5,
+           "%s: the palette's disabled text is the text colour" % name)
+    dlg = QtWidgets.QDialog(main)
+    dlg.setWindowTitle("palette")
+    lay = QtWidgets.QVBoxLayout(dlg)
+    link = QtWidgets.QLabel('<a href="https://natrongithub.github.io/">a link to the web site</a>')
+    lay.addWidget(link)
+    lst = QtWidgets.QListWidget()
+    lst.addItems(["the first item", "the selected item"])
+    lst.setCurrentRow(1)
+    lay.addWidget(lst)
+    dlg.show()
+    wait_idle()
+    expect_readable(nc.samples([dlg]), "%s, a Python dialog" % name)
+    dlg.close()
+    delete_object(dlg)
+
+set_theme(DARK)
+check(not errors, "%d elements are not readable:\n%s" % (len(errors), "\n".join(errors)))
