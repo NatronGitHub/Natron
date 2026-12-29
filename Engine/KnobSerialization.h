@@ -1350,6 +1350,19 @@ public:
     static KnobIPtr createKnob(const std::string & typeName, int dimension);
     const TypeExtraData* getExtraData() const { return _extraData; }
 
+    /// The option ID of the value of a menu, which its load looks for first (Node::loadKnob()): e.g. for a value
+    /// converted from a parameter of another type (Engine/NodeUpgrade.cpp)
+    void setChoiceOptionID(const std::string& optionID)
+    {
+        ChoiceExtraData* data = dynamic_cast<ChoiceExtraData*>(_extraData);
+        if (data) {
+            data->_choiceString = optionID;
+            if ( !data->_dimensionChoiceStrings.empty() ) {
+                data->_dimensionChoiceStrings[0] = optionID;
+            }
+        }
+    }
+
     bool isPersistent() const
     {
         return _isPersistent;

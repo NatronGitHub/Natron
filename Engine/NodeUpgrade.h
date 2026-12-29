@@ -41,10 +41,11 @@
 // (Project::getNodesWithNewerMajors()). Upgrading such a node replaces it with a node of the latest major, as if the
 // project had been saved with that version: the new node gets the script name, label, position, colour, inputs and
 // outputs of the old one, the values, animation, expressions and links of the parameters that both versions have
-// (with the same type and dimensions) and that the old node didn't have at their defaults, and its user parameters.
+// (with the same dimensions, and the same type or one that their values convert to, see
+// NodeUpgradeResult::paramsConverted) and that the old node didn't have at their defaults, and its user parameters.
 // A parameter that the old node had at a default that the new version changed gets the old default, so that the new
-// node renders as the old one did; the other parameters get the defaults of the new version. The links and expressions of other nodes that read the
-// old node's parameters read the new node's. The old node is then destroyed. Nothing is recorded for undo, and a node
+// node renders as the old one did; the other parameters get the defaults of the new version. The links and
+// expressions of other nodes that read the old node's parameters read the new node's. The old node is then destroyed. Nothing is recorded for undo, and a node
 // is not upgraded while an undo group is open.
 // A PyPlug node (#2994) is made by the installed script of the new version, with the nodes inside it of that version,
 // and gets the values, expressions and links of the user parameters of the old one; the new version's
@@ -64,9 +65,15 @@ struct NodeUpgradeResult
     int newMajor = -1; // the latest installed major (activated and not deprecated, AppManager::getPluginMajorVersions())
     bool upgraded = false;
     QString reason; // why the node wasn't upgraded (empty if it was, or if it already has the latest major)
-    // The parameters of the old version that the new one lacks or declares with another type or other dimensions,
-    // with why ("not in version 2", ...); the new node has their defaults
+    // The parameters of the old version that the new one lacks or declares with other dimensions, or with another
+    // type that their values can't be converted to, with why ("not in version 2", ...); the new node has their
+    // defaults
     std::vector<std::string> paramsNotCarriedOver;
+    // The parameters that the new version declares with another type, whose values, animation, expressions and links
+    // were converted, with both types ("size (Int in version 1, Double in version 2)", ", rounded" when a value was
+    // rounded to an integer): integers and doubles of the same dimensions, and a checkbox and a menu of two options
+    // (off is the first option)
+    std::vector<std::string> paramsConverted;
     // The parameters of the new version that the old one lacks: the new node has their defaults
     std::vector<std::string> newParams;
     // The parameters that the old node had at their defaults, whose defaults differ between the two versions, with

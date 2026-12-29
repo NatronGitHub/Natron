@@ -20,10 +20,11 @@
 // net.natron.test.Majors versions 1 and 2, filters in the general context that fill their output with 0. A node keeps
 // the major it was created with when its project loads, as Transform 1 or CornerPin 1 of openfx-misc do, the GUI lists
 // the nodes of an older major than the latest one, and a node can be upgraded to the latest one. The two majors
-// differ as two majors of a plug-in may: each has a parameter that the other lacks, a parameter changes its type,
-// another its dimensions, another its default, another its default past its sixth digit, a menu its default option,
-// another menu loses its default option, a third has no options in major 2 (as a menu that the plug-in fills from its
-// inputs), and the inputs after Source differ (Extra and Spare in major 1, Other in major 2).
+// differ as two majors of a plug-in may: each has a parameter that the other lacks, parameters change their types (an
+// integer becomes a double, a double an integer, a checkbox a menu, a string a double), another its dimensions,
+// another its default, another its default past its sixth digit, a menu its default option, another menu loses its
+// default option, a third has no options in major 2 (as a menu that the plug-in fills from its inputs), and the inputs
+// after Source differ (Extra and Spare in major 1, Other in major 2).
 // net.natron.test.MajorsNotOffered: the same majors, but its major 2 renders only with the GPU API that Natron doesn't
 // build on this OS (CUDA on macOS, Metal on the others), so that Natron never offers it (Plugin::isOffered()).
 
@@ -136,6 +137,11 @@ majorsMain(const char* action,
             // a menu that major 2 fills from its inputs, as Shuffle fills its layer menus: "b" of "a", "b" in major 1,
             // no options in major 2
             { "menuFilledLater", kOfxParamTypeChoice, true, true },
+            // types whose values convert: a double in major 1, an integer in major 2; a checkbox in major 1, a menu of
+            // two options ("off", "on") in major 2. And a string in major 1, a double in major 2, which don't.
+            { "doubleToInt", (Major == 1) ? kOfxParamTypeDouble : kOfxParamTypeInteger, true, true },
+            { "checkboxToMenu", (Major == 1) ? kOfxParamTypeBoolean : kOfxParamTypeChoice, true, true },
+            { "stringToDouble", (Major == 1) ? kOfxParamTypeString : kOfxParamTypeDouble, true, true },
         };
         for (const auto& def : defs) {
             if ( !( (Major == 1) ? def.inMajor1 : def.inMajor2 ) ) {
@@ -149,6 +155,9 @@ majorsMain(const char* action,
                 gPropSuite->propSetDouble(props, kOfxParamPropDefault, 0, Major);
             } else if (std::strcmp(def.name, "slightlyChangedDefault") == 0) {
                 gPropSuite->propSetDouble(props, kOfxParamPropDefault, 0, (Major == 1) ? 0.5 : 0.5000000001);
+            } else if ( (std::strcmp(def.name, "checkboxToMenu") == 0) && (Major == 2) ) {
+                gPropSuite->propSetString(props, kOfxParamPropChoiceOption, 0, "off");
+                gPropSuite->propSetString(props, kOfxParamPropChoiceOption, 1, "on");
             } else if (std::strcmp(def.name, "menuChangedDefault") == 0) {
                 gPropSuite->propSetString(props, kOfxParamPropChoiceOption, 0, "a");
                 gPropSuite->propSetString(props, kOfxParamPropChoiceOption, 1, "b");

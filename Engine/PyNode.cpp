@@ -1165,6 +1165,12 @@ NodeUpgradeReport::getParamsNotCarriedOver() const
 }
 
 std::list<QString>
+NodeUpgradeReport::getParamsConverted() const
+{
+    return toQStrings(_result.paramsConverted);
+}
+
+std::list<QString>
 NodeUpgradeReport::getNewParams() const
 {
     return toQStrings(_result.newParams);

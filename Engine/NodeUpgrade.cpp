@@ -24,6 +24,9 @@
 
 #include "NodeUpgrade.h"
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -418,7 +421,8 @@ relinkDependents(const std::vector<Dependent>& dependents,
             std::string error;
             if ( !listener->isExpressionValid(dependent.dimension, &error) ) {
                 const QString why = knob ? tr("its expression is invalid: %1").arg( firstLine(error) )
-                                    : tr("its expression reads %1, which version %2 doesn't have").arg( toQString(dependent.path) ).arg(report->newMajor);
+                                    : tr("its expression reads %1, which version %2 doesn't have").arg( toQString( newNode.getFullyQualifiedName() + '.' + dependent.path ) )
+                                    .arg(report->newMajor);
                 report->linksNotRestored.push_back( knobForUser(*listener) + ": " + why.toStdString() );
             }
             continue;
@@ -434,7 +438,7 @@ relinkDependents(const std::vector<Dependent>& dependents,
         if (!linked) {
             report->linksNotRestored.push_back( knobForUser(*listener) + ": " +
                                                 ( knob ? tr("its link to %1 doesn't match it in version %2") : tr("its link to %1, which version %2 doesn't have") )
-                                                .arg( toQString(dependent.path) ).arg(report->newMajor).toStdString() );
+                                                .arg( toQString( newNode.getFullyQualifiedName() + '.' + dependent.path ) ).arg(report->newMajor).toStdString() );
         }
     }
 }
@@ -478,15 +482,18 @@ ownLinksOf(const Node& node)
 }
 
 // The links and expressions of links (those of the old node) that newNode doesn't have, or has invalid, in report:
-// those of the parameters that both versions declare alike (the others are not carried over, and reported so)
+// those of the parameters that both versions declare alike, or whose values were converted to another type
+// (converted, by name: their links to a number of another type are restored, a number reading a number); the others
+// are not carried over, and reported so
 void
 checkOwnLinks(const std::vector<OwnLink>& links,
               const Node& newNode,
+              const std::set<std::string>& converted,
               NodeUpgradeResult* report)
 {
     for (const OwnLink& link : links) {
         const KnobIPtr knob = findLinkableKnob(newNode, link.path);
-        if ( !knob || (knob->typeName() != link.typeName) || (knob->getDimension() != link.dimensions) ) {
+        if ( !knob || ( (knob->typeName() != link.typeName) && !converted.count(link.path) ) || (knob->getDimension() != link.dimensions) ) {
             continue;
         }
         QString why;
@@ -597,16 +604,192 @@ private:
     NodePtr _node;
 };
 
+// What a parameter holds, for the conversions of values between types (convertedKnob())
+enum class ValueKind
+{
+    eNone, eNumber, eBool, eMenu
+};
+
+ValueKind
+valueKindOf(const KnobI& knob)
+{
+    if ( dynamic_cast<const KnobParametric * >(&knob) || dynamic_cast<const KnobButton * >(&knob) ||
+         dynamic_cast<const KnobSeparator * >(&knob) || dynamic_cast<const KnobGroup * >(&knob) || dynamic_cast<const KnobPage * >(&knob) ) {
+        return ValueKind::eNone;
+    }
+    if ( dynamic_cast<const KnobChoice * >(&knob) ) {
+        return ValueKind::eMenu;
+    }
+    if ( dynamic_cast<const Knob<bool>*>(&knob) ) {
+        return ValueKind::eBool;
+    }
+    if ( dynamic_cast<const Knob<int>*>(&knob) || dynamic_cast<const Knob<double>*>(&knob) ) {
+        return ValueKind::eNumber;
+    }
+
+    return ValueKind::eNone;
+}
+
+// The value (default) of dimension d of knob, of a ValueKind other than eNone, as a number: a checkbox is 0 or 1, a
+// menu the index of its option
+double
+numberOf(KnobI& knob,
+         int d,
+         bool isDefault)
+{
+    if ( Knob<double>* isDouble = dynamic_cast<Knob<double>*>(&knob) ) {
+        return isDefault ? isDouble->getDefaultValue(d) : isDouble->getValue(d);
+    }
+    if ( Knob<int>* isInt = dynamic_cast<Knob<int>*>(&knob) ) {
+        return isDefault ? isInt->getDefaultValue(d) : isInt->getValue(d);
+    }
+    if ( Knob<bool>* isBool = dynamic_cast<Knob<bool>*>(&knob) ) {
+        return ( isDefault ? isBool->getDefaultValue(d) : isBool->getValue(d) ) ? 1. : 0.;
+    }
+
+    return 0.;
+}
+
+// Whether value, of a knob converted to kind to, whose values are integers if isInteger, converts: a NaN or an infinity
+// has no integer (its static_cast<int> would be undefined). The values read from a knob are clamped to its range
+// (Knob::clampToMinMax() makes a NaN its maximum) and its keyframes are finite (Curve rejects the others): a guard
+bool
+converts(double value,
+         ValueKind to,
+         bool isInteger)
+{
+    return ( (to != ValueKind::eMenu) && !isInteger ) || std::isfinite(value);
+}
+
+// value converted for a knob of kind to, whose values are integers if isInteger: rounded (*rounded set) for an integer,
+// a menu of two options from a checkbox (off is the first option) and a checkbox from such a menu. A value that doesn't
+// convert (converts()) is returned as it is.
+double
+convertedNumber(double value,
+                ValueKind to,
+                bool isInteger,
+                bool* rounded)
+{
+    if (to == ValueKind::eBool) {
+        return (value != 0.) ? 1. : 0.;
+    }
+    if ( !converts(value, to, isInteger) ) {
+        return value;
+    }
+    if ( (to == ValueKind::eMenu) || isInteger ) {
+        const double integer = std::round( std::max( std::min( value, static_cast<double>( std::numeric_limits<int>::max() ) ),
+                                                     static_cast<double>( std::numeric_limits<int>::min() ) ) );
+        if (integer != value) {
+            *rounded = true;
+        }
+
+        return integer;
+    }
+
+    return value;
+}
+
+// The serialization of newKnob, a knob of a node of the new version that has another type than oldKnob, of the old
+// node, with the values and animation of oldKnob converted to its type, and its expressions and links, which are
+// restored by their text and by the names of the knobs that they read (NodeUpgradeResult::paramsConverted); null if
+// they can't be converted, with why. *rounded: a value was rounded to an integer.
+KnobSerializationPtr
+convertedKnob(const KnobIPtr& oldKnob,
+              const KnobIPtr& newKnob,
+              QString* why,
+              bool* rounded)
+{
+    *rounded = false;
+    const ValueKind from = valueKindOf(*oldKnob);
+    const ValueKind to = valueKindOf(*newKnob);
+    const KnobChoice* oldMenu = dynamic_cast<const KnobChoice*>( oldKnob.get() );
+    const KnobChoice* newMenu = dynamic_cast<const KnobChoice*>( newKnob.get() );
+    const bool numbers = (from == ValueKind::eNumber) && (to == ValueKind::eNumber);
+    // (a menu of two options is a checkbox, its first option off)
+    const bool checkboxAndMenu = ( (from == ValueKind::eBool) && newMenu && (newMenu->getNumEntries() == 2) ) ||
+                                 ( oldMenu && (oldMenu->getNumEntries() == 2) && (to == ValueKind::eBool) );
+    if (!numbers && !checkboxAndMenu) {
+        *why = tr("its values can't be converted");
+
+        return KnobSerializationPtr();
+    }
+    for (int d = 0; d < oldKnob->getDimension(); ++d) {
+        if ( !numbers && oldKnob->isAnimated(d) ) {
+            *why = tr("its animation can't be converted");
+
+            return KnobSerializationPtr();
+        }
+    }
+    const KnobSerializationPtr converted = makeDetachedKnobSerialization(newKnob);
+    const KnobIPtr target = converted ? converted->getKnob() : KnobIPtr();
+    if (!target) {
+        *why = tr("its values can't be converted");
+
+        return KnobSerializationPtr();
+    }
+    const bool isInteger = dynamic_cast<const Knob<int>*>( target.get() ) != nullptr;
+    for (int d = 0; d < oldKnob->getDimension(); ++d) {
+        if ( oldKnob->isAnimated(d) ) {
+            const CurvePtr fromCurve = oldKnob->getCurve(ViewIdx(0), d);
+            const CurvePtr toCurve = target->getCurve(ViewIdx(0), d);
+            if (!fromCurve || !toCurve) {
+                *why = tr("its animation can't be converted");
+
+                return KnobSerializationPtr();
+            }
+            const KeyFrameSet keyframes = fromCurve->getKeyFrames_mt_safe();
+            for (const KeyFrame& key : keyframes) {
+                if ( !converts(key.getValue(), to, isInteger) ) {
+                    *why = tr("a value is not a finite number");
+
+                    return KnobSerializationPtr();
+                }
+            }
+            toCurve->clearKeyFrames();
+            for (const KeyFrame& key : keyframes) {
+                ignore_result( toCurve->addKeyFrame( KeyFrame( key.getTime(), convertedNumber(key.getValue(), to, isInteger, rounded),
+                                                               key.getLeftDerivative(), key.getRightDerivative(), key.getInterpolation() ) ) );
+            }
+            continue;
+        }
+        const double oldValue = numberOf(*oldKnob, d, false);
+        if ( !converts(oldValue, to, isInteger) ) {
+            *why = tr("a value is not a finite number");
+
+            return KnobSerializationPtr();
+        }
+        const double value = convertedNumber(oldValue, to, isInteger, rounded);
+        if ( KnobChoice * menu = dynamic_cast<KnobChoice * >( target.get() ) ) {
+            menu->setValue(static_cast<int>(value), ViewSpec::all(), d);
+            const std::vector<ChoiceOption> options = newMenu->getEntries_mt_safe();
+            if ( (d == 0) && (value >= 0.) && ( static_cast<std::size_t>(value) < options.size() ) ) {
+                converted->setChoiceOptionID(options[static_cast<std::size_t>(value)].id);
+            }
+        } else if ( Knob<double>* isDouble = dynamic_cast<Knob<double>*>( target.get() ) ) {
+            isDouble->setValue(value, ViewSpec::all(), d);
+        } else if ( Knob<int>* isInt = dynamic_cast<Knob<int>*>( target.get() ) ) {
+            isInt->setValue(static_cast<int>(value), ViewSpec::all(), d);
+        } else if ( Knob<bool>* isBool = dynamic_cast<Knob<bool>*>( target.get() ) ) {
+            isBool->setValue(value != 0., ViewSpec::all(), d);
+        }
+    }
+    converted->setLinksAndExpressionsFrom(oldKnob);
+
+    return converted;
+} // convertedKnob
+
 // Compares the parameters of the old node with those of a node of the new version (probe): fills the lists of report,
 // removes from serialization (that of the old node) the parameters that the new version declares with another type
 // or other dimensions, adds to it those that the old node had at a default that the new version changed (from
 // withDefaults, the serialization of the old node with its knobs at their defaults), so that the new node gets the
-// old node's values, and returns the knobs of probe, by name, whose defaults the new node keeps
+// old node's values, replaces those whose values are converted to another type (convertedNames), and returns the
+// knobs of probe, by name, whose defaults the new node keeps
 std::map<std::string, KnobIPtr>
 compareParams(const Node& oldNode,
               const Node& probe,
               const NodeSerialization& withDefaults,
               NodeSerialization* serialization,
+              std::set<std::string>* convertedNames,
               NodeUpgradeResult* report)
 {
     std::map<std::string, KnobIPtr> newKnobs;
@@ -627,13 +810,50 @@ compareParams(const Node& oldNode,
                 // a parameter that Natron made for the old version, such as the channels of an input it lacks
                 serialization->removeKnobValues( knob->getName() );
             }
+        } else if ( (newKnob->typeName() != knob->typeName() ) && (newKnob->getDimension() == knob->getDimension()) &&
+                    isPluginValueKnob(knob) && isPluginValueKnob(newKnob) ) {
+            // converted to the new type (NodeUpgradeResult::paramsConverted)
+            const QString types = tr("%1 in version %2, %3 in version %4")
+                                  .arg( toQString( knob->typeName() ) ).arg(report->oldMajor)
+                                  .arg( toQString( newKnob->typeName() ) ).arg(report->newMajor);
+            QString notConverted;
+            bool rounded = false;
+            const KnobSerializationPtr converted = convertedKnob(knob, newKnob, &notConverted, &rounded);
+            if (!converted) {
+                why = tr("type %1 in version %2, %3 in version %4: %5")
+                      .arg( toQString( knob->typeName() ) ).arg(report->oldMajor)
+                      .arg( toQString( newKnob->typeName() ) ).arg(report->newMajor).arg(notConverted);
+            } else {
+                serialization->removeKnobValues( knob->getName() );
+                bool sameDefaults = true;
+                for (int d = 0; d < knob->getDimension(); ++d) {
+                    bool ignored = false;
+                    sameDefaults = sameDefaults &&
+                                   ( convertedNumber(numberOf(*knob, d, true), valueKindOf(*newKnob), dynamic_cast<const Knob<int>*>( newKnob.get() ) != nullptr, &ignored) ==
+                                     numberOf(*newKnob, d, true) );
+                }
+                if (!atDefault) {
+                    serialization->addKnobValues(converted);
+                    convertedNames->insert( knob->getName() );
+                    report->paramsConverted.push_back( knob->getName() + " (" + types.toStdString() + ( rounded ? tr(", rounded") : QString() ).toStdString() + ')' );
+                } else if (!sameDefaults) {
+                    // at a default that changed, as below
+                    serialization->addKnobValues(converted);
+                    convertedNames->insert( knob->getName() );
+                    report->defaultsChanged.push_back( knob->getName() + " (" +
+                                                       tr("%1 in version %2, %3 in version %4").arg( defaultsForUser(*knob) ).arg(report->oldMajor)
+                                                       .arg( defaultsForUser(*newKnob) ).arg(report->newMajor).toStdString() + ')' );
+                }
+
+                continue;
+            }
         } else if ( newKnob->typeName() != knob->typeName() ) {
             why = tr("type %1 in version %2, %3 in version %4")
-                  .arg( toQString( newKnob->typeName() ) ).arg(report->newMajor)
-                  .arg( toQString( knob->typeName() ) ).arg(report->oldMajor);
+                  .arg( toQString( knob->typeName() ) ).arg(report->oldMajor)
+                  .arg( toQString( newKnob->typeName() ) ).arg(report->newMajor);
         } else if ( newKnob->getDimension() != knob->getDimension() ) {
-            why = tr("%1 dimensions in version %2, %3 in version %4")
-                  .arg( newKnob->getDimension() ).arg(report->newMajor).arg( knob->getDimension() ).arg(report->oldMajor);
+            why = tr("%1 in version %2, %3 dimensions in version %4")
+                  .arg( knob->getDimension() ).arg(report->oldMajor).arg( newKnob->getDimension() ).arg(report->newMajor);
         } else if ( atDefault && isPluginValueKnob(knob) && isPluginValueKnob(newKnob) ) {
             // left at its default: if the new version changed it, the new node gets the old default, which renders as
             // the old node did, unless it is an option that the new menu lacks (the new default is kept, as a value
@@ -1001,11 +1221,11 @@ upgradePyPlug(const NodePtr& node,
             why = tr("not in version %1").arg(report->newMajor);
         } else if ( newKnob->typeName() != knob->typeName() ) {
             why = tr("type %1 in version %2, %3 in version %4")
-                  .arg( toQString( newKnob->typeName() ) ).arg(report->newMajor)
-                  .arg( toQString( knob->typeName() ) ).arg(report->oldMajor);
+                  .arg( toQString( knob->typeName() ) ).arg(report->oldMajor)
+                  .arg( toQString( newKnob->typeName() ) ).arg(report->newMajor);
         } else if ( newKnob->getDimension() != knob->getDimension() ) {
-            why = tr("%1 dimensions in version %2, %3 in version %4")
-                  .arg( newKnob->getDimension() ).arg(report->newMajor).arg( knob->getDimension() ).arg(report->oldMajor);
+            why = tr("%1 in version %2, %3 dimensions in version %4")
+                  .arg( knob->getDimension() ).arg(report->oldMajor).arg( newKnob->getDimension() ).arg(report->newMajor);
         }
         if ( why.isEmpty() ) {
             carried.push_back( std::make_pair(knob, newKnob) );
@@ -1105,7 +1325,7 @@ upgradePyPlug(const NodePtr& node,
         report->linksNotRestored.push_back( tr("the node is named %1: %2").arg( toQString( newNode->getScriptName() ) )
                                             .arg( toQString( e.what() ) ).toStdString() );
     }
-    checkOwnLinks(ownLinks, *newNode, report);
+    checkOwnLinks(ownLinks, *newNode, std::set<std::string>(), report);
     relinkDependents(dependents, *newNode, report);
     report->upgraded = true;
     report->node = newNode;
@@ -1150,12 +1370,13 @@ upgrade(const NodePtr& node,
         return;
     }
     ProbeNode probe( createNode(node, report->newMajor, NodeSerializationPtr(), true) );
+    std::set<std::string> convertedNames;
     if ( !probe.get() ) {
         report->reason = tr("version %1 can't be created").arg(report->newMajor);
 
         return;
     }
-    const std::map<std::string, KnobIPtr> newKnobs = compareParams(*node, *probe.get(), *withDefaults, serialization.get(), report);
+    const std::map<std::string, KnobIPtr> newKnobs = compareParams(*node, *probe.get(), *withDefaults, serialization.get(), &convertedNames, report);
 
     // The new node, made from the parameters of the old one as a project of the new version would be loaded (the
     // plug-in gets them before its create instance action), named after the old one ("Transform1_1")
@@ -1163,6 +1384,7 @@ upgrade(const NodePtr& node,
     if (!newNode) {
         report->reason = tr("version %1 can't be created").arg(report->newMajor);
         report->paramsNotCarriedOver.clear();
+        report->paramsConverted.clear();
         report->newParams.clear();
         report->defaultsChanged.clear();
 
@@ -1196,7 +1418,7 @@ upgrade(const NodePtr& node,
         report->linksNotRestored.push_back( tr("the node is named %1: %2").arg( toQString( newNode->getScriptName() ) )
                                             .arg( toQString( e.what() ) ).toStdString() );
     }
-    checkOwnLinks(ownLinks, *newNode, report);
+    checkOwnLinks(ownLinks, *newNode, convertedNames, report);
     relinkDependents(dependents, *newNode, report);
     report->upgraded = true;
     report->node = newNode;
@@ -1296,6 +1518,7 @@ describeNodeUpgrade(const NodeUpgradeResult& report)
         text += QString::fromUtf8("\n    ") + title + QString::fromUtf8(": ") + list.join( QString::fromUtf8("; ") );
     };
     appendList(tr("Parameters not carried over"), report.paramsNotCarriedOver);
+    appendList(tr("Parameters converted to another type"), report.paramsConverted);
     appendList(tr("New parameters, at their defaults"), report.newParams);
     // (the node of a PyPlug gets what its new version makes, the other nodes the old values)
     appendList(report.isPyPlug ? tr("Defaults changed") : tr("Defaults changed, old values kept"), report.defaultsChanged);

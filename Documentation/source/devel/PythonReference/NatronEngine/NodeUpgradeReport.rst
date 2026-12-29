@@ -24,6 +24,7 @@ Functions
 - def :meth:`getNode<NatronEngine.NodeUpgradeReport.getNode>` ()
 - def :meth:`getNodeName<NatronEngine.NodeUpgradeReport.getNodeName>` ()
 - def :meth:`getOldVersion<NatronEngine.NodeUpgradeReport.getOldVersion>` ()
+- def :meth:`getParamsConverted<NatronEngine.NodeUpgradeReport.getParamsConverted>` ()
 - def :meth:`getParamsNotCarriedOver<NatronEngine.NodeUpgradeReport.getParamsNotCarriedOver>` ()
 - def :meth:`getPluginID<NatronEngine.NodeUpgradeReport.getPluginID>` ()
 - def :meth:`getReason<NatronEngine.NodeUpgradeReport.getReason>` ()
@@ -101,14 +102,27 @@ Member functions description
 
     The major version of the node before the upgrade.
 
+.. method:: NatronEngine.NodeUpgradeReport.getParamsConverted()
+
+    :rtype: :class:`list` of :class:`str`
+
+    The parameters that the new version declares with another type, whose values, animation, expressions and links
+    were converted to it, with both types (``"size (Int in version 1, Double in version 2)"``); ``", rounded"`` ends
+    those with a value rounded to an integer. Integers and doubles of the same number of dimensions convert to each
+    other (a value beyond the integer range becomes the nearest integer of the range), and so do a checkbox and a
+    menu of two options, whose first option is off. A link of the parameter to another parameter is kept (an integer
+    linked to a double reads it truncated, not rounded), but a link of another node's parameter to it is not restored
+    when their types differ, and is listed in
+    :meth:`getLinksNotRestored()<NatronEngine.NodeUpgradeReport.getLinksNotRestored>`.
+
 .. method:: NatronEngine.NodeUpgradeReport.getParamsNotCarriedOver()
 
     :rtype: :class:`list` of :class:`str`
 
-    The parameters of the old version that the new one lacks, or declares with another type or another number of
-    dimensions, and the menus left at a default option that the new one lacks, each with why:
-    ``"size (not in version 2)"``. The new node has their defaults. Those that were at their default in the old node
-    end with ``", at its default"``.
+    The parameters of the old version that the new one lacks, or declares with another number of dimensions, or with
+    another type that their values can't be converted to, and the menus left at a default option that the new one
+    lacks, each with why: ``"size (not in version 2)"``. The new node has their defaults. Those that were at their
+    default in the old node end with ``", at its default"``.
 
 .. method:: NatronEngine.NodeUpgradeReport.getPluginID()
 

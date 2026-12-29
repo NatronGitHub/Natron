@@ -247,6 +247,8 @@ public:
     QString getReason() const;
     /// the parameters of the old version that the new one lacks or declares otherwise, with why
     std::list<QString> getParamsNotCarriedOver() const;
+    /// the parameters that the new version declares with another type, whose values were converted, with both types
+    std::list<QString> getParamsConverted() const;
     /// the parameters of the new version that the old one lacks, at their defaults
     std::list<QString> getNewParams() const;
     /// the parameters at their defaults whose defaults changed between the two versions, with both defaults

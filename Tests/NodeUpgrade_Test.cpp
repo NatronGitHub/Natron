@@ -33,6 +33,8 @@
 #include "Global/Macros.h"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <list>
 #include <string>
 #include <vector>
@@ -88,6 +90,13 @@ doubleKnob(const NodePtr& node,
            const std::string& name)
 {
     return std::dynamic_pointer_cast<KnobDouble>( node->getKnobByName(name) );
+}
+
+KnobBoolPtr
+boolKnob(const NodePtr& node,
+         const std::string& name)
+{
+    return std::dynamic_pointer_cast<KnobBool>( node->getKnobByName(name) );
 }
 
 bool
@@ -228,12 +237,18 @@ TEST(NodeUpgrade, UpgradesParamsLinksAndConnections)
     EXPECT_TRUE( contains(result.paramsNotCarriedOver, "menuLostDefault (its default option c is not in version 2, at its default)") )
             << join(result.paramsNotCarriedOver);
     EXPECT_TRUE( contains(result.paramsNotCarriedOver, "onlyInMajor1 (not in version 2)") ) << join(result.paramsNotCarriedOver);
-    EXPECT_TRUE( contains(result.paramsNotCarriedOver, "typeChanged (type Double in version 2, Int in version 1)") ) << join(result.paramsNotCarriedOver);
-    EXPECT_TRUE( contains(result.paramsNotCarriedOver, "dimensionsChanged (2 dimensions in version 2, 1 in version 1, at its default)") ) << join(result.paramsNotCarriedOver);
+    EXPECT_TRUE( contains(result.paramsNotCarriedOver, "dimensionsChanged (1 in version 1, 2 dimensions in version 2, at its default)") ) << join(result.paramsNotCarriedOver);
+    EXPECT_TRUE( contains(result.paramsNotCarriedOver, "stringToDouble (type String in version 1, Double in version 2: its values can't be converted, at its default)") )
+            << join(result.paramsNotCarriedOver);
+    // the integer of major 1 is a double in major 2 (NodeUpgrade.ConvertsValuesToNewTypes)
+    EXPECT_EQ( (std::vector<std::string> { "typeChanged (Int in version 1, Double in version 2)" }), result.paramsConverted );
+    EXPECT_EQ( 4., doubleKnob(upgraded, "typeChanged")->getValue(0) );
     EXPECT_EQ( (std::vector<std::string> { "newInMajor2" }), result.newParams );
     EXPECT_EQ( "old (Majors, net.natron.test.Majors): upgraded from version 1 to version 2.\n"
-               "    Parameters not carried over: onlyInMajor1 (not in version 2); typeChanged (type Double in version 2, Int in version 1); dimensionsChanged (2 dimensions in version 2, 1 in version 1, at its default); "
-               "menuLostDefault (its default option c is not in version 2, at its default)\n"
+               "    Parameters not carried over: onlyInMajor1 (not in version 2); dimensionsChanged (1 in version 1, 2 dimensions in version 2, at its default); "
+               "menuLostDefault (its default option c is not in version 2, at its default); "
+               "stringToDouble (type String in version 1, Double in version 2: its values can't be converted, at its default)\n"
+               "    Parameters converted to another type: typeChanged (Int in version 1, Double in version 2)\n"
                "    New parameters, at their defaults: newInMajor2\n"
                "    Defaults changed, old values kept: slightlyChangedDefault (0.5 in version 1, 0.5000000001 in version 2); menuChangedDefault (a in version 1, b in version 2)\n"
                "    Inputs not reconnected: Spare (src)",
@@ -254,6 +269,7 @@ TEST(NodeUpgrade, UpgradesParamsLinksAndConnections)
     EXPECT_EQ( 8., doubleKnob(loaded, "shared")->getValueAtTime(11, 0) );
     EXPECT_EQ( 9., doubleKnob(loaded, "changedDefault")->getValueAtTime(11, 0) );
     EXPECT_EQ( 0.5, doubleKnob(loaded, "slightlyChangedDefault")->getValue(0) );
+    EXPECT_EQ( 4., doubleKnob(loaded, "typeChanged")->getValue(0) );
     EXPECT_EQ( "a", std::dynamic_pointer_cast<KnobChoice>( loaded->getKnobByName("menuChangedDefault") )->getActiveEntry().id );
     EXPECT_EQ( "b", std::dynamic_pointer_cast<KnobChoice>( loaded->getKnobByName("menuFilledLater") )->getActiveEntry().id );
     const NodePtr loadedLinker = project->getNodeByName("linker");
@@ -261,6 +277,142 @@ TEST(NodeUpgrade, UpgradesParamsLinksAndConnections)
     EXPECT_EQ( doubleKnob(loaded, "shared"), loadedLinker->getKnobByName("shared")->getMaster(0).second );
     EXPECT_EQ( 16., doubleKnob(loadedLinker, "changedDefault")->getValueAtTime(11, 0) );
     EXPECT_EQ( loaded, project->getNodeByName("down")->getInput(0) );
+}
+
+// The values of the parameters that change their types are converted: an integer to a double, with its animation and
+// its expression; a double to an integer, rounded; a checkbox to a menu of two options. A string can't become a double:
+// it is listed, with its value, which the new node doesn't have.
+TEST(NodeUpgrade, ConvertsValuesToNewTypes)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr animated = createNamed(kNatronTestPluginMajors, 1, project, "animated");
+    const NodePtr old = createNamed(kNatronTestPluginMajors, 1, project, "old");
+    ASSERT_TRUE(animated && old);
+    const KnobIntPtr typeChanged = std::dynamic_pointer_cast<KnobInt>( animated->getKnobByName("typeChanged") );
+    ASSERT_TRUE( bool(typeChanged) );
+    typeChanged->setValueAtTime(1, 2, ViewSpec::all(), 0);
+    typeChanged->setValueAtTime(11, 7, ViewSpec::all(), 0);
+    doubleKnob(animated, "doubleToInt")->setExpression(0, "animated.shared.get() + 2", false, true);
+    std::dynamic_pointer_cast<KnobInt>( old->getKnobByName("typeChanged") )->setValue(5);
+    doubleKnob(old, "doubleToInt")->setValue(2.6);
+    boolKnob(old, "checkboxToMenu")->setValue(true);
+    std::dynamic_pointer_cast<KnobString>( old->getKnobByName("stringToDouble") )->setValue("text");
+
+    const NodeUpgradeResult result = upgradeNodeToLatestMajor(old);
+    ASSERT_TRUE(result.upgraded) << describeNodeUpgrade(result).toStdString();
+    const NodePtr upgraded = result.node.lock();
+    ASSERT_TRUE( bool(upgraded) );
+    EXPECT_EQ( 5., doubleKnob(upgraded, "typeChanged")->getValue(0) );
+    const KnobIntPtr doubleToInt = std::dynamic_pointer_cast<KnobInt>( upgraded->getKnobByName("doubleToInt") );
+    ASSERT_TRUE( bool(doubleToInt) );
+    EXPECT_EQ( 3, doubleToInt->getValue(0) );
+    const KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( upgraded->getKnobByName("checkboxToMenu") );
+    ASSERT_TRUE( bool(menu) );
+    EXPECT_EQ( "on", menu->getActiveEntry().id );
+    EXPECT_EQ( 0., doubleKnob(upgraded, "stringToDouble")->getValue(0) );
+    EXPECT_EQ( (std::vector<std::string> { "typeChanged (Int in version 1, Double in version 2)",
+                                           "doubleToInt (Double in version 1, Int in version 2, rounded)",
+                                           "checkboxToMenu (Bool in version 1, Choice in version 2)"
+                                         }), result.paramsConverted );
+    EXPECT_TRUE( contains(result.paramsNotCarriedOver, "stringToDouble (type String in version 1, Double in version 2: its values can't be converted)") )
+            << join(result.paramsNotCarriedOver);
+    EXPECT_NE( std::string::npos, describeNodeUpgrade(result).toStdString().find("\n    Parameters converted to another type: typeChanged (Int in version 1, Double in version 2); ") )
+            << describeNodeUpgrade(result).toStdString();
+
+    // the animation, and the expression, which names the node
+    const NodeUpgradeResult animatedResult = upgradeNodeToLatestMajor(animated);
+    ASSERT_TRUE(animatedResult.upgraded) << describeNodeUpgrade(animatedResult).toStdString();
+    const NodePtr animatedUpgraded = animatedResult.node.lock();
+    ASSERT_TRUE( bool(animatedUpgraded) );
+    const KnobDoublePtr animatedTypeChanged = doubleKnob(animatedUpgraded, "typeChanged");
+    EXPECT_EQ( 2, animatedTypeChanged->getKeyFramesCount(ViewSpec::current(), 0) );
+    EXPECT_EQ( 2., animatedTypeChanged->getValueAtTime(1, 0) );
+    EXPECT_EQ( 7., animatedTypeChanged->getValueAtTime(11, 0) );
+    const KnobIntPtr animatedDoubleToInt = std::dynamic_pointer_cast<KnobInt>( animatedUpgraded->getKnobByName("doubleToInt") );
+    ASSERT_TRUE( bool(animatedDoubleToInt) );
+    EXPECT_EQ( "animated.shared.get() + 2", animatedDoubleToInt->getExpression(0) );
+    std::string error;
+    EXPECT_TRUE( animatedDoubleToInt->isExpressionValid(0, &error) ) << error;
+    EXPECT_EQ( 2, animatedDoubleToInt->getValue(0) );
+    EXPECT_TRUE( animatedResult.linksNotRestored.empty() ) << join(animatedResult.linksNotRestored);
+
+    // saved and loaded again
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("converted.ntp"), &savedPath, eProjectFileFormatText) );
+    project->resetProject();
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("converted.ntp") ) );
+    const NodePtr loaded = project->getNodeByName("old");
+    ASSERT_TRUE( bool(loaded) );
+    EXPECT_EQ( 5., doubleKnob(loaded, "typeChanged")->getValue(0) );
+    EXPECT_EQ( 3, std::dynamic_pointer_cast<KnobInt>( loaded->getKnobByName("doubleToInt") )->getValue(0) );
+    EXPECT_EQ( "on", std::dynamic_pointer_cast<KnobChoice>( loaded->getKnobByName("checkboxToMenu") )->getActiveEntry().id );
+    const NodePtr loadedAnimated = project->getNodeByName("animated");
+    ASSERT_TRUE( bool(loadedAnimated) );
+    EXPECT_EQ( 7., doubleKnob(loadedAnimated, "typeChanged")->getValueAtTime(11, 0) );
+}
+
+// The keyframes of a double that becomes an integer are rounded (and reported so); a NaN, which the old node reads as
+// the parameter's maximum (Knob::clampToMinMax()), converts as that value does, clamped to the integer range; a link
+// of the converted parameter to a parameter of the old type is restored (a number reads a number of another type), but
+// a link of another node's parameter to it is not, and is reported
+TEST(NodeUpgrade, ConvertsKeyframesNaNsAndOwnLinks)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr keys = createNamed(kNatronTestPluginMajors, 1, project, "keys");
+    const NodePtr nan = createNamed(kNatronTestPluginMajors, 1, project, "nan");
+    const NodePtr linked = createNamed(kNatronTestPluginMajors, 1, project, "linked");
+    const NodePtr src = createNamed(kNatronTestPluginMajors, 2, project, "src");
+    const NodePtr reader = createNamed(kNatronTestPluginMajors, 2, project, "reader");
+    ASSERT_TRUE(keys && nan && linked && src && reader);
+    const KnobDoublePtr keyed = doubleKnob(keys, "doubleToInt");
+    keyed->setValueAtTime(1, 2.4, ViewSpec::all(), 0);
+    keyed->setValueAtTime(5, 3.5, ViewSpec::all(), 0);
+    doubleKnob(nan, "doubleToInt")->setValue( std::numeric_limits<double>::quiet_NaN() );
+    const double nanRead = doubleKnob(nan, "doubleToInt")->getValue(0);
+    ASSERT_TRUE( std::isfinite(nanRead) ) << nanRead;
+    const int nanConverted = static_cast<int>( std::round( std::max( std::min( nanRead, static_cast<double>( std::numeric_limits<int>::max() ) ),
+                                                                     static_cast<double>( std::numeric_limits<int>::min() ) ) ) );
+    ASSERT_TRUE( doubleKnob(linked, "doubleToInt")->slaveTo(0, doubleKnob(src, "shared"), 0) );
+    ASSERT_TRUE( doubleKnob(reader, "shared")->slaveTo(0, doubleKnob(linked, "doubleToInt"), 0) );
+
+    const NodeUpgradeResult keysResult = upgradeNodeToLatestMajor(keys);
+    ASSERT_TRUE(keysResult.upgraded) << describeNodeUpgrade(keysResult).toStdString();
+    const KnobIntPtr keyedInt = std::dynamic_pointer_cast<KnobInt>( keysResult.node.lock()->getKnobByName("doubleToInt") );
+    ASSERT_TRUE( bool(keyedInt) );
+    EXPECT_EQ( 2, keyedInt->getKeyFramesCount(ViewSpec::current(), 0) );
+    EXPECT_EQ( 2, keyedInt->getValueAtTime(1, 0) );
+    EXPECT_EQ( 4, keyedInt->getValueAtTime(5, 0) );
+    EXPECT_EQ( (std::vector<std::string> { "doubleToInt (Double in version 1, Int in version 2, rounded)" }), keysResult.paramsConverted );
+
+    const NodeUpgradeResult nanResult = upgradeNodeToLatestMajor(nan);
+    ASSERT_TRUE(nanResult.upgraded) << describeNodeUpgrade(nanResult).toStdString();
+    EXPECT_EQ( nanConverted, std::dynamic_pointer_cast<KnobInt>( nanResult.node.lock()->getKnobByName("doubleToInt") )->getValue(0) );
+    EXPECT_EQ( (std::vector<std::string> { (nanConverted == nanRead) ? "doubleToInt (Double in version 1, Int in version 2)"
+                                           : "doubleToInt (Double in version 1, Int in version 2, rounded)"
+                                         }), nanResult.paramsConverted );
+
+    const NodeUpgradeResult linkedResult = upgradeNodeToLatestMajor(linked);
+    ASSERT_TRUE(linkedResult.upgraded) << describeNodeUpgrade(linkedResult).toStdString();
+    const NodePtr linkedUpgraded = linkedResult.node.lock();
+    const KnobIntPtr linkedInt = std::dynamic_pointer_cast<KnobInt>( linkedUpgraded->getKnobByName("doubleToInt") );
+    ASSERT_TRUE( bool(linkedInt) );
+    EXPECT_EQ( doubleKnob(src, "shared"), linkedInt->getMaster(0).second );
+    EXPECT_FALSE( doubleKnob(reader, "shared")->getMaster(0).second );
+    EXPECT_EQ( (std::vector<std::string> { "reader.shared: its link to linked.doubleToInt doesn't match it in version 2" }),
+               linkedResult.linksNotRestored );
 }
 
 // The nodes of the project and of its Groups whose plug-in has a newer major are upgraded, each reported; a node of
@@ -406,6 +558,7 @@ TEST(NodeUpgrade, PythonAPI)
         "a = " + app_ + ".createNode('" kNatronTestPluginMajors "', 1)\n"
         "a.setScriptName('a')\n"
         "a.getParam('shared').setValue(5.)\n"
+        "a.getParam('typeChanged').setValue(6)\n"
         "a.createDoubleParam('userParam', 'User param').setValue(4.)\n"
         "assert a.getPluginMajorVersion() == 1\n"
         "report = a.upgradeToLatestVersion()\n"
@@ -419,6 +572,7 @@ TEST(NodeUpgrade, PythonAPI)
         "assert report.getDefaultsChanged() == ['changedDefault (1 in version 1, 2 in version 2)',\n"
         "                                     'slightlyChangedDefault (0.5 in version 1, 0.5000000001 in version 2)',\n"
         "                                     'menuChangedDefault (a in version 1, b in version 2)'], report.getDefaultsChanged()\n"
+        "assert report.getParamsConverted() == ['typeChanged (Int in version 1, Double in version 2)'], report.getParamsConverted()\n"
         "assert report.getLinksNotRestored() == []\n"
         "assert report.getInputsNotReconnected() == []\n"
         "new = report.getNode()\n"
@@ -426,6 +580,7 @@ TEST(NodeUpgrade, PythonAPI)
         "assert new.getPluginMajorVersion() == 2\n"
         "assert new.getParam('shared').getValue() == 5.\n"
         "assert new.getParam('changedDefault').getValue() == 1.\n"
+        "assert new.getParam('typeChanged').getValue() == 6.\n"
         "assert new.getParam('userParam').getValue() == 4.\n"
         "again = new.upgradeToLatestVersion()\n"
         "assert not again.isUpgraded() and again.getReason() == '' and again.getNode() == new\n"
