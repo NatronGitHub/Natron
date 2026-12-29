@@ -46,9 +46,6 @@
 #include <utility>
 #include <vector>
 
-#include <QMutex>
-#include <QReadWriteLock>
-
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppManager.h"
 #include "Engine/GPUContextPool.h"
@@ -447,7 +444,7 @@ requireOpenGLRenderLock(NatronTest::ScopedOpenGLRendering& enabler)
 
 // Waits (10 s at most) until another thread holds mutex
 bool
-waitUntilLocked(QMutex& mutex)
+waitUntilLocked(NATRON_NAMESPACE::QMutex& mutex)
 {
     const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while ( mutex.tryLock() ) {
@@ -842,7 +839,7 @@ namespace {
 // Waits (10 s at most) until another thread holds lock for writing, or waits for it: a thread that doesn't hold it
 // for reading can then no longer read it
 bool
-waitUntilWriterWaits(QReadWriteLock* lock)
+waitUntilWriterWaits(NATRON_NAMESPACE::QRecursiveReadWriteLock* lock)
 {
     const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while ( lock->tryLockForRead() ) {
@@ -915,7 +912,7 @@ clipPreferencesUpstreamOfAnOpenGLAction(bool cacheActionsOfE,
     NatronTestPlugin::setCounter("RenderLock.Go.inRender", 0);
     EffectInstancePtr effectE = e->getEffectInstance();
     ASSERT_TRUE(effectE);
-    QReadWriteLock* preferencesE = effectE->getClipPreferencesLock();
+    NATRON_NAMESPACE::QRecursiveReadWriteLock* preferencesE = effectE->getClipPreferencesLock();
     ASSERT_TRUE(preferencesE);
     if (cacheActionsOfE) {
         RectD rod;
@@ -1071,7 +1068,7 @@ TEST_F(OfxRenderLockGPU, OwnClipPreferencesOfAnOpenGLActionWithAWriterWaiting)
     ASSERT_TRUE( setWaitFor(y, "Test") );
     EffectInstancePtr effectY = y->getEffectInstance();
     ASSERT_TRUE(effectY);
-    QReadWriteLock* preferencesY = effectY->getClipPreferencesLock();
+    NATRON_NAMESPACE::QRecursiveReadWriteLock* preferencesY = effectY->getClipPreferencesLock();
     ASSERT_TRUE(preferencesY);
 
     NatronTestPlugin::PrintedMessages printed;
@@ -1149,7 +1146,7 @@ TEST_F(OfxRenderLockGPU, OpenGLRenderWaitsForAWriterOfItsClipPreferencesBeforeIt
     inputRoI->setValue(true);
     EffectInstancePtr effectY = y->getEffectInstance();
     ASSERT_TRUE(effectY);
-    QReadWriteLock* preferencesY = effectY->getClipPreferencesLock();
+    NATRON_NAMESPACE::QRecursiveReadWriteLock* preferencesY = effectY->getClipPreferencesLock();
     ASSERT_TRUE(preferencesY);
 
     NatronTestPlugin::PrintedMessages printed;

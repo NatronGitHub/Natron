@@ -58,7 +58,6 @@ class QDateTime;
 class QFileInfo;
 class QLocalServer;
 class QLocalSocket;
-class QMutex;
 class QNetworkAccessManager;
 class QNetworkReply;
 class QNetworkRequest;
@@ -68,7 +67,6 @@ class QString;
 class QThread;
 class QTimer;
 class QUrl;
-class QWaitCondition;
 typedef std::shared_ptr<QTimer> QTimerPtr;
 
 // cairo

@@ -785,8 +785,8 @@ starts upstream take the locks of the upstream nodes after all of them.
        with render locks held, and a thread that holds a context must wait for
        nothing that may wait for a context (see :ref:`maint-gpu-locks`).
    * - **Clip preferences** (read)
-     - ``OfxEffectInstance``'s ``preferencesLock`` (a recursive
-       ``QReadWriteLock``, one per instance)
+     - ``OfxEffectInstance``'s ``preferencesLock`` (a
+       ``QRecursiveReadWriteLock``, one per instance)
      - Held for reading during the actions (render, sequence render, regions
        of interest, identity, …), on any thread; written on the main thread by
        ``OfxEffectInstance::onMetadataRefreshed()``, which releases the GIL

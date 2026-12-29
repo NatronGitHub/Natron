@@ -1005,7 +1005,7 @@ public:
      * an input can't be rendered without waiting; this throws then (a std::bad_alloc, as GPURenderAction::refuseWait()).
      * Unlock it with lock->unlock().
      **/
-    static void lockForReadInAction(QReadWriteLock* lock);
+    static void lockForReadInAction(QRecursiveReadWriteLock* lock) ACQUIRE_SHARED(lock);
 
     /**
      * @brief The lock that the actions of the effect take for reading (lockForReadInAction()), around its clip
@@ -1013,7 +1013,7 @@ public:
      * OpenGL action, and, upstream of an OpenGL action, from before the Begin Sequence Render action to after the End
      * one, so that the actions in between take it again at once (it is recursive) and are never refused (#2701).
      **/
-    virtual QReadWriteLock* getClipPreferencesLock() const
+    virtual QRecursiveReadWriteLock* getClipPreferencesLock() const
     {
         return nullptr;
     }
