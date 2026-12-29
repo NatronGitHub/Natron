@@ -19,9 +19,18 @@
 // Plug-ins with many secret parameters, as a plug-in that stores a grid of points in its parameters (one animatable
 // 2D parameter per point, hidden from the panel). net.natron.test.ManyParams1000 and net.natron.test.ManyParams4000
 // are generators with one page: a visible "amount", two closed groups "grid0" and "grid1" that hold the N secret
-// Double2D parameters "p<k>" (k in [0, N), the first half in grid0), and a visible Double2D "after". They write black.
-// Tests/gui/test_panel_many_params.py checks that the settings panel and the first keyframe take a time about linear
-// in N, and the layout and the Curve Editor selection that they make.
+// Double2D parameters "p<k>" (k in [0, N), the first half in grid0), a secret Double2D "pageHidden" in the page, a
+// visible Double2D "after", a secret Integer "intHidden", and a tab "tabs" that holds a secret Double "inTab" and a
+// visible Double "tabShown". They write black.
+// The tests that use them, in Tests/gui:
+// - test_panel_many_params.py: the settings panel opens in a time about linear in N, with its bottom spacer last;
+// - test_curve_editor_many_params.py: the first keyframe, which selects the node in the Curve Editor, takes a time
+//   about linear in N, and selects the curves of the node;
+// - test_dope_sheet_many_params.py: adding the node to the Dope Sheet expands its rows a number of times that does
+//   not grow with N;
+// - test_panel_lazy_secret_widgets.py: the secret parameters get their widgets, in their rows (in the page, in a
+//   group, in a tab), when they are first shown, and the widgets show the edits made before;
+// - test_group_shown_secret_children.py uses ManyParams1000 only as a node to hold user parameters.
 
 #include <cstdio>
 #include <cstring>
@@ -30,6 +39,7 @@
 #include <ofxImageEffect.h>
 #include <ofxParam.h>
 #include <ofxProperty.h>
+#include <nuke/fnPublicOfxExtensions.h> // kFnOfxParamPropGroupIsTab
 
 #include "NatronTestPluginRegistry.h"
 
@@ -44,7 +54,7 @@ defineParams(OfxImageEffectHandle effect,
              int count)
 {
     OfxParamSetHandle paramSet;
-    OfxPropertySetHandle page = 0, amount = 0, after = 0;
+    OfxPropertySetHandle page = 0, amount = 0, pageHidden = 0, after = 0, intHidden = 0, tabs = 0, inTab = 0, tabShown = 0;
     OfxPropertySetHandle groups[2] = {0, 0};
     const char* const groupNames[2] = {"grid0", "grid1"};
 
@@ -71,10 +81,24 @@ defineParams(OfxImageEffectHandle effect,
         gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 1);
         gPropSuite->propSetString(props, kOfxParamPropParent, 0, groupNames[k < count / 2 ? 0 : 1]);
     }
-    if (gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble2D, "after", &after) != kOfxStatOK) {
+    if ( (gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble2D, "pageHidden", &pageHidden) != kOfxStatOK) ||
+         (gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble2D, "after", &after) != kOfxStatOK) ||
+         (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, "intHidden", &intHidden) != kOfxStatOK) ||
+         (gParamSuite->paramDefine(paramSet, kOfxParamTypeGroup, "tabs", &tabs) != kOfxStatOK) ||
+         (gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble, "inTab", &inTab) != kOfxStatOK) ||
+         (gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble, "tabShown", &tabShown) != kOfxStatOK) ) {
         return kOfxStatFailed;
     }
-    gPropSuite->propSetString(page, kOfxParamPropPageChild, 3, "after");
+    gPropSuite->propSetInt(pageHidden, kOfxParamPropSecret, 0, 1);
+    gPropSuite->propSetInt(intHidden, kOfxParamPropSecret, 0, 1);
+    gPropSuite->propSetInt(tabs, kFnOfxParamPropGroupIsTab, 0, 1);
+    gPropSuite->propSetInt(inTab, kOfxParamPropSecret, 0, 1);
+    gPropSuite->propSetString(inTab, kOfxParamPropParent, 0, "tabs");
+    gPropSuite->propSetString(tabShown, kOfxParamPropParent, 0, "tabs");
+    gPropSuite->propSetString(page, kOfxParamPropPageChild, 3, "pageHidden");
+    gPropSuite->propSetString(page, kOfxParamPropPageChild, 4, "after");
+    gPropSuite->propSetString(page, kOfxParamPropPageChild, 5, "intHidden");
+    gPropSuite->propSetString(page, kOfxParamPropPageChild, 6, "tabs");
 
     return kOfxStatOK;
 }

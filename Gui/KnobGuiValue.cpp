@@ -211,7 +211,9 @@ KnobGuiValue::~KnobGuiValue()
 void
 KnobGuiValue::removeSpecificGui()
 {
-    _imp->container->deleteLater();
+    if (_imp->container) { // 0 if the widgets were not created (see KnobGui::areWidgetsDeferred())
+        _imp->container->deleteLater();
+    }
     _imp->spinBoxes.clear();
 }
 
@@ -719,6 +721,9 @@ KnobGuiValue::onMinMaxChanged(const double mini,
                               const int index)
 {
 #ifdef SPINBOX_TAKE_PLUGIN_RANGE_INTO_ACCOUNT
+    if ( areWidgetsDeferred() ) {
+        return; // createWidget() reads the range
+    }
     assert( _imp->spinBoxes.size() > std::size_t(index) );
     _imp->spinBoxes[index].first->setMinimum( valueAccordingToType(false, index, mini) );
     _imp->spinBoxes[index].first->setMaximum( valueAccordingToType(false, index, maxi) );
