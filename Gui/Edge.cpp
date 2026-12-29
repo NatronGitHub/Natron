@@ -896,7 +896,10 @@ Edge::paint(QPainter *painter,
     }
 
     QColor color, arrowColor;
-    if (_imp->useSelected) {
+    if ( _imp->useSelected && appPTR->getCurrentSettings()->isLightAppearance() ) {
+        // the colour of the selected nodes' frame (white doesn't show on the light node graph of a light theme)
+        color = arrowColor = NodeGui::selectedColor();
+    } else if (_imp->useSelected) {
         // white, or black if the link color is light (a user who chose white links still sees the selected ones)
         const QColor& c = _imp->defaultColor;
         const double luma = 0.2126 * c.redF() + 0.7152 * c.greenF() + 0.0722 * c.blueF();
