@@ -2580,9 +2580,14 @@ AppInstance::createNodeFromPythonModule(Plugin* plugin,
         if (!istoolsetScript) {
             pyPlugFlag.emplace(&_imp->_creatingPyPlug, &_imp->creatingGroupMutex);
         }
-        if (_imp->_creatingGroup == 1) {
-            bool createGui = !args.getProperty<bool>(kCreateNodeArgsPropNoNodeGUI) && !args.getProperty<bool>(kCreateNodeArgsPropOutOfProject);
-            _imp->_creatingInternalNode = !createGui;
+        // the outermost PyPlug or toolset made without a GUI (out of the project, such as the node of an older version
+        // that an upgrade compares with): no GUI for the nodes that its script makes, until it ends, also on an early
+        // return. The flag must not outlive it: the nodes made after it would get no GUI either, and the Groups no
+        // Input and Output (createNodeInternal()).
+        std::optional<FlagSetter> internalNodeFlag;
+        if ( (_imp->_creatingGroup == 1) &&
+             ( args.getProperty<bool>(kCreateNodeArgsPropNoNodeGUI) || args.getProperty<bool>(kCreateNodeArgsPropOutOfProject) ) ) {
+            internalNodeFlag.emplace(true, &_imp->_creatingInternalNode); // false again when it ends
         }
         InputsConnectedInNodeTree_RAII inputsConnected(this);
         CreatingNodeTreeFlag_RAII createNodeTree( shared_from_this() );
@@ -2669,7 +2674,16 @@ AppInstance::createNodeFromPythonModule(Plugin* plugin,
             Project::dropKeyFramesOfNonAnimatingKnobs(nodes);
         }
         if (!ok) {
-            Dialogs::errorDialog(tr("Group plugin creation error").toStdString(), err);
+            if ( args.getProperty<bool>(kCreateNodeArgsPropSilent) && args.getProperty<bool>(kCreateNodeArgsPropOutOfProject) ) {
+                // a node that the user doesn't see, such as the node of an older version of a PyPlug that an upgrade
+                // makes to compare with (NodeUpgrade.cpp): no dialog for each node, the error is printed and in the
+                // error log. Other silent creations (a project load, Python's app.createNode()) still show it.
+                const QString title = tr("Group plugin creation error");
+                std::cerr << title.toStdString() << ": " << err << std::endl;
+                appPTR->writeToErrorLog_mt_safe( title, QDateTime::currentDateTime(), QString::fromUtf8( err.c_str() ), false, LogEntry::LogEntryColor(), true /*printed*/ );
+            } else {
+                Dialogs::errorDialog(tr("Group plugin creation error").toStdString(), err);
+            }
             if (containerNode) {
                 containerNode->destroyNode(false, false);
             }
@@ -2919,6 +2933,16 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
     if ( getProject()->isRunningPythonProjectScript() ) {
         // the OpenColorIO configuration that the script set (before its nodes), which the plug-ins read
         getProject()->applyOcioConfigOfLoadedProject();
+    }
+    // A node made inside a Group that is not part of the project (the nodes that the script of a PyPlug made out of
+    // the project makes inside it) is not part of it either: the project's callbacks don't see it, and it has no GUI
+    if ( !args.getProperty<bool>(kCreateNodeArgsPropOutOfProject) ) {
+        const NodeGroupPtr container = std::dynamic_pointer_cast<NodeGroup>( args.getProperty<NodeCollectionPtr>(kCreateNodeArgsPropGroupContainer) );
+        const NodePtr containerNode = container ? container->getNode() : NodePtr();
+        if ( containerNode && !containerNode->isPartOfProject() ) {
+            args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
+            args.setProperty<bool>(kCreateNodeArgsPropNoNodeGUI, true);
+        }
     }
     Plugin* plugin = 0;
     QString findId;
@@ -3233,7 +3257,7 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
     NodePtr multiInstanceParent = node->getParentMultiInstance();
 
 
-    // _imp->_creatingInternalNode will be set to false if we created a pyPlug with the flag args.createGui = false
+    // no GUI for the nodes that the script of a PyPlug made without a GUI makes (createNodeFromPythonModule())
     bool createGui = !_imp->_creatingInternalNode;
     bool argsNoNodeGui = args.getProperty<bool>(kCreateNodeArgsPropNoNodeGUI);
     if (argsNoNodeGui) {

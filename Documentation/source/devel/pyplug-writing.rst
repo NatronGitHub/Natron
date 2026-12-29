@@ -433,6 +433,33 @@ that a project keeps at the saved version (below), keep calling the old version'
 2.5 also loads two such files side by side, but the file that Natron 2.6 writes may need Natron 2.6
 (see above). Remove the old files only when no project uses the old version.
 
+A project keeps each PyPlug node at the version that it saved. To move a node to the latest
+installed version of its PyPlug, call
+:func:`Effect.upgradeToLatestVersion()<NatronEngine.Effect.upgradeToLatestVersion>`, or
+:func:`app.upgradeAllNodes()<NatronEngine.App.upgradeAllNodes>` for the whole project (NatronRenderer's
+``--upgrade-nodes`` option does it too, see :ref:`natronExec`). The script of the new version makes
+the node again, with its own nodes and values, and the node keeps its name, its label, its
+connections, its settings (such as Disable) and the values of the user parameters that the new
+version still has with the same type. A parameter that is as the old version made it, compared with a
+new node of the old version when that version is still installed, gets what the new version makes:
+its default, the value or the expression that its script sets. To compare with it, the upgrade runs
+the ``createInstance()`` of the old version (and its ``createInstanceExt()``) once more for each
+upgraded node, on a node out of the project (with the nodes it makes): it must not change other
+nodes or the project, and what it prints is printed once for each node; if it fails, its error is
+printed and written to the error log, and the report says so. If the new version renamed or
+changed a parameter, define ``upgradeInstance()`` in its Ext file: the upgrade calls it once the new
+node is made, with ``old``, the node of the old version, which can still be read. While it runs,
+the new node has a temporary name, which it replaces with the name of ``old`` afterwards::
+
+    # In MyEffect_v2Ext.py: version 1 had one size for both directions
+    def upgradeInstance(app, group, fromVersion, old):
+        if fromVersion == 1:
+            size = old.getParam("blurSize").getValue()
+            group.getParam("size").setValue(size, 0)
+            group.getParam("size").setValue(size, 1)
+
+Natron 2.5 ignores this function.
+
 A PyPlug can hide the lock of its node graph with
 :func:`group.setSubGraphEditable(False)<NatronEngine.Effect.setSubGraphEditable>`, e.g. in
 ``createInstanceExt()``. This only hides the lock: **Convert to Group** and *Manage user

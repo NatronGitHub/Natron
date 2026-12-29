@@ -687,8 +687,27 @@ Returns the ID of the plug-in that this node instantiate.
     is then deleted: this Effect refers to a deleted node, and
     :func:`NodeUpgradeReport.getNode()<NatronEngine.NodeUpgradeReport.getNode>` returns the new one.
 
+    A PyPlug node is upgraded to the latest installed version of the PyPlug: the script of that version makes the
+    new node and the nodes inside it, with the values of that version. The new node gets the values, expressions
+    and links of the user parameters of this node that it has, with the same type and number of dimensions, and
+    those of the parameters that Natron makes for every node, such as Disable, except those that are as the old
+    version made them: these keep what the new version makes, as a parameter left at its default gets the new
+    default (the report lists those that changed). To tell them apart, Natron compares this node with a new node of
+    its version, if that version is still installed (its script runs once more, on a node out of the project); if
+    it isn't, or if that node can't be made (the report says so), a parameter at its default keeps the new version's
+    default, a parameter that the script of the old version set to another value (an alias, for example) keeps its
+    value, and an expression or a link that the script of the new version sets is kept, the old one being listed in
+    the report. A link to a parameter of this node, or of a node inside it, links to the parameter of the same name
+    of the new node, or of its node of the same name. The values set inside this node are not copied. Then, if the
+    module of the new version defines ``upgradeInstance(app, group, fromVersion, old)`` (usually in its Ext file,
+    whose functions the PyPlug imports), it is called with the new node as *group*, the major version of this node
+    as *fromVersion*, and this node, which can still be read, as *old*, so that it can carry over a parameter that
+    the new version renamed or changed (see :ref:`pyplugWriting-update`). While it runs, the new node has a
+    temporary name, and *old* still has its name; the new node gets that name afterwards.
+    An error in it is in the report.
+
     Nothing changes if the node already has the latest major version, or if it can't be upgraded:
-    a PyPlug (its version is the PyPlug's), a node inside a PyPlug or inside a node whose graph can't be edited
+    a node inside a PyPlug or inside a node whose graph can't be edited
     (they are made by it), a Read or Write node (choose its decoder or encoder again in its Decoder or Encoder menu
     to get the latest version), a multi-instance tracker of Natron 2.0, or a node whose latest version isn't
     installed or can't be used on this computer. The report says why.

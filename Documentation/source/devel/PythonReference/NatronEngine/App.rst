@@ -327,6 +327,10 @@ Here is an example on how to pass properties to the createNode function::
 
   *Description*: When True the node will not be part of the project. The node can be used for internal used, e.g. in a Python script but will
   not appear to the user. It will also not be saved in the project.
+  The nodes that a script makes inside such a node (a Group or a PyPlug) are out of the project too: they have no
+  user interface, the *afterNodeCreated* and *beforeNodeRemoval* callbacks of the project and of the Group don't run
+  for them, and they are not saved. When the node is also made with *CreateNodeArgsPropSilent* and the script of its
+  PyPlug fails, the error is printed and written to the error log instead of being shown in a dialog.
 
 
 - *Name*: **CreateNodeArgsPropNoNodeGUI**
@@ -587,10 +591,11 @@ To change it, set the project's frame-range parameter: ``app.getProjectParam("fr
     Upgrades each node of *group* (the project if it is None), and of the Groups inside it, whose plug-in has a
     later major version installed, as :func:`Effect.upgradeToLatestVersion()<NatronEngine.Effect.upgradeToLatestVersion>`
     does, and returns one report per such node, in the order of the nodes: the nodes that can't be upgraded (a
-    PyPlug, a Read or Write node whose decoder or encoder has a later version, a multi-instance tracker of Natron
-    2.0) are reported too, with the reason. The nodes inside a PyPlug, which the PyPlug makes, are neither upgraded
-    nor listed. The list is empty if every node has the latest version. NatronRenderer's ``--upgrade-nodes``
-    option does the same on a project and saves it (see :ref:`natronExec`).
+    Read or Write node whose decoder or encoder has a later version, a multi-instance tracker of Natron 2.0) are
+    reported too, with the reason. PyPlugs are upgraded to the latest installed version of the PyPlug. The nodes
+    inside a PyPlug, which the PyPlug makes, are neither upgraded nor listed. The list is empty if every node has the
+    latest version. NatronRenderer's ``--upgrade-nodes`` option does the same on a project and saves it (see
+    :ref:`natronExec`).
 
     It must be called from the main thread, and it can't be undone: it raises a :class:`RuntimeError` while an undo
     group is open (:func:`App.beginUndoGroup()<NatronEngine.App.beginUndoGroup>`).
