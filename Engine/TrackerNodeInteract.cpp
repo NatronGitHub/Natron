@@ -1769,7 +1769,7 @@ TrackerNodeInteract::transformPattern(double time,
     }
 
     EffectInstancePtr effect = context->getNode()->getEffectInstance();
-    effect->beginChanges();
+    KnobChanges_RAII changes( effect.get() );
 
     if (transformPatternCorners) {
         for (int i = 0; i < 4; ++i) {
@@ -1801,7 +1801,7 @@ TrackerNodeInteract::transformPattern(double time,
     } else {
         searchWndTopRight->setValues(searchPoints[3].x(), searchPoints[3].y(), ViewSpec::current(), eValueChangedReasonNatronInternalEdited);
     }
-    effect->endChanges();
+    changes.end();
 
     refreshSelectedMarkerTexture();
 

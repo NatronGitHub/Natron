@@ -209,7 +209,7 @@ def fit_viewer(name="Viewer1"):
 
 
 def displayed_red(x, y, viewer="Viewer1"):
-    """The red value (0-255) that the viewer displays at the widget position (x, y), once redrawn: the alpha when the
+    """The red value (0-255) that the viewer displays at the canvas coordinates (x, y), once redrawn: the alpha when the
     viewer shows the alpha channel (the A key), in grey."""
     natron.getGuiInstance(0).getViewer(viewer).redraw()
     wait_idle()

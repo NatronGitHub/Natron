@@ -127,6 +127,48 @@ softwareAllowed()
 
     return v && (std::string(v) == "1");
 }
+
+bool
+isLlvmpipe(const std::string& renderer)
+{
+    return renderer.find("llvmpipe") != std::string::npos;
+}
+
+std::string
+usedLlvmpipe(const std::vector<OpenGLRendererInfo>& listed,
+             bool allowSoftware)
+{
+    for (const OpenGLRendererInfo& r : usable(listed, allowSoftware)) {
+        if ( isLlvmpipe(r.rendererName) ) {
+            return r.rendererName;
+        }
+    }
+    const bool hardware = std::any_of(listed.begin(), listed.end(), [](const OpenGLRendererInfo& r) { return !r.software; });
+    if (!hardware) {
+        for (const OpenGLRendererInfo& r : listed) {
+            if ( isLlvmpipe(r.rendererName) ) {
+                return r.rendererName;
+            }
+        }
+    }
+
+    return std::string();
+}
+
+void
+untrapForRenderer(const std::string& renderer)
+{
+#ifdef DEBUG
+    if ( !isLlvmpipe(renderer) || boost_adaptbx::floating_point::trapping_disabled() ) {
+        return;
+    }
+    boost_adaptbx::floating_point::trapping_disabled() = true;
+    boost_adaptbx::floating_point::trap_exceptions(false, false, false);
+    qWarning( "OpenGL renderer %s (Mesa llvmpipe): floating point exceptions are not trapped (debug build)", renderer.c_str() );
+#else
+    Q_UNUSED(renderer);
+#endif
+}
 } // namespace OpenGLRenderers
 
 namespace {
@@ -323,6 +365,9 @@ GPUContextPool::probe(std::string* error)
         listed.push_back( toNatron(r) );
         listedBackends.push_back(r.backend);
     }
+    // At startup, on the main thread, before the viewer's context and the render threads, whose llvmpipe threads would
+    // inherit the trapping (the listing's own contexts are made without it: Hooks::driverCall); only if llvmpipe is used
+    OpenGLRenderers::untrapForRenderer( OpenGLRenderers::usedLlvmpipe(listed, _imp->hooks.acceptSoftware) );
     _imp->renderers.clear();
     _imp->rendererBackends.clear();
     for (const OpenGLRendererInfo& r : OpenGLRenderers::usable(listed, _imp->hooks.acceptSoftware)) {

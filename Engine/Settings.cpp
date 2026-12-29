@@ -1954,7 +1954,7 @@ Settings::setCachingLabels()
 void
 Settings::setDefaultValues()
 {
-    beginChanges();
+    const KnobChanges_RAII changes(this);
 
     _natronSettingsExist->setDefaultValue(false);
 
@@ -2248,9 +2248,6 @@ Settings::setDefaultValues()
     _defaultDeepGroupColor->setDefaultValue(0., 0);
     _defaultDeepGroupColor->setDefaultValue(0., 1);
     _defaultDeepGroupColor->setDefaultValue(0.38, 2);
-
-
-    endChanges();
 } // setDefaultValues
 
 void
@@ -3572,7 +3569,7 @@ Settings::restoreDefault()
         }
     }
 
-    beginChanges();
+    const KnobChanges_RAII changes(this);
     const KnobsVec & knobs = getKnobs();
     for (U32 i = 0; i < knobs.size(); ++i) {
         if (knobs[i] == _saveSettings) {
@@ -3588,7 +3585,6 @@ Settings::restoreDefault()
     // resetToDefaultValue() enables each colour again: they can be changed only with the Custom theme
     updateAppearanceColorsEnabled();
     setCachingLabels();
-    endChanges();
 }
 
 bool

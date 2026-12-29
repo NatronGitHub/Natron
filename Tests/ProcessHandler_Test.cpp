@@ -40,7 +40,6 @@
 
 #include "Global/Macros.h"
 
-#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -50,7 +49,6 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
-#include <mutex>
 #include <set>
 #include <string>
 #include <thread>
@@ -72,7 +70,6 @@
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QString>
 #include <QtCore/QThread>
-#include <QtCore/QtGlobal> // qInstallMessageHandler
 #include <QtNetwork/QLocalServer>
 #include <QtNetwork/QLocalSocket>
 
@@ -89,66 +86,11 @@
 NATRON_NAMESPACE_USING
 using NatronTest::JoiningThread;
 using NatronTest::NodeScope;
+using NatronTest::QtMessageRecorder;
 using NatronTest::ScopedEnv;
 using NatronTest::Watchdog;
 
 namespace {
-// Records the Qt messages (qDebug(), qWarning()...) printed on any thread while it exists, and prints them as
-// before. The threads that may print must have finished before it is destroyed.
-class QtMessageRecorder
-{
-public:
-    QtMessageRecorder()
-    {
-        s_instance = this;
-        _previous = qInstallMessageHandler(&QtMessageRecorder::handler);
-    }
-
-    ~QtMessageRecorder()
-    {
-        qInstallMessageHandler(_previous);
-        s_instance = nullptr;
-    }
-
-    QtMessageRecorder(const QtMessageRecorder&) = delete;
-    QtMessageRecorder& operator=(const QtMessageRecorder&) = delete;
-
-    std::vector<std::string> messages() const
-    {
-        std::lock_guard<std::mutex> l(_mutex);
-
-        return _messages;
-    }
-
-private:
-    static void handler(QtMsgType type,
-                        const QMessageLogContext& context,
-                        const QString& message)
-    {
-        QtMessageRecorder* recorder = s_instance;
-
-        if (!recorder) {
-            return;
-        }
-        {
-            std::lock_guard<std::mutex> l(recorder->_mutex);
-            recorder->_messages.push_back( message.toStdString() );
-        }
-        if (recorder->_previous) {
-            recorder->_previous(type, context, message);
-        } else {
-            std::fprintf( stderr, "%s\n", message.toLocal8Bit().constData() );
-        }
-    }
-
-    static std::atomic<QtMessageRecorder*> s_instance;
-    QtMessageHandler _previous = nullptr;
-    mutable std::mutex _mutex; // guards _messages
-    std::vector<std::string> _messages;
-};
-
-std::atomic<QtMessageRecorder*> QtMessageRecorder::s_instance(nullptr);
-
 // Sends what any thread writes to stderr (file descriptor 2) to a file while it exists, so that the test can read it
 // while the threads still run (testing::internal::CaptureStderr() can only be read once, at the end).
 class StderrToFile

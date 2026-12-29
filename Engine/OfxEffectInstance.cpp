@@ -741,6 +741,8 @@ OfxEffectInstance::createOfxImageEffectInstance(OFX::Host::ImageEffect::ImageEff
         _imp->doesTemporalAccess = _imp->effect->temporalAccess();
         _imp->multiplanar = _imp->effect->isMultiPlanar();
 
+        // Not a KnobChanges_RAII: the block ends after the catch blocks below, and on an exception the instance is
+        // discarded without it ending, which would evaluate the changes of an effect whose plug-in instance is gone.
         beginChanges();
         OfxStatus stat;
         {
@@ -1116,8 +1118,9 @@ OfxEffectInstance::resumeSingleInstance()
 
     // As in createOfxImageEffectInstance(): while kOfxActionCreateInstance runs, the values the
     // plug-in sets in its constructor send no kOfxActionInstanceChanged (initialized is false, and
-    // the changes are bracketed), since the plug-in's objects are not built yet.
-    beginChanges();
+    // the changes are bracketed), since the plug-in's objects are not built yet. The block renders only on success: an
+    // exception ends it without a render, as the failure does, since the plug-in instance isn't created.
+    KnobChanges_RAII changes(this, true);
     _imp->initialized = false;
     OfxStatus stat;
     {
@@ -1136,7 +1139,7 @@ OfxEffectInstance::resumeSingleInstance()
         _imp->suspendedSingleInstancePlugin = plugin;
         _imp->releaseSingleInstance();
         _imp->initialized = true;
-        endChanges(true); // the plug-in gets nothing
+        changes.end(true); // the plug-in gets nothing
         getNode()->setPersistentMessage( eMessageTypeError, tr("Could not create the instance of the plug-in again.").toStdString() );
 
         return;
@@ -1144,7 +1147,7 @@ OfxEffectInstance::resumeSingleInstance()
     _imp->created = true;
     _imp->initialized = true;
     _imp->effect->setSuspendState(OfxImageEffectInstance::eSuspendStateNone);
-    endChanges();
+    changes.end(false);
     // the plug-in gets kOfxImageEffectActionGetClipPreferences before it renders, as after its creation
     ignore_result( refreshMetadata_public(false) );
     tryInitializeOverlayInteracts();

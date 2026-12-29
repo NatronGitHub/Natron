@@ -203,7 +203,11 @@ Floating-point exceptions in debug builds
 
 In debug builds only, ``Natron`` and ``NatronRenderer`` trap floating point exceptions (e.g. a division
 by zero). With the environment variable ``NATRON_NO_FP_TRAPS`` set to ``1``,
-they don't, in any thread, and print a warning at startup. The test mode sets it for its child
+they don't, in any thread, and print a warning at startup. They also stop trapping them, with a
+warning, when the OpenGL renderer is Mesa's llvmpipe (its ``GL_RENDERER`` string), whose threads inherit the
+trapping and whose shaders raise exceptions: when llvmpipe is one of the renderers used for OpenGL rendering, when
+the machine lists no hardware renderer, or when the viewer's renderer is llvmpipe. Real GPUs keep the trapping, even
+when Mesa lists llvmpipe next to them. The test mode sets ``NATRON_NO_FP_TRAPS`` for its child
 processes, and so do the Python test drivers (``natron_env()`` in ``Tests/gui/natronrunner.py``),
 except for a few checks that pass the caller's value through (e.g. the prompt check of
 *RendererQuitTest*).

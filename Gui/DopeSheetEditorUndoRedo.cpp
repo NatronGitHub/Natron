@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <list>
 #include <set>
 #include <stdexcept>
 #include <vector>
@@ -456,12 +457,16 @@ DSMoveKeysAndNodesCommand::moveSelection(double dt)
 
     view->setUpdatesEnabled(false);
 
+    // a block for each node, ended in this order below (or on an exception); the effects outlive their blocks
+    std::list<EffectInstancePtr> effects;
+    std::list<KnobChanges_RAII> changes;
     for (NodesWList::iterator khIt = _allDifferentNodes.begin(); khIt != _allDifferentNodes.end(); ++khIt) {
         NodePtr node = khIt->lock();
         if (!node) {
             continue;
         }
-        node->getEffectInstance()->beginChanges();
+        effects.push_back( node->getEffectInstance() );
+        changes.emplace_back( effects.back().get() );
     }
 
 
@@ -495,12 +500,8 @@ DSMoveKeysAndNodesCommand::moveSelection(double dt)
     }
 
 
-    for (NodesWList::const_iterator khIt = _allDifferentNodes.begin(); khIt != _allDifferentNodes.end(); ++khIt) {
-        NodePtr node = khIt->lock();
-        if (!node) {
-            continue;
-        }
-        node->getEffectInstance()->endChanges();
+    for (KnobChanges_RAII& change : changes) {
+        change.end();
     }
 
     view->setUpdatesEnabled(true);
@@ -632,13 +633,15 @@ DSTransformKeysCommand::undo()
 
     view->setUpdatesEnabled(false);
 
+    // a block for each holder, ended in this order below (or on an exception)
     std::list<KnobHolder*> differentKnobs;
+    std::list<KnobChanges_RAII> changes;
     for (TransformKeys::iterator it = _keys.begin(); it != _keys.end(); ++it) {
         KnobHolder* holder = it->first->getInternalKnob()->getHolder();
         if (holder) {
             if ( std::find(differentKnobs.begin(), differentKnobs.end(), holder) == differentKnobs.end() ) {
                 differentKnobs.push_back(holder);
-                holder->beginChanges();
+                changes.emplace_back(holder);
             }
         }
     }
@@ -649,8 +652,8 @@ DSTransformKeysCommand::undo()
     }
     // the keyframes get back the missing options that they kept (cloneCurve() keeps only those of the same keyframes)
     _oldOptions.restore();
-    for (std::list<KnobHolder*>::iterator it = differentKnobs.begin(); it != differentKnobs.end(); ++it) {
-        (*it)->endChanges();
+    for (KnobChanges_RAII& change : changes) {
+        change.end();
     }
 
     view->setUpdatesEnabled(true);
@@ -670,13 +673,15 @@ DSTransformKeysCommand::redo()
 
     view->setUpdatesEnabled(false);
 
+    // a block for each holder, ended in this order below (or on an exception)
     std::list<KnobHolder*> differentKnobs;
+    std::list<KnobChanges_RAII> changes;
     for (TransformKeys::iterator it = _keys.begin(); it != _keys.end(); ++it) {
         KnobHolder* holder = it->first->getInternalKnob()->getHolder();
         if (holder) {
             if ( std::find(differentKnobs.begin(), differentKnobs.end(), holder) == differentKnobs.end() ) {
                 differentKnobs.push_back(holder);
-                holder->beginChanges();
+                changes.emplace_back(holder);
             }
         }
     }
@@ -707,8 +712,8 @@ DSTransformKeysCommand::redo()
         _newOptions.restore();
     }
 
-    for (std::list<KnobHolder*>::iterator it = differentKnobs.begin(); it != differentKnobs.end(); ++it) {
-        (*it)->endChanges();
+    for (KnobChanges_RAII& change : changes) {
+        change.end();
     }
 
     view->setUpdatesEnabled(true);
@@ -838,11 +843,11 @@ DSLeftTrimReaderCommand::trimLeft(double firstFrame)
     if (!effectInstance) {
         return;
     }
-    effectInstance->beginChanges();
-    KnobHelper::ValueChangedReturnCodeEnum r = firstFrameKnob->setValue(firstFrame, ViewSpec::all(), 0, eValueChangedReasonNatronGuiEdited, 0);
-    effectInstance->endChanges();
-
-    Q_UNUSED(r);
+    {
+        const KnobChanges_RAII changes(effectInstance);
+        KnobHelper::ValueChangedReturnCodeEnum r = firstFrameKnob->setValue(firstFrame, ViewSpec::all(), 0, eValueChangedReasonNatronGuiEdited, 0);
+        Q_UNUSED(r);
+    }
 }
 
 int
@@ -934,11 +939,11 @@ DSRightTrimReaderCommand::trimRight(double lastFrame)
     if (!effectInstance) {
         return;
     }
-    effectInstance->beginChanges();
-    KnobHelper::ValueChangedReturnCodeEnum r = lastFrameKnob->setValue(lastFrame, ViewSpec::all(), 0, eValueChangedReasonNatronGuiEdited, 0);
-    effectInstance->endChanges();
-
-    Q_UNUSED(r);
+    {
+        const KnobChanges_RAII changes(effectInstance);
+        KnobHelper::ValueChangedReturnCodeEnum r = lastFrameKnob->setValue(lastFrame, ViewSpec::all(), 0, eValueChangedReasonNatronGuiEdited, 0);
+        Q_UNUSED(r);
+    }
 }
 
 int
@@ -1078,8 +1083,8 @@ DSSlipReaderCommand::slipReader(double dt)
     if (!effectInstance) {
         return;
     }
-    effectInstance->beginChanges();
     {
+        const KnobChanges_RAII changes(effectInstance);
         KnobHelper::ValueChangedReturnCodeEnum r;
 
         r = firstFrameKnob->setValue(firstFrameKnob->getValue() - dt, ViewSpec::all(), 0, eValueChangedReasonNatronGuiEdited, 0);
@@ -1089,7 +1094,6 @@ DSSlipReaderCommand::slipReader(double dt)
         r = timeOffsetKnob->setValue(timeOffsetKnob->getValue() + dt, ViewSpec::all(), 0, eValueChangedReasonNatronGuiEdited, 0);
         Q_UNUSED(r);
     }
-    effectInstance->endChanges();
 
 
     QObject::connect( lastFrameKnob->getSignalSlotHandler().get(), SIGNAL(valueChanged(ViewSpec,int,int)),
@@ -1148,6 +1152,8 @@ void
 DSRemoveKeysCommand::addOrRemoveKeyframe(bool add)
 {
     std::set<KnobGuiPtr> knobsSet;
+    // a block of the holder of each knob (KnobI::beginChanges()), ended in this order below (or on an exception)
+    std::list<KnobChanges_RAII> changes;
     for (std::vector<DopeSheetKey>::iterator it = _keys.begin(); it != _keys.end(); ++it) {
         DopeSheetKey selected = (*it);
         DSKnobPtr knobContext = selected.context.lock();
@@ -1158,7 +1164,7 @@ DSRemoveKeysCommand::addOrRemoveKeyframe(bool add)
 
         std::pair<std::set<KnobGuiPtr>::iterator, bool> ok = knobsSet.insert(knobGui);
         if (ok.second) {
-            knobGui->getKnob()->beginChanges();
+            changes.emplace_back( knobGui->getKnob()->getHolder() );
         }
         if (add) {
             knobGui->setKeyframe( selected.key.getTime(), selected.key, knobContext->getDimension(), ViewIdx(0) );
@@ -1168,8 +1174,8 @@ DSRemoveKeysCommand::addOrRemoveKeyframe(bool add)
         }
     }
 
-    for (std::set<KnobGuiPtr>::iterator it = knobsSet.begin(); it != knobsSet.end(); ++it) {
-        (*it)->getKnob()->endChanges();
+    for (KnobChanges_RAII& change : changes) {
+        change.end();
     }
 
     _model->refreshSelectionBboxAndRedrawView();
@@ -1336,14 +1342,13 @@ DSPasteKeysCommand::addOrRemoveKeyframe(bool add)
 
             int dim = knobContext->getDimension();
             KnobIPtr knob = knobContext->getInternalKnob();
-            knob->beginChanges();
+            const KnobChanges_RAII changes( knob->getHolder() );
 
             // The value of a string keyframe references a string (see StringAnimationManager): string keyframes
             // can only be pasted to string parameters, and other keyframes cannot be pasted to string parameters.
             // (DopeSheet::pasteKeys() warns about them)
             if ( !_setValuesFromDestination &&
                  ( _keys[i].isString != ( dynamic_cast<AnimatingKnobStringHelper*>( knob.get() ) != NULL ) ) ) {
-                knob->endChanges();
                 continue;
             }
 
@@ -1375,8 +1380,6 @@ DSPasteKeysCommand::addOrRemoveKeyframe(bool add)
                     }
                 }
             }
-            
-            knob->endChanges();
         }
         // the pasted keyframes get the options of the copied ones: the param changes once more, with the final options
         KnobChoice* isChoice = dynamic_cast<KnobChoice*>( knobContext->getInternalKnob().get() );

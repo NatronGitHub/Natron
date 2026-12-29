@@ -407,8 +407,10 @@ during a test.
    of the project (``"nodeGraph"``, its object name, or ``"NodeGraph"``), or another node graph by its
    object name, at the node graph coordinates (*x*, *y*) (as returned by
    :func:`Effect.getPosition()<NatronEngine.Effect.getPosition>`); the curves of the Curve Editor
-   (``"curveEditor"``, its tab script name, or ``"CurveEditorCurves"``), at the curve coordinates (*x* a
-   time, *y* a value); the keyframes of the Dope Sheet (``"dopeSheetEditor"`` or ``"DopeSheetView"``) and a
+   (``"curveEditor"``, its tab script name, or ``"CurveEditorCurves"``) and those of a parametric parameter in its
+   settings panel (``"ParametricCurves.<script name>"``, e.g. ``"ParametricCurves.lookupTable"``), at the curve
+   coordinates (*x* a time or a parametric position, *y* a value); the keyframes of the Dope Sheet
+   (``"dopeSheetEditor"`` or ``"DopeSheetView"``) and a
    timeline of the first viewer (``"TimeLine"``, the first widget of that name; with several viewers, find the
    others' with PySide), at the time *x* and the widget *y* (for the Dope Sheet, the *y* of a
    row is given by :func:`getTreeItemPosition`); a tree (e.g. ``"CurveEditorTree"``,

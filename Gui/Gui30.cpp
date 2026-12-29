@@ -737,6 +737,13 @@ Gui::registerNewUndoStack(QUndoStack* stack)
     QAction* redo = stack->createRedoAction(stack);
     redo->setShortcut(QKeySequence::Redo);
     _imp->_undoStacksActions.insert( std::make_pair( stack, std::make_pair(undo, redo) ) );
+    // A stack deleted without removeUndoStack() (that of the curves of a parametric parameter, deleted with its
+    // settings panel) is removed when it is destroyed, before its actions: else they stayed the current actions of
+    // the Edit menu, which setUndoRedoActions() then removed from the menu after their deletion (a crash when the
+    // project is closed). The group is the context: the connection is gone once ~Gui() deleted it.
+    QObject::connect( stack, &QObject::destroyed, _imp->_undoStacksGroup, [this, stack]() {
+        removeUndoStack(stack);
+    } );
 }
 
 QUndoStack*

@@ -918,7 +918,7 @@ KnobChoice::selectOptionAtKeptValue(bool onceOptionsSet)
     // a restoration, as findAndSetOldChoice(): no instance-changed action
     RestoringValueScope restoring(this);
     blockValueChanges();
-    beginChanges();
+    const KnobChanges_RAII changes( getHolder() );
     if (replacement >= 0) {
         setValue(replacement);
     }
@@ -926,7 +926,6 @@ KnobChoice::selectOptionAtKeptValue(bool onceOptionsSet)
         setValueAtTime(keyReplacements[i].first.second, keyReplacements[i].second, ViewSpec::all(), keyReplacements[i].first.first);
     }
     unblockValueChanges();
-    endChanges();
 }
 
 void
@@ -989,10 +988,9 @@ KnobChoice::findAndSetOldChoice()
         // Make sure we don't call knobChanged if we found the value
         RestoringValueScope restoring(this);
         blockValueChanges();
-        beginChanges();
+        const KnobChanges_RAII changes( getHolder() );
         setValue(found);
         unblockValueChanges();
-        endChanges();
     }
     if (animated) {
         // the menu shows the option at the current frame, which the render gets (remapKeyframeOptions() ran first): a
@@ -1119,11 +1117,11 @@ KnobChoice::remapKeyframeOptions(const std::vector<ChoiceOption>& oldEntries,
     const double now = getCurrentTime();
     if (isEdit) {
         // an undo or a paste: one change, as a set, which also makes the option at the current time the active entry
-        beginChanges();
+        KnobChanges_RAII changes( getHolder() );
         for (std::size_t i = 0; i < changedDims.size(); ++i) {
             evaluateValueChange(changedDims[i], now, ViewIdx(0), eValueChangedReasonNatronInternalEdited);
         }
-        endChanges();
+        changes.end();
 
         return;
     }
@@ -1131,12 +1129,11 @@ KnobChoice::remapKeyframeOptions(const std::vector<ChoiceOption>& oldEntries,
         // the plug-in set the options: it gets no instance-changed action for the values that follow them
         RestoringValueScope restoring(this);
         blockValueChanges();
-        beginChanges();
+        const KnobChanges_RAII changes( getHolder() );
         for (std::size_t i = 0; i < changedDims.size(); ++i) {
             evaluateValueChange(changedDims[i], now, ViewIdx(0), eValueChangedReasonNatronInternalEdited);
         }
         unblockValueChanges();
-        endChanges();
     }
     // evaluateValueChange() made the option at the current time the active entry (findAndSetOldChoice() sets it next)
     QMutexLocker k(&_entriesMutex);
@@ -2138,10 +2135,9 @@ KnobChoice::removeMissingOptionAppendedAtLoad()
         // a restoration, as findAndSetOldChoice()
         RestoringValueScope restoring(this);
         blockValueChanges();
-        beginChanges();
+        const KnobChanges_RAII changes( getHolder() );
         setValue(replacement);
         unblockValueChanges();
-        endChanges();
     }
     {
         // setValue() made the option at replacement the active entry (onInternalValueChanged()): the missing option
@@ -2169,9 +2165,11 @@ KnobChoice::hasUnconnectedInput() const
         return false;
     }
     // an optional input (e.g. the A input of a Merge, which is often left empty) doesn't count: a menu that follows
-    // an input follows a required one
+    // an input follows a required one. While the effect is created (the menus of an OpenFX plug-in are populated as
+    // its parameters are made, populateChoices()), the inputs don't exist yet, and none is connected.
+    const bool inputsExist = node->areInputsInitialized();
     for (int i = 0; i < node->getNInputs(); ++i) {
-        if ( !effect->isInputMask(i) && !effect->isInputOptional(i) && !node->getInput(i) ) {
+        if ( !effect->isInputMask(i) && !effect->isInputOptional(i) && ( !inputsExist || !node->getInput(i) ) ) {
             return true;
         }
     }

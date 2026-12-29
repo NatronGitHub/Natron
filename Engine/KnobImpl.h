@@ -1467,7 +1467,7 @@ Knob<T>::setValues(const T& value0,
     KnobHelper::ValueChangedReturnCodeEnum ret;
     bool hasChanged = false;
     assert(getDimension() == 2);
-    beginChanges();
+    KnobChanges_RAII changes( getHolder() );
     // one change of the knob, reported with all its new values: the handler sees no half-set value, and the
     // listeners of every dimension are refreshed
     KnobDimensionsChange_RAII change(this);
@@ -1477,7 +1477,7 @@ Knob<T>::setValues(const T& value0,
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
     Q_UNUSED(hasChanged);
     change.end();
-    endChanges();
+    changes.end();
     if (doEditEnd) {
         effect->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOff);
     }
@@ -1533,7 +1533,7 @@ Knob<T>::setValues(const T& value0,
     KnobHelper::ValueChangedReturnCodeEnum ret;
     bool hasChanged = false;
     assert(getDimension() == 3);
-    beginChanges();
+    KnobChanges_RAII changes( getHolder() );
     // one change of the knob, reported with all its new values: the handler sees no half-set value, and the
     // listeners of every dimension are refreshed
     KnobDimensionsChange_RAII change(this);
@@ -1545,7 +1545,7 @@ Knob<T>::setValues(const T& value0,
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
     Q_UNUSED(hasChanged);
     change.end();
-    endChanges();
+    changes.end();
     if (doEditEnd) {
         effect->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOff);
     }
@@ -1578,7 +1578,7 @@ Knob<T>::setValues(const T& value0,
     KnobHelper::ValueChangedReturnCodeEnum ret;
     bool hasChanged = false;
     assert(getDimension() == 4);
-    beginChanges();
+    KnobChanges_RAII changes( getHolder() );
     // one change of the knob, reported with all its new values: the handler sees no half-set value, and the
     // listeners of every dimension are refreshed
     KnobDimensionsChange_RAII change(this);
@@ -1592,7 +1592,7 @@ Knob<T>::setValues(const T& value0,
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
     Q_UNUSED(hasChanged);
     change.end();
-    endChanges();
+    changes.end();
     if (doEditEnd) {
         effect->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOff);
     }
@@ -1856,7 +1856,7 @@ Knob<T>::setValuesAtTime(double time,
     KnobHelper::ValueChangedReturnCodeEnum ret;
     bool hasChanged = false;
     assert(getDimension() == 2);
-    beginChanges();
+    KnobChanges_RAII changes( getHolder() );
     // one change of the knob, reported with all its new values: the handler sees no half-set value, and the
     // listeners of every dimension are refreshed
     KnobDimensionsChange_RAII change(this);
@@ -1866,7 +1866,7 @@ Knob<T>::setValuesAtTime(double time,
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
     Q_UNUSED(hasChanged);
     change.end();
-    endChanges();
+    changes.end();
     if (doEditEnd) {
         effect->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOff);
     }
@@ -1911,7 +1911,7 @@ Knob<T>::setValuesAtTime(double time,
     KnobHelper::ValueChangedReturnCodeEnum ret;
     bool hasChanged = false;
     assert(getDimension() == 3);
-    beginChanges();
+    KnobChanges_RAII changes( getHolder() );
     // one change of the knob, reported with all its new values: the handler sees no half-set value, and the
     // listeners of every dimension are refreshed
     KnobDimensionsChange_RAII change(this);
@@ -1923,7 +1923,7 @@ Knob<T>::setValuesAtTime(double time,
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
     Q_UNUSED(hasChanged);
     change.end();
-    endChanges();
+    changes.end();
     if (doEditEnd) {
         effect->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOff);
     }
@@ -1968,7 +1968,7 @@ Knob<T>::setValuesAtTime(double time,
     KnobHelper::ValueChangedReturnCodeEnum ret;
     bool hasChanged = false;
     assert(getDimension() == 4);
-    beginChanges();
+    KnobChanges_RAII changes( getHolder() );
     // one change of the knob, reported with all its new values: the handler sees no half-set value, and the
     // listeners of every dimension are refreshed
     KnobDimensionsChange_RAII change(this);
@@ -1982,7 +1982,7 @@ Knob<T>::setValuesAtTime(double time,
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
     Q_UNUSED(hasChanged);
     change.end();
-    endChanges();
+    changes.end();
     if (doEditEnd) {
         effect->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOff);
     }
@@ -2544,9 +2544,8 @@ Knob<T>::onTimeChanged(bool isPlayback,
             if ( holder->isEvaluationBlocked() ) {
                 holder->appendValueChange(shared_from_this(), -1, false, time, ViewIdx(0), eValueChangedReasonTimeChanged, eValueChangedReasonTimeChanged);
             } else {
-                holder->beginChanges();
+                const KnobChanges_RAII changes(holder);
                 holder->appendValueChange(shared_from_this(), -1, false, time, ViewIdx(0), eValueChangedReasonTimeChanged, eValueChangedReasonTimeChanged);
-                holder->endChanges();
             }
         }
     }
@@ -3338,7 +3337,7 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
         if (unchanged) {
             unchangedScope.reset( new KnobHolder::UnchangedValuesScope(getHolder(), this) );
         }
-        beginChanges();
+        const KnobChanges_RAII changes( getHolder() );
         const double time = getCurrentTime();
         // each class is reported in its own brackets (reportValueChange()); a dimension is in one class only (above)
         for (const std::map<int, ValueChangedReasonEnum>* dimensions : { &blockedChanged, &toldChanged, &dimensionChanged }) {
@@ -3369,7 +3368,6 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
                 }
             }
         }
-        endChanges();
     }
     onQueuedValuesDequeued(queuedCount);
 
