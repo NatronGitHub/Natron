@@ -13,6 +13,7 @@
 # - The selection colour as text (the tab of the pane that has the focus, the tab under the pointer) and the text on
 #   the selection colour (the menu item and the tab under the pointer).
 # - The status of a finished render in the Progress panel.
+# - The names of the nodes on their colours.
 import os
 import tempfile
 
@@ -273,6 +274,39 @@ if GENERATOR in natron.getPluginIDs():
         expect_readable(statuses, "%s, the status of a render in the Progress panel" % name)
 else:
     print("the Progress panel check needs the test plug-ins (%s)" % GENERATOR)
+
+
+# the names of the nodes on their colours: a light one (the group), a dark one whose settings panel was opened (the
+# label editor then writes its font tag, black, into the node's label), and a dark one whose label was typed in that
+# editor
+open_settings_panel(dark)
+close_settings_panel(dark)
+typed = app.createNode("fr.inria.built-in.Group")
+typed.setLabel("Typed")
+typed.setColor(0.3, 0.37, 0.78)
+typed.setPosition(600, 0)
+open_settings_panel(typed)
+widgets = all_widgets()
+editors = [w for w in widgets if w.objectName() == "userTextArea" and settings_panel(typed).isAncestorOf(w)]
+check(len(editors) == 1, "%d label editors in the panel of %s" % (len(editors), typed.getScriptName()))
+label_edits = [w for w in widgets if isinstance(w, QtWidgets.QTextEdit) and editors[0].isAncestorOf(w)]
+check(len(label_edits) == 1, "%d text fields in the label editor" % len(label_edits))
+label_edits[0].setObjectName("typedLabelEdit")
+mouse_click(label_edits[0])
+NatronGuiTest.sendKey("typedLabelEdit", "N, O, T, E")
+check(QtCore.QMetaObject.invokeMethod(label_edits[0], "editingFinished"), "editingFinished() failed")
+wait_idle()
+typed_label = typed.getParam("userTextArea").getValue()
+check("note" in typed_label and 'color="#000000"' in typed_label, "the typed label is %r" % typed_label)
+close_settings_panel(typed)
+show_tab("nodeGraph")  # Return on a group (open_settings_panel()) also showed its own node graph
+for name, value in THEMES:
+    set_theme(value)
+    graphs = [w for w in all_widgets() if w.metaObject().className() == "Natron::NodeGraph" and w.isVisible()]
+    check(graphs, "no node graph")
+    names = [s for s in nc.graphics_samples(graphs[0]) if s.text in ("Params", "Dark") or s.text.startswith("Typed")]
+    check(len(names) == 3, "%s: the names of the nodes: %r" % (name, [s.text for s in names]))
+    expect_readable(names, "%s, the names of the nodes" % name)
 
 set_theme(DARK)
 check(not errors, "%d elements are not readable:\n%s" % (len(errors), "\n".join(errors)))
