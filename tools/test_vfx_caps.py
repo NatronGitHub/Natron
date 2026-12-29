@@ -129,7 +129,7 @@ class TreeTest(unittest.TestCase):
         rows = vfx_caps.tree_versions()
         platforms = {(p, c) for p, c, _, _ in rows}
         for expected in [('linux', 'Python'), ('linux', 'Boost'), ('linux', 'OpenEXR'),
-                         ('linux', 'Imath'), ('linux', 'OpenColorIO'), ('macos', 'NumPy'),
+                         ('linux', 'Imath'), ('linux', 'OpenColorIO'),
                          ('macos', 'OpenColorIO'), ('macos', 'Boost'), ('macos', 'Python'),
                          ('windows', 'Boost')]:
             self.assertIn(expected, platforms)
@@ -140,15 +140,15 @@ class TreeTest(unittest.TestCase):
         tmp = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp)
         top = pathlib.Path(vfx_caps.__file__).resolve().parent.parent
-        for rel in ['tools/jenkins/include/scripts/pkg', 'tools/MacPorts/python/py-numpy',
+        for rel in ['tools/jenkins/include/scripts/pkg', 'tools/MacPorts/graphics/opencolorio',
                     'tools/tart', 'tools/MINGW-packages/mingw-w64-boost']:
             (tmp / rel).mkdir(parents=True)
         for script in ['boost.sh', 'python3.sh', 'ilmbase.sh', 'openexr.sh', 'opencolorio.sh']:
             shutil.copy(top / 'tools/jenkins/include/scripts/pkg' / script,
                         tmp / 'tools/jenkins/include/scripts/pkg' / script)
         (tmp / 'tools/jenkins/include/scripts/pkg/openexr.sh').write_text('EXR_VERSION=3.6.0\n')
-        (tmp / 'tools/MacPorts/python/py-numpy/Portfile').write_text(
-            'name py-numpy\nversion             2.5.5\nrevision            0\n')
+        (tmp / 'tools/MacPorts/graphics/opencolorio/Portfile').write_text(
+            'name opencolorio\nversion             2.7.0\nrevision            0\n')
         (tmp / 'tools/tart/provision.sh').write_text(
             '# boost193 is mentioned outside bundle_roots: not shipped\n'
             'bundle_roots() {\n    echo dbus boost191 python$pyv\n}\n'
@@ -157,7 +157,7 @@ class TreeTest(unittest.TestCase):
             '_realname=boost\npkgver=1.93.0\npkgrel=1\n')
         rows = {(p, c, v) for p, c, v, _ in vfx_caps.tree_versions(tmp)}
         self.assertIn(('linux', 'OpenEXR', '3.6.0'), rows)
-        self.assertIn(('macos', 'NumPy', '2.5.5'), rows)
+        self.assertIn(('macos', 'OpenColorIO', '2.7.0'), rows)
         self.assertIn(('macos', 'Boost', '1.91'), rows)
         self.assertNotIn(('macos', 'Boost', '1.93'), rows)
         self.assertIn(('windows', 'Boost', '1.93.0'), rows)
@@ -165,7 +165,7 @@ class TreeTest(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             status = vfx_caps.report(vfx_caps.tree_versions(tmp))
         self.assertEqual(status, 1)
-        for text in ['linux: OpenEXR 3.6.0', 'macos: NumPy 2.5.5', 'windows: Boost 1.93.0']:
+        for text in ['linux: OpenEXR 3.6.0', 'macos: OpenColorIO 2.7.0', 'windows: Boost 1.93.0']:
             self.assertIn(text, out.getvalue())
 
 

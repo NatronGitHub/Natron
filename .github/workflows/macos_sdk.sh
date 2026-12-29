@@ -180,7 +180,7 @@ deep_clean() {
         echo "uninstalling the inactive ports: $(tr -s ' \n' ' ' <<< "$inactive")"
         # -f: an inactive image that other ports are registered against (the registry records a
         # dependency by name, which the active image of the same port satisfies), as step_update
-        # does for py-numpy; every port that is still needed is active
+        # does for vala's +valadoc images; every port that is still needed is active
         sudo "$port" -N -f uninstall inactive || { echo "::error::deep_clean: port uninstall inactive failed" >&2; return 1; }
     fi
     keep=$(installed_images) || return 1
@@ -239,6 +239,9 @@ key)
     # tools/jenkins). Nor the ports that only the other flavour installs (OTHER_ONLY): the qt5
     # key is the one that this computation gave before the flavours.
     root=$(cd "$(dirname "$0")/../.." && pwd)
+    # (an unknown COMMIT would hash an empty list: fail instead)
+    git -C "$root" rev-parse -q --verify "${1:-HEAD}^{commit}" > /dev/null ||
+        { echo "$cmd: ${1:-HEAD} is not a commit of this repository" >&2; exit 2; }
     git -C "$root" ls-tree -r "${1:-HEAD}" -- tools/MacPorts tools/tart/provision.sh tools/tart/check-minos.sh \
             tools/jenkins/macos-release.sh tools/jenkins/omp-probe.cpp .github/workflows/macos_sdk_definition.sh |
         awk -F '\t' -v other="${OTHER_ONLY[*]}" '
@@ -451,6 +454,8 @@ run)
     # an update interrupted by the deadline of the previous stage is finished first
     if [ -f "$HOME/provision-logs/update.pending" ] && [[ " $steps " != *" update "* ]]; then steps="update $steps"; fi
     echo "provision.sh $steps, until $(date -r "$deadline" '+%F %T')"
+    # (the step logs that this stage writes: newer than this mark)
+    stage_mark=$(mktemp)
     # in its own process group (perl's setpgrp), to stop all of it at the deadline
     # shellcheck disable=SC2086 # one word per step
     BUNDLE_ONLY_REBUILD=1 SDK_FLAVOUR=$FLAVOUR perl -e 'setpgrp(0, 0); exec @ARGV' "$HOME/Documents/third_party/Natron/tools/tart/provision.sh" $steps &
@@ -469,12 +474,29 @@ run)
             # the compilers that MacPorts' builds started (nothing else builds on this runner)
             sudo pkill -KILL -x 'g?make|ninja|clang(\+\+)?|ld' 2> /dev/null || true
             sleep 5
-            ps -axo pid,pgid,user,command | tail -40   # what is left running
+            echo "::group::Processes left running"
+            ps -axo pid,pgid,user,command | tail -40
+            echo "::endgroup::"
             break
         fi
         sleep 20
     done
     rc=0; wait "$pid" || rc=$?
+    # the ports that this stage built from source, and the number of ports it installed, from the
+    # step logs (MacPorts' "--->  Building <port>", "--->  Installing <port> @<version>"); a
+    # failing step is shown by provision.sh ("== <step>: FAILED" and its last lines). In a
+    # subshell that can't change the status (3: resumed by the next stage).
+    (
+        for log in "$HOME"/provision-logs/*.log; do
+            [ "$log" -nt "$stage_mark" ] || continue
+            built=$(sed -n 's/^--->  Building \([^ ]*\).*/\1/p' "$log" | sort -u | tr '\n' ' ')
+            installed=$(sed -n 's/^--->  Installing \([^ ]*\) @.*/\1/p' "$log" | sort -u | wc -l | tr -d ' ')
+            built=${built% }
+            [ -n "$built" ] || [ "$installed" != 0 ] || continue
+            echo "$(basename "$log" .log): built ${built:-none}; installed $installed ports"
+        done
+    ) || true
+    rm -f "$stage_mark"
     if [ "$stopped" = 1 ]; then
         # the step that was running keeps no done marker: it is re-run (MacPorts resumes its build)
         exit 3

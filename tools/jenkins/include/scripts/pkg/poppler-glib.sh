@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Install poppler-glib (without curl, nss3, qt4, qt5)
+# Install poppler-glib (without curl, qt4, qt5, and without the PDF-signature backends nss3 and gpgme)
 # see http://www.linuxfromscratch.org/blfs/view/svn/general/poppler.html
 POPPLER_VERSION=26.12.0
 POPPLER_TAR="poppler-${POPPLER_VERSION}.tar.xz"
@@ -37,6 +37,12 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/poppler-glib
                      -DBUILD_GTK_TESTS=OFF -DBUILD_QT5_TESTS=OFF -DBUILD_QT6_TESTS=OFF -DBUILD_CPP_TESTS=OFF -DBUILD_MANUAL_TESTS=OFF
                      -DCMAKE_INSTALL_LIBDIR=lib ) # poppler >= 25 needs C++23 (GCC 14)
     cmake .. -DCMAKE_INSTALL_PREFIX="$SDK_HOME" -DCMAKE_C_FLAGS="$BF" -DCMAKE_CXX_FLAGS="$BF" -DCMAKE_BUILD_TYPE="$CMAKE_BUILD_TYPE" -DENABLE_XPDF_HEADERS=ON -DENABLE_UNSTABLE_API_ABI_HEADERS=ON "${natron_options[@]}"
+    # no PDF-signature backend, as in the macOS and Windows SDKs: openfx-arena's ReadPDF only
+    # renders pages, and the packages ship neither NSS nor GPGME
+    if grep -q -E '^#define ENABLE_(NSS3|GPGME) 1' config.h; then
+        echo "Error: poppler was configured with a PDF-signature backend (config.h)" >&2
+        exit 1
+    fi
     cmake --build . -j"${MKJOBS}"
     cmake --install .
     popd

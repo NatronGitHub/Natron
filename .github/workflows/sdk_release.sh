@@ -29,7 +29,7 @@
 #       uploading- and replaced- assets of an earlier replace of the same names (one that failed or
 #       was cancelled) are deleted first: two replaces of the same names must not run at once (the
 #       publishing jobs are serialized by their concurrency groups).
-#   sdk_release.sh prune [-n] [-u ERE] [-d DAYS] [-K KEEP] [-k ID]... TAG PREFIX...
+#   sdk_release.sh prune [-n] [-S [-x]] [-u ERE] [-d DAYS] [-K KEEP] [-k ID]... TAG PREFIX...
 #       Delete the archives of TAG uploaded more than DAYS (30) days ago, except the KEEP (2)
 #       newest complete archives of each PREFIX (one platform and architecture, e.g.
 #       natron-sdk-macos-arm64-) and the archives ID. An archive is a set of assets, all named
@@ -46,7 +46,11 @@
 #       which also keeps a longer prefix out (natron_package_repo-clangarm64-... never matches
 #       natron_package_repo- with it). An archive is complete when each of its files (whole or
 #       in parts) has its .sha256 (uploaded last, deleted first). -n: print what would be
-#       deleted, delete nothing.
+#       deleted, delete nothing. -S: instead, list the archives that have no <ID>.SOURCES.txt
+#       asset (the directions to their source, which the archives published before them lack),
+#       whatever their date and however few the archives of their PREFIX, except the -k IDs; a
+#       dry run, unless -x is given, which deletes them, and which refuses to run without -k (the
+#       pinned archives: sdk-source-mirror.rst gives the commands that list them).
 #   sdk_release.sh find [-u ERE] TAG PREFIX
 #       Print "<upload date> <ID>" of the complete archives of PREFIX on TAG, newest first
 #       (nothing if TAG doesn't exist or can't be read).
@@ -356,10 +360,12 @@ replace)
     replace_assets "$@"
     ;;
 prune)
-    dry=false keep=''
-    while getopts nu:d:K:k: opt; do
+    dry=false keep='' unsourced=false delete=false
+    while getopts nSxu:d:K:k: opt; do
         case $opt in
         n) dry=true ;;
+        S) unsourced=true ;;
+        x) delete=true ;;
         u) ere=$OPTARG ;;
         d) RETENTION_DAYS=$OPTARG ;;
         K) KEEP_NEWEST=$OPTARG ;;
@@ -369,16 +375,37 @@ prune)
     done
     shift $((OPTIND - 1))
     [ $# -ge 2 ] || usage
+    # (-S: a dry run unless -x; -x only with -S, and never without the pinned archives)
+    if [ "$unsourced" = true ]; then
+        if [ "$delete" = true ]; then
+            [ -n "$keep" ] || { echo "Error: prune -S -x deletes only with the pinned archives as -k ID (none given): nothing deleted" >&2; exit 2; }
+        else
+            dry=true
+        fi
+    elif [ "$delete" = true ]; then
+        echo "Error: prune -x is for -S (prune without -S deletes unless -n)" >&2; exit 2
+    fi
     tag=$1; shift
     list=$(assets "$tag")
     cutoff=$(iso_date $(( ${SDK_RELEASE_NOW:-$(date +%s)} - RETENTION_DAYS * 86400 )))
-    echo "$tag: deleting the archives uploaded before $cutoff, except the $KEEP_NEWEST newest of each of: $*"
+    # (-S: the IDs that have their <ID>.SOURCES.txt)
+    sourced=''
+    verb=deleting
+    [ "$dry" = false ] || verb="listing (dry run)"
+    if [ "$unsourced" = true ]; then
+        echo "$tag: $verb the archives without a SOURCES.txt, of: $*"
+        sourced=$(ASSETS=1 archives "$ere" "$@" <<< "$list" | awk '$2 == $1 ".SOURCES.txt" { print $1 }' | tr '\n' ' ')
+    else
+        echo "$tag: $verb the archives uploaded before $cutoff, except the $KEEP_NEWEST newest of each of: $*"
+    fi
     # "keep|delete <date> <ID> (<why>)", newest first
-    plan=$(archives "$ere" "$@" <<< "$list" | awk -v cutoff="$cutoff" -v n="$KEEP_NEWEST" -v days="$RETENTION_DAYS" -v keep="$keep" '
-        BEGIN { split(keep, k, " "); for (i in k) kept[k[i]] = 1 }
+    plan=$(archives "$ere" "$@" <<< "$list" | awk -v cutoff="$cutoff" -v n="$KEEP_NEWEST" -v days="$RETENTION_DAYS" -v keep="$keep" \
+        -v unsourced="$unsourced" -v sourced="$sourced" '
+        BEGIN { split(keep, k, " "); for (i in k) kept[k[i]] = 1; split(sourced, s, " "); for (i in s) has[s[i]] = 1 }
         {
             date = $1; id = $2; complete = $3; prefix = $4
-            if (complete == "yes" && count[prefix] < n) { count[prefix]++; why = "one of the " n " newest of " prefix }
+            if (unsourced == "true") why = (id in kept) ? "kept (-k)" : (id in has) ? "has its SOURCES.txt" : ""
+            else if (complete == "yes" && count[prefix] < n) { count[prefix]++; why = "one of the " n " newest of " prefix }
             else if (date >= cutoff) why = "less than " days " days old"
             else if (id in kept) why = "kept (-k)"
             else why = ""

@@ -436,10 +436,18 @@ make the tag, then run the job again. ``source-archive.sh`` also fetches by
 its sha a commit that no branch or tag has any more, which GitHub serves
 until it garbage-collects it.
 
-The macOS and Linux SDKs still build their own OSMesa and LLVM
-(the same Mesa 25.0.7 and LLVM 19.1.7), which their archives carry, so the
-osmesa-install archive is only needed for builds outside these SDKs. CI
-reads the SDKs this way:
+The Linux SDK installs osmesa-install's archive of its architecture
+(``tools/jenkins/include/scripts/pkg/osmesa.sh`` pins its release and its
+SHA-256s), as Windows' ``mingw-w64-osmesa`` package does.
+``OSMESA_FROM_SOURCE=1`` in the environment of a local SDK build builds
+OSMesa and LLVM from source instead; ``linux_sdk.yml`` doesn't pass it, so CI
+falls back to the source build only when the default of
+``OSMESA_FROM_SOURCE`` in ``osmesa.sh`` is set to 1, which changes the SDK
+key and so rebuilds the SDK; the macOS SDKs still
+build their own OSMesa and LLVM, from the same osmesa-install commit (Mesa
+25.0.7 and LLVM 19.1.7). Each SDK archive carries them, so the osmesa-install
+archive is only needed for builds outside these SDKs. CI reads the SDKs this
+way:
 
 - macOS: the DMG workflows and ``ci.yml``'s macOS job use the SDK that
   ``tools/sdk-pins.txt`` pins (``macos_sdk.sh pin``), from ``macos-sdk``, or
@@ -631,7 +639,9 @@ flavour: Python 3.13, Qt 6.12.1, PySide6 6.12.1, `The SDK flavours`_; see
   ``rebuild`` moves ``:<key>-<arch>``, never a pinned image. The image is
   public: anyone can ``docker pull`` it without logging in; only pushing needs
   a token. The registry's SDK images are never deleted (only the stages are,
-  below): they are the exception to the 30-day retention of the SDKs (`The
+  below, and, by hand, the images built before they had the directions to
+  their source, ``linux_sdk.sh delete-unsourced``, :doc:`sdk-source-mirror`):
+  they are the exception to the 30-day retention of the SDKs (`The
   SDK releases`_), and so are the older versions that a moved tag
   (``:<key>-<arch>``, ``:<key>``, ``:latest``, ``:buildcache-<arch>-<stage>``)
   leaves untagged.
@@ -1378,12 +1388,28 @@ summary.
 - *What it is.* The MacPorts SDK of ``tools/tart/provision.sh``
   (``/opt/local``, ``/opt/osmesa``, ``/opt/llvm``, the overlay), for macOS
   14.0, with the Qt, PySide and Python of its flavour. The MacPorts binary
-  archives on macOS 15 are built for macOS 15, so
-  ``provision.sh`` runs with ``BUNDLE_ONLY_REBUILD=1``: the archives are used
-  for the build tools, and the ports whose files go into the DMG (and the
-  overlay ports) are built from source. From scratch, that is about 8.5
-  hours of runner time on Intel (two stages), and 3.6 hours on arm64 (one
-  stage). OSMesa and LLVM are built with ``MACOSX_DEPLOYMENT_TARGET=14.0``.
+  archives of macOS 15 are built for macOS 15, so ``provision.sh`` runs with
+  ``BUNDLE_ONLY_REBUILD=1``: it gives ``port`` the options ``os.major=23
+  os.version=23.6.0``, after every port name, and installs MacPorts'
+  archives of macOS 14 (``darwin_23``, built for 14.0), which are registered
+  as such (``provision.sh``'s ``fixups`` step fails on a port registered for
+  another platform). A ``port install`` or ``port upgrade`` run by hand in
+  such an SDK needs the same options. The ports without such an archive are
+  built from source: the overlay ports and the ports with other variants
+  than the default ones, 36 ports on both architectures. Some ports get
+  their own options (``MP_PORT_OPTIONS``): poppler is built without
+  MacPorts' legacy support, which its Portfile turns on for macOS 14 and
+  whose Apple files, under the APSL 2.0, can't go into the GPL DMG, and
+  ImageMagick 7 with the SDK's MacPorts clang, rather than the older one
+  that MacPorts would add for it. ``rebuild_target`` then rebuilds the ports whose files
+  go into the DMG and that are still built for a newer macOS (none, with
+  these archives). From scratch, the qt5 SDK takes about 4.2 hours of runner
+  time on Intel and 2.3 hours on arm64, in one stage each, and the qt6 SDK
+  about 8.5 hours in two stages on Intel and 2.5 hours in one stage on
+  arm64. OSMesa and LLVM come
+  from osmesa-install's archives for macOS 14.0, of the commit that
+  ``tools/jenkins/macos-release.sh`` pins (else they are built with
+  ``MACOSX_DEPLOYMENT_TARGET=14.0``).
   The stage that finishes warns (in the run summary) about the ports still
   built for a newer macOS after a rebuild (``rebuild_target.skip``, e.g.
   librsvg's Rust std objects).
@@ -1418,15 +1444,15 @@ summary.
   ``from_<arch>``, an asset of the ``macos-sdk`` release (for example an SDK
   made before the pins): ``port sync``, the pinned ports, ``upgrade`` of the
   outdated ports whose files go into the DMG, with the dependencies that
-  ``port upgrade`` upgrades with them, and of the ports that own a file of the
-  same name as one of their libraries or executables, whose sources the
-  licence step of the DMG lists too: for example xz-bootstrap's
-  ``liblzma.5.dylib``, or automake's ``install-sh``, a namesake of Python's.
-  The other build tools keep their installed version: the sources of the SDK,
-  ``collect -S -P``, take the Portfile, patches and distfiles of such a port
-  from the sources of the SDK that the update started from, when the ports
-  tree has another version. Then ``rebuild_target`` runs; with a few
-  upgrades, an update takes under an hour. Mode ``scratch`` rebuilds it. An
+  ``port upgrade`` upgrades with them. The other build tools keep their
+  installed version: the sources of the SDK, ``collect -S -P``, take the
+  Portfile, patches and distfiles of such a port from the sources of the SDK
+  that the update started from, when the ports tree has another version, and
+  so does the licence step of the DMG (``collect -P``, with the SDK's
+  sources) for the ports that own a file of the same name as a bundled one,
+  for example xz-bootstrap's ``liblzma.5.dylib``. Then ``rebuild_target``
+  runs; with a few upgrades, an update takes about an hour on arm64 and up to
+  3 hours on Intel. Mode ``scratch`` rebuilds it. An
   update keeps the OSMesa it restores, and the ports built with the old
   Xcode: after changing the OSMesa pin or ``XCODE_APP``, use ``scratch``.
 - *The monthly refresh.* On the first Wednesday of the month,
@@ -1452,7 +1478,7 @@ summary.
   that the tags pin, for the release's bug-fix builds.
 - *Deadlines, save and resume.* A GitHub job may run 360 minutes. Each
   stage runs ``provision.sh`` until it is done or until its budget
-  (``BUDGET_MINUTES``, 290 minutes after the job started), then stops it
+  (``BUDGET_MINUTES``, 325 minutes after the job started), then stops it
   (``macos_sdk.sh run``, exit status 3), saves the whole state
   (``macos_sdk.sh save``: ``/opt/local`` with MacPorts' build
   directories, OSMesa and LLVM, the done markers of ``provision.sh``) as an
@@ -1461,9 +1487,9 @@ summary.
   resumes its build. The last stage fails if the SDK still isn't finished:
   add stages to ``macos_sdk_stages.yml``.
 - *Bounds.* An update that isn't finished after ``UPDATE_MAX_STAGES``
-  stages (2, in ``macos_sdk.yml``) fails: it has then taken as long as a
-  rebuild from scratch on Intel. Raise it if a rebuild from scratch needs
-  more stages. MacPorts' ``rev-upgrade``, which finds the ports whose
+  stages (3, in ``macos_sdk.yml``) fails: it has then taken longer than a
+  rebuild from scratch on Intel (one stage for qt5, two for qt6). Keep it more than the stages
+  of a rebuild from scratch. MacPorts' ``rev-upgrade``, which finds the ports whose
   files link a missing library, never runs by itself and only reports
   (``revupgrade_autorun no`` and ``revupgrade_mode report``, set by
   ``provision.sh``'s ``macports_conf`` step): left to itself, it runs after
@@ -1487,13 +1513,15 @@ stage says which case it is (the DMG workflows only use the pinned SDK, and
 fail before building when it is missing or stale, with the way out in their
 error):
 
-- *The update is not finished after two stages*, or *ports with broken links*
-  after an update, even after their rebuild from source: rebuild the SDK
+- *The update is not finished after three stages* (``UPDATE_MAX_STAGES``),
+  or *ports with broken links* after an update, even after their rebuild
+  from source: rebuild the SDK
   from scratch. Run ``macos_sdk_build.yml`` by hand on the same branch with
   mode ``scratch`` (*Actions*, the workflow, *Run workflow*; or
   ``gh workflow run macos_sdk_build.yml --ref <branch> -f mode=scratch``).
-  That takes about 8.5 hours on Intel (two stages) and 3.6 hours on arm64
-  (one stage), then builds the DMGs and runs their tests. Commit the pin
+  For qt5, that takes about 4.2 hours on Intel and 2.3 hours on arm64, in
+  one stage each (qt6: about 8.5 hours in two stages on Intel, 2.5 hours in
+  one on arm64), then builds the DMGs and runs their tests. Commit the pin
   lines it prints. The update that failed left nothing behind: a stage that
   fails saves no SDK, and the builds keep the SDK they pin.
 - *Ports with broken links* after a rebuild from scratch: the broken links
@@ -1512,6 +1540,20 @@ error):
 
 Re-running the failed stage resumes the same state: it helps only when the
 stage failed for another reason (a network error, a runner lost).
+
+Rebuild only what failed:
+
+- A failed DMG build or DMG test doesn't call for a new SDK: the SDK stages
+  succeeded and saved it, and the run still prints its pin line, with the
+  DMG result. When the cause is in Natron or Natron-Tests, commit that pin
+  line with the fix: the pull request's CI builds and tests the DMG with
+  it. Re-run the failed DMG jobs alone (``gh run rerun <run> --failed``)
+  when they failed for another reason (a network error, a runner lost).
+  Only a fix that changes what defines the SDK makes it stale and calls for
+  a new one.
+- When one architecture's SDK failed, run ``macos_sdk_build.yml`` again for
+  that architecture only (``-f arch=x86_64`` or ``-f arch=arm64``), and
+  keep the other's pin line from the run where it succeeded.
 
 tart: one-time validation
 ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1533,12 +1575,17 @@ plug-ins on machines without a GPU) is OSMesa, built by `osmesa-install
 (``libMangledOSMesa32``) with LLVM's llvmpipe driver. Each platform gets it
 differently:
 
-- **Linux**: the SDK step ``tools/jenkins/include/scripts/pkg/osmesa.sh``,
-  which pins the Mesa, GLU and LLVM tarballs and the Python wheels of Mesa's
-  meson build (with their sha256), and the osmesa-install commit
-  (``OSMESA_INSTALL_COMMIT``). It builds Mesa 25.0.7 with LLVM 19.1.7.
-  Changing it changes the SDK hash: its pull request runs ``linux_sdk.yml``,
-  which rebuilds the SDK, and pins the new images.
+- **Linux**: the SDK step ``tools/jenkins/include/scripts/pkg/osmesa.sh``
+  installs osmesa-install's prebuilt archive of its architecture
+  (``linux-x86_64`` or ``linux-aarch64``, release
+  ``osmesa-mesa-25.0.7-llvm-19.1.7-r3``; ``OSMESA_ARCHIVE_TAG`` and the
+  sha256 of each archive are pinned) into ``/opt/Natron-sdk/osmesa`` and
+  ``/opt/Natron-sdk/llvm``. It also pins the osmesa-install commit
+  (``OSMESA_INSTALL_COMMIT``), the Mesa, GLU and LLVM tarballs and the Python
+  wheels of Mesa's meson build (with their sha256): the corresponding source
+  of the archive, and what ``OSMESA_FROM_SOURCE=1`` builds (Mesa 25.0.7 with
+  LLVM 19.1.7). Changing it changes the SDK hash: its pull request runs
+  ``linux_sdk.yml``, which rebuilds the SDK, and pins the new images.
 - **macOS**: the ``osmesa`` step of ``tools/tart/provision.sh``, with the
   osmesa-install checkout of the tart host, or on GitHub the commit pinned
   by ``NATRON_OSMESA_INSTALL_COMMIT`` in ``tools/jenkins/macos-release.sh``,
@@ -1587,13 +1634,15 @@ osmesa-install also publishes prebuilt archives of Mesa 25.0.7 with LLVM
 pass a `piglit <https://gitlab.freedesktop.org/mesa/piglit>`_ release gate
 before they are published (osmesa-install's ``README.md``, "Testing with
 piglit"). The Windows package uses its Windows archives,
-which piglit doesn't test. The Linux and macOS SDKs build these versions
-themselves.
+which piglit doesn't test, and the Linux SDKs its Linux archives. The macOS
+SDKs build these versions themselves.
 
 **Bumping a pin**: update the osmesa-install commit and the version
-variables in every place above (``pkg/osmesa.sh``, ``provision.sh`` and
-``macos-release.sh``, the ``mingw-w64-osmesa`` PKGBUILD: its release tag and
-archive sha256 of each environment, from the release's ``SHA256SUMS``), then rebuild
+variables in every place above (``pkg/osmesa.sh``: also its release tag
+``OSMESA_ARCHIVE_TAG`` and the archive sha256 of each architecture;
+``provision.sh`` and ``macos-release.sh``; the ``mingw-w64-osmesa``
+PKGBUILD: its release tag and the archive sha256 of each environment; the
+sha256s come from the release's ``SHA256SUMS``), then rebuild
 what uses them: the Linux SDK (automatic, through its hash), the macOS SDK
 (``macos_sdk_build.yml``, mode ``scratch``, and its pins), the Windows package repository (bump
 ``windows_pacman_repo_version.txt`` and republish), and the tart SDK image.

@@ -205,7 +205,7 @@ sudo port install <port> <variants>
 
 `tools/tart/provision.sh` does this, with retries, before every `install` and `upgrade` (except the source builds, `-s`). In a VM without direct internet access, the `.pkg`'s own `port selfupdate` (rsync) hangs until it times out, and the ports tree must be fetched over HTTPS through the proxy (see "Networking" in `tools/tart/README.md`).
 
-On a **newer** macOS, a release SDK also needs `buildfromsource	always`: MacPorts' binary archives would need that macOS (e.g. minos 15.0 on Sequoia), so every port must be built from source, which takes many hours. This path is not tested with the current scripts (the tart image runs macOS 14), and `softwareupdate` probably doesn't offer the Command Line Tools 15.3 there. Leave `macosx_sdk_version` unset: MacPorts then uses the SDK of the running macOS (the Command Line Tools' macOS 14.4 SDK on macOS 14). For a development build that you only run on your own Mac, you can skip this. If ports were installed before these lines were added, rebuild the ones built for a newer macOS (see "Building for an older macOS" below).
+On a **newer** macOS, MacPorts' binary archives of that macOS need it (e.g. minos 15.0 on Sequoia). A release SDK takes MacPorts' archives of macOS 14 instead, which are built for 14.0: give `port` the options `os.major=23 os.version=23.6.0` after each port name of every `install`, `upgrade` and `archivefetch` (e.g. `sudo port install tiff os.major=23 os.version=23.6.0 rdepof:tiff os.major=23 os.version=23.6.0`), which `tools/tart/provision.sh` does on GitHub's macOS 15 runners (`BUNDLE_ONLY_REBUILD=1`). With these options, poppler also needs `legacysupport.newest_darwin_requires_legacy=0 legacysupport.use_mp_libcxx=no legacysupport.use_mp_libcxx_headers=no` after its name: its Portfile otherwise turns on MacPorts' legacy support up to darwin 23, and poppler then links `libMacportsLegacySupport`, whose Apple files are under the APSL 2.0, which can't go into the GPL DMG (its licence check fails on it). The options build it with the Xcode's own libc++ headers for macOS 14.0 (install section 7). The ports registered then have the platform `darwin 23`, and `port outdated` lists them all with `(platform darwin 23 != darwin 24)` on macOS 15: compare the versions only. Every `port` command that installs needs the options, also later by hand, else it installs an archive of the newer macOS. The ports without a macOS 14 archive (the overlay ports, other variants than the default ones) are built from source, with `macosx_deployment_target 14.0`. Without the options, set `buildfromsource	always`: every port is then built from source, which takes many hours. Leave `macosx_sdk_version` unset: MacPorts then uses the SDK of the running macOS (the Command Line Tools' macOS 14.4 SDK on macOS 14). For a development build that you only run on your own Mac, you can skip this. If ports were installed before these lines were added, rebuild the ones built for a newer macOS (see "Building for an older macOS" below).
 
 #### 3. Natron's custom ports
 
@@ -297,11 +297,11 @@ clang++-mp-$CLANG -stdlib=libc++ -std=c++17 -DREQUIRED_CPLUSPLUS=201703L -fopenm
 #### 6. Build tools
 
 ```Shell
-sudo port -v -N install gsed gawk coreutils findutils gzip bash wget bison flex doxygen \
+sudo port -v -N install gsed gawk coreutils findutils gzip bash bison flex doxygen \
     texinfo meson ninja help2man unzip gtest
 ```
 
-(`gtest` is Google Test, required to build the unit tests: a static library, linked into the `Tests` program only, so not part of the DMG.)
+(`gtest` is Google Test, required to build the unit tests: a static library, linked into the `Tests` program only, so not part of the DMG. The scripts download with curl: wget is not needed, and its gnutls and libproxy would bring in cairo `+x11` and X11 libraries. On an SDK installed before, `sudo port uninstall --follow-dependencies wget` removes it with the ports that only it needed.)
 
 A build host that uploads its builds with the Jenkins key `~/.ssh/id_rsa_build_master` also needs `keychain` (`sudo port -v -N install keychain`): `launchBuildMain.sh` loads the key with it, and `tools/jenkins/common.sh` stops if the key exists and `keychain` doesn't.
 
@@ -324,7 +324,6 @@ sudo port -v -N install -f openexr
 # OpenColorIO 2
 sudo port -v -N install minizip-ng pystring
 [ -e /opt/local/include/minizip-ng ] || sudo ln -s . /opt/local/include/minizip-ng
-sudo sed -i '' -e 's/^find_dependency(zstd/#find_dependency(zstd/' /opt/local/lib/cmake/minizip-ng/minizip-ng-config.cmake
 sudo port -v -N install opencolorio  -quartz -python27 -python38 -python39 -python310 -python311 -python312 -python313 -python314
 
 # openfx-io (SeExpr 2.11 only, for SEEXPR_HOME)
@@ -334,9 +333,18 @@ sudo port -v -N install seexpr211
 # against cairo -x11, and would bundle libX11, libXft... in the DMG)
 sudo port -v -N install pango -x11   # or, if pango +x11 is installed already:
 # sudo port -v -N -n upgrade --enforce-variants pango -x11
+# vala (to build librsvg) without its default +valadoc, which pulls in graphviz, gd2 and X11
+# libraries; an older install: install it as below, then
+# sudo port uninstall --follow-dependencies graphviz if "port dependents graphviz" lists nothing
+sudo port -v -N install vala -valadoc
 sudo port -v -N install librsvg -quartz
 # poppler -boost: Boost 1.88 is not needed for its Splash backend
 sudo port -v -N install poppler -boost librevenge libcdr-0.1 sox libzip
+# with the macOS 14 options of install section 2 (os.major=23 ...), give poppler its own after
+# them, so that it doesn't link MacPorts' legacy support:
+# sudo port -v -N install poppler -boost os.major=23 os.version=23.6.0 \
+#     legacysupport.newest_darwin_requires_legacy=0 legacysupport.use_mp_libcxx=no \
+#     legacysupport.use_mp_libcxx_headers=no
 # an older install: sudo port -v -N -n upgrade --enforce-variants poppler -boost, then
 # sudo port uninstall boost boost176 boost188 if "port dependents" lists nothing else for them
 sudo sed -i '' -e 's/Zstd::Zstd/zstd/' /opt/local/lib/pkgconfig/libzip.pc
@@ -344,7 +352,9 @@ sudo sed -i '' -e 's/Zstd::Zstd/zstd/' /opt/local/lib/pkgconfig/libzip.pc
 # Natron no longer uses ImageMagick 6: if the port is installed and nothing depends on it
 # (port dependents ImageMagick), remove every installed version (port installed ImageMagick):
 #   sudo port uninstall ImageMagick @<version>    # for each version listed
-sudo port -v -N install ImageMagick7 +natron -x11 -openexr
+# Its +natron variant (OpenMP) can't use Apple clang: build it with the MacPorts clang of section 5
+# ($CLANG), rather than an older one that MacPorts would install for it
+sudo port -v -N install ImageMagick7 +natron -x11 -openexr configure.compiler=macports-clang-$CLANG
 
 # openfx-gmic needs no extra port: its build downloads pocketfft, its FFT library
 
@@ -353,20 +363,21 @@ sudo port -v -N install ffmpeg +gpl2 +highbitdepth +natronmini
 # COMMERCIAL builds (NATRON_LICENSE=COMMERCIAL) only: LGPL FFmpeg, LibRaw and libheif (no x264/x265),
 # installed in /opt/local/libexec next to the GPL ones (see "COMMERCIAL builds" in section 10)
 sudo port -v -N install ffmpeg-lgpl libraw-lgpl libheif-lgpl
-# openimageio +python311 (and py311-pyside2, section 8) pull NumPy in: install it first, without
-# gfortran, to keep gcc15 and libgcc out. The VFX Reference Platform CY2027 allows NumPy 2.4
-# (https://vfxplatform.com/#reference-platform): the overlay's py-numpy is pinned to 2.4.6.
-sudo port -v -N install py311-numpy -gfortran
-sudo port -v -N install openimageio +freetype +natron +opencolorio +openjpeg +python311 -python310 -python312 -python313 -python314
-# The SDK installs neither onetbb, openvdb nor the GCC runtime (gcc15, gcc15-libcxx, libgcc,
-# libgcc15). On an SDK installed before, switch NumPy to -gfortran if it has +gfortran (port
-# installed py311-numpy) and remove qt5-qtwebengine (section 8), then remove those ports if nothing
-# links their libraries: run otool -L on the files (port contents) of each port that port
-# dependents lists. The registry keeps the dependencies a port was built with, e.g. openimageio on
-# onetbb, so port dependents may list a port that no longer uses it; -f uninstalls anyway:
-#   sudo port -v -N install py311-numpy -gfortran
-#   sudo port -f uninstall py311-numpy @2.4.6_0+accelerate+gfortran   # the replaced image, as port installed lists it
+# openimageio without Python bindings: Natron and the plug-ins use its library and oiiotool, never
+# its Python module, which pulled NumPy in
+sudo port -v -N install openimageio +freetype +natron +opencolorio +openjpeg -python310 -python311 -python312 -python313 -python314
+# The SDK installs neither NumPy, onetbb, openvdb nor the GCC runtime (gcc15, gcc15-libcxx, libgcc,
+# libgcc15). On an SDK installed before, rebuild openimageio without its python variant (-n: only
+# openimageio), remove qt5-qtwebengine (section 8), then remove those ports if nothing links their
+# libraries: run otool -L on the files (port contents) of each port that port dependents lists.
+# The registry keeps the dependencies a port was built with, e.g. openimageio on onetbb or
+# py311-pyside2 on NumPy (shiboken2 uses NumPy only if it is installed), so port dependents may
+# list a port that no longer uses it; -f uninstalls anyway:
+#   sudo port -n -v -N upgrade --enforce-variants openimageio +freetype +natron +opencolorio +openjpeg -python310 -python311 -python312 -python313 -python314
+#   sudo port -f uninstall py311-numpy py311-oldest-supported-numpy   # every version that port installed lists
 #   sudo port -f uninstall onetbb openvdb gcc15 gcc15-libcxx libgcc libgcc15   # those installed and unused
+# and, with ImageMagick7 rebuilt with clang-$CLANG above, clang-17 if $CLANG is not 17 and nothing links it:
+#   sudo port -f uninstall clang-17 llvm-17 clang_select-17 llvm_select-17
 ```
 
 #### 8. Python 3.11, Qt 5 and PySide2
@@ -376,7 +387,14 @@ Python 3.10 is end-of-life and is no longer used (Python version policy, 2026-11
 ```Shell
 sudo port -v -N install python311 py311-pip
 sudo port -v -N install py311-sphinx
-sudo port -v -N install qt5
+# The Qt 5 ports come with py311-pyside2: they have every Qt module that Natron builds with and
+# that the packages ship (tools/jenkins/qt-modules.sh), and macdeployqt (qttools). The qt5
+# meta-port isn't needed: its other modules (qttranslations, qtimageformats, qtquickcontrols,
+# qtconnectivity, ...) are unused; an older install: sudo port uninstall --follow-dependencies qt5
+# The overlay's py311-pyside2 doesn't depend on NumPy: shiboken2 builds without its NumPy array
+# converters when NumPy is not installed. Nor on qt5-qtsvg and qt5-qtimageformats, which Natron
+# doesn't use (PySide2 skips its QtSvg module); an older install:
+# sudo port uninstall qt5-qtsvg qt5-qtimageformats
 sudo port -v -N install py311-pyside2   # its shiboken2 builds against the clang/llvm it depends on
 # The overlay's py311-pyside2 has no QtWebEngine bindings, so the SDK has no qt5-qtwebengine, nor
 # the pulseaudio, FFTW, ffmpeg4, gtk3, mesa and X11 libraries that come with it. On an SDK
@@ -495,7 +513,6 @@ Do this every few weeks, and before a release build. Each step is safe to stop a
    | `graphics/openimageio` | 3.2.3.0 (upstream: 3.1.17.0) + patches | the latest OpenImageIO release, with patches that can read the JPEG 2000 resolutions, the JPEG reduced scales and the half-size RAW image as MIP levels (on request; for RAW, only the files with a colour filter array), that write JPEG 2000 images smaller than 32 pixels, HTJ2K `.jph` files, greyscale HTJ2K images and 32-bit or float images, and report HTJ2K write errors instead of aborting, that keep the MIP levels when oiiotool crops an image to its display window, that keep the program's I/O proxy when the JPEG reader reopens a file, that find WebP without its CMake config (MacPorts' webp is built with autotools), and that label an Ultra HDR JPEG's HDR image linear, not sRGB; GIF, WebP, HTJ2K and Ultra HDR JPEG on (the `+natron` variant fails to configure if one is missing) and TBB off, as in the Linux and Windows SDKs; unpin when upstream reaches 3.2.3.0, keeping the Natron patches |
    | `print/freetype` | 2.15.0_2 (upstream: 2.15.0_0) + patch | no HVF (`/usr/lib/libhvf.dylib`, macOS 15.4+) when `macosx_deployment_target` is older than 15.4: built with a macOS 15.4+ SDK, FreeType's `-lhvf` made `Arena.ofx` fail to load on macOS 14; and a backport of FreeType's unreleased fix 05f343a: 2.15.0 resets reflected transforms rotated within about 1.8° of 45°, 135°, 225° or 315° to the identity, so such text in openfx-arena's Text comes out unrotated; unpin when MacPorts ships a FreeType release that contains 05f343a (2.15.1 or later). Check that upstream has 05f343a before unpinning: `check.sh` only compares version and revision, so a rev-bump alone isn't enough. `sudo port -v upgrade outdated` picks up the revision bump |
    | `audio/sox` | 14.9.0.1, sox_ng (upstream: SoX 14.4.2) | sox_ng, the maintained fork of SoX (SoX 14.4.2 is unmaintained and has unpatched CVEs), installed with the SoX names (`sox.h`, `sox.pc`, `sox`) for openfx-arena's AudioCurve; its library is `libsox_ng.5.dylib`; built without the Opus reader, which is GPL 2.0 only; unpin when upstream's `sox` moves to sox_ng |
-   | `python/py-numpy` | 2.4.6 (upstream: 2.5.5 for Python 3.12 and later) | VFX Reference Platform CY2027 (NumPy 2.4); unpin when the platform year of the branch's next release allows upstream's version |
 
 5. **See what would be upgraded,** now that the overlay is published:
 
@@ -555,21 +572,20 @@ Do this every few weeks, and before a release build. Each step is safe to stop a
 
 9. **Rebuild and test,** if the upgrade touched anything Natron or the plug-ins link to: `qt5`, `py311-pyside2`, `python311`, `boost191`, `ffmpeg`, `openimageio`, `opencolorio`, `libraw`, `openexr`, `ImageMagick7`, `poppler`, `cairo`, `freetype`, … Rebuild from a fresh build directory (install section 10, or "Developing with the MacPorts SDK" below), clear Natron's cache (`rm -rf ~/Library/Caches/INRIA/Natron`), and run the unit tests (see [Testing](#testing)). The release DMGs get the Natron-Tests regression suite in their GitHub workflows, which attach its `-tests.txt` and `-unit_tests_failures.zip` to the release; for a DMG built by hand, run it on a bare macOS 14 (`tools/tart/natron-test.sh`, see install section 10).
 
-With the tart VMs (`tools/tart`), `tools/tart/natron-sdk.sh update` does steps 3 to 7 inside a copy of the SDK image: it installs the MacPorts version set by `MACPORTS_VERSION` in `tools/tart/provision.sh` and syncs the ports tree (instead of `selfupdate`), copies the host checkout's `tools/` into the VM (so update the host checkout first, step 1), runs `check.sh` (and only warns if the overlay is behind upstream: reintegrate on the host first), `./sync.sh`, reinstalls the pinned ports whose installed version differs from the overlay, uninstalls ImageMagick 6 (every installed version) if nothing depends on it, upgrades `py311-pyside2` and uninstalls `qt5-qtwebengine` with the ports that only it needed (pulseaudio, FFTW, ffmpeg4, gtk3, mesa, X11 libraries...) if nothing links it, and stops if it is still installed, all before the upgrades; then it upgrades the outdated ports one by one, installs `ImageMagick7 +natron` if the image doesn't have it yet, and, after the Python migration, reinstalls `py311-numpy` without gfortran if it has `+gfortran` (and uninstalls the replaced image), then uninstalls the GCC runtime (the installed gccNN, gccNN-libcxx and libgcc ports), onetbb and openvdb, and the overlay's former giflib 5, if nothing links their libraries (the check reads the linkage, not only `port dependents`, whose registry can be stale), rebuilds from source the ports (and OSMesa/LLVM) built for a macOS newer than 14.0, if any (see "Building for an older macOS"; on the macOS 14 image there should be none), rebuilds OSMesa/LLVM if they are not Mesa 25.0.7 / LLVM 19.1.7 (install section 4), and re-applies the fixups. The previous image is kept as `natron-sdk-sonoma-prev`. See `tools/tart/README.md`.
+With the tart VMs (`tools/tart`), `tools/tart/natron-sdk.sh update` does steps 3 to 7 inside a copy of the SDK image: it installs the MacPorts version set by `MACPORTS_VERSION` in `tools/tart/provision.sh` and syncs the ports tree (instead of `selfupdate`), copies the host checkout's `tools/` into the VM (so update the host checkout first, step 1), runs `check.sh` (and only warns if the overlay is behind upstream: reintegrate on the host first), `./sync.sh`, reinstalls the pinned ports whose installed version differs from the overlay, uninstalls ImageMagick 6 (every installed version) if nothing depends on it, upgrades `py311-pyside2` and uninstalls `qt5-qtwebengine` with the ports that only it needed (pulseaudio, FFTW, ffmpeg4, gtk3, mesa, X11 libraries...) if nothing links it, and stops if it is still installed, then upgrades `poppler` (without GPGME and NSS) and uninstalls `gpgmepp` and `nss` with the ports that only they needed, and `qt5-qtsvg` and `qt5-qtimageformats`, if nothing links them, all before the upgrades; then it upgrades the outdated ports one by one, installs `ImageMagick7 +natron` if the image doesn't have it yet, and, after the Python migration (which also rebuilds `openimageio` without its python variant), uninstalls NumPy, then the GCC runtime (the installed gccNN, gccNN-libcxx and libgcc ports), onetbb and openvdb, the overlay's former giflib 5, `giflib5` (the overlay's `libjxl` uses `giflib6`), `zstdConfig.cmake` (the overlay's `minizip-ng` doesn't need it, and the qt6 ports can't be built while it is active), and clang-17 and llvm-17 where the SDK's MacPorts clang is newer, if nothing links their libraries (the check reads the linkage, not only `port dependents`, whose registry can be stale), and `wget`, the `qt5` meta-port and `graphviz` (after reinstalling `vala -valadoc`) with the ports that only they needed; it rebuilds from source the ports (and OSMesa/LLVM) built for a macOS newer than 14.0, if any (see "Building for an older macOS"; on the macOS 14 image there should be none), rebuilds OSMesa/LLVM if they are not Mesa 25.0.7 / LLVM 19.1.7 (install section 4), and re-applies the fixups. The previous image is kept as `natron-sdk-sonoma-prev`. See `tools/tart/README.md`.
 
 #### Switching from Python 3.10 to 3.11
 
-Until 2026-11-17 the SDK used Python 3.10, which is end-of-life. On a machine installed before, after the routine above (steps 1 to 6), install the Python 3.11 ports, switch `openimageio`'s Python bindings, and redo the selections and links of install sections 8 and 9:
+Until 2026-11-17 the SDK used Python 3.10, which is end-of-life. On a machine installed before, after the routine above (steps 1 to 6), install the Python 3.11 ports, rebuild `openimageio` without Python bindings, and redo the selections and links of install sections 8 and 9:
 
 ```Shell
 sudo port -v -N install python311 py311-pip
-sudo port -v -N install py311-numpy -gfortran    # before py311-pyside2 and openimageio: no gcc15 and libgcc (install section 7)
 sudo port -v -N install py311-sphinx
 sudo port -v -N install py311-pyside2       # builds from source if there is no binary archive: allow an hour or more
 sudo port -v -N install py311-dmgbuild      # only to build the .dmg
 # -n: only openimageio is rebuilt (without it, --enforce-variants would apply the variants to its dependencies)
 sudo port -n -v -N upgrade --enforce-variants openimageio +freetype +natron +opencolorio +openjpeg \
-    +python311 -python310 -python312 -python313 -python314
+    -python310 -python311 -python312 -python313 -python314
 
 sudo port select --set python python311
 sudo port select --set python3 python311
@@ -582,7 +598,7 @@ sudo ln -sfn dmgbuild-3.11 /opt/local/bin/dmgbuild   # if py311-dmgbuild is inst
 
 Also `sudo port -v -N install py311-mako py311-yaml py311-packaging`: they are needed to rebuild OSMesa (install section 4).
 
-Check that the build sees Python 3.11: `python3 --version`, `ls -l /opt/local/bin/shiboken2`, and `port installed openimageio` (it must show `+python311`). `opencolorio` is installed without Python bindings and needs no change. Then rebuild Natron from a **fresh** build directory, with `-DPython3_EXECUTABLE=/opt/local/bin/python3.11` (a build directory configured with Python 3.10 keeps it in its CMake cache), and run the tests (step 9).
+Check that the build sees Python 3.11: `python3 --version`, `ls -l /opt/local/bin/shiboken2`, and `port installed openimageio` (it must show no `+python3NN` variant). `opencolorio` is installed without Python bindings and needs no change. Then rebuild Natron from a **fresh** build directory, with `-DPython3_EXECUTABLE=/opt/local/bin/python3.11` (a build directory configured with Python 3.10 keeps it in its CMake cache), and run the tests (step 9).
 
 Once Natron builds and passes the tests, remove Python 3.10 and everything that uses it. Remove the inactive ports first: the variant switch leaves the old `openimageio +python310` installed but inactive, and it would still show up as a dependent of `python310`. Then check that `port rdependents python310` (recursive) lists only `py310-*` ports; if the active `openimageio` is listed, the variant switch above didn't happen, so don't go on:
 
@@ -786,7 +802,7 @@ cmake --build build -j$(sysctl -n hw.ncpu)
 
 These are the macOS CI job's commands (`.github/workflows/ci.yml`), except that CI has no OFX plug-ins: it leaves `OFX_PLUGIN_PATH` unset and skips the tests that need them with `GTEST_FILTER='-BaseTest.*'` in the `ctest` environment.
 
-The shiboken2 generator parses the headers with its own libclang (LLVM 18 for PySide2 5.15), which lacks some builtins and macros that the libc++ headers of newer SDKs use (`__builtin_clzg`, `__GCC_DESTRUCTIVE_SIZE`, in the macOS 27 SDK of Xcode 27). `Global/ShibokenClangCompat.h` provides parse-only stand-ins for them, so the macOS 27 SDK works with no workaround. If a newer SDK makes the bindings fail with `use of undeclared identifier` (a `__builtin_...` or a predefined macro such as `__GCC_...`), add the builtin or macro to that header. For an error that a macro can't fix (for example a type trait such as `__is_nothrow_convertible`), use an older SDK: export `SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk` for both the configure and `cmake --build`, not only at configure time, since shiboken runs during the build. The same applies to `launchBuildMain.sh`. This doesn't work with the Xcode generator (see below).
+The shiboken2 generator parses the headers with its own libclang (LLVM 18 for PySide2 5.15; the overlay's qt5-qttools also uses LLVM 18, so that the SDK has one MacPorts clang), which lacks some builtins and macros that the libc++ headers of newer SDKs use (`__builtin_clzg`, `__GCC_DESTRUCTIVE_SIZE`, in the macOS 27 SDK of Xcode 27). `Global/ShibokenClangCompat.h` provides parse-only stand-ins for them, so the macOS 27 SDK works with no workaround. If a newer SDK makes the bindings fail with `use of undeclared identifier` (a `__builtin_...` or a predefined macro such as `__GCC_...`), add the builtin or macro to that header. For an error that a macro can't fix (for example a type trait such as `__is_nothrow_convertible`), use an older SDK: export `SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk` for both the configure and `cmake --build`, not only at configure time, since shiboken runs during the build. The same applies to `launchBuildMain.sh`. This doesn't work with the Xcode generator (see below).
 
 ### Xcode
 

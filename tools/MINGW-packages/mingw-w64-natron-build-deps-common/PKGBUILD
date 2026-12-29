@@ -2,7 +2,7 @@
 
 pkgname="${MINGW_PACKAGE_PREFIX}-natron-build-deps-common"
 pkgver=2026.11
-pkgrel=11
+pkgrel=12
 pkgdesc="Minimal package set for building Natron installer for any version of Qt"
 url="https://natrongithub.github.io/"
 arch=("any")
@@ -40,7 +40,7 @@ depends=(
   "${MINGW_PACKAGE_PREFIX}-opencolorio"
   "${MINGW_PACKAGE_PREFIX}-openexr"
   "${MINGW_PACKAGE_PREFIX}-imath"
-  # openfx-arena deps (poppler is MSYS2's own; SoX is Natron's sox_ng build)
+  # openfx-arena deps (poppler is Natron's, without PDF-signature backends; SoX is Natron's sox_ng build)
   "${MINGW_PACKAGE_PREFIX}-natron_imagemagick"
   "${MINGW_PACKAGE_PREFIX}-poppler"
   "${MINGW_PACKAGE_PREFIX}-poppler-data"
@@ -58,7 +58,8 @@ depends=(
   # installer (no crash reporter until #1183: no breakpad, no dump_syms)
   "zip"
   "unzip"
-  "${MINGW_PACKAGE_PREFIX}-firebird"
+  # (no firebird: the packages leave out Qt's SQL drivers, genDllVersions.sh, and mingw-w64-qt5-base
+  # pulls it in for its own build, makedepends)
   "${MINGW_PACKAGE_PREFIX}-pkgconf"
   "${MINGW_PACKAGE_PREFIX}-python-sphinx"   # the bundled docs: its alabaster theme (a dependency of it)
   "${MINGW_PACKAGE_PREFIX}-ntldd"   # DLL dependency lists for bundling

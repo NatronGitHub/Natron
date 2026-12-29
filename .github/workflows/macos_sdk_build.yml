@@ -15,7 +15,8 @@ name: macOS SDK
 #   builds then fail, the pin being stale), on the branch of that change, which then commits the
 #   printed lines in tools/sdk-pins.txt. mode update starts from the pinned SDK (or from: an
 #   asset of the macos-sdk release, e.g. an SDK made before the pins); mode scratch rebuilds it
-#   (about 8.5 hours on Intel, 3.6 on arm64), also the way out of an update that fails
+#   (qt5: about 4.2 hours on Intel, 2.3 on arm64, in one stage; qt6: about 8.5 hours in two
+#   stages on Intel, 2.5 hours in one on arm64), also the way out of an update that fails
 #   (Documentation/source/maintainers/github-builds.rst, "Recovering the macOS SDK").
 # - Monthly (refresh), on RB-2.6: an update of the pinned qt5 SDKs against the current MacPorts ports
 #   tree (the qt6 SDKs are updated by hand, flavour qt6, on RB-2.7 or RB-2.6); when both DMGs and

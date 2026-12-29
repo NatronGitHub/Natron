@@ -1,7 +1,8 @@
 #!/bin/bash
 # Build or update the local tart image containing the Natron macOS SDK
 # (MacPorts + Natron overlay ports, OSMesa/LLVM, clang, Qt5/PySide2, packaging tools; with
-# SDK_FLAVOUR=qt6, Qt 6.12/PySide6 and Python 3.13 in the image natron-sdk-sonoma-qt6).
+# SDK_FLAVOUR=qt6, the default in a checkout of a release branch after RB-2.6 (tart-common.sh),
+# Qt 6.12/PySide6 and Python 3.13 in the image natron-sdk-sonoma-qt6).
 #
 #   natron-sdk.sh create    build $SDK_IMAGE from $BASE_IMAGE (resumes an interrupted run;
 #                           REDO="step..." re-runs steps already done in $SDK_IMAGE-wip)

@@ -25,7 +25,7 @@ homepage            https://pyside.org/
 # Qt 6.8 is not supported on macOS 13 (Darwin 22)
 if {[vercmp ${qt6.version} 6.8] >= 0} {
     version             6.12.1
-    revision            0
+    revision            1
     checksums           rmd160  0e7c225ee819d82af1285534c40e3c69dc448ded \
                         sha256  0aa1cc6fccad1a3d326c01a793597d2c7cc9c81a9da2c2dd37e5d0bab04f2300 \
                         size    18260624
@@ -38,7 +38,7 @@ if {[vercmp ${qt6.version} 6.8] >= 0} {
     # Same clang version as for qt6-qtbase
 } else {
     version             6.7.3
-    revision            2
+    revision            3
     checksums           rmd160  38dea392d656b16f4c0ad6b8e0971740f2080805 \
                         sha256  a4c414be013d5051a2d10a9a1151e686488a3172c08a57461ea04b0a0ab74e09 \
                         size    14591496
@@ -58,8 +58,10 @@ if {${name} ne ${subport}} {
     depends_lib-append \
         port:clang-${clang_version} \
         port:libxml2 \
-        port:libxslt \
-        port:py${python.version}-numpy
+        port:libxslt
+
+    # Natron: no NumPy (the SDK has no other use for it): shiboken6 builds without its NumPy
+    # support when NumPy is not installed (sources/shiboken6/libshiboken/CMakeLists.txt)
 
     depends_build-append \
         path:bin/cmake:cmake \

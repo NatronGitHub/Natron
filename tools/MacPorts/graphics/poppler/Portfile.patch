@@ -1,0 +1,61 @@
+--- Portfile.orig	2026-12-28 11:00:45
++++ Portfile	2026-12-28 11:00:56
+@@ -13,7 +13,7 @@
+ conflicts           poppler-devel xpdf-tools
+ set my_name         poppler
+ version             26.12.0
+-revision            0
++revision            1
+ epoch               1
+ 
+ categories          graphics
+@@ -55,18 +55,20 @@
+                     port:freetype \
+                     port:gettext-runtime \
+                     path:lib/pkgconfig/glib-2.0.pc:glib2 \
+-                    port:gpgmepp \
+                     path:lib/pkgconfig/harfbuzz.pc:harfbuzz \
+                     port:lcms2 \
+                     port:libiconv \
+                     path:include/turbojpeg.h:libjpeg-turbo \
+                     port:libpng \
+-                    port:nss \
+                     port:openjpeg \
+                     port:poppler-data \
+                     port:tiff \
+                     port:zlib
+ 
++# Natron: without the PDF-signature backends, GPGME and NSS (ENABLE_GPGME, ENABLE_NSS3 below),
++# so that the SDK and the DMG don't carry gpgmepp, gpgme, libassuan, libgpg-error, gnupg2, nss and
++# nspr: Natron reads PDFs and never signs or verifies them.
++
+ gobject_introspection yes
+ 
+ # remove top-level paths, such that internal headers and
+@@ -113,7 +115,7 @@
+                     -DENABLE_BROTLI=ON \
+                     -DENABLE_CPP=ON \
+                     -DENABLE_GLIB=ON \
+-                    -DENABLE_GPGME=ON \
++                    -DENABLE_GPGME=OFF \
+                     -DENABLE_GTK_DOC=OFF \
+                     -DENABLE_HARFBUZZ=ON \
+                     -DENABLE_LCMS=ON \
+@@ -121,7 +123,7 @@
+                     -DENABLE_LIBJPEG=ON \
+                     -DENABLE_LIBOPENJPEG=ON \
+                     -DENABLE_LIBTIFF=ON \
+-                    -DENABLE_NSS3=ON \
++                    -DENABLE_NSS3=OFF \
+                     -DENABLE_QT5=OFF \
+                     -DENABLE_QT6=OFF \
+                     -DENABLE_UNSTABLE_API_ABI_HEADERS=ON \
+@@ -129,7 +131,7 @@
+                     -DGLIB2_MKENUMS_PYTHON=${configure.python} \
+                     -DINSTALL_GLIB_DEMO=OFF \
+                     -DRUN_GPERF_IF_PRESENT=OFF \
+-                    -DWITH_NSS3=ON
++                    -DWITH_NSS3=OFF
+ 
+ # Poppler cmake doesn't understand build type "MacPorts"; use release unless +debug is set
+ if {[variant_isset debug]} {

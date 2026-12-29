@@ -1,5 +1,5 @@
---- Portfile.orig	2026-12-19 16:49:54
-+++ Portfile	2026-12-19 22:26:42
+--- Portfile.orig	2026-12-27 18:27:38
++++ Portfile	2026-12-28 11:15:19
 @@ -4,15 +4,19 @@
  
  name             sox
@@ -26,7 +26,7 @@
  
  description      the Swiss Army knife of audio manipulation
  long_description \
-@@ -22,15 +26,14 @@
+@@ -22,15 +26,17 @@
  	tools. It doesn't do anything very well, but sooner or later it \
  	comes in very handy.
  
@@ -35,6 +35,9 @@
 -use_bzip2        yes
 +homepage            https://codeberg.org/sox_ng/sox_ng
 +master_sites     https://codeberg.org/sox_ng/sox_ng/releases/download/sox_ng-${version}/
++# Natron: the SDK source mirror's copy (tools/license/source-archive.sh), when codeberg fails: a
++# pinned port's distfile isn't on MacPorts' own mirrors
++master_sites-append https://downloads.sourceforge.net/project/natron/Third_Party/Sources/MacPorts/${name}/
  
  depends_build       path:bin/pkg-config:pkgconfig
  
@@ -47,7 +50,7 @@
  
  platform darwin 11 {
  	# System grep fails: "grep: Regular expression too big"
-@@ -45,13 +48,10 @@
+@@ -45,13 +51,10 @@
  		port:libiconv		\
  		port:libid3tag		\
  		port:libmad		\
@@ -61,7 +64,7 @@
  		port:twolame		\
  		port:wavpack		\
  		port:zlib
-@@ -62,23 +62,32 @@
+@@ -62,23 +65,32 @@
  		--disable-silent-rules	\
  		--disable-openmp	\
  		--enable-symlinks	\

@@ -1,0 +1,45 @@
+#==================================================================================================
+# GCC7 fixes
+#
+# error: function 'GfxFontLoc& GfxFontLoc::operator=(GfxFontLoc&&)' defaulted on
+# its redeclaration with an exception-specification that differs from the
+# implicit exception-specification ''
+#
+# error: function 'X509CertificateInfo::EntityInfo&
+# X509CertificateInfo::EntityInfo::operator=(X509CertificateInfo::EntityInfo&&)'
+# defaulted on its redeclaration with an exception-specification that differs
+# from the implicit exception-specification ''
+#==================================================================================================
+--- poppler/GfxFont.cc.orig
++++ poppler/GfxFont.cc
+@@ -180,7 +180,7 @@
+ 
+ GfxFontLoc::GfxFontLoc(GfxFontLoc &&other) noexcept = default;
+ 
+-GfxFontLoc &GfxFontLoc::operator=(GfxFontLoc &&other) noexcept = default;
++GfxFontLoc &GfxFontLoc::operator=(GfxFontLoc &&other) = default;
+ 
+ void GfxFontLoc::setPath(GooString *pathA)
+ {
+--- poppler/GfxFont.h.orig
++++ poppler/GfxFont.h
+@@ -124,7 +122,7 @@
+     GfxFontLoc(const GfxFontLoc &) = delete;
+     GfxFontLoc(GfxFontLoc &&) noexcept;
+     GfxFontLoc &operator=(const GfxFontLoc &) = delete;
+-    GfxFontLoc &operator=(GfxFontLoc &&other) noexcept;
++    GfxFontLoc &operator=(GfxFontLoc &&other);
+ 
+     // Set the 'path' string from a GooString on the heap.
+     // Ownership of the object is taken.
+--- poppler/CertificateInfo.h.orig	2026-11-05 17:16:40.000000000 -0500
++++ poppler/CertificateInfo.h	2026-11-17 14:36:11.951827696 -0500
+@@ -110,7 +110,7 @@
+         ~EntityInfo() = default;
+ 
+         EntityInfo(EntityInfo &&) noexcept = default;
+-        EntityInfo &operator=(EntityInfo &&) noexcept = default;
++        EntityInfo &operator=(EntityInfo &&) = default;
+ 
+         EntityInfo(const EntityInfo &) = delete;
+         EntityInfo &operator=(const EntityInfo &) = delete;

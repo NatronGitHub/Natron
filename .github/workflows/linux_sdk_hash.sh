@@ -26,6 +26,9 @@ case ${SDK_FLAVOUR:-qt5} in
     *) echo "linux_sdk_hash.sh: SDK_FLAVOUR is qt5 or qt6, not $SDK_FLAVOUR" >&2; exit 2 ;;
 esac
 if command -v sha256sum > /dev/null; then sha256=(sha256sum); else sha256=(shasum -a 256); fi
+# (an unknown COMMIT would hash an empty list: fail instead)
+git rev-parse -q --verify "${1:-HEAD}^{commit}" > /dev/null ||
+    { echo "linux_sdk_hash.sh: ${1:-HEAD} is not a commit of this repository" >&2; exit 2; }
 # (an entry of OTHER_ONLY ending in / is a directory, else a file)
 git ls-tree -r "${1:-HEAD}" -- "${SDK_FILES[@]}" |
     awk -F '\t' -v other="${OTHER_ONLY[*]}" '

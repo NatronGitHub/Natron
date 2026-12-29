@@ -206,12 +206,13 @@ jobs:
         uses: actions/checkout@v7
         with:
           submodules: recursive
-      - name: Unit tests of the Python tools (tools/utils, tools/md2rst.py, tools/check_overlays.py, tools/vfx_caps.py and its check of the SDK pins, tools/check_recipe_files.py and its check of the SDK recipes, tools/tutorials, the docs' plug-in tutorials)
+      - name: Unit tests of the Python tools (tools/utils, tools/md2rst.py, tools/check_overlays.py, tools/check_patch_copies.py and its check of the SDK patches' copies, tools/vfx_caps.py and its check of the SDK pins, tools/check_recipe_files.py and its check of the SDK recipes, tools/tutorials, the docs' plug-in tutorials)
         shell: bash
         run: |
           python3 -m unittest discover -s tools/utils -p 'test_*.py' -v
           python3 -m unittest discover -s tools -p 'test_md2rst.py' -v
           python3 -m unittest discover -s tools -p 'test_check_overlays.py' -v
+          python3 -m unittest discover -s tools -p 'test_check_patch_copies.py' -v
           python3 -m unittest discover -s tools -p 'test_vfx_caps.py' -v
           python3 -m unittest discover -s tools -p 'test_check_recipe_files.py' -v
           python3 -m unittest discover -s tools/tutorials -p 'test_*.py' -v
@@ -254,6 +255,7 @@ jobs:
           .github/workflows/publish_weekly_test.sh
           tools/jenkins/release-ref_test.sh
           tools/jenkins/check-plugin-bundles_test.sh
+          tools/tart/provision_test.sh
           tools/jenkins/check-openssl3_test.sh
           tools/jenkins/check-gpl-libraw_test.sh
           tools/jenkins/include/scripts/build-Linux-sdk_test.sh
@@ -267,12 +269,7 @@ jobs:
           # the SDKs that tools/sdk-pins.txt pins for this branch (the base branch of a pull request;
           # the other branches' lines are ignored) must be built from this commit's SDK definitions
           # (macos_sdk.sh key, linux_sdk.sh key): a change of a definition re-pins them in its pull request
-          .github/workflows/macos_sdk.sh pin arm64 > /dev/null
-          # TODO(sdk-pins): the macOS x86_64 SDK of this round is still building: a stale pin is a warning
-          # until its re-pin, which makes it a failure again, as for arm64 (no CI job builds with it; the
-          # x86_64 DMG workflows still fail on a stale pin, macos_sdk.sh pin in natron_key.yml)
-          .github/workflows/macos_sdk.sh pin x86_64 > /dev/null 2> "$RUNNER_TEMP/pin.txt" ||
-            echo "::warning::macOS x86_64 SDK: $(sed 's/^::error:://' "$RUNNER_TEMP/pin.txt")"
+          for a in arm64 x86_64; do .github/workflows/macos_sdk.sh pin "$a" > /dev/null; done
           for a in x86_64 aarch64; do .github/workflows/linux_sdk.sh pin "$a" > /dev/null; done
           # the SDKs of the other flavour (on RB-2.6, RB-2.7's qt6 lines; macos_sdk.sh branch), whose
           # definitions are on this branch too: a stale or missing pin is a warning, not a failure (the
@@ -488,17 +485,20 @@ jobs:
 
       - name: Install Natron build dependencies
         run: |
+          # The Qt and PySide of the branch's SDK flavour: Qt 5 and PySide2 (qt5, RB-2.6),
+          # Qt 6 and PySide6 (qt6, RB-2.7), as in mingw-w64-natron-build-deps-qt5 and -qt6.
+          if [ "$(.github/workflows/linux_sdk.sh flavour)" = qt6 ]; then qt=6 pyside=6; else qt=5 pyside=2; fi
           pkgs=(
             git unzip
             ${MINGW_PACKAGE_PREFIX}-cc ${MINGW_PACKAGE_PREFIX}-cmake ${MINGW_PACKAGE_PREFIX}-ninja
             ${MINGW_PACKAGE_PREFIX}-pkgconf ${MINGW_PACKAGE_PREFIX}-wget ${MINGW_PACKAGE_PREFIX}-ccache
             ${MINGW_PACKAGE_PREFIX}-boost ${MINGW_PACKAGE_PREFIX}-cairo ${MINGW_PACKAGE_PREFIX}-fontconfig
             ${MINGW_PACKAGE_PREFIX}-expat ${MINGW_PACKAGE_PREFIX}-python
-            ${MINGW_PACKAGE_PREFIX}-qt5-base ${MINGW_PACKAGE_PREFIX}-pyside2 ${MINGW_PACKAGE_PREFIX}-shiboken2
+            ${MINGW_PACKAGE_PREFIX}-qt$qt-base ${MINGW_PACKAGE_PREFIX}-pyside$pyside ${MINGW_PACKAGE_PREFIX}-shiboken$pyside
             ${MINGW_PACKAGE_PREFIX}-python-qtpy ${MINGW_PACKAGE_PREFIX}-gtest
             # RenderSoakTest takes the backtraces of a stalled NatronRenderer with gdb
             ${MINGW_PACKAGE_PREFIX}-gdb
-            # shiboken2 needs clang and llvm-tools, see tools/MINGW-packages/mingw-w64-natron-build-deps-qt5
+            # shiboken2 and shiboken6 need clang and llvm-tools, see tools/MINGW-packages/mingw-w64-natron-build-deps-qt5 and -qt6
             ${MINGW_PACKAGE_PREFIX}-clang ${MINGW_PACKAGE_PREFIX}-llvm-tools
           )
           # mirror.msys2.org sometimes stalls ("Operation too slow"): retry the
@@ -516,8 +516,8 @@ jobs:
           done
           # Fail loudly here rather than later with "No CMAKE_CXX_COMPILER could be found".
           pacman -Q "${pkgs[@]}"
-          command -v g++ cmake ninja ccache shiboken2 python
-          python -c 'import shiboken2; import PySide2.QtCore; print("PySide2", PySide2.__version__, "Qt", PySide2.QtCore.qVersion())'
+          command -v g++ cmake ninja ccache shiboken$pyside python
+          python -c "import shiboken$pyside; import PySide$pyside.QtCore as c, PySide$pyside as p; print('PySide$pyside', p.__version__, 'Qt', c.qVersion())"
 
       # as build_installer.yml's package tests (the MSYS2 installer job) run it: gdb, attached by Windows
       # pid, on a MinGW-built hung program

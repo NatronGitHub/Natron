@@ -160,6 +160,8 @@ check "branch: qt5 on RB-2.7, RB-2.6's lines" "RB-2.6" "$(env -u SDK_BRANCH -u G
 check "branch: qt6 on RB-2.8, its own lines" "RB-2.8" "$(env -u SDK_BRANCH -u GITHUB_BASE_REF GITHUB_REF_NAME=RB-2.8 SDK_FLAVOUR=qt6 "$script" branch)"
 check "branch: qt6, SDK_BRANCH=RB-2.6 is kept" "RB-2.6" "$(SDK_BRANCH=RB-2.6 SDK_FLAVOUR=qt6 "$script" branch)"
 check "flavour: not qt5 or qt6" "2" "$(SDK_FLAVOUR=qt7 "$script" key > /dev/null 2>&1 || echo $?)"
+check "key: an unknown commit fails" "2" "$("$script" key 0123456789abcdef0123456789abcdef01234567 > /dev/null 2>&1 || echo $?)"
+check "key: HEAD by name" "$key" "$("$script" key HEAD)"
 check "flavour: qt5 and qt6 keys differ" "yes" "$([ "$key" != "$key6" ] && echo yes)"
 check "platform and prefix: qt5" "macos-arm64 natron-sdk-macos-arm64-" "$("$script" platform arm64) $("$script" prefix arm64)"
 check "platform and prefix: qt6" "macos-qt6-x86_64 natron-sdk-macos-qt6-x86_64-" \

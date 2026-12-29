@@ -125,7 +125,7 @@ overrides() {
     # shellcheck source=tools/MINGW-packages/natron_repo_common.sh
     (export SDK_FLAVOUR=$1; source "$(dirname "$script")/../../tools/MINGW-packages/natron_repo_common.sh"; natron_repo_overrides | paste -sd' ' -)
 }
-for t in "qt5|freetype qt5-base libultrahdr x265 natron_boost-libs natron_boost openjpeg2 libsndfile librsvg" "|freetype qt5-base libultrahdr x265 natron_boost-libs natron_boost openjpeg2 libsndfile librsvg" "qt6|freetype libultrahdr x265 natron_boost-libs natron_boost openjpeg2 libsndfile librsvg"; do
+for t in "qt5|freetype qt5-base libultrahdr x265 natron_boost-libs natron_boost openjpeg2 libsndfile librsvg poppler" "|freetype qt5-base libultrahdr x265 natron_boost-libs natron_boost openjpeg2 libsndfile librsvg poppler" "qt6|freetype libultrahdr x265 natron_boost-libs natron_boost openjpeg2 libsndfile librsvg poppler"; do
     f=${t%%|*} want=${t#*|}
     got=$(overrides "$f")
     if [ "$got" = "$want" ]; then
@@ -199,5 +199,29 @@ for t in "msys2|$want" "msys2+deps|$want" "msys2+inkscape|error;returned 1" "msy
         echo "FAIL the overrides replace MSYS2's Boost (installed: $i): $got, expected $want"; failed=1
     fi
 done
+
+# natron_sdk_no_unwanted_packages with a stub pacman -Q that knows the packages of $INSTALLED
+no_unwanted() {
+    # shellcheck source=tools/MINGW-packages/natron_repo_common.sh
+    (MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64
+     pacman() { [ "$1" = -Q ] && [[ " $INSTALLED " == *" ${2#mingw-w64-ucrt-x86_64-} "* ]]; }
+     source "$(dirname "$script")/../../tools/MINGW-packages/natron_repo_common.sh"
+     natron_sdk_no_unwanted_packages; echo "returned $?")
+}
+for t in "poppler qt5-base|returned 0" \
+         "poppler nss nspr qt5-base|::error::packages that the SDK must not have are installed: mingw-w64-ucrt-x86_64-nss mingw-w64-ucrt-x86_64-nspr" \
+         "qt5-svg qt5-imageformats|::error::packages that the SDK must not have are installed: mingw-w64-ucrt-x86_64-qt5-svg mingw-w64-ucrt-x86_64-qt5-imageformats" \
+         "qt6-base qt6-svg gpgme|::error::packages that the SDK must not have are installed: mingw-w64-ucrt-x86_64-gpgme mingw-w64-ucrt-x86_64-qt6-svg"; do
+    i=${t%%|*} want=${t#*|}
+    got=$(INSTALLED=$i no_unwanted | head -n 1)
+    got=${got%% (pacman*}
+    if [ "$got" = "$want" ]; then
+        echo "PASS no unwanted SDK packages (installed: $i)"
+    else
+        echo "FAIL no unwanted SDK packages (installed: $i): $got, expected $want"; failed=1
+    fi
+done
+INSTALLED=firebird
+if no_unwanted | grep -q -x "returned 1"; then echo "PASS no unwanted SDK packages fails (installed: firebird)"; else echo "FAIL no unwanted SDK packages (installed: firebird): returned 0"; failed=1; fi
 
 exit "$failed"

@@ -243,8 +243,13 @@ Every Mach-O file in the ``.dmg`` must have a minimum macOS (``minos`` in
 - The bundled libraries, Qt, PySide2 and the Python framework come from
   MacPorts. ``macports.conf`` has ``macosx_deployment_target 14.0``. On macOS
   14 that is MacPorts' default, and its binary archives (built for the macOS
-  they were made on) are used. On a newer build macOS, ``buildfromsource
-  always`` is needed too (``step_macports_conf`` sets it there).
+  they were made on) are used. On a newer build macOS (GitHub's macOS 15
+  runners), ``provision.sh`` (``BUNDLE_ONLY_REBUILD=1``) installs MacPorts'
+  archives of macOS 14 instead, with the port options ``os.major=23
+  os.version=23.6.0``, and builds from source the ports that have no such
+  archive and those of the DMG still built for a newer macOS; without
+  ``BUNDLE_ONLY_REBUILD``, ``step_macports_conf`` sets ``buildfromsource
+  always`` there.
   ``macosx_sdk_version`` keeps its default (the build OS's SDK).
   ``rev-upgrade`` only reports (``revupgrade_autorun no``, ``revupgrade_mode
   report``): ``provision.sh``'s ``rebuild_target`` step runs it, rebuilds
