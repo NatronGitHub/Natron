@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Unit tests of make_tutorial_projects.py, check_tutorial_project.py and of set_params, set_colorspace and the
-clear_project_path splice of the User Guide's Documentation/source/guide/tutorial_project.py, without Natron.
+"""Unit tests of make_tutorial_projects.py, check_tutorial_project.py and of set_params, set_colorspace,
+check_colorspace and the clear_project_path splice of the User Guide's Documentation/source/guide/tutorial_project.py,
+without Natron.
 
 A fake NatronRenderer (a Python script) stands for Natron: it runs the generators with Python, and
 for the load check prints the line of a passing project unless the project holds UNLOADABLE.
@@ -339,6 +340,9 @@ class HelperParam:
     def setValue(self, value, dimension: int) -> None:  # noqa: N802
         self.values[dimension] = value
 
+    def getValue(self, dimension: int = 0):  # noqa: N802
+        return self.values[dimension]
+
 
 class HelperChoiceParam(HelperParam):
     """A choice parameter: an option ID that it lacks keeps the old value."""
@@ -370,6 +374,19 @@ class HelperNode:
 
     def getScriptName(self) -> str:  # noqa: N802
         return "Node1"
+
+    def getLabel(self) -> str:  # noqa: N802
+        return "Node1"
+
+    def getPluginID(self) -> str:  # noqa: N802
+        return "fr.inria.built-in.Write"
+
+
+class HelperReadNode(HelperNode):
+    """A Read node: its File Colorspace is the input one."""
+
+    def getPluginID(self) -> str:  # noqa: N802
+        return "fr.inria.built-in.Read"
 
 
 class SetParamsTest(unittest.TestCase):
@@ -413,6 +430,16 @@ class SetParamsTest(unittest.TestCase):
             with self.subTest(values=values):
                 with self.assertRaises(SystemExit):
                     tutorial_project.set_params(self.node, values)
+
+
+class HelperProject:
+    """A loaded project that holds one node, labelled Node1."""
+
+    def __init__(self, node):
+        self.node = node
+
+    def getChildren(self):  # noqa: N802
+        return [self.node]
 
 
 class HelperColorspaceParam(HelperChoiceParam):
@@ -466,6 +493,37 @@ class SetColorspaceTest(unittest.TestCase):
         del self.node.params["ocioOutputSpaceSet"]
         tutorial_project.set_colorspace(self.node, ("sRGB",))
         self.assertEqual(self.node.params["ocioOutputSpaceIndex"].values, ["sRGB"])
+
+    def test_read_node(self):
+        """A Read node gets its input menu set and marked as chosen, and its output menu is left alone."""
+        node = HelperReadNode()
+        node.params.update(
+            ocioInputSpaceIndex=HelperColorspaceParam(),
+            ocioInputSpaceSet=HelperParam(),
+            ocioOutputSpaceIndex=HelperColorspaceParam(),
+        )
+        tutorial_project.set_colorspace(node, ("sRGB",))
+        self.assertEqual(node.params["ocioInputSpaceIndex"].values, ["sRGB"])
+        self.assertEqual(node.params["ocioInputSpaceSet"].values, [True])
+        self.assertEqual(node.params["ocioOutputSpaceIndex"].values, [None])
+
+    def test_file_colorspace(self):
+        """A Read node's File Colorspace is its input one, a Write node's its output one."""
+        self.assertEqual(tutorial_project.file_colorspace(HelperReadNode()), "ocioInputSpace")
+        self.assertEqual(tutorial_project.file_colorspace(self.node), "ocioOutputSpace")
+
+    def test_check_colorspace(self):
+        """The space set and marked as chosen passes; another space, or one not marked as chosen, stops."""
+        project = HelperProject(self.node)
+        tutorial_project.set_colorspace(self.node, ("Rec 709 Curve",))
+        tutorial_project.check_colorspace(project, "p.ntp", "Node1", ("nuke_rec709", "Rec 709 Curve"))
+        with self.assertRaises(SystemExit):
+            tutorial_project.check_colorspace(project, "p.ntp", "Node1", ("sRGB",))
+        self.node.params["ocioOutputSpaceSet"].set(False)
+        with self.assertRaises(SystemExit):
+            tutorial_project.check_colorspace(project, "p.ntp", "Node1", ("Rec 709 Curve",))
+        del self.node.params["ocioOutputSpaceSet"]
+        tutorial_project.check_colorspace(project, "p.ntp", "Node1", ("Rec 709 Curve",))
 
     def test_stops(self):
         """A config without any of the names, a menu that doesn't take the option, or a node without the menu stops."""

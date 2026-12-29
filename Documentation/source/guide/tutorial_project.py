@@ -21,8 +21,8 @@ Keep it in step with openfx-misc's doc/tutorial_project.py, which does the
 same for the plug-in tutorials: the functions of the same name do the same
 thing, with the same arguments first (this module's create also takes the
 parameter values, its load_project the labels of the nodes to find, and it
-adds set_format, colorspace_option_is, set_colorspace, check_writes,
-node_by_label and write_text).
+adds set_format, colorspace_option_is, file_colorspace, set_colorspace,
+check_colorspace, check_writes, node_by_label and write_text).
 
 NatronRenderer -t runs a generator without __file__, so a generator finds
 this module from its own path on the command line, the argument after -t,
@@ -193,37 +193,87 @@ def colorspace_option_is(option: str, name: str) -> bool:
     return False
 
 
+def file_colorspace(node: Any) -> str:
+    """Returns the prefix of the File Colorspace parameters of a node.
+
+    Args:
+        node: The Read or Write node.
+
+    Returns:
+        ocioInputSpace for a Read node, which converts from the file's colour
+        space, ocioOutputSpace for a Write node, which converts to it.
+    """
+    if node.getPluginID() == "fr.inria.built-in.Read":
+        return "ocioInputSpace"
+    return "ocioOutputSpace"
+
+
 def set_colorspace(node: Any, names: Sequence[str]) -> None:
-    """Sets the File Colorspace of a Write node, by its name in the config.
+    """Sets the File Colorspace of a Read or Write node, by its config name.
 
     The colour spaces have other names in other OpenColorIO configs (Rec 709
     Curve in Natron's natron config, nuke_rec709 in the blender one), so the
     first of the names that the node's config has is set, through the menu.
-    The colour space is also marked as chosen (ocioOutputSpaceSet), so that
-    a change of file name keeps it: the menu marks it only when the choice
-    differs from the writer's default for the file type.
+    The colour space is also marked as chosen (ocioInputSpaceSet or
+    ocioOutputSpaceSet), so that a change of file name keeps it: the menu
+    marks it only when the choice differs from the default for the file type.
+
+    A Read node of a file that is not there yet (footage that the reader
+    downloads) needs it: the JPEG reader can't guess the colour space of a
+    missing file and leaves the default, linear, where sRGB is meant.
 
     Args:
-        node: The Write node.
+        node: The Read or Write node.
         names: The colour space names to look for, in order.
 
     Raises:
         SystemExit: The node has no File Colorspace parameters, its config
             has none of the names, or the menu doesn't take the option.
     """
-    choice = param(node, "ocioOutputSpaceIndex")
+    prefix = file_colorspace(node)
+    choice = param(node, prefix + "Index")
     options = [str(choice.getOption(i)) for i in range(choice.getNumOptions())]
     for name in names:
         for option in options:
             if colorspace_option_is(option, name):
-                set_params(node, {"ocioOutputSpaceIndex": option})
-                if node.getParam("ocioOutputSpaceSet") is not None:
-                    set_params(node, {"ocioOutputSpaceSet": True})
+                set_params(node, {prefix + "Index": option})
+                if node.getParam(prefix + "Set") is not None:
+                    set_params(node, {prefix + "Set": True})
                 return
     raise SystemExit(
         "%s: the OpenColorIO config has no colour space %s"
         % (node.getScriptName(), " or ".join(names))
     )
+
+
+def check_colorspace(
+    project: Any, path: str, label: str, names: Sequence[str]
+) -> None:
+    """Checks the File Colorspace of a Read or Write node of a loaded project.
+
+    Args:
+        project: The app that holds the loaded project.
+        path: The .ntp file, for the messages.
+        label: The label of the node.
+        names: The colour space names that set_colorspace was given.
+
+    Raises:
+        SystemExit: The node is missing, or its File Colorspace is not one of
+            the names or is not marked as chosen.
+    """
+    node = node_by_label(project, label)
+    prefix = file_colorspace(node)
+    got = param(node, prefix + "Index").getValueID()
+    if not any(colorspace_option_is(got, n) for n in names):
+        raise SystemExit(
+            "%s: the File Colorspace of %s is %s" % (path, label, got)
+        )
+    chosen = node.getParam(prefix + "Set")
+    if chosen is not None and not chosen.getValue():
+        raise SystemExit(
+            "%s: the File Colorspace of %s is not marked as chosen"
+            % (path, label)
+        )
 
 
 def check_writes(
@@ -268,17 +318,7 @@ def check_writes(
                 raise SystemExit(
                     "%s: %s.%s is %s, not %s" % (path, label, name, got, value)
                 )
-        got = param(node, "ocioOutputSpaceIndex").getValueID()
-        if not any(colorspace_option_is(got, n) for n in colorspaces):
-            raise SystemExit(
-                "%s: the File Colorspace of %s is %s" % (path, label, got)
-            )
-        chosen = node.getParam("ocioOutputSpaceSet")
-        if chosen is not None and not chosen.getValue():
-            raise SystemExit(
-                "%s: the File Colorspace of %s is not marked as chosen"
-                % (path, label)
-            )
+        check_colorspace(project, path, label, colorspaces)
         if coding is not None:
             got = param(node, "infoPixelFormat").getValue()
             if got != coding:
