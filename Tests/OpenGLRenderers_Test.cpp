@@ -494,10 +494,10 @@ TEST(OpenGLRenderers, ActionNeverWaitsOnTheMainThreadAndHonoursAbort)
 // them back to flushResources ("request the host to flush its GPU resources if it holds any", ofxGPURender.h) at once
 // when the plug-in's context holds some: kOfxStatOK, so that the plug-in retries its allocation, else
 // kOfxStatReplyDefault. The trims of the GPU APIs (GPUApiBackend::trimBufferPools(): Clear All Caches, the
-// Preferences, memory pressure) delete at once the idle textures of the contexts that no render holds and no instance
-// is attached to (HostSupport's ContextPool::trimUnclaimedTexturePools()), on a thread of their own; the other contexts
-// delete them when they are next made current (an attached instance: OpenGLRender.TrimLeavesAttachedContextsForLater).
-// Before, every context waited until it was next made current.
+// Preferences, memory pressure) delete at once the idle textures of the contexts that no render is lent and no thread
+// holds (HostSupport's ContextPool::trimUnclaimedTexturePools()), on a thread of their own, instances attached or not
+// (OpenGLRender.TrimFreesTheIdleTexturesOfAttachedContexts); the other contexts delete them when they are next made
+// current. Before, every context waited until it was next made current.
 TEST(OpenGLRenderers, TexturePoolSharedByTheContextsAndTrimmed)
 {
     if ( !NatronTest::requireOpenGLRendering() ) {
@@ -538,7 +538,7 @@ TEST(OpenGLRenderers, TexturePoolSharedByTheContextsAndTrimmed)
     }
     // a trim of the GPU APIs, on a thread without a context
     appPTR->getGPUBackend(GPUApi::OpenGL)->trimBufferPools();
-    EXPECT_GE(context->texturePoolStats().idle, 1) << "the context isn't current: not deleted yet";
+    EXPECT_GE(context->texturePoolStats().idle, 1) << "lent to a render (acquire()): not deleted yet";
     {
         GL::CurrentContext current(*context);
         ASSERT_TRUE( current.ok() );
@@ -555,10 +555,10 @@ TEST(OpenGLRenderers, TexturePoolSharedByTheContextsAndTrimmed)
         giveBackATexture();
         EXPECT_GE(context->texturePoolStats().idle, 1);
     }
-    // a context that no render holds and no instance is attached to: deleted by the trim
+    // a context that no render is lent and no thread holds: deleted by the trim
     pool->release(&key, device);
     appPTR->getGPUBackend(GPUApi::OpenGL)->trimBufferPools();
-    EXPECT_EQ(0, context->texturePoolStats().idle) << "the trim deletes the textures of a context that no render holds and no instance is attached to";
+    EXPECT_EQ(0, context->texturePoolStats().idle) << "the trim deletes the textures of a context that no render is lent and no thread holds";
     EXPECT_EQ(0, context->texturePoolStats().idleBytes);
 }
 

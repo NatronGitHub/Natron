@@ -325,6 +325,11 @@ Keeping a large script fast
   Preferences gives it back too, and the memory of the renders still running
   when they end. Natron also gives it back when the system is short of
   memory, and after a GPU render that ran out of GPU memory. With OpenGL,
-  a render that ran out of GPU memory gives back the memory of the OpenGL
-  context it used; in the other cases, each context gives back its memory
-  when it next renders, or when Natron quits.
+  **Clear All Caches**, unchecking a device or turning OpenGL off in the
+  Preferences, and a system short of memory give back the memory of the
+  OpenGL contexts that aren't rendering at that moment; a context that is
+  rendering gives it back when it next renders, or, if it doesn't render
+  again (OpenGL turned off, its device unchecked), at the next **Clear All
+  Caches**, when the system is short of memory, or when Natron quits. A
+  render that ran out of GPU memory gives back the memory of the OpenGL
+  context it used.
