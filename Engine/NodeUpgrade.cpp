@@ -443,6 +443,77 @@ relinkDependents(const std::vector<Dependent>& dependents,
     }
 }
 
+// An upgrade that can be undone (NodeUpgradeUndo): the old node, kept out of the graph, the new one, and the links and
+// expressions of the other nodes that read the old node, which an undo gives back to it
+struct Replacement
+{
+    NodeWPtr oldNode;
+    NodeWPtr newNode;
+    std::vector<Dependent> dependents;
+};
+
+// Takes the old node out of the graph once the new node has its place (its outputs, and the links of the other nodes,
+// unlinkDependents()): destroyed, or, with replaced (an upgrade that can be undone), deactivated as a deleted node is
+// for its undo, and recorded. Its name is free either way, also if its destruction waits for its renders
+// (Node::destroyNode()), and its Python variable is gone: the new node gets both.
+void
+retireOldNode(const NodePtr& oldNode,
+              const NodePtr& newNode,
+              const std::vector<Dependent>& dependents,
+              std::vector<Replacement>* replaced)
+{
+    if (!replaced) {
+        oldNode->destroyNode(false, false);
+
+        return;
+    }
+    // its own links are left as they are, for an undo
+    oldNode->deactivate(NodesList(), true, false, true, false, false);
+    Replacement replacement;
+    replacement.oldNode = oldNode;
+    replacement.newNode = newNode;
+    replacement.dependents = dependents;
+    replaced->push_back(replacement);
+}
+
+// The undo and the redo of an upgrade: to, out of the graph, takes the place of from, which leaves the graph as a node
+// deleted for undo does: to gets the outputs of from, keeps the inputs that it had when it left the graph (those of
+// from, as the upgrade gave them), and the dependents, the links and expressions of the other nodes that read from,
+// read to. Both nodes have the same script name, which only the node in the graph holds.
+void
+swapNodes(const NodePtr& from,
+          const NodePtr& to,
+          const std::vector<Dependent>& dependents)
+{
+    unlinkDependents(dependentsOf(*from, *to), *from);
+    std::vector<std::pair<NodeWPtr, int> > outputs;
+    NodesWList outputNodes;
+    from->getOutputs_mt_safe(outputNodes);
+    std::set<Node*> visited;
+    for (const NodeWPtr& output : outputNodes) {
+        const NodePtr node = output.lock();
+        if ( !node || !visited.insert( node.get() ).second ) {
+            continue;
+        }
+        for (int i = 0; i < node->getNInputs(); ++i) {
+            if (node->getRealGuiInput(i) == from) {
+                outputs.push_back( std::make_pair(node, i) );
+            }
+        }
+    }
+    // (in this order: the Python variable of their name is that of from until it leaves the graph)
+    from->deactivate(NodesList(), true, false, true, false, false);
+    to->activate(NodesList(), false, false);
+    for (const std::pair<NodeWPtr, int>& output : outputs) {
+        if ( const NodePtr node = output.first.lock() ) {
+            ignore_result( node->connectInput(to, output.second) );
+        }
+    }
+    // (what can't be restored, the upgrade reported)
+    NodeUpgradeResult ignored;
+    relinkDependents(dependents, *to, &ignored);
+}
+
 // A link or a valid expression of a knob of the old node itself (path), which the new node restores from the
 // serialization of the old one
 struct OwnLink
@@ -1190,10 +1261,11 @@ callUpgradeInstance(const Node& oldNode,
 // dimensions), and of the parameters that Natron makes for every node (Disable...), except those that are as the old
 // version made them, which keep what the new version makes (as a parameter at its default gets the new default in
 // upgrade()). The node's callbacks are those that the script set. upgradeInstance() of the new version is then called,
-// while the old node can still be read.
+// while the old node can still be read. With replaced, the old node is kept for an undo (retireOldNode()).
 void
 upgradePyPlug(const NodePtr& node,
-              NodeUpgradeResult* report)
+              NodeUpgradeResult* report,
+              std::vector<Replacement>* replaced)
 {
     const NodePtr newNode = createNode(node, report->newMajor, NodeSerializationPtr(), false);
     if ( !newNode || (newNode->getMajorVersion() != report->newMajor) ) {
@@ -1318,7 +1390,7 @@ upgradePyPlug(const NodePtr& node,
     // as upgrade() does below
     const std::vector<Dependent> dependents = dependentsOf(*node, *newNode);
     unlinkDependents(dependents, *node);
-    node->destroyNode(false, false);
+    retireOldNode(node, newNode, dependents, replaced);
     try {
         newNode->setScriptName(oldName);
     } catch (const std::exception& e) {
@@ -1334,30 +1406,15 @@ upgradePyPlug(const NodePtr& node,
     }
 } // upgradePyPlug
 
-// Upgrades node, which can be upgraded, to report->newMajor
+// Upgrades node, which can be upgraded (upgradeCandidate()), to report->newMajor; with replaced, the old node is kept
+// for an undo (retireOldNode())
 void
 upgrade(const NodePtr& node,
-        NodeUpgradeResult* report)
+        NodeUpgradeResult* report,
+        std::vector<Replacement>* replaced)
 {
     if ( node->isPyPlug() ) {
-        upgradePyPlug(node, report);
-
-        return;
-    }
-    const std::string pluginID = node->getPluginID();
-    Plugin* plugin = 0;
-    try {
-        plugin = appPTR->getPluginBinary(toQString(pluginID), report->newMajor, -1, false);
-    } catch (const std::exception&) {
-    }
-    if (!plugin) {
-        report->reason = tr("version %1 isn't installed").arg(report->newMajor);
-
-        return;
-    }
-    std::string notOffered;
-    if ( !plugin->isOffered(&notOffered) ) {
-        report->reason = tr("version %1 can't be used here: %2").arg(report->newMajor).arg( toQString(notOffered) );
+        upgradePyPlug(node, report, replaced);
 
         return;
     }
@@ -1410,8 +1467,7 @@ upgrade(const NodePtr& node,
     takePlaceInGraph(*node, newNode, report);
     const std::vector<Dependent> dependents = dependentsOf(*node, *newNode);
     unlinkDependents(dependents, *node);
-    // its name is free once it is destroyed, even if its destruction waits for its renders (Node::destroyNode())
-    node->destroyNode(false, false);
+    retireOldNode(node, newNode, dependents, replaced);
     try {
         newNode->setScriptName(oldName);
     } catch (const std::exception& e) {
@@ -1427,9 +1483,10 @@ upgrade(const NodePtr& node,
     }
 } // upgrade
 
-// upgradeNodeToLatestMajor() inside a node tree creation (upgradeAsNodeTree())
+// The report of node before its upgrade: its versions, and why it can't be upgraded (reason), as far as it is known
+// before the new version is created. node is upgraded if newMajor > oldMajor and reason is empty.
 NodeUpgradeResult
-upgradeNode(const NodePtr& node)
+upgradeCandidate(const NodePtr& node)
 {
     NodeUpgradeResult report;
     if (!node) {
@@ -1449,8 +1506,36 @@ upgradeNode(const NodePtr& node)
         return report;
     }
     report.reason = whyNotUpgradable(*node, report);
-    if ( report.reason.isEmpty() ) {
-        upgrade(node, &report);
+    if ( !report.reason.isEmpty() || report.isPyPlug ) {
+        // (the installed script of a PyPlug makes its new node, upgradePyPlug())
+        return report;
+    }
+    Plugin* plugin = 0;
+    try {
+        plugin = appPTR->getPluginBinary(toQString(report.pluginID), report.newMajor, -1, false);
+    } catch (const std::exception&) {
+    }
+    if (!plugin) {
+        report.reason = tr("version %1 isn't installed").arg(report.newMajor);
+
+        return report;
+    }
+    std::string notOffered;
+    if ( !plugin->isOffered(&notOffered) ) {
+        report.reason = tr("version %1 can't be used here: %2").arg(report.newMajor).arg( toQString(notOffered) );
+    }
+
+    return report;
+}
+
+// upgradeNodeToLatestMajor() inside a node tree creation (upgradeAsNodeTree())
+NodeUpgradeResult
+upgradeNode(const NodePtr& node,
+            std::vector<Replacement>* replaced)
+{
+    NodeUpgradeResult report = upgradeCandidate(node);
+    if ( (report.newMajor > report.oldMajor) && report.reason.isEmpty() ) {
+        upgrade(node, &report, replaced);
     }
 
     return report;
@@ -1524,7 +1609,8 @@ upgradeAsNodeTree(const AppInstancePtr& app,
 
 void
 appendUpgrades(const NodeCollectionPtr& group,
-               std::list<NodeUpgradeResult>* reports)
+               std::list<NodeUpgradeResult>* reports,
+               std::vector<Replacement>* replaced)
 {
     // a copy: the upgrades replace nodes
     const NodesList nodes = group->getNodes();
@@ -1536,25 +1622,148 @@ appendUpgrades(const NodeCollectionPtr& group,
         const std::string pluginID = ( embedded ? embedded : node )->getPluginID();
         const int major = ( embedded ? embedded : node )->getMajorVersion();
         if ( latestMajor(pluginID) > major ) {
-            reports->push_back( upgradeNode(node) );
+            reports->push_back( upgradeNode(node, replaced) );
             continue;
         }
         // (the nodes of a PyPlug, a Write node and a Tracker are their own)
         NodeGroup* isGroup = node->isEffectGroup();
         if ( isGroup && !node->isPyPlug() && isGroup->isSubGraphUserVisible() ) {
-            appendUpgrades(std::dynamic_pointer_cast<NodeCollection>( node->getEffectInstance() ), reports);
+            appendUpgrades(std::dynamic_pointer_cast<NodeCollection>( node->getEffectInstance() ), reports, replaced);
         }
     }
 }
+
+// Whether group, or a Group in it, has a node that upgradeNodesToLatestMajors() would upgrade
+bool
+hasUpgradableNode(const NodeCollection& group)
+{
+    for (const NodePtr& node : group.getNodes()) {
+        if ( !node->isPartOfProject() || !node->isActivated() ) {
+            continue;
+        }
+        const NodeUpgradeResult candidate = upgradeCandidate(node);
+        if (candidate.newMajor > candidate.oldMajor) {
+            if ( candidate.reason.isEmpty() ) {
+                return true;
+            }
+            continue;
+        }
+        // as appendUpgrades() visits them
+        NodeGroup* isGroup = node->isEffectGroup();
+        if ( isGroup && !node->isPyPlug() && isGroup->isSubGraphUserVisible() && hasUpgradableNode(*isGroup) ) {
+            return true;
+        }
+    }
+
+    return false;
+}
 } // anonymous namespace
 
-NodeUpgradeResult
-upgradeNodeToLatestMajor(const NodePtr& node)
+struct NodeUpgradeUndo::Implementation
+{
+    std::vector<Replacement> replacements; // in the order of the upgrades
+    bool undone = false;
+};
+
+NodeUpgradeUndo::NodeUpgradeUndo()
+    : _imp(new Implementation)
+{
+}
+
+NodeUpgradeUndo::~NodeUpgradeUndo()
+{
+    // the nodes out of the graph: the old ones, or the new ones after an undo (as a command that deletes nodes, or
+    // that creates them, destroys them when it leaves the undo stack)
+    for (const Replacement& replacement : _imp->replacements) {
+        const NodePtr node = ( _imp->undone ? replacement.newNode : replacement.oldNode ).lock();
+        if ( node && !node->isActivated() ) {
+            try {
+                node->destroyNode(false, false);
+            } catch (const std::exception&) {
+            }
+        }
+    }
+}
+
+bool
+NodeUpgradeUndo::empty() const
+{
+    return _imp->replacements.empty();
+}
+
+bool
+NodeUpgradeUndo::isUndone() const
+{
+    return _imp->undone;
+}
+
+void
+NodeUpgradeUndo::undo()
 {
     assert( QThread::currentThread() == qApp->thread() );
+    if ( _imp->undone || _imp->replacements.empty() ) {
+        return;
+    }
+    _imp->undone = true;
+    const NodePtr first = _imp->replacements.front().oldNode.lock();
+    const AppInstancePtr app = first ? first->getApp() : AppInstancePtr();
+    // as the upgrades connected the new nodes (upgradeAsNodeTree()): the old nodes are told of their inputs once
+    // they are all back
+    upgradeAsNodeTree(app, [this]() {
+        NodesList restored;
+        for (std::vector<Replacement>::reverse_iterator it = _imp->replacements.rbegin(); it != _imp->replacements.rend(); ++it) {
+            const NodePtr oldNode = it->oldNode.lock();
+            const NodePtr newNode = it->newNode.lock();
+            if (oldNode && newNode) {
+                swapNodes(newNode, oldNode, it->dependents);
+                restored.push_back(oldNode);
+            }
+        }
+
+        return restored;
+    });
+    if (app) {
+        app->triggerAutoSave();
+    }
+}
+
+void
+NodeUpgradeUndo::redo()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    if (!_imp->undone) {
+        return;
+    }
+    _imp->undone = false;
+    const NodePtr first = _imp->replacements.front().newNode.lock();
+    const AppInstancePtr app = first ? first->getApp() : AppInstancePtr();
+    upgradeAsNodeTree(app, [this]() {
+        NodesList upgraded;
+        for (const Replacement& replacement : _imp->replacements) {
+            const NodePtr oldNode = replacement.oldNode.lock();
+            const NodePtr newNode = replacement.newNode.lock();
+            if (oldNode && newNode) {
+                swapNodes(oldNode, newNode, replacement.dependents);
+                upgraded.push_back(newNode);
+            }
+        }
+
+        return upgraded;
+    });
+    if (app) {
+        app->triggerAutoSave();
+    }
+}
+
+NodeUpgradeResult
+upgradeNodeToLatestMajor(const NodePtr& node,
+                         NodeUpgradeUndo* undo)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    assert( !undo || !undo->isUndone() );
     NodeUpgradeResult report;
     upgradeAsNodeTree(node ? node->getApp() : AppInstancePtr(), [&]() {
-        report = upgradeNode(node);
+        report = upgradeNode(node, undo ? &undo->_imp->replacements : nullptr);
 
         return createdNodes( std::list<NodeUpgradeResult>(1, report) );
     });
@@ -1563,19 +1772,35 @@ upgradeNodeToLatestMajor(const NodePtr& node)
 }
 
 std::list<NodeUpgradeResult>
-upgradeNodesToLatestMajors(const NodeCollectionPtr& group)
+upgradeNodesToLatestMajors(const NodeCollectionPtr& group,
+                           NodeUpgradeUndo* undo)
 {
     assert( QThread::currentThread() == qApp->thread() );
+    assert( !undo || !undo->isUndone() );
     std::list<NodeUpgradeResult> reports;
     if (group) {
         upgradeAsNodeTree(group->getApplication(), [&]() {
-            appendUpgrades(group, &reports);
+            appendUpgrades(group, &reports, undo ? &undo->_imp->replacements : nullptr);
 
             return createdNodes(reports);
         });
     }
 
     return reports;
+}
+
+bool
+isNodeUpgradable(const NodePtr& node)
+{
+    const NodeUpgradeResult candidate = upgradeCandidate(node);
+
+    return (candidate.newMajor > candidate.oldMajor) && candidate.reason.isEmpty();
+}
+
+bool
+hasUpgradableNodes(const NodeCollectionPtr& group)
+{
+    return group && hasUpgradableNode(*group);
 }
 
 QString
