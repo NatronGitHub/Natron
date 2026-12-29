@@ -388,7 +388,7 @@ Table 3: ofxParam.h, parameter properties
      - See T15
      - OK
    * - P33
-     - Read-only properties on instances ("instance (read only)": Animates, CanUndo, Persistant, ScriptName, DoubleType, DimensionLabel, StringMode, ...)
+     - Read-only properties on instances ("instance (read only)": Animates, CanUndo, Persistant, ScriptName, DoubleType, DimensionLabel, StringMode, ...; ``ofxPropertiesByObject.rst``: Name, Icon and DefaultCoordinateSystem "read only on an instance")
      - MUST
      - The instance copies of these properties (and kOfxParamInterpType) are plug-in read-only (``gInstanceReadOnlyProps`` in hP.cpp); kOfxParamPropGroupOpen stays writable (a Natron extension, ofxNatron.h). With Natron's ``ePluginReadOnlyWarn`` policy (Engine/OfxHost.cpp, core R2, deliberate), a write succeeds, with one warning per property name
      - OK (warns, deliberate: core R2)
@@ -444,7 +444,7 @@ Table 4: OfxParameterSuiteV1 (`ofxParam.h:905-1278 <https://github.com/AcademySo
    * - S7
      - paramGetDerivative `ofxParam.h:1030-1050 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1030-L1050>`__, paramGetIntegral `ofxParam.h:1052-1073 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1052-L1073>`__: "Only double and colour params"
      - MUST
-     - Double 1/2/3D and RGB/RGBA implemented (OPI.cpp: ``derive`` and ``integrate`` of ``OfxDoubleInstance``, ``OfxDouble2DInstance``, ``OfxDouble3DInstance``, ``OfxRGBInstance`` and ``OfxRGBAInstance``) via the curve derivative and integral (KnobImpl.h ``Knob<T>::getIntegrateFromTimeToTime``, Simpson's rule for expressions). Integer → ErrUnsupported (hP.cpp ``IntegerInstance::derive`` and ``IntegerInstance::integrate``)
+     - Double 1/2/3D and RGB/RGBA implemented (OPI.cpp: ``derive`` and ``integrate`` of ``OfxDoubleInstance``, ``OfxDouble2DInstance``, ``OfxDouble3DInstance``, ``OfxRGBInstance`` and ``OfxRGBAInstance``) via the curve derivative and integral (KnobImpl.h ``Knob<T>::getIntegrateFromTimeToTime``, Simpson's rule for expressions). Integer, Integer2D and Integer3D → ErrUnsupported (hP.cpp ``derive`` and ``integrate`` of ``IntegerInstance``, ``Integer2DInstance`` and ``Integer3DInstance``)
      - OK
    * - S8
      - paramSetValue / AtTime `ofxParam.h:1075-1117 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1075-L1117>`__; only in InstanceChanged / interact actions
@@ -459,7 +459,7 @@ Table 4: OfxParameterSuiteV1 (`ofxParam.h:905-1278 <https://github.com/AcademySo
    * - S10
      - paramGetNumKeys `ofxParam.h:1134-1149 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1134-L1149>`__
      - MUST
-     - OPI.cpp ``OfxKeyFrame::getNumKeys``. **An expression on dimension 0 reports exactly 2 fake keys at t=0 and t=1** (OPI.cpp ``getOfxKeyFrames``, deliberate, for GeneratorPlugin isIdentity); paramGetKeyTime then returns these fake times. A NULL numberOfKeys gives kOfxStatErrBadHandle (hP.cpp ``paramGetNumKeysImpl``)
+     - OPI.cpp ``OfxKeyFrame::getNumKeys``. **An expression on dimension 0 reports exactly 2 fake keys at t=0 and t=1** (OPI.cpp ``getOfxKeyFrames``, deliberate, for GeneratorPlugin isIdentity); paramGetKeyTime then returns these fake times. A NULL numberOfKeys gives kOfxStatErrBadHandle (hP.cpp ``paramGetNumKeysImpl``). A group or page handle is a valid handle, with no keys, in every key function (hP.cpp ``keyframeParamOf``)
      - PARTIAL (problem 4, deliberate, won't fix)
 
        **Deliberate, won't fix.**
@@ -486,7 +486,7 @@ Table 4: OfxParameterSuiteV1 (`ofxParam.h:905-1278 <https://github.com/AcademySo
    * - S15
      - paramCopy `ofxParam.h:1216-1237 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1216-L1237>`__: "copies the value of paramFrom to paramTo, including any animation... All the previous values in paramTo will be lost"; frameRange NULL or **[0,0] = all**; dstOffset
      - MUST
-     - Every type's ``copyFrom`` calls ``OfxKeyFrame::copyFrom`` (OPI.cpp), which clones all the dimensions with ``KnobI::clone(from, dstOffset, frameRange)`` (values and keys), or, for the rectangle halves and matrix rows that share a knob (Double2D, Integer2D, Double3D), only their own dimensions, from a snapshot when both are in the same knob; then it sends a plug-in-edited value change for each copied dimension. frameRange [0,0] means all keys; dstOffset is a double (``KnobHelper::cloneCurves``); params of different types → kOfxStatErrBadHandle. StrChoice copies the enums of the value and of the keyframes (its options may differ: kOfxStatErrValue if paramTo doesn't have one of them); Parametric copies its curves, which don't depend on time, so offset and range don't apply. Tests/OfxParamCopy_Test.cpp covers every type
+     - Every type's ``copyFrom`` calls ``OfxKeyFrame::copyFrom`` (OPI.cpp), which clones all the dimensions with ``KnobI::clone(from, dstOffset, frameRange)`` (values and keys), or, for the rectangle halves and matrix rows that share a knob (Double2D, Integer2D, Double3D), only their own dimensions, from a snapshot when both are in the same knob; then it sends a plug-in-edited value change for each copied dimension. frameRange [0,0] means all keys; dstOffset is a double (``KnobHelper::cloneCurves``); params of different types → kOfxStatErrBadHandle; two groups, pages or push buttons → kOfxStatOK, with nothing to copy (hP.cpp ``paramCopy``). StrChoice copies the enums of the value and of the keyframes (its options may differ: kOfxStatErrValue if paramTo doesn't have one of them); Parametric copies its curves, which don't depend on time, so offset and range don't apply. Tests/OfxParamCopy_Test.cpp covers every type
      - OK
    * - S16
      - paramEditBegin `ofxParam.h:1240-1258 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1240-L1258>`__ "start of a set of parameter changes that should be considered part of a single undo/redo block"; ``name`` = "label to attach to any undo/redo string"

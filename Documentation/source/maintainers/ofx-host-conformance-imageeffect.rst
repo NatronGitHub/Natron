@@ -656,7 +656,7 @@ HS ofxhImageEffect.cpp: the suite functions, gathered in ``gImageEffectSuite``. 
    * - 7.6
      - clipGetImage returns: Failed when the image does not exist (plug-in assumes black), ErrMemory on OOM, ErrBadHandle on a bad clip
      - MUST
-     - A NULL image gives kOfxStatFailed, a bad clip kOfxStatErrBadHandle, and a ``std::bad_alloc`` kOfxStatErrMemory, with NULL outputs, in clipGetImage (HS/ofxhImageEffect.cpp), clipGetImagePlane, clipGetStereoscopicImage, clipGetRegionOfDefinition and imageMemoryLock. Exception: a NaN time gives kOfxStatFailed before the outputs are set, so they keep what the plug-in put there (``clipGetImage`` and ``clipGetRegionOfDefinition``, HS/ofxhImageEffect.cpp).
+     - A NULL image gives kOfxStatFailed, a bad clip kOfxStatErrBadHandle, and a ``std::bad_alloc`` kOfxStatErrMemory, with NULL outputs, in clipGetImage (HS/ofxhImageEffect.cpp), clipGetImagePlane, clipGetStereoscopicImage, clipGetRegionOfDefinition and imageMemoryLock. A NaN time, or a fetch region with a NaN coordinate, gives kOfxStatFailed with the NULL outputs too (HS/ofxhImageEffect.cpp ``hasNaN``), and clipGetRegionOfDefinition gives the empty rectangle on every failure.
      - OK
    * - 7.7
      - clipReleaseImage: OK / BadHandle
@@ -686,7 +686,7 @@ HS ofxhImageEffect.cpp: the suite functions, gathered in ``gImageEffectSuite``. 
    * - 7.12
      - imageMemoryLock: 16-byte aligned; locks nest; contents kept across relocks; ErrMemory → NULL
      - MUST
-     - malloc (``RamBuffer``, CacheEntry.h) is 16-byte aligned on the supported 64-bit platforms. The lock count nests (PluginMemory.cpp lock). The buffer never moves. In HS ``imageMemoryLock()``, a ``std::bad_alloc`` gives kOfxStatErrMemory with ``*returnedPtr`` set to NULL; any other exception gives kOfxStatErrBadHandle.
+     - malloc (``RamBuffer``, CacheEntry.h) is 16-byte aligned on the supported 64-bit platforms. The lock count nests (PluginMemory.cpp lock). The buffer never moves. In HS ``imageMemoryLock()``, a ``std::bad_alloc`` gives kOfxStatErrMemory with ``*returnedPtr`` set to NULL; any other exception gives kOfxStatErrBadHandle. A lock that fails isn't counted (HS unlocks it), so the next imageMemoryUnlock unlocks a lock that succeeded.
      - OK
    * - 7.13
      - imageMemoryUnlock: unlocking an unlocked handle has no effect
