@@ -285,9 +285,19 @@ These cache variables select the build options. Their defaults give a plain deve
 ``NATRON_THREAD_SAFETY_ANALYSIS`` (``ON``)
    Warn with Clang's ``-Wthread-safety`` where the compiler supports the
    annotations of ``Global/QtLocks.h`` (Clang 21 and later, Apple clang 21
-   included); other compilers ignore it. Add ``-Werror=thread-safety`` to
-   ``CMAKE_CXX_FLAGS`` to make the warnings errors. See
+   included); other compilers ignore it. See
    :ref:`maint-thread-safety-analysis`.
+``NATRON_THREAD_SAFETY_WERROR`` (``OFF``)
+   Make those warnings errors (``-Werror=thread-safety``), where
+   ``NATRON_THREAD_SAFETY_ANALYSIS`` enables them; elsewhere it does nothing.
+   The CI builds that only test turn it on: every build of the Tests workflow
+   (pull requests, merge groups, pushes to the base branches, the weekly,
+   tag and manual runs) and the manual Windows ARM64 build. The package and
+   release builds leave it off, so that a warning that a newer compiler
+   finds never holds back a package. Today only the Windows ARM64 build has
+   the analysis (MSYS2's Clang): the Linux and Windows jobs of the Tests
+   workflow use GCC, and its macOS job uses the Apple clang of the macOS
+   SDK's Xcode, which gets the analysis only with Apple clang 21.
 
 Release builds
 --------------
