@@ -416,3 +416,66 @@ TEST_F(OfxParamRangeTest, SharedKnobDefaults)
         }
     }
 }
+
+// kOfxParamPropIncrement and kOfxParamPropDigits are "instance (read/write)" (ofxParam.h): a plug-in that sets them on a
+// double parameter instance changes the slider's increment and the digits shown, on the parameter's own dimensions of
+// its knob (one value for all of them), and a value that isn't valid ("any greater than 0") changes nothing. Natron's
+// knobs only got the values of the descriptor: HostSupport didn't tell the host about the instance's changes.
+TEST_F(OfxParamRangeTest, IncrementAndDigits)
+{
+    if ( skipped() ) {
+        return;
+    }
+    struct Case
+    {
+        const char* knob;
+        const char* param;
+        int first, nDims;
+    };
+    const Case cases[] = {
+        { "doubleFrom", "doubleFrom", 0, 1 },
+        { "double2DFrom", "double2DFrom", 0, 2 },
+        { "double3DFrom", "double3DFrom", 0, 3 },
+        { "doubleRect", "doubleRect_size", 2, 2 },
+        { "matrix", "matrix_row2", 3, 3 },
+    };
+    for (const Case& c : cases) {
+        KnobDoublePtr k = knob<KnobDouble>(c.knob);
+        ASSERT_TRUE(k != NULL) << c.knob;
+        const std::vector<double> increments = k->getIncrements();
+        const std::vector<int> decimals = k->getDecimals();
+        ASSERT_EQ( (std::size_t)k->getDimension(), increments.size() ) << c.knob;
+        ASSERT_EQ( (std::size_t)k->getDimension(), decimals.size() ) << c.knob;
+
+        ASSERT_TRUE( setProperty(c.param, kOfxParamPropIncrement, { 0.125 }, false) ) << c.param;
+        ASSERT_TRUE( setProperty(c.param, kOfxParamPropDigits, { 5 }, true) ) << c.param;
+        for (int dim = 0; dim < k->getDimension(); ++dim) {
+            const bool own = (dim >= c.first) && (dim < c.first + c.nDims);
+            EXPECT_EQ( own ? 0.125 : increments[dim], k->getIncrements()[dim] ) << c.param << " dimension " << dim;
+            EXPECT_EQ( own ? 5 : decimals[dim], k->getDecimals()[dim] ) << c.param << " dimension " << dim;
+        }
+
+        // not valid: the knob keeps 0.125 and 5
+        ASSERT_TRUE( setProperty(c.param, kOfxParamPropIncrement, { 0. }, false) ) << c.param;
+        ASSERT_TRUE( setProperty(c.param, kOfxParamPropDigits, { 0 }, true) ) << c.param;
+        EXPECT_EQ( 0.125, k->getIncrements()[c.first] ) << c.param;
+        EXPECT_EQ( 5, k->getDecimals()[c.first] ) << c.param;
+    }
+}
+
+// The same in the descriptor: an increment and digits that aren't valid leave the knob's defaults (1 and 2). The 2D and
+// 3D double parameters gave the knob 0 digits (only the 1D parameter checked them).
+TEST_F(OfxParamRangeTest, IncrementAndDigitsNotValidInTheDescriptor)
+{
+    if ( skipped() ) {
+        return;
+    }
+    for (const char* name : { "double2DNoDigits", "double3DNoDigits" }) {
+        KnobDoublePtr k = knob<KnobDouble>(name);
+        ASSERT_TRUE(k != NULL) << name;
+        for (int dim = 0; dim < k->getDimension(); ++dim) {
+            EXPECT_EQ( 1., k->getIncrements()[dim] ) << name << " dimension " << dim;
+            EXPECT_EQ( 2, k->getDecimals()[dim] ) << name << " dimension " << dim;
+        }
+    }
+}

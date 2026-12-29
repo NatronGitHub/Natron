@@ -60,7 +60,7 @@ NATRON_NAMESPACE_ENTER
  *   the output image: the images between nodes are always in RAM (an OpenGL render isn't cached);
  * - each context keeps the textures of its finished renders for the next ones (HostSupport's
  *   Hooks::bufferPoolBytes), within kTexturePoolBytesPerDevice shared by the contexts of a device
- *   (texturePoolBytesPerContext()), trimmed with the other GPU APIs' pools (trimTexturePools()).
+ *   (texturePoolBytesPerContext()), trimmed with the other GPU APIs' pools (trimUnclaimedTexturePools()).
  * See Documentation/source/maintainers/rendering.rst, "GPU renders".
  */
 
@@ -143,6 +143,17 @@ public:
      * Returns true if it deleted some now.
      **/
     bool trimTexturePools();
+    /**
+     * @brief Deletes now the idle textures of the contexts of every device that no render or thread holds and no
+     * instance is attached to (HostSupport's ContextPool::trimUnclaimedTexturePools()), the others' when they are next
+     * made current: an instance that rendered with OpenGL stays attached until its node is deleted (a cleared render
+     * clone, until a later OpenGL frame on its device). For the trims outside the renders
+     * (OpenGLBackend::trimBufferPools()). The trim makes each context current on a thread of its own, which has no
+     * current context: the calling thread may have one of Qt's (the viewer's), of another API than the pool's on Linux
+     * (GLX, the pool's being EGL), which HostSupport can neither save nor restore. Waits for that thread; if no thread
+     * can be started, it is trimTexturePools() (a warning). Returns true if it deleted some now.
+     **/
+    bool trimUnclaimedTexturePools();
 
     /**
      * @brief Lists the renderers and creates a context on the default one (once, at startup, before the
@@ -219,6 +230,8 @@ public:
     void clear();
 
 private:
+    /// the pools of the devices (a pool stays until clear(), at exit)
+    std::vector<OFX::Host::OpenGL::ContextPool*> pools() const;
     /// destroyDetached() later, on the main thread
     void postDestroyDetached();
     /// If this is not the main thread, or if it holds, reserves or leases a context, owns effect (its last reference
@@ -249,8 +262,8 @@ public:
     virtual void setEnabledDevices(const std::vector<int>& enabled) OVERRIDE;
     /// kOfxImageEffectPropOpenGLRenderSupported is set by OfxHost::setProperties() (it has a cache file per value)
     virtual void setHostProperties(OFX::Host::Property::Set& /*host*/) const OVERRIDE {}
-    /// the idle textures of the contexts (GPUContextPool::trimTexturePools()): now on the context of this thread, if
-    /// it holds one, the others' when they are next made current
+    /// the idle textures of the contexts (GPUContextPool::trimUnclaimedTexturePools()): now on the contexts that no
+    /// render holds and no instance is attached to, the others' when they are next made current
     virtual void trimBufferPools() OVERRIDE;
 
 private:

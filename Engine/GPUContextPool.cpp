@@ -35,6 +35,8 @@
 #include <mutex>
 #include <new>
 #include <set>
+#include <system_error>
+#include <thread>
 #include <vector>
 
 #include <QtCore/QCoreApplication>
@@ -335,22 +337,63 @@ GPUContextPool::texturePoolBytesPerContext(int maxContextsPerDevice)
     return kTexturePoolBytesPerDevice / static_cast<unsigned long long>( std::max(maxContextsPerDevice, 1) );
 }
 
+std::vector<GL::ContextPool*>
+GPUContextPool::pools() const
+{
+    std::vector<GL::ContextPool*> ret;
+    std::lock_guard<std::mutex> k(_imp->mutex);
+    for (std::map<int, std::unique_ptr<GL::ContextPool> >::const_iterator it = _imp->pools.begin(); it != _imp->pools.end(); ++it) {
+        ret.push_back( it->second.get() );
+    }
+
+    return ret;
+}
+
 bool
 GPUContextPool::trimTexturePools()
 {
-    std::vector<GL::ContextPool*> pools;
-    {
-        std::lock_guard<std::mutex> k(_imp->mutex);
-        for (std::map<int, std::unique_ptr<GL::ContextPool> >::iterator it = _imp->pools.begin(); it != _imp->pools.end(); ++it) {
-            pools.push_back( it->second.get() );
-        }
-    }
-    // (without the mutex: driver calls. A pool stays until clear(), at exit)
+    // (without the mutex: driver calls)
     bool trimmed = false;
-    for (GL::ContextPool* pool : pools) {
+    for (GL::ContextPool* pool : pools()) {
         if ( pool->trimTexturePools() ) {
             trimmed = true;
         }
+    }
+
+    return trimmed;
+}
+
+bool
+GPUContextPool::trimUnclaimedTexturePools()
+{
+    const std::vector<GL::ContextPool*> devicePools = pools();
+    if ( devicePools.empty() ) {
+        return false;
+    }
+    // (without the mutex: driver calls) On a new thread, which has no current context of any API (see the header)
+    bool trimmed = false;
+    try {
+        std::thread trim([&devicePools, &trimmed]() {
+            for (GL::ContextPool* pool : devicePools) {
+                try {
+                    if ( pool->trimUnclaimedTexturePools() ) {
+                        trimmed = true;
+                    }
+                } catch (const std::exception& e) {
+                    logGPUMessage(GPUApi::OpenGL, OFX::Host::LogLevel::Warning, std::string("the trim of the idle textures failed: ") + e.what());
+                } catch (...) {
+                    logGPUMessage(GPUApi::OpenGL, OFX::Host::LogLevel::Warning, "the trim of the idle textures failed");
+                }
+            }
+        });
+        trim.join();
+    } catch (const std::system_error& e) {
+        // no thread (no resources, e.g. under memory pressure): each context deletes its idle textures when it is next
+        // current (no context is made current on this thread, which may have one of Qt's)
+        logGPUMessage(GPUApi::OpenGL, OFX::Host::LogLevel::Warning,
+                      std::string("the idle textures are deleted later: no thread for their trim (") + e.what() + ")");
+
+        return trimTexturePools();
     }
 
     return trimmed;
@@ -1251,7 +1294,7 @@ void
 OpenGLBackend::trimBufferPools()
 {
     if (_pool) {
-        _pool->trimTexturePools();
+        _pool->trimUnclaimedTexturePools();
     }
 }
 

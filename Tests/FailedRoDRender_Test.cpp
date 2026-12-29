@@ -181,6 +181,54 @@ TEST(FailedRoDRender, FailedInputFailsTheRoDOfAnOfxEffect)
     EXPECT_FALSE( rod.isNull() );
 }
 
+// The plug-in itself learns that the RoD of its input failed: clipGetRegionOfDefinition, with or without a view, is
+// "kOfxStatFailed - the region could not be determined" (ofxImageEffect.h) with an empty rectangle. It was kOfxStatOK with
+// the empty rectangle, which is also the valid RoD of a disconnected input (still kOfxStatOK), so the plug-in couldn't
+// tell them apart.
+// net.natron.test.ClipRoDView (Tests/OfxTestPlugin/NatronTestPluginClipRoDView.cpp) keeps the x2 of the RoDs it reads,
+// or -1 for a failure.
+TEST(FailedRoDRender, FailedInputRoDIsAFailureForThePlugin)
+{
+    if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ "net.natron.test.ClipRoDView" }) ) {
+        return;
+    }
+    Nodes nodes;
+    NodePtr reader = nodes.create("net.natron.test.ClipRoDView");
+    NodePtr generator = nodes.generator(true);
+    ASSERT_TRUE( connect(generator, 0, reader) );
+    const char* const read[] = { "ClipRoDView.rod.0.v1", "ClipRoDView.rod.0.planeV2.0" };
+    for (const char* name : read) {
+        NatronTestPlugin::setCounter(name, -2);
+    }
+    RectD rod;
+    EXPECT_EQ( eStatusFailed, reader->getEffectInstance()->getRegionOfDefinition_public(reader->getHashValue(), kTime, RenderScale::identity, ViewIdx(0), &rod, 0) );
+    for (const char* name : read) {
+        EXPECT_EQ( -1, NatronTestPlugin::counter(name) ) << name;
+    }
+
+    // and kOfxStatOK with the RoD of the input when the generator works
+    KnobBoolPtr fail = std::dynamic_pointer_cast<KnobBool>( generator->getKnobByName("fail") );
+    ASSERT_TRUE( bool(fail) );
+    fail->setValue(false);
+    RectD inputRoD;
+    ASSERT_EQ( eStatusOK, generator->getEffectInstance()->getRegionOfDefinition_public(generator->getHashValue(), kTime, RenderScale::identity, ViewIdx(0), &inputRoD, 0) );
+    ASSERT_GT(inputRoD.x2, 0.);
+    EXPECT_EQ( eStatusOK, reader->getEffectInstance()->getRegionOfDefinition_public(reader->getHashValue(), kTime, RenderScale::identity, ViewIdx(0), &rod, 0) );
+    for (const char* name : read) {
+        EXPECT_EQ( (int)(inputRoD.x2 + 0.5), NatronTestPlugin::counter(name) ) << name;
+    }
+
+    // and still kOfxStatOK, with the empty rectangle, when the input is disconnected
+    ASSERT_NE( -1, reader->disconnectInput(0) );
+    for (const char* name : read) {
+        NatronTestPlugin::setCounter(name, -2);
+    }
+    EXPECT_EQ( eStatusOK, reader->getEffectInstance()->getRegionOfDefinition_public(reader->getHashValue(), kTime, RenderScale::identity, ViewIdx(0), &rod, 0) );
+    for (const char* name : read) {
+        EXPECT_EQ( 0, NatronTestPlugin::counter(name) ) << name << ": disconnected";
+    }
+}
+
 // RotoPaint, a built-in effect with its own RoD: its RoD fails when the RoD of its input fails, as for a Dot. It was
 // the RoD of its shapes (empty here) and a success, which was cached: a request with the same hash (a missing
 // file that is back changes no hash) still found it after the input was fixed (#2165).

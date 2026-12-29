@@ -176,6 +176,11 @@ public:
     /// override this to return the rod on the clip
     virtual OfxRectD getRegionOfDefinition(OfxTime time) const OVERRIDE FINAL WARN_UNUSED_RETURN;
 
+    /// the RoD that clipGetRegionOfDefinition gives the plug-in, and its status: kOfxStatFailed ("the region could not
+    /// be determined", ofxImageEffect.h) and the empty rectangle when the RoD of the input failed (see
+    /// InputRoDFailureScope) or isn't valid, kOfxStatOK otherwise
+    virtual OfxStatus getRegionOfDefinitionStatus(OfxTime time, OfxRectD &rod) const OVERRIDE FINAL WARN_UNUSED_RETURN;
+
     /// override this to fill in the image at the given time from a specific view
     /// (using the standard callback gets you the current view being rendered, @see getImage).
     /// The bounds of the image on the image plane should be
@@ -199,6 +204,9 @@ public:
 
     /// override this to return the rod on the clip for the given view
     virtual OfxRectD getRegionOfDefinition(OfxTime time, int view) const OVERRIDE FINAL WARN_UNUSED_RETURN;
+
+    /// the same, for the given view (FnOfxImageEffectPlaneSuiteV2)
+    virtual OfxStatus getRegionOfDefinitionStatus(OfxTime time, int view, OfxRectD &rod) const OVERRIDE FINAL WARN_UNUSED_RETURN;
 
     /// given the colour component, find the nearest set of supported colour components
     /// override this for extra weird custom component depths
@@ -341,8 +349,12 @@ public:
 private:
     EffectInstancePtr getEffectHolder() const;
 
-    void getRegionOfDefinitionInternal(OfxTime time, ViewIdx view, unsigned int mipmapLevel, EffectInstance* associatedNode,
-                                       OfxRectD* rod) const;
+    /// false if the RoD of associatedNode failed (then *rod is empty)
+    bool getRegionOfDefinitionInternal(OfxTime time, ViewIdx view, unsigned int mipmapLevel, EffectInstance* associatedNode,
+                                       OfxRectD* rod) const WARN_UNUSED_RETURN;
+    /// the RoD of the clip at view, or, if view is null, at the view of the action (from the thread-local data); false
+    /// if the RoD of the input failed (then *rod is empty; getRegionOfDefinition() ignores it)
+    bool getRegionOfDefinitionAtView(OfxTime time, const ViewIdx* view, OfxRectD* rod) const;
 
     bool getInputImageInternal(const OfxTime time, const ViewSpec view, const OfxRectD *optionalBounds, const std::string* ofxPlane, OFX::Host::ImageEffect::Image** image);
     bool getOutputImageInternal(const std::string* ofxPlane, OFX::Host::ImageEffect::Image** image);
