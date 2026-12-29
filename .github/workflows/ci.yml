@@ -269,12 +269,7 @@ jobs:
           # the SDKs that tools/sdk-pins.txt pins for this branch (the base branch of a pull request;
           # the other branches' lines are ignored) must be built from this commit's SDK definitions
           # (macos_sdk.sh key, linux_sdk.sh key): a change of a definition re-pins them in its pull request
-          .github/workflows/macos_sdk.sh pin arm64 > /dev/null
-          # TODO(sdk-pins): the macOS x86_64 SDK of this round is still building: a stale pin is a warning
-          # until its re-pin, which makes it a failure again, as for arm64 (no CI job builds with it; the
-          # x86_64 DMG workflows still fail on a stale pin, macos_sdk.sh pin in natron_key.yml)
-          .github/workflows/macos_sdk.sh pin x86_64 > /dev/null 2> "$RUNNER_TEMP/pin.txt" ||
-            echo "::warning::macOS x86_64 SDK: $(sed 's/^::error:://' "$RUNNER_TEMP/pin.txt")"
+          for a in arm64 x86_64; do .github/workflows/macos_sdk.sh pin "$a" > /dev/null; done
           for a in x86_64 aarch64; do .github/workflows/linux_sdk.sh pin "$a" > /dev/null; done
           # the SDKs of the other flavour (on RB-2.6, RB-2.7's qt6 lines; macos_sdk.sh branch), whose
           # definitions are on this branch too: a stale or missing pin is a warning, not a failure (the

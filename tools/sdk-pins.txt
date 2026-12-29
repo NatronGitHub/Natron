@@ -20,9 +20,11 @@
 # whose platform fields are macos-qt6-<arch> and linux-qt6-<arch>, and ids natron-sdk-macos-qt6-...
 # and natron-sdk-linux-qt6-.... Each flavour's key hashes only the files of its own SDK, so a change
 # of one flavour leaves the other's pins fresh. The qt6 lines are RB-2.7's ("RB-2.7 macos-qt6-arm64
-# ..."): added here, on RB-2.6, by a pull request, as every newer branch's lines. Until they are,
-# RB-2.7's qt5 lines pin the same SDKs as RB-2.6's, and every re-pin of RB-2.6's qt5 lines changes
-# them too; they are removed in the pull request that adds the qt6 lines.
+# ..."): added here, on RB-2.6, by a pull request, as every newer branch's lines. Once this file
+# is forward-merged, RB-2.7 builds with its qt6 lines by default, and its qt5 builds take RB-2.6's
+# lines (natron_flavour_branch of tools/jenkins/release-ref.sh). RB-2.7's qt5 lines are then read
+# only by a dispatch with pins_branch RB-2.7 and flavour qt5: they pin the same SDKs as RB-2.6's,
+# and every re-pin of RB-2.6's qt5 lines changes them too.
 #
 # macOS: macos_sdk_build.yml (macos_sdk.sh pin ARCH), the asset <id>.tar.zst of the macos-sdk
 # release, or the artifact <id> of the run that built it (the last field of <id>).
@@ -30,11 +32,15 @@
 # digest>": the image ghcr.io/natrongithub/natron-sdk-rockylinux9@sha256:<image digest> (its tag
 # that is never moved: linux_sdk.sh tag ARCH ID), and, for RB-2.6's qt5 lines and every qt6 line,
 # the asset <id>.tar.zst of the linux-sdk release.
-RB-2.6 macos-arm64 natron-sdk-macos-arm64-ca68d06ebed9b639-20261226-52028294345 f164c2c8acd900e628adb5f86d24b19825a3d003cb366ecc63cb87d331862c93
-RB-2.6 macos-x86_64 natron-sdk-macos-x86_64-9dbb8b7c10836769-20261224-51486914270 a15989f9c5cb38a1c365f830bc02badc370b6de6b06537ab8f85196e5a3385c8
-RB-2.6 linux-x86_64 natron-sdk-linux-x86_64-56c4c65f76c06393-20261226-51936862978 35c2dc3c70fe8e8adaaae6bad18e7d22b00ddcabbee08edf352c9344363074ed
-RB-2.6 linux-aarch64 natron-sdk-linux-aarch64-56c4c65f76c06393-20261226-51936862978 cc033eb0186f2983dfe13182b045a473e032321d10e553955ba466dc9d8a37c4
-RB-2.7 macos-arm64 natron-sdk-macos-arm64-ca68d06ebed9b639-20261226-52028294345 f164c2c8acd900e628adb5f86d24b19825a3d003cb366ecc63cb87d331862c93
-RB-2.7 macos-x86_64 natron-sdk-macos-x86_64-bd3d3074c7a1190e-20261216-49764419425 fba3caf0c5478b616c60163edff4b95f2f04709949ebbf4ff4020c1c6faa9e8f
-RB-2.7 linux-x86_64 natron-sdk-linux-x86_64-56c4c65f76c06393-20261226-51936862978 35c2dc3c70fe8e8adaaae6bad18e7d22b00ddcabbee08edf352c9344363074ed
-RB-2.7 linux-aarch64 natron-sdk-linux-aarch64-56c4c65f76c06393-20261226-51936862978 cc033eb0186f2983dfe13182b045a473e032321d10e553955ba466dc9d8a37c4
+RB-2.6 macos-arm64 natron-sdk-macos-arm64-553f63a2587b57d3-20261228-52385566704 306756b963b1949ffb725ebcaf6b58a2899d55ea6bcffa8068377ed74bfa8fc4
+RB-2.6 macos-x86_64 natron-sdk-macos-x86_64-553f63a2587b57d3-20261228-52385566704 b0cd2843de59152d1b0b2be5443f2098d398cc917938662969da4aad53b28633
+RB-2.6 linux-x86_64 natron-sdk-linux-x86_64-f2a9df65c0825db9-20261228-52277937669 00b06e365946a5da47de2f19b614d1ad0c42bfc39c8a5a985eef8b7d28e3db72
+RB-2.6 linux-aarch64 natron-sdk-linux-aarch64-f2a9df65c0825db9-20261228-52277937669 a119e5abf058ed4ae9457c67eb9b65ff705cd71b844950350c628f807c66ef61
+RB-2.7 macos-arm64 natron-sdk-macos-arm64-553f63a2587b57d3-20261228-52385566704 306756b963b1949ffb725ebcaf6b58a2899d55ea6bcffa8068377ed74bfa8fc4
+RB-2.7 macos-x86_64 natron-sdk-macos-x86_64-553f63a2587b57d3-20261228-52385566704 b0cd2843de59152d1b0b2be5443f2098d398cc917938662969da4aad53b28633
+RB-2.7 macos-qt6-x86_64 natron-sdk-macos-qt6-x86_64-6bb4e016ad1af7ab-20261228-52385562344 0ea8490ebb37189035f4b89dfd882be1dbcef4972b162040f924e9aff216a9b8
+RB-2.7 macos-qt6-arm64 natron-sdk-macos-qt6-arm64-6bb4e016ad1af7ab-20261228-52385562344 af014ade5d04ec9a76a420347eed867e456154f05d44146e7839fb7ff69dde40
+RB-2.7 linux-x86_64 natron-sdk-linux-x86_64-f2a9df65c0825db9-20261228-52277937669 00b06e365946a5da47de2f19b614d1ad0c42bfc39c8a5a985eef8b7d28e3db72
+RB-2.7 linux-aarch64 natron-sdk-linux-aarch64-f2a9df65c0825db9-20261228-52277937669 a119e5abf058ed4ae9457c67eb9b65ff705cd71b844950350c628f807c66ef61
+RB-2.7 linux-qt6-x86_64 natron-sdk-linux-qt6-x86_64-73947e4651890622-20261228-52346034038 1f25d0c81f5ea9add582ad7a51b7a89b15468d550f74ef932df6c48cb6b22616
+RB-2.7 linux-qt6-aarch64 natron-sdk-linux-qt6-aarch64-73947e4651890622-20261228-52346034038 fc834b9230206a72da0e326e28bf23151412300a205146bd71b4c0f575b4dac7
