@@ -2088,6 +2088,13 @@ KnobHelper::useGuiCurveForKeyFrameSet()
     return useGuiCurve;
 }
 
+CurvePtr
+KnobHelper::getCurveForKeyFrameSet(ViewSpec view,
+                                   int dimension)
+{
+    return useGuiCurveForKeyFrameSet() ? getGuiCurve(view, dimension) : getCurve(view, dimension);
+}
+
 // Only when a set would set them (Knob<T>::setValue()): not during a render, which edits the internal curve of a
 // parameter without a GUI (e.g. in NatronRenderer) and keeps the queued values for its end
 void
@@ -4861,6 +4868,19 @@ KnobI::getKeyFrameInterpolationForNewKey() const
     }
 
     return interp;
+}
+
+KeyFrame
+KnobI::keyFrameForValue(const Curve& curve,
+                        double time,
+                        double value) const
+{
+    KeyFrame existing;
+    if ( curve.getKeyFrameWithTime(time, &existing) ) {
+        return KeyFrame( time, value, existing.getLeftDerivative(), existing.getRightDerivative(), existing.getInterpolation() );
+    }
+
+    return KeyFrame( time, value, 0., 0., getKeyFrameInterpolationForNewKey() );
 }
 
 void

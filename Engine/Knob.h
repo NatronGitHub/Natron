@@ -782,6 +782,22 @@ public:
     virtual bool setKeyFrame(const KeyFrame& key, ViewSpec view,  int dimension, Natron::ValueChangedReasonEnum reason) = 0;
 
     /**
+     * @brief The curve that setKeyFrame() and onKeyFrameSet() edit: during a render (or a render to disk that listens
+     * to this parameter), the GUI curve of a parameter that has a GUI, whose keyframes go to the internal curve when
+     * the render ends; else the internal curve. A command that sets keyframes reads there the keyframes that it
+     * replaces. Outside a render, it first sets the values queued during the last render
+     * (setQueuedValuesBeforeKeyframeEdit()), as setKeyFrame() does.
+     **/
+    virtual std::shared_ptr<Curve> getCurveForKeyFrameSet(ViewSpec view, int dimension) = 0;
+
+    /**
+     * @brief The keyframe that Set Key makes at time in dimension (onKeyFrameSet(), the menus' Set Key): the value
+     * at that time, with the interpolation and tangents that keyFrameForValue() gives on getCurveForKeyFrameSet()
+     * (which first sets the values queued during the last render, outside a render).
+     **/
+    virtual KeyFrame keyFrameForSetKey(double time, ViewSpec view, int dimension) = 0;
+
+    /**
      * @brief Called when the current time of the timeline changes.
      * It must get the value at the given time and notify  the gui it must
      * update the value displayed.
@@ -900,6 +916,14 @@ public:
      * parameter Constant.)
      **/
     Natron::KeyframeTypeEnum getKeyFrameInterpolationForNewKey() const;
+
+    /**
+     * @brief The keyframe that a value at time makes on curve (a curve of this parameter), whoever sets it: a value
+     * at a time, Set Key, Set key on all parameters. It keeps the interpolation and tangents of the keyframe that
+     * curve has at that time, which the user may have set in the Curve Editor; a new keyframe gets
+     * getKeyFrameInterpolationForNewKey() and flat tangents. The value is taken as it is.
+     **/
+    KeyFrame keyFrameForValue(const Curve& curve, double time, double value) const;
 
     /**
      * @brief Get the knob label, that is the label next to the knob on the user interface.
@@ -2184,6 +2208,11 @@ protected:
      **/
     bool useGuiCurveForKeyFrameSet();
 
+public:
+    // public, as in KnobI
+    virtual std::shared_ptr<Curve> getCurveForKeyFrameSet(ViewSpec view, int dimension) OVERRIDE FINAL;
+
+protected:
     /**
      * @brief Sets the values queued during the last render (dequeueValuesSet()) before an edit of the internal curve,
      * when a set would set them: not during a render (a parameter without a GUI edits its internal curve then).
@@ -2540,6 +2569,7 @@ public:
     ///Cannot be overloaded by KnobHelper as it requires setValueAtTime
     virtual bool onKeyFrameSet(double time, ViewSpec view, int dimension) OVERRIDE FINAL;
     virtual bool onKeyFrameSet(double time, ViewSpec view, const KeyFrame& key, int dimension) OVERRIDE FINAL;
+    virtual KeyFrame keyFrameForSetKey(double time, ViewSpec view, int dimension) OVERRIDE FINAL;
 
     ///Cannot be overloaded by KnobHelper as it requires setValue
     virtual void onTimeChanged(bool isPlayback, double time) OVERRIDE FINAL;
