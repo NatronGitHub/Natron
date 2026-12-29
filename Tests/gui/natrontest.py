@@ -688,9 +688,12 @@ def click_page(node, label):
                         and _has_ancestor(w, lambda a: a.metaObject().className() == "Natron::NodeSettingsPanel"
                                           and a.objectName() == panel.objectName()))
     check(len(bars) >= 1, "no pages in the panel of %s" % node.getScriptName())
-    bar = bars[0]
-    labels = [bar.tabText(i) for i in range(bar.count())]
-    check(label in labels, "no page %r in the panel of %s: %r" % (label, node.getScriptName(), labels))
+    # the bar of the pages, not the bar of a group shown as tabs
+    tab_labels = [[bar.tabText(i) for i in range(bar.count())] for bar in bars]
+    found = [i for i in range(len(bars)) if label in tab_labels[i]]
+    check(len(found) == 1, "no page %r in the panel of %s: %r" % (label, node.getScriptName(), tab_labels))
+    bar = bars[found[0]]
+    labels = tab_labels[found[0]]
     center = bar.tabRect(labels.index(label)).center()
     mouse_click(bar, center.x(), center.y())
     wait_idle()

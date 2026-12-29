@@ -698,6 +698,18 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
                     }
                     groupAsTab->refreshTabSecretNess( isGroup.get() );
                 }
+                // the group shows and hides the tab with its other children, which shows and hides its params
+                const std::list<KnobGuiWPtr>& siblings = parentGui->getChildren();
+                bool known = false;
+                for (std::list<KnobGuiWPtr>::const_iterator it = siblings.begin(); it != siblings.end(); ++it) {
+                    if (it->lock() == ret) {
+                        known = true;
+                        break;
+                    }
+                }
+                if (!known) {
+                    parentGui->addKnob(ret);
+                }
             }
         }
     }

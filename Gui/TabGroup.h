@@ -65,6 +65,10 @@ public:
 
     void refreshTabSecretNess(KnobGroup* group, bool secret);
 
+    // the tabs of a group are shown only while the group is open and shown, as its other children: the group says so
+    // here, and the tab group is shown when shown is true and one of its tabs is not secret (true by default)
+    void setShownByOwner(bool shown);
+
 public Q_SLOTS:
 
     void onGroupKnobSecretChanged();

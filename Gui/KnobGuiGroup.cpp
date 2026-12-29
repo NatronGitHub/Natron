@@ -111,6 +111,9 @@ KnobGuiGroup::getOrCreateTabWidget()
     }
 
     _tabGroup = new TabGroup( getContainer()->getContainerWidget() );
+    // a tab is never closed (it has no button)
+    KnobGroupPtr knob = _knob.lock();
+    _tabGroup->setShownByOwner( ( (knob && knob->isTab()) || isChecked() ) && !isSecretRecursive() );
 
     return _tabGroup;
 }
@@ -194,7 +197,7 @@ KnobGuiGroup::setCheckedInternal(bool checked,
         }
     }
     if (_tabGroup) {
-        _tabGroup->setVisible(checked);
+        _tabGroup->setShownByOwner(checked);
     }
     //getGui()->getPropertiesBin()->setUpdatesEnabled(true);
 }
@@ -246,7 +249,7 @@ KnobGuiGroup::_hide()
         k->hide();
     }
     if (_tabGroup) {
-        _tabGroup->hide();
+        _tabGroup->setShownByOwner(false);
     }
 }
 
@@ -260,17 +263,23 @@ KnobGuiGroup::_show()
         _button->show();
     }
 
-    if (_checked) {
+    // a tab is never closed: it has no button, and _checked stays false
+    KnobGroupPtr knob = _knob.lock();
+    const bool open = _checked || (knob && knob->isTab());
+
+    if (open) {
         for (std::list<KnobGuiWPtr>::iterator it = _children.begin(); it != _children.end(); ++it) {
             KnobGuiPtr k = it->lock();
-            if (!k) {
+            // as setCheckedInternal(): the secret children stay hidden
+            if ( !k || k->getKnob()->getIsSecret() ) {
                 continue;
             }
             k->show();
         }
     }
+    // as setCheckedInternal(): a closed group keeps its tabs hidden
     if (_tabGroup) {
-        _tabGroup->show();
+        _tabGroup->setShownByOwner(open);
     }
 }
 
