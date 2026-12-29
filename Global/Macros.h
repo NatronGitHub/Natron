@@ -164,9 +164,9 @@ namespace Python { }
 #define NATRON_VERSION_REVISION_21 10
 
 // The Natron version for this branch
-#define NATRON_VERSION_MAJOR NATRON_VERSION_MAJOR_26
-#define NATRON_VERSION_MINOR NATRON_VERSION_MINOR_26
-#define NATRON_VERSION_REVISION NATRON_VERSION_REVISION_26
+#define NATRON_VERSION_MAJOR NATRON_VERSION_MAJOR_27
+#define NATRON_VERSION_MINOR NATRON_VERSION_MINOR_27
+#define NATRON_VERSION_REVISION NATRON_VERSION_REVISION_27
 
 
 // The update check (AppInstance::checkForNewVersion()) reads the feed of the latest stable release, an asset of the

@@ -11,24 +11,26 @@ name: Render soak
 # (RenderSoakTest, without BayMax) in every CI build.
 #
 # On demand only (it takes hours). What is soaked (natron_build):
-# - package (default): the Natron that users get, with all the bundled plug-ins: on Linux the portable archive of
-#   the natron_testing pre-release (RB-2.6, replaced by the weekly linux_packages.yml runs), on Windows the portable
-#   zip of the last successful build_installer.yml run on RB-2.6; package_run_id picks a run of linux_packages.yml
-#   (Linux) or build_installer.yml (Windows) instead. To soak an older commit with a package, dispatch those
-#   workflows on a branch at that commit, then pass their run ids. The packages' binaries are stripped: a stall found
-#   on a package has backtraces without symbols; reproduce it with natron_build=source for usable ones. They have no
-#   test plug-ins either: the sequential graph is then WriteFFmpeg alone (no net.natron.test.Sequential).
-# - source: builds natron_ref (default: the ref of this run) from source, RelWithDebInfo, with the openfx-io and
-#   openfx-misc natron_testing plug-ins (BayMax needs no others) and the test plug-ins.
-# The soak scripts always come from the ref the workflow runs on.
+# - source (default on RB-2.7, which has no packages of its own yet): builds natron_ref (default: the ref of this
+#   run) from source on Linux with Qt 6 and PySide6, RelWithDebInfo, with the openfx-io and openfx-misc
+#   natron_testing plug-ins (BayMax needs no others) and the test plug-ins.
+# - package: the Natron that users get, with all the bundled plug-ins: on Linux the portable archive of a
+#   linux_packages.yml run, package_run_id (the natron_testing pre-release has RB-2.6's packages). To soak an
+#   older commit with a package, dispatch linux_packages.yml on a branch at that commit, then pass its run id.
+#   The packages' binaries are stripped: a stall found on a package has backtraces without symbols; reproduce it
+#   with natron_build=source for usable ones. They have no test plug-ins either: the sequential graph is then
+#   WriteFFmpeg alone (no net.natron.test.Sequential).
+# The soak scripts always come from the ref the workflow runs on. The Windows job is disabled on RB-2.7: Natron isn't
+# ported to MSYS2's Qt 6 (ci.yml's win-test is disabled for the same reason), so there is neither a source build
+# nor a build_installer.yml package to soak; its steps are still RB-2.6's (Qt 5).
 on:
   workflow_dispatch:
     inputs:
       natron_build:
-        description: 'package: the Natron packages (all plug-ins); source: build natron_ref'
+        description: 'source: build natron_ref (Qt 6); package: the Natron packages (all plug-ins; Linux: give package_run_id)'
         type: choice
-        options: [package, source]
-        default: package
+        options: [source, package]
+        default: source
       natron_ref:
         description: 'natron_build=source: Natron commit, branch or tag to build (default: the ref of this run)'
         default: ''
@@ -63,7 +65,7 @@ permissions:
   actions: read
 
 env:
-  NATRON_BUILD: ${{ inputs.natron_build || 'package' }}
+  NATRON_BUILD: ${{ inputs.natron_build || 'source' }}
   NATRON_REF: ${{ inputs.natron_ref || github.sha }}
   PACKAGE_RUN_ID: ${{ inputs.package_run_id }}
   SOAK_GRAPHS: ${{ inputs.graphs || 'writers,sequential,baymax' }}
@@ -75,8 +77,9 @@ env:
 
 jobs:
   linux:
-    name: Render soak ubuntu-24.04
-    runs-on: ubuntu-24.04
+    # Ubuntu 26.04: the first Ubuntu with PySide6 (see ci.yml's Linux job, which builds the same way)
+    name: Render soak ubuntu-26.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 360
     defaults:
       run:
@@ -104,10 +107,12 @@ jobs:
           sudo apt-get update
           pkgs=(gdb unzip curl xz-utils)
           if [ "$NATRON_BUILD" = source ]; then
-            pkgs+=(build-essential ninja-build libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev
-                   qt5-qmake qtbase5-dev qtdeclarative5-dev
-                   python3-dev libshiboken2-dev libpyside2-dev python3-pyside2.qtwidgets python3-qtpy
-                   libgtest-dev)
+            # the packages of ci.yml's Linux Qt 6 job (no libboost-system-dev on 26.04: Boost.System is header-only)
+            pkgs+=(build-essential ninja-build libboost-serialization-dev libexpat1-dev libcairo2-dev
+                   qt6-base-dev qt6-base-dev-tools libgl-dev libegl-dev libx11-dev
+                   python3-dev shiboken6 libshiboken6-dev libpyside6-dev
+                   python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtwidgets python3-qtpy
+                   clang llvm libgtest-dev)
           fi
           sudo apt-get install -y "${pkgs[@]}"
           # the watchdog attaches gdb to NatronRenderer, which is not its child
@@ -124,14 +129,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir dist
-          if [ -n "$PACKAGE_RUN_ID" ]; then
-            gh run download "$PACKAGE_RUN_ID" -R "$GITHUB_REPOSITORY" -n Natron-Linux-x86_64 -D dist
-            echo "NATRON_FROM=the package of linux_packages.yml run $PACKAGE_RUN_ID" >> "$GITHUB_ENV"
-          else
-            gh release download natron_testing -R "$GITHUB_REPOSITORY" -p 'Natron-*-Linux-x86_64.tar.xz' -p natron_testing-commit.txt -D dist
-            echo "natron_testing commit: $(cat dist/natron_testing-commit.txt)"
-            echo "NATRON_FROM=the package of the natron_testing pre-release" >> "$GITHUB_ENV"
-          fi
+          # (the natron_testing pre-release has RB-2.6's Qt 5 packages, not RB-2.7's)
+          [ -n "$PACKAGE_RUN_ID" ] || { echo "::error::RB-2.7: give package_run_id, a linux_packages.yml run on RB-2.7"; exit 1; }
+          gh run download "$PACKAGE_RUN_ID" -R "$GITHUB_REPOSITORY" -n Natron-Linux-x86_64 -D dist
+          echo "NATRON_FROM=the package of linux_packages.yml run $PACKAGE_RUN_ID" >> "$GITHUB_ENV"
           tar -xJf dist/*.tar.xz -C dist
           P=$(dirname "$(find "$PWD/dist" -maxdepth 2 -name NatronRenderer -type f | head -1)")
           [ -x "$P/NatronRenderer" ] || { echo "::error::no NatronRenderer in the package"; exit 1; }
@@ -155,7 +156,7 @@ jobs:
         run: |
           git -C natron log -1 --format='Soaking Natron %H (%ci) %s'
           soak/.github/workflows/download_test_data.sh plugins linux Plugins
-          cmake -S natron -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake -S natron -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DNATRON_QT6=ON
           cmake --build build -j$(nproc) --target NatronRenderer
           # the test plug-ins (net.natron.test.Sequential); an old commit may not have them
           cmake --build build -j$(nproc) --target NatronTestPlugin || echo "::warning::no NatronTestPlugin target"
@@ -197,7 +198,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: render soak ubuntu-24.04
+          name: render soak ubuntu-26.04
           path: |
             soak-out/summary.json
             soak-out/run*/log.txt
@@ -205,6 +206,9 @@ jobs:
           retention-days: 14
 
   windows:
+    # Disabled on RB-2.7 until Natron builds with MSYS2's Qt 6, as ci.yml's win-test: remove the
+    # next line when ci.yml's win-test is re-enabled, and port the job to Qt 6 then.
+    if: false
     name: Render soak windows-latest UCRT64
     runs-on: windows-latest
     timeout-minutes: 360

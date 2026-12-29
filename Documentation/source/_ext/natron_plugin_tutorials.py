@@ -61,7 +61,9 @@ REPO = "NatronGitHub/openfx-misc"
 REPO_URL = "https://github.com/" + REPO
 # The series of the tutorials-<X.Y> release that the pages link (the
 # rolling release that Natron's linux_packages workflow re-makes at each
-# vX.Y.* tag): this branch's series, as release in conf.py.
+# vX.Y.* tag): this branch's series, as release in conf.py, except that 2.7
+# uses 2.6's (no tutorials-2.7 release and no rb-2.7 documentation yet, as
+# NATRON_DOCUMENTATION_ONLINE in Global/Macros.h).
 SERIES = "2.6"
 ZIP_URL = "https://github.com/NatronGitHub/Natron/releases/download/tutorials-%s/%%s" % SERIES
 ONLINE = "https://natron.readthedocs.io/en/rb-2.6/guide/tutorials.html"
