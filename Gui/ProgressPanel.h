@@ -100,6 +100,9 @@ public:
      **/
     void endTask(const NodePtr& node);
 
+    /// The colours of the status of the tasks again, after a change of the theme
+    void refreshStatusColors();
+
     void onRenderQueuingSettingChanged(bool queueingEnabled);
 
     void removeTaskFromTable(const ProgressTaskInfoPtr& task);
