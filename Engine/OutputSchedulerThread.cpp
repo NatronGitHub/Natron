@@ -3206,21 +3206,19 @@ RenderEngine::onCurrentFrameRenderRequestPosted()
     assert( QThread::currentThread() == qApp->thread() );
 
     //Okay we are at the end of the event loop, concatenate all similar events
+    // Each request leaves the queue before its render: RotoContext::evaluateNeatStrokeRender() also calls this function,
+    // and must not find the request being rendered here, if the render serves events (a plug-in's message dialog).
     RenderEnginePrivate::RefreshRequest r;
     bool rSet = false;
     while ( !_imp->refreshQueue.empty() ) {
-        const RenderEnginePrivate::RefreshRequest& queueBegin = _imp->refreshQueue.front();
-        if (!rSet) {
-            rSet = true;
-        } else {
-            if ( (queueBegin.enableAbort == r.enableAbort) && (queueBegin.enableStats == r.enableStats) ) {
-                _imp->refreshQueue.pop_front();
-                continue;
-            }
-        }
-        r = queueBegin;
-        renderCurrentFrameInternal(r.enableStats, r.enableAbort);
+        const RenderEnginePrivate::RefreshRequest next = _imp->refreshQueue.front();
         _imp->refreshQueue.pop_front();
+        if ( rSet && (next.enableAbort == r.enableAbort) && (next.enableStats == r.enableStats) ) {
+            continue;
+        }
+        rSet = true;
+        r = next;
+        renderCurrentFrameInternal(r.enableStats, r.enableAbort);
     }
 }
 
