@@ -1462,7 +1462,7 @@ Issues
   `prio:high <https://github.com/NatronGitHub/Natron/issues?q=is%3Aissue+is%3Aopen+label%3Aprio%3Ahigh>`__,
   `prio:normal <https://github.com/NatronGitHub/Natron/issues?q=is%3Aissue+is%3Aopen+label%3Aprio%3Anormal>`__
   and `prio:low <https://github.com/NatronGitHub/Natron/issues?q=is%3Aissue+is%3Aopen+label%3Aprio%3Alow>`__
-  queries. :doc:`issue-triage` explains the method.
+  queries.
 
 Tests
 -----

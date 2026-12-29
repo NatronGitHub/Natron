@@ -82,7 +82,6 @@ knobs age, request pass…) that these chapters use.
     ofx-host-conformance
     planned-features
     gpu-plugins
-    issue-triage
 
 .. toctree::
     :maxdepth: 2
