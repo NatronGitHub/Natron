@@ -85,6 +85,7 @@
 #include "Gui/TabWidget.h"
 #include "Gui/ThemeColors.h"
 #include "Gui/ToolButton.h"
+#include "Gui/ProgressPanel.h"
 #include "Gui/ScriptEditor.h"
 #include "Gui/ViewerGL.h"
 #include "Gui/ViewerTab.h"
@@ -241,6 +242,10 @@ Gui::reloadStylesheet()
 
     if (_imp->_scriptEditor) {
         _imp->_scriptEditor->reloadHighlighter();
+    }
+    // the status texts of the Progress panel follow the theme
+    if (_imp->_progressPanel) {
+        _imp->_progressPanel->refreshStatusColors();
     }
     // the frame of the selected nodes, in the main node graph and those of the groups, follows the theme
     // (NodeGui::selectedColor()) at once, not only at the next tick of the render-state timer of their graph
