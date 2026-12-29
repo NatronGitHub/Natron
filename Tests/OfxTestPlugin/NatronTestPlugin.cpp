@@ -51,6 +51,8 @@
 //   - "doubleStatic", "double2DStatic" and "stringStatic" have kOfxParamPropAnimates=0 (Tests/KnobNonAnimatingKeys_Test.cpp);
 //   - "double2DRanged" sets a range (kOfxParamPropMin/Max 0 to 1) but no display range, which the range resets
 //     (Tests/OfxParamRange_Test.cpp);
+//   - "double2DNoDigits" and "double3DNoDigits" have kOfxParamPropIncrement and kOfxParamPropDigits 0, which are not
+//     valid (Tests/OfxParamRange_Test.cpp);
 //   - "intRect", "intRect2", "doubleRect" and "doubleRect2" are Natron rectangles (kNatronOfxParamPropTypeRectangle):
 //     each one's "_position" and "_size" parameters are one 4-dimensional knob;
 //   - "matrix_row1", "matrix_row2" and "matrix_row3" are the rows of a Natron 3x3 matrix
@@ -791,6 +793,15 @@ paramsDescribeInContext(OfxImageEffectHandle effect)
     for (int i = 0; i < 2; ++i) {
         gPropSuite->propSetDouble(props, kOfxParamPropMin, i, 0.);
         gPropSuite->propSetDouble(props, kOfxParamPropMax, i, 1.);
+    }
+    // an increment and digits that aren't valid ("any greater than 0", ofxParam.h), which the knob ignores
+    const char* const noDigits[][2] = { { kOfxParamTypeDouble2D, "double2DNoDigits" }, { kOfxParamTypeDouble3D, "double3DNoDigits" } };
+    for (const auto& param : noDigits) {
+        if (paramsDefine(paramSet, param[0], param[1], &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetDouble(props, kOfxParamPropIncrement, 0, 0.);
+        gPropSuite->propSetInt(props, kOfxParamPropDigits, 0, 0);
     }
     const char* const rectTypes[][2] = {
         { kOfxParamTypeInteger2D, "intRect" }, { kOfxParamTypeInteger2D, "intRect2" },
