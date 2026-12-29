@@ -1223,6 +1223,13 @@ FileSystemModel::resetCompletly(bool rebuild)
         endResetModel();
     }
 
+    if (!rebuild) {
+        // The model is being torn down (its dialog is closing): stop watching the file system, so that a change in
+        // the directory shown does not refresh a model that has no items any more. The gatherer thread may keep the
+        // model alive a little longer.
+        _imp->watcher.reset();
+    }
+
 
     FileSystemModelPtr model = shared_from_this();
 
@@ -1465,6 +1472,9 @@ FileSystemModel::onDirectoryLoadedByGatherer(const QString& directory)
 void
 FileSystemModel::onWatchedDirectoryChanged(const QString& directory)
 {
+    if (!_imp->rootItem) {
+        return; // torn down (resetCompletly(false))
+    }
     FileSystemItemPtr item = _imp->getItemFromPath(directory);
 
     if (item) {
@@ -1498,6 +1508,9 @@ FileSystemModel::onWatchedDirectoryChanged(const QString& directory)
 void
 FileSystemModel::onWatchedFileChanged(const QString& file)
 {
+    if (!_imp->rootItem) {
+        return; // torn down (resetCompletly(false))
+    }
     ///Get the item corresponding to the current directory
     QFileInfo info(file);
     FileSystemItemPtr parent = _imp->getItemFromPath( info.absolutePath() );

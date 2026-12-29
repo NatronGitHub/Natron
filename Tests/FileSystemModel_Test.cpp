@@ -26,7 +26,12 @@
 
 #include <gtest/gtest.h>
 
+#include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QTemporaryDir>
+#include <QThread>
 
 #include "Engine/FileSystemModel.h"
 
@@ -393,4 +398,40 @@ TEST(FileSystemModelTest, AddFileExtension) {
     EXPECT_EQ(std::string(testCase.expectedOutput), output.toStdString())
         << " filePath '" << testCase.filePath << "' extension '" << testCase.extension << "'";
   }
+}
+
+// Closing a file dialog tears its model down (resetCompletly(false)), but the gatherer thread may keep the model alive a
+// little longer. A change in the directory shown in that time used to reach the model through its file-system watcher
+// and fail an assertion in setRootPath() (the model had no root item any more).
+TEST(FileSystemModelTest, NoRefreshAfterTeardown) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  MockSortableView view;
+  FileSystemModelPtr model(new FileSystemModel());
+  model->initialize(&view);
+  ASSERT_TRUE(model->setRootPath(dir.path()));
+  int loaded = 0;
+  QObject::connect(model.get(), &FileSystemModel::directoryLoaded, [&loaded](const QString&) { ++loaded; });
+  QElapsedTimer timer;
+  timer.start();
+  while (loaded == 0 && timer.elapsed() < 5000) {
+    QCoreApplication::processEvents();
+    QThread::msleep(10);
+  }
+  EXPECT_GT(loaded, 0) << "the directory was not loaded";
+
+  model->resetCompletly(false);  // as ~SequenceFileDialog()
+  {
+    QFile file(dir.filePath(QString::fromUtf8("new_file.txt")));
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    file.write("x");
+  }
+  int rootChanges = 0;
+  QObject::connect(model.get(), &FileSystemModel::rootPathChanged, [&rootChanges](const QString&) { ++rootChanges; });
+  timer.restart();
+  while (timer.elapsed() < 1500) {  // the watcher reports a change within a few hundred ms
+    QCoreApplication::processEvents();
+    QThread::msleep(10);
+  }
+  EXPECT_EQ(0, rootChanges) << "the torn-down model reacted to a change of its directory";
 }
