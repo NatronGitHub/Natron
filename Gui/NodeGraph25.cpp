@@ -278,6 +278,8 @@ NodeGraph::keyPressEvent(QKeyEvent* e)
         selectAllNodes(true);
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectSimilar, modifiers, key) ) {
         selectSimilarNodes();
+    } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphUpgradeNodes, modifiers, key) ) {
+        upgradeSelectedNodes();
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphMakeGroup, modifiers, key) ) {
         createGroupFromSelection();
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphExpandGroup, modifiers, key) ) {

@@ -69,6 +69,69 @@ Plug-ins that changed their output in 2.6 (for example after a library
 upgrade) may render these projects differently; use Natron 2.5 to get the old
 results.
 
+.. _compositing-projects-plugin-versions:
+
+Plug-in and PyPlug versions
+---------------------------
+
+A plug-in or a PyPlug can be installed in several major versions, which may
+render differently or have other parameters. A project keeps each node at the
+version that it was saved with, so that it renders as it did. A new node gets
+the newest installed version.
+
+When a project has nodes whose plug-in or PyPlug has another version installed,
+or none, the *Plug-in versions and color spaces* window lists them when the
+project is opened, one node per line, with the version of the node and the
+installed one. Each line starts with the name of the node, which **Find**
+(:kbd:`Ctrl+F`) finds in the Node Graph. The window is not modal: it stays
+open while you look for the nodes. **Copy** copies its text, and the Script
+Editor gets the same text.
+
+To move nodes to the newest installed version of their plug-in or PyPlug:
+
+- For the whole project, click **Upgrade All Nodes** in that window. The
+  button is shown when at least one node can be upgraded.
+- For some nodes, select them, and choose :menuselection:`Edit --> Upgrade to
+  Latest Version` in the right-click menu of the Node Graph. The menu item is
+  enabled when a selected node can be upgraded. Give it a shortcut in the
+  :ref:`Shortcut Editor <getstarted-environment-shortcut-editor>`.
+
+The upgraded node replaces the old one. It keeps its name, label, position,
+colour and connections, and the parameters that the new version still has
+keep their values, animation, expressions and links, also those of the other
+nodes that read them. A parameter whose type changed keeps its value when it
+converts: integers and decimal numbers convert to each other, and so do a
+checkbox and a menu of two options. A parameter left at a default that the new
+version changed keeps the old default, so that the node renders as before; the
+other parameters left at their defaults get those of the new version. The new
+version of a PyPlug makes the nodes inside it again, and the node keeps the
+values of its own parameters.
+
+A window then lists, for each node, what the upgrade did: the parameters that
+were not carried over (missing in the new version, or of a type that the value
+can't be converted to), the parameters converted to another type, the new
+parameters, the parameters whose defaults changed, and the links, expressions
+and inputs that could not be restored. The Script Editor gets the same text.
+**Upgrade All Nodes** writes it at the top of the *Plug-in versions and color
+spaces* window instead, above the list of the nodes as the project was opened.
+
+The upgrades of one command are one step of the undo history of the Node
+Graph: :menuselection:`Edit --> Undo` (:kbd:`Ctrl+Z`) in the Node Graph puts
+the old nodes back, with their values and connections, and Redo upgrades them
+again.
+
+Some nodes are listed but are not upgraded, and the report says why: a Read or
+Write node (choose its decoder or encoder again in its **Decoder** or
+**Encoder** menu to get the newest version, see :ref:`decoder-version`), a node
+inside a PyPlug, which the PyPlug makes, and a tracker made by Natron 2.0. A
+node whose newest version is not installed, or is not offered on this computer,
+is not upgraded either.
+
+Scripts and render farms upgrade nodes with Python
+(:func:`Effect.upgradeToLatestVersion()<NatronEngine.Effect.upgradeToLatestVersion>`
+and :func:`app.upgradeAllNodes()<NatronEngine.App.upgradeAllNodes>`), or with
+the :option:`--upgrade-nodes` option of NatronRenderer.
+
 Auto-saves
 ----------
 

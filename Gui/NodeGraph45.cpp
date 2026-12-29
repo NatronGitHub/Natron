@@ -647,6 +647,22 @@ NodeGraph::extractSelectedNode()
 }
 
 void
+NodeGraph::upgradeSelectedNodes()
+{
+    NodesList nodes;
+    for (NodesGuiList::const_iterator it = _imp->_selection.begin(); it != _imp->_selection.end(); ++it) {
+        if ( const NodePtr node = (*it)->getNode() ) {
+            nodes.push_back(node);
+        }
+    }
+    if ( nodes.empty() ) {
+        return;
+    }
+    clearSelection();
+    getGui()->getApp()->upgradeNodes(nodes, this);
+}
+
+void
 NodeGraph::createGroupFromSelection()
 {
     if ( !_imp->_selection.empty() ) {

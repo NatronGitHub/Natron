@@ -14,6 +14,9 @@ Navigating inside the Node Graph
   nodes, for example): :menuselection:`Edit --> Select Similar Nodes` in the
   right-click menu. Give it a shortcut in the
   :ref:`Shortcut Editor <getstarted-environment-shortcut-editor>`.
+- Upgrade the selected nodes to the newest installed version of their plug-in
+  or PyPlug: :menuselection:`Edit --> Upgrade to Latest Version` in the
+  right-click menu (see :ref:`compositing-projects-plugin-versions`).
 - Open the settings panel of a node: double-click it, or click it with
   :kbd:`Ctrl` (:kbd:`Cmd` on macOS). With *Single click opens the settings
   panel* checked in :menuselection:`Edit --> Preferences --> Nodegraph`, a

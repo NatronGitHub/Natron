@@ -30,6 +30,7 @@
 
 #include <cstddef>
 #include <list>
+#include <memory>
 #include <vector>
 #include <map>
 
@@ -554,6 +555,41 @@ private:
     NodeGraph* _graph;
     std::list<NodeGuiWPtr> _groupsToInline; // the groups to expand, in the first redo()
     std::list<InlinedGroup> _groupNodes;
+    bool _firstRedoCalled;
+};
+
+class NodeUpgradeUndo;
+
+/**
+ * @brief The upgrades of nodes to the latest versions of their plug-ins or PyPlugs (Engine/NodeUpgrade.h), done before
+ * the push: the node graph menu's "Upgrade to Latest Version" and the "Upgrade All Nodes" button of the report of a
+ * project load (#2994). An undo puts the old nodes back, with their connections and the links of the other nodes, and
+ * a redo the new ones (NodeUpgradeUndo).
+ **/
+class UpgradeNodesCommand
+    : public NodeGraphUndoCommand
+{
+    Q_DECLARE_TR_FUNCTIONS(UpgradeNodesCommand)
+
+public:
+
+    UpgradeNodesCommand(NodeGraph* graph,
+                        std::unique_ptr<NodeUpgradeUndo> upgrades,
+                        QUndoCommand* parent = 0);
+
+    virtual ~UpgradeNodesCommand();
+
+protected:
+
+    void undoEdit() OVERRIDE;
+    void redoEdit() OVERRIDE;
+
+private:
+
+    void refresh();
+
+    NodeGraph* _graph;
+    std::unique_ptr<NodeUpgradeUndo> _upgrades; // its destructor destroys the nodes that are out of the graph
     bool _firstRedoCalled;
 };
 

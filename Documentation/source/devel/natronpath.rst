@@ -106,7 +106,10 @@ in the Node Graph finds it: its label, followed by the labels of the groups whos
 (``Blur1 in the PyPlug MyPlug1``), then its plug-in or PyPlug (label and ID), its version and the
 installed one. The window is not modal, so it stays open while the nodes are found and replaced; its
 text can be selected and copied (**Copy** copies all of it), and the Script Editor gets the same
-text. With ``--no-dialogs``, the text is printed instead of the window.
+text. With ``--no-dialogs``, the text is printed instead of the window. Its **Upgrade All Nodes**
+button upgrades the nodes to the installed versions, as :func:`app.upgradeAllNodes()<NatronEngine.App.upgradeAllNodes>`
+does, in one step that :menuselection:`Edit --> Undo` in the Node Graph undoes (see
+:ref:`compositing-projects-plugin-versions`).
 
 .. mermaid::
    :alt: The search order is: the bundled PyPlugs if "Use bundled plug-ins" and "Prefer
