@@ -25,11 +25,12 @@ natron_tree_version() {
 
 # natron_ocio_configs_version REF [DIR]: the OpenColorIO-Configs version (the Natron-v<version> tag
 # of NatronGitHub/OpenColorIO-Configs) for REF: that of a version tag (v2.6.0-rc1: 2.6_r2) or of a
-# release branch (RB-2.6: 2.6_r2); for any other branch (a pull request branch), that of its source
-# tree DIR (natron_tree_version: 2.6_r2 on a branch made from RB-2.6, #2345); 3.0 as the last resort,
-# when DIR is not given or has no version. Tag builds take it from the tag on every platform,
-# whatever the build type (#2180). A Natron version whose configs were revised after their tag was
-# published uses the revision's tag (natron_ocio_configs_revision: 2.6 uses Natron-v2.6_r2).
+# release branch (RB-2.6 and RB-2.7: 2.6_r2); for any other branch (a pull request branch), that of
+# its source tree DIR (natron_tree_version: 2.6_r2 on a branch made from RB-2.6 or RB-2.7, #2345);
+# 3.0 as the last resort, when DIR is not given or has no version. Tag builds take it from the tag
+# on every platform, whatever the build type (#2180). A Natron version whose configs were revised
+# after their tag was published uses the revision's tag (natron_ocio_configs_revision: 2.6 and 2.7
+# use Natron-v2.6_r2).
 natron_ocio_configs_version() {
     local ref=${1#refs/} v
     ref=${ref#tags/}
@@ -49,6 +50,8 @@ natron_ocio_configs_version() {
 # moved). 2.6: 2.6_r2, the configs of 2.6_r1 (the minimal default config "natron", with "blender" as a
 # release asset, #3082) plus their BSD 3-Clause LICENSE (#3090) and, in "natron", aliases for the
 # Natron 2.5 colour space names of "blender" and "nuke-default" that have the same transform.
+# 2.7: 2.6_r2 as well, the same configs as 2.6, until 2.7 needs configs of its own (its Natron-v2.7
+# tag, at the commit of Natron-v2.6, stays unused until then).
 # The workflows' test data get it from .github/workflows/download_test_data.sh (its "ocio DIR").
 # Keep in sync: the configs' sha256 and the bundled configs list in
 # tools/jenkins/build-natron.sh, the expected values of tools/jenkins/release-ref_test.sh, and the tag in the
@@ -57,7 +60,7 @@ natron_ocio_configs_version() {
 # download_test_data.sh, and name no version.)
 natron_ocio_configs_revision() {
     case $1 in
-        2.6) echo 2.6_r2 ;;
+        2.6|2.7) echo 2.6_r2 ;;
         *) echo "$1" ;;
     esac
 }
