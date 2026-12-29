@@ -240,6 +240,19 @@ Gui::reloadStylesheet()
     if (_imp->_scriptEditor) {
         _imp->_scriptEditor->reloadHighlighter();
     }
+    // the frame of the selected nodes, in the main node graph and those of the groups, follows the theme
+    // (NodeGui::selectedColor()) at once, not only at the next tick of the render-state timer of their graph
+    // (NodeGraph::onRefreshNodesRenderStateTimerTimeout(), every 300 ms); their links take it when painted
+    std::list<NodeGraph*> graphs = _imp->_groups;
+    graphs.push_front( getNodeGraph() );
+    for (NodeGraph * graph : graphs) {
+        if (!graph) {
+            continue;
+        }
+        for (const NodeGuiPtr& node : graph->getSelectedNodes()) {
+            node->refreshStateIndicator();
+        }
+    }
 }
 
 static

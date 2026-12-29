@@ -153,7 +153,13 @@ DotGui::refreshStateIndicator()
     bool showIndicator = true;
 
     if ( getIsSelected() ) {
-        ellipseIndicator->setBrush( QColor(255, 255, 255, 128) );
+        // half transparent white on the dark node graph of the Dark theme; opaque in a light theme, where half of the
+        // selection colour would not reach a contrast of 3:1 with the node graph
+        QColor c = selectedColor();
+        if ( !appPTR->getCurrentSettings()->isLightAppearance() ) {
+            c.setAlpha(128);
+        }
+        ellipseIndicator->setBrush(c);
     } else {
         showIndicator = false;
     }

@@ -102,6 +102,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/SequenceFileDialog.h"
 #include "Gui/SequenceFileDialog.h"
 #include "Gui/SpinBox.h"
+#include "Gui/ThemeColors.h"
 #include "Gui/ViewerGL.h"
 #include "Gui/ViewerTab.h"
 
@@ -2432,7 +2433,7 @@ NodeGui::refreshStateIndicator()
     } else if (_mergeHintActive) {
         _stateIndicator->setBrush(Qt::green);
     } else if (isSelected) {
-        _stateIndicator->setBrush(Qt::white);
+        _stateIndicator->setBrush( selectedColor() );
     } else if ( !message.isEmpty() && ( (type == 1) || (type == 2) ) ) {
         if (type == 1) {
             _stateIndicator->setBrush( QColor(128, 0, 0, 255) ); //< error
@@ -2458,6 +2459,20 @@ NodeGui::refreshStateIndicator()
     } else {
         update();
     }
+}
+
+QColor
+NodeGui::selectedColor()
+{
+    if ( !appPTR->getCurrentSettings()->isLightAppearance() ) {
+        return QColor(Qt::white);
+    }
+
+    // the selection colour of the preferences, darker (the Light theme's orange alone gives 2.4:1 with the node graph,
+    // darker 4.8:1), and darker still if it needs it for a contrast of 3:1 with the node graph, whose background is the
+    // base colour (QGraphicsView in the stylesheet)
+    return ThemeColors::readableOn( ThemeColors::settingsColor(&Settings::getSelectionColor).darker(150),
+                                    ThemeColors::settingsColor(&Settings::getBaseColor), 3. );
 }
 
 void
