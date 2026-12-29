@@ -85,6 +85,9 @@ GuiApp::getGui() const
 PyModalDialog*
 GuiApp::createModalDialog()
 {
+    if ( raiseIfNotMainThread("GuiApp.createModalDialog()") ) {
+        return 0;
+    }
     PyModalDialog* ret = new PyModalDialog( getInternalGuiApp()->getGui() );
 
     return ret;
@@ -128,6 +131,9 @@ bool
 GuiApp::moveTab(const QString& scriptName,
                 PyTabWidget* pane)
 {
+    if ( raiseIfNotMainThread("GuiApp.moveTab()") ) {
+        return false;
+    }
     TabWidget* where = pane ? pane->getInternalTabWidget() : 0;
 
     if (!where) {
@@ -151,12 +157,18 @@ void
 GuiApp::registerPythonPanel(PyPanel* panel,
                             const QString& pythonFunction)
 {
+    if ( raiseIfNotMainThread("GuiApp.registerPythonPanel()") ) {
+        return;
+    }
     getInternalGuiApp()->getGui()->registerPyPanel( panel, pythonFunction.toStdString() );
 }
 
 void
 GuiApp::unregisterPythonPanel(PyPanel* panel)
 {
+    if ( raiseIfNotMainThread("GuiApp.unregisterPythonPanel()") ) {
+        return;
+    }
     getInternalGuiApp()->getGui()->unregisterPyPanel(panel);
 }
 
@@ -164,6 +176,9 @@ QString
 GuiApp::getFilenameDialog(const QStringList& filters,
                           const QString& location) const
 {
+    if ( raiseIfNotMainThread("GuiApp.getFilenameDialog()") ) {
+        return QString();
+    }
     if ( appPTR->isDialogsDisabled() ) {
         // --no-dialogs: the file dialog counts as cancelled
         Dialogs::printDismissedDialog( "getFilenameDialog", tr("File dialog not shown, cancelled.").toStdString() );
@@ -196,6 +211,9 @@ QString
 GuiApp::getSequenceDialog(const QStringList& filters,
                           const QString& location) const
 {
+    if ( raiseIfNotMainThread("GuiApp.getSequenceDialog()") ) {
+        return QString();
+    }
     if ( appPTR->isDialogsDisabled() ) {
         // --no-dialogs: the file dialog counts as cancelled
         Dialogs::printDismissedDialog( "getSequenceDialog", tr("File dialog not shown, cancelled.").toStdString() );
@@ -227,6 +245,9 @@ GuiApp::getSequenceDialog(const QStringList& filters,
 QString
 GuiApp::getDirectoryDialog(const QString& location) const
 {
+    if ( raiseIfNotMainThread("GuiApp.getDirectoryDialog()") ) {
+        return QString();
+    }
     if ( appPTR->isDialogsDisabled() ) {
         // --no-dialogs: the file dialog counts as cancelled
         Dialogs::printDismissedDialog( "getDirectoryDialog", tr("File dialog not shown, cancelled.").toStdString() );
@@ -256,6 +277,9 @@ QString
 GuiApp::saveFilenameDialog(const QStringList& filters,
                            const QString& location) const
 {
+    if ( raiseIfNotMainThread("GuiApp.saveFilenameDialog()") ) {
+        return QString();
+    }
     if ( appPTR->isDialogsDisabled() ) {
         // --no-dialogs: the file dialog counts as cancelled
         Dialogs::printDismissedDialog( "saveFilenameDialog", tr("File dialog not shown, cancelled.").toStdString() );
@@ -289,6 +313,9 @@ QString
 GuiApp::saveSequenceDialog(const QStringList& filters,
                            const QString& location) const
 {
+    if ( raiseIfNotMainThread("GuiApp.saveSequenceDialog()") ) {
+        return QString();
+    }
     if ( appPTR->isDialogsDisabled() ) {
         // --no-dialogs: the file dialog counts as cancelled
         Dialogs::printDismissedDialog( "saveSequenceDialog", tr("File dialog not shown, cancelled.").toStdString() );
@@ -321,6 +348,11 @@ GuiApp::saveSequenceDialog(const QStringList& filters,
 ColorTuple
 GuiApp::getRGBColorDialog() const
 {
+    if ( raiseIfNotMainThread("GuiApp.getRGBColorDialog()") ) {
+        ColorTuple none = {0., 0., 0., 0.};
+
+        return none;
+    }
     ColorTuple ret;
 
     if ( appPTR->isDialogsDisabled() ) {
@@ -727,10 +759,25 @@ PyViewer::~PyViewer()
 {
 }
 
+// The GUI functions may only run in the main thread: some Python callbacks (e.g. afterFrameRender) run in
+// render threads
+static bool
+isMainThread()
+{
+    return QThread::currentThread() == QCoreApplication::instance()->thread();
+}
+
+// True in the main thread, else raises RuntimeError
+static bool
+checkMainThread(const char* function)
+{
+    return !raiseIfNotMainThread(function);
+}
+
 void
 PyViewer::seek(int frame)
 {
-    if ( !isViewerActive( getInternalNode() ) ) {
+    if ( !checkMainThread("PyViewer.seek()") || !isViewerActive( getInternalNode() ) ) {
         return;
     }
     _viewer->seek(frame);
@@ -749,7 +796,7 @@ PyViewer::getCurrentFrame()
 void
 PyViewer::startForward()
 {
-    if ( !isViewerActive( getInternalNode() ) ) {
+    if ( !checkMainThread("PyViewer.startForward()") || !isViewerActive( getInternalNode() ) ) {
         return;
     }
     _viewer->startPause(true);
@@ -758,7 +805,7 @@ PyViewer::startForward()
 void
 PyViewer::startBackward()
 {
-    if ( !isViewerActive( getInternalNode() ) ) {
+    if ( !checkMainThread("PyViewer.startBackward()") || !isViewerActive( getInternalNode() ) ) {
         return;
     }
     _viewer->startBackward(true);
@@ -767,7 +814,7 @@ PyViewer::startBackward()
 void
 PyViewer::pause()
 {
-    if ( !isViewerActive( getInternalNode() ) ) {
+    if ( !checkMainThread("PyViewer.pause()") || !isViewerActive( getInternalNode() ) ) {
         return;
     }
     _viewer->abortRendering();
@@ -776,25 +823,10 @@ PyViewer::pause()
 void
 PyViewer::redraw()
 {
-    if ( !isViewerActive( getInternalNode() ) ) {
+    if ( !checkMainThread("PyViewer.redraw()") || !isViewerActive( getInternalNode() ) ) {
         return;
     }
     _viewer->redrawGLWidgets();
-}
-
-// The GUI functions may only run in the main thread: some Python callbacks (e.g. afterFrameRender) run in
-// render threads
-static bool
-isMainThread()
-{
-    return QThread::currentThread() == QCoreApplication::instance()->thread();
-}
-
-// True in the main thread, else raises RuntimeError
-static bool
-checkMainThread(const char* function)
-{
-    return !raiseIfNotMainThread(function);
 }
 
 ViewerGL*
@@ -974,7 +1006,7 @@ PyViewer::getImage(RectD* bounds,
 void
 PyViewer::renderCurrentFrame(bool useCache)
 {
-    if ( !isViewerActive( getInternalNode() ) ) {
+    if ( !checkMainThread("PyViewer.renderCurrentFrame()") || !isViewerActive( getInternalNode() ) ) {
         return;
     }
     if (useCache) {
@@ -988,7 +1020,7 @@ void
 PyViewer::setFrameRange(int firstFrame,
                         int lastFrame)
 {
-    if ( !isViewerActive( getInternalNode() ) ) {
+    if ( !checkMainThread("PyViewer.setFrameRange()") || !isViewerActive( getInternalNode() ) ) {
         return;
     }
     _viewer->setFrameRange(firstFrame, lastFrame);
@@ -1007,7 +1039,7 @@ PyViewer::getFrameRange(int* firstFrame,
 void
 PyViewer::setPlaybackMode(PlaybackModeEnum mode)
 {
-    if ( !isViewerActive( getInternalNode() ) ) {
+    if ( !checkMainThread("PyViewer.setPlaybackMode()") || !isViewerActive( getInternalNode() ) ) {
         return;
     }
     _viewer->setPlaybackMode(mode);
@@ -1036,7 +1068,7 @@ PyViewer::getCompositingOperator() const
 void
 PyViewer::setCompositingOperator(ViewerCompositingOperatorEnum op)
 {
-    if ( !isViewerActive( getInternalNode() ) ) {
+    if ( !checkMainThread("PyViewer.setCompositingOperator()") || !isViewerActive( getInternalNode() ) ) {
         return;
     }
     _viewer->setCompositingOperator(op);
@@ -1057,7 +1089,7 @@ PyViewer::getAInput() const
 void
 PyViewer::setAInput(int index)
 {
-    if ( !isViewerActive( getInternalNode() ) ) {
+    if ( !checkMainThread("PyViewer.setAInput()") || !isViewerActive( getInternalNode() ) ) {
         return;
     }
     EffectInstancePtr input = _viewer->getInternalNode()->getInput(index);
@@ -1082,7 +1114,7 @@ PyViewer::getBInput() const
 void
 PyViewer::setBInput(int index)
 {
-    if ( !isViewerActive( getInternalNode() ) ) {
+    if ( !checkMainThread("PyViewer.setBInput()") || !isViewerActive( getInternalNode() ) ) {
         return;
     }
     EffectInstancePtr input = _viewer->getInternalNode()->getInput(index);
@@ -1095,7 +1127,7 @@ PyViewer::setBInput(int index)
 void
 PyViewer::setChannels(DisplayChannelsEnum channels)
 {
-    if ( !isViewerActive( getInternalNode() ) ) {
+    if ( !checkMainThread("PyViewer.setChannels()") || !isViewerActive( getInternalNode() ) ) {
         return;
     }
     std::string c = ViewerTab::getChannelsString(channels);
@@ -1115,7 +1147,7 @@ PyViewer::getChannels() const
 void
 PyViewer::setProxyModeEnabled(bool enabled)
 {
-    if ( !isViewerActive( getInternalNode() ) ) {
+    if ( !checkMainThread("PyViewer.setProxyModeEnabled()") || !isViewerActive( getInternalNode() ) ) {
         return;
     }
     _viewer->setRenderScaleActivated(enabled);
@@ -1134,7 +1166,7 @@ PyViewer::isProxyModeEnabled() const
 void
 PyViewer::setProxyIndex(int index)
 {
-    if ( !isViewerActive( getInternalNode() ) ) {
+    if ( !checkMainThread("PyViewer.setProxyIndex()") || !isViewerActive( getInternalNode() ) ) {
         return;
     }
     _viewer->setMipmapLevel(index + 1);
@@ -1153,6 +1185,9 @@ PyViewer::getProxyIndex() const
 void
 PyViewer::setCurrentView(int index)
 {
+    if ( !checkMainThread("PyViewer.setCurrentView()") ) {
+        return;
+    }
     if (index < 0) {
         return;
     }
