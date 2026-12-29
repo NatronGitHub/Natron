@@ -14,6 +14,7 @@
 #   the selection colour (the menu item and the tab under the pointer).
 # - The status of a finished render in the Progress panel.
 # - The names of the nodes on their colours, and a colour chosen in a node's label kept.
+# - The labels of the links over a Backdrop, on its colour.
 # - The rows of the Dope Sheet on the colours of their nodes.
 # - The actions of the Shortcut Editor of the Preferences.
 # - A combo box of Qt (the Look in menu of the file dialogs, those of Python panels).
@@ -332,6 +333,22 @@ red.setLabel("Red")
 red.setColor(0.3, 0.37, 0.78)
 red.setPosition(0, 200)
 red.getParam("userTextArea").setValue('<font size="6" color="#ff0000" face="Droid Sans">chosen</font>')
+# the label of a link over a Backdrop ("Plate", the label of the Input node of the group "Linked")
+linked = app.createNode("fr.inria.built-in.Group")
+linked.setLabel("Linked")
+plate = app.createNode("fr.inria.built-in.Input", -1, linked)
+check(plate is not None, "createNode(Input) failed")
+plate.setLabel("Plate")
+linked.setPosition(300, 350)
+source = app.createNode("fr.inria.built-in.Dot")
+source.setPosition(340, 150)
+check(linked.connectInput(0, source), "the Dot cannot be connected to the group")
+backdrop = app.createNode("fr.inria.built-in.BackDrop")
+check(backdrop is not None, "createNode(BackDrop) failed")
+backdrop.setPosition(250, 120)
+backdrop.setSize(250, 320)
+backdrop.setColor(0.45, 0.45, 0.45)  # the default of the Dark theme, also in the Light theme
+show_tab("nodeGraph")  # the creation of a node in a group showed the group's node graph
 wait_idle()
 for name, value in THEMES:
     set_theme(value)
@@ -346,7 +363,32 @@ for name, value in THEMES:
     fg = QtGui.QColor(reds[0].fg)
     expect(fg.red() >= 0xd0 and fg.green() <= 0x40 and fg.blue() <= 0x40,
            "%s: the name of the node with a red label is %s, not red" % (name, reds[0].fg))
-red.destroy()
+    labels = [s for s in samples if s.text == "Plate"]
+    check(len(labels) == 1, "%s: the labels of the links: %r" % (name, [s.text for s in samples]))
+    expect_readable(labels, "%s, the label of a link over a Backdrop" % name)
+# a lighter Backdrop on top of the first one, under the label: the label is black, for the Backdrop on top
+inner = app.createNode("fr.inria.built-in.BackDrop")
+check(inner is not None, "createNode(BackDrop) failed")
+inner.setPosition(260, 220)
+inner.setSize(180, 125)
+inner.setColor(0.75, 0.75, 0.75)  # the default of the Light theme
+show_tab("nodeGraph")
+wait_idle()
+for name, value in THEMES:
+    set_theme(value)
+    graphs = [w for w in all_widgets() if w.metaObject().className() == "Natron::NodeGraph" and w.isVisible()]
+    labels = [s for s in nc.graphics_samples(graphs[0]) if s.text == "Plate"]
+    check(len(labels) == 1, "%s: the labels of the links over two Backdrops: %r" % (name, [s.text for s in labels]))
+    expect(labels[0].bg == "#bfbfbf", "%s: the label of the link is on %s, not on the Backdrop on top" % (name, labels[0].bg))
+    items = [i for i in graphs[0].scene().items()
+             if isinstance(i, QtWidgets.QGraphicsSimpleTextItem) and i.text() == "Plate"]
+    check(len(items) == 1, "%d items of the label" % len(items))
+    expect(items[0].brush().color().name() == "#000000", "%s: the label of a link over two Backdrops is %s, not the "
+           "black that reads on the one on top" % (name, items[0].brush().color().name()))
+    del items
+    expect_readable(labels, "%s, the label of a link over two Backdrops" % name)
+for n in (inner, backdrop, linked, source, red):
+    n.destroy()
 wait_idle()
 
 
