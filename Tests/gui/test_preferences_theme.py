@@ -14,8 +14,12 @@
 # - Readability in the Light theme (#2316): the frame of a selected node, of a selected Dot and the links of a selected
 #   node show on the light node graph, with a contrast of at least 3:1 with its background (the WCAG minimum for
 #   graphics), also with a light selection colour of a custom theme, and the links differ from the links that are not
-#   selected (they were white, as in the Dark theme, where they stay white).
+#   selected (they were white, as in the Dark theme, where they stay white); the handles of the derivatives of a
+#   selected keyframe in the Curve Editor are not white on its light background (they were).
 import collections
+import os
+import shutil
+import tempfile
 
 import NatronGuiTest
 from natrontest import *
@@ -285,6 +289,36 @@ node_frame, dot_frame, background = frame_colors()
 for what, color in (("Group", node_frame), ("Dot", dot_frame)):
     check(contrast(color, background) >= 3.0, "in the Light theme, the frame of a selected %s (%s) has a contrast of "
           "%.2f with the node graph (%s)" % (what, color.name(), contrast(color, background), background.name()))
+
+# the Curve Editor: a keyframe selected with a click adds no white to the light background (its derivative handles)
+group = app.createNode("fr.inria.built-in.Group")
+animated = group.createDoubleParam("tAnimated", "Animated")
+for t, v in ((10, 0.0), (20, 1.0), (30, 0.0)):
+    animated.setValueAtTime(v, t)
+group.refreshUserParamsGUI()
+open_settings_panel(group)
+show_tab("CurveEditor")
+click_tree_item("CurveEditorTree", "%s/%s" % (group.getLabel(), animated.getLabel()))
+NatronGuiTest.sendKey("curveEditor", "A")  # frame the curve
+wait_idle()
+
+
+def white_pixels():
+    """The number of the pixels of the Curve Editor's view that are almost white (lightness above 250: its light
+    background is 245)."""
+    path = os.path.join(tempfile.mkdtemp(), "curves.png")
+    check(app.saveScreenshot(path, "curveEditor"), "no screenshot of the Curve Editor")
+    image = QtGui.QImage(path)
+    shutil.rmtree(os.path.dirname(path))
+    return sum(1 for y in range(image.height()) for x in range(image.width())
+               if QtGui.QColor(image.pixel(x, y)).lightness() > 250)
+
+
+before = white_pixels()
+click("curveEditor", 20, 1.0)
+after = white_pixels()
+check(after <= before, "in the Light theme, the selected keyframe adds %d white pixels to the Curve Editor"
+      % (after - before))
 
 # a light selection colour in a custom theme (the Light theme's colours otherwise): the selected link still reaches 3:1
 custom_colors = {name: settings.getParam(name) for name in ("text", "base", "selection")}
