@@ -81,10 +81,12 @@ Reproduce with a forced software/GL-fallback path (the README documents
 ``LIBGL_ALWAYS_SOFTWARE=1`` on Linux), and check the order of the startup
 probe and of the viewer's OpenGL check relative to the main window.
 
-**Silent render stall with CPU→0.** A render that stops with CPU near zero is
-waiting, not busy: the signature of a **deadlock or a lost wake-up** (check
-the stuck threads against the lock order of :ref:`maint-threading`). Three
-loci are worth checking together:
+**Silent render stall with CPU→0.** The render stalls reported up to
+Natron 2.5 are fixed in 2.6 (listed below); this is where to look for a new
+one, with the tools of :ref:`maint-debugging`. A render that stops with CPU
+near zero is waiting, not busy: the signature of a **deadlock or a lost
+wake-up** (check the stuck threads against the lock order of
+:ref:`maint-threading`). Three loci are worth checking together:
 
 - the scheduler threads — ``OutputSchedulerThread`` / ``GenericSchedulerThread``
   (the render-thread task queue and its condition variables) and

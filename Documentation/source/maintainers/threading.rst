@@ -1303,7 +1303,7 @@ Debugging
   of Qt's mutexes, which it sees only as an ordering.
 - **Stuck-thread backtraces.** A render that stops with the CPU near zero is
   waiting: attach a debugger and dump the backtraces of all the threads (see
-  :ref:`maint-issue-triage`). The *Render soak* workflow
+  :ref:`maint-debugging`). The *Render soak* workflow
   (``render_soak.yml``, see :doc:`github-builds`) renders for hours and saves
   the backtraces of all the threads of a render that stops making progress.
 - **The GIL.** Define ``DEBUG_PYTHON_GIL`` (``AppManager.h``) to log each

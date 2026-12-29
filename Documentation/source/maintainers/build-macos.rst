@@ -20,12 +20,13 @@ Overview
 
 The build system is based on `MacPorts <https://www.macports.org>`_ plus a
 set of **custom ports** in ``tools/MacPorts``. Homebrew is intentionally not
-used for releases (MacPorts is easier to customize and can build universal
-binaries). ``launchBuildMain.sh`` performs six steps: checkout sources, build
-the plugins, build Natron, build the installer/DMG, run unit tests, archive
-artifacts. The plugins are built by ``tools/jenkins/build-plugins.sh``:
-openfx-misc, openfx-io, openfx-arena and openfx-gmic with CMake (Natron
-builds the plug-ins with CMake only), all at ``-O3`` without fast math.
+used for releases (MacPorts is easier to customize). Natron ships separate
+arm64 and x86_64 DMGs, not universal binaries. ``launchBuildMain.sh``
+performs six steps: checkout sources, build the plugins, build Natron, build
+the installer/DMG, run unit tests, archive artifacts. The plugins are built
+by ``tools/jenkins/build-plugins.sh``: openfx-misc, openfx-io, openfx-arena
+and openfx-gmic with CMake (Natron builds the plug-ins with CMake only), all
+at ``-O3`` without fast math.
 Natron and the plug-ins are configured with the Ninja generator (MacPorts
 ``ninja``). To
 build them by hand, see "Developing with the MacPorts SDK" in

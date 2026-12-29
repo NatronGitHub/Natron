@@ -25,6 +25,8 @@ documentation pull request, with its date in `History of the rule
 decisions`_; any other copy of the rule (a checklist, a script's comment) is
 updated with it.
 
+.. _maint-guidelines-branches:
+
 Branches, Qt 5 and Qt 6 (Natron)
 --------------------------------
 
@@ -35,10 +37,13 @@ Branches, Qt 5 and Qt 6 (Natron)
   breaks, degrades or removes anything under Qt 5 goes to RB-2.7.
 - **RB-2.7 is the Qt 6 branch.** While RB-2.6 is maintained, it keeps as much
   Qt 5 support as possible (builds, guards, shims), so that RB-2.6 changes keep
-  merging into it. **RB-2.8** drops Qt 5 entirely.
-- **Open pull requests on RB-2.6 only**; open one on RB-2.7 only for Qt 6 work
-  that can't keep Qt 5 working. Review Qt 6 pull requests commit by commit
-  against these rules, and split large mixed ones.
+  merging into it. **RB-2.8** drops Qt 5 entirely: a change that only removes
+  Qt 5 support (guards, shims, the Qt 5 builds) waits for it, as an issue
+  rather than a pull request.
+- **Open pull requests on RB-2.6 only**, Qt 5-specific changes included
+  (PySide2 fixes, the ``aqua/qt5`` ports, Qt 5 workarounds); open one on
+  RB-2.7 only for Qt 6 work that can't keep Qt 5 working. Review Qt 6 pull
+  requests commit by commit against these rules, and split large mixed ones.
 - **Forward merge:** every RB-2.6 change that isn't Qt 5-specific must reach
   RB-2.7. A workflow keeps one "Merge RB-2.6 into RB-2.7" pull request open;
   merge it with a merge commit (never squash, never rebase it), after
