@@ -99,6 +99,15 @@ public:
 
     const QColor& getDefaultColor() const;
 
+    /**
+     * @brief The colour of the link when it is selected, highlighted (a connection hint) or rendering, in this order
+     * of priority, and its default colour when it is none of them. Those three have, when a colour can, a contrast
+     * of at least 3:1 with the node graph (the base colour of the theme), in a light theme with the new backdrops
+     * too, and differ from the default colour of the links; otherwise they are black or white, whichever has the
+     * more contrast with the node graph (ThemeColors::pickReadable()).
+     **/
+    QColor stateColor(bool selected, bool highlighted, bool rendering) const;
+
     // apply the link preferences (color, width), and recompute the geometry
     void refreshAppearance();
 

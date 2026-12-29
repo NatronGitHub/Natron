@@ -19,7 +19,12 @@
 #   paths of a multi-path parameter) has a contrast of at least 4.5:1 with it (it was light grey); a parametric curve
 #   without a UI colour has a contrast of at least 3:1 with its view (it was white), also when it is selected (it was
 #   light yellow); new backdrops are a light grey in the Light theme, on which the links show (they were the dark grey
-#   of the Dark theme).
+#   of the Dark theme); in both themes, the colours of a selected, highlighted or rendering link have a contrast of at
+#   least 3:1 with the node graph, in a light theme with a new backdrop too, and differ from the other links, also
+#   with white links on a dark node graph (the selected ones were black) and with links of the selection colour on a
+#   light one; the Dark theme keeps the vivid colours of the earlier versions, and with white links a selected one
+#   takes the selection colour; with dark backdrops on a light node graph, they keep 3:1 with the node graph and still
+#   differ from the other links.
 import collections
 import os
 import shutil
@@ -459,6 +464,69 @@ selected, unselected, background = selection_colors()
 for what, color, minimum in (("a link", unselected, 4.5), ("a selected link", selected, 3.0)):
     check(contrast(color, light_backdrop) >= minimum, "in the Light theme, %s (%s) has a contrast of %.2f with a new "
           "backdrop (%s)" % (what, color.name(), contrast(color, light_backdrop), light_backdrop.name()))
+
+# the colours of a link when it is selected, highlighted (a connection hint) or rendering: a contrast of 3:1 with the
+# node graph, in a light theme with a new backdrop too, and far from the colour of the other links, in both themes, and
+# also in custom themes whose link colour is close to the one preferred (white links on a dark node graph, links of the
+# selection colour on a light one); the selected link was white, or black for light links, whatever the node graph,
+# and the connection hints green. In a dark theme the colours stay vivid (made lighter for the backdrops, they turned
+# pastel): those of the Dark theme are those of the earlier versions, and with white links a selected one takes the
+# selection colour. With dark backdrops on a light node graph (on_backdrop False), no colour can have 3:1 with both:
+# the colours keep 3:1 with the node graph, and still differ from the other links.
+def check_state_colors(what, backdrop, on_backdrop=True, expected=None):
+    """Checks the colours of the states of the input link of b, against the colour of a new backdrop and the node
+    graph's background (a corner of the view, grabbed alone), and those given in expected (state: 8-bit colour)."""
+    show_tab("nodeGraph")
+    graphs = [w for w in all_widgets() if w.objectName() == "nodeGraph" and w.isVisible()]
+    check(len(graphs) == 1, "visible node graphs named nodeGraph: %d" % len(graphs))
+    wait_idle()
+    corner = graphs[0].grab(QtCore.QRect(0, 0, 16, 16))
+    ratio = corner.devicePixelRatio()
+    graph = QtGui.QColor(corner.toImage().pixel(int(10 * ratio), int(10 * ratio)))
+    link = QtGui.QColor.fromRgbF(*NatronGuiTest.getEdgeStyle(b.getScriptName(), 0)["color"][:3])
+    for state in ("selected", "highlighted", "rendering"):
+        color = QtGui.QColor.fromRgbF(*NatronGuiTest.getEdgeStateColor(b.getScriptName(), 0, state)[:3])
+        for on, bg in (("the node graph", graph), ("a new backdrop", backdrop))[:2 if on_backdrop else 1]:
+            check(contrast(color, bg) >= 3.0, "%s: a %s link (%s) has a contrast of %.2f with %s (%s)"
+                  % (what, state, color.name(), contrast(color, bg), on, bg.name()))
+        distance = sum((x - y) ** 2 for x, y in zip(color.getRgbF()[:3], link.getRgbF()[:3])) ** 0.5
+        check(distance >= 0.4, "%s: a %s link (%s) is too close to the other links (%s)"
+              % (what, state, color.name(), link.name()))
+        if expected and state in expected:
+            want = QtGui.QColor(*expected[state])
+            check(all(abs(x - y) <= 1 for x, y in zip(color.getRgb()[:3], want.getRgb()[:3])),
+                  "%s: a %s link is %s, not %s" % (what, state, color.name(), want.name()))
+
+
+def eight_bit(name):
+    """The 8-bit colour of the colour preference name, as stored (that of the Custom theme)."""
+    param = settings.getParam(name)
+    return tuple(int(round(param.getValue(i) * 255)) for i in range(3))
+
+
+VIVID = {"selected": (255, 255, 255), "highlighted": (0, 255, 0), "rendering": (243, 149, 0)}
+theme.setValue(DARK)
+wait_idle()
+check_state_colors("the Dark theme", dark_backdrop, on_backdrop=False, expected=VIVID)
+theme.setValue(LIGHT)
+wait_idle()
+check_state_colors("the Light theme", light_backdrop)
+link_colors = {name: settings.getParam(name) for name in ("text", "base", "backdropColor", "linkColor")}
+stored_links = {name: [param.getValue(i) for i in range(3)] for name, param in link_colors.items()}
+theme.setValue(CUSTOM)
+for name, rgb, links, on_backdrop, expected in (
+        ("a dark custom theme with white links", (0.9, 0.2, 0.45), (1., 1., 1.), False,
+         {"selected": eight_bit("selection"), "rendering": VIVID["rendering"]}),
+        ("a light custom theme with orange links", (0.1, 0.85, 0.75), (144 / 255., 71 / 255., 0.), True, {}),
+        ("a light custom theme with the dark backdrops of the Dark theme", (0.1, 0.85, 0.45), (0., 0., 0.), False, {})):
+    for param, value in zip(("text", "base", "backdropColor"), rgb):
+        link_colors[param].set(value, value, value, 1.)
+    link_colors["linkColor"].set(links[0], links[1], links[2], 1.)
+    check_state_colors(name, QtGui.QColor.fromRgbF(rgb[2], rgb[2], rgb[2]), on_backdrop, expected)
+for name, param in link_colors.items():
+    param.set(stored_links[name][0], stored_links[name][1], stored_links[name][2], 1.)
+theme.setValue(LIGHT)
+wait_idle()
 
 # a light selection colour in a custom theme (the Light theme's colours otherwise): the selected link still reaches 3:1
 custom_colors = {name: settings.getParam(name) for name in ("text", "base", "selection")}
