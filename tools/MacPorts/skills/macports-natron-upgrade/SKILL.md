@@ -103,7 +103,7 @@ This updates MacPorts base and syncs the upstream ports tree that `check.sh` dif
 ```bash
 ./check.sh
 ```
-For each diverged port it prints `<path>/Portfile is obsolete:` and a suggested `cp ...; patch < Portfile.patch` command, plus any `files/*` that are missing, differ from upstream, or are unused. Use `./check.sh --all` to include ports that aren't installed.
+For each diverged port it prints `<path>: stale, reintegrate: ...` (pinned: `<path>: upstream changed: refresh Portfile.orig ...`) and a suggested `cp ...; patch < Portfile.patch` command, plus any `files/*` that are missing, differ from upstream, or are unused. The rules against upstream are those of `../check_overlays.py`, which `check.sh` runs with `--macports-tree`. Use `./check.sh --all` to include ports that aren't installed.
 
 ### Step 3 — Reintegrate upstream changes (fix everything)
 `Portfile.orig` always becomes the upstream version. For **each** obsolete port (`$P` = the port dir, `$ports` = upstream tree from `check.sh`):

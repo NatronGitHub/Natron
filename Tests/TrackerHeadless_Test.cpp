@@ -1021,87 +1021,6 @@ TEST_F(TrackerHeadlessTest, TrackForwardClickedTwiceStops)
 }
 
 namespace {
-// The viewport of a Viewer tab, as the Tracker's overlay sees it: only its viewer is used
-class ViewerViewport
-    : public OverlaySupport
-{
-public:
-    explicit ViewerViewport(ViewerInstance* viewer)
-        : _viewer(viewer)
-    {
-    }
-
-    virtual ViewerInstance* getInternalViewerNode() const OVERRIDE FINAL
-    {
-        return _viewer;
-    }
-
-    virtual void swapOpenGLBuffers() OVERRIDE FINAL {}
-
-    virtual void redraw() OVERRIDE FINAL {}
-
-    virtual void getViewportSize(double &width,
-                                 double &height) const OVERRIDE FINAL
-    {
-        width = height = 1000.;
-    }
-
-    virtual void getPixelScale(double & xScale,
-                               double & yScale) const OVERRIDE FINAL
-    {
-        xScale = yScale = 1.;
-    }
-
-#ifdef OFX_EXTENSIONS_NATRON
-    virtual double getScreenPixelRatio() const OVERRIDE FINAL
-    {
-        return 1.;
-    }
-
-#endif
-
-    virtual void getBackgroundColour(double &r,
-                                     double &g,
-                                     double &b) const OVERRIDE FINAL
-    {
-        r = g = b = 0.;
-    }
-
-    virtual void saveOpenGLContext() OVERRIDE FINAL {}
-
-    virtual void restoreOpenGLContext() OVERRIDE FINAL {}
-
-    virtual RectD getViewportRect() const OVERRIDE FINAL
-    {
-        return RectD(0., 0., 1000., 1000.);
-    }
-
-    virtual void getCursorPosition(double& x,
-                                   double& y) const OVERRIDE FINAL
-    {
-        x = y = 0.;
-    }
-
-    virtual void toWidgetCoordinates(double * /*x*/,
-                                     double * /*y*/) const OVERRIDE FINAL {}
-
-    virtual void toCanonicalCoordinates(double * /*x*/,
-                                        double * /*y*/) const OVERRIDE FINAL {}
-
-    virtual int getWidgetFontHeight() const OVERRIDE FINAL
-    {
-        return 10;
-    }
-
-    virtual int getStringWidthForCurrentFont(const std::string& /*string*/) const OVERRIDE FINAL
-    {
-        return 10;
-    }
-
-private:
-    ViewerInstance* const _viewer;
-};
-
 // A CheckerBoard as the input of the tracker, the track on one of its corners, and a headless viewer of the tracker
 // (null if it can't be created), which the tracker updates while it tracks
 NodePtr
@@ -1163,7 +1082,8 @@ TEST_F(TrackerHeadlessTest, ViewerDeletedWhileTracking)
     ASSERT_TRUE( bool(viewerNode) );
     ViewerInstanceWPtr viewer = std::dynamic_pointer_cast<ViewerInstance>( viewerNode->getEffectInstance() );
     // read by trackMarkers() only: the viewer it points to is deleted below
-    ViewerViewport viewport( viewerNode->isEffectViewer() );
+    NatronTest::MockViewport viewport;
+    viewport.viewer = viewerNode->isEffectViewer();
 
     {
         TrackingGate gate;
@@ -1204,7 +1124,8 @@ TEST_F(TrackerHeadlessTest, ViewerKeptWhileTracking)
     ASSERT_TRUE( bool(viewerNode) );
     nodes.add(viewerNode);
     ViewerInstance* viewer = viewerNode->isEffectViewer();
-    ViewerViewport viewport(viewer);
+    NatronTest::MockViewport viewport;
+    viewport.viewer = viewer;
 
     {
         TrackingGate gate;

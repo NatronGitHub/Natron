@@ -54,7 +54,7 @@ on:
         options: [branch, qt5, qt6]
         default: branch
       pins_branch:
-        description: 'The branch of the printed pin lines (default: linux_sdk.sh branch, the RB-X.Y of this branch or of its Global/Macros.h), e.g. RB-2.7 on a branch made from the forward merge of RB-2.6 into RB-2.7; with flavour branch, also the flavour'
+        description: 'The branch of the printed pin lines (default: linux_sdk.sh branch, the RB-X.Y of this branch or of its Global/Macros.h; for the other flavour, its branch: qt5 RB-2.6, qt6 RB-2.7), e.g. RB-2.7 on a branch made from the forward merge of RB-2.6 into RB-2.7; with flavour branch, also the flavour'
         required: false
         default: ''
   push:
@@ -270,6 +270,7 @@ jobs:
         persist-credentials: false
         sparse-checkout: |
           .github/workflows/linux_sdk.sh
+          .github/workflows/sdk_pins.sh
           .github/workflows/linux_sdk_hash.sh
           tools/jenkins/release-ref.sh
           Global/Macros.h
@@ -364,6 +365,7 @@ jobs:
         sparse-checkout: |
           .github/workflows/sdk_release.sh
           .github/workflows/linux_sdk.sh
+          .github/workflows/sdk_pins.sh
           .github/workflows/linux_sdk_hash.sh
           tools/docker/natron-sdk-setup.sh
           tools/jenkins/release-ref.sh
@@ -505,6 +507,7 @@ jobs:
         persist-credentials: false
         sparse-checkout: |
           .github/workflows/linux_sdk.sh
+          .github/workflows/sdk_pins.sh
           .github/workflows/linux_sdk_hash.sh
           tools/jenkins/release-ref.sh
           Global/Macros.h

@@ -70,7 +70,8 @@
 # Without SDK_FLAVOUR, every command but docker-arch and image takes the flavour of the branch from
 # tools/jenkins/release-ref.sh (and, without SDK_BRANCH, Global/Macros.h); a sparse checkout without
 # release-ref.sh (the plug-in repositories' jobs, which build with the qt5 SDKs) takes qt5, and sets
-# SDK_BRANCH.
+# SDK_BRANCH. Those commands (but in such a sparse checkout), and branch, pin and check, also need
+# sdk_pins.sh next to this script (the pin lines and the branch, shared with macos_sdk.sh).
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -80,52 +81,32 @@ arch_ok() {
     case $1 in x86_64|aarch64) ;; *) echo "linux_sdk.sh: ARCH is x86_64 or aarch64, not $1" >&2; exit 2 ;; esac
 }
 docker_arch() { case $1 in x86_64) echo amd64 ;; aarch64) echo arm64 ;; esac; }
-# release-ref.sh (only here: the jobs that check out this script alone, for the commands that don't
-# read the pins nor take the flavour from the branch, need neither it nor Global/Macros.h)
-release_ref() {
-    # shellcheck source=../../tools/jenkins/release-ref.sh disable=SC1091
-    . "$here/../../tools/jenkins/release-ref.sh"
-}
-# the branch of this checkout (SDK_BRANCH, else natron_sdk_branch)
-tree_branch() {
-    if [ -n "${SDK_BRANCH:-}" ]; then
-        [[ $SDK_BRANCH =~ ^RB-[0-9]+\.[0-9]+$ ]] || { echo "::error::linux_sdk.sh: SDK_BRANCH is a release branch, RB-X.Y, not $SDK_BRANCH" >&2; exit 2; }
-        echo "$SDK_BRANCH"; return
+# the pins, the branch and the default flavour (sdk_pins.sh, shared with macos_sdk.sh), loaded by
+# the commands that use them
+PINS_TOOL=linux_sdk.sh
+PINS_ROOT=$(cd "$here/../.." && pwd)
+pins() {
+    if ! declare -F sdk_pin > /dev/null; then
+        [ -f "$here/sdk_pins.sh" ] ||
+            { echo "::error::linux_sdk.sh: $here/sdk_pins.sh is missing (a sparse checkout lists it next to linux_sdk.sh)" >&2; exit 1; }
+        # shellcheck source=sdk_pins.sh
+        . "$here/sdk_pins.sh"
     fi
-    release_ref
-    natron_sdk_branch "${GITHUB_BASE_REF:-${GITHUB_REF_NAME:-}}" "$here/../.." ||
-        { echo "::error::linux_sdk.sh: no branch for the SDK pins (not a release branch or tag, and no version in Global/Macros.h): set SDK_BRANCH" >&2; exit 1; }
-}
-# the branch of the pins: SDK_BRANCH, else this checkout's, unless the flavour is another branch's
-# (a qt6 SDK built on RB-2.6: the lines of RB-2.7, its first branch; a qt5 SDK on a newer branch:
-# RB-2.6's)
-branch() {
-    local b
-    b=$(tree_branch)
-    if [ -z "${SDK_BRANCH:-}" ] && [ "$(release_ref; natron_sdk_flavour "$b")" != "$FLAVOUR" ]; then
-        b=$(release_ref; natron_flavour_branch "$FLAVOUR")
-    fi
-    echo "$b"
+    "$@"
 }
 
 # the flavour: qt5 (the only one before 2026-12-17, whose ids, tags and pin lines keep their
 # names) or qt6, whose suffix goes after "linux" in the platform field and the ids. Without
-# SDK_FLAVOUR, the flavour of the branch (natron_sdk_flavour: qt5 on RB-2.6, qt6 after it), so that
-# the workflows that use the pinned SDK are the same files on every branch; the commands that
-# don't depend on it take qt5 then, and need no release-ref.sh, as does a checkout without
-# release-ref.sh (the plug-in repositories' sparse checkouts).
+# SDK_FLAVOUR, the flavour of the branch (sdk_tree_flavour), so that the workflows that use the
+# pinned SDK are the same files on every branch; the commands that don't depend on it take qt5
+# then, and need neither release-ref.sh nor sdk_pins.sh. So does every command in a checkout
+# without release-ref.sh (the plug-in repositories' sparse checkouts); those that run pin, check
+# or branch list sdk_pins.sh.
 FLAVOUR=${SDK_FLAVOUR:-}
 if [ -z "$FLAVOUR" ]; then
     case ${1:-} in
         docker-arch|image) FLAVOUR=qt5 ;;
-        *)
-            if [ ! -f "$here/../../tools/jenkins/release-ref.sh" ]; then
-                FLAVOUR=qt5
-            else
-                fbranch=$(tree_branch)
-                FLAVOUR=$(release_ref; natron_sdk_flavour "$fbranch") ||
-                    { echo "::error::linux_sdk.sh: no SDK flavour for the branch $fbranch: set SDK_FLAVOUR" >&2; exit 1; }
-            fi ;;
+        *) if [ -f "$PINS_ROOT/tools/jenkins/release-ref.sh" ]; then pins sdk_tree_flavour; else FLAVOUR=qt5; fi ;;
     esac
 fi
 case $FLAVOUR in
@@ -152,41 +133,15 @@ platform|prefix)
     if [ "$cmd" = platform ]; then echo "linux$FTAG-$arch"; else echo "$PREFIX$arch-"; fi
     ;;
 branch)
-    branch
+    pins sdk_branch
     ;;
 pin|check)
     arch=${1:-}; arch_ok "$arch"
-    if [ "$cmd" = pin ]; then
-        # (SDK_PINS: another pin file, for linux_sdk_test.sh)
-        any=${2:-}
-        [ -z "$any" ] || [ "$any" = any ] || { echo "linux_sdk.sh pin: the second argument is any, not $any" >&2; exit 2; }
-        b=$(branch)
-        p=linux$FTAG-$arch
-        line=$(awk -v b="$b" -v p="$p" '$1 == b && $2 == p {print $3, $4}' "${SDK_PINS:-$here/../../tools/sdk-pins.txt}")
-        if [ "$(grep -c . <<< "$line")" -gt 1 ]; then
-            echo "::error::tools/sdk-pins.txt has more than one $b $p line: keep one ($doc)" >&2
-            exit 1
-        fi
-        read -r id digest <<< "$line"
-        if [ -z "${id:-}" ]; then
-            echo "::error::tools/sdk-pins.txt pins no Linux $arch${FTAG:+ qt6} SDK for $b (a line \"$b $p <SDK id> <image digest>\"): run linux_sdk.yml (flavour $FLAVOUR) on this branch and commit the line it prints (the lines of a branch newer than RB-2.6: in a pull request on RB-2.6, $doc)" >&2
-            exit 1
-        fi
-        [[ ${digest:-} =~ ^[0-9a-f]{64}$ ]] ||
-            { echo "::error::the $b $p line of tools/sdk-pins.txt has no image digest (64 hex digits, without sha256:): ${digest:-none} ($doc)" >&2; exit 1; }
-        what=pinned
-    else
-        id=${2:-} digest='' what=given
-    fi
-    [[ $id =~ ^$PREFIX$arch-([0-9a-f]{16})-[0-9]{8}-[0-9]+$ ]] ||
-        { echo "::error::$id is not a Linux $arch${FTAG:+ qt6} SDK id ($PREFIX$arch-<key>-<YYYYMMDD>-<run>)" >&2; exit 1; }
-    sdk_key=${BASH_REMATCH[1]}
-    key=$("$here/linux_sdk_hash.sh")
-    if [ "$sdk_key" != "$key" ] && [ "${any:-}" != any ]; then
-        echo "::error::the $what Linux $arch${FTAG:+ qt6} SDK $id is stale: it was built from the SDK definition $sdk_key, and this commit's is $key (tools/docker/natron-sdk-rockylinux, build-Linux-sdk.sh, ... changed). Run linux_sdk.yml (flavour $FLAVOUR) on this branch and commit the line it prints in tools/sdk-pins.txt ($doc)" >&2
-        exit 1
-    fi
-    if [ "$cmd" = pin ]; then echo "$id $digest"; fi
+    PINS_OS=Linux PINS_SUM="image digest" PINS_SUM_DESC="image digest (64 hex digits, without sha256:)"
+    PINS_DOC=$doc PINS_WORKFLOW=linux_sdk.yml PINS_FIRST='' PINS_MODE=''
+    PINS_CHANGED="tools/docker/natron-sdk-rockylinux, build-Linux-sdk.sh, ..."
+    sdk_key() { "$here/linux_sdk_hash.sh"; }
+    pins sdk_pin "$cmd" "linux$FTAG-$arch" "$PREFIX$arch-" "${2:-}"
     ;;
 image)
     owner=$(echo "${GITHUB_REPOSITORY_OWNER:-NatronGitHub}" | tr '[:upper:]' '[:lower:]')

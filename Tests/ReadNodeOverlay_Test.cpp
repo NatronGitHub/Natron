@@ -63,78 +63,7 @@
 NATRON_NAMESPACE_USING
 
 namespace {
-// A viewport that does not draw anything: only what an OFX overlay interact queries during pen events.
-class MockViewport
-    : public OverlaySupport
-{
-public:
-    virtual void swapOpenGLBuffers() OVERRIDE FINAL {}
-
-    virtual void redraw() OVERRIDE FINAL {}
-
-    virtual void getViewportSize(double &width,
-                                 double &height) const OVERRIDE FINAL
-    {
-        width = 1000.;
-        height = 1000.;
-    }
-
-    virtual void getPixelScale(double & xScale,
-                               double & yScale) const OVERRIDE FINAL
-    {
-        xScale = 1.;
-        yScale = 1.;
-    }
-
-#ifdef OFX_EXTENSIONS_NATRON
-    virtual double getScreenPixelRatio() const OVERRIDE FINAL
-    {
-        return 1.;
-    }
-
-#endif
-
-    virtual void getBackgroundColour(double &r,
-                                     double &g,
-                                     double &b) const OVERRIDE FINAL
-    {
-        r = g = b = 0.;
-    }
-
-    virtual void saveOpenGLContext() OVERRIDE FINAL {}
-
-    virtual void restoreOpenGLContext() OVERRIDE FINAL {}
-
-    virtual RectD getViewportRect() const OVERRIDE FINAL
-    {
-        return RectD(-500., -500., 500., 500.);
-    }
-
-    virtual void getCursorPosition(double& x,
-                                   double& y) const OVERRIDE FINAL
-    {
-        x = y = 0.;
-    }
-
-    virtual void toWidgetCoordinates(double * /*x*/,
-                                     double * /*y*/) const OVERRIDE FINAL {}
-
-    virtual void toCanonicalCoordinates(double * /*x*/,
-                                        double * /*y*/) const OVERRIDE FINAL {}
-
-    virtual int getWidgetFontHeight() const OVERRIDE FINAL
-    {
-        return 10;
-    }
-
-    virtual int getStringWidthForCurrentFont(const std::string& /*string*/) const OVERRIDE FINAL
-    {
-        return 10;
-    }
-};
-
 const double kTime = 1.;
-
 // the major of the test reader of Tests/OfxTestPlugin/NatronTestPluginOverlayReader.cpp
 const int kOverlayReaderMajor = 90;
 
@@ -174,6 +103,8 @@ protected:
     virtual void SetUp() OVERRIDE FINAL
     {
         _app = appPTR->getTopLevelInstance();
+        // the visible part of the image, centered on the origin
+        _viewport.rect = RectD(-500., -500., 500., 500.);
         ASSERT_TRUE( _tmpDir.isValid() );
         _dir = _tmpDir.path();
         // the file of the test reader with an overlay, which reads nothing
@@ -253,7 +184,7 @@ protected:
     bool _projectLoaded = false;
     QString _dir;
     std::string _overlayFile, _exrFile;
-    MockViewport _viewport;
+    NatronTest::MockViewport _viewport;
     NodePtr _node;
     EffectInstancePtr _effect;
 };

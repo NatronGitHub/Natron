@@ -63,6 +63,7 @@
 #include "Engine/Settings.h"
 
 #include "OfxTestPlugin.h"
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
@@ -113,28 +114,26 @@ TEST(OfxDrawSuite, OverlayEntryPoint)
 }
 
 namespace {
-// A viewport with the given pixel scale and screen pixel ratio. The font renderText() draws with is
-// 10 widget (screen) pixels high (ascent 8, descent 2), 6 widget pixels per character.
+// A viewport with the given pixel scale and screen pixel ratio, whose texts are recorded. The font
+// renderText() draws with is 10 widget (screen) pixels high (ascent 8, descent 2), 6 widget pixels
+// per character.
 class TestOverlaySupport
-    : public OverlaySupport
+    : public NatronTest::MockViewport
 {
 public:
-    TestOverlaySupport(int w, int h, double pixelScale = 1., double ratio = 1.)
-        : _w(w), _h(h), _scaleX(pixelScale), _scaleY(pixelScale), _ratio(ratio), canText(true), textOK(true) {}
+    TestOverlaySupport(int w,
+                       int h,
+                       double scale = 1.,
+                       double ratio = 1.)
+        : MockViewport(w, h)
+        , canText(true)
+        , textOK(true)
+    {
+        pixelScale = scale;
+        screenPixelRatio = ratio;
+    }
 
-    virtual void swapOpenGLBuffers() OVERRIDE FINAL {}
-    virtual void redraw() OVERRIDE FINAL {}
-    virtual void getViewportSize(double &width, double &height) const OVERRIDE FINAL { width = _w; height = _h; }
-    virtual void getPixelScale(double & xScale, double & yScale) const OVERRIDE FINAL { xScale = _scaleX; yScale = _scaleY; }
-    virtual double getScreenPixelRatio() const OVERRIDE FINAL { return _ratio; }
     virtual void getBackgroundColour(double &r, double &g, double &b) const OVERRIDE FINAL { r = g = b = 0.5; }
-    virtual void saveOpenGLContext() OVERRIDE FINAL {}
-    virtual void restoreOpenGLContext() OVERRIDE FINAL {}
-    virtual RectD getViewportRect() const OVERRIDE FINAL { return RectD(0, 0, _w, _h); }
-    virtual void getCursorPosition(double& x, double& y) const OVERRIDE FINAL { x = y = 0.; }
-    virtual void toWidgetCoordinates(double * /*x*/, double * /*y*/) const OVERRIDE FINAL {}
-    virtual void toCanonicalCoordinates(double * /*x*/, double * /*y*/) const OVERRIDE FINAL {}
-    virtual int getWidgetFontHeight() const OVERRIDE FINAL { return 10; }
     virtual int getWidgetFontAscent() const OVERRIDE FINAL { return 8; }
     virtual int getWidgetFontDescent() const OVERRIDE FINAL { return 2; }
     virtual int getStringWidthForCurrentFont(const std::string& string) const OVERRIDE FINAL { return 6 * (int)string.size(); }
@@ -154,8 +153,6 @@ public:
         std::string text;
     };
 
-    int _w, _h;
-    double _scaleX, _scaleY, _ratio;
     bool canText; // canRenderText()
     bool textOK; // what renderText() returns
     std::vector<Text> texts;

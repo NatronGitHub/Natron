@@ -73,79 +73,6 @@
 NATRON_NAMESPACE_USING
 
 namespace {
-// A viewport that does not draw anything: only what the RotoPaint overlay interact queries during pen events.
-class MockViewport
-    : public OverlaySupport
-{
-public:
-    virtual void swapOpenGLBuffers() OVERRIDE FINAL {}
-
-    virtual void redraw() OVERRIDE FINAL {}
-
-    virtual void getViewportSize(double &width,
-                                 double &height) const OVERRIDE FINAL
-    {
-        width = 1000.;
-        height = 1000.;
-    }
-
-    virtual void getPixelScale(double & xScale,
-                               double & yScale) const OVERRIDE FINAL
-    {
-        xScale = pixelScale;
-        yScale = pixelScale;
-    }
-
-    // canonical units per screen pixel: 2 when the viewer is zoomed out to 50%
-    double pixelScale = 1.;
-
-#ifdef OFX_EXTENSIONS_NATRON
-    virtual double getScreenPixelRatio() const OVERRIDE FINAL
-    {
-        return 1.;
-    }
-
-#endif
-
-    virtual void getBackgroundColour(double &r,
-                                     double &g,
-                                     double &b) const OVERRIDE FINAL
-    {
-        r = g = b = 0.;
-    }
-
-    virtual void saveOpenGLContext() OVERRIDE FINAL {}
-
-    virtual void restoreOpenGLContext() OVERRIDE FINAL {}
-
-    virtual RectD getViewportRect() const OVERRIDE FINAL
-    {
-        return RectD(0., 0., 1000., 1000.);
-    }
-
-    virtual void getCursorPosition(double& x,
-                                   double& y) const OVERRIDE FINAL
-    {
-        x = y = 0.;
-    }
-
-    virtual void toWidgetCoordinates(double * /*x*/,
-                                     double * /*y*/) const OVERRIDE FINAL {}
-
-    virtual void toCanonicalCoordinates(double * /*x*/,
-                                        double * /*y*/) const OVERRIDE FINAL {}
-
-    virtual int getWidgetFontHeight() const OVERRIDE FINAL
-    {
-        return 10;
-    }
-
-    virtual int getStringWidthForCurrentFont(const std::string& /*string*/) const OVERRIDE FINAL
-    {
-        return 10;
-    }
-};
-
 // The overlay actions are protected in EffectInstance (and private in RotoPaint), and the public
 // EffectInstance::onOverlayPen*_public() wrappers only forward them when the node has a GUI (hasHostOverlay()).
 // A pointer to a protected member can be formed from a derived class: calling through it still dispatches
@@ -397,7 +324,7 @@ protected:
     NodePtr _node;
     EffectInstancePtr _effect;
     RotoContextPtr _context;
-    MockViewport _viewport;
+    NatronTest::MockViewport _viewport;
 };
 
 // Drawing a Pencil stroke (an open bezier) must re-render the node when the pen is released. Otherwise the viewer

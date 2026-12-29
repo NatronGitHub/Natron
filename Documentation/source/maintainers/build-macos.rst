@@ -329,7 +329,9 @@ default source in ``/opt/local/etc/macports/sources.conf`` is the HTTPS one.
 
 ``tools/check_overlays.py`` lists the stale ports without ``port
 selfupdate``, from a sparse clone of upstream (:ref:`maint-overlay-check`); a
-weekly workflow keeps its list in an issue.
+weekly workflow keeps its list in an issue. ``check.sh`` applies its rules, the
+same, to the ports tree of ``port selfupdate`` (``check_overlays.py
+--macports-tree``), and adds the checks that need the local install.
 
 #. **Update MacPorts and list what changed upstream**::
 
@@ -341,8 +343,10 @@ weekly workflow keeps its list in an issue.
    with ``--all``) with their upstream MacPorts counterparts, by content. It
    lists the ports whose upstream Portfile no longer matches
    ``Portfile.orig``, with the command to reintegrate them; the ``files/``
-   entries that upstream added or changed; the ``files/`` entries that no
-   Portfile uses; and whether ``/opt/MacPorts-Natron`` needs a ``./sync.sh``.
+   entries that upstream added or changed; the ports without
+   ``Portfile.orig`` that upstream now has; the ports past their VFX
+   Reference Platform cap; the ``files/`` entries that no Portfile uses; and
+   whether ``/opt/MacPorts-Natron`` needs a ``./sync.sh``.
 
 #. **Reintegrate each listed port.** The usual commands are the ones
    ``check.sh`` prints; spelled out, with ``P`` the port directory::

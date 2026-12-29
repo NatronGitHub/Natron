@@ -61,6 +61,7 @@
 #include "Engine/ViewIdx.h"
 
 #include "OfxTestPlugin.h"
+#include "TestUtils.h"
 
 // Tests/OfxTestPlugin/NatronTestPluginOverlayInput.cpp
 #define kNatronTestPluginOverlayInput "net.natron.test.OverlayInput"
@@ -70,81 +71,6 @@ NATRON_NAMESPACE_USING
 
 namespace {
 const double kViewportHeight = 600.;
-
-// A viewport that does not draw anything: only what an OFX overlay interact queries.
-class MockViewport
-    : public OverlaySupport
-{
-public:
-    virtual void swapOpenGLBuffers() OVERRIDE FINAL {}
-
-    virtual void redraw() OVERRIDE FINAL
-    {
-        ++redraws;
-    }
-
-    int redraws = 0; // the redraws that the interacts asked for
-
-    virtual void getViewportSize(double &width,
-                                 double &height) const OVERRIDE FINAL
-    {
-        width = 800.;
-        height = kViewportHeight;
-    }
-
-    virtual void getPixelScale(double & xScale,
-                               double & yScale) const OVERRIDE FINAL
-    {
-        xScale = 1.;
-        yScale = 1.;
-    }
-
-#ifdef OFX_EXTENSIONS_NATRON
-    virtual double getScreenPixelRatio() const OVERRIDE FINAL
-    {
-        return 1.;
-    }
-
-#endif
-
-    virtual void getBackgroundColour(double &r,
-                                     double &g,
-                                     double &b) const OVERRIDE FINAL
-    {
-        r = g = b = 0.;
-    }
-
-    virtual void saveOpenGLContext() OVERRIDE FINAL {}
-
-    virtual void restoreOpenGLContext() OVERRIDE FINAL {}
-
-    virtual RectD getViewportRect() const OVERRIDE FINAL
-    {
-        return RectD(0., 0., 800., kViewportHeight);
-    }
-
-    virtual void getCursorPosition(double& x,
-                                   double& y) const OVERRIDE FINAL
-    {
-        x = y = 0.;
-    }
-
-    virtual void toWidgetCoordinates(double * /*x*/,
-                                     double * /*y*/) const OVERRIDE FINAL {}
-
-    virtual void toCanonicalCoordinates(double * /*x*/,
-                                        double * /*y*/) const OVERRIDE FINAL {}
-
-    virtual int getWidgetFontHeight() const OVERRIDE FINAL
-    {
-        return 10;
-    }
-
-    virtual int getStringWidthForCurrentFont(const std::string& /*string*/) const OVERRIDE FINAL
-    {
-        return 10;
-    }
-};
 
 const double kTime = 1.;
 
@@ -184,7 +110,7 @@ TEST(OfxOverlayInput, ViewerOverlay)
     ASSERT_TRUE( bool(node) );
     EffectInstancePtr effect = node->getEffectInstance();
     ASSERT_TRUE( effect->hasOverlay() );
-    MockViewport viewport;
+    NatronTest::MockViewport viewport(800., kViewportHeight);
     effect->setCurrentViewportForOverlays_public(&viewport);
 
     // pen actions: the viewer gives the position in widget coordinates (0,0 at the top left)
@@ -249,7 +175,7 @@ TEST(OfxOverlayInput, PendingRedrawDoesNotTrapTheEvent)
     ASSERT_TRUE( bool(node) );
     EffectInstancePtr effect = node->getEffectInstance();
     ASSERT_TRUE( effect->hasOverlay() );
-    MockViewport viewport;
+    NatronTest::MockViewport viewport(800., kViewportHeight);
     effect->setCurrentViewportForOverlays_public(&viewport);
 
     const QString k = QString::fromUtf8("k");
@@ -306,7 +232,7 @@ TEST(OfxOverlayInput, PendingRedrawKeepsATrappedEvent)
     ASSERT_TRUE( effect->hasOverlay() );
     KnobDoublePtr x = std::dynamic_pointer_cast<KnobDouble>( node->getKnobByName("x") );
     ASSERT_TRUE( bool(x) );
-    MockViewport viewport;
+    NatronTest::MockViewport viewport(800., kViewportHeight);
     effect->setCurrentViewportForOverlays_public(&viewport);
 
     const double x0 = x->getValue();
@@ -352,7 +278,7 @@ TEST(OfxOverlayInput, MetaKeyModifier)
     ASSERT_TRUE( bool(node) );
     EffectInstancePtr effect = node->getEffectInstance();
     ASSERT_TRUE( effect->hasOverlay() );
-    MockViewport viewport;
+    NatronTest::MockViewport viewport(800., kViewportHeight);
     effect->setCurrentViewportForOverlays_public(&viewport);
 
     const KeyboardModifiers none;
@@ -433,7 +359,7 @@ TEST(OfxOverlayInput, ParamInteractKeyModifiers)
     ASSERT_TRUE( bool(knob) );
     std::shared_ptr<OfxParamOverlayInteract> interact = knob->getCustomInteract();
     ASSERT_TRUE( bool(interact) );
-    MockViewport viewport;
+    NatronTest::MockViewport viewport(800., kViewportHeight);
     interact->setCallingViewport(&viewport);
 
     const OfxPointD scale = { 1., 1. };
@@ -531,7 +457,7 @@ TEST(OfxOverlayInput, IgnoredAfterFailedDraw)
     ASSERT_TRUE( bool(knob) );
     std::shared_ptr<OfxParamOverlayInteract> interact = knob->getCustomInteract();
     ASSERT_TRUE( bool(interact) );
-    MockViewport viewport;
+    NatronTest::MockViewport viewport(800., kViewportHeight);
     effect->setCurrentViewportForOverlays_public(&viewport);
     interact->setCallingViewport(&viewport);
     const OfxPointD scale = { 1., 1. };
@@ -604,7 +530,7 @@ TEST(OfxOverlayInput, ParamInteractSlaveToParam)
     ASSERT_TRUE( knob && slave && own );
     std::shared_ptr<OfxParamOverlayInteract> interact = knob->getCustomInteract();
     ASSERT_TRUE( bool(interact) );
-    MockViewport viewport;
+    NatronTest::MockViewport viewport(800., kViewportHeight);
     interact->setCallingViewport(&viewport);
 
     slave->setValue(2.);

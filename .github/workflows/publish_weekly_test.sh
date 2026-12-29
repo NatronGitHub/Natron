@@ -13,11 +13,14 @@ mkdir -p "$tmp/bin"
 # of a file named GH_FAKE_FAIL fails); a release with a $tmp/missing-TAG file doesn't exist (view fails) until
 # "gh release create TAG", logged as "TAG create ARGS"; gh api repos/{owner}/{repo}/commits/TAG: the
 # commit in $tmp/commit-TAG (fails if missing); gh release download TAG -p PATTERN... -D DIR: the
-# files of $tmp/dl-TAG that match (fails if none, or no such directory)
+# files of $tmp/dl-TAG that match (fails if none, or no such directory); with GH_FAKE_IDS=1, the
+# assets have ids (their line numbers, for sdk_release.sh replace), an upload adds its file to
+# them, and gh api -X PATCH .../ID -f name=NAME is logged as "rename ID NAME"
 cat > "$tmp/bin/gh" << 'EOF'
 #!/bin/bash
 if [ "$1" = api ]; then
     case $2 in
+    -X) [ "$3" = PATCH ] || exit 1; echo "rename ${4##*/} ${6#name=}" >> "$GH_FAKE/log" ;;
     "repos/{owner}/{repo}/commits/"*) cat "$GH_FAKE/commit-${2##*/}" 2> /dev/null || exit 1 ;;
     *) exit 1 ;;
     esac
@@ -32,6 +35,8 @@ view)
     case "$*" in
     *createdAt*) cat "$GH_FAKE/assets-$tag" 2> /dev/null || true ;;
     *isPrerelease*) cat "$GH_FAKE/prerelease-$tag" 2> /dev/null || echo true ;;
+    *apiUrl*) if [ "${GH_FAKE_IDS:-}" = 1 ]; then awk '{print NR, $2}' "$GH_FAKE/assets-$tag" 2> /dev/null || true
+              else awk '{print $2}' "$GH_FAKE/assets-$tag" 2> /dev/null || true; fi ;;
     *--json*) awk '{print $2}' "$GH_FAKE/assets-$tag" 2> /dev/null || true ;;
     esac ;;
 create) rm -f "$GH_FAKE/missing-$tag"; echo "$tag create $*" >> "$GH_FAKE/log" ;;
@@ -39,6 +44,7 @@ upload) for f in "$@"; do
         [ "$f" != --clobber ] || continue
         [ "$(basename "$f")" != "${GH_FAKE_FAIL:-}" ] || exit 1
         echo "$tag upload $(basename "$f")" >> "$GH_FAKE/log"
+        [ "${GH_FAKE_IDS:-}" != 1 ] || echo "2026-12-06T00:00:00Z $(basename "$f")" >> "$GH_FAKE/assets-$tag"
         case $(basename "$f") in LATEST_WEEKLY*) cp "$f" "$GH_FAKE/" ;; esac
     done ;;
 edit) echo "$tag edit $*" >> "$GH_FAKE/log" ;;
@@ -326,5 +332,22 @@ if "$here/attach_to_prerelease.sh" -S "$tmp/src" -r "$b" Natron-RB-2.6-Linux-x86
 else
     echo "PASS -S with -r: refused"
 fi
+
+# an asset that the release has is replaced once its new file is up (sdk_release.sh replace), never
+# deleted first (gh release upload --clobber): the update feed, and a package attached again to a tag
+printf '%s\n' "2026-10-01T00:00:00Z LATEST_WEEKLY-Linux-x86_64.txt" > "$tmp/assets-natron-weekly"
+: > "$tmp/log"
+GH_FAKE_IDS=1 "$here/publish_weekly.sh" "$b" Linux-x86_64 "$f/$b.tar.xz" > /dev/null
+new=$(awk '$2 == "uploading-1-LATEST_WEEKLY-Linux-x86_64.txt" { print NR }' "$tmp/assets-natron-weekly")
+before "the feed: the new one uploaded, then the old one put aside" "natron-weekly upload uploading-1-LATEST_WEEKLY-Linux-x86_64.txt" \
+    "rename 1 replaced-1-LATEST_WEEKLY-Linux-x86_64.txt"
+before "the feed: the new one renamed into place, then the old one deleted" "rename $new LATEST_WEEKLY-Linux-x86_64.txt" \
+    "natron-weekly delete replaced-1-LATEST_WEEKLY-Linux-x86_64.txt"
+rm -f "$tmp/missing-v2.6.0-rc2"
+echo "2026-12-01T00:00:00Z $b.tar.xz" > "$tmp/assets-v2.6.0-rc2"
+: > "$tmp/log"
+GH_FAKE_IDS=1 "$here/attach_to_prerelease.sh" v2.6.0-rc2 "$f/$b.tar.xz" > /dev/null
+before "a tag: a package attached again replaces its asset once the new one is up" "v2.6.0-rc2 upload uploading-1-$b.tar.xz" \
+    "v2.6.0-rc2 delete replaced-1-$b.tar.xz"
 
 if [ $fails = 0 ]; then echo "all passed"; else echo "$fails failed"; exit 1; fi

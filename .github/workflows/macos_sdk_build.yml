@@ -55,7 +55,7 @@ on:
         required: false
         default: ''
       pins_branch:
-        description: 'The branch of the printed pin lines (default: macos_sdk.sh branch, the RB-X.Y of this branch or of its Global/Macros.h), e.g. RB-2.7 on a branch made from the forward merge of RB-2.6 into RB-2.7; with flavour branch, also the flavour'
+        description: 'The branch of the printed pin lines (default: macos_sdk.sh branch, the RB-X.Y of this branch or of its Global/Macros.h; for the other flavour, its branch: qt5 RB-2.6, qt6 RB-2.7), e.g. RB-2.7 on a branch made from the forward merge of RB-2.6 into RB-2.7; with flavour branch, also the flavour'
         required: false
         default: ''
       natron_tests_ref:
@@ -106,6 +106,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/workflows/macos_sdk.sh
+            .github/workflows/sdk_pins.sh
             .github/workflows/macos_sdk_definition.sh
             tools/jenkins/release-ref.sh
             Global/Macros.h
@@ -224,6 +225,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/workflows/macos_sdk.sh
+            .github/workflows/sdk_pins.sh
             .github/workflows/macos_sdk_definition.sh
             tools/jenkins/release-ref.sh
             Global/Macros.h
