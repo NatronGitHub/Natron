@@ -345,6 +345,14 @@ public:
     void onClipLabelChanged(int inputNb, const std::string& label);
     void onClipHintChanged(int inputNb, const std::string& hint);
     void onClipSecretChanged(int inputNb, bool isSecret);
+
+    // What the render action that runs on this thread tells unlicensed plug-ins to do
+    // (kOfxImageEffectPropBehaviourWhenUnlicensed, OfxImageEffectInstance::getBehaviourWhenUnlicensed()): the value that
+    // beginSequenceRender() or render() read once before calling the action, and with which it reads its status
+    // (acceptUnlicensedRender()). Outside these actions, that of the current render
+    // (EffectInstance::isUnlicensedRenderContinuedOfRender()).
+    bool isUnlicensedRenderContinuedInAction() const;
+
 public Q_SLOTS:
 
     void onSyncPrivateDataRequested();
@@ -359,7 +367,8 @@ private:
 
     void destroyInteracts();
 
-    // The error message of kOfxActionCreateInstance when it returned kOfxStatUnlicensed (#1142).
+    // The error message of kOfxActionCreateInstance when it returned kOfxStatUnlicensed, and of a render action that
+    // returned it with kOfxUnlicensedFail (#1142).
     QString unlicensedMessage() const;
 
     // the first input clip that is neither optional nor a mask and is not connected (the plug-in can't render), or NULL

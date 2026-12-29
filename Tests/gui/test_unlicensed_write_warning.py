@@ -27,6 +27,9 @@ require_plugin(WRITER)
 separate = natron.getSettings().getParam("renderNewProcess")
 check(separate is not None, "no setting renderNewProcess")
 separate.set(False)  # the test mode does not save the settings
+behaviour = natron.getSettings().getParam("unlicensedPlugins")
+check(behaviour is not None, "no setting unlicensedPlugins")
+behaviour.set(0)  # "Render and warn" (kOfxUnlicensedContinue), the default
 
 tmp = tempfile.mkdtemp(prefix="natron-unlicensed-write-")
 try:

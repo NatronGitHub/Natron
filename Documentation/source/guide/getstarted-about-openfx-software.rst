@@ -28,8 +28,19 @@ that node starts (a render that failed shows its error there instead).
 NatronRenderer prints it on its standard error output. With "Render in a
 separate process" (Preferences > Threading), the render's process prints it:
 right-click the render in the Progress panel and choose "Show Process Log".
-When a plug-in refuses to create its node without a licence, the node is not
-created, and Natron says that the plug-in is not licensed.
+
+To make such renders fail instead, set Preferences > Rendering > "Unlicensed
+plug-ins" to "Fail the render": the plug-ins are told that the render will
+fail, so they may render nothing, and the render fails, saying that the plug-in
+is not licensed. Frames that were rendered before the change stay in the
+caches, and a render may use them: choose Cache > Clear All Caches after
+changing this preference.
+
+The preference only matters to the plug-ins that read it: OpenFX 1.4 and 1.5.1
+plug-ins don't. Those plug-ins render as before, a watermark included, and
+Natron neither warns nor fails the render, whatever the preference. When a
+plug-in refuses to create its node without a licence, the node is not created,
+and Natron says that the plug-in is not licensed.
 
 Plug-ins
 --------

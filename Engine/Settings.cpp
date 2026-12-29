@@ -521,6 +521,29 @@ Settings::initializeKnobsRendering()
                                                                "transformations.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
     _activateTransformConcatenationSupport->setName("transformCatSupport");
     _renderingPage->addKnob(_activateTransformConcatenationSupport);
+
+    // kOfxImageEffectPropBehaviourWhenUnlicensed (OFX after 1.5.1): the order of the choices is that of the values
+    // that isUnlicensedRenderContinued() reads
+    _unlicensedPlugins = AppManager::createKnob<KnobChoice>( this, tr("Unlicensed plug-ins") );
+    _unlicensedPlugins->setName("unlicensedPlugins");
+    _unlicensedPlugins->setHintToolTip( tr("What %1 asks an OpenFX plug-in that is not licensed (a demo, or a commercial "
+                                           "plug-in without its licence) to do when it renders. Plug-ins that don't "
+                                           "read this choice (OpenFX 1.4 and 1.5.1 plug-ins) render as before, "
+                                           "usually a watermark, and %1 neither warns nor fails. Frames rendered "
+                                           "before a change stay in the caches: use Cache > Clear All Caches after "
+                                           "changing it.")
+                                        .arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
+    _unlicensedPlugins->appendChoice( ChoiceOption("continue",
+                                                   tr("Render and warn").toStdString(),
+                                                   tr("The plug-in renders, typically a watermarked or placeholder image, "
+                                                      "and the render goes on. A render to disk that used such a "
+                                                      "plug-in warns at its end that its frames may be degraded or "
+                                                      "watermarked.").toStdString() ) );
+    _unlicensedPlugins->appendChoice( ChoiceOption("fail",
+                                                   tr("Fail the render").toStdString(),
+                                                   tr("The plug-in may render nothing, and the render fails, saying "
+                                                      "that the plug-in is not licensed.").toStdString() ) );
+    _renderingPage->addKnob(_unlicensedPlugins);
 }
 
 namespace {
@@ -1980,6 +2003,7 @@ Settings::setDefaultValues()
     _pluginUseImageCopyForSource->setDefaultValue(false);
     _activateRGBSupport->setDefaultValue(true);
     _activateTransformConcatenationSupport->setDefaultValue(true);
+    _unlicensedPlugins->setDefaultValue(0);
 
     // General/GPU rendering
     _nOpenGLContexts->setDefaultValue(2);
@@ -3931,6 +3955,12 @@ bool
 Settings::isTransformConcatenationEnabled() const
 {
     return _activateTransformConcatenationSupport->getValue();
+}
+
+bool
+Settings::isUnlicensedRenderContinued() const
+{
+    return _unlicensedPlugins->getValue() == 0;
 }
 
 bool

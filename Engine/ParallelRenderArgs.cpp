@@ -856,6 +856,7 @@ ParallelRenderArgsSetter::ParallelRenderArgsSetter(double time,
     , _isFrameRender(isFrameRender)
     , _doNanHandling( appPTR->getCurrentSettings()->isNaNHandlingEnabled() )
     , _alphaToColor( treeRoot->getApp()->getProject()->getAlphaToColor() )
+    , _unlicensedRenderContinued( appPTR->getCurrentSettings()->isUnlicensedRenderContinued() )
     , _rootArgs()
     , _ownerThread( std::this_thread::get_id() )
     , _outerPendingTree(nullptr)
@@ -930,6 +931,7 @@ ParallelRenderArgsSetter::setUpNode(const NodePtr& node,
             liveInstance->getParallelRenderArgsTLS()->frameOrderRender = _frameOrderRender;
         }
         liveInstance->getParallelRenderArgsTLS()->alphaToColor = _alphaToColor;
+        liveInstance->getParallelRenderArgsTLS()->unlicensedRenderContinued = _unlicensedRenderContinued;
         liveInstance->getParallelRenderArgsTLS()->upstreamNeedsGPU = gpuNeededUpstream && isGPUNeededUpstreamOf(node, gpuNeededUpstream);
     }
     for (NodesList::iterator it2 = rotoPaintNodes.begin(); it2 != rotoPaintNodes.end(); ++it2) {
@@ -950,6 +952,7 @@ ParallelRenderArgsSetter::setUpNode(const NodePtr& node,
             rotoPaintEffect->getParallelRenderArgsTLS()->frameOrderRender = _frameOrderRender;
         }
         rotoPaintEffect->getParallelRenderArgsTLS()->alphaToColor = _alphaToColor;
+        rotoPaintEffect->getParallelRenderArgsTLS()->unlicensedRenderContinued = _unlicensedRenderContinued;
         // its inputs are internal nodes and the inputs of the RotoPaint node (#2130)
         rotoPaintEffect->getParallelRenderArgsTLS()->upstreamNeedsGPU = gpuNeededUpstream && isGPUNeededUpstreamOf(*it2, gpuNeededUpstream);
     }
@@ -973,6 +976,7 @@ ParallelRenderArgsSetter::setUpNode(const NodePtr& node,
             childLiveInstance->setParallelRenderArgsTLS(_time, _view, _isRenderUserInteraction, _isSequential, nodeHash, _abortInfo, _treeRoot, 1, NodeFrameRequestPtr(), glLease, _textureIndex, _timeline, _isAnalysis, false, NodesList(), childSafety, childGlSupport, _doNanHandling, _draftMode, _stats);
             _effectsWithArgs.push_back(childLiveInstance);
             childLiveInstance->getParallelRenderArgsTLS()->alphaToColor = _alphaToColor;
+            childLiveInstance->getParallelRenderArgsTLS()->unlicensedRenderContinued = _unlicensedRenderContinued;
             // its inputs are those of node (#2130)
             childLiveInstance->getParallelRenderArgsTLS()->upstreamNeedsGPU = gpuNeededUpstream && isGPUNeededUpstreamOf(*it2, gpuNeededUpstream);
         }
@@ -1226,6 +1230,7 @@ ParallelRenderArgs::ParallelRenderArgs()
     , currentThreadSafety(eRenderSafetyInstanceSafe)
     , currentOpenglSupport(ePluginOpenGLRenderSupportNone)
     , alphaToColor(eAlphaToColorBlack)
+    , unlicensedRenderContinued(true)
     , isRenderResponseToUserInteraction(false)
     , isSequentialRender(false)
     , isAnalysis(false)

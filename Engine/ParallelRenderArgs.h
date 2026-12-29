@@ -156,6 +156,10 @@ public:
     ///(Project::getAlphaToColor())
     AlphaToColorEnum alphaToColor;
 
+    ///What unlicensed OpenFX plug-ins are told to do (kOfxImageEffectPropBehaviourWhenUnlicensed), from the preferences
+    ///when the render of this frame started (Settings::isUnlicensedRenderContinued()): true for kOfxUnlicensedContinue
+    bool unlicensedRenderContinued;
+
     /// is this a render due to user interaction ? Generally this is true when rendering because
     /// of a user parameter tweek or timeline seek, or more generally by calling RenderEngine::renderCurrentFrame
     bool isRenderResponseToUserInteraction : 1;
@@ -339,6 +343,10 @@ protected:
     /// the project's conversion of alpha-only images to color when the render started (ParallelRenderArgs::alphaToColor)
     AlphaToColorEnum getAlphaToColor() const { return _alphaToColor; }
 
+    /// the preference for unlicensed plug-ins when the render of the frame started
+    /// (ParallelRenderArgs::unlicensedRenderContinued)
+    bool isUnlicensedRenderContinued() const { return _unlicensedRenderContinued; }
+
 public:
 
     /// When the nodes of the tree other than its root get their render args
@@ -372,6 +380,7 @@ private:
     bool _isFrameRender;
     bool _doNanHandling;
     AlphaToColorEnum _alphaToColor; //< the project's, when the render started (ParallelRenderArgs::alphaToColor)
+    bool _unlicensedRenderContinued; //< the preference when the frame's render started (unlicensedRenderContinued)
 
     // eTreeSetupWhenUsed: the render args the root got in the constructor, before the tree was known (no OpenGL
     // context, nothing upstream needing OpenGL), completed by setUpTree(); null with eTreeSetupNow

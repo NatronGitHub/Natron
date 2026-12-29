@@ -783,6 +783,11 @@ public:
     // args (ParallelRenderArgs::alphaToColor), else the project's (Project::getAlphaToColor())
     AlphaToColorEnum getAlphaToColorOfRender() const;
 
+    // What unlicensed OpenFX plug-ins are told to do in the current render: the value its render args captured
+    // (ParallelRenderArgs::unlicensedRenderContinued), else the preference (Settings::isUnlicensedRenderContinued(), for
+    // an action outside a render tree, such as the BeginSequenceRender of a sequential writer)
+    bool isUnlicensedRenderContinuedOfRender() const;
+
     //Implem in ParallelRenderArgs.cpp
     static StatusEnum getInputsRoIsFunctor(bool useTransforms,
                                            double time,

@@ -561,7 +561,10 @@ OfxImageEffectInstance::isThumbnailRender() const
 std::string
 OfxImageEffectInstance::getBehaviourWhenUnlicensed() const
 {
-    return kOfxUnlicensedContinue;
+    // the value that the action read once (OfxEffectInstance::isUnlicensedRenderContinuedInAction())
+    const OfxEffectInstancePtr effect = getOfxEffectInstance();
+
+    return (!effect || effect->isUnlicensedRenderContinuedInAction()) ? kOfxUnlicensedContinue : kOfxUnlicensedFail;
 }
 
 /// This is called whenever a param is changed by the plugin so that

@@ -344,6 +344,7 @@ public:
 
             viewerInputEffect->setParallelRenderArgsTLS(time, view, isRenderUserInteraction, isSequential, nodeHash,  abortInfo, treeRoot, 1, NodeFrameRequestPtr(), _openGLLease.get(), textureIndex, timeline, isAnalysis, false, NodesList(), viewerInput->getCurrentRenderThreadSafety(), viewerInput->getCurrentOpenGLRenderSupport(), doNanHandling, draftMode, stats);
             viewerInputEffect->getParallelRenderArgsTLS()->alphaToColor = getAlphaToColor();
+            viewerInputEffect->getParallelRenderArgsTLS()->unlicensedRenderContinued = isUnlicensedRenderContinued();
         }
     }
 

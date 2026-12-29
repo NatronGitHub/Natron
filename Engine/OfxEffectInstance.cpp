@@ -2618,25 +2618,67 @@ OfxEffectInstance::isIdentity(double time,
 } // isIdentity
 
 // OFX after 1.5.1 (openfx main, ofxCore.h): "kOfxStatUnlicensed: OfxStatus returned indicating that the plug-in is
-// unlicensed". kOfxActionCreateInstance that returns it failed: say why, instead of a generic error (#1142).
+// unlicensed". kOfxActionCreateInstance that returns it failed, and so did a render action with kOfxUnlicensedFail
+// (acceptUnlicensedRender()): say why, instead of a generic error (#1142).
 QString
 OfxEffectInstance::unlicensedMessage() const
 {
     return tr("The plug-in %1 is not licensed.").arg( QString::fromUtf8( getPluginLabel().c_str() ) );
 }
 
-// Natron sets kOfxImageEffectPropBehaviourWhenUnlicensed to kOfxUnlicensedContinue in the inArgs of
-// kOfxImageEffectActionBeginSequenceRender and kOfxImageEffectActionRender
-// (OfxImageEffectInstance::getBehaviourWhenUnlicensed()): "plug-in should render an image (typically watermarked or a
-// placeholder) and return kOfxStatUnlicensed, which allows the host to (for example) warn the user, or fail an
-// offline render" (ofxImageEffect.h, OFX after 1.5.1). The action rendered: kOfxStatUnlicensed becomes kOfxStatOK, and
-// the node remembers it, so that a render to disk downstream warns (Node::setRenderedUnlicensed(),
-// DefaultScheduler::onRenderStopped()) (#1142). Other statuses are returned unchanged.
+namespace {
+// The value of kOfxImageEffectPropBehaviourWhenUnlicensed of the render action that runs on this thread (1:
+// kOfxUnlicensedContinue, 0: kOfxUnlicensedFail), -1 outside: set by UnlicensedBehaviourScope. A render action may
+// render other nodes on its thread (the images it fetches), whose actions have their own scopes.
+thread_local int tUnlicensedRenderContinued = -1;
+
+// Sets tUnlicensedRenderContinued for the duration of a render action, and restores the outer value
+class UnlicensedBehaviourScope
+{
+public:
+    explicit UnlicensedBehaviourScope(bool continued)
+        : _outer(tUnlicensedRenderContinued)
+    {
+        tUnlicensedRenderContinued = continued ? 1 : 0;
+    }
+
+    ~UnlicensedBehaviourScope()
+    {
+        tUnlicensedRenderContinued = _outer;
+    }
+
+    UnlicensedBehaviourScope(const UnlicensedBehaviourScope&) = delete;
+    UnlicensedBehaviourScope& operator=(const UnlicensedBehaviourScope&) = delete;
+
+private:
+    const int _outer;
+};
+} // anonymous namespace
+
+bool
+OfxEffectInstance::isUnlicensedRenderContinuedInAction() const
+{
+    return (tUnlicensedRenderContinued >= 0) ? (tUnlicensedRenderContinued == 1) : isUnlicensedRenderContinuedOfRender();
+}
+
+// Natron sets kOfxImageEffectPropBehaviourWhenUnlicensed in the inArgs of kOfxImageEffectActionBeginSequenceRender
+// and kOfxImageEffectActionRender (OfxImageEffectInstance::getBehaviourWhenUnlicensed()) to continued, the value that
+// the action read once before it ran (isUnlicensedRenderContinuedInAction(): the preference when the render of the
+// frame started, or for the BeginSequenceRender of a sequential render, when it is called), so that a change of the
+// preference during the action doesn't change how its status is read. With
+// kOfxUnlicensedContinue (the default), "plug-in should render an image (typically watermarked or a placeholder) and
+// return kOfxStatUnlicensed, which allows the host to (for example) warn the user, or fail an offline render"
+// (ofxImageEffect.h, OFX after 1.5.1): the action rendered, kOfxStatUnlicensed becomes kOfxStatOK, and the node
+// remembers it, so that a render to disk downstream warns (Node::setRenderedUnlicensed(),
+// DefaultScheduler::onRenderStopped()) (#1142). With kOfxUnlicensedFail, the plug-in "should return
+// kOfxStatUnlicensed and may do this without any rendering, because it knows the host will fail the render": it is
+// returned unchanged, a failure (unlicensedMessage()). Other statuses are returned unchanged.
 static OfxStatus
 acceptUnlicensedRender(OfxStatus stat,
-                       Node& node)
+                       Node& node,
+                       bool continued)
 {
-    if (stat != kOfxStatUnlicensed) {
+    if ( (stat != kOfxStatUnlicensed) || !continued ) {
         return stat;
     }
     node.setRenderedUnlicensed();
@@ -2661,6 +2703,8 @@ OfxEffectInstance::beginSequenceRender(double first,
 
     OfxStatus stat;
     unsigned int mipmapLevel = scale.toMipmapLevel();
+    // read once: told to the plug-in, and used to read its status (acceptUnlicensedRender())
+    const bool continued = isUnlicensedRenderContinuedOfRender();
     {
         ClipsThreadStorageSetter clipSetter(effectInstance(),
                                             view,
@@ -2672,14 +2716,19 @@ OfxEffectInstance::beginSequenceRender(double first,
 
         ///Take the preferences lock so that it cannot be modified throughout the action.
         const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
+        const UnlicensedBehaviourScope unlicensedScope(continued);
         stat = effectInstance()->beginRenderAction(first, last, step,
                                                    interactive, scale.toOfxPointD(),
                                                    isSequentialRender, isRenderResponseToUserInteraction,
                                                    isOpenGLRender, oglData, draftMode, view);
     }
 
-    stat = acceptUnlicensedRender(stat, *getNode());
+    stat = acceptUnlicensedRender(stat, *getNode(), continued);
     if ( (stat != kOfxStatOK) && (stat != kOfxStatReplyDefault) ) {
+        if ( (stat == kOfxStatUnlicensed) && !getNode()->hasPersistentMessage() ) {
+            setPersistentMessage( eMessageTypeError, unlicensedMessage().toStdString() );
+        }
+
         return eStatusFailed;
     }
 
@@ -2908,6 +2957,9 @@ OfxEffectInstance::render(const RenderActionArgs& args)
             }
         }
 
+        // read once: told to the plug-in, and used to read its status (acceptUnlicensedRender())
+        const bool continued = isUnlicensedRenderContinuedOfRender();
+        const UnlicensedBehaviourScope unlicensedScope(continued);
         stat = _imp->effect->renderAction( (OfxTime)args.time,
                                            field,
                                            ofxRoI,
@@ -2920,7 +2972,7 @@ OfxEffectInstance::render(const RenderActionArgs& args)
                                            args.view,
                                            viewsCount,
                                            ofxPlanes );
-        stat = acceptUnlicensedRender(stat, *getNode());
+        stat = acceptUnlicensedRender(stat, *getNode(), continued);
         if (glOutput.image) {
             if ( glScope->session().inputFailed() || glScope->contextLost() ) {
                 // An input couldn't be given as a texture (#1945), or the context was lost after a fetch: render again
@@ -2994,6 +3046,9 @@ OfxEffectInstance::render(const RenderActionArgs& args)
         QString err;
         if (stat == kOfxStatErrImageFormat) {
             err = tr("Bad image format was supplied by %1.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        } else if (stat == kOfxStatUnlicensed) {
+            // with kOfxUnlicensedFail (acceptUnlicensedRender())
+            err = unlicensedMessage();
         } else if (stat == kOfxStatErrMemory) {
             err = tr("Out of memory!");
         } else if ( !aborted() ) {

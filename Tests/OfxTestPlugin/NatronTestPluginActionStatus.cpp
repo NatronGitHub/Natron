@@ -23,7 +23,9 @@
 // - "render": kOfxImageEffectActionRender. It counts its calls ("ActionStatus.render"). If the counter
 //   "ActionStatus.render.waitForAbort" is set, it first counts "ActionStatus.render.waiting" and waits
 //   (at most 10 s) until abort() returns 1, as a plug-in that stops a render the host aborted does, and
-//   counts "ActionStatus.render.aborted" if it did. If its status is kOfxStatOK, it writes a black output image;
+//   counts "ActionStatus.render.aborted" if it did. If the counter "ActionStatus.render.waitForGo" is set, it counts
+//   "ActionStatus.render.paused" and waits (at most 10 s) until "ActionStatus.render.go" is set, so that a test can
+//   change something while the action runs. If its status is kOfxStatOK, it writes a black output image;
 //   if it is kOfxStatUnlicensed, it writes it too, as a plug-in asked to continue when unlicensed does
 //   (kOfxImageEffectPropBehaviourWhenUnlicensed = kOfxUnlicensedContinue: "render an image (typically watermarked or a
 //   placeholder) and return kOfxStatUnlicensed", ofxImageEffect.h, OFX after 1.5.1).
@@ -127,6 +129,13 @@ render(OfxImageEffectHandle effect,
         natronTestIncrementCounter("ActionStatus.render.waiting");
         if ( waitForAbort(effect) ) {
             natronTestIncrementCounter("ActionStatus.render.aborted");
+        }
+    }
+    if (natronTestGetCounter("ActionStatus.render.waitForGo") != 0) {
+        natronTestIncrementCounter("ActionStatus.render.paused");
+        const std::chrono::steady_clock::time_point end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while ( (natronTestGetCounter("ActionStatus.render.go") == 0) && (std::chrono::steady_clock::now() < end) ) {
+            std::this_thread::sleep_for( std::chrono::milliseconds(1) );
         }
     }
 
