@@ -403,7 +403,7 @@ QScrollArea {
 QComboBox {
     color: palette(text);
     background-color: palette(light);
-    selection-color: palette(highlight);
+    selection-color: @selectionText@;
     selection-background-color: palette(light);
 }
 QComboBox QAbstractItemView  {
@@ -412,7 +412,7 @@ QComboBox QAbstractItemView  {
     /*background: palette(light); ??? */
     color: palette(text);
     background-color: palette(light);
-    selection-color: palette(highlight);
+    selection-color: @selectionText@;
     selection-background-color: palette(light);
 }
 
@@ -498,9 +498,6 @@ QTabBar::tab#Natron--DockablePanelTabWidget {
     min-width: 3em;
 }
 
-QTabBar::tab:hover {
-    background: palette(highlight);
-}
 QTabBar::tab:selected {
     background: palette(window); /* the background of the selected tab */
     border-bottom-style:none;
@@ -509,6 +506,12 @@ QTabBar::tab:selected {
 
 QTabBar::tab:!selected {
     color: palette(text);  /* color of the text on deselected tabs */
+}
+
+/* after the rule above, which it overrides on a deselected tab under the pointer */
+QTabBar::tab:hover {
+    background: palette(highlight);
+    color: palette(highlighted-text);
 }
 
 /* make use of negative margins for overlapping tabs */
@@ -538,12 +541,12 @@ QTabBar::close-button:hover {
 
 TabBar[mouseOverFocus="true"][clickFocus="false"],
 Natron--TabBar[mouseOverFocus="true"][clickFocus="false"] {
-    color: %11;
+    color: @mouseOverText@;
 }
 
 TabBar[clickFocus="true"],
 Natron--TabBar[clickFocus="true"] {
-    color: palette(highlight);
+    color: @selectionText@;
 }
 
 TabBar[mouseOverFocus="false"][clickFocus="false"],
@@ -565,6 +568,7 @@ QMenu {
 }
 QMenu::item:selected { /* when user selects item using mouse or keyboard */
     background-color: palette(highlight);
+    color: palette(highlighted-text);
 }
 QMenu::item:!enabled { /* when user selects item using mouse or keyboard */
     color: rgb(120,120,120);
@@ -766,7 +770,7 @@ QMenuBar::item
 
 QMenuBar::item:selected
 {
-	color: palette(text);
+	color: palette(highlighted-text);
     background: palette(highlight);
 }
 
