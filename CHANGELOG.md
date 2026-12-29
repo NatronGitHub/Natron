@@ -64,7 +64,6 @@ Documentation/source/maintainers/contributing.rst).
 ### Known issues
 
 - OpenFX host: third-party plug-ins that break the OpenFX rules on threads or memory (a nested `multiThread()` call, a `memoryAlloc` block freed with `free()`) now fail; no bundled plug-in does. #1385
-- Linux: toolbar icons are small on HiDPI displays. #770
 - Python projects (projects saved as Python scripts) don't keep the window layout and the viewer settings; saving one warns about it. #1937
 - Projects: a Save As while a render runs can save a file path relative to the old project folder, when that path was changed during the render. #3143
 - Projects: saving the same project twice gives `.ntp` files that differ in a few bytes per node, so a generated project can't be compared by its checksum. #3111

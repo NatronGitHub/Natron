@@ -242,10 +242,13 @@ ExportGroupTemplateDialog::ExportGroupTemplateDialog(NodeCollection* group,
 
 
     QPixmap openPix;
-    appPTR->getIcon(NATRON_PIXMAP_OPEN_FILE, NATRON_MEDIUM_BUTTON_ICON_SIZE, &openPix);
+    // scaled to the screen, as the open-file button of a File parameter (#770)
+    const int openIconSize = TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE);
+    appPTR->getIcon(NATRON_PIXMAP_OPEN_FILE, openIconSize, &openPix);
     _imp->openButton = new Button(QIcon(openPix), QString(), this);
     _imp->openButton->setFocusPolicy(Qt::NoFocus);
-    _imp->openButton->setFixedSize(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE);
+    _imp->openButton->setFixedSize( TO_DPIX(NATRON_MEDIUM_BUTTON_SIZE), TO_DPIY(NATRON_MEDIUM_BUTTON_SIZE) );
+    _imp->openButton->setIconSize( QSize(openIconSize, openIconSize) );
     QObject::connect( _imp->openButton, SIGNAL(clicked()), this, SLOT(onButtonClicked()) );
 
     _imp->buttons = new DialogButtonBox(QDialogButtonBox::StandardButtons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel),

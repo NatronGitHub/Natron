@@ -282,7 +282,7 @@ DockablePanel::DockablePanel(Gui* gui,
             currentColor.setRgbF( Image::clamp(r, 0., 1.),
                                   Image::clamp(g, 0., 1.),
                                   Image::clamp(b, 0., 1.) );
-            QPixmap p(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE);
+            QPixmap p( mediumIconSize );
             p.fill(currentColor);
 
 
@@ -1511,7 +1511,8 @@ void
 DockablePanel::onColorDialogColorChanged(const QColor & color)
 {
     if ( (_imp->_mode != eHeaderModeReadOnlyName) && _imp->_colorButton ) {
-        QPixmap p(15, 15);
+        // the size of the icon made in the constructor, scaled to the screen (#770)
+        QPixmap p( TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE), TO_DPIY(NATRON_MEDIUM_BUTTON_ICON_SIZE) );
         p.fill(color);
         _imp->_colorButton->setIcon( QIcon(p) );
         if (_imp->_verticalColorBar) {
@@ -1642,7 +1643,7 @@ DockablePanel::onOverlayButtonClicked()
                 _imp->_hasOverlayColor = false;
             }
             QPixmap pixOverlay;
-            appPTR->getIcon(NATRON_PIXMAP_OVERLAY, NATRON_MEDIUM_BUTTON_ICON_SIZE, &pixOverlay);
+            appPTR->getIcon(NATRON_PIXMAP_OVERLAY, TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE), &pixOverlay);
             _imp->_overlayButton->setIcon( QIcon(pixOverlay) );
         }
     }
@@ -1697,7 +1698,7 @@ DockablePanel::resetHostOverlayColor()
         _imp->_hasOverlayColor = false;
     }
     QPixmap pixOverlay;
-    appPTR->getIcon(NATRON_PIXMAP_OVERLAY, NATRON_MEDIUM_BUTTON_ICON_SIZE, &pixOverlay);
+    appPTR->getIcon(NATRON_PIXMAP_OVERLAY, TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE), &pixOverlay);
     _imp->_overlayButton->setIcon( QIcon(pixOverlay) );
 
     Gui* gui = getGui();

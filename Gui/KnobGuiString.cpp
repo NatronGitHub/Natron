@@ -440,10 +440,10 @@ KnobGuiString::createWidget(QHBoxLayout* layout)
             boldIcon.addPixmap(pixBoldChecked, QIcon::Normal, QIcon::On);
             boldIcon.addPixmap(pixBoldUnchecked, QIcon::Normal, QIcon::Off);
             _setBoldButton = new Button(boldIcon, QString(), _richTextOptions);
-            _setBoldButton->setIconSize( QSize(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE) );
+            _setBoldButton->setIconSize( QSize( TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE), TO_DPIY(NATRON_MEDIUM_BUTTON_ICON_SIZE) ) );
             _setBoldButton->setCheckable(true);
             _setBoldButton->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Bold."), NATRON_NAMESPACE::WhiteSpaceNormal) );
-            _setBoldButton->setMaximumSize(18, 18);
+            _setBoldButton->setMaximumSize( TO_DPIX(18), TO_DPIY(18) );
             QObject::connect( _setBoldButton, SIGNAL(clicked(bool)), this, SLOT(boldChanged(bool)) );
             _richTextOptionsLayout->addWidget(_setBoldButton);
 
@@ -453,19 +453,19 @@ KnobGuiString::createWidget(QHBoxLayout* layout)
 
             _setItalicButton = new Button(italicIcon, QString(), _richTextOptions);
             _setItalicButton->setCheckable(true);
-            _setItalicButton->setIconSize( QSize(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE) );
+            _setItalicButton->setIconSize( QSize( TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE), TO_DPIY(NATRON_MEDIUM_BUTTON_ICON_SIZE) ) );
             _setItalicButton->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Italic."), NATRON_NAMESPACE::WhiteSpaceNormal) );
-            _setItalicButton->setMaximumSize(18, 18);
+            _setItalicButton->setMaximumSize( TO_DPIX(18), TO_DPIY(18) );
             QObject::connect( _setItalicButton, SIGNAL(clicked(bool)), this, SLOT(italicChanged(bool)) );
             _richTextOptionsLayout->addWidget(_setItalicButton);
 
-            QPixmap pixBlack(15, 15);
+            QPixmap pixBlack( TO_DPIX(15), TO_DPIY(15) );
             pixBlack.fill(Qt::black);
             _fontColorButton = new Button(QIcon(pixBlack), QString(), _richTextOptions);
             _fontColorButton->setCheckable(false);
-            _fontColorButton->setIconSize( QSize(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE) );
+            _fontColorButton->setIconSize( QSize( TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE), TO_DPIY(NATRON_MEDIUM_BUTTON_ICON_SIZE) ) );
             _fontColorButton->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Font color."), NATRON_NAMESPACE::WhiteSpaceNormal) );
-            _fontColorButton->setMaximumSize(18, 18);
+            _fontColorButton->setMaximumSize( TO_DPIX(18), TO_DPIY(18) );
             QObject::connect( _fontColorButton, SIGNAL(clicked(bool)), this, SLOT(colorFontButtonClicked()) );
             _richTextOptionsLayout->addWidget(_fontColorButton);
 
@@ -947,7 +947,7 @@ KnobGuiString::parseFont(const QString & label,
 void
 KnobGuiString::updateFontColorIcon(const QColor & color)
 {
-    QPixmap p(18, 18);
+    QPixmap p( TO_DPIX(18), TO_DPIY(18) );
 
     p.fill(color);
     _fontColorButton->setIcon( QIcon(p) );
