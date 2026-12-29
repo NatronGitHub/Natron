@@ -1595,13 +1595,13 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         return eRenderRoIRetCodeFailed;
     } else if ( !canRenderOnCPU() ) {
         // A plug-in that can't render on the CPU, and none of whose GPU APIs this build has (e.g. CUDA on macOS): the
-        // GPU choice above didn't run (Plugin::supportsAnyGPUApi()). Such a plug-in isn't offered for new nodes, but a
-        // project keeps its nodes (Plugin::isOffered()). Or one that sets kOfxImageEffectPropCPURenderSupported to
-        // "false" on its instance only, and whose OpenGL is disabled for it (the Preferences, which also turn the
-        // project's GPU rendering off when no GPU API is enabled, the plug-in's switch, the project, the node), or
-        // whose OpenGL context failed to attach (Node::getCurrentOpenGLRenderSupport()). "a host SHOULD render a
-        // plug-in that sets this property to "false" only with a GPU API that the plug-in supports, never with images
-        // in CPU memory" (ofxGPURender.h)
+        // GPU choice above didn't run (Plugin::supportsAnyGPUApi()). Such a plug-in isn't offered
+        // (Plugin::isOffered()), and its nodes are disabled (Node::isPluginUnavailable()): they don't render. Or one
+        // that sets kOfxImageEffectPropCPURenderSupported to "false" on its instance only, and whose OpenGL is disabled
+        // for it (the Preferences, which also turn the project's GPU rendering off when no GPU API is enabled, the
+        // plug-in's switch, the project, the node), or whose OpenGL context failed to attach
+        // (Node::getCurrentOpenGLRenderSupport()). "a host SHOULD render a plug-in that sets this property to "false"
+        // only with a GPU API that the plug-in supports, never with images in CPU memory" (ofxGPURender.h)
         if ( aborted() ) {
             return eRenderRoIRetCodeAborted;
         }

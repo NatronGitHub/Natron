@@ -843,10 +843,10 @@ TEST_F(CUDARender, UnwrittenOutputPixelsAreZero)
 // a plug-in that sets this property to "false" if none of these GPU APIs is supported by both the host (on its
 // descriptor) and the plug-in", ofxGPURender.h): a re-probe that changes the host's CUDA properties changes the
 // plug-ins offered (#2688). GPUApisCUDAOnly (CPU "false", CUDA only) is offered while the host has a CUDA device: a
-// device found later offers it again, and when the last one is gone, its node stays (its renders fail) but no new node
-// is made. In Tests the scan ran without CUDA (unless the machine has a device), so the re-probe of CUDAScope offers
-// it; in TestsCUDAFake the scan had the fake devices. OpenGL "needed" (GLDrawNeeded) follows the host's OpenGL, which a
-// CUDA re-probe doesn't change.
+// device found later offers it again, and when the last one is gone, its node stays, disabled (it passes its input
+// through, #2800), but no new node is made. In Tests the scan ran without CUDA (unless the machine has a device), so
+// the re-probe of CUDAScope offers it; in TestsCUDAFake the scan had the fake devices. OpenGL "needed" (GLDrawNeeded)
+// follows the host's OpenGL, which a CUDA re-probe doesn't change.
 TEST_F(CUDARender, ReprobeChangesThePluginsOffered)
 {
     Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8(kGPUApisCUDAOnly), -1, -1, false);
@@ -898,10 +898,24 @@ TEST_F(CUDARender, ReprobeChangesThePluginsOffered)
     const std::string err = testing::internal::GetCapturedStderr();
     EXPECT_NE( std::string::npos, err.find("none of its GPU APIs") ) << err;
     EXPECT_TRUE( node->isActivated() ) << "its node stays";
+    // disabled by the re-probe (Node::refreshPluginAvailability(), #2800), with the reason as its message
+    EXPECT_TRUE( node->isPluginUnavailable() );
+    EXPECT_TRUE( node->isNodeDisabled() );
+    {
+        QString message;
+        int type = 0;
+        node->getPersistentMessage(&message, &type, false);
+        EXPECT_EQ( (int)eMessageTypeError, type );
+        EXPECT_TRUE( message.startsWith( QString::fromUtf8("This node is disabled, and passes its input through: ") ) )
+            << message.toStdString();
+        EXPECT_TRUE( message.contains( QString::fromUtf8("it can't render on the CPU, and it needs CUDA,") ) )
+            << message.toStdString();
+    }
     testing::internal::CaptureStdout();
     image = NatronTestPlugin::renderFrame(node, 2.);
-    testing::internal::GetCapturedStdout();
-    EXPECT_FALSE(image) << "it can't render on the CPU: its render fails";
+    const std::string renderOutput = testing::internal::GetCapturedStdout();
+    EXPECT_FALSE(image) << "disabled, with no input: it outputs nothing";
+    EXPECT_EQ( std::string::npos, renderOutput.find("cannot render on the CPU") ) << "no render, no error: " << renderOutput;
     EXPECT_TRUE( NatronTest::isPluginAvailable(kGPUApis) ) << "a plug-in that renders on the CPU stays offered";
     EXPECT_EQ( openGL, NatronTest::isPluginAvailable("net.natron.test.GLDrawNeeded") ) << "OpenGL \"needed\"";
     EXPECT_EQ( glNeededOffered, NatronTest::isPluginAvailable("net.natron.test.GLDrawNeeded") );
@@ -913,6 +927,9 @@ TEST_F(CUDARender, ReprobeChangesThePluginsOffered)
     EXPECT_TRUE( plugin->isOffered() );
     EXPECT_TRUE( plugin->getIsUserCreatable() );
     EXPECT_TRUE( NatronTest::notOfferedReason(*plugin).empty() );
+    EXPECT_FALSE( node->isPluginUnavailable() ) << "enabled again";
+    EXPECT_FALSE( node->isNodeDisabled() );
+    EXPECT_FALSE( node->hasPersistentMessage() );
     NodePtr again = nodes.create(kGPUApisCUDAOnly);
     EXPECT_TRUE(again) << "offered again";
     image = NatronTestPlugin::renderFrame(node, 3.);

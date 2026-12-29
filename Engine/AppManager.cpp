@@ -1812,14 +1812,34 @@ AppManager::refreshOfferedPlugins()
             }
             changed = true;
             const QString id = plugin->getPluginID() + QString::fromUtf8(" %1.%2").arg( plugin->getMajorVersion() ).arg( plugin->getMinorVersion() );
-            const QString message = offered ? tr("%1 is now offered for new nodes: a GPU device that it can render with was found.").arg(id)
-                                    : tr("%1 is no longer offered for new nodes: %2. Its nodes stay, but their renders fail until a device is found again.")
+            const QString message = offered ? tr("%1 is now offered for new nodes: a GPU device that it can render with was found. Its nodes render again.").arg(id)
+                                    : tr("%1 is no longer offered for new nodes: %2. Its nodes stay, disabled, and pass their input through until a device is found again.")
                                     .arg( id, QString::fromUtf8( reason.c_str() ) );
             writeToErrorLog_mt_safe( QLatin1String("OpenFX"), QDateTime::currentDateTime(), message );
         }
     }
-    if (changed) {
-        onOfferedPluginsChanged();
+    if (!changed) {
+        return;
+    }
+    onOfferedPluginsChanged();
+    // the nodes of these plug-ins are disabled, or enabled again (Node::isPluginUnavailable(), #2800), also those in
+    // the undo history
+    AppInstanceVec apps;
+    {
+        QMutexLocker k(&_imp->_appInstancesMutex);
+        apps = _imp->_appInstances;
+    }
+    for (const AppInstancePtr& app : apps) {
+        NodesList nodes;
+        app->getProject()->getNodes_recursive(nodes, false);
+        bool nodeChanged = false;
+        for (const NodePtr& node : nodes) {
+            nodeChanged |= node->refreshPluginAvailability();
+        }
+        if (nodeChanged) {
+            app->redrawAllViewers();
+            app->renderAllViewers(true);
+        }
     }
 }
 

@@ -553,19 +553,22 @@ with one mechanism for all of them:
   ``createNodeInternal()``); the error log says so, and a placeholder made for
   such a node gives the reason. A project that loads, and a PyPlug's
   ``createInstance()``, keep their nodes of that plug-in, and NatronRenderer
-  loads such a project. A node of a plug-in that can't render on the CPU never
-  renders on the CPU: when none of the GPU APIs it supports can render in this
-  build, or none can render the frame, its render fails with a persistent
-  message. A node out of the project (the documentation's) is made all the
-  same. A new node gets an offered version of the plug-in, if one exists, and
-  the Read and Write nodes only use the offered readers and writers of a
-  format (``AppManager::getPluginBinary()``,
+  loads such a project. Such a node is disabled (``Node::isPluginUnavailable()``),
+  as a placeholder is: it passes its input through, and its persistent message
+  says why from the load on; it is enabled again when a re-probe offers the
+  plug-in (``Node::refreshPluginAvailability()``), unless its Disable parameter
+  is checked. A node of a plug-in that can't render on the CPU never renders on
+  the CPU: when none of the GPU APIs it supports can render the frame, its
+  render fails with a persistent message. A node out of the project (the
+  documentation's) is made all the same. A new node gets an offered version of
+  the plug-in, if one exists, and the Read and Write nodes only use the offered
+  readers and writers of a format (``AppManager::getPluginBinary()``,
   ``AppManager::getReaderPluginIDForFileType()``). A re-probe of an API
   (``AppManager::reprobeGPUApi()``) applies the rule again with the new host
   properties (``AppManager::refreshOfferedPlugins()``): the error log names
   each plug-in that is now offered or no longer, and the plug-in menus are
   made again (``GuiApplicationManager::onOfferedPluginsChanged()``). The nodes
-  of a plug-in that is no longer offered stay.
+  of a plug-in that is no longer offered stay, disabled.
 - **The buffer APIs** (OpenCL, Metal, CUDA: ``GPUBufferBackend``). A frame tree
   uses one device per API, chosen round-robin among the enabled devices, and
   takes a queue (or stream) from that device's unbounded pool only for its GPU

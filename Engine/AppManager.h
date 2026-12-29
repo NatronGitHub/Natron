@@ -732,6 +732,14 @@ public:
     /// and the plug-ins offered (refreshOfferedPlugins()); false if none. Main thread. Precondition: no render runs,
     /// and none starts until it returns (GPUApiBackend::probe()); only the tests call it.
     bool reprobeGPUApi(GPUApi api, std::string* why = nullptr);
+    /**
+     * @brief Recomputes which OpenFX plug-ins are offered for new nodes (Plugin::isOffered(),
+     * OfxHost::canOfferPlugin()) from the GPU properties that the host descriptor has now, on the main thread while no
+     * render runs (reprobeGPUApi(); the tests also call it directly). When that changes, it says so in the error log
+     * and rebuilds the plug-in menus (onOfferedPluginsChanged()). The nodes of a plug-in that is no longer offered
+     * stay, disabled, and pass their input through until a device is found again (Node::refreshPluginAvailability()).
+     **/
+    void refreshOfferedPlugins();
 
 
     /**
@@ -969,15 +977,6 @@ private:
     bool isIOPluginOffered(const std::string& pluginID) const;
     /// the readers or writers of format in map (readerPlugins or writerPlugins) that are offered
     void getOfferedIOPlugins(const IOPluginsMap& map, const std::string& format, IOPluginSetForFormat* plugins) const;
-
-    /**
-     * @brief Recomputes which OpenFX plug-ins are offered for new nodes (Plugin::isOffered(), OfxHost::canOfferPlugin())
-     * from the GPU properties that the host descriptor has now, on the main thread while no render runs
-     * (reprobeGPUApi()). When that changes, it says so in the error log and rebuilds the plug-in menus
-     * (onOfferedPluginsChanged()). The nodes of a plug-in that is no longer offered stay, and render as before: a
-     * plug-in that can't render on the CPU fails its renders with an error until a device is found again.
-     **/
-    void refreshOfferedPlugins();
 
     void setUpShutDownSignalNotifier();
 

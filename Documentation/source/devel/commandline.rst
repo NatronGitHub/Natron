@@ -158,7 +158,8 @@ General options
    the project does not load, the error lists these nodes, and NatronRenderer exits with status
    1), ``delete`` (they are deleted, and the rest of the project is loaded), or ``placeholder``
    (each one is a placeholder node, which keeps the parameters and the connections of the node,
-   so that saving the project keeps them, and always fails to render). It also applies to the
+   so that saving the project keeps them, and is disabled: it passes its input through, and its
+   error message names the plug-in). It also applies to the
    projects that a script loads with :meth:`app.loadProject()<NatronEngine.App.loadProject>`
    without its *missingPlugins* argument. Without this option, Natron (with a GUI) asks, with a
    dialog that lists these nodes and offers the placeholders, the deletion, or not to load the

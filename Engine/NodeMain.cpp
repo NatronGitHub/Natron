@@ -257,6 +257,10 @@ Node::load(const CreateNodeArgs& args)
 
     _imp->effect->onEffectCreated(canOpenFileDialog, args);
 
+    // a placeholder, or a node of a plug-in that is not offered (a project's), is disabled from the start, with its
+    // message (#2800)
+    refreshPluginAvailability();
+
     _imp->nodeCreated = true;
 
     if ( !getApp()->isCreatingNodeTree() ) {

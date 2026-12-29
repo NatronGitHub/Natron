@@ -94,6 +94,7 @@
 #include "Engine/OfxHost.h"
 #include "Engine/OneViewNode.h"
 #include "Engine/OpenGLViewerI.h"
+#include "Engine/PlaceholderNode.h"
 #include "Engine/Plugin.h"
 #include "Engine/PrecompNode.h"
 #include "Engine/Project.h"
@@ -1098,6 +1099,13 @@ Node::computeHashInternal()
         // The conversion of alpha-only images to color changes the render (Project::getAlphaToColor()): the same
         // nodes in a project of Natron 2.5 and in a 2.6 project don't share cached images
         _imp->hash.append( static_cast<U64>( project->getAlphaToColor() ) );
+
+        // A node whose plug-in is unavailable (isPluginUnavailable()) passes its input through. It has the knobs age
+        // that the project saved, as the same node has where the plug-in renders: without this, the two would share
+        // the cached images (the caches are restored from disk at start-up). The other nodes keep their hashes.
+        if (_imp->pluginUnavailable) {
+            _imp->hash.append( U64(0x556e617661696c61ULL) ); // "Unavaila"
+        }
 
         _imp->hash.computeHash();
 
@@ -4537,12 +4545,11 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
 
     ///For multi-instances, if we deactivate the main instance without hiding the GUI (the default state of the tracker node)
     ///then don't remove it from outputs of the inputs
+    // Each list of outputs follows its own inputs: the render inputs may differ from the GUI inputs while a connection
+    // made during a render waits for dequeueActions() (#2586)
     if (hideGui || !_imp->isMultiInstance) {
         for (std::size_t i = 0; i < _imp->guiInputs.size(); ++i) {
-            NodePtr input = _imp->guiInputs[i].lock();
-            if (input) {
-                input->disconnectOutput(false, this);
-            }
+            removeFromOutputsOf( _imp->inputs[i].lock(), _imp->guiInputs[i].lock() );
         }
         _imp->removedFromInputsOutputs = true;
     }
@@ -4694,33 +4701,46 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
     ///No need to lock, guiInputs is only written to by the main-thread
     NodePtr thisShared = shared_from_this();
 
-    // For all inputs, reconnect their output to this node, if deactivate() disconnected it. An input that would make
-    // a cycle is dropped: while this node was out of the graph, the cycle check of the connections ignored it
-    // (isUpstreamOf()), so that a node downstream of it may have been connected upstream of it, e.g. with a script,
-    // outside of the undo stack, after this node and the nodes between them were deleted.
+    // For all inputs, reconnect their output to this node, if deactivate() disconnected it: the render outputs of the
+    // render inputs, the GUI outputs of the GUI inputs, which differ while a connection made during a render waits for
+    // dequeueActions() (#2586). An input that would make a cycle is dropped: while this node was out of the graph, the
+    // cycle check of the connections ignored it (isUpstreamOf()), so that a node downstream of it may have been
+    // connected upstream of it, e.g. with a script, outside of the undo stack, after this node and the nodes between
+    // them were deleted.
     std::vector<std::pair<int, NodePtr> > droppedInputs;
     if (_imp->removedFromInputsOutputs) {
         _imp->removedFromInputsOutputs = false;
+        const auto makesCycle = [this](const NodePtr& input) {
+            return input && ( ( input.get() == this ) || isUpstreamOf( input.get() ) );
+        };
         for (std::size_t i = 0; i < _imp->inputs.size(); ++i) {
             NodePtr input = _imp->inputs[i].lock();
-            if (!input) {
-                continue;
-            }
-            if ( (input.get() != this) && !isUpstreamOf( input.get() ) ) {
-                input->connectOutput(false, thisShared);
-                continue;
-            }
-            {
+            NodePtr guiInput = _imp->guiInputs[i].lock();
+            NodePtr dropped;
+            if ( makesCycle(input) ) {
+                dropped = input;
+                input.reset();
                 QMutexLocker l(&_imp->inputsMutex);
                 _imp->inputs[i].reset();
+            }
+            if ( makesCycle(guiInput) ) {
+                if (!dropped) {
+                    dropped = guiInput;
+                }
+                guiInput.reset();
+                QMutexLocker l(&_imp->inputsMutex);
                 _imp->guiInputs[i].reset();
+            }
+            addToOutputsOf(input, guiInput);
+            if (!dropped) {
+                continue;
             }
             const QString message = tr("Input %1 (%2) was not restored: it is downstream of this node, and connecting it would make a cycle.")
                                     .arg(i)
-                                    .arg( QString::fromUtf8( input->getFullyQualifiedName().c_str() ) );
+                                    .arg( QString::fromUtf8( dropped->getFullyQualifiedName().c_str() ) );
             appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getFullyQualifiedName().c_str() ), QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/ );
             std::cerr << getFullyQualifiedName() << ": " << message.toStdString() << std::endl;
-            droppedInputs.push_back( std::make_pair( (int)i, input ) );
+            droppedInputs.push_back( std::make_pair( (int)i, dropped ) );
         }
     }
 
@@ -4824,7 +4844,7 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
     // no longer includes the input (images cached with it must not be used), and the Python inputChanged callback is
     // called, now that the node is in its group and its Python variable is declared again
     for (std::vector<std::pair<int, NodePtr> >::const_iterator it = droppedInputs.begin(); it != droppedInputs.end(); ++it) {
-        QObject::disconnect( it->second.get(), SIGNAL(labelChanged(QString)), this, SLOT(onInputLabelChanged(QString)) );
+        stopFollowingInputLabelUnlessInput(it->second);
         Q_EMIT inputChanged(it->first);
         beginInputEdition();
         onInputChanged(it->first);
@@ -5740,7 +5760,7 @@ Node::hasPersistentMessage() const
     }
     QMutexLocker k(&_imp->persistentMessageMutex);
 
-    return !_imp->persistentMessage.isEmpty();
+    return !_imp->persistentMessage.isEmpty() || !_imp->pluginUnavailableMessage.isEmpty();
 }
 
 U64
@@ -5772,7 +5792,7 @@ bool
 Node::hasAnyPersistentMessage() const
 {
     QMutexLocker k(&_imp->persistentMessageMutex);
-    return !_imp->persistentMessage.isEmpty();
+    return !_imp->persistentMessage.isEmpty() || !_imp->pluginUnavailableMessage.isEmpty();
 }
 
 void
@@ -5790,10 +5810,14 @@ Node::getPersistentMessage(QString* message,
         return ioContainer->getPersistentMessage(message, type, prefixLabelAndType);
     }
     QMutexLocker k(&_imp->persistentMessageMutex);
+    // A node whose plug-in is unavailable says why when it has no other message: it is not cleared, as the messages
+    // of the renders are (the node doesn't render), and it is there from the load on (#2800)
+    const bool unavailable = _imp->persistentMessage.isEmpty() && !_imp->pluginUnavailableMessage.isEmpty();
+    const QString& text = unavailable ? _imp->pluginUnavailableMessage : _imp->persistentMessage;
 
-    *type = _imp->persistentMessageType;
+    *type = unavailable ? (int)eMessageTypeError : _imp->persistentMessageType;
 
-    if ( prefixLabelAndType && !_imp->persistentMessage.isEmpty() ) {
+    if ( prefixLabelAndType && !text.isEmpty() ) {
         message->append( QString::fromUtf8( getLabel_mt_safe().c_str() ) );
         if (*type == eMessageTypeError) {
             message->append( QString::fromUtf8(" error: ") );
@@ -5801,7 +5825,7 @@ Node::getPersistentMessage(QString* message,
             message->append( QString::fromUtf8(" warning: ") );
         }
     }
-    message->append(_imp->persistentMessage);
+    message->append(text);
 }
 
 void
@@ -6842,7 +6866,8 @@ Node::onEffectKnobValueChanged(KnobI* what,
             getApp()->startWritersRendering(false, works);
         }
     } else if ( ( what == _imp->disableNodeKnob.lock().get() ) && !_imp->isMultiInstance && !_imp->multiInstanceParent.lock() ) {
-        Q_EMIT disabledKnobToggled( _imp->disableNodeKnob.lock()->getValue() );
+        // (a node whose plug-in is unavailable stays disabled)
+        Q_EMIT disabledKnobToggled( _imp->disableNodeKnob.lock()->getValue() || isPluginUnavailable() );
         if ( QThread::currentThread() == qApp->thread() ) {
             getApp()->redrawAllViewers();
         }
@@ -7425,8 +7450,60 @@ Node::isNodeDisabledIgnoringLifetime() const
 }
 
 bool
+Node::isPluginUnavailable() const
+{
+    return _imp->pluginUnavailable;
+}
+
+bool
+Node::refreshPluginAvailability()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    bool unavailable = false;
+    QString message;
+    if ( const PlaceholderNode* placeholder = dynamic_cast<const PlaceholderNode*>( _imp->effect.get() ) ) {
+        unavailable = true;
+        message = placeholder->getDisabledMessage();
+    } else if ( _imp->plugin && !_imp->plugin->isOffered() ) {
+        unavailable = true;
+        message = tr("This node is disabled, and passes its input through: %1. It renders again when a device that it can render with is found.")
+                  .arg( PlaceholderNode::getNotOfferedReason(*_imp->plugin) );
+    }
+    bool messageChanged;
+    {
+        QMutexLocker k(&_imp->persistentMessageMutex);
+        messageChanged = (message != _imp->pluginUnavailableMessage);
+        _imp->pluginUnavailableMessage = message;
+    }
+    const bool changed = (_imp->pluginUnavailable.exchange(unavailable) != unavailable);
+    if (!_imp->nodeCreated) {
+        // Node::load(): its GUI and its hash come next
+        return changed;
+    }
+    if (changed) {
+        // as a change of the Disable parameter: the images and the actions cached for the enabled node don't apply
+        _imp->effect->clearActionsCache();
+        incrementKnobsAge();
+        if ( !_imp->isMultiInstance && !_imp->multiInstanceParent.lock() ) {
+            KnobBoolPtr b = _imp->disableNodeKnob.lock();
+            Q_EMIT disabledKnobToggled( unavailable || ( b && b->getValue() ) );
+        }
+        refreshIdentityState();
+    }
+    if (changed || messageChanged) {
+        Q_EMIT persistentMessageChanged();
+    }
+
+    return changed;
+}
+
+bool
 Node::isNodeDisabled_internal(bool atCurrentFrame) const
 {
+    if (_imp->pluginUnavailable) {
+        // (also for the decoder or encoder of a Read or Write node)
+        return true;
+    }
     KnobBoolPtr b = _imp->disableNodeKnob.lock();
     bool thisDisabled = b ? b->getValue() : false;
     const NodeGroupPtr isContainerGrp = std::dynamic_pointer_cast<NodeGroup>( getGroup() );
@@ -7743,20 +7820,11 @@ Node::dequeueActions()
     // cycle check walks them, Node::isUpstreamOf(), #2186). Copying the GUI outputs of this node to its render outputs
     // dropped an output whose render inputs were not dequeued yet.
     for (std::vector<std::pair<NodePtr, NodePtr> >::const_iterator it = renderInputChanges.begin(); it != renderInputChanges.end(); ++it) {
-        if (it->first) {
-            QMutexLocker k(&it->first->_imp->outputsMutex);
-            NodesWList& outputs = it->first->_imp->outputs;
-            for (NodesWList::iterator o = outputs.begin(); o != outputs.end(); ++o) {
-                if (o->lock().get() == this) {
-                    outputs.erase(o);
-                    break;
-                }
-            }
-        }
+        // (nothing to remove for a node that deactivate() took out of the graph: it removed it)
+        removeFromOutputsOf( it->first, NodePtr() );
         // as in connectInput(): a node that deactivate() took out of the graph is not in the outputs of its inputs
-        if (it->second && !_imp->removedFromInputsOutputs) {
-            QMutexLocker k(&it->second->_imp->outputsMutex);
-            it->second->_imp->outputs.push_back( shared_from_this() );
+        if (!_imp->removedFromInputsOutputs) {
+            addToOutputsOf( it->second, NodePtr() );
         }
     }
 

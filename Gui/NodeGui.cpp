@@ -363,7 +363,8 @@ NodeGui::restoreStateAfterCreation()
         setCurrentColor(color);
     }
     KnobBoolPtr disabledknob = internalNode->getDisabledKnob();
-    if ( disabledknob && disabledknob->getValue() ) {
+    // (a node whose plug-in is unavailable is disabled from the load on, #2800; its message is shown below)
+    if ( ( disabledknob && disabledknob->getValue() ) || internalNode->isPluginUnavailable() ) {
         onDisabledKnobToggled(true);
     }
     if ( !internalNode->isMultiInstance() ) {
@@ -2272,6 +2273,10 @@ NodeGui::onPersistentMessageChanged()
 
     if ( !node || message.isEmpty() ) {
         setToolTip( QString() );
+        if (node) {
+            // back to the stream warnings, if any
+            onStreamWarningsChanged();
+        }
     } else {
         if (type == 1) {
             _persistentMessage->setText( tr("ERROR") );
@@ -2983,6 +2988,18 @@ NodeGui::setSize(double w,
     resize(w, h);
 }
 
+bool
+NodeGui::isDisabledMarkShown() const
+{
+    return _disabledTopLeftBtmRight && _disabledTopLeftBtmRight->isVisible();
+}
+
+bool
+NodeGui::isPersistentMessageShown() const
+{
+    return _persistentMessage && _persistentMessage->isVisible();
+}
+
 void
 NodeGui::onDisabledKnobToggled(bool disabled)
 {
@@ -3028,11 +3045,6 @@ NodeGui::onStreamWarningsChanged()
         return;
     }
     node->getStreamWarnings(&warnings);
-    if ( warnings.empty() ) {
-        _streamIssuesWarning->setActive(false);
-
-        return;
-    }
     QString tooltip;
     for (std::map<Node::StreamWarningEnum, QString>::iterator it = warnings.begin(); it != warnings.end(); ++it) {
         if ( it->second.isEmpty() ) {
@@ -3042,7 +3054,11 @@ NodeGui::onStreamWarningsChanged()
         tt += NATRON_NAMESPACE::convertFromPlainText(it->second.trimmed(), NATRON_NAMESPACE::WhiteSpaceNormal);
         tooltip += tt;
     }
-    setToolTip(tooltip);
+    // the tool tip of the node is its persistent message when it has one (onPersistentMessageChanged()): a refresh
+    // of the warnings (every metadata refresh, with empty warnings) doesn't erase it
+    if ( !node->hasPersistentMessage() ) {
+        setToolTip(tooltip);
+    }
     _streamIssuesWarning->setToolTip(tooltip);
     _streamIssuesWarning->setActive( !tooltip.isEmpty() );
 }
