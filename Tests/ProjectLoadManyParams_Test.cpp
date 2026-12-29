@@ -30,6 +30,9 @@
 // parametric ones (KnobHolder::getParametricKnobs()), and each change no longer goes over every knob to find the
 // parameter interacts to redraw (KnobHolder::getKnobsWithCustomInteract()). The test counts the knobs copied and the
 // knobs whose interact was looked at.
+// The creation of the node lays its params out in their groups and page as the plug-in describes them, in their
+// order: each param is no longer checked against those added before it to its group by locking each of them
+// (KnobGroup::addKnob()).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -39,6 +42,8 @@
 
 #include "Global/Macros.h"
 
+#include <algorithm>
+#include <iterator>
 #include <list>
 #include <string>
 #include <vector>
@@ -227,5 +232,45 @@ TEST(ProjectLoadManyParams, SetAllValuesInLinearTime)
 
     knobs.clear();
     effect.reset();
+    node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+}
+
+TEST(ProjectLoadManyParams, ParamsLaidOutInTheirGroups)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginManyParams }) ) {
+        return;
+    }
+    NodePtr node = NatronTestPlugin::createNode(kNatronTestPluginManyParams);
+    ASSERT_TRUE( bool(node) );
+    KnobPagePtr page = std::dynamic_pointer_cast<KnobPage>( node->getKnobByName("Controls") );
+    ASSERT_TRUE( bool(page) );
+    KnobGroupPtr groups[2];
+    for (int g = 0; g < 2; ++g) {
+        groups[g] = std::dynamic_pointer_cast<KnobGroup>( node->getKnobByName( "grid" + std::to_string(g) ) );
+        ASSERT_TRUE( bool(groups[g]) ) << g;
+        EXPECT_EQ( page, groups[g]->getParentKnob() ) << g;
+    }
+    // the groups are on the page once each, in their order (after the knobs that Natron adds to a generator's page)
+    const KnobsVec pageChildren = page->getChildren();
+    const KnobsVec::const_iterator first = std::find( pageChildren.begin(), pageChildren.end(), KnobIPtr(groups[0]) );
+    ASSERT_TRUE( first != pageChildren.end() );
+    ASSERT_TRUE( std::next(first) != pageChildren.end() );
+    EXPECT_EQ( KnobIPtr(groups[1]), *std::next(first) );
+    EXPECT_EQ( 1, std::count( pageChildren.begin(), pageChildren.end(), KnobIPtr(groups[0]) ) );
+    EXPECT_EQ( 1, std::count( pageChildren.begin(), pageChildren.end(), KnobIPtr(groups[1]) ) );
+    // each group has its half of the params, in their order, once
+    for (int g = 0; g < 2; ++g) {
+        const KnobsVec children = groups[g]->getChildren();
+        ASSERT_EQ( (std::size_t)(kParamCount / 2), children.size() ) << g;
+        int wrong = 0;
+        for (int i = 0; i < kParamCount / 2; ++i) {
+            wrong += !children[i] || ( children[i]->getName() != paramName(g * kParamCount / 2 + i) );
+        }
+        EXPECT_EQ(0, wrong) << g;
+    }
+    // adding a child again doesn't add it twice
+    groups[0]->addKnob(groups[0]->getChildren()[0]);
+    EXPECT_EQ( (std::size_t)(kParamCount / 2), groups[0]->getChildren().size() );
+
     node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
 }
