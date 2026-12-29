@@ -239,6 +239,9 @@ key)
     # tools/jenkins). Nor the ports that only the other flavour installs (OTHER_ONLY): the qt5
     # key is the one that this computation gave before the flavours.
     root=$(cd "$(dirname "$0")/../.." && pwd)
+    # (an unknown COMMIT would hash an empty list: fail instead)
+    git -C "$root" rev-parse -q --verify "${1:-HEAD}^{commit}" > /dev/null ||
+        { echo "$cmd: ${1:-HEAD} is not a commit of this repository" >&2; exit 2; }
     git -C "$root" ls-tree -r "${1:-HEAD}" -- tools/MacPorts tools/tart/provision.sh tools/tart/check-minos.sh \
             tools/jenkins/macos-release.sh tools/jenkins/omp-probe.cpp .github/workflows/macos_sdk_definition.sh |
         awk -F '\t' -v other="${OTHER_ONLY[*]}" '

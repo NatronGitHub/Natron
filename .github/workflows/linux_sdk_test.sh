@@ -26,6 +26,8 @@ pin() { "$script" pin "$1" 2>&1 | head -1 | cut -c1-40; echo "status ${PIPESTATU
 
 key=$("$script" key)
 check "key: the hash of the SDK files" "$("$(dirname "$script")/linux_sdk_hash.sh")" "$key"
+check "key: an unknown commit fails" "2" "$("$script" key 0123456789abcdef0123456789abcdef01234567 > /dev/null 2>&1 || echo $?)"
+check "key: HEAD by name" "$key" "$("$script" key HEAD)"
 digest=$(printf '%064d' 1)
 id=natron-sdk-linux-aarch64-$key-20261214-123456789
 
