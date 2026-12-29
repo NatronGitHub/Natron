@@ -182,7 +182,7 @@ KnobSerialization::setFilePathsToSave(const std::function<std::string(const std:
     const bool loadedValue = !_knob->getHolder();
     for (std::size_t i = 0; i < _values.size(); ++i) {
         const int dim = static_cast<int>(i);
-        const std::string value = loadedValue ? isString->getRawValue(dim) : isString->getValue(dim);
+        const std::string value = loadedValue ? isString->getRawValue(dim) : isString->getValueWithQueuedSets(dim);
         const std::string saved = pathToSave(value);
         if (saved != value) {
             _values[i]._hasSavedString = true;

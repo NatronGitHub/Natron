@@ -759,3 +759,109 @@ TEST(ProjectAutoSave, FailedUntitledAutoSaveIsSetAside)
         EXPECT_TRUE( QFile::exists(dir + f) ) << f.toStdString() << " is removed";
     }
 }
+
+// Two saves to other folders while a node renders, each on the main thread (Save As during a render) or from another
+// thread (firstOnMainThread, secondOnMainThread), each followed by a save as a Python script into the same folder,
+// which runs on the main thread: the file path of the node, rebased on the new project folder ([Project]) by a set
+// that its render queues, is saved rebased in both formats, and the node has it after the render. The saved project
+// had the path relative to the old folder, which named another file once it was loaded (#3143).
+static void
+testSaveAsDuringRenderRebasesFilePaths(bool firstOnMainThread,
+                                       bool secondOnMainThread)
+{
+    const NatronTest::ProjectResetScope resetProject;
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dirA = tmpDir.path() + QString::fromUtf8("/a/");
+    const QString dirB = tmpDir.path() + QString::fromUtf8("/b/");
+    const QString dirC = tmpDir.path() + QString::fromUtf8("/c/");
+    ASSERT_TRUE( QDir().mkpath(dirA) && QDir().mkpath(dirB) && QDir().mkpath(dirC) );
+    ASSERT_TRUE( appPTR->getCurrentSettings()->isAutoFixRelativeFilePathEnabled() );
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    // a node with a file parameter, which needs no plug-in
+    NodePtr group = NatronTest::createNode(PLUGINID_NATRON_GROUP, project, NatronTest::GroupInitialNodes::eNone);
+    ASSERT_TRUE(group);
+    KnobFilePtr file = AppManager::createKnob<KnobFile>( group->getEffectInstance().get(), std::string("file") );
+    ASSERT_TRUE(file);
+    ASSERT_TRUE( project->saveProject( dirA, QString::fromUtf8("a.ntp"), 0 ) );
+    file->setValue("[Project]/image.png");
+    // relative to b/, then to c/, both next to a/
+    const std::string expected("[Project]/../a/image.png");
+    // a render to disk of the node, whose values are held until it ends (KnobHelper::holdForDiskRender()), as those of
+    // a node that a Viewer renders in the Natron application, where the tests can't run
+    const EffectInstancePtr effect = group->getEffectInstance();
+    effect->setDiskRenderInProgress(true);
+    // two saves during the render, the second from the path that the first queued
+    for (const QString& dir : { dirB, dirC }) {
+        if ( (dir == dirB) ? firstOnMainThread : secondOnMainThread ) {
+            EXPECT_TRUE( project->saveProject( dir, QString::fromUtf8("saved.ntp"), 0, eProjectFileFormatBinary ) );
+        } else {
+            EXPECT_TRUE( runWithTimeout([&]() { return project->saveProject( dir, QString::fromUtf8("saved.ntp"), 0, eProjectFileFormatBinary ); }, 30) );
+        }
+        // the handlers of the value changes, which a save from another thread posts to the main thread
+        QCoreApplication::processEvents();
+        QFile saved( dir + QString::fromUtf8("saved.ntp") );
+        ASSERT_TRUE( saved.open(QIODevice::ReadOnly) );
+        const QByteArray bytes = saved.readAll();
+        EXPECT_TRUE( bytes.contains( expected.c_str() ) ) << dir.toStdString() << "saved.ntp doesn't have " << expected;
+        // (nor the path relative to the old folder, which names b/image.png, nor relative to b/)
+        EXPECT_FALSE( bytes.contains("[Project]/image.png") ) << dir.toStdString() << "saved.ntp has the path relative to the old project folder";
+        EXPECT_FALSE( bytes.contains("[Project]/../b/image.png") ) << dir.toStdString() << "saved.ntp has the path relative to b/";
+
+        // the same folder: no rebase
+        EXPECT_TRUE( project->saveProject( dir, QString::fromUtf8("saved.py"), 0, eProjectFileFormatPython ) );
+        QFile savedPy( dir + QString::fromUtf8("saved.py") );
+        ASSERT_TRUE( savedPy.open(QIODevice::ReadOnly) );
+        const QByteArray script = savedPy.readAll();
+        EXPECT_TRUE( script.contains( expected.c_str() ) ) << dir.toStdString() << "saved.py doesn't have " << expected;
+        EXPECT_FALSE( script.contains("[Project]/image.png") ) << dir.toStdString() << "saved.py has the path relative to the old project folder";
+        EXPECT_FALSE( script.contains("[Project]/../b/image.png") ) << dir.toStdString() << "saved.py has the path relative to b/";
+    }
+    effect->setDiskRenderInProgress(false);
+    effect->applyValuesQueuedDuringDiskRender();
+    EXPECT_EQ( expected, file->getValue() );
+}
+
+// the control of the two tests below: on the main thread, Natron read the values that the main thread queued (the
+// GUI values), and this passes without the fix too
+TEST(ProjectAutoSave, SaveAsOnMainThreadDuringRenderRebasesFilePaths)
+{
+    testSaveAsDuringRenderRebasesFilePaths(true, true);
+}
+
+TEST(ProjectAutoSave, SaveAsFromAnotherThreadDuringRenderRebasesFilePaths)
+{
+    testSaveAsDuringRenderRebasesFilePaths(false, false);
+}
+
+// the main thread reads the value that a set from another thread queued (the rebase of the first save), which it
+// doesn't show: the second save rebased the path set before the render
+TEST(ProjectAutoSave, SaveAsAfterASaveFromAnotherThreadDuringRenderRebasesFilePaths)
+{
+    testSaveAsDuringRenderRebasesFilePaths(false, true);
+}
+
+// The rename of a project path (NodeCollection::fixPathName(), from the project settings) while a node renders, after
+// a set of its file path from another thread: the renamed path is the one that the set queued (#3143)
+TEST(ProjectAutoSave, RenameOfAProjectPathDuringRenderReadsTheQueuedPath)
+{
+    const NatronTest::ProjectResetScope resetProject;
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    NodePtr group = NatronTest::createNode(PLUGINID_NATRON_GROUP, project, NatronTest::GroupInitialNodes::eNone);
+    ASSERT_TRUE(group);
+    KnobFilePtr file = AppManager::createKnob<KnobFile>( group->getEffectInstance().get(), std::string("file") );
+    ASSERT_TRUE(file);
+    file->setValue("[Old]/before.png");
+    const EffectInstancePtr effect = group->getEffectInstance();
+    effect->setDiskRenderInProgress(true);
+    std::thread setter([&file]() { file->setValue("[Old]/during.png"); });
+    setter.join();
+    project->fixPathName("Old", "New");
+    effect->setDiskRenderInProgress(false);
+    effect->applyValuesQueuedDuringDiskRender();
+    EXPECT_EQ( std::string("[New]/during.png"), file->getValue() );
+}
+
+

@@ -2532,6 +2532,18 @@ public:
     T getRawValue(int dimension) const WARN_UNUSED_RETURN;
 
     /**
+     * @brief The value that getValue() returns once the sets queued during a render (setValue()) are set, on any thread:
+     * the value of the last set queued for that dimension, if any, else getValue(). On the main thread, getValue()
+     * reads the GUI value, which has the sets queued on the main thread but not those queued by another thread (a
+     * Python callback, a plug-in's render, a save from another thread). A project save writes it, in both formats, and
+     * computes from it the file paths that follow the project's folder (NodeCollection::fixRelativeFilePaths(),
+     * fixPathName()): the render to disk of a node, or a node that a Viewer renders, keeps their values queued while
+     * the save runs (#3143). Not for an animated dimension, nor one with an expression or a link, whose value is that
+     * of getValue().
+     **/
+    T getValueWithQueuedSets(int dimension) WARN_UNUSED_RETURN;
+
+    /**
      * @brief Get Default values
      **/
     std::vector<T> getDefaultValues_mt_safe() const WARN_UNUSED_RETURN;
