@@ -409,3 +409,75 @@ TEST_F(OfxParamInterpTypeTest, CopyKeepsTheInterpolation)
     }
 }
 
+// A new value at the time of a keyframe, from the user, a plug-in or Python, keeps that keyframe's interpolation and
+// tangents: a keyframe that the user made Constant (or Smooth, on a Linear param) in the Curve Editor stays so when its
+// value changes. It used to get the default interpolation and flat tangents again.
+TEST_F(OfxParamInterpTypeTest, NewValueKeepsTheKeyInterpolation)
+{
+    if (!_node) {
+        return;
+    }
+    KnobDoublePtr plain = std::dynamic_pointer_cast<KnobDouble>( knob("plainDouble") );
+    KnobDoublePtr linear = std::dynamic_pointer_cast<KnobDouble>( knob("linearDouble") );
+    ASSERT_TRUE(plain && linear);
+    KeyFrame key, changed;
+    ignore_result( plain->setValueAtTime(1., 3., ViewSpec::all(), 0, eValueChangedReasonUserEdited, &key) );
+    ignore_result( plain->setValueAtTime(5., 7., ViewSpec::all(), 0, eValueChangedReasonUserEdited, &key) );
+    EXPECT_TRUE( plain->setInterpolationAtTime(eCurveChangeReasonCurveEditor, ViewSpec::all(), 0, 1., eKeyframeTypeConstant, &changed) );
+    ignore_result( linear->setValueAtTime(1., 3., ViewSpec::all(), 0, eValueChangedReasonUserEdited, &key) );
+    EXPECT_TRUE( linear->setInterpolationAtTime(eCurveChangeReasonCurveEditor, ViewSpec::all(), 0, 1., eKeyframeTypeSmooth, &changed) );
+    // tangents that the user set
+    EXPECT_TRUE( plain->moveDerivativesAtTime(eCurveChangeReasonCurveEditor, ViewSpec::all(), 0, 5., 0.5, 0.25) );
+
+    // the user
+    ignore_result( plain->setValueAtTime(1., 4., ViewSpec::all(), 0, eValueChangedReasonUserEdited, &key) );
+    EXPECT_EQ( eKeyframeTypeConstant, interpAt("plainDouble", 1.) );
+    ignore_result( linear->setValueAtTime(1., 4., ViewSpec::all(), 0, eValueChangedReasonUserEdited, &key) );
+    EXPECT_EQ( eKeyframeTypeSmooth, interpAt("linearDouble", 1.) );
+    ignore_result( plain->setValueAtTime(5., 8., ViewSpec::all(), 0, eValueChangedReasonUserEdited, &key) );
+    KeyFrame free;
+    ASSERT_TRUE( plain->getCurve(ViewIdx(0), 0)->getKeyFrameWithTime(5., &free) );
+    EXPECT_EQ( eKeyframeTypeFree, free.getInterpolation() );
+    EXPECT_DOUBLE_EQ( 8., free.getValue() );
+    EXPECT_DOUBLE_EQ( 0.5, free.getLeftDerivative() );
+    EXPECT_DOUBLE_EQ( 0.25, free.getRightDerivative() );
+    // a keyframe of an integer param without the property, which the user made Linear: a new value and Set Key keep it
+    KnobIntPtr plainInt = std::dynamic_pointer_cast<KnobInt>( knob("plainInt") );
+    ASSERT_TRUE(plainInt);
+    ignore_result( plainInt->setValueAtTime(1., 3, ViewSpec::all(), 0, eValueChangedReasonUserEdited, &key) );
+    ignore_result( plainInt->setValueAtTime(5., 7, ViewSpec::all(), 0, eValueChangedReasonUserEdited, &key) );
+    EXPECT_EQ( eKeyframeTypeConstant, interpAt("plainInt", 1.) );
+    EXPECT_TRUE( plainInt->setInterpolationAtTime(eCurveChangeReasonCurveEditor, ViewSpec::all(), 0, 1., eKeyframeTypeLinear, &changed) );
+    ignore_result( plainInt->setValueAtTime(1., 4, ViewSpec::all(), 0, eValueChangedReasonUserEdited, &key) );
+    EXPECT_EQ( eKeyframeTypeLinear, interpAt("plainInt", 1.) );
+    ignore_result( plainInt->onKeyFrameSet(1., ViewIdx(0), 0) ); // false: no keyframe added
+    EXPECT_EQ( eKeyframeTypeLinear, interpAt("plainInt", 1.) );
+    // a new keyframe of that param is still Constant
+    ignore_result( plainInt->setValueAtTime(9., 1, ViewSpec::all(), 0, eValueChangedReasonUserEdited, &key) );
+    EXPECT_EQ( eKeyframeTypeConstant, interpAt("plainInt", 9.) );
+    // a Smooth keyframe added there (a paste from a double param) takes the interpolation of the keyframe it
+    // replaces, and is Constant at a new time
+    CurvePtr plainIntCurve = plainInt->getCurve(ViewIdx(0), 0);
+    ASSERT_TRUE(plainIntCurve);
+    ignore_result( plainIntCurve->addKeyFrame( KeyFrame(1., 5., 0., 0., eKeyframeTypeSmooth) ) );
+    EXPECT_EQ( eKeyframeTypeLinear, interpAt("plainInt", 1.) );
+    ignore_result( plainIntCurve->addKeyFrame( KeyFrame(9., 2., 0., 0., eKeyframeTypeSmooth) ) );
+    EXPECT_EQ( eKeyframeTypeConstant, interpAt("plainInt", 9.) );
+    ignore_result( plainIntCurve->addKeyFrame( KeyFrame(11., 2., 0., 0., eKeyframeTypeSmooth) ) );
+    EXPECT_EQ( eKeyframeTypeConstant, interpAt("plainInt", 11.) );
+    // the plug-in
+    const OfxParameterSuiteV1* suite = NatronTestPlugin::parameterSuite();
+    ASSERT_TRUE(suite);
+    EXPECT_EQ( kOfxStatOK, suite->paramSetValueAtTime(param("plainDouble"), 1., 5.) );
+    EXPECT_EQ( eKeyframeTypeConstant, interpAt("plainDouble", 1.) );
+    // Python
+    const std::string script =
+        "n = " + _node->getApp()->getAppIDString() + "." + _node->getScriptName() + "\n"
+        "n.linearDouble.setValueAtTime(6., 1.)\n"
+        "got = n.linearDouble.getInterpolationAtTime(1.)\n"
+        "del n\n"
+        "assert got == NatronEngine.Natron.KeyframeTypeEnum.eKeyframeTypeSmooth, got\n"
+        "del got\n";
+    std::string error, output;
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+}
