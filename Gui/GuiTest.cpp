@@ -826,7 +826,8 @@ py_persistentMessage(PyObject* /*self*/,
 }
 
 // neatRenderPending(nodeName): whether the neat render of the last paint stroke of the RotoPaint node of that fully
-// qualified name is asked for or running (RotoContext::evaluateNeatStrokeRender()): False once its pen-up is done
+// qualified name is asked for or running (RotoContext::evaluateNeatStrokeRender()): False once its pen-up is done,
+// which waits for it, and leaves none asked for when no viewer renders the node
 PyObject*
 py_neatRenderPending(PyObject* /*self*/,
                      PyObject* args)

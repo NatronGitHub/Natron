@@ -386,7 +386,8 @@ during a test.
 
    Whether the neat render of the last paint stroke of the RotoPaint node *nodeName* (its fully qualified
    name) is asked for or running: the render of the whole stroke that follows its pen-up. ``False`` once the
-   pen-up has returned, since the pen-up waits for that render.
+   pen-up has returned: the pen-up waits for that render, and leaves none asked for when no visible viewer
+   renders the node.
 
 .. function:: restartRenderTask(nodeName)
 

@@ -3,6 +3,9 @@
 # The render request of the viewer was only posted, and the wait returned at once: the next stroke started while the
 # neat render of the previous one was pending or running, and the neat render then missed its stroke. Each stroke
 # clones the opaque square of the input onto its grey part.
+# Without the wait, the displayed pixels can still be right in the end (the neat render of the last stroke renders
+# them all): the check of NatronGuiTest.neatRenderPending() after each pen-up is what fails then. The pixel checks
+# catch a neat render of an unfinished stroke (the pen-up finishes the stroke before its neat render).
 import NatronGuiTest
 from natrontest import *
 
