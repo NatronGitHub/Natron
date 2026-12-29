@@ -49,6 +49,15 @@ So the normal workflow is:
 4. Each **Write** node converts the linear image to the colorspace expected by
    the output file.
 
+.. mermaid::
+   :alt: Source files in sRGB, log or linear go through a Read node, which converts them from their File Colorspace to the scene-linear working space. The node tree works in that space. The Viewer converts its output for the monitor with its viewer process, for display only, and each Write node converts it to its File Colorspace in the output file.
+   :caption: The colorspace conversions of a project.
+
+   flowchart LR
+       F["Source files:<br/>sRGB, log, linear..."] -- "Read: File Colorspace<br/>to working space" --> T["Node tree,<br/>scene-linear working space"]
+       T -- "Viewer: viewer process,<br/>for display only" --> M["Monitor"]
+       T -- "Write: working space<br/>to File Colorspace" --> O["Output files"]
+
 In the OpenColorIO configuration, the working space is the colorspace with the
 ``scene_linear`` role, for example ``Linear sRGB / REC.709 D65`` in the
 *natron* configuration or ``linear`` in *nuke-default*.

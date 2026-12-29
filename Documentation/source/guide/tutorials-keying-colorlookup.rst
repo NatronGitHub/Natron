@@ -42,7 +42,14 @@ not very saturated, so its matte is noisy and gray, especially on the right,
 where the screen is darker. The alpha curve of ColorLookup1 has control points at (0, 0), (0.45, 0),
 (0.85, 1) and (1, 1): alpha values below 0.45 become 0 and values above 0.85
 become 1. **Clamp Black** and **Clamp White** are enabled. Premult1 follows
-ColorLookup1.
+ColorLookup1:
+
+.. mermaid::
+   :alt: The chain Read1, ChromaKeyer1 with Output Mode Intermediate, ColorLookup1 with its alpha curve, and Premult1.
+   :caption: The node graph of the example.
+
+   flowchart LR
+       R["Read1"] --> K["ChromaKeyer1<br/>(Intermediate)"] --> C["ColorLookup1<br/>(alpha curve)"] --> P["Premult1"]
 
 .. figure:: _images/tutorials-keying/colorlookup-result.jpg
    :width: 400px
@@ -54,7 +61,7 @@ ColorLookup1.
 
 .. Screenshot wanted here (the previous one showed a photo that could not be
    redistributed): the properties of ColorLookup1 with the alpha curve
-   selected, and the node graph Read1, ChromaKeyer1, ColorLookup1, Premult1.
+   selected. The node graph is drawn above.
 
 .. note::
 

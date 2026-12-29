@@ -112,6 +112,21 @@ Each node picks its output format automatically, following simple rules:
    **Reformat** option), Resize, and NoOp (with **Set Format**). They are
    described below.
 
+.. mermaid::
+   :alt: Deciding the output format of a node. A reader uses the format of its file. A node that changes the format, such as Reformat, or a generator whose Extent chooses another format, uses its parameters. Otherwise, the node uses the format of its first connected input that is not optional; if there is none, the format of its first connected optional input; and if nothing is connected, the project format.
+   :caption: How a node's output format is decided.
+
+   flowchart TD
+       N["A node"] --> R{"A reader?"}
+       R -- yes --> RF["The format of its file"]
+       R -- no --> C{"Its parameters set the format?<br/>Reformat, Crop, Resize, NoOp,<br/>a generator's Extent"}
+       C -- yes --> CF["The format of its parameters"]
+       C -- no --> I{"A connected input<br/>that is not optional?"}
+       I -- yes --> IF["The format of the first one"]
+       I -- no --> O{"A connected<br/>optional input?"}
+       O -- yes --> OF["The format of the first one"]
+       O -- no --> PF["The project format"]
+
 A node's format cannot be animated: it stays the same for every frame. If you
 need a frame that changes size over time, animate a Crop or a Transform
 instead, and keep a fixed format.

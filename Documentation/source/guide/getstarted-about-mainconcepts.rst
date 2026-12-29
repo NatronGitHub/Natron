@@ -92,6 +92,31 @@ Natron project files (``.ntp``, or ``.py`` for a project saved as a Python scrip
 
 To display an image, Natron reads the source files, processes each node in turn, and displays the result.
 
+The work starts from the Viewer and goes up the graph. When the Viewer needs a frame, it asks the node connected to it for the part of the image that it shows.
+That node asks each of its inputs for the part that it needs (a Blur needs a slightly larger part than it outputs), and so on up to the Read nodes and the generators.
+The images then come back down, each node processing the images of its inputs. Here is a frame of the graph shown in *Image Flow* above:
+
+.. mermaid::
+   :alt: The Viewer asks the Merge node for frame 12. The Merge node asks the Blur node and the generator for the parts of frame 12 that it needs. The Blur node asks the Read node for a slightly larger part. The Read node reads it from the file and returns it to the Blur node, which returns the blurred image to the Merge node; the generator returns its texture; the Merge node returns the merged image to the Viewer.
+   :caption: The Viewer pulls a frame through the node graph.
+
+   sequenceDiagram
+       participant V as Viewer
+       participant M as Merge
+       participant B as Blur
+       participant R as Read
+       participant G as Generator
+       V->>M: frame 12, the part shown
+       M->>B: frame 12, the part needed
+       B->>R: frame 12, a slightly larger part
+       R-->>B: image read from the file
+       B-->>M: blurred image
+       M->>G: frame 12, the part needed
+       G-->>M: texture
+       M-->>V: merged image
+
+Only what the Viewer shows is computed, and a node whose image is already in the cache (see :doc:`compositing-projects-caching`) is not computed again.
+
 This has several implications:
 
 - Natron never modifies your source files, unless a Write node overwrites them (never do that).

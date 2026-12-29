@@ -202,6 +202,20 @@ image:
 4. Connect the third Card3D node to the **A2** input, and draw its mask the
    same way. Repeat for each image.
 
+With three images, the node graph is:
+
+.. mermaid::
+   :alt: Three branches, one per image: Read, LensDistortion, Roto and Card3D nodes in a chain. The first Card3D node goes to the B input of a Merge node, the second to A and the third to A2. The camera links between the Card3D nodes, and the clones of the LensDistortion nodes, are not drawn.
+   :caption: The node graph of a three-image panorama (without the camera links and the clones).
+
+   flowchart TD
+       R1["Read1"] --> L1["LensDistortion1"] --> O1["Roto1"] --> C1["Card3D1"]
+       R2["Read2"] --> L2["LensDistortion2"] --> O2["Roto2"] --> C2["Card3D2"]
+       R3["Read3"] --> L3["LensDistortion3"] --> O3["Roto3"] --> C3["Card3D3"]
+       C1 -- B --> M["Merge1"]
+       C2 -- A --> M
+       C3 -- A2 --> M
+
 .. _tutorials-hugin-limits:
 
 Limitations

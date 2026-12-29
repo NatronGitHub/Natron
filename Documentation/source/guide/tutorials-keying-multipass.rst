@@ -32,9 +32,9 @@ in the composite.
    the matte applied to the original plate, over a gray background.
 
 .. Screenshot wanted here (the previous one showed a photo that could not be
-   redistributed): the Natron window with this project, showing the node graph
-   described below, Viewers on the three ChromaKeyer nodes (alpha channel) and
-   on Premult1, and the properties of ChromaKeyer3.
+   redistributed): the Natron window with this project, showing Viewers on
+   the three ChromaKeyer nodes (alpha channel) and on Premult1, and the
+   properties of ChromaKeyer3. The node graph is drawn below.
 
 Setting up the chain
 --------------------
@@ -96,6 +96,16 @@ In the example, Shuffle1 takes the color channels from Read1 (its **B** input)
 and the alpha channel from ChromaKeyer3 (its **A** input), and Premult1
 follows it. Setting the last keyer to **Premultiplied** instead would give a
 premultiplied image directly, but with the colors of the cleaned plate.
+
+.. mermaid::
+   :alt: The chain Read1, DenoiseSharpen1, ChromaKeyer1, ChromaKeyer2, ChromaKeyer3. Shuffle1 takes the colors from Read1 on its B input and the alpha from ChromaKeyer3 on its A input, and Premult1 follows Shuffle1.
+   :caption: The node graph of the example.
+
+   flowchart TD
+       R["Read1"] --> D["DenoiseSharpen1"] --> K1["ChromaKeyer1"] --> K2["ChromaKeyer2"] --> K3["ChromaKeyer3"]
+       R -- "B: colors" --> S["Shuffle1"]
+       K3 -- "A: alpha" --> S
+       S --> P["Premult1"]
 
 Some green spill remains on the hair: see the :doc:`despilling tips
 <tutorials-keying-despill>`.
