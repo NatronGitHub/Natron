@@ -359,6 +359,13 @@ that a viewer displays at a point (the alpha, when it shows the alpha channel).
 For the named controls of the viewer, ``natrontest.py`` has ``find_widget()``, ``click_widget()``,
 ``choose()`` (an item of a menu button), ``menu_items()`` and ``type_in_field()``.
 
+``natroncontrast.py`` measures how readable the GUI is, on its rendered pixels: ``samples()`` grabs the
+widgets under the given windows and gives, for each piece of text, its colour, the colour under it and their
+contrast ratio (WCAG 2.x), ``graphics_samples()`` does the same for the text items of a graphics view (the
+labels of the nodes and links of the node graph), and ``failures()`` keeps the samples below the ratio that
+WCAG asks for (4.5:1 for text, 3:1 for large text), leaving out disabled and read-only controls, which WCAG
+exempts, and texts shorter than three characters.
+
 The NatronGuiTest module
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
