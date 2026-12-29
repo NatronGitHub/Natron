@@ -194,6 +194,9 @@ public:
 
     virtual ~KnobGuiDouble() {}
 
+    // its slots and KnobGuiValue's work before createWidget() (KnobGuiColor's are not checked)
+    virtual bool canCreateWidgetsLater() const OVERRIDE FINAL WARN_UNUSED_RETURN { return true; }
+
 private:
 
 
@@ -227,6 +230,9 @@ public:
                KnobGuiContainerI *container);
 
     virtual ~KnobGuiInt() {}
+
+    // its slots and KnobGuiValue's work before createWidget() (KnobGuiColor's are not checked)
+    virtual bool canCreateWidgetsLater() const OVERRIDE FINAL WARN_UNUSED_RETURN { return true; }
 
 private:
 

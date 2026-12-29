@@ -244,7 +244,9 @@ KnobGui::onRemoveAnimationActionTriggered()
     pushUndoCommand( new RemoveKeysCommand(getGui()->getCurveEditor()->getCurveWidget(),
                                            toRemove) );
     //refresh the gui so it doesn't indicate the parameter is animated anymore
-    updateGUI(dim);
+    if (!_imp->widgetsDeferred) {
+        updateGUI(dim);
+    }
 }
 
 void
@@ -417,7 +419,9 @@ KnobGui::removeKeyFrame(double time,
     if ( !knob->getIsSecret() ) {
         knob->getHolder()->getApp()->removeKeyFrameIndicator(time);
     }
-    updateGUI(dimension);
+    if (!_imp->widgetsDeferred) {
+        updateGUI(dimension);
+    }
 }
 
 void
@@ -465,7 +469,9 @@ KnobGui::removeKeyframes(const std::vector<KeyFrame>& keys,
        }*/
 
     Q_EMIT keyFrameRemoved();
-    updateGUI(dimension);
+    if (!_imp->widgetsDeferred) {
+        updateGUI(dimension);
+    }
 }
 
 QString
@@ -611,7 +617,9 @@ KnobGui::getKnobsCountOnSameLine() const
 void
 KnobGui::hide()
 {
-    if (!_imp->customInteract) {
+    if (_imp->widgetsDeferred) {
+        // only the reserved row (field and labelContainer) exists
+    } else if (!_imp->customInteract) {
         _hide();
     } else {
         _imp->customInteract->hide();
@@ -668,6 +676,10 @@ KnobGui::show(int /*index*/)
 {
     if ( !getGui() ) {
         return;
+    }
+    if (_imp->widgetsDeferred && !_imp->guiRemoved) {
+        // the first time the param is shown (by setSecret(), or by its group when it opens)
+        _imp->container->createDeferredKnobWidgets( shared_from_this() );
     }
     if (!_imp->customInteract) {
         _show();
@@ -747,7 +759,7 @@ KnobGui::setEnabledSlot()
     if ( !getGui() ) {
         return;
     }
-    if (!_imp->customInteract) {
+    if (!_imp->customInteract && !_imp->widgetsDeferred) {
         setEnabled();
     }
     KnobIPtr knob = getKnob();
@@ -770,6 +782,12 @@ QWidget*
 KnobGui::getFieldContainer() const
 {
     return _imp->field;
+}
+
+QWidget*
+KnobGui::getLabelContainer() const
+{
+    return _imp->labelContainer;
 }
 
 NATRON_NAMESPACE_EXIT
