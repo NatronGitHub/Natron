@@ -185,18 +185,6 @@ AnimatingTextEdit::keyReleaseEvent(QKeyEvent* e)
 }
 
 void
-AnimatingTextEdit::paintEvent(QPaintEvent* e)
-{
-    QPalette p = this->palette();
-    QColor c(200, 200, 200, 255);
-
-    p.setColor( QPalette::Highlight, c );
-    //p.setColor( QPalette::HighlightedText, c );
-    this->setPalette( p );
-    QTextEdit::paintEvent(e);
-}
-
-void
 AnimatingTextEdit::mousePressEvent(QMouseEvent* e)
 {
     if ( !_dnd->mousePress(e) ) {

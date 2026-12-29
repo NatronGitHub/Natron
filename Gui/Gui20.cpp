@@ -29,6 +29,7 @@
 #include <sstream> // stringstream
 #include <algorithm> // min, max, find
 #include <cstdlib> // atoi
+#include <initializer_list>
 #include <map>
 #include <vector>
 #include <iostream>
@@ -313,6 +314,21 @@ lightThemeImages(const QString& styleSheet)
     return result;
 }
 
+// color, darkened (lightened on dark backgrounds) as needed for the contrast of text (4.5:1, WCAG 2) with each of the
+// backgrounds, which are all light or all dark
+QColor
+readableText(const QColor& color,
+             std::initializer_list<QColor> backgrounds)
+{
+    QColor result = color;
+
+    for (const QColor& background : backgrounds) {
+        result = ThemeColors::readableOn(result, background, 4.5);
+    }
+
+    return result;
+}
+
 NATRON_NAMESPACE_ANONYMOUS_EXIT
 
 void
@@ -381,27 +397,59 @@ Gui::loadStyleSheet()
         altCol = to_qcolor(r, g, b);
     }
 
-    // First, set the global palette colors
-    // Note: the following colors may be wrong, please test and fix these on Linux with an empty mainstyle.css
+    // First, the application palette, with the colours of the stylesheet: what draws from the palette and not from
+    // the stylesheet (the widgets and delegates that no rule styles, the links of rich text, the panels and
+    // stylesheets of Python scripts, the colour triangle) then follows the theme too
     QPalette p = qApp->palette();
+    const QColor extremeBg = light ? Qt::white : Qt::black;
+    const QColor extremeTxt = light ? Qt::black : Qt::white;
+    const QColor disabledTxt = ThemeColors::disabledTextColor(light);
+    const QColor linkCol = readableText(selCol, {baseCol, sunkCol, raisedCol});
 
-    p.setBrush( QPalette::Window, sunkCol );
-    p.setBrush( QPalette::WindowText, txtCol );
-    p.setBrush( QPalette::Base, baseCol );
-    //p.setBrush( QPalette::ToolTipBase, baseCol );
-    //p.setBrush( QPalette::ToolTipText, txtCol );
-    p.setBrush( QPalette::Text, txtCol );
-    p.setBrush( QPalette::Button, baseCol );
-    p.setBrush( QPalette::ButtonText, txtCol );
-    p.setBrush( QPalette::Light, raisedCol );
-    p.setBrush( QPalette::Dark, sunkCol );
-    p.setBrush( QPalette::Mid, baseCol );
-    //p.setBrush( QPalette::Shadow, sunkCol );
-    p.setBrush( QPalette::BrightText, txtCol );
-    p.setBrush( QPalette::Link, selCol ); // can only be set via palette
-    p.setBrush( QPalette::LinkVisited, selCol ); // can only be set via palette
+    for (int g = 0; g < 2; ++g) {
+        // the Active and Inactive groups: an inactive window looks as an active one, as with the stylesheet
+        const QPalette::ColorGroup group = (g == 0) ? QPalette::Active : QPalette::Inactive;
+        p.setBrush( group, QPalette::Window, baseCol ); // the background of every QWidget in the stylesheet
+        p.setBrush( group, QPalette::WindowText, txtCol );
+        p.setBrush( group, QPalette::Base, baseCol );
+        p.setBrush( group, QPalette::AlternateBase, baseCol );
+        p.setBrush( group, QPalette::Text, txtCol );
+        p.setBrush( group, QPalette::Button, baseCol );
+        p.setBrush( group, QPalette::ButtonText, txtCol );
+        p.setBrush( group, QPalette::Light, raisedCol );
+        p.setBrush( group, QPalette::Midlight, raisedCol );
+        p.setBrush( group, QPalette::Mid, baseCol );
+        p.setBrush( group, QPalette::Dark, sunkCol );
+        p.setBrush( group, QPalette::Shadow, Qt::black );
+        p.setBrush( group, QPalette::BrightText, extremeTxt );
+        p.setBrush( group, QPalette::Highlight, selCol );
+        p.setBrush( group, QPalette::HighlightedText, disCol ); // %8, the text of a selection
+        p.setBrush( group, QPalette::ToolTipBase, extremeBg );
+        p.setBrush( group, QPalette::ToolTipText, txtCol );
+        // the links of rich text (can only be set via palette): the selection colour, readable as text
+        p.setBrush( group, QPalette::Link, linkCol );
+        p.setBrush( group, QPalette::LinkVisited, linkCol );
+#if QT_VERSION >= QT_VERSION_CHECK(5, 12, 0)
+        p.setBrush( group, QPalette::PlaceholderText, altCol );
+#endif
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+        // the platform themes of macOS and Windows set the system accent colour there: the selection colour, as Qt 5,
+        // which has no such role, draws the accents with Highlight
+        p.setBrush( group, QPalette::Accent, selCol );
+#endif
+    }
+    // the Disabled group: the same backgrounds, the disabled text of the stylesheet
+    for (int r = 0; r < QPalette::NColorRoles; ++r) {
+        const QPalette::ColorRole role = static_cast<QPalette::ColorRole>(r);
+        p.setBrush( QPalette::Disabled, role, p.brush(QPalette::Active, role) );
+    }
+    p.setBrush( QPalette::Disabled, QPalette::WindowText, disabledTxt );
+    p.setBrush( QPalette::Disabled, QPalette::Text, disabledTxt );
+    p.setBrush( QPalette::Disabled, QPalette::ButtonText, disabledTxt );
+    p.setBrush( QPalette::Disabled, QPalette::HighlightedText, disabledTxt );
     // Qt restyles every widget of the application even when the palette or the stylesheet is the same
-    if ( p != qApp->palette() ) {
+    const bool paletteChanged = ( p != qApp->palette() );
+    if (paletteChanged) {
 #ifdef DEBUG
         boost_adaptbx::floating_point::exception_trapping trap(0);
 #endif
