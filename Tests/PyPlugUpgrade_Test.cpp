@@ -471,3 +471,66 @@ TEST(PyPlugUpgrade, OldVersionThatFails)
     project->resetProject();
     EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\nsys.modules.pop('PyPlugUpgrade_v2Ext', None)\n", &err, 0) ) << err;
 }
+
+// The undo of the upgrade of a PyPlug node (NodeUpgradeUndo, the GUI's command, #2994): the old node comes back with
+// the nodes that version 1 made inside it, its values and its connections, and the expression of another node reads
+// it again; a redo puts the node of version 2 back
+TEST(PyPlugUpgrade, UndoPutsTheOldVersionBack)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    NatronTest::ScopedPyPlugTestEnv env( tmpDir.path() );
+    ASSERT_TRUE( env.isValid() );
+    const NatronTest::ProjectResetScope reset; // destroyed before env
+    ASSERT_TRUE( installVersions(tmpDir.path() + QLatin1Char('/'), env) );
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr src = createNamed(PLUGINID_NATRON_DOT, -1, "src");
+    const NodePtr old = createNamed(kPluginID, 1, "old");
+    const NodePtr down = createNamed(PLUGINID_NATRON_DOT, -1, "down");
+    const NodePtr reader = createNamed(kPluginID, 2, "reader");
+    ASSERT_TRUE(src && old && down && reader);
+    ASSERT_TRUE( old->connectInput(src, 0) );
+    ASSERT_TRUE( down->connectInput(old, 0) );
+    const KnobDoublePtr amount = std::dynamic_pointer_cast<KnobDouble>( old->getKnobByName("amount") );
+    ASSERT_TRUE(amount);
+    amount->setValue(3.5);
+    const KnobDoublePtr readerAmount = std::dynamic_pointer_cast<KnobDouble>( reader->getKnobByName("amount") );
+    ASSERT_TRUE(readerAmount);
+    readerAmount->setExpression(0, "old.amount.get() * 2", false, true);
+    EXPECT_TRUE( isNodeUpgradable(old) );
+
+    NodeUpgradeUndo undo;
+    const NodeUpgradeResult report = upgradeNodeToLatestMajor(old, &undo);
+    ASSERT_TRUE(report.upgraded) << describeNodeUpgrade(report).toStdString();
+    const NodePtr upgraded = report.node.lock();
+    ASSERT_TRUE( upgraded && (upgraded != old) );
+    EXPECT_EQ( upgraded, project->getNodeByName("old") );
+    EXPECT_TRUE( upgraded->isEffectGroup()->getNodeByName("madeByV2") );
+
+    undo.undo();
+    EXPECT_EQ( old, project->getNodeByName("old") );
+    EXPECT_EQ( 1, old->getMajorVersion() );
+    EXPECT_FALSE( upgraded->isActivated() );
+    // the nodes that version 1 made, back with it
+    const NodePtr madeByV1 = old->isEffectGroup()->getNodeByName("madeByV1");
+    ASSERT_TRUE(madeByV1);
+    EXPECT_TRUE( madeByV1->isActivated() );
+    EXPECT_EQ( src, old->getInput(0) );
+    EXPECT_EQ( old, down->getRealInput(0) );
+    EXPECT_DOUBLE_EQ( 3.5, amount->getValue() );
+    std::string error;
+    EXPECT_TRUE( readerAmount->isExpressionValid(0, &error) ) << error;
+    amount->setValue(4.);
+    EXPECT_DOUBLE_EQ( 8., readerAmount->getValue() );
+
+    undo.redo();
+    EXPECT_EQ( upgraded, project->getNodeByName("old") );
+    EXPECT_FALSE( old->isActivated() );
+    EXPECT_FALSE( madeByV1->isActivated() );
+    EXPECT_EQ( src, upgraded->getInput(0) );
+    EXPECT_EQ( upgraded, down->getRealInput(0) );
+    EXPECT_TRUE( readerAmount->isExpressionValid(0, &error) ) << error;
+    std::dynamic_pointer_cast<KnobDouble>( upgraded->getKnobByName("amount") )->setValue(5.);
+    EXPECT_DOUBLE_EQ( 10., readerAmount->getValue() );
+}

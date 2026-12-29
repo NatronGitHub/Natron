@@ -28,6 +28,7 @@
 #include "Global/Macros.h"
 
 #include <list>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -48,8 +49,9 @@
 // expressions of other nodes that read the old node's parameters read the new node's. The old node is then destroyed.
 // The new node and the nodes downstream of it are connected as a paste connects them: their plug-ins are told of
 // their inputs once the upgrade is done, as after a project load, so that a plug-in that sets parameters from an
-// input that the user connects doesn't replace the values carried over (upgradeAsNodeTree()). Nothing is recorded
-// for undo, and a node is not upgraded while an undo group is open.
+// input that the user connects doesn't replace the values carried over (upgradeAsNodeTree()). An upgrade can be undone
+// only with a NodeUpgradeUndo, which keeps the old node (the GUI's command, #2994); a node is not upgraded while an
+// undo group is open.
 // A PyPlug node (#2994) is made by the installed script of the new version, with the nodes inside it of that version,
 // and gets the values, expressions and links of the user parameters of the old one; the new version's
 // upgradeInstance(app, group, fromVersion, old), if its module defines it, then reads the old node to set the new
@@ -98,6 +100,37 @@ struct NodeUpgradeResult
 };
 
 /**
+ * @brief The undo and the redo of upgrades (upgradeNodeToLatestMajor() and upgradeNodesToLatestMajors(), given it):
+ * the old node of each upgrade is kept out of the graph, as a deleted node is kept for its undo, instead of being
+ * destroyed. undo() puts the old nodes back in the place of the new ones (the outputs, and the links and expressions
+ * of the other nodes, that the upgrade gave the new node), which leave the graph; redo() puts the new ones back. Each
+ * node keeps its parameters and inputs as they were when it left the graph, and both nodes of an upgrade have the same
+ * name. The nodes out of the graph are destroyed with it. On the main thread, after the upgrades.
+ **/
+class NodeUpgradeUndo
+{
+public:
+    NodeUpgradeUndo();
+    ~NodeUpgradeUndo();
+    NodeUpgradeUndo(const NodeUpgradeUndo&) = delete;
+    NodeUpgradeUndo& operator=(const NodeUpgradeUndo&) = delete;
+
+    // no node was upgraded
+    bool empty() const;
+    // undo() was called last
+    bool isUndone() const;
+    void undo();
+    void redo();
+
+private:
+    friend NodeUpgradeResult upgradeNodeToLatestMajor(const NodePtr& node, NodeUpgradeUndo* undo);
+    friend std::list<NodeUpgradeResult> upgradeNodesToLatestMajors(const NodeCollectionPtr& group, NodeUpgradeUndo* undo);
+
+    struct Implementation;
+    std::unique_ptr<Implementation> _imp;
+};
+
+/**
  * @brief Upgrades node to the latest major version of its plug-in (see the top of this file), on the main thread.
  * Nothing changes if node already has the latest major, or if it can't be upgraded: a node inside a PyPlug or inside
  * a node whose graph the user doesn't edit (they belong to it), a Read (Write) node, whose decoder (encoder) the
@@ -105,7 +138,7 @@ struct NodeUpgradeResult
  * latest major isn't installed or can't be created here (Plugin::isOffered()), or any node while an undo group is
  * open. The report says which.
  **/
-NodeUpgradeResult upgradeNodeToLatestMajor(const NodePtr& node);
+NodeUpgradeResult upgradeNodeToLatestMajor(const NodePtr& node, NodeUpgradeUndo* undo = nullptr);
 
 /**
  * @brief Upgrades the nodes of group, and of the Groups in it, whose plug-in has a later major installed, in the order
@@ -113,7 +146,18 @@ NodeUpgradeResult upgradeNodeToLatestMajor(const NodePtr& node);
  * a later version are reported as not upgraded, and the nodes inside a PyPlug are not listed. One report per such
  * node; empty if there are none.
  **/
-std::list<NodeUpgradeResult> upgradeNodesToLatestMajors(const NodeCollectionPtr& group);
+std::list<NodeUpgradeResult> upgradeNodesToLatestMajors(const NodeCollectionPtr& group, NodeUpgradeUndo* undo = nullptr);
+
+/**
+ * @brief Whether upgradeNodeToLatestMajor() would upgrade node, as far as it is known before the new version is
+ * created: a later major is installed, can be created here, and none of the reasons not to upgrade node applies.
+ **/
+bool isNodeUpgradable(const NodePtr& node);
+
+/**
+ * @brief Whether upgradeNodesToLatestMajors() would upgrade a node of group (isNodeUpgradable()).
+ **/
+bool hasUpgradableNodes(const NodeCollectionPtr& group);
 
 /**
  * @brief The report for the user, one line, then one indented line per list of the report that isn't empty.
