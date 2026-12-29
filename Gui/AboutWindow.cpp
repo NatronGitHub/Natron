@@ -34,7 +34,10 @@
 
 CLANG_DIAG_OFF(deprecated)
 #include <QSplitter>
+#include <QTextBlock>
 #include <QTextBrowser>
+#include <QTextCursor>
+#include <QTextDocument>
 #include <QHBoxLayout>
 #include <QVBoxLayout>
 #include <QTabWidget>
@@ -600,6 +603,48 @@ AboutWindow::versionInfo() const
 
     return info;
 } // AboutWindow::versionInfo
+
+void
+AboutWindow::changeEvent(QEvent* e)
+{
+    if (e->type() == QEvent::PaletteChange) {
+        refreshLinkColors();
+    }
+    QDialog::changeEvent(e);
+}
+
+void
+AboutWindow::refreshLinkColors()
+{
+    // a rich text (setText(), setMarkdown()) gives its links the link colour of the palette when it is set, and keeps
+    // it: the pages, set once when the window is made, kept the link colour of the theme of that time
+    // the window's link colour: the browsers set none of their own, and during the window's PaletteChange their
+    // palettes may not have changed yet
+    const QColor link = palette().color(QPalette::Link);
+    const QList<QTextBrowser*> browsers = findChildren<QTextBrowser*>();
+
+    for (QTextBrowser * browser : browsers) {
+        QTextDocument* document = browser->document();
+        QTextCursor cursor(document);
+        cursor.beginEditBlock();
+        for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
+            for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
+                const QTextFragment fragment = it.fragment();
+                if ( !fragment.isValid() || !fragment.charFormat().isAnchor() ||
+                     ( fragment.charFormat().foreground().color() == link ) ) {
+                    continue;
+                }
+                cursor.setPosition( fragment.position() );
+                cursor.setPosition(fragment.position() + fragment.length(), QTextCursor::KeepAnchor);
+                QTextCharFormat format;
+                format.setForeground(link);
+                cursor.mergeCharFormat(format);
+            }
+        }
+        cursor.endEditBlock();
+        document->setModified(false);
+    }
+}
 
 void
 AboutWindow::onCopyVersionInfoClicked()
