@@ -82,7 +82,7 @@ NATRON_VALGRIND_ENV=(QT_ENABLE_REGEXP_JIT=0)
 # valgrind_status STATUS: prints why a NATRON_VALGRIND run failed, returns STATUS
 valgrind_status() {
     if [ "$1" = 99 ]; then
-        echo "*** valgrind found memory errors (each one is printed above with its suppression): fix them, or add the exact suppression of a false positive to tools/jenkins/include/natron/valgrind.supp"
+        echo "*** valgrind found memory errors (each one is printed above with its suppression): fix them, or add an exact suppression to tools/jenkins/include/natron/valgrind.supp, only for an error that its header allows"
     fi
     return "$1"
 }
