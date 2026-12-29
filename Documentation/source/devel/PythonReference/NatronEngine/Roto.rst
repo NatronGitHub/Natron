@@ -183,7 +183,8 @@ Creates a new layer, and selects it: the next shapes and strokes are created at 
 
 Creates a new rectangle. This is a convenience function that uses :func:`createBezier(x,y,time)<NatronEngine.Roto.createBezier>`
 to create a new :doc:`BezierCurve` and then adds 3 other control points to the Bezier so that it forms a
-rectangle of the given *size* on each of its sides. A new keyframe will be set at the given *time*.
+square of the given *size* on each of its sides, whose top-left corner is (*x*, *y*): it spans *x* to
+*x* + *size* and *y* - *size* to *y*. A new keyframe will be set at the given *time*.
 
 
 
