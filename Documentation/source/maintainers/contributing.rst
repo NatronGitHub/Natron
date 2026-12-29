@@ -262,7 +262,9 @@ The functional tests of the main panels:
   Editor, also when selected, new backdrops; and, in both themes, the selected, highlighted and rendering links;
   the Start from Dark and Start from Light buttons),
   ``test_theme_contrast.py`` (in both themes, the contrast of the text of the main window, its menus, panels and
-  dialogs with its background, measured on the rendered pixels with ``natroncontrast.py``, after a theme change too);
+  dialogs with its background, measured on the rendered pixels with ``natroncontrast.py``, after a theme change too),
+  ``test_about_window_theme.py`` (the text and links of every page of the About window, opened after a theme change
+  or shown during one);
 - Viewer, Roto/RotoPaint and Tracker: the tests listed in `Coverage: Viewer, Roto/RotoPaint and Tracker`_ below.
   They use the helpers of ``natrontest.py`` for the named controls of the viewer: ``find_widget()``,
   ``click_widget()``, ``choose()`` (an item of a menu button), ``menu_items()`` and ``type_in_field()``.
