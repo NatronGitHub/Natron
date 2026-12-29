@@ -18,7 +18,8 @@
 #   selected keyframe in the Curve Editor are not white on its light background (they were); the text of a table (the
 #   paths of a multi-path parameter) has a contrast of at least 4.5:1 with it (it was light grey); a parametric curve
 #   without a UI colour has a contrast of at least 3:1 with its view (it was white), also when it is selected (it was
-#   light yellow).
+#   light yellow); new backdrops are a light grey in the Light theme, on which the links show (they were the dark grey
+#   of the Dark theme).
 import collections
 import os
 import shutil
@@ -413,6 +414,40 @@ check(curves.getNControlPoints(0) == 3, "the double click on the curve gave %d c
 drawn = curve_color(curve_view_image(), (down, up))
 check(contrast(drawn, view_background) >= 3.0, "in the Light theme, a selected parametric curve (%s) has a contrast of "
       "%.2f with its view (%s)" % (drawn.name(), contrast(drawn, view_background), view_background.name()))
+
+# new backdrops: a light grey in the Light theme, on its 0.85 node graph, so that the links show on them (black by
+# default, 11:1; the selected ones 3.7:1); the Dark theme keeps its 0.45 grey
+def new_backdrop_color():
+    """The colour of a new backdrop, which is then deleted."""
+    backdrop = app.createNode("fr.inria.built-in.BackDrop")
+    check(backdrop is not None, "createNode(BackDrop) failed")
+    color = QtGui.QColor.fromRgbF(*backdrop.getColor())
+    backdrop.destroy()
+    wait_idle()
+    return color
+
+
+def check_grey(color, value, what):
+    check(all(abs(c - value) < 0.01 for c in (color.redF(), color.greenF(), color.blueF())),
+          "%s is %s, not a %g grey" % (what, color.name(), value))
+
+
+theme.setValue(DARK)
+wait_idle()
+dark_backdrop = new_backdrop_color()
+check_grey(dark_backdrop, 0.45, "a new backdrop in the Dark theme")
+theme.setValue(LIGHT)
+wait_idle()
+light_backdrop = new_backdrop_color()
+check_grey(light_backdrop, 0.75, "a new backdrop in the Light theme")
+show_tab("nodeGraph")
+app.clearSelection()
+app.selectNode(b, False)
+wait_idle()
+selected, unselected, background = selection_colors()
+for what, color, minimum in (("a link", unselected, 4.5), ("a selected link", selected, 3.0)):
+    check(contrast(color, light_backdrop) >= minimum, "in the Light theme, %s (%s) has a contrast of %.2f with a new "
+          "backdrop (%s)" % (what, color.name(), contrast(color, light_backdrop), light_backdrop.name()))
 
 # a light selection colour in a custom theme (the Light theme's colours otherwise): the selected link still reaches 3:1
 custom_colors = {name: settings.getParam(name) for name in ("text", "base", "selection")}
