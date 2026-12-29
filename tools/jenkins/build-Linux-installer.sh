@@ -778,12 +778,11 @@ rm -rf "$HOME/.cache/INRIA/Natron"* &> /dev/null || true
 # be put in the archive with the tree (#1923). run_with_backtrace (common.sh): a hung test prints the
 # backtraces of all threads (#2137).
 if command -v valgrind > /dev/null 2>&1 && [ "${ARCH:-$(uname -m)}" != aarch64 ]; then
-    # without the tests that are too slow under valgrind (NATRON_VALGRIND_GTEST_FILTER, common.sh);
-    # within NATRON_VALGRIND_TIME_LIMIT (common.sh, with the measured times)
-    # NATRON_VALGRIND (common.sh): fails on any error outside the suppressions
-    status=0
-    run_with_backtrace "$NATRON_VALGRIND_TIME_LIMIT" env "${NATRON_VALGRIND_ENV[@]}" PYTHONDONTWRITEBYTECODE=1 GTEST_FILTER="$NATRON_VALGRIND_GTEST_FILTER" QT_QPA_PLATFORM=offscreen "${NATRON_VALGRIND[@]}" "${TMP_PORTABLE_DIR}/bin/Tests" || status=$?
-    valgrind_status "$status"
+    # valgrind_tests (common.sh): without the tests that are too slow under valgrind
+    # (NATRON_VALGRIND_GTEST_FILTER), in NATRON_VALGRIND_SHARDS processes run one after the other,
+    # each within NATRON_VALGRIND_TIME_LIMIT (with the measured times and memory); NATRON_VALGRIND
+    # fails on any error outside the suppressions
+    valgrind_tests "${TMP_PORTABLE_DIR}/bin/Tests"
 else
     # without valgrind
     echo "Warning: valgrind not found, or aarch64: running the bundled unit tests without it"
