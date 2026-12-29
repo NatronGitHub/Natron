@@ -22,6 +22,13 @@ WIP=$SDK_IMAGE-wip
 tart_lock
 trap 'ssh $(tart_sshopts "$WIP") -O exit admin@dummy 2>/dev/null || true; tart_unlock' EXIT
 
+# poppler without libMacportsLegacySupport and MacPorts' libc++, as on GitHub (provision.sh turns
+# them off only on a runner newer than the target): "portfile" after each vm_sync edits the VM's
+# copy of its Portfile, "check" after provisioning checks it; see poppler-no-legacysupport.sh
+poppler_no_legacysupport() { # vm portfile|check
+    vm_ssh "$1" "bash Documents/third_party/Natron/tools/tart/poppler-no-legacysupport.sh $2"
+}
+
 finish() { # replace $SDK_IMAGE with $WIP, keep the old one as -prev
     # the sources of the SDK (every active port, source-archive.sh collect -S), listed where it was
     # provisioned and kept in the image, in ~admin/natron-sdk-sources: stage them before
@@ -55,7 +62,9 @@ create)
     vm_configure "$WIP"
     vm_start "$WIP"
     vm_sync "$WIP"
+    poppler_no_legacysupport "$WIP" portfile
     vm_provision "$WIP" REDO="${REDO:-}"   # all SDK steps; finished steps are skipped unless in $REDO
+    poppler_no_legacysupport "$WIP" check
     finish
     ;;
 update)
@@ -65,10 +74,12 @@ update)
     vm_configure "$WIP"
     vm_start "$WIP"
     vm_sync "$WIP"
+    poppler_no_legacysupport "$WIP" portfile
     shift
     vm_provision "$WIP" -- update
     vm_provision "$WIP" REDO="$*"  # runs SDK steps not yet in the image (new steps) and the given STEPs;
                                    # a port added to an existing step needs that step named here
+    poppler_no_legacysupport "$WIP" check
     finish
     ;;
 push)
