@@ -306,8 +306,10 @@ try:
                           "the report doesn't list %s once without a configuration (%s): %r" % (node, what, reports[0]))
             group = loaded.getNode(group_name)
             check(group is not None, "no %s node" % group_name)
+            # a file that exists is canonical in the report (macOS: /private/var/folders for /var/folders, where
+            # tempfile makes tmpdir), a missing one as the node has it
             for name, prefix, config_file in (("NoConfig", "NoConfig in %s (" % group.getLabel(), no_config_file),
-                                              ("BadConfig", "BadConfig (", bad_config_file)):
+                                              ("BadConfig", "BadConfig (", canonical(bad_config_file))):
                 no_config_lines = lines_of(lines, name)
                 # one line, with each color space of the node
                 check(len(no_config_lines) == 1 and no_config_lines[0].startswith(prefix) and
