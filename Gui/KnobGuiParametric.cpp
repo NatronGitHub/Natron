@@ -50,6 +50,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
+#include "Engine/AppInstance.h"
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Lut.h"
@@ -143,6 +144,13 @@ KnobGuiParametric::createWidget(QHBoxLayout* layout)
     _curveWidget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     if (interact) {
         _curveWidget->setCustomInteract(interact);
+        // the background interact is drawn at the current frame (kOfxPropTime, CurveWidget::paintGL()): drawn again
+        // when it changes. (The curve widget has no timeline: it would draw the timeline markers.)
+        KnobHolder* holder = knob->getHolder();
+        AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
+        if (app) {
+            QObject::connect( app->getTimeLine().get(), SIGNAL(frameChanged(SequenceTime,int)), _curveWidget, SLOT(update()) );
+        }
     }
     if ( hasToolTip() ) {
         _curveWidget->setToolTip( toolTip() );

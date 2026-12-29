@@ -47,6 +47,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Engine/Image.h"
 #include "Engine/RotoContext.h"
 #include "Engine/Settings.h"
+#include "Engine/TimeLine.h"
 #include "Engine/KnobTypes.h"
 
 #include "Gui/ActionShortcuts.h"
@@ -763,7 +764,10 @@ CurveWidget::paintGL()
             customInteract->setCallingViewport(this);
             // no input event: the current state of the keyboard (kOfxInteractPropKeyModifiers, #1283)
             customInteract->setKeyModifiers( QtEnumConvert::currentKeyboardModifiers() );
-            customInteract->drawAction(0, scale, 0, customInteract->hasColorPicker() ? &customInteract->getLastColorPickerColor() : 0);
+            // kOfxPropTime, "the effect time at which changed occurred" (ofxInteract.h): the current frame, as for the
+            // other parameter interacts (CustomParamInteract::paintGL())
+            const double time = _imp->_gui ? _imp->_gui->getApp()->getTimeLine()->currentFrame() : 0.;
+            customInteract->drawAction(time, scale, /*view=*/ 0, customInteract->hasColorPicker() ? &customInteract->getLastColorPickerColor() : /*colourPicker=*/ 0);
             glCheckErrorIgnoreOSXBug();
         }
 

@@ -176,6 +176,11 @@ CustomParamInteract::CustomParamInteract(const KnobGuiPtr& knob,
     // should be issued a gain focus action before any key or pen actions are issued", ofxInteracts.rst).
     // QOpenGLWidget defaults to Qt::NoFocus, so these actions were never sent.
     setFocusPolicy(Qt::StrongFocus);
+    // drawn at the current frame (kOfxPropTime, see paintGL()): drawn again when it changes
+    TimeLinePtr timeline = _imp->getTimeLineIfAny();
+    if (timeline) {
+        QObject::connect( timeline.get(), SIGNAL(frameChanged(SequenceTime,int)), this, SLOT(update()) );
+    }
 }
 
 CustomParamInteract::~CustomParamInteract()
