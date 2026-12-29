@@ -278,7 +278,9 @@ ComboBox::paintEvent(QPaintEvent* /*e*/)
 
         QColor fillColor;
         if (_clicked || _dirty) {
-            fillColor = Qt::black;
+            // as the fields of a multiple selection in the stylesheet (@extremeBackground@): black, white in a light
+            // theme, whose text is dark
+            fillColor = appPTR->getCurrentSettings()->isLightAppearance() ? Qt::white : Qt::black;
         } else {
             double r, g, b;
             switch (_animation) {
