@@ -52,6 +52,10 @@ double contrastRatio(const QColor& a, const QColor& b);
 /// background) in steps of a tenth until it reaches minContrast, black (white) at most.
 QColor readableOn(const QColor& color, const QColor& background, double minContrast);
 
+/// Black or white, whichever has the more contrast with background: the text drawn on a colour that the theme or
+/// the user chose (a node's colour, the interpolated and keyframe colours of the parameters).
+QColor blackOrWhiteOn(const QColor& background);
+
 /// The first of candidates that has a contrast of at least minContrast with background and differs from avoid (by a
 /// distance of at least 0.4 between their RGB values, from 0 to 1 each), or, if none does, the one of black and white
 /// that has the most contrast with background.
