@@ -15,6 +15,7 @@
 # - The status of a finished render in the Progress panel.
 # - The names of the nodes on their colours, and a colour chosen in a node's label kept.
 # - The rows of the Dope Sheet on the colours of their nodes.
+# - The actions of the Shortcut Editor of the Preferences.
 import os
 import tempfile
 
@@ -346,6 +347,16 @@ for name, value in THEMES:
     expect_readable(rows, "%s, the selected rows of the Dope Sheet" % name)
     hierarchy[0].clearSelection()
     grp.setColor(*color[:3])
+    wait_idle()
+
+
+# the actions of the Shortcut Editor of the Preferences
+for name, value in THEMES:
+    set_theme(value)
+    pref = open_preferences()
+    show_preferences_page("Shortcut Editor")
+    expect_readable([s for s in nc.samples([pref]) if "QTreeWidget" in s.where], "%s, the Shortcut Editor" % name)
+    preferences_button("Discard").click()
     wait_idle()
 
 set_theme(DARK)
