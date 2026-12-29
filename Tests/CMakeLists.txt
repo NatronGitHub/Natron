@@ -191,6 +191,7 @@ set(Tests_SOURCES
     ProjectObsoleteParams_Test.cpp
     ProjectOcioConfig_Test.cpp
     ProjectPythonRoundTrip_Test.cpp
+    ProjectSaveReproducible_Test.cpp
     PythonExpressionScope_Test.cpp
     QtLocks_Test.cpp
     ReadNodeDecoderCreation_Test.cpp

@@ -94,6 +94,7 @@ public:
         , _nbKnobs(0)
         , _knobsValues()
         , _knobsAge(0)
+        , _knobsAgeIsUniqueToSession(false)
         , _nodeLabel()
         , _nodeScriptName()
         , _cacheID()
@@ -156,6 +157,12 @@ public:
     // The values, the user pages and the child nodes become copies (KnobSerialization::clone()), which can be changed
     // without changing the serialization this one was copied from (see PlaceholderNode::refreshLinksAndExpressions())
     void copyKnobSerializations();
+
+    // While SOURCE_DATE_EPOCH is set (Project::getSourceDateEpoch()), the knobs age that a project file saves for a
+    // node that changed in this session, whose age is random (#1124): a digest of what the file saves of the node, its
+    // child nodes first, which have theirs, so that the same project saved twice, in two sessions, gives the same file
+    // (#3111). A node that the project loaded and that didn't change keeps the saved age.
+    void setKnobsAgesFromContents();
 
     // Whether a value of the knob was saved. A knob that has no modifications is not saved, nor
     // knobs that did not exist in the Natron version that saved the project.
@@ -345,6 +352,7 @@ private:
     int _nbKnobs;
     KnobValues _knobsValues;
     U64 _knobsAge;
+    bool _knobsAgeIsUniqueToSession; // the age was drawn in this session (Node::getKnobsAge()); not saved
     std::string _nodeLabel, _nodeScriptName, _cacheID;
     std::string _pluginID;
     int _pluginMajorVersion;

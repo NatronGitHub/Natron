@@ -127,6 +127,8 @@ Natron Environment Variables
 
 ``NATRON_GPU_RENDER_LOG`` and ``NATRON_OPENGL_RENDER_LOG``: set to ``1``, Natron prints a line for each GPU render action, of every GPU API with the first, of OpenGL only with the second, e.g. to check that NatronRenderer rendered a project on the GPU.
 
+``SOURCE_DATE_EPOCH``: a time, in seconds since 1970-01-01 00:00:00 UTC, as the `reproducible builds`_ define it. While it is set, a project that a script makes and saves gives the same project file in every session where the script makes the same project, e.g. to compare it with the one that an earlier run made: Natron saves that time, in UTC, as the date of the save (**Last Saved On** in the Info tab of the project settings), gives that time and the same cache ID to the projects it creates, and saves for each node a key of its cached images that depends only on what the file saves of the node, instead of one that is drawn at random in each session. A project saved while it is set, and reopened, doesn't reuse the images that were cached before it was saved.
+
 ``FONTCONFIG_PATH``: This variable may be used to override the default fontconfig_ configuration directory, which configures fonts used by :doc:`Text <plugins/net.fxarena.openfx.Text>` plug-ins.
 
 ``NATRON_DISK_CACHE_PATH``: The location where the Natron tile/image cache is stored. This overrides the "Disk cache path" preference, and the ``--cache-dir`` command-line option overrides it. On Linux, the default location is ``$XDG_CACHE_HOME/INRIA/Natron`` if the environment variable ``XDG_CACHE_HOME`` is set, else ``$HOME/.cache/INRIA/Natron``. On macOS, the default location is ``$HOME/Library/Caches/INRIA/Natron``. On Windows, the default location is ``C:\Documents and Settings\%USERNAME%\Local Settings\Application Data\cache\INRIA\Natron``.
@@ -138,3 +140,5 @@ Natron Environment Variables
 .. _pip: https://pypi.org/project/pip/
 
 .. _OpenColorIO: https://opencolorio.org/
+
+.. _reproducible builds: https://reproducible-builds.org/specs/source-date-epoch/

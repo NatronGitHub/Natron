@@ -376,6 +376,14 @@ ProjectSerialization::initialize(const Project* project,
         setFilePathsToSave( _nodes.getNodesSerialization(), [&folders](const std::string & value) {
             return filePathToSave(folders, value);
         } );
+        // and, while SOURCE_DATE_EPOCH is set, the knobs ages of what the file saves, the file paths as saved, which
+        // don't depend on the folder of the project (NodeSerialization::setKnobsAgesFromContents())
+        qint64 sourceDateEpoch;
+        if ( Project::getSourceDateEpoch(&sourceDateEpoch) ) {
+            for (const NodeSerializationPtr& node : _nodes.getNodesSerialization()) {
+                node->setKnobsAgesFromContents();
+            }
+        }
     }
 
     project->getAdditionalFormats(&_additionalFormats);

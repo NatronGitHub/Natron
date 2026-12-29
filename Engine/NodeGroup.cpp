@@ -4625,13 +4625,22 @@ exportCacheKeys(int indentLevel,
 {
     NodesList nodes;
     project->getNodes_recursive(nodes, true);
+    // while SOURCE_DATE_EPOCH is set, the age of a node changed in the session, which is random (#1124), is the digest
+    // of its values, as the .ntp saves an age made from its contents (NodeSerialization::setKnobsAgesFromContents()):
+    // the same project written twice, in two sessions, gives the same script (#3111)
+    qint64 sourceDateEpoch;
+    const bool reproducible = Project::getSourceDateEpoch(&sourceDateEpoch);
     QStringList keys;
     for (const NodePtr& node : nodes) {
         const std::string cacheID = node->getCacheID();
         if ( node->isPartOfProject() && !cacheID.empty() ) {
+            bool ageIsUniqueToSession;
+            const U64 sessionAge = node->getKnobsAge(&ageIsUniqueToSession);
+            const U64 valuesDigest = node->getCacheKeysValuesDigest();
+            const U64 knobsAge = (reproducible && ageIsUniqueToSession) ? valuesDigest : sessionAge;
             keys.push_back( QString::fromUtf8("(") + ESC( node->getFullyQualifiedName() ) + QString::fromUtf8(", ") + ESC(cacheID) + QString::fromUtf8(", ") +
-                            QString::number( static_cast<qulonglong>( node->getKnobsAge() ) ) + QString::fromUtf8(", ") +
-                            QString::number( static_cast<qulonglong>( node->getCacheKeysValuesDigest() ) ) + QString::fromUtf8("),") );
+                            QString::number( static_cast<qulonglong>(knobsAge) ) + QString::fromUtf8(", ") +
+                            QString::number( static_cast<qulonglong>(valuesDigest) ) + QString::fromUtf8("),") );
         }
     }
     if ( keys.isEmpty() ) {

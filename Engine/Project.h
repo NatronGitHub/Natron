@@ -581,6 +581,16 @@ public:
     typedef qint64 (*CreationClock)();
     static CreationClock setCreationClockForTesting(CreationClock clock);
 
+    /**
+     * @brief The time that the environment variable SOURCE_DATE_EPOCH gives, in seconds since the epoch
+     * (https://reproducible-builds.org/specs/source-date-epoch/): false if it is not set, or not a number of seconds.
+     * While it is set, the same project saved twice, in two sessions, gives the same file: a new project is created at
+     * that time with the cache ID tag 0 (getProjectCreationTime(), getCacheIDTag()), a save gives it as the date of the
+     * save, and saves, for each node changed in the session, a knobs age made from what the file saves of the node
+     * instead of the age of the session, which is random (#3111).
+     **/
+    static bool getSourceDateEpoch(qint64* secsSinceEpoch);
+
 
     /**
      * @brief Called exclusively by the Node class when it needs to retrieve the shared ptr
