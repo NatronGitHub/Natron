@@ -1573,6 +1573,12 @@ AppManager::clearAllCaches()
     ///for each app instance clear all its nodes cache
     for (AppInstanceVec::iterator it = copy.begin(); it != copy.end(); ++it) {
         (*it)->clearOpenFXPluginsCaches();
+        // no watermarked image of an unlicensed render is left in the caches (Node::hasRenderedUnlicensed())
+        NodesList nodes;
+        (*it)->getProject()->getNodes_recursive(nodes, false);
+        for (const NodePtr& node : nodes) {
+            node->resetRenderedUnlicensed();
+        }
     }
 
     for (AppInstanceVec::iterator it = copy.begin(); it != copy.end(); ++it) {

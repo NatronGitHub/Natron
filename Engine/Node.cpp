@@ -476,6 +476,24 @@ Node::hasOpenGLContextAttachFailed() const
     return _imp->openGLContextAttachFailed;
 }
 
+void
+Node::setRenderedUnlicensed()
+{
+    _imp->renderedUnlicensed.store(true);
+}
+
+void
+Node::resetRenderedUnlicensed()
+{
+    _imp->renderedUnlicensed.store(false);
+}
+
+bool
+Node::hasRenderedUnlicensed() const
+{
+    return _imp->renderedUnlicensed.load();
+}
+
 QString
 Node::getOpenGLRenderUnavailableMessage() const
 {
@@ -1213,6 +1231,8 @@ Node::removeAllImagesFromCache(bool blocking)
         return false;
     }
     appPTR->removeAllCacheEntriesForHolder(this, blocking);
+    // no watermarked image of an unlicensed render is left in the caches
+    resetRenderedUnlicensed();
 
     return true;
 }

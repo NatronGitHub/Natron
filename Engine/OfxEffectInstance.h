@@ -359,7 +359,7 @@ private:
 
     void destroyInteracts();
 
-    // The error message of an action that returned kOfxStatUnlicensed (#1142).
+    // The error message of kOfxActionCreateInstance when it returned kOfxStatUnlicensed (#1142).
     QString unlicensedMessage() const;
 
     // the first input clip that is neither optional nor a mask and is not connected (the plug-in can't render), or NULL

@@ -558,6 +558,12 @@ OfxImageEffectInstance::isThumbnailRender() const
     return effect && effect->isThumbnailRenderThreadLocal();
 }
 
+std::string
+OfxImageEffectInstance::getBehaviourWhenUnlicensed() const
+{
+    return kOfxUnlicensedContinue;
+}
+
 /// This is called whenever a param is changed by the plugin so that
 /// the recursive instanceChangedAction will be fed the correct frame
 double

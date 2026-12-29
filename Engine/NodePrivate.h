@@ -262,6 +262,7 @@ public:
         , currentSupportTiles(false)
         , currentSupportOpenGLRender(ePluginOpenGLRenderSupportNone)
         , openGLContextAttachFailed(false)
+        , renderedUnlicensed(false)
         , currentCanTransform(false)
         , draftModeUsed(false)
         , mustComputeInputRelatedData(true)
@@ -550,6 +551,8 @@ public:
     // kOfxActionOpenGLContextAttached failed: "the host should not attempt to run the plug-in in OpenGL
     // render mode" (until the instance changes its OpenGL render support)
     bool openGLContextAttachFailed;
+    // the plug-in returned kOfxStatUnlicensed from a render action (Node::setRenderedUnlicensed())
+    std::atomic<bool> renderedUnlicensed;
     bool currentCanTransform;
     bool draftModeUsed, mustComputeInputRelatedData;
     bool duringPaintStrokeCreation; // protected by lastStrokeMovementMutex
