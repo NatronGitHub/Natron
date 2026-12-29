@@ -1237,49 +1237,82 @@ NodeCollection::getNodeByFullySpecifiedName(const std::string& fullySpecifiedNam
     return _imp->findNodeInternal(toFind, recurseName);
 }
 
+// The file paths of the nodes of collection, and of the Groups in it, that use projectPathName, relative to
+// newProjectPath (Project::fixFilePath()), each computed from the value before any is set: a knob may be in the knobs
+// of two holders (the file of a Read node is also that of its decoder), and fixing a path already fixed rebases it
+// again ([Project]/../a/b/x.exr became [Project]/../a/a/b/x.exr). nodes gets the nodes visited and copies of their
+// knobs, which keep the knobs alive.
+static void
+fixedFilePaths(const NodeCollection& collection,
+               Project& project,
+               const std::string& projectPathName,
+               const std::string& newProjectPath,
+               std::vector<std::pair<KnobStringBase*, std::string> >* fixed,
+               std::vector<std::pair<EffectInstancePtr, KnobsVec> >* nodes)
+{
+    const NodesList children = collection.getNodes();
+    for (NodesList::const_iterator it = children.begin(); it != children.end(); ++it) {
+        if ( !(*it)->isActivated() ) {
+            continue;
+        }
+        const EffectInstancePtr effect = (*it)->getEffectInstance();
+        // a copy, under its lock: a save may run on another thread (Project::saveProject(), which updates the
+        // project's directory; the values changed here are handled on the main thread, at endChanges()) (#3084)
+        nodes->push_back( std::make_pair( effect, effect->getKnobs_mt_safe() ) );
+        const KnobsVec& knobs = nodes->back().second;
+        for (U32 j = 0; j < knobs.size(); ++j) {
+            KnobStringBase* isString = dynamic_cast< KnobStringBase* >( knobs[j].get() );
+            KnobString* isStringKnob = dynamic_cast<KnobString*>(isString);
+            // (a KnobBytes holds binary data, not a file path)
+            if ( !isString || isStringKnob || dynamic_cast<KnobBytes * >(isString) || ( knobs[j] == project.getEnvVarKnob() ) ) {
+                continue;
+            }
+
+            std::string filepath = isString->getValue();
+
+            if ( !filepath.empty() ) {
+                if ( project.fixFilePath(projectPathName, newProjectPath, filepath) ) {
+                    fixed->push_back( std::make_pair(isString, filepath) );
+                }
+            }
+        }
+
+        NodeGroup* isGrp = (*it)->isEffectGroup();
+        if (isGrp) {
+            fixedFilePaths(*isGrp, project, projectPathName, newProjectPath, fixed, nodes);
+        }
+    }
+}
+
 void
 NodeCollection::fixRelativeFilePaths(const std::string& projectPathName,
                                      const std::string& newProjectPath,
                                      bool blockEval)
 {
-    NodesList nodes = getNodes();
     AppInstancePtr appInst = getApplication();
     if (!appInst) {
         return;
     }
     ProjectPtr project = appInst->getProject();
 
-    for (NodesList::iterator it = nodes.begin(); it != nodes.end(); ++it) {
-        if ( (*it)->isActivated() ) {
-            KnobChanges_RAII changes( (*it)->getEffectInstance().get(), blockEval );
+    std::vector<std::pair<KnobStringBase*, std::string> > fixed;
+    std::vector<std::pair<EffectInstancePtr, KnobsVec> > nodes;
+    fixedFilePaths(*this, *project, projectPathName, newProjectPath, &fixed, &nodes);
 
-            // a copy, under its lock: a save may run on another thread (Project::saveProject(), which updates the
-            // project's directory; the values changed here are handled on the main thread, at endChanges()) (#3084)
-            const KnobsVec knobs = (*it)->getEffectInstance()->getKnobs_mt_safe();
-            for (U32 j = 0; j < knobs.size(); ++j) {
-                KnobStringBase* isString = dynamic_cast< KnobStringBase* >( knobs[j].get() );
-                KnobString* isStringKnob = dynamic_cast<KnobString*>(isString);
-                // (a KnobBytes holds binary data, not a file path)
-                if ( !isString || isStringKnob || dynamic_cast<KnobBytes * >(isString) || ( knobs[j] == project->getEnvVarKnob() ) ) {
-                    continue;
-                }
-
-                std::string filepath = isString->getValue();
-
-                if ( !filepath.empty() ) {
-                    if ( project->fixFilePath(projectPathName, newProjectPath, filepath) ) {
-                        isString->setValue(filepath);
-                    }
-                }
-            }
-            changes.end(); // before the nodes of a group, which have their own holders
-
-
-            NodeGroup* isGrp = (*it)->isEffectGroup();
-            if (isGrp) {
-                isGrp->fixRelativeFilePaths(projectPathName, newProjectPath, blockEval);
-            }
-        }
+    // Every node is in its change block while the paths are set, so that no handler runs before all the paths are
+    // fixed. The blocks of a Group and of its nodes are those of distinct holders, which don't depend on one another:
+    // they may be open together. They end, and the handlers run, in the order of the visit, a Group before its nodes,
+    // as when each block ended before the nodes of its Group were visited; if a setValue() throws, the rest end
+    // anyway. A list: the blocks can be neither copied nor moved.
+    std::list<KnobChanges_RAII> changes;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        changes.emplace_back(nodes[i].first.get(), blockEval);
+    }
+    for (std::size_t i = 0; i < fixed.size(); ++i) {
+        fixed[i].first->setValue(fixed[i].second);
+    }
+    for (KnobChanges_RAII& block : changes) {
+        block.end();
     }
 }
 
