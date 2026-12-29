@@ -165,9 +165,9 @@ CLArgs::CLArgs(int& argc,
 // ctor
 // Be careful that there are 3 constructors with very similar code, see above and below
 CLArgs::CLArgs(int& argc,
-       wchar_t* argv[],
-       bool forceBackground)
-: _imp( new CLArgsPrivate() )
+               wchar_t* argv[],
+               bool forceBackground)
+    : _imp( new CLArgsPrivate() )
 {
     _imp->isEmpty = false;
     if (forceBackground) {
@@ -202,7 +202,7 @@ CLArgs::CLArgs(int& argc,
 // ctor
 // Be careful that there are 3 constructors with very similar code, see above
 CLArgs::CLArgs(const QStringList &arguments,
-                bool forceBackground)
+               bool forceBackground)
     : _imp( new CLArgsPrivate() )
 {
     _imp->isEmpty = false;
@@ -214,7 +214,7 @@ CLArgs::CLArgs(const QStringList &arguments,
     AppManager::setApplicationLocale();
 
     bool first = true;
-    Q_FOREACH(const QString &arg, arguments) {
+    Q_FOREACH (const QString &arg, arguments) {
         if (first) {
             // save the program name (argv[0])
             _imp->executable = arg;
@@ -298,222 +298,228 @@ void
 CLArgs::printUsage(const std::string& programName)
 {
     QString msg = tr( /* Text must hold in 80 columns ************************************************/
-        "%3 usage:\n"
-        "Three distinct execution modes exist in background mode:\n"
-        "- The execution of %1 projects (.%2)\n"
-        "- The execution of Python scripts that contain commands for %1\n"
-        "- An interpreter mode where commands can be given directly to the Python\n"
-        "  interpreter\n"
-        "\n"
-        "General options:\n"
-        "  -h [ --help ]\n"
-        "    Produce help message.\n"
-        "  -v [ --version ]\n"
-        "    Print information about %1 version.\n"
-        "  -b [ --background ]\n"
-        "    Enable background rendering mode. No graphical interface is shown.\n"
-        "    When using %1Renderer or the -t option, this argument is implicit\n"
-        "    and does not have to be given.\n"
-        "    If using %1 and this option is not specified, the project is loaded\n"
-        "    as if opened from the file menu.\n"
-        "  -t [ --interpreter ] <python script file path>\n"
-        "    Enable Python interpreter mode.\n"
-        "    Python commands can be given to the interpreter and executed on the fly.\n"
-        "    An optional Python script filename can be specified to source a script\n"
-        "    before the interpreter is made accessible.\n"
-        "    Note that %1 will not start rendering any Write node of the sourced\n"
-        "    script: it must be started explicitly.\n"
-        "    %1Renderer and %1 do the same thing in this mode, only the\n"
-        "    init.py script is loaded.\n"
-        "  --clear-cache\n"
-        "    Clears the image cache on startup.\n"
-        "  --clear-openfx-cache\n"
-        "    Clears the OpenFX plugins cache on startup.\n"
-        "  --cache-dir <folder>\n"
-        "    Use this folder for the disk caches (the cached images, the OpenFX\n"
-        "    plugins cache and the OpenCL program binaries), instead of\n"
-        "    NATRON_DISK_CACHE_PATH or the \"Disk cache path\" preference.\n"
-        "    Outside of the default folder, the cache version is kept in a file\n"
-        "    of the folder, not in the preferences.\n"
-        "  --no-settings\n"
-        "    When passed on the command-line, the %1 settings will not be restored\n"
-        "    from the preferences file on disk so that %1 uses the default ones.\n"
-        "  --no-dialogs\n"
-        "    Do not show message or question dialogs (errors, warnings, questions,\n"
-        "    startup prompts). Each one is printed to the standard error as\n"
-        "    \"[dialog dismissed] <title>: <message>\" and answered with its default\n"
-        "    button, as if Enter or Escape had been pressed. Answers are not saved.\n"
-        "    \"Save changes?\" is answered Discard, and file dialogs count as cancelled,\n"
-        "    so that nothing blocks.\n"
-        "    Useful to drive the graphical interface from scripts and tests. In\n"
-        "    background mode, where dialogs are never shown, questions are then also\n"
-        "    answered with their default button (instead of Yes).\n"
-        "  --setting name=value\n"
-        "    Sets the named %1 setting to the given value. This is done after loading\n"
-        "    the settings and prior to executing Python commands or loading the project.\n"
-        "    For choice settings, the value may be an integer index for the option, or\n"
-        "    a quoted string, as in: --setting enableOpenGLRendering=\\\"enabled\\\"\n"
-        "  --opengl <choice>\n"
-        "    Select whether to activate OpenGL rendering or not. If disabled, even\n"
-        "    though a project enables GPU rendering, it will not be activated.\n"
-        "    Choice can be one of \"enabled\" (enables OpenGL rendering if available),\n"
-        "    \"disabled\" and \"foreground\" (uses OpenGL only\n"
-        "    if not using %1Renderer and rendering is running in the foreground)\n"
-        "  --missing-plugins <choice>\n"
-        "    What to do when a project has nodes whose plug-in is missing or\n"
-        "    unsupported on this machine (not installed, or it needs OpenGL\n"
-        "    rendering, which is not available). Choice can be one of \"fail\"\n"
-        "    (the default: the project does not load, and the nodes are listed),\n"
-        "    \"delete\" (they are deleted, the rest of the project is loaded) and\n"
-        "    \"placeholder\" (each one is a placeholder node, which keeps its\n"
-        "    parameters so that saving the project keeps them, and fails to\n"
-        "    render). Without it, %1 (with a GUI) asks.\n"
-        "  --test <Python script path>\n"
-        "    Run a GUI test script (see the Developers Guide, \"Testing Natron's GUI\n"
-        "    from scripts\"), then quit.\n"
-        "    The exit status is 0 if the script succeeds, 77 if it is skipped and 1\n"
-        "    otherwise. This implies --no-settings; auto-saves are neither written\n"
-        "    nor restored. A dialog that the test does not answer fails it.\n"
-        "  -c [ --cmd ] \"PythonCommand\"\n"
-        "    Execute custom Python code passed as a script prior to executing the Python\n"
-        "    script or loading the project passed as parameter. This option may be used\n"
-        "    multiple times and each python command is executed in the order given on\n"
-        "    the command-line.\n\n"
-        "\n"
-        /* Text must hold in 80 columns ************************************************/
-        "Usage for the execution of %1 projects:\n"
-        "    %3 [options] [--] <project file path> [<frameRanges>]\n"
-        "Options/arguments:\n"
-        "  -w [ --writer ] <Writer node script name> [<filename>]\n"
-        "    Specify a Write node to render.\n"
-        "    When in background mode, the renderer only renders the node script name\n"
-        "    following this argument. If no such node exists in the project file, the\n"
-        "    process will abort.\n"
-        "    Note that if there is no --writer option, it renders all the writers in\n"
-        "    the project.\n"
-        "    After the writer node script name you can pass an optional output\n"
-        "    filename.\n"
-        "    Note that several -w options can be set to specify multiple Write nodes\n"
-        "    to render.\n"
-        "    You may only specify absolute file paths to the writer optional filename.\n"
-        "  -i [ --reader ] <reader node script name> <filename>\n"
-        "     Specify the input file/sequence/video to load for the given Reader node.\n"
-        "     If the specified reader node cannot be found, the process will abort.\n"
-        "     You may only specify absolute file paths to the reader filename.\n"
-        "  -l [ --onload ] <python script file path>\n"
-        "    Specify a Python script to be executed after a project is created or\n"
-        "    loaded.\n"
-        "    Note that this is executed in GUI mode or with NatronRenderer, after\n"
-        "    executing the callbacks onProjectLoaded and onProjectCreated.\n"
-        "    The rules on the execution of Python scripts (see below) also apply to\n"
-        "    this script.\n"
-        "  -s [ --render-stats ]\n"
-        "     Enable render statistics that will be produced for\n"
-        "     each frame in form of a file located next to the image produced by\n"
-        "     the Writer node, with the same name and a -stats.txt extension. The\n"
-        "     breakdown contains information about each nodes, render times etc...\n"
-        "     This option is useful for debugging purposes or to control that a render\n"
-        "     is working correctly.\n"
-        "     **Please note** that it does not work when writing video files.\n"
-        "  --render-scale <scale>\n"
-        "     Render and write the frames at a render scale (as the proxy mode of the\n"
-        "     viewer does): images whose width and height are scaled by <scale>,\n"
-        "     which can be 1 (the default: full-size images), 0.5, 0.25, 0.125, 0.0625\n"
-        "     or 0.03125. At a scale other than 1, the frames are written to the\n"
-        "     writer's Proxy File, never to its File: the writer must support\n"
-        "     rendering at a render scale, have a Proxy File (its Proxy File\n"
-        "     parameter, or --proxy-file) that differs from its File, and its Proxy\n"
-        "     Scale parameter must be <scale> (this option doesn't set it), else the\n"
-        "     render fails. The Write nodes of -o render only at scale 1.\n"
-        "  --upgrade-nodes <filename>\n"
-        "     Upgrade every node of the project, in its Groups too, to the latest\n"
-        "     installed major version of its plug-in, print what changed for each\n"
-        "     node (the parameters not carried over, the new ones, the defaults that\n"
-        "     changed), and save the project to <filename> (.ntp, or .py for a Python\n"
-        "     script), without rendering. PyPlugs, Read and Write nodes, and the\n"
-        "     multi-instance trackers of Natron 2.0 that have a later version are\n"
-        "     listed with the reason, and not upgraded; the nodes inside a PyPlug are\n"
-        "     its own and are not listed. The render options (-w, -i, -o,\n"
-        "     --proxy-file, --render-scale, -s, a frame range) are refused with it;\n"
-        "     -c runs before the project loads and -l after, before the upgrade. The\n"
-        "     exit status is 0 if the project was saved.\n"
-        "  --proxy-file <Writer node script name> <filename>\n"
-        "     Set the Proxy File of the given Write node: the file that its renders at a\n"
-        "     render scale other than 1 (--render-scale) write to, as -w sets its File.\n"
-        "     If no such node exists in the project file, or if it has no Proxy File,\n"
-        "     the process will abort. Several --proxy-file options can be set, one per\n"
-        "     Write node. You may only specify absolute file paths. It does not change\n"
-        "     the renders that a script starts itself.\n"
-        "  <frameRanges>\n"
-        "      One or more frame ranges, separated by commas.\n"
-        "      Each frame range must be one of the following:\n"
-        "      - <frame> (a single frame number, e.g. 57)\n"
-        "      - <firstFrame>-<lastFrame> (e.g. 10-40)\n"
-        "      - <firstFrame>-<lastFrame>:<frameStep> (e.g. 1-10:2 would render 1,3,5,7,9)\n"
-        "      Examples:\n"
-        "      1-10:1,20-30:2,40-50\n"
-        "      1329,2450,123,1-10:2\n"
-        "Sample uses:\n"
-        "  %1 /Users/Me/MyNatronProjects/MyProject.ntp\n"
-        "  %1 -b -w MyWriter /Users/Me/MyNatronProjects/MyProject.ntp\n"
-        "  %1Renderer -w MyWriter /Users/Me/MyNatronProjects/MyProject.ntp\n"
-        "  %1Renderer -w MyWriter /FastDisk/Pictures/sequence'###'.exr 1-100 /Users/Me/MyNatronProjects/MyProject.ntp\n"
-        "  %1Renderer -w MyWriter -w MySecondWriter 1-10 /Users/Me/MyNatronProjects/MyProject.ntp\n"
-        "  %1Renderer -w MyWriter 1-10 -l /Users/Me/Scripts/onProjectLoaded.py /Users/Me/MyNatronProjects/MyProject.ntp\n"
-        "  %1Renderer -w MyWriter --proxy-file MyWriter /FastDisk/Pictures/half'###'.exr --render-scale 0.5 1-100 /Users/Me/MyNatronProjects/MyProject.ntp\n"
-        "\n"
-        /* Text must hold in 80 columns ************************************************/
-        "Options for the execution of Python scripts:\n"
-        "  %3 [options] [--] <Python script path>\n"
-        "  [Note that the following does not apply if the -t option was given.]\n"
-        "  The script argument can either be the script of a Group that was exported\n"
-        "  from the graphical user interface, or an exported project, or a script\n"
-        "  written by hand.\n"
-        "  When executing a script, %1 first looks for a function with the\n"
-        "  following signature:\n"
-        "    def createInstance(app,group):\n"
-        "  If this function is found, it is executed, otherwise the whole content of\n"
-        "  the script is interpreted as though it were given to Python natively.\n"
-        "  In either case, the \"app\" variable is always defined and points to the\n"
-        "  correct application instance.\n"
-        "  Note that the GUI version of the program (%1) sources the script before\n"
-        "  creating the graphical user interface and does not start rendering.\n"
-        "  If in background mode, the nodes to render have to be given using the -w\n"
-        "  option (as described above) or with the following option:\n"
-        "  -o [ --output ] <filename> <frameRange>\n"
-        "    Specify an Output node in the script that should be replaced with a\n"
-        "    Write node.\n"
-        "    The option looks for a node named Output1 in the script and replaces it\n"
-        "    by a Write node (like when creating a Write node in interactive GUI mode).\n"
-        "    <filename> is a pattern for the output file names.\n"
-        "    <frameRange> must be specified if it was not specified earlier on the\n"
-        "    command line.\n"
-        "    This option can also be used to render out multiple Output nodes, in\n"
-        "    which case it has to be used like this:\n"
-        "    -o1 [ --output1 ] : look for a node named Output1.\n"
-        "    -o2 [ --output2 ] : look for a node named Output2 \n"
-        "    etc...\n"
-        "Sample uses:\n"
-        "  %1 /Users/Me/MyNatronScripts/MyScript.py\n"
-        "  %1 -b -w MyWriter /Users/Me/MyNatronScripts/MyScript.py\n"
-        "  %1Renderer -w MyWriter /Users/Me/MyNatronScripts/MyScript.py\n"
-        "  %1Renderer -o /FastDisk/Pictures/sequence'###'.exr 1-100 /Users/Me/MyNatronScripts/MyScript.py\n"
-        "  %1Renderer -o1 /FastDisk/Pictures/sequence'###'.exr -o2 /FastDisk/Pictures/test'###'.exr 1-100 /Users/Me/MyNatronScripts/MyScript.py\n"
-        "  %1Renderer -w MyWriter -o /FastDisk/Pictures/sequence'###'.exr 1-100 /Users/Me/MyNatronScripts/MyScript.py\n"
-        "\n"
-        /* Text must hold in 80 columns ************************************************/
-        "Options for the execution of the interpreter mode:\n"
-        "  %3 -t [--] [<Python script path> [<arguments>]]\n"
-        "  %1 sources the optional script given as argument, if any, and then reads\n"
-        "  Python commands from the standard input, which are interpreted by Python.\n"
-        "  The script reads the arguments that follow it in sys.argv, which holds the\n"
-        "  whole command line of %1. Options of %1 there remain %1's options,\n"
-        "  except after a \"--\": all the arguments after it are the script's.\n"
-        "Sample uses:\n"
-        "  %1 -t\n"
-        "  %1Renderer -t\n"
-        "  %1Renderer -t /Users/Me/MyNatronScripts/MyScript.py\n"
-        "  %1Renderer -t /Users/Me/MyNatronScripts/MyScript.py -- -c /Users/Me/Out\n")
+                      "%3 usage:\n"
+                      "Three distinct execution modes exist in background mode:\n"
+                      "- The execution of %1 projects (.%2)\n"
+                      "- The execution of Python scripts that contain commands for %1\n"
+                      "- An interpreter mode where commands can be given directly to the Python\n"
+                      "  interpreter\n"
+                      "\n"
+                      "General options:\n"
+                      "  -h [ --help ]\n"
+                      "    Produce help message.\n"
+                      "  -v [ --version ]\n"
+                      "    Print information about %1 version.\n"
+                      "  -b [ --background ]\n"
+                      "    Enable background rendering mode. No graphical interface is shown.\n"
+                      "    When using %1Renderer or the -t option, this argument is implicit\n"
+                      "    and does not have to be given.\n"
+                      "    If using %1 and this option is not specified, the project is loaded\n"
+                      "    as if opened from the file menu.\n"
+                      "  -t [ --interpreter ] <python script file path>\n"
+                      "    Enable Python interpreter mode.\n"
+                      "    Python commands can be given to the interpreter and executed on the fly.\n"
+                      "    An optional Python script filename can be specified to source a script\n"
+                      "    before the interpreter is made accessible.\n"
+                      "    Note that %1 will not start rendering any Write node of the sourced\n"
+                      "    script: it must be started explicitly.\n"
+                      "    %1Renderer and %1 do the same thing in this mode, only the\n"
+                      "    init.py script is loaded.\n"
+                      "  --clear-cache\n"
+                      "    Clears the image cache on startup.\n"
+                      "  --clear-openfx-cache\n"
+                      "    Clears the OpenFX plugins cache on startup.\n"
+                      "  --cache-dir <folder>\n"
+                      "    Use this folder for the disk caches (the cached images, the OpenFX\n"
+                      "    plugins cache and the OpenCL program binaries), instead of\n"
+                      "    NATRON_DISK_CACHE_PATH or the \"Disk cache path\" preference.\n"
+                      "    Outside of the default folder, the cache version is kept in a file\n"
+                      "    of the folder, not in the preferences.\n"
+                      "  --no-settings\n"
+                      "    When passed on the command-line, the %1 settings will not be restored\n"
+                      "    from the preferences file on disk so that %1 uses the default ones.\n"
+                      "  --no-dialogs\n"
+                      "    Do not show message or question dialogs (errors, warnings, questions,\n"
+                      "    startup prompts). Each one is printed to the standard error as\n"
+                      "    \"[dialog dismissed] <title>: <message>\" and answered with its default\n"
+                      "    button, as if Enter or Escape had been pressed. Answers are not saved.\n"
+                      "    \"Save changes?\" is answered Discard, and file dialogs count as cancelled,\n"
+                      "    so that nothing blocks.\n"
+                      "    Useful to drive the graphical interface from scripts and tests. In\n"
+                      "    background mode, where dialogs are never shown, questions are then also\n"
+                      "    answered with their default button (instead of Yes).\n"
+                      "  --setting name=value\n"
+                      "    Sets the named %1 setting to the given value. This is done after loading\n"
+                      "    the settings and prior to executing Python commands or loading the project.\n"
+                      "    For choice settings, the value may be an integer index for the option, or\n"
+                      "    a quoted string, as in: --setting enableOpenGLRendering=\\\"enabled\\\"\n"
+                      "  --opengl <choice>\n"
+                      "    Select whether to activate OpenGL rendering or not. If disabled, even\n"
+                      "    though a project enables GPU rendering, it will not be activated.\n"
+                      "    Choice can be one of \"enabled\" (enables OpenGL rendering if available),\n"
+                      "    \"disabled\" and \"foreground\" (uses OpenGL only\n"
+                      "    if not using %1Renderer and rendering is running in the foreground)\n"
+                      "  --missing-plugins <choice>\n"
+                      "    What to do when a project has nodes whose plug-in is missing or\n"
+                      "    unsupported on this machine (not installed, or it needs OpenGL\n"
+                      "    rendering, which is not available). Choice can be one of \"fail\"\n"
+                      "    (the default: the project does not load, and the nodes are listed),\n"
+                      "    \"delete\" (they are deleted, the rest of the project is loaded) and\n"
+                      "    \"placeholder\" (each one is a placeholder node, which keeps its\n"
+                      "    parameters so that saving the project keeps them, and fails to\n"
+                      "    render). Without it, %1 (with a GUI) asks.\n"
+                      "  --test <Python script path>\n"
+                      "    Run a GUI test script (see the Developers Guide, \"Testing Natron's GUI\n"
+                      "    from scripts\"), then quit.\n"
+                      "    The exit status is 0 if the script succeeds, 77 if it is skipped and 1\n"
+                      "    otherwise. This implies --no-settings; auto-saves are neither written\n"
+                      "    nor restored. A dialog that the test does not answer fails it.\n"
+                      "  -c [ --cmd ] \"PythonCommand\"\n"
+                      "    Execute custom Python code passed as a script prior to executing the Python\n"
+                      "    script or loading the project passed as parameter. This option may be used\n"
+                      "    multiple times and each python command is executed in the order given on\n"
+                      "    the command-line.\n\n"
+                      "\n"
+                      /* Text must hold in 80 columns ************************************************/
+                      "Usage for the execution of %1 projects:\n"
+                      "    %3 [options] [--] <project file path> [<frameRanges>]\n"
+                      "Options/arguments:\n"
+                      "  -w [ --writer ] <Writer node script name> [<filename>]\n"
+                      "    Specify a Write node to render.\n"
+                      "    When in background mode, the renderer only renders the node script name\n"
+                      "    following this argument. If no such node exists in the project file, the\n"
+                      "    process will abort.\n"
+                      "    Note that if there is no --writer option, it renders all the writers in\n"
+                      "    the project.\n"
+                      "    After the writer node script name you can pass an optional output\n"
+                      "    filename.\n"
+                      "    Note that several -w options can be set to specify multiple Write nodes\n"
+                      "    to render.\n"
+                      "    You may only specify absolute file paths to the writer optional filename.\n"
+                      "  -i [ --reader ] <reader node script name> <filename>\n"
+                      "     Specify the input file/sequence/video to load for the given Reader node.\n"
+                      "     If the specified reader node cannot be found, the process will abort.\n"
+                      "     You may only specify absolute file paths to the reader filename.\n"
+                      "  -l [ --onload ] <python script file path>\n"
+                      "    Specify a Python script to be executed after a project is created or\n"
+                      "    loaded.\n"
+                      "    Note that this is executed in GUI mode or with NatronRenderer, after\n"
+                      "    executing the callbacks onProjectLoaded and onProjectCreated.\n"
+                      "    The rules on the execution of Python scripts (see below) also apply to\n"
+                      "    this script.\n"
+                      "  -s [ --render-stats ]\n"
+                      "     Enable render statistics that will be produced for\n"
+                      "     each frame in form of a file located next to the image produced by\n"
+                      "     the Writer node, with the same name and a -stats.txt extension. The\n"
+                      "     breakdown contains information about each nodes, render times etc...\n"
+                      "     This option is useful for debugging purposes or to control that a render\n"
+                      "     is working correctly.\n"
+                      "     **Please note** that it does not work when writing video files.\n"
+                      "  --render-scale <scale>\n"
+                      "     Render and write the frames at a render scale (as the proxy mode of the\n"
+                      "     viewer does): images whose width and height are scaled by <scale>,\n"
+                      "     which can be 1 (the default: full-size images), 0.5, 0.25, 0.125, 0.0625\n"
+                      "     or 0.03125. At a scale other than 1, the frames are written to the\n"
+                      "     writer's Proxy File, never to its File: the writer must support\n"
+                      "     rendering at a render scale, have a Proxy File (its Proxy File\n"
+                      "     parameter, or --proxy-file) that differs from its File, and its Proxy\n"
+                      "     Scale parameter must be <scale> (this option doesn't set it), else the\n"
+                      "     render fails. The Write nodes of -o render only at scale 1.\n"
+                      "  --upgrade-nodes <filename>\n"
+                      "     Upgrade every node of the project, in its Groups too, to the latest\n"
+                      "     installed major version of its plug-in, print what changed for each\n"
+                      "     node (the parameters not carried over, those converted to another type,\n"
+                      "     the new ones, the defaults that changed), and save the project to\n"
+                      "     <filename> (.ntp, or .py for a Python script), without rendering. The\n"
+                      "     values of a parameter whose type changed\n"
+                      "     are converted where they can be (integers and doubles, a checkbox and a\n"
+                      "     menu of two options). A parameter left at a default that the new\n"
+                      "     version changed keeps the old default, so that the node renders as\n"
+                      "     before. PyPlugs are upgraded to the latest installed version of the\n"
+                      "     PyPlug. Read and Write nodes, and the multi-instance trackers of Natron\n"
+                      "     2.0 that have a later version are listed with the reason, and not\n"
+                      "     upgraded; the nodes inside a PyPlug are its own and are not listed. The\n"
+                      "     render options (-w, -i, -o, --proxy-file, --render-scale, -s, a frame\n"
+                      "     range) are refused with it; -c runs before the project loads and -l\n"
+                      "     after, before the upgrade. The exit status is 0 if the project was\n"
+                      "     saved.\n"
+                      "  --proxy-file <Writer node script name> <filename>\n"
+                      "     Set the Proxy File of the given Write node: the file that its renders at a\n"
+                      "     render scale other than 1 (--render-scale) write to, as -w sets its File.\n"
+                      "     If no such node exists in the project file, or if it has no Proxy File,\n"
+                      "     the process will abort. Several --proxy-file options can be set, one per\n"
+                      "     Write node. You may only specify absolute file paths. It does not change\n"
+                      "     the renders that a script starts itself.\n"
+                      "  <frameRanges>\n"
+                      "      One or more frame ranges, separated by commas.\n"
+                      "      Each frame range must be one of the following:\n"
+                      "      - <frame> (a single frame number, e.g. 57)\n"
+                      "      - <firstFrame>-<lastFrame> (e.g. 10-40)\n"
+                      "      - <firstFrame>-<lastFrame>:<frameStep> (e.g. 1-10:2 would render 1,3,5,7,9)\n"
+                      "      Examples:\n"
+                      "      1-10:1,20-30:2,40-50\n"
+                      "      1329,2450,123,1-10:2\n"
+                      "Sample uses:\n"
+                      "  %1 /Users/Me/MyNatronProjects/MyProject.ntp\n"
+                      "  %1 -b -w MyWriter /Users/Me/MyNatronProjects/MyProject.ntp\n"
+                      "  %1Renderer -w MyWriter /Users/Me/MyNatronProjects/MyProject.ntp\n"
+                      "  %1Renderer -w MyWriter /FastDisk/Pictures/sequence'###'.exr 1-100 /Users/Me/MyNatronProjects/MyProject.ntp\n"
+                      "  %1Renderer -w MyWriter -w MySecondWriter 1-10 /Users/Me/MyNatronProjects/MyProject.ntp\n"
+                      "  %1Renderer -w MyWriter 1-10 -l /Users/Me/Scripts/onProjectLoaded.py /Users/Me/MyNatronProjects/MyProject.ntp\n"
+                      "  %1Renderer -w MyWriter --proxy-file MyWriter /FastDisk/Pictures/half'###'.exr --render-scale 0.5 1-100 /Users/Me/MyNatronProjects/MyProject.ntp\n"
+                      "\n"
+                      /* Text must hold in 80 columns ************************************************/
+                      "Options for the execution of Python scripts:\n"
+                      "  %3 [options] [--] <Python script path>\n"
+                      "  [Note that the following does not apply if the -t option was given.]\n"
+                      "  The script argument can either be the script of a Group that was exported\n"
+                      "  from the graphical user interface, or an exported project, or a script\n"
+                      "  written by hand.\n"
+                      "  When executing a script, %1 first looks for a function with the\n"
+                      "  following signature:\n"
+                      "    def createInstance(app,group):\n"
+                      "  If this function is found, it is executed, otherwise the whole content of\n"
+                      "  the script is interpreted as though it were given to Python natively.\n"
+                      "  In either case, the \"app\" variable is always defined and points to the\n"
+                      "  correct application instance.\n"
+                      "  Note that the GUI version of the program (%1) sources the script before\n"
+                      "  creating the graphical user interface and does not start rendering.\n"
+                      "  If in background mode, the nodes to render have to be given using the -w\n"
+                      "  option (as described above) or with the following option:\n"
+                      "  -o [ --output ] <filename> <frameRange>\n"
+                      "    Specify an Output node in the script that should be replaced with a\n"
+                      "    Write node.\n"
+                      "    The option looks for a node named Output1 in the script and replaces it\n"
+                      "    by a Write node (like when creating a Write node in interactive GUI mode).\n"
+                      "    <filename> is a pattern for the output file names.\n"
+                      "    <frameRange> must be specified if it was not specified earlier on the\n"
+                      "    command line.\n"
+                      "    This option can also be used to render out multiple Output nodes, in\n"
+                      "    which case it has to be used like this:\n"
+                      "    -o1 [ --output1 ] : look for a node named Output1.\n"
+                      "    -o2 [ --output2 ] : look for a node named Output2 \n"
+                      "    etc...\n"
+                      "Sample uses:\n"
+                      "  %1 /Users/Me/MyNatronScripts/MyScript.py\n"
+                      "  %1 -b -w MyWriter /Users/Me/MyNatronScripts/MyScript.py\n"
+                      "  %1Renderer -w MyWriter /Users/Me/MyNatronScripts/MyScript.py\n"
+                      "  %1Renderer -o /FastDisk/Pictures/sequence'###'.exr 1-100 /Users/Me/MyNatronScripts/MyScript.py\n"
+                      "  %1Renderer -o1 /FastDisk/Pictures/sequence'###'.exr -o2 /FastDisk/Pictures/test'###'.exr 1-100 /Users/Me/MyNatronScripts/MyScript.py\n"
+                      "  %1Renderer -w MyWriter -o /FastDisk/Pictures/sequence'###'.exr 1-100 /Users/Me/MyNatronScripts/MyScript.py\n"
+                      "\n"
+                      /* Text must hold in 80 columns ************************************************/
+                      "Options for the execution of the interpreter mode:\n"
+                      "  %3 -t [--] [<Python script path> [<arguments>]]\n"
+                      "  %1 sources the optional script given as argument, if any, and then reads\n"
+                      "  Python commands from the standard input, which are interpreted by Python.\n"
+                      "  The script reads the arguments that follow it in sys.argv, which holds the\n"
+                      "  whole command line of %1. Options of %1 there remain %1's options,\n"
+                      "  except after a \"--\": all the arguments after it are the script's.\n"
+                      "Sample uses:\n"
+                      "  %1 -t\n"
+                      "  %1Renderer -t\n"
+                      "  %1Renderer -t /Users/Me/MyNatronScripts/MyScript.py\n"
+                      "  %1Renderer -t /Users/Me/MyNatronScripts/MyScript.py -- -c /Users/Me/Out\n")
                   .arg( /*%1=*/ QString::fromUtf8(NATRON_APPLICATION_NAME) ).arg( /*%2=*/ QString::fromUtf8(NATRON_PROJECT_FILE_EXT) ).arg( /*%3=*/ QString::fromUtf8( programName.c_str() ) );
     std::cout << msg.toStdString() << std::endl;
 } // CLArgs::printUsage
@@ -826,7 +832,7 @@ tryParseMultipleFrameRanges(const QString& args,
     QStringList splits = args.split( QChar::fromLatin1(',') );
     std::list<std::pair<int, std::pair<int, int> > > newFrameRanges;
 
-    Q_FOREACH(const QString &split, splits) {
+    Q_FOREACH (const QString &split, splits) {
         std::pair<int, int> frameRange;
         int frameStep = 0;
 
@@ -1178,7 +1184,7 @@ CLArgsPrivate::parse()
         }
 
         it = args.erase(it);
-        
+
         if ( it == args.end() || it->startsWith( QChar::fromLatin1('-') ) ) {
             std::cout << tr("You must specify a setting name and value as \"name=value\" when using the --setting option").toStdString() << std::endl;
             error = 1;
@@ -1193,7 +1199,7 @@ CLArgsPrivate::parse()
             return;
         }
         QString name = it->left(pos);
-        QString value = it->mid(pos+1);
+        QString value = it->mid(pos + 1);
         it = args.erase(it);
 
         // note: if there is any --setting option, settingCommands is non-empty, and
@@ -1534,30 +1540,30 @@ CLArgsPrivate::parse()
     qDebug() << "ipcPipe:" << ipcPipe;
     qDebug() << "defaultOnProjectLoadedScript:" << defaultOnProjectLoadedScript;
     qDebug() << "settingCommands:";
-    for (auto&& it: settingCommands) {
+    for (auto&& it : settingCommands) {
         qDebug() << QString::fromUtf8(it.c_str());
     }
     qDebug() << "pythonCommands:";
-    for (auto&& it: pythonCommands) {
+    for (auto&& it : pythonCommands) {
         qDebug() << QString::fromUtf8(it.c_str());
     }
     qDebug() << "writers:";
-    for (auto&& it: writers) {
+    for (auto&& it : writers) {
         qDebug() << it.name << it.filename << it.mustCreate;
     }
     qDebug() << "readers:";
-    for (auto&& it: readers) {
+    for (auto&& it : readers) {
         qDebug() << it.name << it.filename;
     }
     qDebug() << "proxyFiles:";
-    for (auto&& it: proxyFiles) {
+    for (auto&& it : proxyFiles) {
         qDebug() << it.name << it.filename;
     }
     qDebug() << "atLeastOneOutput:" << atLeastOneOutput;
     qDebug() << "filename:" << filename;
     qDebug() << "rangeSet:" << rangeSet;
     qDebug() << "frameRanges:";
-    for (auto&& it: frameRanges) {
+    for (auto&& it : frameRanges) {
         qDebug() << it.first << it.second.first << it.second.second;
     }
     if ( !args.empty() ) {

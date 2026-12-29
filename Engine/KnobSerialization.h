@@ -337,10 +337,10 @@ bool filterKnobNameCompat(const std::string& pluginID,
  * @returns true if a filter was applied, false otherwise
  */
 bool filterKnobChoiceOptionCompat(const std::string& pluginID,
-                            int pluginVersionMajor, int pluginVersionMinor,
-                            int natronVersionMajor, int natronVersionMinor, int natronVersionRevision,
-                            const std::string& paramName,
-                            std::string* optionID);
+                                  int pluginVersionMajor, int pluginVersionMinor,
+                                  int natronVersionMajor, int natronVersionMinor, int natronVersionRevision,
+                                  const std::string& paramName,
+                                  std::string* optionID);
 
 /*
  * @brief Whether saved is a parameter that the plug-in pluginID (of major version pluginVersionMajor, the version of the
@@ -694,7 +694,7 @@ public:
 
     unsigned int _version;
 private:
-    
+
     virtual void setChoiceExtraString(const std::string& label) OVERRIDE FINAL;
 
     friend class ::boost::serialization::access;
@@ -1100,7 +1100,7 @@ public:
         for (int i = 0; i < _dimension; ++i) {
             _expressions.push_back( savesExpressions ? std::make_pair( knob->getExpression(i), knob->isExpressionUsingRetVariable(i) ) :
                                     std::make_pair( std::string(), false ) );
-            _values[i].initForSave(_knob, i , _expressions[i].second, _expressions[i].first);
+            _values[i].initForSave(_knob, i, _expressions[i].second, _expressions[i].first);
             _masters.push_back(_values[i]._master);
         }
 
@@ -1327,8 +1327,14 @@ public:
             return true;
         }
 
-        return std::any_of( _masters.begin(), _masters.end(), [](const MasterSerialization& m) { return m.masterDimension != -1; } ) ||
-               std::any_of( _expressions.begin(), _expressions.end(), [](const std::pair<std::string, bool>& e) { return !e.first.empty(); } );
+        const bool linked = std::any_of( _masters.begin(), _masters.end(), [](const MasterSerialization & m) {
+            return m.masterDimension != -1;
+        } );
+        const bool hasExpression = std::any_of( _expressions.begin(), _expressions.end(), [](const std::pair<std::string, bool>& e) {
+            return !e.first.empty();
+        } );
+
+        return linked || hasExpression;
     }
 
     virtual KnobIPtr getKnob() const OVERRIDE FINAL
@@ -1343,6 +1349,19 @@ public:
 
     static KnobIPtr createKnob(const std::string & typeName, int dimension);
     const TypeExtraData* getExtraData() const { return _extraData; }
+
+    /// The option ID of the value of a menu, which its load looks for first (Node::loadKnob()): e.g. for a value
+    /// converted from a parameter of another type (Engine/NodeUpgrade.cpp)
+    void setChoiceOptionID(const std::string& optionID)
+    {
+        ChoiceExtraData* data = dynamic_cast<ChoiceExtraData*>(_extraData);
+        if (data) {
+            data->_choiceString = optionID;
+            if ( !data->_dimensionChoiceStrings.empty() ) {
+                data->_dimensionChoiceStrings[0] = optionID;
+            }
+        }
+    }
 
     bool isPersistent() const
     {

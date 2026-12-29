@@ -179,7 +179,7 @@ struct NodeCollectionPrivate
         if ( found == nodesByName.end() ) {
             return false;
         }
-        for (const Node* node : found->second) {
+        for (const Node * node : found->second) {
             gNameReads.fetch_add(1, std::memory_order_relaxed);
             if ( (node != except) && node->isActivated() ) {
                 return true;
@@ -251,7 +251,7 @@ NodeCollection::getNodes_recursive(NodesList& nodes,
         }
     }
 
-    for (std::list<NodeGroup*>::const_iterator it = groupToRecurse.begin(); it != groupToRecurse.end(); ++it) {
+    for (std::list<NodeGroup * >::const_iterator it = groupToRecurse.begin(); it != groupToRecurse.end(); ++it) {
         (*it)->getNodes_recursive(nodes, onlyActive);
     }
 }
@@ -721,7 +721,7 @@ NodeCollection::getViewersWithoutGuiData() const
 {
     // the prefix of the fully qualified names of the nodes of this collection
     std::string prefix;
-    if ( const NodeGroup* isGroup = dynamic_cast<const NodeGroup*>(this) ) {
+    if ( const NodeGroup * isGroup = dynamic_cast<const NodeGroup * >(this) ) {
         prefix = isGroup->getNode()->getFullyQualifiedName() + '.';
     }
     std::list<NodeGuiSerializationPtr> ret;
@@ -744,7 +744,7 @@ NodeCollection::createViewerWithoutGui(const std::string& name)
 {
     const std::string friendlyName = NATRON_PYTHON_NAMESPACE::makeNameScriptFriendly(name);
     QMutexLocker l(&_imp->nodesMutex);
-    const auto isUsed = [this](const std::string& candidate) {
+    const auto isUsed = [this](const std::string & candidate) {
         if ( _imp->isUsed(candidate, nullptr) ) {
             return true;
         }
@@ -975,7 +975,7 @@ NodeCollection::connectNodes(int inputNumber,
         }
 
         QString err = tr("Warning: %1 does not support inputs of different sizes but its inputs produce different output size. Please check this.").arg( QString::fromUtf8( output->getScriptName().c_str() ) );
-        appPTR->writeToErrorLog_mt_safe(QString::fromUtf8( output->getScriptName().c_str() ) , QDateTime::currentDateTime(), err, false, c);
+        appPTR->writeToErrorLog_mt_safe(QString::fromUtf8( output->getScriptName().c_str() ), QDateTime::currentDateTime(), err, false, c);
 
     }
     // the connections made by code connect inputs with different pixel aspect ratios anyway, with a warning (the Node
@@ -1143,7 +1143,7 @@ NodeCollection::autoConnectNodes(const NodePtr& selected,
 
     ///update the render trees
     std::list<ViewerInstance* > viewers = created->getConnectedViewers();
-    for (std::list<ViewerInstance* >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
+    for (std::list<ViewerInstance * >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
         (*it)->renderCurrentFrame(true);
     }
 
@@ -1160,7 +1160,7 @@ NodeCollectionPrivate::findNodeInternal(const std::string& name,
     if ( byName == nodesByName.end() ) {
         return NodePtr();
     }
-    for (const Node* node : byName->second) {
+    for (const Node * node : byName->second) {
         gNameReads.fetch_add(1, std::memory_order_relaxed);
         const NodesList::const_iterator it = indexed.at(node).it;
         if ( (*it)->isActivated() && (*it)->getScriptName_mt_safe() == name ) {
@@ -1237,49 +1237,82 @@ NodeCollection::getNodeByFullySpecifiedName(const std::string& fullySpecifiedNam
     return _imp->findNodeInternal(toFind, recurseName);
 }
 
+// The file paths of the nodes of collection, and of the Groups in it, that use projectPathName, relative to
+// newProjectPath (Project::fixFilePath()), each computed from the value before any is set: a knob may be in the knobs
+// of two holders (the file of a Read node is also that of its decoder), and fixing a path already fixed rebases it
+// again ([Project]/../a/b/x.exr became [Project]/../a/a/b/x.exr). nodes gets the nodes visited and copies of their
+// knobs, which keep the knobs alive.
+static void
+fixedFilePaths(const NodeCollection& collection,
+               Project& project,
+               const std::string& projectPathName,
+               const std::string& newProjectPath,
+               std::vector<std::pair<KnobStringBase*, std::string> >* fixed,
+               std::vector<std::pair<EffectInstancePtr, KnobsVec> >* nodes)
+{
+    const NodesList children = collection.getNodes();
+    for (NodesList::const_iterator it = children.begin(); it != children.end(); ++it) {
+        if ( !(*it)->isActivated() ) {
+            continue;
+        }
+        const EffectInstancePtr effect = (*it)->getEffectInstance();
+        // a copy, under its lock: a save may run on another thread (Project::saveProject(), which updates the
+        // project's directory; the values changed here are handled on the main thread, at endChanges()) (#3084)
+        nodes->push_back( std::make_pair( effect, effect->getKnobs_mt_safe() ) );
+        const KnobsVec& knobs = nodes->back().second;
+        for (U32 j = 0; j < knobs.size(); ++j) {
+            KnobStringBase* isString = dynamic_cast< KnobStringBase* >( knobs[j].get() );
+            KnobString* isStringKnob = dynamic_cast<KnobString*>(isString);
+            // (a KnobBytes holds binary data, not a file path)
+            if ( !isString || isStringKnob || dynamic_cast<KnobBytes * >(isString) || ( knobs[j] == project.getEnvVarKnob() ) ) {
+                continue;
+            }
+
+            std::string filepath = isString->getValue();
+
+            if ( !filepath.empty() ) {
+                if ( project.fixFilePath(projectPathName, newProjectPath, filepath) ) {
+                    fixed->push_back( std::make_pair(isString, filepath) );
+                }
+            }
+        }
+
+        NodeGroup* isGrp = (*it)->isEffectGroup();
+        if (isGrp) {
+            fixedFilePaths(*isGrp, project, projectPathName, newProjectPath, fixed, nodes);
+        }
+    }
+}
+
 void
 NodeCollection::fixRelativeFilePaths(const std::string& projectPathName,
                                      const std::string& newProjectPath,
                                      bool blockEval)
 {
-    NodesList nodes = getNodes();
     AppInstancePtr appInst = getApplication();
     if (!appInst) {
         return;
     }
     ProjectPtr project = appInst->getProject();
 
-    for (NodesList::iterator it = nodes.begin(); it != nodes.end(); ++it) {
-        if ( (*it)->isActivated() ) {
-            KnobChanges_RAII changes( (*it)->getEffectInstance().get(), blockEval );
+    std::vector<std::pair<KnobStringBase*, std::string> > fixed;
+    std::vector<std::pair<EffectInstancePtr, KnobsVec> > nodes;
+    fixedFilePaths(*this, *project, projectPathName, newProjectPath, &fixed, &nodes);
 
-            // a copy, under its lock: a save may run on another thread (Project::saveProject(), which updates the
-            // project's directory; the values changed here are handled on the main thread, at endChanges()) (#3084)
-            const KnobsVec knobs = (*it)->getEffectInstance()->getKnobs_mt_safe();
-            for (U32 j = 0; j < knobs.size(); ++j) {
-                KnobStringBase* isString = dynamic_cast< KnobStringBase* >( knobs[j].get() );
-                KnobString* isStringKnob = dynamic_cast<KnobString*>(isString);
-                // (a KnobBytes holds binary data, not a file path)
-                if ( !isString || isStringKnob || dynamic_cast<KnobBytes*>(isString) || ( knobs[j] == project->getEnvVarKnob() ) ) {
-                    continue;
-                }
-
-                std::string filepath = isString->getValue();
-
-                if ( !filepath.empty() ) {
-                    if ( project->fixFilePath(projectPathName, newProjectPath, filepath) ) {
-                        isString->setValue(filepath);
-                    }
-                }
-            }
-            changes.end(); // before the nodes of a group, which have their own holders
-
-
-            NodeGroup* isGrp = (*it)->isEffectGroup();
-            if (isGrp) {
-                isGrp->fixRelativeFilePaths(projectPathName, newProjectPath, blockEval);
-            }
-        }
+    // Every node is in its change block while the paths are set, so that no handler runs before all the paths are
+    // fixed. The blocks of a Group and of its nodes are those of distinct holders, which don't depend on one another:
+    // they may be open together. They end, and the handlers run, in the order of the visit, a Group before its nodes,
+    // as when each block ended before the nodes of its Group were visited; if a setValue() throws, the rest end
+    // anyway. A list: the blocks can be neither copied nor moved.
+    std::list<KnobChanges_RAII> changes;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        changes.emplace_back(nodes[i].first.get(), blockEval);
+    }
+    for (std::size_t i = 0; i < fixed.size(); ++i) {
+        fixed[i].first->setValue(fixed[i].second);
+    }
+    for (KnobChanges_RAII& block : changes) {
+        block.end();
     }
 }
 
@@ -1301,7 +1334,7 @@ NodeCollection::fixPathName(const std::string& oldName,
                 KnobStringBase* isString = dynamic_cast< KnobStringBase* >( knobs[j].get() );
                 KnobString* isStringKnob = dynamic_cast<KnobString*>(isString);
                 // (a KnobBytes holds binary data, not a file path)
-                if ( !isString || isStringKnob || dynamic_cast<KnobBytes*>(isString) || ( knobs[j] == project->getEnvVarKnob() ) ) {
+                if ( !isString || isStringKnob || dynamic_cast<KnobBytes * >(isString) || ( knobs[j] == project->getEnvVarKnob() ) ) {
                     continue;
                 }
 
@@ -1411,16 +1444,16 @@ struct NodeGroupPrivate
     KnobButtonPtr exportAsTemplate, convertToGroup;
 
     NodeGroupPrivate()
-    : nodesLock()
-    , inputs()
-    , guiInputs()
-    , outputs()
-    , guiOutputs()
-    , isDeactivatingGroup(false)
-    , isActivatingGroup(false)
-    , isEditable(true)
-    , exportAsTemplate()
-    , convertToGroup()
+        : nodesLock()
+        , inputs()
+        , guiInputs()
+        , outputs()
+        , guiOutputs()
+        , isDeactivatingGroup(false)
+        , isActivatingGroup(false)
+        , isEditable(true)
+        , exportAsTemplate()
+        , convertToGroup()
     {
     }
 };
@@ -2324,7 +2357,7 @@ exportKnobValues(int indentLevel,
         }
     };
     // A line of the parameter
-    auto writeParamLine = [&](const QString& line) {
+    auto writeParamLine = [&](const QString & line) {
         defineParam();
         WRITE_INDENT(innerIdent); WRITE_STRING(line);
     };
@@ -2463,7 +2496,7 @@ exportKnobValues(int indentLevel,
             // restored, which the .ntp loader restores (Node::loadKnob()), but not the default option of a menu
             // whose options may change (eOptionRestorationExactIDOrDefault) (#2010). A user parameter is created with
             // its default (exportUserKnob()).
-            if ( hasValue && !knob->isUserKnob() && knobHelper && knobHelper->hasDefaultValueChanged(i) && !isGrp && !dynamic_cast<KnobBytes*>(isStr) ) {
+            if ( hasValue && !knob->isUserKnob() && knobHelper && knobHelper->hasDefaultValueChanged(i) && !isGrp && !dynamic_cast<KnobBytes * >(isStr) ) {
                 if ( exportedByIndex(isChoice) ) {
                     // a view param: the view index, as the .ntp file saves it
                     writeParamLine( QString::fromUtf8("param.setDefaultValue(") + NUM_INT( isChoice->getDefaultValue(i) ) + QString::fromUtf8(", ") + NUM_INT(i) + QLatin1Char(')') );
@@ -2513,7 +2546,7 @@ exportKnobValues(int indentLevel,
                     int v = std::min( 1., std::max( 0., std::floor(isGrp->getValue(i, ViewIdx(0), true) + 0.5) ) );
                     QString vStr = v ? QString::fromUtf8("True") : QString::fromUtf8("False");
                     WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setOpened(") + vStr + QString::fromUtf8(")") );
-                } else if ( dynamic_cast<KnobBytes*>(isStr) ) {
+                } else if ( dynamic_cast<KnobBytes * >(isStr) ) {
                     // binary data (Python bytes), which a string literal can't hold: hexadecimal
                     std::string v = isStr->getValue(i, ViewIdx(0), true);
                     if ( v.size() > KnobBytes::maxExportLength() - std::min(gExportedBytes, KnobBytes::maxExportLength()) ) {
@@ -2529,7 +2562,7 @@ exportKnobValues(int indentLevel,
                 } else if (isStr) {
                     std::string v = isStr->getValue(i, ViewIdx(0), true);
                     // the file parameters of the nodes, as the .ntp file saves them (ProjectSerialization::initialize())
-                    if ( gSavedPathFolders && dynamic_cast<const EffectInstance*>( knob->getHolder() ) &&
+                    if ( gSavedPathFolders && dynamic_cast<const EffectInstance * >( knob->getHolder() ) &&
                          ( dynamic_cast<KnobFile * >(isStr) || dynamic_cast<KnobOutputFile * >(isStr) ) ) {
                         v = filePathToSave(*gSavedPathFolders, v);
                     }
@@ -3362,7 +3395,7 @@ exportUserKnobValues(int indentLevel,
     const KnobsVec& knobs = node->getKnobs();
 
     for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
-        if ( (*it)->isUserKnob() && !dynamic_cast<KnobPage*>( it->get() ) &&
+        if ( (*it)->isUserKnob() && !dynamic_cast<KnobPage * >( it->get() ) &&
              exportKnobValues(indentLevel, *it, QString::fromUtf8("lastNode.getParam(") + ESC( (*it)->getName() ) + QLatin1Char(')'), true, ts) ) {
             WRITE_STATIC_LINE("");
         }
@@ -3455,7 +3488,7 @@ exportAllNodeKnobs(int indentLevel,
         WRITE_STATIC_LINE("");
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# Create the user parameters");
     }
-    for (std::list<KnobPage*>::iterator it2 = userPages.begin(); it2 != userPages.end(); ++it2) {
+    for (std::list<KnobPage * >::iterator it2 = userPages.begin(); it2 != userPages.end(); ++it2) {
         const QString createPage = QString::fromUtf8("lastNode.createPageParam(") + ESC( (*it2)->getName() ) + QString::fromUtf8(", ") +
                                    ESC( (*it2)->getLabel() ) + QString::fromUtf8(")");
         WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8( NATRON_PYTHON_NAMESPACE::pythonSetAttr( "lastNode", (*it2)->getName(), createPage.toStdString() ).c_str() ) );
@@ -3589,8 +3622,8 @@ exportKnobLinks(int indentLevel,
         // group, a separator or a button, which have no links)
         KnobIPtr cloneLink = cloneOriginal ? cloneOriginal->getKnobByName( (*it2)->getName() ) : KnobIPtr();
         if ( cloneLink && ( ( !cloneLink->isDeclaredByPlugin() && !cloneLink->isUserKnob() ) || !(*it2)->getIsPersistent() ||
-                            dynamic_cast<KnobPage*>( it2->get() ) || dynamic_cast<KnobGroup*>( it2->get() ) ||
-                            dynamic_cast<KnobSeparator*>( it2->get() ) || dynamic_cast<KnobButton*>( it2->get() ) ) ) {
+                            dynamic_cast<KnobPage * >( it2->get() ) || dynamic_cast<KnobGroup * >( it2->get() ) ||
+                            dynamic_cast<KnobSeparator * >( it2->get() ) || dynamic_cast<KnobButton * >( it2->get() ) ) ) {
             cloneLink.reset();
         }
         // a dimension that the user unlinked from the original: unlinked again, with its own values, which the link
@@ -4041,7 +4074,7 @@ exportGroupInternal(int indentLevel,
         if ( !(*it)->isActivated() || !(*it)->isPartOfProject() ) {
             continue;
         }
-        if ( const PlaceholderNode* placeholder = dynamic_cast<const PlaceholderNode*>( (*it)->getEffectInstance().get() ) ) {
+        if ( const PlaceholderNode * placeholder = dynamic_cast<const PlaceholderNode * >( (*it)->getEffectInstance().get() ) ) {
             // its parameters are those of a plug-in that this Natron doesn't have, which a script can't set
             throw std::runtime_error( QCoreApplication::translate("NodeCollection", "%1 is a placeholder for the missing plug-in %2: it can only be saved in a .%3 project, which keeps its parameters.")
                                       .arg( QString::fromUtf8( (*it)->getFullyQualifiedName().c_str() ),
@@ -4122,7 +4155,7 @@ exportGroupInternal(int indentLevel,
         WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode = app.createNode(") + ESC(nodeName) + QString::fromUtf8(", ") +
                                                  NUM_INT(nodeMajor) + QString::fromUtf8(", ") + groupName +
                                                  createProperties + QString::fromUtf8(")") );
-        if ( !dynamic_cast<GroupOutput*>( (*it)->getEffectInstance().get() ) ) {
+        if ( !dynamic_cast<GroupOutput * >( (*it)->getEffectInstance().get() ) ) {
             // Do not set script name of Output nodes:
             // it triggers an exception in Node::setScriptName()
             // see https://github.com/MrKepzie/Natron/issues/1452
@@ -4484,7 +4517,7 @@ NodeCollection::exportGroupToPython(const QString& pluginID,
     QString script;
     QString definitions;
 
-    exportWithPyPlugFunctions([&](QTextStream& ts) {
+    exportWithPyPlugFunctions([&](QTextStream & ts) {
         exportGroupToPythonScript(this, pluginID, pluginLabel, pluginDescription, pluginIconPath, pluginGrouping, version, moduleName, ts);
     }, script, definitions);
     output.append(script);

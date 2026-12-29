@@ -51,8 +51,11 @@
 #include <QThread>
 #include <QTimer>
 
+#include <ofxImageEffect.h> // kOfxImageEffectFileParamName
+
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
@@ -60,7 +63,12 @@
 #include "Engine/Project.h"
 #include "Engine/Settings.h"
 
+#include "OfxTestPlugin.h"
 #include "TestUtils.h"
+
+// the test decoder of OfxInstanceChangedLock_Test.cpp, which has the ID of a bundled reader and reads .natrontestlock
+// files (Tests/OfxTestPlugin)
+#define kSaveAsReader "net.sf.openfx.BlackmagicRAW"
 
 NATRON_NAMESPACE_USING
 
@@ -368,6 +376,52 @@ TEST(ProjectAutoSave, SaveFromAnotherThreadFixesRelativePaths)
     ASSERT_TRUE( saved.open(QIODevice::ReadOnly) );
     EXPECT_TRUE( saved.readAll().contains( expected.c_str() ) ) << "b.ntp doesn't have " << expected;
     // the handlers of the value changes, which the save posted to the main thread, run now, not in the next test
+    QCoreApplication::processEvents();
+}
+
+// A Save As to another folder rebases each file path relative to the project's folder ([Project]) once, also the file
+// of a Read node, whose decoder's knobs are the Read node's, and also between folders at other depths: the path of
+// the Read node was rebased twice, and named another file ([Project]/../a/a/b/... for [Project]/../a/b/...)
+TEST(ProjectAutoSave, SaveAsElsewhereRebasesFilePathsOnce)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kSaveAsReader }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dirA = tmpDir.path() + QString::fromUtf8("/a/b/");
+    const QString dirB = tmpDir.path() + QString::fromUtf8("/c/");
+    ASSERT_TRUE( QDir().mkpath(dirA) && QDir().mkpath(dirB) );
+    ASSERT_TRUE( appPTR->getCurrentSettings()->isAutoFixRelativeFilePathEnabled() );
+    const AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    project->resetProject();
+    ASSERT_TRUE( project->saveProject( dirA, QString::fromUtf8("a.ntp"), 0 ) );
+    NodePtr group = NatronTest::createNode(PLUGINID_NATRON_GROUP, project, NatronTest::GroupInitialNodes::eNone);
+    ASSERT_TRUE(group);
+    KnobFilePtr file = AppManager::createKnob<KnobFile>( group->getEffectInstance().get(), std::string("file") );
+    ASSERT_TRUE(file);
+    file->setValue("[Project]/missing/image.png");
+    // a Read node of a file that is not there (a sequence whose files are elsewhere)
+    CreateNodeArgs args( kSaveAsReader, project );
+    args.addParamDefaultValue<std::string>( kOfxImageEffectFileParamName, std::string("[Project]/missing/x.natrontestlock") );
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+    args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+    const NodePtr read = app->createNode(args);
+    ASSERT_TRUE(read);
+    ASSERT_EQ( PLUGINID_NATRON_READ, read->getPluginID() );
+    const KnobFilePtr readFile = std::dynamic_pointer_cast<KnobFile>( read->getKnobByName(kOfxImageEffectFileParamName) );
+    ASSERT_TRUE(readFile);
+    ASSERT_EQ( "[Project]/missing/x.natrontestlock", readFile->getValue() );
+
+    ASSERT_TRUE( project->saveProject( dirB, QString::fromUtf8("b.ntp"), 0 ) );
+    EXPECT_EQ( "[Project]/../a/b/missing/image.png", file->getValue() );
+    EXPECT_EQ( "[Project]/../a/b/missing/x.natrontestlock", readFile->getValue() );
+    QFile saved( dirB + QString::fromUtf8("b.ntp") );
+    ASSERT_TRUE( saved.open(QIODevice::ReadOnly) );
+    EXPECT_TRUE( saved.readAll().contains("[Project]/../a/b/missing/x.natrontestlock") ) << "b.ntp doesn't have the rebased path";
     QCoreApplication::processEvents();
 }
 

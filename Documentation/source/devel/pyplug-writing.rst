@@ -449,7 +449,10 @@ nodes or the project, and what it prints is printed once for each node; if it fa
 printed and written to the error log, and the report says so. If the new version renamed or
 changed a parameter, define ``upgradeInstance()`` in its Ext file: the upgrade calls it once the new
 node is made, with ``old``, the node of the old version, which can still be read. While it runs,
-the new node has a temporary name, which it replaces with the name of ``old`` afterwards::
+the new node has a temporary name, which it replaces with the name of ``old`` afterwards. It runs
+while the upgrade is being made, as ``createInstance()`` does: the data that depend on the inputs
+(regions of definition, metadata, layer menus) are computed, and the plug-ins are told of their
+inputs, once the upgrade is done::
 
     # In MyEffect_v2Ext.py: version 1 had one size for both directions
     def upgradeInstance(app, group, fromVersion, old):
