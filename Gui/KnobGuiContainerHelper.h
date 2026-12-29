@@ -270,6 +270,8 @@ protected:
      **/
     virtual QWidget* createKnobHorizontalFieldContainer(QWidget* parent) const;
 
+    virtual void createDeferredKnobWidgets(const KnobGuiPtr& knobGui) OVERRIDE FINAL;
+
     /**
      * @brief Returns the main container
      **/

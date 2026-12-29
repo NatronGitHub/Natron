@@ -315,6 +315,9 @@ void
 KnobGui::setReadOnly_(bool readOnly,
                       int dimension)
 {
+    if (_imp->widgetsDeferred) {
+        return;
+    }
     if (!_imp->customInteract) {
         setReadOnly(readOnly, dimension);
     }
@@ -368,6 +371,23 @@ KnobGui::hasWidgetBeenCreated() const
 }
 
 void
+KnobGui::reserveRowForLaterWidgets(QWidget* fieldContainer,
+                                   QWidget* labelContainer)
+{
+    assert(!_imp->widgetCreated);
+    _imp->field = fieldContainer;
+    _imp->labelContainer = labelContainer;
+    _imp->isOnNewLine = true;
+    _imp->widgetsDeferred = true;
+}
+
+bool
+KnobGui::areWidgetsDeferred() const
+{
+    return _imp->widgetsDeferred;
+}
+
+void
 KnobGui::onSetValueUsingUndoStack(const Variant & v,
                                   ViewSpec /*view*/,
                                   int dim)
@@ -393,7 +413,7 @@ KnobGui::onSetValueUsingUndoStack(const Variant & v,
 void
 KnobGui::onSetDirty(bool d)
 {
-    if (!_imp->customInteract) {
+    if (!_imp->customInteract && !_imp->widgetsDeferred) {
         setDirty(d);
     }
 }
@@ -650,7 +670,7 @@ void
 KnobGui::onAnimationLevelChanged(ViewSpec /*idx*/,
                                  int dimension)
 {
-    if (!_imp->customInteract) {
+    if (!_imp->customInteract && !_imp->widgetsDeferred) {
         KnobIPtr knob = getKnob();
         int dim = knob->getDimension();
         for (int i = 0; i < dim; ++i) {
@@ -771,9 +791,13 @@ KnobGui::onExprChanged(int dimension)
     }
     KnobIPtr knob = getKnob();
     std::string exp = knob->getExpression(dimension);
-    reflectExpressionState( dimension, !exp.empty() );
+    if (!_imp->widgetsDeferred) {
+        reflectExpressionState( dimension, !exp.empty() );
+    }
     if ( exp.empty() ) {
-        reflectAnimationLevel( dimension, knob->getAnimationLevel(dimension) );
+        if (!_imp->widgetsDeferred) {
+            reflectAnimationLevel( dimension, knob->getAnimationLevel(dimension) );
+        }
     } else {
         NodeSettingsPanel* isNodeSettings = dynamic_cast<NodeSettingsPanel*>(_imp->container);
         if (isNodeSettings) {
@@ -816,7 +840,9 @@ KnobGui::onExprChanged(int dimension)
         Q_EMIT expressionChanged();
     }
     onHelpChanged();
-    updateGUI(dimension);
+    if (!_imp->widgetsDeferred) {
+        updateGUI(dimension);
+    }
 } // KnobGui::onExprChanged
 
 void
@@ -825,13 +851,15 @@ KnobGui::onHelpChanged()
     if (_imp->descriptionLabel) {
         _imp->descriptionLabel->setToolTip( toolTip() );
     }
-    updateToolTip();
+    if (!_imp->widgetsDeferred) {
+        updateToolTip();
+    }
 }
 
 void
 KnobGui::onHasModificationsChanged()
 {
-    if (_imp->guiRemoved) {
+    if (_imp->guiRemoved || _imp->widgetsDeferred) {
         return;
     }
     if (_imp->descriptionLabel) {
@@ -844,6 +872,9 @@ KnobGui::onHasModificationsChanged()
 void
 KnobGui::onLabelChanged()
 {
+    if (_imp->widgetsDeferred) {
+        return;
+    }
     if (_imp->descriptionLabel) {
         KnobIPtr knob = getKnob();
         if (!knob) {
@@ -870,7 +901,9 @@ KnobGui::onLabelChanged()
 void
 KnobGui::onDimensionNameChanged(int dimension)
 {
-    refreshDimensionName(dimension);
+    if (!_imp->widgetsDeferred) {
+        refreshDimensionName(dimension);
+    }
 }
 
 NATRON_NAMESPACE_EXIT
