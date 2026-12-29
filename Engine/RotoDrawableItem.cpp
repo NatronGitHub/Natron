@@ -2556,7 +2556,7 @@ RotoDrawableItem::setExtraMatrix(bool setKeyframe,
                                  double time,
                                  const Transform::Matrix3x3& mat)
 {
-    _imp->extraMatrix->beginChanges();
+    const KnobChanges_RAII changes( _imp->extraMatrix->getHolder() );
     KnobDimensionsChange_RAII change(_imp->extraMatrix); // one change of the matrix, not one per coefficient
     if (setKeyframe) {
         _imp->extraMatrix->setValueAtTime(time, mat.a, ViewSpec::all(), 0); _imp->extraMatrix->setValueAtTime(time, mat.b, ViewSpec::all(), 1); _imp->extraMatrix->setValueAtTime(time, mat.c, ViewSpec::all(), 2);
@@ -2568,7 +2568,6 @@ RotoDrawableItem::setExtraMatrix(bool setKeyframe,
         _imp->extraMatrix->setValue(mat.g, ViewSpec::all(), 6); _imp->extraMatrix->setValue(mat.h, ViewSpec::all(), 7); _imp->extraMatrix->setValue(mat.i, ViewSpec::all(), 8);
     }
     change.end();
-    _imp->extraMatrix->endChanges();
 }
 
 void
@@ -2578,7 +2577,7 @@ RotoDrawableItem::resetTransformCenter()
     RectD bbox =  getBoundingBox(time);
     KnobDoublePtr centerKnob = _imp->center;
 
-    centerKnob->beginChanges();
+    const KnobChanges_RAII changes( centerKnob->getHolder() );
 
     std::pair<int, KnobIPtr> hasMaster = centerKnob->getMaster(0);
     if (hasMaster.second) {
@@ -2594,7 +2593,6 @@ RotoDrawableItem::resetTransformCenter()
             dynamic_cast<KnobI*>( centerKnob.get() )->slaveTo(i, hasMaster.second, i);
         }
     }
-    centerKnob->endChanges();
 }
 
 NATRON_NAMESPACE_EXIT

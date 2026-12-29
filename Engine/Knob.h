@@ -3644,18 +3644,22 @@ public:
 
 
 /**
- * @brief A beginChanges()/endChanges() block of a holder (none if nullptr), ended by the destructor, also on
- * exceptions (E.6, #2105): the values set in the block are evaluated (clip preferences, render) when the outermost
- * block of the holder ends. endChanges() must not throw (C.36, C.37: the destructor is noexcept): the plug-ins'
- * exceptions are caught by HostSupport, and the Python errors by the code that runs the callbacks.
+ * @brief A beginChanges()/endChanges() block of a holder (none if nullptr), ended by end() or at the latest by the
+ * destructor, also on exceptions and early returns (E.6, #2105): the values set in the block are evaluated (clip
+ * preferences, render) when the outermost block of the holder ends. discardRendering is given to endChanges().
+ * endChanges() must not throw (C.36, C.37: the destructor is noexcept): the plug-ins' exceptions are caught by
+ * HostSupport, and the Python errors by the code that runs the callbacks.
  **/
 class KnobChanges_RAII
 {
-    KnobHolder* const _holder;
+    KnobHolder* _holder;
+    const bool _discardRendering;
 
 public:
-    explicit KnobChanges_RAII(KnobHolder* holder)
+    explicit KnobChanges_RAII(KnobHolder* holder,
+                              bool discardRendering = false)
         : _holder(holder)
+        , _discardRendering(discardRendering)
     {
         if (_holder) {
             _holder->beginChanges();
@@ -3664,9 +3668,24 @@ public:
 
     ~KnobChanges_RAII()
     {
-        if (_holder) {
-            _holder->endChanges();
-        }
+        end();
+    }
+
+    // Ends the block now, before the end of the scope (e.g. before the destruction of a scope object declared after
+    // this one, or before code that must run outside the block), with the discardRendering of the constructor or the
+    // one given; the second call does nothing. Returns what endChanges() returns, false if the block was ended already.
+    bool end()
+    {
+        return end(_discardRendering);
+    }
+
+    bool end(bool discardRendering)
+    {
+        KnobHolder* const holder = _holder;
+
+        _holder = nullptr;
+
+        return holder ? holder->endChanges(discardRendering) : false;
     }
 
     KnobChanges_RAII(const KnobChanges_RAII&) = delete;

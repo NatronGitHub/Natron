@@ -467,6 +467,15 @@ Node::isInputOnlyAlpha(int inputNb) const
     return (inputSupportedComps.size() == 1 && inputSupportedComps.front().getNumComponents() == 1);
 }
 
+bool
+Node::areInputsInitialized() const
+{
+    // a multi-instance child (a track of an old Tracker) has its parent's inputs, as in getInputInternal()
+    NodePtr parent = _imp->multiInstanceParent.lock();
+
+    return parent ? parent->areInputsInitialized() : _imp->inputsInitialized.load();
+}
+
 int
 Node::getNInputs() const
 {

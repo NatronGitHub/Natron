@@ -159,8 +159,8 @@ use Mesa's software renderer. Set the environment variable
    LIBGL_ALWAYS_SOFTWARE=1 ./Natron
 
 This needs the Mesa OpenGL drivers of your distribution, which most
-distributions install with the desktop. Software rendering is much slower than
-a graphics card.
+distributions install with the desktop; NVIDIA's own driver ignores the
+variable. Software rendering is much slower than a graphics card.
 
 Other ways to install Natron
 ----------------------------

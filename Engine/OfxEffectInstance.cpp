@@ -219,7 +219,7 @@ struct OfxEffectInstancePrivate
     // it locks for writing (#1862),
     // see CP.21 (https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-lock) and CP.22
     // (https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-unknown).
-    mutable QReadWriteLock preferencesLock;
+    mutable QRecursiveReadWriteLock preferencesLock;
     mutable QReadWriteLock renderSafetyLock;
     mutable RenderSafetyEnum renderSafety;
     mutable bool wasRenderSafetySet;
@@ -313,7 +313,7 @@ struct OfxEffectInstancePrivate
         , selectionRectangleStateKnob()
         , undoRedoTextKnob()
         , undoRedoStateKnob()
-        , preferencesLock(QReadWriteLock::Recursive)
+        , preferencesLock()
         , renderSafetyLock()
         , renderSafety(eRenderSafetyUnsafe)
         , wasRenderSafetySet(false)
@@ -372,7 +372,7 @@ struct OfxEffectInstancePrivate
         : effect()
         , natronPluginID(other.natronPluginID)
         , overlayInteract()
-        , preferencesLock(QReadWriteLock::Recursive)
+        , preferencesLock()
         , renderSafetyLock()
         , renderSafety(other.renderSafety)
         , wasRenderSafetySet(other.wasRenderSafetySet)
@@ -629,16 +629,16 @@ public:
 // (onMetadataRefreshed(), on the main thread) blocks the new readers, and it waits for a render that may wait for that
 // context (#2701). In the effect's own OpenGL action the try always succeeds: renderRoI() took the lock before the
 // context, and the lock is recursive.
-class ActionPreferencesLocker
+class SCOPED_CAPABILITY ActionPreferencesLocker
 {
 public:
-    explicit ActionPreferencesLocker(QReadWriteLock* lock)
+    explicit ActionPreferencesLocker(QRecursiveReadWriteLock* lock) ACQUIRE_SHARED(lock)
         : _lock(lock)
     {
-        EffectInstance::lockForReadInAction(_lock);
+        EffectInstance::lockForReadInAction(lock);
     }
 
-    ~ActionPreferencesLocker()
+    ~ActionPreferencesLocker() RELEASE()
     {
         _lock->unlock();
     }
@@ -647,7 +647,7 @@ public:
     ActionPreferencesLocker& operator=(const ActionPreferencesLocker&) = delete;
 
 private:
-    QReadWriteLock* const _lock;
+    QRecursiveReadWriteLock* const _lock;
 };
 
 NATRON_NAMESPACE_ANONYMOUS_EXIT
@@ -741,6 +741,8 @@ OfxEffectInstance::createOfxImageEffectInstance(OFX::Host::ImageEffect::ImageEff
         _imp->doesTemporalAccess = _imp->effect->temporalAccess();
         _imp->multiplanar = _imp->effect->isMultiPlanar();
 
+        // Not a KnobChanges_RAII: the block ends after the catch blocks below, and on an exception the instance is
+        // discarded without it ending, which would evaluate the changes of an effect whose plug-in instance is gone.
         beginChanges();
         OfxStatus stat;
         {
@@ -1116,8 +1118,9 @@ OfxEffectInstance::resumeSingleInstance()
 
     // As in createOfxImageEffectInstance(): while kOfxActionCreateInstance runs, the values the
     // plug-in sets in its constructor send no kOfxActionInstanceChanged (initialized is false, and
-    // the changes are bracketed), since the plug-in's objects are not built yet.
-    beginChanges();
+    // the changes are bracketed), since the plug-in's objects are not built yet. The block renders only on success: an
+    // exception ends it without a render, as the failure does, since the plug-in instance isn't created.
+    KnobChanges_RAII changes(this, true);
     _imp->initialized = false;
     OfxStatus stat;
     {
@@ -1136,7 +1139,7 @@ OfxEffectInstance::resumeSingleInstance()
         _imp->suspendedSingleInstancePlugin = plugin;
         _imp->releaseSingleInstance();
         _imp->initialized = true;
-        endChanges(true); // the plug-in gets nothing
+        changes.end(true); // the plug-in gets nothing
         getNode()->setPersistentMessage( eMessageTypeError, tr("Could not create the instance of the plug-in again.").toStdString() );
 
         return;
@@ -1144,7 +1147,7 @@ OfxEffectInstance::resumeSingleInstance()
     _imp->created = true;
     _imp->initialized = true;
     _imp->effect->setSuspendState(OfxImageEffectInstance::eSuspendStateNone);
-    endChanges();
+    changes.end(false);
     // the plug-in gets kOfxImageEffectActionGetClipPreferences before it renders, as after its creation
     ignore_result( refreshMetadata_public(false) );
     tryInitializeOverlayInteracts();
@@ -2860,8 +2863,9 @@ OfxEffectInstance::render(const RenderActionArgs& args)
             try {
                 glScope->setOutput( *glOutput.image, ofxRoI, getNode()->isGLFinishRequiredBeforeRender() );
             } catch (const std::exception& e) {
-                // the output texture can't be created (out of OpenGL memory, or no texture format for the output
-                // image, e.g. two components): render again without OpenGL (#1945)
+                // the output texture can't be created (out of OpenGL memory, even without the context's idle
+                // textures, or no texture format for the output image, e.g. two components): render again without
+                // OpenGL (#1945)
                 qDebug() << getScriptName_mt_safe().c_str() << "OpenGL render:" << e.what() << "- rendering on the CPU";
 
                 return eStatusOutOfMemory;
@@ -2951,7 +2955,15 @@ OfxEffectInstance::render(const RenderActionArgs& args)
         // rendering." kOfxStatErrMemory is what a plug-in returns when clipLoadTexture runs out of OpenGL
         // memory: "The plug-in should abort the GL render and return kOfxStatErrMemory, after which the host
         // can decide to retry the operation with CPU based processing" (#1945). eStatusOutOfMemory makes
-        // renderRoI() render again on the CPU, if the plug-in can.
+        // renderRoI() render again on the CPU, if the plug-in can. Out of memory, the idle textures of the render's
+        // context are given back too, when its session has given back its own (OpenGLRenderScope::setOutOfMemory()),
+        // as the buffer APIs' idle memory (GPURenderSession::setOutOfMemory()).
+        if (stat != kOfxStatGPURenderFailed) {
+            if ( OpenGLRenderScope * scope = OpenGLRenderScope::current() ) {
+                scope->setOutOfMemory();
+            }
+        }
+
         return eStatusOutOfMemory;
     }
     if (stat == kOfxStatOK) {
@@ -4207,7 +4219,7 @@ OfxEffectInstance::onScriptNameChanged(const std::string& fullyQualifiedName)
     _imp->effect->getProps().setStringProperty(kNatronOfxImageEffectPropInstanceId, scriptname);
 }
 
-QReadWriteLock*
+QRecursiveReadWriteLock*
 OfxEffectInstance::getClipPreferencesLock() const
 {
     return &_imp->preferencesLock;

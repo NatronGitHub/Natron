@@ -36,6 +36,7 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include <QtCore/QFile>
 #include <QtCore/QTemporaryDir>
@@ -179,6 +180,34 @@ restoredIndex(const std::string& name,
     return knob->getValue();
 }
 } // anonymous namespace
+
+// The menus of an OpenFX plug-in are populated while its parameters are made, before the node's inputs exist: they
+// asked whether an input is connected (KnobChoice::hasUnconnectedInput()) through Node::getInput(), which printed
+// "Node::getInput(): inputs not initialized" for each menu of every node with a required input that was created. They
+// are not connected then, and the node isn't asked. The message is a qDebug(): this checks the Debug builds only.
+TEST(OfxChoiceRestore, CreationDoesNotAskForInputsBeforeTheyExist)
+{
+#ifdef QT_NO_DEBUG_OUTPUT
+    GTEST_SKIP() << "qDebug() is compiled out in this configuration (QT_NO_DEBUG_OUTPUT): the message is never printed";
+#endif
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginChoiceRestore) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginChoiceRestore);
+
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr node;
+    std::vector<std::string> messages;
+    {
+        const NatronTest::QtMessageRecorder recorder;
+        node = nodes.add( createNode() );
+        messages = recorder.messages();
+    }
+    ASSERT_TRUE( bool(node) );
+    for (const std::string& message : messages) {
+        EXPECT_EQ( std::string::npos, message.find("inputs not initialized") ) << message;
+    }
+}
 
 // A plug-in without option IDs restores the saved index. Its options were A, B, C, and are now B, C, D: each one
 // renamed to the next. A project that had "B" (index 1) gets index 1, which is now "C". It got index 0, the option

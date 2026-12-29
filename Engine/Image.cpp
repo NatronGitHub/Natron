@@ -878,10 +878,8 @@ Image::pasteFromForDepth(const Image & srcImg,
     // NOTE: before removing the following asserts, please explain why an empty image may happen
 
     QWriteLocker k(&_entryLock);
-    std::unique_ptr<QReadLocker> k2;
-    if (takeSrcLock && &srcImg != this) {
-        k2.reset( new QReadLocker(&srcImg._entryLock) );
-    }
+    // a null lock locks nothing
+    QReadLocker k2( (takeSrcLock && &srcImg != this) ? &srcImg._entryLock : nullptr );
 
     const RectI & bounds = _bounds;
     const RectI & srcBounds = srcImg._bounds;

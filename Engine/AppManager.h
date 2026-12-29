@@ -206,7 +206,8 @@ public:
 
     void setAsTopLevelInstance(int appID);
 
-    const AppInstanceVec& getAppInstances() const WARN_UNUSED_RETURN;
+    // a copy, taken under the instances' lock
+    AppInstanceVec getAppInstances() const WARN_UNUSED_RETURN;
     AppInstancePtr getTopLevelInstance () const WARN_UNUSED_RETURN;
     const PluginsMap & getPluginsList() const WARN_UNUSED_RETURN;
     /// the version of pluginId for majorVersion (-1: the highest) that choosePluginVersion() picks; throws if pluginId

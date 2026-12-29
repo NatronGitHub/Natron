@@ -155,7 +155,8 @@ jobs:
       - name: Build Natron (${{ inputs.config }})
         run: |
           set -eo pipefail
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ inputs.config }}
+          # NATRON_THREAD_SAFETY_WERROR: -Wthread-safety warnings are errors where the compiler has the analysis (Clang 21 and later)
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ inputs.config }} -DNATRON_THREAD_SAFETY_WERROR=ON
           cmake --build build -j$(nproc)
           # the test plug-in is in the ARM64 folder that HostSupport searches (ofxhArchDirs.h)
           ls build/Tests/OfxPlugins/NatronTestPlugin.ofx.bundle/Contents/Win-arm64/

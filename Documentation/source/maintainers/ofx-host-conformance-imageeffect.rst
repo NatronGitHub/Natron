@@ -605,7 +605,7 @@ Mapping: N OfxEffectInstance.cpp ``OfxEffectInstance::renderThreadSafety`` maps 
    * - 6.6
      - `ofxThreadSafety.rst:41-57 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxThreadSafety.rst?plain=1#L41-L57>`__ host locking of API calls: fine-grained, readers do not block readers
      - SHOULD
-     - ``preferencesLock`` is a QReadWriteLock, read-locked in render actions and write-locked only when clip prefs are pushed (OfxEffectInstance.cpp ``OfxEffectInstance::onMetadataRefreshed``).
+     - ``preferencesLock`` is a QRecursiveReadWriteLock (a QReadWriteLock in recursive mode), read-locked in render actions and write-locked only when clip prefs are pushed (OfxEffectInstance.cpp ``OfxEffectInstance::onMetadataRefreshed``).
      - OK
    * - 6.7
      - `ofxThreadSafety.rst:59-62 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxThreadSafety.rst?plain=1#L59-L62>`__ abort the render thread when the user changes a value
@@ -656,7 +656,7 @@ HS ofxhImageEffect.cpp: the suite functions, gathered in ``gImageEffectSuite``. 
    * - 7.6
      - clipGetImage returns: Failed when the image does not exist (plug-in assumes black), ErrMemory on OOM, ErrBadHandle on a bad clip
      - MUST
-     - A NULL image gives kOfxStatFailed, a bad clip kOfxStatErrBadHandle, and a ``std::bad_alloc`` kOfxStatErrMemory, with NULL outputs, in clipGetImage (HS/ofxhImageEffect.cpp), clipGetImagePlane, clipGetStereoscopicImage, clipGetRegionOfDefinition and imageMemoryLock. Exception: a NaN time gives kOfxStatFailed before the outputs are set, so they keep what the plug-in put there (``clipGetImage`` and ``clipGetRegionOfDefinition``, HS/ofxhImageEffect.cpp).
+     - A NULL image gives kOfxStatFailed, a bad clip kOfxStatErrBadHandle, and a ``std::bad_alloc`` kOfxStatErrMemory, with NULL outputs, in clipGetImage (HS/ofxhImageEffect.cpp), clipGetImagePlane, clipGetStereoscopicImage, clipGetRegionOfDefinition and imageMemoryLock. A NaN time, or a fetch region with a NaN coordinate, gives kOfxStatFailed with the NULL outputs too (HS/ofxhImageEffect.cpp ``hasNaN``), and clipGetRegionOfDefinition gives the empty rectangle on every failure.
      - OK
    * - 7.7
      - clipReleaseImage: OK / BadHandle
@@ -666,8 +666,8 @@ HS ofxhImageEffect.cpp: the suite functions, gathered in ``gImageEffectSuite``. 
    * - 7.8
      - clipGetRegionOfDefinition: bounds in canonical coordinates; Failed if it cannot be determined
      - MUST
-     - ``clipGetRegionOfDefinition`` returns Failed for an invalid RoD. N OfxClipInstance.cpp ``OfxClipInstance::getRegionOfDefinitionInternal`` returns an empty RoD for a disconnected input or a failed upstream RoD, and ``clipGetRegionOfDefinition`` then returns kOfxStatOK with it, not kOfxStatFailed (`ofxImageEffect.h:1647 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1647>`__ "the region could not be determined"). The RoD of the plug-in that asks then usually fails too.
-     - PARTIAL
+     - ``clipGetRegionOfDefinition``, with or without a view, gets the RoD and its status from ``getRegionOfDefinitionStatus()`` (HS). N OfxClipInstance.cpp ``OfxClipInstance::getRegionOfDefinitionStatus`` returns kOfxStatFailed and the empty rectangle when the upstream RoD failed (`ofxImageEffect.h:1647 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1647>`__ "the region could not be determined") or isn't valid, and kOfxStatOK with the empty rectangle for a disconnected input (test ``FailedRoDRender.FailedInputRoDIsAFailureForThePlugin``). The plug-in's action that asks then fails too.
+     - OK
    * - 7.9
      - abort: returns 0/1
      - MUST
@@ -686,7 +686,7 @@ HS ofxhImageEffect.cpp: the suite functions, gathered in ``gImageEffectSuite``. 
    * - 7.12
      - imageMemoryLock: 16-byte aligned; locks nest; contents kept across relocks; ErrMemory → NULL
      - MUST
-     - malloc (``RamBuffer``, CacheEntry.h) is 16-byte aligned on the supported 64-bit platforms. The lock count nests (PluginMemory.cpp lock). The buffer never moves. In HS ``imageMemoryLock()``, a ``std::bad_alloc`` gives kOfxStatErrMemory with ``*returnedPtr`` set to NULL; any other exception gives kOfxStatErrBadHandle.
+     - malloc (``RamBuffer``, CacheEntry.h) is 16-byte aligned on the supported 64-bit platforms. The lock count nests (PluginMemory.cpp lock). The buffer never moves. In HS ``imageMemoryLock()``, a ``std::bad_alloc`` gives kOfxStatErrMemory with ``*returnedPtr`` set to NULL; any other exception gives kOfxStatErrBadHandle. A lock that fails isn't counted (HS unlocks it), so the next imageMemoryUnlock unlocks a lock that succeeded.
      - OK
    * - 7.13
      - imageMemoryUnlock: unlocking an unlocked handle has no effect
@@ -739,9 +739,9 @@ Verdict counts
    * - verdict
      - count
    * - OK
-     - 92
+     - 93
    * - PARTIAL
-     - 14
+     - 13
    * - WRONG
      - 2
    * - MISSING
@@ -784,7 +784,5 @@ Spec-only
 10. **The default output premultiplication differs from the spec default** (3.12, PARTIAL). It is shared with HS and is deliberate, won't fix.
 
 11. **A non-optional clip can read as disconnected during a render** (4.11, PARTIAL): the output clip of a node with nothing downstream, and a mask input whose mask checkbox is off.
-
-12. **clipGetRegionOfDefinition returns kOfxStatOK with an empty RoD when the upstream RoD failed** (7.8, PARTIAL), instead of kOfxStatFailed.
 
 NEXT items met: HostSupport descriptor inheritance of SupportsTiles (an upstream HostSupport bug), which is correct in this HostSupport (2.8). kOfxImageEffectPluginPropObsolete: plug-ins that set it are loaded but not offered for new nodes; Natron does not read the Natron extension kNatronOfxImageEffectPropDeprecated.

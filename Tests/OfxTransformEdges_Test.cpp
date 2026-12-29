@@ -513,6 +513,89 @@ TEST(OfxTransformEdges, OwnRoIGetsTheEdgePixels)
     }
 }
 
+// The edge strip at a render scale and a pixel aspect ratio other than 1. The clamp strip is 2 source pixels thick
+// (clampRoIToSourceEdges()): 2·PAR/rs.x by 2/rs.y in canonical coordinates. A Generator with pixel aspect ratio par,
+// then A, a folded TransformEdges node with Extend Edges translated far along x and y, then the receiver, with Black
+// Outside, rendered at the scale 1/2^mipmapLevel (a proxy render at scale 1/2 for level 1, an anamorphic source for
+// par 2), with and without a request pass: the receiver's Source image is the source's corner, 2 pixels by 2 at that
+// scale. Without the factor PAR or 1/rs, the strip is 1 pixel thick along that axis.
+// https://github.com/NatronGitHub/Natron/issues/2584.
+TEST(OfxTransformEdges, EdgeStripAtRenderScaleAndPixelAspectRatio)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginTransformEdges }) ) {
+        return;
+    }
+    const double kFar = 100000.;
+    struct Case
+    {
+        const char* name;
+        unsigned int mipmapLevel;
+        double par;
+        double t; // A's translation, along x and y
+    };
+    const Case cases[] = {
+        { "render scale 1/2", 1, 1., kFar },
+        { "pixel aspect ratio 2", 0, 2., kFar },
+        { "render scale 1/2, pixel aspect ratio 2", 1, 2., kFar },
+        { "render scale 1/2, pixel aspect ratio 2, other corner", 1, 2., -kFar },
+    };
+    for (const bool requestPass : { true, false }) {
+        SCOPED_TRACE(requestPass ? "with a request pass" : "without a request pass");
+        for (const Case& c : cases) {
+            SCOPED_TRACE(c.name);
+            NatronTest::NodeScope nodes;
+            NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+            NodePtr a = nodes.create(kNatronTestPluginTransformEdges);
+            NodePtr receiver = nodes.create(kNatronTestPluginTransformEdges);
+            ASSERT_TRUE(generator && a && receiver);
+            KnobDoublePtr par = std::dynamic_pointer_cast<KnobDouble>( generator->getKnobByName("par") );
+            KnobIntPtr edges = std::dynamic_pointer_cast<KnobInt>( a->getKnobByName("edges") );
+            KnobDoublePtr tx = std::dynamic_pointer_cast<KnobDouble>( a->getKnobByName("tx") );
+            KnobDoublePtr ty = std::dynamic_pointer_cast<KnobDouble>( a->getKnobByName("ty") );
+            KnobIntPtr receiverEdges = std::dynamic_pointer_cast<KnobInt>( receiver->getKnobByName("edges") );
+            KnobDoublePtr receiverTx = std::dynamic_pointer_cast<KnobDouble>( receiver->getKnobByName("tx") );
+            ASSERT_TRUE(par && edges && tx && ty && receiverEdges && receiverTx) << "no par, edges, tx or ty parameter";
+            par->setValue(c.par);
+            edges->setValue(kExtend);
+            tx->setValue(c.t);
+            ty->setValue(c.t);
+            receiverEdges->setValue(kBlackOutside);
+            receiverTx->setValue(0.);
+            const ProjectPtr project = generator->getApp()->getProject();
+            ASSERT_TRUE( project->connectNodes(0, generator, a) );
+            ASSERT_TRUE( project->connectNodes(0, a, receiver) );
+
+            EffectInstancePtr source = generator->getEffectInstance();
+            ASSERT_EQ( c.par, source->getAspectRatio(-1) ) << "the Generator's pixel aspect ratio";
+            const RenderScale scale = RenderScale::fromMipmapLevel(c.mipmapLevel);
+            RectD rod;
+            ASSERT_NE( eStatusFailed, source->getRegionOfDefinition_public(generator->getHashValue(), 1., scale, ViewIdx(0), &rod, 0) );
+            const RectI bounds = rod.toPixelEnclosing(c.mipmapLevel, c.par);
+            ASSERT_GT(bounds.width(), 4);
+            ASSERT_GT(bounds.height(), 4);
+
+            appPTR->clearAllCaches();
+            NatronTestPlugin::setCounter("TransformEdges.render.noSource", 0);
+            NatronTestPlugin::setCounter("TransformEdges.render.pixel", -1);
+            for (const char* side : { "x1", "y1", "x2", "y2" }) {
+                NatronTestPlugin::setCounter(std::string("TransformEdges.render.") + side, -1000000);
+            }
+            ASSERT_TRUE( bool( NatronTestPlugin::renderFrame(receiver, 1., true, AbortableRenderInfoPtr(), nullptr, 0,
+                                                             requestPass, false, c.mipmapLevel) ) )
+                    << "the render failed";
+            EXPECT_EQ( 0, NatronTestPlugin::counter("TransformEdges.render.noSource") );
+            // the corner of the source that A's translation moves the receiver's region away from: the first 2 pixels
+            // (a translation by +kFar) or the last 2 (-kFar) on each axis
+            const bool low = c.t > 0.;
+            EXPECT_EQ( low ? bounds.x1 : bounds.x2 - 2, NatronTestPlugin::counter("TransformEdges.render.x1") );
+            EXPECT_EQ( low ? bounds.x1 + 2 : bounds.x2, NatronTestPlugin::counter("TransformEdges.render.x2") );
+            EXPECT_EQ( low ? bounds.y1 : bounds.y2 - 2, NatronTestPlugin::counter("TransformEdges.render.y1") );
+            EXPECT_EQ( low ? bounds.y1 + 2 : bounds.y2, NatronTestPlugin::counter("TransformEdges.render.y2") );
+            EXPECT_EQ( 500, NatronTestPlugin::counter("TransformEdges.render.pixel") ) << "the source pixel isn't the Generator's 0.5";
+        }
+    }
+}
+
 // The edge strip of a folded source that the receiver also reads directly: the Generator is the receiver's Direct
 // input (as the second input of a Merge), whose region of interest is the right half of the receiver's region, and
 // through A, a folded TransformEdges node translated far along x, its Source input. Natron folds A, and the region of

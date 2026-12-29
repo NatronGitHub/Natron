@@ -80,10 +80,8 @@ knobs age, request pass…) that these chapters use.
     :caption: Audits and snapshots
 
     ofx-host-conformance
-    todo
     planned-features
     gpu-plugins
-    issue-triage
 
 .. toctree::
     :maxdepth: 2

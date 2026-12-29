@@ -503,6 +503,61 @@ GPU API) prints a line per OpenGL render action
 ("OpenGL render: <node> frame <t> (<renderer>)"), e.g. to check that
 NatronRenderer rendered a GPU project with OpenGL.
 
+**Texture reuse.** Each context keeps the textures of its finished renders
+for the next ones (HostSupport's texture pool: the output's, and the inputs'
+that the plug-in didn't free), so that a sequence of frames of one size
+allocates them once, as far as they fit in the context's bound: a texture
+larger than the bound is never kept, and one that doesn't fit with those
+kept already is allocated again each frame (a UHD float RGBA texture is about
+127 MiB, so with 2 contexts a context keeps two of them, and with 8 none).
+The contexts of a device share 512 MiB
+(``GPUContextPool::kTexturePoolBytesPerDevice``): each context's bound
+(``Hooks::bufferPoolBytes``) is that divided by "No. of OpenGL Contexts"
+when the context is created (``texturePoolBytesPerContext()``), and a context
+keeps its bound when the setting changes. No context is destroyed before
+Natron quits, so after the setting is raised the contexts of a device may
+keep more: less than twice 512 MiB after a single raise, and at most
+512 MiB × (1 + 1/2 + … + 1/8), about 1.4 GiB, when it is raised one step at
+a time from 1 to 8. OpenGL deletes a texture in the context current on the
+calling thread, so ``GPUContextPool::trimTexturePools()``
+deletes the idle textures of the context that the calling thread holds at
+once, and those of the other contexts when a thread next makes them current,
+before their next render. The trims of the GPU APIs below
+(``OpenGLBackend::trimBufferPools()``) run on threads that hold no context:
+they call ``GPUContextPool::trimUnclaimedTexturePools()``, which deletes at
+once the idle textures of the contexts that no render is lent and no thread
+holds or reserves, by making each one current in turn, and those of the
+others when they are next made current. The contexts to which instances are
+still attached are trimmed at once too (an instance that rendered with
+OpenGL stays attached to its context until its node is deleted, and a
+cleared render clone until a later OpenGL frame on that device): the
+instances stay attached and get no ``kOfxActionOpenGLContextDetached``, and
+only the pool's idle textures are deleted, no OpenGL object of the plug-in,
+so a context that no longer renders, for example after OpenGL is turned off
+in the Preferences, gives its idle textures back at the next trim. A context
+that renders during the trim only deletes the textures it had then, when the
+render first gives one back; if it never renders again (OpenGL turned off or
+its device unchecked during that render), the textures that render gives back
+stay idle until the next trim (Clear All Caches, memory pressure) or until
+Natron quits. The trim
+runs on a thread of its own, which it waits for: the calling thread may have
+a context of Qt's current (the viewer's, on the main thread), which on Linux
+may be a GLX context while the pool's are EGL contexts, and HostSupport saves
+and restores only a context of the pool's own API.
+``flushResources`` (``OfxHost::flushOpenGLResources()``, which a plug-in
+short of GPU memory calls during its render) calls ``trimTexturePools()``
+on the plug-in's thread, and returns
+``kOfxStatOK``, so that the plug-in retries its allocation, only if the
+plug-in's context had idle textures; it doesn't destroy the idle contexts.
+An OpenGL render that runs out of memory (it returns
+``kOfxStatGPUOutOfMemory`` or ``kOfxStatErrMemory``, or its output or input
+texture can't be made: ``OpenGLRenderScope::setOutOfMemory()``) deletes the
+idle textures of its own context when the scope ends, after the render's
+session gave its textures back and while the context is still current, before
+Natron renders it again on the CPU; the other contexts keep theirs. An output
+texture that OpenGL can't allocate is first tried once more, if the context
+had idle textures, after they are deleted, as the buffer APIs' pools do.
+
 GL entry points of the viewer and the other OpenGL widgets are loaded with
 **glad** (``Global/GLIncludes.h``), from a context of Qt's with Qt's loader
 (``AppManager::setOpenGLFunctionLoader()``); the renders never use glad's
@@ -608,10 +663,14 @@ with one mechanism for all of them:
   HostSupport's ``Device`` of each device keeps the device memory of the
   finished sessions for the next ones (its buffer pool, at most 512 MiB and
   64 idle buffers per ``Device`` by default, ``Hooks::bufferPoolBytes``; for
-  CUDA, the release threshold of the ``Device``'s memory pool). On Apple
-  silicon, on integrated GPUs and on a CPU OpenCL device, that memory is
-  system RAM, outside the RAM cache's limit. It stays held until
-  ``Device::trimBufferPool()`` or the ``Device``'s destruction.
+  CUDA, the release threshold of the ``Device``'s memory pool), and the host
+  staging buffers of its copies, within a bound of their own of the same size
+  (Metal's texture copies; the OpenCL and CUDA copies of top-down rows, and
+  OpenCL image rows that aren't a whole number of pixels apart), in system
+  RAM. On Apple silicon, on integrated GPUs and on a CPU OpenCL device, the
+  device memory is system RAM too, outside the RAM cache's limit. It stays
+  held until ``Device::trimBufferPool()``, which frees both, or the
+  ``Device``'s destruction.
   ``GPUApiBackend::trimBufferPools()`` trims every ``Device`` of the API; a
   render that runs during a trim gives its buffers back to the pool when it
   ends, after the trim. Natron trims:
@@ -665,9 +724,16 @@ textures if it supports only those, or if both and **Prefer Metal textures**
 Metal texture, or an input that large rendered before the action, gets buffers
 when the plug-in has them, otherwise the next API or the CPU; an input that
 large fetched only in the action (outside the regions of interest) can't be a
-texture either, and that render goes to the next API or the CPU. Every action with a Metal session, and every thread of its
-multi-thread suite, runs in an Objective-C autorelease pool (the backend's
-thread scope), since Natron's threads have none. A plug-in's own command buffer
+texture either, and that render goes to the next API or the CPU. On macOS,
+every GPU render runs in an Objective-C autorelease pool
+(``GPUAutoreleasePool``), since Natron's threads have none, and Metal, and
+Apple's OpenCL and OpenGL drivers, which run on Metal, autorelease objects on
+the calling thread, which would stay until the thread ends:
+``renderRoI()`` opens one around the GPU part of each render (the OpenGL
+context and session, or the queue and session of the other APIs), the Metal
+and OpenCL backends one on each thread of the multi-thread suite (their
+thread scope), and ``OpenGLFrameLease`` one around the deferred detaches of a
+frame. A plug-in's own command buffer
 that fails isn't seen by the host (Metal has no queue-wide error): the render
 reads back what the output holds, and there is no retry unless the plug-in
 returns ``kOfxStatGPURenderFailed``.

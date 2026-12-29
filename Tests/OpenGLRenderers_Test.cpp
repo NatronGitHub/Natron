@@ -18,7 +18,8 @@
 
 // Functional tests of Natron's OpenGL renderers and contexts on openfx HostSupport (#1984): the choice of renderers
 // (software ones refused by default, #2083; the stored devices; a device that is gone), and the contexts of a frame
-// render (the lease of the frame; a render on another thread never waits for a context); the Windows advice of the
+// render (the lease of the frame; a render on another thread never waits for a context); the textures that the contexts
+// keep for later renders (their bound, and the trims of flushResources and of the GPU APIs); the Windows advice of the
 // viewer's OpenGL requirements message, which matches what the package contains (#2876).
 
 // ***** BEGIN PYTHON BLOCK *****
@@ -38,6 +39,10 @@
 
 #include <gtest/gtest.h>
 
+#include <ofxGPURender.h>
+#include <ofxhImageEffect.h>
+#include <ofxhOpenGLTexture.h>
+
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QRegularExpression>
@@ -49,6 +54,7 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/Settings.h"
+#include "Global/FloatingPointExceptions.h"
 
 #include "TestUtils.h"
 
@@ -119,6 +125,89 @@ TEST(OpenGLRenderers, SoftwareRefusedByDefault)
     ASSERT_EQ(2u, usable.size());
     EXPECT_EQ("GPU", usable[0].rendererName);
     EXPECT_EQ("llvmpipe", usable[1].rendererName);
+}
+
+// Mesa's llvmpipe, by its GL_RENDERER string: debug builds don't trap floating-point exceptions on it, whose threads
+// inherit the trapping and whose shaders raise them (#1537); real GPUs and the other software renderers keep it.
+TEST(OpenGLRenderers, LlvmpipeIsDetected)
+{
+    EXPECT_TRUE( OpenGLRenderers::isLlvmpipe("llvmpipe (LLVM 15.0.7, 256 bits)") );
+    EXPECT_TRUE( OpenGLRenderers::isLlvmpipe("llvmpipe") );
+    EXPECT_FALSE( OpenGLRenderers::isLlvmpipe("NVIDIA GeForce RTX 3080/PCIe/SSE2") );
+    EXPECT_FALSE( OpenGLRenderers::isLlvmpipe("AMD Radeon Pro 5500M OpenGL Engine") );
+    EXPECT_FALSE( OpenGLRenderers::isLlvmpipe("Apple Software Renderer") );
+    EXPECT_FALSE( OpenGLRenderers::isLlvmpipe("softpipe") );
+    EXPECT_FALSE( OpenGLRenderers::isLlvmpipe("") );
+}
+
+// Only an llvmpipe that Natron uses turns the trapping off: one listed next to a GPU and refused (the software device
+// that GLVND's EGL lists on a desktop with a GPU) is not used, and the GPU keeps the trapping
+TEST(OpenGLRenderers, OnlyAUsedLlvmpipeIsReported)
+{
+    OpenGLRendererInfo gpu;
+    gpu.backend = "egl-device";
+    gpu.id = 0;
+    gpu.vendorName = "NVIDIA Corporation";
+    gpu.rendererName = "NVIDIA GeForce RTX 3080/PCIe/SSE2";
+    OpenGLRendererInfo mesa;
+    mesa.backend = "egl-device";
+    mesa.id = 1;
+    mesa.vendorName = "Mesa";
+    mesa.rendererName = "llvmpipe (LLVM 15.0.7, 256 bits)";
+    mesa.software = true;
+    OpenGLRendererInfo apple;
+    apple.backend = "cgl";
+    apple.vendorName = "Apple Computer, Inc.";
+    apple.rendererName = "Apple Software Renderer";
+    apple.software = true;
+
+    // a GPU, and llvmpipe refused: the GPU is used
+    EXPECT_EQ( OpenGLRenderers::usedLlvmpipe({gpu, mesa}, false), std::string() );
+    // a GPU, and llvmpipe accepted: llvmpipe may render
+    EXPECT_EQ( OpenGLRenderers::usedLlvmpipe({gpu, mesa}, true), mesa.rendererName );
+    // llvmpipe alone, refused or not: no OpenGL rendering when refused, but the viewer's context is llvmpipe
+    EXPECT_EQ( OpenGLRenderers::usedLlvmpipe({mesa}, false), mesa.rendererName );
+    EXPECT_EQ( OpenGLRenderers::usedLlvmpipe({mesa}, true), mesa.rendererName );
+    // GPUs only, another software renderer, or nothing listed
+    EXPECT_EQ( OpenGLRenderers::usedLlvmpipe({gpu}, true), std::string() );
+    EXPECT_EQ( OpenGLRenderers::usedLlvmpipe({apple}, true), std::string() );
+    EXPECT_EQ( OpenGLRenderers::usedLlvmpipe({}, false), std::string() );
+}
+
+// Once llvmpipe turned the trapping off (OpenGLRenderers::untrapForRenderer()), a trapping scope that ends restores no
+// trapping, nor does one that starts trap: else the scope of the thread that saw the renderer (initGl()'s
+// no_exception_trapping) turned it on again. Another renderer changes nothing. (The trapping itself is Linux's.)
+TEST(OpenGLRenderers, LlvmpipeLeavesTheTrappingOff)
+{
+    using boost_adaptbx::floating_point::exception_trapping;
+    using boost_adaptbx::floating_point::is_division_by_zero_trapped;
+    using boost_adaptbx::floating_point::trapping_disabled;
+    const bool disabledBefore = trapping_disabled();
+    trapping_disabled() = false;
+    {
+        exception_trapping trap(exception_trapping::division_by_zero);
+#ifdef __linux
+        EXPECT_TRUE( is_division_by_zero_trapped() );
+#endif
+        OpenGLRenderers::untrapForRenderer("NVIDIA GeForce RTX 3080/PCIe/SSE2");
+        EXPECT_FALSE( trapping_disabled() );
+        {
+            boost_adaptbx::floating_point::no_exception_trapping noTrap;
+#ifdef DEBUG
+            OpenGLRenderers::untrapForRenderer("llvmpipe (LLVM 15.0.7, 256 bits)");
+            EXPECT_TRUE( trapping_disabled() );
+#else
+            trapping_disabled() = true; // what untrapForRenderer() does in a debug build
+#endif
+        }
+        EXPECT_FALSE( is_division_by_zero_trapped() );
+        {
+            exception_trapping inner(exception_trapping::division_by_zero);
+            EXPECT_FALSE( is_division_by_zero_trapped() );
+        }
+        trapping_disabled() = false; // trap restores the trapping that the test started with
+    }
+    trapping_disabled() = disabledBefore;
 }
 
 // Why no renderer is usable, which the GPU Rendering preferences and the plug-ins that need OpenGL say (#2151): not
@@ -399,6 +488,78 @@ TEST(OpenGLRenderers, ActionNeverWaitsOnTheMainThreadAndHonoursAbort)
         std::abort(); // the thread can't be stopped
     }
     EXPECT_EQ( nullptr, f.get() );
+}
+
+// The contexts of a device share 512 MiB of idle textures (HostSupport's Hooks::bufferPoolBytes per context), and give
+// them back to flushResources ("request the host to flush its GPU resources if it holds any", ofxGPURender.h) at once
+// when the plug-in's context holds some: kOfxStatOK, so that the plug-in retries its allocation, else
+// kOfxStatReplyDefault. The trims of the GPU APIs (GPUApiBackend::trimBufferPools(): Clear All Caches, the
+// Preferences, memory pressure) delete at once the idle textures of the contexts that no render is lent and no thread
+// holds (HostSupport's ContextPool::trimUnclaimedTexturePools()), on a thread of their own, instances attached or not
+// (OpenGLRender.TrimFreesTheIdleTexturesOfAttachedContexts); the other contexts delete them when they are next made
+// current. Before, every context waited until it was next made current.
+TEST(OpenGLRenderers, TexturePoolSharedByTheContextsAndTrimmed)
+{
+    if ( !NatronTest::requireOpenGLRendering() ) {
+        return;
+    }
+    namespace GL = OFX::Host::OpenGL;
+    const unsigned long long MiB = 1ull << 20;
+    EXPECT_EQ( 512 * MiB, GPUContextPool::texturePoolBytesPerContext(1) );
+    EXPECT_EQ( 256 * MiB, GPUContextPool::texturePoolBytesPerContext(2) );
+    EXPECT_EQ( 64 * MiB, GPUContextPool::texturePoolBytesPerContext(8) );
+    EXPECT_EQ( 512 * MiB, GPUContextPool::texturePoolBytesPerContext(0) );
+    GPUContextPool* pool = appPTR->getGPUContextPool();
+    {
+        ScopedDevices devices(4);
+        EXPECT_EQ( 128 * MiB, pool->contextHooks().bufferPoolBytes ) << "the contexts created now";
+    }
+    EXPECT_EQ( GPUContextPool::texturePoolBytesPerContext( appPTR->getCurrentSettings()->getMaxOpenGLContexts() ),
+               pool->contextHooks().bufferPoolBytes );
+
+    const OfxImageEffectOpenGLRenderSuiteV1* suite = (const OfxImageEffectOpenGLRenderSuiteV1*)
+        OFX::Host::ImageEffect::gImageEffectHost->getHandle()->fetchSuite(OFX::Host::ImageEffect::gImageEffectHost->getHandle()->host,
+                                                                         kOfxOpenGLRenderSuite, 1);
+    ASSERT_TRUE(suite);
+    const char key = 0;
+    int device = -1;
+    GL::Context* context = pool->acquire(&key, &device, false);
+    ASSERT_NE( nullptr, context );
+    const OfxRectI bounds = {0, 0, 64, 64};
+    // a texture that a render gives back stays idle on its context
+    const auto giveBackATexture = [&]() {
+        GL::Texture texture(*context, bounds, GL::PixelDepth::Float, GL::Components::RGBA);
+    };
+    {
+        GL::CurrentContext current(*context);
+        ASSERT_TRUE( current.ok() );
+        giveBackATexture();
+        EXPECT_GE(context->texturePoolStats().idle, 1);
+    }
+    // a trim of the GPU APIs, on a thread without a context
+    appPTR->getGPUBackend(GPUApi::OpenGL)->trimBufferPools();
+    EXPECT_GE(context->texturePoolStats().idle, 1) << "lent to a render (acquire()): not deleted yet";
+    {
+        GL::CurrentContext current(*context);
+        ASSERT_TRUE( current.ok() );
+        EXPECT_EQ(0, context->texturePoolStats().idle) << "deleted when the context is made current";
+        EXPECT_EQ(0, context->texturePoolStats().idleBytes);
+
+        // flushResources, from a plug-in whose context is current
+        giveBackATexture();
+        EXPECT_GE(context->texturePoolStats().idle, 1);
+        EXPECT_EQ( kOfxStatOK, suite->flushResources() );
+        EXPECT_EQ(0, context->texturePoolStats().idle);
+        EXPECT_EQ( kOfxStatReplyDefault, suite->flushResources() ) << "nothing left to release";
+
+        giveBackATexture();
+        EXPECT_GE(context->texturePoolStats().idle, 1);
+    }
+    // a context that no render is lent and no thread holds: deleted by the trim
+    pool->release(&key, device);
+    appPTR->getGPUBackend(GPUApi::OpenGL)->trimBufferPools();
+    EXPECT_EQ(0, context->texturePoolStats().idle) << "the trim deletes the textures of a context that no render is lent and no thread holds";
+    EXPECT_EQ(0, context->texturePoolStats().idleBytes);
 }
 
 // The choice of Natron 2.5 (chooseOpenGLRenderer, the label of one renderer), read from settings without

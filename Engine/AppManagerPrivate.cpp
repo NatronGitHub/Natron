@@ -1036,6 +1036,18 @@ AppManagerPrivate::initGl()
     if (glLoaded) {
         OfxDrawSuiteGL::loadGLFunctions();
     }
+#ifdef DEBUG
+    // The viewer's renderer (Qt's context), which may be llvmpipe when the renderers that startup listed aren't
+    // (OpenGLRenderers::usedLlvmpipe() in GPUContextPool::probe()): the render threads that start or end their
+    // trapping scope after this get no trapping. The llvmpipe threads of this context, started with it, keep the
+    // trapping that the main thread had.
+    if (glLoaded) {
+        const GLubyte* renderer = glGetString(GL_RENDERER);
+        if (renderer) {
+            OpenGLRenderers::untrapForRenderer( reinterpret_cast<const char*>(renderer) );
+        }
+    }
+#endif
 
     // If only EXT_framebuffer is present and not ARB link functions
     if (glLoaded && GLAD_GL_EXT_framebuffer_object && !GLAD_GL_ARB_framebuffer_object) {
@@ -1097,12 +1109,13 @@ AppManagerPrivate::initGl()
 void
 AppManagerPrivate::probeOpenGLRendering()
 {
-    OpenGLRequirementsData& renderingReq = glRequirements[eOpenGLRequirementsTypeRendering];
     std::string error;
     // the renderers without OpenGL 2.0, framebuffer objects or float textures are not listed
     // (OpenGL's backend of the GPU APIs, GPURender.h, on the pool)
     gpuBackends[static_cast<int>(GPUApi::OpenGL)].reset( new OpenGLBackend( renderingContextPool.get() ) );
     const bool ok = gpuBackends[static_cast<int>(GPUApi::OpenGL)]->probe(&error);
+    QMutexLocker k(&openGLFunctionsMutex);
+    OpenGLRequirementsData& renderingReq = glRequirements[eOpenGLRequirementsTypeRendering];
     renderingReq.hasRequirements = ok;
     if (!ok) {
         // OpenGL may load (the viewer may run, e.g. on a software renderer), but plug-ins can't render with it: say

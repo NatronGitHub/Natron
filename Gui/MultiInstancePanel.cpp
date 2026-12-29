@@ -1147,7 +1147,7 @@ MultiInstancePanel::onSelectionChanged(const QItemSelection & newSelection,
 
         it->first->hideKeyframesFromTimeline( nextPreviouslySelected == previouslySelectedInstances.end() );
 
-        it->first->getEffectInstance()->beginChanges();
+        KnobChanges_RAII changes( it->first->getEffectInstance().get() );
         const std::vector<KnobIPtr> & knobs = it->first->getKnobs();
         for (U32 i = 0; i < knobs.size(); ++i) {
             if ( knobs[i]->isDeclaredByPlugin() && !knobs[i]->isInstanceSpecific() && !knobs[i]->getIsSecret() ) {
@@ -1160,7 +1160,7 @@ MultiInstancePanel::onSelectionChanged(const QItemSelection & newSelection,
                 }
             }
         } // for(i)
-        it->first->getEffectInstance()->endChanges();
+        changes.end();
 
         for (Nodes::iterator it2 = _imp->instances.begin(); it2 != _imp->instances.end(); ++it2) {
             if (it2->first.lock().get() == it->first) {
@@ -1214,11 +1214,10 @@ MultiInstancePanel::onSelectionChanged(const QItemSelection & newSelection,
                     KnobButton* isButton = dynamic_cast<KnobButton*>( knobs[i].get() );
                     if (!isButton) {
                         otherKnob->clone(knobs[i]);
-                        knobs[i]->beginChanges();
+                        const KnobChanges_RAII changes( knobs[i]->getHolder() );
                         for (int j = 0; j < knobs[i]->getDimension(); ++j) {
                             knobs[i]->slaveTo(j, otherKnob, j, true);
                         }
-                        knobs[i]->endChanges();
                     }
                 }
 
@@ -1623,12 +1622,11 @@ MultiInstancePanel::resetInstances(const std::list<Node*> & instances)
             KnobButton* isBtn = dynamic_cast<KnobButton*>( knobs[i].get() );
 
             if ( !isBtn && (knobs[i]->getName() != kUserLabelKnobName) && (knobs[i]->getName() != kNatronOfxParamStringSublabelName) ) {
-                knobs[i]->beginChanges();
+                const KnobChanges_RAII changes( knobs[i]->getHolder() );
                 int dims = knobs[i]->getDimension();
                 for (int j = 0; j < dims; ++j) {
                     knobs[i]->resetToDefaultValue(j);
                 }
-                knobs[i]->endChanges();
             }
         }
 
@@ -1962,7 +1960,7 @@ TrackerPanelV1::onAverageTracksButtonClicked()
         keyframesRange.max = 0;
     }
 
-    newInstanceCenter->beginChanges();
+    const KnobChanges_RAII changes( newInstanceCenter->getHolder() );
     for (double t = keyframesRange.min; t <= keyframesRange.max; ++t) {
         std::pair<double, double> average;
         average.first = 0;
@@ -1981,7 +1979,6 @@ TrackerPanelV1::onAverageTracksButtonClicked()
             newInstanceCenter->setValueAtTime(t, average.second, ViewSpec::all(), 1);
         }
     }
-    newInstanceCenter->endChanges();
 } // onAverageTracksButtonClicked
 
 void

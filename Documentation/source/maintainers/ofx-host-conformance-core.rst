@@ -391,7 +391,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - M3
      - `ofxMemory.h:41-50 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMemory.h#L41-L50>`__ memoryFree: kOfxStatErrBadHandle "allocatedData was not a valid pointer returned by memoryAlloc"
      - MUST
-     - Each block has a header of at least 64 bytes that holds a magic number (``kMemoryHeaderSize``, ``memoryAlloc`` and ``memoryFree``, HS/ofxhHost.cpp; the alignment of the data is kept). memoryFree of NULL, or of a pointer that memoryAlloc did not return, gives kOfxStatErrBadHandle; memoryAlloc with a NULL output gives kOfxStatErrBadHandle, and a size overflow kOfxStatErrMemory. memoryFree does not clear the magic number before it frees the block, so a second memoryFree of the same pointer reads freed memory: it gives kOfxStatErrBadHandle only if that memory was reused in the meantime, and frees the block again otherwise.
+     - Each block has a header of at least 64 bytes that holds a magic number (``kMemoryHeaderSize``, ``memoryAlloc`` and ``memoryFree``, HS/ofxhHost.cpp; the alignment of the data is kept). memoryFree of NULL, or of a pointer that memoryAlloc did not return, gives kOfxStatErrBadHandle; memoryAlloc with a NULL output gives kOfxStatErrBadHandle, and a size overflow kOfxStatErrMemory. memoryFree clears the magic number before it frees the block, so a second memoryFree of the same pointer gives kOfxStatErrBadHandle unless the block was given out again in the meantime (it still reads freed memory, which is undefined behaviour, as for any pointer that memoryAlloc did not return).
      - OK
 
 6. ofxMultiThread.h: OfxMultiThreadSuiteV1 (Natron implementation: OfxHost, Engine/OfxHost.cpp)

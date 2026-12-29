@@ -127,6 +127,40 @@ setKnobDisplayRange(Knob<T>& knob,
     }
 }
 
+// kOfxParamPropIncrement and kOfxParamPropDigits of a double parameter: "instance (read/write)" (ofxParam.h), one value
+// for all its dimensions (dimension 1, Descriptor::addNumericParamProps() in ofxhParam.cpp), which goes to the
+// parameter's own dimensions of the knob, from first, in the constructors and when the plug-in sets it. A value that
+// isn't valid ("any greater than 0", ofxParam.h) leaves the knob unchanged.
+static void
+setKnobIncrement(KnobDouble& knob,
+                 int first,
+                 int count,
+                 const OFX::Host::Property::Set& properties)
+{
+    const double incr = properties.getDoubleProperty(kOfxParamPropIncrement);
+
+    if (incr > 0) {
+        for (int i = 0; i < count; ++i) {
+            knob.setIncrement(incr, first + i);
+        }
+    }
+}
+
+static void
+setKnobDigits(KnobDouble& knob,
+              int first,
+              int count,
+              const OFX::Host::Property::Set& properties)
+{
+    const int digits = properties.getIntProperty(kOfxParamPropDigits);
+
+    if (digits > 0) {
+        for (int i = 0; i < count; ++i) {
+            knob.setDecimals(digits, first + i);
+        }
+    }
+}
+
 static void
 getOfxKeyFrames(KnobI* knob,
                 OfxKeyFramesSet &keyframes,
@@ -340,7 +374,7 @@ copyFrom(const OFX::Host::Param::Instance & fromParam,
     if (!source) {
         return kOfxStatFailed;
     }
-    to->beginChanges();
+    KnobChanges_RAII changes( to->getHolder() );
     if (allDims) {
         to->clone(source, dstOffset, frameRange);
     } else {
@@ -358,7 +392,7 @@ copyFrom(const OFX::Host::Param::Instance & fromParam,
         dimensions.insert(toStartDim + i);
     }
     to->evaluateValueChanges(dimensions, to->getCurrentTime(), ViewIdx(0), eValueChangedReasonPluginEdited);
-    to->endChanges();
+    changes.end();
 
     return kOfxStatOK;
 }
@@ -1204,16 +1238,10 @@ OfxDoubleInstance::OfxDoubleInstance(const OfxEffectInstancePtr& node,
         dblKnob->setValueIsNormalized(0, eValueIsNormalizedY);
     }
 
-    double incr = properties.getDoubleProperty(kOfxParamPropIncrement);
     double def = properties.getDoubleProperty(kOfxParamPropDefault);
-    int decimals = properties.getIntProperty(kOfxParamPropDigits);
 
-    if (incr > 0) {
-        dblKnob->setIncrement(incr);
-    }
-    if (decimals > 0) {
-        dblKnob->setDecimals(decimals);
-    }
+    setKnobIncrement(*dblKnob, 0, 1, properties);
+    setKnobDigits(*dblKnob, 0, 1, properties);
 
     // The defaults should be stored as is, not premultiplied by the project size.
     // The fact that the default value is normalized should be stored in Knob or KnobDouble.
@@ -1442,6 +1470,28 @@ OfxDoubleInstance::setRange()
     }
     knob->setMinimum(mini);
     knob->setMaximum(maxi);
+}
+
+void
+OfxDoubleInstance::setIncrement()
+{
+    DYNAMIC_PROPERTY_CHECK();
+    KnobDoublePtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    setKnobIncrement(*knob, 0, 1, getProperties());
+}
+
+void
+OfxDoubleInstance::setDigits()
+{
+    DYNAMIC_PROPERTY_CHECK();
+    KnobDoublePtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    setKnobDigits(*knob, 0, 1, getProperties());
 }
 
 KnobIPtr
@@ -2466,7 +2516,7 @@ OfxStrChoiceInstance::copyFrom(const OFX::Host::Param::Instance &instance,
     // The plug-in gets one change, with the final keyframes and value: each endChanges() calls instanceChanged, nested
     // or not, so the steps are silent and the change comes at the end. OfxKeyFrame::copyFrom() copies the indices of the
     // other param, which are those of its options: the keyframes then get their options here
-    knob->beginChanges();
+    KnobChanges_RAII changes( knob->getHolder() );
     knob->blockValueChanges();
     const OfxStatus stat = OfxKeyFrame::copyFrom(instance, *this, otherKnob, knob, offset, range);
     if (stat == kOfxStatOK) {
@@ -2481,7 +2531,7 @@ OfxStrChoiceInstance::copyFrom(const OFX::Host::Param::Instance &instance,
     if (stat == kOfxStatOK) {
         knob->evaluateValueChange(0, knob->getCurrentTime(), ViewIdx(0), eValueChangedReasonPluginEdited);
     }
-    knob->endChanges();
+    changes.end();
 
     return stat;
 }
@@ -3224,25 +3274,15 @@ OfxDouble2DInstance::OfxDouble2DInstance(const OfxEffectInstancePtr& node,
     if (isRectangleType > 0) {
         dblKnob->setAsRectangle();
     }
-    std::vector<double> increment(ofxDims);
-    std::vector<int> decimals(ofxDims);
     std::vector<double> def(ofxDims);
 
-    // kOfxParamPropIncrement and kOfxParamPropDigits only have one dimension,
-    // @see Descriptor::addNumericParamProps() in ofxhParam.cpp
-    // @see gDoubleParamProps in ofxsPropertyValidation.cpp
-    double incr = properties.getDoubleProperty(kOfxParamPropIncrement);
-    int dig = properties.getIntProperty(kOfxParamPropDigits);
+    setKnobIncrement(*dblKnob, _startIndex, ofxDims, properties);
+    setKnobDigits(*dblKnob, _startIndex, ofxDims, properties);
     for (int i = 0; i < ofxDims; ++i) {
-        increment[i] = incr;
-        decimals[i] = dig;
         def[i] = properties.getDoubleProperty(kOfxParamPropDefault, i);
 
         std::string dimensionName = properties.getStringProperty(kOfxParamPropDimensionLabel, i);
         dblKnob->setDimensionName(i + _startIndex, dimensionName);
-
-        dblKnob->setIncrement(incr, _startIndex + i);
-        dblKnob->setDecimals(decimals[i], _startIndex + i);
     }
 
     // Only create native overlays if there is no interact or kOfxParamPropUseHostOverlayHandle is set
@@ -3487,6 +3527,28 @@ OfxDouble2DInstance::setRange()
         return;
     }
     setKnobRange(*knob, _startIndex, mins, maxs);
+}
+
+void
+OfxDouble2DInstance::setIncrement()
+{
+    DYNAMIC_PROPERTY_CHECK();
+    KnobDoublePtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    setKnobIncrement(*knob, _startIndex, 2, getProperties());
+}
+
+void
+OfxDouble2DInstance::setDigits()
+{
+    DYNAMIC_PROPERTY_CHECK();
+    KnobDoublePtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    setKnobDigits(*knob, _startIndex, 2, getProperties());
 }
 
 KnobIPtr
@@ -3894,21 +3956,14 @@ OfxDouble3DInstance::OfxDouble3DInstance(const OfxEffectInstancePtr& node,
     // only auto-merge dimensions and show a single slider if this is a scale
     knob->setCanAutoFoldDimensions(doubleType == kOfxParamDoubleTypeScale);
 
-    std::vector<int> decimals(ofxDims);
     std::vector<double> def(ofxDims);
 
-    // kOfxParamPropIncrement and kOfxParamPropDigits only have one dimension,
-    // @see Descriptor::addNumericParamProps() in ofxhParam.cpp
-    // @see gDoubleParamProps in ofxsPropertyValidation.cpp
-    double incr = properties.getDoubleProperty(kOfxParamPropIncrement);
-    int dig = properties.getIntProperty(kOfxParamPropDigits);
+    setKnobIncrement(*knob, _startIndex, ofxDims, properties);
+    setKnobDigits(*knob, _startIndex, ofxDims, properties);
     for (int i = 0; i < ofxDims; ++i) {
-        decimals[i] = dig;
         def[i] = properties.getDoubleProperty(kOfxParamPropDefault, i);
         std::string dimensionName = properties.getStringProperty(kOfxParamPropDimensionLabel, i);
         knob->setDimensionName(_startIndex + i, dimensionName);
-        knob->setIncrement(incr, _startIndex + i);
-        knob->setDecimals(decimals[i], _startIndex + i);
     }
 
     knob->blockValueChanges();
@@ -4128,6 +4183,28 @@ OfxDouble3DInstance::setRange()
         return;
     }
     setKnobRange(*knob, _startIndex, mins, maxs);
+}
+
+void
+OfxDouble3DInstance::setIncrement()
+{
+    DYNAMIC_PROPERTY_CHECK();
+    KnobDoublePtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    setKnobIncrement(*knob, _startIndex, 3, getProperties());
+}
+
+void
+OfxDouble3DInstance::setDigits()
+{
+    DYNAMIC_PROPERTY_CHECK();
+    KnobDoublePtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    setKnobDigits(*knob, _startIndex, 3, getProperties());
 }
 
 void
@@ -4576,7 +4653,7 @@ OfxParamToKnob::onProjectViewsChanged()
     }
     knob->populateChoices( viewOptions(views) );
     // one change of the holder for all the values and keyframes: one instance-changed action and one render
-    values->beginChanges();
+    const KnobChanges_RAII changes( values->getHolder() );
     for (int i = 0; i < nDims; ++i) {
         if ( (newIndex[i] >= 0) && ( newIndex[i] != values->getValue(i) ) ) {
             values->setValue(newIndex[i], ViewSpec::all(), i, eValueChangedReasonNatronInternalEdited, NULL);
@@ -4590,7 +4667,6 @@ OfxParamToKnob::onProjectViewsChanged()
             knob->warnMissingOption(removed[i], KnobChoice::eMissingOptionUsingMainView, ChoiceOption(views[0]));
         }
     }
-    values->endChanges();
 }
 
 template <class OFXPARAM>

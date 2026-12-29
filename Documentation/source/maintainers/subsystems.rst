@@ -61,7 +61,7 @@ crashes are diagnosed from backtraces: a debugger, the system crash log, or the
 
 Because so many issues are unreproducible "random crashes", bringing a crash-reporting
 pipeline back — dumps captured, symbols available, reports delivered — is one
-of the highest-leverage things a maintainer can do (see :ref:`maint-todo`).
+of the highest-leverage things a maintainer can do.
 
 Multi-view and stereo
 ---------------------

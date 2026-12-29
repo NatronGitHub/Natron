@@ -149,6 +149,7 @@ private:
 public:
 
     OfxParamOverlayInteractWPtr _customInteract;
+    bool _inPaintGL = false; // paintGL() is calling the Draw action of _customInteract (see CurveWidget::swapOpenGLBuffers())
     QPoint _lastMousePos; /// the last click pressed, in widget coordinates [ (0,0) == top left corner ]
     ZoomContext zoomCtx;
     EventStateEnum _state;

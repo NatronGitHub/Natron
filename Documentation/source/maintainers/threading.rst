@@ -785,8 +785,8 @@ starts upstream take the locks of the upstream nodes after all of them.
        with render locks held, and a thread that holds a context must wait for
        nothing that may wait for a context (see :ref:`maint-gpu-locks`).
    * - **Clip preferences** (read)
-     - ``OfxEffectInstance``'s ``preferencesLock`` (a recursive
-       ``QReadWriteLock``, one per instance)
+     - ``OfxEffectInstance``'s ``preferencesLock`` (a
+       ``QRecursiveReadWriteLock``, one per instance)
      - Held for reading during the actions (render, sequence render, regions
        of interest, identity, …), on any thread; written on the main thread by
        ``OfxEffectInstance::onMetadataRefreshed()``, which releases the GIL
@@ -1085,6 +1085,43 @@ builds these types on winpthreads:
 destroys it. Qt's locks (``QMutex``, ``QRecursiveMutex``, ``QReadWriteLock``)
 are fine too. The two headers give the details; ``Tests/Mutex_Test.cpp`` and
 ``Tests/SharedMutex_Test.cpp`` test the two types.
+
+.. _maint-thread-safety-analysis:
+
+Thread-safety annotations
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Inside ``namespace Natron``, ``QMutex``, ``QRecursiveMutex``,
+``QReadWriteLock``, ``QMutexLocker``, ``QReadLocker``, ``QWriteLocker`` and
+``QWaitCondition`` are not Qt's classes but wrappers with the same names
+(``Global/QtLocks.h``, included by ``Global/Macros.h``). They call the same Qt
+functions, and carry the annotations of `Clang's thread-safety analysis
+<https://clang.llvm.org/docs/ThreadSafetyAnalysis.html>`_. A read/write lock
+that a thread may take again is a ``QRecursiveReadWriteLock`` (Qt's
+``QReadWriteLock::Recursive`` mode), since the analysis tells a recursive lock
+by its type. Code outside the namespace, and the tests, which use the Engine
+after ``NATRON_NAMESPACE_USING``, write ``NATRON_NAMESPACE::QMutex`` for the
+lock of an Engine object.
+
+The members that a mutex guards are declared with ``GUARDED_BY(mutex)``, and
+the functions that expect their caller to hold it with ``REQUIRES(mutex)``.
+With Clang 21 or later (Apple clang 21 included), CMake adds
+``-Wthread-safety`` (option ``NATRON_THREAD_SAFETY_ANALYSIS``, on by default),
+which warns when such a member is used without its mutex, and when a function
+returns with a lock that it should have released. The CI's test builds make
+these warnings errors where their compiler has the analysis (option
+``NATRON_THREAD_SAFETY_WERROR``, which :doc:`building` describes, with the
+builds that turn it on); a red job is fixed before the merge, like any other.
+A function that takes or releases a lock for its caller says so with
+``ACQUIRE``, ``ACQUIRE_SHARED`` or ``RELEASE`` (``Image::lockForRead()``, ``lockForWrite()`` and ``unlock()``).
+Where the analysis can't follow the lock (one held across calls of another
+code, such as the OFX multi-thread suite's mutexes, which the plug-in locks and
+unlocks, or a lock held while a flag says so), the functions that take and
+release it are marked ``NO_THREAD_SAFETY_ANALYSIS``, with a comment that says
+who holds it. The analysis
+works within each function and sees only what is annotated; the standard
+mutexes (``std::mutex``, ``RecursiveMutex``, ``SharedMutex``) are not
+annotated. GCC and MSVC compile the same wrappers without the analysis.
 
 .. _maint-gil:
 

@@ -126,9 +126,11 @@ Do NOT hand-edit ``index.rst`` (except to add a whole new guide to the toctree),
   ``UseUnicodePropertiesOption`` when a pattern uses ``\w``/``\b``/``\d``.
 - **Done (#1186–#1188):** Engine, Gui and the bindings compile with Qt6
   (checked on Windows and Linux, Qt5 unchanged); CMake ``NATRON_QT6=ON``
-  generates the Shiboken6/PySide6 bindings; ``QtCompat::MutexLock`` (QMutex or QRecursiveMutex,
-  null locks nothing) and ``QtCompat::QEnterEvent`` (for ``enterEvent``
+  generates the Shiboken6/PySide6 bindings; ``QtCompat::QEnterEvent`` (for ``enterEvent``
   overrides) in ``Global/QtCompat.h``.
+- **Locks:** inside ``namespace Natron``, ``QMutex``, ``QMutexLocker``, ``QReadWriteLock`` & co. are
+  annotated wrappers (``Global/QtLocks.h``) for Clang's ``-Wthread-safety``: a recursive read/write
+  lock is a ``QRecursiveReadWriteLock``; declare guarded members ``GUARDED_BY(mutex)`` (threading.rst).
 - **Done (#1469, #1148):** C++20 with Qt6 (C++17 with Qt5).
 - **To do:** validate PySide6 bindings and the Qt6 GUI at run time (enum/flag
   issue #854; ``QT_API`` is ``pyside6`` with Qt6, #1262); Qt6 CI build (weekly/on demand, not
