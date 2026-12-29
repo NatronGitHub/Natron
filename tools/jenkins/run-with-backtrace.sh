@@ -66,7 +66,7 @@ rwb_under() {
     rwb_procs | awk -v root="$1" -v kind="$2" '
         { parent[$1] = $2; name[$1] = $3; order[NR] = $1 }
         END {
-            k = split("bash sh dash zsh timeout gtimeout perl env sleep su xvfb-run Xvfb tee cat", s, " ")
+            k = split("bash sh dash zsh timeout gtimeout gnutimeout perl env sleep su xvfb-run Xvfb tee cat", s, " ")
             for (i = 1; i <= k; i++) tool[s[i]] = 1
             for (i = 1; i <= NR; i++) {
                 p = order[i]
