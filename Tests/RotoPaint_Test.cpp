@@ -471,6 +471,24 @@ TEST_F(RotoPaintOverlayTest, UncheckingMultiStrokeStartsNewStroke)
     EXPECT_EQ( 2u, getStrokes().size() );
 }
 
+// The pen-up finishes the stroke it ends, whose nodes then render as for a finished stroke (and its neat render
+// renders it so). With Multi-Stroke off, the pen-up prepares the next stroke first, and finished that one instead:
+// the painted stroke stayed a stroke being painted.
+TEST_F(RotoPaintOverlayTest, PenUpFinishesThePaintedStroke)
+{
+    selectTool(kRotoUIParamPaintBrushToolButton, kRotoUIParamDrawBrushToolButtonAction);
+    KnobBoolPtr multiStroke = std::dynamic_pointer_cast<KnobBool>( _node->getKnobByName(kRotoUIParamMultiStrokeEnabled) );
+    ASSERT_TRUE( bool(multiStroke) );
+    for (int multi = 1; multi >= 0; --multi) {
+        multiStroke->setValue( bool(multi) );
+        paintStroke(100., 100. + 100. * multi, 150., 100. + 100. * multi);
+        ASSERT_FALSE( getStrokes().empty() );
+        RotoStrokeItemPtr stroke = getStrokes().back();
+        ASSERT_TRUE( bool( stroke->getMergeNode() ) ) << "Multi-Stroke " << multi;
+        EXPECT_FALSE( stroke->getMergeNode()->isDuringPaintStrokeCreation() ) << "Multi-Stroke " << multi;
+    }
+}
+
 // A closed bezier is not rendered before it is finished (see RotoContextPrivate::renderBezier()): adding a point
 // to it must not re-render the node. FinishingBezierByChangingToolEvaluatesNode checks that finishing it does.
 TEST_F(RotoPaintOverlayTest, UnfinishedBezierPointDoesNotEvaluateNodeOnPenUp)

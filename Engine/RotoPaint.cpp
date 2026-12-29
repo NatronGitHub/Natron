@@ -3968,13 +3968,18 @@ RotoPaint::onOverlayPenUp(double /*time*/,
         context->getNode()->getApp()->setUserIsPainting(context->getNode(), _imp->ui->strokeBeingPaint, false);
         assert( _imp->ui->strokeBeingPaint->getParentLayer() );
 
+        // the painted stroke: without Multi-Stroke, makeStroke() below prepares the next one in strokeBeingPaint
+        const RotoStrokeItemPtr paintedStroke = _imp->ui->strokeBeingPaint;
         bool multiStrokeEnabled = _imp->ui->isMultiStrokeEnabled();
         if (!multiStrokeEnabled) {
-            pushUndoCommand( new AddStrokeUndoCommand(_imp->ui, _imp->ui->strokeBeingPaint) );
+            pushUndoCommand( new AddStrokeUndoCommand(_imp->ui, paintedStroke) );
             _imp->ui->makeStroke( true, RotoPoint() );
         } else {
-            pushUndoCommand( new AddMultiStrokeUndoCommand(_imp->ui, _imp->ui->strokeBeingPaint) );
+            pushUndoCommand( new AddMultiStrokeUndoCommand(_imp->ui, paintedStroke) );
         }
+        // The stroke is finished before its neat render, which renders its nodes as for a finished stroke
+        // (RotoStrokeItem::endPaintStrokeCreation())
+        paintedStroke->setStrokeFinished();
 
         /**
          * Do a neat render for the stroke (better interpolation). This call is blocking otherwise the user might
@@ -3991,7 +3996,6 @@ RotoPaint::onOverlayPenUp(double /*time*/,
         } else {
             setCurrentCursor(eCursorDefault);
         }
-        _imp->ui->strokeBeingPaint->setStrokeFinished();
         ret = true;
     }
 
