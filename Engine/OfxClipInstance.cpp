@@ -603,7 +603,7 @@ OfxClipInstance::InputRoDFailureScope::failed() const
     return tInputRoDFailed;
 }
 
-void
+bool
 OfxClipInstance::getRegionOfDefinitionInternal(OfxTime time,
                                                ViewIdx view,
                                                unsigned int mipmapLevel,
@@ -627,7 +627,7 @@ OfxClipInstance::getRegionOfDefinitionInternal(OfxTime time,
         ret->y1 = rod.y1;
         ret->y2 = rod.y2;
 
-        return;
+        return true;
     } else if (effect) {
         RotoContextPtr rotoCtx = effect->getNode()->getRotoContext();
         if ( rotoCtx && (getName() == CLIP_OFX_ROTO) ) {
@@ -637,7 +637,7 @@ OfxClipInstance::getRegionOfDefinitionInternal(OfxTime time,
             ret->y1 = rod.y1;
             ret->y2 = rod.y2;
 
-            return;
+            return true;
         }
     }
 
@@ -653,6 +653,8 @@ OfxClipInstance::getRegionOfDefinitionInternal(OfxTime time,
             ret->x2 = 0.;
             ret->y1 = 0.;
             ret->y2 = 0.;
+
+            return false;
         } else {
             ret->x1 = rod.left();
             ret->x2 = rod.right();
@@ -665,15 +667,17 @@ OfxClipInstance::getRegionOfDefinitionInternal(OfxTime time,
         ret->y1 = 0.;
         ret->y2 = 0.;
     }
+
+    return true;
 } // OfxClipInstance::getRegionOfDefinitionInternal
 
-// overridden from OFX::Host::ImageEffect::ClipInstance
-OfxRectD
-OfxClipInstance::getRegionOfDefinition(OfxTime time,
-                                       int view) const
+bool
+OfxClipInstance::getRegionOfDefinitionAtView(OfxTime time,
+                                             const ViewIdx* view,
+                                             OfxRectD* rod) const
 {
-    OfxRectD rod;
-    unsigned int mipmapLevel;
+    unsigned int mipmapLevel = 0;
+    ViewIdx actionView(0);
     EffectInstancePtr associatedNode = getAssociatedNode();
 
     /// The node might be disabled, hence we navigate upstream to find the first non disabled node.
@@ -683,18 +687,44 @@ OfxClipInstance::getRegionOfDefinition(OfxTime time,
     ///We don't have to do the same kind of navigation if the effect is identity because the effect is supposed to have
     ///the same RoD as the input if it is identity.
 
-    if (!associatedNode) {
-        ///Doesn't matter, input is not connected
-        mipmapLevel = 0;
-    } else {
+    // without an input (not connected), the view and the mipmap level don't matter
+    if (associatedNode) {
         ClipDataTLSPtr tls = _imp->tlsData->getOrCreateTLSData();
+        if ( !view && !tls->view.empty() ) {
+            actionView = tls->view.back();
+        }
         if ( !tls->mipmapLevel.empty() ) {
             mipmapLevel = tls->mipmapLevel.back();
-        } else {
-            mipmapLevel = 0;
         }
     }
-    getRegionOfDefinitionInternal(time, ViewIdx(view), mipmapLevel, associatedNode.get(), &rod);
+
+    return getRegionOfDefinitionInternal(time, view ? *view : actionView, mipmapLevel, associatedNode.get(), rod);
+}
+
+// the status of getRegionOfDefinitionStatus(): kOfxStatFailed and the empty rectangle if the RoD of the input failed or
+// isn't valid, as HostSupport's default does for a RoD that isn't valid
+static OfxStatus
+regionOfDefinitionStatus(bool ok,
+                         OfxRectD& rod)
+{
+    if ( !ok || !OFX::Host::ImageEffect::ClipInstance::isValidRegionOfDefinition(rod) ) {
+        rod.x1 = rod.y1 = rod.x2 = rod.y2 = 0.;
+
+        return kOfxStatFailed;
+    }
+
+    return kOfxStatOK;
+}
+
+// overridden from OFX::Host::ImageEffect::ClipInstance
+OfxRectD
+OfxClipInstance::getRegionOfDefinition(OfxTime time,
+                                       int view) const
+{
+    OfxRectD rod;
+    const ViewIdx v(view);
+
+    getRegionOfDefinitionAtView(time, &v, &rod);
 
     return rod;
 }
@@ -704,36 +734,34 @@ OfxClipInstance::getRegionOfDefinition(OfxTime time,
 OfxRectD
 OfxClipInstance::getRegionOfDefinition(OfxTime time) const
 {
-    OfxRectD ret;
-    unsigned int mipmapLevel;
-    ViewIdx view(0);
-    EffectInstancePtr associatedNode = getAssociatedNode();
+    OfxRectD rod;
 
-    /// The node might be disabled, hence we navigate upstream to find the first non disabled node.
-    if (associatedNode) {
-        associatedNode = associatedNode->getNearestNonDisabled();
-    }
-    ///We don't have to do the same kind of navigation if the effect is identity because the effect is supposed to have
-    ///the same RoD as the input if it is identity.
+    getRegionOfDefinitionAtView(time, nullptr, &rod);
 
-    if (!associatedNode) {
-        ///Doesn't matter, input is not connected
-        mipmapLevel = 0;
-    } else {
-        ClipDataTLSPtr tls = _imp->tlsData->getOrCreateTLSData();
-        if ( !tls->view.empty() ) {
-            view = tls->view.back();
-        }
-        if ( !tls->mipmapLevel.empty() ) {
-            mipmapLevel = tls->mipmapLevel.back();
-        } else {
-            mipmapLevel = 0;
-        }
-    }
-    getRegionOfDefinitionInternal(time, view, mipmapLevel, associatedNode.get(), &ret);
+    return rod;
+}
 
-    return ret;
-} // getRegionOfDefinition
+// overridden from OFX::Host::ImageEffect::ClipInstance
+OfxStatus
+OfxClipInstance::getRegionOfDefinitionStatus(OfxTime time,
+                                             OfxRectD &rod) const
+{
+    const bool ok = getRegionOfDefinitionAtView(time, nullptr, &rod);
+
+    return regionOfDefinitionStatus(ok, rod);
+}
+
+// overridden from OFX::Host::ImageEffect::ClipInstance
+OfxStatus
+OfxClipInstance::getRegionOfDefinitionStatus(OfxTime time,
+                                             int view,
+                                             OfxRectD &rod) const
+{
+    const ViewIdx v(view);
+    const bool ok = getRegionOfDefinitionAtView(time, &v, &rod);
+
+    return regionOfDefinitionStatus(ok, rod);
+} // getRegionOfDefinitionStatus
 
 #ifdef OFX_SUPPORTS_OPENGLRENDER
 // overridden from OFX::Host::ImageEffect::ClipInstance

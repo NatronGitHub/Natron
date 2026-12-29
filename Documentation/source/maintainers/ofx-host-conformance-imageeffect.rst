@@ -666,8 +666,8 @@ HS ofxhImageEffect.cpp: the suite functions, gathered in ``gImageEffectSuite``. 
    * - 7.8
      - clipGetRegionOfDefinition: bounds in canonical coordinates; Failed if it cannot be determined
      - MUST
-     - ``clipGetRegionOfDefinition`` returns Failed for an invalid RoD. N OfxClipInstance.cpp ``OfxClipInstance::getRegionOfDefinitionInternal`` returns an empty RoD for a disconnected input or a failed upstream RoD, and ``clipGetRegionOfDefinition`` then returns kOfxStatOK with it, not kOfxStatFailed (`ofxImageEffect.h:1647 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1647>`__ "the region could not be determined"). The RoD of the plug-in that asks then usually fails too.
-     - PARTIAL
+     - ``clipGetRegionOfDefinition``, with or without a view, gets the RoD and its status from ``getRegionOfDefinitionStatus()`` (HS). N OfxClipInstance.cpp ``OfxClipInstance::getRegionOfDefinitionStatus`` returns kOfxStatFailed and the empty rectangle when the upstream RoD failed (`ofxImageEffect.h:1647 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1647>`__ "the region could not be determined") or isn't valid, and kOfxStatOK with the empty rectangle for a disconnected input (test ``FailedRoDRender.FailedInputRoDIsAFailureForThePlugin``). The plug-in's action that asks then fails too.
+     - OK
    * - 7.9
      - abort: returns 0/1
      - MUST
@@ -739,9 +739,9 @@ Verdict counts
    * - verdict
      - count
    * - OK
-     - 92
+     - 93
    * - PARTIAL
-     - 14
+     - 13
    * - WRONG
      - 2
    * - MISSING
@@ -784,7 +784,5 @@ Spec-only
 10. **The default output premultiplication differs from the spec default** (3.12, PARTIAL). It is shared with HS and is deliberate, won't fix.
 
 11. **A non-optional clip can read as disconnected during a render** (4.11, PARTIAL): the output clip of a node with nothing downstream, and a mask input whose mask checkbox is off.
-
-12. **clipGetRegionOfDefinition returns kOfxStatOK with an empty RoD when the upstream RoD failed** (7.8, PARTIAL), instead of kOfxStatFailed.
 
 NEXT items met: HostSupport descriptor inheritance of SupportsTiles (an upstream HostSupport bug), which is correct in this HostSupport (2.8). kOfxImageEffectPluginPropObsolete: plug-ins that set it are loaded but not offered for new nodes; Natron does not read the Natron extension kNatronOfxImageEffectPropDeprecated.
