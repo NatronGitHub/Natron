@@ -96,14 +96,14 @@ public:
     // hasProjectBeenSavedByUser, fileFormat, fileHasGuiData, fileLoadedWithErrors, ageSinceLastSave, lastAutoSave and
     // projectCreationTime (not the nodes or the knobs); a short lock
     mutable QMutex projectLock;
-    QString lastAutoSaveFilePath; //< absolute file path of the last auto-save file
-    std::set<QString> autoSavesWrittenBySession; //< the auto-save files this session wrote (protected by projectLock)
+    QString lastAutoSaveFilePath GUARDED_BY(projectLock); //< absolute file path of the last auto-save file
+    std::set<QString> autoSavesWrittenBySession GUARDED_BY(projectLock); //< the auto-save files this session wrote (protected by projectLock)
     // --no-dialogs kept an existing auto-save of this project: do not overwrite it. Atomic: autoSave() reads it in the
     // auto-save thread
     std::atomic<bool> autoSaveDisabled{false};
-    bool hasProjectBeenSavedByUser; //< has this project ever been saved by the user?
-    ProjectFileFormatEnum fileFormat; //< see Project::getFileFormat(), protected by projectLock
-    bool fileHasGuiData = false; //< see Project::fileHasGuiData(), protected by projectLock
+    bool hasProjectBeenSavedByUser GUARDED_BY(projectLock); //< has this project ever been saved by the user?
+    ProjectFileFormatEnum fileFormat GUARDED_BY(projectLock); //< see Project::getFileFormat(), protected by projectLock
+    bool fileHasGuiData GUARDED_BY(projectLock) = false; //< see Project::fileHasGuiData(), protected by projectLock
     // While a Python project runs (see Project::onGuiDataSet()). Atomic: nodes set them without the projectLock
     std::atomic<bool> runningPythonProjectScript{false};
     // While a Python project runs, the PyPlug nodes that its script asked for with a version that is not installed,
@@ -132,13 +132,13 @@ public:
     std::shared_ptr<ProjectGuiSerialization> guiDataWithoutGui;
     // GUI data were given in code (Project::loadGuiData()) since the project was loaded or reset: once only. Main thread only
     bool guiDataLoadedFromCode = false;
-    bool fileLoadedWithErrors = false; //< see Project::fileLoadedWithErrors(), protected by projectLock
-    QDateTime ageSinceLastSave; //< the last time the user saved
-    QDateTime lastAutoSave; //< the last time since autosave
-    QDateTime projectCreationTime; //< the project creation time, see newCreationTime()
+    bool fileLoadedWithErrors GUARDED_BY(projectLock) = false; //< see Project::fileLoadedWithErrors(), protected by projectLock
+    QDateTime ageSinceLastSave GUARDED_BY(projectLock); //< the last time the user saved
+    QDateTime lastAutoSave GUARDED_BY(projectLock); //< the last time since autosave
+    QDateTime projectCreationTime GUARDED_BY(projectLock); //< the project creation time, see newCreationTime()
     quint32 cacheIDTag; //< see Project::getCacheIDTag()
     std::list<Format> builtinFormats;
-    std::list<Format> additionalFormats; //< added by the user
+    std::list<Format> additionalFormats GUARDED_BY(formatMutex); //< added by the user
     // protects additionalFormats and autoSetProjectFormat (builtinFormats doesn't change once the project's
     // parameters are created); held while the format menu is read (formatKnob, whose lock comes after it)
     mutable QRecursiveMutex formatMutex;
@@ -153,8 +153,8 @@ public:
     KnobLayersPtr defaultLayersList;
     // the layers decoded from defaultLayersList by Project::getProjectDefaultLayers(), and the value they were decoded from
     mutable QMutex defaultLayersCacheMutex; //< protects defaultLayersCacheKey and defaultLayersCache
-    mutable std::string defaultLayersCacheKey;
-    mutable std::list<ImagePlaneDesc> defaultLayersCache;
+    mutable std::string defaultLayersCacheKey GUARDED_BY(defaultLayersCacheMutex);
+    mutable std::list<ImagePlaneDesc> defaultLayersCache GUARDED_BY(defaultLayersCacheMutex);
     // tests only: the number of times getProjectDefaultLayers() decoded defaultLayersList, see
     // Project::takeDefaultLayersDecodeCountForTesting()
     mutable std::atomic<unsigned int> defaultLayersDecodeCount{0};
@@ -186,12 +186,12 @@ public:
     KnobStringPtr onNodeCreated;
     KnobStringPtr onNodeDeleted;
     TimeLinePtr timeline; // global timeline
-    bool autoSetProjectFormat;
+    bool autoSetProjectFormat GUARDED_BY(formatMutex);
     std::list<NodeWPtr> autoSetProjectFormatPendingReaders; // Readers whose format was not auto-set because a sequence render was running (#1294)
     bool autoSetProjectFormatRetryScheduled;
     mutable QMutex isLoadingProjectMutex; //< protects isLoadingProject and isLoadingProjectInternal
-    bool isLoadingProject; //< true when the project is loading
-    bool isLoadingProjectInternal; //< true when loading the internal project (not gui)
+    bool isLoadingProject GUARDED_BY(isLoadingProjectMutex); //< true when the project is loading
+    bool isLoadingProjectInternal GUARDED_BY(isLoadingProjectMutex); //< true when loading the internal project (not gui)
     // While the project loads: the nodes whose plug-in changed saved values in its create instance action, and those
     // whose saved animated values it tried to set (Project::notifyValuesChangedByCreateInstance(), #2705), in the order
     // of the changes. restoreFromSerialization() lists them with the changes of the "inputs restored" step. Main thread
@@ -221,15 +221,15 @@ public:
     std::vector<LoadedOcioColorSpace> loadedOcioColorSpaces;
     // protects isSavingProject, savingProjectThread and waitingSaves (isSavingProjectCond)
     mutable QMutex isSavingProjectMutex;
-    bool isSavingProject; //< true when the project is saving
+    bool isSavingProject GUARDED_BY(isSavingProjectMutex); //< true when the project is saving
     QWaitCondition isSavingProjectCond; //< signaled when isSavingProject becomes false
-    QThread* savingProjectThread; //< the thread running the save while isSavingProject is true
-    int waitingSaves; //< number of saves waiting for the running one (protected by isSavingProjectMutex)
+    QThread* savingProjectThread GUARDED_BY(isSavingProjectMutex); //< the thread running the save while isSavingProject is true
+    int waitingSaves GUARDED_BY(isSavingProjectMutex); //< number of saves waiting for the running one (protected by isSavingProjectMutex)
     std::atomic<unsigned int> resetCount; //< incremented by Project::reset(): a waiting save must not save another project
     std::shared_ptr<QTimer> autoSaveTimer;
     std::list<std::shared_ptr<QFutureWatcher<void> > > autoSaveFutures;
     mutable QMutex projectClosingMutex; //< protects projectClosing
-    bool projectClosing;
+    bool projectClosing GUARDED_BY(projectClosingMutex);
     bool resetting; // Project::reset() is running (main thread only)
     std::shared_ptr<TLSHolder<Project::ProjectTLSData> > tlsData;
 
@@ -249,7 +249,7 @@ public:
 
     NodesRestoreStatus restoreFromSerialization(const ProjectSerialization & obj, const QString& name, const QString& path) WARN_UNUSED_RETURN;
 
-    bool findFormat(int index, Format* format) const;
+    bool findFormat(int index, Format* format) const REQUIRES(formatMutex);
     bool findFormat(const std::string& formatSpec, Format* format) const;
     /**
      * @brief The index in the formats of the project format menu of the format of index savedIndex in that menu before

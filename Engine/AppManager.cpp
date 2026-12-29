@@ -1444,10 +1444,10 @@ AppManager::getNumInstances() const
     return (int)_imp->_appInstances.size();
 }
 
-const AppInstanceVec &
+AppInstanceVec
 AppManager::getAppInstances() const
 {
-    assert( QThread::currentThread() == qApp->thread() );
+    QMutexLocker k(&_imp->_appInstancesMutex);
 
     return _imp->_appInstances;
 }

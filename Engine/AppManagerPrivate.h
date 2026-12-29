@@ -88,10 +88,10 @@ public:
     AppManager::AppTypeEnum _appType; //< the type of app
     // protects _appInstances, _topLevelInstanceID and _internalInstanceIDs (_availableID is main thread only)
     mutable QMutex _appInstancesMutex;
-    std::vector<AppInstancePtr> _appInstances; //< the instances mapped against their ID
+    std::vector<AppInstancePtr> _appInstances GUARDED_BY(_appInstancesMutex); //< the instances mapped against their ID
     int _availableID; //< the ID for the next instance
-    int _topLevelInstanceID; //< the top level app ID
-    std::set<int> _internalInstanceIDs; //< internal instances (a Precomp node's, see newBackgroundInstance()), never top-level
+    int _topLevelInstanceID GUARDED_BY(_appInstancesMutex); //< the top level app ID
+    std::set<int> _internalInstanceIDs GUARDED_BY(_appInstancesMutex); //< internal instances (a Precomp node's, see newBackgroundInstance()), never top-level
     SettingsPtr _settings; //< app settings
     std::vector<Format> _formats; //<a list of the "base" formats available in the application
     PluginsMap _plugins; //< list of the plugins
@@ -110,16 +110,16 @@ public:
     // The cache IDs of the live nodes of all the projects, and those of the destroyed nodes that no node may get,
     // protected by cacheIDsMutex (see AppManager::reserveCacheID())
     QMutex cacheIDsMutex;
-    std::set<std::string> liveCacheIDs;
-    std::set<std::string> retiredCacheIDs;
+    std::set<std::string> liveCacheIDs GUARDED_BY(cacheIDsMutex);
+    std::set<std::string> retiredCacheIDs GUARDED_BY(cacheIDsMutex);
     // protects diskCachesLocation and diskCachesInstanceFile
     mutable QMutex diskCachesLocationMutex;
-    QString diskCachesLocation;
+    QString diskCachesLocation GUARDED_BY(diskCachesLocationMutex);
     // --cache-dir (#2276): set before the first refreshDiskCacheLocation()
     QString cacheDirOption;
     // The file that tells the other Natron processes that this one uses the disk caches in diskCachesLocation
     // (see AppManager::isDiskCacheUsedByAnotherProcess()), protected by diskCachesLocationMutex
-    std::unique_ptr<QFile> diskCachesInstanceFile;
+    std::unique_ptr<QFile> diskCachesInstanceFile GUARDED_BY(diskCachesLocationMutex);
     // A thread touches diskCachesInstanceFile every diskCachesInstanceFileTouchMs: on a network file system, the other
     // hosts consider it stale if it is not touched. It is a thread because NatronRenderer and the background renders
     // never run an event loop (the main thread blocks while rendering), so a QTimer would never fire there.
@@ -146,18 +146,18 @@ public:
     QString _binaryPath; //< the path to the application's binary
     U64 _nodesGlobalMemoryUse; //< how much memory all the nodes are using (besides the cache)
     mutable QMutex errorLogMutex; //< protects errorLog
-    std::list<LogEntry> errorLog;
+    std::list<LogEntry> errorLog GUARDED_BY(errorLogMutex);
     size_t maxCacheFiles; //< the maximum number of files the application can open for caching. This is the hard limit * 0.9
-    size_t currentCacheFilesCount; //< the number of cache files currently opened in the application
+    size_t currentCacheFilesCount GUARDED_BY(currentCacheFilesCountMutex); //< the number of cache files currently opened in the application
     mutable QMutex currentCacheFilesCountMutex; //< protects currentCacheFilesCount
     std::string currentOCIOConfigPath; //< the currentOCIO config path
-    bool ocioConfigUsedByPlugins = false; //< see AppManager::isOCIOConfigUsedByPlugins()
-    QString ocioConfigOfPlugins; //< see AppManager::isOCIOConfigUsedByPlugins()
+    bool ocioConfigUsedByPlugins GUARDED_BY(ocioConfigOfPluginsMutex) = false; //< see AppManager::isOCIOConfigUsedByPlugins()
+    QString ocioConfigOfPlugins GUARDED_BY(ocioConfigOfPluginsMutex); //< see AppManager::isOCIOConfigUsedByPlugins()
     mutable QMutex ocioConfigOfPluginsMutex; //< protects ocioConfigUsedByPlugins and ocioConfigOfPlugins
     int idealThreadCount; // return value of QThread::idealThreadCount() cached here
-    int nThreadsToRender; // the value held by the corresponding Knob in the Settings, stored here for faster access (3 RW lock vs 1 mutex here)
-    int nThreadsPerEffect;  // the value held by the corresponding Knob in the Settings, stored here for faster access (3 RW lock vs 1 mutex here)
-    bool useThreadPool; // whether the multi-thread suite should use the global thread pool (of QtConcurrent) or not
+    int nThreadsToRender GUARDED_BY(nThreadsMutex); // the value held by the corresponding Knob in the Settings, stored here for faster access (3 RW lock vs 1 mutex here)
+    int nThreadsPerEffect GUARDED_BY(nThreadsMutex); // the value held by the corresponding Knob in the Settings, stored here for faster access (3 RW lock vs 1 mutex here)
+    bool useThreadPool GUARDED_BY(nThreadsMutex); // whether the multi-thread suite should use the global thread pool (of QtConcurrent) or not
     mutable QMutex nThreadsMutex; // protects nThreadsToRender & nThreadsPerEffect & useThreadPool
 
     //The idea here is to keep track of the number of threads launched by Natron (except the ones of the global thread pool of QtConcurrent)
@@ -207,9 +207,9 @@ public:
 
     // The directories added by natron.appendToNatronPath() (e.g. in init.py): searched for PyPlugs in this session
     // only, after the "PyPlugs search path" of the preferences (#1271)
-    QStringList sessionPyPlugsPaths;
-    QStringList pyPlugsPathsAddedAfterStartup; // those of sessionPyPlugsPaths that the next start won't have
-    bool pyPlugsSearched = false; // loadPythonGroups() has collected the PyPlugs (guarded by sessionPyPlugsPathsMutex)
+    QStringList sessionPyPlugsPaths GUARDED_BY(sessionPyPlugsPathsMutex);
+    QStringList pyPlugsPathsAddedAfterStartup GUARDED_BY(sessionPyPlugsPathsMutex); // those of sessionPyPlugsPaths that the next start won't have
+    bool pyPlugsSearched GUARDED_BY(sessionPyPlugsPathsMutex) = false; // loadPythonGroups() has collected the PyPlugs (guarded by sessionPyPlugsPathsMutex)
     // protects sessionPyPlugsPaths, pyPlugsPathsAddedAfterStartup and pyPlugsSearched
     mutable QMutex sessionPyPlugsPathsMutex;
 
@@ -226,9 +226,9 @@ public:
 
         }
     };
-    std::map<OpenGLRequirementsTypeEnum, OpenGLRequirementsData> glRequirements;
-    bool glHasTextureFloat;
-    bool hasInitializedOpenGLFunctions;
+    std::map<OpenGLRequirementsTypeEnum, OpenGLRequirementsData> glRequirements GUARDED_BY(openGLFunctionsMutex);
+    bool glHasTextureFloat GUARDED_BY(openGLFunctionsMutex);
+    bool hasInitializedOpenGLFunctions GUARDED_BY(openGLFunctionsMutex);
     // protects hasInitializedOpenGLFunctions, glRequirements and glHasTextureFloat (initGl() runs under it)
     mutable QMutex openGLFunctionsMutex;
 
@@ -279,7 +279,7 @@ public:
     void declareSettingsToPython();
 
     /// loads glad from the current context (the viewer's OpenGL), and checks the viewer's requirements
-    void initGl();
+    void initGl() REQUIRES(openGLFunctionsMutex);
 
     /// lists the OpenGL renderers and checks the rendering requirements (once, at startup, before the plug-in scan)
     void probeOpenGLRendering();

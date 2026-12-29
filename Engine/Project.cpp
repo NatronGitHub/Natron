@@ -2822,7 +2822,7 @@ Project::currentFrame() const
 int
 Project::tryAddProjectFormat(const Format & f, bool* existed)
 {
-    //assert( !_imp->formatMutex.tryLock() );
+    QMutexLocker l(&_imp->formatMutex); // recursive: the callers hold it too
     if ( ( f.left() >= f.right() ) || ( f.bottom() >= f.top() ) ) {
         return -1;
     }
@@ -2872,13 +2872,13 @@ Project::tryAddProjectFormat(const Format & f, bool* existed)
 void
 Project::setProjectDefaultFormat(const Format & f)
 {
-    //assert( !_imp->formatMutex.tryLock() );
+    QMutexLocker l(&_imp->formatMutex); // recursive: the callers hold it too
     bool existed;
     int index = tryAddProjectFormat(f, &existed);
 
+    // with formatMutex held, which comes before the format menu's lock: what responds to the change on this thread
+    // may read the project format again (the mutex is recursive)
     _imp->formatKnob->setValue(index);
-    ///if locked it will trigger a deadlock because some parameters
-    ///might respond to this signal by checking the content of the project format.
 }
 
 void
