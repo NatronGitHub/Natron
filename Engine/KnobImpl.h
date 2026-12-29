@@ -1615,10 +1615,12 @@ Knob<T>::makeKeyFrame(Curve* curve,
     } else {
         keyFrameValue = (double)v;
     }
+    // the parameter's interpolation (a plug-in's kOfxParamInterpType), else Natron's default
+    const KeyframeTypeEnum interp = getKeyFrameInterpolationForNewKey();
     if ( !MathUtils::isFinite(keyFrameValue) ) { // reject NaN and infinity (works with -ffast-math)
-        *key = KeyFrame( (double)time, getMaximum(0) );
+        *key = KeyFrame( (double)time, getMaximum(0), 0., 0., interp );
     } else {
-        *key = KeyFrame( (double)time, keyFrameValue );
+        *key = KeyFrame( (double)time, keyFrameValue, 0., 0., interp );
     }
 }
 

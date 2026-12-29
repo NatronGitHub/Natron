@@ -868,6 +868,40 @@ public:
     virtual bool isAnimationEnabled() const = 0;
 
     /**
+     * @brief Sets the interpolation of the keyframes added to this parameter from now on, by the user, a plug-in
+     * or Python: the value of the plug-in's kOfxParamInterpType. Each keyframe keeps its own interpolation, which
+     * the user can still change, and a project keeps it. Without it, new keyframes get Natron's default
+     * (getKeyFrameInterpolationForNewKey()).
+     **/
+    virtual void setDefaultKeyFrameInterpolation(Natron::KeyframeTypeEnum interp) = 0;
+
+    /**
+     * @brief Returns true and sets *interp if setDefaultKeyFrameInterpolation() was called; false otherwise.
+     **/
+    virtual bool getDefaultKeyFrameInterpolation(Natron::KeyframeTypeEnum* interp) const = 0;
+
+    /**
+     * @brief True for an interpolation that setDefaultKeyFrameInterpolation() takes: one that a keyframe can have
+     * without tangents of its own (not Free, Broken or None).
+     **/
+    static bool isDefaultKeyFrameInterpolation(Natron::KeyframeTypeEnum interp);
+
+    /**
+     * @brief Natron's interpolation of the keyframes added to a parameter without setDefaultKeyFrameInterpolation():
+     * Constant on an integer parameter, Smooth on the others.
+     **/
+    Natron::KeyframeTypeEnum getBaseKeyFrameInterpolation() const;
+
+    /**
+     * @brief The interpolation of a keyframe added to this parameter: the one setDefaultKeyFrameInterpolation() set,
+     * else getBaseKeyFrameInterpolation(). While the script of a PyPlug that Natron 2.5 or earlier exported runs
+     * (AppInstance::isCreatingPyPlugExportedBefore26()), always getBaseKeyFrameInterpolation(): its keyframes keep
+     * the interpolation that they had there. (Curve::addKeyFrame() makes the keyframes of a bool, string or choice
+     * parameter Constant.)
+     **/
+    Natron::KeyframeTypeEnum getKeyFrameInterpolationForNewKey() const;
+
+    /**
      * @brief Get the knob label, that is the label next to the knob on the user interface.
      * This function is MT-safe as it the label can only be changed by the main thread.
      **/
@@ -1740,6 +1774,8 @@ public:
     virtual const std::vector<std::shared_ptr<Curve>  > & getCurves() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void setAnimationEnabled(bool val) OVERRIDE FINAL;
     virtual bool isAnimationEnabled() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual void setDefaultKeyFrameInterpolation(Natron::KeyframeTypeEnum interp) OVERRIDE FINAL;
+    virtual bool getDefaultKeyFrameInterpolation(Natron::KeyframeTypeEnum* interp) const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual std::string  getLabel() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     void setLabel(const std::string& label) OVERRIDE FINAL;
     void setLabel(const QString & label) { setLabel( label.toStdString() ); }
