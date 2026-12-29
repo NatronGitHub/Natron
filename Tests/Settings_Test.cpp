@@ -25,6 +25,7 @@
 #include "Global/Macros.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <list>
 #include <map>
@@ -1999,6 +2000,44 @@ TEST(Settings, Natron25SettingsOpenWithTheDarkTheme)
     EXPECT_EQ( kThemeDark, theme->getValue() );
     EXPECT_EQ( sunken->getDefaultValue(0), sunkenRed(settings) );
     EXPECT_FALSE( sunken->isEnabled(0) );
+
+    // a default colour of Natron 2.5 that changed since (the 0.6 grey of Unmodified Text, now 0.71): Dark too, and
+    // the colour takes the current default
+    KnobColorPtr unmodified = settings->getKnobByNameAndType<KnobColor>("unmodifiedText");
+    ASSERT_TRUE( bool(unmodified) );
+    ASSERT_GT( std::abs(unmodified->getDefaultValue(0) - 0.6), 0.01 );
+    {
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        for (int j = 0; j < 3; ++j) {
+            qsettings.setValue(QString::fromStdString( unmodified->getName() + "." + unmodified->getDimensionName(j) ), 0.6);
+        }
+    }
+    settings->restoreKnobsFromSettings(knobs);
+    EXPECT_NEAR( 0.6, unmodified->getValue(0), 1e-6 );
+    settings->restoreAppearanceTheme(SystemColorScheme::Light);
+    EXPECT_EQ( kThemeDark, theme->getValue() );
+    for (int j = 0; j < 3; ++j) {
+        EXPECT_EQ( unmodified->getDefaultValue(j), unmodified->getValue(j) );
+    }
+    // ... and another grey: Custom, with it
+    {
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        qsettings.setValue(QString::fromStdString( unmodified->getName() + "." + unmodified->getDimensionName(0) ), 0.5);
+    }
+    settings->restoreKnobsFromSettings(knobs);
+    settings->restoreAppearanceTheme(SystemColorScheme::Light);
+    EXPECT_EQ( kThemeCustom, theme->getValue() );
+    EXPECT_NEAR( 0.5, unmodified->getValue(0), 1e-6 );
+    {
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        for (int j = 0; j < 3; ++j) {
+            qsettings.remove( QString::fromStdString( unmodified->getName() + "." + unmodified->getDimensionName(j) ) );
+        }
+    }
+    for (int j = 0; j < 3; ++j) {
+        unmodified->resetToDefaultValue(j);
+    }
+    theme->setValue(kThemeDark);
 
     // colours of its own: Custom, with them
     {

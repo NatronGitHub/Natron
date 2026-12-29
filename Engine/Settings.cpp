@@ -2124,9 +2124,9 @@ Settings::setDefaultValues()
     _textColor->setDefaultValue(0.78, 0);
     _textColor->setDefaultValue(0.78, 1);
     _textColor->setDefaultValue(0.78, 2);
-    _altTextColor->setDefaultValue(0.6, 0);
-    _altTextColor->setDefaultValue(0.6, 1);
-    _altTextColor->setDefaultValue(0.6, 2);
+    _altTextColor->setDefaultValue(0.71, 0);
+    _altTextColor->setDefaultValue(0.71, 1);
+    _altTextColor->setDefaultValue(0.71, 2);
     _timelinePlayheadColor->setDefaultValue(0.95, 0);
     _timelinePlayheadColor->setDefaultValue(0.54, 1);
     _timelinePlayheadColor->setDefaultValue(0., 2);
@@ -2723,8 +2723,9 @@ void
 Settings::restoreAppearanceTheme(SystemColorScheme scheme)
 {
     // a settings file of Natron 2.5 has no theme. This version saves the theme once it is chosen, and the colours can
-    // be changed only with Custom, so a file with colours other than the default ones and no theme is of 2.5: Custom,
-    // its colours; otherwise Dark, the default theme.
+    // be changed only with Custom, so a file with colours other than the default ones (of this version or of 2.5) and
+    // no theme is of 2.5: Custom, its colours; otherwise Dark, the default theme, and the colours at a default of 2.5
+    // take the current one.
     _systemColorScheme = scheme;
     // the file last read (restoreKnobsFromSettings()), once: none read (--no-settings, no file) keeps the theme
     const bool fileOf25 = !_settingsFileHasTheme && _settingsFileHasColors;
@@ -2735,17 +2736,50 @@ Settings::restoreAppearanceTheme(SystemColorScheme scheme)
         return;
     }
     const std::vector<KnobColor*> colors = getAppearanceColorKnobs();
+    // the defaults of Natron 2.5 that changed since, which a file of 2.5 may hold (it saved every preference after
+    // Restore Defaults, or from natron.settings.saveSettings()): each entry is a default colour of 2.5, a grey
+    struct Natron25Default
+    {
+        const char* name;
+        double value;
+    };
+    static const Natron25Default natron25Defaults[] = {
+        { "unmodifiedText", 0.6 }, // 0.71 since 2.6, readable on the fields of the Dark theme
+    };
     // the 8-bit colours of the interface: values within half a step are the same colour (a saved value comes back
     // rounded to its text)
     const double tolerance = 0.5 / 255.;
     bool isDefault = true;
+    std::vector<KnobColor*> withOldDefault; // the colours at a default of 2.5, reset to the current one with Dark
     for (KnobColor* knob : colors) {
+        const Natron25Default* old = nullptr;
+        for (const Natron25Default& d : natron25Defaults) {
+            if (knob->getName() == d.name) {
+                old = &d;
+            }
+        }
+        bool atOldDefault = old != nullptr;
         for (int j = 0; j < knob->getDimension(); ++j) {
-            isDefault = isDefault && ( std::abs( knob->getValue(j) - knob->getDefaultValue(j) ) <= tolerance );
+            const double value = knob->getValue(j);
+            const bool atDefault = std::abs( value - knob->getDefaultValue(j) ) <= tolerance;
+            // the alpha of a colour kept its default
+            const bool atOld = old && ( atDefault || (std::abs(value - old->value) <= tolerance) );
+            atOldDefault = atOldDefault && atOld;
+            isDefault = isDefault && (atDefault || atOld);
+        }
+        if (atOldDefault) {
+            withOldDefault.push_back(knob);
         }
     }
     const bool restoring = _restoringSettings;
     _restoringSettings = true; // the interface is styled after the settings are restored
+    if (isDefault) {
+        for (KnobColor * knob : withOldDefault) {
+            for (int j = 0; j < knob->getDimension(); ++j) {
+                knob->resetToDefaultValue(j);
+            }
+        }
+    }
     _appearanceTheme->setValue(isDefault ? NATRON_APPEARANCE_THEME_DARK : NATRON_APPEARANCE_THEME_CUSTOM);
     _restoringSettings = restoring;
     updateAppearanceColorsEnabled();
