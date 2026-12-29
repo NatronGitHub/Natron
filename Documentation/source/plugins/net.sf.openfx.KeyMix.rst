@@ -14,7 +14,7 @@ Description
 
 KeyMix combines two images, A and B, using a third input, the Mask, to choose between them. A typical use is to put a keyed foreground over a background, with the keyer’s output as the Mask. Note that the output alpha is a mix of the A and B alphas, not the Mask itself.
 
-It copies the pixel from A to B only where the Mask is non-zero. It is the same as the Matte operation, but alpha for input A is taken from an external mask, and the output alpha is mixed between A and B. The output bounding box is the union of A and B, or the bounding box of B or A (Bounding Box parameter). Where the Mask is not used (Mix 0, no A channel processed, no Mask, or Apply Mask off), the output is B, with the bounding box of B.
+Where the Mask is 0, the output is B; where it is 1, the output is A; in between, A and B are mixed by the Mask value. It is the same as the Matte operation, but alpha for input A is taken from an external mask, and the output alpha is mixed between A and B. The output bounding box is the union of A and B, or the bounding box of B or A (Bounding Box parameter). Where the Mask is not used (Mix 0, no A channel processed, no Mask, or Apply Mask off), the output is B, with the bounding box of B.
 
 KeyMix can also apply two successive color corrections through a single mask: correct the image twice, then use KeyMix with the uncorrected image as B and the corrected one as A. Masking each color correction separately with the same mask would apply the mask twice at soft edges, which gives artifacts.
 

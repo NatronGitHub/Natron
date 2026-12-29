@@ -24,7 +24,12 @@ Usage: run_renderer_value_change_test.py /path/to/NatronRenderer [--debugger]
 
 NatronRenderer -t runs a script that renders Constant -> Write with app.render(), frames 1 to 24, while the
 afterFrameRender callback of the Write node sets the color of the Constant node:
-- "once": the red of the Constant goes from 0.25 to 0.75 after frame 8;
+- "once": the red, green and blue of the Constant go from 0.25 to 0.75 after frame 8, in one set() (a frame reads
+  all the old ones or all the new ones, see OfxParamReadAsOne_Test.cpp); the frames from 16 on wait in their
+  beforeFrameRender callback until that change is made (a bound of 30 s), and must read the new value, also with
+  several frames at a time; the bottom left corner of the Constant is animated, so that its frames differ
+  (frame-varying) and no frame reuses the cached image of an earlier one (the 20 ms below); the afterRender callback
+  must say that the render was not aborted;
 - "every": after each frame f, the red becomes 0.5 + f / 64;
 - "movie": as "once", to a movie file (WriteFFmpeg), which can't restart in the middle of its file;
 - "filename" and "components": after frame 8, the callback sets the file name (to other_###.pfm) or the channels
@@ -69,6 +74,7 @@ import natronrunner
 TIMEOUT = 120  # seconds per run (a few seconds)
 FIRST, LAST = 1, 24
 CHANGE_AFTER = 8  # "once" and "movie": the frame after which the value changes
+WAIT = 16  # "once": the frames from this one on start after the change
 OLD, NEW = 0.25, 0.75
 # the modes that change the Write node itself, and the file name that it has after the render (None: unchanged)
 WRITE_MODES = {"filename": "other", "components": None, "afterrender": "final", "queued": "other"}
@@ -81,11 +87,18 @@ import os, sys, threading, time
 from NatronEngine import natron
 OUT = os.environ["NATRON_VALUE_CHANGE_TEST_DIR"]
 MODE = os.environ["NATRON_VALUE_CHANGE_TEST_MODE"]
-FIRST, LAST, CHANGE_AFTER, OLD, NEW = @FIRST@, @LAST@, @CHANGE_AFTER@, @OLD@, @NEW@
+FIRST, LAST, CHANGE_AFTER, WAIT, OLD, NEW = @FIRST@, @LAST@, @CHANGE_AFTER@, @WAIT@, @OLD@, @NEW@
 WRITE_MODES = @WRITE_MODES@
 
 
 seen = set()
+changed = threading.Event()
+
+
+def beforeFrame(frame, thisNode, app):
+    # "once": the frames from WAIT on start after the change
+    if frame >= WAIT and not changed.wait(30):
+        sys.stdout.write("frame %d started before the change\\n" % frame); sys.stdout.flush()
 
 
 def afterFrame(frame, thisNode, app):
@@ -112,7 +125,12 @@ def afterFrame(frame, thisNode, app):
     elif MODE == "every":
         color.setValue(0.5 + frame / 64.0, 0)
     elif frame == CHANGE_AFTER:
-        color.setValue(NEW, 0)
+        if MODE == "once":
+            # the red, green and blue at once: a frame reads all the old ones or all the new ones
+            color.set(NEW, NEW, NEW, 1.0)
+        else:
+            color.setValue(NEW, 0)
+        changed.set()
     sys.stdout.write("afterFrameRender %d\\n" % frame); sys.stdout.flush()
 
 
@@ -130,6 +148,9 @@ second = threading.Thread(target=secondRender)
 
 
 def afterRender(aborted, thisNode, app):
+    if MODE == "once":
+        sys.stdout.write("afterRender, aborted: %s\\n" % bool(aborted)); sys.stdout.flush()
+        return
     if MODE == "queued":
         if "first" in seen:
             return  # the second render
@@ -145,6 +166,7 @@ def afterRender(aborted, thisNode, app):
 
 
 import __main__
+__main__.beforeFrame = beforeFrame
 __main__.afterFrame = afterFrame
 __main__.afterRender = afterRender
 ids = natron.getPluginIDs()
@@ -155,8 +177,14 @@ if "net.sf.openfx.ConstantPlugin" not in ids or writer not in ids:
 else:
     constant = app.createNode("net.sf.openfx.ConstantPlugin")
     constant.setScriptName("Constant1")
-    for dim, value in enumerate((OLD, 0.5, 0.5, 1.0)):
+    for dim, value in enumerate((OLD, OLD, OLD, 1.0) if MODE == "once" else (OLD, 0.5, 0.5, 1.0)):
         constant.getParam("color").setValue(value, dim)
+    if MODE == "once":
+        # frame-varying: each frame is its own image (the extent is the project's: the corner doesn't move the pixels)
+        constant.getParam("extent").set("project")
+        bottom_left = constant.getParam("bottomLeft")
+        bottom_left.setValueAtTime(0., FIRST, 0)
+        bottom_left.setValueAtTime(1., LAST, 0)
     write = app.createNode("fr.inria.built-in.Write")
     write.setScriptName("Write1")
     write.connectInput(0, constant)
@@ -190,7 +218,9 @@ else:
             sys.stdout.write("could not make the %s\\n" % kind); sys.stdout.flush()
             natron.quit(1)
     write.getParam("afterFrameRender").set("afterFrame")
-    if MODE in ("afterrender", "queued"):
+    if MODE == "once":
+        write.getParam("beforeFrameRender").set("beforeFrame")
+    if MODE in ("once", "afterrender", "queued"):
         write.getParam("afterRender").set("afterRender")
     app.render(write, FIRST, LAST)
     sys.stdout.write("render returned\\n"); sys.stdout.flush()
@@ -210,18 +240,24 @@ else:
             app.render(write, FIRST, FIRST)
             sys.stdout.write("second render returned\\n"); sys.stdout.flush()
 """.replace("@WRITE_MODES@", repr(WRITE_MODES)).replace("@FIRST@", str(FIRST)).replace("@LAST@", str(LAST)).replace("@CHANGE_AFTER@", str(CHANGE_AFTER)) \
+   .replace("@WAIT@", str(WAIT)) \
    .replace("@OLD@", repr(OLD)).replace("@NEW@", repr(NEW))
 
 
-def pfm_red(path):
-    """The red of the pixel in the middle of the PFM image path."""
+def pfm_pixel(path):
+    """The channels of the pixel in the middle of the PFM image path."""
     with open(path, "rb") as f:
         magic = f.readline().strip()
         channels = 3 if magic == b"PF" else 1
         width, height = (int(v) for v in f.readline().split())
         endian = "<" if float(f.readline()) < 0 else ">"
         f.seek(f.tell() + ((height // 2) * width + width // 2) * channels * 4)
-        return struct.unpack(endian + "f", f.read(4))[0]
+        return struct.unpack(endian + "f" * channels, f.read(4 * channels))
+
+
+def pfm_red(path):
+    """The red of the pixel in the middle of the PFM image path."""
+    return pfm_pixel(path)[0]
 
 
 def set_after(mode, frame):
@@ -257,6 +293,10 @@ def check_values(mode, reds, parallel_renders):
                 failures.append("a frame up to the change read the new value: %r" % reds)
             if not news or news != list(range(news[0], LAST + 1)):
                 failures.append("the new value, once read, should stay, to the last frame: %r" % reds)
+    if mode == "once":
+        old = [f for f in range(WAIT, LAST + 1) if abs(reds[f] - NEW) >= 1e-4]
+        if old:
+            failures.append("the frames %r started after the change and didn't read the new value: %r" % (old, reds))
     return failures
 
 
@@ -335,6 +375,13 @@ def run_mode(renderer, cmd_wrapper, out_dir, script, mode, parallel_renders):
             ok = False
     if mode in WRITE_MODES:
         return check_write_change(out_dir, mode, lines) and ok
+    if mode == "once":
+        if any(line.endswith("started before the change") for line in lines):
+            print("FAILED (%s): a frame from %d on didn't wait for the change" % (mode, WAIT))
+            ok = False
+        if [line for line in lines if line.startswith("afterRender, aborted:")] != ["afterRender, aborted: False"]:
+            print("FAILED (%s): afterRender should run once, not aborted" % mode)
+            ok = False
     if mode == "movie":
         movie = os.path.join(out_dir, "movie.mov")
         if not os.path.isfile(movie) or os.path.getsize(movie) == 0:
@@ -348,7 +395,12 @@ def run_mode(renderer, cmd_wrapper, out_dir, script, mode, parallel_renders):
             print("FAILED (%s): frame %d was not written" % (mode, frame))
             ok = False
             continue
-        reds[frame] = pfm_red(path)
+        pixel = pfm_pixel(path)
+        reds[frame] = pixel[0]
+        if mode == "once" and any(abs(c - pixel[0]) > 1e-4 for c in pixel):
+            # the color set at once is read at once (KnobHelper::readDimensionsAsOne())
+            print("FAILED (%s): frame %d read some channels of each color: %r" % (mode, frame, pixel))
+            ok = False
     if len(reds) == LAST - FIRST + 1:
         for failure in check_values(mode, reds, parallel_renders):
             print("FAILED (%s, nParallelRenders=%d): %s" % (mode, parallel_renders, failure))

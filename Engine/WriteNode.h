@@ -48,6 +48,10 @@
 
 #define kNatronWriteParamStartRender "startRender"
 
+// the render scale that the Proxy File of a writer (kOfxImageEffectProxyParamName) is for: a parameter of openfx-io's
+// writers (GenericWriter), which write to their Proxy File only at that render scale
+#define kNatronWriterParamProxyScale "proxyScale"
+
 NATRON_NAMESPACE_ENTER
 
 /**
@@ -137,6 +141,9 @@ private:
                              ViewSpec view,
                              double time,
                              bool originatedFromMainThread) OVERRIDE FINAL;
+    // the file and the encoder choice, whose change replaces the encoder: not during a render to disk, which keeps its
+    // encoder to its end, as its other settings
+    virtual bool tellsHeldChangeAtRenderEnd(const KnobI* knob) const OVERRIDE FINAL;
 
     // Overlay interacts: forwarded to the embedded writer plug-in, which owns the OFX overlay interact
     EffectInstancePtr getEmbeddedWriterEffect() const;

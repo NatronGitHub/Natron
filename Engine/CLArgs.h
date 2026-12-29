@@ -70,6 +70,14 @@ public:
         QString filename;
     };
 
+    // --proxy-file <Writer node script name> <filename>: the Proxy File of a writer, which its renders at a reduced
+    // render scale (--render-scale) write to
+    struct ProxyFileArg
+    {
+        QString name;
+        QString filename;
+    };
+
     CLArgs();
 
     CLArgs(int& argc,
@@ -104,6 +112,7 @@ public:
 
     const std::list<CLArgs::WriterArg>& getWriterArgs() const;
     const std::list<CLArgs::ReaderArg>& getReaderArgs() const;
+    const std::list<CLArgs::ProxyFileArg>& getProxyFileArgs() const;
     const std::list<std::string>& getPythonCommands() const;
     const std::list<std::string>& getSettingCommands() const;
 
@@ -143,6 +152,12 @@ public:
     bool areRenderStatsEnabled() const;
 
     /*
+     * @brief The render scale of --render-scale (RenderScale::fromMipmapLevel()), 0 if it wasn't given: the renders
+     * started from the command line render and write their frames at that scale.
+     */
+    unsigned int getRenderMipmapLevel() const;
+
+    /*
      * @brief Was --no-dialogs given? Message and question dialogs are then not shown:
      * they print their text to stderr and return their default button.
      */
@@ -155,6 +170,12 @@ public:
     const std::optional<MissingPluginsActionEnum>& getMissingPluginsAction() const;
 
     const QString& getExportDocsPath() const;
+
+    /*
+     * @brief The file of --upgrade-nodes (absolute, empty if it wasn't given): the project, once its nodes are upgraded
+     * to the latest majors of their plug-ins (upgradeNodesToLatestMajors()), is saved there, and nothing renders.
+     */
+    const QString& getUpgradeNodesPath() const;
 
     /*
      * @brief The GUI test script given with --test (empty if none).

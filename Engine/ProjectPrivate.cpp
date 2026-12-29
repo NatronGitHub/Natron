@@ -28,6 +28,8 @@
 #include <algorithm>
 #include <iterator> // std::size
 #include <list>
+#include <map>
+#include <mutex>
 #include <set>
 #include <vector>
 #include <cassert>
@@ -39,6 +41,7 @@
 #include <QDateTime>
 #include <QFile>
 #include <QDir>
+#include <QRandomGenerator>
 #include <QStringList>
 
 #include "Global/PythonUtils.h"
@@ -51,10 +54,13 @@
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/OcioParamNames.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/Project.h"
+#include "Engine/ProjectLoadReport.h"
 #include "Engine/ProjectSerialization.h"
 #include "Engine/PythonObjectRef.h"
+#include "Engine/RotoDrawableItem.h"
 #include "Engine/RotoLayer.h"
 #include "Engine/Settings.h"
 #include "Engine/TimeLine.h"
@@ -120,16 +126,55 @@ joinNames(const std::vector<std::string>& names)
     return QString::fromUtf8( joined.c_str() );
 }
 
+qint64
+currentMSecsSinceEpoch()
+{
+    return QDateTime::currentMSecsSinceEpoch();
+}
+
+std::mutex creationClockMutex;
+Project::CreationClock creationClock = currentMSecsSinceEpoch; // protected by creationClockMutex
+qint64 lastCreationTime = 0; // protected by creationClockMutex
+
 NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+qint64
+ProjectPrivate::newCreationTime()
+{
+    std::lock_guard<std::mutex> l(creationClockMutex);
+    lastCreationTime = std::max(creationClock(), lastCreationTime + 1);
+
+    return lastCreationTime;
+}
+
+quint32
+ProjectPrivate::processCacheIDTag()
+{
+    // Not the PID: processes in containers that share a disk cache folder may have the same PID
+    static const quint32 tag = QRandomGenerator::system()->generate();
+
+    return tag;
+}
+
+Project::CreationClock
+Project::setCreationClockForTesting(CreationClock clock)
+{
+    std::lock_guard<std::mutex> l(creationClockMutex);
+    CreationClock previous = creationClock;
+    creationClock = clock ? clock : currentMSecsSinceEpoch;
+
+    return previous;
+}
 
 ProjectPrivate::ProjectPrivate(Project* project)
     : _publicInterface(project)
     , projectLock()
     , hasProjectBeenSavedByUser(false)
     , fileFormat(eProjectFileFormatNone)
-    , ageSinceLastSave( QDateTime::currentDateTime() )
-    , lastAutoSave()
+    , ageSinceLastSave( QDateTime::fromMSecsSinceEpoch( newCreationTime() ) )
+    , lastAutoSave(ageSinceLastSave) // a new project is up to date until its first change (markModified())
     , projectCreationTime(ageSinceLastSave)
+    , cacheIDTag( processCacheIDTag() )
     , builtinFormats()
     , additionalFormats()
     , formatMutex()
@@ -190,31 +235,25 @@ unlinkDependentsOfDeletedNode(const NodePtr& node)
         (*k)->getListeners(listeners);
         for (KnobI::ListenerDimsMap::const_iterator it = listeners.begin(); it != listeners.end(); ++it) {
             const KnobIPtr listener = it->first.lock();
-            EffectInstance* effect = listener ? dynamic_cast<EffectInstance*>( listener->getHolder() ) : 0;
+            // (a parameter of a Roto shape has no holder: its expressions are its Roto node's)
+            EffectInstance* effect = listener ? dynamic_cast<EffectInstance*>( listener->getExpressionHolder() ) : 0;
             const NodePtr listenerNode = effect ? effect->getNode() : NodePtr();
             if ( !listenerNode || (listenerNode == node) ) {
                 continue;
             }
             if ( parentGroup && (effect == parentGroup) ) {
-                effect->beginChanges();
-                for (int dim = 0; dim < listener->getDimension(); ++dim) {
-                    if (listener->getMaster(dim).second == *k) {
-                        listener->unSlave(dim, true);
-                    }
-                    if ( !listener->getExpression(dim).empty() ) {
-                        listener->setExpressionInvalid( dim, false, ProjectPrivate::tr("Missing node %1 in expression.")
-                                                        .arg( QString::fromUtf8( node->getFullyQualifiedName().c_str() ) ).toStdString() );
-                    }
-                }
-                if (listener->getAliasMaster() == *k) {
-                    listener->setKnobAsAliasOfThis(*k, false);
-                }
-                effect->endChanges(true);
+                node->unlinkListenerOfDeletedKnob(effect, listener, *k, /*recordForActivate=*/false);
+            }
+            // a parameter of a Roto shape: the shape's name too (main thread, as the load)
+            std::string listenerName = listener->getName();
+            std::string itemName;
+            if ( listener->getExpressionItemScriptName(&itemName) ) {
+                listenerName = itemName + '.' + listenerName;
             }
             appPTR->writeToErrorLog_mt_safe( ProjectPrivate::tr("Project"), QDateTime::currentDateTime(),
                                              ProjectPrivate::tr("Warning: %1.%2 depended on %3.%4, whose node was deleted: its link is removed, or its expression is invalid.")
                                              .arg( QString::fromUtf8( listenerNode->getFullyQualifiedName().c_str() ),
-                                                   QString::fromUtf8( listener->getName().c_str() ),
+                                                   QString::fromUtf8( listenerName.c_str() ),
                                                    QString::fromUtf8( node->getFullyQualifiedName().c_str() ),
                                                    QString::fromUtf8( (*k)->getName().c_str() ) ) );
         }
@@ -254,7 +293,10 @@ void
 ProjectPrivate::reportNatron25OcioRoleChanges(const QString& projectName)
 {
     assert(natron25OcioRoles);
-    ageSinceLastSave = QDateTime();
+    {
+        QMutexLocker l(&projectLock);
+        ageSinceLastSave = QDateTime();
+    }
     const QString config = natron25OcioRoles->getConfigFile();
     QStringList changes, missing;
     for (const Natron25OcioRoleChange& change : natron25OcioRoleChanges) {
@@ -265,22 +307,32 @@ ProjectPrivate::reportNatron25OcioRoleChanges(const QString& projectName)
             missing << line;
         }
     }
-    _publicInterface->getApp()->appendToScriptEditor( tr("Project load (%4): the colorspaces that %1 2.5 or earlier saved as roles of its "
-                                                         "blender OpenColorIO configuration, which the configuration in use (%2) gives "
-                                                         "other colorspaces, now name the colorspaces of these roles in blender (the project "
-                                                         "is marked modified): %3")
-                                                      .arg( QString::fromUtf8(NATRON_APPLICATION_NAME), config, changes.join( QString::fromUtf8(", ") ),
-                                                            projectName ).toStdString() );
+    _publicInterface->getApp()->appendPlainTextToScriptEditor( tr("Project load (%4): the colorspaces that %1 2.5 or earlier saved as roles of its "
+                                                                  "blender OpenColorIO configuration, which the configuration in use (%2) gives "
+                                                                  "other colorspaces, now name the colorspaces of these roles in blender (the project "
+                                                                  "is marked modified): %3")
+                                                               .arg( QString::fromUtf8(NATRON_APPLICATION_NAME), config, changes.join( QString::fromUtf8(", ") ),
+                                                                     projectName ).toStdString() );
     if ( !missing.empty() ) {
+        // the remedy of the note at the end of the load (reportOcioConfigOfLoadedProject()): the project's own
+        // configuration, unless the OCIO environment variable at startup overrides it
+        QString remedy;
+        if ( appPTR->getCurrentSettings()->getOcioEnvAtStartup().isEmpty() ) {
+            remedy = tr("set the OpenColorIO Configuration of the LUT page of the Project Settings to the config.ocio file of "
+                        "its blender folder, and save the project; then restart %1 and open the project again.");
+        } else {
+            remedy = tr("restart %1 with the OCIO environment variable, which overrides the configuration of the project, "
+                        "set to the config.ocio file of its blender folder, and open the project again.");
+        }
         Dialogs::warningDialog( "OpenColorIO",
                                 tr("The project %4 was saved by %1 2.5 or earlier under the blender OpenColorIO configuration, the "
                                    "default of these versions. These colorspaces that it used have no equivalent in the "
                                    "configuration in use (%2), and their nodes report them as missing: %3\n"
-                                   "Choose other colorspaces in these nodes, or download and unzip %5, select the config.ocio "
-                                   "file of its blender folder in the Preferences (OpenColorIO tab), restart %1, and open the "
-                                   "project again.")
+                                   "Choose other colorspaces in these nodes, or download and unzip %5, and %6")
                                 .arg( QString::fromUtf8(NATRON_APPLICATION_NAME), config, missing.join( QString::fromUtf8(", ") ), projectName,
-                                      Settings::getBlenderOcioConfigUrl() ).toStdString() );
+                                      Settings::getBlenderOcioConfigUrl(), remedy.arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) ).toStdString() );
+        // the note at the end of the load says the same (reportOcioConfigOfLoadedProject()): one warning
+        ocioConfigWarnedOfNatron25Roles = true;
     }
 }
 
@@ -297,6 +349,8 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
     // filled while the nodes are created (Project::restoreNatron25OcioColorSpace()), reported below
     natron25OcioRoles.reset();
     natron25OcioRoleChanges.clear();
+    // filled while the nodes are created (Project::noteLoadedOcioColorSpace()), read at the end of the load
+    loadedOcioColorSpaces.clear();
     // before the [OCIO] project path is set to the configuration in use, below
     natron25SavedUnderBlender = _publicInterface->isLoadingProjectOlderThan26() && isSavedUnderBlenderOcioConfig(obj);
     bool pyPlugsUpdated = false; // a PyPlug of the file has the installed version, not the saved one
@@ -304,7 +358,11 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
     {
         CreatingNodeTreeFlag_RAII creatingNodeTreeFlag( _publicInterface->getApp() );
 
-        projectCreationTime = QDateTime::fromMSecsSinceEpoch( obj.getCreationDate() );
+        {
+            QMutexLocker l(&projectLock);
+            projectCreationTime = QDateTime::fromMSecsSinceEpoch( obj.getCreationDate() );
+            cacheIDTag = obj.getCacheIDTag();
+        }
 
         _publicInterface->getApp()->updateProjectLoadStatus( tr("Restoring project settings...") );
 
@@ -329,10 +387,13 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
                 entries.push_back( ChoiceOption( formatStr.toStdString() ) );
             }
         }
-        additionalFormats = objAdditionalFormats;
+        {
+            QMutexLocker k(&formatMutex);
+            additionalFormats = objAdditionalFormats;
+            autoSetProjectFormat = false;
+        }
 
         formatKnob->populateChoices(entries);
-        autoSetProjectFormat = false;
 
         const std::list<KnobSerializationPtr> & projectSerializedValues = obj.getProjectKnobsValues();
         const std::vector<KnobIPtr> & projectKnobs = _publicInterface->getKnobs();
@@ -410,6 +471,9 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
             natron25AlphaToColor->computeHasModifications();
         }
 
+        // the OpenColorIO configuration of the project, which its nodes read when they are made
+        _publicInterface->applyOcioConfigOfLoadedProject();
+
         /// 2) restore the timeline
         timeline->seekFrame(obj.getCurrentTime(), false, 0, eTimelineChangeReasonOtherSeek);
 
@@ -424,7 +488,7 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
         if ( !status.pyPlugVersions.empty() && _publicInterface->getApp()->isBackground() ) {
             // a message, as for the other changes of the load (see below), not an entry of the error log; the GUI
             // lists them in the report of the load (AppInstance::showPluginVersionsReport()), in the Script Editor too
-            _publicInterface->getApp()->appendToScriptEditor( PyPlugVersionNode::scriptEditorReport(status.pyPlugVersions).toStdString() );
+            _publicInterface->getApp()->appendPlainTextToScriptEditor( PyPlugVersionNode::scriptEditorReport(status.pyPlugVersions).toStdString() );
         }
 
         // restore the Knob links stored in the Knobs during NodeCollectionSerialization::restoreFromSerialization(),
@@ -458,7 +522,7 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
             case eMissingPluginsActionPlaceholder:
                 // nothing is lost: saving the project writes them back
                 appPTR->writeToErrorLog_mt_safe( tr("Project"), QDateTime::currentDateTime(),
-                                                 tr("These nodes are placeholders, which keep their parameters and cannot render:\n%1").arg(list) );
+                                                 tr("These nodes are placeholders, which keep their parameters, and are disabled (they pass their input through):\n%1").arg(list) );
                 break;
             case eMissingPluginsActionDelete:
                 for (std::list<MissingPluginNode>::const_iterator it = status.missingPlugins.begin(); it != status.missingPlugins.end(); ++it) {
@@ -475,7 +539,7 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
             default:
                 throw MissingPluginsError( tr("%1 has nodes whose plug-in is missing or unsupported on this machine:\n%2\n"
                                               "To load it anyway, delete these nodes or replace them with placeholder nodes, "
-                                              "which keep their parameters and cannot render: see the --missing-plugins option of %3Renderer, "
+                                              "which keep their parameters and are disabled: see the --missing-plugins option of %3Renderer, "
                                               "or the missingPlugins argument of App.loadProject().")
                                            .arg(file, list, QString::fromUtf8(NATRON_APPLICATION_NAME)).toStdString(),
                                            listShown );
@@ -561,28 +625,34 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
     }
 
     QDateTime time = QDateTime::currentDateTime();
-    autoSetProjectFormat = false;
+    _publicInterface->setAutoSetProjectFormatEnabled(false);
     hasProjectBeenSavedByUser = true;
     projectName->setValue( name.toStdString() );
     projectPath->setValue( path.toStdString() );
-    ageSinceLastSave = time;
-    lastAutoSave = time;
+    {
+        // (the stamps are protected by projectLock: see markModified())
+        QMutexLocker l(&projectLock);
+        ageSinceLastSave = time;
+        lastAutoSave = time;
+        if ( !changedDuringLoad.empty() || pyPlugsUpdated ) {
+            // modified, as after loading an auto-save (see Project::loadProjectInternal() and
+            // Project::isSaveUpToDate())
+            ageSinceLastSave = QDateTime();
+        }
+    }
     if ( !changedDuringLoad.empty() ) {
-        // modified, as after loading an auto-save (see Project::loadProjectInternal() and Project::isSaveUpToDate())
-        ageSinceLastSave = QDateTime();
-        _publicInterface->getApp()->appendToScriptEditor( tr("Project load: plug-ins changed parameter values in: %1 (the project is marked modified)")
-                                                          .arg( joinNames(changedDuringLoad) ).toStdString() );
+        _publicInterface->getApp()->appendPlainTextToScriptEditor( tr("Project load: plug-ins changed parameter values in: %1 (the project is marked modified)")
+                                                                   .arg( joinNames(changedDuringLoad) ).toStdString() );
     }
     if (pyPlugsUpdated) {
         // Loading never writes the file (a test run, or a user who only looks at an old project, would change it):
-        // the project is modified, and the user saves it (or not) to keep the updated PyPlugs
-        ageSinceLastSave = QDateTime();
-        _publicInterface->getApp()->appendToScriptEditor( tr("Project load: the project uses the updated PyPlugs (the project is marked modified): save it to keep them.").toStdString() );
+        // the project is modified (above), and the user saves it (or not) to keep the updated PyPlugs
+        _publicInterface->getApp()->appendPlainTextToScriptEditor( tr("Project load: the project uses the updated PyPlugs (the project is marked modified): save it to keep them.").toStdString() );
     }
     if ( !animatedNotSet.empty() ) {
         // no keyframe is set while a project is loading (Knob<T>::setValue()): the animation is kept
-        _publicInterface->getApp()->appendToScriptEditor( tr("Project load: plug-ins tried to change animated parameters, which keep their animation, in: %1")
-                                                          .arg( joinNames(animatedNotSet) ).toStdString() );
+        _publicInterface->getApp()->appendPlainTextToScriptEditor( tr("Project load: plug-ins tried to change animated parameters, which keep their animation, in: %1")
+                                                                   .arg( joinNames(animatedNotSet) ).toStdString() );
     }
     if ( !natron25OcioRoleChanges.empty() ) {
         reportNatron25OcioRoleChanges( path.isEmpty() ? name : QDir(path).filePath(name) );
@@ -624,6 +694,7 @@ ProjectPrivate::formatIndexFromBefore22(int savedIndex) const
     }
     if (savedIndex >= nBuiltinFormatsBefore22) {
         const int index = savedIndex + builtinFormatsAddedIn22;
+        QMutexLocker l(&formatMutex);
 
         return ( index < static_cast<int>( builtinFormats.size() + additionalFormats.size() ) ) ? index : -1;
     }
@@ -732,14 +803,14 @@ ProjectPrivate::runOnProjectSaveCallback(const std::string& filename,
         try {
             NATRON_PYTHON_NAMESPACE::getFunctionArguments(onProjectSave, &error, &args, nameOnly);
         } catch (const std::exception& e) {
-            _publicInterface->getApp()->appendToScriptEditor( std::string("Failed to get signature of onProjectSave callback: ")
-                                                              + e.what() );
+            _publicInterface->getApp()->appendPlainTextToScriptEditor( std::string("Failed to get signature of onProjectSave callback: ")
+                                                                       + e.what() );
 
             return filename;
         }
 
         if ( !error.empty() ) {
-            _publicInterface->getApp()->appendToScriptEditor("Failed to get signature of onProjectSave callback: " + error);
+            _publicInterface->getApp()->appendPlainTextToScriptEditor("Failed to get signature of onProjectSave callback: " + error);
 
             return filename;
         } else {
@@ -747,7 +818,7 @@ ProjectPrivate::runOnProjectSaveCallback(const std::string& filename,
             signatureError.append("The on project save callback supports the following signature(s):\n");
             signatureError.append("- callback(filename,app,autoSave)");
             if ( (args.size() != 3) || (args[0] != "filename") || (args[1] != "app") || (args[2] != "autoSave") ) {
-                _publicInterface->getApp()->appendToScriptEditor("Wrong signature of onProjectSave callback: " + signatureError);
+                _publicInterface->getApp()->appendPlainTextToScriptEditor("Wrong signature of onProjectSave callback: " + signatureError);
 
                 return filename;
             }
@@ -774,7 +845,7 @@ ProjectPrivate::runOnProjectSaveCallback(const std::string& filename,
             PythonGILLocker pgl;
             const std::string appAssignment = _publicInterface->getApp()->getAppVariableAssignment();
             if ( !appAssignment.empty() && !NATRON_PYTHON_NAMESPACE::interpretPythonScript(appAssignment, &err, nullptr) ) {
-                _publicInterface->getApp()->appendToScriptEditor("Failed to run onProjectSave callback: " + err);
+                _publicInterface->getApp()->appendPlainTextToScriptEditor("Failed to run onProjectSave callback: " + err);
 
                 return filename;
             }
@@ -785,21 +856,21 @@ ProjectPrivate::runOnProjectSaveCallback(const std::string& filename,
                 return filename;
             }
             if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript( onProjectSave, &err, &output, nullptr, locals.get() ) ) {
-                _publicInterface->getApp()->appendToScriptEditor("Failed to run onProjectSave callback: " + err);
+                _publicInterface->getApp()->appendPlainTextToScriptEditor("Failed to run onProjectSave callback: " + err);
 
                 return filename;
             }
             if ( !output.empty() ) {
-                _publicInterface->getApp()->appendToScriptEditor(output);
+                _publicInterface->getApp()->appendPlainTextToScriptEditor(output);
             }
             PyObject* ret = PyDict_GetItemString( locals.get(), "ret" ); // a borrowed reference; never null, since the script bound it
             // The callback returns the file name to save to. Anything else (None, from a callback without a return
             // statement) was taken as the file name "(not a string)", which PyStringToStdString() gives, and the project
             // was saved to that file in the current directory: it is saved under its own name.
             if ( !ret || ( !PyUnicode_Check(ret) && !PyBytes_Check(ret) ) ) {
-                _publicInterface->getApp()->appendToScriptEditor( std::string("The onProjectSave callback returned ")
-                                                                  + ( ret ? Py_TYPE(ret)->tp_name : "nothing" )
-                                                                  + ", not a file name: the project is saved to " + filename );
+                _publicInterface->getApp()->appendPlainTextToScriptEditor( std::string("The onProjectSave callback returned ")
+                                                                           + ( ret ? Py_TYPE(ret)->tp_name : "nothing" )
+                                                                           + ", not a file name: the project is saved to " + filename );
 
                 return filename;
             }
@@ -828,14 +899,14 @@ ProjectPrivate::runOnProjectCloseCallback()
         try {
             NATRON_PYTHON_NAMESPACE::getFunctionArguments(onProjectClose, &error, &args, nameOnly);
         } catch (const std::exception& e) {
-            _publicInterface->getApp()->appendToScriptEditor( std::string("Failed to get signature of onProjectClose callback: ")
-                                                              + e.what() );
+            _publicInterface->getApp()->appendPlainTextToScriptEditor( std::string("Failed to get signature of onProjectClose callback: ")
+                                                                       + e.what() );
 
             return;
         }
 
         if ( !error.empty() ) {
-            _publicInterface->getApp()->appendToScriptEditor("Failed to get signature of onProjectClose callback: " + error);
+            _publicInterface->getApp()->appendPlainTextToScriptEditor("Failed to get signature of onProjectClose callback: " + error);
 
             return;
         }
@@ -844,7 +915,7 @@ ProjectPrivate::runOnProjectCloseCallback()
         signatureError.append("The on project close callback supports the following signature(s):\n");
         signatureError.append("- callback(app)");
         if ( (args.size() != 1) || (args[0] != "app") ) {
-            _publicInterface->getApp()->appendToScriptEditor("Wrong signature of onProjectClose callback: " + signatureError);
+            _publicInterface->getApp()->appendPlainTextToScriptEditor("Wrong signature of onProjectClose callback: " + signatureError);
 
             return;
         }
@@ -853,10 +924,10 @@ ProjectPrivate::runOnProjectCloseCallback()
         std::string err;
         std::string output;
         if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, &output) ) {
-            _publicInterface->getApp()->appendToScriptEditor("Failed to run onProjectClose callback: " + err);
+            _publicInterface->getApp()->appendPlainTextToScriptEditor("Failed to run onProjectClose callback: " + err);
         } else {
             if ( !output.empty() ) {
-                _publicInterface->getApp()->appendToScriptEditor(output);
+                _publicInterface->getApp()->appendPlainTextToScriptEditor(output);
             }
         }
     }
@@ -877,6 +948,208 @@ ProjectPrivate::showNatron25AlphaToColorIfOn()
 }
 
 void
+ProjectPrivate::beginOcioConfigLoad()
+{
+    // first: a Python project raises no loading flag, and the empty value is not an edit (Project::onKnobValueChanged())
+    ocioConfigApplied = false;
+    ocioConfig->setValue( std::string() );
+    ocioConfigSavedWithProject = true;
+    ocioConfigMissingInNatron25Project = false;
+    ocioConfigWarnedOfNatron25Roles = false;
+    ocioConfigFailure.clear();
+    ocioConfigNote.clear();
+}
+
+void
+ProjectPrivate::endOcioConfigLoad()
+{
+    ocioConfigApplied = true;
+    ocioConfigSavedWithProject = true;
+    ocioConfigMissingInNatron25Project = false;
+    ocioConfigWarnedOfNatron25Roles = false;
+    ocioConfigFailure.clear();
+    ocioConfigNote.clear();
+}
+
+// Whether the project set the OpenColorIO name of str, a string parameter of node: a name other than the one that the
+// plug-in gives a new node, or one that the configuration of the node doesn't have (the plug-in shows it as text, not
+// in its menu). The plug-ins of openfx-io:
+// - follow the type of the file in the input colorspace of a reader and the output colorspace of a writer, unless the
+//   user chose it, which they record (ocioInputSpaceSet, ocioOutputSpaceSet): Natron 2.5.0 saved sRGB for a PNG file,
+//   with the declared default scene_linear, which the load restores (Node::loadKnob());
+// - make the colorspace of a new node the default of the menu of a name (kOcioNameParams), in the configuration of
+//   the node, since openfx-io's commit cbb7bcfb for the readers and writers (before, the default of the menu and of
+//   the string came from the configuration of the first description), and show the colorspace of the value in that
+//   menu; the OCIOColorSpace, OCIODisplay... plug-ins have declared no default since openfx-io's #720;
+// - have an empty menu when the configuration doesn't load: hasModifications() then compares the value with the
+//   declared default (the plug-ins hide and disable a colorspace parameter whose value is valid, which
+//   hasModificationsForSerialization() would count).
+static bool
+isOcioNameSetByProject(const Node& node,
+                       const KnobIPtr& str)
+{
+    const char* const menuName = ocioNameMenu( str->getName() );
+    const KnobIPtr menu = menuName ? node.getKnobByName(menuName) : KnobIPtr();
+    const KnobChoice* const isMenu = dynamic_cast<const KnobChoice*>( menu.get() );
+    const bool hasMenu = isMenu && (isMenu->getNumEntries() > 0);
+    if ( hasMenu && isOcioNameShownAsText(*str, *menu) ) {
+        return true;
+    }
+    const KnobIPtr userSet = node.getKnobByName( str->getName() + "Set" );
+    if ( KnobBool* const isUserSet = dynamic_cast<KnobBool*>( userSet.get() ) ) {
+        return isUserSet->getValue();
+    }
+
+    return hasMenu ? menu->hasModifications() : str->hasModifications();
+}
+
+bool
+ProjectPrivate::hasOcioNodes() const
+{
+    NodesList nodes;
+
+    _publicInterface->getNodes_recursive(nodes, true);
+    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        // an OpenColorIO node: an OpenColorIO plug-in, or a reader or writer, has its own OCIO Config File
+        if ( !(*it)->getKnobByName(kOcioParamConfigFile) ) {
+            continue;
+        }
+        const KnobsVec& knobs = (*it)->getKnobs();
+        for (KnobsVec::const_iterator k = knobs.begin(); k != knobs.end(); ++k) {
+            // a colorspace (ocioInputSpace, ocioOutputSpace...), display, view or look that the project set, which
+            // another configuration may not have. A node that keeps the defaults takes those of the configuration it
+            // gets (isOcioNameSetByProject()). ocioConfigFile is the node's own configuration.
+            const std::string& name = (*k)->getName();
+            // OCIOLookTransform's lookChoice is a menu, the look of its Single Look mode (a modification is a menu
+            // entry that is not the default)
+            const bool lookMenu = (name == kOcioParamLookChoice);
+            const bool colorParam = ( AppManager::isOCIOParamName(name) && (name != kOcioParamConfigFile) ) ||
+                                    (name == kOcioParamDisplay) || (name == kOcioParamView) ||
+                                    (name == kOcioParamLookCombination);
+            if ( lookMenu ? (*k)->hasModifications() :
+                 ( colorParam && dynamic_cast<KnobStringBase*>( k->get() ) && isOcioNameSetByProject(**it, *k) ) ) {
+                return true;
+            }
+        }
+    }
+
+    // a colorspace that the project loaded and that the configuration of its node doesn't have, which the plug-in then
+    // replaced by its default (Project::noteLoadedOcioColorSpace()); each configuration file is read once, without
+    // OpenColorIO: a built-in configuration (ocio://...) or an archive (.ocioz) isn't read, and its names aren't
+    // checked
+    std::map<std::string, Natron25OcioRoles::ConfigNames> configs;
+    for (const LoadedOcioColorSpace& loaded : loadedOcioColorSpaces) {
+        const NodePtr node = loaded.node.lock();
+        const KnobIPtr configFile = node ? node->getKnobByName(kOcioParamConfigFile) : KnobIPtr();
+        KnobStringBase* isString = dynamic_cast<KnobStringBase*>( configFile.get() );
+        if (!isString) {
+            continue;
+        }
+        std::string file = isString->getValue(); // as the plug-in reads it ([OCIO]/config.ocio...)
+        _publicInterface->canonicalizePath(file);
+        std::map<std::string, Natron25OcioRoles::ConfigNames>::const_iterator names = configs.find(file);
+        if ( names == configs.end() ) {
+            names = configs.emplace( file, Natron25OcioRoles::readConfigNames( QString::fromUtf8( file.c_str() ) ) ).first;
+        }
+        if ( names->second.read && !names->second.hasColorSpaceOrRole(loaded.value) ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// The note of reportOcioConfigOfLoadedProject() if the project has OpenColorIO nodes, empty if there is none to give
+QString
+ProjectPrivate::ocioConfigNoteOfLoadedProject() const
+{
+    const SettingsPtr settings = appPTR->getCurrentSettings();
+    const QString app = QString::fromUtf8(NATRON_APPLICATION_NAME);
+    const QString used = QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+    const QString usedName = used.isEmpty() ? tr("no configuration") : QString::fromUtf8( settings->ocioConfigName(used).c_str() );
+    const QString overrideEnv = settings->getOcioEnvAtStartup();
+    const std::string config = ocioConfig->getValue();
+    const QString configName = QString::fromUtf8( config.c_str() );
+    QString note;
+    if (!ocioConfigSavedWithProject) {
+        if ( used.isEmpty() || !overrideEnv.isEmpty() ) {
+            // no configuration to tell about, or the OCIO environment variable at startup, which Natron 2.5 used too,
+            // and under which a project of this version is saved without a configuration
+            return QString();
+        }
+        if (ocioConfigMissingInNatron25Project) {
+            if ( settings->isBlenderOcioConfig(used) ) {
+                // the configuration of Natron 2.5
+                return QString();
+            }
+            note = tr("This project was saved by %1 2.5 or earlier, without its OpenColorIO configuration: it now uses %2, "
+                      "the configuration of new projects, and saves it. %1 2.5 used the blender configuration by default, "
+                      "which this version doesn't bundle. If the colorspaces, displays, views or looks of its nodes are not "
+                      "found in %2, download and unzip %3, set the OpenColorIO Configuration of the LUT page of the Project "
+                      "Settings to the config.ocio file of its blender folder, and save the project; then restart %1 and open "
+                      "the project again.").arg( app, usedName, Settings::getBlenderOcioConfigUrl() );
+        } else {
+            // saved by this version while the OCIO environment variable overrode the configuration with a file outside
+            // the project's folder or a built-in one (which the project doesn't save: Project::getOcioConfigToSave()),
+            // or a script without its configuration
+            note = tr("This project was saved without its OpenColorIO configuration, by a script or while the OCIO "
+                      "environment variable overrode it with a configuration outside the folder of the project: it now "
+                      "uses %2, the configuration of new projects, and saves it. "
+                      "If the colorspaces, displays, views or looks of its nodes are not found in %2, set the OpenColorIO "
+                      "Configuration of the LUT page of the Project Settings to the configuration that the project was "
+                      "made with (for a project saved under the OCIO environment variable, the one that the variable "
+                      "gave), and save the project; then restart %1 and open the project again.").arg(app, usedName);
+        }
+    } else if ( !overrideEnv.isEmpty() ) {
+        // a render process that Natron started for the project it has open: that process gave the note
+        const bool inherited = settings->isOcioEnvAtStartupInherited();
+        if ( inherited && (appPTR->getAppType() == AppManager::eAppTypeBackgroundAutoRunLaunchedFromGui) ) {
+            return QString();
+        }
+        QString error;
+        if ( Settings::isSameOcioConfig(settings->resolveOcioConfig(config, _publicInterface, &error), overrideEnv) ) {
+            return QString();
+        }
+        // in a process that a Natron process started, such as NatronRenderer started by a Python script, the
+        // variable is the one of the first process
+        const QString remedy = inherited ?
+                               tr("Start the first %1 process (the one that started this one) without the variable to use "
+                                  "the configuration of the project.").arg(app) :
+                               tr("Start %1 without the variable to use the configuration of the project.").arg(app);
+        note = tr("This project was saved with the OpenColorIO configuration %1, but the OCIO environment variable, set "
+                  "when %2 started, overrides it: its nodes use %3, where its colorspaces, displays, views or looks may "
+                  "not be found. %4").arg(configName, app, overrideEnv, remedy);
+    } else if ( !ocioConfigFailure.isEmpty() ) {
+        note = tr("This project was saved with the OpenColorIO configuration %1, which its nodes don't use: %2\n"
+                  "They use %3, where its colorspaces, displays, views or looks may not be found.")
+               .arg(configName, ocioConfigFailure, usedName);
+    }
+    return note;
+} // ProjectPrivate::ocioConfigNoteOfLoadedProject
+
+// The note, when the project has OpenColorIO nodes and they don't use the configuration it was saved with: its
+// colorspaces, displays, views and looks may then be missing (the OpenColorIO plug-ins show a name that the
+// configuration doesn't have as text, and their render fails). The nodes are checked last: hasOcioNodes() may read
+// their configuration files.
+void
+ProjectPrivate::reportOcioConfigOfLoadedProject()
+{
+    ocioConfigNote.clear();
+    const QString note = ocioConfigNoteOfLoadedProject();
+    const bool ocioNodes = !note.isEmpty() && hasOcioNodes();
+    loadedOcioColorSpaces.clear();
+    if (!ocioNodes) {
+        return;
+    }
+    ocioConfigNote = note;
+    // a project of Natron 2.5 saved under blender whose colorspaces the configuration in use lacks got the warning of
+    // reportNatron25OcioRoleChanges(), with the same remedy and the colorspaces
+    if (!ocioConfigMissingInNatron25Project || !ocioConfigWarnedOfNatron25Roles) {
+        Dialogs::warningDialog( "OpenColorIO", note.toStdString() );
+    }
+} // ProjectPrivate::reportOcioConfigOfLoadedProject
+
+void
 ProjectPrivate::runOnProjectLoadCallback()
 {
     bool nameOnly = false;
@@ -888,14 +1161,14 @@ ProjectPrivate::runOnProjectLoadCallback()
         try {
             NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args, nameOnly);
         } catch (const std::exception& e) {
-            _publicInterface->getApp()->appendToScriptEditor( std::string("Failed to get signature of onProjectLoaded callback: ")
-                                                              + e.what() );
+            _publicInterface->getApp()->appendPlainTextToScriptEditor( std::string("Failed to get signature of onProjectLoaded callback: ")
+                                                                       + e.what() );
 
             return;
         }
 
         if ( !error.empty() ) {
-            _publicInterface->getApp()->appendToScriptEditor("Failed to get signature of onProjectLoaded callback: " + error);
+            _publicInterface->getApp()->appendPlainTextToScriptEditor("Failed to get signature of onProjectLoaded callback: " + error);
 
             return;
         }
@@ -904,7 +1177,7 @@ ProjectPrivate::runOnProjectLoadCallback()
         signatureError.append("The on  project loaded callback supports the following signature(s):\n");
         signatureError.append("- callback(app)");
         if ( (args.size() != 1) || (args[0] != "app") ) {
-            _publicInterface->getApp()->appendToScriptEditor("Wrong signature of onProjectLoaded callback: " + signatureError);
+            _publicInterface->getApp()->appendPlainTextToScriptEditor("Wrong signature of onProjectLoaded callback: " + signatureError);
 
             return;
         }
@@ -914,14 +1187,26 @@ ProjectPrivate::runOnProjectLoadCallback()
         std::string err;
         std::string output;
         if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, &output) ) {
-            _publicInterface->getApp()->appendToScriptEditor("Failed to run onProjectLoaded callback: " + err);
+            _publicInterface->getApp()->appendPlainTextToScriptEditor("Failed to run onProjectLoaded callback: " + err);
         } else {
             if ( !output.empty() ) {
-                _publicInterface->getApp()->appendToScriptEditor(output);
+                _publicInterface->getApp()->appendPlainTextToScriptEditor(output);
             }
         }
     }
 } // ProjectPrivate::runOnProjectLoadCallback
+
+bool
+ProjectPrivate::markModified()
+{
+    QMutexLocker l(&projectLock);
+    if (ageSinceLastSave != lastAutoSave) {
+        return false;
+    }
+    lastAutoSave = ageSinceLastSave.isValid() ? QDateTime() : QDateTime::currentDateTime();
+
+    return true;
+}
 
 void
 ProjectPrivate::setProjectFilename(const std::string& filename)

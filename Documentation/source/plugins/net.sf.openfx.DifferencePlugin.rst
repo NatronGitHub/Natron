@@ -16,18 +16,18 @@ Description
 
 Produce a rough matte from the difference of two input images.
 
-A is the background without the subject (clean plate). B is the subject with the background. The output is RGBA: RGB is copied from B, and the difference of the RGB channels of A and B is output to alpha, after applying offset and gain.
+A is the clean plate (the shot without the subject), and B the shot to key, with the subject in it. The output is RGBA: RGB is copied from B, and the difference of the RGB channels of A and B is output to alpha, after applying offset and gain.
 
 Inputs
 ------
 
-+-------+-----------------------------------------------------+----------+
-| Input | Description                                         | Optional |
-+=======+=====================================================+==========+
-| B     | The subject with the background.                    | No       |
-+-------+-----------------------------------------------------+----------+
-| A     | The background without the subject (a clean plate). | No       |
-+-------+-----------------------------------------------------+----------+
++-------+-------------------------------------------------+----------+
+| Input | Description                                     | Optional |
++=======+=================================================+==========+
+| B     | The shot to key, with the subject in it.        | No       |
++-------+-------------------------------------------------+----------+
+| A     | Clean plate: the same shot without the subject. | No       |
++-------+-------------------------------------------------+----------+
 
 Controls
 --------
@@ -36,13 +36,13 @@ Controls
 
 .. cssclass:: longtable
 
-+-------------------------+--------+---------+-------------------------------------------------+
-| Parameter / script name | Type   | Default | Function                                        |
-+=========================+========+=========+=================================================+
-| Offset / ``offset``     | Double | 0       | Value subtracted to each pixel of the output    |
-+-------------------------+--------+---------+-------------------------------------------------+
-| Gain / ``gain``         | Double | 1       | Multiply each pixel of the output by this value |
-+-------------------------+--------+---------+-------------------------------------------------+
++-------------------------+--------+---------+-------------------------------------------------------------------------------------+
+| Parameter / script name | Type   | Default | Function                                                                            |
++=========================+========+=========+=====================================================================================+
+| Offset / ``offset``     | Double | 0       | Subtracted from the difference after the Gain; the matte is then clamped to [0, 1]. |
++-------------------------+--------+---------+-------------------------------------------------------------------------------------+
+| Gain / ``gain``         | Double | 1       | Factor applied to the difference, before the Offset is subtracted.                  |
++-------------------------+--------+---------+-------------------------------------------------------------------------------------+
 
 .. |pluginIcon| image:: net.sf.openfx.DifferencePlugin.png
    :width: 10.0%

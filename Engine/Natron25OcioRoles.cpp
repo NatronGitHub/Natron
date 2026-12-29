@@ -31,6 +31,8 @@
 
 #include "Global/StrUtils.h"
 
+#include "Engine/OcioParamNames.h"
+
 NATRON_NAMESPACE_ENTER
 
 NATRON_NAMESPACE_ANONYMOUS_ENTER
@@ -235,6 +237,12 @@ Natron25OcioRoles::ConfigNames::colorSpaceOf(const std::string& name) const
     return ( found == colorspaces.end() ) ? std::string() : found->second;
 }
 
+bool
+Natron25OcioRoles::ConfigNames::hasColorSpaceOrRole(const std::string& name) const
+{
+    return hasColorSpace(name) || ( roles.find( toLower(name) ) != roles.end() );
+}
+
 Natron25OcioRoles::ConfigNames
 Natron25OcioRoles::readConfigNames(const QString& file)
 {
@@ -343,15 +351,13 @@ Natron25OcioRoles::blenderRoleColorSpace(const std::string& name)
 bool
 Natron25OcioRoles::isColorSpaceParam(const std::string& knobName)
 {
-    // kOCIOParamInputSpace and kOCIOParamOutputSpace of openfx-io's IOSupport/GenericOCIO.h
-    return (knobName == "ocioInputSpace") || (knobName == "ocioOutputSpace");
+    return (knobName == kOcioParamInputSpace) || (knobName == kOcioParamOutputSpace);
 }
 
 bool
 Natron25OcioRoles::isConfigFileParam(const std::string& knobName)
 {
-    // kOCIOParamConfigFile of openfx-io's IOSupport/GenericOCIO.h
-    return knobName == "ocioConfigFile";
+    return knobName == kOcioParamConfigFile;
 }
 
 bool

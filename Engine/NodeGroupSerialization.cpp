@@ -229,8 +229,11 @@ NodeCollectionSerialization::isMadeByInstalledScript(const NodeSerialization& se
     const bool savedWholeGroup = serialization.isSavedByNatron26OrLater();
     std::string pluginID;
     unsigned int version = 0;
-    // a project saved by an older Natron: the PyPlug of that file name, as that Natron loaded it
-    if ( !getInstalledPyPlug(serialization.getPythonModule(), savedWholeGroup ? serialization.getPluginID() : std::string(), &pluginID, &version) ) {
+    // a project saved by an older Natron: the PyPlug of that file name, as that Natron loaded it, if it has the saved ID
+    // (old projects saved the Group plug-in ID, which takes any PyPlug): another PyPlug whose script has the same file
+    // name, e.g. one that hides the saved PyPlug in an earlier directory of the search path, is not the saved PyPlug,
+    // which is then not installed (the node is made from the project, and the load lists it)
+    if ( !getInstalledPyPlug(serialization.getPythonModule(), serialization.getPluginID(), &pluginID, &version) ) {
         return false;
     }
     if (installedID) {

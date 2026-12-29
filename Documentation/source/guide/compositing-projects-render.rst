@@ -10,6 +10,25 @@ renders the result of the node tree to files on disk: this is the final
 render. Both use the same node tree, so the Viewer shows what the Write node
 will write, unless proxy mode is on in the Viewer.
 
+A Write node can render in three ways, described below: in the Natron window
+that you work in, in a separate background process, or with
+``NatronRenderer`` on the command line, which is also how a render farm
+renders a project.
+
+.. mermaid::
+   :alt: The project's node tree feeds the Viewer, which shows the frames and keeps them in the playback cache, and the Write nodes, which write files. A Write node is rendered by the Render button or the Render menu, either in the Natron window or, with "Render in a separate process", by a background Natron process that renders a saved copy of the project; or the saved project is rendered by NatronRenderer on the command line, on this computer or on the machines of a render farm.
+   :caption: The ways a project is previewed and rendered.
+
+   flowchart LR
+       T["Node tree"] --> V["Viewer:<br/>playback cache"]
+       T --> W["Write node"]
+       W -- "Render button,<br/>Render menu" --> G["Natron window"]
+       W -- "the same, with Render in<br/>a separate process" --> B["Background process,<br/>on a saved copy"]
+       S["Saved project"] --> C["NatronRenderer, on this computer<br/>or on each machine of a render farm"]
+       G --> O["Files"]
+       B --> O
+       C --> O
+
 
 Previewing in the Viewer
 ------------------------

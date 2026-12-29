@@ -10,14 +10,19 @@
 # NATRON_TESTS_DIR is a Natron-Tests checkout; the suite is its integration/ directory, with
 # known_failures/ (its result.txt, summary.txt and failed/ are overwritten). TEST=TestFoo or
 # TESTCUSTOM=TestBar run a single test (see runTests.sh);
-# TEST_TIMEOUT (seconds, default 14400) limits the whole suite; ALL_PROXY is passed on to runTests.sh.
+# TEST_TIMEOUT (seconds, default 14400) limits the whole suite, through run-with-backtrace.sh (next
+# to this script, or in ../jenkins in a Natron checkout), with which runTests.sh also limits each
+# render (RUN_WITH_BACKTRACE): one still running at the limit is stopped, after its backtraces
+# (lldb) where lldb may attach. The DMG's NatronRenderer is signed with the hardened runtime and
+# without get-task-allow: it gets a clean stop only, no backtrace. ALL_PROXY is passed on to
+# runTests.sh.
 # KNOWN_FAILURES_ARCH (arm64 or x86_64, default: the architecture of NatronRenderer) selects the
 # known_failures/ lists of the CPU architecture (the integration suite's and the plug-in suites').
 # PLUGIN_SUITES=1: also run Natron-Tests' plug-in suites (plugins/*/run_tests.sh) on the app's
 # Natron and its bundled plug-ins, after the integration suite, through
 # ../utils/run_plugin_suites.sh (next to this script in a Natron checkout); NATRON_COMMIT is the
 # Natron commit whose Tests/gui helpers they fetch, and PLUGIN_SUITES_TIMEOUT (seconds, default
-# 3600) limits them all. PYTEST (default: python3 -m pytest) is the pytest command of the suites
+# 3600) limits them all, through run-with-backtrace.sh too. PYTEST (default: python3 -m pytest) is the pytest command of the suites
 # that pytest drives. The GUI tests need the logged-in desktop.
 # TESTS_PART selects the tests (default all): headless runs the integration suite and, with
 # PLUGIN_SUITES=1, the plug-in suites without their GUI tests (they get a NATRON_BIN_DIR with only a
@@ -130,14 +135,15 @@ if [ -z "${OCIO_CONFIGS_SRC:-}" ]; then
     here=$(cd "$(dirname "$0")" && pwd)
     [ -f "$here/../jenkins/release-ref.sh" ] ||
         { echo "OCIO_CONFIGS_SRC is not set, and $0 is not in a Natron checkout: set it to an OpenColorIO-Configs folder" >&2; exit 2; }
-    # shellcheck source=../jenkins/release-ref.sh
-    . "$here/../jenkins/release-ref.sh"
     OCIO_CONFIGS_SRC=$work/OpenColorIO-Configs
-    "$here/../../.github/workflows/download_test_data.sh" ocio "$(natron_ocio_configs_version "" "$here/../..")" "$OCIO_CONFIGS_SRC"
+    "$here/../../.github/workflows/download_test_data.sh" ocio "$OCIO_CONFIGS_SRC"
 fi
 OCIO_CONFIGS_SRC=$(cd "$OCIO_CONFIGS_SRC" && pwd)
 [ -f "$OCIO_CONFIGS_SRC/blender/config.ocio" ] || { echo "$OCIO_CONFIGS_SRC has no blender/config.ocio" >&2; exit 2; }
 ln -s gtimeout "$work/bin/timeout"
+rwb=$(cd "$(dirname "$0")" && pwd)/run-with-backtrace.sh
+[ -f "$rwb" ] || rwb=$(cd "$(dirname "$0")/../jenkins" && pwd)/run-with-backtrace.sh
+[ -f "$rwb" ] || { echo "no run-with-backtrace.sh next to $0 or in ../jenkins" >&2; exit 2; }
 
 log "Natron.app: $KNOWN_FAILURES_ARCH; machine: $(uname -m); tests: $TESTS_PART"
 status=0
@@ -152,8 +158,8 @@ if [ "$TESTS_PART" != gui ]; then
             ${TEST:+"TEST=$TEST"} ${TESTCUSTOM:+"TESTCUSTOM=$TESTCUSTOM"} KNOWN_FAILURES_ARCH="$KNOWN_FAILURES_ARCH" \
             NATRON_DISK_CACHE_PATH="$work/NatronTmpCacheDir" \
             OCIO="$OCIO_CONFIGS_SRC/blender/config.ocio" \
-            FFMPEG="$APP/Contents/MacOS/ffmpeg" COMPARE="$APP/Contents/MacOS/idiff" \
-            "$work/bin/gtimeout" -s KILL "$TEST_TIMEOUT" /bin/bash runTests.sh "$APP/Contents/MacOS/NatronRenderer" \
+            FFMPEG="$APP/Contents/MacOS/ffmpeg" COMPARE="$APP/Contents/MacOS/idiff" RUN_WITH_BACKTRACE="$rwb" \
+            TIMEOUT="$work/bin/gtimeout" /bin/bash "$rwb" "$TEST_TIMEOUT" /bin/bash runTests.sh "$APP/Contents/MacOS/NatronRenderer" \
             > "$OUT/$NAME-tests.log" 2>&1) || status=$?
     log "runTests.sh exited with status $status"
 
@@ -224,7 +230,7 @@ if [ "$PLUGIN_SUITES" = 1 ]; then
         ${ALL_PROXY:+ALL_PROXY=$ALL_PROXY NO_PROXY=localhost,127.0.0.1} ${NATRON_COMMIT:+"NATRON_COMMIT=$NATRON_COMMIT"} \
         ${PYTEST:+"PYTEST=$PYTEST"} KNOWN_FAILURES_ARCH="$KNOWN_FAILURES_ARCH" OCIO="$OCIO_CONFIGS_SRC/blender/config.ocio" \
         PLUGIN_SUITES_ALLOW_SKIP=$allow_skip \
-        "$work/bin/gtimeout" -s TERM -k 60 "${PLUGIN_SUITES_TIMEOUT:-3600}" /bin/bash "$SUITES_SCRIPT" "$NT" "$bin" "$APP/Contents/Plugins/OFX/Natron" "$OUT" "$NAME" || pstatus=$?
+        TIMEOUT="$work/bin/gtimeout" /bin/bash "$rwb" "${PLUGIN_SUITES_TIMEOUT:-3600}" /bin/bash "$SUITES_SCRIPT" "$NT" "$bin" "$APP/Contents/Plugins/OFX/Natron" "$OUT" "$NAME" || pstatus=$?
     log "run_plugin_suites.sh exited with status $pstatus"
     [ "$pstatus" = 0 ] || { log "Error: a plug-in suite failed (see $OUT/$NAME-plugins-*.log)"; status=1; }
 fi

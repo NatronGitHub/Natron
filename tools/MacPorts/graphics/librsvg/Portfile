@@ -1,0 +1,182 @@
+# -*- coding: utf-8; mode: tcl; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- vim:fenc=utf-8:filetype=tcl:et:sw=4:ts=4:sts=4
+
+PortSystem          1.0
+PortGroup           meson 1.0
+PortGroup           gobject_introspection 1.0
+
+name                librsvg
+set my_name         librsvg
+conflicts           librsvg-devel
+
+categories          graphics gnome
+license             {GPL-2+ LGPL-2+}
+maintainers         {mascguy @mascguy} openmaintainer
+
+description         GNOME implementation of rsvg.
+long_description    {*}${description}
+homepage            https://wiki.gnome.org/Projects/LibRsvg
+
+# Natron overlay: librsvg 2.63.5 (upstream librsvg is 2.58.5, a series with no fix for
+# CVE-2026-96889), built with meson and cargo-c as upstream's librsvg-devel. The overlay only
+# targets macOS 11 and later, so the pre-cargo fallback (2.40.21) of upstream's Portfile is gone.
+# The options are those of MSYS2's mingw-w64-librsvg and of the Linux SDK: no AVIF (dav1d).
+# The GDK-Pixbuf SVG loader stays, as in upstream's librsvg 2.58.
+version             2.63.5
+revision            0
+epoch               2
+
+set py_ver          3.14
+set py_ver_nodot    [string map {. {}} ${py_ver}]
+
+set branch          [join [lrange [split ${version} .] 0 1] .]
+master_sites        gnome:sources/${my_name}/${branch}/
+distname            ${my_name}-${version}
+dist_subdir         ${my_name}
+use_xz              yes
+
+# The Rust crates of librsvg's Cargo.lock, which the release tarball doesn't contain: Natron's
+# archive of them, on the SDK source mirror (tools/license/cargo-vendor-archive.sh, the same file
+# as the Linux SDK's pkg/librsvg.sh and MSYS2's mingw-w64-librsvg). cargo builds offline, with it
+# as the only crate source (post-extract), instead of downloading them from crates.io.
+set vendor_distfile ${distname}-vendor${extract.suffix}
+master_sites-append https://downloads.sourceforge.net/project/natron/Third_Party/Sources/:vendor
+distfiles           ${distname}${extract.suffix} \
+                    ${vendor_distfile}:vendor
+
+checksums           ${distname}${extract.suffix} \
+                    rmd160  a685acef1d8b00037617bd562a9cddd140e93131 \
+                    sha256  66c5f04477d5a7b12da2d14fc7d7f4773b43ad3db77746d97d5d4c53c9858b2d \
+                    size    6767508 \
+                    ${vendor_distfile} \
+                    rmd160  a422914b070515883beb4a887da6069a89e511c0 \
+                    sha256  8a55f2d1975778119f31186dce686ec73441b678635288b7e5be952badeda845 \
+                    size    23776908
+
+# https://trac.macports.org/ticket/70693
+# new releases of librsvg depend on cargo and its libraries,
+# which became unbuildable on macOS <10.7
+platforms           {darwin >= 20}
+
+depends_build-append \
+                    port:cargo \
+                    port:cargo-c \
+                    path:bin/pkg-config:pkgconfig \
+                    port:python${py_ver_nodot} \
+                    path:bin/vala:vala
+
+depends_lib-append \
+                    path:lib/pkgconfig/cairo.pc:cairo \
+                    port:fontconfig \
+                    port:freetype \
+                    path:lib/pkgconfig/gdk-pixbuf-2.0.pc:gdk-pixbuf2 \
+                    port:gettext-runtime \
+                    path:lib/pkgconfig/glib-2.0.pc:glib2 \
+                    path:lib/pkgconfig/harfbuzz.pc:harfbuzz \
+                    port:libiconv \
+                    port:libpng \
+                    port:libxml2 \
+                    path:lib/pkgconfig/pango.pc:pango \
+                    port:zlib
+
+license_noconflict \
+                    gobject-introspection \
+                    rust \
+                    vala
+
+# Disable unexpected download of subprojects
+meson.wrap_mode     nodownload
+
+# cargo: offline, the crates from the vendor archive only, in a CARGO_HOME of its own
+set cargo_home      ${workpath}/cargo-home
+post-extract {
+    xinstall -d ${cargo_home}
+    set fd [open ${cargo_home}/config.toml w]
+    puts $fd "\[source.crates-io\]"
+    puts $fd "replace-with = \"vendored-sources\""
+    puts $fd ""
+    puts $fd "\[source.vendored-sources\]"
+    puts $fd "directory = \"${workpath}/${distname}-vendor/vendor\""
+    puts $fd ""
+    puts $fd "\[net\]"
+    puts $fd "offline = true"
+    close $fd
+}
+configure.env-append \
+                    CARGO_HOME=${cargo_home} \
+                    CARGO_NET_OFFLINE=true
+build.env-append    CARGO_HOME=${cargo_home} \
+                    CARGO_NET_OFFLINE=true
+destroot.env-append CARGO_HOME=${cargo_home} \
+                    CARGO_NET_OFFLINE=true
+test.env-append     CARGO_HOME=${cargo_home} \
+                    CARGO_NET_OFFLINE=true
+
+# Patch to properly set dylib versions (compatibility and current version 53.0.0, as 2.58's
+# libtool build); from upstream's librsvg-devel
+patchfiles-append   patch-meson-dylib-versions.diff
+
+configure.python    ${prefix}/bin/python${py_ver}
+meson.native.binaries \
+                    python=${configure.python}
+
+compiler.c_standard 2011
+
+gobject_introspection yes
+
+configure.args-append \
+                    -Davif=disabled \
+                    -Ddocs=disabled \
+                    -Dintrospection=enabled \
+                    -Dpixbuf=enabled \
+                    -Dpixbuf-loader=enabled \
+                    -Dtests=false \
+                    -Dvala=enabled
+
+variant tests description {Enable tests} {
+    configure.args-replace \
+                    -Dtests=false \
+                    -Dtests=true
+
+    test.run        yes
+}
+
+# Files which we don't want to install
+set destroot_files_to_delete [list \
+    ${prefix}/lib/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader-svg.a \
+]
+
+post-destroot {
+    set docdir ${prefix}/share/doc/${name}
+    xinstall -d ${destroot}${docdir}
+    xinstall -m 644 -W ${worksrcpath} \
+        AUTHORS COPYING.LIB \
+        ${destroot}${docdir}
+
+    xinstall -m 755 -W ${filespath} \
+        svg2pdf \
+        ${destroot}${prefix}/bin
+
+    foreach fn ${destroot_files_to_delete} {
+        set f ${destroot}${fn}
+
+        if {[file exists ${f}]} {
+            ui_info "${subport}: removing file: ${f}"
+            file delete ${f}
+        } else {
+            ui_info "${subport}: no file to remove: ${f}"
+        }
+    }
+}
+
+post-activate {
+    system "${prefix}/bin/gdk-pixbuf-query-loaders --update-cache"
+}
+
+post-deactivate {
+    system "${prefix}/bin/gdk-pixbuf-query-loaders --update-cache"
+}
+
+#we use regex to avoid catching '.90' (beta) releases
+livecheck.type      gnome
+livecheck.name      ${my_name}
+livecheck.regex     {"(\d+\.\d*[02468]\.(?!9\d)\d+(?:\.\d+)*)"}

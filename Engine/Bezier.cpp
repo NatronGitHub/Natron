@@ -26,6 +26,7 @@
 #include "Bezier.h"
 
 #include <algorithm> // min, max
+#include <array>
 #include <sstream>
 #include <locale>
 #include <limits>
@@ -743,24 +744,237 @@ recursiveBezier(const Point& p0, const Point& p1, const Point& p2, const Point& 
 }
 #endif // #ifdef ROTO_BEZIER_EVAL_ITERATIVE
 
-// compute nbPointsperSegment points and update the bbox bounding box for the Bezier
-// segment from 'first' to 'last' evaluated at 'time'
-// If nbPointsPerSegment is -1 then it will be automatically computed
+const double Bezier::kSamplingSafeMargin = 65536.;
+
+// the box of the control points of a segment, and of the matching segment of its feather if feather is not null
+static RectD
+controlPointsBox(const Point (&shape)[4],
+                 const Point (*feather)[4])
+{
+    RectD box(shape[0].x, shape[0].y, shape[0].x, shape[0].y);
+
+    for (int i = 0; i < 8; ++i) {
+        if ( (i >= 4) && !feather ) {
+            break;
+        }
+        const Point& p = (i < 4) ? shape[i] : (*feather)[i - 4];
+        box.x1 = std::min(box.x1, p.x);
+        box.x2 = std::max(box.x2, p.x);
+        box.y1 = std::min(box.y1, p.y);
+        box.y2 = std::max(box.y2, p.y);
+    }
+
+    return box;
+}
+
+// whether box is inside window expanded by margin
+static bool
+boxIsWithin(const RectD& box,
+            const RectD& window,
+            double margin)
+{
+    return box.x1 >= window.x1 - margin && box.x2 <= window.x2 + margin &&
+           box.y1 >= window.y1 - margin && box.y2 <= window.y2 + margin;
+}
+
+bool
+Bezier::segmentIsNearWindow(const Point (&shape)[4],
+                            const Point (*feather)[4],
+                            const RectD& window)
+{
+    return boxIsWithin(controlPointsBox(shape, feather), window, kSamplingSafeMargin);
+}
+
+// the halves of the segment p (de Casteljau at t = 1/2)
 static void
-bezierSegmentEval(bool useGuiCurves,
-                  const BezierCP & first,
-                  const BezierCP & last,
-                  double time,
-                  ViewIdx view,
-                  unsigned int mipmapLevel,
-#ifdef ROTO_BEZIER_EVAL_ITERATIVE
-                  int nbPointsPerSegment,
-#else
-                  double errorScale,
-#endif
-                  const Transform::Matrix3x3& transform,
-                  std::list<ParametricPoint >* points, ///< output
-                  RectD* bbox = NULL) ///< input/output (optional)
+halveSegment(const Point (&p)[4],
+             Point (&first)[4],
+             Point (&second)[4])
+{
+    Point p01, p12, p23, p012, p123, mid;
+
+    p01.x = (p[0].x + p[1].x) * 0.5;
+    p01.y = (p[0].y + p[1].y) * 0.5;
+    p12.x = (p[1].x + p[2].x) * 0.5;
+    p12.y = (p[1].y + p[2].y) * 0.5;
+    p23.x = (p[2].x + p[3].x) * 0.5;
+    p23.y = (p[2].y + p[3].y) * 0.5;
+    p012.x = (p01.x + p12.x) * 0.5;
+    p012.y = (p01.y + p12.y) * 0.5;
+    p123.x = (p12.x + p23.x) * 0.5;
+    p123.y = (p12.y + p23.y) * 0.5;
+    mid.x = (p012.x + p123.x) * 0.5;
+    mid.y = (p012.y + p123.y) * 0.5;
+    first[0] = p[0];
+    first[1] = p01;
+    first[2] = p012;
+    first[3] = mid;
+    second[0] = mid;
+    second[1] = p123;
+    second[2] = p23;
+    second[3] = p[3];
+}
+
+static double
+controlPolygonLength(const Point (&p)[4])
+{
+    double length = 0.;
+
+    for (int i = 0; i < 3; ++i) {
+        const double dx = p[i + 1].x - p[i].x;
+        const double dy = p[i + 1].y - p[i].y;
+        length += std::sqrt(dx * dx + dy * dy);
+    }
+
+    return length;
+}
+
+void
+Bezier::sampleSegmentInWindow(const Point (&shape)[4],
+                              const Point (*feather)[4],
+                              double pointsPerPixel,
+                              const RectD& window,
+                              std::vector<double>* parameters)
+{
+    // A piece of the segment, from t0 to t0 + dt: its control points, and those of its feather piece. The pieces are
+    // halved depth first, so that the parameters come out in increasing order.
+    struct Piece
+    {
+        Point shape[4];
+        Point feather[4];
+        double t0, dt;
+        int depth;
+    };
+    // At most 52 halvings: a piece is then 2^-52 long in t, the spacing of the doubles in [0.5, 1), and t0 + dt is still
+    // a parameter after t0. Far before that depth, the control points are a few times the window's size around it
+    // (about 40 halvings bring 4e14 pixels down to 500).
+    const int kMaxDepth = 52;
+    // a visible piece is sampled once its control points are within the size of the window around it: its control
+    // polygon is then at most a few times as long as the window is large
+    const double leafMargin = std::max( window.width(), window.height() );
+    std::vector<Piece> stack(1);
+
+    std::copy(shape, shape + 4, stack[0].shape);
+    if (feather) {
+        std::copy(*feather, *feather + 4, stack[0].feather);
+    }
+    stack[0].t0 = 0.;
+    stack[0].dt = 1.;
+    stack[0].depth = 0;
+    parameters->clear();
+    while ( !stack.empty() ) {
+        const Piece piece = stack.back();
+        stack.pop_back();
+        const RectD box = controlPointsBox( piece.shape, feather ? &piece.feather : NULL );
+        const bool culled = box.x2 < window.x1 || box.x1 > window.x2 || box.y2 < window.y1 || box.y1 > window.y2;
+        if ( culled || (piece.depth >= kMaxDepth) ) {
+            // the chord of the piece, outside window (or, after kMaxDepth halvings, a piece that the parameters can't
+            // place any better)
+            parameters->push_back(piece.t0);
+        } else if ( boxIsWithin(box, window, leafMargin) ) {
+            double length = controlPolygonLength(piece.shape);
+            if (feather) {
+                length = std::max( length, controlPolygonLength(piece.feather) );
+            }
+            const int n = (int)std::max(std::ceil(length * pointsPerPixel), 1.);
+            for (int i = 0; i < n; ++i) {
+                parameters->push_back(piece.t0 + piece.dt * i / n);
+            }
+        } else {
+            Piece first, second;
+            halveSegment(piece.shape, first.shape, second.shape);
+            if (feather) {
+                halveSegment(piece.feather, first.feather, second.feather);
+            }
+            first.dt = second.dt = piece.dt * 0.5;
+            first.t0 = piece.t0;
+            second.t0 = piece.t0 + first.dt;
+            first.depth = second.depth = piece.depth + 1;
+            // the second half is popped after the first one
+            stack.push_back(second);
+            stack.push_back(first);
+        }
+    }
+    parameters->push_back(1.);
+} // Bezier::sampleSegmentInWindow
+
+std::pair<double, double>
+Bezier::visiblePortionInWindow(const std::vector<Point>& freePoints,
+                               const std::vector<double>& freeKeys,
+                               const std::vector<Point>& points,
+                               const std::vector<double>& keys,
+                               double start,
+                               double end,
+                               bool byCount)
+{
+    assert( freePoints.size() == freeKeys.size() && points.size() == keys.size() );
+    const std::pair<double, double> nothing(1., 0.);
+    if ( (keys == freeKeys) || freePoints.empty() || points.empty() ) {
+        return std::make_pair(start, end); // the same samples
+    }
+    const std::size_t n = points.size();
+    if (byCount) {
+        const std::size_t nf = freePoints.size();
+        const double first = std::floor(nf * std::max(start, 0.));
+        const double last = std::ceil(nf * std::min(end, 1.)) - 1.;
+        if ( (last < first) || (first >= nf) ) {
+            return nothing;
+        }
+        // the samples in the window from the first one at or after the first sample kept, to the last one at or
+        // before the last sample kept; floor(n s) and ceil(n e) - 1 give them back
+        const std::size_t i = std::lower_bound( keys.begin(), keys.end(), freeKeys[(std::size_t)first] ) - keys.begin();
+        const std::size_t j = std::upper_bound( keys.begin(), keys.end(), freeKeys[(std::size_t)last] ) - keys.begin();
+        if ( (i >= n) || (j <= i) ) {
+            return nothing;
+        }
+
+        return std::make_pair( (i + 0.5) / n, (j - 0.5) / n );
+    }
+    const auto lengths = [](const std::vector<Point>& p) {
+        std::vector<double> along(p.size(), 0.);
+        for (std::size_t i = 1; i < p.size(); ++i) {
+            along[i] = along[i - 1] + std::hypot(p[i].x - p[i - 1].x, p[i].y - p[i - 1].y);
+        }
+
+        return along;
+    };
+    const std::vector<double> freeAlong = lengths(freePoints);
+    const std::vector<double> along = lengths(points);
+    if ( !(along.back() > 0.) ) {
+        return std::make_pair(start, end);
+    }
+    // y at x, from the samples xs and ys, linear between them, xs not decreasing
+    const auto interpolate = [](const std::vector<double>& xs, const std::vector<double>& ys, double x) {
+        const std::size_t i = std::lower_bound(xs.begin(), xs.end(), x) - xs.begin();
+        if (i == 0) {
+            return ys.front();
+        }
+        if ( i == xs.size() ) {
+            return ys.back();
+        }
+        const double u = (xs[i] > xs[i - 1]) ? (x - xs[i - 1]) / (xs[i] - xs[i - 1]) : 0.;
+
+        return ys[i - 1] + u * (ys[i] - ys[i - 1]);
+    };
+    // the length along the samples in the window at the key of the cut, at its length along the samples without it
+    const auto cut = [&](double fraction) {
+        return interpolate( keys, along, interpolate(freeAlong, freeKeys, fraction * freeAlong.back()) ) / along.back();
+    };
+
+    return std::make_pair( (start > 0.) ? cut(start) : start, (end < 1.) ? cut(end) : end );
+} // Bezier::visiblePortionInWindow
+
+// The Euclidean images of the control points of the segment from 'first' to 'last' at 'time', in pixels at
+// mipmapLevel. Returns false if one has no finite image (the caller checked controlPointsHaveFiniteImage()).
+static bool
+segmentControlPoints(bool useGuiCurves,
+                     const BezierCP & first,
+                     const BezierCP & last,
+                     double time,
+                     ViewIdx view,
+                     unsigned int mipmapLevel,
+                     const Transform::Matrix3x3& transform,
+                     Point (&pE)[4])
 {
     Transform::Point3D p0M, p1M, p2M, p3M;
 
@@ -779,8 +993,81 @@ bezierSegmentEval(bool useGuiCurves,
         matApply(transform, p0M), matApply(transform, p1M),
         matApply(transform, p2M), matApply(transform, p3M)
     };
-    Point pE[4];
     if ( !segmentToEuclidean(pM, pE) ) {
+        return false;
+    }
+
+    if (mipmapLevel > 0) {
+        int pot = 1 << mipmapLevel;
+        for (int i = 0; i < 4; ++i) {
+            pE[i].x /= pot;
+            pE[i].y /= pot;
+        }
+    }
+
+    return true;
+}
+
+// the points of the segment p at parameters
+static void
+appendSegmentPoints(const Point (&p)[4],
+                    const std::vector<double>& parameters,
+                    std::list<ParametricPoint >* points)
+{
+    Point cur;
+
+    for (double t : parameters) {
+        ParametricPoint pt;
+        pt.t = t;
+        Bezier::bezierPoint(p[0], p[1], p[2], p[3], t, &cur);
+        pt.x = cur.x;
+        pt.y = cur.y;
+        points->push_back(pt);
+    }
+}
+
+// nbPointsPerSegment points of the segment p, at evenly spaced parameters
+static void
+appendEvenlySpacedSegmentPoints(const Point (&p)[4],
+                                int nbPointsPerSegment,
+                                std::list<ParametricPoint >* points)
+{
+    double incr = 1. / (double)(nbPointsPerSegment - 1);
+    Point cur;
+
+    for (int i = 0; i < nbPointsPerSegment; ++i) {
+        ParametricPoint pt;
+        pt.t = incr * i;
+        Bezier::bezierPoint(p[0], p[1], p[2], p[3], pt.t, &cur);
+        pt.x = cur.x;
+        pt.y = cur.y;
+        points->push_back(pt);
+    }
+}
+
+// compute nbPointsperSegment points and update the bbox bounding box for the Bezier
+// segment from 'first' to 'last' evaluated at 'time'
+// If nbPointsPerSegment is -1 then it will be automatically computed, and window (if not null) is the render window
+// (Bezier::evaluateAtTime_DeCasteljau_autoNbPoints())
+static void
+bezierSegmentEval(bool useGuiCurves,
+                  const BezierCP & first,
+                  const BezierCP & last,
+                  double time,
+                  ViewIdx view,
+                  unsigned int mipmapLevel,
+#ifdef ROTO_BEZIER_EVAL_ITERATIVE
+                  int nbPointsPerSegment,
+#else
+                  double errorScale,
+#endif
+                  const Transform::Matrix3x3& transform,
+                  std::list<ParametricPoint >* points, ///< output
+                  RectD* bbox = NULL, ///< input/output (optional)
+                  const RectD* window = NULL)
+{
+    Point pE[4];
+    if ( !segmentControlPoints(useGuiCurves, first, last, time, view, mipmapLevel, transform, pE) ) {
         // the caller checked controlPointsHaveFiniteImage()
         assert(false);
 
@@ -791,24 +1078,20 @@ bezierSegmentEval(bool useGuiCurves,
     Point& p2 = pE[2];
     Point& p3 = pE[3];
 
-
-    if (mipmapLevel > 0) {
-        int pot = 1 << mipmapLevel;
-        p0.x /= pot;
-        p0.y /= pot;
-
-        p1.x /= pot;
-        p1.y /= pot;
-
-        p2.x /= pot;
-        p2.y /= pot;
-
-        p3.x /= pot;
-        p3.y /= pot;
-    }
-
 #ifdef ROTO_BEZIER_EVAL_ITERATIVE
     if (nbPointsPerSegment == -1) {
+        if ( window && !Bezier::segmentIsNearWindow(pE, NULL, *window) ) {
+            // far from the render window (e.g. near the line at infinity of a perspective extra matrix): the points
+            // follow the part of the segment in the window, at the same density as below
+            std::vector<double> parameters;
+            Bezier::sampleSegmentInWindow(pE, NULL, 0.25, *window, &parameters);
+            appendSegmentPoints(pE, parameters, points);
+            if (bbox) {
+                Bezier::bezierPointBboxUpdate(p0,  p1,  p2,  p3, bbox);
+            }
+
+            return;
+        }
         /*
          * Approximate the necessary number of line segments, using http://antigrain.com/research/adaptive_bezier/
          */
@@ -822,33 +1105,16 @@ bezierSegmentEval(bool useGuiCurves,
         double length = std::sqrt(dx1 * dx1 + dy1 * dy1) +
                         std::sqrt(dx2 * dx2 + dy2 * dy2) +
                         std::sqrt(dx3 * dx3 + dy3 * dy3);
-        // At most kMaxPointsPerSegment points, so that the conversion to int can't overflow for a segment that
-        // goes near the line at infinity of a perspective extra matrix. The cap is a stopgap: the usual density
-        // (one point per 4 px of control-polygon length, an upper bound of the arc length) is kept only up to
-        // 4 * kMaxPointsPerSegment px (400 000 px, far beyond any image).
-        // The proper solution (#1954) samples by adaptive subdivision (de Casteljau) with convex-hull culling:
-        // a piece whose control points, taken together with those of its feather piece over the same t range,
-        // have a convex hull entirely outside the render window expanded by the feather distance is replaced by
-        // its chord (and so is the feather piece). The area between each piece and its chord, and every feather
-        // triangle between the two pieces, are then inside that hull, so outside the window: the fill and the
-        // feather of every pixel inside it are unchanged, and the number of points follows the visible length
-        // instead of the total length. Dropping the parts of the segments outside the render window would not
-        // be correct: it opens the closed contour (its winding) and breaks the pairing of the shape and feather
-        // points used by computeTriangles().
+        // Without a render window, at most kMaxPointsPerSegment points, so that the conversion to int can't
+        // overflow for a segment that goes near the line at infinity of a perspective extra matrix: the usual density
+        // (one point per 4 px of control-polygon length, an upper bound of the arc length) is kept up to
+        // 4 * kMaxPointsPerSegment px (400 000 px, far beyond any image). A segment near the render window has fewer
+        // points than that.
         const double kMaxPointsPerSegment = 100000.;
         nbPointsPerSegment = (int)std::min(std::max(length * 0.25, 2.), kMaxPointsPerSegment);
     }
 
-    double incr = 1. / (double)(nbPointsPerSegment - 1);
-    Point cur;
-    for (int i = 0; i < nbPointsPerSegment; ++i) {
-        ParametricPoint p;
-        p.t = incr * i;
-        Bezier::bezierPoint(p0, p1, p2, p3, p.t, &cur);
-        p.x = cur.x;
-        p.y = cur.y;
-        points->push_back(p);
-    }
+    appendEvenlySpacedSegmentPoints(pE, nbPointsPerSegment, points);
 #else
     static const int maxRecursion = 32;
     recursiveBezier(p0, p1, p2, p3, errorScale, maxRecursion, points);
@@ -885,10 +1151,11 @@ bezierSegmentMeetsPoint(bool useGuiCurves,
     last.getPositionAtTime(useGuiCurves, time, view, &p3.x, &p3.y);
     last.getLeftBezierPointAtTime(useGuiCurves, time, view, &p2.x, &p2.y);
 
-    p0 = Transform::matApply(transform, p0);
-    p1 = Transform::matApply(transform, p1);
-    p2 = Transform::matApply(transform, p2);
-    p3 = Transform::matApply(transform, p3);
+    // the segment is evaluated as bezierSegmentEval() does, from the Euclidean images of its control points (#1943)
+    if ( !Transform::mapPoint(transform, &p0) || !Transform::mapPoint(transform, &p1) ||
+         !Transform::mapPoint(transform, &p2) || !Transform::mapPoint(transform, &p3) ) {
+        return false;
+    }
 
     ///Use the control polygon to approximate segment length
     double length = ( std::sqrt( (p1.x - p0.x) * (p1.x - p0.x) + (p1.y - p0.y) * (p1.y - p0.y) ) +
@@ -950,7 +1217,9 @@ isPointCloseTo(bool useGuiCurves,
 
     pos.z = 1;
     p.getPositionAtTime(useGuiCurves, time, view, &pos.x, &pos.y);
-    pos = Transform::matApply(transform, pos);
+    if ( !Transform::mapPoint(transform, &pos) ) {
+        return false;
+    }
     if ( ( pos.x >= (x - acceptance) ) && ( pos.x <= (x + acceptance) ) && ( pos.y >= (y - acceptance) ) && ( pos.y <= (y + acceptance) ) ) {
         return true;
     }
@@ -1067,6 +1336,20 @@ bool
 Bezier::canSetInternalPoints() const
 {
     return !getContext()->getNode()->isNodeRendering();
+}
+
+bool
+Bezier::canSetInternalPointsOrQueueCopy()
+{
+    const RotoContextPtr context = getContext();
+    const NodePtr node = context ? context->getNode() : NodePtr();
+
+    if ( !node || !node->isNodeRendering() ) {
+        return true;
+    }
+    _imp->setMustCopyGuiBezier(true);
+
+    return false;
 }
 
 void
@@ -1375,6 +1658,11 @@ Bezier::addControlPointAfterIndex(int index,
         }
 
 
+        // the width and feather of an open shape at t, which sampleOpenSpline() interpolates by t: the shape keeps its
+        // look
+        p->setOpenSplineWidth( (1. - t) * (*prev)->getOpenSplineWidth() + t * (*next)->getOpenSplineWidth() );
+        p->setOpenSplineFeather( (1. - t) * (*prev)->getOpenSplineFeather() + t * (*next)->getOpenSplineFeather() );
+
         ////Insert the point into the container
         if (index != -1) {
             BezierCPs::iterator it = _imp->points.begin();
@@ -1432,6 +1720,11 @@ Bezier::isPointOnCurve(double x,
     assert( QThread::currentThread() == qApp->thread() );
 
     double time = getContext()->getTimelineCurrentTime();
+    // a shape that crosses the line at infinity of its perspective transform draws nothing, and has nothing to hit
+    // (#1943)
+    if ( !hasFiniteImageAtTime(true, time) ) {
+        return -1;
+    }
     Transform::Matrix3x3 transform;
     getTransformAtTime(time, &transform);
 
@@ -1564,6 +1857,32 @@ Bezier::removeControlPointByIndex(int index)
     Q_EMIT controlPointRemoved();
 }
 
+// Moves a point and its tangents by (dx, dy) where the shape's transform trans (of inverse invTrans) sends them, with
+// the perspective divides (Transform::movePointThrough(), #1943). Returns false, and nothing moves, if one of them has
+// no Euclidean image.
+static bool
+movePointAndTangentsThrough(const Transform::Matrix3x3& trans,
+                            const Transform::Matrix3x3& invTrans,
+                            double dx,
+                            double dy,
+                            Transform::Point3D* p,
+                            Transform::Point3D* left,
+                            Transform::Point3D* right)
+{
+    Transform::Point3D q[3] = { *p, *left, *right };
+
+    for (Transform::Point3D& r : q) {
+        if ( !Transform::movePointThrough(trans, invTrans, dx, dy, &r) ) {
+            return false;
+        }
+    }
+    *p = q[0];
+    *left = q[1];
+    *right = q[2];
+
+    return true;
+}
+
 void
 Bezier::movePointByIndexInternal(bool useGuiCurve,
                                  int index,
@@ -1581,7 +1900,13 @@ Bezier::movePointByIndexInternal(bool useGuiCurve,
     bool keySet = false;
     Transform::Matrix3x3 trans, invTrans;
     getTransformAtTime(time, &trans);
-    invTrans = Transform::matInverse(trans);
+    // a shape that crosses the line at infinity of its perspective transform, or that its transform flattens (no
+    // inverse), can't be edited where it is drawn (#1943)
+    const double det = Transform::matDeterminant(trans);
+    if ( (det == 0.) || !hasFiniteImageAtTime(useGuiCurve, time) ) {
+        return;
+    }
+    invTrans = Transform::matInverse(trans, det);
 
     {
         QMutexLocker l(&itemMutex);
@@ -1590,6 +1915,7 @@ Bezier::movePointByIndexInternal(bool useGuiCurve,
 
         BezierCPPtr cp;
         bool isOnKeyframe = false;
+        bool moved = false; // whether the point and its tangents have an image, moved by (dx, dy)
         if (!onlyFeather) {
             BezierCPs::iterator it = _imp->points.begin();
             if ( (index < 0) || ( index >= (int)_imp->points.size() ) ) {
@@ -1602,22 +1928,14 @@ Bezier::movePointByIndexInternal(bool useGuiCurve,
             isOnKeyframe |= cp->getLeftBezierPointAtTime(useGuiCurve, time, ViewIdx(0), &left.x, &left.y);
             cp->getRightBezierPointAtTime(useGuiCurve, time, ViewIdx(0), &right.x, &right.y);
 
-            p = Transform::matApply(trans, p);
-            left = Transform::matApply(trans, left);
-            right = Transform::matApply(trans, right);
-
-            p.x += dx;
-            p.y += dy;
-            left.x += dx;
-            left.y += dy;
-            right.x += dx;
-            right.y += dy;
+            moved = movePointAndTangentsThrough(trans, invTrans, dx, dy, &p, &left, &right);
         }
 
         bool useFeather = useFeatherPoints();
         Transform::Point3D pF, leftF, rightF;
         pF.z = leftF.z = rightF.z = 1;
         BezierCPPtr fp;
+        bool movedF = false;
         if (useFeather) {
             BezierCPs::iterator itF = _imp->featherPoints.begin();
             std::advance(itF, index);
@@ -1627,26 +1945,13 @@ Bezier::movePointByIndexInternal(bool useGuiCurve,
             isOnKeyframe |= fp->getLeftBezierPointAtTime(useGuiCurve, time, ViewIdx(0), &leftF.x, &leftF.y);
             fp->getRightBezierPointAtTime(useGuiCurve, time, ViewIdx(0), &rightF.x, &rightF.y);
 
-            pF = Transform::matApply(trans, pF);
-            rightF = Transform::matApply(trans, rightF);
-            leftF = Transform::matApply(trans, leftF);
-
-            pF.x += dx;
-            pF.y += dy;
-            leftF.x += dx;
-            leftF.y += dy;
-            rightF.x += dx;
-            rightF.y += dy;
+            movedF = movePointAndTangentsThrough(trans, invTrans, dx, dy, &pF, &leftF, &rightF);
         }
 
         bool moveFeather = ( fLinkEnabled || ( useFeather && fp && cp->equalsAtTime(useGuiCurve, time, ViewIdx(0), *fp) ) );
 
 
-        if ( !onlyFeather && (autoKeying || isOnKeyframe) ) {
-            p = Transform::matApply(invTrans, p);
-            right = Transform::matApply(invTrans, right);
-            left = Transform::matApply(invTrans, left);
-
+        if ( !onlyFeather && moved && (autoKeying || isOnKeyframe) ) {
             assert(cp);
             cp->setPositionAtTime(useGuiCurve, time, p.x, p.y );
             cp->setLeftBezierPointAtTime(useGuiCurve, time, left.x, left.y);
@@ -1656,13 +1961,9 @@ Bezier::movePointByIndexInternal(bool useGuiCurve,
             }
         }
 
-        if (moveFeather && useFeather) {
+        if (moveFeather && useFeather && movedF) {
             if (autoKeying || isOnKeyframe) {
                 assert(fp);
-
-                pF = Transform::matApply(invTrans, pF);
-                rightF = Transform::matApply(invTrans, rightF);
-                leftF = Transform::matApply(invTrans, leftF);
 
                 fp->setPositionAtTime(useGuiCurve, time, pF.x, pF.y);
                 fp->setLeftBezierPointAtTime(useGuiCurve, time, leftF.x, leftF.y);
@@ -1683,25 +1984,11 @@ Bezier::movePointByIndexInternal(bool useGuiCurve,
                     cp->getLeftBezierPointAtTime(useGuiCurve, *it2, ViewIdx(0), &left.x, &left.y);
                     cp->getRightBezierPointAtTime(useGuiCurve, *it2, ViewIdx(0), &right.x, &right.y);
 
-                    p = Transform::matApply(trans, p);
-                    left = Transform::matApply(trans, left);
-                    right = Transform::matApply(trans, right);
-
-                    p.x += dx;
-                    p.y += dy;
-                    left.x += dx;
-                    left.y += dy;
-                    right.x += dx;
-                    right.y += dy;
-
-                    p = Transform::matApply(invTrans, p);
-                    right = Transform::matApply(invTrans, right);
-                    left = Transform::matApply(invTrans, left);
-
-
-                    cp->setPositionAtTime(useGuiCurve, *it2, p.x, p.y );
-                    cp->setLeftBezierPointAtTime(useGuiCurve, *it2, left.x, left.y);
-                    cp->setRightBezierPointAtTime(useGuiCurve, *it2, right.x, right.y);
+                    if ( movePointAndTangentsThrough(trans, invTrans, dx, dy, &p, &left, &right) ) {
+                        cp->setPositionAtTime(useGuiCurve, *it2, p.x, p.y );
+                        cp->setLeftBezierPointAtTime(useGuiCurve, *it2, left.x, left.y);
+                        cp->setRightBezierPointAtTime(useGuiCurve, *it2, right.x, right.y);
+                    }
                 }
                 if (moveFeather && useFeather) {
                     assert(fp);
@@ -1709,25 +1996,11 @@ Bezier::movePointByIndexInternal(bool useGuiCurve,
                     fp->getLeftBezierPointAtTime(useGuiCurve, *it2, ViewIdx(0), &leftF.x, &leftF.y);
                     fp->getRightBezierPointAtTime(useGuiCurve, *it2, ViewIdx(0), &rightF.x, &rightF.y);
 
-                    pF = Transform::matApply(trans, pF);
-                    rightF = Transform::matApply(trans, rightF);
-                    leftF = Transform::matApply(trans, leftF);
-
-                    pF.x += dx;
-                    pF.y += dy;
-                    leftF.x += dx;
-                    leftF.y += dy;
-                    rightF.x += dx;
-                    rightF.y += dy;
-
-                    pF = Transform::matApply(invTrans, pF);
-                    rightF = Transform::matApply(invTrans, rightF);
-                    leftF = Transform::matApply(invTrans, leftF);
-
-
-                    fp->setPositionAtTime(useGuiCurve, *it2, pF.x, pF.y);
-                    fp->setLeftBezierPointAtTime(useGuiCurve, *it2, leftF.x, leftF.y);
-                    fp->setRightBezierPointAtTime(useGuiCurve, *it2, rightF.x, rightF.y);
+                    if ( movePointAndTangentsThrough(trans, invTrans, dx, dy, &pF, &leftF, &rightF) ) {
+                        fp->setPositionAtTime(useGuiCurve, *it2, pF.x, pF.y);
+                        fp->setLeftBezierPointAtTime(useGuiCurve, *it2, leftF.x, leftF.y);
+                        fp->setRightBezierPointAtTime(useGuiCurve, *it2, rightF.x, rightF.y);
+                    }
                 }
             }
         }
@@ -1735,8 +2008,8 @@ Bezier::movePointByIndexInternal(bool useGuiCurve,
 
     incrementNodesAge();
     refreshPolygonOrientation(useGuiCurve, time);
-    if (autoKeying) {
-        setKeyframe(time);
+    if ( autoKeying && setKeyframeWithoutSignal(time) ) {
+        keySet = true;
     }
     if (!useGuiCurve) {
         QMutexLocker k(&itemMutex);
@@ -1757,9 +2030,8 @@ Bezier::setPointByIndexInternal(bool useGuiCurve,
     ///only called on the main-thread
     assert( QThread::currentThread() == qApp->thread() );
 
-    Transform::Matrix3x3 trans, invTrans;
+    Transform::Matrix3x3 trans;
     getTransformAtTime(time, &trans);
-    invTrans = Transform::matInverse(trans);
 
 
     double dx, dy;
@@ -1767,19 +2039,14 @@ Bezier::setPointByIndexInternal(bool useGuiCurve,
     {
         QMutexLocker l(&itemMutex);
         Transform::Point3D p(0., 0., 1.);
-        Transform::Point3D left(0., 0., 1.);
-        Transform::Point3D right(0., 0., 1.);
         BezierCPPtr cp;
         BezierCPs::const_iterator it = _imp->atIndex(index);
         assert( it != _imp->points.end() );
         cp = *it;
         cp->getPositionAtTime(useGuiCurve, time, ViewIdx(0), &p.x, &p.y);
-        cp->getLeftBezierPointAtTime(useGuiCurve, time, ViewIdx(0), &left.x, &left.y);
-        cp->getRightBezierPointAtTime(useGuiCurve, time, ViewIdx(0), &right.x, &right.y);
-
-        p = Transform::matApply(trans, p);
-        left = Transform::matApply(trans, left);
-        right = Transform::matApply(trans, right);
+        if ( !Transform::mapPoint(trans, &p) ) {
+            return; // the point has no image: it can't be moved to (x, y)
+        }
 
         dx = x - p.x;
         dy = y - p.y;
@@ -1856,9 +2123,15 @@ Bezier::moveBezierPointInternal(BezierCP* cpParam,
     bool rippleEdit = getContext()->isRippleEditEnabled();
     Transform::Matrix3x3 trans, invTrans;
     getTransformAtTime(time, &trans);
-    invTrans = Transform::matInverse(trans);
-
     bool useGuiCurve = !canSetInternalPoints();
+    // a shape that crosses the line at infinity of its perspective transform, or that its transform flattens (no
+    // inverse), can't be edited where it is drawn (#1943)
+    const double det = Transform::matDeterminant(trans);
+    if ( (det == 0.) || !hasFiniteImageAtTime(useGuiCurve, time) ) {
+        return;
+    }
+    invTrans = Transform::matInverse(trans, det);
+
     if (useGuiCurve) {
         _imp->setMustCopyGuiBezier(true);
     }
@@ -1896,11 +2169,9 @@ Bezier::moveBezierPointInternal(BezierCP* cpParam,
         left.z = right.z = 1;
         if (isLeft || moveBoth) {
             isOnKeyframe = (cp)->getLeftBezierPointAtTime(useGuiCurve, time, ViewIdx(0), &left.x, &left.y);
-            left = Transform::matApply(trans, left);
         }
         if (!isLeft || moveBoth) {
             isOnKeyframe = (cp)->getRightBezierPointAtTime(useGuiCurve, time, ViewIdx(0), &right.x, &right.y);
-            right = Transform::matApply(trans, right);
         }
 
         // Move the feather point if feather link is enabled
@@ -1910,7 +2181,6 @@ Bezier::moveBezierPointInternal(BezierCP* cpParam,
         if (useFeatherPoints() && fp) {
             if (isLeft || moveBoth) {
                 (fp)->getLeftBezierPointAtTime(useGuiCurve, time, ViewIdx(0), &leftF.x, &leftF.y);
-                leftF = Transform::matApply(trans, leftF);
 
                 // Move the feather point if it is identical to the control point
                 if ( (left.x == leftF.x) && (left.y == leftF.y) ) {
@@ -1919,7 +2189,6 @@ Bezier::moveBezierPointInternal(BezierCP* cpParam,
             }
             if (!isLeft || moveBoth) {
                 (fp)->getRightBezierPointAtTime(useGuiCurve, time, ViewIdx(0), &rightF.x, &rightF.y);
-                rightF = Transform::matApply(trans, rightF);
 
                 // Move the feather point if it is identical to the control point
                 if ( (right.x == rightF.x) && (right.y == rightF.y) ) {
@@ -1928,33 +2197,23 @@ Bezier::moveBezierPointInternal(BezierCP* cpParam,
             }
         }
 
+        // the tangents moved where the transform sends them, with the perspective divides (#1943); a tangent without
+        // an image stays where it is
         if (autoKeying || isOnKeyframe) {
             if (moveControlPoint) {
-                if (isLeft || moveBoth) {
-                    left.x += lx;
-                    left.y += ly;
-                    left = Transform::matApply(invTrans, left);
+                if ( (isLeft || moveBoth) && Transform::movePointThrough(trans, invTrans, lx, ly, &left) ) {
                     (cp)->setLeftBezierPointAtTime(useGuiCurve, time, left.x, left.y);
                 }
-                if (!isLeft || moveBoth) {
-                    right.x += rx;
-                    right.y += ry;
-                    right = Transform::matApply(invTrans, right);
+                if ( (!isLeft || moveBoth) && Transform::movePointThrough(trans, invTrans, rx, ry, &right) ) {
                     (cp)->setRightBezierPointAtTime(useGuiCurve, time, right.x, right.y);
                 }
                 (cp)->setBroken(breakTangents);
             }
             if ( moveFeather && useFeatherPoints() ) {
-                if (isLeft || moveBoth) {
-                    leftF.x += flx;
-                    leftF.y += fly;
-                    leftF = Transform::matApply(invTrans, leftF);
+                if ( (isLeft || moveBoth) && Transform::movePointThrough(trans, invTrans, flx, fly, &leftF) ) {
                     (fp)->setLeftBezierPointAtTime(useGuiCurve, time, leftF.x, leftF.y);
                 }
-                if (!isLeft || moveBoth) {
-                    rightF.x += frx;
-                    rightF.y += fry;
-                    rightF = Transform::matApply(invTrans, rightF);
+                if ( (!isLeft || moveBoth) && Transform::movePointThrough(trans, invTrans, frx, fry, &rightF) ) {
                     (fp)->setRightBezierPointAtTime(useGuiCurve, time, rightF.x, rightF.y);
                 }
                 (fp)->setBroken(breakTangents);
@@ -1967,31 +2226,19 @@ Bezier::moveBezierPointInternal(BezierCP* cpParam,
             ///move the static position if there is no keyframe, otherwise the
             ///curve would never be built
             if (moveControlPoint) {
-                if (isLeft || moveBoth) {
-                    left.x += lx;
-                    left.y += ly;
-                    left = Transform::matApply(invTrans, left);
+                if ( (isLeft || moveBoth) && Transform::movePointThrough(trans, invTrans, lx, ly, &left) ) {
                     (cp)->setLeftBezierStaticPosition(useGuiCurve, left.x, left.y);
                 }
-                if (!isLeft || moveBoth) {
-                    right.x += rx;
-                    right.y += ry;
-                    right = Transform::matApply(invTrans, right);
+                if ( (!isLeft || moveBoth) && Transform::movePointThrough(trans, invTrans, rx, ry, &right) ) {
                     (cp)->setRightBezierStaticPosition(useGuiCurve, right.x, right.y);
                 }
                 (cp)->setBroken(breakTangents);
             }
             if ( moveFeather && useFeatherPoints() ) {
-                if (isLeft || moveBoth) {
-                    leftF.x += flx;
-                    leftF.y += fly;
-                    leftF = Transform::matApply(invTrans, leftF);
+                if ( (isLeft || moveBoth) && Transform::movePointThrough(trans, invTrans, flx, fly, &leftF) ) {
                     (fp)->setLeftBezierStaticPosition(useGuiCurve, leftF.x, leftF.y);
                 }
-                if (!isLeft || moveBoth) {
-                    rightF.x += frx;
-                    rightF.y += fry;
-                    rightF = Transform::matApply(invTrans, rightF);
+                if ( (!isLeft || moveBoth) && Transform::movePointThrough(trans, invTrans, frx, fry, &rightF) ) {
                     (fp)->setRightBezierStaticPosition(useGuiCurve, rightF.x, rightF.y);
                 }
                 (fp)->setBroken(breakTangents);
@@ -2009,35 +2256,31 @@ Bezier::moveBezierPointInternal(BezierCP* cpParam,
                 if (isLeft || moveBoth) {
                     if (moveControlPoint) {
                         (cp)->getLeftBezierPointAtTime(useGuiCurve, *it2, ViewIdx(0), &left.x, &left.y);
-                        left = Transform::matApply(trans, left);
-                        left.x += lx; left.y += ly;
-                        left = Transform::matApply(invTrans, left);
-                        (cp)->setLeftBezierPointAtTime(useGuiCurve, *it2, left.x, left.y);
+                        if ( Transform::movePointThrough(trans, invTrans, lx, ly, &left) ) {
+                            (cp)->setLeftBezierPointAtTime(useGuiCurve, *it2, left.x, left.y);
+                        }
                         (cp)->setBroken(breakTangents);
                     }
                     if ( moveFeather && useFeatherPoints() ) {
                         (fp)->getLeftBezierPointAtTime(useGuiCurve, *it2, ViewIdx(0), &leftF.x, &leftF.y);
-                        leftF = Transform::matApply(trans, leftF);
-                        leftF.x += flx; leftF.y += fly;
-                        leftF = Transform::matApply(invTrans, leftF);
-                        (fp)->setLeftBezierPointAtTime(useGuiCurve, *it2, leftF.x, leftF.y);
+                        if ( Transform::movePointThrough(trans, invTrans, flx, fly, &leftF) ) {
+                            (fp)->setLeftBezierPointAtTime(useGuiCurve, *it2, leftF.x, leftF.y);
+                        }
                         (fp)->setBroken(breakTangents);
                     }
                 } else {
                     if (moveControlPoint) {
                         (cp)->getRightBezierPointAtTime(useGuiCurve, *it2, ViewIdx(0), &right.x, &right.y);
-                        right = Transform::matApply(trans, right);
-                        right.x += rx; right.y += ry;
-                        right = Transform::matApply(invTrans, right);
-                        (cp)->setRightBezierPointAtTime(useGuiCurve, *it2, right.x, right.y);
+                        if ( Transform::movePointThrough(trans, invTrans, rx, ry, &right) ) {
+                            (cp)->setRightBezierPointAtTime(useGuiCurve, *it2, right.x, right.y);
+                        }
                         (cp)->setBroken(breakTangents);
                     }
                     if ( moveFeather && useFeatherPoints() ) {
                         (fp)->getRightBezierPointAtTime(useGuiCurve, *it2, ViewIdx(0), &rightF.x, &rightF.y);
-                        rightF = Transform::matApply(trans, rightF);
-                        rightF.x += frx; rightF.y += fry;
-                        rightF = Transform::matApply(invTrans, rightF);
-                        (fp)->setRightBezierPointAtTime(useGuiCurve, *it2, rightF.x, rightF.y);
+                        if ( Transform::movePointThrough(trans, invTrans, frx, fry, &rightF) ) {
+                            (fp)->setRightBezierPointAtTime(useGuiCurve, *it2, rightF.x, rightF.y);
+                        }
                         (fp)->setBroken(breakTangents);
                     }
                 }
@@ -2051,8 +2294,8 @@ Bezier::moveBezierPointInternal(BezierCP* cpParam,
         QMutexLocker k(&itemMutex);
         copyInternalPointsToGuiPoints();
     }
-    if (autoKeying) {
-        setKeyframe(time);
+    if ( autoKeying && setKeyframeWithoutSignal(time) ) {
+        keySet = true;
     }
     if (keySet) {
         Q_EMIT keyframeSet(time);
@@ -2194,8 +2437,8 @@ Bezier::setPointAtIndexInternal(bool setLeft,
         QMutexLocker k(&itemMutex);
         copyInternalPointsToGuiPoints();
     }
-    if (autoKeying) {
-        setKeyframe(time);
+    if ( autoKeying && setKeyframeWithoutSignal(time) ) {
+        keySet = true;
     }
     if (keySet) {
         Q_EMIT keyframeSet(time);
@@ -2258,6 +2501,86 @@ Bezier::setPointBroken(bool feather,
     }
     // the shape changes: its renders are not valid any more
     incrementNodesAge();
+}
+
+void
+Bezier::setPointOpenSplineWidth(int index,
+                                double multiplier)
+{
+    {
+        QMutexLocker l(&itemMutex);
+        if ( (index < 0) || ( index >= (int)_imp->points.size() ) ) {
+            throw std::invalid_argument("Bezier::setPointOpenSplineWidth: Index out of range.");
+        }
+        if ( !(multiplier >= 0.) || std::isinf(multiplier) ) {
+            throw std::invalid_argument("Bezier::setPointOpenSplineWidth: the value must be finite and 0 or more.");
+        }
+        BezierCPs::const_iterator it = _imp->points.begin();
+        std::advance(it, index);
+        if ( (*it)->getOpenSplineWidth() == multiplier ) {
+            return;
+        }
+        (*it)->setOpenSplineWidth(multiplier);
+    }
+    incrementNodesAge();
+}
+
+double
+Bezier::getPointOpenSplineWidth(int index) const
+{
+    QMutexLocker l(&itemMutex);
+    if ( (index < 0) || ( index >= (int)_imp->points.size() ) ) {
+        throw std::invalid_argument("Bezier::getPointOpenSplineWidth: Index out of range.");
+    }
+    BezierCPs::const_iterator it = _imp->points.begin();
+    std::advance(it, index);
+
+    return (*it)->getOpenSplineWidth();
+}
+
+void
+Bezier::setPointOpenSplineFeather(int index,
+                                  double feather)
+{
+    {
+        QMutexLocker l(&itemMutex);
+        if ( (index < 0) || ( index >= (int)_imp->points.size() ) ) {
+            throw std::invalid_argument("Bezier::setPointOpenSplineFeather: Index out of range.");
+        }
+        if ( !(feather >= 0.) || std::isinf(feather) ) {
+            throw std::invalid_argument("Bezier::setPointOpenSplineFeather: the value must be finite and 0 or more.");
+        }
+        BezierCPs::const_iterator it = _imp->points.begin();
+        std::advance(it, index);
+        if ( (*it)->getOpenSplineFeather() == feather ) {
+            return;
+        }
+        (*it)->setOpenSplineFeather(feather);
+    }
+    incrementNodesAge();
+}
+
+double
+Bezier::getPointOpenSplineFeather(int index) const
+{
+    QMutexLocker l(&itemMutex);
+    if ( (index < 0) || ( index >= (int)_imp->points.size() ) ) {
+        throw std::invalid_argument("Bezier::getPointOpenSplineFeather: Index out of range.");
+    }
+    BezierCPs::const_iterator it = _imp->points.begin();
+    std::advance(it, index);
+
+    return (*it)->getOpenSplineFeather();
+}
+
+void
+Bezier::getOpenSplinePoints(std::vector<std::pair<double, double> >* widthAndFeather) const
+{
+    QMutexLocker l(&itemMutex);
+    widthAndFeather->clear();
+    for (BezierCPs::const_iterator it = _imp->points.begin(); it != _imp->points.end(); ++it) {
+        widthAndFeather->push_back( std::make_pair( (*it)->getOpenSplineWidth(), (*it)->getOpenSplineFeather() ) );
+    }
 }
 
 bool
@@ -2385,6 +2708,10 @@ Bezier::smoothOrCuspPointAtIndex(bool isSmooth,
     bool autoKeying = getContext()->isAutoKeyingEnabled();
     bool rippleEdit = getContext()->isRippleEditEnabled();
     bool useGuiCurve = !canSetInternalPoints();
+    // a shape that crosses the line at infinity of its perspective transform can't be edited where it is drawn (#1943)
+    if ( !hasFiniteImageAtTime(useGuiCurve, time) ) {
+        return;
+    }
     if (useGuiCurve) {
         _imp->setMustCopyGuiBezier(true);
     }
@@ -2420,8 +2747,8 @@ Bezier::smoothOrCuspPointAtIndex(bool isSmooth,
 
     incrementNodesAge();
     refreshPolygonOrientation(useGuiCurve, time);
-    if (autoKeying) {
-        setKeyframe(time);
+    if ( autoKeying && setKeyframeWithoutSignal(time) ) {
+        keySet = true;
     }
     if (!useGuiCurve) {
         QMutexLocker k(&itemMutex);
@@ -2448,52 +2775,73 @@ Bezier::cuspPointAtIndex(int index,
     smoothOrCuspPointAtIndex(false, index, time, pixelScale);
 }
 
-void
-Bezier::setKeyframe(double time)
+// Keys the whole shape at time: every control point and every feather point that has no keyframe there gets one, at
+// its value at that time. An edit (setPointAtIndex(), moveBezierPoint(), ...) keys the points it sets before it calls
+// this: checking only the first point would leave the other points unkeyed when the edit set the first one.
+bool
+Bezier::setKeyframeWithoutSignal(double time)
 {
     ///only called on the main-thread
     assert( QThread::currentThread() == qApp->thread() );
 
-    {
-        QMutexLocker l(&itemMutex);
-        if ( _imp->hasKeyframeAtTime(true, time) ) {
-            return;
+    bool keySet = false;
+    QMutexLocker l(&itemMutex);
+    bool useFeather = useFeatherPoints();
+    assert(_imp->points.size() == _imp->featherPoints.size() || !useFeather);
+
+    for (const BezierCPs * points : { &_imp->points, &_imp->featherPoints }) {
+        if ( (points == &_imp->featherPoints) && !useFeather ) {
+            break;
         }
-
-
-        bool useFeather = useFeatherPoints();
-        assert(_imp->points.size() == _imp->featherPoints.size() || !useFeather);
-
-        for (BezierCPs::iterator it = _imp->points.begin(); it != _imp->points.end(); ++it) {
+        for (BezierCPs::const_iterator it = points->begin(); it != points->end(); ++it) {
+            if ( (*it)->hasKeyFrameAtTime(false, time) ) {
+                continue;
+            }
             double x, y;
             double leftDerivX, rightDerivX, leftDerivY, rightDerivY;
 
             (*it)->getPositionAtTime(false, time, ViewIdx(0), &x, &y);
-            (*it)->setPositionAtTime(false, time, x, y);
-
             (*it)->getLeftBezierPointAtTime(false, time, ViewIdx(0), &leftDerivX, &leftDerivY);
             (*it)->getRightBezierPointAtTime(false, time, ViewIdx(0), &rightDerivX, &rightDerivY);
+            (*it)->setPositionAtTime(false, time, x, y);
             (*it)->setLeftBezierPointAtTime(false, time, leftDerivX, leftDerivY);
             (*it)->setRightBezierPointAtTime(false, time, rightDerivX, rightDerivY);
+            keySet = true;
         }
+    }
 
-        if (useFeather) {
-            for (BezierCPs::iterator it = _imp->featherPoints.begin(); it != _imp->featherPoints.end(); ++it) {
-                double x, y;
-                double leftDerivX, rightDerivX, leftDerivY, rightDerivY;
+    return keySet;
+}
 
-                (*it)->getPositionAtTime(false, time, ViewIdx(0), &x, &y);
-                (*it)->setPositionAtTime(false, time, x, y);
+void
+Bezier::setKeyframe(double time)
+{
+    // A new shape (RotoContext::makeBezier()) is keyed before it has a point, which its first point then gets its
+    // keyframe at: the signal is what tells the Roto panel (and the timeline) that the shape has a keyframe there.
+    if ( setKeyframeWithoutSignal(time) || (getControlPointsCount() == 0) ) {
+        // _imp->setMustCopyGuiBezier(true);
+        Q_EMIT keyframeSet(time);
+    }
+}
 
-                (*it)->getLeftBezierPointAtTime(false, time, ViewIdx(0), &leftDerivX, &leftDerivY);
-                (*it)->getRightBezierPointAtTime(false, time, ViewIdx(0), &rightDerivX, &rightDerivY);
-                (*it)->setLeftBezierPointAtTime(false, time, leftDerivX, leftDerivY);
-                (*it)->setRightBezierPointAtTime(false, time, rightDerivX, rightDerivY);
+bool
+Bezier::hasKeyframeOnEveryPoint(double time) const
+{
+    QMutexLocker l(&itemMutex);
+    bool useFeather = useFeatherPoints();
+
+    for (const BezierCPs * points : { &_imp->points, &_imp->featherPoints }) {
+        if ( (points == &_imp->featherPoints) && !useFeather ) {
+            break;
+        }
+        for (BezierCPs::const_iterator it = points->begin(); it != points->end(); ++it) {
+            if ( !(*it)->hasKeyFrameAtTime(false, time) ) {
+                return false;
             }
         }
     }
-    // _imp->setMustCopyGuiBezier(true);
-    Q_EMIT keyframeSet(time);
+
+    return true;
 }
 
 void
@@ -2683,7 +3031,8 @@ Bezier::deCastelJau(bool isOpenBezier,
                     const Transform::Matrix3x3& transform,
                     std::list<std::list<ParametricPoint> >* points,
                     std::list<ParametricPoint >* pointsSingleList,
-                    RectD* bbox)
+                    RectD* bbox,
+                    const RectD* window)
 {
     assert((points && !pointsSingleList) || (!points && pointsSingleList));
     int zSign = 0;
@@ -2715,7 +3064,7 @@ Bezier::deCastelJau(bool isOpenBezier,
 
         if (points) {
             std::list<ParametricPoint> segmentPoints;
-            bezierSegmentEval(useGuiCurves, *(*it), *(*next), time, ViewIdx(0), mipmapLevel, nBPointsPerSegment, transform, &segmentPoints, bbox);
+            bezierSegmentEval(useGuiCurves, *(*it), *(*next), time, ViewIdx(0), mipmapLevel, nBPointsPerSegment, transform, &segmentPoints, bbox, window);
 
             // If we are a closed bezier or we are not on the last segment, remove the last point so we don't add duplicates
             if (isClosed || !isLastSegment) {
@@ -2726,7 +3075,7 @@ Bezier::deCastelJau(bool isOpenBezier,
             points->push_back(segmentPoints);
         } else {
             assert(pointsSingleList);
-            bezierSegmentEval(useGuiCurves, *(*it), *(*next), time, ViewIdx(0), mipmapLevel, nBPointsPerSegment, transform, pointsSingleList, bbox);
+            bezierSegmentEval(useGuiCurves, *(*it), *(*next), time, ViewIdx(0), mipmapLevel, nBPointsPerSegment, transform, pointsSingleList, bbox, window);
             // If we are a closed bezier or we are not on the last segment, remove the last point so we don't add duplicates
             if (isClosed || !isLastSegment) {
                 if (!pointsSingleList->empty()) {
@@ -2819,16 +3168,150 @@ Bezier::evaluateAtTime_DeCasteljau_autoNbPoints(bool useGuiPoints,
                                                 double time,
                                                 unsigned int mipmapLevel,
                                                 std::list<std::list<ParametricPoint> >* points,
-                                                RectD* bbox) const
+                                                RectD* bbox,
+                                                const RectD* window) const
 {
-    evaluateAtTime_DeCasteljau(useGuiPoints, time, mipmapLevel,
+    Transform::Matrix3x3 transform;
+
+    getTransformAtTime(time, &transform);
+    QMutexLocker l(&itemMutex);
+    deCastelJau(isOpenBezier(), useGuiPoints, _imp->points, time, mipmapLevel, _imp->finished,
 #ifdef ROTO_BEZIER_EVAL_ITERATIVE
-                               -1,
+                -1,
 #else
-                               1,
+                1,
 #endif
-                               points, bbox);
+                transform, points, NULL, bbox, window);
 }
+
+bool
+Bezier::isNearWindow(double time,
+                     unsigned int mipmapLevel,
+                     const RectD& window) const
+{
+    Transform::Matrix3x3 transform;
+
+    getTransformAtTime(time, &transform);
+    QMutexLocker l(&itemMutex);
+    int zSign = 0;
+    if ( !controlPointsHaveFiniteImage(false, _imp->points, time, ViewIdx(0), transform, &zSign) ) {
+        return true; // no samples (deCastelJau())
+    }
+    // the segments of deCastelJau(): from each point to the next, and from the last one to the first if the curve is
+    // finished
+    for (BezierCPs::const_iterator it = _imp->points.begin(); it != _imp->points.end(); ++it) {
+        BezierCPs::const_iterator next = it;
+        ++next;
+        if ( next == _imp->points.end() ) {
+            if (!_imp->finished) {
+                break;
+            }
+            next = _imp->points.begin();
+        }
+        Point s[4];
+        if ( segmentControlPoints(false, **it, **next, time, ViewIdx(0), mipmapLevel, transform, s) &&
+             !segmentIsNearWindow(s, NULL, window) ) {
+            return false;
+        }
+    }
+
+    return true;
+} // Bezier::isNearWindow
+
+// Twice the signed area enclosed by the closed curve made of the cubic Bezier segments with these control points:
+// the integral of x dy - y dx along each segment, a quadratic form of its control points.
+static double
+signedDoubleArea(const std::vector<std::array<Point, 4> >& segments)
+{
+    static const double weights[4][4] = {
+        { 0., 12., 6., 2. }, { 0., 0., 6., 6. }, { 0., 0., 0., 12. }, { 0., 0., 0., 0. }
+    };
+    double area = 0.;
+
+    for (const std::array<Point, 4>& p : segments) {
+        for (int i = 0; i < 4; ++i) {
+            for (int j = i + 1; j < 4; ++j) {
+                area += weights[i][j] * (p[i].x * p[j].y - p[j].x * p[i].y);
+            }
+        }
+    }
+
+    return area / 20.;
+}
+
+bool
+Bezier::evaluateShapeAndFeatherInWindow(double time,
+                                        unsigned int mipmapLevel,
+                                        int nbPointsPerSegment,
+                                        const RectD& window,
+                                        std::list<ParametricPoint>* shape,
+                                        std::list<ParametricPoint>* feather,
+                                        double* doubleArea) const
+{
+    Transform::Matrix3x3 transform;
+
+    getTransformAtTime(time, &transform);
+    QMutexLocker l(&itemMutex);
+    shape->clear();
+    feather->clear();
+    *doubleArea = 0.;
+    int zSign = 0;
+    if ( !_imp->finished || isOpenBezier() || ( _imp->points.size() != _imp->featherPoints.size() ) || _imp->points.empty() ||
+         !controlPointsHaveFiniteImage(false, _imp->points, time, ViewIdx(0), transform, &zSign) ||
+         !controlPointsHaveFiniteImage(false, _imp->featherPoints, time, ViewIdx(0), transform, &zSign) ) {
+        return true;
+    }
+    // the control points of the segments of the shape and of its feather
+    std::vector<std::array<Point, 4> > segments, featherSegments;
+    segments.reserve( _imp->points.size() );
+    featherSegments.reserve( _imp->points.size() );
+    bool allNear = true;
+    BezierCPs::const_iterator itCp = _imp->points.begin();
+    BezierCPs::const_iterator itF = _imp->featherPoints.begin();
+    for (; itCp != _imp->points.end(); ++itCp, ++itF) {
+        BezierCPs::const_iterator nextCp = itCp;
+        BezierCPs::const_iterator nextF = itF;
+        ++nextCp;
+        ++nextF;
+        if ( nextCp == _imp->points.end() ) {
+            nextCp = _imp->points.begin();
+            nextF = _imp->featherPoints.begin();
+        }
+        Point s[4], f[4];
+        if ( !segmentControlPoints(false, **itCp, **nextCp, time, ViewIdx(0), mipmapLevel, transform, s) ||
+             !segmentControlPoints(false, **itF, **nextF, time, ViewIdx(0), mipmapLevel, transform, f) ) {
+            assert(false); // checked above
+
+            return true;
+        }
+        segments.push_back( std::array<Point, 4> { { s[0], s[1], s[2], s[3] } } );
+        featherSegments.push_back( std::array<Point, 4> { { f[0], f[1], f[2], f[3] } } );
+        allNear = allNear && segmentIsNearWindow(s, &f, window);
+    }
+    // All near the window: nbPointsPerSegment points per segment, as everywhere else. Otherwise the polygon of the
+    // samples is the fill (RotoContextPrivate::renderBezierCoverage()), instead of the curves: every segment follows
+    // its curve near the window, one point per pixel, and leaves out what is far from it (sampleSegmentInWindow()).
+    // The last point of each segment is the first one of the next: it is left out.
+    std::vector<double> parameters;
+    for (std::size_t i = 0; i < segments.size(); ++i) {
+        Point s[4], f[4];
+        std::copy( segments[i].begin(), segments[i].end(), s );
+        std::copy( featherSegments[i].begin(), featherSegments[i].end(), f );
+        if (allNear) {
+            appendEvenlySpacedSegmentPoints(s, nbPointsPerSegment, shape);
+            appendEvenlySpacedSegmentPoints(f, nbPointsPerSegment, feather);
+        } else {
+            sampleSegmentInWindow(s, &f, 1., window, &parameters);
+            appendSegmentPoints(s, parameters, shape);
+            appendSegmentPoints(f, parameters, feather);
+        }
+        shape->pop_back();
+        feather->pop_back();
+    }
+    *doubleArea = signedDoubleArea(segments);
+
+    return allNear;
+} // Bezier::evaluateShapeAndFeatherInWindow
 
 void
 Bezier::evaluateFeatherPointsAtTime_DeCasteljau(bool useGuiCurves,
@@ -2868,6 +3351,10 @@ Bezier::evaluateFeatherPointsAtTime_DeCasteljau_internal(bool useGuiPoints,
 {
     assert((points && !pointsSingleList) || (!points && pointsSingleList));
     assert( useFeatherPoints() );
+    // the transform, which an expression may give, is read before the shape is locked (CP.22: Python takes the GIL,
+    // and a script that holds it may call the shape)
+    Transform::Matrix3x3 transform;
+    getTransformAtTime(time, &transform);
     QMutexLocker l(&itemMutex);
 
 
@@ -2884,8 +3371,6 @@ Bezier::evaluateFeatherPointsAtTime_DeCasteljau_internal(bool useGuiPoints,
         ++nextCp;
     }
 
-    Transform::Matrix3x3 transform;
-    getTransformAtTime(time, &transform);
     int zSign = 0;
     if ( !controlPointsHaveFiniteImage(useGuiPoints, _imp->featherPoints, time, ViewIdx(0), transform, &zSign) ) {
         // the feather crosses the line at infinity: no points
@@ -3051,11 +3536,21 @@ Bezier::getBoundingBox(double time) const
         RectD subBbox; // a very empty bbox
         subBbox.setupInfinity();
 
+        // the parameters, which an expression may give, are read before the shape is locked (CP.22: Python takes the
+        // GIL, and a script that holds it may call the shape)
         Transform::Matrix3x3 transform;
         getTransformAtTime(t, &transform);
+        // only those that this shape uses: the feather of a closed shape (a negative distance is an inward feather,
+        // #2397), the width of the ribbon of an open one, or its brush size if it is painted with the brush, as in
+        // Natron 2.5
+        const bool isOpen = isOpenBezier();
+        const bool isRibbon = isOpen && (getFeatherFallOffCurve(t) != eRotoFeatherFallOffCurveNatron25);
+        const bool useFeather = useFeatherPoints() && !isOpen;
+        const double featherDistance = useFeather ? std::abs( getFeatherDistance(t) ) : 0.;
+        const double ribbonWidth = isRibbon ? getOpenSplineWidthKnob()->getValueAtTime(t) : 0.;
+        const double halfBrushSize = (isOpen && !isRibbon) ? getBrushSizeKnob()->getValueAtTime(t) / 2. + 1 : 0.;
 
         QMutexLocker l(&itemMutex);
-        const bool useFeather = useFeatherPoints() && !_imp->isOpenBezier;
         int zSign = 0;
         if ( !controlPointsHaveFiniteImage(false, _imp->points, t, ViewIdx(0), transform, &zSign) ||
              ( useFeather && !controlPointsHaveFiniteImage(false, _imp->featherPoints, t, ViewIdx(0), transform, &zSign) ) ) {
@@ -3070,15 +3565,29 @@ Bezier::getBoundingBox(double time) const
             bezierSegmentListBboxUpdate(false, _imp->featherPoints, _imp->finished, _imp->isOpenBezier, t, ViewIdx(0), 0, transform, &subBbox);
             // EDIT: Partial fix, just pad the BBOX by the feather distance. This might not be accurate but gives at least something
             // enclosing the real bbox and close enough
-            // (a negative distance is an inward feather, #2397)
-            double featherDistance = std::abs( getFeatherDistance(t) );
             subBbox.x1 -= featherDistance;
             subBbox.x2 += featherDistance;
             subBbox.y1 -= featherDistance;
             subBbox.y2 += featherDistance;
-        } else if (_imp->isOpenBezier) {
-            double brushSize = getBrushSizeKnob()->getValueAtTime(t);
-            double halfBrushSize = brushSize / 2. + 1;
+        } else if (isRibbon) {
+            // the ribbon (RotoContextPrivate::renderOpenSplineCoverage()): its widest point, its widest feather, and a
+            // pixel of antialiasing. A curve whose points are all at the same place draws nothing (no piece of
+            // ribbon): no bounding box.
+            if ( (subBbox.x1 >= subBbox.x2) && (subBbox.y1 >= subBbox.y2) ) {
+                continue;
+            }
+            double widthMultiplier = 0., feather = 0.;
+            for (BezierCPs::const_iterator it = _imp->points.begin(); it != _imp->points.end(); ++it) {
+                widthMultiplier = std::max( widthMultiplier, (*it)->getOpenSplineWidth() );
+                feather = std::max( feather, (*it)->getOpenSplineFeather() );
+            }
+            const double pad = ribbonWidth * widthMultiplier + feather + 1.5;
+            subBbox.x1 -= pad;
+            subBbox.x2 += pad;
+            subBbox.y1 -= pad;
+            subBbox.y2 += pad;
+        } else if (isOpen) {
+            // painted with the brush, as in Natron 2.5
             subBbox.x1 -= halfBrushSize;
             subBbox.x2 += halfBrushSize;
             subBbox.y1 -= halfBrushSize;
@@ -3146,10 +3655,15 @@ Bezier::isNearbyControlPoint(double x,
     ///only called on the main-thread
     assert( QThread::currentThread() == qApp->thread() );
     double time = getContext()->getTimelineCurrentTime();
+    BezierCPPtr cp, fp;
+    // a shape that crosses the line at infinity of its perspective transform draws nothing, and has nothing to hit
+    // (#1943)
+    if ( !hasFiniteImageAtTime(true, time) ) {
+        return std::make_pair(cp, fp);
+    }
     Transform::Matrix3x3 transform;
     getTransformAtTime(time, &transform);
     QMutexLocker l(&itemMutex);
-    BezierCPPtr cp, fp;
 
     switch (pref) {
     case eControlPointSelectionPrefFeatherFirst: {
@@ -3379,10 +3893,15 @@ Bezier::leftDerivativeAtPoint(bool useGuiCurves,
     p1equalsP2 = p1.x == p2.x && p1.y == p2.y;
     p2equalsP3 = p2.x == p3.x && p2.y == p3.y;
 
-    p0 = Transform::matApply(transform, p0);
-    p1 = Transform::matApply(transform, p1);
-    p2 = Transform::matApply(transform, p2);
-    p3 = Transform::matApply(transform, p3);
+    // the derivative of the segment as bezierSegmentEval() evaluates it, from the Euclidean images of its control
+    // points (#1943); none if one has no image
+    if ( !Transform::mapPoint(transform, &p0) || !Transform::mapPoint(transform, &p1) ||
+         !Transform::mapPoint(transform, &p2) || !Transform::mapPoint(transform, &p3) ) {
+        *dx = 0.;
+        *dy = 0.;
+
+        return;
+    }
 
     int degree = 3;
     if (p0equalsP1) {
@@ -3434,10 +3953,15 @@ Bezier::rightDerivativeAtPoint(bool useGuiCurves,
     p1equalsP2 = p1.x == p2.x && p1.y == p2.y;
     p2equalsP3 = p2.x == p3.x && p2.y == p3.y;
 
-    p0 = Transform::matApply(transform, p0);
-    p1 = Transform::matApply(transform, p1);
-    p2 = Transform::matApply(transform, p2);
-    p3 = Transform::matApply(transform, p3);
+    // the derivative of the segment as bezierSegmentEval() evaluates it, from the Euclidean images of its control
+    // points (#1943); none if one has no image
+    if ( !Transform::mapPoint(transform, &p0) || !Transform::mapPoint(transform, &p1) ||
+         !Transform::mapPoint(transform, &p2) || !Transform::mapPoint(transform, &p3) ) {
+        *dx = 0.;
+        *dy = 0.;
+
+        return;
+    }
 
     int degree = 3;
     if (p0equalsP1) {

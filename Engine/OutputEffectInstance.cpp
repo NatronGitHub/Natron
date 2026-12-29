@@ -166,7 +166,8 @@ OutputEffectInstance::renderFullSequence(bool isBlocking,
                                          BlockingBackgroundRender* renderController,
                                          int first,
                                          int last,
-                                         int frameStep)
+                                         int frameStep,
+                                         unsigned int mipMapLevel)
 {
     int viewsCount = getApp()->getProject()->getProjectViewsCount();
     const ViewIdx mainView(0);
@@ -317,6 +318,7 @@ OutputEffectInstance::renderFullSequence(bool isBlocking,
         args.useStats = enableRenderStats;
         args.blocking = isBlocking;
         args.viewsToRender = viewsToRender;
+        args.mipMapLevel = mipMapLevel;
         _renderSequenceRequests.push_back(args);
         if ( (_renderSequenceRequests.size() > 1) || _nextRenderWaitsForHeldValues ) {
             // The node is already rendering a sequence, or its last one has not ended: queue it,
@@ -339,7 +341,8 @@ OutputEffectInstance::launchRenderSequence(const RenderSequenceArgs& args)
                                    args.lastFrame,
                                    args.frameStep,
                                    args.viewsToRender,
-                                   eRenderDirectionForward) ) {
+                                   eRenderDirectionForward,
+                                   args.mipMapLevel) ) {
         return;
     }
     // The render engine refused the render: a quit is under way, or its node is going away (a quit without restarts).

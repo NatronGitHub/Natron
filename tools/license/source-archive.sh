@@ -41,6 +41,10 @@
 #       Natron-<commit>-sources-<platform>.tar.xz  each package's SOURCES.txt, its manifest and,
 #                                           on macOS, the Portfile and files/ of every bundled port
 #       SOURCES-MANIFEST-<platform>.txt     the manifest, with the sha256 of every file above
+#   (<platform>: linux-<arch>, macos-<arch>, windows-<arch> for the packages, with collect's
+#   optional -<label> after <arch> for a second bundle of one architecture; an SDK's,
+#   <platform>-sdk-<arch>, and linux-qt6-sdk-<arch> or macos-qt6-sdk-<arch> for the qt6 SDKs,
+#   so that the two SDKs of one commit don't share a name)
 #   Third_Party/Sources/<repo>-<commit>/    the same, for the bundles that a plug-in repository
 #                                           (openfx-io, ...) publishes itself (collect -i)
 # The upstream files are shared by all the commits; a file name is never given another content.
@@ -49,11 +53,16 @@
 # first weekly after this copy began: not the SDK archives, whose source is on SourceForge only)
 # are also on GitHub, as release assets of NatronGitHub/Natron, which CI uploads with the
 # packages (publish; SourceForge is the second copy, which the maintainer uploads). A plug-in
-# repository's bundles (collect -i) have the same copy on the releases of that repository
-# (publish -R, or GITHUB_REPOSITORY in its CI), uploaded by its own jobs with its GITHUB_TOKEN:
-# the folder <repo>-<commit> on its natron-sources, the upstream files on its
-# natron-sources-upstream-<N>; never on another repository's (the folder's <repo> is the
-# repository's name):
+# repository's bundles (collect -i) have their folder <repo>-<commit> on the release
+# natron-sources of that repository (publish -R, or GITHUB_REPOSITORY in its CI), uploaded by its
+# own jobs with its GITHUB_TOKEN, never on another repository's (the folder's <repo> is the
+# repository's name), and no upstream file: those are on Natron's mirrors, which have the upstream
+# files of Natron's SDK and of G'MIC, CImg and pocketfft (plugin_upstream, which Natron's packages
+# list), or, for a Linux distribution's source packages and the zlib and libpng archives, at their
+# URLs (its SOURCES.txt says so). The
+# natron-sources-upstream-<N> releases that a plug-in
+# repository has from before (openfx-misc's natron-sources-upstream-1) are never touched by this
+# script: their deletion is the maintainer's, once no published bundle points to them:
 #   the files of Natron-<commit>/ on the release natron-sources (pruned with the weekly packages),
 #       or, for the packages of a release tag vX.Y.Z..., on the release sources-vX.Y.Z...
 #       (GH_SOURCES_OF_TAG, a pre-release that the maintainer creates when tagging, never pruned;
@@ -70,8 +79,8 @@
 # which upload deletes and sends again.
 #
 # Commands:
-#   source-archive.sh collect [-S [-P PREV_SOURCES]] [-N] -p linux|macos|windows -a ARCH -n NATRON_SRC
-#                             [-c COMMIT] [-i ID] [-K SDK_SOURCES] -o DIR -s SOURCES_TXT
+#   source-archive.sh collect [-S] [-P PREV_SOURCES] [-N] -p linux|macos|windows -a ARCH[-LABEL]
+#                             -n NATRON_SRC [-c COMMIT] [-i ID] [-K SDK_SOURCES] -o DIR -s SOURCES_TXT
 #                             [-g GITDIR]... [-f FILES]... [-l PORT_OR_PACKAGE]...
 #                             [-M OSMESA_DIR[:LLVM_DIR]] [-x ERE]... [BUNDLED_DIR]...
 #       Run by the package builds (build-*-installer.sh), CI and local: writes DIR/
@@ -83,6 +92,10 @@
 #       Portfiles use). -g: a git checkout bundled too (the plug-ins), recorded at its commit.
 #       -c: the commit of NATRON_SRC, when it is not a git checkout (the copy of tools/ in the
 #       tart VM, natron-sdk.sh).
+#       -a: the architecture (Linux: x86_64 or aarch64), with an optional -LABEL (letters, digits,
+#       ".", "_" and "-") for a second bundle of the same commit and architecture: the
+#       manifest's platform is <platform>-ARCH-LABEL (linux-x86_64-ubuntu24), which stage needs
+#       (one DIR per platform); the SDK and its sources are ARCH's.
 #       -i: a plug-in repository's own bundle (openfx-io, ...): ID is <repo>-<commit> of the
 #       plug-in checkout, the folder of its sources, and Natron's tree (NATRON_SRC, whose scripts
 #       list the SDK's sources and build its libraries) is recorded as a git source at its commit;
@@ -92,6 +105,14 @@
 #       architecture: its list replaces the one at NATRON_SRC's commit, which could be another
 #       SDK's, and Natron's tree is also recorded at the SDK's commit. With -i, Linux needs -K or
 #       -N (macOS and Windows map the bundled libraries to the ports and packages of the SDK).
+#       With -i, SOURCES.txt points to Natron's mirrors for the upstream files, which a plug-in
+#       repository doesn't copy, and each -f file must be, by its path and sha256, one of
+#       plugin_upstream, of NATRON_SRC's osmesa.sh pins, or of the Linux SDK's sources at
+#       NATRON_SRC, of SDK_FLAVOUR's flavour (default qt5; if NATRON_SRC has
+#       tools/jenkins/sdk-common.sh and tools/jenkins/include/scripts/), or have only URLs of
+#       plugin_urls (a Linux distribution's, zlib's, libpng's; no "." or ".." segment): else
+#       collect fails. Add it to plugin_upstream, whose files every Natron
+#       package lists, so that Natron's mirrors have them. No network.
 #       -f: more upstream sources (a tarball that a plug-in build downloads, such as G'MIC's),
 #       "<name><TAB><sha256><TAB><urls>[<TAB><size>]" lines (extra_files).
 #       -l (macOS and Windows, without -S or -N): a port or package that a bundled binary links
@@ -126,29 +147,44 @@
 #       is not detected (today they are all under permissive licences).
 #       -S: the sources of an SDK archive instead (platform <platform>-sdk): Linux, the same; macOS,
 #       every active port (run it where the SDK was provisioned); Windows, every package of
-#       tools/MINGW-packages (the package repository zip; runs anywhere).
-#       -P (macOS, with -S): the "collect -S" output (extracted) of the SDK that this one was
-#       updated from. An update keeps some ports (the build tools) at their installed version,
-#       whose Portfile the ports tree no longer has: such a port's Portfile, files/, PortGroups
-#       and distfiles are taken from PREV_SOURCES when it lists the same version and variants
-#       (else collect fails, as without -P).
+#       tools/MINGW-packages (the package repository zip; runs anywhere). SDK_FLAVOUR (qt5, the
+#       default, or qt6) names the Linux and macOS SDK: qt6's platform is <platform>-qt6-sdk
+#       (Windows has one package repository for both). -K accepts either flavour's SDK.
+#       -P (macOS, no -N): the "collect -S" output (extracted) of an SDK whose ports are installed.
+#       With -S, the SDK that this one was updated from; without -S (a package or a plug-in
+#       bundle), the SDK it is built with (its <id>.sources.tar.xz on the macos-sdk release, or
+#       the sdk-sources of its artifact), whose platform must be macos-sdk-ARCH or
+#       macos-qt6-sdk-ARCH, and which the manifest names in an "sdk" line. An SDK update keeps
+#       some ports (the build tools) at their installed version, whose Portfile the ports tree
+#       may no longer have, and a package maps a bundled file to every port that has a file of
+#       its name (sdk_usage_macos.py --owners): such a port's Portfile, files/, PortGroups and
+#       distfiles are taken from PREV_SOURCES when it lists the same version and variants (else
+#       collect fails, as without -P). A port at its ports tree's version is taken from the tree,
+#       as without -P.
 #   source-archive.sh stage -n GIT -o STAGEDIR [-u SF_USER] [-L LISTING] DIR...
 #       Run by the maintainer, after a release, a weekly or an SDK is published, on the DIRs of
-#       the published packages (their docs/sources, or Contents/Resources/sources on macOS),
-#       all of one commit. It downloads every upstream file that the mirror doesn't have yet
-#       (from its own URLs, else the mirror), checks its sha256, archives the git sources and
-#       the commit with its submodules (GIT: a clone of Natron, or of the plug-in repository of
-#       an -i ID, that has the commit), checks that every
-#       file is below SourceForge's 10 GB limit, and prints the rsync commands that upload
-#       STAGEDIR (with rsync 3, not openrsync: see upload_rsync). It uploads nothing. LISTING: the
-#       mirror's listing, "<size> <path>" lines (else read, read-only, with sftp as SF_USER:
-#       mirror_listing). A file of the mirror is the
-#       file of its name, unless the manifest gives its size (MacPorts) and the mirror's copy has
-#       another: a distfile replaced upstream under the same name (a "stealth update"), whose
-#       new content goes to <dir>/sha256-<sha256>/<name> (resolve_dest).
+#       the published packages (their docs/sources, or Contents/Resources/sources on macOS), all
+#       of one commit, one DIR per platform (it refuses two DIRs of the same platform, which would
+#       write the same files: collect each bundle with its own -a ARCH-LABEL). It downloads every
+#       upstream file that the mirror doesn't have yet (from its own URLs, else the mirror),
+#       checks its sha256 (a URL that serves other bytes than the pinned file is skipped for the
+#       next one, e.g. an archive that its server builds on the fly), archives the git sources and
+#       the commit with its submodules (GIT: a clone of Natron, or of the plug-in repository of an
+#       -i ID, that has the commit), checks that every file is below SourceForge's 10 GB limit, and
+#       prints the rsync commands that upload STAGEDIR (with rsync 3, not openrsync: see
+#       upload_rsync). It uploads nothing.
+#       LISTING: the mirror's listing, "<size> <path>" lines (else read, read-only, with sftp as
+#       SF_USER: mirror_listing). A file of the mirror is the file of its name, unless the
+#       manifest gives its size (MacPorts) and the mirror's copy has another: a distfile replaced
+#       upstream under the same name (a "stealth update"), whose new content goes to
+#       <dir>/sha256-<sha256>/<name> (resolve_dest).
+#       A plug-in repository's bundles (an -i ID) stage their folder <repo>-<commit>/ only, on
+#       SourceForge as on GitHub: no upstream file or git archive.
 #   source-archive.sh check [-u SF_USER] [-L LISTING] DIR...
 #       After the upload: fails if a file of the manifests is not on the mirror (or has another
-#       size than the manifest gives).
+#       size than the manifest gives). For a plug-in repository's bundle (an -i ID): its folder,
+#       and the upstream files that Natron's mirrors keep for it (mirrored_files: not its git
+#       sources, nor the files of plugin_urls, which are at their URLs).
 #   source-archive.sh staged DIR...
 #       Read-only, over HTTPS, without an account (linux_sdk.yml's plan job, before it builds an SDK
 #       image, on the "collect -S" output of the commit): fails unless the mirror has, for each
@@ -156,7 +192,10 @@
 #       source of DIR's manifest (a file by its sha256, or by its name if DIR doesn't pin it; a
 #       git source by its name and commit). The folder <id>/ is uploaded after the upstream files
 #       (stage's rsync commands), so it says that the whole source was uploaded; check, after the
-#       upload, checks every file.
+#       upload, checks every file. For a plug-in repository's bundle (an -i ID; its sources job,
+#       right after collect): fails unless SourceForge has each upstream file that Natron's
+#       mirrors keep for it (as check; a HEAD request each), and says whether its folder is
+#       there yet, which doesn't fail (the plug-in repository's publish and stage upload it).
 #   source-archive.sh prune [-u SF_USER] [-L LISTING] PUBLISHED_COMMIT...
 #       Prints the sftp commands that delete the Natron-<commit> and <repo>-<commit> folders whose
 #       commit has no package left on GitHub (PUBLISHED_COMMIT: the commits, or their 7-character
@@ -167,11 +206,12 @@
 #       upstream file: they are shared by the commits and the SDK, and their clean-up is the
 #       approved list of sdk-source-mirror.rst, which must keep every file that a kept
 #       manifest lists.
-#   source-archive.sh stage -G [-R REPO] [-t TAG] -n GIT -o STAGEDIR DIR...
+#   source-archive.sh stage -G [-q] [-R REPO] [-t TAG] -n GIT -o STAGEDIR DIR...
 #       The same, for the copy on GitHub (gh, read-only): what the GitHub releases lack
 #       (TAG: the release tag vX.Y.Z... of the packages, whose folder goes to the release
 #       sources-vX.Y.Z...; natron-sources without -t). The sha256 of an unpinned file that
-#       GitHub has is its asset's digest.
+#       GitHub has is its asset's digest. -q: no "Upload it with" line, for a caller that
+#       uploads the tree itself (publish).
 #   source-archive.sh upload [-R REPO] [-t TAG] TREE
 #       Upload every file of TREE (a Third_Party/Sources tree of stage) that the GitHub releases
 #       don't have yet, never replacing an asset: a package's folder to natron-sources, or to
@@ -188,23 +228,39 @@
 #   source-archive.sh publish [-R REPO] [-t TAG] -n GIT DIR...
 #       stage -G, upload and check -G: run by CI, on the DIRs of the packages that it is about
 #       to publish (all of one commit), GIT a URL of Natron's repository, or of the plug-in
-#       repository whose bundles they are (collect -i), REPO.
+#       repository whose bundles they are (collect -i), REPO. For a plug-in repository, only the
+#       folder <repo>-<commit> goes to its natron-sources, no upstream file.
 #   source-archive.sh check -G [-R REPO] [-t TAG] DIR...
 #       check, on GitHub: every file of the manifests, the git archives and the folder's files
 #       included, is a complete asset; its size and sha256 are those that the manifest gives,
 #       if it gives them (a pinned file of another content than GitHub's of that name goes to
-#       its sha256-<sha256>/ path, as on SourceForge).
+#       its sha256-<sha256>/ path, as on SourceForge). A plug-in repository's bundle: its folder
+#       on REPO's releases, the upstream files on the natron-sources-upstream-<N> of
+#       NatronGitHub/Natron (read-only), or else on SourceForge (a warning names each one: a
+#       HEAD request, as staged); a file on neither mirror fails.
 #   source-archive.sh prune -G [-R REPO] [-d DAYS] PUBLISHED_COMMIT...
-#       Delete, on GitHub, the assets of the package folders of natron-sources uploaded more
-#       than DAYS (30) days ago whose commit is not published. Never an upstream file, nor the
-#       folders of a release tag (-t TAG fails). A plug-in repository's job runs it on its own
-#       releases, with the commits that published prints.
+#       Delete, on GitHub, the package folders of natron-sources whose newest asset was
+#       uploaded more than DAYS (30) days ago and whose commit is not published. Never an
+#       upstream file, nor the folders of a release tag (-t TAG fails). A plug-in repository's
+#       job runs it on its own releases, with the commits that published prints (and neither
+#       touches the natron-sources-upstream-<N> releases that it has from before, as
+#       openfx-misc: they are deleted by hand, on the maintainer's approval). Every job runs
+#       it only after a successful publication (its last step, under set -e, or a job of its
+#       own with if: ${{ !cancelled() && needs.<publish>.result == 'success' }}), with -d 30
+#       and the published commits plus its own commit (openfx-misc, for its per-push folders:
+#       -d 0 with explicit keep lists, the published commits, the uploads of the last 2 days,
+#       and the weekly and release folders of the last 30 days). A published list that can't
+#       be read or is empty fails the job (::error::) and nothing is pruned; a failed prune
+#       fails it too ("The plug-in repositories' bundles" in
+#       Documentation/source/maintainers/sdk-source-mirror.rst).
 #   source-archive.sh published [-R REPO]
 #       Read-only (gh): prints the commits of the bundles that a plug-in repository publishes,
 #       one per line: the commit in each <build>.SOURCES.txt of its releases, in the name of each
 #       dated asset (<YYYYMMDD>-<sha>), and that of each published release's tag (not the
-#       releases of the sources); warns about an archive that no <build>.SOURCES.txt covers.
-#       Fails on any error (never a short list for prune).
+#       releases of the sources). Fails on any error (never a short list for prune). Run it in
+#       its own command, never in a process substitution, whose status is lost. `published`
+#       warns about release assets that have no SOURCES.txt (bundles made before their source
+#       was collected); those warnings are expected.
 #   -R REPO (OWNER/NAME): the repository whose releases hold the copy on GitHub; else GH_REPO,
 #       else GITHUB_REPOSITORY (CI), else gh's default (the checkout's).
 #   source-archive.sh sources-release TAG
@@ -231,6 +287,8 @@ SF_FILES=https://sourceforge.net/projects/natron/files/Third_Party/Sources
 MAX_SIZE=${SOURCE_ARCHIVE_MAX_SIZE:-10000000000}
 # the prefixes of MacPorts and MSYS2 (tests: a made-up tree)
 MACPORTS_PREFIX=${SOURCE_ARCHIVE_MACPORTS_PREFIX:-/opt/local}
+# the owners of a macOS package's files (collect -p macos; a sparse checkout needs it too)
+SDK_USAGE_MACOS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../utils/sdk_usage_macos.py
 PACMAN_DB=${SOURCE_ARCHIVE_PACMAN_DB:-/var/lib/pacman/local}
 MSYS2_SOURCES=https://repo.msys2.org/mingw/sources
 # the packager of MSYS2's packages (%PACKAGER% in pacman's database): its CI, "CI
@@ -330,11 +388,12 @@ unmapped() {
         done
 }
 
-# map_owned INDEX BUNDLED OWNERS_FUNCTION: "owner<TAB>bundled" of every bundled file of BUNDLED
-# (one per line) and every file of INDEX (index_prefix) of the same basename, the owner ("-":
-# none, or no such file in INDEX) given by OWNERS_FUNCTION, which reads paths (one per line) and
-# prints "path<TAB>owner" for those that have one (port_owners, pacman_owners). One join and one
-# owner query for the whole package (one per bundled file would take minutes)
+# map_owned INDEX BUNDLED OWNERS_FUNCTION (Windows): "owner<TAB>bundled" of every bundled file of
+# BUNDLED (one per line) and every file of INDEX ("basename<TAB>path") of the same basename, the
+# owner ("-": none, or no such file in INDEX) given by OWNERS_FUNCTION, which reads paths (one per
+# line) and prints "path<TAB>owner" for those that have one (pacman_owners). One join and one
+# owner query for the whole package (one per bundled file would take minutes). macOS gets the same
+# lines from the MacPorts registry (sdk_usage_macos.py --owners).
 map_owned() {
     local work
     work=$(mktemp -d)
@@ -354,22 +413,9 @@ bundled_binaries() {
         ! -name '*.py' ! -name '*.sh' ! -name '*.txt' 2> /dev/null | sort -u
 }
 
-# index_prefix PREFIX: "basename<TAB>path" of every file under PREFIX's library and program
-# directories, sorted
-index_prefix() {
-    local d
-    for d in "$1/lib" "$1/libexec" "$1/bin" "$1/Library/Frameworks" "$1/share"; do
-        if [ -d "$d" ]; then find "$d" \( -type f -o -type l \) 2> /dev/null; fi
-    done | awk -F/ '{ print $NF "\t" $0 }' | sort -u
-}
-
-# port_owners, pacman_owners: "path<TAB>owner" of the paths of stdin (one per line) that a port
-# or a package owns, in batches ("<path> is provided by: <port>", "<path> is owned by <package>
-# <version>"; a path without an owner gets another line, or an error, which the awk skips)
-port_owners() {
-    tr '\n' '\0' | xargs -0 port provides 2> /dev/null |
-        awk '{ i = index($0, " is provided by: ") } i { print substr($0, 1, i - 1) "\t" substr($0, i + 17) }' || true
-}
+# pacman_owners: "path<TAB>owner" of the paths of stdin (one per line) that a package owns, in
+# batches ("<path> is owned by <package> <version>"; a path without an owner gets an error, which
+# the awk skips). (macOS: sdk_usage_macos.py --owners, which reads the MacPorts registry.)
 pacman_owners() {
     tr '\n' '\0' | xargs -0 pacman -Qo 2> /dev/null |
         awk '{ i = index($0, " is owned by ") } i { split(substr($0, i + 13), a, " "); print substr($0, 1, i - 1) "\t" a[1] }' || true
@@ -445,11 +491,12 @@ EOF
         src="$name at this commit, with its submodules and build scripts"
         # (-N: Natron built none of its libraries)
         if [ "$NOSDK" = 1 ]; then
-            scripts="; the scripts of Natron that it was bundled with
-are the git/Natron-<commit>.tar.xz that it lists"
+            scripts=".
+The scripts of Natron that it was bundled with are the git source Natron"
         else
-            scripts="; the scripts of Natron that built its libraries and
-bundled them are the git/Natron-<commit>.tar.xz that it lists"
+            scripts=".
+The scripts of Natron that built its libraries and bundled them are the git
+source Natron"
         fi
         cat > "$1" <<EOF
 $name ${version:-(development build)}, commit ${id##*-}, $platform bundle:
@@ -458,7 +505,8 @@ where to get the source code
 This bundle contains OFX plug-ins, and code and libraries under the GNU GPL,
 the GNU LGPL, the MPL 2.0, the CeCILL and other licences (see the licences in
 the bundle). The complete corresponding source code of everything in this
-bundle is available, at no charge, from GitHub and from SourceForge (GPL-3.0
+bundle is available, at no charge, from GitHub and from SourceForge, and a
+few upstream archives from their projects or distributions (GPL-3.0
 section 6(d); the bundle is conveyed under GPL-3.0, which all its GPL-2.0 and
 LGPL code allows):
 EOF
@@ -488,22 +536,28 @@ EOF
             "$id-SOURCES-MANIFEST-$platform.txt"
         cat >> "$1" <<EOF
 
-The upstream source archives that it lists are on the releases
-$GH_UPSTREAM-1, -2, ... of
-https://github.com/NatronGitHub/$repo/releases, each one named after its
-path, with every character other than A-Z a-z 0-9 . _ - written +XX, its
-hexadecimal code ("/" is +2F: the path MacPorts/zlib/zlib-1.3.1.tar.xz is the
-asset MacPorts+2Fzlib+2Fzlib-1.3.1.tar.xz). The manifest above gives the path
-of each one$scripts.
-
-The same files are on SourceForge: the three files above in
+The same three files are on SourceForge, in
 
   $SF_FILES/$id/
 
-(the last one named SOURCES-MANIFEST-$platform.txt there), and the
-upstream source archives, under the same paths, in
+(the last one named SOURCES-MANIFEST-$platform.txt there).
+
+The other sources that the manifest lists, with their sha256, are not copied
+there. A source package of a Linux distribution (Ubuntu, Debian), and an
+archive of zlib or libpng, are at the URLs that the manifest gives, and a git
+source is in its repository, at the commit given, with its submodules. Every
+other upstream archive is on Natron's mirrors, under the path that the
+manifest gives, in
 
   $SF_FILES/
+
+and on the releases $GH_UPSTREAM-1, -2, ... of
+
+  $GH_FILES
+
+named after its path, with every character other than A-Z a-z 0-9 . _ -
+written +XX, its hexadecimal code ("/" is +2F: MacPorts/zlib/zlib-1.3.1.tar.xz
+is the asset MacPorts+2Fzlib+2Fzlib-1.3.1.tar.xz)$scripts.
 EOF
     else
         folder_files "$1" "$SF_FILES/$id/" "$id" "$platform" "$what" "$libs" "$src" "SOURCES-MANIFEST-$platform.txt"
@@ -542,15 +596,17 @@ distributed. Questions: https://github.com/NatronGitHub/$repo/issues
 EOF
 }
 
-collect_linux() { # collect_linux NATRON_SRC MANIFEST
+collect_linux() { # collect_linux NATRON_SRC MANIFEST ARCH
     local work path
     work=$(mktemp -d)
     mkdir -p "$work/src"
+    # ARCH: the SDK scripts choose some sources by it (pkg/librsvg.sh's cargo-c binary), and
+    # sdk-common.sh otherwise takes it from this host's uname -m: list those of -a's architecture.
     # build-Linux-sdk.sh unsets LD_LIBRARY_PATH and then runs the python3 of PATH. In the SDK
     # image, PATH starts with the SDK (/opt/Natron-sdk/bin), whose python3 needs LD_LIBRARY_PATH:
     # list the sources with the PATH of an SDK build, without the SDK's directories
     path=$(tr ':' '\n' <<< "$PATH" | grep -v '^/opt/Natron-' | paste -sd: -)
-    (cd "$1/tools/jenkins" && env PATH="$path" DOWNLOAD=1 SOURCES_LIST="$work/list.txt" WORKSPACE="$work" \
+    (cd "$1/tools/jenkins" && env PATH="$path" ARCH="$3" DOWNLOAD=1 SOURCES_LIST="$work/list.txt" WORKSPACE="$work" \
          bash include/scripts/build-Linux-sdk.sh > "$work/log.txt" 2>&1) ||
         { cat "$work/log.txt" >&2; rm -rf "$work"; die "build-Linux-sdk.sh SOURCES_LIST failed"; }
     [ -s "$work/list.txt" ] || { rm -rf "$work"; die "build-Linux-sdk.sh listed no source"; }
@@ -559,13 +615,14 @@ collect_linux() { # collect_linux NATRON_SRC MANIFEST
 }
 
 # macports_default_tree: the directory of the [default] ports tree of sources.conf, whose
-# _resources has the PortGroups (rsync://H/P/ports.tar.gz: var/macports/sources/H/P/ports)
+# _resources has the PortGroups (rsync://H/P/ports.tar.gz, or the https:// tarball of
+# provision.sh's ports_https_source: var/macports/sources/H/P/ports)
 macports_default_tree() {
     local url
     url=$(awk '!/^#/ && /\[default\]/ { print $1; exit }' "$MACPORTS_PREFIX/etc/macports/sources.conf" 2> /dev/null || true)
     case "$url" in
         file://*) echo "${url#file://}" ;;
-        rsync://*) url=${url#rsync://}; url=${url%.gz}; echo "$MACPORTS_PREFIX/var/macports/sources/${url%.tar}" ;;
+        rsync://*|https://*|http://*) url=${url#*://}; url=${url%.gz}; echo "$MACPORTS_PREFIX/var/macports/sources/${url%.tar}" ;;
     esac
 }
 
@@ -645,9 +702,11 @@ collect_macos() { # collect_macos OUTDIR MANIFEST DIR...
         # the SDK archive: every active port
         port -q installed active | awk '{ print $1 }' | sort -u > "$work/ports"
     else
-        index_prefix "$MACPORTS_PREFIX" > "$work/index"
         bundled_binaries "$@" > "$work/bundled"
-        map_owned "$work/index" "$work/bundled" port_owners > "$work/owned"
+        # the ports with a file of the name of a bundled one, from the SDK's registry (the same
+        # code as the DMG's SDK usage report)
+        /usr/bin/python3 -I "$SDK_USAGE_MACOS" --prefix "$MACPORTS_PREFIX" --owners "$work/bundled" \
+            --output "$work/owned" || die "sdk_usage_macos.py --owners failed"
         unmapped "$work/owned" >> "$manifest"
         awk -F'\t' '$1 != "-" { print $1 }' "$work/owned" > "$work/ports.all"
         # (and the ports linked statically, -l)
@@ -846,15 +905,25 @@ osmesa_pinned_sources() {
     [ -f "$pins" ] || die "no $pins (the OSMesa pins)"
     (
         set +u
-        # (the OSMESA_* assignments of osmesa.sh, Natron's own file)
-        eval "$(grep -E '^OSMESA_[A-Z0-9_]+=' "$pins")"
+        eval "$(osmesa_pins "$pins")"
         [ "$2" = "$OSMESA_VERSION" ] || die "$5 has Mesa ${2:-(unknown)}, osmesa.sh pins $OSMESA_VERSION"
         [ "$3" = "$OSMESA_LLVM_VERSION" ] || die "$5 has LLVM ${3:-(unknown)}, osmesa.sh pins $OSMESA_LLVM_VERSION"
-        tab file "$OSMESA_TAR" "$OSMESA_SHA256" "$OSMESA_SITE/$OSMESA_TAR"
-        tab file "$OSMESA_GLU_TAR" "$OSMESA_GLU_SHA256" "$OSMESA_GLU_SITE/$OSMESA_GLU_TAR"
-        tab file "$OSMESA_LLVM_TAR" "$OSMESA_LLVM_SHA256" "$OSMESA_LLVM_SITE/$OSMESA_LLVM_TAR"
+        osmesa_pin_files
         tab git osmesa-install "$OSMESA_INSTALL_GIT" "${4:-$OSMESA_INSTALL_COMMIT}"
     )
+}
+
+# osmesa_pins OSMESA_SH: the OSMESA_* assignments of osmesa.sh (Natron's own file), to eval
+osmesa_pins() {
+    grep -E '^OSMESA_[A-Z0-9_]+=' "$1" | tr -d '\r'
+}
+
+# osmesa_pin_files: the "file" lines of the Mesa, GLU and LLVM tarballs of the OSMESA_* pins (eval'd)
+# shellcheck disable=SC2154 # (osmesa.sh's)
+osmesa_pin_files() {
+    tab file "$OSMESA_TAR" "$OSMESA_SHA256" "$OSMESA_SITE/$OSMESA_TAR"
+    tab file "$OSMESA_GLU_TAR" "$OSMESA_GLU_SHA256" "$OSMESA_GLU_SITE/$OSMESA_GLU_TAR"
+    tab file "$OSMESA_LLVM_TAR" "$OSMESA_LLVM_SHA256" "$OSMESA_LLVM_SITE/$OSMESA_LLVM_TAR"
 }
 
 # osmesa_pkgbuild_var PKGBUILD VAR: VAR of Natron's osmesa PKGBUILD (_osmesa, _llvm, _commit), sourced
@@ -920,20 +989,113 @@ extra_files() {
     done
 }
 
-# sdk_sources DIR PLATFORM: the sources of the SDK whose "collect -S" output is DIR (its sources.tar.xz,
-# extracted), and its "sdk" line; PLATFORM: <platform>-sdk-<arch>, the bundle's
-sdk_sources() {
-    local m="$1/SOURCES-MANIFEST.txt" want="$2"
-    [ -f "$m" ] || die "collect -K: $1 has no SOURCES-MANIFEST.txt"
-    grep -q -x -F "$(tab platform "$want")" "$m" ||
-        die "collect -K: $m is not the $want SDK's (collect -S): $(awk -F'\t' '$1 == "platform" { print $2 }' "$m")"
+# plugin_upstream: the upstream files of G'MIC, CImg and pocketfft, which the plug-ins build from
+# and Natron's SDK doesn't have, as "file" lines: every Natron package lists them (they are part
+# of its source: it bundles those plug-ins), so that Natron's mirrors have them for the plug-in
+# repositories' bundles, which copy none (plugin_files). When a plug-in repository changes one of
+# these pins (openfx-gmic's GMICVER, openfx-misc's CImg/CImgVersion.mk, SupportExt's pocketfft),
+# add its new file here first; the old lines stay while a published bundle points to them.
+plugin_upstream() {
+    tab file gmic_4.1.1.tar.gz 75edac80b2ea682612fb59f746f27a699e63ea478a0ab4cc35548922508a53cc \
+        "https://github.com/GreycLab/gmic/releases/download/v.4.1.1/gmic_4.1.1.tar.gz https://gmic.eu/files/source/gmic_4.1.1.tar.gz" 20859822
+    tab file CImg/86d066da5377ce964e02b9edd589a1529266becb/CImg.h e260a53cb85ff2dfd811e26665b48c939b0e52f21f03ef03dd9e5c16f076a7c3 \
+        https://raw.githubusercontent.com/dtschump/CImg/86d066da5377ce964e02b9edd589a1529266becb/CImg.h 3626175
+    tab file CImg/86d066da5377ce964e02b9edd589a1529266becb/plugins/inpaint.h 9885094d2e8972dfe930af0afb90e8f14e6b7224455fe618a1881544b7663b13 \
+        https://raw.githubusercontent.com/dtschump/CImg/86d066da5377ce964e02b9edd589a1529266becb/plugins/inpaint.h 23600
+    tab file pocketfft/2b80f5e8f323e5c5f5aa8f4f579265d9c364728d/pocketfft_hdronly.h c24d4e4ad1bc3a4b58fe658b90f3675588d5cb73787fb728e439fa1135c1fe5d \
+        https://raw.githubusercontent.com/mreineck/pocketfft/2b80f5e8f323e5c5f5aa8f4f579265d9c364728d/pocketfft_hdronly.h 121516
+}
+
+# plugin_urls: the URLs (an ERE) whose files a plug-in bundle points to, not mirrored: the source
+# packages of Ubuntu and Debian, and the release archives of zlib and libpng (openfx-gmic's static
+# builds and vcpkg's ports); plugin_files also refuses a "." or ".." path segment
+plugin_urls() {
+    echo '^https?://(([a-z0-9-]+\.)*(ubuntu\.com|debian\.org|launchpad\.net|launchpadlibrarian\.net)/|github\.com/(madler/zlib|pnggroup/libpng)/|download\.sourceforge\.net/libpng/)'
+}
+
+# mirrored_files MANIFEST: the "file" lines of a plug-in bundle's MANIFEST (-: the standard input)
+# that Natron's mirrors have for it: all but those whose URLs are all of plugin_urls (a
+# distribution's source packages, zlib's and libpng's archives), which its SOURCES.txt points to
+# at their URLs
+mirrored_files() {
+    PLUGIN_URLS=$(plugin_urls) awk -F'\t' 'BEGIN { urls = ENVIRON["PLUGIN_URLS"] }
+        $1 != "file" { next }
+        {
+            k = split($4, u, " "); ok = k > 0
+            for (i = 1; i <= k; i++) if (u[i] !~ urls || u[i] ~ /\/\.\.?(\/|$)/) ok = 0
+            if (!ok) print
+        }' "$1"
+}
+
+# unlisted LIST: the "file" lines of the standard input whose path and sha256 are not in LIST
+unlisted() {
+    awk -F'\t' 'NR == FNR { if ($1 == "file") k[$2 "\t" $3] = 1; next } !(($2 "\t" $3) in k)' "$1" -
+}
+
+# plugin_files NATRON_SRC: fails unless each "file" line of the standard input (a plug-in bundle's
+# -f files) is on Natron's mirrors, by its path and sha256: one of plugin_upstream, of the OSMesa
+# tarballs that NATRON_SRC's osmesa.sh pins (if it has it), or of the Linux SDK's sources at
+# NATRON_SRC (if it has the SDK's scripts: the list of the Linux SDK that tools/sdk-pins.txt pins
+# there for SDK_FLAVOUR, default qt5, whose key hashes these scripts, and which every Linux
+# package lists); or has only URLs of plugin_urls. Local: no network
+plugin_files() {
+    local pins="$1/tools/jenkins/include/scripts/pkg/osmesa.sh" known rest a hint=""
+    known=$(mktemp)
+    rest=$(mktemp)
+    plugin_upstream > "$known"
+    if [ -f "$pins" ]; then (set +u; eval "$(osmesa_pins "$pins")"; osmesa_pin_files) >> "$known"; fi
+    mirrored_files - | unlisted "$known" > "$rest"
+    # (the Linux SDK's list, only if a file is in none of these: build-Linux-sdk.sh's SOURCES_LIST,
+    # which reads no other file, for both architectures, whose files Natron's mirrors both have; if
+    # it can't be read, the files are reported below, with the reason)
+    if [ -s "$rest" ]; then
+        if [ ! -f "$1/tools/jenkins/include/scripts/build-Linux-sdk.sh" ] || [ ! -f "$1/tools/jenkins/sdk-common.sh" ]; then
+            hint=" (the Linux SDK's list, whose files pass by their path and sha256, was not read: the Natron checkout has no tools/jenkins/sdk-common.sh or tools/jenkins/include/scripts/)"
+        elif (for a in x86_64 aarch64; do collect_linux "$1" "$known.sdk" "$a"; done); then
+            cat "$known.sdk" >> "$known"
+            unlisted "$known" < "$rest" > "$rest.2"
+            mv "$rest.2" "$rest"
+        else
+            hint=" (the Linux SDK's list, whose files pass by their path and sha256, was not read: its SOURCES_LIST failed, above)"
+        fi
+        rm -f "$known.sdk"
+    fi
+    awk -F'\t' '
+        NR == FNR { if ($1 == "file") sha[$2] = $3; next }
+        {
+            if ($2 in sha) print "not on Natron'"'"'s mirrors: " $2 " (sha256 " $3 ", Natron'"'"'s list has " sha[$2] ")" > "/dev/stderr"
+            else print "not on Natron'"'"'s mirrors: " $2 > "/dev/stderr"
+            bad = 1
+        }
+        END { exit bad }' "$known" "$rest" || {
+        rm -f "$known" "$rest"
+        die "a plug-in bundle copies no upstream file: add the files above to plugin_upstream in Natron's tools/license/source-archive.sh (\"The plug-in repositories' bundles\" in Documentation/source/maintainers/sdk-source-mirror.rst), then use that Natron commit$hint"
+    }
+    rm -f "$known" "$rest"
+}
+
+# sdk_line DIR PLATFORM ARCH OPTION: the "sdk" line of the SDK whose "collect -S" output is DIR
+# (its sources.tar.xz, extracted), given to collect with OPTION (-K, -P); PLATFORM and ARCH: the
+# bundle's, and the SDK's platform must be <PLATFORM>-sdk-<ARCH> or <PLATFORM>-qt6-sdk-<ARCH> (either
+# flavour)
+sdk_line() {
+    local m="$1/SOURCES-MANIFEST.txt" want="$2-sdk-$3" want6="$2-qt6-sdk-$3"
+    [ -f "$m" ] || die "collect $4: $1 has no SOURCES-MANIFEST.txt"
+    grep -q -x -F -e "$(tab platform "$want")" -e "$(tab platform "$want6")" "$m" ||
+        die "collect $4: $m is not the $want or $want6 SDK's (collect -S): $(awk -F'\t' '$1 == "platform" { print $2 }' "$m")"
     tab sdk "$(awk -F'\t' '$1 == "id" { print $2 }' "$m")" "$(awk -F'\t' '$1 == "platform" { print $2 }' "$m")"
-    awk -F'\t' '$1 ~ /^(file|git|port|portstree|package)$/' "$m"
+}
+
+# sdk_sources DIR PLATFORM ARCH: the "sdk" line (sdk_line) and the sources of the SDK whose
+# "collect -S" output is DIR (-K)
+sdk_sources() {
+    sdk_line "$1" "$2" "$3" -K
+    awk -F'\t' '$1 ~ /^(file|git|port|portstree|package)$/' "$1/SOURCES-MANIFEST.txt"
 }
 
 cmd_collect() {
     local platform="" arch="" natron="" out="" sources_txt="" gitdirs=() files=() opt g commit="" id="" manifest
-    local nosdk=0 sdkdir="" ncommit nurl c sdkcommit version=${NATRON_VERSION:-}
+    local nosdk=0 sdkdir="" sdkline="" ncommit nurl c sdkcommit sdkplat re barch version=${NATRON_VERSION:-}
     SDK=0
     NOSDK=0
     NOSOURCE_RE=""
@@ -952,8 +1114,25 @@ cmd_collect() {
     done
     shift $((OPTIND - 1))
     [ -n "$platform" ] && [ -n "$arch" ] && [ -d "$natron" ] && [ -n "$out" ] && [ -n "$sources_txt" ] ||
-        die "usage: collect [-S] [-N] -p linux|macos|windows -a ARCH -n NATRON_SRC [-c COMMIT] [-i ID] [-K SDK_SOURCES] -o DIR -s SOURCES_TXT [-g GITDIR]... [-f FILES]... [-l PORT_OR_PACKAGE]... [-M OSMESA_DIR[:LLVM_DIR]] [-x ERE]... [DIR]..."
+        die "usage: collect [-S] [-P PREV_SOURCES] [-N] -p linux|macos|windows -a ARCH[-LABEL] -n NATRON_SRC [-c COMMIT] [-i ID] [-K SDK_SOURCES] -o DIR -s SOURCES_TXT [-g GITDIR]... [-f FILES]... [-l PORT_OR_PACKAGE]... [-M OSMESA_DIR[:LLVM_DIR]] [-x ERE]... [DIR]..."
     case "$platform" in linux|macos|windows) ;; *) die "collect: unknown platform $platform" ;; esac
+    # -a ARCH[-LABEL]: the platform is <platform>-ARCH[-LABEL], so that two bundles of one commit
+    # and one architecture (openfx-io's Rocky Linux 9 and Ubuntu 24.04 ones) have their own
+    # manifest and archive (stage takes one DIR per platform); the SDK and the Linux sources
+    # are ARCH's. It goes into file and asset names: letters, digits and "_" in ARCH, and also
+    # "." and "-" in LABEL (no "+", "/" or space).
+    re='^[A-Za-z0-9_]+(-[A-Za-z0-9._-]+)?$'
+    [[ "$arch" =~ $re ]] || die "collect: -a $arch is not ARCH or ARCH-LABEL (letters, digits and _ in ARCH; also . and - in LABEL)"
+    barch=${arch%%-*}
+    if [ "$platform" = linux ]; then
+        case "$barch" in x86_64|aarch64) ;; *) die "collect -p linux: unknown architecture $barch (x86_64 or aarch64)" ;; esac
+    fi
+    # an SDK's platform name: <platform>-sdk, <platform>-qt6-sdk for the qt6 SDKs of Linux and macOS
+    case "${SDK_FLAVOUR:-qt5}" in
+        qt5) sdkplat=$platform-sdk ;;
+        qt6) if [ "$platform" = windows ]; then sdkplat=$platform-sdk; else sdkplat=$platform-qt6-sdk; fi ;;
+        *) die "collect: SDK_FLAVOUR is qt5 or qt6, not $SDK_FLAVOUR" ;;
+    esac
     if [ "$SDK" = 1 ] && { [ -n "$id$sdkdir" ] || [ "$nosdk" = 1 ]; }; then die "collect: -S is an SDK's own sources: no -i, -K or -N"; fi
     if [ ${#STATIC_OWNERS[@]} -gt 0 ] && { [ "$platform" = linux ] || [ "$SDK" = 1 ] || [ "$nosdk" = 1 ]; }; then
         die "collect -l: is for the ports and packages of a macOS or Windows package or bundle (no -S or -N; Linux lists every source of its SDK)"
@@ -963,8 +1142,12 @@ cmd_collect() {
     fi
     if [ "$nosdk" = 1 ] && [ -n "$sdkdir" ]; then die "collect: -N (no SDK) and -K (an SDK's sources) together"; fi
     if [ -n "$sdkdir" ] && [ "$platform" != linux ]; then die "collect: -K is for the Linux SDK archive (-p linux)"; fi
-    if [ -n "$PREV_SOURCES" ] && { [ "$SDK" != 1 ] || [ "$platform" != macos ]; }; then die "collect: -P is for a macOS SDK archive (-S -p macos)"; fi
+    if [ -n "$PREV_SOURCES" ] && { [ "$platform" != macos ] || [ "$nosdk" = 1 ]; }; then die "collect: -P is for macOS, with the sources of an SDK (-p macos, no -N)"; fi
     if [ -n "$PREV_SOURCES" ] && [ ! -f "$PREV_SOURCES/SOURCES-MANIFEST.txt" ]; then die "collect -P: $PREV_SOURCES has no SOURCES-MANIFEST.txt"; fi
+    # (a package's or bundle's: the sources of the SDK of its architecture, either flavour; checked
+    # before anything is written)
+    sdkline=""
+    if [ -n "$PREV_SOURCES" ] && [ "$SDK" = 0 ]; then sdkline=$(sdk_line "$PREV_SOURCES" macos "$barch" -P); fi
     for g in "$@"; do [ -d "$g" ] || die "collect: no directory $g"; done
     # (-c: the commit of NATRON_SRC)
     ncommit=${commit:-$(git -C "$natron" rev-parse HEAD)}
@@ -989,7 +1172,7 @@ cmd_collect() {
         echo "# The sources of a Natron package, written by tools/license/source-archive.sh collect"
         tab id "$id"
         tab commit "$commit"
-        tab platform "$platform$([ "$SDK" = 1 ] && echo -sdk)-$arch"
+        if [ "$SDK" = 1 ]; then tab platform "$sdkplat-$arch"; else tab platform "$platform-$arch"; fi
         tab version "$version"
     } > "$manifest"
     for g in ${gitdirs[@]+"${gitdirs[@]}"}; do
@@ -1007,11 +1190,20 @@ cmd_collect() {
             tab git Natron "$nurl" "$c"
         done | sort -u >> "$manifest"
     fi
-    if [ ${#files[@]} -gt 0 ]; then extra_files "${files[@]}" >> "$manifest"; fi
+    if [ ${#files[@]} -gt 0 ]; then
+        g=$(mktemp)
+        extra_files "${files[@]}" > "$g"
+        # (a plug-in bundle copies no upstream file: Natron's mirrors must have them)
+        if [ "$id" != "Natron-$commit" ]; then plugin_files "$natron" < "$g"; fi
+        cat "$g" >> "$manifest"
+        rm -f "$g"
+    fi
+    # (a Natron package: also the plug-ins' upstream files that its SDK doesn't have)
+    if [ "$id" = "Natron-$commit" ] && [ "$SDK" = 0 ]; then plugin_upstream >> "$manifest"; fi
     if [ -n "$osmesa" ]; then osmesa_sources "$natron" "$osmesa" "$platform" >> "$manifest"; fi
     if [ -n "$sdkdir" ]; then
         # the SDK's own list, exact, instead of the platform's listing (the Linux SDK archive)
-        sdk_sources "$sdkdir" "$platform-sdk-$arch" >> "$manifest"
+        sdk_sources "$sdkdir" "$platform" "$barch" >> "$manifest"
     elif [ "$nosdk" = 1 ]; then
         # no SDK: every bundled library is unmapped, unless -x matches it
         if [ $# -gt 0 ]; then
@@ -1022,12 +1214,15 @@ cmd_collect() {
         fi
     else
         case "$platform" in
-            linux) collect_linux "$natron" "$manifest" ;;
-            macos) collect_macos "$out" "$manifest" "$@" ;;
+            linux) collect_linux "$natron" "$manifest" "$barch" ;;
+            macos)
+                # (the SDK whose sources -P gives, for a package or a bundle)
+                if [ -n "$sdkline" ]; then echo "$sdkline" >> "$manifest"; fi
+                collect_macos "$out" "$manifest" "$@" ;;
             windows) collect_windows "$natron" "$manifest" "$@" ;;
         esac
     fi
-    if [ "$SDK" = 1 ]; then platform="$platform-sdk"; fi
+    if [ "$SDK" = 1 ]; then platform=$sdkplat; fi
     write_sources_txt "$sources_txt" "$id" "$platform-$arch" "$version"
     [ "$sources_txt" -ef "$out/SOURCES.txt" ] || cp "$sources_txt" "$out/SOURCES.txt"
     if grep -q "^unmapped" "$manifest"; then
@@ -1118,10 +1313,13 @@ resolve_dest() {
     fi
 }
 
-# fetch DEST URL...: download the first URL that works into DEST
+# fetch DEST SHA URL...: download into DEST the first URL that works and, unless SHA is -, gives
+# the file of sha256 SHA: a URL that serves other bytes is skipped for the next one (a server that
+# builds its archives on the fly, such as Codeberg's archive/<tag>.tar.gz, can change them, while
+# a mirror such as distfiles.macports.org keeps the pinned file)
 fetch() {
-    local dest="$1" url
-    shift
+    local dest="$1" want="$2" url got
+    shift 2
     mkdir -p "$(dirname "$dest")"
     for url in "$@"; do
         # (a download that leaves no file, or an empty one, fails too, whatever curl's status: a
@@ -1132,7 +1330,12 @@ fetch() {
         # (a stalled server: the next URL)
         if curl -fsSL --retry 3 --retry-delay 10 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 120 -o "$dest.part" "$url"; then
             mv "$dest.part" "$dest"
-            [ ! -s "$dest" ] || return 0
+            if [ -s "$dest" ]; then
+                [ "$want" != - ] || return 0
+                got=$(sha256 "$dest")
+                [ "$got" != "$want" ] || return 0
+                echo "$url: sha256 $got, expected $want: trying the next URL" >&2
+            fi
         fi
     done
     rm -f "$dest.part" "$dest"
@@ -1149,13 +1352,24 @@ macports_url() {
     esac
 }
 
-# git_archive NAME URL COMMIT OUT: OUT.tar.xz with the tree of COMMIT and its submodules
+# git_archive NAME URL COMMIT OUT: OUT.tar.xz with the tree of COMMIT and its submodules. A
+# COMMIT that the clone lacks (no branch or tag of URL has it any more: a rebased or deleted
+# branch) is fetched by its sha, which GitHub serves until it garbage-collects it; git submodule
+# update does the same for the commits of the submodules.
 git_archive() {
     local name="$1" url="$2" commit="$3" out="$4" work
     work=$(mktemp -d)
-    git clone -q "$url" "$work/$name" && git -C "$work/$name" checkout -q "$commit" &&
-        git -C "$work/$name" submodule -q update --init --recursive ||
-        { rm -rf "$work"; die "cannot check out $url at $commit"; }
+    git clone -q "$url" "$work/$name" || { rm -rf "$work"; die "cannot clone $url"; }
+    if ! git -C "$work/$name" cat-file -e "$commit^{commit}" 2> /dev/null; then
+        echo "$commit is on no branch or tag of $url: fetching it by its sha" >&2
+        if ! git -C "$work/$name" fetch -q --depth 1 origin "$commit"; then
+            rm -rf "$work"
+            die "cannot check out $url at $commit: on no branch or tag, and it can't be fetched by its sha"
+        fi
+    fi
+    git -C "$work/$name" checkout -q "$commit" || { rm -rf "$work"; die "cannot check out $url at $commit"; }
+    git -C "$work/$name" submodule -q update --init --recursive ||
+        { rm -rf "$work"; die "cannot check out the submodules of $url at $commit"; }
     mkdir -p "$(dirname "$out")"
     (cd "$work" && tar --exclude=.git -cf - "$name" | xz -6 -T0 > "$out.part") && mv "$out.part" "$out"
     rm -rf "$work"
@@ -1235,7 +1449,8 @@ gh_retry() {
 # of each natron-sources-upstream-<N>, in order): the files of the upstream releases, and those
 # of the packages' folders on TAG; only the complete assets (state "uploaded": an upload cut
 # short leaves another). A path on two releases (two jobs that uploaded it at once) is that of
-# the first. OUT.count: the number of assets of TAG. Only reads; adds the releases to GH_SEEN.
+# the first. OUT.count: the number of assets of TAG. TAG "-": the upstream releases only. Only
+# reads; adds the releases to GH_SEEN.
 gh_listing() {
     local tag="$1" out="$2" t q
     q='.assets[] | "\(.state) \(.size) \(.digest // "-") \(.name)"'
@@ -1253,7 +1468,7 @@ gh_listing() {
         sed "s|^|u $t |" "$out.one" >> "$out.raw"
         echo "$t $(wc -l < "$out.one" | tr -d ' ')" >> "$out.upstream"
     done < "$out.utags"
-    if grep -qxF -- "$tag" "$out.tags"; then
+    if [ "$tag" != - ] && grep -qxF -- "$tag" "$out.tags"; then
         gh_retry release view "$tag" --json assets --jq "$q" > "$out.one" || die "cannot read the release $tag"
         sed "s|^|c $tag |" "$out.one" >> "$out.raw"
         wc -l < "$out.one" | tr -d ' ' > "$out.count"
@@ -1297,9 +1512,7 @@ gh_ensure() {
     name=$(gh_name)
     if [ "$name" != Natron ] && [ "$1" = "$GH_SOURCES" ]; then
         # (a plug-in repository's: Natron's documentation, which isn't in that repository)
-        notes="The corresponding source of the bundles of $name (its weekly zips and its releases): for each commit, $name-<commit>-src.tar.xz, and $name-<commit>-sources-<platform>.tar.xz and $name-<commit>-SOURCES-MANIFEST-<platform>.txt for each platform, uploaded by CI with the bundles, and deleted once no bundle of that commit is published (and 30 days at least). The upstream files that the manifests list are on the $GH_UPSTREAM-<N> releases. A copy of the folders $name-<commit>/ of $SF_FILES/. Not releases. See \"The plug-in repositories' bundles\" in $GH_DOC."
-    elif [ "$name" != Natron ] && [[ "$1" == "$GH_UPSTREAM"-* ]]; then
-        notes="Upstream source archives of the bundles of $name (the Linux SDK's tarballs, MacPorts distfiles, MSYS2 source packages, git archives), shared by all of them, as on $SF_FILES/: each asset is named after its path there, with every character other than A-Z a-z 0-9 . _ - written +XX, its hexadecimal code (\"/\" is +2F). Uploaded by CI, never replaced; deleted only from a list that the maintainer approves. A new $GH_UPSTREAM-<N> is started when the newest has $GH_MAX_ASSETS assets. Not releases. See \"The plug-in repositories' bundles\" in $GH_DOC."
+        notes="The corresponding source of the bundles of $name (its weekly zips and its releases): for each commit, $name-<commit>-src.tar.xz, and $name-<commit>-sources-<platform>.tar.xz and $name-<commit>-SOURCES-MANIFEST-<platform>.txt for each platform, uploaded by CI with the bundles, and deleted once no bundle of that commit is published (and 30 days at least). The upstream files that the manifests list are not copied here: each bundle's SOURCES.txt says where they are (Natron's mirrors, a distribution's archives, their git repositories). A copy of the folders $name-<commit>/ of $SF_FILES/. Not releases. See \"The plug-in repositories' bundles\" in $GH_DOC."
     elif [ "$1" = "$GH_SOURCES" ]; then
         notes="The corresponding source of Natron's weekly and on-demand packages: for each Natron commit, Natron-<commit>-src.tar.xz, and Natron-<commit>-sources-<platform>.tar.xz and Natron-<commit>-SOURCES-MANIFEST-<platform>.txt for each platform, uploaded by CI with the packages, and deleted once no package of that commit is published (and 30 days at least). The upstream files that the manifests list are on the $GH_UPSTREAM-<N> releases. A copy of the folders Natron-<commit>/ of $SF_FILES/. Not releases. See \"The corresponding source of the packages\" in Documentation/source/maintainers/sdk-source-mirror.rst."
     elif [ -n "$GH_RELEASE_TAG" ] && [ "$1" = "$(sources_of_tag "$GH_RELEASE_TAG")" ]; then
@@ -1401,6 +1614,8 @@ cmd_upload() {
         LC_ALL=C sort > "$work/plan"
     while IFS=$'\t' read -r kind p a; do
         [ "$kind" != 2 ] || check_repo "${p%%/*}"
+        [ "$kind" != 1 ] || [ "$(gh_name)" = Natron ] ||
+            die "$p: the releases of a plug-in repository take no upstream file, only its folders (Natron's mirrors have the upstream files)"
     done < "$work/plan"
     gh_listing "$tag" "$work/listing"
     if [ -s "$work/listing.upstream" ]; then read -r cur count < <(tail -n 1 "$work/listing.upstream"); fi
@@ -1477,7 +1692,8 @@ cmd_publish() {
     st=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/source-archive.XXXXXX")
     # the staged files (GBs) also go when stage or upload fails (die exits)
     trap 'rm -rf "$st"' EXIT
-    cmd_stage -G ${t[@]+"${t[@]}"} -n "$natron" -o "$st" "$@"
+    # (-q: it uploads the tree next, so no upload hint)
+    cmd_stage -G -q ${t[@]+"${t[@]}"} -n "$natron" -o "$st" "$@"
     cmd_upload ${t[@]+"${t[@]}"} "$st/Third_Party/Sources"
     rm -rf "$st"
     trap - EXIT
@@ -1536,17 +1752,17 @@ gh_prune() {
 }
 
 cmd_stage() {
-    local natron="" stage="" user="" listing="" opt d id ids platform m kind dest sha urls fsize name url commit f size bad=0 top r
-    local gh=0 tag=$GH_SOURCES rsync
+    local natron="" stage="" user="" listing="" opt d id ids platform m kind dest sha urls fsize name url commit f size bad=0 top r seen
+    local gh=0 tag=$GH_SOURCES rsync plug=0 quiet=0
     OPTIND=1
-    while getopts GR:t:n:o:u:L: opt; do
+    while getopts GqR:t:n:o:u:L: opt; do
         case "$opt" in
-            G) gh=1 ;; R) set_repo "$OPTARG" ;; t) release_tag "$OPTARG"; tag=$(sources_of_tag "$OPTARG") ;;
+            G) gh=1 ;; q) quiet=1 ;; R) set_repo "$OPTARG" ;; t) release_tag "$OPTARG"; tag=$(sources_of_tag "$OPTARG") ;;
             n) natron=$OPTARG ;; o) stage=$OPTARG ;; u) user=$OPTARG ;; L) listing=$OPTARG ;; *) die "stage: bad option" ;;
         esac
     done
     shift $((OPTIND - 1))
-    [ -n "$natron" ] && [ -n "$stage" ] && [ $# -gt 0 ] || die "usage: stage [-G [-R REPO] [-t TAG]] -n GIT -o STAGEDIR [-u SF_USER] [-L LISTING] DIR..."
+    [ -n "$natron" ] && [ -n "$stage" ] && [ $# -gt 0 ] || die "usage: stage [-G [-q] [-R REPO] [-t TAG]] -n GIT -o STAGEDIR [-u SF_USER] [-L LISTING] DIR..."
     for d in "$@"; do
         m="$d/SOURCES-MANIFEST.txt"
         [ -f "$m" ] || die "$d has no SOURCES-MANIFEST.txt"
@@ -1558,10 +1774,23 @@ cmd_stage() {
     ids=$(for d in "$@"; do awk -F'\t' '$1 == "id" { print $2 }' "$d/SOURCES-MANIFEST.txt"; done | sort -u)
     [ -n "$ids" ] && [ "$(echo "$ids" | wc -l | tr -d ' ')" = 1 ] || die "the manifests are not all of one commit: $ids"
     id=$ids
+    # one DIR per platform: each writes <id>/SOURCES-MANIFEST-<platform>.txt and
+    # <id>-sources-<platform>.tar.xz, so a second DIR of the same platform would replace the first
+    # (two bundles of one commit collected with the same -p and -a: give each its own -a label)
+    seen=""
+    for d in "$@"; do
+        platform=$(awk -F'\t' '$1 == "platform" { print $2 }' "$d/SOURCES-MANIFEST.txt")
+        [ -n "$platform" ] || die "$d/SOURCES-MANIFEST.txt has no platform line: fix collect first"
+        r=$(awk -F'\t' -v p="$platform" '$1 == p { print $2; exit }' <<< "$seen")
+        [ -z "$r" ] || die "$r and $d are both the source of $id for $platform: stage takes one directory per platform (collect each bundle with its own -a ARCH-LABEL)"
+        seen=$seen$platform$'\t'$d$'\n'
+    done
     if [ "$gh" = 1 ]; then check_repo "$id"; fi
     mkdir -p "$stage"
     top="$stage/Third_Party/Sources"
     mkdir -p "$top/$id"
+    # (a plug-in repository's bundles: their folder only, no upstream file: collect -i)
+    [ "${id%-*}" = Natron ] || plug=1
     if [ "$gh" = 1 ]; then gh_listing "$tag" "$stage/.listing"; else mirror_listing "$user" "$listing" "$stage/.listing"; fi
     : > "$stage/upload-upstream.txt"
     for d in "$@"; do
@@ -1569,6 +1798,10 @@ cmd_stage() {
         platform=$(awk -F'\t' '$1 == "platform" { print $2 }' "$m")
         : > "$top/$id/SOURCES-MANIFEST-$platform.txt"
         while IFS=$'\t' read -r kind dest sha urls fsize; do
+            if [ "$plug" = 1 ]; then
+                case $kind in file|git) tab "$kind" "$dest" "$sha" "$urls" ${fsize:+"$fsize"} >> "$top/$id/SOURCES-MANIFEST-$platform.txt" ;; esac
+                continue
+            fi
             case "$kind" in
                 file)
                     # a file already on the mirror is the file of its name (one name, one content,
@@ -1596,11 +1829,18 @@ cmd_stage() {
                         if [ ! -s "$f" ]; then
                             if on_mirror "$stage/.listing" "$dest"; then
                                 # shellcheck disable=SC2086,SC2046
-                                fetch "$f" "$SF_DOWNLOAD/$dest" $urls $(macports_url "$dest")
+                                fetch "$f" "$sha" "$SF_DOWNLOAD/$dest" $urls $(macports_url "$dest")
                             else
                                 # shellcheck disable=SC2086,SC2046
-                                fetch "$f" $urls "$SF_DOWNLOAD/$dest" $(macports_url "$dest")
-                            fi || { echo "Error: cannot download $dest" >&2; bad=1; continue; }
+                                fetch "$f" "$sha" $urls "$SF_DOWNLOAD/$dest" $(macports_url "$dest")
+                            fi || {
+                                if [ "$sha" = - ]; then
+                                    echo "Error: cannot download $dest" >&2
+                                else
+                                    echo "Error: cannot download $dest with sha256 $sha from any of its URLs" >&2
+                                fi
+                                bad=1; continue
+                            }
                         fi
                         if [ "$sha" != - ] && [ "$(sha256 "$f")" != "$sha" ]; then
                             echo "Error: $dest: sha256 $(sha256 "$f"), expected $sha" >&2
@@ -1644,7 +1884,7 @@ cmd_stage() {
     rm -f "$stage"/.listing*
     [ "$bad" = 0 ] || die "staging failed (see above): nothing to upload"
     if [ "$gh" = 1 ]; then
-        echo "Staged in $stage what GitHub lacks. Upload it with: $0 upload ${GH_REPO:+-R $GH_REPO }${GH_RELEASE_TAG:+-t $GH_RELEASE_TAG }$top"
+        [ "$quiet" = 1 ] || echo "Staged in $stage what GitHub lacks. Upload it with: $0 upload ${GH_REPO:+-R $GH_REPO }${GH_RELEASE_TAG:+-t $GH_RELEASE_TAG }$top"
         return
     fi
     rsync=$(upload_rsync)
@@ -1659,8 +1899,58 @@ check it:
 EOT
 }
 
+# natron_upstream_listing OUT FILES: the upstream files of Natron's GitHub releases (its
+# natron-sources-upstream-<N>, read only), as gh_listing writes them, where check -G looks for the
+# upstream files of a plug-in repository's bundles (FILES: their mirrored_files lines); GH_REPO and
+# GH_SEEN stay those of the plug-in repository. A file of FILES that they lack but SourceForge has
+# (sf_lookup) is added to OUT, and one warning gives their number: the bundle's source is available
+# on one of Natron's mirrors, which GPL-3.0 section 6(d) asks for. OUT.sfonly: those files;
+# OUT.unchecked: those that SourceForge refused or that were not asked for, which stay missing, as
+# does a file on neither mirror
+natron_upstream_listing() {
+    local seen=$GH_SEEN kind dest sha urls size st path note n
+    GH_REPO=NatronGitHub/Natron gh_listing - "$1"
+    GH_SEEN=$seen
+    while IFS=$'\t' read -r kind dest sha urls size; do
+        dest=$(resolve_dest "$1" "$dest" "$sha" "$size")
+        on_mirror "$1" "$dest" || tab "$dest" "${size:--}"
+    done < "$2" | sort -u > "$1.gap"
+    : > "$1.sfonly"; : > "$1.unchecked"
+    if [ -s "$1.gap" ]; then
+        cut -f1 "$1.gap" > "$1.paths"
+        sf_lookup "$1.paths" "$2" > "$1.heads" || true
+        while IFS=$'\t' read -r st size path note; do
+            case $st in
+                ok)
+                    # (SourceForge's size, else the manifest's for the file's name or its
+                    # sha256-<sha256>/ path: check compares it with the manifest)
+                    [ "$size" != - ] || size=$(awk -F'\t' -v p="$path" '{ q = $2; n = q; sub(/.*\//, "", n); d = substr(q, 1, length(q) - length(n))
+                        } $2 == p || d "sha256-" $3 "/" n == p { print $5; exit }' "$2")
+                    [ "$size" != - ] && [ -n "$size" ] || size=0
+                    echo "$size $path" >> "$1"
+                    tab "$path" - >> "$1.sha" ;;
+                error|unchecked) echo "$path" >> "$1.unchecked" ;;
+            esac
+        done < "$1.heads"
+        # (on SourceForge only: those found, but not a name whose content is at its sha256 path)
+        awk -F'\t' 'NR == FNR { if ($4 != "-") { split($4, a, " "); skip[a[2]] = 1 } next }
+            $1 == "ok" && !($3 in skip) { print $3 }' "$1.heads" "$1.heads" > "$1.sfonly"
+        n=$(grep -c '^unchecked' "$1.heads" || true)
+        if grep -q '^error' "$1.heads"; then
+            echo "upstream files that SourceForge refused: $(grep -c '^error' "$1.heads"); not checked on it: $n; they count as missing" >&2
+        fi
+    fi
+    if [ -s "$1.sfonly" ]; then
+        # (one annotation on GitHub; the full list in the log)
+        n=$(wc -l < "$1.sfonly" | tr -d ' ')
+        echo "$([ "${GITHUB_ACTIONS:-}" = true ] && echo ::warning:: || echo "Warning: ")upstream files on SourceForge only, not on NatronGitHub/Natron's releases: $n ($(head -n 3 "$1.sfonly" | paste -sd ' ' -)$([ "$n" -le 3 ] || echo " ..."))" >&2
+        sed 's/^/on SourceForge only: /' "$1.sfonly" >&2
+    fi
+}
+
 cmd_check() {
-    local user="" listing="" opt d dest id platform work kind a b c size sha gh=0 tag=$GH_SOURCES where="the mirror"
+    local user="" listing="" opt d dest id platform work kind a b c size sha gh=0 tag=$GH_SOURCES where="the mirror" m
+    local plug=0 natron=0 up l uwhere w f sfonly=0
     OPTIND=1
     while getopts GR:t:u:L: opt; do
         case "$opt" in G) gh=1 where=GitHub ;; R) set_repo "$OPTARG" ;; t) release_tag "$OPTARG"; tag=$(sources_of_tag "$OPTARG") ;; u) user=$OPTARG ;; L) listing=$OPTARG ;; *) die "check: bad option" ;; esac
@@ -1669,47 +1959,193 @@ cmd_check() {
     [ $# -gt 0 ] || die "usage: check [-G [-R REPO] [-t TAG]] [-u SF_USER] [-L LISTING] DIR..."
     work=$(mktemp -d)
     if [ "$gh" = 1 ]; then gh_listing "$tag" "$work/listing"; else mirror_listing "$user" "$listing" "$work/listing"; fi
+    : > "$work/plugin"
     for d in "$@"; do
         id=$(awk -F'\t' '$1 == "id" { print $2 }' "$d/SOURCES-MANIFEST.txt")
+        if [ "${id%-*}" = Natron ]; then natron=1; else plug=1; mirrored_files "$d/SOURCES-MANIFEST.txt" >> "$work/plugin"; fi
+    done
+    # (a plug-in repository's bundle: its folder on its own repository's releases, its upstream
+    # files on Natron's: on SourceForge, the same tree)
+    up=$work/listing uwhere=$where
+    if [ "$plug" = 1 ] && [ "$gh" = 1 ]; then
+        up=$work/natron uwhere="GitHub (NatronGitHub/Natron)"
+        natron_upstream_listing "$up" "$work/plugin"
+        sfonly=$(wc -l < "$up.sfonly" | tr -d ' ')
+    fi
+    for d in "$@"; do
+        id=$(awk -F'\t' '$1 == "id" { print $2 }' "$d/SOURCES-MANIFEST.txt")
+        m=$d/SOURCES-MANIFEST.txt l=$work/listing
+        if [ "${id%-*}" != Natron ]; then
+            # (its git sources and the files of plugin_urls are at their URLs)
+            mirrored_files "$m" > "$work/m"
+            m=$work/m l=$up
+        fi
         platform=$(awk -F'\t' '$1 == "platform" { print $2 }' "$d/SOURCES-MANIFEST.txt")
         {
             while IFS=$'\t' read -r kind dest a b size; do
                 case "$kind" in
-                    file) tab "$(resolve_dest "$work/listing" "$dest" "$a" "$size")" "${size:--}" "$a" ;;
-                    git) tab "git/$dest-$b.tar.xz" - - ;;
+                    file) tab "$l" "$(resolve_dest "$l" "$dest" "$a" "$size")" "${size:--}" "$a" ;;
+                    git) tab "$l" "git/$dest-$b.tar.xz" - - ;;
                 esac
-            done < "$d/SOURCES-MANIFEST.txt"
-            for f in "$id/$id-src.tar.xz" "$id/$id-sources-$platform.tar.xz" "$id/SOURCES-MANIFEST-$platform.txt"; do tab "$f" - -; done
-        } | while IFS=$'\t' read -r dest size sha; do
-            if ! on_mirror "$work/listing" "$dest"; then
-                echo "missing on $where: $dest"
-            elif [ "$size" != - ] && [ "$(mirror_size "$work/listing" "$dest")" != "$size" ]; then
-                echo "another size on $where: $dest ($(mirror_size "$work/listing" "$dest") bytes, the manifest gives $size)"
-            elif [ "$sha" != - ] && c=$(mirror_sha "$work/listing" "$dest") && [ -n "$c" ] && [ "$c" != - ] && [ "$c" != "$sha" ]; then
-                echo "another content on $where: $dest (sha256 $c, the manifest gives $sha)"
+            done < "$m"
+            for f in "$id/$id-src.tar.xz" "$id/$id-sources-$platform.tar.xz" "$id/SOURCES-MANIFEST-$platform.txt"; do tab "$work/listing" "$f" - -; done
+        } | while IFS=$'\t' read -r l dest size sha; do
+            # (an upstream file that Natron's GitHub releases lack was looked for on SourceForge)
+            if [ "$l" = "$work/listing" ]; then w=$where
+            elif [ -s "$up.sfonly" ] && grep -qxF -- "$dest" "$up.sfonly"; then w=SourceForge
+            else w=$uwhere
+            fi
+            if ! on_mirror "$l" "$dest"; then
+                if [ "$l" = "$work/listing" ]; then echo "missing on $w: $dest"
+                elif [ -s "$up.unchecked" ] && grep -qxF -- "$dest" "$up.unchecked"; then echo "missing on $w, and not checked on SourceForge: $dest"
+                else echo "missing on Natron's mirrors (NatronGitHub/Natron's releases and SourceForge): $dest"
+                fi
+            elif [ "$size" != - ] && [ "$(mirror_size "$l" "$dest")" != "$size" ]; then
+                echo "another size on $w: $dest ($(mirror_size "$l" "$dest") bytes, the manifest gives $size)"
+            elif [ "$sha" != - ] && c=$(mirror_sha "$l" "$dest") && [ -n "$c" ] && [ "$c" != - ] && [ "$c" != "$sha" ]; then
+                echo "another content on $w: $dest (sha256 $c, the manifest gives $sha)"
             fi
         done
     done > "$work/missing"
-    rm -rf "$work"/listing*
+    rm -rf "$work"/listing* "$work"/natron* "$work/m" "$work/plugin"
     if [ -s "$work/missing" ]; then
         cat "$work/missing" >&2
         rm -rf "$work"
         exit 1
     fi
     rm -rf "$work"
-    echo "every source of the manifests is on $where"
+    if [ "$plug" = 0 ]; then echo "every source of the manifests is on $where"
+    else
+        [ "$natron" = 0 ] || echo "every source of the Natron manifests is on $where"
+        if [ "$sfonly" != 0 ]; then uwhere="$uwhere, or for $sfonly of them on SourceForge only"; fi
+        echo "the folders of the plug-in bundles are on $where, and the upstream files that Natron's mirrors keep for them on $uwhere (their git sources and the files of plugin_urls, at their URLs, were not checked)"
+    fi
+}
+
+# sf_heads N: for each path of the standard input, "ok<TAB><size><TAB><path>" if SourceForge has
+# the file (SF_DOWNLOAD/<path>, over HTTPS: a HEAD request, N at a time; size "-" if the last
+# response gives none), "missing<TAB>-<TAB><path>" if it hasn't (HTTP 404 or 410; a file:// path
+# that doesn't exist), else "error<TAB><why><TAB><path>" (a server or network error on each of 4
+# attempts, SF_RETRY seconds apart). By the final HTTP code, not curl's exit status: with --retry,
+# Apple's curl 8.14.1 exits 0 on an HTTP 404 and on a failed connection (fetch); so the attempts
+# are the script's, without curl's --retry and -f, and the exit status counts only for code 000
+SF_RETRY=${SOURCE_ARCHIVE_SF_RETRY:-10}
+sf_heads() {
+    # shellcheck disable=SC2016 # (the sh -c script's own variables)
+    tr '\n' '\0' | xargs -0 -r -n 1 -P "$1" sh -c '
+        i=1
+        while :; do
+            h=$(curl -sIL --connect-timeout 30 --max-time 120 -w "code=%{http_code}\n" "$0/$2" 2> /dev/null) && rc=0 || rc=$?
+            code=$(printf "%s\n" "$h" | sed -n "s/^code=//p" | tail -n 1)
+            # (the Content-Length of the last response: each redirect has its own headers)
+            size=$(printf "%s\n" "$h" | tr -d "\r" | awk "toupper(\$1) ~ /^HTTP\\// { s = \"\" } tolower(\$1) == \"content-length:\" { s = \$2 } END { print s }" | tr -dc 0-9)
+            case "$code:$rc" in
+                2??:*|000:0) printf "ok\t%s\t%s\n" "${size:--}" "$2"; exit 0 ;;
+                404:*|410:*|000:37) printf "missing\t-\t%s\n" "$2"; exit 0 ;;
+                000:*) why="curl exit status $rc" ;;
+                429:*|5??:*) why="HTTP $code" ;;
+                *) printf "error\tHTTP %s\t%s\n" "$code" "$2"; exit 0 ;;
+            esac
+            [ "$i" -lt 4 ] || { printf "error\t%s\t%s\n" "$why" "$2"; exit 0; }
+            i=$((i + 1))
+            sleep "$1"
+        done' "$SF_DOWNLOAD" "$SF_RETRY"
+}
+
+# sf_lookup PATHS FILE_LINES: sf_heads for each path of the file PATHS, in the order that
+# SourceForge tolerates: the first path alone (if SourceForge refuses it, the others are not
+# asked for), then 4 at a time, then one at a time, in path order, those that it refused (its HTTP
+# 503 when it is busy outlasts the attempts), until one is refused again: the rest are not asked
+# for. For a file that SourceForge has with another size than a "file" line of FILE_LINES
+# (mirrored_files) gives with its sha256, its sha256-<sha256>/ path too (resolve_dest). Prints, in
+# path order, "<status><TAB><size or why><TAB><path><TAB><note>": the status of sf_heads, or
+# "unchecked" for a path not asked for; the note ("-" if none) of a sha256-<sha256>/ path says why
+# it was asked for
+sf_lookup() {
+    local work path r stop=0 st size sha want
+    work=$(mktemp -d)
+    LC_ALL=C sort -u "$1" > "$work/paths"
+    head -n 1 "$work/paths" | sf_heads 1 > "$work/heads"
+    if grep -q '^error' "$work/heads"; then
+        tail -n +2 "$work/paths" | awk '{ print "unchecked\t-\t" $0 }' >> "$work/heads"
+    else
+        tail -n +2 "$work/paths" | sf_heads 4 > "$work/heads4"
+        grep -v '^error' "$work/heads4" >> "$work/heads" || true
+        grep '^error' "$work/heads4" | cut -f3 | LC_ALL=C sort > "$work/again" || true
+        while IFS= read -r path; do
+            if [ "$stop" = 1 ]; then printf 'unchecked\t-\t%s\n' "$path"; continue; fi
+            r=$(sf_heads 1 <<< "$path")
+            echo "$r"
+            case $r in error*) stop=1 ;; esac
+        done < "$work/again" >> "$work/heads"
+    fi
+    while IFS=$'\t' read -r st size path; do
+        printf '%s\t%s\t%s\t-\n' "$st" "$size" "$path"
+        [ "$st" = ok ] && [ "$size" != - ] || continue
+        # (another content of that name: the one of the manifest is at its sha256-<sha256>/ path)
+        while IFS=$'\t' read -r sha want; do
+            [ -n "$want" ] && [ "$sha" != - ] && [ "$size" != "$want" ] || continue
+            printf '%s\tits %s has %s bytes, the manifest gives %s\n' "$(sf_heads 1 <<< "$(sha_dest "$path" "$sha")")" "$path" "$size" "$want"
+        done < <(awk -F'\t' -v p="$path" '$2 == p { print $3 "\t" $5 }' "$2" | sort -u)
+    done < "$work/heads" | LC_ALL=C sort -s -t $'\t' -k3,3
+    rm -rf "$work"
+}
+
+# staged_plugin FILE_LINES: fails unless SourceForge has each upstream file of the "file" lines
+# (mirrored_files of the plug-in bundles' manifests): by its name, or at its sha256-<sha256>/ path
+# if the manifest gives its sha256 and a size that the file of its name doesn't have (sf_lookup).
+# A missing file and a refused request are reported apart
+staged_plugin() {
+    local work st size path note missing=0 err=0 n left
+    work=$(mktemp -d)
+    awk -F'\t' '{ print $2 }' "$1" | sort -u > "$work/paths"
+    n=$(wc -l < "$work/paths" | tr -d ' ')
+    sf_lookup "$work/paths" "$1" > "$work/heads"
+    if ! grep -q -e '^ok' -e '^missing' "$work/heads"; then
+        echo "cannot read from SourceForge ($(grep '^error' "$work/heads" | head -n 1 | cut -f2)): $SF_DOWNLOAD/$(grep '^error' "$work/heads" | head -n 1 | cut -f3); none of the $n upstream files of the plug-in bundles was checked: run this again" >&2
+        rm -rf "$work"
+        return 1
+    fi
+    left=$(grep -c '^unchecked' "$work/heads" || true)
+    while IFS=$'\t' read -r st size path note; do
+        if [ "$note" = - ]; then note=""; else note=" ($note)"; fi
+        case $st in
+            missing) echo "not on Natron's mirror: $path$note" >&2; missing=1 ;;
+            error) echo "cannot read from SourceForge ($size): $path" >&2; err=1 ;;
+        esac
+    done < "$work/heads"
+    rm -rf "$work"
+    [ "$missing" = 0 ] ||
+        echo "upload the plug-in bundles' upstream files above to Natron's mirrors (\"The plug-in repositories' bundles\" in Documentation/source/maintainers/sdk-source-mirror.rst)" >&2
+    if [ "$err" = 1 ] && [ "$left" -gt 0 ]; then
+        echo "SourceForge refused the requests above, and $left more upstream files were not checked: run this again" >&2
+    elif [ "$err" = 1 ]; then
+        echo "SourceForge refused the requests above: run this again" >&2
+    fi
+    [ "$missing" = 0 ] && [ "$err" = 0 ] || return 1
+    echo "Natron's mirror has the $n upstream files of the plug-in bundles (their folders, uploaded with them, are not checked: check does it after the upload)"
 }
 
 cmd_staged() {
-    local d id platform url work bad=0
+    local d id platform url work bad=0 natron=0 plug=0 pbad=0
     [ $# -gt 0 ] || die "usage: staged DIR..."
     work=$(mktemp -d)
+    : > "$work/plugin"; : > "$work/folders"
     for d in "$@"; do
         [ -f "$d/SOURCES-MANIFEST.txt" ] || { rm -rf "$work"; die "$d has no SOURCES-MANIFEST.txt"; }
         id=$(awk -F'\t' '$1 == "id" { print $2 }' "$d/SOURCES-MANIFEST.txt")
+        # (a plug-in repository's bundle, before its folder is uploaded: its upstream files on
+        # Natron's mirror)
+        if [ "${id%-*}" != Natron ]; then
+            mirrored_files "$d/SOURCES-MANIFEST.txt" >> "$work/plugin"
+            echo "$id/SOURCES-MANIFEST-$(awk -F'\t' '$1 == "platform" { print $2 }' "$d/SOURCES-MANIFEST.txt").txt" >> "$work/folders"
+            plug=1
+            continue
+        fi
+        natron=1
         platform=$(awk -F'\t' '$1 == "platform" { print $2 }' "$d/SOURCES-MANIFEST.txt")
         url="$SF_DOWNLOAD/$id/SOURCES-MANIFEST-$platform.txt"
-        if ! fetch "$work/remote" "$url"; then
+        if ! fetch "$work/remote" - "$url"; then
             echo "not staged: $url can't be downloaded (the source of $id for $platform isn't on SourceForge yet, or SourceForge is unreachable)" >&2
             bad=1
             continue
@@ -1730,9 +2166,26 @@ cmd_staged() {
         fi
         rm -f "$work/remote"
     done
+    if [ -s "$work/plugin" ]; then
+        staged_plugin "$work/plugin" || pbad=1
+    elif [ "$plug" = 1 ]; then
+        echo "the plug-in bundles have no upstream file that Natron's mirrors keep (their git sources and the files of plugin_urls are at their URLs)"
+    fi
+    # (a plug-in bundle's folder: said, never a failure; right after collect it isn't there yet,
+    # and the plug-in repository's publish and the maintainer's stage upload it)
+    if [ -s "$work/folders" ]; then
+        sort -u "$work/folders" | sf_heads 1 | while IFS=$'\t' read -r st a d; do
+            case $st in
+                ok) echo "the plug-in folder's $d is on SourceForge" ;;
+                missing) echo "the plug-in folder's $d is not on SourceForge yet (the plug-in repository's publish and the maintainer's stage upload the folder; not checked here)" ;;
+                *) echo "the plug-in folder's $d: cannot read from SourceForge ($a; not checked here)" ;;
+            esac
+        done
+    fi
     rm -rf "$work"
     [ "$bad" = 0 ] || die "stage and upload the source first (sdk-source-mirror.rst), then run this again"
-    echo "the mirror has the source of every manifest"
+    [ "$pbad" = 0 ] || exit 1
+    [ "$natron" = 0 ] || echo "the mirror has the source of every Natron manifest"
 }
 
 cmd_prune() {

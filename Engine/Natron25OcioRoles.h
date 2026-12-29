@@ -67,6 +67,10 @@ public:
         {
             return !colorSpaceOf(name).empty();
         }
+
+        /// Whether name (compared without case) is a colorspace, an alias or a role of the configuration. Unlike the
+        /// menus of the plug-ins, the names include the inactive colorspaces, and not the named transforms.
+        bool hasColorSpaceOrRole(const std::string& name) const;
     };
 
     /// Reads the roles, the colorspace names and their aliases of an OpenColorIO configuration file (config.ocio): the

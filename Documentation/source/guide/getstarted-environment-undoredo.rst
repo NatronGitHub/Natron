@@ -102,6 +102,10 @@ Limits
   undone.
 - The history is not saved with the project. When you open a project, its
   history is empty.
+- When a Python script deletes a node or one of its parameters, when a node
+  makes its parameters again (a Read that changes its file format, for
+  example), or when you edit its user parameters, the histories of the Curve
+  Editor and of the Dope Sheet are emptied if they hold changes of that node.
 
 If you cannot undo a change, you can go back to the last saved version of the
 project with :menuselection:`File --> Reload Project`, or open an earlier

@@ -84,7 +84,7 @@ struct CustomParamInteractPrivate
         , inPaintGL(false)
     {
         // the handle of a param (Natron's own, KnobHelper::getOfxParamHandle())
-        assert( entryPoint && OFX::Host::Param::paramBaseFromHandle( static_cast<OfxParamHandle>(ofxParamHandle) ) );
+        assert( entryPoint && OFX::Host::fromHandle<OFX::Host::Param::Base>( static_cast<OfxParamHandle>(ofxParamHandle) ) );
         Q_UNUSED(ofxParamHandle);
 
         entryPoint->getPixelAspectRatio(par); // kOfxParamPropInteractSizeAspect, a double
@@ -94,13 +94,20 @@ struct CustomParamInteractPrivate
         preferredSize.setHeight(pH);
     }
 
+    // The holder of the knob (the Read or Write node of a decoder or encoder), NULL if the knob is gone
+    KnobHolder* getHolderIfAny() const
+    {
+        KnobGuiPtr knobGui = knob.lock();
+        KnobIPtr k = knobGui ? knobGui->getKnob() : KnobIPtr();
+
+        return k ? k->getHolder() : NULL;
+    }
+
     // The timeline of the project, NULL if the knob or its holder is gone: the focus also changes when the window
     // is deactivated or the panel is being destroyed
     TimeLinePtr getTimeLineIfAny() const
     {
-        KnobGuiPtr knobGui = knob.lock();
-        KnobIPtr k = knobGui ? knobGui->getKnob() : KnobIPtr();
-        KnobHolder* holder = k ? k->getHolder() : NULL;
+        KnobHolder* holder = getHolderIfAny();
         AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
 
         return app ? app->getTimeLine() : TimeLinePtr();
@@ -478,7 +485,13 @@ CustomParamInteract::mousePressEvent(QMouseEvent* e)
     viewportPos.x = pos.x;
     viewportPos.y = pos.y;
     _imp->entryPoint->setKeyModifiers( QtEnumConvert::fromQtModifiers( e->modifiers() ) );
-    OfxStatus stat = _imp->entryPoint->penDownAction(time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, pos, viewportPos, /*pressure=*/ 1.);
+    OfxStatus stat;
+    {
+        // the parameters that the plug-in sets are evaluated once the action has returned, as in the overlay
+        // actions (OfxEffectInstance::onOverlayPenDown(), #2479)
+        const KnobChanges_RAII changes( _imp->getHolderIfAny() );
+        stat = _imp->entryPoint->penDownAction(time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, pos, viewportPos, /*pressure=*/ 1.);
+    }
     if (stat == kOfxStatOK) {
         update();
     }
@@ -500,7 +513,12 @@ CustomParamInteract::mouseMoveEvent(QMouseEvent* e)
     // without mouse tracking, the motion events come with a button down
     const double pressure = (e->buttons() == Qt::NoButton) ? 0. : 1.;
     _imp->entryPoint->setKeyModifiers( QtEnumConvert::fromQtModifiers( e->modifiers() ) );
-    OfxStatus stat = _imp->entryPoint->penMotionAction(time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, pos, viewportPos, pressure);
+    OfxStatus stat;
+    {
+        // what the plug-in sets is evaluated once the action has returned (see mousePressEvent())
+        const KnobChanges_RAII changes( _imp->getHolderIfAny() );
+        stat = _imp->entryPoint->penMotionAction(time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, pos, viewportPos, pressure);
+    }
     if (stat == kOfxStatOK) {
         update();
     }
@@ -522,7 +540,12 @@ CustomParamInteract::mouseReleaseEvent(QMouseEvent* e)
     // the button is up: pressure 0 ("If a pen has only two states (eg: a mouse button), these should map
     // to 0.0 and 1.0", ofxInteract.h)
     _imp->entryPoint->setKeyModifiers( QtEnumConvert::fromQtModifiers( e->modifiers() ) );
-    OfxStatus stat = _imp->entryPoint->penUpAction(time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, pos, viewportPos, /*pressure=*/ 0.);
+    OfxStatus stat;
+    {
+        // what the plug-in sets is evaluated once the action has returned (see mousePressEvent())
+        const KnobChanges_RAII changes( _imp->getHolderIfAny() );
+        stat = _imp->entryPoint->penUpAction(time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, pos, viewportPos, /*pressure=*/ 0.);
+    }
     if (stat == kOfxStatOK) {
         update();
     }
@@ -540,7 +563,12 @@ CustomParamInteract::focusInEvent(QFocusEvent* /*e*/)
     }
     double time = timeLine->currentFrame();
     _imp->entryPoint->setKeyModifiers( QtEnumConvert::currentKeyboardModifiers() );
-    OfxStatus stat = _imp->entryPoint->gainFocusAction(time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0);
+    OfxStatus stat;
+    {
+        // what the plug-in sets is evaluated once the action has returned (see mousePressEvent())
+        const KnobChanges_RAII changes( _imp->getHolderIfAny() );
+        stat = _imp->entryPoint->gainFocusAction(time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0);
+    }
     if (stat == kOfxStatOK) {
         update();
     }
@@ -558,7 +586,12 @@ CustomParamInteract::focusOutEvent(QFocusEvent* /*e*/)
     }
     double time = timeLine->currentFrame();
     _imp->entryPoint->setKeyModifiers( QtEnumConvert::currentKeyboardModifiers() );
-    OfxStatus stat = _imp->entryPoint->loseFocusAction(time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0);
+    OfxStatus stat;
+    {
+        // what the plug-in sets is evaluated once the action has returned (see mousePressEvent())
+        const KnobChanges_RAII changes( _imp->getHolderIfAny() );
+        stat = _imp->entryPoint->loseFocusAction(time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0);
+    }
     if (stat == kOfxStatOK) {
         update();
     }
@@ -575,10 +608,14 @@ CustomParamInteract::keyPressEvent(QKeyEvent* e)
     const Key key = QtEnumConvert::fromQtKey( (Qt::Key)e->key() );
     _imp->entryPoint->setKeyModifiers( keyModifiersAfterKeyEvent(key, QtEnumConvert::fromQtModifiers( e->modifiers() ), true) );
     OfxStatus stat;
-    if ( e->isAutoRepeat() ) {
-        stat = _imp->entryPoint->keyRepeatAction( time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, (int)key, keyStr.data() );
-    } else {
-        stat = _imp->entryPoint->keyDownAction( time, scale, /*view=*/ 0,_imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, (int)key, keyStr.data() );
+    {
+        // what the plug-in sets is evaluated once the action has returned (see mousePressEvent())
+        const KnobChanges_RAII changes( _imp->getHolderIfAny() );
+        if ( e->isAutoRepeat() ) {
+            stat = _imp->entryPoint->keyRepeatAction( time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, (int)key, keyStr.data() );
+        } else {
+            stat = _imp->entryPoint->keyDownAction( time, scale, /*view=*/ 0,_imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, (int)key, keyStr.data() );
+        }
     }
     if (stat == kOfxStatOK) {
         update();
@@ -598,7 +635,12 @@ CustomParamInteract::keyReleaseEvent(QKeyEvent* e)
     QByteArray keyStr = OfxParamOverlayInteract::keyStringFromText( e->text() );
     const Key key = QtEnumConvert::fromQtKey( (Qt::Key)e->key() );
     _imp->entryPoint->setKeyModifiers( keyModifiersAfterKeyEvent(key, QtEnumConvert::fromQtModifiers( e->modifiers() ), false) );
-    OfxStatus stat = _imp->entryPoint->keyUpAction( time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, (int)key, keyStr.data() );
+    OfxStatus stat;
+    {
+        // what the plug-in sets is evaluated once the action has returned (see mousePressEvent())
+        const KnobChanges_RAII changes( _imp->getHolderIfAny() );
+        stat = _imp->entryPoint->keyUpAction( time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, (int)key, keyStr.data() );
+    }
     if (stat == kOfxStatOK) {
         update();
     } else {

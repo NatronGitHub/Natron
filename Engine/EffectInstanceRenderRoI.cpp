@@ -876,6 +876,10 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
 
     // renderRoI recurses upstream, once per node: stop before the stack overflows (#1440)
     GraphDepthGuard depthGuard(eGraphTraversalRender, this);
+    // the renders nested in this one are upstream of it: if one needs OpenGL and gets no context, this one fails with
+    // it, without a message of its own (OpenGLFrameLease::neededRenderGotNoContext())
+    // (not const: setNeededRenderGotNoContext() writes it through NodeRenderScope::tCurrent)
+    OpenGLFrameLease::NodeRenderScope noContextScope;
     // the render lock of the render action downstream, if it called this (see RenderLock)
     UpstreamRenderLockRelease downstreamRenderLock;
     if ( depthGuard.isTooDeep() ) {
@@ -1306,7 +1310,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         useTransforms = settings && settings->isTransformConcatenationEnabled();
         if (useTransforms) {
             tls->currentRenderArgs.transformRedirections = std::make_shared<InputMatrixMap>();
-            tryConcatenateTransforms( args.time, frameArgs->draftMode, args.view, args.scale, tls->currentRenderArgs.transformRedirections.get() );
+            tryConcatenateTransforms( args.time, frameArgs->draftMode, args.view, renderMappedScale, tls->currentRenderArgs.transformRedirections.get() );
         }
     }
 
@@ -1595,13 +1599,13 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         return eRenderRoIRetCodeFailed;
     } else if ( !canRenderOnCPU() ) {
         // A plug-in that can't render on the CPU, and none of whose GPU APIs this build has (e.g. CUDA on macOS): the
-        // GPU choice above didn't run (Plugin::supportsAnyGPUApi()). Such a plug-in isn't offered for new nodes, but a
-        // project keeps its nodes (Plugin::isOffered()). Or one that sets kOfxImageEffectPropCPURenderSupported to
-        // "false" on its instance only, and whose OpenGL is disabled for it (the Preferences, which also turn the
-        // project's GPU rendering off when no GPU API is enabled, the plug-in's switch, the project, the node), or
-        // whose OpenGL context failed to attach (Node::getCurrentOpenGLRenderSupport()). "a host SHOULD render a
-        // plug-in that sets this property to "false" only with a GPU API that the plug-in supports, never with images
-        // in CPU memory" (ofxGPURender.h)
+        // GPU choice above didn't run (Plugin::supportsAnyGPUApi()). Such a plug-in isn't offered
+        // (Plugin::isOffered()), and its nodes are disabled (Node::isPluginUnavailable()): they don't render. Or one
+        // that sets kOfxImageEffectPropCPURenderSupported to "false" on its instance only, and whose OpenGL is disabled
+        // for it (the Preferences, which also turn the project's GPU rendering off when no GPU API is enabled, the
+        // plug-in's switch, the project, the node), or whose OpenGL context failed to attach
+        // (Node::getCurrentOpenGLRenderSupport()). "a host SHOULD render a plug-in that sets this property to "false"
+        // only with a GPU API that the plug-in supports, never with images in CPU memory" (ofxGPURender.h)
         if ( aborted() ) {
             return eRenderRoIRetCodeAborted;
         }
@@ -2737,8 +2741,14 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         glRenderScope.reset();
         glActionContext.reset();
         gpuSessionThread.reset();
+        const bool gpuOutOfMemory = gpuSession && gpuSession->outOfMemory();
         gpuSession.reset();
         gpuThreadScope.reset();
+        if (gpuOutOfMemory && frameQueue.queue) {
+            // after the session gave its buffers back: the next renders on the device, the plug-in's own allocations
+            // included, get that memory (GPURenderSession::setOutOfMemory())
+            frameQueue.queue->trimBufferPool();
+        }
         frameQueue.release();
         if (useRenderClone) {
             releaseRenderInstance(renderInstance);
@@ -3096,11 +3106,19 @@ EffectInstance::renderRoIInternal(EffectInstance* self,
     const bool isDiskRender = rootEffect && rootEffect->isDiskRenderNode();
     const bool isInteractiveRender = !appPTR->isBackground() && !isDiskRender;
 
+    // EndSequenceRender only after a BeginSequenceRender that succeeded (as in the scheduler's sequence renders,
+    // OutputSchedulerThread.cpp): after a successful Begin, "kOfxImageEffectActionEndSequenceRender action will be
+    // called on the instance" (Begin's \post, ofxImageEffect.h), also if the render is aborted or fails; a failed Begin
+    // is followed by no Render, and a precondition of End is that "kOfxImageEffectActionRender action was called at
+    // least once on the instance" (End's \pre)
+    bool beginSucceeded = false;
     if (callBegin) {
         assert( self->isSupportedRenderScale(self->supportsRenderScaleMaybe(), renderMappedScale) );
         if (self->beginSequenceRender_public(time, time, 1, isInteractiveRender, renderMappedScale, isSequentialRender,
                                        isRenderMadeInResponseToUserInteraction, frameArgs->draftMode, view, planesToRender->useOpenGL, planesToRender->glContextData) == eStatusFailed) {
             renderStatus = eRenderingFunctorRetFailed;
+        } else {
+            beginSucceeded = true;
         }
     }
 
@@ -3180,7 +3198,7 @@ EffectInstance::renderRoIInternal(EffectInstance* self,
     } // if (renderStatus != eRenderingFunctorRetFailed) {
 
     ///never call endsequence render here if the render is sequential
-    if (callBegin) {
+    if (beginSucceeded) {
         assert( self->isSupportedRenderScale(self->supportsRenderScaleMaybe(), renderMappedScale) );
         if (self->endSequenceRender_public(time, time, 1, isInteractiveRender, renderMappedScale,
                                      isSequentialRender,

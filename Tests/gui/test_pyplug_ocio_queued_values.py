@@ -8,7 +8,8 @@
 # test_preset_import_rendering_read.py tests that race). The test holds every node that it creates as being rendered
 # (NatronGuiTest.holdRenderingOfNewNodes()), at the creation of the PyPlug and at the loads of the project that it
 # saves, as .ntp and as Python. The names stay shown as missing (the plug-in shows their text, not their menu), and
-# closing the loaded project asks nothing. Needs Tests/data/pyplugs (NatronTestOcioConfig.py) in NATRON_PLUGIN_PATH,
+# closing the loaded project asks nothing (#2316: the values set when the hold is released leave the project as the
+# file has it, also for a node whose parameter follows one of them through an expression, which they refresh). Needs Tests/data/pyplugs (NatronTestOcioConfig.py) in NATRON_PLUGIN_PATH,
 # openfx-io and OpenColorIO 2.2 or later (ocio://default). Before the fix, found while fixing #3164, the color spaces
 # that ocio://default doesn't have were replaced with its default one.
 import os
@@ -78,6 +79,13 @@ try:
     for node, space, param, value in MISSING:
         if param:
             app.getNode(pyplug_name + "." + node).getParam(param).setValue(value)
+    # a node whose parameter follows, through an expression, a parameter that the PyPlug's Read sets when the hold
+    # is released (its original frame range, which the plug-in reads from its file)
+    follower = app.createNode(DOT)
+    check(follower is not None and follower.setScriptName("Follower"), "cannot create the Follower node")
+    follow = follower.createIntParam("follow", "Follow")
+    check(follow.setExpression("%s.PyPlugRead.originalFrameRange.getValue(0)" % pyplug_name, False),
+          "cannot set the expression of Follower.follow")
     # a Read node of a sequence of 3 frames, of which the project keeps 1: the plug-in sets the frame range from the
     # file when a Python project's script set it, and Natron gives it back
     for frame in (1, 2, 3):

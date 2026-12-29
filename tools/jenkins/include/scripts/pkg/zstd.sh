@@ -2,7 +2,7 @@
 
 # Install zstd
 # see https://www.linuxfromscratch.org/lfs/view/development/chapter08/zstd.html
-# libtiff, curl, libarchive, boost_iostreams, Qt and others use libzstd if they find it.
+# libtiff, curl, boost_iostreams, Qt and others use libzstd if they find it.
 # On Rocky Linux 9, libzstd-devel comes with the toolchain packages, so without this
 # package they would link the system libzstd.so.1, which is not bundled, and the SDK's
 # pkg-config could not resolve their "Requires.private: libzstd".

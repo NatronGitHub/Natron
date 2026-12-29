@@ -102,6 +102,11 @@ public:
      */
     void removeNode(NodeGui *node);
 
+    // Forgets the undo history when one of its commands edits the node, whose GUI or the GUI of whose parameters goes
+    // away (the commands hold the rows that they edit), as CurveEditor::forgetUndoHistoryOf() does:
+    // forgetUndoHistoryOfNode()
+    void forgetUndoHistoryOf(const Node* node);
+
     /**
      * @brief Center the content of the dope sheet view on the timeline range
      * ['xMin', 'xMax'].

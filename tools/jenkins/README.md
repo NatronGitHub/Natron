@@ -82,7 +82,7 @@ Plug-ins: openfx-misc, openfx-io, openfx-arena and openfx-gmic are always built 
 
 `ARENA_ALLOW_ANY_MAGICK`: `build-plugins.sh` stops if the `Magick++` that pkg-config finds for openfx-arena is not Natron's ImageMagick 7 build (version 7, and a Q32 HDRI `libname` or a prefix in `MAGICK7_PREFIX`). Set to 1 to build openfx-arena with that ImageMagick anyway, e.g. ImageMagick 6 (Natron 2.5's; the output of some plug-ins differs, see openfx-arena's `ChangeLog.md`) or a stock Q16 ImageMagick 7.
 
-Qt modules: the packages of the three platforms ship only the Qt modules of `qt-modules.sh` (Core, Gui, Widgets, Network, Concurrent, DBus, PrintSupport, Svg, Xml and Qml, the QML engine that libpyside2 links), with the Qt plug-ins and the PySide modules that link no other Qt module and whose Qt libraries are all present (#2311). The PySide2 modules are QtCore, QtGui, QtWidgets, QtNetwork, QtConcurrent, QtPrintSupport, QtXml, QtUiTools and QtOpenGLFunctions everywhere, plus QtSvg on macOS and Linux, QtQml on macOS and Windows, and QtAxContainer on Windows (MSYS2's qt5-svg is not installed, and the Linux SDK builds no QML). There is no QtWebEngine (Chromium), QtPdf (PDFium), Qt 3D, Qt Quick, no QML debugging plug-ins, and none of the GPL-3.0-only Qt modules, in either licence: a Python script that imports their PySide module gets an `ImportError`. To ship another module, add it to `qt-modules.sh`, and on Linux to the SDK's `include/scripts/pkg/qt5.sh` (`QT5_REPOSITORIES`) and `pyside2.sh` (`-DMODULES`), then add the notices of what it bundles to the About window (`tools/license`).
+Qt modules: the packages of the three platforms ship only the Qt modules of `qt-modules.sh` (Core, Gui, Widgets, Network, Concurrent, DBus, PrintSupport, Xml and Qml, the QML engine that libpyside2 links), with the Qt plug-ins and the PySide modules that link no other Qt module and whose Qt libraries are all present (#2311), except the plug-ins of `NATRON_QT_PLUGINS_LEFT_OUT` (the qtimageformats module's: TIFF, WebP, ICNS...; qtbase's PNG, JPEG, GIF and ICO support stays). Natron doesn't use Qt SVG: it is left out, with its image format and icon engine plug-ins. The PySide2 modules are QtCore, QtGui, QtWidgets, QtNetwork, QtConcurrent, QtPrintSupport, QtXml, QtUiTools and QtOpenGLFunctions everywhere, plus QtQml on macOS and Windows, and QtAxContainer on Windows (the Linux SDK builds no QML, nor qtsvg and qtimageformats; the macOS SDK has QML and qtsvg because MacPorts' py311-pyside2 depends on them). There is no QtWebEngine (Chromium), QtPdf (PDFium), Qt 3D, Qt Quick, no QML debugging plug-ins, and none of the GPL-3.0-only Qt modules, in either licence: a Python script that imports their PySide module gets an `ImportError`. To ship another module, add it to `qt-modules.sh`, and on Linux to the SDK's `include/scripts/pkg/qt5.sh` (`QT5_REPOSITORIES`) and `pyside2.sh` (`-DMODULES`), then add the notices of what it bundles to the About window (`tools/license`).
 
 `EXTRA_PYTHON_MODULES_SCRIPT`: Path to a python script that should install extra modules with `pip` or `easy_install`.
 
@@ -112,22 +112,3 @@ Mac:
 ----
 
 See `INSTALL_MACOS.md` in the main Natron repository: libraries are handled by macports. To update a Natron-specific package, the MacPorts `Portfile` located in `Natron/tools/MacPorts` can to be updated.
-
-
-Jenkins
--------
-
-Launching a build manually on the VM on ci-inria:
-Set `DEBUG_SCRIPTS` to 1 to keep all elements built and path checked out so that if re-triggering a jenkins.sh
-call attempts to re-use an existing build.
-```
-export DEBUG_SCRIPTS=1 
-JOB_NAME="CustomBuild" BUILD_NUMBER=1 GIT_URL=https://github.com/NatronGitHub/Natron.git GIT_BRANCH=master GIT_COMMIT=08f891ceb8b21ce83eb224f8e035d700310580d2 UNIT_TESTS=true NATRON_LICENSE=GPL ./jenkins.sh
-```
-
-
-
-
-
-
-

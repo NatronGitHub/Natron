@@ -5,9 +5,9 @@
 # Headers only (MIT): FFmpeg loads NVIDIA's driver libraries (libcuda, libnvidia-encode) at run
 # time, so nothing of the driver is linked or bundled. The same version as MSYS2's
 # mingw-w64-ffnvcodec-headers (Windows); 13.0 needs an NVIDIA driver 570 or newer (its README).
-NVCODEC_HEADERS_VERSION=13.0.19.0
+NVCODEC_HEADERS_VERSION=13.0.19.1
 NVCODEC_HEADERS_TAR="nv-codec-headers-${NVCODEC_HEADERS_VERSION}.tar.gz"
-NVCODEC_HEADERS_SHA256=86d15d1a7c0ac73a0eafdfc57bebfeba7da8264595bf531cf4d8db1c22940116
+NVCODEC_HEADERS_SHA256=c293161bd92dac53f2f8fab08abcd4f96773c3644a57b23c2260b4be2311ab2f
 if download_step; then
     download_github FFmpeg nv-codec-headers "${NVCODEC_HEADERS_VERSION}" n "${NVCODEC_HEADERS_TAR}" "$NVCODEC_HEADERS_SHA256"
 fi

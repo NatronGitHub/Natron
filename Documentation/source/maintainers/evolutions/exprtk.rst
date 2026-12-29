@@ -796,7 +796,8 @@ graph by name. The 2.6 symbols are 3.0's, adapted: ``thisParam`` (with
 ``.name``, ``.exists``, ``frame``, ``view`` and ``dimension`` as numbers
 like in 2.6 Python, ``curve(frame, dimension)``, ``random``,
 ``randomInt``, the ``ExprUtils`` functions and ``str``. ``thisItem`` is
-dropped (2.6 has no item tables), the view argument of a parameter read is
+left out: the parameters of Roto shapes and strokes, the only ones that
+have it in 2.6, keep their Python expressions. The view argument of a parameter read is
 dropped (2.6 parameters are not split per view), and ``rod`` is left for
 later, because reading a region of definition from inside an expression
 evaluated during a render needs its own review.

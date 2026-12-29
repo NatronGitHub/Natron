@@ -126,6 +126,14 @@ ToolButton::getMenuIcon() const
     return _imp->_menuIcon;
 }
 
+void
+ToolButton::setIcons(const QIcon& toolButtonIcon,
+                     const QIcon& menuIcon)
+{
+    _imp->_toolbuttonIcon = toolButtonIcon;
+    _imp->_menuIcon = menuIcon;
+}
+
 bool
 ToolButton::hasChildren() const
 {

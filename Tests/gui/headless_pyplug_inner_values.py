@@ -52,7 +52,7 @@ def state(app, name):
         "gain": with_expression(app.getNode(name).getParam("gain")),
         "premultiply": roto.getParam("premultiply").getValue(),
         "feather": square.getFeatherDistanceParam().getValue(),
-        "opacity": with_expression(roto.getParam("opacity")),
+        "opacity": with_expression(square.getOpacityParam()),
         "otherMaskInvert": other.getParam("maskInvert").getValue(),
         "otherMix": with_expression(other.getParam("mix")),
         "subPremultiply": sub_roto.getParam("premultiply").getValue(),
@@ -82,7 +82,7 @@ def edit(app, name):
     roto = app.getNode(name + ".Roto")
     roto.getParam("premultiply").set(True)
     roto.getRotoContext().getItemByName("Square").getFeatherDistanceParam().set(25.)
-    roto.getParam("opacity").setExpression("thisGroup.amount.get() / 2", False)
+    roto.getRotoContext().getItemByName("Square").getOpacityParam().setExpression("thisGroup.amount.get() / 2", False)
     other = app.getNode(name + ".Other")
     other.getParam("maskInvert").set(False)  # its default value
     other.getParam("mix").setExpression("", False)
@@ -202,10 +202,12 @@ def main(app):
 
         # saved by Natron 2.5, which didn't save every parameter with an expression: the saved values go over the
         # script's, which keeps its expressions (also that of the PyPlug's gain) and the value that was set back to its
-        # default
+        # default. The shapes are those of the file, whose expressions a project of Natron 2.5 doesn't give them (it
+        # only copied there the expression of the node's parameter, which their selection showed): the Square has its
+        # saved value
         app = load(app, write(os.path.join(tmp, "natron-2.5.ntp"), natronrunner.saved_by_natron25(text)))
         check(not app.projectLoadedWithErrors(), "the Natron 2.5 project loaded with errors")
-        expected = dict(EDITED_STATE, gain=("thisNode.amount.get() * 2", 1.5), otherMaskInvert=True,
+        expected = dict(EDITED_STATE, gain=("thisNode.amount.get() * 2", 1.5), opacity=("", 1.), otherMaskInvert=True,
                         otherMix=("thisGroup.amount.get()", 0.75))
         check(state(app, edited_name) == expected, "Natron 2.5: %s" % (state(app, edited_name),))
         check(state(app, nested_name) == expected, "Natron 2.5, nested: %s" % (state(app, nested_name),))

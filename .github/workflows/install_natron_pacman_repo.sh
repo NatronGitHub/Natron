@@ -2,8 +2,10 @@
 
 NATRON_DIR=
 NATRON_REPO_DIR=
+# SDK_FLAVOUR=qt6: for the Qt 6 builds (natron-build-deps-qt6, RB-2.7): the same repository,
+# without the Qt 5 overrides (natron_repo_common.sh)
 if [[ -z $1 || -z $2 ]]; then
-  echo "Usage: $(basename $0) <natron_directory> <natron_repo_directory>"
+  echo "Usage: [SDK_FLAVOUR=qt5|qt6] $(basename $0) <natron_directory> <natron_repo_directory>"
   exit 1
 else
   NATRON_DIR=$(realpath $1)
@@ -45,9 +47,11 @@ if [[ -e "${NATRON_REPO_DIR}/natron.db.tar.gz" ]]; then
     echo "Using the package repository already in ${NATRON_REPO_DIR}"
     REPO_URLS=()
 fi
-# fetch URL FILE: download URL into FILE (-O: never FILE.1)
+# fetch URL FILE: download URL into FILE (-O: never FILE.1), retrying on network errors and on HTTP 429
+# and 5xx (wget retries an HTTP error only if it is listed)
 fetch() {
-    wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused --no-verbose -O "$2" "$1"
+    wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused \
+        --retry-on-http-error=429,500,502,503,504 --no-verbose -O "$2" "$1"
 }
 # sha256_ok ZIP: ZIP matches the checksum of ZIP.sha256 (sha256sum format, uploaded with it by
 # sdk_release.sh). This catches a corrupt or truncated download and a zip replaced without its
@@ -102,5 +106,6 @@ UNIX_NATRON_REPO_DIR=`cygpath -u ${NATRON_REPO_DIR}`
 natron_repo_init ${UNIX_NATRON_REPO_DIR}
 
 # Natron packages that replace MSYS2's (e.g. freetype with the ULABS fix, #1287)
-# are never picked by pacman from the [natron] repository on its own.
+# are never picked by pacman from the [natron] repository on its own. Those of the
+# SDK_FLAVOUR (default qt5; qt6: not qt5-base, natron_repo_overrides).
 natron_repo_install_overrides || exit 1

@@ -139,9 +139,10 @@ rendered (see the worked example in :ref:`maint-rendering`).
 
 The node hash (``Node::computeHashInternal`` in ``Engine/Node.cpp``) is
 computed from the node's :term:`knobs age`, the hashes of its inputs, its script
-name, the project creation time, and the project's conversion of alpha-only
-images to color (``Project::getAlphaToColor()``, the "Natron 2.5 Alpha to Color"
-project setting): two loads of the same project that differ only in that
+name, the project creation time and cache ID tag (see below), and the
+project's conversion of alpha-only images to color
+(``Project::getAlphaToColor()``, the "Natron 2.5 Alpha to Color" project
+setting): two loads of the same project that differ only in that
 setting have the same saved knobs ages. The knobs age is a counter, not a hash of
 the knob values: every significant change of a knob increments it
 (``Node::incrementKnobsAge``), so the node hash changes and every downstream
@@ -169,13 +170,21 @@ The knobs age is saved in the project file, together with a per-node cache
 ID, so that the disk caches still match after the project is reopened. The
 cache ID identifies the owner of the node's cache entries: it is the node's
 fully qualified name when it was created, after a prefix made from the
-project's creation time (``Project::getCacheIDPrefix``), so that two projects
-whose nodes have the same names, opened one after the other, don't remove
-each other's entries from the disk caches. No two live nodes of a process have
+project's creation time and cache ID tag (``Project::getCacheIDPrefix``), so
+that two projects whose nodes have the same names, opened one after the other,
+don't remove each other's entries from the disk caches. Both are saved in the
+project file, a *.ntp* file or a Python project
+(``App.setProjectCreationTime()``). The projects that a process creates get
+increasing creation times, in ms, also within one tick of the clock (about
+15.6 ms on Windows),
+and the tag is a random number that each process draws once, so that two
+processes creating a project in the same ms give them different prefixes: the
+disk caches keep the entries of a process for the next one, which may open the
+project of the other process. No two live nodes of a process have
 the same cache ID (``AppManager::reserveCacheID``). A saved cache ID without
 the project's prefix (saved by Natron 2.5, or copied from another project) is
-replaced when the node is loaded. Two project files with the same creation
-time (a copy saved with *Save As*, or a file copied in a file manager) share
+replaced when the node is loaded. Two loads of one project file, and two
+copies of it (saved with *Save As*, or copied in a file manager), share
 their cache IDs, as they share their image hashes: editing one can remove the
 entries that the other saved in the disk caches, which then renders them
 again. After a load, the first change replaces the age with a random 64-bit

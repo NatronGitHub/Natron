@@ -335,6 +335,18 @@ Effect::isOutputNode()
     return n->getEffectInstance()->isOutput();
 }
 
+// A graph edit from Python (Effect.destroy(), connectInput(), setScriptName(), ...) changes the project, as the same
+// edit in the Node Graph does (Gui/NodeGraphUndoRedo.cpp): it is marked modified, and auto-saved. Main thread only.
+// (Nothing while a project loads: Project::triggerAutoSave() ignores the changes of a load.) An edit that sets the
+// value that the node has already changes nothing, and doesn't mark the project.
+static void
+markProjectModified(const AppInstancePtr& app)
+{
+    if (app) {
+        app->triggerAutoSave();
+    }
+}
+
 // Effect.destroy(), and the deletion that Effect.destroyLater() queues: on the main thread
 static void
 destroyEffectNode(const NodePtr& node,
@@ -345,9 +357,12 @@ destroyEffectNode(const NodePtr& node,
 
     // in an undo group (App.beginUndoGroup()), the node is only deactivated, so that undo can restore it
     if ( app && app->deleteNodeInUndoGroup(node, autoReconnect) ) {
+        markProjectModified(app);
+
         return;
     }
     node->destroyNode(false, autoReconnect);
+    markProjectModified(app);
 }
 
 void
@@ -524,7 +539,7 @@ reportEditFailure(bool queued,
     if (!queued) {
         PyErr_SetString( PyExc_RuntimeError, text.c_str() );
     } else if (app) {
-        app->appendToScriptEditor(text);
+        app->appendPlainTextToScriptEditor(text);
     } else {
         std::cerr << text << std::endl;
     }
@@ -735,9 +750,13 @@ Effect::connectInput(int inputNumber,
         return false;
     }
     if ( canConnectInput(inputNumber, input) ) {
-        recordInputsForUndoGroup();
+        recordInputsForUndoGroup(inputNumber);
+        const bool connected = getInternalNode()->connectInput(input->getInternalNode(), inputNumber);
+        if (connected) {
+            markProjectModified( getInternalNode()->getApp() );
+        }
 
-        return getInternalNode()->connectInput(input->getInternalNode(), inputNumber);
+        return connected;
     } else {
         return false;
     }
@@ -782,7 +801,7 @@ Effect::connectInputWithReformat(int inputNumber,
 
         return NULL;
     }
-    recordInputsForUndoGroup();
+    recordInputsForUndoGroup(inputNumber);
     bool ok;
     const NodePtr reformat = PixelAspectReformat::connectWithReformat(node, inputNumber, inputNode, &ok);
     if (!ok) {
@@ -790,6 +809,7 @@ Effect::connectInputWithReformat(int inputNumber,
 
         return NULL;
     }
+    markProjectModified( node->getApp() );
     if (!reformat) {
         return NULL; // connected directly: None
     }
@@ -809,18 +829,20 @@ Effect::disconnectInput(int inputNumber)
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
-    recordInputsForUndoGroup();
-    getInternalNode()->disconnectInput(inputNumber);
+    recordInputsForUndoGroup(inputNumber);
+    if (getInternalNode()->disconnectInput(inputNumber) != -1) {
+        markProjectModified( getInternalNode()->getApp() );
+    }
 }
 
 void
-Effect::recordInputsForUndoGroup()
+Effect::recordInputsForUndoGroup(int inputNumber)
 {
     NodePtr node = getInternalNode();
     AppInstancePtr app = node ? node->getApp() : AppInstancePtr();
 
     if (app) {
-        app->recordInputsForUndoGroup(node);
+        app->recordInputsForUndoGroup(node, inputNumber);
     }
 }
 
@@ -996,6 +1018,7 @@ Effect::setScriptName(const QString& scriptName)
     } catch (...) {
         return false;
     }
+    markProjectModified( getInternalNode()->getApp() );
 
     return true;
 }
@@ -1020,7 +1043,12 @@ Effect::setLabel(const QString& name)
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
-    return getInternalNode()->setLabel( name.toStdString() );
+    const NodePtr node = getInternalNode();
+    const std::string before = node->getLabel_mt_safe();
+    node->setLabel( name.toStdString() );
+    if (node->getLabel_mt_safe() != before) {
+        markProjectModified( node->getApp() );
+    }
 }
 
 QString
@@ -1032,7 +1060,7 @@ Effect::getInputLabel(int inputNumber)
     try {
         return QString::fromUtf8( getInternalNode()->getInputLabel(inputNumber).c_str() );
     } catch (const std::exception& e) {
-        getInternalNode()->getApp()->appendToScriptEditor( e.what() );
+        getInternalNode()->getApp()->appendPlainTextToScriptEditor( e.what() );
     }
 
     return QString();
@@ -1046,6 +1074,132 @@ Effect::getPluginID() const
     }
 
     return QString::fromUtf8( getInternalNode()->getPluginID().c_str() );
+}
+
+int
+Effect::getPluginMajorVersion() const
+{
+    if ( raiseIfEffectDeleted(this, true) ) {
+        return -1;
+    }
+
+    return getInternalNode()->getMajorVersion();
+}
+
+NodeUpgradeReport
+Effect::upgradeToLatestVersion()
+{
+    // it replaces the node in the graph, which the renders read
+    if ( raiseIfNotMainThread("Effect.upgradeToLatestVersion()") || raiseIfEffectDeleted(this) ) {
+        return NodeUpgradeReport();
+    }
+    // the upgrade destroys the node, which an undo group would have to bring back
+    const AppInstancePtr app = getInternalNode()->getApp();
+    if ( app && (app->getUndoGroupDepth() > 0) ) {
+        PyErr_SetString(PyExc_RuntimeError, "Effect.upgradeToLatestVersion(): an undo group is open, and the upgrade can't be undone");
+
+        return NodeUpgradeReport();
+    }
+
+    return NodeUpgradeReport( upgradeNodeToLatestMajor( getInternalNode() ) );
+}
+
+NodeUpgradeReport::NodeUpgradeReport(const NodeUpgradeResult& result)
+    : _result(result)
+{
+}
+
+namespace {
+std::list<QString>
+toQStrings(const std::vector<std::string>& strings)
+{
+    std::list<QString> list;
+    for (const std::string& str : strings) {
+        list.push_back( QString::fromUtf8( str.c_str() ) );
+    }
+
+    return list;
+}
+} // anonymous namespace
+
+QString
+NodeUpgradeReport::getNodeName() const
+{
+    return QString::fromUtf8( _result.nodeName.c_str() );
+}
+
+QString
+NodeUpgradeReport::getPluginID() const
+{
+    return QString::fromUtf8( _result.pluginID.c_str() );
+}
+
+int
+NodeUpgradeReport::getOldVersion() const
+{
+    return _result.oldMajor;
+}
+
+int
+NodeUpgradeReport::getNewVersion() const
+{
+    return _result.newMajor;
+}
+
+bool
+NodeUpgradeReport::isUpgraded() const
+{
+    return _result.upgraded;
+}
+
+QString
+NodeUpgradeReport::getReason() const
+{
+    return _result.reason;
+}
+
+std::list<QString>
+NodeUpgradeReport::getParamsNotCarriedOver() const
+{
+    return toQStrings(_result.paramsNotCarriedOver);
+}
+
+std::list<QString>
+NodeUpgradeReport::getNewParams() const
+{
+    return toQStrings(_result.newParams);
+}
+
+std::list<QString>
+NodeUpgradeReport::getDefaultsChanged() const
+{
+    return toQStrings(_result.defaultsChanged);
+}
+
+std::list<QString>
+NodeUpgradeReport::getLinksNotRestored() const
+{
+    return toQStrings(_result.linksNotRestored);
+}
+
+std::list<QString>
+NodeUpgradeReport::getInputsNotReconnected() const
+{
+    return toQStrings(_result.inputsNotReconnected);
+}
+
+Effect*
+NodeUpgradeReport::getNode() const
+{
+    const NodePtr node = _result.node.lock();
+
+    return ( node && node->isActivated() ) ? new Effect(node) : NULL;
+}
+
+QString
+NodeUpgradeReport::getDescription() const
+{
+    return describeNodeUpgrade(_result);
 }
 
 Param*
@@ -1142,7 +1296,9 @@ Effect::getParams() const
         return {};
     }
     std::list<Param*> ret;
-    const KnobsVec& knobs = getInternalNode()->getKnobs();
+    // a copy made under the holder's mutex: a render callback may call it while the main thread adds a user parameter
+    const EffectInstancePtr effect = getInternalNode()->getEffectInstance();
+    const KnobsVec knobs = effect ? effect->getKnobs_mt_safe() : KnobsVec();
 
     for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
         Param* p = createParamWrapperForKnob(*it);
@@ -1218,7 +1374,14 @@ Effect::setPosition(double x,
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
-    getInternalNode()->setPosition(x, y);
+    const NodePtr node = getInternalNode();
+    double x0, y0, x1, y1;
+    node->getPosition(&x0, &y0);
+    node->setPosition(x, y);
+    node->getPosition(&x1, &y1);
+    if ( (x1 != x0) || (y1 != y0) ) {
+        markProjectModified( node->getApp() );
+    }
 }
 
 void
@@ -1242,7 +1405,14 @@ Effect::setSize(double w,
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
-    getInternalNode()->setSize(w, h);
+    const NodePtr node = getInternalNode();
+    double w0, h0, w1, h1;
+    node->getSize(&w0, &h0);
+    node->setSize(w, h);
+    node->getSize(&w1, &h1);
+    if ( (w1 != w0) || (h1 != h0) ) {
+        markProjectModified( node->getApp() );
+    }
 }
 
 void
@@ -1279,7 +1449,14 @@ Effect::setColor(double r,
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
-    getInternalNode()->setColor(r, g, b);
+    const NodePtr node = getInternalNode();
+    double r0, g0, b0, r1, g1, b1;
+    const bool hadColor = node->getColor(&r0, &g0, &b0);
+    node->setColor(r, g, b);
+    const bool hasColor = node->getColor(&r1, &g1, &b1);
+    if ( (hasColor != hadColor) || (r1 != r0) || (g1 != g0) || (b1 != b0) ) {
+        markProjectModified( node->getApp() );
+    }
 }
 
 bool
@@ -2047,6 +2224,22 @@ Effect::setSavedGroupPyPlug(const QString& pluginID,
     }
     // as a .ntp load does (AppInstance::createNodeInternal())
     app->setSavedGroupPyPlug( node, pythonModule.toStdString(), pluginID.toStdString(), static_cast<unsigned int>(version) );
+}
+
+void
+Effect::setCacheKeys(const QString& cacheID,
+                     unsigned long long knobsAge,
+                     unsigned long long valuesDigest)
+{
+    // the renders read the hashes (#2515)
+    if ( raiseIfNotMainThread("Effect.setCacheKeys()") ) {
+        return;
+    }
+    NodePtr node = getInternalNode();
+    if ( raiseIfNodeDeleted( node.get() ) ) {
+        return;
+    }
+    node->setCacheKeys( cacheID.toStdString(), static_cast<U64>(knobsAge), static_cast<U64>(valuesDigest) );
 }
 
 NATRON_PYTHON_NAMESPACE_EXIT

@@ -25,6 +25,8 @@ documentation pull request, with its date in `History of the rule
 decisions`_; any other copy of the rule (a checklist, a script's comment) is
 updated with it.
 
+.. _maint-guidelines-branches:
+
 Branches, Qt 5 and Qt 6 (Natron)
 --------------------------------
 
@@ -35,21 +37,29 @@ Branches, Qt 5 and Qt 6 (Natron)
   breaks, degrades or removes anything under Qt 5 goes to RB-2.7.
 - **RB-2.7 is the Qt 6 branch.** While RB-2.6 is maintained, it keeps as much
   Qt 5 support as possible (builds, guards, shims), so that RB-2.6 changes keep
-  merging into it. **RB-2.8** drops Qt 5 entirely.
-- **Open pull requests on RB-2.6 only**; open one on RB-2.7 only for Qt 6 work
-  that can't keep Qt 5 working. Review Qt 6 pull requests commit by commit
-  against these rules, and split large mixed ones.
+  merging into it. **RB-2.8** drops Qt 5 entirely: a change that only removes
+  Qt 5 support (guards, shims, the Qt 5 builds) waits for it, as an issue
+  rather than a pull request.
+- **Open pull requests on RB-2.6 only**, Qt 5-specific changes included
+  (PySide2 fixes, the ``aqua/qt5`` ports, Qt 5 workarounds); open one on
+  RB-2.7 only for Qt 6 work that can't keep Qt 5 working. Review Qt 6 pull
+  requests commit by commit against these rules, and split large mixed ones.
 - **Forward merge:** every RB-2.6 change that isn't Qt 5-specific must reach
   RB-2.7. A workflow keeps one "Merge RB-2.6 into RB-2.7" pull request open;
   merge it with a merge commit (never squash, never rebase it), after
-  reverting or adapting the Qt 5-only changes (PySide2, the MacPorts
-  ``aqua/qt5`` ports, Qt 5 workarounds). Resolve conflicts on a
+  reverting or adapting the Qt 5-only changes to Natron itself (PySide2 code,
+  Qt 5 workarounds). The SDK definitions (the MacPorts overlay, its
+  ``aqua/qt5`` ports included, the Linux SDK scripts, the Windows package
+  repository, ``tools/sdk-pins.txt``) are merged as they are: RB-2.6 and
+  RB-2.7 keep them identical. Resolve conflicts on a
   ``merge-RB-2.6-into-RB-2.7`` branch made from RB-2.7, keeping RB-2.7's Qt 6
   code, never with GitHub's "Resolve conflicts" button. See
   :ref:`maint-forward-merge`.
 - **Qt 6 builds are verified on RB-2.7.** Fix the problems that RB-2.7's Linux
   Qt 6 CI finds on RB-2.6 (keeping Qt 5 working), then forward-merge again.
-  Don't add Qt 6 CI jobs to RB-2.6, and build Qt 6 locally only on RB-2.7.
+  RB-2.6 holds both SDK definitions (Qt 5 + Python 3.11 and Qt 6 + Python
+  3.13) and their pins, kept identical on RB-2.7; Natron's own Qt 6 builds
+  and CI stay on RB-2.7, and Natron is built with Qt 6 locally only there.
 - **Every Qt 5-only section needs its Qt 6 counterpart**, and the other way
   round: a change in code under ``QT_VERSION < QT_VERSION_CHECK(6, 0, 0)`` (or
   the Qt 5 side of an ``#if``/``#else``), CMake code under ``NOT NATRON_QT6``,
@@ -155,13 +165,18 @@ Code (Natron)
   footage, for example), with instructions on where to put them. Every file
   path in a tutorial project is relative to the project (``[Project]/…``),
   never absolute. The projects are generated, for every tutorial where it can
-  be done: a headless ``make_*.py`` generator in git next to the tutorial
-  builds them under NatronRenderer, and no ``.ntp`` is kept in git. A Natron
-  workflow runs the generators at each release and every week, and publishes
-  one zip file per tutorial on a GitHub release, which the pages link (see
-  :ref:`maint-tutorial-projects`). *Why: the reader starts from the
-  tutorial's own state instead of rebuilding it from the pictures, and a
-  generated project keeps up with the nodes of each release.*
+  be done: a headless ``make_*.py`` generator in git next to the tutorial,
+  in a folder whose path has ``tutorial`` in it, builds them under
+  NatronRenderer, and no ``.ntp`` is kept in git. The tutorial's download is
+  the zip file that the generator writes, or ``<name>.zip`` for
+  ``make_<name>.py``. A Natron workflow runs the generators at each release
+  and every week, and publishes one zip file per tutorial on a GitHub
+  release, which the pages link; the release that the pages link is
+  replaced at every tag of the series until its first stable release, then
+  at stable tags only (see :ref:`maint-tutorial-projects`). *Why: the
+  reader starts from the tutorial's own state instead of rebuilding it from
+  the pictures, and a generated project keeps up with the nodes of each
+  release.*
 - **OpenFX:** see `OpenFX specification and ABI`_.
 
 .. _maint-guidelines-code-plugins:
@@ -359,11 +374,13 @@ C++ and Python versions
 - **Python:** Qt 5 builds use Python 3.11 with Qt 5.15.19 and
   PySide2/Shiboken2 5.15.19; Qt 6 builds use Python 3.13 (VFX Reference
   Platform CY2026/CY2027) with PySide6. Python 3.10 (end of life) is not used.
-  Exceptions: Windows uses MSYS2 UCRT64's rolling Python and its PySide2
-  (Python 3.14 today, which the packages must not ship: the Windows package
-  repository is moving to Python 3.13, see `CI and packages`_); the Linux CI
-  uses Ubuntu 24.04's Python 3.12 and PySide2; RB-2.7's Linux Qt 6 CI uses
-  Ubuntu 26.04's Python 3.14 and PySide6 6.10.
+  Exceptions: the Windows Qt 5 packages use Python 3.13, which the Windows
+  package repository builds, with the PySide2 and Shiboken2 built for it,
+  since MSYS2 only has a newer Python (see `CI and packages`_); RB-2.7's
+  Windows Qt 6 packages use MSYS2's Python (3.14 today) and PySide6; the
+  Windows CI uses MSYS2 UCRT64's rolling Python and its PySide2 (Python 3.14
+  today); the Linux CI uses Ubuntu 24.04's Python 3.12 and PySide2; RB-2.7's
+  Linux Qt 6 CI uses Ubuntu 26.04's Python 3.14 and PySide6 6.10.
 
 .. _maint-guidelines-ci-and-packages:
 
@@ -506,18 +523,29 @@ The workflows are described in :doc:`github-builds`; the rules are:
   updated. *Why: studios and plug-in developers build their Python modules
   and libraries for a platform year, and a package that ships newer versions
   can't load them.*
+  **Exception, Qt 6:** Natron's Qt 6 SDKs use the latest Qt 6.x release
+  (6.12 today), and the PySide6 and PyQt6 of the same release, not the
+  platform's Qt 6.8: the Qt 6.8 LTS patch releases reach open source only
+  months after the commercial ones, and Qt is used only inside Natron.
+  ``tools/vfx_caps.py`` holds the caps: CI checks the versions that the SDK
+  definitions pin against them, and each platform's installer script checks
+  the package that it makes.
   **Status:** the pinned Linux SDK image conforms (Python 3.11, Boost 1.91,
   OpenEXR 3.5, OpenColorIO 2.6, gcc 14.2). The pinned macOS SDKs, and the
-  packages built with them, conform too (Python 3.11, Boost 1.76, and 1.88
-  for poppler, OpenEXR 3.5, OpenColorIO 2.6, NumPy 2.4); the Python 3.13
+  packages built with them, conform too (Python 3.11, Boost 1.91, OpenEXR
+  3.5, OpenColorIO 2.6; they have no NumPy); the Python 3.13
   and 3.14 that MacPorts installs there are build tools only. OpenColorIO is
-  an overlay port, but OpenEXR and NumPy come from upstream MacPorts without
-  a pin, so a macOS SDK update must check their versions. The Windows
-  packages don't conform yet: they take MSYS2's current UCRT64 and
-  CLANGARM64 packages, which today include Python 3.14 and Boost 1.92, newer
-  than CY2027's 3.13 and 1.91. The Windows package repository
-  (``tools/MINGW-packages``) is moving to Python 3.13 and Boost 1.91; until
-  it has, the Windows packages are the known exception.
+  an overlay port, but OpenEXR comes from upstream MacPorts without a pin,
+  so a macOS SDK update must check its version. The qt6 SDKs,
+  which only RB-2.7's Qt 6 builds use, conform as well, with Python 3.13 as
+  the Python that they ship on macOS and Linux, except for Qt and PySide6
+  6.12, the Qt 6 exception above. The Windows Qt 5 packages conform too:
+  they take Boost 1.91 (``natron_boost``, which replaces MSYS2's newer
+  Boost) and Python 3.13 (3.13.18), with the PySide2 and Shiboken2 built for
+  it, from the Windows package repository (``tools/MINGW-packages``); that
+  Python is installed next to MSYS2's newer one, which only the build tools
+  use. The Windows Qt 6 packages (RB-2.7) don't conform for Python yet: they
+  take MSYS2's Python, 3.14 today, and its PySide6.
 - **The weekly runs are the safety net** for the local tier: a weekly failure
   traced to a local-tier pull request becomes an issue, and that kind of
   change moves to the CI tier.
@@ -993,6 +1021,20 @@ openfx-arena's OpenFX-IO): a change to
 one is made in its own repository first, in its own pull request, and the
 submodule is then bumped.
 
+**Plug-in and Natron-Tests pull requests that go together:** a plug-in pull
+request that changes rendered output merges together with its Natron-Tests
+pull request (its new references and its known-failure, xfail or twin
+changes), and the maintainer's approval names both. The plug-in pull request
+merges first (through its queue where it has one), and the person coordinating
+the reviews then merges the Natron-Tests one at once; if the plug-in pull
+request leaves its queue or goes back to draft, the Natron-Tests one waits for
+it. Neither merges while a weekly run of Natron-Tests on that plug-in is
+going, or in the hour before its scheduled start (see `CI and packages`_). How
+the plug-in fix is tested with its Natron-Tests pull request: `Natron-Tests:
+integration and parity`_. *Why: GitHub has no atomic merge across
+repositories, and a weekly run that builds one of the two without the other
+fails, as one did when such a pair merged out of step.*
+
 **Fewer pull requests, more issues fixed in each.** Group related fixes (same
 area, same files, or the same kind of change) into one pull request, one
 commit per issue, each with its test. Open a separate pull request only for
@@ -1134,6 +1176,17 @@ Descriptions and the CHANGELOG
 - **A pull request that fixes several issues** has one "Fixes #a, #b, #c" line
   and a short section per issue. A reference to another repository's issue,
   pull request or commit is a full URL.
+- **Public text never names a reference host,** in every repository: pull
+  requests, issues, issue and review comments, and commit messages say "the
+  reference host" (or "the reference hosts") or describe its behaviour,
+  never its name. The documentation and code comments may name it where
+  readers need it, such as the user guide's :doc:`transition page
+  <../guide/getstarted-transition-nuke>` for users coming from it, but never
+  in text about the parity checks, their results or the decisions based on
+  them (`Shared build machine`_). Paths and file names that contain a name
+  (``parity/nuke/``, ``parity/resolve/``, ``tests/nuke/``), lists of
+  products and OFX API strings (such as ``setPluginHostPath("Nuke")``) stay
+  as they are.
 - **The documentation never cites issues or pull requests** (decided
   2026-12-03, extended 2026-12-04): no ``#NNNN``, ``<repository>#N`` or issue
   or pull-request link, of any repository, in ``Documentation/`` or in the
@@ -1308,7 +1361,7 @@ Reviews
   separate pull request (an Engine change, a shared submodule), the fix goes
   into a pull request that this one is stacked on or bumps. Only what the
   pull request can't resolve becomes an issue: an upstream bug, drafted as
-  described under `Issues`_, or a question or a decision for the maintainer,
+  described under `Issues`_, or a choice that only the maintainer makes,
   labelled ``decision-needed``; the final reconciled review links it.
 - **Weekly code review, after the weekly runs,** in every repository. It
   starts on Sundays at 07:43 (Paris time) and waits until the repository's
@@ -1395,6 +1448,14 @@ Issues
   ``prio:low``, with a minimal reproduction (openfx-gmic: a ``gmic`` command
   line), and filed upstream only with the maintainer's agreement. openfx-io
   files nothing upstream before the 2.6 release.
+- **A question gets the** ``question`` **label, a choice the**
+  ``decision-needed`` **label.** ``question`` is for an issue that needs
+  something found out before any code change (why a behaviour happens, how
+  to test it), which anyone can answer. ``decision-needed`` is for a choice
+  that only the maintainer makes (whether a behaviour should change, which
+  option to take). An issue carries one of the two at a time: once the
+  facts are in and only the choice is left, ``question`` gives way to
+  ``decision-needed``.
 - **Deferred and queued work goes into an issue,** as a checklist, never only
   into a local file. *Why: others see it, and it outlives the machine.*
 - **The labels are the triage:** Natron's open issues by priority are the
@@ -1501,10 +1562,8 @@ Natron-Tests: integration and parity
   ``plugins/*/run_tests.sh`` after the integration suite, on each package's
   Natron and the plug-ins bundled with it, on every weekly run, release and
   manual dispatch; a skipped test or a plug-in missing from the package
-  fails the package, except on Windows ARM64, whose packages have no
-  software OpenGL yet: there the GUI tests skip, and skips are allowed. The
-  weekly runs are the safety net: a failure there gets an issue where its
-  cause is. *Why: the tests check the plug-ins that
+  fails the package. The weekly runs are the safety net: a failure there
+  gets an issue where its cause is. *Why: the tests check the plug-ins that
   users get, in the Natron they get them with, and a plug-in's CI needs no
   Natron build.*
 - **A plug-in fix that needs a Natron test is tested locally before the
@@ -1512,12 +1571,13 @@ Natron-Tests: integration and parity
   the pull request's build of the plug-in, with and without the fix, and
   give both results in the final reconciled review (see `Reviews`_). The
   Natron-Tests test lands in a Natron-Tests pull request of its own, linked
-  from that review, merged after the plug-in fix (before it, the next weekly
-  run fails). A plug-in change that changes what an existing Natron test
-  checks updates that test in a Natron-Tests pull request merged together
-  with it. *Why: no CI runs the test before the next weekly run, so the
-  local run is the only check that the test fails without the fix and
-  passes with it.*
+  from that review. A plug-in change that changes what an existing Natron
+  test checks updates that test in a Natron-Tests pull request. When the
+  plug-in change alters rendered output, either one merges together with
+  the plug-in pull request, as `Pull requests`_ says under "Plug-in and
+  Natron-Tests pull requests that go together". *Why: no CI runs the test
+  before the next weekly run, so the local run is the only check that the
+  test fails without the fix and passes with it.*
 - **A parity test that runs through Natron belongs in Natron-Tests,** a
   plug-in's included: a test that renders with NatronRenderer or reads a
   ``.ntp`` project goes in Natron-Tests' ``parity/``, under the directory of
@@ -1668,7 +1728,8 @@ hosts on EC2.
   reference host refuses third-party OpenFX plug-ins, so only its built-in
   nodes can be compared. Public text about these checks, their results or a
   decision based on them (issues, pull requests, comments, the
-  documentation) says "the reference host", never its name.
+  documentation) says "the reference host", never its name
+  (`Descriptions and the CHANGELOG`_).
 
 Differences between the repositories
 ------------------------------------
@@ -1716,9 +1777,9 @@ Differences between the repositories
        compatible addition (a new parameter whose default keeps the old
        behaviour, new choice options at the end) gets a **minor** bump, and so
        does a plain bug fix, even when it changes renders. New choice options
-       go at the end: Nuke and Resolve restore a choice by its index, Natron by
-       its option id. openfx-gmic is the exception: its plug-in version is
-       G'MIC's major.minor (see `Releases`_).
+       go at the end: the reference hosts restore a choice by its index,
+       Natron by its option id. openfx-gmic is the exception: its plug-in
+       version is G'MIC's major.minor (see `Releases`_).
        openfx-supportext: a fix that changes plausible output of projects
        saved by an official release keeps the old behaviour behind a flag
        that the plug-in enables for its old version (crash, NaN and garbage
@@ -2045,6 +2106,17 @@ and the rule each one replaced, so that the rules themselves need no dates:
      - "Rows (compat)" may compute in float where a reproduced defect comes
        from the reference's float arithmetic, an exception to "no bit-exact
        parity code" for that option only.
+   * - 2026-12-17
+     - RB-2.6 holds both SDK definitions (Qt 5 + Python 3.11 and Qt 6 +
+       Python 3.13) and their pins, kept identical on RB-2.7; Natron's own
+       Qt 6 builds and CI stay on RB-2.7 (it replaced "Don't add Qt 6 CI
+       jobs to RB-2.6"). The forward merge keeps the SDK definitions as they
+       are, the ``aqua/qt5`` ports included (it replaced reverting them on
+       RB-2.7). Natron's Qt 6 SDKs use the latest Qt 6.x release (6.12
+       today), and the PySide6 and PyQt6 of the same release, not the VFX
+       Reference Platform's Qt 6.8, whose LTS patch releases reach open
+       source only months after the commercial ones; Qt is used only inside
+       Natron.
    * - 2026-12-18
      - Every Natron tutorial comes with a downloadable project in the Natron
        2.6.0 format (a start and an end state, or one) and its assets, with
@@ -2095,3 +2167,30 @@ and the rule each one replaced, so that the rules themselves need no dates:
        pull request, in its own commit with its test; only an upstream bug or
        a question for the maintainer becomes an issue (it replaced
        "unresolved findings become issues", 2026-11-29).
+   * - 2026-12-28
+     - A plug-in pull request that changes rendered output merges together
+       with its Natron-Tests pull request, and the maintainer's approval
+       names both: the plug-in one first, the Natron-Tests one at once after
+       it, never during a weekly run of Natron-Tests on that plug-in or in
+       the hour before it.
+   * - 2026-12-28
+     - Pull requests, issues, issue and review comments, and commit
+       messages, in every repository, never name a reference host: they say
+       "the reference host" or describe its behaviour. The documentation and
+       code comments may name it where readers need it, never in text about
+       the parity checks; paths and file names that contain a name, lists of
+       products and OFX API strings stay (it extended the 2026-12-04 rule,
+       which covered public text about the reference-host checks).
+   * - 2026-12-28
+     - An issue that needs something found out before any code change gets
+       the ``question`` label, one that waits for a choice that only the
+       maintainer makes gets ``decision-needed``, never both at once (it
+       replaced ``decision-needed`` for "a question or a decision for the
+       maintainer"). The ``low-priority`` label is deleted: ``prio:low``
+       replaces it.
+   * - 2026-12-28
+     - The release of tutorial projects that the tutorial pages link is
+       replaced at every tag of its series until the series' first stable
+       release, then at stable tags only. A tutorial's generator is any
+       ``make_*.py`` in a folder whose path has ``tutorial`` in it (it
+       refined the 2026-12-18 rule).

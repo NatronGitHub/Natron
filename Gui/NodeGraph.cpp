@@ -33,6 +33,7 @@
 #include <locale>
 #include <algorithm> // min, max
 #include <stdexcept>
+#include <typeinfo>
 
 #include "Engine/Backdrop.h"
 #include "Engine/CreateNodeArgs.h"
@@ -480,6 +481,85 @@ QUndoStack*
 NodeGraph::getUndoStack() const
 {
     return _imp->_undoStack;
+}
+
+namespace {
+// The node graph whose undo step is open (NodeGraph::UndoStep_RAII), NULL if none (the main thread only)
+NodeGraph* gGraphPushing = 0;
+} // anonymous namespace
+
+NodeGraph*
+NodeGraph::getGraphPushingUndoCommand()
+{
+    return gGraphPushing;
+}
+
+// The step is a macro, so that an undo group that a Python callback makes while it is open, during the first redo()
+// of a command, which QUndoStack::push() calls before it appends the command, or while the commands run before their
+// push (NodeGraph15.cpp), becomes a child of the same step instead of a separate step before it (#3172).
+// GuiAppInstance::pushUndoGroupCommand() pushes the group on the stack of the graph whose step is open, a Group's
+// graph included. The group is appended to the macro before the command, so the step's undo() undoes the command
+// first and the group after it, and its redo() redoes the group first (QUndoCommand::undo() undoes the children in
+// reverse order). Inside the step of the same graph, a step adds nothing: what is pushed is a child of the open macro.
+NodeGraph::UndoStep_RAII::UndoStep_RAII(NodeGraph* graph,
+                                        const QString& text)
+    : _stack( (graph && (gGraphPushing != graph)) ? graph->getUndoStack() : 0 )
+    , _previous(gGraphPushing)
+    , _macro(0)
+    , _discarded(false)
+{
+    if (!_stack) {
+        return;
+    }
+    _stack->setActive();
+    gGraphPushing = graph;
+    // beginMacro() deletes the steps after the index (the redo history), as push() does, then appends the macro
+    _stack->beginMacro(text);
+    _macro = _stack->command(_stack->count() - 1);
+}
+
+void
+NodeGraph::UndoStep_RAII::discard()
+{
+    _discarded = true;
+}
+
+NodeGraph::UndoStep_RAII::~UndoStep_RAII()
+{
+    if (!_stack) {
+        return;
+    }
+    _stack->endMacro();
+    gGraphPushing = _previous;
+    // An obsolete command (one that changed nothing, QUndoCommand::setObsolete()) is deleted by push(), and a
+    // cancelled edit pushes nothing, which leave the macro empty: obsolete too, its undo() removes it, so that it adds
+    // no step. A discarded step is removed in the same way, once its children are undone (QUndoStack::undo() doesn't
+    // undo an obsolete command). The macro is the last step, at index() - 1, also when endMacro() deleted the oldest
+    // step for the undo limit, which is lost then. If a command cleared the stack, which deletes the macro, the last
+    // step is that command, a subclass of QUndoCommand, which is kept.
+    const QUndoCommand* last = (_stack->index() > 0) ? _stack->command(_stack->index() - 1) : 0;
+    if ( last && (last == _macro) && ( typeid(*last) == typeid(QUndoCommand) ) && ( _discarded || (last->childCount() == 0) ) ) {
+        // the stack gives only const pointers to its commands, which it owns and doesn't share: the macro may change
+        QUndoCommand* macro = const_cast<QUndoCommand*>(last);
+        if (_discarded) {
+            macro->undo(); // the children, in reverse order
+        }
+        macro->setObsolete(true);
+        _stack->undo();
+    }
+}
+
+void
+NodeGraph::pushUndoCommand(QUndoCommand* command)
+{
+    // A command that merges with the previous one (QUndoCommand::id()) is pushed alone, as a macro doesn't merge
+    if ( !getUndoStack() || (command->id() != -1) ) {
+        PanelWidget::pushUndoCommand(command);
+
+        return;
+    }
+    const UndoStep_RAII step( this, command->text() );
+    PanelWidget::pushUndoCommand(command);
 }
 
 Edge*

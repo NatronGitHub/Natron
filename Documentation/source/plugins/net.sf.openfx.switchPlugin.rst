@@ -14,7 +14,7 @@ Switch node
 Description
 -----------
 
-Lets you switch between any number of inputs.
+Outputs one of its inputs, chosen by number.
 
 The selected input number may be manually selected using the “which” parameter, or selected automatically if “automatic” is checked.
 
@@ -49,7 +49,7 @@ Controls
 +---------------------------+---------+---------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 | Parameter / script name   | Type    | Default | Function                                                                                                                                                                                           |
 +===========================+=========+=========+====================================================================================================================================================================================================+
-| Which / ``which``         | Integer | 0       | The input to display. Each input is displayed at the value corresponding to the number of the input. For example, setting which to 4 displays the image from input 4.                              |
+| Which / ``which``         | Integer | 0       | Number of the input that goes to the output: 0 for input 0, 1 for input 1, and so on. It can be animated to cut from one input to another.                                                         |
 +---------------------------+---------+---------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 | Automatic / ``automatic`` | Boolean | Off     | When checked, automatically switch to the first connected input with a non-empty region of definition. This can be used to recompose a single clip from effects applied to different frame ranges. |
 +---------------------------+---------+---------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+

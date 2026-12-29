@@ -71,6 +71,7 @@
 #include "Gui/NodeGui.h"
 #include "Gui/TextRenderer.h"
 #include "Gui/ticks.h"
+#include "Gui/UndoMergeGroup.h"
 #include "Gui/ViewerGL.h"
 #include "Gui/ViewerTab.h"
 #include "Gui/ZoomContext.h"
@@ -311,6 +312,9 @@ public:
     QPointF lastPosOnMousePress;
     QPointF lastPosOnMouseMove;
     double keyDragLastMovement;
+    // the merge group of the moves, scales, trims and slips of this mouse press
+    // (UndoMergeGroupMember)
+    int dragMergeGroup = 0;
     DopeSheetView::EventStateEnum eventState;
 
     // for clip (Reader, Time nodes) user interaction
@@ -2158,7 +2162,7 @@ DopeSheetViewPrivate::onMouseLeftButtonDrag(QMouseEvent *e)
             if (gui) {
                 gui->setDraftRenderEnabled(true);
             }
-            model->moveSelectedKeysAndNodes(dt);
+            model->moveSelectedKeysAndNodes(dt, dragMergeGroup);
         }
 
         break;
@@ -2198,7 +2202,7 @@ DopeSheetViewPrivate::onMouseLeftButtonDrag(QMouseEvent *e)
         }
 
         Transform::Matrix3x3 transform = Transform::matTransformCanonical( tx, ty, sx, sy, 0, 0, true, 0, center.x(), center.y() );
-        model->transformSelectedKeys(transform);
+        model->transformSelectedKeys(transform, dragMergeGroup);
         break;
     }
     case DopeSheetView::esMoveCurrentFrameIndicator: {
@@ -2227,9 +2231,9 @@ DopeSheetViewPrivate::onMouseLeftButtonDrag(QMouseEvent *e)
         }
         const double motion = std::floor(currentTime - lastZoomCoordsOnMousePress.x() + 0.5);
         if (eventState == DopeSheetView::esReaderLeftTrim) {
-            model->trimReaderLeft(currentEditedReader, trimFrameAtPress + motion);
+            model->trimReaderLeft(currentEditedReader, trimFrameAtPress + motion, dragMergeGroup);
         } else {
-            model->trimReaderRight(currentEditedReader, trimFrameAtPress + motion);
+            model->trimReaderRight(currentEditedReader, trimFrameAtPress + motion, dragMergeGroup);
         }
 
         break;
@@ -2239,7 +2243,7 @@ DopeSheetViewPrivate::onMouseLeftButtonDrag(QMouseEvent *e)
             if (gui) {
                 gui->setDraftRenderEnabled(true);
             }
-            model->slipReader(currentEditedReader, dt);
+            model->slipReader(currentEditedReader, dt, dragMergeGroup);
         }
 
         break;
@@ -3126,6 +3130,12 @@ DopeSheetView::getClipRange(const NodePtr& node,
     return true;
 }
 
+int
+DopeSheetView::getSelectedKeyframesCount() const
+{
+    return _imp->model->getSelectionModel()->getSelectedKeyframesCount();
+}
+
 void
 DopeSheetView::refreshSelectionBboxAndRedraw()
 {
@@ -3510,6 +3520,7 @@ DopeSheetView::mousePressEvent(QMouseEvent *e)
 
         _imp->lastPosOnMousePress = e->pos();
         _imp->keyDragLastMovement = 0.;
+        _imp->dragMergeGroup = newUndoMergeGroup();
     }
 } // DopeSheetView::mousePressEvent
 

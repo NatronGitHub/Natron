@@ -127,25 +127,6 @@ public:
     static void addBuiltinPythonModule(const char* name, PythonModuleInitFunction init);
 
     /**
-     * @brief Writes the lines that give a param the values of knob (its values, keyframes and their interpolation),
-     * as the Python project writer writes the params of the nodes, indented by indentLevel levels; paramExpression is
-     * the Python expression of the param.
-     **/
-    typedef std::function<QString (const KnobIPtr& knob, const QString& paramExpression, int indentLevel)> KnobPythonWriter;
-
-    /// writes the part of a Python project that restores the GUI data obj (Python source code), the values of its
-    /// params with writeKnob
-    typedef QString (*ProjectGuiPythonWriter)(const ProjectGuiSerialization& obj, const KnobPythonWriter& writeKnob);
-
-    /**
-     * @brief Sets the writer of the GUI part of the Python projects. The library that defines the Python API that
-     * this part calls sets it, with its module (see addBuiltinPythonModule()); without it, a Python project has no
-     * GUI part.
-     **/
-    static void setProjectGuiPythonWriter(ProjectGuiPythonWriter writer);
-    static ProjectGuiPythonWriter getProjectGuiPythonWriter();
-
-    /**
      * @brief This function initializes the QCoreApplication (or QApplication) object and the AppManager object (load plugins etc...)
      * It must be called right away after the constructor. It cannot be put in the constructor as this function relies on RTTI info.
      * @param argc The number of arguments passed to the main function.
@@ -519,6 +500,27 @@ public:
     ///Non MT-safe!
     const std::string& getOCIOConfigPath() const;
 
+    /**
+     * @brief Whether the OpenColorIO plug-ins described their parameters in this process (their colorspace menus, the
+     * default of their OCIO Config File), and if so, the OpenColorIO configuration (the OCIO environment variable) that
+     * they read then, in *config (empty if there was none): the plug-ins keep it, so that a project can't change it
+     * any more (Project::useOcioConfig()).
+     **/
+    bool isOCIOConfigUsedByPlugins(QString* config) const;
+
+    // the OpenColorIO plug-ins describe their parameters now (OfxHost::getPluginContextAndDescribe())
+    void noteOCIOConfigUsedByPlugins();
+
+    // whether a parameter of a plug-in is one of the OpenColorIO plug-ins' (ocioConfigFile, ocioInputSpace...), named ocio...
+    static bool isOCIOParamName(const std::string& name);
+
+    // whether a plug-in is one of the OpenColorIO plug-ins of openfx-io (fr.inria.openfx.OCIO...), which all read the
+    // configuration, also those without an ocio... parameter (OCIOFileTransform, OCIOCDLTransform)
+    static bool isOCIOPluginID(const std::string& pluginID);
+
+    // for the tests: sets what isOCIOConfigUsedByPlugins() returns, and returns its value before
+    bool setOCIOConfigUsedByPluginsForTesting(bool used, const QString& config, QString* oldConfig);
+
 
     int getHardwareIdealThreadCount();
     int getMaxThreadCount(); //!<  actual number of threads in the thread pool (depends on application settings)
@@ -573,6 +575,14 @@ public:
      * @brief Returns all plugin-ids containing the given filter string. This function compares without case sensitivity.
      **/
     std::list<std::string> getPluginIDs(const std::string& filter);
+
+    /**
+     * @brief The major versions of the plug-in pluginID that are installed, activated and not deprecated, in
+     * increasing order (empty if there are none): the latest one is the version that upgrading a node gives it (see
+     * Engine/NodeUpgrade.h).
+     **/
+    std::vector<int> getPluginMajorVersions(const std::string& pluginID) const;
+
     virtual QString getAppFont() const { return QString(); }
 
     virtual int getAppFontSize() const { return 11; }
@@ -615,7 +625,7 @@ public:
     bool isAggressiveCachingEnabled() const;
 
     void refreshDiskCacheLocation();
-    const QString& getDiskCacheLocation() const;
+    QString getDiskCacheLocation() const;
 
     /**
      * @brief The folder of the disk caches: the --cache-dir option if it is given (loadFromArgs() fails if its folder
@@ -690,6 +700,10 @@ public:
     // the colours that the widgets read when they paint (timeline, curve editor, dope sheet, sliders)
     virtual void repaintAllWidgets() {}
 
+    // the colour scheme of the operating system, for the System theme (Unknown without a GUI, or when the system
+    // doesn't say)
+    virtual SystemColorScheme getSystemColorScheme() const { return SystemColorScheme::Unknown; }
+
 #ifdef __NATRON_WIN32__
     void registerUNCPath(const QString& path, const QChar& driveLetter);
     QString mapUNCPathToPathWithDriveLetter(const QString& uncPath) const;
@@ -718,6 +732,14 @@ public:
     /// and the plug-ins offered (refreshOfferedPlugins()); false if none. Main thread. Precondition: no render runs,
     /// and none starts until it returns (GPUApiBackend::probe()); only the tests call it.
     bool reprobeGPUApi(GPUApi api, std::string* why = nullptr);
+    /**
+     * @brief Recomputes which OpenFX plug-ins are offered for new nodes (Plugin::isOffered(),
+     * OfxHost::canOfferPlugin()) from the GPU properties that the host descriptor has now, on the main thread while no
+     * render runs (reprobeGPUApi(); the tests also call it directly). When that changes, it says so in the error log
+     * and rebuilds the plug-in menus (onOfferedPluginsChanged()). The nodes of a plug-in that is no longer offered
+     * stay, disabled, and pass their input through until a device is found again (Node::refreshPluginAvailability()).
+     **/
+    void refreshOfferedPlugins();
 
 
     /**
@@ -956,15 +978,6 @@ private:
     /// the readers or writers of format in map (readerPlugins or writerPlugins) that are offered
     void getOfferedIOPlugins(const IOPluginsMap& map, const std::string& format, IOPluginSetForFormat* plugins) const;
 
-    /**
-     * @brief Recomputes which OpenFX plug-ins are offered for new nodes (Plugin::isOffered(), OfxHost::canOfferPlugin())
-     * from the GPU properties that the host descriptor has now, on the main thread while no render runs
-     * (reprobeGPUApi()). When that changes, it says so in the error log and rebuilds the plug-in menus
-     * (onOfferedPluginsChanged()). The nodes of a plug-in that is no longer offered stay, and render as before: a
-     * plug-in that can't render on the CPU fails its renders with an error until a device is found again.
-     **/
-    void refreshOfferedPlugins();
-
     void setUpShutDownSignalNotifier();
 
     void loadPythonGroups();
@@ -1064,6 +1077,18 @@ bool interpretPythonScript(const std::string& script, std::string* error, std::s
  * process with its status (as PyRun_SimpleString() does), and error does not contain the script.
  **/
 bool runPythonScriptFile(const std::string& script, std::string* error, std::string* output);
+
+/**
+ * @brief Whether interpretPythonScript() or runPythonScriptFile() is running a script on the main thread.
+ **/
+bool isRunningMainThreadScript();
+
+/**
+ * @brief Calls f once the outermost script that interpretPythonScript() or runPythonScriptFile() runs on the main
+ * thread returns, also when the script runs a nested event loop meanwhile (app.loadProject(), app.waitForRenders(), a
+ * progress bar). Main thread only, while isRunningMainThreadScript(). f must not throw; exceptions are logged.
+ **/
+void callWhenMainThreadScriptReturns(const std::function<void()>& f);
 
 /**
  * @brief Returns the message and traceback of the pending Python exception, and clears it.

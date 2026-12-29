@@ -32,6 +32,7 @@
 #include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 // clang-format off
 CLANG_DIAG_OFF(deprecated-declarations)
@@ -115,6 +116,61 @@ public:
                                       const Point & p2,
                                       const Point & p3,
                                       RectD *bbox);
+
+    /**
+     * @brief The distance (in pixels) from a render window within which the control points of a segment must be for
+     * the segment to be sampled as usual (a fixed number of points, or one per 4 pixels of its control polygon). It
+     * keeps cairo's fixed-point coordinates (24.8 bits) and the point counts in range.
+     **/
+    static const double kSamplingSafeMargin;
+
+    /**
+     * @brief Whether the segment with control points shape (and the matching segment of its feather, if feather is
+     * not null) is near window: all its control points are within kSamplingSafeMargin of it. A segment that is not
+     * near the render window is sampled by sampleSegmentInWindow().
+     * @param window The render window in pixels, expanded by what the rendering adds around the curve (the feather
+     * distance, the brush radius) and an antialiasing margin.
+     **/
+    static bool segmentIsNearWindow(const Point (&shape)[4],
+                                    const Point (*feather)[4],
+                                    const RectD& window);
+
+    /**
+     * @brief The parameters at which to sample a segment that is not near window (segmentIsNearWindow()) and the
+     * matching segment of its feather, if feather is not null (their samples pair up), increasing from 0 to 1:
+     * adaptive subdivision (de Casteljau) with convex-hull culling. A piece of the segment whose control points, the
+     * shape's and the feather's together, are all on one side of window is replaced by its chord: the piece, the area
+     * between it and its chord, and the feather between the two pieces are outside window, so the fill and the
+     * feather of every pixel inside it are unchanged. The other pieces are halved until their control points are
+     * within the size of window around it, then sampled with pointsPerPixel points per pixel of the length of their
+     * control polygon. The work is bounded: only the pieces that meet window are halved, at most 52 times.
+     * The samples near window are as precise as the control points allow: with control points at a distance D, a
+     * point of the curve is placed within about D times the precision of a double (1e-16), e.g. 0.1 pixel for control
+     * points at 4e14 pixels (a z of 1e-12 under a perspective transform).
+     **/
+    static void sampleSegmentInWindow(const Point (&shape)[4],
+                                      const Point (*feather)[4],
+                                      double pointsPerPixel,
+                                      const RectD& window,
+                                      std::vector<double>* parameters);
+
+    /**
+     * @brief The Visible portion [start, end] of a curve sampled for a render window, as the fractions of its samples
+     * points that cut it where its samples without a window, freePoints, cut it: by length along the curve, or by
+     * count of samples if byCount (the Natron 2.5 brush keeps the samples from floor(n start) to ceil(n end) - 1). Each
+     * sample has a key, the index of its segment plus its parameter there, which doesn't decrease along the curve.
+     * The segments far from the window (sampleSegmentInWindow()) have fewer samples there, and shorter chords, than
+     * without a window, and differently for each window: the cut would move from a render tile to the next. The
+     * samples of the segments near the window are the same with or without it, and so is a cut among them. Returns
+     * second <= first if nothing is kept.
+     **/
+    static std::pair<double, double> visiblePortionInWindow(const std::vector<Point>& freePoints,
+                                                            const std::vector<double>& freeKeys,
+                                                            const std::vector<Point>& points,
+                                                            const std::vector<double>& keys,
+                                                            double start,
+                                                            double end,
+                                                            bool byCount);
 
     bool isOpenBezier() const;
 
@@ -281,6 +337,20 @@ public:
     void setPointBroken(bool feather, int index, bool broken);
     bool isPointBroken(bool feather, int index) const;
 
+    /**
+     * @brief The ribbon of an open shape at the control point at index (#2330): its width, a multiplier of the
+     * shape's Width (1 by default), and its feather, in pixels beyond the edge of the ribbon (0 by default). Both are
+     * interpolated along the curve between the points. Not animated.
+     * Throws std::invalid_argument if index is out of range, or if the value is negative or not finite. A point
+     * inserted by addControlPointAfterIndex() gets the values interpolated at its place.
+     **/
+    void setPointOpenSplineWidth(int index, double multiplier);
+    double getPointOpenSplineWidth(int index) const;
+    void setPointOpenSplineFeather(int index, double feather);
+    double getPointOpenSplineFeather(int index) const;
+    // The width multipliers and feathers of all the control points, in order (for the render threads)
+    void getOpenSplinePoints(std::vector<std::pair<double, double> >* widthAndFeather) const;
+
 private:
 
     void setPointAtIndexInternal(bool setLeft, bool setRight, bool setPoint, bool feather, bool featherAndCp, int index, double time, double x, double y, double lx, double ly, double rx, double ry);
@@ -335,13 +405,22 @@ private:
 
     void smoothOrCuspPointAtIndex(bool isSmooth, int index, double time, const std::pair<double, double>& pixelScale);
 
+    // setKeyframe() without the keyframeSet signal: returns whether it keyed a point
+    bool setKeyframeWithoutSignal(double time);
+
 public:
 
 
     /**
-     * @brief Set a new keyframe at the given time. If a keyframe already exists this function does nothing.
+     * @brief Set a new keyframe at the given time: every control point and feather point that has no keyframe there
+     * gets one, at its value at that time. If every point has one, this function does nothing.
      **/
     void setKeyframe(double time);
+
+    /**
+     * @brief Whether every control point and feather point has a keyframe at the given time.
+     **/
+    bool hasKeyframeOnEveryPoint(double time) const;
 
     /**
      * @brief Removes a keyframe at the given time if any.
@@ -375,7 +454,8 @@ public:
                             const Transform::Matrix3x3& transform,
                             std::list<std::list<ParametricPoint> >* points,
                             std::list<ParametricPoint >* pointsSingleList,
-                            RectD* bbox);
+                            RectD* bbox,
+                            const RectD* window = NULL);
     static void point_line_intersection(const Point &p1,
                                         const Point &p2,
                                         const Point &pos,
@@ -424,13 +504,47 @@ private:
 public:
 
     /**
-     * @brief Same as evaluateAtTime_DeCasteljau but nbPointsPerSegment is approximated automatically
+     * @brief Same as evaluateAtTime_DeCasteljau but nbPointsPerSegment is approximated automatically: one point
+     * per 4 pixels of the control polygon of each segment.
+     * @param window If not null, the render window in pixels at mipmapLevel, expanded by what the rendering adds
+     * around the curve and an antialiasing margin: the segments that are not near it (segmentIsNearWindow()) are
+     * sampled by sampleSegmentInWindow(). Without it, a segment gets at most 100000 points.
      **/
     void evaluateAtTime_DeCasteljau_autoNbPoints(bool useGuiCurves,
                                                  double time,
                                                  unsigned int mipmapLevel,
                                                  std::list<std::list<ParametricPoint> >* points,
-                                                 RectD* bbox) const;
+                                                 RectD* bbox,
+                                                 const RectD* window = NULL) const;
+
+    /**
+     * @brief Whether every segment of the curve at time is near window (segmentIsNearWindow()), in pixels at
+     * mipmapLevel: evaluateAtTime_DeCasteljau_autoNbPoints() then samples it as without a window. True if the curve
+     * has no samples (it crosses the line at infinity).
+     **/
+    bool isNearWindow(double time,
+                      unsigned int mipmapLevel,
+                      const RectD& window) const;
+
+    /**
+     * @brief The closed shape and its feather at time, sampled at the same parameters on each segment, for a render
+     * of window (in pixels at mipmapLevel, expanded by the feather distance and an antialiasing margin). If every
+     * segment is near window (segmentIsNearWindow()), each gets nbPointsPerSegment points, the same as
+     * evaluateAtTime_DeCasteljau() and evaluateFeatherPointsAtTime_DeCasteljau() give; otherwise every segment is
+     * sampled by sampleSegmentInWindow(), with one point per pixel near window. Both lists are empty if the shape or
+     * its feather crosses the line at infinity (hasFiniteImageAtTime()).
+     * @param doubleArea Twice the signed area enclosed by the shape, from its control points: the polygon of the
+     * samples may leave out large parts of the segments that are not near window, and its area is not that of the
+     * shape.
+     * @returns Whether every segment is near window.
+     **/
+    bool evaluateShapeAndFeatherInWindow(double time,
+                                         unsigned int mipmapLevel,
+                                         int nbPointsPerSegment,
+                                         const RectD& window,
+                                         std::list<ParametricPoint>* shape,
+                                         std::list<ParametricPoint>* feather,
+                                         double* doubleArea) const;
 
     /**
      * @brief Evaluates the bezier formed by the feather points. Segments which are equal to the control points of the bezier
@@ -614,6 +728,13 @@ public:
     void setAutoOrientationComputation(bool autoCompute);
 
     bool dequeueGuiActions();
+
+    /**
+     * @brief Whether an edit of the points may change their internal curves, which the renders read: not while the node
+     * renders, when an edit changes only their GUI curves. Then the internal curves get the GUI ones at the end of the
+     * render (dequeueGuiActions()), which this queues.
+     **/
+    bool canSetInternalPointsOrQueueCopy();
 
 private:
 

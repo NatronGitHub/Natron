@@ -35,8 +35,16 @@ Limits:
   load it as dyld does; @executable_path is taken as the library's
   directory. A library found only that way would be left out.
 
+With --owners FILE, it prints instead the ports that own each file that FILE
+lists (one path per line, a package's libraries and programs), for
+tools/license/source-archive.sh collect: "port<TAB>file" for every port that
+has a file of that name under PREFIX's lib, libexec, bin, Library/Frameworks
+or share (several lines when several ports have one), "-<TAB>file" when none
+has.
+
 Usage:
     sdk_usage_macos.py [--prefix DIR] [--port PORT] [--output FILE] DMG|DIR
+    sdk_usage_macos.py [--prefix DIR] [--output FILE] --owners FILE
 Example (the SDK of the build, at /opt/local):
     tools/utils/sdk_usage_macos.py --port /opt/local/bin/port Natron.dmg
 """
@@ -232,6 +240,31 @@ def resolve(index, path):
             for port, n in depth.items() if n == shortest}
 
 
+# the directories whose files owners() matches (source-archive.sh's choice)
+OWNER_DIRS = tuple(REGISTERED_PREFIX + d + '/' for d in
+                   ('/lib', '/libexec', '/bin', '/Library/Frameworks',
+                    '/share'))
+
+
+def owners(registry, bundled):
+    """Returns [(port or '-', file)] for the files of a package.
+
+    Every port that has a registered file of the same name under OWNER_DIRS
+    owns it (all of them, unlike resolve(), which keeps the shortest path:
+    source-archive.sh takes the sources of each candidate); '-' when none.
+    """
+    index = build_index({p: [f for f in files if f.startswith(OWNER_DIRS)]
+                         for p, files in registry.files.items()})
+    found = []
+    for path in bundled:
+        cands = index.get(os.path.basename(path))
+        if cands:
+            found += [(port, path) for port in sorted(cands)]
+        else:
+            found.append(('-', path))
+    return found
+
+
 def chains(ports, sources, edges):
     """Returns {port: [source, ..., port]}, the shortest chains of edges.
 
@@ -337,7 +370,7 @@ def analyze(registry, bundle_files, references, links=None, realpath=None,
         if len(found) > 1:
             ambiguous[lib] = sorted(found)
         owners = set(found)
-        # the target of a symbolic link (boost's links to boost176's files)
+        # the target of a symbolic link (e.g. a meta-port's links to its versioned port's files)
         for f in {realpath(f) for files in found.values() for f in files}:
             owners.update(index.get(f, {}))
         for p in owners:
@@ -656,7 +689,8 @@ def detach(mount):
 def main(argv=None):
     """Writes the report on the DMG of the command line; returns 0."""
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('dmg', help='the DMG, or a directory with the app')
+    parser.add_argument('dmg', nargs='?',
+                        help='the DMG, or a directory with the app')
     parser.add_argument('--prefix', default=REGISTERED_PREFIX,
                         help='where the SDK is (default %(default)s)')
     parser.add_argument('--port',
@@ -664,9 +698,25 @@ def main(argv=None):
                         ' (optional)')
     parser.add_argument('--output',
                         help='the report file (default: standard output)')
+    parser.add_argument('--owners', metavar='FILE',
+                        help='print the owners of the files that FILE lists'
+                        ' instead of the report')
     args = parser.parse_args(argv)
+    if (args.dmg is None) == (args.owners is None):
+        parser.error('give a DMG or --owners FILE')
     registry = Registry(os.path.join(args.prefix,
                                      'var/macports/registry/registry.db'))
+    if args.owners:
+        with open(args.owners, encoding='utf-8') as f:
+            bundled = [line.rstrip('\n') for line in f if line.strip()]
+        text = ''.join('%s\t%s\n' % pair
+                       for pair in owners(registry, bundled))
+        if args.output:
+            with open(args.output, 'w', encoding='utf-8') as f:
+                f.write(text)
+        else:
+            sys.stdout.write(text)
+        return 0
     mount = None
     root = args.dmg
     try:

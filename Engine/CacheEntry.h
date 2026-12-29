@@ -1260,6 +1260,10 @@ protected:
     ParamsTypePtr _params;
     Buffer<DataType> _data;
     const CacheAPI* _cache;
+    // The entry's lock (Image::ReadAccess, Image::WriteAccess): protects _data, its allocation and backing file, and
+    // _removeBackingFileBeforeDestruction and _backingFileRemoved (an Image's pixels, bounds and bitmap too). Held only
+    // around Natron's own reads and writes, never across plug-in code (an OfxImage pins the buffer instead). A copy
+    // between two images takes the destination's for writing, then the source's for reading
     mutable QReadWriteLock _entryLock;
     // The size of _data in bytes, set under the write lock wherever _data changes, so that dataSize() reads it without
     // a lock: the cache reads it while other threads change _data, and the thread that holds the write lock (e.g.

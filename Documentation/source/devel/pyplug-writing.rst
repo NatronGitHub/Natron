@@ -265,7 +265,9 @@ refuses an empty *Unique ID*.
 
 The *Label* is the name of the plug-in in the user interface, and the name of the Python file,
 ``<Label>.py``. Natron first makes it a valid Python module name (see :ref:`pyplugWriting-ext`),
-and the menus show the result: ``My Blur`` becomes ``My_Blur``.
+and the menus show the result: ``My Blur`` becomes ``My_Blur``. When the *Directory* already has
+the PyPlug file of another version of the same plug-in ID, the file is ``<Label>_v<Version>.py`` instead (see
+:ref:`pyplugWriting-update`).
 
 The *Grouping* is the menu where the plug-in appears, with ``/`` between the sub-menus, e.g.
 ``Filter/MyStudio`` (see :ref:`pyplugWriting-menus`).
@@ -299,7 +301,8 @@ Exported PyPlugs and the Ext.py file
 
 The **Export as PyPlug** button, in the *Node* tab of a Group's settings panel, writes the
 Group as a PyPlug (see :ref:`pyplugWriting-exportDialog`). The *Label* is also the file name,
-``<Label>.py``, so Natron makes it a valid Python module name: spaces become underscores, the
+``<Label>.py`` (``<Label>_v<Version>.py`` next to the file of another version, see
+:ref:`pyplugWriting-update`), so Natron makes it a valid Python module name: spaces become underscores, the
 other characters that a module name can't contain are removed, a leading digit gets a ``p``
 prefix, and ``from`` and ``lambda`` become ``pFrom`` and ``pLambda``. ``getLabel()`` returns the
 label after this change, and the menus show it.
@@ -329,8 +332,9 @@ doesn't have, such as ``setSavedGroupPyPlug()`` and the *dimension* of
 :meth:`createDoubleParam()<NatronEngine.UserParamHolder.createDoubleParam>`. Natron 2.6 loads the
 PyPlugs that Natron 2.5 exported.
 
-Exporting the Group again overwrites the file, so don't edit it.
-Put hand-written code in a second file, ``<Label>Ext.py``, in the same directory. The exported
+Exporting the Group again with the same version overwrites the file, so don't edit it.
+Put hand-written code in a second file, ``<Label>Ext.py``, in the same directory (the Ext file is
+named after the PyPlug file: ``<Label>_v<Version>Ext.py`` for ``<Label>_v<Version>.py``). The exported
 script imports everything from it (``from <Label>Ext import *``) if it exists, and its
 ``createInstance()`` ends by calling ``createInstanceExt(app, group)`` if the Ext module defines it.
 Use it to set callbacks, or to change the group after it is built. A hand-written PyPlug only gets
@@ -379,8 +383,9 @@ side: new nodes use the highest version, a project uses the file of the name tha
 file has the saved version (see :ref:`natronPath` for a file of another version), and
 ``app.createNode(pluginID, majorVersion)`` picks a given one. If two files have the same plug-in ID
 and version, Natron uses the first one found in the search paths. The two versions must be in
-files with different names, e.g. ``MyEffect.py`` and ``MyEffect2.py``: Natron loads only one file
-of each name (see :ref:`pyplugWriting-pitfalls`).
+files with different names, e.g. ``MyEffect.py`` and ``MyEffect_v2.py``: Natron loads only one file
+of each name (see :ref:`pyplugWriting-pitfalls`). *Export as PyPlug* names a new version this way
+(see :ref:`pyplugWriting-update`).
 
 .. _pyplugWriting-update:
 
@@ -396,8 +401,64 @@ inside it nor its list of parameters. Its node graph shows a lock at the top rig
 3. click **Export as PyPlug**: the dialog starts with the values of the PyPlug, so OK overwrites
    the same file (after the project was reopened, choose the *Directory* again: see
    :ref:`pyplugWriting-exportDialog`). Increase the *Version* if the change modifies the result
-   of existing projects (see :ref:`pyplugWriting-versions`);
+   of existing projects (see :ref:`pyplugWriting-versions`): the old file is then kept, and the new
+   version is written next to it (see below);
 4. restart Natron: PyPlugs are read only at startup, and so are their Ext files.
+
+When the *Directory* has the PyPlug file of another version of the same plug-in ID, *Export as
+PyPlug* doesn't overwrite it: it writes ``<Label>_v<Version>.py`` next to it (``MyEffect_v2.py`` next to
+``MyEffect.py``, then ``MyEffect_v3.py`` next to ``MyEffect_v2.py``), and a message names the files. The
+file it keeps is the one of the version that the Group was made from, else the highest version below
+the exported one, else the lowest version above it; the files are told apart by the plug-in ID and
+version they return, whatever their names. A file of the exported version is overwritten in place,
+whatever its name, after a question. If ``<Label>_v<Version>.py`` is the file of another plug-in, or
+of another version of this one (renamed or edited by hand), the export stops with an error; a
+``<Label>.py`` of another plug-in ID is not a version of this one, and is overwritten after a
+question, as with a single version.
+
+The new file imports its own Ext file, ``<Label>_v<Version>Ext.py``. If the kept file has an Ext
+file next to it, the export copies it to that name, unless that file already exists (exporting the
+same version again keeps it as you edited it). The copy must be UTF-8 text, with or without a byte
+order mark: the export stops with an error otherwise. In the copy and in the new PyPlug file, the
+callback and expression names that name the old module or its Ext module are renamed inside strings:
+``"MyEffect.paramChanged"`` becomes ``"MyEffect_v2.paramChanged"``, and
+``"MyEffectExt.paramChanged"`` becomes ``"MyEffect_v2Ext.paramChanged"``, while ``"MyEffect.png"``
+stays. Only the names of the functions defined with ``def`` at the top of the old PyPlug file or of
+its Ext file are renamed (not a function assigned to a name, or defined inside an ``if``), names
+that a script builds while it runs are not renamed, and an Ext file elsewhere on the Python path is
+not copied.
+
+Each version keeps its own files and its own Ext file, so the nodes of the old version, such as those
+that a project keeps at the saved version (below), keep calling the old version's callbacks. Natron
+2.5 also loads two such files side by side, but the file that Natron 2.6 writes may need Natron 2.6
+(see above). Remove the old files only when no project uses the old version.
+
+A project keeps each PyPlug node at the version that it saved. To move a node to the latest
+installed version of its PyPlug, call
+:func:`Effect.upgradeToLatestVersion()<NatronEngine.Effect.upgradeToLatestVersion>`, or
+:func:`app.upgradeAllNodes()<NatronEngine.App.upgradeAllNodes>` for the whole project (NatronRenderer's
+``--upgrade-nodes`` option does it too, see :ref:`natronExec`). The script of the new version makes
+the node again, with its own nodes and values, and the node keeps its name, its label, its
+connections, its settings (such as Disable) and the values of the user parameters that the new
+version still has with the same type. A parameter that is as the old version made it, compared with a
+new node of the old version when that version is still installed, gets what the new version makes:
+its default, the value or the expression that its script sets. To compare with it, the upgrade runs
+the ``createInstance()`` of the old version (and its ``createInstanceExt()``) once more for each
+upgraded node, on a node out of the project (with the nodes it makes): it must not change other
+nodes or the project, and what it prints is printed once for each node; if it fails, its error is
+printed and written to the error log, and the report says so. If the new version renamed or
+changed a parameter, define ``upgradeInstance()`` in its Ext file: the upgrade calls it once the new
+node is made, with ``old``, the node of the old version, which can still be read. While it runs,
+the new node has a temporary name, which it replaces with the name of ``old`` afterwards::
+
+    # In MyEffect_v2Ext.py: version 1 had one size for both directions
+    def upgradeInstance(app, group, fromVersion, old):
+        if fromVersion == 1:
+            size = old.getParam("blurSize").getValue()
+            group.getParam("size").setValue(size, 0)
+            group.getParam("size").setValue(size, 1)
+
+Natron 2.5 ignores this function.
 
 A PyPlug can hide the lock of its node graph with
 :func:`group.setSubGraphEditable(False)<NatronEngine.Effect.setSubGraphEditable>`, e.g. in
@@ -408,9 +469,11 @@ A project stores the whole content of each PyPlug node (its nodes, parameters an
 with the path and the version of the PyPlug file. A project therefore opens on a computer where the
 PyPlug isn't installed: its nodes are loaded from that content, and keep their PyPlug ID and version,
 but the callbacks defined in the PyPlug's files don't run. When another version of the PyPlug is
-installed, the node is loaded from that content too, but its callbacks are those of the installed
-version: Python has one module per name, so the callbacks that the node saved call the functions of
-the installed files, on nodes that these files didn't make. A copy of such a node (copy and paste,
+installed instead, the node is loaded from that content too, but its callbacks are those of the
+installed version: Python has one module per name, so the callbacks that the node saved call the
+functions of the installed files, on nodes that these files didn't make. When the old version's
+files stay installed next to the new ones, as *Export as PyPlug* keeps them when the version is
+increased, the node uses the old version, with its own callbacks. A copy of such a node (copy and paste,
 duplicate, clone, or *Group from selection*) keeps its nodes, its PyPlug ID and its version. A
 project saved as a Python script, and *Export as PyPlug*, write every PyPlug node with its nodes,
 whichever version of the PyPlug is installed, so that it loads with the saved version; the
@@ -519,41 +582,15 @@ Rendering, reading back the result, undo
 ----------------------------------------
 
 A PyPlug button that renders and reads the result back (e.g. to "bake" a value into a parameter) can
-ask the viewer for the image, once the render is displayed. :meth:`app.waitForRenders()<NatronEngine.App.waitForRenders>`
-returns when no render runs any more and its result is shown, and
-:meth:`PyViewer.getPixel()<NatronGui.PyViewer.getPixel>` returns the linear colour of the image (the value
-of the colour picker, before the display LUT). The button calls a helper from the
-:ref:`param changed callback<pyplugWriting-ext>` of the PyPlug::
-
-    import NatronEngine
-
-    def paramChanged(thisParam, thisNode, thisGroup, app, userEdited):
-        if thisParam.getScriptName() == "bake":
-            bakeMeasuredColor(thisNode, app)
-
-    def bakeMeasuredColor(thisNode, app):
-        # the viewer functions only exist in the user interface
-        if NatronEngine.natron.isBackground():
-            return
-        viewer = app.getViewer("Viewer1")
-        viewer.fit()  # as the F key
-        viewer.renderCurrentFrame()
-        if not app.waitForRenders(30):
-            return  # timeout
-        rod = thisNode.getRegionOfDefinition(app.timelineGetTime(), 0)
-        c = viewer.getPixel((rod.left() + rod.right()) / 2, (rod.bottom() + rod.top()) / 2)
-        thisNode.getParam("measured").set(c.r, c.g, c.b, c.a)
-
-:meth:`PyViewer.getImage()<NatronGui.PyViewer.getImage>` returns the whole image (or a region) as
-32-bit floats, e.g. for a custom scope: ``bounds, data = viewer.getImage(); pixels = array.array('f', data)``.
-:meth:`PyViewer.getZoom()<NatronGui.PyViewer.getZoom>`, :meth:`setZoom()<NatronGui.PyViewer.setZoom>`,
-:meth:`getCenter()<NatronGui.PyViewer.getCenter>` and :meth:`setCenter()<NatronGui.PyViewer.setCenter>`
-set up the view, e.g. for a review tool.
+ask the viewer for the image, once the render is displayed: :ref:`viewersInteraction-image` has an
+example, with :meth:`app.waitForRenders()<NatronEngine.App.waitForRenders>` and
+:meth:`PyViewer.getPixel()<NatronGui.PyViewer.getPixel>`, and :ref:`viewersInteraction` the other viewer
+functions (zoom, pan, inputs, channels).
 
 Edits made from Python are not undoable, unless they are made in an undo group: then they are one
 undo step, which *Edit > Undo* in the node graph (or :meth:`app.undo()<NatronEngine.App.undo>`)
 undoes at once. A button that builds a few nodes makes them one step (called from
-``paramChanged()`` as above, when ``thisParam`` is that button)::
+``paramChanged()``, see :ref:`pyplugWriting-ext`, when ``thisParam`` is that button)::
 
     def buildBlur(thisNode, app):
         with app.undoGroup("Build blur"):
@@ -567,7 +604,8 @@ The group records the parameter changes, and the nodes created, deleted and conn
 :meth:`app.undo()<NatronEngine.App.undo>`, :meth:`app.redo()<NatronEngine.App.redo>` and
 :meth:`app.getUndoHistory()<NatronEngine.App.getUndoHistory>` work on the undo stack of the node graph
 (node creation, deletion, connections, undo groups). These functions must be called from the main thread: from a
-button or param changed callback, not from a render callback such as *afterFrameRender*.
+button or param changed callback, not from a render callback such as *afterFrameRender* (see
+:ref:`callbacks-threads`).
 
 .. _pyplugWriting-distribute:
 
@@ -689,9 +727,11 @@ These mistakes are the most frequent ones, and most of them fail without any mes
 
 **Use the app that Natron gives you.**
     In a PyPlug or a callback, use the ``app`` argument: ``app1`` is only the first project, and
-    the user may have opened several. In a script run by Natron or NatronRenderer, never assign to
-    the global variables ``app`` or ``app1``, e.g. ``app = natron.getInstance(0)``: Natron declares
-    the nodes that a script creates on them. Use another name.
+    the user may have opened several. In a script run by Natron or NatronRenderer, never assign
+    another object to the global variables ``app`` or ``app1``: Natron declares the nodes of the
+    project on the object they are bound to, and the expressions read them there. Use another name.
+    ``natron.getInstance(0)`` returns that object, so ``app = natron.getInstance(0)`` changes
+    nothing.
 
 **Expressions inside a PyPlug start with thisGroup.**
     See :ref:`paramExpr-thisGroup`.

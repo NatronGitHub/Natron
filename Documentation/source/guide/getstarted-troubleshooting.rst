@@ -34,14 +34,14 @@ Bugs may come from OpenFX plugins that were not bundled with Natron, so before r
 
 The best way to have your bug considered for fixing is to first search on the `Natron forum <https://discuss.pixls.us/c/software/natron>`_ and in the `Natron issues <https://github.com/NatronGitHub/Natron/issues>`_ if this is a known bug. If yes, then read about it, and try some workarounds given in these bug reports (see below for more workarounds).
 
-If this bug does not seem to be a known issue, open a `new issue <https://github.com/NatronGitHub/Natron/issues/new>`_ on GitHub, and follow the guidelines to report the bug. The issue title should be as precise as possible ("Natron crash" is *not* a correct title, see existing issues for title examples). If possible, also post a project that exhibits the issue. Make the project as small as possible: remove extra assets or replace them by small JPEG sequences, checkerboards or colorwheels, etc. You can then either attach your project as a zip file to the github issue, or post a link to a file sharing service.
+If this bug does not seem to be a known issue, click "Report a bug..." in Help → About Natron (Natron → About Natron on macOS): it opens a new bug report on GitHub in your web browser, with the versions of Natron, of its libraries and of your system filled in. You can also open a `new issue <https://github.com/NatronGitHub/Natron/issues/new>`_ yourself. Follow the guidelines of the form to report the bug. The issue title should be as precise as possible ("Natron crash" is *not* a correct title, see existing issues for title examples). If possible, also post a project that exhibits the issue. Make the project as small as possible: remove extra assets or replace them by small JPEG sequences, checkerboards or colorwheels, etc. You can then either attach your project as a zip file to the github issue, or post a link to a file sharing service.
 
 What to include in a bug report
 ...............................
 
 Natron has no crash reporter: a crash is only known if you report it. Include:
 
-- The Natron version and the versions of its libraries, from Help → About Natron (Natron → About Natron on macOS), "About" and "Libraries" tabs, and your operating system.
+- The versions of Natron, of its libraries and of your operating system: in Help → About Natron (Natron → About Natron on macOS), click "Copy version info" and paste the list it copies into the report. It names no file path and no user name.
 - The console output. On Windows, use Display → Show/Hide Application Console. On Linux and macOS, start Natron from a terminal and copy what it prints.
 - The messages in Display → Show Project Errors Log..., if any.
 - Whether the bug also happens when Natron is started with default preferences, with ``Natron --no-settings`` (this does not change your saved preferences).

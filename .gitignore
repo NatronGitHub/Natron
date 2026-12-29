@@ -17,9 +17,9 @@ build
 /build-xcode/
 build32
 build64
-*build_*
-sed*
-*latex*
+build_*/
+sed??????
+latex/
 DerivedData
 *.sln
 *.xcworkspace
@@ -217,15 +217,15 @@ pch
 
 Renderer/NatronRenderer
 
-*commits-hash.sh*
+commits-hash.sh
 
-*repo.sh*
-*local.sh*
+repo.sh
+local.sh
 OpenColorIO-Configs
 PortIndex
 PortIndex.quick
-*.7z*
-*.exe*
+*.7z
+*.exe
 allfileshas.txt
 bigobjects.txt
 bigtosmall.txt

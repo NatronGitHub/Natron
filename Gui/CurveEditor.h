@@ -339,6 +339,14 @@ public:
 
     void removeNode(NodeGui* node);
 
+    // Makes the rows of the node again (removeNode() then addNode()), without framing the view again as removeNode()
+    // does
+    void remakeNode(const NodeGuiPtr& node);
+
+    // Forgets the undo history when one of its commands edits a curve of the node, whose curves go away (the
+    // commands hold the curves that they edit; QUndoStack can't remove one command)
+    void forgetUndoHistoryOf(const Node* node);
+
     void setTreeWidgetWidth(int width);
 
     void centerOn(const std::vector<CurvePtr> & curves);
@@ -377,6 +385,8 @@ public Q_SLOTS:
     void onExprLineEditFinished();
 
 private:
+    // removeNode() without framing the view again
+    void removeNodeRows(NodeGui* node);
 
     virtual QUndoStack* getUndoStack() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void enterEvent(QtCompat::QEnterEvent* e) OVERRIDE FINAL;

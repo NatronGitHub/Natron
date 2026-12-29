@@ -42,18 +42,20 @@
 #include "Global/FloatingPointExceptions.h"
 #include "Engine/AppManager.h"
 #include "Engine/MemoryInfo.h"
-#include "Engine/StandardPaths.h"
 
 NATRON_NAMESPACE_ENTER
 
 namespace CL = OFX::Host::OpenCL;
 
 namespace {
-/// the program binaries of OfxOpenCLProgramSuiteV1 (Device::compileProgram()), under the per-user cache location
+/// the program binaries of OfxOpenCLProgramSuiteV1 (Device::compileProgram()), in the folder of the disk caches (the
+/// per-user cache location by default; --cache-dir, NATRON_DISK_CACHE_PATH or the preference otherwise), so that a test
+/// or a script with caches of its own neither reads nor clears the user's binaries. Read when a Device is created and
+/// when the caches are cleared: the backend is made before the folder is chosen (AppManager::loadInternal()).
 QString
 programCacheDirectory()
 {
-    const QString base = StandardPaths::writableLocation(StandardPaths::eStandardLocationCache);
+    const QString base = appPTR ? appPTR->getDiskCacheLocation() : QString();
 
     if ( base.isEmpty() ) {
         return QString();
@@ -177,7 +179,7 @@ public:
     OpenCLBackend()
         : OpenCLBackendBase()
         , _devices([this](const CL::DeviceInfo& info, std::string* error) {
-            return CL::createDevice(_hooks, info.platform, info.device, error);
+            return createDevice(info, error);
         })
     {
         _hooks.log = [](OFX::Host::LogLevel level, const std::string& message) {
@@ -191,7 +193,6 @@ public:
         };
 #endif
         _hooks.acceptSoftware = softwareAllowed();
-        _hooks.programCacheDirectory = programCacheDirectory().toStdString();
     }
 
     virtual bool probe(std::string* why) OVERRIDE
@@ -266,9 +267,19 @@ public:
         host.setStringProperty(kOfxImageEffectPropOpenCLSupported, images ? "true" : "false");
     }
 
+    virtual void trimBufferPools() OVERRIDE
+    {
+        _devices.trimBufferPools();
+    }
+
+    virtual void dropDevices() OVERRIDE
+    {
+        _devices.clearDevices();
+    }
+
     virtual void clearCaches() OVERRIDE
     {
-        const QString dir = QString::fromUtf8( _hooks.programCacheDirectory.c_str() );
+        const QString dir = programCacheDirectory();
         if ( !dir.isEmpty() ) {
             QDir d(dir);
             const QStringList files = d.entryList(QStringList() << QString::fromUtf8("*.clbin") << QString::fromUtf8("*.clbin.tmp.*"), QDir::Files);
@@ -329,6 +340,18 @@ public:
     }
 
 private:
+    // a Device, with the program cache directory of the disk caches' folder at its creation (it keeps a copy of the
+    // hooks)
+    std::unique_ptr<CL::Device> createDevice(const CL::DeviceInfo& info,
+                                             std::string* error) const
+    {
+        CL::Hooks hooks = _hooks;
+
+        hooks.programCacheDirectory = programCacheDirectory().toStdString();
+
+        return CL::createDevice(hooks, info.platform, info.device, error);
+    }
+
     CL::Hooks _hooks;
     GPUDeviceTable<CL::DeviceInfo, CL::Device> _devices; // (after _hooks, which its Create uses)
 };

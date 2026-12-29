@@ -3,7 +3,8 @@
 Needs Tests/data/pyplugs in NATRON_PLUGIN_PATH (set by Tests/CMakeLists.txt). In background mode,
 the nodes are declared on "app"; the PyPlug creation looked its group node up on "app1", another App
 object once "app" is rebound, and failed with "AttributeError: ... has no attribute
-'NatronTestReboundApp1'".
+'NatronTestReboundApp1'". natron.getInstance(0) now returns app1 itself (headless_get_instance_bound_app.py): the
+test gets another App object with natronheadless.other_app_object().
 """
 
 from NatronEngine import natron
@@ -16,8 +17,8 @@ PYPLUG = "fr.natron.test.ReboundApp"
 def main(_):
     global app  # pylint: disable=global-statement
     assert PYPLUG in natron.getPluginIDs(), "%s not found: is Tests/data/pyplugs in NATRON_PLUGIN_PATH?" % PYPLUG
-    app = natron.getInstance(0)  # rebinds the global: a new App object for the same project, not app1
-    assert app is not app1
+    # rebinds the global to another App object for the same project than app1 (natron.getInstance(0) is app1 now)
+    app = natronheadless.other_app_object()
     node = app.createNode(PYPLUG)
     assert node is not None, "createNode(%s) failed" % PYPLUG
     name = node.getScriptName()

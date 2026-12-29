@@ -21,6 +21,8 @@
 #define RENDERSCALE_H
 
 #include <cassert>
+#include <optional>
+#include <string>
 
 #include "Global/Macros.h"
 
@@ -47,6 +49,26 @@ public:
     }
 
     static RenderScale fromMipmapLevel(unsigned int mipmapLevel) { return RenderScale(mipmapLevel); }
+
+    // The largest mipmap level of the viewer's proxy mode (a scale of 1/32)
+    static constexpr unsigned int kMaxProxyMipmapLevel = 5;
+
+    // The render scale of a render to disk at the scale factor scale (NatronRenderer --render-scale, App.render()):
+    // one of the scales of the viewer's proxy mode, 1, 1/2, 1/4, 1/8, 1/16 or 1/32, none for another factor
+    static std::optional<RenderScale> fromProxyScale(double scale)
+    {
+        for (unsigned int level = 0; level <= kMaxProxyMipmapLevel; ++level) {
+            if ( scale == 1. / (1 << level) ) {
+                return RenderScale(level);
+            }
+        }
+
+        return std::nullopt;
+    }
+
+    // The scales that fromProxyScale() accepts, for the error messages: "1, 0.5, 0.25, 0.125, 0.0625 or 0.03125"
+    static std::string proxyScalesText();
+
     unsigned int toMipmapLevel() const { return mipmapLevel; }
 
 private:

@@ -94,6 +94,7 @@ CLANG_DIAG_ON(unknown-pragmas)
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/NodeGroupSerialization.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/NodeUpgrade.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/ProjectLoadReport.h"
@@ -213,7 +214,8 @@ public:
     int _creatingGroup;
     int _creatingPyPlug; // the createInstance() of a PyPlug (not of a toolset) is running: isCreatingPyPlug()
     std::atomic<bool> runningScriptOfNatron26File; // isRunningScriptOfNatron26File(): set on the main thread, read on any
-    // while the script of a PyPlug that a Natron older than 2.6 exported runs (createNodeFromPythonModule()), main thread
+    // while the script of a PyPlug that a Natron older than 2.6 exported runs (createNodeFromPythonModule(), or
+    // loadPythonScript() for a PyPlug given as the script), main thread
     std::atomic<bool> creatingPyPlugExportedBefore26;
     // True when a pyplug is being created internally without being shown to the user
     bool _creatingInternalNode;
@@ -327,7 +329,9 @@ public:
     // A Write node whose input is not connected: its render would write black frames (#817)
     static bool hasNoInput(const OutputEffectInstance* writer);
 
-    void getSequenceNameFromWriter(const OutputEffectInstance* writer, QString* sequenceName);
+    // the file name that the render of writer at the render scale mipMapLevel writes to: its File, or its Proxy File at
+    // a reduced scale
+    void getSequenceNameFromWriter(const OutputEffectInstance* writer, unsigned int mipMapLevel, QString* sequenceName);
 
     void startRenderingFullSequence(bool blocking, const RenderQueueItem& writerWork);
 
@@ -1062,10 +1066,12 @@ AppInstance::getWritersWorkForCL(const CLArgs& cl,
             const std::list<std::pair<int, std::pair<int, int> > >& frameRanges = cl.getFrameRanges();
             for (std::list<std::pair<int, std::pair<int, int> > >::const_iterator it2 = frameRanges.begin(); it2 != frameRanges.end(); ++it2) {
                 AppInstance::RenderWork r( effect, it2->second.first, it2->second.second, it2->first, cl.areRenderStatsEnabled() );
+                r.mipMapLevel = cl.getRenderMipmapLevel();
                 requests.push_back(r);
             }
         } else {
             AppInstance::RenderWork r( effect, std::numeric_limits<int>::min(), std::numeric_limits<int>::max(), std::numeric_limits<int>::min(), cl.areRenderStatsEnabled() );
+            r.mipMapLevel = cl.getRenderMipmapLevel();
             requests.push_back(r);
         }
     }
@@ -1183,6 +1189,25 @@ AppInstance::loadInternal(const CLArgs& cl,
         }
 
 
+        // --upgrade-nodes: the nodes are upgraded and the project saved, nothing renders
+        const QString& upgradedPath = cl.getUpgradeNodesPath();
+        if ( !upgradedPath.isEmpty() ) {
+            if ( appPTR->isQuitRequested() ) {
+                return;
+            }
+            for (const NodeUpgradeResult& result : upgradeNodesToLatestMajors( getProject() )) {
+                std::cout << describeNodeUpgrade(result).toStdString() << std::endl;
+            }
+            const QFileInfo upgraded(upgradedPath);
+            QString savedPath;
+            if ( !getProject()->saveProject(upgraded.path() + QLatin1Char('/'), upgraded.fileName(), &savedPath) ) {
+                throw std::invalid_argument( tr("%1: the upgraded project could not be saved.").arg(upgradedPath).toStdString() );
+            }
+            std::cout << tr("The upgraded project is saved as %1.").arg(savedPath).toStdString() << std::endl;
+
+            return;
+        }
+
         getWritersWorkForCL(cl, writersWork);
 
 
@@ -1215,6 +1240,25 @@ AppInstance::loadInternal(const CLArgs& cl,
             }
         }
 
+        // Set the Proxy Files given on the command line (--proxy-file), after the Files of -w, whose change may
+        // replace the encoder of a Write node
+        const std::list<CLArgs::ProxyFileArg>& proxyFileArgs = cl.getProxyFileArgs();
+        for (std::list<CLArgs::ProxyFileArg>::const_iterator it = proxyFileArgs.begin(); it != proxyFileArgs.end(); ++it) {
+            const NodePtr writerNode = getNodeByFullySpecifiedName( it->name.toStdString() );
+            if (!writerNode) {
+                throw std::invalid_argument( tr("%1 does not belong to the project file. Please enter a valid Write node script-name.").arg(it->name).toStdString() );
+            }
+            if ( !writerNode->isOutputNode() ) {
+                throw std::invalid_argument( tr("%1 is not an output node! It cannot render anything.").arg(it->name).toStdString() );
+            }
+            // any string parameter, as getSequenceNameFromWriter() reads it
+            KnobStringBase* proxyKnob = dynamic_cast<KnobStringBase*>( writerNode->getKnobByName(kOfxImageEffectProxyParamName).get() );
+            if (!proxyKnob) {
+                throw std::invalid_argument( tr("%1 has no Proxy File parameter: it cannot render at a render scale.").arg(it->name).toStdString() );
+            }
+            proxyKnob->setValue( it->filename.toStdString() );
+        }
+
         ///launch renders, unless natron.quit() was called by one of the scripts above
         if ( appPTR->isQuitRequested() ) {
             return;
@@ -1223,7 +1267,7 @@ AppInstance::loadInternal(const CLArgs& cl,
             startWritersRendering(false, writersWork);
         } else {
             std::list<std::string> writers;
-            startWritersRenderingFromNames( cl.areRenderStatsEnabled(), false, writers, cl.getFrameRanges() );
+            startWritersRenderingFromNames( cl.areRenderStatsEnabled(), false, writers, cl.getFrameRanges(), cl.getRenderMipmapLevel() );
         }
     } else if (appPTR->getAppType() == AppManager::eAppTypeInterpreter) {
         // sys.exit() in the script, or Py_Main(), finalizes Python: close the projects before (#1253)
@@ -1345,6 +1389,83 @@ public:
         }
     }
 };
+
+// Sets *flag to value while it lives, then gives it back the value it had (nested scripts)
+class ScopedFlag
+{
+    std::atomic<bool>* _flag;
+    const bool _saved;
+
+public:
+
+    ScopedFlag(std::atomic<bool>* flag,
+               bool value)
+        : _flag(flag)
+        , _saved(*flag)
+    {
+        *_flag = value;
+    }
+
+    ScopedFlag(const ScopedFlag&) = delete;
+    ScopedFlag& operator=(const ScopedFlag&) = delete;
+
+    ~ScopedFlag()
+    {
+        *_flag = _saved;
+    }
+};
+
+// The version of the PyPlug exporter of Natron 2.6, the first one whose PyPlugs are files of Natron 2.6 (Natron 2.5
+// wrote 10)
+const int kPyPlugExporterVersionNatron26 = 11;
+
+// The version N of the exporter that wrote the PyPlug (or toolset) file, from its line "# This file was automatically
+// generated by Natron PyPlug exporter version N." (Natron 2.5 wrote 10, Natron 2.6 kPyPlugExporterVersionNatron26 or
+// more); -1 for a PyPlug written by hand, which has none
+int
+pyPlugExporterVersion(const QString& filePath)
+{
+    QFile file(filePath);
+    if ( !file.open(QIODevice::ReadOnly | QIODevice::Text) ) {
+        return -1;
+    }
+    const QByteArray prefix(NATRON_PYPLUG_GENERATED NATRON_APPLICATION_NAME " PyPlug exporter version ");
+    // the line follows the coding, the "DO NOT EDIT" and the magic lines (NodeCollection::exportGroupToPython())
+    for (int i = 0; i < 10 && !file.atEnd(); ++i) {
+        const QByteArray line = file.readLine();
+        if ( line.startsWith(prefix) ) {
+            int end = prefix.size();
+            while ( (end < line.size()) && std::isdigit( static_cast<unsigned char>(line[end]) ) ) {
+                ++end;
+            }
+
+            return line.mid( prefix.size(), end - prefix.size() ).toInt();
+        }
+    }
+
+    return -1;
+}
+
+// While it lives, the script of a PyPlug whose exporter wrote exporterVersion (pyPlugExporterVersion()) runs with the
+// rules of the Natron that exported it, and those of the outer script come back after it (nested PyPlugs): the
+// callbacks that a PyPlug exported by Natron 2.6 or later sets must be function names (runningScriptOfNatron26File),
+// and the nodes of a PyPlug that an older Natron (2.5) exported get the values that it gave them where it doesn't set
+// them (creatingPyPlugExportedBefore26, createNodeInternal()). A PyPlug written by hand (-1) gets neither.
+class PyPlugExporterRules
+{
+    const ScopedFlag _natron26File;
+    const ScopedFlag _pyPlugBefore26;
+
+public:
+
+    PyPlugExporterRules(std::atomic<bool>* runningScriptOfNatron26File,
+                        std::atomic<bool>* creatingPyPlugExportedBefore26,
+                        int exporterVersion)
+        : _natron26File(runningScriptOfNatron26File, exporterVersion >= kPyPlugExporterVersionNatron26)
+        , _pyPlugBefore26( creatingPyPlugExportedBefore26, (exporterVersion >= 0) && (exporterVersion < kPyPlugExporterVersionNatron26) )
+    {
+    }
+};
 } // anonymous namespace
 
 bool
@@ -1456,6 +1577,10 @@ AppInstance::loadPythonScript(const QFileInfo& file)
                 if ( !locals.get() ) {
                     return false;
                 }
+                // a PyPlug given as the script runs its script and the createInstanceExt() of its extension module
+                // with the rules of its exporter, as an installed one (createNodeFromPythonModule())
+                const PyPlugExporterRules exporterRules( &_imp->runningScriptOfNatron26File, &_imp->creatingPyPlugExportedBefore26,
+                                                         pyPlugExporterVersion( file.absoluteFilePath() ) );
                 const bool created = NATRON_PYTHON_NAMESPACE::interpretPythonScript(ss.str(), &err, &output, NULL, locals.get() );
                 if (!created) {
                     if ( !err.empty() ) {
@@ -1469,7 +1594,7 @@ AppInstance::loadPythonScript(const QFileInfo& file)
                         if ( appPTR->isBackground() ) {
                             std::cout << output << std::endl;
                         } else {
-                            appendToScriptEditor(output);
+                            appendPlainTextToScriptEditor(output);
                         }
                     }
                 }
@@ -1491,7 +1616,7 @@ AppInstance::loadPythonScript(const QFileInfo& file)
                 // sys.stderr is not captured: on stderr, where PyErr_Print() printed the traceback before #1489
                 std::cerr << message.toStdString() << std::endl;
             } else {
-                appendToScriptEditor( message.toStdString() );
+                appendPlainTextToScriptEditor( message.toStdString() );
             }
 
             return false;
@@ -1502,58 +1627,6 @@ AppInstance::loadPythonScript(const QFileInfo& file)
 } // AppInstance::loadPythonScript
 
 NATRON_NAMESPACE_ANONYMOUS_ENTER
-
-// Sets *flag to value while it lives, then gives it back the value it had (nested scripts)
-class ScopedFlag
-{
-    std::atomic<bool>* _flag;
-    const bool _saved;
-
-public:
-
-    ScopedFlag(std::atomic<bool>* flag,
-               bool value)
-        : _flag(flag)
-        , _saved(*flag)
-    {
-        *_flag = value;
-    }
-
-    ScopedFlag(const ScopedFlag&) = delete;
-    ScopedFlag& operator=(const ScopedFlag&) = delete;
-
-    ~ScopedFlag()
-    {
-        *_flag = _saved;
-    }
-};
-
-// The version N of the exporter that wrote the PyPlug (or toolset) file, from its line "# This file was automatically
-// generated by Natron PyPlug exporter version N." (Natron 2.5 wrote 10, Natron 2.6 11 or more); -1 for a PyPlug
-// written by hand, which has none
-int
-pyPlugExporterVersion(const QString& filePath)
-{
-    QFile file(filePath);
-    if ( !file.open(QIODevice::ReadOnly | QIODevice::Text) ) {
-        return -1;
-    }
-    const QByteArray prefix(NATRON_PYPLUG_GENERATED NATRON_APPLICATION_NAME " PyPlug exporter version ");
-    // the line follows the coding, the "DO NOT EDIT" and the magic lines (NodeCollection::exportGroupToPython())
-    for (int i = 0; i < 10 && !file.atEnd(); ++i) {
-        const QByteArray line = file.readLine();
-        if ( line.startsWith(prefix) ) {
-            int end = prefix.size();
-            while ( (end < line.size()) && std::isdigit( static_cast<unsigned char>(line[end]) ) ) {
-                ++end;
-            }
-
-            return line.mid( prefix.size(), end - prefix.size() ).toInt();
-        }
-    }
-
-    return -1;
-}
 
 // Installs the record of the knobs that a Python project's script sets (AppInstance::recordKnobSetByProjectScript())
 // and of the Read and Write nodes that it creates (ProjectScriptRecord) while it exists, and the outer ones after it
@@ -2345,7 +2418,7 @@ AppInstance::runPythonProjectScript(const QString& filePath,
         if ( appPTR->isBackground() ) {
             std::cout << output << std::endl;
         } else {
-            appendToScriptEditor(output);
+            appendPlainTextToScriptEditor(output);
         }
     }
 
@@ -2507,9 +2580,14 @@ AppInstance::createNodeFromPythonModule(Plugin* plugin,
         if (!istoolsetScript) {
             pyPlugFlag.emplace(&_imp->_creatingPyPlug, &_imp->creatingGroupMutex);
         }
-        if (_imp->_creatingGroup == 1) {
-            bool createGui = !args.getProperty<bool>(kCreateNodeArgsPropNoNodeGUI) && !args.getProperty<bool>(kCreateNodeArgsPropOutOfProject);
-            _imp->_creatingInternalNode = !createGui;
+        // the outermost PyPlug or toolset made without a GUI (out of the project, such as the node of an older version
+        // that an upgrade compares with): no GUI for the nodes that its script makes, until it ends, also on an early
+        // return. The flag must not outlive it: the nodes made after it would get no GUI either, and the Groups no
+        // Input and Output (createNodeInternal()).
+        std::optional<FlagSetter> internalNodeFlag;
+        if ( (_imp->_creatingGroup == 1) &&
+             ( args.getProperty<bool>(kCreateNodeArgsPropNoNodeGUI) || args.getProperty<bool>(kCreateNodeArgsPropOutOfProject) ) ) {
+            internalNodeFlag.emplace(true, &_imp->_creatingInternalNode); // false again when it ends
         }
         InputsConnectedInNodeTree_RAII inputsConnected(this);
         CreatingNodeTreeFlag_RAII createNodeTree( shared_from_this() );
@@ -2574,11 +2652,8 @@ AppInstance::createNodeFromPythonModule(Plugin* plugin,
             // A PyPlug saved when a param that doesn't animate had keyframes replays them: they are dropped below,
             // keeping the first one by time, as for a Python project (runPythonProjectScript())
             Project::KeepKeysOfNonAnimatingKnobs_RAII keepKeys( getProject() );
-            // the callbacks that a PyPlug exported by Natron 2.6 or later sets must be function names
-            const ScopedFlag natron26File(&_imp->runningScriptOfNatron26File, exporterVersion >= 11);
-            // the nodes of a PyPlug that an older Natron (2.5) exported get the values that it gave them where it doesn't
-            // set them (createNodeInternal())
-            const ScopedFlag pyPlugBefore26( &_imp->creatingPyPlugExportedBefore26, (exporterVersion >= 0) && (exporterVersion < 11) );
+            // the rules of the Natron that exported the PyPlug (PyPlugExporterRules)
+            const PyPlugExporterRules exporterRules(&_imp->runningScriptOfNatron26File, &_imp->creatingPyPlugExportedBefore26, exporterVersion);
             ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(ss.str(), &err, &output);
         }
         const ProjectPtr project = getProject();
@@ -2599,7 +2674,16 @@ AppInstance::createNodeFromPythonModule(Plugin* plugin,
             Project::dropKeyFramesOfNonAnimatingKnobs(nodes);
         }
         if (!ok) {
-            Dialogs::errorDialog(tr("Group plugin creation error").toStdString(), err);
+            if ( args.getProperty<bool>(kCreateNodeArgsPropSilent) && args.getProperty<bool>(kCreateNodeArgsPropOutOfProject) ) {
+                // a node that the user doesn't see, such as the node of an older version of a PyPlug that an upgrade
+                // makes to compare with (NodeUpgrade.cpp): no dialog for each node, the error is printed and in the
+                // error log. Other silent creations (a project load, Python's app.createNode()) still show it.
+                const QString title = tr("Group plugin creation error");
+                std::cerr << title.toStdString() << ": " << err << std::endl;
+                appPTR->writeToErrorLog_mt_safe( title, QDateTime::currentDateTime(), QString::fromUtf8( err.c_str() ), false, LogEntry::LogEntryColor(), true /*printed*/ );
+            } else {
+                Dialogs::errorDialog(tr("Group plugin creation error").toStdString(), err);
+            }
             if (containerNode) {
                 containerNode->destroyNode(false, false);
             }
@@ -2607,7 +2691,7 @@ AppInstance::createNodeFromPythonModule(Plugin* plugin,
             return node;
         } else {
             if ( !output.empty() ) {
-                appendToScriptEditor(output);
+                appendPlainTextToScriptEditor(output);
             }
             node = containerNode;
         }
@@ -2846,6 +2930,20 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
 
         return node;
     }
+    if ( getProject()->isRunningPythonProjectScript() ) {
+        // the OpenColorIO configuration that the script set (before its nodes), which the plug-ins read
+        getProject()->applyOcioConfigOfLoadedProject();
+    }
+    // A node made inside a Group that is not part of the project (the nodes that the script of a PyPlug made out of
+    // the project makes inside it) is not part of it either: the project's callbacks don't see it, and it has no GUI
+    if ( !args.getProperty<bool>(kCreateNodeArgsPropOutOfProject) ) {
+        const NodeGroupPtr container = std::dynamic_pointer_cast<NodeGroup>( args.getProperty<NodeCollectionPtr>(kCreateNodeArgsPropGroupContainer) );
+        const NodePtr containerNode = container ? container->getNode() : NodePtr();
+        if ( containerNode && !containerNode->isPartOfProject() ) {
+            args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
+            args.setProperty<bool>(kCreateNodeArgsPropNoNodeGUI, true);
+        }
+    }
     Plugin* plugin = 0;
     QString findId;
 
@@ -2938,10 +3036,10 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
 
     // A plug-in that the host doesn't offer (it can't render on this host, Plugin::isOffered()) gets no new node in the
     // project, even from Python (a toolset, a script given on the command line or --onload), or a paste. The nodes that
-    // a project (.ntp, or the script of a Python project) or a PyPlug brings keep their plug-in: as the nodes that exist
-    // when it stops being offered (AppManager::refreshOfferedPlugins()), their renders fail with an error.
-    // A node out of the project is no new node of the user's: the documentation's, or the decoder that a Read node
-    // chose among the offered ones (AppManager::getReaderPluginIDForFileType()).
+    // a project (.ntp, or the script of a Python project) or a PyPlug brings keep their plug-in: as the nodes that
+    // exist when it stops being offered (AppManager::refreshOfferedPlugins()), they are disabled
+    // (Node::isPluginUnavailable()). A node out of the project is no new node of the user's: the documentation's, or
+    // the decoder that a Read node chose among the offered ones (AppManager::getReaderPluginIDForFileType()).
     std::string notOfferedReason;
     const bool offered = plugin->isOffered(&notOfferedReason);
     if ( !offered &&
@@ -3132,11 +3230,18 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
 
     // A node that the script of a PyPlug exported by Natron 2.5 creates: the script sets only the values that 2.5 saw
     // as changed (exportKnobValues()), each dimension of a Tracker's Transform center and CornerPin points keeps the
-    // value of Natron 2.5 otherwise (#3160), as in a project of Natron 2.5 (Node::loadKnobs())
-    const TrackerContextPtr tracker = node->getTrackerContext();
-    if ( tracker && !serialization && _imp->creatingPyPlugExportedBefore26 ) {
+    // value of Natron 2.5 otherwise (#3160), and so do the knobs whose default changed in Natron 2.6
+    // (EffectInstance::keepNatron25DefaultValue()), as in a project of Natron 2.5 (Node::loadKnobs())
+    if ( !serialization && _imp->creatingPyPlugExportedBefore26 ) {
+        const TrackerContextPtr tracker = node->getTrackerContext();
+        const EffectInstancePtr effect = node->getEffectInstance();
         for (const KnobIPtr& knob : node->getKnobs()) {
-            tracker->keepNatron25DefaultValue(knob);
+            if (tracker) {
+                tracker->keepNatron25DefaultValue(knob);
+            }
+            if (effect) {
+                effect->keepNatron25DefaultValue(knob);
+            }
         }
     }
 
@@ -3152,7 +3257,7 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
     NodePtr multiInstanceParent = node->getParentMultiInstance();
 
 
-    // _imp->_creatingInternalNode will be set to false if we created a pyPlug with the flag args.createGui = false
+    // no GUI for the nodes that the script of a PyPlug made without a GUI makes (createNodeFromPythonModule())
     bool createGui = !_imp->_creatingInternalNode;
     bool argsNoNodeGui = args.getProperty<bool>(kCreateNodeArgsPropNoNodeGUI);
     if (argsNoNodeGui) {
@@ -3544,7 +3649,8 @@ void
 AppInstance::startWritersRenderingFromNames(bool enableRenderStats,
                                             bool doBlockingRender,
                                             const std::list<std::string>& writers,
-                                            const std::list<std::pair<int, std::pair<int, int> > >& frameRanges)
+                                            const std::list<std::pair<int, std::pair<int, int> > >& frameRanges,
+                                            unsigned int mipMapLevel)
 {
     std::list<RenderWork> renderers;
 
@@ -3630,6 +3736,9 @@ AppInstance::startWritersRenderingFromNames(bool enableRenderStats,
     if ( renderers.empty() ) {
         throw std::invalid_argument("Project file is missing a writer node. This project cannot render anything.");
     }
+    for (RenderWork& work : renderers) {
+        work.mipMapLevel = mipMapLevel;
+    }
 
     startWritersRendering(doBlockingRender, renderers);
 } // AppInstance::startWritersRenderingFromNames
@@ -3677,20 +3786,30 @@ AppInstance::startWritersRendering(bool doBlockingRender,
         if ( !_imp->validateRenderOptions(item.work, &item.work.firstFrame, &item.work.lastFrame, &item.work.frameStep) ) {
             continue;;
         }
-        _imp->getSequenceNameFromWriter(it->writer, &item.sequenceName);
+        _imp->getSequenceNameFromWriter(it->writer, item.work.mipMapLevel, &item.sequenceName);
         item.savePath = savePath;
 
-        if (renderInSeparateProcess) {
-            item.process = std::make_shared<ProcessHandler>(savePath, item.work.writer);
+        // the frames validated above: those of App.render(), of a restart, or the writer's. The command line of a
+        // render process can't give frames before 0 ("-5-10" is not a frame range): those render in this process,
+        // rather than the writer's own frame range in the other one
+        if ( renderInSeparateProcess && !ProcessHandler::frameRangeArgument(item.work.firstFrame, item.work.lastFrame,
+                                                                            item.work.frameStep).isEmpty() ) {
+            item.process = std::make_shared<ProcessHandler>(savePath, item.work.writer, item.work.firstFrame, item.work.lastFrame,
+                                                            item.work.frameStep, item.work.mipMapLevel);
             QObject::connect( item.process.get(), SIGNAL(processFinished(int)), this, SLOT(onBackgroundRenderProcessFinished()) );
         } else {
+            if (renderInSeparateProcess) {
+                appendPlainTextToScriptEditor( tr("%1: frames before 0 can't be given to a render process: rendering in this process.")
+                                               .arg( QString::fromUtf8( item.work.writer->getNode()->getFullyQualifiedName().c_str() ) ).toStdString() );
+            }
             QObject::connect(item.work.writer->getRenderEngine().get(), SIGNAL(renderEnded()), this, SLOT(onQueuedRenderEnded()), Qt::UniqueConnection);
         }
 
         bool canPause = !item.work.writer->isVideoWriter();
 
         if (!it->isRestart) {
-            notifyRenderStarted(item.sequenceName, item.work.firstFrame, item.work.lastFrame, item.work.frameStep, canPause, item.work.writer, item.process);
+            notifyRenderStarted(item.sequenceName, item.work.firstFrame, item.work.lastFrame, item.work.frameStep, item.work.mipMapLevel, canPause,
+                                item.work.writer, item.process);
         } else {
             notifyRenderRestarted(item.work.writer, item.process);
         }
@@ -3742,6 +3861,7 @@ AppInstance::startWritersRendering(bool doBlockingRender,
 
 void
 AppInstancePrivate::getSequenceNameFromWriter(const OutputEffectInstance* writer,
+                                              unsigned int mipMapLevel,
                                               QString* sequenceName)
 {
     ///get the output file knob to get the name of the sequence
@@ -3755,7 +3875,14 @@ AppInstancePrivate::getSequenceNameFromWriter(const OutputEffectInstance* writer
         *sequenceName = tr("Caching");
     } else {
         *sequenceName = QString();
-        KnobIPtr fileKnob = writer->getKnobByName(kOfxImageEffectFileParamName);
+        // at a reduced scale, the writer writes to its Proxy File, when it has one (kOfxImageEffectProxyParamName:
+        // "the parameter name to use in reader and writer contexts for the proxy file name", in the reader and writer
+        // contexts extension of Natron's openfx headers, OFX_EXTENSIONS_TUTTLE in ofxImageEffect.h: not in the OFX
+        // standard)
+        KnobIPtr fileKnob = (mipMapLevel != 0) ? writer->getKnobByName(kOfxImageEffectProxyParamName) : KnobIPtr();
+        if (!fileKnob) {
+            fileKnob = writer->getKnobByName(kOfxImageEffectFileParamName);
+        }
         if (fileKnob) {
             KnobStringBase* isString = dynamic_cast<KnobStringBase*>( fileKnob.get() );
             assert(isString);
@@ -3898,7 +4025,7 @@ AppInstancePrivate::startRenderingFullSequence(bool blocking,
 {
     if (blocking) {
         BlockingBackgroundRender backgroundRender(w.work.writer);
-        backgroundRender.blockingRender(w.work.useRenderStats, w.work.firstFrame, w.work.lastFrame, w.work.frameStep); //< doesn't return before rendering is finished
+        backgroundRender.blockingRender(w.work.useRenderStats, w.work.firstFrame, w.work.lastFrame, w.work.frameStep, w.work.mipMapLevel); //< doesn't return before rendering is finished
 
         return;
     }
@@ -3913,7 +4040,7 @@ AppInstancePrivate::startRenderingFullSequence(bool blocking,
     if (w.process) {
         w.process->startProcess();
     } else {
-        w.work.writer->renderFullSequence(false, w.work.useRenderStats, NULL, w.work.firstFrame, w.work.lastFrame, w.work.frameStep);
+        w.work.writer->renderFullSequence(false, w.work.useRenderStats, NULL, w.work.firstFrame, w.work.lastFrame, w.work.frameStep, w.work.mipMapLevel);
     }
 }
 
@@ -4331,10 +4458,11 @@ AppInstance::recordKnobSetByProjectScript(const KnobIPtr& knob,
 }
 
 void
-AppInstance::recordInputsForUndoGroup(const NodePtr& node)
+AppInstance::recordInputsForUndoGroup(const NodePtr& node,
+                                      int inputNumber)
 {
     if ( PythonUndoGroupCommand* group = recordingUndoGroup(_imp->undoGroup) ) {
-        group->recordInputs(node, _imp->undoGroupLater);
+        group->recordInputs(node, _imp->undoGroupLater, inputNumber);
     }
 }
 
@@ -4440,7 +4568,8 @@ AppInstance::declareCurrentAppVariable_Python()
 
     return;
 #endif
-    /// define the app variable
+    /// define the app variable. natron.getInstance() and the other functions of the Python API that return the App of
+    /// this project return the object bound here (template boundAppObject in typesystem_engine.xml)
     std::stringstream ss;
 
     ss << "app" << _imp->_appID + 1 << " = " << NATRON_ENGINE_PYTHON_MODULE_NAME << ".natron.getInstance(" << _imp->_appID << ") \n";
@@ -4515,6 +4644,12 @@ AppInstance::isRunningScriptOfNatron26File() const
 }
 
 bool
+AppInstance::isCreatingPyPlugExportedBefore26() const
+{
+    return _imp->creatingPyPlugExportedBefore26;
+}
+
+bool
 AppInstance::isCreatingPyPlug() const
 {
     QMutexLocker k(&_imp->creatingGroupMutex);
@@ -4555,14 +4690,14 @@ AppInstance::execOnProjectCreatedCallback()
         // a preference, not read from a file of Natron 2.6 or later: it runs as in Natron 2.5
         NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args, false);
     } catch (const std::exception& e) {
-        appendToScriptEditor( std::string("Failed to get signature of onProjectCreated callback: ")
-                              + e.what() );
+        appendPlainTextToScriptEditor( std::string("Failed to get signature of onProjectCreated callback: ")
+                                       + e.what() );
 
         return;
     }
 
     if ( !error.empty() ) {
-        appendToScriptEditor("Failed to get signature of onProjectCreated callback: " + error);
+        appendPlainTextToScriptEditor("Failed to get signature of onProjectCreated callback: " + error);
 
         return;
     }
@@ -4571,12 +4706,12 @@ AppInstance::execOnProjectCreatedCallback()
     signatureError.append("The on project created callback supports the following signature(s):\n");
     signatureError.append("- callback(app)");
     if (args.size() != 1) {
-        appendToScriptEditor("Wrong signature of onProjectCreated callback: " + signatureError);
+        appendPlainTextToScriptEditor("Wrong signature of onProjectCreated callback: " + signatureError);
 
         return;
     }
     if (args[0] != "app") {
-        appendToScriptEditor("Wrong signature of onProjectCreated callback: " + signatureError);
+        appendPlainTextToScriptEditor("Wrong signature of onProjectCreated callback: " + signatureError);
 
         return;
     }
@@ -4585,10 +4720,10 @@ AppInstance::execOnProjectCreatedCallback()
     std::string err;
     std::string output;
     if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, &output) ) {
-        appendToScriptEditor("Failed to run onProjectCreated callback: " + err);
+        appendPlainTextToScriptEditor("Failed to run onProjectCreated callback: " + err);
     } else {
         if ( !output.empty() ) {
-            appendToScriptEditor(output);
+            appendPlainTextToScriptEditor(output);
         }
     }
 } // AppInstance::execOnProjectCreatedCallback
@@ -4800,8 +4935,9 @@ AppInstance::recheckInvalidExpressions()
     std::set<KnobIPtr> validKnobs;
 
     for (std::list<KnobIPtr>::iterator it = knobs.begin(); it != knobs.end(); ++it) {
-        // a deleted node's parameter stays invalid, and in the list, until an undo restores the node
-        if ( isKnobOfDeletedNode(**it) ) {
+        // a deleted node's parameter stays invalid, and in the list, until an undo restores the node; so does a
+        // parameter of a shape or stroke of a deleted Roto node (its expression holder)
+        if ( isExpressionOfDeletedNode(**it) ) {
             continue;
         }
         if ( (*it)->checkInvalidExpressions() ) {

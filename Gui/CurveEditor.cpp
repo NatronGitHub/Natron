@@ -54,6 +54,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Engine/ViewIdx.h"
 
 #include "Gui/ActionShortcuts.h"
+#include "Gui/CurveEditorUndoRedo.h"
 #include "Gui/CurveGui.h"
 #include "Gui/NodeGui.h"
 #include "Gui/KnobGui.h"
@@ -342,6 +343,17 @@ CurveEditor::addNode(NodeGuiPtr node)
     if (!hasKnobsAnimating) {
         return;
     }
+    // once per node (a second row would be left when it is removed)
+    for (std::list<NodeCurveEditorContext * >::const_iterator it = _imp->nodes.begin(); it != _imp->nodes.end(); ++it) {
+        if ( (*it)->getNode() == node ) {
+            return;
+        }
+    }
+    for (std::list<RotoCurveEditorContext * >::const_iterator it = _imp->rotos.begin(); it != _imp->rotos.end(); ++it) {
+        if ( (*it)->getNode() == node ) {
+            return;
+        }
+    }
 
     RotoContextPtr roto = node->getNode()->getRotoContext();
     if (!roto) {
@@ -355,6 +367,20 @@ CurveEditor::addNode(NodeGuiPtr node)
 
 void
 CurveEditor::removeNode(NodeGui* node)
+{
+    removeNodeRows(node);
+    _imp->curveWidget->centerOn(-10, 500, -10, 10);
+}
+
+void
+CurveEditor::remakeNode(const NodeGuiPtr& node)
+{
+    removeNodeRows( node.get() );
+    addNode(node);
+}
+
+void
+CurveEditor::removeNodeRows(NodeGui* node)
 {
     RotoContextPtr roto = node->getNode()->getRotoContext();
 
@@ -382,7 +408,6 @@ CurveEditor::removeNode(NodeGui* node)
             }
         }
     }
-    _imp->curveWidget->centerOn(-10, 500, -10, 10);
 }
 
 static void
@@ -1689,6 +1714,12 @@ QUndoStack*
 CurveEditor::getUndoStack() const
 {
     return _imp->curveWidget ? _imp->curveWidget->getUndoStack() : 0;
+}
+
+void
+CurveEditor::forgetUndoHistoryOf(const Node* node)
+{
+    forgetUndoHistoryOfNode(getUndoStack(), node);
 }
 
 void

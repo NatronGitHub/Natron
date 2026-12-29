@@ -1,0 +1,185 @@
+# Maintainer: The Natron developers
+# Based on MSYS2's mingw-w64-boost 1.91.0-3 (Alexey Pavlov; msys2/MINGW-packages fdf5aa9bf981,
+# the last 1.91.0 before 1.92.0), with its patches.
+
+# Boost 1.91, the VFX Reference Platform CY2027's version (the guide's "Library versions"), for
+# Natron, which links it: MSYS2's boost is newer (1.93.0 on 2026-12-22). The same version
+# as the macOS SDK (MacPorts' boost191) and the Linux SDK (pkg/boost.sh). Its own name, with
+# provides and conflicts on MSYS2's boost and boost-libs: a pinned older version, which pacman
+# would never take over MSYS2's newer one by name. natron_repo_install_overrides
+# (natron_repo_common.sh, NATRON_REPO_OVERRIDES) installs it in place of MSYS2's packages.
+# Changes from MSYS2's PKGBUILD:
+# - the names (natron_boost, natron_boost-libs), provides and conflicts, mingw_arch ucrt64 and
+#   clangarm64 only;
+# - the dependencies of MSYS2's current toolchain (its 1.93.0-2): libquadmath, outside cc-libs
+#   since MSYS2's gcc split it out (not on clang), and libiconv;
+# - -Wno-author, as MSYS2's current CMake packages;
+# - 0003-locale-cmake-4.5-source_group.patch, Boost.Locale's fix for CMake 4.5, which refuses
+#   its source_group (boostorg/locale 1d070743d984 and f51b58cd34a2, in Boost 1.93.0);
+# - on x86-64, MSYS2's processor baseline instead of makepkg_natron.conf's x86-64-v2:
+#   Natron.exe loads boost_serialization at start, and its static initializers run before
+#   Natron's processor check (Global/CpuCheck.c; ../README.md, "Which packages Natron builds").
+# Delete this package once the VFX Reference Platform year of the branch's next release allows
+# MSYS2's version (or pin the next one here).
+
+_realname=boost
+pkgbase="mingw-w64-natron_${_realname}"
+pkgname=("${MINGW_PACKAGE_PREFIX}-natron_${_realname}"
+         "${MINGW_PACKAGE_PREFIX}-natron_${_realname}-libs")
+pkgver=1.91.0
+_pkgver=${pkgver}-1
+pkgrel=1
+pkgdesc="Free peer-reviewed portable C++ source libraries, the version of Natron's VFX Reference Platform year"
+arch=('any')
+mingw_arch=('ucrt64' 'clangarm64')
+url="https://www.boost.org/"
+msys2_repository_url="https://github.com/boostorg/boost"
+msys2_references=(
+  'archlinux: boost'
+  "cpe: cpe:/a:boost:boost"
+)
+license=('spdx:BSL-1.0')
+depends=(
+  "${MINGW_PACKAGE_PREFIX}-bzip2"
+  "${MINGW_PACKAGE_PREFIX}-cc-libs"
+  "${MINGW_PACKAGE_PREFIX}-icu"
+  "${MINGW_PACKAGE_PREFIX}-libiconv"
+  $([[ ${MINGW_PACKAGE_PREFIX} == *-clang-* ]] || echo "${MINGW_PACKAGE_PREFIX}-libquadmath" )
+  "${MINGW_PACKAGE_PREFIX}-xz"
+  "${MINGW_PACKAGE_PREFIX}-zlib"
+  "${MINGW_PACKAGE_PREFIX}-zstd"
+)
+makedepends=(
+  "${MINGW_PACKAGE_PREFIX}-cc"
+  "${MINGW_PACKAGE_PREFIX}-cmake"
+  "${MINGW_PACKAGE_PREFIX}-ninja"
+  "${MINGW_PACKAGE_PREFIX}-python"
+  "${MINGW_PACKAGE_PREFIX}-python-numpy"
+)
+source=(${msys2_repository_url}/releases/download/boost-${_pkgver}/boost-${_pkgver}-cmake.tar.xz
+        0001-Fix-building-with-cmake-on-MINGW.patch
+        0002-No-Arch-in-library-name-tag.patch
+        0003-locale-cmake-4.5-source_group.patch
+        boost-1.63.0-python-test-PyImport_AppendInittab.patch)
+sha256sums=('cc5dc5006ecbdf0051f90979be31b4eee5987d9ae14ae9fb9c03cfa43fa3cdad'
+            'fb32ea452e02196552dae815eb44be5b18d849b0f6e24ecf5cf7be15e42ad85b'
+            'ee45d199c0e578a8d670ee6c6fa46466a53a02690c94f9221c67bbc9ab3387dc'
+            'd75097a0c5069d52b22a1fd8c162e736768ce26c983af65adb6b3e2fde177cba'
+            'b22196b6415f5e1c0fe56b49a12ea7c20073b15a5f31907f363c7be38d70d628')
+noextract=(boost-${_pkgver}-cmake.tar.xz)
+
+# Helper macros to help make tasks easier #
+apply_patch_with_msg() {
+  for _patch in "$@"
+  do
+    msg2 "Applying ${_patch}"
+    patch -Nbp1 -i "${srcdir}/${_patch}"
+  done
+}
+
+prepare() {
+  echo "Extracting boost-${_pkgver}-cmake.tar.xz ..."
+  ${MINGW_PREFIX}/bin/bsdtar.exe -xJf boost-${_pkgver}-cmake.tar.xz || true
+  cd "${srcdir}/${_realname}-${_pkgver}"
+
+  # https://bugzilla.redhat.com/show_bug.cgi?id=1102667
+  apply_patch_with_msg \
+    boost-1.63.0-python-test-PyImport_AppendInittab.patch
+
+  apply_patch_with_msg \
+    0001-Fix-building-with-cmake-on-MINGW.patch \
+    0002-No-Arch-in-library-name-tag.patch
+
+  # Natron: Boost.Locale with CMake 4.5 (see the top of this file)
+  apply_patch_with_msg \
+    0003-locale-cmake-4.5-source_group.patch
+}
+
+build() {
+  # Natron: MSYS2's x86-64 baseline (see the top of this file)
+  if [[ ${CARCH} == x86_64 ]]; then
+    CFLAGS=${CFLAGS/-march=x86-64-v2 -mtune=generic/-march=nocona -msahf -mtune=generic}
+    CXXFLAGS=${CXXFLAGS/-march=x86-64-v2 -mtune=generic/-march=nocona -msahf -mtune=generic}
+    [[ ${CFLAGS}${CXXFLAGS} != *x86-64-v2* ]] || { error "CFLAGS or CXXFLAGS still target x86-64-v2: update the substitution to makepkg_natron.conf's flags"; return 1; }
+  fi
+
+  declare -a _extra_config
+  if check_option "debug" "n"; then
+    _extra_config+=("-DCMAKE_BUILD_TYPE=Release")
+  else
+    _extra_config+=("-DCMAKE_BUILD_TYPE=Debug")
+  fi
+
+  MSYS2_ARG_CONV_EXCL="-DCMAKE_INSTALL_PREFIX=" \
+    ${MINGW_PREFIX}/bin/cmake.exe \
+      -Wno-author \
+      -G'Ninja' \
+      -DCMAKE_INSTALL_PREFIX=${MINGW_PREFIX} \
+      "${_extra_config[@]}" \
+      -DBUILD_SHARED_LIBS="OFF" \
+      -DBOOST_INSTALL_LAYOUT=tagged \
+      -DBOOST_STACKTRACE_ENABLE_FROM_EXCEPTION=OFF \
+      -DBUILD_TESTING=OFF \
+      -S ${_realname}-${_pkgver} \
+      -B build-${MSYSTEM}-static
+
+  ${MINGW_PREFIX}/bin/cmake --build build-${MSYSTEM}-static
+
+  MSYS2_ARG_CONV_EXCL="-DCMAKE_INSTALL_PREFIX=" \
+    ${MINGW_PREFIX}/bin/cmake.exe \
+      -Wno-author \
+      -G'Ninja' \
+      -DCMAKE_INSTALL_PREFIX=${MINGW_PREFIX} \
+      "${_extra_config[@]}" \
+      -DBUILD_SHARED_LIBS="ON" \
+      -DBOOST_INSTALL_LAYOUT=tagged \
+      -DBOOST_STACKTRACE_ENABLE_FROM_EXCEPTION=OFF \
+      -DBOOST_ENABLE_PYTHON=ON \
+      -DPython_EXECUTABLE=${MINGW_PREFIX}/bin/python \
+      -DBUILD_TESTING=OFF \
+      -S ${_realname}-${_pkgver} \
+      -B build-${MSYSTEM}
+
+  ${MINGW_PREFIX}/bin/cmake --build build-${MSYSTEM}
+}
+
+package_natron_boost() {
+  pkgdesc+=" (mingw-w64)"
+  depends=("${MINGW_PACKAGE_PREFIX}-natron_boost-libs=${pkgver}")
+  provides=("${MINGW_PACKAGE_PREFIX}-${_realname}=${pkgver}")
+  conflicts=("${MINGW_PACKAGE_PREFIX}-${_realname}")
+  optdepends=("${MINGW_PACKAGE_PREFIX}-python: For Boost.Python"
+              "${MINGW_PACKAGE_PREFIX}-python-numpy: For Boost.Python (NumPy)")
+
+  DESTDIR="${pkgdir}" ${MINGW_PREFIX}/bin/cmake.exe --install build-${MSYSTEM}-static
+  DESTDIR="${pkgdir}" ${MINGW_PREFIX}/bin/cmake.exe --install build-${MSYSTEM}
+
+  install -Dm644 "${srcdir}"/${_realname}-${_pkgver}/LICENSE_1_0.txt \
+    "${pkgdir}"${MINGW_PREFIX}/share/licenses/${_realname}/LICENSE
+
+  # split runtime libraries
+  mkdir -p dest${MINGW_PREFIX}/bin
+  mv "${pkgdir}${MINGW_PREFIX}"/bin/*.dll dest${MINGW_PREFIX}/bin/
+}
+
+package_natron_boost-libs() {
+  pkgdesc+=" (runtime libraries) (mingw-w64)"
+  provides=("${MINGW_PACKAGE_PREFIX}-${_realname}-libs=${pkgver}")
+  conflicts=("${MINGW_PACKAGE_PREFIX}-${_realname}-libs")
+
+  mv dest/* "${pkgdir}"
+
+  install -Dm644 "${srcdir}"/${_realname}-${_pkgver}/LICENSE_1_0.txt \
+    "${pkgdir}"${MINGW_PREFIX}/share/licenses/${_realname}-libs/LICENSE
+}
+
+# template start; name=mingw-w64-splitpkg-wrappers; version=1.0;
+# vim: set ft=bash :
+
+# generate wrappers
+for _name in "${pkgname[@]}"; do
+  _short="package_${_name#${MINGW_PACKAGE_PREFIX}-}"
+  _func="$(declare -f "${_short}")"
+  eval "${_func/#${_short}/package_${_name}}"
+done
+# template end;

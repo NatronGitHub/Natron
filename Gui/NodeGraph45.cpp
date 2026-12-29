@@ -599,14 +599,21 @@ std::unique_ptr<QUndoCommand>
 EditNodeNameDialog::createRenameCommand() const
 {
     const QString newName = getTypedName();
-    const QString oldName = QString::fromUtf8( _imp->node->getNode()->getLabel().c_str() );
+    const NodePtr node = _imp->node->getNode();
+
+    // the node was deleted while the dialog was open (by a script or a callback, or with the project when Natron quits,
+    // which closes the dialog): no rename, no undo step
+    if ( !node || !node->isActivated() ) {
+        return std::unique_ptr<QUndoCommand>();
+    }
+    const QString oldName = QString::fromUtf8( node->getLabel().c_str() );
 
     // nothing typed, or the name erased (anything that deactivates the dialog commits it): no rename, no undo step
     if ( (newName == oldName) || newName.trimmed().isEmpty() ) {
         return std::unique_ptr<QUndoCommand>();
     }
     if ( NATRON_PYTHON_NAMESPACE::isKeyword( newName.toStdString() ) ) {
-        Dialogs::errorDialog(_imp->node->getNode()->getLabel(), newName.toStdString() + " is a Python keyword");
+        Dialogs::errorDialog(node->getLabel(), newName.toStdString() + " is a Python keyword");
 
         return std::unique_ptr<QUndoCommand>();
     }

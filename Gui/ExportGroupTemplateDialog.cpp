@@ -38,6 +38,7 @@ CLANG_DIAG_ON(uninitialized)
 
 #include "Engine/NodeGroup.h"
 #include "Engine/Node.h"
+#include "Engine/PyPlugExport.h"
 #include "Engine/Settings.h"
 #include "Engine/Utils.h" // convertFromPlainText
 
@@ -129,6 +130,9 @@ struct ExportGroupTemplateDialogPrivate
     Label* descriptionLabel;
     PlaceHolderTextEdit* descriptionEdit;
     DialogButtonBox *buttons;
+    // the PyPlug file that the group was made from (empty: none), and its version: see PyPlugExportTarget
+    QString fromFilePath;
+    int fromVersion;
 
     ExportGroupTemplateDialogPrivate(NodeCollection* group,
                                      Gui* gui)
@@ -151,6 +155,8 @@ struct ExportGroupTemplateDialogPrivate
         , descriptionLabel(0)
         , descriptionEdit(0)
         , buttons(0)
+        , fromFilePath()
+        , fromVersion(0)
     {
     }
 };
@@ -280,6 +286,8 @@ ExportGroupTemplateDialog::ExportGroupTemplateDialog(NodeCollection* group,
         // A Group that was never a PyPlug has no PyPlug version (0).
         const int version = std::max( 1, pyPlug->getPyPlugMajorVersion() );
         std::string pluginPath = pyPlug->getPluginPythonModule();
+        _imp->fromFilePath = QString::fromUtf8( pluginPath.c_str() );
+        _imp->fromVersion = pyPlug->getPyPlugMajorVersion();
         {
             std::size_t foundLastSlash = pluginPath.find_last_of("/");
             if (foundLastSlash != std::string::npos) {
@@ -369,14 +377,21 @@ ExportGroupTemplateDialog::onOkClicked()
     QString iconPath = _imp->iconPath->text();
     QString grouping = _imp->groupingEdit->text();
     QString description = _imp->descriptionEdit->getText();
-    QString filePath = d.absolutePath() + QLatin1Char('/') + pluginLabel + QString::fromUtf8(".py");
-    QStringList filters;
-    filters.push_back( QString( pluginLabel + QString::fromUtf8(".py") ) );
-    if ( !d.entryList(filters, QDir::Files | QDir::NoDotAndDotDot).isEmpty() ) {
+    int version = _imp->versionSpinbox->value();
+    // over the PyPlug file of another version, a file of its own next to it, which is kept
+    PyPlugExportTarget target;
+    try {
+        target = PyPlugExportTarget::get(d.absolutePath(), pluginID, pluginLabel, version, _imp->fromFilePath, _imp->fromVersion);
+    } catch (const std::exception& e) {
+        Dialogs::errorDialog( tr("Error").toStdString(), e.what() );
+
+        return;
+    }
+    if ( QFile::exists(target.filePath) ) {
         StandardButtonEnum rep = Dialogs::questionDialog(tr("Existing plug-in").toStdString(),
                                                          tr("A group plug-in with the name \"%1\" already exists "
                                                             "would you like to "
-                                                            "overwrite it?").arg(pluginLabel).toStdString(), false);
+                                                            "overwrite it?").arg(target.moduleName).toStdString(), false);
         if (rep != eStandardButtonYes) { // also when closed without an answer (#1730)
             return;
         }
@@ -405,32 +420,35 @@ ExportGroupTemplateDialog::onOkClicked()
         }
     }
 
-    int version = _imp->versionSpinbox->value();
-
-    // before the file is opened (truncated): the export fails if the group has a placeholder node (#2174)
-    QString content;
+    PyPlugExportReport report;
     try {
-        _imp->group->exportGroupToPython(pluginID, pluginLabel, description, iconPath, grouping, version, content);
+        report = exportGroupToPyPlugFile(_imp->group, target, pluginID, pluginLabel, description, iconPath, grouping, version);
     } catch (const std::exception& e) {
         Dialogs::errorDialog( tr("Error").toStdString(), e.what() );
 
         return;
     }
 
-    QFile file(filePath);
-    if ( !file.open(QIODevice::ReadWrite | QIODevice::Truncate) ) {
-        Dialogs::errorDialog( tr("Error").toStdString(), QString(tr("Cannot open ") + filePath).toStdString() );
-
-        return;
-    }
-
-    // in UTF-8, as the script says (# -*- coding: utf-8 -*-) and as the projects are saved, whatever the locale:
-    // a QTextStream writes the locale encoding on Qt 5 (on Windows, the ANSI code page)
-    const QByteArray utf8 = content.toUtf8();
-    if ( file.write(utf8) != utf8.size() ) {
-        Dialogs::errorDialog( tr("Error").toStdString(), QString(tr("Cannot write ") + filePath).toStdString() );
-
-        return;
+    if ( !target.previousFilePath.isEmpty() ) {
+        QString message = tr("Version %1 was written to %2, next to %3, which is kept: the nodes of projects that use "
+                             "the other version keep calling its own callbacks.")
+                          .arg(version).arg(target.filePath, target.previousFilePath);
+        if ( !report.extCopiedTo.isEmpty() ) {
+            message += QLatin1Char('\n') + tr("Its extension file %1 is a copy of %2.").arg(report.extCopiedTo, report.extCopiedFrom);
+        } else if ( !report.extKept.isEmpty() ) {
+            message += QLatin1Char('\n') + tr("Its extension file %1 was kept as it is.").arg(report.extKept);
+        }
+        if ( !report.renamed.isEmpty() ) {
+            message += QLatin1Char('\n') + tr("These callback and expression names were renamed:");
+            for (const QString& r : report.renamed) {
+                message += QString::fromUtf8("\n    ") + r;
+            }
+        }
+        message += QLatin1Char('\n') + tr("Only the names of functions defined with def at the top of the old PyPlug or "
+                                          "extension file are renamed, and only inside strings; names built while a script "
+                                          "runs are not renamed, and an extension file elsewhere on the Python path is not "
+                                          "copied.");
+        Dialogs::informationDialog( tr("Export as PyPlug").toStdString(), message.toStdString() );
     }
 
     accept();

@@ -37,6 +37,7 @@
 #include <iostream>
 #include <list>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -63,6 +64,7 @@
 #include "Engine/RotoPaintInteract.h"
 #include "Engine/RotoPoint.h"
 #include "Engine/RotoStrokeItem.h"
+#include "Engine/RotoUndoCommand.h"
 #include "Engine/Transform.h"
 #include "Engine/ViewIdx.h"
 
@@ -71,79 +73,6 @@
 NATRON_NAMESPACE_USING
 
 namespace {
-// A viewport that does not draw anything: only what the RotoPaint overlay interact queries during pen events.
-class MockViewport
-    : public OverlaySupport
-{
-public:
-    virtual void swapOpenGLBuffers() OVERRIDE FINAL {}
-
-    virtual void redraw() OVERRIDE FINAL {}
-
-    virtual void getViewportSize(double &width,
-                                 double &height) const OVERRIDE FINAL
-    {
-        width = 1000.;
-        height = 1000.;
-    }
-
-    virtual void getPixelScale(double & xScale,
-                               double & yScale) const OVERRIDE FINAL
-    {
-        xScale = pixelScale;
-        yScale = pixelScale;
-    }
-
-    // canonical units per screen pixel: 2 when the viewer is zoomed out to 50%
-    double pixelScale = 1.;
-
-#ifdef OFX_EXTENSIONS_NATRON
-    virtual double getScreenPixelRatio() const OVERRIDE FINAL
-    {
-        return 1.;
-    }
-
-#endif
-
-    virtual void getBackgroundColour(double &r,
-                                     double &g,
-                                     double &b) const OVERRIDE FINAL
-    {
-        r = g = b = 0.;
-    }
-
-    virtual void saveOpenGLContext() OVERRIDE FINAL {}
-
-    virtual void restoreOpenGLContext() OVERRIDE FINAL {}
-
-    virtual RectD getViewportRect() const OVERRIDE FINAL
-    {
-        return RectD(0., 0., 1000., 1000.);
-    }
-
-    virtual void getCursorPosition(double& x,
-                                   double& y) const OVERRIDE FINAL
-    {
-        x = y = 0.;
-    }
-
-    virtual void toWidgetCoordinates(double * /*x*/,
-                                     double * /*y*/) const OVERRIDE FINAL {}
-
-    virtual void toCanonicalCoordinates(double * /*x*/,
-                                        double * /*y*/) const OVERRIDE FINAL {}
-
-    virtual int getWidgetFontHeight() const OVERRIDE FINAL
-    {
-        return 10;
-    }
-
-    virtual int getStringWidthForCurrentFont(const std::string& /*string*/) const OVERRIDE FINAL
-    {
-        return 10;
-    }
-};
-
 // The overlay actions are protected in EffectInstance (and private in RotoPaint), and the public
 // EffectInstance::onOverlayPen*_public() wrappers only forward them when the node has a GUI (hasHostOverlay()).
 // A pointer to a protected member can be formed from a derived class: calling through it still dispatches
@@ -395,7 +324,7 @@ protected:
     NodePtr _node;
     EffectInstancePtr _effect;
     RotoContextPtr _context;
-    MockViewport _viewport;
+    NatronTest::MockViewport _viewport;
 };
 
 // Drawing a Pencil stroke (an open bezier) must re-render the node when the pen is released. Otherwise the viewer
@@ -459,10 +388,48 @@ RotoPaintOverlayTest::checkForegroundStartsNewStroke(const char* toolName)
     RotoStrokeItemPtr first = strokes.front();
     RotoStrokeItemPtr second = strokes.back();
     EXPECT_EQ( 0, second->getBrushSourceTypeKnob()->getValue() );
-    // the clone source (through the time offset node) of the second stroke is the output of the first one
-    NodePtr source = second->getTimeOffsetNode();
+    // the clone source of the second stroke is the output of the first one: its Transform node takes it directly,
+    // without a time offset (#2489)
+    NodePtr source = second->getEffectNode();
     ASSERT_TRUE( bool(source) );
     EXPECT_EQ( first->getMergeNode(), source->getInput(0) );
+}
+
+// #2485: the Clone tool clones the foreground (the image painted by the items below the stroke), as the reference
+// host's Clone tool: its strokes have the foreground as their Source.
+TEST_F(RotoPaintOverlayTest, CloneToolClonesTheForeground)
+{
+    selectTool(kRotoUIParamCloneBrushToolButton, kRotoUIParamCloneToolButtonAction);
+    KnobChoicePtr sourceType = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName(kRotoUIParamSourceType) );
+    ASSERT_TRUE( bool(sourceType) );
+    EXPECT_EQ( 0, sourceType->getValue() );
+
+    paintStroke(100., 100., 150., 100.);
+    std::list<RotoStrokeItemPtr> strokes = getStrokes();
+    ASSERT_EQ( 1u, strokes.size() );
+    EXPECT_EQ( 0, strokes.front()->getBrushSourceTypeKnob()->getValue() );
+}
+
+// #1909: the Sharpen tool of the Effect group shows the Effect Strength, as the Blur tool does (the other paint tools
+// hide it), and paints a Sharpen stroke with that effect.
+TEST_F(RotoPaintOverlayTest, SharpenToolPaintsASharpenStroke)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_SHARPENCIMG }, "openfx-misc") ) {
+        return;
+    }
+    KnobDoublePtr effect = std::dynamic_pointer_cast<KnobDouble>( _node->getKnobByName(kRotoUIParamEffect) );
+    ASSERT_TRUE( bool(effect) );
+    selectTool(kRotoUIParamPaintBrushToolButton, kRotoUIParamDrawBrushToolButtonAction);
+    EXPECT_TRUE( effect->getInViewerContextSecret() ) << "the Draw tool";
+    selectTool(kRotoUIParamEffectBrushToolButton, kRotoUIParamSharpenToolButtonAction);
+    EXPECT_FALSE( effect->getInViewerContextSecret() ) << "the Sharpen tool";
+    effect->setValue(7.);
+
+    paintStroke(100., 100., 150., 100.);
+    std::list<RotoStrokeItemPtr> strokes = getStrokes();
+    ASSERT_EQ( 1u, strokes.size() );
+    EXPECT_EQ( eRotoStrokeTypeSharpen, strokes.front()->getBrushType() );
+    EXPECT_DOUBLE_EQ( 7., strokes.front()->getBrushEffectKnob()->getValue() );
 }
 
 // A clone stroke from a background input still goes to the same multi-stroke item: issue 629 must not change that.
@@ -471,12 +438,13 @@ TEST_F(RotoPaintOverlayTest, CloneFromBackgroundIsAppendedToMultiStroke)
     selectTool(kRotoUIParamCloneBrushToolButton, kRotoUIParamCloneToolButtonAction);
     KnobChoicePtr sourceType = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName(kRotoUIParamSourceType) );
     ASSERT_TRUE( bool(sourceType) );
-    ASSERT_EQ( 1, sourceType->getValue() ); // background, the default of the Clone tool
+    sourceType->setValue(1); // background
 
     paintStroke(100., 100., 150., 100.);
     paintStroke(300., 100., 350., 100.);
 
     EXPECT_EQ( 1u, getStrokes().size() );
+    EXPECT_EQ( 1, getStrokes().back()->getBrushSourceTypeKnob()->getValue() );
 
     // changing the source starts a new stroke, with the new source
     sourceType->setValue(0);
@@ -628,6 +596,87 @@ TEST_F(RotoPaintOverlayTest, PythonRotoGetSelectedItems)
     EXPECT_TRUE( roto.getSelectedItems().empty() );
 }
 
+// Python Roto.selectItem(), deselectItem() and clearSelection() select as the Roto panel does: the selected item's
+// parameters follow the node's; None does nothing, and an item of another node, or a removed one, raises ValueError
+// (#2455, which Python projects need to keep the selection). Another thread than the main one gets RuntimeError; a
+// layer selects its shapes, also those of its layers, as a project that saved the layer selected does.
+TEST_F(RotoPaintOverlayTest, PythonRotoSelectItem)
+{
+    const std::string node = _app->getAppIDString() + "." + _node->getFullyQualifiedName();
+    const std::string script =
+        "roto = " + node + ".getRotoContext()\n"
+        "a = roto.createRectangle(100., 100., 50., 1.)\n"
+        "b = roto.createEllipse(500., 500., 100., True, 1.)\n"
+        "c = roto.createEllipse(300., 300., 100., True, 1.)\n"
+        "roto.clearSelection()\n"
+        "roto.selectItem(b)\n"
+        "roto.selectItem(a)\n"
+        "roto.selectItem(b)\n" // already selected: nothing changes
+        "roto.selectItem(None)\n"
+        "names = [i.getScriptName() for i in roto.getSelectedItems()]\n"
+        "assert names == [b.getScriptName(), a.getScriptName()], names\n"
+        "roto.deselectItem(b)\n"
+        "roto.deselectItem(c)\n" // not selected: nothing changes
+        "roto.deselectItem(None)\n"
+        "names = [i.getScriptName() for i in roto.getSelectedItems()]\n"
+        "assert names == [a.getScriptName()], names\n"
+        "roto.getBaseLayer().removeItem(c)\n"
+        "for f in (roto.selectItem, roto.deselectItem):\n"
+        "    try:\n"
+        "        f(c)\n"
+        "        assert False, 'a removed item'\n"
+        "    except ValueError:\n"
+        "        pass\n"
+        "assert [i.getScriptName() for i in roto.getSelectedItems()] == [a.getScriptName()]\n"
+        // from another thread: RuntimeError, nothing changes
+        "import threading\n"
+        "errors = []\n"
+        "def other_thread():\n"
+        "    for f, args in ((roto.selectItem, (b,)), (roto.deselectItem, (a,)), (roto.clearSelection, ())):\n"
+        "        try:\n"
+        "            f(*args)\n"
+        "        except RuntimeError:\n"
+        "            errors.append(f.__name__)\n"
+        "t = threading.Thread(target=other_thread)\n"
+        "t.start()\n"
+        "t.join()\n"
+        "assert errors == ['selectItem', 'deselectItem', 'clearSelection'], errors\n"
+        "assert [i.getScriptName() for i in roto.getSelectedItems()] == [a.getScriptName()]\n"
+        // a layer: alone, without its shapes nor those of its layers, as a project saves it; then one of its shapes
+        "layer = roto.createLayer()\n"
+        "inner = roto.createLayer()\n"
+        "layer.addItem(inner)\n"
+        "d = roto.createRectangle(700., 100., 50., 1.)\n"
+        "e = roto.createRectangle(700., 300., 50., 1.)\n"
+        "layer.addItem(d)\n"
+        "inner.addItem(e)\n"
+        "roto.clearSelection()\n"
+        "roto.selectItem(layer)\n"
+        "names = [i.getScriptName() for i in roto.getSelectedItems()]\n"
+        "assert names == [layer.getScriptName()], names\n"
+        "roto.selectItem(e)\n"
+        "names = [i.getScriptName() for i in roto.getSelectedItems()]\n"
+        "assert names == [layer.getScriptName(), e.getScriptName()], names\n"
+        "roto.clearSelection()\n"
+        "roto.selectItem(a)\n"
+        "layer.removeItem(d)\n"
+        "inner.removeItem(e)\n"
+        "roto.getBaseLayer().removeItem(layer)\n"
+        "del roto, a, b, c, d, e, layer, inner, names, f, t, errors, other_thread, threading\n";
+    std::string error, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+    const std::list<RotoItemPtr> selected = _context->getSelectedItems();
+    ASSERT_EQ( 1u, selected.size() );
+    BezierPtr a = std::dynamic_pointer_cast<Bezier>( selected.front() );
+    ASSERT_TRUE( bool(a) );
+    EXPECT_TRUE( a->getOpacityKnob()->isSlave(0) ) << "the selected shape follows the node's parameters";
+
+    const std::string clear = node + ".getRotoContext().clearSelection()\n";
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(clear, &error, &output) ) << error << output;
+    EXPECT_TRUE( _context->getSelectedItems().empty() );
+    EXPECT_FALSE( a->getOpacityKnob()->isSlave(0) );
+}
+
 // A layer removed with Layer.removeItem() and added back with Layer.addItem() must be registered in the context
 // again and shown in the Roto panel (itemInserted), with its children: removeItem() takes it out of the context.
 TEST_F(RotoPaintOverlayTest, PythonLayerAddItemAfterRemoveItem)
@@ -696,15 +745,16 @@ TEST_F(RotoPaintOverlayTest, CtrlShiftDragChangesBrushOpacity)
 }
 
 // Selecting the Clone or Reveal tool again keeps the source the user chose for it: it used to be reset to
-// the tool's default (background for Clone), also when a tablet eraser switched back to the tool: issue 1814.
+// the tool's default (foreground for Clone, as the reference host's Clone tool since #2485), also when a tablet eraser
+// switched back to the tool: issue 1814.
 TEST_F(RotoPaintOverlayTest, CloneToolKeepsChosenSource)
 {
     KnobChoicePtr sourceType = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName(kRotoUIParamSourceType) );
     ASSERT_TRUE( bool(sourceType) );
 
     selectTool(kRotoUIParamCloneBrushToolButton, kRotoUIParamCloneToolButtonAction);
-    EXPECT_EQ( 1, sourceType->getValue() ); // background, the default of the Clone tool
-    sourceType->setValue(0); // foreground
+    EXPECT_EQ( 0, sourceType->getValue() ); // foreground, the default of the Clone tool
+    sourceType->setValue(1); // background
 
     selectTool(kRotoUIParamCloneBrushToolButton, kRotoUIParamRevealToolButtonAction);
     EXPECT_EQ( 2, sourceType->getValue() ); // background 2, the default of the Reveal tool
@@ -712,15 +762,26 @@ TEST_F(RotoPaintOverlayTest, CloneToolKeepsChosenSource)
 
     selectTool(kRotoUIParamPaintBrushToolButton, kRotoUIParamDrawBrushToolButtonAction);
     selectTool(kRotoUIParamCloneBrushToolButton, kRotoUIParamCloneToolButtonAction);
-    EXPECT_EQ( 0, sourceType->getValue() ) << "the Clone tool lost its source";
+    EXPECT_EQ( 1, sourceType->getValue() ) << "the Clone tool lost its source";
 
     // as a tablet eraser does: the eraser, then back to the last paint tool
     selectTool(kRotoUIParamPaintBrushToolButton, kRotoUIParamEraserToolButtonAction);
     selectTool(kRotoUIParamCloneBrushToolButton, kRotoUIParamCloneToolButtonAction);
-    EXPECT_EQ( 0, sourceType->getValue() ) << "the Clone tool lost its source after the eraser";
+    EXPECT_EQ( 1, sourceType->getValue() ) << "the Clone tool lost its source after the eraser";
 
     selectTool(kRotoUIParamCloneBrushToolButton, kRotoUIParamRevealToolButtonAction);
     EXPECT_EQ( 3, sourceType->getValue() ) << "the Reveal tool lost its source";
+}
+
+// A Clone or Reveal stroke made from Python (Roto.createStroke(), RotoContext::makeStroke()) has the Source of its tool:
+// the foreground for Clone (#2485), background 2 for Reveal.
+TEST_F(RotoPaintOverlayTest, StrokesMadeFromPythonHaveTheSourceOfTheirTool)
+{
+    RotoStrokeItemPtr clone = _context->makeStroke(eRotoStrokeTypeClone, "Clone", false);
+    RotoStrokeItemPtr reveal = _context->makeStroke(eRotoStrokeTypeReveal, "Reveal", false);
+    ASSERT_TRUE(clone && reveal);
+    EXPECT_EQ( 0, clone->getBrushSourceTypeKnob()->getValue() ) << "Clone: the foreground";
+    EXPECT_EQ( 2, reveal->getBrushSourceTypeKnob()->getValue() ) << "Reveal: background 2";
 }
 
 // A stroke made from the points of a painted one (RotoStrokeItem::addStroke(), which Python projects use, see
@@ -1153,4 +1214,95 @@ TEST_F(RotoPaintOverlayTest, NearbyBezierGivesTheFeatherFlagOfTheCurveItReturns)
         EXPECT_EQ( selected, _context->isNearbyBezier(200., 100., kBezierSelectionTolerance, &index, &t, &feather) );
         EXPECT_EQ(selected == b, feather);
     }
+}
+
+// Add Keyframe keys every point of a selected shape whose points are only partly keyed at the current frame (a shape
+// edited before Bezier::setKeyframe() keyed the whole shape): it skipped any shape whose first point had a keyframe
+// there, so such a shape couldn't be repaired with the button. Its undo step (ShapeKeyframesUndoCommand, which a headless
+// node runs and drops, so the test runs one itself) gives the other points back their state: it kept only the shapes
+// whose keyframe times changed, which read the first point, so its Undo and Redo did nothing on such a shape.
+TEST_F(RotoPaintOverlayTest, AddKeyframeKeysAPartlyKeyedShape)
+{
+    BezierPtr square = makeSquare();
+    ASSERT_TRUE( bool(square) );
+    square->setKeyframe(10.); // the points keep a keyframe when their keyframes at kTime are removed
+    for (int i = 1; i < 4; ++i) {
+        square->getControlPointAtIndex(i)->removeKeyframe(false, kTime);
+        square->getFeatherPointAtIndex(i)->removeKeyframe(false, kTime);
+    }
+    std::set<double> keyframes;
+    square->getKeyframeTimes(&keyframes);
+    ASSERT_EQ( 1u, keyframes.count(kTime) ) << "the first point is keyed";
+    ASSERT_FALSE( square->hasKeyframeOnEveryPoint(kTime) );
+    // whether only the first point (control and feather) is keyed at kTime
+    const auto firstPointOnly = [&square]() {
+        for (int i = 0; i < 4; ++i) {
+            if ( (square->getControlPointAtIndex(i)->hasKeyFrameAtTime(false, kTime) != (i == 0)) ||
+                 (square->getFeatherPointAtIndex(i)->hasKeyFrameAtTime(false, kTime) != (i == 0)) ) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    ASSERT_TRUE( firstPointOnly() );
+
+    // the undo step of the button, with its action
+    ShapeKeyframesUndoCommand command(_context, "Add keyframe", [square]() {
+        square->setKeyframe(kTime);
+    });
+    command.redo();
+    EXPECT_TRUE( square->hasKeyframeOnEveryPoint(kTime) );
+    command.undo();
+    EXPECT_TRUE( firstPointOnly() ) << "undo";
+    command.redo();
+    EXPECT_TRUE( square->hasKeyframeOnEveryPoint(kTime) ) << "redo";
+    command.undo();
+    ASSERT_TRUE( firstPointOnly() );
+
+    _context->select(square, RotoItem::eSelectionReasonOther);
+    KnobButtonPtr addKeyframe = std::dynamic_pointer_cast<KnobButton>( _node->getKnobByName(kRotoUIParamAddKeyFrame) );
+    ASSERT_TRUE( bool(addKeyframe) );
+    _effect->onKnobValueChanged_public(addKeyframe.get(), eValueChangedReasonUserEdited, kTime, ViewSpec(0), true);
+    EXPECT_TRUE( square->hasKeyframeOnEveryPoint(kTime) );
+}
+
+// #2330: the Viewer's Widen Ribbon and Narrow Ribbon at Selected Point(s) (RotoPaintInteract::
+// scaleRibbonWidthOfSelectedPoints()) scale the width of the selected points of the open shapes by 1.25, and leave the
+// closed shapes and the points that are not selected alone; with no point of an open shape selected, they change
+// nothing.
+TEST_F(RotoPaintOverlayTest, RibbonWidthActionsScaleTheSelectedPointsOfOpenShapes)
+{
+    selectTool(kRotoUIParamSelectionToolButton, kRotoUIParamSelectAllToolButtonAction);
+    BezierPtr open = _context->makeBezier(100., 400., kRotoBezierBaseName, kTime, true /*isOpenBezier*/);
+    ASSERT_TRUE( bool(open) );
+    open->addControlPoint(300., 400., kTime);
+    open->addControlPoint(500., 400., kTime);
+    BezierPtr square = makeSquare();
+    ASSERT_TRUE( bool(square) );
+    KnobButtonPtr widen = std::dynamic_pointer_cast<KnobButton>( _node->getKnobByName(kRotoUIParamRightClickMenuActionWidenRibbon) );
+    KnobButtonPtr narrow = std::dynamic_pointer_cast<KnobButton>( _node->getKnobByName(kRotoUIParamRightClickMenuActionNarrowRibbon) );
+    ASSERT_TRUE(widen && narrow);
+
+    // a point of the open shape and one of the square
+    selectPoints({ QPointF(300., 400.), QPointF(100., 100.) });
+    activate(widen);
+    EXPECT_DOUBLE_EQ( 1.25, open->getPointOpenSplineWidth(1) ) << "the selected point";
+    EXPECT_EQ( 1., open->getPointOpenSplineWidth(0) ) << "a point that is not selected";
+    EXPECT_EQ( 1., open->getPointOpenSplineWidth(2) ) << "a point that is not selected";
+    EXPECT_EQ( 1., square->getPointOpenSplineWidth(0) ) << "the closed shape";
+    activate(narrow);
+    EXPECT_DOUBLE_EQ( 1., open->getPointOpenSplineWidth(1) ) << "narrowed back";
+
+    // only the square's points (a click outside of the shapes first clears the selection; the overlay doesn't take
+    // it): nothing changes
+    const QPointF outside(700., 700.);
+    const bool used = ( (*_effect).*OverlayActions::penDown() )(kTime, RenderScale(), ViewIdx(0), outside, outside, 1., 0., ePenTypeLMB, KeyboardModifiers());
+    Q_UNUSED(used);
+    penUp( outside.x(), outside.y() );
+    selectPoints({ QPointF(300., 100.), QPointF(300., 300.) });
+    activate(widen);
+    EXPECT_EQ( 1., square->getPointOpenSplineWidth(1) );
+    EXPECT_EQ( 1., square->getPointOpenSplineWidth(2) );
+    EXPECT_DOUBLE_EQ( 1., open->getPointOpenSplineWidth(1) );
 }

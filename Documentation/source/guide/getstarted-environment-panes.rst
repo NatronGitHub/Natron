@@ -185,7 +185,8 @@ The Script Editor runs Python commands in the current project. Open it with
 **Script editor here** in a pane menu. Its lower area is the *input* area,
 where you type a script, and its upper area is the *output* area, where
 Natron shows each script that ran, followed by what it printed (after a
-``#Result:`` line); for a script that fails, it shows only the error. The
+``#Result:`` line); for a script that fails, it shows what the script
+printed, then the error, and the script is not added to the history. The
 Python API is described in the
 :ref:`developers-guide`.
 

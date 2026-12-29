@@ -180,6 +180,33 @@ channel, such as ``A.Color.A``, or the constant ``0`` or ``1``. Typical uses:
 - remove the alpha (set it to ``1``), or copy one channel to R, G and B to
   look at it.
 
+The first use, channel by channel:
+
+.. mermaid::
+   :alt: A Shuffle node with the image on its B input and the matte on its A input. Its output R, G and B take B.Color.R, B.Color.G and B.Color.B, the colors of the image, and its output A takes A.Color.A, the alpha of the matte.
+   :caption: Shuffle copies the alpha of a matte into an image.
+
+   flowchart LR
+       subgraph B["B input: the image"]
+           BR["Color.R"]
+           BG["Color.G"]
+           BB["Color.B"]
+       end
+       subgraph O["Shuffle output: Color.RGBA"]
+           OR["R"]
+           OG["G"]
+           OB["B"]
+           OA["A"]
+       end
+       subgraph A["A input: the matte"]
+           AA["Color.A"]
+       end
+       BR --> OR
+       BG --> OG
+       BB --> OB
+       AA --> OA
+       B ~~~ A
+
 Shuffle moves values without changing them: it does not convert colorspaces
 and does not premultiply. Its **Output Premult** parameter only sets the
 premultiplication *state* that is passed to the nodes below it (see below).

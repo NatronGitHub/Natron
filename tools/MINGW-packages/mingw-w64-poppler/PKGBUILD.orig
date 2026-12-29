@@ -1,0 +1,173 @@
+# Maintainer: Alexey Pavlov <alexpux@gmail.com>
+
+_realname=poppler
+pkgbase="mingw-w64-${_realname}"
+pkgname=(
+  "${MINGW_PACKAGE_PREFIX}-${_realname}"
+  "${MINGW_PACKAGE_PREFIX}-${_realname}-qt5"
+  "${MINGW_PACKAGE_PREFIX}-${_realname}-qt6"
+)
+pkgver=26.12.0
+pkgrel=1
+arch=('any')
+mingw_arch=('ucrt64' 'clang64' 'clangarm64')
+url="https://poppler.freedesktop.org/"
+msys2_repository_url="https://gitlab.freedesktop.org/poppler/poppler"
+msys2_references=(
+  'anitya: 3686'
+  'archlinux: poppler'
+  'cpe: cpe:/a:freedesktop:poppler'
+  'cpe: cpe:/a:poppler:poppler'
+  'gentoo: app-text/poppler'
+)
+license=('spdx:GPL-2.0-or-later')
+depends=(
+  "${MINGW_PACKAGE_PREFIX}-cairo"
+  "${MINGW_PACKAGE_PREFIX}-curl"
+  "${MINGW_PACKAGE_PREFIX}-freetype"
+  "${MINGW_PACKAGE_PREFIX}-gettext-runtime"
+  "${MINGW_PACKAGE_PREFIX}-lcms2"
+  "${MINGW_PACKAGE_PREFIX}-libjpeg"
+  "${MINGW_PACKAGE_PREFIX}-libpng"
+  "${MINGW_PACKAGE_PREFIX}-libtiff"
+  "${MINGW_PACKAGE_PREFIX}-nss"
+  "${MINGW_PACKAGE_PREFIX}-openjpeg2"
+  "${MINGW_PACKAGE_PREFIX}-poppler-data"
+  "${MINGW_PACKAGE_PREFIX}-zlib"
+)
+makedepends=(
+  'git'
+  "${MINGW_PACKAGE_PREFIX}-boost"
+  "${MINGW_PACKAGE_PREFIX}-cc"
+  "${MINGW_PACKAGE_PREFIX}-cmake"
+  "${MINGW_PACKAGE_PREFIX}-glib2"
+  "${MINGW_PACKAGE_PREFIX}-gobject-introspection"
+  "${MINGW_PACKAGE_PREFIX}-ninja"
+  "${MINGW_PACKAGE_PREFIX}-pkgconf"
+  "${MINGW_PACKAGE_PREFIX}-qt5-base"
+  "${MINGW_PACKAGE_PREFIX}-qt6-base"
+)
+_test_commit=fd13d2afe11c99cbdc2a87577538446160cdaa07
+source=(
+  "https://poppler.freedesktop.org/${_realname}-${pkgver}.tar.xz"{,.sig}
+  "test::git+https://gitlab.freedesktop.org/poppler/test.git#commit=${_test_commit}"
+  '0001-nopython-generate-enums.patch'
+)
+sha256sums=('1c15f3b4ce790e30bc3c4d32d98efb068a4d48701820ea377d257ced083be024'
+            'SKIP'
+            '8ac0e1ed59b3b32f23b65fd5199ecfd443beb326be3371da693ece632b0308f7'
+            '315356263b5ebee5431a2e079ac76492a8919a04a798f6c6d53c64f44b433db6')
+validpgpkeys=('CA262C6C83DE4D2FB28A332A3A6A4DB839EAA6D7') # "Albert Astals Cid <aacid@kde.org>"
+
+prepare() {
+  cd "${_realname}-${pkgver}"
+
+  patch -Np1 -i "${srcdir}/0001-nopython-generate-enums.patch"
+}
+
+build() {
+  declare -a _extra_config
+  if check_option "debug" "n"; then
+    _extra_config+=("-DCMAKE_BUILD_TYPE=Release")
+  else
+    _extra_config+=("-DCMAKE_BUILD_TYPE=Debug")
+  fi
+
+  MSYS2_ARG_CONV_EXCL="-DCMAKE_INSTALL_PREFIX=" \
+    cmake -Wno-author \
+      -GNinja \
+      "${_extra_config[@]}" \
+      -DCMAKE_INSTALL_PREFIX="${MINGW_PREFIX}" \
+      -DENABLE_UNSTABLE_API_ABI_HEADERS=ON \
+      -DENABLE_GLIB=ON \
+      -DENABLE_GOBJECT_INTROSPECTION=ON \
+      -DENABLE_CPP=ON \
+      -DENABLE_LIBJPEG=ON \
+      -DENABLE_LIBOPENJPEG=openjpeg2 \
+      -DENABLE_NSS3=ON \
+      -DENABLE_GPGME=OFF \
+      -DENABLE_UTILS=ON \
+      -DENABLE_LIBCURL=ON \
+      -DENABLE_QT5=ON \
+      -DENABLE_QT6=ON \
+      -DENABLE_ZLIB_UNCOMPRESS=OFF \
+      -DENABLE_GTK_DOC=OFF \
+      -DENABLE_RELOCATABLE=ON \
+      -DBUILD_CPP_TESTS=OFF \
+      -DBUILD_GTK_TESTS=OFF \
+      -DBUILD_MANUAL_TESTS=OFF \
+      -DBUILD_QT5_TESTS=OFF \
+      -DBUILD_QT6_TESTS=OFF \
+      -S "${_realname}-${pkgver}" \
+      -B "build-${MSYSTEM}"
+
+  cmake --build "build-${MSYSTEM}"
+}
+
+check() {
+  # Manually set EXECUTABLE_OUTPUT_PATH to avoid path error in ctest
+  cmake \
+    -DBUILD_CPP_TESTS=ON \
+    -DBUILD_GTK_TESTS=ON \
+    -DBUILD_MANUAL_TESTS=ON \
+    -DBUILD_QT5_TESTS=ON \
+    -DBUILD_QT6_TESTS=ON \
+    -DEXECUTABLE_OUTPUT_PATH="${srcdir}/build-${MSYSTEM}/test" \
+    -S "${_realname}-${pkgver}" \
+    -B "build-${MSYSTEM}"
+
+  cmake --build "build-${MSYSTEM}"
+
+  # Prepend build directory with PATH to get DLL file
+  cd "build-${MSYSTEM}"
+  PATH="$PWD:$PWD/cpp:$PWD/qt5/src:$PWD/qt6/src:$PATH" \
+    ctest --test-dir . --output-on-failure
+}
+
+package_poppler() {
+  pkgdesc='PDF rendering library based on xpdf 3.0 (mingw-w64)'
+  optdepends=("${MINGW_PACKAGE_PREFIX}-glib2: libpoppler-glib")
+
+  DESTDIR="${pkgdir}" cmake --install build-${MSYSTEM}
+
+  # cleanup for splitted build
+  rm -vrf "${pkgdir}${MINGW_PREFIX}"/include/poppler/{qt5,qt6}
+  rm -vf "${pkgdir}${MINGW_PREFIX}"/bin/libpoppler-{qt5,qt6}*
+  rm -vf "${pkgdir}${MINGW_PREFIX}"/lib/libpoppler-{qt5,qt6}*
+  rm -vf "${pkgdir}${MINGW_PREFIX}"/lib/pkgconfig/poppler-{qt5,qt6}.pc
+}
+
+package_poppler-qt5() {
+  pkgdesc='Poppler Qt5 bindings (mingw-w64)'
+  depends=(
+    "${MINGW_PACKAGE_PREFIX}-poppler=${pkgver}"
+    "${MINGW_PACKAGE_PREFIX}-qt5-base"
+  )
+
+  DESTDIR="${pkgdir}" cmake --build build-${MSYSTEM} --target qt5/install
+  install -Dm644 "${srcdir}/build-${MSYSTEM}/poppler-qt5.pc" \
+    "${pkgdir}${MINGW_PREFIX}/lib/pkgconfig/poppler-qt5.pc"
+}
+
+package_poppler-qt6() {
+  pkgdesc='Poppler Qt6 bindings (mingw-w64)'
+  depends=(
+    "${MINGW_PACKAGE_PREFIX}-poppler=${pkgver}"
+    "${MINGW_PACKAGE_PREFIX}-qt6-base"
+  )
+
+  DESTDIR="${pkgdir}" cmake --build build-${MSYSTEM} --target qt6/install
+  install -Dm644 "${srcdir}/build-${MSYSTEM}/poppler-qt6.pc" \
+    "${pkgdir}${MINGW_PREFIX}/lib/pkgconfig/poppler-qt6.pc"
+}
+
+# template start; name=mingw-w64-splitpkg-wrappers; version=1.0;
+# vim: set ft=bash :
+
+# generate wrappers
+for _name in "${pkgname[@]}"; do
+  _short="package_${_name#${MINGW_PACKAGE_PREFIX}-}"
+  _func="$(declare -f "${_short}")"
+  eval "${_func/#${_short}/package_${_name}}"
+done
+# template end;

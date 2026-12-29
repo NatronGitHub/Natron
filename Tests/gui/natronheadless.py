@@ -26,6 +26,7 @@ raised Skipped (e.g. a plug-in it needs is not on OFX_PLUGIN_PATH), 1 on failure
 Engine only (NatronEngine): NatronRenderer has no GUI. The GUI tests use natrontest.py.
 """
 
+import __main__  # app1
 import os
 import struct
 import sys
@@ -49,6 +50,17 @@ def check(condition, message=""):
     """Like assert, but not removed by python -O."""
     if not condition:
         raise AssertionError(message)
+
+
+def check_raises(error, call, what, contains=None):
+    """Checks that call() raises error, with contains in its message if contains is given; what names the call."""
+    try:
+        call()
+    except error as e:
+        check(contains is None or contains in str(e),
+              "%s raised %s without %r: %r" % (what, error.__name__, contains, str(e)))
+        return
+    raise AssertionError("%s did not raise %s" % (what, error.__name__))
 
 
 def require_plugins(*plugin_ids):
@@ -155,6 +167,22 @@ def read_pfm_pixels(path, points=None):
             f.seek(start + (y * width + x) * channels * 4)
             pixels.append(struct.unpack("%s%df" % (endian, channels), f.read(channels * 4)))
         return pixels
+
+
+def other_app_object():
+    """A new App object of app1's project, other than app1 (what "app" is after a script rebound it to one).
+
+    natron.getInstance(0) returns app1 itself, unless app1 is not an object of the project: app1 is set to None
+    meanwhile.
+    """
+    bound = __main__.app1
+    __main__.app1 = None
+    try:
+        other = natron.getInstance(0)
+    finally:
+        __main__.app1 = bound
+    check(other is not None and other is not bound, "natron.getInstance(0), with app1 rebound: %r" % (other,))
+    return other
 
 
 def run(main):

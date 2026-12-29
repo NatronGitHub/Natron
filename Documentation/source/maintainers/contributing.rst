@@ -19,53 +19,20 @@ effort is not duplicated.
 Branches
 --------
 
-- Each supported release has its own branch, named ``RB-x.y``. **RB-2.6** is
-  the current release branch: bug fixes and new features for Natron 2.x go
-  there.
-- ``master`` holds older development work (last updated in 2021) and is not
-  where current work happens. Don't open pull requests against it.
-- Fork the repository, make your change on a topic branch, and open a pull
-  request against RB-2.6, unless the rules below send it to RB-2.7.
+Fork the repository, make your change on a topic branch, and open a pull
+request against **RB-2.6**, the current release branch, where the bug fixes
+and the new features of Natron 2.x go. ``master`` holds older development work
+(last updated in 2021): don't open pull requests against it. Follow the
+pull-request template (``.github/PULL_REQUEST_TEMPLATE.md``) and reference the
+issue(s) your change addresses.
 
-Follow the existing pull-request template
-(``.github/PULL_REQUEST_TEMPLATE.md``) and reference the issue(s) your change
-addresses.
-
-.. _maint-qt-branches:
-
-Qt 5 and Qt 6 across the release branches
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Natron moves from Qt 5 to Qt 6 in three steps:
-
-- **RB-2.6** (current release) builds with Qt 5, which the releases use, and
-  also with Qt 6 (CMake option ``-DNATRON_QT6=ON``). It gets as much Qt 6
-  support as possible, **as long as Qt 5 keeps working exactly as before**:
-  same behaviour, same build. It is compiled as C++17 with Qt 5 and as C++20
-  with Qt 6, so code must compile under both standards.
-- **RB-2.7** is the Qt 6 branch, compiled as C++20. While RB-2.6 is
-  maintained, RB-2.7 keeps as much Qt 5 support as possible (builds, version
-  guards, ``Global/QtCompat.h`` shims), so that changes made on RB-2.6 keep
-  merging into it cleanly.
-- **RB-2.8** drops Qt 5 entirely: Qt 5 code paths, ``QT_VERSION_CHECK``
-  guards, Qt 5 shims and the Qt 5 build configurations go away there.
-
-Where to open a pull request:
-
-- **Bug fixes, features, and Qt 6 changes that leave Qt 5 unchanged:**
-  RB-2.6.
-- **Qt 5-specific changes** (changes that only make sense with Qt 5, such as
-  PySide2 fixes, the MacPorts ``aqua/qt5`` ports, or workarounds for Qt 5
-  bugs): RB-2.6 as well. When they reach RB-2.7, the maintainers keep, adapt
-  or revert them there.
-- **Qt 6 changes that cannot keep Qt 5 working unchanged:** RB-2.7. This is
-  the only case where a pull request targets RB-2.7 directly.
-- **Changes that only remove Qt 5 support** (dropping guards, shims, or the
-  Qt 5 builds): these wait for RB-2.8, which doesn't exist yet. Open an issue
-  instead of a pull request.
-
-You don't need to open the same pull request twice: open it on RB-2.6 only.
-RB-2.6 is *forward merged* into RB-2.7, as described below.
+The rules that send a change to another branch are in the guidelines'
+:ref:`maint-guidelines-branches`: RB-2.6 builds with Qt 5 and Qt 6 and must
+keep Qt 5 working exactly as before; RB-2.7, the Qt 6 branch, takes pull
+requests only for the Qt 6 work that can't keep Qt 5 working; RB-2.8 will
+drop Qt 5. You don't need to open the same pull request twice: open it on
+RB-2.6 only, and the maintainers forward-merge RB-2.6 into RB-2.7, as
+described below.
 
 .. _maint-forward-merge:
 
@@ -82,9 +49,11 @@ pull request as follows:
   start Tests by itself the first time: close and reopen it.
 - Merge it with a **merge commit**, never squash or rebase, so that the next
   forward merge only brings the new commits.
-- Then revert or adapt the Qt 5-only changes (PySide2, the MacPorts
-  ``aqua/qt5`` ports, Qt 5 workarounds) in a follow-up commit or pull request
-  on RB-2.7.
+- Then revert or adapt the Qt 5-only changes to Natron itself (PySide2 code,
+  Qt 5 workarounds) in a follow-up commit or pull request on RB-2.7. The SDK
+  definitions (the MacPorts overlay, its ``aqua/qt5`` ports included, the
+  Linux SDK scripts, the Windows package repository, ``tools/sdk-pins.txt``)
+  stay as they are: RB-2.6 and RB-2.7 keep them identical.
 - If the two branches conflict, the workflow opens an issue, "Forward-merge of
   RB-2.6 into RB-2.7 has conflicts", with the commands to run. Resolve the
   conflicts on a separate branch, ``merge-RB-2.6-into-RB-2.7``, made from
@@ -94,10 +63,11 @@ pull request as follows:
   workflow closes the issue once RB-2.7 contains RB-2.6 or the conflicts are
   gone.
 
-When a pull request mixes these kinds of changes, split it along the same
-lines, so that each one can be merged, forward-merged and tested on both Qt
-versions on its own. (Related fixes in the same area are otherwise grouped into
-one pull request, one commit per issue: see :doc:`guidelines`.)
+When a pull request mixes Qt 5-specific changes, Qt 6 work that can't keep
+Qt 5 working and other changes, split it along the same lines, so that each
+part can be merged, forward-merged and tested on both Qt versions on its own.
+(Related fixes in the same area are otherwise grouped into one pull request,
+one commit per issue: see :doc:`guidelines`.)
 
 Code style
 ----------
@@ -123,7 +93,7 @@ and the OpenFX host (one ``Ofx*_Test.cpp`` per area). Before every push, build
 locally and run the tests that cover your change (``ctest -R`` or
 ``--gtest_filter``); the CI runs the whole suite (see :doc:`github-builds`). GUI
 behaviour can be tested by a GUI test script in ``Tests/gui/``, run by ``Natron --test``
-(see :ref:`guiTests`; ``ctest -L gui`` runs them); when a bug can't be tested
+(see :ref:`guiTests` and :ref:`maint-gui-tests`; ``ctest -L gui`` runs them); when a bug can't be tested
 automatically, describe your manual test steps in the pull request.
 
 This describes the current layout. The test rules, including the regression test that
@@ -145,15 +115,27 @@ Two changes deserve special care because they can silently break users:
 - **The Python API** (``Py*`` classes and typesystems): keep it backward
   compatible (see :ref:`maint-python`).
 
-Testing the GUI from scripts
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.. _maint-gui-tests:
+
+GUI and headless tests of the sources
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The Developers Guide chapter :ref:`guiTesting` explains, for anyone who tests a script, a PyPlug or
+a plug-in, how a script drives Natron's user interface, the test mode (:option:`--test`) and the
+``NatronGuiTest`` module. This section is about the tests of Natron's own sources: how CTest registers
+them, how the CI runs them, and which tests cover which panel.
+
+The GUI smoke test
+^^^^^^^^^^^^^^^^^^
 
 GUI behavior can also be tested by a Python script run by the Natron GUI with
 ``--no-dialogs``: the script builds a graph, checks the result, saves screenshots
 of Natron's own widgets (``GuiApp.saveScreenshot()``, never a screen capture) and
 exits with ``natron.quit(status)``. The Developers Guide chapter :ref:`guiTesting` has a
 complete example. ``Tests/gui/run_gui_smoke_test.py`` is the smoke test of the
-sources, run by CTest as *GuiSmokeTest*::
+sources, a longer version of that example: it also checks that the screenshots are not
+black, and that quitting with ``natron.quit()`` or by closing the main window does not
+block on "Save changes?" and leaves no auto-save behind. CTest runs it as *GuiSmokeTest*::
 
     cd build
     OFX_PLUGIN_PATH=/path/to/Plugins OCIO=/path/to/config.ocio ctest -R GuiSmokeTest -V
@@ -164,15 +146,190 @@ It is skipped (exit status 77) without a display, in CI unless
 ``NATRON_GUI_TESTS=1`` is set, or without the openfx-io and openfx-misc
 plug-ins. It opens Natron windows (without taking the focus): run GUI tests one at
 a time. A crash at exit with some plug-ins only prints a warning, unless
-``--strict-exit`` is given. ``--debugger`` (or ``NATRON_TEST_WRAPPER=/path/to/wrapper``)
-runs Natron under lldb with ``Tests/gui/natron-lldb.sh``: a crash prints the backtraces
+``--strict-exit`` is given. ``--debugger``
+runs Natron under lldb with ``Tests/gui/natron-lldb.sh``, and ``NATRON_TEST_WRAPPER`` gives another
+command to run Natron with (e.g. ``valgrind -q``). Under lldb, a crash prints the backtraces
 of all threads and exits with status 139, without the macOS crash dialog. The same
-script can run ``NatronRenderer``, ``natron-python`` or ``Tests``. It passes SIGTERM and
-SIGINT to the program, and kills the program when it is itself interrupted (by
+script can run ``NatronRenderer``, ``natron-python`` or ``Tests``
+(``Tests/gui/natron-lldb.sh -o backtrace.txt build/Renderer/NatronRenderer -t script.py``
+also writes the backtrace to a file). It passes SIGTERM and SIGINT to the program, and
+kills the program when it is itself interrupted (TERM, INT or HUP, e.g. by
 ``timeout -s TERM``). ``NATRON_LLDB_STDIN`` gives the program's input (``/dev/null`` by
 default), ``NATRON_LLDB_ENV="NAME=value ..."`` sets environment variables that macOS
 strips from lldb's own (``DYLD_*``), and ``NATRON_LLDB_PASSTHROUGH=1`` keeps the caller's
 standard input and outputs for the program; the script's header has the details.
+
+CTest registration and the CI
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The in-tree tests are in ``Tests/gui/`` (``test_*.py``, with the helpers of ``natrontest.py``).
+CMake registers each one as a ``ctest`` test named ``gui.<name>`` with the ``gui`` label:
+``ctest -L gui`` runs only the GUI tests, and ``ctest -LE gui`` all the other tests. They need a
+display and OpenGL: without them (e.g. on Linux without ``DISPLAY``: run them under ``xvfb-run``),
+they are reported as skipped. In CI (``CI`` set), they only run where the job sets
+``NATRON_GUI_TESTS=1``, and are skipped otherwise: the Linux job of ``.github/workflows/ci.yml``
+sets it, and runs them under ``xvfb-run`` with the openbox window manager (they are skipped if there is no OpenGL
+context). Configure with ``-DNATRON_BUILD_GUI_TESTS=OFF`` (a CMake option, unlike the environment variable
+``NATRON_GUI_TESTS``) not to register them. Their caches go to the build tree (:option:`--cache-dir`). The plug-ins of
+``Tests/OfxTestPlugin`` are on their ``OFX_PLUGIN_PATH``,
+before the user's one (with CMake older than 3.22, before the ``OFX_PLUGIN_PATH`` of the configure
+step); a test that needs another plug-in (e.g. openfx-misc's Transform) is skipped
+when that plug-in is not found. The built-in Tracker is always listed, but it is made of
+openfx-misc's Transform and CornerPin: a test that creates or loads a Tracker requires
+``TRACKER_PLUGINS`` (``natronheadless.py``, also in ``natrontest.py``).
+
+A test that needs no user interface is a headless test instead: ``Tests/gui/headless_<name>.py``,
+run by ``NatronRenderer --no-settings --cache-dir <folder> -t`` (the Natron settings are neither restored from the
+user's preferences nor saved in them, and the caches go to the build tree, with their cache version) and
+registered as ``headless.<name>`` with the ``headless`` label. It
+uses the helpers of ``natronheadless.py`` (which only import ``NatronEngine``), and runs in CI on
+every platform.
+
+ctest gives each GUI test script 180 seconds; a script that needs longer has the line
+``# NatronGuiTest: timeout <seconds>`` (60 or more), with the reason next to it, which sets both
+timeouts (Natron's ``NATRON_TEST_TIMEOUT`` 30 seconds before ctest's). A script that needs an
+environment variable has the line ``# NatronGuiTest: env <NAME>=<value>``, one per variable, which
+ctest sets for it: the value is taken literally (no quotes, no variable expansion) and can't contain
+``;``. ctest reports a crash as a failure.
+
+A test that needs the real keyboard focus or mouse calls
+:func:`NatronGuiTest.requireInteractive` and has the line ``# NatronGuiTest: interactive``, which gives
+it the ctest label ``gui-interactive`` (in addition to ``gui``); ``ctest`` runs it with the real focus
+(``NATRON_TEST_NO_FOCUS=0``). The Linux job of ``.github/workflows/ci.yml`` sets
+``NATRON_TEST_INTERACTIVE=1``, so that they run there.
+
+Floating-point exceptions in debug builds
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+In debug builds only, ``Natron`` and ``NatronRenderer`` trap floating point exceptions (e.g. a division
+by zero). With the environment variable ``NATRON_NO_FP_TRAPS`` set to ``1``,
+they don't, in any thread, and print a warning at startup. The test mode sets it for its child
+processes, and so do the Python test drivers (``natron_env()`` in ``Tests/gui/natronrunner.py``),
+except for a few checks that pass the caller's value through (e.g. the prompt check of
+*RendererQuitTest*).
+
+The test mode (:option:`--test`) doesn't trap them either, in debug builds: the OpenGL driver's threads
+(e.g. Mesa llvmpipe's, under Xvfb) inherit the trapping, and their shaders raise exceptions.
+
+The tests and their helpers
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The tests of the panes and windows use the helpers of ``Tests/gui/natronpanes.py``: the panes and their
+tabs, the header buttons and the menu of a pane (``pane_menu(name, "Split vertical")``), tab drags,
+the menu bar, a file dialog answer that types a path, and the description of the layout.
+
+The functional tests of the main panels:
+
+- Node Graph: ``test_graph_create_connect.py`` (the *Tab* dialog, connecting and disconnecting arrows),
+  ``test_graph_select_edit.py`` (selection, moves, rename, disable, delete, rearrange),
+  ``test_graph_copy_paste.py`` (copy, cut, paste, duplicate, clone, declone),
+  ``test_graph_group_backdrop_view.py`` (group and ungroup, backdrops, framing, the navigator),
+  ``test_graph_insert_extract.py`` (dropping a node onto an arrow, extract, *Ctrl+click*, *Ctrl+F*, *Shift+X*);
+- Properties panel: ``test_param_edit.py`` (each parameter type, folding groups, pages),
+  ``test_param_animate_link_expr.py`` (keys, links, expressions, reset from the right-click menu),
+  ``test_param_field_commit.py`` (what leaving a numeric field commits, also when it shows an expression),
+  ``test_param_field_undo.py`` (*Ctrl+Z* and the redo keys while typing in a field and after *Return*),
+  ``test_param_field_text.py`` (what leaving a multi-line text field commits),
+  ``test_param_drag_link.py`` (*Ctrl+drag* and *Ctrl+Shift+drag* links), ``test_properties_bin.py``
+  (several panels and the buttons of their header), ``test_hover_focus_committed_field.py`` (a field keeps the
+  keyboard focus until Return, then the viewer under the mouse gets it, unless a modal dialog shows),
+  ``test_param_interact_aspect.py`` (the size and aspect ratio of an OpenFX parameter interact);
+- Script Editor: ``test_script_editor.py`` (running a script, its output and errors, the history, script files),
+  ``test_script_editor_output.py`` (the output shown as written, also that of pasted Python, the history,
+  Show/Hide Output and auto-declared variables buttons), ``test_script_editor_callbacks.py`` (the output and errors
+  of the Python callbacks);
+- Python panels: ``test_pypanel_keys.py`` (the keys that a docked or floating Python panel doesn't take, Escape);
+- Project: ``test_project_file.py`` (new, open, save, save as, recent files), ``test_project_reload_close_version.py``
+  (reload, close, new project version, open in an empty window, a recent file that is gone),
+  ``test_preferences_dialog.py``, ``test_preferences_appearance_colors.py`` (the Appearance colours apply when they
+  change, with one restyle of the application for the changes of one pass of the event loop, which restyles each
+  widget a few times);
+- Viewer, Roto/RotoPaint and Tracker: the tests listed in `Coverage: Viewer, Roto/RotoPaint and Tracker`_ below.
+  They use the helpers of ``natrontest.py`` for the named controls of the viewer: ``find_widget()``,
+  ``click_widget()``, ``choose()`` (an item of a menu button), ``menu_items()`` and ``type_in_field()``.
+
+Coverage: Viewer, Roto/RotoPaint and Tracker
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+These tests drive the viewer with its keys, toolbar buttons, menus and fields, and the mouse, and check the viewer
+state, the project and the displayed pixels (``Tests/gui``):
+
+- ``test_viewer_channels``: R, G, B, A, Y, M, Shift+R/G/B/A, the channels menu and the alpha channel menu.
+- ``test_viewer_zoom_pan``: + and -, Ctrl+1, the zoom menu, the wheel zoom around the pointer, the middle-button
+  pan, F and Fit.
+- ``test_viewer_gain_gamma``: the gain and gamma fields and toggle buttons, Up in a field, the display curve menu.
+- ``test_viewer_wipe``: the A and B menus, the number keys and Shift+number, W, the compositing menu, the wipe
+  centre drag, Shift+F, Switch Input A and B (the right-click menu).
+- ``test_viewer_proxy_roi_pause``: the proxy mode (Ctrl+P, its button, Alt+1 to Alt+5, its menu), the region of
+  interest (Alt+W and a drag from each corner, an edge drag past the opposite edge, Shift+W), the pause (P and its button).
+- ``test_viewer_color_picker``: the info bar (bounding box, pointer position and colour), Ctrl+click and
+  Ctrl+Shift+drag colour picking.
+- ``test_viewer_frame_stepping``: the frame, increment and keyframe keys and buttons, the current frame field, the
+  playback in and out points, playback forward and backward (L, J) and stop (K), the frames it shows, its loop at
+  the in and out points and the Bounce mode, a keyframe seek and parameter changes during a playback.
+- ``test_viewer_display_options``: the checkerboard, clip to format (its button and Shift+C).
+- ``test_viewer_overlay_info``: the overlays of the nodes whose settings panel is open, hidden parameters, O.
+- ``test_overlay_focus``: the keyboard focus of the OpenFX interacts: GainFocus before any pen or key action, from
+  the hover, a click or a key, LoseFocus when the focus goes (after the pen up of a drag, once a dialog is gone), with
+  two viewers, a deactivated window and a deleted viewer; no pen motion and no passed key without the focus; the pen
+  up at the last pen position of a drag whose release a dialog took, or that its viewer's deletion ended.
+- ``test_overlay_builtin_hover``: Natron's own overlays (Roto) keep the pen motions of the hover while a text field
+  has the focus.
+- ``test_keys_inactive_window`` (interactive, X11): no key reaches Natron while another application's window has
+  the focus, also with the mouse over the viewer.
+- ``test_viewer_layer_full_frame``: the layer menu (a layer of a Shuffle, then the colour layer again), and Full
+  Frame: zoomed in, the viewer renders what it shows, with Full Frame the rest of the image, which a pan then shows
+  without rendering again (without Full Frame, the same pan renders).
+- ``test_viewer_return_key`` (interactive): Return swaps the inputs A and B while the viewer has the keyboard
+  focus.
+- ``test_roto_shapes``: a Bezier drawn point by point and closed, a point drag, select all and delete, the ellipse
+  and the rectangle, each with undo and redo, and the rendered shapes.
+- ``test_roto_points``: the tangents of a point made by a drag, the Add, Remove, Cusp and Smooth Points tools, with
+  undo and redo.
+- ``test_rotopaint_strokes``: a brush stroke (its points and paint), Pencil points and the eraser, with undo and
+  redo.
+- ``test_rotopaint_smear``: a Smear stroke across an edge, which drags the dark side into the bright one.
+- ``test_roto_shape_modifiers``: the Ellipse and Rectangle tools with Ctrl (from the centre), Shift (a circle or
+  a square) and both, the keys held during the drag, each shape with undo and redo.
+- ``test_roto_feather``: the Feather parameter of the selected shape, a feather point dragged with the Select
+  Feather Points tool (Q), Remove Feather (Shift+E), each with undo and redo and the rendered soft edge.
+- ``test_roto_shape_keyframes``: the keyframe of a new shape, the keyframes added (with auto-keying) by a drag, a
+  transform, Add Points and Smooth Points at another frame, and the interpolation between them, the keyframes on
+  the timeline, the Add Keyframe and Remove Keyframe buttons of the viewer, the Remove keyframe and Clear animation
+  buttons of the Roto panel, the deletion of the shape's keyframes in the Curve Editor and their paste onto
+  themselves, each with undo and redo and the rendered shape of each frame.
+- ``test_roto_tangent_feather_keyframes``: a tangent drag and a feather-bar drag at a frame without a keyframe, with
+  auto-keying: the keyframe each adds, and its undo (the points, tangents and feather points of that frame, and no
+  keyframe there) and redo.
+- ``test_rotopaint_clone``: the Clone tool (C), the clone offset set by a drag with Ctrl held, a stroke that
+  paints the source there, with undo and redo.
+- ``test_tracker_track_point``: a track added with Add Track (undo and redo) and tracked to the next frame (C).
+- ``test_tracker_transform_handles``: the Tracker's transform and corner-pin handles, each drag one undo step and a
+  user edit for ``onParamChanged``.
+
+``test_viewer_return_key`` needs the real keyboard focus (Return swaps A and B only while the viewer has it, which
+synthetic events don't give): it is an interactive test (see :func:`NatronGuiTest.requireInteractive`), which the Linux CI job
+runs.
+
+Coverage: Curve Editor, Dope Sheet, timeline and undo stacks
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The functional tests of the animation panels, in ``Tests/gui/``, and what they drive (the suite grows panel by
+panel; the ``*_regressions.py`` files hold the regression tests of fixed bugs, one check per bug):
+
+- Curve Editor: ``test_curve_editor_keys.py`` (rows, Frame All, selecting, moving, scaling, deleting and adding
+  keyframes), ``test_curve_editor_interpolation.py`` (the interpolation keys and menu, the derivatives),
+  ``test_curve_editor_curves.py`` (the shown curves, copy and paste, expressions as curves and the expression
+  field), ``test_curve_editor_predefined.py`` (Negate, Reverse, Loop), ``test_curve_editor_key_dialog_ascii.py``
+  (the fields of a keyframe and of a derivative, export and import of ASCII files);
+  ``test_curve_editor_regressions.py``.
+- Dope Sheet: ``test_dope_sheet_keys.py`` (rows, moving, scaling, deleting, copying and adding keyframes, the
+  interpolation keys), ``test_dope_sheet_clips.py`` (the clips of Read, TimeOffset, FrameRange and Retime nodes),
+  ``test_dope_sheet_sync.py`` (with the Curve Editor and the timeline); ``test_dope_sheet_regressions.py``.
+- Timeline: ``test_timeline.py`` (the current frame, the playback range and its in and out points, the
+  cached-frames line), ``test_timeline_range_zoom.py`` (the playback range and the project's frame range, saved with
+  the project; zoom and pan).
+- The undo stacks of the panels: ``test_undo_stack.py``.
 
 Caches of the test runs
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -198,9 +355,12 @@ version: two test runs at the same time would rewrite each other's.
   and the driver scripts of ``Tests/gui`` (``run_*.py``) a temporary one, removed at the end,
   unless ``NATRON_DISK_CACHE_PATH`` is set.
 - Every test gives its cache directory with ``--cache-dir`` (``Tests`` in ``wmain.cpp``, the drivers through
-  ``natronrunner.with_cache_dir()``). Outside of the default folder, Natron keeps the cache version in the
-  folder: a test run never writes it to the user's preferences, where it would make an installed Natron of
-  another cache version clear its disk caches.
+  ``natronrunner.with_cache_dir()``). A GUI test run by hand (``Natron --test``) without ``--cache-dir``
+  or ``NATRON_DISK_CACHE_PATH`` uses a folder of its own, in the temporary settings directory of the run,
+  removed when it exits, never the user's caches. The OpenCL program binaries are in that folder too.
+  Outside of the default folder, Natron keeps the cache version in the folder: a test run never writes it
+  to the user's preferences, where it would make an installed Natron of another cache version clear its
+  disk caches.
 
 So ``ctest -j`` can run them in parallel, next to other test runs or a running Natron: the
 CI jobs do, on every OS. Only two ``ctest`` runs in the same build tree at the same time
@@ -221,12 +381,13 @@ regression), write new ones with
 ``NATRON_TESTS_OSMESA_OUTPUT_DIR=<dir> Tests --gtest_filter='ShadertoyOSMesaTest.*'``, look at
 them, and copy them to ``Tests/data/osmesa/``.
 
+.. _maint-debugging:
+
 Debugging and profiling
 -----------------------
 
 The tools for diagnosing a Natron bug are spread across the code base; this is
-the consolidated list (several are referenced from the P0 leads in
-:ref:`maint-issue-triage`):
+the consolidated list:
 
 - **Debug build.** Build with ``-DCMAKE_BUILD_TYPE=Debug``. This defines ``DEBUG`` and
   enables **floating-point exception trapping** at startup
@@ -570,8 +731,9 @@ checked against the code, and what is known not to work (see
 
 .. note::
 
-   The master table of contents in ``Documentation/source/index.rst`` normally
-   should not be edited, but adding a whole new guide (such as this one) is one
-   of the rare cases where it must be: the ``maintainers/index.rst`` entry has to
-   be listed in the master ``toctree`` for the guide to appear. Keep such edits
-   minimal and deliberate.
+   The root table of contents in ``Documentation/source/index.rst``
+   (``master_doc`` in ``conf.py``, which Sphinx now calls ``root_doc``)
+   normally should not be edited, but adding a whole new guide (such as this
+   one) is one of the rare cases where it must be: the ``maintainers/index.rst``
+   entry has to be listed in the root ``toctree`` for the guide to appear. Keep
+   such edits minimal and deliberate.

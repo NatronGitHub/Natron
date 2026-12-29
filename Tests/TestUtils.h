@@ -65,6 +65,7 @@
 #include "Engine/LogEntry.h"
 #include "Engine/MemoryPressure.h"
 #include "Engine/Node.h"
+#include "Engine/OverlaySupport.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
@@ -163,6 +164,27 @@ requirePlugins(std::initializer_list<const char*> pluginIDs,
 
             return false;
         }
+    }
+
+    return true;
+}
+
+// false, and the test is skipped, if the session has no OpenColorIO configuration: OCIO was not set when the tests
+// started, and the preference names no configuration that Natron finds (none in a build tree, whose bundled
+// configurations are only installed). Not the OCIO variable now: Natron sets it to the configuration of the projects,
+// which may be the small configuration of other tests. The OpenColorIO plug-ins keep the configuration of their first
+// description in the process, so a test that picks one of their colorspaces needs this one.
+[[nodiscard]] inline bool
+requireOcioConfig()
+{
+    const NATRON_NAMESPACE::SettingsPtr settings = NATRON_NAMESPACE::appPTR->getCurrentSettings();
+    QString error;
+
+    if ( settings->getOcioEnvAtStartup().isEmpty() &&
+         settings->resolveOcioConfig(settings->getOcioConfigForNewProjects(), 0, &error).isEmpty() ) {
+        skip("needs an OCIO configuration (set OCIO)");
+
+        return false;
     }
 
     return true;
@@ -804,6 +826,36 @@ private:
     bool _had = false;
 };
 
+// Swaps the buffer of a stream (std::cout, std::cerr) for a string's while it lives, also when an ASSERT returns early
+// (R.1: a resource handle)
+class CaptureStream
+{
+public:
+    explicit CaptureStream(std::ostream& stream)
+        : _stream(stream)
+        , _old( stream.rdbuf( _captured.rdbuf() ) )
+    {
+    }
+
+    ~CaptureStream()
+    {
+        _stream.rdbuf(_old);
+    }
+
+    CaptureStream(const CaptureStream&) = delete;
+    CaptureStream& operator=(const CaptureStream&) = delete;
+
+    std::string text() const
+    {
+        return _captured.str();
+    }
+
+private:
+    std::ostringstream _captured; // (before _old, which it initializes)
+    std::ostream& _stream;
+    std::streambuf* _old;
+};
+
 // If the threads deadlock, nothing else can report it: abort after a while.
 // Stops (and joins its thread) when destroyed, also when the test exits early.
 class Watchdog
@@ -881,6 +933,104 @@ public:
 
 private:
     QMetaObject::Connection _connection;
+};
+
+// The viewport of the tests' overlay interacts (OverlaySupport): it draws nothing, and gives what
+// an interact queries. A test sets its public fields: the viewport size in widget pixels, the
+// visible rectangle in canonical coordinates (default: (0, 0) to the size), the pixel scale
+// (canonical units per screen pixel: 2 when the viewer is zoomed out to 50%), the screen pixel
+// ratio, and the viewer it belongs to (none by default). redraws counts the redraws that the
+// interacts asked for. Its font is 10 pixels high, every string 10 pixels wide, and it draws no
+// text: a test that checks the text derives from it.
+class MockViewport
+    : public NATRON_NAMESPACE::OverlaySupport
+{
+public:
+    explicit MockViewport(double w = 1000.,
+                          double h = 1000.)
+        : width(w)
+        , height(h)
+        , rect(0., 0., w, h)
+    {
+    }
+
+    virtual void swapOpenGLBuffers() OVERRIDE {}
+
+    virtual void redraw() OVERRIDE
+    {
+        ++redraws;
+    }
+
+    virtual void getViewportSize(double &w,
+                                 double &h) const OVERRIDE
+    {
+        w = width;
+        h = height;
+    }
+
+    virtual void getPixelScale(double & xScale,
+                               double & yScale) const OVERRIDE
+    {
+        xScale = yScale = pixelScale;
+    }
+
+#ifdef OFX_EXTENSIONS_NATRON
+    virtual double getScreenPixelRatio() const OVERRIDE
+    {
+        return screenPixelRatio;
+    }
+
+#endif
+
+    virtual void getBackgroundColour(double &r,
+                                     double &g,
+                                     double &b) const OVERRIDE
+    {
+        r = g = b = 0.;
+    }
+
+    virtual void saveOpenGLContext() OVERRIDE {}
+
+    virtual void restoreOpenGLContext() OVERRIDE {}
+
+    virtual NATRON_NAMESPACE::RectD getViewportRect() const OVERRIDE
+    {
+        return rect;
+    }
+
+    virtual void getCursorPosition(double& x,
+                                   double& y) const OVERRIDE
+    {
+        x = y = 0.;
+    }
+
+    virtual NATRON_NAMESPACE::ViewerInstance* getInternalViewerNode() const OVERRIDE
+    {
+        return viewer;
+    }
+
+    virtual void toWidgetCoordinates(double * /*x*/,
+                                     double * /*y*/) const OVERRIDE {}
+
+    virtual void toCanonicalCoordinates(double * /*x*/,
+                                        double * /*y*/) const OVERRIDE {}
+
+    virtual int getWidgetFontHeight() const OVERRIDE
+    {
+        return 10;
+    }
+
+    virtual int getStringWidthForCurrentFont(const std::string& /*string*/) const OVERRIDE
+    {
+        return 10;
+    }
+
+    double width, height;
+    NATRON_NAMESPACE::RectD rect;
+    double pixelScale = 1.;
+    double screenPixelRatio = 1.;
+    NATRON_NAMESPACE::ViewerInstance* viewer = nullptr;
+    int redraws = 0;
 };
 } // namespace NatronTest
 

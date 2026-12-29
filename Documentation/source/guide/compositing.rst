@@ -20,6 +20,7 @@ Compositing
    compositing-time
    compositing-color
    compositing-color-management
+   compositing-ocio-configs
    compositing-evaluating-color
    compositing-stereo
    compositing-exprs

@@ -52,19 +52,6 @@ def select_10_and_20():
     wait_idle()
 
 
-def check_undo_redo(what, edited, before=None):
-    before = original if before is None else before
-    NatronGuiTest.sendKey(CE, "Ctrl+Z")
-    wait_idle()
-    check(state() == before,
-          "the undo of %s left the keyframes %r and points %r, not %r" % (what, keys(), state(), before))
-    redo(CE)
-    check(state() == edited, "the redo of %s left the keyframes %r, not %r" % (what, keys(), [t for t, _ in edited]))
-    NatronGuiTest.sendKey(CE, "Ctrl+Z")
-    wait_idle()
-    check(state() == before, "the second undo of %s left the keyframes %r" % (what, keys()))
-
-
 # the drag by 10 frames: the keyframes at 10 and 20, with their points, go to 20 and 30
 select_10_and_20()
 n = undo_index(CE)
@@ -75,7 +62,7 @@ moved = state()
 check([t for t, _ in moved] == [20.0, 30.0, 40.0], "the drag by 10 left the keyframes %r" % (keys(),))
 check(moved[0][1] == original[0][1] and moved[1][1] == original[1][1],
       "the drag did not move the points with the keyframes")
-check_undo_redo("the drag", moved)
+check_undo_redo(state, original, moved, "the drag", CE, undo_again=True)
 
 
 def scale_10_and_20():
@@ -91,7 +78,7 @@ scale_10_and_20()
 scaled = state()
 check(len(scaled) == 3 and scaled != original and scaled[2] == original[2],
       "the scale left the keyframes %r" % (keys(),))
-check_undo_redo("the scale", scaled)
+check_undo_redo(state, original, scaled, "the scale", CE, undo_again=True)
 
 # the same scale onto an unselected keyframe, at the time where it put the keyframe at 20: the scale replaces it, and
 # the undo gives it back with its points
@@ -106,4 +93,4 @@ scale_10_and_20()
 landed = state()
 check([t for t, _ in landed] == [t for t, _ in scaled] and landed[1][1] == original[1][1],
       "the scale did not put the keyframe at 20 onto the one at %r: keyframes %r" % (landing, keys()))
-check_undo_redo("the scale onto an unselected keyframe", landed, with_key)
+check_undo_redo(state, with_key, landed, "the scale onto an unselected keyframe", CE, undo_again=True)

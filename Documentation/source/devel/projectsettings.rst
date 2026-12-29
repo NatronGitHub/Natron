@@ -24,7 +24,12 @@ The script names of the project settings, by tab of the panel:
 - *Layers*: ``defaultLayers``, a :doc:`string parameter<PythonReference/NatronEngine/StringParamBase>`
   whose value is the table of the layers, encoded as the project saves it: add a layer with
   ``app.addProjectLayer()`` (see :ref:`projectSettings-layers`);
-- *LUT*: ``defaultColorSpace8u``, ``defaultColorSpace16u``, ``defaultColorSpace32f``;
+- *LUT*: ``defaultColorSpace8u``, ``defaultColorSpace16u``, ``defaultColorSpace32f``, ``ocioConfig``
+  (the OpenColorIO configuration of the project, which it saves: a bundled configuration by name, a
+  ``config.ocio`` path, saved as ``[Project]/...`` when the file is in the project's folder, or an ``ocio://``
+  URI, see :ref:`ocio-project-config`) and ``ocioConfigOverride`` (read-only: the ``OCIO`` environment variable
+  when Natron started, which overrides it; saved, as ``ocioConfig``, only when it names a file in the project's
+  folder);
 - *Info*: ``projectName``, ``projectPath``, ``softwareVersion``, ``originalAuthor``, ``lastAuthor``,
   ``creationDate``, ``lastSaveDate``, ``comments``;
 - *Python*: the project callbacks, ``afterProjectLoad``, ``beforeProjectSave``,

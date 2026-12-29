@@ -12,22 +12,22 @@ CopyRectangle node
 Description
 -----------
 
-Copies a rectangle from the input A to the input B in output.
+Outputs B with a rectangle of A pasted into it.
 
-It can be used to limit an effect to a rectangle of the original image by plugging the original image into the input B.
+To keep an effect only inside a rectangle, connect the effect to A and the original image to B.
 
 Inputs
 ------
 
-+-------+-----------------------------------------------+----------+
-| Input | Description                                   | Optional |
-+=======+===============================================+==========+
-| B     | The image from which the rectangle is copied. | No       |
-+-------+-----------------------------------------------+----------+
-| A     | The image from which the rectangle is copied. | No       |
-+-------+-----------------------------------------------+----------+
-| Mask  |                                               | Yes      |
-+-------+-----------------------------------------------+----------+
++-------+---------------------------------------+----------+
+| Input | Description                           | Optional |
++=======+=======================================+==========+
+| B     | The image shown inside the rectangle. | No       |
++-------+---------------------------------------+----------+
+| A     | The image shown inside the rectangle. | No       |
++-------+---------------------------------------+----------+
+| Mask  |                                       | Yes      |
++-------+---------------------------------------+----------+
 
 Controls
 --------

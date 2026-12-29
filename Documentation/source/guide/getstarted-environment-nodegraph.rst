@@ -37,13 +37,16 @@ onto a link: a green hint shows the connection that releasing it makes. With
 *Connection hints without Ctrl* checked in :menuselection:`Edit -->
 Preferences --> Nodegraph`, the connection hints show without :kbd:`Ctrl`.
 
-The links (the arrows that connect the nodes) are drawn with the color and the
-width set in :menuselection:`Edit --> Preferences --> Appearance --> Node
-Graph`: *Link color* and *Link thickness*. The thickness is in pixels at zoom
-1, scaled with the interface on high-DPI screens, as the nodes are. Thicker or
-lighter links are easier to see. Selected links are drawn in white (in black
-if the link color is light), the connection hints in green and the links of a
-rendering node in orange.
+The links (the arrows that connect the nodes) are drawn with the width set in
+:menuselection:`Edit --> Preferences --> Appearance --> Node Graph`: *Link
+thickness*, in pixels at zoom 1, scaled with the interface on high-DPI
+screens, as the nodes are. Their color, *Link color* on the same page, is one
+of the colors of the *Appearance* pages: it is used with the *Custom* theme
+only, and the Dark, Light and System themes draw the links in their own color
+(see :ref:`interface-colors`). Thicker links, or lighter ones with *Custom*,
+are easier to see. Selected links are drawn in white (in black if the link
+color is light), the connection hints in green and the links of a rendering
+node in orange.
 
 
 

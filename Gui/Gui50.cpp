@@ -595,10 +595,10 @@ Gui::keyPressEvent(QKeyEvent* e)
             } else if ( !str.trimmed().isEmpty() && !NodeGraph::isNodeClipBoardText(str) && confirmRunPastedText(this, str) ) {
                 std::string error, output;
                 if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(str.toStdString(), &error, &output) ) {
-                    _imp->_scriptEditor->appendToScriptEditor( QString::fromUtf8( error.c_str() ) );
+                    getApp()->appendPlainTextToScriptEditor(error);
                     ensureScriptEditorVisible();
                 } else if ( !output.empty() ) {
-                    _imp->_scriptEditor->appendToScriptEditor( QString::fromUtf8( output.c_str() ) );
+                    getApp()->appendPlainTextToScriptEditor(output);
                 }
             }
         } else if ( mimedata->hasUrls() ) {
@@ -1075,25 +1075,23 @@ Gui::onUserCommandTriggered()
         std::string err;
         std::string output;
         if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(found->second, &err, &output) ) {
-            getApp()->appendToScriptEditor(err);
+            getApp()->appendPlainTextToScriptEditor(err);
         } else {
-            getApp()->appendToScriptEditor(output);
+            getApp()->appendPlainTextToScriptEditor(output);
         }
     }
 }
 
 void
 Gui::addMenuEntry(const QString & menuGrouping,
-                  const std::string & pythonFunction,
-                  Qt::Key key,
-                  const Qt::KeyboardModifiers & modifiers)
+                  const std::string & pythonFunction)
 {
     QStringList grouping = menuGrouping.split( QLatin1Char('/') );
 
     if ( grouping.isEmpty() ) {
-        getApp()->appendToScriptEditor( tr("Failed to add menu entry for ").toStdString() +
-                                        menuGrouping.toStdString() +
-                                        tr(": incorrect menu grouping").toStdString() );
+        getApp()->appendPlainTextToScriptEditor( tr("Failed to add menu entry for ").toStdString() +
+                                                 menuGrouping.toStdString() +
+                                                 tr(": incorrect menu grouping").toStdString() );
 
         return;
     }
@@ -1103,13 +1101,10 @@ Gui::addMenuEntry(const QString & menuGrouping,
     QAction* action = _imp->findActionRecursive(0, _imp->menubar, grouping);
     ActionWithShortcut* aws = dynamic_cast<ActionWithShortcut*>(action);
     if (aws) {
-        aws->setShortcut( makeKeySequence(modifiers, key) );
-        std::map<ActionWithShortcut*, std::string>::iterator found = _imp->pythonCommands.find(aws);
-        if ( found != _imp->pythonCommands.end() ) {
-            found->second = pythonFunction;
-        } else {
-            _imp->pythonCommands.insert( std::make_pair(aws, script) );
-        }
+        // the action has the shortcut of the keybind that addMenuCommand() registered, or the user's one from the
+        // Shortcut Editor (ActionWithShortcut's constructor)
+        // a grouping registered again (e.g. by two initGui.py scripts) calls the function of the last registration
+        _imp->pythonCommands[aws] = script;
     }
 }
 

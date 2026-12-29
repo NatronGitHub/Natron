@@ -3,6 +3,7 @@
 import array
 import threading
 
+import NatronEngine
 import NatronGuiTest
 from natrontest import *
 
@@ -18,14 +19,47 @@ v.fit()
 check(app.waitForRenders(30), "waitForRenders()")
 check(not NatronGuiTest.isRendering(), "no render after waitForRenders()")
 
-# fit(), setZoom() and setCenter() raise RuntimeError outside the main thread (e.g. in a callback that runs
-# in a render thread), as getPixel() and getImage() do
+# The functions that change the viewer (fit(), setZoom(), setCenter(), the playback functions, the inputs, ...)
+# and the layout (moveTab(), the PyTabWidget functions, ...) raise RuntimeError outside the main thread (e.g. in a
+# callback that runs in a render thread), as getPixel() and getImage() do, and change nothing
 outside = []
+Natron = NatronEngine.Natron
+pane = app.getTabWidget("pane1")
+check(pane is not None, "the pane pane1")
+OUTSIDE_CALLS = (
+    ("fit", v.fit), ("setZoom", lambda: v.setZoom(2.)), ("setCenter", lambda: v.setCenter(0., 0.)),
+    ("getPixel", lambda: v.getPixel(0., 0.)),
+    ("seek", lambda: v.seek(5)), ("startForward", v.startForward), ("startBackward", v.startBackward),
+    ("pause", v.pause), ("redraw", v.redraw), ("renderCurrentFrame", v.renderCurrentFrame),
+    ("setFrameRange", lambda: v.setFrameRange(3, 7)),
+    ("setPlaybackMode", lambda: v.setPlaybackMode(Natron.PlaybackModeEnum.ePlaybackModeOnce)),
+    ("setCompositingOperator",
+     lambda: v.setCompositingOperator(Natron.ViewerCompositingOperatorEnum.eViewerCompositingOperatorWipeOver)),
+    ("setAInput", lambda: v.setAInput(0)), ("setBInput", lambda: v.setBInput(0)),
+    ("setChannels", lambda: v.setChannels(Natron.DisplayChannelsEnum.eDisplayChannelsR)),
+    ("setProxyModeEnabled", lambda: v.setProxyModeEnabled(True)), ("setProxyIndex", lambda: v.setProxyIndex(1)),
+    ("setCurrentView", lambda: v.setCurrentView(0)),
+    ("getImage", v.getImage), ("setGain", lambda: v.setGain(2.)),
+    # the layout functions too
+    ("moveTab", lambda: app.moveTab("Viewer1", pane)), ("splitVertically", pane.splitVertically),
+    ("setCurrentIndex", lambda: pane.setCurrentIndex(0)),
+)
+
+
+def viewer_state():
+    """What the calls outside the main thread could change."""
+    centre = v.getCenter()
+    return (v.getCurrentFrame(), v.getFrameRange(), v.getPlaybackMode(), v.getCompositingOperator(),
+            v.getChannels(), v.isProxyModeEnabled(), v.getProxyIndex(), v.getAInput(), v.getBInput(),
+            round(v.getZoom(), 9), round(centre.x, 6), round(centre.y, 6), v.getGain(), pane.count(),
+            pane.getCurrentIndex())
+
+
+before = viewer_state()
 
 
 def call_outside_main_thread():
-    for name, call in (("fit", v.fit), ("setZoom", lambda: v.setZoom(2.)), ("setCenter", lambda: v.setCenter(0., 0.)),
-                       ("getPixel", lambda: v.getPixel(0., 0.))):
+    for name, call in OUTSIDE_CALLS:
         try:
             call()
             outside.append((name, None))
@@ -39,8 +73,11 @@ thread = threading.Thread(target=call_outside_main_thread)
 thread.start()
 thread.join(30)
 check(not thread.is_alive(), "the viewer calls outside the main thread did not return")
-check(all(error == "RuntimeError" for _, error in outside) and len(outside) == 4,
+check(all(error == "RuntimeError" for _, error in outside) and len(outside) == len(OUTSIDE_CALLS),
       "outside the main thread: %r, expected RuntimeError for each" % outside)
+wait_idle()  # a playback or a render started by mistake would show here
+after = viewer_state()
+check(after == before, "the calls outside the main thread changed the viewer: %r, then %r" % (before, after))
 
 # zoom and centre
 z = v.getZoom()

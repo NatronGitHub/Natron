@@ -190,6 +190,29 @@ For convenience the following variables have been declared to Python when execut
 The expressions of the parameters of the project settings have the same variables, except **thisNode**:
 **thisParam** is the project parameter, and **thisGroup** and **thisApp** are the application instance.
 
+.. _rotoItemExpressions:
+
+The parameters of the shapes and paint strokes of a Roto or RotoPaint node (:ref:`BezierCurve<BezierCurve>` and
+:ref:`StrokeItem<StrokeItem>`, reached with ``getParam()``) have their own expressions, evaluated in the context of
+the node: **thisNode** is the Roto or RotoPaint node, **thisItem** is the shape or the stroke, and **thisParam** is
+its parameter, so that ``curve(frame)`` reads the shape's own animation. The Time Offset of a paint stroke and its
+mode take no expression. An expression set on a parameter of the node
+while shapes are selected in its settings panel goes to the parameter of each selected shape, which keeps it when it
+is deselected; each shape keeps its own value and animation under it, which ``curve(frame)`` reads. The node's
+parameter then shows the expression of the selected shape, and its value, but doesn't evaluate it itself, nor saves
+it: the shapes do. Such an expression is checked, and its result shown in the expression editor, with the first
+selected shape (``thisItem``). With no shape selected, a script written for Natron 2.5 gives it to the last shape or
+stroke that the script made, or, after it made a layer, to the next one (see
+:meth:`createBezier<NatronEngine.Roto.createBezier>`), as in Natron 2.5, which selected them; otherwise it goes
+nowhere: ``setExpression()`` refuses it and returns ``False``, as it does for an invalid expression, and the
+expression editor shows why. As on any parameter, a
+refused expression also removes the previous one, here from the selected shapes. A parameter of a shape with an
+expression, read without a frame, with ``get()``, is read at the current frame of the timeline, also during a render,
+which reads the values of the shapes at the frame that it renders; without an expression it is read at frame 0, as
+in Natron 2.5 (an animated Life Time Frame, for example, only changes the render with an expression)::
+
+    app1.Roto1.roto.Layer1.Bezier1.getOpacityParam().setExpression("curve(frame) * Transform1.scale.get()[0]", False)
+
 To reference the value of another parameter use the :func:`get()<NatronEngine.DoubleParam.get>` function which retrieves the value
 of the parameter at the frame of the render during a render, and at the current frame of the timeline
 otherwise. If the parameter is multi-dimensional, you need to use
@@ -339,7 +362,8 @@ The :ref:`ExprUtils<ExprUtils>` class has the noise functions of SeExpr: Perlin 
 (``noise``, ``snoise``, ``vnoise``...), fractal sums of noise (``fbm``, ``turbulence``...),
 cell noise, and functions to shape a value (``smoothstep``, ``remap``...). Call them as
 ``NatronEngine.ExprUtils.<function>`` in an expression. Their result only depends on their arguments, so a
-frame always gets the same value, in every render and after the project is reopened.
+frame always gets the same value, in every render and after the project is reopened. Unlike SeExpr's,
+``noise`` is signed, as ``snoise`` is: SeExpr's ``noise(p)`` is ``0.5 * NatronEngine.ExprUtils.noise(p) + 0.5``.
 
 For example, a camera shake: this expression on the first dimension of the *Translate*
 parameter of a Transform node moves the image horizontally by up to about 20 pixels, smoothly from frame

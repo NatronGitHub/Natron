@@ -8,8 +8,5 @@ The following sections contain documentation about every node in the G'MIC / Tes
 .. toctree::
     :maxdepth: 1
 
-    plugins/eu.gmic.GiniartBuzinga.rst
     plugins/eu.gmic.GiniartPainting1.rst
-    plugins/eu.gmic.GiniartPainting2.rst
-    plugins/eu.gmic.GiniartSZ.rst
 

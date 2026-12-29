@@ -1,0 +1,23 @@
+--- Portfile.orig	2026-12-26 13:52:14
++++ Portfile	2026-12-26 13:52:22
+@@ -4,7 +4,7 @@
+ 
+ name                giflib6
+ version             6.1.3
+-revision            2
++revision            3
+ 
+ set major           [lindex [split ${version} .] 0]
+ categories          graphics
+@@ -26,6 +26,11 @@
+ 
+ patchfiles          patch-Makefile.diff
+ 
++# Natron: give libgif.dylib the install name ${prefix}/libexec/giflib6/lib/libgif.7.dylib, as giflib5's
++# patch does; without it the id is the bare "libgif.dylib", which dyld can't find, so every binary
++# linked with it (webp's gif2webp, libOpenImageIO) fails to load and port rev-upgrade flags it as broken
++patchfiles-append   patch-Makefile-install-name.diff
++
+ post-patch {
+     reinplace "s|%PREFIX%|${prefix}|" ${worksrcpath}/Makefile
+ }

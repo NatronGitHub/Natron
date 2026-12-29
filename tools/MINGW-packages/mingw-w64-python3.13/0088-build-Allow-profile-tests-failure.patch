@@ -1,0 +1,31 @@
+From e26cc20d2fa7ed52ed0cf6acdbd8a5d78f690bec Mon Sep 17 00:00:00 2001
+From: Alexey Pavlov <alexpux@gmail.com>
+Date: Wed, 3 Sep 2025 08:16:32 +0300
+Subject: [PATCH 088/N] build: Allow profile tests failure
+
+---
+ Makefile.pre.in | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/Makefile.pre.in b/Makefile.pre.in
+index 616f7b8..477bd90 100644
+--- a/Makefile.pre.in
++++ b/Makefile.pre.in
+@@ -774,7 +774,7 @@ profile-run-stamp:
+ 	$(MAKE) profile-gen-stamp
+ 	# Next, run the profile task to generate the profile information.
+ 	@ # FIXME: can't run for a cross build
+-	$(LLVM_PROF_FILE) $(RUNSHARED) ./$(BUILDPYTHON) $(PROFILE_TASK)
++	$(LLVM_PROF_FILE) $(RUNSHARED) ./$(BUILDPYTHON) $(PROFILE_TASK) || true
+ 	$(LLVM_PROF_MERGER)
+ 	# Remove profile generation binary since we are done with it.
+ 	$(MAKE) clean-retain-profile
+@@ -823,7 +823,7 @@ profile-bolt-stamp: $(BUILDPYTHON)
+ 	  mv "$${bin}.bolt_inst" "$${bin}"; \
+ 	done
+ 	# Run instrumented binaries to collect data.
+-	$(RUNSHARED) ./$(BUILDPYTHON) $(PROFILE_TASK)
++	$(RUNSHARED) ./$(BUILDPYTHON) $(PROFILE_TASK) || true
+ 	# Merge all the data files together.
+ 	for bin in $(BOLT_BINARIES); do \
+ 	  @MERGE_FDATA@ $${bin}.*.fdata > "$${bin}.fdata"; \

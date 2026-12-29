@@ -9,7 +9,7 @@ openfx-misc's Transform and CornerPin, which the Tracker creates inside it; need
 Tests/CMakeLists.txt).
 """
 
-import __main__  # app1, whose attributes Natron declares (natron.getInstance(0) is another App object)
+import __main__  # app1, whose attributes Natron declares
 import os
 import tempfile
 

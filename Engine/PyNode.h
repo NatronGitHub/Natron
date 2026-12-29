@@ -38,6 +38,7 @@
 
 #include "Engine/ImagePlaneDesc.h"
 #include "Engine/Knob.h" // KnobI
+#include "Engine/NodeUpgrade.h"
 #include "Engine/PyNodeGroup.h" // Group
 #include "Engine/RectD.h"
 #include "Engine/EngineFwd.h"
@@ -219,6 +220,46 @@ public:
     }
 };
 
+class Effect;
+
+/**
+ * @brief What Effect.upgradeToLatestVersion() and App.upgradeAllNodes() did to a node (NodeUpgradeResult).
+ **/
+class NodeUpgradeReport
+{
+    NodeUpgradeResult _result;
+
+public:
+
+    NodeUpgradeReport() = default;
+    explicit NodeUpgradeReport(const NodeUpgradeResult& result);
+
+    /// the fully qualified script name of the node, which the new node has too
+    QString getNodeName() const;
+    /// the plug-in ID (of the decoder or encoder of a Read or Write node)
+    QString getPluginID() const;
+    /// the major version of the node before the upgrade
+    int getOldVersion() const;
+    /// the latest installed major version
+    int getNewVersion() const;
+    bool isUpgraded() const;
+    /// why the node was not upgraded; empty if it was, or if it had the latest version
+    QString getReason() const;
+    /// the parameters of the old version that the new one lacks or declares otherwise, with why
+    std::list<QString> getParamsNotCarriedOver() const;
+    /// the parameters of the new version that the old one lacks, at their defaults
+    std::list<QString> getNewParams() const;
+    /// the parameters at their defaults whose defaults changed between the two versions, with both defaults
+    std::list<QString> getDefaultsChanged() const;
+    /// the links and expressions, of other nodes or of the node itself, that the upgrade could not restore
+    std::list<QString> getLinksNotRestored() const;
+    std::list<QString> getInputsNotReconnected() const;
+    /// the node now (the new node if it was upgraded), None if it was deleted since; the caller owns it
+    Effect* getNode() const;
+    /// the report as NatronRenderer --upgrade-nodes prints it
+    QString getDescription() const;
+};
+
 class Effect
     : public Group, public UserParamHolder
 {
@@ -377,6 +418,21 @@ public:
     QString getPluginID() const;
 
     /**
+     * @brief The major version of the plug-in of the node: the one it was created with, which a project keeps (see
+     * PyCoreApplication.getPluginMajorVersions() for the installed ones).
+     **/
+    int getPluginMajorVersion() const;
+
+    /**
+     * @brief Replaces the node with a node of the latest installed major version of its plug-in, which gets its name,
+     * label, position, colour, connections, the parameters that both versions have and its user parameters (see
+     * Engine/NodeUpgrade.h). This Effect then refers to a deleted node: NodeUpgradeReport.getNode() is the new one.
+     * Nothing changes if the node has the latest version, or can't be upgraded (the report says why). Main thread
+     * only; it can't be undone.
+     **/
+    NodeUpgradeReport upgradeToLatestVersion();
+
+    /**
      * @brief Returns the label of the input at the given index
      **/
     QString getInputLabel(int inputNumber);
@@ -499,10 +555,17 @@ public:
                              int version,
                              const QString& pythonModule);
 
+    // The keys of the node's images in the disk and viewer caches, as a project saved them, with the digest of the
+    // values that they are the images of (Node::setCacheKeys()): Python projects call it once the project's nodes are
+    // made, so that reopening the project reuses its cached images, as with a .ntp project (#2004)
+    void setCacheKeys(const QString& cacheID,
+                      unsigned long long knobsAge,
+                      unsigned long long valuesDigest);
+
 private:
 
-    // before the inputs change: records them for an undo group (App.beginUndoGroup())
-    void recordInputsForUndoGroup();
+    // before the input inputNumber changes: records the inputs for an undo group (App.beginUndoGroup())
+    void recordInputsForUndoGroup(int inputNumber);
 };
 
 /**

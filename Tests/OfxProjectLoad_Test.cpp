@@ -316,6 +316,12 @@ TEST(OfxProjectLoad, ValueChangedAfterLoadRefreshesMetadataAndHash)
     EXPECT_NE( std::string::npos, line.find(exprFollowerName) ) << line;
     EXPECT_EQ( std::string::npos, line.find(downstreamName) ) << line;
     EXPECT_NE( std::string::npos, line.find("(the project is marked modified)") ) << line;
+    // a change of the project's settings keeps it modified: all invalid QDateTimes are equal, and the change made the
+    // project count as saved (ProjectPrivate::markModified(), #2316)
+    KnobBoolPtr lockRange = std::dynamic_pointer_cast<KnobBool>( project->getKnobByName("lockRange") );
+    ASSERT_TRUE( bool(lockRange) );
+    lockRange->setValue( !lockRange->getValue() );
+    EXPECT_FALSE( project->isSaveUpToDate() );
     deriving = project->getNodeByName(derivingName);
     downstream = project->getNodeByName(downstreamName);
     follower = project->getNodeByName(followerName);

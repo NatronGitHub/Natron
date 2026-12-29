@@ -9,6 +9,7 @@ Run from anywhere:
     python3 -m unittest discover -s tools -p 'test_check_overlays.py'
 """
 
+import contextlib
 import http.client
 import io
 import os
@@ -174,10 +175,13 @@ pkgrel=4.1
             ('set qt_version      5.15.19\nversion             ${qt_version}\n', ('5.15.19', 0)),
             ('github.setup        ImageMagick ImageMagick 7.1.2-37\nrevision 0\n',
              ('7.1.2-37', 0)),
-            # the version is set in a branch: the first one, with its own revision
+            # the version is set in a branch: the newest one, with its own revision
             ('if {${os.major} >= 20} {\n    github.setup  A OpenImageIO 3.1.17.0 v\n'
              '    revision 3\n} else {\n    github.setup  A OpenImageIO 2.1.20.0 v\n'
              '    revision 21\n}\n', ('3.1.17.0', 3)),
+            # a fallback to an older version first (librsvg): the newest one
+            ('if {${fallback}} {\n    version 2.40.21\n    revision 1\n} else {\n'
+             '    version 2.58.5\n    revision 2\n}\n', ('2.58.5', 2)),
             ('PortSystem 1.0\n', None),
         ]
         for text, expected in cases:
@@ -233,7 +237,21 @@ class CheckMacPortsTest(unittest.TestCase):
             'cat/pinrev/PINNED': 'ahead\nwhy\n',
             'cat/pinok/Portfile': _portfile('3.0'), 'cat/pinok/Portfile.orig': _portfile('2.0'),
             'cat/pinok/PINNED': 'ahead\nwhy\n',
+            'cat/badpin/Portfile': _portfile('2.0'), 'cat/badpin/Portfile.orig': _portfile('2.0'),
+            'cat/badpin/PINNED': 'later\nwhy\n',
+            'cat/patched/Portfile': p10r1, 'cat/patched/Portfile.orig': p10,
+            'cat/patched/Portfile.patch': 'a patch\n',
             'cat/appeared/Portfile': p10, 'cat/alone/Portfile': p10,
+            'cat/noversion/Portfile': p10, 'cat/noversion/Portfile.orig': p10,
+            'cat/oldtree/Portfile': _portfile('2.0'),
+            'cat/oldtree/Portfile.orig': _portfile('2.0'),
+            # aqua/qt5: the revisions are in its subports, so an old tree looks like a change
+            'cat/subrev/Portfile': p10 + 'subport x-a {\n    revision 2\n}\n',
+            'cat/subrev/Portfile.orig': p10 + 'subport x-a {\n    revision 2\n}\n',
+            'cat/subrev/Portfile.patch': 'a patch\n',
+            # an old tree, and ours past its cap: both are reported
+            'cat/oldcap/Portfile': _portfile('2024.1.0'),
+            'cat/oldcap/Portfile.orig': _portfile('2024.1.0'),
             'graphics/opencolorio/Portfile': _portfile('2.6.0'),
             'graphics/opencolorio/Portfile.orig': _portfile('2.7.0'),
             'graphics/opencolorio/PINNED': 'ahead\nCY2027\n',
@@ -245,18 +263,40 @@ class CheckMacPortsTest(unittest.TestCase):
             'cat/files/Portfile': p10, 'cat/files/files/patch-a.diff': 'a\n',
             'cat/caughtup/Portfile': _portfile('2.0'),
             'cat/pinrev/Portfile': _portfile('2.0', 1), 'cat/pinok/Portfile': _portfile('2.0'),
+            'cat/badpin/Portfile': _portfile('2.0'), 'cat/patched/Portfile': p10r1,
             'other/appeared/Portfile': p10,
+            'cat/oldtree/Portfile': p10r1,
+            'cat/subrev/Portfile': p10 + 'subport x-a {\n    revision 1\n}\n',
+            'cat/oldcap/Portfile': p10,
+            'cat/noversion/Portfile': 'PortSystem 1.0\nname x\nperl5.setup x\n',
             'graphics/opencolorio/Portfile': _portfile('2.7.0'), 'devel/onetbb/Portfile': p10,
         })
         git = ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-C', str(upstream)]
         for args in (['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'upstream']):
             subprocess.run(git + args, check=True, capture_output=True)
         # No overlay port is past its cap now; keep the oneTBB one to test that action.
-        tbb_cap = {'oneTBB': ('2023', ('MacPorts devel/onetbb',))}
+        tbb_cap = {'oneTBB': ('2023', ('MacPorts devel/onetbb', 'MacPorts cat/oldcap'))}
+        cls.upstream = upstream
         with mock.patch.object(check_overlays, 'MACPORTS_DIR', overlay), \
                 mock.patch.dict(check_overlays.VFX_CAPS, tbb_cap):
             cls.findings = {f.name.split(' ', 1)[1]: f
                             for f in check_overlays.check_macports(upstream)}
+            # the ports tree of `port selfupdate`, which is no git repository (check.sh), and
+            # only some ports (check.sh's installed ones)
+            plain = pathlib.Path(cls.tmp.name) / 'plain'
+            subprocess.run(['cp', '-R', str(upstream), str(plain)], check=True)
+            subprocess.run(['rm', '-rf', str(plain / '.git')], check=True)
+            cls.plain = plain
+            cls.tree = {f.name.split(' ', 1)[1]: f for f in check_overlays.check_macports(
+                plain, ['cat/stale', 'cat/appeared', 'cat/caughtup', 'cat/oldtree'])}
+            # check.sh's output (run_tree), on the old tree and on the same ports without the
+            # one that shows the tree is old
+            cls.run_tree_output = {}
+            for name, ports in (('old', ['cat/subrev', 'cat/oldtree']), ('fresh', ['cat/subrev'])):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    status = check_overlays.run_tree(plain, ports)
+                cls.run_tree_output[name] = (status, out.getvalue().splitlines())
 
     @classmethod
     def tearDownClass(cls):
@@ -264,7 +304,7 @@ class CheckMacPortsTest(unittest.TestCase):
 
     def test_ports(self):
         self.assertNotIn('x', self.findings)  # skills/ is not a category
-        self.assertEqual(len(self.findings), 10)
+        self.assertEqual(len(self.findings), 16)
 
     def test_stale(self):
         self.assertTrue(self.findings['cat/stale'].action)
@@ -275,11 +315,105 @@ class CheckMacPortsTest(unittest.TestCase):
         self.assertIn('`files/patch-a.diff` missing', self.findings['cat/files'].status)
 
     def test_pinned(self):
-        self.assertIn('unpin', self.findings['cat/caughtup'].actions[0])
+        self.assertEqual(self.findings['cat/caughtup'].actions, [
+            "upstream caught up: unpin (upstream 2.0_0, ours 2.0_0): delete cat/caughtup/PINNED, "
+            "take upstream's Portfile, keep Natron's changes in Portfile.patch, drop the patches "
+            'that upstream integrated'])
+        self.assertEqual(self.findings['cat/caughtup'].notes, [])  # no "pinned ahead" note
         self.assertTrue(self.findings['cat/pinrev'].action)  # an upstream revision bump
         self.assertIn('refresh Portfile.orig', self.findings['cat/pinrev'].status)
         self.assertFalse(self.findings['cat/pinok'].action)
         self.assertEqual(self.findings['cat/pinok'].status, 'pinned ahead')
+
+    def test_older_upstream(self):
+        # Portfile.orig is newer than upstream's Portfile: no commands, which would go back
+        self.assertEqual(self.tree['cat/oldtree'].actions, [
+            'the ports tree is older than Portfile.orig (upstream 1.0_1, Portfile.orig 2.0_0): '
+            "run 'sudo port selfupdate'"])
+        self.assertEqual(self.tree['cat/oldtree'].commands, [])
+        # in a clone of upstream (the weekly check), upstream itself went back
+        self.assertEqual(self.findings['cat/oldtree'].actions, [
+            "upstream went back from Portfile.orig's version (upstream 1.0_1, Portfile.orig "
+            "2.0_0): compare by hand"])
+        self.assertEqual(self.findings['cat/oldtree'].commands, [])
+
+    def test_older_tree_no_commands(self):
+        # One port shows that the tree is old: one warning first, and no commands for any port,
+        # not even for one whose difference doesn't show its age (the revision of a subport).
+        status, lines = self.run_tree_output['old']
+        self.assertEqual(status, 1)
+        self.assertEqual(lines[0], 'warning: the ports tree is older than the overlay '
+                         "(1 Portfile.orig is newer): run 'sudo port selfupdate' and check "
+                         'again; no commands printed')
+        self.assertTrue(lines[0].startswith(check_overlays.TREE_OLDER_WARNING))
+        self.assertIn('cat/subrev: stale, reintegrate: Portfile: `revision 2` → `revision 1`',
+                      lines)
+        self.assertEqual([line for line in lines if line.startswith('$')], [])
+        # without that port, the commands are printed
+        status, lines = self.run_tree_output['fresh']
+        self.assertEqual(status, 1)
+        self.assertFalse(lines[0].startswith('warning:'))
+        self.assertEqual(len([line for line in lines if line.startswith('$ cp ')]), 1)
+
+    def test_older_upstream_keeps_checks(self):
+        # the older upstream doesn't hide the other checks of the port
+        self.assertEqual(self.findings['cat/oldcap'].actions, [
+            "upstream went back from Portfile.orig's version (upstream 1.0_0, Portfile.orig "
+            "2024.1.0_0): compare by hand",
+            'ours is past the oneTBB cap (2023.x, CY2027)'])
+        self.assertEqual(self.findings['cat/oldcap'].commands, [])
+
+    def test_unreadable_version(self):
+        # upstream's Portfile exists but has no version line that can be read: not "removed"
+        finding = self.findings['cat/noversion']
+        self.assertEqual(finding.upstream, '?')
+        self.assertTrue(finding.action)
+        self.assertNotIn('upstream removed or moved', finding.status)
+        self.assertIn('stale, reintegrate', finding.status)
+
+    def test_bad_pin(self):
+        self.assertIn("PINNED: the first line must be 'ahead' or 'older', not `later`",
+                      self.findings['cat/badpin'].actions)
+
+    def test_commands(self):
+        up = self.upstream
+        self.assertEqual(self.findings['cat/stale'].commands, [
+            f'cp {up}/cat/stale/Portfile cat/stale/Portfile.orig   '
+            '# no Portfile.patch: merge the upstream changes into cat/stale/Portfile by hand'])
+        self.assertEqual(self.findings['cat/patched'].commands, [
+            f'cp {up}/cat/patched/Portfile cat/patched/Portfile.orig; '
+            f'cp {up}/cat/patched/Portfile cat/patched/Portfile; '
+            '(cd cat/patched && patch < Portfile.patch)'])
+        self.assertEqual(self.findings['cat/pinrev'].commands, [
+            f'cp {up}/cat/pinrev/Portfile cat/pinrev/Portfile.orig; '
+            '(cd cat/pinrev && diff -u Portfile.orig Portfile > Portfile.patch)'])
+        self.assertEqual(self.findings['cat/files'].commands, [
+            f'mkdir -p cat/files/files; cp {up}/cat/files/files/patch-a.diff '
+            'cat/files/files/patch-a.diff'])
+        self.assertEqual(self.findings['cat/appeared'].commands, [
+            f'diff -u {up}/other/appeared/Portfile cat/appeared/Portfile'])
+        self.assertEqual(self.findings['cat/fine'].commands, [])
+
+    def test_tree(self):
+        # the same rules on a tree that git doesn't list, for the given ports only
+        self.assertEqual(sorted(self.tree),
+                         ['cat/appeared', 'cat/caughtup', 'cat/oldtree', 'cat/stale'])
+        for port, finding in self.tree.items():
+            if port != 'cat/oldtree':
+                self.assertEqual(finding.actions, self.findings[port].actions, port)
+        self.assertEqual(self.tree['cat/appeared'].upstream, '`other/appeared`')
+
+    def test_lines(self):
+        text = check_overlays.check_sh_lines([self.findings[p] for p in (
+            'cat/pinok', 'cat/caughtup', 'cat/files', 'cat/fine')])
+        self.assertEqual(text.splitlines(), [
+            'note: cat/pinok is pinned ahead of upstream (ours 3.0_0, upstream 2.0_0): why',
+            'cat/caughtup: upstream caught up: unpin (upstream 2.0_0, ours 2.0_0): delete '
+            "cat/caughtup/PINNED, take upstream's Portfile, keep Natron's changes in "
+            'Portfile.patch, drop the patches that upstream integrated',
+            'cat/files: stale, reintegrate: files/: `files/patch-a.diff` missing',
+            f'$ mkdir -p cat/files/files; cp {self.upstream}/cat/files/files/patch-a.diff '
+            'cat/files/files/patch-a.diff'])
 
     def test_natron_only(self):
         self.assertTrue(self.findings['cat/appeared'].action)

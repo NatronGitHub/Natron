@@ -101,10 +101,10 @@
     </container-type>
     
     <!-- App.render() and GuiApp.renderBlocking() (Gui/typesystem_natronGui.xml): converts their list of tasks
-         (effect, firstFrame, lastFrame[, frameStep]) to the four lists of the C++ function, and calls it -->
+         (effect, firstFrame, lastFrame[, frameStep[, renderScale]]) to the five lists of the C++ function, and calls it -->
     <template name="renderTasksFromPyList">
         if (!PyList_Check(%PYARG_1)) {
-            PyErr_SetString(PyExc_TypeError, "tasks must be a list of (effect, firstFrame, lastFrame[, frameStep]) sequences.");
+            PyErr_SetString(PyExc_TypeError, "tasks must be a list of (effect, firstFrame, lastFrame[, frameStep[, renderScale]]) sequences.");
             return 0;
         }
         std::list&lt;Effect*&gt; effects;
@@ -115,17 +115,19 @@
 
         std::list&lt;int&gt; frameSteps;
 
+        std::list&lt;double&gt; renderScales;
+
         int size = (int)PyList_GET_SIZE(%PYARG_1);
         for (int i = 0; i &lt; size; ++i) {
-            // a task is any sequence (effect, firstFrame, lastFrame[, frameStep])
-            Shiboken::AutoDecRef task( PySequence_Fast(PyList_GET_ITEM(%PYARG_1, i), "a task must be a sequence (effect, firstFrame, lastFrame[, frameStep]).") );
+            // a task is any sequence (effect, firstFrame, lastFrame[, frameStep[, renderScale]])
+            Shiboken::AutoDecRef task( PySequence_Fast(PyList_GET_ITEM(%PYARG_1, i), "a task must be a sequence (effect, firstFrame, lastFrame[, frameStep[, renderScale]]).") );
             if ( task.isNull() ) {
                 return 0;
             }
 
             const Py_ssize_t taskSize = PySequence_Fast_GET_SIZE( task.object() );
-            if (taskSize != 4 &amp;&amp; taskSize != 3) {
-                PyErr_SetString(PyExc_TypeError, "a task must have 3 or 4 items.");
+            if (taskSize &lt; 3 || taskSize &gt; 5) {
+                PyErr_SetString(PyExc_TypeError, "a task must have 3, 4 or 5 items.");
                 return 0;
             }
             PyObject* pyWriteNode = PySequence_Fast_GET_ITEM(task.object(), 0);
@@ -136,7 +138,7 @@
             for (Py_ssize_t j = 1; j &lt; taskSize; ++j) {
                 // PyNumber_Check(), as Shiboken's int conversion (which then raises for a value it can't convert, e.g. a complex)
                 if ( !PyNumber_Check( PySequence_Fast_GET_ITEM(task.object(), j) ) ) {
-                    PyErr_SetString(PyExc_TypeError, "the frames of a task must be numbers.");
+                    PyErr_SetString(PyExc_TypeError, "the frames and the render scale of a task must be numbers.");
                     return 0;
                 }
             }
@@ -144,10 +146,15 @@
             int firstFrame = %CONVERTTOCPP[int](PySequence_Fast_GET_ITEM(task.object(), 1));
             int lastFrame = %CONVERTTOCPP[int](PySequence_Fast_GET_ITEM(task.object(), 2));
             int frameStep;
-            if (taskSize == 4) {
+            if (taskSize &gt;= 4) {
                 frameStep = %CONVERTTOCPP[int](PySequence_Fast_GET_ITEM(task.object(), 3));
             } else {
                 frameStep = std::numeric_limits&lt;int&gt;::min();
+            }
+            // 1 (full size) by default; App.render() raises ValueError for a scale that the proxy mode doesn't have
+            double renderScale = 1.;
+            if (taskSize == 5) {
+                renderScale = %CONVERTTOCPP[double](PySequence_Fast_GET_ITEM(task.object(), 4));
             }
             if ( PyErr_Occurred() ) {
                 return 0;
@@ -156,9 +163,10 @@
             firstFrames.push_back(firstFrame);
             lastFrames.push_back(lastFrame);
             frameSteps.push_back(frameStep);
+            renderScales.push_back(renderScale);
         }
 
-        %CPPSELF.%FUNCTION_NAME(effects,firstFrames,lastFrames, frameSteps);
+        %CPPSELF.%FUNCTION_NAME(effects,firstFrames,lastFrames, frameSteps, renderScales);
     </template>
 
     <!-- A function that returns an object whose ownership Python takes: the result is converted after the check of the
@@ -174,6 +182,28 @@
             Shiboken::Object::getOwnership(%PYARG_0);
         }
         return %PYARG_0;
+    </template>
+
+    <!-- The App (or GuiApp) of a project, $APP, of type $TYPE*, not yet converted: replaced by the object that Natron
+         bound as app<N> in __main__ (AppInstance::declareCurrentAppVariable_Python(); "app" is the same object in
+         background mode), whose conversion gives that Python object, rather than a new one. The variables of the nodes
+         of the project, which its expressions read, are attributes of that object, and a script that rebinds "app"
+         to natron.getInstance(0) would otherwise replace it by an object that has none. $APP stays a new object when
+         app<N> is not an object of that project (a script rebound it). -->
+    <template name="boundAppObject">
+        if ($APP) {
+            const AppInstancePtr instance = $APP->getInternalApp();
+            const std::string boundName = "app" + std::to_string($APP->getAppID() + 1);
+            PyObject* mainModule = NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::getMainModule();
+            PyObject* bound = mainModule ? PyDict_GetItemString(PyModule_GetDict(mainModule), boundName.c_str()) : nullptr; // borrowed
+            if ( bound &amp;&amp; %CHECKTYPE[$TYPE*](bound) ) {
+                $TYPE* boundApp = %CONVERTTOCPP[$TYPE*](bound);
+                if ( boundApp &amp;&amp; (boundApp->getInternalApp() == instance) ) {
+                    delete $APP; // no Python object has it yet
+                    $APP = boundApp;
+                }
+            }
+        }
     </template>
 
     <!-- A function that returns an enum: the result is converted after the check of the Python error, which a deleted
@@ -793,6 +823,14 @@
 
     <value-type name="ImageLayer" copyable="true" hash-function="ImageLayer::getHash">
     </value-type>
+
+    <value-type name="NodeUpgradeReport" copyable="true">
+        <modify-function signature="getNode()const">
+            <modify-argument index="return">
+                <define-ownership class="target" owner="target"/>
+            </modify-argument>
+        </modify-function>
+    </value-type>
     
     <object-type name="Group" copyable="false">
         <inject-documentation format="target">
@@ -939,9 +977,9 @@
                 <insert-template name="ownedResultOrRaise"/>
             </inject-code>
         </modify-function>
-        <modify-function signature="renderInternal(bool,std::list&lt;Effect*&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;)" remove="all"/>
-        <modify-function signature="renderInternal(bool,Effect*,int,int,int)" remove="all"/>
-        <modify-function signature="render(std::list&lt;Effect*&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;)">
+        <modify-function signature="renderInternal(bool,std::list&lt;Effect*&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;,std::list&lt;double&gt;)" remove="all"/>
+        <!-- bound as render(tasks) (renderTasksFromPyList) -->
+        <modify-function signature="render(std::list&lt;Effect*&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;,std::list&lt;double&gt;)">
             <modify-argument index="1">
                 <replace-type modified-type="PyList"/>
             </modify-argument>
@@ -952,6 +990,9 @@
                 <remove-argument/>
             </modify-argument>
             <modify-argument index="4">
+                <remove-argument/>
+            </modify-argument>
+            <modify-argument index="5">
                 <remove-argument/>
             </modify-argument>
             <inject-code class="target" position="beginning">
@@ -967,6 +1008,7 @@
                 if (PyErr_Occurred()) { // RuntimeError: not on the main thread
                     return 0;
                 }
+                <insert-template name="boundAppObject"><replace from="$APP" to="%0"/><replace from="$TYPE" to="App"/></insert-template>
                 %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
             </inject-code>
         </modify-function>
@@ -979,6 +1021,7 @@
                 if (PyErr_Occurred()) { // RuntimeError: not on the main thread
                     return 0;
                 }
+                <insert-template name="boundAppObject"><replace from="$APP" to="%0"/><replace from="$TYPE" to="App"/></insert-template>
                 %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
             </inject-code>
         </modify-function>
@@ -991,6 +1034,7 @@
                 if (PyErr_Occurred()) { // RuntimeError: not on the main thread
                     return 0;
                 }
+                <insert-template name="boundAppObject"><replace from="$APP" to="%0"/><replace from="$TYPE" to="App"/></insert-template>
                 %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
             </inject-code>
         </modify-function>
@@ -1226,6 +1270,7 @@
                 if (Effect* effect = dynamic_cast&lt;Effect*&gt;(group)) {
                     %PYARG_0 = %CONVERTTOPYTHON[Effect*](effect);
                 } else if (App* app = dynamic_cast&lt;App*&gt;(group)) {
+                    <insert-template name="boundAppObject"><replace from="$APP" to="app"/><replace from="$TYPE" to="App"/></insert-template>
                     %PYARG_0 = %CONVERTTOPYTHON[App*](app);
                 } else {
                     assert(!group); // getContainerGroup() returns an Effect, an App or NULL
@@ -2452,6 +2497,30 @@
                 return ret;
             </inject-code>
         </modify-function>
+        <modify-function signature="selectItem(ItemBase*)">
+            <inject-code class="target" position="beginning">
+                %CPPSELF.%FUNCTION_NAME(%1);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted or not on the main thread, ValueError: not an item of the node
+                    return 0;
+                }
+            </inject-code>
+        </modify-function>
+        <modify-function signature="deselectItem(ItemBase*)">
+            <inject-code class="target" position="beginning">
+                %CPPSELF.%FUNCTION_NAME(%1);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted or not on the main thread, ValueError: not an item of the node
+                    return 0;
+                }
+            </inject-code>
+        </modify-function>
+        <modify-function signature="clearSelection()">
+            <inject-code class="target" position="beginning">
+                %CPPSELF.%FUNCTION_NAME();
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted or not on the main thread
+                    return 0;
+                }
+            </inject-code>
+        </modify-function>
         <modify-function signature="createLayer()">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
@@ -2527,11 +2596,21 @@
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%ARGUMENT_NAMES);
+                <insert-template name="boundAppObject"><replace from="$APP" to="%0"/><replace from="$TYPE" to="App"/></insert-template>
+                %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
+            </inject-code>
         </modify-function>
         <modify-function signature="getInstance(int)const">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%ARGUMENT_NAMES);
+                <insert-template name="boundAppObject"><replace from="$APP" to="%0"/><replace from="$TYPE" to="App"/></insert-template>
+                %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
+            </inject-code>
         </modify-function>
         <modify-function signature="getSettings()const">
             <modify-argument index="return">

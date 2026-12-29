@@ -29,7 +29,28 @@ BASE_IMAGE=${BASE_IMAGE:-$NATRON_MACOS_BASE_IMAGE}
 TEST_BASE_IMAGE=${TEST_BASE_IMAGE:-ghcr.io/cirruslabs/macos-sonoma-vanilla@sha256:7ea0d508380b63f13c94ee72cd22ca3dd9ec5cdf4a5ae14b2ae2ce6a6603fba6}
 # 0 if the guest has no tart guest agent (no "tart exec"): the vanilla image
 VM_AGENT=${VM_AGENT:-1}
-SDK_IMAGE=${SDK_IMAGE:-natron-sdk-sonoma}
+# the release branch of this checkout (SDK_BRANCH, else natron_sdk_branch of its git branch and of
+# its Global/Macros.h: RB-2.6 on RB-2.6 and on a branch made from it), natron-build.sh's default
+# branch, and the flavour of the SDK (provision.sh's SDK_FLAVOUR, else natron_sdk_flavour of that
+# branch, as in macos_sdk.sh): qt5 (Qt 5.15, PySide2, Python 3.11) up to RB-2.6, qt6 (Qt 6.12,
+# PySide6, Python 3.13) after it, each in its own image
+# shellcheck source=../jenkins/release-ref.sh
+. "$NATRON_SRC/tools/jenkins/release-ref.sh"
+if [ -n "${SDK_BRANCH:-}" ]; then
+    TREE_BRANCH=$SDK_BRANCH
+elif ! TREE_BRANCH=$(natron_sdk_branch "$(git -C "$NATRON_SRC" symbolic-ref --short -q HEAD || true)" "$NATRON_SRC"); then
+    echo "tart-common.sh: no release branch for $NATRON_SRC (not a release branch, and no version in Global/Macros.h): set SDK_BRANCH" >&2
+    exit 2
+fi
+if [ -z "${SDK_FLAVOUR:-}" ] && ! SDK_FLAVOUR=$(natron_sdk_flavour "$TREE_BRANCH"); then
+    echo "tart-common.sh: SDK_BRANCH is a release branch, RB-X.Y, not $TREE_BRANCH" >&2
+    exit 2
+fi
+case $SDK_FLAVOUR in
+    qt5) SDK_IMAGE=${SDK_IMAGE:-natron-sdk-sonoma} ;;
+    qt6) SDK_IMAGE=${SDK_IMAGE:-natron-sdk-sonoma-qt6} ;;
+    *) echo "tart-common.sh: SDK_FLAVOUR is qt5 or qt6, not $SDK_FLAVOUR" >&2; exit 2 ;;
+esac
 VM_CPU=${VM_CPU:-8}
 VM_MEMORY=${VM_MEMORY:-16384}   # MB
 VM_DISK=${VM_DISK:-250}         # GB (sparse)
@@ -266,7 +287,7 @@ vm_sync() { # vm : copy tools/ of the Natron checkout (tracked files, with local
 
 vm_provision() { # vm [VAR=value...] -- steps...  (env passed to provision.sh; PROXY is always set)
     local vm=$1; shift
-    local envs=("PROXY=$GUEST_PROXY")
+    local envs=("PROXY=$GUEST_PROXY" "SDK_FLAVOUR=$SDK_FLAVOUR")
     while [ $# -gt 0 ] && [ "$1" != "--" ]; do envs+=("$(printf '%q' "$1")"); shift; done
     [ "${1:-}" = "--" ] && shift
     vm_ssh "$vm" "env ${envs[*]} bash Documents/third_party/Natron/tools/tart/provision.sh $*"

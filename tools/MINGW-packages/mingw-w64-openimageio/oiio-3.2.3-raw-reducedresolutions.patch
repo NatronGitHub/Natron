@@ -1,13 +1,15 @@
 OpenImageIO RAW reader: with the "oiio:ReducedResolutions" open hint, LibRaw's half-size processing
 (as with "raw:half_size") is MIP level 1, only for the files that LibRaw halves (with a colour filter
 array: not LinearRaw DNG, Foveon or sRAW); seeking reopens the file at the other level, and reading
-fails if LibRaw returns another size than the spec. Documented in src/doc/builtinplugins.md.
+fails if LibRaw returns another size than the spec. Level 1 is advertised only when it is exactly
+half of level 0 (not for an odd width or height). "raw:FilterPattern" is in the spec whether the
+image is demosaiced or not. Documented in src/doc/builtinplugins.md.
 Author: Frédéric Devernay <devernay@users.noreply.github.com>
 Upstream status: not submitted yet; Natron's drafts for OpenImageIO are https://github.com/NatronGitHub/Natron/issues/2633
 and https://github.com/NatronGitHub/openfx-io/issues/703
 
 diff --git src/raw.imageio/rawinput.cpp src/raw.imageio/rawinput.cpp
-index bb413b8..afa0de6 100644
+index bb413b8..0fd5bc6 100644
 --- src/raw.imageio/rawinput.cpp
 +++ src/raw.imageio/rawinput.cpp
 @@ -65,12 +65,15 @@ public:
@@ -103,12 +105,17 @@ index bb413b8..afa0de6 100644
  #ifdef _WIN32
      // Convert to wide chars, just on Windows.
      int ret = m_processor->open_file(
-@@ -529,16 +581,35 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
+@@ -529,16 +581,44 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
      case 6: original_flip = 6; break;
      default: break;
      }
 +    m_processor->imgdata.params.half_size = 0;
-+    m_processor->adjust_sizes_info_only();
+     m_processor->adjust_sizes_info_only();
+-
+-    // Process image at half size if "raw:half_size" is not 0
+-    m_processor->imgdata.params.half_size
+-        = config.get_int_attribute("raw:half_size", 0);
+-    int div = m_processor->imgdata.params.half_size == 0 ? 1 : 2;
 +    const int full_width  = m_processor->imgdata.sizes.iwidth;
 +    const int full_height = m_processor->imgdata.sizes.iheight;
 +
@@ -119,20 +126,25 @@ index bb413b8..afa0de6 100644
 +    // about some 3- and 4-component images only once they are unpacked:
 +    // do_unpack() and do_process() check the size again.
 +    m_processor->imgdata.params.half_size = 1;
-     m_processor->adjust_sizes_info_only();
-+    const bool shrinks = m_processor->imgdata.sizes.iwidth < full_width
-+                         || m_processor->imgdata.sizes.iheight < full_height;
++    m_processor->adjust_sizes_info_only();
++    const int half_width  = m_processor->imgdata.sizes.iwidth;
++    const int half_height = m_processor->imgdata.sizes.iheight;
++    const bool shrinks = half_width < full_width || half_height < full_height;
 +    if (m_miplevel == 1 && !shrinks) {
 +        errorfmt("LibRaw does not process \"{}\" at half size", m_filename);
 +        return false;
 +    }
-+    if (!shrinks)
++    // The half-size image is MIP level 1 only if it is exactly half of
++    // level 0. It isn't for an odd size: LibRaw drops the last column or
++    // row of a Bayer image (it makes its size even when half_size is set
++    // before open_file()), and the last half-size pixel of an X-Trans image
++    // covers only part of a 2x2 block. (At MIP level 1, the file is opened
++    // with half_size, which makes LibRaw's sizes even, so the test keeps the
++    // two levels.)
++    if (!shrinks || 2 * half_width != full_width
++        || 2 * half_height != full_height)
 +        m_nmiplevels = 1;
- 
--    // Process image at half size if "raw:half_size" is not 0
--    m_processor->imgdata.params.half_size
--        = config.get_int_attribute("raw:half_size", 0);
--    int div = m_processor->imgdata.params.half_size == 0 ? 1 : 2;
++
 +    m_processor->imgdata.params.half_size = half_size;
 +    if (!half_size)
 +        m_processor->adjust_sizes_info_only();
@@ -145,7 +157,64 @@ index bb413b8..afa0de6 100644
                         m_processor->imgdata.idata.colors, TypeDesc::UINT16);
      // Move the exif attribs we already read into the spec we care about
      m_spec.extra_attribs.swap(exifspec.extra_attribs);
-@@ -924,6 +995,16 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
+@@ -745,6 +825,30 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
+         m_spec.attribute("raw:Exposure", exposure);
+     }
+ 
++    // Put the details about the filter pattern into the metadata, whether
++    // the image is demosaiced or not, so that a reader can tell a Bayer or
++    // X-Trans color filter array from the spec
++    {
++        std::string filter;
++        const bool is_xtrans
++            = strncmp(m_processor->imgdata.idata.make, "Fujifilm", 8) == 0
++              && m_processor->imgdata.idata.filters == 9;
++
++        if (is_xtrans) {
++            filter = libraw_xtrans_filter_to_str(
++                m_processor->imgdata.idata.xtrans);
++        } else {
++            filter = libraw_bayer_filter_to_str(
++                m_processor->imgdata.idata.filters,
++                m_processor->imgdata.idata.cdesc);
++        }
++
++        if (filter.empty()) {
++            filter = "unknown";
++        }
++        m_spec.attribute("raw:FilterPattern", filter);
++    }
++
+     // Interpolation quality
+     // note: LibRaw must be compiled with demosaic pack GPL2 to use demosaic
+     // algorithms 5-9. It must be compiled with demosaic pack GPL3 for
+@@ -792,25 +896,6 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
+                 black_level /= size;
+             }
+ 
+-            // Put the details about the filter pattern into the metadata
+-            std::string filter;
+-            const bool is_xtrans
+-                = strncmp(m_processor->imgdata.idata.make, "Fujifilm", 8) == 0
+-                  && m_processor->imgdata.idata.filters == 9;
+-
+-            if (is_xtrans) {
+-                filter = libraw_xtrans_filter_to_str(
+-                    m_processor->imgdata.idata.xtrans);
+-            } else {
+-                filter = libraw_bayer_filter_to_str(
+-                    m_processor->imgdata.idata.filters,
+-                    m_processor->imgdata.idata.cdesc);
+-            }
+-
+-            if (filter.empty()) {
+-                filter = "unknown";
+-            }
+-            m_spec.attribute("raw:FilterPattern", filter);
+             m_spec.attribute("raw:BlackLevel", black_level);
+             m_spec.attribute("raw:BitsPerSample", raw_bps);
+ 
+@@ -924,6 +1009,16 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
                  m_spec.full_y      = crop_top;
                  m_spec.full_width  = crop_width;
                  m_spec.full_height = crop_height;
@@ -162,7 +231,7 @@ index bb413b8..afa0de6 100644
              }
          }
      }
-@@ -1242,6 +1323,13 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
+@@ -1242,6 +1337,13 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
      get_colorinfo();
      get_makernotes();
  
@@ -176,7 +245,7 @@ index bb413b8..afa0de6 100644
      return true;
  }
  
-@@ -1722,13 +1810,31 @@ RawInput::do_process()
+@@ -1722,13 +1824,31 @@ RawInput::do_process()
              return false;
          }
  
@@ -211,10 +280,10 @@ index bb413b8..afa0de6 100644
      }
      return true;
 diff --git src/doc/builtinplugins.md src/doc/builtinplugins.md
-index 50f7d8e..fe4ab0f 100644
+index dfbc56e..ef6beae 100644
 --- src/doc/builtinplugins.md
 +++ src/doc/builtinplugins.md
-@@ -2367,7 +2367,24 @@ options are supported:
+@@ -2407,7 +2407,26 @@ options are supported:
         very close to 1.0.
     * - ``raw:half_size``
       - int
@@ -230,7 +299,9 @@ index 50f7d8e..fe4ab0f 100644
 +       size image, the same as with ``raw:half_size`` (its display window
 +       is the half-size pixels that the full-size one covers). Images that
 +       LibRaw does not process at half size (LinearRaw DNG, Foveon, sRAW and
-+       other 3- or 4-component images) have one level. The spec of MIP
++       other 3- or 4-component images) have one level, as have images whose
++       half-size image is not exactly half of the full-size one (an odd
++       width or height). The spec of MIP
 +       level 0 then has ``oiio:miplevels`` set to 2 and
 +       ``oiio:ReducedResolutions`` set to 1 (the levels are processed, not
 +       stored). Seeking to a level opens the
@@ -240,3 +311,16 @@ index 50f7d8e..fe4ab0f 100644
     * - ``raw:user_mul``
       - float[4] or float4
       - Sets user white balance coefficients. Only applies if ``raw:use_camera_wb``
+@@ -2499,6 +2518,12 @@ options are supported:
+        (Default: 0)
+ ```
+ 
++The spec of a RAW image has ``raw:FilterPattern`` (a string), whether
++it is demosaiced or not: the colors of the 2x2 cells of a Bayer color
++filter array from the top left of the sensor (such as ``RGGB``; the same
++color four times for an image without a color filter array), or for a
++Fujifilm X-Trans one, the 6 rows of its 6x6 cells, separated by spaces.
++
+ (sec-bundledplugins-rla)=
+ 
+ ## RLA

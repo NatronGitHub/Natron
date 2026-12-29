@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <chrono>
 #include <functional>
 #include <vector>
 #include <string>
@@ -615,6 +616,15 @@ public:
     virtual void deleteValueAtTime(Natron::CurveChangeReason curveChangeReason, double time, ViewSpec view, int dimension, bool copyCurveValueAtTimeToInternalValue) = 0;
     virtual void deleteValuesAtTime(Natron::CurveChangeReason curveChangeReason, const std::list<double>& times, ViewSpec view, int dimension, bool copyCurveValueAtTimeToInternalValue) = 0;
 
+    /**
+     * @brief The same as deleteValueAtTime() and removeAnimation(), for an OpenFX plug-in (paramDeleteKey and
+     * paramDeleteAllKeys): the change is reported with eValueChangedReasonPluginEdited, so that the plug-in's
+     * kOfxActionInstanceChanged gets kOfxChangePluginEdited: "the plugin itself has changed the value of the instance in
+     * some action" (ofxCore.h).
+     **/
+    virtual void deleteValueAtTimeFromPlugin(double time, ViewSpec view, int dimension) = 0;
+    void removeAnimationFromPlugin(ViewSpec view, int dimension);
+
 
     /**
      * @brief Moves a keyframe by a given delta and emits the signal keyframeMoved
@@ -882,6 +892,33 @@ public:
      **/
     virtual KnobHolder* getHolder() const = 0;
     virtual void setHolder(KnobHolder* holder) = 0;
+
+    /**
+     * @brief The holder in whose context the expressions of this knob are evaluated (thisNode, the time and view of a
+     * render): its holder, or for a parameter of a Roto shape or paint stroke, which has none, its Roto node's effect
+     * (see KnobHelper::setExpressionItem()). NULL if the knob can't have an expression.
+     **/
+    virtual KnobHolder* getExpressionHolder() const = 0;
+
+    /**
+     * @brief The Roto shape or paint stroke of a parameter that has no holder, NULL for any other knob (see
+     * KnobHelper::setExpressionItem()). To compare or test only: the item may be destroyed on another thread (a
+     * render holds the items that it renders), which getExpressionItemScriptName() allows for.
+     **/
+    virtual RotoDrawableItem* getExpressionItem() const = 0;
+
+    /**
+     * @brief The script-name of getExpressionItem() into *name, read while the item can't go (its destructor clears
+     * the knob's item first, under the same lock); false, and *name unchanged, if there is no item.
+     **/
+    virtual bool getExpressionItemScriptName(std::string* name) const = 0;
+
+    /**
+     * @brief Whether the expressions of this knob are only shown, never compiled nor evaluated, saved or exported: those
+     * of a parameter of a Roto node that the selected shapes follow, which shows the expression of the selected shape
+     * and gives the one set on it to the selected shapes, where each is evaluated (RotoContext::onNodeKnobExpressionChanged()).
+     **/
+    virtual bool areExpressionsShownOnly() const = 0;
 
     /**
      * @brief Get the knob dimension. MT-safe as it is static and never changes.
@@ -1327,6 +1364,11 @@ public:
      * @brief If a knob was created using createDuplicateOnHolder(effect,true), this function will return true
      **/
     virtual KnobIPtr getAliasMaster() const = 0;
+    /**
+     * @brief The knob that this one is an alias of (setKnobAsAliasOfThis()): the one whose getAliasMaster() is this
+     * one, among all the knobs that read this one (getListeners(): the expressions and links too), or null.
+     **/
+    virtual KnobIPtr getAliasedKnob() const = 0;
     virtual bool setKnobAsAliasOfThis(const KnobIPtr& master, bool doAlias) = 0;
 
     /**
@@ -1417,6 +1459,56 @@ public:
                bool declaredByPlugin = true);
 
     virtual ~KnobHelper();
+
+    /**
+     * @brief Runs read, which reads several dimensions of the knob, so that it sees none of them half set by another
+     * thread, as a seqlock reader: a writer of several dimensions (KnobDimensionsChange_RAII, e.g. Knob<T>::setValues()
+     * and the set() of a multi-dimension Python parameter; MultiDimensionWriteScope) marks its writes
+     * (beginMultiDimensionWrite(), endMultiDimensionWrite()), and read runs again while another thread writes the knob or
+     * the masters of its linked dimensions (and theirs), or if a write began or ended during it. A thread's own writes don't make it
+     * wait, and a thread that holds the Python GIL releases it while it waits (the writer may need it), for the Python
+     * getters as for the OpenFX ones: read may then run without the GIL, and must not use the Python API except through
+     * a PythonGILLocker. read must read each dimension under its lock, as getValue() does; the values of expressions are
+     * not covered.
+     * The OpenFX parameters of 2 to 4 dimensions read their values this way: a render read the red of a new color and
+     * the green and blue of the old one, set by a Python callback during the render.
+     * Returns false if another thread was still writing after patience (e.g. a writer whose handler, called between two
+     * of its writes, waits for this thread): read then ran once more, its values may come from two changes, and a
+     * warning was logged (error log and stderr). No lock is held while read runs: it may read other knobs, and an
+     * exception it throws goes through.
+     **/
+    bool readDimensionsAsOne( const std::function<void()>& read,
+                              std::chrono::milliseconds patience = std::chrono::seconds(1) ) const;
+
+    // For KnobDimensionsChange_RAII and MultiDimensionWriteScope: the writes of several dimensions of this thread (see
+    // readDimensionsAsOne())
+    void beginMultiDimensionWrite();
+    void endMultiDimensionWrite();
+
+    // Marks the writes of several dimensions of a knob made in its scope that no KnobDimensionsChange_RAII collects
+    // (e.g. the queued values set when a render ends, a copy of all the values or curves), for readDimensionsAsOne().
+    // Nothing in its scope may read the knob with readDimensionsAsOne() on the same thread, which doesn't see this mark
+    // as its own: the read would wait for the whole patience. Nothing in it calls handlers; the signals it emits (the
+    // animation level of a curve copy) go to slots that don't read the knob's values.
+    class MultiDimensionWriteScope
+    {
+        KnobHelper* const _knob;
+
+public:
+        explicit MultiDimensionWriteScope(KnobHelper* knob)
+            : _knob(knob)
+        {
+            _knob->beginMultiDimensionWrite();
+        }
+
+        ~MultiDimensionWriteScope()
+        {
+            _knob->endMultiDimensionWrite();
+        }
+
+        MultiDimensionWriteScope(const MultiDimensionWriteScope&) = delete;
+        MultiDimensionWriteScope& operator=(const MultiDimensionWriteScope&) = delete;
+    };
 
 private:
     virtual void deleteKnob() OVERRIDE FINAL;
@@ -1557,6 +1649,9 @@ private:
 
     virtual void removeAnimationWithReason(ViewSpec view, int dimension, Natron::ValueChangedReasonEnum reason) OVERRIDE FINAL;
     virtual void deleteValueAtTime(Natron::CurveChangeReason curveChangeReason, double time, ViewSpec view,  int dimension,bool copyCurveValueAtTimeToInternalValue) OVERRIDE FINAL;
+    virtual void deleteValueAtTimeFromPlugin(double time, ViewSpec view, int dimension) OVERRIDE FINAL;
+    void deleteValueAtTimeWithReason(Natron::CurveChangeReason curveChangeReason, double time, ViewSpec view, int dimension,
+                                     bool copyCurveValueAtTimeToInternalValue, Natron::ValueChangedReasonEnum reason);
     virtual void deleteValuesAtTime(Natron::CurveChangeReason curveChangeReason, const std::list<double>& times, ViewSpec view, int dimension, bool copyCurveValueAtTimeToInternalValue) OVERRIDE FINAL;
 
 public:
@@ -1653,6 +1748,43 @@ public:
     virtual const std::string& getIconLabel(bool checked = false) const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual KnobHolder* getHolder() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void setHolder(KnobHolder* holder) OVERRIDE FINAL;
+    virtual KnobHolder* getExpressionHolder() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual RotoDrawableItem* getExpressionItem() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual bool getExpressionItemScriptName(std::string* name) const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual bool areExpressionsShownOnly() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+
+    /**
+     * @brief Makes this knob, which has no holder, a parameter of the Roto shape or paint stroke item of context: its
+     * expressions are evaluated in the context of the Roto node, whose effect is the knob's expression holder, with
+     * thisNode the node and thisItem the item. Called before the knob is used by other threads (the item's
+     * constructor, RotoDrawableItem::addKnob()). NULL (the item's destructor) makes it a knob without expressions
+     * again: the render threads use the context only, never the item.
+     **/
+    void setExpressionItem(RotoDrawableItem* item, const RotoContextPtr& context);
+
+    /**
+     * @brief Releases the compiled functions of the expressions, which keep their text, as an invalid expression does:
+     * setExpression() compiles them again. Those of a Roto item's parameter hold the item (thisItem, its argument), which
+     * holds the knob: its node releases them when it removes the item or is destroyed, so that the item can be freed.
+     **/
+    void releaseExpressionFunctions();
+
+    // Whether the expression of dimension has a compiled function (the one that an evaluation calls)
+    bool hasExpressionFunction(int dimension) const WARN_UNUSED_RETURN;
+
+    /// See KnobI::areExpressionsShownOnly(). Called once, when the knob is made (RotoContext::RotoContext()).
+    void setExpressionsShownOnly(bool shownOnly);
+
+    /// From now on, a clone (Knob::clone(), and slaveTo(), which clones the master) copies no expression: for a
+    /// parameter of an internal node of a Roto item that follows a parameter of the item, whose expression is
+    /// evaluated with the item (thisItem), which a copy compiled with the internal node would not know.
+    void setClonesNoExpressions();
+
+    /// The parameter of the selected Roto item whose expression this knob shows (areExpressionsShownOnly()), which gives
+    /// its value, evaluated with the item; none on another thread than the main thread (the panel, a script), or if none
+    /// is shown. With anyExpression, the parameter of the first selected item, whatever its expression: the one in whose
+    /// context an expression set on this knob is validated (validateExpression()).
+    KnobIPtr getExpressionShownFrom(bool anyExpression = false) const;
     virtual int getDimension() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void setAddNewLine(bool newLine) OVERRIDE FINAL;
     virtual void setAddSeparator(bool addSep) OVERRIDE FINAL;
@@ -1765,6 +1897,7 @@ public:
                                             bool refreshParams,
                                             bool isUserKnob) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual KnobIPtr getAliasMaster() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual KnobIPtr getAliasedKnob() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool setKnobAsAliasOfThis(const KnobIPtr& master, bool doAlias) OVERRIDE FINAL;
 
 private:
@@ -1925,6 +2058,8 @@ protected:
         Q_UNUSED(otherDimension);
     }
 
+    // false when other only shows the expressions of a Roto item, and this is not such a parameter nor an item's
+    bool takesExpressionsOf(const KnobI& other) const;
     void cloneExpressions(KnobI* other, int dimension = -1, int otherDimension = -1);
     bool cloneExpressionsAndCheckIfChanged(KnobI* other, int dimension = -1, int otherDimension = -1);
 
@@ -2548,6 +2683,32 @@ private:
     //////////////////////////////////////////////////////////////////////
     /////////////////////////////////// End implementation of KnobI
     //////////////////////////////////////////////////////////////////////
+public:
+    /**
+     * @brief While it exists, the values that the knob queues are those that a project load gives back
+     * (queueLoadedValues() in Node.cpp): QueuedSetValue::isLoadedValue(). Main thread only.
+     **/
+    class LoadedValuesScope
+    {
+        Knob<T>* const _knob;
+
+public:
+        explicit LoadedValuesScope(Knob<T>* knob)
+            : _knob(knob)
+        {
+            _knob->_queueingLoadedValues = true;
+        }
+
+        ~LoadedValuesScope()
+        {
+            _knob->_queueingLoadedValues = false;
+        }
+
+        LoadedValuesScope(const LoadedValuesScope&) = delete;
+        LoadedValuesScope& operator=(const LoadedValuesScope&) = delete;
+    };
+
+private:
     struct QueuedSetValuePrivate;
     class QueuedSetValue
     {
@@ -2585,6 +2746,14 @@ public:
         // the key is on the GUI curve too (addQueuedKeyFrameToGuiCurve())
         bool keyOnGuiCurve() const;
         void setKeyOnGuiCurve();
+
+        // a value of a project load: set on the main thread while the project loads, by the load itself and
+        // outside the plug-in actions that it judges (KnobHolder::ValueChangesRecorder, whose changes mark the
+        // project, ProjectPrivate::restoreFromSerialization()), or given back by it (queueLoadedValues() in Node.cpp,
+        // LoadedValuesScope): dequeued, it doesn't mark the project modified (dequeueValuesSet()). A value that a
+        // render thread set during the load, or that a plug-in action under a recorder set, is not one.
+        bool isLoadedValue() const;
+        void setLoadedValue();
 
 private:
         std::unique_ptr<QueuedSetValuePrivate> _imp;
@@ -2624,6 +2793,10 @@ private:
     // The value mutexes are std::recursive_mutex (RecursiveMutex) rather than QRecursiveMutex: render threads
     // lock them on every getValue(), and the non-futex QMutex of Qt 5 (macOS) can lose a
     // wake-up on arm64 (#1451).
+    // _valueMutex protects _values, _guiValues and _defaultValues. Lock order: _setValuesQueueMutex, then
+    // _valueMutex, then a curve's _lock, then _exprResMutex. Never two knobs' _valueMutex at once
+    // (copyValueForType() reads the other knob's values first), and never held while an expression is evaluated
+    // (it takes the GIL, see getValueFromExpression())
     mutable RecursiveMutex _valueMutex;
 
     std::vector<T> _values, _guiValues;
@@ -2645,14 +2818,17 @@ private:
     mutable unsigned int _exprResGeneration;
 
     //Only for double and int
-    mutable QReadWriteLock _minMaxMutex;
+    mutable QReadWriteLock _minMaxMutex; // protects the four vectors below; a leaf
     std::vector<T>  _minimums, _maximums, _displayMins, _displayMaxs;
+    // protects _setValuesQueue (the values that setValue() queues while the holder renders, applied by
+    // dequeueValuesSet()); taken before _valueMutex
     mutable RecursiveMutex _setValuesQueueMutex;
 
     std::list<std::shared_ptr<QueuedSetValue> > _setValuesQueue;
+    bool _queueingLoadedValues = false; // (main thread only, LoadedValuesScope)
 
     ///this flag is to avoid recursive setValue calls
-    mutable RecursiveMutex _setValueRecursionLevelMutex;
+    mutable RecursiveMutex _setValueRecursionLevelMutex; // protects _setValueRecursionLevel; held only to change it
 
     int _setValueRecursionLevel;
 };
@@ -2953,6 +3129,25 @@ public:
     bool isDequeueingValuesSet() const;
 
     /**
+     * @brief While it exists, the changes of the knob are those of values that a render queued and that leave the
+     * project as it was (Knob<T>::dequeueValuesSet()): they are evaluated (the plug-in is told, the node hash changes)
+     * but don't mark the project modified (endChanges()). The changes of the other knobs, e.g. those that the
+     * plug-in or a Python callback makes in response, still do. Main thread only.
+     **/
+    class UnchangedValuesScope
+    {
+        KnobHolder* const _holder;
+        const KnobI* const _knob;
+
+public:
+        UnchangedValuesScope(KnobHolder* holder, const KnobI* knob);
+        ~UnchangedValuesScope();
+
+        UnchangedValuesScope(const UnchangedValuesScope&) = delete;
+        UnchangedValuesScope& operator=(const UnchangedValuesScope&) = delete;
+    };
+
+    /**
      * @brief Returns true if at least a parameter is animated
      **/
     bool getHasAnimation() const;
@@ -3048,6 +3243,14 @@ public:
     };
 
     bool isSetValueCurrentlyPossible() const;
+
+    // Whether a change of knob, set on the main thread while its value is held (isSetValueCurrentlyPossible()), is told
+    // to this holder when the value is set (Knob<T>::dequeueValuesSet()), rather than at once with the value still held:
+    // e.g. the file of a Write node during its render to disk, whose change replaces its encoder (WriteNode)
+    virtual bool tellsHeldChangeAtRenderEnd(const KnobI* /*knob*/) const
+    {
+        return false;
+    }
 
     // Whether this holder (an effect) renders to disk (EffectInstance::setDiskRenderInProgress())
     virtual bool isDiskRenderInProgress() const
@@ -3220,6 +3423,10 @@ public:
     void insertKnob(int idx, const KnobIPtr& k);
     void removeKnobFromList(const KnobI* knob);
 
+    // Keeps knob alive until this holder is destroyed, after it was removed from another holder's list or deleted
+    // (e.g. a parameter of a Read node's decoder, which the renders of the decoder read until they end). Main thread.
+    void retireKnob(const KnobIPtr& knob);
+
 
     void initializeKnobsPublic();
 
@@ -3301,7 +3508,9 @@ protected:
         return false;
     }
 
-    virtual void onSignificantEvaluateAboutToBeCalled(KnobI* /*knob*/) {}
+    // marksProjectModified: the change is one of the project (not only of values that leave it as it was, see
+    // UnchangedValuesScope, or of the knobs that follow a link or an expression, whose saved state is the link)
+    virtual void onSignificantEvaluateAboutToBeCalled(KnobI* /*knob*/, bool /*marksProjectModified*/) {}
 
     /**
      * @brief Called when the knobHolder is made slave or unslaved.
@@ -3513,8 +3722,15 @@ public:
                         ValueChangedReasonEnum reason, ValueChangedReasonEnum originalReason);
     static bool collectQueued(KnobHelper* knob, double time, ViewSpec view, ValueChangedReasonEnum reason);
 
+    // For KnobHelper::readDimensionsAsOne(): whether this thread is writing several dimensions of the knob
+    static bool marksWrites(const KnobHelper* knob);
+
 private:
     class ReportingScope;
+
+    // the mark of the writes for readDimensionsAsOne(): from the construction to end(), whose reports run unmarked
+    void beginMark();
+    void endMark();
 
     static KnobDimensionsChange_RAII* find(const KnobHelper* knob);
     void reportCollected();
@@ -3524,6 +3740,7 @@ private:
     KnobDimensionsChange_RAII* _previous;
     bool _ended; // end() was called: the destructor does not call it again, also if it threw
     bool _reporting;
+    bool _marking; // its writes are marked (KnobHelper::beginMultiDimensionWrite())
     bool _oneChange; // the changes are reported with the time, view and reason given to the constructor
     std::set<int> _dimensions;
     KnobHolder::ValueChanges* _recording; // the recorder of the collected changes (see reportCollected())
@@ -3595,15 +3812,31 @@ std::shared_ptr<K> KnobHolder::createKnob(const std::string &label,
  * @brief Whether knob is a parameter of a deleted node (being destroyed, or kept for an undo), of a track of a deleted
  * Tracker, or of a node inside a deleted Group, or of a node that was destroyed (its knobs have no holder, ~KnobHolder()).
  * Its expression can't be valid, since the Python variable of the node is gone (Node::deactivate() deletes it), and a
- * project file doesn't have the node: a link to it is saved as no link.
+ * project file doesn't have the node: a link to it is saved as no link. A parameter of a Roto shape or stroke has no
+ * holder either: a link to it is saved as no link too, and its expression is its Roto node's
+ * (isExpressionOfDeletedNode()).
  **/
 bool isKnobOfDeletedNode(const KnobI& knob);
+
+/**
+ * @brief Whether the expression of knob is evaluated in the context of a deleted node (isKnobOfDeletedNode()): the
+ * holder of a node's parameter, or the Roto node of a parameter of a shape or stroke (KnobI::getExpressionHolder()),
+ * also while the node is kept for undo.
+ **/
+bool isExpressionOfDeletedNode(const KnobI& knob);
 
 /**
  * @brief Whether knob is an alias of a knob that is not a knob of a deleted node (isKnobOfDeletedNode()): an alias that
  * a project file saves.
  **/
 bool isAliasOfAKnobInTheProject(const KnobI& knob);
+
+/**
+ * @brief Gives dimension of knob the expression (none if empty), unless it has it already: the undo of a change, which
+ * restores the expressions recorded apart from a copy of the knob, which has none (RotoItemKnobStates,
+ * PythonUndoGroupCommand). An invalid expression is kept as such. Returns whether the expression changed.
+ **/
+bool setKnobExpressionIfDifferent(KnobI& knob, int dimension, const std::string& expression, bool hasRetVariable);
 
 NATRON_NAMESPACE_EXIT
 

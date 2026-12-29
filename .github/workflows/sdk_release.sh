@@ -29,7 +29,7 @@
 #       uploading- and replaced- assets of an earlier replace of the same names (one that failed or
 #       was cancelled) are deleted first: two replaces of the same names must not run at once (the
 #       publishing jobs are serialized by their concurrency groups).
-#   sdk_release.sh prune [-n] [-u ERE] [-d DAYS] [-K KEEP] [-k ID]... TAG PREFIX...
+#   sdk_release.sh prune [-n] [-S [-x]] [-u ERE] [-d DAYS] [-K KEEP] [-k ID]... TAG PREFIX...
 #       Delete the archives of TAG uploaded more than DAYS (30) days ago, except the KEEP (2)
 #       newest complete archives of each PREFIX (one platform and architecture, e.g.
 #       natron-sdk-macos-arm64-) and the archives ID. An archive is a set of assets, all named
@@ -46,7 +46,11 @@
 #       which also keeps a longer prefix out (natron_package_repo-clangarm64-... never matches
 #       natron_package_repo- with it). An archive is complete when each of its files (whole or
 #       in parts) has its .sha256 (uploaded last, deleted first). -n: print what would be
-#       deleted, delete nothing.
+#       deleted, delete nothing. -S: instead, list the archives that have no <ID>.SOURCES.txt
+#       asset (the directions to their source, which the archives published before them lack),
+#       whatever their date and however few the archives of their PREFIX, except the -k IDs; a
+#       dry run, unless -x is given, which deletes them, and which refuses to run without -k (the
+#       pinned archives: sdk-source-mirror.rst gives the commands that list them).
 #   sdk_release.sh find [-u ERE] TAG PREFIX
 #       Print "<upload date> <ID>" of the complete archives of PREFIX on TAG, newest first
 #       (nothing if TAG doesn't exist or can't be read).
@@ -65,10 +69,24 @@
 #       Exit status 0 if the newest archive of PREFIX on TAG has an <ID>-build-key.txt whose
 #       first line is KEY, printing "unchanged since <its upload date> (<KEY>): <ID> on TAG",
 #       else 1 (also when there is no such archive or key).
+#   sdk_release.sh keep NAME COMMIT
+#       Keep COMMIT, the commit that the directions to the source of the archive NAME name (its
+#       <NAME>.SOURCES.txt), reachable once the branch that built it is rebased or deleted: the
+#       lightweight tag sdk/NAME at COMMIT, made (REST API) unless it is there already. Fails,
+#       printing the commands that make it by hand, if it can't be made, or if sdk/NAME is at
+#       another commit. GitHub refuses (HTTP 403) a tag that GITHUB_TOKEN makes at a commit whose
+#       .github/workflows differ from the default branch's (see upload): GH_TOKEN then needs the
+#       workflows permission. An annotated tag counts as the commit it points to. NAME is a letter
+#       or digit, then letters, digits, ".", "_" and "-". The tag is never deleted (prune deletes assets only).
+#   sdk_release.sh keep-all TAG...
+#       keep for every <NAME>.SOURCES.txt asset of each release TAG, at the commit that ends its
+#       first line ("..., commit <sha>:", the SDKs' directions to their source): the tags of the
+#       archives published before keep existed. Fails if one fails, after trying all.
 #
 # For the tests (sdk_release_test.sh): SDK_RELEASE_ASSETS is a file of "<upload date> <name>"
 # lines used instead of the assets of TAG, SDK_RELEASE_NOW the current time (seconds since the
-# epoch), and SDK_RELEASE_FILES a directory that unchanged reads the key from instead of TAG.
+# epoch), and SDK_RELEASE_FILES a directory that unchanged and keep-all read the assets from
+# instead of TAG.
 set -euo pipefail
 
 # the defaults of prune -d and -K
@@ -217,6 +235,46 @@ archives() {
         }' | if [ "${ASSETS:-0}" = 1 ]; then cat; else sort -r; fi
 }
 
+# keep_tag NAME COMMIT: see keep in the usage above
+keep_tag() {
+    local name=$1 commit=$2 ref old
+    [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "Error: keep: '$name' is not an archive name (a letter or digit, then letters, digits, '.', '_' and '-')" >&2; return 1; }
+    [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "Error: keep $name: '$commit' is not a full commit sha" >&2; return 1; }
+    ref=tags/sdk/$name
+    old=$(tag_commit "$ref")
+    if [ -z "$old" ]; then
+        gh api -X POST "repos/{owner}/{repo}/git/refs" -f "ref=refs/$ref" -f "sha=$commit" > /dev/null || true
+        # (or another job made it meanwhile)
+        old=$(tag_commit "$ref")
+    fi
+    if [ "$old" = "$commit" ]; then
+        echo "the tag sdk/$name is at $commit"
+        return 0
+    fi
+    if [ -n "$old" ]; then
+        echo "Error: the tag sdk/$name is at $old, not $commit" >&2
+    else
+        echo "Error: cannot make the tag sdk/$name at $commit${GH_REPO:+ in $GH_REPO}, which keeps the source of $name reachable: make it by hand from a clone (with an account that may push workflow files), then run this again:" >&2
+        printf '  git fetch origin %s && git push origin %s:refs/tags/sdk/%s\n' "$commit" "$commit" "$name" >&2
+    fi
+    return 1
+}
+
+# tag_commit REF: the commit of the tag REF (tags/...), an annotated tag peeled ("" if there is
+# no such tag or it can't be read; the sha of what it points to if that is not a commit). On an
+# error, gh api prints the error's JSON body on stdout, not the --jq result: it is no answer.
+tag_commit() {
+    local obj type sha='' i
+    obj=$(gh api "repos/{owner}/{repo}/git/ref/$1" --jq '"\(.object.type) \(.object.sha)"' 2> /dev/null) || obj=''
+    for i in 1 2 3 4; do
+        read -r type sha <<< "$obj"
+        [ "$type" = tag ] || break
+        obj=$(gh api "repos/{owner}/{repo}/git/tags/$sha" --jq '"\(.object.type) \(.object.sha)"' 2> /dev/null) || obj=''
+    done
+    [[ ${sha:-} =~ ^[0-9a-f]{40}$ ]] || sha=''
+    echo "$sha"
+}
+
 if [ "${1:-}" = -R ]; then
     [ $# -ge 2 ] || usage
     export GH_REPO=$2
@@ -302,10 +360,12 @@ replace)
     replace_assets "$@"
     ;;
 prune)
-    dry=false keep=''
-    while getopts nu:d:K:k: opt; do
+    dry=false keep='' unsourced=false delete=false
+    while getopts nSxu:d:K:k: opt; do
         case $opt in
         n) dry=true ;;
+        S) unsourced=true ;;
+        x) delete=true ;;
         u) ere=$OPTARG ;;
         d) RETENTION_DAYS=$OPTARG ;;
         K) KEEP_NEWEST=$OPTARG ;;
@@ -315,16 +375,37 @@ prune)
     done
     shift $((OPTIND - 1))
     [ $# -ge 2 ] || usage
+    # (-S: a dry run unless -x; -x only with -S, and never without the pinned archives)
+    if [ "$unsourced" = true ]; then
+        if [ "$delete" = true ]; then
+            [ -n "$keep" ] || { echo "Error: prune -S -x deletes only with the pinned archives as -k ID (none given): nothing deleted" >&2; exit 2; }
+        else
+            dry=true
+        fi
+    elif [ "$delete" = true ]; then
+        echo "Error: prune -x is for -S (prune without -S deletes unless -n)" >&2; exit 2
+    fi
     tag=$1; shift
     list=$(assets "$tag")
     cutoff=$(iso_date $(( ${SDK_RELEASE_NOW:-$(date +%s)} - RETENTION_DAYS * 86400 )))
-    echo "$tag: deleting the archives uploaded before $cutoff, except the $KEEP_NEWEST newest of each of: $*"
+    # (-S: the IDs that have their <ID>.SOURCES.txt)
+    sourced=''
+    verb=deleting
+    [ "$dry" = false ] || verb="listing (dry run)"
+    if [ "$unsourced" = true ]; then
+        echo "$tag: $verb the archives without a SOURCES.txt, of: $*"
+        sourced=$(ASSETS=1 archives "$ere" "$@" <<< "$list" | awk '$2 == $1 ".SOURCES.txt" { print $1 }' | tr '\n' ' ')
+    else
+        echo "$tag: $verb the archives uploaded before $cutoff, except the $KEEP_NEWEST newest of each of: $*"
+    fi
     # "keep|delete <date> <ID> (<why>)", newest first
-    plan=$(archives "$ere" "$@" <<< "$list" | awk -v cutoff="$cutoff" -v n="$KEEP_NEWEST" -v days="$RETENTION_DAYS" -v keep="$keep" '
-        BEGIN { split(keep, k, " "); for (i in k) kept[k[i]] = 1 }
+    plan=$(archives "$ere" "$@" <<< "$list" | awk -v cutoff="$cutoff" -v n="$KEEP_NEWEST" -v days="$RETENTION_DAYS" -v keep="$keep" \
+        -v unsourced="$unsourced" -v sourced="$sourced" '
+        BEGIN { split(keep, k, " "); for (i in k) kept[k[i]] = 1; split(sourced, s, " "); for (i in s) has[s[i]] = 1 }
         {
             date = $1; id = $2; complete = $3; prefix = $4
-            if (complete == "yes" && count[prefix] < n) { count[prefix]++; why = "one of the " n " newest of " prefix }
+            if (unsourced == "true") why = (id in kept) ? "kept (-k)" : (id in has) ? "has its SOURCES.txt" : ""
+            else if (complete == "yes" && count[prefix] < n) { count[prefix]++; why = "one of the " n " newest of " prefix }
             else if (date >= cutoff) why = "less than " days " days old"
             else if (id in kept) why = "kept (-k)"
             else why = ""
@@ -437,6 +518,34 @@ unchanged)
     fi
     echo "$prefix on $tag: key ${old:-none}${id:+ (${id#"$prefix"})}, now $key"
     exit 1
+    ;;
+keep)
+    [ $# = 2 ] || usage
+    keep_tag "$1" "$2"
+    ;;
+keep-all)
+    [ $# -ge 1 ] || usage
+    failed=0
+    for tag in "$@"; do
+        list=$(assets "$tag") || { echo "Error: cannot read the assets of the release $tag" >&2; failed=1; continue; }
+        # (on fd 3: gh reads stdin)
+        while read -r a <&3; do
+            name=${a%.SOURCES.txt}
+            if [ -n "${SDK_RELEASE_FILES:-}" ]; then
+                first=$(head -1 "$SDK_RELEASE_FILES/$a" 2> /dev/null || true)
+            else
+                first=$(gh release download "$tag" -p "$a" -O - 2> /dev/null | head -1 || true)
+            fi
+            commit=$(sed -n -E 's/.*, commit ([0-9a-f]{40}):$/\1/p' <<< "$first")
+            if [ -z "$commit" ]; then
+                echo "Error: $tag: $a names no commit on its first line (\"..., commit <sha>:\"): ${first:-unreadable}" >&2
+                failed=1
+            elif ! keep_tag "$name" "$commit"; then
+                failed=1
+            fi
+        done 3< <(awk '$2 ~ /\.SOURCES\.txt$/ { print $2 }' <<< "$list")
+    done
+    exit "$failed"
     ;;
 *)
     usage ;;

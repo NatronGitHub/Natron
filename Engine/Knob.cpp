@@ -33,12 +33,16 @@
 #include <sstream> // stringstream
 #include <cctype> // isspace
 #include <set>
+#include <chrono>
+#include <cstdint>
+#include <functional>
 #include <utility>
 #include <cmath> // floor, fabs, nearbyint, nextafter
 #include <cstring> // memcpy
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <thread>
 
 #include <QDataStream>
 #include <QEvent>
@@ -70,6 +74,8 @@
 #include "Engine/ParallelRenderArgs.h"
 #include "Engine/Project.h"
 #include "Engine/PythonObjectRef.h"
+#include "Engine/RotoContext.h"
+#include "Engine/RotoDrawableItem.h"
 #include "Engine/StringAnimationManager.h"
 #include "Engine/TLSHolder.h"
 #include "Engine/TimeLine.h"
@@ -371,7 +377,8 @@ KnobI::restoreLinks(const NodesList & allNodes,
             const std::string master = l->nodeName + ( l->trackName.empty() ? std::string() : '.' + l->trackName ) + '.' + l->knobName;
             const std::string message = "Warning: " + knobName + " was linked to " + master + ", but the project has no node " +
                                         l->nodeName + ": it is no longer linked, and keeps its value.";
-            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getName().c_str() ), QDateTime::currentDateTime(), QString::fromUtf8( message.c_str() ) );
+            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getName().c_str() ), QDateTime::currentDateTime(), QString::fromUtf8( message.c_str() ),
+                                             false, LogEntry::LogEntryColor(), true /*printed*/ );
             std::cerr << message << std::endl;
         } else if (!linkedKnob) {
             errors.push_back(prefix + "the link of " + knobName + " to " + linkName);
@@ -441,6 +448,15 @@ KnobI::removeAnimation(ViewSpec view,
 }
 
 void
+KnobI::removeAnimationFromPlugin(ViewSpec view,
+                                 int dimension)
+{
+    if ( canAnimate() ) {
+        removeAnimationWithReason(view, dimension, eValueChangedReasonPluginEdited);
+    }
+}
+
+void
 KnobI::onAnimationRemoved(ViewSpec view,
                           int dimension)
 {
@@ -506,6 +522,18 @@ struct KnobHelperPrivate
 //#pragma message WARN("This should be a weak_ptr")
 #endif
     KnobHolder* holder;
+    // the Roto shape or paint stroke of a knob without a holder, set while the item exists (setExpressionItem()): the
+    // item's destructor clears it, under expressionItemMutex, which getExpressionItemScriptName() holds while it reads
+    // the item's name (a render thread may release the item, CP.20). Only compared and tested otherwise; the render
+    // threads use its context, which outlives it.
+    std::atomic<RotoDrawableItem*> expressionItem;
+    mutable std::mutex expressionItemMutex;
+    // the Roto context of expressionItem, set with it before other threads use the knob, and never cleared
+    RotoContextWPtr expressionContext;
+    // see KnobI::areExpressionsShownOnly(); set once, when the knob is made
+    bool expressionsShownOnly;
+    // see KnobHelper::setClonesNoExpressions(); set once, on the main thread, before the knob follows another
+    std::atomic<bool> clonesNoExpressions;
     mutable QMutex labelMutex;
     std::string label; //< the text label that will be displayed  on the GUI
     std::string iconFilePath[2]; //< an icon to replace the label (one when checked, one when unchecked, for toggable buttons)
@@ -631,6 +659,10 @@ struct KnobHelperPrivate
                       bool declaredByPlugin_)
         : publicInterface(publicInterface_)
         , holder(holder_)
+        , expressionItem(nullptr)
+        , expressionContext()
+        , expressionsShownOnly(false)
+        , clonesNoExpressions(false)
         , labelMutex()
         , label(label_)
         , iconFilePath()
@@ -718,6 +750,12 @@ struct KnobHelperPrivate
     // failed, whose error it is and which keeps it (a re-check would log it again each time)
     void parseListenersFromExpression(int dimension, bool logFailure);
 
+    // The writes of several dimensions (KnobHelper::readDimensionsAsOne()), a seqlock that more than one thread may
+    // write: the low bits count the writes in progress, the high bits the writes begun and ended
+    std::atomic<std::uint64_t> multiDimensionWrites{0};
+
+    // The variables of an expression of dimension, in a function (addTab) or at the top level. The function of a
+    // parameter of a Roto item gets thisItem and thisParam as arguments (KnobHelper::validateExpressionInternal()).
     std::string declarePythonVariables(bool addTab, int dimension, const std::string& expression);
 
     bool shouldUseGuiCurve() const
@@ -737,6 +775,107 @@ KnobHelper::KnobHelper(KnobHolder* holder,
     : _signalSlotHandler()
     , _imp( new KnobHelperPrivate(this, holder, dimension, label, declaredByPlugin) )
 {
+}
+
+namespace {
+const std::uint64_t kWritesInProgress = 0xffff; // the writes in progress (see multiDimensionWrites)
+const std::uint64_t kWriteEvent = kWritesInProgress + 1; // one write begun or ended
+} // anonymous namespace
+
+void
+KnobHelper::beginMultiDimensionWrite()
+{
+    // before the values are written (acquire), after the marks of this thread (release)
+    _imp->multiDimensionWrites.fetch_add(kWriteEvent + 1, std::memory_order_acq_rel);
+}
+
+void
+KnobHelper::endMultiDimensionWrite()
+{
+    // after the values are written (release)
+    _imp->multiDimensionWrites.fetch_add(kWriteEvent - 1, std::memory_order_acq_rel);
+}
+
+bool
+KnobHelper::readDimensionsAsOne(const std::function<void()>& read,
+                                std::chrono::milliseconds patience) const
+{
+    // the knobs whose values read reads: this one and the masters of its linked dimensions, and theirs (getValue()
+    // reads the values of the master, which may itself be linked, e.g. a parameter exposed by nested PyPlugs); the
+    // masters are kept alive while they are read
+    std::vector<KnobIPtr> masters;
+    std::vector<const KnobHelper*> knobs(1, this);
+    for (std::size_t k = 0; k < knobs.size(); ++k) {
+        for (int i = 0; i < knobs[k]->getDimension(); ++i) {
+            KnobIPtr master = knobs[k]->getMaster(i).second;
+            const KnobHelper* m = dynamic_cast<const KnobHelper*>( master.get() );
+            if ( m && ( std::find(knobs.begin(), knobs.end(), m) == knobs.end() ) ) {
+                knobs.push_back(m);
+                masters.push_back(master);
+            }
+        }
+    }
+    for (const KnobHelper* k : knobs) {
+        if ( KnobDimensionsChange_RAII::marksWrites(k) ) {
+            // this thread writes the knob or one of its masters: the values it reads are its own (another thread that
+            // writes the same knob at the same time may still tear them)
+            read();
+
+            return true;
+        }
+    }
+    std::vector<std::uint64_t> before( knobs.size() );
+    const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + patience;
+    // released while this thread waits, if it holds it (a Python get(), e.g. in a callback, or an OpenFX getter in an
+    // action called by a script): the writer may need it, e.g. for the Python handler of a change reported between two
+    // of its writes; read then runs without it
+    std::optional<PythonGILUnlocker> gilReleased;
+    for (int attempt = 0;; ++attempt) {
+        bool writing = false;
+        for (std::size_t i = 0; i < knobs.size(); ++i) {
+            before[i] = knobs[i]->_imp->multiDimensionWrites.load(std::memory_order_acquire);
+            writing = writing || ( (before[i] & kWritesInProgress) != 0 );
+        }
+        if (!writing) {
+            // read takes each dimension's lock: a value written by a write begun after `before` was loaded makes the
+            // loads below see that write's mark (the lock orders them, the fence keeps that true for a read that
+            // takes no lock)
+            read();
+            std::atomic_thread_fence(std::memory_order_acquire);
+            bool unchanged = true;
+            for (std::size_t i = 0; unchanged && i < knobs.size(); ++i) {
+                unchanged = knobs[i]->_imp->multiDimensionWrites.load(std::memory_order_relaxed) == before[i];
+            }
+            if (unchanged) {
+                return true;
+            }
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            break;
+        }
+        if (!gilReleased) {
+            gilReleased.emplace();
+        }
+        if (attempt < 64) {
+            std::this_thread::yield();
+        } else {
+            std::this_thread::sleep_for( std::chrono::microseconds(100) );
+        }
+    }
+    // a writer that keeps its mark (e.g. one that waits for this thread) delays the read, and doesn't block it
+    read();
+    // with its node's name, as Find finds it
+    EffectInstance* effect = dynamic_cast<EffectInstance*>( getHolder() );
+    NodePtr node = effect ? effect->getNode() : NodePtr();
+    const std::string knobName = ( node ? node->getFullyQualifiedName() + '.' : std::string() ) + getName();
+    const std::string message = "Warning: " + knobName + " was read while another thread was still setting its " +
+                                "values: they may be from two changes.";
+    appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( knobName.c_str() ), QDateTime::currentDateTime(),
+                                     QString::fromUtf8( message.c_str() ), false, LogEntry::LogEntryColor(),
+                                     true /*printed*/ );
+    std::cerr << message << std::endl;
+
+    return false;
 }
 
 KnobHelper::~KnobHelper()
@@ -1132,6 +1271,26 @@ KnobHelper::deleteValueAtTime(CurveChangeReason curveChangeReason,
                               ViewSpec view,
                               int dimension, bool copyCurveValueAtTimeToInternalValue)
 {
+    deleteValueAtTimeWithReason(curveChangeReason, time, view, dimension, copyCurveValueAtTimeToInternalValue,
+                                eValueChangedReasonNatronInternalEdited);
+}
+
+void
+KnobHelper::deleteValueAtTimeFromPlugin(double time,
+                                        ViewSpec view,
+                                        int dimension)
+{
+    deleteValueAtTimeWithReason(eCurveChangeReasonInternal, time, view, dimension, false, eValueChangedReasonPluginEdited);
+}
+
+void
+KnobHelper::deleteValueAtTimeWithReason(CurveChangeReason curveChangeReason,
+                                        double time,
+                                        ViewSpec view,
+                                        int dimension,
+                                        bool copyCurveValueAtTimeToInternalValue,
+                                        ValueChangedReasonEnum reason)
+{
     checkDimension(dimension, "KnobHelper::deleteValueAtTime");
 
     // before the check: the keys queued during the last render may animate it, on the curve that the edit changes
@@ -1180,8 +1339,6 @@ KnobHelper::deleteValueAtTime(CurveChangeReason curveChangeReason,
     }
 
 
-    ValueChangedReasonEnum reason = eValueChangedReasonNatronInternalEdited;
-
     if (!useGuiCurve) {
         checkAnimationLevel(view, dimension);
         evaluateValueChange(dimension, time, view, reason);
@@ -1194,7 +1351,7 @@ KnobHelper::deleteValueAtTime(CurveChangeReason curveChangeReason,
     if (_signalSlotHandler /* && reason != eValueChangedReasonUserEdited*/) {
         _signalSlotHandler->s_keyFrameRemoved(time, view, dimension, (int)reason);
     }
-} // KnobHelper::deleteValueAtTime
+} // KnobHelper::deleteValueAtTimeWithReason
 
 void
 KnobHelper::onKeyFrameRemoved(double time,
@@ -2314,6 +2471,7 @@ KnobDimensionsChange_RAII::KnobDimensionsChange_RAII(KnobI* knob)
     , _previous(gDimensionsChange)
     , _ended(false)
     , _reporting(false)
+    , _marking(false)
     , _oneChange(false)
     , _dimensions()
     , _recording(0)
@@ -2334,6 +2492,7 @@ KnobDimensionsChange_RAII::KnobDimensionsChange_RAII(KnobI* knob)
     }
     if (_knob) {
         gDimensionsChange = this;
+        beginMark();
     }
 }
 
@@ -2364,6 +2523,8 @@ KnobDimensionsChange_RAII::end()
     }
     // ended now: if a report throws, the destructor does not end it a second time
     _ended = true;
+    // the values are set: the readers see them all, also the handlers that the reports call on other threads
+    endMark();
     // LIFO (see the class comment): an inner collector ended after this one would be left in the chain
     assert(gDimensionsChange == this);
     gDimensionsChange = _previous;
@@ -2403,6 +2564,35 @@ public:
     ReportingScope(const ReportingScope&) = delete;
     ReportingScope& operator=(const ReportingScope&) = delete;
 };
+
+void
+KnobDimensionsChange_RAII::beginMark()
+{
+    assert(!_marking);
+    _marking = true;
+    _knob->beginMultiDimensionWrite();
+}
+
+void
+KnobDimensionsChange_RAII::endMark()
+{
+    if (_marking) {
+        _marking = false;
+        _knob->endMultiDimensionWrite();
+    }
+}
+
+bool
+KnobDimensionsChange_RAII::marksWrites(const KnobHelper* knob)
+{
+    for (const KnobDimensionsChange_RAII* c = gDimensionsChange; c; c = c->_previous) {
+        if ( (c->_knob == knob) && c->_marking ) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 KnobDimensionsChange_RAII*
 KnobDimensionsChange_RAII::find(const KnobHelper* knob)
@@ -3351,14 +3541,16 @@ KnobHelperPrivate::declarePythonVariables(bool addTab,
                                           int dim,
                                           const std::string& expression)
 {
-    // an application-global holder (the preferences, Settings) has no application instance, nor Python variable
-    if ( !holder || !holder->getApp() ) {
+    // an application-global holder (the preferences, Settings) has no application instance, nor Python variable; a
+    // parameter of a Roto item has the item's Roto node (KnobHelper::getExpressionHolder())
+    KnobHolder* exprHolder = publicInterface->getExpressionHolder();
+    if ( !exprHolder || !exprHolder->getApp() ) {
         throw std::runtime_error("This parameter cannot have an expression");
     }
 
-    std::string appID = holder->getApp()->getAppIDString();
+    std::string appID = exprHolder->getApp()->getAppIDString();
     std::string tabStr = addTab ? "    " : "";
-    EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
+    EffectInstance* effect = dynamic_cast<EffectInstance*>(exprHolder);
     NodeCollectionPtr collection;
     NodeGroup* isParentGrp = nullptr;
     if (effect) {
@@ -3462,25 +3654,38 @@ KnobHelperPrivate::declarePythonVariables(bool addTab,
         ss << tabStr << "thisGroup = " << appID << "\n";
     }
     bool hasThisParam = false;
+    std::string itemName;
+    const bool item = publicInterface->getExpressionItemScriptName(&itemName);
     if (effect) {
         NodePtr node = effect->getNode();
         assert(node);
         ss << tabStr << "thisNode = " << node->getScriptName_mt_safe() <<  "\n";
-        if (node->getPythonAttribute(name, name) == Node::ePythonAttributeParam) {
-            // the attribute of the node, the object that thisNode.<name> gives, as in Natron 2.5 (Param has no __eq__,
-            // and getParam() makes a new object at each call), read with getattr() for a name that is a Python keyword
-            // (Node::declarePythonFields())
-            ss << tabStr << "thisParam = " << NATRON_PYTHON_NAMESPACE::pythonGetAttr("thisNode", name) << "\n";
+        if (item) {
+            // A parameter of a Roto shape or paint stroke: thisNode is its Roto node, thisItem the item (Python's
+            // BezierCurve or StrokeItem), by its script-name, which is unique in the node. The function gets them as
+            // arguments, found once, when it is compiled: a render evaluates it with the Roto locks released, and a
+            // lookup would take them again.
+            if (!addTab) {
+                ss << tabStr << "thisItem = thisNode.getRotoContext().getItemByName(\"" << itemName << "\")\n";
+                ss << tabStr << "thisParam = thisItem.getParam(\"" << name << "\")\n";
+            }
         } else {
-            // by its script name: a parameter that a project or a script named after another Python attribute of its
-            // node (a method of Effect such as getParam, a node of its group) has no attribute of its own, and
-            // thisNode.<name> was that attribute, so that its expressions always failed, in Natron 2.5 too (#2615)
-            ss << tabStr << "thisParam = thisNode.getParam(\"" << name << "\")\n";
-            ss << tabStr << "if thisParam is None:\n";
-            ss << tabStr << "    thisParam = " << NATRON_PYTHON_NAMESPACE::pythonGetAttr("thisNode", name) << "\n";
+            if (node->getPythonAttribute(name, name) == Node::ePythonAttributeParam) {
+                // the attribute of the node, the object that thisNode.<name> gives, as in Natron 2.5 (Param has no __eq__,
+                // and getParam() makes a new object at each call), read with getattr() for a name that is a Python keyword
+                // (Node::declarePythonFields())
+                ss << tabStr << "thisParam = " << NATRON_PYTHON_NAMESPACE::pythonGetAttr("thisNode", name) << "\n";
+            } else {
+                // by its script name: a parameter that a project or a script named after another Python attribute of its
+                // node (a method of Effect such as getParam, a node of its group) has no attribute of its own, and
+                // thisNode.<name> was that attribute, so that its expressions always failed, in Natron 2.5 too (#2615)
+                ss << tabStr << "thisParam = thisNode.getParam(\"" << name << "\")\n";
+                ss << tabStr << "if thisParam is None:\n";
+                ss << tabStr << "    thisParam = " << NATRON_PYTHON_NAMESPACE::pythonGetAttr("thisNode", name) << "\n";
+            }
         }
         hasThisParam = true;
-    } else if ( dynamic_cast<Project*>(holder) ) {
+    } else if ( dynamic_cast<Project * >(exprHolder) ) {
         // a parameter of the project settings: the same variables as the parameters of the nodes, but thisNode,
         // e.g. for curve(frame, 0) in what Ctrl+Shift+drag writes (KnobI::getLinkExpression())
         ss << tabStr << "thisParam = " << appID << ".getProjectParam(\"" << name << "\")\n";
@@ -3599,6 +3804,24 @@ KnobHelper::validateExpression(const std::string& expression,
                                bool hasRetVariable,
                                std::string* resultAsString)
 {
+    // an expression set on a parameter that only shows the one of the selected shape goes to the selected shapes,
+    // where it is evaluated with each (thisItem): validated with the first, as Python and the GUI set it
+    if (_imp->expressionsShownOnly) {
+        const KnobIPtr itemKnob = getExpressionShownFrom(true);
+        if (!itemKnob) {
+            // kept for the next shape that a script written for Natron 2.5 makes (RotoContext::natron25ScriptRule)
+            const EffectInstance* effect = dynamic_cast<const EffectInstance*>( getHolder() );
+            const NodePtr node = effect ? effect->getNode() : NodePtr();
+            const RotoContextPtr roto = node ? node->getRotoContext() : RotoContextPtr();
+            if ( roto && ( QThread::currentThread() == qApp->thread() ) && roto->keepsNatron25ScriptExpressions() ) {
+                return validateExpressionInternal(expression, dimension, hasRetVariable, resultAsString, false /*install*/);
+            }
+            throw std::runtime_error("This parameter gives its expression to the selected shapes and strokes, and none is selected");
+        }
+
+        return itemKnob->validateExpression(expression, dimension, hasRetVariable, resultAsString);
+    }
+
     return validateExpressionInternal(expression, dimension, hasRetVariable, resultAsString, false /*install*/);
 }
 
@@ -3672,11 +3895,18 @@ KnobHelper::validateExpressionInternal(const std::string& expression,
         }
     }
 
-    KnobHolder* holder = getHolder();
+    KnobHolder* holder = getExpressionHolder();
     // an application-global holder (the preferences, Settings) has no application instance, nor Python variable
     if ( !holder || !holder->getApp() ) {
         throw std::runtime_error("This parameter cannot have an expression");
     }
+
+    std::string appID = holder->getApp()->getAppIDString();
+    EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
+    // a parameter of a Roto item (its holder is the item's Roto node)
+    std::string itemName;
+    const bool item = getExpressionItemScriptName(&itemName);
+    assert(!item || effect);
 
     std::string exprFuncName;
     {
@@ -3690,7 +3920,17 @@ KnobHelper::validateExpressionInternal(const std::string& expression,
     ///Now define the thisNode variable
 
     std::stringstream ss;
-    ss << "def "  << exprFuncName << "(frame, view):\n";
+    if (item) {
+        // the item and its parameter, found now (see KnobHelperPrivate::declarePythonVariables()), without a
+        // parameter if the item is not in its node (a copy not inserted yet: it is compiled again when it is,
+        // RotoContext::addItem())
+        const std::string nodeFullName = appID + "." + effect->getNode()->getFullyQualifiedName();
+        ss << "natronThisItem = " << nodeFullName << ".getRotoContext().getItemByName(\"" << itemName << "\")\n";
+        ss << "natronThisParam = natronThisItem.getParam(\"" << getName() << "\") if natronThisItem else None\n";
+        ss << "def "  << exprFuncName << "(frame, view, thisItem=natronThisItem, thisParam=natronThisParam):\n";
+    } else {
+        ss << "def "  << exprFuncName << "(frame, view):\n";
+    }
     ss << _imp->declarePythonVariables(true, dimension, expression);
 
 
@@ -3765,10 +4005,11 @@ KnobHelper::validateExpressionInternal(const std::string& expression,
             // attribute, app1.Group1.param.expression0, only if that attribute is this parameter: a parameter named
             // after a method of Effect, a node of its group or another parameter has none, and the object of that
             // name must not get it. A project parameter's attribute (app1.<param>) is set as before.
-            std::string paramPath = holder->getApp()->getAppIDString();
-            EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
-            bool hasOwnAttribute = true;
-            if (effect) {
+            // A parameter of a Roto item has none (Natron 2.5 had no expressions there): the attribute of its name is
+            // the node's parameter.
+            std::string paramPath = appID;
+            bool hasOwnAttribute = !item;
+            if (hasOwnAttribute && effect) {
                 const NodePtr node = effect->getNode();
                 paramPath += "." + node->getFullyQualifiedName();
                 hasOwnAttribute = ( node->getPythonAttribute( getName(), getName() ) == Node::ePythonAttributeParam );
@@ -3897,9 +4138,14 @@ KnobHelper::setExpressionInvalid(int dimension,
         wasValid = _imp->expressions[dimension].exprInvalid.empty();
         _imp->expressions[dimension].exprInvalid = error;
     }
-    if ( getHolder() && getHolder()->getApp() ) {
+    // a result computed while it was valid is not given any more (e.g. the deletion of a node that it reads)
+    if (!valid) {
+        clearExpressionsResults(dimension);
+    }
+    KnobHolder* const exprHolder = getExpressionHolder();
+    if ( exprHolder && exprHolder->getApp() ) {
         if (wasValid && !valid) {
-            getHolder()->getApp()->addInvalidExpressionKnob( std::const_pointer_cast<KnobI>( shared_from_this() ) );
+            exprHolder->getApp()->addInvalidExpressionKnob( std::const_pointer_cast<KnobI>( shared_from_this() ) );
             if (_signalSlotHandler) {
                 _signalSlotHandler->s_expressionChanged(dimension);
             }
@@ -3917,7 +4163,7 @@ KnobHelper::setExpressionInvalid(int dimension,
                 }
             }
             if (!haveOtherExprInvalid) {
-                getHolder()->getApp()->removeInvalidExpressionKnob(this);
+                exprHolder->getApp()->removeInvalidExpressionKnob(this);
             }
             if (_signalSlotHandler) {
                 _signalSlotHandler->s_expressionChanged(dimension);
@@ -3947,14 +4193,34 @@ KnobHelper::setExpressionInternal(int dimension,
     if ( expression.empty() ) {
         return;
     }
-    // A parameter without a holder, such as a Roto shape's or a copy made by createKnobCopy(), has no Python variable:
-    // validateExpression() always fails, and an expression kept as invalid would be run as a function at each
-    // evaluation. A selected shape follows the node's parameter, and gets its expression's value from it without a copy
-    // of the expression (#3141); the undo commands that keep a copy record the expressions apart.
-    if ( !getHolder() ) {
+    // A parameter without a holder, such as a copy made by createKnobCopy(), has no Python variable: validateExpression()
+    // always fails, and an expression kept as invalid would be run as a function at each evaluation (#3141); the undo
+    // commands that keep a copy record the expressions apart. A parameter of a Roto item is evaluated in its node's
+    // context (getExpressionHolder()).
+    KnobHolder* const exprHolder = getExpressionHolder();
+    if (!exprHolder) {
         if (failIfInvalid) {
             throw std::runtime_error("This parameter cannot have an expression");
         }
+
+        return;
+    }
+    if (_imp->expressionsShownOnly) {
+        // the text only: no function, no dependency, no error (see KnobI::areExpressionsShownOnly()). A script
+        // (failIfInvalid) learns that the expression is invalid, or goes nowhere because no shape is selected.
+        if (failIfInvalid) {
+            std::string result;
+            ignore_result( validateExpression(expression, dimension, hasRetVariable, &result) );
+        }
+        PythonObjectRef function; // released after the mutex
+        {
+            std::lock_guard<std::mutex> k(_imp->expressionMutex);
+            _imp->expressions[dimension].hasRet = hasRetVariable;
+            function = std::move(_imp->expressions[dimension].function);
+            _imp->expressions[dimension].originalExpression = expression;
+            _imp->expressions[dimension].exprInvalid.clear();
+        }
+        expressionChanged(dimension);
 
         return;
     }
@@ -3994,7 +4260,7 @@ KnobHelper::setExpressionInternal(int dimension,
         _imp->expressions[dimension].exprInvalid = exprInvalid;
     }
 
-    if ( getHolder() ) {
+    {
         //Parse listeners of the expression, to keep track of dependencies to indicate them to the user.
 
         if (installed) {
@@ -4002,7 +4268,7 @@ KnobHelper::setExpressionInternal(int dimension,
             _imp->parseListenersFromExpression( dimension, exprInvalid.empty() /*logFailure*/ );
         }
         if ( !exprInvalid.empty() ) {
-            AppInstancePtr app = getHolder()->getApp();
+            AppInstancePtr app = exprHolder->getApp();
             if (app) {
                 app->addInvalidExpressionKnob( shared_from_this() );
             }
@@ -4065,17 +4331,20 @@ KnobHelper::replaceNodeNameInExpression(int dimension,
                                         const std::string& newName)
 {
     assert(dimension >= 0 && dimension < _imp->dimension);
-    KnobHolder* holder = getHolder();
-    if (!holder) {
+    // any holder: also a parameter of the project settings, whose expression may name a node (thisApp.Blur1), and a
+    // parameter of a Roto item, which has no holder of its own (getExpressionHolder())
+    if ( !getExpressionHolder() ) {
         return;
     }
-    // any holder: also a parameter of the project settings, whose expression may name a node (thisApp.Blur1)
+    KnobHolder* holder = getHolder();
     std::string hasExpr = getExpression(dimension);
     if ( hasExpr.empty() ) {
         return;
     }
 
-    holder->beginChanges();
+    if (holder) {
+        holder->beginChanges();
+    }
     bool hasRetVar = isExpressionUsingRetVariable(dimension);
     try {
         //Change in expressions the script-name
@@ -4086,7 +4355,9 @@ KnobHelper::replaceNodeNameInExpression(int dimension,
     } catch (...) {
     }
 
-    holder->endChanges(true);
+    if (holder) {
+        holder->endChanges(true);
+    }
 }
 
 bool
@@ -4413,6 +4684,107 @@ KnobHolder*
 KnobHelper::getHolder() const
 {
     return _imp->holder;
+}
+
+void
+KnobHelper::setExpressionItem(RotoDrawableItem* item,
+                              const RotoContextPtr& context)
+{
+    assert( !_imp->holder || !item );
+    if (item) {
+        _imp->expressionContext = context;
+    }
+    std::lock_guard<std::mutex> k(_imp->expressionItemMutex);
+    _imp->expressionItem.store(item);
+}
+
+bool
+KnobHelper::getExpressionItemScriptName(std::string* name) const
+{
+    std::lock_guard<std::mutex> k(_imp->expressionItemMutex);
+    // the item's destructor waits for this lock to clear the pointer: its RotoItem base, which has the name, is alive
+    const RotoDrawableItem* item = _imp->expressionItem.load();
+
+    if (!item) {
+        return false;
+    }
+    *name = item->getScriptName();
+
+    return true;
+}
+
+void
+KnobHelper::releaseExpressionFunctions()
+{
+    std::vector<PythonObjectRef> functions; // released after the mutex (each takes the GIL)
+    {
+        std::lock_guard<std::mutex> k(_imp->expressionMutex);
+        for (Expr& expr : _imp->expressions) {
+            if ( expr.function.get() ) {
+                functions.push_back( std::move(expr.function) );
+            }
+        }
+    }
+}
+
+bool
+KnobHelper::hasExpressionFunction(int dimension) const
+{
+    std::lock_guard<std::mutex> k(_imp->expressionMutex);
+
+    return dimension >= 0 && dimension < (int)_imp->expressions.size() && _imp->expressions[dimension].function.get();
+}
+
+void
+KnobHelper::setClonesNoExpressions()
+{
+    _imp->clonesNoExpressions = true;
+}
+
+void
+KnobHelper::setExpressionsShownOnly(bool shownOnly)
+{
+    _imp->expressionsShownOnly = shownOnly;
+}
+
+bool
+KnobHelper::areExpressionsShownOnly() const
+{
+    return _imp->expressionsShownOnly;
+}
+
+KnobIPtr
+KnobHelper::getExpressionShownFrom(bool anyExpression) const
+{
+    if ( !_imp->expressionsShownOnly || ( QThread::currentThread() != qApp->thread() ) ) {
+        return KnobIPtr();
+    }
+    const EffectInstance* effect = dynamic_cast<const EffectInstance*>( getHolder() );
+    const NodePtr node = effect ? effect->getNode() : NodePtr();
+    const RotoContextPtr roto = node ? node->getRotoContext() : RotoContextPtr();
+
+    return roto ? roto->getItemKnobShownBy(*this, anyExpression) : KnobIPtr();
+}
+
+RotoDrawableItem*
+KnobHelper::getExpressionItem() const
+{
+    return _imp->expressionItem.load();
+}
+
+KnobHolder*
+KnobHelper::getExpressionHolder() const
+{
+    if (_imp->holder) {
+        return _imp->holder;
+    }
+    if ( !_imp->expressionItem.load() ) {
+        return NULL;
+    }
+    const RotoContextPtr context = _imp->expressionContext.lock();
+    const NodePtr node = context ? context->getNode() : NodePtr();
+
+    return node ? node->getEffectInstance().get() : NULL;
 }
 
 void
@@ -5065,8 +5437,14 @@ KnobHelper::slaveToInternal(int dimension,
         _imp->masters[dimension].second = other;
         _imp->masters[dimension].first = otherDimension;
         _imp->mayReadOtherParameters.store(true);
-        if (_imp->holder) {
-            _imp->holder->onKnobMayReadOtherParameters();
+        // a parameter of a Roto item: its node walks it (KnobHolder::getAllExpressionDependenciesRecursive()), unless
+        // it follows a parameter of the node itself, as the selected items do
+        if ( const RotoContextPtr context = _imp->expressionContext.lock() ) {
+            if ( other->getHolder() != getExpressionHolder() ) {
+                context->onItemKnobMayReadOtherParameters();
+            }
+        } else if ( KnobHolder * holder = getHolder() ) {
+            holder->onKnobMayReadOtherParameters();
         }
     }
 
@@ -5552,6 +5930,16 @@ KnobHelper::clearListenersExpressionsResults(int dimension)
     }
 }
 
+// A parameter that only shows the expression of the selected Roto item (KnobI::areExpressionsShownOnly()) gives it to
+// the items, which evaluate it with themselves (thisItem), and to the node's parameters that show it too: not to a
+// parameter of another node that follows it (slaveTo(), unSlave()), which would evaluate it with itself, instead of
+// the value that it follows.
+bool
+KnobHelper::takesExpressionsOf(const KnobI& other) const
+{
+    return !other.areExpressionsShownOnly() || _imp->expressionsShownOnly || (getExpressionItem() != NULL);
+}
+
 void
 KnobHelper::cloneExpressions(KnobI* other,
                              int dimension,
@@ -5559,9 +5947,15 @@ KnobHelper::cloneExpressions(KnobI* other,
 {
     assert( (int)_imp->expressions.size() == getDimension() );
     assert( (dimension == otherDimension) || (dimension != -1) );
-    if ( !getHolder() ) {
-        return; // no expression without a holder (see setExpressionInternal())
+    if ( _imp->clonesNoExpressions || !takesExpressionsOf(*other) ) {
+        return; // see setClonesNoExpressions()
     }
+    if ( !getExpressionHolder() ) {
+        return; // no expression without an expression holder (see setExpressionInternal())
+    }
+    // The results of a Roto item's expression are its own (thisItem, thisParam): not those of the node's parameter
+    // that it follows while the item is selected
+    const bool sameContext = getExpressionItem() == other->getExpressionItem();
     try {
         if (dimension == -1) {
             int dims = std::min( getDimension(), other->getDimension() );
@@ -5570,7 +5964,9 @@ KnobHelper::cloneExpressions(KnobI* other,
                 bool hasRet = other->isExpressionUsingRetVariable(i);
                 if ( !expr.empty() ) {
                     setExpression(i, expr, hasRet, false);
-                    cloneExpressionsResults(other, i, i);
+                    if (sameContext) {
+                        cloneExpressionsResults(other, i, i);
+                    }
                 }
             }
         } else {
@@ -5583,7 +5979,9 @@ KnobHelper::cloneExpressions(KnobI* other,
             bool hasRet = other->isExpressionUsingRetVariable(otherDimension);
             if ( !expr.empty() ) {
                 setExpression(dimension, expr, hasRet, false);
-                cloneExpressionsResults(other, dimension, otherDimension);
+                if (sameContext) {
+                    cloneExpressionsResults(other, dimension, otherDimension);
+                }
             }
         }
     } catch (...) {
@@ -5600,9 +5998,15 @@ KnobHelper::cloneExpressionsAndCheckIfChanged(KnobI* other,
     assert( (dimension == otherDimension) || (dimension != -1) );
     assert(other);
     bool ret = false;
-    if ( !getHolder() ) {
-        return ret; // no expression without a holder (see setExpressionInternal())
+    if ( _imp->clonesNoExpressions || !takesExpressionsOf(*other) ) {
+        return false; // see setClonesNoExpressions()
     }
+    if ( !getExpressionHolder() ) {
+        return ret; // no expression without an expression holder (see setExpressionInternal())
+    }
+    // The results of a Roto item's expression are its own (thisItem, thisParam): not those of the node's parameter
+    // that it follows while the item is selected
+    const bool sameContext = getExpressionItem() == other->getExpressionItem();
     try {
         int dims = std::min( getDimension(), other->getDimension() );
         for (int i = 0; i < dims; ++i) {
@@ -5611,7 +6015,9 @@ KnobHelper::cloneExpressionsAndCheckIfChanged(KnobI* other,
                 bool hasRet = other->isExpressionUsingRetVariable(i);
                 if ( !expr.empty() && ( (expr != _imp->expressions[i].originalExpression) || (hasRet != _imp->expressions[i].hasRet) ) ) {
                     setExpression(i, expr, hasRet, false);
-                    cloneExpressionsResults(other, i, otherDimension);
+                    if (sameContext) {
+                        cloneExpressionsResults(other, i, otherDimension);
+                    }
                     ret = true;
                 }
             }
@@ -5678,6 +6084,8 @@ KnobHelper::cloneCurves(KnobI* other,
     assert(other);
     if (dimension == -1) {
         int dimMin = std::min( getDimension(), other->getDimension() );
+        // all the dimensions as one, for readDimensionsAsOne()
+        MultiDimensionWriteScope mark(this);
         for (int i = 0; i < dimMin; ++i) {
             cloneOneCurve(other, offset, range, i, i);
         }
@@ -5824,8 +6232,11 @@ KnobHelper::addListener(const bool isExpression,
         assert(listenerDimension >= 0 && listenerDimension < listenerIsHelper->_imp->dimension);
         listenerIsHelper->_imp->expressions[listenerDimension].dependencies.push_back( std::move(dependency) );
         listenerIsHelper->_imp->mayReadOtherParameters.store(true);
-        if (listenerIsHelper->_imp->holder) {
-            listenerIsHelper->_imp->holder->onKnobMayReadOtherParameters();
+        // a parameter of a Roto item: its node walks the items (KnobHolder::getAllExpressionDependenciesRecursive())
+        if ( const RotoContextPtr context = listenerIsHelper->_imp->expressionContext.lock() ) {
+            context->onItemKnobMayReadOtherParameters();
+        } else if ( KnobHolder * holder = listenerIsHelper->getHolder() ) {
+            holder->onKnobMayReadOtherParameters();
         }
     }
 }
@@ -6018,13 +6429,31 @@ KnobHelper::getCurrentTime() const
 {
     KnobHolder* holder = getHolder();
 
+    bool hasExpression = false;
+    for (int i = 0; !holder && _imp->expressionItem.load() && !hasExpression && i < getDimension(); ++i) {
+        hasExpression = !getExpression(i).empty();
+    }
+    if (hasExpression) {
+        // A parameter of a Roto item with an expression, read without a time: at the timeline's frame, also in a
+        // render. The items' tree (RotoDrawableItem::refreshNodesConnections()), which the frames share, is chosen
+        // from their parameters at that frame, and a render must read the same ones; the render code reads the
+        // per-frame values at its time. Without an expression, at frame 0, as in Natron 2.5, whose projects render
+        // the same (an item's parameter had no holder).
+        holder = getExpressionHolder();
+        const AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
+        const TimeLinePtr timeline = app ? app->getTimeLine() : TimeLinePtr();
+
+        return timeline ? timeline->currentFrame() : 0;
+    }
+
     return holder && holder->getApp() ? holder->getCurrentTime() : 0;
 }
 
 ViewIdx
 KnobHelper::getCurrentView() const
 {
-    KnobHolder* holder = getHolder();
+    // a parameter of a Roto item: the view of its node (of the render, on a render thread)
+    KnobHolder* holder = getExpressionHolder();
 
     return ( holder && holder->getApp() ) ? holder->getCurrentView() : ViewIdx(0);
 }
@@ -6033,7 +6462,7 @@ std::optional<KnobHelper::ExpressionResultKey>
 KnobHelper::getExpressionResultKey(double time,
                                    ViewIdx view) const
 {
-    const EffectInstance* effect = dynamic_cast<const EffectInstance*>( getHolder() );
+    const EffectInstance* effect = dynamic_cast<const EffectInstance*>( getExpressionHolder() );
     AppInstancePtr app = effect ? effect->getApp() : AppInstancePtr();
 
     if (!app) {
@@ -6108,7 +6537,7 @@ KnobHelper::randomSeed(double time,
                        unsigned int seed) const
 {
     U64 hash = 0;
-    KnobHolder* holder = getHolder();
+    KnobHolder* holder = getExpressionHolder();
 
     if (holder) {
         EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
@@ -6647,6 +7076,22 @@ KnobHelper::getAliasMaster()  const
     return _imp->slaveForAlias;
 }
 
+KnobIPtr
+KnobHelper::getAliasedKnob() const
+{
+    KnobI::ListenerDimsMap listeners;
+
+    getListeners(listeners);
+    for (KnobI::ListenerDimsMap::const_iterator it = listeners.begin(); it != listeners.end(); ++it) {
+        KnobIPtr listener = it->first.lock();
+        if ( listener && (listener->getAliasMaster().get() == this) ) {
+            return listener;
+        }
+    }
+
+    return KnobIPtr();
+}
+
 void
 KnobHelper::getAllExpressionDependenciesRecursive(std::set<NodePtr>& nodes) const
 {
@@ -6710,7 +7155,8 @@ KnobHelper::getAllExpressionDependenciesRecursiveInternal(std::set<NodePtr>& nod
     std::list<KnobIPtr> knobsToInspectRecursive;
 
     for (std::set<KnobIPtr>::iterator it = deps.begin(); it != deps.end(); ++it) {
-        EffectInstance* effect  = dynamic_cast<EffectInstance*>( (*it)->getHolder() );
+        // (a parameter of a Roto shape, of this node or of another one, has no holder: its node is its Roto node)
+        EffectInstance* effect  = dynamic_cast<EffectInstance*>( (*it)->getExpressionHolder() );
         if (effect) {
             NodePtr node = effect->getNode();
 
@@ -6737,6 +7183,8 @@ struct KnobHolder::KnobHolderPrivate
     AppInstanceWPtr app;
     QMutex knobsMutex;
     std::vector<KnobIPtr> knobs;
+    // the knobs that retireKnob() keeps alive, main thread only
+    std::vector<KnobIPtr> retiredKnobs;
 
     // True once a parameter of the holder may read another parameter (see KnobHelperPrivate::mayReadOtherParameters);
     // never cleared.
@@ -6751,6 +7199,7 @@ struct KnobHolder::KnobHolderPrivate
     QMutex overlayRedrawStackMutex;
     int overlayRedrawStack;
     bool isDequeingValuesSet;
+    std::multiset<const KnobI*> unchangedValuesKnobs; // (main thread only, UnchangedValuesScope)
     mutable QMutex paramsEditLevelMutex;
     KnobHolder::MultipleParamsEditEnum paramsEditLevel;
     int paramsEditRecursionLevel;
@@ -6783,6 +7232,7 @@ struct KnobHolder::KnobHolderPrivate
         , overlayRedrawStackMutex()
         , overlayRedrawStack(0)
         , isDequeingValuesSet(false)
+        , unchangedValuesKnobs()
         , paramsEditLevel(eMultipleParamsEditOff)
         , paramsEditRecursionLevel(0)
         , paramsEditLabel()
@@ -6812,6 +7262,7 @@ struct KnobHolder::KnobHolderPrivate
     , overlayRedrawStackMutex()
     , overlayRedrawStack(0)
     , isDequeingValuesSet(other.isDequeingValuesSet)
+    , unchangedValuesKnobs()
     , paramsEditLevel(other.paramsEditLevel)
     , paramsEditRecursionLevel(other.paramsEditRecursionLevel)
     , paramsEditLabel(other.paramsEditLabel)
@@ -6958,6 +7409,13 @@ KnobHolder::removeKnobFromList(const KnobI* knob)
             return;
         }
     }
+}
+
+void
+KnobHolder::retireKnob(const KnobIPtr& knob)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    _imp->retiredKnobs.push_back(knob);
 }
 
 void
@@ -7408,7 +7866,7 @@ void
 KnobHolder::incrHashAndEvaluate(bool isSignificant,
                                 bool refreshMetadata)
 {
-    onSignificantEvaluateAboutToBeCalled(0);
+    onSignificantEvaluateAboutToBeCalled(0, true);
     evaluate(isSignificant, refreshMetadata);
 }
 
@@ -7592,6 +8050,9 @@ KnobHolder::endChanges(bool discardRendering)
 
     bool thisChangeSignificant = false;
     bool thisBracketHadChange = false;
+    // a change of the project: not a knob that follows a link or an expression (its saved state is the link, which
+    // didn't change), nor values that a render queued and that leave the project as it was (UnchangedValuesScope)
+    bool marksProjectModified = false;
     KnobChanges knobChanged;
     {
         QMutexLocker l(&_imp->evaluationBlockedMutex);
@@ -7600,6 +8061,9 @@ KnobHolder::endChanges(bool discardRendering)
         for (KnobChanges::iterator it = knobChanged.begin(); it != knobChanged.end(); ++it) {
             if ( it->knob->getEvaluateOnChange() ) {
                 thisChangeSignificant = true;
+                if ( (it->reason != eValueChangedReasonSlaveRefresh) && ( _imp->unchangedValuesKnobs.count( it->knob.get() ) == 0 ) ) {
+                    marksProjectModified = true;
+                }
             }
 
             if ( !it->valueChangeBlocked && it->knob->getIsMetadataSlave() ) {
@@ -7643,7 +8107,7 @@ KnobHolder::endChanges(bool discardRendering)
 
     // Increment hash only if significant
     if (thisChangeSignificant && thisBracketHadChange && !isLoadingProject && !duringInputChangeAction && !isChangeDueToTimeChange) {
-        onSignificantEvaluateAboutToBeCalled( firstKnobChanged.get() );
+        onSignificantEvaluateAboutToBeCalled(firstKnobChanged.get(), marksProjectModified);
     }
 
     bool guiFrozen = firstKnobChanged ? getApp() && firstKnobChanged->getKnobGuiPointer() && firstKnobChanged->getKnobGuiPointer()->isGuiFrozenForPlayback() : false;
@@ -7880,10 +8344,27 @@ KnobHolder::getAllExpressionDependenciesRecursive(std::set<NodePtr>& nodes) cons
     }
     gExpressionDependenciesHoldersWalkedCount.fetch_add(1, std::memory_order_relaxed);
 
-    QMutexLocker k(&_imp->knobsMutex);
+    {
+        QMutexLocker k(&_imp->knobsMutex);
 
-    for (KnobsVec::const_iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
-        (*it)->getAllExpressionDependenciesRecursive(nodes);
+        for (KnobsVec::const_iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
+            (*it)->getAllExpressionDependenciesRecursive(nodes);
+        }
+    }
+    // The parameters of the shapes and strokes of a Roto node, which have no holder: their expressions are evaluated
+    // in the node's renders (KnobHelper::getExpressionHolder()). Walked only once one may read another node
+    // (RotoContext::onItemKnobMayReadOtherParameters()), not for the selection, which links them to the node's own.
+    const EffectInstance* effect = dynamic_cast<const EffectInstance*>(this);
+    const NodePtr node = effect ? effect->getNode() : NodePtr();
+    const RotoContextPtr roto = node ? node->getRotoContext() : RotoContextPtr();
+    if ( roto && roto->mayItemKnobsReadOtherParameters() ) {
+        const std::list<RotoDrawableItemPtr> items = roto->getAllDrawableItems();
+        for (std::list<RotoDrawableItemPtr>::const_iterator it = items.begin(); it != items.end(); ++it) {
+            const std::list<KnobIPtr>& knobs = (*it)->getKnobs();
+            for (std::list<KnobIPtr>::const_iterator k = knobs.begin(); k != knobs.end(); ++k) {
+                (*k)->getAllExpressionDependenciesRecursive(nodes);
+            }
+        }
     }
 }
 
@@ -8366,6 +8847,24 @@ KnobHolder::isDequeueingValuesSet() const
     }
 }
 
+KnobHolder::UnchangedValuesScope::UnchangedValuesScope(KnobHolder* holder,
+                                                       const KnobI* knob)
+    : _holder(holder)
+    , _knob(knob)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    _holder->_imp->unchangedValuesKnobs.insert(_knob);
+}
+
+KnobHolder::UnchangedValuesScope::~UnchangedValuesScope()
+{
+    const std::multiset<const KnobI*>::iterator found = _holder->_imp->unchangedValuesKnobs.find(_knob);
+    assert( found != _holder->_imp->unchangedValuesKnobs.end() );
+    if ( found != _holder->_imp->unchangedValuesKnobs.end() ) {
+        _holder->_imp->unchangedValuesKnobs.erase(found);
+    }
+}
+
 bool
 KnobHolder::dequeueValuesSet()
 {
@@ -8632,6 +9131,32 @@ KnobI::restoreSecretAndEnabled(const KnobI& saved)
             setEnabled( i, saved.isEnabled(i) );
         }
     }
+}
+
+bool
+setKnobExpressionIfDifferent(KnobI& knob,
+                             int dimension,
+                             const std::string& expression,
+                             bool hasRetVariable)
+{
+    if ( expression.empty() ) {
+        if ( knob.getExpression(dimension).empty() ) {
+            return false;
+        }
+        knob.clearExpression(dimension, true);
+
+        return true;
+    }
+    if ( ( knob.getExpression(dimension) == expression ) && ( knob.isExpressionUsingRetVariable(dimension) == hasRetVariable ) ) {
+        return false;
+    }
+    try {
+        knob.setExpression(dimension, expression, hasRetVariable, false);
+    } catch (const std::exception& e) {
+        qDebug() << "could not restore an expression:" << e.what();
+    }
+
+    return true;
 }
 
 NATRON_NAMESPACE_EXIT

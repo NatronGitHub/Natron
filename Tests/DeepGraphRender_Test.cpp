@@ -790,7 +790,7 @@ TEST(DeepGraphRender, ConnectingAnEffectThatLooksUpstreamSetsUpTheTree)
     const EffectInstancePtr input = chain.lastFilter()->getEffectInstance();
     RectD inputRoD;
     ASSERT_NE( eStatusFailed, input->getRegionOfDefinition_public(input->getHash(), effect->getApp()->getTimeLine()->currentFrame(),
-                                                                   RenderScale::identity, ViewIdx(0), &inputRoD, nullptr) );
+                                                                  RenderScale::identity, ViewIdx(0), &inputRoD, nullptr) );
     ASSERT_FALSE( inputRoD.isNull() );
 
     const int rodBefore = NatronTestPlugin::counter("ProjectLoad.rod");
@@ -958,7 +958,7 @@ TEST(DeepGraphRender, ChangingAParameterThatLooksUpstreamSetsUpTheTree)
     const EffectInstancePtr input = chain.lastFilter()->getEffectInstance();
     RectD inputRoD;
     ASSERT_NE( eStatusFailed, input->getRegionOfDefinition_public(input->getHash(), effect->getApp()->getTimeLine()->currentFrame(),
-                                                                   RenderScale::identity, ViewIdx(0), &inputRoD, nullptr) );
+                                                                  RenderScale::identity, ViewIdx(0), &inputRoD, nullptr) );
     ASSERT_FALSE( inputRoD.isNull() );
 
     const int rodBefore = NatronTestPlugin::counter("ProjectLoad.paramRoD");
@@ -993,7 +993,7 @@ TEST(DeepGraphRender, ChangingAParameterThatSetsAnotherAndLooksUpstreamSetsUpThe
     const EffectInstancePtr input = chain.lastFilter()->getEffectInstance();
     RectD inputRoD;
     ASSERT_NE( eStatusFailed, input->getRegionOfDefinition_public(input->getHash(), input->getApp()->getTimeLine()->currentFrame(),
-                                                                   RenderScale::identity, ViewIdx(0), &inputRoD, nullptr) );
+                                                                  RenderScale::identity, ViewIdx(0), &inputRoD, nullptr) );
     ASSERT_FALSE( inputRoD.isNull() );
 
     // the trees set up: one of each setter for chainRead 1 (both read Source), one for chainRead 2; plus the two roots
@@ -1020,7 +1020,7 @@ TEST(DeepGraphRender, ChangingAParameterThatSetsAnotherAndLooksUpstreamSetsUpThe
         const unsigned long long count = ParallelRenderArgsSetter::getNodesSetUpCount() - before;
         EXPECT_EQ( rodBefore + 1, NatronTestPlugin::counter("ProjectLoad.paramRoD") ) << "chainRead " << c.chainRead;
         EXPECT_EQ( rodWidthBefore + (int)(inputRoD.width() + 0.5), NatronTestPlugin::counter("ProjectLoad.paramRoDWidth") )
-            << "chainRead " << c.chainRead;
+                << "chainRead " << c.chainRead;
         EXPECT_EQ(c.nodesSetUp, (int)count) << "chainRead " << c.chainRead;
     }
 }
@@ -1050,7 +1050,7 @@ TEST(DeepGraphRender, DotsUseTheCacheOfTheirInput)
         const EffectInstancePtr effect = chain.nodes[i]->getEffectInstance();
         RectD cached;
         EXPECT_EQ( eStatusOK, effect->getRegionOfDefinitionFromCache(effect->getHash(), 1., RenderScale::identity, ViewIdx(0), &cached, nullptr) )
-            << "the RoD of " << chain.nodes[i]->getScriptName() << " is not in its cache";
+                << "the RoD of " << chain.nodes[i]->getScriptName() << " is not in its cache";
         EXPECT_EQ(rod, cached);
     }
 
@@ -1133,6 +1133,7 @@ referenceNodeHash(const NodePtr& node,
     }
     Hash64_appendQString( &hash, QString::fromUtf8( node->getScriptName().c_str() ) );
     hash.append( node->getApp()->getProject()->getProjectCreationTime() );
+    hash.append( node->getApp()->getProject()->getCacheIDTag() );
     hash.append( static_cast<U64>( node->getApp()->getProject()->getAlphaToColor() ) );
     hash.computeHash();
 
@@ -1268,7 +1269,8 @@ TEST(DeepGraphRender, IterativeTraversalsKeepResults)
         }
     } destroy = { nodes };
     const char* ids[] = { kNatronTestPluginGenerator, kNatronTestPluginMultiPAR, kNatronTestPluginMultiPAR, kNatronTestPluginMultiPAR,
-                          kNatronTestPluginParams, PLUGINID_NATRON_DOT, PLUGINID_NATRON_DISKCACHE, kNatronTestPluginParams };
+                          kNatronTestPluginParams, PLUGINID_NATRON_DOT, PLUGINID_NATRON_DISKCACHE, kNatronTestPluginParams
+                        };
     for (std::size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i) {
         NodePtr node = createChainNode(ids[i]);
         ASSERT_TRUE( bool(node) ) << ids[i];
@@ -1697,79 +1699,120 @@ TEST(DeepGraphRender, UncachedComponentsAreComputedOncePerCall)
 // The length of the chain of VeryDeepChainOfDisabledNodes
 const int kVeryDeepDisabledChainLength = 10000;
 
+// The length of the chain of VeryDeepChainOfDisabledNodesNeedingOpenGL, and the chunks of the margin that its search
+// uses: callWithLittleStackLeft() stops above the margin with less than two chunks left, so about 32 to 64 KB of stack
+// are left, 16 to 32 bytes per node. A plain recursive search (no std::function) overflows it with GCC 14 at -O0, -O1
+// and -O3 and with Apple clang at -O0 (at -O1, not with 32 KB more left), and the loop still passes with 16 KB less.
+const int kDeepDisabledOpenGLChainLength = 2000;
+const int kDeepDisabledOpenGLMarginChunks = 62;
+
+namespace {
+// A chain of length disabled filters (net.natron.test.MultiPAR) below a node of the plug-in topID, then a DiskCache
+// node, built as one node tree: the hashes and the input-related data are computed once for the whole chain (#1847).
+// The nodes go into nodes, which destroys them.
+struct DisabledChain
+{
+    NodePtr top;
+    NodePtr last;
+    NodePtr output;
+};
+
+void
+buildDisabledChain(NatronTest::NodeScope& nodes,
+                   const char* topID,
+                   int length,
+                   DisabledChain* chain)
+{
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    {
+        CreatingNodeTreeFlag_RAII creatingNodeTree(app);
+        chain->top = nodes.add( createChainNode(topID) );
+        ASSERT_TRUE( bool(chain->top) );
+        chain->last = chain->top;
+        for (int i = 0; i < length; ++i) {
+            NodePtr filter = nodes.add( createChainNode(kNatronTestPluginMultiPAR) );
+            ASSERT_TRUE( bool(filter) );
+            filter->setNodeDisabled(true); // before it is connected: only its own hash changes
+            ASSERT_TRUE( project->connectNodes(0, chain->last, filter) );
+            chain->last = filter;
+        }
+    }
+    project->forceComputeInputDependentDataOnAllTrees();
+    chain->output = nodes.add( createChainNode(PLUGINID_NATRON_DISKCACHE) );
+    ASSERT_TRUE( chain->output && project->connectNodes(0, chain->last, chain->output) );
+    ASSERT_TRUE( chain->last->isNodeDisabled() );
+}
+} // anon namespace
+
 // The walks that follow a run of disabled or identity nodes (EffectInstance::getNearestNonDisabled(),
-// getNearestNonIdentity()) and the search of the nodes that need OpenGL upstream (ParallelRenderArgsSetter::setUpTree(),
-// on the thread that renders, before any GraphDepthGuard) were recursions as deep as the chain: on a chain of 10000
-// disabled filters, with little stack left on the main thread, they overflowed it. The chain starts with a plug-in
-// that needs OpenGL when an OpenGL renderer can be used (the search runs only when the frame has an OpenGL context),
-// and with a generator otherwise.
+// getNearestNonIdentity()) were recursions as deep as the chain: on a chain of 10000 disabled filters, with little
+// stack left on the main thread, they overflowed it. The search of the nodes that need OpenGL upstream is in
+// VeryDeepChainOfDisabledNodesNeedingOpenGL.
 TEST(DeepGraphRender, VeryDeepChainOfDisabledNodes)
 {
     if ( !canRunTest() ) {
         return;
     }
-    const bool withOpenGL = NatronTestPlugin::isAvailable(kNatronTestPluginGPUOnlyRenderFailed) &&
-                            appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering) &&
-                            !appPTR->getOpenGLRenderers().empty();
-    std::unique_ptr<NatronTest::ScopedOpenGLRendering> openGL;
-    if (withOpenGL) {
-        openGL.reset(new NatronTest::ScopedOpenGLRendering);
-    }
     const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
     printStep("start");
-    AppInstancePtr app = appPTR->getTopLevelInstance();
-    ProjectPtr project = app->getProject();
     NatronTest::NodeScope nodes;
-    NodePtr top;
-    NodePtr last;
-    {
-        // one node tree: the hashes and the input-related data are computed once for the whole chain (#1847)
-        CreatingNodeTreeFlag_RAII creatingNodeTree(app);
-        top = nodes.add( createChainNode(withOpenGL ? kNatronTestPluginGPUOnlyRenderFailed : kNatronTestPluginGenerator) );
-        ASSERT_TRUE( bool(top) );
-        last = top;
-        for (int i = 0; i < kVeryDeepDisabledChainLength; ++i) {
-            NodePtr filter = nodes.add( createChainNode(kNatronTestPluginMultiPAR) );
-            ASSERT_TRUE( bool(filter) );
-            filter->setNodeDisabled(true); // before it is connected: only its own hash changes
-            ASSERT_TRUE( project->connectNodes(0, last, filter) );
-            last = filter;
-        }
+    DisabledChain chain;
+    buildDisabledChain(nodes, kNatronTestPluginGenerator, kVeryDeepDisabledChainLength, &chain);
+    if ( ::testing::Test::HasFatalFailure() ) {
+        return;
     }
-    project->forceComputeInputDependentDataOnAllTrees();
-    NodePtr output = nodes.add( createChainNode(PLUGINID_NATRON_DISKCACHE) );
-    ASSERT_TRUE( output && project->connectNodes(0, last, output) );
     printStep("chain of disabled filters built");
-    ASSERT_TRUE( last->isNodeDisabled() );
 
-    const EffectInstancePtr lastEffect = last->getEffectInstance();
+    const EffectInstancePtr lastEffect = chain.last->getEffectInstance();
     EffectInstancePtr nearest;
     callWithLittleStackLeft( [&lastEffect, &nearest]() {
         nearest = lastEffect->getNearestNonDisabled();
     } );
-    EXPECT_EQ( top->getEffectInstance(), nearest ) << "nearest node that is not disabled";
+    EXPECT_EQ( chain.top->getEffectInstance(), nearest ) << "nearest node that is not disabled";
     printStep("getNearestNonDisabled");
 
     nearest.reset();
     callWithLittleStackLeft( [&lastEffect, &nearest]() {
         nearest = lastEffect->getNearestNonIdentity(1.);
     } );
-    EXPECT_EQ( top->getEffectInstance(), nearest ) << "nearest node that is not an identity";
+    EXPECT_EQ( chain.top->getEffectInstance(), nearest ) << "nearest node that is not an identity";
     printStep("getNearestNonIdentity");
+}
 
-    if (!withOpenGL) {
-        NatronTest::skipPart("the nodes upstream that need OpenGL: no OpenGL renderer can be used, or no test plug-in that needs OpenGL");
-
+// The search of the nodes that need OpenGL upstream (ParallelRenderArgsSetter::setUpTree(), on the thread that
+// renders, before any GraphDepthGuard, and only when the frame has an OpenGL context) was a recursion as deep as the
+// chain, which overflowed the stack. The chain starts with a plug-in that needs OpenGL. It needs an OpenGL renderer:
+// on Linux CI, TestsOpenGLSoftware runs it with the software renderer (it skips in Tests there).
+TEST(DeepGraphRender, VeryDeepChainOfDisabledNodesNeedingOpenGL)
+{
+    if ( !canRunTest() ) {
         return;
     }
-    ASSERT_EQ( ePluginOpenGLRenderSupportNeeded, top->getCurrentOpenGLRenderSupport() );
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginGPUOnlyRenderFailed) ||
+         !appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering) ||
+         appPTR->getOpenGLRenderers().empty() ) {
+        GTEST_SKIP() << "no OpenGL renderer can be used, or no test plug-in that needs OpenGL";
+    }
+    const NatronTest::ScopedOpenGLRendering openGL;
+    const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
+    printStep("start");
+    NatronTest::NodeScope nodes;
+    DisabledChain chain;
+    buildDisabledChain(nodes, kNatronTestPluginGPUOnlyRenderFailed, kDeepDisabledOpenGLChainLength, &chain);
+    if ( ::testing::Test::HasFatalFailure() ) {
+        return;
+    }
+    printStep("chain of disabled filters built");
+    ASSERT_EQ( ePluginOpenGLRenderSupportNeeded, chain.top->getCurrentOpenGLRenderSupport() );
     bool needsOpenGL = false;
+    const NodePtr output = chain.output;
     callWithLittleStackLeft( [&output, &needsOpenGL]() {
         AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(false, 0);
         std::unique_ptr<ParallelRenderArgsSetter> setter( makeRenderArgs(output, abortInfo) );
         ParallelRenderArgsPtr args = output->getEffectInstance()->getParallelRenderArgsTLS();
         needsOpenGL = args && args->upstreamNeedsGPU;
-    } );
+    }, kDeepDisabledOpenGLMarginChunks );
     EXPECT_TRUE(needsOpenGL) << "the plug-in that needs OpenGL at the top of the chain was not found";
     printStep("nodes upstream that need OpenGL");
 }
@@ -1978,7 +2021,7 @@ TEST(DeepGraphRender, NodesOnPathsUpstreamOfDiamonds)
         int calls = 0;
         referenceUpdateRecursively(root, targets[i].get(), &updated, &calls);
         EXPECT_EQ( scriptNames( firstOccurrences(updated) ), scriptNames( root->getNodesOnPathsUpstreamTo( targets[i].get() ) ) )
-            << "to " << targets[i]->getScriptName();
+                << "to " << targets[i]->getScriptName();
         if (targets[i] == generator) {
             // the former recursion is exponential on this graph
             EXPECT_LE(1 << kReferenceDiamondsCount, calls);

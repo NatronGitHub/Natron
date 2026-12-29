@@ -163,6 +163,9 @@ public:
     /// one frame after the last frame shown); false if it has none
     bool getClipRange(const NodePtr& node, double* first, double* last) const;
 
+    /// the number of selected keyframes
+    int getSelectedKeyframesCount() const;
+
 public Q_SLOTS:
     void redraw() OVERRIDE FINAL;
 

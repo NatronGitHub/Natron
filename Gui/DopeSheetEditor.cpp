@@ -35,6 +35,7 @@
 
 #include "Gui/ActionShortcuts.h"
 #include "Gui/DopeSheet.h"
+#include "Gui/NodeUndoHistory.h"
 #include "Gui/DopeSheetHierarchyView.h"
 #include "Gui/DopeSheetView.h"
 #include "Gui/Gui.h"
@@ -160,6 +161,12 @@ void
 DopeSheetEditor::removeNode(NodeGui *node)
 {
     _imp->model->removeNode(node);
+}
+
+void
+DopeSheetEditor::forgetUndoHistoryOf(const Node* node)
+{
+    forgetUndoHistoryOfNode(getUndoStack(), node);
 }
 
 void

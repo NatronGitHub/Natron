@@ -83,29 +83,16 @@ Run it and check the exit status::
 
     Natron --no-dialogs --no-settings --cache-dir /tmp/natron-test-cache test_screenshot.py; echo "exit status: $?"
 
-The GUI smoke test of the Natron sources, ``Tests/gui/run_gui_smoke_test.py``, is a longer
-version of this example that also checks that the screenshots are not black, and that
-quitting with :meth:`natron.quit()<NatronEngine.PyCoreApplication.quit>` or by closing the main
-window does not block on "Save changes?" and leaves no auto-save behind. CTest runs it as
-*GuiSmokeTest*; it is skipped (exit status 77) when there is no display, in CI unless
-*NATRON_GUI_TESTS=1* is set, or when the plug-ins are missing.
-
-To catch crashes, run Natron under a debugger: with ``--debugger``, the smoke test runs Natron
-through ``Tests/gui/natron-lldb.sh``, which runs it under lldb in batch mode, prints the
-backtrace of all threads on a crash and exits with status 139 (on macOS, this also avoids the
-system "quit unexpectedly" dialog). When it receives TERM, INT or HUP (e.g. on a timeout), it
-kills Natron too, which lldb runs in its own process group. The environment variable *NATRON_TEST_WRAPPER* can give
-another command to run Natron with. ``natron-lldb.sh`` also works for *NatronRenderer*,
-*natron-python* and the *Tests* binary::
-
-    Tests/gui/natron-lldb.sh -o backtrace.txt build/Renderer/NatronRenderer -t script.py
+Natron's sources have a longer version of this example, the GUI smoke test, and a script that runs
+Natron under lldb and prints the backtraces of all threads when it crashes: see :ref:`maint-gui-tests`
+in the Maintainers Guide. To catch a crash of your own test, run Natron under a debugger.
 
 Tips
 ----
 
 - Call :meth:`saveScreenshot<NatronGui.GuiApp.saveScreenshot>` from the main thread: from the
   script, a timer or a GUI callback. In render threads (e.g. the *afterFrameRender* callback)
-  it does nothing and returns False.
+  it does nothing and returns False (see :ref:`callbacks-threads`).
 - :meth:`natron.quit()<NatronEngine.PyCoreApplication.quit>` removes the auto-saves of the
   projects, and it waits until Natron has finished loading, no nested event loop of Natron (e.g. a
   modal dialog) is running and no project is being saved. Make it the last call of the callback:
@@ -122,6 +109,33 @@ Tips
 - :meth:`natron.quit()<NatronEngine.PyCoreApplication.quit>` also works with
   *NatronRenderer*, e.g. to make a rendering script exit with an error status.
 
+.. _guiTesting-noFocus:
+
+GUI tests in the background
+---------------------------
+
+GUI tests (Python scripts that drive the Natron interface with synthetic Qt events) can run on a
+desktop that someone is using. Set the ``NATRON_TEST_NO_FOCUS`` environment variable to any
+value except ``0`` (an empty value doesn't count), and Natron never takes the keyboard focus:
+
+- the windows are shown without being activated, and Natron doesn't raise or activate its windows
+  by itself;
+- on macOS, the process never becomes the active (frontmost) application: it has no Dock icon and
+  no Cmd-Tab entry, and App Nap is disabled. The "reopen windows?" alert shown after a crash is
+  also disabled.
+
+Natron prints a warning at startup when the variable is set. Don't set it for interactive use:
+the windows and dialogs open behind the other applications, and Natron looks hung.
+
+The test scripts must send their events directly to the target widgets
+(``QApplication.sendEvent``), never move the real pointer, and should read the viewer with
+``QOpenGLWidget.grabFramebuffer()``, which renders the viewer into an offscreen buffer, also when
+its window is not active. A screen capture only shows what is visible on the screen. For example::
+
+    NATRON_TEST_NO_FOCUS=1 Natron --no-settings
+
+with the test started from an ``initGui.py`` startup script (see :doc:`natronpath`).
+
 .. _guiTests:
 
 Automated GUI tests (Natron --test)
@@ -135,28 +149,15 @@ runs it with :option:`--test`, then quits with a status that tells whether the t
 
     Natron --test Tests/gui/test_smoke.py
 
-The in-tree tests are in ``Tests/gui/`` (``test_*.py``, with the helpers of ``natrontest.py``).
-CMake registers each one as a ``ctest`` test named ``gui.<name>`` with the ``gui`` label:
-``ctest -L gui`` runs only the GUI tests, and ``ctest -LE gui`` all the other tests. They need a
-display and OpenGL: without them (e.g. on Linux without ``DISPLAY``: run them under ``xvfb-run``),
-they are reported as skipped. In CI (``CI`` set), they only run where the job sets
-``NATRON_GUI_TESTS=1``, and are skipped otherwise: the Linux job of ``.github/workflows/ci.yml``
-sets it, and runs them under ``xvfb-run`` with the openbox window manager (they are skipped if there is no OpenGL
-context). Configure with ``-DNATRON_BUILD_GUI_TESTS=OFF`` (a CMake option, unlike the environment variable
-``NATRON_GUI_TESTS``) not to register them. Their caches go to the build tree (:option:`--cache-dir`). The plug-ins of
-``Tests/OfxTestPlugin`` are on their ``OFX_PLUGIN_PATH``,
-before the user's one (with CMake older than 3.22, before the ``OFX_PLUGIN_PATH`` of the configure
-step); a test that needs another plug-in (e.g. openfx-misc's Transform) is skipped
-when that plug-in is not found. The built-in Tracker is always listed, but it is made of
-openfx-misc's Transform and CornerPin: a test that creates or loads a Tracker requires
-``TRACKER_PLUGINS`` (``natronheadless.py``, also in ``natrontest.py``).
+Natron's own GUI tests, ``Tests/gui/test_*.py`` in the sources, are examples of such scripts; they use
+the helpers of ``Tests/gui/natrontest.py``. How CTest and the CI run them is in :ref:`maint-gui-tests`. The
+built-in Tracker is made of openfx-misc's Transform and CornerPin: a test that creates or loads a Tracker
+needs them (``TRACKER_PLUGINS`` in ``natronheadless.py``, also in ``natrontest.py``).
 
-A test that needs no user interface is a headless test instead: ``Tests/gui/headless_<name>.py``,
-run by ``NatronRenderer --no-settings --cache-dir <folder> -t`` (the Natron settings are neither restored from the
-user's preferences nor saved in them, and the caches go to the build tree, with their cache version) and
-registered as ``headless.<name>`` with the ``headless`` label. It
-uses the helpers of ``natronheadless.py`` (which only import ``NatronEngine``), and runs in CI on
-every platform.
+A test that needs no user interface is a headless test instead: a script run by
+``NatronRenderer --no-settings --cache-dir <folder> -t script.py`` (the Natron settings are neither restored
+from the user's preferences nor saved in them, and the caches go to *folder*), which needs no display. It
+uses only ``NatronEngine``, and the helpers of ``Tests/gui/natronheadless.py``.
 
 Testing plug-ins with a Natron build
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -192,15 +193,10 @@ and bundle the official plug-ins in ``Plugins/OFX/Natron``. Each archive has one
 directory (``Natron-RB-2.6-<date>-<commit>-Linux-<arch>-no-installer``), with the ``Natron`` and
 ``NatronRenderer`` launchers.
 
-The ``Linux packages`` workflow (``.github/workflows/linux_packages.yml``) replaces these assets in
-place, under the same names, on its weekly run (Sunday) and when it is run on demand on RB-2.6, only
-if both archives were built and passed Natron-Tests (known failures excepted), together with their
-test results, and ``natron_testing-commit.txt`` last. If either archive fails, none of the assets is
-updated, so that they always come from the same Natron commit: a run that fails before the upload
-leaves the previous assets. Pull requests, tags and other branches never update them. An update
-deletes each asset before uploading its replacement, so during an update (a few minutes) a
-download may fail or get files from two builds, and an asset may stay missing until the next run if
-the upload fails: retry the download, and compare ``natron_testing-commit.txt`` before and after.
+The package workflows replace these assets every week, under the same names, only when the
+packages passed their tests: see "The natron_testing pre-release" in :doc:`../maintainers/github-builds`.
+A download during the few seconds of a replacement may fail: retry it, and compare
+``natron_testing-commit.txt`` before and after to check that the files come from the same build.
 
 Each suite's ``run_tests.sh`` fetches the test helpers, ``natronheadless.py`` and ``natrontest.py``
 (which are not in the archives), from ``Tests/gui`` at ``NATRON_COMMIT``: give it the published
@@ -237,10 +233,7 @@ status is 0 if the script returns normally, 77 if it is skipped (:func:`NatronGu
 display or no OpenGL), and 1 if it raises an exception (e.g. a failed ``assert``), if Natron fails to
 start, if a dialog or menu was unexpected, or if the test runs longer than ``NATRON_TEST_TIMEOUT``
 seconds (120 by default: the test is then killed, after printing the Python tracebacks of all
-threads). ctest gives each script 180 seconds; a script that needs longer has the line
-``# NatronGuiTest: timeout <seconds>``, with the reason next to it, which sets both timeouts (Natron's
-30 seconds before ctest's). A crash ends Natron with the signal (ctest reports it as a failure). A
-``sys.exit(status)`` or :meth:`natron.quit(status)<NatronEngine.PyCoreApplication.quit>` in the
+threads). A crash ends Natron with the signal. A ``sys.exit(status)`` or :meth:`natron.quit(status)<NatronEngine.PyCoreApplication.quit>` in the
 script sets the exit status. The script still runs to its end after ``natron.quit()``, and if it
 fails afterwards, the test fails. The Python output is not buffered (``PYTHONUNBUFFERED=1``).
 
@@ -270,28 +263,22 @@ and work as usual. The test mode also isolates the test from the user's session:
   save the Natron settings either. The one setting still read from the
   user's preferences is the Windows option that opens a console window at startup, which Natron reads
   before it knows that it runs a test;
+- the disk caches (the cached images, the OpenFX plug-in cache and the OpenCL program binaries) are in a
+  folder of the run, in its temporary settings directory, removed when Natron exits, unless
+  :option:`--cache-dir` is given (``ctest`` gives a folder of the build tree) or
+  ``NATRON_DISK_CACHE_PATH`` is set: a test run by hand never uses the user's caches. The renders in a
+  separate process that a test starts get the same folder, and keep its cache version in it, not in the
+  user's preferences;
 - the dialogs are recorded (:func:`NatronGuiTest.getDialogLog`).
 
 The test mode does not isolate everything:
 
-- a test run by hand (not through ``ctest``) uses the user's disk cache and OpenFX plug-in cache,
-  unless :option:`--cache-dir` is given or ``NATRON_DISK_CACHE_PATH`` is set (``ctest`` gives a folder
-  of the build tree). Without them, the renders in a separate process that such a test starts, which
-  are not in test mode, also record the cache version of the default cache folder in the user's
-  preferences, as any :option:`--no-settings` render does: run the tests by hand with
-  :option:`--cache-dir`;
 - a test that opens a project file, and is ended by the watchdog or a crash, leaves that project's
   ``.lock`` file: give the tests copies of the projects;
+- a test run by hand that is ended by the watchdog or a crash leaves its temporary settings directory
+  (``NatronGuiTest-settings-*`` in the temporary folder), with the disk caches of the run, which can be
+  large: delete it by hand;
 - ``NATRON_TEST_NO_FOCUS=0`` (set explicitly) lets the windows take the focus;
-- debug builds do not trap floating point exceptions in test mode: the OpenGL driver's threads (e.g.
-  Mesa llvmpipe's, under Xvfb) inherit the trapping, and their shaders raise exceptions.
-
-In debug builds only, ``Natron`` and ``NatronRenderer`` trap floating point exceptions (e.g. a division
-by zero). With the environment variable ``NATRON_NO_FP_TRAPS`` set to ``1``,
-they don't, in any thread, and print a warning at startup. The test mode sets it for its child
-processes, and so do the Python test drivers (``natron_env()`` in ``Tests/gui/natronrunner.py``),
-except for a few checks that pass the caller's value through (e.g. the prompt check of
-*RendererQuitTest*).
 
 A test script runs from the event loop, once the main window is shown: it needs no timer, and
 Natron quits when the script returns, as with
@@ -334,10 +321,6 @@ property for all its widgets), the tab script name (e.g. ``Viewer1``) for a view
 ``PropertiesBin``, and ``nodeCreationDialog`` (with its ``NodeCreationDialogLineEdit``) for the node
 creation dialog.
 
-The tests of the panes and windows use the helpers of ``Tests/gui/natronpanes.py``: the panes and their
-tabs, the header buttons and the menu of a pane (``pane_menu(name, "Split vertical")``), tab drags,
-the menu bar, a file dialog answer that types a path, and the description of the layout.
-
 A widget that Natron deletes with ``QObject::deleteLater()`` (e.g. a closed pane) stays alive until
 the test ends: the test runs from one event of the event loop, and :func:`NatronGuiTest.waitIdle`
 does not delete it. Call ``QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)`` first
@@ -373,30 +356,8 @@ option, ``rename_dialogs()`` lists the rename dialogs shown, ``roto_items()`` gi
 context, ``control_points()`` the positions of a shape's points, and ``displayed_red()`` the red value
 that a viewer displays at a point (the alpha, when it shows the alpha channel).
 
-The functional tests of the main panels:
-
-- Node Graph: ``test_graph_create_connect.py`` (the *Tab* dialog, connecting and disconnecting arrows),
-  ``test_graph_select_edit.py`` (selection, moves, rename, disable, delete, rearrange),
-  ``test_graph_copy_paste.py`` (copy, cut, paste, duplicate, clone, declone),
-  ``test_graph_group_backdrop_view.py`` (group and ungroup, backdrops, framing, the navigator),
-  ``test_graph_insert_extract.py`` (dropping a node onto an arrow, extract, *Ctrl+click*, *Ctrl+F*, *Shift+X*);
-- Properties panel: ``test_param_edit.py`` (each parameter type, folding groups, pages),
-  ``test_param_animate_link_expr.py`` (keys, links, expressions, reset from the right-click menu),
-  ``test_param_field_commit.py`` (what leaving a numeric field commits, also when it shows an expression),
-  ``test_param_field_undo.py`` (*Ctrl+Z* and the redo keys while typing in a field and after *Return*),
-  ``test_param_field_text.py`` (what leaving a multi-line text field commits),
-  ``test_param_drag_link.py`` (*Ctrl+drag* and *Ctrl+Shift+drag* links), ``test_properties_bin.py``
-  (several panels and the buttons of their header), ``test_hover_focus_committed_field.py`` (a field keeps the
-  keyboard focus until Return, then the viewer under the mouse gets it, unless a modal dialog shows),
-  ``test_param_interact_aspect.py`` (the size and aspect ratio of an OpenFX parameter interact);
-- Script Editor: ``test_script_editor.py``;
-- Python panels: ``test_pypanel_keys.py`` (the keys that a docked or floating Python panel doesn't take, Escape);
-- Project: ``test_project_file.py`` (new, open, save, save as, recent files), ``test_preferences_dialog.py``,
-  ``test_preferences_appearance_colors.py`` (the Appearance colours apply when they change, with one restyle of
-  the application for the changes of one pass of the event loop);
-- Viewer, Roto/RotoPaint and Tracker: the tests listed in `Coverage: Viewer, Roto/RotoPaint and Tracker`_ below.
-  They use the helpers of ``natrontest.py`` for the named controls of the viewer: ``find_widget()``,
-  ``click_widget()``, ``choose()`` (an item of a menu button), ``menu_items()`` and ``type_in_field()``.
+For the named controls of the viewer, ``natrontest.py`` has ``find_widget()``, ``click_widget()``,
+``choose()`` (an item of a menu button), ``menu_items()`` and ``type_in_field()``.
 
 The NatronGuiTest module
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -420,6 +381,19 @@ during a test.
 .. function:: isRendering()
 
    Return ``True`` if a render is running or queued.
+
+.. function:: restartRenderTask(nodeName)
+
+   Restart the Progress panel task of the render of the node *nodeName* (its fully qualified
+   name), as its Restart button does: a finished task renders its frame range again, a paused one
+   goes on from the first frame of the task that was not rendered. Raise :class:`ValueError` if
+   the node has no task.
+
+.. function:: renderTaskMessage(nodeName)
+
+   Return the *Task* column of the Progress panel task of the render of the node *nodeName* (its
+   fully qualified name): the file that the render writes, its *Proxy File* for a render at a
+   render scale. Raise :class:`ValueError` if the node has no task.
 
 .. function:: getTimelineKeyframes()
 
@@ -700,13 +674,11 @@ during a test.
 
    Skip the test (exit status 77) unless the environment variable ``NATRON_TEST_INTERACTIVE`` is ``1``.
    A test that needs the real keyboard focus or mouse (which the synthetic events of this module do not
-   use) calls it first, and has the line ``# NatronGuiTest: interactive``, which gives it the ctest label
-   ``gui-interactive`` (in addition to ``gui``), and ``ctest`` runs it with the real focus
-   (``NATRON_TEST_NO_FOCUS=0``; set it too to run the test by hand: under the synthetic focus, the
-   default in test mode, it fails). They are meant for a display that no user works on, e.g. a
-   CI job under Xvfb that sets the variable, or a virtual machine; on a desktop, they only run when the
-   user opts in, because they take the keyboard and mouse. The Linux job of ``.github/workflows/ci.yml``
-   sets ``NATRON_TEST_INTERACTIVE=1``.
+   use) calls it first, and runs with the real focus (``NATRON_TEST_NO_FOCUS=0``: under the synthetic
+   focus, the default in test mode, it fails). Such tests are meant for a display that no user works on,
+   e.g. a CI job under Xvfb that sets the variable, or a virtual machine; on a desktop, they only run when
+   the user opts in, because they take the keyboard and mouse. How Natron's own interactive tests are
+   registered is in :ref:`maint-gui-tests`.
 
 .. function:: holdQuitAfterGuiClosing(seconds, afterProjectReset=False)
 
@@ -727,80 +699,3 @@ during a test.
 
    Stop the test and report it as skipped (exit status 77), e.g. when a plug-in it needs is missing.
    It raises the ``NatronGuiTest.Skip`` exception.
-
-Coverage: Viewer, Roto/RotoPaint and Tracker
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-These tests drive the viewer with its keys, toolbar buttons, menus and fields, and the mouse, and check the viewer
-state, the project and the displayed pixels (``Tests/gui``):
-
-- ``test_viewer_channels``: R, G, B, A, Y, M, Shift+R/G/B/A, the channels menu and the alpha channel menu.
-- ``test_viewer_zoom_pan``: + and -, Ctrl+1, the zoom menu, the wheel zoom around the pointer, the middle-button
-  pan, F and Fit.
-- ``test_viewer_gain_gamma``: the gain and gamma fields and toggle buttons, Up in a field, the display curve menu.
-- ``test_viewer_wipe``: the A and B menus, the number keys and Shift+number, W, the compositing menu, the wipe
-  centre drag, Shift+F, Switch Input A and B (the right-click menu).
-- ``test_viewer_proxy_roi_pause``: the proxy mode (Ctrl+P, its button, Alt+1 to Alt+5, its menu), the region of
-  interest (Alt+W and a drag from each corner, an edge drag past the opposite edge, Shift+W), the pause (P and its button).
-- ``test_viewer_color_picker``: the info bar (bounding box, pointer position and colour), Ctrl+click and
-  Ctrl+Shift+drag colour picking.
-- ``test_viewer_frame_stepping``: the frame, increment and keyframe keys and buttons, the current frame field, the
-  playback in and out points, playback forward and backward (L, J) and stop (K), the frames it shows, its loop at
-  the in and out points and the Bounce mode, a keyframe seek and parameter changes during a playback.
-- ``test_viewer_display_options``: the checkerboard, clip to format (its button and Shift+C).
-- ``test_viewer_overlay_info``: the overlays of the nodes whose settings panel is open, hidden parameters, O.
-- ``test_overlay_focus``: the keyboard focus of the OpenFX interacts: GainFocus before any pen or key action, from
-  the hover, a click or a key, LoseFocus when the focus goes (after the pen up of a drag, once a dialog is gone), with
-  two viewers, a deactivated window and a deleted viewer; no pen motion and no passed key without the focus; the pen
-  up at the last pen position of a drag whose release a dialog took, or that its viewer's deletion ended.
-- ``test_overlay_builtin_hover``: Natron's own overlays (Roto) keep the pen motions of the hover while a text field
-  has the focus.
-- ``test_keys_inactive_window`` (interactive, X11): no key reaches Natron while another application's window has
-  the focus, also with the mouse over the viewer.
-- ``test_viewer_layer_full_frame``: the layer menu (a layer of a Shuffle, then the colour layer again), and Full
-  Frame: zoomed in, the viewer renders what it shows, with Full Frame the rest of the image, which a pan then shows
-  without rendering again (without Full Frame, the same pan renders).
-- ``test_viewer_return_key`` (interactive): Return swaps the inputs A and B while the viewer has the keyboard
-  focus.
-- ``test_roto_shapes``: a Bezier drawn point by point and closed, a point drag, select all and delete, the ellipse
-  and the rectangle, each with undo and redo, and the rendered shapes.
-- ``test_roto_points``: the tangents of a point made by a drag, the Add, Remove, Cusp and Smooth Points tools, with
-  undo and redo.
-- ``test_rotopaint_strokes``: a brush stroke (its points and paint), Pencil points and the eraser, with undo and
-  redo.
-- ``test_rotopaint_smear``: a Smear stroke across an edge, which drags the dark side into the bright one.
-- ``test_roto_shape_modifiers``: the Ellipse and Rectangle tools with Ctrl (from the centre), Shift (a circle or
-  a square) and both, the keys held during the drag, each shape with undo and redo.
-- ``test_roto_feather``: the Feather parameter of the selected shape, a feather point dragged with the Select
-  Feather Points tool (Q), Remove Feather (Shift+E), each with undo and redo and the rendered soft edge.
-- ``test_roto_shape_keyframes``: the keyframe of a new shape, the keyframes added (with auto-keying) by a drag, a
-  transform, Add Points and Smooth Points at another frame, and the interpolation between them, the keyframes on
-  the timeline, the Add Keyframe and Remove Keyframe buttons of the viewer, the Remove keyframe and Clear animation
-  buttons of the Roto panel, the deletion of the shape's keyframes in the Curve Editor and their paste onto
-  themselves, each with undo and redo and the rendered shape of each frame.
-- ``test_rotopaint_clone``: the Clone tool (C), the clone offset set by a drag with Ctrl held, a stroke that
-  paints the source there, with undo and redo.
-- ``test_tracker_track_point``: a track added with Add Track (undo and redo) and tracked to the next frame (C).
-- ``test_tracker_transform_handles``: the Tracker's transform and corner-pin handles, each drag one undo step and a
-  user edit for ``onParamChanged``.
-
-``test_viewer_return_key`` needs the real keyboard focus (Return swaps A and B only while the viewer has it, which
-synthetic events don't give): it is an interactive test (see :func:`requireInteractive`), which the Linux CI job
-runs.
-
-Coverage: Curve Editor, Dope Sheet, timeline and undo stacks
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-The functional tests of the animation panels, in ``Tests/gui/``, and what they drive (the suite grows panel by
-panel; the ``*_regressions.py`` files hold the regression tests of fixed bugs, one check per bug):
-
-- Curve Editor: ``test_curve_editor_keys.py`` (rows, Frame All, selecting, moving, scaling, deleting and adding
-  keyframes), ``test_curve_editor_interpolation.py`` (the interpolation keys and menu, the derivatives),
-  ``test_curve_editor_curves.py`` (the shown curves, copy and paste, expressions as curves and the expression
-  field), ``test_curve_editor_predefined.py`` (Negate, Reverse, Loop); ``test_curve_editor_regressions.py``.
-- Dope Sheet: ``test_dope_sheet_keys.py`` (rows, moving, scaling, deleting, copying and adding keyframes, the
-  interpolation keys), ``test_dope_sheet_clips.py`` (the clips of Read, TimeOffset, FrameRange and Retime nodes),
-  ``test_dope_sheet_sync.py`` (with the Curve Editor and the timeline); ``test_dope_sheet_regressions.py``.
-- Timeline: ``test_timeline.py`` (the current frame, the playback range and its in and out points, the
-  cached-frames line).
-- The undo stacks of the panels: ``test_undo_stack.py``.

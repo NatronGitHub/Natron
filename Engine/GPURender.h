@@ -227,7 +227,7 @@ public:
      * @brief A queue of device couldn't be created (why): only the frame that wanted it renders without the API, as
      * the failure may be transient (memory taken by other frames or applications). The device is disabled when
      * deviceLost, or after kMaxQueueFailures failures in a row (a warning for the others). queueCreated() resets the
-     * count.
+     * count. Each failure also trims the API's buffer pools (trimBufferPools()).
      **/
     void queueFailed(int device, const std::string& why, bool deviceLost);
     void queueCreated(int device);
@@ -237,9 +237,24 @@ public:
     /// bufferApiSupport(), of OpenGL OfxEffectInstance::supportsOpenGLRender().
     virtual void setHostProperties(OFX::Host::Property::Set& host) const = 0;
 
-    /// Clear all caches: the API's caches (e.g. OpenCL's program cache). Renders may run (only the viewers' are
-    /// aborted first, AppManager::clearAllCaches()): a queue leased before keeps its device until it is released.
+    /// Clear all caches: the API's caches (e.g. OpenCL's program cache; OpenCL and Metal also drop their Devices from
+    /// the backend, CUDA keeps them). Renders may run (only the viewers' are aborted first,
+    /// AppManager::clearAllCaches()): a queue leased before keeps its device until it is released.
     virtual void clearCaches() {}
+
+    /**
+     * @brief Releases the device memory that the API's Devices keep idle between renders (HostSupport's buffer pools,
+     * Hooks::bufferPoolBytes: 512 MiB per Device by default, which would stay held until the Device goes; system RAM
+     * on Apple silicon, integrated GPUs and CPU OpenCL devices): Clear all caches (before clearCaches()), and a change
+     * of the API's Preferences (Settings::onKnobValueChanged()). Renders may run: the buffers of their sessions go
+     * back to the pool when they end, after the trim. Default: nothing (OpenGL).
+     **/
+    virtual void trimBufferPools() {}
+
+    /// The API was turned off in the Preferences: drops its Devices from the backend (a Device that a queue still
+    /// uses goes, with its pool, when its last queue is given back), so that the buffers that the renders still
+    /// running give back don't stay held. The next render with the API creates them again. Default: nothing (OpenGL).
+    virtual void dropDevices() {}
 
 protected:
     void setDevices(std::vector<GPUDeviceInfo> devices);
@@ -250,6 +265,7 @@ private:
     bool usableLocked(int device) const;
 
     const GPUApi _api;
+    // protects the members below; a leaf: no other lock is taken and the driver is not called while it is held
     mutable std::mutex _mutex;
     std::vector<GPUDeviceInfo> _devices;
     std::vector<int> _enabled;
@@ -272,6 +288,9 @@ public:
     virtual std::string error() const = 0;
     /// the queue couldn't be created because the device is gone or unusable (not a transient failure)
     virtual bool deviceLost() const { return false; }
+    /// releases the idle device memory of the queue's Device (HostSupport's Device::trimBufferPool()), e.g. after a
+    /// render on it ran out of GPU memory; nothing if it has no Device
+    virtual void trimBufferPool() {}
 };
 
 /// What a render scope opens on a thread for an API (Metal: an autorelease pool; CUDA: the device's context)
@@ -315,6 +334,13 @@ public:
                                                      OFX::Host::ImageEffect::Image* image,
                                                      const OfxRectI& renderWindow) = 0;
     bool hasOutput() const { return _hasOutput; }
+    /// The render ran out of GPU memory (kOfxStatGPUOutOfMemory or kOfxStatErrMemory from the action or the readback;
+    /// not a failed setOutput(), whose allocations HostSupport retried after clearing the pool): once the session has
+    /// given its buffers back, its renderRoI() trims the Device of its queue (GPUQueueLease::trimBufferPool()), so that
+    /// the next renders, the plug-in's own allocations included, get that memory. ofxGPURender.h: "If a plug-in returns
+    /// kOfxStatGLOutOfMemory, the host may choose to free resources on the GPU"
+    void setOutOfMemory() { _outOfMemory = true; }
+    bool outOfMemory() const { return _outOfMemory; }
     /// clipGetImage during the session (thread-safe): for an input, cpuImage (not consumed) copied to the API; for
     /// the output, the output of setOutput(). A new reference, nullptr if it failed (then failed())
     virtual OFX::Host::ImageEffect::Image* getImage(OFX::Host::ImageEffect::ClipInstance& clip,
@@ -344,6 +370,7 @@ private:
     const GPUApi _api;
     GPUQueueLease& _queue;
     bool _hasOutput = false;
+    bool _outOfMemory = false;
     OFX::Host::ImageEffect::Image* _output = nullptr; ///< the host's output image
 };
 
@@ -416,6 +443,22 @@ public:
         }
     }
 
+    /// trimBufferPool() on each Device created and not dropped since (GPUApiBackend::trimBufferPools()), without the
+    /// mutex (it calls the driver)
+    void trimBufferPools()
+    {
+        std::vector<std::shared_ptr<Device> > devices;
+        {
+            std::lock_guard<std::mutex> l(_mutex);
+            devices = _devices;
+        }
+        for (const std::shared_ptr<Device>& d : devices) {
+            if (d) {
+                d->trimBufferPool();
+            }
+        }
+    }
+
     /// the Device of device if it was created (and not dropped since); nullptr otherwise
     std::shared_ptr<Device> cached(int device) const
     {
@@ -463,8 +506,8 @@ public:
 
 private:
     const Create _create;
-    std::mutex _createMutex; // (device() only, before _mutex)
-    mutable std::mutex _mutex;
+    std::mutex _createMutex; // one Device created at a time (device() only, held across _create, before _mutex)
+    mutable std::mutex _mutex; // protects _infos and _devices; never held while a Device is created (the driver)
     std::vector<Info> _infos;
     std::vector<std::shared_ptr<Device> > _devices;
 };
@@ -480,6 +523,13 @@ public:
     virtual std::string error() const OVERRIDE { return _error; }
     /// no Device: it couldn't be created
     virtual bool deviceLost() const OVERRIDE { return !_device; }
+
+    virtual void trimBufferPool() OVERRIDE
+    {
+        if (_device) {
+            _device->trimBufferPool();
+        }
+    }
 
     /// the Device (nullptr if deviceLost()), shared with the table
     const std::shared_ptr<Device>& sharedDevice() const { return _device; }
@@ -582,6 +632,7 @@ private:
     };
 
     const Backends _backends;
+    // protects _slots, for the frame's threads; never held while a lease is taken (the driver, see acquire())
     std::mutex _mutex;
     std::array<Slot, kGPUApiCount> _slots;
 };

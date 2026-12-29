@@ -42,7 +42,7 @@ Functions
 - def :meth:`clearSelection<NatronGui.GuiApp.clearSelection>` ([group=None])
 - def :meth:`registerPythonPanel<NatronGui.GuiApp.registerPythonPanel>` (panel,pythonFunction)
 - def :meth:`unregisterPythonPanel<NatronGui.GuiApp.unregisterPythonPanel>` (panel)
-- def :meth:`renderBlocking<NatronGui.GuiApp.renderBlocking>` (effect,firstFrame,lastFrame,frameStep)
+- def :meth:`renderBlocking<NatronGui.GuiApp.renderBlocking>` (effect,firstFrame,lastFrame[,frameStep[,renderScale]])
 - def :meth:`renderBlocking<NatronGui.GuiApp.renderBlocking>` (tasks)
 
 .. _guiApp.details:
@@ -66,6 +66,16 @@ To create a new custom python panel, there are several ways to do it:
 
 Once created, you can register the panel in the project so that it gets saved into the layout
 by calling :func:`registerPythonPanel(panel,pythonFunction)<NatronGui.GuiApp.registerPythonPanel>`
+
+The user interface may only be used from the main thread. The functions that change it (the dialogs,
+:func:`createModalDialog()<NatronGui.GuiApp.createModalDialog>`,
+:func:`moveTab()<NatronGui.GuiApp.moveTab>`, :func:`restoreDefaultLayout()<NatronGui.GuiApp.restoreDefaultLayout>`,
+:func:`registerPythonPanel()<NatronGui.GuiApp.registerPythonPanel>` and
+:func:`unregisterPythonPanel()<NatronGui.GuiApp.unregisterPythonPanel>`, the selection and copy and paste functions)
+raise :class:`RuntimeError` when not called from the main thread, e.g. from a callback that runs in a render
+thread; :func:`saveScreenshot()<NatronGui.GuiApp.saveScreenshot>` returns False there. The getters don't check the
+thread: call them from the main thread too.
+
 
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -350,7 +360,7 @@ Returns a user panel matching the given *scriptName* if there is any.
 
 
 
-.. method:: GuiApp.renderBlocking(effect,firstFrame,lastFrame,frameStep)
+.. method:: GuiApp.renderBlocking(effect,firstFrame,lastFrame[,frameStep[,renderScale]])
 
     :param effect: :class:`Effect<NatronEngine.Effect>`
 
@@ -360,11 +370,13 @@ Returns a user panel matching the given *scriptName* if there is any.
 
     :param frameStep: :class:`int`
 
+    :param renderScale: :class:`float`
+
 Starts rendering the given *effect* on the frame-range defined by [*firstFrame*,*lastFrame*].
 The *frameStep* parameter indicates how many frames the timeline should step after rendering
 each frame. The value must be greater or equal to 1.
-The *frameStep* parameter is optional and if not given will default to the value of the
-**Frame Increment** parameter in the Write node.
+The *frameStep* parameter is optional and defaults to 1. (In a task of the list form below, a
+missing *frameStep* defaults to the **Frame Increment** parameter of the Write node.)
 
 For instance::
 
@@ -372,11 +384,20 @@ For instance::
 
 Would render the frames 1,3,5,7,9
 
+The *renderScale* parameter renders and writes the frames at a render scale, 1 by default, as
+:func:`render()<NatronEngine.App.render>` does: to the *Proxy File* of the Write node, for its
+*Proxy Scale*, which this function never sets.
+
+.. versionchanged:: 2.6
+    The *renderScale* parameter. An *effect* that is not a Write or DiskCache node is refused, in this form and
+    in the list form below; before, this form rendered the frames of another node and wrote nothing, and both
+    forms accepted a Viewer or the Output node of a group.
 
 This is a blocking function.
 A blocking render means that this function returns only when the render finishes (from failure or success).
 
-This function should only be used to render with a Write node or DiskCache node.
+The *effect* must be a Write node or a DiskCache node: for another node, a Viewer or the Output node of
+a group included, this function prints "Invalid write node" and renders nothing.
 
 
 .. method:: GuiApp.renderBlocking(tasks)
@@ -386,11 +407,13 @@ This function should only be used to render with a Write node or DiskCache node.
    :param tasks: :class:`list`
 
 This function takes a list of tuples (or of other sequences, such as lists) of the form
-*(effect,firstFrame,lastFrame[,frameStep])*.
+*(effect,firstFrame,lastFrame[,frameStep[,renderScale]])*.
 The *frameStep* is optional in the tuple and if not set will default to the value of the
-**Frame Increment** parameter in the Write node.
-A task whose first item is not an :class:`Effect<NatronEngine.Effect>`, or whose frames are not numbers,
-raises :class:`TypeError`.
+**Frame Increment** parameter in the Write node. The *renderScale* is optional too, 1 by default.
+A task whose first item is not an :class:`Effect<NatronEngine.Effect>`, or whose frames or render scale are not
+numbers, raises :class:`TypeError`.
+A task whose *effect* is not a Write or DiskCache node prints "Invalid write node", and then no task is
+rendered.
 
 This is an overloaded function. Same as :func:`render(effect,firstFrame,lastFrame,frameStep)<NatronEngine.App.render>`
 but all *tasks* will be rendered concurrently.

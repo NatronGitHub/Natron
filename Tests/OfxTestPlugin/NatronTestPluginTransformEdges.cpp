@@ -20,15 +20,21 @@
 // transforms (kFnOfxImageEffectCanTransform on the effect) and that receives the folded transform on its Source
 // (kFnOfxImageEffectCanTransform on the clip), as the Transform plug-in of openfx-misc.
 // - kFnOfxImageEffectActionGetTransform: a rotation by its "rotate" parameter (degrees about the origin, 0 by default)
-//   followed by a translation by its "tx" and "ty" parameters (1 and 0 by default), on Source, and its "edges"
-//   parameter as kNatronOfxImageEffectPropTransformEdges (ofxNatron.h). The parameter takes any integer, so that a test
-//   can set a value that isn't valid. With its "fold" Boolean parameter off (on by default), the action returns
-//   kOfxStatReplyDefault instead: the node isn't folded, and a chain of transforms breaks there.
+//   followed by a translation by its "tx" and "ty" parameters (1 and 0 by default, in pixels at render scale 1: the
+//   matrix, in pixels at the render scale of the action, translates by them times that scale), on Source, and its
+//   "edges" parameter as kNatronOfxImageEffectPropTransformEdges (ofxNatron.h). The parameter takes any integer, so
+//   that a test can set a value that isn't valid. With its "fold" Boolean parameter off (on by default), the action
+//   returns kOfxStatReplyDefault instead: the node isn't folded, and a chain of transforms breaks there.
 // - kOfxImageEffectActionGetRegionsOfInterest: with its "roi" Boolean parameter on (off by default), the region of
 //   interest on Source is the bounding box of the requested region mapped by the inverse of that transform (at render
 //   scale 1 and pixel aspect ratio 1, where pixel and canonical coordinates are the same), not clamped to the edge of
 //   Source: openfx-supportext's Transform on a host that clamps it (kNatronOfxImageEffectHostPropSupportsTransformEdges).
-//   Off, the host's default (the requested region).
+//   Off, the host's default (the requested region). With its "directRight" Boolean parameter on (off by default), the
+//   region of interest on Direct (below) is the right half of the requested region: away from the low x edge of a
+//   source that Direct reads too. With its "sourceLeft" Boolean parameter on (off by default, and "roi" off), the
+//   region of interest on Source is the left half of the requested region.
+// - kOfxImageEffectActionRender with its "counters" Boolean parameter off (on by default): copies Source, as below,
+//   and sets no counter, so that the counters are those of another node of the graph.
 // - kOfxImageEffectActionRender: fetches the Source image and sets the counters
 //   "TransformEdges.render.edges" to its kNatronOfxImageEffectPropTransformEdges (-1 if it has none) and
 //   "TransformEdges.render.tx" to the x translation of its kFnOfxPropMatrix2D, rounded (-1 if it has none), and
@@ -37,7 +43,17 @@
 //   no source pixels), it sets "TransformEdges.render.noSource" to 1 and the other counters are unchanged. It copies
 //   the source pixels to the output image, as EdgeCopy (below) does, without applying its transform: when Natron
 //   doesn't fold it, a node below reads that output. It doesn't support tiles: its region of interest is its region
-//   of definition.
+//   of definition. If its optional input Direct, which can't transform (the second input of a Merge), is connected,
+//   it also fetches the Direct image and sets "TransformEdges.render.directX1" and ".directX2" to its x bounds, and
+//   "TransformEdges.render.directPixel" to the red value of its pixel at the last column and first row of the render
+//   window times 1000, rounded (-1 if the image has no such pixel).
+//
+// net.natron.test.TransformEdgesFullSize: the same, but its actions fail at a render scale other than 1, as a plug-in
+// that doesn't support render scale: Natron renders it at scale 1 and downscales its output.
+//
+// net.natron.test.TransformEdgesTiles: the same, but it supports tiles: Natron renders it over its region of
+// interest, not its whole region of definition. Each render adds the area of its render window to the counter
+// "TransformEdgesTiles.render.pixels".
 //
 // net.natron.test.TransformEdgesApplies: the same, but the effect doesn't set kFnOfxImageEffectCanTransform: Natron
 // doesn't fold it into a chain, but folds the transforms upstream into its Source (which accepts them), as a masked
@@ -69,6 +85,10 @@ const char* const kParamTx = "tx";
 const char* const kParamTy = "ty";
 const char* const kParamRotate = "rotate";
 const char* const kParamRoI = "roi";
+const char* const kParamDirectRight = "directRight";
+const char* const kParamSourceLeft = "sourceLeft";
+const char* const kParamCounters = "counters";
+const char* const kClipDirect = "Direct";
 
 OfxHost* gHost = 0;
 const OfxPropertySuiteV1* gPropSuite = 0;
@@ -88,6 +108,8 @@ defineClip(OfxImageEffectHandle effect,
     gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
     if (std::strcmp(name, kOfxImageEffectSimpleSourceClipName) == 0) {
         gPropSuite->propSetInt(props, kFnOfxImageEffectCanTransform, 0, 1);
+    } else if (std::strcmp(name, kClipDirect) == 0) {
+        gPropSuite->propSetInt(props, kOfxImageClipPropOptional, 0, 1);
     }
 
     return kOfxStatOK;
@@ -140,24 +162,49 @@ getRegionsOfInterest(OfxImageEffectHandle effect,
 {
     OfxParamSetHandle paramSet = 0;
     OfxParamHandle roiParam = 0;
+    OfxParamHandle directRightParam = 0;
+    OfxParamHandle sourceLeftParam = 0;
     double time = 0.;
     int roi = 0;
+    int directRight = 0;
+    int sourceLeft = 0;
+    double r[4];
 
     if ( (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
          (gParamSuite->paramGetHandle(paramSet, kParamRoI, &roiParam, 0) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, kParamDirectRight, &directRightParam, 0) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, kParamSourceLeft, &sourceLeftParam, 0) != kOfxStatOK) ||
          (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) != kOfxStatOK) ||
-         (gParamSuite->paramGetValueAtTime(roiParam, time, &roi) != kOfxStatOK) ) {
+         (gParamSuite->paramGetValueAtTime(roiParam, time, &roi) != kOfxStatOK) ||
+         (gParamSuite->paramGetValueAtTime(directRightParam, time, &directRight) != kOfxStatOK) ||
+         (gParamSuite->paramGetValueAtTime(sourceLeftParam, time, &sourceLeft) != kOfxStatOK) ||
+         (gPropSuite->propGetDoubleN(inArgs, kOfxImageEffectPropRegionOfInterest, 4, r) != kOfxStatOK) ) {
         return kOfxStatFailed;
     }
+    if (directRight) {
+        const double right[4] = { 0.5 * (r[0] + r[2]), r[1], r[2], r[3] };
+        gPropSuite->propSetDoubleN(outArgs, "OfxImageClipPropRoI_Direct", 4, right);
+    }
     if (!roi) {
+        if (sourceLeft) {
+            const double left[4] = { r[0], r[1], 0.5 * (r[0] + r[2]), r[3] };
+            gPropSuite->propSetDoubleN(outArgs, "OfxImageClipPropRoI_" kOfxImageEffectSimpleSourceClipName, 4, left);
+
+            return kOfxStatOK;
+        }
+        // the requested region on Source, as the host's default
+        if (directRight) {
+            gPropSuite->propSetDoubleN(outArgs, "OfxImageClipPropRoI_" kOfxImageEffectSimpleSourceClipName, 4, r);
+
+            return kOfxStatOK;
+        }
+
         return kOfxStatReplyDefault;
     }
     double m[9];
     int edges = 0;
     int fold = 1;
-    double r[4];
-    if ( !getMatrix(effect, time, m, &edges, &fold) ||
-         (gPropSuite->propGetDoubleN(inArgs, kOfxImageEffectPropRegionOfInterest, 4, r) != kOfxStatOK) ) {
+    if ( !getMatrix(effect, time, m, &edges, &fold) ) {
         return kOfxStatFailed;
     }
     // the inverse of the rotation and translation: p = R^-1 (q - t)
@@ -187,6 +234,7 @@ getTransform(OfxImageEffectHandle effect,
     double matrix[9];
     int edges = 0;
     int fold = 1;
+    double scale[2] = { 1., 1. };
 
     if ( (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) != kOfxStatOK) ||
          !getMatrix(effect, time, matrix, &edges, &fold) ) {
@@ -195,6 +243,10 @@ getTransform(OfxImageEffectHandle effect,
     if (!fold) {
         return kOfxStatReplyDefault;
     }
+    // the matrix is in pixels at the render scale of the action
+    gPropSuite->propGetDoubleN(inArgs, kOfxImageEffectPropRenderScale, 2, scale);
+    matrix[2] *= scale[0];
+    matrix[5] *= scale[1];
     gPropSuite->propSetString(outArgs, kOfxPropName, 0, kOfxImageEffectSimpleSourceClipName);
     gPropSuite->propSetDoubleN(outArgs, kFnOfxPropMatrix2D, 9, matrix);
     gPropSuite->propSetInt(outArgs, kNatronOfxImageEffectPropTransformEdges, 0, edges);
@@ -210,11 +262,20 @@ render(OfxImageEffectHandle effect,
 {
     OfxImageClipHandle clip = 0;
     OfxPropertySetHandle image = 0;
+    OfxParamSetHandle paramSet = 0;
+    OfxParamHandle countersParam = 0;
     double time = 0.;
+    int counters = 1;
 
     if ( (gEffectSuite->clipGetHandle(effect, kOfxImageEffectSimpleSourceClipName, &clip, 0) != kOfxStatOK) ||
-         (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) != kOfxStatOK) ) {
+         (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) != kOfxStatOK) ||
+         (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, kParamCounters, &countersParam, 0) != kOfxStatOK) ||
+         (gParamSuite->paramGetValueAtTime(countersParam, time, &counters) != kOfxStatOK) ) {
         return kOfxStatFailed;
+    }
+    if (!counters) {
+        return edgeCopyRender(effect, inArgs);
     }
     if ( (gEffectSuite->clipGetImage(clip, time, 0, &image) != kOfxStatOK) || !image ) {
         natronTestSetCounter("TransformEdges.render.noSource", 1);
@@ -247,6 +308,30 @@ render(OfxImageEffectHandle effect,
         }
     }
     gEffectSuite->clipReleaseImage(image);
+    OfxImageClipHandle direct = 0;
+    OfxPropertySetHandle directProps = 0;
+    int connected = 0;
+    if ( (gEffectSuite->clipGetHandle(effect, kClipDirect, &direct, &directProps) == kOfxStatOK) &&
+         (gPropSuite->propGetInt(directProps, kOfxImageClipPropConnected, 0, &connected) == kOfxStatOK) && connected &&
+         (gEffectSuite->clipGetImage(direct, time, 0, &image) == kOfxStatOK) && image ) {
+        OfxRectI window = { 0, 0, 0, 0 };
+        int directPixel = -1;
+        if (gPropSuite->propGetIntN(image, kOfxImagePropBounds, 4, &bounds.x1) == kOfxStatOK) {
+            natronTestSetCounter("TransformEdges.render.directX1", bounds.x1);
+            natronTestSetCounter("TransformEdges.render.directX2", bounds.x2);
+            if ( (gPropSuite->propGetIntN(inArgs, kOfxImageEffectPropRenderWindow, 4, &window.x1) == kOfxStatOK) &&
+                 (gPropSuite->propGetPointer(image, kOfxImagePropData, 0, &data) == kOfxStatOK) &&
+                 (gPropSuite->propGetInt(image, kOfxImagePropRowBytes, 0, &rowBytes) == kOfxStatOK) && data &&
+                 (bounds.x1 <= window.x2 - 1) && (window.x2 - 1 < bounds.x2) && (bounds.y1 <= window.y1) &&
+                 (window.y1 < bounds.y2) ) {
+                const char* row = (const char*)data + (std::ptrdiff_t)(window.y1 - bounds.y1) * rowBytes;
+                const float* p = (const float*)row + 4 * (window.x2 - 1 - bounds.x1);
+                directPixel = (int)std::lround(*p * 1000.);
+            }
+        }
+        natronTestSetCounter("TransformEdges.render.directPixel", directPixel);
+        gEffectSuite->clipReleaseImage(image);
+    }
 
     return edgeCopyRender(effect, inArgs);
 }
@@ -290,6 +375,9 @@ transformEdgesMain(const char* action,
     if (std::strcmp(action, kOfxImageEffectActionDescribeInContext) == 0) {
         OfxStatus stat = defineClip(effect, kOfxImageEffectSimpleSourceClipName);
         if (stat == kOfxStatOK) {
+            stat = defineClip(effect, kClipDirect);
+        }
+        if (stat == kOfxStatOK) {
             stat = defineClip(effect, kOfxImageEffectOutputClipName);
         }
         if (stat != kOfxStatOK) {
@@ -322,6 +410,18 @@ transformEdgesMain(const char* action,
             return kOfxStatFailed;
         }
         gPropSuite->propSetInt(props, kOfxParamPropDefault, 0, 0);
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, kParamDirectRight, &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetInt(props, kOfxParamPropDefault, 0, 0);
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, kParamSourceLeft, &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetInt(props, kOfxParamPropDefault, 0, 0);
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, kParamCounters, &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetInt(props, kOfxParamPropDefault, 0, 1);
 
         return kOfxStatOK;
     }
@@ -354,6 +454,59 @@ transformEdgesAppliesMain(const char* action,
         }
         gPropSuite->propSetString(props, kOfxPropLabel, 0, "TransformEdgesApplies");
         gPropSuite->propSetInt(props, kFnOfxImageEffectCanTransform, 0, 0);
+    }
+
+    return stat;
+}
+
+// net.natron.test.TransformEdgesFullSize: TransformEdges whose actions fail at a render scale other than 1
+OfxStatus
+transformEdgesFullSizeMain(const char* action,
+                           const void* handle,
+                           OfxPropertySetHandle inArgs,
+                           OfxPropertySetHandle outArgs)
+{
+    double scale[2] = { 1., 1. };
+
+    if ( gPropSuite && inArgs &&
+         (gPropSuite->propGetDoubleN(inArgs, kOfxImageEffectPropRenderScale, 2, scale) == kOfxStatOK) &&
+         ( (scale[0] != 1.) || (scale[1] != 1.) ) ) {
+        return kOfxStatFailed;
+    }
+    const OfxStatus stat = transformEdgesMain(action, handle, inArgs, outArgs);
+    if ( (stat == kOfxStatOK) && (std::strcmp(action, kOfxActionDescribe) == 0) ) {
+        OfxPropertySetHandle props;
+        if (gEffectSuite->getPropertySet( (OfxImageEffectHandle)handle, &props ) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetString(props, kOfxPropLabel, 0, "TransformEdgesFullSize");
+    }
+
+    return stat;
+}
+
+// net.natron.test.TransformEdgesTiles: TransformEdges that supports tiles
+OfxStatus
+transformEdgesTilesMain(const char* action,
+                        const void* handle,
+                        OfxPropertySetHandle inArgs,
+                        OfxPropertySetHandle outArgs)
+{
+    OfxRectI window = { 0, 0, 0, 0 };
+
+    if ( (std::strcmp(action, kOfxImageEffectActionRender) == 0) &&
+         (gPropSuite->propGetIntN(inArgs, kOfxImageEffectPropRenderWindow, 4, &window.x1) == kOfxStatOK) ) {
+        natronTestIncrementCounter( "TransformEdgesTiles.render.pixels",
+                                    (window.x2 - window.x1) * (window.y2 - window.y1) );
+    }
+    const OfxStatus stat = transformEdgesMain(action, handle, inArgs, outArgs);
+    if ( (stat == kOfxStatOK) && (std::strcmp(action, kOfxActionDescribe) == 0) ) {
+        OfxPropertySetHandle props;
+        if (gEffectSuite->getPropertySet( (OfxImageEffectHandle)handle, &props ) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetString(props, kOfxPropLabel, 0, "TransformEdgesTiles");
+        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 1);
     }
 
     return stat;
@@ -471,6 +624,10 @@ setHost(OfxHost* host)
 
 OfxPlugin gPlugin = { kOfxImageEffectPluginApi, 1, "net.natron.test.TransformEdges", 1, 0, setHost, transformEdgesMain };
 NatronTestPluginRegistrar gRegistrar(&gPlugin);
+OfxPlugin gFullSizePlugin = { kOfxImageEffectPluginApi, 1, "net.natron.test.TransformEdgesFullSize", 1, 0, setHost, transformEdgesFullSizeMain };
+NatronTestPluginRegistrar gFullSizeRegistrar(&gFullSizePlugin);
+OfxPlugin gTilesPlugin = { kOfxImageEffectPluginApi, 1, "net.natron.test.TransformEdgesTiles", 1, 0, setHost, transformEdgesTilesMain };
+NatronTestPluginRegistrar gTilesRegistrar(&gTilesPlugin);
 OfxPlugin gAppliesPlugin = { kOfxImageEffectPluginApi, 1, "net.natron.test.TransformEdgesApplies", 1, 0, setHost, transformEdgesAppliesMain };
 NatronTestPluginRegistrar gAppliesRegistrar(&gAppliesPlugin);
 OfxPlugin gEdgeCopyPlugin = { kOfxImageEffectPluginApi, 1, "net.natron.test.EdgeCopy", 1, 0, setHost, edgeCopyMain };

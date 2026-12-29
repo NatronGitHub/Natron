@@ -14,7 +14,7 @@ TimeOffset node
 Description
 -----------
 
-Move the input clip forward or backward in time. This can also reverse the order of the input frames so that last one is first.
+Shifts the input clip in time by a number of frames, and can also play it backwards.
 
 Inputs
 ------
@@ -41,7 +41,7 @@ Controls
 +--------------------------------------------+---------+--------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 | Time Offset (Frames) / ``timeOffset``      | Double  | 0            | Offset in frames (frame f from the input will be at f+offset)                                                                                                             |
 +--------------------------------------------+---------+--------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Reverse Input / ``reverseInput``           | Boolean | Off          | Reverse the order of the input frames so that last one is first                                                                                                           |
+| Reverse Input / ``reverseInput``           | Boolean | Off          | Play the input backwards: its last frame comes first.                                                                                                                     |
 +--------------------------------------------+---------+--------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 | Clip to Input Range / ``clipToInputRange`` | Boolean | Off          | Never ask for frames outside of the input frame range.                                                                                                                    |
 +--------------------------------------------+---------+--------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------+

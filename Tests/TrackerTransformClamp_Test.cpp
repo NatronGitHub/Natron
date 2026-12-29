@@ -111,14 +111,11 @@ createVersion(NatronTest::NodeScope& nodes,
     return nodes.add( createVersion(pluginID, major) );
 }
 
+// NatronTestPlugin::regionOfDefinition() at kTime
 RectD
 regionOfDefinition(const NodePtr& node)
 {
-    RectD rod;
-    bool isProjectFormat = false;
-    const StatusEnum stat = node->getEffectInstance()->getRegionOfDefinition_public(node->getHashValue(), kTime, RenderScale::fromMipmapLevel(0), ViewIdx(0), &rod, &isProjectFormat);
-
-    return (stat == eStatusFailed) ? RectD() : rod;
+    return NatronTestPlugin::regionOfDefinition(node, kTime);
 }
 
 // Renders the output of node at kTime (NatronTestPlugin::renderFrame()) from an empty cache, since a node of a case may

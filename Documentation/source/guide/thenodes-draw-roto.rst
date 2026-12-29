@@ -46,6 +46,18 @@ The tools to create and edit shapes are above the Viewer:
 
 .. image:: _images/TheNodes-Draw/thenodes-draw-roto-interface03.gif
 
+The properties panel of the Roto node (above) has the header of every node
+(see :doc:`getstarted-environment-proppanels`). The numbers show:
+
+- 20: the *Settings and presets* menu of the header (see :ref:`Presets_menu`)
+- 21: the parameters of the selected shapes: **Opacity**, **Color** (used where **R**, **G** or **B** is checked) and **Life Time**, the frames on which the shape exists (all of them, a single one, from the start up to a frame, from a frame to the end, or, with **Custom**, the frames where the animation of the **Activated** parameter is on)
+- 22: **Premultiply**: multiplies the red, green and blue channels of the output by the alpha that the shapes draw (with **Premultiply by** at *Shapes*, the default for new nodes; see :doc:`compositing-rotopaint`). Use it only when the input is opaque or unpremultiplied and only **A** is drawn
+- 23-24: go to the previous or the next keyframe of the selected shapes
+- 25-26: add or remove a keyframe of the selected shapes at the current frame
+- 27: remove all the animation of the selected shapes
+- 28: the list of layers and shapes. In each row, the eye shows or hides the item, the padlock locks it against editing, and the menu sets the operator that composites the shape (**over** for a new shape)
+- 29: the overlay color, which is the color of the shape's outline in the Viewer and does not change the output, and the color of the shape. Double-click either one to change it
+
 
 .. note::
     Layers have no geometric properties. They only group shapes and strokes, so that you can enable or disable them with a single click.

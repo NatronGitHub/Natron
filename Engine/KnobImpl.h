@@ -521,6 +521,22 @@ Knob<T>::getValueFromExpression(double time,
     if (getExpressionRecursionLevel() > 0) {
         return false;
     }
+    // an expression that is only shown is not evaluated here (KnobI::areExpressionsShownOnly()): the value is the one
+    // of the selected item that it is shown from, which evaluates it with the item
+    if ( areExpressionsShownOnly() ) {
+        const KnobIPtr shownFrom = getExpressionShownFrom();
+        Knob<T>* source = dynamic_cast<Knob<T>*>( shownFrom.get() );
+        if (!source) {
+            return false;
+        }
+        // the item's own value, not its master's, which is this knob: when the item's expression fails, the item
+        // gives its own curve or value. The recursion level makes any read of this knob during the item's
+        // evaluation give this knob's own value.
+        EXPR_RECURSION_LEVEL();
+        *ret = source->getValueAtTime(time, dimension, view, clamp, true /*byPassMaster*/);
+
+        return true;
+    }
 
 
     ///Check first if a value was already computed in the same context (#1578)
@@ -579,6 +595,10 @@ KnobStringBase::getValueFromExpression_pod(double time,
     if (getExpressionRecursionLevel() > 0) {
         return false;
     }
+    // an expression that is only shown is never evaluated (KnobI::areExpressionsShownOnly())
+    if ( areExpressionsShownOnly() ) {
+        return false;
+    }
 
     bool exprWasValid = isExpressionValid(dimension, 0);
     {
@@ -611,6 +631,10 @@ Knob<T>::getValueFromExpression_pod(double time,
 
 
     if (getExpressionRecursionLevel() > 0) {
+        return false;
+    }
+    // an expression that is only shown is never evaluated (KnobI::areExpressionsShownOnly())
+    if ( areExpressionsShownOnly() ) {
         return false;
     }
 
@@ -993,6 +1017,7 @@ struct Knob<T>::QueuedSetValuePrivate
     bool valueChangesBlocked;
     bool valueChangeTold;
     bool keyOnGuiCurve;
+    bool loadedValue;
 
     QueuedSetValuePrivate(ViewSpec view, int dimension, const T &value, const KeyFrame &key_, bool useKey, ValueChangedReasonEnum reason_,
                           bool blockValueChanges)
@@ -1005,6 +1030,7 @@ struct Knob<T>::QueuedSetValuePrivate
           , valueChangesBlocked(blockValueChanges)
           , valueChangeTold(false)
           , keyOnGuiCurve(false)
+          , loadedValue(false)
     {
     }
 };
@@ -1039,6 +1065,20 @@ void
 Knob<T>::QueuedSetValue::setKeyOnGuiCurve()
 {
     _imp->keyOnGuiCurve = true;
+}
+
+template<typename T>
+bool
+Knob<T>::QueuedSetValue::isLoadedValue() const
+{
+    return _imp->loadedValue;
+}
+
+template<typename T>
+void
+Knob<T>::QueuedSetValue::setLoadedValue()
+{
+    _imp->loadedValue = true;
 }
 
 template<typename T>
@@ -1278,17 +1318,31 @@ Knob<T>::setValue(const T & v,
         // else, e.g., in a project loaded over a PyPlug's script, the reset to its default of the render button of a
         // Write node started a render, and the decoder choice of a Read node, loaded again, made the decoder read its
         // file as a user edit, which guessed its color space again). The queued value is then one already told
-        // (QueuedSetValue::valueChangeTold()): dequeueValuesSet() evaluates it without telling the holder again.
+        // (QueuedSetValue::valueChangeTold()): dequeueValuesSet() evaluates it without telling the holder again. Unless the
+        // holder asks to be told when the render ends (KnobHolder::tellsHeldChangeAtRenderEnd()): the value is then one
+        // not told yet, which dequeueValuesSet() tells.
         const bool onMainThread = QThread::currentThread() == qApp->thread();
+        const bool loadingProject = onMainThread && holder->getApp() && holder->getApp()->getProject()->isLoadingProject();
         bool tell = false;
         if (onMainThread) {
-            const bool loadingProject = holder->getApp() && holder->getApp()->getProject()->isLoadingProject();
             tell = !isValueChangesBlocked() && !holder->isInitializingKnobs() && !loadingProject;
+        }
+        const bool tellAtRenderEnd = tell && holder->tellsHeldChangeAtRenderEnd(this);
+        if (tellAtRenderEnd) {
+            tell = false;
         }
         QueuedSetValuePtr qv = std::make_shared<QueuedSetValue>( view, dimension, v, k, returnValue != eValueChangedReturnCodeNoKeyframeAdded, reason,
                                                                  isValueChangesBlocked() );
-        if (onMainThread) {
+        if (onMainThread && !tellAtRenderEnd) {
             qv->setValueChangeTold();
+        }
+        if (onMainThread) {
+            // the load's: set by the load itself on the main thread, outside the plug-in actions that it judges (a
+            // KnobHolder::ValueChangesRecorder records their changes, which mark the project), or given back by it
+            // (queueLoadedValues()); not a value that a render thread set meanwhile
+            if ( _queueingLoadedValues || ( loadingProject && !KnobHolder::ValueChangesRecorder::current() ) ) {
+                qv->setLoadedValue();
+            }
         }
         bool keyAdded = false;
         if ( qv->useKey() && addQueuedKeyFrameToGuiCurve(k, view, dimension, reason, &keyAdded) ) {
@@ -2786,6 +2840,8 @@ Knob<T>::copyValueForType(Knob<OTHERTYPE>* other,
     if (dimension == -1) {
         int dimMin = std::min( getDimension(), other->getDimension() );
         std::vector<OTHERTYPE> v = other->getValueForEachDimension_mt_safe_vector();
+        // all the dimensions as one, for readDimensionsAsOne()
+        MultiDimensionWriteScope mark(this);
         std::lock_guard<std::recursive_mutex> k(_valueMutex);
         for (int i = 0; i < dimMin; ++i) {
             _values[i] = v[i];
@@ -2816,6 +2872,8 @@ Knob<T>::copyValueForTypeAndCheckIfChanged(Knob<OTHERTYPE>* other,
     if (dimension == -1) {
         int dimMin = std::min( getDimension(), other->getDimension() );
         std::vector<OTHERTYPE> v = other->getValueForEachDimension_mt_safe_vector();
+        // all the dimensions as one, for readDimensionsAsOne()
+        MultiDimensionWriteScope mark(this);
         std::lock_guard<std::recursive_mutex> k(_valueMutex);
         for (int i = 0; i < dimMin; ++i) {
             const T convertedV = static_cast<T>(v[i]);
@@ -3165,19 +3223,36 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
     bool ret = false;
     std::size_t queuedCount = 0;
 
-    cloneGuiCurvesIfNeeded(dimensionChanged);
-    // The dimensions whose GUI curve was edited during the render (e.g. an undo that removed a key) were just copied to
-    // the internal curve: it has the keys queued on the GUI curve already, without those the edit removed, which must not
-    // come back (addQueuedKeyFrameToGuiCurve())
     std::set<int> guiCurveCopied;
-    for (std::map<int, ValueChangedReasonEnum>::const_iterator it = dimensionChanged.begin(); it != dimensionChanged.end(); ++it) {
-        guiCurveCopied.insert(it->first);
-    }
+    // Whether the queue changed the project (KnobHolder::UnchangedValuesScope): not if the knob is not saved, nor if
+    // each dimension that changed has no keyframe and no curve edit, and its last queued value is a value of a project
+    // load (QueuedSetValue::isLoadedValue(): e.g. the saved one that the load gave back over a value that a plug-in
+    // replaced during a render that overlapped the load), or it ends with the value that it had (e.g. a value that a
+    // plug-in's render set, then set back). A curve edited during the render (a key moved or deleted) changed it.
+    std::vector<T> valuesBefore;
+    std::set<int> keyChanged;
+    std::map<int, bool> lastIsLoaded; // the dimensions set by a value, and whether the last one is the load's
     {
+        // the curves edited during the render and the queued values, of all the dimensions as one, for
+        // readDimensionsAsOne(); not the handlers that the changes call below
+        MultiDimensionWriteScope mark(this);
+        cloneGuiCurvesIfNeeded(dimensionChanged);
+        // The dimensions whose GUI curve was edited during the render (e.g. an undo that removed a key) were just copied
+        // to the internal curve: it has the keys queued on the GUI curve already, without those the edit removed, which
+        // must not come back (addQueuedKeyFrameToGuiCurve())
+        for (std::map<int, ValueChangedReasonEnum>::const_iterator it = dimensionChanged.begin(); it != dimensionChanged.end(); ++it) {
+            guiCurveCopied.insert(it->first);
+        }
         std::lock_guard<std::recursive_mutex> kql(_setValuesQueueMutex);
         std::lock_guard<std::recursive_mutex> k(_valueMutex);
+        valuesBefore = _values;
         for (typename std::list<QueuedSetValuePtr>::const_iterator it = _setValuesQueue.begin(); it != _setValuesQueue.end(); ++it) {
             QueuedSetValueAtTime* isAtTime = dynamic_cast<QueuedSetValueAtTime*>( it->get() );
+            if ( isAtTime || (*it)->useKey() ) {
+                keyChanged.insert( (*it)->dimension() );
+            } else {
+                lastIsLoaded[(*it)->dimension()] = (*it)->isLoadedValue();
+            }
             std::map<int, ValueChangedReasonEnum>* changed = &dimensionChanged;
             if ( (*it)->valueChangeTold() ) {
                 changed = (*it)->valueChangesBlocked() ? &blockedChanged : &toldChanged;
@@ -3245,7 +3320,24 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
     const bool changed = !dimensionChanged.empty() || !toldChanged.empty() || !blockedChanged.empty();
     ret |= changed;
 
+    bool unchanged = changed && getHolder();
+    if ( unchanged && getIsPersistent() ) {
+        std::lock_guard<std::recursive_mutex> k(_valueMutex);
+        for (const std::map<int, ValueChangedReasonEnum>* dimensions : { &blockedChanged, &toldChanged, &dimensionChanged }) {
+            for (std::map<int, ValueChangedReasonEnum>::const_iterator it = dimensions->begin(); unchanged && it != dimensions->end(); ++it) {
+                const int dim = it->first;
+                const std::map<int, bool>::const_iterator last = lastIsLoaded.find(dim);
+                const std::size_t index = static_cast<std::size_t>(dim);
+                unchanged = ( guiCurveCopied.count(dim) == 0 ) && ( keyChanged.count(dim) == 0 ) && ( last != lastIsLoaded.end() ) &&
+                            ( last->second || ( ( index < valuesBefore.size() ) && ( index < _values.size() ) && (_values[index] == valuesBefore[index]) ) );
+            }
+        }
+    }
     if (!disableEvaluation && changed) {
+        std::unique_ptr<KnobHolder::UnchangedValuesScope> unchangedScope;
+        if (unchanged) {
+            unchangedScope.reset( new KnobHolder::UnchangedValuesScope(getHolder(), this) );
+        }
         beginChanges();
         const double time = getCurrentTime();
         // each class is reported in its own brackets (reportValueChange()); a dimension is in one class only (above)

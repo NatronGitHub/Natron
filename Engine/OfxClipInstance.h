@@ -260,7 +260,7 @@ public:
      **/
     class InputRoDFailureScope
     {
-public:
+    public:
         InputRoDFailureScope();
         ~InputRoDFailureScope();
         InputRoDFailureScope(const InputRoDFailureScope&) = delete;
@@ -268,22 +268,17 @@ public:
 
         bool failed() const;
 
-private:
+    private:
         bool _outerFailed;
     };
 
     struct RenderActionData
     {
-        // the images that the plug-in got in this render, each removed when the plug-in releases it (each call of
-        // clipGetImage returns a new handle, on the output clip too)
-        std::list<OfxImageCommon*> imagesBeingRendered;
-
         //Used to determine the plane to render in a call to getOutputImageInternal()
         ImagePlaneDesc clipComponents;
 
         RenderActionData()
-            : imagesBeingRendered()
-            , clipComponents()
+            : clipComponents()
         {
         }
     };
@@ -372,7 +367,6 @@ public:
     };
 
     explicit OfxImageCommon(OFX::Host::ImageEffect::ImageBase* ofxImageBase,
-                            const OfxClipInstance::RenderActionDataPtr& renderData,
                             const NATRON_NAMESPACE::ImagePtr& internalImage,
                             AccessEnum accessMode,
                             const RectI& renderWindow,
@@ -399,20 +393,19 @@ private:
 
 class OfxImage
     : public OFX::Host::ImageEffect::Image
-      , public OfxImageCommon
+    , public OfxImageCommon
 {
 public:
-    explicit OfxImage( const OfxClipInstance::RenderActionDataPtr& renderData,
-                       const NATRON_NAMESPACE::ImagePtr& internalImage,
+    explicit OfxImage( const NATRON_NAMESPACE::ImagePtr& internalImage,
                        OfxImageCommon::AccessEnum accessMode,
                        const RectI& renderWindow,
                        const Transform::Matrix3x3Ptr& mat,
                        int transformEdges,
                        const std::string& components,
                        int nComps,
-                      double par)
+                       double par)
         : OFX::Host::ImageEffect::Image()
-        , OfxImageCommon(this, renderData, internalImage, accessMode, renderWindow, mat, transformEdges, components, nComps, par)
+        , OfxImageCommon(this, internalImage, accessMode, renderWindow, mat, transformEdges, components, nComps, par)
     {
     }
 };

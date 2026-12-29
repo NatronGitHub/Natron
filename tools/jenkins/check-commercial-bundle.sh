@@ -140,7 +140,7 @@ linked_libs() {
     case "$2" in
         macho)
             # first line: the file name (and, for a library, its own install name follows)
-            out="$(otool -L "$1" 2>/dev/null)" || return 1
+            out="$(otool -arch all -L "$1" 2>/dev/null)" || return 1
             # otool exits with 0 on an unreadable file, and prints e.g. "<file>: is a truncated
             # object file": every header line ("<file>:", "<file> (architecture arm64):") ends
             # with ":", the libraries are indented

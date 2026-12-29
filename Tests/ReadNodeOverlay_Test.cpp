@@ -17,7 +17,10 @@
  * ***** END LICENSE BLOCK ***** */
 
 // The Read node forwards the overlay actions to its embedded reader plug-in, so that the overlay
-// interact of a reader (e.g. the TransformInteract of openfx-arena's ReadSVG) is shown and usable.
+// interact of a reader (e.g. the TransformInteract of openfx-arena's ReadSVG) is shown and usable. The reader with an
+// overlay is the test reader of Tests/OfxTestPlugin/NatronTestPluginOverlayReader.cpp, which has the ID of ReadSVG
+// (the Read node only wraps the bundled readers) and the parameters of its interact, so that the test runs without
+// openfx-arena.
 //
 // The overlay is driven headless, with a mock viewport, through the same EffectInstance::*_public()
 // functions the viewer calls on the Read node (see ViewerTab::notifyOverlaysPenDown_internal()).
@@ -54,82 +57,42 @@
 #include "Engine/RenderScale.h"
 #include "Engine/ViewIdx.h"
 
+#include "OfxTestPlugin.h"
 #include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
 namespace {
-// A viewport that does not draw anything: only what an OFX overlay interact queries during pen events.
-class MockViewport
-    : public OverlaySupport
-{
-public:
-    virtual void swapOpenGLBuffers() OVERRIDE FINAL {}
-
-    virtual void redraw() OVERRIDE FINAL {}
-
-    virtual void getViewportSize(double &width,
-                                 double &height) const OVERRIDE FINAL
-    {
-        width = 1000.;
-        height = 1000.;
-    }
-
-    virtual void getPixelScale(double & xScale,
-                               double & yScale) const OVERRIDE FINAL
-    {
-        xScale = 1.;
-        yScale = 1.;
-    }
-
-#ifdef OFX_EXTENSIONS_NATRON
-    virtual double getScreenPixelRatio() const OVERRIDE FINAL
-    {
-        return 1.;
-    }
-
-#endif
-
-    virtual void getBackgroundColour(double &r,
-                                     double &g,
-                                     double &b) const OVERRIDE FINAL
-    {
-        r = g = b = 0.;
-    }
-
-    virtual void saveOpenGLContext() OVERRIDE FINAL {}
-
-    virtual void restoreOpenGLContext() OVERRIDE FINAL {}
-
-    virtual RectD getViewportRect() const OVERRIDE FINAL
-    {
-        return RectD(-500., -500., 500., 500.);
-    }
-
-    virtual void getCursorPosition(double& x,
-                                   double& y) const OVERRIDE FINAL
-    {
-        x = y = 0.;
-    }
-
-    virtual void toWidgetCoordinates(double * /*x*/,
-                                     double * /*y*/) const OVERRIDE FINAL {}
-
-    virtual void toCanonicalCoordinates(double * /*x*/,
-                                        double * /*y*/) const OVERRIDE FINAL {}
-
-    virtual int getWidgetFontHeight() const OVERRIDE FINAL
-    {
-        return 10;
-    }
-
-    virtual int getStringWidthForCurrentFont(const std::string& /*string*/) const OVERRIDE FINAL
-    {
-        return 10;
-    }
-};
-
 const double kTime = 1.;
+// the major of the test reader of Tests/OfxTestPlugin/NatronTestPluginOverlayReader.cpp
+const int kOverlayReaderMajor = 90;
+
+// false, after a skip or a failure, if the newest ReadSVG is not the test reader with an overlay
+bool
+requireOverlayReader()
+{
+    Plugin* plugin = 0;
+    try {
+        plugin = appPTR->getPluginBinary(QString::fromUtf8(PLUGINID_OFX_READSVG), -1, -1, false);
+    } catch (...) {
+        plugin = 0;
+    }
+    if ( plugin && (plugin->getMajorVersion() > kOverlayReaderMajor) ) {
+        // a real ReadSVG with a higher major is installed
+        NatronTest::skip("the newest " PLUGINID_OFX_READSVG " is version " + std::to_string( plugin->getMajorVersion() ) +
+                         ", not the test reader");
+
+        return false;
+    }
+    if ( !plugin || (plugin->getMajorVersion() != kOverlayReaderMajor) ) {
+        // the newest is a real ReadSVG (e.g. openfx-arena's): the test reader was not loaded
+        NatronTestPlugin::reportMissing(PLUGINID_OFX_READSVG);
+
+        return false;
+    }
+
+    return true;
+}
 } // anonymous namespace
 
 class ReadNodeOverlayTest
@@ -140,12 +103,13 @@ protected:
     virtual void SetUp() OVERRIDE FINAL
     {
         _app = appPTR->getTopLevelInstance();
+        // the visible part of the image, centered on the origin
+        _viewport.rect = RectD(-500., -500., 500., 500.);
         ASSERT_TRUE( _tmpDir.isValid() );
         _dir = _tmpDir.path();
-        _svgFile = _dir.toStdString() + "/square.svg";
-        std::ofstream svg( _svgFile.c_str() );
-        svg << "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\">"
-            "<rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"red\"/></svg>\n";
+        // the file of the test reader with an overlay, which reads nothing
+        _overlayFile = _dir.toStdString() + "/image.natrontestoverlay";
+        std::ofstream overlayFile( _overlayFile.c_str() );
         // Only the file extension matters to pick the reader: ReadOIIO reads .exr files.
         _exrFile = _dir.toStdString() + "/missing.exr";
     }
@@ -219,8 +183,8 @@ protected:
     QTemporaryDir _tmpDir; // removed with the test fixture
     bool _projectLoaded = false;
     QString _dir;
-    std::string _svgFile, _exrFile;
-    MockViewport _viewport;
+    std::string _overlayFile, _exrFile;
+    NatronTest::MockViewport _viewport;
     NodePtr _node;
     EffectInstancePtr _effect;
 };
@@ -243,23 +207,19 @@ TEST_F(ReadNodeOverlayTest, ReaderWithoutOverlay)
     _effect->onInteractViewportSelectionCleared( KeyboardModifiers() );
 }
 
-// A reader with an overlay (ReadSVG with the TransformInteract of openfx-arena#84): the Read node has
+// A reader with an overlay (the test reader, as ReadSVG with the TransformInteract of openfx-arena#84): the Read node has
 // its overlay, which edits the reader's parameters, and follows the reader when the file type changes.
 TEST_F(ReadNodeOverlayTest, ReaderWithOverlay)
 {
     if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READOIIO }, "openfx-io") ||
-         !NatronTest::requirePlugins({ PLUGINID_OFX_READSVG }, "openfx-arena") ) {
+         !requireOverlayReader() ) {
         return;
     }
-    createReadNode(_svgFile);
+    createReadNode(_overlayFile);
     NodePtr reader = getEmbeddedReader();
     ASSERT_TRUE( bool(reader) );
     ASSERT_EQ(reader->getPluginID(), std::string(PLUGINID_OFX_READSVG));
-    if ( !reader->getEffectInstance()->hasOverlay() ) {
-        NatronTest::skip(PLUGINID_OFX_READSVG " has no overlay interact (needs openfx-arena#84)");
-
-        return;
-    }
+    ASSERT_TRUE( reader->getEffectInstance()->hasOverlay() );
     EXPECT_TRUE( _effect->hasOverlay() );
     // The embedded reader got the viewport of the Read node.
     EXPECT_EQ( reader->getEffectInstance()->getCurrentViewportForOverlays(), &_viewport );
@@ -268,7 +228,7 @@ TEST_F(ReadNodeOverlayTest, ReaderWithOverlay)
     KnobDoublePtr center = std::dynamic_pointer_cast<KnobDouble>( _node->getKnobByName("transformCenter") );
     ASSERT_TRUE( bool(translate) );
     ASSERT_TRUE( bool(center) );
-    // ReadSVG centers its transform on the 100x100 canvas when it gets its file.
+    // The reader centers its transform on its 100x100 image when it gets its file, as ReadSVG on its canvas.
     EXPECT_DOUBLE_EQ( center->getValueAtTime(kTime, 0), 50. );
     EXPECT_DOUBLE_EQ( center->getValueAtTime(kTime, 1), 50. );
     const double x0 = center->getValueAtTime(kTime, 0) + translate->getValueAtTime(kTime, 0);
@@ -301,20 +261,20 @@ TEST_F(ReadNodeOverlayTest, ReaderWithOverlay)
     EXPECT_FALSE( penDown(x0, y0) );
     EXPECT_FALSE( penUp(x0, y0) );
 
-    // Back to an SVG file: a new ReadSVG, with a new overlay interact.
-    setFile(_svgFile);
+    // Back to the file of the reader with an overlay: a new reader, with a new overlay interact.
+    setFile(_overlayFile);
     reader = getEmbeddedReader();
     ASSERT_TRUE( bool(reader) );
     EXPECT_EQ(reader->getPluginID(), std::string(PLUGINID_OFX_READSVG));
     EXPECT_TRUE( _effect->hasOverlay() );
     _effect->setCurrentViewportForOverlays_public(&_viewport);
     EXPECT_EQ( reader->getEffectInstance()->getCurrentViewportForOverlays(), &_viewport );
-    // The parameters of the previous ReadSVG were deleted with it.
+    // The parameters of the previous reader were deleted with it.
     translate = std::dynamic_pointer_cast<KnobDouble>( _node->getKnobByName("transformTranslate") );
     center = std::dynamic_pointer_cast<KnobDouble>( _node->getKnobByName("transformCenter") );
     ASSERT_TRUE( bool(translate) );
     ASSERT_TRUE( bool(center) );
-    // The new ReadSVG got the instance changed action for its file (it shares the filename knob of
+    // The new reader got the instance changed action for its file (it shares the filename knob of
     // the Read node, which already had that value), so it centered its transform on the canvas,
     // not on the project (the default of its normalised center parameter).
     EXPECT_DOUBLE_EQ( center->getValueAtTime(kTime, 0), 50. );
@@ -392,17 +352,15 @@ TEST_F(ReadNodeOverlayTest, ProjectSaveAndLoad)
     EXPECT_EQ( lastFrame->getValue(), 2 );
     EXPECT_FALSE( _effect->hasOverlay() );
 
-    if ( NatronTest::isPluginAvailable(PLUGINID_OFX_READSVG) ) {
+    if ( requireOverlayReader() ) {
         // After the load, a new decoder still gets its file.
-        setFile(_svgFile);
+        setFile(_overlayFile);
         reader = getEmbeddedReader();
         ASSERT_TRUE( bool(reader) );
         EXPECT_EQ( reader->getPluginID(), std::string(PLUGINID_OFX_READSVG) );
-        if ( reader->getEffectInstance()->hasOverlay() ) {
-            KnobDoublePtr center = std::dynamic_pointer_cast<KnobDouble>( _node->getKnobByName("transformCenter") );
-            ASSERT_TRUE( bool(center) );
-            EXPECT_DOUBLE_EQ( center->getValueAtTime(kTime, 0), 50. );
-            EXPECT_DOUBLE_EQ( center->getValueAtTime(kTime, 1), 50. );
-        }
+        KnobDoublePtr center = std::dynamic_pointer_cast<KnobDouble>( _node->getKnobByName("transformCenter") );
+        ASSERT_TRUE( bool(center) );
+        EXPECT_DOUBLE_EQ( center->getValueAtTime(kTime, 0), 50. );
+        EXPECT_DOUBLE_EQ( center->getValueAtTime(kTime, 1), 50. );
     }
 }

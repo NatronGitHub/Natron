@@ -119,7 +119,9 @@ function isSystemLib() {
 # (libqxcb.so, libQt5XcbQpa) and its GLX integration need the libxcb extension libraries
 # (glx, icccm, image, keysyms, randr, render, render-util, shape, shm, sync, util, xfixes,
 # xinerama, xinput, xkb), libxkbcommon and libxkbcommon-x11, and a desktop doesn't always have
-# them all (a clean Ubuntu 26.04 lacks libxcb-shape, -xinerama and -xinput, #2024). As in the
+# them all (a clean Ubuntu 26.04 lacks libxcb-shape, -xinerama and -xinput, #2024). Qt 6's
+# (the qt6 flavour, libQt6XcbQpa) also needs libxcb-cursor (xcb-util-cursor, MIT, its licence in
+# /usr/share/licenses), which minimal EL9 and Debian systems lack: it is bundled too. As in the
 # AppImage excludelist, only libxcb itself, libxcb-dri2 and libxcb-dri3 stay system libraries
 # (SYSTEM_LIBS_RE, which is checked first). The system's Mesa then uses the bundled libxcb-glx,
 # -randr, -shm, -sync and -xfixes (already loaded under the same soname), as in AppImages: it
@@ -404,7 +406,15 @@ function fixrpath() {
 mkdir -p "${TMP_PORTABLE_DIR}/bin" "${TMP_PORTABLE_DIR}/lib" "${TMP_PORTABLE_DIR}/Resources/pixmaps"
 cp "${TMP_BINARIES_PATH}/Resources/pixmaps/natronIcon256_linux.png" "${TMP_PORTABLE_DIR}/Resources/pixmaps/"
 cp "${TMP_BINARIES_PATH}/Resources/pixmaps/natronProjectIcon_linux.png" "${TMP_PORTABLE_DIR}/Resources/pixmaps/"
-cp -pPR "${SDK_HOME}/share/poppler" "${TMP_PORTABLE_DIR}/Resources/"
+# poppler-data, for Arena's ReadPDF, which only GPL builds have (poppler-data's cidToUnicode,
+# nameToUnicode and unicodeMap are GPL-2.0 or GPL-3.0, its COPYING; its cMap is Adobe's)
+if [ "${NATRON_LICENSE:-}" = "GPL" ]; then
+    cp -pPR "${SDK_HOME}/share/poppler" "${TMP_PORTABLE_DIR}/Resources/"
+    # Arena's ReadPDF reads poppler-data from <the host's directory>/../Resources/poppler: without its
+    # CMaps, a PDF whose CJK fonts are not embedded renders blank ("Missing language pack"), #2922
+    [ -s "${TMP_PORTABLE_DIR}/Resources/poppler/cMap/Adobe-Japan1/UniJIS-UCS2-H" ] ||
+        { echo "Error: ${SDK_HOME}/share/poppler has no cMap/Adobe-Japan1/UniJIS-UCS2-H (poppler-data)"; exit 1; }
+fi
 cp -pPR "${SDK_HOME}/qt${QT_VERSION_MAJOR}/plugins"/* "${TMP_PORTABLE_DIR}/bin/"
 # Only the Qt plug-ins that link no other Qt module than those of qt-modules.sh (#2311): not, e.g.,
 # the SQL drivers (no MySQL or PostgreSQL client libraries and licences in the package, as on
@@ -412,7 +422,7 @@ cp -pPR "${SDK_HOME}/qt${QT_VERSION_MAJOR}/plugins"/* "${TMP_PORTABLE_DIR}/bin/"
 for d in "${SDK_HOME}/qt${QT_VERSION_MAJOR}/plugins"/*/; do
     d="${TMP_PORTABLE_DIR}/bin/$(basename "$d")"
     for p in "$d"/*.so; do
-        if [ -f "$p" ] && { ! natron_qt_plugin_dir_shipped "$d" || ! qtLinkedOK "$p"; }; then
+        if [ -f "$p" ] && { ! natron_qt_plugin_shipped "$p" || ! qtLinkedOK "$p"; }; then
             echo "* Leaving out the Qt plug-in ${p#"${TMP_PORTABLE_DIR}/bin/"}"
             rm -f "$p"
         fi
@@ -704,6 +714,22 @@ for b in "${TMP_BINARIES_PATH}"/OFX/Plugins/GMIC*.ofx.bundle; do
 done
 # installPlugin skips a missing bundle: the package must have them all (#2281)
 "$CWD"/check-plugin-bundles.sh "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron"
+
+# Nothing that the package ships may be past its VFX Reference Platform cap (G49: Python, Boost,
+# NumPy, OpenEXR, Imath, OpenColorIO), read from the names of its files,
+# the plug-ins' Libraries included
+python3 -I "$VFX_CAPS" package --platform linux "${TMP_PORTABLE_DIR}"
+
+# The SDK has OpenSSL 4. An SDK image updated from OpenSSL 3 keeps libssl.so.3 and libcrypto.so.3
+# for the tools not rebuilt yet; the package copies a library only when something it ships needs
+# it (ldd), so OpenSSL 3 here, in lib/ or in a plug-in's Libraries, means a binary that wasn't
+# rebuilt against OpenSSL 4.
+ossl3=$(find "${TMP_PORTABLE_DIR}" \( -name 'libssl.so.3*' -o -name 'libcrypto.so.3*' \) -print)
+if [ -n "$ossl3" ]; then
+    echo "Error: the package ships OpenSSL 3 (rebuild what needs it against OpenSSL 4):"
+    echo "$ossl3"
+    exit 1
+fi
 
 # Generate documentation
 bash "$CWD"/gen-natron-doc.sh

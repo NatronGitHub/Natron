@@ -8,7 +8,7 @@ pkgname="${MINGW_PACKAGE_PREFIX}-natron_${_realname}"
 # The same optional formats as macOS and Linux: GIF, WebP, HTJ2K (OpenJPH), Ultra HDR JPEG
 # (libultrahdr), and no TBB.
 pkgver=3.2.3.0
-pkgrel=4
+pkgrel=5
 pkgdesc="A library for reading and writing images, including classes, utilities, and applications (mingw-w64)"
 arch=('any')
 mingw_arch=('ucrt64' 'clangarm64')
@@ -20,8 +20,7 @@ msys2_references=(
   "cpe: cpe:/a:openimageio:openimageio"
 )
 license=('spdx:Apache-2.0')
-depends=("${MINGW_PACKAGE_PREFIX}-boost"
-         "${MINGW_PACKAGE_PREFIX}-bzip2"
+depends=("${MINGW_PACKAGE_PREFIX}-bzip2"
          "${MINGW_PACKAGE_PREFIX}-freetype"
          "${MINGW_PACKAGE_PREFIX}-giflib"
          "${MINGW_PACKAGE_PREFIX}-libheif"
@@ -57,6 +56,7 @@ source=(https://github.com/AcademySoftwareFoundation/OpenImageIO/archive/v${pkgv
         oiio-3.1-invalidatespec.patch
         oiio-3.2.3-jpeg2000-miplevels.patch
         oiio-3.2.3-jpeg2000-small-write.patch
+        oiio-3.2.3-jpeg2000-jph-output.patch
         oiio-3.2.3-oiiotool-croptofull-miplevels.patch
         oiio-3.2.3-jpeg-ioproxy-reopen.patch
         oiio-3.2.3-jpeg-reducedresolutions.patch
@@ -67,12 +67,13 @@ sha256sums=('c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e'
             '9e4e21333676268a91c0f4e7676aeab7658e5f748e7e5cfe43a92f0fd7931229'
             'a03bcafded0808f9894d26b55a2bf26e69ce0676bf73d8a512ec1546de16ca34'
             '91085ca7ff87e6427751d5b5ee48bc92a8c555925fc7077935d32f530c9472c8'
-            '11175a254bfbc6a8c28424dccf1052abfb47f388dafe49e08c258a5ae05d6c1c'
+            '9cec486e58cdbd2d97b2426ec5d6ab52ca212e1cc1516b1dd78bb384084f4f90'
             '2db5246cb30cdc1d32807342cfada4180391a5f518516054fd2c85b673dcf993'
+            'c78e0f29ed7e7e7fe571c8169be6a196ab9ff8049d1b0e876ce4c6753822b49e'
             '0d62e57ce791196b853779615fa9dcaf4582f596218691facd249e8d655e40c9'
             '34ae54d250e6fee0eecf3eb39c326f91f7c2283b85714934849475ff07684343'
             '601dfd08aacd6e477ab732466a15e914c671ee7041f8449b0183ae22748e3466'
-            '5fa92349f26a7ce598300f0a6d2c54ee4abbe43adb07f883e7852d52e04a5649'
+            '6d4c8eeaf5c12200d650910da696279ca2034b4f3f5698554370fe3311f15287'
             '6c5b185c0dfe5f000aa784c2eb8f06235c26f8585f96ec8996550a8b1779ee18'
            )
 
@@ -98,6 +99,10 @@ prepare() {
   patch -Nbp0 -i "${srcdir}/oiio-3.2.3-jpeg2000-miplevels.patch"
   # Natron: the JPEG 2000 writer writes images under 32 pixels and reports encoder failures, as on macOS
   patch -Nbp0 -i "${srcdir}/oiio-3.2.3-jpeg2000-small-write.patch"
+  # Natron: the JPEG 2000 writer writes a .jph file as JPH (HTJ2K in JP2 boxes) with OpenJPH, returns
+  # OpenJPH's errors instead of aborting, reports a disk that fills at close, and writes greyscale HTJ2K
+  # and 32-bit or float input, as on macOS
+  patch -Nbp0 -i "${srcdir}/oiio-3.2.3-jpeg2000-jph-output.patch"
   # Natron: oiiotool keeps the MIP levels when it crops an image to its display window, as on macOS
   patch -Nbp0 -i "${srcdir}/oiio-3.2.3-oiiotool-croptofull-miplevels.patch"
   # Natron: the JPEG reader keeps the caller's IOProxy when it reopens the file, as on macOS
@@ -105,7 +110,8 @@ prepare() {
   # Natron: the JPEG reader exposes its 1/2, 1/4 and 1/8 scales as MIP levels on request, as on macOS
   patch -Nbp0 -i "${srcdir}/oiio-3.2.3-jpeg-reducedresolutions.patch"
   # Natron: the RAW reader exposes LibRaw's half-size processing as MIP level 1 on request, only for the
-  # files that LibRaw halves (with a color filter array), as on macOS
+  # files that LibRaw halves (with a color filter array), exactly, and puts
+  # raw:FilterPattern in the spec in every mode, as on macOS
   patch -Nbp0 -i "${srcdir}/oiio-3.2.3-raw-reducedresolutions.patch"
   # Natron: an Ultra HDR JPEG decoded to linear half-float gets a linear color space, as on macOS
   patch -Nbp0 -i "${srcdir}/oiio-3.2.3-jpeg-uhdr-colorspace.patch"
@@ -150,7 +156,6 @@ build() {
     -DUSE_LIBRAW=ON \
     -DUSE_NUKE=OFF \
     -DLibRaw_ROOT="${MINGW_PREFIX}/libraw-gpl3" \
-    -DBOOST_ROOT=${MINGW_PREFIX} \
     -DOpenJPEG_ROOT=${MINGW_PREFIX} \
     -DOPENJPEG_INCLUDE_DIR=`pkg-config --variable=includedir libopenjp2` \
     -DUSE_PYTHON=OFF \

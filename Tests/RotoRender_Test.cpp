@@ -37,6 +37,9 @@
 //   host does (#2418);
 // - a value set by a script on a parameter of a selected shape, which the other selected shapes keep (#2509);
 // - a destroyed Roto node frees its shapes and their internal nodes (#2615).
+// - the expressions of the parameters of shapes: evaluated with the shape and its node, rendered, set on the selected
+//   shapes from the node's parameter and kept after their deselection, undone, saved, and not loaded from a Natron 2.5
+//   project (#3156).
 //
 // With a feather fall-off of 1, the alpha of a feather of width w at the distance d from the opaque edge is 1 - d / w
 // with the Linear fall-off curve, the default, computed in floating point; with the Natron 2.5 curve, it is about
@@ -51,16 +54,22 @@
 #include "Global/Macros.h"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
+#include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include <QCoreApplication>
 #include <QFile>
 #include <QRegularExpression>
 #include <QTemporaryDir>
@@ -74,9 +83,11 @@
 #include "Engine/EffectInstance.h"
 #include "Engine/Format.h"
 #include "Engine/Image.h"
+#include "Engine/ImagePlaneDesc.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/MergingEnum.h"
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/ParallelRenderArgs.h"
 #include "Engine/Project.h"
@@ -85,8 +96,11 @@
 #include "Engine/RotoItem.h"
 #include "Engine/RotoPoint.h"
 #include "Engine/RotoStrokeItem.h"
+#include "Engine/RotoUndoCommand.h"
 #include "Engine/TimeLine.h"
+#include "Engine/Transform.h"
 
+#include "OfxTestPlugin.h"
 #include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
@@ -156,18 +170,13 @@ private:
     ImagePtr _image;
 };
 
-// The RoD of node at time (kTime by default), view 0 and the scale of mipmapLevel: a null rectangle if the action
-// failed
+// NatronTestPlugin::regionOfDefinition() at time (kTime by default)
 RectD
 regionOfDefinition(const NodePtr& node,
                    unsigned int mipmapLevel = 0,
                    double time = kTime)
 {
-    RectD rod;
-    bool isProjectFormat = false;
-    const StatusEnum stat = node->getEffectInstance()->getRegionOfDefinition_public(node->getHashValue(), time, RenderScale::fromMipmapLevel(mipmapLevel), ViewIdx(0), &rod, &isProjectFormat);
-
-    return (stat == eStatusFailed) ? RectD() : rod;
+    return NatronTestPlugin::regionOfDefinition(node, time, mipmapLevel);
 }
 
 // Renders the output of node over window (by default its RoD) at time (kTime by default), view 0 and the scale of
@@ -200,8 +209,11 @@ renderFrame(const NodePtr& node,
                                               false, // isAnalysis
                                               false, // isDraft
                                               RenderStatsPtr() );
+    // the request pass gets the canonical render window, as from the viewer (ViewerInstance): with the RoD, every node
+    // of the tree would be asked for all of it, which a huge shape doesn't fit in memory
     FrameRequestMap request;
-    const StatusEnum stat = EffectInstance::computeRequestPass(time, view, mipmapLevel, rod, node, request);
+    const RectD canonicalWindow = renderWindow.toCanonical( mipmapLevel, effect->getAspectRatio(-1), rod );
+    const StatusEnum stat = EffectInstance::computeRequestPass(time, view, mipmapLevel, canonicalWindow, node, request);
     if (stat == eStatusFailed) {
         return ImagePtr();
     }
@@ -513,7 +525,7 @@ TEST_F(RotoRenderTest, BowTieOutwardFeather)
         ASSERT_TRUE( bool(roto) );
         // the sides cross at (200, 200): a small lobe on the left, a large one on the right
         BezierPtr shape = makePolygon(roto->getRotoContext(), { {100., 100.}, {400., 400.}, {400., 0.}, {100., 300.} }, 0.,
-                                      { {80., 100.}, {420., 400.}, {420., 0.}, {80., 300.} });
+        { {80., 100.}, {420., 400.}, {420., 0.}, {80., 300.} });
         ASSERT_TRUE( bool(shape) );
         setFallOffCurve(shape, profile.curve);
         const Alpha alpha( renderFrame(roto) );
@@ -840,7 +852,7 @@ makeRotoOverBackground(NatronTest::NodeScope& nodes,
         return NodePtr();
     }
     bgColor->setValues(background[0], background[1], background[2], background[3], ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
-    for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+    for (const char * process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
         KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
         if (knob) {
             knob->setValue(true);
@@ -870,7 +882,7 @@ TEST_F(RotoRenderTest, BlendingModeColorOfASelectedShape)
     ASSERT_TRUE( bool(panelColor) );
     const RectI window(0, 0, 500, 500);
     const double colors[2][3] = { { 1., 0.5, 0.25 }, { 0.5, 0.5, 0.5 } };
-    for (const double* color : colors) {
+    for (const double * color : colors) {
         panelColor->setValues(color[0], color[1], color[2], ViewSpec::all(), eValueChangedReasonUserEdited);
         const Alpha image( renderFrame(roto, 0, window) );
         for (int c = 0; c < 3; ++c) {
@@ -965,7 +977,7 @@ TEST_F(RotoRenderTest, BlendingModeInsideShapeOnly)
 
         NodePtr roto = makeRoto();
         ASSERT_TRUE( bool(roto) );
-        for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+        for (const char * process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
             KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
             ASSERT_TRUE( bool(knob) ) << process;
             knob->setValue(true);
@@ -1039,6 +1051,10 @@ TEST_F(RotoRenderTest, BlendingModeOutsideTheProjectFormat)
     extent->setValueFromID("size", 0);
     bottomLeft->setValues(0., 0., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
     size->setValues(500., 500., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    // the output past the format, which Clip To Format (the default, #2330) would clip
+    KnobChoicePtr clipType = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("clipType") );
+    ASSERT_TRUE( bool(clipType) );
+    clipType->setValueFromID("none", 0);
     BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
     ASSERT_TRUE( bool(shape) );
     const double shapeColor[3] = { 1., 0.5, 0.25 };
@@ -1121,7 +1137,7 @@ TEST_F(RotoRenderTest, BlendingModeShapeCoveringTheFormatOverASmallerImage)
         bottomLeft->setValues(0., 0., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
         size->setValues(100., 100., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
         BezierPtr shape = makePolygon(roto->getRotoContext(),
-                                      { {box.x1, box.y2}, {box.x2, box.y2}, {box.x2, box.y1}, {box.x1, box.y1} }, 0.);
+        { {box.x1, box.y2}, {box.x2, box.y2}, {box.x2, box.y1}, {box.x1, box.y1} }, 0.);
         ASSERT_TRUE( bool(shape) );
         shape->setColor(kTime, 1., 0., 0.);
         shape->getOperatorKnob()->setValue( (int)eMergeMax, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
@@ -1263,7 +1279,17 @@ TEST_F(RotoRenderTest, ProjectWithoutFallOffCurve)
         SCOPED_TRACE(minor);
         const FeatherProfile& profile = kFeatherProfiles[(minor == 5) ? 1 : 0];
         const QString name = QString::fromUtf8("RotoFeather-2.%1.ntp").arg(minor);
-        ASSERT_TRUE( copyFeatherProject(dir, name, minor) );
+        ASSERT_TRUE( copyFeatherProject(dir, name, 5) );
+        if (minor == 6) {
+            // saved by a development version of 2.6 before the fall-off curve existed: the project of 2.5 saved by
+            // this version, its curve renamed, so that loading ignores it
+            ASSERT_TRUE( project->loadProject(dir, name) );
+            ASSERT_TRUE( project->saveProject(dir, name, 0, eProjectFileFormatText) );
+            QByteArray text = NatronTest::readFile(dir + name);
+            ASSERT_TRUE( text.contains("<Name>featherFallOffCurve</Name>") );
+            text.replace( QByteArray("<Name>featherFallOffCurve</Name>"), QByteArray("<Name>notInNatron26dev</Name>") );
+            ASSERT_TRUE( NatronTest::writeFile(dir + name, text) );
+        }
         ASSERT_TRUE( project->loadProject(dir, name) );
         BezierPtr shape = loadedShape(project);
         ASSERT_TRUE( bool(shape) );
@@ -1499,6 +1525,168 @@ TEST_F(RotoRenderTest, EllipseIsACircle)
     }
 }
 
+// A feathered shape has no notch on its edge at a render scale (#2413, the case proxy_shape of Natron-Tests'
+// TestRotoParity): the fill that tells which pixels are inside the shape is the polygon that the feather ramp starts
+// from. It was the curves, which cairo flattens into another polygon: a pixel centre between the two was in neither
+// the fill nor the ramp, which made its alpha the part of the pixel in the shape, about 0.46 instead of 1, on 8 pixels
+// of the edge of this circle at 1/2 (and a few hundredths at scale 1).
+TEST_F(RotoRenderTest, FeatheredEdgeHasNoNotchAtARenderScale)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    // the circle of centre (50, 50) and radius 30 of proxy_shape (x, y, left tangent, right tangent of its points, its
+    // feather points the same), with a feather of 6
+    const double points[4][6] = {
+        { 50., 20., 33.431, 20., 66.569, 20. },
+        { 80., 50., 80., 33.431, 80., 66.569 },
+        { 50., 80., 66.569, 80., 33.431, 80. },
+        { 20., 50., 20., 66.569, 20., 33.431 },
+    };
+    const BezierPtr circle = roto->getRotoContext()->makeBezier(points[0][0], points[0][1], kRotoBezierBaseName, kTime, false);
+    ASSERT_TRUE( bool(circle) );
+    for (int i = 1; i < 4; ++i) {
+        circle->addControlPoint(points[i][0], points[i][1], kTime);
+    }
+    circle->setCurveFinished(true);
+    for (int i = 0; i < 4; ++i) {
+        for (bool feather : { false, true }) {
+            const double* p = points[i];
+            circle->setPointAtIndex(feather, i, kTime, p[0], p[1], p[2], p[3], p[4], p[5]);
+        }
+    }
+    circle->getFeatherKnob()->setValueAtTime(kTime, 6., ViewSpec::all(), 0);
+    // its alpha only, as the case
+    for (const char * name : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+        KnobBoolPtr process = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(name) );
+        ASSERT_TRUE( bool(process) ) << name;
+        process->setValue(false);
+    }
+    for (unsigned int mipmapLevel : { 1u, 0u }) {
+        SCOPED_TRACE(mipmapLevel);
+        // the mask of the shape is cached, and a render at a scale would downscale the one of a render at a higher
+        // scale (RotoDrawableItem::renderMaskFromStroke()): none is cached
+        appPTR->clearAllCaches();
+        appPTR->waitForCacheThreads();
+        const Alpha alpha( renderFrame(roto, mipmapLevel) );
+        const double pixel = 1 << mipmapLevel; // the size of a pixel at scale 1
+        double lowest = 1.;
+        int lowestX = 0, lowestY = 0;
+        for (int y = 0; y < (int)(100 / pixel); ++y) {
+            for (int x = 0; x < (int)(100 / pixel); ++x) {
+                // the pixels whose centre is in the circle: opaque, or nearly on the edge, where the rest of the
+                // pixel is in the feather, which starts at 1 there
+                const double r = std::hypot( (x + 0.5) * pixel - 50., (y + 0.5) * pixel - 50. );
+                if ( (r <= 30.) && (alpha.at(x, y) < lowest) ) {
+                    lowest = alpha.at(x, y);
+                    lowestX = x;
+                    lowestY = y;
+                }
+            }
+        }
+        EXPECT_GE(lowest, 0.9) << "at (" << lowestX << ", " << lowestY << ")";
+    }
+}
+
+// The edge of a shape without feather is that of its curves, even where the 50 points per segment that the feather
+// ramp starts from are too few. On this arch, a single segment with long tangents closed by a straight side, the chord
+// between two of those points is up to 1.5 px inside the curve, at its rightmost turn. While the fill that tells which
+// pixels are inside came from those points and the antialiased fill from the curves, a pixel that the curve covered
+// but whose centre was outside the chord had alpha 0 (a hole in the edge), and in the shape that is the rest of a box
+// around the arch, a pixel outside its curve whose centre was inside its polygon had alpha 1 (a stray opaque pixel).
+// The points are now sampled more densely where they are that far from the curves.
+TEST_F(RotoRenderTest, LargeCurvedEdgeHasNoHoleAndNoStrayPixel)
+{
+    // the arch, from p0 to p3, clockwise: its inside is on the right of the curve
+    const Point arch[4] = { {2600., 100.}, {40., 580.}, {5480., 580.}, {2920., 100.} };
+    const auto archAt = [&](double t) {
+        const double u = 1. - t;
+        Point p;
+        p.x = u * u * u * arch[0].x + 3. * u * u * t * arch[1].x + 3. * u * t * t * arch[2].x + t * t * t * arch[3].x;
+        p.y = u * u * u * arch[0].y + 3. * u * u * t * arch[1].y + 3. * u * t * t * arch[2].y + t * t * t * arch[3].y;
+
+        return p;
+    };
+    // x, y, left tangent and right tangent of each point; the straight sides have their tangents at their points
+    const std::vector<std::array<double, 6> > theArch = {
+        { arch[0].x, arch[0].y, arch[0].x, arch[0].y, arch[1].x, arch[1].y },
+        { arch[3].x, arch[3].y, arch[2].x, arch[2].y, arch[3].x, arch[3].y },
+    };
+    const std::vector<std::array<double, 6> > restOfTheBox = {
+        { arch[0].x, arch[0].y, arch[0].x, arch[0].y, arch[1].x, arch[1].y },
+        { arch[3].x, arch[3].y, arch[2].x, arch[2].y, arch[3].x, arch[3].y },
+        { 3700., 100., 3700., 100., 3700., 100. },
+        { 3700., 500., 3700., 500., 3700., 500. },
+        { 1850., 500., 1850., 500., 1850., 500. },
+        { 1850., 100., 1850., 100., 1850., 100. },
+    };
+    // the largest distance between the curve and the chords of 50 points, near (3623.5, 325.1)
+    const double tFarthest = 0.8061;
+    const Point farthest = archAt(tFarthest);
+    const RectI window( (int)farthest.x - 12, (int)farthest.y - 12, (int)farthest.x + 12, (int)farthest.y + 12 );
+    // the curve near the window, densely
+    std::vector<Point> curve;
+    for (int i = 0; i <= 6000; ++i) {
+        curve.push_back( archAt(tFarthest - 0.03 + 0.06 * i / 6000.) );
+    }
+
+    for (bool isArch : { true, false }) {
+        SCOPED_TRACE(isArch ? "the arch" : "the rest of the box");
+        NodePtr roto = makeRoto();
+        ASSERT_TRUE( bool(roto) );
+        // the window is past the project format, which Clip To Format (the default, #2330) would clip
+        KnobChoicePtr clipType = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("clipType") );
+        ASSERT_TRUE( bool(clipType) );
+        clipType->setValueFromID("none", 0);
+        const std::vector<std::array<double, 6> >& points = isArch ? theArch : restOfTheBox;
+        const BezierPtr shape = roto->getRotoContext()->makeBezier(points[0][0], points[0][1], kRotoBezierBaseName, kTime, false);
+        ASSERT_TRUE( bool(shape) );
+        for (std::size_t i = 1; i < points.size(); ++i) {
+            shape->addControlPoint(points[i][0], points[i][1], kTime);
+        }
+        shape->setCurveFinished(true);
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            for (bool feather : { false, true }) {
+                const std::array<double, 6>& p = points[i];
+                shape->setPointAtIndex(feather, (int)i, kTime, p[0], p[1], p[2], p[3], p[4], p[5]);
+            }
+        }
+        shape->getFeatherKnob()->setValueAtTime(kTime, 0., ViewSpec::all(), 0);
+        appPTR->clearAllCaches();
+        appPTR->waitForCacheThreads();
+        const Alpha alpha( renderFrame(roto, 0, window) );
+
+        int checked = 0;
+        for (int y = window.y1; y < window.y2; ++y) {
+            for (int x = window.x1; x < window.x2; ++x) {
+                // the point of the curve nearest to the pixel centre, and the side of the curve the centre is on
+                const Point c = { x + 0.5, y + 0.5 };
+                double distance = std::numeric_limits<double>::infinity();
+                std::size_t nearest = 0;
+                for (std::size_t k = 0; k + 1 < curve.size(); ++k) {
+                    const double d = std::hypot(c.x - curve[k].x, c.y - curve[k].y);
+                    if (d < distance) {
+                        distance = d;
+                        nearest = k;
+                    }
+                }
+                if (distance < 0.75) { // the curve crosses the pixel, or nearly
+                    continue;
+                }
+                const Point& q = curve[nearest];
+                const Point& next = curve[nearest + 1];
+                const bool inArch = (next.x - q.x) * (c.y - q.y) - (next.y - q.y) * (c.x - q.x) < 0.; // on the right
+                ++checked;
+                if (inArch == isArch) {
+                    EXPECT_GE(alpha.at(x, y), 0.99) << "a hole at (" << x << ", " << y << "), " << distance << " px inside the curve";
+                } else {
+                    EXPECT_LE(alpha.at(x, y), 0.01) << "a stray pixel at (" << x << ", " << y << "), " << distance << " px outside the curve";
+                }
+            }
+        }
+        EXPECT_GT(checked, 400);
+    }
+}
+
 // #2393: in a project saved by Natron 2.5, "from" (B - A, with A the premultiplied shape) was B - a colour everywhere,
 // which is now "minus": loading the project makes it "minus", so that it renders as before. In a project saved by
 // 2.6 it stays "from". The rules of 2.5 projects apply only while such a project loads: a shape made after the load
@@ -1526,7 +1714,7 @@ TEST_F(RotoRenderTest, FromBecomesMinusInA25Project)
         NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
         ASSERT_TRUE( bool(roto) );
         roto->setScriptName("Roto1");
-        for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+        for (const char * process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
             KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
             ASSERT_TRUE( bool(knob) ) << process;
             knob->setValue(true);
@@ -1576,7 +1764,7 @@ TEST_F(RotoRenderTest, FromBecomesMinusInA25Project)
     BezierPtr shape = loadedShape(project);
     ASSERT_TRUE( bool(shape) );
     EXPECT_EQ( (int)eMergeMinus, shape->getCompositingOperator() );
-    for (const char* name : { "Blur1", "Clone1" }) {
+    for (const char * name : { "Blur1", "Clone1" }) {
         RotoDrawableItemPtr stroke = std::dynamic_pointer_cast<RotoDrawableItem>( project->getNodeByName("Roto1")->getRotoContext()->getItemByName(name) );
         ASSERT_TRUE( bool(stroke) ) << name;
         EXPECT_EQ( (int)eMergeFrom, stroke->getCompositingOperator() ) << name;
@@ -1595,6 +1783,123 @@ TEST_F(RotoRenderTest, FromBecomesMinusInA25Project)
     newShape->getOperatorKnob()->setValue( (int)eMergeFrom, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
     EXPECT_EQ( (int)eMergeFrom, newShape->getCompositingOperator() );
     project->resetProject();
+}
+
+// The items of a copy (the clipboard) of Natron 2.5, whose nodes have the archive of Natron 2.5 in a project of Natron
+// 2.6, render as in a project of Natron 2.5 (FromBecomesMinusInA25Project, the tests of the Natron 2.5 fall-off curve
+// and brush): a closed shape gets the Natron 2.5 fall-off curve and from becomes minus, an open shape the Natron 2.5
+// fall-off curve (painted as Natron 2.5 painted it, usesNatron25Brush()), a stroke the Natron 2.5 brush. So do the
+// shapes that the script of a PyPlug exported by Natron 2.5 (exporter version 10) makes, not those of a PyPlug of
+// Natron 2.6 (version 11) or written by hand. Before, they got the defaults of Natron 2.6.
+TEST_F(RotoRenderTest, ItemsOfANatron25CopyOrPyPlugRenderAsInNatron25)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    {
+        // not in _nodes: loading the project below destroys it
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        roto->setScriptName("Roto1");
+        const RotoContextPtr context = roto->getRotoContext();
+        BezierPtr shape = makePolygon(context, kSquare, 0.);
+        ASSERT_TRUE( bool(shape) );
+        shape->setScriptName("Closed1");
+        shape->getOperatorKnob()->setValue( (int)eMergeFrom, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+        BezierPtr open = context->makeBezier(100., 100., "Open", kTime, true /*isOpenBezier*/);
+        ASSERT_TRUE( bool(open) );
+        open->setScriptName("Open1");
+        open->addControlPoint(300., 300., kTime);
+        RotoStrokeItemPtr stroke = context->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+        ASSERT_TRUE( bool(stroke) );
+        stroke->setScriptName("Stroke1");
+        Point p;
+        p.x = 50.;
+        p.y = 50.;
+        ASSERT_TRUE( stroke->appendPoint( true, RotoPoint(p, 1., 0.) ) );
+        stroke->setStrokeFinished();
+        ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("items.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    }
+    QByteArray text = NatronTest::readFile( dir + QString::fromUtf8("items.ntp") );
+    ASSERT_TRUE( NatronTest::markSavedByNatron25(&text) );
+    // Natron 2.5 had no fall-off curve and no Natron 2.5 brush parameter: renamed, so that loading ignores them
+    ASSERT_TRUE( text.contains("<Name>featherFallOffCurve</Name>") && text.contains("<Name>natron25Brush</Name>") );
+    text.replace( QByteArray("<Name>featherFallOffCurve</Name>"), QByteArray("<Name>notInNatron25a</Name>") );
+    text.replace( QByteArray("<Name>natron25Brush</Name>"), QByteArray("<Name>notInNatron25b</Name>") );
+    // the header of Natron 2.6 again: only the nodes are of Natron 2.5, as in a copy
+    text.replace( QByteArray("<VersionMinor>5</VersionMinor>"), "<VersionMinor>" + QByteArray::number(NATRON_VERSION_MINOR) + "</VersionMinor>" );
+    ASSERT_TRUE( NatronTest::writeFile(dir + QString::fromUtf8("items-2.5.ntp"), text) );
+    for (const char* name : { "items.ntp", "items-2.5.ntp" }) {
+        SCOPED_TRACE(name);
+        const bool natron25 = std::string(name) == "items-2.5.ntp";
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(name) ) );
+        ASSERT_FALSE( project->isLoadingProjectOlderThan26() );
+        NodePtr roto = project->getNodeByName("Roto1");
+        ASSERT_TRUE( bool(roto) );
+        const RotoContextPtr context = roto->getRotoContext();
+        BezierPtr shape = std::dynamic_pointer_cast<Bezier>( context->getItemByName("Closed1") );
+        BezierPtr open = std::dynamic_pointer_cast<Bezier>( context->getItemByName("Open1") );
+        RotoStrokeItemPtr stroke = std::dynamic_pointer_cast<RotoStrokeItem>( context->getItemByName("Stroke1") );
+        ASSERT_TRUE(shape && open && stroke);
+        const RotoFeatherFallOffCurveEnum curve = natron25 ? eRotoFeatherFallOffCurveNatron25 : eRotoFeatherFallOffCurveLinear;
+        EXPECT_EQ( curve, shape->getFeatherFallOffCurve(kTime) );
+        EXPECT_EQ( natron25 ? (int)eMergeMinus : (int)eMergeFrom, shape->getCompositingOperator() );
+        EXPECT_EQ( curve, open->getFeatherFallOffCurve(kTime) );
+        EXPECT_EQ( natron25, stroke->getNatron25BrushKnob()->getValue() );
+        // after the load, a new shape gets the defaults of Natron 2.6
+        BezierPtr added = context->makeBezier(10, 10, kRotoBezierBaseName, kTime, false);
+        ASSERT_TRUE( bool(added) );
+        EXPECT_EQ( eRotoFeatherFallOffCurveLinear, added->getFeatherFallOffCurve(kTime) ) << "a shape added after the load";
+    }
+    project->resetProject();
+
+    const std::string exported("# -*- coding: utf-8 -*-\n# DO NOT EDIT THIS FILE\n# Natron PyPlug\n"
+                               "# This file was automatically generated by Natron PyPlug exporter version ");
+    const struct
+    {
+        const char* id;
+        std::string header;
+        RotoFeatherFallOffCurveEnum curve;
+    }
+    cases[] = {
+        { "net.natron.test.RotoItemsPyPlug25", exported + "10.\n", eRotoFeatherFallOffCurveNatron25 },
+        { "net.natron.test.RotoItemsPyPlug26", exported + "11.\n", eRotoFeatherFallOffCurveLinear },
+        { "net.natron.test.RotoItemsPyPlugByHand", std::string(), eRotoFeatherFallOffCurveLinear },
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.id);
+        const std::string id(c.id);
+        const std::string moduleName = "NatronTest" + id.substr(id.rfind('.') + 1);
+        // as the exporter of Natron 2.5 wrote a shape (NodeGroup.cpp of 2.5)
+        const std::string script = c.header + "from NatronEngine import *\n"
+                                              "def getPluginID():\n"
+                                              "    return '" + id + "'\n"
+                                              "def getLabel():\n"
+                                              "    return '" + moduleName + "'\n"
+                                              "def getVersion():\n"
+                                              "    return 1\n"
+                                              "def createInstance(app, group):\n"
+                                              "    lastNode = app.createNode('" + std::string(PLUGINID_NATRON_ROTO) + "', -1, group)\n"
+                                              "    lastNode.setScriptName('Roto1')\n"
+                                              "    roto = lastNode.getRotoContext()\n"
+                                              "    bezier = roto.createBezier(0, 0, 1)\n"
+                                              "    bezier.setScriptName('Bezier1')\n";
+        ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromStdString(moduleName) + QString::fromUtf8(".py"), QByteArray::fromStdString(script) ) );
+        NatronTest::ScopedPyPlugTestEnv env(dir);
+        ASSERT_TRUE( env.isValid() );
+        ASSERT_TRUE( env.registerPyPlug(id, moduleName) );
+        NatronTest::NodeScope nodes;
+        NodePtr pyPlug = nodes.create(id);
+        ASSERT_TRUE( bool(pyPlug) );
+        NodeGroup* group = pyPlug->isEffectGroup();
+        ASSERT_TRUE(group);
+        NodePtr roto = group->getNodeByName("Roto1");
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = std::dynamic_pointer_cast<Bezier>( roto->getRotoContext()->getItemByName("Bezier1") );
+        ASSERT_TRUE( bool(shape) );
+        EXPECT_EQ( c.curve, shape->getFeatherFallOffCurve(kTime) );
+    }
 }
 
 // #2476: the conversion of FromBecomesMinusInA25Project, for an animated operator: in a project saved by Natron 2.5, a
@@ -1620,7 +1925,7 @@ TEST_F(RotoRenderTest, AnimatedFromBecomesMinusInA25Project)
         NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
         ASSERT_TRUE( bool(roto) );
         roto->setScriptName("Roto1");
-        for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+        for (const char * process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
             KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
             ASSERT_TRUE( bool(knob) ) << process;
             knob->setValue(true);
@@ -1682,12 +1987,12 @@ TEST_F(RotoRenderTest, RGBBgHasNoAlphaOutsideTheShapes)
     KnobBoolPtr setting = std::dynamic_pointer_cast<KnobBool>( project->getKnobByName("natron25AlphaToColor") );
     ASSERT_TRUE( bool(setting) );
     // the channels drawn: A (the default), R, G, B and A, or R, G and B without A
-    for (const char* draw : { "A", "RGBA", "RGB" }) {
+    for (const char * draw : { "A", "RGBA", "RGB" }) {
         const std::string channels(draw);
         const bool drawsAlpha = (channels != "RGB");
         NodePtr roto = makeRoto();
         ASSERT_TRUE( bool(roto) );
-        for (const char* c : { "R", "G", "B", "A" }) {
+        for (const char * c : { "R", "G", "B", "A" }) {
             KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName( std::string("NatronOfxParamProcess") + c ) );
             ASSERT_TRUE( bool(knob) ) << c;
             knob->setValue( channels.find(c) != std::string::npos );
@@ -1789,7 +2094,7 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
         NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
         ASSERT_TRUE( bool(roto) );
         roto->setScriptName("Roto1");
-        for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+        for (const char * process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
             KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
             ASSERT_TRUE( bool(knob) ) << process;
             knob->setValue(true);
@@ -1823,7 +2128,7 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
     file25.close();
 
     // The renders of the nodes named with prefix in the loaded project
-    const auto check = [&](const std::string& prefix, AlphaToColorEnum expected) {
+    const auto check = [&](const std::string & prefix, AlphaToColorEnum expected) {
         const double color = (expected == eAlphaToColorCopyAlpha) ? bgAlpha : 0.;
         {
             const Alpha image( renderFrame( project->getNodeByName(prefix + "Roto1"), 0, RectI(0, 0, 500, 500) ) );
@@ -1876,7 +2181,7 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
     // Copies of Bg, Plate, Merge1 and Roto1 of the loaded project, to paste into another project
     const auto copyNodes = [&]() {
         std::list<NodeSerializationPtr> copies;
-        for (const char* name : { "Bg", "Plate", "Merge1", "Roto1" }) {
+        for (const char * name : { "Bg", "Plate", "Merge1", "Roto1" }) {
             NodePtr node = project->getNodeByName(name);
             EXPECT_TRUE( bool(node) ) << name;
             if (node) {
@@ -2128,7 +2433,7 @@ TEST_F(RotoRenderTest, AnimatedOperatorAcrossBlendingModes)
         { (int)eMergeOver, 0.5 }, { (int)eMergeMultiply, background[0] * 0.5 }, { (int)eMergePlus, 0.5 + background[0] },
     };
     // renders frames 1, 2, 3, then 1 again, the operator of the right item constant between its keyframes
-    const auto checkFrames = [&](const NodePtr& roto, const std::map<double, int>& keys) {
+    const auto checkFrames = [&](const NodePtr & roto, const std::map<double, int>& keys) {
         for (double time : { 1., 2., 3., 1. }) {
             SCOPED_TRACE(time);
             std::map<double, int>::const_iterator key = keys.upper_bound(time);
@@ -2141,7 +2446,7 @@ TEST_F(RotoRenderTest, AnimatedOperatorAcrossBlendingModes)
             EXPECT_NEAR(background[1], image.channelAt(350, 300, 1), 1e-6) << "above the right item";
         }
     };
-    const auto loadRight = [&](RotoContextPtr* context) -> RotoDrawableItemPtr {
+    const auto loadRight = [&](RotoContextPtr * context) -> RotoDrawableItemPtr {
         if ( !project->loadProject( dir, QString::fromUtf8("animated.ntp") ) ) {
             return RotoDrawableItemPtr();
         }
@@ -2169,7 +2474,7 @@ TEST_F(RotoRenderTest, AnimatedOperatorAcrossBlendingModes)
                 NodePtr roto = NatronTest::createNode(stroke ? PLUGINID_NATRON_ROTOPAINT : PLUGINID_NATRON_ROTO);
                 ASSERT_TRUE( bool(roto) );
                 roto->setScriptName("Roto1");
-                for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+                for (const char * process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
                     KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
                     ASSERT_TRUE( bool(knob) ) << process;
                     knob->setValue(true);
@@ -2313,7 +2618,7 @@ TEST_F(RotoRenderTest, PremultiplyByTheShapes)
         NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
         ASSERT_TRUE( bool(roto) );
         roto->setScriptName("Roto1");
-        for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+        for (const char * process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
             KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
             ASSERT_TRUE( bool(knob) ) << process;
             knob->setValue(true);
@@ -2356,7 +2661,7 @@ TEST_F(RotoRenderTest, PremultiplyByTheShapes)
     file25.close();
 
     // loaded as saved by 2.5: Output alpha, and the former values; saved again by 2.6 and loaded: still Output alpha
-    for (const char* name : { "premult-2.5.ntp", "premult-resaved.ntp" }) {
+    for (const char * name : { "premult-2.5.ntp", "premult-resaved.ntp" }) {
         SCOPED_TRACE(name);
         ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(name) ) );
         NodePtr roto = project->getNodeByName("Roto1");
@@ -2387,6 +2692,160 @@ TEST_F(RotoRenderTest, PremultiplyByTheShapes)
     }
 }
 
+namespace {
+// The RoD of node, as "(x1, y1)-(x2, y2)"
+std::string
+rodString(const NodePtr& node)
+{
+    const RectD rod = regionOfDefinition(node);
+    std::ostringstream os;
+    os << '(' << rod.x1 << ", " << rod.y1 << ")-(" << rod.x2 << ", " << rod.y2 << ')';
+
+    return os.str();
+}
+
+// The Roto node roto (its hash), its items (render order, operator, merge node) and its tree of internal nodes from the
+// bottom merge (each node with its hash and inputs), for the log of a failure that hasn't come back (#2614). With
+// withRoDs, each node also gets its RoD: only after the renders, since the RoD action caches its result by hash, and
+// the render would then read the RoDs computed here instead of computing them itself.
+std::string
+rotoTreeDump(const NodePtr& roto,
+             bool withRoDs)
+{
+    std::ostringstream os;
+    os << roto->getScriptName_mt_safe() << ": hash " << roto->getHashValue();
+    if (withRoDs) {
+        os << ", RoD " << rodString(roto);
+    }
+    os << '\n';
+    const RotoContextPtr context = roto->getRotoContext();
+    for (const RotoDrawableItemPtr& item : context->getCurvesByRenderOrder(false)) {
+        const NodePtr merge = item->getMergeNode();
+        os << "item " << item->getScriptName() << ": operator "
+           << Merge::getOperatorString( (MergingFunctionEnum)item->getCompositingOperator() ) << ", activated "
+           << item->isActivated(kTime) << ", merge " << ( merge ? merge->getScriptName_mt_safe() : std::string("none") ) << '\n';
+    }
+    std::vector<NodePtr> stack( 1, context->getRotoPaintBottomMergeNode() );
+    std::set<const Node*> visited;
+    while ( !stack.empty() ) {
+        const NodePtr node = stack.back();
+        stack.pop_back();
+        if ( !node || !visited.insert( node.get() ).second ) {
+            continue;
+        }
+        os << node->getScriptName_mt_safe() << " (" << node->getPluginID() << "), hash " << node->getHashValue();
+        if (withRoDs) {
+            os << ", RoD " << rodString(node);
+        }
+        os << ", inputs";
+        for (int i = 0; i < node->getNInputs(); ++i) {
+            const NodePtr input = node->getInput(i);
+            if (input) {
+                os << ' ' << i << ':' << input->getScriptName_mt_safe();
+                stack.push_back(input);
+            }
+        }
+        os << '\n';
+    }
+
+    return os.str();
+}
+} // anonymous namespace
+
+namespace {
+// The option of the menu knobName of the Roto node of each kind of file of Natron 2.5 that Natron 2.6 opens, a knob that
+// Natron 2.6 added (Natron 2.5 doesn't save it): value25 for a node of a copy of Natron 2.5 (the clipboard; here a project
+// of Natron 2.6 whose nodes have the archive of Natron 2.5), also after Natron 2.6 saves it again, and for the node that
+// the script of a PyPlug exported by Natron 2.5 (exporter version 10) creates; the default, value26, for a PyPlug
+// exported by Natron 2.6 (version 11) and one written by hand (no exporter line)
+void
+expectNatron25ValueOfCopiesAndPyPlugs(const char* knobName,
+                                      const std::string& value25,
+                                      const std::string& value26)
+{
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const auto option = [knobName](const NodePtr& node) -> std::string {
+        KnobChoicePtr knob = node ? std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName(knobName) ) : KnobChoicePtr();
+
+        return knob ? knob->getActiveEntry().id : std::string("(no knob)");
+    };
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    {
+        // not in a NodeScope: loading the project below destroys it
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        roto->setScriptName("Roto1");
+        EXPECT_EQ( value26, option(roto) ) << "a new node";
+        ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("copy.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    }
+    QByteArray text = NatronTest::readFile( dir + QString::fromUtf8("copy.ntp") );
+    ASSERT_FALSE( text.contains(knobName) ) << "saved at its default";
+    ASSERT_TRUE( NatronTest::markSavedByNatron25(&text) );
+    // the header of Natron 2.6 again: only the nodes are of Natron 2.5, as in a copy
+    text.replace( QByteArray("<VersionMinor>5</VersionMinor>"), "<VersionMinor>" + QByteArray::number(NATRON_VERSION_MINOR) + "</VersionMinor>" );
+    ASSERT_TRUE( NatronTest::writeFile(dir + QString::fromUtf8("copy-2.5.ntp"), text) );
+    for (const char* name : { "copy-2.5.ntp", "copy-resaved.ntp" }) {
+        SCOPED_TRACE(name);
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(name) ) );
+        ASSERT_FALSE( project->isLoadingProjectOlderThan26() );
+        EXPECT_EQ( value25, option( project->getNodeByName("Roto1") ) ) << "a node of Natron 2.5";
+        if ( std::string(name) == "copy-2.5.ntp" ) {
+            ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("copy-resaved.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+        }
+    }
+    project->resetProject();
+
+    const std::string exported("# -*- coding: utf-8 -*-\n# DO NOT EDIT THIS FILE\n# Natron PyPlug\n"
+                               "# This file was automatically generated by Natron PyPlug exporter version ");
+    const struct
+    {
+        const char* id;
+        std::string header;
+        std::string value;
+    }
+    cases[] = {
+        { "net.natron.test.RotoPyPlug25", exported + "10.\n", value25 },
+        { "net.natron.test.RotoPyPlug26", exported + "11.\n", value26 },
+        { "net.natron.test.RotoPyPlugByHand", std::string(), value26 },
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.id);
+        const std::string id(c.id);
+        const std::string moduleName = "NatronTest" + id.substr(id.rfind('.') + 1) + knobName;
+        const std::string script = c.header + "from NatronEngine import *\n"
+                                              "def getPluginID():\n"
+                                              "    return '" + id + "'\n"
+                                              "def getLabel():\n"
+                                              "    return '" + moduleName + "'\n"
+                                              "def getVersion():\n"
+                                              "    return 1\n"
+                                              "def createInstance(app, group):\n"
+                                              "    lastNode = app.createNode('" + std::string(PLUGINID_NATRON_ROTO) + "', -1, group)\n"
+                                              "    lastNode.setScriptName('Roto1')\n";
+        ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromStdString(moduleName) + QString::fromUtf8(".py"), QByteArray::fromStdString(script) ) );
+        NatronTest::ScopedPyPlugTestEnv env(dir);
+        ASSERT_TRUE( env.isValid() );
+        ASSERT_TRUE( env.registerPyPlug(id, moduleName) );
+        NatronTest::NodeScope nodes;
+        NodePtr pyPlug = nodes.create(id);
+        ASSERT_TRUE( bool(pyPlug) );
+        NodeGroup* group = pyPlug->isEffectGroup();
+        ASSERT_TRUE(group);
+        EXPECT_EQ( c.value, option( group->getNodeByName("Roto1") ) );
+    }
+}
+} // anonymous namespace
+
+// #2418: Premultiply by of a copy (the clipboard) of Natron 2.5 and of a PyPlug exported by Natron 2.5 is Output alpha,
+// as for a project of Natron 2.5 (PremultiplyByTheShapes); before, it was Shapes, so their nodes rendered differently
+// than in Natron 2.5
+TEST_F(RotoRenderTest, PremultiplyByOfANatron25CopyOrPyPlug)
+{
+    expectNatron25ValueOfCopiesAndPyPlugs("premultiplyBy", "outputAlpha", "shapes");
+}
+
 // #2418: Premultiply by the shapes multiplies by the alpha that the items draw over a transparent image, as the
 // reference host does. A shape of opacity 0.5 over the middle of a square of opacity 0.6: with over, and with the
 // blending modes of the reference host (exclusion here), the matte is 0.5 + 0.6 x 0.5 = 0.8; the operators that the
@@ -2404,9 +2863,13 @@ TEST_F(RotoRenderTest, PremultiplyByShapesWithOperatorsAndStrokes)
         double matte;
         int x, y;
     };
-    // one render without Premultiply and one with it, compared at each point
-    const auto expectPremultipliedBy = [&](const NodePtr& roto, const KnobBoolPtr& premultiply, std::initializer_list<MattePoint> points) {
+    // one render without Premultiply and one with it, compared at each point; at the first failed check, the tree of
+    // the node from before the first render (without the RoDs) and the tree after the failure (with them) are logged
+    // (#2614)
+    bool treeLogged = false;
+    const auto expectPremultipliedBy = [&](const NodePtr & roto, const KnobBoolPtr & premultiply, std::initializer_list<MattePoint> points) {
         premultiply->setValue(false);
+        const std::string treeBefore = rotoTreeDump(roto, false);
         const Alpha plain( renderFrame(roto, 0, window) );
         premultiply->setValue(true);
         const Alpha premultiplied( renderFrame(roto, 0, window) );
@@ -2416,6 +2879,11 @@ TEST_F(RotoRenderTest, PremultiplyByShapesWithOperatorsAndStrokes)
                 EXPECT_NEAR(plain.channelAt(p.x, p.y, c) * p.matte, premultiplied.channelAt(p.x, p.y, c), 1e-4) << "channel " << c;
             }
             EXPECT_NEAR(plain.channelAt(p.x, p.y, 3), premultiplied.channelAt(p.x, p.y, 3), 1e-6) << "the alpha is unchanged";
+        }
+        if ( HasFailure() && !treeLogged ) {
+            treeLogged = true;
+            std::cout << "the tree before the renders (Premultiply off):\n" << treeBefore
+                      << "the tree after the failed check (Premultiply on):\n" << rotoTreeDump(roto, true);
         }
     };
     {
@@ -2483,6 +2951,1700 @@ TEST_F(RotoRenderTest, PremultiplyByShapesWithOperatorsAndStrokes)
         EXPECT_NEAR(0.2, image.channelAt(150, 150, 0), 1e-5) << "the square";
         EXPECT_NEAR(0., image.channelAt(50, 50, 0), 1e-6) << "outside";
     }
+}
+
+namespace {
+// z = 1 - x (1 - 1e-12) / 400: kSquare's right side (x = 400) goes to 4e14 px, close to the line at infinity
+const Transform::Matrix3x3 kNearInfinity(1., 0., 0., 0., 1., 0., -(1. - 1e-12) / 400., 0., 1.);
+
+// The mask of item over roi (pixels at mipmapLevel), or over its whole box without roi
+ImagePtr
+maskOver(const RotoDrawableItemPtr& item,
+         unsigned int mipmapLevel,
+         const RectI* roi)
+{
+    const RectD canonical = roi ? roi->toCanonical_noClipping(mipmapLevel, 1.) : RectD();
+
+    return item->renderMaskFromStroke(ImagePlaneDesc::getAlphaComponents(), kTime, ViewIdx(0), eImageBitDepthFloat, mipmapLevel,
+                                      roi ? &canonical : NULL);
+}
+
+std::string
+toString(const RectI& r)
+{
+    return "(" + std::to_string(r.x1) + ", " + std::to_string(r.y1) + ", " + std::to_string(r.x2) + ", " + std::to_string(r.y2) + ")";
+}
+
+// A square from (x, 100) to (x + 2e5, 2e5 + 100): a box of 4e10 pixels, far larger than any render window or format,
+// within the range of cairo's coordinates
+std::vector<XY>
+hugeSquare(double x)
+{
+    return { {x, 2e5 + 100.}, {x + 2e5, 2e5 + 100.}, {x + 2e5, 100.}, {x, 100.} };
+}
+} // anonymous namespace
+
+// #1942: a perspective extra matrix that sends a shape close to the line at infinity (z = 1e-12 on its right side)
+// gives it a finite but huge box, beyond the range of int. Converting the box to pixels was undefined (on x86-64, it
+// gave INT_MIN), and the mask was allocated over the whole box. The box is now infinite in pixels, and the mask covers
+// only the part of the box that the render needs, at every mipmap level. A cached mask is returned if it covers the
+// pixels needed, else the mask is rendered again over both, or only over the new ones if the two are far apart.
+TEST_F(RotoRenderTest, MaskOfAShapeNearTheLineAtInfinityCoversTheRoI)
+{
+    for (unsigned int mipmapLevel : { 0u, 1u }) {
+        SCOPED_TRACE( "mipmap level " + std::to_string(mipmapLevel) );
+        NodePtr roto = makeRoto();
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+        ASSERT_TRUE( bool(shape) );
+        shape->setExtraMatrix(false, kTime, kNearInfinity);
+        const RectD box = shape->getBoundingBox(kTime);
+        ASSERT_GT(box.x2, 1e14);
+        ASSERT_GT(box.y2, 1e14);
+        const RectI pixelBox = box.toPixelEnclosing(mipmapLevel, 1.);
+        EXPECT_EQ(kOfxFlagInfiniteMax, pixelBox.x2);
+        EXPECT_EQ(kOfxFlagInfiniteMax, pixelBox.y2);
+        const int corner = (mipmapLevel == 0) ? 133 : 66; // 100 / 0.75, at the scale of the level
+        EXPECT_EQ(corner, pixelBox.x1);
+        EXPECT_EQ(corner, pixelBox.y1);
+
+        const RectI window(0, 0, 500, 500);
+        const ImagePtr mask = maskOver(shape, mipmapLevel, &window);
+        ASSERT_TRUE( bool(mask) );
+        EXPECT_EQ( RectI(corner, corner, 500, 500), mask->getBounds() ) << toString( mask->getBounds() );
+        // a larger window: the cached mask is rendered again over both
+        const RectI larger(0, 0, 800, 600);
+        const ImagePtr largerMask = maskOver(shape, mipmapLevel, &larger);
+        ASSERT_TRUE( bool(largerMask) );
+        EXPECT_EQ( RectI(corner, corner, 800, 600), largerMask->getBounds() ) << toString( largerMask->getBounds() );
+        // the first window again: the larger mask covers it
+        EXPECT_EQ( largerMask, maskOver(shape, mipmapLevel, &window) );
+        // a window far from it: the mask covers it alone (not the 10^10 pixels between them), and replaces the cached one
+        const RectI distant(100000, 100000, 100300, 100300);
+        const ImagePtr distantMask = maskOver(shape, mipmapLevel, &distant);
+        ASSERT_TRUE( bool(distantMask) );
+        EXPECT_EQ( distant, distantMask->getBounds() ) << toString( distantMask->getBounds() );
+        const ImagePtr again = maskOver(shape, mipmapLevel, &window);
+        ASSERT_TRUE( bool(again) );
+        EXPECT_NE(largerMask, again) << "rendered again";
+        EXPECT_EQ( RectI(corner, corner, 500, 500), again->getBounds() ) << toString( again->getBounds() );
+        // no pixel needed: no mask
+        const RectI empty;
+        EXPECT_FALSE( bool( maskOver(shape, mipmapLevel, &empty) ) );
+        // without a window, the part of the box in the project format, not the cached mask of a smaller window
+        const RectI small(200, 200, 210, 210);
+        ASSERT_TRUE( bool( maskOver(shape, mipmapLevel, &small) ) );
+        Format format;
+        roto->getApp()->getProject()->getProjectDefaultFormat(&format);
+        const ImagePtr formatMask = maskOver(shape, mipmapLevel, NULL);
+        ASSERT_TRUE( bool(formatMask) );
+        EXPECT_TRUE( formatMask->getBounds().contains( format.toCanonicalFormat().toPixelEnclosing(mipmapLevel, 1.).intersect(pixelBox) ) )
+                << toString( formatMask->getBounds() );
+
+        // the node renders over a window
+        EXPECT_TRUE( bool( renderFrame(roto, mipmapLevel, window) ) );
+    }
+}
+
+// An ordinary shape keeps one mask over its whole box, cached for the renders of any part of it, as it always did
+// (#1942 clips only the masks of huge or infinite boxes).
+TEST_F(RotoRenderTest, MaskOfAnOrdinaryShapeCoversItsBox)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(shape) );
+    const RectI pixelBox = shape->getBoundingBox(kTime).toPixelEnclosing(0, 1.);
+    const RectI tile(0, 0, 150, 150);
+    const ImagePtr mask = maskOver(shape, 0, &tile);
+    ASSERT_TRUE( bool(mask) );
+    EXPECT_EQ( pixelBox, mask->getBounds() ) << toString( mask->getBounds() );
+    const RectI other(300, 300, 500, 500);
+    EXPECT_EQ( mask, maskOver(shape, 0, &other) ) << "cached";
+    EXPECT_EQ( mask, maskOver(shape, 0, NULL) ) << "cached";
+}
+
+// Premultiply by the shapes (#2418) with a render window, or a tile, that doesn't meet the box of an In shape: the In
+// shape still cuts the matte there, to 0, as in the full-frame render. A shape over on the left, a shape In from its
+// right part (x = 125) to the right; the In shape is an ordinary one, or a huge one whose mask is clipped to the render
+// window (#1942), and is then null in a window that doesn't meet it.
+TEST_F(RotoRenderTest, PremultiplyByShapesOutsideAnInShape)
+{
+    const double background[4] = { 0.6, 0.4, 0.2, 0.5 };
+    for (bool huge : { false, true }) {
+        SCOPED_TRACE(huge ? "huge In shape" : "ordinary In shape");
+        NodePtr roto = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTO, background);
+        ASSERT_TRUE( bool(roto) );
+        KnobBoolPtr premultiply = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName("premultiply") );
+        ASSERT_TRUE( bool(premultiply) );
+        premultiply->setValue(true);
+        const RotoContextPtr context = roto->getRotoContext();
+        BezierPtr left = makePolygon(context, { {50., 300.}, {150., 300.}, {150., 200.}, {50., 200.} }, 0.);
+        ASSERT_TRUE( bool(left) );
+        left->getOperatorKnob()->setValue( (int)eMergeOver, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+        BezierPtr right = makePolygon(context, huge ? hugeSquare(125.) : std::vector<XY> { {125., 300.}, {450., 300.}, {450., 200.}, {125., 200.} }, 0.);
+        ASSERT_TRUE( bool(right) );
+        right->getOperatorKnob()->setValue( (int)eMergeIn, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+        const ImagePtr fullImage = renderFrame( roto, 0, RectI(0, 0, 500, 500) );
+        ASSERT_TRUE( bool(fullImage) );
+        const Alpha full(fullImage);
+        EXPECT_NEAR(0., full.channelAt(100, 250, 0), 1e-6) << "the In shape cuts the shape on the left";
+        EXPECT_GT(full.channelAt(140, 250, 0), 0.1) << "where both shapes are";
+        for ( const RectI& window : { RectI(0, 0, 250, 500), RectI(0, 0, 200, 300), RectI(80, 220, 120, 280) } ) {
+            SCOPED_TRACE( "window " + toString(window) );
+            const ImagePtr windowImage = renderFrame(roto, 0, window);
+            ASSERT_TRUE( bool(windowImage) );
+            const Alpha image(windowImage);
+            for (int c = 0; c < 3; ++c) {
+                EXPECT_NEAR(full.channelAt(100, 250, c), image.channelAt(100, 250, c), 1e-6) << "channel " << c;
+            }
+        }
+    }
+}
+
+// Premultiply by the shapes asks for the Alpha mask of every item over the render window, the effect of an item its
+// RGBA mask where it draws. A window that doesn't meet a shape (80 to 120, the shape from 125 on) left only its Alpha
+// mask in the cache, which a later render, which needs its RGBA mask, converted up with black colour channels: the
+// shape drew black there, with the right alpha. Each render after a smaller window equals the one of the same node
+// rendered first.
+TEST_F(RotoRenderTest, PremultiplyByShapesAfterASmallerWindow)
+{
+    const double background[4] = { 0.6, 0.4, 0.2, 0.5 };
+    const auto makeNode = [&]() {
+        NodePtr roto = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTO, background);
+        if (!roto) {
+            return roto;
+        }
+        KnobBoolPtr premultiply = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName("premultiply") );
+        EXPECT_TRUE( bool(premultiply) );
+        if (premultiply) {
+            premultiply->setValue(true);
+        }
+        const RotoContextPtr context = roto->getRotoContext();
+        EXPECT_TRUE( bool( makePolygon(context, { {50., 300.}, {150., 300.}, {150., 200.}, {50., 200.} }, 0.) ) );
+        EXPECT_TRUE( bool( makePolygon(context, { {125., 300.}, {450., 300.}, {450., 200.}, {125., 200.} }, 0.) ) );
+
+        return roto;
+    };
+    const RectI full(0, 0, 500, 500);
+    NodePtr first = makeNode();
+    ASSERT_TRUE( bool(first) );
+    const Alpha expected( renderFrame(first, 0, full) );
+    EXPECT_NEAR(1., expected.channelAt(300, 250, 0), 1e-6) << "in the shape on the right";
+    NodePtr later = makeNode();
+    ASSERT_TRUE( bool(later) );
+    ASSERT_TRUE( bool( renderFrame( later, 0, RectI(80, 220, 120, 280) ) ) );
+    const Alpha image( renderFrame(later, 0, full) );
+    for (int x : { 100, 140, 300 }) {
+        SCOPED_TRACE( "x = " + std::to_string(x) );
+        for (int c = 0; c < 4; ++c) {
+            EXPECT_NEAR(expected.channelAt(x, 250, c), image.channelAt(x, 250, c), 1e-6) << "channel " << c;
+        }
+    }
+}
+
+// The neat render that follows a paint stroke, with a huge shape (4e10 pixels): the masks of the items other than the
+// stroke being painted are clipped to the RoI, as in the other renders; the whole box of every item was asked for
+// (#1942).
+TEST_F(RotoRenderTest, NeatRenderWithAHugeShape)
+{
+    NodePtr rotoPaint = _nodes.create(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE( bool(rotoPaint) );
+    const RotoContextPtr context = rotoPaint->getRotoContext();
+    BezierPtr shape = makePolygon(context, hugeSquare(200.), 0.);
+    ASSERT_TRUE( bool(shape) );
+    RotoStrokeItemPtr stroke = context->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+    ASSERT_TRUE( bool(stroke) );
+    for (int i = 0; i <= 10; ++i) {
+        Point p;
+        p.x = 50. + 10. * i;
+        p.y = 50.;
+        ASSERT_TRUE( stroke->appendPoint( i == 0, RotoPoint(p, 1., 0.01 * i) ) );
+    }
+    stroke->setStrokeFinished();
+    stroke->getLifeTimeFrameKnob()->setValue( (int)kTime );
+    stroke->getBrushSizeKnob()->setValue(20.);
+    // the pen-up: the next render is the neat one (RotoContext::evaluateNeatStrokeRender(), which also waits for it)
+    context->evaluateNeatStrokeRender();
+    context->setIsDoingNeatRender(true);
+    ASSERT_TRUE( context->isDoingNeatRender() );
+    // no stroke is being painted (headless): the mask of the shape covers the window, which a smaller request then
+    // gets from the cache; the mask of the whole box, clipped to the format, was rendered
+    const RectI window(250, 150, 350, 250);
+    ASSERT_TRUE( bool( renderFrame(rotoPaint, 0, window) ) );
+    const RectI inside(280, 180, 320, 220);
+    const ImagePtr mask = maskOver(shape, 0, &inside);
+    ASSERT_TRUE( bool(mask) );
+    EXPECT_TRUE( mask->getBounds().contains(inside) );
+    EXPECT_TRUE( window.contains( mask->getBounds() ) ) << "the mask covers " << toString( mask->getBounds() );
+    const Alpha image( renderFrame(rotoPaint, 0, RectI(0, 0, 500, 500)) );
+    context->setIsDoingNeatRender(false);
+    EXPECT_EQ(1., image.at(300, 200) ) << "in the shape";
+    EXPECT_GT(image.at(100, 50), 0.5) << "on the stroke";
+    EXPECT_EQ(0., image.at(300, 50) ) << "outside";
+    EXPECT_EQ(0., image.at(150, 200) ) << "outside";
+}
+
+// A huge shape (4e10 pixels), rendered with a pixel aspect ratio of 0.9: its mask is clipped to the RoI (#1942), and
+// read by pixel index over the pixels of the consumer, whose RoI in pixels is 1 / 0.9 times as wide as in canonical
+// coordinates. The mask was clipped to the RoI converted with a pixel aspect ratio of 1, and lacked the right tenth of
+// the window.
+TEST_F(RotoRenderTest, MaskOfAHugeShapeWithAPixelAspectRatio)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 556, 500, "PAR09", 0.9) );
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    ASSERT_EQ( 0.9, roto->getEffectInstance()->getAspectRatio(-1) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), hugeSquare(200.), 0.);
+    ASSERT_TRUE( bool(shape) );
+    const Alpha alpha( renderFrame(roto, 0, RectI(0, 0, 556, 500)) );
+    // the mask's pixel (x, y) is the shape at (x, y): the mask has a pixel aspect ratio of 1
+    for (int x : { 300, 520, 550 }) {
+        SCOPED_TRACE( "x = " + std::to_string(x) );
+        EXPECT_EQ(1., alpha.at(x, 300) ) << "inside";
+        EXPECT_EQ(0., alpha.at(x, 50) ) << "outside";
+    }
+    EXPECT_EQ(0., alpha.at(150, 300) ) << "outside";
+}
+
+namespace {
+// z = 1 + 0.001 x: a mild perspective, which divides the right side of kSquare (x = 400) by 1.4
+const Transform::Matrix3x3 kPerspective(1., 0., 0., 0., 1., 0., 0.001, 0., 1.);
+
+// the image of points by kPerspective
+std::vector<XY>
+perspectiveImage(const std::vector<XY>& points)
+{
+    std::vector<XY> image;
+
+    for (const XY& p : points) {
+        XY q = {0., 0.};
+        EXPECT_TRUE( Transform::mapPoint(kPerspective, p.x, p.y, &q.x, &q.y) );
+        image.push_back(q);
+    }
+
+    return image;
+}
+} // anonymous namespace
+
+// #1943: with a perspective extra matrix, the fill of a shape was the shape without the perspective divide, while its
+// feather had it. A shape transformed by a perspective renders as the shape made of the images of its points (its
+// segments are straight, and stay so): its fill and its feather agree.
+TEST_F(RotoRenderTest, PerspectiveExtraMatrixFillAndFeatherAgree)
+{
+    const std::vector<XY> feather = { {50., 450.}, {450., 450.}, {450., 50.}, {50., 50.} };
+    const RectI window(0, 0, 500, 500);
+
+    for (const FeatherProfile& profile : kFeatherProfiles) {
+        SCOPED_TRACE(profile.name);
+        NodePtr roto = makeRoto();
+        NodePtr imageRoto = makeRoto();
+        ASSERT_TRUE( bool(roto) && bool(imageRoto) );
+        BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0., feather);
+        BezierPtr imageShape = makePolygon( imageRoto->getRotoContext(), perspectiveImage(kSquare), 0., perspectiveImage(feather) );
+        ASSERT_TRUE( bool(shape) && bool(imageShape) );
+        setFallOffCurve(shape, profile.curve);
+        setFallOffCurve(imageShape, profile.curve);
+        shape->setExtraMatrix(false, kTime, kPerspective);
+        const Alpha alpha( renderFrame(roto, 0, window) );
+        const Alpha expected( renderFrame(imageRoto, 0, window) );
+
+        EXPECT_EQ(1., alpha.at(200, 250)) << "inside";
+        EXPECT_EQ(0., alpha.at(330, 250)) << "outside the feather (450 / 1.45 = 310)";
+        EXPECT_GT(alpha.at(295, 250), 0.) << "in the feather (the side of the shape is at 400 / 1.4 = 286)";
+        EXPECT_LT(alpha.at(295, 250), 1.) << "in the feather";
+        int differences = 0;
+        double largest = 0.;
+        for (int y = window.y1; y < window.y2; ++y) {
+            for (int x = window.x1; x < window.x2; ++x) {
+                const double d = std::abs( alpha.at(x, y) - expected.at(x, y) );
+                largest = std::max(largest, d);
+                differences += (d > profile.tolerance) ? 1 : 0;
+            }
+        }
+        EXPECT_EQ(0, differences) << "largest difference " << largest;
+    }
+}
+
+// #1943: the hit tests and the moves of a shape transformed by a perspective extra matrix are where the shape is
+// drawn, with the perspective divide. A click on the image of a control point, or of a point of a segment, hits it;
+// a point moved by (10, 0) has its image moved by (10, 0).
+TEST_F(RotoRenderTest, PerspectiveExtraMatrixHitTestsAndMoves)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(shape) );
+    shape->setExtraMatrix(false, kTime, kPerspective);
+    ASSERT_EQ( kTime, shape->getContext()->getTimelineCurrentTime() );
+    const std::vector<XY> image = perspectiveImage(kSquare);
+
+    int index = -1;
+    const std::pair<BezierCPPtr, BezierCPPtr> hit = shape->isNearbyControlPoint(image[1].x, image[1].y, 2., Bezier::eControlPointSelectionPrefWhateverFirst, &index);
+    EXPECT_TRUE( bool(hit.first) ) << "the image of the point (400, 400) is at " << image[1].x << ", " << image[1].y;
+    EXPECT_EQ(1, index);
+    EXPECT_FALSE( bool( shape->isNearbyControlPoint(400., 400., 2., Bezier::eControlPointSelectionPrefWhateverFirst, &index).first ) )
+            << "nothing is drawn at the point without the perspective";
+    double t = -1.;
+    bool isFeather = true;
+    EXPECT_EQ( 0, shape->isPointOnCurve( (image[0].x + image[1].x) / 2., (image[0].y + image[1].y) / 2., 2., &t, &isFeather ) )
+            << "the middle of the image of the first segment";
+    EXPECT_NEAR(0.5, t, 0.05);
+
+    shape->movePointByIndex(1, kTime, 10., 0.);
+    double x, y;
+    shape->getControlPointAtIndex(1)->getPositionAtTime(false, kTime, ViewIdx(0), &x, &y);
+    XY moved = {0., 0.};
+    ASSERT_TRUE( Transform::mapPoint(kPerspective, x, y, &moved.x, &moved.y) );
+    EXPECT_NEAR(image[1].x + 10., moved.x, 1e-9);
+    EXPECT_NEAR(image[1].y, moved.y, 1e-9);
+}
+
+// #1943: a shape whose points are on both sides of the line at infinity of its perspective transform (z = 1 - x / 250:
+// 0.6 at x = 100, -0.6 at x = 400) renders nothing (Bezier::hasFiniteImageAtTime()). Its points, which each have an
+// image, were still hit and moved where they map, as if the shape were drawn.
+TEST_F(RotoRenderTest, ShapeAcrossTheLineAtInfinityHasNothingToHit)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(shape) );
+    const Transform::Matrix3x3 across(1., 0., 0., 0., 1., 0., -1. / 250., 0., 1.);
+    shape->setExtraMatrix(false, kTime, across);
+    ASSERT_FALSE( shape->hasFiniteImageAtTime(true, kTime) );
+    double x, y;
+    ASSERT_TRUE( Transform::mapPoint(across, 100., 100., &x, &y) ); // the point (100, 100) has an image, (166.7, 166.7)
+    int index = -1;
+    EXPECT_FALSE( bool( shape->isNearbyControlPoint(x, y, 2., Bezier::eControlPointSelectionPrefWhateverFirst, &index).first ) );
+    double t = -1.;
+    bool isFeather = true;
+    EXPECT_EQ( -1, shape->isPointOnCurve(x, y + 20., 2., &t, &isFeather) ) << "on the image of the left side";
+    const BezierCPPtr cp = shape->getControlPointAtIndex(3);
+    EXPECT_EQ( -1, cp->isNearbyTangent(true, kTime, ViewIdx(0), x, y, 2.) );
+    shape->movePointByIndex(3, kTime, 10., 0.);
+    shape->smoothPointAtIndex( 3, kTime, std::make_pair(1., 1.) );
+    double px, py, leftX, leftY;
+    cp->getPositionAtTime(false, kTime, ViewIdx(0), &px, &py);
+    cp->getLeftBezierPointAtTime(false, kTime, ViewIdx(0), &leftX, &leftY);
+    EXPECT_EQ(100., px) << "not moved";
+    EXPECT_EQ(100., py) << "not moved";
+    EXPECT_EQ(100., leftX) << "not smoothed";
+    EXPECT_EQ(100., leftY) << "not smoothed";
+}
+
+// A transform that flattens a shape (a scale of 0 in x) has no inverse: a move where the shape is drawn can't be
+// brought back to where its points are. Transform::matInverse() gives the identity then, and moving a point by (10, 0)
+// stored its drawn position: (100, 400) became (10, 400).
+TEST_F(RotoRenderTest, FlattenedShapeIsNotMoved)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(shape) );
+    shape->setExtraMatrix( false, kTime, Transform::Matrix3x3(0., 0., 0., 0., 1., 0., 0., 0., 1.) );
+    shape->movePointByIndex(0, kTime, 10., 0.);
+    double x, y;
+    shape->getControlPointAtIndex(0)->getPositionAtTime(false, kTime, ViewIdx(0), &x, &y);
+    EXPECT_EQ(100., x);
+    EXPECT_EQ(400., y);
+}
+
+// Smoothing a point of a shape that has a transform: the smoothed tangents were computed where the shape is drawn, and
+// stored as they were, where the shape is not transformed (the inverse transform was computed, but not applied). With
+// a translation of (100, 0), the tangents of the point (100, 400) were around (200, 400).
+TEST_F(RotoRenderTest, SmoothedPointOfATransformedShapeKeepsItsPlace)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(shape) );
+    shape->setExtraMatrix( false, kTime, Transform::Matrix3x3(1., 0., 100., 0., 1., 0., 0., 0., 1.) );
+    shape->smoothPointAtIndex( 0, kTime, std::make_pair(1., 1.) );
+    const BezierCPPtr cp = shape->getControlPointAtIndex(0);
+    double x, y, leftX, leftY, rightX, rightY;
+    cp->getPositionAtTime(false, kTime, ViewIdx(0), &x, &y);
+    cp->getLeftBezierPointAtTime(false, kTime, ViewIdx(0), &leftX, &leftY);
+    cp->getRightBezierPointAtTime(false, kTime, ViewIdx(0), &rightX, &rightY);
+    EXPECT_EQ(100., x);
+    EXPECT_EQ(400., y);
+    EXPECT_GT( std::abs(rightX - leftX) + std::abs(rightY - leftY), 1. ) << "the tangents are smoothed";
+    EXPECT_NEAR(x, (leftX + rightX) / 2., 1e-9) << "the tangents are around the point";
+    EXPECT_NEAR(y, (leftY + rightY) / 2., 1e-9) << "the tangents are around the point";
+}
+
+// Smoothing a point of a shape that its transform flattens (a scale of 0 in x, no inverse): the smoothed tangents can't
+// be brought back to where the points are, and stay as they were.
+TEST_F(RotoRenderTest, FlattenedShapeIsNotSmoothed)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(shape) );
+    shape->setExtraMatrix( false, kTime, Transform::Matrix3x3(0., 0., 0., 0., 1., 0., 0., 0., 1.) );
+    shape->smoothPointAtIndex( 0, kTime, std::make_pair(1., 1.) );
+    double leftX, leftY;
+    shape->getControlPointAtIndex(0)->getLeftBezierPointAtTime(false, kTime, ViewIdx(0), &leftX, &leftY);
+    EXPECT_EQ(100., leftX);
+    EXPECT_EQ(400., leftY);
+}
+
+namespace {
+// The winding number of the closed polygon around p (Bezier::point_line_intersection())
+int
+windingNumber(const std::vector<Point>& polygon,
+              const Point& p)
+{
+    int winding = 0;
+
+    for (std::size_t i = 0, n = polygon.size(); i < n; ++i) {
+        Bezier::point_line_intersection(polygon[i], polygon[(i + 1) % n], p, &winding);
+    }
+
+    return winding;
+}
+
+// The edges of the closed polygon that may change the winding number of a point of box: those whose y range meets it
+// and which are not all to the right of it (point_line_intersection() counts the crossings on the left)
+std::vector<std::pair<Point, Point> >
+edgesNear(const std::vector<Point>& polygon,
+          const RectD& box)
+{
+    std::vector<std::pair<Point, Point> > edges;
+
+    for (std::size_t i = 0, n = polygon.size(); i < n; ++i) {
+        const Point& p = polygon[i];
+        const Point& q = polygon[(i + 1) % n];
+        if ( (std::max(p.y, q.y) >= box.y1) && (std::min(p.y, q.y) <= box.y2) && (std::min(p.x, q.x) <= box.x2) ) {
+            edges.push_back( std::make_pair(p, q) );
+        }
+    }
+
+    return edges;
+}
+
+int
+windingNumber(const std::vector<std::pair<Point, Point> >& edges,
+              const Point& p)
+{
+    int winding = 0;
+
+    for (const std::pair<Point, Point>& e : edges) {
+        Bezier::point_line_intersection(e.first, e.second, p, &winding);
+    }
+
+    return winding;
+}
+
+// The distance from p to the nearest of edges
+double
+distanceToEdges(const std::vector<std::pair<Point, Point> >& edges,
+                const Point& p)
+{
+    double best = std::numeric_limits<double>::infinity();
+
+    for (const std::pair<Point, Point>& e : edges) {
+        const double dx = e.second.x - e.first.x;
+        const double dy = e.second.y - e.first.y;
+        const double l2 = dx * dx + dy * dy;
+        const double t = (l2 > 0.) ? std::min( std::max( ( (p.x - e.first.x) * dx + (p.y - e.first.y) * dy ) / l2, 0. ), 1. ) : 0.;
+        best = std::min( best, std::hypot(e.first.x + t * dx - p.x, e.first.y + t * dy - p.y) );
+    }
+
+    return best;
+}
+
+// The image by kNearInfinity of the point (x, y) of a render at mipmapLevel: its inverse image, (x', y') / (1 + a x')
+// in canonical coordinates
+Point
+nearInfinityPreimage(double x,
+                     double y,
+                     unsigned int mipmapLevel = 0)
+{
+    const double a = (1. - 1e-12) / 400.;
+    const double scale = 1 << mipmapLevel;
+    const double z = 1. + a * x * scale;
+    Point p;
+
+    p.x = x * scale / z;
+    p.y = y * scale / z;
+
+    return p;
+}
+
+// The images by kNearInfinity of points
+std::vector<Point>
+nearInfinityImage(const std::vector<XY>& points)
+{
+    std::vector<Point> image;
+
+    for (const XY& p : points) {
+        Point q = {0., 0.};
+        EXPECT_TRUE( Transform::mapPoint(kNearInfinity, p.x, p.y, &q.x, &q.y) );
+        image.push_back(q);
+    }
+
+    return image;
+}
+
+std::vector<Point>
+toPoints(const std::vector<XY>& points)
+{
+    std::vector<Point> result;
+
+    for (const XY& p : points) {
+        Point q = {p.x, p.y};
+        result.push_back(q);
+    }
+
+    return result;
+}
+
+// The pixels of a render of the shape made of the straight segments between points, transformed by kNearInfinity
+// (none outside the half-plane where z > 0), with the given feather distance, that differ from the fill with the
+// nonzero winding rule: those entirely inside it or outside it (their four corners on the same side, and their centre
+// a pixel or more from its edges, which a sharp corner may cross between them) without feather;
+// those farther than the feather distance and 2 pixels from the image of the shape with feather. Also counts the
+// pixels that are compared and inside.
+int
+nearInfinityFillDifferences(const Alpha& alpha,
+                            const RectI& window,
+                            unsigned int mipmapLevel,
+                            const std::vector<XY>& points,
+                            double featherDistance,
+                            int* insidePixels)
+{
+    const std::vector<Point> polygon = toPoints(points);
+    const auto inside = [&](double x, double y) {
+        return windingNumber( polygon, nearInfinityPreimage(x, y, mipmapLevel) ) != 0;
+    };
+    const double scale = 1 << mipmapLevel;
+    const std::vector<Point> image = nearInfinityImage(points);
+    std::vector<std::pair<Point, Point> > edges;
+    for (std::size_t i = 0, n = image.size(); i < n; ++i) {
+        Point p = image[i], q = image[(i + 1) % n];
+        p.x /= scale;
+        p.y /= scale;
+        q.x /= scale;
+        q.y /= scale;
+        edges.push_back( std::make_pair(p, q) );
+    }
+    int differences = 0;
+    *insidePixels = 0;
+    for (int y = window.y1; y < window.y2; ++y) {
+        for (int x = window.x1; x < window.x2; ++x) {
+            bool in;
+            if (featherDistance == 0.) {
+                const int corners = inside(x, y) + inside(x + 1, y) + inside(x, y + 1) + inside(x + 1, y + 1);
+                const Point c = { x + 0.5, y + 0.5 };
+                // a sharp corner of the image may enter a pixel whose four corners are outside it
+                if ( ( (corners != 0) && (corners != 4) ) || (distanceToEdges(edges, c) < 1.) ) {
+                    continue; // on the edge
+                }
+                in = corners == 4;
+            } else {
+                const Point c = { x + 0.5, y + 0.5 };
+                if (distanceToEdges(edges, c) <= featherDistance / scale + 2.) {
+                    continue; // in the feather
+                }
+                in = inside(c.x, c.y);
+            }
+            *insidePixels += in ? 1 : 0;
+            if ( alpha.at(x, y) != (in ? 1. : 0.) ) {
+                if (differences < 5) {
+                    ADD_FAILURE() << "pixel (" << x << ", " << y << "): " << alpha.at(x, y) << " instead of " << in;
+                }
+                ++differences;
+            }
+        }
+    }
+
+    return differences;
+}
+} // anonymous namespace
+
+// #1954: a shape close to the line at infinity of a perspective extra matrix (its right side at 4e14 px) renders as its
+// image, the image of kSquare, a quadrilateral: its fill was drawn by cairo from control points beyond the range of
+// its fixed-point coordinates. Every pixel that is entirely inside the image or entirely outside it (its four corners
+// on the same side) has the alpha 1 or 0, at mipmap levels 0 and 1.
+TEST_F(RotoRenderTest, ShapeNearTheLineAtInfinityRendersItsImage)
+{
+    for (unsigned int mipmapLevel : { 0u, 1u }) {
+        SCOPED_TRACE( "mipmap level " + std::to_string(mipmapLevel) );
+        NodePtr roto = makeRoto();
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+        ASSERT_TRUE( bool(shape) );
+        shape->setExtraMatrix(false, kTime, kNearInfinity);
+        const RectI window(0, 0, 500, 500);
+        const Alpha alpha( renderFrame(roto, mipmapLevel, window) );
+        const std::vector<XY> square = { {100., 400.}, {400., 400.}, {400., 100.}, {100., 100.} };
+        int insidePixels = 0;
+        EXPECT_EQ( 0, nearInfinityFillDifferences(alpha, window, mipmapLevel, square, 0., &insidePixels) );
+        // x > 133, y between 133 and x (the image of the diagonal y = x), at the scale of the level
+        EXPECT_GT(insidePixels, (mipmapLevel == 0) ? 100000 : 50000);
+    }
+}
+
+// #1954: self-intersecting shapes close to the line at infinity, with and without feather, fill the window with the
+// nonzero winding rule (as cairo's CAIRO_FILL_RULE_WINDING does for the other shapes): a bow tie whose crossing is in
+// the window and whose right lobe goes to 4e14 px, and a pentagram, whose centre has a winding number of 2.
+TEST_F(RotoRenderTest, SelfIntersectingShapesNearTheLineAtInfinity)
+{
+    const struct
+    {
+        const char* name;
+        std::vector<XY> points;
+    } shapes[] = {
+        // its sides cross at (180, 200), whose image is (327, 364)
+        { "bow tie", { {100., 150.}, {400., 337.5}, {400., 62.5}, {100., 250.} } },
+        // centred at (200, 250), of radius 200, its first point at x = 400
+        { "pentagram", { {400., 250.}, {38.1966, 367.5571}, {261.8034, 59.7887}, {261.8034, 440.2113}, {38.1966, 132.4429} } },
+    };
+    const RectI window(0, 0, 500, 500);
+    for (const auto& s : shapes) {
+        for (double featherDistance : { 0., 10. }) {
+            SCOPED_TRACE( std::string(s.name) + ", feather " + std::to_string(featherDistance) );
+            NodePtr roto = makeRoto();
+            ASSERT_TRUE( bool(roto) );
+            BezierPtr shape = makePolygon(roto->getRotoContext(), s.points, featherDistance);
+            ASSERT_TRUE( bool(shape) );
+            shape->setExtraMatrix(false, kTime, kNearInfinity);
+            ASSERT_GT(shape->getBoundingBox(kTime).x2, 1e14);
+            const Alpha alpha( renderFrame(roto, 0, window) );
+            int insidePixels = 0;
+            EXPECT_EQ( 0, nearInfinityFillDifferences(alpha, window, 0, s.points, featherDistance, &insidePixels) );
+            EXPECT_GT(insidePixels, 10000);
+        }
+    }
+}
+
+// #1954: a shape with one point sent far away (1e9 px, beyond the window's margin, Bezier::kSamplingSafeMargin) is
+// sampled near the window. Its other segments, a circle of radius 20000 px through the window, were sampled at 50
+// points each, as if all the segments were near: chords 640 px long, up to 2.5 px inside the curve. Every segment is now
+// sampled near the window, one point per pixel: the fill is the curve's, compared with the curve sampled densely.
+TEST_F(RotoRenderTest, CurvedShapeWithAFarPointKeepsItsCurve)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    // the top half of a circle of radius r centred at (250, 250 - r), closed by straight segments through (250, -1e9)
+    const double r = 20000.;
+    const double k = r * 0.55228474983; // the tangents of a quarter circle
+    const XY left = {250. - r, 250. - r}, top = {250., 250.}, right = {250. + r, 250. - r}, distant = {250., -1e9};
+    BezierPtr shape = makePolygon(roto->getRotoContext(), { left, top, right, distant }, 0.);
+    ASSERT_TRUE( bool(shape) );
+    for (bool feather : { false, true }) {
+        shape->setPointAtIndex(feather, 0, kTime, left.x, left.y, left.x, left.y, left.x, left.y + k);
+        shape->setPointAtIndex(feather, 1, kTime, top.x, top.y, top.x - k, top.y, top.x + k, top.y);
+        shape->setPointAtIndex(feather, 2, kTime, right.x, right.y, right.x, right.y + k, right.x, right.y);
+    }
+    const RectI window(0, 0, 500, 500);
+    const Alpha alpha( renderFrame(roto, 0, window) );
+
+    // The two quarter circles, densely sampled (0.3 px apart): in the window, a curve y(x) of slope at most 0.0125, under
+    // which the shape is (it is closed far below by the straight segments). A pixel more than 1.5 px from it vertically
+    // is more than 1 px from it.
+    const int n = 100000;
+    const Point arcs[2][4] = {
+        { {left.x, left.y}, {left.x, left.y + k}, {top.x - k, top.y}, {top.x, top.y} },
+        { {top.x, top.y}, {top.x + k, top.y}, {right.x, right.y + k}, {right.x, right.y} },
+    };
+    std::vector<Point> curve;
+    for (const auto& arc : arcs) {
+        for (int i = 0; i <= n; ++i) {
+            Point p;
+            Bezier::bezierPoint(arc[0], arc[1], arc[2], arc[3], i / (double)n, &p);
+            curve.push_back(p);
+        }
+    }
+    int insidePixels = 0;
+    int differences = 0;
+    std::size_t i = 0;
+    for (int x = window.x1; x < window.x2; ++x) {
+        const double cx = x + 0.5;
+        while ( (i + 1 < curve.size()) && (curve[i + 1].x <= cx) ) {
+            ++i;
+        }
+        ASSERT_LT(i + 1, curve.size());
+        const double a = (cx - curve[i].x) / (curve[i + 1].x - curve[i].x);
+        const double curveY = curve[i].y + a * (curve[i + 1].y - curve[i].y);
+        for (int y = window.y1; y < window.y2; ++y) {
+            const double cy = y + 0.5;
+            if (std::abs(cy - curveY) <= 1.5) {
+                continue; // on the edge
+            }
+            const bool in = cy < curveY;
+            insidePixels += in ? 1 : 0;
+            if ( alpha.at(x, y) != (in ? 1. : 0.) ) {
+                if (differences < 5) {
+                    ADD_FAILURE() << "pixel (" << x << ", " << y << "): " << alpha.at(x, y) << " instead of " << in << ", the curve at " << curveY;
+                }
+                ++differences;
+            }
+        }
+    }
+    EXPECT_EQ(0, differences);
+    EXPECT_GT(insidePixels, 100000); // y below about 249
+}
+
+// #1954: the samples of a shape close to the line at infinity (its right side at 4e14 px) follow its part near the
+// render window: a bounded number of them (one per 4 px of control polygon would be 1e14), and the orientation of the
+// shape comes from its control points (the projective transform has a positive determinant: kSquare's).
+TEST_F(RotoRenderTest, ShapeNearTheLineAtInfinityHasBoundedSamples)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(shape) );
+    std::list<ParametricPoint> plainShape, plainFeather;
+    double plainArea = 0.;
+    const RectD window(-2., -2., 502., 502.);
+    EXPECT_TRUE( shape->evaluateShapeAndFeatherInWindow(kTime, 0, 50, window, &plainShape, &plainFeather, &plainArea) );
+    EXPECT_EQ(196u, plainShape.size()); // 50 points for each of the 4 segments, the last one of which starts the next
+    shape->setExtraMatrix(false, kTime, kNearInfinity);
+    std::list<ParametricPoint> samples, featherSamples;
+    double area = 0.;
+    EXPECT_FALSE( shape->evaluateShapeAndFeatherInWindow(kTime, 0, 50, window, &samples, &featherSamples, &area) );
+    EXPECT_EQ( samples.size(), featherSamples.size() );
+    EXPECT_GT(samples.size(), 4u);
+    EXPECT_LT(samples.size(), 20000u);
+    EXPECT_GT(area * plainArea, 0.) << "the same orientation";
+    for (const ParametricPoint& p : samples) {
+        EXPECT_TRUE( std::isfinite(p.x) && std::isfinite(p.y) );
+    }
+}
+
+
+// #1954: sampleSegmentInWindow() keeps the winding number (the fill) of every pixel of the window, for a curved segment
+// that goes far out of it (its control points 3e5 px away) and comes back through it, closed by a chord. The reference
+// is the segment sampled densely, one point per pixel of its control polygon (1.6e6 points): the two fills differ at
+// most at the pixels whose centre is within a pixel of the curve, and the adaptive samples are far fewer.
+TEST(BezierSampling, SegmentInWindowKeepsTheFill)
+{
+    const Point segment[4] = { { -3e5, 50. }, { 100., 4e5 }, { 200., -4e5 }, { 3e5, 60. } };
+    const RectD window(0., 0., 200., 200.);
+    const RectD expanded(window.x1 - 2., window.y1 - 2., window.x2 + 2., window.y2 + 2.);
+    ASSERT_FALSE( Bezier::segmentIsNearWindow(segment, NULL, expanded) );
+    std::vector<double> parameters;
+    Bezier::sampleSegmentInWindow(segment, NULL, 1., expanded, &parameters);
+    ASSERT_GE(parameters.size(), 2u);
+    EXPECT_EQ(0., parameters.front());
+    EXPECT_EQ(1., parameters.back());
+    EXPECT_TRUE( std::is_sorted( parameters.begin(), parameters.end() ) );
+    ASSERT_LT(parameters.size(), 20000u);
+
+    const auto polygon = [&](const std::vector<double>& ts) {
+        std::vector<Point> points;
+        for (double t : ts) {
+            Point p;
+            Bezier::bezierPoint(segment[0], segment[1], segment[2], segment[3], t, &p);
+            points.push_back(p);
+        }
+
+        return points; // closed by the chord from the last point to the first
+    };
+    const int n = 1600000;
+    std::vector<double> dense(n + 1);
+    for (int i = 0; i <= n; ++i) {
+        dense[i] = i / (double)n;
+    }
+    const std::vector<std::pair<Point, Point> > adaptiveEdges = edgesNear(polygon(parameters), window);
+    const std::vector<std::pair<Point, Point> > denseEdges = edgesNear(polygon(dense), window);
+    int insidePixels = 0;
+    int differences = 0;
+    for (int y = 0; y < 200; ++y) {
+        for (int x = 0; x < 200; ++x) {
+            const Point c = { x + 0.5, y + 0.5 };
+            const int winding = windingNumber(denseEdges, c);
+            insidePixels += (winding != 0) ? 1 : 0;
+            if ( ( (winding != 0) != (windingNumber(adaptiveEdges, c) != 0) ) &&
+                 (std::min( distanceToEdges(denseEdges, c), distanceToEdges(adaptiveEdges, c) ) > 1.) ) {
+                ++differences;
+            }
+        }
+    }
+    EXPECT_EQ(0, differences);
+    EXPECT_GT(insidePixels, 1000);
+    EXPECT_LT(insidePixels, 39000);
+}
+
+namespace {
+// The dabs that the brush draws one by one along strokes (points in pixels), spacing apart, for a render of bounds: the
+// dabs of the long segments outside it are skipped at once (RotoContext::strokeDabsToSkip()), margin being the
+// distance from a dab's centre within which it draws. A bound on the work of the render, counted without rendering.
+// It re-implements the loop of the dabs over strokeDabsToSkip(): a renderer that stopped calling strokeDabsToSkip()
+// would still pass this count, and only the render itself, which then never ends, catches it.
+double
+dabsDrawnOneByOne(const std::list<std::list<std::pair<Point, double> > >& strokes,
+                  double spacing,
+                  double margin,
+                  const RectI& bounds)
+{
+    double count = 0.;
+
+    for (const std::list<std::pair<Point, double> >& points : strokes) {
+        double distToNext = 0.;
+        std::list<std::pair<Point, double> >::const_iterator it = points.begin();
+        std::list<std::pair<Point, double> >::const_iterator next = it;
+        for (++next; next != points.end(); ++it, ++next) {
+            const double dist = std::hypot(next->first.x - it->first.x, next->first.y - it->first.y);
+            distToNext += RotoContext::strokeDabsToSkip(it->first, next->first, dist, distToNext, spacing, margin, bounds) * spacing;
+            if (distToNext <= dist) {
+                const double n = std::floor( (dist - distToNext) / spacing ) + 1.;
+                count += n;
+                distToNext += n * spacing;
+            }
+            distToNext -= dist;
+        }
+    }
+
+    return count;
+}
+} // anonymous namespace
+
+// #1954: a paint stroke close to the line at infinity (its end at 4e14 px) is sampled near the render window: a
+// bounded number of points, where without a window a segment gets up to 100000. Its render, with the brush and with
+// the Natron 2.5 brush, is bounded too (the dabs of the part far from the image were placed one by one along 4e14 px):
+// the stroke is drawn along the image of the line y = 250. The counts are checked before the render, so that a
+// regression fails instead of hanging the tests.
+TEST_F(RotoRenderTest, StrokeNearTheLineAtInfinityHasBoundedSamples)
+{
+    NodePtr rotoPaint = _nodes.create(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE( bool(rotoPaint) );
+    RotoStrokeItemPtr stroke = rotoPaint->getRotoContext()->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+    ASSERT_TRUE( bool(stroke) );
+    for (int i = 0; i <= 20; ++i) {
+        Point p;
+        p.x = 100. + 15. * i;
+        p.y = 250.;
+        ASSERT_TRUE( stroke->appendPoint( i == 0, RotoPoint(p, 1., 0.01 * i) ) );
+    }
+    stroke->setStrokeFinished();
+    stroke->getLifeTimeFrameKnob()->setValue( (int)kTime );
+    stroke->getBrushSizeKnob()->setValue(20.);
+    stroke->setExtraMatrix(false, kTime, kNearInfinity);
+    std::list<std::list<std::pair<Point, double> > > unbounded, bounded;
+    stroke->evaluateStroke(0, kTime, &unbounded);
+    const RectI image(0, 0, 500, 500);
+    const RectD window = image.toCanonical_noClipping(0, 1.);
+    stroke->evaluateStroke(0, kTime, &bounded, NULL, &window);
+    ASSERT_EQ(1u, unbounded.size());
+    ASSERT_EQ(1u, bounded.size());
+    EXPECT_GT(unbounded.front().size(), 100000u);
+    ASSERT_LT(bounded.front().size(), 20000u);
+    // the points in the window are on the image of the line y = 250: y' = 250 / z, where z = 1 - a x = 1 / (1 + a x')
+    const double a = (1. - 1e-12) / 400.;
+    int inWindow = 0;
+    for (const std::pair<Point, double>& p : bounded.front()) {
+        if ( (p.first.x >= 0.) && (p.first.x <= 500.) ) {
+            ++inWindow;
+            EXPECT_NEAR(250. * (1. + a * p.first.x), p.first.y, 1e-6);
+        }
+    }
+    EXPECT_GT(inWindow, 50);
+    const double spacing = 20. * stroke->getBrushSpacingKnob()->getValue();
+    ASSERT_GT(spacing, 0.);
+    ASSERT_LT( dabsDrawnOneByOne(bounded, spacing, 10. + 3., image), 1e5 );
+
+    for (bool natron25 : { false, true }) {
+        SCOPED_TRACE(natron25 ? "Natron 2.5 brush" : "brush");
+        stroke->getNatron25BrushKnob()->setValue(natron25);
+        const Alpha alpha( renderFrame(rotoPaint, 0, image) );
+        EXPECT_GT(alpha.at(250, 406), 0.5) << "on the stroke";
+        EXPECT_EQ(0., alpha.at(250, 300)) << "away from it";
+    }
+}
+
+// #1954: the mask of a stroke whose box is unreasonable (#1942) keeps the box of the stroke as its region of definition,
+// whatever window it was rendered for. The box of its samples for a window leaves out the parts of the stroke beyond
+// the chords of the pieces far from the window, here the top of an arch 6e5 px wide: the mask that a window at its
+// left end cached had that smaller box, and a window on the top of the arch, outside it, got that mask, without the
+// stroke.
+TEST_F(RotoRenderTest, MaskOfAHugeStrokeKeepsItsBox)
+{
+    NodePtr rotoPaint = _nodes.create(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE( bool(rotoPaint) );
+    RotoStrokeItemPtr stroke = rotoPaint->getRotoContext()->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+    ASSERT_TRUE( bool(stroke) );
+    const XY points[] = { {-300000., 500.}, {-100000., 200000.}, {100000., 200000.}, {300000., 500.} };
+    for (int i = 0; i < 4; ++i) {
+        Point p;
+        p.x = points[i].x;
+        p.y = points[i].y;
+        ASSERT_TRUE( stroke->appendPoint( i == 0, RotoPoint(p, 1., 0.01 * i) ) );
+    }
+    stroke->setStrokeFinished();
+    stroke->getLifeTimeFrameKnob()->setValue( (int)kTime );
+    stroke->getBrushSizeKnob()->setValue(20.);
+
+    // the top of the arch, from the samples without a window
+    std::list<std::list<std::pair<Point, double> > > all;
+    stroke->evaluateStroke(0, kTime, &all);
+    ASSERT_EQ(1u, all.size());
+    Point top = all.front().front().first;
+    for (const std::pair<Point, double>& p : all.front()) {
+        if (p.first.y > top.y) {
+            top = p.first;
+        }
+    }
+    const RectI left(-300050, 450, -299950, 550);
+    const RectD leftCanonical = left.toCanonical_noClipping(0, 1.);
+    std::list<std::list<std::pair<Point, double> > > nearLeft;
+    RectD nearLeftBox;
+    stroke->evaluateStroke(0, kTime, &nearLeft, &nearLeftBox, &leftCanonical);
+    ASSERT_LT(nearLeftBox.y2, top.y - 100.) << "the samples for the left window leave out the top of the arch";
+
+    ASSERT_TRUE( bool( maskOver(stroke, 0, &left) ) );
+    // within the brush radius (10) of the top: inside the box of the stroke
+    const RectI onTop( (int)top.x - 50, (int)top.y - 5, (int)top.x + 50, (int)top.y + 5 );
+    const ImagePtr mask = maskOver(stroke, 0, &onTop);
+    ASSERT_TRUE( bool(mask) );
+    EXPECT_TRUE( mask->getBounds().contains(onTop) ) << "the mask covers " << toString( mask->getBounds() );
+    EXPECT_GT(Alpha(mask).at( (int)top.x, (int)top.y ), 0.5) << "on the stroke";
+}
+
+// #1954: an open curve, drawn with the brush, close to the line at infinity (its end and the right tangent of its start
+// at 4e14 px) is sampled near the render window, and drawn along the image of the line y = 250. Without a window, its
+// segment got 100000 points, the second one already 1e10 px away, and the dabs of the piece between them, which
+// crosses the window, were drawn one by one. The curve is painted with the brush, as an open shape of Natron 2.5 (a
+// new one is a ribbon: OpenShapeRibbonNearTheLineAtInfinityRendersItsImage).
+TEST_F(RotoRenderTest, OpenCurveNearTheLineAtInfinityRendersItsImage)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr curve = roto->getRotoContext()->makeBezier(100., 250., kRotoOpenBezierBaseName, kTime, true);
+    ASSERT_TRUE( bool(curve) );
+    curve->addControlPoint(400., 250., kTime);
+    curve->setCurveFinished(true);
+    ASSERT_TRUE( curve->isOpenBezier() );
+    curve->setPointAtIndex(false, 0, kTime, 100., 250., 100., 250., 400., 250.);
+    setFallOffCurve(curve, eRotoFeatherFallOffCurveNatron25); // painted with the brush
+    curve->getBrushSizeKnob()->setValue(20.);
+    curve->setExtraMatrix(false, kTime, kNearInfinity);
+    const RectI image(0, 0, 500, 500);
+    const RectD window(-20., -20., 520., 520.);
+    std::list<std::list<ParametricPoint> > points;
+    curve->evaluateAtTime_DeCasteljau_autoNbPoints(false, kTime, 0, &points, NULL, &window);
+    ASSERT_EQ(1u, points.size());
+    ASSERT_LT(points.front().size(), 20000u);
+    std::list<std::list<std::pair<Point, double> > > strokes(1);
+    for (const ParametricPoint& p : points.front()) {
+        Point q = {p.x, p.y};
+        strokes.front().push_back( std::make_pair(q, 1.) );
+    }
+    const double spacing = 20. * curve->getBrushSpacingKnob()->getValue();
+    ASSERT_GT(spacing, 0.);
+    ASSERT_LT( dabsDrawnOneByOne(strokes, spacing, 10. + 3., image), 1e5 );
+
+    // the render samples the curve for its mask: without the window, it took minutes instead of a fraction of a
+    // second, which no count of the render shows
+    const auto start = std::chrono::steady_clock::now();
+    const Alpha alpha( renderFrame(roto, 0, image) );
+    EXPECT_LT(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start).count(), 20);
+    EXPECT_GT(alpha.at(250, 406), 0.5) << "on the curve";
+    EXPECT_EQ(0., alpha.at(250, 300)) << "away from it";
+}
+
+namespace {
+// The sample of a curve or a stroke without a window at which its Visible portion [s, 1] starts, the first one past
+// x = 250 (on the image of the line y = 250 by kNearInfinity, at (250, 406)), and s: by count of the samples with the
+// Natron 2.5 brush, else by length along them
+std::pair<Point, double>
+visibleStartPast250(const std::vector<Point>& samples,
+                    bool byCount)
+{
+    std::size_t i = 0;
+
+    while ( (i + 1 < samples.size()) && (samples[i].x < 250.) ) {
+        ++i;
+    }
+    if (byCount) {
+        return std::make_pair( samples[i], (i + 0.5) / samples.size() );
+    }
+    double along = 0., length = 0.;
+    for (std::size_t j = 1; j < samples.size(); ++j) {
+        length += std::hypot(samples[j].x - samples[j - 1].x, samples[j].y - samples[j - 1].y);
+        if (j == i) {
+            along = length;
+        }
+    }
+
+    return std::make_pair(samples[i], along / length);
+}
+} // anonymous namespace
+
+// #1954: the Visible portion of an open curve or of a stroke near the line at infinity is cut where it is cut without
+// a render window, whatever the window. Its segment far from the window has fewer samples there, and a shorter length
+// along them, than without a window, and both change with the window: the cut, at a fraction of the count of the
+// samples (the Natron 2.5 brush) or of the length along them, moved from a render tile to the next, here to the start
+// of the curve with the Natron 2.5 brush (the length along them changes far less: the cut by length didn't move
+// measurably). The curve and the stroke go along y = 250 from x = 100 to x = 400, which is sent near the line at
+// infinity: their last segment (from x = 200 for the curve, 385 for the stroke) is far from the window. Their Visible
+// portion starts on the part near the window. Their mask rendered for a tile, then for the whole image, has the same
+// pixels in the tile, and starts where the samples without a window start. The project format is 100x100, so that
+// each tile is sampled in its own window (inside the format, every tile is sampled in the whole format:
+// DabsAfterAFarSegmentDependOnTheWindowOnlyByRounding).
+TEST_F(RotoRenderTest, VisiblePortionNearTheLineAtInfinityDoesNotDependOnTheWindow)
+{
+    const RectI tile(0, 0, 300, 500);
+    const RectI whole(0, 0, 500, 500);
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "Small", 1.) );
+    const struct
+    {
+        const char* name;
+        bool isCurve;
+        bool ribbon;
+        bool natron25; // the Natron 2.5 brush, which cuts by count of samples
+    }
+    kinds[] = {
+        { "open curve, Natron 2.5 brush", true, false, true },
+        { "open curve, ribbon", true, true, false },
+        { "stroke", false, false, false },
+        { "stroke, Natron 2.5 brush", false, false, true },
+    };
+
+    for (const auto& kind : kinds) {
+        SCOPED_TRACE(kind.name);
+        const bool byCount = kind.natron25;
+        NodePtr node = kind.isCurve ? makeRoto() : _nodes.create(PLUGINID_NATRON_ROTOPAINT);
+        ASSERT_TRUE( bool(node) );
+        RotoDrawableItemPtr item;
+        std::vector<Point> samples; // without a window
+        if (kind.isCurve) {
+            BezierPtr curve = node->getRotoContext()->makeBezier(100., 250., kRotoOpenBezierBaseName, kTime, true);
+            ASSERT_TRUE( bool(curve) );
+            curve->addControlPoint(200., 250., kTime);
+            curve->addControlPoint(400., 250., kTime);
+            curve->setCurveFinished(true);
+            ASSERT_TRUE( curve->isOpenBezier() );
+            // straight from x = 100 to 200, then to 400 with the tangent at 200 to 300
+            curve->setPointAtIndex(false, 0, kTime, 100., 250., 100., 250., 100., 250.);
+            curve->setPointAtIndex(false, 1, kTime, 200., 250., 200., 250., 300., 250.);
+            curve->setPointAtIndex(false, 2, kTime, 400., 250., 400., 250., 400., 250.);
+            if (kind.ribbon) {
+                ASSERT_NE( eRotoFeatherFallOffCurveNatron25, curve->getFeatherFallOffCurve(kTime) ) << "a ribbon";
+                curve->getOpenSplineWidthKnob()->setValue(10.);
+            } else {
+                setFallOffCurve(curve, eRotoFeatherFallOffCurveNatron25); // painted with the brush
+                curve->getBrushSizeKnob()->setValue(20.);
+            }
+            curve->setExtraMatrix(false, kTime, kNearInfinity);
+            std::list<std::list<ParametricPoint> > segments;
+            curve->evaluateAtTime_DeCasteljau_autoNbPoints(false, kTime, 0, &segments, NULL);
+            for (const std::list<ParametricPoint>& segment : segments) {
+                for (const ParametricPoint& p : segment) {
+                    const Point q = { p.x, p.y };
+                    samples.push_back(q);
+                }
+            }
+            item = curve;
+        } else {
+            RotoStrokeItemPtr stroke = node->getRotoContext()->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+            ASSERT_TRUE( bool(stroke) );
+            for (int i = 0; i <= 20; ++i) {
+                Point p;
+                p.x = 100. + 15. * i;
+                p.y = 250.;
+                ASSERT_TRUE( stroke->appendPoint( i == 0, RotoPoint(p, 1., 0.01 * i) ) );
+            }
+            stroke->setStrokeFinished();
+            stroke->getLifeTimeFrameKnob()->setValue( (int)kTime );
+            stroke->getBrushSizeKnob()->setValue(20.);
+            stroke->getNatron25BrushKnob()->setValue(kind.natron25);
+            stroke->setExtraMatrix(false, kTime, kNearInfinity);
+            std::list<std::list<std::pair<Point, double> > > strokes;
+            stroke->evaluateStroke(0, kTime, &strokes);
+            ASSERT_EQ(1u, strokes.size());
+            for (const std::pair<Point, double>& p : strokes.front()) {
+                samples.push_back(p.first);
+            }
+            item = stroke;
+        }
+        ASSERT_GT(samples.size(), 100000u) << "the samples of the segment near the line at infinity";
+        const std::pair<Point, double> start = visibleStartPast250(samples, byCount);
+        ASSERT_LT(start.first.x, 260.);
+        ASSERT_GT(start.second, 0.);
+        item->getBrushVisiblePortionKnob()->setValue(start.second, ViewSpec::all(), 0);
+
+        // the tile first: the mask for the whole image then covers it, instead of the cached mask of the tile
+        const ImagePtr tileMask = maskOver(item, 0, &tile);
+        ASSERT_TRUE( bool(tileMask) );
+        const ImagePtr wholeMask = maskOver(item, 0, &whole);
+        ASSERT_TRUE( bool(wholeMask) );
+        ASSERT_NE( tileMask.get(), wholeMask.get() );
+        const Alpha inTile(tileMask), inWhole(wholeMask);
+        int differences = 0;
+        for (int y = tile.y1; y < tile.y2; ++y) {
+            for (int x = tile.x1; x < tile.x2; ++x) {
+                if ( inTile.at(x, y) != inWhole.at(x, y) ) {
+                    if (differences < 5) {
+                        ADD_FAILURE() << "pixel (" << x << ", " << y << "): " << inTile.at(x, y) << " for the tile, "
+                                      << inWhole.at(x, y) << " for the whole image";
+                    }
+                    ++differences;
+                }
+            }
+        }
+        EXPECT_EQ(0, differences);
+        // 15 px before and after the start along the image of y = 250, the line y = 250 + 0.625 x: past the radius
+        // of the brush (10) and the width of the ribbon (10)
+        const double dx = 15. / std::hypot(1., 0.625);
+        const double dy = 0.625 * dx;
+        for (int ofWhole = 0; ofWhole < 2; ++ofWhole) {
+            SCOPED_TRACE(ofWhole ? "the whole image" : "the tile");
+            const Alpha& alpha = ofWhole ? inWhole : inTile;
+            EXPECT_EQ( 0., alpha.at( (int)(start.first.x - dx), (int)(start.first.y - dy) ) ) << "before the start";
+            EXPECT_GT(alpha.at( (int)(start.first.x + dx), (int)(start.first.y + dy) ), 0.5) << "after it";
+        }
+    }
+}
+
+// #1954: the dabs of a stroke after a segment far from the render window, which crosses it, are where they are for
+// another window, the same inside the format, and up to rounding past it. That segment, from x = 400 (near the line at
+// infinity) to (150, 160), has its pieces far from the window replaced by their chords, which are a little shorter than
+// the curve, and differently for each window: the length along the stroke, and so the places of the dabs after it,
+// change with the window. The mask of a tile that meets the format of the node is sampled in the whole format, joined
+// with the tile (samplingWindow() in RotoContext.cpp): two tiles inside the format are identical. A tile that reaches
+// past the format (No Clip, or a region grown by a Mask or a Mix), one that straddles its edge included, is sampled in
+// its own window. Measured there: up to 1.8e-6 of alpha (spacings 0.05 and 1), and for the Natron 2.5 brush, which
+// paints in 8 bits, one pixel off by one step (1/255). The mask rendered for a tile, then for a larger window, is
+// bounded just above that in the tile.
+TEST_F(RotoRenderTest, DabsAfterAFarSegmentDependOnTheWindowOnlyByRounding)
+{
+    const RectI tile(0, 0, 300, 500);
+    const RectI whole(0, 0, 500, 500);
+
+    for (bool insideTheFormat : { true, false }) {
+        SCOPED_TRACE(insideTheFormat ? "tiles inside the format" : "tiles that reach past the format");
+        // the default format, which contains whole, or a 100x100 one, which both tiles go past
+        std::unique_ptr<ProjectFormatScope> projectFormat;
+        if (!insideTheFormat) {
+            projectFormat.reset( new ProjectFormatScope( Format(0, 0, 100, 100, "Small", 1.) ) );
+        }
+        {
+            Format f;
+            appPTR->getTopLevelInstance()->getProject()->getProjectDefaultFormat(&f);
+            const RectI format = f.toCanonicalFormat().toPixelEnclosing(0, 1.);
+            ASSERT_EQ( insideTheFormat, format.contains(whole) );
+        }
+        for (bool natron25 : { false, true }) {
+            SCOPED_TRACE(natron25 ? "Natron 2.5 brush" : "brush");
+            NodePtr rotoPaint = _nodes.create(PLUGINID_NATRON_ROTOPAINT);
+            ASSERT_TRUE( bool(rotoPaint) );
+            RotoStrokeItemPtr stroke = rotoPaint->getRotoContext()->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+            ASSERT_TRUE( bool(stroke) );
+            for (int i = 0; i <= 10; ++i) {
+                Point p;
+                p.x = (i == 0) ? 400. : 155. - 5. * i;
+                p.y = (i == 1) ? 160. : 250.;
+                ASSERT_TRUE( stroke->appendPoint( i == 0, RotoPoint(p, 1., 0.01 * i) ) );
+            }
+            stroke->setStrokeFinished();
+            stroke->getLifeTimeFrameKnob()->setValue( (int)kTime );
+            stroke->getBrushSizeKnob()->setValue(20.);
+            stroke->getNatron25BrushKnob()->setValue(natron25);
+            stroke->setExtraMatrix(false, kTime, kNearInfinity);
+            // the far segment crosses the whole image outside the tile: it has more samples for it
+            std::list<std::list<std::pair<Point, double> > > forTile, forWhole;
+            const RectD tileCanonical = tile.toCanonical_noClipping(0, 1.);
+            const RectD wholeCanonical = whole.toCanonical_noClipping(0, 1.);
+            stroke->evaluateStroke(0, kTime, &forTile, NULL, &tileCanonical);
+            stroke->evaluateStroke(0, kTime, &forWhole, NULL, &wholeCanonical);
+            ASSERT_EQ(1u, forTile.size());
+            ASSERT_EQ(1u, forWhole.size());
+            ASSERT_LT( forTile.front().size(), forWhole.front().size() );
+
+            // the tile first: the mask for the whole image then covers it, instead of the cached mask of the tile
+            const ImagePtr tileMask = maskOver(stroke, 0, &tile);
+            ASSERT_TRUE( bool(tileMask) );
+            const ImagePtr wholeMask = maskOver(stroke, 0, &whole);
+            ASSERT_TRUE( bool(wholeMask) );
+            ASSERT_NE( tileMask.get(), wholeMask.get() );
+            const Alpha inTile(tileMask), inWhole(wholeMask);
+            int covered = 0, differ = 0, beyond = 0;
+            double largest = 0.;
+            for (int y = tile.y1; y < tile.y2; ++y) {
+                for (int x = tile.x1; x < tile.x2; ++x) {
+                    const double d = std::abs( inTile.at(x, y) - inWhole.at(x, y) );
+                    covered += (inWhole.at(x, y) > 0.5) ? 1 : 0;
+                    largest = std::max(largest, d);
+                    differ += (d > 0.) ? 1 : 0;
+                    beyond += (d > 1e-5) ? 1 : 0;
+                }
+            }
+            EXPECT_GT(covered, 1000) << "the stroke is in the tile";
+            if (insideTheFormat) {
+                EXPECT_EQ(0, differ) << "pixels that differ; the largest difference is " << largest;
+            } else if (natron25) {
+                EXPECT_LE(beyond, 5) << "pixels off by more than rounding";
+                EXPECT_LE(largest, 1. / 255. + 1e-6);
+            } else {
+                EXPECT_EQ(0, beyond) << "pixels off by more than 1e-5; the largest difference is " << largest;
+            }
+        }
+    }
+}
+
+// #1954: the mask of a stroke near the line at infinity is sampled in the format of the node (samplingWindow() in
+// RotoContext.cpp), which is in no hash of the tree's nodes. When the project format changes, the mask cached in the old
+// format is not used again (RotoPaint::onMetadataRefreshed() gives every item new node ages): the tile rendered again
+// is the same as that of a new node, rendered only in the new format. The stroke is that of
+// DabsAfterAFarSegmentDependOnTheWindowOnlyByRounding, whose dabs after its far segment move with the window, by
+// rounding: the default format contains the tile, and a 100x100 one makes the tile its own window.
+TEST_F(RotoRenderTest, MaskOfAStrokeNearTheLineAtInfinityFollowsTheProjectFormat)
+{
+    const RectI tile(0, 0, 300, 500);
+    // a stroke of a new RotoPaint node (_nodes keeps it), or null
+    auto makeStroke = [this]() {
+        const NodePtr rotoPaint = _nodes.create(PLUGINID_NATRON_ROTOPAINT);
+        RotoStrokeItemPtr stroke;
+        if (rotoPaint) {
+            stroke = rotoPaint->getRotoContext()->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+        }
+        if (!stroke) {
+            return stroke;
+        }
+        for (int i = 0; i <= 10; ++i) {
+            Point p;
+            p.x = (i == 0) ? 400. : 155. - 5. * i;
+            p.y = (i == 1) ? 160. : 250.;
+            stroke->appendPoint( i == 0, RotoPoint(p, 1., 0.01 * i) );
+        }
+        stroke->setStrokeFinished();
+        stroke->getLifeTimeFrameKnob()->setValue( (int)kTime );
+        stroke->getBrushSizeKnob()->setValue(20.);
+        stroke->setExtraMatrix(false, kTime, kNearInfinity);
+
+        return stroke;
+    };
+
+    const RotoStrokeItemPtr stroke = makeStroke();
+    ASSERT_TRUE( bool(stroke) );
+    const ImagePtr inTheDefaultFormat = maskOver(stroke, 0, &tile);
+    ASSERT_TRUE( bool(inTheDefaultFormat) );
+    const Alpha before(inTheDefaultFormat);
+
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "Small", 1.) );
+    const RotoStrokeItemPtr fresh = makeStroke();
+    ASSERT_TRUE( bool(fresh) );
+    const ImagePtr freshMask = maskOver(fresh, 0, &tile);
+    ASSERT_TRUE( bool(freshMask) );
+    const ImagePtr again = maskOver(stroke, 0, &tile);
+    ASSERT_TRUE( bool(again) );
+    const Alpha expected(freshMask), inTheNewFormat(again);
+    int covered = 0, moved = 0, differ = 0;
+    for (int y = tile.y1; y < tile.y2; ++y) {
+        for (int x = tile.x1; x < tile.x2; ++x) {
+            covered += (expected.at(x, y) > 0.5) ? 1 : 0;
+            moved += ( before.at(x, y) != expected.at(x, y) ) ? 1 : 0;
+            differ += ( inTheNewFormat.at(x, y) != expected.at(x, y) ) ? 1 : 0;
+        }
+    }
+    EXPECT_GT(covered, 1000) << "the stroke is in the tile";
+    ASSERT_GT(moved, 0) << "the dabs of the two formats are where they are for the other: the test shows nothing";
+    EXPECT_EQ(0, differ) << "pixels of the mask rendered again that differ from the new node's";
+}
+
+// The same curve drawn as a ribbon, as a new open shape is (#2330), of width 10: the ribbon is sampled near the render
+// window too (RotoContext.cpp, sampleOpenSpline()), and its pieces that reach beyond the range of int are clipped to
+// the window before their pixels are converted to int (drawOpenSpline()). Before, the piece from the start of the curve,
+// which crosses the window, reached 1e10 px: its range of pixels overflowed (INT_MIN on x86-64), and the ribbon drew
+// nothing but its rounded start.
+TEST_F(RotoRenderTest, OpenShapeRibbonNearTheLineAtInfinityRendersItsImage)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr curve = roto->getRotoContext()->makeBezier(100., 250., kRotoOpenBezierBaseName, kTime, true);
+    ASSERT_TRUE( bool(curve) );
+    curve->addControlPoint(400., 250., kTime);
+    curve->setCurveFinished(true);
+    ASSERT_TRUE( curve->isOpenBezier() );
+    curve->setPointAtIndex(false, 0, kTime, 100., 250., 100., 250., 400., 250.);
+    curve->getOpenSplineWidthKnob()->setValue(10.);
+    curve->setExtraMatrix(false, kTime, kNearInfinity);
+    ASSERT_NE( eRotoFeatherFallOffCurveNatron25, curve->getFeatherFallOffCurve(kTime) ) << "a ribbon";
+    const RectI image(0, 0, 500, 500);
+    const auto start = std::chrono::steady_clock::now();
+    const Alpha alpha( renderFrame(roto, 0, image) );
+    EXPECT_LT(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start).count(), 20);
+    // the image of y = 250 is the line y = 250 + 0.625 x, from (133.3, 333.3), the image of the start, on
+    EXPECT_GT(alpha.at(250, 406), 0.5) << "on the curve";
+    // the ribbon's width (10) on each side: (350, 462) is 5.7 px from the line, (350, 440) 24 px
+    EXPECT_EQ(1., alpha.at(350, 462)) << "inside the ribbon";
+    EXPECT_EQ(0., alpha.at(350, 440)) << "past its edge";
+    EXPECT_EQ(0., alpha.at(250, 300)) << "away from it";
+    EXPECT_EQ(0., alpha.at(100, 250)) << "before its start";
+}
+
+namespace {
+// Sets the Clip To of a Roto or RotoPaint node (#2330) to the option of that ID; false if it has none
+bool
+setClipType(const NodePtr& roto,
+            const char* id)
+{
+    KnobChoicePtr clipType = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("clipType") );
+
+    if (!clipType) {
+        return false;
+    }
+    clipType->setValueFromID(id, 0);
+
+    return clipType->getActiveEntry().id == id;
+}
+
+void
+expectRect(const RectD& expected,
+           const RectD& actual,
+           const char* what)
+{
+    EXPECT_EQ(expected.x1, actual.x1) << what << ", x1";
+    EXPECT_EQ(expected.y1, actual.y1) << what << ", y1";
+    EXPECT_EQ(expected.x2, actual.x2) << what << ", x2";
+    EXPECT_EQ(expected.y2, actual.y2) << what << ", y2";
+}
+} // anonymous namespace
+
+// #2330: Clip To clips the output of a Roto or RotoPaint node as the reference host does. Measured with it (17.1v3),
+// the bbox of its output is the union of the Bg input's bbox B and of the shapes S, clipped to: nothing (No Clip),
+// B (BBox; no clip without a Bg input), the format F of the Bg input (Format; the node's format, the project's,
+// without a Bg), the union of B and F (F without a Bg), or their intersection (F without a Bg). Without any shape
+// drawn at the frame, the Bg input is passed through, unclipped. Here a 200x200 project; a Bg of format 200x200
+// whose RoD is (50, -20)-(350, 80); a shape from x -50 to 450, y 20 to 60, which goes past both.
+TEST_F(RotoRenderTest, ClipToMatchesReferenceHost)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 200, 200, "ClipTo", 1.) );
+    for ( const char* pluginID : { PLUGINID_NATRON_ROTO, PLUGINID_NATRON_ROTOPAINT } ) {
+        SCOPED_TRACE(pluginID);
+        const double background[4] = { 0.2, 0.4, 0.6, 1. };
+        NodePtr roto = makeRotoOverBackground(_nodes, pluginID, background);
+        ASSERT_TRUE( bool(roto) );
+        NodePtr bg = roto->getInput(0);
+        ASSERT_TRUE( bool(bg) );
+        KnobChoicePtr extent = std::dynamic_pointer_cast<KnobChoice>( bg->getKnobByName("extent") );
+        KnobDoublePtr bottomLeft = std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("bottomLeft") );
+        KnobDoublePtr size = std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("size") );
+        ASSERT_TRUE(extent && bottomLeft && size);
+        extent->setValueFromID("size", 0);
+        bottomLeft->setValues(50., -20., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        size->setValues(300., 100., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        const RectD bgRod(50., -20., 350., 80.);
+        expectRect( bgRod, regionOfDefinition(bg), "the Bg" );
+        ASSERT_EQ( RectI(0, 0, 200, 200), bg->getEffectInstance()->getOutputFormat() ) << "the format of the Bg";
+
+        KnobChoicePtr clipType = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("clipType") );
+        ASSERT_TRUE( bool(clipType) );
+        EXPECT_EQ( std::string("format"), clipType->getActiveEntry().id ) << "a new node: the default of the reference host";
+
+        // without a shape, the Bg passes through whatever Clip To is
+        for ( const char* id : { "none", "bbox", "format", "union", "intersect" } ) {
+            SCOPED_TRACE(id);
+            ASSERT_TRUE( setClipType(roto, id) );
+            expectRect( bgRod, regionOfDefinition(roto), "no shape" );
+        }
+
+        BezierPtr shape = makePolygon(roto->getRotoContext(), { {-50., 60.}, {450., 60.}, {450., 20.}, {-50., 20.} }, 0.);
+        ASSERT_TRUE( bool(shape) );
+        shape->setColor(kTime, 1., 0.5, 0.25);
+        ASSERT_TRUE( setClipType(roto, "none") );
+        const RectD unclipped = regionOfDefinition(roto);
+        EXPECT_LE(unclipped.x1, -50.);
+        EXPECT_GE(unclipped.x2, 450.);
+        EXPECT_EQ(-20., unclipped.y1);
+        EXPECT_EQ(80., unclipped.y2);
+        const struct
+        {
+            const char* id;
+            RectD rod;
+        } cases[] = {
+            { "none", unclipped },
+            { "bbox", bgRod },
+            { "format", RectD(0., 0., 200., 80.) },
+            { "union", RectD(0., -20., 350., 80.) },
+            { "intersect", RectD(50., 0., 200., 80.) },
+        };
+        for (const auto& c : cases) {
+            SCOPED_TRACE(c.id);
+            ASSERT_TRUE( setClipType(roto, c.id) );
+            expectRect( c.rod, regionOfDefinition(roto), "with the shape" );
+            // the shape is drawn inside the region, and the output is black outside it
+            const Alpha image( renderFrame( roto, 0, RectI(-100, -50, 500, 250) ) );
+            for (int x : { -40, 10, 60, 190, 210, 340, 360, 440 }) {
+                const bool inside = (c.rod.x1 <= x) && (x < c.rod.x2);
+                EXPECT_EQ(inside ? 1. : 0., image.at(x, 40)) << "x=" << x << ", in the shape";
+                EXPECT_EQ(inside ? 1. : 0., image.channelAt(x, 40, 0)) << "x=" << x << ", the red of the shape";
+            }
+        }
+
+        // without a Bg: BBox doesn't clip, the others clip to the project format
+        roto->disconnectInput(0);
+        ASSERT_FALSE( roto->getInput(0) );
+        ASSERT_TRUE( setClipType(roto, "none") );
+        const RectD shapeOnly = regionOfDefinition(roto);
+        EXPECT_LE(shapeOnly.x1, -50.);
+        EXPECT_GE(shapeOnly.x2, 450.);
+        ASSERT_TRUE( setClipType(roto, "bbox") );
+        expectRect( shapeOnly, regionOfDefinition(roto), "BBox without a Bg" );
+        for ( const char* id : { "format", "union", "intersect" } ) {
+            SCOPED_TRACE(id);
+            ASSERT_TRUE( setClipType(roto, id) );
+            expectRect( RectD(0., shapeOnly.y1, 200., shapeOnly.y2), regionOfDefinition(roto), "without a Bg" );
+        }
+        // a shape not drawn at the frame (its life time is another frame) is as no shape: no clip, as in the
+        // reference host
+        roto->connectInput(bg, 0);
+        shape->getLifeTimeKnob()->setValueFromID("Single", 0);
+        shape->getLifeTimeFrameKnob()->setValue( (int)kTime + 4 );
+        ASSERT_TRUE( setClipType(roto, "format") );
+        expectRect( bgRod, regionOfDefinition(roto), "a shape drawn at another frame" );
+        expectRect( RectD(0., 0., 200., 80.), regionOfDefinition(roto, 0, kTime + 4), "at the frame of the shape" );
+        // and so is a shape that is not activated (the reference host's disabled shape)
+        shape->getLifeTimeKnob()->setValueFromID("All", 0);
+        expectRect( RectD(0., 0., 200., 80.), regionOfDefinition(roto), "the shape at every frame" );
+        shape->setGloballyActivated(false, true);
+        expectRect( bgRod, regionOfDefinition(roto), "a shape that is not activated" );
+        roto->getRotoContext()->removeItem(shape);
+    }
+}
+
+// #2330: Natron 2.5 and earlier never clipped the output of a Roto node (Clip To, No Clip). A project saved by Natron
+// 2.5 (here a project saved by this Natron, its version set to 2.5, without the new parameter) opens with No Clip, and
+// keeps it when saved again; a new node and a project saved by 2.6 clip to the format. A shape past the 200x200
+// project format, over a Bg of the format.
+TEST_F(RotoRenderTest, ClipToOfA25ProjectIsNoClip)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 200, 200, "ClipTo25", 1.) );
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    {
+        // not in _nodes: loading the project below destroys them
+        NodePtr bg = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
+        ASSERT_TRUE( bool(bg) );
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        roto->setScriptName("Roto1");
+        ASSERT_TRUE( roto->connectInput(bg, 0) );
+        KnobChoicePtr clipType = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("clipType") );
+        ASSERT_TRUE( bool(clipType) );
+        EXPECT_EQ( std::string("format"), clipType->getActiveEntry().id ) << "a new node";
+        BezierPtr shape = makePolygon(roto->getRotoContext(), { {100., 150.}, {300., 150.}, {300., 50.}, {100., 50.} }, 0.);
+        ASSERT_TRUE( bool(shape) );
+        EXPECT_EQ( 200., regionOfDefinition(roto).x2 );
+        ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("clip.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    }
+    QFile file( dir + QString::fromUtf8("clip.ntp") );
+    ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+    QByteArray text = file.readAll();
+    file.close();
+    const QByteArray minor = QString::fromUtf8("<VersionMinor>%1</VersionMinor>").arg(NATRON_VERSION_MINOR).toUtf8();
+    ASSERT_TRUE( text.contains(minor) );
+    text.replace( minor, QByteArray("<VersionMinor>5</VersionMinor>") );
+    // (Clip To is not saved at its default value: the project is as Natron 2.5 saved it)
+    ASSERT_FALSE( text.contains("clipType") );
+    QFile file25( dir + QString::fromUtf8("clip-2.5.ntp") );
+    ASSERT_TRUE( file25.open(QIODevice::WriteOnly) );
+    ASSERT_EQ( text.size(), file25.write(text) );
+    file25.close();
+
+    // loaded as saved by 2.5: No Clip, the shape is drawn past the format; saved again by 2.6 and loaded: still No Clip
+    for (const char* name : { "clip-2.5.ntp", "clip-resaved.ntp" }) {
+        SCOPED_TRACE(name);
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(name) ) );
+        NodePtr roto = project->getNodeByName("Roto1");
+        ASSERT_TRUE( bool(roto) );
+        KnobChoicePtr clipType = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("clipType") );
+        ASSERT_TRUE( bool(clipType) );
+        EXPECT_EQ( std::string("none"), clipType->getActiveEntry().id );
+        EXPECT_LE( 300., regionOfDefinition(roto).x2 );
+        const Alpha image( renderFrame( roto, 0, RectI(0, 0, 400, 200) ) );
+        EXPECT_EQ( 1., image.at(250, 100) ) << "past the format";
+        if ( std::string(name) == "clip-2.5.ntp" ) {
+            ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("clip-resaved.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+        }
+    }
+
+    // the same project saved by 2.6 clips to the format
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("clip.ntp") ) );
+    NodePtr roto = project->getNodeByName("Roto1");
+    ASSERT_TRUE( bool(roto) );
+    EXPECT_EQ( 200., regionOfDefinition(roto).x2 );
+    const Alpha image( renderFrame( roto, 0, RectI(0, 0, 400, 200) ) );
+    EXPECT_EQ( 1., image.at(150, 100) ) << "inside the format";
+    EXPECT_EQ( 0., image.at(250, 100) ) << "past the format";
+}
+
+// #2330: Clip To of a copy (the clipboard) and of a PyPlug of Natron 2.5 is No Clip, as for a project of Natron 2.5
+// (ClipToOfA25ProjectIsNoClip): Natron 2.5 never clipped
+TEST_F(RotoRenderTest, ClipToOfANatron25CopyOrPyPlugIsNoClip)
+{
+    expectNatron25ValueOfCopiesAndPyPlugs("clipType", "none", "format");
+}
+
+// #2330: Clip To Format clips to the format of the Bg input, not to the project's, as the reference host does (its
+// 60x40 source over a 100x100 project, in its measurements): here a Bg of size (0, 0)-(60, 40), reformatted to
+// it, under a shape from x -50 to 450, y 20 to 60, in a 200x200 project. Each option gives (0, 0)-(60, 40), BBox too;
+// the project format would give x 0 to 200.
+TEST_F(RotoRenderTest, ClipToTheFormatOfTheBg)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 200, 200, "ClipToBgFormat", 1.) );
+    for ( const char* pluginID : { PLUGINID_NATRON_ROTO, PLUGINID_NATRON_ROTOPAINT } ) {
+        SCOPED_TRACE(pluginID);
+        const double background[4] = { 0.2, 0.4, 0.6, 1. };
+        NodePtr roto = makeRotoOverBackground(_nodes, pluginID, background);
+        ASSERT_TRUE( bool(roto) );
+        // the Constant of the Bg, of size 60x40 and reformatted to it
+        NodePtr constant = roto->getInput(0);
+        ASSERT_TRUE( bool(constant) );
+        KnobChoicePtr extent = std::dynamic_pointer_cast<KnobChoice>( constant->getKnobByName("extent") );
+        KnobBoolPtr reformat = std::dynamic_pointer_cast<KnobBool>( constant->getKnobByName("reformat") );
+        KnobDoublePtr bottomLeft = std::dynamic_pointer_cast<KnobDouble>( constant->getKnobByName("bottomLeft") );
+        KnobDoublePtr size = std::dynamic_pointer_cast<KnobDouble>( constant->getKnobByName("size") );
+        ASSERT_TRUE(extent && reformat && bottomLeft && size);
+        extent->setValueFromID("size", 0);
+        reformat->setValue(true);
+        bottomLeft->setValues(0., 0., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        size->setValues(60., 40., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        ASSERT_EQ( RectI(0, 0, 60, 40), constant->getEffectInstance()->getOutputFormat() ) << "the format of the Bg";
+        BezierPtr shape = makePolygon(roto->getRotoContext(), { {-50., 60.}, {450., 60.}, {450., 20.}, {-50., 20.} }, 0.);
+        ASSERT_TRUE( bool(shape) );
+        for ( const char* id : { "bbox", "format", "union", "intersect" } ) {
+            SCOPED_TRACE(id);
+            ASSERT_TRUE( setClipType(roto, id) );
+            expectRect( RectD(0., 0., 60., 40.), regionOfDefinition(roto), "with the shape" );
+        }
+    }
+}
+
+// #2330: as in the reference host, Clip To also clips the paint strokes, and where a Mask input mixes the output with
+// the Bg, the region of definition covers the Bg's too. Measured with it: a paint stroke from x -20 to 130 over a
+// 100x100 project, without a Bg, has the bbox of the stroke with No Clip and BBox, and x 0 to 100 with the three
+// others; with a Bg from x 30 to 130, a Mask and Format (through a Transform after the node, TestRotoParity's
+// clip_mask_island_past), the bbox covers the Bg, and past the format the output is black where the Mask is 1 (neither
+// the Bg nor a shape wholly past the format, at x 104 to 110) and the Bg where it is 0. Here a stroke from x -50 to 450
+// over the 200x200 project, and the Bg of ClipToMatchesReferenceHost, (50, -20)-(350, 80). A Mix below 1 mixes the
+// output with the Bg as a Mask does, and a shape that draws nothing (a single point) leaves the Bg unclipped, in the
+// region of definition and in the render alike.
+TEST_F(RotoRenderTest, ClipToClipsTheStrokesAndTheMaskedOutput)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 200, 200, "ClipToStroke", 1.) );
+    NodePtr paint = _nodes.create(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE( bool(paint) );
+    RotoStrokeItemPtr stroke = paint->getRotoContext()->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+    ASSERT_TRUE( bool(stroke) );
+    std::vector<RotoPoint> points;
+    for (int i = 0; i <= 50; ++i) {
+        points.push_back( RotoPoint(-50. + 10. * i, 40., 1., 0.01 * i) ); // 10 ms apart
+    }
+    stroke->addStroke(points);
+    stroke->setStrokeFinished();
+    KnobChoicePtr lifeTime = std::dynamic_pointer_cast<KnobChoice>( stroke->getKnobByName("lifeTime") );
+    ASSERT_TRUE( bool(lifeTime) );
+    lifeTime->setValue(0); // All
+    stroke->getBrushSizeKnob()->setValue(20.);
+    stroke->getBrushHardnessKnob()->setValue(1.);
+    ASSERT_TRUE( setClipType(paint, "none") );
+    const RectD unclipped = regionOfDefinition(paint);
+    EXPECT_LE(unclipped.x1, -50.);
+    EXPECT_GE(unclipped.x2, 450.);
+    for ( const char* id : { "none", "bbox", "format", "union", "intersect" } ) {
+        SCOPED_TRACE(id);
+        ASSERT_TRUE( setClipType(paint, id) );
+        const bool clips = std::string(id) != "none" && std::string(id) != "bbox";
+        expectRect( clips ? RectD(0., unclipped.y1, 200., unclipped.y2) : unclipped, regionOfDefinition(paint), "the stroke" );
+        const Alpha image( renderFrame( paint, 0, RectI(-100, 0, 500, 100) ) );
+        EXPECT_EQ(1., image.at(100, 40)) << "in the format";
+        EXPECT_EQ(clips ? 0. : 1., image.at(300, 40)) << "past the format";
+    }
+
+    // a Bg past the format, and a Mask input (a square of a Roto node from (100, 0) to (300, 60))
+    const double background[4] = { 0.2, 0.4, 0.6, 1. };
+    NodePtr roto = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTO, background);
+    ASSERT_TRUE( bool(roto) );
+    NodePtr bg = roto->getInput(0);
+    KnobChoicePtr extent = std::dynamic_pointer_cast<KnobChoice>( bg->getKnobByName("extent") );
+    KnobDoublePtr bottomLeft = std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("bottomLeft") );
+    KnobDoublePtr size = std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("size") );
+    ASSERT_TRUE(extent && bottomLeft && size);
+    extent->setValueFromID("size", 0);
+    bottomLeft->setValues(50., -20., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    size->setValues(300., 100., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    const RectD bgRod(50., -20., 350., 80.);
+    // a shape from x 60 to 380, past the format and past the Bg
+    BezierPtr shape = makePolygon(roto->getRotoContext(), { {60., 30.}, {380., 30.}, {380., 10.}, {60., 10.} }, 0.);
+    ASSERT_TRUE( bool(shape) );
+    shape->setColor(kTime, 1., 0.5, 0.25);
+    ASSERT_TRUE( setClipType(roto, "format") );
+    expectRect( RectD(50., 0., 200., 80.), regionOfDefinition(roto), "without the mask" );
+    // the host's mix of the clipped output with the Bg (mix: the mix, or the mask's 1): in the shape, in the Bg and past
+    // the format (250, 20), where Format and Intersect clip the shape, (1 - mix) * Bg with a Mix and nothing with the
+    // Mask (1 there), else the shape mixed with the Bg; in the shape, past the Bg (370, 20), nothing where the shape is
+    // clipped (the Bg is transparent there); in the Bg, past the format (250, 70), out of the mask: the Bg with the Mask
+    const auto expectOutput = [&](const std::string& id, double mix, bool masked) {
+        const bool clips = id != "none";
+        const bool clipsInTheBg = id == "format" || id == "intersect";
+        expectRect( clips ? RectD(50., -20., 350., 80.) : RectD(50., -20., 380., 80.), regionOfDefinition(roto), "the RoD" );
+        const Alpha image( renderFrame( roto, 0, RectI(0, -20, 400, 100) ) );
+        const double bgInTheMask = masked ? 0. : 1. - mix; // the Bg's share where the shape is clipped, at (250, 20)
+        const double bgOutOfTheMask = masked ? 1. : 1. - mix; // and at (250, 70)
+        EXPECT_NEAR(clipsInTheBg ? bgInTheMask : 1., image.at(250, 20), 1e-6) << "in the Bg";
+        EXPECT_NEAR(clipsInTheBg ? bgInTheMask * 0.2 : mix + (1. - mix) * 0.2, image.channelAt(250, 20, 0), 1e-6) << "in the Bg: the Bg, or the shape mixed with it";
+        EXPECT_NEAR(clips ? 0. : mix, image.at(370, 20), 1e-6) << "past the Bg";
+        EXPECT_NEAR(clipsInTheBg ? bgOutOfTheMask : 1., image.at(250, 70), 1e-6) << "the Bg";
+        EXPECT_NEAR(clipsInTheBg ? bgOutOfTheMask * 0.2 : 0.2, image.channelAt(250, 70, 0), 1e-6) << "the Bg";
+    };
+    // a Mix of 0.5 (the identity window below needs a Mask)
+    KnobDoublePtr mix = std::dynamic_pointer_cast<KnobDouble>( roto->getKnobByName("hostMix") );
+    ASSERT_TRUE( bool(mix) );
+    mix->setValue(0.5);
+    for ( const char* id : { "none", "bbox", "format", "union", "intersect" } ) {
+        SCOPED_TRACE( std::string("mix 0.5, ") + id );
+        ASSERT_TRUE( setClipType(roto, id) );
+        expectOutput(id, 0.5, false);
+    }
+    mix->setValue(1.);
+    // a Mask input, a square of a Roto node from (100, 0) to (400, 60)
+    NodePtr mask = makeRoto();
+    ASSERT_TRUE( bool(mask) );
+    ASSERT_TRUE( bool( makePolygon(mask->getRotoContext(), { {100., 60.}, {400., 60.}, {400., 0.}, {100., 0.} }, 0.) ) );
+    ASSERT_TRUE( setClipType(mask, "none") ); // the mask past the format too
+    ASSERT_TRUE( roto->connectInput(mask, kMaskInput) );
+    ASSERT_TRUE( roto->isMaskEnabled(kMaskInput) );
+    for ( const char* id : { "none", "bbox", "format", "union", "intersect" } ) {
+        SCOPED_TRACE( std::string("mask, ") + id );
+        ASSERT_TRUE( setClipType(roto, id) );
+        expectOutput(id, 1., true);
+        // a render window that the mask doesn't reach (the identity on the Bg) gives the same
+        const Alpha outOfTheMask( renderFrame( roto, 0, RectI(210, 65, 340, 80) ) );
+        EXPECT_EQ(1., outOfTheMask.at(250, 70)) << "the identity";
+    }
+    // Premultiply by Shapes doesn't apply to the Bg where the mask mixes it in: it passes through
+    KnobBoolPtr premultiply = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName("premultiply") );
+    KnobChoicePtr premultiplyBy = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("premultiplyBy") );
+    ASSERT_TRUE(premultiply && premultiplyBy);
+    premultiply->setValue(true);
+    premultiplyBy->setValueFromID("shapes", 0);
+    ASSERT_TRUE( setClipType(roto, "format") );
+    {
+        const Alpha image( renderFrame( roto, 0, RectI(0, -20, 400, 100) ) );
+        EXPECT_NEAR(0., image.channelAt(250, 20, 0), 1e-6) << "premultiplied: past the format, in the mask";
+        EXPECT_NEAR(0.2, image.channelAt(250, 70, 0), 1e-6) << "premultiplied: the Bg, past the format, out of the mask";
+        EXPECT_NEAR(0.25, image.channelAt(150, 20, 2), 1e-6) << "premultiplied: the shape, in the format";
+    }
+    premultiply->setValue(false);
+
+    // a shape that draws nothing: the Bg passes through unclipped, in the RoD and in the render
+    NodePtr single = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTO, background);
+    ASSERT_TRUE( bool(single) );
+    NodePtr singleBg = single->getInput(0);
+    std::dynamic_pointer_cast<KnobChoice>( singleBg->getKnobByName("extent") )->setValueFromID("size", 0);
+    std::dynamic_pointer_cast<KnobDouble>( singleBg->getKnobByName("bottomLeft") )->setValues(50., -20., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    std::dynamic_pointer_cast<KnobDouble>( singleBg->getKnobByName("size") )->setValues(300., 100., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    BezierPtr point = single->getRotoContext()->makeBezier(60., 10., kRotoBezierBaseName, kTime, false);
+    ASSERT_TRUE( bool(point) );
+    ASSERT_TRUE( setClipType(single, "format") );
+    expectRect( bgRod, regionOfDefinition(single), "a single point" );
+    const Alpha image( renderFrame( single, 0, RectI(0, -20, 400, 100) ) );
+    EXPECT_EQ(1., image.at(250, 70)) << "a single point, past the format";
 }
 
 namespace {
@@ -2741,10 +4903,11 @@ TEST_F(RotoSelectionTest, PartsOfAColorSetOnEachShape)
         const char* name;
         std::function<void (const KnobColorPtr&)> setWholeColor;
     } cases[] = {
-        { "set()", [](const KnobColorPtr& k) { setColor(k, 0.5, 0.6, 1.); } },
-        { "setValues()", [](const KnobColorPtr& k) {
-              k->setValues(0.5, 0.6, 1., ViewSpec::current(), eValueChangedReasonNatronInternalEdited);
-          } },
+        { "set()", [](const KnobColorPtr & k) { setColor(k, 0.5, 0.6, 1.); } },
+        {   "setValues()", [](const KnobColorPtr & k) {
+                k->setValues(0.5, 0.6, 1., ViewSpec::current(), eValueChangedReasonNatronInternalEdited);
+            }
+        },
     };
     for (const auto& c : cases) {
         SCOPED_TRACE(c.name);
@@ -2888,4 +5051,1966 @@ TEST_F(RotoSelectionTest, DeselectedShapesKeepThePanelColor)
             expectColor(b, kTime, 1., 1., 1., "B, never selected");
         }
     }
+}
+
+namespace {
+// An open shape through points (absolute, without tangents), of width (its Width), with square ends if square
+BezierPtr
+makeOpenShape(const RotoContextPtr& context,
+              const std::vector<XY>& points,
+              double width,
+              bool square)
+{
+    BezierPtr shape = context->makeBezier(points[0].x, points[0].y, "Open", kTime, true /*isOpenBezier*/);
+
+    if (!shape) {
+        return shape;
+    }
+    for (std::size_t i = 1; i < points.size(); ++i) {
+        shape->addControlPoint(points[i].x, points[i].y, kTime);
+    }
+    shape->getOpenSplineWidthKnob()->setValue(width);
+    shape->getOpenSplineStartTypeKnob()->setValue( square ? (int)eRotoOpenSplineEndTypeSquare : (int)eRotoOpenSplineEndTypeRounded );
+    shape->getOpenSplineEndTypeKnob()->setValue( square ? (int)eRotoOpenSplineEndTypeSquare : (int)eRotoOpenSplineEndTypeRounded );
+
+    return shape;
+}
+} // anonymous namespace
+
+// #2330: an open shape is drawn as the reference host draws an open spline: a ribbon of its Width on each side of the
+// curve, with rounded or square ends and rounded corners. Measured with it (17.1v3, 100x100): a segment from (20, 50)
+// to (80, 50) of width 10 with rounded ends covers rows 40 to 59, and x 11 to 88 on row 50, with 0.942 at x = 10 and
+// 0.951 at x = 89; from (20.25, 50.5) to (79.75, 50.5) with square ends, x 21 to 78, with 0.75 at x = 20 and x = 79;
+// the corner of (20, 30), (50, 60), (80, 30) at width 10 is 1 up to y = 68 above the corner, then 0.947, 0.936 and
+// 0.829 at x = 49, 50 and 51 on y = 69, then 0. Every other pixel matches within 1e-6. The antialiased pixels of the
+// round ends and of the corner are the only ones that differ: Natron's coverage there is a little higher than the
+// reference's (by 0.036 to 0.053 at the ends and the corner apex), hence one tolerance of 0.06 for them.
+// The width and the ends follow the curve, not the brush: the brush size is left at another value. At a render scale of
+// 0.5, the width is halved.
+TEST_F(RotoRenderTest, OpenShapeRibbonMatchesReferenceHost)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "OpenShapeRibbon", 1.) );
+    const double kTol = 0.06; // the antialiased pixels of the round ends and of the corner (all the others within 1e-6)
+    {
+        NodePtr roto = _nodes.create(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = makeOpenShape(roto->getRotoContext(), { {20., 50.}, {80., 50.} }, 10., false);
+        ASSERT_TRUE( bool(shape) );
+        shape->getBrushSizeKnob()->setValue(4.);
+        const RectD rod = regionOfDefinition(roto);
+        EXPECT_LE(rod.x1, 10.);
+        EXPECT_GE(rod.x2, 90.);
+        EXPECT_LE(rod.y1, 40.);
+        EXPECT_GE(rod.y2, 60.);
+        const Alpha alpha( renderFrame(roto) );
+        for (int x = 0; x < 100; ++x) {
+            const double expected = (x < 10 || x > 89) ? 0. : (x == 10) ? 0.942 : (x == 89) ? 0.951 : 1.;
+            EXPECT_NEAR(expected, alpha.at(x, 50), (x == 10 || x == 89) ? kTol : 1e-6) << "rounded, row 50, x = " << x;
+        }
+        for (int y = 30; y < 70; ++y) {
+            EXPECT_NEAR( (y >= 40 && y < 60) ? 1. : 0., alpha.at(50, y), 1e-6 ) << "rounded, column 50, y = " << y;
+        }
+        // at half the resolution, half the width
+        const Alpha half( renderFrame(roto, 1) );
+        for (int y = 15; y < 35; ++y) {
+            EXPECT_NEAR( (y >= 20 && y < 30) ? 1. : 0., half.at(25, y), 1e-6 ) << "render scale 0.5, column 25, y = " << y;
+        }
+    }
+    {
+        NodePtr roto = _nodes.create(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        ASSERT_TRUE( bool( makeOpenShape(roto->getRotoContext(), { {20.25, 50.5}, {79.75, 50.5} }, 10., true) ) );
+        const Alpha alpha( renderFrame(roto) );
+        for (int x = 0; x < 100; ++x) {
+            const double expected = (x < 20 || x > 79) ? 0. : (x == 20 || x == 79) ? 0.75 : 1.;
+            EXPECT_NEAR(expected, alpha.at(x, 50), 1e-5) << "square, row 50, x = " << x;
+        }
+    }
+    {
+        NodePtr roto = _nodes.create(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        ASSERT_TRUE( bool( makeOpenShape(roto->getRotoContext(), { {20., 30.}, {50., 60.}, {80., 30.} }, 10., false) ) );
+        const Alpha alpha( renderFrame(roto) );
+        for (int y = 60; y < 75; ++y) {
+            EXPECT_NEAR( (y < 69) ? 1. : 0., alpha.at(50, y), (y == 69) ? 1. : 1e-6 ) << "corner, column 50, y = " << y;
+        }
+        const double reference[3] = { 0.947, 0.936, 0.829 }; // x = 49, 50, 51 on y = 69
+        for (int x = 49; x <= 51; ++x) {
+            EXPECT_NEAR(reference[x - 49], alpha.at(x, 69), kTol) << "corner, row 69, x = " << x;
+        }
+    }
+}
+
+// #531, #2330: the Visible portion of an open shape draws that part of its length (Natron's write-on, as for the paint
+// strokes): 0 to 0.5 of the segment from (20, 50) to (80, 50) ends at x = 50, with its round end; 0.5 to 1 starts
+// there; an empty portion draws nothing.
+TEST_F(RotoRenderTest, OpenShapeVisiblePortionDrawsThatPart)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "OpenShapeVisiblePortion", 1.) );
+    struct Case { double start, end; } cases[] = { { 0., 0.5 }, { 0.5, 1. }, { 0.3, 0.3 } };
+    for (const Case& c : cases) {
+        SCOPED_TRACE( std::to_string(c.start) + ".." + std::to_string(c.end) );
+        NodePtr roto = _nodes.create(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = makeOpenShape(roto->getRotoContext(), { {20., 50.}, {80., 50.} }, 5., false);
+        ASSERT_TRUE( bool(shape) );
+        shape->getBrushVisiblePortionKnob()->setValue(c.start, ViewSpec::all(), 0);
+        shape->getBrushVisiblePortionKnob()->setValue(c.end, ViewSpec::all(), 1);
+        const Alpha alpha( renderFrame(roto) );
+        if (c.end <= c.start) {
+            for (int x = 0; x < 100; x += 5) {
+                EXPECT_EQ(0., alpha.at(x, 50)) << "x = " << x;
+            }
+            continue;
+        }
+        const double x1 = 20. + 60. * c.start, x2 = 20. + 60. * c.end;
+        for (int x = 0; x < 100; ++x) {
+            const double cx = x + 0.5;
+            if ( (cx > x1 - 4.) && (cx < x2 + 4.) ) {
+                EXPECT_EQ(1., alpha.at(x, 50)) << "in the visible part (with its round ends), x = " << x;
+            } else if ( (cx < x1 - 6.) || (cx > x2 + 6.) ) {
+                EXPECT_EQ(0., alpha.at(x, 50)) << "outside the visible part, x = " << x;
+            }
+        }
+        EXPECT_EQ(1., alpha.at( (int)x1 + 1, 54 )) << "full width at the start of the visible part";
+    }
+}
+
+// #2330: the width and the feather of an open shape's ribbon may vary along it: each point's width multiplies the
+// shape's Width, and its feather adds a ramp outside it, both interpolated between the points. A segment from (10, 50)
+// to (90, 50) of Width 10 with a width of 1 at its start and 0.2 at its end is 10 px wide on each side at x = 10, 2 px
+// at x = 90, and 6 px at x = 50; a feather of 8 at the end adds a ramp of 8 px there, with half the coverage 4 px past
+// the core.
+TEST_F(RotoRenderTest, OpenShapePointWidthAndFeather)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "OpenShapePointWidth", 1.) );
+    NodePtr roto = _nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makeOpenShape(roto->getRotoContext(), { {10., 50.}, {90., 50.} }, 10., true);
+    ASSERT_TRUE( bool(shape) );
+    shape->setPointOpenSplineWidth(1, 0.2);
+    EXPECT_EQ( 1., shape->getPointOpenSplineWidth(0) );
+    EXPECT_EQ( 0.2, shape->getPointOpenSplineWidth(1) );
+    {
+        const Alpha alpha( renderFrame(roto) );
+        // at x = 50.5, the half-width is 10 - 8 * 40.5 / 80 = 5.95: rows 44 to 55 inside, 43 and 56 outside or nearly
+        EXPECT_EQ( 1., alpha.at(50, 45) );
+        EXPECT_EQ( 1., alpha.at(50, 54) );
+        EXPECT_GT( alpha.at(50, 44), 0.4 );
+        EXPECT_LT( alpha.at(50, 43), 0.1 );
+        EXPECT_LT( alpha.at(50, 56), 0.1 );
+        // near the end, the half-width is about 2
+        EXPECT_EQ( 1., alpha.at(88, 51) );
+        EXPECT_EQ( 0., alpha.at(88, 54) );
+        // near the start, the half-width is about 10
+        EXPECT_EQ( 1., alpha.at(11, 58) );
+    }
+    shape->setPointOpenSplineFeather(1, 8.);
+    EXPECT_EQ( 8., shape->getPointOpenSplineFeather(1) );
+    {
+        const Alpha alpha( renderFrame(roto) );
+        // at x = 88.5, the half-width is about 2.15 and the feather about 7.85: a ramp from y = 52.15 to y = 60
+        EXPECT_EQ( 1., alpha.at(88, 51) );
+        // the width and the feather are interpolated by the curve's parameter t, not by arc length: the points have no
+        // tangents, so x = 10 + 80 (3t^2 - 2t^3), and x = 88.5 is at t = 0.919, where w = 10 - 8t = 2.65 and f = 8t =
+        // 7.35: the pixel centre (88.5, 55.5), 5.5 px from the curve, gets (w + f - 5.5) / f = 0.612 (0.573 if they
+        // were interpolated by arc length)
+        const double half = alpha.at(88, 55);
+        EXPECT_NEAR(0.612, half, 0.01);
+        EXPECT_GT( alpha.at(88, 53), half );
+        EXPECT_LT( alpha.at(88, 58), half );
+        EXPECT_EQ( 0., alpha.at(88, 62) );
+        // the start has no feather
+        EXPECT_LT( alpha.at(11, 62), 0.1 );
+    }
+    // the Viewer's Widen Ribbon at Selected Point(s) (RotoPaintInteract::scaleRibbonWidthOfSelectedPoints()), its undo
+    // and its redo
+    {
+        RibbonWidthUndoCommand::Point point;
+        point.curve = shape;
+        point.index = 0;
+        point.oldWidth = 1.;
+        point.newWidth = 1.25;
+        RibbonWidthUndoCommand command( std::list<RibbonWidthUndoCommand::Point>(1, point) );
+        command.redo();
+        EXPECT_EQ( 1.25, shape->getPointOpenSplineWidth(0) );
+        EXPECT_EQ( 1., Alpha( renderFrame(roto) ).at(11, 61) ) << "12.5 px wide at the start";
+        command.undo();
+        EXPECT_EQ( 1., shape->getPointOpenSplineWidth(0) );
+        command.redo();
+        EXPECT_EQ( 1.25, shape->getPointOpenSplineWidth(0) );
+    }
+    EXPECT_THROW( shape->setPointOpenSplineWidth(2, 1.), std::invalid_argument );
+    EXPECT_THROW( shape->setPointOpenSplineFeather(-1, 1.), std::invalid_argument );
+    // negative and non-finite values are refused
+    for ( double bad : { -1., std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity() } ) {
+        EXPECT_THROW( shape->setPointOpenSplineWidth(0, bad), std::invalid_argument ) << bad;
+        EXPECT_THROW( shape->setPointOpenSplineFeather(0, bad), std::invalid_argument ) << bad;
+    }
+    EXPECT_EQ( 1.25, shape->getPointOpenSplineWidth(0) );
+    EXPECT_EQ( 0., shape->getPointOpenSplineFeather(0) );
+    // a point inserted at the middle of the segment gets the values interpolated there: the shape keeps its look
+    const double before = Alpha( renderFrame(roto) ).at(50, 56);
+    ASSERT_TRUE( bool( shape->addControlPointAfterIndex(0, 0.5) ) );
+    ASSERT_EQ( 3, shape->getControlPointsCount() );
+    EXPECT_DOUBLE_EQ( 0.5 * (1.25 + 0.2), shape->getPointOpenSplineWidth(1) );
+    EXPECT_DOUBLE_EQ( 4., shape->getPointOpenSplineFeather(1) );
+    EXPECT_NEAR( before, Alpha( renderFrame(roto) ).at(50, 56), 0.02 );
+}
+
+// #2330: an open shape whose points all coincide draws nothing, and has no bounding box: the ribbon's width doesn't pad
+// a point into a box, which Clip To would clip the output to (RotoPaint::getClipRegion()).
+TEST_F(RotoRenderTest, PointLikeOpenShapeHasNoRibbonBounds)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "PointLikeOpenShape", 1.) );
+    NodePtr roto = _nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makeOpenShape(roto->getRotoContext(), { {50., 50.}, {50., 50.} }, 10., false);
+    ASSERT_TRUE( bool(shape) );
+    const RectD bbox = shape->getBoundingBox(kTime);
+    EXPECT_LE(bbox.width(), 0.) << bbox.x1 << " " << bbox.x2;
+    const Alpha alpha( renderFrame(roto) );
+    EXPECT_EQ( 0., alpha.at(50, 50) );
+}
+
+// #2330: the open shapes of a file of Natron 2.5 (their Natron 2.5 fall-off curve) are painted with the brush, as in
+// Natron 2.5, not drawn as a ribbon: a brush of size 20 reaches 10 px from the curve, where the ribbon of width 3 would
+// not.
+TEST_F(RotoRenderTest, OpenShapeOfNatron25IsPaintedWithTheBrush)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "OpenShapeBrush", 1.) );
+    for (bool natron25 : { false, true }) {
+        SCOPED_TRACE(natron25);
+        NodePtr roto = _nodes.create(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = makeOpenShape(roto->getRotoContext(), { {20., 50.}, {80., 50.} }, 3., false);
+        ASSERT_TRUE( bool(shape) );
+        shape->getBrushSizeKnob()->setValue(20.);
+        shape->getBrushHardnessKnob()->setValue(1.);
+        if (natron25) {
+            shape->getFeatherFallOffCurveKnob()->setValue( (int)eRotoFeatherFallOffCurveNatron25 );
+        }
+        const Alpha alpha( renderFrame(roto) );
+        EXPECT_EQ(1., alpha.at(50, 50)) << "on the curve";
+        if (natron25) {
+            EXPECT_GT(alpha.at(50, 57), 0.5) << "7 px from the curve, in the brush";
+        } else {
+            EXPECT_EQ(0., alpha.at(50, 57)) << "7 px from the curve, past the ribbon";
+            EXPECT_EQ(1., alpha.at(50, 52)) << "2 px from the curve, in the ribbon";
+        }
+    }
+}
+
+namespace {
+// Sets the Output Format of a Roto or RotoPaint node (#2804): Project, or a format of size width x height
+void
+setOutputFormat(const NodePtr& roto,
+                int width = 0,
+                int height = 0)
+{
+    KnobChoicePtr type = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("outputFormatType") );
+    ASSERT_TRUE( bool(type) );
+    type->setValueFromID(width > 0 ? "format" : "project", 0);
+    if (width > 0) {
+        KnobIntPtr size = std::dynamic_pointer_cast<KnobInt>( roto->getKnobByName(kNatronParamFormatSize) );
+        ASSERT_TRUE( bool(size) );
+        size->setValues(width, height, ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    }
+}
+} // anonymous namespace
+
+// #2804: an inverted shape draws 1 outside it and 0 inside it, within the format of the node, as the reference host
+// does (measured, rendered to a file: a square from 20 to 80 in a 100x100 project gives a region of definition of the
+// format, 0 inside and 1 outside; over a Bg cropped to x 30 to 70, the Bg shows inside the shape and BBox clips to the
+// Bg, x 29 to 71 and y -1 to 101 with the one-pixel black border of the reference host's Crop).
+// Both nodes, through the tree of the shape (an inverted shape is not concatenated), with no double inversion.
+TEST_F(RotoRenderTest, InvertedShapeCoversTheFormatOutsideIt)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "InvertedShape", 1.) );
+    for ( const char* pluginID : { PLUGINID_NATRON_ROTO, PLUGINID_NATRON_ROTOPAINT } ) {
+        SCOPED_TRACE(pluginID);
+        NodePtr roto = _nodes.create(pluginID);
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = makePolygon(roto->getRotoContext(), { {20., 80.}, {80., 80.}, {80., 20.}, {20., 20.} }, 0.);
+        ASSERT_TRUE( bool(shape) );
+        KnobBoolPtr inverted = shape->getInvertedKnob();
+        ASSERT_TRUE( bool(inverted) );
+        inverted->setValue(true);
+        EXPECT_TRUE( shape->getInverted(kTime) );
+        for ( const char* id : { "none", "format" } ) {
+            SCOPED_TRACE(id);
+            ASSERT_TRUE( setClipType(roto, id) );
+            expectRect( RectD(0., 0., 100., 100.), regionOfDefinition(roto), "the format" );
+            const Alpha alpha( renderFrame( roto, 0, RectI(-10, -10, 110, 110) ) );
+            EXPECT_EQ(0., alpha.at(50, 50)) << "inside the shape";
+            EXPECT_EQ(1., alpha.at(10, 10)) << "outside the shape";
+            EXPECT_EQ(1., alpha.at(90, 50)) << "outside the shape";
+            EXPECT_EQ(0., alpha.at(105, 50)) << "past the format";
+        }
+        inverted->setValue(false);
+        const Alpha alpha( renderFrame(roto) );
+        EXPECT_EQ(1., alpha.at(50, 50)) << "not inverted";
+        EXPECT_EQ(0., alpha.at(10, 10)) << "not inverted";
+    }
+
+    // over a Bg from x 30 to 70 (y 0 to 100): the Bg inside the shape; BBox clips to the Bg
+    const double background[4] = { 0.2, 0.4, 0.6, 1. };
+    NodePtr roto = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTO, background);
+    ASSERT_TRUE( bool(roto) );
+    NodePtr bg = roto->getInput(0);
+    std::dynamic_pointer_cast<KnobChoice>( bg->getKnobByName("extent") )->setValueFromID("size", 0);
+    std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("bottomLeft") )->setValues(30., 0., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("size") )->setValues(40., 100., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    BezierPtr shape = makePolygon(roto->getRotoContext(), { {20., 80.}, {80., 80.}, {80., 20.}, {20., 20.} }, 0.);
+    ASSERT_TRUE( bool(shape) );
+    shape->getInvertedKnob()->setValue(true);
+    ASSERT_TRUE( setClipType(roto, "none") );
+    expectRect( RectD(0., 0., 100., 100.), regionOfDefinition(roto), "the format, over the Bg" );
+    {
+        const Alpha image( renderFrame(roto) );
+        EXPECT_NEAR(0.2, image.channelAt(50, 50, 0), 1e-6) << "the Bg inside the shape";
+        EXPECT_EQ(1., image.at(50, 50)) << "the Bg inside the shape";
+        EXPECT_EQ(1., image.at(10, 10)) << "outside the shape";
+        EXPECT_EQ(1., image.channelAt(10, 10, 0)) << "outside the shape";
+    }
+    ASSERT_TRUE( setClipType(roto, "bbox") );
+    expectRect( RectD(30., 0., 70., 100.), regionOfDefinition(roto), "BBox" );
+
+    // an open shape is not inverted: its parameter is disabled
+    NodePtr open = _nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE( bool(open) );
+    BezierPtr ribbon = makeOpenShape(open->getRotoContext(), { {20., 50.}, {80., 50.} }, 3., false);
+    ASSERT_TRUE( bool(ribbon) );
+    ribbon->getInvertedKnob()->setValue(true);
+    EXPECT_FALSE( ribbon->getInverted(kTime) );
+    const Alpha alpha( renderFrame(open) );
+    EXPECT_EQ(1., alpha.at(50, 50)) << "on the open shape";
+    EXPECT_EQ(0., alpha.at(50, 80)) << "off the open shape";
+}
+
+// #2804: without a Bg input, Output Format gives the node a format of its own, as the reference host's format
+// parameter does (measured, rendered to a file: a Roto of format 60x60 in a 100x100 project has that format, and Clip
+// To Format clips to it); with a Bg input, the node has the Bg's format. Project, the default, is the project format.
+TEST_F(RotoRenderTest, OutputFormatWithoutABg)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "OutputFormat", 1.) );
+    NodePtr roto = _nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE( bool(roto) );
+    KnobChoicePtr type = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("outputFormatType") );
+    ASSERT_TRUE( bool(type) );
+    EXPECT_EQ( std::string("project"), type->getActiveEntry().id );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), { {10., 90.}, {90., 90.}, {90., 10.}, {10., 10.} }, 0.);
+    ASSERT_TRUE( bool(shape) );
+    ASSERT_TRUE( setClipType(roto, "format") );
+    EffectInstancePtr effect = roto->getEffectInstance();
+    EXPECT_EQ( RectI(0, 0, 100, 100), effect->getOutputFormat() ) << "the project format";
+    expectRect( RectD(10., 10., 90., 90.), regionOfDefinition(roto), "inside the project format" );
+
+    setOutputFormat(roto, 60, 60);
+    EXPECT_EQ( RectI(0, 0, 60, 60), effect->getOutputFormat() ) << "the chosen format";
+    expectRect( RectD(10., 10., 60., 60.), regionOfDefinition(roto), "clipped to the chosen format" );
+    {
+        const Alpha alpha( renderFrame( roto, 0, RectI(0, 0, 100, 100) ) );
+        EXPECT_EQ(1., alpha.at(50, 50)) << "in the chosen format";
+        EXPECT_EQ(0., alpha.at(70, 50)) << "past the chosen format";
+    }
+    // an inverted shape covers the chosen format
+    shape->getInvertedKnob()->setValue(true);
+    ASSERT_TRUE( setClipType(roto, "none") );
+    expectRect( RectD(0., 0., 60., 60.), regionOfDefinition(roto), "an inverted shape" );
+    shape->getInvertedKnob()->setValue(false);
+
+    // with a Bg input, the Bg's format
+    NodePtr bg = _nodes.create(PLUGINID_OFX_CONSTANT);
+    ASSERT_TRUE( bool(bg) );
+    ASSERT_TRUE( roto->connectInput(bg, 0) );
+    ASSERT_TRUE( setClipType(roto, "format") );
+    EXPECT_EQ( RectI(0, 0, 100, 100), effect->getOutputFormat() ) << "the Bg's format";
+    expectRect( RectD(0., 0., 100., 100.), regionOfDefinition(roto), "the Bg, clipped to its format" );
+    roto->disconnectInput(0);
+
+    setOutputFormat(roto);
+    EXPECT_EQ( RectI(0, 0, 100, 100), effect->getOutputFormat() ) << "the project format again";
+}
+
+// #2804: with Output Format set to Project and no Bg input, the node has the project format, also with a Mask input
+// of another format, which Clip To Format and the inverted shapes don't use either (before, the node took the format
+// of the Mask). With Inputs, the format of the first connected input, in input order: a Bg2 of 80x30 before the Mask.
+TEST_F(RotoRenderTest, OutputFormatProjectIgnoresTheMask)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "OutputFormatMask", 1.) );
+    NodePtr roto = _nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE( bool(roto) );
+    NodePtr mask = _nodes.create(PLUGINID_OFX_CONSTANT);
+    ASSERT_TRUE( bool(mask) );
+    std::dynamic_pointer_cast<KnobChoice>( mask->getKnobByName("extent") )->setValueFromID("size", 0);
+    std::dynamic_pointer_cast<KnobDouble>( mask->getKnobByName("size") )->setValues(200., 50., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    std::dynamic_pointer_cast<KnobBool>( mask->getKnobByName("reformat") )->setValue(true);
+    ASSERT_EQ( RectI(0, 0, 200, 50), mask->getEffectInstance()->getOutputFormat() );
+    ASSERT_TRUE( roto->connectInput(mask, kMaskInput) );
+    EXPECT_EQ( RectI(0, 0, 100, 100), roto->getEffectInstance()->getOutputFormat() ) << "the project format";
+    setOutputFormat(roto, 60, 60);
+    EXPECT_EQ( RectI(0, 0, 60, 60), roto->getEffectInstance()->getOutputFormat() ) << "the chosen format";
+    // Inputs, which the nodes of Natron 2.5 files get (OutputFormatOfANatron25ProjectIsInputs): the Mask's, as in 2.5
+    std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("outputFormatType") )->setValueFromID("inputs", 0);
+    EXPECT_EQ( RectI(0, 0, 200, 50), roto->getEffectInstance()->getOutputFormat() ) << "the format of the Mask";
+    NodePtr bg2 = _nodes.create(PLUGINID_OFX_CONSTANT);
+    ASSERT_TRUE( bool(bg2) );
+    std::dynamic_pointer_cast<KnobChoice>( bg2->getKnobByName("extent") )->setValueFromID("size", 0);
+    std::dynamic_pointer_cast<KnobDouble>( bg2->getKnobByName("size") )->setValues(80., 30., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    std::dynamic_pointer_cast<KnobBool>( bg2->getKnobByName("reformat") )->setValue(true);
+    ASSERT_EQ( RectI(0, 0, 80, 30), bg2->getEffectInstance()->getOutputFormat() );
+    ASSERT_TRUE( roto->connectInput(bg2, 1) );
+    EXPECT_EQ( RectI(0, 0, 80, 30), roto->getEffectInstance()->getOutputFormat() ) << "Bg2 comes before the Mask";
+}
+
+// #2804: without a Bg, Natron 2.5 gave a Roto node the format of its first connected input (Bg2 to Bg10, then the
+// Mask). A project saved by Natron 2.5 (a project saved by this Natron, its version set to 2.5, without the new
+// parameter) opens with Output Format Inputs, which keeps that format, also when it is saved again; a project saved by
+// 2.6 has the project format. A 100x100 project and a Mask of 200x50. Copies and PyPlugs: OutputFormatOfANatron25CopyOrPyPlugIsInputs.
+TEST_F(RotoRenderTest, OutputFormatOfANatron25ProjectIsInputs)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "OutputFormat25", 1.) );
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const auto outputFormatType = [](const NodePtr& roto) {
+        KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("outputFormatType") );
+
+        return knob ? knob->getActiveEntry().id : std::string("(no knob)");
+    };
+    {
+        // not in _nodes: loading the project below destroys them
+        NodePtr mask = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE(mask && roto);
+        roto->setScriptName("Roto1");
+        std::dynamic_pointer_cast<KnobChoice>( mask->getKnobByName("extent") )->setValueFromID("size", 0);
+        std::dynamic_pointer_cast<KnobDouble>( mask->getKnobByName("size") )->setValues(200., 50., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        std::dynamic_pointer_cast<KnobBool>( mask->getKnobByName("reformat") )->setValue(true);
+        ASSERT_TRUE( roto->connectInput(mask, kMaskInput) );
+        EXPECT_EQ( std::string("project"), outputFormatType(roto) ) << "a new node";
+        EXPECT_EQ( RectI(0, 0, 100, 100), roto->getEffectInstance()->getOutputFormat() ) << "a new node";
+        ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("format.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    }
+    QFile file( dir + QString::fromUtf8("format.ntp") );
+    ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+    QByteArray text = file.readAll();
+    file.close();
+    const QByteArray minor = QString::fromUtf8("<VersionMinor>%1</VersionMinor>").arg(NATRON_VERSION_MINOR).toUtf8();
+    ASSERT_TRUE( text.contains(minor) );
+    text.replace( minor, QByteArray("<VersionMinor>5</VersionMinor>") );
+    // (Output Format is not saved at its default value: the project is as Natron 2.5 saved it)
+    ASSERT_FALSE( text.contains("outputFormatType") );
+    QFile file25( dir + QString::fromUtf8("format-2.5.ntp") );
+    ASSERT_TRUE( file25.open(QIODevice::WriteOnly) );
+    ASSERT_EQ( text.size(), file25.write(text) );
+    file25.close();
+
+    for (const char* name : { "format-2.5.ntp", "format-resaved.ntp" }) {
+        SCOPED_TRACE(name);
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(name) ) );
+        NodePtr roto = project->getNodeByName("Roto1");
+        ASSERT_TRUE( bool(roto) );
+        EXPECT_EQ( std::string("inputs"), outputFormatType(roto) );
+        EXPECT_EQ( RectI(0, 0, 200, 50), roto->getEffectInstance()->getOutputFormat() ) << "the format of the Mask";
+        if ( std::string(name) == "format-2.5.ntp" ) {
+            ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("format-resaved.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+        }
+    }
+
+    // the same project saved by 2.6 has the project format
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("format.ntp") ) );
+    NodePtr roto = project->getNodeByName("Roto1");
+    ASSERT_TRUE( bool(roto) );
+    EXPECT_EQ( std::string("project"), outputFormatType(roto) );
+    EXPECT_EQ( RectI(0, 0, 100, 100), roto->getEffectInstance()->getOutputFormat() );
+}
+
+// #2804: Output Format of a copy (the clipboard) and of a PyPlug of Natron 2.5 is Inputs, as for a project of Natron 2.5
+// (OutputFormatOfANatron25ProjectIsInputs)
+TEST_F(RotoRenderTest, OutputFormatOfANatron25CopyOrPyPlugIsInputs)
+{
+    expectNatron25ValueOfCopiesAndPyPlugs("outputFormatType", "inputs", "project");
+}
+
+// #2804: an inverted shape with a blending mode (multiply) blends outside the shape, within the format of the node, as
+// an inverted Over shape draws there. The mask of its Merge is the mask of the item, which renderMaskFromStroke()
+// inverts: the Merge must not invert it again. Before, a change of Inverted (in the panel, from Python) also checked the
+// Merge's mask inversion, but a project load didn't: after the change the blend landed inside the shape and past the
+// format, after a load outside the shape. An open shape whose Inverted is set from Python is not inverted. A 100x100
+// project, a Bg of 0.5 from -20 to 120, and a square from 20 to 80 of colour 0.5, for both nodes.
+TEST_F(RotoRenderTest, InvertedShapeWithABlendingModeIsInvertedOnce)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "InvertedBlend", 1.) );
+    // not in _nodes: loading the project below destroys them
+    const auto makeOverBg = [](const char* pluginID, const std::string& name) {
+        NodePtr bg = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
+        NodePtr roto = NatronTest::createNode(pluginID);
+        if (!bg || !roto) {
+            ADD_FAILURE() << "cannot make the nodes";
+
+            return NodePtr();
+        }
+        roto->setScriptName(name);
+        std::dynamic_pointer_cast<KnobColor>( bg->getKnobByName("color") )->setValues(0.5, 0.5, 0.5, 1., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        std::dynamic_pointer_cast<KnobChoice>( bg->getKnobByName("extent") )->setValueFromID("size", 0);
+        std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("bottomLeft") )->setValues(-20., -20., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("size") )->setValues(140., 140., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+            std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) )->setValue(true);
+        }
+        EXPECT_TRUE( roto->connectInput(bg, 0) );
+        EXPECT_TRUE( setClipType(roto, "none") );
+
+        return roto;
+    };
+    // inside the shape, the Bg; outside it in the format, multiplied by 0.5; past the format, the Bg
+    const auto expectInvertedMultiply = [](const NodePtr& roto, const std::string& what) {
+        const Alpha image( renderFrame( roto, 0, RectI(-20, -20, 120, 120) ) );
+        EXPECT_NEAR(0.5, image.channelAt(50, 50, 0), 1e-5) << what << ": the Bg inside the shape";
+        EXPECT_NEAR(0.25, image.channelAt(10, 10, 0), 1e-5) << what << ": multiplied outside the shape";
+        EXPECT_NEAR(0.25, image.channelAt(90, 50, 0), 1e-5) << what << ": multiplied outside the shape";
+        EXPECT_NEAR(0.5, image.channelAt(110, 50, 0), 1e-5) << what << ": the Bg past the format";
+        EXPECT_NEAR(1., image.at(10, 10), 1e-6) << what << ": the alpha of the Bg";
+    };
+    const std::vector<std::pair<const char*, std::string> > nodes = {
+        { PLUGINID_NATRON_ROTO, "InvertedRoto" }, { PLUGINID_NATRON_ROTOPAINT, "InvertedRotoPaint" }
+    };
+    for (const auto& n : nodes) {
+        SCOPED_TRACE(n.second);
+        NodePtr roto = makeOverBg(n.first, n.second);
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = makePolygon(roto->getRotoContext(), { {20., 80.}, {80., 80.}, {80., 20.}, {20., 20.} }, 0.);
+        ASSERT_TRUE( bool(shape) );
+        shape->setScriptName("Square");
+        shape->setColor(kTime, 0.5, 0.5, 0.5);
+        shape->getOperatorKnob()->setValue( (int)eMergeMultiply, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+        // as the Inverted column of the panel sets it (RotoPanel::onItemClicked())
+        shape->getInvertedKnob()->setValue(true, ViewSpec::all(), 0);
+        expectInvertedMultiply(roto, "after a change");
+    }
+    ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("inverted.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("inverted.ntp") ) );
+    for (const auto& n : nodes) {
+        SCOPED_TRACE(n.second);
+        NodePtr roto = project->getNodeByName(n.second);
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = std::dynamic_pointer_cast<Bezier>( roto->getRotoContext()->getItemByName("Square") );
+        ASSERT_TRUE( bool(shape) );
+        EXPECT_TRUE( shape->getInverted(kTime) );
+        expectInvertedMultiply(roto, "after a load");
+    }
+
+    // an open shape with multiply, whose Inverted is set from Python: not inverted
+    NodePtr open = makeOverBg(PLUGINID_NATRON_ROTO, "OpenRoto");
+    ASSERT_TRUE( bool(open) );
+    BezierPtr ribbon = makeOpenShape(open->getRotoContext(), { {20., 50.}, {80., 50.} }, 3., false);
+    ASSERT_TRUE( bool(ribbon) );
+    ribbon->setScriptName("Open");
+    ribbon->setColor(kTime, 0.5, 0.5, 0.5);
+    ribbon->getOperatorKnob()->setValue( (int)eMergeMultiply, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+    std::string err, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                     appPTR->getTopLevelInstance()->getAppIDString() + ".getNode('OpenRoto').getRotoContext()"
+                     ".getItemByName('Open').getParam('inverted').set(True)\n", &err, &output) ) << err;
+    EXPECT_TRUE( ribbon->getInvertedKnob()->getValue() );
+    EXPECT_FALSE( ribbon->getInverted(kTime) );
+    {
+        const Alpha image( renderFrame( open, 0, RectI(-20, -20, 120, 120) ) );
+        EXPECT_NEAR(0.25, image.channelAt(50, 50, 0), 1e-5) << "on the open shape: multiplied";
+        EXPECT_NEAR(0.5, image.channelAt(50, 80, 0), 1e-5) << "off the open shape: the Bg";
+        EXPECT_NEAR(0.5, image.channelAt(10, 10, 0), 1e-5) << "off the open shape: the Bg";
+    }
+    project->resetProject();
+}
+
+// #2804: an inverted shape follows the format of the node when it changes: the Output Format without a Bg input, a Bg
+// input of another format, and the project format. The format is in no hash of the nodes of the tree, so the region of
+// definition and the mask of the inverted shape were those cached for the former format
+// (RotoPaint::onMetadataRefreshed()).
+TEST_F(RotoRenderTest, InvertedShapeFollowsTheFormatOfTheNode)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "InvertedFormat", 1.) );
+    NodePtr roto = _nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), { {20., 80.}, {80., 80.}, {80., 20.}, {20., 20.} }, 0.);
+    ASSERT_TRUE( bool(shape) );
+    shape->getInvertedKnob()->setValue(true);
+    ASSERT_TRUE( setClipType(roto, "none") );
+    const RectI window(-10, -10, 250, 250);
+    expectRect( RectD(0., 0., 100., 100.), regionOfDefinition(roto), "the project format" );
+    {
+        const Alpha alpha( renderFrame(roto, 0, window) );
+        EXPECT_EQ(1., alpha.at(90, 50)) << "the project format";
+        EXPECT_EQ(0., alpha.at(50, 50)) << "inside the shape";
+    }
+
+    // the Output Format, without a Bg
+    setOutputFormat(roto, 60, 60);
+    expectRect( RectD(0., 0., 60., 60.), regionOfDefinition(roto), "the Output Format" );
+    {
+        const Alpha alpha( renderFrame(roto, 0, window) );
+        EXPECT_EQ(0., alpha.at(70, 50)) << "past the Output Format";
+        EXPECT_EQ(1., alpha.at(10, 10)) << "the Output Format";
+    }
+
+    // a Bg of format 200x200, transparent
+    NodePtr bg = _nodes.create(PLUGINID_OFX_CONSTANT);
+    ASSERT_TRUE( bool(bg) );
+    std::dynamic_pointer_cast<KnobColor>( bg->getKnobByName("color") )->setValues(0., 0., 0., 0., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    std::dynamic_pointer_cast<KnobChoice>( bg->getKnobByName("extent") )->setValueFromID("size", 0);
+    std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("size") )->setValues(200., 200., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    std::dynamic_pointer_cast<KnobBool>( bg->getKnobByName("reformat") )->setValue(true);
+    ASSERT_EQ( RectI(0, 0, 200, 200), bg->getEffectInstance()->getOutputFormat() );
+    ASSERT_TRUE( roto->connectInput(bg, 0) );
+    expectRect( RectD(0., 0., 200., 200.), regionOfDefinition(roto), "the Bg's format" );
+    {
+        const Alpha alpha( renderFrame(roto, 0, window) );
+        EXPECT_EQ(1., alpha.at(150, 150)) << "the Bg's format";
+        EXPECT_EQ(0., alpha.at(50, 50)) << "inside the shape";
+    }
+    roto->disconnectInput(0);
+    expectRect( RectD(0., 0., 60., 60.), regionOfDefinition(roto), "the Output Format again" );
+    {
+        const Alpha alpha( renderFrame(roto, 0, window) );
+        EXPECT_EQ(0., alpha.at(150, 150)) << "past the Output Format";
+        EXPECT_EQ(0., alpha.at(70, 50)) << "past the Output Format";
+    }
+
+    // the project format
+    setOutputFormat(roto);
+    expectRect( RectD(0., 0., 100., 100.), regionOfDefinition(roto), "the project format again" );
+    {
+        ProjectFormatScope larger( Format(0, 0, 150, 150, "InvertedFormatLarger", 1.) );
+        expectRect( RectD(0., 0., 150., 150.), regionOfDefinition(roto), "the new project format" );
+        const Alpha alpha( renderFrame(roto, 0, window) );
+        EXPECT_EQ(1., alpha.at(120, 50)) << "the new project format";
+        EXPECT_EQ(0., alpha.at(170, 50)) << "past the new project format";
+    }
+}
+
+// #2804: Clip To Format clips to the format of the node, which is in no hash of the nodes of the tree. Without a Bg, a
+// change of the project format kept the region of definition and the image cached for the old format, unless the node
+// had an inverted shape: RotoPaint::onMetadataRefreshed() now gives the node a new age when its format changes.
+TEST_F(RotoRenderTest, ClipToFormatFollowsTheProjectFormat)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 100, 100, "ClipToFormatSmall", 1.) );
+    NodePtr roto = _nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE( bool(roto) );
+    ASSERT_TRUE( bool( makePolygon(roto->getRotoContext(), { {10., 60.}, {140., 60.}, {140., 40.}, {10., 40.} }, 0.) ) );
+    ASSERT_TRUE( setClipType(roto, "format") );
+    const RectI window(-10, -10, 250, 250);
+    expectRect( RectD(10., 40., 100., 60.), regionOfDefinition(roto), "clipped to the project format" );
+    {
+        const Alpha alpha( renderFrame(roto, 0, window) );
+        EXPECT_EQ(1., alpha.at(90, 50)) << "inside the project format";
+        EXPECT_EQ(0., alpha.at(120, 50)) << "past the project format";
+    }
+    {
+        ProjectFormatScope larger( Format(0, 0, 150, 150, "ClipToFormatLarger", 1.) );
+        expectRect( RectD(10., 40., 140., 60.), regionOfDefinition(roto), "the whole shape, in the new project format" );
+        const Alpha alpha( renderFrame(roto, 0, window) );
+        EXPECT_EQ(1., alpha.at(120, 50)) << "inside the new project format";
+    }
+    expectRect( RectD(10., 40., 100., 60.), regionOfDefinition(roto), "clipped to the project format again" );
+}
+
+namespace {
+// Sets expr on dimension of knob as the Python Param.setExpression() does: it fails on an invalid expression, then the
+// change is evaluated (AnimatedParam::setExpression()). An empty expr removes the expression.
+void
+setExpressionAsPython(const KnobIPtr& knob,
+                      const std::string& expr,
+                      bool hasRet = false,
+                      int dimension = 0)
+{
+    knob->setExpression(dimension, expr, hasRet, !expr.empty());
+    knob->evaluateValueChange(dimension, knob->getCurrentTime(), ViewIdx(0), eValueChangedReasonNatronInternalEdited);
+}
+} // anonymous namespace
+
+// #3156: a parameter of a shape has its own expression, evaluated in the context of its Roto node: thisNode is the
+// node, thisItem the shape, thisParam (and curve()) the shape's parameter, whose keyframes stay under the expression,
+// and a parameter of the node that the expression reads gives the shape a new value when it changes.
+TEST_F(RotoSelectionTest, ExpressionOnAShapeParameter)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    const KnobDoublePtr opacity = a->getOpacityKnob();
+    opacity->setValueAtTime(1., 0.3, ViewSpec::all(), 0);
+    opacity->setValueAtTime(10., 0.5, ViewSpec::all(), 0);
+
+    ASSERT_NO_THROW( setExpressionAsPython(opacity, "0.25") );
+    EXPECT_EQ( "0.25", opacity->getExpression(0) );
+    EXPECT_TRUE( opacity->isExpressionValid(0, NULL) );
+    EXPECT_DOUBLE_EQ( 0.25, a->getOpacity(1.) );
+    EXPECT_DOUBLE_EQ( 0.25, a->getOpacity(10.) );
+    EXPECT_EQ( 2, opacity->getKeyFramesCount(ViewIdx(0), 0) ) << "the keyframes under the expression";
+    EXPECT_EQ( "", b->getOpacityKnob()->getExpression(0) ) << "B";
+    EXPECT_DOUBLE_EQ( 1., b->getOpacity(kTime) ) << "B keeps its value";
+
+    ASSERT_NO_THROW( setExpressionAsPython(opacity, "0.1 if thisItem.getScriptName() == \"" + a->getScriptName() +
+                                           "\" and thisNode.getScriptName() == \"" + roto->getScriptName() + "\" else 0.9") );
+    EXPECT_DOUBLE_EQ( 0.1, a->getOpacity(kTime) ) << "thisItem and thisNode";
+
+    ASSERT_NO_THROW( setExpressionAsPython(opacity, "curve(frame) + 0.1") );
+    EXPECT_DOUBLE_EQ( 0.4, a->getOpacity(1.) ) << "the shape's own curve";
+    EXPECT_DOUBLE_EQ( 0.6, a->getOpacity(10.) ) << "the shape's own curve";
+
+    const KnobDoublePtr panelFallOff = panelKnob(roto, "featherFallOff");
+    ASSERT_TRUE(panelFallOff);
+    panelFallOff->setValue(2.);
+    ASSERT_NO_THROW( setExpressionAsPython(opacity, "thisNode.featherFallOff.get() / 4") );
+    EXPECT_DOUBLE_EQ( 0.5, a->getOpacity(kTime) ) << "a parameter of the node";
+    panelFallOff->setValue(1.);
+    EXPECT_DOUBLE_EQ( 0.25, a->getOpacity(kTime) ) << "after a change of the parameter of the node";
+}
+
+// #3156: a script that sets an expression on the parameter of a shape that is selected alone: the node's parameter,
+// which the shape follows, shows it, and the shape keeps it when it is deselected.
+TEST_F(RotoSelectionTest, ExpressionOnTheShapeSelectedAloneIsShownOnTheNode)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    context->select(b, RotoItem::eSelectionReasonOther);
+    ASSERT_NO_THROW( setExpressionAsPython(b->getOpacityKnob(), "0.75") );
+    EXPECT_DOUBLE_EQ( 0.75, b->getOpacity(kTime) );
+    EXPECT_EQ( "0.75", panelKnob(roto, "opacity")->getExpression(0) ) << "the node's Opacity";
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    EXPECT_EQ( "0.75", b->getOpacityKnob()->getExpression(0) ) << "deselected";
+    EXPECT_DOUBLE_EQ( 0.75, b->getOpacity(kTime) ) << "deselected";
+}
+
+// #3156: a shape renders with the value of its expression, at the frame of the render.
+TEST_F(RotoRenderTest, ShapeRendersItsExpression)
+{
+    const NodePtr roto = makeRoto();
+    ASSERT_TRUE(roto);
+    const BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE(shape);
+    roto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getOpacityKnob(), "frame / 10.") );
+    for (double time : { 1., 5. }) {
+        const Alpha alpha( renderFrame(roto, 0, RectI(), time) );
+        EXPECT_NEAR(time / 10., alpha.at(250, 250), 1e-5) << "frame " << time;
+        EXPECT_NEAR(0., alpha.at(50, 50), 1e-6) << "outside the shape, frame " << time;
+    }
+}
+
+// #3156: the compiled function of a shape's expression holds the shape (thisItem, its argument), which holds it: a
+// destroyed Roto node releases those functions, so that its shapes are freed as without an expression (see
+// DestroyedNodeFreesItsShapesAndInternalNodes).
+TEST_F(RotoRenderTest, DestroyedNodeFreesItsShapesWithExpressions)
+{
+    std::weak_ptr<RotoContext> context;
+    std::weak_ptr<Bezier> shape;
+    {
+        // not in _nodes, which would keep it until the end of the test
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        context = roto->getRotoContext();
+        BezierPtr polygon = makePolygon(roto->getRotoContext(), kSquare, 0.);
+        ASSERT_TRUE( bool(polygon) );
+        shape = polygon;
+        roto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+        ASSERT_NO_THROW( setExpressionAsPython(polygon->getOpacityKnob(), "0.5 if thisItem.getScriptName() else 0.") );
+        EXPECT_DOUBLE_EQ( 0.5, polygon->getOpacity(kTime) );
+        roto->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    }
+    EXPECT_TRUE( context.expired() ) << "the RotoContext is alive (" << context.use_count() << " references)";
+    EXPECT_TRUE( shape.expired() ) << "the shape is alive (" << shape.use_count() << " references)";
+}
+
+// #3156: an expression set on the node's parameter, from a script or from the panel (SetExpressionCommand), with two
+// shapes selected, goes to each shape's own parameter, as in the reference host: each keeps it when they are
+// deselected, and its own value and keyframes under it (curve()), B too, which kept its own value: unlike a value, an
+// expression doesn't link B to the node's parameter (see RotoContext::linkPanelItemsTo()). The node's parameter then
+// shows the expression of the shape that is selected, and none for a shape without one.
+TEST_F(RotoSelectionTest, ExpressionOnTheNodeGoesToTheSelectedShapes)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    a->getOpacityKnob()->setValueAtTime(1., 0.3, ViewSpec::all(), 0);
+    a->getOpacityKnob()->setValueAtTime(10., 0.5, ViewSpec::all(), 0);
+    b->getOpacityKnob()->setValue(0.7);
+    const BezierPtr c = makePolygon(context, kSquare, 0.);
+    ASSERT_TRUE(c);
+    context->clearSelection(RotoItem::eSelectionReasonOther); // a new shape is selected
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    ASSERT_TRUE(panelOpacity);
+    selectBoth();
+
+    setExpressionAsPython(panelOpacity, "curve(frame) / 2");
+    const auto expectExpression = [&](const char* when) {
+        for (const BezierPtr& shape : { a, b }) {
+            EXPECT_EQ( "curve(frame) / 2", shape->getOpacityKnob()->getExpression(0) ) << shape->getScriptName() << ", " << when;
+        }
+        EXPECT_DOUBLE_EQ( 0.15, a->getOpacity(1.) ) << when << ", A's own animation under the expression";
+        EXPECT_DOUBLE_EQ( 0.25, a->getOpacity(10.) ) << when << ", A's own animation under the expression";
+        EXPECT_EQ( 2, a->getOpacityKnob()->getKeyFramesCount(ViewIdx(0), 0) ) << when << ", A's keyframes";
+        EXPECT_DOUBLE_EQ( 0.35, b->getOpacity(1.) ) << when << ", B's own value under the expression";
+        EXPECT_DOUBLE_EQ( 0.35, b->getOpacity(10.) ) << when << ", B's own value under the expression";
+        EXPECT_EQ( 0, b->getOpacityKnob()->getKeyFramesCount(ViewIdx(0), 0) ) << when << ", B has no keyframes";
+    };
+    expectExpression("with the expression on the node's Opacity");
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    expectExpression("after the deselection");
+    EXPECT_EQ( "", c->getOpacityKnob()->getExpression(0) ) << "C was not selected";
+
+    context->select(b, RotoItem::eSelectionReasonOther);
+    EXPECT_EQ( "curve(frame) / 2", panelOpacity->getExpression(0) ) << "the panel shows B's expression";
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    context->select(c, RotoItem::eSelectionReasonOther);
+    EXPECT_EQ( "", panelOpacity->getExpression(0) ) << "the panel shows C, without an expression";
+    EXPECT_DOUBLE_EQ( 1., panelOpacity->getValue() ) << "the panel shows C's opacity";
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+
+    // the expression removed from the node's parameter, A and B selected: removed from both, which have their own
+    // values again
+    selectBoth();
+    EXPECT_EQ( "curve(frame) / 2", panelOpacity->getExpression(0) ) << "the panel shows A's expression";
+    setExpressionAsPython(panelOpacity, "");
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    for (const BezierPtr& shape : { a, b }) {
+        EXPECT_EQ( "", shape->getOpacityKnob()->getExpression(0) ) << shape->getScriptName() << ", removed";
+    }
+    EXPECT_DOUBLE_EQ( 0.3, a->getOpacity(1.) ) << "A's animation";
+    EXPECT_DOUBLE_EQ( 0.5, a->getOpacity(10.) ) << "A's animation";
+    EXPECT_DOUBLE_EQ( 0.7, b->getOpacity(1.) ) << "B's own value";
+}
+
+// #3156: the undo of an expression set on the node's parameter, with two shapes selected, gives each shape its own
+// expression back: B, which kept its own, its own, and A, which followed the node's parameter, none. As the panel's
+// Set expression... and Clear expression (SetExpressionCommand) and a Python undo group do: the node's former
+// expression, then the shapes' own states (RotoItemKnobStates).
+TEST_F(RotoSelectionTest, ExpressionUndoGivesTheShapesTheirOwnExpressions)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    a->getOpacityKnob()->setValue(0.3);
+    ASSERT_NO_THROW( setExpressionAsPython(b->getOpacityKnob(), "0.6") );
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    ASSERT_TRUE(panelOpacity);
+    selectBoth();
+    ASSERT_EQ( "", panelOpacity->getExpression(0) ) << "the panel shows A";
+
+    RotoItemKnobStates states;
+    states.record(panelOpacity);
+    setExpressionAsPython(panelOpacity, "0.25");
+    EXPECT_EQ( "0.25", a->getOpacityKnob()->getExpression(0) );
+    EXPECT_EQ( "0.25", b->getOpacityKnob()->getExpression(0) );
+    const auto undo = [&](const char* when) {
+        setExpressionAsPython(panelOpacity, ""); // the node's former expression, none
+        states.restore();
+        EXPECT_EQ( "", a->getOpacityKnob()->getExpression(0) ) << when;
+        EXPECT_DOUBLE_EQ( 0.3, a->getOpacity(kTime) ) << when;
+        EXPECT_EQ( "0.6", b->getOpacityKnob()->getExpression(0) ) << when;
+        EXPECT_DOUBLE_EQ( 0.6, b->getOpacity(kTime) ) << when;
+    };
+    undo("after the undo");
+    setExpressionAsPython(panelOpacity, "0.25");
+    EXPECT_EQ( "0.25", b->getOpacityKnob()->getExpression(0) ) << "after the redo";
+    undo("after the second undo");
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    EXPECT_EQ( "0.6", b->getOpacityKnob()->getExpression(0) ) << "deselected";
+}
+
+// #3156: the expressions of the shapes are saved in the .ntp and loaded, but not those of a project or a copy (the
+// clipboard) of Natron 2.5, which copied the node's expression into its selected shapes, where it was never evaluated
+// nor loaded: the shape keeps the value that 2.5 rendered.
+TEST_F(RotoRenderTest, ShapeExpressionsAreLoadedExceptFromANatron25Project)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    // not in _nodes: loading the project below destroys it
+    NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE( bool(roto) );
+    roto->setScriptName("Roto1");
+    BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(shape) );
+    shape->setScriptName("Bezier1");
+    roto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+    shape->getOpacityKnob()->setValue(0.7);
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getOpacityKnob(), "thisItem.getScriptName() == \"Bezier1\" and 0.25") );
+    shape.reset();
+    roto.reset();
+    ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("saved.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+
+    QFile file( dir + QString::fromUtf8("saved.ntp") );
+    ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+    QByteArray text = file.readAll();
+    file.close();
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("saved.ntp") ) );
+    shape = loadedShape(project);
+    ASSERT_TRUE( bool(shape) );
+    EXPECT_EQ( "thisItem.getScriptName() == \"Bezier1\" and 0.25", shape->getOpacityKnob()->getExpression(0) );
+    EXPECT_DOUBLE_EQ( 0.25, shape->getOpacity(kTime) );
+    EXPECT_NEAR( 0.25, Alpha( renderFrame( project->getNodeByName("Roto1") ) ).at(250, 250), 1e-5 );
+    shape.reset();
+
+    // a copy (the clipboard) of Natron 2.5: a project of Natron 2.6 whose nodes have the archive of Natron 2.5
+    // (expectNatron25ValueOfCopiesAndPyPlugs()), loaded without the expression, as 2.5 did; a copy of Natron 2.6 has
+    // the archive of saved.ntp, loaded with it above
+    {
+        QByteArray copy25 = text;
+        ASSERT_TRUE( NatronTest::markSavedByNatron25(&copy25) );
+        copy25.replace( QByteArray("<VersionMinor>5</VersionMinor>"), "<VersionMinor>" + QByteArray::number(NATRON_VERSION_MINOR) + "</VersionMinor>" );
+        ASSERT_TRUE( NatronTest::writeFile(dir + QString::fromUtf8("copy-2.5.ntp"), copy25) );
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("copy-2.5.ntp") ) );
+        ASSERT_FALSE( project->isLoadingProjectOlderThan26() ) << "a project of Natron 2.6";
+        shape = loadedShape(project);
+        ASSERT_TRUE( bool(shape) );
+        EXPECT_EQ( "", shape->getOpacityKnob()->getExpression(0) ) << "a copy of Natron 2.5";
+        EXPECT_DOUBLE_EQ( 0.7, shape->getOpacity(kTime) ) << "a copy of Natron 2.5";
+        shape.reset();
+    }
+
+    const QByteArray minor = QString::fromUtf8("<VersionMinor>%1</VersionMinor>").arg(NATRON_VERSION_MINOR).toUtf8();
+    ASSERT_TRUE( text.contains(minor) );
+    text.replace( minor, QByteArray("<VersionMinor>5</VersionMinor>") );
+    QFile saved25( dir + QString::fromUtf8("saved-2.5.ntp") );
+    ASSERT_TRUE( saved25.open(QIODevice::WriteOnly) );
+    ASSERT_EQ( text.size(), saved25.write(text) );
+    saved25.close();
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("saved-2.5.ntp") ) );
+    shape = loadedShape(project);
+    ASSERT_TRUE( bool(shape) );
+    EXPECT_EQ( "", shape->getOpacityKnob()->getExpression(0) ) << "a Natron 2.5 project";
+    EXPECT_DOUBLE_EQ( 0.7, shape->getOpacity(kTime) ) << "a Natron 2.5 project";
+    shape.reset();
+    project->resetProject();
+}
+
+namespace {
+
+// The parameter named name of item
+KnobIPtr
+itemKnob(const RotoDrawableItem& item,
+         const std::string& name)
+{
+    for (const KnobIPtr& k : item.getKnobs()) {
+        if (k->getName() == name) {
+            return k;
+        }
+    }
+
+    return KnobIPtr();
+}
+
+// Whether the expression of dimension 0 of knob has its compiled Python function (KnobHelper::validateExpressionInternal())
+bool
+hasExpressionFunction(const KnobIPtr& knob)
+{
+    const KnobHelper* helper = dynamic_cast<const KnobHelper*>( knob.get() );
+
+    return helper && helper->hasExpressionFunction(0);
+}
+} // anonymous namespace
+
+// #3156: the parameters that the render reads with the Roto locks held before (Translate, Activated, Life Time, Life
+// Time Frame, Feather) have expressions that call the Roto context (getItemByName()) and the shape (getLabel()), which
+// take those locks: the shape renders, without a deadlock (CP.22). The watchdog fails the test if it hangs.
+TEST_F(RotoRenderTest, ShapeExpressionsThatCallTheRotoContextRender)
+{
+    const NodePtr roto = makeRoto();
+    ASSERT_TRUE(roto);
+    const RotoContextPtr context = roto->getRotoContext();
+    const BezierPtr shape = makePolygon(context, kSquare, 0.);
+    ASSERT_TRUE(shape);
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    const std::string found = "thisNode.getRotoContext().getItemByName(\"" + shape->getScriptName() + "\") is not None";
+    const NatronTest::Watchdog watchdog("RotoRenderTest.ShapeExpressionsThatCallTheRotoContextRender");
+
+    // Translate: 200 to the right
+    const KnobIPtr translate = itemKnob(*shape, "translate");
+    ASSERT_TRUE(translate);
+    ASSERT_NO_THROW( setExpressionAsPython(translate, "200 if " + found + " and thisItem.getLabel() else 0") );
+    {
+        const Alpha alpha( renderFrame(roto) );
+        EXPECT_NEAR(0., alpha.at(150, 250), 1e-6) << "Translate";
+        EXPECT_NEAR(1., alpha.at(450, 250), 1e-6) << "Translate";
+    }
+    ASSERT_NO_THROW( setExpressionAsPython(translate, "") );
+
+    // Feather: 20, which the bounding box of the shape includes
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getFeatherKnob(), "20 if " + found + " and thisItem.getLabel() else 0") );
+    EXPECT_DOUBLE_EQ( 20., shape->getFeatherDistance(kTime) );
+    EXPECT_LE( shape->getBoundingBox(kTime).x2, 400. + 20. + 1. );
+    EXPECT_GE( shape->getBoundingBox(kTime).x2, 400. + 20. );
+    EXPECT_NEAR( 1., Alpha( renderFrame(roto) ).at(250, 250), 1e-6 ) << "Feather";
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getFeatherKnob(), "") );
+
+    // Life Time Custom, and Activated: off at frame 3
+    const KnobIPtr lifeTime = itemKnob(*shape, "lifeTime");
+    ASSERT_TRUE(lifeTime);
+    ASSERT_NO_THROW( setExpressionAsPython(lifeTime, "4 if " + found + " else 0") ); // Custom
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getActivatedKnob(), "frame != 3 and " + found) );
+    for (double time : { 1., 3. }) {
+        EXPECT_EQ( time != 3., shape->isActivated(time) ) << "Activated, frame " << time;
+        EXPECT_NEAR(time != 3. ? 1. : 0., Alpha( renderFrame(roto, 0, RectI(), time) ).at(250, 250), 1e-6) << "Activated, frame " << time;
+    }
+
+    // Life Time Single, at the Life Time Frame: the frame of the render
+    ASSERT_NO_THROW( setExpressionAsPython(lifeTime, "1 if " + found + " else 0") ); // Single
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getLifeTimeFrameKnob(), "frame if thisItem.getLabel() else -100") );
+    EXPECT_TRUE( shape->isActivated(3.) ) << "Life Time Frame";
+    EXPECT_NEAR( 1., Alpha( renderFrame(roto, 0, RectI(), 3.) ).at(250, 250), 1e-6 ) << "Life Time Frame";
+}
+
+// #3156: an animated Life Time Frame without an expression is read at frame 0, as Natron 2.5 read it (Natron 2.5.0
+// doesn't render a shape whose Life Time is Single and whose Life Time Frame is 1 at frame 1 and 20 at frame 20, at
+// frame 20): its projects render the same. With an expression, which only Natron 2.6 has, at the frame of the render.
+TEST_F(RotoRenderTest, AnimatedLifeTimeFrameIsReadAsInNatron25)
+{
+    const NodePtr roto = makeRoto();
+    ASSERT_TRUE(roto);
+    const BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE(shape);
+    roto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+    const KnobChoicePtr lifeTime = std::dynamic_pointer_cast<KnobChoice>( itemKnob(*shape, "lifeTime") );
+    ASSERT_TRUE(lifeTime);
+    lifeTime->setValue(1); // Single
+    const KnobIntPtr frame = shape->getLifeTimeFrameKnob();
+    frame->setValueAtTime(1., 1, ViewSpec::all(), 0);
+    frame->setValueAtTime(20., 20, ViewSpec::all(), 0);
+    EXPECT_TRUE( shape->isActivated(1.) );
+    EXPECT_FALSE( shape->isActivated(20.) ) << "as in Natron 2.5: the Life Time Frame at frame 0, 1";
+    EXPECT_NEAR( 0., Alpha( renderFrame(roto, 0, RectI(), 20.) ).at(250, 250), 1e-6 );
+    ASSERT_NO_THROW( setExpressionAsPython(frame, "frame") );
+    EXPECT_TRUE( shape->isActivated(20.) ) << "an expression: at the frame of the render";
+    EXPECT_NEAR( 1., Alpha( renderFrame(roto, 0, RectI(), 20.) ).at(250, 250), 1e-6 );
+}
+
+// #3156: the Color of a shape that blends (its colour goes through an internal Constant node) with an expression that
+// reads the shape (thisItem) renders with the expression's value at each frame: the Constant node follows the shape's
+// Color. A copy of the expression on the Constant node, whose thisItem doesn't exist, was invalid there, and the
+// Constant node had the shape's own value.
+TEST_F(RotoRenderTest, ColorExpressionOfABlendingShapeRenders)
+{
+    const double background[4] = { 0.1, 0.2, 0.3, 1. };
+    NodePtr roto = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTO, background);
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(shape) );
+    roto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+    shape->getOperatorKnob()->setValue( (int)eMergeMultiply, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getColorKnob(), "0.25 * frame if thisItem.getScriptName() else 1") );
+    // the Constant node's colour follows the shape's, with no copy of its expression, which would be compiled with the
+    // Constant node, fail on thisItem (a NameError printed), and stay in the list of invalid expressions
+    const NodePtr constant = shape->getColorNode();
+    ASSERT_TRUE(constant);
+    const KnobIPtr constantColor = constant->getKnobByName("color");
+    ASSERT_TRUE(constantColor);
+    EXPECT_EQ( KnobIPtr( shape->getColorKnob() ), constantColor->getMaster(0).second ) << "it follows the shape's Color";
+    for (int i = 0; i < constantColor->getDimension(); ++i) {
+        EXPECT_EQ( "", constantColor->getExpression(i) ) << "dimension " << i;
+    }
+    EXPECT_FALSE( roto->getApp()->isInvalidExpressionKnob( constantColor.get() ) );
+    const RectI window(0, 0, 500, 500);
+    for (double time : { 1., 2. }) {
+        const Alpha image( renderFrame(roto, 0, window, time) );
+        EXPECT_NEAR(background[0] * 0.25 * time, image.channelAt(250, 250, 0), 1e-5) << "red, frame " << time;
+        EXPECT_NEAR(background[1], image.channelAt(250, 250, 1), 1e-5) << "green, frame " << time;
+    }
+    EXPECT_FALSE( roto->getApp()->isInvalidExpressionKnob( constantColor.get() ) ) << "after the renders";
+    // without the expression, the shape's own value again
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getColorKnob(), "") );
+    shape->getColorKnob()->setValue(0.5, ViewSpec::all(), 0);
+    EXPECT_NEAR( background[0] * 0.5, Alpha( renderFrame(roto, 0, window, 2.) ).channelAt(250, 250, 0), 1e-5 );
+}
+
+// #3156: the bounding box of a closed shape reads the parameters that it uses (the feather), not the brush size,
+// which only an open shape uses: an expression on it is not evaluated for nothing. The expression counts its
+// evaluations in the builtins module (the output of a script is not captured outside of the GUI: the scripts check).
+TEST_F(RotoRenderTest, BoundingBoxOfAClosedShapeDoesntEvaluateItsBrushSize)
+{
+    const NodePtr roto = makeRoto();
+    ASSERT_TRUE(roto);
+    const BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE(shape);
+    ASSERT_FALSE( shape->isOpenBezier() );
+    const std::string builtins = "__import__('builtins').__dict__";
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getBrushSizeKnob(), builtins + ".__setitem__('natronTestBrushSizeReads', " + builtins +
+                                           ".get('natronTestBrushSizeReads', 0) + 1) or 10") );
+    std::string err, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import builtins\nbuiltins.natronTestBrushSizeReads = 0\n", &err, &output) ) << err;
+    (void)shape->getBoundingBox(kTime);
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import builtins\nassert builtins.natronTestBrushSizeReads == 0, builtins.natronTestBrushSizeReads\n", &err, &output) )
+            << "the bounding box of a closed shape evaluated its brush size: " << err;
+    EXPECT_DOUBLE_EQ( 10., shape->getBrushSizeKnob()->getValueAtTime(kTime) );
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import builtins\nassert builtins.natronTestBrushSizeReads >= 1\n", &err, &output) )
+            << "the counter of the expression: " << err;
+}
+
+// #3156: a shape whose expression reads a node that is then deleted gives its own value: the deletion makes the
+// expression invalid, as on a parameter of a node (Node::deactivate() used to skip the parameters of the shapes, which
+// have no holder), and its result computed before is not given any more; the undo of the deletion (Node::activate())
+// makes it valid again.
+TEST_F(RotoRenderTest, ShapeExpressionReadingADeletedNodeGivesTheShapesValue)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    const NodePtr roto = makeRoto();
+    ASSERT_TRUE(roto);
+    const BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE(shape);
+    roto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+    NodePtr other = NatronTest::createNode(PLUGINID_OFX_MERGE);
+    ASSERT_TRUE(other);
+    other->setScriptName("DeletedReadByTheShape");
+    std::dynamic_pointer_cast<KnobDouble>( other->getKnobByName("mix") )->setValue(0.4);
+    shape->getOpacityKnob()->setValue(0.6);
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getOpacityKnob(), "DeletedReadByTheShape.mix.get() / 2") );
+    EXPECT_DOUBLE_EQ( 0.2, shape->getOpacity(kTime) );
+    // the deletion of the node in the node graph, and its undo (RemoveMultipleNodesCommand)
+    other->deactivate(NodesList(), false /*disconnectAll*/, true /*reconnect*/, true /*hideGui*/, false /*triggerRender*/);
+    EXPECT_FALSE( shape->getOpacityKnob()->isExpressionValid(0, NULL) ) << "the node read was deleted";
+    EXPECT_DOUBLE_EQ( 0.6, shape->getOpacity(kTime) ) << "the node read was deleted";
+    other->activate(NodesList(), false /*restoreAll*/, false /*triggerRender*/);
+    EXPECT_TRUE( shape->getOpacityKnob()->isExpressionValid(0, NULL) ) << "the deletion undone";
+    EXPECT_DOUBLE_EQ( 0.2, shape->getOpacity(kTime) ) << "the deletion undone";
+
+    other->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    other.reset();
+    EXPECT_FALSE( shape->getOpacityKnob()->isExpressionValid(0, NULL) ) << "the node read was destroyed";
+    EXPECT_DOUBLE_EQ( 0.6, shape->getOpacity(kTime) ) << "the node read was destroyed";
+}
+
+// #3156: selecting shapes links their parameters to the node's own, which the node walks: the render set-up doesn't
+// walk the parameters of every shape for that (KnobHolder::getAllExpressionDependenciesRecursive()), as it would for
+// each of the thousands of strokes of a RotoPaint node; it walks them once one has an expression that reads a
+// parameter.
+TEST_F(RotoSelectionTest, SelectedShapesAreNotWalkedByTheRenderSetUp)
+{
+    ASSERT_TRUE( makeShapes() );
+    const auto holdersWalkedByARender = [this]() {
+        const unsigned long long before = KnobHolder::getExpressionDependenciesHoldersWalkedCount();
+        (void)renderFrame(roto);
+
+        return KnobHolder::getExpressionDependenciesHoldersWalkedCount() - before;
+    };
+    EXPECT_EQ( 0ULL, holdersWalkedByARender() ) << "two shapes selected";
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    EXPECT_EQ( 0ULL, holdersWalkedByARender() ) << "deselected";
+
+    ASSERT_NO_THROW( setExpressionAsPython(a->getOpacityKnob(), "thisNode.hostMix.get() / 2") );
+    EXPECT_DOUBLE_EQ( 0.5, a->getOpacity(kTime) );
+    EXPECT_LE( 1ULL, holdersWalkedByARender() ) << "a shape's expression reads a parameter";
+}
+
+// #3156: a stroke's Brush Size, read with the stroke locked before, has an expression that calls the stroke and the
+// Roto context: the stroke renders, without a deadlock.
+TEST_F(RotoRenderTest, StrokeExpressionThatCallsTheRotoContextRenders)
+{
+    const double background[4] = { 0.1, 0.2, 0.3, 1. };
+    const NodePtr rotoPaint = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTOPAINT, background);
+    ASSERT_TRUE( rotoPaint && rotoPaint->getRotoContext() );
+    const RotoContextPtr context = rotoPaint->getRotoContext();
+    const RotoStrokeItemPtr stroke = context->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+    ASSERT_TRUE(stroke);
+    for (int i = 0; i <= 20; ++i) {
+        Point p;
+        p.x = 100. + 15. * i;
+        p.y = 250.;
+        ASSERT_TRUE( stroke->appendPoint( i == 0, RotoPoint(p, 1., 0.01 * i) ) );
+    }
+    stroke->setStrokeFinished();
+    stroke->getLifeTimeFrameKnob()->setValue( (int)kTime );
+    stroke->getBrushHardnessKnob()->setValue(1.);
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    const NatronTest::Watchdog watchdog("RotoRenderTest.StrokeExpressionThatCallsTheRotoContextRenders");
+    ASSERT_NO_THROW( setExpressionAsPython(stroke->getBrushSizeKnob(), "40 if thisNode.getRotoContext().getItemByName(\"" +
+                                           stroke->getScriptName() + "\") is not None and thisItem.getLabel() else 1") );
+    const RectD bbox = stroke->getBoundingBox(kTime);
+    EXPECT_LE(bbox.y2, 250. + 20. + 2.) << "half the brush size of the expression";
+    EXPECT_GE(bbox.y2, 250. + 20.) << "half the brush size of the expression";
+    const ImagePtr rendered = renderFrame( rotoPaint, 0, RectI(0, 0, 500, 500) );
+    ASSERT_TRUE( bool(rendered) ) << "the render";
+    const Alpha image(rendered);
+    EXPECT_GT(image.channelAt(250, 262, 0), 0.9) << "inside the brush size of the expression";
+    EXPECT_NEAR(background[0], image.channelAt(250, 300, 0), 1e-6) << "outside the stroke";
+}
+
+// #3156: an expression of a shape that reads another node, which the render's frame tree doesn't otherwise reach, gets
+// its value at the frame of the render, not at the timeline's (the shape's parameters are in the dependencies that
+// get render arguments, KnobHolder::getAllExpressionDependenciesRecursive()). A parameter of a shape read without a
+// time (Param.get(), getValue()) is read at the timeline's frame.
+TEST_F(RotoRenderTest, ShapeExpressionReadsAnotherNodeAtTheFrameOfTheRender)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    const NodePtr roto = makeRoto();
+    const NodePtr other = _nodes.create(PLUGINID_OFX_MERGE);
+    ASSERT_TRUE(roto && other);
+    const KnobDoublePtr mix = std::dynamic_pointer_cast<KnobDouble>( other->getKnobByName("mix") );
+    ASSERT_TRUE(mix);
+    mix->setValueAtTime(1., 0.2, ViewSpec::all(), 0);
+    mix->setValueAtTime(5., 0.8, ViewSpec::all(), 0);
+    const BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE(shape);
+    roto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+    const TimeLinePtr timeline = roto->getApp()->getTimeLine();
+    const SequenceTime savedTime = timeline->currentFrame();
+    timeline->seekFrame(1, false, NULL, eTimelineChangeReasonOtherSeek);
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getOpacityKnob(), other->getScriptName() + ".mix.get()") );
+    EXPECT_NEAR( 0.8, Alpha( renderFrame(roto, 0, RectI(), 5.) ).at(250, 250), 1e-5 ) << "frame 5, the timeline at 1";
+    EXPECT_NEAR( 0.2, Alpha( renderFrame(roto, 0, RectI(), 1.) ).at(250, 250), 1e-5 ) << "frame 1";
+
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getOpacityKnob(), "frame / 10.") );
+    timeline->seekFrame(5, false, NULL, eTimelineChangeReasonOtherSeek);
+    EXPECT_DOUBLE_EQ( 0.5, shape->getOpacityKnob()->getValue() ) << "getValue(), the timeline at 5";
+    timeline->seekFrame(savedTime, false, NULL, eTimelineChangeReasonOtherSeek);
+}
+
+// #3156: a shape's expression that reads a shape of another Roto node, which reads a third node, renders at the frame
+// of the render: the other Roto node and the node that its shape reads get the render's arguments (the dependencies
+// of a parameter of a shape, which has no holder, are its Roto node's, KnobHelper::getExpressionHolder()).
+TEST_F(RotoRenderTest, ShapeExpressionReadsAShapeOfAnotherRotoNodeAtTheFrameOfTheRender)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    const NodePtr roto = makeRoto();
+    const NodePtr otherRoto = makeRoto();
+    const NodePtr other = _nodes.create(PLUGINID_OFX_MERGE);
+    ASSERT_TRUE(roto && otherRoto && other);
+    const KnobDoublePtr mix = std::dynamic_pointer_cast<KnobDouble>( other->getKnobByName("mix") );
+    ASSERT_TRUE(mix);
+    mix->setValueAtTime(1., 0.2, ViewSpec::all(), 0);
+    mix->setValueAtTime(5., 0.8, ViewSpec::all(), 0);
+    const BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    const BezierPtr otherShape = makePolygon(otherRoto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE(shape && otherShape);
+    roto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+    otherRoto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+    const TimeLinePtr timeline = roto->getApp()->getTimeLine();
+    const SequenceTime savedTime = timeline->currentFrame();
+    timeline->seekFrame(1, false, NULL, eTimelineChangeReasonOtherSeek);
+    ASSERT_NO_THROW( setExpressionAsPython(otherShape->getOpacityKnob(), other->getScriptName() + ".mix.get()") );
+    ASSERT_NO_THROW( setExpressionAsPython(shape->getOpacityKnob(), otherRoto->getScriptName() + ".getRotoContext().getItemByName(\"" +
+                                           otherShape->getScriptName() + "\").getOpacityParam().getValueAtTime(frame)") );
+    EXPECT_NEAR( 0.8, Alpha( renderFrame(roto, 0, RectI(), 5.) ).at(250, 250), 1e-5 ) << "frame 5, the timeline at 1";
+    EXPECT_NEAR( 0.2, Alpha( renderFrame(roto, 0, RectI(), 1.) ).at(250, 250), 1e-5 ) << "frame 1";
+    timeline->seekFrame(savedTime, false, NULL, eTimelineChangeReasonOtherSeek);
+}
+
+// #3156: a script's Param.setExpression() on a parameter of a shape returns True and sets it (the script checks the
+// return value: its output is not captured outside of the GUI).
+TEST_F(RotoSelectionTest, PythonSetExpressionOnAShapeParameter)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    const std::string item = roto->getApp()->getAppIDString() + "." + roto->getFullyQualifiedName() + ".getRotoContext().getItemByName(\"" +
+                             a->getScriptName() + "\")";
+    std::string err, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                     "assert " + item + ".getParam(\"opacity\").setExpression(\"thisItem.getScriptName() and 0.35\", False, 0) is True\n",
+                     &err, &output) ) << err;
+    EXPECT_EQ( "thisItem.getScriptName() and 0.35", a->getOpacityKnob()->getExpression(0) );
+    EXPECT_DOUBLE_EQ( 0.35, a->getOpacity(kTime) );
+}
+
+// #3156: the expressions of a shape are compiled with its name and the name of its node: after a rename of the shape
+// (compiled again with its new name), of the Roto node, or of a node that the expression reads, the shape still
+// evaluates its expression.
+TEST_F(RotoSelectionTest, ShapeExpressionsAfterRenames)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    ASSERT_TRUE( makeShapes(false) );
+    const NodePtr other = _nodes.create(PLUGINID_OFX_MERGE);
+    ASSERT_TRUE(other);
+    other->setScriptName("ReadByTheShape");
+    std::dynamic_pointer_cast<KnobDouble>( other->getKnobByName("mix") )->setValue(0.4);
+    ASSERT_NO_THROW( setExpressionAsPython(a->getOpacityKnob(), "ReadByTheShape.mix.get() / 2 if thisItem.getScriptName() == \"Renamed\" else 0.9") );
+    EXPECT_DOUBLE_EQ( 0.9, a->getOpacity(kTime) );
+    EXPECT_TRUE( hasExpressionFunction( a->getOpacityKnob() ) );
+
+    a->setScriptName("Renamed");
+    EXPECT_DOUBLE_EQ( 0.2, a->getOpacity(kTime) ) << "the shape renamed";
+    EXPECT_TRUE( hasExpressionFunction( a->getOpacityKnob() ) );
+
+    roto->setScriptName("RotoRenamed");
+    std::dynamic_pointer_cast<KnobDouble>( other->getKnobByName("mix") )->setValue(0.6);
+    EXPECT_DOUBLE_EQ( 0.3, a->getOpacity(kTime) ) << "the Roto node renamed";
+    EXPECT_TRUE( hasExpressionFunction( a->getOpacityKnob() ) );
+
+    other->setScriptName("ReadRenamed");
+    EXPECT_EQ( "ReadRenamed.mix.get() / 2 if thisItem.getScriptName() == \"Renamed\" else 0.9", a->getOpacityKnob()->getExpression(0) );
+    std::dynamic_pointer_cast<KnobDouble>( other->getKnobByName("mix") )->setValue(0.8);
+    EXPECT_DOUBLE_EQ( 0.4, a->getOpacity(kTime) ) << "the node read renamed";
+}
+
+// #3156: a copy of a shape (the shape panel's duplicate and paste: RotoContext::makeItemCopy(), then addItem())
+// evaluates its expression with itself (thisItem), and the original with itself; removing the copy removes its
+// functions, and its undo (addItem() again) compiles them again.
+TEST_F(RotoSelectionTest, CopyOfAShapeEvaluatesItsExpressionWithItself)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    const std::string expr = "0.1 if thisItem.getScriptName() == \"" + a->getScriptName() + "\" else 0.9";
+    ASSERT_NO_THROW( setExpressionAsPython(a->getOpacityKnob(), expr) );
+    const RotoLayerPtr layer = a->getParentLayer();
+    ASSERT_TRUE(layer);
+    const std::string copyName = context->getItemCopyName(a);
+    const BezierPtr copy = std::dynamic_pointer_cast<Bezier>( RotoContext::makeItemCopy(a, copyName, layer) );
+    ASSERT_TRUE(copy);
+    context->addItem(layer, 0, copy, RotoItem::eSelectionReasonOther);
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    EXPECT_EQ( expr, copy->getOpacityKnob()->getExpression(0) );
+    EXPECT_DOUBLE_EQ( 0.9, copy->getOpacity(kTime) ) << "the copy";
+    EXPECT_DOUBLE_EQ( 0.1, a->getOpacity(kTime) ) << "the original";
+    EXPECT_TRUE( hasExpressionFunction( copy->getOpacityKnob() ) );
+
+    context->removeItem(copy, RotoItem::eSelectionReasonOther);
+    EXPECT_FALSE( hasExpressionFunction( copy->getOpacityKnob() ) ) << "removed";
+    EXPECT_DOUBLE_EQ( 0.1, a->getOpacity(kTime) ) << "the original";
+    context->addItem(layer, 0, copy, RotoItem::eSelectionReasonOther);
+    EXPECT_TRUE( hasExpressionFunction( copy->getOpacityKnob() ) ) << "back";
+    EXPECT_DOUBLE_EQ( 0.9, copy->getOpacity(kTime) ) << "the copy back";
+}
+
+// #3156: a shape moved to another layer (removeItem(), then addItem(), as the Roto panel and Python's Layer.addItem()
+// do) keeps its expression, compiled again, and evaluates it with itself; a copy of the Roto node (a paste or a
+// duplicate: a node made from its serialization) evaluates the expression of its shape with its own shape (thisItem),
+// and the original with the original's; an expression that names the Roto node names the copy in the copy.
+TEST_F(RotoSelectionTest, MovedShapeAndCopiedNodeEvaluateTheirExpressionsWithTheirShapes)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    const std::string expr = "thisItem.getFeatherDistanceParam().get() / 100";
+    a->getFeatherKnob()->setValueAtTime(kTime, 10., ViewSpec::all(), 0); // its keyframe (makePolygon())
+    ASSERT_NO_THROW( setExpressionAsPython(a->getOpacityKnob(), expr) );
+    EXPECT_DOUBLE_EQ( 0.1, a->getOpacity(kTime) );
+    const std::string bExpr = roto->getScriptName() + ".hostMix.get() / 2"; // renamed in the copy
+    ASSERT_NO_THROW( setExpressionAsPython(b->getOpacityKnob(), bExpr) );
+    EXPECT_DOUBLE_EQ( 0.5, b->getOpacity(kTime) );
+
+    const RotoLayerPtr layer = context->addLayer();
+    ASSERT_TRUE(layer);
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    context->removeItem(a, RotoItem::eSelectionReasonOther);
+    context->addItem(layer, 0, a, RotoItem::eSelectionReasonOther);
+    ASSERT_EQ( layer, a->getParentLayer() );
+    EXPECT_EQ( expr, a->getOpacityKnob()->getExpression(0) );
+    EXPECT_TRUE( hasExpressionFunction( a->getOpacityKnob() ) ) << "compiled again in its new layer";
+    a->getFeatherKnob()->setValueAtTime(kTime, 20., ViewSpec::all(), 0); // its keyframe (makePolygon())
+    EXPECT_DOUBLE_EQ( 0.2, a->getOpacity(kTime) ) << "moved";
+
+    const NodeSerializationPtr copy = std::make_shared<NodeSerialization>(roto);
+    CreateNodeArgs args( copy->getPluginID(), roto->getApp()->getProject() );
+    args.setProperty<NodeSerializationPtr>(kCreateNodeArgsPropNodeSerialization, copy);
+    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+    const NodePtr copied = roto->getApp()->createNode(args);
+    ASSERT_TRUE( copied && copied->getRotoContext() );
+    ASSERT_NE( roto->getScriptName(), copied->getScriptName() );
+    {
+        // then its links and expressions, as a paste or a duplicate restores them, with the names of the nodes that
+        // the copy renamed (NodeGraph::copyNodesAndCreateInGroup())
+        std::map<std::string, std::string> renames;
+        renames[roto->getScriptName()] = copied->getScriptName();
+        NodesList allNodes;
+        roto->getApp()->getProject()->getActiveNodesExpandGroups(&allNodes);
+        copied->storeKnobsLinks(*copy, renames);
+        copied->restoreKnobsLinks(allNodes, renames, false);
+    }
+    const BezierPtr copiedA = std::dynamic_pointer_cast<Bezier>( copied->getRotoContext()->getItemByName( a->getScriptName() ) );
+    ASSERT_TRUE(copiedA);
+    EXPECT_EQ( expr, copiedA->getOpacityKnob()->getExpression(0) );
+    copiedA->getFeatherKnob()->setValueAtTime(kTime, 30., ViewSpec::all(), 0);
+    EXPECT_DOUBLE_EQ( 0.3, copiedA->getOpacity(kTime) ) << "the copy's shape";
+    EXPECT_DOUBLE_EQ( 0.2, a->getOpacity(kTime) ) << "the original's";
+    const BezierPtr copiedB = std::dynamic_pointer_cast<Bezier>( copied->getRotoContext()->getItemByName( b->getScriptName() ) );
+    ASSERT_TRUE(copiedB);
+    EXPECT_EQ( copied->getScriptName() + ".hostMix.get() / 2", copiedB->getOpacityKnob()->getExpression(0) ) << "renamed";
+    std::dynamic_pointer_cast<KnobDouble>( copied->getKnobByName("hostMix") )->setValue(0.6);
+    EXPECT_DOUBLE_EQ( 0.3, copiedB->getOpacity(kTime) ) << "the copy's shape reads the copy";
+    EXPECT_DOUBLE_EQ( 0.5, b->getOpacity(kTime) ) << "the original's reads the original";
+    copied->destroyNode(true, false);
+    EXPECT_DOUBLE_EQ( 0.2, a->getOpacity(kTime) ) << "the original, once the copy is destroyed";
+}
+
+// #3156: a selected shape whose expression fails gives its own value, to itself and to the node's parameter that
+// shows its expression (which used to read the shape, which read the node's parameter, its master, again, until the
+// stack overflowed): an expression that raises at every frame, kept as invalid as a loaded project keeps it, and an
+// expression that reads a node that was deleted since.
+TEST_F(RotoSelectionTest, ASelectedShapeWhoseExpressionFailsGivesItsOwnValue)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    ASSERT_TRUE( makeShapes(false) );
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    ASSERT_TRUE(panelOpacity);
+    a->getOpacityKnob()->setValue(0.3);
+    a->getOpacityKnob()->setExpression(0, "1 / (frame - frame)", false, false /*failIfInvalid*/);
+    context->select(a, RotoItem::eSelectionReasonOther);
+    EXPECT_DOUBLE_EQ( 0.3, a->getOpacity(kTime) ) << "an expression that raises";
+    EXPECT_DOUBLE_EQ( 0.3, panelOpacity->getValueAtTime(kTime) ) << "an expression that raises, on the node";
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+
+    NodePtr other = NatronTest::createNode(PLUGINID_OFX_MERGE);
+    ASSERT_TRUE(other);
+    other->setScriptName("DeletedReadByTheShape");
+    std::dynamic_pointer_cast<KnobDouble>( other->getKnobByName("mix") )->setValue(0.4);
+    b->getOpacityKnob()->setValue(0.6);
+    ASSERT_NO_THROW( setExpressionAsPython(b->getOpacityKnob(), "DeletedReadByTheShape.mix.get() / 2") );
+    EXPECT_DOUBLE_EQ( 0.2, b->getOpacity(kTime) );
+    other->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    other.reset();
+    context->select(b, RotoItem::eSelectionReasonOther);
+    EXPECT_DOUBLE_EQ( 0.6, b->getOpacity(kTime) ) << "an expression that reads a deleted node";
+    EXPECT_DOUBLE_EQ( 0.6, panelOpacity->getValueAtTime(kTime) ) << "an expression that reads a deleted node, on the node";
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+}
+
+// #3156: a link to a parameter of a shape, from a node's parameter (Param.slaveTo() in Python) or from another shape's,
+// is saved as no link, with its value, in a project and in a Python project (Project::exportToPython()): the shape is
+// no node (its parameters have no holder). Saving one aborted (a null holder, in ValueSerialization::setMasterFrom()).
+TEST_F(RotoSelectionTest, LinksToAShapeParameterAreSavedAsValues)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    ASSERT_TRUE( makeShapes(false) );
+    NodePtr other = _nodes.create(PLUGINID_OFX_MERGE);
+    ASSERT_TRUE(other);
+    const KnobDoublePtr mix = std::dynamic_pointer_cast<KnobDouble>( other->getKnobByName("mix") );
+    ASSERT_TRUE(mix);
+    a->getOpacityKnob()->setValue(0.3);
+    ASSERT_TRUE( mix->slaveTo(0, a->getOpacityKnob(), 0) ) << "a node's parameter";
+    ASSERT_TRUE( b->getOpacityKnob()->slaveTo(0, a->getOpacityKnob(), 0) ) << "another shape's";
+    EXPECT_DOUBLE_EQ( 0.3, mix->getValue() );
+    EXPECT_DOUBLE_EQ( 0.3, b->getOpacity(kTime) );
+
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("shape-links.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    QFile file( dir + QString::fromUtf8("shape-links.ntp") );
+    ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+    const QString text = QString::fromUtf8( file.readAll() );
+    EXPECT_FALSE( text.contains( QString::fromUtf8("<MasterKnobName>opacity</MasterKnobName>") ) ) << "saved as no link";
+
+    QString py;
+    ASSERT_NO_THROW( py = project->exportToPython() );
+    EXPECT_FALSE( py.contains( QString::fromUtf8("slaveTo(") ) ) << py.toStdString();
+    EXPECT_TRUE( py.contains( QString::fromUtf8("getParam(\"mix\")") ) ) << "the value of mix: " << py.toStdString();
+    EXPECT_DOUBLE_EQ( 0.3, mix->getValue() ) << "still linked in the session";
+    EXPECT_DOUBLE_EQ( 0.3, b->getOpacity(kTime) );
+    mix->unSlave(0, false);
+}
+
+// #3156: a parameter of another node linked to a parameter of the Roto node (Param.slaveTo()) follows its value, and
+// doesn't take the expression that it shows, the selected shape's: it would evaluate it with itself, where thisItem
+// doesn't exist (an invalid expression, instead of the value it follows). The unlink doesn't copy it either.
+TEST_F(RotoSelectionTest, LinkToTheNodesParameterTakesNoShownExpression)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    ASSERT_TRUE( makeShapes(false) );
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    ASSERT_TRUE(panelOpacity);
+    NodePtr other = _nodes.create(PLUGINID_OFX_MERGE);
+    ASSERT_TRUE(other);
+    const KnobDoublePtr mix = std::dynamic_pointer_cast<KnobDouble>( other->getKnobByName("mix") );
+    ASSERT_TRUE(mix);
+    const std::string expr = "0.25 if thisItem.getScriptName() else 0.75";
+    a->getOpacityKnob()->setExpression(0, expr, false, true);
+    context->select(a, RotoItem::eSelectionReasonOther);
+    ASSERT_EQ( expr, panelOpacity->getExpression(0) ) << "shown by the node";
+
+    ASSERT_TRUE( mix->slaveTo(0, panelOpacity, 0) );
+    EXPECT_EQ( "", mix->getExpression(0) ) << "linked";
+    EXPECT_FALSE( other->getApp()->isInvalidExpressionKnob( mix.get() ) ) << "linked";
+    EXPECT_DOUBLE_EQ( 0.25, mix->getValueAtTime(kTime) ) << "the value shown, the selected shape's";
+    mix->unSlave(0, true /*copyState*/);
+    EXPECT_EQ( "", mix->getExpression(0) ) << "unlinked";
+    EXPECT_FALSE( other->getApp()->isInvalidExpressionKnob( mix.get() ) ) << "unlinked";
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+}
+
+// #3156: the rule for the scripts written for Natron 2.5 (a value that a script sets on the node's parameter, with no
+// shape selected, goes to the last shape that it made, as 2.5 selected it) lasts only as long as the script: it ends
+// when the script returns to the event loop, and on an edit in the properties panel, so that no later edit reaches a
+// shape that the panel doesn't show as selected.
+TEST_F(RotoSelectionTest, Natron25ScriptRuleEndsWithTheScript)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    ASSERT_TRUE(panelOpacity);
+
+    // during the script (Roto.createBezier() calls onShapeMadeByScript()): the shape takes the value
+    context->onShapeMadeByScript(a);
+    panelOpacity->setValue(0.4, ViewSpec::all(), 0, eValueChangedReasonPluginEdited, NULL);
+    EXPECT_DOUBLE_EQ( 0.4, a->getOpacity(kTime) ) << "during the script";
+
+    // the script returned
+    QCoreApplication::processEvents();
+    panelOpacity->setValue(0.6, ViewSpec::all(), 0, eValueChangedReasonPluginEdited, NULL);
+    EXPECT_DOUBLE_EQ( 0.4, a->getOpacity(kTime) ) << "after the script";
+
+    // an edit in the panel, then a script's edit
+    context->onShapeMadeByScript(b);
+    panelOpacity->setValue(0.7, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+    EXPECT_DOUBLE_EQ( 1., b->getOpacity(kTime) ) << "a panel edit";
+    panelOpacity->setValue(0.8, ViewSpec::all(), 0, eValueChangedReasonPluginEdited, NULL);
+    EXPECT_DOUBLE_EQ( 1., b->getOpacity(kTime) ) << "after a panel edit";
+    QCoreApplication::processEvents();
+}
+
+// #3156: the rule for the scripts written for Natron 2.5 ends when the outermost script returns, not in an event loop
+// that the script runs meanwhile (app.waitForRenders() here; app.loadProject(), a progress bar), where Natron 2.5 kept
+// the new shape selected.
+TEST_F(RotoSelectionTest, Natron25ScriptRuleLastsThroughANestedEventLoop)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    const std::string app = roto->getApp()->getAppIDString();
+    const std::string node = app + "." + roto->getFullyQualifiedName();
+    std::string err, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                     "natronTestShape = " + node + ".getRotoContext().createRectangle(0, 0, 100, 0)\n"
+                     "natronTestShape.setScriptName('NestedLoopShape')\n"
+                     + app + ".waitForRenders()\n"
+                     + node + ".getParam('opacity').set(0.4)\n"
+                     "del natronTestShape\n", &err, &output) ) << err;
+    const RotoItemPtr item = context->getItemByName("NestedLoopShape");
+    const Bezier* shape = dynamic_cast<const Bezier*>( item.get() );
+    ASSERT_TRUE(shape);
+    EXPECT_DOUBLE_EQ( 0.4, shape->getOpacity(kTime) ) << "set after the nested event loop";
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(node + ".getParam('opacity').set(0.6)\n", &err, &output) ) << err;
+    EXPECT_DOUBLE_EQ( 0.4, shape->getOpacity(kTime) ) << "set by the next script";
+}
+
+// #3156: an expression that a script written for Natron 2.5 sets on the node's parameter after Roto.createLayer(), for
+// the next shape, is not kept when the script makes none: Natron 2.5 saved it on the node, which no shape followed.
+// The error log says so when the script returns.
+TEST_F(RotoSelectionTest, Natron25ScriptExpressionThatNoShapeGotIsLogged)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    ASSERT_TRUE(panelOpacity);
+    const std::string warning = "The expression 0.5 of the parameter opacity, which a script set after it made a layer";
+    const int warningsBefore = NatronTest::errorLogCount(warning);
+    context->onLayerMadeByScript();
+    ASSERT_NO_THROW( panelOpacity->setExpression(0, "0.5", false, true) ) << "kept on the node";
+    EXPECT_EQ( "0.5", panelOpacity->getExpression(0) );
+    EXPECT_EQ( warningsBefore, NatronTest::errorLogCount(warning) ) << "during the script";
+    QCoreApplication::processEvents(); // the script returned
+    EXPECT_EQ( warningsBefore + 1, NatronTest::errorLogCount(warning) ) << "the error log says that it is not kept";
+    panelOpacity->clearExpression(0, true);
+}
+
+// #3156: a script's expression on the node's parameter goes to the selected shapes: Param.setExpression() refuses it,
+// and returns False, when no shape is selected (it would go nowhere) or when it is invalid, as on any parameter. An
+// expression that only a shape can evaluate (thisItem) is valid: it is checked with the first selected shape.
+TEST_F(RotoSelectionTest, ScriptExpressionOnTheNodesParameterNeedsASelectedShape)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    ASSERT_TRUE(panelOpacity);
+    const std::string param = roto->getApp()->getAppIDString() + "." + roto->getFullyQualifiedName() + ".getParam(\"opacity\")";
+    std::string err, output;
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("assert " + param + ".setExpression(\"0.5\", False) is False\n", &err, &output) )
+            << "no shape selected: " << err;
+    EXPECT_EQ( "", panelOpacity->getExpression(0) );
+
+    context->select(a, RotoItem::eSelectionReasonOther);
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("assert " + param + ".setExpression(\"0.5 +\", False) is False\n", &err, &output) )
+            << "a syntax error: " << err;
+    EXPECT_EQ( "", a->getOpacityKnob()->getExpression(0) ) << "a syntax error";
+
+    const std::string expr = "0.25 if thisItem.getScriptName() == '" + a->getScriptName() + "' else 0.75";
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("assert " + param + ".setExpression(\"" + expr + "\", False) is True\n", &err, &output) )
+            << "thisItem: " << err;
+    EXPECT_EQ( expr, a->getOpacityKnob()->getExpression(0) );
+    EXPECT_DOUBLE_EQ( 0.25, a->getOpacity(kTime) );
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    EXPECT_EQ( expr, a->getOpacityKnob()->getExpression(0) ) << "deselected";
+}
+
+// #3156: the expression editor and the fields of the node's parameter (EditExpressionDialog, SpinBox) check an
+// expression with validateExpression(), which checks it with the first selected shape, where it goes, so that the GUI
+// accepts and previews thisItem as Python does; with no shape selected, it says why it goes nowhere.
+TEST_F(RotoSelectionTest, ExpressionOnTheNodesParameterIsCheckedWithTheSelectedShape)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    ASSERT_TRUE(panelOpacity);
+    const std::string expr = "0.25 if thisItem.getScriptName() == \"" + a->getScriptName() + "\" else 0.75";
+    std::string result, compiled;
+    EXPECT_THROW( compiled = panelOpacity->validateExpression(expr, 0, false, &result), std::exception ) << "no shape selected";
+    context->select(a, RotoItem::eSelectionReasonOther);
+    ASSERT_NO_THROW( compiled = panelOpacity->validateExpression(expr, 0, false, &result) );
+    // the function compiled with the shape (KnobHelper::validateExpressionInternal())
+    EXPECT_NE( std::string::npos, compiled.find(".getRotoContext().getItemByName(\"" + a->getScriptName() + "\")") ) << compiled;
+    EXPECT_DOUBLE_EQ( 0.25, std::stod(result) );
+    EXPECT_EQ( "", a->getOpacityKnob()->getExpression(0) ) << "only checked";
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+}
+
+// #3156: the parameters of a Roto node that no shape has (Interactive, the buttons) are not the shapes': with shapes
+// selected, an expression on Interactive is its own, evaluated and saved, as on any parameter of a node.
+TEST_F(RotoSelectionTest, NodeParameterThatNoShapeHasKeepsItsExpression)
+{
+    ASSERT_TRUE( makeShapes() );
+    const KnobIPtr interactive = roto->getKnobByName("RotoTransformInteractive");
+    ASSERT_TRUE(interactive);
+    EXPECT_FALSE( interactive->areExpressionsShownOnly() );
+    EXPECT_TRUE( roto->getKnobByName("opacity")->areExpressionsShownOnly() ) << "a parameter that the shapes have";
+    const std::string param = roto->getApp()->getAppIDString() + "." + roto->getFullyQualifiedName() + ".getParam(\"RotoTransformInteractive\")";
+    const std::string expr = "frame != -1234";
+    std::string err, output;
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("assert " + param + ".setExpression(\"" + expr + "\", False) is True\n", &err, &output) )
+            << err;
+    EXPECT_EQ( expr, interactive->getExpression(0) );
+    EXPECT_TRUE( interactive->isExpressionValid(0, NULL) );
+
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = roto->getApp()->getProject();
+    ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("interactive.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    QFile file( dir + QString::fromUtf8("interactive.ntp") );
+    ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+    EXPECT_TRUE( file.readAll().contains( QByteArray( expr.c_str() ) ) ) << "saved";
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+}
+
+// #3156, the copy that the node's parameter shows of the expression of a selected shape: an expression that only the
+// shape can evaluate (thisItem) is valid there, and isn't evaluated with the node: the node's value is the shape's.
+TEST_F(RotoSelectionTest, TheNodeShowsTheExpressionOfTheSelectedShape)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    const std::string expr = "0.25 if thisItem.getScriptName() == \"" + a->getScriptName() + "\" else 0.75";
+    ASSERT_NO_THROW( setExpressionAsPython(a->getOpacityKnob(), expr) );
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    ASSERT_TRUE(panelOpacity);
+    context->select(a, RotoItem::eSelectionReasonOther);
+    EXPECT_EQ( expr, panelOpacity->getExpression(0) );
+    std::string error;
+    EXPECT_TRUE( panelOpacity->isExpressionValid(0, &error) ) << error;
+    EXPECT_TRUE( panelOpacity->areExpressionsShownOnly() );
+    EXPECT_DOUBLE_EQ( 0.25, a->getOpacity(kTime) );
+    EXPECT_DOUBLE_EQ( 0.25, panelOpacity->getValueAtTime(kTime) ) << "the node's value is the shape's";
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    EXPECT_EQ( expr, a->getOpacityKnob()->getExpression(0) );
+}
+
+// #3156: a project saved with two shapes selected, A with an expression and B with its own value and none, loads as
+// saved: the node's parameter, which showed A's expression, doesn't give it to B. A Natron 2.5 project whose node's
+// parameter had an expression (2.5 saved it, and none on the shapes) renders as in Natron 2.5, where the selected
+// shapes followed the node's parameter: each of them gets the expression (Natron 2.5.0 renders a selected shape with
+// the Translate expression "frame * 10" at 200 on frame 20). Without a selected shape, no shape gets it, as in 2.5,
+// and the error log says that it is not kept.
+TEST_F(RotoRenderTest, ProjectWithSelectedShapesLoadsTheirOwnExpressions)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    // not in _nodes: loading the project below destroys it
+    NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE( bool(roto) );
+    roto->setScriptName("Roto1");
+    RotoContextPtr context = roto->getRotoContext();
+    BezierPtr a = makePolygon(context, kSquare, 0.);
+    BezierPtr b = makePolygon(context, kSquare, 0.);
+    ASSERT_TRUE(a && b);
+    a->setScriptName("Bezier1");
+    b->setScriptName("Bezier2");
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    const std::string expr = "0.25 + 0 * 7";
+    ASSERT_NO_THROW( setExpressionAsPython(a->getOpacityKnob(), expr) );
+    b->getOpacityKnob()->setValue(0.7);
+    context->select(a, RotoItem::eSelectionReasonOther);
+    context->select(b, RotoItem::eSelectionReasonOther);
+    ASSERT_EQ( expr, roto->getKnobByName("opacity")->getExpression(0) ) << "the node shows A's expression";
+    a.reset();
+    b.reset();
+    context.reset();
+    roto.reset();
+    ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("selected.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    QFile file( dir + QString::fromUtf8("selected.ntp") );
+    ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+    QByteArray text = file.readAll();
+    file.close();
+    EXPECT_EQ( 1, text.count( QByteArray(expr.c_str()) ) ) << "A's expression, not the copy that the node shows";
+
+    const auto loaded = [&](const char* name, BezierPtr * loadedA, BezierPtr * loadedB) {
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(name) ) );
+        const NodePtr r = project->getNodeByName("Roto1");
+        ASSERT_TRUE( r && r->getRotoContext() );
+        *loadedA = std::dynamic_pointer_cast<Bezier>( r->getRotoContext()->getItemByName("Bezier1") );
+        *loadedB = std::dynamic_pointer_cast<Bezier>( r->getRotoContext()->getItemByName("Bezier2") );
+        ASSERT_TRUE(*loadedA && *loadedB);
+        EXPECT_EQ( 2, (int)r->getRotoContext()->getSelectedCurves().size() ) << name << ": the selection is loaded";
+    };
+    BezierPtr la, lb;
+    loaded("selected.ntp", &la, &lb);
+    ASSERT_TRUE(la && lb);
+    EXPECT_EQ( expr, la->getOpacityKnob()->getExpression(0) );
+    EXPECT_DOUBLE_EQ( 0.25, la->getOpacity(kTime) );
+    EXPECT_EQ( "", lb->getOpacityKnob()->getExpression(0) ) << "B";
+    EXPECT_DOUBLE_EQ( 0.7, lb->getOpacity(kTime) ) << "B";
+    EXPECT_EQ( expr, project->getNodeByName("Roto1")->getKnobByName("opacity")->getExpression(0) ) << "the node shows A's";
+    la.reset();
+    lb.reset();
+
+    // Natron 2.5, with an expression on the node's Translate (2.5 saved those of its persistent parameters)
+    ASSERT_TRUE( NatronTest::markSavedByNatron25(&text) );
+    const int nodeTranslate = text.indexOf("<Name>translate</Name>");
+    ASSERT_LT( 0, nodeTranslate );
+    ASSERT_LT( nodeTranslate, text.indexOf("<RotoContext") ) << "the node's Translate comes first";
+    const QByteArray emptyExpression("<Expression></Expression>");
+    const int exprAt = text.indexOf(emptyExpression, nodeTranslate);
+    ASSERT_LT(0, exprAt);
+    text.replace( exprAt, emptyExpression.size(), QByteArray("<Expression>frame * 10</Expression>") );
+    const auto write = [&](const char* name, const QByteArray & contents) {
+        QFile f( dir + QString::fromUtf8(name) );
+        ASSERT_TRUE( f.open(QIODevice::WriteOnly) );
+        ASSERT_EQ( contents.size(), f.write(contents) );
+    };
+    write("selected-2.5.ntp", text);
+    loaded("selected-2.5.ntp", &la, &lb);
+    ASSERT_TRUE(la && lb);
+    for (const BezierPtr& shape : { la, lb }) {
+        const KnobIPtr translate = itemKnob(*shape, "translate");
+        ASSERT_TRUE(translate);
+        EXPECT_EQ( "frame * 10", translate->getExpression(0) ) << shape->getScriptName() << ", a Natron 2.5 project";
+        EXPECT_DOUBLE_EQ( 200., std::dynamic_pointer_cast<KnobDouble>(translate)->getValueAtTime(20., 0) ) << shape->getScriptName();
+        EXPECT_DOUBLE_EQ( 0., std::dynamic_pointer_cast<KnobDouble>(translate)->getValueAtTime(20., 1) ) << shape->getScriptName();
+    }
+    EXPECT_EQ( "", la->getOpacityKnob()->getExpression(0) ) << "a Natron 2.5 project";
+    la.reset();
+    lb.reset();
+
+    // the same project without a selected shape (the names of the selection are those of no shape)
+    QByteArray unselected = text;
+    unselected.replace( QByteArray("<item>Bezier1</item>"), QByteArray("<item>NoSuchShape1</item>") );
+    unselected.replace( QByteArray("<item>Bezier2</item>"), QByteArray("<item>NoSuchShape2</item>") );
+    write("unselected-2.5.ntp", unselected);
+    const std::string warning = "The expression frame * 10 of the parameter translate, which no shape follows";
+    const int warningsBefore = NatronTest::errorLogCount(warning);
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("unselected-2.5.ntp") ) );
+    const NodePtr r = project->getNodeByName("Roto1");
+    ASSERT_TRUE( r && r->getRotoContext() );
+    EXPECT_TRUE( r->getRotoContext()->getSelectedCurves().empty() );
+    for (const char * name : { "Bezier1", "Bezier2" }) {
+        const RotoItemPtr shape = r->getRotoContext()->getItemByName(name);
+        const RotoDrawableItem* drawable = dynamic_cast<const RotoDrawableItem*>( shape.get() );
+        ASSERT_TRUE(drawable) << name;
+        const KnobIPtr translate = itemKnob(*drawable, "translate");
+        ASSERT_TRUE(translate);
+        EXPECT_EQ( "", translate->getExpression(0) ) << name;
+        EXPECT_DOUBLE_EQ( 0., std::dynamic_pointer_cast<KnobDouble>(translate)->getValueAtTime(20., 0) ) << name;
+    }
+    EXPECT_EQ( warningsBefore + 1, NatronTest::errorLogCount(warning) ) << "the error log says that it is not kept";
+
+    // A Natron 2.5 project whose saved selection is a layer alone, as a script leaves it (a 2.6 project loads it alone):
+    // its load selects the layer's shapes, those of its layer too, as 2.5's did, and not the layer nor its stroke, which
+    // keeps its own value; the shapes get the node's expression
+    project->resetProject();
+    {
+        // not in _nodes: loading the project below destroys it
+        const NodePtr paint = NatronTest::createNode(PLUGINID_NATRON_ROTOPAINT);
+        ASSERT_TRUE(paint);
+        paint->setScriptName("Paint1");
+        const RotoContextPtr paintContext = paint->getRotoContext();
+        const RotoLayerPtr layer = paintContext->addLayer();
+        const RotoLayerPtr inner = paintContext->addLayer();
+        ASSERT_TRUE(layer && inner);
+        ASSERT_TRUE( layer->setScriptName("Outer") );
+        ASSERT_TRUE( inner->setScriptName("Inner") );
+        ASSERT_EQ( layer, inner->getParentLayer() ) << "a layer made in the selected layer";
+        for (const std::pair<const char *, RotoLayerPtr>& shape : { std::make_pair("E", layer), std::make_pair("F", inner) }) {
+            const BezierPtr b = makePolygon(paintContext, kSquare, 0.);
+            ASSERT_TRUE(b);
+            b->setScriptName(shape.first);
+            paintContext->removeItem(b, RotoItem::eSelectionReasonOther);
+            paintContext->addItem(shape.second, 0, b, RotoItem::eSelectionReasonOther);
+        }
+        const RotoStrokeItemPtr stroke = paintContext->makeStroke(eRotoStrokeTypeSolid, "Brush", false);
+        ASSERT_TRUE(stroke);
+        stroke->setScriptName("Brush1");
+        for (int i = 0; i <= 10; ++i) {
+            Point p;
+            p.x = 100. + 30. * i;
+            p.y = 250.;
+            ASSERT_TRUE( stroke->appendPoint( i == 0, RotoPoint(p, 1., 0.01 * i) ) );
+        }
+        stroke->setStrokeFinished();
+        paintContext->removeItem(stroke, RotoItem::eSelectionReasonOther);
+        paintContext->addItem(layer, 0, stroke, RotoItem::eSelectionReasonOther);
+        std::dynamic_pointer_cast<KnobDouble>( itemKnob(*stroke, "translate") )->setValue(5., ViewSpec::all(), 0);
+        for (const char * name : { "E", "F", "Brush1", "Inner" }) {
+            ASSERT_TRUE( paintContext->getItemByName(name) ) << name;
+        }
+        ASSERT_EQ( inner, paintContext->getItemByName("F")->getParentLayer() );
+        ASSERT_EQ( layer, paintContext->getItemByName("Brush1")->getParentLayer() );
+        // the layer alone and E, so that the node's parameters are saved (they follow E); E is then taken out of the
+        // saved selection
+        paintContext->clearSelection(RotoItem::eSelectionReasonOther);
+        paintContext->selectAlone(layer, RotoItem::eSelectionReasonOther);
+        paintContext->selectAlone(paintContext->getItemByName("E"), RotoItem::eSelectionReasonOther);
+        ASSERT_EQ( 2u, paintContext->getSelectedItems().size() );
+    }
+    ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("layer.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    QFile layerFile( dir + QString::fromUtf8("layer.ntp") );
+    ASSERT_TRUE( layerFile.open(QIODevice::ReadOnly) );
+    QByteArray layerText = layerFile.readAll();
+    layerFile.close();
+    ASSERT_TRUE( NatronTest::markSavedByNatron25(&layerText) );
+    {
+        const int node = layerText.indexOf("<Plugin_script_name>Paint1</Plugin_script_name>");
+        ASSERT_LT(0, node);
+        const int paintTranslate = layerText.indexOf("<Name>translate</Name>", node);
+        ASSERT_LT(node, paintTranslate);
+        ASSERT_LT( paintTranslate, layerText.indexOf("<RotoContext", node) ) << "the node's Translate comes first";
+        const int exprAt = layerText.indexOf(emptyExpression, paintTranslate);
+        ASSERT_LT(0, exprAt);
+        layerText.replace( exprAt, emptyExpression.size(), QByteArray("<Expression>frame * 10</Expression>") );
+        // the saved selection: the layer alone
+        const int selection = layerText.indexOf("<Selection", node);
+        const int selectionEnd = layerText.indexOf("</Selection>", selection);
+        ASSERT_LT(0, selection);
+        ASSERT_LT(selection, selectionEnd);
+        QByteArray block = layerText.mid(selection, selectionEnd - selection);
+        ASSERT_EQ( 1, block.count("<count>2</count>") ) << block.constData();
+        ASSERT_EQ( 1, block.count("<item>Outer</item>") ) << block.constData();
+        ASSERT_EQ( 1, block.count("<item>E</item>") ) << block.constData();
+        block.replace( QByteArray("<count>2</count>"), QByteArray("<count>1</count>") );
+        block.replace( QByteArray("<item>E</item>"), QByteArray() );
+        layerText.replace(selection, selectionEnd - selection, block);
+    }
+    write("layer-2.5.ntp", layerText);
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("layer-2.5.ntp") ) );
+    {
+        const NodePtr paint = project->getNodeByName("Paint1");
+        ASSERT_TRUE( paint && paint->getRotoContext() );
+        const RotoContextPtr paintContext = paint->getRotoContext();
+        std::vector<std::string> selected;
+        for (const RotoItemPtr& item : paintContext->getSelectedItems()) {
+            selected.push_back( item->getScriptName() );
+        }
+        std::sort( selected.begin(), selected.end() );
+        EXPECT_EQ( std::vector<std::string>({ "E", "F" }), selected ) << "the shapes of the layer, not the layer nor its stroke";
+        for (const char * name : { "E", "F" }) {
+            const RotoDrawableItem* shape = dynamic_cast<const RotoDrawableItem*>( paintContext->getItemByName(name).get() );
+            ASSERT_TRUE(shape) << name;
+            const KnobDoublePtr translate = std::dynamic_pointer_cast<KnobDouble>( itemKnob(*shape, "translate") );
+            ASSERT_TRUE(translate);
+            EXPECT_EQ( "frame * 10", translate->getExpression(0) ) << name << ", a shape of the selected layer";
+            EXPECT_DOUBLE_EQ( 200., translate->getValueAtTime(20., 0) ) << name;
+        }
+        const RotoDrawableItem* stroke = dynamic_cast<const RotoDrawableItem*>( paintContext->getItemByName("Brush1").get() );
+        ASSERT_TRUE(stroke);
+        const KnobDoublePtr strokeTranslate = std::dynamic_pointer_cast<KnobDouble>( itemKnob(*stroke, "translate") );
+        ASSERT_TRUE(strokeTranslate);
+        EXPECT_EQ( "", strokeTranslate->getExpression(0) ) << "the stroke of the selected layer";
+        EXPECT_DOUBLE_EQ( 5., strokeTranslate->getValueAtTime(20., 0) ) << "the stroke keeps its own value";
+    }
+    project->resetProject();
+}
+
+// #3156: the items that get the expression of a node's parameter from a Natron 2.5 project are those that the load of
+// Natron 2.5 selected, so that they followed the node's parameter: the Beziers of a selected layer, also those whose
+// own values differ (which 2.6 doesn't link to the node's parameter when it selects them), and not a selected stroke,
+// which 2.5 didn't select again, and which kept its own values. Natron 2.5.0 renders a selected layer's two
+// rectangles, one with Translate 10 and one with 50, both moved by 200 at frame 20, with the node's Translate
+// expression "frame * 10". The error log says that the stroke's node's expression is not kept.
+TEST_F(RotoRenderTest, Natron25ProjectGivesTheNodesExpressionToTheItemsThatNatron25Selected)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    {
+        // not in _nodes: loading the project below destroys them
+        const NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        const NodePtr paint = NatronTest::createNode(PLUGINID_NATRON_ROTOPAINT);
+        ASSERT_TRUE(roto && paint);
+        roto->setScriptName("Roto1");
+        paint->setScriptName("Paint1");
+        const RotoContextPtr context = roto->getRotoContext();
+        const RotoLayerPtr layer = context->addLayer();
+        ASSERT_TRUE(layer);
+        layer->setScriptName("Layer1");
+        for (const std::pair<const char *, double>& shape : { std::make_pair("C", 10.), std::make_pair("D", 50.) }) {
+            const BezierPtr b = makePolygon(context, kSquare, 0.);
+            ASSERT_TRUE(b);
+            b->setScriptName(shape.first);
+            context->removeItem(b, RotoItem::eSelectionReasonOther);
+            context->addItem(layer, 0, b, RotoItem::eSelectionReasonOther);
+            std::dynamic_pointer_cast<KnobDouble>( itemKnob(*b, "translate") )->setValue(shape.second, ViewSpec::all(), 0);
+        }
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        context->select(layer, RotoItem::eSelectionReasonOther);
+        const RotoContextPtr paintContext = paint->getRotoContext();
+        const RotoStrokeItemPtr stroke = paintContext->makeStroke(eRotoStrokeTypeSolid, "Brush", false);
+        ASSERT_TRUE(stroke);
+        stroke->setScriptName("Brush1");
+        for (int i = 0; i <= 10; ++i) {
+            Point p;
+            p.x = 100. + 30. * i;
+            p.y = 250.;
+            ASSERT_TRUE( stroke->appendPoint( i == 0, RotoPoint(p, 1., 0.01 * i) ) );
+        }
+        stroke->setStrokeFinished();
+        paintContext->clearSelection(RotoItem::eSelectionReasonOther);
+        paintContext->select(stroke, RotoItem::eSelectionReasonOther);
+    }
+    ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("selected.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    QFile file( dir + QString::fromUtf8("selected.ntp") );
+    ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+    QByteArray text = file.readAll();
+    file.close();
+    // as Natron 2.5 saved it, with an expression on the Translate of both nodes (2.5 saved it, and none on the items)
+    ASSERT_TRUE( NatronTest::markSavedByNatron25(&text) );
+    for (const char * name : { "Roto1", "Paint1" }) {
+        const int node = text.indexOf( QByteArray("<Plugin_script_name>") + name + "</Plugin_script_name>" );
+        ASSERT_LT(0, node) << name;
+        const int nodeTranslate = text.indexOf("<Name>translate</Name>", node);
+        ASSERT_LT(node, nodeTranslate) << name;
+        ASSERT_LT( nodeTranslate, text.indexOf("<RotoContext", node) ) << name << ": the node's Translate comes first";
+        const QByteArray emptyExpression("<Expression></Expression>");
+        const int exprAt = text.indexOf(emptyExpression, nodeTranslate);
+        ASSERT_LT(0, exprAt) << name;
+        text.replace( exprAt, emptyExpression.size(), QByteArray("<Expression>frame * 10</Expression>") );
+    }
+    {
+        QFile f( dir + QString::fromUtf8("selected-2.5.ntp") );
+        ASSERT_TRUE( f.open(QIODevice::WriteOnly) );
+        ASSERT_EQ( text.size(), f.write(text) );
+    }
+    const std::string warning = "The expression frame * 10 of the parameter translate, which no shape follows";
+    const int warningsBefore = NatronTest::errorLogCount(warning);
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("selected-2.5.ntp") ) );
+    const NodePtr roto = project->getNodeByName("Roto1");
+    const NodePtr paint = project->getNodeByName("Paint1");
+    ASSERT_TRUE( roto && roto->getRotoContext() && paint && paint->getRotoContext() );
+    for (const char * name : { "C", "D" }) {
+        const RotoDrawableItem* shape = dynamic_cast<const RotoDrawableItem*>( roto->getRotoContext()->getItemByName(name).get() );
+        ASSERT_TRUE(shape) << name;
+        const KnobDoublePtr translate = std::dynamic_pointer_cast<KnobDouble>( itemKnob(*shape, "translate") );
+        ASSERT_TRUE(translate);
+        EXPECT_EQ( "frame * 10", translate->getExpression(0) ) << name << ", a Bezier of the selected layer";
+        EXPECT_DOUBLE_EQ( 200., translate->getValueAtTime(20., 0) ) << name;
+    }
+    const RotoDrawableItem* stroke = dynamic_cast<const RotoDrawableItem*>( paint->getRotoContext()->getItemByName("Brush1").get() );
+    ASSERT_TRUE(stroke);
+    const KnobDoublePtr strokeTranslate = std::dynamic_pointer_cast<KnobDouble>( itemKnob(*stroke, "translate") );
+    ASSERT_TRUE(strokeTranslate);
+    EXPECT_EQ( "", strokeTranslate->getExpression(0) ) << "a selected stroke";
+    EXPECT_DOUBLE_EQ( 0., strokeTranslate->getValueAtTime(20., 0) ) << "a selected stroke";
+    EXPECT_EQ( warningsBefore + 1, NatronTest::errorLogCount(warning) ) << "the error log says that the stroke's isn't kept";
+    project->resetProject();
 }

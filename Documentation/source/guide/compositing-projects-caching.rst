@@ -23,7 +23,24 @@ The caches
 ----------
 
 Natron uses three caches. They are shared by all the projects open in the same
-Natron session.
+Natron session. The Viewer first looks for the frame in the playback cache;
+each node asked for an image then looks for it in the per-node RAM cache, and
+a DiskCache node in its files, before computing it:
+
+.. mermaid::
+   :alt: The Viewer needs a frame. If the frame is in the playback cache, it is displayed. Otherwise the Viewer asks the node connected to it. If that node's image is in the per-node RAM cache, or in the files of a DiskCache node, it is returned. Otherwise the node computes it, asking its own inputs in the same way, up to the Read nodes. The image is then displayed and kept in the playback cache.
+   :caption: Where an image is looked for before it is computed.
+
+   flowchart TD
+       V["The Viewer needs a frame"] --> P{"In the playback cache?"}
+       P -- yes --> D["Display it"]
+       P -- no --> N["Ask the node connected to the Viewer"]
+       N --> C{"In the per-node RAM cache,<br/>or in a DiskCache node's files?"}
+       C -- yes --> U["Return the image to the Viewer"]
+       C -- no --> R["Compute it, asking its inputs<br/>the same way, up to the Read nodes"]
+       R --> U
+       U --> K["Keep the frame in the playback cache"]
+       K --> D
 
 Per-node RAM cache
 ~~~~~~~~~~~~~~~~~~
@@ -234,7 +251,8 @@ comes from the cache.
    plug-ins.
 
 **Clear All Caches** (:kbd:`Ctrl+Shift+K`, :kbd:`Cmd+Shift+K` on macOS)
-   Stops the Viewers, empties all the caches above, then renders the Viewers
+   Stops the Viewers, empties all the caches above, gives back the GPU memory
+   that Natron keeps from the finished GPU renders, then renders the Viewers
    again. It does not delete the auto-save files: Natron deletes a project's
    auto-save when you save it, or when you close it with **Don't Save**. When
    you decline to restore the crash-recovery files at startup, Natron deletes
@@ -294,4 +312,12 @@ Keeping a large script fast
   shown only when Natron found a device for it), and **GPU Rendering** in the
   **Settings** tab of the project settings, which can enable it, disable it,
   or disable it only when rendering with NatronRenderer. It only helps with
-  the plug-ins that support it.
+  the plug-ins that support it. With Metal, CUDA and OpenCL, Natron keeps up
+  to 512 MiB of memory on each GPU that rendered, between renders, so that
+  the next renders don't allocate it again. On Macs with Apple silicon and
+  with integrated GPUs, that memory is system RAM, outside the RAM cache
+  limit. **Clear All Caches**, and unchecking a device in the Preferences,
+  give back the memory of the finished renders. Turning the API off in the
+  Preferences gives it back too, and the memory of the renders still running
+  when they end. Natron also gives it back when the system is short of
+  memory, and after a GPU render that ran out of GPU memory.

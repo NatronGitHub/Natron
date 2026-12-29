@@ -30,6 +30,8 @@ or by dragging files onto the Node Graph:
   then grows to include the range of each new Read node, unless **Lock Range**
   is checked.
 
+.. _project-paths:
+
 Project Paths
 ~~~~~~~~~~~~~
 
@@ -163,6 +165,14 @@ color management of the project, which is done by the Read, Write and OCIO
 nodes (see :doc:`compositing-color-management`). Since Natron 2.6, the
 **BT1886** choice really uses BT.1886 (it used to behave as **Linear**), so a
 project that uses it may render differently.
+
+The **OpenColorIO Configuration** is the configuration of the Read, Write and
+OCIO nodes of the project, which the project saves and uses when it is opened
+again: a new project gets the one of the preferences. **OCIO Environment
+Variable** is shown, and the configuration can't be edited, when the ``OCIO``
+environment variable was set when Natron started: it overrides the
+configuration of the project, which saves the variable only when it names a
+file in the project's folder. See :ref:`ocio-project-config`.
 
 Info
 ~~~~

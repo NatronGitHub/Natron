@@ -159,6 +159,7 @@ jobs:
         persist-credentials: false
         sparse-checkout: |
           .github/workflows/linux_sdk.sh
+          .github/workflows/sdk_pins.sh
           .github/workflows/linux_sdk_hash.sh
           tools/jenkins/release-ref.sh
           Global/Macros.h
@@ -224,6 +225,10 @@ jobs:
         # a release tag (v2.6.0-rc1) is a release build of the tag, with the plug-ins at their
         # Natron-2.6.0-rc1 tags (launchBuildMain.sh, tools/jenkins/release-ref.sh), as on macOS and Windows
         opts=(-e GIT_BRANCH="$GITHUB_REF_NAME" -e GIT_COMMIT="$GITHUB_SHA")
+        # the SDK flavour of this branch (qt5 on RB-2.6, qt6 after it), whose Qt the build uses
+        # (common.sh's QT_VERSION_MAJOR): tools/jenkins is copied without the rest of the tree
+        flavour=$(.github/workflows/linux_sdk.sh flavour)
+        opts+=(-e SDK_FLAVOUR="$flavour")
         df -h /
         docker pull -q "$SDK_IMAGE"
         # launchBuildMain.sh checks out Natron and the plug-ins. It runs with the tools/jenkins
@@ -264,6 +269,34 @@ jobs:
             echo "::warning::no $options: no commits file"
         fi
         ls -l dist
+    # The SDK packages (the steps of build-Linux-sdk.sh) that the archive uses (it bundles or
+    # links their files, or the build runs their tools), and every other one with the chain of
+    # dependencies that pulls it in (tools/utils/sdk_usage_linux.py, in the SDK image, with its
+    # install manifests and readelf), into the job summary and an artifact. A report only, for
+    # now: it never fails the job (#2976).
+    - name: Report the SDK packages that the archive uses
+      id: sdk-usage
+      continue-on-error: true
+      # about 2 min; a hang must not use up the job's time
+      timeout-minutes: 20
+      env:
+        SDK_IMAGE: ${{ matrix.arch == 'x86_64' && needs.sdk.outputs.image_x86_64 || needs.sdk.outputs.image_aarch64 }}
+      run: |
+        archive=$(ls dist/*-no-installer.tar.xz)
+        name=$(basename "$archive" .tar.xz)
+        mkdir -p sdk-usage
+        docker run --rm -v "$PWD/tools/utils:/utils:ro" -v "$PWD/dist:/dist:ro" -v "$PWD/sdk-usage:/out" \
+            "$SDK_IMAGE" /usr/bin/python3 -I /utils/sdk_usage_linux.py --output "/out/$name-sdk-usage.md" "/dist/$name.tar.xz"
+        cat "sdk-usage/$name-sdk-usage.md" >> "$GITHUB_STEP_SUMMARY"
+    - name: Upload the SDK usage report
+      if: ${{ !cancelled() && steps.sdk-usage.outcome == 'success' }}
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        # (not Natron-Linux-*, which the release and natron_testing jobs download)
+        name: sdk-usage-Natron-Linux-${{ matrix.arch }}
+        path: sdk-usage
+        retention-days: 14
     - uses: actions/upload-artifact@v7
       with:
         name: Natron-Linux-${{ matrix.arch }}
@@ -380,13 +413,14 @@ jobs:
         # fontconfig with a font. Most of them are already on the runner image. Plus the tools
         # that runTests.sh uses (zip, unzip, xz), and for the GUI tests of the plug-in suites
         # (natron-test.sh -p) an X server (Xvfb, xauth for xvfb-run), Mesa's GL drivers, curl and
-        # pytest (which drives openfx-misc's suite, with the system python3).
+        # pytest (which drives openfx-misc's suite, with the system python3); and gdb, with which
+        # a hung render prints its backtraces (run-with-backtrace.sh).
         sudo apt-get update -q
         sudo apt-get install -y -q --no-install-recommends libgomp1 libgl1 libegl1 libopengl0 \
             libx11-6 libx11-xcb1 libxext6 libxrender1 libxi6 libxfixes3 libxrandr2 libxcursor1 \
             libxinerama1 libxcomposite1 libxdamage1 libxtst6 libsm6 libice6 libxcb1 \
             libasound2t64 fontconfig fonts-dejavu-core zip unzip xz-utils \
-            xvfb xauth libgl1-mesa-dri curl python3-pytest
+            xvfb xauth libgl1-mesa-dri curl python3-pytest gdb
         . /etc/os-release
         echo "$PRETTY_NAME, $(ldd --version | head -1), $(uname -m)"
     - name: Run Natron-Tests on the latest Ubuntu
@@ -483,7 +517,9 @@ jobs:
   #   copies on natron-weekly age out with the prune).
   # - a v<X.Y>.* tag (pre-release tags, and a stable tag run by hand): the zips are attached to the release of the
   #   tag, and replace those of the rolling tutorials-<X.Y> pre-release (<tutorial>.zip and .sha256: stable names,
-  #   which the tutorial pages link), where a tutorial that is no longer made is deleted.
+  #   which the tutorial pages link), where a tutorial that is no longer made is deleted. They replace them at every
+  #   tag until a stable v<X.Y>.<Z> tag exists, then at stable tags only (#3112): a later pre-release that saves
+  #   projects in a newer format never replaces the files that the users of the stable release download.
   tutorials_publish:
     needs: [build_key, package, tutorials, natron_testing]
     if: ${{ !cancelled() && needs.tutorials.result == 'success' && (inputs.natron_tests_ref || 'master') == 'master' && ((startsWith(github.ref, 'refs/tags/v') && needs.package.result != 'skipped') || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/RB-2.6' && needs.natron_testing.result == 'success')) }}
@@ -527,7 +563,8 @@ jobs:
             gh release view "$1" --json assets --jq '.assets[].name' | while read -r a; do
                 case $a in "$2"*"$3" | "$2"*"$3".sha256) ;; *) continue ;; esac
                 t=${a#"$2"}; t=${t%.sha256}; t=${t%"$3"}
-                printf '%s\n' "${zips[@]}" | grep -qxF -- "tutorials/$t.zip" ||
+                # (not printf | grep -q: under pipefail, printf's SIGPIPE once grep -q has matched would delete it)
+                grep -qxF -- "tutorials/$t.zip" < <(printf '%s\n' "${zips[@]}") ||
                     { echo "deleting $a (no longer made)"; gh release delete-asset "$1" "$a" -y; }
             done
         }
@@ -535,8 +572,17 @@ jobs:
         refs/tags/v*)
             series=$(sed -E 's/^v([0-9]+\.[0-9]+).*/\1/' <<< "$GITHUB_REF_NAME")
             .github/workflows/attach_to_prerelease.sh "$GITHUB_REF_NAME" "${zips[@]}"
+            # a pre-release tag (v2.6.1-rc1) replaces them only while no stable tag of the series (v2.6.0) exists
+            if [[ $GITHUB_REF_NAME == *-* ]]; then
+                # the tags that start with v<X.Y>. (a failed query fails the step)
+                refs=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v$series." --jq '.[].ref')
+                if grep -Exq 'refs/tags/v[0-9]+\.[0-9]+\.[0-9]+' <<< "$refs"; then
+                    echo "a stable v$series tag exists: tutorials-$series is replaced at stable tags only"
+                    exit 0
+                fi
+            fi
             "$tool" upload -t "Natron $series tutorial projects" \
-                -N "The projects of the Natron $series tutorials, one zip file each, made by the Natron of the latest $series tag ($GITHUB_REF_NAME) and replaced at each $series tag. The tutorial pages of the user guide link them. Not a release." \
+                -N "The projects of the Natron $series tutorials, one zip file each, made by the Natron of $GITHUB_REF_NAME. They are replaced at every $series tag until the first stable $series release, then at its stable tags only. The tutorial pages of the user guide link them. Not a release." \
                 "tutorials-$series" "${zips[@]}"
             delete_stale "tutorials-$series" "" .zip ;;
         *)
@@ -564,6 +610,7 @@ jobs:
         persist-credentials: false
         sparse-checkout: |
           .github/workflows/attach_to_prerelease.sh
+          .github/workflows/sdk_release.sh
           tools/license/source-archive.sh
         sparse-checkout-cone-mode: false
     - uses: actions/download-artifact@v8

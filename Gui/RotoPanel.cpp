@@ -887,7 +887,7 @@ RotoPanel::onSelectionChangedInternal()
 
     std::list<std::set<double> > toAdd;
     int selectedBeziersCount = 0;
-    const std::list<RotoItemPtr> & items = _imp->context->getSelectedItems();
+    const std::list<RotoItemPtr> items = _imp->context->getSelectedItems();
     for (std::list<RotoItemPtr>::const_iterator it = items.begin(); it != items.end(); ++it) {
         _imp->selectedItems.push_back(*it);
         BezierPtr isBezier = std::dynamic_pointer_cast<Bezier>(*it);
@@ -1441,7 +1441,7 @@ void
 RotoPanelPrivate::buildTreeFromContext()
 {
     double time = context->getTimelineCurrentTime();
-    const std::list<RotoLayerPtr> & layers = context->getLayers();
+    const std::list<RotoLayerPtr> layers = context->getLayers();
 
     tree->blockSignals(true);
     if ( !layers.empty() ) {
@@ -1586,7 +1586,8 @@ RotoPanel::onItemClicked(QTreeWidgetItem* item,
                 TreeItems::iterator found = _imp->findItem(selected[i]);
                 assert( found != _imp->items.end() );
                 RotoDrawableItem* drawable = dynamic_cast<RotoDrawableItem*>( found->rotoItem.get() );
-                if (drawable) {
+                // closed shapes only: Inverted doesn't apply to the paint strokes and the open shapes
+                if ( drawable && drawable->canBeInverted() ) {
                     KnobBoolPtr invertedKnob = drawable->getInvertedKnob();
                     inverted = !invertedKnob->getValueAtTime(time);
                     invertedSet = true;

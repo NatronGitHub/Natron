@@ -39,7 +39,7 @@ class BlockingBackgroundRender
 {
     bool _running;
     QWaitCondition _runningCond;
-    mutable QMutex _runningMutex;
+    mutable QMutex _runningMutex; // protects _running (_runningCond); not held while the render starts
     OutputEffectInstance* _writer;
 
 public:
@@ -57,7 +57,7 @@ public:
 
     void notifyFinished();
 
-    void blockingRender(bool enableRenderStats, int first, int last, int frameStep);
+    void blockingRender(bool enableRenderStats, int first, int last, int frameStep, unsigned int mipMapLevel = 0);
 };
 
 NATRON_NAMESPACE_EXIT

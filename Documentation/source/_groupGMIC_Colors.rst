@@ -16,7 +16,6 @@ The following sections contain documentation about every node in the G'MIC / Col
     plugins/eu.gmic.BoostChromaticity.rst
     plugins/eu.gmic.BoostFade.rst
     plugins/eu.gmic.CLUTfromAfterBeforeLayers.rst
-    plugins/eu.gmic.CMYKTone.rst
     plugins/eu.gmic.ChannelProcessing.rst
     plugins/eu.gmic.ChannelstoLayers.rst
     plugins/eu.gmic.ColorBalance.rst
@@ -45,18 +44,15 @@ The following sections contain documentation about every node in the G'MIC / Col
     plugins/eu.gmic.MixerYCbCr.rst
     plugins/eu.gmic.MultiThresholds.rst
     plugins/eu.gmic.NormalizeBrightness.rst
-    plugins/eu.gmic.RGBTone.rst
     plugins/eu.gmic.RandomColorTransformation.rst
     plugins/eu.gmic.Retinex.rst
     plugins/eu.gmic.RetroFade.rst
-    plugins/eu.gmic.SaturationEQ.rst
     plugins/eu.gmic.SelectReplaceColor.rst
     plugins/eu.gmic.SelectiveDesaturation.rst
     plugins/eu.gmic.Sepia.rst
     plugins/eu.gmic.SimulateFilm.rst
     plugins/eu.gmic.SpecificSaturation.rst
     plugins/eu.gmic.TemperatureBalance.rst
-    plugins/eu.gmic.TonePresets.rst
     plugins/eu.gmic.TransferColorsMulti.rst
     plugins/eu.gmic.TransferColorsPatchBased.rst
     plugins/eu.gmic.TuneHSVColors.rst

@@ -75,8 +75,7 @@ TLSHolder<EffectInstance::EffectTLSData>::copyTLS(const QThread* fromThread,
 //plane of the action that runs on fromThread (its copy constructor), so that clipGetImage in a thread function of the
 //multi-thread suite fetches the image of the render's view, at its mipmap level, instead of view 0 at full scale
 //(#2603). Only the storage of a clip that is in an action on fromThread is copied: the others hold nothing that the
-//new thread needs. The images that fromThread's actions fetched (imagesBeingRendered) are not copied: the new thread
-//didn't fetch them, and tracks those it fetches itself. The copy is made on toThread (CopiedTLS_RAII), whose native
+//new thread needs. The copy is made on toThread (CopiedTLS_RAII), whose native
 //thread then owns it, so that an action that the new thread runs on the clip doesn't report a storage shared by two
 //threads (ClipTLSData::setByNativeThread). Host-frame threading (tiledRenderingFunctor) copies it as well: there, the
 //spawner has a clip storage only for the clips of an effect in an action on it (e.g. the effect downstream, whose
@@ -95,9 +94,6 @@ TLSHolder<OfxClipInstance::ClipTLSData>::copyTLS(const QThread* fromThread,
 
     ThreadData data;
     data.value = std::make_shared<OfxClipInstance::ClipTLSData>( *(found->second.value) );
-    for (const auto& renderData : data.value->renderData) {
-        renderData->imagesBeingRendered.clear(); // a deep copy (the ClipTLSData copy constructor)
-    }
     if ( toThread == QThread::currentThread() ) {
         data.value->setByNativeThread = DebuggerBacktrace::nativeThreadId();
     }

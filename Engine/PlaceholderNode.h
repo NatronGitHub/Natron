@@ -43,9 +43,15 @@ NATRON_NAMESPACE_ENTER
  * @brief A node of a project whose plug-in is missing or unsupported on this machine (#2174): it stands for that
  * node, with its name, position and connections, and keeps what the project file has for it (parameters, animation,
  * expressions, children), so that saving the project writes it back unchanged. It has a knob for each saved parameter
- * of the node, with its values, so that the links and the expressions of other nodes that read them work. Opened again where the plug-in is
- * available, the project has the real node. It always fails to render, with a message naming the plug-in. Its
+ * of the node, with its values, so that the links and the expressions of other nodes that read them work. Opened
+ * again where the plug-in is available, the project has the real node. It is disabled (Node::isPluginUnavailable()):
+ * it passes its input through, as a disabled node does, and shows a message naming the plug-in from the load on. Its
  * parameters can't be edited: their changes would not be saved.
+ *
+ * Its inputs are the connected inputs of the node, in the order of their labels (the project saves them by label),
+ * all optional. The input that it passes through is the preferred input of a disabled node
+ * (Node::getPreferredInput()): Source, else B, else A, else the first connected input in the order of the labels,
+ * never a mask (an input labelled "Mask" or "...Mask"): with only a mask connected, it outputs nothing.
  *
  * Created by NodeCollectionSerialization::restoreFromSerialization() with the serialization of the node (see
  * Node::load()), which NodeSerialization::NodeSerialization() saves in its place.
@@ -69,6 +75,12 @@ public:
      * messages of the project load and of the placeholder.
      **/
     static QString getMissingPluginReason(const std::string& pluginID, int majorVersion, int minorVersion);
+
+    /**
+     * @brief Why the plug-in is not offered on this host (Plugin::isOffered()), with the GPU APIs that it needs; empty
+     * if it is offered.
+     **/
+    static QString getNotOfferedReason(const Plugin& plugin);
 
     /**
      * @brief Sets the node it stands for, before Node::load() initializes the inputs and the knobs of this node.
@@ -97,8 +109,9 @@ public:
     // A knob for a link of another node to a parameter that the project file doesn't have (see KnobI::restoreLinks())
     virtual KnobIPtr createKnobForLink(const KnobIPtr& slave, const std::string& name) OVERRIDE FINAL;
 
-    // The message of the failed renders, which names the node and its plug-in.
-    QString getRenderErrorMessage() const;
+    // The message of the node (Node::getPersistentMessage()), which names the plug-in, and says that the node is
+    // disabled.
+    QString getDisabledMessage() const;
 
     virtual int getMajorVersion() const OVERRIDE FINAL WARN_UNUSED_RETURN
     {
@@ -134,6 +147,10 @@ public:
     {
         return true;
     }
+
+    // the inputs labelled "Mask", or "...Mask", as the OpenFX plug-ins name their masks: the node never passes them
+    // through (Node::getPreferredInputInternal())
+    virtual bool isInputMask(int inputNb) const OVERRIDE FINAL WARN_UNUSED_RETURN;
 
     virtual void addAcceptedComponents(int inputNb, std::list<ImagePlaneDesc>* comps) OVERRIDE FINAL;
     virtual void addSupportedBitDepth(std::list<ImageBitDepthEnum>* depths) const OVERRIDE FINAL;

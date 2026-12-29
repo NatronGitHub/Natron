@@ -10,7 +10,6 @@ The following sections contain documentation about every node in the G'MIC / Tes
 
     plugins/eu.gmic.About5.rst
     plugins/eu.gmic.BeautyRetouch.rst
-    plugins/eu.gmic.DOFManipulation.rst
     plugins/eu.gmic.InfraredSimulation.rst
     plugins/eu.gmic.Photoillustration.rst
 

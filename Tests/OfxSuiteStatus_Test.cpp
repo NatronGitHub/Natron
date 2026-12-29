@@ -303,6 +303,52 @@ TEST_F(OfxSuiteStatusTest, MessageStatus)
     EXPECT_EQ( kOfxStatFailed, suite->message(0, "NotAMessageType", 0, "OfxSuiteStatus: %s", "host unknown") );
 }
 
+// setPersistentMessage (message suite V2): "kOfxStatFailed - if the message could not be posted for some reason", and
+// the type "should be one of" kOfxMessageError, kOfxMessageWarning and kOfxMessageMessage (ofxMessage.h). Natron
+// returned kOfxStatOK for a message it did not post (another type, kOfxMessageFatal included), #1913. It posts a
+// kOfxMessageFatal as an error, as message() does, and refuses the other types. In background mode (the tests), a
+// posted persistent message is printed on stdout ("Persistent message: <node> <type>: <message>", Node::
+// setPersistentMessage()), not kept on the node.
+TEST_F(OfxSuiteStatusTest, PersistentMessageStatus)
+{
+    if ( skipped() ) {
+        return;
+    }
+    ASSERT_TRUE( appPTR->isBackground() );
+    const OfxMessageSuiteV2* suite = (const OfxMessageSuiteV2*)fetchSuite(kOfxMessageSuite, 2);
+    ASSERT_TRUE(suite != 0);
+    testing::internal::CaptureStdout();
+    const OfxStatus unknown = suite->setPersistentMessage(_effect, "NotAMessageType", 0, "OfxSuiteStatus: %s", "unknown");
+    const OfxStatus log = suite->setPersistentMessage(_effect, kOfxMessageLog, 0, "OfxSuiteStatus: %s", "log");
+    const OfxStatus fatal = suite->setPersistentMessage(_effect, kOfxMessageFatal, 0, "OfxSuiteStatus: %s", "fatal");
+    const std::string shown = testing::internal::GetCapturedStdout();
+    EXPECT_EQ(kOfxStatFailed, unknown);
+    EXPECT_EQ(kOfxStatFailed, log);
+    EXPECT_EQ(kOfxStatOK, fatal);
+    EXPECT_EQ( std::string::npos, shown.find("OfxSuiteStatus: unknown") ) << shown;
+    EXPECT_EQ( std::string::npos, shown.find("OfxSuiteStatus: log") ) << shown;
+    EXPECT_NE( std::string::npos, shown.find(" error: OfxSuiteStatus: fatal") ) << shown;
+    EXPECT_EQ( kOfxStatOK, suite->clearPersistentMessage(_effect) );
+}
+
+// message and setPersistentMessage with a NULL message type or format: the message "could not be posted"
+// (kOfxStatFailed, ofxMessage.h). Natron asserted, and dereferenced NULL in a build without assertions (#1913).
+TEST_F(OfxSuiteStatusTest, NullMessageTypeOrFormatFails)
+{
+    if ( skipped() ) {
+        return;
+    }
+    const OfxMessageSuiteV2* suite = (const OfxMessageSuiteV2*)fetchSuite(kOfxMessageSuite, 2);
+    ASSERT_TRUE(suite != nullptr);
+    EXPECT_EQ( kOfxStatFailed, suite->setPersistentMessage(_effect, nullptr, nullptr, "OfxSuiteStatus: no type") );
+    EXPECT_EQ( kOfxStatFailed, suite->setPersistentMessage(_effect, kOfxMessageError, nullptr, nullptr) );
+    EXPECT_EQ( kOfxStatFailed, suite->message(_effect, nullptr, nullptr, "OfxSuiteStatus: no type") );
+    EXPECT_EQ( kOfxStatFailed, suite->message(_effect, kOfxMessageLog, nullptr, nullptr) );
+    // a host-level message (NULL handle)
+    EXPECT_EQ( kOfxStatFailed, suite->message(nullptr, nullptr, nullptr, "OfxSuiteStatus: no type") );
+    EXPECT_EQ( kOfxStatFailed, suite->message(nullptr, kOfxMessageLog, nullptr, nullptr) );
+}
+
 namespace {
 // the number of occurrences of what in text
 int
@@ -453,7 +499,7 @@ TEST_F(OfxSuiteStatusTest, GotoTime)
 
 // The progress and timeline suites: "kOfxStatErrBadHandle - effectInstance was invalid" (ofxProgress.h), "the effect
 // handle was invalid" (ofxTimeLine.h). A pointer that is not an effect is told by the magic number of
-// ImageEffect::Base (HostSupport's effectBaseFromHandle()); it used to be cast and dynamic_cast.
+// ImageEffect::Base (HostSupport's fromHandle<ImageEffect::Base>()); it used to be cast and dynamic_cast.
 TEST_F(OfxSuiteStatusTest, EffectHandleNotAnEffect)
 {
     if ( skipped() ) {
@@ -553,7 +599,7 @@ TEST_F(OfxSuiteStatusTest, RequestDialog)
     // no handle, and no action of an effect running on this thread: no effect to send it to
     EXPECT_EQ( kOfxStatFailed, suite->requestDialog(0, 0, 0) );
 
-    // a handle that is not an effect (the magic number of ImageEffect::Base, effectBaseFromHandle()): ofxDialog.h has
+    // a handle that is not an effect (the magic number of ImageEffect::Base, fromHandle<ImageEffect::Base>()): ofxDialog.h has
     // no kOfxStatErrBadHandle, so kOfxStatFailed, and no dialog; without the check, it was cast and dynamic_cast
     std::vector<unsigned char> notAnEffect(256, 0);
     EXPECT_EQ( kOfxStatFailed, suite->requestDialog( (OfxImageEffectHandle)&notAnEffect[0], 0, 0 ) );
@@ -620,30 +666,7 @@ TEST_F(OfxSuiteStatusTest, InstanceReadOnlyParamProperties)
 namespace {
 const double kActionTime = 1.;
 
-// A counter of the test plug-ins set to value while the scope lives, and to 0 again after it, also if an
-// assertion fails. For the status of an action of net.natron.test.ActionStatus ("ActionStatus.status.<action>"),
-// 0 is kOfxStatOK.
-class CounterScope
-{
-public:
-    CounterScope(const std::string& counter,
-                 int value)
-        : _counter(counter)
-    {
-        NatronTestPlugin::setCounter(_counter, value);
-    }
-
-    CounterScope(const CounterScope&) = delete;
-    CounterScope& operator=(const CounterScope&) = delete;
-
-    ~CounterScope()
-    {
-        NatronTestPlugin::setCounter(_counter, 0);
-    }
-
-private:
-    const std::string _counter;
-};
+using NatronTestPlugin::CounterScope;
 
 bool
 canRunActionStatusTest()

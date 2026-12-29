@@ -37,8 +37,6 @@
 // the major and minor version of the decoder, -1 if unknown (#1681)
 #define kNatronReadNodeParamDecodingPluginVersion "decodingPluginVersion"
 
-#define kNatronReadNodeOCIOParamInputSpace "ocioInputSpace"
-
 NATRON_NAMESPACE_ENTER
 
 /**
@@ -73,6 +71,10 @@ public:
     virtual ~ReadNode();
 
     NodePtr getEmbeddedReader() const;
+
+    // Destroys the decoder, which is in the project, not in this node, when this node is destroyed
+    // (Node::doDestroyNodeInternalEnd()), on the main thread. getEmbeddedReader() returns null from then on.
+    void destroyEmbeddedReader();
 
     // Whether the decoder is the placeholder that a Read without a file has (ReadNodePrivate::createDefaultReadNode())
     bool hasPlaceholderReader() const;

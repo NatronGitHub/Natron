@@ -95,6 +95,8 @@ CAMERA = ("camEnable", "camfocal", "camhaperture", "camRotate")
 TOKEN = re.compile(r'[A-Za-z]+(?:=\d+|"[^"]*"|\S*)')
 VALUE = re.compile(r"([A-Za-z]+)(=?)(.*)")
 MERGE = "Merge"
+# The photographs are not there yet: their File Colorspace is set.
+SRGB = ("sRGB D65", "sRGB")
 README = """\
 Hugin tutorial: the Natron project
 ==================================
@@ -233,6 +235,7 @@ def build(
             {"filename": "[Project]/%s/%s" % (IMAGES, image["n"])},
         )
         tutorial_project.set_params(read, {"outputComponents": "RGBA"})
+        tutorial_project.set_colorspace(read, SRGB)
         lens = create(
             app,
             "net.sf.openfx.LensDistortion",
@@ -258,7 +261,8 @@ def build(
             "Roto %d" % n,
             x,
             300,
-            {"premultiply": n > 0},
+            # No Clip: the undistorted image goes past its format, which Clip To Format would cut
+            {"premultiply": n > 0, "clipType": "none"},
         )
         connect(roto, "Bg", lens)
         card = create(
@@ -326,6 +330,12 @@ def check(app: Any, path: str, images: list[dict[str, Any]]) -> None:
         )
         if got != want:
             raise SystemExit("%s: Card3D %d Rotate is %s" % (path, n, got))
+        tutorial_project.check_colorspace(
+            loaded, path, "Read %s" % image["n"], SRGB
+        )
+        roto = tutorial_project.node_by_label(loaded, "Roto %d" % n)
+        if tutorial_project.param(roto, "clipType").getValue() != 0:
+            raise SystemExit("%s: Roto %d clips its output" % (path, n))
         lens = tutorial_project.node_by_label(loaded, "LensDistortion %d" % n)
         got_b = tutorial_project.param(lens, "pt_b").getValue()
         if round(got_b, 6) != round(image["b"], 6):

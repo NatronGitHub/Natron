@@ -26,6 +26,7 @@
 #include "DopeSheetEditorUndoRedo.h"
 
 #include <algorithm>
+#include <cassert>
 #include <set>
 #include <stdexcept>
 #include <vector>
@@ -34,6 +35,7 @@
 
 #include "Engine/Bezier.h"
 #include "Engine/Curve.h"
+#include "Engine/EffectInstance.h"
 #include "Engine/Knob.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
@@ -63,6 +65,36 @@ typedef std::map<KnobIWPtr, KnobGui *> KnobsAndGuis;
 
 NATRON_NAMESPACE_ANONYMOUS_ENTER
 
+// Whether the row of a parameter is one of node's, or one whose parameter or its GUI is gone (NodeUndoCommandI)
+bool
+isKnobRowOf(const DSKnobPtr& knobRow,
+            const Node* node)
+{
+    if (!knobRow) {
+        return false; // the commands skip a row that is gone
+    }
+    const KnobIPtr knob = knobRow->getInternalKnob();
+    if ( !knob || !knobRow->getKnobGui() ) {
+        return true;
+    }
+    const EffectInstance* effect = dynamic_cast<const EffectInstance*>( knob->getHolder() );
+
+    return effect && (effect->getNode().get() == node);
+}
+
+// Whether the row of a node is node's, or one whose node GUI is gone (NodeUndoCommandI)
+bool
+isNodeRowOf(const DSNodePtr& nodeRow,
+            const Node* node)
+{
+    if (!nodeRow) {
+        return false; // the commands skip a row that is gone
+    }
+    const NodePtr internalNode = nodeRow->getInternalNode();
+
+    return !internalNode || (internalNode.get() == node);
+}
+
 /**
  * @brief Move the node 'reader' on project timeline, by offsetting its
  * starting time by 'dt'.
@@ -71,6 +103,9 @@ void
 moveReader(const NodePtr &reader,
            double dt)
 {
+    if (!reader) {
+        return; // a node whose GUI is gone (DopeSheetEditor::forgetUndoHistoryOf())
+    }
     KnobIntBase *startingTimeKnob = dynamic_cast<KnobIntBase *>( reader->getKnobByName(kReaderParamNameStartingTime).get() );
     assert(startingTimeKnob);
     KnobHelper::ValueChangedReturnCodeEnum s = startingTimeKnob->setValue(startingTimeKnob->getValue() + dt, ViewSpec::all(), 0, eValueChangedReasonNatronGuiEdited, 0);
@@ -83,6 +118,9 @@ void
 moveTimeOffset(const NodePtr& node,
                double dt)
 {
+    if (!node) {
+        return; // see moveReader()
+    }
     KnobIPtr knob = node->getKnobByName(kTimeOffsetParamNameTimeOffset);
     KnobIntBase* isInt = dynamic_cast<KnobIntBase*>( knob.get() );
     KnobDoubleBase* isDouble = dynamic_cast<KnobDoubleBase*>( knob.get() );
@@ -98,6 +136,9 @@ void
 moveFrameRange(const NodePtr& node,
                double dt)
 {
+    if (!node) {
+        return; // see moveReader()
+    }
     KnobIntBase* frameRangeKnob = dynamic_cast<KnobIntBase*>( node->getKnobByName(kFrameRangeParamNameFrameRange).get() );
     assert(frameRangeKnob);
     frameRangeKnob->setValues(frameRangeKnob->getValue() + dt, frameRangeKnob->getValue(1)  + dt, ViewSpec::all(), eValueChangedReasonNatronGuiEdited);
@@ -249,6 +290,9 @@ moveGroupNode(DopeSheetEditor* model,
               const DSMoveKeysAndNodesCommand::RotoItemsByNode& rotoItems,
               double dt)
 {
+    if (!node) {
+        return; // see moveReader()
+    }
     NodeGroup *group = node->isEffectGroup();
 
     assert(group);
@@ -295,6 +339,29 @@ NATRON_NAMESPACE_ANONYMOUS_EXIT
 
 
 ////////////////////////// DSMoveKeysCommand //////////////////////////
+
+bool
+DSMoveKeysAndNodesCommand::editsNode(const Node* node) const
+{
+    for (NodesWList::const_iterator it = _allDifferentNodes.begin(); it != _allDifferentNodes.end(); ++it) {
+        const NodePtr moved = it->lock();
+        if ( !moved || (moved.get() == node) ) {
+            return true;
+        }
+    }
+    for (std::vector<DSNodePtr>::const_iterator it = _nodes.begin(); it != _nodes.end(); ++it) {
+        if ( isNodeRowOf(*it, node) ) {
+            return true;
+        }
+    }
+    for (DopeSheetKeyPtrList::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
+        if ( isKnobRowOf( (*it)->context.lock(), node ) ) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 DSMoveKeysAndNodesCommand::DSMoveKeysAndNodesCommand(const DopeSheetKeyPtrList &keys,
                                                      const std::vector<DSNodePtr>& nodes,
@@ -402,11 +469,12 @@ DSMoveKeysAndNodesCommand::moveSelection(double dt)
     for (DopeSheetKeyPtrList::iterator it = _keys.begin(); it != _keys.end(); ++it) {
         const DopeSheetKeyPtr& selectedKey = (*it);
         DSKnobPtr knobContext = selectedKey->context.lock();
-        if (!knobContext) {
+        KnobGuiPtr knobGui = knobContext ? knobContext->getKnobGui() : KnobGuiPtr();
+        if (!knobGui) {
             continue;
         }
 
-        KnobIPtr knob = knobContext->getKnobGui()->getKnob();
+        KnobIPtr knob = knobGui->getKnob();
 
         knob->moveValueAtTime(eCurveChangeReasonDopeSheet, selectedKey->key.getTime(), ViewIdx(0),
                               knobContext->getDimension(),
@@ -453,7 +521,7 @@ DSMoveKeysAndNodesCommand::mergeWith(const QUndoCommand *other)
     const DSMoveKeysAndNodesCommand *cmd = dynamic_cast<const DSMoveKeysAndNodesCommand *>(other);
 
     assert(cmd);
-    if ( !cmd || ( cmd->id() != id() ) ) {
+    if ( !cmd || ( cmd->id() != id() ) || !sameMergeGroup(*cmd) ) {
         return false;
     }
 
@@ -493,6 +561,18 @@ DSMoveKeysAndNodesCommand::mergeWith(const QUndoCommand *other)
 }
 
 //////////////////////////DSTransformKeysCommand //////////////////////////
+
+bool
+DSTransformKeysCommand::editsNode(const Node* node) const
+{
+    for (TransformKeys::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
+        if ( isKnobRowOf(it->first, node) ) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 // The KeyFrames of the selected keys
 static std::vector<KeyFrame>
@@ -641,12 +721,13 @@ void
 DSTransformKeysCommand::transformKey(const DopeSheetKeyPtr& key)
 {
     DSKnobPtr knobContext = key->context.lock();
+    KnobGuiPtr knobGui = knobContext ? knobContext->getKnobGui() : KnobGuiPtr();
 
-    if (!knobContext) {
-        return;
+    if (!knobGui) {
+        return; // a row whose parameter GUI is gone (DopeSheetEditor::forgetUndoHistoryOf())
     }
 
-    KnobIPtr knob = knobContext->getKnobGui()->getKnob();
+    KnobIPtr knob = knobGui->getKnob();
     knob->transformValueAtTime(eCurveChangeReasonDopeSheet, key->key.getTime(), ViewSpec::all(), knobContext->getDimension(), _transform, &key->key);
 }
 
@@ -662,7 +743,7 @@ DSTransformKeysCommand::mergeWith(const QUndoCommand *other)
     const DSTransformKeysCommand *cmd = dynamic_cast<const DSTransformKeysCommand *>(other);
 
     assert(cmd);
-    if ( !cmd || ( cmd->id() != id() ) ) {
+    if ( !cmd || ( cmd->id() != id() ) || !sameMergeGroup(*cmd) ) {
         return false;
     }
 
@@ -702,6 +783,12 @@ DSTransformKeysCommand::mergeWith(const QUndoCommand *other)
 
 ////////////////////////// DSLeftTrimReaderCommand //////////////////////////
 
+bool
+DSLeftTrimReaderCommand::editsNode(const Node* node) const
+{
+    return isNodeRowOf(_readerContext.lock(), node);
+}
+
 DSLeftTrimReaderCommand::DSLeftTrimReaderCommand(const DSNodePtr &reader,
                                                  double oldTime,
                                                  double newTime,
@@ -736,6 +823,9 @@ DSLeftTrimReaderCommand::trimLeft(double firstFrame)
     }
 
     NodePtr node = nodeContext->getInternalNode();
+    if (!node) {
+        return; // see moveReader()
+    }
 
     KnobIntBase *firstFrameKnob = dynamic_cast<KnobIntBase *>( node->getKnobByName(kReaderParamNameFirstFrame).get() );
     assert(firstFrameKnob);
@@ -767,7 +857,7 @@ DSLeftTrimReaderCommand::mergeWith(const QUndoCommand *other)
     const DSLeftTrimReaderCommand *cmd = dynamic_cast<const DSLeftTrimReaderCommand *>(other);
 
     assert(cmd);
-    if ( !cmd || ( cmd->id() != id() ) ) {
+    if ( !cmd || ( cmd->id() != id() ) || !sameMergeGroup(*cmd) ) {
         return false;
     }
 
@@ -787,6 +877,12 @@ DSLeftTrimReaderCommand::mergeWith(const QUndoCommand *other)
 }
 
 ////////////////////////// DSRightTrimReaderCommand //////////////////////////
+
+bool
+DSRightTrimReaderCommand::editsNode(const Node* node) const
+{
+    return isNodeRowOf(_readerContext.lock(), node);
+}
 
 DSRightTrimReaderCommand::DSRightTrimReaderCommand(const DSNodePtr &reader,
                                                    double oldTime,
@@ -823,6 +919,9 @@ DSRightTrimReaderCommand::trimRight(double lastFrame)
     }
 
     NodePtr node = nodeContext->getInternalNode();
+    if (!node) {
+        return; // see moveReader()
+    }
 
     KnobIntBase *lastFrameKnob = dynamic_cast<KnobIntBase *>( node->getKnobByName(kReaderParamNameLastFrame).get() );
     assert(lastFrameKnob);
@@ -854,7 +953,7 @@ DSRightTrimReaderCommand::mergeWith(const QUndoCommand *other)
     const DSRightTrimReaderCommand *cmd = dynamic_cast<const DSRightTrimReaderCommand *>(other);
 
     assert(cmd);
-    if ( !cmd || ( cmd->id() != id() ) ) {
+    if ( !cmd || ( cmd->id() != id() ) || !sameMergeGroup(*cmd) ) {
         return false;
     }
 
@@ -874,6 +973,12 @@ DSRightTrimReaderCommand::mergeWith(const QUndoCommand *other)
 }
 
 ////////////////////////// DSSlipReaderCommand //////////////////////////
+
+bool
+DSSlipReaderCommand::editsNode(const Node* node) const
+{
+    return isNodeRowOf(_readerContext.lock(), node);
+}
 
 DSSlipReaderCommand::DSSlipReaderCommand(const DSNodePtr &dsNodeReader,
                                          double dt,
@@ -911,7 +1016,7 @@ DSSlipReaderCommand::mergeWith(const QUndoCommand *other)
     const DSSlipReaderCommand *cmd = dynamic_cast<const DSSlipReaderCommand *>(other);
 
     assert(cmd);
-    if ( !cmd || ( cmd->id() != id() ) ) {
+    if ( !cmd || ( cmd->id() != id() ) || !sameMergeGroup(*cmd) ) {
         return false;
     }
 
@@ -940,6 +1045,9 @@ DSSlipReaderCommand::slipReader(double dt)
     }
 
     NodePtr node = nodeContext->getInternalNode();
+    if (!node) {
+        return; // see moveReader()
+    }
 
     KnobIntBase *firstFrameKnob = dynamic_cast<KnobIntBase *>( node->getKnobByName(kReaderParamNameFirstFrame).get() );
     assert(firstFrameKnob);
@@ -994,6 +1102,18 @@ DSSlipReaderCommand::slipReader(double dt)
 
 ////////////////////////// DSRemoveKeysCommand //////////////////////////
 
+bool
+DSRemoveKeysCommand::editsNode(const Node* node) const
+{
+    for (std::vector<DopeSheetKey>::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
+        if ( isKnobRowOf(it->context.lock(), node) ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 DSRemoveKeysCommand::DSRemoveKeysCommand(const std::vector<DopeSheetKey> &keys,
                                          DopeSheetEditor *model,
                                          QUndoCommand *parent)
@@ -1031,14 +1151,12 @@ DSRemoveKeysCommand::addOrRemoveKeyframe(bool add)
     for (std::vector<DopeSheetKey>::iterator it = _keys.begin(); it != _keys.end(); ++it) {
         DopeSheetKey selected = (*it);
         DSKnobPtr knobContext = selected.context.lock();
-        if (!knobContext) {
-            continue;
+        KnobGuiPtr knobGui = knobContext ? knobContext->getKnobGui() : KnobGuiPtr();
+        if (!knobGui) {
+            continue; // see DSTransformKeysCommand::transformKey()
         }
 
-        KnobGuiPtr knobGui = knobContext->getKnobGui();
-        assert(knobGui);
-
-        std::pair<std::set<KnobGuiPtr>::iterator,bool> ok = knobsSet.insert(knobGui);
+        std::pair<std::set<KnobGuiPtr>::iterator, bool> ok = knobsSet.insert(knobGui);
         if (ok.second) {
             knobGui->getKnob()->beginChanges();
         }
@@ -1058,6 +1176,18 @@ DSRemoveKeysCommand::addOrRemoveKeyframe(bool add)
 }
 
 ////////////////////////// DSSetSelectedKeysInterpolationCommand //////////////////////////
+
+bool
+DSSetSelectedKeysInterpolationCommand::editsNode(const Node* node) const
+{
+    for (std::list<DSKeyInterpolationChange>::const_iterator it = _changes.begin(); it != _changes.end(); ++it) {
+        if ( isKnobRowOf(it->_key->context.lock(), node) ) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 DSSetSelectedKeysInterpolationCommand::DSSetSelectedKeysInterpolationCommand(const std::list<DSKeyInterpolationChange> &changes,
                                                                              DopeSheetEditor *model,
@@ -1088,10 +1218,11 @@ DSSetSelectedKeysInterpolationCommand::setInterpolation(bool undo)
     std::vector<KnobIPtr> knobs;
     for (std::list<DSKeyInterpolationChange>::iterator it = _changes.begin(); it != _changes.end(); ++it) {
         DSKnobPtr knobContext = it->_key->context.lock();
-        if (!knobContext) {
-            continue;
+        KnobGuiPtr knobGui = knobContext ? knobContext->getKnobGui() : KnobGuiPtr();
+        if (!knobGui) {
+            continue; // see DSTransformKeysCommand::transformKey()
         }
-        KnobIPtr knob = knobContext->getKnobGui()->getKnob();
+        KnobIPtr knob = knobGui->getKnob();
         if ( std::find(knobs.begin(), knobs.end(), knob) == knobs.end() ) {
             knobs.push_back(knob);
             knob->beginCurvesChanges();
@@ -1100,16 +1231,17 @@ DSSetSelectedKeysInterpolationCommand::setInterpolation(bool undo)
     for (std::list<DSKeyInterpolationChange>::iterator it = _changes.begin(); it != _changes.end(); ++it) {
         KeyframeTypeEnum interp = undo ? it->_oldInterpType : it->_newInterpType;
         DSKnobPtr knobContext = it->_key->context.lock();
-        if (!knobContext) {
+        KnobGuiPtr knobGui = knobContext ? knobContext->getKnobGui() : KnobGuiPtr();
+        if (!knobGui) {
             continue;
         }
 
-        knobContext->getKnobGui()->getKnob()->setInterpolationAtTime(eCurveChangeReasonDopeSheet,
-                                                                     ViewSpec::all(),
-                                                                     knobContext->getDimension(),
-                                                                     it->_key->key.getTime(),
-                                                                     interp,
-                                                                     &it->_key->key);
+        knobGui->getKnob()->setInterpolationAtTime(eCurveChangeReasonDopeSheet,
+                                                   ViewSpec::all(),
+                                                   knobContext->getDimension(),
+                                                   it->_key->key.getTime(),
+                                                   interp,
+                                                   &it->_key->key);
     }
     for (const KnobIPtr& knob : knobs) {
         ignore_result( knob->endCurvesChanges() );
@@ -1117,10 +1249,11 @@ DSSetSelectedKeysInterpolationCommand::setInterpolation(bool undo)
     // the keyframes returned in the brackets may have had the derivatives from before their refresh: read them again
     for (std::list<DSKeyInterpolationChange>::iterator it = _changes.begin(); it != _changes.end(); ++it) {
         DSKnobPtr knobContext = it->_key->context.lock();
-        if (!knobContext) {
+        KnobGuiPtr knobGui = knobContext ? knobContext->getKnobGui() : KnobGuiPtr();
+        if (!knobGui) {
             continue;
         }
-        CurvePtr curve = knobContext->getKnobGui()->getKnob()->getCurve( ViewIdx(0), knobContext->getDimension() );
+        CurvePtr curve = knobGui->getKnob()->getCurve( ViewIdx(0), knobContext->getDimension() );
         KeyFrame k;
         if ( curve && curve->getKeyFrameWithTime(it->_key->key.getTime(), &k) ) {
             it->_key->key = k;
@@ -1131,6 +1264,18 @@ DSSetSelectedKeysInterpolationCommand::setInterpolation(bool undo)
 }
 
 ////////////////////////// DSAddKeysCommand //////////////////////////
+
+bool
+DSPasteKeysCommand::editsNode(const Node* node) const
+{
+    for (std::list<DSKnobWPtr>::const_iterator it = _dstKnobs.begin(); it != _dstKnobs.end(); ++it) {
+        if ( isKnobRowOf(it->lock(), node) ) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 DSPasteKeysCommand::DSPasteKeysCommand(const std::vector<DopeSheetKey> &keys,
                                        const std::list<DSKnobPtr>& dstKnobs,

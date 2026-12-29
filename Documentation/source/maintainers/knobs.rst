@@ -290,6 +290,72 @@ script can fail where validation doesn't (an expression that raises at frame 0,
 such as ``1 / frame``): the expression is kept, with what the script
 registered before it failed.
 
+A knob without a holder has no Python variable, and no expression: ``setExpressionInternal`` refuses it, and
+``cloneExpressions`` gives it none (the copies that ``createKnobCopy`` makes for undo commands record the expressions
+apart). The parameters of a Roto shape or paint stroke are the exception: ``RotoDrawableItem`` makes itself their item
+(``KnobHelper::setExpressionItem``), and ``getExpressionHolder`` returns the effect of its Roto node, which gives the
+variables, the random seed, and the cache of the results by render (its time and view). ``thisItem`` and
+``thisParam`` are found once, when the expression is compiled, and given to the function as the default values of its
+arguments: an evaluation looks nothing up. The parameter keeps the function (``Expr::function``), and no Python
+attribute is set for it. Its arguments hold the item (a Python ``ItemBase`` keeps a strong reference), so the
+function is released when the item is removed or its node destroyed (``RotoContext::uninstallExpressions``,
+``KnobHelper::releaseExpressionFunctions``). It is compiled again when the node or the item is renamed
+(``RotoContext::onItemScriptNameChanged``) and when the item is inserted (``RotoContext::addItem``: a pasted or
+duplicated copy was compiled with the original's name). The parameter reads the item's name only under the lock that
+the item's destructor takes to clear it (``KnobHelper::getExpressionItemScriptName``): a render thread may release
+the item. These cover every item, those of a deactivated layer too
+(``RotoContext::getAllDrawableItems``), as do the restore of a project, the Python export and the dependencies of a
+render, which give render arguments to the nodes that the items' expressions read
+(``KnobHolder::getAllExpressionDependenciesRecursive``, which walks the items only once one of their parameters may
+read another node, ``RotoContext::onItemKnobMayReadOtherParameters``: not for the selection, which links them to the
+node's own parameters). Python takes the GIL, and a script that holds it may call the
+Roto context: the render reads the items' parameters with the Roto locks released
+(`CP.22 <https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-unknown>`_). Read without a time,
+an item's parameter with an expression is read at the timeline's frame (``KnobHelper::getCurrentTime``): the items'
+tree is chosen at that frame, and the render code reads the per-frame values at its time. Without an expression it is
+read at frame 0, as Natron 2.5 read it, so that its projects render the same: an animated Life Time Frame, for
+example (``RotoDrawableItem::isActivated``, which reads one with an expression at the frame of the render).
+
+A selected item's parameter that follows the node's parameter has its expressions (``RotoContext::linkItemKnob``).
+The node's parameter only shows the expression of the selected item (``KnobI::areExpressionsShownOnly``): it doesn't
+compile it, which would fail on ``thisItem``, nor saves or exports it, and its value is the item's own, read without
+its master, which is the node's parameter (``KnobHelper::getExpressionShownFrom``, main thread only): when the item's
+expression fails, the item gives its own value. An expression set on it is validated with the first selected item
+(``KnobHelper::validateExpression``), so that Python and the GUI's expression editor and fields accept ``thisItem``,
+and refused, for a script (``failIfInvalid``), when no item is selected and no script made one (see below). An expression set on the node's parameter goes to every
+selected item (``onNodeKnobExpressionChanged``), without linking to it those that kept their own value, as an edit of
+its value does: each keeps its own value and keyframes under it, and keeps the expression when it is deselected. The
+undo of ``SetExpressionCommand`` gives the selected items their own expressions back (``RotoItemKnobStates``).
+``RotoDrawableItem::load`` keeps the saved expressions, which ``Node::storeKnobsLinks`` restores once all the nodes
+exist, except from a project of Natron 2.5 or earlier, which copied the node's expression into the selected items
+without evaluating it; while it restores the node's own (``RotoContext::RestoringExpressions``), they are not given
+to the selected items. A node saved by Natron 2.5 or earlier (``NodeSerialization::isSavedByNatron26OrLater``) is the
+exception: the selected items followed its parameters there, so they get the node's expressions and render as in
+2.5 (``RotoContext::restoreItemsExpressions``): the Beziers that the load of 2.5 selected, those of the saved
+selection and of its selected layers, linked or not, and no stroke, which 2.5 didn't select again; when no item gets
+one, the error log says that the next save doesn't keep it.
+
+Natron 2.5 selected each shape that ``Roto.create*()`` made, so that a script then set it through the node's
+parameters (its PyPlug exporter wrote the node's expressions after the shapes, and hand-written scripts set the
+node's Center or Opacity). While no item is selected, a script runs under that rule (``RotoContextPrivate::natron25ScriptRule``),
+unless it is the script of a file of Natron 2.6 or later (``AppInstance::isRunningScriptOfNatron26File``, from the
+exporter version of the PyPlug, which covers a hand-written ``createInstanceExt()`` in such a file). The
+item that it makes (``RotoContext::onShapeMadeByScript``) is treated as 2.5's ``selectInternal`` treated the selected
+item: the node's parameters take its values and keyframes and keep their expressions (``Knob::clone`` copies only an
+expression), which it gets. It then gets the expressions set on the node's parameters (``onNodeKnobExpressionChanged``,
+validated with it by ``getItemKnobShownBy``) and their values and keyframes, copied, not linked
+(``giveNodeKnobToNatron25ScriptShape``). After ``Roto.createLayer()`` (2.5 selected the layer) no item follows the
+node, whose parameters keep the expressions set then (``RotoContext::keepsNatron25ScriptExpressions``) for the next
+item; when the script makes none, ``onNatron25ScriptReturned`` logs those that no shape got. While the item has the
+expression of a node's parameter, that parameter reads the item's value (``getItemKnobShownBy``), as 2.5's node
+evaluated its expression. The rule ends (``endNatron25ScriptRule``) when the selection changes, on an edit of the
+properties panel (``eValueChangedReasonUserEdited``, ``eValueChangedReasonNatronGuiEdited``), and when the outermost
+script that ``interpretPythonScript`` runs on the main thread returns (``callWhenMainThreadScriptReturns``), also
+after an event loop nested in it (``loadProject``, ``waitForRenders``, a progress bar); a ``create*()`` outside such
+a script (the ``-t`` prompt) ends it when the event loop runs (a zero-time ``QTimer``). So it reaches no later
+edit. Unlike 2.5, whose items had no parameters of their own, an earlier item keeps the expressions it got, as a
+deselected item does.
+
 When a knob that an expression reads changes,
 ``refreshListenersAfterValueChange`` does not copy anything: it clears the
 cached expression results of the listening knob (``clearExpressionsResults``)

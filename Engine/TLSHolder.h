@@ -144,6 +144,8 @@ public:
 private:
 
     //This is the "TLS" object: it stores a set of all TLSHolder's who used the TLS to clean it up afterwards
+    // _objectMutex protects _object->objects; taken before a holder's perThreadDataMutex (the cleanups run under it),
+    // and never held while a holder or the data it removed is destroyed
     mutable SharedMutex _objectMutex;
     GlobalTLSObjectPtr _object;
 };
@@ -209,6 +211,7 @@ private:
     virtual void copyTLS(const QThread* fromThread, const QThread* toThread) const OVERRIDE FINAL;
 
     //Store a cache on the object to be faster than using the getOrCreate... function from AppTLS
+    // protects perThreadData; taken after AppTLS's _objectMutex, never before it
     mutable SharedMutex perThreadDataMutex;
     mutable ThreadDataMap perThreadData;
 };

@@ -12,7 +12,7 @@ attributes are now set, read and deleted with setattr(), getattr() and delattr()
 which "app1.Group1.__debug__ = ..." can't set either. Built-in nodes only.
 """
 
-import __main__  # app1, whose attributes Natron declares (natron.getInstance(0) is another App object)
+import __main__  # app1, whose attributes Natron declares
 import os
 import tempfile
 

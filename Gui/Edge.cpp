@@ -144,6 +144,18 @@ Edge::Edge(int inputNb_,
     refreshState(false);
 }
 
+// the colour of the input labels: the text colour of the preferences
+static QColor
+labelTextColor()
+{
+    double r, g, b;
+    appPTR->getCurrentSettings()->getTextColor(&r, &g, &b);
+    QColor txt;
+    txt.setRgbF( Image::clamp(r, 0., 1.), Image::clamp(g, 0., 1.), Image::clamp(b, 0., 1.) );
+
+    return txt;
+}
+
 void
 EdgePrivate::initLabel()
 {
@@ -152,11 +164,7 @@ EdgePrivate::initLabel()
     if ( (inputNb != -1) && dst ) {
         label = new NodeGraphSimpleTextItem(dst->getDagGui(), _publicInterface, false);
         label->setText( QString::fromUtf8( dst->getNode()->getInputLabel(inputNb).c_str() ) );
-        QColor txt;
-        double r, g, b;
-        appPTR->getCurrentSettings()->getTextColor(&r, &g, &b);
-        txt.setRgbF( Image::clamp(r, 0., 1.), Image::clamp(g, 0., 1.), Image::clamp(b, 0., 1.) );
-        label->setBrush(txt);
+        label->setBrush( labelTextColor() );
         QFont f = qApp->font();
         bool antialias = appPTR->getCurrentSettings()->isNodeGraphAntiAliasingEnabled();
         if (!antialias) {
@@ -854,6 +862,13 @@ Edge::paint(QPainter *painter,
     if (dst) {
         if ( dst->getDagGui()->isDoingNavigatorRender() ) {
             return;
+        }
+    }
+    // the label follows a change of the text colour (a theme chosen in the Preferences repaints the node graph)
+    if (_imp->label) {
+        const QColor txt = labelTextColor();
+        if (_imp->label->brush().color() != txt) {
+            _imp->label->setBrush(txt);
         }
     }
 

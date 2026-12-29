@@ -217,6 +217,7 @@ TEST(OfxCPURenderSupport, ScanOffersGPUOnlyPluginsWithTheirAPIs)
         // CPU "false", with OpenGL and the buffer APIs, or the buffer APIs only
         { "net.natron.test.GPUApisNoCPU", openGL || buffers },
         { "net.natron.test.GPUApisNoCPUNoGL", buffers },
+        { "net.natron.test.GPUApisNoCPUTiles", buffers },
         // CPU "false", CUDA only (it declares it only where Natron has CUDA: Linux and Windows)
         { "net.natron.test.GPUApisCUDAOnly", cuda },
         // CPU "false", only the buffer API that Natron doesn't build on this OS
@@ -236,11 +237,13 @@ TEST(OfxCPURenderSupport, ScanOffersGPUOnlyPluginsWithTheirAPIs)
 
 // A project (.ntp or Python) that has a node of a plug-in that Natron doesn't offer (here one that can't render on the
 // CPU and declares only a GPU API that Natron doesn't build on this OS) loads it as the real node, not a placeholder, with no missing
-// plug-in, and the node fails to render with an error: it never renders on the CPU ("a host SHOULD render a plug-in
-// that sets this property to "false" only with a GPU API that the plug-in supports, never with images in CPU memory",
-// ofxGPURender.h). Outside a load, it gets no new node, and a placeholder for one (a pasted Group's child) says why;
-// the documentation still makes its node, out of the project, as DocumentationGroups lists it.
-TEST(OfxCPURenderSupport, ProjectNodeOfAPluginNotOfferedFailsToRender)
+// plug-in. The node is disabled from the load on, with an error message that says why, before any render (#2800): it
+// passes its input through (it has none here: it renders nothing), and it never renders on the CPU ("a host SHOULD
+// render a plug-in that sets this property to "false" only with a GPU API that the plug-in supports, never with images
+// in CPU memory", ofxGPURender.h). It failed to render instead, with its message set by the failed render only.
+// Outside a load, it gets no new node, and a placeholder for one (a pasted Group's child) says why; the documentation
+// still makes its node, out of the project, as DocumentationGroups lists it.
+TEST(OfxCPURenderSupport, ProjectNodeOfAPluginNotOfferedIsDisabled)
 {
     if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.GPUApis" }) ) {
         return;
@@ -322,17 +325,140 @@ TEST(OfxCPURenderSupport, ProjectNodeOfAPluginNotOfferedFailsToRender)
         ASSERT_TRUE(node) << output;
         EXPECT_FALSE( dynamic_cast<PlaceholderNode*>( node->getEffectInstance().get() ) ) << "the real node";
         EXPECT_EQ( std::string(kGPUApisOtherOSOnly), node->getPluginID() );
+        EXPECT_TRUE( node->isNodeDisabled() );
+        QString message;
+        int type = 0;
+        node->getPersistentMessage(&message, &type, false);
+        EXPECT_EQ( (int)eMessageTypeError, type );
+        EXPECT_NE( std::string::npos, message.toStdString().find("This node is disabled, and passes its input through: the plug-in ") ) << message.toStdString();
+        EXPECT_NE( std::string::npos, message.toStdString().find("is not offered on this host: it can't render on the CPU, and it needs " + std::string(kOtherOSApi) + ",") )
+                << message.toStdString();
 
         const int cpuRenders = NatronTestPlugin::counter("GPUApisOtherOSOnly.CPU");
         testing::internal::CaptureStdout();
         const bool rendered = bool( NatronTestPlugin::renderFrame(node, 1.) );
         output = testing::internal::GetCapturedStdout();
-        EXPECT_FALSE(rendered) << "it can't render on the CPU, nor with a GPU API of this build";
-        EXPECT_NE( std::string::npos, output.find("cannot render on the CPU") ) << output;
+        EXPECT_FALSE(rendered) << "disabled, with no input";
+        EXPECT_EQ( std::string::npos, output.find("cannot render on the CPU") ) << output;
         EXPECT_EQ( cpuRenders, NatronTestPlugin::counter("GPUApisOtherOSOnly.CPU") ) << "never on the CPU";
         node.reset();
         project->resetProject();
     }
+}
+
+// A node whose plug-in stops being offered (a re-probe that found no device for the GPU API that it needs; here the
+// test marks it, and refreshes the node) is disabled, and passes its input through; when the plug-in is offered again
+// (AppManager::refreshOfferedPlugins(), which a re-probe calls), it renders again, unless the user disabled it
+// meanwhile, and its message is gone. The nodes downstream render the new output each time (the hash of the node
+// changed, as for a change of its Disable parameter). Before #2800, its renders failed, with an error, until a device
+// was found again.
+TEST(OfxCPURenderSupport, NodeOfAPluginNoLongerOfferedIsDisabledUntilItIsOfferedAgain)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    Plugin* plugin = pluginOf(kNatronTestPluginGenerator);
+    ASSERT_TRUE(plugin);
+    ASSERT_TRUE( plugin->isOffered() );
+    NatronTest::ProjectResetScope resetProject;
+    NodePtr generator = NatronTest::createNode(kNatronTestPluginGenerator);
+    NodePtr downstream = NatronTest::createNode(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE(generator && downstream);
+    ASSERT_TRUE( downstream->connectInput(generator, 0) );
+    ASSERT_TRUE( bool( NatronTestPlugin::renderFrame(downstream, 1.) ) );
+
+    const auto messageOf = [](const NodePtr& node) {
+        QString message;
+        int type = 0;
+        node->getPersistentMessage(&message, &type, false);
+
+        return message.toStdString();
+    };
+    for (const bool userDisabled : { false, true }) {
+        SCOPED_TRACE(userDisabled ? "disabled by the user meanwhile" : "enabled by the user");
+        {
+            NotOfferedScope notOffered;
+            notOffered.add(plugin);
+            ASSERT_FALSE( plugin->isOffered() );
+            EXPECT_TRUE( generator->refreshPluginAvailability() );
+            EXPECT_TRUE( generator->isPluginUnavailable() );
+            EXPECT_TRUE( generator->isNodeDisabled() );
+            EXPECT_NE( std::string::npos, messageOf(generator).find("is not offered on this host: not offered by the test") ) << messageOf(generator);
+            EXPECT_FALSE( bool( NatronTestPlugin::renderFrame(downstream, 1.) ) ) << "the Generator passes its (missing) input through";
+            if (userDisabled) {
+                generator->setNodeDisabled(true);
+            }
+            // a re-probe: it can render on the CPU, it is offered again, and its nodes are refreshed
+            appPTR->refreshOfferedPlugins();
+            ASSERT_TRUE( plugin->isOffered() );
+        }
+        EXPECT_FALSE( generator->isPluginUnavailable() );
+        EXPECT_EQ( std::string(), messageOf(generator) );
+        EXPECT_EQ( userDisabled, generator->isNodeDisabled() );
+        EXPECT_EQ( !userDisabled, bool( NatronTestPlugin::renderFrame(downstream, 1.) ) );
+        EXPECT_FALSE( generator->refreshPluginAvailability() ) << "no change";
+    }
+}
+
+// A node loaded while its plug-in is not offered passes its input through: it and the nodes downstream don't have
+// the hashes that they have in a session where it renders, although the project saves the same knobs ages, so that
+// they don't share cached images (the caches are restored from disk at start-up). A second load in the same state
+// gives the same hashes (#2800).
+TEST(OfxCPURenderSupport, NodeLoadedWhileItsPluginIsNotOfferedHasAnotherHash)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    Plugin* plugin = pluginOf(kNatronTestPluginGenerator);
+    ASSERT_TRUE(plugin);
+    ASSERT_TRUE( plugin->isOffered() );
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    NatronTest::ProjectResetScope resetProject;
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const QString name = QString::fromUtf8("hash.ntp");
+    {
+        NodePtr generator = NatronTest::createNode(kNatronTestPluginGenerator);
+        NodePtr downstream = NatronTest::createNode(PLUGINID_NATRON_DOT);
+        ASSERT_TRUE(generator && downstream);
+        generator->setScriptName("Generator");
+        downstream->setScriptName("Downstream");
+        ASSERT_TRUE( downstream->connectInput(generator, 0) );
+        QString savedPath;
+        ASSERT_TRUE( project->saveProject(dir, name, &savedPath, eProjectFileFormatText) );
+    }
+    // the hashes of the Generator and of the Dot after a load, with the plug-in offered or not
+    const auto loadHashes = [&](bool offered) {
+        std::pair<U64, U64> hashes(0, 0);
+        project->resetProject();
+        NotOfferedScope notOffered;
+        if (!offered) {
+            notOffered.add(plugin);
+        }
+        testing::internal::CaptureStdout();
+        testing::internal::CaptureStderr();
+        const bool loaded = project->loadProject(dir, name, false, true, eMissingPluginsActionFail);
+        std::string output = testing::internal::GetCapturedStdout();
+        output += testing::internal::GetCapturedStderr();
+        EXPECT_TRUE(loaded) << output;
+        NodePtr generator = project->getNodeByName("Generator");
+        NodePtr downstream = project->getNodeByName("Downstream");
+        EXPECT_TRUE(generator && downstream) << output;
+        if (generator && downstream) {
+            EXPECT_EQ( !offered, generator->isPluginUnavailable() );
+            hashes = std::make_pair( generator->getHashValue(), downstream->getHashValue() );
+        }
+        project->resetProject();
+
+        return hashes;
+    };
+    const std::pair<U64, U64> renders = loadHashes(true);
+    const std::pair<U64, U64> unavailable = loadHashes(false);
+    EXPECT_EQ( renders, loadHashes(true) ) << "the same hashes in the same state";
+    EXPECT_EQ( unavailable, loadHashes(false) ) << "the same hashes in the same state";
+    EXPECT_NE( renders.first, unavailable.first ) << "the Generator";
+    EXPECT_NE( renders.second, unavailable.second ) << "the node downstream";
 }
 
 // The version that a node gets without a version (app.createNode("X"), a node shortcut) or with a major version that

@@ -39,10 +39,17 @@ CLANG_DIAG_OFF(uninitialized)
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
+#include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/Node.h"
+#include "Gui/CurveEditor.h"
+#include "Gui/DopeSheetEditor.h"
+#include "Gui/Gui.h"
 #include "Gui/KnobGui.h"
 #include "Gui/ClickableLabel.h"
 #include "Gui/KnobGuiGroup.h"
+#include "Gui/NodeGui.h"
+#include "Gui/NodeSettingsPanel.h"
 #include "Gui/GuiApplicationManager.h"
 #include "Gui/TabGroup.h"
 
@@ -903,6 +910,19 @@ KnobGuiContainerHelper::createKnobHorizontalFieldContainer(QWidget* parent) cons
 void
 KnobGuiContainerHelper::deleteKnobGui(const KnobIPtr& knob)
 {
+    // The undo commands of the Curve Editor hold the curves that they edit, which belong to the GUI of the
+    // parameters: a command on a parameter whose GUI is deleted here (Effect.removeParam(), a user parameter edited
+    // or made again) would edit a deleted curve, so the Curve Editor forgets the edits of the node; so does the Dope
+    // Sheet, whose commands hold the rows of the parameters
+    const EffectInstance* effect = dynamic_cast<const EffectInstance*>( knob->getHolder() );
+    Gui* gui = getGui();
+    if ( effect && gui && gui->getCurveEditor() ) {
+        gui->getCurveEditor()->forgetUndoHistoryOf( effect->getNode().get() );
+    }
+    if ( effect && gui && gui->getDopeSheetEditor() ) {
+        gui->getDopeSheetEditor()->forgetUndoHistoryOf( effect->getNode().get() );
+    }
+
     KnobPagePtr isPage = std::dynamic_pointer_cast<KnobPage>(knob);
 
     if ( isPage && isPagingEnabled() ) {
@@ -974,6 +994,23 @@ KnobGuiContainerHelper::deleteKnobGui(const KnobIPtr& knob)
                 it->second->removeGui();
                 _imp->knobsMap.erase(it);
             }
+        }
+    }
+
+    // the Curve Editor and the Dope Sheet have a row for each animated parameter, which holds its GUI: the rows of the
+    // node are made again without the deleted one, as in DockablePanel::onKnobsRecreated(), which Effect.removeParam()
+    // and the deletion of a parameter in the Manage User Parameters dialog don't call (the row stayed, and in the Dope
+    // Sheet a click on the node's row failed an assertion); only while its panel is open, as both hold only those
+    // nodes (DockablePanel::setClosedInternal())
+    NodePtr node = effect ? effect->getNode() : NodePtr();
+    if ( node && gui && knob->canAnimate() && knob->isAnimationEnabled() ) {
+        NodeGuiPtr nodeGui = std::dynamic_pointer_cast<NodeGui>( node->getNodeGui() );
+        if ( nodeGui && nodeGui->getSettingPanel() && !nodeGui->getSettingPanel()->isClosed() ) {
+            if ( gui->getCurveEditor() ) {
+                gui->getCurveEditor()->remakeNode(nodeGui);
+            }
+            gui->removeNodeGuiFromDopeSheetEditor(nodeGui);
+            gui->addNodeGuiToDopeSheetEditor(nodeGui);
         }
     }
 } // KnobGuiContainerHelper::deleteKnobGui

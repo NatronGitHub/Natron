@@ -63,9 +63,16 @@ Track::~Track()
 {
 }
 
+// The functions that edit a track (create, rename, reset it, set or remove its user keyframes) or start tracking raise
+// RuntimeError off the main thread (raiseIfNotMainThread()), as those that edit the Roto items (#2523). The parameters
+// of a track can be set on any thread, and Tracker.stopTracking() only asks the tracking thread to stop, under its
+// mutexes, as the Stop button does.
 void
 Track::setScriptName(const QString& scriptName)
 {
+    if ( raiseIfNotMainThread("Track.setScriptName()") ) {
+        return;
+    }
     if ( raiseIfMarkerDeleted( _marker.lock() ) ) {
         return;
     }
@@ -119,7 +126,8 @@ Track::getParams() const
     if (!marker) {
         return ret;
     }
-    const KnobsVec& knobs = marker->getKnobs();
+    // a copy made under the marker's mutex, as in Effect::getParams()
+    const KnobsVec knobs = marker->getKnobs_mt_safe();
 
     for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
         Param* p = Effect::createParamWrapperForKnob(*it);
@@ -134,6 +142,9 @@ Track::getParams() const
 void
 Track::setLabel(const QString& label)
 {
+    if ( raiseIfNotMainThread("Track.setLabel()") ) {
+        return;
+    }
     if ( raiseIfMarkerDeleted( _marker.lock() ) ) {
         return;
     }
@@ -174,6 +185,9 @@ Track::getUserKeyframes(std::list<int>* frames) const
 void
 Track::setUserKeyframe(int frame)
 {
+    if ( raiseIfNotMainThread("Track.setUserKeyframe()") ) {
+        return;
+    }
     if ( raiseIfMarkerDeleted( _marker.lock() ) ) {
         return;
     }
@@ -187,6 +201,9 @@ Track::setUserKeyframe(int frame)
 void
 Track::removeUserKeyframe(int frame)
 {
+    if ( raiseIfNotMainThread("Track.removeUserKeyframe()") ) {
+        return;
+    }
     if ( raiseIfMarkerDeleted( _marker.lock() ) ) {
         return;
     }
@@ -200,6 +217,9 @@ Track::removeUserKeyframe(int frame)
 void
 Track::reset()
 {
+    if ( raiseIfNotMainThread("Track.reset()") ) {
+        return;
+    }
     if ( raiseIfMarkerDeleted( _marker.lock() ) ) {
         return;
     }
@@ -244,6 +264,9 @@ Tracker::startTracking(const std::list<Track*>& marks,
                        int end,
                        bool forward)
 {
+    if ( raiseIfNotMainThread("Tracker.startTracking()") ) {
+        return;
+    }
     if ( raiseIfContextDeleted( _ctx.lock() ) ) {
         return;
     }
@@ -354,6 +377,9 @@ newTrack(const TrackerContextPtr& ctx,
 Track*
 Tracker::createTrack()
 {
+    if ( raiseIfNotMainThread("Tracker.createTrack()") ) {
+        return {};
+    }
     if ( raiseIfContextDeleted( _ctx.lock() ) ) {
         return {};
     }
@@ -365,6 +391,9 @@ Tracker::createTrack()
 Track*
 Tracker::createTrack(bool usePatternMatching)
 {
+    if ( raiseIfNotMainThread("Tracker.createTrack()") ) {
+        return {};
+    }
     if ( raiseIfContextDeleted( _ctx.lock() ) ) {
         return {};
     }

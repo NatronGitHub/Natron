@@ -114,15 +114,16 @@ through its tools.
      - **Bezier**, **Ellipse**, **Rectangle**.
    * - Paint brush
      - :kbd:`N`
-     - **Solid** paint brush, **Pencil** (draws an open Bezier curve, painted
-       like a stroke, that you can edit point by point later), **Eraser**.
+     - **Solid** paint brush, **Pencil** (draws an open Bezier curve, drawn as
+       a ribbon, that you can edit point by point later), **Eraser**.
    * - Clone (RotoPaint only)
      - :kbd:`C`
      - **Clone**, **Reveal**.
    * - Effect (RotoPaint only)
      - :kbd:`X`
-     - **Blur**, **Smear** (blurs and drags the image along the pen
-       direction).
+     - **Blur**, **Sharpen** (an unsharp mask: adds half the difference
+       between the image and its blur), **Smear** (blurs and drags the image
+       along the pen direction).
    * - Merging (RotoPaint only)
      - :kbd:`E`
      - **Dodge** (brightens the image), **Burn** (darkens it).
@@ -218,7 +219,8 @@ which you can change later in the **Stroke** tab of the Properties panel.
 - **Pressure Affects Opacity / Size / Hardness**: with a graphics tablet, the
   pen pressure changes these values along the stroke.
 - **Build-Up**: the stroke builds up where it paints over itself.
-- **Effect Strength** (Blur tool only).
+- **Effect Strength** (Blur and Sharpen tools): the size of the blur, the
+  full width at half maximum of a Gaussian, in pixels.
 - **Multi-Stroke** (on by default): successive strokes painted with the same tool are added to
   the same item of the list. Select another tool to start a new item.
 - **Life Time**: the frames where the next stroke is rendered (see `Strokes
@@ -251,7 +253,9 @@ Viewer also show:
 - **Source**: *foreground* (the painted result of the items below the stroke),
   *background* (the image connected to **Bg**, unpainted), or *background2* to
   *background10* (**Bg2** to **Bg10**). Choosing the Clone tool selects
-  *background*, the Reveal tool *background2*.
+  *foreground*, so that a Clone stroke over a shape copies the shape, the
+  Reveal tool *background2*. Clone strokes of projects made with Natron 2.5
+  and earlier keep their source.
 - To set the clone offset, hold :kbd:`Ctrl` (:kbd:`Cmd` on macOS) and drag in
   the Viewer. The source is drawn as a second circle with a cross. **Reset
   Transform** sets the offset back to zero. After painting, the offset of each
@@ -344,6 +348,53 @@ feather to its edge, instead of staying opaque up to the edge.
 Where the feathers of two parts of a shape overlap (a narrow gap, a concave
 corner, crossing feather points), they blend smoothly, without a hard edge.
 
+Open shapes
+-----------
+
+An open shape (a Bezier left open, or a curve drawn with the **Pencil**) is
+drawn as a ribbon along its curve: opaque over **Width** pixels on each side
+of the curve (10 by default), with rounded corners. **Start Type** and **End
+Type** set its two ends: **Rounded** (a half disc, the default) or
+**Square** (cut across the curve at its end point). Its edge is antialiased.
+The brush parameters (**Brush Size**, **Brush Spacing**, **Brush Hardness**,
+**Build-up** and the pressure options) don't apply to a ribbon and are
+disabled while one is selected.
+
+The width and the feather of the ribbon can vary along the curve. Each point
+has a width, a factor of **Width** (1 by default), and a feather, a number of
+pixels over which the ribbon fades out past its opaque part (0 by default);
+both are interpolated along the curve between the points. In the Viewer,
+right-click a selected point of an open shape and choose **Widen Ribbon at
+Selected Point(s)** or **Narrow Ribbon at Selected Point(s)** to multiply or
+divide its width by 1.25. From Python, the
+:meth:`~NatronEngine.BezierCurve.setPointOpenSplineWidth` and
+:meth:`~NatronEngine.BezierCurve.setPointOpenSplineFeather` methods of the
+shape set them.
+
+**Visible portion** (in the **Stroke** tab) draws only
+part of the length of the ribbon, from its start to its end as fractions of
+the length of the curve: animating its end from 0 to 1 draws the ribbon
+progressively along the curve (a write-on). Each end of the visible part
+keeps its **Start Type** or **End Type**.
+
+Open shapes of projects, copies and PyPlugs that Natron 2.5 and earlier saved,
+which have the **Natron 2.5** fall-off curve, are painted with the brush, as
+Natron 2.5 painted them: the brush parameters apply to them, and **Width**,
+**Start Type** and **End Type** are disabled. Their width is not read from a
+Python script either: a script written for Natron 2.5 that sets the brush size
+of an open shape doesn't change the width of a ribbon.
+
+Inverted shapes
+---------------
+
+**Inverted** (in the **General** tab of a closed shape) draws everything
+outside the shape and nothing inside it: 1 outside and 0 inside, before the
+shape's opacity and color. It covers the format of the node, the format of
+**Bg**, or the **Output Format** without **Bg**, and nothing past it. In
+the list of shapes and strokes of the Properties panel, a click in the
+inversion column (its header has the Inverted icon) switches it for the
+selected closed shapes. It doesn't apply to open shapes or paint strokes.
+
 Life time
 ---------
 
@@ -377,16 +428,39 @@ operator. The result is then merged over the **Bg** input, if it is connected.
   the shapes and strokes draw over a transparent image (**Premultiply by**:
   *Shapes*), so that the colour is black outside them; the alpha of the output
   is unchanged (outside the shapes, that of **Bg**). Use it only if **Bg** is
-  opaque or unpremultiplied, and only alpha is drawn. Projects saved by Natron
-  2.5 and earlier open with *Output alpha*, the alpha of the output (the
-  background's included), which they were made with; a PyPlug made with Natron
-  2.5 gets *Shapes* when it is added to a project.
+  opaque or unpremultiplied, and only alpha is drawn. The projects, copies and
+  PyPlugs that Natron 2.5 and earlier saved open with *Output alpha*, the alpha
+  of the output (the background's included), which they were made with; a
+  PyPlug written by hand gets *Shapes*. A preset saved by Natron 2.5 leaves
+  **Premultiply by** as it is on the node.
   For example, to cut a person out of a plate: connect the plate to **Bg** of
   a Roto node, draw the person's outline (Roto only draws alpha), and check
   **Premultiply**. The output is the person over black. Its alpha is the
   plate's outside the person: with the plate's alpha set to 0 (with a
   Shuffle, for example), it is the person's alpha, and the output is ready to
   be merged *over* a new background; with an opaque plate, it stays 1.
+- **Output Format** sets the format of the output when **Bg** is not
+  connected: *Project* (the default) follows the project format, *Format*
+  uses the format chosen next to it, and *Inputs* takes the format of the
+  first input that is connected, in input order (**Bg2** to **Bg10**, then
+  **Mask**), or the project format without one, as Natron 2.5 and earlier
+  did: the projects, copies and PyPlugs that they saved open with *Inputs*.
+  With **Bg**, the output has the format of **Bg**.
+- **Clip To** sets the region the output is clipped to; outside it, the
+  output is black and transparent. The output covers **Bg** and the shapes
+  and strokes, clipped to: nothing (*No Clip*), the region of definition of
+  **Bg** (*BBox*; no clip without **Bg**), the format of **Bg** (*Format*,
+  the default; the **Output Format** without **Bg**), or the union or the
+  intersection of the two (*Union BBox+Format*, *Intersect BBox+Format*; the
+  format without **Bg**). It applies only at the frames where a shape or a
+  stroke is drawn: otherwise, **Bg** goes through unclipped. With an image on
+  the **Mask** input, the mask mixes the clipped output with **Bg** (see
+  `The Mask input`_), outside the region too: where the mask is black, the
+  output is **Bg**, and where it is white, it is black outside the region. A
+  **Mix** below 1 mixes the clipped output with **Bg** in the same way. The projects,
+  copies and PyPlugs that Natron 2.5 and earlier saved open with *No Clip*,
+  which they were made with; a PyPlug written by hand gets *Format*. A preset
+  saved by Natron 2.5 leaves **Clip To** as it is on the node.
 
 The Mask input
 --------------
@@ -408,7 +482,7 @@ combine a shape with a keyed matte, see :doc:`tutorials-keying-luminance`. See a
 :doc:`compositing-merge` and :doc:`compositing-channels`.
 
 .. note:: Natron 2.6 does not render motion blur on Roto shapes, and it has
-   no B-spline shapes and no per-shape "invert" switch. To invert a matte, use
-   the **stencil** or **out** operation of a
+   no B-spline shapes. To invert a whole matte rather than one shape (see
+   `Inverted shapes`_), use the **stencil** or **out** operation of a
    :ref:`Merge <net.sf.openfx.MergePlugin>` node, or an
    :ref:`Invert <net.sf.openfx.Invert>` node.

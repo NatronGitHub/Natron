@@ -138,6 +138,13 @@ public:
     void setFeatherPointBroken(int index, bool broken);
     bool isFeatherPointBroken(int index) const;
 
+    // The ribbon of an open shape at the control point at index: its width, a multiplier of the shape's Width (1 by
+    // default), and its feather, in pixels beyond the edge (0 by default). Not animated.
+    void setPointOpenSplineWidth(int index, double multiplier);
+    double getPointOpenSplineWidth(int index) const;
+    void setPointOpenSplineFeather(int index, double feather);
+    double getPointOpenSplineFeather(int index) const;
+
     int getNumControlPoints() const;
 
     void getKeyframes(std::list<double>* keys) const;
@@ -222,6 +229,13 @@ public:
     Layer* getBaseLayer() const;
     ItemBase* getItemByName(const QString& name) const;
     std::list<ItemBase*> getSelectedItems() const;
+    // Selects item, as a click in the Roto panel does: its parameters follow the node's. A layer selects its items.
+    // None does nothing; an item that is not in this node raises ValueError.
+    void selectItem(ItemBase* item);
+    // Deselects item, which keeps the values of its parameters. None does nothing; an item that is not in this node
+    // raises ValueError.
+    void deselectItem(ItemBase* item);
+    void clearSelection();
     Layer* createLayer();
     BezierCurve* createBezier(double x, double y, double time);
     // A Bezier that is painted along its curve with the brush, never closed nor filled (the Pencil tool)

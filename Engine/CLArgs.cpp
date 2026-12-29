@@ -47,6 +47,7 @@
 #include "Global/StrUtils.h"
 
 #include "Engine/AppManager.h"
+#include "Engine/RenderScale.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -63,6 +64,7 @@ public:
     QString defaultOnProjectLoadedScript;
     std::list<CLArgs::WriterArg> writers;
     std::list<CLArgs::ReaderArg> readers;
+    std::list<CLArgs::ProxyFileArg> proxyFiles; // --proxy-file
     std::list<std::string> pythonCommands;
     std::list<std::string> settingCommands; //!< executed after loading the settings
     bool isBackground;
@@ -76,11 +78,13 @@ public:
     std::list<std::pair<int, std::pair<int, int> > > frameRanges;
     bool rangeSet;
     bool enableRenderStats;
+    unsigned int renderMipmapLevel; // --render-scale
     bool noDialogs;
     std::optional<MissingPluginsActionEnum> missingPluginsAction; // --missing-plugins
     bool isEmpty;
     mutable QString imageFilename;
     QString exportDocsPath;
+    QString upgradeNodesPath; // --upgrade-nodes
     QString testScript;
 
     CLArgsPrivate()
@@ -90,6 +94,7 @@ public:
         , defaultOnProjectLoadedScript()
         , writers()
         , readers()
+        , proxyFiles()
         , pythonCommands()
         , settingCommands()
         , isBackground(false)
@@ -102,10 +107,12 @@ public:
         , frameRanges()
         , rangeSet(false)
         , enableRenderStats(false)
+        , renderMipmapLevel(0)
         , noDialogs(false)
         , isEmpty(true)
         , imageFilename()
         , exportDocsPath()
+        , upgradeNodesPath()
         , testScript()
     {
     }
@@ -250,6 +257,7 @@ CLArgs::operator=(const CLArgs& other)
     _imp->cacheDir = other._imp->cacheDir;
     _imp->writers = other._imp->writers;
     _imp->readers = other._imp->readers;
+    _imp->proxyFiles = other._imp->proxyFiles;
     _imp->pythonCommands = other._imp->pythonCommands;
     _imp->settingCommands = other._imp->settingCommands;
     _imp->isBackground = other._imp->isBackground;
@@ -259,11 +267,13 @@ CLArgs::operator=(const CLArgs& other)
     _imp->frameRanges = other._imp->frameRanges;
     _imp->rangeSet = other._imp->rangeSet;
     _imp->enableRenderStats = other._imp->enableRenderStats;
+    _imp->renderMipmapLevel = other._imp->renderMipmapLevel;
     _imp->noDialogs = other._imp->noDialogs;
     _imp->missingPluginsAction = other._imp->missingPluginsAction;
     _imp->isEmpty = other._imp->isEmpty;
     _imp->imageFilename = other._imp->imageFilename;
     _imp->exportDocsPath = other._imp->exportDocsPath;
+    _imp->upgradeNodesPath = other._imp->upgradeNodesPath;
     _imp->useDefaultSettings = other._imp->useDefaultSettings;
     _imp->testScript = other._imp->testScript;
 }
@@ -320,10 +330,11 @@ CLArgs::printUsage(const std::string& programName)
         "  --clear-openfx-cache\n"
         "    Clears the OpenFX plugins cache on startup.\n"
         "  --cache-dir <folder>\n"
-        "    Use this folder for the disk caches (the cached images and the OpenFX\n"
-        "    plugins cache), instead of NATRON_DISK_CACHE_PATH or the \"Disk cache\n"
-        "    path\" preference. Outside of the default folder, the cache version is\n"
-        "    kept in a file of the folder, not in the preferences.\n"
+        "    Use this folder for the disk caches (the cached images, the OpenFX\n"
+        "    plugins cache and the OpenCL program binaries), instead of\n"
+        "    NATRON_DISK_CACHE_PATH or the \"Disk cache path\" preference.\n"
+        "    Outside of the default folder, the cache version is kept in a file\n"
+        "    of the folder, not in the preferences.\n"
         "  --no-settings\n"
         "    When passed on the command-line, the %1 settings will not be restored\n"
         "    from the preferences file on disk so that %1 uses the default ones.\n"
@@ -404,6 +415,35 @@ CLArgs::printUsage(const std::string& programName)
         "     This option is useful for debugging purposes or to control that a render\n"
         "     is working correctly.\n"
         "     **Please note** that it does not work when writing video files.\n"
+        "  --render-scale <scale>\n"
+        "     Render and write the frames at a render scale (as the proxy mode of the\n"
+        "     viewer does): images whose width and height are scaled by <scale>,\n"
+        "     which can be 1 (the default: full-size images), 0.5, 0.25, 0.125, 0.0625\n"
+        "     or 0.03125. At a scale other than 1, the frames are written to the\n"
+        "     writer's Proxy File, never to its File: the writer must support\n"
+        "     rendering at a render scale, have a Proxy File (its Proxy File\n"
+        "     parameter, or --proxy-file) that differs from its File, and its Proxy\n"
+        "     Scale parameter must be <scale> (this option doesn't set it), else the\n"
+        "     render fails. The Write nodes of -o render only at scale 1.\n"
+        "  --upgrade-nodes <filename>\n"
+        "     Upgrade every node of the project, in its Groups too, to the latest\n"
+        "     installed major version of its plug-in, print what changed for each\n"
+        "     node (the parameters not carried over, the new ones, the defaults that\n"
+        "     changed), and save the project to <filename> (.ntp, or .py for a Python\n"
+        "     script), without rendering. PyPlugs, Read and Write nodes, and the\n"
+        "     multi-instance trackers of Natron 2.0 that have a later version are\n"
+        "     listed with the reason, and not upgraded; the nodes inside a PyPlug are\n"
+        "     its own and are not listed. The render options (-w, -i, -o,\n"
+        "     --proxy-file, --render-scale, -s, a frame range) are refused with it;\n"
+        "     -c runs before the project loads and -l after, before the upgrade. The\n"
+        "     exit status is 0 if the project was saved.\n"
+        "  --proxy-file <Writer node script name> <filename>\n"
+        "     Set the Proxy File of the given Write node: the file that its renders at a\n"
+        "     render scale other than 1 (--render-scale) write to, as -w sets its File.\n"
+        "     If no such node exists in the project file, or if it has no Proxy File,\n"
+        "     the process will abort. Several --proxy-file options can be set, one per\n"
+        "     Write node. You may only specify absolute file paths. It does not change\n"
+        "     the renders that a script starts itself.\n"
         "  <frameRanges>\n"
         "      One or more frame ranges, separated by commas.\n"
         "      Each frame range must be one of the following:\n"
@@ -420,6 +460,7 @@ CLArgs::printUsage(const std::string& programName)
         "  %1Renderer -w MyWriter /FastDisk/Pictures/sequence'###'.exr 1-100 /Users/Me/MyNatronProjects/MyProject.ntp\n"
         "  %1Renderer -w MyWriter -w MySecondWriter 1-10 /Users/Me/MyNatronProjects/MyProject.ntp\n"
         "  %1Renderer -w MyWriter 1-10 -l /Users/Me/Scripts/onProjectLoaded.py /Users/Me/MyNatronProjects/MyProject.ntp\n"
+        "  %1Renderer -w MyWriter --proxy-file MyWriter /FastDisk/Pictures/half'###'.exr --render-scale 0.5 1-100 /Users/Me/MyNatronProjects/MyProject.ntp\n"
         "\n"
         /* Text must hold in 80 columns ************************************************/
         "Options for the execution of Python scripts:\n"
@@ -493,6 +534,12 @@ const std::list<CLArgs::ReaderArg>&
 CLArgs::getReaderArgs() const
 {
     return _imp->readers;
+}
+
+const std::list<CLArgs::ProxyFileArg>&
+CLArgs::getProxyFileArgs() const
+{
+    return _imp->proxyFiles;
 }
 
 const std::list<std::string>&
@@ -605,6 +652,12 @@ CLArgs::areRenderStatsEnabled() const
     return _imp->enableRenderStats;
 }
 
+unsigned int
+CLArgs::getRenderMipmapLevel() const
+{
+    return _imp->renderMipmapLevel;
+}
+
 bool
 CLArgs::areDialogsDisabled() const
 {
@@ -627,6 +680,12 @@ const QString &
 CLArgs::getExportDocsPath() const
 {
     return _imp->exportDocsPath;
+}
+
+const QString&
+CLArgs::getUpgradeNodesPath() const
+{
+    return _imp->upgradeNodesPath;
 }
 
 const QString&
@@ -935,6 +994,54 @@ CLArgsPrivate::parse()
     }
 
     {
+        QStringList::iterator it = hasToken( QString::fromUtf8("render-scale"), QString() );
+        if ( it != args.end() ) {
+            // it sets the scale of the renders of the command line, which exist only in background mode, as -w does
+            if (!isBackground || isInterpreterMode) {
+                std::cout << tr("You cannot use the --render-scale option in interactive or interpreter mode").toStdString() << std::endl;
+                error = 1;
+
+                return;
+            }
+            it = args.erase(it);
+            bool ok = false;
+            const double scale = ( it == args.end() ) ? 0. : it->toDouble(&ok);
+            const std::optional<RenderScale> renderScale = ok ? RenderScale::fromProxyScale(scale) : std::nullopt;
+            if (!renderScale) {
+                std::cout << tr("--render-scale must be followed by %1").arg( QString::fromUtf8( RenderScale::proxyScalesText().c_str() ) ).toStdString() << std::endl;
+                error = 1;
+
+                return;
+            }
+            renderMipmapLevel = renderScale->toMipmapLevel();
+            it = args.erase(it);
+        }
+    }
+
+    {
+        QStringList::iterator it = hasToken( QString::fromUtf8("upgrade-nodes"), QString() );
+        if ( it != args.end() ) {
+            // it loads the project in background mode, as the renders of the command line do
+            if (!isBackground || isInterpreterMode) {
+                std::cout << tr("You cannot use the --upgrade-nodes option in interactive or interpreter mode").toStdString() << std::endl;
+                error = 1;
+
+                return;
+            }
+            it = args.erase(it);
+            if ( it == args.end() || it->startsWith( QChar::fromLatin1('-') ) ) {
+                std::cout << tr("--upgrade-nodes must be followed by the file name of the upgraded project").toStdString() << std::endl;
+                error = 1;
+
+                return;
+            }
+            // the working directory of the process may change
+            upgradeNodesPath = QFileInfo(*it).absoluteFilePath();
+            it = args.erase(it);
+        }
+    }
+
+    {
         QStringList::iterator it = hasToken( QString::fromUtf8("export-docs"), QString() );
         if ( it != args.end() ) {
             it = args.erase(it);
@@ -1237,6 +1344,67 @@ CLArgsPrivate::parse()
         readers.push_back(r);
     } // for (;;)
 
+    // Parse the proxy files (--proxy-file <Writer node script name> <filename>), which, as -w, exist only in
+    // background mode
+    for (;; ) {
+        QStringList::iterator it = hasToken( QString::fromUtf8("proxy-file"), QString() );
+        if ( it == args.end() ) {
+            break;
+        }
+
+        if (!isBackground || isInterpreterMode) {
+            std::cout << tr("You cannot use the --proxy-file option in interactive or interpreter mode").toStdString() << std::endl;
+            error = 1;
+
+            return;
+        }
+
+        it = args.erase(it);
+
+        if ( it == args.end() || it->startsWith( QChar::fromLatin1('-') ) ) {
+            std::cout << tr("You must specify the name of a Write node when using the --proxy-file option").toStdString() << std::endl;
+            error = 1;
+
+            return;
+        }
+
+        // a Write node inside a group is given by its fully qualified name (Group1.Write1), as for -w
+        std::string pythonConform = NATRON_PYTHON_NAMESPACE::makeNameScriptFriendlyWithDots( it->toStdString() );
+        if (it->toStdString() != pythonConform) {
+            std::cout << tr("The name of the Write node specified is not valid: it cannot contain non alpha-numerical "
+                            "characters other than the dots that separate a group from the node inside it (Group1.Write1), "
+                            "and must not start with a digit.").toStdString() << std::endl;
+            error = 1;
+
+            return;
+        }
+
+        CLArgs::ProxyFileArg p;
+        p.name = *it;
+        it = args.erase(it);
+
+        if ( it == args.end() || it->startsWith( QChar::fromLatin1('-') ) ) {
+            std::cout << tr("You must specify the proxy file name for the following Write node: ").toStdString() << p.name.toStdString() << std::endl;
+            error = 1;
+
+            return;
+        }
+
+        p.filename = *it;
+        it = args.erase(it);
+#ifdef __NATRON_UNIX__
+        p.filename = AppManager::qt_tildeExpansion(p.filename);
+#endif
+        if ( !QFileInfo(p.filename).isAbsolute() ) {
+            std::cout << tr("The proxy file name of %1 must be an absolute file path: %2").arg(p.name, p.filename).toStdString() << std::endl;
+            error = 1;
+
+            return;
+        }
+
+        proxyFiles.push_back(p);
+    } // for (;;)
+
     bool atLeastOneOutput = false;
     ///Parse outputs
     for (;; ) {
@@ -1251,6 +1419,13 @@ CLArgsPrivate::parse()
 
         if (!isBackground) {
             std::cout << tr("You cannot use the -o option in interactive or interpreter mode").toStdString() << std::endl;
+            error = 1;
+
+            return;
+        }
+        // the Write node that -o creates has no Proxy File, which a render at a render scale writes to
+        if (renderMipmapLevel != 0) {
+            std::cout << tr("The -o option renders only at scale 1: for a render at a render scale, use -w with --proxy-file").toStdString() << std::endl;
             error = 1;
 
             return;
@@ -1351,9 +1526,11 @@ CLArgsPrivate::parse()
     qDebug() << "isBackground:" << isBackground;
     qDebug() << "isInterpreterMode:" << isInterpreterMode;
     qDebug() << "enableRenderStats:" << enableRenderStats;
+    qDebug() << "renderMipmapLevel:" << renderMipmapLevel;
     qDebug() << "noDialogs:" << noDialogs;
     qDebug() << "missingPluginsAction:" << ( missingPluginsAction ? (int)*missingPluginsAction : -1 );
     qDebug() << "exportDocsPath:" << exportDocsPath;
+    qDebug() << "upgradeNodesPath:" << upgradeNodesPath;
     qDebug() << "ipcPipe:" << ipcPipe;
     qDebug() << "defaultOnProjectLoadedScript:" << defaultOnProjectLoadedScript;
     qDebug() << "settingCommands:";
@@ -1372,6 +1549,10 @@ CLArgsPrivate::parse()
     for (auto&& it: readers) {
         qDebug() << it.name << it.filename;
     }
+    qDebug() << "proxyFiles:";
+    for (auto&& it: proxyFiles) {
+        qDebug() << it.name << it.filename;
+    }
     qDebug() << "atLeastOneOutput:" << atLeastOneOutput;
     qDebug() << "filename:" << filename;
     qDebug() << "rangeSet:" << rangeSet;
@@ -1387,6 +1568,15 @@ CLArgsPrivate::parse()
     }
     qDebug() << "* End of command-line parsing results.";
 #endif // DEBUG
+
+    // --upgrade-nodes saves the project and renders nothing: a render option would be ignored
+    if ( !upgradeNodesPath.isEmpty() &&
+         ( !writers.empty() || !readers.empty() || !proxyFiles.empty() || rangeSet || (renderMipmapLevel != 0) || enableRenderStats ) ) {
+        std::cout << tr("You cannot use the --upgrade-nodes option with the render options (-w, -i, -o, --proxy-file, --render-scale, -s, a frame range)").toStdString() << std::endl;
+        error = 1;
+
+        return;
+    }
 
     // In interpreter mode, -o renders nothing, and a frame range after the script is the script's: 2.5.0 accepted
     // "-t script.py -o out.exr 1-10"

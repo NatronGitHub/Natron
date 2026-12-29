@@ -678,9 +678,11 @@ OfxEffectInstance::createOfxImageEffectInstance(OFX::Host::ImageEffect::ImageEff
     if (context == eContextWriter) {
         _imp->isOutput = true;
     }
-    if (context == eContextWriter || context == eContextReader) {
-        // Writers don't support render scale (full-resolution images are written to disk)
-        // Readers don't support render scale otherwise each mipmap level would require a file decoding
+    if (context == eContextReader) {
+        // Readers don't support render scale otherwise each mipmap level would require a file decoding.
+        // Writers are probed as the other effects are: a render to disk at a render scale (App.render(), NatronRenderer
+        // --render-scale) writes scaled images with a writer that supports it, and fails with one that doesn't. Every
+        // other render calls the actions of a writer at scale 1 (EffectInstance::supportsRenderScaleMaybe())
         setSupportsRenderScaleMaybe(eSupportsNo);
     }
 
@@ -1793,9 +1795,9 @@ OfxEffectInstance::getInputsWithOutputComponents() const
 static KnobHolder*
 knobsHolderOf(OfxEffectInstance* effect)
 {
-    const NodePtr container = effect->getNode()->getIOContainer();
+    const EffectInstancePtr container = effect->getNode()->getIOContainerEffect();
     if (container) {
-        return container->getEffectInstance().get();
+        return container.get();
     }
 
     return effect;
@@ -1832,6 +1834,11 @@ OfxEffectInstance::onInputChanged(int inputNo)
                                             0);
         assert(_imp->effect);
 
+        // The input edition of Node::onInputChanged() keeps this node from being evaluated during the action, but the
+        // knobs of an encoder (decoder) are those of its Write (Read) node, which it doesn't cover: what the plug-in
+        // sets there is evaluated once the action has returned, as in the other actions (#2102, #2479)
+        KnobHolder* const container = knobsHolderOf(this);
+        const KnobChanges_RAII changes( (container != this) ? container : nullptr );
         InstanceChangedBracket_RAII bracket(this, kOfxChangeUserEdited, ViewIdx(0), 0);
         _imp->effect->clipInstanceChangedAction(clip->getName(), kOfxChangeUserEdited, time, scale);
     }
@@ -2361,9 +2368,8 @@ OfxEffectInstance::getRegionsOfInterest(double time,
             ///The RoI might be infinite if the getRoI action of the plug-in doesn't do anything and the input effect has an
             ///infinite rod.
             ifInfiniteclipRectToProjectDefault(&inputRoi);
-            //if (!inputRoi.isNull()) {
-            ret->insert( std::make_pair(inputNode, inputRoi) );
-            //}
+            // two clips may read the same node (A and B of a Merge, Source and Mask): merge their regions
+            mergeRoI(ret, inputNode, inputRoi);
         }
     }
 } // getRegionsOfInterest
@@ -2484,10 +2490,13 @@ OfxEffectInstance::getFrameRange(double *first,
     if (st == kOfxStatOK) {
         *first = range.min;
         *last = range.max;
-    } else if (st == kOfxStatReplyDefault) {
-        // The default, in ofxImageEffect.h: "the union of all the frame ranges of the connected non optional input
-        // clips, infinite if no non optional input clip is connected", for the General context, the only one where
-        // the action is defined: optional inputs (e.g. Mask) don't count. "In all other the host is in strict control over the
+    } else {
+        // kOfxStatReplyDefault, or a failure (kOfxStatFailed, kOfxStatErrMemory, or invalid values in outArgs, which
+        // HostSupport reports as kOfxStatFailed): the action gave no frame range, so the effect gets the default, never
+        // uninitialised values (which getFrameRange_public() would cache, and the clips would show to plug-ins).
+        // The default, in ofxImageEffect.h: "the union of all the frame ranges of the non optional input clips, -
+        // infinite if there are no non optional input clips", for the General context, the only one where the action
+        // is defined; Natron reads it as the connected ones, and optional inputs (e.g. Mask) don't count. "In all other the host is in strict control over the
         // temporal duration of the effect": there, every connected input counts, optional ones included.
         getUnionOfInputFrameRanges( (_imp->context == eContextGeneral) ? eFrameRangeInputsNotOptional : eFrameRangeInputsAll,
                                     first, last );
@@ -2926,7 +2935,11 @@ OfxEffectInstance::render(const RenderActionArgs& args)
         }
         if ( gpuSession && ( (stat == kOfxStatGPURenderFailed) || (stat == kOfxStatGPUOutOfMemory) || (stat == kOfxStatErrMemory) ) ) {
             // the buffer APIs' failures, as OpenGL's below (HostSupport's <API>::gpuFailed()): render again without the
-            // API (the next one, or the CPU)
+            // API (the next one, or the CPU); out of memory, the device's idle memory is given back too
+            if (stat != kOfxStatGPURenderFailed) {
+                gpuSession->setOutOfMemory();
+            }
+
             return eStatusOutOfMemory;
         }
     }
@@ -3101,7 +3114,13 @@ OfxEffectInstance::onOverlayPenDown(double time,
         SET_CAN_SET_VALUE(true);
 
         _imp->overlayInteract->setKeyModifiers(modifiers);
-        OfxStatus stat = _imp->overlayInteract->penDownAction(time, renderScale.toOfxPointD(), view, _imp->overlayInteract->hasColorPicker() ? &_imp->overlayInteract->getLastColorPickerColor() : /*colourPicker=*/0, penPos, penPosViewport, pressure);
+        OfxStatus stat;
+        {
+            // the parameters that the plug-in sets are evaluated once the action has returned, as in the
+            // instance-changed actions (see EffectInstance::onKnobValueChanged_public(), #2102, #2479)
+            const KnobChanges_RAII changes( knobsHolderOf(this) );
+            stat = _imp->overlayInteract->penDownAction(time, renderScale.toOfxPointD(), view, _imp->overlayInteract->hasColorPicker() ? &_imp->overlayInteract->getLastColorPickerColor() : /*colourPicker=*/0, penPos, penPosViewport, pressure);
+        }
 
 
         redrawOverlayInteractIfNeeded();
@@ -3140,7 +3159,11 @@ OfxEffectInstance::onOverlayPenMotion(double time,
 
         SET_CAN_SET_VALUE(true);
         _imp->overlayInteract->setKeyModifiers(modifiers);
-        stat = _imp->overlayInteract->penMotionAction(time, renderScale.toOfxPointD(), view, _imp->overlayInteract->hasColorPicker() ? &_imp->overlayInteract->getLastColorPickerColor() : /*colourPicker=*/0, penPos, penPosViewport, pressure);
+        {
+            // what the plug-in sets is evaluated once the action has returned (see onOverlayPenDown())
+            const KnobChanges_RAII changes( knobsHolderOf(this) );
+            stat = _imp->overlayInteract->penMotionAction(time, renderScale.toOfxPointD(), view, _imp->overlayInteract->hasColorPicker() ? &_imp->overlayInteract->getLastColorPickerColor() : /*colourPicker=*/0, penPos, penPosViewport, pressure);
+        }
 
         redrawOverlayInteractIfNeeded();
 
@@ -3175,7 +3198,12 @@ OfxEffectInstance::onOverlayPenUp(double time,
 
         SET_CAN_SET_VALUE(true);
         _imp->overlayInteract->setKeyModifiers(modifiers);
-        OfxStatus stat = _imp->overlayInteract->penUpAction(time, renderScale.toOfxPointD(), view, _imp->overlayInteract->hasColorPicker() ? &_imp->overlayInteract->getLastColorPickerColor() : /*colourPicker=*/0, penPos, penPosViewport, pressure);
+        OfxStatus stat;
+        {
+            // what the plug-in sets is evaluated once the action has returned (see onOverlayPenDown())
+            const KnobChanges_RAII changes( knobsHolderOf(this) );
+            stat = _imp->overlayInteract->penUpAction(time, renderScale.toOfxPointD(), view, _imp->overlayInteract->hasColorPicker() ? &_imp->overlayInteract->getLastColorPickerColor() : /*colourPicker=*/0, penPos, penPosViewport, pressure);
+        }
 
         redrawOverlayInteractIfNeeded();
 
@@ -3206,7 +3234,12 @@ OfxEffectInstance::onOverlayKeyDown(double time,
         QByteArray keyStr = OfxOverlayInteract::keyStringFromText(keyText);
         SET_CAN_SET_VALUE(true);
         _imp->overlayInteract->setKeyModifiers( keyModifiersAfterKeyEvent(key, modifiers, true) );
-        OfxStatus stat = _imp->overlayInteract->keyDownAction( time, renderScale.toOfxPointD(), view,_imp->overlayInteract->hasColorPicker() ? &_imp->overlayInteract->getLastColorPickerColor() : /*colourPicker=*/0, (int)key, keyStr.data() );
+        OfxStatus stat;
+        {
+            // what the plug-in sets is evaluated once the action has returned (see onOverlayPenDown())
+            const KnobChanges_RAII changes( knobsHolderOf(this) );
+            stat = _imp->overlayInteract->keyDownAction( time, renderScale.toOfxPointD(), view, _imp->overlayInteract->hasColorPicker() ? &_imp->overlayInteract->getLastColorPickerColor() : /*colourPicker=*/0, (int)key, keyStr.data() );
+        }
 
         redrawOverlayInteractIfNeeded();
 
@@ -3233,7 +3266,12 @@ OfxEffectInstance::onOverlayKeyUp(double time,
         QByteArray keyStr = OfxOverlayInteract::keyStringFromText(keyText);
         SET_CAN_SET_VALUE(true);
         _imp->overlayInteract->setKeyModifiers( keyModifiersAfterKeyEvent(key, modifiers, false) );
-        OfxStatus stat = _imp->overlayInteract->keyUpAction( time, renderScale.toOfxPointD(), view, _imp->overlayInteract->hasColorPicker() ? &_imp->overlayInteract->getLastColorPickerColor() : /*colourPicker=*/0, (int)key, keyStr.data() );
+        OfxStatus stat;
+        {
+            // what the plug-in sets is evaluated once the action has returned (see onOverlayPenDown())
+            const KnobChanges_RAII changes( knobsHolderOf(this) );
+            stat = _imp->overlayInteract->keyUpAction( time, renderScale.toOfxPointD(), view, _imp->overlayInteract->hasColorPicker() ? &_imp->overlayInteract->getLastColorPickerColor() : /*colourPicker=*/0, (int)key, keyStr.data() );
+        }
 
         redrawOverlayInteractIfNeeded();
 
@@ -3263,7 +3301,12 @@ OfxEffectInstance::onOverlayKeyRepeat(double time,
 
         SET_CAN_SET_VALUE(true);
         _imp->overlayInteract->setKeyModifiers( keyModifiersAfterKeyEvent(key, modifiers, true) );
-        OfxStatus stat = _imp->overlayInteract->keyRepeatAction( time, renderScale.toOfxPointD(), view, _imp->overlayInteract->hasColorPicker() ? &_imp->overlayInteract->getLastColorPickerColor() : /*colourPicker=*/0, (int)key, keyStr.data() );
+        OfxStatus stat;
+        {
+            // what the plug-in sets is evaluated once the action has returned (see onOverlayPenDown())
+            const KnobChanges_RAII changes( knobsHolderOf(this) );
+            stat = _imp->overlayInteract->keyRepeatAction( time, renderScale.toOfxPointD(), view, _imp->overlayInteract->hasColorPicker() ? &_imp->overlayInteract->getLastColorPickerColor() : /*colourPicker=*/0, (int)key, keyStr.data() );
+        }
 
         redrawOverlayInteractIfNeeded();
 
@@ -3287,7 +3330,11 @@ OfxEffectInstance::onOverlayFocusGained(double time,
         OfxStatus stat;
         SET_CAN_SET_VALUE(true);
         _imp->overlayInteract->setKeyModifiersFromViewport();
-        stat = _imp->overlayInteract->gainFocusAction(time, renderScale.toOfxPointD(), view, _imp->overlayInteract->hasColorPicker() ? &_imp->overlayInteract->getLastColorPickerColor() : /*colourPicker=*/0);
+        {
+            // what the plug-in sets is evaluated once the action has returned (see onOverlayPenDown())
+            const KnobChanges_RAII changes( knobsHolderOf(this) );
+            stat = _imp->overlayInteract->gainFocusAction(time, renderScale.toOfxPointD(), view, _imp->overlayInteract->hasColorPicker() ? &_imp->overlayInteract->getLastColorPickerColor() : /*colourPicker=*/0);
+        }
         if (stat == kOfxStatOK) {
             return true;
         }
@@ -3308,7 +3355,11 @@ OfxEffectInstance::onOverlayFocusLost(double time,
         OfxStatus stat;
         SET_CAN_SET_VALUE(true);
         _imp->overlayInteract->setKeyModifiersFromViewport();
-        stat = _imp->overlayInteract->loseFocusAction(time, renderScale.toOfxPointD(), view, _imp->overlayInteract->hasColorPicker() ? &_imp->overlayInteract->getLastColorPickerColor() : /*colourPicker=*/0);
+        {
+            // what the plug-in sets is evaluated once the action has returned (see onOverlayPenDown())
+            const KnobChanges_RAII changes( knobsHolderOf(this) );
+            stat = _imp->overlayInteract->loseFocusAction(time, renderScale.toOfxPointD(), view, _imp->overlayInteract->hasColorPicker() ? &_imp->overlayInteract->getLastColorPickerColor() : /*colourPicker=*/0);
+        }
         if (stat == kOfxStatOK) {
             return true;
         }

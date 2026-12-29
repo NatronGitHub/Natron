@@ -70,7 +70,8 @@
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
         </modify-function>
-        <modify-function signature="renderBlocking(std::list&lt;Effect*&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;)">
+        <!-- bound as renderBlocking(tasks) (renderTasksFromPyList) -->
+        <modify-function signature="renderBlocking(std::list&lt;Effect*&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;,std::list&lt;double&gt;)">
             <modify-argument index="1">
                 <replace-type modified-type="PyList"/>
             </modify-argument>
@@ -81,6 +82,9 @@
                 <remove-argument/>
             </modify-argument>
             <modify-argument index="4">
+                <remove-argument/>
+            </modify-argument>
+            <modify-argument index="5">
                 <remove-argument/>
             </modify-argument>
             <inject-code class="target" position="beginning">
@@ -164,6 +168,11 @@
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%ARGUMENT_NAMES);
+                <insert-template name="boundAppObject"><replace from="$APP" to="%0"/><replace from="$TYPE" to="GuiApp"/></insert-template>
+                %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
+            </inject-code>
         </modify-function>
 
     </object-type>

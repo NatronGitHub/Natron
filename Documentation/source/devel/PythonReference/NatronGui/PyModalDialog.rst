@@ -84,6 +84,11 @@ You can then retrieve the value of a parameter once the dialog is finished using
     Unlike the :ref:`Effect<Effect>` class, parameters on modal dialogs are not automatically declared by Natron,
     which means you cannot do stuff like *dialog.intValue*
 
+A dialog is a Qt widget, which may only be used from the main thread:
+:func:`insertWidget()<NatronGui.PyModalDialog.insertWidget>`, :func:`addWidget()<NatronGui.PyModalDialog.addWidget>`
+and :func:`exec()<NatronGui.PyModalDialog.exec>` raise :class:`RuntimeError` when not called from the main
+thread. The other functions, and the Qt functions of the dialog and its widgets, don't check the thread: call them
+from the main thread too.
 
 
 Member functions description

@@ -1,9 +1,11 @@
 name: macOS SDK stages
 
 # The macOS MacPorts SDK of one architecture, in up to 4 chained stages of less than 6 hours
-# (macos_sdk.yml, which describes a stage), called by macos_sdk_build.yml. From scratch, the SDK
-# takes about 8.5 hours of runner time in 2 stages on Intel, 3.6 hours in 1 stage on arm64; an
-# update of the pinned SDK takes under an hour with a few upgrades. Outputs the id of the new SDK,
+# (macos_sdk.yml, which describes a stage), called by macos_sdk_build.yml. From scratch, the qt5
+# SDK takes about 4.2 hours of runner time on Intel and 2.3 hours on arm64, in 1 stage each, and
+# the qt6 SDK about 8.5 hours in 2 stages on Intel and 2.5 hours in 1 stage on arm64; an
+# update of the pinned SDK with a few upgrades takes about an hour on arm64 and up to 3 hours on
+# Intel. Outputs the id of the new SDK,
 # the artifact of this run with that name, and the SHA-256 of its archive (the line of
 # tools/sdk-pins.txt).
 on:
@@ -13,6 +15,10 @@ on:
         description: 'x86_64 or arm64'
         type: string
         required: true
+      flavour:
+        description: 'qt5 or qt6 (macos_sdk.sh SDK_FLAVOUR)'
+        type: string
+        default: qt5
       runner:
         description: 'The runner of the SDK: at most one macOS release above the deployment target (see macos_dmg.yml)'
         type: string
@@ -25,9 +31,13 @@ on:
         description: 'mode update: an asset <from>.tar.zst of the macos-sdk release to start from instead of the pinned SDK'
         type: string
         default: ''
+      pins_branch:
+        description: 'mode update: the branch of the pin line of the SDK to start from (macos_sdk.sh SDK_BRANCH; default: macos_sdk.sh branch)'
+        type: string
+        default: ''
     outputs:
       sdk:
-        description: 'The id of the new SDK (natron-sdk-macos-<arch>-<key>-<YYYYMMDD>-<run>)'
+        description: 'The id of the new SDK (natron-sdk-macos[-qt6]-<arch>-<key>-<YYYYMMDD>-<run>)'
         value: ${{ jobs.sdk-1.outputs.sdk || jobs.sdk-2.outputs.sdk || jobs.sdk-3.outputs.sdk || jobs.sdk-4.outputs.sdk }}
       sdk_sha256:
         description: 'The SHA-256 of its archive <id>.tar.zst'
@@ -44,10 +54,12 @@ jobs:
       actions: read
     with:
       arch: ${{ inputs.arch }}
+      flavour: ${{ inputs.flavour }}
       runner: ${{ inputs.runner }}
       stage: 1
       mode: ${{ inputs.mode }}
       from: ${{ inputs.from }}
+      pins_branch: ${{ inputs.pins_branch }}
   sdk-2:
     needs: sdk-1
     if: needs.sdk-1.outputs.state != ''
@@ -57,6 +69,7 @@ jobs:
       actions: read
     with:
       arch: ${{ inputs.arch }}
+      flavour: ${{ inputs.flavour }}
       runner: ${{ inputs.runner }}
       stage: 2
       state: ${{ needs.sdk-1.outputs.state }}
@@ -69,6 +82,7 @@ jobs:
       actions: read
     with:
       arch: ${{ inputs.arch }}
+      flavour: ${{ inputs.flavour }}
       runner: ${{ inputs.runner }}
       stage: 3
       state: ${{ needs.sdk-2.outputs.state }}
@@ -81,6 +95,7 @@ jobs:
       actions: read
     with:
       arch: ${{ inputs.arch }}
+      flavour: ${{ inputs.flavour }}
       runner: ${{ inputs.runner }}
       stage: 4
       state: ${{ needs.sdk-3.outputs.state }}
