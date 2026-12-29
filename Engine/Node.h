@@ -84,9 +84,9 @@ class Node
     , public std::enable_shared_from_this<Node>
     , public CacheEntryHolder
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
 
@@ -224,8 +224,8 @@ public:
     ///function called by EffectInstance to create a knob
     template <class K>
     std::shared_ptr<K> createKnob(const std::string &description,
-                                    int dimension = 1,
-                                    bool declaredByPlugin = true)
+                                  int dimension = 1,
+                                  bool declaredByPlugin = true)
     {
         return appPTR->getKnobFactory().createKnob<K>(getEffectInstance(), description, dimension, declaredByPlugin);
     }
@@ -483,8 +483,8 @@ public:
      **/
     ImagePlaneDesc findClosestSupportedComponents(int inputNb, const ImagePlaneDesc& comp) const;
     static ImagePlaneDesc findClosestInList(const ImagePlaneDesc& comp,
-                                             const std::list<ImagePlaneDesc> &components,
-                                             bool multiPlanar);
+                                            const std::list<ImagePlaneDesc> &components,
+                                            bool multiPlanar);
 
     ImageBitDepthEnum getBestSupportedBitDepth() const;
     bool isSupportedBitDepth(ImageBitDepthEnum depth) const;
@@ -678,9 +678,9 @@ public:
                                   std::list<std::list<std::pair<Point, double> > >* strokes,
                                   int* strokeIndex) const;
     ImagePtr getOrRenderLastStrokeImage(unsigned int mipmapLevel,
-                                                        double par,
-                                                        const ImagePlaneDesc& components,
-                                                        ImageBitDepthEnum depth) const;
+                                        double par,
+                                        const ImagePlaneDesc& components,
+                                        ImageBitDepthEnum depth) const;
 
     void setWhileCreatingPaintStroke(bool creating);
     bool isDuringPaintStrokeCreation() const;
@@ -2140,9 +2140,9 @@ private:
 class InspectorNode
     : public Node
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
 

@@ -54,12 +54,12 @@
 NATRON_NAMESPACE_ENTER
 
 ValueSerialization::ValueSerialization()
-: _serialization(0)
-, _knob()
-, _dimension(0)
-, _master()
-, _expression()
-, _exprHasRetVar(false)
+    : _serialization(0)
+    , _knob()
+    , _dimension(0)
+    , _master()
+    , _expression()
+    , _exprHasRetVar(false)
 {
 
 }
@@ -78,8 +78,8 @@ ValueSerialization::ValueSerialization(KnobSerializationBase* serialization,
 
 void
 ValueSerialization::initForLoad(KnobSerializationBase* serialization,
-                 const KnobIPtr & knob,
-                 int dimension)
+                                const KnobIPtr & knob,
+                                int dimension)
 {
     _serialization = serialization;
     _knob = knob;
@@ -102,9 +102,9 @@ ValueSerialization::ValueSerialization(const KnobIPtr & knob,
 
 void
 ValueSerialization::initForSave(const KnobIPtr & knob,
-                 int dimension,
-                 bool exprHasRetVar,
-                 const std::string& expr)
+                                int dimension,
+                                bool exprHasRetVar,
+                                const std::string& expr)
 {
     _knob = knob;
     _dimension = dimension;
@@ -400,7 +400,7 @@ endsWith(const std::string &str,
          const std::string &suffix)
 {
     return ( ( str.size() >= suffix.size() ) &&
-            (str.compare(str.size() - suffix.size(), suffix.size(), suffix) == 0) );
+             (str.compare(str.size() - suffix.size(), suffix.size(), suffix) == 0) );
 }
 
 static bool
@@ -415,7 +415,7 @@ equalsStringCaseInsensitive(const std::string& str1, const std::string& str2)
     return StrUtils::iequals(str1, str2);
 }
 
-typedef bool (*stringFuncPtr)(const std::string&,const std::string&);
+typedef bool (*stringFuncPtr)(const std::string&, const std::string&);
 
 NATRON_NAMESPACE_ANONYMOUS_ENTER
 
@@ -460,9 +460,9 @@ struct NatronVersionMatch
     int vMajor, vMinor, vRev;
 
     NatronVersionMatch()
-    : vMajor(-1)
-    , vMinor(-1)
-    , vRev(-1)
+        : vMajor(-1)
+        , vMinor(-1)
+        , vRev(-1)
     {
 
     }
@@ -482,10 +482,10 @@ struct KnobNameFilter
     NatronVersionMatch natronVersionMin, natronVersionMax;
 
     KnobNameFilter()
-    : filters()
-    , replacement()
-    , natronVersionMin()
-    , natronVersionMax()
+        : filters()
+        , replacement()
+        , natronVersionMin()
+        , natronVersionMax()
     {
 
     }
@@ -505,11 +505,11 @@ struct KnobChoiceOptionFilter
     NatronVersionMatch natronVersionMin, natronVersionMax;
 
     KnobChoiceOptionFilter()
-    : filters()
-    , optionFilters()
-    , replacement()
-    , natronVersionMin()
-    , natronVersionMax()
+        : filters()
+        , optionFilters()
+        , replacement()
+        , natronVersionMin()
+        , natronVersionMax()
     {
 
     }
@@ -957,27 +957,27 @@ bool matchKnobFilterInternal(const FILTER& filter, const std::string& name, cons
 
     // match natron version
     if ( natronVersionMajor != -1 &&
-        filter.natronVersionMin.vMajor != -1 &&
-        ( (natronVersionMajor < filter.natronVersionMin.vMajor) || // major < min.major
-         ( filter.natronVersionMin.vMinor != -1 &&
-          ( (natronVersionMajor == filter.natronVersionMin.vMajor &&  // major == min.major &&
-             natronVersionMinor < filter.natronVersionMin.vMinor) ||  //  minor < min.minor
-           ( filter.natronVersionMin.vRev != -1 &&
-            natronVersionMajor == filter.natronVersionMin.vMajor && // major == min.major &&
-            natronVersionMinor == filter.natronVersionMin.vMinor && // minor == min.minor &&
-            natronVersionRevision < filter.natronVersionMin.vRev) ) ) ) ) { // rev < min.rev
+         filter.natronVersionMin.vMajor != -1 &&
+         ( (natronVersionMajor < filter.natronVersionMin.vMajor) || // major < min.major
+           ( filter.natronVersionMin.vMinor != -1 &&
+             ( (natronVersionMajor == filter.natronVersionMin.vMajor &&  // major == min.major &&
+                natronVersionMinor < filter.natronVersionMin.vMinor) ||  //  minor < min.minor
+               ( filter.natronVersionMin.vRev != -1 &&
+                 natronVersionMajor == filter.natronVersionMin.vMajor && // major == min.major &&
+                 natronVersionMinor == filter.natronVersionMin.vMinor && // minor == min.minor &&
+                 natronVersionRevision < filter.natronVersionMin.vRev) ) ) ) ) { // rev < min.rev
         return false;
     }
     if (natronVersionMajor != -1 &&
         filter.natronVersionMax.vMajor != -1 &&
         ( (natronVersionMajor > filter.natronVersionMax.vMajor) || // major > max.major
-         ( filter.natronVersionMax.vMinor != -1 &&
-          ( (natronVersionMajor == filter.natronVersionMax.vMajor &&  // major == max.major &&
-             natronVersionMinor > filter.natronVersionMax.vMinor) ||  //  minor > max.minor
-           ( filter.natronVersionMax.vRev != -1 &&
-            natronVersionMajor == filter.natronVersionMax.vMajor && // major == max.major &&
-            natronVersionMinor == filter.natronVersionMax.vMinor && // minor == max.minor &&
-            natronVersionRevision > filter.natronVersionMax.vRev) ) ) ) ) { // rev > max.rev
+          ( filter.natronVersionMax.vMinor != -1 &&
+            ( (natronVersionMajor == filter.natronVersionMax.vMajor &&  // major == max.major &&
+               natronVersionMinor > filter.natronVersionMax.vMinor) ||  //  minor > max.minor
+              ( filter.natronVersionMax.vRev != -1 &&
+                natronVersionMajor == filter.natronVersionMax.vMajor && // major == max.major &&
+                natronVersionMinor == filter.natronVersionMax.vMinor && // minor == max.minor &&
+                natronVersionRevision > filter.natronVersionMax.vRev) ) ) ) ) { // rev > max.rev
         return false;
     }
 
@@ -994,17 +994,17 @@ bool matchKnobFilterInternal(const FILTER& filter, const std::string& name, cons
                     if (pluginVersionMajor != -1 &&
                         it2->pluginVersionMajorMin != -1 &&
                         ( (pluginVersionMajor < it2->pluginVersionMajorMin) ||
-                         (it2->pluginVersionMinorMin != -1 &&
-                          pluginVersionMajor == it2->pluginVersionMajorMin &&
-                          pluginVersionMinor < it2->pluginVersionMinorMin) ) ) {
+                          (it2->pluginVersionMinorMin != -1 &&
+                           pluginVersionMajor == it2->pluginVersionMajorMin &&
+                           pluginVersionMinor < it2->pluginVersionMinorMin) ) ) {
                         return false;
                     }
                     if (pluginVersionMajor != -1 &&
                         it2->pluginVersionMajorMax != -1 &&
                         ( (pluginVersionMajor > it2->pluginVersionMajorMax) ||
-                         (it2->pluginVersionMinorMax != -1 &&
-                          pluginVersionMajor == it2->pluginVersionMajorMax &&
-                          pluginVersionMinor > it2->pluginVersionMinorMax) ) ) {
+                          (it2->pluginVersionMinorMax != -1 &&
+                           pluginVersionMajor == it2->pluginVersionMajorMax &&
+                           pluginVersionMinor > it2->pluginVersionMinorMax) ) ) {
                         return false;
                     }
 
@@ -1172,7 +1172,7 @@ copyKnobSerializations(const std::list<KnobSerializationPtr>& serialized)
             boost::archive::xml_oarchive oArchive(ss);
             int n = (int)serialized.size();
             oArchive << boost::serialization::make_nvp("numItems", n);
-            for (std::list<KnobSerializationPtr>::const_iterator it = serialized.begin(); it!= serialized.end(); ++it) {
+            for (std::list<KnobSerializationPtr>::const_iterator it = serialized.begin(); it != serialized.end(); ++it) {
                 oArchive << boost::serialization::make_nvp("item", **it);
             }
         }

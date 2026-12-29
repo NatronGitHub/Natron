@@ -86,7 +86,7 @@ public:
 
     ///Used to serialize
     explicit NodeSerialization(const NodePtr & n,
-                      bool serializeInputs = true);
+                               bool serializeInputs = true);
 
     ////Used to deserialize
     NodeSerialization()
@@ -149,7 +149,7 @@ public:
     // of the plug-in declares with another type: Engine/NodeUpgrade.cpp)
     void removeKnobValues(const std::string& name)
     {
-        _knobsValues.remove_if([&name](const KnobSerializationPtr& knob) { return knob->getName() == name; });
+        _knobsValues.remove_if([&name](const KnobSerializationPtr & knob) { return knob->getName() == name; });
         _nbKnobs = (int)_knobsValues.size();
     }
 
@@ -545,7 +545,7 @@ private:
                     ar & ::boost::serialization::make_nvp("name", name);
                     _pagesIndexes.push_back(name);
                 }
-            } 
+            }
         }
 
         if (version >= NODE_SERIALIZATION_INTRODUCES_GROUPS) {
