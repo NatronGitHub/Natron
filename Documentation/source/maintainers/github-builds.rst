@@ -1727,13 +1727,15 @@ download to ``runTests.sh``.
 **Known failures.** Natron-Tests lists the tests that are expected to fail in
 ``integration/known_failures/``: ``common.txt`` (every platform, where most of
 them should be), ``linux.txt``, ``macos.txt``, ``windows.txt``, and
-``arm64.txt``, ``x86_64.txt``. ``runTests.sh`` reports them as ``KNOWN FAIL``;
-a listed test that passes is an ``UNEXPECTED PASS`` and fails the run, like a
-failure that isn't listed, because the lists no longer describe the build.
-**Every entry cites an open Natron issue**: never add a test to a list without
-one, and when the issue is closed, remove the entry or give it another open
-issue. A test goes into a platform or architecture list only when a run shows
-that it passes elsewhere.
+``arm64.txt``, ``x86_64.txt``, and optionally ``macos-<major>.txt`` (for
+example ``macos-15.txt``) for a test that fails on one of the two macOS
+versions that the DMGs are tested on. ``runTests.sh`` reports them as
+``KNOWN FAIL``; a listed test that passes is an ``UNEXPECTED PASS`` and fails
+the run, like a failure that isn't listed, because the lists no longer describe
+the build. **Every entry cites an open Natron issue**: never add a test to a
+list without one, and when the issue is closed, remove the entry or give it
+another open issue. A test goes into a platform, architecture or macOS version
+list only when a run shows that it passes elsewhere.
 
 **References.** To add a test or regenerate references, follow Natron-Tests'
 ``integration/README.md`` (e.g. its "FFmpeg reader tests" section: the
