@@ -4799,7 +4799,7 @@ Settings::getAppearanceColorKnobs() const
 NATRON_NAMESPACE_ANONYMOUS_ENTER
 
 // The colours of the Light theme that differ from the defaults (the Dark theme), by preference name. The others (the
-// default node colours, the links, the slider) are the same in both themes.
+// default node colours except the backdrop colour, the links, the slider) are the same in both themes.
 struct ThemeColor
 {
     const char* name;
@@ -4823,6 +4823,9 @@ const ThemeColor kLightThemeColors[] = {
     { "keyframe", { 0.45, 0.65, 1., 1. } },
     { "trackUserKeyframe", { 0.45, 0.6, 0.1, 1. } },
     { "exprColor", { 0.78, 0.86, 0.5, 1. } },
+    // Node Graph: new backdrops lighter than the Dark theme's 0.45 grey, on the 0.85 node graph, so that the links
+    // (black by default) and the selected ones (the darker selection colour) show on them with a contrast of 3:1 or more
+    { "backdropColor", { 0.75, 0.75, 0.75, 1. } },
     // Curve Editor
     { "curveEditorBG", { 0.96, 0.96, 0.96, 1. } },
     { "curveditorGrid", { 0.3, 0.55, 0.2, 1. } },
