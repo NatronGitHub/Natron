@@ -3006,6 +3006,17 @@ public:
 
     const std::vector<KnobIPtr> & getKnobs() const WARN_UNUSED_RETURN;
     std::vector<KnobIPtr>  getKnobs_mt_safe() const WARN_UNUSED_RETURN;
+    // The number of knobs that getKnobs_mt_safe() copied, in all the holders, since the start of the process
+    // (thread-safe): the tests check with it that an edit of a parameter doesn't copy all the knobs of its holder
+    static unsigned long long knobsCopied();
+    // The parametric knobs of the holder, and its knobs with a custom interact (KnobI::getCustomInteract()), in their
+    // order; found again only after the knobs or an interact changed (getKnobsWithCustomInteract(): main thread)
+    std::vector<KnobParametricPtr> getParametricKnobs() const WARN_UNUSED_RETURN;
+    KnobsVec getKnobsWithCustomInteract() const WARN_UNUSED_RETURN;
+    // A knob of the holder got a custom interact (KnobHelper::setCustomInteract() tells the knob's holder; the effect
+    // that creates the interact tells itself, if it lists the knob without holding it). The list may keep a knob whose
+    // interact was removed: its interact is read each time.
+    void onKnobCustomInteractChanged();
 
     void refreshAfterTimeChange(bool isPlayback, double time);
 

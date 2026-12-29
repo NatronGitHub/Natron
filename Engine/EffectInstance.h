@@ -2059,6 +2059,10 @@ public:
     /// the main instance of a render clone (createRenderClone()), nullptr for a main instance
     const EffectInstance* getMainInstance() const;
 
+    /// For the tests only (Tests/ProjectLoadManyParams_Test.cpp): the knobs whose parameter interact the changes of
+    /// parameters looked at (onKnobValueChanged_public()), in all the effects, since the start of the process
+    static unsigned long long paramInteractsChecked();
+
     /// For the tests only (Tests/RenderTLSLifetime_Test.cpp): hook is called once, on this thread, when the next tile
     /// that this thread renders ends, after its render action, before its render args are cleared (nullptr: none).
     static void setTileEndHookOfThisThreadForTesting( void (*hook)() );
