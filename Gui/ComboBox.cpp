@@ -319,6 +319,9 @@ ComboBox::paintEvent(QPaintEvent* /*e*/)
                       Color::floatToInt<256>(g),
                       Color::floatToInt<256>(b) );
             fw = 2;
+            // the frame of the focused box, in the selection colour, as the focused fields (stylesheet)
+            pen.setColor(c);
+            pen.setWidthF(fw);
         }
         p.setPen(pen);
 
