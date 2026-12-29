@@ -28,8 +28,8 @@
 # the DMG is one (build-OSX-installer.sh re-signs Tests for its own run). Where SIP is disabled (as on
 # GitHub's macOS runners), lldb attaches to any program.
 #
-# Exit status: COMMAND's, or 124 if it reached the limit (2 without a GNU timeout). TIMEOUT: the
-# GNU timeout program (default: gtimeout, else timeout, whichever is GNU's).
+# Exit status: COMMAND's, or 124 if it reached the limit (2 without a suitable timeout). TIMEOUT: the
+# timeout program (default: gtimeout, else timeout, whichever is GNU's or uutils').
 # RUN_WITH_BACKTRACE_DEBUGGERS (for the tests): the debuggers to try, in order (default: gdb lldb;
 # on macOS lldb gdb). Also sourced by tools/jenkins/common.sh, as the
 # run_with_backtrace function. Tested by run-with-backtrace_test.sh.
@@ -99,16 +99,18 @@ rwb_alive() {
     case $s in Z*) return 1 ;; esac
 }
 
-# rwb_gnu_timeout: the GNU timeout of this machine (gtimeout first: macOS's own /usr/bin/timeout
-# exits, and takes the command down with it, as soon as its child is stopped), else nothing
-rwb_gnu_timeout() {
+# rwb_timeout: the timeout of this machine that keeps waiting while its child is stopped: GNU's or
+# uutils' (the default timeout of Ubuntu 25.10 and later), gtimeout first (macOS's own
+# /usr/bin/timeout exits, and takes the command down with it, as soon as its child is stopped), else
+# nothing
+rwb_timeout() {
     local t
     for t in gtimeout timeout; do
-        # (no pipe: grep -q may end first, and timeout's SIGPIPE fail the test under pipefail)
-        if grep -q GNU <<< "$("$t" --version 2> /dev/null || true)"; then
+        case $("$t" --version 2> /dev/null || true) in
+        *GNU* | *"uutils coreutils"*)
             echo "$t"
-            return
-        fi
+            return ;;
+        esac
     done
 }
 
@@ -134,8 +136,8 @@ run_with_backtrace() {
     local limit="$1"
     shift
     local valgrind=0 arg hung tpid waited p alive polls status=0 tool=${TIMEOUT:-}
-    [ -n "$tool" ] || tool=$(rwb_gnu_timeout)
-    [ -n "$tool" ] || { echo "run-with-backtrace.sh: no GNU timeout (on macOS: gtimeout, MacPorts' coreutils); set TIMEOUT" >&2; return 2; }
+    [ -n "$tool" ] || tool=$(rwb_timeout)
+    [ -n "$tool" ] || { echo "run-with-backtrace.sh: no GNU or uutils timeout (on macOS: gtimeout, MacPorts' coreutils); set TIMEOUT" >&2; return 2; }
     for arg in "$@"; do
         [ "${arg##*/}" != valgrind ] || valgrind=1
     done

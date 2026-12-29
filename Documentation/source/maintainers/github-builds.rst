@@ -771,8 +771,10 @@ runs at its limit, the script prints, on stderr, the backtraces of all the
 threads of the programs under it (gdb on Linux and Windows x86-64, lldb on
 macOS and Windows Arm64; the package jobs install them, except the Windows
 zip test, whose renders get no backtraces), then stops the
-whole command; it needs a GNU ``timeout`` (``gtimeout`` from MacPorts'
-coreutils on macOS). Natron-Tests' ``runTests.sh`` limits each render and
+whole command; it needs GNU's or uutils' ``timeout`` (uutils' is the default
+``timeout`` of Ubuntu 25.10 and later; on macOS, ``gtimeout`` from MacPorts'
+coreutils, since macOS's own ``timeout`` stops waiting when its child is
+stopped). Natron-Tests' ``runTests.sh`` limits each render and
 each custom test the same way when ``RUN_WITH_BACKTRACE`` names the script,
 with ``TEST_TIME_LIMIT`` seconds (default 3600). On macOS with SIP enabled
 (the tart VM, users' Macs), lldb can't attach to a program signed with the
