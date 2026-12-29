@@ -404,7 +404,15 @@ function fixrpath() {
 mkdir -p "${TMP_PORTABLE_DIR}/bin" "${TMP_PORTABLE_DIR}/lib" "${TMP_PORTABLE_DIR}/Resources/pixmaps"
 cp "${TMP_BINARIES_PATH}/Resources/pixmaps/natronIcon256_linux.png" "${TMP_PORTABLE_DIR}/Resources/pixmaps/"
 cp "${TMP_BINARIES_PATH}/Resources/pixmaps/natronProjectIcon_linux.png" "${TMP_PORTABLE_DIR}/Resources/pixmaps/"
-cp -pPR "${SDK_HOME}/share/poppler" "${TMP_PORTABLE_DIR}/Resources/"
+# poppler-data, for Arena's ReadPDF, which only GPL builds have (poppler-data's cidToUnicode,
+# nameToUnicode and unicodeMap are GPL-2.0 or GPL-3.0, its COPYING; its cMap is Adobe's)
+if [ "${NATRON_LICENSE:-}" = "GPL" ]; then
+    cp -pPR "${SDK_HOME}/share/poppler" "${TMP_PORTABLE_DIR}/Resources/"
+    # Arena's ReadPDF reads poppler-data from <the host's directory>/../Resources/poppler: without its
+    # CMaps, a PDF whose CJK fonts are not embedded renders blank ("Missing language pack"), #2922
+    [ -s "${TMP_PORTABLE_DIR}/Resources/poppler/cMap/Adobe-Japan1/UniJIS-UCS2-H" ] ||
+        { echo "Error: ${SDK_HOME}/share/poppler has no cMap/Adobe-Japan1/UniJIS-UCS2-H (poppler-data)"; exit 1; }
+fi
 cp -pPR "${SDK_HOME}/qt${QT_VERSION_MAJOR}/plugins"/* "${TMP_PORTABLE_DIR}/bin/"
 # Only the Qt plug-ins that link no other Qt module than those of qt-modules.sh (#2311): not, e.g.,
 # the SQL drivers (no MySQL or PostgreSQL client libraries and licences in the package, as on

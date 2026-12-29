@@ -1227,14 +1227,19 @@ DMGs are never published:
    built it (``macos_sdk.sh where``).
 
 2. **dmg**: on a fresh runner, the SDK is downloaded, checked against the
-   pin's SHA-256 (one pass), restored, Xcode 16.4 selected, and
+   pin's SHA-256 (one pass), with its sources (its ``<id>.sources.tar.xz``,
+   or the ``sdk-sources`` of its artifact; the job fails without them),
+   restored, Xcode 16.4 selected, and
    Homebrew moved out of ``/usr/local`` and ``/opt/homebrew``; OSMesa and LLVM
    (static libraries) are checked for minos 14.0 (``sdk-osmesa-llvm-minos.txt``),
    then ``provision.sh fixups build`` (``fixups`` installs nothing: it sets
    the port selections and a few symbolic links; the SDK's overlay is this
    commit's, its definition key being the same) runs ``launchBuildMain.sh`` (CMake,
-   ``NATRON_MACOS_MIN``), makes the DMG with ``build-OSX-installer.sh`` and
-   runs ``check-minos.sh``; the job also checks the architecture of
+   ``NATRON_MACOS_MIN``), makes the DMG with ``build-OSX-installer.sh``
+   (whose licence step, ``collect -P``, lists a bundled port, or a port with
+   a file of the same name, that the SDK keeps at a version that the build's
+   ports tree no longer has, from the SDK's sources) and runs
+   ``check-minos.sh``; the job also checks the architecture of
    ``Natron``. The ``-minos.txt`` list is uploaded even when the check fails:
    it names the files, and so the ports, built for a newer macOS.
    ``check-minos.sh`` can't see a link to a system library that macOS 14

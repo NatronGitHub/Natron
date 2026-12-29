@@ -413,7 +413,12 @@ copy's ``SOURCES-MANIFEST-<platform>.txt`` gives the paths on that copy.
    and MSYS2 packages that own the bundled binaries; a bundled library or
    framework binary that nothing owns (outside the prefix, or under it
    without an owner, such as a module installed with pip) is an ``unmapped``
-   line, which the next step refuses. Linux lists every source of the SDK,
+   line, which the next step refuses. On macOS, the DMG builds also give
+   ``-P``, the sources of their SDK (its extracted ``<id>.sources.tar.xz``,
+   which list every port at its installed version): a port that the build's
+   ports tree has at another version, or not at all, is listed with the
+   Portfile, patches and distfiles of those sources, and the manifest names
+   the SDK in an ``sdk`` line. Linux lists every source of the SDK,
    but doesn't check where each bundled library comes from: a library bundled
    from outside the SDK (a system package of the SDK image) is not detected.
    Today those are all under permissive licences.
@@ -709,7 +714,9 @@ already has, before it strips and zips the bundle:
   MSYS2 with Natron's package repository, list the ports and packages that
   own their libraries, as Natron's packages do. That list is right only if
   the job collects on the ports of the restored SDK, without syncing or
-  updating them first, and installs the package repository from the same
+  updating them first (or, on macOS, gives ``-P`` with the extracted
+  ``<id>.sources.tar.xz`` of that SDK, for the ports that the ports tree has
+  at another version), and installs the package repository from the same
   Natron checkout as ``-n``: ``collect`` finds the sources of Natron's own
   MSYS2 packages through that checkout's ``tools/MINGW-packages``. A package
   of one of their pkgbases that MSYS2's CI built (its packager in pacman's

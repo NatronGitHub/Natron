@@ -460,8 +460,56 @@ if [ "$s" = 1 ] && grep -q "does not list ImageMagick7 7.1.2-37_0+natron" "$tmp/
 else
     fail "collect -S -P macos: other version: status $s" "$(cat "$tmp/log")"
 fi
-s=0; "$script" collect -P "$prev" -p macos -a arm64 -n "$root" -o "$tmp/macos-p4" -s "$tmp/p4.txt" > "$tmp/log" 2>&1 || s=$?
-if [ "$s" = 1 ] && grep -q "is for a macOS SDK archive" "$tmp/log"; then pass "collect -P without -S fails"; else fail "collect -P without -S: status $s" "$(cat "$tmp/log")"; fi
+# -P without -S: a package (or a plug-in bundle) with the sources of the SDK it is built with. A
+# port that the ports tree has at another version (ImageMagick7, linked statically: -l) comes from
+# the SDK's sources, the others (x264) from the tree; the manifest names the SDK
+sdksrc=$tmp/sdk-sources
+rm -rf "$sdksrc"; cp -pR "$prev" "$sdksrc"
+sed -i.bak 's/7\.1\.2-36_0+natron/7.1.2-37_0+natron/' "$sdksrc/SOURCES-MANIFEST.txt"
+printf '%s\n' "$(printf 'id\tNatron-%s' "$commit")" "$(printf 'platform\tmacos-sdk-arm64')" >> "$sdksrc/SOURCES-MANIFEST.txt"
+sed "s/printf '7.1.2-37/printf '7.1.2-38/" "$tmp/bin/port" > "$tmp/bin-conflict/port"
+s=0; PATH="$tmp/bin-conflict:$PATH" SOURCE_ARCHIVE_MACPORTS_PREFIX=$tmp/opt "$script" collect -P "$sdksrc" -p macos -a arm64 -n "$root" -l ImageMagick7 \
+    -o "$tmp/macos-p4" -s "$tmp/p4.txt" "$tmp/mac/Frameworks" > "$tmp/log" 2>&1 || s=$?
+m=$tmp/macos-p4/SOURCES-MANIFEST.txt
+if [ "$s" = 0 ] && grep -qxF "$(printf 'file\tMacPorts/ImageMagick7/ImageMagick-7.1.2-37.tar.xz\tc909\thttps://old.example/IM.tar.xz\t10')" "$m" &&
+    [ -f "$tmp/macos-p4/macports/ImageMagick7/files/patch-old.diff" ] && [ -f "$tmp/macos-p4/macports/_resources/port1.0/group/old-1.0.tcl" ] &&
+    grep -q "^file	MacPorts/x264/x264-1\.tar\.bz2	6eeb" "$m" && grep -q "^platform	macos-arm64$" "$m" &&
+    grep -qxF "$(printf 'sdk\tNatron-%s\tmacos-sdk-arm64' "$commit")" "$m"; then
+    pass "collect -P macos: a package's port that the tree has at another version, from its SDK's sources; the SDK named"
+else
+    fail "collect -P macos (package): status $s" "$(cat "$tmp/log")" "$(cat "$m" 2> /dev/null)"
+fi
+# (without -P, the same package fails: the namesake that the SDK left at its version)
+s=0; PATH="$tmp/bin-conflict:$PATH" SOURCE_ARCHIVE_MACPORTS_PREFIX=$tmp/opt "$script" collect -p macos -a arm64 -n "$root" -l ImageMagick7 \
+    -o "$tmp/macos-p5" -s "$tmp/p5.txt" "$tmp/mac/Frameworks" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "ImageMagick7 7.1.2-37_0 is installed, but its Portfile (.*) is 7.1.2-38_0: upgrade" "$tmp/log"; then
+    pass "collect macos without -P: a package's port at another version than the tree's fails"
+else
+    fail "collect macos without -P: status $s" "$(cat "$tmp/log")"
+fi
+# (the sources of another architecture's SDK, or of a package, not an SDK: refused)
+for plat in macos-sdk-x86_64 macos-arm64; do
+    sed "s/^platform	.*/platform	$plat/" "$sdksrc/SOURCES-MANIFEST.txt" > "$tmp/sdk-other.txt"
+    rm -rf "$tmp/sdk-other"; cp -pR "$sdksrc" "$tmp/sdk-other"; mv "$tmp/sdk-other.txt" "$tmp/sdk-other/SOURCES-MANIFEST.txt"
+    s=0; SOURCE_ARCHIVE_MACPORTS_PREFIX=$tmp/opt "$script" collect -P "$tmp/sdk-other" -p macos -a arm64 -n "$root" -o "$tmp/macos-p6" -s "$tmp/p6.txt" "$tmp/mac/Frameworks" > "$tmp/log" 2>&1 || s=$?
+    if [ "$s" = 1 ] && grep -q "collect -P: .* is not the macos-sdk-arm64 or macos-qt6-sdk-arm64 SDK's (collect -S): $plat$" "$tmp/log"; then
+        pass "collect -P macos: the sources of a $plat manifest are refused"
+    else
+        fail "collect -P macos: $plat accepted: status $s" "$(cat "$tmp/log")"
+    fi
+done
+# (the qt6 SDK's sources: accepted)
+sed 's/^platform	.*/platform	macos-qt6-sdk-arm64/' "$sdksrc/SOURCES-MANIFEST.txt" > "$tmp/sdk-other/SOURCES-MANIFEST.txt"
+s=0; SOURCE_ARCHIVE_MACPORTS_PREFIX=$tmp/opt "$script" collect -P "$tmp/sdk-other" -p macos -a arm64 -n "$root" -o "$tmp/macos-p7" -s "$tmp/p7.txt" "$tmp/mac/Frameworks" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && grep -qxF "$(printf 'sdk\tNatron-%s\tmacos-qt6-sdk-arm64' "$commit")" "$tmp/macos-p7/SOURCES-MANIFEST.txt"; then
+    pass "collect -P macos: the qt6 SDK's sources, named in the sdk line"
+else
+    fail "collect -P macos qt6: status $s" "$(cat "$tmp/log")" "$(cat "$tmp/macos-p7/SOURCES-MANIFEST.txt" 2> /dev/null)"
+fi
+s=0; "$script" collect -P "$sdksrc" -p linux -a x86_64 -n "$root" -o "$tmp/linux-p" -s "$tmp/linux-p.txt" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "collect: -P is for macOS" "$tmp/log"; then pass "collect -P on Linux fails"; else fail "collect -P linux: status $s" "$(cat "$tmp/log")"; fi
+s=0; "$script" collect -N -P "$sdksrc" -p macos -a arm64 -n "$root" -o "$tmp/macos-pn" -s "$tmp/pn.txt" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "collect: -P is for macOS, with the sources of an SDK" "$tmp/log"; then pass "collect -P -N fails"; else fail "collect -P -N: status $s" "$(cat "$tmp/log")"; fi
 # -c: a copy of Natron's tools/ without git (the tart VM)
 mkdir -p "$tmp/nogit"
 "$script" collect -S -p macos -a arm64 -n "$tmp/nogit" -c "$commit" -o "$tmp/macos-sdk-c" -s "$tmp/macos-sdk-c/SOURCES.txt" > "$tmp/log" 2>&1 ||

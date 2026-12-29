@@ -613,9 +613,16 @@ done
 popd # pushd "${pkglib}"
 
 
-echo "*** Copying poppler resources"
-#cp "Gui/Resources/Stylesheets/mainstyle.qss" "${package}/Contents/Resources/"
-cp -a "${SDK_HOME}/share/poppler" "${package}/Contents/Resources/"
+# poppler-data, for Arena's ReadPDF, which only GPL builds have (poppler-data's cidToUnicode,
+# nameToUnicode and unicodeMap are GPL-2.0 or GPL-3.0, its COPYING; its cMap is Adobe's)
+if [ "${NATRON_LICENSE:-}" = "GPL" ]; then
+    echo "*** Copying poppler resources"
+    cp -a "${SDK_HOME}/share/poppler" "${package}/Contents/Resources/"
+    # Arena's ReadPDF reads poppler-data from <the host's directory>/../Resources/poppler: without its
+    # CMaps, a PDF whose CJK fonts are not embedded renders blank ("Missing language pack"), #2922
+    [ -s "${package}/Contents/Resources/poppler/cMap/Adobe-Japan1/UniJIS-UCS2-H" ] ||
+        { echo "Error: ${SDK_HOME}/share/poppler has no cMap/Adobe-Japan1/UniJIS-UCS2-H (poppler-data)"; exit 1; }
+fi
 
 
 # install PySide in site-packages
@@ -1075,9 +1082,15 @@ done
 source_archive_static=()
 if [ -d "${package}/Contents/Plugins/OFX/Natron/Arena.ofx.bundle" ]; then source_archive_static+=(-l ImageMagick7); fi
 if [ -d "${package}/Contents/Plugins/OFX/Natron/Shadertoy.ofx.bundle" ]; then source_archive_static+=(-M "$OSMESA_PATH:$LLVM_PATH"); fi
+# MACOS_SDK_SOURCES: the sources of the SDK (its "collect -S" output, extracted: macos_dmg.yml, and
+# ~admin/natron-sdk-sources in the tart image, natron-build.sh), which list every port at its
+# installed version: a bundled file's port (or a port with a file of the same name) that the SDK
+# left at its version, whose Portfile the ports tree no longer has, is taken from them (-P)
+source_archive_sdk=()
+if [ -n "${MACOS_SDK_SOURCES:-}" ]; then source_archive_sdk=(-P "$MACOS_SDK_SOURCES"); fi
 env NATRON_VERSION="${NATRON_VERSION_STRING:-}" "$LICENSE_TOOLS"/source-archive.sh collect -p macos -a "$(uname -m)" -n "$TMP_PATH/Natron" \
     -o "${package}/Contents/Resources/sources" -s "${package}/Contents/Resources/SOURCES.txt" ${source_archive_git[@]+"${source_archive_git[@]}"} \
-    ${source_archive_static[@]+"${source_archive_static[@]}"} "${package}/Contents"
+    ${source_archive_static[@]+"${source_archive_static[@]}"} ${source_archive_sdk[@]+"${source_archive_sdk[@]}"} "${package}/Contents"
 # GPL packages: the bundled LibRaw has both GPL demosaic packs (AMaZE included), as the licence
 # notices say
 if [ "${NATRON_LICENSE:-}" = "GPL" ]; then
