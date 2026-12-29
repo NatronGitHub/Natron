@@ -1108,9 +1108,12 @@ the functions that expect their caller to hold it with ``REQUIRES(mutex)``.
 With Clang 21 or later (Apple clang 21 included), CMake adds
 ``-Wthread-safety`` (option ``NATRON_THREAD_SAFETY_ANALYSIS``, on by default),
 which warns when such a member is used without its mutex, and when a function
-returns with a lock that it should have released. A function that takes or
-releases a lock for its caller says so with ``ACQUIRE``, ``ACQUIRE_SHARED`` or
-``RELEASE`` (``Image::lockForRead()``, ``lockForWrite()`` and ``unlock()``).
+returns with a lock that it should have released. The CI's test builds make
+these warnings errors where their compiler has the analysis (option
+``NATRON_THREAD_SAFETY_WERROR``, which :doc:`building` describes, with the
+builds that turn it on); a red job is fixed before the merge, like any other.
+A function that takes or releases a lock for its caller says so with
+``ACQUIRE``, ``ACQUIRE_SHARED`` or ``RELEASE`` (``Image::lockForRead()``, ``lockForWrite()`` and ``unlock()``).
 Where the analysis can't follow the lock (one held across calls of another
 code, such as the OFX multi-thread suite's mutexes, which the plug-in locks and
 unlocks, or a lock held while a flag says so), the functions that take and

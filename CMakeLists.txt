@@ -421,8 +421,11 @@ endif()
 # Clang's thread-safety analysis of the locks annotated in Global/QtLocks.h. Only where the compiler has the
 # reentrant_capability attribute (Clang 21 and later, Apple clang 21 included), which the recursive locks need:
 # tested on the attribute rather than on a version, since CMake numbers Apple's compiler (AppleClang) its own
-# way. A warning, not an error: a CI job that wants an error adds -Werror=thread-safety to CMAKE_CXX_FLAGS.
+# way. A warning; NATRON_THREAD_SAFETY_WERROR makes it an error (-Werror=thread-safety) where the analysis is on, and
+# does nothing elsewhere. Where it is turned on, and why not elsewhere: the NATRON_THREAD_SAFETY_WERROR entry of
+# Documentation/source/maintainers/building.rst.
 option(NATRON_THREAD_SAFETY_ANALYSIS "warn with Clang's -Wthread-safety where the compiler supports the annotations of Global/QtLocks.h" ON)
+option(NATRON_THREAD_SAFETY_WERROR "make the -Wthread-safety warnings errors, where NATRON_THREAD_SAFETY_ANALYSIS enables them" OFF)
 if(NATRON_THREAD_SAFETY_ANALYSIS AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT MSVC)
     include(CheckCXXSourceCompiles)
     check_cxx_source_compiles("
@@ -432,6 +435,9 @@ if(NATRON_THREAD_SAFETY_ANALYSIS AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND N
 int main() { return 0; }" NATRON_HAVE_REENTRANT_CAPABILITY)
     if(NATRON_HAVE_REENTRANT_CAPABILITY)
         add_compile_options($<$<COMPILE_LANGUAGE:CXX,OBJCXX>:-Wthread-safety>)
+        if(NATRON_THREAD_SAFETY_WERROR)
+            add_compile_options($<$<COMPILE_LANGUAGE:CXX,OBJCXX>:-Werror=thread-safety>)
+        endif()
     endif()
 endif()
 
