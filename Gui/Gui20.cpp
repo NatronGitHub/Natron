@@ -82,6 +82,7 @@
 #include "Gui/SpinBox.h" // KnobSpinBox::endKeptEdits()
 #include "Gui/Splitter.h"
 #include "Gui/TabWidget.h"
+#include "Gui/ThemeColors.h"
 #include "Gui/ToolButton.h"
 #include "Gui/ScriptEditor.h"
 #include "Gui/ViewerGL.h"
@@ -437,7 +438,7 @@ Gui::loadStyleSheet()
                                    .replace( QString::fromUtf8("@extremeBackground@"), QString::fromUtf8(light ? "white" : "black") )
                                    .replace( QString::fromUtf8("@extremeText@"), QString::fromUtf8(light ? "black" : "white") )
                                    // black is the colour of the text in a light theme: grey there
-                                   .replace( QString::fromUtf8("@disabledText@"), QString::fromUtf8(light ? "rgb(128,128,128)" : "rgb(0,0,0)") );
+                                   .replace( QString::fromUtf8("@disabledText@"), qcolor_to_qstring( ThemeColors::disabledTextColor(light) ) );
         if (light) {
             styleSheet = lightThemeImages(styleSheet);
         }

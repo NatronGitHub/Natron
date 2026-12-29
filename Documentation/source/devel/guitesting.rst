@@ -408,7 +408,7 @@ The functional tests of the main panels:
   widget a few times),
   ``test_preferences_theme.py`` (the Dark, Light and Custom themes, and what must stay readable in the Light
   theme: the selected nodes and links of the node graph, also with a light selection colour, the derivative
-  handles of the Curve Editor);
+  handles of the Curve Editor, the text of the tables);
 - Viewer, Roto/RotoPaint and Tracker: the tests listed in `Coverage: Viewer, Roto/RotoPaint and Tracker`_ below.
   They use the helpers of ``natrontest.py`` for the named controls of the viewer: ``find_widget()``,
   ``click_widget()``, ``choose()`` (an item of a menu button), ``menu_items()`` and ``type_in_field()``.
