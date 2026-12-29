@@ -10,6 +10,8 @@
 # - The fields of an animated parameter, on a keyframe or between keyframes, show their text on the interpolated and
 #   keyframe colours, and those of an expression on the expression colour.
 # - A choice parameter whose menu is open shows its text on the background of a multiple selection.
+# - The selection colour as text (the tab of the pane that has the focus, the tab under the pointer) and the text on
+#   the selection colour (the menu item and the tab under the pointer).
 import os
 import tempfile
 
@@ -212,6 +214,44 @@ for name, value in THEMES:
     wait_idle()
     NatronGuiTest.setDialogAnswers([])
     expect_readable(seen, "%s, a choice with its menu open" % name)
+
+
+# the selection colour as text (the tabs of the pane that has the focus, under the pointer) and as background (a tab and
+# a menu item under the pointer)
+for name, value in THEMES:
+    set_theme(value)
+    tbs = [w for w in all_widgets() if w.metaObject().className() == "Natron::TabBar" and w.isVisible()]
+    for tb in tbs[:2]:
+        for prop in ("mouseOverFocus", "clickFocus"):
+            old = tb.property(prop)
+            tb.setProperty(prop, True)
+            tb.style().unpolish(tb)
+            tb.style().polish(tb)
+            expect_readable(nc.widget_samples(tb), "%s, the tabs with %s" % (name, prop))
+            tb.setProperty(prop, old)
+            tb.style().unpolish(tb)
+            tb.style().polish(tb)
+    # the pointer over a deselected tab (QTabBar::tab:hover)
+    tb = [t for t in tbs if t.count() > 1][0]
+    i = 1 if tb.currentIndex() == 0 else 0
+    r = tb.tabRect(i)
+    tb.setAttribute(QtCore.Qt.WA_Hover, True)
+    QtWidgets.QApplication.sendEvent(tb, QtGui.QHoverEvent(QtCore.QEvent.HoverEnter, QtCore.QPointF(r.center()),
+                                                             QtCore.QPointF(-1, -1)))
+    QtWidgets.QApplication.sendEvent(tb, QtGui.QHoverEvent(QtCore.QEvent.HoverMove, QtCore.QPointF(r.center()),
+                                                             QtCore.QPointF(r.center())))
+    expect_readable([s for s in nc.widget_samples(tb) if s.text == tb.tabText(i).strip()[:40]],
+                    "%s, the tab under the pointer" % name)
+    QtWidgets.QApplication.sendEvent(tb, QtGui.QHoverEvent(QtCore.QEvent.HoverLeave, QtCore.QPointF(-1, -1),
+                                                             QtCore.QPointF(r.center())))
+    for a in main.menuBar().actions():
+        m = a.menu()
+        items = [x for x in (m.actions() if m else []) if not x.isSeparator() and x.isEnabled() and x.text()]
+        if items:
+            m.setActiveAction(items[0])
+            expect_readable([s for s in nc.widget_samples(m) if s.text == items[0].text().replace("&", "")[:40]],
+                            "%s, the item under the pointer of the %s menu" % (name, a.text().replace("&", "")))
+            m.setActiveAction(None)
 
 set_theme(DARK)
 check(not errors, "%d elements are not readable:\n%s" % (len(errors), "\n".join(errors)))
