@@ -332,10 +332,16 @@ PyObject* initializePython3(const std::vector<wchar_t*>& commandLineArgsWide,
     // Initialize the Python interpreter with the PyConfig API (PEP 587), which replaces
     // Py_SetProgramName(), Py_SetPythonHome(), Py_NoUserSiteDirectory and PySys_SetArgv(),
     // deprecated since Python 3.11.
-    // The configuration is the one Py_Initialize() used (its "compat" configuration, which is
-    // not public): the "Python configuration" without command line parsing, without
-    // configuring the C standard streams, and without the UTF-8 mode or the C locale
-    // coercion, which Py_Initialize() did not enable either.
+    // The configuration is the "Python configuration" without command line parsing, without
+    // configuring the C standard streams, and without the C locale coercion (PEP 538).
+    // Unlike Py_Initialize() (its "compat" configuration, which ignores PYTHONUTF8), it keeps
+    // the UTF-8 mode (PEP 540) of the python executable: on under the C or POSIX locale, so that
+    // NatronRenderer started without LANG or LC_ALL (in a container, on a render farm) uses UTF-8
+    // for file names and the standard streams instead of ASCII, where a script raised
+    // UnicodeEncodeError on the first non-ASCII path; off under any other locale and on Windows;
+    // PYTHONUTF8=0 or 1 overrides it. The locale that decides is the environment's (LC_ALL,
+    // LC_CTYPE, LANG): Python reads it with setlocale(LC_CTYPE, ""), whatever locale Natron set
+    // for itself (AppManager::setApplicationLocale()).
 #if defined(NATRON_CONFIG_SNAPSHOT) || defined(DEBUG)
     printf("Py_InitializeFromConfig()\n");
 #endif
@@ -344,7 +350,19 @@ PyObject* initializePython3(const std::vector<wchar_t*>& commandLineArgsWide,
         PyPreConfig preconfig;
         PyPreConfig_InitPythonConfig(&preconfig);
         preconfig.parse_argv = 0;
-        preconfig.utf8_mode = 0;
+        preconfig.utf8_mode = -1; // decided by Python from PYTHONUTF8 and LC_CTYPE (see above)
+        // Any other PYTHONUTF8 value than 0 or 1 is a fatal error of Python (it exits): ignore it
+        // instead, with a message. Then the pre-configuration reads no environment variable
+        // (PYTHONUTF8, PYTHONCOERCECLOCALE, PYTHONMALLOC, PYTHONDEVMODE, PYTHONWARNDEFAULTENCODING,
+        // and on Windows PYTHONLEGACYWINDOWSFSENCODING); the configuration still reads the others.
+        const std::string utf8Env = ProcInfo::getenv_wrapper("PYTHONUTF8");
+        if ( !utf8Env.empty() && (utf8Env != "0") && (utf8Env != "1") ) {
+            std::fprintf(stderr, "Ignoring PYTHONUTF8=%s: Python accepts only 0 or 1.\n", utf8Env.c_str());
+            preconfig.use_environment = 0;
+        }
+        // The coercion would export LC_CTYPE=C.UTF-8 to every program that Natron starts; the
+        // UTF-8 mode is enough for Python, and the coercion is not done under LC_ALL anyway.
+        // PYTHONCOERCECLOCALE is therefore ignored.
         preconfig.coerce_c_locale = 0;
         preconfig.coerce_c_locale_warn = 0;
         status = Py_PreInitialize(&preconfig);
