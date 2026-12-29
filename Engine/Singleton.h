@@ -30,6 +30,7 @@
 
 #include <cstdlib> // for std::atexit()
 
+#include <QMutex>
 #include <QMutexLocker>
 
 #include "Engine/EngineFwd.h"
@@ -42,7 +43,6 @@ class Singleton
 protected:
     inline explicit Singleton()
     {
-        // _lock = new QMutex;
         Singleton::instance_ = static_cast<T*>(this);
     }
 
@@ -52,10 +52,10 @@ protected:
     }
 
 public:
-    friend class QMutex;
+    // The instance, created at the first call. Thread-safe: the first calls of several threads wait until it is
+    // constructed, under the lock of instance().
     static T* instance();
     static void Destroy();
-    static QMutex* _mutex;
 
 private:
     static T* instance_;
@@ -73,14 +73,14 @@ template<class T>
 T*
 Singleton<T>::instance()
 {
+    // protects instance_ (a function-local static is initialized once, thread-safely); the constructor of T sets
+    // instance_ before its body runs, so the lock is held until it returns
+    static QMutex mutex;
+    QMutexLocker locker(&mutex);
+
     if (Singleton::instance_ == 0) {
-        if (_mutex) {
-            QMutexLocker locker(_mutex);
-        }
-        if (Singleton::instance_ == 0) {
-            Singleton::instance_ = CreateInstance();
-            ScheduleForDestruction(Singleton::Destroy);
-        }
+        Singleton::instance_ = CreateInstance();
+        ScheduleForDestruction(Singleton::Destroy);
     }
 
     return Singleton::instance_;
@@ -119,8 +119,6 @@ Singleton<T>::DestroyInstance(T* p)
 
 template<class T>
 T * Singleton<T>::instance_ = 0;
-template<class T>
-QMutex * Singleton<T>::_mutex = 0;
 
 
 #endif // ifndef NATRON_ENGINE_SINGLETON_H

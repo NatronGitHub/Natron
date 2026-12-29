@@ -490,9 +490,9 @@ Q_SIGNALS:
 public:
     const ViewerInstance* const instance;
     OpenGLViewerI* uiContext; // written in the main thread before render thread creation, accessed from render thread
-    mutable QMutex forceRenderMutex;
+    mutable QMutex forceRenderMutex; //< protects forceRender
     bool forceRender[2]; /*!< true when we want to by-pass the cache*/
-    mutable QMutex isViewerPausedMutex;
+    mutable QMutex isViewerPausedMutex; //< protects isViewerPaused
     bool isViewerPaused[2]; /*!< When true we should no longer refresh the viewer */
 
     // updateViewer: stuff for handling the execution of updateViewer() in the main thread, @see UpdateViewerParams
@@ -502,7 +502,9 @@ public:
 
 
     // viewerParams: The viewer parameters that may be accessed from the GUI
-    mutable QMutex viewerParamsMutex;   //< protects viewerParamsGain, viewerParamsLut, viewerParamsAutoContrast, viewerParamsChannels
+    // protects the viewerParams* members, viewerMipmapLevel, fullFrameProcessingEnabled, partialUpdateRects,
+    // viewportCenter(Set) and isDoingPartialUpdates; taken before gammaLookupMutex
+    mutable QMutex viewerParamsMutex;
     double viewerParamsGain;           /*!< Current gain setting in the GUI. Not affected by autoContrast. */
     double viewerParamsGamma;          /*!< Current gamma setting in the GUI. Not affected by autoContrast. */
     ViewerColorSpaceEnum viewerParamsLut; /*!< a value coding the current color-space used to render.
@@ -517,14 +519,16 @@ public:
 
     ///Only accessed from MT
     bool activateInputChangedFromViewer;
+    // protects textureBeingRendered: a texture is rendered by one thread at a time, the others wait on
+    // textureBeingRenderedCond (lock(), unlock())
     mutable QMutex textureBeingRenderedMutex;
     QWaitCondition textureBeingRenderedCond;
     std::list<FrameEntryPtr> textureBeingRendered; ///< a list of all the texture being rendered simultaneously
-    mutable QMutex gammaLookupMutex;
+    mutable QMutex gammaLookupMutex; //< a leaf, taken after viewerParamsMutex
     mutable GammaLutConstPtr gammaLookup; // protected by gammaLookupMutex
 
     //When painting, this is the last texture we've drawn onto so that we can update only the specific portion needed
-    mutable QMutex lastRenderParamsMutex;
+    mutable QMutex lastRenderParamsMutex; //< protects lastRenderParams
     UpdateViewerParamsPtr lastRenderParams[2];
 
     /*

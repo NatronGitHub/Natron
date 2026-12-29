@@ -239,6 +239,8 @@ class Plugin
     QString _pythonModule;
     OFX::Host::ImageEffect::ImageEffectPlugin* _ofxPlugin;
     OFX::Host::ImageEffect::Descriptor* _ofxDescriptor;
+    // the render lock shared by the instances of the plug-in (getPluginLock()), taken by the renders of an Unsafe one
+    // after the node's render lock (the threading chapter of the Maintainer Guide); null if the plug-in has none
     PluginRenderLock* _lock;
 
     int _majorVersion;

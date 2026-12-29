@@ -62,6 +62,8 @@ private:
         unsigned int mipMapLevel = 0; // the render scale (RenderScale::fromMipmapLevel())
     };
 
+    // protects _renderSequenceRequests, _nextRenderWaitsForHeldValues and _renderEndSerial; never held while a
+    // render starts or a waiting caller is released (notifyFinished())
     mutable QMutex _outputEffectDataLock;
     // the front one renders; the others wait for it, and, once it ended, for launchRenderIfNothingHeld() on the
     // scheduler thread, or for onRenderEnded() on the main thread when values were held

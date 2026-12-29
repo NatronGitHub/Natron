@@ -4385,6 +4385,39 @@ Node::clearLastRenderedImage()
     effect->clearLastRenderedImage();
 }
 
+void
+Node::unlinkListenerOfDeletedKnob(EffectInstance* listenerEffect,
+                                  const KnobIPtr& listener,
+                                  const KnobIPtr& knob,
+                                  bool recordForActivate)
+{
+    listenerEffect->beginChanges();
+    // the links that activate() restores (an alias as a whole)
+    const bool isAlias = (listener->getAliasMaster() == knob);
+    if (isAlias && recordForActivate) {
+        _imp->linksRemovedByDeactivate.push_back( Node::Implementation::RemovedLink{ listener, -1, knob, -1 } );
+    }
+    for (int dim = 0; dim < listener->getDimension(); ++dim) {
+        const std::pair<int, KnobIPtr> master = listener->getMaster(dim);
+        if (master.second == knob) {
+            if (!isAlias && recordForActivate) {
+                _imp->linksRemovedByDeactivate.push_back( Node::Implementation::RemovedLink{ listener, dim, knob, master.first } );
+            }
+            listener->unSlave(dim, true);
+        }
+        if ( !listener->getExpression(dim).empty() ) {
+            listener->setExpressionInvalid( dim, false, tr("Missing node %1 in expression.")
+                                            .arg( QString::fromUtf8( getFullyQualifiedName().c_str() ) ).toStdString() );
+        }
+    }
+    // an alias of the knob: unlinked above, with its values, and no longer an alias (which saving would write, with
+    // the name of this node)
+    if (listener->getAliasMaster() == knob) {
+        listener->setKnobAsAliasOfThis(knob, false);
+    }
+    listenerEffect->endChanges(true);
+}
+
 /*After this call this node still knows the link to the old inputs/outputs
    but no other node knows this node.*/
 void
@@ -4464,37 +4497,7 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
                     continue;
                 }
 
-                isEffect->beginChanges();
-                // the links that activate() restores (an alias as a whole)
-                const bool isAlias = (listener->getAliasMaster() == knobs[i]);
-                if (isAlias) {
-                    _imp->linksRemovedByDeactivate.push_back( Node::Implementation::RemovedLink{ listener, -1, knobs[i], -1 } );
-                }
-                for (int dim = 0; dim < listener->getDimension(); ++dim) {
-                    std::pair<int, KnobIPtr> master = listener->getMaster(dim);
-                    if (master.second == knobs[i]) {
-                        if (!isAlias) {
-                            _imp->linksRemovedByDeactivate.push_back( Node::Implementation::RemovedLink{ listener, dim, knobs[i], master.first } );
-                        }
-                        listener->unSlave(dim, true);
-                    }
-
-                    std::string hasExpr = listener->getExpression(dim);
-                    if ( !hasExpr.empty() ) {
-                        std::stringstream ss;
-                        ss << tr("Missing node ").toStdString();
-                        ss << getFullyQualifiedName();
-                        ss << ' ';
-                        ss << tr("in expression.").toStdString();
-                        listener->setExpressionInvalid( dim, false, ss.str() );
-                    }
-                }
-                // an alias of the knob: unlinked above, with its values, and no longer an alias (which saving would
-                // write, with the name of this node)
-                if (listener->getAliasMaster() == knobs[i]) {
-                    listener->setKnobAsAliasOfThis(knobs[i], false);
-                }
-                isEffect->endChanges(true);
+                unlinkListenerOfDeletedKnob(isEffect, listener, knobs[i], /*recordForActivate=*/true);
             }
         }
     }

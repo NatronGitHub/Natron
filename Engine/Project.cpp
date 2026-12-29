@@ -672,6 +672,37 @@ Project::loadProjectImpl(const QString & pathArg,
     _imp->missingPluginsAction = missingPluginsAction;
     // the auto-save being restored, set aside if its load fails (setAsideFailedAutoSave())
     QString restoredAutoSave;
+    // A load that failed with the error what (null if unknown). With keepLoaded, the project loaded so far stays
+    // open, as after a load that succeeds (finishLoad()), without the keyframes that the PyPlugs of the load set on
+    // other nodes (loadProjectInternal()); else nothing of it is kept. With failed, the error is shown and the
+    // auto-save that was restored is set aside; else (the user cancelled the load) the error is only printed. A Viewer
+    // is created in the GUI. Returns false, the result of the load.
+    const auto loadFailed = [&](const char* what, bool keepLoaded, bool failed) {
+        if (!keepLoaded) {
+            reset(false, true);
+        }
+        forgetLoadedAutoSave();
+        setFileLoadedWithErrors();
+        if (keepLoaded) {
+            _imp->showNatron25AlphaToColorIfOn();
+            applyOcioConfigOfLoadedProject();
+            dropKeyFramesOfNonAnimatingKnobs();
+        }
+        if (failed) {
+            const QString message = what ? tr("Error while loading project: %1").arg( QString::fromUtf8(what) ) : tr("Unknown error while loading project.");
+            Dialogs::errorDialog( tr("Project loader").toStdString(), withSetAside( message, setAsideFailedAutoSave(restoredAutoSave) ).toStdString() );
+        } else {
+            std::cerr << tr("Project loader").toStdString() << ": " << (what ? what : "") << std::endl;
+        }
+        if ( !getApp()->isBackground() ) {
+            CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
+            args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+            args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+            getApp()->createNode(args);
+        }
+
+        return false;
+    };
 
     try {
         QString realPath = path;
@@ -786,59 +817,14 @@ Project::loadProjectImpl(const QString & pathArg,
         // another version than the installed one (#2951): named by the project, not by its auto-save
         getApp()->showPluginVersionsReport(realPath + name, status.pyPlugVersions);
     } catch (const MissingPluginsError & e) {
-        // the project does not load: nothing of it is kept
-        reset(false, true);
-        forgetLoadedAutoSave();
-        setFileLoadedWithErrors();
-        if ( e.isListShown() ) {
-            // the user cancelled the load in the dialog that lists the nodes: the auto-save didn't fail, it stays
-            // where it is and is offered again (e.g. after the user installs the plug-ins)
-            std::cerr << tr("Project loader").toStdString() << ": " << e.what() << std::endl;
-        } else {
-            const QString setAside = setAsideFailedAutoSave(restoredAutoSave);
-            Dialogs::errorDialog( tr("Project loader").toStdString(), withSetAside( tr("Error while loading project: %1").arg( QString::fromUtf8( e.what() ) ), setAside ).toStdString() );
-        }
-        if ( !getApp()->isBackground() ) {
-            CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
-            args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
-            args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
-            getApp()->createNode(args);
-        }
-
-        return false;
+        // the project does not load: nothing of it is kept. If the user cancelled the load in the dialog that lists the
+        // nodes, the auto-save didn't fail: it stays where it is and is offered again (e.g. after the user installs the
+        // plug-ins).
+        return loadFailed( e.what(), /*keepLoaded=*/false, /*failed=*/!e.isListShown() );
     } catch (const std::exception & e) {
-        forgetLoadedAutoSave();
-        setFileLoadedWithErrors();
-        // the project loaded so far stays open, as after a load that succeeds (finishLoad())
-        _imp->showNatron25AlphaToColorIfOn();
-        applyOcioConfigOfLoadedProject();
-        // the nodes loaded so far stay: without the keyframes that the PyPlugs of the load set on other nodes, as
-        // after a load that succeeds (loadProjectInternal())
-        dropKeyFramesOfNonAnimatingKnobs();
-        Dialogs::errorDialog( tr("Project loader").toStdString(), withSetAside( tr("Error while loading project: %1").arg( QString::fromUtf8( e.what() ) ), setAsideFailedAutoSave(restoredAutoSave) ).toStdString() );
-        if ( !getApp()->isBackground() ) {
-            CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
-            args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
-            args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
-            getApp()->createNode(args);
-        }
-
-        return false;
+        return loadFailed(e.what(), /*keepLoaded=*/true, /*failed=*/true);
     } catch (...) {
-        forgetLoadedAutoSave();
-        setFileLoadedWithErrors();
-        dropKeyFramesOfNonAnimatingKnobs(); // as above
-        _imp->showNatron25AlphaToColorIfOn(); // as above
-        applyOcioConfigOfLoadedProject(); // as above
-        Dialogs::errorDialog( tr("Project loader").toStdString(), withSetAside( tr("Unknown error while loading project."), setAsideFailedAutoSave(restoredAutoSave) ).toStdString() );
-        if ( !getApp()->isBackground() ) {
-            CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
-            args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
-            args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
-            getApp()->createNode(args);
-        }
-
-        return false;
+        return loadFailed(nullptr, /*keepLoaded=*/true, /*failed=*/true);
     }
 
     refreshViewersAndPreviews();
@@ -1044,7 +1030,7 @@ Project::loadProjectInternal(const QString & path,
 
     _imp->natronVersion->setValue( generateUserFriendlyNatronVersionName() );
     if (isAutoSave) {
-        _imp->autoSetProjectFormat = false;
+        setAutoSetProjectFormatEnabled(false);
         if (!isUntitledAutosave) {
             QString projectFilename = QString::fromUtf8( _imp->getProjectFilename().c_str() );
             int projectNameSize;
@@ -1265,7 +1251,7 @@ Project::loadPythonProjectInternal(const QString & path,
     // Before the script creates the nodes, as ProjectPrivate::restoreFromSerialization() does before it restores
     // them: the project format is the one the script sets, not the one of its first Read, and [Project] is the
     // folder of the file (the script keeps it, see exportToPython()), so that the Reads find their files.
-    _imp->autoSetProjectFormat = false;
+    setAutoSetProjectFormatEnabled(false);
     _imp->setProjectFilename( name.toStdString() );
     _imp->setProjectPath( path.toStdString() );
     if (appPTR->getAppType() != AppManager::eAppTypeBackgroundAutoRunLaunchedFromGui) {
@@ -2914,7 +2900,7 @@ Project::getFormatNameFromRect(const RectI& rect, double par, std::string* name)
         QMutexLocker k(&_imp->formatMutex);
 
         for (std::list<Format>::const_iterator it = _imp->builtinFormats.begin(); it!=_imp->builtinFormats.end(); ++it) {
-            if (it->x1 == rect.x1 && it->y1 == rect.x1 && it->x2 == rect.x2 && it->y2 == rect.y2 && par == it->getPixelAspectRatio()) {
+            if (it->x1 == rect.x1 && it->y1 == rect.y1 && it->x2 == rect.x2 && it->y2 == rect.y2 && par == it->getPixelAspectRatio()) {
                 f = *it;
                 foundFormat = true;
                 break;
@@ -2922,7 +2908,7 @@ Project::getFormatNameFromRect(const RectI& rect, double par, std::string* name)
         }
         if (!foundFormat) {
             for (std::list<Format>::const_iterator it = _imp->additionalFormats.begin(); it!=_imp->additionalFormats.end(); ++it) {
-                if (it->x1 == rect.x1 && it->y1 == rect.x1 && it->x2 == rect.x2 && it->y2 == rect.y2 && par == it->getPixelAspectRatio()) {
+                if (it->x1 == rect.x1 && it->y1 == rect.y1 && it->x2 == rect.x2 && it->y2 == rect.y2 && par == it->getPixelAspectRatio()) {
                     f = *it;
                     foundFormat = true;
                     break;
@@ -3276,7 +3262,11 @@ Project::onKnobValueChanged(KnobI* knob,
     } else if ( knob == _imp->formatKnob.get() ) {
         int index = _imp->formatKnob->getValue();
         Format frmt;
-        bool found = _imp->findFormat(index, &frmt);
+        bool found;
+        {
+            QMutexLocker l(&_imp->formatMutex);
+            found = _imp->findFormat(index, &frmt);
+        }
         NodesList nodes;
         getNodes_recursive(nodes, true);
 
@@ -4190,9 +4180,9 @@ Project::doResetEnd(bool aboutToQuit)
 
 
     if (!aboutToQuit) {
+        setAutoSetProjectFormatEnabled( appPTR->getCurrentSettings()->isAutoProjectFormatEnabled() );
         {
             QMutexLocker l(&_imp->projectLock);
-            _imp->autoSetProjectFormat = appPTR->getCurrentSettings()->isAutoProjectFormatEnabled();
             _imp->autoSetProjectFormatPendingReaders.clear();
             _imp->hasProjectBeenSavedByUser = false;
             _imp->fileFormat = eProjectFileFormatNone;
@@ -4209,7 +4199,6 @@ Project::doResetEnd(bool aboutToQuit)
             _imp->setProjectFilename(NATRON_PROJECT_UNTITLED);
             _imp->setProjectPath("");
             _imp->autoSaveTimer->stop();
-            _imp->additionalFormats.clear();
         }
         {
             // The format choices must match builtinFormats + additionalFormats: remove the formats that were added
@@ -4217,6 +4206,7 @@ Project::doResetEnd(bool aboutToQuit)
             std::vector<ChoiceOption> entries;
             {
                 QMutexLocker l(&_imp->formatMutex);
+                _imp->additionalFormats.clear();
                 for (std::list<Format>::const_iterator it = _imp->builtinFormats.begin(); it != _imp->builtinFormats.end(); ++it) {
                     QString formatStr = ProjectPrivate::generateStringFromFormat(*it);
                     if ( !it->getName().empty() ) {

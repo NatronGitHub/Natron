@@ -98,7 +98,7 @@ struct VersionFeed
 class FlagSetter
 {
     bool* p;
-    QMutex* lock;
+    QMutex* lock; // the mutex that protects *p, held to set and to reset it (null: none)
 
 public:
 
@@ -115,7 +115,7 @@ public:
 class FlagIncrementer
 {
     int* p;
-    QMutex* lock;
+    QMutex* lock; // the mutex that protects *p, held to increment and to decrement it (null: none)
 
 public:
 

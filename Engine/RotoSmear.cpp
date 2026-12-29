@@ -44,17 +44,20 @@ NATRON_NAMESPACE_ENTER
 
 struct RotoSmearPrivate
 {
+    // protects the state that a tick of the painting leaves for the next one (render() while painting)
     QMutex smearDataMutex;
-    std::pair<Point, double> lastTickPoint, lastCur;
-    double lastDistToNext;
+    // the sub-stroke (index in the multi-stroke) whose dots the last tick drew, -1 if none yet (a render that is not
+    // during the painting resets it): a tick of another sub-stroke starts at its first point, as the final render does
+    int lastStrokeIndex;
+    Point lastTickPoint; // the last dot of the last tick (its first point if it drew none)
+    double lastDistToNext; // the distance from the last point of the last tick to the next dot
 
     RotoSmearPrivate()
         : smearDataMutex()
-        , lastTickPoint()
-        , lastCur()
+        , lastStrokeIndex(-1)
+        , lastTickPoint{0., 0.}
         , lastDistToNext(0)
     {
-        lastCur.first.x = lastCur.first.y = std::numeric_limits<int>::min();
     }
 };
 
@@ -279,19 +282,11 @@ RotoSmear::render(const RenderActionArgs& args)
     node->getLastPaintStrokePoints(args.time, mipmapLevel, &strokes, &strokeIndex);
 
 
-    bool isFirstStrokeTick = false;
-    std::pair<Point, double> lastCur;
     if (!duringPainting) {
+        // the next painting starts afresh
         QMutexLocker k(&_imp->smearDataMutex);
-        _imp->lastCur.first.x = std::numeric_limits<int>::min();
-        _imp->lastCur.first.y = std::numeric_limits<int>::min();
-        lastCur = _imp->lastCur;
-    } else {
-        QMutexLocker k(&_imp->smearDataMutex);
-        isFirstStrokeTick = _imp->lastCur.first.x == std::numeric_limits<int>::min() && _imp->lastCur.first.y == std::numeric_limits<int>::min();
-        lastCur = _imp->lastCur;
+        _imp->lastStrokeIndex = -1;
     }
-
 
     EffectInstance::ComponentsNeededMap neededComps;
     std::list<ImagePlaneDesc> ptPlanes;
@@ -320,12 +315,7 @@ RotoSmear::render(const RenderActionArgs& args)
 
     // The distance between the dots, in pixels (the points are in pixels at the mipmap level)
     const double maxDistPerSegment = brushSizePixel * brushSpacing;
-    double writeOnStart = stroke->getBrushVisiblePortionKnob()->getValueAtTime(args.time, 0);
-    double writeOnEnd = stroke->getBrushVisiblePortionKnob()->getValueAtTime(args.time, 1);
 
-    // prev is the last dot, cur the last point reached along the stroke (the last dot, or a point of the stroke after
-    // it); both are recorded for the next call to render while the smear is being painted
-    std::pair<Point, double> prev, cur;
     bool bgInitialized = false;
     const double brushRadius = brushSizePixel / 2.;
     // the Smear strokes of a Natron 2.5 project keep the dot of Natron 2.5, as the other strokes keep its dab (#2469)
@@ -337,24 +327,22 @@ RotoSmear::render(const RenderActionArgs& args)
     std::vector<float> dotMask;
 
     for (std::list<std::list<std::pair<Point, double> > >::const_iterator itStroke = strokes.begin(); itStroke != strokes.end(); ++itStroke) {
-        int firstPoint = (int)std::floor( (itStroke->size() * writeOnStart) );
-        int endPoint = (int)std::ceil( (itStroke->size() * writeOnEnd) );
-        assert( firstPoint >= 0 && firstPoint < (int)itStroke->size() && endPoint > firstPoint && endPoint <= (int)itStroke->size() );
-
-        std::list<std::pair<Point, double> > visiblePortion;
-        std::list<std::pair<Point, double> >::const_iterator startingIt = itStroke->begin();
-        std::list<std::pair<Point, double> >::const_iterator endingIt = itStroke->begin();
-        std::advance(startingIt, firstPoint);
-        std::advance(endingIt, endPoint);
-        for (std::list<std::pair<Point, double> >::const_iterator it = startingIt; it != endingIt; ++it) {
-            visiblePortion.push_back(*it);
+        // The last dot (none yet if the stroke starts here: the first dot, at the first point, moves nothing), and the
+        // distance from the first point to the next dot. While painting, a tick continues the sub-stroke of the last
+        // tick where it stopped (its points start at the last point of that tick); the first tick of a sub-stroke, as
+        // every sub-stroke of the final render, starts at its first point.
+        bool hasPrev = false;
+        Point startPrev = {0., 0.};
+        double startDistToNext = 0.;
+        if (duringPainting) {
+            QMutexLocker k(&_imp->smearDataMutex);
+            if (_imp->lastStrokeIndex == strokeIndex) {
+                hasPrev = true;
+                startPrev = _imp->lastTickPoint;
+                startDistToNext = _imp->lastDistToNext;
+            }
         }
-
-        // whether the dots of this stroke start at its first point (else, where the previous tick of the painting
-        // stopped), and whether its points were walked (its state is then saved for the next tick)
-        const bool startsHere = isFirstStrokeTick || !duringPainting;
-        bool walked = false;
-        double distToNext = 0.;
+        const bool startsHere = !hasPrev;
         ImagePtr bgImg;
 
         if (strokeIndex == 0) {
@@ -364,12 +352,17 @@ RotoSmear::render(const RenderActionArgs& args)
             }
         }
 
-
+        // the stroke alone, walked on each plane
+        const std::list<std::list<std::pair<Point, double> > > oneStroke(1, *itStroke);
+        // the state at the end of the stroke, the same on every plane
+        Point endPrev = startPrev;
+        bool endHasPrev = hasPrev;
+        double endDistToNext = startDistToNext;
+        bool walked = false;
         for (std::list<std::pair<ImagePlaneDesc, ImagePtr> >::const_iterator plane = args.outputPlanes.begin();
              plane != args.outputPlanes.end(); ++plane) {
             assert(plane->second->getMipmapLevel() == mipmapLevel);
 
-            distToNext = 0.;
             int nComps = plane->first.getNumComponents();
 
 
@@ -388,82 +381,60 @@ RotoSmear::render(const RenderActionArgs& args)
                 bgInitialized = true;
             }
 
-            if ( (brushSpacing == 0) || ( (writeOnEnd - writeOnStart) <= 0. ) || visiblePortion.empty() || (itStroke->size() <= 1) ) {
+            if ( itStroke->size() <= 1 ) {
                 continue;
             }
 
+            // The dots of the other strokes (RotoContext::walkStrokeDabs()): spaced along the stroke, the last point
+            // of the stroke included (#2419), in its visible portion of the length of the stroke (#2422). The pressure
+            // doesn't change the dots of a Smear stroke. The dots of a long segment far outside the image are skipped:
+            // the dot after them moves the image by at most kSmearDrag times the spacing (below).
+            bool renderAborted = false;
+            Point prev = startPrev;
+            bool dotBefore = hasPrev;
+            const auto smearDot = [&](const Point & center, double /*pressure*/) {
+                if ( renderAborted || aborted() ) {
+                    renderAborted = true;
 
-            std::list<std::pair<Point, double> >::iterator it = visiblePortion.begin();
-
-
-            if (startsHere) {
-                // The first dot is at the first point: nothing moves there yet
-                prev = *it;
-                cur = *it;
-                ++it;
-            } else {
-                QMutexLocker k(&_imp->smearDataMutex);
-                prev = _imp->lastTickPoint;
-                distToNext = _imp->lastDistToNext;
-                cur = _imp->lastCur;
+                    return;
+                }
+                if (dotBefore) {
+                    // The image under the dot moves by kSmearDrag times the step from the previous dot, at most
+                    // kSmearDrag times the spacing (prev may be far: the dots of a long segment far outside the image are skipped)
+                    Point offset;
+                    offset.x = (center.x - prev.x) * kSmearDrag;
+                    offset.y = (center.y - prev.y) * kSmearDrag;
+                    const double offsetLength = std::sqrt(offset.x * offset.x + offset.y * offset.y);
+                    const double maxOffset = maxDistPerSegment * kSmearDrag;
+                    if (offsetLength > maxOffset) {
+                        offset.x *= maxOffset / offsetLength;
+                        offset.y *= maxOffset / offsetLength;
+                    }
+                    const RectI dotBounds = renderSmearDotMask(brushRadius, brushHardness, opacity, center,
+                                                               natron25Brush ? &natron25Dot : nullptr,
+                                                               plane->second->getBounds(), &dotMask);
+                    renderSmearDot(dotMask, dotBounds, offset, nComps, plane->second);
+                }
+                prev = center;
+                dotBefore = true;
+            };
+            const double distToNext = RotoContext::walkStrokeDabs(oneStroke, startDistToNext, stroke.get(), args.time, mipmapLevel,
+                                                                  plane->second->getBounds(), nullptr, smearDot);
+            if (renderAborted) {
+                return eStatusOK;
             }
-
             walked = true;
-
-            while ( it != visiblePortion.end() ) {
-                if ( aborted() ) {
-                    return eStatusOK;
-                }
-
-                // A dot every maxDistPerSegment pixels along the stroke (the spacing is a fraction of the brush size,
-                // at least 0.05: 1 for dots that touch). distToNext is the length of the stroke from the last dot to
-                // cur.
-                double dx = it->first.x - cur.first.x;
-                double dy = it->first.y - cur.first.y;
-                double dist = std::sqrt(dx * dx + dy * dy);
-
-                if ( (distToNext + dist < maxDistPerSegment) || (dist == 0) ) {
-                    distToNext += dist;
-                    cur = *it;
-                    ++it;
-                    continue;
-                }
-
-                // at most 1: distToNext + dist >= maxDistPerSegment may hold only by rounding
-                const double a = std::min(1., (maxDistPerSegment - distToNext) / dist);
-                assert(a >= 0 && a <= 1);
-                std::pair<Point, double> renderPoint;
-                renderPoint.first.x = dx * a + cur.first.x;
-                renderPoint.first.y = dy * a + cur.first.y;
-                renderPoint.second = (it->second - cur.second) * a + cur.second;
-
-                // The image under the dot moves by kSmearDrag times the step from the previous dot, at most
-                // kSmearDrag times the spacing (prev may be far: the end of the previous stroke of a multi-stroke)
-                Point offset;
-                offset.x = (renderPoint.first.x - prev.first.x) * kSmearDrag;
-                offset.y = (renderPoint.first.y - prev.first.y) * kSmearDrag;
-                const double offsetLength = std::sqrt(offset.x * offset.x + offset.y * offset.y);
-                const double maxOffset = maxDistPerSegment * kSmearDrag;
-                if (offsetLength > maxOffset) {
-                    offset.x *= maxOffset / offsetLength;
-                    offset.y *= maxOffset / offsetLength;
-                }
-                const RectI dotBounds = renderSmearDotMask(brushRadius, brushHardness, opacity, renderPoint.first,
-                                                           natron25Brush ? &natron25Dot : nullptr,
-                                                           plane->second->getBounds(), &dotMask);
-                renderSmearDot(dotMask, dotBounds, offset, nComps, plane->second);
-                prev = renderPoint;
-                cur = renderPoint;
-                distToNext = 0;
-            } // while (it!=visiblePortion.end()) {
+            endPrev = prev;
+            endHasPrev = dotBefore;
+            endDistToNext = distToNext;
         } // for (std::list<std::pair<ImagePlaneDesc,ImagePtr> >::const_iterator plane = args.outputPlanes.begin();
 
-        isFirstStrokeTick = false;
         if (duringPainting && walked) {
             QMutexLocker k(&_imp->smearDataMutex);
-            _imp->lastTickPoint = prev;
-            _imp->lastDistToNext = distToNext;
-            _imp->lastCur = cur;
+            // (a stroke whose first tick drew no dot yet starts at its first point)
+            _imp->lastStrokeIndex = strokeIndex;
+            _imp->lastTickPoint = endHasPrev ? endPrev : itStroke->front().first;
+            _imp->lastDistToNext = endDistToNext;
         }
     } // for (std::list<std::list<std::pair<Point,double> > >::const_iterator itStroke = strokes.begin(); itStroke!=strokes.end(); ++itStroke) {
     return eStatusOK;

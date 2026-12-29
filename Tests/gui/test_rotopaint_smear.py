@@ -66,3 +66,28 @@ check(smeared < BRIGHT - 20, "the smear did not drag the dark colour: %d right o
 check_close(displayed_red(cx - size, cy), DARK, 3, "the dark side, on the stroke")
 check_close(displayed_red(cx + 6 * size, cy), BRIGHT, 3, "the bright side, past the end of the stroke")
 check_close(displayed_red(cx + size / 4., cy + 2 * size), BRIGHT, 3, "the bright side, away from the stroke")
+
+# A second drag continues the stroke (multi-stroke, on by default) with a second sub-stroke, along the edge, from 2 to
+# 5 brush sizes below the first one. Its dots move the image along the edge, which stays as it was, and its first dot,
+# at its first point, moves nothing: while painting, as in the final render, a sub-stroke starts at its first point,
+# not from the last dot of the previous sub-stroke (#2513). The viewer shows the same image while the pen is down
+# (the render of each tick of the painting) and once it is released (the final render of the stroke). This passes
+# without that fix too: the final render of the previous sub-stroke, after its pen-up, resets the walk.
+x0, y0, y1 = cx, cy + 2 * size, cy + 5 * size
+probes = [(x0 + dx, y) for y in (y0, (y0 + y1) / 2.) for dx in (-2, -1, 0, 1, 2)]
+before = [displayed_red(x, y) for x, y in probes]
+NatronGuiTest.penEvent("Viewer1", "move", x0, y0, "none")
+NatronGuiTest.penEvent("Viewer1", "press", x0, y0, "left")
+for i in range(1, 31):
+    NatronGuiTest.penEvent("Viewer1", "move", x0, y0 + (y1 - y0) * i / 30., "none")
+wait_idle()
+painting = [displayed_red(x, y) for x, y in probes]
+NatronGuiTest.penEvent("Viewer1", "release", x0, y1, "left")
+wait_idle()
+final = [displayed_red(x, y) for x, y in probes]
+print("along the edge, before / while painting / final: %r / %r / %r" % (before, painting, final))
+smears = [i for i in roto_items(context) if i.getScriptName().startswith("Smear")]
+check(len(smears) == 1, "the second drag made %r" % [i.getScriptName() for i in roto_items(context)])
+for (x, y), b, p, f in zip(probes, before, painting, final):
+    check_close(f, b, 3, "the edge under the second sub-stroke, at (%g, %g)" % (x, y))
+    check_close(p, f, 3, "the second sub-stroke while painting and in the final render, at (%g, %g)" % (x, y))

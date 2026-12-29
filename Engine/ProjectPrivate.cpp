@@ -242,20 +242,7 @@ unlinkDependentsOfDeletedNode(const NodePtr& node)
                 continue;
             }
             if ( parentGroup && (effect == parentGroup) ) {
-                effect->beginChanges();
-                for (int dim = 0; dim < listener->getDimension(); ++dim) {
-                    if (listener->getMaster(dim).second == *k) {
-                        listener->unSlave(dim, true);
-                    }
-                    if ( !listener->getExpression(dim).empty() ) {
-                        listener->setExpressionInvalid( dim, false, ProjectPrivate::tr("Missing node %1 in expression.")
-                                                        .arg( QString::fromUtf8( node->getFullyQualifiedName().c_str() ) ).toStdString() );
-                    }
-                }
-                if (listener->getAliasMaster() == *k) {
-                    listener->setKnobAsAliasOfThis(*k, false);
-                }
-                effect->endChanges(true);
+                node->unlinkListenerOfDeletedKnob(effect, listener, *k, /*recordForActivate=*/false);
             }
             // a parameter of a Roto shape: the shape's name too (main thread, as the load)
             std::string listenerName = listener->getName();
@@ -400,10 +387,13 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
                 entries.push_back( ChoiceOption( formatStr.toStdString() ) );
             }
         }
-        additionalFormats = objAdditionalFormats;
+        {
+            QMutexLocker k(&formatMutex);
+            additionalFormats = objAdditionalFormats;
+            autoSetProjectFormat = false;
+        }
 
         formatKnob->populateChoices(entries);
-        autoSetProjectFormat = false;
 
         const std::list<KnobSerializationPtr> & projectSerializedValues = obj.getProjectKnobsValues();
         const std::vector<KnobIPtr> & projectKnobs = _publicInterface->getKnobs();
@@ -635,7 +625,7 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
     }
 
     QDateTime time = QDateTime::currentDateTime();
-    autoSetProjectFormat = false;
+    _publicInterface->setAutoSetProjectFormatEnabled(false);
     hasProjectBeenSavedByUser = true;
     projectName->setValue( name.toStdString() );
     projectPath->setValue( path.toStdString() );
@@ -704,6 +694,7 @@ ProjectPrivate::formatIndexFromBefore22(int savedIndex) const
     }
     if (savedIndex >= nBuiltinFormatsBefore22) {
         const int index = savedIndex + builtinFormatsAddedIn22;
+        QMutexLocker l(&formatMutex);
 
         return ( index < static_cast<int>( builtinFormats.size() + additionalFormats.size() ) ) ? index : -1;
     }

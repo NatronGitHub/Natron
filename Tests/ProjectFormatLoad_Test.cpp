@@ -35,6 +35,8 @@
 
 #include <gtest/gtest.h>
 
+#include <string>
+
 #include <QtCore/QFile>
 #include <QtCore/QString>
 #include <QtCore/QTemporaryDir>
@@ -96,4 +98,18 @@ TEST(ProjectFormatLoad, Natron09BuiltinIndexIsFoundByName)
     EXPECT_EQ(1920, f.width());
     EXPECT_EQ(1080, f.height());
     EXPECT_EQ(1., f.getPixelAspectRatio());
+}
+
+// The viewer names the format of an image by its rectangle (Project::getFormatNameFromRect()): a project format whose
+// bottom is not at its left (here x1 = 0, y1 = 10) was never found, its y1 compared with the x1 of the rectangle.
+TEST(ProjectFormatLoad, FormatNameFromARectangleWhoseOriginIsNotOnTheDiagonal)
+{
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->setOrAddProjectFormat( Format(0, 10, 642, 491, "offsetFormat", 1.) );
+    std::string name;
+    EXPECT_TRUE( project->getFormatNameFromRect(RectI(0, 10, 642, 491), 1., &name) );
+    EXPECT_EQ("offsetFormat", name);
+    EXPECT_FALSE( project->getFormatNameFromRect(RectI(10, 0, 652, 481), 1., &name) ) << "the same size elsewhere";
+    // leave the shared app with an untitled empty project, as the other tests find it
+    project->resetProject();
 }

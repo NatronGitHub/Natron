@@ -240,7 +240,7 @@ public:
 
 private:
     const std::set<const Node*> _affectedNodes; // only compared, never dereferenced
-    mutable QMutex _claimsMutex;
+    mutable QMutex _claimsMutex; //< protects _claims; a leaf
     std::map<U64, bool> _claims; // true when rendered
 };
 

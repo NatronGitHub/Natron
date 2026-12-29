@@ -2793,6 +2793,10 @@ private:
     // The value mutexes are std::recursive_mutex (RecursiveMutex) rather than QRecursiveMutex: render threads
     // lock them on every getValue(), and the non-futex QMutex of Qt 5 (macOS) can lose a
     // wake-up on arm64 (#1451).
+    // _valueMutex protects _values, _guiValues and _defaultValues. Lock order: _setValuesQueueMutex, then
+    // _valueMutex, then a curve's _lock, then _exprResMutex. Never two knobs' _valueMutex at once
+    // (copyValueForType() reads the other knob's values first), and never held while an expression is evaluated
+    // (it takes the GIL, see getValueFromExpression())
     mutable RecursiveMutex _valueMutex;
 
     std::vector<T> _values, _guiValues;
@@ -2814,15 +2818,17 @@ private:
     mutable unsigned int _exprResGeneration;
 
     //Only for double and int
-    mutable QReadWriteLock _minMaxMutex;
+    mutable QReadWriteLock _minMaxMutex; // protects the four vectors below; a leaf
     std::vector<T>  _minimums, _maximums, _displayMins, _displayMaxs;
+    // protects _setValuesQueue (the values that setValue() queues while the holder renders, applied by
+    // dequeueValuesSet()); taken before _valueMutex
     mutable RecursiveMutex _setValuesQueueMutex;
 
     std::list<std::shared_ptr<QueuedSetValue> > _setValuesQueue;
     bool _queueingLoadedValues = false; // (main thread only, LoadedValuesScope)
 
     ///this flag is to avoid recursive setValue calls
-    mutable RecursiveMutex _setValueRecursionLevelMutex;
+    mutable RecursiveMutex _setValueRecursionLevelMutex; // protects _setValueRecursionLevel; held only to change it
 
     int _setValueRecursionLevel;
 };

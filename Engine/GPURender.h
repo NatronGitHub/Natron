@@ -265,6 +265,7 @@ private:
     bool usableLocked(int device) const;
 
     const GPUApi _api;
+    // protects the members below; a leaf: no other lock is taken and the driver is not called while it is held
     mutable std::mutex _mutex;
     std::vector<GPUDeviceInfo> _devices;
     std::vector<int> _enabled;
@@ -505,8 +506,8 @@ public:
 
 private:
     const Create _create;
-    std::mutex _createMutex; // (device() only, before _mutex)
-    mutable std::mutex _mutex;
+    std::mutex _createMutex; // one Device created at a time (device() only, held across _create, before _mutex)
+    mutable std::mutex _mutex; // protects _infos and _devices; never held while a Device is created (the driver)
     std::vector<Info> _infos;
     std::vector<std::shared_ptr<Device> > _devices;
 };
@@ -631,6 +632,7 @@ private:
     };
 
     const Backends _backends;
+    // protects _slots, for the frame's threads; never held while a lease is taken (the driver, see acquire())
     std::mutex _mutex;
     std::array<Slot, kGPUApiCount> _slots;
 };

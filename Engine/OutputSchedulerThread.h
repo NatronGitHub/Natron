@@ -528,7 +528,7 @@ private:
     virtual void onRenderStopped(bool aborted) OVERRIDE FINAL;
     virtual void endRender() OVERRIDE FINAL;
     OutputEffectInstanceWPtr _effect;
-    mutable QMutex _currentTimeMutex;
+    mutable QMutex _currentTimeMutex; //< protects _currentTime
     int _currentTime;
 };
 
