@@ -136,6 +136,12 @@ change at once, the others in the windows and panels opened afterwards,
 and all of them at the next launch. See :doc:`/_prefs` for the other
 preferences of the *Appearance* pages.
 
+The widgets are drawn with Qt's Fusion style on every platform, which
+takes all its colors from the theme, so that the interface looks the same
+on Linux, macOS and Windows. Another style can be chosen with the
+``-style <name>`` option on the command line (e.g. ``-style windows``) or the
+``QT_STYLE_OVERRIDE`` environment variable; it may not follow the theme.
+
 .. toctree::
    :maxdepth: 1
 
