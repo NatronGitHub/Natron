@@ -418,9 +418,7 @@ the consolidated list:
   OFX_PLUGIN_PATH=<plug-ins> OCIO=<config.ocio> setarch -R Tests/Tests
   --gtest_filter=...``. Such a build doesn't detect lock-order inversions of
   Qt's mutexes. For deadlocks and stalls, attach a debugger and dump all
-  thread backtraces; the suspects are the scheduler condition variables, cache-entry
-  locks, and the "being rendered elsewhere" wait (see :ref:`maint-rendering`).
-  Check the threads involved against the lock order of :ref:`maint-threading`.
+  thread backtraces (see :ref:`maint-debugging-leads`).
 - **Headless reproduction.** Reproduce render bugs with ``NatronRenderer`` (no
   GUI) to isolate engine issues from GUI ones and to run under sanitizers
   cleanly.
@@ -433,6 +431,78 @@ the consolidated list:
 - **Crashes in the field.** Natron 2.6 has no crash reporter, so ask reporters
   for a backtrace (debugger or system crash log); see the crash-reporting notes
   in :ref:`maint-subsystems`.
+
+.. _maint-debugging-leads:
+
+Where to start on crashes and stalls
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The most serious reports are of three kinds, each with its own places in the
+code to look at first. These are starting points, not known causes.
+
+**Crashes at startup, and OpenGL.** A crash before the main window appears
+is often in OpenGL. Natron checks OpenGL twice before it creates the first
+window: the renderers that plug-ins render with, listed once by
+``GPUContextPool::probe()`` (from ``AppManagerPrivate::probeOpenGLRendering()``,
+before the plug-in scan, on openfx HostSupport's OpenGL backends), and the
+viewer's OpenGL, in a context of Qt's
+(``GuiApplicationManager::initializeQApp()``). A failed check disables
+OpenGL rendering, or the viewer's OpenGL, with a message instead of aborting,
+so a crash there is in the code of the check or inside the graphics driver
+that it loads. With a Mesa driver on Linux, run Natron with Mesa's software
+renderer (``LIBGL_ALWAYS_SOFTWARE=1``) to tell the two apart: if the crash
+goes away, look at the driver, and if it doesn't, at what the checks use
+without testing it first. The variable is Mesa's and changes nothing with
+another vendor's driver. Without ``NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1``,
+the probe rejects software renderers, so plug-ins don't render with OpenGL
+in that test: set it too to run the probe's own code with the software
+renderer.
+
+**Renders that stall with the CPU near zero.** A render that stops with
+the CPU idle is waiting, not busy: a deadlock or a lost wake-up. Dump the
+backtraces of all its threads and check the threads that wait against the
+lock order of :ref:`maint-threading`. Three places are worth checking
+together:
+
+- the scheduler threads, ``OutputSchedulerThread`` and
+  ``GenericSchedulerThread`` (the queue of render tasks and its condition
+  variables), and ``AbortableRenderInfo``;
+- the locking of cache entries, ``CacheEntry`` and ``ImageLocker``, where a
+  thread can wait for an entry that never becomes ready;
+- the wait for an image that another thread is rendering
+  (``waitForImageBeingRenderedElsewhere``, in the worked trace of
+  :ref:`maint-rendering`), where a thread can wait for a tile that is never
+  finished.
+
+The stalls found so far followed four patterns: a render thread that waited
+for its own tiles (with several parallel renders, two such threads waited for
+each other forever); a race in the reference count of the images being
+rendered that left tiles marked as being rendered forever; a wait on a
+condition variable without a predicate, which missed a notification sent
+just before it started waiting (a lost wake-up, in
+``OutputSchedulerThread``'s wait on its buffer); and a writer that needs its
+frames in order (WriteFFmpeg), whose render of a frame waited for the
+previous frame while it kept a read lock on a cached input image that the
+previous frame had to render into.
+Reproduce headless with ``NatronRenderer``, under ThreadSanitizer or with a
+backtrace of the stuck threads. The *Render soak* workflow
+(``render_soak.yml``, see :doc:`github-builds`) renders for hours and saves
+the backtraces of all the threads of a render that stops making progress.
+
+**Crashes when a project is closed, or opened and closed repeatedly.**
+These are lifecycle bugs. Suspect the order of destruction in the
+``shared_ptr`` graph (a ``weak_ptr`` that should be a strong reference
+during teardown, or the reverse), Engine objects that call a GUI object
+through the ``…I`` interfaces (``NodeGuiI`` and the others) after it is
+destroyed, and GUI objects that outlive the Engine objects they show. Start
+with an AddressSanitizer build (see above). A crash while a Read or
+Write node is created, or when its file dialog is closed, is a different
+kind: it happens while the plug-in is described, in OpenColorIO's config
+loading, and points to the libraries of the package. A bundled library that
+exports C++ standard library symbols (the Boost.Serialization library of
+the 2.5 Linux packages did) makes OpenColorIO call them
+in place of its own, and an ABI mismatch between the two then aborts in
+``free()``.
 
 .. _maint-changelog:
 
