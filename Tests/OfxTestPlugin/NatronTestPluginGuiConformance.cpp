@@ -16,16 +16,24 @@
  * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
  * ***** END LICENSE BLOCK ***** */
 
-// net.natron.test.GuiConformance (Tests/gui/test_parametric_background_time.py): an identity filter for the
-// OpenFX rules that the GUI applies to interacts.
+// net.natron.test.GuiConformance (Tests/gui/test_parametric_background_time.py and
+// test_interact_swap_buffers.py): an identity filter for the OpenFX rules that the GUI applies to interacts.
+// - Its overlay interact counts its Draw actions in "GuiConformance.overlayDraw" and calls interactSwapBuffers at the
+//   end of each one. An overlay "should never swap buffers, that is for the host to do" (ofxInteracts.rst), but the
+//   host must not repaint because of it: a repaint is a new Draw, and so on forever.
 // - "curve" (parametric, 1 curve) has a background interact (kOfxParamPropParametricInteractBackground), whose Draw
 //   actions are counted in "GuiConformance.backgroundDraw"; each one sets "GuiConformance.backgroundTime" to its
-//   kOfxPropTime, times 1000 and rounded,.
+//   kOfxPropTime, times 1000 and rounded, and calls interactSwapBuffers, as a parameter interact does ("A
+//   parameter's interact draw function will have full responsibility for drawing the interact, including clearing
+//   the background and swapping buffers", ofxInteracts.rst).
 // - "custom" (double) has a parameter interact (kOfxParamPropInteractV1), whose Draw actions are counted in
 //   "GuiConformance.paramDraw"; each one sets "GuiConformance.paramTime" to its kOfxPropTime, times 1000 and rounded.
+// - The push button "swap" (its kOfxActionInstanceChanged) calls interactSwapBuffers on the overlay and on the
+//   background interact, outside their Draw action: a swap there asks for a redraw.
 
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <string>
 
 #include <ofxCore.h>
@@ -42,15 +50,31 @@ OfxHost* gHost = 0;
 const OfxPropertySuiteV1* gPropSuite = 0;
 const OfxImageEffectSuiteV1* gEffectSuite = 0;
 const OfxParameterSuiteV1* gParamSuite = 0;
+const OfxInteractSuiteV1* gInteractSuite = 0;
 
-// the actions of the interacts: Draw counts itself and records its time
+// the overlay and background interacts of the instance ("overlay", "background"), for the "swap" button (the tests
+// create one instance at a time; the main thread runs the interacts and InstanceChanged)
+std::map<std::string, OfxInteractHandle> gInteracts;
+
+// the actions of the interacts: Draw counts itself, records its time and, but for the parameter interact, swaps the
+// buffers
 OfxStatus
 interactMain(const char* counterPrefix,
              const char* action,
+             const void* handle,
              OfxPropertySetHandle inArgs)
 {
-    if ( (std::strcmp(action, kOfxActionDescribe) == 0) || (std::strcmp(action, kOfxActionCreateInstance) == 0) ||
-         (std::strcmp(action, kOfxActionDestroyInstance) == 0) ) {
+    if (std::strcmp(action, kOfxActionDescribe) == 0) {
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxActionCreateInstance) == 0) {
+        gInteracts[counterPrefix] = (OfxInteractHandle)handle;
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxActionDestroyInstance) == 0) {
+        gInteracts.erase(counterPrefix);
+
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxInteractActionDraw) == 0) {
@@ -59,6 +83,9 @@ interactMain(const char* counterPrefix,
         gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time);
         natronTestSetCounter( prefix + "Time", static_cast<int>( std::lround(time * 1000.) ) );
         natronTestIncrementCounter(prefix + "Draw");
+        if (std::strcmp(counterPrefix, "param") != 0) {
+            gInteractSuite->interactSwapBuffers( (OfxInteractHandle)handle );
+        }
 
         return kOfxStatOK;
     }
@@ -67,21 +94,41 @@ interactMain(const char* counterPrefix,
 }
 
 OfxStatus
+overlayMain(const char* action,
+            const void* handle,
+            OfxPropertySetHandle inArgs,
+            OfxPropertySetHandle /*outArgs*/)
+{
+    return interactMain("overlay", action, handle, inArgs);
+}
+
+OfxStatus
 backgroundMain(const char* action,
-               const void* /*handle*/,
+               const void* handle,
                OfxPropertySetHandle inArgs,
                OfxPropertySetHandle /*outArgs*/)
 {
-    return interactMain("background", action, inArgs);
+    return interactMain("background", action, handle, inArgs);
 }
 
 OfxStatus
 paramInteractMain(const char* action,
-                  const void* /*handle*/,
+                  const void* handle,
                   OfxPropertySetHandle inArgs,
                   OfxPropertySetHandle /*outArgs*/)
 {
-    return interactMain("param", action, inArgs);
+    return interactMain("param", action, handle, inArgs);
+}
+
+// the "swap" button: interactSwapBuffers outside the Draw actions
+void
+swapOutsideDraw()
+{
+    for (std::map<std::string, OfxInteractHandle>::const_iterator it = gInteracts.begin(); it != gInteracts.end(); ++it) {
+        if (it->first != "param") {
+            gInteractSuite->interactSwapBuffers(it->second);
+        }
+    }
 }
 
 OfxStatus
@@ -109,13 +156,17 @@ defineParams(OfxImageEffectHandle effect)
     const int interactSize[2] = { 100, 20 };
     gPropSuite->propSetIntN(props, kOfxParamPropInteractPreferedSize, 2, interactSize);
 
+    if (gParamSuite->paramDefine(paramSet, kOfxParamTypePushButton, "swap", &props) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+
     return kOfxStatOK;
 }
 
 OfxStatus
 guiConformancePluginMain(const char* action,
                          const void* handle,
-                         OfxPropertySetHandle /*inArgs*/,
+                         OfxPropertySetHandle inArgs,
                          OfxPropertySetHandle outArgs)
 {
     OfxImageEffectHandle effect = (OfxImageEffectHandle)handle;
@@ -127,8 +178,9 @@ guiConformancePluginMain(const char* action,
         gPropSuite = (const OfxPropertySuiteV1*)gHost->fetchSuite(gHost->host, kOfxPropertySuite, 1);
         gEffectSuite = (const OfxImageEffectSuiteV1*)gHost->fetchSuite(gHost->host, kOfxImageEffectSuite, 1);
         gParamSuite = (const OfxParameterSuiteV1*)gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1);
+        gInteractSuite = (const OfxInteractSuiteV1*)gHost->fetchSuite(gHost->host, kOfxInteractSuite, 1);
 
-        return (gPropSuite && gEffectSuite && gParamSuite) ? kOfxStatOK : kOfxStatErrMissingHostFeature;
+        return (gPropSuite && gEffectSuite && gParamSuite && gInteractSuite) ? kOfxStatOK : kOfxStatErrMissingHostFeature;
     }
     if (std::strcmp(action, kOfxActionDescribe) == 0) {
         OfxPropertySetHandle props;
@@ -141,6 +193,7 @@ guiConformancePluginMain(const char* action,
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextFilter);
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat);
         gPropSuite->propSetString(props, kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe);
+        gPropSuite->propSetPointer(props, kOfxImageEffectPluginPropOverlayInteractV1, 0, (void*)&overlayMain);
 
         return kOfxStatOK;
     }
@@ -156,6 +209,15 @@ guiConformancePluginMain(const char* action,
         }
 
         return defineParams(effect);
+    }
+    if (std::strcmp(action, kOfxActionInstanceChanged) == 0) {
+        const char* name = 0;
+        gPropSuite->propGetString(inArgs, kOfxPropName, 0, &name);
+        if ( name && (std::strcmp(name, "swap") == 0) ) {
+            swapOutsideDraw();
+        }
+
+        return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxImageEffectActionIsIdentity) == 0) {
         // the output is the input

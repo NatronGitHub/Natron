@@ -267,7 +267,9 @@ The functional tests of the main panels:
   keyboard focus until Return, then the viewer under the mouse gets it, unless a modal dialog shows),
   ``test_param_interact_aspect.py`` (the size and aspect ratio of an OpenFX parameter interact),
   ``test_parametric_background_time.py`` (the parameter interacts and the background interact of a parametric
-  parameter are drawn at the current frame, and again when it changes);
+  parameter are drawn at the current frame, and again when it changes),
+  ``test_interact_swap_buffers.py`` (an interact that swaps the buffers in its Draw action, in the viewer and in the
+  curve widget of a parametric parameter, is not drawn again and again; a swap outside a paint redraws);
 - Script Editor: ``test_script_editor.py`` (running a script, its output and errors, the history, script files),
   ``test_script_editor_output.py`` (the output shown as written, also that of pasted Python, the history,
   Show/Hide Output and auto-declared variables buttons), ``test_script_editor_callbacks.py`` (the output and errors

@@ -224,12 +224,7 @@ CustomParamInteract::paintGL()
         double time = _imp->knob.lock()->getKnob()->getHolder()->getApp()->getTimeLine()->currentFrame();
         // inPaintGL is true during the Draw action, and false again when it returns or throws (see
         // swapOpenGLBuffers())
-        struct InPaintGL_RAII
-        {
-            bool& flag;
-            explicit InPaintGL_RAII(bool& f) : flag(f) { flag = true; }
-            ~InPaintGL_RAII() { flag = false; }
-        } inPaintGL(_imp->inPaintGL);
+        FlagSetter inPaintGL(true, &_imp->inPaintGL);
         _imp->entryPoint->setKeyModifiers( QtEnumConvert::currentKeyboardModifiers() );
         _imp->entryPoint->drawAction(time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0);
         glCheckError();
