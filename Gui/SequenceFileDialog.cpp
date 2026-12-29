@@ -648,12 +648,12 @@ SequenceFileDialog::restoreState(const QByteArray & state,
     QString relativeChoice;
     int sequenceMode_i;
     stream >> splitterState
-    >> bookmarks
-    >> history
-    >> currentDirectory
-    >> headerData
-    >> relativeChoice
-    >> sequenceMode_i;
+           >> bookmarks
+           >> history
+           >> currentDirectory
+           >> headerData
+           >> relativeChoice
+           >> sequenceMode_i;
     if ( !_centerSplitter->restoreState(splitterState) ) {
         return false;
     }
@@ -938,10 +938,10 @@ SequenceFileDialog::onSelectionChanged()
 void
 SequenceFileDialog::updateFileExtensionCombo(const QString& extension) {
     for (int i = 0; i < _fileExtensionCombo->count(); ++i) {
-      if (_fileExtensionCombo->itemText(i) == extension) {
-        _fileExtensionCombo->setCurrentIndex_no_emit(i);
-        break;
-      }
+        if (_fileExtensionCombo->itemText(i) == extension) {
+            _fileExtensionCombo->setCurrentIndex_no_emit(i);
+            break;
+        }
     }
 }
 
@@ -1223,7 +1223,7 @@ SequenceItemDelegate::paint(QPainter * painter,
     } else {
         QString filename = item->getUserFriendlyFilename();
         if (isDir) {
-           StrUtils::ensureLastPathSeparator(filename);
+            StrUtils::ensureLastPathSeparator(filename);
         }
         // FIXME: with the default delegate (QStyledItemDelegate), there is a margin
         // of a few more pixels between border and icon, and between icon and text, not with this one

@@ -1249,7 +1249,7 @@ describeNodeUpgrade(const NodeUpgradeResult& report)
     }
     if (report.oldVersionNotCompared) {
         text += QString::fromUtf8("\n    ") + tr("Version %1 couldn't make a node to compare with (its error is in the error log): the parameters that its "
-                                                 "script set keep their values").arg(report.oldMajor);
+                                  "script set keep their values").arg(report.oldMajor);
     }
     if ( !report.upgradeInstanceError.empty() ) {
         text += QString::fromUtf8("\n    ") + tr("Error in upgradeInstance(): %1").arg( QString::fromUtf8( report.upgradeInstanceError.c_str() ).trimmed() );

@@ -133,9 +133,9 @@ class AppInstance
     , public std::enable_shared_from_this<AppInstance>
     , public TimeLineKeyFrames
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
     // TODO: enable_shared_from_this
@@ -257,22 +257,22 @@ public:
     virtual void informationDialog(const std::string & title, const std::string & message, bool useHtml) const;
     virtual void informationDialog(const std::string & title, const std::string & message, bool* stopAsking, bool useHtml) const;
     virtual Natron::StandardButtonEnum questionDialog(const std::string & title,
-                                              const std::string & message,
-                                              bool useHtml,
-                                              Natron::StandardButtons buttons =
-                                                  Natron::StandardButtons(Natron::StandardButtonEnum::eStandardButtonYes | Natron::StandardButtonEnum::eStandardButtonNo),
-                                              Natron::StandardButtonEnum defaultButton = Natron::StandardButtonEnum::eStandardButtonNoButton) const WARN_UNUSED_RETURN;
+                                                      const std::string & message,
+                                                      bool useHtml,
+                                                      Natron::StandardButtons buttons =
+                                                          Natron::StandardButtons(Natron::StandardButtonEnum::eStandardButtonYes | Natron::StandardButtonEnum::eStandardButtonNo),
+                                                      Natron::StandardButtonEnum defaultButton = Natron::StandardButtonEnum::eStandardButtonNoButton) const WARN_UNUSED_RETURN;
 
     /**
      * @brief Asks a question to the user and returns the reply.
      * @param stopAsking Set to true if the user do not want Natron to ask the question again.
      **/
     virtual Natron::StandardButtonEnum questionDialog(const std::string & /*title*/,
-                                              const std::string & /*message*/,
-                                              bool /*useHtml*/,
-                                              Natron::StandardButtons /*buttons*/,
-                                              Natron::StandardButtonEnum /*defaultButton*/,
-                                              bool* /*stopAsking*/)
+                                                      const std::string & /*message*/,
+                                                      bool /*useHtml*/,
+                                                      Natron::StandardButtons /*buttons*/,
+                                                      Natron::StandardButtonEnum /*defaultButton*/,
+                                                      bool* /*stopAsking*/)
     {
         return eStandardButtonYes;
     }

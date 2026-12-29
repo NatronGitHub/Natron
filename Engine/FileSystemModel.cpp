@@ -167,7 +167,7 @@ FileSystemModel::getSplitPath(const QString& path)
 
     // Remove trailing slash.
     if ( (pathCpy.size() > 0) && ( pathCpy[pathCpy.size() - 1] == QChar::fromLatin1('/') ) ) {
-         pathCpy = pathCpy.mid(0, pathCpy.size() - 1);
+        pathCpy = pathCpy.mid(0, pathCpy.size() - 1);
     }
 
     QStringList splitPath = pathCpy.split( QChar::fromLatin1('/') );
@@ -345,13 +345,13 @@ struct FileSystemItem::MakeSharedEnabler: public FileSystemItem
 
 FileSystemItemPtr
 FileSystemItem::create( const FileSystemModelPtr& model,
-                                         bool isDir,
-                                         const QString& filename,
-                                         const QString& userFriendlySequenceName,
-                                         const SequenceParsing::SequenceFromFilesPtr& sequence,
-                                         const QDateTime& dateModified,
-                                         quint64 size,
-                                         const FileSystemItemPtr& parent)
+                        bool isDir,
+                        const QString& filename,
+                        const QString& userFriendlySequenceName,
+                        const SequenceParsing::SequenceFromFilesPtr& sequence,
+                        const QDateTime& dateModified,
+                        quint64 size,
+                        const FileSystemItemPtr& parent)
 {
     return std::make_shared<FileSystemItem::MakeSharedEnabler>(model, isDir, filename, userFriendlySequenceName, sequence, dateModified, size, parent);
 }
@@ -514,13 +514,13 @@ FileSystemItem::addChild(const SequenceParsing::SequenceFromFilesPtr& sequence,
 
     ///Create the child
     FileSystemItemPtr child = std::make_shared<FileSystemItem::MakeSharedEnabler>( model,
-                                                                                                    isDir,
-                                                                                                    filename,
-                                                                                                    userFriendlyFilename,
-                                                                                                    sequence,
-                                                                                                    info.lastModified(),
-                                                                                                    size,
-                                                                                                    shared_from_this() );
+                                                                                   isDir,
+                                                                                   filename,
+                                                                                   userFriendlyFilename,
+                                                                                   sequence,
+                                                                                   info.lastModified(),
+                                                                                   size,
+                                                                                   shared_from_this() );
     model->_imp->registerItem(child);
     _imp->children.push_back(child);
 } // FileSystemItem::addChild
@@ -600,7 +600,7 @@ FileSystemModel::initDriveLettersToNetworkShareNamesMapping()
 {
     QFileInfoList drives = QDir::drives();
 
-    Q_FOREACH(const QFileInfo &drive, drives) {
+    Q_FOREACH (const QFileInfo &drive, drives) {
         // for drives, there is no filename
         QString driveName  = drive.canonicalPath();
         QString uncPath = mapPathWithDriveLetterToPathWithNetworkShareName(driveName);
@@ -1156,7 +1156,7 @@ FileSystemModel::generateRegexpFilterFromFileExtensions(const QStringList& exten
 
     QString ret;
 
-    Q_FOREACH(const QString &ext, extensions) {
+    Q_FOREACH (const QString &ext, extensions) {
         if ( ext != QString::fromUtf8("*") ) {
             ret.append( QString::fromUtf8("*.") );
         }
@@ -1233,7 +1233,7 @@ FileSystemModel::resetCompletly(bool rebuild)
         QFileInfoList drives = QDir::drives();
 
         ///Fetch all drives by default
-        Q_FOREACH(const QFileInfo &drive, drives) {
+        Q_FOREACH (const QFileInfo &drive, drives) {
             QString driveName;
 
 #ifdef __NATRON_WIN32__
@@ -1244,12 +1244,12 @@ FileSystemModel::resetCompletly(bool rebuild)
 #endif
 
             FileSystemItemPtr child = FileSystemItem::create(model, true, //isDir
-                                                                        driveName, //drives have canonical path
-                                                                        driveName,
-                                                                        SequenceParsing::SequenceFromFilesPtr(),
-                                                                        drive.lastModified(),
-                                                                        drive.size(),
-                                                                        _imp->rootItem);
+                                                             driveName, //drives have canonical path
+                                                             driveName,
+                                                             SequenceParsing::SequenceFromFilesPtr(),
+                                                             drive.lastModified(),
+                                                             drive.size(),
+                                                             _imp->rootItem);
             _imp->registerItem(child);
             _imp->rootItem->addChild(child);
         }
@@ -1284,12 +1284,12 @@ FileSystemModel::mkPathInternal(const FileSystemItemPtr& item,
         QFileInfo info( generateChildAbsoluteName(item.get(), path[index]) );
         ///The child doesn't exist already, create it without populating it
         child = FileSystemItem::create(shared_from_this(), true, //isDir
-                                        path[index], //name
-                                        path[index], //name
-                                        SequenceParsing::SequenceFromFilesPtr(),
-                                        info.lastModified(),
-                                        0, //0 for directories
-                                        item);
+                                       path[index], //name
+                                       path[index], //name
+                                       SequenceParsing::SequenceFromFilesPtr(),
+                                       info.lastModified(),
+                                       0, //0 for directories
+                                       item);
         _imp->registerItem(child);
         item->addChild(child);
     }
@@ -1912,7 +1912,7 @@ FileSystemModel::filesListFromPattern(const std::string& pattern, SequenceParsin
     QStringList files = dir.entryList(QDir::Files | QDir::NoDotAndDotDot);
 
     SequenceParsing::StringList filesList;
-    for (QStringList::iterator it = files.begin(); it!=files.end(); ++it) {
+    for (QStringList::iterator it = files.begin(); it != files.end(); ++it) {
         filesList.push_back(it->toStdString());
     }
     return SequenceParsing::filesListFromPattern_fast(pattern, filesList, sequence);

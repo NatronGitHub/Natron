@@ -95,7 +95,7 @@ majorsMain(const char* action,
         const char* const clips[] = {
             kOfxImageEffectSimpleSourceClipName, (Major == 1) ? "Extra" : "Other", (Major == 1) ? "Spare" : nullptr
         };
-        for (const char* clip : clips) {
+        for (const char * clip : clips) {
             if (!clip) {
                 continue;
             }
