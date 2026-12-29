@@ -35,6 +35,7 @@
 #include <QApplication>
 #include <QGraphicsScene>
 
+#include "Gui/BackdropGui.h"
 #include "Gui/DotGui.h"
 #include "Gui/NodeGui.h"
 #include "Gui/NodeGraph.h"
@@ -908,9 +909,27 @@ Edge::paint(QPainter *painter,
             return;
         }
     }
-    // the label follows a change of the text colour (a theme chosen in the Preferences repaints the node graph)
+    // the label follows a change of the text colour (a theme chosen in the Preferences repaints the node graph); over a
+    // Backdrop, it is black or white, whichever reads better on the Backdrop's colour, as the names of the nodes
     if (_imp->label) {
-        const QColor txt = labelTextColor();
+        QColor txt = labelTextColor();
+        if ( dst && scene() && _imp->label->isVisible() && !_imp->label->text().isEmpty() ) {
+            // the topmost visible Backdrop under the label's centre (the items of the scene from the top, the
+            // children of a node, such as its frame, standing for it)
+            const QList<QGraphicsItem*> under = scene()->items(_imp->label->sceneBoundingRect().center(),
+                                                               Qt::IntersectsItemBoundingRect, Qt::DescendingOrder);
+            for (QGraphicsItem * item : under) {
+                QGraphicsItem* node = item;
+                while ( node && !dynamic_cast<NodeGui*>(node) ) {
+                    node = node->parentItem();
+                }
+                const BackdropGui* backdrop = dynamic_cast<const BackdropGui*>(node);
+                if ( backdrop && backdrop->isVisible() ) {
+                    txt = ThemeColors::blackOrWhiteOn( backdrop->getFillColor() );
+                    break;
+                }
+            }
+        }
         if (_imp->label->brush().color() != txt) {
             _imp->label->setBrush(txt);
         }
