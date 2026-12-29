@@ -65,9 +65,9 @@ struct GuiAppInstancePrivate;
 class GuiAppInstance
     : public AppInstance
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
 
@@ -122,16 +122,16 @@ public:
     virtual void informationDialog(const std::string & title, const std::string & message, bool useHtml) const OVERRIDE FINAL;
     virtual void informationDialog(const std::string & title, const std::string & message, bool* stopAsking, bool useHtml) const OVERRIDE FINAL;
     virtual Natron::StandardButtonEnum questionDialog(const std::string & title,
-                                              const std::string & message,
-                                              bool useHtml,
-                                              Natron::StandardButtons buttons = Natron::StandardButtons(Natron::StandardButtonEnum::eStandardButtonYes | Natron::StandardButtonEnum::eStandardButtonNo),
-                                              Natron::StandardButtonEnum defaultButton = Natron::StandardButtonEnum::eStandardButtonNoButton) const OVERRIDE FINAL WARN_UNUSED_RETURN;
+                                                      const std::string & message,
+                                                      bool useHtml,
+                                                      Natron::StandardButtons buttons = Natron::StandardButtons(Natron::StandardButtonEnum::eStandardButtonYes | Natron::StandardButtonEnum::eStandardButtonNo),
+                                                      Natron::StandardButtonEnum defaultButton = Natron::StandardButtonEnum::eStandardButtonNoButton) const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual Natron::StandardButtonEnum questionDialog(const std::string & title,
-                                              const std::string & message,
-                                              bool useHtml,
-                                              Natron::StandardButtons buttons,
-                                              Natron::StandardButtonEnum defaultButton,
-                                              bool* stopAsking) OVERRIDE FINAL WARN_UNUSED_RETURN;
+                                                      const std::string & message,
+                                                      bool useHtml,
+                                                      Natron::StandardButtons buttons,
+                                                      Natron::StandardButtonEnum defaultButton,
+                                                      bool* stopAsking) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void loadProjectGui(bool isAutosave,  boost::archive::xml_iarchive & archive) const OVERRIDE FINAL;
     virtual void loadProjectGui(bool isAutosave,  PortableBinaryIArchive & archive) const OVERRIDE FINAL;
     virtual void loadProjectGui(const ProjectGuiSerialization& obj) const OVERRIDE FINAL;

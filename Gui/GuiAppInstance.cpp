@@ -611,7 +611,7 @@ GuiAppInstance::createNodeGui(const NodePtr &node,
     if (!parentMultiInstance) {
         nodegui->initializeInputs();
     }
-    
+
     NodeSerializationPtr serialization = args.getProperty<NodeSerializationPtr>(kCreateNodeArgsPropNodeSerialization);
     if ( !serialization && !isViewer ) {
         ///we make sure we can have a clean preview.
@@ -985,7 +985,7 @@ GuiAppInstance::clearViewersLastRenderedTexture()
 {
     std::list<ViewerTab*> tabs = _imp->_gui->getViewersList_mt_safe();
 
-    for (std::list<ViewerTab*>::const_iterator it = tabs.begin(); it != tabs.end(); ++it) {
+    for (std::list<ViewerTab * >::const_iterator it = tabs.begin(); it != tabs.end(); ++it) {
         (*it)->getViewer()->clearLastRenderedTexture();
     }
 }
@@ -1214,7 +1214,7 @@ GuiAppInstance::onGroupCreationFinished(const NodePtr& node,
             NodesGuiList selectedNodes = graph->getSelectedNodes();
             if ( !selectedNodes.empty() ) {
                 selectedNode = selectedNodes.front();
-                if ( dynamic_cast<BackdropGui*>( selectedNode.get() ) ) {
+                if ( dynamic_cast<BackdropGui * >( selectedNode.get() ) ) {
                     selectedNode.reset();
                 }
             }
@@ -1225,7 +1225,7 @@ GuiAppInstance::onGroupCreationFinished(const NodePtr& node,
         }
         graph->endNodeCreation(nodeGui);
     }
- 
+
     AppInstance::onGroupCreationFinished(node, serialization, autoConnect);
 
     /*std::list<ViewerInstance* > viewers = node->getConnectedViewers();
@@ -1818,7 +1818,7 @@ GuiAppInstance::addNodesKeyframesToTimeline(const std::list<Node*> & nodes)
     if ( next != nodes.end() ) {
         ++next;
     }
-    for (std::list<Node*>::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+    for (std::list<Node * >::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
         (*it)->showKeyframesOnTimeline( next == nodes.end() );
 
         // increment for next iteration
@@ -1847,7 +1847,7 @@ GuiAppInstance::removeNodesKeyframesFromTimeline(const std::list<Node*> & nodes)
     if ( next != nodes.end() ) {
         ++next;
     }
-    for (std::list<Node*>::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+    for (std::list<Node * >::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
         (*it)->hideKeyframesFromTimeline( next == nodes.end() );
 
         // increment for next iteration
