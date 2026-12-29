@@ -79,6 +79,17 @@ public:
     {
     }
 
+protected:
+
+    /// on a change of the palette (of the theme), the links of the pages take its link colour
+    virtual void changeEvent(QEvent* e) OVERRIDE FINAL;
+
+private:
+
+    void refreshLinkColors();
+
+public:
+
 public Q_SLOTS:
 
     void onSelectionChanged(const QItemSelection & newSelection,
