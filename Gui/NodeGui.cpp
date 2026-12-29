@@ -44,6 +44,7 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QGridLayout>
 #include <QCursor>
 #include <QFile>
+#include <QRegularExpression>
 #include <QApplication>
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
@@ -164,6 +165,7 @@ NodeGui::NodeGui(QGraphicsItem *parent)
     , _pluginIconFrame(NULL)
     , _presetIcon(NULL)
     , _nameItem(NULL)
+    , _nameColorFromLabel(false)
     , _nameFrame(NULL)
     , _resizeHandle(NULL)
     , _boundingBox(NULL)
@@ -1815,6 +1817,11 @@ void
 NodeGui::applyBrush(const QBrush & brush)
 {
     _boundingBox->setBrush(brush);
+    // the name is drawn on the node's colour, black or white, whichever reads better (white on the dark default
+    // colours of the merge and generator nodes, or on a dark node colour of the user), unless its label sets its colour
+    if (_nameItem && !_nameColorFromLabel) {
+        _nameItem->setDefaultTextColor( ThemeColors::blackOrWhiteOn( brush.color() ) );
+    }
     if ( mustFrameName() ) {
         _nameFrame->setBrush(brush);
     }
@@ -3333,11 +3340,7 @@ NodeGui::setNameItemHtml(const QString & name,
     finalText.prepend( QString::fromUtf8("<div align=\"center\">") );
     finalText.append( QString::fromUtf8("</div>") );
 
-    int startFontTag = finalText.indexOf( QString::fromUtf8("<font size=") );
-    int endFontTag = -1;
-    if (startFontTag != -1) {
-        startFontTag = finalText.indexOf(QString::fromUtf8("\">"), startFontTag);
-    }
+    const int startFontTag = finalText.indexOf( QString::fromUtf8("<font size=") );
 
     QString oldText = _nameItem->toHtml();
     if (finalText == oldText) {
@@ -3347,10 +3350,22 @@ NodeGui::setNameItemHtml(const QString & name,
 
     QFont f;
     QColor color = Qt::black;
+    // whether the label sets the colour of the name: the colour of the label's font tag, unless it is black, which the
+    // label editor writes when no colour was chosen (KnobGuiString::makeFontTag(), with its default colour): it
+    // writes that tag into the label of every node whose settings panel was opened
+    bool colorFromLabel = false;
     if (startFontTag != -1) {
         KnobGuiString::parseFont(finalText, &f, &color);
-        //Remove font from the HTML
-        finalText.remove(startFontTag, endFontTag - startFontTag);
+        colorFromLabel = ( color != QColor(Qt::black) );
+        if (!colorFromLabel) {
+            // the colour of the tag would override the default text colour of the name item
+            const int endFontTag = finalText.indexOf(QLatin1Char('>'), startFontTag);
+            if (endFontTag != -1) {
+                QString tag = finalText.mid(startFontTag, endFontTag - startFontTag);
+                tag.remove( QRegularExpression( QString::fromUtf8("\\s*color=\"[^\"]*\"") ) );
+                finalText.replace(startFontTag, endFontTag - startFontTag, tag);
+            }
+        }
     } else {
         f = QApplication::font();
     }
@@ -3358,7 +3373,8 @@ NodeGui::setNameItemHtml(const QString & name,
     if (!antialias) {
         f.setStyleStrategy(QFont::NoAntialias);
     }
-    _nameItem->setDefaultTextColor(color);
+    _nameColorFromLabel = colorFromLabel;
+    _nameItem->setDefaultTextColor( _nameColorFromLabel ? color : ThemeColors::blackOrWhiteOn( _boundingBox->brush().color() ) );
     _nameItem->setFont(f);
     _nameItem->setHtml(finalText);
     _nameItem->adjustSize();
