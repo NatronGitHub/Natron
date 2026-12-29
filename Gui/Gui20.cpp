@@ -530,6 +530,9 @@ Gui::loadStyleSheet()
                              .replace( QString::fromUtf8("@extremeText@"), QString::fromUtf8(light ? "black" : "white") )
                              // black is the colour of the text in a light theme: grey there
                              .replace( QString::fromUtf8("@disabledText@"), qcolor_to_qstring( ThemeColors::disabledTextColor(light) ) )
+                             // the text on the animation colours: black or white, whichever reads better on them
+                             .replace( QString::fromUtf8("@onInterpolatedText@"), qcolor_to_qstring( ThemeColors::blackOrWhiteOn(intCol) ) )
+                             .replace( QString::fromUtf8("@onKeyframeText@"), qcolor_to_qstring( ThemeColors::blackOrWhiteOn(kfCol) ) )
                              // colours drawn as text, made readable where they are drawn: the selection on the tabs
                              // and the fields, the mouse-over selection on the tabs, the animation colours of a
                              // multiple selection on the extreme background
