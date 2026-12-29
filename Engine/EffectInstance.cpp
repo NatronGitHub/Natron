@@ -2219,6 +2219,23 @@ EffectInstance::clampOwnTransformInputRoI(int ownInput,
 }
 
 void
+EffectInstance::mergeRoI(RoIMap* rois,
+                         const EffectInstancePtr& effect,
+                         const RectD& roi)
+{
+    std::pair<RoIMap::iterator, bool> inserted = rois->insert( std::make_pair(effect, roi) );
+
+    if ( !inserted.second && !roi.isNull() ) {
+        RectD& existing = inserted.first->second;
+        if ( existing.isNull() ) {
+            existing = roi;
+        } else {
+            existing.merge(roi);
+        }
+    }
+}
+
+void
 EffectInstance::transformInputRois(const EffectInstance* self,
                                    const InputMatrixMapPtr & inputTransforms,
                                    double par,
@@ -2262,24 +2279,24 @@ EffectInstance::transformInputRois(const EffectInstance* self,
 
         const EffectInstancePtr source = it->second.newInputEffect->getInput(it->second.newInputNbToFetchFrom);
         if ( it->second.repeatsEdges && source && !foundRoI->second.isNull() ) {
-            // the receiver repeats the edges of the source: here in the request pass, so that the source, and its own
-            // inputs through its RoI, are requested and rendered for the strip. A null RoI needs no pixels (its mapped
-            // box need not be null)
+            // the receiver repeats the edges of the source: here, in the request pass or in a render without one, so
+            // that the source, and its own inputs through its RoI, are requested and rendered for the strip. A null RoI
+            // needs no pixels (its mapped box need not be null)
             clampRoIToSourceEdges(source, time, scale, view, &transformedRenderWindow);
         }
 
-        //Replace the original RoI by the transformed RoI
-        inputsRoi->erase(foundRoI);
-        // the source may already have a RoI (another input of this effect is the same node, e.g. a mask): merge
-        std::pair<RoIMap::iterator, bool> inserted = inputsRoi->insert( std::make_pair(source, transformedRenderWindow) );
-        if ( !inserted.second && !transformedRenderWindow.isNull() ) {
-            RectD& existing = inserted.first->second;
-            if ( existing.isNull() ) {
-                existing = transformedRenderWindow;
-            } else {
-                existing.merge(transformedRenderWindow);
-            }
+        // Replace the original RoI by the transformed RoI, unless an input that isn't folded (e.g. a mask) reads the
+        // folded node directly: that input still needs the node's own image
+        bool readDirectly = false;
+        for (int i = 0; i < self->getNInputs() && !readDirectly; ++i) {
+            readDirectly = ( inputTransforms->find(i) == inputTransforms->end() ) &&
+                           (self->getInput(i) == effectInTransformInput);
         }
+        if (!readDirectly) {
+            inputsRoi->erase(foundRoI);
+        }
+        // the source may already have a RoI (another input of this effect is the same node, e.g. a mask): merge
+        mergeRoI(inputsRoi, source, transformedRenderWindow);
         reroutesMap->insert( std::make_pair(it->first, it->second.newInputEffect) );
     }
 }
@@ -2307,6 +2324,14 @@ EffectInstance::renderInputImagesForRoI(const FrameViewRequest* request,
         getRegionsOfInterest_public(time, renderMappedScale, rod, canonicalRenderWindow, view, inputsRoi);
         clampOwnTransformInputRoI(getOwnTransformRepeatedEdgesInput(time, renderMappedScale, view),
                                   useTransforms ? inputTransforms : InputMatrixMapPtr(), time, renderMappedScale, view, inputsRoi);
+        // a folded input is read from the source of its chain: its RoI, mapped by the inverse of the folded matrix
+        // (and clamped to the source's edges where the receiver repeats them), goes to that source, as in the request
+        // pass (getInputsRoIsFunctor()). Otherwise the source would get the RoI of another input that reads it directly,
+        // or none (its whole RoD)
+        if (useTransforms && inputTransforms) {
+            std::map<int, EffectInstancePtr> reroutes;
+            transformInputRois(this, inputTransforms, getAspectRatio(-1), renderMappedScale, time, view, inputsRoi, &reroutes);
+        }
     }
 #ifdef DEBUG
     if ( !inputsRoi->empty() && framesNeeded.empty() && !isReader() && !isRotoPaintNode() ) {

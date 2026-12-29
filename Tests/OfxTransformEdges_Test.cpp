@@ -377,13 +377,13 @@ TEST(OfxTransformEdges, RepeatedEdgesGetTheEdgePixels)
 // The receiver's own transform, with nothing folded into it: a TransformEdges node with its own region of interest
 // ("roi" on: its transform's inverse, not clamped to the edge, as openfx-supportext's Transform on a host that sets
 // kNatronOfxImageEffectHostPropSupportsTransformEdges) on the Generator, optionally through an EdgeCopy filter. Where
-// that region misses the source and the receiver's own edge value isn't Black Outside, the request pass clamps it to the
-// source's edge there, as for a folded transform; so does a render without a request pass (an analysis render, like
-// the tracker's). A rotated chain whose receiver has its own region of interest is checked too, with the rotation
-// folded: with a request pass, the folded source's edge is clamped; without one, the receiver gets the source's whole
-// region of definition, as before this change. A receiver that only applies transforms (TransformEdgesApplies, as a
-// masked Transform: Natron folds into it but not it) is clamped the same way, folded or not; with its own Black Outside
-// and a folded value of 0, it gets nothing. Regression test of https://github.com/NatronGitHub/Natron/issues/2564.
+// that region misses the source and the receiver's own edge value isn't Black Outside, the request pass clamps it to
+// the source's edge there, as for a folded transform; so does a render without a request pass (an analysis render,
+// like the tracker's). A rotated chain whose receiver has its own region of interest is checked too, with the rotation
+// folded: its folded source's edge is clamped, with or without a request pass. A receiver that only applies transforms
+// (TransformEdgesApplies, as a masked Transform: Natron folds into it but not it) is clamped the same way, folded or
+// not; with its own Black Outside and a folded value of 0, it gets nothing. Regression test of
+// https://github.com/NatronGitHub/Natron/issues/2564 and https://github.com/NatronGitHub/Natron/issues/2584.
 TEST(OfxTransformEdges, OwnRoIGetsTheEdgePixels)
 {
     if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginTransformEdges, kNatronTestPluginTransformEdgesApplies,
@@ -494,25 +494,265 @@ TEST(OfxTransformEdges, OwnRoIGetsTheEdgePixels)
             }
             ASSERT_TRUE( bool( NatronTestPlugin::renderFrame(receiver, 1., true, AbortableRenderInfoPtr(), nullptr, 0, requestPass) ) )
                 << "the render failed";
-            // folded, without a request pass: the source's whole region of definition, as before this change
-            const bool getsSource = c.source || (folded && !requestPass);
-            EXPECT_EQ( getsSource ? 0 : 1, NatronTestPlugin::counter("TransformEdges.render.noSource") );
-            if (getsSource) {
+            EXPECT_EQ( c.source ? 0 : 1, NatronTestPlugin::counter("TransformEdges.render.noSource") );
+            if (c.source) {
                 // no matrix on the image when nothing is folded (-1), the folded node's translation (0) otherwise
                 EXPECT_EQ( folded ? 0 : -1, NatronTestPlugin::counter("TransformEdges.render.tx") ) << "what is folded";
                 const auto first = [](Axis axis, int lo, int hi) { return (axis == kLast) ? hi - 2 : lo; };
                 const auto last = [](Axis axis, int lo, int hi) { return (axis == kFirst) ? lo + 2 : (axis == kCut) ? hi - 1 : hi; };
-                const Axis x = (folded && !requestPass) ? kAll : c.x;
-                const Axis y = (folded && !requestPass) ? kAll : c.y;
-                EXPECT_EQ( first(x, bounds.x1, bounds.x2), NatronTestPlugin::counter("TransformEdges.render.x1") );
-                EXPECT_EQ( last(x, bounds.x1, bounds.x2), NatronTestPlugin::counter("TransformEdges.render.x2") );
-                EXPECT_EQ( first(y, bounds.y1, bounds.y2), NatronTestPlugin::counter("TransformEdges.render.y1") );
-                EXPECT_EQ( last(y, bounds.y1, bounds.y2), NatronTestPlugin::counter("TransformEdges.render.y2") );
+                EXPECT_EQ( first(c.x, bounds.x1, bounds.x2), NatronTestPlugin::counter("TransformEdges.render.x1") );
+                EXPECT_EQ( last(c.x, bounds.x1, bounds.x2), NatronTestPlugin::counter("TransformEdges.render.x2") );
+                EXPECT_EQ( first(c.y, bounds.y1, bounds.y2), NatronTestPlugin::counter("TransformEdges.render.y1") );
+                EXPECT_EQ( last(c.y, bounds.y1, bounds.y2), NatronTestPlugin::counter("TransformEdges.render.y2") );
                 EXPECT_EQ( 500, NatronTestPlugin::counter("TransformEdges.render.pixel") ) << "the source pixel isn't the Generator's 0.5";
             }
             if (copy) {
                 EXPECT_EQ( 0, edgePixelsThatArentTheSource(copy, bounds) ) << "edge pixels of the filter that aren't its source";
             }
         }
+    }
+}
+
+// The edge strip of a folded source that the receiver also reads directly: the Generator is the receiver's Direct
+// input (as the second input of a Merge), whose region of interest is the right half of the receiver's region, and
+// through A, a folded TransformEdges node translated far along x, its Source input. Natron folds A, and the region of
+// interest of the Source input, clamped to the source's left edge strip, becomes a second region of interest on the
+// Generator, which transformInputRois() merges with Direct's: the Generator renders both, and the receiver's Source
+// image holds the edge pixels. Without the merge, the Generator gets Direct's region only, and the receiver's Source
+// image misses the strip. With and without a request pass (an analysis render, where each effect computes its inputs'
+// regions of interest as it renders). https://github.com/NatronGitHub/Natron/issues/2584.
+TEST(OfxTransformEdges, MergedRoIKeepsTheEdgePixels)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginTransformEdges }) ) {
+        return;
+    }
+    const double kFar = 100000.;
+    for (const bool requestPass : { true, false }) {
+        SCOPED_TRACE(requestPass ? "with a request pass" : "without a request pass");
+        NatronTest::NodeScope nodes;
+        NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+        NodePtr a = nodes.create(kNatronTestPluginTransformEdges);
+        NodePtr receiver = nodes.create(kNatronTestPluginTransformEdges);
+        ASSERT_TRUE(generator && a && receiver);
+        KnobIntPtr edges = std::dynamic_pointer_cast<KnobInt>( a->getKnobByName("edges") );
+        KnobDoublePtr tx = std::dynamic_pointer_cast<KnobDouble>( a->getKnobByName("tx") );
+        KnobIntPtr receiverEdges = std::dynamic_pointer_cast<KnobInt>( receiver->getKnobByName("edges") );
+        KnobDoublePtr receiverTx = std::dynamic_pointer_cast<KnobDouble>( receiver->getKnobByName("tx") );
+        KnobBoolPtr directRight = std::dynamic_pointer_cast<KnobBool>( receiver->getKnobByName("directRight") );
+        ASSERT_TRUE(edges && tx && receiverEdges && receiverTx && directRight) << "no edges, tx or directRight parameter";
+        edges->setValue(kExtend);
+        tx->setValue(kFar);
+        receiverEdges->setValue(kBlackOutside);
+        receiverTx->setValue(0.);
+        directRight->setValue(true);
+        const ProjectPtr project = generator->getApp()->getProject();
+        ASSERT_TRUE( project->connectNodes(0, generator, a) );
+        ASSERT_TRUE( project->connectNodes(0, a, receiver) );
+        ASSERT_TRUE( project->connectNodes(1, generator, receiver) ) << "no Direct input";
+
+        RectD rod;
+        EffectInstancePtr source = generator->getEffectInstance();
+        ASSERT_NE( eStatusFailed, source->getRegionOfDefinition_public(generator->getHashValue(), 1., RenderScale::identity, ViewIdx(0), &rod, 0) );
+        const RectI bounds = rod.toPixelEnclosing(0, 1.);
+        ASSERT_GT(bounds.width(), 8);
+
+        appPTR->clearAllCaches();
+        NatronTestPlugin::setCounter("TransformEdges.render.noSource", 0);
+        NatronTestPlugin::setCounter("TransformEdges.render.tx", -2);
+        NatronTestPlugin::setCounter("TransformEdges.render.pixel", -1);
+        for (const char* side : { "x1", "y1", "x2", "y2", "directX1", "directX2" }) {
+            NatronTestPlugin::setCounter(std::string("TransformEdges.render.") + side, -1000000);
+        }
+        ASSERT_TRUE( bool( NatronTestPlugin::renderFrame(receiver, 1., true, AbortableRenderInfoPtr(), nullptr, 0, requestPass) ) )
+                << "the render failed";
+        EXPECT_EQ( 0, NatronTestPlugin::counter("TransformEdges.render.noSource") );
+        EXPECT_EQ( (int)std::lround(kFar), NatronTestPlugin::counter("TransformEdges.render.tx") ) << "A isn't folded";
+        // the receiver's Source image starts at the source's left edge (the strip), and Direct's image holds the right
+        // half: one image of the Generator, rendered over the union of the two regions
+        EXPECT_EQ( bounds.x1, NatronTestPlugin::counter("TransformEdges.render.x1") ) << "the Source image misses the edge strip";
+        EXPECT_LE( bounds.x1 + 2, NatronTestPlugin::counter("TransformEdges.render.x2") );
+        EXPECT_GE( (bounds.x1 + bounds.x2) / 2, NatronTestPlugin::counter("TransformEdges.render.directX1") );
+        EXPECT_EQ( bounds.x2, NatronTestPlugin::counter("TransformEdges.render.directX2") );
+        EXPECT_EQ( 500, NatronTestPlugin::counter("TransformEdges.render.pixel") ) << "the source pixel isn't the Generator's 0.5";
+    }
+}
+
+// Two clips of the receiver read the Generator directly, with nothing folded: Source asks for the left half of the
+// render window ("sourceLeft") and Direct for the right half ("directRight"). The Generator is rendered once, over the
+// union of the two regions, and each clip's image holds its own half. Without the merge in getRegionsOfInterest(), the
+// region of one of the two clips is dropped, and that clip's image misses its half. With and without a request pass.
+// Regression test of https://github.com/NatronGitHub/Natron/issues/2584.
+TEST(OfxTransformEdges, TwoClipsOnOneInputGetBothRegions)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginTransformEdges }) ) {
+        return;
+    }
+    for (const bool requestPass : { true, false }) {
+        SCOPED_TRACE(requestPass ? "with a request pass" : "without a request pass");
+        NatronTest::NodeScope nodes;
+        NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+        NodePtr receiver = nodes.create(kNatronTestPluginTransformEdges);
+        ASSERT_TRUE(generator && receiver);
+        KnobBoolPtr fold = std::dynamic_pointer_cast<KnobBool>( receiver->getKnobByName("fold") );
+        KnobBoolPtr directRight = std::dynamic_pointer_cast<KnobBool>( receiver->getKnobByName("directRight") );
+        KnobBoolPtr sourceLeft = std::dynamic_pointer_cast<KnobBool>( receiver->getKnobByName("sourceLeft") );
+        ASSERT_TRUE(fold && directRight && sourceLeft) << "no fold, directRight or sourceLeft parameter";
+        fold->setValue(false);
+        directRight->setValue(true);
+        sourceLeft->setValue(true);
+        const ProjectPtr project = generator->getApp()->getProject();
+        ASSERT_TRUE( project->connectNodes(0, generator, receiver) );
+        ASSERT_TRUE( project->connectNodes(1, generator, receiver) ) << "no Direct input";
+
+        RectD rod;
+        EffectInstancePtr source = generator->getEffectInstance();
+        ASSERT_NE( eStatusFailed, source->getRegionOfDefinition_public(generator->getHashValue(), 1., RenderScale::identity, ViewIdx(0), &rod, 0) );
+        const RectI bounds = rod.toPixelEnclosing(0, 1.);
+        ASSERT_GT(bounds.width(), 8);
+        const int mid = (bounds.x1 + bounds.x2) / 2;
+
+        appPTR->clearAllCaches();
+        NatronTestPlugin::setCounter("TransformEdges.render.noSource", 0);
+        for (const char* side : { "x1", "x2", "directX1", "directX2" }) {
+            NatronTestPlugin::setCounter(std::string("TransformEdges.render.") + side, -1000000);
+        }
+        ASSERT_TRUE( bool( NatronTestPlugin::renderFrame(receiver, 1., true, AbortableRenderInfoPtr(), nullptr, 0, requestPass) ) )
+                << "the render failed";
+        EXPECT_EQ( 0, NatronTestPlugin::counter("TransformEdges.render.noSource") );
+        // each image covers at least its clip's half (the Generator's image may cover the union)
+        EXPECT_GE( bounds.x1, NatronTestPlugin::counter("TransformEdges.render.x1") ) << "the Source image misses the left half";
+        EXPECT_LE( mid, NatronTestPlugin::counter("TransformEdges.render.x2") ) << "the Source image misses the left half";
+        EXPECT_GE( mid, NatronTestPlugin::counter("TransformEdges.render.directX1") ) << "the Direct image misses the right half";
+        EXPECT_EQ( bounds.x2, NatronTestPlugin::counter("TransformEdges.render.directX2") ) << "the Direct image misses the right half";
+    }
+}
+
+// A, a TransformEdgesTiles node translated by a quarter of the width, folded into the receiver's Source, is also read
+// directly by the receiver's Direct input, which can't transform (as a mask). The receiver, a TransformEdgesTiles node
+// too (both support tiles, so that a render covers only its window), renders a window of a quarter of the width, which
+// Source asks for, and Direct the right half of it ("directRight"); only the receiver sets the TransformEdges counters
+// (A's "counters" is off). A keeps its own region of interest for Direct, so it is rendered over the window only.
+// Without it, A has no region of interest: it isn't requested or pre-rendered, and the Direct fetch renders it on
+// demand over its whole region of definition. With a request pass, A's own input was then requested only for the folded
+// region, so Direct's pixels outside it are black; without one, they are right. The fold of A into Source is kept
+// either way. With and without a request pass. Regression test of https://github.com/NatronGitHub/Natron/issues/2584.
+TEST(OfxTransformEdges, FoldedNodeReadDirectlyKeepsItsRoI)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginTransformEdgesTiles }) ) {
+        return;
+    }
+    for (const bool requestPass : { true, false }) {
+        SCOPED_TRACE(requestPass ? "with a request pass" : "without a request pass");
+        NatronTest::NodeScope nodes;
+        NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+        NodePtr a = nodes.create(kNatronTestPluginTransformEdgesTiles);
+        NodePtr receiver = nodes.create(kNatronTestPluginTransformEdgesTiles);
+        ASSERT_TRUE(generator && a && receiver);
+        KnobIntPtr edges = std::dynamic_pointer_cast<KnobInt>( a->getKnobByName("edges") );
+        KnobDoublePtr tx = std::dynamic_pointer_cast<KnobDouble>( a->getKnobByName("tx") );
+        KnobIntPtr receiverEdges = std::dynamic_pointer_cast<KnobInt>( receiver->getKnobByName("edges") );
+        KnobDoublePtr receiverTx = std::dynamic_pointer_cast<KnobDouble>( receiver->getKnobByName("tx") );
+        KnobBoolPtr directRight = std::dynamic_pointer_cast<KnobBool>( receiver->getKnobByName("directRight") );
+        ASSERT_TRUE(edges && tx && receiverEdges && receiverTx && directRight) << "no edges, tx or directRight parameter";
+
+        RectD rod;
+        EffectInstancePtr source = generator->getEffectInstance();
+        ASSERT_NE( eStatusFailed, source->getRegionOfDefinition_public(generator->getHashValue(), 1., RenderScale::identity, ViewIdx(0), &rod, 0) );
+        const RectI bounds = rod.toPixelEnclosing(0, 1.);
+        ASSERT_GT(bounds.width(), 16);
+        const int quarter = bounds.width() / 4;
+        edges->setValue(0);
+        tx->setValue(quarter);
+        receiverEdges->setValue(kBlackOutside);
+        receiverTx->setValue(0.);
+        directRight->setValue(true);
+        KnobBoolPtr counters = std::dynamic_pointer_cast<KnobBool>( a->getKnobByName("counters") );
+        ASSERT_TRUE(counters) << "no counters parameter";
+        counters->setValue(false);
+        const ProjectPtr project = generator->getApp()->getProject();
+        ASSERT_TRUE( project->connectNodes(0, generator, a) );
+        ASSERT_TRUE( project->connectNodes(0, a, receiver) );
+        ASSERT_TRUE( project->connectNodes(1, a, receiver) ) << "no Direct input";
+
+        // a window of a quarter of the width, inside the regions of definition of the Generator and of A
+        RectI window = bounds;
+        window.x1 = bounds.x1 + quarter;
+        window.x2 = bounds.x1 + 2 * quarter;
+        appPTR->clearAllCaches();
+        NatronTestPlugin::setCounter("TransformEdges.render.noSource", 0);
+        NatronTestPlugin::setCounter("TransformEdges.render.tx", -2);
+        NatronTestPlugin::setCounter("TransformEdges.render.directX2", -1000000);
+        NatronTestPlugin::setCounter("TransformEdges.render.pixel", -2);
+        NatronTestPlugin::setCounter("TransformEdges.render.directPixel", -2);
+        NatronTestPlugin::setCounter("TransformEdgesTiles.render.pixels", 0);
+        ASSERT_TRUE( bool( NatronTestPlugin::renderFrame(receiver, 1., true, AbortableRenderInfoPtr(), &window, 0,
+                                                         requestPass) ) ) << "the render failed";
+        EXPECT_EQ( 0, NatronTestPlugin::counter("TransformEdges.render.noSource") );
+        EXPECT_EQ( quarter, NatronTestPlugin::counter("TransformEdges.render.tx") ) << "A isn't folded";
+        // the pixels that the receiver gets: the Generator's 0.5, from Source (folded) and from Direct (through A)
+        EXPECT_EQ( 500, NatronTestPlugin::counter("TransformEdges.render.pixel") )
+                << "the Source pixel isn't the Generator's";
+        EXPECT_EQ( 500, NatronTestPlugin::counter("TransformEdges.render.directPixel") )
+                << "the Direct pixel isn't A's";
+        EXPECT_LE( window.x2, NatronTestPlugin::counter("TransformEdges.render.directX2") ) << "no Direct image";
+        // the receiver and A (for Direct: its right half, in the union with Source's region) are each rendered over
+        // the window, not A over its whole region of definition
+        const int pixels = NatronTestPlugin::counter("TransformEdgesTiles.render.pixels");
+        EXPECT_LT(window.width() * window.height(), pixels) << "A isn't rendered for Direct";
+        EXPECT_GE(2 * window.width() * window.height(), pixels)
+                << "A is rendered over more than its region of interest";
+    }
+}
+
+// A receiver that doesn't support render scale (TransformEdgesFullSize: its actions fail at a scale other than 1),
+// rendered at mipmap level 1: Natron renders it at scale 1 and downscales. A (tx = half the width, its edge value 0)
+// is folded into it, and the folded matrix is the one of the scale the receiver renders at, as in the request pass:
+// a translation by half the width in pixels at scale 1. Without the fold at the receiver's render scale, a render
+// without a request pass asks for the transforms at the requested scale, which the receiver's transform action
+// refuses, so nothing is folded. With and without a request pass. Regression test of
+// https://github.com/NatronGitHub/Natron/issues/2584.
+TEST(OfxTransformEdges, FoldedMatrixAtTheReceiversScale)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginTransformEdges,
+                                                kNatronTestPluginTransformEdgesFullSize }) ) {
+        return;
+    }
+    for (const bool requestPass : { true, false }) {
+        SCOPED_TRACE(requestPass ? "with a request pass" : "without a request pass");
+        NatronTest::NodeScope nodes;
+        NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+        NodePtr a = nodes.create(kNatronTestPluginTransformEdges);
+        NodePtr receiver = nodes.create(kNatronTestPluginTransformEdgesFullSize);
+        ASSERT_TRUE(generator && a && receiver);
+        KnobIntPtr edges = std::dynamic_pointer_cast<KnobInt>( a->getKnobByName("edges") );
+        KnobDoublePtr tx = std::dynamic_pointer_cast<KnobDouble>( a->getKnobByName("tx") );
+        KnobIntPtr receiverEdges = std::dynamic_pointer_cast<KnobInt>( receiver->getKnobByName("edges") );
+        KnobDoublePtr receiverTx = std::dynamic_pointer_cast<KnobDouble>( receiver->getKnobByName("tx") );
+        ASSERT_TRUE(edges && tx && receiverEdges && receiverTx) << "no edges or tx parameter";
+        const ProjectPtr project = generator->getApp()->getProject();
+        ASSERT_TRUE( project->connectNodes(0, generator, a) );
+        ASSERT_TRUE( project->connectNodes(0, a, receiver) );
+
+        RectD rod;
+        EffectInstancePtr source = generator->getEffectInstance();
+        ASSERT_NE( eStatusFailed, source->getRegionOfDefinition_public(generator->getHashValue(), 1., RenderScale::identity, ViewIdx(0), &rod, 0) );
+        const RectI bounds = rod.toPixelEnclosing(0, 1.);
+        ASSERT_GT(bounds.width(), 8);
+        const int half = bounds.width() / 2;
+        edges->setValue(0);
+        tx->setValue(half);
+        receiverEdges->setValue(kBlackOutside);
+        receiverTx->setValue(0.);
+
+        appPTR->clearAllCaches();
+        NatronTestPlugin::setCounter("TransformEdges.render.noSource", 0);
+        NatronTestPlugin::setCounter("TransformEdges.render.tx", -2);
+        NatronTestPlugin::setCounter("TransformEdges.render.x2", -1000000);
+        ASSERT_TRUE( bool( NatronTestPlugin::renderFrame(receiver, 1., true, AbortableRenderInfoPtr(), nullptr, 0, requestPass, false, 1) ) )
+                << "the render failed";
+        EXPECT_EQ( 0, NatronTestPlugin::counter("TransformEdges.render.noSource") );
+        EXPECT_EQ( half, NatronTestPlugin::counter("TransformEdges.render.tx") ) << "A isn't folded, or its matrix isn't at scale 1";
+        // the inverse of the translation maps the render window to the source's left half, at scale 1
+        EXPECT_GE( bounds.x1 + half + 2, NatronTestPlugin::counter("TransformEdges.render.x2") );
     }
 }

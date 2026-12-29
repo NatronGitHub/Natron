@@ -2368,9 +2368,8 @@ OfxEffectInstance::getRegionsOfInterest(double time,
             ///The RoI might be infinite if the getRoI action of the plug-in doesn't do anything and the input effect has an
             ///infinite rod.
             ifInfiniteclipRectToProjectDefault(&inputRoi);
-            //if (!inputRoi.isNull()) {
-            ret->insert( std::make_pair(inputNode, inputRoi) );
-            //}
+            // two clips may read the same node (A and B of a Merge, Source and Mask): merge their regions
+            mergeRoI(ret, inputNode, inputRoi);
         }
     }
 } // getRegionsOfInterest
