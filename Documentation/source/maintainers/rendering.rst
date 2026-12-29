@@ -522,13 +522,25 @@ a time from 1 to 8. OpenGL deletes a texture in the context current on the
 calling thread, so ``GPUContextPool::trimTexturePools()``
 deletes the idle textures of the context that the calling thread holds at
 once, and those of the other contexts when a thread next makes them current,
-before their next render. The trims of the GPU APIs below call it
-(``OpenGLBackend::trimBufferPools()``); as they run on threads that hold no
-context, the memory comes back when each context next renders, not before:
-until then, a context that no longer renders, for example after OpenGL is
-turned off in the Preferences, keeps its idle textures until Natron quits.
+before their next render. The trims of the GPU APIs below
+(``OpenGLBackend::trimBufferPools()``) run on threads that hold no context:
+they call ``GPUContextPool::trimUnclaimedTexturePools()``, which deletes at
+once the idle textures of the contexts that no render, thread or instance
+holds, by making each one current in turn, and those of the others when they
+are next made current. It does so on a thread of its own, which it waits for:
+the calling thread may have a context of Qt's current (the viewer's, on the
+main thread), which on Linux may be a GLX context while the pool's are EGL
+contexts, and HostSupport saves and restores only a context of the pool's own
+API. A context to which an instance is still attached (an instance that
+rendered with OpenGL stays attached to its context until its node is
+deleted, and a cleared render clone until a later OpenGL frame on that
+device) is not trimmed at once: it deletes its idle textures when it is next
+made current, so a context that no longer renders, for example after OpenGL
+is turned off in the Preferences, keeps them until its instances are
+detached.
 ``flushResources`` (``OfxHost::flushOpenGLResources()``, which a plug-in
-short of GPU memory calls during its render) calls it too, and returns
+short of GPU memory calls during its render) calls ``trimTexturePools()``
+on the plug-in's thread, and returns
 ``kOfxStatOK``, so that the plug-in retries its allocation, only if the
 plug-in's context had idle textures; it doesn't destroy the idle contexts.
 An OpenGL render that runs out of memory (it returns

@@ -295,7 +295,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - G9
      - `ofxGPURender.h:308-324 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L308-L324>`__ flushResources: kOfxStatOK "the host has actually released some resources", kOfxStatReplyDefault "nothing the host could do"
      - MUST (return semantics)
-     - ``OfxHost::flushOpenGLResources`` (the only override) releases nothing and returns kOfxStatReplyDefault.
+     - ``OfxHost::flushOpenGLResources`` deletes the idle textures of the plug-in's context, current on its thread (``GPUContextPool::trimTexturePools()``), and returns kOfxStatOK if it deleted some, kOfxStatReplyDefault otherwise; the other contexts delete theirs when they are next current (test ``OpenGLRenderers.TexturePoolSharedByTheContextsAndTrimmed``).
      - OK
    * - G10
      - `ofxGPURender.h:329-360 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L329-L360>`__ ContextAttached: inArgs/outArgs NULL; no second attach without detach; kOfxStatFailed -> "the host should not attempt to run the plug-in in OpenGL render mode"

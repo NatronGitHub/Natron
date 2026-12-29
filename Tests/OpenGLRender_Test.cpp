@@ -382,6 +382,35 @@ TEST_F(OpenGLRender, OutputWithoutTextureFormatRendersOnTheCPU)
     EXPECT_EQ( 1, counter("GLDrawXY.cpuRenders") - cpuRenders ) << "not rendered again on the CPU";
 }
 
+// The trims of the GPU APIs (GPUApiBackend::trimBufferPools()) don't reach a context that an instance is attached to: an
+// instance that rendered with OpenGL stays attached until its node is deleted, and HostSupport's
+// ContextPool::trimUnclaimedTexturePools() only asks such a context to delete its idle textures when it is next made
+// current, which the detach does. The trim of a context with no instance attached: OpenGLRenderers.TexturePoolSharedByTheContextsAndTrimmed.
+TEST_F(OpenGLRender, TrimLeavesAttachedContextsForLater)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr gradient = nodes.create(kGLDraw);
+    ASSERT_TRUE( connect(generator, gradient) );
+    ASSERT_TRUE( setMode(gradient, 2) );
+    ASSERT_TRUE( NatronTestPlugin::renderFrame(gradient, 1.) );
+    const OFX::Host::OpenGL::Context* context = gradient->getEffectInstance()->getAttachedOpenGLContext();
+    ASSERT_TRUE(context) << "the node isn't attached to a context";
+    // (read with no render on it) the textures of the render, given back
+    ASSERT_GE(context->texturePoolStats().idle, 1);
+    appPTR->getGPUBackend(GPUApi::OpenGL)->trimBufferPools();
+    EXPECT_GE(context->texturePoolStats().idle, 1) << "an attached context isn't trimmed at once";
+    // the detach makes the context current, to send kOfxActionOpenGLContextDetached, and that deletes the textures
+    // that the trim flagged
+    gradient->getEffectInstance()->dettachAllOpenGLContexts();
+    EXPECT_EQ(0, context->texturePoolStats().idle) << "the detach deletes the textures that the trim flagged";
+    EXPECT_EQ(0, context->texturePoolStats().idleBytes);
+}
+
 // A node rendered with OpenGL, then destroyed: kOfxActionOpenGLContextDetached is sent for each
 // kOfxActionOpenGLContextAttached (#1983: Detached was skipped while a render held the context data). Each Attached
 // gets outArgs with Natron's context data (kNatronOfxImageEffectPropOpenGLContextData, ofxNatron.h), and each Detached
