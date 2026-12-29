@@ -2108,10 +2108,12 @@ UrlModel::setUrl(const QModelIndex &index,
         }
 
         // Make sure that we have at least 32x32 images
-        const QSize size = newIcon.actualSize( QSize(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE) );
-        if (size.width() != NATRON_MEDIUM_BUTTON_ICON_SIZE) {
-            QPixmap smallPixmap = newIcon.pixmap( QSize(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE) );
-            newIcon.addPixmap( smallPixmap.scaledToWidth(NATRON_MEDIUM_BUTTON_ICON_SIZE, Qt::SmoothTransformation) );
+        // (at the size scaled to the screen, #770)
+        const int iconSize = TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE);
+        const QSize size = newIcon.actualSize( QSize(iconSize, iconSize) );
+        if (size.width() != iconSize) {
+            QPixmap smallPixmap = newIcon.pixmap( QSize(iconSize, iconSize) );
+            newIcon.addPixmap( smallPixmap.scaledToWidth(iconSize, Qt::SmoothTransformation) );
         }
         newName = mapPathToDisplayName(newName);
 

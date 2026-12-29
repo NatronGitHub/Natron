@@ -486,8 +486,10 @@ HierarchyViewPrivate::drawPluginIconArea(QPainter *p,
         QPixmap pix;
 
         if ( pix.load( QString::fromUtf8( iconFilePath.c_str() ) ) ) {
-            if (std::max( pix.width(), pix.height() ) != NATRON_MEDIUM_BUTTON_ICON_SIZE) {
-                pix = pix.scaled(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE,
+            // scaled to the screen, as the rows' text (#770)
+            const int iconSize = TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE);
+            if (std::max( pix.width(), pix.height() ) != iconSize) {
+                pix = pix.scaled(iconSize, iconSize,
                                  Qt::KeepAspectRatio, Qt::SmoothTransformation);
             }
 

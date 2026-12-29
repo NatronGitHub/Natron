@@ -36,6 +36,7 @@
 #include <QTextStream>
 #include <QFormLayout>
 
+#include "Engine/AppManager.h" // TO_DPIX
 #include "Engine/EffectInstance.h"
 #include "Engine/KnobFile.h" // KnobFile
 #include "Engine/KnobSerialization.h"
@@ -848,7 +849,7 @@ AddKnobDialog::AddKnobDialog(DockablePanel* panel,
 
         _imp->defaultBool = new QCheckBox(defValContainer);
         _imp->defaultBool->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Set the default value for the parameter."), NATRON_NAMESPACE::WhiteSpaceNormal) );
-        _imp->defaultBool->setFixedSize(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE);
+        _imp->defaultBool->setFixedSize( TO_DPIX(NATRON_MEDIUM_BUTTON_SIZE), TO_DPIY(NATRON_MEDIUM_BUTTON_SIZE) );
         defValLayout->addWidget(_imp->defaultBool);
 
         defValLayout->addStretch();

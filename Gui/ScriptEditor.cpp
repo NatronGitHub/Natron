@@ -120,18 +120,21 @@ ScriptEditor::ScriptEditor(Gui* gui)
     _imp->buttonsContainerLayout->setContentsMargins(0, 0, 0, 0);
     _imp->buttonsContainerLayout->setSpacing(2);
 
+    // the buttons and their icons scaled to the screen, as in the settings panels (#770)
+    const QSize buttonSize( TO_DPIX(NATRON_MEDIUM_BUTTON_SIZE), TO_DPIY(NATRON_MEDIUM_BUTTON_SIZE) );
+    const QSize buttonIconSize( TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE), TO_DPIY(NATRON_MEDIUM_BUTTON_ICON_SIZE) );
     QPixmap undoPix, redoPix, clearHistoPix, sourceScriptPix, loadScriptPix, saveScriptPix, execScriptPix, outputVisiblePix, outputHiddenPix, clearOutpoutPix;
-    appPTR->getIcon(NATRON_PIXMAP_SCRIPT_PREVIOUS_SCRIPT, NATRON_MEDIUM_BUTTON_ICON_SIZE, &undoPix);
-    appPTR->getIcon(NATRON_PIXMAP_SCRIPT_NEXT_SCRIPT, NATRON_MEDIUM_BUTTON_ICON_SIZE, &redoPix);
-    appPTR->getIcon(NATRON_PIXMAP_CLOSE_PANEL, NATRON_MEDIUM_BUTTON_ICON_SIZE, &clearHistoPix);
-    appPTR->getIcon(NATRON_PIXMAP_CLEAR_ALL_ANIMATION, NATRON_MEDIUM_BUTTON_ICON_SIZE, &clearHistoPix);
-    appPTR->getIcon(NATRON_PIXMAP_SCRIPT_CLEAR_OUTPUT, NATRON_MEDIUM_BUTTON_ICON_SIZE, &clearOutpoutPix);
-    appPTR->getIcon(NATRON_PIXMAP_SCRIPT_EXEC_SCRIPT, NATRON_MEDIUM_BUTTON_ICON_SIZE, &execScriptPix);
-    appPTR->getIcon(NATRON_PIXMAP_SCRIPT_OUTPUT_PANE_ACTIVATED, NATRON_MEDIUM_BUTTON_ICON_SIZE, &outputVisiblePix);
-    appPTR->getIcon(NATRON_PIXMAP_SCRIPT_OUTPUT_PANE_DEACTIVATED, NATRON_MEDIUM_BUTTON_ICON_SIZE, &outputHiddenPix);
-    appPTR->getIcon(NATRON_PIXMAP_SCRIPT_LOAD_EXEC_SCRIPT, NATRON_MEDIUM_BUTTON_ICON_SIZE, &sourceScriptPix);
-    appPTR->getIcon(NATRON_PIXMAP_SCRIPT_LOAD_SCRIPT, NATRON_MEDIUM_BUTTON_ICON_SIZE, &loadScriptPix);
-    appPTR->getIcon(NATRON_PIXMAP_SCRIPT_SAVE_SCRIPT, NATRON_MEDIUM_BUTTON_ICON_SIZE, &saveScriptPix);
+    appPTR->getIcon(NATRON_PIXMAP_SCRIPT_PREVIOUS_SCRIPT, buttonIconSize.width(), &undoPix);
+    appPTR->getIcon(NATRON_PIXMAP_SCRIPT_NEXT_SCRIPT, buttonIconSize.width(), &redoPix);
+    appPTR->getIcon(NATRON_PIXMAP_CLOSE_PANEL, buttonIconSize.width(), &clearHistoPix);
+    appPTR->getIcon(NATRON_PIXMAP_CLEAR_ALL_ANIMATION, buttonIconSize.width(), &clearHistoPix);
+    appPTR->getIcon(NATRON_PIXMAP_SCRIPT_CLEAR_OUTPUT, buttonIconSize.width(), &clearOutpoutPix);
+    appPTR->getIcon(NATRON_PIXMAP_SCRIPT_EXEC_SCRIPT, buttonIconSize.width(), &execScriptPix);
+    appPTR->getIcon(NATRON_PIXMAP_SCRIPT_OUTPUT_PANE_ACTIVATED, buttonIconSize.width(), &outputVisiblePix);
+    appPTR->getIcon(NATRON_PIXMAP_SCRIPT_OUTPUT_PANE_DEACTIVATED, buttonIconSize.width(), &outputHiddenPix);
+    appPTR->getIcon(NATRON_PIXMAP_SCRIPT_LOAD_EXEC_SCRIPT, buttonIconSize.width(), &sourceScriptPix);
+    appPTR->getIcon(NATRON_PIXMAP_SCRIPT_LOAD_SCRIPT, buttonIconSize.width(), &loadScriptPix);
+    appPTR->getIcon(NATRON_PIXMAP_SCRIPT_SAVE_SCRIPT, buttonIconSize.width(), &saveScriptPix);
 
     // appendToScriptEditor() from another thread (a render callback, a Python script run by a render
     // thread...) emits appendToScriptEditorOnMainThread(): it was never connected, so these messages,
@@ -140,8 +143,8 @@ ScriptEditor::ScriptEditor(Gui* gui)
 
     _imp->undoB = new Button(QIcon(undoPix), QString(), _imp->buttonsContainer);
     QKeySequence undoSeq(Qt::CTRL | Qt::Key_BracketLeft);
-    _imp->undoB->setFixedSize(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE);
-    _imp->undoB->setIconSize( QSize(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE) );
+    _imp->undoB->setFixedSize(buttonSize);
+    _imp->undoB->setIconSize(buttonIconSize);
     _imp->undoB->setFocusPolicy(Qt::NoFocus);
     setToolTipWithShortcut(kShortcutGroupScriptEditor, kShortcutIDActionScriptEditorPrevScript, "<p>" + tr("Previous Script").toStdString() + "</p>" + "<p><b>" + tr("Keyboard shortcut: %1").toStdString() + "</b></p>", _imp->undoB);
     _imp->undoB->setEnabled(false);
@@ -150,15 +153,15 @@ ScriptEditor::ScriptEditor(Gui* gui)
     _imp->redoB = new Button(QIcon(redoPix), QString(), _imp->buttonsContainer);
     QKeySequence redoSeq(Qt::CTRL | Qt::Key_BracketRight);
     _imp->redoB->setFocusPolicy(Qt::NoFocus);
-    _imp->redoB->setFixedSize(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE);
-    _imp->redoB->setIconSize( QSize(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE) );
+    _imp->redoB->setFixedSize(buttonSize);
+    _imp->redoB->setIconSize(buttonIconSize);
     setToolTipWithShortcut(kShortcutGroupScriptEditor, kShortcutIDActionScriptEditorNextScript, "<p>" + tr("Next Script").toStdString() + "</p>" + "<p><b>" + tr("Keyboard shortcut: %1").toStdString() + "</b></p>", _imp->redoB);
     _imp->redoB->setEnabled(false);
     QObject::connect( _imp->redoB, SIGNAL(clicked(bool)), this, SLOT(onRedoClicked()) );
 
     _imp->clearHistoB = new Button(QIcon(clearHistoPix), QString(), _imp->buttonsContainer);
-    _imp->clearHistoB->setFixedSize(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE);
-    _imp->clearHistoB->setIconSize( QSize(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE) );
+    _imp->clearHistoB->setFixedSize(buttonSize);
+    _imp->clearHistoB->setIconSize(buttonIconSize);
     _imp->clearHistoB->setFocusPolicy(Qt::NoFocus);
     setToolTipWithShortcut(kShortcutGroupScriptEditor, kShortcutIDActionScriptEditorClearHistory, "<p>" + tr("Clear History").toStdString() + "</p>" +
                            "<p><b>" + tr("Keyboard shortcut: %1").toStdString() + "</b></p>", _imp->clearHistoB);
@@ -168,29 +171,29 @@ ScriptEditor::ScriptEditor(Gui* gui)
     _imp->sourceScriptB = new Button(QIcon(sourceScriptPix), QString(), _imp->buttonsContainer);
     _imp->sourceScriptB->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Open and execute a script."), NATRON_NAMESPACE::WhiteSpaceNormal) );
     _imp->sourceScriptB->setFocusPolicy(Qt::NoFocus);
-    _imp->sourceScriptB->setFixedSize(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE);
-    _imp->sourceScriptB->setIconSize( QSize(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE) );
+    _imp->sourceScriptB->setFixedSize(buttonSize);
+    _imp->sourceScriptB->setIconSize(buttonIconSize);
     QObject::connect( _imp->sourceScriptB, SIGNAL(clicked(bool)), this, SLOT(onSourceScriptClicked()) );
 
     _imp->loadScriptB = new Button(QIcon(loadScriptPix), QString(), _imp->buttonsContainer);
     _imp->loadScriptB->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Open a script without executing it."), NATRON_NAMESPACE::WhiteSpaceNormal) );
     _imp->loadScriptB->setFocusPolicy(Qt::NoFocus);
-    _imp->loadScriptB->setFixedSize(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE);
-    _imp->loadScriptB->setIconSize( QSize(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE) );
+    _imp->loadScriptB->setFixedSize(buttonSize);
+    _imp->loadScriptB->setIconSize(buttonIconSize);
     QObject::connect( _imp->loadScriptB, SIGNAL(clicked(bool)), this, SLOT(onLoadScriptClicked()) );
 
     _imp->saveScriptB = new Button(QIcon(saveScriptPix), QString(), _imp->buttonsContainer);
     _imp->saveScriptB->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Save the current script."), NATRON_NAMESPACE::WhiteSpaceNormal) );
     _imp->saveScriptB->setFocusPolicy(Qt::NoFocus);
-    _imp->saveScriptB->setFixedSize(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE);
-    _imp->saveScriptB->setIconSize( QSize(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE) );
+    _imp->saveScriptB->setFixedSize(buttonSize);
+    _imp->saveScriptB->setIconSize(buttonIconSize);
     QObject::connect( _imp->saveScriptB, SIGNAL(clicked(bool)), this, SLOT(onSaveScriptClicked()) );
 
     _imp->execScriptB = new Button(QIcon(execScriptPix), QString(), _imp->buttonsContainer);
     QKeySequence execSeq(Qt::CTRL | Qt::Key_Return);
     _imp->execScriptB->setFocusPolicy(Qt::NoFocus);
-    _imp->execScriptB->setFixedSize(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE);
-    _imp->execScriptB->setIconSize( QSize(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE) );
+    _imp->execScriptB->setFixedSize(buttonSize);
+    _imp->execScriptB->setIconSize(buttonIconSize);
     setToolTipWithShortcut(kShortcutGroupScriptEditor, kShortcutIDActionScriptExecScript, "<p>" + tr("Execute the current script").toStdString() + "</p>" + "<p><b>" + tr("Keyboard shortcut: %1").toStdString() + "</b></p>", _imp->execScriptB);
 
     QObject::connect( _imp->execScriptB, SIGNAL(clicked(bool)), this, SLOT(onExecScriptClicked()) );
@@ -203,22 +206,22 @@ ScriptEditor::ScriptEditor(Gui* gui)
     _imp->showHideOutputB->setCheckable(true);
     _imp->showHideOutputB->setChecked(true);
     _imp->showHideOutputB->setDown(true);
-    _imp->showHideOutputB->setFixedSize(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE);
-    _imp->showHideOutputB->setIconSize( QSize(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE) );
+    _imp->showHideOutputB->setFixedSize(buttonSize);
+    _imp->showHideOutputB->setIconSize(buttonIconSize);
     QObject::connect( _imp->showHideOutputB, SIGNAL(clicked(bool)), this, SLOT(onShowHideOutputClicked(bool)) );
 
     _imp->clearOutputB = new Button(QIcon(clearOutpoutPix), QString(), _imp->buttonsContainer);
     QKeySequence clearSeq(Qt::CTRL | Qt::Key_Backspace);
     _imp->clearOutputB->setFocusPolicy(Qt::NoFocus);
-    _imp->clearOutputB->setFixedSize(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE);
-    _imp->clearOutputB->setIconSize( QSize(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE) );
+    _imp->clearOutputB->setFixedSize(buttonSize);
+    _imp->clearOutputB->setIconSize(buttonIconSize);
     setToolTipWithShortcut(kShortcutGroupScriptEditor, kShortcutIDActionScriptClearOutput, "<p>" + tr("Clear the output area").toStdString() + "</p>" + "<p><b>" + tr("Keyboard shortcut: %1").toStdString() + "</b></p>", _imp->clearOutputB);
     QObject::connect( _imp->clearOutputB, SIGNAL(clicked(bool)), this, SLOT(onClearOutputClicked()) );
 
     _imp->showAutoDeclVarsB = new Button(QIcon(), QString::fromUtf8("..."), _imp->buttonsContainer);
     _imp->showAutoDeclVarsB->setFocusPolicy(Qt::NoFocus);
-    _imp->showAutoDeclVarsB->setFixedSize(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE);
-    _imp->showAutoDeclVarsB->setIconSize( QSize(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE) );
+    _imp->showAutoDeclVarsB->setFixedSize(buttonSize);
+    _imp->showAutoDeclVarsB->setIconSize(buttonIconSize);
     _imp->showAutoDeclVarsB->setCheckable(true);
     bool isAutoDeclEnabled = appPTR->getCurrentSettings()->isAutoDeclaredVariablePrintActivated();
     _imp->showAutoDeclVarsB->setChecked(isAutoDeclEnabled);
