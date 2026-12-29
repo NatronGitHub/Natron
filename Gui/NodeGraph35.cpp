@@ -328,7 +328,7 @@ NodeGraph::showMenu(const QPoint & pos)
     _imp->_menu->clear();
 
     QAction* createNode = new ActionWithShortcut(kShortcutGroupNodegraph, kShortcutIDActionGraphCreateNode,
-                                                  kShortcutDescActionGraphCreateNode, _imp->_menu);
+                                                 kShortcutDescActionGraphCreateNode, _imp->_menu);
     _imp->_menu->addAction(createNode);
 
 
@@ -499,7 +499,7 @@ NodeGraph::showMenu(const QPoint & pos)
     _imp->_menu->addSeparator();
 
     std::list<ToolButton*> orederedToolButtons = getGui()->getToolButtonsOrdered();
-    for (std::list<ToolButton*>::iterator it = orederedToolButtons.begin(); it != orederedToolButtons.end(); ++it) {
+    for (std::list<ToolButton * >::iterator it = orederedToolButtons.begin(); it != orederedToolButtons.end(); ++it) {
         (*it)->getMenu()->setIcon( (*it)->getMenuIcon() );
         _imp->_menu->addAction( (*it)->getMenu()->menuAction() );
     }

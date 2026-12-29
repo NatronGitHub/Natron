@@ -186,7 +186,7 @@ AddMultipleNodesCommand::undoEdit()
     for (std::list<NodeGuiWPtr>::const_iterator it = _nodes.begin(); it != _nodes.end(); ++it) {
         NodeGuiPtr node = it->lock();
         std::list<ViewerInstance* > viewers = node->getNode()->getConnectedViewers();
-        for (std::list<ViewerInstance* >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
+        for (std::list<ViewerInstance * >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
             std::list<ViewerInstance*>::iterator foundViewer = std::find(viewersToRefresh.begin(), viewersToRefresh.end(), *it2);
             if ( foundViewer == viewersToRefresh.end() ) {
                 viewersToRefresh.push_back(*it2);
@@ -203,7 +203,7 @@ AddMultipleNodesCommand::undoEdit()
 
     _graph->getGui()->getApp()->triggerAutoSave();
 
-    for (std::list<ViewerInstance* >::iterator it = viewersToRefresh.begin(); it != viewersToRefresh.end(); ++it) {
+    for (std::list<ViewerInstance * >::iterator it = viewersToRefresh.begin(); it != viewersToRefresh.end(); ++it) {
         (*it)->renderCurrentFrame(true);
     }
     _graph->updateNavigator();
@@ -244,7 +244,7 @@ AddMultipleNodesCommand::redoEdit()
 
     for (std::list<NodeGuiPtr> ::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
         std::list<ViewerInstance* > viewers = (*it)->getNode()->getConnectedViewers();
-        for (std::list<ViewerInstance* >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
+        for (std::list<ViewerInstance * >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
             std::list<ViewerInstance*>::iterator foundViewer = std::find(viewersToRefresh.begin(), viewersToRefresh.end(), *it2);
             if ( foundViewer == viewersToRefresh.end() ) {
                 viewersToRefresh.push_back(*it2);
@@ -253,7 +253,7 @@ AddMultipleNodesCommand::redoEdit()
     }
 
 
-    for (std::list<ViewerInstance* >::iterator it = viewersToRefresh.begin(); it != viewersToRefresh.end(); ++it) {
+    for (std::list<ViewerInstance * >::iterator it = viewersToRefresh.begin(); it != viewersToRefresh.end(); ++it) {
         if ( (*it)->getUiContext() ) {
             (*it)->renderCurrentFrame(true);
         }
@@ -339,7 +339,7 @@ RemoveMultipleNodesCommand::undoEdit()
             node->getNode()->showKeyframesOnTimeline( next == _nodes.end() );
         }
         std::list<ViewerInstance* > viewers = node->getNode()->getConnectedViewers();
-        for (std::list<ViewerInstance* >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
+        for (std::list<ViewerInstance * >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
             std::list<ViewerInstance*>::iterator foundViewer = std::find(viewersToRefresh.begin(), viewersToRefresh.end(), *it2);
             if ( foundViewer == viewersToRefresh.end() ) {
                 viewersToRefresh.push_back(*it2);
@@ -351,7 +351,7 @@ RemoveMultipleNodesCommand::undoEdit()
             ++next;
         }
     } // for(it)
-    for (std::list<ViewerInstance* >::iterator it = viewersToRefresh.begin(); it != viewersToRefresh.end(); ++it) {
+    for (std::list<ViewerInstance * >::iterator it = viewersToRefresh.begin(); it != viewersToRefresh.end(); ++it) {
         (*it)->renderCurrentFrame(true);
     }
     _graph->getGui()->getApp()->triggerAutoSave();
@@ -382,7 +382,7 @@ RemoveMultipleNodesCommand::redoEdit()
         ///Make a copy before calling deactivate which will modify the list
         NodesWList outputs = node->getNode()->getGuiOutputs();
         std::list<ViewerInstance* > viewers = node->getNode()->getConnectedViewers();
-        for (std::list<ViewerInstance* >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
+        for (std::list<ViewerInstance * >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
             std::list<ViewerInstance*>::iterator foundViewer = std::find(viewersToRefresh.begin(), viewersToRefresh.end(), *it2);
             if ( foundViewer == viewersToRefresh.end() ) {
                 viewersToRefresh.push_back(*it2);
@@ -445,7 +445,7 @@ RemoveMultipleNodesCommand::redoEdit()
         }
     } // for(it)
 
-    for (std::list<ViewerInstance* >::iterator it = viewersToRefresh.begin(); it != viewersToRefresh.end(); ++it) {
+    for (std::list<ViewerInstance * >::iterator it = viewersToRefresh.begin(); it != viewersToRefresh.end(); ++it) {
         (*it)->renderCurrentFrame(true);
     }
 
@@ -463,11 +463,11 @@ ConnectCommand::ConnectCommand(NodeGraph* graph,
                                const NodeGuiPtr & newSrc,
                                QUndoCommand *parent)
     : NodeGraphUndoCommand(parent),
-    _oldSrc(oldSrc),
-    _newSrc(newSrc),
-    _dst( edge->getDest() ),
-    _graph(graph),
-    _inputNb( edge->getInputNumber() )
+      _oldSrc(oldSrc),
+      _newSrc(newSrc),
+      _dst( edge->getDest() ),
+      _graph(graph),
+      _inputNb( edge->getInputNumber() )
 {
     NodeGuiPtr dst = _dst.lock();
     assert(dst);
@@ -667,7 +667,7 @@ InsertNodeCommand::redoEdit()
     dstInternal->endInputEdition(false);
 
     std::list<ViewerInstance* > viewers = dstInternal->getConnectedViewers();
-    for (std::list<ViewerInstance* >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
+    for (std::list<ViewerInstance * >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
         (*it2)->renderCurrentFrame(true);
     }
 
@@ -1358,7 +1358,7 @@ addTreeInputs(const std::list<NodeGuiPtr> & nodes,
         } else {
             tree.inbetweenNodes.push_back(current);
             const std::vector<Edge*>& inputs = current->getInputsArrows();
-            for (std::vector<Edge*>::const_reverse_iterator it = inputs.rbegin(); it != inputs.rend(); ++it) {
+            for (std::vector<Edge * >::const_reverse_iterator it = inputs.rbegin(); it != inputs.rend(); ++it) {
                 NodeGuiPtr input = (*it)->getSource();
                 if (input) {
                     toVisit.push_back( std::move(input) );
@@ -1480,12 +1480,12 @@ ExtractNodeUndoRedoCommand::undoEdit()
 
         std::list<ViewerInstance* > tmp = output->getNode()->getConnectedViewers();
 
-        for (std::list<ViewerInstance* >::iterator it2 = tmp.begin(); it2 != tmp.end(); ++it2) {
+        for (std::list<ViewerInstance * >::iterator it2 = tmp.begin(); it2 != tmp.end(); ++it2) {
             viewers.insert(*it2);
         }
     }
 
-    for (std::set<ViewerInstance* >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
+    for (std::set<ViewerInstance * >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
         (*it)->renderCurrentFrame(true);
     }
 
@@ -1503,7 +1503,7 @@ ExtractNodeUndoRedoCommand::redoEdit()
         NodeGuiPtr output = it->output.node.lock();
         std::list<ViewerInstance* > tmp = output->getNode()->getConnectedViewers();
 
-        for (std::list<ViewerInstance* >::iterator it2 = tmp.begin(); it2 != tmp.end(); ++it2) {
+        for (std::list<ViewerInstance * >::iterator it2 = tmp.begin(); it2 != tmp.end(); ++it2) {
             viewers.insert(*it2);
         }
 
@@ -1573,7 +1573,7 @@ ExtractNodeUndoRedoCommand::redoEdit()
         }
     }
 
-    for (std::set<ViewerInstance* >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
+    for (std::set<ViewerInstance * >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
         (*it)->renderCurrentFrame(true);
     }
 
@@ -1643,7 +1643,7 @@ GroupFromSelectionCommand::undoEdit()
     _graph->setSelection(nodesToSelect);
     // A render started when the outputs were reconnected above, while the originals were still
     // deactivated (a single-instance OFX plug-in without its instance), failed: render them again.
-    for (std::set<ViewerInstance*>::iterator it = viewers.begin(); it != viewers.end(); ++it) {
+    for (std::set<ViewerInstance * >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
         (*it)->renderCurrentFrame(true);
     }
 
@@ -1729,9 +1729,9 @@ GroupFromSelectionCommand::redoEdit()
             internalNewNodes.push_back( it->second->getNode() );
         }
 
-        const auto isOriginalNode = [&originalNodes](const NodePtr& node) {
+        const auto isOriginalNode = [&originalNodes](const NodePtr & node) {
             return std::any_of( originalNodes.begin(), originalNodes.end(),
-                                [&node](const NodeGuiPtr& n) { return n->getNode() == node; } );
+            [&node](const NodeGuiPtr & n) { return n->getNode() == node; } );
         };
 
         // Extract all trees from these new nodes
@@ -1850,7 +1850,7 @@ GroupFromSelectionCommand::redoEdit()
                     }
                     double thisInputX, thisInputY;
                     it2->node->getPosition(&thisInputX, &thisInputY);
-                    
+
                     thisInputX += offsetX;
                     thisInputY += offsetY;
 
@@ -1947,7 +1947,7 @@ GroupFromSelectionCommand::redoEdit()
 
     std::list<ViewerInstance*> viewers;
     _graph->getGroup()->getViewers(&viewers);
-    for (std::list<ViewerInstance*>::iterator it = viewers.begin(); it != viewers.end(); ++it) {
+    for (std::list<ViewerInstance * >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
         (*it)->renderCurrentFrame(true);
     }
     NodeGraphI* graph_i = isGrp->getNodeGraph();
@@ -2275,14 +2275,14 @@ InlineGroupCommand::undoEdit()
             }
             groupNode->getNode()->activate(NodesList(), true, false);
             std::list<ViewerInstance*> connectedViewers = groupNode->getNode()->getConnectedViewers();
-            for (std::list<ViewerInstance*>::iterator it2 = connectedViewers.begin(); it2 != connectedViewers.end(); ++it2) {
+            for (std::list<ViewerInstance * >::iterator it2 = connectedViewers.begin(); it2 != connectedViewers.end(); ++it2) {
                 viewers.insert(*it2);
             }
         }
         nodesToSelect.push_back(groupNode);
     }
     _graph->setSelection(nodesToSelect);
-    for (std::set<ViewerInstance*>::iterator it = viewers.begin(); it != viewers.end(); ++it) {
+    for (std::set<ViewerInstance * >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
         (*it)->renderCurrentFrame(true);
     }
 
@@ -2307,7 +2307,7 @@ InlineGroupCommand::redoEdit()
         NodeGuiPtr groupNode = it->group.lock();
         if (groupNode) {
             std::list<ViewerInstance*> connectedViewers = groupNode->getNode()->getConnectedViewers();
-            for (std::list<ViewerInstance*>::iterator it2 = connectedViewers.begin(); it2 != connectedViewers.end(); ++it2) {
+            for (std::list<ViewerInstance * >::iterator it2 = connectedViewers.begin(); it2 != connectedViewers.end(); ++it2) {
                 viewers.insert(*it2);
             }
             groupNode->getNode()->deactivate(NodesList(), true, false, true, false, false);
@@ -2340,7 +2340,7 @@ InlineGroupCommand::redoEdit()
     }
     _graph->setSelection(nodesToSelect);
 
-    for (std::set<ViewerInstance*>::iterator it = viewers.begin(); it != viewers.end(); ++it) {
+    for (std::set<ViewerInstance * >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
         (*it)->renderCurrentFrame(true);
     }
     _graph->getGui()->getApp()->triggerAutoSave();
