@@ -90,10 +90,12 @@ def same(c, d):
     return all(abs(x - y) <= 1 for x, y in zip(rgb(c), rgb(d)))
 
 
-# a group with a parameter of each kind, in each state (none at its default value: its text, in the Unmodified Text
-# colour, has a contrast of 3.3:1 in the Dark theme, a default of the settings to decide)
+# a group with a parameter of each kind, in each state (one at its default value, in the Unmodified Text colour, which
+# was 3.3:1 in the Dark theme)
 grp = app.createNode("fr.inria.built-in.Group")
 grp.setLabel("Params")
+p_default = grp.createDoubleParam("tDefault", "Default")
+p_default.setDefaultValue(1.5)
 p_anim = grp.createDoubleParam("tInterp", "Interpolated")
 p_anim.setValueAtTime(1., 5)  # frame 1 is not a keyframe: the interpolated colour
 p_anim.setValueAtTime(5., 20)
