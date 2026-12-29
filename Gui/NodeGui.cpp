@@ -164,6 +164,7 @@ NodeGui::NodeGui(QGraphicsItem *parent)
     , _pluginIconFrame(NULL)
     , _presetIcon(NULL)
     , _nameItem(NULL)
+    , _nameColorFromLabel(false)
     , _nameFrame(NULL)
     , _resizeHandle(NULL)
     , _boundingBox(NULL)
@@ -1811,10 +1812,22 @@ NodeGui::firstAvailableEdge()
     return NULL;
 }
 
+// the colour of the name of a node drawn on color: black, or white where black has less contrast (the dark default
+// colours of the merge and generator nodes, a dark node colour of the user)
+static QColor
+nameColorOn(const QColor& color)
+{
+    return ( ThemeColors::contrastRatio(Qt::black, color) >= ThemeColors::contrastRatio(Qt::white, color) ) ? QColor(Qt::black) : QColor(Qt::white);
+}
+
 void
 NodeGui::applyBrush(const QBrush & brush)
 {
     _boundingBox->setBrush(brush);
+    // the name is drawn on the node's colour, unless its label sets its colour
+    if (_nameItem && !_nameColorFromLabel) {
+        _nameItem->setDefaultTextColor( nameColorOn( brush.color() ) );
+    }
     if ( mustFrameName() ) {
         _nameFrame->setBrush(brush);
     }
@@ -3358,7 +3371,8 @@ NodeGui::setNameItemHtml(const QString & name,
     if (!antialias) {
         f.setStyleStrategy(QFont::NoAntialias);
     }
-    _nameItem->setDefaultTextColor(color);
+    _nameColorFromLabel = (startFontTag != -1);
+    _nameItem->setDefaultTextColor( _nameColorFromLabel ? color : nameColorOn( _boundingBox->brush().color() ) );
     _nameItem->setFont(f);
     _nameItem->setHtml(finalText);
     _nameItem->adjustSize();

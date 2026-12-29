@@ -12,6 +12,7 @@
 # - The selection colour as text (the tab of the pane that has the focus, the tab under the pointer) and the text on
 #   the selection colour (the menu item and the tab under the pointer).
 # - The status of a finished render in the Progress panel.
+# - The names of the nodes on their colours.
 import os
 import tempfile
 
@@ -272,6 +273,16 @@ if GENERATOR in natron.getPluginIDs():
         expect_readable(statuses, "%s, the status of a render in the Progress panel" % name)
 else:
     print("the Progress panel check needs the test plug-ins (%s)" % GENERATOR)
+
+
+# the names of the nodes on their colours: a light one (the group) and a dark one
+show_tab("nodeGraph")
+for name, value in THEMES:
+    set_theme(value)
+    graphs = [w for w in all_widgets() if w.metaObject().className() == "Natron::NodeGraph" and w.isVisible()]
+    check(graphs, "no node graph")
+    names = [s for s in nc.graphics_samples(graphs[0]) if s.text in ("Params", "Dark")]
+    expect_readable(names, "%s, the names of the nodes" % name)
 
 set_theme(DARK)
 check(not errors, "%d elements are not readable:\n%s" % (len(errors), "\n".join(errors)))
