@@ -23,6 +23,9 @@
 // (kOfxImageEffectPropMetalTextureEnabled: texel (i, j) is the pixel (x1 + i, y1 + j) of the bounds). Its work goes on
 // the render's command queue (kOfxImageEffectPropMetalCommandQueue) and isn't waited for: "The plug-in SHOULD NOT wait
 // for final asynchronous operations to complete before returning from the render action" (ofxGPURender.h).
+// It also sets natronTestGPUApisAutorelease: an object autoreleased on the calling thread, outside any pool of the
+// plug-in, counted when it is created ("GPUApis.autoreleased") and when the host's autorelease pool releases it
+// ("GPUApis.autoreleaseDrained").
 
 #import <Metal/Metal.h>
 
@@ -39,6 +42,19 @@
 #include <ofxImageEffect.h>
 
 #include "NatronTestPluginGPUApis.h"
+#include "NatronTestPluginRegistry.h"
+
+// (outside the anonymous namespace: an Objective-C class has a global name)
+@interface NatronTestGPUApisAutoreleaseProbe : NSObject
+@end
+
+@implementation NatronTestGPUApisAutoreleaseProbe
+- (void)dealloc
+{
+    natronTestIncrementCounter("GPUApis.autoreleaseDrained");
+}
+
+@end
 
 namespace {
 const char* const kSource = R"METAL(
@@ -183,9 +199,22 @@ renderMetal(const NatronTestGPUApisRender& r,
     return kOfxStatOK;
 }
 
+// an object in the autorelease pool of the calling thread (the host's: it has none of the plug-in's around it here)
+void
+autoreleaseProbe()
+{
+    natronTestIncrementCounter("GPUApis.autoreleased");
+    NatronTestGPUApisAutoreleaseProbe* __autoreleasing probe = [NatronTestGPUApisAutoreleaseProbe new];
+    (void)probe;
+}
+
 // the plug-in declares Metal (NatronTestPluginGPUApis.cpp) when its Metal render is set, before the bundle is loaded
 struct SetMetalRender
 {
-    SetMetalRender() { natronTestGPUApisMetal = &renderMetal; }
+    SetMetalRender()
+    {
+        natronTestGPUApisMetal = &renderMetal;
+        natronTestGPUApisAutorelease = &autoreleaseProbe;
+    }
 } gSetMetalRender;
 } // anon namespace

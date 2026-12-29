@@ -688,9 +688,16 @@ textures if it supports only those, or if both and **Prefer Metal textures**
 Metal texture, or an input that large rendered before the action, gets buffers
 when the plug-in has them, otherwise the next API or the CPU; an input that
 large fetched only in the action (outside the regions of interest) can't be a
-texture either, and that render goes to the next API or the CPU. Every action with a Metal session, and every thread of its
-multi-thread suite, runs in an Objective-C autorelease pool (the backend's
-thread scope), since Natron's threads have none. A plug-in's own command buffer
+texture either, and that render goes to the next API or the CPU. On macOS,
+every GPU render runs in an Objective-C autorelease pool
+(``GPUAutoreleasePool``), since Natron's threads have none, and Metal, and
+Apple's OpenCL and OpenGL drivers, which run on Metal, autorelease objects on
+the calling thread, which would stay until the thread ends:
+``renderRoI()`` opens one around the GPU part of each render (the OpenGL
+context and session, or the queue and session of the other APIs), the Metal
+and OpenCL backends one on each thread of the multi-thread suite (their
+thread scope), and ``OpenGLFrameLease`` one around the deferred detaches of a
+frame. A plug-in's own command buffer
 that fails isn't seen by the host (Metal has no queue-wide error): the render
 reads back what the output holds, and there is no retry unless the plug-in
 returns ``kOfxStatGPURenderFailed``.

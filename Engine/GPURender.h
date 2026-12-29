@@ -293,11 +293,36 @@ public:
     virtual void trimBufferPool() {}
 };
 
-/// What a render scope opens on a thread for an API (Metal: an autorelease pool; CUDA: the device's context)
+/// What a render scope opens on a thread for an API (Metal and OpenCL: an autorelease pool; CUDA: the device's context)
 class GPUThreadScope
 {
 public:
     virtual ~GPUThreadScope();
+};
+
+/**
+ * @brief On macOS, an Objective-C autorelease pool for the lifetime of the scope (HostSupport's Metal::AutoreleasePool);
+ * nothing elsewhere. Metal, and Apple's OpenCL and OpenGL drivers, which run on Metal, autorelease objects on the
+ * calling thread, and Natron's render threads have no pool of their own: they would keep those objects until they
+ * end. openfx's HostSupport guide: "a host keeps one around each render on its render threads, for its OpenCL and
+ * OpenGL renders too". Natron opens one around the GPU part of each renderRoI() (the OpenGL context and session, the
+ * queue and session of the other APIs), on each thread of the multi-thread suite of an OpenCL or Metal render (the
+ * backend's threadScope()), and around the deferred detaches of a frame (OpenGLFrameLease). Pools nest; each is
+ * destroyed on its thread, innermost first.
+ **/
+class GPUAutoreleasePool
+    : public GPUThreadScope
+{
+public:
+    GPUAutoreleasePool();
+    virtual ~GPUAutoreleasePool() OVERRIDE;
+
+    GPUAutoreleasePool(const GPUAutoreleasePool&) = delete;
+    GPUAutoreleasePool& operator=(const GPUAutoreleasePool&) = delete;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> _imp;
 };
 
 /// The geometry of a render, known when its session is opened

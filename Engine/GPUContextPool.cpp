@@ -797,6 +797,8 @@ OpenGLFrameLease::~OpenGLFrameLease()
         int device = _device;
         GL::Context* context = pool->acquire(this, &device, false);
         if (context) {
+            // (macOS: the OpenGL calls of the Detached actions autorelease objects on this thread)
+            const GPUAutoreleasePool autoreleasePool;
             pool->detachDeferred(context);
             pool->release(this, device);
         }

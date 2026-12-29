@@ -85,6 +85,7 @@
 OfxStatus (*natronTestGPUApisMetal)(const NatronTestGPUApisRender& render, bool textures) = nullptr;
 NatronTestGPUApisRenderFn natronTestGPUApisCUDA = nullptr;
 void (*natronTestGPUApisOnFetchThread)() = nullptr;
+void (*natronTestGPUApisAutorelease)() = nullptr;
 
 namespace {
 OfxHost* gHost = 0;
@@ -290,6 +291,7 @@ struct ThreadedFetch
     OfxTime time;
     OfxPropertySetHandle image;
     std::thread::id actionThread;
+    bool gpu; // the fetch of a GPU render action (natronTestGPUApisAutorelease)
 };
 
 // thread 0 fetches; with 2 threads it is a spawned one (the host runs the last one on the calling thread)
@@ -307,6 +309,9 @@ threadedFetch(unsigned int threadIndex,
     if (natronTestGPUApisOnFetchThread) {
         natronTestGPUApisOnFetchThread();
     }
+    if (natronTestGPUApisAutorelease && f->gpu) {
+        natronTestGPUApisAutorelease();
+    }
 
     if (gEffectSuite->clipGetImage(f->clip, f->time, 0, &f->image) != kOfxStatOK) {
         f->image = 0;
@@ -314,11 +319,12 @@ threadedFetch(unsigned int threadIndex,
 }
 
 // the Source image of the render (on a thread of the multi-thread suite if threadedFetch; of the render window only if
-// fetchWindow), null if not connected
+// fetchWindow), null if not connected; gpu: in a GPU render action
 OfxStatus
 fetchSource(OfxImageEffectHandle effect,
             OfxTime time,
             const OfxRectI& window,
+            bool gpu,
             OfxPropertySetHandle* image)
 {
     *image = 0;
@@ -333,7 +339,7 @@ fetchSource(OfxImageEffectHandle effect,
         return kOfxStatOK;
     }
     if ( boolParam(effect, "threadedFetch") && gThreadSuite ) {
-        ThreadedFetch f = { source, time, 0, std::this_thread::get_id() };
+        ThreadedFetch f = { source, time, 0, std::this_thread::get_id(), gpu };
         if (gThreadSuite->multiThread(threadedFetch, 2, &f) != kOfxStatOK) {
             return kOfxStatFailed;
         }
@@ -383,6 +389,9 @@ render(const std::string& label,
     const char* api = openGL ? "OpenGL" : openCL ? "OpenCL" : metalTextures ? "MetalTextures" : metal ? "Metal" : cuda ? "CUDA" : "CPU";
     natronTestIncrementCounter(label + "." + api);
     const char* failParam = openGL ? "failOpenGL" : openCL ? "failOpenCL" : (metal || metalTextures) ? "failMetal" : cuda ? "failCUDA" : nullptr;
+    if (failParam && natronTestGPUApisAutorelease) {
+        natronTestGPUApisAutorelease();
+    }
     if ( failParam && boolParam(effect, failParam) ) {
         natronTestIncrementCounter(label + ".failed." + api);
 
@@ -395,7 +404,7 @@ render(const std::string& label,
     }
 
     OfxPropertySetHandle source = 0;
-    OfxStatus stat = fetchSource(effect, time, window, &source);
+    OfxStatus stat = fetchSource(effect, time, window, failParam != nullptr, &source);
     if (stat != kOfxStatOK) {
         natronTestIncrementCounter(label + ".fetchFailed");
 

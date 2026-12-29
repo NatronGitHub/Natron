@@ -2521,6 +2521,13 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
             }
         }
 
+        // macOS: the autorelease pool of a GPU render (GPUAutoreleasePool), around the context or the queue, the session
+        // and the actions; declared first, so destroyed last, after the frame's queue is given back
+        std::optional<GPUAutoreleasePool> gpuAutoreleasePool;
+        if (useGPU) {
+            gpuAutoreleasePool.emplace();
+        }
+
         // The OpenGL context of the action, last in the lock order (see RenderLock): the thread's (a nested action),
         // else one of the frame's device, for which a frame render may wait with the render locks held.
         std::optional<OpenGLActionContext> glActionContext;
