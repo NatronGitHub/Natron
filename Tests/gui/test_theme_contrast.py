@@ -14,6 +14,7 @@
 #   the selection colour (the menu item and the tab under the pointer).
 # - The status of a finished render in the Progress panel.
 # - The names of the nodes on their colours, and a colour chosen in a node's label kept.
+# - The rows of the Dope Sheet on the colours of their nodes.
 import os
 import tempfile
 
@@ -325,6 +326,27 @@ for name, value in THEMES:
            "%s: the name of the node with a red label is %s, not red" % (name, reds[0].fg))
 red.destroy()
 wait_idle()
+
+
+# the rows of the Dope Sheet, on the colours of their nodes
+show_tab("DopeSheetEditor")
+for name, value in THEMES:
+    set_theme(value)
+    rows = [s for s in nc.samples([main]) if "HierarchyView" in s.where]
+    expect_readable(rows, "%s, the rows of the Dope Sheet" % name)
+    # and selected, on a light node colour (the names of selected rows used to be near white)
+    color = grp.getColor()
+    grp.setColor(0.9, 0.9, 0.75)
+    hierarchy = [w for w in all_widgets() if w.metaObject().className() == "Natron::HierarchyView" and w.isVisible()]
+    check(len(hierarchy) == 1, "%d Dope Sheet hierarchies" % len(hierarchy))
+    hierarchy[0].selectAll()
+    wait_idle()
+    rows = [s for s in nc.samples([main]) if "HierarchyView" in s.where]
+    check(any(s.kind == "item (selected)" for s in rows), "no selected row of the Dope Sheet: %r" % [s.kind for s in rows])
+    expect_readable(rows, "%s, the selected rows of the Dope Sheet" % name)
+    hierarchy[0].clearSelection()
+    grp.setColor(*color[:3])
+    wait_idle()
 
 set_theme(DARK)
 check(not errors, "%d elements are not readable:\n%s" % (len(errors), "\n".join(errors)))
