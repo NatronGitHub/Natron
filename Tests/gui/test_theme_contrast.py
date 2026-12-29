@@ -13,6 +13,7 @@
 #   the selection colour (the menu item and the tab under the pointer).
 # - The status of a finished render in the Progress panel.
 # - The names of the nodes on their colours.
+# - The rows of the Dope Sheet on the colours of their nodes.
 import os
 import tempfile
 
@@ -283,6 +284,14 @@ for name, value in THEMES:
     check(graphs, "no node graph")
     names = [s for s in nc.graphics_samples(graphs[0]) if s.text in ("Params", "Dark")]
     expect_readable(names, "%s, the names of the nodes" % name)
+
+
+# the rows of the Dope Sheet, on the colours of their nodes
+show_tab("DopeSheetEditor")
+for name, value in THEMES:
+    set_theme(value)
+    rows = [s for s in nc.samples([main]) if "HierarchyView" in s.where]
+    expect_readable(rows, "%s, the rows of the Dope Sheet" % name)
 
 set_theme(DARK)
 check(not errors, "%d elements are not readable:\n%s" % (len(errors), "\n".join(errors)))
