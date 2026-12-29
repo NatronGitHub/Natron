@@ -1588,10 +1588,16 @@ by ``macos_dmg_publish.yml`` for that DMG on macOS 15; and by
 a clean macOS 14 tart VM, an optional check on the oldest supported macOS. Each
 uploads ``<package>-tests.txt``, ``-tests-summary.txt`` and
 ``-unit_tests_failures.zip`` (the outputs and references of the failed
-tests). After the integration suite, the same jobs run every plug-in suite,
-``plugins/*/run_tests.sh``, on the package's Natron and its bundled plug-ins
-(``Plugins/OFX/Natron``), through ``tools/utils/run_plugin_suites.sh``
-(``natron-test.sh -p`` on Linux, under ``xvfb-run``;
+tests), which is published as the ``-tests-failures.zip`` release asset
+(renamed by ``attach_to_prerelease.sh``, for the tag pre-releases and,
+through ``publish_weekly.sh``, for natron_testing; and by the ``-s``
+mappings of ``sdk_release.sh upload`` for natron-weekly; the macOS 15 job's
+``-macos15-unit_tests_failures.zip`` likewise becomes
+``-macos15-tests-failures.zip``). After the integration suite, the same jobs
+run every plug-in suite, ``plugins/*/run_tests.sh``, on the package's Natron
+and its bundled plug-ins (``Plugins/OFX/Natron``), through
+``tools/utils/run_plugin_suites.sh`` (``natron-test.sh -p`` on Linux, under
+``xvfb-run``;
 ``run-natron-tests.sh`` with ``PLUGIN_SUITES=1`` on macOS; a step of
 ``natron-tests`` on Windows), with ``NATRON_TESTS_NO_SKIP=1``: a skipped test
 or a plug-in missing from the package fails the job, and nothing is

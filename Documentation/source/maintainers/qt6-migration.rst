@@ -9,11 +9,10 @@ November 2026, RB-2.6 also compiles with **Qt 6**, Qt 5 unchanged. Finishing
 This chapter is the concrete migration plan, based on an audit of the current
 source tree.
 
-Which branch a Qt 6 change goes to is decided by its effect on Qt 5. RB-2.6
-gets Qt 6 support only if Qt 5 keeps working exactly as before. RB-2.7 gets
-the changes that need to break Qt 5, while keeping as much Qt 5 support as
-possible as long as RB-2.6 is maintained. RB-2.8 drops Qt 5. See
-:ref:`the branch rules in Contributing <maint-qt-branches>` for details.
+Which branch a Qt 6 change goes to is decided by its effect on Qt 5: RB-2.6
+gets Qt 6 support only if Qt 5 keeps working exactly as before, and the
+changes that need to break Qt 5 go to RB-2.7. The rules are in the
+guidelines' :ref:`maint-guidelines-branches`.
 
 .. note::
 
@@ -246,9 +245,6 @@ Suggested sequence
    RB-2.7, weekly or on demand (on Windows, with the ``natron-build-deps-qt6``
    meta-package of ``tools/MINGW-packages``).
 6. **Switch Qt 6 builds to C++20.** Done.
-
-Qt 6 work that keeps Qt 5 unchanged goes to RB-2.6, and reaches RB-2.7 by the
-forward merge. Work that would change or break Qt 5 goes to RB-2.7 only.
 
 Keeping Qt 5 working
 --------------------
