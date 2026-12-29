@@ -2777,8 +2777,15 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         frameOrderClaim.setRendered();
     }
 
+    // An aborted render does not wait for the pixels of the RoI that other threads are rendering (an abort must not
+    // wait): its image may miss them, they may even never be rendered (those threads may be aborted too). It is not
+    // an image "already rendered" then, which the viewer would show and keep in its texture cache. The pixels being
+    // rendered elsewhere are those that the guard found when it was made: an aborted render that found none still
+    // returns its cached image, and one that found some returns none, even if they were finished meanwhile.
+    bool abortedWithPixelsPendingElsewhere = false;
 #if NATRON_ENABLE_TRIMAP
     assert(guard);
+    abortedWithPixelsPendingElsewhere = renderAborted && guard->isBeingRenderedElsewhere();
     bool regionsComplete = true;
     // If the render was aborted or failed (or ran out of GPU memory), or an exception is thrown, the guard
     // releases its rectangles as not rendered.
@@ -2815,7 +2822,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     }
 #endif // NATRON_ENABLE_TRIMAP
 
-    if ( renderAborted && (renderRetCode != eRenderRoIStatusImageAlreadyRendered) ) {
+    if ( renderAborted && ( (renderRetCode != eRenderRoIStatusImageAlreadyRendered) || abortedWithPixelsPendingElsewhere ) ) {
         ///Return a NULL image
 
         if (isDuringPaintStroke) {
