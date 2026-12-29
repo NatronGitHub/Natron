@@ -24,7 +24,9 @@
 #   with white links on a dark node graph (the selected ones were black) and with links of the selection colour on a
 #   light one; the Dark theme keeps the vivid colours of the earlier versions, and with white links a selected one
 #   takes the selection colour; with dark backdrops on a light node graph, they keep 3:1 with the node graph and still
-#   differ from the other links.
+#   differ from the other links. Start from Dark and Start from Light copy the colours of their theme to the
+#   Appearance colours and select Custom.
+# NatronGuiTest: timeout 300 (about 60 s on Linux under Xvfb, a Debug build: many theme changes, each a restyle)
 import collections
 import os
 import shutil
@@ -565,5 +567,46 @@ check(contrast(selected, background) >= 3.0, "with a yellow selection colour, a 
       "%.2f with the node graph (%s)" % (selected.name(), contrast(selected, background), background.name()))
 for name, param in custom_colors.items():
     param.set(stored[name][0], stored[name][1], stored[name][2], 1.)
+theme.setValue(DARK)
+wait_idle()
+
+# Start from Dark and Start from Light (the Appearance page): the button copies the colours of its theme to the
+# Appearance colours, the Custom colours, and selects Custom, also when Custom is already selected (it replaces the
+# custom colours then); without them, a theme change keeps the stored colours
+appearance = {name: settings.getParam(name) for name in NatronGuiTest.getThemeColors("dark")}
+check(len(appearance) >= 10 and all(param is not None for param in appearance.values()),
+      "the Appearance colours: %s" % sorted(appearance))
+
+
+def appearance_values():
+    return {name: [param.getValue(i) for i in range(param.getNumDimensions())] for name, param in appearance.items()}
+
+
+def check_start_from(button, theme_name, before):
+    """Presses button with the theme before selected, then checks that the theme is Custom and that each Appearance
+    colour is that of the theme theme_name."""
+    theme.setValue(before)
+    wait_idle()
+    settings.getParam(button).trigger()
+    wait_idle()
+    check(theme.getValue() == CUSTOM, "%s with the theme %d selected gives the theme %d, not Custom"
+          % (button, before, theme.getValue()))
+    values = appearance_values()
+    for name, expected in NatronGuiTest.getThemeColors(theme_name).items():
+        check(all(abs(v - e) < 1e-6 for v, e in zip(values[name], expected)) and len(values[name]) == len(expected),
+              "%s with the theme %d selected: %s is %r, not the %s theme's %r"
+              % (button, before, name, values[name], theme_name, expected))
+
+
+stored_appearance = appearance_values()
+theme.setValue(LIGHT)
+wait_idle()
+check(appearance_values() == stored_appearance, "a theme change changed the stored Appearance colours")
+check_start_from("appearanceStartFromLight", "light", DARK)
+check_start_from("appearanceStartFromDark", "dark", LIGHT)
+check_start_from("appearanceStartFromLight", "light", CUSTOM)  # replaces the custom colours, from Dark's
+for name, param in appearance.items():
+    for i, value in enumerate(stored_appearance[name]):
+        param.setValue(value, i)
 theme.setValue(DARK)
 wait_idle()
