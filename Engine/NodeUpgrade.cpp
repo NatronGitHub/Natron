@@ -190,8 +190,8 @@ defaultsForUser(const KnobI& knob,
 
 // Adds to report->defaultsChanged the line of the parameter name when its old and new states differ with all their
 // digits (exact, a curve by its points): shown as the user sees them (shown), or with all their digits when they look
-// the same (two values that differ past the sixth digit, two curves of as many points)
-void
+// the same (two values that differ past the sixth digit, two curves of as many points). Returns whether they differ.
+bool
 addDefaultChanged(const std::string& name,
                   const QString& oldExact,
                   const QString& newExact,
@@ -200,7 +200,7 @@ addDefaultChanged(const std::string& name,
                   NodeUpgradeResult* report)
 {
     if (oldExact == newExact) {
-        return;
+        return false;
     }
     if (oldShown == newShown) {
         oldShown = oldExact;
@@ -209,6 +209,38 @@ addDefaultChanged(const std::string& name,
     report->defaultsChanged.push_back( name + " (" +
                                        tr("%1 in version %2, %3 in version %4").arg(oldShown).arg(report->oldMajor)
                                        .arg(newShown).arg(report->newMajor).toStdString() + ')' );
+
+    return true;
+}
+
+// Whether knob is a menu with no options yet, one that its plug-in fills from its inputs (the layers of Shuffle): it
+// gets them once the node is connected, and keeps an option ID that it lacks until then (KnobChoice's missing option)
+bool
+isMenuWithoutOptions(const KnobI& knob)
+{
+    const KnobChoice* menu = dynamic_cast<const KnobChoice*>(&knob);
+
+    return menu && (menu->getNumEntries() == 0);
+}
+
+// The option ID of the default of oldKnob, a menu, when newKnob, a menu with options, has no such option
+// (KnobChoice::matchOption_mt_safe()); empty otherwise
+std::string
+defaultOptionNotIn(const KnobI& oldKnob,
+                   const KnobI& newKnob)
+{
+    const KnobChoice* oldMenu = dynamic_cast<const KnobChoice*>(&oldKnob);
+    const KnobChoice* newMenu = dynamic_cast<const KnobChoice*>(&newKnob);
+    if ( !oldMenu || !newMenu || isMenuWithoutOptions(*newMenu) ) {
+        return std::string();
+    }
+    const int index = oldMenu->getDefaultValue(0);
+    const std::vector<ChoiceOption> options = oldMenu->getEntries_mt_safe();
+    if ( (index < 0) || ( index >= static_cast<int>( options.size() ) ) || (newMenu->matchOption_mt_safe(options[index].id) >= 0) ) {
+        return std::string();
+    }
+
+    return options[index].id;
 }
 
 // The knobs of node that other nodes may link to or read in expressions, by their path: the knobs of the node (their
@@ -567,10 +599,13 @@ private:
 
 // Compares the parameters of the old node with those of a node of the new version (probe): fills the lists of report,
 // removes from serialization (that of the old node) the parameters that the new version declares with another type
-// or other dimensions, and returns the knobs of probe, by name, whose defaults the new node keeps
+// or other dimensions, adds to it those that the old node had at a default that the new version changed (from
+// withDefaults, the serialization of the old node with its knobs at their defaults), so that the new node gets the
+// old node's values, and returns the knobs of probe, by name, whose defaults the new node keeps
 std::map<std::string, KnobIPtr>
 compareParams(const Node& oldNode,
               const Node& probe,
+              const NodeSerialization& withDefaults,
               NodeSerialization* serialization,
               NodeUpgradeResult* report)
 {
@@ -600,9 +635,28 @@ compareParams(const Node& oldNode,
             why = tr("%1 dimensions in version %2, %3 in version %4")
                   .arg( newKnob->getDimension() ).arg(report->newMajor).arg( knob->getDimension() ).arg(report->oldMajor);
         } else if ( atDefault && isPluginValueKnob(knob) && isPluginValueKnob(newKnob) ) {
-            // left at its default, it gets the default of the new version
-            addDefaultChanged( knob->getName(), defaultsForUser(*knob, true), defaultsForUser(*newKnob, true),
-                               defaultsForUser(*knob), defaultsForUser(*newKnob), report );
+            // left at its default: if the new version changed it, the new node gets the old default, which renders as
+            // the old node did, unless it is an option that the new menu lacks (the new default is kept, as a value
+            // not carried over). A menu without options yet gets the old option, unreported: the new default is
+            // known only once the plug-in fills the menu, and may be the same option.
+            const std::string lostOption = defaultOptionNotIn(*knob, *newKnob);
+            if ( !lostOption.empty() ) {
+                why = tr("its default option %1 is not in version %2").arg( toQString(lostOption) ).arg(report->newMajor);
+            } else {
+                bool changed = isMenuWithoutOptions(*newKnob) && ( dynamic_cast<const KnobChoice*>( knob.get() ) != nullptr );
+                if (!changed) {
+                    changed = addDefaultChanged( knob->getName(), defaultsForUser(*knob, true), defaultsForUser(*newKnob, true),
+                                                 defaultsForUser(*knob), defaultsForUser(*newKnob), report );
+                }
+                if (changed) {
+                    for (const KnobSerializationPtr& saved : withDefaults.getKnobsValues()) {
+                        if ( saved->getName() == knob->getName() ) {
+                            serialization->addKnobValues(saved);
+                            break;
+                        }
+                    }
+                }
+            }
         }
         if ( why.isEmpty() ) {
             continue;
@@ -1088,7 +1142,9 @@ upgrade(const NodePtr& node,
         return;
     }
     const NodeSerializationPtr serialization = makeDetachedNodeSerialization(node, false);
-    if (!serialization) {
+    // with the knobs at their defaults, for those whose defaults changed
+    const NodeSerializationPtr withDefaults = makeDetachedNodeSerialization(node, false, true);
+    if (!serialization || !withDefaults) {
         report->reason = tr("its parameters can't be read");
 
         return;
@@ -1099,7 +1155,7 @@ upgrade(const NodePtr& node,
 
         return;
     }
-    const std::map<std::string, KnobIPtr> newKnobs = compareParams(*node, *probe.get(), serialization.get(), report);
+    const std::map<std::string, KnobIPtr> newKnobs = compareParams(*node, *probe.get(), *withDefaults, serialization.get(), report);
 
     // The new node, made from the parameters of the old one as a project of the new version would be loaded (the
     // plug-in gets them before its create instance action), named after the old one ("Transform1_1")
@@ -1241,7 +1297,8 @@ describeNodeUpgrade(const NodeUpgradeResult& report)
     };
     appendList(tr("Parameters not carried over"), report.paramsNotCarriedOver);
     appendList(tr("New parameters, at their defaults"), report.newParams);
-    appendList(tr("Defaults changed"), report.defaultsChanged);
+    // (the node of a PyPlug gets what its new version makes, the other nodes the old values)
+    appendList(report.isPyPlug ? tr("Defaults changed") : tr("Defaults changed, old values kept"), report.defaultsChanged);
     appendList(tr("Links and expressions not restored"), report.linksNotRestored);
     appendList(tr("Inputs not reconnected"), report.inputsNotReconnected);
     if ( report.upgraded && report.isPyPlug ) {

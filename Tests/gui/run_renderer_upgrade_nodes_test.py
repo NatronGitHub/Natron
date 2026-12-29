@@ -32,7 +32,8 @@ status 0, print one report for each node of major 1 ("old" and
 the parameters not carried over, and changedDefault, left at its default,
 among the defaults that changed), print nothing for the nodes of major 2,
 and save upgraded.ntp, leaving project.ntp unchanged. A last run loads
-upgraded.ntp: every node is at major 2, "old" keeps shared = 5 and its input,
+upgraded.ntp: every node is at major 2, "old" keeps shared = 5, the old
+default of changedDefault (1) and its input,
 and the others keep their names and places. --upgrade-nodes without a file
 name, with -t, with -w or with a frame range is refused (exit status 1,
 nothing saved).
@@ -93,6 +94,7 @@ assert old and inner and latest
 versions = [n.getPluginMajorVersion() for n in (loaded.getNode("src"), old, inner, latest)]
 assert versions == [2, 2, 2, 2], versions
 assert old.getParam("shared").getValue() == 5.
+assert old.getParam("changedDefault").getValue() == 1.
 assert old.getParam("onlyInMajor1") is None
 assert old.getInput(0) == loaded.getNode("src")
 assert latest.getInput(0) == old
@@ -105,7 +107,7 @@ EXPECTED_LINES = [
     "group.inner (Majors, %s): upgraded from version 1 to version 2." % PLUGIN_ID,
     "Parameters not carried over: ",
     "onlyInMajor1 (not in version 2)",
-    "Defaults changed: changedDefault (1 in version 1, 2 in version 2)",
+    "Defaults changed, old values kept: changedDefault (1 in version 1, 2 in version 2)",
     "The upgraded project is saved as ",
 ]
 

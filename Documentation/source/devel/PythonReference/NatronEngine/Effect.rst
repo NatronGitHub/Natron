@@ -681,8 +681,9 @@ Returns the ID of the plug-in that this node instantiate.
     The new node gets the script name, label, position, colour and inputs of this node (the inputs by their labels,
     else by their numbers), and the outputs of this node are connected to it. It gets the values, animation,
     expressions and links of the parameters that both versions have, with the same type and the same number of
-    dimensions, and that this node didn't have at their defaults, and the user parameters of this node; its other
-    parameters have the defaults of the new version (the report lists those whose defaults changed). The links and
+    dimensions, and that this node didn't have at their defaults, and the user parameters of this node. A parameter
+    that this node had at a default that the new version changed gets the old default, so that the new node renders
+    as this node did (the report lists them); its other parameters have the defaults of the new version. The links and
     the expressions of the other nodes that read the parameters of this node read those of the new node. This node
     is then deleted: this Effect refers to a deleted node, and
     :func:`NodeUpgradeReport.getNode()<NatronEngine.NodeUpgradeReport.getNode>` returns the new one.

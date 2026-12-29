@@ -175,9 +175,11 @@ General options
    rendering. A node keeps its script name, label, position, colour and connections; its
    parameters are carried over by script name, with their values, animation, expressions and
    links, unless the parameter is missing in the new version or has another type or number of
-   dimensions. A parameter left at its default gets the default of the new version. For each
-   node, the report lists the parameters that were not carried over, the new parameters (left
-   at their defaults), the parameters whose defaults changed, with both defaults, and the links,
+   dimensions. A parameter left at a default that the new version changed keeps the old default,
+   so that the node renders as before; the other parameters left at their defaults get those of
+   the new version. For each node, the report lists the parameters that were not carried over,
+   the new parameters (left at their defaults), the parameters whose defaults changed, with both
+   defaults, and the links,
    expressions and inputs that could not be restored. PyPlugs are upgraded to the latest
    installed version of the PyPlug. Read and Write nodes (choose their decoder or encoder again
    in their *Decoder* or *Encoder* menu to get the latest version) and the multi-instance

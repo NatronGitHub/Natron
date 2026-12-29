@@ -42,7 +42,8 @@
 // project had been saved with that version: the new node gets the script name, label, position, colour, inputs and
 // outputs of the old one, the values, animation, expressions and links of the parameters that both versions have
 // (with the same type and dimensions) and that the old node didn't have at their defaults, and its user parameters.
-// The other parameters get the defaults of the new version. The links and expressions of other nodes that read the
+// A parameter that the old node had at a default that the new version changed gets the old default, so that the new
+// node renders as the old one did; the other parameters get the defaults of the new version. The links and expressions of other nodes that read the
 // old node's parameters read the new node's. The old node is then destroyed. Nothing is recorded for undo, and a node
 // is not upgraded while an undo group is open.
 // A PyPlug node (#2994) is made by the installed script of the new version, with the nodes inside it of that version,
@@ -69,7 +70,8 @@ struct NodeUpgradeResult
     // The parameters of the new version that the old one lacks: the new node has their defaults
     std::vector<std::string> newParams;
     // The parameters that the old node had at their defaults, whose defaults differ between the two versions, with
-    // both ("size (1 in version 1, 2 in version 2)"): the new node has the default of the new version
+    // both ("size (1 in version 1, 2 in version 2)"): the new node has the default of the old version as its value (a
+    // PyPlug node: what the new version makes, see upgradePyPlug())
     std::vector<std::string> defaultsChanged;
     // The links and expressions that the upgrade could not restore, with why ("Blur1.size: ..."): those of other nodes
     // that read a parameter of the old node, and those of the node itself

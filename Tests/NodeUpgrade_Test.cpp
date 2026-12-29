@@ -200,18 +200,42 @@ TEST(NodeUpgrade, UpgradesParamsLinksAndConnections)
     EXPECT_TRUE( result.linksNotRestored.empty() ) << join(result.linksNotRestored);
     // changedDefault has an expression: it is not at its default; slightlyChangedDefault is, and its defaults differ
     // past their sixth digit, so they are given with all their digits
-    EXPECT_EQ( (std::vector<std::string> { "slightlyChangedDefault (0.5 in version 1, 0.5000000001 in version 2)" }), result.defaultsChanged );
+    EXPECT_EQ( (std::vector<std::string> { "slightlyChangedDefault (0.5 in version 1, 0.5000000001 in version 2)",
+                                           "menuChangedDefault (a in version 1, b in version 2)"
+                                         }), result.defaultsChanged );
+    // it keeps the old default as its value, so that the node renders as before, and has the new default
+    const KnobDoublePtr slightlyChanged = doubleKnob(upgraded, "slightlyChangedDefault");
+    EXPECT_EQ( 0.5, slightlyChanged->getValue(0) );
+    EXPECT_EQ( 0.5000000001, slightlyChanged->getDefaultValue(0) );
+    EXPECT_TRUE( slightlyChanged->hasModifications() );
+    const KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( upgraded->getKnobByName("menuChangedDefault") );
+    ASSERT_TRUE( bool(menu) );
+    EXPECT_EQ( "a", menu->getActiveEntry().id );
+    EXPECT_EQ( 1, menu->getDefaultValue(0) );
+    // a menu whose old default option the new version lacks keeps the new default, as a value not carried over
+    const KnobChoicePtr lostDefault = std::dynamic_pointer_cast<KnobChoice>( upgraded->getKnobByName("menuLostDefault") );
+    ASSERT_TRUE( bool(lostDefault) );
+    EXPECT_EQ( "a", lostDefault->getActiveEntry().id );
+    EXPECT_FALSE( lostDefault->hasModifications() );
+    // a menu without options yet (filled from the inputs) keeps the old default option, until its plug-in adds it; it
+    // is not reported (the defaults changed above), since its new default is not known yet
+    const KnobChoicePtr filledLater = std::dynamic_pointer_cast<KnobChoice>( upgraded->getKnobByName("menuFilledLater") );
+    ASSERT_TRUE( bool(filledLater) );
+    EXPECT_EQ( "b", filledLater->getActiveEntry().id );
 
     // the report: the parameters not carried over (at their defaults or not), the new one
-    EXPECT_EQ( 3U, result.paramsNotCarriedOver.size() ) << join(result.paramsNotCarriedOver);
+    EXPECT_EQ( 4U, result.paramsNotCarriedOver.size() ) << join(result.paramsNotCarriedOver);
+    EXPECT_TRUE( contains(result.paramsNotCarriedOver, "menuLostDefault (its default option c is not in version 2, at its default)") )
+            << join(result.paramsNotCarriedOver);
     EXPECT_TRUE( contains(result.paramsNotCarriedOver, "onlyInMajor1 (not in version 2)") ) << join(result.paramsNotCarriedOver);
     EXPECT_TRUE( contains(result.paramsNotCarriedOver, "typeChanged (type Double in version 2, Int in version 1)") ) << join(result.paramsNotCarriedOver);
     EXPECT_TRUE( contains(result.paramsNotCarriedOver, "dimensionsChanged (2 dimensions in version 2, 1 in version 1, at its default)") ) << join(result.paramsNotCarriedOver);
     EXPECT_EQ( (std::vector<std::string> { "newInMajor2" }), result.newParams );
     EXPECT_EQ( "old (Majors, net.natron.test.Majors): upgraded from version 1 to version 2.\n"
-               "    Parameters not carried over: onlyInMajor1 (not in version 2); typeChanged (type Double in version 2, Int in version 1); dimensionsChanged (2 dimensions in version 2, 1 in version 1, at its default)\n"
+               "    Parameters not carried over: onlyInMajor1 (not in version 2); typeChanged (type Double in version 2, Int in version 1); dimensionsChanged (2 dimensions in version 2, 1 in version 1, at its default); "
+               "menuLostDefault (its default option c is not in version 2, at its default)\n"
                "    New parameters, at their defaults: newInMajor2\n"
-               "    Defaults changed: slightlyChangedDefault (0.5 in version 1, 0.5000000001 in version 2)\n"
+               "    Defaults changed, old values kept: slightlyChangedDefault (0.5 in version 1, 0.5000000001 in version 2); menuChangedDefault (a in version 1, b in version 2)\n"
                "    Inputs not reconnected: Spare (src)",
                describeNodeUpgrade(result).toStdString() );
     EXPECT_TRUE( project->getNodesWithNewerMajors().empty() );
@@ -229,6 +253,9 @@ TEST(NodeUpgrade, UpgradesParamsLinksAndConnections)
     EXPECT_EQ( 2, loaded->getMajorVersion() );
     EXPECT_EQ( 8., doubleKnob(loaded, "shared")->getValueAtTime(11, 0) );
     EXPECT_EQ( 9., doubleKnob(loaded, "changedDefault")->getValueAtTime(11, 0) );
+    EXPECT_EQ( 0.5, doubleKnob(loaded, "slightlyChangedDefault")->getValue(0) );
+    EXPECT_EQ( "a", std::dynamic_pointer_cast<KnobChoice>( loaded->getKnobByName("menuChangedDefault") )->getActiveEntry().id );
+    EXPECT_EQ( "b", std::dynamic_pointer_cast<KnobChoice>( loaded->getKnobByName("menuFilledLater") )->getActiveEntry().id );
     const NodePtr loadedLinker = project->getNodeByName("linker");
     ASSERT_TRUE( bool(loadedLinker) );
     EXPECT_EQ( doubleKnob(loaded, "shared"), loadedLinker->getKnobByName("shared")->getMaster(0).second );
@@ -262,16 +289,19 @@ TEST(NodeUpgrade, AllNodesInGroups)
     }
     std::sort( names.begin(), names.end() );
     EXPECT_EQ( (std::vector<std::string> { "group.inner", "top" }), names );
-    // left at its default, changedDefault gets that of major 2, which the report gives with that of major 1
+    // left at its default, changedDefault keeps that of major 1 as its value, and the report gives both defaults
     const std::vector<std::string> expectedDefaults = {
         "changedDefault (1 in version 1, 2 in version 2)",
-        "slightlyChangedDefault (0.5 in version 1, 0.5000000001 in version 2)"
+        "slightlyChangedDefault (0.5 in version 1, 0.5000000001 in version 2)",
+        "menuChangedDefault (a in version 1, b in version 2)"
     };
     EXPECT_EQ(expectedDefaults, results.front().defaultsChanged);
-    EXPECT_NE( std::string::npos, describeNodeUpgrade( results.front() ).toStdString().find("\n    Defaults changed: changedDefault (1 in version 1, 2 in version 2)") )
+    EXPECT_NE( std::string::npos, describeNodeUpgrade( results.front() ).toStdString().find("\n    Defaults changed, old values kept: changedDefault (1 in version 1, 2 in version 2)") )
             << describeNodeUpgrade( results.front() ).toStdString();
     const NodePtr inner = collection->getNodeByName("inner");
     ASSERT_TRUE( bool(inner) );
+    EXPECT_EQ( 1., doubleKnob(inner, "changedDefault")->getValue(0) );
+    EXPECT_EQ( 2., doubleKnob(inner, "changedDefault")->getDefaultValue(0) );
     EXPECT_EQ( 2, inner->getMajorVersion() );
     EXPECT_EQ( collection, inner->getGroup() );
     EXPECT_TRUE( project->getNodesWithNewerMajors().empty() );
@@ -387,13 +417,15 @@ TEST(NodeUpgrade, PythonAPI)
         "assert report.getNewParams() == ['newInMajor2'], report.getNewParams()\n"
         "assert 'onlyInMajor1 (not in version 2, at its default)' in report.getParamsNotCarriedOver(), report.getParamsNotCarriedOver()\n"
         "assert report.getDefaultsChanged() == ['changedDefault (1 in version 1, 2 in version 2)',\n"
-        "                                     'slightlyChangedDefault (0.5 in version 1, 0.5000000001 in version 2)'], report.getDefaultsChanged()\n"
+        "                                     'slightlyChangedDefault (0.5 in version 1, 0.5000000001 in version 2)',\n"
+        "                                     'menuChangedDefault (a in version 1, b in version 2)'], report.getDefaultsChanged()\n"
         "assert report.getLinksNotRestored() == []\n"
         "assert report.getInputsNotReconnected() == []\n"
         "new = report.getNode()\n"
         "assert new == " + app_ + ".getNode('a')\n"
         "assert new.getPluginMajorVersion() == 2\n"
         "assert new.getParam('shared').getValue() == 5.\n"
+        "assert new.getParam('changedDefault').getValue() == 1.\n"
         "assert new.getParam('userParam').getValue() == 4.\n"
         "again = new.upgradeToLatestVersion()\n"
         "assert not again.isUpgraded() and again.getReason() == '' and again.getNode() == new\n"
