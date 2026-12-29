@@ -1819,27 +1819,9 @@ DockablePanel::setKeyOnAllParameters()
                 std::list<CurveGuiPtr> curves = gui->getCurveEditor()->findCurve(it->second, i);
                 for (std::list<CurveGuiPtr>::iterator it2 = curves.begin(); it2 != curves.end(); ++it2) {
                     AddKeysCommand::KeyToAdd k;
-                    KeyFrame kf;
-                    kf.setTime(time);
-                    KnobIntBase* isInt = dynamic_cast<KnobIntBase*>( knob.get() );
-                    KnobBoolBase* isBool = dynamic_cast<KnobBoolBase*>( knob.get() );
-                    AnimatingKnobStringHelper* isString = dynamic_cast<AnimatingKnobStringHelper*>( knob.get() );
-                    KnobDoubleBase* isDouble = dynamic_cast<KnobDoubleBase*>( knob.get() );
-
-                    if (isInt) {
-                        kf.setValue( isInt->getValueAtTime(time, i) );
-                    } else if (isBool) {
-                        kf.setValue( isBool->getValueAtTime(time, i) );
-                    } else if (isDouble) {
-                        kf.setValue( isDouble->getValueAtTime(time, i) );
-                    } else if (isString) {
-                        std::string v = isString->getValueAtTime(time, i);
-                        double dv;
-                        isString->stringToKeyFrameValue(time, ViewIdx(0), v, &dv);
-                        kf.setValue(dv);
-                    }
-
-                    k.keyframes.push_back(kf);
+                    // the value there, with the interpolation of the param's new keyframes, or that of the keyframe
+                    // there
+                    k.keyframes.push_back( knob->keyFrameForSetKey(time, ViewIdx(0), i) );
                     k.curveUI = *it2;
                     KnobCurveGui* isKnobCurve = dynamic_cast<KnobCurveGui*>( it2->get() );
                     if (isKnobCurve) {
