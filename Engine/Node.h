@@ -1171,7 +1171,7 @@ public:
     /**
      * @brief Ask the user a yes/no question, in a modal dialog. Returns eStandardButtonYes or eStandardButtonNo,
      * the user's answer, or eStandardButtonNoButton if the user could not be asked: in background mode, from a
-     * thread other than the main thread, or while the node is aborted.
+     * thread other than the main thread or one that holds an OpenGL context, or while the node is aborted.
      * message(eMessageTypeQuestion, content) is question(content) == eStandardButtonYes.
      **/
     StandardButtonEnum question(const std::string & content) const;

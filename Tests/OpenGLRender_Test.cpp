@@ -26,7 +26,9 @@
 // the frame's thread renders (#1927), also for the internal nodes of a RotoPaint node and the children of a
 // multi-instance node (#2130); an effect whose last reference drops on a thread that holds another context is detached
 // and destroyed on the main thread, and destroying the detached clones keeps their main instance until they are
-// destroyed, also when the destruction of a clone runs it again (#2133).
+// destroyed, also when the destruction of a clone runs it again (#2133). A render that needs OpenGL and gets no context
+// fails quietly with the renders downstream of it only, and a message posted in an OpenGL render on the main thread is
+// logged, not shown in a dialog (#2129).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -42,6 +44,7 @@
 #include <cstdlib>
 #include <future>
 #include <iostream>
+#include <list>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -62,6 +65,7 @@
 #include "Engine/Image.h"
 #include "Engine/ImagePlaneDesc.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/LogEntry.h"
 #include "Engine/Node.h"
 #include "Engine/ParallelRenderArgs.h"
 #include "Engine/Project.h"
@@ -83,6 +87,7 @@ NATRON_NAMESPACE_USING
 #define kGLDrawNeeded "net.natron.test.GLDrawNeeded"
 #define kTileFetcher "net.natron.test.TileFetcher"
 #define kGLDrawMasked "net.natron.test.GLDrawMasked"
+#define kPairFetcher "net.natron.test.PairFetcher"
 
 namespace {
 bool
@@ -646,6 +651,164 @@ TEST_F(OpenGLRender, NeededWithoutContextFailsQuietlyDownstream)
     EXPECT_TRUE( NatronTestPlugin::renderFrame(fetcher, 2., true, AbortableRenderInfoPtr(), &window) );
     EXPECT_FALSE( printed.hasPersistentMessage(needed) );
     EXPECT_FALSE( printed.hasPersistentMessage(fetcher) );
+}
+
+namespace {
+using NatronTestPlugin::CounterScope;
+
+bool
+connectByLabel(const NodePtr& input,
+               const NodePtr& output,
+               const char* inputLabel)
+{
+    const int inputNb = output ? output->getInputNumberFromLabel(inputLabel) : -1;
+
+    return input && (inputNb >= 0) && output->getApp()->getProject()->connectNodes(inputNb, input, output);
+}
+
+// the number of entries of the error log whose message contains text
+int
+errorLogEntriesWith(const std::string& text)
+{
+    std::list<LogEntry> entries;
+    appPTR->getErrorLog_mt_safe(&entries);
+    int n = 0;
+    for (const LogEntry& e : entries) {
+        if ( e.message.contains( QString::fromUtf8( text.c_str() ) ) ) {
+            ++n;
+        }
+    }
+
+    return n;
+}
+} // anon namespace
+
+// Only the renders downstream of the plug-in that got no context fail quietly, not the other renders of the frame
+// (#2129): PairFetcher renders its Source input, GLDrawNeeded, which gets no context, then its Other input,
+// ActionStatus, whose render fails on its own (kOfxStatFailed), which is not the busy pool's doing: it gets its error
+// ("Unknown failure reason."). PairFetcher, downstream of the plug-in that got no context, fails without one.
+TEST_F(OpenGLRender, NeededWithoutContextKeepsTheErrorsOfTheOtherInputs)
+{
+    // what the renders print: in background mode, a persistent message is only printed
+    NatronTestPlugin::PrintedMessages printed;
+    if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ kPairFetcher, kNatronTestPluginActionStatus }) ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr needed = nodes.create(kGLDrawNeeded);
+    NodePtr failing = nodes.create(kNatronTestPluginActionStatus);
+    NodePtr pair = nodes.create(kPairFetcher);
+    ASSERT_TRUE( connect(generator, needed) );
+    ASSERT_TRUE( setMode(needed, 2) );
+    ASSERT_TRUE( connect(generator, failing) );
+    ASSERT_TRUE( connectByLabel(needed, pair, "Source") );
+    ASSERT_TRUE( connectByLabel(failing, pair, "Other") );
+    const RectI window(0, 0, 64, 64);
+    {
+        AllContextsLeased leased;
+        ASSERT_TRUE( leased.ok() );
+        CounterScope status("ActionStatus.status.render", kOfxStatFailed);
+        const int neededRenders = counter("GLDrawNeeded.glRenders");
+        const int failingRenders = counter("ActionStatus.render");
+        EXPECT_FALSE( NatronTestPlugin::renderFrame(pair, 1., true, AbortableRenderInfoPtr(), &window) );
+        EXPECT_EQ( neededRenders, counter("GLDrawNeeded.glRenders") ) << "rendered with a context";
+        EXPECT_EQ( failingRenders + 1, counter("ActionStatus.render") ) << "the Other input was not rendered";
+        EXPECT_FALSE( printed.hasPersistentMessage(needed) ) << "a busy pool is a persistent error";
+        EXPECT_TRUE( printed.hasPersistentMessage(failing) ) << "the error of another input is hidden by the busy pool";
+        EXPECT_FALSE( printed.hasPersistentMessage(pair) ) << "a busy pool upstream is a persistent error downstream";
+    }
+}
+
+namespace {
+// what GLDraw posts while its counter "GLDraw.messageInGLRender" or "GLDraw.messageInDetach" is set to it
+struct PostedMessage
+{
+    int kind;
+    const char* what;
+    OfxStatus status; ///< what the message suite returns: a question isn't asked, so it gets no reply
+};
+
+const PostedMessage kPostedMessages[] = {
+    { 1, "an error on the instance", kOfxStatOK },
+    { 2, "a question on the instance", kOfxStatFailed },
+    { 3, "a message on the host (NULL handle)", kOfxStatOK },
+};
+} // anon namespace
+
+// A message or a question that a plug-in posts in its OpenGL render on the main thread (here, the render of the test;
+// in Natron, a render in an action), on its instance or on the host, goes to the error log, as from a render thread,
+// and not into a dialog, whose event loop would run with the context held (#2129)
+TEST_F(OpenGLRender, MessageInAnOpenGLRenderIsLogged)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr draw = nodes.create(kGLDraw);
+    ASSERT_TRUE( connect(generator, draw) );
+    ASSERT_TRUE( setMode(draw, 2) );
+    const RectI window(0, 0, 64, 64);
+    const std::string text = "GLDraw: a message in the OpenGL render";
+    double time = 1.;
+    for (const PostedMessage& m : kPostedMessages) {
+        SCOPED_TRACE(m.what);
+        const int logged = errorLogEntriesWith(text);
+        const int glRenders = counter("GLDraw.glRenders");
+        const int messages = counter("GLDraw.messages");
+        {
+            CounterScope post("GLDraw.messageInGLRender", m.kind);
+            // (a new time each: not from the cache)
+            EXPECT_TRUE( NatronTestPlugin::renderFrame(draw, time, true, AbortableRenderInfoPtr(), &window) );
+            time += 1.;
+        }
+        ASSERT_EQ( glRenders + 1, counter("GLDraw.glRenders") ) << "not rendered with OpenGL";
+        ASSERT_EQ( messages + 1, counter("GLDraw.messages") );
+        EXPECT_EQ( m.status, counter("GLDraw.messageStatus") );
+        EXPECT_EQ( logged + 1, errorLogEntriesWith(text) ) << "the message is not in the error log";
+    }
+}
+
+// The same in kOfxActionOpenGLContextDetached, which the main thread sends with the context current (ofxGPURender.h,
+// "OpenGL Current Context"), here when the node is deleted (Node::deactivate()); Natron also sends it from
+// GPUContextPool::detachDeferredClonesOf(), with the pool's detach lock held, under the same HostSupport
+// CurrentContext: a dialog would run the event loop there too (#2129)
+TEST_F(OpenGLRender, MessageInDetachedIsLogged)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    const RectI window(0, 0, 64, 64);
+    const std::string text = "GLDraw: a message in Detached";
+    for (const PostedMessage& m : kPostedMessages) {
+        SCOPED_TRACE(m.what);
+        NatronTest::NodeScope nodes;
+        NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+        NodePtr draw = NatronTest::createNode(kGLDraw);
+        ASSERT_TRUE(draw);
+        ASSERT_TRUE( connect(generator, draw) );
+        ASSERT_TRUE( setMode(draw, 2) );
+        const int attach = counter("GLDraw.attach");
+        const int detach = counter("GLDraw.detach");
+        EXPECT_TRUE( NatronTestPlugin::renderFrame(draw, 1., true, AbortableRenderInfoPtr(), &window) );
+        ASSERT_LE( 1, counter("GLDraw.attach") - attach ) << "not attached to a context";
+        const int logged = errorLogEntriesWith(text);
+        const int messages = counter("GLDraw.messages");
+        {
+            CounterScope post("GLDraw.messageInDetach", m.kind);
+            draw->destroyNode(true, false);
+            draw.reset();
+        }
+        const int detached = counter("GLDraw.detach") - detach;
+        ASSERT_EQ( counter("GLDraw.attach") - attach, detached ) << "an attachment was never detached";
+        ASSERT_EQ( messages + detached, counter("GLDraw.messages") );
+        EXPECT_EQ( m.status, counter("GLDraw.messageStatus") );
+        EXPECT_EQ( logged + detached, errorLogEntriesWith(text) ) << "a message is not in the error log";
+    }
 }
 
 namespace {

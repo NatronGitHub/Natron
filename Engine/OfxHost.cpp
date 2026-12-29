@@ -741,13 +741,20 @@ OfxHost::vmessage(const char* msgtype,
         //        Dialogs::warningDialog(NATRON_APPLICATION_NAME, message);
         appPTR->writeToErrorLog_mt_safe( tr("Plug-in"), QDateTime::currentDateTime(), QString::fromUtf8( message.c_str() ) );
     } else if (type == kOfxMessageMessage) {
-        Dialogs::informationDialog(NATRON_APPLICATION_NAME, message);
+        // as Node::message(): logged from another thread, which a dialog would make wait for the main thread, or while
+        // this thread has an OpenGL context, where a modal dialog must not run its event loop
+        if ( OpenGLFrameLease::messageMustBeLogged() ) {
+            appPTR->writeToErrorLog_mt_safe( tr("Plug-in"), QDateTime::currentDateTime(), QString::fromUtf8( message.c_str() ) );
+        } else {
+            Dialogs::informationDialog(NATRON_APPLICATION_NAME, message);
+        }
     } else if (type == kOfxMessageQuestion) {
         // As for a question posted on an effect (OfxImageEffectInstance::vmessage(), Node::question()): the user's
         // reply, or an error if nobody can answer: in background mode or before the first project window (where
-        // Dialogs::questionDialog() answers yes, e.g. during the plug-in scan), or from another thread. "It is an
-        // error to post a question message if the plugin is not in an interactive session" (ofxMessage.h).
-        if ( appPTR->isBackground() || ( QThread::currentThread() != qApp->thread() ) || !appPTR->getTopLevelInstance() ) {
+        // Dialogs::questionDialog() answers yes, e.g. during the plug-in scan), or from another thread or while this
+        // thread has an OpenGL context (OpenGLFrameLease::messageMustBeLogged()). "It is an error to post a question
+        // message if the plugin is not in an interactive session" (ofxMessage.h).
+        if ( appPTR->isBackground() || OpenGLFrameLease::messageMustBeLogged() || !appPTR->getTopLevelInstance() ) {
             // as Node::question(): say which question was not asked
             const QString notAsked = QString::fromUtf8("Question not asked (nobody can answer it): %1").arg( QString::fromUtf8( message.c_str() ) );
             // (printed on stderr too in background mode, by writeToErrorLog_mt_safe())
