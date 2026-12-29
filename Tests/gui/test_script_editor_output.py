@@ -4,7 +4,8 @@
 #   as such, and the spaces, tabs and line breaks are kept, also in the error of a failed script, and in the output
 #   and the error of Python pasted in the Node Graph (a regression test: a script whose first line had a tag was
 #   shown as rich text, without its tags and its line breaks, the spaces of an error, its traceback included, were
-#   collapsed, and so were those of the pasted Python's output and error);
+#   collapsed, and so were those of the pasted Python's output and error), and the last line of the failed script
+#   ends before the error that follows it (a script typed without a final line break ran on into "Python error:");
 # - what a script wrote to sys.stderr without failing, and what a failed script printed before its error, are shown;
 # - the Previous and Next Script buttons are enabled when there is a script to go to, and Clear History empties the
 #   history and the input area;
@@ -44,6 +45,8 @@ check(shown.strip() == expected, "the output of a script with HTML-like text is 
 shown = run('print("before  the error")\nx = 1 /  0')
 check("before  the error" in shown, "the output printed before the error is not shown: %r" % shown)
 check("x = 1 /  0" in shown, "the failed script is not shown as written: %r" % shown)
+# the last line of a script typed without a final line break ends before the error (it ran on: "x = 1 /  0Python error:")
+check("x = 1 /  0\nPython error:" in shown, "the failed script's last line runs on into the error: %r" % shown)
 check(shown.index("before  the error") < shown.index("ZeroDivisionError"),
       "the output printed before the error is shown after it: %r" % shown)
 

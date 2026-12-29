@@ -5257,7 +5257,9 @@ interpretPythonScriptImpl(const std::string& script,
             *error = exceptionText + scriptErr;
             scriptErr.clear();
             if ( captured && (kind == ePythonScriptKindCode) ) {
-                *error = "While executing script:\n" + script + "Python error:\n" + *error;
+                // the script's last line ends before "Python error:" (a typed script has no final line break)
+                const std::string scriptLines = ( script.empty() || (script.back() == '\n') ) ? script : script + '\n';
+                *error = "While executing script:\n" + scriptLines + "Python error:\n" + *error;
             }
         }
     } else if (status != 0) {
