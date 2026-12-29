@@ -382,11 +382,14 @@ TEST_F(OpenGLRender, OutputWithoutTextureFormatRendersOnTheCPU)
     EXPECT_EQ( 1, counter("GLDrawXY.cpuRenders") - cpuRenders ) << "not rendered again on the CPU";
 }
 
-// The trims of the GPU APIs (GPUApiBackend::trimBufferPools()) don't reach a context that an instance is attached to: an
-// instance that rendered with OpenGL stays attached until its node is deleted, and HostSupport's
-// ContextPool::trimUnclaimedTexturePools() only asks such a context to delete its idle textures when it is next made
-// current, which the detach does. The trim of a context with no instance attached: OpenGLRenderers.TexturePoolSharedByTheContextsAndTrimmed.
-TEST_F(OpenGLRender, TrimLeavesAttachedContextsForLater)
+// The trims of the GPU APIs (GPUApiBackend::trimBufferPools(): Clear All Caches, the Preferences, memory pressure)
+// delete at once the idle textures of a context that an instance is attached to (an instance that rendered with OpenGL
+// stays attached until its node is deleted), when no render is lent it and no thread holds it: HostSupport's
+// ContextPool::trimUnclaimedTexturePools() makes it current on the trim's thread, and the instance stays attached, with
+// no kOfxActionOpenGLContextDetached, and renders again. A context that another thread holds (current there) is only
+// asked to delete them when it is next made current. A context lent to a render, and one with no instance attached:
+// OpenGLRenderers.TexturePoolSharedByTheContextsAndTrimmed.
+TEST_F(OpenGLRender, TrimFreesTheIdleTexturesOfAttachedContexts)
 {
     if ( !canRunTest() ) {
         return;
@@ -402,13 +405,28 @@ TEST_F(OpenGLRender, TrimLeavesAttachedContextsForLater)
     ASSERT_TRUE(context) << "the node isn't attached to a context";
     // (read with no render on it) the textures of the render, given back
     ASSERT_GE(context->texturePoolStats().idle, 1);
+    const int detach = counter("GLDraw.detach");
+    {
+        // current on this thread, outside the trim's: not made current by the trim, its textures kept for later
+        OFX::Host::OpenGL::CurrentContext current( const_cast<OFX::Host::OpenGL::Context&>(*context) );
+        ASSERT_TRUE( current.ok() );
+        appPTR->getGPUBackend(GPUApi::OpenGL)->trimBufferPools();
+        EXPECT_GE(context->texturePoolStats().idle, 1) << "a context that another thread holds isn't trimmed at once";
+    }
+    // attached, held by no thread and lent to no render
     appPTR->getGPUBackend(GPUApi::OpenGL)->trimBufferPools();
-    EXPECT_GE(context->texturePoolStats().idle, 1) << "an attached context isn't trimmed at once";
-    // the detach makes the context current, to send kOfxActionOpenGLContextDetached, and that deletes the textures
-    // that the trim flagged
-    gradient->getEffectInstance()->dettachAllOpenGLContexts();
-    EXPECT_EQ(0, context->texturePoolStats().idle) << "the detach deletes the textures that the trim flagged";
+    EXPECT_EQ(0, context->texturePoolStats().idle) << "the trim deletes the idle textures of an attached context";
     EXPECT_EQ(0, context->texturePoolStats().idleBytes);
+    EXPECT_EQ( context, gradient->getEffectInstance()->getAttachedOpenGLContext() ) << "the instance stays attached";
+    EXPECT_EQ( 0, counter("GLDraw.detach") - detach ) << "the trim sent kOfxActionOpenGLContextDetached";
+    // and the instance renders again with OpenGL
+    const int glRenders = counter("GLDraw.glRenders");
+    const int failed = counter("GLDraw.textureFailed");
+    EXPECT_TRUE( NatronTestPlugin::renderFrame(gradient, 2.) );
+    EXPECT_EQ( 1, counter("GLDraw.glRenders") - glRenders );
+    EXPECT_EQ( 0, counter("GLDraw.textureFailed") - failed );
+    EXPECT_EQ( context, gradient->getEffectInstance()->getAttachedOpenGLContext() ) << "the render moved the instance";
+    EXPECT_EQ( 0, counter("GLDraw.detach") - detach ) << "the render after the trim sent kOfxActionOpenGLContextDetached";
 }
 
 // A node rendered with OpenGL, then destroyed: kOfxActionOpenGLContextDetached is sent for each

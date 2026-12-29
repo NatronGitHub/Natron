@@ -144,14 +144,15 @@ public:
      **/
     bool trimTexturePools();
     /**
-     * @brief Deletes now the idle textures of the contexts of every device that no render or thread holds and no
-     * instance is attached to (HostSupport's ContextPool::trimUnclaimedTexturePools()), the others' when they are next
-     * made current: an instance that rendered with OpenGL stays attached until its node is deleted (a cleared render
-     * clone, until a later OpenGL frame on its device). For the trims outside the renders
-     * (OpenGLBackend::trimBufferPools()). The trim makes each context current on a thread of its own, which has no
-     * current context: the calling thread may have one of Qt's (the viewer's), of another API than the pool's on Linux
-     * (GLX, the pool's being EGL), which HostSupport can neither save nor restore. Waits for that thread; if no thread
-     * can be started, it is trimTexturePools() (a warning). Returns true if it deleted some now.
+     * @brief Deletes now the idle textures of the contexts of every device that no render is lent and no thread holds
+     * or reserves (HostSupport's ContextPool::trimUnclaimedTexturePools()), the others' when they are next made
+     * current. Also those of the contexts that instances are attached to (an instance that rendered with OpenGL stays
+     * attached until its node is deleted, a cleared render clone until a later OpenGL frame on its device): they stay
+     * attached, with no kOfxActionOpenGLContextDetached, and no GL object of the plug-in is deleted. For the trims
+     * outside the renders (OpenGLBackend::trimBufferPools()). The trim makes each context current on a thread of its
+     * own, which has no current context: the calling thread may have one of Qt's (the viewer's), of another API than
+     * the pool's on Linux (GLX, the pool's being EGL), which HostSupport can neither save nor restore. Waits for that
+     * thread; if no thread can be started, it is trimTexturePools() (a warning). Returns true if it deleted some now.
      **/
     bool trimUnclaimedTexturePools();
 
@@ -263,7 +264,7 @@ public:
     /// kOfxImageEffectPropOpenGLRenderSupported is set by OfxHost::setProperties() (it has a cache file per value)
     virtual void setHostProperties(OFX::Host::Property::Set& /*host*/) const OVERRIDE {}
     /// the idle textures of the contexts (GPUContextPool::trimUnclaimedTexturePools()): now on the contexts that no
-    /// render holds and no instance is attached to, the others' when they are next made current
+    /// render or thread holds, instances attached or not, the others' when they are next made current
     virtual void trimBufferPools() OVERRIDE;
 
 private:

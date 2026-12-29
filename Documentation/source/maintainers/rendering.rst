@@ -525,19 +525,25 @@ once, and those of the other contexts when a thread next makes them current,
 before their next render. The trims of the GPU APIs below
 (``OpenGLBackend::trimBufferPools()``) run on threads that hold no context:
 they call ``GPUContextPool::trimUnclaimedTexturePools()``, which deletes at
-once the idle textures of the contexts that no render, thread or instance
-holds, by making each one current in turn, and those of the others when they
-are next made current. It does so on a thread of its own, which it waits for:
-the calling thread may have a context of Qt's current (the viewer's, on the
-main thread), which on Linux may be a GLX context while the pool's are EGL
-contexts, and HostSupport saves and restores only a context of the pool's own
-API. A context to which an instance is still attached (an instance that
-rendered with OpenGL stays attached to its context until its node is
-deleted, and a cleared render clone until a later OpenGL frame on that
-device) is not trimmed at once: it deletes its idle textures when it is next
-made current, so a context that no longer renders, for example after OpenGL
-is turned off in the Preferences, keeps them until its instances are
-detached.
+once the idle textures of the contexts that no render is lent and no thread
+holds or reserves, by making each one current in turn, and those of the
+others when they are next made current. The contexts to which instances are
+still attached are trimmed at once too (an instance that rendered with
+OpenGL stays attached to its context until its node is deleted, and a
+cleared render clone until a later OpenGL frame on that device): the
+instances stay attached and get no ``kOfxActionOpenGLContextDetached``, and
+only the pool's idle textures are deleted, no OpenGL object of the plug-in,
+so a context that no longer renders, for example after OpenGL is turned off
+in the Preferences, gives its idle textures back at the next trim. A context
+that renders during the trim only deletes the textures it had then, when the
+render first gives one back; if it never renders again (OpenGL turned off or
+its device unchecked during that render), the textures that render gives back
+stay idle until the next trim (Clear All Caches, memory pressure) or until
+Natron quits. The trim
+runs on a thread of its own, which it waits for: the calling thread may have
+a context of Qt's current (the viewer's, on the main thread), which on Linux
+may be a GLX context while the pool's are EGL contexts, and HostSupport saves
+and restores only a context of the pool's own API.
 ``flushResources`` (``OfxHost::flushOpenGLResources()``, which a plug-in
 short of GPU memory calls during its render) calls ``trimTexturePools()``
 on the plug-in's thread, and returns
