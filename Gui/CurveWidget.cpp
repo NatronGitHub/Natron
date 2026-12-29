@@ -41,12 +41,14 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include <QScreen>
 #include <QWindow>
 
+#include "Engine/AppInstance.h" // FlagSetter
 #include "Engine/Bezier.h"
 #include "Engine/PyParameter.h" // IntParam
 #include "Engine/Project.h"
 #include "Engine/Image.h"
 #include "Engine/RotoContext.h"
 #include "Engine/Settings.h"
+#include "Engine/TimeLine.h"
 #include "Engine/KnobTypes.h"
 
 #include "Gui/ActionShortcuts.h"
@@ -514,8 +516,13 @@ CurveWidget::swapOpenGLBuffers()
 {
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
-
-    update();
+    // "A parameter's interact draw function will have full responsibility for ... swapping buffers"
+    // (ofxInteracts.rst): the background interact of a parametric parameter calls swapBuffers at the end of its
+    // Draw action. The QOpenGLWidget presents its frame buffer itself when paintGL() returns: update() would
+    // schedule another paintGL(), i.e. another Draw, and repaint forever (as in CustomParamInteract).
+    if (!_imp->_inPaintGL) {
+        update();
+    }
 }
 
 /**
@@ -763,7 +770,12 @@ CurveWidget::paintGL()
             customInteract->setCallingViewport(this);
             // no input event: the current state of the keyboard (kOfxInteractPropKeyModifiers, #1283)
             customInteract->setKeyModifiers( QtEnumConvert::currentKeyboardModifiers() );
-            customInteract->drawAction(0, scale, 0, customInteract->hasColorPicker() ? &customInteract->getLastColorPickerColor() : 0);
+            // kOfxPropTime, "the effect time at which changed occurred" (ofxInteract.h): the current frame, as for the
+            // other parameter interacts (CustomParamInteract::paintGL())
+            const double time = _imp->_gui ? _imp->_gui->getApp()->getTimeLine()->currentFrame() : 0.;
+            // _inPaintGL is true during the Draw action, and false again when it returns or throws
+            FlagSetter inPaintGL(true, &_imp->_inPaintGL);
+            customInteract->drawAction(time, scale, /*view=*/ 0, customInteract->hasColorPicker() ? &customInteract->getLastColorPickerColor() : /*colourPicker=*/ 0);
             glCheckErrorIgnoreOSXBug();
         }
 

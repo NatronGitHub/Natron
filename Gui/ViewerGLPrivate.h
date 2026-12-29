@@ -232,7 +232,8 @@ struct ViewerGL::Implementation
     PenType pointerTypeOnPress;
     double pressureOnPress, pressureOnRelease;
     // the keyboard modifiers queried once at the start of paintGL(), for the overlay draw actions
-    // (see ViewerGL::getKeyboardModifiers())
+    // (see ViewerGL::getKeyboardModifiers()); inPaintGL is true during paintGL() (see also
+    // ViewerGL::swapOpenGLBuffers())
     bool inPaintGL = false;
     Qt::KeyboardModifiers paintKeyboardModifiers;
     int wheelDeltaSeekFrame; // accumulated wheel delta for frame seeking (crtl+wheel)

@@ -176,6 +176,11 @@ CustomParamInteract::CustomParamInteract(const KnobGuiPtr& knob,
     // should be issued a gain focus action before any key or pen actions are issued", ofxInteracts.rst).
     // QOpenGLWidget defaults to Qt::NoFocus, so these actions were never sent.
     setFocusPolicy(Qt::StrongFocus);
+    // drawn at the current frame (kOfxPropTime, see paintGL()): drawn again when it changes
+    TimeLinePtr timeline = _imp->getTimeLineIfAny();
+    if (timeline) {
+        QObject::connect( timeline.get(), SIGNAL(frameChanged(SequenceTime,int)), this, SLOT(update()) );
+    }
 }
 
 CustomParamInteract::~CustomParamInteract()
@@ -219,12 +224,7 @@ CustomParamInteract::paintGL()
         double time = _imp->knob.lock()->getKnob()->getHolder()->getApp()->getTimeLine()->currentFrame();
         // inPaintGL is true during the Draw action, and false again when it returns or throws (see
         // swapOpenGLBuffers())
-        struct InPaintGL_RAII
-        {
-            bool& flag;
-            explicit InPaintGL_RAII(bool& f) : flag(f) { flag = true; }
-            ~InPaintGL_RAII() { flag = false; }
-        } inPaintGL(_imp->inPaintGL);
+        FlagSetter inPaintGL(true, &_imp->inPaintGL);
         _imp->entryPoint->setKeyModifiers( QtEnumConvert::currentKeyboardModifiers() );
         _imp->entryPoint->drawAction(time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0);
         glCheckError();
