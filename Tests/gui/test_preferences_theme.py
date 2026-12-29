@@ -15,7 +15,8 @@
 #   node show on the light node graph, with a contrast of at least 3:1 with its background (the WCAG minimum for
 #   graphics), also with a light selection colour of a custom theme, and the links differ from the links that are not
 #   selected (they were white, as in the Dark theme, where they stay white); the handles of the derivatives of a
-#   selected keyframe in the Curve Editor are not white on its light background (they were).
+#   selected keyframe in the Curve Editor are not white on its light background (they were); the text of a table (the
+#   paths of a multi-path parameter) has a contrast of at least 4.5:1 with it (it was light grey).
 import collections
 import os
 import shutil
@@ -324,6 +325,29 @@ click("curveEditor", 20, 1.0)
 after = white_pixels()
 check(after <= before, "in the Light theme, the selected keyframe adds %d white pixels to the Curve Editor"
       % (after - before))
+
+# a table (the paths of a multi-path parameter): its text has a contrast of at least 4.5:1 (the WCAG minimum for text)
+# with its background
+paths = group.createPathParam("tPaths", "Paths")
+paths.setAsMultiPathTable()
+paths.setValue("<Name>A</Name><Value>/tmp/first</Value><Name>B</Name><Value>/tmp/second</Value>")
+group.refreshUserParamsGUI()
+click_page(group, "User")
+tables = list(param_widgets("tPaths", "TableView"))
+check(len(tables) == 1, "tables of tPaths: %d" % len(tables))
+table = tables[0]
+table.clearSelection()
+wait_idle()
+pixmap = table.viewport().grab()
+image, ratio = pixmap.toImage(), pixmap.devicePixelRatio()
+row = table.visualRect(table.model().index(0, 1))
+check(row.isValid() and row.height() > 0, "no first row in the table")
+row_background = QtGui.QColor(image.pixel(int((row.right() - 2) * ratio), int(row.center().y() * ratio)))
+text = max((QtGui.QColor(image.pixel(x, y)) for y in range(int(row.top() * ratio), int(row.bottom() * ratio))
+            for x in range(int(row.left() * ratio), int(row.right() * ratio))),
+           key=lambda c: contrast(c, row_background))
+check(contrast(text, row_background) >= 4.5, "in the Light theme, the text of a table (%s) has a contrast of %.2f with "
+      "its background (%s)" % (text.name(), contrast(text, row_background), row_background.name()))
 
 # a light selection colour in a custom theme (the Light theme's colours otherwise): the selected link still reaches 3:1
 custom_colors = {name: settings.getParam(name) for name in ("text", "base", "selection")}
