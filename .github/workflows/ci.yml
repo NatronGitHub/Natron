@@ -92,7 +92,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # RB-2.7 is the Qt6 branch: its Linux job builds with Qt6 + PySide6 (-DNATRON_QT6=ON, C++20).
+  # RB-2.7 is the Qt6 branch: its Linux and macOS jobs build with Qt6 + PySide6 (-DNATRON_QT6=ON, C++20).
   # This is the RB-2.7 Qt6 build log to watch after each forward merge of RB-2.6 (#1469,
   # Documentation/source/maintainers/qt6-migration.rst); the fixes go to RB-2.6.
   # The changes job ("Changed files"), on pull requests that are not drafts and on merge groups, decides
@@ -465,7 +465,7 @@ jobs:
   win-test:
     # Disabled on RB-2.7 until it builds with Qt6 (maintainer, 2026-11-20); re-enable it by removing
     # the next line and uncommenting its needs and if below (RB-2.6 runs this job as they say), and
-    # remove the RB-2.7 line of win-result at the same time.
+    # remove the RB-2.7 lines of win-result and macos-test at the same time.
     if: false
     timeout-minutes: 240
     # no CI on draft pull requests, nor on those labelled ci:skip that change no C or C++ code, nor when only
@@ -660,10 +660,12 @@ jobs:
     # macOS arm64 runners are scarce: run only once Linux and Windows have passed (so not on draft
     # pull requests, where they don't run). Merging only requires Linux and Windows; this job is
     # informative. Weekly, it always runs, whatever the Linux and Windows results. Never on a merge group.
+    # RB-2.7: win-test is disabled (its if: false), so a skipped Windows job counts as passed here;
+    # back to needs.win-test.result == 'success' when it is re-enabled.
     needs: [unix_test, win-test]
     if: >-
-      false && !cancelled() && github.event_name != 'merge_group' && (github.event_name == 'schedule' ||
-      (needs.unix_test.result == 'success' && needs.win-test.result == 'success'))
+      !cancelled() && github.event_name != 'merge_group' && (github.event_name == 'schedule' ||
+      (needs.unix_test.result == 'success' && (needs.win-test.result == 'success' || needs.win-test.result == 'skipped')))
     name: Test macos-15 arm64 MacPorts ${{ matrix.config }}
     runs-on: macos-15
     strategy:
