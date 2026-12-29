@@ -329,6 +329,33 @@ readableText(const QColor& color,
     return result;
 }
 
+// sheet with its colour markers %1 ... %count replaced by colors[0] ... colors[count - 1] (a marker is not followed by
+// a digit: %12 is not %1)
+QString
+substituteColorMarkers(const QString& sheet,
+                       const QString colors[],
+                       int count)
+{
+    static const QRegularExpression marker( QString::fromUtf8("%([0-9]+)(?![0-9])") );
+    QString result;
+    int last = 0;
+    QRegularExpressionMatchIterator it = marker.globalMatch(sheet);
+
+    while ( it.hasNext() ) {
+        const QRegularExpressionMatch m = it.next();
+        const int n = m.captured(1).toInt();
+        if ( (n < 1) || (n > count) ) {
+            continue;
+        }
+        result += sheet.mid( last, m.capturedStart() - last );
+        result += colors[n - 1];
+        last = m.capturedEnd();
+    }
+    result += sheet.mid(last);
+
+    return result;
+}
+
 NATRON_NAMESPACE_ANONYMOUS_EXIT
 
 void
@@ -471,18 +498,22 @@ Gui::loadStyleSheet()
 #ifdef DEBUG
         boost_adaptbx::floating_point::exception_trapping trap(0);
 #endif
-        QString styleSheet = content
-                                   .arg( qcolor_to_qstring(selCol) ) // %1: selection-color
-                                   .arg( qcolor_to_qstring(baseCol) ) // %2: medium background
-                                   .arg( qcolor_to_qstring(raisedCol) ) // %3: soft background
-                                   .arg( qcolor_to_qstring(sunkCol) ) // %4: strong background
-                                   .arg( qcolor_to_qstring(txtCol) ) // %5: text colour
-                                   .arg( qcolor_to_qstring(intCol) ) // %6: interpolated value color
-                                   .arg( qcolor_to_qstring(kfCol) ) // %7: keyframe value color
-                                   .arg( qcolor_to_qstring(disCol) ) // %8: the text of a selection
-                                   .arg( qcolor_to_qstring(eCol) ) // %9: expression background color
-                                   .arg( qcolor_to_qstring(altCol) ) // %10 = altered text color
-                                   .arg( qcolor_to_qstring(lightSelCol) ) // %11 = mouse over selection color
+        // %1 ... %11: the colours of the users' stylesheets of Natron 2.5; mainstyle.qss uses palette() for the first
+        // ones, so that QString::arg(), which replaces the lowest-numbered marker left, can't be used
+        const QString colors[] = {
+            qcolor_to_qstring(selCol), // %1: selection-color
+            qcolor_to_qstring(baseCol), // %2: medium background
+            qcolor_to_qstring(raisedCol), // %3: soft background
+            qcolor_to_qstring(sunkCol), // %4: strong background
+            qcolor_to_qstring(txtCol), // %5: text colour
+            qcolor_to_qstring(intCol), // %6: interpolated value color
+            qcolor_to_qstring(kfCol), // %7: keyframe value color
+            qcolor_to_qstring(disCol), // %8: the text of a selection
+            qcolor_to_qstring(eCol), // %9: expression background color
+            qcolor_to_qstring(altCol), // %10 = altered text color
+            qcolor_to_qstring(lightSelCol), // %11 = mouse over selection color
+        };
+        QString styleSheet = substituteColorMarkers( content, colors, static_cast<int>( sizeof(colors) / sizeof(colors[0]) ) )
                                    // the colours farthest from the background and from the text: black and white,
                                    // the other way round in a light theme
                                    .replace( QString::fromUtf8("@extremeBackground@"), QString::fromUtf8(light ? "white" : "black") )
@@ -492,7 +523,9 @@ Gui::loadStyleSheet()
         if (light) {
             styleSheet = lightThemeImages(styleSheet);
         }
-        if ( styleSheet != qApp->styleSheet() ) {
+        // palette() in a stylesheet is read when Qt polishes a widget, from the application palette, and kept: a
+        // change of the palette alone (e.g. of the text colour of the Custom theme) restyles too
+        if ( paletteChanged || ( styleSheet != qApp->styleSheet() ) ) {
             // Qt applies a changed application stylesheet (QStyleSheetStyle::repolish(QApplication*)) by
             // polishing each widget once for itself and once more for each widget that contains it: the 6000
             // widgets of the Preferences window, nested up to 20 deep, were polished 6 times each on average,
