@@ -2,6 +2,8 @@
 # the source to where the brush paints, as a user does); a stroke then paints the source there: here the opaque square
 # of the input, cloned onto its grey part. The stroke is one undo step (Ctrl+Z removes it and its paint, redo brings
 # it back).
+import time
+
 import NatronGuiTest
 from natrontest import *
 
@@ -55,8 +57,15 @@ check(roto_items(context) == [], "the Ctrl+drag of the clone offset painted %r"
       % [i.getScriptName() for i in roto_items(context)])
 check_close(shown(*TARGET), GREY, 3, "the Ctrl+drag of the clone offset changed the image")
 
-# a short stroke at the target clones the opaque square there
-NatronGuiTest.drag("Viewer1", TARGET[0] - 20, TARGET[1], TARGET[0] + 20, TARGET[1], steps=8)
+# a short stroke at the target clones the opaque square there; its points come 15 ms apart, as a user's do (every
+# 8 to 16 ms): the stroke keeps their times (RotoStrokeItem::appendPoint(), which raises a gap below 10 ms to 10 ms)
+x0, x1 = TARGET[0] - 20, TARGET[0] + 20
+NatronGuiTest.penEvent("Viewer1", "move", x0, TARGET[1], "none")
+NatronGuiTest.penEvent("Viewer1", "press", x0, TARGET[1])
+for i in range(1, 9):
+    time.sleep(0.015)
+    NatronGuiTest.penEvent("Viewer1", "move", x0 + (x1 - x0) * i / 8., TARGET[1], "none")
+NatronGuiTest.penEvent("Viewer1", "release", x1, TARGET[1])
 wait_idle()
 items = roto_items(context)
 check(len(items) == 1, "the clone stroke made %d items" % len(items))
