@@ -4620,8 +4620,13 @@ AppManager::reprobeGPUApi(GPUApi api,
 void
 AppManager::refreshOpenGLRenderingFlagOnAllInstances()
 {
-    for (std::size_t i = 0; i < _imp->_appInstances.size(); ++i) {
-        _imp->_appInstances[i]->getProject()->refreshOpenGLRenderingFlagOnNodes();
+    AppInstanceVec copy;
+    {
+        QMutexLocker k(&_imp->_appInstancesMutex);
+        copy = _imp->_appInstances;
+    }
+    for (const AppInstancePtr& app : copy) {
+        app->getProject()->refreshOpenGLRenderingFlagOnNodes();
     }
 }
 
