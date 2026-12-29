@@ -57,7 +57,10 @@ NATRON_NAMESPACE_ENTER
  *   threads are on the CPU (OpenGLParallelWork, #1927);
  * - one OpenGL render of an instance at a time per context, in a RenderSession (OpenGLRenderScope),
  *   which attaches the instance, uploads the inputs, sets the output texture and reads it back into
- *   the output image: the images between nodes are always in RAM (an OpenGL render isn't cached).
+ *   the output image: the images between nodes are always in RAM (an OpenGL render isn't cached);
+ * - each context keeps the textures of its finished renders for the next ones (HostSupport's
+ *   Hooks::bufferPoolBytes), within kTexturePoolBytesPerDevice shared by the contexts of a device
+ *   (texturePoolBytesPerContext()), trimmed with the other GPU APIs' pools (trimTexturePools()).
  * See Documentation/source/maintainers/rendering.rst, "GPU renders".
  */
 
@@ -106,6 +109,23 @@ public:
 
     /// the hooks given to HostSupport: Natron's log, and the floating-point exceptions masked around driver calls
     const OFX::Host::OpenGL::Hooks& hooks() const;
+    /// hooks(), with the texture pool of a context created now: texturePoolBytesPerContext() of the contexts per device
+    OFX::Host::OpenGL::Hooks contextHooks() const;
+
+    /// The bytes of idle textures that the contexts of a device keep for later renders, together (the bound of each
+    /// API's Device for the buffer APIs, HostSupport's default)
+    static constexpr unsigned long long kTexturePoolBytesPerDevice = 512ull << 20;
+    /// The bound of each context (Hooks::bufferPoolBytes), for maxContextsPerDevice contexts on a device: its share of
+    /// kTexturePoolBytesPerDevice. A context keeps the bound it was created with: after a change of "No. of OpenGL
+    /// Contexts", the contexts created before keep theirs.
+    static unsigned long long texturePoolBytesPerContext(int maxContextsPerDevice);
+    /**
+     * @brief Deletes the idle textures of the contexts of every device (HostSupport's ContextPool::trimTexturePools()):
+     * those of the context that the calling thread holds now, the others' when they are next made current (OpenGL
+     * deletes a texture in the context current on the calling thread, and another thread may be rendering on them).
+     * Returns true if it deleted some now.
+     **/
+    bool trimTexturePools();
 
     /**
      * @brief Lists the renderers and creates a context on the default one (once, at startup, before the
@@ -212,6 +232,9 @@ public:
     virtual void setEnabledDevices(const std::vector<int>& enabled) OVERRIDE;
     /// kOfxImageEffectPropOpenGLRenderSupported is set by OfxHost::setProperties() (it has a cache file per value)
     virtual void setHostProperties(OFX::Host::Property::Set& /*host*/) const OVERRIDE {}
+    /// the idle textures of the contexts (GPUContextPool::trimTexturePools()): now on the context of this thread, if
+    /// it holds one, the others' when they are next made current
+    virtual void trimBufferPools() OVERRIDE;
 
 private:
     GPUContextPool* const _pool;
@@ -371,16 +394,28 @@ public:
     /**
      * @brief Sets the output of the render action, then Natron's projection for third-party plug-ins: an
      * orthographic projection of the render window and the modelview identity. glFinish() first if
-     * finishFirst (Node::isGLFinishRequiredBeforeRender()).
+     * finishFirst (Node::isGLFinishRequiredBeforeRender()). Out of OpenGL memory (std::bad_alloc), it deletes the
+     * context's idle textures and tries once more, as HostSupport's buffer pools do; then it throws, and the render
+     * is outOfMemory() (Texture::TooLarge too, without the second try).
      **/
     void setOutput(OFX::Host::ImageEffect::Image& image, const OfxRectI& renderWindow, bool finishFirst);
 
-    /// RenderSession::loadTexture() (clipLoadTexture), which suspends the context while it fetches the image
+    /// RenderSession::loadTexture() (clipLoadTexture), which suspends the context while it fetches the image; its
+    /// std::bad_alloc (kOfxStatErrMemory, Texture::TooLarge included) makes the render outOfMemory()
     OFX::Host::ImageEffect::Texture* loadTexture(OFX::Host::ImageEffect::ClipInstance& clip, OfxTime time, const char* format,
                                                  const OfxRectD* region);
 
     /// the context couldn't be made current again after a fetch (Fetch): render again on the CPU
     bool contextLost() const { return _lost; }
+
+    /**
+     * @brief The render ran out of OpenGL memory (kOfxStatGPUOutOfMemory or kOfxStatErrMemory, a texture that
+     * couldn't be made): when the scope ends, after the session gave its textures back, the context's idle textures
+     * are deleted, with the context still current, before the render is retried on the CPU (as
+     * GPURenderSession::setOutOfMemory() for the buffer APIs). The other contexts keep theirs.
+     **/
+    void setOutOfMemory() { _outOfMemory = true; }
+    bool outOfMemory() const { return _outOfMemory; }
 
     /**
      * @brief A CPU image fetched during the render action (clipGetImage in an OpenGL render), which may render
@@ -410,6 +445,7 @@ private:
     OpenGLRenderScope* _previous;
     bool _fetching = false; ///< in loadTexture() or a Fetch
     bool _lost = false;
+    bool _outOfMemory = false;
     static thread_local OpenGLRenderScope* tCurrent;
 };
 

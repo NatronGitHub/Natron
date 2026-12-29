@@ -541,7 +541,8 @@ TEST_F(OfxSuiteStatusTest, ParamInstanceType)
 
 #ifdef OFX_SUPPORTS_OPENGLRENDER
 // flushResources: "kOfxStatOK - the host has actually released some resources", "kOfxStatReplyDefault -
-// nothing the host could do": Natron releases nothing, so the plug-in must not retry its allocation.
+// nothing the host could do": with no OpenGL context on this thread, Natron releases nothing now, so the plug-in must
+// not retry its allocation (with idle textures on its context: OpenGLRenderers.TexturePoolSharedByTheContextsAndTrimmed).
 TEST(OfxSuiteStatus, FlushResources)
 {
     const OfxImageEffectOpenGLRenderSuiteV1* suite = (const OfxImageEffectOpenGLRenderSuiteV1*)fetchSuite(kOfxOpenGLRenderSuite, 1);

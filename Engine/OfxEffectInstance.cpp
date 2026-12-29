@@ -2861,8 +2861,9 @@ OfxEffectInstance::render(const RenderActionArgs& args)
             try {
                 glScope->setOutput( *glOutput.image, ofxRoI, getNode()->isGLFinishRequiredBeforeRender() );
             } catch (const std::exception& e) {
-                // the output texture can't be created (out of OpenGL memory, or no texture format for the output
-                // image, e.g. two components): render again without OpenGL (#1945)
+                // the output texture can't be created (out of OpenGL memory, even without the context's idle
+                // textures, or no texture format for the output image, e.g. two components): render again without
+                // OpenGL (#1945)
                 qDebug() << getScriptName_mt_safe().c_str() << "OpenGL render:" << e.what() << "- rendering on the CPU";
 
                 return eStatusOutOfMemory;
@@ -2952,7 +2953,15 @@ OfxEffectInstance::render(const RenderActionArgs& args)
         // rendering." kOfxStatErrMemory is what a plug-in returns when clipLoadTexture runs out of OpenGL
         // memory: "The plug-in should abort the GL render and return kOfxStatErrMemory, after which the host
         // can decide to retry the operation with CPU based processing" (#1945). eStatusOutOfMemory makes
-        // renderRoI() render again on the CPU, if the plug-in can.
+        // renderRoI() render again on the CPU, if the plug-in can. Out of memory, the idle textures of the render's
+        // context are given back too, when its session has given back its own (OpenGLRenderScope::setOutOfMemory()),
+        // as the buffer APIs' idle memory (GPURenderSession::setOutOfMemory()).
+        if (stat != kOfxStatGPURenderFailed) {
+            if ( OpenGLRenderScope * scope = OpenGLRenderScope::current() ) {
+                scope->setOutOfMemory();
+            }
+        }
+
         return eStatusOutOfMemory;
     }
     if (stat == kOfxStatOK) {

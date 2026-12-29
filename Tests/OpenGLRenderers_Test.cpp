@@ -18,7 +18,8 @@
 
 // Functional tests of Natron's OpenGL renderers and contexts on openfx HostSupport (#1984): the choice of renderers
 // (software ones refused by default, #2083; the stored devices; a device that is gone), and the contexts of a frame
-// render (the lease of the frame; a render on another thread never waits for a context); the Windows advice of the
+// render (the lease of the frame; a render on another thread never waits for a context); the textures that the contexts
+// keep for later renders (their bound, and the trims of flushResources and of the GPU APIs); the Windows advice of the
 // viewer's OpenGL requirements message, which matches what the package contains (#2876).
 
 // ***** BEGIN PYTHON BLOCK *****
@@ -37,6 +38,10 @@
 #include <vector>
 
 #include <gtest/gtest.h>
+
+#include <ofxGPURender.h>
+#include <ofxhImageEffect.h>
+#include <ofxhOpenGLTexture.h>
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -399,6 +404,69 @@ TEST(OpenGLRenderers, ActionNeverWaitsOnTheMainThreadAndHonoursAbort)
         std::abort(); // the thread can't be stopped
     }
     EXPECT_EQ( nullptr, f.get() );
+}
+
+// The contexts of a device share 512 MiB of idle textures (HostSupport's Hooks::bufferPoolBytes per context), and give
+// them back to flushResources ("request the host to flush its GPU resources if it holds any", ofxGPURender.h) at once
+// when the plug-in's context holds some: kOfxStatOK, so that the plug-in retries its allocation, else
+// kOfxStatReplyDefault. The trims of the GPU APIs (GPUApiBackend::trimBufferPools(): Clear All Caches, the
+// Preferences, memory pressure) run on a thread that holds no context: a context deletes its idle textures when it is
+// next made current.
+TEST(OpenGLRenderers, TexturePoolSharedByTheContextsAndTrimmed)
+{
+    if ( !NatronTest::requireOpenGLRendering() ) {
+        return;
+    }
+    namespace GL = OFX::Host::OpenGL;
+    const unsigned long long MiB = 1ull << 20;
+    EXPECT_EQ( 512 * MiB, GPUContextPool::texturePoolBytesPerContext(1) );
+    EXPECT_EQ( 256 * MiB, GPUContextPool::texturePoolBytesPerContext(2) );
+    EXPECT_EQ( 64 * MiB, GPUContextPool::texturePoolBytesPerContext(8) );
+    EXPECT_EQ( 512 * MiB, GPUContextPool::texturePoolBytesPerContext(0) );
+    GPUContextPool* pool = appPTR->getGPUContextPool();
+    {
+        ScopedDevices devices(4);
+        EXPECT_EQ( 128 * MiB, pool->contextHooks().bufferPoolBytes ) << "the contexts created now";
+    }
+    EXPECT_EQ( GPUContextPool::texturePoolBytesPerContext( appPTR->getCurrentSettings()->getMaxOpenGLContexts() ),
+               pool->contextHooks().bufferPoolBytes );
+
+    const OfxImageEffectOpenGLRenderSuiteV1* suite = (const OfxImageEffectOpenGLRenderSuiteV1*)
+        OFX::Host::ImageEffect::gImageEffectHost->getHandle()->fetchSuite(OFX::Host::ImageEffect::gImageEffectHost->getHandle()->host,
+                                                                         kOfxOpenGLRenderSuite, 1);
+    ASSERT_TRUE(suite);
+    const char key = 0;
+    int device = -1;
+    GL::Context* context = pool->acquire(&key, &device, false);
+    ASSERT_NE( nullptr, context );
+    const OfxRectI bounds = {0, 0, 64, 64};
+    // a texture that a render gives back stays idle on its context
+    const auto giveBackATexture = [&]() {
+        GL::Texture texture(*context, bounds, GL::PixelDepth::Float, GL::Components::RGBA);
+    };
+    {
+        GL::CurrentContext current(*context);
+        ASSERT_TRUE( current.ok() );
+        giveBackATexture();
+        EXPECT_GE(context->texturePoolStats().idle, 1);
+    }
+    // a trim of the GPU APIs, on a thread without a context
+    appPTR->getGPUBackend(GPUApi::OpenGL)->trimBufferPools();
+    EXPECT_GE(context->texturePoolStats().idle, 1) << "the context isn't current: not deleted yet";
+    {
+        GL::CurrentContext current(*context);
+        ASSERT_TRUE( current.ok() );
+        EXPECT_EQ(0, context->texturePoolStats().idle) << "deleted when the context is made current";
+        EXPECT_EQ(0, context->texturePoolStats().idleBytes);
+
+        // flushResources, from a plug-in whose context is current
+        giveBackATexture();
+        EXPECT_GE(context->texturePoolStats().idle, 1);
+        EXPECT_EQ( kOfxStatOK, suite->flushResources() );
+        EXPECT_EQ(0, context->texturePoolStats().idle);
+        EXPECT_EQ( kOfxStatReplyDefault, suite->flushResources() ) << "nothing left to release";
+    }
+    pool->release(&key, device);
 }
 
 // The choice of Natron 2.5 (chooseOpenGLRenderer, the label of one renderer), read from settings without

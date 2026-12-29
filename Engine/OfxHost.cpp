@@ -2519,10 +2519,15 @@ OfxHost::notifyRedrawPending(OfxImageEffectHandle instance,
 OfxStatus
 OfxHost::flushOpenGLResources() const
 {
-    // Natron releases no OpenGL resource here. "kOfxStatOK - the host has actually released some
-    // resources" would tell the plug-in to retry its allocation: "kOfxStatReplyDefault - nothing the host
-    // could do" (ofxGPURender.h).
-    return kOfxStatReplyDefault;
+    // "When a plug-in fails to allocate GPU resources, it can call this function to request the host to flush its GPU
+    // resources if it holds any" (ofxGPURender.h): the idle textures that the contexts keep for later renders. Those
+    // of the plug-in's context, current on this thread, are deleted now, the other contexts' when they are next
+    // current. "kOfxStatOK - the host has actually released some resources" tells the plug-in to retry its
+    // allocation, so only if some were deleted now, else "kOfxStatReplyDefault - nothing the host could do". The
+    // contexts themselves stay (HostSupport's OpenGL::flushResources() would also destroy the idle ones).
+    GPUContextPool* pool = appPTR ? appPTR->getGPUContextPool() : nullptr;
+
+    return ( pool && pool->trimTexturePools() ) ? kOfxStatOK : kOfxStatReplyDefault;
 }
 
 #endif

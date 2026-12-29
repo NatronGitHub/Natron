@@ -295,12 +295,19 @@ Keeping a large script fast
   shown only when Natron found a device for it), and **GPU Rendering** in the
   **Settings** tab of the project settings, which can enable it, disable it,
   or disable it only when rendering with NatronRenderer. It only helps with
-  the plug-ins that support it. With Metal, CUDA and OpenCL, Natron keeps up
-  to 512 MiB of memory on each GPU that rendered, between renders, so that
-  the next renders don't allocate it again. On Macs with Apple silicon and
-  with integrated GPUs, that memory is system RAM, outside the RAM cache
-  limit. **Clear All Caches**, and unchecking a device in the Preferences,
-  give back the memory of the finished renders. Turning the API off in the
+  the plug-ins that support it. Natron keeps up to 512 MiB of memory on each
+  GPU that rendered, between renders, so that the next renders don't
+  allocate it again (with OpenGL, after **No. of OpenGL Contexts** is raised
+  in the Preferences, less than three times that, until Natron restarts).
+  With Metal, CUDA and OpenCL, it may also keep as much system memory for
+  the copies of the images to and from the GPU. On Macs
+  with Apple silicon and with integrated GPUs, the GPU memory is system RAM
+  too, outside the RAM cache limit. With Metal, CUDA and OpenCL,
+  **Clear All Caches**, and unchecking a device in the Preferences, give
+  back the memory of the finished renders. Turning the API off in the
   Preferences gives it back too, and the memory of the renders still running
   when they end. Natron also gives it back when the system is short of
-  memory, and after a GPU render that ran out of GPU memory.
+  memory, and after a GPU render that ran out of GPU memory. With OpenGL,
+  a render that ran out of GPU memory gives back the memory of the OpenGL
+  context it used; in the other cases, each context gives back its memory
+  when it next renders, or when Natron quits.

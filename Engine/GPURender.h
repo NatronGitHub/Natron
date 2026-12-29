@@ -245,9 +245,10 @@ public:
     /**
      * @brief Releases the device memory that the API's Devices keep idle between renders (HostSupport's buffer pools,
      * Hooks::bufferPoolBytes: 512 MiB per Device by default, which would stay held until the Device goes; system RAM
-     * on Apple silicon, integrated GPUs and CPU OpenCL devices): Clear all caches (before clearCaches()), and a change
-     * of the API's Preferences (Settings::onKnobValueChanged()). Renders may run: the buffers of their sessions go
-     * back to the pool when they end, after the trim. Default: nothing (OpenGL).
+     * on Apple silicon, integrated GPUs and CPU OpenCL devices), and the host memory of their staging buffers (as much
+     * again at most): Clear all caches (before clearCaches()), and a change of the API's Preferences
+     * (Settings::onKnobValueChanged()). Renders may run: the buffers of their sessions go back to the pool when they
+     * end, after the trim. Default: nothing. OpenGL: the idle textures of its contexts (OpenGLBackend).
      **/
     virtual void trimBufferPools() {}
 
