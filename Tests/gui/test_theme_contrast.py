@@ -9,6 +9,7 @@
 #   with its %1 ... %11 colour markers, still applies.
 # - The fields of an animated parameter, on a keyframe or between keyframes, show their text on the interpolated and
 #   keyframe colours, and those of an expression on the expression colour.
+# - A choice parameter whose menu is open shows its text on the background of a multiple selection.
 import os
 import tempfile
 
@@ -198,6 +199,22 @@ for name, value in THEMES:
     set_theme(value)
     expect_readable([s for s in nc.samples([main]) if "NodeSettingsPanel(%s)" % grp.getScriptName() in s.where],
                     "%s, the parameters" % name)
+
+
+# a choice parameter with its menu open
+for name, value in THEMES:
+    set_theme(value)
+    combo = [w for w in param_widgets("tChoiceKey") if w.metaObject().className() == "Natron::ComboBox"][0]
+    seen = []
+
+    def answer(title, text, class_name):
+        seen.extend(nc.widget_samples(combo))
+        return "first"
+    NatronGuiTest.setDialogAnswers([answer])
+    mouse_click(combo, 5, 5)
+    wait_idle()
+    NatronGuiTest.setDialogAnswers([])
+    expect_readable(seen, "%s, a choice with its menu open" % name)
 
 set_theme(DARK)
 check(not errors, "%d elements are not readable:\n%s" % (len(errors), "\n".join(errors)))
