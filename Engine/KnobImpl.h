@@ -1615,13 +1615,24 @@ Knob<T>::makeKeyFrame(Curve* curve,
     } else {
         keyFrameValue = (double)v;
     }
-    // the parameter's interpolation (a plug-in's kOfxParamInterpType), else Natron's default
-    const KeyframeTypeEnum interp = getKeyFrameInterpolationForNewKey();
-    if ( !MathUtils::isFinite(keyFrameValue) ) { // reject NaN and infinity (works with -ffast-math)
-        *key = KeyFrame( (double)time, getMaximum(0), 0., 0., interp );
+    // a new value at the time of a keyframe keeps that keyframe's interpolation and tangents (which the user may have
+    // set in the Curve Editor); a new keyframe gets the parameter's interpolation (a plug-in's kOfxParamInterpType),
+    // else Natron's default
+    KeyFrame existing;
+    KeyframeTypeEnum interp;
+    double leftDerivative = 0.;
+    double rightDerivative = 0.;
+    if ( curve->getKeyFrameWithTime(time, &existing) ) {
+        interp = existing.getInterpolation();
+        leftDerivative = existing.getLeftDerivative();
+        rightDerivative = existing.getRightDerivative();
     } else {
-        *key = KeyFrame( (double)time, keyFrameValue, 0., 0., interp );
+        interp = getKeyFrameInterpolationForNewKey();
     }
+    if ( !MathUtils::isFinite(keyFrameValue) ) { // reject NaN and infinity (works with -ffast-math)
+        keyFrameValue = getMaximum(0);
+    }
+    *key = KeyFrame( (double)time, keyFrameValue, leftDerivative, rightDerivative, interp );
 }
 
 template <>
@@ -1747,11 +1758,15 @@ Knob<T>::setValueAtTime(double time,
 
     CurvePtr curve = getCurve(view, dimension, true);
     assert(curve);
-    makeKeyFrame(curve.get(), time, view, v, newKey);
+    const bool queued = holder && ( !holder->isSetValueCurrentlyPossible() || holdForDiskRender() );
+    // during a render, the key from the curve that the main thread shows and edits (as setValue()): a keyframe at that
+    // time keeps the interpolation that the Curve Editor gave it there
+    CurvePtr keyCurve = queued ? guiCurveForQueuedKeys(view, dimension) : CurvePtr();
+    makeKeyFrame(keyCurve ? keyCurve.get() : curve.get(), time, view, v, newKey);
     keyframeSet_virtual(dimension, time);
 
 
-    if ( holder && ( !holder->isSetValueCurrentlyPossible() || holdForDiskRender() ) ) {
+    if (queued) {
         ///If we cannot set value, queue it
         if ( holder && getEvaluateOnChange() ) {
             //We explicitly abort rendering now and do not wait for it to be done in EffectInstance::evaluate()
