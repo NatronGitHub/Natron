@@ -28,6 +28,7 @@ set(Tests_SOURCES
     CLArgs_Test.cpp
     CacheHolderID_Test.cpp
     CpuCheck_Test.cpp
+    CrashReport_Test.cpp
     CreateNodeArgs_Test.cpp
     CUDARender_Test.cpp
     Curve_Test.cpp
