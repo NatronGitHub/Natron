@@ -1393,12 +1393,36 @@ TEST(ProjectOcioConfig, ConfigInNonAsciiFolderKeepsItsCharacters)
     ASSERT_TRUE( NatronTest::writeFile( file, QByteArray("ocio_profile_version: 2\n") ) );
     const QString marked = QString::fromUtf8("=") + file;
     const char* const names[] = { "NATRON_OCIO_AT_STARTUP", "NATRON_OCIO_SET_BY_NATRON" };
-    bool had[2];
-    QString saved[2];
-    for (int i = 0; i < 2; ++i) {
-        had[i] = qEnvironmentVariableIsSet(names[i]);
-        saved[i] = qEnvironmentVariable(names[i]);
-    }
+    // each variable as it was, restored on every path out of the test, a failed ASSERT included (OCIO: scope)
+    class RestoreVariable
+    {
+    public:
+        explicit RestoreVariable(const char* name)
+            : _name(name)
+            , _had( qEnvironmentVariableIsSet(name) )
+            , _value( qEnvironmentVariable(name) )
+        {
+        }
+
+        ~RestoreVariable()
+        {
+            if (_had) {
+                ProcInfo::putenv_wrapper( _name, _value.toStdString() );
+            } else {
+                qunsetenv(_name);
+            }
+        }
+
+        RestoreVariable(const RestoreVariable&) = delete;
+        RestoreVariable& operator=(const RestoreVariable&) = delete;
+
+    private:
+        const char* const _name;
+        const bool _had;
+        const QString _value;
+    };
+    const RestoreVariable atStartup(names[0]);
+    const RestoreVariable setByNatron(names[1]);
 
     appPTR->getCurrentSettings()->setCurrentOcioConfig(file);
     EXPECT_EQ( file.toStdString(), currentOcioConfig().toStdString() );
@@ -1415,13 +1439,5 @@ TEST(ProjectOcioConfig, ConfigInNonAsciiFolderKeepsItsCharacters)
         const SettingsPtr settings = std::make_shared<Settings>();
         EXPECT_EQ( file.toStdString(), settings->getOcioEnvAtStartup().toStdString() );
         EXPECT_TRUE( settings->isOcioEnvAtStartupInherited() );
-    }
-
-    for (int i = 0; i < 2; ++i) {
-        if (had[i]) {
-            ProcInfo::putenv_wrapper( names[i], saved[i].toStdString() );
-        } else {
-            qunsetenv(names[i]);
-        }
     }
 }

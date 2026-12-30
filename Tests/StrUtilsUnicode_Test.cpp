@@ -18,9 +18,10 @@
 
 // StrUtils::utf8_to_utf16() and utf16_to_utf8(): UTF-8 to and from wchar_t (UTF-16 on Windows, UTF-32 elsewhere),
 // whatever the C locale is. natron-python converts its Python home and arguments with them before anything sets a
-// locale: in the "C" locale, the old conversions (mbtowc(), wctomb()) stopped at the first non-ASCII byte (glibc) or
-// gave one character per byte (macOS), so the Python home of a Natron in a folder named with an accent was wrong.
-// Functional test.
+// locale: in the "C" locale, the old conversions (mbtowc(), wctomb()) looped without end on a non-ASCII byte with
+// glibc (mbtowc()'s -1 read as a size_t), growing the string until the process ran out of memory, so natron-python of
+// a Natron in a folder named with an accent hung, and gave one character per byte on macOS (a wrong Python home). A run
+// of this test that ends with exit 137 (killed by the out-of-memory killer) on Linux is that bug. Functional test.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:

@@ -211,8 +211,9 @@ linesOf(const QString& path)
 }
 
 #ifdef _WIN32
-// The lines of a file that "cmd /u" wrote: UTF-16LE, without a byte order mark, CRLF line ends (read without
-// QIODevice::Text, which would change the 0x0d 0x00 of a CR)
+// The lines of a file that "cmd /u" wrote: UTF-16LE, without a byte order mark (read without QIODevice::Text, which
+// would change the 0x0d 0x00 of a CR). Its line ends may be UTF-16 (0x0d 0x00 0x0a 0x00) or the two bytes 0x0d 0x0a,
+// which a decoding by pairs reads as U+0A0D: both are line ends here.
 QStringList
 linesOfUtf16(const QString& path)
 {
@@ -224,8 +225,11 @@ linesOfUtf16(const QString& path)
     const QByteArray bytes = f.readAll();
     QString text;
     for (int i = 0; i + 1 < bytes.size(); i += 2) {
-        text += QChar( (ushort)( (uchar)bytes[i] | ( (uchar)bytes[i + 1] << 8 ) ) );
+        const ushort low = static_cast<uchar>(bytes[i]);
+        const ushort high = static_cast<uchar>(bytes[i + 1]);
+        text += QChar( static_cast<ushort>( low | (high << 8) ) );
     }
+    text.replace( QChar(0x0a0d), QLatin1Char('\n') );
     text.remove( QLatin1Char('\r') );
 
     return text.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
