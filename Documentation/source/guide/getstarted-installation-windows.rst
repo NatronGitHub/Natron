@@ -175,12 +175,29 @@ Keep the OpenFX plug-ins that you add yourself outside the Natron folder: put
 them in ``C:\Program Files\Common Files\OFX\Plugins``, or add their folder in
 Edit → Preferences → Plug-ins → *OpenFX plug-ins search path*.
 
+.. _windows-software-opengl:
+
 Software OpenGL
 ---------------
 
-If your graphics driver doesn't provide the OpenGL features that Natron needs,
-use the software OpenGL renderer that comes with Natron. It is much slower
-than a graphics card.
+Natron comes with a software OpenGL renderer, in ``bin\mesa\``, for computers
+whose graphics driver doesn't provide the OpenGL features that Natron needs. It
+runs on the CPU (Mesa's llvmpipe) and is much slower than a graphics card.
+
+As it starts, Natron checks the system's OpenGL, in a separate process, and
+uses the software renderer when the system's can't run the viewer: when it has
+no graphics driver (in a virtual machine, on a remote desktop, or with
+Windows' basic display driver), an OpenGL older than 2.0 or without the
+extensions that the viewer needs, or a driver that crashes. Otherwise it uses
+the graphics card. The check takes a moment at each start. If it doesn't end
+within 10 seconds, or if another program injects its own OpenGL into it (an
+overlay or a capture tool), Natron keeps the system's OpenGL: set
+``NATRON_OPENGL=software`` (below) if that one doesn't work. The *About*
+window (in its libraries tab) and the console window, if you enabled it, say
+which OpenGL Natron chose and why.
+
+The software renderer is always used when its DLLs are in ``bin\``, whatever
+``NATRON_OPENGL`` says:
 
 - If you installed Natron: run ``Setup.exe`` again and select the *OpenGL
   Software Renderer (FOR LEGACY HARDWARE ONLY)* component. To use the graphics
@@ -189,4 +206,14 @@ than a graphics card.
   and ``libgallium_wgl.dll``, to ``bin\`` in the Natron folder. To use the
   graphics card again, delete them from ``bin\``.
 
-This renderer runs on the CPU (Mesa's llvmpipe).
+Otherwise, to choose yourself, set the environment variable ``NATRON_OPENGL``
+before starting Natron:
+
+- ``NATRON_OPENGL=software``: the software renderer;
+- ``NATRON_OPENGL=system``: the system's OpenGL, without the check.
+
+``Natron.exe -b`` (background renders) doesn't run the check: it uses the
+DLLs in ``bin\``, else what ``NATRON_OPENGL`` says, else the system's OpenGL.
+``NatronRenderer.exe`` uses the software renderer for its OpenGL renders only
+when its DLLs are in ``bin\``. Both render on the CPU when the OpenGL that
+they use is not good enough.
