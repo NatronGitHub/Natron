@@ -189,6 +189,7 @@ set(Tests_SOURCES
     QHttpServer_Test.cpp
     ProjectFileFormat_Test.cpp
     ProjectFormatLoad_Test.cpp
+    ProjectLoadManyParams_Test.cpp
     ProjectObsoleteParams_Test.cpp
     ProjectOcioConfig_Test.cpp
     ProjectPythonRoundTrip_Test.cpp

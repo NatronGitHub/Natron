@@ -721,6 +721,8 @@ Node::storeKnobsLinks(const NodeSerialization & serialization,
     const ProjectBeingLoadedInfo projectInfos = getApp()->getProjectBeingLoadedInfo();
     // a Roto node: the expressions restored on its parameters are not given to the selected shapes, which restore theirs
     const RotoContext::RestoringExpressions restoringRotoExpressions(_imp->rotoContext);
+    // indexed once for all the knobs (SavedKnobs)
+    const SavedKnobs saved(*this, knobsValues);
     ///try to find a serialized value for this knob
     for (NodeSerialization::KnobValues::const_iterator it = knobsValues.begin(); it != knobsValues.end(); ++it) {
         KnobIPtr knob = getKnobByName( (*it)->getName() );
@@ -733,7 +735,7 @@ Node::storeKnobsLinks(const NodeSerialization & serialization,
         }
         if (!knob) {
             // a parameter renamed by letter case only, which loadKnob() loaded (#2935)
-            knob = getKnobOfSavedCaseVariant(*it, knobsValues);
+            knob = getKnobOfSavedCaseVariant(*it, saved);
         }
         if (!knob) {
             std::string savedChoiceName;

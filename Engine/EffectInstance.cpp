@@ -32,6 +32,7 @@
 #include <vector>
 #include <sstream> // stringstream
 #include <algorithm> // min, max
+#include <atomic>
 #include <fstream>
 #include <bitset>
 #include <cassert>
@@ -5330,6 +5331,9 @@ EffectInstance::isOverlaySlaveParam(const KnobI* knob) const
 }
 
 namespace {
+// the knobs that redrawParamInteractsSlavedTo() looked at (EffectInstance::paramInteractsChecked())
+std::atomic<unsigned long long> gParamInteractsChecked(0);
+
 // Redraw the OpenFX parameter interacts of knobs whose kOfxInteractPropSlaveToParam lists a parameter for which
 // changed(name) is true: "The interact will need to be redrawn if any of those parameters' values change" (OFX 1.5.1,
 // ofxInteract.h). The property is read each time, so that a plug-in that changes it is followed.
@@ -5338,6 +5342,7 @@ void
 redrawParamInteractsSlavedTo(const KnobsVec& knobs,
                              Changed changed)
 {
+    gParamInteractsChecked.fetch_add(knobs.size(), std::memory_order_relaxed);
     for (const KnobIPtr& other : knobs) {
         const OfxParamOverlayInteractPtr interact = other ? other->getCustomInteract() : OfxParamOverlayInteractPtr();
         if (!interact) {
@@ -5351,6 +5356,12 @@ redrawParamInteractsSlavedTo(const KnobsVec& knobs,
     }
 }
 } // anonymous namespace
+
+unsigned long long
+EffectInstance::paramInteractsChecked()
+{
+    return gParamInteractsChecked.load(std::memory_order_relaxed);
+}
 
 bool
 EffectInstance::onKnobValueChanged_public(KnobI* k,
@@ -5478,7 +5489,7 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
     // the parameter interacts slaved to k (on a time change: refreshExtraStateAfterTimeChanged())
     if ( kh && ( QThread::currentThread() == qApp->thread() ) ) {
         const std::string& name = k->getOriginalName();
-        redrawParamInteractsSlavedTo( getKnobs(), [&name](const std::string & slave) {
+        redrawParamInteractsSlavedTo( getKnobsWithCustomInteract(), [&name](const std::string & slave) {
             return slave == name;
         } );
     }

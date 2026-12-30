@@ -43,6 +43,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 
 #include <QDataStream>
 #include <QEvent>
@@ -4832,6 +4833,7 @@ KnobHelper::setName(const std::string & name,
     } while (foundItem);
 
     _imp->name = finalName;
+    getHolder()->onKnobRenamed(this, oldName);
 #ifndef NATRON_RUN_WITHOUT_PYTHON
     EffectInstance* effect = dynamic_cast<EffectInstance*>(_imp->holder);
     const NodePtr node = effect ? effect->getNode() : NodePtr();
@@ -4845,6 +4847,7 @@ KnobHelper::setName(const std::string & name,
             if (throwExceptions) {
                 _imp->name = oldName;
                 _imp->originalName = oldOriginalName;
+                getHolder()->onKnobRenamed(this, finalName);
                 throw std::runtime_error( tr("A Python attribute with the name %1 already exists in %2.").arg( QString::fromUtf8( finalName.c_str() ) ).arg( QString::fromUtf8( node->getFullyQualifiedName().c_str() ) ).toStdString() );
             }
             // The names that projects and scripts give their parameters are kept, as in Natron 2.5: the parameter then
@@ -5155,6 +5158,13 @@ KnobHelper::setCustomInteract(const OfxParamOverlayInteractPtr & interactDesc)
 {
     assert( QThread::currentThread() == qApp->thread() );
     _imp->customInteract = interactDesc;
+    // Only when an interact is set: removing one (OfxEffectInstance::destroyInteracts(), from the destructor of an
+    // effect that may outlive the holder of the knob) leaves the knob in the holder's list, harmlessly
+    // (KnobHolder::onKnobCustomInteractChanged()).
+    KnobHolder* holder = getHolder();
+    if (interactDesc && holder) {
+        holder->onKnobCustomInteractChanged();
+    }
 }
 
 OfxParamOverlayInteractPtr KnobHelper::getCustomInteract() const
@@ -7172,11 +7182,113 @@ KnobHelper::getAllExpressionDependenciesRecursiveInternal(std::set<NodePtr>& nod
 
 /***************************KNOB HOLDER******************************************/
 
+namespace {
+// the knobs that KnobHolder::getKnobs_mt_safe() copied since the start of the process (KnobHolder::knobsCopied())
+std::atomic<unsigned long long> gKnobsCopied(0);
+} // anonymous namespace
+
 struct KnobHolder::KnobHolderPrivate
 {
     AppInstanceWPtr app;
-    QMutex knobsMutex;
+    mutable QMutex knobsMutex; // (a render clone copies knobs under its original's)
     std::vector<KnobIPtr> knobs;
+    // The knobs of knobs by their names (KnobI::getName(), kept by onKnobRenamed()), under knobsMutex: getKnobByName()
+    // looks a name up without a pass over knobs, which made the creation and the load of a node with thousands of
+    // parameters take seconds. The first of several knobs of the same name in knobs is found by a pass over knobs.
+    // Invariant: each knob of knobs is in it once. A knob is told of its renames by its own holder (getHolder()) only,
+    // so in another holder that lists it (the decoder or encoder of a Read or Write node, whose knobs the node holds),
+    // it stays under the name that it had when it was added: knobNamed() skips such an entry, and
+    // removeFromNameIndex() finds it by its pointer. The same holds for a render clone (createRenderClone()), which
+    // lists the knobs of its original. Plug-in parameters are named before they are added to another holder.
+    std::unordered_multimap<std::string, KnobI*> knobsByName;
+    // The parametric knobs of knobs and those with a custom interact, in their order (getParametricKnobs() and
+    // getKnobsWithCustomInteract(), which each edit of a parameter reads), under knobsMutex: found again by a pass over
+    // knobs only after knobs or a custom interact changed (invalidateKnobsOfKind()), instead of once per edit, which
+    // made editing every parameter of a node with thousands of parameters take seconds.
+    std::vector<KnobParametricPtr> parametricKnobs;
+    bool parametricKnobsValid = false;
+    KnobsVec knobsWithCustomInteract; // main thread only, as KnobI::getCustomInteract()
+    bool knobsWithCustomInteractValid = false;
+
+    void invalidateKnobsOfKind()
+    {
+        parametricKnobsValid = false;
+        knobsWithCustomInteractValid = false;
+    }
+
+    void addToNameIndex(KnobI* knob)
+    {
+        knobsByName.emplace(knob->getName(), knob);
+    }
+
+    void removeFromNameIndex(const KnobI* knob,
+                             const std::string& name)
+    {
+        const auto range = knobsByName.equal_range(name);
+        for (auto it = range.first; it != range.second; ++it) {
+            if (it->second == knob) {
+                knobsByName.erase(it);
+
+                return;
+            }
+        }
+        // a knob renamed without this holder knowing (see knobsByName)
+        for (auto it = knobsByName.begin(); it != knobsByName.end(); ++it) {
+            if (it->second == knob) {
+                knobsByName.erase(it);
+
+                return;
+            }
+        }
+        assert(false); // a knob of knobs is in knobsByName
+    }
+
+    void rebuildNameIndex()
+    {
+        knobsByName.clear();
+        for (const KnobIPtr& knob : knobs) {
+            addToNameIndex( knob.get() );
+        }
+    }
+
+    // whether knob is one of knobs (its name is the one under which it was indexed)
+    bool hasKnob(const KnobIPtr& knob) const
+    {
+        const auto range = knobsByName.equal_range( knob->getName() );
+        for (auto it = range.first; it != range.second; ++it) {
+            if ( it->second == knob.get() ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // the first knob of knobs named name, other than caller (if not null)
+    KnobIPtr knobNamed(const std::string& name,
+                       const KnobI* caller) const
+    {
+        const auto range = knobsByName.equal_range(name);
+        KnobI* found = nullptr;
+        int count = 0;
+        for (auto it = range.first; it != range.second; ++it) {
+            // (not a knob renamed without this holder knowing, see knobsByName)
+            if ( (it->second != caller) && (it->second->getName() == name) ) {
+                found = it->second;
+                ++count;
+            }
+        }
+        if (count <= 1) {
+            return found ? found->shared_from_this() : KnobIPtr();
+        }
+        for (const KnobIPtr& knob : knobs) {
+            if ( (knob.get() != caller) && (knob->getName() == name) ) {
+                return knob;
+            }
+        }
+
+        return KnobIPtr(); // (not reached)
+    }
     // the knobs that retireKnob() keeps alive, main thread only
     std::vector<KnobIPtr> retiredKnobs;
 
@@ -7249,7 +7361,7 @@ struct KnobHolder::KnobHolderPrivate
     KnobHolderPrivate(const KnobHolderPrivate& other)
     : app(other.app)
     , knobsMutex()
-    , knobs(other.knobs)
+    , knobs()
     , knobsInitialized(other.knobsInitialized)
     , isInitializingKnobs(other.isInitializingKnobs)
     , isSlave(other.isSlave)
@@ -7273,7 +7385,10 @@ struct KnobHolder::KnobHolderPrivate
     , hasAnimation(other.hasAnimation)
     , settingsPanel() // a render clone, maybe created in a render thread, has no panel
     {
-
+        // a render thread may copy other while the main thread adds a knob to it (a user parameter)
+        QMutexLocker k(&other.knobsMutex);
+        knobs = other.knobs;
+        rebuildNameIndex();
     }
 
     // null once the panel is being deleted (from its QWidget destructor on)
@@ -7361,12 +7476,12 @@ KnobHolder::addKnob(const KnobIPtr& k)
 {
     assert( QThread::currentThread() == qApp->thread() );
     QMutexLocker kk(&_imp->knobsMutex);
-    for (KnobsVec::iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
-        if (*it == k) {
-            return;
-        }
+    if ( _imp->hasKnob(k) ) {
+        return;
     }
     _imp->knobs.push_back(k);
+    _imp->addToNameIndex( k.get() );
+    _imp->invalidateKnobsOfKind();
 }
 
 void
@@ -7377,10 +7492,8 @@ KnobHolder::insertKnob(int index,
         return;
     }
     QMutexLocker kk(&_imp->knobsMutex);
-    for (KnobsVec::iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
-        if (*it == k) {
-            return;
-        }
+    if ( _imp->hasKnob(k) ) {
+        return;
     }
     if ( index >= (int)_imp->knobs.size() ) {
         _imp->knobs.push_back(k);
@@ -7389,6 +7502,8 @@ KnobHolder::insertKnob(int index,
         std::advance(it, index);
         _imp->knobs.insert(it, k);
     }
+    _imp->addToNameIndex( k.get() );
+    _imp->invalidateKnobsOfKind();
 }
 
 void
@@ -7399,6 +7514,26 @@ KnobHolder::removeKnobFromList(const KnobI* knob)
     for (KnobsVec::iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
         if (it->get() == knob) {
             _imp->knobs.erase(it);
+            _imp->removeFromNameIndex( knob, knob->getName() );
+            _imp->invalidateKnobsOfKind();
+
+            return;
+        }
+    }
+}
+
+void
+KnobHolder::onKnobRenamed(const KnobI* knob,
+                          const std::string& oldName)
+{
+    QMutexLocker kk(&_imp->knobsMutex);
+    const auto range = _imp->knobsByName.equal_range(oldName);
+
+    for (auto it = range.first; it != range.second; ++it) {
+        if (it->second == knob) {
+            KnobI* const renamed = it->second;
+            _imp->knobsByName.erase(it);
+            _imp->addToNameIndex(renamed);
 
             return;
         }
@@ -7480,6 +7615,8 @@ KnobHolder::deleteKnob(KnobI* knob,
         for (KnobsVec::iterator it2 = _imp->knobs.begin(); it2 != _imp->knobs.end(); ++it2) {
             if (it2->get() == knob) {
                 _imp->knobs.erase(it2);
+                _imp->removeFromNameIndex( knob, knob->getName() );
+                _imp->invalidateKnobsOfKind();
                 break;
             }
         }
@@ -7534,6 +7671,7 @@ KnobHolder::moveKnobOneStepUp(KnobI* knob)
                         KnobIPtr tmp = _imp->knobs[prevInPage];
                         _imp->knobs[prevInPage] = _imp->knobs[i];
                         _imp->knobs[i] = tmp;
+                        _imp->invalidateKnobsOfKind();
                     }
                     break;
                 } else {
@@ -7550,6 +7688,7 @@ KnobHolder::moveKnobOneStepUp(KnobI* knob)
                         KnobIPtr tmp = _imp->knobs[prevInPage];
                         _imp->knobs[prevInPage] = _imp->knobs[i];
                         _imp->knobs[i] = tmp;
+                        _imp->invalidateKnobsOfKind();
                         foundPrevPage = true;
                     }
                     break;
@@ -7616,6 +7755,7 @@ KnobHolder::moveKnobOneStepDown(KnobI* knob)
                     KnobIPtr tmp = _imp->knobs[foundIndex];
                     _imp->knobs[foundIndex] = _imp->knobs[i];
                     _imp->knobs[i] = tmp;
+                    _imp->invalidateKnobsOfKind();
                     break;
                 }
             }
@@ -7626,6 +7766,7 @@ KnobHolder::moveKnobOneStepDown(KnobI* knob)
                     KnobIPtr tmp = _imp->knobs[foundIndex];
                     _imp->knobs[foundIndex] = _imp->knobs[i];
                     _imp->knobs[i] = tmp;
+                    _imp->invalidateKnobsOfKind();
                     foundNextPage = true;
                     break;
                 }
@@ -8203,6 +8344,10 @@ KnobHolder::appendValueChange(const KnobIPtr& knob,
     }
     {
         QMutexLocker l(&_imp->evaluationBlockedMutex);
+        // On the main thread, knobChanged holds at most this knob's change: endChanges() clears it at every level, and
+        // each change has its own bracket (KnobHelper::reportValueChangeNow()). A bracket on another thread
+        // (endChangesOnAnotherThread()) keeps the changes of all its knobs until it closes, so setting N knobs there
+        // costs N²/2 steps of this pass.
         KnobChange* foundChange = 0;
         for (KnobChanges::iterator it = _imp->knobChanged.begin(); it != _imp->knobChanged.end(); ++it) {
             if (it->knob == knob) {
@@ -8513,13 +8658,7 @@ KnobHolder::getKnobByName(const std::string & name) const
 {
     QMutexLocker k(&_imp->knobsMutex);
 
-    for (U32 i = 0; i < _imp->knobs.size(); ++i) {
-        if (_imp->knobs[i]->getName() == name) {
-            return _imp->knobs[i];
-        }
-    }
-
-    return KnobIPtr();
+    return _imp->knobNamed(name, nullptr);
 }
 
 KnobIPtr
@@ -8547,16 +8686,7 @@ KnobHolder::getOtherKnobByName(const std::string & name,
 {
     QMutexLocker k(&_imp->knobsMutex);
 
-    for (U32 i = 0; i < _imp->knobs.size(); ++i) {
-        if (_imp->knobs[i].get() == caller) {
-            continue;
-        }
-        if (_imp->knobs[i]->getName() == name) {
-            return _imp->knobs[i];
-        }
-    }
-
-    return KnobIPtr();
+    return _imp->knobNamed(name, caller);
 }
 
 const std::vector<KnobIPtr> &
@@ -8572,7 +8702,60 @@ KnobHolder::getKnobs_mt_safe() const
 {
     QMutexLocker k(&_imp->knobsMutex);
 
+    gKnobsCopied.fetch_add(_imp->knobs.size(), std::memory_order_relaxed);
+
     return _imp->knobs;
+}
+
+unsigned long long
+KnobHolder::knobsCopied()
+{
+    return gKnobsCopied.load(std::memory_order_relaxed);
+}
+
+std::vector<KnobParametricPtr>
+KnobHolder::getParametricKnobs() const
+{
+    QMutexLocker k(&_imp->knobsMutex);
+
+    if (!_imp->parametricKnobsValid) {
+        _imp->parametricKnobs.clear();
+        for (const KnobIPtr& knob : _imp->knobs) {
+            if ( KnobParametricPtr parametric = std::dynamic_pointer_cast<KnobParametric>(knob) ) {
+                _imp->parametricKnobs.push_back(parametric);
+            }
+        }
+        _imp->parametricKnobsValid = true;
+    }
+
+    return _imp->parametricKnobs;
+}
+
+KnobsVec
+KnobHolder::getKnobsWithCustomInteract() const
+{
+    assert( QThread::currentThread() == qApp->thread() ); // (getCustomInteract())
+    QMutexLocker k(&_imp->knobsMutex);
+
+    if (!_imp->knobsWithCustomInteractValid) {
+        _imp->knobsWithCustomInteract.clear();
+        for (const KnobIPtr& knob : _imp->knobs) {
+            if ( knob->getCustomInteract() ) {
+                _imp->knobsWithCustomInteract.push_back(knob);
+            }
+        }
+        _imp->knobsWithCustomInteractValid = true;
+    }
+
+    return _imp->knobsWithCustomInteract;
+}
+
+void
+KnobHolder::onKnobCustomInteractChanged()
+{
+    QMutexLocker k(&_imp->knobsMutex);
+
+    _imp->invalidateKnobsOfKind();
 }
 
 void

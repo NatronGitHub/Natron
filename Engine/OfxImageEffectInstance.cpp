@@ -43,6 +43,9 @@
 #include <mutex> // std::call_once, std::mutex
 #include <stdexcept>
 #include <cstring> // for std::memcpy, std::memset, std::strcmp
+#include <iterator> // std::next
+#include <unordered_map>
+#include <unordered_set>
 
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
@@ -1110,6 +1113,19 @@ OfxImageEffectInstance::addParamsToTheirParents()
         mainPageParamsOrdered.push_front(transitionParam);
     }
 
+    // Where each parameter of the main page is in its list (the first place, if it is there more than once), and the
+    // parameters of the other pages: the parameters that no page has (those of a group, at least) are found in them
+    // instead of by a pass over the pages, which took a pass over the main page for each of them, since each is added
+    // to the main page's list.
+    std::unordered_map<OfxParamToKnob*, std::list<OfxParamToKnob*>::iterator> inMainPageAt;
+    for (std::list<OfxParamToKnob*>::iterator itParam = mainPageParamsOrdered.begin(); itParam != mainPageParamsOrdered.end(); ++itParam) {
+        inMainPageAt.emplace(*itParam, itParam);
+    }
+    std::unordered_set<OfxParamToKnob*> inOtherPages;
+    for (PageOrderedPtrList::iterator itPage = std::next(mainPage); itPage != finalPages.end(); ++itPage) {
+        inOtherPages.insert( (*itPage)->paramsOrdered.begin(), (*itPage)->paramsOrdered.end() );
+    }
+
     for (std::list<OFX::Host::Param::Instance*>::const_iterator it = params.begin(); it != params.end(); ++it) {
         OfxParamToKnob* isKnownKnob = dynamic_cast<OfxParamToKnob*>(*it);
         assert(isKnownKnob);
@@ -1130,28 +1146,12 @@ OfxImageEffectInstance::addParamsToTheirParents()
 
 
         bool foundPage = false;
-        for (std::list<OfxParamToKnob*>::iterator itParam = mainPageParamsOrdered.begin(); itParam != mainPageParamsOrdered.end(); ++itParam) {
-            if (isKnownKnob == *itParam) {
-                foundPage = true;
-                lastParamInsertedInMainPage = itParam;
-                break;
-            }
-        }
-        if (!foundPage) {
-            // param not found in main page, try in other pages
-            PageOrderedPtrList::iterator itPage = mainPage;
-            ++itPage;
-            for (; itPage != finalPages.end(); ++itPage) {
-                for (std::list<OfxParamToKnob*>::iterator itParam = (*itPage)->paramsOrdered.begin(); itParam != (*itPage)->paramsOrdered.end(); ++itParam) {
-                    if (isKnownKnob == *itParam) {
-                        foundPage = true;
-                        break;
-                    }
-                }
-                if (foundPage) {
-                    break;
-                }
-            }
+        std::unordered_map<OfxParamToKnob*, std::list<OfxParamToKnob*>::iterator>::const_iterator inMainPage = inMainPageAt.find(isKnownKnob);
+        if ( inMainPage != inMainPageAt.end() ) {
+            foundPage = true;
+            lastParamInsertedInMainPage = inMainPage->second;
+        } else if ( inOtherPages.count(isKnownKnob) ) {
+            foundPage = true;
         }
 
         if (!foundPage) {
@@ -1160,6 +1160,7 @@ OfxImageEffectInstance::addParamsToTheirParents()
                 ++lastParamInsertedInMainPage;
             }
             lastParamInsertedInMainPage = mainPageParamsOrdered.insert(lastParamInsertedInMainPage, isKnownKnob);
+            inMainPageAt.emplace(isKnownKnob, lastParamInsertedInMainPage);
         }
     } // for (std::list<OFX::Host::Param::Instance*>::const_iterator it = params.begin(); it != params.end(); ++it)
 

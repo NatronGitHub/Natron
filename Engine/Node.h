@@ -208,6 +208,15 @@ public:
                   int pluginMajorVersion,
                   int pluginMinorVersion);
 
+    // The saved knobs of a node, indexed by the names of the knobs that they load (NodePrivate.h)
+    class SavedKnobs;
+
+    // the same, from the index of the knobs of a serialization, which a caller that loads several knobs builds once
+    bool loadKnob(const KnobIPtr & knob,
+                  const SavedKnobs& saved,
+                  int pluginMajorVersion,
+                  int pluginMinorVersion);
+
     ///Set values for Knobs given their serialization
     void setValuesFromSerialization(const CreateNodeArgs& args);
 
@@ -278,11 +287,10 @@ private:
     // parameter that its plug-in renamed so (#2935). Null if a saved knob has the name of knob (exactly or through
     // filterKnobNameCompat()), if another saved knob differs from it by case only, if another knob of the node has
     // the saved name up to case, or if filterKnobNameCompat() renames the saved knob.
-    KnobSerializationPtr getSavedCaseVariant(const KnobIPtr& knob, const std::list<KnobSerializationPtr>& knobsValues) const;
+    KnobSerializationPtr getSavedCaseVariant(const KnobIPtr& knob, const SavedKnobs& knobsValues) const;
 
     // The knob of the node that saved, one of knobsValues, is the case variant of (getSavedCaseVariant()), or null
-    KnobIPtr getKnobOfSavedCaseVariant(const KnobSerializationPtr& saved,
-                                       const std::list<KnobSerializationPtr>& knobsValues) const;
+    KnobIPtr getKnobOfSavedCaseVariant(const KnobSerializationPtr& saved, const SavedKnobs& knobsValues) const;
 
     // A colorspace parameter (ocioInputSpace, ocioOutputSpace) of an OpenFX plug-in, not animated, that a project saves
     bool isOfxOcioColorSpaceKnob(const KnobString& knob) const;
