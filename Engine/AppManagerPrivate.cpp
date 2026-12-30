@@ -82,11 +82,7 @@ GCC_DIAG_ON(unused-parameter)
 #include "Engine/RectDSerialization.h"
 #include "Engine/RectISerialization.h"
 #include "Engine/StandardPaths.h"
-
-
-// Don't forget to update glad.h and glad.c as well when updating these
-#define NATRON_OPENGL_VERSION_REQUIRED_MAJOR 2
-#define NATRON_OPENGL_VERSION_REQUIRED_MINOR 0
+#include "Engine/OpenGLStartup.h" // NATRON_OPENGL_VERSION_REQUIRED_MAJOR, NATRON_OPENGL_VERSION_REQUIRED_MINOR
 
 BOOST_CLASS_EXPORT(NATRON_NAMESPACE::FrameParams)
 BOOST_CLASS_EXPORT(NATRON_NAMESPACE::ImageParams)
@@ -843,11 +839,13 @@ AppManagerPrivate::softwareOpenGLAdvice(const QString& natronDir)
     }
     if (installed) {
         return tr("To fix this, use the software OpenGL renderer that comes with %1 (much slower than a graphics card): "
-                  "run %1's Setup.exe again and select the \"OpenGL Software Renderer (FOR LEGACY HARDWARE ONLY)\" component.").arg(appName);
+                  "set the environment variable NATRON_OPENGL to \"software\", or run %1's Setup.exe again and select the "
+                  "\"OpenGL Software Renderer (FOR LEGACY HARDWARE ONLY)\" component.").arg(appName);
     }
 
     return tr("To fix this, use the software OpenGL renderer that comes with %1 (much slower than a graphics card): "
-              "copy %2 from the \"bin\\mesa\" folder of %1 to its \"bin\" folder.").arg( appName, dlls.join( QLatin1String(", ") ) );
+              "set the environment variable NATRON_OPENGL to \"software\", or copy %2 from the \"bin\\mesa\" folder of %1 to "
+              "its \"bin\" folder.").arg( appName, dlls.join( QLatin1String(", ") ) );
 }
 
 void

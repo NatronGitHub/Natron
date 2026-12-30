@@ -164,6 +164,7 @@ set(Tests_SOURCES
     OpenGLRender_Test.cpp
     OpenGLRenderFailed_Test.cpp
     OpenGLRenderers_Test.cpp
+    OpenGLStartup_Test.cpp
     OperationCost_Test.cpp
     ParamRandom_Test.cpp
     PixelAspectReformat_Test.cpp
@@ -588,6 +589,23 @@ endif()
 add_test(NAME TestsOfxBundlePyPlugOverride COMMAND Tests "--gtest_filter=OfxBundlePyPlugs.*")
 set_tests_properties(TestsOfxBundlePyPlugOverride PROPERTIES
     ENVIRONMENT "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/ofx-bundle-pyplugs-override;PYTHONDONTWRITEBYTECODE=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-pyplug-override")
+# Windows: OpenGLStartupCheck, the startup of Natron.exe that chooses its opengl32.dll (Engine/OpenGLStartup.h), with a
+# folder of OpenGLStartup_Test.cpp's; and Natron.exe itself, which that test checks imports nothing from opengl32.dll
+if(WIN32)
+    add_executable(OpenGLStartupCheck
+        OpenGLStartupCheck/main.cpp
+        ../Engine/OpenGLStartup.cpp
+        ../Global/StrUtils.cpp
+        ../Global/OpenGL32Imports.cpp)
+    set_target_properties(OpenGLStartupCheck PROPERTIES AUTOMOC OFF)
+    target_include_directories(OpenGLStartupCheck PRIVATE ..)
+    # (the headers of Global/Macros.h and Python.h, and gdi32 for the probe's pixel format)
+    target_link_libraries(OpenGLStartupCheck PRIVATE Qt::Core Python3::Python gdi32 user32)
+    add_dependencies(Tests OpenGLStartupCheck Natron)
+    target_compile_definitions(Tests PRIVATE
+        NATRON_TESTS_OPENGL_STARTUP_CHECK="$<TARGET_FILE:OpenGLStartupCheck>"
+        NATRON_TESTS_NATRON_EXE="$<TARGET_FILE:Natron>")
+endif()
 target_compile_definitions(Tests PRIVATE
     NATRON_TESTS_OFX_PLUGIN_DIR="${NATRON_TESTS_OFX_PLUGIN_DIR}"
     NATRON_TESTS_OFX_PLUGIN_BINARY="$<TARGET_FILE:NatronTestPlugin>"

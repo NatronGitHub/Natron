@@ -38,6 +38,7 @@
 #include <cstdlib> // exit
 #include <fstream>
 #include <sstream>
+#include <string>
 #include <iostream>
 
 #include <QCoreApplication>
@@ -67,15 +68,18 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #include <QSettings> // for console settings
 
 #include <windows.h>
-#include <cwchar> // wcsrchr, _wcsicmp
+#include <cwchar> // wcsrchr, _wcsicmp, wcscmp
 
-// Natron.exe imports opengl32.dll, so the process gets bin\opengl32.dll when there is one (Mesa's software renderer,
-// copied there from bin\mesa, see getstarted-installation-windows.rst), and the system's otherwise. Qt's dynamic
-// OpenGL loads the desktop opengl32.dll from the system directory only: with a bin\opengl32.dll, the process would
-// have two of them, Qt's test of the system's fails, and the viewer gets no OpenGL context (#2890). Tell Qt to use
-// the opengl32.dll that the process has, so that the viewer, the plug-ins' overlays (which call opengl32.dll
-// directly) and the OpenGL renders all use the same one. Each variable is set only if the user didn't set it: a user's
-// QT_OPENGL alone (desktop, or software, which then also uses that opengl32.dll) still gets the right DLL.
+#include "Engine/OpenGLStartup.h"
+
+// Natron.exe doesn't import opengl32.dll (Global/OpenGL32Imports.cpp): before anything uses OpenGL, it loads the
+// one that OpenGLStartup::chooseAndLoad() chooses, bin\opengl32.dll when there is one, the software renderer of
+// bin\mesa when the system's can't run the viewer, and the system's otherwise (#1081). Qt's dynamic OpenGL loads the
+// desktop opengl32.dll from the system directory only: with another one loaded, the process would have two of them,
+// Qt's test of the system's fails, and the viewer gets no OpenGL context (#2890). Tell Qt to use the opengl32.dll that
+// the process has, so that the viewer, the plug-ins' overlays (which call opengl32.dll directly) and the OpenGL renders
+// all use the same one. Each variable is set only if the user didn't set it: a user's QT_OPENGL alone (desktop, or
+// software, which then also uses that opengl32.dll) still gets the right DLL.
 // (Programs that Natron starts inherit both variables; NatronRenderer doesn't use Qt's OpenGL.)
 namespace {
 void
@@ -110,6 +114,28 @@ useLoadedOpenGL()
         qputenv("QT_OPENGL_DLL", "opengl32");
     }
 }
+
+// Chooses and loads the opengl32.dll of the GUI (OpenGLStartup.h), and says which one when it is not the system's
+void
+loadOpenGL()
+{
+    // (a long path, which the manifest allows)
+    std::wstring exe(32768, L'\0');
+    const DWORD n = GetModuleFileNameW( nullptr, &exe[0], (DWORD)exe.size() );
+    if ( (n == 0) || ( n >= exe.size() ) ) {
+        return; // the first call through Global/OpenGL32Imports.cpp loads opengl32.dll: bin's, else the system's
+    }
+    exe.resize(n);
+    const std::wstring::size_type slash = exe.find_last_of(L'\\');
+    if (slash == std::wstring::npos) {
+        return;
+    }
+    const std::wstring binDir = exe.substr(0, slash);
+    std::string reason;
+    if (OpenGLStartup::chooseAndLoad(exe, binDir, &reason) != OpenGLStartup::Choice::eSystem) {
+        std::cerr << "OpenGL: " << reason << std::endl;
+    }
+}
 } // anonymous namespace
 
 // g++ knows nothing about wmain
@@ -123,6 +149,13 @@ int wmain(int argc, wchar_t** argv)
 int main(int argc, char *argv[])
 #endif
 {
+#ifdef Q_OS_WIN
+    // the probe of the system's OpenGL (OpenGLStartup::probeSystemInChildProcess()), first: nothing else of Natron
+    // runs in that process, and it sees the system's opengl32.dll only
+    if ( (argc == 2) && (std::wcscmp(argv[1], OpenGLStartup::kProbeArgument) == 0) ) {
+        return OpenGLStartup::probeExitStatus( OpenGLStartup::probeSystem() );
+    }
+#endif
 #ifdef DEBUG
     // NATRON_NO_FP_TRAPS=1: no trapped floating point exception, in any thread. Mesa llvmpipe's threads
     // inherit the trapping of the thread that starts them, and its JIT-compiled shaders raise
@@ -230,6 +263,7 @@ int main(int argc, char *argv[])
         }
     } else {
 #ifdef Q_OS_WIN
+        loadOpenGL();
         useLoadedOpenGL();
 #endif
         GuiApplicationManager manager;

@@ -1202,7 +1202,14 @@ because of Windows' 260-character ``MAX_PATH``.
 Both packages have a software OpenGL renderer in ``bin/mesa/``, for users
 whose graphics driver is not good enough: the installer's *OpenGL Software
 Renderer* component (``sgl``) copies its DLLs to ``bin/``, and users of the
-portable zip copy them by hand. It is osmesa-install's unmangled Mesa WGL
+portable zip may copy them by hand. Natron.exe doesn't import
+``opengl32.dll`` (``Global/OpenGL32Imports.cpp`` defines the import pointers of
+the WGL functions that it calls): as it starts, it loads ``bin/opengl32.dll``
+if there is one, else the system's, unless ``NATRON_OPENGL`` says otherwise
+or a probe in a child process (``Natron.exe --probe-opengl``) finds that the
+system's can't run the viewer, and then the one of ``bin/mesa/``
+(``Engine/OpenGLStartup.h``); every later user of ``opengl32.dll``, Qt and the
+plug-ins included, gets that module. NatronRenderer.exe still imports it. It is osmesa-install's unmangled Mesa WGL
 build (`osmesa-install <https://github.com/devernay/osmesa-install>`_), the
 Mesa that Shadertoy's OSMesa is built from: ``opengl32.dll`` and the
 ``libgallium_wgl.dll`` that it loads, with the llvmpipe driver, LLVM (and on
@@ -1696,9 +1703,9 @@ and its bundled plug-ins (``Plugins/OFX/Natron``), through
 ``run-natron-tests.sh`` with ``PLUGIN_SUITES=1`` on macOS; a step of
 ``natron-tests`` on Windows), with ``NATRON_TESTS_NO_SKIP=1``: a skipped test
 or a plug-in missing from the package fails the job, and nothing is
-published. The Windows runners have no OpenGL driver, so the step first
-copies the zip's software OpenGL, the DLLs of ``bin/mesa/``, to ``bin/``, as
-the installation guide tells users. Natron.exe then makes Qt use that
+published. The Windows runners have no OpenGL driver, so Natron.exe chooses
+the zip's software OpenGL, the DLLs of ``bin/mesa/``, by itself, as it does
+for users (nothing is copied to ``bin/``). Natron.exe then makes Qt use that
 ``opengl32.dll`` (``QT_OPENGL=desktop`` and ``QT_OPENGL_DLL=opengl32``, each
 unless the user set it, in ``App/NatronApp_main.cpp`` when the
 ``opengl32.dll`` it loaded is not the system's): Qt's dynamic OpenGL would

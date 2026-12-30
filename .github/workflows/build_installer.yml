@@ -697,10 +697,11 @@ jobs:
         # (Plugins/OFX/Natron, as a POSIX path: the suites split OFX_PLUGIN_PATH at colons), with
         # Natron's Tests/gui helpers of this commit; a skipped test or a missing plug-in fails
         # (NATRON_TESTS_NO_SKIP=1, set by run_plugin_suites.sh). The runners have no OpenGL driver
-        # (the Microsoft Basic Render Driver: Windows' OpenGL 1.1), so the zip's software OpenGL
-        # (the DLLs of bin/mesa) is first copied to bin/, as getstarted-installation-windows.rst
-        # tells users (after the integration suite, which tests the zip as users get it); Natron
-        # then tells Qt to use it (#2890). Qt's OpenGL log (QT_LOGGING_RULES=qt.qpa.gl=true; on
+        # (the Microsoft Basic Render Driver: Windows' OpenGL 1.1), so Natron.exe's probe of the
+        # system's OpenGL fails and it chooses the zip's software OpenGL (the DLLs of bin/mesa) by
+        # itself, as for users (Engine/OpenGLStartup.h, #1081): nothing is copied to bin/, so
+        # NatronRenderer keeps the system's OpenGL, as in the integration suite. Natron then tells
+        # Qt to use it (#2890). Qt's OpenGL log (QT_LOGGING_RULES=qt.qpa.gl=true; on
         # stderr, not the debugger stream of a program without a console window, with
         # QT_FORCE_STDERR_LOGGING=1) in each test's log says which OpenGL Qt used; the step prints
         # them and fails unless they are all llvmpipe. Both zips have it (bin/mesa: osmesa-install's
@@ -716,8 +717,10 @@ jobs:
               echo "::error::the zip has no bin/mesa/${f}"; exit 1
             fi
           done
-          # (every DLL of bin/mesa, as users are told to)
-          cp "${APP}"/bin/mesa/*.dll "${APP}/bin/"
+          # (Natron.exe loads bin/mesa's by itself: bin/ has no opengl32.dll)
+          if [ -f "${APP}/bin/opengl32.dll" ]; then
+            echo "::error::the zip has a bin/opengl32.dll"; exit 1
+          fi
           # pytest, which drives openfx-misc's suite, in a virtual environment of the Python of the
           # step above (not Natron's)
           python -m venv "${RUNNER_TEMP}/pytest"
