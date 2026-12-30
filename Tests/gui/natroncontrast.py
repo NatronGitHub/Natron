@@ -3,9 +3,11 @@
 #
 # A sample is a piece of text (or a control) in a widget: its background is the most common colour of its rectangle,
 # its foreground the colour of that rectangle with the highest contrast with the background (the core of the
-# glyphs: anti-aliasing only blends them with the background). WCAG 2.x asks 4.5:1 for text, 3:1 for large text
-# (18 pt, or 14 pt bold) and for graphics; it exempts disabled controls (an inactive part of the interface), which
-# judged() leaves out (see is_disabled()), not read-only content such as the values of linked parameters.
+# glyphs: anti-aliasing only blends them with the background), or the text colour of its palette when that foreground
+# is that colour blended with the background (thin glyphs may not reach it in any pixel). WCAG 2.x asks 4.5:1 for
+# text, 3:1 for large text (18 pt, or 14 pt bold) and for graphics; it exempts disabled controls (an inactive part of
+# the interface), which judged() leaves out (see is_disabled()), not read-only content such as the values of linked
+# parameters.
 import collections
 
 from natrontest import qt_modules
@@ -250,6 +252,16 @@ def widget_samples(w, shot=None):
         if m is None:
             return
         fg, bg, ratio = m
+        # the text colour of the palette (that of the stylesheet), when the foreground measured is that colour mixed
+        # with the background (at least 80 % of the way): the thin glyphs of a short text at a device pixel ratio of 1
+        # (the macOS CI runner's screen) may not reach their full colour in any pixel (see graphics_samples())
+        source = widget if widget is not None else w
+        for role in (source.foregroundRole(), QtGui.QPalette.Text):
+            c = source.palette().color(role)
+            color = (c.red(), c.green(), c.blue())
+            if color != bg and color != fg and _mixed_with(fg, color, bg):
+                fg, ratio = color, contrast(color, bg)
+                break
         out.append(Sample(where(w), kind, text.strip().replace("\n", " ")[:40], hex_color(fg), hex_color(bg),
                           round(ratio, 2), required_for(font), enabled))
 
@@ -352,6 +364,15 @@ def samples(roots):
             except RuntimeError:  # deleted while walking
                 continue
     return out
+
+
+def _mixed_with(pixel, color, bg):
+    """Whether pixel is color mixed with bg, at least 80 % of the way to color (within 8 levels of the mix in each
+    component), as the core of an antialiased glyph of text in color on bg."""
+    span = [c - b for c, b in zip(color, bg)]
+    main = max(range(3), key=lambda i: abs(span[i]))
+    t = (pixel[main] - bg[main]) / float(span[main])
+    return 0.8 <= t <= 1.0 and all(abs(p - (b + t * d)) <= 8 for p, b, d in zip(pixel, bg, span))
 
 
 def _glyphs_drawn(counts, color, bg, others=()):
