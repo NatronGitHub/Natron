@@ -7190,7 +7190,7 @@ std::atomic<unsigned long long> gKnobsCopied(0);
 struct KnobHolder::KnobHolderPrivate
 {
     AppInstanceWPtr app;
-    QMutex knobsMutex;
+    mutable QMutex knobsMutex; // (a render clone copies knobs under its original's)
     std::vector<KnobIPtr> knobs;
     // The knobs of knobs by their names (KnobI::getName(), kept by onKnobRenamed()), under knobsMutex: getKnobByName()
     // looks a name up without a pass over knobs, which made the creation and the load of a node with thousands of
@@ -7198,7 +7198,8 @@ struct KnobHolder::KnobHolderPrivate
     // Invariant: each knob of knobs is in it once. A knob is told of its renames by its own holder (getHolder()) only,
     // so in another holder that lists it (the decoder or encoder of a Read or Write node, whose knobs the node holds),
     // it stays under the name that it had when it was added: knobNamed() skips such an entry, and
-    // removeFromNameIndex() finds it by its pointer. Plug-in parameters are named before they are added there.
+    // removeFromNameIndex() finds it by its pointer. The same holds for a render clone (createRenderClone()), which
+    // lists the knobs of its original. Plug-in parameters are named before they are added to another holder.
     std::unordered_multimap<std::string, KnobI*> knobsByName;
     // The parametric knobs of knobs and those with a custom interact, in their order (getParametricKnobs() and
     // getKnobsWithCustomInteract(), which each edit of a parameter reads), under knobsMutex: found again by a pass over
@@ -7360,7 +7361,7 @@ struct KnobHolder::KnobHolderPrivate
     KnobHolderPrivate(const KnobHolderPrivate& other)
     : app(other.app)
     , knobsMutex()
-    , knobs(other.knobs)
+    , knobs()
     , knobsInitialized(other.knobsInitialized)
     , isInitializingKnobs(other.isInitializingKnobs)
     , isSlave(other.isSlave)
@@ -7384,7 +7385,10 @@ struct KnobHolder::KnobHolderPrivate
     , hasAnimation(other.hasAnimation)
     , settingsPanel() // a render clone, maybe created in a render thread, has no panel
     {
-        rebuildNameIndex(); // (the copy's knobs are those of other)
+        // a render thread may copy other while the main thread adds a knob to it (a user parameter)
+        QMutexLocker k(&other.knobsMutex);
+        knobs = other.knobs;
+        rebuildNameIndex();
     }
 
     // null once the panel is being deleted (from its QWidget destructor on)
