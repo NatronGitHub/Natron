@@ -360,6 +360,51 @@ EffectInstance::setParallelRenderArgsTLS(double time,
 }
 
 bool
+EffectInstance::pushParallelRenderArgsTLS(double time,
+                                          U64 nodeHash)
+{
+    EffectTLSDataPtr tls = _imp->getTLSData();
+
+    if ( !tls || tls->frameArgs.empty() ) {
+        return false;
+    }
+    const ParallelRenderArgsPtr current = tls->frameArgs.back();
+    ParallelRenderArgsPtr args = std::make_shared<ParallelRenderArgs>();
+
+    // Field by field: ParallelRenderArgs is not copyable (frameVaryingOrAnimatedRecursive is atomic; left at -1,
+    // unknown, it is computed again). A field added to ParallelRenderArgs must be copied here too.
+    args->time = time;
+    args->timeline = current->timeline;
+    args->nodeHash = nodeHash;
+    // no request: it was made for the time and hash of the frame
+    args->view = current->view;
+    args->abortInfo = current->abortInfo;
+    args->treeRoot = current->treeRoot;
+    args->visitsCount = current->visitsCount;
+    // no RotoPaint nodes: invalidateParallelRenderArgsTLS() would remove their render args too
+    args->stats = current->stats;
+    args->openGLLease = current->openGLLease;
+    args->upstreamNeedsGPU = current->upstreamNeedsGPU;
+    args->textureIndex = current->textureIndex;
+    args->currentThreadSafety = current->currentThreadSafety;
+    args->currentOpenglSupport = current->currentOpenglSupport;
+    args->alphaToColor = current->alphaToColor;
+    args->unlicensedRenderContinued = current->unlicensedRenderContinued;
+    args->isRenderResponseToUserInteraction = current->isRenderResponseToUserInteraction;
+    args->isSequentialRender = current->isSequentialRender;
+    args->frameOrderRender = current->frameOrderRender;
+    args->isAnalysis = current->isAnalysis;
+    args->isDuringPaintStrokeCreation = current->isDuringPaintStrokeCreation;
+    args->doNansHandling = current->doNansHandling;
+    args->draftMode = current->draftMode;
+    args->isThumbnailRender = current->isThumbnailRender;
+    args->tilesSupported = current->tilesSupported;
+    tls->frameArgs.push_back(args);
+
+    return true;
+}
+
+bool
 EffectInstance::getThreadLocalRotoPaintTreeNodes(NodesList* nodes) const
 {
     EffectTLSDataPtr tls = _imp->getTLSData();
@@ -4066,7 +4111,8 @@ EffectInstance::isIdentity_public(bool useIdentityCache, // only set to true whe
 
     // a thumbnail render may get another answer from the plug-in (OFX kOfxImageEffectPropThumbnailRender: "turning
     // itself off in kOfxImageEffectActionIsIdentity"): not from or into the cache of the ordinary renders
-    if ( useIdentityCache && isThumbnailRenderThreadLocal() ) {
+    // nor the answer of an effect whose actions depend on its render args (RenderTimeHold)
+    if ( useIdentityCache && ( isThumbnailRenderThreadLocal() || actionsDependOnRenderArgs() ) ) {
         useIdentityCache = false;
     }
     if (useIdentityCache) {
@@ -4244,7 +4290,8 @@ EffectInstance::getRegionOfDefinition_public(U64 hash,
         return eStatusFailed;
     }
     // the RoD of a thumbnail render may differ (see isIdentity_public()): neither from nor into the cache
-    const bool useActionsCache = !isThumbnailRenderThreadLocal();
+    // (nor those of an effect whose actions depend on its render args: RenderTimeHold)
+    const bool useActionsCache = !isThumbnailRenderThreadLocal() && !actionsDependOnRenderArgs();
     bool foundInCache = useActionsCache && _imp->actionsCache->getRoDResult(hash, time, view, mipmapLevel, rod);
     if (foundInCache) {
         if (isProjectFormat) {
@@ -4358,7 +4405,8 @@ EffectInstance::getFramesNeeded_public(U64 hash,
     FramesNeededMap framesNeeded;
     // the frames needed by a thumbnail render may differ (OFX kOfxImageEffectPropThumbnailRender: "disabling temporal
     // inputs"): neither from nor into the cache
-    const bool useActionsCache = !isThumbnailRenderThreadLocal();
+    // (nor those of an effect whose actions depend on its render args: RenderTimeHold)
+    const bool useActionsCache = !isThumbnailRenderThreadLocal() && !actionsDependOnRenderArgs();
     bool foundInCache = useActionsCache && _imp->actionsCache->getFramesNeededResult(hash, time, view, mipmapLevel, &framesNeeded);
     if (foundInCache) {
         return framesNeeded;
@@ -4939,7 +4987,9 @@ EffectInstance::getComponentsNeededAndProduced_public(U64 hash,
 {
     RECURSIVE_ACTION();
 
-    {
+    // not cached for an effect whose actions depend on its render args (RenderTimeHold)
+    const bool useActionsCache = !actionsDependOnRenderArgs();
+    if (useActionsCache) {
         ViewIdx ptView;
         bool foundInCache = _imp->actionsCache->getComponentsNeededResults(hash, time, view, comps, processChannels, processAllRequested, passThroughPlanes, passThroughInputNb, &ptView, passThroughTime);
         if (foundInCache) {
@@ -4973,7 +5023,9 @@ EffectInstance::getComponentsNeededAndProduced_public(U64 hash,
 
     if ( !isMultiPlanar() ) {
         getComponentsNeededDefault(time, view, comps, passThroughPlanes, processAllRequested, passThroughTime, passThroughView, processChannels, passThroughInputNb);
-        _imp->actionsCache->setComponentsNeededResults(hash, time, view, *comps, *processChannels, *processAllRequested, *passThroughPlanes, *passThroughInputNb, ViewIdx(*passThroughView), *passThroughTime);
+        if (useActionsCache) {
+            _imp->actionsCache->setComponentsNeededResults(hash, time, view, *comps, *processChannels, *processAllRequested, *passThroughPlanes, *passThroughInputNb, ViewIdx(*passThroughView), *passThroughTime);
+        }
         return eStatusOK;
     }
 
@@ -5044,7 +5096,9 @@ EffectInstance::getComponentsNeededAndProduced_public(U64 hash,
     *processAllRequested = false;
 
     if (actionStatus == eComponentsNeededStatusOK) {
-        _imp->actionsCache->setComponentsNeededResults(hash, time, view, *comps, *processChannels, *processAllRequested, *passThroughPlanes, *passThroughInputNb, ViewIdx(*passThroughView), *passThroughTime);
+        if (useActionsCache) {
+            _imp->actionsCache->setComponentsNeededResults(hash, time, view, *comps, *processChannels, *processAllRequested, *passThroughPlanes, *passThroughInputNb, ViewIdx(*passThroughView), *passThroughTime);
+        }
     } else {
         tComponentsNeededMemo.insert( std::make_pair( memoKey, ComponentsMemoValue{eStatusOK, *comps, *passThroughPlanes, *processAllRequested, *passThroughTime,
                                                                                      *passThroughView, *processChannels, *passThroughInputNb} ) );

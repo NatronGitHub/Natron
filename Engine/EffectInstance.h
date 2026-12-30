@@ -109,6 +109,7 @@
 #define PLUGINID_NATRON_ROTOPAINT (NATRON_ORGANIZATION_DOMAIN_TOPLEVEL "." NATRON_ORGANIZATION_DOMAIN_SUB ".built-in.RotoPaint")
 #define PLUGINID_NATRON_ROTO (NATRON_ORGANIZATION_DOMAIN_TOPLEVEL "." NATRON_ORGANIZATION_DOMAIN_SUB ".built-in.Roto")
 #define PLUGINID_NATRON_ROTOSMEAR (NATRON_ORGANIZATION_DOMAIN_TOPLEVEL "." NATRON_ORGANIZATION_DOMAIN_SUB ".built-in.RotoSmear")
+#define PLUGINID_NATRON_RENDERTIMEHOLD (NATRON_ORGANIZATION_DOMAIN_TOPLEVEL "." NATRON_ORGANIZATION_DOMAIN_SUB ".built-in.RenderTimeHold")
 #define PLUGINID_NATRON_PRECOMP     (NATRON_ORGANIZATION_DOMAIN_TOPLEVEL "." NATRON_ORGANIZATION_DOMAIN_SUB ".built-in.Precomp")
 #define PLUGINID_NATRON_TRACKER   (NATRON_ORGANIZATION_DOMAIN_TOPLEVEL "." NATRON_ORGANIZATION_DOMAIN_SUB ".built-in.Tracker")
 #define PLUGINID_NATRON_JOINVIEWS     (NATRON_ORGANIZATION_DOMAIN_TOPLEVEL "." NATRON_ORGANIZATION_DOMAIN_SUB ".built-in.JoinViews")
@@ -766,6 +767,28 @@ public:
                                   bool doNanHandling,
                                   bool draftMode,
                                   const RenderStatsPtr & stats);
+
+    /**
+     * @brief Pushes on this thread a copy of the current render args of this effect (getParallelRenderArgsTLS()) with
+     * another time and node hash, and without their frame request (which the request pass made for the time and hash of
+     * the frame), for the renders of this effect at other times than that of the frame with other inputs (e.g. the tree
+     * of a RotoPaint node rendered at each time of its Global motion blur, its background held at the time of the
+     * frame by a RenderTimeHold node). Removed by invalidateParallelRenderArgsTLS(). Use ParallelRenderArgsPusher, which
+     * pops them when it goes out of scope, also on an exception.
+     *
+     * The image cache keys the images of this effect by (nodeHash, time): an image rendered with pushed args that
+     * depends on the time of the frame too (it is downstream of a RenderTimeHold) needs a nodeHash unique to the node,
+     * the time of the frame and the pushed time, e.g. the node's hash mixed with both times (Hash64).
+     *
+     * The push acts on this thread only: the threads that render tiles or frames see it only if they copy the
+     * thread-local storage of this thread after the push (the host's thread pool does when it spawns them).
+     *
+     * The pushed copy has no RotoPaint tree nodes (ParallelRenderArgs::rotoPaintNodes): invalidateParallelRenderArgsTLS()
+     * would remove their render args too. Pushed on a RotoPaint node itself, its getThreadLocalRotoPaintTreeNodes() is
+     * then empty: push on the nodes of its tree instead.
+     * @returns false, and pushes nothing, if this effect has no render args on this thread.
+     **/
+    bool pushParallelRenderArgsTLS(double time, U64 nodeHash) WARN_UNUSED_RETURN;
 
     void setDuringPaintStrokeCreationThreadLocal(bool duringPaintStroke);
 
@@ -1633,6 +1656,14 @@ public:
      * apart (ImageKey), since the plug-in may answer differently.
      **/
     bool isThumbnailRenderThreadLocal() const;
+
+    /**
+     * @brief Whether the results of the actions of this effect (isIdentity, getRegionOfDefinition, getFramesNeeded,
+     * getComponentsNeeded) depend on its render args on this thread, not only on its hash and the time asked
+     * (RenderTimeHold: the time it holds). They are then neither taken from nor put into the actions cache, which is
+     * keyed by hash and time.
+     **/
+    virtual bool actionsDependOnRenderArgs() const { return false; }
 
     struct PlaneToRender
     {
