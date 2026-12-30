@@ -6,11 +6,12 @@
 # - a tab was not a child of its group's GUI, so opening the group never showed the parameters of the tab, which
 #   were hidden while the group was closed;
 # - a group opened by a script while it was hidden (in a closed group) showed its children and its tabs;
-# - a user parameter after a tab in a group crashed Natron.
+# - a user parameter after a tab in a group crashed Natron;
+# - the second tab of a group moved the tab bar of the group below the parameters after its first tab.
 # The test makes, in user parameters (on the User page), a closed group "outer" holding an open group "inner", which
 # holds a visible "shown" and a secret "hidden", and a closed group "holder", which holds a tab "tab" with a visible
-# "inUserTab", and then a visible "afterTab"; then it opens outer, opens and closes holder, and opens holder and inner
-# while outer is closed, as a script can.
+# "inUserTab", a visible "afterTab" and a tab "tabThree" with "inTabThree"; then it opens outer, opens and closes
+# holder, and opens holder and inner while outer is closed, as a script can.
 import NatronGuiTest
 from natrontest import *
 
@@ -33,8 +34,13 @@ tab.setAsTab()
 in_tab = node.createDoubleParam("inUserTab", "In User Tab")
 after_tab = node.createDoubleParam("afterTab", "After Tab")
 outer.addParam(holder)
+tab_three = node.createGroupParam("tabThree", "Tab Three")
+tab_three.setAsTab()
+in_tab_three = node.createDoubleParam("inTabThree", "In Tab Three")
 holder.addParam(tab)
 holder.addParam(after_tab)
+holder.addParam(tab_three)
+tab_three.addParam(in_tab_three)
 tab.addParam(in_tab)
 outer.setOpened(False)
 inner.setOpened(True)

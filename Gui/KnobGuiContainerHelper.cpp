@@ -705,6 +705,8 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
             assert(parentIsGroup);
             assert(parentGui);
             if (parentGui) {
+                // the tab group of a group is put in the layout at its first tab: the later ones would move it
+                const bool tabGroupExisted = parentGui->getTabWidget() != 0;
                 TabGroup* groupAsTab = parentGui->getOrCreateTabWidget();
                 assert(groupAsTab);
                 if (groupAsTab) {
@@ -734,7 +736,7 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
                         QGridLayout* layout = parentTabGroup->addTab( parentIsGroup, QString::fromUtf8( parentIsGroup->getLabel().c_str() ) );
                         assert(layout);
                         layout->addWidget(groupAsTab, 0, 0, 1, 2);
-                    } else {
+                    } else if (!tabGroupExisted) {
                         KnobPagePtr topLevelPage = knob->getTopLevelPage();
                         KnobPageGuiPtr page = getOrCreatePage(topLevelPage);
                         assert(page);
