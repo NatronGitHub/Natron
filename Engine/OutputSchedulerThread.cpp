@@ -74,7 +74,6 @@
 #include "Engine/ViewIdx.h"
 #include "Engine/ViewerInstance.h"
 #include "Engine/ParallelRenderArgs.h"
-#include "Engine/ReadNode.h"
 #include "Engine/WriteNode.h"
 
 #ifdef DEBUG
@@ -2608,17 +2607,8 @@ findUnlicensedNodesUpstream(const NodePtr& node,
     if ( !node || !visited.insert( node.get() ).second ) {
         return;
     }
-    NodePtr rendered = node;
-    const EffectInstancePtr effect = node->getEffectInstance();
-    const ReadNode* isRead = dynamic_cast<const ReadNode*>( effect.get() );
-    const WriteNode* isWrite = dynamic_cast<const WriteNode*>( effect.get() );
-    if (isRead) {
-        const NodePtr reader = isRead->getEmbeddedReader();
-        rendered = reader ? reader : node;
-    } else if (isWrite) {
-        const NodePtr writer = isWrite->getEmbeddedWriter();
-        rendered = writer ? writer : node;
-    }
+    const NodePtr embedded = node->getEmbeddedPluginNode();
+    const NodePtr rendered = embedded ? embedded : node;
     // a disabled node is not rendered (it is the identity of an input, as in findSequentialOnlyNodesUpstream()): its
     // inputs are
     if ( !node->isNodeDisabled() && ( node->hasRenderedUnlicensed() || rendered->hasRenderedUnlicensed() ) ) {
@@ -2702,6 +2692,9 @@ DefaultScheduler::aboutToStartRender()
     OutputSchedulerThreadStartArgsPtr args = getCurrentRunArgs();
     OutputEffectInstancePtr effect = _effect.lock();
 
+    // before this render can post a message on the node
+    clearUnlicensedWarning();
+
     {
         QMutexLocker k(&_currentTimeMutex);
         if (args->pushTimelineDirection == eRenderDirectionForward) {
@@ -2779,7 +2772,8 @@ DefaultScheduler::warnIfUnlicensedPluginsRendered()
     // or a placeholder" (ofxImageEffect.h, OFX after 1.5.1). Also for an aborted render, whose first frames were
     // written. It goes to the error log, which prints it on stderr in background mode (NatronRenderer, and the render
     // process of "Render in a separate process", whose stderr is in its process log); in the GUI, it is also the
-    // persistent warning of the output node, which the next render of the node without unlicensed plug-ins clears.
+    // persistent warning of the output node, unless the render left another message there (the reason of a failure),
+    // until the next render to disk of the node starts (clearUnlicensedWarning()).
     OutputEffectInstancePtr effect = _effect.lock();
     if (!effect) {
         return;
@@ -2788,29 +2782,43 @@ DefaultScheduler::warnIfUnlicensedPluginsRendered()
     std::set<const Node*> visited;
     QStringList names;
     findUnlicensedNodesUpstream(output, visited, names);
-    const bool gui = !appPTR->isBackground();
     if ( names.isEmpty() ) {
-        if (gui && !_unlicensedWarning.isEmpty()) {
-            // the warning of the last render, unless another message replaced it since
-            QString message;
-            int type = eMessageTypeInfo;
-            output->getPersistentMessage(&message, &type, false);
-            if ( (type == eMessageTypeWarning) && (message == _unlicensedWarning) ) {
-                output->clearPersistentMessage(false);
-            }
-        }
-        _unlicensedWarning.clear();
-
         return;
     }
     const QString warning = tr("These plug-ins are not licensed: %1. The rendered frames may be degraded or watermarked.")
                             .arg( names.join( QString::fromUtf8(", ") ) );
     appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( output->getFullyQualifiedName().c_str() ), QDateTime::currentDateTime(), warning );
-    if (gui) {
-        // (in background mode, a persistent message is only printed: the log entry was)
+    // (in background mode, a persistent message is only printed: the log entry was)
+    if ( !appPTR->isBackground() && ( !output->hasPersistentMessage() || hasUnlicensedWarning(*output) ) ) {
         output->setPersistentMessage( eMessageTypeWarning, warning.toStdString() );
         _unlicensedWarning = warning;
     }
+}
+
+bool
+DefaultScheduler::hasUnlicensedWarning(const Node& output) const
+{
+    if ( _unlicensedWarning.isEmpty() ) {
+        return false;
+    }
+    QString message;
+    int type = eMessageTypeInfo;
+    output.getPersistentMessage(&message, &type, false);
+
+    return (type == eMessageTypeWarning) && (message == _unlicensedWarning);
+}
+
+void
+DefaultScheduler::clearUnlicensedWarning()
+{
+    // the warning of the last render, unless another message replaced it since: while it is there, the encoder of a
+    // Write node would post no message of its own (it posts one only when the node has none)
+    OutputEffectInstancePtr effect = _effect.lock();
+    const NodePtr output = effect ? effect->getNode() : NodePtr();
+    if ( output && hasUnlicensedWarning(*output) ) {
+        output->clearPersistentMessage(false);
+    }
+    _unlicensedWarning.clear();
 }
 
 void

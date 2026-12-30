@@ -1578,6 +1578,11 @@ AppManager::clearAllCaches()
         (*it)->getProject()->getNodes_recursive(nodes, false);
         for (const NodePtr& node : nodes) {
             node->resetRenderedUnlicensed();
+            // the decoder of a Read node, the encoder of a Write node: not nodes of the project
+            const NodePtr embedded = node->getEmbeddedPluginNode();
+            if (embedded) {
+                embedded->resetRenderedUnlicensed();
+            }
         }
     }
 

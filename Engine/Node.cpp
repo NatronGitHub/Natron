@@ -1231,8 +1231,6 @@ Node::removeAllImagesFromCache(bool blocking)
         return false;
     }
     appPTR->removeAllCacheEntriesForHolder(this, blocking);
-    // no watermarked image of an unlicensed render is left in the caches
-    resetRenderedUnlicensed();
 
     return true;
 }

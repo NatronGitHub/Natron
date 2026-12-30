@@ -899,8 +899,9 @@ TEST(OfxActionStatus, UnlicensedRenderContinues)
 // node and its plug-in, that the frames may be degraded or watermarked: in the error log, which background mode
 // (NatronRenderer, the tests) prints on stderr. (In the GUI, it is also the persistent warning of the Write node:
 // Tests/gui/test_unlicensed_write_warning.py.) Its frames are written. The frames may also come from the cache, rendered
-// unlicensed by the viewer: the node keeps the warning until its cached images are removed (Clear All Caches). A
-// licensed graph gets no warning, and neither does a disabled node, which is not rendered.
+// unlicensed by the viewer: the node keeps the warning until every cache is cleared (Clear All Caches, which also resets
+// the encoder of the Write node). A licensed graph gets no warning, and neither does a disabled node, which is not
+// rendered. (Each case runs even when an earlier one fails.)
 TEST(OfxActionStatus, UnlicensedWriteRenderWarns)
 {
     if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginActionStatus, kNatronTestPluginGenerator, PLUGINID_OFX_WRITEPFM }) ) {
@@ -912,7 +913,6 @@ TEST(OfxActionStatus, UnlicensedWriteRenderWarns)
         eViewer, // the viewer renders frames 1 and 2 unlicensed first, then the plug-in is licensed
         eViewerThenDisabled, // and the node is disabled
         eViewerThenCleared, // and the caches are cleared (Clear All Caches)
-        eViewerThenImagesRemoved, // and the node's images are removed from the caches
     };
     struct Case
     {
@@ -928,7 +928,6 @@ TEST(OfxActionStatus, UnlicensedWriteRenderWarns)
         { "FromTheViewerCache", NULL, eViewer, true },
         { "Disabled", NULL, eViewerThenDisabled, false },
         { "CachesCleared", NULL, eViewerThenCleared, false },
-        { "ImagesRemoved", NULL, eViewerThenImagesRemoved, false },
     };
 
     for (const Case& c : cases) {
@@ -946,16 +945,22 @@ TEST(OfxActionStatus, UnlicensedWriteRenderWarns)
             EXPECT_TRUE( bool( NatronTestPlugin::renderFrame(node, 1.) ) ) << c.id;
             EXPECT_TRUE( bool( NatronTestPlugin::renderFrame(node, 2.) ) ) << c.id;
             testing::internal::GetCapturedStdout();
-            ASSERT_TRUE( node->hasRenderedUnlicensed() ) << c.id;
+            EXPECT_TRUE( node->hasRenderedUnlicensed() ) << c.id;
         }
         if (c.before == eViewerThenDisabled) {
             node->setNodeDisabled(true);
         } else if (c.before == eViewerThenCleared) {
+            // the encoder of the Write node, which is not a node of the project, as if it had rendered unlicensed
+            const NodePtr encoder = write->getEmbeddedPluginNode();
+            EXPECT_TRUE( bool(encoder) ) << c.id;
+            if (encoder) {
+                encoder->setRenderedUnlicensed();
+            }
             appPTR->clearAllCaches();
             EXPECT_FALSE( node->hasRenderedUnlicensed() ) << c.id;
-        } else if (c.before == eViewerThenImagesRemoved) {
-            EXPECT_TRUE( node->removeAllImagesFromCache(true) ) << c.id;
-            EXPECT_FALSE( node->hasRenderedUnlicensed() ) << c.id;
+            if (encoder) {
+                EXPECT_FALSE( encoder->hasRenderedUnlicensed() ) << c.id << ": the encoder";
+            }
         }
         CounterScope status(std::string("ActionStatus.status.") + (c.unlicensedAction ? c.unlicensedAction : "render"),
                             c.unlicensedAction ? kOfxStatUnlicensed : kOfxStatOK);
@@ -983,7 +988,10 @@ TEST(OfxActionStatus, UnlicensedWriteRenderWarns)
             continue;
         }
         // once for the render of the two frames
-        ASSERT_EQ( warnings + 1, after.size() ) << c.id;
+        EXPECT_EQ( warnings + 1, after.size() ) << c.id;
+        if ( after.size() <= warnings ) {
+            continue;
+        }
         const std::string named = node->getFullyQualifiedName() + " (ActionStatus)";
         EXPECT_NE( std::string::npos, after.back().find(named) ) << c.id << ": " << after.back();
         const std::string::size_type first = errors.find(kUnlicensedRenderWarning);
