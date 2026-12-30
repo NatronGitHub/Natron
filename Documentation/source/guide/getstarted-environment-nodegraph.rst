@@ -19,6 +19,14 @@ Navigating inside the Node Graph
   (:kbd:`Cmd+Shift` on macOS). The same click on a selected node removes it and
   the nodes upstream of it from the selection. Then drag one of the selected
   nodes to move them all.
+- Add all the nodes upstream of the selected nodes to the selection:
+  :kbd:`Ctrl+Shift+Up`, or :menuselection:`Edit --> Select All Upstream Nodes`
+  in the right-click menu. :kbd:`Ctrl+Shift+Down`, or :menuselection:`Edit -->
+  Select All Downstream Nodes`, adds the nodes downstream. They follow the
+  links, masks included, but not the expressions, and don't enter the Groups.
+  The Viewers and Writers they reach are selected too, so check the selection
+  before you delete it. :kbd:`Shift+Up` and :kbd:`Shift+Down` add only the next
+  node.
 - Upgrade the selected nodes to the newest installed version of their plug-in
   or PyPlug: :menuselection:`Edit --> Upgrade to Latest Version` in the
   right-click menu (see :ref:`compositing-projects-plugin-versions`).

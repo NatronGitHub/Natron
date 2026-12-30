@@ -262,6 +262,10 @@ public Q_SLOTS:
     // add to the selection the nodes of the same plug-ins as the selected nodes
     void selectSimilarNodes();
 
+    // add to the selection all the nodes upstream, or downstream, of the selected nodes
+    void selectUpstreamNodes();
+    void selectDownstreamNodes();
+
     // upgrade the selected nodes to the latest versions of their plug-ins or PyPlugs, as one undo step (#2994)
     void upgradeSelectedNodes();
 
@@ -352,6 +356,19 @@ private:
     NodeGraph& operator=(const NodeGraph&) = delete;
 
     void showNodePanel(bool casIsCtrl, bool casIsShift, NodeGui* nearbyNode);
+
+    enum TreeDirectionEnum
+    {
+        eTreeDirectionUpstream,
+        eTreeDirectionDownstream
+    };
+
+    // nodes, then the nodes that the links reach from them in the given direction, masks included, each of them once.
+    // The walk stays in this graph, and skips the deleted and the hidden nodes
+    NodesGuiList getConnectedNodes(const NodesGuiList& nodes, TreeDirectionEnum direction) const;
+
+    // add to the selection the nodes that getConnectedNodes() finds from it; the last selected node stays the last
+    void extendSelection(TreeDirectionEnum direction);
 
     // Ctrl+Shift+click: add node and all the nodes upstream of it to selectionBefore, the selection before the click,
     // or, if node was in it, remove them from it

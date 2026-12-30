@@ -280,6 +280,10 @@ NodeGraph::keyPressEvent(QKeyEvent* e)
         selectAllNodes(true);
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectSimilar, modifiers, key) ) {
         selectSimilarNodes();
+    } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectUpstream, modifiers, key) ) {
+        selectUpstreamNodes();
+    } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectDownstream, modifiers, key) ) {
+        selectDownstreamNodes();
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphUpgradeNodes, modifiers, key) ) {
         upgradeSelectedNodes();
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphMakeGroup, modifiers, key) ) {
@@ -508,30 +512,79 @@ NodeGraph::selectSimilarNodes()
     }
 }
 
-void
-NodeGraph::toggleNodeAndUpstream(const NodeGuiPtr& node,
-                                 const NodesGuiList& selectionBefore)
+NodesGuiList
+NodeGraph::getConnectedNodes(const NodesGuiList& nodes,
+                             TreeDirectionEnum direction) const
 {
-    // the node and the nodes upstream of it, without a recursion, which a long graph would make too deep
-    std::set<NodeGuiPtr> tree;
-    NodesGuiList treeInOrder;
-    std::vector<NodeGuiPtr> toVisit(1, node);
-
-    while ( !toVisit.empty() ) {
-        const NodeGuiPtr current = std::move( toVisit.back() );
-        toVisit.pop_back();
-        if ( !tree.insert(current).second ) {
-            continue;
+    NodesGuiList found(nodes);
+    std::set<NodeGuiPtr> visited( nodes.begin(), nodes.end() );
+    const auto visit = [&](const NodeGuiPtr& nodeUi) {
+        // the graph of a Group has its own NodeGraph
+        if ( !nodeUi || (nodeUi->getDagGui() != this) || !nodeUi->isVisible() ) {
+            return;
         }
-        treeInOrder.push_back(current);
-        for (Edge * edge : current->getInputsArrows()) {
-            NodeGuiPtr input = edge->getSource();
-            if (input) {
-                toVisit.push_back( std::move(input) );
+        // a deleted node is deactivated; NodeGui::isActive() is that of QGraphicsItem, whether the window is active
+        const NodePtr node = nodeUi->getNode();
+        if ( node && node->isActivated() && visited.insert(nodeUi).second ) {
+            found.push_back(nodeUi);
+        }
+    };
+
+    // found grows during the walk; no recursion, which a long graph would make too deep
+    for (const NodeGuiPtr& current : found) {
+        if (direction == eTreeDirectionUpstream) {
+            for (Edge* edge : current->getInputsArrows()) {
+                visit( edge->getSource() );
+            }
+        } else {
+            // a node destroyed from Python stays in the graph until its deferred deletion
+            const NodePtr node = current->getNode();
+            if (node) {
+                for (const NodeWPtr& outputWeak : node->getGuiOutputs()) {
+                    const NodePtr output = outputWeak.lock();
+                    if (output) {
+                        visit( std::dynamic_pointer_cast<NodeGui>( output->getNodeGui() ) );
+                    }
+                }
             }
         }
     }
 
+    return found;
+}
+
+void
+NodeGraph::extendSelection(TreeDirectionEnum direction)
+{
+    if ( _imp->_selection.empty() ) {
+        return;
+    }
+    NodesGuiList selection = getConnectedNodes(_imp->_selection, direction);
+    // the last selected node stays the last, so that Shift+Up and Shift+Down go on from it
+    const NodeGuiPtr last = _imp->_selection.back();
+    selection.remove(last);
+    selection.push_back(last);
+    setSelection(selection);
+}
+
+void
+NodeGraph::selectUpstreamNodes()
+{
+    extendSelection(eTreeDirectionUpstream);
+}
+
+void
+NodeGraph::selectDownstreamNodes()
+{
+    extendSelection(eTreeDirectionDownstream);
+}
+
+void
+NodeGraph::toggleNodeAndUpstream(const NodeGuiPtr& node,
+                                 const NodesGuiList& selectionBefore)
+{
+    const NodesGuiList treeInOrder = getConnectedNodes(NodesGuiList(1, node), eTreeDirectionUpstream);
+    const std::set<NodeGuiPtr> tree( treeInOrder.begin(), treeInOrder.end() );
     const std::set<NodeGuiPtr> before( selectionBefore.begin(), selectionBefore.end() );
     const bool remove = (before.count(node) != 0);
     NodesGuiList selection;

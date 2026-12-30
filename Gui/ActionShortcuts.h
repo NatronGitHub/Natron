@@ -417,10 +417,16 @@ CLANG_DIAG_ON(uninitialized)
 #define kShortcutDescActionGraphNavigateDownstram "Navigate Tree Downward"
 
 #define kShortcutIDActionGraphSelectUp "selUp"
-#define kShortcutDescActionGraphSelectUp "Select Tree Upward"
+#define kShortcutDescActionGraphSelectUp "Extend Selection Upward"
 
 #define kShortcutIDActionGraphSelectDown "selDown"
-#define kShortcutDescActionGraphSelectDown "Select Tree Downward"
+#define kShortcutDescActionGraphSelectDown "Extend Selection Downward"
+
+#define kShortcutIDActionGraphSelectUpstream "selectUpstream"
+#define kShortcutDescActionGraphSelectUpstream "Select All Upstream Nodes"
+
+#define kShortcutIDActionGraphSelectDownstream "selectDownstream"
+#define kShortcutDescActionGraphSelectDownstream "Select All Downstream Nodes"
 
 #define kShortcutIDActionGraphSelectAll "selectAll"
 #define kShortcutDescActionGraphSelectAll "Select All Nodes"

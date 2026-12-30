@@ -419,6 +419,18 @@ NodeGraph::showMenu(const QPoint & pos)
     QObject::connect( selectSimilarAction, SIGNAL(triggered()), this, SLOT(selectSimilarNodes()) );
     editMenu->addAction(selectSimilarAction);
 
+    QAction* selectUpstreamAction = new ActionWithShortcut(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectUpstream,
+                                                           kShortcutDescActionGraphSelectUpstream, editMenu);
+    selectUpstreamAction->setEnabled( !_imp->_selection.empty() );
+    QObject::connect( selectUpstreamAction, SIGNAL(triggered()), this, SLOT(selectUpstreamNodes()) );
+    editMenu->addAction(selectUpstreamAction);
+
+    QAction* selectDownstreamAction = new ActionWithShortcut(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectDownstream,
+                                                             kShortcutDescActionGraphSelectDownstream, editMenu);
+    selectDownstreamAction->setEnabled( !_imp->_selection.empty() );
+    QObject::connect( selectDownstreamAction, SIGNAL(triggered()), this, SLOT(selectDownstreamNodes()) );
+    editMenu->addAction(selectDownstreamAction);
+
     // (#2994) a selected node whose plug-in or PyPlug has a newer version installed, which it can get
     QAction* upgradeAction = new ActionWithShortcut(kShortcutGroupNodegraph, kShortcutIDActionGraphUpgradeNodes,
                                                     kShortcutDescActionGraphUpgradeNodes, editMenu);
