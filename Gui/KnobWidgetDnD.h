@@ -71,8 +71,8 @@ public:
     bool drop(QDropEvent* e);
     void mouseEnter(QEvent* e);
     void mouseLeave(QEvent* e);
-    // the focus that a window deactivation takes from the widget, and gives back, keeps the user input given before
-    // it (focusIn() and focusOut() take the widget's focus event)
+    // the focus that a window deactivation or the knob's right-click menu takes from the widget, and gives back, keeps
+    // the user input given before it (focusIn() and focusOut() take the widget's focus event)
     void focusOut(const QFocusEvent* e);
     void focusIn(const QFocusEvent* e);
 

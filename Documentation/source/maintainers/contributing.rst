@@ -237,8 +237,9 @@ The functional tests of the main panels:
   ``test_param_drag_link.py`` (*Ctrl+drag* and *Ctrl+Shift+drag* links), ``test_properties_bin.py``
   (several panels and the buttons of their header), ``test_hover_focus_committed_field.py`` (a field keeps the
   keyboard focus until Return, then the viewer under the mouse gets it, unless a modal dialog shows; also after a
-  dialog or another window took the focus and gave it back; ``test_hover_focus_committed_field_real_focus.py``,
-  interactive, runs it with the real focus),
+  dialog, another window or its right-click menu took the focus and gave it back, while a field that only the mouse
+  over it focused still gives the focus to the viewer after its right-click menu;
+  ``test_hover_focus_committed_field_real_focus.py``, interactive, runs it with the real focus),
   ``test_param_interact_aspect.py`` (the size and aspect ratio of an OpenFX parameter interact),
   ``test_parametric_background_time.py`` (the parameter interacts and the background interact of a parametric
   parameter are drawn at the current frame, and again when it changes),

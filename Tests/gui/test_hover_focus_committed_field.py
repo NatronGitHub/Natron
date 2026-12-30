@@ -3,8 +3,9 @@
 # there: after Return, the mouse over the viewer gives the viewer the focus, and its OFX interacts get GainFocus, then
 # the pen motions (the interact of net.natron.test.OverlayFocus counts them, see test_overlay_focus.py). Checked:
 # - a field just clicked, also after its window was deactivated and activated again (with the real focus, by a dialog
-#   shown and closed, and by another window activated and closed: #2851), and a field with typed text not committed,
-#   keep the focus when the mouse goes over the viewer: no GainFocus, no pen motion;
+#   shown and closed, and by another window activated and closed: #2851) or after its right-click menu was opened and
+#   closed, and a field with typed text not committed, keep the focus when the mouse goes over the viewer: no
+#   GainFocus, no pen motion; a field that only the mouse gave the focus to doesn't keep it after its right-click menu;
 # - while its window is inactive, the wheel over the field clicked before doesn't change its value: the field doesn't
 #   have the focus;
 # - after Return, the mouse over the viewer gives it the focus: GainFocus, then pen motions, also after the window was
@@ -130,6 +131,29 @@ def activate_window(what):
     check(NatronGuiTest.hasFocus("HoverFocusField"), "%s: the field did not get the focus back with its window" % what)
 
 
+def right_click_menu_round_trip(what):
+    """The field's right-click menu opened and closed. With the real focus, Qt sends the field the FocusOut and FocusIn
+    of Qt::PopupFocusReason; with the synthetic one, the test sends them, in Qt's order."""
+    synthetic = synthetic_focus()
+
+    def send_focus(event_type):
+        QtWidgets.QApplication.sendEvent(field, QtGui.QFocusEvent(event_type, QtCore.Qt.PopupFocusReason))
+
+    def close_menu(title, text, class_name):
+        popup = QtWidgets.QApplication.activePopupWidget()
+        check(popup is not None, "%s: no popup is open" % what)
+        if synthetic:
+            send_focus(QtCore.QEvent.FocusOut)
+        popup.close()
+        if synthetic:
+            send_focus(QtCore.QEvent.FocusIn)
+        return None
+
+    context_menu(field, close_menu)
+    wait_idle()
+    check(NatronGuiTest.hasFocus("HoverFocusField"), "%s: the field did not get the focus back" % what)
+
+
 def check_hover(what, viewer_focused):
     gains, motions = counter("gain"), counter("motion")
     hover_viewer()
@@ -166,6 +190,21 @@ wait_idle()
 check(value.get() == 0.0, "the wheel over the field of an inactive window set the value %r" % value.get())
 activate_window("a click in the field, another window activated")
 check_hover("a click in the field, another window activated and closed", False)
+right_click_menu_round_trip("a click in the field, then its right-click menu")
+check_hover("a click in the field, then its right-click menu opened and closed", False)
+# a field that only the mouse gave the focus to: its right-click (the press, then the menu) doesn't make it keep the
+# focus, the viewer takes it when the mouse goes there
+press_key(field, "Return")  # no edit; the mouse over the viewer gives it the focus
+wait_idle()
+hover_viewer()
+NatronGuiTest.penEvent("HoverFocusField", "move", FW, FH, "none")
+wait_idle()
+check(NatronGuiTest.hasFocus("HoverFocusField"), "the mouse over the field did not give it the focus")
+NatronGuiTest.penEvent("HoverFocusField", "press", FW, FH, "right")
+NatronGuiTest.penEvent("HoverFocusField", "release", FW, FH, "right")
+right_click_menu_round_trip("the field given the focus by the mouse, then its right-click menu")
+check_hover("the field given the focus by the mouse, then its right-click menu opened and closed", True)
+click("HoverFocusField", FW, FH)
 field.selectAll()
 type_text(field, "3")
 check_hover("3 typed in the field, without Return", False)

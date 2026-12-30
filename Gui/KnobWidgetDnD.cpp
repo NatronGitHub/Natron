@@ -50,6 +50,7 @@ CLANG_DIAG_ON(uninitialized)
 
 #include "Gui/KnobGui.h"
 #include "Gui/KnobUndoCommand.h"
+#include "Gui/LineEdit.h"
 #include "Gui/GuiAppInstance.h"
 #include "Gui/Gui.h"
 #include "Gui/GuiApplicationManager.h"
@@ -133,7 +134,12 @@ KnobWidgetDnD::getWidget() const
 bool
 KnobWidgetDnD::mousePress(QMouseEvent* e)
 {
-    _imp->userInputSinceFocusIn = true;
+    // a click: the widget keeps the focus when the mouse leaves it (mouseLeave()). Not the right click that opens the
+    // knob's right-click menu, across which the user input is kept (focusOut()): a widget that the mouse gave the focus
+    // to doesn't keep it because of its menu
+    if ( !buttonDownIsRight(e) ) {
+        _imp->userInputSinceFocusIn = true;
+    }
     KnobGuiPtr guiKnob = _imp->getKnob();
     if (!guiKnob) {
         return false;
@@ -481,22 +487,13 @@ KnobWidgetDnD::mouseLeave(QEvent* /*e*/)
     }
 }
 
-namespace {
-// A focus out or in of a window deactivation and its activation (a dialog, another application): the focus leaves the
-// widget for a while and comes back to it, not a new focus
-bool
-isWindowFocusChange(const QFocusEvent* e)
-{
-    return e->reason() == Qt::ActiveWindowFocusReason;
-}
-}
-
 void
 KnobWidgetDnD::focusIn(const QFocusEvent* e)
 {
-    // a click in the widget before a dialog showed (or while it showed: the widget gets the focus when its window is
-    // activated again) still keeps the focus when the mouse leaves it (mouseLeave())
-    if ( !isWindowFocusChange(e) ) {
+    // the focus coming back after a window deactivation (a dialog, another application) or a popup: a click in the
+    // widget before (or, for a window, while a dialog showed: the widget gets the focus when its window is activated
+    // again) still keeps the focus when the mouse leaves it (mouseLeave()), as LineEdit keeps its uncommitted state
+    if ( !LineEdit::isFocusReturning(e) ) {
         _imp->userInputSinceFocusIn = false;
     }
 }
@@ -504,9 +501,20 @@ KnobWidgetDnD::focusIn(const QFocusEvent* e)
 void
 KnobWidgetDnD::focusOut(const QFocusEvent* e)
 {
-    if ( !isWindowFocusChange(e) ) {
-        _imp->userInputSinceFocusIn = false;
+    // the focus taken for a while by a window deactivation or by the knob's right-click menu, which gives it back
+    // (focusIn()). Another popup (a menu of the menu bar, a combo box's list) is where the user works now: the click is
+    // forgotten, so the widget loses the focus when the mouse leaves it, which ends its edit, as
+    // KnobSpinBox::isEditContinuing() ends an expression typed in the field there
+    if (e->reason() == Qt::ActiveWindowFocusReason) {
+        return;
     }
+    if (e->reason() == Qt::PopupFocusReason) {
+        KnobGuiPtr knob = _imp->knob.lock();
+        if ( knob && knob->isRightClickMenu( QApplication::activePopupWidget() ) ) {
+            return;
+        }
+    }
+    _imp->userInputSinceFocusIn = false;
 }
 
 NATRON_NAMESPACE_EXIT
