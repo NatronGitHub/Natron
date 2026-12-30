@@ -10,7 +10,9 @@
 # - the keypad's navigation keys (keypad 4 with Num Lock off, or with Shift on Windows and X11, which Qt reports as
 #   Qt::Key_Left with Qt::KeypadModifier) are kOfxKey_KP_Left etc., except on macOS, where Qt sets
 #   Qt::KeypadModifier on the arrow keys too: they stay kOfxKey_Left there.
-# The keys are sent as Qt key events (keyEvent(), without the shortcuts), as the window system gives them to Qt.
+# The keys are sent as Qt key events (QApplication.sendEvent(), without the shortcuts), as the window system gives them
+# to Qt, with an auto-repeat: the auto-repeat release gives no key up action, in the viewer and in the parameter
+# interact, which sent one.
 import sys
 
 import NatronGuiTest
@@ -53,9 +55,10 @@ def counts(prefix, sym):
 
 
 def send(widget, key, mods, text):
-    """A key press, a repeat of it and its release, as Qt key events."""
-    for event_type, repeat in ((QtCore.QEvent.KeyPress, False), (QtCore.QEvent.KeyPress, True),
-                               (QtCore.QEvent.KeyRelease, False)):
+    """A key press, held (one repeat), then released, as Qt key events: X11 and Wayland send the repeat as an
+    auto-repeat release and press pair, which gives no key up action."""
+    for event_type, repeat in ((QtCore.QEvent.KeyPress, False), (QtCore.QEvent.KeyRelease, True),
+                               (QtCore.QEvent.KeyPress, True), (QtCore.QEvent.KeyRelease, False)):
         QtWidgets.QApplication.sendEvent(widget, QtGui.QKeyEvent(event_type, key, mods, text, repeat))
     wait_idle()
 

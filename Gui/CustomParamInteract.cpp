@@ -628,6 +628,13 @@ CustomParamInteract::keyPressEvent(QKeyEvent* e)
 void
 CustomParamInteract::keyReleaseEvent(QKeyEvent* e)
 {
+    // X11 and Wayland send a held key as auto-repeat release and press pairs: the interact gets one key up, when the
+    // key is released, as the viewer overlays (ViewerTab::keyReleaseEvent())
+    if ( e->isAutoRepeat() ) {
+        e->ignore();
+
+        return;
+    }
     OfxPointD scale;
 
     scale.x = scale.y = 1.;
