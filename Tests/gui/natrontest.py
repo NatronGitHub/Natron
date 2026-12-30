@@ -24,14 +24,21 @@ GENERATOR = "net.natron.test.Generator"  # fills its output with 0.5 (Tests/OfxT
 
 
 def require_plugin(pluginID):
-    """Skip the test if the plug-in is not available (e.g. openfx-misc is not on OFX_PLUGIN_PATH).
+    """Skip the test if the plug-in is not available (e.g. openfx-misc is not on OFX_PLUGIN_PATH, or a PyPlug not on
+    NATRON_PLUGIN_PATH).
 
-    A missing test plug-in (net.natron.test.*) fails the test under ctest, which puts them on OFX_PLUGIN_PATH.
+    A missing test plug-in fails the test under ctest, which puts them on the paths: an OFX one (net.natron.test.*) on
+    OFX_PLUGIN_PATH, a PyPlug (fr.natron.test.*, Tests/data/pyplugs) on NATRON_PLUGIN_PATH.
     """
     if pluginID not in natron.getPluginIDs():
         check(not (pluginID.startswith("net.natron.test.") and os.environ.get("NATRON_TESTS_OFX_PLUGIN_BINARY")),
               "test plug-in %s not found: the build of Tests/OfxTestPlugin is broken" % pluginID)
-        NatronGuiTest.skip("plug-in %s not found (OFX_PLUGIN_PATH=%s)" % (pluginID, os.environ.get("OFX_PLUGIN_PATH", "")))
+        check(not (pluginID.startswith("fr.natron.test.") and os.environ.get("NATRON_PLUGIN_PATH")),
+              "test PyPlug %s not found on NATRON_PLUGIN_PATH=%s: it doesn't load"
+              % (pluginID, os.environ.get("NATRON_PLUGIN_PATH")))
+        NatronGuiTest.skip("plug-in %s not found (OFX_PLUGIN_PATH=%s, NATRON_PLUGIN_PATH=%s)"
+                           % (pluginID, os.environ.get("OFX_PLUGIN_PATH", ""),
+                              os.environ.get("NATRON_PLUGIN_PATH", "")))
 
 
 def require_ocio():
