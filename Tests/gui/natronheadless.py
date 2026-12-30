@@ -68,8 +68,9 @@ def require_plugins(*plugin_ids):
     ids = natron.getPluginIDs()
     missing = [p for p in plugin_ids if p not in ids]
     if missing:
-        raise Skipped("plug-ins %s not found (OFX_PLUGIN_PATH=%s)"
-                      % (", ".join(missing), os.environ.get("OFX_PLUGIN_PATH", "")))
+        raise Skipped("plug-ins %s not found (OFX_PLUGIN_PATH=%s, NATRON_PLUGIN_PATH=%s)"
+                      % (", ".join(missing), os.environ.get("OFX_PLUGIN_PATH", ""),
+                         os.environ.get("NATRON_PLUGIN_PATH", "")))
 
 
 def set_option(node, name, option):
