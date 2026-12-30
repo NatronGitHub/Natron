@@ -170,7 +170,10 @@ they are reported as skipped. In CI (``CI`` set), they only run where the job se
 ``NATRON_GUI_TESTS=1``, and are skipped otherwise: the Linux and macOS jobs of
 ``.github/workflows/ci.yml`` set it; the Linux job runs them under ``xvfb-run`` with the openbox
 window manager, the macOS job in the runner's login session (they are skipped if there is no OpenGL
-context). Configure with ``-DNATRON_BUILD_GUI_TESTS=OFF`` (a CMake option, unlike the environment
+context). The Linux job's screen is 1280x1024; the macOS runner's is 1024x768 at a device pixel ratio of 1, where
+the viewer and the node graph of the default layout are small. Run a new GUI test at both sizes
+(``xvfb-run -a -s "-screen 0 1024x768x24"``); "Writing a test" in :doc:`../devel/guitesting` says when a test
+gives its pane room. Configure with ``-DNATRON_BUILD_GUI_TESTS=OFF`` (a CMake option, unlike the environment
 variable ``NATRON_GUI_TESTS``) not to register them. Their caches go to the build tree
 (:option:`--cache-dir`). The plug-ins of
 ``Tests/OfxTestPlugin`` are on their ``OFX_PLUGIN_PATH``,

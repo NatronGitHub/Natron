@@ -261,7 +261,7 @@ def give_room(widget, share=0.75, width_share=None):
     width between them and the Properties bin: on a small screen (the macOS CI runner's is 1024x768, against
     1280x1024 under Xvfb on Linux) a viewer is then about 160 pixels high, where shapes and overlays of a few hundred
     pixels of the image cover each other, and the node graph shows a few nodes. A test that needs room in one of them
-    calls this first (see give_viewer_room()).
+    calls this first (see give_viewer_room() and give_graph_room()).
     """
     QtCore, _, QtWidgets = qt_modules()
     child = widget
@@ -289,6 +289,14 @@ def give_viewer_room(name="Viewer1", share=0.75, width_share=None):
     viewers = [w for w in all_widgets() if w.metaObject().className() == "Natron::ViewerTab" and w.objectName() == name]
     check(len(viewers) == 1, "%d viewer tabs named %s" % (len(viewers), name))
     give_room(viewers[0], share, width_share)
+
+
+def give_graph_room(share=0.75, width_share=None):
+    """Gives the pane of the node graph of the project share of the height of the window, and width_share of its
+    width if given (see give_room())."""
+    graphs = [w for w in all_widgets() if w.metaObject().className() == "Natron::NodeGraph" and w.isVisible()]
+    check(len(graphs) == 1, "%d node graphs shown" % len(graphs))
+    give_room(graphs[0], share, width_share)
 
 
 def fit_viewer(name="Viewer1"):

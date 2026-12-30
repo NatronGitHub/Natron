@@ -52,6 +52,7 @@ def point_near_both(merge, a, b):
                          % (merge.getScriptName(), line_a, line_b))
 
 
+give_graph_room()  # room for the nodes and the drags on a small screen
 merges = []
 for k in range(COUNT):
     merge = app.createNode(MERGE)

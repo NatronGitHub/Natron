@@ -366,6 +366,14 @@ that a viewer displays at a point (the alpha, when it shows the alpha channel).
 For the named controls of the viewer, ``natrontest.py`` has ``find_widget()``, ``click_widget()``,
 ``choose()`` (an item of a menu button), ``menu_items()`` and ``type_in_field()``.
 
+The CI runs the GUI tests on two screen sizes: 1280x1024 under Xvfb on Linux, and the macOS runner's
+1024x768, at a device pixel ratio of 1. In the default layout of a 1024x768 screen, the viewer is about 160 pixels
+high and the node graph shows a few nodes; a Retina screen, at 2x, shows neither case. Run a new test at both
+sizes, for example ``xvfb-run -a -s "-screen 0 1024x768x24" ctest -L gui -R <name>``. A test that needs a large
+viewer or node graph (shapes and handles a few hundred pixels apart, a long graph) first calls
+``give_viewer_room()`` or ``give_graph_room()`` of ``natrontest.py``, which give its pane most of the window, as a
+drag of the splitter's handle does. A test of the layout itself, or of a small viewer, keeps the default layout.
+
 During a playback, which is never idle, ``process()`` processes the events for a given time without waiting until
 the GUI is idle, ``check_playback_runs()`` fails unless the current frame changes, and
 ``check_playback_stopped()`` fails unless the GUI is idle and the frame stays the same. On X11, the ``XTest``
