@@ -19,7 +19,7 @@
 #   when the viewer has the focus again, even if it got it back before the dialog closed (#2874);
 # - with two viewers, the one interact of each overlay gets the LoseFocus of one viewer before the GainFocus of the
 #   other, also when a programmatic setFocus() gives the other one the focus during a drag, and no key typed there
-#   then (with the synthetic focus only: the second viewer's tab is hidden);
+#   then (the second viewer in a pane of its own);
 # - an overlay that appears while the viewer's window is not the active one, or the mouse over the viewer then, gets
 #   GainFocus only when the window is activated again, with the others (with the synthetic focus only:
 #   setWindowActive() fakes the activation);
@@ -328,30 +328,28 @@ def dialog_closed_button_held(title, text, class_name):
 # a dialog closed with the keyboard while the button is held, then the button released outside the viewer: the drag
 # goes on after the dialog (no pen up, no LoseFocus in its middle), and the first hover over the viewer after the
 # release ends it with a pen up at the drag's last pen position, then the LoseFocus of the focus that the dialog took
-# (synthetic focus only: the real one stays in the dialog's window until it is activated again)
-if synthetic_focus():
-    click("Viewer1", cx, cy)
-    ups += 1
-    gained += 2
-    pen("Viewer1", "press", cx, cy)
-    pen("Viewer1", "move", cx + 50, cy)
-    NatronGuiTest.setDialogAnswers([dialog_closed_button_held])
-    natron.informationDialog("Overlay focus during a drag", "Closed by the test, with the button still held.")
-    NatronGuiTest.setDialogAnswers([])
-    wait_idle()
-    check_focus("dialog closed with the button held", gained, lost, 2)
-    check(counter("dragUp") == ups, "dialog closed with the button held: %d pen ups" % (counter("dragUp") - ups))
-    NatronGuiTest.penEvent("NodeGraph", "release", 0, 0)
-    pen("Viewer1", "move", cx + 10, cy)
-    ups += 1
-    gained += 2
-    lost += 2
-    check_drag_pen_up("hover after a drag whose dialog closed with the button held", ups, cx + 50, cy)
-    check_focus("hover after a drag whose dialog closed with the button held", gained, lost, 2)
-    click("OverlayFocusField", fields[0].width() / 2.0, fields[0].height() / 2.0)
-    pen("Viewer1", "move", cx + 10, cy)
-    gained = lost = counter("gain")
-    check_focus("text field after the dialog closed with the button held", gained, lost, 0)
+click("Viewer1", cx, cy)
+ups += 1
+gained += 2
+pen("Viewer1", "press", cx, cy)
+pen("Viewer1", "move", cx + 50, cy)
+NatronGuiTest.setDialogAnswers([dialog_closed_button_held])
+natron.informationDialog("Overlay focus during a drag", "Closed by the test, with the button still held.")
+NatronGuiTest.setDialogAnswers([])
+wait_idle()
+check_focus("dialog closed with the button held", gained, lost, 2)
+check(counter("dragUp") == ups, "dialog closed with the button held: %d pen ups" % (counter("dragUp") - ups))
+NatronGuiTest.penEvent("NodeGraph", "release", 0, 0)
+pen("Viewer1", "move", cx + 10, cy)
+ups += 1
+gained += 2
+lost += 2
+check_drag_pen_up("hover after a drag whose dialog closed with the button held", ups, cx + 50, cy)
+check_focus("hover after a drag whose dialog closed with the button held", gained, lost, 2)
+click("OverlayFocusField", fields[0].width() / 2.0, fields[0].height() / 2.0)
+pen("Viewer1", "move", cx + 10, cy)
+lost += 2  # the click in the field: a LoseFocus each; the field keeps the focus over the viewer
+check_focus("text field after the dialog closed with the button held", gained, lost, 0)
 
 # a key in the viewer tab, not its OpenGL widget
 tab = viewer_tab("Viewer1")
@@ -361,10 +359,7 @@ try:
     shift("OverlayFocusViewerTab")
 finally:
     tab.setObjectName("Viewer1")
-if synthetic_focus():
-    gained += 2
-else:
-    gained = counter("gain")  # see the dialog above
+gained += 2
 keys += 4
 check_focus("key in the viewer tab", gained, gained - 2, 2, keys=keys)
 hover_node_graph()
@@ -378,7 +373,15 @@ viewer2.disconnectInput(0)
 check(viewer2.connectInput(0, second), "could not connect the second viewer")
 wait_idle()
 check(app.getViewer(viewer2.getScriptName()) is not None, "no tab for the second viewer")
+# in a pane of its own, next to the node graph, both viewers shown as a user has them (its tab would be behind the first
+# viewer's)
+pane2 = show_tab("nodeGraph").splitHorizontally()
+check(pane2 is not None, "could not split the node graph's pane")
+check(app.moveTab(viewer2.getScriptName(), pane2), "moveTab(%s) failed" % viewer2.getScriptName())
+wait_idle()
+show_tab("nodeGraph")
 show_tab("Viewer1")
+check(viewer_tab(viewer2.getScriptName()).isVisible(), "the second viewer is not shown")
 click("Viewer1", cx, cy)
 gained += 2
 check_focus("click in the first viewer", gained, lost, 2)
@@ -386,24 +389,21 @@ check_focus("click in the first viewer", gained, lost, 2)
 # callback calling setFocus() during the drag; no user action can do it): the first one sends LoseFocus after its pen
 # up, then the other one GainFocus; the key typed then in the other viewer, which the overlays have no focus from yet,
 # reaches none
-if synthetic_focus():
-    pen("Viewer1", "press", cx, cy)
-    pen("Viewer1", "move", cx + 30, cy)
-    NatronGuiTest.setFocus(viewer2.getScriptName())
-    shift(viewer2.getScriptName())
-    check_focus("focus given to the second viewer during a drag", gained, lost, 2, keys=keys)
-    pen("Viewer1", "release", cx + 30, cy)
-    gained += 2
-    lost += 2
-    check_focus("pen up of the drag in the first viewer", gained, lost, 2)
-    # and back to the first viewer with a click (the mouse is still over it): LoseFocus from the second one first
-    click("Viewer1", cx, cy)
-    gained += 2
-    lost += 2
-    check_focus("click in the first viewer after the second", gained, lost, 2)
-else:
-    # the second viewer's tab is behind the first one's, and a hidden widget can't get the focus
-    print("focus given to the second viewer during a drag: not checked with the real focus")
+pen("Viewer1", "press", cx, cy)
+pen("Viewer1", "move", cx + 30, cy)
+NatronGuiTest.setFocus(viewer2.getScriptName())
+check(NatronGuiTest.hasFocus(viewer2.getScriptName()), "the second viewer did not get the focus")
+shift(viewer2.getScriptName())
+check_focus("focus given to the second viewer during a drag", gained, lost, 2, keys=keys)
+pen("Viewer1", "release", cx + 30, cy)
+gained += 2
+lost += 2
+check_focus("pen up of the drag in the first viewer", gained, lost, 2)
+# and back to the first viewer with a click (the mouse is still over it): LoseFocus from the second one first
+click("Viewer1", cx, cy)
+gained += 2
+lost += 2
+check_focus("click in the first viewer after the second", gained, lost, 2)
 
 # the viewer's window deactivated (the user switched to another application): LoseFocus; an overlay that appears
 # then (its node enabled), and the mouse over the viewer, give no GainFocus until the window is activated again
