@@ -3545,20 +3545,22 @@ EffectInstance::setDoingInteractAction(bool doing)
 }
 
 namespace {
-// Sets the "during interact action" flag of an effect while one of its overlay actions runs, and clears it when the
-// action ends, also if it throws (#1621)
+// Sets the "during interact action" flag of an effect while one of its overlay actions runs, and gives it back its
+// previous value when the action ends, also if it throws (#1621): an action nested in another one (a draw while a pen-up
+// serves the events, RotoContext::evaluateNeatStrokeRender()) leaves the flag set for the rest of the outer one
 class DuringInteractActionSetter
 {
 public:
     explicit DuringInteractActionSetter(EffectInstance* effect)
         : _effect(effect)
+        , _previous( effect->isDoingInteractAction() )
     {
         _effect->setDoingInteractAction(true);
     }
 
     ~DuringInteractActionSetter()
     {
-        _effect->setDoingInteractAction(false);
+        _effect->setDoingInteractAction(_previous);
     }
 
     DuringInteractActionSetter(const DuringInteractActionSetter&) = delete;
@@ -3566,6 +3568,7 @@ public:
 
 private:
     EffectInstance* const _effect;
+    const bool _previous;
 };
 } // anonymous namespace
 

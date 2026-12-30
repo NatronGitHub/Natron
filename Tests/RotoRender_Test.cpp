@@ -3145,7 +3145,7 @@ TEST_F(RotoRenderTest, PremultiplyByShapesAfterASmallerWindow)
 
 // The neat render that follows a paint stroke, with a huge shape (4e10 pixels): the masks of the items other than the
 // stroke being painted are clipped to the RoI, as in the other renders; the whole box of every item was asked for
-// (#1942).
+// (#1942). Without a viewer, the pen-up leaves no neat render asked for: the next render was taken for it.
 TEST_F(RotoRenderTest, NeatRenderWithAHugeShape)
 {
     NodePtr rotoPaint = _nodes.create(PLUGINID_NATRON_ROTOPAINT);
@@ -3164,10 +3164,11 @@ TEST_F(RotoRenderTest, NeatRenderWithAHugeShape)
     stroke->setStrokeFinished();
     stroke->getLifeTimeFrameKnob()->setValue( (int)kTime );
     stroke->getBrushSizeKnob()->setValue(20.);
-    // the pen-up: the next render is the neat one (RotoContext::evaluateNeatStrokeRender(), which also waits for it)
+    // the pen-up (RotoContext::evaluateNeatStrokeRender()): no viewer renders the node, so no neat render started, and
+    // none stays asked for, which the next render would take for it
     context->evaluateNeatStrokeRender();
-    context->setIsDoingNeatRender(true);
-    ASSERT_TRUE( context->isDoingNeatRender() );
+    EXPECT_FALSE( context->mustDoNeatRender() );
+    EXPECT_FALSE( context->isDoingNeatRender() );
     // no stroke is being painted (headless): the mask of the shape covers the window, which a smaller request then
     // gets from the cache; the mask of the whole box, clipped to the format, was rendered
     const RectI window(250, 150, 350, 250);
@@ -3178,7 +3179,6 @@ TEST_F(RotoRenderTest, NeatRenderWithAHugeShape)
     EXPECT_TRUE( mask->getBounds().contains(inside) );
     EXPECT_TRUE( window.contains( mask->getBounds() ) ) << "the mask covers " << toString( mask->getBounds() );
     const Alpha image( renderFrame(rotoPaint, 0, RectI(0, 0, 500, 500)) );
-    context->setIsDoingNeatRender(false);
     EXPECT_EQ(1., image.at(300, 200) ) << "in the shape";
     EXPECT_GT(image.at(100, 50), 0.5) << "on the stroke";
     EXPECT_EQ(0., image.at(300, 50) ) << "outside";
