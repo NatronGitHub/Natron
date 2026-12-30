@@ -58,9 +58,9 @@ class NodeGraphPrivate;
 class NodeGraph
     : public QGraphicsView, public NodeGraphI, public PanelWidget
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
 
@@ -262,6 +262,9 @@ public Q_SLOTS:
     // add to the selection the nodes of the same plug-ins as the selected nodes
     void selectSimilarNodes();
 
+    // upgrade the selected nodes to the latest versions of their plug-ins or PyPlugs, as one undo step (#2994)
+    void upgradeSelectedNodes();
+
     void expandSelectedGroups();
 
     ///All these actions also work for backdrops
@@ -409,9 +412,9 @@ struct FindNodeDialogPrivate;
 class FindNodeDialog
     : public QDialog
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
 
@@ -443,9 +446,9 @@ struct EditNodeNameDialogPrivate;
 class EditNodeNameDialog
     : public QDialog
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
 
