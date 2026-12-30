@@ -34,6 +34,7 @@
 
 #include <algorithm> // std::any_of
 #include <atomic>
+#include <chrono>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -1228,8 +1229,14 @@ TEST(ReadWriteDecoderChoice, PluginReadOnAnotherThreadWhileTheMainThreadReplaces
     {
         // a lock held while a plug-in is destroyed would hang here: fail with a message instead
         const NatronTest::Watchdog watchdog("PluginReadOnAnotherThreadWhileTheMainThreadReplacesIt");
+        // Under valgrind, which runs one thread at a time, this loop kept the turn from the main thread (3178 s on the
+        // GitHub runner): there, it sleeps 1 ms every 16 reads (a yield can leave it the turn, a sleep can't).
+        const bool giveTurns = NatronTest::runningOnValgrind();
         const NatronTest::JoiningThread other([&] {
-            while (!done) {
+            for (int i = 0; !done; ++i) {
+                if ( giveTurns && (i % 16 == 15) ) {
+                    std::this_thread::sleep_for( std::chrono::milliseconds(1) );
+                }
                 const NodePtr encoder = writeNode->getEmbeddedWriter();
                 const NodePtr decoder = readNode->getEmbeddedReader();
                 if ( writeNode->isVideoWriter() ) {

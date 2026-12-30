@@ -1539,7 +1539,10 @@ no_sources_release() {
 # job's in progress) is read again after each wait of GH_WAIT, and deleted and sent again once it
 # is older than GH_STALE seconds, or at once when it is this job's own (an upload that failed
 # part-way, then refused when tried again: GH_RETRIED); this job's own upload that the server
-# completed anyway (its digest is this file's) returns 0
+# completed anyway (its digest is this file's) returns 0. An upload refused with an HTTP 404 whose
+# name isn't listed (another job's upload in progress, which GitHub doesn't list yet) is sent
+# again after each wait of GH_WAIT, and fails only after the last; another refusal of a name that
+# isn't listed fails at once
 gh_put() {
     local tag="$1" f="$2" a="$3" work st date dg n w stale own
     [ "$(filesize "$f")" -lt "$GH_MAX_BYTES" ] ||
@@ -1548,8 +1551,13 @@ gh_put() {
     ln "$f" "$work/$a" 2> /dev/null || cp "$f" "$work/$a"
     sleep "$GH_PACE"
     for w in $GH_WAIT -; do
-        if gh_retry release upload "$tag" "$work/$a" > /dev/null; then rm -rf "$work"; return 0; fi
+        # (its errors kept to tell an HTTP 404 from other refusals; the name has a space, which no
+        # asset name has)
+        if gh_retry release upload "$tag" "$work/$a" > /dev/null 2> "$work/upload errors"; then
+            cat "$work/upload errors" >&2; rm -rf "$work"; return 0
+        fi
         own=$GH_RETRIED
+        cat "$work/upload errors" >&2
         gh_retry release view "$tag" --json assets --jq '.assets[] | "\(.state) \(.updatedAt) \(.digest // "-") \(.name)"' > "$work/assets" ||
             { rm -rf "$work"; die "cannot upload $a to the release $tag"; }
         read -r st date dg < <(awk -v a="$a" '$4 == a { print $1, $2, $3; exit }' "$work/assets") || true
@@ -1565,7 +1573,10 @@ gh_put() {
                 echo "$a: already on $tag (uploaded meanwhile)"; return 3 ;;
             "")
                 if [ "$n" -ge "$GH_RELEASE_LIMIT" ]; then rm -rf "$work"; return 2; fi
-                rm -rf "$work"; die "cannot upload $a to the release $tag" ;;
+                if [ "$w" = - ] || ! grep -q 'HTTP 404' "$work/upload errors"; then rm -rf "$work"; die "cannot upload $a to the release $tag"; fi
+                echo "$a: not on $tag, maybe another job's upload in progress: again in $w s"
+                sleep "$w"
+                continue ;;
         esac
         stale=$(iso_date $(( ${SOURCE_ARCHIVE_NOW:-$(date +%s)} - GH_STALE )))
         if [ "$own" = 1 ] || [[ "$date" < "$stale" ]] || [ "$w" = - ]; then

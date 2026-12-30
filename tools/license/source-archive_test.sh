@@ -1335,7 +1335,10 @@ s=0; "$script" prune -L "$tmp/plist" > /dev/null 2>&1 || s=$?
 # limits (every upload with GH_FAKE_429_ALL); GH_FAKE_GONE: the deletion of that asset fails, another job having deleted it;
 # GH_FAKE_502: the first upload of that asset fails with an HTTP 502 after leaving it incomplete
 # (complete with GH_FAKE_502_DONE: the server finished it; another job's complete asset with
-# GH_FAKE_502_OTHER). "gh api repos/{owner}/{repo}/commits/TAG": the commit in $tmp/gh.tags/TAG
+# GH_FAKE_502_OTHER); GH_FAKE_HIDE: the first upload of that asset fails with an HTTP 404 while
+# another job's upload of it is in progress, which the next listing leaves out (complete in the
+# one after; with GH_FAKE_HIDE_ALL, every upload of it fails so, and no listing has it);
+# GH_FAKE_403_UPLOAD: the upload of that asset is refused (HTTP 403), nothing stored. "gh api repos/{owner}/{repo}/commits/TAG": the commit in $tmp/gh.tags/TAG
 # (a tag that exists). "create" also logs its options ("<tag> create-options <options>"); it fails
 # with GH_FAKE_CREATE_FAIL, and with --target when GH_FAKE_403_TARGET is set (GITHUB_TOKEN).
 # GH_FAKE_REPOS: one such tree per repository instead, GH_FAKE_REPOS/<owner>/<name> (GH_REPO's),
@@ -1375,6 +1378,7 @@ case $cmd in
                     if [ -e "$r.finish" ]; then : > "$r/$tag.starter"; else touch "$r.finish"; fi
                 fi
                 for f in "$r/$tag"/*; do [ -f "$f" ] || continue
+                    if [ "${f##*/}" = "${GH_FAKE_HIDE:-}" ] && { [ -n "${GH_FAKE_HIDE_ALL:-}" ] || [ -e "$r.hide" ]; }; then rm -f "$r.hide"; continue; fi
                     d=$(awk -v n="${f##*/}" '$1 == n { print $2 }' "$r/$tag.dates" 2> /dev/null)
                     echo "$(state "${f##*/}") ${d:-2026-12-18T00:00:00Z} sha256:$(shasum -a 256 "$f" | cut -d' ' -f1) ${f##*/}"; done ;;
             *digest*) for f in "$r/$tag"/*; do [ -f "$f" ] || continue
@@ -1408,6 +1412,11 @@ case $cmd in
                 if [ -n "${GH_FAKE_502_OTHER:-}" ]; then echo "another job's bytes" > "$r/$tag/$n"
                 elif [ -n "${GH_FAKE_502_DONE:-}" ]; then cp "$f" "$r/$tag/$n"; else head -c 1 "$f" > "$r/$tag/$n"; echo "$n" >> "$r/$tag.starter"; fi
                 echo "HTTP 502: Bad Gateway" >&2; exit 1
+            fi
+            if [ "$n" = "${GH_FAKE_403_UPLOAD:-}" ]; then echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; fi
+            if [ "$n" = "${GH_FAKE_HIDE:-}" ] && { [ -n "${GH_FAKE_HIDE_ALL:-}" ] || [ ! -e "$r.hidden" ]; }; then
+                touch "$r.hidden" "$r.hide"; echo "another job's bytes" > "$r/$tag/$n"
+                echo "HTTP 404: Not Found (https://uploads.github.com/repos/o/r/releases/1/assets?label=&name=$n)" >&2; exit 1
             fi
             if [ "$(find "$r/$tag" -type f | wc -l)" -ge "${GH_FAKE_LIMIT:-1000}" ]; then echo "HTTP 422: Validation Failed" >&2; exit 1; fi
             if [ "$n" = "${GH_FAKE_RACE:-}" ]; then
@@ -1685,6 +1694,35 @@ if [ "$s" = 0 ] && grep -q "^eight.tar.gz: already on .* (uploaded meanwhile)$" 
 else
     fail "upload: retried, another job's asset: status $s" "$(cat "$tmp/log")"
 fi
+# another job's upload in progress, which GitHub doesn't list yet (its HTTP 404 to this one's):
+# sent again after a wait, then left as that job's once listed; still not listed after the last
+# wait: fails; another refusal (HTTP 403) of an asset that isn't listed: fails at once
+rm -rf "$tmp/gh" "$tmp/gh.hide" "$tmp/gh.hidden"; mkdir "$tmp/gh"
+s=0; GH_FAKE_HIDE=eight.tar.gz "$script" upload "$t" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && grep -q "^eight.tar.gz: not on $u, maybe another job's upload in progress: again in 0 s$" "$tmp/log" &&
+    grep -q "^eight.tar.gz: already on $u (uploaded meanwhile)$" "$tmp/log" &&
+    grep -q "^uploaded 4 files to GitHub (1 already there), checked$" "$tmp/log"; then
+    pass "upload: another job's upload in progress, not listed yet: waited for"
+else
+    fail "upload: an unlisted upload in progress: status $s" "$(cat "$tmp/log")"
+fi
+rm -rf "$tmp/gh" "$tmp/gh.hide" "$tmp/gh.hidden"; mkdir "$tmp/gh"
+s=0; SOURCE_ARCHIVE_GH_WAIT="0 0" GH_FAKE_HIDE=eight.tar.gz GH_FAKE_HIDE_ALL=1 "$script" upload "$t" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && [ "$(grep -c "^eight.tar.gz: not on $u, maybe another job's upload in progress" "$tmp/log")" = 2 ] &&
+    grep -q "cannot upload eight.tar.gz to the release $u" "$tmp/log"; then
+    pass "upload: an asset still not listed after the last wait: fails"
+else
+    fail "upload: not listed, no wait left: status $s" "$(cat "$tmp/log")"
+fi
+rm -rf "$tmp/gh" "$tmp/gh.hide" "$tmp/gh.hidden"; mkdir "$tmp/gh"
+s=0; SOURCE_ARCHIVE_GH_WAIT="0 0" GH_FAKE_403_UPLOAD=eight.tar.gz "$script" upload "$t" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && ! grep -q "maybe another job's upload in progress" "$tmp/log" &&
+    grep -q "HTTP 403: Resource not accessible by integration" "$tmp/log" && grep -q "cannot upload eight.tar.gz to the release $u" "$tmp/log"; then
+    pass "upload: another refusal of an asset that isn't listed: fails at once"
+else
+    fail "upload: an HTTP 403 upload: status $s" "$(cat "$tmp/log")"
+fi
+rm -f "$tmp/gh.hide" "$tmp/gh.hidden"
 # a release that other jobs filled meanwhile (GitHub's limit): the next one
 echo nine > "$t/nine.tar.gz"; echo ten > "$t/ten.tar.gz"
 rm -rf "$tmp/gh"; mkdir "$tmp/gh"

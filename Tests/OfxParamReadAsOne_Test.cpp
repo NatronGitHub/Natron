@@ -47,6 +47,7 @@
 #include "Engine/Node.h"
 
 #include "OfxTestPlugin.h"
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
@@ -62,7 +63,10 @@ enum class ReadAsOne
 // While a thread sets the four dimensions of writeKnob to 0.25 or 0.75, alternately, with a short pause after each set
 // (eAnimation: the value of a key at frame 2, after a key of value 0 at frame 0), another one (as a render thread)
 // reads those of the parameter readParam of the test plug-in, 4000 times at least, through two getters of the parameter
-// suite. Returns the reads that mixed the two values; *firstMixed is the first such read.
+// suite. Returns the reads that mixed the two values; *firstMixed is the first such read. Under valgrind, which runs
+// one thread at a time, the reader ran for whole time slices that the writer couldn't get between (20 writes during
+// 84,522 reads in 10 s): there, the reader sleeps 1 ms once 16 reads have seen no write (a yield can leave it the turn:
+// on the GitHub runner, 113 and 148 writes in 60 s), and both have 60 s to reach their counts.
 int
 mixedReads(const KnobColorPtr& writeKnob,
            OFX::Host::Param::Instance* readParam,
@@ -101,11 +105,20 @@ mixedReads(const KnobColorPtr& writeKnob,
     int reads = 0;
     int writesDuring = 0;
     std::thread reader([&]() {
-        // 4000 reads at least, during 200 writes at least (10 s at most); the writes made before the first read don't count
+        // 4000 reads at least, during 200 writes at least (60 s at most); the writes made before the first read don't count
         const int writesBefore = writes;
-        const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        const bool waitForWriter = NatronTest::runningOnValgrind();
+        int writesSeen = writesBefore;
         int i = 0;
         for (; ( (i < 4000) || (writes - writesBefore < 200) ) && (std::chrono::steady_clock::now() < deadline); ++i) {
+            if ( waitForWriter && (i % 16 == 15) ) {
+                const int w = writes;
+                if (w == writesSeen) {
+                    std::this_thread::sleep_for( std::chrono::milliseconds(1) );
+                }
+                writesSeen = w;
+            }
             double v[4] = { 0., 0., 0., 0. };
             OfxStatus stat;
             if (animation) {
@@ -135,7 +148,7 @@ mixedReads(const KnobColorPtr& writeKnob,
     writer.join();
     // the changes that the writer posted to the main thread (KnobHolder::endChanges())
     KnobHolder::handleChangesPostedToMainThread();
-    EXPECT_GE(reads, 4000) << "too few reads in 10 s";
+    EXPECT_GE(reads, 4000) << "too few reads in 60 s";
     EXPECT_GE(writesDuring, 200) << "too few writes during the " << reads << " reads to test them";
 
     return mixed;

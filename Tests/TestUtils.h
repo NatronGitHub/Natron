@@ -59,6 +59,14 @@
 
 #include <gtest/gtest.h>
 
+// RUNNING_ON_VALGRIND, where valgrind's header was there at build time (the Linux SDK, whose packages run the tests
+// under valgrind)
+#if defined(__has_include)
+#if __has_include(<valgrind/valgrind.h>)
+#include <valgrind/valgrind.h>
+#endif
+#endif
+
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
@@ -75,6 +83,22 @@
 #include "Engine/ViewerInstance.h"
 
 namespace NatronTest {
+// Whether the tests run under valgrind, which runs one thread at a time, for whole time slices: there, a race test
+// whose thread loops without blocking while another one must progress gives it the turn, or the other one barely runs
+// (false where valgrind's header was not there at build time). A short sleep always gives it; a yield may not, unless
+// valgrind runs with its fair scheduler (--fair-sched=yes, as the package script does: tools/jenkins/common.sh).
+inline bool
+runningOnValgrind()
+{
+#ifdef RUNNING_ON_VALGRIND
+
+    return RUNNING_ON_VALGRIND != 0;
+#else
+
+    return false;
+#endif
+}
+
 // The name of the current test, "Suite.Name" (empty outside a test, e.g. in an environment set-up)
 inline std::string
 currentTestName()
@@ -146,8 +170,8 @@ growsLinearly(unsigned long long smallCount,
     }
     if (largeCount > budget) {
         return testing::AssertionFailure() << "the count went from " << smallCount << " to " << largeCount
-                                           << " for a graph " << kGrowthSizeRatio << " times larger (budget: " << budget
-                                           << ")";
+               << " for a graph " << kGrowthSizeRatio << " times larger (budget: " << budget
+               << ")";
     }
 
     return testing::AssertionSuccess();
@@ -185,7 +209,7 @@ isPluginAvailable(const std::string& pluginID)
 requirePlugins(std::initializer_list<const char*> pluginIDs,
                const char* bundle)
 {
-    for (const char* id : pluginIDs) {
+    for (const char * id : pluginIDs) {
         if ( !isPluginAvailable(id) ) {
             skip(std::string("plug-in ") + id + " not found (needs " + bundle + " in OFX_PLUGIN_PATH)");
 
@@ -884,7 +908,8 @@ private:
 };
 
 // If the threads deadlock, nothing else can report it: abort after a while.
-// Stops (and joins its thread) when destroyed, also when the test exits early.
+// Stops (and joins its thread) when destroyed, also when the test exits early. The 60 s are 600 sleeps of 100 ms, not
+// wall-clock time: where this thread gets few turns (under valgrind, which runs one thread at a time), it fires later.
 class Watchdog
 {
     std::atomic<bool> _done;
