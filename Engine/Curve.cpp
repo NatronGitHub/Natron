@@ -493,22 +493,12 @@ Curve::addKeyFrame(KeyFrame key)
 {
     std::lock_guard<std::recursive_mutex> l(_imp->_lock);
 
-    // bool, string and choice keyframes are constant. A new keyframe of an int parameter is constant too, unless its
-    // plug-in set the parameter's interpolation (kOfxParamInterpType, KnobI::setDefaultKeyFrameInterpolation()); a
-    // keyframe that replaces one at the same time takes the interpolation of the keyframe it replaces, which the user
-    // may have changed in the Curve Editor, whatever the interpolation it comes with (a keyframe pasted from a double
-    // parameter, for example)
+    // bool, string and choice keyframes are constant. Another keyframe keeps its interpolation: the one that a new
+    // keyframe of the param gets (KnobI::getKeyFrameInterpolationForNewKey(), Constant on an int param without
+    // kOfxParamInterpType), or the one of a keyframe that comes back (an undo) or is pasted
     if ( (_imp->type == CurvePrivate::eCurveTypeBool) || (_imp->type == CurvePrivate::eCurveTypeString) ||
          ( _imp->type == CurvePrivate::eCurveTypeIntConstantInterp) ) {
         key.setInterpolation(eKeyframeTypeConstant);
-    } else if (_imp->type == CurvePrivate::eCurveTypeInt) {
-        KeyframeTypeEnum ownerInterp = eKeyframeTypeNone;
-        const bool hasInterp = _imp->owner && _imp->owner->getDefaultKeyFrameInterpolation(&ownerInterp);
-        if (!hasInterp) {
-            const KeyFrameSet::const_iterator replaced = _imp->keyFrames.find(key);
-            const bool isNew = ( replaced == _imp->keyFrames.end() );
-            key.setInterpolation(isNew ? eKeyframeTypeConstant : replaced->getInterpolation());
-        }
     }
 
     std::pair<KeyFrameSet::iterator, bool> it = addKeyFrameNoUpdate(key);

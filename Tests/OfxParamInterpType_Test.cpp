@@ -827,16 +827,13 @@ TEST_F(OfxParamInterpTypeTest, NewValueKeepsTheKeyInterpolation)
     // a new keyframe of that param is still Constant
     ignore_result( plainInt->setValueAtTime(9., 1, ViewSpec::all(), 0, eValueChangedReasonUserEdited, &key) );
     EXPECT_EQ( eKeyframeTypeConstant, interpAt("plainInt", 9.) );
-    // a Smooth keyframe added there (a paste from a double param) takes the interpolation of the keyframe it
-    // replaces, and is Constant at a new time
+    // a keyframe added there with its own interpolation (a paste, from a double param too) keeps it
     CurvePtr plainIntCurve = plainInt->getCurve(ViewIdx(0), 0);
     ASSERT_TRUE(plainIntCurve);
     ignore_result( plainIntCurve->addKeyFrame( KeyFrame(1., 5., 0., 0., eKeyframeTypeSmooth) ) );
-    EXPECT_EQ( eKeyframeTypeLinear, interpAt("plainInt", 1.) );
-    ignore_result( plainIntCurve->addKeyFrame( KeyFrame(9., 2., 0., 0., eKeyframeTypeSmooth) ) );
-    EXPECT_EQ( eKeyframeTypeConstant, interpAt("plainInt", 9.) );
+    EXPECT_EQ( eKeyframeTypeSmooth, interpAt("plainInt", 1.) );
     ignore_result( plainIntCurve->addKeyFrame( KeyFrame(11., 2., 0., 0., eKeyframeTypeSmooth) ) );
-    EXPECT_EQ( eKeyframeTypeConstant, interpAt("plainInt", 11.) );
+    EXPECT_EQ( eKeyframeTypeSmooth, interpAt("plainInt", 11.) );
     // the plug-in
     const OfxParameterSuiteV1* suite = NatronTestPlugin::parameterSuite();
     ASSERT_TRUE(suite);
@@ -852,4 +849,38 @@ TEST_F(OfxParamInterpTypeTest, NewValueKeepsTheKeyInterpolation)
         "del got\n";
     std::string error, output;
     EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+}
+
+// The undo of the removal of a keyframe (Knob<T>::setKeyFrame(), from the Curve Editor and the Dope Sheet) brings it
+// back with its interpolation, also on an integer param without the property, whose new keyframes are Constant: a
+// keyframe that the user had made Linear or Catmull-Rom came back Constant.
+TEST_F(OfxParamInterpTypeTest, UndoOfARemovedKeyKeepsItsInterpolation)
+{
+    if (!_node) {
+        return;
+    }
+    for (const char* name : { "plainInt", "plainDouble", "linearInt" }) {
+        SCOPED_TRACE(name);
+        KnobIPtr k = knob(name);
+        ASSERT_TRUE( bool(k) );
+        CurvePtr curve = k->getCurve(ViewIdx(0), 0);
+        ASSERT_TRUE(curve);
+        ignore_result( k->onKeyFrameSet(1., ViewIdx(0), 0) );
+        ignore_result( k->onKeyFrameSet(5., ViewIdx(0), 0) );
+        KeyFrame changed;
+        EXPECT_TRUE( k->setInterpolationAtTime(eCurveChangeReasonCurveEditor, ViewSpec::all(), 0, 5., eKeyframeTypeCatmullRom, &changed) );
+        KeyFrame removed;
+        ASSERT_TRUE( curve->getKeyFrameWithTime(5., &removed) );
+        k->deleteValueAtTime(eCurveChangeReasonCurveEditor, 5., ViewSpec::all(), 0, false);
+        ASSERT_EQ( eKeyframeTypeNone, interpAt(name, 5.) );
+        // the undo
+        EXPECT_TRUE( k->setKeyFrame(removed, ViewIdx(0), 0, eValueChangedReasonUserEdited) );
+        EXPECT_EQ( eKeyframeTypeCatmullRom, interpAt(name, 5.) );
+        // a new keyframe still gets the param's interpolation
+        ignore_result( k->onKeyFrameSet(9., ViewIdx(0), 0) );
+        EXPECT_EQ( k->getKeyFrameInterpolationForNewKey(), interpAt(name, 9.) );
+    }
+    EXPECT_EQ( eKeyframeTypeConstant, interpAt("plainInt", 9.) );
+    EXPECT_EQ( eKeyframeTypeSmooth, interpAt("plainDouble", 9.) );
+    EXPECT_EQ( eKeyframeTypeLinear, interpAt("linearInt", 9.) );
 }
