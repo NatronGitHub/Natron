@@ -305,6 +305,9 @@ Gui::abortProject(bool quitApp,
     }
     _imp->saveGuiGeometry();
 
+    // The Edit menu loses its undo/redo actions, and the undo group its active stack: else the stack that was active
+    // (often the Node Graph's) stayed so, and making it active again put no action back in the menu
+    _imp->_undoStacksGroup->setActiveStack(nullptr);
     _imp->setUndoRedoActions(0, 0); // also resets the current undo/redo actions
     if (quitApp) {
         if (app) {
