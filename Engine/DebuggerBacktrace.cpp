@@ -24,7 +24,9 @@
 
 #include "DebuggerBacktrace.h"
 
+#include "Global/ProcInfo.h"
 #include "Global/PythonUtils.h"
+#include "Global/StrUtils.h"
 
 #include <atomic>
 #include <csignal>
@@ -58,7 +60,7 @@ namespace {
 // Set once by install(), before the handlers, and never freed: a handler may run during the static destructors
 const std::string* g_command = nullptr;
 #ifdef _WIN32
-char* g_commandLine = nullptr; // the writable command line of CreateProcessA, made once: print() doesn't allocate
+wchar_t* g_commandLine = nullptr; // the writable command line of CreateProcessW, made once: print() doesn't allocate
 wchar_t* g_environment = nullptr; // the environment of the command (environmentWithoutBundledPython()), or null
 LPTOP_LEVEL_EXCEPTION_FILTER g_previousFilter = nullptr;
 #endif
@@ -102,7 +104,7 @@ runCommand()
 {
 #ifdef _WIN32
     // CreateProcess, not std::system(): cmd.exe would strip the first and last quotes of a command that has several
-    STARTUPINFOA startup;
+    STARTUPINFOW startup;
     ZeroMemory( &startup, sizeof(startup) );
     startup.cb = sizeof(startup);
     startup.dwFlags = STARTF_USESTDHANDLES;
@@ -117,7 +119,7 @@ runCommand()
     }
     PROCESS_INFORMATION process;
     ZeroMemory( &process, sizeof(process) );
-    if ( !CreateProcessA(NULL, g_commandLine, NULL, NULL, TRUE, g_environment ? CREATE_UNICODE_ENVIRONMENT : 0,
+    if ( !CreateProcessW(NULL, g_commandLine, NULL, NULL, TRUE, g_environment ? CREATE_UNICODE_ENVIRONMENT : 0,
                          g_environment, NULL, &startup, &process) ) {
         std::fprintf(stderr, "DebuggerBacktrace: could not start the command (error %lu)\n", (unsigned long)GetLastError());
 
@@ -152,17 +154,8 @@ environmentWithoutBundledPython()
     if ( !NATRON_PYTHON_NAMESPACE::pythonPathWithoutBundledPython(&value) ) {
         return nullptr;
     }
-    // setupPythonEnv() set PYTHONPATH with putenv(), in the ANSI code page
-    std::wstring pythonPath;
-    if ( !value.empty() ) {
-        const int n = MultiByteToWideChar(CP_ACP, 0, value.c_str(), -1, NULL, 0);
-        if (n <= 1) {
-            return nullptr; // not converted: the command inherits the environment, rather than losing PYTHONPATH
-        }
-        pythonPath.assign(n, L'\0');
-        MultiByteToWideChar(CP_ACP, 0, value.c_str(), -1, &pythonPath[0], n);
-        pythonPath.resize(n - 1);
-    }
+    // UTF-8, as setupPythonEnv() read it (ProcInfo::getenv_wrapper())
+    const std::wstring pythonPath = StrUtils::utf8_to_utf16(value);
     LPWCH environment = GetEnvironmentStringsW();
     if (!environment) {
         return nullptr;
@@ -314,8 +307,10 @@ install(const std::string& command)
 #endif
 #ifdef _WIN32
     g_command = new std::string( expandCommand(command, pid) ); // never deleted (see g_command)
-    g_commandLine = new char[g_command->size() + 1];
-    std::memcpy( g_commandLine, g_command->c_str(), g_command->size() + 1 );
+    // (UTF-8: a path in the command, e.g. a log under a user folder named with an accent, keeps its characters)
+    const std::wstring commandLine = StrUtils::utf8_to_utf16(*g_command);
+    g_commandLine = new wchar_t[commandLine.size() + 1];
+    std::memcpy( g_commandLine, commandLine.c_str(), (commandLine.size() + 1) * sizeof(wchar_t) );
     g_environment = environmentWithoutBundledPython(); // never deleted (see g_command)
 #else
     g_command = new std::string( pythonPathCommands() + expandCommand(command, pid) ); // never deleted (see g_command)
@@ -333,9 +328,10 @@ install(const std::string& command)
 void
 installFromEnvironment()
 {
-    const char* command = std::getenv("NATRON_BACKTRACE_COMMAND");
+    // (in UTF-8 on Windows too: ProcInfo::getenv_wrapper())
+    const std::string command = ProcInfo::getenv_wrapper("NATRON_BACKTRACE_COMMAND");
 
-    if (command) {
+    if ( !command.empty() ) {
         install(command);
     }
 }
