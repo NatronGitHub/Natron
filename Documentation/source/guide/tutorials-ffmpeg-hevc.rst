@@ -65,7 +65,7 @@ Use a Write node with a ``.mov``, ``.mp4`` or ``.mkv`` file name, select the
 - **Alpha**: leave it unchecked (the default). HEVC files for distribution
   have no alpha channel.
 - **File Colorspace**: the display encoding of the video, usually Rec. 709
-  (``nuke_rec709`` in the default OpenColorIO config).
+  (``Rec 709 Curve`` in Natron's default OpenColorIO config, *natron*).
 - **Pref. Pixel Coding**: ``YUV420``. This is what players and web sites
   expect. The default, ``YUV422``, makes files that many players cannot
   decode.
@@ -99,11 +99,13 @@ only play HEVC tagged ``hvc1``. Change the tag without re-encoding with:
    ffmpeg -i input.mp4 -c copy -tag:v hvc1 output.mp4
 
 WriteFFmpeg writes the color primaries and the transfer function that match
-the **File Colorspace** (Rec. 709 for ``nuke_rec709``), but not the Y'CbCr
-matrix. It converts RGB to Y'CbCr with the Rec. 709 matrix when the image
-height is 720 or more, and with the Rec. 601 matrix below that. Players
-usually guess the matrix right for HD images, but you can write it in the
-file without re-encoding (this command also sets the ``hvc1`` tag):
+the **File Colorspace** (Rec. 709 for ``Rec 709 Curve``), and the Y'CbCr
+matrix that it converts RGB to Y'CbCr with: Rec. 709 when the image height is
+720 or more, Rec. 601 below that, and Rec. 2020 with the Rec. 2020
+primaries. x265 stores them in the HEVC bitstream. To change them without
+re-encoding, for example in a file written by an application that leaves
+them out, rewrite them in the bitstream and in the container (this command
+also sets the ``hvc1`` tag):
 
 .. code-block:: sh
 

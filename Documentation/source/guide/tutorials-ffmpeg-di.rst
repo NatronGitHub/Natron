@@ -93,18 +93,23 @@ in its **File Colorspace** parameter (an OpenColorIO color space) before
 writing them. A default is chosen from the file type, but check it and choose
 what the next application expects:
 
-- **OpenEXR**: keep the images scene-linear (``Linear`` in the default
-  OpenColorIO config). 16-bit half float, the default for EXR, is enough for
-  almost all images and is half the size of 32-bit float.
-- **DPX**: use a log encoding (for example ``Cineon``) when the grading
-  application expects log images, or a display encoding (for example
-  ``nuke_rec709``) when it expects video images. Write 10 bits or more.
+- **OpenEXR**: keep the images scene-linear (``Linear sRGB / REC.709 D65``
+  in Natron's default OpenColorIO config, *natron*). 16-bit half float, the
+  default for EXR, is enough for almost all images and is half the size of
+  32-bit float.
+- **DPX**: use a log encoding (for example ``Cineon Log Curve``) when the
+  grading application expects log images, or a display encoding (for example
+  ``Rec 709 Curve``) when it expects video images. Write 10 bits or more.
 - **ProRes, DNxHR and DNxHD**: these are video formats. The images are
-  converted to a display encoding (usually Rec. 709, ``nuke_rec709`` in the
-  default config), then from RGB to Y'CbCr with limited ("video") range
+  converted to a display encoding (usually Rec. 709, ``Rec 709 Curve`` in
+  the default config), then from RGB to Y'CbCr with limited ("video") range
   (except DNxHR 444, which stays RGB).
   Use at least 10 bits per component: 8-bit intermediates may show banding
   after grading.
+
+The color space names depend on the OpenColorIO config of the project (see
+:doc:`compositing-ocio-configs`): for example, the *blender* config calls
+them ``Linear``, ``Cineon`` and ``nuke_rec709``.
 
 Y'CbCr 4:2:2 codecs keep the color information at half the horizontal
 resolution. Prefer a 4:4:4 codec (ProRes 4444, DNxHR 444) for green-screen
@@ -125,8 +130,9 @@ Writing image sequences from Natron
 
 Use a Write node with a file name that contains a frame number, such as
 ``shot_010.####.exr``. The node that does the writing is
-:ref:`WriteOIIO <fr.inria.openfx.WriteOIIO>`. Its main parameters for
-intermediates are:
+:ref:`WriteOIIO <fr.inria.openfx.WriteOIIO>` for EXR, DPX and TIFF files,
+and :ref:`WritePNG <fr.inria.openfx.WritePNG>` for PNG files. The main
+parameters of WriteOIIO for intermediates are:
 
 - **File Colorspace**: see above.
 - **Bit Depth**: ``auto`` writes 16-bit half float for EXR and 16-bit integer
@@ -136,6 +142,10 @@ intermediates are:
   ``dwab`` are lossy, but give much smaller files.
 - **Output Components**: choose ``RGBA`` to write the alpha channel, ``RGB``
   otherwise.
+
+WritePNG has the same **File Colorspace** and **Output Components**
+parameters. Its bit depth parameter is **Depth**: choose ``16-bit`` for the
+PNG sequences that ffmpeg reads below (the default is ``8-bit``).
 
 
 Writing ProRes or DNxHR from Natron
@@ -168,13 +178,26 @@ result in **Selected Pixel Coding** and **Bit Depth**. To keep the alpha
 channel with ProRes 4444 or 4444 XQ, check **Alpha** (the input must be
 RGBA).
 
-For all the ProRes profiles and for DNxHR/DNxHD (except DNxHR 444),
-WriteFFmpeg writes Rec. 709 color metadata when the image height is 720 or
-more, and Rec. 601 metadata (with PAL or NTSC primaries) for smaller images,
-with the Rec. 709 transfer function in both cases. **Write NCLC**, checked by
-default, also writes them in the QuickTime ``colr`` atom. For ProRes, they
-are also written in the header of each frame. For DNxHR 444, it only writes
-the primaries and the transfer function that match the **File Colorspace**.
+WriteFFmpeg writes the color metadata in the QuickTime ``colr`` atom, and
+for ProRes also in the header of each frame:
+
+- the color primaries and the transfer function of the **File Colorspace**
+  (Rec. 709 for ``Rec 709 Curve``). For a color space that it doesn't
+  recognize, a Y'CbCr file gets the Rec. 709 transfer function, and the
+  Rec. 709 primaries when the image height is 720 or more, or the PAL or NTSC
+  primaries for smaller images. ProRes files only have the Rec. 709, PQ
+  and HLG transfer functions, in the frame header and in the ``colr`` atom:
+  the Rec. 601 and Rec. 2020 ones are written as Rec. 709, and the others
+  (sRGB, linear, log) as unspecified;
+- the Y'CbCr matrix that it converts RGB to Y'CbCr with: Rec. 709 when the
+  image height is 720 or more, Rec. 601 for smaller images, and Rec. 2020
+  with the Rec. 2020 primaries. DNxHD and DNxHR always use the Rec. 709
+  matrix, the one that FFmpeg's encoder writes in their frame header, where
+  decoders read it. DNxHR 444 is RGB, and is tagged as RGB.
+
+**Write NCLC**, checked by default, also writes the three codes of a Y'CbCr
+file as metadata of the video stream, which only some containers keep
+(Matroska and NUT, not QuickTime).
 
 WriteFFmpeg cannot write MXF files, and it does not write audio. Use
 ``ffmpeg`` for those, as shown below.
@@ -308,7 +331,7 @@ To bring a ProRes or DNxHR file back into Natron as an image sequence, see
 
 ffmpeg uses the color metadata of the input file to convert from Y'CbCr to
 RGB, so check it with ``ffprobe`` first. Read the DPX files in Natron with
-the matching **File Colorspace** (for example ``nuke_rec709``).
+the matching **File Colorspace** (for example ``Rec 709 Curve``).
 
 See also
 --------
