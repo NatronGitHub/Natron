@@ -131,6 +131,9 @@ try:
     check(text.startswith(REPORT_TITLE + "\n" + reports[0]), "the report dialog doesn't show the upgrades: %r" % text)
     check("When the project was opened:" in text, "the report dialog lost the report of the load: %r" % text)
     check(not buttons[0].isEnabled(), "Upgrade All Nodes is still enabled after the upgrades")
+    # the shortcuts of Edit > Undo and Redo are those of the main window, which gets them back when the report closes
+    dialog.close()
+    wait_idle()
     check_undo_redo(lambda: graph_state(loaded, names), before, after, "Upgrade All Nodes", "NodeGraph",
                     undo_again=True)
 finally:

@@ -1640,6 +1640,11 @@ GuiAppInstance::upgradeAllNodesFromLoadReport()
     const std::list<NodeUpgradeResult> reports = upgradeNodesToLatestMajors( getProject(), undo.get() );
     if ( graph && !undo->empty() ) {
         graph->pushUndoCommand( new UpgradeNodesCommand( graph, std::move(undo) ) );
+        // Edit > Undo undoes the upgrades: the stack of the Node Graph becomes the active one, as when the Node Graph
+        // takes the focus (the button gave it to the dialog)
+        if ( QUndoStack* stack = graph->getUndoStack() ) {
+            stack->setActive();
+        }
     }
     const QString text = nodeUpgradeReportText(reports);
     printNodeUpgradeReport(text);
