@@ -366,6 +366,13 @@ that a viewer displays at a point (the alpha, when it shows the alpha channel).
 For the named controls of the viewer, ``natrontest.py`` has ``find_widget()``, ``click_widget()``,
 ``choose()`` (an item of a menu button), ``menu_items()`` and ``type_in_field()``.
 
+During a playback, which is never idle, ``process()`` processes the events for a given time without waiting until
+the GUI is idle, ``check_playback_runs()`` fails unless the current frame changes, and
+``check_playback_stopped()`` fails unless the GUI is idle and the frame stays the same. On X11, the ``XTest``
+class of ``natrontest.py`` makes real key presses (``keys()``, with "Mod+Key" names: X keysym names, or Latin-1
+characters), pointer motions (``move()``) and clicks (``click()``) through the X server, as a keyboard and a
+mouse do; its ``close()`` puts the pointer back where it was, since the next tests run in the same X server.
+
 ``natroncontrast.py`` measures how readable the GUI is, on its rendered pixels: ``samples()`` grabs the widgets
 under the given windows and gives, for each piece of text, its colour, the colour under it and their contrast
 ratio (WCAG 2.x), ``graphics_samples()`` does the same for the text items of a graphics view (the labels of the
@@ -497,6 +504,14 @@ their delivery is dropped: Qt's own record of the pointer, its position and its 
    text of ``QKeySequence``, e.g. ``"F"``, ``"Ctrl+Z"``, ``"Backspace"``, ``"Return"``, or several keys
    separated by commas. As for a real key press, a key that the target does not handle itself
    triggers the matching shortcut of the window's menus, e.g. *Edit > Undo*.
+
+.. function:: windowSystemKey(keys)
+
+   Type *keys* (as for :func:`sendKey`) as the window system delivers them: to the window that has the
+   keyboard focus, where Qt gives them to its focus widget, after the shortcuts. As with ``QTest``, the
+   modifier keys of a key (``Shift+E``) are pressed before it and released after it, as key events of their
+   own. Unlike :func:`sendKey`, it doesn't choose the widget: a key goes where a real key press would go. It
+   needs the real focus (``NATRON_TEST_NO_FOCUS=0``, which ctest sets for the interactive tests).
 
 .. function:: keyEvent(target, type, key, modifiers='')
 

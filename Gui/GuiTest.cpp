@@ -29,6 +29,7 @@
 #include <cstring>
 #include <algorithm>
 #include <iostream>
+#include <iterator>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -109,6 +110,10 @@
 Q_GUI_EXPORT void qt_handleMouseEvent(QWindow* window, const QPointF& local, const QPointF& global,
                                       Qt::MouseButtons state, Qt::MouseButton button, QEvent::Type type,
                                       Qt::KeyboardModifiers mods, int timestamp);
+// and of a key event, which QTest's key functions use (qtestkeyboard.h declares it, in Qt 5.15 and Qt 6): see
+// windowSystemKey()
+Q_GUI_EXPORT void qt_handleKeyEvent(QWindow* window, QEvent::Type t, int k, Qt::KeyboardModifiers mods,
+                                    const QString& text, bool autorep, ushort count);
 
 NATRON_NAMESPACE_ENTER
 
@@ -1868,6 +1873,85 @@ py_sendKey(PyObject* /*self*/,
     Py_RETURN_NONE;
 }
 
+// Keys typed as the window system delivers them (QTest's way, qt_handleKeyEvent()): to the window that has the real
+// keyboard focus, where Qt gives them to its focus widget, after the shortcut override and the shortcuts, as for a
+// real key press. Only with the real focus (NATRON_TEST_NO_FOCUS=0): the synthetic focus never activates a window.
+PyObject*
+py_windowSystemKey(PyObject* /*self*/,
+                   PyObject* args)
+{
+    const char* keys = 0;
+
+    if ( !PyArg_ParseTuple(args, "s", &keys) ) {
+        return 0;
+    }
+    if ( GuiApplicationManager::isGuiTestNoFocus() ) {
+        PyErr_SetString(PyExc_RuntimeError, "windowSystemKey() needs the real focus (NATRON_TEST_NO_FOCUS=0)");
+
+        return 0;
+    }
+    const QKeySequence seq = QKeySequence::fromString(QString::fromUtf8(keys), QKeySequence::PortableText);
+    if ( seq.isEmpty() ) {
+        PyErr_Format(PyExc_ValueError, "invalid key sequence %s", keys);
+
+        return 0;
+    }
+    // each event goes to the window that has the focus when it is sent: a key may move the focus to another window
+    bool noWindow = false;
+    auto send = [&noWindow](QEvent::Type type, int key, Qt::KeyboardModifiers mods, const QString & text) {
+        QWindow* window = QGuiApplication::focusWindow();
+        if (!window) {
+            noWindow = true;
+
+            return;
+        }
+        qt_handleKeyEvent(window, type, key, mods, text, false, 1);
+        QCoreApplication::processEvents();
+    };
+    // the modifier keys are pressed before the key and released after it, as QTest does (qtestkeyboard.h), each with
+    // the modifiers already held: code that tracks the modifiers from their key events sees them
+    static const struct
+    {
+        Qt::KeyboardModifier modifier;
+        Qt::Key key;
+    } modifierKeys[] = {
+        { Qt::ShiftModifier, Qt::Key_Shift }, { Qt::ControlModifier, Qt::Key_Control }, { Qt::AltModifier, Qt::Key_Alt },
+        { Qt::MetaModifier, Qt::Key_Meta }
+    };
+    for (int i = 0; i < seq.count() && !noWindow; ++i) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        const Qt::Key key = seq[i].key();
+        const Qt::KeyboardModifiers mods = seq[i].keyboardModifiers();
+#else
+        const Qt::Key key = Qt::Key(seq[i] & ~Qt::KeyboardModifierMask);
+        const Qt::KeyboardModifiers mods( seq[i] & Qt::KeyboardModifierMask );
+#endif
+        const QString text = keyText(key, mods);
+        Qt::KeyboardModifiers held;
+        for (const auto& m : modifierKeys) {
+            if (mods & m.modifier) {
+                send(QEvent::KeyPress, m.key, held, QString());
+                held |= m.modifier;
+            }
+        }
+        send(QEvent::KeyPress, key, mods, text);
+        send(QEvent::KeyRelease, key, mods, text);
+        for (auto m = std::rbegin(modifierKeys); m != std::rend(modifierKeys); ++m) {
+            if (mods & m->modifier) {
+                send(QEvent::KeyRelease, m->key, held, QString());
+                held &= ~m->modifier;
+            }
+        }
+    }
+    if (noWindow) {
+        PyErr_SetString(PyExc_RuntimeError, "windowSystemKey(): no window has the keyboard focus");
+
+        return 0;
+    }
+
+    Py_RETURN_NONE;
+}
+
 // A single key press or release, without the shortcut handling of sendKey(): e.g. a modifier key held during pen
 // events, which the Roto overlay counts from its key events (the ellipse and rectangle tools).
 PyObject*
@@ -2667,6 +2751,11 @@ PyMethodDef guiTestMethods[] = {
       "sendKey(target, keys)\n"
       "Send keys (e.g. 'F', 'Ctrl+Z', 'Backspace', in QKeySequence portable text) to target (as for "
       "penEvent()). A key that the target does not override triggers the matching shortcut." },
+    { "windowSystemKey", py_windowSystemKey, METH_VARARGS,
+      "windowSystemKey(keys)\n"
+      "Type keys (as for sendKey()) as the window system delivers them: to the window that has the keyboard focus, "
+      "where Qt gives them to its focus widget, after the shortcuts; the modifier keys are pressed before a key and "
+      "released after it, as QTest does. Needs the real focus (NATRON_TEST_NO_FOCUS=0)." },
     { "keyEvent", py_keyEvent, METH_VARARGS,
       "keyEvent(target, type, key, modifiers='')\n"
       "Send one key press (type 'press') or release ('release') of key (a key in QKeySequence portable text, or "

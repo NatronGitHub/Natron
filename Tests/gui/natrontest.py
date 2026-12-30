@@ -1,6 +1,7 @@
 # Helpers shared by the GUI tests (Natron --test test_*.py); see Documentation/source/devel/guitesting.rst.
 # The test script directory is on sys.path, so a test does "from natrontest import *".
 import ctypes
+import ctypes.util
 import gc
 import importlib
 import math
@@ -154,6 +155,32 @@ def _settings_panels(node):
     name = node.getScriptName()
     return find_widgets(lambda w: w.metaObject().className() == "Natron::NodeSettingsPanel"
                         and (w.objectName() == name or w.objectName().endswith("." + name)))
+
+
+def process(seconds):
+    """Processes the events for seconds without waiting until the GUI is idle (e.g. during a playback, which never
+    is)."""
+    qt_core = qt_modules()[0]
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        qt_core.QCoreApplication.processEvents(qt_core.QEventLoop.AllEvents, 50)
+        time.sleep(0.01)
+
+
+def check_playback_runs(app, what, timeout=5.0):
+    """Fails unless a playback runs: the current frame changes within timeout seconds."""
+    frame = app.timelineGetTime()
+    check(wait_until(lambda: app.timelineGetTime() != frame, timeout, step=lambda: process(0.05)),
+          "%s: no playback runs (the frame stays %r for %g s)" % (what, frame, timeout))
+
+
+def check_playback_stopped(app, what, timeout=10.0):
+    """Fails unless the playback stops within timeout seconds: the GUI is idle, and the frame stays the same."""
+    check(NatronGuiTest.waitIdle(timeout), "%s: the playback did not stop" % what)
+    frame = app.timelineGetTime()
+    process(0.5)
+    check(app.timelineGetTime() == frame,
+          "%s: the playback still runs (frame %r, then %r)" % (what, frame, app.timelineGetTime()))
 
 
 def open_settings_panel(node):
@@ -1336,3 +1363,94 @@ class ScriptEditorOutput(object):
 
     def __exit__(self, *args):
         sys.stdout, sys.stderr = self.saved
+
+
+class XTest(object):
+    """Real key presses, pointer motions and clicks through the X server (XTest, X11 only), on a connection of its
+    own (display, with the Xlib functions in x11), as a keyboard and a mouse make them. The pointer is put back where
+    it was by close(): the next tests run in the same X server, where a pointer left over Natron's window would send
+    them real Enter events."""
+
+    def __init__(self):
+        self.x11 = ctypes.cdll.LoadLibrary(ctypes.util.find_library("X11") or "libX11.so.6")
+        self.xtst = ctypes.cdll.LoadLibrary(ctypes.util.find_library("Xtst") or "libXtst.so.6")
+        x11 = self.x11
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x11.XDefaultRootWindow.restype = ctypes.c_ulong
+        x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+        x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        x11.XStringToKeysym.restype = ctypes.c_ulong
+        x11.XStringToKeysym.argtypes = [ctypes.c_char_p]
+        x11.XQueryPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
+                                      ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int),
+                                      ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+                                      ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_uint)]
+        self.xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
+        self.xtst.XTestFakeButtonEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
+        self.xtst.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                                   ctypes.c_ulong]
+        self.display = x11.XOpenDisplay(None)
+        check(self.display, "XOpenDisplay failed")
+        self.root = x11.XDefaultRootWindow(self.display)
+        self.pointer = self.query_pointer()
+
+    def query_pointer(self):
+        """The pointer's position on the screen."""
+        x, y = ctypes.c_int(0), ctypes.c_int(0)
+        w = [ctypes.c_ulong(0), ctypes.c_ulong(0)]
+        i = [ctypes.c_int(0), ctypes.c_int(0)]
+        mask = ctypes.c_uint(0)
+        self.x11.XQueryPointer(self.display, self.root, ctypes.byref(w[0]), ctypes.byref(w[1]), ctypes.byref(x),
+                               ctypes.byref(y), ctypes.byref(i[0]), ctypes.byref(i[1]), ctypes.byref(mask))
+        return x.value, y.value
+
+    def keycode(self, name):
+        """The keycode of a key: an X keysym name ("Return", "Control_L", "plus") or one Latin-1 character ("e" or "E"
+        for E, "-"; "+" separates the keys of keys(), "plus" types it)."""
+        # (a Latin-1 character's keysym is its code, other characters' aren't; the names are case-sensitive, and the
+        # keycode of NoSymbol is an unused key)
+        if len(name) == 1:
+            check(ord(name) <= 0xff, "%r is not a Latin-1 character: give its X keysym name" % name)
+        keysym = ord(name.lower()) if len(name) == 1 else self.x11.XStringToKeysym(name.encode())
+        check(keysym, "no keysym for %r" % name)
+        code = self.x11.XKeysymToKeycode(self.display, keysym)
+        check(code, "no keycode for %r" % name)
+        return code
+
+    def keys(self, keys, wait=0.3):
+        """Types each key of keys, "Mod+Key" (see keycode()), as a keyboard does: the modifiers are pressed first and
+        released last; then processes the events for wait seconds."""
+        for k in keys:
+            codes = [self.keycode(n) for n in k.split("+")]
+            for c in codes:
+                self.xtst.XTestFakeKeyEvent(self.display, c, True, 0)
+            for c in reversed(codes):
+                self.xtst.XTestFakeKeyEvent(self.display, c, False, 0)
+        self.x11.XSync(self.display, 0)
+        process(wait)
+
+    def move_to(self, x, y):
+        """The pointer to (x, y) on the screen."""
+        self.xtst.XTestFakeMotionEvent(self.display, -1, x, y, 0)
+        self.x11.XSync(self.display, 0)
+
+    def move(self, widget, x, y):
+        """The pointer to (x, y) in widget."""
+        p = widget.mapToGlobal(qt_modules()[0].QPoint(int(x), int(y)))
+        self.move_to(p.x(), p.y())
+
+    def click(self, widget, x, y):
+        """A left click at (x, y) in widget: the pointer moved there, then the button pressed and released."""
+        self.move(widget, x, y)
+        process(0.2)
+        self.xtst.XTestFakeButtonEvent(self.display, 1, True, 0)
+        self.xtst.XTestFakeButtonEvent(self.display, 1, False, 0)
+        self.x11.XSync(self.display, 0)
+
+    def close(self):
+        """Puts the pointer back where it was, and closes the connection."""
+        self.move_to(*self.pointer)
+        self.x11.XCloseDisplay(self.display)

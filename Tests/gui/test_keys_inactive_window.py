@@ -9,7 +9,6 @@
 # platforms.
 # NatronGuiTest: interactive
 import ctypes
-import ctypes.util
 import time
 
 import NatronGuiTest
@@ -23,12 +22,10 @@ if QtGui.QGuiApplication.platformName() != "xcb":
 
 require_plugin(GENERATOR)
 
-x11 = ctypes.cdll.LoadLibrary(ctypes.util.find_library("X11") or "libX11.so.6")
-xtst = ctypes.cdll.LoadLibrary(ctypes.util.find_library("Xtst") or "libXtst.so.6")
-x11.XOpenDisplay.restype = ctypes.c_void_p
-x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
-x11.XDefaultRootWindow.restype = ctypes.c_ulong
-x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+# the real pointer is put back where it was at the end (XTest.close())
+xtest = XTest()
+x11 = xtest.x11
+display = xtest.display
 x11.XCreateSimpleWindow.restype = ctypes.c_ulong
 x11.XCreateSimpleWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
                                     ctypes.c_uint, ctypes.c_uint, ctypes.c_ulong, ctypes.c_ulong]
@@ -36,25 +33,12 @@ for name, args in (("XSelectInput", [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_l
                    ("XMapRaised", [ctypes.c_void_p, ctypes.c_ulong]),
                    ("XSetInputFocus", [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]),
                    ("XGetInputFocus", [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int)]),
-                   ("XSync", [ctypes.c_void_p, ctypes.c_int]),
                    ("XPending", [ctypes.c_void_p]),
                    ("XNextEvent", [ctypes.c_void_p, ctypes.c_void_p]),
-                   ("XDestroyWindow", [ctypes.c_void_p, ctypes.c_ulong]),
-                   ("XCloseDisplay", [ctypes.c_void_p]),
-                   ("XKeysymToKeycode", [ctypes.c_void_p, ctypes.c_ulong])):
+                   ("XDestroyWindow", [ctypes.c_void_p, ctypes.c_ulong])):
     getattr(x11, name).argtypes = args
-x11.XQueryPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
-                              ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
-                              ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_uint)]
-x11.XStringToKeysym.restype = ctypes.c_ulong
-x11.XStringToKeysym.argtypes = [ctypes.c_char_p]
-xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
-xtst.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong]
 ERROR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda d, e: 0)
 x11.XSetErrorHandler(ERROR_HANDLER)  # a refused XSetInputFocus (window not viewable yet) is retried below
-
-display = x11.XOpenDisplay(None)
-check(display, "XOpenDisplay failed")
 
 
 class KeyCounter(QtCore.QObject):
@@ -72,13 +56,6 @@ class KeyCounter(QtCore.QObject):
         return False
 
 
-def process(seconds):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        QtCore.QCoreApplication.processEvents(QtCore.QEventLoop.AllEvents, 50)
-        time.sleep(0.01)
-
-
 def other_window_keys():
     """The KeyPress events (type 2) that the other window got since the last call (the only window of this
     connection that selects key events)."""
@@ -93,21 +70,12 @@ def other_window_keys():
 
 def type_keys(keys):
     """Real key presses and releases (XTest), as a keyboard types them: each key is "Mod+Key" (X keysym names)."""
-    for k in keys:
-        codes = [x11.XKeysymToKeycode(display, x11.XStringToKeysym(n.encode())) for n in k.split("+")]
-        for c in codes:
-            xtst.XTestFakeKeyEvent(display, c, True, 0)
-        for c in reversed(codes):
-            xtst.XTestFakeKeyEvent(display, c, False, 0)
-    x11.XSync(display, 0)
-    process(1.0)
+    xtest.keys(keys, wait=1.0)
 
 
 def move_pointer(widget):
     """The real pointer over the middle of widget."""
-    p = widget.mapToGlobal(QtCore.QPoint(widget.width() // 2, widget.height() // 2))
-    xtst.XTestFakeMotionEvent(display, -1, p.x(), p.y(), 0)
-    x11.XSync(display, 0)
+    xtest.move(widget, widget.width() // 2, widget.height() // 2)
     process(0.5)
 
 
@@ -134,15 +102,7 @@ print("focus: %s; active window: %r" % ("synthetic" if synthetic_focus() else "r
 check(not synthetic_focus(), "the synthetic focus (NATRON_TEST_NO_FOCUS): this test needs the real one")
 
 # another application's window takes the focus
-root = x11.XDefaultRootWindow(display)
-# the real pointer, put back where it was at the end: the next tests run in the same X server, where a pointer left
-# over Natron's window would send them real Enter events
-pointer = [ctypes.c_int(0), ctypes.c_int(0)]
-_w = [ctypes.c_ulong(0), ctypes.c_ulong(0)]
-_i = [ctypes.c_int(0), ctypes.c_int(0)]
-_mask = ctypes.c_uint(0)
-x11.XQueryPointer(display, root, ctypes.byref(_w[0]), ctypes.byref(_w[1]), ctypes.byref(pointer[0]),
-                  ctypes.byref(pointer[1]), ctypes.byref(_i[0]), ctypes.byref(_i[1]), ctypes.byref(_mask))
+root = xtest.root
 other = x11.XCreateSimpleWindow(display, root, 0, 0, 200, 100, 0, 0, 0)
 x11.XSelectInput(display, other, 1 | 2)  # KeyPressMask | KeyReleaseMask
 x11.XMapRaised(display, other)
@@ -194,6 +154,4 @@ try:
     check(counter.events, "with its window active, Natron got no key event: the counter sees nothing")
 finally:
     QtWidgets.QApplication.instance().removeEventFilter(counter)
-    xtst.XTestFakeMotionEvent(display, -1, pointer[0].value, pointer[1].value, 0)
-    x11.XSync(display, 0)
-    x11.XCloseDisplay(display)
+    xtest.close()
