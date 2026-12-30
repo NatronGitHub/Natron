@@ -38,6 +38,7 @@
 #include <cstdlib> // exit
 #include <fstream>
 #include <sstream>
+#include <string>
 #include <iostream>
 
 #include <QCoreApplication>
@@ -67,15 +68,18 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #include <QSettings> // for console settings
 
 #include <windows.h>
-#include <cwchar> // wcsrchr, _wcsicmp
+#include <cwchar> // _wcsicmp, wcscmp
 
-// Natron.exe imports opengl32.dll, so the process gets bin\opengl32.dll when there is one (Mesa's software renderer,
-// copied there from bin\mesa, see getstarted-installation-windows.rst), and the system's otherwise. Qt's dynamic
-// OpenGL loads the desktop opengl32.dll from the system directory only: with a bin\opengl32.dll, the process would
-// have two of them, Qt's test of the system's fails, and the viewer gets no OpenGL context (#2890). Tell Qt to use
-// the opengl32.dll that the process has, so that the viewer, the plug-ins' overlays (which call opengl32.dll
-// directly) and the OpenGL renders all use the same one. Each variable is set only if the user didn't set it: a user's
-// QT_OPENGL alone (desktop, or software, which then also uses that opengl32.dll) still gets the right DLL.
+#include "Engine/OpenGLStartup.h"
+
+// Natron.exe doesn't import opengl32.dll (Global/OpenGL32Imports.cpp): before anything uses OpenGL, it loads the
+// one that OpenGLStartup::chooseAndLoad() chooses, bin\opengl32.dll when there is one, the software renderer of
+// bin\mesa when the system's can't run the viewer, and the system's otherwise (#1081). Qt's dynamic OpenGL loads the
+// desktop opengl32.dll from the system directory only: with another one loaded, the process would have two of them,
+// Qt's test of the system's fails, and the viewer gets no OpenGL context (#2890). Tell Qt to use the opengl32.dll that
+// the process has, so that the viewer, the plug-ins' overlays (which call opengl32.dll directly) and the OpenGL renders
+// all use the same one. Each variable is set only if the user didn't set it: a user's QT_OPENGL alone (desktop, or
+// software, which then also uses that opengl32.dll) still gets the right DLL.
 // (Programs that Natron starts inherit both variables; NatronRenderer doesn't use Qt's OpenGL.)
 namespace {
 void
@@ -85,19 +89,15 @@ useLoadedOpenGL()
     if (!gl) {
         return;
     }
-    wchar_t glPath[MAX_PATH];
+    std::wstring glPath = OpenGLStartup::modulePath(gl);
     wchar_t systemDir[MAX_PATH];
-    const DWORD n = GetModuleFileNameW(gl, glPath, MAX_PATH);
     const UINT m = GetSystemDirectoryW(systemDir, MAX_PATH);
-    if ( (n == 0) || (n >= MAX_PATH) || (m == 0) || (m >= MAX_PATH) ) {
+    const std::wstring::size_type slash = glPath.find_last_of(L'\\');
+    if ( (m == 0) || (m >= MAX_PATH) || (slash == std::wstring::npos) ) {
         return;
     }
-    wchar_t* slash = std::wcsrchr(glPath, L'\\');
-    if (!slash) {
-        return;
-    }
-    *slash = L'\0';
-    if (_wcsicmp(glPath, systemDir) == 0) {
+    glPath.resize(slash);
+    if (_wcsicmp(glPath.c_str(), systemDir) == 0) {
         return; // the system's opengl32.dll: Qt chooses as usual
     }
     if ( !qEnvironmentVariableIsSet("QT_OPENGL") ) {
@@ -108,6 +108,24 @@ useLoadedOpenGL()
         // ".dll": Qt 5.15's QWindowsOpengl32DLL::init (qwindowsglcontext.cpp) compares it with "opengl32", and any other
         // name makes it also load the system's opengl32.dll, which would give the process two of them again.
         qputenv("QT_OPENGL_DLL", "opengl32");
+    }
+}
+
+// Chooses and loads the opengl32.dll of Natron.exe (OpenGLStartup.h; probe: in the GUI only, before Qt), and says
+// which one, when it is not the system's or when the probe ran (with its time)
+void
+loadOpenGL(bool probe)
+{
+    const OpenGLStartup::Decision d = OpenGLStartup::chooseAndLoadForThisProcess(probe);
+    if ( (d.choice != OpenGLStartup::Choice::eSystem) || (d.probeMilliseconds >= 0) || !d.loadedBefore.empty() ) {
+        std::cerr << "OpenGL: " << d.reason;
+        if ( !d.loadedBefore.empty() ) {
+            std::cerr << " (" << d.loadedBefore << ")";
+        }
+        if (d.probeMilliseconds >= 0) {
+            std::cerr << " (the check of the system's OpenGL took " << d.probeMilliseconds << " ms)";
+        }
+        std::cerr << std::endl;
     }
 }
 } // anonymous namespace
@@ -123,6 +141,13 @@ int wmain(int argc, wchar_t** argv)
 int main(int argc, char *argv[])
 #endif
 {
+#ifdef Q_OS_WIN
+    // the probe of the system's OpenGL (OpenGLStartup::probeSystemInChildProcess()), first: nothing else of Natron
+    // runs in that process, and it sees the system's opengl32.dll only
+    if ( (argc == 2) && (std::wcscmp(argv[1], OpenGLStartup::kProbeArgument) == 0) ) {
+        OpenGLStartup::probeAndExit();
+    }
+#endif
 #ifdef DEBUG
     // NATRON_NO_FP_TRAPS=1: no trapped floating point exception, in any thread. Mesa llvmpipe's threads
     // inherit the trapping of the thread that starts them, and its JIT-compiled shaders raise
@@ -215,6 +240,11 @@ int main(int argc, char *argv[])
     // the Python API of the GUI part of the Python projects, in both modes
     GuiRecorder::install();
     if ( args.isBackgroundMode() ) {
+#ifdef Q_OS_WIN
+        // (no probe: a render needs no viewer, and a background run starts fast; HostSupport's WGL backend needs the
+        // module loaded before it starts)
+        loadOpenGL(false);
+#endif
         AppManager manager;
 
         // coverity[tainted_data]
@@ -230,6 +260,7 @@ int main(int argc, char *argv[])
         }
     } else {
 #ifdef Q_OS_WIN
+        loadOpenGL(true);
         useLoadedOpenGL();
 #endif
         GuiApplicationManager manager;
