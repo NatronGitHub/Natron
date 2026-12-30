@@ -488,7 +488,7 @@ ViewerTab::setLeftToolbarVisible(bool visible)
 
     _imp->leftToolbarVisible = visible;
     for (std::list<ViewerTabPrivate::PluginViewerContext>::iterator it = _imp->currentNodeContext.begin(); it != _imp->currentNodeContext.end(); ++it) {
-        QToolBar* bar = it->currentContext->getToolBar();
+        QWidget* bar = it->currentContext->getToolBarWidget();
         if (bar) {
             bar->setVisible(_imp->leftToolbarVisible);
         }

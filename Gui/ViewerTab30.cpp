@@ -540,7 +540,7 @@ ViewerTab::setPluginViewerInterface(const NodeGuiPtr& n)
     }
 
     it->second->createWidgetsIfNeeded();
-    QToolBar* newToolbar = it->second->getToolBar();
+    QWidget* newToolbar = it->second->getToolBarWidget();
     QWidget* newContainer = it->second->getContainerWidget();
 
     // Plugin has no viewer interface
@@ -653,7 +653,7 @@ ViewerTab::removeNodeViewerInterface(const NodeGuiPtr& n,
 
     std::string pluginID = n->getNode()->getPluginID();
     NodeGuiPtr activeNodeForPlugin;
-    QToolBar* activeItemToolBar = 0;
+    QWidget* activeItemToolBar = 0;
     QWidget* activeItemContainer = 0;
 
     {
@@ -663,7 +663,7 @@ ViewerTab::removeNodeViewerInterface(const NodeGuiPtr& n,
             activeNodeForPlugin = foundActive->currentNode.lock();
 
             if (activeNodeForPlugin == n) {
-                activeItemToolBar = foundActive->currentContext->getToolBar();
+                activeItemToolBar = foundActive->currentContext->getToolBarWidget();
                 activeItemContainer = foundActive->currentContext->getContainerWidget();
                 _imp->currentNodeContext.erase(foundActive);
             }
