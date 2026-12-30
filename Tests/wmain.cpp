@@ -78,10 +78,18 @@ GTEST_API_ int main(int argc, char **argv)
     // one of the two variables to the directory of the previous run. It is given with --cache-dir, so that its
     // cache version is in the folder, not in the user's preferences (#2276).
     std::unique_ptr<QTemporaryDir> tmpCacheDir;
+    // (in UTF-8; on Windows from the wide environment, as OFX_PLUGIN_PATH above)
+#ifdef _WIN32
+    QByteArray cacheDir = qEnvironmentVariable(NATRON_DISK_CACHE_PATH_ENV_VAR).toUtf8();
+    if ( cacheDir.isEmpty() ) {
+        cacheDir = qEnvironmentVariable("NATRON_TESTS_CACHE_DIR").toUtf8();
+    }
+#else
     QByteArray cacheDir = qgetenv(NATRON_DISK_CACHE_PATH_ENV_VAR);
     if ( cacheDir.isEmpty() ) {
         cacheDir = qgetenv("NATRON_TESTS_CACHE_DIR");
     }
+#endif
     if ( cacheDir.isEmpty() ) {
         tmpCacheDir.reset( new QTemporaryDir( QDir::tempPath() + QString::fromUtf8("/NatronTests-cache-XXXXXX") ) );
         if ( !tmpCacheDir->isValid() ) {

@@ -703,6 +703,8 @@ TEST(OpenGLRenderers, SoftwareOpenGLAdviceMatchesThePackage)
         }
         touch( dir.filePath( QLatin1String("bin/mesa/README.txt") ) );
         advice = AppManagerPrivate::softwareOpenGLAdvice( tmp.path() );
+        // the variable that Natron.exe reads as it starts (OpenGLStartup::choose())
+        EXPECT_TRUE( advice.contains( QLatin1String("NATRON_OPENGL to \"software\"") ) ) << advice.toStdString();
         if (installed) {
             EXPECT_TRUE( advice.contains( QLatin1String("Setup.exe again and select the ") + componentName ) ) << advice.toStdString();
         } else {
