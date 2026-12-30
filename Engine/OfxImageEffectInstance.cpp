@@ -1210,7 +1210,7 @@ OfxImageEffectInstance::addParamsToTheirParents()
     // Add the parameters to the viewport in order
     int nDims = getProps().getDimension(kNatronOfxImageEffectPropInViewerContextParamsOrder);
     for (int i = 0; i < nDims; ++i) {
-        const std::string& paramName = getProps().getStringProperty(kNatronOfxImageEffectPropInViewerContextParamsOrder);
+        const std::string& paramName = getProps().getStringProperty(kNatronOfxImageEffectPropInViewerContextParamsOrder, i);
         OFX::Host::Param::Instance* param = getParam(paramName);
         if (!param) {
             continue;

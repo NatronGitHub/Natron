@@ -211,3 +211,23 @@ TEST(OfxParamUI, CustomParamStateNotRestored)
     EXPECT_TRUE( withInteract->isEnabled(0) );
     EXPECT_TRUE( plain->getIsSecret() );
 }
+
+// The parameters that a plug-in lists in kNatronOfxImageEffectPropInViewerContextParamsOrder are shown in the viewer
+// interface in that order ("the host will create the parameters in the viewer interface in this order", ofxNatron.h).
+// The host read the first name of the list for each of its items, so that the viewer showed the first parameter as
+// many times as the list has names.
+TEST(OfxParamUI, InViewerParamsOrder)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginParamUI }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kNatronTestPluginParamUI);
+    ASSERT_TRUE( bool(node) );
+    std::vector<std::string> names;
+    for (const KnobIPtr& knob : node->getEffectInstance()->getViewerUIKnobs()) {
+        names.push_back( knob ? knob->getName() : std::string("(null)") );
+    }
+    const std::vector<std::string> expected = { "viewerC", "viewerA", "viewerB" };
+    EXPECT_EQ(expected, names);
+}
