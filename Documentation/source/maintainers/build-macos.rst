@@ -481,10 +481,17 @@ required GUI Automation (TCC) permission and failed in headless/CI or
 unprivileged sessions with a ``-10004 privilege violation`` — producing a DMG
 with **no background**.
 
-Layout (unchanged from the historical design): the background is the Natron
-splashscreen, contrast-reduced with ``oiiotool --powc 0.3``; the window matches
-the background size; 104-px icons; ``Natron.app`` at ``(120,180)`` and the
-``Applications`` alias at ``(400,180)``; format ``UDBZ``.
+Layout: the background is the Natron splashscreen, contrast-reduced with
+``oiiotool --powc 0.3``, at 72 dpi (Finder draws it at its size in points,
+and the script fails on another resolution); the window is as wide as the
+background and taller by Finder's title bar, since the window bounds that the
+``.DS_Store`` stores include it: 32 points, measured on macOS 27 (on other
+macOS versions the title bar may be taller or shorter, which hides a few
+points of the background or leaves a small band of the window's colour below
+it; a user who shows Finder's status bar in every window, with View → Show
+Status Bar, also loses its height at the bottom: the ``.DS_Store`` can't hide
+it); 104-px icons; ``Natron.app`` at ``(120,180)`` and the ``Applications``
+alias at ``(400,180)``; format ``UDBZ``.
 
 To build a styled DMG by hand from an existing ``Natron.app``::
 
@@ -495,7 +502,7 @@ To build a styled DMG by hand from an existing ``Natron.app``::
     format = "UDBZ"; volume_name = "Natron"
     files = [app]; symlinks = {"Applications": "/Applications"}
     background = "/tmp/bg.png"
-    window_rect = ((200, 200), (767, 465)); icon_size = 104
+    window_rect = ((200, 200), (767, 465 + 32)); icon_size = 104
     icon_locations = {appname: (120, 180), "Applications": (400, 180)}
     EOF
     dmgbuild -s /tmp/settings.py "Natron" Natron.dmg
