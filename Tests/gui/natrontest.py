@@ -286,6 +286,30 @@ def click(target, x, y, button="left", modifiers=""):
     wait_idle()
 
 
+def graph_menu_items(x, y):
+    """Opens the right-click menu of the Node Graph at x, y, and closes it: {item text: enabled}, submenus included."""
+    QtWidgets = qt_modules()[2]
+    items = {}
+
+    def handler(title, text, className):
+        del title, text, className  # unused
+        menu = QtWidgets.QApplication.activePopupWidget()
+        actions = list(menu.actions())
+        while actions:
+            a = actions.pop(0)
+            if a.menu() is not None:
+                actions += list(a.menu().actions())
+            elif not a.isSeparator():
+                items[a.text().replace("&", "")] = a.isEnabled()
+        menu.close()
+        return None
+
+    NatronGuiTest.setDialogAnswers([handler])
+    click("NodeGraph", x, y, button="right")  # the menu runs in the press
+    NatronGuiTest.setDialogAnswers([])
+    return items
+
+
 def open_tab_dialog(answers=()):
     """Press Tab in the node graph; return the node creation dialog.
 

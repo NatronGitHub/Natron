@@ -22,8 +22,9 @@ Navigating inside the Node Graph
 - Add to the selection all the nodes upstream of the selected nodes with
   :kbd:`Ctrl+Shift+Up`, all the nodes downstream of them with
   :kbd:`Ctrl+Shift+Down`, or all the nodes connected to them, the other
-  branches of the graph included, with :kbd:`Ctrl+Alt+A`. The same commands are
-  in the right-click menu: :menuselection:`Edit --> Select All Upstream Nodes`,
+  branches of the graph included, with :kbd:`Ctrl+Alt+A` (:kbd:`Cmd+Shift+Up`,
+  :kbd:`Cmd+Shift+Down` and :kbd:`Cmd+Option+A` on macOS). The same commands
+  are in the right-click menu: :menuselection:`Edit --> Select All Upstream Nodes`,
   *Select All Downstream Nodes* and *Select Connected Nodes*. They follow the
   links, masks included, but not the expressions, and don't enter the Groups.
   The Viewers and Writers they reach are selected too, so check the selection

@@ -520,22 +520,26 @@ NodeGraph::getConnectedNodes(const NodesGuiList& nodes,
 {
     NodesGuiList found(nodes);
     std::set<NodeGuiPtr> visited( nodes.begin(), nodes.end() );
-    const auto visit = [&](const NodeGuiPtr& nodeUi) {
+    const auto visit = [&](const NodeGuiPtr & nodeUi) {
         // the graph of a Group has its own NodeGraph
         if ( !nodeUi || (nodeUi->getDagGui() != this) || !nodeUi->isVisible() ) {
             return;
         }
-        // a deleted node is deactivated; NodeGui::isActive() is that of QGraphicsItem, whether the window is active
+        // a deleted node, or one destroyed from Python (even while its destruction is deferred), is deactivated and
+        // disconnected first, so no link should reach it: these checks are only a safety net. NodeGui::isActive()
+        // is QGraphicsItem's (whether the window is active), hence Node::isActivated()
         const NodePtr node = nodeUi->getNode();
         if ( node && node->isActivated() && visited.insert(nodeUi).second ) {
             found.push_back(nodeUi);
         }
     };
 
-    // found grows during the walk; no recursion, which a long graph would make too deep
+    // found grows during the walk: it is a std::list (NodesGuiList), whose push_back invalidates no iterator, so the
+    // loop reaches the nodes added on the way (a std::vector would not allow it); no recursion, which a long graph
+    // would make too deep
     for (const NodeGuiPtr& current : found) {
         if (direction != eTreeDirectionDownstream) {
-            for (Edge* edge : current->getInputsArrows()) {
+            for (Edge * edge : current->getInputsArrows()) {
                 visit( edge->getSource() );
             }
         }
