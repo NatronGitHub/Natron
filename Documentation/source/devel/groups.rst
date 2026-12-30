@@ -8,7 +8,6 @@ like in the *main* nodegraph, but everything in that sub-group will be reference
 node in the hierarchy above, e.g.:
 
 .. figure:: subGroups.png
-    :width: 800px
     :align: center
 
 
@@ -49,7 +48,6 @@ You can freely rename an **Input** node, effectively changing the label attached
 on the group node.
 
 .. figure:: inputLabels.png
-    :width: 500px
     :align: center
 
 Parameters expressions and groups
@@ -62,17 +60,19 @@ You can add a new parameter to the group node by clicking the "Settings and pres
 and clicking "Manage user parameters...":
 
 .. figure:: manageUserParams.png
-    :width: 300px
     :align: center
 
-A dialog will popup on which you can manage all the parameters that you added. By default
-a page is added automatically that will contain user parameters.
+A dialog pops up, in which you manage the parameters that you added. It lists the pages
+of the node.
 
 .. figure:: addUserParams.png
     :width: 300px
     :align: center
 
-To create a new parameter, click the add button, this brings up a new dialog:
+To create a new parameter, click the **Add...** button. User parameters go in a page of their own:
+when the node has none yet, **Add...** says so, then opens the **Add Page** dialog, where you
+give the page a script name and a label (for example ``user`` and ``User``). Then it brings up
+the dialog of the new parameter:
 
 .. figure:: addNewParamDialog.png
     :width: 500px
@@ -81,7 +81,8 @@ To create a new parameter, click the add button, this brings up a new dialog:
 In this dialog you can configure all the properties of the parameter exactly like you would do using
 the :ref:`Python API<Param>`.
 
-Once created, the new parameter can be found in the "User" page of the settings panel:
+Once created, the new parameter can be found in the "User" page of the settings panel (here,
+set to 16):
 
 .. figure:: userPage.png
     :width: 400px
@@ -91,7 +92,6 @@ We can then set for instance an expression on the internal blur size parameter t
 of the blur size parameter we just added to the group node:
 
 .. figure:: blurExpression.png
-    :width: 500px
     :align: center
 
 The expression is now visible in a green-ish color on the parameter in the settings panel
@@ -102,7 +102,6 @@ and the node on the node-graph has a green "E" indicator.
     :align: center
 
 .. figure:: exprIndicator.png
-    :width: 200px
     :align: center
 
 The expressions inside a group refer to the parameters of the group with the ``thisGroup.``
