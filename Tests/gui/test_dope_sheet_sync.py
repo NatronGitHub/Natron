@@ -88,6 +88,12 @@ check_synced("after panning the Dope Sheet")
 NatronGuiTest.drag(CE, 10, 1.0, 25, 1.0, steps=10, button="middle")
 wait_idle()
 check_synced("after panning the Curve Editor")
+first, last, _ = ranges()[2]
+NatronGuiTest.drag(TL, first + 0.3 * (last - first), 0.0, first + 0.5 * (last - first), 0.0, steps=10, button="middle")
+wait_idle()
+check(ranges()[2][0] < first - 0.1 * (last - first), "the middle drag did not pan the timeline: %r then %r"
+      % ((first, last), ranges()[2][:2]))
+check_synced("after panning the timeline")
 # zoomed in on a few frames, where a frame is many pixels: the views follow to the pixel, not to the frame
 for _ in range(40):
     first, last, _ = ranges()[0]
@@ -102,5 +108,51 @@ middle = (first + last) / 2.0
 NatronGuiTest.drag(DS, middle, par_y, middle - 0.35, par_y, steps=5, button="middle")
 wait_idle()
 check_synced("after panning the Dope Sheet by a third of a frame")
+
+# the timeline of another viewer, beside the first one, follows a pan of the first one's timeline to its range: it was
+# given that range with a margin of 5 frames on each side, in whole frames
+viewer2 = app.createNode("fr.inria.built-in.Viewer")
+viewer2.connectInput(0, gen)
+wait_idle()
+tab1 = find_widget("Viewer1")
+while tab1.metaObject().className() != "Natron::TabWidget":
+    tab1 = tab1.parentWidget()
+beside = app.getTabWidget(tab1.objectName()).splitHorizontally()
+check(app.moveTab(viewer2.getScriptName(), beside), "moveTab(%s) failed" % viewer2.getScriptName())
+wait_idle()
+timelines = {}
+for w in find_widgets(lambda w: w.objectName() == TL):  # keeps the wrappers (see find_widgets())
+    tab = w
+    while tab is not None and tab.metaObject().className() != "Natron::ViewerTab":
+        tab = tab.parentWidget()
+    if tab is not None:
+        timelines[tab.objectName()] = w
+tl1, tl2 = timelines.get("Viewer1"), timelines.get(viewer2.getScriptName())
+check(tl1 is not None and tl2 is not None and tl2.isVisible(), "the timelines of the viewers: %r" % timelines)
+
+
+def range_of(timeline):
+    """The frame range of one of the timelines (the target TimeLine is the visible timeline found first)."""
+    other = tl2 if timeline is tl1 else tl1
+    other.setObjectName("TimeLineAside")
+    try:
+        return frame_range(TL)
+    finally:
+        other.setObjectName(TL)
+
+
+first, last, _ = range_of(tl1)
+tl2.setObjectName("TimeLineAside")
+NatronGuiTest.drag(TL, first + 0.3 * (last - first), 0.0, first + 0.5 * (last - first), 0.0, steps=10, button="middle")
+tl2.setObjectName(TL)
+wait_idle()
+r1, r2 = range_of(tl1), range_of(tl2)
+tol = 2 * max(r1[2], r2[2])
+check(abs(r1[0] - r2[0]) <= tol and abs(r1[1] - r2[1]) <= tol, "after panning the timeline, that of %s shows %r, not "
+      "the range %r of the timeline, to %g frames" % (viewer2.getScriptName(), r2[:2], r1[:2], tol))
+check_synced("after panning the timeline, with two viewers")
+viewer2.destroy()  # its sync button is the target viewerTripleSync too
+wait_idle()
+
 click("viewerTripleSync", 5, 5)
 check(not find_widget("viewerTripleSync").isChecked(), "the second click did not uncheck the sync button")
