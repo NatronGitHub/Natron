@@ -11,7 +11,8 @@
 # - the second tab of a group moved the tab bar of the group below the parameters after its first tab;
 # - adding a tab to a group of an open panel failed an assertion when the panel was refreshed, and Effect.removeParam()
 #   on a tab of a group failed one too, or left an empty tab; hiding a tab hid another one when an earlier tab was
-#   hidden, and showing it again put it in the wrong place.
+#   hidden, and showing it again put it in the wrong place;
+# - a tab with no parameters, in a group or in a page, made the next parameter of the page overlap a row above it.
 # The test makes, in user parameters (on the User page), a closed group "outer" holding an open group "inner", which
 # holds a visible "shown" and a secret "hidden", and a closed group "holder", which holds a tab "tab" with a visible
 # "inUserTab", a visible "afterTab", a tab "tabThree" and a visible "afterTabThree"; then it opens outer, opens and
@@ -180,4 +181,42 @@ tab.setVisible(True)
 wait_idle()
 check_tabs(["Tab", "Tab Two"], ["inUserTab", "inTabTwo"], "tab shown again")
 check_no_traceback("adding, hiding and removing tabs")
+
+# a tab bar took the current row of the page without moving it, so when the tabs had no params, the next param of
+# the page was put on the row of the tab bar, or on the row of the param after the tab bar in its group
+empty_holder = node.createGroupParam("emptyHolder", "Empty Holder")
+empty_tab = node.createGroupParam("emptyTab", "Empty Tab")
+empty_tab.setAsTab()
+after_empty_tab = node.createDoubleParam("afterEmptyTab", "After Empty Tab")
+after_empty_holder = node.createDoubleParam("afterEmptyHolder", "After Empty Holder")
+empty_page_tab = node.createGroupParam("emptyPageTab", "Empty Page Tab")
+empty_page_tab.setAsTab()
+after_empty_page_tab = node.createDoubleParam("afterEmptyPageTab", "After Empty Page Tab")
+empty_holder.addParam(empty_tab)
+empty_holder.addParam(after_empty_tab)
+empty_holder.setOpened(True)
+node.refreshUserParamsGUI()
+wait_idle()
+click_page(node, "User")
+
+
+def shown_bar(label):
+    """The shown tab bar that has the tab label."""
+    bars = [w for w in find_widgets(lambda w: w.metaObject().className() == "QTabBar") if w.isVisible()
+            and label in [w.tabText(i) for i in range(w.count())]]
+    check(len(bars) == 1, "%d shown tab bars have the tab %r" % (len(bars), label))
+    return bars[0]
+
+
+for name in ("afterEmptyTab", "afterEmptyHolder", "afterEmptyPageTab"):
+    check(param_widgets(name) != [], "%s is not shown" % name)
+check(height(shown_bar("Empty Tab")) < height(param_widgets("afterEmptyTab")[0]),
+      "afterEmptyTab, after an empty tab, is not below its tab bar")
+check(height(param_widgets("afterEmptyTab")[0]) < height(param_widgets("afterEmptyHolder")[0]),
+      "afterEmptyHolder, after a group with an empty tab, is not below afterEmptyTab: heights %d and %d"
+      % (height(param_widgets("afterEmptyHolder")[0]), height(param_widgets("afterEmptyTab")[0])))
+check(height(shown_bar("Empty Page Tab")) < height(param_widgets("afterEmptyPageTab")[0]),
+      "afterEmptyPageTab, after an empty tab of the page, is not below its tab bar: heights %d and %d"
+      % (height(param_widgets("afterEmptyPageTab")[0]), height(shown_bar("Empty Page Tab"))))
+check_no_traceback("empty tabs")
 print("a group shown when its group opens keeps its secret parameters, or its tabs if it is closed, hidden")

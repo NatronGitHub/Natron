@@ -784,7 +784,9 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
             }
             page->groupAsTab->addTab( isGroup, QString::fromUtf8( isGroup->getLabel().c_str() ) );
             if (!existed) {
+                // the tab bar takes the row, even if its tabs have no params yet (an empty row has no height)
                 page->gridLayout->addWidget(page->groupAsTab, page->currentRow, 0, 1, 2);
+                ++page->currentRow;
             }
 
             page->groupAsTab->refreshTabSecretNess( isGroup.get() );
@@ -829,6 +831,7 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
                         KnobPageGuiPtr page = getOrCreatePage(topLevelPage);
                         assert(page);
                         page->gridLayout->addWidget(groupAsTab, page->currentRow, 0, 1, 2);
+                        ++page->currentRow;
                     }
                     groupAsTab->refreshTabSecretNess( isGroup.get() );
                 }
