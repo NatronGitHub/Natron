@@ -18,9 +18,11 @@ for t, v in ((10, 1.0), (20, 3.0), (30, 1.0)):
     par.setValueAtTime(v, t)
 open_settings_panel(gen)
 
-# the Curve Editor and the Dope Sheet side by side
+# the Curve Editor above the Dope Sheet: each as wide as the pane (side by side on a small screen, such as the macOS
+# CI runner's 1024x768, the tree of the Curve Editor left its curves a few tens of pixels, where a pixel is several
+# frames)
 pane = show_tab("CurveEditor")
-other = pane.splitHorizontally()
+other = pane.splitVertically()
 check(app.moveTab("dopeSheetEditor", other), "moveTab(dopeSheetEditor) failed")
 show_tab("CurveEditor")
 show_tab("DopeSheetEditor")
@@ -41,22 +43,30 @@ NatronGuiTest.sendKey(DS, "Ctrl+Z")
 wait_idle()
 
 
-def frame_at(target, f, y=0.0):
-    """The frame at the fraction f of the width of the target view (0 at the left, 1 at the right; its frame range is
-    linear)."""
-    wx0, _, w, _ = NatronGuiTest.getWidgetPosition(target, 0, y)
-    return (f * w - wx0) / pixels_per_unit(target, 0.0, y, 0)
+def frame_range(target, y=0.0):
+    """The frames at the left and right edges of the target view, and the frames in a pixel there (see
+    pixels_per_unit()). The scale is measured again at a frame in the view: frame 0 may be thousands of pixels away
+    after a pan, where the 0.1 % error of pixels_per_unit() would be several pixels."""
+    x0, _, w, _ = NatronGuiTest.getWidgetPosition(target, 0, y)
+    per_pixel = frames_per_pixel(target, y)
+    ref = round(-x0 * per_pixel)
+    xr = NatronGuiTest.getWidgetPosition(target, ref, y)[0]
+    per_pixel = 1.0 / pixels_per_unit(target, ref, y, 0)
+    return (ref - xr * per_pixel, ref + (w - xr) * per_pixel, per_pixel)
 
 
 def ranges():
-    return [(frame_at(t, 0.0, y), frame_at(t, 1.0, y)) for t, y in ((DS, par_y), (CE, 0.0), (TL, 0.0))]
+    return [frame_range(t, y) for t, y in ((DS, par_y), (CE, 0.0), (TL, 0.0))]
 
 
 def check_synced(what):
+    """The Dope Sheet and the Curve Editor show the frame range of the timeline, to two pixels of the view where a
+    pixel is the most frames (the rounding of the positions to whole pixels)."""
     r = ranges()
-    width = r[2][1] - r[2][0]
-    ok = all(abs(a[0] - r[2][0]) <= 0.02 * width and abs(a[1] - r[2][1]) <= 0.02 * width for a in r[:2])
-    check(ok, "%s: the frame ranges of the Dope Sheet, the Curve Editor and the timeline are %r" % (what, r))
+    tol = 2 * max(p for _, _, p in r)
+    ok = all(abs(a[0] - r[2][0]) <= tol and abs(a[1] - r[2][1]) <= tol for a in r[:2])
+    check(ok, "%s: the frame ranges (first, last, frames per pixel) of the Dope Sheet, the Curve Editor and the timeline "
+          "are %r, not the same to %g frames" % (what, r, tol))
 
 
 # off: panning the Dope Sheet leaves the Curve Editor
