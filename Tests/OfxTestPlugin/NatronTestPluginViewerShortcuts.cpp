@@ -1,0 +1,219 @@
+/* ***** BEGIN LICENSE BLOCK *****
+ * This file is part of Natron <https://natrongithub.github.io/>,
+ * (C) 2018-2027 The Natron developers
+ *
+ * Natron is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * Natron is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
+ * ***** END LICENSE BLOCK ***** */
+
+// net.natron.test.ViewerShortcutsOld and net.natron.test.ViewerShortcutsNew (Tests/OfxParamUI_Test.cpp,
+// Tests/gui/test_viewer_plugin_shortcuts.py): generators with three parameters in their viewer interface
+// (kNatronOfxImageEffectPropInViewerContextParamsOrder), each with kNatronOfxParamPropInViewerContextCanHaveShortcut,
+// defined in kOfxImageEffectActionDescribeInContext: the push buttons "nudge" (label "Nudge") and "kp5" (label
+// "Keypad 5"), and the toggable boolean button "tool" (label "Tool", kNatronOfxBooleanParamPropIsToggableButton).
+// They declare a viewer shortcut for each (kNatronOfxImageEffectPropInViewerContextDefaultShortcuts, ofxNatron.h):
+// - Old, as openfx's Support library wrote them before NatronGitHub/openfx#647: no
+//   kNatronOfxImageEffectPropInViewerContextShortcutHasKeypadModifier, and the modifiers as the bits of
+//   OFX::ShortcutModifierEnum (Shift 1, Control 2): nudge is Shift+U, tool is Control+J, kp5 is kOfxKey_KP_5;
+// - New, as it writes them since: the keypad property too, and the modifiers as 0 or 1: nudge is 4 with the keypad
+//   modifier, tool is Control+J, kp5 is kOfxKey_KP_5 (a keypad symbol, without the keypad modifier).
+// kOfxActionInstanceChanged counts the changes of each parameter: counter "ViewerShortcuts.<name>.changed". They have
+// an overlay interact that does nothing.
+
+#include <cstring>
+#include <string>
+
+#include <ofxCore.h>
+#include <ofxImageEffect.h>
+#include <ofxInteract.h>
+#include <ofxKeySyms.h>
+#include <ofxNatron.h>
+#include <ofxParam.h>
+#include <ofxProperty.h>
+
+#include "NatronTestPluginRegistry.h"
+
+namespace {
+OfxHost* gHost = nullptr;
+const OfxPropertySuiteV1* gPropSuite = nullptr;
+const OfxImageEffectSuiteV1* gEffectSuite = nullptr;
+const OfxParameterSuiteV1* gParamSuite = nullptr;
+
+// an overlay that does nothing: the viewer gives its key events, and so the shortcuts, to the nodes that have an
+// overlay (Gui::getNodesEntitledForOverlays())
+OfxStatus
+overlayMain(const char* /*action*/,
+            const void* /*handle*/,
+            OfxPropertySetHandle /*inArgs*/,
+            OfxPropertySetHandle /*outArgs*/)
+{
+    return kOfxStatReplyDefault;
+}
+
+OfxStatus
+describe(OfxImageEffectHandle effect,
+         bool newForm)
+{
+    OfxPropertySetHandle props;
+    OfxStatus stat = gEffectSuite->getPropertySet(effect, &props);
+
+    if (stat != kOfxStatOK) {
+        return stat;
+    }
+    gPropSuite->propSetString(props, kOfxPropLabel, 0, newForm ? "ViewerShortcutsNewTest" : "ViewerShortcutsOldTest");
+    gPropSuite->propSetString(props, kOfxImageEffectPluginPropGrouping, 0, "Other/Test");
+    gPropSuite->propSetString(props, kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextGenerator);
+    gPropSuite->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat);
+    gPropSuite->propSetString(props, kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe);
+    gPropSuite->propSetPointer(props, kOfxImageEffectPluginPropOverlayInteractV1, 0, (void*)&overlayMain);
+    const char* const names[] = { "nudge", "tool", "kp5" };
+    // the old form's nudge is Shift+U: Shift+4 is a menu shortcut of Natron (Connect Viewer B Side to Input 4), which
+    // Qt gives to the menu first
+    const int symbols[] = { newForm ? kOfxKey_4 : kOfxKey_U, kOfxKey_J, kOfxKey_KP_5 };
+    // the old form: the bits of OFX::ShortcutModifierEnum (eShortcutModifierShift 1, eShortcutModifierCtrl 2)
+    const int ctrl[] = { 0, newForm ? 1 : 2, 0 };
+    const int shift[] = { newForm ? 0 : 1, 0, 0 };
+    const int keypad[] = { 1, 0, 0 };
+    for (int i = 0; i < 3; ++i) {
+        gPropSuite->propSetString(props, kNatronOfxImageEffectPropInViewerContextDefaultShortcuts, i, names[i]);
+        gPropSuite->propSetInt(props, kNatronOfxImageEffectPropInViewerContextShortcutSymbol, i, symbols[i]);
+        gPropSuite->propSetInt(props, kNatronOfxImageEffectPropInViewerContextShortcutHasControlModifier, i, ctrl[i]);
+        gPropSuite->propSetInt(props, kNatronOfxImageEffectPropInViewerContextShortcutHasShiftModifier, i, shift[i]);
+        gPropSuite->propSetInt(props, kNatronOfxImageEffectPropInViewerContextShortcutHasAltModifier, i, 0);
+        gPropSuite->propSetInt(props, kNatronOfxImageEffectPropInViewerContextShortcutHasMetaModifier, i, 0);
+        if (newForm) {
+            gPropSuite->propSetInt(props, kNatronOfxImageEffectPropInViewerContextShortcutHasKeypadModifier, i, keypad[i]);
+        }
+    }
+
+    return kOfxStatOK;
+}
+
+OfxStatus
+describeInContext(OfxImageEffectHandle effect)
+{
+    OfxPropertySetHandle props;
+    OfxStatus stat = gEffectSuite->clipDefine(effect, kOfxImageEffectOutputClipName, &props);
+
+    if (stat != kOfxStatOK) {
+        return stat;
+    }
+    gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
+    OfxParamSetHandle paramSet = nullptr;
+    stat = gEffectSuite->getParamSet(effect, &paramSet);
+    if (stat != kOfxStatOK) {
+        return stat;
+    }
+    struct Param
+    {
+        const char* name;
+        const char* label;
+        const char* type;
+    };
+    const Param params[] = {
+        { "nudge", "Nudge", kOfxParamTypePushButton },
+        { "tool", "Tool", kOfxParamTypeBoolean },
+        { "kp5", "Keypad 5", kOfxParamTypePushButton },
+    };
+    OfxPropertySetHandle effectProps;
+    stat = gEffectSuite->getPropertySet(effect, &effectProps);
+    if (stat != kOfxStatOK) {
+        return stat;
+    }
+    int i = 0;
+    for (const Param& p : params) {
+        if (gParamSuite->paramDefine(paramSet, p.type, p.name, &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetString(props, kOfxPropLabel, 0, p.label);
+        gPropSuite->propSetInt(props, kNatronOfxParamPropInViewerContextCanHaveShortcut, 0, 1);
+        if (std::strcmp(p.type, kOfxParamTypeBoolean) == 0) {
+            gPropSuite->propSetInt(props, kNatronOfxBooleanParamPropIsToggableButton, 0, 1);
+        }
+        gPropSuite->propSetString(effectProps, kNatronOfxImageEffectPropInViewerContextParamsOrder, i++, p.name);
+    }
+
+    return kOfxStatOK;
+}
+
+OfxStatus
+shortcutsMain(const char* action,
+              const void* handle,
+              OfxPropertySetHandle inArgs,
+              bool newForm)
+{
+    OfxImageEffectHandle effect = static_cast<OfxImageEffectHandle>( const_cast<void*>(handle) );
+
+    if (std::strcmp(action, kOfxActionLoad) == 0) {
+        if (!gHost) {
+            return kOfxStatErrMissingHostFeature;
+        }
+        gPropSuite = static_cast<const OfxPropertySuiteV1*>( gHost->fetchSuite(gHost->host, kOfxPropertySuite, 1) );
+        gEffectSuite = static_cast<const OfxImageEffectSuiteV1*>( gHost->fetchSuite(gHost->host, kOfxImageEffectSuite, 1) );
+        gParamSuite = static_cast<const OfxParameterSuiteV1*>( gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1) );
+
+        return (gPropSuite && gEffectSuite && gParamSuite) ? kOfxStatOK : kOfxStatErrMissingHostFeature;
+    }
+    if (std::strcmp(action, kOfxActionDescribe) == 0) {
+        return describe(effect, newForm);
+    }
+    if (std::strcmp(action, kOfxImageEffectActionDescribeInContext) == 0) {
+        return describeInContext(effect);
+    }
+    if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
+    }
+    if (std::strcmp(action, kOfxActionInstanceChanged) == 0) {
+        const char* type = nullptr;
+        const char* name = nullptr;
+        if ( (gPropSuite->propGetString(inArgs, kOfxPropType, 0, &type) == kOfxStatOK) && type &&
+             (std::strcmp(type, kOfxTypeParameter) == 0) &&
+             (gPropSuite->propGetString(inArgs, kOfxPropName, 0, &name) == kOfxStatOK) && name ) {
+            natronTestIncrementCounter(std::string("ViewerShortcuts.") + name + ".changed");
+        }
+
+        return kOfxStatOK;
+    }
+
+    return kOfxStatReplyDefault;
+}
+
+OfxStatus
+oldMain(const char* action,
+        const void* handle,
+        OfxPropertySetHandle inArgs,
+        OfxPropertySetHandle /*outArgs*/)
+{
+    return shortcutsMain(action, handle, inArgs, false);
+}
+
+OfxStatus
+newMain(const char* action,
+        const void* handle,
+        OfxPropertySetHandle inArgs,
+        OfxPropertySetHandle /*outArgs*/)
+{
+    return shortcutsMain(action, handle, inArgs, true);
+}
+
+void
+setHost(OfxHost* host)
+{
+    gHost = host;
+}
+
+OfxPlugin gOldPlugin = { kOfxImageEffectPluginApi, 1, "net.natron.test.ViewerShortcutsOld", 1, 0, setHost, oldMain };
+OfxPlugin gNewPlugin = { kOfxImageEffectPluginApi, 1, "net.natron.test.ViewerShortcutsNew", 1, 0, setHost, newMain };
+NatronTestPluginRegistrar gOldRegistrar(&gOldPlugin);
+NatronTestPluginRegistrar gNewRegistrar(&gNewPlugin);
+} // anonymous namespace
