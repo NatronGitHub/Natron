@@ -1837,6 +1837,48 @@ private:
 };
 } // anon namespace
 
+// RenderEngine::onCurrentFrameRenderRequestPosted() renders the posted requests of the current frame. A call nested in
+// one of these renders (a render on the main thread that serves the events, or RotoContext::evaluateNeatStrokeRender(),
+// which calls it from a pen-up) renders the requests left, and none is rendered twice. The request being rendered was
+// still in the queue: the nested call rendered it again and emptied the queue, and the outer call then popped an empty
+// list. Here the nested call comes from the stats of the first render, which multi-threading off reports on the main
+// thread, inside the outer call.
+TEST(ViewerPlayback, NestedCurrentFrameRequestsRenderEachRequestOnce)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    NodePtr source = NatronTestPlugin::createNode(kNatronTestPluginGenerator);
+    ASSERT_TRUE( bool(source) );
+    DestroyedAtEnd destroySource(source);
+    TestViewer viewer(app, source);
+    ASSERT_TRUE( viewer.isValid() );
+    RenderEnginePtr engine = viewer.viewer()->getRenderEngine();
+    ASSERT_TRUE( bool(engine) );
+    NumberOfThreads noMultiThreading(-1);
+
+    int statsRenders = 0; // the renders of the request with stats
+    bool nested = false;
+    NatronTest::ConnectionGuard c( QObject::connect( viewer.viewer(), &ViewerInstance::renderStatsAvailable, [&]() {
+        ++statsRenders;
+        if (!nested) {
+            nested = true;
+            engine->onCurrentFrameRenderRequestPosted();
+        }
+    } ) );
+    // two requests that are not merged: with stats, then without them
+    engine->renderCurrentFrame(true, true);
+    engine->renderCurrentFrame(false, false);
+    engine->onCurrentFrameRenderRequestPosted();
+    EXPECT_TRUE(nested) << "the request with stats reported none";
+    EXPECT_EQ(1, statsRenders) << "the request with stats was rendered again by the nested call";
+    // the posted signals find nothing left to render
+    QCoreApplication::processEvents();
+    EXPECT_EQ(1, statsRenders);
+}
+
 // With multi-threading off (-1 render threads in the preferences; 0 is the automatic number), the Viewer renders the
 // current frame on the main thread (ViewerCurrentFrameRequestScheduler::renderCurrentFrame()), which holds the Python
 // GIL when a script triggered the render. Another thread renders the Viewer's input, an InstanceSafe plug-in, at another frame: it holds the input's
