@@ -231,7 +231,7 @@ TEST(Settings, CustomOcioConfigAcceptsBuiltinConfigUri)
     const bool savedEnvAtStartupInherited = settings->isOcioEnvAtStartupInherited();
     // the plug-ins keep the configuration of the session: the new project that the change gives doesn't change it
     QString pluginsConfig;
-    const bool pluginsUsedConfig = appPTR->setOCIOConfigUsedByPluginsForTesting(true, QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) ),
+    const bool pluginsUsedConfig = appPTR->setOCIOConfigUsedByPluginsForTesting(true, qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME),
                                                                                 &pluginsConfig);
 
     // the OCIO environment variable at startup overrides the preferences: none while the test chooses the config
@@ -282,7 +282,7 @@ TEST(Settings, OcioConfigMenuListsBuiltinConfigs)
     const bool savedEnvAtStartupInherited = settings->isOcioEnvAtStartupInherited();
     // the plug-ins keep the configuration of the session: the new project that the change gives doesn't change it
     QString pluginsConfig;
-    const bool pluginsUsedConfig = appPTR->setOCIOConfigUsedByPluginsForTesting(true, QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) ),
+    const bool pluginsUsedConfig = appPTR->setOCIOConfigUsedByPluginsForTesting(true, qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME),
                                                                                 &pluginsConfig);
     // the OCIO environment variable at startup overrides the preferences: none while the test chooses the config
     settings->setOcioEnvAtStartupForTesting( QString() );
@@ -338,7 +338,7 @@ TEST(Settings, OcioStartupCheckKeepsBuiltinConfigs)
     const std::string savedFile = customFile->getValue();
     const bool savedFileEnabled = customFile->isEnabled(0);
     QString pluginsConfig;
-    const bool pluginsUsedConfig = appPTR->setOCIOConfigUsedByPluginsForTesting(true, QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) ),
+    const bool pluginsUsedConfig = appPTR->setOCIOConfigUsedByPluginsForTesting(true, qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME),
                                                                                 &pluginsConfig);
 
     // the menu of a Natron 2.6 installation, whose default is natron
@@ -406,7 +406,7 @@ public:
         _settings->setSaveSettings(true);
         // the plug-ins keep the configuration of the session: the changes of the preference don't change it for the
         // new project
-        _pluginsUsedConfig = appPTR->setOCIOConfigUsedByPluginsForTesting(true, QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) ),
+        _pluginsUsedConfig = appPTR->setOCIOConfigUsedByPluginsForTesting(true, qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME),
                                                                           &_pluginsConfig);
     }
 
@@ -511,7 +511,7 @@ TEST(Settings, MissingSavedOcioConfigIsKeptAndReported)
     EXPECT_TRUE( message.contains( QString::fromUtf8("\"blender\"") ) ) << message.toStdString();
     EXPECT_TRUE( message.contains( QString::fromUtf8("https://github.com/NatronGitHub/OpenColorIO-Configs/releases/download/") ) ) << message.toStdString();
     EXPECT_TRUE( message.contains( QString::fromUtf8("Custom config") ) ) << message.toStdString();
-    const QString used = QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+    const QString used = qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME);
     if ( !used.isEmpty() ) {
         EXPECT_TRUE( message.contains(used) ) << message.toStdString(); // the configuration used meanwhile
     }

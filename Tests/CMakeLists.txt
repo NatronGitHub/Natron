@@ -182,6 +182,7 @@ set(Tests_SOURCES
     PyExprUtilsNoise_Test.cpp
     PyParamDefault_Test.cpp
     PyParamReadAsOne_Test.cpp
+    PythonEnvPaths_Test.cpp
     PythonGILUnlocker_Test.cpp
     PythonScript_Test.cpp
     PythonUndoGroup_Test.cpp
@@ -215,6 +216,7 @@ set(Tests_SOURCES
     ShuffleAutoConnect_Test.cpp
     Singleton_Test.cpp
     StrUtilsFormat_Test.cpp
+    StrUtilsUnicode_Test.cpp
     Timer_Test.cpp
     LibMVTrackRegion_Test.cpp
     RobustSampling_Test.cpp

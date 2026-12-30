@@ -42,7 +42,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
-#include <windows.h> // GetFullPathNameW
+#include <windows.h> // GetFullPathNameW, GetFileAttributesW
 #endif
 #ifdef _MSC_VER
 #pragma warning (disable : 4996)
@@ -70,6 +70,12 @@ static bool fileExists(const std::string& path)
 
 static bool dirExists(const std::string& path)
 {
+#ifdef __NATRON_WIN32__
+    // path is UTF-8 (stat() would take it in the ANSI code page, and miss a folder whose name is not ASCII)
+    const DWORD attributes = GetFileAttributesW( StrUtils::utf8_to_utf16(path).c_str() );
+
+    return (attributes != INVALID_FILE_ATTRIBUTES) && (attributes & FILE_ATTRIBUTE_DIRECTORY);
+#else
     // https://stackoverflow.com/q/18100097
     struct stat info;
 
@@ -79,6 +85,7 @@ static bool dirExists(const std::string& path)
         return true;
     }
     return false;
+#endif
 }
 
 std::wstring setupPythonEnv(const std::string& binPath)

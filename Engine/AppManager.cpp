@@ -510,7 +510,7 @@ AppManager::loadFromArgs(const CLArgs& cl)
 #endif
 
     // set fontconfig path on all platforms
-    if ( qgetenv("FONTCONFIG_PATH").isNull() ) {
+    if ( !qEnvironmentVariableIsSet("FONTCONFIG_PATH") ) {
         // set FONTCONFIG_PATH to Natron/Resources/etc/fonts (required by plugins using fontconfig)
         QString path = QCoreApplication::applicationDirPath() + QString::fromUtf8("/../Resources/etc/fonts");
         QFileInfo fileInfo(path);
@@ -522,7 +522,9 @@ AppManager::loadFromArgs(const CLArgs& cl)
             std::string stdFcPath = fcPath.toStdString();
 
             qDebug() << "Setting FONTCONFIG_PATH to" << stdFcPath.c_str();
-            qputenv( "FONTCONFIG_PATH", stdFcPath.c_str() );
+            // (in the wide environment on Windows, which also converts it for fontconfig's getenv(): the ANSI code
+            // page then keeps the characters that it has, e.g. an accent in a user folder's name)
+            ProcInfo::putenv_wrapper("FONTCONFIG_PATH", stdFcPath);
         }
     }
 
@@ -1986,7 +1988,7 @@ AppManager::getAllNonOFXPluginsPaths(bool withPathsAddedAfterStartup) const
         }
     }
 
-    QString envvar( QString::fromUtf8( qgetenv(NATRON_PLUGIN_PATH_ENV_VAR) ) );
+    QString envvar( qEnvironmentVariable(NATRON_PLUGIN_PATH_ENV_VAR) );
 # ifdef __NATRON_WIN32__
     const QChar pathSep = QChar::fromLatin1(';');
 # else
@@ -3098,7 +3100,7 @@ void
 AppManager::refreshDiskCacheLocation()
 {
     // The settings do not exist yet when this is first called by loadInternal().
-    const QString environmentVariable = QString::fromUtf8( qgetenv(NATRON_DISK_CACHE_PATH_ENV_VAR) );
+    const QString environmentVariable = qEnvironmentVariable(NATRON_DISK_CACHE_PATH_ENV_VAR);
     const QString preference = _imp->_settings ? _imp->_settings->getDiskCachePath() : QString();
     const QString location = chooseDiskCacheLocation( _imp->cacheDirOption, environmentVariable, preference,
                                                       StandardPaths::writableLocation(StandardPaths::eStandardLocationCache) );
@@ -3712,7 +3714,7 @@ AppManager::noteOCIOConfigUsedByPlugins()
 
     if (!_imp->ocioConfigUsedByPlugins) {
         _imp->ocioConfigUsedByPlugins = true;
-        _imp->ocioConfigOfPlugins = QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+        _imp->ocioConfigOfPlugins = qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME);
     }
 }
 

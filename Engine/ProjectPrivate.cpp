@@ -1065,7 +1065,7 @@ ProjectPrivate::ocioConfigNoteOfLoadedProject() const
 {
     const SettingsPtr settings = appPTR->getCurrentSettings();
     const QString app = QString::fromUtf8(NATRON_APPLICATION_NAME);
-    const QString used = QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+    const QString used = qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME);
     const QString usedName = used.isEmpty() ? tr("no configuration") : QString::fromUtf8( settings->ocioConfigName(used).c_str() );
     const QString overrideEnv = settings->getOcioEnvAtStartup();
     const std::string config = ocioConfig->getValue();

@@ -1664,7 +1664,8 @@ SequenceFileDialog::getEnvironmentVariable(const QString &string)
     }
 #else
     if ( (string.size() > 2) && string.startsWith( QLatin1Char('%') ) && string.endsWith( QLatin1Char('%') ) ) {
-        return QString::fromLocal8Bit( qgetenv( string.mid(1, string.size() - 2).toStdString().c_str() ) );
+        // (from the wide environment: a path with a character that is not ASCII, e.g. %USERPROFILE%, keeps it)
+        return qEnvironmentVariable( string.mid(1, string.size() - 2).toStdString().c_str() );
     }
 #endif
 

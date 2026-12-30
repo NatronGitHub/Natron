@@ -46,29 +46,15 @@
 #include <QtCore/QTemporaryDir>
 
 #include "Engine/DebuggerBacktrace.h"
+#include "Global/ProcInfo.h"
 #include "Global/PythonUtils.h"
+
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
 namespace {
-// The death tests run in a new process ("threadsafe"), not in a fork() of this one, which has threads
-class ThreadsafeDeathTests
-{
-public:
-    ThreadsafeDeathTests()
-        : _style( GTEST_FLAG_GET(death_test_style) )
-    {
-        GTEST_FLAG_SET(death_test_style, "threadsafe");
-    }
-
-    ~ThreadsafeDeathTests()
-    {
-        GTEST_FLAG_SET(death_test_style, _style);
-    }
-
-private:
-    const std::string _style;
-};
+using NatronTest::ThreadsafeDeathTests;
 
 // A command that appends "%p" (the process id) as a line to path
 std::string
@@ -223,6 +209,32 @@ linesOf(const QString& path)
 
     return QString::fromUtf8( f.readAll() ).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
 }
+
+#ifdef _WIN32
+// The lines of a file that "cmd /u" wrote: UTF-16LE, without a byte order mark (read without QIODevice::Text, which
+// would change the 0x0d 0x00 of a CR). Its line ends may be UTF-16 (0x0d 0x00 0x0a 0x00) or the two bytes 0x0d 0x0a,
+// which a decoding by pairs reads as U+0A0D: both are line ends here.
+QStringList
+linesOfUtf16(const QString& path)
+{
+    QFile f(path);
+
+    if ( !f.open(QIODevice::ReadOnly) ) {
+        return QStringList();
+    }
+    const QByteArray bytes = f.readAll();
+    QString text;
+    for (int i = 0; i + 1 < bytes.size(); i += 2) {
+        const ushort low = static_cast<uchar>(bytes[i]);
+        const ushort high = static_cast<uchar>(bytes[i + 1]);
+        text += QChar( static_cast<ushort>( low | (high << 8) ) );
+    }
+    text.replace( QChar(0x0a0d), QLatin1Char('\n') );
+    text.remove( QLatin1Char('\r') );
+
+    return text.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+}
+#endif
 } // anon namespace
 
 TEST(DebuggerBacktrace, ExpandCommand)
@@ -350,7 +362,8 @@ TEST(DebuggerBacktrace, AbortDuringPrintDoesNotDeadlock)
 // The command has PYTHONPATH without the directories of the bundled Python, also in a death test, which the parent
 // started with the PYTHONPATH that it set up, and with the directories of the user, quoted: the Python of the gdb of
 // Rocky Linux 9 (3.9) does not start with the standard library that Natron's Linux packages bundle (3.11), nor a
-// Windows gdb whose Python differs from the bundled one (#2766)
+// Windows gdb whose Python differs from the bundled one (#2766). The user's directory has non-ASCII characters, which
+// the command gets unchanged (#1081): on Windows, PYTHONPATH went through the ANSI code page.
 TEST(DebuggerBacktrace, TheCommandHasNoBundledPythonPath)
 {
     std::string expected;
@@ -362,26 +375,32 @@ TEST(DebuggerBacktrace, TheCommandHasNoBundledPythonPath)
     const QString& path = pathFile.path();
     ASSERT_FALSE( path.isEmpty() );
     // a directory of the user, before the bundled ones of this process (the child drops those)
+    // (" \xc3\xa9\xe6\x97\xa5": " é日" in UTF-8, not a u8 literal: char8_t in C++20)
 #ifdef _WIN32
-    const std::string userDir = "C:\\it's a dir";
+    const std::string userDir = "C:\\it's a dir \xc3\xa9\xe6\x97\xa5";
     const char pathSep = ';';
     // (the redirection first: a PYTHONPATH that ends with a digit before ">>" would redirect that handle; cmd.exe
-    // prints "%PYTHONPATH%" if it is not set)
-    const std::string command = "cmd /c >> \"" + QDir::toNativeSeparators(path).toStdString() + "\" echo %PYTHONPATH%";
+    // prints "%PYTHONPATH%" if it is not set; /u: echo writes UTF-16, which keeps every character)
+    const std::string command = "cmd /u /c >> \"" + QDir::toNativeSeparators(path).toStdString() + "\" echo %PYTHONPATH%";
 #else
-    const std::string userDir = "/tmp/it's a dir";
+    const std::string userDir = "/tmp/it's a dir \xc3\xa9\xe6\x97\xa5";
     const char pathSep = ':';
     const std::string command = "printf '%s\\n' \"${PYTHONPATH-(unset)}\" >> '" + path.toStdString() + "'";
 #endif
-    const QByteArray pythonPath = qgetenv("PYTHONPATH");
-    qputenv( "PYTHONPATH", QByteArray(userDir.c_str()) + pathSep + pythonPath );
+    // (UTF-8 and, on Windows, the wide environment, which the child process reads)
+    const std::string pythonPath = ProcInfo::getenv_wrapper("PYTHONPATH");
+    ProcInfo::putenv_wrapper("PYTHONPATH", userDir + pathSep + pythonPath);
     EXPECT_EXIT( {
         DebuggerBacktrace::install(command);
         DebuggerBacktrace::print("a test");
         std::exit(0);
     }, testing::ExitedWithCode(0), "NATRON BACKTRACE END .exit status 0." );
-    qputenv("PYTHONPATH", pythonPath);
+    ProcInfo::putenv_wrapper("PYTHONPATH", pythonPath);
+#ifdef _WIN32
+    const QStringList lines = linesOfUtf16(path);
+#else
     const QStringList lines = linesOf(path);
+#endif
     ASSERT_EQ( 1, lines.size() ) << lines.join( QString::fromUtf8(", ") ).toStdString();
     EXPECT_EQ( expected.empty() ? userDir : userDir + pathSep + expected, lines[0].toStdString() );
 }
