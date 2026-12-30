@@ -72,6 +72,8 @@ ColorLookup1:
    especially if the monitor isn't calibrated. This check is especially
    useful after adjusting a matte with ColorLookup.
 
+.. tutorial-project:: keying-colorlookup
+
 See also
 --------
 

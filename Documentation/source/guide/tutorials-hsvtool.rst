@@ -42,6 +42,8 @@ what is written to the alpha channel, so the matte changes with it.
    blue **Dst Color** was chosen. The orange hues of the ColorWheel become
    blue.
 
+.. tutorial-project:: hsvtool
+
 Adjusting the ranges
 --------------------
 

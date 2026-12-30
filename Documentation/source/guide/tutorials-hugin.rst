@@ -14,6 +14,8 @@ Roto masks.
 This method only handles rectilinear (normal, non-fisheye) source images
 and a rectilinear output projection. See :ref:`tutorials-hugin-limits`.
 
+.. tutorial-project:: hugin
+
 Creating a PanoTools project
 ----------------------------
 

@@ -36,6 +36,8 @@ in the composite.
    the three ChromaKeyer nodes (alpha channel) and on Premult1, and the
    properties of ChromaKeyer3. The node graph is drawn below.
 
+.. tutorial-project:: keying-multipass
+
 Setting up the chain
 --------------------
 

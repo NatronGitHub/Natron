@@ -17,6 +17,8 @@ displacements with IDistort, 2.5D parallax from a still, and lens distortion
 with an STMap.
 
 
+.. tutorial-project:: stmap
+
 What a UV pass is
 -----------------
 

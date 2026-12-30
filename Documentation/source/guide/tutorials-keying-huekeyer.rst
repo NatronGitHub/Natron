@@ -32,6 +32,8 @@ give precise control. As with any keyer, start from the best image you can
 get: compression artifacts in the source give a worse key. In most cases you
 only need to adjust two or three points.
 
+.. tutorial-project:: keying-huekeyer
+
 Selecting the hue
 -----------------
 

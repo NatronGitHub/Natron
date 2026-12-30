@@ -26,6 +26,8 @@ The reference for every button and parameter of the Tracker is the
 This tutorial uses the same names, and only explains what is needed for each
 step.
 
+.. tutorial-project:: tracking
+
 The footage
 -----------
 

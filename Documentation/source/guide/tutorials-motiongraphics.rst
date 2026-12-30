@@ -15,6 +15,8 @@ See :doc:`getstarted-environment-anim` for keyframes, the Curve Editor and
 the Dope Sheet, and :doc:`compositing-exprs` for expressions.
 
 
+.. tutorial-project:: motiongraphics
+
 Revealing a title behind a line
 -------------------------------
 

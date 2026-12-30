@@ -30,6 +30,8 @@ with their average, so its mask is never brighter than the spill map of
 Despill. Turn it into a matte with ColorLookup, as below, but with a lower
 white point on the curve, since the mask is darker.
 
+.. tutorial-project:: keying-despill
+
 The three despill nodes side by side
 ------------------------------------
 

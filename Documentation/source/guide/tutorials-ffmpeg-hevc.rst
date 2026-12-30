@@ -28,6 +28,8 @@ There are two ways to encode HEVC:
 Both normally use the x265 encoder (``libx265`` in FFmpeg).
 
 
+.. tutorial-project:: ffmpeg-hevc
+
 Availability of x265
 --------------------
 

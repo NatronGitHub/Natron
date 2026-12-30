@@ -32,6 +32,8 @@ sequence or a video, as any other composite.
 This tutorial shows how to prepare a drawing in Inkscape and use its
 elements in Natron.
 
+.. tutorial-project:: svgworkflow
+
 Preparing the file in Inkscape
 ------------------------------
 

@@ -987,7 +987,10 @@ and only the zip files that ``tutorials.txt`` lists:
   stable tag): the zip files are attached to the release of the tag, and
   replace those of the rolling ``tutorials-<X.Y>`` pre-release, under their
   stable names ``<tutorial>.zip``, which the tutorial pages link
-  (``https://github.com/NatronGitHub/Natron/releases/download/tutorials-2.6/<tutorial>.zip``).
+  (``https://github.com/NatronGitHub/Natron/releases/download/tutorials-2.6/<tutorial>.zip``;
+  a User Guide page links its own with ``.. tutorial-project:: <page>``, the
+  directive of ``Documentation/source/_ext/natron_tutorial_project.py``,
+  which warns when ``make_<page>-tutorial.py`` is missing).
   A tutorial that is no longer made is deleted from ``tutorials-<X.Y>``. The
   zip files of ``tutorials-<X.Y>`` are replaced at every ``v<X.Y>.*`` tag
   until a stable ``v<X.Y>.<Z>`` tag exists (``v2.6.0``), then at stable tags

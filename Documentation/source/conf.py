@@ -38,6 +38,8 @@ extensions = [
     'natron_svg',
     # the OpenFX documentation (see below)
     'natron_openfx',
+    # the download note of a User Guide tutorial's project (tutorial-project)
+    'natron_tutorial_project',
 ]
 
 # -- The tutorials of the openfx-misc plug-ins (User Guide > Tutorials) ---------

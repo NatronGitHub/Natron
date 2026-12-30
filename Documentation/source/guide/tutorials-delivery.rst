@@ -11,6 +11,8 @@ application, a web site or a social network. This page helps you choose, and
 shows how to check the result before you send it.
 
 
+.. tutorial-project:: delivery
+
 Render an image sequence first, encode second
 ---------------------------------------------
 

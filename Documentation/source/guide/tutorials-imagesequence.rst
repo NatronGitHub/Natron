@@ -18,6 +18,8 @@ compress across frames, such as H.264 and H.265 (see
    sequence;
 3. encode that sequence to a video, and add the sound back.
 
+.. tutorial-project:: imagesequence
+
 Video to image sequence
 -----------------------
 

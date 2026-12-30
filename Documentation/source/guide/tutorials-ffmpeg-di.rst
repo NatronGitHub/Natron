@@ -28,6 +28,8 @@ ProRes and DNxHR directly from Natron with the WriteFFmpeg node. See also
 inputs and outputs.
 
 
+.. tutorial-project:: ffmpeg-di
+
 Choosing a format
 -----------------
 

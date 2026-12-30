@@ -15,6 +15,8 @@ uses it twice: to replace a sky, and to recolor a white garment. It ends with
 the cases where a luminance matte is not enough.
 
 
+.. tutorial-project:: keying-luminance
+
 Replacing a sky
 ---------------
 

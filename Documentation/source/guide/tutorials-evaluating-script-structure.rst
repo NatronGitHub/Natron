@@ -11,6 +11,8 @@ build a project that works but is hard to read, fix or hand over. This page
 lists common bad practices. These are guidelines, not rules: break them when
 you have a good reason.
 
+.. tutorial-project:: evaluating-script-structure
+
 Project and files
 -----------------
 
