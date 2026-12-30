@@ -106,25 +106,29 @@ NodeGraphSimpleTextItem::~NodeGraphSimpleTextItem()
 {
 }
 
+bool
+NodeGraphSimpleTextItem::isTextTooSmall() const
+{
+    if (_alwaysDrawText) {
+        return false;
+    }
+    if ( _graph->isDoingNavigatorRender() ) {
+        return true;
+    }
+    QFontMetrics fm( font() );
+    QPoint topLeft = _graph->mapFromScene( mapToScene( QPointF(0, 0) ) );
+    QPoint btmLeft = _graph->mapFromScene( mapToScene( QPointF( 0, fm.height() ) ) );
+    int height = std::abs( btmLeft.y() - topLeft.y() );
+
+    return height < NODEGRAPH_SIMPLE_TEXT_ITEM_MIN_HEIGHT_PX;
+}
+
 void
 NodeGraphSimpleTextItem::paint(QPainter *painter,
                                const QStyleOptionGraphicsItem *option,
                                QWidget *widget)
 {
-    bool isTooSmall = false;
-
-    if (!_alwaysDrawText) {
-        if ( _graph->isDoingNavigatorRender() ) {
-            isTooSmall = true;
-        } else {
-            QFontMetrics fm( font() );
-            QPoint topLeft = _graph->mapFromScene( mapToScene( QPointF(0, 0) ) );
-            QPoint btmLeft = _graph->mapFromScene( mapToScene( QPointF( 0, fm.height() ) ) );
-            int height = std::abs( btmLeft.y() - topLeft.y() );
-            isTooSmall = height < NODEGRAPH_SIMPLE_TEXT_ITEM_MIN_HEIGHT_PX;
-        }
-    }
-    if (isTooSmall) {
+    if ( isTextTooSmall() ) {
         return;
     }
     QGraphicsSimpleTextItem::paint(painter, option, widget);
