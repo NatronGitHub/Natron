@@ -233,6 +233,9 @@ public:
     NodeGuiPtr _backdropResized; //< the backdrop being resized
     int _backdropResizeDrag; //< the number of backdrop resize drags so far: the steps of one drag make one undo step
     NodesGuiList _selection;
+    // the selection before a left press on a node, which may replace it with the node: a Ctrl+Shift release adds to it
+    // or removes from it (NodeGraph::toggleNodeAndUpstream()); empty after the release
+    NodesGuiList _selectionBeforePress;
 
     //To avoid calling unsetCursor too much
     bool cursorSet;

@@ -452,6 +452,8 @@ NodeGraph::mouseReleaseEvent(QMouseEvent* e)
     EventStateEnum state = _imp->_evtState;
 
     _imp->_evtState = eEventStateNone;
+    NodesGuiList selectionBeforePress;
+    selectionBeforePress.swap(_imp->_selectionBeforePress);
 
     _imp->autoScrollTimer.stop();
 
@@ -512,8 +514,9 @@ NodeGraph::mouseReleaseEvent(QMouseEvent* e)
             // control-click is the same as double-click, see NodeGraph::mouseDoubleClickEvent; so is a click, with the
             // preference, but not a Shift+click, which changes the selection
             const bool singleClick = !modifierHasShift(e) && appPTR->getCurrentSettings()->isSingleClickOpeningSettingsPanel();
-            // control-shift-click selects the node and the nodes upstream of it (#97). This is done here and not when the
-            // button is pressed, because a control-shift-drag shows the merge hint, for a single selected node
+            // control-shift-click adds the node and the nodes upstream of it to the selection, or removes them from it if
+            // the node was selected (#97). This is done here and not when the button is pressed, because a
+            // control-shift-drag shows the merge hint, for a single selected node: the press replaced the selection
             const bool selectUpstream = modCASIsControlShift(e);
             if ( modCASIsControl(e) || singleClick || selectUpstream ) {
                 NodeGui* nearbyNode;
@@ -522,7 +525,7 @@ NodeGraph::mouseReleaseEvent(QMouseEvent* e)
 
                 if (nearbyItemCode == eNearbyItemNode || nearbyItemCode == eNearbyItemBackdropFrame) {
                     if (selectUpstream) {
-                        selectNodeAndUpstream( nearbyNode->shared_from_this() );
+                        toggleNodeAndUpstream(nearbyNode->shared_from_this(), selectionBeforePress);
                     } else {
                         showNodePanel(false, modCASIsShift(e), nearbyNode);
                     }

@@ -276,6 +276,7 @@ NodeGraph::onNodesCleared()
     }
 
     _imp->_selection.clear();
+    _imp->_selectionBeforePress.clear();
     _imp->_magnifiedNode.reset();
     _imp->_undoStack->clear();
 }

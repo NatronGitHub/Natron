@@ -507,29 +507,47 @@ NodeGraph::selectSimilarNodes()
 }
 
 void
-NodeGraph::selectNodeAndUpstream(const NodeGuiPtr& node)
+NodeGraph::toggleNodeAndUpstream(const NodeGuiPtr& node,
+                                 const NodesGuiList& selectionBefore)
 {
-    // without a recursion, which a long graph would make too deep
-    NodesGuiList tree;
-    std::set<NodeGuiPtr> visited;
+    // the node and the nodes upstream of it, without a recursion, which a long graph would make too deep
+    std::set<NodeGuiPtr> tree;
+    NodesGuiList treeInOrder;
     std::vector<NodeGuiPtr> toVisit(1, node);
 
     while ( !toVisit.empty() ) {
         const NodeGuiPtr current = std::move( toVisit.back() );
         toVisit.pop_back();
-        if ( !visited.insert(current).second ) {
+        if ( !tree.insert(current).second ) {
             continue;
         }
-        tree.push_back(current);
-        const std::vector<Edge*>& inputs = current->getInputsArrows();
-        for (std::vector<Edge*>::const_iterator it = inputs.begin(); it != inputs.end(); ++it) {
-            NodeGuiPtr input = (*it)->getSource();
+        treeInOrder.push_back(current);
+        for (Edge * edge : current->getInputsArrows()) {
+            NodeGuiPtr input = edge->getSource();
             if (input) {
                 toVisit.push_back( std::move(input) );
             }
         }
     }
-    setSelection(tree);
+
+    const std::set<NodeGuiPtr> before( selectionBefore.begin(), selectionBefore.end() );
+    const bool remove = (before.count(node) != 0);
+    NodesGuiList selection;
+    for (const NodeGuiPtr& selected : selectionBefore) {
+        if ( !remove || (tree.count(selected) == 0) ) {
+            selection.push_back(selected);
+        }
+    }
+    if (!remove) {
+        for (const NodeGuiPtr& upstream : treeInOrder) {
+            if ( (upstream != node) && (before.count(upstream) == 0) ) {
+                selection.push_back(upstream);
+            }
+        }
+        // the clicked node last, so that Shift+Up and Shift+Down go on from it
+        selection.push_back(node);
+    }
+    setSelection(selection);
 }
 
 NATRON_NAMESPACE_EXIT

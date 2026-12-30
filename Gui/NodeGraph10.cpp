@@ -283,6 +283,9 @@ NodeGraph::mousePressEvent(QMouseEvent* e)
                 _imp->_magnifiedNode = selectedNode;
             }
 
+            // a Ctrl+Shift+click adds to it or removes from it, on release (NodeGraph::mouseReleaseEvent()), whichever
+            // modifiers the press had
+            _imp->_selectionBeforePress = _imp->_selection;
             if ( !selectedNode->getIsSelected() ) {
                 selectNode( selectedNode, modCASIsShift(e) );
             } else if ( modCASIsShift(e) ) {

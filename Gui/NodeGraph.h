@@ -262,9 +262,6 @@ public Q_SLOTS:
     // add to the selection the nodes of the same plug-ins as the selected nodes
     void selectSimilarNodes();
 
-    // select node and all the nodes upstream of it, instead of the current selection
-    void selectNodeAndUpstream(const NodeGuiPtr& node);
-
     void expandSelectedGroups();
 
     ///All these actions also work for backdrops
@@ -352,6 +349,10 @@ private:
     NodeGraph& operator=(const NodeGraph&) = delete;
 
     void showNodePanel(bool casIsCtrl, bool casIsShift, NodeGui* nearbyNode);
+
+    // Ctrl+Shift+click: add node and all the nodes upstream of it to selectionBefore, the selection before the click,
+    // or, if node was in it, remove them from it
+    void toggleNodeAndUpstream(const NodeGuiPtr& node, const NodesGuiList& selectionBefore);
 
     void checkForHints(bool shiftdown, bool controlDown, const NodeGuiPtr& selectedNode, const QRectF& visibleSceneR);
 
