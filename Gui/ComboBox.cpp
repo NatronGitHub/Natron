@@ -93,6 +93,7 @@ ComboBox::ComboBox(QWidget* parent)
     , _clicked(false)
     , _dirty(false)
     , _altered(false)
+    , _linked(false)
     , _cascading(false)
     , _cascadingIndex(0)
     , _currentIndex(-1)
@@ -336,7 +337,17 @@ ComboBox::paintEvent(QPaintEvent* /*e*/)
         p.drawPath(path);
     }
     QColor textColor;
-    if (_readOnly) {
+    // a linked parameter can't be edited either: readable, and italic; the Unmodified Text colour, or black or white
+    // on the interpolated and keyframe colours (a linked parameter shows the animation of its master)
+    const bool onAnimation = ( (_animation == 1) || (_animation == 2) ) && !_clicked && !_dirty;
+    const bool linked = _linked && (_readOnly || !_enabled);
+    if ( linked && (_animation == 0) ) {
+        double aR, aG, aB;
+        appPTR->getCurrentSettings()->getAltTextColor(&aR, &aG, &aB);
+        textColor.setRgbF(aR, aG, aB);
+    } else if (linked && onAnimation) {
+        textColor = ThemeColors::blackOrWhiteOn(fillColor);
+    } else if (_readOnly) {
         textColor.setRgb(100, 100, 100);
     } else if (_altered) {
         double aR, aG, aB;
@@ -344,7 +355,7 @@ ComboBox::paintEvent(QPaintEvent* /*e*/)
         textColor.setRgbF(aR, aG, aB);
     } else if (!_enabled) {
         textColor = Qt::black;
-    } else if ( ( (_animation == 1) || (_animation == 2) ) && !_clicked && !_dirty ) {
+    } else if (onAnimation) {
         // on the interpolated and keyframe colours, as the fields in the stylesheet (@onInterpolatedText@ and
         // @onKeyframeText@): black or white, whichever reads better on them
         textColor = ThemeColors::blackOrWhiteOn(fillColor);
@@ -361,7 +372,7 @@ ComboBox::paintEvent(QPaintEvent* /*e*/)
 
         ///Draw the text
         QPen pen = p.pen();
-        if (_currentIndex == -1) {
+        if ( (_currentIndex == -1) || linked ) {
             QFont f = p.font();
             f.setItalic(true);
             p.setFont(f);
@@ -1111,6 +1122,21 @@ bool
 ComboBox::getAltered() const
 {
     return _altered;
+}
+
+void
+ComboBox::setLinked(bool b)
+{
+    if (_linked != b) {
+        _linked = b;
+        update();
+    }
+}
+
+bool
+ComboBox::getLinked() const
+{
+    return _linked;
 }
 
 NATRON_NAMESPACE_EXIT

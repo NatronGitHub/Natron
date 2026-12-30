@@ -95,6 +95,7 @@ AnimatingTextEdit::AnimatingTextEdit(const KnobGuiPtr& knob,
     : QTextEdit(parent)
     , animation(0)
     , readOnlyNatron(false)
+    , linked(false)
     , _hasChanged(false)
     , dirty(false)
     , _dnd( KnobWidgetDnD::create(knob, dimension, this) )
@@ -123,6 +124,17 @@ AnimatingTextEdit::setReadOnlyNatron(bool ro)
     QTextEdit::setReadOnly(ro);
     if (readOnlyNatron != ro) {
         readOnlyNatron = ro;
+        style()->unpolish(this);
+        style()->polish(this);
+        update();
+    }
+}
+
+void
+AnimatingTextEdit::setLinked(bool b)
+{
+    if (linked != b) {
+        linked = b;
         style()->unpolish(this);
         style()->polish(this);
         update();
@@ -1333,6 +1345,8 @@ KnobGuiString::setEnabled()
 {
     KnobStringPtr knob = _knob.lock();
     bool b = knob->isEnabled(0)  &&  knob->getExpression(0).empty();
+    // a linked parameter: readable, in italic (a disabled one keeps the disabled look)
+    const bool linked = knob->isSlave(0);
 
     if ( knob->isMultiLine() ) {
         assert(_textEdit);
@@ -1340,6 +1354,7 @@ KnobGuiString::setEnabled()
         //_textEdit->setReadOnly(!b);
         if ( !knob->isCustomHTMLText() ) {
             _textEdit->setReadOnlyNatron(!b);
+            _textEdit->setLinked(linked);
         }
     } else if ( knob->isLabel() ) {
         if (_label) {
@@ -1350,6 +1365,7 @@ KnobGuiString::setEnabled()
         //_lineEdit->setEnabled(b);
         if ( !knob->isCustomKnob() ) {
             _lineEdit->setReadOnly_NoFocusRect(!b);
+            _lineEdit->setLinked(linked);
         }
     }
 }

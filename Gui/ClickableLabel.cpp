@@ -47,6 +47,7 @@ ClickableLabel::ClickableLabel(const QString &text,
     , _bold(false)
     , _dirty(false)
     , _readOnly(false)
+    , _linked(false)
     , _animation(0)
     , _sunkenStyle(false)
 {
@@ -59,6 +60,7 @@ ClickableLabel::ClickableLabel(const QPixmap &icon,
     , _bold(false)
     , _dirty(false)
     , _readOnly(false)
+    , _linked(false)
     , _animation(0)
     , _sunkenStyle(false)
 {
@@ -126,6 +128,15 @@ ClickableLabel::setReadOnly(bool readOnly)
 {
     if (_readOnly != readOnly) {
         _readOnly = readOnly;
+        refreshStyle();
+    }
+}
+
+void
+ClickableLabel::setLinked(bool b)
+{
+    if (_linked != b) {
+        _linked = b;
         refreshStyle();
     }
 }
