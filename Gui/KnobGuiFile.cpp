@@ -391,6 +391,8 @@ KnobGuiFile::setEnabled()
 
     _openFileButton->setEnabled(enabled);
     _lineEdit->setReadOnly_NoFocusRect(!enabled);
+    // a linked file name is drawn readable, in italic (a link disables the dimension)
+    _lineEdit->setLinked( getKnob()->isSlave(0) );
 }
 
 void
@@ -697,6 +699,8 @@ KnobGuiOutputFile::setEnabled()
 
     _openFileButton->setEnabled(enabled);
     _lineEdit->setReadOnly_NoFocusRect(!enabled);
+    // a linked file name is drawn readable, in italic (a link disables the dimension)
+    _lineEdit->setLinked( getKnob()->isSlave(0) );
 }
 
 void
@@ -1062,6 +1066,8 @@ KnobGuiPath::setEnabled()
     } else {
         bool enabled = getKnob()->isEnabled(0);
         _lineEdit->setReadOnly_NoFocusRect(!enabled);
+        // a linked path is drawn readable, in italic (a link disables the dimension)
+        _lineEdit->setLinked( getKnob()->isSlave(0) );
         _openFileButton->setEnabled(enabled);
     }
 }

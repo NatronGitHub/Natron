@@ -50,6 +50,7 @@ GCC_DIAG_SUGGEST_OVERRIDE_ON
     Q_PROPERTY(bool dirty READ getDirty WRITE setDirty)
     Q_PROPERTY(int animation READ getAnimation WRITE setAnimation)
     Q_PROPERTY(bool readOnly READ isReadOnly WRITE setReadOnly)
+    Q_PROPERTY(bool linked READ getLinked WRITE setLinked)
     Q_PROPERTY(bool sunkenStyle READ isSunken WRITE setSunken)
 
 public:
@@ -94,6 +95,13 @@ public:
 
     void setReadOnly(bool readOnly);
 
+    // linked (to another parameter, read-only): readable, in italic (a disabled parameter keeps the disabled look)
+    void setLinked(bool b);
+    bool getLinked() const
+    {
+        return _linked;
+    }
+
     bool isSunken() const
     {
         return _sunkenStyle;
@@ -121,6 +129,7 @@ private:
     bool _bold;
     bool _dirty;
     bool _readOnly;
+    bool _linked;
     int _animation;
     bool _sunkenStyle;
 };

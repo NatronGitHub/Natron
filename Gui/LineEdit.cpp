@@ -64,6 +64,7 @@ LineEdit::LineEdit(QWidget* parent)
     , animation(0)
     , dirty(false)
     , altered(false)
+    , linked(false)
     , uncommittedEdit(false)
     , committedSinceFocusIn(false)
 {
@@ -216,6 +217,17 @@ LineEdit::setAltered(bool b)
 {
     if (altered != b) {
         altered = b;
+        style()->unpolish(this);
+        style()->polish(this);
+        update();
+    }
+}
+
+void
+LineEdit::setLinked(bool b)
+{
+    if (linked != b) {
+        linked = b;
         style()->unpolish(this);
         style()->polish(this);
         update();

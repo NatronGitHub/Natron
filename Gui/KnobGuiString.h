@@ -67,6 +67,7 @@ GCC_DIAG_SUGGEST_OVERRIDE_ON
     Q_PROPERTY(int animation READ getAnimation WRITE setAnimation)
     Q_PROPERTY(bool readOnlyNatron READ isReadOnlyNatron WRITE setReadOnlyNatron)
     Q_PROPERTY(bool dirty READ getDirty WRITE setDirty)
+    Q_PROPERTY(bool linked READ getLinked WRITE setLinked)
 
 public:
 
@@ -89,6 +90,13 @@ public:
     }
 
     void setReadOnlyNatron(bool ro);
+
+    // linked (to another parameter, read-only): readable, in italic (a disabled parameter keeps the disabled look)
+    void setLinked(bool b);
+    bool getLinked() const
+    {
+        return linked;
+    }
 
     void setReadOnly(bool ro);
 
@@ -121,6 +129,7 @@ private:
 private:
     int animation;
     bool readOnlyNatron; //< to bypass the readonly property of Qt that is bugged
+    bool linked;
     bool _hasChanged;
     bool dirty;
     KnobWidgetDnDPtr _dnd;
