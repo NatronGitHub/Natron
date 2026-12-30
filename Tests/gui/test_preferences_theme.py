@@ -28,7 +28,6 @@
 #   Appearance colours and select Custom.
 # NatronGuiTest: timeout 300 (about 60 s on Linux under Xvfb, a Debug build: many theme changes, each a restyle)
 import collections
-import math
 import os
 import shutil
 import tempfile
@@ -394,31 +393,24 @@ def curve_view_image():
 
 
 def curve_color(image, others):
-    """The colour of the curve in image, at the core of its antialiased line: of the pixels that differ from each of
-    the images others, which show other curves, those that blend the background with the curve's colour (the
-    direction, in RGB, of their most common colour from the background; not the grid lines or labels it crosses), the
-    one farthest from the background. The most common one is a partly covered pixel where the OpenGL implementation
-    never covers a pixel fully with the 1.5-pixel smooth line (Mesa's llvmpipe on Ubuntu 24.04)."""
+    """The colour of the curve in image, at the core of its antialiased line: of the pixels where it differs from the
+    background while each of the images others, which show other curves, has the plain background (not a grid line or
+    a label that the curve crosses), the one farthest from the background. The most common one is a partly covered
+    pixel where the OpenGL implementation never covers a pixel fully with the 1.5-pixel smooth line (Mesa's llvmpipe
+    on Ubuntu 24.04)."""
     own = pixels(image)
     theirs = [pixels(other) for other in others]
-    curve = [p for i, p in enumerate(own) if all(t[i] != p for t in theirs)]
+    background = collections.Counter(own).most_common(1)[0][0]
+    curve = [p for i, p in enumerate(own) if p != background and all(t[i] == background for t in theirs)]
     check(len(curve) > 10, "%d pixels of the curve" % len(curve))
-    background = QtGui.QColor(collections.Counter(own).most_common(1)[0][0])
+    bg = QtGui.QColor(background)
 
-    def offset(p):
+    def distance(p):
         c = QtGui.QColor(p)
-        return (c.red() - background.red(), c.green() - background.green(), c.blue() - background.blue())
-    common = offset(collections.Counter(curve).most_common(1)[0][0])
-    norm = math.sqrt(sum(x * x for x in common))
-    check(norm > 0, "the curve is drawn in the colour of its background")
-
-    def along(p):
-        """The length of p's offset from the background along the curve's direction, 0 if it leaves that direction."""
-        o = offset(p)
-        length = math.sqrt(sum(x * x for x in o))
-        projection = sum(a * b for a, b in zip(o, common)) / norm
-        return projection if length > 0 and projection >= 0.99 * length else 0.
-    return QtGui.QColor(max(curve, key=along))
+        return (c.red() - bg.red()) ** 2 + (c.green() - bg.green()) ** 2 + (c.blue() - bg.blue()) ** 2
+    color = QtGui.QColor(max(curve, key=distance))
+    print("the curve's core: %s, of %d pixels of the curve alone" % (color.name(), len(curve)))
+    return color
 
 
 diagonal = curve_view_image()
