@@ -167,10 +167,10 @@ CMake registers each one as a ``ctest`` test named ``gui.<name>`` with the ``gui
 ``ctest -L gui`` runs only the GUI tests, and ``ctest -LE gui`` all the other tests. They need a
 display and OpenGL: without them (e.g. on Linux without ``DISPLAY``: run them under ``xvfb-run``),
 they are reported as skipped. In CI (``CI`` set), they only run where the job sets
-``NATRON_GUI_TESTS=1``, and are skipped otherwise: the Linux job of ``.github/workflows/ci.yml``
-sets it, and runs them under ``xvfb-run`` with the openbox window manager (they are skipped if there is no OpenGL
-context). Configure with ``-DNATRON_BUILD_GUI_TESTS=OFF`` (a CMake option, unlike the environment variable
-``NATRON_GUI_TESTS``) not to register them. Their caches go to the build tree (:option:`--cache-dir`). The plug-ins of
+``NATRON_GUI_TESTS=1``, and are skipped otherwise: the Linux and macOS jobs of ``.github/workflows/ci.yml``
+set it; the Linux job runs them under ``xvfb-run`` with the openbox window manager, the macOS job in the runner's
+login session (they are skipped if there is no OpenGL context). Configure with ``-DNATRON_BUILD_GUI_TESTS=OFF``
+(a CMake option, unlike the environment variable ``NATRON_GUI_TESTS``) not to register them. Their caches go to the build tree (:option:`--cache-dir`). The plug-ins of
 ``Tests/OfxTestPlugin`` are on their ``OFX_PLUGIN_PATH``,
 before the user's one (with CMake older than 3.22, before the ``OFX_PLUGIN_PATH`` of the configure
 step); a test that needs another plug-in (e.g. openfx-misc's Transform) is skipped
@@ -195,7 +195,7 @@ ctest sets for it: the value is taken literally (no quotes, no variable expansio
 A test that needs the real keyboard focus or mouse calls
 :func:`NatronGuiTest.requireInteractive` and has the line ``# NatronGuiTest: interactive``, which gives
 it the ctest label ``gui-interactive`` (in addition to ``gui``); ``ctest`` runs it with the real focus
-(``NATRON_TEST_NO_FOCUS=0``). The Linux job of ``.github/workflows/ci.yml`` sets
+(``NATRON_TEST_NO_FOCUS=0``). The Linux and macOS jobs of ``.github/workflows/ci.yml`` set
 ``NATRON_TEST_INTERACTIVE=1``, so that they run there.
 
 Floating-point exceptions in debug builds

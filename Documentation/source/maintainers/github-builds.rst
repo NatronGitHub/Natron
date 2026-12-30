@@ -234,8 +234,12 @@ each test has its own cache directories), the GUI tests one at a time
 (``RESOURCE_LOCK NatronGui``), and the timed ones (label ``perf``) alone
 (``RUN_SERIAL``).
 
-The Windows and macOS jobs don't set ``NATRON_GUI_TESTS``, so their GUI tests
-are skipped. ``NATRON_BUILD_GUI_TESTS`` (on by default) is the CMake option
+The macOS job sets them too: the hosted runners run the job in a login session
+with a window server and an OpenGL renderer, which a step prints first
+(``system_profiler SPDisplaysDataType``). The GUI tests take
+40 to 50 minutes there, most of the job's test step. The Windows job doesn't set
+``NATRON_GUI_TESTS``, so its GUI tests are skipped: the runners give the viewer no
+OpenGL context. ``NATRON_BUILD_GUI_TESTS`` (on by default) is the CMake option
 that registers them.
 
 Each job uploads ``LastTest.log`` as an artifact (``<os> <config> Test
