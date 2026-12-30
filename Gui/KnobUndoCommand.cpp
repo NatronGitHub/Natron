@@ -233,7 +233,7 @@ PasteUndoCommand::copyFrom(const KnobIPtr& serializedKnob,
                     double f = (i == _imp->targetDimension && _imp->fromDimension != -1) ? isFromDouble->getValue(_imp->fromDimension) : isFromDouble->getValue(i);
                     isDouble->setValue(f, ViewIdx(0), i, eValueChangedReasonNatronInternalEdited, 0);
                 } else if ( isString && isFromString &&
-                            ( ( dynamic_cast<KnobBytes*>(isString) != NULL ) == ( dynamic_cast<KnobBytes*>(isFromString) != NULL ) ) ) {
+                            ( ( dynamic_cast<KnobBytes * >(isString) != NULL ) == ( dynamic_cast<KnobBytes * >(isFromString) != NULL ) ) ) {
                     // (raw bytes and text are not pasted into each other, see Knob<T>::isTypeCompatible())
                     std::string f = (i == _imp->targetDimension && _imp->fromDimension != -1) ? isFromString->getValue(_imp->fromDimension) : isFromString->getValue(i);
                     isString->setValue(f, ViewIdx(0), i, eValueChangedReasonNatronInternalEdited, 0);
@@ -614,7 +614,7 @@ MultipleKnobEditsUndoCommand::redo()
                             it2->oldValue.setValue( isDouble->getRawValue(it2->dimension) );
                         } else if (isString) {
                             const std::string value = isString->getRawValue(it2->dimension);
-                            if ( dynamic_cast<KnobBytes*>( knob.get() ) ) {
+                            if ( dynamic_cast<KnobBytes * >( knob.get() ) ) {
                                 KnobBytes::stringToVariant(knob.get(), value, &it2->oldValue);
                             } else {
                                 it2->oldValue.setValue(value);
@@ -655,7 +655,7 @@ MultipleKnobEditsUndoCommand::redo()
                 } else if (isDouble) {
                     it2->oldValue.setValue( isDouble->getValueAtTime(it2->time, it2->dimension) );
                 } else if (isString) {
-                    if ( dynamic_cast<KnobBytes*>( knob.get() ) ) {
+                    if ( dynamic_cast<KnobBytes * >( knob.get() ) ) {
                         // raw bytes: a QByteArray (see KnobBytes::stringToVariant())
                         KnobBytes::stringToVariant(knob.get(), isString->getValueAtTime(it2->time, it2->dimension), &it2->oldValue);
                     } else {
@@ -797,7 +797,7 @@ MultipleKnobEditsUndoCommand::mergeWith(const QUndoCommand *command)
     //    }
     //
     //}
-    
+
     for (ParamsMap::const_iterator otherIt = knobCommand->knobs.begin(); otherIt != knobCommand->knobs.end(); ++otherIt) {
         ParamsMap::iterator foundExistinKnob =  knobs.find(otherIt->first);
         if ( foundExistinKnob == knobs.end() ) {

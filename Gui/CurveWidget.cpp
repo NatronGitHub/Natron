@@ -171,7 +171,7 @@ CurveWidget::~CurveWidget()
 {
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
-    if ( QOpenGLContext* glContext = context() ) {
+    if ( QOpenGLContext * glContext = context() ) {
         // ~QOpenGLWidget destroys the context after this object is gone: don't get its signal
         glContext->disconnect(this);
         makeCurrent();
@@ -313,9 +313,9 @@ CurveWidget::centerOn(const std::vector<CurveGuiPtr> & curves, bool useDisplayRa
             return;
         }
     } // useDisplayRange
-    
+
     // If no range, center them using the bounding box of keyframes
-    
+
     bool doCenter = false; // ret holds the bounding box of something (it starts empty, not at the origin)
     RectD ret;
     // ret becomes the box (l, b, r, t), or grows to include it
@@ -434,7 +434,7 @@ CurveWidget::updateSelectionAfterCurveChange(CurveGui* curve)
 
     CurvePtr internalCurve = found->first->getInternalCurve();
     bool isPeriodic = false;
-    std::pair<double,double> parametricRange = std::make_pair( std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max() );
+    std::pair<double, double> parametricRange = std::make_pair( std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max() );
     if (internalCurve) {
         isPeriodic = internalCurve->isCurvePeriodic();
         parametricRange = internalCurve->getXRange();
@@ -646,7 +646,7 @@ CurveWidget::saveOpenGLContext()
 
     // set defaults to work around OFX plugin bugs
     glEnable(GL_BLEND); // or TuttleHistogramKeyer doesn't work - maybe other OFX plugins rely on this
-    //glEnable(GL_TEXTURE_2D);					//Activate texturing
+    //glEnable(GL_TEXTURE_2D);                  //Activate texturing
     //glActiveTexture (GL_TEXTURE0);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); // or TuttleHistogramKeyer doesn't work - maybe other OFX plugins rely on this
     //glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE); // GL_MODULATE is the default, set it
@@ -1241,7 +1241,7 @@ CurveWidget::mouseReleaseEvent(QMouseEvent*)
                     rotoToEvaluate.push_back( isBezierCurve->getRotoContext() );
                 }
             }
-            for (std::map<KnobHolder*, std::pair<bool, bool> >::iterator it = toEvaluate.begin(); it != toEvaluate.end(); ++it) {
+            for (std::map<KnobHolder *, std::pair<bool, bool> >::iterator it = toEvaluate.begin(); it != toEvaluate.end(); ++it) {
                 it->first->incrHashAndEvaluate(it->second.first, it->second.second);
             }
             for (std::list<RotoContextPtr>::iterator it = rotoToEvaluate.begin(); it != rotoToEvaluate.end(); ++it) {
@@ -1621,7 +1621,7 @@ CurveWidget::getWidgetFontHeight() const
 {
     // in widget pixels, for the font that renderText() draws with
     return TextRenderer::widgetFontMetric( _imp->_textFont.get(), _imp->_screenPixelRatio, fontMetrics(),
-                                           [](const QFontMetrics& m) { return m.height(); } );
+    [](const QFontMetrics & m) { return m.height(); } );
 }
 
 int
@@ -1629,7 +1629,7 @@ CurveWidget::getWidgetFontAscent() const
 {
     // in widget pixels, for the font that renderText() draws with
     return TextRenderer::widgetFontMetric( _imp->_textFont.get(), _imp->_screenPixelRatio, fontMetrics(),
-                                           [](const QFontMetrics& m) { return m.ascent(); } );
+    [](const QFontMetrics & m) { return m.ascent(); } );
 }
 
 int
@@ -1637,7 +1637,7 @@ CurveWidget::getWidgetFontDescent() const
 {
     // in widget pixels, for the font that renderText() draws with
     return TextRenderer::widgetFontMetric( _imp->_textFont.get(), _imp->_screenPixelRatio, fontMetrics(),
-                                           [](const QFontMetrics& m) { return m.descent(); } );
+    [](const QFontMetrics & m) { return m.descent(); } );
 }
 
 /**
@@ -1650,7 +1650,7 @@ CurveWidget::getStringWidthForCurrentFont(const std::string& string) const
     const QString text = QString::fromUtf8( string.c_str() );
 
     return TextRenderer::widgetFontMetric( _imp->_textFont.get(), _imp->_screenPixelRatio, fontMetrics(),
-                                           [&text](const QFontMetrics& m) { return TextRenderer::textWidth(m, text); } );
+    [&text](const QFontMetrics & m) { return TextRenderer::textWidth(m, text); } );
 }
 
 QSize
@@ -1964,7 +1964,7 @@ CurveWidget::selectAllKeyFrames()
 
             CurvePtr internalCurve = (*it)->getInternalCurve();
             bool isPeriodic = false;
-            std::pair<double,double> parametricRange = std::make_pair( std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max() );
+            std::pair<double, double> parametricRange = std::make_pair( std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max() );
             if (internalCurve) {
                 isPeriodic = internalCurve->isCurvePeriodic();
                 parametricRange = internalCurve->getXRange();
@@ -2420,7 +2420,7 @@ CurveWidget::importCurveFromAscii()
             ///read the line to extract all values
             QStringList valuesStr = line.split( QLatin1Char(' ') );
             std::vector<double> values;
-            Q_FOREACH(const QString& v, valuesStr) {
+            Q_FOREACH (const QString& v, valuesStr) {
                 values.push_back( v.toDouble() );
             }
             ///assert that the values count is greater than the number of curves provided by the user
@@ -2507,7 +2507,7 @@ CurveWidget::addKey(const CurveGuiPtr& curve, double xCurve, double yCurve)
     Curve::YRange yRange = curve->getCurveYRange();
     if ( (yCurve < yRange.min) || (yCurve > yRange.max) ) {
         QString err =  tr("Out of curve y range ") +
-        QString::fromUtf8("[%1 - %2]").arg(yRange.min).arg(yRange.max);
+                       QString::fromUtf8("[%1 - %2]").arg(yRange.min).arg(yRange.max);
         Dialogs::warningDialog( "", err.toStdString() );
 
         return;
@@ -2546,7 +2546,7 @@ CurveWidget::addKey(const CurveGuiPtr& curve, double xCurve, double yCurve)
 
     CurvePtr internalCurve = curve->getInternalCurve();
     bool isPeriodic = false;
-    std::pair<double,double> parametricRange = std::make_pair( std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max() );
+    std::pair<double, double> parametricRange = std::make_pair( std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max() );
     if (internalCurve) {
         isPeriodic = internalCurve->isCurvePeriodic();
         parametricRange = internalCurve->getXRange();

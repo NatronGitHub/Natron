@@ -62,9 +62,9 @@ class CurveWidget
     friend class CurveGui;
     friend class CurveWidgetPrivate;
 
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
 
@@ -78,7 +78,7 @@ public:
     virtual ~CurveWidget() OVERRIDE;
 
     bool hasTimeline() const;
-    
+
     const QFont & getTextFont() const;
 
     void centerOn(double xmin, double xmax);

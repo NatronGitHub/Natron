@@ -336,7 +336,7 @@ KnobGui::enableRightClickMenu(QWidget* widget,
 bool
 KnobGui::isRightClickMenu(const QWidget* popup) const
 {
-    for (const QWidget* w = popup; w; w = w->parentWidget()) {
+    for (const QWidget * w = popup; w; w = w->parentWidget()) {
         if (w == _imp->copyRightClickMenu) {
             return true;
         }
@@ -867,9 +867,9 @@ KnobGui::createDuplicateOnNode(EffectInstance* effect,
             std::string expr = knob->getExpression(i);
             if ( !expr.empty() ) {
                 StandardButtonEnum rep = Dialogs::questionDialog( tr("Expression").toStdString(), tr("This operation will create "
-                                                                                                     "an expression link between this parameter and the new parameter on the group"
-                                                                                                     " which will wipe the current expression(s).\n"
-                                                                                                     "Continue anyway?").toStdString(), false,
+                                                                     "an expression link between this parameter and the new parameter on the group"
+                                                                     " which will wipe the current expression(s).\n"
+                                                                     "Continue anyway?").toStdString(), false,
                                                                   StandardButtons(eStandardButtonOk | eStandardButtonCancel) );
                 if (rep != eStandardButtonYes) {
                     return KnobIPtr();

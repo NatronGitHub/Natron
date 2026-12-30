@@ -319,9 +319,9 @@ public:
 
 HierarchyViewPrivate::HierarchyViewPrivate(HierarchyView *qq)
     : q_ptr(qq),
-    dopeSheetModel(0),
-    gui(0),
-    _canResizeOtherWidget(false) // until the editor is shown (DopeSheetEditor::showEvent())
+      dopeSheetModel(0),
+      gui(0),
+      _canResizeOtherWidget(false) // until the editor is shown (DopeSheetEditor::showEvent())
 {}
 
 HierarchyViewPrivate::~HierarchyViewPrivate()
@@ -669,7 +669,7 @@ HierarchyView::HierarchyView(DopeSheet *dopeSheetModel,
                              Gui *gui,
                              QWidget *parent)
     : QTreeWidget(parent),
-    _imp( new HierarchyViewPrivate(this) )
+      _imp( new HierarchyViewPrivate(this) )
 {
     _imp->dopeSheetModel = dopeSheetModel;
     _imp->gui = gui;
@@ -707,7 +707,7 @@ void
 HierarchyView::getSelectedDSKnobs(std::list<DSKnobPtr>* knobs) const
 {
     QList<QTreeWidgetItem*> items = selectedItems();
-    for (QList<QTreeWidgetItem*>::iterator it = items.begin(); it != items.end(); ++it) {
+    for (QList<QTreeWidgetItem * >::iterator it = items.begin(); it != items.end(); ++it) {
         DSKnobPtr k = _imp->dopeSheetModel->mapNameItemToDSKnob(*it);
         if (k) {
             knobs->push_back(k);
