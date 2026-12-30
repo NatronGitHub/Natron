@@ -1,8 +1,9 @@
-# Node Graph: Edit > Select All Upstream Nodes (Ctrl+Shift+Up) and Select All Downstream Nodes (Ctrl+Shift+Down) add to
-# the selection all the nodes that the links reach from the selected nodes (#3385,
-# https://github.com/NatronGitHub/Natron/issues/3385), masks included. They follow no expression or clone link, stay in
-# their graph around the Groups, go through the disabled nodes, skip the deleted ones, and include the Viewers. The last
-# selected node stays the last one, so that Shift+Up and Shift+Down, which still move one step, go on from it.
+# Node Graph: Edit > Select All Upstream Nodes (Ctrl+Shift+Up), Select All Downstream Nodes (Ctrl+Shift+Down) and Select
+# Connected Nodes (Ctrl+Alt+A, both ways at each node) add to the selection all the nodes that the links reach from the
+# selected nodes (#3385, https://github.com/NatronGitHub/Natron/issues/3385), masks included. They follow no expression
+# link, stay in their graph around the Groups, go through the disabled nodes, skip the deleted ones, and include the
+# Viewers. The last selected node stays the last one, so that Shift+Up and Shift+Down, which still move one step, go on
+# from it.
 import NatronGuiTest
 from natrontest import *
 
@@ -13,8 +14,8 @@ require_plugin(GENERATOR)
 require_plugin(MERGE)
 QtWidgets = qt_modules()[2]
 
-UP, DOWN = "Ctrl+Shift+Up", "Ctrl+Shift+Down"
-ITEMS = {UP: "Select All Upstream Nodes", DOWN: "Select All Downstream Nodes"}
+UP, DOWN, CONNECTED = "Ctrl+Shift+Up", "Ctrl+Shift+Down", "Ctrl+Alt+A"
+ITEMS = {UP: "Select All Upstream Nodes", DOWN: "Select All Downstream Nodes", CONNECTED: "Select Connected Nodes"}
 
 # gen -> top -> left -> merge -> group -> below -> viewer; top -> right -> merge; mask -> merge's mask input;
 # side is another output of top; other -> last is another graph
@@ -94,6 +95,11 @@ check(not app.getSelectedNodes(group), "nodes of the Group are selected: %r" % a
 check_tree(UP, [last, left], [gen, top, left, last, other], "from Last and Left")
 check_tree(DOWN, [other, side, right], [other, last, side, right, merge, group, below, viewer],
            "from Other, Side and Right")
+# both ways: the sibling branch and what only another branch reaches too, but not the graph that isn't connected
+whole = [gen, top, left, right, side, mask, merge, group, below, viewer]
+for start in (left, side, mask, viewer):
+    check_tree(CONNECTED, [start], whole, "from %s" % start.getScriptName())
+check_tree(CONNECTED, [last, side], whole + [other, last], "from Last and Side")
 # nothing to add
 check_tree(UP, [gen], [gen], "from the generator")
 check_tree(DOWN, [viewer], [viewer], "from the Viewer")
@@ -150,7 +156,8 @@ wait_idle()
 graphs = [w for w in all_widgets() if w.metaObject().className() == "Natron::NodeGraph"
           and w.objectName() != "nodeGraph"]
 check(len(graphs) == 1, "the graphs of Groups: %r" % [w.objectName() for w in graphs])
-for key, want in ((UP, [inside, grp_input]), (DOWN, [inside, grp_output])):
+for key, want in ((UP, [inside, grp_input]), (DOWN, [inside, grp_output]),
+                  (CONNECTED, [inside, grp_input, grp_output])):
     app.clearSelection(group)
     app.selectNode(inside, True)
     NatronGuiTest.sendKey(graphs[0].objectName(), key)
@@ -169,6 +176,7 @@ wait_idle()
 check_tree(UP, [group], [gen, top, left, right, mask, merge, group], "through the disabled Merge")
 check_tree(DOWN, [left], [left, merge, group, below, viewer], "through the disabled Merge")
 check_tree(DOWN, [gen2], [gen2], "from a node with an expression")
+check_tree(CONNECTED, [gen2], [gen2], "from a node with an expression")
 
 # a deleted node (it stays in the undo history) is skipped
 select(right)

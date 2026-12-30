@@ -428,6 +428,9 @@ CLANG_DIAG_ON(uninitialized)
 #define kShortcutIDActionGraphSelectDownstream "selectDownstream"
 #define kShortcutDescActionGraphSelectDownstream "Select All Downstream Nodes"
 
+#define kShortcutIDActionGraphSelectConnected "selectConnected"
+#define kShortcutDescActionGraphSelectConnected "Select Connected Nodes"
+
 #define kShortcutIDActionGraphSelectAll "selectAll"
 #define kShortcutDescActionGraphSelectAll "Select All Nodes"
 

@@ -284,6 +284,8 @@ NodeGraph::keyPressEvent(QKeyEvent* e)
         selectUpstreamNodes();
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectDownstream, modifiers, key) ) {
         selectDownstreamNodes();
+    } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectConnected, modifiers, key) ) {
+        selectConnectedNodes();
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphUpgradeNodes, modifiers, key) ) {
         upgradeSelectedNodes();
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphMakeGroup, modifiers, key) ) {
@@ -532,11 +534,12 @@ NodeGraph::getConnectedNodes(const NodesGuiList& nodes,
 
     // found grows during the walk; no recursion, which a long graph would make too deep
     for (const NodeGuiPtr& current : found) {
-        if (direction == eTreeDirectionUpstream) {
+        if (direction != eTreeDirectionDownstream) {
             for (Edge* edge : current->getInputsArrows()) {
                 visit( edge->getSource() );
             }
-        } else {
+        }
+        if (direction != eTreeDirectionUpstream) {
             // a node destroyed from Python stays in the graph until its deferred deletion
             const NodePtr node = current->getNode();
             if (node) {
@@ -577,6 +580,12 @@ void
 NodeGraph::selectDownstreamNodes()
 {
     extendSelection(eTreeDirectionDownstream);
+}
+
+void
+NodeGraph::selectConnectedNodes()
+{
+    extendSelection(eTreeDirectionBoth);
 }
 
 void

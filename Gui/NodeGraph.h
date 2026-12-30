@@ -266,6 +266,9 @@ public Q_SLOTS:
     void selectUpstreamNodes();
     void selectDownstreamNodes();
 
+    // add to the selection all the nodes connected to the selected nodes, the sibling branches too
+    void selectConnectedNodes();
+
     // upgrade the selected nodes to the latest versions of their plug-ins or PyPlugs, as one undo step (#2994)
     void upgradeSelectedNodes();
 
@@ -360,7 +363,8 @@ private:
     enum TreeDirectionEnum
     {
         eTreeDirectionUpstream,
-        eTreeDirectionDownstream
+        eTreeDirectionDownstream,
+        eTreeDirectionBoth // at each node, so that the sibling branches are reached too
     };
 
     // nodes, then the nodes that the links reach from them in the given direction, masks included, each of them once.

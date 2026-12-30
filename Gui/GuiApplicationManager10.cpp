@@ -1223,6 +1223,7 @@ GuiApplicationManager::populateShortcuts()
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectDown, kShortcutDescActionGraphSelectDown, Qt::ShiftModifier, Qt::Key_Down);
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectUpstream, kShortcutDescActionGraphSelectUpstream, Qt::ShiftModifier | Qt::ControlModifier, Qt::Key_Up);
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectDownstream, kShortcutDescActionGraphSelectDownstream, Qt::ShiftModifier | Qt::ControlModifier, Qt::Key_Down);
+    registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectConnected, kShortcutDescActionGraphSelectConnected, Qt::ControlModifier | Qt::AltModifier, Qt::Key_A);
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectAll, kShortcutDescActionGraphSelectAll, Qt::ControlModifier, Qt::Key_A);
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectAllVisible, kShortcutDescActionGraphSelectAllVisible, Qt::ShiftModifier | Qt::ControlModifier, Qt::Key_A);
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectSimilar, kShortcutDescActionGraphSelectSimilar, Qt::NoModifier, (Qt::Key)0);
