@@ -29,35 +29,50 @@ Common uses of HSVTool are:
 
 .. figure:: _images/hsvtool_01.png
 
-The screenshots below were made with a single pixel picked as **Src Color**,
+   The **Src Color** and **Dst Color** parameters of HSVTool.
+
+In the screenshots below, a ColorWheel stands in for a photograph. They
+were made with a single pixel picked as **Src Color**,
 without changing the ranges by hand. The **Output Alpha** parameter controls
 what is written to the alpha channel, so the matte changes with it.
 
 .. figure:: _images/hsvtool_02.png
 
-   A color replacement: one pixel was picked as **Src Color**, and a blue
-   **Dst Color** was chosen.
+   A color replacement: one orange pixel was picked as **Src Color**, and a
+   blue **Dst Color** was chosen. The orange hues of the ColorWheel become
+   blue.
 
 Adjusting the ranges
 --------------------
 
 .. figure:: _images/hsvtool_03.png
 
+   The HSVTool properties after picking the **Src Color**.
+
 Picking **Src Color** sets the **Hue Range**, **Saturation Range** and
 **Brightness Range** around that color, and sets **Hue Range Rolloff** to
 50, **Saturation Range Rolloff** to 0.3 and **Brightness Range Rolloff** to
-0.3. You can then widen or narrow each range to limit the effect. The viewer on the right of the screenshot shows the alpha channel,
-with **Output Alpha** set to **Hue**.
+0.3. You can then widen or narrow each range to limit the effect.
 
 .. figure:: _images/hsvtool_04.png
+
+   The **Output Alpha** menu.
 
 The following screenshots show the alpha channel for different **Output
 Alpha** settings, with the same **Src Color**.
 
 .. figure:: _images/hsvtool_05.png
+
+   The source, and the alpha channel with **Output Alpha** set to **Hue**.
+
 .. figure:: _images/hsvtool_06.png
 
+   The source, and the alpha channel with **Output Alpha** set to
+   **Saturation**.
+
 .. figure:: _images/hsvtool_07.png
+
+   The alpha channel with the four **min** settings of **Output Alpha**.
 
 Low-resolution or heavily compressed footage gives a noisy matte, which
 makes color replacement and secondary corrections harder. The blue channel is
@@ -77,14 +92,21 @@ around: the selected color is white (opaque) in the alpha channel, while a
 keyer makes the key color black (transparent). It also selects colors in HSV,
 while ChromaKeyer works in Y'CbCr.
 
-For comparison, here is a ChromaKeyer pulling a key from a green screen:
+For comparison, here is a ChromaKeyer pulling a key from a green screen (in
+the tutorial's project, a Constant of the green-screen color with a Radial
+over it stands in for the plate):
 
 .. figure:: _images/hsvtool_08.png
 
+   The green screen, and the alpha channel of the ChromaKeyer.
+
 The ChromaKeyer properties below: the **Key Color** was picked on the green
-screen. The **Acceptance Angle** is large because the source is compressed.
+screen, and the **Acceptance Angle** keeps its default. On compressed footage,
+whose greens spread around the key color, a larger angle may be needed.
 
 .. figure:: _images/hsvtool_09.png
+
+   The ChromaKeyer properties.
 
 ChromaKeyer removes the green and makes it black and transparent. **Key
 Lift** and **Key Gain** clamp the blacks and whites of the matte. The matte
@@ -101,10 +123,15 @@ screen) is white in the alpha channel:
 
 .. figure:: _images/hsvtool_10.png
 
+   The green screen, and the alpha channel of HSVTool with **Output Alpha**
+   set to **min(all)**.
+
 The HSVTool properties: **Src Color** was picked on the green screen, which
 set the **Hue**, **Saturation** and **Brightness** ranges.
 
 .. figure:: _images/hsvtool_11.png
+
+   The HSVTool properties of the keyer.
 
 To use HSVTool as a keyer, set **Output Alpha** to **min(all)** (the default
 is **Hue**), view the alpha channel, and adjust the hue ranges first, then
@@ -118,11 +145,15 @@ still work with it.
 
 .. figure:: _images/hsvtool_12.png
 
-Two HSVTool nodes keying the same input with different **Output Alpha**
-settings: **Hue** in the middle viewer, **min(Hue,Saturation)** in the right
-viewer. With compressed footage, the settings give quite different results.
+   Two HSVTool nodes keying the same input with different **Output Alpha**
+   settings: **Hue** in the middle, **min(Hue,Saturation)** on the right.
+   On this clean plate, both give the same matte; on compressed footage,
+   they give quite different results.
 
 .. figure:: _images/hsvtool_13.png
+
+   The node graph of the keyers, with a ColorLookup after the **Hue** one,
+   and the ColorLookup properties.
 
 .. note::
 
