@@ -24,7 +24,7 @@
 // They declare a viewer shortcut for each (kNatronOfxImageEffectPropInViewerContextDefaultShortcuts, ofxNatron.h):
 // - Old, as openfx's Support library wrote them before NatronGitHub/openfx#647: no
 //   kNatronOfxImageEffectPropInViewerContextShortcutHasKeypadModifier, and the modifiers as the bits of
-//   OFX::ShortcutModifierEnum (Shift 1, Control 2): nudge is Shift+U, tool is Control+J, kp5 is kOfxKey_KP_5;
+//   OFX::ShortcutModifierEnum (Shift 1, Control 2): nudge is Shift+4, tool is Control+J, kp5 is kOfxKey_KP_5;
 // - New, as it writes them since: the keypad property too, and the modifiers as 0 or 1: nudge is 4 with the keypad
 //   modifier, tool is Control+J, kp5 is kOfxKey_KP_5 (a keypad symbol, without the keypad modifier).
 // net.natron.test.ViewerShortcutsNoOverlay is New without an overlay interact. kOfxActionInstanceChanged counts the
@@ -89,9 +89,10 @@ describe(OfxImageEffectHandle effect,
         gPropSuite->propSetPointer(props, kOfxImageEffectPluginPropOverlayInteractV1, 0, (void*)&overlayMain);
     }
     const char* const names[] = { "nudge", "tool", "kp5" };
-    // the old form's nudge is Shift+U: Shift+4 is a menu shortcut of Natron (Connect Viewer B Side to Input 4), which
-    // Qt gives to the menu first
-    const int symbols[] = { newForm ? kOfxKey_4 : kOfxKey_U, kOfxKey_J, kOfxKey_KP_5 };
+    // the old form's nudge, Shift+4, is also a key of Natron's viewer (Connect Viewer B Side to Input 4), which the
+    // plug-in's shortcut overrides while the node's settings panel is open; tool's J without Control is the player's
+    // Play Backward
+    const int symbols[] = { kOfxKey_4, kOfxKey_J, kOfxKey_KP_5 };
     // the old form: the bits of OFX::ShortcutModifierEnum (eShortcutModifierShift 1, eShortcutModifierCtrl 2)
     const int ctrl[] = { 0, newForm ? 1 : 2, 0 };
     const int shift[] = { newForm ? 0 : 1, 0, 0 };

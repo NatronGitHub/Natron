@@ -262,7 +262,7 @@ TEST(OfxParamUI, ViewerShortcutsBothForms)
     };
     const Case cases[] = {
         {   kNatronTestPluginViewerShortcutsOld,
-            {   { "nudge", Key_U, KeyboardModifiers(eKeyboardModifierShift) },
+            {   { "nudge", Key_4, KeyboardModifiers(eKeyboardModifierShift) },
                 { "tool", Key_J, KeyboardModifiers(eKeyboardModifierControl) },
                 { "kp5", Key_KP_5, KeyboardModifiers(eKeyboardModifierNone) }
             }

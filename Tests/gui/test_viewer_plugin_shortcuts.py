@@ -7,8 +7,9 @@
 # - the push button fires: Natron gave the viewer shortcut only to the toggable boolean buttons;
 # - kp5's shortcut, the keypad symbol kOfxKey_KP_5, fires on keypad 5, not on the 5 of the digit row: a keypad symbol
 #   bound no key ("Any symbol defined in ofxKeySyms.h" is valid, ofxNatron.h);
-# - each shortcut fires once per press, on its key only: nudge (New: 4 with the keypad modifier; Old: Shift+U), and
-#   tool (Control+J), a toggable button, changes (counted by the plug-in: Python's ButtonParam has no value);
+# - each shortcut fires once per press, on its key only: nudge (New: 4 with the keypad modifier; Old: Shift+4, also a
+#   key of Natron's viewer, Connect Viewer B Side to Input 4, which the plug-in's shortcut overrides), and tool
+#   (Control+J), a toggable button, changes (counted by the plug-in: Python's ButtonParam has no value);
 # - the shortcuts of the plug-in without an overlay interact fire: the viewer looked them up only for the nodes that
 #   get the overlay events; with its settings panel closed, they don't.
 import NatronGuiTest
@@ -39,7 +40,7 @@ def press(key, shortcuts=True):
     wait_idle()
 
 
-for plugin, nudge_key, plain_key in ((NEW, "Num+4", "4"), (OLD, "Shift+U", "U"), (NOOVERLAY, "Num+4", "4")):
+for plugin, nudge_key, plain_key in ((NEW, "Num+4", "4"), (OLD, "Shift+4", "4"), (NOOVERLAY, "Num+4", "4")):
     node = app.createNode(plugin)
     check(node is not None, "createNode(%s) failed" % plugin)
     viewer.disconnectInput(0)
