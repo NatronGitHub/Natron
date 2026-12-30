@@ -234,6 +234,19 @@ sheet.setValue("")
 wait_idle()
 
 
+def in_view(widgets):
+    """widgets, scrolled into the view of the panel (on a small screen, such as the macOS CI runner's 1024x768, the
+    last parameters are below the visible part of the panel, where nothing of them is measured)."""
+    for w in widgets:
+        area = w.parentWidget()
+        while area is not None and not isinstance(area, QtWidgets.QScrollArea):
+            area = area.parentWidget()
+        if area is not None:
+            area.ensureWidgetVisible(w)
+            wait_idle()
+    return widgets
+
+
 # the parameters: the interpolated, keyframe and expression fields, the linked ones (judged, in italic) and a disabled one
 # (not judged)
 for name, value in THEMES:
@@ -242,7 +255,7 @@ for name, value in THEMES:
                     "%s, the parameters" % name)
     for param_name, class_name in (("tLinked", "SpinBox"), ("tLinkedStr", "LineEdit"), ("tLinkedFile", "LineEdit"),
                                    ("tLinkedChoice", "ComboBox"), ("tLinkedChoiceKey", "ComboBox")):
-        fields = param_widgets(param_name, class_name)
+        fields = in_view(param_widgets(param_name, class_name))
         check(fields, "%s: no %s of %s" % (name, class_name, param_name))
         linked = [x for w in fields for x in nc.widget_samples(w)]
         expect(linked and all(nc.judged(x) for x in linked),
@@ -253,15 +266,16 @@ for name, value in THEMES:
     # the linked choice shows the keyframe of its master, on the keyframe colour
     expect(param_widgets("tLinkedChoiceKey", "ComboBox")[0].property("animation") == 2,
            "%s: the choice linked to an animated one is not on the keyframe colour" % name)
-    expr_choice = [x for w in param_widgets("tChoiceExpr", "ComboBox") for x in nc.widget_samples(w)]
+    expr_choice = [x for w in in_view(param_widgets("tChoiceExpr", "ComboBox")) for x in nc.widget_samples(w)]
     expect(expr_choice and all(nc.judged(x) for x in expr_choice),
            "%s: the value of the choice with an expression is not judged: %r" % (name, expr_choice))
+    in_view(param_widgets("tLinked", "SpinBox"))
     labels = [w for w in all_widgets() if isinstance(w, QtWidgets.QLabel) and w.isVisible() and w.text() == "Linked"
               and settings_panel(grp).isAncestorOf(w)]
     check(len(labels) == 1, "%s: %d labels Linked" % (name, len(labels)))
     expect(labels[0].font().italic(), "%s: the label of the linked parameter is not in italic" % name)
     expect_readable(nc.widget_samples(labels[0]), "%s, the label of the linked parameter" % name)
-    disabled = [x for w in param_widgets("tDisabled", "SpinBox") for x in nc.widget_samples(w)]
+    disabled = [x for w in in_view(param_widgets("tDisabled", "SpinBox")) for x in nc.widget_samples(w)]
     expect(disabled and not any(nc.judged(x) for x in disabled),
            "%s: the value of the disabled parameter is judged: %r" % (name, disabled))
 
