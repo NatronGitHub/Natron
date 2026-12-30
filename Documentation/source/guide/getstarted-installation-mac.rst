@@ -22,9 +22,6 @@ Download
 Go to https://natrongithub.github.io/#download and download Natron 2.6 or
 later, the DMG for your Mac (see `Requirements`_).
 
-.. image:: _images/mac_install_01.png
-   :width: 40%
-
 Install
 -------
 
@@ -32,7 +29,6 @@ Double-click the DMG file and drag Natron to the Applications folder, or to
 any other folder.
 
 .. image:: _images/mac_install_02.png
-   :width: 40%
 
 Natron opens Natron project files (``.ntp``) when you double-click them. If
 you keep several copies of Natron, choose the one that opens them: select a
