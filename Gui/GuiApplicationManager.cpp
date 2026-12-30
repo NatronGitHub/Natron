@@ -1128,7 +1128,10 @@ GuiApplicationManager::onPluginLoaded(Plugin* plugin)
     const std::list<PluginActionShortcut>& shortcuts =  plugin->getShortcuts();
     std::string pluginShortcutGroup =  plugin->getPluginShortcutGroup().toStdString();
     for (std::list<PluginActionShortcut>::const_iterator it = shortcuts.begin(); it != shortcuts.end(); ++it) {
-        _imp->addKeybind( pluginShortcutGroup, it->actionID, it->actionLabel, QtEnumConvert::toQtModifiers(it->modifiers), QtEnumConvert::toQtKey(it->key) );
+        // a keypad symbol (e.g. kOfxKey_KP_5) is its key with the keypad modifier
+        Qt::KeyboardModifiers modifiers = QtEnumConvert::toQtModifiers(it->modifiers);
+        const Qt::Key key = QtEnumConvert::toQtKey(it->key, modifiers);
+        _imp->addKeybind(pluginShortcutGroup, it->actionID, it->actionLabel, modifiers, key);
     }
 } // GuiApplicationManager::onPluginLoaded
 

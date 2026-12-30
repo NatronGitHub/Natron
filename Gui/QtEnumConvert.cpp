@@ -1532,6 +1532,93 @@ QtEnumConvert::toQtKey(Key k)
     } // switch
 } // toQtKey
 
+// The inverse of fromQtKey(k, modifiers), for the viewer shortcuts that plug-ins declare: their symbol may be a keypad
+// symbol (kNatronOfxImageEffectPropInViewerContextShortcutSymbol: "Any symbol defined in ofxKeySyms.h"), which Qt
+// reports as the key with the same character and Qt::KeypadModifier. The keypad's navigation keys give the arrows,
+// Home etc. with Qt::KeypadModifier: on macOS, the arrow keys, which Qt reports so.
+Qt::Key
+QtEnumConvert::toQtKey(Key k,
+                       Qt::KeyboardModifiers& modifiers)
+{
+    Qt::Key key = Qt::Key_unknown;
+
+    if ( (k >= Key_KP_0) && (k <= Key_KP_9) ) {
+        key = (Qt::Key)(Qt::Key_0 + (k - Key_KP_0));
+    } else {
+        switch (k) {
+        case Key_KP_Multiply:
+            key = Qt::Key_Asterisk;
+            break;
+        case Key_KP_Add:
+            key = Qt::Key_Plus;
+            break;
+        case Key_KP_Separator:
+            key = Qt::Key_Comma;
+            break;
+        case Key_KP_Subtract:
+            key = Qt::Key_Minus;
+            break;
+        case Key_KP_Decimal:
+            key = Qt::Key_Period;
+            break;
+        case Key_KP_Divide:
+            key = Qt::Key_Slash;
+            break;
+        case Key_KP_Equal:
+            key = Qt::Key_Equal;
+            break;
+        case Key_KP_Enter:
+            key = Qt::Key_Enter;
+            break;
+        case Key_KP_Space:
+            key = Qt::Key_Space;
+            break;
+        case Key_KP_Tab:
+            key = Qt::Key_Tab;
+            break;
+        case Key_KP_Left:
+            key = Qt::Key_Left;
+            break;
+        case Key_KP_Up:
+            key = Qt::Key_Up;
+            break;
+        case Key_KP_Right:
+            key = Qt::Key_Right;
+            break;
+        case Key_KP_Down:
+            key = Qt::Key_Down;
+            break;
+        case Key_KP_Home:
+            key = Qt::Key_Home;
+            break;
+        case Key_KP_End:
+            key = Qt::Key_End;
+            break;
+        case Key_KP_Page_Up: // = Key_KP_Prior
+            key = Qt::Key_PageUp;
+            break;
+        case Key_KP_Page_Down: // = Key_KP_Next
+            key = Qt::Key_PageDown;
+            break;
+        case Key_KP_Insert:
+            key = Qt::Key_Insert;
+            break;
+        case Key_KP_Delete:
+            key = Qt::Key_Delete;
+            break;
+        case Key_KP_Begin:
+            key = Qt::Key_Clear;
+            break;
+        default:
+
+            return toQtKey(k);
+        }
+    }
+    modifiers |= Qt::KeypadModifier;
+
+    return key;
+} // toQtKey
+
 KeyboardModifierEnum
 QtEnumConvert::fromQtModifier(Qt::KeyboardModifier m)
 {

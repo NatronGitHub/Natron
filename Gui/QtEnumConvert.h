@@ -65,6 +65,8 @@ public:
     // input event triggers: draw, gain and lose focus (kOfxInteractPropKeyModifiers, proposed OFX 1.6).
     static KeyboardModifiers currentKeyboardModifiers();
     static Qt::Key toQtKey(Key k);
+    // The same, with the keypad symbols (Key_KP_*) too: their Qt key, and Qt::KeypadModifier added to modifiers.
+    static Qt::Key toQtKey(Key k, Qt::KeyboardModifiers& modifiers);
     static Qt::KeyboardModifiers fromOfxtoQtModifiers(const std::list<int>& modifiers);
     static bool fromOfxtoQtModifier(int modifier, Qt::KeyboardModifier* mod);
     static Qt::KeyboardModifier  toQtModifier(KeyboardModifierEnum m);
