@@ -502,7 +502,9 @@ public:
      * @brief When finishing a stroke with the paint brush, we need to re-render it because the interpolation of the curve
      * will be much smoother with more points than what it was during painting.
      * We explicitly freeze the UI while waiting for the image to be drawn, otherwise the user might attempt to do a
-     * multiple stroke on top of it which could make some artifacts.
+     * multiple stroke on top of it which could make some artifacts: the render requests of the viewers are started at
+     * once (they are posted otherwise), and the user input waits until the neat render ends. When no viewer renders
+     * the node, there is no neat render, and it returns at once. Main thread only.
      **/
     void evaluateNeatStrokeRender();
 
