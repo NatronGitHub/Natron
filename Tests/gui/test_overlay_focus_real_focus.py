@@ -2,6 +2,7 @@
 # test_overlay_focus.py with the real focus (ctest runs the interactive tests with NATRON_TEST_NO_FOCUS=0): the
 # focus events that Qt itself sends when a dialog takes the focus and gives it back, which the synthetic focus
 # doesn't give (#2851). Its window-switch cases need the synthetic focus and are not run.
+# On macOS it still fails at the two-viewer step: click in the first viewer: 30 GainFocus, not 18 (#2852).
 import os
 import runpy
 

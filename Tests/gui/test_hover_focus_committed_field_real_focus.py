@@ -2,6 +2,7 @@
 # test_hover_focus_committed_field.py with the real focus (ctest runs the interactive tests with
 # NATRON_TEST_NO_FOCUS=0): a window deactivated and activated again by a dialog that the window system activates,
 # which takes the focus from the field and gives it back with Qt's own focus events (#2851).
+# On macOS it still fails after Return and a dialog: the field did not get the focus back with its window (#2852).
 import os
 import runpy
 
