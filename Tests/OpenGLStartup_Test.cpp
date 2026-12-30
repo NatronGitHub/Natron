@@ -257,7 +257,8 @@ TEST(OpenGLStartup, ProbeSystem)
         const int childStatus = probeStatus(exe, &milliseconds);
         std::cout << exe << " --probe-opengl: status " << childStatus << ", " << milliseconds << " ms" << std::endl;
         EXPECT_NE(OpenGLStartup::kProbeAlreadyLoaded, childStatus) << "an opengl32.dll was loaded before main()";
-        // the same answer as the probe in this process
+        // the same answer as the probe in this process (on a laptop with two GPUs, Tests and OpenGLStartupCheck, which
+        // don't export NvOptimusEnablement and AmdPowerXpressRequestHighPerformance, may get another GPU than Natron.exe)
         EXPECT_EQ(status, childStatus);
     }
 }
@@ -293,8 +294,14 @@ TEST(OpenGLStartup, ChoosesAndLoads)
     ASSERT_GE(out.size(), 4);
     std::cout << "the choice without NATRON_OPENGL: " << out[2].toStdString() << ", probe " << out[3].toStdString() << " ms" << std::endl;
     EXPECT_GE(out[3].toLongLong(), 0); // (measured)
-    EXPECT_EQ( QString::fromUtf8(systemRunsTheViewer ? "1" : "2"), out[0] ) << out[2].toStdString();
-    EXPECT_TRUE( samePath(systemRunsTheViewer ? systemOpenGL : software, out[1]) ) << out[1].toStdString();
+    // (a probe that took the whole timeout, e.g. on a loaded machine, keeps the system's)
+    const bool timedOut = out[3].toLongLong() >= static_cast<long long>(OpenGLStartup::kProbeTimeoutMs);
+    if (timedOut) {
+        std::cout << "the probe took the whole timeout: the system's OpenGL is kept" << std::endl;
+    }
+    const bool system = systemRunsTheViewer || timedOut;
+    EXPECT_EQ( QString::fromUtf8(system ? "1" : "2"), out[0] ) << out[2].toStdString();
+    EXPECT_TRUE( samePath(system ? systemOpenGL : software, out[1]) ) << out[1].toStdString();
 
     // without the probe (Natron.exe -b): the system's, and NATRON_OPENGL still applies
     out = runCheck(bin, nullptr, "--no-probe");

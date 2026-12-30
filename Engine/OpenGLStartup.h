@@ -100,7 +100,8 @@ Decision choose(bool appDirHasOpenGL, const std::string& environment, bool hasSo
 // The argument of Natron.exe that runs the probe and exits with its status (probeExitStatus())
 constexpr const wchar_t* kProbeArgument = L"--probe-opengl";
 // The probe's status when the process had an opengl32.dll before it started: something that the executable imports
-// imports it, and the choice can't apply
+// imports it, or something injected it (an overlay, a capture tool); the parent then keeps the system's. A crash of the
+// probe gives 4.
 constexpr int kProbeAlreadyLoaded = 3;
 // How long the parent waits for the probe
 constexpr unsigned long kProbeTimeoutMs = 10000;
@@ -124,8 +125,8 @@ int probeExitStatus(const ProbeResult& result);
 [[noreturn]] void probeAndExit();
 
 /**
- * @brief Runs exe --probe-opengl, without a window, and waits at most timeoutMs: whether it exited with 0 (a crash, or
- * another status: false; no answer in time, the probe is ended: true).
+ * @brief Runs exe --probe-opengl, without a window, and waits at most timeoutMs: whether it exited with 0 or
+ * kProbeAlreadyLoaded (a crash, or another status: false; no answer in time, the probe is ended: true).
  **/
 bool probeSystemInChildProcess(const std::wstring& exe, unsigned long timeoutMs);
 

@@ -171,6 +171,16 @@ procOf(HMODULE module,
 
 const wchar_t* const kProbeWindowClass = L"NatronOpenGLProbe";
 
+// The probe's process ends at once on a crash, with the status 4: no CRT handler, no Windows Error Reporting and no
+// dump, which could take longer than the parent waits (a crash would then look like a hang, which keeps the system's)
+LONG WINAPI
+endTheProbe(EXCEPTION_POINTERS* /*info*/)
+{
+    TerminateProcess(GetCurrentProcess(), 4);
+
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
 Decision g_startupDecision;
 bool g_hasStartupDecision = false;
 } // anon namespace
@@ -281,6 +291,7 @@ probeExitStatus(const ProbeResult& result)
 void
 probeAndExit()
 {
+    SetUnhandledExceptionFilter(endTheProbe);
     const int status = GetModuleHandleW(L"opengl32.dll") ? kProbeAlreadyLoaded : probeExitStatus( probeSystem() );
     TerminateProcess( GetCurrentProcess(), static_cast<UINT>(status) );
     ExitProcess( static_cast<UINT>(status) ); // (not reached)
@@ -303,8 +314,11 @@ probeSystemInChildProcess(const std::wstring& exe,
     CloseHandle(process.hThread);
     bool succeeded = true;
     if (WaitForSingleObject(process.hProcess, timeoutMs) == WAIT_OBJECT_0) {
+        // (kProbeAlreadyLoaded: an opengl32.dll that something injected into the probe, e.g. an overlay or a capture
+        // tool, so no answer: the system's, as for a probe that doesn't end)
         DWORD status = 0;
-        succeeded = GetExitCodeProcess(process.hProcess, &status) && (status == 0);
+        succeeded = GetExitCodeProcess(process.hProcess, &status) &&
+                    ( (status == 0) || ( status == static_cast<DWORD>(kProbeAlreadyLoaded) ) );
     } else {
         // a probe that doesn't end in time (e.g. a cold start under an antivirus scan) keeps the system's OpenGL, as
         // before: only a probe that fails or crashes chooses the software renderer

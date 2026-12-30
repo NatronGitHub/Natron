@@ -189,7 +189,10 @@ uses the software renderer when the system's can't run the viewer: when it has
 no graphics driver (in a virtual machine, on a remote desktop, or with
 Windows' basic display driver), an OpenGL older than 2.0 or without the
 extensions that the viewer needs, or a driver that crashes. Otherwise it uses
-the graphics card. The check takes a moment at each start. The *About*
+the graphics card. The check takes a moment at each start. If it doesn't end
+within 10 seconds, or if another program injects its own OpenGL into it (an
+overlay or a capture tool), Natron keeps the system's OpenGL: set
+``NATRON_OPENGL=software`` (below) if that one doesn't work. The *About*
 window (in its libraries tab) and the console window, if you enabled it, say
 which OpenGL Natron chose and why.
 

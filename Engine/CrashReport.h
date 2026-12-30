@@ -40,7 +40,8 @@ NATRON_NAMESPACE_ENTER
  *
  * The report has the version of Natron, the exception code, the path of the module where it happened and the offset
  * in it, and the path of Natron.exe, nothing else; those paths may contain the user's name (C:\Users\<name>\...).
- * The message box runs on a thread that the filter starts, not on the crashed thread.
+ * The message box runs on a thread that the filter starts, not on the crashed thread; if that thread doesn't start within
+ * a few seconds (a crash under the loader lock, e.g. in a DllMain), there is no message.
  **/
 namespace CrashReport {
 /**

@@ -589,6 +589,13 @@ endif()
 add_test(NAME TestsOfxBundlePyPlugOverride COMMAND Tests "--gtest_filter=OfxBundlePyPlugs.*")
 set_tests_properties(TestsOfxBundlePyPlugOverride PROPERTIES
     ENVIRONMENT "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/ofx-bundle-pyplugs-override;PYTHONDONTWRITEBYTECODE=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-pyplug-override")
+# Windows: a DLL that reports a crash from its DllMain, under the loader lock (CrashReport_Test.cpp)
+if(WIN32)
+    add_library(NatronTestCrashInDllMain MODULE CrashInDllMain/CrashInDllMain.cpp)
+    set_target_properties(NatronTestCrashInDllMain PROPERTIES AUTOMOC OFF)
+    add_dependencies(Tests NatronTestCrashInDllMain)
+    target_compile_definitions(Tests PRIVATE NATRON_TESTS_CRASH_IN_DLLMAIN="$<TARGET_FILE:NatronTestCrashInDllMain>")
+endif()
 # Windows: OpenGLStartupCheck, the startup of Natron.exe that chooses its opengl32.dll (Engine/OpenGLStartup.h), with a
 # folder of OpenGLStartup_Test.cpp's; and Natron.exe itself, which that test checks imports nothing from opengl32.dll
 if(WIN32)
