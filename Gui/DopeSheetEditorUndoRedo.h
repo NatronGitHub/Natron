@@ -42,6 +42,7 @@ CLANG_DIAG_ON(uninitialized)
 
 #include "Global/Enums.h"
 
+#include "Engine/Curve.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/RotoContext.h"
 #include "Engine/Transform.h"
@@ -446,6 +447,22 @@ private:
      */
     void addOrRemoveKeyframe(bool add);
 
+    /// Whether the keyframe _keys[i] is pasted to knob (string keyframes only to string params), and at what time
+    bool pastesTo(const KnobIPtr& knob, std::size_t i) const;
+    double pasteTime(std::size_t i) const;
+
+    /// Records the keyframes that the paste replaces, and the options that those of a choice param keep
+    void recordReplacedKeys();
+    /// Sets them back, after the undo has removed the pasted keyframes
+    void restoreReplacedKeys();
+
+    struct ReplacedKey
+    {
+        KnobIWPtr knob;
+        int dimension = 0;
+        KeyFrame key;
+    };
+
 private:
 
     int _refTime;
@@ -456,6 +473,8 @@ private:
     bool _setValuesFromDestination;
     std::vector<DopeSheetKey> _keys;
     std::list<DSKnobWPtr> _dstKnobs;
+    std::vector<ReplacedKey> _replaced; // the keyframes that were at the times of the pasted ones
+    ChoiceKeyframeOptionStates _replacedOptions; // the missing options that the keyframes of the params kept
     DopeSheetEditor *_model;
 };
 

@@ -3,7 +3,8 @@
 # a keyframe (one undo step), a drag on the node row moves the keyframes of all its parameters at that
 # time; a box selection and Backspace delete keyframes; a click on a parameter row selects its keyframes,
 # the interpolation keys (L...) set their interpolation, and a drag of the right edge of the selection box
-# scales them in time; Ctrl+C and Ctrl+V copy and paste keyframes at the current frame, to the selected row;
+# scales them in time; Ctrl+C and Ctrl+V copy and paste keyframes at the current frame, to the selected row (the
+# undo of a paste onto a keyframe gives that keyframe back);
 # a Ctrl+double click on a row adds a keyframe; a click on the background moves the current frame. Each edit
 # is undone and redone.
 import NatronEngine
@@ -155,6 +156,21 @@ after = (PAR, [(10.0, 5.0), (40.0, 6.0), (50.0, 3.0)])
 check_keys(after[0], after[1], "after pasting the keyframe of par at 20 to fps at 50")
 check(undo_index(DS) == n + 1, "the paste is one undo command")
 undo_redo((PAR, FPS), after, "the paste")
+
+# paste it again at frame 40 to fps, onto its keyframe there, made Catmull-Rom: the undo gives that keyframe back
+fps.setInterpolationAtTime(40, K.eKeyframeTypeCatmullRom)
+app.timelineSetTime(40)
+wait_idle()
+click_tree_item(TREE, "%s/%s" % (node, fps.getLabel()))  # the destination
+n = undo_index(DS)
+NatronGuiTest.sendKey(DS, "Ctrl+V")
+wait_idle()
+after = (PAR, [(10.0, 5.0), (40.0, 3.0)])
+check_keys(after[0], after[1], "after pasting the keyframe of par at 20 onto the keyframe of fps at 40")
+check(undo_index(DS) == n + 1, "the paste is one undo command")
+undo_redo((PAR, FPS), after, "the paste onto a keyframe")
+got = fps.getInterpolationAtTime(40)
+check(got == K.eKeyframeTypeCatmullRom, "after the undo of the paste, the keyframe of fps at 40 is %r" % (got,))
 
 # Ctrl+double click on the row of par, at 45, adds a keyframe there
 click(DS, 50, par_y)  # no selection
