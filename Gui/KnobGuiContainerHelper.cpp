@@ -1386,9 +1386,9 @@ KnobGuiContainerHelper::pushUndoCommand(QUndoCommand* cmd)
 
         return;
     }
-    // An edit made during the first redo of an edit of the Curve Editor, of the Dope Sheet or of the curve view of a
-    // parametric parameter, e.g. a plug-in's answer to a moved key in kOfxActionInstanceChanged, is part of that step
-    // (EditorUndoStepCommand)
+    // An edit made during the first redo of an edit of a panel, of the Curve Editor, of the Dope Sheet or of the curve
+    // view of a parametric parameter, e.g. a plug-in's answer to a preset pick or to a moved key in
+    // kOfxActionInstanceChanged, is part of that step (EditorUndoStepCommand)
     EditorUndoStepCommand* step = EditorUndoStepCommand::getPushing( getGui() );
     if (step) {
         step->addEdit(cmd);
@@ -1404,10 +1404,16 @@ KnobGuiContainerHelper::pushUndoCommand(QUndoCommand* cmd)
 
         return;
     }
+    // with what its first redo makes the panels push (EditorUndoStepCommand), e.g. the plug-in's answer to the edit.
+    // The undo group of a Python callback that it runs stays a step of the node graph, as App.undo() documents.
+    EditorUndoStepCommand* const newStep = new EditorUndoStepCommand( cmd, getGui() );
     _imp->undoStack->setActive();
-    _imp->cmdBeingPushed = cmd;
+    _imp->cmdBeingPushed = newStep;
     _imp->clearedStackDuringPush = false;
-    _imp->undoStack->push(cmd);
+    _imp->undoStack->push(newStep);
+    // the undo group of a Python callback that the edit ran is a step of the node graph, whose push made its stack the
+    // active one: Edit > Undo after the edit undoes the edit
+    _imp->undoStack->setActive();
 
     //We may be in a situation where the command was not pushed because the stack was cleared
     if (!_imp->clearedStackDuringPush) {

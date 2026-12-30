@@ -2,9 +2,10 @@
 # onParamChanged callback as a user edit. A callback that begins its own undo group (app.undoGroup()) then pushed a
 # step onto the node graph's undo stack, which the user didn't make, and dropped that stack's steps to redo. The group
 # is now part of the effect of the undo or the redo, which makes it again each time: the node graph's history doesn't
-# change. A callback's group for a Curve Editor or Dope Sheet edit is a step of its own on the node graph's stack, as
-# App.undo() documents, not part of the editor's step, and Edit > Undo after the edit undoes the edit. (The undo of
-# an undo group itself: test_undo_group_callback_on_undo.py.)
+# change. The callback's group for the edit itself is a step of the node graph, where App.undo() undoes it, and the
+# edit one step of the panel; its group for a Curve Editor or Dope Sheet edit is a step of the node graph too, not part
+# of the editor's step. Edit > Undo right after each edit undoes the edit. (The undo of an undo group itself:
+# test_undo_group_callback_on_undo.py.)
 import __main__
 
 import NatronGuiTest
@@ -35,17 +36,34 @@ node.getParam("onParamChanged").set("natronTestPanelUndoCallback")
 open_settings_panel(node)
 click_page(node, "User")
 panel = node.getScriptName()
+history0 = app.getUndoHistory()
+index0 = app.getUndoIndex()
+panel0 = NatronGuiTest.getUndoStack(node)
 set_field(param_field("natronTestA"), "3")
 check_close(a.getValue(), 3.0, 1e-9, "the typed A")
 check_close(b.getValue(), 6.0, 1e-9, "the callback set B")
-# the step of the callback's group, for the edit itself, is on the node graph's stack
 history = app.getUndoHistory()
 index = app.getUndoIndex()
-print("after the edit: callbacks %r, history %r, index %d" % (calls, history, index))
+panel1 = NatronGuiTest.getUndoStack(node)
+print("after the edit: callbacks %r, history %r, index %d, panel %r" % (calls, history, index, panel1))
+# the step of the callback's group, for the edit itself, is on the node graph's stack, and the edit is one step of the
+# panel
+check(index == index0 + 1 and history == history0[:index0] + ["Callback"],
+      "the callback's group is not a step of the node graph: %r, index %d (before the edit %r, index %d)"
+      % (history, index, history0, index0))
+check(panel1["index"] == panel0["index"] + 1 and len(panel1["commands"]) == panel0["index"] + 1,
+      "the edit is not one step of the panel: %r (before the edit %r)" % (panel1, panel0))
+# Edit > Undo right after the edit, without a change of focus, undoes the edit: the push of the group made the node
+# graph's stack the active one, and the panel makes its own active again
+check(undo_action_text() == "Undo " + panel1["commands"][-1], "after the edit, Edit > %r" % undo_action_text())
 
 for rnd in range(2):
     del calls[:]
-    undo(panel)
+    if rnd == 0:
+        undo_action().trigger()  # Edit > Undo, with the focus where it is
+        wait_idle()
+    else:
+        undo(panel)
     check(calls == [0.0], "round %d: the undo ran the callback once: %r" % (rnd, calls))
     check_close(a.getValue(), 0.0, 1e-9, "round %d, the undo: A" % rnd)
     check_close(b.getValue(), 0.0, 1e-9, "round %d, the undo: the callback set B" % rnd)

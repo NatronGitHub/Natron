@@ -10,8 +10,9 @@
 # redo, which makes them again each time.
 #
 # Grain (openfx-misc) sets the sizes, irregularities and intensities of a preset in an edit block when the user picks it
-# in the Presets menu, or resets the menu to its default. Undoing all the steps of the pick (or of the reset) gives back
-# the values before it, redoing them the values after it, with the same steps every time. A Constant (openfx-misc) whose
+# in the Presets menu, or resets the menu to its default. The pick (or the reset) and the plug-in's answer are one undo
+# step (they were two, the answer before the pick); undoing it gives back the values before it, redoing it the values
+# after it, with the same steps every time. A Constant (openfx-misc) whose
 # Frame Range follows its Source sets it, in an edit block, when its Source changes: undoing and redoing a connection
 # in the node graph sets the Frame Range of the Source of the time, and adds no step to the panel of the Constant (or
 # changes none of its steps). The plug-in's answer to the connection itself is part of the connection's step, on the
@@ -139,7 +140,7 @@ check(picked[0] == PRESET and picked[1:] != user[1:], "the preset was not applie
 index1, commands1 = stack(node)
 print("after the pick: index %d, %r" % (index1, commands1))
 steps = len(commands1) - len(commands0)
-check(index1 == len(commands1) and steps >= 1, "the pick made no undo step: %r" % (stack(node),))
+check(index1 == len(commands1) and steps == 1, "the pick and the plug-in's answer are not one undo step: %r" % (stack(node),))
 undo_redo("preset", panel, node, steps, values, user, picked)
 
 NatronGuiTest.clearDialogLog()
@@ -151,7 +152,7 @@ check(reset[0] == 0 and reset != picked, "Reset to default gave %r" % (reset,))
 index2, commands2 = stack(node)
 print("after the reset: index %d, %r" % (index2, commands2))
 steps = len(commands2) - len(commands1)
-check(index2 == len(commands2) and steps >= 1, "the reset made no undo step: %r" % (stack(node),))
+check(index2 == len(commands2) and steps == 1, "the reset and the plug-in's answer are not one undo step: %r" % (stack(node),))
 undo_redo("reset", panel, node, steps, values, picked, reset)
 
 # A connection of the Source of a Constant whose Frame Range follows its Source (From Source), in the node graph: a

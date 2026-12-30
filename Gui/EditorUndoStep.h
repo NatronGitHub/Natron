@@ -42,15 +42,16 @@ CLANG_DIAG_ON(uninitialized)
 NATRON_NAMESPACE_ENTER
 
 /**
- * @brief One undo step of the Curve Editor, of the Dope Sheet, or of the curve view of a parametric parameter in its
- * panel (KnobGuiParametric, a CurveWidget): an edit of the editor, and what its first redo made other editors push,
- * such as a plug-in's edit block in kOfxActionInstanceChanged (the node's panel); the undo group of a Python callback
- * is a step of the node graph instead (GuiAppInstance::pushUndoGroupCommand). Those edits are applied and kept in this
- * step instead of being steps of their own stacks, where they could be undone without the edit that they answer (as a
- * node graph's step does with a macro, NodeGraph::UndoStep_RAII). A macro doesn't merge, and the drags of these
- * editors push a command per mouse move that merges with the previous one (QUndoCommand::id()): this step merges as
- * its edit does, and keeps the edits of both. Its undo undoes the edit, then those edits in the reverse order; its redo
- * redoes them, then the edit, as a macro's children. The main thread only.
+ * @brief One undo step of a node's panel, of the Curve Editor, of the Dope Sheet, or of the curve view of a parametric
+ * parameter in its panel (KnobGuiParametric, a CurveWidget): an edit, and what its first redo made the panels push,
+ * such as a plug-in's edit block in kOfxActionInstanceChanged; the undo group of a Python callback is a step of the
+ * node graph instead (GuiAppInstance::pushUndoGroupCommand). Those edits are applied and kept in this step instead of
+ * being steps of their own, where they could be undone without the edit that they answer (as a node graph's step does
+ * with a macro, NodeGraph::UndoStep_RAII): e.g. a preset picked in a menu and the values that the plug-in sets for it,
+ * or a key set in a panel and the plug-in's answer to it, are one step. A macro doesn't merge, and a drag pushes a
+ * command per mouse move that merges with the previous one (QUndoCommand::id()): this step merges as its edit does,
+ * and keeps the edits of both. Its undo undoes the edit, then those edits in the reverse order; its redo redoes them,
+ * then the edit, as a macro's children. The main thread only.
  **/
 class EditorUndoStepCommand
     : public QUndoCommand

@@ -56,6 +56,7 @@ EditorUndoStepCommand::undo()
     for (std::vector<std::unique_ptr<QUndoCommand>>::reverse_iterator it = _edits.rbegin(); it != _edits.rend(); ++it) {
         (*it)->undo();
     }
+    setText( _command->text() ); // some commands set their text in their undo() and redo()
     takeObsolete();
 }
 
@@ -68,6 +69,7 @@ EditorUndoStepCommand::redo()
             (*it)->redo();
         }
         _command->redo();
+        setText( _command->text() );
         takeObsolete();
 
         return;

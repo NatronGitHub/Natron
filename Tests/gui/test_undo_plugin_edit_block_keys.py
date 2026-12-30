@@ -6,7 +6,8 @@
 # make. The edits that the plug-in makes during an undo or a redo are now applied without an undo command
 # (test_undo_plugin_edit_block.py has the other edits). Its answer to the drag itself (the first redo) was a step of
 # the panel, which could be undone without the drag: it is now part of the step of the Curve Editor or of the Dope
-# Sheet, and the panel's commands don't change. net.natron.test.Params (Tests/OfxTestPlugin) sets
+# Sheet, and the panel's commands don't change. Its answer to Remove Key and Set Key in the panel was a step of its own,
+# before the key's: they are now one step. net.natron.test.Params (Tests/OfxTestPlugin) sets
 # "blockTarget" to twice "blockSource", at the time of the change, in an edit block, at each user edit of blockSource.
 import NatronGuiTest
 from natrontest import *
@@ -94,7 +95,10 @@ open_settings_panel(node)
 app.timelineSetTime(1)
 set_keys()
 
-# Remove Key in the panel, at frame 1: blockSource is 3 there after it
+# Remove Key in the panel, at frame 1: blockSource is 3 there after it. The panel's last command already edits
+# blockTarget: an edit of another parameter before Remove Key keeps the plug-in's answer to Remove Key from merging into
+# it, so that an answer pushed as a step of its own shows as a second command
+other_edit(0.5)
 before = state()
 index0, commands0 = stack()
 NatronGuiTest.clearDialogLog()
@@ -106,7 +110,7 @@ index1, commands1 = stack()
 print("after Remove Key: %r, panel %r" % (after, stack()))
 check(after == [[(10.0, 3.0)], 3.0, 6.0], "Remove Key: %r" % (after,))
 steps = len(commands1) - len(commands0)
-check(index1 == len(commands1) and steps >= 1, "Remove Key made no undo step: %r" % (stack(),))
+check(index1 == len(commands1) and steps == 1, "Remove Key and its answer are not one undo step: %r" % (stack(),))
 undo_redo("Remove Key", panel, steps, before, after)
 
 # Set Key in the panel, at frame 1, which has no key now. blockTarget is set from Python (not on an undo stack) before
@@ -122,7 +126,7 @@ index1, commands1 = stack()
 print("after Set Key: %r, panel %r" % (after, stack()))
 check(after == [[(1.0, 3.0), (10.0, 3.0)], 3.0, 6.0], "Set Key: %r" % (after,))
 steps = len(commands1) - len(commands0)
-check(index1 == len(commands1) and steps >= 1, "Set Key made no undo step: %r" % (stack(),))
+check(index1 == len(commands1) and steps == 1, "Set Key and its answer are not one undo step: %r" % (stack(),))
 target.setValue(0.0)
 wait_idle()
 undo_redo("Set Key", panel, steps, before, after)
