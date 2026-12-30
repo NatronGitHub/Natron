@@ -66,6 +66,9 @@ class ComboBox
 GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
 GCC_DIAG_SUGGEST_OVERRIDE_ON
+    // properties (read by the GUI tests)
+    Q_PROPERTY(bool enabledNatron READ getEnabled_natron)
+    Q_PROPERTY(bool linked READ getLinked WRITE setLinked)
 
 private:
     bool _readOnly;
@@ -74,6 +77,7 @@ private:
     bool _clicked;
     bool _dirty;
     bool _altered;
+    bool _linked;
     bool _cascading;
     int _cascadingIndex;
     int _currentIndex;
@@ -167,6 +171,10 @@ public:
 
     void setAltered(bool b);
     bool getAltered() const;
+
+    // linked (to another parameter, read-only): readable, in italic (a disabled parameter keeps the disabled look)
+    void setLinked(bool b);
+    bool getLinked() const;
 
     virtual QSize minimumSizeHint() const OVERRIDE FINAL WARN_UNUSED_RETURN;
 

@@ -332,7 +332,9 @@ Linking parameters
 
 A link makes a parameter follow another parameter of the same type: the
 linked parameter cannot be edited anymore, and always shows the value of the
-other parameter.
+other parameter. Its label and its value are shown in italic, in the
+*Unmodified text* color of the Preferences, so that they stay readable; a
+disabled parameter is shown in the color of disabled text.
 
 To create a link, do one of the following:
 
