@@ -1104,6 +1104,11 @@ public:
      **/
     bool isRenderingPreview() const;
 
+    // No preview of this node starts until the matching allowPreviews() (the calls nest): this waits for the preview
+    // being computed, if any, to end (previews are not interrupted)
+    void forbidPreviews_blocking();
+    void allowPreviews();
+
 
     /**
      * @brief Returns true if the node is active for use in the graph editor. MT-safe

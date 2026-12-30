@@ -2696,12 +2696,32 @@ Node::Implementation::abortPreview_blocking(bool allowPreviewRenders)
     previewThreadQuit = !allowPreviewRenders || beingDestroyed;
 }
 
+void
+Node::forbidPreviews_blocking()
+{
+    QMutexLocker l(&_imp->computingPreviewMutex);
+
+    ++_imp->previewsForbidden;
+    while (_imp->computingPreview) {
+        _imp->computingPreviewCond.wait( l.mutex() );
+    }
+}
+
+void
+Node::allowPreviews()
+{
+    QMutexLocker l(&_imp->computingPreviewMutex);
+
+    assert(_imp->previewsForbidden > 0);
+    --_imp->previewsForbidden;
+}
+
 bool
 Node::Implementation::tryBeginPreview()
 {
     QMutexLocker l(&computingPreviewMutex);
 
-    if (previewThreadQuit) {
+    if ( previewThreadQuit || (previewsForbidden > 0) ) {
         return false;
     }
     computingPreview = true;
