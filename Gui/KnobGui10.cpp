@@ -336,13 +336,14 @@ void
 KnobGui::setKeyframe(double time,
                      const KeyFrame& key,
                      int dimension,
-                     ViewSpec view)
+                     ViewSpec view,
+                     ValueChangedReasonEnum reason)
 {
     KnobIPtr knob = getKnob();
 
     assert( knob->getHolder()->getApp() );
 
-    bool keyAdded = knob->onKeyFrameSet(time, view, key, dimension);
+    bool keyAdded = knob->setKeyFrame(key, view, dimension, reason);
     Q_EMIT keyFrameSet();
     if ( !knob->getIsSecret() && keyAdded && knob->isDeclaredByPlugin() ) {
         knob->getHolder()->getApp()->addKeyframeIndicator(time);

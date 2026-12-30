@@ -92,6 +92,8 @@ KnobGui::initialize()
         QObject::connect( handler, SIGNAL(animationLevelChanged(ViewSpec,int)), this, SLOT(onAnimationLevelChanged(ViewSpec,int)) );
         QObject::connect( handler, SIGNAL(appendParamEditChange(int,Variant,ViewSpec,int,double,bool,bool)), this,
                           SLOT(onAppendParamEditChanged(int,Variant,ViewSpec,int,double,bool,bool)) );
+        QObject::connect( handler, SIGNAL(appendParamEditKeyDeleted(ViewSpec,int,double,bool,bool)), this,
+                          SLOT(onAppendParamEditKeyDeleted(ViewSpec,int,double,bool,bool)) );
         QObject::connect( handler, SIGNAL(frozenChanged(bool)), this, SLOT(onFrozenChanged(bool)) );
         QObject::connect( handler, SIGNAL(helpChanged()), this, SLOT(onHelpChanged()) );
         QObject::connect( handler, SIGNAL(expressionChanged(int)), this, SLOT(onExprChanged(int)) );

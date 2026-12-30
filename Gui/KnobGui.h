@@ -154,7 +154,10 @@ public:
 
 
     void setKeyframe(double time, int dimension, ViewSpec view);
-    void setKeyframe(double time, const KeyFrame& key, int dimension, ViewSpec view);
+    // reason: what the plug-in is told (kOfxActionInstanceChanged), e.g. the reason of the undo command that sets the
+    // key back
+    void setKeyframe(double time, const KeyFrame& key, int dimension, ViewSpec view,
+                     ValueChangedReasonEnum reason = eValueChangedReasonUserEdited);
     void removeKeyFrame(double time, int dimension, ViewSpec view);
 
     void setKeyframes(const std::vector<KeyFrame>& keys, int dimension, ViewSpec view);
@@ -415,6 +418,8 @@ public Q_SLOTS:
     void onAnimationLevelChanged(ViewSpec view, int dim);
 
     void onAppendParamEditChanged(int reason, const Variant & v, ViewSpec view, int dim, double time, bool createNewCommand, bool setKeyFrame);
+
+    void onAppendParamEditKeyDeleted(ViewSpec view, int dim, double time, bool createNewCommand, bool allKeys);
 
     void onFrozenChanged(bool frozen);
 

@@ -20,9 +20,12 @@
 // drag and, at each pen motion, sets its double parameters "y" then "x" in one edit block, as the Transform overlay
 // sets all its parameters: y is the number of pen motions of the drag divided by 2, so that it changes only at every
 // other motion, and x is the pen x. The keys E and T add 1 to x and to y, each in its own edit block, outside any drag
-// (Tests/gui/test_overlay_key_undo.py); the key R sets a key of x, at the time of the overlay, to its value plus 1, in
-// an edit block, and the key Q sets x to its value plus 1, then a key of x to its value plus 2, in one edit block
-// (Tests/gui/test_undo_first_key_edit.py). The pen up that ends a drag is counted ("OverlayDrag.penUp",
+// (Tests/gui/test_overlay_key_undo.py); the key R sets a key of x, at the time of the overlay, to its value plus 1, and
+// the key D deletes the key of x at that time, each in an edit block, the key Q sets x to its value plus 1, then a key
+// of x to its value plus 2, in one edit block, the key I sets a key of x to its value plus 1, deletes it and sets it
+// to its value plus 2, in one edit block, and the key V deletes all the keys of x and of y, then sets a key of x to its
+// value plus 1, in one edit block (Tests/gui/test_undo_first_key_edit.py,
+// Tests/gui/test_undo_plugin_delete_key.py). The pen up that ends a drag is counted ("OverlayDrag.penUp",
 // Tests/gui/test_overlay_time.py). It is an identity, unless its parameter "delay" is set: then its render takes that
 // many milliseconds (and leaves the output as the host gives it), so that the viewer renders while the overlay sets the
 // parameters, which queues them (#1955). When its parameter "rodDelay" is set, its region of definition is the
@@ -101,9 +104,11 @@ incrementParam(OfxPropertySetHandle inArgs,
     return kOfxStatOK;
 }
 
-// sets a key of x at the time of the overlay action, to its value there plus 1, in an edit block
+// sets a key of x at the time of the overlay action, to its value there plus 1, or deletes the key there, in an edit
+// block
 OfxStatus
-keyParam(OfxPropertySetHandle inArgs)
+keyParam(OfxPropertySetHandle inArgs,
+         bool deleteKey)
 {
     OfxImageEffectHandle effect = 0;
     OfxParamSetHandle paramSet = 0;
@@ -119,7 +124,11 @@ keyParam(OfxPropertySetHandle inArgs)
         return kOfxStatFailed;
     }
     gParamSuite->paramEditBegin(paramSet, "key");
-    gParamSuite->paramSetValueAtTime(param, time, value + 1.);
+    if (deleteKey) {
+        gParamSuite->paramDeleteKey(param, time);
+    } else {
+        gParamSuite->paramSetValueAtTime(param, time, value + 1.);
+    }
     gParamSuite->paramEditEnd(paramSet);
 
     return kOfxStatOK;
@@ -146,6 +155,63 @@ staticThenKeyParam(OfxPropertySetHandle inArgs)
     gParamSuite->paramEditBegin(paramSet, "staticThenKey");
     gParamSuite->paramSetValue(param, value + 1.);
     gParamSuite->paramSetValueAtTime(param, time, value + 2.);
+    gParamSuite->paramEditEnd(paramSet);
+
+    return kOfxStatOK;
+}
+
+// sets a key of x at the time of the overlay action to its value there plus 1, deletes it, then sets it to the value
+// plus 2, in one edit block: a deletion between two changes at its time
+OfxStatus
+setDeleteSetKeyParam(OfxPropertySetHandle inArgs)
+{
+    OfxImageEffectHandle effect = 0;
+    OfxParamSetHandle paramSet = 0;
+    OfxParamHandle param = 0;
+    double time = 0.;
+    double value = 0.;
+
+    if ( (gPropSuite->propGetPointer(inArgs, kOfxPropEffectInstance, 0, (void**)&effect) != kOfxStatOK) || !effect ||
+         (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) != kOfxStatOK) ||
+         (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, "x", &param, 0) != kOfxStatOK) ||
+         (gParamSuite->paramGetValueAtTime(param, time, &value) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+    gParamSuite->paramEditBegin(paramSet, "setDeleteSetKey");
+    gParamSuite->paramSetValueAtTime(param, time, value + 1.);
+    gParamSuite->paramDeleteKey(param, time);
+    gParamSuite->paramSetValueAtTime(param, time, value + 2.);
+    gParamSuite->paramEditEnd(paramSet);
+
+    return kOfxStatOK;
+}
+
+// deletes all the keys of x and of y, then sets a key of x at the time of the overlay action to its value there before
+// the deletion plus 1, in one edit block: as a plug-in that loads a file of keys for several parameters
+// (paramDeleteAllKeys() of each, then the new keys, e.g. the chan import of Card3D in openfx-misc)
+OfxStatus
+deleteAllThenKeyParam(OfxPropertySetHandle inArgs)
+{
+    OfxImageEffectHandle effect = 0;
+    OfxParamSetHandle paramSet = 0;
+    OfxParamHandle param = 0;
+    OfxParamHandle paramY = 0;
+    double time = 0.;
+    double value = 0.;
+
+    if ( (gPropSuite->propGetPointer(inArgs, kOfxPropEffectInstance, 0, (void**)&effect) != kOfxStatOK) || !effect ||
+         (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) != kOfxStatOK) ||
+         (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, "x", &param, 0) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, "y", &paramY, 0) != kOfxStatOK) ||
+         (gParamSuite->paramGetValueAtTime(param, time, &value) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+    gParamSuite->paramEditBegin(paramSet, "deleteAllThenKey");
+    gParamSuite->paramDeleteAllKeys(param);
+    gParamSuite->paramDeleteAllKeys(paramY); // merged into the command that the first deletion created
+    gParamSuite->paramSetValueAtTime(param, time, value + 1.);
     gParamSuite->paramEditEnd(paramSet);
 
     return kOfxStatOK;
@@ -195,10 +261,19 @@ overlayMain(const char* action,
             return incrementParam(inArgs, "y");
         }
         if ( (key == kOfxKey_r) || (key == kOfxKey_R) ) {
-            return keyParam(inArgs);
+            return keyParam(inArgs, false);
+        }
+        if ( (key == kOfxKey_d) || (key == kOfxKey_D) ) {
+            return keyParam(inArgs, true);
         }
         if ( (key == kOfxKey_q) || (key == kOfxKey_Q) ) {
             return staticThenKeyParam(inArgs);
+        }
+        if ( (key == kOfxKey_i) || (key == kOfxKey_I) ) {
+            return setDeleteSetKeyParam(inArgs);
+        }
+        if ( (key == kOfxKey_v) || (key == kOfxKey_V) ) {
+            return deleteAllThenKeyParam(inArgs);
         }
 
         return kOfxStatReplyDefault;

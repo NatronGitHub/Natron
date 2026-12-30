@@ -694,6 +694,17 @@ KnobGui::onAppendParamEditChanged(int reason,
 }
 
 void
+KnobGui::onAppendParamEditKeyDeleted(ViewSpec /*view*/,
+                                     int dimension,
+                                     double time,
+                                     bool createNewCommand,
+                                     bool allKeys)
+{
+    pushUndoCommand( new MultipleKnobEditsUndoCommand(shared_from_this(), eValueChangedReasonPluginEdited, createNewCommand, false,
+                                                      Variant(), dimension, time, true /*deleteKey*/, allKeys) );
+}
+
+void
 KnobGui::onFrozenChanged(bool frozen)
 {
     KnobIPtr knob = getKnob();
