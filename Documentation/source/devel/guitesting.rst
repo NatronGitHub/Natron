@@ -368,7 +368,10 @@ that WCAG asks for (4.5:1 for text, 3:1 for large text), leaving out texts short
 disabled controls, which WCAG 2.x exempts (an inactive part of the interface). Natron draws a disabled parameter
 as a read-only widget in the colour of disabled text; ``is_disabled()`` tells it from a linked parameter, also
 read-only, whose widgets have the ``linked`` property, and a choice from one with an expression (its ``animation``
-property is 3): their values are read-only content that WCAG doesn't exempt, and they are judged.
+property is 3): their values are read-only content that WCAG doesn't exempt, and they are judged. The colour of a
+piece of text is that of the core of its glyphs, which subpixel antialiasing tints (a white text on a blue field
+reads light cyan): on Linux and BSD, ctest runs the GUI tests with ``FONTCONFIG_FILE`` set to
+``Tests/gui/fonts-grayscale.conf``, the system's fontconfig configuration with grayscale antialiasing.
 
 The NatronGuiTest module
 ~~~~~~~~~~~~~~~~~~~~~~~~
