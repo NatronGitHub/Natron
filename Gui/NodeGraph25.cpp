@@ -468,6 +468,17 @@ NodeGraph::toggleAutoTurbo()
     appPTR->getCurrentSettings()->setAutoTurboModeEnabled( !appPTR->getCurrentSettings()->isAutoTurboEnabled() );
 }
 
+// Whether nodeUi is a node of the graph that the selection commands pick: not deleted (a deleted node stays hidden in
+// the graph for the undo), nor destroyed from Python. Not NodeGui::isActive(): that is QGraphicsItem's, true only while
+// the window is active, and a script's Select All must also work while another window is active.
+static bool
+isSelectableNode(const NodeGuiPtr& nodeUi)
+{
+    const NodePtr node = nodeUi->getNode();
+
+    return node && node->isActivated() && nodeUi->isVisible();
+}
+
 void
 NodeGraph::selectAllNodes(bool onlyInVisiblePortion)
 {
@@ -476,14 +487,14 @@ NodeGraph::selectAllNodes(bool onlyInVisiblePortion)
         QRectF r = visibleSceneRect();
         for (NodesGuiList::iterator it = _imp->_nodes.begin(); it != _imp->_nodes.end(); ++it) {
             QRectF bbox = (*it)->mapToScene( (*it)->boundingRect() ).boundingRect();
-            if ( r.intersects(bbox) && (*it)->isActive() && (*it)->isVisible() ) {
+            if ( r.intersects(bbox) && isSelectableNode(*it) ) {
                 (*it)->setUserSelected(true);
                 _imp->_selection.push_back(*it);
             }
         }
     } else {
         for (NodesGuiList::iterator it = _imp->_nodes.begin(); it != _imp->_nodes.end(); ++it) {
-            if ( (*it)->isActive() && (*it)->isVisible() ) {
+            if ( isSelectableNode(*it) ) {
                 (*it)->setUserSelected(true);
                 _imp->_selection.push_back(*it);
             }
@@ -505,9 +516,7 @@ NodeGraph::selectSimilarNodes()
         }
     }
     for (NodesGuiList::iterator it = _imp->_nodes.begin(); it != _imp->_nodes.end(); ++it) {
-        const NodePtr node = (*it)->getNode();
-        if ( node && (*it)->isActive() && (*it)->isVisible() && !(*it)->getIsSelected() &&
-             pluginIDs.count( node->getPluginID() ) ) {
+        if ( isSelectableNode(*it) && !(*it)->getIsSelected() && pluginIDs.count( (*it)->getNode()->getPluginID() ) ) {
             (*it)->setUserSelected(true);
             _imp->_selection.push_back(*it);
         }
@@ -522,14 +531,12 @@ NodeGraph::getConnectedNodes(const NodesGuiList& nodes,
     std::set<NodeGuiPtr> visited( nodes.begin(), nodes.end() );
     const auto visit = [&](const NodeGuiPtr & nodeUi) {
         // the graph of a Group has its own NodeGraph
-        if ( !nodeUi || (nodeUi->getDagGui() != this) || !nodeUi->isVisible() ) {
+        // a deleted node, or one destroyed from Python (even while its destruction is deferred), is deactivated and
+        // disconnected first, so no link should reach it: isSelectableNode() is only a safety net here
+        if ( !nodeUi || (nodeUi->getDagGui() != this) || !isSelectableNode(nodeUi) ) {
             return;
         }
-        // a deleted node, or one destroyed from Python (even while its destruction is deferred), is deactivated and
-        // disconnected first, so no link should reach it: these checks are only a safety net. NodeGui::isActive()
-        // is QGraphicsItem's (whether the window is active), hence Node::isActivated()
-        const NodePtr node = nodeUi->getNode();
-        if ( node && node->isActivated() && visited.insert(nodeUi).second ) {
+        if ( visited.insert(nodeUi).second ) {
             found.push_back(nodeUi);
         }
     };
