@@ -398,7 +398,8 @@ jobs:
           ccache -z
           mkdir build && cd build
           # TestsOpenCLCPU: the OpenCL render tests on PoCL's CPU device
-          cmake -G Ninja "${cfg[@]}" -DNATRON_QT6=ON -DNATRON_TESTS_OPENCL_CPU=ON ../
+          # NATRON_THREAD_SAFETY_WERROR: no effect with GCC, which has no thread-safety analysis
+          cmake -G Ninja "${cfg[@]}" -DNATRON_QT6=ON -DNATRON_TESTS_OPENCL_CPU=ON -DNATRON_THREAD_SAFETY_WERROR=ON ../
           cmake --build . -j$(nproc)
 
       - name: Check that Natron links Qt6, not Qt5
@@ -598,7 +599,8 @@ jobs:
           esac
           ccache -z
           mkdir build && cd build
-          cmake -G Ninja "${cfg[@]}" ../
+          # NATRON_THREAD_SAFETY_WERROR: no effect with GCC, which has no thread-safety analysis
+          cmake -G Ninja "${cfg[@]}" -DNATRON_THREAD_SAFETY_WERROR=ON ../
           cmake --build . -j$(nproc)
 
       - name: ccache statistics
@@ -775,7 +777,9 @@ jobs:
             Fast) cfg=(-DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS_DEBUG=-O1 -DCMAKE_CXX_FLAGS_DEBUG=-O1) ;;
             *) cfg=(-DCMAKE_BUILD_TYPE=$CI_CONFIG) ;;
           esac
-          cmake -S . -B build -G Ninja "${cfg[@]}" -DNATRON_BUILD_TESTS=ON \
+          # NATRON_THREAD_SAFETY_WERROR: dormant until the SDK's Xcode (XCODE_APP in
+          # macos_sdk_definition.sh) has Apple clang 21, which has the thread-safety analysis
+          cmake -S . -B build -G Ninja "${cfg[@]}" -DNATRON_BUILD_TESTS=ON -DNATRON_THREAD_SAFETY_WERROR=ON \
             -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
             -DCMAKE_PREFIX_PATH="/opt/local/libexec/qt5;/opt/local" -DBoost_ROOT=/opt/local/libexec/boost/1.91 \
             -DPython3_EXECUTABLE=/opt/local/bin/python${PYVER}

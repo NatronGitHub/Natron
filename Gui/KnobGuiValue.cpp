@@ -357,9 +357,9 @@ KnobGuiValue::createWidget(QHBoxLayout* layout)
         }
 
         if ( i < increments.size() ) {
-            double incr = 1;
-            incr = valueAccordingToType(false, i, increments[i]);
-            box->setIncrement(incr);
+            // not denormalized: "Normalised parameters specify their increments in canonical coordinates, rather
+            // than in normalised coordinates" (ofxParameter.rst), the coordinates of the spin box
+            box->setIncrement(increments[i]);
         }
         boxContainerLayout->addWidget(box);
         if (!spinBoxesGrid) {
@@ -791,7 +791,8 @@ KnobGuiValue::onIncrementChanged(const double incr,
                                  const int index)
 {
     assert(_imp->spinBoxes.size() > (std::size_t)index);
-    _imp->spinBoxes[index].first->setIncrement( valueAccordingToType(false, index, incr) );
+    // in canonical coordinates, as the spin box shows the value, also for a normalized parameter (see createWidget())
+    _imp->spinBoxes[index].first->setIncrement(incr);
 }
 
 void

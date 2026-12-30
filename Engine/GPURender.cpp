@@ -32,6 +32,9 @@
 #include <set>
 
 #include <ofxGPURender.h>
+#ifdef NATRON_HAVE_METAL
+#include <ofxhMetalDevice.h> // (GPUAutoreleasePool)
+#endif
 
 #include <QtCore/QDateTime>
 #include <QtCore/QDebug>
@@ -403,6 +406,32 @@ GPUQueueLease::~GPUQueueLease()
 }
 
 GPUThreadScope::~GPUThreadScope()
+{
+}
+
+#ifdef NATRON_HAVE_METAL
+struct GPUAutoreleasePool::Impl
+{
+    OFX::Host::Metal::AutoreleasePool pool;
+};
+
+GPUAutoreleasePool::GPUAutoreleasePool()
+    : _imp(new Impl)
+{
+}
+
+#else
+struct GPUAutoreleasePool::Impl
+{
+};
+
+GPUAutoreleasePool::GPUAutoreleasePool()
+{
+}
+
+#endif
+
+GPUAutoreleasePool::~GPUAutoreleasePool()
 {
 }
 

@@ -435,9 +435,121 @@ def check_frame_far_from_the_origin():
     gen.destroy()
 
 
+CONSTANT = "net.sf.openfx.ConstantPlugin"
+COLORLOOKUP = "net.sf.openfx.ColorLookupPlugin"
+
+
+def lookup_chain():
+    """A grey Constant into a ColorLookup into Viewer1, whose master curve maps 1 to 0.5 (the viewer shows about
+    0.4): the Constant, the ColorLookup, its lookupTable parameter, and the canvas position of the centre of the
+    image."""
+    require_plugin(CONSTANT)
+    require_plugin(COLORLOOKUP)
+    constant = app.createNode(CONSTANT)
+    constant.getParam("color").set(0.8, 0.8, 0.8, 1.)
+    lookup = app.createNode(COLORLOOKUP)
+    lookup.connectInput(0, constant)
+    curves = lookup.getParam("lookupTable")
+    curves.deleteAllControlPoints(0)
+    curves.addControlPoint(0, 0.0, 0.0)
+    curves.addControlPoint(0, 1.0, 0.5)
+    viewer_node(app).connectInput(0, lookup)
+    wait_idle()
+    fit_viewer()
+    return constant, lookup, curves, rod_center(constant)
+
+
+def check_renders(curves, centre, what):
+    """A change of the master curve of curves re-renders its node: the node's changes are not left in a block
+    (KnobHolder::beginChanges()), in which the node doesn't render."""
+    shown = []
+    for value in (1.0, 0.5):
+        curves.setNthControlPoint(0, 1, 1.0, value, value, value)
+        wait_idle()
+        shown.append(displayed_red(centre[0], centre[1]))
+    check(abs(shown[0] - shown[1]) > 20,
+          "after %s, a change of the lookup curve doesn't re-render the node (the viewer shows %r): its changes stay "
+          "blocked" % (what, shown))
+
+
+def check_parametric_panel_forgets_its_undo_stack():
+    """A keyframe added to a parametric curve in the curve view of its settings panel (a double click) makes the
+    undo stack of the curve view the active one; the node is then destroyed with its settings panel. That stack
+    stayed registered, and its deleted undo and redo actions stayed those of the Edit menu, which crashed Natron when
+    the project was closed (when the test quits)."""
+    constant, lookup, curves, centre = lookup_chain()
+    open_settings_panel(lookup)
+    pc = "ParametricCurves.lookupTable"
+    check(is_visible_in(pc, 0.5, curves.getValue(0, 0.5)), "the master curve is not in its view")
+    double_click(pc, 0.5, curves.getValue(0, 0.5))
+    wait_idle()
+    check(curves.getNControlPoints(0) == 3, "the double click left %d control points" % curves.getNControlPoints(0))
+    lookup.destroy()
+    constant.destroy()
+    wait_idle()
+
+
+def check_pen_up_drags_end_their_blocks():
+    """With "Refresh viewer only when editing is finished" (renderOnEditingFinished), a drag of a keyframe, or of the
+    box of the selected keyframes, began a block of the node's changes at each step and never ended them: the node
+    never rendered again."""
+    pen_up = natron.getSettings().getParam("renderOnEditingFinished")
+    pen_up_before = pen_up.get()
+    pen_up.set(True)
+    try:
+        constant, lookup, curves, centre = lookup_chain()
+        mix = lookup.getParam("mix")
+        for t, v in ((10, 1.0), (20, 0.5), (30, 1.0)):
+            mix.setValueAtTime(v, t)
+        check_renders(curves, centre, "the setup")
+        show(lookup, mix)
+        click(CE, 28, 0.6)  # clears the selection that an earlier check left
+        NatronGuiTest.drag(CE, 20, 0.5, 25, 0.5, steps=10)
+        wait_idle()
+        check([t for t, _ in key_frames(mix)] == [10.0, 25.0, 30.0],
+              "the drag did not move the keyframe at 20 to 25: %r" % key_frames(mix))
+        check_renders(curves, centre, "a drag of a keyframe")
+        # a box selection of the keyframes at 10 and 25, then a drag of the centre of its box by 3 frames
+        NatronGuiTest.drag(CE, 5, 0.4, 27, 1.05, steps=10)
+        wait_idle()
+        NatronGuiTest.drag(CE, 17.5, 0.75, 20.5, 0.75, steps=6)
+        wait_idle()
+        check([t for t, _ in key_frames(mix)] == [13.0, 28.0, 30.0],
+              "the drag of the selection box did not move the keyframes by 3: %r" % key_frames(mix))
+        check_renders(curves, centre, "a drag of the box of the selected keyframes")
+        lookup.destroy()
+        constant.destroy()
+    finally:
+        pen_up.set(pen_up_before)
+
+
+def check_parametric_paste_ends_its_block():
+    """A paste of keyframes to a parametric curve, in the curve view of its settings panel, began a block of the
+    node's changes per keyframe and ended one: after a paste of two, the node never rendered again."""
+    constant, lookup, curves, centre = lookup_chain()
+    open_settings_panel(lookup)
+    pc = "ParametricCurves.lookupTable"
+    mid = curves.getValue(0, 0.5)
+    check(is_visible_in(pc, 0.5, mid), "the master curve is not in its view")
+    check_renders(curves, centre, "the setup")
+    # a click on the master curve selects it (where the keyframes are pasted); Ctrl+A selects the keyframes
+    click(pc, 0.5, mid)
+    wait_idle()
+    NatronGuiTest.sendKey(pc, "Ctrl+A")
+    NatronGuiTest.sendKey(pc, "Ctrl+C")
+    NatronGuiTest.sendKey(pc, "Ctrl+V")
+    wait_idle()
+    check(curves.getNControlPoints(0) == 2, "the paste left %d control points" % curves.getNControlPoints(0))
+    check_renders(curves, centre, "a paste of keyframes to a parametric curve")
+    lookup.destroy()
+    constant.destroy()
+
+
 run_checks([check_add_key_on_a_frame, check_exact_undo_of_a_box_transform, check_undo_after_destroy,
             check_undo_after_remove_param,
             check_keyframe_fields_one_undo_step_per_session, check_keyframe_fields_escape, check_export_end_value_tooltip,
             check_drags_one_undo_step_each, check_box_transforms_one_undo_step_each,
             check_click_on_an_expression_curve, check_expression_field_one_undo_step,
-            check_removed_animation_hides_the_row, check_frame_expression_curves, check_frame_far_from_the_origin])
+            check_removed_animation_hides_the_row, check_frame_expression_curves, check_frame_far_from_the_origin,
+            check_parametric_panel_forgets_its_undo_stack,
+            check_pen_up_drags_end_their_blocks, check_parametric_paste_ends_its_block])

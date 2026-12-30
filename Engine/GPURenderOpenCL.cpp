@@ -314,6 +314,18 @@ public:
         return std::unique_ptr<GPURenderSession>( new OpenCLSession(effect, lease, mode, info.name) );
     }
 
+    /// macOS: the autorelease pool of a thread that renders with OpenCL (Apple's OpenCL runs on Metal and autoreleases
+    /// objects on the calling thread, see GPUAutoreleasePool); nothing elsewhere
+    virtual std::unique_ptr<GPUThreadScope> threadScope(const GPUQueueLease& /*queue*/) const OVERRIDE
+    {
+#ifdef NATRON_HAVE_METAL
+        return std::unique_ptr<GPUThreadScope>( new GPUAutoreleasePool() );
+#else
+
+        return nullptr;
+#endif
+    }
+
     virtual OfxStatus compileProgram(const char* source,
                                      int optional,
                                      void* result) OVERRIDE

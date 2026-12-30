@@ -1323,6 +1323,163 @@ TEST(ViewerPlayback, RestartAndTheRange)
     app->getTimeLine()->seekFrame(previousTime, false, NULL, eTimelineChangeReasonOtherSeek);
 }
 
+// The end of a playback played once turns the auto-restart off, after it has reported that end (renderFinished); a
+// playback started or restarted in between keeps its auto-restart: a seek or a parameter change during it restarts it.
+// Before the fix, the end turned off the auto-restart of the playback that came after it, whose seeks and changes then
+// restarted nothing: ViewerPlayback.RestartAndTheRange failed now and then on it, since each of its cases starts the
+// next playback as soon as the previous one reports its end
+// (https://github.com/NatronGitHub/Natron/actions/runs/52487664242). The first playback, of the frames 1 and 2, is held
+// in the report of its end while the main thread starts a new playback, or restarts the playback (a seek to 1, as
+// RenderEngine::renderCurrentFrame() does it for a seek or a parameter change); the new run is then held at frame 1,
+// after the end of the first run has turned the auto-restart off or not. In a third case the end turns it off while
+// the start is under way: the start turns auto-restart on and counts itself in one step, before the scheduler seeks the
+// timeline to its first frame (frameChanged, from that start, on the main thread), where the first run is let go and
+// given the time to end. A restart checks and counts in one step too, with no signal in between to test it.
+TEST(ViewerPlayback, AutoRestartOfAPlaybackStartedAsAOncePlaybackEnds)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    ASSERT_TRUE( bool(generator) );
+    TestViewer viewer(app, generator);
+    ASSERT_TRUE( viewer.isValid() );
+    RenderEnginePtr engine = viewer.viewer()->getRenderEngine();
+    ASSERT_TRUE( bool(engine) );
+    // restores the playback mode and the timeline of the shared app, also after a failure
+    struct PlaybackStateScope
+    {
+        RenderEnginePtr engine;
+        TimeLinePtr timeline;
+        int mode;
+        SequenceTime time;
+        ~PlaybackStateScope()
+        {
+            engine->setPlaybackMode(mode);
+            timeline->seekFrame(time, false, NULL, eTimelineChangeReasonOtherSeek);
+        }
+    } restore { engine, app->getTimeLine(), (int)engine->getPlaybackMode(), app->getTimeLine()->currentFrame() };
+    engine->setPlaybackMode( (int)ePlaybackModeOnce );
+    viewer.ui().firstFrame = 1;
+    viewer.ui().lastFrame = 2;
+    const std::vector<ViewIdx> views( 1, ViewIdx(0) );
+
+    enum CaseEnum
+    {
+        eCaseStart, // a start while the end is held
+        eCaseRestart, // a restart while the end is held
+        eCaseEndDuringTheStart, // the end let go during a start
+    };
+    for (const CaseEnum c : { eCaseStart, eCaseRestart, eCaseEndDuringTheStart }) {
+        const char* const name = (c == eCaseStart) ? "a start as the playback ends" :
+                                 (c == eCaseRestart) ? "a restart as the playback ends" : "the end during a start";
+        app->getTimeLine()->seekFrame(1, false, NULL, eTimelineChangeReasonOtherSeek);
+        {
+            ShownFramesRecorder recorder(engine);
+            // holds the scheduler thread in the renderFinished of the first run, the one that reports the end after
+            // frame 2 was shown (a direct connection: the slot runs in the thread that emits; another renderFinished,
+            // e.g. the abort of this run by a restart from the seek's refresh, still queued, is let through), until the
+            // main thread has started the next playback
+            struct EndHold
+            {
+                std::mutex mutex;
+                std::condition_variable cond;
+                bool held = false;
+                bool released = false;
+            };
+            std::shared_ptr<EndHold> hold = std::make_shared<EndHold>();
+            std::shared_ptr<ShownFrames> shown = recorder.shown;
+            const auto holdTheEnd = [hold, shown](int) {
+                bool afterFrame2;
+                {
+                    std::lock_guard<std::mutex> l(shown->mutex);
+                    afterFrame2 = !shown->frames.empty() && (shown->frames.back() == 2);
+                }
+                std::unique_lock<std::mutex> l(hold->mutex);
+                if ( afterFrame2 && !hold->held ) {
+                    hold->held = true;
+                    hold->cond.wait_for( l, std::chrono::seconds(30), [&hold] { return hold->released; } );
+                }
+            };
+            NatronTest::ConnectionGuard h( QObject::connect(engine.get(), &RenderEngine::renderFinished, holdTheEnd) );
+            const auto release = [hold]() {
+                {
+                    std::lock_guard<std::mutex> l(hold->mutex);
+                    hold->released = true;
+                }
+                hold->cond.notify_all();
+            };
+            engine->renderFromCurrentFrame(false, views, eRenderDirectionForward);
+            QElapsedTimer timer;
+            timer.start();
+            bool held = false;
+            while ( !held && (timer.elapsed() < 30000) ) {
+                QCoreApplication::processEvents();
+                QThread::msleep(1);
+                std::lock_guard<std::mutex> l(hold->mutex);
+                held = hold->held;
+            }
+            if (!held) {
+                release();
+                engine->stopPlayback();
+                FAIL() << name << ": the first playback did not end";
+            }
+            EXPECT_EQ( std::vector<int>({ 1, 2 }), recorder.frames() ) << name;
+            {
+                std::lock_guard<std::mutex> l(recorder.shown->mutex);
+                recorder.shown->holdAt = 1;
+            }
+            if (c == eCaseEndDuringTheStart) {
+                // the timeline shows frame 2, where the first run ended: the start seeks it to 1, its first frame.
+                // There the first run is let go, and has 500 ms to turn the auto-restart off (it does at once if it
+                // may)
+                RenderEngine* const e = engine.get();
+                // main thread only: the slot runs in the start's call, on the main thread
+                std::shared_ptr<bool> letGo = std::make_shared<bool>(false);
+                const auto letTheEndGo = [release, e, letGo](SequenceTime, int) {
+                    *letGo = true;
+                    release();
+                    QElapsedTimer t;
+                    t.start();
+                    while ( e->isPlaybackAutoRestartEnabled() && (t.elapsed() < 500) ) {
+                        QThread::msleep(1);
+                    }
+                };
+                TimeLine* const timeline = app->getTimeLine().get();
+                NatronTest::ConnectionGuard f( QObject::connect(timeline, &TimeLine::frameChanged, letTheEndGo) );
+                engine->renderFrameRange(false, false, 1, 2, 1, views, eRenderDirectionForward);
+                EXPECT_TRUE(*letGo) << name << ": the start did not seek the timeline, so the end was not let go";
+            } else {
+                app->getTimeLine()->seekFrame(1, false, NULL, eTimelineChangeReasonOtherSeek);
+                if (c == eCaseRestart) {
+                    // the first run, still active, is aborted and restarted (its end has already read that it was not
+                    // aborted)
+                    engine->renderCurrentFrame(false, true);
+                    engine->onCurrentFrameRenderRequestPosted();
+                } else {
+                    engine->renderFromCurrentFrame(false, views, eRenderDirectionForward);
+                }
+            }
+            release();
+            // the new run shows frame 1, once the first run has ended
+            EXPECT_TRUE( recorder.waitForHold() ) << name << ": the new playback did not show frame 1";
+            EXPECT_TRUE( engine->isPlaybackAutoRestartEnabled() )
+                    << name << ": the end of the playback played once turned off the auto-restart of the next one";
+            const int finished = recorder.finished();
+            {
+                std::lock_guard<std::mutex> l(recorder.shown->mutex);
+                recorder.shown->released = true;
+            }
+            recorder.shown->cond.notify_all();
+            engine->stopPlayback();
+            EXPECT_TRUE( recorder.waitForFinished(finished + 1) ) << name << ": the new playback did not finish";
+        }
+    }
+}
+
 namespace {
 // The frames of shown from the last one before J, the frame at index atJ, without the repeats (the backward start shows
 // the frame displayed when J came), and without the frames that the forward playback had already requested when J

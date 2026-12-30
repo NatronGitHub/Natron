@@ -115,8 +115,10 @@ namespace boost_adaptbx { namespace floating_point {
     #endif
   }
 
-  /** Natron addition: when true, exception_trapping does not trap (it still restores the trapping on
-      exit). Set once, before the threads start, e.g. in the GUI test mode (see AppManager::loadFromArgs()).
+  /** Natron addition: when true, exception_trapping does not trap, and on exit restores no trapping. Set
+      once: before the threads start, e.g. in the GUI test mode (see AppManager::loadFromArgs()), or when the
+      OpenGL renderer is Mesa's llvmpipe (OpenGLRenderers::untrapForRenderer()), where the scopes that end later
+      leave the trapping off.
    */
   inline std::atomic<bool>& trapping_disabled() {
     static std::atomic<bool> disabled(false);
@@ -144,9 +146,11 @@ namespace boost_adaptbx { namespace floating_point {
       }
 
       ~exception_trapping() {
-        trap_exceptions(division_by_zero_on_entry,
-                        invalid_on_entry,
-                        overflow_on_entry);
+        // Natron change: no trapping restored once trapping_disabled() is set
+        const bool restore = !trapping_disabled();
+        trap_exceptions(division_by_zero_on_entry && restore,
+                        invalid_on_entry && restore,
+                        overflow_on_entry && restore);
       }
   };
 

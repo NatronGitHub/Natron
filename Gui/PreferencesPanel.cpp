@@ -1404,7 +1404,7 @@ PreferencesPanel::closeEvent(QCloseEvent*)
         if ( !_imp->changedKnobs.empty() ) {
             // the values when the window was shown, not those of the settings file: with --no-settings, there
             // is none, and the saved settings may differ from the session's ("Save settings" unchecked)
-            settings->beginChanges();
+            KnobChanges_RAII changes( settings.get() );
             // by index: setting a value back can change another setting, which joins the list and is set back too.
             // The Theme last: a colour set back while the theme is not Custom selects Custom
             KnobI* theme = settings->getKnobByName("appearanceTheme").get();
@@ -1419,7 +1419,7 @@ PreferencesPanel::closeEvent(QCloseEvent*)
             if ( theme && ( shownTheme != _imp->shownValues.end() ) ) {
                 setKnobValues(theme, shownTheme->second);
             }
-            settings->endChanges();
+            changes.end();
             // selecting another OpenColorIO configuration replaced the missing one: Discard keeps it in the preferences
             settings->restoreMissingOcioConfig(_imp->shownMissingOcioConfig);
         }

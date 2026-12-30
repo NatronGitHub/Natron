@@ -3773,8 +3773,13 @@ ViewerGL::swapOpenGLBuffers()
 {
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
-    // calls glSwapBuffers in the widget stack as described in https://doc.qt.io/qt-5/qopenglwidget.html#threading
-    update();
+    // An overlay "should never swap buffers, that is for the host to do" (ofxInteracts.rst), but it may call
+    // interactSwapBuffers in its Draw action. The QOpenGLWidget presents its frame buffer itself when paintGL()
+    // returns (https://doc.qt.io/qt-5/qopenglwidget.html#threading): during paintGL(), update() would schedule another
+    // paintGL(), i.e. another Draw, and repaint forever.
+    if (!_imp->inPaintGL) {
+        update();
+    }
 }
 
 /**

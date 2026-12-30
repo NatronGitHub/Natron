@@ -41,12 +41,14 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include <QScreen>
 #include <QWindow>
 
+#include "Engine/AppInstance.h" // FlagSetter
 #include "Engine/Bezier.h"
 #include "Engine/PyParameter.h" // IntParam
 #include "Engine/Project.h"
 #include "Engine/Image.h"
 #include "Engine/RotoContext.h"
 #include "Engine/Settings.h"
+#include "Engine/TimeLine.h"
 #include "Engine/KnobTypes.h"
 
 #include "Gui/ActionShortcuts.h"
@@ -514,8 +516,13 @@ CurveWidget::swapOpenGLBuffers()
 {
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
-
-    update();
+    // "A parameter's interact draw function will have full responsibility for ... swapping buffers"
+    // (ofxInteracts.rst): the background interact of a parametric parameter calls swapBuffers at the end of its
+    // Draw action. The QOpenGLWidget presents its frame buffer itself when paintGL() returns: update() would
+    // schedule another paintGL(), i.e. another Draw, and repaint forever (as in CustomParamInteract).
+    if (!_imp->_inPaintGL) {
+        update();
+    }
 }
 
 /**
@@ -763,7 +770,12 @@ CurveWidget::paintGL()
             customInteract->setCallingViewport(this);
             // no input event: the current state of the keyboard (kOfxInteractPropKeyModifiers, #1283)
             customInteract->setKeyModifiers( QtEnumConvert::currentKeyboardModifiers() );
-            customInteract->drawAction(0, scale, 0, customInteract->hasColorPicker() ? &customInteract->getLastColorPickerColor() : 0);
+            // kOfxPropTime, "the effect time at which changed occurred" (ofxInteract.h): the current frame, as for the
+            // other parameter interacts (CustomParamInteract::paintGL())
+            const double time = _imp->_gui ? _imp->_gui->getApp()->getTimeLine()->currentFrame() : 0.;
+            // _inPaintGL is true during the Draw action, and false again when it returns or throws
+            FlagSetter inPaintGL(true, &_imp->_inPaintGL);
+            customInteract->drawAction(time, scale, /*view=*/ 0, customInteract->hasColorPicker() ? &customInteract->getLastColorPickerColor() : /*colourPicker=*/ 0);
             glCheckErrorIgnoreOSXBug();
         }
 
@@ -1193,7 +1205,9 @@ CurveWidget::mouseReleaseEvent(QMouseEvent*)
                 _imp->_gui->setDraftRenderEnabled(false);
             }
 
-            std::map<KnobHolder*, bool> toEvaluate;
+            // by holder: whether a moved knob evaluates on change, and whether one is a metadata slave (the drag's
+            // blocks ended without evaluating, MoveKeysCommand::move(), which dropped their metadata refresh)
+            std::map<KnobHolder*, std::pair<bool, bool> > toEvaluate;
             std::list<RotoContextPtr> rotoToEvaluate;
             for (SelectedKeys::iterator it = _imp->_selectedKeyFrames.begin(); it != _imp->_selectedKeyFrames.end(); ++it) {
                 KnobCurveGui* isKnobCurve = dynamic_cast<KnobCurveGui*>( it->first.get() );
@@ -1208,20 +1222,16 @@ CurveWidget::mouseReleaseEvent(QMouseEvent*)
                         assert(knob);
                         KnobHolder* holder = knob->getHolder();
                         assert(holder);
-                        std::map<KnobHolder*, bool>::iterator found = toEvaluate.find(holder);
-                        bool evaluateOnChange = knob->getEvaluateOnChange();
-                        if ( ( found != toEvaluate.end() ) && !found->second && evaluateOnChange ) {
-                            found->second = true;
-                        } else if ( found == toEvaluate.end() ) {
-                            toEvaluate.insert( std::make_pair(holder, evaluateOnChange) );
-                        }
+                        std::pair<bool, bool>& evaluate = toEvaluate[holder];
+                        evaluate.first |= knob->getEvaluateOnChange();
+                        evaluate.second |= knob->getIsMetadataSlave();
                     }
                 } else if (isBezierCurve) {
                     rotoToEvaluate.push_back( isBezierCurve->getRotoContext() );
                 }
             }
-            for (std::map<KnobHolder*, bool>::iterator it = toEvaluate.begin(); it != toEvaluate.end(); ++it) {
-                it->first->incrHashAndEvaluate(it->second, false);
+            for (std::map<KnobHolder*, std::pair<bool, bool> >::iterator it = toEvaluate.begin(); it != toEvaluate.end(); ++it) {
+                it->first->incrHashAndEvaluate(it->second.first, it->second.second);
             }
             for (std::list<RotoContextPtr>::iterator it = rotoToEvaluate.begin(); it != rotoToEvaluate.end(); ++it) {
                 (*it)->evaluateChange();
@@ -1241,7 +1251,7 @@ CurveWidget::mouseReleaseEvent(QMouseEvent*)
                 } else {
                     KnobIPtr toEvaluate = isKnobCurve->getInternalKnob();
                     assert(toEvaluate);
-                    toEvaluate->getHolder()->incrHashAndEvaluate(true, false);
+                    toEvaluate->getHolder()->incrHashAndEvaluate( true, toEvaluate->getIsMetadataSlave() );
                 }
             } else if (isBezierCurve) {
                 isBezierCurve->getRotoContext()->evaluateChange();

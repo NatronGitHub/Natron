@@ -28,6 +28,7 @@
 #include <iostream>
 #include <list>
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1499,6 +1500,26 @@ TEST(ProjectPaths, SimplifyUsesPathsDefinedThroughAnother)
     path = "[" NATRON_OCIO_ENV_VAR_NAME "]/luts/x.cube";
     project->simplifyPath(path);
     EXPECT_EQ("[" NATRON_OCIO_ENV_VAR_NAME "]/luts/x.cube", path);
+}
+
+// A change of the OpenColorIO configuration's folder ends its block of the project's changes (KnobChanges_RAII) also
+// when the project's paths table can't be read (a std::logic_error, which onOCIOConfigPathChanged() ignores): the block
+// stayed open, and the project's changes were never evaluated again (#2105).
+TEST(ProjectPaths, OcioConfigChangeEndsItsBlockOnABadTable)
+{
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    NatronTest::ProjectResetScope resetProject;
+    project->resetProject();
+    ASSERT_FALSE( project->isEvaluationBlocked() );
+    KnobPathPtr envVars = project->getEnvVarKnob();
+    std::list<std::vector<std::string> > table;
+    envVars->blockValueChanges();
+    envVars->setValue("<Name>OCIO"); // no </Name>: decodeFromKnobTableFormat() throws
+    envVars->unblockValueChanges();
+    ASSERT_THROW(envVars->decodeFromKnobTableFormat(envVars->getValue(), &table), std::logic_error);
+    project->onOCIOConfigPathChanged("/nonexistent/config.ocio", true);
+    EXPECT_FALSE( project->isEvaluationBlocked() );
+    project->resetProject();
 }
 
 // #2885: AppManager::setNThreadsToRender(), which Settings::restoreSettings() calls at launch with the restored

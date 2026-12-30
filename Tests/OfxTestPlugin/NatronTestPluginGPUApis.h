@@ -76,5 +76,10 @@ extern NatronTestGPUApisRenderFn natronTestGPUApisCUDA;
 // called first on the thread of the multi-thread suite that fetches Source (threadedFetch), if set (by the CUDA part:
 // it records the device whose context is current on that thread)
 extern void (*natronTestGPUApisOnFetchThread)();
+// set by NatronTestPluginGPUApisMetal.mm (macOS): autoreleases an object on the calling thread, outside any pool of the
+// plug-in (counters "GPUApis.autoreleased" and "GPUApis.autoreleaseDrained"); called at the start of each GPU render
+// action and on the thread that fetches Source (threadedFetch), so that a test sees whether the host's autorelease
+// pools release what a GPU render autoreleases before the render ends
+extern void (*natronTestGPUApisAutorelease)();
 
 #endif // NATRON_TESTS_OFXTESTPLUGIN_NATRONTESTPLUGINGPUAPIS_H

@@ -145,6 +145,9 @@ public:
     // the render scale of a render to disk (RenderScale::fromMipmapLevel()): its frames are rendered and written at
     // that scale (App.render(), NatronRenderer --render-scale)
     unsigned int mipMapLevel = 0;
+    // the count of this start or restart (RenderEngine::enablePlaybackAutoRestartAndNoteStart(),
+    // noteRestartIfPlaybackAutoRestartEnabled())
+    U64 playbackStartCount = 0;
 
 
     OutputSchedulerThreadStartArgs(bool isBlocking,
@@ -235,17 +238,21 @@ public:
                           int frameStep,
                           const std::vector<ViewIdx>& viewsToRender,
                           RenderDirectionEnum forward,
-                          unsigned int mipMapLevel = 0);
+                          unsigned int mipMapLevel,
+                          U64 playbackStartCount);
 
     /**
      * @brief Same as renderFrameRange except that the frame range will be computed automatically and it will
      * start from the current frame.
      * This is not appropriate to call this function from a writer.
+     * playbackStartCount: the count of this start or restart (RenderEngine::enablePlaybackAutoRestartAndNoteStart(),
+     * noteRestartIfPlaybackAutoRestartEnabled())
      **/
     void renderFromCurrentFrame(bool enableRenderStats,
                                 const std::vector<ViewIdx>& viewsToRender,
                                 RenderDirectionEnum forward,
-                                bool isPlaybackRestart = false);
+                                bool isPlaybackRestart,
+                                U64 playbackStartCount);
 
 
     /**
@@ -731,6 +738,25 @@ public:
      * @brief Set auto-playback restart enabled
      **/
     void setPlaybackAutoRestartEnabled(bool enabled);
+
+    /**
+     * @brief For a start of a playback: turns auto-restart on and counts the start, in one critical section, and
+     * returns the new count
+     **/
+    U64 enablePlaybackAutoRestartAndNoteStart();
+
+    /**
+     * @brief For a restart of a playback: if auto-restart is on, counts the restart in the same critical section and
+     * returns true with the new count in startCount; else returns false (the restart must not happen)
+     **/
+    bool noteRestartIfPlaybackAutoRestartEnabled(U64* startCount);
+
+    /**
+     * @brief Turns auto-restart off, unless a playback was started or restarted since the one counted as startCount:
+     * the end of a playback played once must not turn off the auto-restart of the playback started or restarted after
+     * it
+     **/
+    void disablePlaybackAutoRestartUnlessStartedSince(U64 startCount);
 
     /**
      * @brief Returns the playback mode of the internal scheduler

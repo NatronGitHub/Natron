@@ -428,7 +428,7 @@ KnobGui::setKeyframes(const std::vector<KeyFrame>& keys,
     KnobIPtr knob = getKnob();
 
     assert( knob->getHolder()->getApp() );
-    knob->beginChanges();
+    KnobChanges_RAII changes( knob->getHolder() );
     std::list<SequenceTime> times;
     for (std::size_t i = 0; i < keys.size(); ++i) {
         bool keyAdded = knob->onKeyFrameSet(keys[i].getTime(), view, keys[i], dimension);
@@ -436,7 +436,7 @@ KnobGui::setKeyframes(const std::vector<KeyFrame>& keys,
             times.push_back( keys[i].getTime() );
         }
     }
-    knob->endChanges();
+    changes.end();
     Q_EMIT keyFrameSet();
     if ( !knob->getIsSecret() && knob->isDeclaredByPlugin() ) {
         knob->getHolder()->getApp()->addMultipleKeyframeIndicatorsAdded(times, true);
@@ -450,11 +450,11 @@ KnobGui::removeKeyframes(const std::vector<KeyFrame>& keys,
 {
     KnobIPtr knob = getKnob();
 
-    knob->beginChanges();
+    KnobChanges_RAII changes( knob->getHolder() );
     for (std::size_t i = 0; i < keys.size(); ++i) {
         knob->onKeyFrameRemoved(keys[i].getTime(), view, dimension, i == 0);
     }
-    knob->endChanges();
+    changes.end();
     /*assert( knob->getHolder()->getApp() );
        if ( !knob->getIsSecret() ) {
         std::list<SequenceTime> times;

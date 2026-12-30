@@ -197,14 +197,9 @@ Image::applyMaskMix(const RectI& roi,
     }
 
     QWriteLocker k(&_entryLock);
-    std::unique_ptr<QReadLocker> originalLock;
-    std::unique_ptr<QReadLocker> maskLock;
-    if (originalImg) {
-        originalLock.reset( new QReadLocker(&originalImg->_entryLock) );
-    }
-    if (maskImg) {
-        maskLock.reset( new QReadLocker(&maskImg->_entryLock) );
-    }
+    // a null lock locks nothing
+    QReadLocker originalLock(originalImg ? &originalImg->_entryLock : nullptr);
+    QReadLocker maskLock(maskImg ? &maskImg->_entryLock : nullptr);
     const RectI realRoI = roi.intersect(_bounds);
 
     assert( !originalImg || getBitDepth() == originalImg->getBitDepth() );

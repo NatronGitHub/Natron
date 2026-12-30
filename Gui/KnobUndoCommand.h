@@ -156,7 +156,7 @@ private:
             isString->setCallbackNameOnly(true);
         }
 
-        knob->beginChanges();
+        KnobChanges_RAII changes( knob->getHolder() );
         // one value change for all the dimensions, reported with all the old values, as setValue() reports it: the key
         // functions below take other reasons and views, which would make it several changes
         KnobDimensionsChange_RAII change(knob, time, ViewSpec::current(), reason);
@@ -197,7 +197,7 @@ private:
         knobUI->onInternalValueChanged(ViewSpec::all(), -1, eValueChangedReasonNatronGuiEdited);
 
         change.end();
-        knob->endChanges();
+        changes.end();
         if (isString) {
             isString->setCallbackNameOnly(_callbackNameOnly);
         }
@@ -252,7 +252,7 @@ private:
 
         const ValueChangedReasonEnum reason = !refreshUI ? eValueChangedReasonUserEdited : eValueChangedReasonNatronGuiEdited;
 
-        knob->beginChanges();
+        KnobChanges_RAII changes( knob->getHolder() );
         // as in undo()
         KnobDimensionsChange_RAII change(knob, time, ViewSpec::current(), reason);
         int i = 0;
@@ -297,7 +297,7 @@ private:
 
 
         change.end();
-        knob->endChanges();
+        changes.end();
         // a callback text typed in the GUI runs as in Natron 2.5, as one that a script sets (KnobString::isCallbackNameOnly()):
         // the looser rule, set only once the text has changed
         KnobString* isString = dynamic_cast<KnobString*>( knob.get() );

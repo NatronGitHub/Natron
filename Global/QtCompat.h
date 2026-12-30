@@ -22,8 +22,6 @@
 #include "Global/Macros.h"
 
 #include <QtGlobal> // for Q_OS_*
-#include <QMutex>
-#include <QRecursiveMutex>
 #include <Qt> // Qt::Modifier, Qt::Key
 #include <QString>
 #include <QUrl>
@@ -151,52 +149,6 @@ typedef QEvent QEnterEvent;
 #else
 #error "Unsupported version of QT"
 #endif
-
-/*Holds a lock on either kind of mutex for the duration of a scope.
-
-  Qt5 derived QRecursiveMutex from QMutex, so a single QMutexLocker could hold
-  whichever one a code path happened to pick. Qt6 made the two types unrelated
-  and turned QMutexLocker into a template on the mutex type, which leaves no
-  one type able to hold both. Callers hold it in a std::unique_ptr that is only
-  set on some branches, and a null mutex locks nothing, as with QMutexLocker.*/
-class MutexLock
-{
-public:
-    explicit MutexLock(QMutex* mutex)
-        : _mutex(mutex)
-        , _recursiveMutex(0)
-    {
-        // like QMutexLocker, a null mutex means "don't lock"
-        if (_mutex) {
-            _mutex->lock();
-        }
-    }
-
-    explicit MutexLock(QRecursiveMutex* mutex)
-        : _mutex(0)
-        , _recursiveMutex(mutex)
-    {
-        if (_recursiveMutex) {
-            _recursiveMutex->lock();
-        }
-    }
-
-    ~MutexLock()
-    {
-        if (_mutex) {
-            _mutex->unlock();
-        }
-        if (_recursiveMutex) {
-            _recursiveMutex->unlock();
-        }
-    }
-
-private:
-    Q_DISABLE_COPY(MutexLock)
-
-    QMutex* _mutex;
-    QRecursiveMutex* _recursiveMutex;
-};
 
 } // namespace QtCompat
 

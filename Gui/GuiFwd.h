@@ -73,7 +73,6 @@ class QMenuBar;
 class QMessageBox;
 class QModelIndex;
 class QMouseEvent;
-class QMutex;
 class QPaintEvent;
 class QPainterPath;
 class QPixmap;

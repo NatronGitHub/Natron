@@ -33,7 +33,10 @@
 #include <cassert>
 #include <map>
 #include <mutex>
+#include <new>
 #include <set>
+#include <system_error>
+#include <thread>
 #include <vector>
 
 #include <QtCore/QCoreApplication>
@@ -42,6 +45,7 @@
 #include <QtCore/QString>
 
 #include <ofxGPURender.h>
+#include <ofxhOpenGLTexture.h>
 
 #include "Global/FloatingPointExceptions.h"
 #include "Engine/AbortableRenderInfo.h"
@@ -124,6 +128,48 @@ softwareAllowed()
     const char* v = std::getenv("NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER");
 
     return v && (std::string(v) == "1");
+}
+
+bool
+isLlvmpipe(const std::string& renderer)
+{
+    return renderer.find("llvmpipe") != std::string::npos;
+}
+
+std::string
+usedLlvmpipe(const std::vector<OpenGLRendererInfo>& listed,
+             bool allowSoftware)
+{
+    for (const OpenGLRendererInfo& r : usable(listed, allowSoftware)) {
+        if ( isLlvmpipe(r.rendererName) ) {
+            return r.rendererName;
+        }
+    }
+    const bool hardware = std::any_of(listed.begin(), listed.end(), [](const OpenGLRendererInfo& r) { return !r.software; });
+    if (!hardware) {
+        for (const OpenGLRendererInfo& r : listed) {
+            if ( isLlvmpipe(r.rendererName) ) {
+                return r.rendererName;
+            }
+        }
+    }
+
+    return std::string();
+}
+
+void
+untrapForRenderer(const std::string& renderer)
+{
+#ifdef DEBUG
+    if ( !isLlvmpipe(renderer) || boost_adaptbx::floating_point::trapping_disabled() ) {
+        return;
+    }
+    boost_adaptbx::floating_point::trapping_disabled() = true;
+    boost_adaptbx::floating_point::trap_exceptions(false, false, false);
+    qWarning( "OpenGL renderer %s (Mesa llvmpipe): floating point exceptions are not trapped (debug build)", renderer.c_str() );
+#else
+    Q_UNUSED(renderer);
+#endif
 }
 } // namespace OpenGLRenderers
 
@@ -221,6 +267,9 @@ struct GPUContextPoolPrivate
     std::map<int, std::unique_ptr<GL::ContextPool> > pools; // per device (index in renderers)
     std::vector<int> devices;
     int maxContexts = 1;
+    // the texture pool of the contexts created from now on (texturePoolBytesPerContext() of maxContexts), read by the
+    // pools' factories without the mutex
+    std::atomic<unsigned long long> texturePoolBytes{GPUContextPool::texturePoolBytesPerContext(1)};
     std::atomic<unsigned> next{0};
     // render clones to detach from their context (deferDetach()), kept alive until then
     DeferredMap deferredDetach;
@@ -273,6 +322,83 @@ GPUContextPool::hooks() const
     return _imp->hooks;
 }
 
+GL::Hooks
+GPUContextPool::contextHooks() const
+{
+    GL::Hooks hooks = _imp->hooks;
+    hooks.bufferPoolBytes = _imp->texturePoolBytes.load();
+
+    return hooks;
+}
+
+unsigned long long
+GPUContextPool::texturePoolBytesPerContext(int maxContextsPerDevice)
+{
+    return kTexturePoolBytesPerDevice / static_cast<unsigned long long>( std::max(maxContextsPerDevice, 1) );
+}
+
+std::vector<GL::ContextPool*>
+GPUContextPool::pools() const
+{
+    std::vector<GL::ContextPool*> ret;
+    std::lock_guard<std::mutex> k(_imp->mutex);
+    for (std::map<int, std::unique_ptr<GL::ContextPool> >::const_iterator it = _imp->pools.begin(); it != _imp->pools.end(); ++it) {
+        ret.push_back( it->second.get() );
+    }
+
+    return ret;
+}
+
+bool
+GPUContextPool::trimTexturePools()
+{
+    // (without the mutex: driver calls)
+    bool trimmed = false;
+    for (GL::ContextPool* pool : pools()) {
+        if ( pool->trimTexturePools() ) {
+            trimmed = true;
+        }
+    }
+
+    return trimmed;
+}
+
+bool
+GPUContextPool::trimUnclaimedTexturePools()
+{
+    const std::vector<GL::ContextPool*> devicePools = pools();
+    if ( devicePools.empty() ) {
+        return false;
+    }
+    // (without the mutex: driver calls) On a new thread, which has no current context of any API (see the header)
+    bool trimmed = false;
+    try {
+        std::thread trim([&devicePools, &trimmed]() {
+            for (GL::ContextPool* pool : devicePools) {
+                try {
+                    if ( pool->trimUnclaimedTexturePools() ) {
+                        trimmed = true;
+                    }
+                } catch (const std::exception& e) {
+                    logGPUMessage(GPUApi::OpenGL, OFX::Host::LogLevel::Warning, std::string("the trim of the idle textures failed: ") + e.what());
+                } catch (...) {
+                    logGPUMessage(GPUApi::OpenGL, OFX::Host::LogLevel::Warning, "the trim of the idle textures failed");
+                }
+            }
+        });
+        trim.join();
+    } catch (const std::system_error& e) {
+        // no thread (no resources, e.g. under memory pressure): each context deletes its idle textures when it is next
+        // current (no context is made current on this thread, which may have one of Qt's)
+        logGPUMessage(GPUApi::OpenGL, OFX::Host::LogLevel::Warning,
+                      std::string("the idle textures are deleted later: no thread for their trim (") + e.what() + ")");
+
+        return trimTexturePools();
+    }
+
+    return trimmed;
+}
+
 bool
 GPUContextPool::probe(std::string* error)
 {
@@ -282,6 +408,9 @@ GPUContextPool::probe(std::string* error)
         listed.push_back( toNatron(r) );
         listedBackends.push_back(r.backend);
     }
+    // At startup, on the main thread, before the viewer's context and the render threads, whose llvmpipe threads would
+    // inherit the trapping (the listing's own contexts are made without it: Hooks::driverCall); only if llvmpipe is used
+    OpenGLRenderers::untrapForRenderer( OpenGLRenderers::usedLlvmpipe(listed, _imp->hooks.acceptSoftware) );
     _imp->renderers.clear();
     _imp->rendererBackends.clear();
     for (const OpenGLRendererInfo& r : OpenGLRenderers::usable(listed, _imp->hooks.acceptSoftware)) {
@@ -320,6 +449,7 @@ GPUContextPool::setDevices(const std::vector<int>& enabled,
 {
     std::lock_guard<std::mutex> k(_imp->mutex);
     _imp->maxContexts = std::max(maxContextsPerDevice, 1);
+    _imp->texturePoolBytes = texturePoolBytesPerContext(_imp->maxContexts);
     _imp->devices.clear();
     for (int d : enabled) {
         if ( (d < 0) || ( d >= (int)_imp->renderers.size() ) ) {
@@ -330,11 +460,11 @@ GPUContextPool::setDevices(const std::vector<int>& enabled,
         if (pool) {
             pool->setMaxContexts(_imp->maxContexts);
         } else {
-            const GL::Hooks hooks = _imp->hooks;
             const GL::Backend backend = _imp->rendererBackends[d];
             const int id = _imp->renderers[d].id;
-            pool = std::make_unique<GL::ContextPool>( [hooks, backend, id]() {
-                return GL::createContext(hooks, {backend}, id);
+            // (the hooks when the context is created: its texture pool is its share of the device's at that time)
+            pool = std::make_unique<GL::ContextPool>( [this, backend, id]() {
+                return GL::createContext(contextHooks(), {backend}, id);
             }, _imp->maxContexts );
         }
     }
@@ -755,6 +885,8 @@ OpenGLFrameLease::~OpenGLFrameLease()
         int device = _device;
         GL::Context* context = pool->acquire(this, &device, false);
         if (context) {
+            // (macOS: the OpenGL calls of the Detached actions autorelease objects on this thread)
+            const GPUAutoreleasePool autoreleasePool;
             pool->detachDeferred(context);
             pool->release(this, device);
         }
@@ -940,6 +1072,12 @@ OpenGLRenderScope::~OpenGLRenderScope()
     assert(tCurrent == this);
     tCurrent = _previous;
     _session.reset(); // before the CurrentContext
+    if ( _outOfMemory && _current.ok() ) {
+        // out of OpenGL memory: the idle textures of the context, those that the session just gave back included,
+        // deleted now that the context is still current here (after the scope, the frame's lease keeps it, but it
+        // is current nowhere), before the CPU render
+        _current.context().trimTexturePool();
+    }
 }
 
 bool
@@ -973,7 +1111,26 @@ OpenGLRenderScope::setOutput(OFX::Host::ImageEffect::Image& image,
 {
     assert( ok() );
     GL::Context& context = _session->context();
-    _session->setOutput(image, renderWindow); // the render target, and the viewport on it
+    // the render target, and the viewport on it
+    try {
+        _session->setOutput(image, renderWindow);
+    } catch (const GL::Texture::TooLarge&) {
+        _outOfMemory = true;
+        throw;
+    } catch (const std::bad_alloc&) {
+        // out of OpenGL memory: once more without the context's idle textures (as HostSupport's buffer pools do when a
+        // buffer can't be made), if it had some
+        if ( !context.trimTexturePool() ) {
+            _outOfMemory = true;
+            throw;
+        }
+        try {
+            _session->setOutput(image, renderWindow);
+        } catch (const std::bad_alloc&) {
+            _outOfMemory = true;
+            throw;
+        }
+    }
     PFNMatrixMode matrixMode = reinterpret_cast<PFNMatrixMode>( context.getProcAddress("glMatrixMode") );
     PFNLoadIdentity loadIdentity = reinterpret_cast<PFNLoadIdentity>( context.getProcAddress("glLoadIdentity") );
     PFNOrtho ortho = reinterpret_cast<PFNOrtho>( context.getProcAddress("glOrtho") );
@@ -1009,7 +1166,13 @@ OpenGLRenderScope::loadTexture(OFX::Host::ImageEffect::ClipInstance& clip,
         ~Fetching() { f = false; }
     } fetching(_fetching);
 
-    return _session->loadTexture(clip, time, format, region);
+    try {
+        return _session->loadTexture(clip, time, format, region);
+    } catch (const std::bad_alloc&) {
+        // kOfxStatErrMemory (out of OpenGL or host memory, or larger than GL_MAX_TEXTURE_SIZE)
+        _outOfMemory = true;
+        throw;
+    }
 }
 
 OpenGLRenderScope::Fetch::Fetch(OpenGLRenderScope* scope)
@@ -1125,6 +1288,14 @@ bool
 OpenGLBackend::softwareAllowed() const
 {
     return OpenGLRenderers::softwareAllowed();
+}
+
+void
+OpenGLBackend::trimBufferPools()
+{
+    if (_pool) {
+        _pool->trimUnclaimedTexturePools();
+    }
 }
 
 void

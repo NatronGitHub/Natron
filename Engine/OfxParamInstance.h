@@ -371,6 +371,9 @@ public:
     virtual void setSecret() OVERRIDE FINAL;
     virtual void setDisplayRange() OVERRIDE FINAL;
     virtual void setRange() OVERRIDE FINAL;
+    /// kOfxParamPropIncrement and kOfxParamPropDigits set on the instance (by the plug-in or the host): to the knob
+    virtual void setIncrement() OVERRIDE FINAL;
+    virtual void setDigits() OVERRIDE FINAL;
 
     /// callback which should set evaluate on change
     virtual void setEvaluateOnChange() OVERRIDE FINAL;
@@ -704,6 +707,9 @@ public:
     virtual void setSecret() OVERRIDE FINAL;
     virtual void setDisplayRange() OVERRIDE FINAL;
     virtual void setRange() OVERRIDE FINAL;
+    /// kOfxParamPropIncrement and kOfxParamPropDigits set on the instance (by the plug-in or the host): to the knob
+    virtual void setIncrement() OVERRIDE FINAL;
+    virtual void setDigits() OVERRIDE FINAL;
     virtual void setHint() OVERRIDE FINAL;
     virtual void setDefault() OVERRIDE FINAL;
     /// callback which should set evaluate on change
@@ -820,6 +826,9 @@ public:
     virtual void setEvaluateOnChange() OVERRIDE FINAL;
     virtual void setDisplayRange() OVERRIDE FINAL;
     virtual void setRange() OVERRIDE FINAL;
+    /// kOfxParamPropIncrement and kOfxParamPropDigits set on the instance (by the plug-in or the host): to the knob
+    virtual void setIncrement() OVERRIDE FINAL;
+    virtual void setDigits() OVERRIDE FINAL;
 
     virtual void setInViewportSecret() OVERRIDE FINAL;
 

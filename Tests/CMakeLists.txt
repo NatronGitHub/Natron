@@ -192,6 +192,7 @@ set(Tests_SOURCES
     ProjectOcioConfig_Test.cpp
     ProjectPythonRoundTrip_Test.cpp
     PythonExpressionScope_Test.cpp
+    QtLocks_Test.cpp
     ReadNodeDecoderCreation_Test.cpp
     ReadNodeInputs_Test.cpp
     ReadNodeOverlay_Test.cpp
@@ -934,6 +935,21 @@ endforeach()
 set_tests_properties(headless.node_naming headless.layer_passthrough headless.writer_pass_through
     headless.read_special_paths PROPERTIES
     TIMEOUT 300)
+# the UTF-8 mode of Python (see the script's docstring): under the C locale, as in a container or on a render farm
+# without LANG (LC_ALL wins over LANG and LC_CTYPE), then three copies of the script that set PYTHONUTF8 to 1 (the
+# user's locale), 0 and an invalid value (which Natron ignores, so that the mode is on under C).
+set_property(TEST headless.python_utf8_c_locale APPEND PROPERTY ENVIRONMENT "LC_ALL=C")
+foreach(_natron_utf8_case "forced;PYTHONUTF8=1" "off;LC_ALL=C;PYTHONUTF8=0" "invalid;LC_ALL=C;PYTHONUTF8=yes")
+    list(POP_FRONT _natron_utf8_case _natron_utf8_name)
+    add_test(NAME headless.python_utf8_${_natron_utf8_name} COMMAND NatronRenderer --no-settings
+        --cache-dir "${CMAKE_CURRENT_BINARY_DIR}/headless-tests-cache/python_utf8_${_natron_utf8_name}"
+        -t "${CMAKE_CURRENT_SOURCE_DIR}/gui/headless_python_utf8_c_locale.py")
+    set_tests_properties(headless.python_utf8_${_natron_utf8_name} PROPERTIES
+        LABELS headless
+        SKIP_RETURN_CODE 77
+        TIMEOUT 120
+        ENVIRONMENT "${_natron_utf8_case}")
+endforeach()
 # timed (the last quarter of the chain against the first one): run alone, as TestsPerf
 set_tests_properties(headless.node_creation_linear PROPERTIES RUN_SERIAL TRUE LABELS "headless;perf")
 # the PyPlugs of the tests

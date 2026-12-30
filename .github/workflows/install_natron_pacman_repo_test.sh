@@ -213,7 +213,10 @@ for t in "poppler qt5-base|returned 0" \
          "qt5-svg qt5-imageformats|::error::packages that the SDK must not have are installed: mingw-w64-ucrt-x86_64-qt5-svg mingw-w64-ucrt-x86_64-qt5-imageformats" \
          "qt6-base qt6-svg gpgme|::error::packages that the SDK must not have are installed: mingw-w64-ucrt-x86_64-gpgme mingw-w64-ucrt-x86_64-qt6-svg"; do
     i=${t%%|*} want=${t#*|}
-    got=$(INSTALLED=$i no_unwanted | head -n 1)
+    # the whole output first, then its first line: "| head -n 1" could exit before the last echo
+    # of no_unwanted, which would then fail on SIGPIPE (a "Broken pipe" write error) under pipefail
+    got=$(INSTALLED=$i no_unwanted)
+    got=${got%%$'\n'*}
     got=${got%% (pacman*}
     if [ "$got" = "$want" ]; then
         echo "PASS no unwanted SDK packages (installed: $i)"

@@ -187,7 +187,7 @@ PasteUndoCommand::copyFrom(const KnobIPtr& serializedKnob,
         for (int i = 0; fromChoice && i < fromChoice->getDimension(); ++i) {
             fromOptions.push_back( fromChoice->copyKeyframeOptions(i) );
         }
-        internalKnob->beginChanges();
+        KnobChanges_RAII changes( internalKnob->getHolder() );
         for (int i = 0; i < internalKnob->getDimension(); ++i) {
             if ( ( _imp->targetDimension == -1) || ( i == _imp->targetDimension) ) {
                 const int fromDimension = ( ( i == _imp->targetDimension) && ( _imp->fromDimension != -1) ) ? _imp->fromDimension : i;
@@ -201,7 +201,7 @@ PasteUndoCommand::copyFrom(const KnobIPtr& serializedKnob,
                 }
             }
         }
-        internalKnob->endChanges();
+        changes.end();
         break;
     }
     case eKnobClipBoardTypeCopyValue: {
@@ -215,7 +215,7 @@ PasteUndoCommand::copyFrom(const KnobIPtr& serializedKnob,
         KnobDoubleBase* isFromDouble = dynamic_cast<KnobDoubleBase*>( serializedKnob.get() );
         KnobStringBase* isFromString = dynamic_cast<KnobStringBase*>( serializedKnob.get() );
 
-        internalKnob->beginChanges();
+        KnobChanges_RAII changes( internalKnob->getHolder() );
         for (int i = 0; i < internalKnob->getDimension(); ++i) {
             if ( ( _imp->targetDimension == -1) || ( i == _imp->targetDimension) ) {
                 if (isInt && isFromInt) {
@@ -235,13 +235,13 @@ PasteUndoCommand::copyFrom(const KnobIPtr& serializedKnob,
                 }
             }
         }
-        internalKnob->endChanges();
+        changes.end();
         break;
     }
     case eKnobClipBoardTypeCopyLink: {
         //bool useExpression = !KnobI::areTypesCompatibleForSlave(internalKnob.get(), serializedKnob.get());
 
-        internalKnob->beginChanges();
+        KnobChanges_RAII changes( internalKnob->getHolder() );
         for (int i = 0; i < internalKnob->getDimension(); ++i) {
             if ( ( _imp->targetDimension == -1) || ( i == _imp->targetDimension) ) {
                 if (isRedo) {
@@ -257,7 +257,7 @@ PasteUndoCommand::copyFrom(const KnobIPtr& serializedKnob,
                 }
             }
         }
-        internalKnob->endChanges();
+        changes.end();
         break;
     }
     } // switch
@@ -385,10 +385,7 @@ void
 MultipleKnobEditsUndoCommand::undo()
 {
     assert( !knobs.empty() );
-    KnobHolder* holder = knobs.begin()->first.lock()->getKnob()->getHolder();
-    if (holder) {
-        holder->beginChanges();
-    }
+    KnobChanges_RAII changes( knobs.begin()->first.lock()->getKnob()->getHolder() );
 
     for (ParamsMap::iterator it = knobs.begin(); it != knobs.end(); ++it) {
         KnobGuiPtr knobUI = it->first.lock();
@@ -400,7 +397,7 @@ MultipleKnobEditsUndoCommand::undo()
             continue;
         }
         //qDebug() << "Undo" << knob->getName().c_str();
-        knob->beginChanges();
+        const KnobChanges_RAII knobChanges( knob->getHolder() );
         KnobIntBase* isInt = dynamic_cast<KnobIntBase*>( knob.get() );
         KnobBoolBase* isBool = dynamic_cast<KnobBoolBase*>( knob.get() );
         KnobDoubleBase* isDouble = dynamic_cast<KnobDoubleBase*>( knob.get() );
@@ -468,13 +465,10 @@ MultipleKnobEditsUndoCommand::undo()
                 }
             }
         }
-        knob->endChanges();
     }
 
 
-    if (holder) {
-        holder->endChanges();
-    }
+    changes.end();
     // the selected Roto items that kept their own value get it back (#2533)
     _itemStates.restore();
 } // MultipleKnobEditsUndoCommand::undo
@@ -490,10 +484,7 @@ MultipleKnobEditsUndoCommand::redo()
             _itemStates.record( knobUI->getKnob() );
         }
     }
-    KnobHolder* holder = knobs.begin()->first.lock()->getKnob()->getHolder();
-    if (holder) {
-        holder->beginChanges();
-    }
+    KnobChanges_RAII changes( knobs.begin()->first.lock()->getKnob()->getHolder() );
 
     ///this is the first redo command, set values
     for (ParamsMap::iterator it = knobs.begin(); it != knobs.end(); ++it) {
@@ -506,7 +497,7 @@ MultipleKnobEditsUndoCommand::redo()
             continue;
         }
         //qDebug() << "redo: knob" << knob->getName().c_str();
-        knob->beginChanges();
+        const KnobChanges_RAII knobChanges( knob->getHolder() );
         KnobIntBase* isInt = dynamic_cast<KnobIntBase*>( knob.get() );
         KnobBoolBase* isBool = dynamic_cast<KnobBoolBase*>( knob.get() );
         KnobDoubleBase* isDouble = dynamic_cast<KnobDoubleBase*>( knob.get() );
@@ -589,12 +580,9 @@ MultipleKnobEditsUndoCommand::redo()
                 }
             }
         }
-        knob->endChanges();
     }
 
-    if (holder) {
-        holder->endChanges();
-    }
+    changes.end();
 
     firstRedoCalled = true;
     //qDebug() << "redo: firstRedoCalled=true";
@@ -1031,14 +1019,13 @@ UnlinkKnobsCommand::undo()
         return;
     }
     KnobIPtr knob = knobUI->getKnob();
-    knob->beginChanges();
+    const KnobChanges_RAII changes( knob->getHolder() );
     for (std::vector<Link>::const_iterator it = _links.begin(); it != _links.end(); ++it) {
         KnobIPtr master = it->master.lock();
         if (master) {
             knob->slaveTo(it->dimension, master, it->masterDimension); // also tells the GUI (knobSlaved)
         }
     }
-    knob->endChanges();
 }
 
 void
@@ -1056,12 +1043,11 @@ UnlinkKnobsCommand::redo()
         return;
     }
     KnobIPtr knob = knobUI->getKnob();
-    knob->beginChanges();
+    const KnobChanges_RAII changes( knob->getHolder() );
     for (std::vector<Link>::const_iterator it = _links.begin(); it != _links.end(); ++it) {
         knob->onKnobUnSlaved(it->dimension); // keeps the value it had from its master
         knobUI->onKnobSlavedChanged(it->dimension, false);
     }
-    knob->endChanges();
 }
 
 NATRON_NAMESPACE_EXIT

@@ -104,7 +104,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - I14
      - `ofxInteract.h:227-264 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxInteract.h#L227-L264>`__ Draw inArgs: kOfxPropEffectInstance, PixelScale, BackgroundColour, kOfxPropTime, RenderScale
      - MUST
-     - ``Instance::initArgProp`` (ofxhI) sets all of them (+ Nuke view, Natron picker colour, screen ratio, key modifiers, kOfxPropInstanceData).
+     - ``Instance::initArgProp`` (ofxhI) sets all of them (+ Nuke view, Natron picker colour, screen ratio, key modifiers). kOfxPropTime is the viewer's time for an overlay, and the current frame of the timeline for a parameter interact (CustomParamInteract.cpp ``CustomParamInteract::paintGL``) and for the background interact of a parametric parameter (CurveWidget.cpp ``CurveWidget::paintGL``); both are drawn again when the frame changes (the ``CustomParamInteract`` constructor, ``KnobGuiParametric::createWidget``; test Tests/gui/test_parametric_background_time.py). The inArgs of every interact action are read-only for the plug-in (ofxhI ``interactArgsStuffs``; a write succeeds with one warning, Natron's ``ePluginReadOnlyWarn`` policy, core R2).
      - OK
    * - I15
      - `ofxInteract.h:254-257 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxInteract.h#L254-L257>`__ Draw pre: "the openGL context for this interact has been set", "projection matrix will correspond to the interact's canonical view"; `ofxInteracts.rst:92-95 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxInteracts.rst?plain=1#L92-L95>`__ overlay GL_PROJECTION canonical, GL_MODELVIEW identity; `ofxInteracts.rst:134-138 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxInteracts.rst?plain=1#L134-L138>`__ param interact ortho -0.5..w-0.5
@@ -124,7 +124,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - I18
      - `ofxInteract.h:240-242 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxInteract.h#L240-L242>`__, `ofxInteracts.rst:97-100 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxInteracts.rst?plain=1#L97-L100>`__ overlays must not swap buffers; `ofxInteracts.rst:142-144 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxInteracts.rst?plain=1#L142-L144>`__ "A parameter's interact draw function will have full responsibility for ... swapping buffers"
      - MUST (host provides swap for param interacts)
-     - interactSwapBuffers -> ``n_swapBuffers`` -> ``CustomParamInteract::swapOpenGLBuffers``, which does nothing during ``paintGL()`` (the QOpenGLWidget presents its frame buffer when paintGL returns) and calls ``update()`` otherwise, so a param interact that swaps in Draw does not schedule a new paint.
+     - interactSwapBuffers -> ``n_swapBuffers`` -> the ``swapOpenGLBuffers`` of the interact's widget: ``CustomParamInteract`` (a param interact), ``CurveWidget`` (the background interact of a parametric param) or ``ViewerGL`` (an overlay that swaps anyway). Each one does nothing during its ``paintGL()`` (the QOpenGLWidget presents its frame buffer when paintGL returns) and calls ``update()`` otherwise, so an interact that swaps in Draw does not schedule a new paint, which would draw it again, forever; a swap outside a paint still redraws. Test Tests/gui/test_interact_swap_buffers.py.
      - OK
    * - I19
      - `ofxInteract.h:267-302 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxInteract.h#L267-L302>`__ PenMotion: "issued whenever the pen moves an the interact's has focus ... whether the pen is currently up or down"; inArgs incl. PenPosition, PenViewportPosition, PenPressure; pre: GainFocus called
@@ -295,7 +295,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - G9
      - `ofxGPURender.h:308-324 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L308-L324>`__ flushResources: kOfxStatOK "the host has actually released some resources", kOfxStatReplyDefault "nothing the host could do"
      - MUST (return semantics)
-     - ``OfxHost::flushOpenGLResources`` (the only override) releases nothing and returns kOfxStatReplyDefault.
+     - ``OfxHost::flushOpenGLResources`` deletes the idle textures of the plug-in's context, current on its thread (``GPUContextPool::trimTexturePools()``), and returns kOfxStatOK if it deleted some, kOfxStatReplyDefault otherwise; the other contexts delete theirs when they are next current (test ``OpenGLRenderers.TexturePoolSharedByTheContextsAndTrimmed``).
      - OK
    * - G10
      - `ofxGPURender.h:329-360 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L329-L360>`__ ContextAttached: inArgs/outArgs NULL; no second attach without detach; kOfxStatFailed -> "the host should not attempt to run the plug-in in OpenGL render mode"

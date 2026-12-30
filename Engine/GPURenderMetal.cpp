@@ -157,15 +157,6 @@ private:
     std::optional<MTL::RenderSession> _session;
 };
 
-/// the autorelease pool of a thread that renders with Metal: the plug-in's Metal calls autorelease objects on the
-/// calling thread, and Natron's threads have no pool of their own (they would keep them until they end)
-class MetalThreadScope
-    : public GPUThreadScope
-{
-private:
-    MTL::AutoreleasePool _pool;
-};
-
 class MetalBackend
     : public GPUBufferBackend
 {
@@ -276,9 +267,11 @@ public:
         return std::unique_ptr<GPURenderSession>( new MetalSession(effect, lease, mode) );
     }
 
+    /// the autorelease pool of a thread that renders with Metal: the plug-in's Metal calls autorelease objects on the
+    /// calling thread, and Natron's threads have no pool of their own (they would keep them until they end)
     virtual std::unique_ptr<GPUThreadScope> threadScope(const GPUQueueLease& /*queue*/) const OVERRIDE
     {
-        return std::unique_ptr<GPUThreadScope>( new MetalThreadScope() );
+        return std::unique_ptr<GPUThreadScope>( new GPUAutoreleasePool() );
     }
 
 private:
