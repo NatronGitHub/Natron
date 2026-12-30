@@ -5,6 +5,8 @@
 # A draw in a second viewer also left the overlay with that viewer, which got the cursor instead.
 # The neat render waits in net.natron.test.GatedRender, downstream of the RotoPaint node, until a timer of this script,
 # which also redraws both viewers, lets it go on.
+import time
+
 import NatronGuiTest
 from natrontest import *
 
@@ -46,7 +48,11 @@ fired = []
 
 
 def go():
-    """During the wait of the pen-up: draw both viewers (the second one last), then let the neat render go on."""
+    """During the wait of the pen-up, once the neat render is in GatedRender: draw both viewers (the second one last),
+    then let the neat render go on. Polls every 50 ms, for 8 s at most (GatedRender gives up after 10 s)."""
+    if test_plugin_counter("GatedRender.inRender") != 1 and time.monotonic() < deadline:
+        QtCore.QTimer.singleShot(50, go)
+        return
     gl1.repaint()
     gl2.repaint()
     fired.append(test_plugin_counter("GatedRender.inRender"))
@@ -61,7 +67,8 @@ for i in range(1, 11):
 wait_idle()
 set_test_plugin_counter("GatedRender.inRender", 0)
 set_test_plugin_counter("GatedRender.go", 0)
-QtCore.QTimer.singleShot(500, go)
+deadline = time.monotonic() + 8.
+QtCore.QTimer.singleShot(50, go)
 NatronGuiTest.penEvent("Viewer1", "release", cx + 100, cy, "left")
 check(fired == [1], "the timer did not run while the pen-up waited for the neat render in GatedRender: %r" % fired)
 check(not NatronGuiTest.neatRenderPending(paint.getScriptName()), "the pen-up returned before its neat render was done")
