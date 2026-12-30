@@ -8344,6 +8344,10 @@ KnobHolder::appendValueChange(const KnobIPtr& knob,
     }
     {
         QMutexLocker l(&_imp->evaluationBlockedMutex);
+        // On the main thread, knobChanged holds at most this knob's change: endChanges() clears it at every level, and
+        // each change has its own bracket (KnobHelper::reportValueChangeNow()). A bracket on another thread
+        // (endChangesOnAnotherThread()) keeps the changes of all its knobs until it closes, so setting N knobs there
+        // costs N²/2 steps of this pass.
         KnobChange* foundChange = 0;
         for (KnobChanges::iterator it = _imp->knobChanged.begin(); it != _imp->knobChanged.end(); ++it) {
             if (it->knob == knob) {
