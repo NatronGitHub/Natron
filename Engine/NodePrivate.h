@@ -194,6 +194,7 @@ public:
         , pyPlugInfo()
         , computingPreview(false)
         , previewThreadQuit(false)
+        , previewsForbidden(0)
         , computingPreviewMutex()
         , computingPreviewCond()
         , pluginInstanceMemoryUsed(0)
@@ -412,9 +413,11 @@ public:
     PyPlugInfo pyPlugInfo;
     // The preview state, guarded by computingPreviewMutex: computingPreview is true while
     // makePreviewImage() computes a preview, previewThreadQuit is true while no preview may start;
-    // computingPreviewCond is signalled when computingPreview becomes false.
+    // previewsForbidden counts the forbidPreviews_blocking() not yet matched by allowPreviews(), during which no
+    // preview starts either; computingPreviewCond is signalled when computingPreview becomes false.
     bool computingPreview;
     bool previewThreadQuit;
+    int previewsForbidden;
     mutable QMutex computingPreviewMutex;
     QWaitCondition computingPreviewCond;
     size_t pluginInstanceMemoryUsed; //< global count on all EffectInstance's of the memory they use.

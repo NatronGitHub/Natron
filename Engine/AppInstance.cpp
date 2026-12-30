@@ -2127,6 +2127,60 @@ notifyOcioKnobsSetByScript(const NodePtr& ocioNode,
     }
 }
 
+namespace {
+// While a Python project's decoders and encoders read their files and get the values that the script set, none of the
+// project's nodes renders. A node that renders (EffectInstance::canSetValue()) queues the values set in a block of its
+// changes until one of its renders ends, also those set once the render has ended (KnobHolder::isSetValueCurrentlyPossible()
+// answers for the whole block as at its beginChanges()), and outside a block (restoreSavedKnobs()) while it renders.
+// The plug-in then reads the values from before, and the value that a decoder guesses from its file (e.g. its color
+// space) can come after the saved one in the queue and replace it. This waits for the renders of the nodes, which
+// start again only after it:
+// - the previews: forbidden until the end (Node::forbidPreviews_blocking()), which waits for the one being computed;
+// - the renders of the viewers, which also mark the nodes upstream: the newer ones aborted
+//   (abortRenderingNoRestart() keeps the oldest), all waited for. waitForAbortToComplete_enforce_blocking() can return
+//   while a current-frame render that has produced its frame still marks the nodes, for a moment: a render started
+//   before the load, which this doesn't cover.
+// A viewer render that a change asks for is posted to the event loop (RenderEngine::renderCurrentFrame()), which this
+// function doesn't run, unless something in it does (a progress or message dialog of a plug-in, a Python callback
+// that waits): then a viewer render can start in it. Once the project is loaded, Project::loadProject() renders the
+// viewers and the previews (NodeCollection::refreshViewersAndPreviews()).
+// The waits release the Python GIL if this thread holds it (a load from Python, app.loadProject()): a render that
+// evaluates an expression takes it, and would never end.
+class NoRenderOfNodes_RAII
+{
+    NodesList _nodes;
+
+public:
+    explicit NoRenderOfNodes_RAII(const NodesList& nodes)
+        : _nodes(nodes)
+    {
+        PythonGILUnlocker gilUnlocker; // if this thread holds the GIL
+
+        for (const NodePtr& node : _nodes) {
+            node->forbidPreviews_blocking();
+            if ( node->isEffectViewer() ) {
+                const OutputEffectInstancePtr viewer = std::dynamic_pointer_cast<OutputEffectInstance>( node->getEffectInstance() );
+                if (viewer) {
+                    const RenderEnginePtr engine = viewer->getRenderEngine();
+                    engine->abortRenderingNoRestart();
+                    engine->waitForAbortToComplete_enforce_blocking();
+                }
+            }
+        }
+    }
+
+    ~NoRenderOfNodes_RAII()
+    {
+        for (const NodePtr& node : _nodes) {
+            node->allowPreviews();
+        }
+    }
+
+    NoRenderOfNodes_RAII(const NoRenderOfNodes_RAII&) = delete;
+    NoRenderOfNodes_RAII& operator=(const NoRenderOfNodes_RAII&) = delete;
+};
+} // anonymous namespace
+
 bool
 AppInstance::runPythonProjectScript(const QString& filePath,
                                     std::string* error)
@@ -2198,6 +2252,7 @@ AppInstance::runPythonProjectScript(const QString& filePath,
         getProject()->getFrameRange(&savedFirst, &savedLast);
         NodesList nodes;
         getProject()->getNodes_recursive(nodes, true);
+        const NoRenderOfNodes_RAII noRender(nodes);
         // A Read whose script set its file after creating it (app.createNode(), then its filename) still has the
         // placeholder decoder of a Read without a file, since the Read handled no change while the script ran: give
         // it the decoder of its file, as when the user sets the file (ReadNode::knobChanged()), which reads the file as
