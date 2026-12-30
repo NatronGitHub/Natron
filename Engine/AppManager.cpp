@@ -134,6 +134,7 @@
 #include "Engine/AppInstance.h"
 #include "Engine/Backdrop.h"
 #include "Engine/CLArgs.h"
+#include "Engine/CrashReport.h"
 #include "Engine/DebuggerBacktrace.h"
 #include "Engine/DiskCacheNode.h"
 #include "Engine/Dot.h"
@@ -988,6 +989,17 @@ AppManager::loadInternal(const CLArgs& cl)
 
     Log::instance(); //< enable logging
 
+#ifdef __NATRON_WIN32__
+    // A crash of the GUI writes a report and says so (Windows: otherwise it just disappears, #1081). Before the
+    // backtraces' filter, which then runs first.
+    if ( !cl.isBackgroundMode() ) {
+        const QString advice = tr("If this happens each time %1 starts, the graphics driver may be the cause: update it, or "
+                                  "use another graphics card.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) + QLatin1Char(' ') +
+                               AppManagerPrivate::softwareOpenGLAdvice( QDir(_imp->_binaryPath + QLatin1String("/..")).absolutePath() );
+        CrashReport::install(StandardPaths::writableLocation(StandardPaths::eStandardLocationData).toStdString() + "/CrashReports",
+                             advice.toStdString(), !_imp->testMode && !cl.areDialogsDisabled());
+    }
+#endif
     // the tests' NATRON_BACKTRACE_COMMAND: the backtraces of all the threads on an abort
     DebuggerBacktrace::installFromEnvironment();
 
