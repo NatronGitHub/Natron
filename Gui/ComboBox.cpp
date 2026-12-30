@@ -337,12 +337,16 @@ ComboBox::paintEvent(QPaintEvent* /*e*/)
         p.drawPath(path);
     }
     QColor textColor;
-    // a linked parameter can't be edited either: the Unmodified Text colour, readable, and italic
+    // a linked parameter can't be edited either: readable, and italic; the Unmodified Text colour, or black or white
+    // on the interpolated and keyframe colours (a linked parameter shows the animation of its master)
+    const bool onAnimation = ( (_animation == 1) || (_animation == 2) ) && !_clicked && !_dirty;
     const bool linked = _linked && (_readOnly || !_enabled);
-    if (linked) {
+    if ( linked && (_animation == 0) ) {
         double aR, aG, aB;
         appPTR->getCurrentSettings()->getAltTextColor(&aR, &aG, &aB);
         textColor.setRgbF(aR, aG, aB);
+    } else if (linked && onAnimation) {
+        textColor = ThemeColors::blackOrWhiteOn(fillColor);
     } else if (_readOnly) {
         textColor.setRgb(100, 100, 100);
     } else if (_altered) {
@@ -351,7 +355,7 @@ ComboBox::paintEvent(QPaintEvent* /*e*/)
         textColor.setRgbF(aR, aG, aB);
     } else if (!_enabled) {
         textColor = Qt::black;
-    } else if ( ( (_animation == 1) || (_animation == 2) ) && !_clicked && !_dirty ) {
+    } else if (onAnimation) {
         // on the interpolated and keyframe colours, as the fields in the stylesheet (@onInterpolatedText@ and
         // @onKeyframeText@): black or white, whichever reads better on them
         textColor = ThemeColors::blackOrWhiteOn(fillColor);

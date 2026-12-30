@@ -22,11 +22,12 @@ Sample = collections.namedtuple("Sample", "where kind text fg bg ratio required 
 def is_disabled(w):
     """Whether w is a disabled control: disabled for Qt, or a disabled parameter, which Natron draws as a read-only
     widget in the disabled text colour (a read-only widget whose "linked" property is set shows the value of a linked
-    parameter, readable content that is judged). A Natron choice draws itself: "enabledNatron" false."""
+    parameter, readable content that is judged). A Natron choice draws itself: "enabledNatron" false, which a choice
+    with an expression ("animation" 3) also has, as read-only content that is judged."""
     if w.property("linked") is True:
         return False
     if w.property("enabledNatron") is False:
-        return True
+        return w.property("animation") != 3
     for prop in ("readOnly", "readOnlyNatron"):
         if w.property(prop) is True:
             return True

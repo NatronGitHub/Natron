@@ -68,6 +68,7 @@ GCC_DIAG_SUGGEST_OVERRIDE_OFF
 GCC_DIAG_SUGGEST_OVERRIDE_ON
     // properties (read by the GUI tests)
     Q_PROPERTY(bool enabledNatron READ getEnabled_natron)
+    Q_PROPERTY(int animation READ getAnimation)
     Q_PROPERTY(bool linked READ getLinked WRITE setLinked)
 
 private:

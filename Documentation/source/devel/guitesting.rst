@@ -367,8 +367,8 @@ its label and small glyphs never reach their full colour), and ``failures()`` ke
 that WCAG asks for (4.5:1 for text, 3:1 for large text), leaving out texts shorter than three characters and the
 disabled controls, which WCAG 2.x exempts (an inactive part of the interface). Natron draws a disabled parameter
 as a read-only widget in the colour of disabled text; ``is_disabled()`` tells it from a linked parameter, also
-read-only, whose widgets have the ``linked`` property: its values are read-only content that WCAG doesn't exempt,
-and they are judged.
+read-only, whose widgets have the ``linked`` property, and a choice from one with an expression (its ``animation``
+property is 3): their values are read-only content that WCAG doesn't exempt, and they are judged.
 
 The NatronGuiTest module
 ~~~~~~~~~~~~~~~~~~~~~~~~
