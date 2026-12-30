@@ -97,7 +97,10 @@ GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_ON
 // - the axis that each dimension of a Double user knob is normalised against ("ValueIsNormalized", after its display
 //   range: a copy of a param of a deprecated OpenFX Normalised type, KnobDouble::getValueIsNormalized()), and the axis
 //   that its default value is normalised against ("DefaultValueIsNormalized",
-//   KnobDouble::getDefaultValueIsNormalized()).
+//   KnobDouble::getDefaultValueIsNormalized());
+// - the interpolation of the new keyframes of an Int, Double or Color user knob ("KeyFrameInterpolation", after its
+//   display range and the normalised axes: a copy of a param whose plug-in set kOfxParamInterpType,
+//   KnobI::getDefaultKeyFrameInterpolation(); -1 when it has none).
 #define KNOB_SERIALIZATION_NATRON26 15
 #define KNOB_SERIALIZATION_VERSION KNOB_SERIALIZATION_NATRON26
 
@@ -300,6 +303,9 @@ public:
         , max(0.)
         , dmin(0.)
         , dmax(0.)
+        , valueIsNormalized()
+        , defaultValueIsNormalized()
+        , keyFrameInterpolation(-1)
     {
     }
 
@@ -311,6 +317,8 @@ public:
     std::vector<int> valueIsNormalized;
     // the same for the default values (KnobDouble::getDefaultValueIsNormalized())
     std::vector<int> defaultValueIsNormalized;
+    // the KeyframeTypeEnum of the new keyframes (KnobI::getDefaultKeyFrameInterpolation()), or -1 for Natron's default
+    int keyFrameInterpolation;
 };
 
 /*
@@ -794,6 +802,7 @@ private:
                         ar & ::boost::serialization::make_nvp("ValueIsNormalized", vdata->valueIsNormalized);
                         ar & ::boost::serialization::make_nvp("DefaultValueIsNormalized", vdata->defaultValueIsNormalized);
                     }
+                    ar & ::boost::serialization::make_nvp("KeyFrameInterpolation", vdata->keyFrameInterpolation);
                 } else if (fdata) {
                     ar & ::boost::serialization::make_nvp("Sequences", fdata->useSequences);
                 } else if (pdata) {
@@ -1008,6 +1017,9 @@ private:
                         ar & ::boost::serialization::make_nvp("ValueIsNormalized", extraData->valueIsNormalized);
                         ar & ::boost::serialization::make_nvp("DefaultValueIsNormalized", extraData->defaultValueIsNormalized);
                     }
+                    if (version >= KNOB_SERIALIZATION_NATRON26) {
+                        ar & ::boost::serialization::make_nvp("KeyFrameInterpolation", extraData->keyFrameInterpolation);
+                    }
                     _extraData = extraData;
                 }
 
@@ -1189,6 +1201,10 @@ public:
                     extraData->max = isColor->getMaximum();
                     extraData->dmin = isColor->getDisplayMinimum();
                     extraData->dmax = isColor->getDisplayMaximum();
+                }
+                KeyframeTypeEnum interp = eKeyframeTypeNone;
+                if ( _knob->getDefaultKeyFrameInterpolation(&interp) ) {
+                    extraData->keyFrameInterpolation = static_cast<int>(interp);
                 }
                 _extraData = extraData;
             }

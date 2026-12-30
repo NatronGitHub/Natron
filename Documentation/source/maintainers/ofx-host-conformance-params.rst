@@ -393,10 +393,10 @@ Table 3: ofxParam.h, parameter properties
      - The instance copies of these properties (and kOfxParamInterpType) are plug-in read-only (``gInstanceReadOnlyProps`` in hP.cpp); kOfxParamPropGroupOpen stays writable (a Natron extension, ofxNatron.h). With Natron's ``ePluginReadOnlyWarn`` policy (Engine/OfxHost.cpp, core R2, deliberate), a write succeeds, with one warning per property name
      - OK (warns, deliberate: core R2)
    * - P34
-     - kOfxParamInterpType (HostSupport hP.cpp ``Descriptor::addNumericParamProps``)
-     -
-     - NEXT, out of scope
-     - NEXT
+     - `kOfxParamInterpType <https://github.com/AcademySoftwareFoundation/openfx/blob/main/include/ofxParam.h>`__ (upstream ``main``, not in OFX 1.5.1): "Sets the default interpolation type of a Integer or Double parameter", 1D, descriptor read/write, instance read only; values ConstantStep, Linear and Smooth
+     - DEFAULT (Linear)
+     - The descriptors of the integer and double params of every dimension have it, and those of the RGB and RGBA params (HostSupport hP.cpp ``Descriptor::addNumericParamProps``; the dimensions and the colour params are an extension of the fork's ofxParam.h). The knob takes it at creation (``setKnobDefaultKeyFrameInterpolation`` in OPI.cpp, ``KnobI::setDefaultKeyFrameInterpolation``), and the keyframes added later by the plug-in, the user (value at a time, Set Key, the Curve Editor) or Python get it in every dimension (``Knob<T>::makeKeyFrame``, ``CurveWidget::addKey``). A copy of the param on another node (``createDuplicateOnHolder``) takes it, and its user-knob serialization saves it. Each keyframe keeps its own interpolation, which the Curve Editor and the Dope Sheet still change, and a new value at its time keeps it; projects save it with the keyframe, so a loaded project's keyframes keep the interpolation they were saved with. Only a value that the plug-in set counts (``Property::isSetByPlugin``): unset, or set to a value that isn't one of the three, the keyframes keep Natron's default, Smooth (Constant on integer params), with no warning, rather than the documented default, Linear, on purpose: the plug-ins that don't set it keep the keyframes they had. The instance's property then says what Natron does (Smooth or ConstantStep), so a plug-in that reads it isn't told Linear. Natron has no host property for it: a plug-in tells whether a host knows it by the status of its write (``kOfxStatErrUnknown`` on a host that doesn't)
+     - OK (unset: Natron's default, deliberate)
 
 Table 4: OfxParameterSuiteV1 (`ofxParam.h:905-1278 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L905-L1278>`__)
 -----------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -665,11 +665,9 @@ Spec-only / UI / return codes
 
 **Problem 7. Small ones (PARTIAL, low):** ShowTimeMarker is ignored (P17).
 
-NEXT items seen (out of scope): kOfxParamInterpType (HostSupport hP.cpp ``Descriptor::addNumericParamProps``).
-
 Counts
 ------
 
-Table rows (105): OK 98, PARTIAL 6, NEXT 1. Some topics appear in more than one row: paramCopy in S15 and R13, custom interpolation in H1, T15 and P32, ChoiceOrder in T9 and P25, the project defaults (problem 6) in P13 and L5.
+Table rows (105): OK 99, PARTIAL 6. Some topics appear in more than one row: paramCopy in S15 and R13, custom interpolation in H1, T15 and P32, ChoiceOrder in T9 and P25, the project defaults (problem 6) in P13 and L5.
 
 Distinct problems (1, 2, 4, 6 and 7): 5 PARTIAL (1; 2, 4 and 6 deliberate; 7).

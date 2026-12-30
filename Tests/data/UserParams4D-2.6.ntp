@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
 <!DOCTYPE boost_serialization>
-<boost_serialization signature="serialization::archive" version="20">
+<boost_serialization signature="serialization::archive" version="19">
 <Background_project>1</Background_project>
-<Project class_id="0" tracking_level="0" version="6">
+<Project class_id="0" tracking_level="0" version="7">
 	<VersionMajor>2</VersionMajor>
 	<VersionMinor>6</VersionMinor>
 	<VersionRev>0</VersionRev>
-	<GitBranch>master</GitBranch>
-	<GitCommit>d9dcaf1cf836b8f4cd15b2ed13e01b82c834dbe2</GitCommit>
-	<OS>Linux</OS>
+	<GitBranch>ofx-param-interp-type</GitBranch>
+	<GitCommit>3843b6e28e96e2a65368777811a22f3c75bd7608</GitCommit>
+	<OS>MacOSX</OS>
 	<Bits>64</Bits>
 	<NodesCollection class_id="1" tracking_level="0" version="1">
 		<NodesCount>1</NodesCount>
@@ -40,7 +40,7 @@
 				<count>0</count>
 				<item_version>0</item_version>
 			</Inputs_map>
-			<KnobsAge>2528263890670421007</KnobsAge>
+			<KnobsAge>8845925584377393623</KnobsAge>
 			<MasterNode></MasterNode>
 			<HasRotoContext>0</HasRotoContext>
 			<HasTrackerContext>0</HasTrackerContext>
@@ -203,6 +203,7 @@
 						<item>0</item>
 						<item>0</item>
 					</DefaultValueIsNormalized>
+					<KeyFrameInterpolation>-1</KeyFrameInterpolation>
 				</item>
 				<Type>Regular</Type>
 				<item>
@@ -258,6 +259,7 @@
 					<Max>2.14748364700000000e+09</Max>
 					<DMin>-2.14748364800000000e+09</DMin>
 					<DMax>2.14748364700000000e+09</DMax>
+					<KeyFrameInterpolation>-1</KeyFrameInterpolation>
 				</item>
 			</item>
 			<PagesCount>3</PagesCount>
@@ -282,7 +284,7 @@
 						<second>Input1</second>
 					</item>
 				</Inputs_map>
-				<KnobsAge>11122637618187292378</KnobsAge>
+				<KnobsAge>15543292673872628796</KnobsAge>
 				<MasterNode></MasterNode>
 				<HasRotoContext>0</HasRotoContext>
 				<HasTrackerContext>0</HasTrackerContext>
@@ -297,7 +299,7 @@
 					<count>0</count>
 					<item_version>2</item_version>
 				</UserComponents>
-				<CacheID>Group1.Output1</CacheID>
+				<CacheID>1a2c40371a7-61346de6/Group1.Output1</CacheID>
 				<ConvertedPyPlugID></ConvertedPyPlugID>
 				<ConvertedPyPlugVersion>0</ConvertedPyPlugVersion>
 				<ConvertedPyPlugLabel></ConvertedPyPlugLabel>
@@ -318,7 +320,7 @@
 					<count>0</count>
 					<item_version>0</item_version>
 				</Inputs_map>
-				<KnobsAge>12236287659843776118</KnobsAge>
+				<KnobsAge>12325173104630491516</KnobsAge>
 				<MasterNode></MasterNode>
 				<HasRotoContext>0</HasRotoContext>
 				<HasTrackerContext>0</HasTrackerContext>
@@ -333,7 +335,7 @@
 					<count>0</count>
 					<item_version>2</item_version>
 				</UserComponents>
-				<CacheID>Group1.Input1</CacheID>
+				<CacheID>1a2c40371a7-61346de6/Group1.Input1</CacheID>
 				<ConvertedPyPlugID></ConvertedPyPlugID>
 				<ConvertedPyPlugVersion>0</ConvertedPyPlugVersion>
 				<ConvertedPyPlugLabel></ConvertedPyPlugLabel>
@@ -345,7 +347,7 @@
 				<count>0</count>
 				<item_version>2</item_version>
 			</UserComponents>
-			<CacheID>Group1</CacheID>
+			<CacheID>1a2c40371a7-61346de6/Group1</CacheID>
 			<ConvertedPyPlugID></ConvertedPyPlugID>
 			<ConvertedPyPlugVersion>0</ConvertedPyPlugVersion>
 			<ConvertedPyPlugLabel></ConvertedPyPlugLabel>
@@ -354,24 +356,7 @@
 			<ConvertedPyPlugIconFilePath></ConvertedPyPlugIconFilePath>
 		</item>
 	</NodesCollection>
-	<ProjectKnobsCount>2</ProjectKnobsCount>
-	<item>
-		<Name>projectPaths</Name>
-		<Type>Path</Type>
-		<Dimension>1</Dimension>
-		<Secret>0</Secret>
-		<MasterIsAlias>0</MasterIsAlias>
-		<item>
-			<Enabled>1</Enabled>
-			<HasAnimation>0</HasAnimation>
-			<Value>&lt;Name&gt;OCIO&lt;/Name&gt;&lt;Value&gt;/work/OpenColorIO-Configs/blender&lt;/Value&gt;&lt;Name&gt;Project&lt;/Name&gt;&lt;Value&gt;/work/src/Tests/data&lt;/Value&gt;</Value>
-			<Default></Default>
-			<HasMaster>0</HasMaster>
-			<Expression></Expression>
-			<ExprHasRet>0</ExprHasRet>
-		</item>
-		<UserKnob>0</UserKnob>
-	</item>
+	<ProjectKnobsCount>1</ProjectKnobsCount>
 	<item>
 		<Name>lastSaveDate</Name>
 		<Type>String</Type>
@@ -381,7 +366,7 @@
 		<item>
 			<Enabled>0</Enabled>
 			<HasAnimation>0</HasAnimation>
-			<Value>Fri Dec 18 22:57:25 2026</Value>
+			<Value>Tue Dec 29 23:54:49 2026</Value>
 			<Default></Default>
 			<HasMaster>0</HasMaster>
 			<Expression></Expression>
@@ -398,7 +383,8 @@
 		<item_version>3</item_version>
 	</AdditionalFormats>
 	<Timeline_current_time>1</Timeline_current_time>
-	<CreationDate>1797634645505</CreationDate>
+	<CreationDate>1798584889767</CreationDate>
+	<CacheIDTag>1630825958</CacheIDTag>
 </Project>
 </boost_serialization>
 

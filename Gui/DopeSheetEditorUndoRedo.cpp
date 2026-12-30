@@ -1320,12 +1320,92 @@ void
 DSPasteKeysCommand::undo()
 {
     addOrRemoveKeyframe(false);
+    // the keyframes that were at the times of the pasted ones come back, with their values and interpolations
+    restoreReplacedKeys();
 }
 
 void
 DSPasteKeysCommand::redo()
 {
+    recordReplacedKeys();
     addOrRemoveKeyframe(true);
+}
+
+bool
+DSPasteKeysCommand::pastesTo(const KnobIPtr& knob,
+                             std::size_t i) const
+{
+    // The value of a string keyframe references a string (see StringAnimationManager): string keyframes
+    // can only be pasted to string parameters, and other keyframes cannot be pasted to string parameters.
+    // (DopeSheet::pasteKeys() warns about them)
+    return _setValuesFromDestination ||
+           ( _keys[i].isString == ( dynamic_cast<AnimatingKnobStringHelper*>( knob.get() ) != NULL ) );
+}
+
+double
+DSPasteKeysCommand::pasteTime(std::size_t i) const
+{
+    const double keyTime = _keys[i].key.getTime();
+
+    return _pasteRelativeToRefTime ? keyTime - _keys[_refKeyindex].key.getTime() + _refTime : keyTime;
+}
+
+void
+DSPasteKeysCommand::recordReplacedKeys()
+{
+    _replaced.clear();
+    _replacedOptions = ChoiceKeyframeOptionStates();
+    for (std::list<DSKnobWPtr>::const_iterator it = _dstKnobs.begin(); it != _dstKnobs.end(); ++it) {
+        const DSKnobPtr knobContext = it->lock();
+        if (!knobContext) {
+            continue;
+        }
+        const int dim = knobContext->getDimension();
+        const KnobIPtr knob = knobContext->getInternalKnob();
+        _replacedOptions.record(knob);
+        for (std::size_t i = 0; i < _keys.size(); ++i) {
+            if ( !pastesTo(knob, i) ) {
+                continue;
+            }
+            const double setTime = pasteTime(i);
+            for (int j = 0; j < knob->getDimension(); ++j) {
+                if ( (dim != -1) && (j != dim) ) {
+                    continue;
+                }
+                // the curve that the keyframes are set on: during a render, the GUI curve, which has the edits made
+                // during it
+                const CurvePtr curve = knob->getCurveForKeyFrameSet(ViewIdx(0), j);
+                ReplacedKey r;
+                if ( !curve || !curve->getKeyFrameWithTime(setTime, &r.key) ) {
+                    continue;
+                }
+                bool recorded = false; // two pasted keyframes at the same time replace one keyframe
+                for (std::size_t k = 0; k < _replaced.size() && !recorded; ++k) {
+                    recorded = (_replaced[k].knob.lock() == knob) && (_replaced[k].dimension == j) &&
+                               (_replaced[k].key.getTime() == setTime);
+                }
+                if (!recorded) {
+                    r.knob = knob;
+                    r.dimension = j;
+                    _replaced.push_back(r);
+                }
+            }
+        }
+    }
+}
+
+void
+DSPasteKeysCommand::restoreReplacedKeys()
+{
+    for (std::size_t i = 0; i < _replaced.size(); ++i) {
+        const KnobIPtr knob = _replaced[i].knob.lock();
+        if (knob) {
+            const KnobChanges_RAII changes( knob->getHolder() );
+            knob->setKeyFrame(_replaced[i].key, ViewSpec::all(), _replaced[i].dimension, eValueChangedReasonNatronGuiEdited);
+        }
+    }
+    _replacedOptions.restore();
+    _model->refreshSelectionBboxAndRedrawView();
 }
 
 void
@@ -1344,16 +1424,10 @@ DSPasteKeysCommand::addOrRemoveKeyframe(bool add)
             KnobIPtr knob = knobContext->getInternalKnob();
             const KnobChanges_RAII changes( knob->getHolder() );
 
-            // The value of a string keyframe references a string (see StringAnimationManager): string keyframes
-            // can only be pasted to string parameters, and other keyframes cannot be pasted to string parameters.
-            // (DopeSheet::pasteKeys() warns about them)
-            if ( !_setValuesFromDestination &&
-                 ( _keys[i].isString != ( dynamic_cast<AnimatingKnobStringHelper*>( knob.get() ) != NULL ) ) ) {
+            if ( !pastesTo(knob, i) ) {
                 continue;
             }
-
-            double keyTime = _keys[i].key.getTime();
-            double setTime = _pasteRelativeToRefTime ? keyTime - _keys[_refKeyindex].key.getTime() + _refTime : keyTime;
+            const double setTime = pasteTime(i);
 
             if (add) {
 

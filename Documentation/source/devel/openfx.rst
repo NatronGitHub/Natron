@@ -71,6 +71,25 @@ Detecting Natron
     Natron reports another host's name to some plug-ins known to accept only
     that host.
 
+Default interpolation of keyframes
+    A plug-in may set ``kOfxParamInterpType`` (``ConstantStep``, ``Linear``
+    or ``Smooth``) on an integer or double parameter descriptor, of any
+    dimension, or on a colour parameter descriptor (an extension of the
+    ``NatronGitHub/openfx`` headers: OpenFX describes the property for 1D
+    integer and double parameters). The keyframes that the plug-in, the user
+    or Python add to that parameter then get this interpolation, in every
+    dimension. Each keyframe keeps its own interpolation, which the user can
+    still change in the Curve Editor and the Dope Sheet, and a new value at
+    the time of a keyframe keeps it. Without the property, or with another
+    value, the keyframes get Natron's default: Smooth, and Constant on an
+    integer parameter; the parameter instance's ``kOfxParamInterpType`` then
+    says which (``Smooth`` or ``ConstantStep``). The property is newer than
+    OpenFX 1.5.1, so a host may not know it: set it with ``propSetString``
+    and ignore a ``kOfxStatErrUnknown`` status (the Support library's
+    ``setInterpType()`` returns false then). Python scripts read and change
+    it with ``getDefaultInterpolation()`` and ``setDefaultInterpolation()``
+    (``IntParam``, ``DoubleParam``, ``ColorParam``).
+
 Change reasons
     Natron reports every change that the plug-in doesn't make itself with
     ``kOfxChangeUserEdited`` in ``kOfxActionInstanceChanged``: edits in the

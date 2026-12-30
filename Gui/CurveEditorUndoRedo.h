@@ -162,7 +162,13 @@ protected:
     BezierShapeStates _shapes; // the shapes of the keys, with their keyframes and points before the keys
 
 private:
+    // the keyframes of the params that the keys replaced, which the undo brings back: one list per item of _keys
+    void recordReplacedKeys();
+    void restoreReplacedKeys();
+
     KeysToAddList _keys;
+    std::vector<std::vector<KeyFrame> > _replaced;
+    ChoiceKeyframeOptionStates _replacedOptions; // the missing options that the keyframes of the params kept
     CurveWidget *_curveWidget;
 };
 

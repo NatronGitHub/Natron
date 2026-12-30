@@ -1616,10 +1616,10 @@ Knob<T>::makeKeyFrame(Curve* curve,
         keyFrameValue = (double)v;
     }
     if ( !MathUtils::isFinite(keyFrameValue) ) { // reject NaN and infinity (works with -ffast-math)
-        *key = KeyFrame( (double)time, getMaximum(0) );
-    } else {
-        *key = KeyFrame( (double)time, keyFrameValue );
+        keyFrameValue = getMaximum(0);
     }
+    // the interpolation and tangents of the keyframe at that time, else those of a new keyframe of the param
+    *key = keyFrameForValue(*curve, time, keyFrameValue);
 }
 
 template <>
@@ -1745,11 +1745,15 @@ Knob<T>::setValueAtTime(double time,
 
     CurvePtr curve = getCurve(view, dimension, true);
     assert(curve);
-    makeKeyFrame(curve.get(), time, view, v, newKey);
+    const bool queued = holder && ( !holder->isSetValueCurrentlyPossible() || holdForDiskRender() );
+    // during a render, the key from the curve that the main thread shows and edits (as setValue()): a keyframe at that
+    // time keeps the interpolation that the Curve Editor gave it there
+    CurvePtr keyCurve = queued ? guiCurveForQueuedKeys(view, dimension) : CurvePtr();
+    makeKeyFrame(keyCurve ? keyCurve.get() : curve.get(), time, view, v, newKey);
     keyframeSet_virtual(dimension, time);
 
 
-    if ( holder && ( !holder->isSetValueCurrentlyPossible() || holdForDiskRender() ) ) {
+    if (queued) {
         ///If we cannot set value, queue it
         if ( holder && getEvaluateOnChange() ) {
             //We explicitly abort rendering now and do not wait for it to be done in EffectInstance::evaluate()
@@ -2449,22 +2453,22 @@ Knob<T>::onKeyFrameSet(double time,
                        ViewSpec view,
                        int dimension)
 {
-    KeyFrame key;
-    CurvePtr curve;
+    return setKeyFrame(keyFrameForSetKey(time, view, dimension), view, dimension, eValueChangedReasonUserEdited);
+}
+
+template<typename T>
+KeyFrame
+Knob<T>::keyFrameForSetKey(double time,
+                           ViewSpec view,
+                           int dimension)
+{
     // the values queued during the last render first, or the GUI curve during a render (as other keyframe edits)
-    const bool useGuiCurve = useGuiCurveForKeyFrameSet();
-
-    if (!useGuiCurve) {
-        assert( getHolder() );
-        curve = getCurve(view, dimension);
-    } else {
-        curve = getGuiCurve(view, dimension);
-        setGuiCurveHasChanged(view, dimension, true);
-    }
-
+    const CurvePtr curve = getCurveForKeyFrameSet(view, dimension);
+    assert(curve);
+    KeyFrame key;
     makeKeyFrame(curve.get(), time, view, getValueAtTime(time, dimension, view), &key);
 
-    return setKeyFrame(key, view, dimension, eValueChangedReasonUserEdited);
+    return key;
 }
 
 template<typename T>

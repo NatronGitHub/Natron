@@ -19,6 +19,7 @@ Functions
 
 - def :meth:`get<NatronEngine.IntParam.get>` ()
 - def :meth:`get<NatronEngine.IntParam.get>` (frame)
+- def :meth:`getDefaultInterpolation<NatronEngine.IntParam.getDefaultInterpolation>` ()
 - def :meth:`getDefaultValue<NatronEngine.IntParam.getDefaultValue>` ([dimension=0])
 - def :meth:`getDisplayMaximum<NatronEngine.IntParam.getDisplayMaximum>` (dimension)
 - def :meth:`getDisplayMinimum<NatronEngine.IntParam.getDisplayMinimum>` (dimension)
@@ -29,6 +30,7 @@ Functions
 - def :meth:`restoreDefaultValue<NatronEngine.IntParam.restoreDefaultValue>` ([dimension=0])
 - def :meth:`set<NatronEngine.IntParam.set>` (x)
 - def :meth:`set<NatronEngine.IntParam.set>` (x, frame)
+- def :meth:`setDefaultInterpolation<NatronEngine.IntParam.setDefaultInterpolation>` (interpolation)
 - def :meth:`setDefaultValue<NatronEngine.IntParam.setDefaultValue>` (value[, dimension=0])
 - def :meth:`setDisplayMaximum<NatronEngine.IntParam.setDisplayMaximum>` (maximum[, dimension=0])
 - def :meth:`setDisplayMinimum<NatronEngine.IntParam.setDisplayMinimum>` (minimum[, dimension=0])
@@ -91,6 +93,20 @@ value will be interpolated using the *interpolation* chosen by the user for the 
 
 Returns the value of this parameter at the given current timeline's time.
 
+
+
+
+.. method:: IntParam.getDefaultInterpolation()
+
+
+    :rtype: :class:`KeyframeTypeEnum<NatronEngine.Natron.KeyframeTypeEnum>`
+
+
+Returns the interpolation of the keyframes added to this parameter from now on: the one that
+:func:`setDefaultInterpolation()<NatronEngine.IntParam.setDefaultInterpolation>` set, or that the
+OpenFX plug-in of the parameter chose (``kOfxParamInterpType``), else Natron's default, ``eKeyframeTypeConstant``.
+
+.. versionadded:: 2.6
 
 
 
@@ -229,6 +245,29 @@ Set the value of this parameter to be *x*.
 If this parameter is animated (see :func:`getIsAnimated(dimension)<NatronEngine.AnimatedParam.getIsAnimated>`
 then this function will automatically add a keyframe at the timeline's current time.
 
+
+
+
+.. method:: IntParam.setDefaultInterpolation(interpolation)
+
+
+    :param interpolation: :class:`KeyframeTypeEnum<NatronEngine.Natron.KeyframeTypeEnum>`
+
+
+Sets the interpolation of the keyframes added to this parameter from now on, in every dimension,
+whoever adds them: :func:`setValueAtTime()<NatronEngine.IntParam.setValueAtTime>`, the user, or
+the plug-in. It is one of ``eKeyframeTypeConstant``, ``eKeyframeTypeLinear``,
+``eKeyframeTypeSmooth``, ``eKeyframeTypeCatmullRom``, ``eKeyframeTypeCubic`` and
+``eKeyframeTypeHorizontal``; another value raises :class:`ValueError`. The existing keyframes keep
+their interpolation (see
+:func:`setInterpolationAtTime()<NatronEngine.AnimatedParam.setInterpolationAtTime>`).
+
+A user parameter saves it with the project. A project doesn't save it on a parameter of a plug-in:
+there, it lasts until the node is created again, and the plug-in then sets its own. A Group
+exported as a PyPlug sets it again on its parameters and on those of its nodes (see
+:ref:`pyplugWriting-ext`).
+
+.. versionadded:: 2.6
 
 
 

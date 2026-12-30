@@ -568,6 +568,9 @@ struct KnobHelperPrivate
     std::string tooltipHint;
     bool hintIsMarkdown;
     bool isAnimationEnabled;
+    // see setDefaultKeyFrameInterpolation(): a KeyframeTypeEnum, or -1 if it was never called (read by any thread
+    // that sets a value)
+    std::atomic<int> defaultKeyFrameInterpolation;
     int dimension;
     /* the keys for a specific dimension*/
     CurvesMap curves;
@@ -695,6 +698,7 @@ struct KnobHelperPrivate
         , tooltipHint()
         , hintIsMarkdown(false)
         , isAnimationEnabled(true)
+        , defaultKeyFrameInterpolation(-1)
         , dimension(dimension_)
         , curves(dimension_)
         , mastersMutex()
@@ -2083,6 +2087,13 @@ KnobHelper::useGuiCurveForKeyFrameSet()
     }
 
     return useGuiCurve;
+}
+
+CurvePtr
+KnobHelper::getCurveForKeyFrameSet(ViewSpec view,
+                                   int dimension)
+{
+    return useGuiCurveForKeyFrameSet() ? getGuiCurve(view, dimension) : getCurve(view, dimension);
 }
 
 // Only when a set would set them (Knob<T>::setValue()): not during a render, which edits the internal curve of a
@@ -4801,6 +4812,79 @@ KnobHelper::isAnimationEnabled() const
 }
 
 void
+KnobHelper::setDefaultKeyFrameInterpolation(KeyframeTypeEnum interp)
+{
+    _imp->defaultKeyFrameInterpolation = static_cast<int>(interp);
+}
+
+bool
+KnobHelper::getDefaultKeyFrameInterpolation(KeyframeTypeEnum* interp) const
+{
+    const int value = _imp->defaultKeyFrameInterpolation;
+    if (value < 0) {
+        return false;
+    }
+    *interp = static_cast<KeyframeTypeEnum>(value);
+
+    return true;
+}
+
+bool
+KnobI::isDefaultKeyFrameInterpolation(KeyframeTypeEnum interp)
+{
+    switch (interp) {
+    case eKeyframeTypeConstant:
+    case eKeyframeTypeLinear:
+    case eKeyframeTypeSmooth:
+    case eKeyframeTypeCatmullRom:
+    case eKeyframeTypeCubic:
+    case eKeyframeTypeHorizontal:
+
+        return true;
+    case eKeyframeTypeFree:
+    case eKeyframeTypeBroken:
+    case eKeyframeTypeNone:
+        break;
+    }
+
+    return false;
+}
+
+KeyframeTypeEnum
+KnobI::getBaseKeyFrameInterpolation() const
+{
+    return dynamic_cast<const KnobInt*>(this) ? eKeyframeTypeConstant : eKeyframeTypeSmooth;
+}
+
+KeyframeTypeEnum
+KnobI::getKeyFrameInterpolationForNewKey() const
+{
+    // the keyframes that the script of a PyPlug of Natron 2.5 sets get the interpolation of Natron 2.5, whatever the
+    // plug-in chose since (kOfxParamInterpType)
+    const KnobHolder* holder = getHolder();
+    const AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
+    KeyframeTypeEnum interp = eKeyframeTypeNone;
+    if ( ( app && app->isCreatingPyPlugExportedBefore26() ) || !getDefaultKeyFrameInterpolation(&interp) ) {
+        return getBaseKeyFrameInterpolation();
+    }
+
+    return interp;
+}
+
+KeyFrame
+KnobI::keyFrameForValue(const Curve& curve,
+                        double time,
+                        double value) const
+{
+    KeyFrame existing;
+    if ( curve.getKeyFrameWithTime(time, &existing) ) {
+        return KeyFrame( time, value, existing.getLeftDerivative(), existing.getRightDerivative(), existing.getInterpolation() );
+    }
+
+    return KeyFrame( time, value, 0., 0., getKeyFrameInterpolationForNewKey() );
+}
+
+void
 KnobHelper::setName(const std::string & name,
                     bool throwExceptions)
 {
@@ -6841,6 +6925,10 @@ KnobHelper::createDuplicateOnHolder(KnobHolder* otherHolder,
     output->clone(this);
     if ( canAnimate() ) {
         output->setAnimationEnabled( isAnimationEnabled() );
+    }
+    KeyframeTypeEnum interp;
+    if ( getDefaultKeyFrameInterpolation(&interp) ) {
+        output->setDefaultKeyFrameInterpolation(interp);
     }
     output->setEvaluateOnChange( getEvaluateOnChange() );
     output->setHintToolTip(newToolTip);
