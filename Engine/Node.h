@@ -1270,6 +1270,14 @@ public:
      **/
     void setCacheKeys(const std::string& cacheID, U64 knobsAge, U64 valuesDigest);
 
+private:
+
+    // Gives this node the cache ID that a project saved, unless another node has it or another project gave it (see
+    // setCacheKeys()); the images cached under its current ID are removed. Main thread only.
+    void adoptSavedCacheID(const std::string& cacheID);
+
+public:
+
     /**
      * @brief A digest of the values of the node, as a Python project writes them (exportAllNodeKnobs()), without the
      * state of its parameters (visible, enabled), which it saves with the knobs age of the node (see setCacheKeys()).

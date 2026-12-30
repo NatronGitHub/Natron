@@ -1377,6 +1377,10 @@ Node::loadSavedValuesOverScript(const NodeSerialization & serialization)
         const BlockedPluginMenuChanges_RAII blocked( states.empty() ? KnobsVec() : getKnobs() );
         loadKnobs( serialization, false, NodePtr(), serialization.isSavedByNatron26OrLater() );
     }
+    // the cache ID that the project saved, as for the nodes that a load creates (initNodeScriptName()): the script
+    // gave this node one from the names it had while it ran, which the PyPlug node had at its creation, not since
+    // a rename (the images cached before the save are reused, and a load saved again gives the same file, #3111)
+    adoptSavedCacheID( serialization.getCacheID() );
     notifyKnobChangesSince(states, &serialization, true);
     // in a project load or the creation of a node tree, the end of the load does it, once the inputs are connected
     // (forgetSavedChoiceOptions())
@@ -2604,6 +2608,17 @@ Node::setCacheKeys(const std::string& cacheID,
 
         return;
     }
+    adoptSavedCacheID(cacheID);
+    if ( valuesDigest == getCacheKeysValuesDigest() ) {
+        setKnobsAge(knobsAge);
+    }
+}
+
+void
+Node::adoptSavedCacheID(const std::string& cacheID)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    const AppInstancePtr app = getApp();
     // not the ID of another project (Project::getCacheIDPrefix()), as a .ntp load (initNodeScriptName())
     if ( !cacheID.empty() && ( cacheID != getCacheID() ) && ( !app || app->getProject()->isCacheIDOfProject(cacheID) ) &&
          appPTR->reserveCacheID(cacheID) ) {
@@ -2622,9 +2637,6 @@ Node::setCacheKeys(const std::string& cacheID,
         if (oldReserved) {
             appPTR->releaseCacheID(oldCacheID, cacheEntriesRemoved);
         }
-    }
-    if ( valuesDigest == getCacheKeysValuesDigest() ) {
-        setKnobsAge(knobsAge);
     }
 }
 
