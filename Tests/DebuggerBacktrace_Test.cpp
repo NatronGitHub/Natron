@@ -70,7 +70,8 @@ appendPidCommand(const QString& path)
 
 // A file that the command of a death test writes, the same in the parent and in the child: a "threadsafe" death test
 // runs the test again in the child, up to the death statement, which would make a temporary directory of its own. The
-// parent gives the path to the child in the environment variable.
+// parent gives the path to the child in the environment variable (on Windows in the wide environment, as the path may
+// not be ASCII: qputenv() and qgetenv() go through the narrow one, see CrashReport_Test.cpp).
 class SharedFile
 {
 public:
@@ -78,15 +79,15 @@ public:
                const char* name)
         : _variable(variable)
     {
-        const QByteArray inherited = qgetenv(variable);
+        const std::string inherited = ProcInfo::getenv_wrapper(variable);
 
-        if ( !inherited.isEmpty() ) { // the child
-            _path = QString::fromUtf8(inherited);
+        if ( !inherited.empty() ) { // the child
+            _path = QString::fromStdString(inherited);
         } else {
             _dir.reset(new QTemporaryDir); // in the parent only: the child exits without removing it
             if ( _dir->isValid() ) {
                 _path = _dir->filePath( QString::fromUtf8(name) );
-                qputenv( variable, _path.toUtf8() );
+                ProcInfo::putenv_wrapper( variable, _path.toStdString() );
             }
         }
     }
