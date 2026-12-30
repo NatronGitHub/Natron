@@ -36,6 +36,7 @@
 #include <cmath>
 #include <limits>
 #include <list>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -980,4 +981,321 @@ TEST(NodeUpgrade, TrackerWithDeferredDestroy)
         const EffectInstance* holder = master ? dynamic_cast<const EffectInstance*>( master->getHolder() ) : 0;
         EXPECT_FALSE( holder && (holder->getNode() == upgraded) ) << knob->getName() << " is an alias of the new Tracker";
     }
+}
+
+// The undo of an upgrade (NodeUpgradeUndo, the GUI's command, #2994): the old node itself comes back, with its name,
+// its values, its inputs and outputs, and the link and the expression of another node that read it, and the new node
+// leaves the graph; a redo puts the new node back. When the undo record goes, it destroys the node out of the graph.
+TEST(NodeUpgrade, UndoPutsTheOldNodeBack)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr src = createNamed(kNatronTestPluginMajors, 2, project, "src");
+    const NodePtr old = createNamed(kNatronTestPluginMajors, 1, project, "old");
+    const NodePtr down = createNamed(kNatronTestPluginMajors, 2, project, "down");
+    const NodePtr linker = createNamed(kNatronTestPluginMajors, 2, project, "linker");
+    ASSERT_TRUE(src && old && down && linker);
+    ASSERT_TRUE( old->connectInput( src, old->getInputNumberFromLabel("Source") ) );
+    ASSERT_TRUE( down->connectInput(old, 0) );
+    const KnobDoublePtr shared = doubleKnob(old, "shared");
+    ASSERT_TRUE( bool(shared) );
+    shared->setValue(3.);
+    doubleKnob(old, "onlyInMajor1")->setValue(5.);
+    ASSERT_TRUE( linker->getKnobByName("shared")->slaveTo(0, shared, 0) );
+    doubleKnob(linker, "changedDefault")->setExpression(0, "old.shared.get() * 2", false, true);
+    const std::size_t nodeCount = project->getNodes().size();
+
+    EXPECT_TRUE( isNodeUpgradable(old) );
+    EXPECT_FALSE( isNodeUpgradable(down) );
+    EXPECT_TRUE( hasUpgradableNodes(project) );
+    NodePtr upgraded;
+    {
+        NodeUpgradeUndo undo;
+        EXPECT_TRUE( undo.empty() );
+        const NodeUpgradeResult result = upgradeNodeToLatestMajor(old, &undo);
+        ASSERT_TRUE(result.upgraded) << result.reason.toStdString();
+        EXPECT_FALSE( undo.empty() );
+        EXPECT_FALSE( undo.isUndone() );
+        upgraded = result.node.lock();
+        ASSERT_TRUE( upgraded && (upgraded != old) );
+        // as without an undo record, except that the old node is kept out of the graph
+        EXPECT_FALSE( old->isActivated() );
+        EXPECT_EQ( upgraded, project->getNodeByName("old") );
+        EXPECT_EQ( upgraded, down->getInput(0) );
+        EXPECT_EQ( doubleKnob(upgraded, "shared"), linker->getKnobByName("shared")->getMaster(0).second );
+        EXPECT_FALSE( hasUpgradableNodes(project) );
+
+        undo.undo();
+        EXPECT_TRUE( undo.isUndone() );
+        EXPECT_TRUE( old->isActivated() );
+        EXPECT_FALSE( upgraded->isActivated() );
+        EXPECT_EQ( old, project->getNodeByName("old") );
+        EXPECT_EQ( "old", old->getScriptName() );
+        EXPECT_EQ( 1, old->getMajorVersion() );
+        EXPECT_EQ( src, old->getInput( old->getInputNumberFromLabel("Source") ) );
+        EXPECT_EQ( old, down->getInput(0) );
+        // the parameter that version 2 lacks keeps its value
+        EXPECT_EQ( 5., doubleKnob(old, "onlyInMajor1")->getValue() );
+        // the link and the expression of the other node read the old node again
+        EXPECT_EQ( shared, linker->getKnobByName("shared")->getMaster(0).second );
+        const KnobDoublePtr linkerExpression = doubleKnob(linker, "changedDefault");
+        std::string error;
+        EXPECT_TRUE( linkerExpression->isExpressionValid(0, &error) ) << error;
+        shared->setValue(4.);
+        EXPECT_EQ( 8., linkerExpression->getValue() );
+        EXPECT_EQ( 4., doubleKnob(linker, "shared")->getValue() );
+        EXPECT_TRUE( isNodeUpgradable(old) );
+
+        undo.redo();
+        EXPECT_FALSE( undo.isUndone() );
+        EXPECT_FALSE( old->isActivated() );
+        EXPECT_TRUE( upgraded->isActivated() );
+        EXPECT_EQ( upgraded, project->getNodeByName("old") );
+        EXPECT_EQ( src, upgraded->getInput( upgraded->getInputNumberFromLabel("Source") ) );
+        EXPECT_EQ( upgraded, down->getInput(0) );
+        EXPECT_EQ( doubleKnob(upgraded, "shared"), linker->getKnobByName("shared")->getMaster(0).second );
+        EXPECT_TRUE( linkerExpression->isExpressionValid(0, &error) ) << error;
+        doubleKnob(upgraded, "shared")->setValue(6.);
+        EXPECT_EQ( 12., linkerExpression->getValue() );
+        // both nodes are in the project, one in the graph
+        EXPECT_EQ( nodeCount + 1, project->getNodes().size() );
+    }
+    // the old node, out of the graph, is destroyed with the undo record
+    EXPECT_EQ( nodeCount, project->getNodes().size() );
+    EXPECT_TRUE( upgraded->isActivated() );
+    EXPECT_EQ( upgraded, project->getNodeByName("old") );
+}
+
+// The undo of the upgrades of a whole project (the "Upgrade All Nodes" button of the report of a load, #2994), a node
+// inside a Group included: the undo puts every old node back, and its destruction after an undo destroys the new ones
+TEST(NodeUpgrade, UndoOfAllUpgrades)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr first = createNamed(kNatronTestPluginMajors, 1, project, "first");
+    const NodePtr second = createNamed(kNatronTestPluginMajors, 1, project, "second");
+    const NodePtr groupNode = createNamed(PLUGINID_NATRON_GROUP, -1, project, "group");
+    ASSERT_TRUE(first && second && groupNode);
+    const NodeCollectionPtr group = std::dynamic_pointer_cast<NodeCollection>( groupNode->getEffectInstance() );
+    ASSERT_TRUE( bool(group) );
+    const NodePtr inner = createNamed(kNatronTestPluginMajors, 1, group, "inner");
+    ASSERT_TRUE(inner);
+    ASSERT_TRUE( second->connectInput(first, 0) );
+    EXPECT_TRUE( hasUpgradableNodes(group) );
+    const std::size_t nodeCount = project->getNodes().size();
+    const std::size_t innerCount = group->getNodes().size();
+
+    std::list<NodeUpgradeResult> results;
+    {
+        NodeUpgradeUndo undo;
+        results = upgradeNodesToLatestMajors(project, &undo);
+        ASSERT_EQ( 3U, results.size() );
+        for (const NodeUpgradeResult& result : results) {
+            EXPECT_TRUE(result.upgraded) << result.nodeName << ": " << result.reason.toStdString();
+        }
+        EXPECT_FALSE( hasUpgradableNodes(project) );
+        EXPECT_EQ( 2, project->getNodeByName("first")->getMajorVersion() );
+        EXPECT_EQ( project->getNodeByName("first"), project->getNodeByName("second")->getInput(0) );
+        EXPECT_EQ( 2, group->getNodeByName("inner")->getMajorVersion() );
+
+        undo.undo();
+        EXPECT_EQ( first, project->getNodeByName("first") );
+        EXPECT_EQ( second, project->getNodeByName("second") );
+        EXPECT_EQ( inner, group->getNodeByName("inner") );
+        EXPECT_EQ( first, second->getInput(0) );
+        EXPECT_TRUE( first->isActivated() && second->isActivated() && inner->isActivated() );
+        EXPECT_TRUE( hasUpgradableNodes(project) );
+
+        // the redo puts every new node back, then the undo the old ones again
+        undo.redo();
+        for (const NodeUpgradeResult& result : results) {
+            const NodePtr node = result.node.lock();
+            ASSERT_TRUE( bool(node) ) << result.nodeName;
+            EXPECT_TRUE( node->isActivated() ) << result.nodeName;
+            EXPECT_EQ( 2, node->getMajorVersion() ) << result.nodeName;
+        }
+        EXPECT_FALSE( first->isActivated() || second->isActivated() || inner->isActivated() );
+        EXPECT_EQ( project->getNodeByName("first"), project->getNodeByName("second")->getInput(0) );
+        EXPECT_EQ( 2, group->getNodeByName("inner")->getMajorVersion() );
+        EXPECT_FALSE( hasUpgradableNodes(project) );
+        undo.undo();
+        EXPECT_EQ( first, project->getNodeByName("first") );
+        EXPECT_EQ( inner, group->getNodeByName("inner") );
+        EXPECT_EQ( first, second->getInput(0) );
+    }
+    // the new nodes, out of the graph, are destroyed with the undo record
+    EXPECT_EQ( nodeCount, project->getNodes().size() );
+    EXPECT_EQ( innerCount, group->getNodes().size() );
+    for (const NodeUpgradeResult& result : results) {
+        const NodePtr node = result.node.lock();
+        EXPECT_TRUE( !node || !node->isActivated() ) << result.nodeName;
+    }
+    EXPECT_EQ( 1, first->getMajorVersion() );
+}
+
+// The links and expressions of the other nodes that read the new node, made, changed or removed after the upgrade (from
+// their settings panels, whose undo history is their own, or from Python), follow the undo and the redo: a link made
+// to the new node, also to a parameter that the old node doesn't have, a link removed since, an expression edited or
+// cleared since, and a link of one dimension made, since, to a knob that was an alias of a parameter of the other node
+TEST(NodeUpgrade, UndoKeepsTheLinksAndExpressionsMadeSince)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr old = createNamed(kNatronTestPluginMajors, 1, project, "old");
+    const NodePtr linker = createNamed(kNatronTestPluginMajors, 2, project, "linker");
+    const NodePtr late = createNamed(kNatronTestPluginMajors, 2, project, "late");
+    const NodePtr aliaser = createNamed(kNatronTestPluginMajors, 2, project, "aliaser");
+    const NodePtr plainAliaser = createNamed(kNatronTestPluginMajors, 2, project, "plainAliaser");
+    ASSERT_TRUE(old && linker && late && aliaser && plainAliaser);
+    const KnobDoublePtr shared = doubleKnob(old, "shared");
+    shared->setValue(3.);
+    const KnobDoublePtr edited = doubleKnob(linker, "changedDefault");
+    const KnobDoublePtr cleared = doubleKnob(linker, "slightlyChangedDefault");
+    edited->setExpression(0, "old.shared.get() * 2", false, true);
+    cleared->setExpression(0, "old.shared.get() + 1", false, true);
+    const KnobIPtr unlinked = linker->getKnobByName("centre");
+    ASSERT_TRUE( unlinked->slaveTo(0, old->getKnobByName("centre"), 0) );
+
+    NodeUpgradeUndo undo;
+    const NodeUpgradeResult result = upgradeNodeToLatestMajor(old, &undo);
+    ASSERT_TRUE(result.upgraded) << result.reason.toStdString();
+    const NodePtr upgraded = result.node.lock();
+    ASSERT_TRUE( bool(upgraded) );
+    // after the upgrade: two links to the new node, one to a parameter that only it has, and the expressions changed
+    const KnobIPtr lateShared = late->getKnobByName("shared");
+    const KnobIPtr lateNew = late->getKnobByName("newInMajor2");
+    ASSERT_TRUE( lateShared->slaveTo(0, upgraded->getKnobByName("shared"), 0) );
+    ASSERT_TRUE( lateNew->slaveTo(0, upgraded->getKnobByName("newInMajor2"), 0) );
+    edited->setExpression(0, "old.shared.get() * 3", false, true);
+    cleared->clearExpression(0, true);
+    ASSERT_EQ( upgraded->getKnobByName("centre"), unlinked->getMaster(0).second );
+    unlinked->unSlave(0, true);
+    // an alias of a parameter that only the new node has
+    const KnobIPtr alias = aliaser->getKnobByName("newInMajor2");
+    ASSERT_TRUE( alias->setKnobAsAliasOfThis(upgraded->getKnobByName("newInMajor2"), true) );
+    const KnobIPtr plainAlias = plainAliaser->getKnobByName("newInMajor2");
+    ASSERT_TRUE( plainAlias->setKnobAsAliasOfThis(upgraded->getKnobByName("newInMajor2"), true) );
+
+    undo.undo();
+    EXPECT_EQ( shared, lateShared->getMaster(0).second );
+    // (the old node doesn't have it)
+    EXPECT_FALSE( lateNew->getMaster(0).second );
+    EXPECT_EQ( "old.shared.get() * 3", edited->getExpression(0) );
+    std::string error;
+    EXPECT_TRUE( edited->isExpressionValid(0, &error) ) << error;
+    EXPECT_EQ( 9., edited->getValue() );
+    EXPECT_EQ( "", cleared->getExpression(0) );
+    // the link removed after the upgrade stays removed
+    EXPECT_FALSE( unlinked->getMaster(0).second );
+    // the alias is gone with the parameter; its dimension is then linked to another node
+    EXPECT_FALSE( alias->getAliasMaster() );
+    ASSERT_TRUE( alias->slaveTo(0, linker->getKnobByName("newInMajor2"), 0) );
+    EXPECT_FALSE( plainAlias->getAliasMaster() );
+
+    undo.redo();
+    EXPECT_FALSE( unlinked->getMaster(0).second );
+    // the link made since wins over the alias, which would have replaced it
+    EXPECT_EQ( linker->getKnobByName("newInMajor2"), alias->getMaster(0).second );
+    EXPECT_FALSE( alias->getAliasMaster() );
+    // an alias left alone since comes back with the parameter
+    EXPECT_EQ( upgraded->getKnobByName("newInMajor2"), plainAlias->getAliasMaster() );
+    EXPECT_EQ( upgraded->getKnobByName("shared"), lateShared->getMaster(0).second );
+    EXPECT_EQ( upgraded->getKnobByName("newInMajor2"), lateNew->getMaster(0).second );
+    EXPECT_EQ( "old.shared.get() * 3", edited->getExpression(0) );
+    EXPECT_TRUE( edited->isExpressionValid(0, &error) ) << error;
+    EXPECT_EQ( "", cleared->getExpression(0) );
+
+    // and the link made while the old node was back follows the next redo
+    undo.undo();
+    const KnobIPtr lateCentre = late->getKnobByName("centre");
+    ASSERT_TRUE( lateCentre->slaveTo(0, old->getKnobByName("centre"), 0) );
+    undo.redo();
+    EXPECT_EQ( upgraded->getKnobByName("centre"), lateCentre->getMaster(0).second );
+}
+
+// An upgrade inside a Group, by the upgrade of the whole project (one undo record, in the history of the main graph):
+// the new node is deleted in the graph of the Group (in its own history), then the upgrades are undone. That upgrade is
+// left as it is, the old node out of the graph: when the deletion is undone, one node has the name. The record doesn't
+// destroy a deleted node, which the deletion's undo keeps, but its old node.
+TEST(NodeUpgrade, UndoLeavesANodeDeletedOutsideTheRecord)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr top = createNamed(kNatronTestPluginMajors, 1, project, "top");
+    const NodePtr groupNode = createNamed(PLUGINID_NATRON_GROUP, -1, project, "group");
+    ASSERT_TRUE(top && groupNode);
+    const NodeCollectionPtr group = std::dynamic_pointer_cast<NodeCollection>( groupNode->getEffectInstance() );
+    ASSERT_TRUE( bool(group) );
+    const NodePtr inner = createNamed(kNatronTestPluginMajors, 1, group, "inner");
+    ASSERT_TRUE(inner);
+
+    NodePtr newInner;
+    {
+        NodeUpgradeUndo undo;
+        ASSERT_EQ( 2U, upgradeNodesToLatestMajors(project, &undo).size() );
+        newInner = group->getNodeByName("inner");
+        ASSERT_TRUE( newInner && (newInner != inner) );
+        // deleted in the graph of the Group, as its Delete does
+        newInner->deactivate(NodesList(), true, false, true, false);
+        EXPECT_FALSE( group->getNodeByName("inner") );
+
+        undo.undo();
+        EXPECT_EQ( top, project->getNodeByName("top") );
+        EXPECT_FALSE( inner->isActivated() );
+        EXPECT_FALSE( group->getNodeByName("inner") );
+        // the deletion undone
+        newInner->activate(NodesList(), true, false);
+        EXPECT_EQ( newInner, group->getNodeByName("inner") );
+        EXPECT_FALSE( inner->isActivated() );
+
+        undo.redo();
+        EXPECT_EQ( 2, project->getNodeByName("top")->getMajorVersion() );
+        EXPECT_EQ( newInner, group->getNodeByName("inner") );
+        EXPECT_FALSE( inner->isActivated() );
+
+        // deleted again, and the record goes with the deleted node still out of the graph
+        newInner->deactivate(NodesList(), true, false, true, false);
+    }
+    EXPECT_EQ( 2, project->getNodeByName("top")->getMajorVersion() );
+    const NodesList innerNodes = group->getNodes();
+    EXPECT_NE( innerNodes.end(), std::find(innerNodes.begin(), innerNodes.end(), newInner) )
+            << "the record destroyed the node that a deletion took out";
+    EXPECT_EQ( innerNodes.end(), std::find(innerNodes.begin(), innerNodes.end(), inner) )
+            << "the record kept the old node";
+}
+
+// A record held across a project reset (in the GUI, the nodes are destroyed before the undo history is cleared): its
+// destruction then has nothing to do
+TEST(NodeUpgrade, UndoRecordOutlivesAProjectReset)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr old = createNamed(kNatronTestPluginMajors, 1, project, "old");
+    ASSERT_TRUE(old);
+    std::unique_ptr<NodeUpgradeUndo> undo = std::make_unique<NodeUpgradeUndo>();
+    ASSERT_TRUE( upgradeNodeToLatestMajor(old, undo.get()).upgraded );
+    project->resetProject();
+    EXPECT_TRUE( project->getNodes().empty() );
+    undo.reset();
+    EXPECT_TRUE( project->getNodes().empty() );
 }
