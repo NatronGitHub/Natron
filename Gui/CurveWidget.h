@@ -237,6 +237,9 @@ public Q_SLOTS:
     void onEditKeyFrameDialogFinished();
 
 private:
+    // whether the zoom context has the size of the widget (resizeGL() was called): until then, it maps no point
+    bool hasViewport() const;
+
 
     virtual void initializeGL() OVERRIDE FINAL;
     // Called before the OpenGL context is destroyed (e.g. when the widget moves to another window)

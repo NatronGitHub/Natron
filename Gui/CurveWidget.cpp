@@ -424,6 +424,12 @@ CurveWidget::showCurve(const CurveGuiPtr& curve)
     update();
 }
 
+bool
+CurveWidget::hasViewport() const
+{
+    return (_imp->zoomCtx.screenWidth() > 0) && (_imp->zoomCtx.screenHeight() > 0);
+}
+
 void
 CurveWidget::updateSelectionAfterCurveChange(CurveGui* curve)
 {
@@ -522,7 +528,7 @@ CurveWidget::centerOn(double xmin,
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
 
-    if ( (_imp->zoomCtx.screenWidth() > 0) && (_imp->zoomCtx.screenHeight() > 0) ) {
+    if ( hasViewport() ) {
         _imp->zoomCtx.fill(xmin, xmax, ymin, ymax);
     }
     _imp->zoomOrPannedSinceLastFit = false;
@@ -881,6 +887,14 @@ CurveWidget::mouseDoubleClickEvent(QMouseEvent* e)
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
 
+    // a mouse event before the widget has a size, e.g. when the Curve Editor was never shown (its tab is behind
+    // another one): no point of the curves is under it
+    if ( !hasViewport() ) {
+        e->ignore();
+
+        return;
+    }
+
     ///If the click is on a curve but not nearby a keyframe, add a keyframe
 
 
@@ -988,6 +1002,14 @@ CurveWidget::mousePressEvent(QMouseEvent* e)
 {
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
+
+    // a mouse event before the widget has a size, e.g. when the Curve Editor was never shown (its tab is behind
+    // another one): no point of the curves is under it
+    if ( !hasViewport() ) {
+        e->ignore();
+
+        return;
+    }
     // a drag started here is one undo step, not merged into the previous drag of the same keyframes
     _imp->_dragMergeGroup = newUndoMergeGroup();
     CurveEditor* ce = 0;
@@ -1311,6 +1333,14 @@ CurveWidget::mouseMoveEvent(QMouseEvent* e)
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
 
+    // a mouse event before the widget has a size, e.g. when the Curve Editor was never shown (its tab is behind
+    // another one): no point of the curves is under it
+    if ( !hasViewport() ) {
+        e->ignore();
+
+        return;
+    }
+
     //setFocus();
 
     //set cursor depending on the situation
@@ -1439,7 +1469,7 @@ CurveWidget::mouseMoveEvent(QMouseEvent* e)
         _imp->_timeline->seekFrame( (SequenceTime)newClick_opengl.x(), false, 0,  eTimelineChangeReasonCurveEditorSeek );
         break;
     case eEventStateZooming: {
-        if ( (_imp->zoomCtx.screenWidth() > 0) && (_imp->zoomCtx.screenHeight() > 0) ) {
+        if ( hasViewport() ) {
             _imp->zoomOrPannedSinceLastFit = true;
 
             int deltaX = 2 * ( e->x() - _imp->_lastMousePos.x() );
@@ -1543,6 +1573,14 @@ CurveWidget::wheelEvent(QWheelEvent* e)
 {
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
+
+    // a mouse event before the widget has a size, e.g. when the Curve Editor was never shown (its tab is behind
+    // another one): no point of the curves is under it
+    if ( !hasViewport() ) {
+        e->ignore();
+
+        return;
+    }
 
     // don't handle horizontal wheel (e.g. on trackpad or Might Mouse)
     if (e->angleDelta().x() != 0) {
@@ -2234,7 +2272,7 @@ CurveWidget::centerOn(double xmin,
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
 
-    if ( (_imp->zoomCtx.screenWidth() > 0) && (_imp->zoomCtx.screenHeight() > 0) ) {
+    if ( hasViewport() ) {
         _imp->zoomCtx.fill( xmin, xmax, _imp->zoomCtx.bottom(), _imp->zoomCtx.top() );
     }
 
