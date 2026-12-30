@@ -62,4 +62,4 @@ Natron needs a graphics card with OpenGL 2.0 and a few extensions (see :ref:`sys
 If your graphics card or driver is not supported, Natron can use a software OpenGL renderer. It is much slower.
 
 * On Linux, set the environment variable ``LIBGL_ALWAYS_SOFTWARE=1`` before starting Natron. This uses Mesa's software renderer; NVIDIA's own driver ignores the variable.
-* On Windows, select the *OpenGL Software Renderer (FOR LEGACY HARDWARE ONLY)* component in the installer (``Setup.exe``) or, with the portable zip, copy every DLL of ``bin\mesa\`` to ``bin\``.
+* On Windows, Natron uses its software renderer by itself when the system's OpenGL can't run the viewer. To use it in any case, set the environment variable ``NATRON_OPENGL=software``, select the *OpenGL Software Renderer (FOR LEGACY HARDWARE ONLY)* component in the installer (``Setup.exe``) or, with the portable zip, copy every DLL of ``bin\mesa\`` to ``bin\`` (see :ref:`the installation guide <windows-software-opengl>`).
