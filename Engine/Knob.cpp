@@ -6683,7 +6683,9 @@ KnobHelper::hasModificationsForSerialization() const
     const KnobHolder* holder = getHolder();
     const bool secretChanged = ( getIsSecret() != getDefaultIsSecret() ) && !( holder && holder->isProject() );
 
-    return hasModifications() || secretChanged || enabledChanged || defValueChanged;
+    // a value set during a render, which waits for its end (dequeueValuesSet()): a save writes the value that the
+    // parameter will have (Knob::getValueWithQueuedSets()), also when it changes the default value (#3143)
+    return hasModifications() || hasQueuedValues() || secretChanged || enabledChanged || defValueChanged;
 }
 
 bool

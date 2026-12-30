@@ -2333,6 +2333,9 @@ exportKnobValues(int indentLevel,
         for (int i = 0; i < knob->getDimension(); ++i) {
             projectKnobChanged |= knob->hasModifications(i) || ( helper && helper->hasDefaultValueChanged(i) );
         }
+        // or set during a render, which it waits for, as the .ntp file's gate has it
+        // (KnobHelper::hasModificationsForSerialization())
+        projectKnobChanged |= knob->hasQueuedValues();
     }
     // ParamExistingInstance of GenericReader and GenericWriter (openfx-io), whether the decoder (encoder) of a Read
     // (Write) set its parameters from its file: always written, which tells the Python project loader that the node is
