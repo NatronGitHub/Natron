@@ -764,12 +764,22 @@ jobs:
             -DPython3_EXECUTABLE="/opt/local/bin/python$PYVER" -DNATRON_QT6="$NATRON_QT6"
           cmake --build build -j$(sysctl -n hw.ncpu)
 
+      # The GUI tests need the window server and OpenGL (Apple's software renderer on the hosted runners): show the
+      # GPU, its Metal support and the displays in the log, so that a skipped GUI test can be explained
+      # (|| true: informative only)
+      - name: Show the GPU and the displays
+        run: system_profiler SPDisplaysDataType || true
+
       - name: Run macOS Tests (${{ matrix.config }})
         id: run-macos-tests
         continue-on-error: true
+        env:
+          # The GUI tests (Tests/gui, ctest label gui) run in the runner's login session, which has a window
+          # server (#2907): the interactive ones too, as no user's keyboard and mouse are there to take.
+          NATRON_GUI_TESTS: '1'
+          NATRON_TEST_INTERACTIVE: '1'
         run: |
-          # In parallel, as on Linux and Windows (the GUI tests are skipped here).
-          # No GUI tests (NATRON_GUI_TESTS unset): not enabled on macOS yet (#2907)
+          # In parallel, as on Linux and Windows; the GUI tests one at a time (RESOURCE_LOCK NatronGui).
           cd build
           OFX_PLUGIN_PATH=$PWD/../Plugins OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error -j"$(sysctl -n hw.ncpu)"
 

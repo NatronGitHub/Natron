@@ -720,8 +720,12 @@ PreferencesPanel::createPluginsView(QGridLayout* pluginsFrameLayout)
         treeHeader->setText( (int)(COL_GPU_FIRST + i), name );
     }
     _imp->pluginsView->setHeaderItem(treeHeader);
-    _imp->pluginsView->setSelectionMode(QAbstractItemView::NoSelection);
-    // the arrow keys move between the cells, and Space toggles the checkbox of the current one
+    // the arrow keys move between the cells, and Space toggles the checkbox of the current one. SingleSelection,
+    // although no cell is selectable (their flags have no Qt::ItemIsSelectable, so none is drawn selected):
+    // QAbstractItemView::keyPressEvent() moves the current cell only if selectionCommand() is not NoUpdate, which it
+    // always is with NoSelection, or if the style's SH_ItemView_MovementWithoutUpdatingSelection is true, which the
+    // macOS style's is not
+    _imp->pluginsView->setSelectionMode(QAbstractItemView::SingleSelection);
     _imp->pluginsView->setSelectionBehavior(QAbstractItemView::SelectItems);
     _imp->pluginsView->setItemDelegate( new PluginFlagDelegate(_imp->pluginsView) );
     _imp->pluginsView->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
