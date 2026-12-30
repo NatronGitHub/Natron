@@ -1030,6 +1030,24 @@ ViewerTab::notifyOverlaysKeyDown(const RenderScale & renderScale,
         }
     }
 
+    if (!isModifier) {
+        // The in-viewer shortcuts of a node without an overlay interact: Gui::getNodesEntitledForOverlays() leaves it
+        // out (Node::shouldDrawOverlay() needs an overlay), so the loop above never looked them up. Only the shortcut
+        // lookup runs here, under the other conditions of Node::shouldDrawOverlay(); overlay key and focus events
+        // are unchanged.
+        for (const ViewerTabPrivate::PluginViewerContext& context : _imp->currentNodeContext) {
+            const NodeGuiPtr nodeGui = context.currentNode.lock();
+            const NodePtr node = nodeGui ? nodeGui->getNode() : NodePtr();
+            if ( !node || node->hasOverlay() || node->getRotoContext() || !node->isActivated() || node->isNodeDisabled() ||
+                 node->getParentMultiInstance() || !node->isSettingsPanelVisible() || node->isSettingsPanelMinimized() ) {
+                continue;
+            }
+            if ( checkNodeViewerContextShortcuts(node, qKey, qMods) ) {
+                return true;
+            }
+        }
+    }
+
     if (isModifier) {
         //Modifiers may not necessarily return true for plug-ins but may require a redraw
         app->queueRedrawForAllViewers();

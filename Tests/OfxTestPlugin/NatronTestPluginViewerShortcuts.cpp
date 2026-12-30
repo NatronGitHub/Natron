@@ -27,8 +27,9 @@
 //   OFX::ShortcutModifierEnum (Shift 1, Control 2): nudge is Shift+U, tool is Control+J, kp5 is kOfxKey_KP_5;
 // - New, as it writes them since: the keypad property too, and the modifiers as 0 or 1: nudge is 4 with the keypad
 //   modifier, tool is Control+J, kp5 is kOfxKey_KP_5 (a keypad symbol, without the keypad modifier).
-// kOfxActionInstanceChanged counts the changes of each parameter: counter "ViewerShortcuts.<name>.changed". They have
-// an overlay interact that does nothing.
+// net.natron.test.ViewerShortcutsNoOverlay is New without an overlay interact. kOfxActionInstanceChanged counts the
+// changes of each parameter: counter "<plug-in>.<name>.changed", where <plug-in> is ViewerShortcutsOld,
+// ViewerShortcutsNew or ViewerShortcutsNoOverlay.
 
 #include <cstring>
 #include <string>
@@ -49,8 +50,8 @@ const OfxPropertySuiteV1* gPropSuite = nullptr;
 const OfxImageEffectSuiteV1* gEffectSuite = nullptr;
 const OfxParameterSuiteV1* gParamSuite = nullptr;
 
-// an overlay that does nothing: the viewer gives its key events, and so the shortcuts, to the nodes that have an
-// overlay (Gui::getNodesEntitledForOverlays())
+// Old and New have an overlay that does nothing, so that their shortcuts go through the overlay key path
+// (ViewerTab::notifyOverlaysKeyDown_internal()); NoOverlay's go through the lookup for the nodes without an overlay.
 OfxStatus
 overlayMain(const char* /*action*/,
             const void* /*handle*/,
@@ -60,9 +61,18 @@ overlayMain(const char* /*action*/,
     return kOfxStatReplyDefault;
 }
 
+// the plug-in's label without "Test", and the prefix of its counters
+const char*
+variantName(bool newForm,
+            bool withOverlay)
+{
+    return !withOverlay ? "ViewerShortcutsNoOverlay" : newForm ? "ViewerShortcutsNew" : "ViewerShortcutsOld";
+}
+
 OfxStatus
 describe(OfxImageEffectHandle effect,
-         bool newForm)
+         bool newForm,
+         bool withOverlay)
 {
     OfxPropertySetHandle props;
     OfxStatus stat = gEffectSuite->getPropertySet(effect, &props);
@@ -70,12 +80,14 @@ describe(OfxImageEffectHandle effect,
     if (stat != kOfxStatOK) {
         return stat;
     }
-    gPropSuite->propSetString(props, kOfxPropLabel, 0, newForm ? "ViewerShortcutsNewTest" : "ViewerShortcutsOldTest");
+    gPropSuite->propSetString(props, kOfxPropLabel, 0, ( std::string( variantName(newForm, withOverlay) ) + "Test" ).c_str() );
     gPropSuite->propSetString(props, kOfxImageEffectPluginPropGrouping, 0, "Other/Test");
     gPropSuite->propSetString(props, kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextGenerator);
     gPropSuite->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat);
     gPropSuite->propSetString(props, kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe);
-    gPropSuite->propSetPointer(props, kOfxImageEffectPluginPropOverlayInteractV1, 0, (void*)&overlayMain);
+    if (withOverlay) {
+        gPropSuite->propSetPointer(props, kOfxImageEffectPluginPropOverlayInteractV1, 0, (void*)&overlayMain);
+    }
     const char* const names[] = { "nudge", "tool", "kp5" };
     // the old form's nudge is Shift+U: Shift+4 is a menu shortcut of Natron (Connect Viewer B Side to Input 4), which
     // Qt gives to the menu first
@@ -150,7 +162,8 @@ OfxStatus
 shortcutsMain(const char* action,
               const void* handle,
               OfxPropertySetHandle inArgs,
-              bool newForm)
+              bool newForm,
+              bool withOverlay)
 {
     OfxImageEffectHandle effect = static_cast<OfxImageEffectHandle>( const_cast<void*>(handle) );
 
@@ -165,7 +178,7 @@ shortcutsMain(const char* action,
         return (gPropSuite && gEffectSuite && gParamSuite) ? kOfxStatOK : kOfxStatErrMissingHostFeature;
     }
     if (std::strcmp(action, kOfxActionDescribe) == 0) {
-        return describe(effect, newForm);
+        return describe(effect, newForm, withOverlay);
     }
     if (std::strcmp(action, kOfxImageEffectActionDescribeInContext) == 0) {
         return describeInContext(effect);
@@ -179,7 +192,7 @@ shortcutsMain(const char* action,
         if ( (gPropSuite->propGetString(inArgs, kOfxPropType, 0, &type) == kOfxStatOK) && type &&
              (std::strcmp(type, kOfxTypeParameter) == 0) &&
              (gPropSuite->propGetString(inArgs, kOfxPropName, 0, &name) == kOfxStatOK) && name ) {
-            natronTestIncrementCounter(std::string("ViewerShortcuts.") + name + ".changed");
+            natronTestIncrementCounter(std::string( variantName(newForm, withOverlay) ) + "." + name + ".changed");
         }
 
         return kOfxStatOK;
@@ -194,7 +207,7 @@ oldMain(const char* action,
         OfxPropertySetHandle inArgs,
         OfxPropertySetHandle /*outArgs*/)
 {
-    return shortcutsMain(action, handle, inArgs, false);
+    return shortcutsMain(action, handle, inArgs, false, true);
 }
 
 OfxStatus
@@ -203,7 +216,16 @@ newMain(const char* action,
         OfxPropertySetHandle inArgs,
         OfxPropertySetHandle /*outArgs*/)
 {
-    return shortcutsMain(action, handle, inArgs, true);
+    return shortcutsMain(action, handle, inArgs, true, true);
+}
+
+OfxStatus
+noOverlayMain(const char* action,
+              const void* handle,
+              OfxPropertySetHandle inArgs,
+              OfxPropertySetHandle /*outArgs*/)
+{
+    return shortcutsMain(action, handle, inArgs, true, false);
 }
 
 void
@@ -214,6 +236,8 @@ setHost(OfxHost* host)
 
 OfxPlugin gOldPlugin = { kOfxImageEffectPluginApi, 1, "net.natron.test.ViewerShortcutsOld", 1, 0, setHost, oldMain };
 OfxPlugin gNewPlugin = { kOfxImageEffectPluginApi, 1, "net.natron.test.ViewerShortcutsNew", 1, 0, setHost, newMain };
+OfxPlugin gNoOverlayPlugin = { kOfxImageEffectPluginApi, 1, "net.natron.test.ViewerShortcutsNoOverlay", 1, 0, setHost, noOverlayMain };
 NatronTestPluginRegistrar gOldRegistrar(&gOldPlugin);
 NatronTestPluginRegistrar gNewRegistrar(&gNewPlugin);
+NatronTestPluginRegistrar gNoOverlayRegistrar(&gNoOverlayPlugin);
 } // anonymous namespace
