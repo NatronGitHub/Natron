@@ -7185,9 +7185,6 @@ KnobHelper::getAllExpressionDependenciesRecursiveInternal(std::set<NodePtr>& nod
 namespace {
 // the knobs that KnobHolder::getKnobs_mt_safe() copied since the start of the process (KnobHolder::knobsCopied())
 std::atomic<unsigned long long> gKnobsCopied(0);
-// the pending changes that KnobHolder::appendValueChange() went over to find those of a knob
-// (KnobHolder::pendingChangesVisited())
-std::atomic<unsigned long long> gPendingChangesVisited(0);
 } // anonymous namespace
 
 struct KnobHolder::KnobHolderPrivate
@@ -7318,18 +7315,6 @@ struct KnobHolder::KnobHolderPrivate
     //Set in the begin/endChanges block
     bool canCurrentlySetValue;
     KnobChanges knobChanged;
-    // The first change of each knob in knobChanged, under evaluationBlockedMutex (appendValueChange()): found again by a
-    // pass over knobChanged only after another function changed the list (knobChangedIndexValid false), instead of
-    // once per change, which made editing every parameter of a node with thousands of parameters take seconds.
-    std::unordered_map<const KnobI*, KnobChange*> knobChangedIndex;
-    bool knobChangedIndexValid = false;
-
-    // after knobChanged changed (its entries spliced, swapped or cleared): no pointer to them stays
-    void invalidateKnobChangedIndex()
-    {
-        knobChangedIndex.clear();
-        knobChangedIndexValid = false;
-    }
     int nbSignificantChangesDuringEvaluationBlock;
     int nbChangesDuringEvaluationBlock;
     int nbChangesRequiringMetadataRefresh;
@@ -8130,7 +8115,6 @@ KnobHolder::event(QEvent* e)
     {
         QMutexLocker l(&_imp->evaluationBlockedMutex);
         _imp->knobChanged.splice(_imp->knobChanged.end(), changes->changes);
-        _imp->invalidateKnobChangedIndex();
         _imp->nbSignificantChangesDuringEvaluationBlock += changes->nbSignificantChanges;
         _imp->nbChangesDuringEvaluationBlock += changes->nbChanges;
         _imp->nbChangesRequiringMetadataRefresh += changes->nbChangesRequiringMetadataRefresh;
@@ -8160,7 +8144,6 @@ KnobHolder::endChangesOnAnotherThread(bool discardRendering)
         }
         if (_imp->evaluationBlocked == 0) {
             posted->changes.swap(_imp->knobChanged);
-            _imp->invalidateKnobChangedIndex();
             posted->nbSignificantChanges = _imp->nbSignificantChangesDuringEvaluationBlock;
             posted->nbChanges = _imp->nbChangesDuringEvaluationBlock;
             posted->nbChangesRequiringMetadataRefresh = _imp->nbChangesRequiringMetadataRefresh;
@@ -8226,7 +8209,6 @@ KnobHolder::endChanges(bool discardRendering)
         }
 
         _imp->knobChanged.clear();
-        _imp->invalidateKnobChangedIndex();
     }
     KnobIPtr firstKnobChanged;
     ValueChangedReasonEnum firstKnobReason = eValueChangedReasonNatronGuiEdited;
@@ -8325,7 +8307,6 @@ KnobHolder::endChanges(bool discardRendering)
             if ( !_imp->knobChanged.empty() ) {
                 leftOver.reset( new EndChangesEvent(discardRendering) );
                 leftOver->changes.swap(_imp->knobChanged);
-                _imp->invalidateKnobChangedIndex();
             }
         }
     }
@@ -8359,23 +8340,17 @@ KnobHolder::appendValueChange(const KnobIPtr& knob,
     }
     {
         QMutexLocker l(&_imp->evaluationBlockedMutex);
-        if (!_imp->knobChangedIndexValid) {
-            _imp->knobChangedIndex.clear();
-            gPendingChangesVisited.fetch_add(_imp->knobChanged.size(), std::memory_order_relaxed);
-            for (KnobChange& change : _imp->knobChanged) {
-                _imp->knobChangedIndex.emplace(change.knob.get(), &change); // (the first change of the knob)
+        KnobChange* foundChange = 0;
+        for (KnobChanges::iterator it = _imp->knobChanged.begin(); it != _imp->knobChanged.end(); ++it) {
+            if (it->knob == knob) {
+                foundChange = &*it;
+                break;
             }
-            _imp->knobChangedIndexValid = true;
         }
-        KnobChange* foundChange = nullptr;
-        const auto found = _imp->knobChangedIndex.find( knob.get() );
-        if ( found != _imp->knobChangedIndex.end() ) {
-            foundChange = found->second;
-        } else {
+        if (!foundChange) {
             KnobChange p;
             _imp->knobChanged.push_back(p);
             foundChange = &_imp->knobChanged.back();
-            _imp->knobChangedIndex.emplace(knob.get(), foundChange);
         }
         assert(foundChange);
 
@@ -8728,12 +8703,6 @@ unsigned long long
 KnobHolder::knobsCopied()
 {
     return gKnobsCopied.load(std::memory_order_relaxed);
-}
-
-unsigned long long
-KnobHolder::pendingChangesVisited()
-{
-    return gPendingChangesVisited.load(std::memory_order_relaxed);
 }
 
 std::vector<KnobParametricPtr>

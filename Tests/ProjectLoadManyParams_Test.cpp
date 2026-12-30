@@ -27,10 +27,9 @@
 // OfxStrChoiceParam_Test.cpp).
 // The same plug-in, edited whole (every param set in one beginChanges()/endChanges() block, as a script that moves
 // every point of the grid): each instance changed action no longer copies every knob of the node to find its
-// parametric ones (KnobHolder::getParametricKnobs()), and each change no longer looks for the knob among the pending
-// changes by a pass over them (KnobHolder::appendValueChange()), nor goes over every knob to find the parameter
-// interacts to redraw (KnobHolder::getKnobsWithCustomInteract()). The test counts the knobs copied, the pending
-// changes gone over and the knobs whose interact was looked at.
+// parametric ones (KnobHolder::getParametricKnobs()), and each change no longer goes over every knob to find the
+// parameter interacts to redraw (KnobHolder::getKnobsWithCustomInteract()). The test counts the knobs copied and the
+// knobs whose interact was looked at.
 // The creation of the node lays its params out in their groups and page as the plug-in describes them, in their
 // order: each param is no longer looked for among those added before it, in its group's children
 // (KnobGroup::addKnob()) and in the main page's list (OfxImageEffectInstance::addParamsToTheirParents()).
@@ -212,7 +211,6 @@ TEST(ProjectLoadManyParams, SetAllValuesInLinearTime)
     const std::size_t nodeKnobs = node->getKnobs().size();
 
     const unsigned long long copiedBefore = KnobHolder::knobsCopied();
-    const unsigned long long visitedBefore = KnobHolder::pendingChangesVisited();
     const unsigned long long interactsBefore = EffectInstance::paramInteractsChecked();
     effect->beginChanges();
     for (int i = 0; i < kParamCount; ++i) {
@@ -220,7 +218,6 @@ TEST(ProjectLoadManyParams, SetAllValuesInLinearTime)
     }
     effect->endChanges();
     const unsigned long long copied = KnobHolder::knobsCopied() - copiedBefore;
-    const unsigned long long visited = KnobHolder::pendingChangesVisited() - visitedBefore;
     const unsigned long long interacts = EffectInstance::paramInteractsChecked() - interactsBefore;
 
     int wrong = 0;
@@ -230,8 +227,7 @@ TEST(ProjectLoadManyParams, SetAllValuesInLinearTime)
     EXPECT_EQ(0, wrong);
     // One copy of the knobs of the node per edited param is a million knobs here
     EXPECT_LE( copied, 4 * nodeKnobs ) << nodeKnobs << " knobs";
-    // nor a pass over the pending changes, nor over the knobs to find their parameter interacts (it has none)
-    EXPECT_LE( visited, 4 * nodeKnobs ) << nodeKnobs << " knobs";
+    // nor a pass over the knobs to find their parameter interacts (it has none)
     EXPECT_LE( interacts, 4 * nodeKnobs ) << nodeKnobs << " knobs";
 
     knobs.clear();

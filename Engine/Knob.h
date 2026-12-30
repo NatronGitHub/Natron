@@ -3009,8 +3009,6 @@ public:
     // The number of knobs that getKnobs_mt_safe() copied, in all the holders, since the start of the process
     // (thread-safe): the tests check with it that an edit of a parameter doesn't copy all the knobs of its holder
     static unsigned long long knobsCopied();
-    // The same for the pending changes that appendValueChange() went over to find those of the changed knob
-    static unsigned long long pendingChangesVisited();
     // The parametric knobs of the holder, and its knobs with a custom interact (KnobI::getCustomInteract()), in their
     // order; found again only after the knobs or an interact changed (getKnobsWithCustomInteract(): main thread)
     std::vector<KnobParametricPtr> getParametricKnobs() const WARN_UNUSED_RETURN;
