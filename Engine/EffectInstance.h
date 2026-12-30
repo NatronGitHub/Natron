@@ -984,11 +984,12 @@ public:
     const OpenGLFrameLease* getThreadLocalOpenGLFrameLease() const;
 
     /**
-     * @brief Called on the thread of an OpenGL render action when an input could not be loaded into an OpenGL
-     * texture (clipLoadTexture failed with kOfxStatErrMemory): the frame is then rendered again without OpenGL,
-     * whatever the action returns (#1945).
+     * @brief Called on the thread of a GPU render action when an input could not be given to the API (OpenGL: it
+     * could not be loaded into a texture, clipLoadTexture failed with kOfxStatErrMemory, #1945; a buffer API:
+     * GPURenderSession::failed()): the frame is then rendered again without the API, whatever the action returns.
+     * Nothing outside a GPU render.
      **/
-    void setThreadLocalOpenGLInputTextureFailed();
+    void setThreadLocalGPUInputFailed();
 
     /**
      * @brief True if this thread renders upstream of a GPU render action whose input could not be rendered without
@@ -2265,9 +2266,11 @@ public:
         ComponentsNeededMapPtr  compsNeeded;
         double firstFrame, lastFrame;
         InputMatrixMapPtr transformRedirections;
-        bool isDoingOpenGLRender;
-        // an input could not be loaded into an OpenGL texture during the OpenGL render action (#1945)
-        bool openGLInputTextureFailed;
+        /// rendered with a GPU API, OpenGL or a buffer API (ImagePlanesToRender::useGPU)
+        bool isDoingGPURender;
+        // an input could not be given to the GPU API during its render action: an OpenGL texture (#1945), a buffer
+        // API's image (GPURenderSession::failed())
+        bool gpuInputFailed;
 
         RenderArgs();
 

@@ -29,6 +29,7 @@
 
 #include <array>
 #include <atomic>
+#include <cassert>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -326,6 +327,15 @@ private:
     std::unique_ptr<Impl> _imp;
 };
 
+/// Releases a reference to a HostSupport image (Image::releaseReference())
+struct ImageReferenceRelease
+{
+    void operator()(OFX::Host::ImageEffect::Image* image) const;
+};
+
+/// A reference to a HostSupport image, released when the handle goes, also on an exception (C++ Core Guidelines R.1)
+using ImageReference = std::unique_ptr<OFX::Host::ImageEffect::Image, ImageReferenceRelease>;
+
 /// The geometry of a render, known when its session is opened
 struct GPURenderGeometry
 {
@@ -355,7 +365,8 @@ public:
     virtual bool ok() const = 0;
     /// The output of the next render action: the host's output image, a reference that the session takes (released
     /// when the session ends or at the next setOutput(): HostSupport's session needs it until then). The API's image,
-    /// nullptr if that failed.
+    /// nullptr if that failed. May throw (a std::bad_alloc from a staging buffer or a new image, from HostSupport's
+    /// session): the session has taken the reference then too.
     virtual OFX::Host::ImageEffect::Image* setOutput(OFX::Host::ImageEffect::ClipInstance& clip,
                                                      OFX::Host::ImageEffect::Image* image,
                                                      const OfxRectI& renderWindow) = 0;
@@ -368,13 +379,21 @@ public:
     void setOutOfMemory() { _outOfMemory = true; }
     bool outOfMemory() const { return _outOfMemory; }
     /// clipGetImage during the session (thread-safe): for an input, cpuImage (not consumed) copied to the API; for
-    /// the output, the output of setOutput(). A new reference, nullptr if it failed (then failed())
+    /// the output, the output of setOutput(). A new reference, nullptr if it failed (then failed()). May throw (a
+    /// std::bad_alloc from a staging buffer or a new image, from HostSupport's session): the caller still owns
+    /// cpuImage, and calls setInputFailed()
     virtual OFX::Host::ImageEffect::Image* getImage(OFX::Host::ImageEffect::ClipInstance& clip,
                                                     OFX::Host::ImageEffect::Image* cpuImage) = 0;
     /// waits for the queue and copies the output back to the host's image; false if that fails
     virtual bool readOutput() = 0;
-    /// an image couldn't be copied to or from the API
-    virtual bool failed() const = 0;
+    /// an image couldn't be copied to or from the API: HostSupport's session failed, or an input couldn't be given
+    /// to the plug-in (setInputFailed()). The render is then made again without the API, whatever the action
+    /// returned: a plug-in may ignore a failed clipGetImage and render without that input, as with OpenGL
+    /// (inputFailed())
+    bool failed() const { return _inputFailed || apiFailed(); }
+    /// an input couldn't be rendered or copied to the API (clipGetImage threw); thread-safe: also on the threads of
+    /// the multi-thread suite
+    void setInputFailed() { _inputFailed = true; }
     /// the HostSupport scope API and native queue, for the threads of the multi-thread suite (GPURenderScope)
     virtual OFX::Host::ImageEffect::GPURenderScope::API scopeApi() const = 0;
     virtual void* nativeQueue() const = 0;
@@ -387,8 +406,27 @@ public:
     virtual const OFX::Host::ImageEffect::Instance& effect() const = 0;
 
 protected:
-    /// the derived class's setOutput(): keeps image (after HostSupport's session took it), releases the previous one
-    void keepOutput(OFX::Host::ImageEffect::Image* image, bool ok);
+    /// HostSupport's session failed
+    virtual bool apiFailed() const = 0;
+    /// The derived class's setOutput(): set(*image) is HostSupport's session's setOutput(). The session takes the
+    /// reference to image first: HostSupport's session refers to it (and no longer to the previous output) as soon as
+    /// it is called, also when it throws (a std::bad_alloc from a staging buffer or a new image). The previous output
+    /// is released after it, on every path; image is released when the session ends (releaseOutput()) or at the next
+    /// setOutput().
+    template <typename Set>
+    OFX::Host::ImageEffect::Image* setOutputKept(OFX::Host::ImageEffect::Image* image,
+                                                 Set set)
+    {
+        // (render() gives an image: with none, HostSupport's session would still refer to the previous output)
+        assert(image);
+        const ImageReference previous( std::move(_output) );
+        _output.reset(image);
+        _hasOutput = false;
+        OFX::Host::ImageEffect::Image* ret = image ? set(*image) : nullptr;
+        _hasOutput = ret != nullptr;
+
+        return ret;
+    }
     /// the derived class's destructor: releases the output, after HostSupport's session is destroyed
     void releaseOutput();
 
@@ -397,7 +435,8 @@ private:
     GPUQueueLease& _queue;
     bool _hasOutput = false;
     bool _outOfMemory = false;
-    OFX::Host::ImageEffect::Image* _output = nullptr; ///< the host's output image
+    std::atomic<bool> _inputFailed{false};
+    ImageReference _output; ///< the host's output image
 };
 
 /// A backend whose images are buffers: OpenCL, Metal, CUDA

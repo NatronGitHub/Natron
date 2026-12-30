@@ -46,7 +46,9 @@
 // with the render window as its region, clipGetImage's optional bounds, at render scale 1: Natron gives that part of
 // a larger cached image, whose rows are padded; not with threadedFetch, which fetches the whole Source), leftHalfOnly
 // (a render with a buffer API writes only the left half of the render window, the columns x1 to (x1 + x2) / 2: the
-// host clears the output, so that the pixels of the window that the plug-in does not write are 0).
+// host clears the output, so that the pixels of the window that the plug-in does not write are 0), ignoreFetchFailure
+// (a failed fetch of Source is counted, then the plug-in renders as without Source and returns kOfxStatOK, as a
+// plug-in that treats a missing input as black may do).
 // Counters ("<label>.<api>", the label GPUApis, GPUApisNoCPU, GPUApisNoCUDAStream, GPUApisNoCPUNoGL,
 // GPUApisNoCPUTiles, GPUApisCUDAOnly or GPUApisOtherOSOnly, the API CPU, OpenGL, OpenCL, Metal, MetalTextures or
 // CUDA): the render actions with that API; "<label>.failed.<api>": those that failed as asked; "<label>.fetchFailed".
@@ -306,7 +308,7 @@ threadedFetch(unsigned int threadIndex,
         return;
     }
     natronTestSetCounter( "GPUApis.fetchOnSpawnedThread", std::this_thread::get_id() != f->actionThread ? 1 : 0 );
-    if (natronTestGPUApisOnFetchThread) {
+    if (natronTestGPUApisOnFetchThread && f->gpu) {
         natronTestGPUApisOnFetchThread();
     }
     if (natronTestGPUApisAutorelease && f->gpu) {
@@ -407,8 +409,10 @@ render(const std::string& label,
     OfxStatus stat = fetchSource(effect, time, window, failParam != nullptr, &source);
     if (stat != kOfxStatOK) {
         natronTestIncrementCounter(label + ".fetchFailed");
-
-        return stat;
+        if ( !boolParam(effect, "ignoreFetchFailure") ) {
+            return stat;
+        }
+        source = 0;
     }
 
     NatronTestGPUApisRender r;
@@ -579,6 +583,7 @@ pluginMain(const char* label,
             defineBool(params, "lateFetch");
             defineBool(params, "fetchWindow");
             defineBool(params, "leftHalfOnly");
+            defineBool(params, "ignoreFetchFailure");
         }
 
         return kOfxStatOK;

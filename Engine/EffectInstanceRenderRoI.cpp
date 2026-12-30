@@ -750,7 +750,7 @@ GPURenderAction::markWaitRefused()
     // be refused for them as well. All of them render again without the GPU.
     for (GPURenderAction* action = tCurrent; action; action = action->_previous) {
         action->_waitRefused = true;
-        action->_effect->setThreadLocalOpenGLInputTextureFailed();
+        action->_effect->setThreadLocalGPUInputFailed();
     }
 }
 

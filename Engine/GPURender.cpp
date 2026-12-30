@@ -442,6 +442,12 @@ GPURenderSession::GPURenderSession(GPUApi api,
 {
 }
 
+void
+ImageReferenceRelease::operator()(OFX::Host::ImageEffect::Image* image) const
+{
+    image->releaseReference();
+}
+
 GPURenderSession::~GPURenderSession()
 {
     // (a derived class releases it after its HostSupport session: this is a backstop)
@@ -449,26 +455,10 @@ GPURenderSession::~GPURenderSession()
 }
 
 void
-GPURenderSession::keepOutput(OFX::Host::ImageEffect::Image* image,
-                             bool ok)
-{
-    OFX::Host::ImageEffect::Image* previous = _output;
-    _output = image;
-    _hasOutput = ok;
-    if (previous) {
-        previous->releaseReference();
-    }
-}
-
-void
 GPURenderSession::releaseOutput()
 {
     _hasOutput = false;
-    if (_output) {
-        OFX::Host::ImageEffect::Image* image = _output;
-        _output = nullptr;
-        image->releaseReference();
-    }
+    _output.reset();
 }
 
 GPUFrameResources::GPUFrameResources(Backends backends)

@@ -767,12 +767,12 @@ EffectInstance::getThreadLocalOpenGLFrameLease() const
 }
 
 void
-EffectInstance::setThreadLocalOpenGLInputTextureFailed()
+EffectInstance::setThreadLocalGPUInputFailed()
 {
     EffectTLSDataPtr tls = _imp->getTLSData();
 
-    if ( tls && tls->currentRenderArgs.validArgs && tls->currentRenderArgs.isDoingOpenGLRender ) {
-        tls->currentRenderArgs.openGLInputTextureFailed = true;
+    if ( tls && tls->currentRenderArgs.validArgs && tls->currentRenderArgs.isDoingGPURender ) {
+        tls->currentRenderArgs.gpuInputFailed = true;
     }
 }
 
@@ -2486,7 +2486,7 @@ EffectInstance::Implementation::tiledRenderingFunctor(const RectToRender & rectT
                                                 rectToRender.inputRois,
                                                 firstFrame,
                                                 lastFrame,
-                                                planes->useOpenGL);
+                                                planes->useGPU);
     ImagePtr originalInputImage, maskImage;
     ImagePremultiplicationEnum originalImagePremultiplication;
     EffectInstance::InputImagesMap::const_iterator foundPrefInput = rectToRender.imgs.find(preferredInput);
@@ -2908,7 +2908,7 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                     // An image the plug-in fetched could not be rendered because the graph is too
                     // deep: the result is wrong, don't mark it as rendered in the cache.
                     st = eStatusFailed;
-                } else if ( planes.useGPU && tls->currentRenderArgs.openGLInputTextureFailed ) {
+                } else if ( planes.useGPU && tls->currentRenderArgs.gpuInputFailed ) {
                     // An input could not be given to the GPU API (OpenGL: a texture, #1945; the buffer APIs: GPURenderSession::failed()). The plug-in should have returned
                     // kOfxStatErrMemory ("The plug-in should abort the GL render and return kOfxStatErrMemory,
                     // after which the host can decide to retry the operation with CPU based processing",
