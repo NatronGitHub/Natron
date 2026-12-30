@@ -58,6 +58,8 @@ trap cleanup EXIT   # only once the clone (ours) exists
 vm_configure "$VM"
 vm_start "$VM"
 vm_sync "$VM"
+# the same poppler Portfile as the SDK's (natron-sdk.sh), for the DMG's source archive
+vm_ssh "$VM" "bash Documents/third_party/Natron/tools/tart/poppler-no-legacysupport.sh portfile"
 status=0
 # the sources of the image's SDK (natron-sdk.sh: collect -S), for the DMG's licence step
 # (build-OSX-installer.sh, collect -P): sync may bring a ports tree newer than the installed ports
