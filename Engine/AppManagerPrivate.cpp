@@ -82,7 +82,7 @@ GCC_DIAG_ON(unused-parameter)
 #include "Engine/RectDSerialization.h"
 #include "Engine/RectISerialization.h"
 #include "Engine/StandardPaths.h"
-#include "Engine/OpenGLStartup.h" // NATRON_OPENGL_VERSION_REQUIRED_MAJOR, NATRON_OPENGL_VERSION_REQUIRED_MINOR
+#include "Engine/OpenGLStartup.h" // the viewer's OpenGL requirements
 
 BOOST_CLASS_EXPORT(NATRON_NAMESPACE::FrameParams)
 BOOST_CLASS_EXPORT(NATRON_NAMESPACE::ImageParams)
@@ -1086,11 +1086,10 @@ AppManagerPrivate::initGl()
     }
 
 
+    // (the same requirements as the probe of Natron.exe's OpenGL on Windows, OpenGLStartup.h)
     if ( !glLoaded ||
-        GLVersion.major < NATRON_OPENGL_VERSION_REQUIRED_MAJOR ||
-        (GLVersion.major == NATRON_OPENGL_VERSION_REQUIRED_MAJOR && GLVersion.minor < NATRON_OPENGL_VERSION_REQUIRED_MINOR) ||
-        !GLAD_GL_ARB_pixel_buffer_object ||
-        !GLAD_GL_ARB_vertex_buffer_object) {
+         !OpenGLStartup::meetsViewerRequirements(GLVersion.major, GLVersion.minor, GLAD_GL_ARB_vertex_buffer_object != 0,
+                                                 GLAD_GL_ARB_pixel_buffer_object != 0) ) {
 
         viewerReq.error = tr("Failed to load OpenGL.");
         addOpenGLRequirementsString(viewerReq.error, eOpenGLRequirementsTypeViewer);

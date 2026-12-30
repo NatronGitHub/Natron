@@ -35,7 +35,14 @@ peImports(const std::string& bytes)
 {
     std::vector<std::string> names;
     auto u16 = [&bytes](std::size_t at) -> std::uint32_t {
-        return (at + 2 <= bytes.size()) ? ( (std::uint32_t)(unsigned char)bytes[at] | ( (std::uint32_t)(unsigned char)bytes[at + 1] << 8 ) ) : 0;
+        if ( at + 2 > bytes.size() ) {
+            return 0;
+        }
+
+        const std::uint32_t low = static_cast<unsigned char>(bytes[at]);
+        const std::uint32_t high = static_cast<unsigned char>(bytes[at + 1]);
+
+        return low | (high << 8);
     };
     auto u32 = [&u16](std::size_t at) -> std::uint32_t {
         return u16(at) | (u16(at + 2) << 16);
@@ -52,7 +59,11 @@ peImports(const std::string& bytes)
     const std::size_t optional = pe + 24;
     const std::uint32_t magic = u16(optional);
     const std::size_t directories = optional + ( (magic == 0x20b) ? 112 : 96 ); // PE32+, else PE32
-    const std::uint32_t importRva = u32(directories + 8); // data directory 1: the import table
+    // (NumberOfRvaAndSizes, just before the directories: the import table is directory 1, within the optional header)
+    if ( (u32(directories - 4) < 2) || (directories + 16 > optional + optionalSize) ) {
+        return names;
+    }
+    const std::uint32_t importRva = u32(directories + 8);
     if (importRva == 0) {
         return names;
     }
@@ -80,7 +91,7 @@ peImports(const std::string& bytes)
         const std::size_t name = offsetOf(nameRva);
         std::string dll;
         for (std::size_t i = name; name && (i < bytes.size()) && bytes[i]; ++i) {
-            dll += (char)std::tolower( (unsigned char)bytes[i] );
+            dll += static_cast<char>( std::tolower( static_cast<unsigned char>(bytes[i]) ) );
         }
         names.push_back(dll);
         entry += 20;

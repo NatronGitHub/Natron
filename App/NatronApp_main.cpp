@@ -68,7 +68,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #include <QSettings> // for console settings
 
 #include <windows.h>
-#include <cwchar> // wcsrchr, _wcsicmp, wcscmp
+#include <cwchar> // _wcsicmp, wcscmp
 
 #include "Engine/OpenGLStartup.h"
 
@@ -89,19 +89,15 @@ useLoadedOpenGL()
     if (!gl) {
         return;
     }
-    wchar_t glPath[MAX_PATH];
+    std::wstring glPath = OpenGLStartup::modulePath(gl);
     wchar_t systemDir[MAX_PATH];
-    const DWORD n = GetModuleFileNameW(gl, glPath, MAX_PATH);
     const UINT m = GetSystemDirectoryW(systemDir, MAX_PATH);
-    if ( (n == 0) || (n >= MAX_PATH) || (m == 0) || (m >= MAX_PATH) ) {
+    const std::wstring::size_type slash = glPath.find_last_of(L'\\');
+    if ( (m == 0) || (m >= MAX_PATH) || (slash == std::wstring::npos) ) {
         return;
     }
-    wchar_t* slash = std::wcsrchr(glPath, L'\\');
-    if (!slash) {
-        return;
-    }
-    *slash = L'\0';
-    if (_wcsicmp(glPath, systemDir) == 0) {
+    glPath.resize(slash);
+    if (_wcsicmp(glPath.c_str(), systemDir) == 0) {
         return; // the system's opengl32.dll: Qt chooses as usual
     }
     if ( !qEnvironmentVariableIsSet("QT_OPENGL") ) {
@@ -115,25 +111,21 @@ useLoadedOpenGL()
     }
 }
 
-// Chooses and loads the opengl32.dll of the GUI (OpenGLStartup.h), and says which one when it is not the system's
+// Chooses and loads the opengl32.dll of Natron.exe (OpenGLStartup.h; probe: in the GUI only, before Qt), and says
+// which one, when it is not the system's or when the probe ran (with its time)
 void
-loadOpenGL()
+loadOpenGL(bool probe)
 {
-    // (a long path, which the manifest allows)
-    std::wstring exe(32768, L'\0');
-    const DWORD n = GetModuleFileNameW( nullptr, &exe[0], (DWORD)exe.size() );
-    if ( (n == 0) || ( n >= exe.size() ) ) {
-        return; // the first call through Global/OpenGL32Imports.cpp loads opengl32.dll: bin's, else the system's
-    }
-    exe.resize(n);
-    const std::wstring::size_type slash = exe.find_last_of(L'\\');
-    if (slash == std::wstring::npos) {
-        return;
-    }
-    const std::wstring binDir = exe.substr(0, slash);
-    std::string reason;
-    if (OpenGLStartup::chooseAndLoad(exe, binDir, &reason) != OpenGLStartup::Choice::eSystem) {
-        std::cerr << "OpenGL: " << reason << std::endl;
+    const OpenGLStartup::Decision d = OpenGLStartup::chooseAndLoadForThisProcess(probe);
+    if ( (d.choice != OpenGLStartup::Choice::eSystem) || (d.probeMilliseconds >= 0) || !d.loadedBefore.empty() ) {
+        std::cerr << "OpenGL: " << d.reason;
+        if ( !d.loadedBefore.empty() ) {
+            std::cerr << " (" << d.loadedBefore << ")";
+        }
+        if (d.probeMilliseconds >= 0) {
+            std::cerr << " (the check of the system's OpenGL took " << d.probeMilliseconds << " ms)";
+        }
+        std::cerr << std::endl;
     }
 }
 } // anonymous namespace
@@ -153,7 +145,7 @@ int main(int argc, char *argv[])
     // the probe of the system's OpenGL (OpenGLStartup::probeSystemInChildProcess()), first: nothing else of Natron
     // runs in that process, and it sees the system's opengl32.dll only
     if ( (argc == 2) && (std::wcscmp(argv[1], OpenGLStartup::kProbeArgument) == 0) ) {
-        return OpenGLStartup::probeExitStatus( OpenGLStartup::probeSystem() );
+        OpenGLStartup::probeAndExit();
     }
 #endif
 #ifdef DEBUG
@@ -248,6 +240,11 @@ int main(int argc, char *argv[])
     // the Python API of the GUI part of the Python projects, in both modes
     GuiRecorder::install();
     if ( args.isBackgroundMode() ) {
+#ifdef Q_OS_WIN
+        // (no probe: a render needs no viewer, and a background run starts fast; HostSupport's WGL backend needs the
+        // module loaded before it starts)
+        loadOpenGL(false);
+#endif
         AppManager manager;
 
         // coverity[tainted_data]
@@ -263,7 +260,7 @@ int main(int argc, char *argv[])
         }
     } else {
 #ifdef Q_OS_WIN
-        loadOpenGL();
+        loadOpenGL(true);
         useLoadedOpenGL();
 #endif
         GuiApplicationManager manager;

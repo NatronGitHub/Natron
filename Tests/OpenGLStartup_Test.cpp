@@ -32,6 +32,7 @@
 #include "Engine/OpenGLStartup.h"
 
 #include <iostream>
+#include <functional>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -45,6 +46,7 @@
 #include <windows.h>
 
 #include <QtCore/QDir>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QProcess>
 #include <QtCore/QProcessEnvironment>
@@ -80,6 +82,12 @@ TEST(OpenGLStartup, MeetsViewerRequirements)
     EXPECT_FALSE( OpenGLStartup::meetsViewerRequirements("2", kExtensions) );
     EXPECT_FALSE( OpenGLStartup::meetsViewerRequirements("2.", kExtensions) );
     EXPECT_FALSE( OpenGLStartup::meetsViewerRequirements("OpenGL ES 3.0", kExtensions) );
+    // from the numbers (glad's, for the viewer)
+    EXPECT_TRUE( OpenGLStartup::meetsViewerRequirements(2, 0, true, true) );
+    EXPECT_TRUE( OpenGLStartup::meetsViewerRequirements(3, 0, true, true) );
+    EXPECT_FALSE( OpenGLStartup::meetsViewerRequirements(1, 9, true, true) );
+    EXPECT_FALSE( OpenGLStartup::meetsViewerRequirements(4, 6, false, true) );
+    EXPECT_FALSE( OpenGLStartup::meetsViewerRequirements(4, 6, true, false) );
 }
 
 TEST(OpenGLStartup, Choose)
@@ -90,7 +98,7 @@ TEST(OpenGLStartup, Choose)
         bool appDir;
         const char* environment;
         bool software;
-        int probe; // -1: not to be called, 0: fails, 1: succeeds
+        int probe; // -2: no probe (Natron.exe -b), -1: not to be called, 0: fails, 1: succeeds
         Choice expected;
     };
     const Case cases[] = {
@@ -111,20 +119,28 @@ TEST(OpenGLStartup, Choose)
         { false, "", true, 1, Choice::eSystem },
         { false, "", true, 0, Choice::eSoftware },
         { false, "other", true, 0, Choice::eSoftware },
+        // without the probe: the system's
+        { false, "", true, -2, Choice::eSystem },
+        { false, "software", true, -2, Choice::eSoftware },
+        { true, "", true, -2, Choice::eAppDir },
     };
     for (const Case& c : cases) {
         SCOPED_TRACE( std::string("appDir ") + (c.appDir ? "yes" : "no") + ", NATRON_OPENGL \"" + c.environment +
                       "\", software " + (c.software ? "yes" : "no") );
         int calls = 0;
-        std::string reason;
-        const Choice choice = OpenGLStartup::choose(c.appDir, c.environment, c.software, [&calls, &c]() {
-            ++calls;
+        std::function<bool()> probe;
+        if (c.probe != -2) {
+            probe = [&calls, &c]() {
+                ++calls;
 
-            return c.probe == 1;
-        }, &reason);
-        EXPECT_EQ( (int)c.expected, (int)choice );
+                return c.probe == 1;
+            };
+        }
+        const OpenGLStartup::Decision d = OpenGLStartup::choose(c.appDir, c.environment, c.software, probe);
+        EXPECT_EQ( static_cast<int>(c.expected), static_cast<int>(d.choice) );
         EXPECT_EQ( (c.probe < 0) ? 0 : 1, calls );
-        EXPECT_FALSE( reason.empty() );
+        EXPECT_FALSE( d.reason.empty() );
+        EXPECT_EQ(-1, d.probeMilliseconds); // (chooseAndLoad() measures it)
     }
 }
 
@@ -147,10 +163,11 @@ systemDirectory()
     return ( (n > 0) && (n < MAX_PATH) ) ? QDir::cleanPath( QString::fromWCharArray(dir) ) : QString();
 }
 
-// OpenGLStartupCheck binDir, with NATRON_OPENGL set to environment (unset if null): its three lines
+// OpenGLStartupCheck [option] binDir, with NATRON_OPENGL set to environment (unset if null): its four lines
 QStringList
 runCheck(const QString& binDir,
-         const char* environment)
+         const char* environment,
+         const char* option = nullptr)
 {
     QProcess process;
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
@@ -159,13 +176,22 @@ runCheck(const QString& binDir,
         env.insert( QString::fromUtf8("NATRON_OPENGL"), QString::fromUtf8(environment) );
     }
     process.setProcessEnvironment(env);
-    process.start( QString::fromUtf8(NATRON_TESTS_OPENGL_STARTUP_CHECK), QStringList() << QDir::toNativeSeparators(binDir) );
+    QStringList arguments;
+    if (option) {
+        arguments << QString::fromUtf8(option);
+    }
+    process.start( QString::fromUtf8(NATRON_TESTS_OPENGL_STARTUP_CHECK), arguments << QDir::toNativeSeparators(binDir) );
     if ( !process.waitForFinished(120000) || (process.exitStatus() != QProcess::NormalExit) || (process.exitCode() != 0) ) {
         ADD_FAILURE() << "OpenGLStartupCheck: exit " << process.exitCode() << ", " << process.readAllStandardError().toStdString();
 
         return QStringList();
     }
     QStringList lines = QString::fromUtf8( process.readAllStandardOutput() ).split( QLatin1Char('\n') );
+    if (lines.size() < 4) {
+        ADD_FAILURE() << "OpenGLStartupCheck: " << lines.join( QLatin1Char('|') ).toStdString();
+
+        return QStringList();
+    }
     for (QString& line : lines) {
         line = line.trimmed();
     }
@@ -183,7 +209,7 @@ samePath(const QString& a,
 } // anon namespace
 
 // Both import no opengl32.dll: an import would load the system's before main(), and the choice would be lost (a
-// function of opengl32.dll that Natron calls directly and that Global/OpenGL32Imports.cpp doesn't define brings it back)
+// function of opengl32.dll that Natron calls directly and that Global/OpenGL32Imports.cpp lacks brings it back)
 TEST(OpenGLStartup, NoImportOfOpenGL32)
 {
     for ( const char * path : { NATRON_TESTS_NATRON_EXE, NATRON_TESTS_OPENGL_STARTUP_CHECK } ) {
@@ -195,7 +221,27 @@ TEST(OpenGLStartup, NoImportOfOpenGL32)
     }
 }
 
-// The probe of this machine's OpenGL (the Tests binary imports the system's, the one that probeSystem() loads)
+// The exit status of a probe (exe --probe-opengl), and its wall time in *milliseconds
+int
+probeStatus(const char* exe,
+            qint64* milliseconds)
+{
+    QProcess process;
+    QElapsedTimer timer;
+    timer.start();
+    process.start( QString::fromUtf8(exe), QStringList() << QString::fromWCharArray(OpenGLStartup::kProbeArgument) );
+    const bool finished = process.waitForFinished(120000);
+    *milliseconds = timer.elapsed();
+    if ( !finished || (process.exitStatus() != QProcess::NormalExit) ) {
+        return -1;
+    }
+
+    return process.exitCode();
+}
+
+// The probe of this machine's OpenGL: in this process (the Tests binary imports the system's, the one that
+// probeSystem() loads), and the real Natron.exe --probe-opengl, which also says whether something that Natron.exe
+// imports imports opengl32.dll (kProbeAlreadyLoaded), and how long the check that each GUI start runs takes
 TEST(OpenGLStartup, ProbeSystem)
 {
     const OpenGLStartup::ProbeResult result = OpenGLStartup::probeSystem();
@@ -204,9 +250,15 @@ TEST(OpenGLStartup, ProbeSystem)
     const int status = OpenGLStartup::probeExitStatus(result);
     if (result.context) {
         EXPECT_FALSE( result.version.empty() );
-        EXPECT_EQ(OpenGLStartup::meetsViewerRequirements(result.version, result.extensions) ? 0 : 1, status);
-    } else {
-        EXPECT_EQ(2, status);
+    }
+    for ( const char * exe : { NATRON_TESTS_NATRON_EXE, NATRON_TESTS_OPENGL_STARTUP_CHECK } ) {
+        SCOPED_TRACE(exe);
+        qint64 milliseconds = 0;
+        const int childStatus = probeStatus(exe, &milliseconds);
+        std::cout << exe << " --probe-opengl: status " << childStatus << ", " << milliseconds << " ms" << std::endl;
+        EXPECT_NE(OpenGLStartup::kProbeAlreadyLoaded, childStatus) << "an opengl32.dll was loaded before main()";
+        // the same answer as the probe in this process
+        EXPECT_EQ(status, childStatus);
     }
 }
 
@@ -225,12 +277,12 @@ TEST(OpenGLStartup, ChoosesAndLoads)
     ASSERT_TRUE( QFile::copy(systemOpenGL, software) );
 
     QStringList out = runCheck(bin, "software");
-    ASSERT_GE(out.size(), 3);
+    ASSERT_GE(out.size(), 4);
     EXPECT_EQ( QString::fromUtf8("2"), out[0] ) << out[2].toStdString();
     EXPECT_TRUE( samePath(software, out[1]) ) << out[1].toStdString();
 
     out = runCheck(bin, "system");
-    ASSERT_GE(out.size(), 3);
+    ASSERT_GE(out.size(), 4);
     EXPECT_EQ( QString::fromUtf8("1"), out[0] ) << out[2].toStdString();
     EXPECT_TRUE( samePath(systemOpenGL, out[1]) ) << out[1].toStdString();
 
@@ -238,16 +290,35 @@ TEST(OpenGLStartup, ChoosesAndLoads)
     // graphics driver on most CI runners)
     const bool systemRunsTheViewer = OpenGLStartup::probeExitStatus( OpenGLStartup::probeSystem() ) == 0;
     out = runCheck(bin, nullptr);
-    ASSERT_GE(out.size(), 3);
-    std::cout << "the choice without NATRON_OPENGL: " << out[2].toStdString() << std::endl;
+    ASSERT_GE(out.size(), 4);
+    std::cout << "the choice without NATRON_OPENGL: " << out[2].toStdString() << ", probe " << out[3].toStdString() << " ms" << std::endl;
+    EXPECT_GE(out[3].toLongLong(), 0); // (measured)
     EXPECT_EQ( QString::fromUtf8(systemRunsTheViewer ? "1" : "2"), out[0] ) << out[2].toStdString();
     EXPECT_TRUE( samePath(systemRunsTheViewer ? systemOpenGL : software, out[1]) ) << out[1].toStdString();
+
+    // without the probe (Natron.exe -b): the system's, and NATRON_OPENGL still applies
+    out = runCheck(bin, nullptr, "--no-probe");
+    ASSERT_GE(out.size(), 4);
+    EXPECT_EQ( QString::fromUtf8("1"), out[0] ) << out[2].toStdString();
+    EXPECT_TRUE( samePath(systemOpenGL, out[1]) ) << out[1].toStdString();
+    EXPECT_EQ( QString::fromUtf8("-1"), out[3] );
+    out = runCheck(bin, "software", "--no-probe");
+    ASSERT_GE(out.size(), 4);
+    EXPECT_EQ( QString::fromUtf8("2"), out[0] ) << out[2].toStdString();
+    EXPECT_TRUE( samePath(software, out[1]) ) << out[1].toStdString();
+
+    // an opengl32.dll loaded before the choice: kept, and said
+    out = runCheck(bin, "software", "--preload");
+    ASSERT_GE(out.size(), 4);
+    EXPECT_EQ( QString::fromUtf8("1"), out[0] ) << out[2].toStdString();
+    EXPECT_TRUE( samePath(systemOpenGL, out[1]) ) << out[1].toStdString();
+    EXPECT_TRUE( out[2].contains( QString::fromUtf8("loaded before the choice") ) ) << out[2].toStdString();
 
     // an opengl32.dll in bin (copied there by the user, or by Setup.exe's component): that one
     const QString appDir = bin + QString::fromUtf8("/opengl32.dll");
     ASSERT_TRUE( QFile::copy(systemOpenGL, appDir) );
     out = runCheck(bin, "system");
-    ASSERT_GE(out.size(), 3);
+    ASSERT_GE(out.size(), 4);
     EXPECT_EQ( QString::fromUtf8("0"), out[0] ) << out[2].toStdString();
     EXPECT_TRUE( samePath(appDir, out[1]) ) << out[1].toStdString();
     ASSERT_TRUE( QFile::remove(appDir) );
@@ -255,7 +326,7 @@ TEST(OpenGLStartup, ChoosesAndLoads)
     // no software renderer: the system's, without a probe
     ASSERT_TRUE( QFile::remove(software) );
     out = runCheck(bin, nullptr);
-    ASSERT_GE(out.size(), 3);
+    ASSERT_GE(out.size(), 4);
     EXPECT_EQ( QString::fromUtf8("1"), out[0] ) << out[2].toStdString();
     EXPECT_TRUE( samePath(systemOpenGL, out[1]) ) << out[1].toStdString();
 }

@@ -1202,16 +1202,10 @@ because of Windows' 260-character ``MAX_PATH``.
 Both packages have a software OpenGL renderer in ``bin/mesa/``, for users
 whose graphics driver is not good enough: the installer's *OpenGL Software
 Renderer* component (``sgl``) copies its DLLs to ``bin/``, and users of the
-portable zip may copy them by hand. Natron.exe doesn't import
-``opengl32.dll`` (``Global/OpenGL32Imports.cpp`` defines the import pointers of
-the WGL functions that it calls): as it starts, it loads ``bin/opengl32.dll``
-if there is one, else the system's, unless ``NATRON_OPENGL`` says otherwise
-or a probe in a child process (``Natron.exe --probe-opengl``) finds that the
-system's can't run the viewer, and then the one of ``bin/mesa/``
-(``Engine/OpenGLStartup.h``); every later user of ``opengl32.dll``, Qt and the
-plug-ins included, gets that module. NatronRenderer.exe still imports it. It is osmesa-install's unmangled Mesa WGL
-build (`osmesa-install <https://github.com/devernay/osmesa-install>`_), the
-Mesa that Shadertoy's OSMesa is built from: ``opengl32.dll`` and the
+portable zip may copy them by hand. The renderer is osmesa-install's
+unmangled Mesa WGL build
+(`osmesa-install <https://github.com/devernay/osmesa-install>`_), the Mesa
+that Shadertoy's OSMesa is built from: ``opengl32.dll`` and the
 ``libgallium_wgl.dll`` that it loads, with the llvmpipe driver, LLVM (and on
 x86-64 winpthreads) linked statically, so that they need only Windows system
 DLLs. ``build-Windows-installer.sh`` downloads the release zip of the
@@ -1225,6 +1219,16 @@ of ``bin/``. Mesa, LLVM and winpthreads are under permissive licences
 left out of the source manifest. The ``natron-tests`` job prints the OpenGL
 renderer that each plug-in GUI test got, from Qt's log, and fails unless
 they are all llvmpipe.
+
+Natron.exe doesn't import ``opengl32.dll``: ``Global/OpenGL32Imports.cpp``
+defines the import pointers of the WGL functions that it calls. As it starts,
+it loads ``bin/opengl32.dll`` if there is one, else the one that
+``NATRON_OPENGL`` names, else the system's, unless a probe in a child process
+(``Natron.exe --probe-opengl``) finds that the system's can't run the viewer,
+and then the one of ``bin/mesa/`` (``Engine/OpenGLStartup.h``). ``Natron.exe
+-b`` makes the same choice without the probe. Every later user of
+``opengl32.dll``, Qt and the plug-ins included, gets that module.
+NatronRenderer.exe still imports it.
 
 The ``natron-tests`` job then runs Natron-Tests on Natron as users get it:
 on a fresh runner that never had MSYS2 (``windows-latest``, or

@@ -28,10 +28,16 @@
 
 #ifdef _WIN32
 
+// The names __imp_<function> are those of x86-64 and ARM64; i686 (_imp__<function>@<n>) and ARM64EC/ARM64X (other
+// mangled names) would keep the import of opengl32.dll without a word
+#if !( defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64) ) || defined(_M_ARM64EC) || defined(__arm64ec__)
+#error "Global/OpenGL32Imports.cpp: only for x86-64 and ARM64 (the names of the import pointers)"
+#endif
+
 #include <windows.h>
 
 namespace {
-// opengl32.dll: the one loaded, or the one that the usual search finds (the folder of the executable, then the system's)
+// opengl32.dll: the one loaded, or the one of the usual search (the folder of the executable, then the system's)
 HMODULE
 openGL32()
 {

@@ -189,16 +189,12 @@ uses the software renderer when the system's can't run the viewer: when it has
 no graphics driver (in a virtual machine, on a remote desktop, or with
 Windows' basic display driver), an OpenGL older than 2.0 or without the
 extensions that the viewer needs, or a driver that crashes. Otherwise it uses
-the graphics card. The console window, if you enabled it, says when Natron
-uses the software renderer.
+the graphics card. The check takes a moment at each start. The *About*
+window (in its libraries tab) and the console window, if you enabled it, say
+which OpenGL Natron chose and why.
 
-To choose yourself, set the environment variable ``NATRON_OPENGL`` before
-starting Natron:
-
-- ``NATRON_OPENGL=software``: always the software renderer;
-- ``NATRON_OPENGL=system``: always the system's OpenGL, without the check.
-
-The software renderer is also used when its DLLs are in ``bin\``:
+The software renderer is always used when its DLLs are in ``bin\``, whatever
+``NATRON_OPENGL`` says:
 
 - If you installed Natron: run ``Setup.exe`` again and select the *OpenGL
   Software Renderer (FOR LEGACY HARDWARE ONLY)* component. To use the graphics
@@ -207,6 +203,14 @@ The software renderer is also used when its DLLs are in ``bin\``:
   and ``libgallium_wgl.dll``, to ``bin\`` in the Natron folder. To use the
   graphics card again, delete them from ``bin\``.
 
+Otherwise, to choose yourself, set the environment variable ``NATRON_OPENGL``
+before starting Natron:
+
+- ``NATRON_OPENGL=software``: the software renderer;
+- ``NATRON_OPENGL=system``: the system's OpenGL, without the check.
+
+``Natron.exe -b`` (background renders) doesn't run the check: it uses the
+DLLs in ``bin\``, else what ``NATRON_OPENGL`` says, else the system's OpenGL.
 ``NatronRenderer.exe`` uses the software renderer for its OpenGL renders only
-when its DLLs are in ``bin\``; otherwise it uses the system's OpenGL, or renders
-on the CPU when the system's is not good enough.
+when its DLLs are in ``bin\``. Both render on the CPU when the OpenGL that
+they use is not good enough.

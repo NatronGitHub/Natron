@@ -46,10 +46,11 @@ NATRON_NAMESPACE_ENTER
  * gives an import of a DLL whose module name is already loaded the loaded one. The choice:
  * - an opengl32.dll in bin (the software renderer copied there by the user or Setup.exe's component): that one;
  * - NATRON_OPENGL=software or system: the software renderer of bin\mesa, or the system's;
- * - otherwise the system's, unless a probe, in a child process (Natron.exe --probe-opengl), finds that it can't run the
- *   viewer: no context, an OpenGL older than the viewer's (the Microsoft Basic Render Driver's 1.1 without a graphics
- *   driver, in virtual machines and on remote desktops), a missing extension, or a driver that crashes (a probe that hangs for 30 s keeps the system's); then
- *   the software renderer of bin\mesa, if there is one.
+ * - otherwise the system's, unless a probe, in a child process (Natron.exe --probe-opengl), finds that it can't run
+ *   the viewer: no context, an OpenGL older than the viewer's (the Microsoft Basic Render Driver's 1.1 without a
+ *   graphics driver, in virtual machines and on remote desktops), a missing extension, or a driver that crashes (a
+ *   probe that hangs for kProbeTimeoutMs keeps the system's); then the software renderer of bin\mesa, if there is one.
+ * Without the probe (Natron.exe -b), the last step is the system's.
  **/
 namespace OpenGLStartup {
 enum class Choice
@@ -57,6 +58,16 @@ enum class Choice
     eAppDir, // the opengl32.dll of bin
     eSystem, // the system's
     eSoftware, // the software renderer of bin\mesa
+};
+
+// A choice, why (in English, for the log), and how long the probe took (-1: no probe)
+struct Decision
+{
+    Choice choice = Choice::eSystem;
+    std::string reason;
+    long long probeMilliseconds = -1;
+    // the path of an opengl32.dll that the process had before the choice (UTF-8; for stderr only: it may name the user)
+    std::string loadedBefore;
 };
 
 // What a probe of an opengl32.dll found
@@ -68,20 +79,34 @@ struct ProbeResult
     std::string extensions;
 };
 
-// Whether an OpenGL of this version (GL_VERSION) and these extensions (GL_EXTENSIONS) runs the viewer
+/**
+ * @brief Whether an OpenGL runs the viewer: version NATRON_OPENGL_VERSION_REQUIRED_MAJOR.MINOR or later, with
+ * GL_ARB_vertex_buffer_object and GL_ARB_pixel_buffer_object (AppManagerPrivate::initGLAPISpecific() and the probe)
+ **/
+bool meetsViewerRequirements(int major, int minor, bool vertexBufferObject, bool pixelBufferObject);
+
+// The same, from the strings GL_VERSION and GL_EXTENSIONS of a context
 bool meetsViewerRequirements(const std::string& version, const std::string& extensions);
 
 /**
  * @brief The choice (see the namespace's comment): appDirHasOpenGL (an opengl32.dll in bin), environment (the value of
  * NATRON_OPENGL), hasSoftware (bin\mesa has opengl32.dll), and probeSystemSucceeded, called only if the choice depends
- * on it (whether the system's OpenGL runs the viewer). *reason: why, in English, for the log.
+ * on it (whether the system's OpenGL runs the viewer; empty: no probe, the system's).
  **/
-Choice choose(bool appDirHasOpenGL, const std::string& environment, bool hasSoftware,
-              const std::function<bool()>& probeSystemSucceeded, std::string* reason);
+Decision choose(bool appDirHasOpenGL, const std::string& environment, bool hasSoftware,
+                const std::function<bool()>& probeSystemSucceeded);
 
 #ifdef __NATRON_WIN32__
-// The argument of Natron.exe that runs probeSystem() and exits with its result (0: the viewer can run)
+// The argument of Natron.exe that runs the probe and exits with its status (probeExitStatus())
 constexpr const wchar_t* kProbeArgument = L"--probe-opengl";
+// The probe's status when the process had an opengl32.dll before it started: something that the executable imports
+// imports it, and the choice can't apply
+constexpr int kProbeAlreadyLoaded = 3;
+// How long the parent waits for the probe
+constexpr unsigned long kProbeTimeoutMs = 10000;
+
+// The path of module (an HMODULE; null: the executable), of any length ("" if unknown)
+std::wstring modulePath(void* module);
 
 /**
  * @brief Loads the system's opengl32.dll, makes a legacy context on a hidden window of this thread and reads it; for
@@ -89,21 +114,35 @@ constexpr const wchar_t* kProbeArgument = L"--probe-opengl";
  **/
 ProbeResult probeSystem();
 
-// The exit status of Natron.exe --probe-opengl: 0 if probeSystem() meets the viewer's requirements, else 1 (no
-// context: 2)
+// The exit status of Natron.exe --probe-opengl: 0 if result meets the viewer's requirements, else 1 (no context: 2)
 int probeExitStatus(const ProbeResult& result);
 
 /**
- * @brief Runs exe --probe-opengl, without a window, and waits at most timeoutMs: whether it exited with 0 (a crash, a
- * hang, which is then ended, or another status: false).
+ * @brief Natron.exe --probe-opengl: probeExitStatus(probeSystem()), or kProbeAlreadyLoaded, as the status of this
+ * process, which ends at once (TerminateProcess: no DLL shutdown, which could crash in a driver and change the result).
+ **/
+[[noreturn]] void probeAndExit();
+
+/**
+ * @brief Runs exe --probe-opengl, without a window, and waits at most timeoutMs: whether it exited with 0 (a crash, or
+ * another status: false; no answer in time, the probe is ended: true).
  **/
 bool probeSystemInChildProcess(const std::wstring& exe, unsigned long timeoutMs);
 
 /**
- * @brief Chooses (choose()) and loads the opengl32.dll of Natron.exe, whose folder is binDir: returns the choice, and
- * in *reason why. Call it before anything uses OpenGL.
+ * @brief Chooses (choose(); with probe, the probe of exe) and loads the opengl32.dll of an executable whose folder is
+ * binDir. If the process already has an opengl32.dll, keeps it and says so. Call it before anything uses OpenGL.
  **/
-Choice chooseAndLoad(const std::wstring& exe, const std::wstring& binDir, std::string* reason);
+Decision chooseAndLoad(const std::wstring& exe, const std::wstring& binDir, bool probe);
+
+/**
+ * @brief chooseAndLoad() for this executable (Natron.exe; probe: in the GUI only), and remembers the decision for
+ * startupDecision(). If the executable's path is unknown, loads the opengl32.dll that the usual search finds.
+ **/
+Decision chooseAndLoadForThisProcess(bool probe);
+
+// The decision of chooseAndLoadForThisProcess(), or null if it didn't run (NatronRenderer, the tests)
+const Decision* startupDecision();
 #endif
 } // namespace OpenGLStartup
 

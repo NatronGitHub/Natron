@@ -39,6 +39,18 @@ NATRON_NAMESPACE_ENTER
 
 namespace OpenGLStartup {
 bool
+meetsViewerRequirements(int major,
+                        int minor,
+                        bool vertexBufferObject,
+                        bool pixelBufferObject)
+{
+    const bool version = (major > NATRON_OPENGL_VERSION_REQUIRED_MAJOR) ||
+                         ( (major == NATRON_OPENGL_VERSION_REQUIRED_MAJOR) && (minor >= NATRON_OPENGL_VERSION_REQUIRED_MINOR) );
+
+    return version && vertexBufferObject && pixelBufferObject;
+}
+
+bool
 meetsViewerRequirements(const std::string& version,
                         const std::string& extensions)
 {
@@ -47,23 +59,22 @@ meetsViewerRequirements(const std::string& version,
     int major = 0;
     int minor = 0;
     bool digits = false;
-    while ( (i < version.size()) && std::isdigit( (unsigned char)version[i] ) ) {
+    while ( ( i < version.size() ) && std::isdigit( static_cast<unsigned char>(version[i]) ) ) {
         major = major * 10 + (version[i] - '0');
         digits = true;
         ++i;
     }
-    if ( !digits || (i >= version.size()) || (version[i] != '.') ) {
+    if ( !digits || ( i >= version.size() ) || (version[i] != '.') ) {
         return false;
     }
     ++i;
     digits = false;
-    while ( (i < version.size()) && std::isdigit( (unsigned char)version[i] ) ) {
+    while ( ( i < version.size() ) && std::isdigit( static_cast<unsigned char>(version[i]) ) ) {
         minor = minor * 10 + (version[i] - '0');
         digits = true;
         ++i;
     }
-    if ( !digits || (major < NATRON_OPENGL_VERSION_REQUIRED_MAJOR) ||
-         ( (major == NATRON_OPENGL_VERSION_REQUIRED_MAJOR) && (minor < NATRON_OPENGL_VERSION_REQUIRED_MINOR) ) ) {
+    if (!digits) {
         return false;
     }
     // (whole names of the space-separated list)
@@ -76,54 +87,45 @@ meetsViewerRequirements(const std::string& version,
         pbo = pbo || (name == "GL_ARB_pixel_buffer_object");
     }
 
-    return vbo && pbo;
+    return meetsViewerRequirements(major, minor, vbo, pbo);
 }
 
-Choice
+Decision
 choose(bool appDirHasOpenGL,
        const std::string& environment,
        bool hasSoftware,
-       const std::function<bool()>& probeSystemSucceeded,
-       std::string* reason)
+       const std::function<bool()>& probeSystemSucceeded)
 {
     std::string env;
     for (char c : environment) {
-        env += (char)std::tolower( (unsigned char)c );
+        env += static_cast<char>( std::tolower( static_cast<unsigned char>(c) ) );
     }
+    Decision d;
     if (appDirHasOpenGL) {
-        *reason = "the opengl32.dll in the folder of Natron.exe";
-
-        return Choice::eAppDir;
-    }
-    if (env == "software") {
+        d.choice = Choice::eAppDir;
+        d.reason = "the opengl32.dll in the folder of Natron.exe";
+    } else if (env == "software") {
         if (hasSoftware) {
-            *reason = "the software OpenGL renderer of bin\\mesa (NATRON_OPENGL=software)";
-
-            return Choice::eSoftware;
+            d.choice = Choice::eSoftware;
+            d.reason = "the software OpenGL renderer of bin\\mesa (NATRON_OPENGL=software)";
+        } else {
+            d.reason = "the system's OpenGL (NATRON_OPENGL=software, but bin\\mesa has no opengl32.dll)";
         }
-        *reason = "the system's OpenGL (NATRON_OPENGL=software, but bin\\mesa has no opengl32.dll)";
-
-        return Choice::eSystem;
+    } else if (env == "system") {
+        d.reason = "the system's OpenGL (NATRON_OPENGL=system)";
+    } else if (!hasSoftware) {
+        d.reason = "the system's OpenGL (no software renderer in bin\\mesa)";
+    } else if (!probeSystemSucceeded) {
+        d.reason = "the system's OpenGL (not checked)";
+    } else if ( probeSystemSucceeded() ) {
+        d.reason = "the system's OpenGL";
+    } else {
+        d.choice = Choice::eSoftware;
+        d.reason = "the software OpenGL renderer of bin\\mesa: the system's OpenGL can't run the viewer (no context, an "
+                   "OpenGL older than the viewer's, a missing extension, or a driver that crashed)";
     }
-    if (env == "system") {
-        *reason = "the system's OpenGL (NATRON_OPENGL=system)";
 
-        return Choice::eSystem;
-    }
-    if (!hasSoftware) {
-        *reason = "the system's OpenGL (no software renderer in bin\\mesa)";
-
-        return Choice::eSystem;
-    }
-    if ( !probeSystemSucceeded || probeSystemSucceeded() ) {
-        *reason = "the system's OpenGL";
-
-        return Choice::eSystem;
-    }
-    *reason = "the software OpenGL renderer of bin\\mesa: the system's OpenGL can't run the viewer (no context, an OpenGL "
-              "older than the viewer's, a missing extension, or a driver that crashed)";
-
-    return Choice::eSoftware;
+    return d;
 }
 
 #ifdef __NATRON_WIN32__
@@ -149,6 +151,15 @@ fileExists(const std::wstring& path)
     return (attributes != INVALID_FILE_ATTRIBUTES) && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+// The folder of path ("" if none)
+std::wstring
+folderOf(const std::wstring& path)
+{
+    const std::wstring::size_type slash = path.find_last_of(L"\\/");
+
+    return (slash == std::wstring::npos) ? std::wstring() : path.substr(0, slash);
+}
+
 template <typename F>
 F
 procOf(HMODULE module,
@@ -159,7 +170,31 @@ procOf(HMODULE module,
 }
 
 const wchar_t* const kProbeWindowClass = L"NatronOpenGLProbe";
+
+Decision g_startupDecision;
+bool g_hasStartupDecision = false;
 } // anon namespace
+
+std::wstring
+modulePath(void* module)
+{
+    std::wstring path(MAX_PATH, L'\0');
+    for (;;) {
+        const DWORD n = GetModuleFileNameW( static_cast<HMODULE>(module), &path[0], static_cast<DWORD>( path.size() ) );
+        if (n == 0) {
+            return std::wstring();
+        }
+        if ( n < path.size() ) {
+            path.resize(n);
+
+            return path;
+        }
+        if (path.size() >= 32768) {
+            return std::wstring(); // longer than Windows allows
+        }
+        path.resize(path.size() * 2); // cut: a larger buffer
+    }
+}
 
 ProbeResult
 probeSystem()
@@ -209,12 +244,15 @@ probeSystem()
         if ( context && makeCurrent(dc, context) ) {
             result.context = true;
             const unsigned int kVersion = 0x1F02, kRenderer = 0x1F01, kExtensions = 0x1F03;
-            const unsigned char* version = getString(kVersion);
-            const unsigned char* renderer = getString(kRenderer);
-            const unsigned char* extensions = getString(kExtensions);
-            result.version = version ? (const char*)version : "";
-            result.renderer = renderer ? (const char*)renderer : "";
-            result.extensions = extensions ? (const char*)extensions : "";
+            // (GL_VERSION etc. are GLubyte strings)
+            auto text = [&getString](unsigned int name) {
+                const unsigned char* value = getString(name);
+
+                return value ? std::string( reinterpret_cast<const char*>(value) ) : std::string();
+            };
+            result.version = text(kVersion);
+            result.renderer = text(kRenderer);
+            result.extensions = text(kExtensions);
             makeCurrent(nullptr, nullptr);
         }
         if (context) {
@@ -238,6 +276,14 @@ probeExitStatus(const ProbeResult& result)
     }
 
     return meetsViewerRequirements(result.version, result.extensions) ? 0 : 1;
+}
+
+void
+probeAndExit()
+{
+    const int status = GetModuleHandleW(L"opengl32.dll") ? kProbeAlreadyLoaded : probeExitStatus( probeSystem() );
+    TerminateProcess( GetCurrentProcess(), static_cast<UINT>(status) );
+    ExitProcess( static_cast<UINT>(status) ); // (not reached)
 }
 
 bool
@@ -269,21 +315,44 @@ probeSystemInChildProcess(const std::wstring& exe,
     return succeeded;
 }
 
-Choice
+Decision
 chooseAndLoad(const std::wstring& exe,
               const std::wstring& binDir,
-              std::string* reason)
+              bool probe)
 {
     const std::wstring appDirOpenGL = binDir + L"\\opengl32.dll";
     const std::wstring softwareOpenGL = binDir + L"\\mesa\\opengl32.dll";
+    Decision d;
+    if ( HMODULE loaded = GetModuleHandleW(L"opengl32.dll") ) {
+        // (imported by a DLL that the executable imports: the choice can't apply)
+        const std::wstring path = modulePath(loaded);
+        const std::wstring folder = folderOf(path);
+        d.choice = (_wcsicmp( folder.c_str(), binDir.c_str() ) == 0) ? Choice::eAppDir :
+                   (_wcsicmp( folder.c_str(), folderOf(softwareOpenGL).c_str() ) == 0) ? Choice::eSoftware : Choice::eSystem;
+        d.reason = (d.choice == Choice::eAppDir) ? "the opengl32.dll in the folder of Natron.exe" :
+                   (d.choice == Choice::eSoftware) ? "the software OpenGL renderer of bin\\mesa" : "the system's OpenGL";
+        d.reason += ", loaded before the choice by a DLL that Natron.exe imports";
+        d.loadedBefore = StrUtils::utf16_to_utf8(path);
+
+        return d;
+    }
     const wchar_t* environment = _wgetenv(L"NATRON_OPENGL");
-    const std::function<bool()> probe = [&exe]() {
-        return probeSystemInChildProcess(exe, 30000);
-    };
-    const Choice choice = choose(fileExists(appDirOpenGL), environment ? StrUtils::utf16_to_utf8(environment) : std::string(),
-                                 fileExists(softwareOpenGL), probe, reason);
+    long long milliseconds = -1;
+    std::function<bool()> probeSystemSucceeded;
+    if (probe) {
+        probeSystemSucceeded = [&exe, &milliseconds]() {
+            const ULONGLONG start = GetTickCount64();
+            const bool succeeded = probeSystemInChildProcess(exe, kProbeTimeoutMs);
+            milliseconds = static_cast<long long>(GetTickCount64() - start);
+
+            return succeeded;
+        };
+    }
+    d = choose(fileExists(appDirOpenGL), environment ? StrUtils::utf16_to_utf8(environment) : std::string(),
+               fileExists(softwareOpenGL), probeSystemSucceeded);
+    d.probeMilliseconds = milliseconds;
     HMODULE loaded = nullptr;
-    switch (choice) {
+    switch (d.choice) {
     case Choice::eAppDir:
         // (its own DLLs, e.g. Mesa's libgallium_wgl.dll, from its folder)
         loaded = LoadLibraryExW(appDirOpenGL.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
@@ -294,19 +363,42 @@ chooseAndLoad(const std::wstring& exe,
     case Choice::eSystem:
         break;
     }
-    if ( !loaded && (choice != Choice::eSystem) ) {
-        *reason += " (could not be loaded: the system's OpenGL instead)";
+    if ( !loaded && (d.choice != Choice::eSystem) ) {
+        d.reason += " (could not be loaded: the system's OpenGL instead)";
+        d.choice = Choice::eSystem;
     }
     if (!loaded) {
         const std::wstring path = systemOpenGLPath();
         if ( !path.empty() ) {
             LoadLibraryW( path.c_str() );
         }
-
-        return Choice::eSystem;
     }
 
-    return choice;
+    return d;
+}
+
+Decision
+chooseAndLoadForThisProcess(bool probe)
+{
+    const std::wstring exe = modulePath(nullptr);
+    const std::wstring binDir = folderOf(exe);
+    if ( binDir.empty() ) {
+        // (the usual search: the folder of the executable, then the system's)
+        LoadLibraryW(L"opengl32.dll");
+        g_startupDecision = Decision();
+        g_startupDecision.reason = "the opengl32.dll of the usual search (the path of Natron.exe is unknown)";
+    } else {
+        g_startupDecision = chooseAndLoad(exe, binDir, probe);
+    }
+    g_hasStartupDecision = true;
+
+    return g_startupDecision;
+}
+
+const Decision*
+startupDecision()
+{
+    return g_hasStartupDecision ? &g_startupDecision : nullptr;
 }
 
 #endif // __NATRON_WIN32__
