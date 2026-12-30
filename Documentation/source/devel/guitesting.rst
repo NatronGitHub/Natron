@@ -87,6 +87,10 @@ Natron's sources have a longer version of this example, the GUI smoke test, and 
 Natron under lldb and prints the backtraces of all threads when it crashes: see :ref:`maint-gui-tests`
 in the Maintainers Guide. To catch a crash of your own test, run Natron under a debugger.
 
+The screenshots of this documentation are made the same way, by the ``shots_*.py`` scripts of
+``Documentation/source/screenshots/`` in Natron's sources (``docshots.py`` there says how to run
+them): run them again after a change to the part of the interface that they show.
+
 Tips
 ----
 
