@@ -72,8 +72,9 @@ NodeGraph::getFullSceneScreenShot()
     // Make sure the visible rect is included in the scene rect
     sceneR = sceneR.united(viewRect);
 
-    int navWidth = std::ceil(width() * NATRON_NAVIGATOR_BASE_WIDTH);
-    int navHeight = std::ceil(height() * NATRON_NAVIGATOR_BASE_HEIGHT);
+    const QSize navSize = navigatorSize( size() );
+    const int navWidth = navSize.width();
+    const int navHeight = navSize.height();
 
     // Make sceneR and viewRect keep the same aspect ratio as the navigator
     double scaleFactor = 1.;

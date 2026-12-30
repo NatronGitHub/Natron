@@ -319,8 +319,9 @@ NodeGraph::paintEvent(QPaintEvent* e)
         ///Set the cache size overlay to be in the top left corner of the view
         _imp->_cacheSizeText->setPos( visibleScene.topLeft() );
 
-        double navWidth = NATRON_NAVIGATOR_BASE_WIDTH * width();
-        double navHeight = NATRON_NAVIGATOR_BASE_HEIGHT * height();
+        const QSize navSize = navigatorSize( size() );
+        const int navWidth = navSize.width();
+        const int navHeight = navSize.height();
         QPoint btmRightWidget = visibleWidget.bottomRight();
         QPoint navTopLeftWidget = btmRightWidget - QPoint(navWidth, navHeight );
         QPointF navTopLeftScene = mapToScene(navTopLeftWidget);

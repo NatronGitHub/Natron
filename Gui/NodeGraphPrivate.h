@@ -73,6 +73,15 @@ CLANG_DIAG_ON(uninitialized)
 
 NATRON_NAMESPACE_ENTER
 
+// The size of the navigator in a node graph view of the given size: the thumbnail is drawn (NodeGraph::paintEvent()),
+// rendered (getFullSceneScreenShot()) and takes the clicks (isNearbyNavigator()) at this one size, rounded up
+inline QSize
+navigatorSize(const QSize& view)
+{
+    return QSize( static_cast<int>( std::ceil(view.width() * NATRON_NAVIGATOR_BASE_WIDTH) ),
+                  static_cast<int>( std::ceil(view.height() * NATRON_NAVIGATOR_BASE_HEIGHT) ) );
+}
+
 // The navigator shows sceneR (the nodes and the visible part of the graph) in a thumbnail of navWidth x navHeight
 // pixels, centred, with the aspect ratio of sceneR. Gives the scale from the scene to the thumbnail and the size of
 // sceneR in it, or false if there is nothing to show. The scene fits in the thumbnail, and its size is at least one
