@@ -1035,13 +1035,13 @@ def show_preferences_page(label):
     window = preferences_window()
     check(window is not None, "the Preferences window is not shown")
     for tree in window.findChildren(QtWidgets.QTreeWidget):
-        items = tree.findItems(label, QtCore.Qt.MatchExactly | QtCore.Qt.MatchRecursive) if tree.isVisible() else []
-        if items:
-            tree.scrollToItem(items[0])
-            center = tree.visualItemRect(items[0]).center()
+        rows = [index for text, index in tree_rows(tree) if text == label] if tree.isVisible() else []
+        if rows:
+            tree.scrollTo(rows[0])
+            center = tree.visualRect(rows[0]).center()
             mouse_click(tree.viewport(), center.x(), center.y())
             wait_idle()
-            check(tree.currentItem() is items[0], "the click did not show the %s page" % label)
+            check(tree.currentIndex() == rows[0], "the click did not show the %s page" % label)
             return
     check(False, "no %s page in the Preferences" % label)
 
