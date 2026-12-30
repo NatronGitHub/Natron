@@ -792,6 +792,13 @@ if(NATRON_BUILD_GUI_TESTS)
 else()
     set(NatronGuiTests_SCRIPTS)
 endif()
+# Linux and BSD: the system's fontconfig configuration with grayscale antialiasing (Tests/gui/fonts-grayscale.conf):
+# natroncontrast.py measures text at the core of its glyphs, which subpixel antialiasing tints (Ubuntu turns it on)
+if(UNIX AND NOT APPLE)
+    set(_natron_gui_test_fonts ";FONTCONFIG_FILE=${CMAKE_CURRENT_SOURCE_DIR}/gui/fonts-grayscale.conf")
+else()
+    set(_natron_gui_test_fonts "")
+endif()
 foreach(_natron_gui_test ${NatronGuiTests_SCRIPTS})
     get_filename_component(_natron_gui_test_name "${_natron_gui_test}" NAME_WE)
     string(REGEX REPLACE "^test_" "" _natron_gui_test_name "${_natron_gui_test_name}")
@@ -836,13 +843,6 @@ foreach(_natron_gui_test ${NatronGuiTests_SCRIPTS})
         string(REGEX REPLACE "^# NatronGuiTest: env " "" _natron_gui_test_env_line "${_natron_gui_test_env_line}")
         string(APPEND _natron_gui_test_env ";${_natron_gui_test_env_line}")
     endforeach()
-    # Linux and BSD: the system's fontconfig configuration with grayscale antialiasing (Tests/gui/fonts-grayscale.conf):
-    # natroncontrast.py measures text at the core of its glyphs, which subpixel antialiasing tints (Ubuntu turns it on)
-    if(UNIX AND NOT APPLE)
-        set(_natron_gui_test_fonts ";FONTCONFIG_FILE=${CMAKE_CURRENT_SOURCE_DIR}/gui/fonts-grayscale.conf")
-    else()
-        set(_natron_gui_test_fonts "")
-    endif()
     set_tests_properties(${_natron_gui_test_target} PROPERTIES
         LABELS "${_natron_gui_test_labels}"
         SKIP_RETURN_CODE 77
