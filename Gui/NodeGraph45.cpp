@@ -438,7 +438,7 @@ FindNodeDialog::forceUpdateFindResults()
 void
 FindNodeDialog::onButtonClicked(QAbstractButton* button)
 {
-    if (button == (QAbstractButton*)_imp->nextButton) {
+    if (button == (QAbstractButton * )_imp->nextButton) {
         QString filterText = _imp->filter->text();
 
         if (_imp->currentFilter != filterText) {

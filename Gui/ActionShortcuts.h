@@ -692,9 +692,9 @@ public:
 class ActionWithShortcut
     : public QAction
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 private:
     QString _group;
@@ -738,9 +738,9 @@ public:
 class ToolTipActionShortcut
     : public ActionWithShortcut
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
     QWidget* _widget;
     QString _originalToolTip;
@@ -803,7 +803,7 @@ public:
 
     void updateActionsShortcut()
     {
-        for (std::list<ActionWithShortcut*>::iterator it = actions.begin(); it != actions.end(); ++it) {
+        for (std::list<ActionWithShortcut * >::iterator it = actions.begin(); it != actions.end(); ++it) {
             if ( !modifiers.empty() ) {
                 (*it)->setShortcutWrapper( actionID, makeKeySequence( modifiers.front(), currentShortcut.front() ) );
             }

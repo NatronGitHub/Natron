@@ -102,7 +102,7 @@ Gui::Gui(const GuiAppInstancePtr& app,
     setAttribute(Qt::WA_DeleteOnClose, true);
 
 #ifdef Q_OS_DARWIN
-     QObject::connect( appPTR, SIGNAL(dockClicked()), this, SLOT(dockClicked()) );
+    QObject::connect( appPTR, SIGNAL(dockClicked()), this, SLOT(dockClicked()) );
 #endif
 #ifdef DEBUG
     qDebug() << "Gui::Gui()" << (void*)(this);
@@ -123,7 +123,7 @@ Gui::~Gui()
         QMutexLocker k(&_imp->_viewerTabsMutex);
         viewers.swap(_imp->_viewerTabs);
     }
-    for (std::list<ViewerTab*>::iterator it = viewers.begin(); it != viewers.end(); ++it) {
+    for (std::list<ViewerTab * >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
         delete *it;
     }
 
@@ -131,7 +131,7 @@ Gui::~Gui()
     // widgets too, which notifyGuiClosing() did not reach, and ~PyPanel() unregisters them from this Gui
     {
         QList<QPointer<Python::PyPanel> > panels;
-        Q_FOREACH(Python::PyPanel* panel, findChildren<Python::PyPanel*>(QString(), Qt::FindDirectChildrenOnly)) {
+        Q_FOREACH (Python::PyPanel* panel, findChildren<Python::PyPanel*>(QString(), Qt::FindDirectChildrenOnly)) {
             panels.push_back( QPointer<Python::PyPanel>(panel) );
         }
         for (int i = 0; i < panels.size(); ++i) {
@@ -145,7 +145,7 @@ Gui::~Gui()
     _imp->_groups.clear();
     {
         QList<QPointer<NodeGraph> > graphs;
-        Q_FOREACH(NodeGraph* graph, findChildren<NodeGraph*>()) {
+        Q_FOREACH (NodeGraph* graph, findChildren<NodeGraph*>()) {
             if (graph != _imp->_nodeGraphArea) {
                 graphs.push_back( QPointer<NodeGraph>(graph) );
             }
@@ -287,7 +287,7 @@ Gui::abortProject(bool quitApp,
 
     // stop viewers before anything else
     std::list<ViewerTab*> viewers = getViewersList();
-    for (std::list<ViewerTab*>::iterator it = viewers.begin(); it != viewers.end(); ++it) {
+    for (std::list<ViewerTab * >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
         (*it)->abortRendering();
     }
 
@@ -503,7 +503,7 @@ Gui::eventFilter(QObject *target,
         // their widgets alive until Python was finalized, after the knobs were destroyed (#1554).
         return e->type() != QEvent::DeferredDelete;
     }
-    if ( dynamic_cast<QInputEvent*>(e) ) {
+    if ( dynamic_cast<QInputEvent * >(e) ) {
         /*Make top level instance this instance since it receives all
            user inputs.*/
         GuiAppInstancePtr app = getApp();
