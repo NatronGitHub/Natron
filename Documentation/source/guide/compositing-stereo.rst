@@ -36,7 +36,7 @@ Hovering over an entry of the **Output Layer** menu shows in which views that la
 
 .. image:: _images/multiview11.png
 
-The **Output Layer** menu of the Read node lists the layers of all the views of the file. This file stores each view in its own parts, an RGBA part and a depth part per view. The color parts of the views make one layer, ``Color.RGBA``, present in both views. The depth parts are listed once per view, named after their part: ``depth.left.Z`` and ``depth.right.Z``. Each of them works only in its own view: in the other view, the Read node reports that it cannot find the layer.
+The **Output Layer** menu of the Read node lists the layers of all the views of the file. This file stores each view in its own parts, an RGBA part and a depth part per view. The parts of the same layer in the two views make one entry of the menu, which reads the part of the view being rendered: the color parts make ``Color.RGBA`` and the depth parts make ``depth.Z``, both present in both views.
 
 .. image:: _images/multiview04.png
 
