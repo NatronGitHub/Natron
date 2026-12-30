@@ -1176,8 +1176,8 @@ TimeLineGui::recenterOnBounds()
 }
 
 void
-TimeLineGui::centerOn_tripleSync(SequenceTime left,
-                                 SequenceTime right)
+TimeLineGui::centerOn_tripleSync(double left,
+                                 double right)
 {
     double curveWidth = right - left;
     double w = width();
@@ -1193,8 +1193,8 @@ TimeLineGui::centerOn_tripleSync(SequenceTime left,
 }
 
 void
-TimeLineGui::getVisibleRange(SequenceTime* left,
-                             SequenceTime* right) const
+TimeLineGui::getVisibleRange(double* left,
+                             double* right) const
 {
     *left = _imp->tlZoomCtx.left;
     double w = width();

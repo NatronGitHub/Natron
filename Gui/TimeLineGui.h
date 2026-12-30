@@ -128,9 +128,11 @@ public:
 
     void setTimeFormatFrames(bool value);
 
-    void centerOn_tripleSync(SequenceTime left, SequenceTime right);
+    // the visible range, in frames: not rounded to whole frames, so that the views synchronized with it
+    // (Gui::isTripleSyncEnabled()) show the same range
+    void centerOn_tripleSync(double left, double right);
 
-    void getVisibleRange(SequenceTime* left, SequenceTime* right) const;
+    void getVisibleRange(double* left, double* right) const;
 
     /// the frames on the cached-frames line (in RAM or on disk), in increasing order
     std::list<SequenceTime> getCachedFrames() const;

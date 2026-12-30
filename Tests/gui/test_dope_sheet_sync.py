@@ -88,5 +88,19 @@ check_synced("after panning the Dope Sheet")
 NatronGuiTest.drag(CE, 10, 1.0, 25, 1.0, steps=10, button="middle")
 wait_idle()
 check_synced("after panning the Curve Editor")
+# zoomed in on a few frames, where a frame is many pixels: the views follow to the pixel, not to the frame
+for _ in range(40):
+    first, last, _ = ranges()[0]
+    if last - first < 20:
+        break
+    NatronGuiTest.wheelEvent(DS, (first + last) / 2.0, par_y, 120)
+    wait_idle()
+first, last, _ = ranges()[0]
+check(last - first < 20, "the Dope Sheet still shows %g frames after zooming in" % (last - first))
+check_synced("after zooming the Dope Sheet in")
+middle = (first + last) / 2.0
+NatronGuiTest.drag(DS, middle, par_y, middle - 0.35, par_y, steps=5, button="middle")
+wait_idle()
+check_synced("after panning the Dope Sheet by a third of a frame")
 click("viewerTripleSync", 5, 5)
 check(not find_widget("viewerTripleSync").isChecked(), "the second click did not uncheck the sync button")

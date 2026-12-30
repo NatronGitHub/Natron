@@ -895,8 +895,8 @@ ViewerTab::centerOn(SequenceTime left,
 }
 
 void
-ViewerTab::centerOn_tripleSync(SequenceTime left,
-                               SequenceTime right)
+ViewerTab::centerOn_tripleSync(double left,
+                               double right)
 {
     _imp->timeLineGui->centerOn_tripleSync(left, right);
 }
@@ -1399,7 +1399,7 @@ ViewerTab::toggleTripleSync(bool toggled)
         //Sync curve editor and dopesheet tree width
         cEditor->setTreeWidgetWidth( deditor->getTreeWidgetWidth() );
 
-        SequenceTime left, right;
+        double left, right;
         _imp->timeLineGui->getVisibleRange(&left, &right);
         getGui()->centerOpenedViewersOn(left, right);
         deditor->centerOn(left, right);

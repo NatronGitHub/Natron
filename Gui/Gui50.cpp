@@ -1135,8 +1135,8 @@ Gui::isTripleSyncEnabled() const
 }
 
 void
-Gui::centerOpenedViewersOn(SequenceTime left,
-                           SequenceTime right)
+Gui::centerOpenedViewersOn(double left,
+                           double right)
 {
     const std::list<ViewerTab *> &viewers = getViewersList();
 

@@ -496,7 +496,7 @@ public:
     void setCurveEditorTreeWidth(int width);
 
 
-    void centerOpenedViewersOn(SequenceTime left, SequenceTime right);
+    void centerOpenedViewersOn(double left, double right);
 
     bool isAboutToClose() const;
 
