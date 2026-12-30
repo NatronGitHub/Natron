@@ -10,6 +10,7 @@ viewer = viewer_node(app)
 v = app.getViewer("Viewer1")
 gen = app.createNode(GENERATOR)
 viewer.connectInput(0, gen)
+give_viewer_room()  # room for the image and the overlays on a small screen
 fit_viewer()
 x, y = rod_center(gen)
 EXPECTED = srgb8(0.5)

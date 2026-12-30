@@ -15,6 +15,7 @@ const = app.createNode(CONSTANT)
 color = const.getParam("color")
 color.set(0.5, 0.5, 0.5, 1.0)
 viewer.connectInput(0, const)
+give_viewer_room()  # room for the region of interest and its handles on a small screen
 fit_viewer()
 cx, cy = rod_center(const)
 TOL = 3

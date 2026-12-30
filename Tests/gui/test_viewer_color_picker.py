@@ -13,6 +13,9 @@ require_plugin(RAMP)
 viewer = viewer_node(app)
 ramp = app.createNode(RAMP)
 viewer.connectInput(0, ramp)
+# room for the image on a small screen (its height and width): a zoomed-out viewer reads its colours from a coarser
+# mipmap level
+give_viewer_room(width_share=0.9)
 fit_viewer()
 Y = 128.5
 # the pen events are at whole screen pixels: the image point under the pointer is within a screen pixel of the point

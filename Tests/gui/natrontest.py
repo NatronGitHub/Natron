@@ -252,6 +252,45 @@ def pane_widgets():
     return [w for w in all_widgets() if w.metaObject().className() == "Natron::TabWidget"]
 
 
+def give_room(widget, share=0.75, width_share=None):
+    """Gives the docked pane that contains widget share of the height of the window (the vertical splitter it is in),
+    and width_share (if given) of its width (the horizontal splitter around that one), as drags of the splitters'
+    handles do.
+
+    The default layout shares the height of the main window between the viewers' pane and the Node Graph's, and its
+    width between them and the Properties bin: on a small screen (the macOS CI runner's is 1024x768, against
+    1280x1024 under Xvfb on Linux) a viewer is then about 160 pixels high, where shapes and overlays of a few hundred
+    pixels of the image cover each other, and the node graph shows a few nodes. A test that needs room in one of them
+    calls this first (see give_viewer_room()).
+    """
+    QtCore, _, QtWidgets = qt_modules()
+    child = widget
+    while child is not None and child.metaObject().className() != "Natron::TabWidget":
+        child = child.parentWidget()
+    check(child is not None, "%s is in no pane" % widget.objectName())
+    shares = {QtCore.Qt.Vertical: share, QtCore.Qt.Horizontal: width_share}
+    while child is not None and not child.isWindow():
+        splitter = child.parentWidget()
+        if isinstance(splitter, QtWidgets.QSplitter) and shares.get(splitter.orientation()) is not None:
+            sizes = splitter.sizes()
+            total = sum(sizes)
+            mine = int(total * shares[splitter.orientation()])
+            index = splitter.indexOf(child)
+            others = max(1, len(sizes) - 1)
+            splitter.setSizes([mine if i == index else (total - mine) // others for i in range(len(sizes))])
+            shares[splitter.orientation()] = None  # the innermost splitter of each orientation
+        child = splitter
+    wait_idle()
+
+
+def give_viewer_room(name="Viewer1", share=0.75, width_share=None):
+    """Gives the pane of the viewer share of the height of the window, and width_share of its width if given (see
+    give_room()); fit_viewer() after it fits the image to the new size."""
+    viewers = [w for w in all_widgets() if w.metaObject().className() == "Natron::ViewerTab" and w.objectName() == name]
+    check(len(viewers) == 1, "%d viewer tabs named %s" % (len(viewers), name))
+    give_room(viewers[0], share, width_share)
+
+
 def fit_viewer(name="Viewer1"):
     """Fit the image in the viewer (the F key)."""
     NatronGuiTest.sendKey(name, "F")
