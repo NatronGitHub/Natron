@@ -495,6 +495,10 @@ public:
     void setDopeSheetTreeWidth(int width);
     void setCurveEditorTreeWidth(int width);
 
+    // Gives the trees of the Curve Editor and of the Dope Sheet the same width, that of the Curve Editor's
+    // (fromCurveEditor) or of the Dope Sheet's, or of the other one if that editor has not been shown yet
+    void syncTreeWidgetWidths(bool fromCurveEditor);
+
 
     void centerOpenedViewersOn(double left, double right);
 

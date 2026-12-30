@@ -321,7 +321,7 @@ HierarchyViewPrivate::HierarchyViewPrivate(HierarchyView *qq)
     : q_ptr(qq),
     dopeSheetModel(0),
     gui(0),
-    _canResizeOtherWidget(true)
+    _canResizeOtherWidget(false) // until the editor is shown (DopeSheetEditor::showEvent())
 {}
 
 HierarchyViewPrivate::~HierarchyViewPrivate()
@@ -720,7 +720,8 @@ HierarchyView::resizeEvent(QResizeEvent* e)
 {
     QTreeWidget::resizeEvent(e);
 
-    if ( _imp->_canResizeOtherWidget && _imp->gui->isTripleSyncEnabled() ) {
+    // only a tree shown: that of an editor in a hidden tab resizes with the window (see also showEvent())
+    if ( _imp->_canResizeOtherWidget && isVisible() && _imp->gui->isTripleSyncEnabled() ) {
         _imp->gui->setCurveEditorTreeWidth( e->size().width() );
     }
 }

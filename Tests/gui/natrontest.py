@@ -942,6 +942,60 @@ def show_tab(objectName):
     raise AssertionError("no tab %s in the panes" % objectName)
 
 
+def show_tab_labelled(label):
+    """Make the tab labelled label (e.g. "Curve Editor") the current tab of its pane, without showing the tabs before
+    it (show_tab() shows each tab of the pane in turn until it finds its widget)."""
+    QtWidgets = qt_modules()[2]
+    app = natron.getGuiInstance(0)
+    for w in pane_widgets():
+        pane = app.getTabWidget(w.objectName())
+        if pane is None:
+            continue
+        for bar in w.findChildren(QtWidgets.QTabBar):
+            for i in range(bar.count()):
+                if bar.tabText(i) == label:
+                    pane.setCurrentIndex(i)
+                    wait_idle()
+                    return pane
+    raise AssertionError("no tab labelled %s in the panes" % label)
+
+
+# the tree, the view and the splitter of the editors whose tree widths the sync of the viewer keeps the same
+SYNCED_EDITORS = {"Curve Editor": ("CurveEditorTree", "CurveEditorCurves"),
+                  "Dope Sheet": ("DopeSheetHierarchy", "DopeSheetView")}
+
+
+def check_tree_sync_on_first_show(first, second):
+    """With the sync button of the viewer on, the editor second (a tab label of SYNCED_EDITORS), shown for the first
+    time, gets the tree width given to the tree of first, and its curves or keyframes the rest of its width: a tab
+    never shown has no width, and the view of second got none (collapsed, it stayed so)."""
+    QtWidgets = qt_modules()[2]
+    gen = natron.getGuiInstance(0).createNode(GENERATOR)
+    gen.getParam("par").setValueAtTime(1.0, 10)
+    open_settings_panel(gen)
+    show_tab_labelled(first)
+    click("viewerTripleSync", 5, 5)
+    check(find_widget("viewerTripleSync").isChecked(), "the click did not check the sync button")
+    # a drag of the handle of first's tree, with the sync on
+    tree = find_widget(SYNCED_EDITORS[first][0])
+    splitter = tree.parentWidget()
+    while not isinstance(splitter, QtWidgets.QSplitter):
+        splitter = splitter.parentWidget()
+    total = sum(splitter.sizes())
+    splitter.setSizes([int(0.55 * total), total - int(0.55 * total)])
+    wait_idle()
+    width = splitter.sizes()[0]
+    show_tab_labelled(second)
+    tree2, view2 = (find_widget(n) for n in SYNCED_EDITORS[second])
+    print("%s %d wide, then %s: its tree %d wide, its view %d" % (first, width, second, tree2.width(), view2.width()))
+    check(view2.width() > 50, "%s, shown for the first time with the sync on, is %d pixels wide" % (view2.objectName(),
+                                                                                                      view2.width()))
+    check(abs(tree2.width() - width) <= 2, "the tree of %s, shown for the first time with the sync on, is %d pixels "
+          "wide, not %d as that of %s" % (second, tree2.width(), width, first))
+    check(abs(splitter.sizes()[0] - width) <= 2, "the tree of %s went from %d to %d pixels wide when %s was shown"
+          % (first, width, splitter.sizes()[0], second))
+
+
 def is_visible_in(target, x, y):
     """Whether the target coordinates (x, y) (e.g. a keyframe in the Curve Editor) are in the widget."""
     wx, wy, w, h = NatronGuiTest.getWidgetPosition(target, x, y)

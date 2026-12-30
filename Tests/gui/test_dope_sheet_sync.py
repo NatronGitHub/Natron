@@ -77,11 +77,23 @@ after = ranges()
 check(after[0][0] > before[0][0] + 5, "the middle drag did not pan the Dope Sheet: %r then %r" % (before[0], after[0]))
 check(after[1] == before[1], "without sync, panning the Dope Sheet panned the Curve Editor: %r then %r" % (before[1], after[1]))
 
-# on: the three show the range of the timeline, and follow a pan of the Dope Sheet or of the Curve Editor
+# on: the three show the range of the timeline, and follow a pan of the Dope Sheet or of the Curve Editor. The tree of
+# the Dope Sheet is first made much wider than the Curve Editor's, which gets its width
+QtWidgets = qt_modules()[2]
+ds_splitter = find_widget("DopeSheetHierarchy").parentWidget()
+check(isinstance(ds_splitter, QtWidgets.QSplitter), "the tree of the Dope Sheet is not in a splitter")
+total = sum(ds_splitter.sizes())
+ds_splitter.setSizes([int(0.6 * total), total - int(0.6 * total)])
+wait_idle()
 click("viewerTripleSync", 5, 5)
 wait_idle()
 check(find_widget("viewerTripleSync").isChecked(), "the click did not check the sync button")
 check_synced("after turning the sync on")
+# and the trees of the Curve Editor and of the Dope Sheet are as wide, so that the curves and the keyframes line up
+widths = [find_widget(n).width() for n in ("CurveEditorTree", "DopeSheetHierarchy")]
+print("tree widths: Curve Editor %d, Dope Sheet %d" % tuple(widths))
+check(abs(widths[0] - widths[1]) <= 2, "after turning the sync on, the trees of the Curve Editor and of the Dope Sheet "
+      "are %d and %d wide" % tuple(widths))
 NatronGuiTest.drag(DS, 20, par_y, 10, par_y, steps=10, button="middle")
 wait_idle()
 check_synced("after panning the Dope Sheet")

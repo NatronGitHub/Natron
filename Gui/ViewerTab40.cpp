@@ -1396,8 +1396,8 @@ ViewerTab::toggleTripleSync(bool toggled)
     if (toggled) {
         DopeSheetEditor* deditor = getGui()->getDopeSheetEditor();
         CurveEditor* cEditor = getGui()->getCurveEditor();
-        //Sync curve editor and dopesheet tree width
-        cEditor->setTreeWidgetWidth( deditor->getTreeWidgetWidth() );
+        // the trees of the Curve Editor and of the Dope Sheet get the same width, that of the Dope Sheet's
+        getGui()->syncTreeWidgetWidths(false);
 
         double left, right;
         _imp->timeLineGui->getVisibleRange(&left, &right);

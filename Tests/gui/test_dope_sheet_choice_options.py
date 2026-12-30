@@ -31,6 +31,9 @@ for t, v in OTHER_KEYS:
 gen.refreshUserParamsGUI()
 open_settings_panel(gen)
 show_tab("DopeSheetEditor")
+# room for the keyframes on a small screen: with the sync on, the tree of the Dope Sheet is as wide as that of the
+# Curve Editor, and a narrow view shows 10 frames in a few pixels, where the box selection takes them all
+give_room(find_widget("DopeSheetView"), width_share=0.8)
 # the frame range of the timeline (the sync button), which shows the first frames
 click("viewerTripleSync", 5, 5)
 click("viewerTripleSync", 5, 5)
@@ -40,9 +43,15 @@ y = NatronGuiTest.getTreeItemPosition(TREE, row)[1]
 KEYS = key_frames(choice)
 check([t for t, _ in KEYS] == [10.0, 20.0, 30.0], "the keyframes are %r" % (KEYS,))
 
-# a box selection around the keyframe at 20, Backspace, and its undo
+# a box selection around the keyframe at 20, Backspace, and its undo: the box is 6 pixels wide on each side, as a
+# keyframe that the box touches (DOPE_SHEET_KEYFRAME_HALF_WIDTH) is selected, and its neighbours are a few pixels away
+# in a narrow view
 n = undo_index(DS)
-NatronGuiTest.drag(DS, 15, y - 4, 25, y + 4, steps=10)
+half = 6 * frames_per_pixel(DS, y)
+check(10 > half + (DOPE_SHEET_KEYFRAME_HALF_WIDTH + 1) * frames_per_pixel(DS, y),
+      "the keyframes 10 frames apart are too close in the Dope Sheet to select one: %g frames per pixel"
+      % frames_per_pixel(DS, y))
+NatronGuiTest.drag(DS, 20 - half, y - 4, 20 + half, y + 4, steps=10)
 wait_idle()
 NatronGuiTest.sendKey(DS, "Backspace")
 wait_idle()
