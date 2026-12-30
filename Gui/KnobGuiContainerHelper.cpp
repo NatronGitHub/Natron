@@ -25,6 +25,7 @@
 
 #include "KnobGuiContainerHelper.h"
 
+#include <algorithm> // max
 #include <iterator>
 #include <unordered_map>
 
@@ -579,41 +580,56 @@ hasKnobRow(const KnobGuiPtr& knobGui)
     return knobGui->hasWidgetBeenCreated();
 }
 
-// The row, in layout, of the last child of group that has one, or -1 if none has: a tab has no row of its own (its
-// params are in the tab group of its group, whose row it gives), and a deleted child has none either
+// The row of the tab group of group in layout, or -1
+static int
+tabGroupRow(KnobGuiGroup* group,
+            QGridLayout* layout)
+{
+    TabGroup* tabs = group->getTabWidget();
+    const int tabsIndex = tabs ? layout->indexOf(tabs) : -1;
+    int row = -1;
+
+    if (tabsIndex >= 0) {
+        int column, rowSpan, columnSpan;
+        layout->getItemPosition(tabsIndex, &row, &column, &rowSpan, &columnSpan);
+    }
+
+    return row;
+}
+
+// The last row, in layout, of the children of group and of the rows under them, or -1 if none has a row. The rows of
+// the children follow their order, except for the tabs, which share the tab group of the group, put at the first tab:
+// that is the last row of the children that has one (the last row under it for a group, whose children come after
+// it), or the row of the tab group if it is lower. A tab has no row of its own, and a deleted child has none either.
 static int
 lastRowOfChildren(KnobGuiGroup* group,
                   QGridLayout* layout)
 {
     const std::list<KnobGuiWPtr>& children = group->getChildren();
+    int last = tabGroupRow(group, layout);
 
     for (std::list<KnobGuiWPtr>::const_reverse_iterator it = children.rbegin(); it != children.rend(); ++it) {
         KnobGuiPtr child = it->lock();
-        if (!child) {
+        if ( !child || !hasKnobRow(child) ) {
             continue;
         }
         KnobGroupPtr childIsGroup = std::dynamic_pointer_cast<KnobGroup>( child->getKnob() );
         if ( childIsGroup && childIsGroup->isTab() ) {
-            TabGroup* tabs = group->getTabWidget();
-            const int tabsIndex = tabs ? layout->indexOf(tabs) : -1;
-            if (tabsIndex >= 0) {
-                int row, column, rowSpan, columnSpan;
-                layout->getItemPosition(tabsIndex, &row, &column, &rowSpan, &columnSpan);
+            continue;
+        }
+        int row = child->getActualIndexInLayout();
+        if (row < 0) {
+            continue;
+        }
+        KnobGuiGroup* childGroup = dynamic_cast<KnobGuiGroup*>( child.get() );
+        if (childGroup) {
+            row = std::max( row, lastRowOfChildren(childGroup, layout) );
+        }
 
-                return row;
-            }
-            continue;
-        }
-        if ( !hasKnobRow(child) ) {
-            continue;
-        }
-        const int row = child->getActualIndexInLayout();
-        if (row >= 0) {
-            return row;
-        }
+        return std::max(last, row);
     }
 
-    return -1;
+    return last;
 }
 
 KnobGuiPtr

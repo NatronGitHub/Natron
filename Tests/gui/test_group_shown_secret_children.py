@@ -6,12 +6,13 @@
 # - a tab was not a child of its group's GUI, so opening the group never showed the parameters of the tab, which
 #   were hidden while the group was closed;
 # - a group opened by a script while it was hidden (in a closed group) showed its children and its tabs;
-# - a user parameter after a tab in a group crashed Natron;
+# - a user parameter after a tab in a group crashed Natron, one after a group was put on the row of that group's first
+#   child, and one after a second tab on the row of the parameter that followed the first tab;
 # - the second tab of a group moved the tab bar of the group below the parameters after its first tab.
 # The test makes, in user parameters (on the User page), a closed group "outer" holding an open group "inner", which
 # holds a visible "shown" and a secret "hidden", and a closed group "holder", which holds a tab "tab" with a visible
-# "inUserTab", a visible "afterTab" and a tab "tabThree" with "inTabThree"; then it opens outer, opens and closes
-# holder, and opens holder and inner while outer is closed, as a script can.
+# "inUserTab", a visible "afterTab", a tab "tabThree" and a visible "afterTabThree"; then it opens outer, opens and
+# closes holder, and opens holder and inner while outer is closed, as a script can.
 import NatronGuiTest
 from natrontest import *
 
@@ -37,9 +38,11 @@ outer.addParam(holder)
 tab_three = node.createGroupParam("tabThree", "Tab Three")
 tab_three.setAsTab()
 in_tab_three = node.createDoubleParam("inTabThree", "In Tab Three")
+after_tab_three = node.createDoubleParam("afterTabThree", "After Tab Three")
 holder.addParam(tab)
 holder.addParam(after_tab)
 holder.addParam(tab_three)
+holder.addParam(after_tab_three)
 tab_three.addParam(in_tab_three)
 tab.addParam(in_tab)
 outer.setOpened(False)
@@ -73,6 +76,10 @@ check(param_widgets("shown") == [] and param_widgets("inner") == [] and param_wi
 outer.setOpened(True)
 wait_idle()
 check(param_widgets("shown") != [], "opening outer does not show shown, in the open group inner")
+# a param after a group is put after the rows of that group, not on the row of its first child
+check(height(param_widgets("shown")[0]) < height(param_widgets("holder")[0]),
+      "holder, after the group inner, is not below shown, in inner: heights %d and %d"
+      % (height(param_widgets("holder")[0]), height(param_widgets("shown")[0])))
 check(param_widgets("hidden") == [], "opening outer shows the secret hidden, in the open group inner")
 check(param_widgets("holder") != [], "opening outer does not show the group holder")
 check(param_widgets("inUserTab") == [] and not tab_shown(), "opening outer shows the tabs of the closed group holder")
@@ -83,6 +90,10 @@ check(param_widgets("inUserTab") != [] and tab_shown(), "opening holder does not
 # a param after a tab in a group: its row is below the tab group
 check(param_widgets("afterTab") != [], "opening holder does not show afterTab")
 check(height(tab_bars()[0]) < height(param_widgets("afterTab")[0]), "afterTab is above the tab of holder")
+# after a second tab, which is in the same tab group as the first: below afterTab, not on its row
+check(height(param_widgets("afterTab")[0]) < height(param_widgets("afterTabThree")[0]),
+      "afterTabThree, after the tab tabThree, is not below afterTab: heights %d and %d"
+      % (height(param_widgets("afterTabThree")[0]), height(param_widgets("afterTab")[0])))
 holder.setOpened(False)
 wait_idle()
 check(param_widgets("inUserTab") == [] and not tab_shown() and param_widgets("afterTab") == [],
