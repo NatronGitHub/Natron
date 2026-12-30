@@ -236,7 +236,9 @@ The functional tests of the main panels:
   ``test_param_field_text.py`` (what leaving a multi-line text field commits),
   ``test_param_drag_link.py`` (*Ctrl+drag* and *Ctrl+Shift+drag* links), ``test_properties_bin.py``
   (several panels and the buttons of their header), ``test_hover_focus_committed_field.py`` (a field keeps the
-  keyboard focus until Return, then the viewer under the mouse gets it, unless a modal dialog shows),
+  keyboard focus until Return, then the viewer under the mouse gets it, unless a modal dialog shows; also after a
+  dialog or another window took the focus and gave it back; ``test_hover_focus_committed_field_real_focus.py``,
+  interactive, runs it with the real focus),
   ``test_param_interact_aspect.py`` (the size and aspect ratio of an OpenFX parameter interact),
   ``test_parametric_background_time.py`` (the parameter interacts and the background interact of a parametric
   parameter are drawn at the current frame, and again when it changes),
@@ -294,6 +296,7 @@ state, the project and the displayed pixels (``Tests/gui``):
   the hover, a click or a key, LoseFocus when the focus goes (after the pen up of a drag, once a dialog is gone), with
   two viewers, a deactivated window and a deleted viewer; no pen motion and no passed key without the focus; the pen
   up at the last pen position of a drag whose release a dialog took, or that its viewer's deletion ended.
+  ``test_overlay_focus_real_focus`` (interactive) runs it with the real focus, without its window-switch steps.
 - ``test_overlay_builtin_hover``: Natron's own overlays (Roto) keep the pen motions of the hover while a text field
   has the focus.
 - ``test_keys_inactive_window`` (interactive, X11): no key reaches Natron while another application's window has

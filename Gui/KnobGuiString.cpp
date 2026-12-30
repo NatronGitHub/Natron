@@ -246,14 +246,14 @@ AnimatingTextEdit::dropEvent(QDropEvent* e)
 void
 AnimatingTextEdit::focusInEvent(QFocusEvent* e)
 {
-    _dnd->focusIn();
+    _dnd->focusIn(e);
     QTextEdit::focusInEvent(e);
 }
 
 void
 AnimatingTextEdit::focusOutEvent(QFocusEvent* e)
 {
-    _dnd->focusOut();
+    _dnd->focusOut(e);
     if (_hasChanged) {
         _hasChanged = false;
         Q_EMIT editingFinished();
@@ -350,14 +350,14 @@ KnobLineEdit::dropEvent(QDropEvent* e)
 void
 KnobLineEdit::focusInEvent(QFocusEvent* e)
 {
-    _dnd->focusIn();
+    _dnd->focusIn(e);
     LineEdit::focusInEvent(e);
 }
 
 void
 KnobLineEdit::focusOutEvent(QFocusEvent* e)
 {
-    _dnd->focusOut();
+    _dnd->focusOut(e);
     LineEdit::focusOutEvent(e);
 }
 

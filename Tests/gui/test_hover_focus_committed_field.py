@@ -2,8 +2,11 @@
 # from the click that gives it the focus until its text is committed with Return, and again as soon as text is typed
 # there: after Return, the mouse over the viewer gives the viewer the focus, and its OFX interacts get GainFocus, then
 # the pen motions (the interact of net.natron.test.OverlayFocus counts them, see test_overlay_focus.py). Checked:
-# - a field just clicked, also after its window was deactivated and activated again, and a field with typed text not
-#   committed, keep the focus when the mouse goes over the viewer: no GainFocus, no pen motion;
+# - a field just clicked, also after its window was deactivated and activated again (with the real focus, by a dialog
+#   shown and closed, and by another window activated and closed: #2851), and a field with typed text not committed,
+#   keep the focus when the mouse goes over the viewer: no GainFocus, no pen motion;
+# - while its window is inactive, the wheel over the field clicked before doesn't change its value: the field doesn't
+#   have the focus;
 # - after Return, the mouse over the viewer gives it the focus: GainFocus, then pen motions, also after the window was
 #   deactivated and activated again;
 # - Return with the mouse already over the viewer gives the viewer the focus at once: GainFocus, then pen motions;
@@ -62,17 +65,69 @@ def hover_viewer():
     wait_idle()
 
 
+def close_when_active(title, text, class_name):
+    """Closes a dialog once it is the active window (with the real focus, the window system activates it)."""
+    dialog = QtWidgets.QApplication.activeModalWidget()
+    check(dialog is not None, "no modal dialog (%s)" % class_name)
+    check(wait_until(lambda: QtWidgets.QApplication.activeWindow() is dialog, 10.0),
+          "the dialog is not the active window: %r is" % QtWidgets.QApplication.activeWindow())
+    return "ok"
+
+
 def window_round_trip(what):
-    """Cmd+Tab or Alt+Tab away and back (the synthetic focus only): the field gets the focus back."""
-    if not synthetic_focus():
-        print("%s, window deactivated and activated again: not checked with the real focus" % what)
-        return False
-    NatronGuiTest.setWindowActive("HoverFocusField", False)
+    """The window deactivated and activated again, and the field gets the focus back: Cmd+Tab or Alt+Tab away and
+    back with the synthetic focus (setWindowActive()), a dialog shown and closed with the real focus."""
+    if synthetic_focus():
+        NatronGuiTest.setWindowActive("HoverFocusField", False)
+        wait_idle()
+        NatronGuiTest.setWindowActive("HoverFocusField", True)
+        wait_idle()
+    else:
+        main = field.window()
+        NatronGuiTest.setDialogAnswers([close_when_active])
+        natron.informationDialog("Hover focus", "Closed by the test once it is the active window.")
+        NatronGuiTest.setDialogAnswers([])
+        check(wait_until(lambda: main.isActiveWindow(), 10.0), "%s: the main window was not activated again" % what)
+        wait_idle()
+    check(NatronGuiTest.hasFocus("HoverFocusField"), "%s: the field did not get the focus back with its window" % what)
+
+
+other_window = []
+
+
+def deactivate_window(what):
+    """The window deactivated, as by a switch to another application: setWindowActive() with the synthetic focus,
+    another window activated with the real focus (the field gets the same focus out, Qt::ActiveWindowFocusReason)."""
+    if synthetic_focus():
+        NatronGuiTest.setWindowActive("HoverFocusField", False)
+    else:
+        other = QtWidgets.QWidget()
+        other.setWindowTitle("Another window")
+        other.resize(200, 100)
+        other.show()
+        other.raise_()
+        other.activateWindow()
+        other_window.append(other)
+        check(wait_until(lambda: QtWidgets.QApplication.activeWindow() is other, 10.0),
+              "%s: the other window is not the active window: %r is" % (what, QtWidgets.QApplication.activeWindow()))
     wait_idle()
-    NatronGuiTest.setWindowActive("HoverFocusField", True)
+    check(not NatronGuiTest.hasFocus("HoverFocusField"), "%s: the field kept the focus in an inactive window" % what)
+
+
+def activate_window(what):
+    """The window activated again after deactivate_window(): the field gets the focus back."""
+    if synthetic_focus():
+        NatronGuiTest.setWindowActive("HoverFocusField", True)
+    else:
+        main = field.window()
+        other = other_window.pop()
+        other.close()
+        main.raise_()
+        main.activateWindow()
+        check(wait_until(lambda: main.isActiveWindow(), 10.0), "%s: the main window was not activated again" % what)
+        other.deleteLater()
     wait_idle()
     check(NatronGuiTest.hasFocus("HoverFocusField"), "%s: the field did not get the focus back with its window" % what)
-    return True
 
 
 def check_hover(what, viewer_focused):
@@ -100,8 +155,17 @@ click("HoverFocusField", FW, FH)
 check(NatronGuiTest.hasFocus("HoverFocusField"), "the click did not give the field the focus")
 check_hover("a click in the field", False)
 # the window's focus out commits nothing (editingFinished() without Return): the field still keeps the focus
-if window_round_trip("a click in the field"):
-    check_hover("a click in the field, window deactivated and activated again", False)
+window_round_trip("a click in the field")
+check_hover("a click in the field, window deactivated and activated again", False)
+# the wheel over the field while its window is inactive: the field doesn't have the focus, so the wheel doesn't edit
+# its value
+click("HoverFocusField", FW, FH)
+deactivate_window("a click in the field, another window activated")
+NatronGuiTest.wheelEvent("HoverFocusField", FW, FH, 120)
+wait_idle()
+check(value.get() == 0.0, "the wheel over the field of an inactive window set the value %r" % value.get())
+activate_window("a click in the field, another window activated")
+check_hover("a click in the field, another window activated and closed", False)
 field.selectAll()
 type_text(field, "3")
 check_hover("3 typed in the field, without Return", False)

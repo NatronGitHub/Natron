@@ -35,6 +35,7 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QDragLeaveEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
+#include <QFocusEvent>
 #include <QImage>
 #include <QWidget>
 #include <QApplication>
@@ -104,8 +105,8 @@ struct KnobWidgetDnD::MakeSharedEnabler: public KnobWidgetDnD
 };
 
 KnobWidgetDnDPtr KnobWidgetDnD::create(const KnobGuiPtr& knob,
-                                                       int dimension,
-                                                       QWidget* widget)
+                                       int dimension,
+                                       QWidget* widget)
 {
     return std::make_shared<KnobWidgetDnD::MakeSharedEnabler>(knob, dimension, widget);
 }
@@ -469,27 +470,43 @@ KnobWidgetDnD::mouseEnter(QEvent* /*e*/)
 void
 KnobWidgetDnD::mouseLeave(QEvent* /*e*/)
 {
-    if (_imp->widget->hasFocus() && !_imp->userInputSinceFocusIn) {
+    if ( (GuiTest::focusWidget() == _imp->widget) && !_imp->userInputSinceFocusIn ) {
         KnobGuiPtr knob = _imp->knob.lock();
 
         if (!knob) {
             return;
         }
 
-        _imp->widget->clearFocus();
+        GuiTest::clearFocus(_imp->widget);
+    }
+}
+
+namespace {
+// A focus out or in of a window deactivation and its activation (a dialog, another application): the focus leaves the
+// widget for a while and comes back to it, not a new focus
+bool
+isWindowFocusChange(const QFocusEvent* e)
+{
+    return e->reason() == Qt::ActiveWindowFocusReason;
+}
+}
+
+void
+KnobWidgetDnD::focusIn(const QFocusEvent* e)
+{
+    // a click in the widget before a dialog showed (or while it showed: the widget gets the focus when its window is
+    // activated again) still keeps the focus when the mouse leaves it (mouseLeave())
+    if ( !isWindowFocusChange(e) ) {
+        _imp->userInputSinceFocusIn = false;
     }
 }
 
 void
-KnobWidgetDnD::focusIn()
+KnobWidgetDnD::focusOut(const QFocusEvent* e)
 {
-    _imp->userInputSinceFocusIn = false;
-}
-
-void
-KnobWidgetDnD::focusOut()
-{
-    _imp->userInputSinceFocusIn = false;
+    if ( !isWindowFocusChange(e) ) {
+        _imp->userInputSinceFocusIn = false;
+    }
 }
 
 NATRON_NAMESPACE_EXIT

@@ -172,7 +172,7 @@ KnobClickableLabel::KnobClickableLabel(const QPixmap& icon,
                                        const KnobGuiPtr& knob,
                                        QWidget* parent )
     : ClickableLabel(icon, parent)
-, _dnd(KnobWidgetDnD::create(knob, -1, this) )
+    , _dnd(KnobWidgetDnD::create(knob, -1, this) )
 {
     knob->enableRightClickMenu(this, -1);
 }
@@ -268,14 +268,14 @@ KnobClickableLabel::dropEvent(QDropEvent* e)
 void
 KnobClickableLabel::focusInEvent(QFocusEvent* e)
 {
-    _dnd->focusIn();
+    _dnd->focusIn(e);
     ClickableLabel::focusInEvent(e);
 }
 
 void
 KnobClickableLabel::focusOutEvent(QFocusEvent* e)
 {
-    _dnd->focusOut();
+    _dnd->focusOut(e);
     ClickableLabel::focusOutEvent(e);
 }
 

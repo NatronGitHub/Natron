@@ -50,6 +50,7 @@ class QDropEvent;
 class QEvent;
 class QFileSystemModel;
 class QFileSystemWatcher;
+class QFocusEvent;
 class QFont;
 class QFontComboBox;
 class QFontMetrics;

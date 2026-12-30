@@ -24,11 +24,12 @@
 #   GainFocus only when the window is activated again, with the others (with the synthetic focus only:
 #   setWindowActive() fakes the activation);
 # - a dialog that shows while the focus goes from the viewer to a text field: LoseFocus once the dialog is gone, and no
-#   pen motion while the field has the focus (with the synthetic focus only);
+#   pen motion while the field has the focus, which it keeps when the mouse leaves it (#2851);
 # - the overlays that have the focus from a viewer get LoseFocus when the viewer is deleted;
 # - a viewer deleted during a drag, from a dialog's callback or during a drag of a Tracker's track, ends the draft
 #   render of the drag (#2875; both regression guards; the Tracker case needs openfx-misc's Transform and CornerPin,
 #   which the Tracker creates inside it).
+# test_overlay_focus_real_focus.py runs it with the real focus, without the steps that need the synthetic one.
 import NatronGuiTest
 from natrontest import *
 
@@ -253,26 +254,19 @@ lost += 2
 ups += 1
 check_focus("dialog of a drag closed, the focus in a text field", gained, lost, 0)
 check_drag_pen_up("dialog of a drag closed, the focus in a text field", ups, cx + 30, cy)
-if synthetic_focus():
-    motions = counter("motion")
-    pen("Viewer1", "move", cx + 10, cy)
-    check_focus("mouse over the viewer after the dialog of a drag", gained, lost, 0)
-    check(counter("motion") == motions,
-          "%d pen motions without the focus after the dialog of a drag" % (counter("motion") - motions))
-else:
-    # the focus that the dialog's handler gives the field comes only once the dialog is gone
-    print("mouse over the viewer after the dialog of a drag: not checked with the real focus")
+motions = counter("motion")
+pen("Viewer1", "move", cx + 10, cy)
+check_focus("mouse over the viewer after the dialog of a drag", gained, lost, 0)
+check(counter("motion") == motions,
+      "%d pen motions without the focus after the dialog of a drag" % (counter("motion") - motions))
 # a click in the viewer (GainFocus, then a drag of its own, ended by its pen up), then a click in the text field
 # (LoseFocus), which keeps the focus when the mouse goes back over the viewer
 click("Viewer1", cx, cy)
 ups += 1
 click("OverlayFocusField", fields[0].width() / 2.0, fields[0].height() / 2.0)
 pen("Viewer1", "move", cx + 10, cy)
-if synthetic_focus():
-    gained += 2
-    lost += 2
-else:
-    gained = lost = counter("gain")  # see the dialog above
+gained += 2
+lost += 2
 check_focus("click in the viewer after the dialog of a drag, then in the text field", gained, lost, 0)
 check_drag_pen_up("click in the viewer after the dialog of a drag", ups, cx, cy)
 
@@ -286,8 +280,7 @@ def dialog_during_drag_focus_back(title, text, class_name):
     NatronGuiTest.setFocus("OverlayFocusDialog")
     NatronGuiTest.penEvent("OverlayFocusDialog", "release", 5, 5)
     NatronGuiTest.setFocus("Viewer1")
-    if synthetic_focus():
-        check_focus("focus back in the viewer before the dialog of a drag closed", gained, lost, 2)
+    check_focus("focus back in the viewer before the dialog of a drag closed", gained, lost, 2)
     check(counter("dragUp") == ups, "focus back in the viewer before the dialog of a drag closed: %d pen ups"
           % (counter("dragUp") - ups))
     return "ok"
@@ -300,8 +293,7 @@ click("Viewer1", cx, cy)  # the focus from the text field
 ups += 1
 pen("Viewer1", "press", cx, cy)
 pen("Viewer1", "move", cx + 40, cy)
-if synthetic_focus():
-    gained += 2
+gained += 2
 NatronGuiTest.setDialogAnswers([dialog_during_drag_focus_back])
 natron.informationDialog("Overlay focus during a drag", "Closed by the test, once the pen is released over it.")
 NatronGuiTest.setDialogAnswers([])
@@ -309,15 +301,9 @@ wait_idle()
 ups += 1
 check_drag_pen_up("dialog of a drag closed, the focus back in the viewer", ups, cx + 40, cy)
 pen("Viewer1", "move", cx + 10, cy)
-if synthetic_focus():
-    gained += 2
-    lost += 2
-    check_focus("dialog of a drag closed, the focus back in the viewer", gained, lost, 2)
-else:
-    # the focus that the handler gives the blocked main window comes only when it is activated again, after the
-    # LoseFocus of the closed dialog (#2851)
-    gained, lost = counter("gain"), counter("lose")
-    check_focus("dialog of a drag closed, the focus back in the viewer", gained, lost, counter("focused"))
+gained += 2
+lost += 2
+check_focus("dialog of a drag closed, the focus back in the viewer", gained, lost, 2)
 check(not NatronGuiTest.draftRender(), "the mouse over the viewer after the dialog of a drag rendered in draft mode")
 # a click (a drag of its own, ended by its pen up), then the text field takes the focus again
 click("Viewer1", cx, cy)
@@ -325,10 +311,7 @@ ups += 1
 check_drag_pen_up("click in the viewer after the second dialog of a drag", ups, cx, cy)
 click("OverlayFocusField", fields[0].width() / 2.0, fields[0].height() / 2.0)
 pen("Viewer1", "move", cx + 10, cy)
-if synthetic_focus():
-    lost += 2
-else:
-    gained = lost = counter("gain")
+lost += 2
 check_focus("click in the viewer after the second dialog of a drag, then in the text field", gained, lost, 0)
 
 
@@ -469,27 +452,19 @@ natron.informationDialog("Overlay focus", "Closed by the test, which gives the f
 NatronGuiTest.setDialogAnswers([])
 wait_idle()
 check_focus("dialog closed, the focus in a text field", gained, gained, 0)
-if synthetic_focus():
-    check(NatronGuiTest.hasFocus("OverlayFocusField"), "the text field lost the focus when the dialog closed")
-    motions = counter("motion")
-    pen("Viewer1", "move", cx, cy)
-    pen("Viewer1", "move", cx + 10, cy)
-    check_focus("mouse over the viewer after the dialog, while the text field has the focus", gained, gained, 0)
-    check(counter("motion") == motions,
-          "%d pen motions without the focus after the dialog" % (counter("motion") - motions))
-else:
-    # the click while the dialog shows gives the field no focus then: it gets it only once the dialog is gone
-    print("mouse over the viewer after the dialog: not checked with the real focus")
+check(NatronGuiTest.hasFocus("OverlayFocusField"), "the text field lost the focus when the dialog closed")
+# with the real focus, the click while the dialog shows gives the field the focus only when the dialog is gone, and
+# the main window is activated again: the field keeps it all the same when the mouse leaves it (#2851)
+motions = counter("motion")
+pen("Viewer1", "move", cx, cy)
+pen("Viewer1", "move", cx + 10, cy)
+check_focus("mouse over the viewer after the dialog, while the text field has the focus", gained, gained, 0)
+check(counter("motion") == motions, "%d pen motions without the focus after the dialog" % (counter("motion") - motions))
 
 # the viewer deleted during a drag, while it has the focus: the overlays get the drag's pen up at the last pen position,
 # then LoseFocus (their interact, shared by all the viewers, would still be dragging otherwise)
 click("Viewer1", cx, cy)
-if synthetic_focus():
-    gained += focused
-else:
-    # the focus may go back and forth once (the field gets the focus that the click while the dialog showed asked
-    # for): one more GainFocus and LoseFocus
-    gained = counter("gain")
+gained += focused  # a single GainFocus (#2851)
 check_focus("click in the viewer after the dialog", gained, gained - focused, focused)
 ups = counter("dragUp")
 pen("Viewer1", "press", cx, cy)

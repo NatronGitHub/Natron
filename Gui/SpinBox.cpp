@@ -1232,7 +1232,7 @@ KnobSpinBox::dropEvent(QDropEvent* e)
 void
 KnobSpinBox::focusInEvent(QFocusEvent* e)
 {
-    _dnd->focusIn();
+    _dnd->focusIn(e);
     if (editAway) {
         // the focus comes back after the field's right-click menu or a window switch, which kept the text being
         // edited (focusOutEvent()), usually with the same reason, or by a click if another widget of the inactive
@@ -1361,7 +1361,7 @@ KnobSpinBox::commitShownExpression()
     bool hasRetVariable = internalKnob->isExpressionUsingRetVariable(dimension);
     if ( !expr.empty() ) {
         const int validatedDimension = std::max(exprDimension, 0);
-        const auto isValid = [&](const std::string& expression, bool withRet) {
+        const auto isValid = [&](const std::string & expression, bool withRet) {
             try {
                 std::string result;
                 internalKnob->validateExpression(expression, validatedDimension, withRet, &result);
@@ -1413,7 +1413,7 @@ KnobSpinBox::showCurrentValue()
 void
 KnobSpinBox::focusOutEvent(QFocusEvent* e)
 {
-    _dnd->focusOut();
+    _dnd->focusOut(e);
     if ( isEditContinuing(e) && ( !shownExpression.isEmpty() || ( isTextEdited() && isTextExpression() ) ) ) {
         // the field's right-click menu or a window switch while the field shows the expression, or while '=' and an
         // expression is typed in it: editing continues when the focus comes back, so the text stays, not committed

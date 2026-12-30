@@ -190,14 +190,14 @@ Bool_CheckBox::dropEvent(QDropEvent* e)
 void
 Bool_CheckBox::focusInEvent(QFocusEvent* e)
 {
-    _dnd->focusIn();
+    _dnd->focusIn(e);
     AnimatedCheckBox::focusInEvent(e);
 }
 
 void
 Bool_CheckBox::focusOutEvent(QFocusEvent* e)
 {
-    _dnd->focusOut();
+    _dnd->focusOut(e);
     AnimatedCheckBox::focusOutEvent(e);
 }
 
