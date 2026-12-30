@@ -550,6 +550,8 @@ KnobGuiChoice::setEnabled()
     for (int i = 0; i < (int)_comboBoxes.size(); ++i) {
         bool b = knob->isEnabled(i) && knob->getExpression(i).empty();
         _comboBoxes[i]->setEnabled_natron(b);
+        // a linked dimension: readable, in italic (a disabled one keeps the disabled look)
+        _comboBoxes[i]->setLinked( knob->isSlave(i) );
     }
 }
 
