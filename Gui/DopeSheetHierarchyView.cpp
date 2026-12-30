@@ -32,6 +32,7 @@
 #include <QHeaderView>
 #include <QPainter>
 #include <QResizeEvent>
+#include <QSignalBlocker>
 #include <QStyleOption>
 
 #include "Engine/Node.h"
@@ -333,19 +334,31 @@ void
 HierarchyViewPrivate::checkKnobsVisibleState(DSNode *dsNode)
 {
     const DSTreeItemKnobMap& knobRows = dsNode->getItemKnobMap();
+    // The Dope Sheet view recomputes the rows of the nodes below an item that is expanded, which lays out the whole
+    // tree: once per param made adding a node with thousands of them to the Dope Sheet (opening its settings panel)
+    // quadratic. The items are expanded with the signals of the view blocked, and the view is told once.
+    QTreeWidgetItem* lastExpanded = 0;
+    {
+        QSignalBlocker blocker(q_ptr);
 
-    for (DSTreeItemKnobMap::const_iterator it = knobRows.begin(); it != knobRows.end(); ++it) {
-        DSKnobPtr knobContext = (*it).second;
-        QTreeWidgetItem *knobItem = (*it).first;
+        for (DSTreeItemKnobMap::const_iterator it = knobRows.begin(); it != knobRows.end(); ++it) {
+            DSKnobPtr knobContext = (*it).second;
+            QTreeWidgetItem *knobItem = (*it).first;
 
-        // Expand if it's a multidim root item
-        if (knobItem->childCount() > 0) {
-            knobItem->setExpanded(true);
+            // Expand if it's a multidim root item
+            if ( (knobItem->childCount() > 0) && !knobItem->isExpanded() ) {
+                knobItem->setExpanded(true);
+                lastExpanded = knobItem;
+            }
+
+            if (knobContext->getDimension() <= 0) {
+                checkKnobVisibleState( knobContext.get() );
+            }
         }
-
-        if (knobContext->getDimension() <= 0) {
-            checkKnobVisibleState( knobContext.get() );
-        }
+    }
+    if (lastExpanded) {
+        // all the knob items are in the rows of dsNode: what the view does for each of them, it does for one
+        Q_EMIT q_ptr->itemExpanded(lastExpanded);
     }
 }
 

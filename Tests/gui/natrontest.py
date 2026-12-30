@@ -440,6 +440,15 @@ def delete_object(obj):
     _shiboken().delete(obj)
 
 
+def forget_wrappers(objs):
+    """Drops the PySide wrappers of objects that are not QObjects (e.g. QTreeWidgetItem), before Qt deletes them:
+    PySide is not told of their deletion, and would give their stale wrapper to the next object made at the same
+    address (e.g. a node: "selectNode(QTreeWidgetItem, bool)")."""
+    for obj in objs:
+        if _shiboken().isValid(obj):
+            _shiboken().invalidate(obj)
+
+
 def alive(widget):
     """Whether the C++ object of a PySide wrapper still exists."""
     return _shiboken().isValid(widget)
@@ -679,9 +688,14 @@ def click_page(node, label):
                         and _has_ancestor(w, lambda a: a.metaObject().className() == "Natron::NodeSettingsPanel"
                                           and a.objectName() == panel.objectName()))
     check(len(bars) >= 1, "no pages in the panel of %s" % node.getScriptName())
-    bar = bars[0]
-    labels = [bar.tabText(i) for i in range(bar.count())]
-    check(label in labels, "no page %r in the panel of %s: %r" % (label, node.getScriptName(), labels))
+    # the bar of the pages, not the bar of a group shown as tabs
+    tab_labels = [[bar.tabText(i) for i in range(bar.count())] for bar in bars]
+    found = [i for i in range(len(bars)) if label in tab_labels[i]]
+    check(found, "no page %r in the panel of %s: %r" % (label, node.getScriptName(), tab_labels))
+    check(len(found) == 1, "%d tab bars have the page %r in the panel of %s: %r"
+          % (len(found), label, node.getScriptName(), tab_labels))
+    bar = bars[found[0]]
+    labels = tab_labels[found[0]]
     center = bar.tabRect(labels.index(label)).center()
     mouse_click(bar, center.x(), center.y())
     wait_idle()

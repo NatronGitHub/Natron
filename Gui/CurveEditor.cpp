@@ -28,6 +28,7 @@
 #include <utility>
 #include <stdexcept>
 #include <sstream> // stringstream
+#include <unordered_map>
 
 #include <QApplication>
 #include <QHBoxLayout>
@@ -35,6 +36,7 @@
 #include <QTreeWidgetItem>
 #include <QSplitter>
 #include <QHeaderView>
+#include <QItemSelection>
 #include <QUndoStack> // QtWidgets (Qt5), QtGui (Qt6)
 GCC_DIAG_UNUSED_PRIVATE_FIELD_OFF
 // /opt/local/include/QtGui/qmime.h:119:10: warning: private field 'type' is not used [-Wunused-private-field]
@@ -100,7 +102,42 @@ public:
 
     virtual ~CurveEditorTreeWidget() {}
 
+    // Selects the items and every item under them (hidden ones included), as QTreeWidgetItem::setSelected(true) on
+    // each, in one change of the selection: one setSelected() per item, each merged into the selection so far, made
+    // the first keyframe of a node with thousands of params (which selects the row of the node) take seconds.
+    // QItemSelectionModel::Rows costs most of the remaining time (it merges the ranges one by one), but without it the
+    // selection keeps one range per parent row, and each later keyframe of the node took seconds instead
+    void selectSubtrees(const QList<QTreeWidgetItem*>& items)
+    {
+        QItemSelection selection;
+
+        for (int i = 0; i < items.size(); ++i) {
+            const QModelIndex index = indexFromItem(items[i]);
+            selection.select(index, index);
+            addChildrenToSelection(items[i], &selection);
+        }
+        if ( !selection.isEmpty() ) {
+            selectionModel()->select(selection, QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        }
+    }
+
 private:
+
+    // the children of item, one range, and the items under them
+    void addChildrenToSelection(QTreeWidgetItem* item,
+                                QItemSelection* selection) const
+    {
+        const int count = item->childCount();
+
+        if (count == 0) {
+            return;
+        }
+        selection->select( indexFromItem( item->child(0) ), indexFromItem( item->child(count - 1) ) );
+        for (int i = 0; i < count; ++i) {
+            addChildrenToSelection(item->child(i), selection);
+        }
+    }
+
 
     virtual void resizeEvent(QResizeEvent* e)
     {
@@ -289,16 +326,10 @@ CurveEditor::onFilterTextChanged(const QString& filter)
 }
 
 void
-CurveEditor::recursiveSelect(QTreeWidgetItem* cur,
-                             std::vector<CurveGuiPtr> *curves,
-                             bool inspectRotos)
+CurveEditor::collectCurves(QTreeWidgetItem* cur,
+                           std::vector<CurveGuiPtr> *curves,
+                           bool inspectRotos)
 {
-    if (!cur) {
-        return;
-    }
-    if ( !cur->isSelected() ) {
-        cur->setSelected(true);
-    }
     for (std::list<NodeCurveEditorContext*>::const_iterator it = _imp->nodes.begin();
          it != _imp->nodes.end(); ++it) {
         NodeCurveEditorElement* elem = (*it)->findElement(cur);
@@ -311,7 +342,7 @@ CurveEditor::recursiveSelect(QTreeWidgetItem* cur,
         }
     }
     for (int j = 0; j < cur->childCount(); ++j) {
-        recursiveSelect(cur->child(j), curves, false);
+        collectCurves(cur->child(j), curves, false);
     }
 
     if (inspectRotos) {
@@ -511,6 +542,7 @@ NodeCurveEditorContext::NodeCurveEditorContext(QTreeWidget* tree,
                                                const NodeGuiPtr &node)
     : _node(node)
     , _nodeElements()
+    , _elementsByItem()
     , _nameItem(0)
 {
     QTreeWidgetItem* nameItem = new QTreeWidgetItem(tree);
@@ -538,6 +570,10 @@ NodeCurveEditorContext::NodeCurveEditorContext(QTreeWidget* tree,
         nameItem->setHidden(true);
     }
     _nameItem = nameItem;
+    // the first element of each item, as findElement(QTreeWidgetItem*) finds it
+    for (Elements::const_iterator it = _nodeElements.begin(); it != _nodeElements.end(); ++it) {
+        _elementsByItem.insert( std::make_pair( (*it)->getTreeItem(), *it ) );
+    }
 }
 
 NodeCurveEditorContext::~NodeCurveEditorContext()
@@ -816,8 +852,10 @@ void
 CurveEditor::getSelectedCurves(std::vector<CurveGuiPtr>* selection)
 {
     QList<QTreeWidgetItem*> selectedItems = _imp->tree->selectedItems();
+    // the selection already holds the items under the selected ones (see onItemSelectionChanged()): a getter does
+    // not select them again, which was one change of the selection per selected item
     for (int i = 0; i < selectedItems.size(); ++i) {
-        recursiveSelect(selectedItems[i], selection);
+        collectCurves(selectedItems[i], selection, true);
     }
 }
 
@@ -827,9 +865,10 @@ CurveEditor::onItemSelectionChanged()
     _imp->tree->blockSignals(true);
     std::vector<CurveGuiPtr> curves;
     QList<QTreeWidgetItem*> selectedItems = _imp->tree->selectedItems();
+    // the items under the selected items are selected too
+    _imp->tree->selectSubtrees(selectedItems);
     for (int i = 0; i < selectedItems.size(); ++i) {
-        selectedItems[i]->setSelected(false);
-        recursiveSelect(selectedItems[i], &curves);
+        collectCurves(selectedItems[i], &curves, true);
     }
 
     _imp->curveWidget->showCurvesAndHideOthers(curves);
@@ -941,13 +980,9 @@ NodeCurveEditorContext::findElement(const KnobGuiPtr& knob,
 NodeCurveEditorElement*
 NodeCurveEditorContext::findElement(QTreeWidgetItem* item) const
 {
-    for (Elements::const_iterator it = _nodeElements.begin(); it != _nodeElements.end(); ++it) {
-        if ( (*it)->getTreeItem() == item ) {
-            return *it;
-        }
-    }
+    std::unordered_map<QTreeWidgetItem*, NodeCurveEditorElement*>::const_iterator found = _elementsByItem.find(item);
 
-    return NULL;
+    return found != _elementsByItem.end() ? found->second : NULL;
 }
 
 std::list<CurveGuiPtr>
