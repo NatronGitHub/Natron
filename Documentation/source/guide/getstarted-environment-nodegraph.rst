@@ -14,6 +14,11 @@ Navigating inside the Node Graph
   nodes, for example): :menuselection:`Edit --> Select Similar Nodes` in the
   right-click menu. Give it a shortcut in the
   :ref:`Shortcut Editor <getstarted-environment-shortcut-editor>`.
+- Add a node and all the nodes upstream of it, through all its inputs, masks
+  included, to the selection: click it with :kbd:`Ctrl+Shift`
+  (:kbd:`Cmd+Shift` on macOS). The same click on a selected node removes it and
+  the nodes upstream of it from the selection. Then drag one of the selected
+  nodes to move them all.
 - Open the settings panel of a node: double-click it, or click it with
   :kbd:`Ctrl` (:kbd:`Cmd` on macOS). With *Single click opens the settings
   panel* checked in :menuselection:`Edit --> Preferences --> Nodegraph`, a

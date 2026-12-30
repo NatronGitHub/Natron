@@ -185,6 +185,13 @@ NodeGraph::moveToTrash(NodeGui* node)
             break;
         }
     }
+    for (NodesGuiList::iterator it = _imp->_selectionBeforePress.begin();
+         it != _imp->_selectionBeforePress.end(); ++it) {
+        if (it->get() == node) {
+            _imp->_selectionBeforePress.erase(it);
+            break;
+        }
+    }
 
     QMutexLocker l(&_imp->_nodesMutex);
     for (NodesGuiList::iterator it = _imp->_nodes.begin(); it != _imp->_nodes.end(); ++it) {

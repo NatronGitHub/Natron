@@ -350,6 +350,10 @@ private:
 
     void showNodePanel(bool casIsCtrl, bool casIsShift, NodeGui* nearbyNode);
 
+    // Ctrl+Shift+click: add node and all the nodes upstream of it to selectionBefore, the selection before the click,
+    // or, if node was in it, remove them from it
+    void toggleNodeAndUpstream(const NodeGuiPtr& node, const NodesGuiList& selectionBefore);
+
     void checkForHints(bool shiftdown, bool controlDown, const NodeGuiPtr& selectedNode, const QRectF& visibleSceneR);
 
     void moveSelectedNodesBy(bool shiftdown, bool controlDown, const QPointF& lastMousePosScene, const QPointF& newPos, const QRectF& visibleSceneR, bool userEdit);
