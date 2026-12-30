@@ -34,10 +34,14 @@
 #include <gtest/gtest.h>
 
 #ifdef _WIN32
+#include <iostream>
 #include <thread>
+
+#include <windows.h>
 
 #include <QtCore/QByteArray>
 #include <QtCore/QDir>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QString>
 #include <QtCore/QStringList>
@@ -135,6 +139,36 @@ TEST(CrashReport, ACrashWritesTheReport)
     EXPECT_TRUE( report.contains( QString::fromUtf8("Exception code: 0xc0000005\r\n") ) ) << report.toStdString();
     EXPECT_TRUE( report.contains( QString::fromUtf8("Tests.exe") ) ) << report.toStdString();
     EXPECT_TRUE( report.startsWith( QString::fromUtf8(NATRON_APPLICATION_NAME " " NATRON_VERSION_STRING " stopped") ) ) << report.toStdString();
+}
+
+// A crash under the loader lock (in a DllMain, as a plug-in or a driver loads), with the message on: the message's
+// thread can't start then, and the filter waits for it a few seconds only before it chains; the report is written
+TEST(CrashReport, ACrashUnderTheLoaderLockDoesNotWaitForTheMessage)
+{
+    const ThreadsafeDeathTests threadsafe;
+    const char* const variable = "NATRON_TEST_CRASH_REPORT_DIR";
+    QTemporaryDir tmp;
+    QString dir = QString::fromUtf8( qgetenv(variable) );
+    const bool parent = dir.isEmpty();
+    if (parent) {
+        ASSERT_TRUE( tmp.isValid() );
+        dir = tmp.path() + QString::fromUtf8("/reports");
+        qputenv( variable, dir.toUtf8() );
+    }
+    const std::wstring dll = QString::fromUtf8(NATRON_TESTS_CRASH_IN_DLLMAIN).toStdWString();
+    QElapsedTimer timer;
+    timer.start();
+    EXPECT_DEATH( {
+        CrashReport::install(dir.toStdString(), "advice", true);
+        LoadLibraryW( dll.c_str() );
+    }, "stopped on an unhandled exception.\r?\nException code: 0xc0000005\r?\nModule: .*CrashInDllMain" );
+    const qint64 milliseconds = timer.elapsed();
+    qunsetenv(variable);
+    std::cout << "the death test took " << milliseconds << " ms" << std::endl;
+    // (the child's start, its 5 s wait for the message's thread; not the 10 minutes of a message)
+    EXPECT_LT(milliseconds, 60000);
+    const QStringList reports = QDir(dir).entryList(QStringList() << QString::fromUtf8("crash-*.txt"), QDir::Files);
+    ASSERT_EQ( 1, reports.size() ) << dir.toStdString();
 }
 
 // A second install() does nothing

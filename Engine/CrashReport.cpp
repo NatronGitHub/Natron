@@ -76,14 +76,22 @@ constexpr std::size_t kAdviceSize = 4096;
 
 // Set by install() before it installs the filter, and never freed: the filter may run during the static destructors.
 // (No allocation in the filter: the heap may be what failed. A stack overflow runs it on the little stack that the
-// guard page leaves, hence the static buffers; one crash at a time, see g_writing.)
+// guard page leaves, hence the static buffers; one crash at a time, see g_crashedThread.)
 std::atomic<bool> g_installed(false);
 wchar_t g_reportPath[kPathSize];
 wchar_t g_messageAdvice[kAdviceSize]; // the advice, after the module, in the message box
 bool g_showMessage = false;
 LPTOP_LEVEL_EXCEPTION_FILTER g_previousFilter = nullptr;
 
-std::atomic<bool> g_writing(false);
+// The thread of the first crash (0: none yet); a crash on another thread waits for its report and message (g_done)
+std::atomic<DWORD> g_crashedThread(0);
+HANDLE g_messageStarted = nullptr; // set by the message's thread as it starts (events made by install())
+HANDLE g_done = nullptr; // set when the first crash's report and message are done
+// How long the filter waits for the message's thread to start: a crash under the loader lock (e.g. in a DllMain, as a
+// plug-in or a driver loads) keeps a new thread from starting at all, and the filter then chains without a message
+constexpr DWORD kMessageStartMs = 5000;
+// How long it waits for the user to close the message
+constexpr DWORD kMessageMs = 600000;
 wchar_t g_modulePath[kPathSize];
 wchar_t g_programPath[kPathSize];
 char g_moduleUtf8[3 * kPathSize];
@@ -120,6 +128,7 @@ moduleOf(const void* address,
 DWORD WINAPI
 showMessage(LPVOID /*unused*/)
 {
+    SetEvent(g_messageStarted);
     MessageBoxW(nullptr, g_message, L"" NATRON_APPLICATION_NAME, MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
 
     return 0;
@@ -128,7 +137,16 @@ showMessage(LPVOID /*unused*/)
 LONG WINAPI
 unhandledExceptionFilter(EXCEPTION_POINTERS* info)
 {
-    if ( !g_writing.exchange(true) ) {
+    DWORD first = 0;
+    const DWORD self = GetCurrentThreadId();
+    if ( !g_crashedThread.compare_exchange_strong(first, self) ) {
+        // a crash while the first one is reported: on another thread (e.g. a render thread meeting the same driver
+        // bug), wait for that report and its message, as the process ends after them; on the same thread (a crash in
+        // the filter), chain at once
+        if ( (first != self) && g_done ) {
+            WaitForSingleObject(g_done, kMessageStartMs + kMessageMs);
+        }
+    } else {
         const EXCEPTION_RECORD* record = (info && info->ExceptionRecord) ? info->ExceptionRecord : nullptr;
         const unsigned long code = record ? static_cast<unsigned long>(record->ExceptionCode) : 0;
         unsigned long long base = 0;
@@ -170,12 +188,17 @@ unhandledExceptionFilter(EXCEPTION_POINTERS* info)
                        written ? L"" : L"No report could be written.",
                        g_messageAdvice);
             g_message[size - 1] = L'\0';
-            // (until the user closes it, at most 10 minutes; no thread, e.g. out of memory: no message)
+            // (until the user closes it, at most kMessageMs; a thread that can't start or be made: no message)
             HANDLE thread = CreateThread(nullptr, 0, showMessage, nullptr, 0, nullptr);
             if (thread) {
-                WaitForSingleObject(thread, 600000);
+                if (WaitForSingleObject(g_messageStarted, kMessageStartMs) == WAIT_OBJECT_0) {
+                    WaitForSingleObject(thread, kMessageMs);
+                }
                 CloseHandle(thread);
             }
+        }
+        if (g_done) {
+            SetEvent(g_done);
         }
     }
 
@@ -221,6 +244,8 @@ install(const std::string& reportDir,
     }
     copyTo(g_messageAdvice, kAdviceSize, StrUtils::utf8_to_utf16(advice) );
     g_showMessage = showMessage;
+    g_messageStarted = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    g_done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_previousFilter = SetUnhandledExceptionFilter(unhandledExceptionFilter);
 
     return true;
