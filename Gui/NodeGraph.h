@@ -262,6 +262,9 @@ public Q_SLOTS:
     // add to the selection the nodes of the same plug-ins as the selected nodes
     void selectSimilarNodes();
 
+    // upgrade the selected nodes to the latest versions of their plug-ins or PyPlugs, as one undo step (#2994)
+    void upgradeSelectedNodes();
+
     void expandSelectedGroups();
 
     ///All these actions also work for backdrops

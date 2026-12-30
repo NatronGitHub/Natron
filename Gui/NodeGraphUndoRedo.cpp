@@ -45,6 +45,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/GroupOutput.h"
 #include "Engine/Node.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/NodeUpgrade.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/Project.h"
 #include "Engine/RotoLayer.h"
@@ -2344,6 +2345,50 @@ InlineGroupCommand::redoEdit()
         (*it)->renderCurrentFrame(true);
     }
     _graph->getGui()->getApp()->triggerAutoSave();
+    _firstRedoCalled = true;
+}
+
+UpgradeNodesCommand::UpgradeNodesCommand(NodeGraph* graph,
+                                         std::unique_ptr<NodeUpgradeUndo> upgrades,
+                                         QUndoCommand* parent)
+    : NodeGraphUndoCommand(parent)
+    , _graph(graph)
+    , _upgrades( std::move(upgrades) )
+    , _firstRedoCalled(false)
+{
+    assert(_upgrades);
+    setText( tr("Upgrade node(s) to latest version") );
+}
+
+UpgradeNodesCommand::~UpgradeNodesCommand()
+{
+}
+
+void
+UpgradeNodesCommand::refresh()
+{
+    _graph->getGui()->getApp()->renderAllViewers(true);
+    _graph->scene()->update();
+    _graph->updateNavigator();
+}
+
+void
+UpgradeNodesCommand::undoEdit()
+{
+    _graph->clearSelection();
+    _upgrades->undo();
+    refresh();
+}
+
+void
+UpgradeNodesCommand::redoEdit()
+{
+    // the first redo: the upgrades are done
+    if (_firstRedoCalled) {
+        _graph->clearSelection();
+        _upgrades->redo();
+        refresh();
+    }
     _firstRedoCalled = true;
 }
 

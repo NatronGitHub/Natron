@@ -49,6 +49,7 @@ CLANG_DIAG_ON(uninitialized)
 
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
+#include "Engine/NodeUpgrade.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/OutputSchedulerThread.h" // RenderEngine
 #include "Engine/Project.h"
@@ -644,6 +645,25 @@ NodeGraph::extractSelectedNode()
     if ( !_imp->_selection.empty() ) {
         pushUndoCommand( new ExtractNodeUndoRedoCommand(this, _imp->_selection) );
     }
+}
+
+void
+NodeGraph::upgradeSelectedNodes()
+{
+    NodesList nodes;
+    bool upgradable = false;
+    for (NodesGuiList::const_iterator it = _imp->_selection.begin(); it != _imp->_selection.end(); ++it) {
+        if ( const NodePtr node = (*it)->getNode() ) {
+            nodes.push_back(node);
+            upgradable = upgradable || isNodeUpgradable(node);
+        }
+    }
+    // as the menu item, disabled then: its shortcut does nothing
+    if (!upgradable) {
+        return;
+    }
+    clearSelection();
+    getGui()->getApp()->upgradeNodes(nodes, this);
 }
 
 void

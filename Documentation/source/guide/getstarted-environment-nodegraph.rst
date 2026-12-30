@@ -19,6 +19,9 @@ Navigating inside the Node Graph
   (:kbd:`Cmd+Shift` on macOS). The same click on a selected node removes it and
   the nodes upstream of it from the selection. Then drag one of the selected
   nodes to move them all.
+- Upgrade the selected nodes to the newest installed version of their plug-in
+  or PyPlug: :menuselection:`Edit --> Upgrade to Latest Version` in the
+  right-click menu (see :ref:`compositing-projects-plugin-versions`).
 - Open the settings panel of a node: double-click it, or click it with
   :kbd:`Ctrl` (:kbd:`Cmd` on macOS). With *Single click opens the settings
   panel* checked in :menuselection:`Edit --> Preferences --> Nodegraph`, a
