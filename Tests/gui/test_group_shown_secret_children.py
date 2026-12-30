@@ -7,7 +7,8 @@
 #   were hidden while the group was closed;
 # - a group opened by a script while it was hidden (in a closed group) showed its children and its tabs;
 # - a user parameter after a tab in a group crashed Natron, and one after a group was put on the row of that group's
-#   first child.
+#   first child;
+# - Effect.removeParam() on a tab of a group failed an assertion, or left an empty tab.
 # The test makes, in user parameters (on the User page), a closed group "outer" holding an open group "inner", which
 # holds a visible "shown" and a secret "hidden", and a closed group "holder", which holds a tab "tab" with a visible
 # "inUserTab", and then a visible "afterTab"; then it opens outer, opens and closes holder, and opens holder and inner
@@ -111,4 +112,23 @@ check(param_widgets("inUserTab") != [] and tab_shown() and param_widgets("afterT
       "opening outer does not show the tab and afterTab of the open group holder")
 check(param_widgets("shown") != [] and param_widgets("hidden") == [], "opening outer: shown %r, hidden %r"
       % (param_widgets("shown") != [], param_widgets("hidden") != []))
+
+# Effect.removeParam() on a tab of a group removes it from the tab group of the group, and the panel goes on (the
+# Engine resets the parent of the tab before it deletes its GUI: a failed assertion, or an empty tab left)
+tab_two = node.createGroupParam("tabTwo", "Tab Two")
+tab_two.setAsTab()
+in_tab_two = node.createDoubleParam("inTabTwo", "In Tab Two")
+holder.addParam(tab_two)
+tab_two.addParam(in_tab_two)
+node.refreshUserParamsGUI()
+wait_idle()
+click_page(node, "User")
+check([b for b in tab_bars() if "Tab Two" in [b.tabText(i) for i in range(b.count())]] != [],
+      "the tab tabTwo of holder is not shown")
+check(node.removeParam(tab_two), "removeParam(tabTwo) failed")
+wait_idle()
+labels = [[b.tabText(i) for i in range(b.count())] for b in tab_bars()]
+check(labels == [["Tab"]], "after removeParam(tabTwo), the tab bars of holder are %r" % labels)
+check(param_widgets("inUserTab") != [], "after removeParam(tabTwo), inUserTab is not shown")
+check_no_traceback("removing a tab")
 print("a group shown when its group opens keeps its secret parameters, or its tabs if it is closed, hidden")
