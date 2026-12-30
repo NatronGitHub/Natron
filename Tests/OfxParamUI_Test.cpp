@@ -289,3 +289,22 @@ TEST(OfxParamUI, ViewerShortcutsBothForms)
         }
     }
 }
+
+// "PushButton parameters, Boolean Parameters with property kNatronOfxBooleanParamPropIsToggableButton, and Group
+// parameters with the property kNatronOfxParamPropInViewerContextIsInToolbar can have shortcuts" (ofxNatron.h): the
+// parameters with kNatronOfxParamPropInViewerContextCanHaveShortcut get their viewer shortcut. Natron read the property
+// for the toggable boolean buttons only, so that a plain push button never fired its shortcut.
+TEST(OfxParamUI, ViewerShortcutParams)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginViewerShortcutsNew }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kNatronTestPluginViewerShortcutsNew);
+    ASSERT_TRUE( bool(node) );
+    for (const char * name : { "nudge", "tool", "kp5" }) {
+        KnobIPtr knob = node->getKnobByName(name);
+        ASSERT_TRUE( bool(knob) ) << name;
+        EXPECT_TRUE( knob->getInViewerContextHasShortcut() ) << name;
+    }
+}

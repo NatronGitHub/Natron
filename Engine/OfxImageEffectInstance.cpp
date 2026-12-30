@@ -871,11 +871,11 @@ OfxImageEffectInstance::newParam(const std::string &paramName,
                 isBtn->setCheckable(true);
                 int def = descriptor.getProperties().getIntProperty(kOfxParamPropDefault);
                 isBtn->setValue((bool)def);
-
-                bool haveShortcut = (bool)descriptor.getProperties().getIntProperty(kNatronOfxParamPropInViewerContextCanHaveShortcut);
-                isBtn->setInViewerContextCanHaveShortcut(haveShortcut);
             }
         }
+        // "PushButton parameters, Boolean Parameters with property kNatronOfxBooleanParamPropIsToggableButton, and Group
+        // parameters [...] can have shortcuts" (ofxNatron.h): not only the toggable ones
+        knob->setInViewerContextCanHaveShortcut( (bool)descriptor.getProperties().getIntProperty(kNatronOfxParamPropInViewerContextCanHaveShortcut) );
         instance = ret;
         //paramShouldBePersistent = false;
     } else if (paramType == kOfxParamTypeParametric) {
