@@ -143,10 +143,29 @@ TabGroup::removeTab(KnobGroup* group)
 {
     for (std::size_t i = 0; i < _imp->tabs.size(); ++i) {
         if (_imp->tabs[i].groupKnob.lock().get() == group) {
-            _imp->tabWidget->removeTab(i);
+            // the index in the tab widget, which has no tab for the secret tabs (refreshTabSecretNess())
+            const int index = _imp->tabWidget->indexOf(_imp->tabs[i].tab);
+            if (index >= 0) {
+                _imp->tabWidget->removeTab(index);
+            }
+            _imp->tabs[i].tab->deleteLater();
             _imp->tabs.erase(_imp->tabs.begin() + i);
+            break;
         }
     }
+    setVisible( _imp->shownByOwner && _imp->oneTabVisible() );
+}
+
+bool
+TabGroup::hasTab(const KnobGroup* group) const
+{
+    for (std::size_t i = 0; i < _imp->tabs.size(); ++i) {
+        if (_imp->tabs[i].groupKnob.lock().get() == group) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 void
@@ -158,12 +177,23 @@ TabGroup::refreshTabSecretNess(KnobGroup* groupKnob,
     for (std::size_t i = 0; i < _imp->tabs.size(); ++i) {
         if (_imp->tabs[i].groupKnob.lock().get() == groupKnob) {
             _imp->tabs[i].visible = isVisible;
+            // the tab widget has no tab for the secret tabs: its indices are not the ones of tabs
+            const int index = _imp->tabWidget->indexOf(_imp->tabs[i].tab);
             if (!isVisible) {
                 _imp->tabs[i].tab->hide();
-                _imp->tabWidget->removeTab(i);
-            } else {
+                if (index >= 0) {
+                    _imp->tabWidget->removeTab(index);
+                }
+            } else if (index < 0) {
+                // after the tabs before it that are shown
+                int shownBefore = 0;
+                for (std::size_t j = 0; j < i; ++j) {
+                    if (_imp->tabWidget->indexOf(_imp->tabs[j].tab) >= 0) {
+                        ++shownBefore;
+                    }
+                }
                 _imp->tabs[i].tab->show();
-                _imp->tabWidget->insertTab( i, _imp->tabs[i].tab, _imp->tabs[i].tab->objectName() );
+                _imp->tabWidget->insertTab( shownBefore, _imp->tabs[i].tab, _imp->tabs[i].tab->objectName() );
             }
         }
     }

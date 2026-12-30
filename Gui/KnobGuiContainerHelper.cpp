@@ -1110,35 +1110,25 @@ KnobGuiContainerHelper::deleteKnobGui(const KnobIPtr& knob)
             }
         }
         if ( isGrp && isGrp->isTab() ) {
-            //find parent page
-            KnobIPtr parent = knob->getParentKnob();
-            KnobPagePtr isParentPage = std::dynamic_pointer_cast<KnobPage>(parent);
-            KnobGroup* isParentGroup = dynamic_cast<KnobGroup*>( parent.get() );
-
-            assert(isParentPage || isParentGroup);
-            if (isParentPage) {
-                PagesMap::iterator page = _imp->pages.find(isParentPage);
-                assert( page != _imp->pages.end() );
-                TabGroup* groupAsTab = page->second->groupAsTab;
-                if (groupAsTab) {
+            // Remove the tab from the tab group that holds it, of a page or of a group: the parent of the param is
+            // already reset when Effect.removeParam() deletes its GUI (KnobHolder::deleteKnob())
+            for (PagesMap::iterator it = _imp->pages.begin(); it != _imp->pages.end(); ++it) {
+                TabGroup* groupAsTab = it->second->groupAsTab;
+                if ( groupAsTab && groupAsTab->hasTab(isGrp) ) {
                     groupAsTab->removeTab(isGrp);
                     if ( groupAsTab->isEmpty() ) {
-                        delete page->second->groupAsTab;
-                        page->second->groupAsTab = 0;
+                        delete it->second->groupAsTab;
+                        it->second->groupAsTab = 0;
                     }
                 }
-            } else if (isParentGroup) {
-                KnobsGuiMapping::iterator found  = _imp->findKnobGui(knob);
-                assert( found != _imp->knobsMap.end() );
-                KnobGuiGroup* parentGroupGui = dynamic_cast<KnobGuiGroup*>( found->second.get() );
-                assert(parentGroupGui);
-                if (parentGroupGui) {
-                    TabGroup* groupAsTab = parentGroupGui->getOrCreateTabWidget();
-                    if (groupAsTab) {
-                        groupAsTab->removeTab(isGrp);
-                        if ( groupAsTab->isEmpty() ) {
-                            parentGroupGui->removeTabWidget();
-                        }
+            }
+            for (KnobsGuiMapping::iterator it = _imp->knobsMap.begin(); it != _imp->knobsMap.end(); ++it) {
+                KnobGuiGroup* groupGui = dynamic_cast<KnobGuiGroup*>( it->second.get() );
+                TabGroup* groupAsTab = groupGui ? groupGui->getTabWidget() : 0;
+                if ( groupAsTab && groupAsTab->hasTab(isGrp) ) {
+                    groupAsTab->removeTab(isGrp);
+                    if ( groupAsTab->isEmpty() ) {
+                        groupGui->removeTabWidget();
                     }
                 }
             }

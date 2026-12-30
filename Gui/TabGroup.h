@@ -61,6 +61,8 @@ public:
 
     bool isEmpty() const;
 
+    bool hasTab(const KnobGroup* group) const;
+
     void refreshTabSecretNess(KnobGroup* group);
 
     void refreshTabSecretNess(KnobGroup* group, bool secret);

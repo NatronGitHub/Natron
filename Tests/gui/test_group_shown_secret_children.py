@@ -8,7 +8,10 @@
 # - a group opened by a script while it was hidden (in a closed group) showed its children and its tabs;
 # - a user parameter after a tab in a group crashed Natron, one after a group was put on the row of that group's first
 #   child, and one after a second tab on the row of the parameter that followed the first tab;
-# - the second tab of a group moved the tab bar of the group below the parameters after its first tab.
+# - the second tab of a group moved the tab bar of the group below the parameters after its first tab;
+# - adding a tab to a group of an open panel failed an assertion when the panel was refreshed, and Effect.removeParam()
+#   on a tab of a group failed one too, or left an empty tab; hiding a tab hid another one when an earlier tab was
+#   hidden, and showing it again put it in the wrong place.
 # The test makes, in user parameters (on the User page), a closed group "outer" holding an open group "inner", which
 # holds a visible "shown" and a secret "hidden", and a closed group "holder", which holds a tab "tab" with a visible
 # "inUserTab", a visible "afterTab", a tab "tabThree" and a visible "afterTabThree"; then it opens outer, opens and
@@ -123,4 +126,58 @@ check(param_widgets("inUserTab") != [] and tab_shown() and param_widgets("afterT
       "opening outer does not show the tab and afterTab of the open group holder")
 check(param_widgets("shown") != [] and param_widgets("hidden") == [], "opening outer: shown %r, hidden %r"
       % (param_widgets("shown") != [], param_widgets("hidden") != []))
+
+# a tab added to a group of the open panel (the panel is refreshed, as the Manage User Parameters dialog does), then
+# tabs hidden and shown again, and Effect.removeParam() on a tab, while an earlier tab is hidden
+tab_two = node.createGroupParam("tabTwo", "Tab Two")
+tab_two.setAsTab()
+in_tab_two = node.createDoubleParam("inTabTwo", "In Tab Two")
+holder.addParam(tab_two)
+tab_two.addParam(in_tab_two)
+node.refreshUserParamsGUI()
+wait_idle()
+click_page(node, "User")
+TAB_LABELS = ("Tab", "Tab Three", "Tab Two")
+
+
+def holder_tabs():
+    """The labels of the shown tab bar of holder, and its tab widget."""
+    bars = [w for w in find_widgets(lambda w: w.metaObject().className() == "QTabBar") if w.isVisible()
+            and w.count() > 0 and all(w.tabText(i) in TAB_LABELS for i in range(w.count()))]
+    check(len(bars) == 1, "%d shown tab bars of holder" % len(bars))
+    return [bars[0].tabText(i) for i in range(bars[0].count())], bars[0].parentWidget()
+
+
+def check_tabs(expected, params, what):
+    """The tab bar of holder has the tabs expected, and the tab at each place holds the param of params there."""
+    labels, tab_widget = holder_tabs()
+    check(labels == expected, "%s: the tabs of holder are %r, expected %r" % (what, labels, expected))
+    for i, name in enumerate(params):
+        page = tab_widget.widget(i)
+        widgets = [w for w in find_widgets(lambda w: w.property("paramName") == name)]
+        inside = []
+        for w in widgets:
+            a = w
+            while a is not None and a is not page:
+                a = a.parentWidget()
+            inside.append(a is page)
+        check(widgets and all(inside), "%s: the tab %r does not hold %s" % (what, labels[i], name))
+
+
+check_tabs(["Tab", "Tab Three", "Tab Two"], ["inUserTab", "inTabThree", "inTabTwo"], "a tab added")
+tab.setVisible(False)
+tab_three.setVisible(False)
+wait_idle()
+check_tabs(["Tab Two"], ["inTabTwo"], "tab then tabThree hidden")
+tab_three.setVisible(True)
+wait_idle()
+check_tabs(["Tab Three", "Tab Two"], ["inTabThree", "inTabTwo"], "tabThree shown again")
+# the middle tab: its index in the tab bar is not its index in the group
+check(node.removeParam(tab_three), "removeParam(tabThree) failed")
+wait_idle()
+check_tabs(["Tab Two"], ["inTabTwo"], "tabThree removed, tab hidden")
+tab.setVisible(True)
+wait_idle()
+check_tabs(["Tab", "Tab Two"], ["inUserTab", "inTabTwo"], "tab shown again")
+check_no_traceback("adding, hiding and removing tabs")
 print("a group shown when its group opens keeps its secret parameters, or its tabs if it is closed, hidden")
