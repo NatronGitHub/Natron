@@ -757,6 +757,101 @@ QtEnumConvert::fromQtKey(Qt::Key k)
     } // switch
 } // fromQtKey
 
+// The keys of the keypad have their own key symbols, kOfxKey_KP_*: kOfxPropKeySym "represents a raw key press, it
+// does not represent the 'character value' of the key" (ofxKeySyms.h, OFX 1.5.1 and upstream main), and its keypad
+// symbols are those of X11. Qt reports a keypad key as the key with the same character, with Qt::KeypadModifier:
+// keypad 4 as Qt::Key_4, and with Num Lock off (or with Shift and Num Lock on, on Windows and X11) as Qt::Key_Left,
+// where X11 reports KP_4 and KP_Left. Overlays could not tell the keypad from the digit row and the arrows.
+// - The digits, the operators, Enter (Qt::Key_Enter is the keypad's Enter, Return is Qt::Key_Return) and = become
+//   Key_KP_*.
+// - The navigation keys of the keypad become Key_KP_* too, except on macOS, where Qt::KeypadModifier is also set on
+//   the arrow keys (they are part of the keypad for Cocoa, NSEventModifierFlagNumericPad), and a Mac keypad has no
+//   navigation key: there, they stay the arrows.
+// Natron's own shortcuts match the Qt key and its modifiers, not these symbols: they don't change.
+// Each key event is converted on its own: if Num Lock or Shift changes while a keypad key is held, its key down and
+// its key up may have different symbols (e.g. kOfxKey_KP_4, then kOfxKey_KP_Left), as X11 reports them.
+Key
+QtEnumConvert::fromQtKey(Qt::Key k,
+                         Qt::KeyboardModifiers modifiers)
+{
+    if (k == Qt::Key_Enter) {
+        return Key_KP_Enter;
+    }
+    if ( !modifiers.testFlag(Qt::KeypadModifier) ) {
+        return fromQtKey(k);
+    }
+    if ( (k >= Qt::Key_0) && (k <= Qt::Key_9) ) {
+        return (Key)(Key_KP_0 + (k - Qt::Key_0));
+    }
+    switch (k) {
+    case Qt::Key_Asterisk:
+
+        return Key_KP_Multiply;
+    case Qt::Key_Plus:
+
+        return Key_KP_Add;
+    case Qt::Key_Comma:
+
+        return Key_KP_Separator;
+    case Qt::Key_Minus:
+
+        return Key_KP_Subtract;
+    case Qt::Key_Period:
+
+        return Key_KP_Decimal;
+    case Qt::Key_Slash:
+
+        return Key_KP_Divide;
+    case Qt::Key_Equal:
+
+        return Key_KP_Equal;
+    case Qt::Key_Space: // X11 KP_Space (Qt sets Qt::KeypadModifier from KP_Space to KP_9)
+
+        return Key_KP_Space;
+    case Qt::Key_Tab: // X11 KP_Tab
+
+        return Key_KP_Tab;
+#if !defined(Q_OS_MACOS)
+    case Qt::Key_Left:
+
+        return Key_KP_Left;
+    case Qt::Key_Up:
+
+        return Key_KP_Up;
+    case Qt::Key_Right:
+
+        return Key_KP_Right;
+    case Qt::Key_Down:
+
+        return Key_KP_Down;
+    case Qt::Key_Home:
+
+        return Key_KP_Home;
+    case Qt::Key_End:
+
+        return Key_KP_End;
+    case Qt::Key_PageUp:
+
+        return Key_KP_Page_Up;
+    case Qt::Key_PageDown:
+
+        return Key_KP_Page_Down;
+    case Qt::Key_Insert:
+
+        return Key_KP_Insert;
+    case Qt::Key_Delete:
+
+        return Key_KP_Delete;
+    case Qt::Key_Clear: // keypad 5 with Num Lock off (X11 KP_Begin)
+
+        return Key_KP_Begin;
+#endif
+    default:
+
+        return fromQtKey(k);
+    }
+} // fromQtKey
+
 Qt::Key
 QtEnumConvert::toQtKey(Key k)
 {

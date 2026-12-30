@@ -50,6 +50,9 @@ public:
 
     // On Wayland, Qt::Key_Super_L/R become Key_Meta_L/R (see superKeysAreMeta()).
     static Key fromQtKey(Qt::Key k);
+    // The key symbol of a key event, for the interacts: the keypad keys (Qt::KeypadModifier) are Key_KP_*, except the
+    // arrows on macOS (see the .cpp).
+    static Key fromQtKey(Qt::Key k, Qt::KeyboardModifiers modifiers);
     // Whether the Super keys are reported as Key_Meta_L/R: true on Wayland (NatronGitHub/Natron#1278).
     static bool superKeysAreMeta();
     // Whether k is a modifier key (Control, Shift, Alt, Meta, and on Wayland the Super keys, which are Meta),
