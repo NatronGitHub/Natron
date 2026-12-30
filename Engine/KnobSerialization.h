@@ -429,18 +429,22 @@ public:
         KnobBytes* isBytes = dynamic_cast<KnobBytes*>( _knob.get() );
         bool enabled = _knob->isEnabled(_dimension);
         ar & ::boost::serialization::make_nvp("Enabled", enabled);
-        bool hasAnimation = _knob->isAnimated(_dimension);
+        // A knob of a node that renders: with the keys queued during the render, which it sets when the render ends
+        // (Knob::getCurveWithQueuedKeys()), e.g. the first key of a dimension, set from a Python thread
+        AnimatingKnobStringHelper* isAnimatedString = dynamic_cast<AnimatingKnobStringHelper*>( _knob.get() );
+        const CurvePtr curve = ( _knob->getHolder() && !isAnimatedString ) ? _knob->getCurveWithQueuedKeys(_dimension) : CurvePtr();
+        // the curve as it will be (no key left if the render's edits removed them all), as the Python format reads it
+        bool hasAnimation = curve ? curve->isAnimated() : _knob->isAnimated(_dimension);
         ar & ::boost::serialization::make_nvp("HasAnimation", hasAnimation);
 
         if (hasAnimation) {
-            AnimatingKnobStringHelper* isAnimatedString = dynamic_cast<AnimatingKnobStringHelper*>( _knob.get() );
             if (isAnimatedString) {
                 // the strings are saved by time in KnobSerialization ("KeyframeStrings")
                 Curve c;
                 isAnimatedString->getCurveForSerialization(_dimension, &c);
                 ar & ::boost::serialization::make_nvp("Curve", c);
             } else {
-                ar & ::boost::serialization::make_nvp( "Curve", *( _knob->getCurve(ViewIdx(0), _dimension, true) ) );
+                ar & ::boost::serialization::make_nvp( "Curve", *( curve ? curve : _knob->getCurve(ViewIdx(0), _dimension, true) ) );
             }
         }
 

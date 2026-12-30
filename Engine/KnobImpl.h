@@ -2239,8 +2239,17 @@ T
 Knob<T>::getValueWithQueuedSets(int dimension)
 {
     if ( ( dimension < 0 ) || ( dimension >= getDimension() ) || !getExpression(dimension).empty() ||
-         isAnimated(dimension, ViewIdx(0)) || getMaster(dimension).second ) {
+         getMaster(dimension).second ) {
         return getValue(dimension);
+    }
+    // an animated dimension: its value at the time, unless the edits of the render removed all its keys
+    // (getCurveWithQueuedKeys()): then the static value, which it has once the render ends
+    const bool animatedNow = isAnimated(dimension, ViewIdx(0));
+    if (animatedNow) {
+        const CurvePtr curve = getCurveWithQueuedKeys(dimension);
+        if ( !curve || curve->isAnimated() ) {
+            return getValue(dimension);
+        }
     }
     {
         std::lock_guard<std::recursive_mutex> kql(_setValuesQueueMutex);
@@ -2253,7 +2262,7 @@ Knob<T>::getValueWithQueuedSets(int dimension)
         }
     }
 
-    return getValue(dimension);
+    return animatedNow ? clampToMinMax(getRawValue(dimension), dimension) : getValue(dimension);
 }
 
 template<typename T>
@@ -3219,6 +3228,41 @@ Knob<T>::addQueuedKeyFrameToGuiCurve(const KeyFrame& key,
     }
 
     return true;
+}
+
+template <typename T>
+CurvePtr
+Knob<T>::getCurveWithQueuedKeys(int dimension) const
+{
+    const CurvePtr curve = getCurve(ViewIdx(0), dimension, true);
+    if (!curve) {
+        return curve;
+    }
+    // (the GUI curve before the queue, in the lock order of dequeueValuesSet())
+    const CurvePtr guiCurve = guiCurveEditedDuringRender(dimension);
+    // the keys queued on this dimension, in the order that dequeueValuesSet() sets them, but not those queued on the
+    // GUI curve, which has them already
+    std::vector<KeyFrame> keys;
+    {
+        std::lock_guard<std::recursive_mutex> kql(_setValuesQueueMutex);
+        for (const QueuedSetValuePtr& queued : _setValuesQueue) {
+            if ( ( queued->dimension() == dimension ) &&
+                 ( queued->useKey() || dynamic_cast<const QueuedSetValueAtTime * >( queued.get() ) ) &&
+                 !( guiCurve && queued->keyOnGuiCurve() ) ) {
+                keys.push_back( queued->key() );
+            }
+        }
+    }
+    if ( !guiCurve && keys.empty() ) {
+        return curve;
+    }
+    // (outside the lock of the queue: a change of the copy clears the expression results of this knob, Curve::onCurveChanged())
+    const CurvePtr copy = std::make_shared<Curve>(guiCurve ? *guiCurve : *curve);
+    for (const KeyFrame& key : keys) {
+        copy->addKeyFrame(key);
+    }
+
+    return copy;
 }
 
 template <typename T>

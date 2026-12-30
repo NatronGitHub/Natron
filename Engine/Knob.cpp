@@ -1933,6 +1933,18 @@ KnobHelper::clearExpressionsResultsIfNeeded(std::map<int, ValueChangedReasonEnum
     }
 }
 
+CurvePtr
+KnobHelper::guiCurveEditedDuringRender(int dimension) const
+{
+    QMutexLocker k(&_imp->mustCloneGuiCurvesMutex);
+    if ( ( dimension < 0 ) || ( dimension >= (int)_imp->mustCloneGuiCurves.size() ) || !_imp->mustCloneGuiCurves[dimension] ) {
+        return CurvePtr();
+    }
+    KnobGuiIPtr hasGui = getKnobGuiPointer();
+
+    return hasGui ? hasGui->getCurve(ViewIdx(0), dimension) : CurvePtr();
+}
+
 void
 KnobHelper::cloneInternalCurvesIfNeeded(std::map<int, ValueChangedReasonEnum>& modifiedDimensions)
 {

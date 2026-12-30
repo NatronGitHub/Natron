@@ -1295,6 +1295,9 @@ public:
     // Whether values set while they couldn't be (during a render) wait for dequeueValuesSet()
     virtual bool hasQueuedValues() const = 0;
 
+    // The curve of dimension as it will be once the render ends (Knob<T>::getCurveWithQueuedKeys())
+    virtual CurvePtr getCurveWithQueuedKeys(int dimension) const = 0;
+
     /**
      * @brief Returns the current time if attached to a timeline or the time being rendered
      **/
@@ -2182,6 +2185,10 @@ protected:
 
     void cloneGuiCurvesIfNeeded(std::map<int, Natron::ValueChangedReasonEnum>& modifiedDimensions);
 
+    // The GUI curve of dimension if it was edited during a render, which cloneGuiCurvesIfNeeded() copies to the internal
+    // curve when the render ends; else null
+    CurvePtr guiCurveEditedDuringRender(int dimension) const;
+
     void cloneInternalCurvesIfNeeded(std::map<int, Natron::ValueChangedReasonEnum>& modifiedDimensions);
 
     void setInternalCurveHasChanged(ViewSpec view, int dimension, bool changed);
@@ -2532,16 +2539,27 @@ public:
     T getRawValue(int dimension) const WARN_UNUSED_RETURN;
 
     /**
-     * @brief The value that getValue() returns once the sets queued during a render (setValue()) are set, on any thread:
-     * the value of the last set queued for that dimension, if any, else getValue(). On the main thread, getValue()
-     * reads the GUI value, which has the sets queued on the main thread but not those queued by another thread (a
-     * Python callback, a plug-in's render, a save from another thread). A project save writes it, in both formats, and
-     * computes from it the file paths that follow the project's folder (NodeCollection::fixRelativeFilePaths(),
-     * fixPathName()): the render to disk of a node, or a node that a Viewer renders, keeps their values queued while
-     * the save runs (#3143). Not for an animated dimension, nor one with an expression or a link, whose value is that
-     * of getValue().
+     * @brief The value that getValue() returns once the sets queued during a render (setValue()) are set, on any
+     * thread: the value of the last set queued for that dimension, if any, else getValue(), or, for an animated
+     * dimension whose keys the render's edits all removed, its value without animation (getRawValue(), clamped). On the
+     * main thread, getValue() reads the GUI value, which has the sets queued on the main thread but not those queued by
+     * another thread (a Python callback, a plug-in's render, a save from another thread). A project save writes it, in
+     * both formats, and computes from it the file paths that follow the project's folder
+     * (NodeCollection::fixRelativeFilePaths(), fixPathName()): the render to disk of a node, or a node that a Viewer
+     * renders, keeps their values queued while the save runs (#3143). Not for an animated dimension, nor one with an
+     * expression or a link, whose value is that of getValue(), except the one whose keys the render's edits all removed
+     * (getCurveWithQueuedKeys()).
      **/
     T getValueWithQueuedSets(int dimension) WARN_UNUSED_RETURN;
+
+    /**
+     * @brief The curve of the dimension (view 0, its own, not its master's) as it will be once the render that queued
+     * keys on it ends: a copy with the keys queued by setValueAtTime() and setKeyFrame() during the render (on any
+     * thread) and the edits of the GUI curve during the render (keys moved, removed, interpolations changed on the
+     * main thread, cloneGuiCurvesIfNeeded()); the curve itself if there are none. A project save writes it, in both
+     * formats.
+     **/
+    virtual CurvePtr getCurveWithQueuedKeys(int dimension) const OVERRIDE FINAL WARN_UNUSED_RETURN;
 
     /**
      * @brief Get Default values

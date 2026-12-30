@@ -2394,7 +2394,7 @@ exportKnobValues(int indentLevel,
     // block is never empty: each keyframe, and each dimension of a parametric param, writes a line.
     bool curvesBracket = false;
     for (int i = 0; i < knob->getDimension() && !curvesBracket; ++i) {
-        CurvePtr curve = isParametric ? isParametric->getParametricCurve(i) : knob->getCurve(ViewIdx(0), i, true);
+        CurvePtr curve = isParametric ? isParametric->getParametricCurve(i) : ( isAnimatedStr ? knob->getCurve(ViewIdx(0), i, true) : knob->getCurveWithQueuedKeys(i) );
         curvesBracket = curve && (curve->getKeyFramesCount() > 0);
     }
     if (curvesBracket) {
@@ -2429,7 +2429,9 @@ exportKnobValues(int indentLevel,
                 }
             }
         } else { // !isParametric
-            CurvePtr curve = knob->getCurve(ViewIdx(0), i, true);
+            // with the keys queued during a render, as the .ntp file saves them (Knob::getCurveWithQueuedKeys()); an
+            // animated string by its internal curve, whose strings it writes by time
+            CurvePtr curve = isAnimatedStr ? knob->getCurve(ViewIdx(0), i, true) : knob->getCurveWithQueuedKeys(i);
             if (curve) {
                 KeyFrameSet keys = curve->getKeyFrames_mt_safe();
 

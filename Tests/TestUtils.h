@@ -70,6 +70,8 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
+#include "Engine/Curve.h"
+#include "Engine/KnobGuiI.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/LibraryBinary.h"
 #include "Engine/LogEntry.h"
@@ -985,6 +987,47 @@ public:
 
 private:
     QMetaObject::Connection _connection;
+};
+
+// The GUI of a knob, for its GUI curves only (KnobGui keeps a copy of each internal curve, which the main thread edits
+// during a render): attached by knob->setKnobGuiPointer(), it makes the edits of the keys during a render go to its
+// curves, as in the Natron application, which the internal curves get when the render ends
+class CurvesOnlyKnobGui
+    : public NATRON_NAMESPACE::KnobGuiI
+{
+public:
+    explicit CurvesOnlyKnobGui(const NATRON_NAMESPACE::KnobIPtr& knob)
+    {
+        for (int i = 0; i < knob->getDimension(); ++i) {
+            _curves.push_back( std::make_shared<NATRON_NAMESPACE::Curve>( *knob->getCurve(NATRON_NAMESPACE::ViewIdx(0), i) ) );
+        }
+    }
+
+    virtual NATRON_NAMESPACE::CurvePtr getCurve(NATRON_NAMESPACE::ViewSpec /*view*/, int dimension) const OVERRIDE FINAL { return _curves[dimension]; }
+    virtual void swapOpenGLBuffers() OVERRIDE FINAL {}
+    virtual void redraw() OVERRIDE FINAL {}
+    virtual void getViewportSize(double &width, double &height) const OVERRIDE FINAL { width = height = 1.; }
+    virtual void getPixelScale(double & xScale, double & yScale) const OVERRIDE FINAL { xScale = yScale = 1.; }
+#ifdef OFX_EXTENSIONS_NATRON
+    virtual double getScreenPixelRatio() const OVERRIDE FINAL { return 1.; }
+#endif
+    virtual void getBackgroundColour(double &r, double &g, double &b) const OVERRIDE FINAL { r = g = b = 0.; }
+    virtual bool isGuiFrozenForPlayback() const OVERRIDE FINAL { return false; }
+    virtual void saveOpenGLContext() OVERRIDE FINAL {}
+    virtual void restoreOpenGLContext() OVERRIDE FINAL {}
+    virtual bool getAllDimensionsVisible() const OVERRIDE FINAL { return true; }
+    virtual NATRON_NAMESPACE::RectD getViewportRect() const OVERRIDE FINAL { return NATRON_NAMESPACE::RectD(); }
+    virtual void getCursorPosition(double& x, double& y) const OVERRIDE FINAL { x = y = 0.; }
+    virtual void toWidgetCoordinates(double* /*x*/, double* /*y*/) const OVERRIDE FINAL {}
+    virtual void toCanonicalCoordinates(double* /*x*/, double* /*y*/) const OVERRIDE FINAL {}
+    virtual int getWidgetFontHeight() const OVERRIDE FINAL { return 10; }
+    virtual int getStringWidthForCurrentFont(const std::string& string) const OVERRIDE FINAL { return (int)string.size() * 10; }
+
+protected:
+    virtual void setKnobGuiPointer() OVERRIDE FINAL {}
+
+private:
+    std::vector<NATRON_NAMESPACE::CurvePtr> _curves;
 };
 
 // The viewport of the tests' overlay interacts (OverlaySupport): it draws nothing, and gives what
