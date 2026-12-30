@@ -57,6 +57,7 @@ CLANG_DIAG_ON(deprecated)
 #include "Engine/GPUContextPool.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/MemoryInfo.h" // getSystemTotalRAM, printAsRAM
+#include "Engine/OpenGLStartup.h"
 #include "Engine/Settings.h"
 #include "Engine/Utils.h" // convertFromPlainText
 
@@ -68,6 +69,7 @@ CLANG_DIAG_ON(deprecated)
 #define THIRD_PARTY_LICENSE_DIR_PATH ":"
 
 namespace {
+
 // The compiler and its version, from the compiler's own macros
 QString
 compilerName()
@@ -104,6 +106,26 @@ assertionsFlavour()
 NATRON_NAMESPACE_ENTER
 
 namespace {
+#ifdef __NATRON_WIN32__
+// Windows: which opengl32.dll Natron.exe chose as it started (e.g. its software renderer, because the system's
+// OpenGL can't run the viewer), and how long its check of the system's OpenGL took; "" if it didn't choose
+QString
+openGLStartupDescription()
+{
+    const OpenGLStartup::Decision* const d = OpenGLStartup::startupDecision();
+    if (!d) {
+        return QString();
+    }
+    QString text = QString::fromStdString(d->reason);
+    if (d->probeMilliseconds >= 0) {
+        text += QString::fromUtf8(" (checked in %1 ms)").arg(d->probeMilliseconds);
+    }
+
+    return text;
+}
+
+#endif
+
 // the OCIO configuration that Natron uses, without its path (which may name the user): the name of a built-in
 // configuration (ocio://...), else that of the configuration chosen in the Preferences, else where the file comes from
 QString
@@ -503,6 +525,12 @@ AboutWindow::updateLibrariesVersions()
                          QLatin1String("</p>") );
         }
     }
+#ifdef __NATRON_WIN32__
+    const QString opengl32 = openGLStartupDescription();
+    if ( !opengl32.isEmpty() ) {
+        libsText += QLatin1String("<p>") + tr("OpenGL library: %1").arg( opengl32.toHtmlEscaped() ) + QLatin1String("</p>");
+    }
+#endif
 
     _libsText->setText(libsText);
 }
@@ -585,6 +613,12 @@ AboutWindow::versionInfo() const
                                       .arg( QString::fromUtf8( r.rendererName.c_str() ), QString::fromUtf8( r.vendorName.c_str() ),
                                             QString::fromUtf8( r.glVersionString.c_str() ), QString::fromUtf8( r.glslVersionString.c_str() ) ) ) );
     }
+#ifdef __NATRON_WIN32__
+    const QString opengl32 = openGLStartupDescription();
+    if ( !opengl32.isEmpty() ) {
+        info.details.push_back( Item(QString::fromUtf8("opengl32.dll"), opengl32) );
+    }
+#endif
     info.details.push_back( Item( QString::fromUtf8("Plug-ins"),
                                   QString::fromUtf8("%1 loaded").arg( appPTR->getPluginsList().size() ) ) );
     const char* const bundled[][2] = {
