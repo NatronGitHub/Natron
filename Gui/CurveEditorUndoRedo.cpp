@@ -37,6 +37,7 @@
 #include "Gui/CurveEditor.h"
 #include "Gui/CurveGui.h"
 #include "Gui/KnobGui.h"
+#include "Gui/KnobGuiContainerHelper.h"
 #include "Gui/CurveWidget.h"
 
 #include "Engine/Bezier.h"
@@ -314,6 +315,7 @@ AddKeysCommand::restoreReplacedKeys()
 void
 AddKeysCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     addOrRemoveKeyframe(false, false);
     // the keyframes that were at the times of the keys come back, with their values and interpolations
     restoreReplacedKeys();
@@ -328,6 +330,8 @@ AddKeysCommand::undo()
 void
 AddKeysCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
     recordItemStates();
     recordReplacedKeys();
     addOrRemoveKeyframe(false, true);
@@ -361,6 +365,7 @@ SetKeysCommand::SetKeysCommand(CurveWidget *editor,
 void
 SetKeysCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     KnobCurveGui* isKnobCurve = dynamic_cast<KnobCurveGui*>( _guiCurve.get() );
     BezierCPCurveGui* isBezierCurve = dynamic_cast<BezierCPCurveGui*>( _guiCurve.get() );
 
@@ -384,6 +389,8 @@ SetKeysCommand::undo()
 void
 SetKeysCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
     recordItemStates();
     addOrRemoveKeyframe(true, true);
 }
@@ -506,6 +513,7 @@ RemoveKeysCommand::addOrRemoveKeyframe(bool add)
 void
 RemoveKeysCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     addOrRemoveKeyframe(true);
     // the shapes get back their points at the keyframes, not the ones interpolated there
     _shapes.restore();
@@ -519,6 +527,8 @@ RemoveKeysCommand::undo()
 void
 RemoveKeysCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
     // the selected Roto items that keep their own value, which the removal replaces (#2533)
     for (std::map<CurveGuiPtr, std::vector<KeyFrame> >::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
         const KnobCurveGui* isKnobCurve = dynamic_cast<const KnobCurveGui*>( it->first.get() );
@@ -674,12 +684,14 @@ MoveKeysCommand::move(double dt,
 void
 MoveKeysCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     move(-_dt, -_dv);
 }
 
 void
 MoveKeysCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_firstRedoCalled);
     move(_dt, _dv);
     _firstRedoCalled = true;
 }
@@ -839,12 +851,15 @@ SetKeysInterpolationCommand::setNewInterpolation(bool undo)
 void
 SetKeysInterpolationCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     setNewInterpolation(true);
 }
 
 void
 SetKeysInterpolationCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
     setNewInterpolation(false);
 }
 
@@ -1015,12 +1030,14 @@ MoveTangentCommand::setNewDerivatives(bool undo)
 void
 MoveTangentCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     setNewDerivatives(true);
 }
 
 void
 MoveTangentCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_firstRedoCalled);
     setNewDerivatives(false);
     _firstRedoCalled = true;
 }
@@ -1277,12 +1294,14 @@ TransformKeysCommand::transformKeys(const Transform::Matrix3x3& matrix,
 void
 TransformKeysCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     transformKeys(_invMatrix, true);
 }
 
 void
 TransformKeysCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_firstRedoCalled);
     transformKeys(_matrix, false);
 }
 

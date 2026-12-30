@@ -113,6 +113,32 @@ private:
 };
 
 /**
+ * @brief Lives while an undo command is undone, or redone after an undo (not its first redo, which is the edit itself,
+ * made when the command is pushed). Its knob changed handlers may set parameters, e.g. an OpenFX plug-in in
+ * kOfxActionInstanceChanged, in an edit block (paramEditBegin()): pushing them as undo commands onto the stack that is
+ * undoing or redoing would delete the commands from its index on (QUndoStack::push()), on a redo the command being
+ * redone too, and pushing them onto another stack would add steps that the user didn't make. Meanwhile,
+ * KnobGuiContainerHelper::pushUndoCommand() applies a command without pushing it, and
+ * GuiAppInstance::pushUndoGroupCommand() drops the undo group that a Python callback made, whose edits are made: they
+ * are part of the effect of that undo or redo, which makes them again each time. The main thread only.
+ **/
+class UndoCommandRunning_RAII
+{
+public:
+    // active: false in the first redo of a command
+    explicit UndoCommandRunning_RAII(bool active = true);
+    ~UndoCommandRunning_RAII();
+
+    static bool isRunning();
+
+    UndoCommandRunning_RAII(const UndoCommandRunning_RAII&) = delete;
+    UndoCommandRunning_RAII& operator=(const UndoCommandRunning_RAII&) = delete;
+
+private:
+    const bool _active;
+};
+
+/**
  * @brief KnobGuiContainerHelper is a base class for displaying paged knobs in the interface. Derived implementations
  * must indicate how pages are selected and which one is active at a time. @see DockablePanel for an implementation.
  **/

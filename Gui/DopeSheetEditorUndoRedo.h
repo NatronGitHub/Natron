@@ -162,6 +162,7 @@ private:
     double _dt;
     DopeSheetEditor *_model;
     RotoItemsByNode _rotoItems;
+    bool _redone = false; // redo() ran once: the later calls are an undo command that runs (UndoCommandRunning_RAII)
 };
 
 
@@ -252,6 +253,7 @@ private:
     DSNodeWPtr _readerContext;
     double _oldTime;
     double _newTime;
+    bool _redone = false; // redo() ran once: the later calls are an undo command that runs (UndoCommandRunning_RAII)
 };
 
 
@@ -291,6 +293,7 @@ private:
     DSNodeWPtr _readerContext;
     double _oldTime;
     double _newTime;
+    bool _redone = false; // redo() ran once: the later calls are an undo command that runs (UndoCommandRunning_RAII)
 };
 
 /**
@@ -328,6 +331,7 @@ private:
     DSNodeWPtr _readerContext;
     double _dt;
     DopeSheetEditor *_model;
+    bool _redone = false; // redo() ran once: the later calls are an undo command that runs (UndoCommandRunning_RAII)
 };
 
 
@@ -360,6 +364,7 @@ private:
     std::vector<DopeSheetKey> _keys;
     DopeSheetEditor *_model;
     ChoiceKeyframeOptionStates _options; // the missing options that the removed keyframes kept
+    bool _redone = false; // redo() ran once: the later calls are an undo command that runs (UndoCommandRunning_RAII)
 };
 
 
@@ -410,6 +415,7 @@ private:
 private:
     std::list<DSKeyInterpolationChange> _changes;
     DopeSheetEditor *_model;
+    bool _redone = false; // redo() ran once: the later calls are an undo command that runs (UndoCommandRunning_RAII)
 };
 
 
@@ -476,6 +482,7 @@ private:
     std::vector<ReplacedKey> _replaced; // the keyframes that were at the times of the pasted ones
     ChoiceKeyframeOptionStates _replacedOptions; // the missing options that the keyframes of the params kept
     DopeSheetEditor *_model;
+    bool _redone = false; // redo() ran once: the later calls are an undo command that runs (UndoCommandRunning_RAII)
 };
 
 NATRON_NAMESPACE_EXIT

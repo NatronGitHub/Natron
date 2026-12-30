@@ -88,6 +88,7 @@
 #include "Gui/NodeGraph.h"
 #include "Gui/NodeGraphUndoRedo.h"
 #include "Gui/NodeGui.h"
+#include "Gui/KnobGuiContainerHelper.h"
 #include "Gui/KnobGuiFile.h"
 #include "Gui/MultiInstancePanel.h"
 #include "Gui/ProgressPanel.h"
@@ -2110,13 +2111,18 @@ public:
         setText( QString::fromUtf8( command->getText().c_str() ) );
     }
 
+    // the first redo does nothing: every undo and redo sets the parameters again
     virtual void redo() OVERRIDE FINAL
     {
+        const UndoCommandRunning_RAII running;
+
         _command->redo();
     }
 
     virtual void undo() OVERRIDE FINAL
     {
+        const UndoCommandRunning_RAII running;
+
         _command->undo();
     }
 };
@@ -2125,8 +2131,15 @@ public:
 void
 GuiAppInstance::pushUndoGroupCommand(const UndoCommandPtr& command)
 {
+    // A group that a callback made during the undo or the redo of a command is part of its effect, which makes it
+    // again each time: its edits are made, and it adds no step (its first redo does nothing)
+    if ( UndoCommandRunning_RAII::isRunning() ) {
+        return;
+    }
     // During a step that a node graph of this project pushes (a connection in a Group's graph, say), the group that a
-    // callback made goes into that step, on that graph's stack (NodeGraph::UndoStep_RAII, #3172)
+    // callback made goes into that step, on that graph's stack (NodeGraph::UndoStep_RAII, #3172). During an edit of a
+    // panel, of the Curve Editor or of the Dope Sheet, it is a step of its own on the node graph's stack, as App.undo()
+    // documents: there it is undone in order with the node creations, deletions and connections that it can make.
     NodeGraph* graph = NodeGraph::getGraphPushingUndoCommand();
 
     if ( !graph || !_imp->_gui || (graph->getGui() != _imp->_gui) ) {

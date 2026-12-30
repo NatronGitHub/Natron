@@ -147,6 +147,8 @@ PasteUndoCommand::~PasteUndoCommand()
 void
 PasteUndoCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
+
     copyFrom(_imp->originalSerialization->getKnob(), false);
     // the selected Roto items that kept their own value get it back (#2533)
     _imp->itemStates.restore();
@@ -160,6 +162,9 @@ PasteUndoCommand::undo()
 void
 PasteUndoCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+
+    _redone = true;
     // the selected Roto items that keep their own value, which the paste replaces (#2533)
     _imp->itemStates.record( _imp->knob.lock()->getKnob() );
     _imp->options.record( _imp->knob.lock()->getKnob() );
@@ -384,6 +389,7 @@ setChangeValue(const KnobGuiPtr& knobUI,
 void
 MultipleKnobEditsUndoCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     assert( !knobs.empty() );
     KnobChanges_RAII changes( knobs.begin()->first.lock()->getKnob()->getHolder() );
 
@@ -476,6 +482,7 @@ MultipleKnobEditsUndoCommand::undo()
 void
 MultipleKnobEditsUndoCommand::redo()
 {
+    const UndoCommandRunning_RAII running(firstRedoCalled);
     assert( !knobs.empty() );
     // the selected Roto items that keep their own value, which the edit replaces (#2533)
     for (ParamsMap::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
@@ -587,6 +594,25 @@ MultipleKnobEditsUndoCommand::redo()
     firstRedoCalled = true;
     //qDebug() << "redo: firstRedoCalled=true";
 } // redo
+
+// Whether a parameter that it changes is one of node's, or one whose GUI is gone, which no command can set any more
+bool
+MultipleKnobEditsUndoCommand::editsNode(const Node* node) const
+{
+    for (ParamsMap::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+        const KnobGuiPtr knobUI = it->first.lock();
+        const KnobIPtr knob = knobUI ? knobUI->getKnob() : KnobIPtr();
+        if (!knob) {
+            return true;
+        }
+        const EffectInstance* effect = dynamic_cast<const EffectInstance*>( knob->getHolder() );
+        if ( effect && (effect->getNode().get() == node) ) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 int
 MultipleKnobEditsUndoCommand::id() const
@@ -728,6 +754,8 @@ RestoreDefaultsCommand::RestoreDefaultsCommand(bool isNodeReset,
 void
 RestoreDefaultsCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
+
     assert( _states.size() == _knobs.size() );
 
     std::list<SequenceTime> times;
@@ -811,6 +839,9 @@ RestoreDefaultsCommand::undo()
 void
 RestoreDefaultsCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+
+    _redone = true;
     std::list<SequenceTime> times; // the keyframes that are removed
     KnobIPtr first = _knobs.front().lock();
     AppInstancePtr app;
@@ -908,6 +939,8 @@ SetExpressionCommand::SetExpressionCommand(const KnobIPtr & knob,
 void
 SetExpressionCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
+
     KnobIPtr knob = _knob.lock();
 
     if (!knob) {
@@ -931,6 +964,9 @@ SetExpressionCommand::undo()
 void
 SetExpressionCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+
+    _redone = true;
     KnobIPtr knob = _knob.lock();
 
     if (!knob) {
@@ -1007,6 +1043,8 @@ UnlinkKnobsCommand::setAlias(const KnobIPtr& alias)
 void
 UnlinkKnobsCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
+
     KnobIPtr alias = _alias.lock();
     KnobIPtr aliasMaster = _aliasMaster.lock();
     if (alias && aliasMaster) {
@@ -1031,6 +1069,9 @@ UnlinkKnobsCommand::undo()
 void
 UnlinkKnobsCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+
+    _redone = true;
     KnobIPtr alias = _alias.lock();
     KnobIPtr aliasMaster = _aliasMaster.lock();
     if (alias && aliasMaster) {

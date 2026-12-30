@@ -55,6 +55,7 @@
 #include "Gui/DopeSheetEditor.h"
 #include "Gui/DopeSheet.h"
 #include "Gui/DopeSheetView.h"
+#include "Gui/KnobGuiContainerHelper.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -437,12 +438,15 @@ DSMoveKeysAndNodesCommand::DSMoveKeysAndNodesCommand(const DopeSheetKeyPtrList &
 void
 DSMoveKeysAndNodesCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     moveSelection(-_dt);
 }
 
 void
 DSMoveKeysAndNodesCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
     moveSelection(_dt);
 }
 
@@ -625,6 +629,7 @@ DSTransformKeysCommand::DSTransformKeysCommand(const DopeSheetKeyPtrList &keys,
 void
 DSTransformKeysCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     /*
        The view is going to get MANY update() calls since every knob change will trigger a computeNodeRange() in DopeSheetView
        We explicitly disable update on the dopesheet view and re-enable it afterwards.
@@ -665,6 +670,7 @@ DSTransformKeysCommand::undo()
 void
 DSTransformKeysCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_firstRedoCalled);
     /*
        The view is going to get MANY update() calls since every knob change will trigger a computeNodeRange() in DopeSheetView
        We explicitly disable update on the dopesheet view and re-enable it afterwards.
@@ -809,12 +815,15 @@ DSLeftTrimReaderCommand::DSLeftTrimReaderCommand(const DSNodePtr &reader,
 void
 DSLeftTrimReaderCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     trimLeft(_oldTime);
 }
 
 void
 DSLeftTrimReaderCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
     trimLeft(_newTime);
 }
 
@@ -905,12 +914,15 @@ DSRightTrimReaderCommand::DSRightTrimReaderCommand(const DSNodePtr &reader,
 void
 DSRightTrimReaderCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     trimRight(_oldTime);
 }
 
 void
 DSRightTrimReaderCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
     trimRight(_newTime);
 }
 
@@ -1000,12 +1012,15 @@ DSSlipReaderCommand::DSSlipReaderCommand(const DSNodePtr &dsNodeReader,
 void
 DSSlipReaderCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     slipReader(-_dt);
 }
 
 void
 DSSlipReaderCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
     slipReader(_dt);
 }
 
@@ -1131,6 +1146,7 @@ DSRemoveKeysCommand::DSRemoveKeysCommand(const std::vector<DopeSheetKey> &keys,
 void
 DSRemoveKeysCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     addOrRemoveKeyframe(true);
     // the keyframes get back the missing options that they kept
     _options.restore();
@@ -1139,6 +1155,8 @@ DSRemoveKeysCommand::undo()
 void
 DSRemoveKeysCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
     for (std::vector<DopeSheetKey>::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
         const DSKnobPtr knobContext = it->context.lock();
         if (knobContext) {
@@ -1208,12 +1226,15 @@ DSSetSelectedKeysInterpolationCommand::DSSetSelectedKeysInterpolationCommand(con
 void
 DSSetSelectedKeysInterpolationCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     setInterpolation(true);
 }
 
 void
 DSSetSelectedKeysInterpolationCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
     setInterpolation(false);
 }
 
@@ -1319,6 +1340,7 @@ DSPasteKeysCommand::DSPasteKeysCommand(const std::vector<DopeSheetKey> &keys,
 void
 DSPasteKeysCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     addOrRemoveKeyframe(false);
     // the keyframes that were at the times of the pasted ones come back, with their values and interpolations
     restoreReplacedKeys();
@@ -1327,6 +1349,8 @@ DSPasteKeysCommand::undo()
 void
 DSPasteKeysCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
     recordReplacedKeys();
     addOrRemoveKeyframe(true);
 }

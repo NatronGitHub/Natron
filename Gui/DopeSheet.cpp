@@ -53,6 +53,7 @@
 #include "Gui/DopeSheetEditor.h"
 #include "Gui/DopeSheetEditorUndoRedo.h"
 #include "Gui/DopeSheetHierarchyView.h"
+#include "Gui/EditorUndoStep.h"
 #include "Gui/GuiApplicationManager.h"
 #include "Gui/DopeSheetView.h"
 #include "Gui/Gui.h"
@@ -184,7 +185,11 @@ void
 DopeSheetPrivate::pushUndoCommand(QUndoCommand *cmd)
 {
     if (editor) {
-        editor->pushUndoCommand(cmd);
+        // with what the edit makes the panels push, e.g. a plug-in's edit block in kOfxActionInstanceChanged
+        editor->pushUndoCommand( new EditorUndoStepCommand( cmd, editor->getGui() ) );
+        // the undo group of a Python callback that the edit ran is a step of the node graph, whose push made its
+        // stack the active one: Edit > Undo after the edit undoes the edit
+        undoStack->setActive();
     } else {
         delete cmd;
     }

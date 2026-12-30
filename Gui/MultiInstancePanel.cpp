@@ -71,6 +71,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/GuiApplicationManager.h"
 #include "Gui/GuiDefines.h"
 #include "Gui/GuiTest.h"
+#include "Gui/KnobGuiContainerHelper.h"
 #include "Gui/Label.h"
 #include "Gui/Menu.h"
 #include "Gui/NodeGraph.h"
@@ -619,6 +620,7 @@ public:
 
     virtual void undo() OVERRIDE FINAL
     {
+        const UndoCommandRunning_RAII running;
         int index = _panel->getNodeIndex(_node);
 
         assert(index != -1);
@@ -630,6 +632,8 @@ public:
 
     virtual void redo() OVERRIDE FINAL
     {
+        const UndoCommandRunning_RAII running(_firstRedoCalled);
+
         if (_firstRedoCalled) {
             _node->activate();
             _panel->addRow(_node);
@@ -892,6 +896,7 @@ class RemoveNodeCommand
 private:
     MultiInstancePanel* _panel;
     std::list<NodePtr> _nodes;
+    bool _redone = false; // redo() ran once: the later calls are an undo command that runs (UndoCommandRunning_RAII)
 
 public:
 
@@ -911,6 +916,8 @@ public:
 
     virtual void undo() OVERRIDE FINAL
     {
+        const UndoCommandRunning_RAII running;
+
         _panel->setRedrawOnSelectionChanged(false);
         _panel->addInstances(_nodes);
         _panel->setRedrawOnSelectionChanged(true);
@@ -920,6 +927,9 @@ public:
 
     virtual void redo() OVERRIDE FINAL
     {
+        const UndoCommandRunning_RAII running(_redone);
+
+        _redone = true;
         _panel->setRedrawOnSelectionChanged(false);
         _panel->removeInstances(_nodes);
         _panel->setRedrawOnSelectionChanged(true);

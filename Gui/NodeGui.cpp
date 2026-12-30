@@ -4217,6 +4217,7 @@ class NodeUndoRedoCommand
     : public QUndoCommand
 {
     UndoCommandPtr _command;
+    bool _redone = false; // redo() was called
 
 public:
 
@@ -4233,11 +4234,16 @@ public:
 
     virtual void redo() OVERRIDE FINAL
     {
+        const UndoCommandRunning_RAII running(_redone);
+
+        _redone = true;
         _command->redo();
     }
 
     virtual void undo() OVERRIDE FINAL
     {
+        const UndoCommandRunning_RAII running;
+
         _command->undo();
     }
 
