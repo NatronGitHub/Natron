@@ -48,6 +48,7 @@
 #include "Gui/KnobGui.h"
 #include "Gui/NodeGui.h"
 #include "Gui/NodeSettingsPanel.h"
+#include "Gui/ThemeColors.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -264,15 +265,14 @@ HierarchyViewItemDelegate::paint(QPainter *painter,
 {
     painter->save();
 
-    double r, g, b;
-
+    // the text colour that HierarchyView::drawRow() chose for the colour of the row, which stays the background of a
+    // selected row too: the selection is shown in bold (a near-white name was unreadable on the light node colours)
+    painter->setPen( option.palette.color(QPalette::Text) );
     if (option.state & QStyle::State_Selected) {
-        r = g = b = 0.941f;
-    } else {
-        r = g = b = 0.11f;
+        QFont font = painter->font();
+        font.setBold(true);
+        painter->setFont(font);
     }
-
-    painter->setPen( QColor::fromRgbF(r, g, b) );
     painter->drawText( option.rect, Qt::AlignVCenter, index.data().toString() );
 
     painter->restore();
@@ -821,6 +821,20 @@ HierarchyView::drawRow(QPainter *painter,
 #endif
 
         newOpt.rect = itemRect;
+        {
+            // the text is drawn on the row's colour (the node's colour, dulled, over the view, whose Base is the
+            // background of the stylesheet): black, or white where black has less contrast (on the dulled node colours
+            // of the Dark theme)
+            const QColor under = palette().color( QPalette::Base );
+            const double a = fillColor.alphaF();
+            QColor shown;
+            shown.setRgbF( fillColor.redF() * a + under.redF() * (1. - a),
+                           fillColor.greenF() * a + under.greenF() * (1. - a),
+                           fillColor.blueF() * a + under.blueF() * (1. - a) );
+            const QColor text = ThemeColors::blackOrWhiteOn(shown);
+            newOpt.palette.setColor(QPalette::Text, text);
+            newOpt.palette.setColor(QPalette::WindowText, text);
+        }
 
         if ( selectionModel()->isSelected(index) ) {
             newOpt.state |= QStyle::State_Selected;

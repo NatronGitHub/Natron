@@ -359,15 +359,32 @@ that a viewer displays at a point (the alpha, when it shows the alpha channel).
 For the named controls of the viewer, ``natrontest.py`` has ``find_widget()``, ``click_widget()``,
 ``choose()`` (an item of a menu button), ``menu_items()`` and ``type_in_field()``.
 
+``natroncontrast.py`` measures how readable the GUI is, on its rendered pixels: ``samples()`` grabs the widgets
+under the given windows and gives, for each piece of text, its colour, the colour under it and their contrast
+ratio (WCAG 2.x), ``graphics_samples()`` does the same for the text items of a graphics view (the labels of the
+nodes and links of the node graph; the text colour of a link's label is that of its item, since the link crosses
+its label and small glyphs never reach their full colour), and ``failures()`` keeps the samples below the ratio
+that WCAG asks for (4.5:1 for text, 3:1 for large text), leaving out texts shorter than three characters and the
+disabled controls, which WCAG 2.x exempts (an inactive part of the interface). Natron draws a disabled parameter
+as a read-only widget in the colour of disabled text; ``is_disabled()`` tells it from a linked parameter, also
+read-only, whose widgets have the ``linked`` property, and a choice from one with an expression (its ``animation``
+property is 3): their values are read-only content that WCAG doesn't exempt, and they are judged. The colour of a
+piece of text is that of the core of its glyphs, which subpixel antialiasing tints (a white text on a blue field
+reads light cyan): on Linux and BSD, ctest runs the GUI tests with ``FONTCONFIG_FILE`` set to
+``Tests/gui/fonts-grayscale.conf``, the system's fontconfig configuration with grayscale antialiasing.
+
 The NatronGuiTest module
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``NatronGuiTest`` is a test-only module: it exists only in Natron's test mode (:option:`--test`) and is
 not part of the Natron Python API, which keeps its backward compatibility commitment. It sends
 synthetic Qt events to the widgets; the real mouse cursor and the keyboard are not used. With the
-synthetic focus (``NATRON_TEST_NO_FOCUS``), the Enter and Leave events that the window system sends for
-the real mouse cursor are dropped, so that the panel under it never takes the undo stack or the focus
-during a test.
+synthetic focus (``NATRON_TEST_NO_FOCUS``), the events that the window system sends for the real mouse
+cursor (Enter and Leave, the mouse buttons, its moves and its wheel) are dropped, so that the panel under it
+never takes the undo stack or the focus during a test, and a click in another application doesn't close
+a popup of the test (on macOS, Qt gives such clicks to an open popup whose window is not active). Only
+their delivery is dropped: Qt's own record of the pointer, its position and its buttons
+(``QCursor::pos()``, ``QGuiApplication::mouseButtons()``) still follows the real mouse cursor.
 
 .. module:: NatronGuiTest
 
@@ -407,7 +424,7 @@ during a test.
    Return the frames of the timeline's keyframe marks, as a list of integers: one per key of a parameter shown in
    an open settings panel, so that a frame where two parameters have a key is listed twice.
 
-.. function:: penEvent(target, type, x, y, button='left', modifiers='', windowSystem=False)
+.. function:: penEvent(target, type, x, y, button='left', modifiers='', windowSystem=False, realPointer=False)
 
    Send a mouse event to *target*: a viewer (its node script name, e.g. ``"Viewer1"``), at the
    canvas coordinates (*x*, *y*) (the coordinates of the image and of the overlays); the node graph
@@ -458,6 +475,8 @@ during a test.
    the menu opened. Qt also sends its own *Enter* and *Leave* events then. The press comes later than the
    double-click interval after the previous one, so Qt never makes it a double click, and *type* can't be
    ``"doubleclick"``; a drag started by the test takes no such events.
+   With *realPointer* ``True``, the event goes through ``QGuiApplication`` in the same way, but as one of the
+   real mouse cursor, which the synthetic focus drops: a test of that.
 
 .. function:: drag(target, x0, y0, x1, y1, steps=10, button='left', modifiers='')
 

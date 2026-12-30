@@ -39,14 +39,17 @@
 #include <QStyledItemDelegate>
 
 
+#include "Engine/AppManager.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Project.h"
+#include "Engine/Settings.h"
 #include "Engine/Utils.h" // convertFromPlainText
 
 #include "Gui/Button.h"
 #include "Gui/KnobUndoCommand.h"
 #include "Gui/NewLayerDialog.h"
 #include "Gui/TableModelView.h"
+#include "Gui/ThemeColors.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -176,9 +179,13 @@ KnobTableItemDelegate::paint(QPainter * painter,
         return;
     }
     QPen pen;
-
+    // light grey text, black when disabled, on the dark tables of the Dark theme; in a light theme (where light grey
+    // doesn't show), the text colour of the preferences, and grey when disabled, as the stylesheet's disabled text
+    const bool light = appPTR->getCurrentSettings()->isLightAppearance();
     if ( !item->flags().testFlag(Qt::ItemIsEnabled) ) {
-        pen.setColor(Qt::black);
+        pen.setColor( ThemeColors::disabledTextColor(light) );
+    } else if (light) {
+        pen.setColor( ThemeColors::settingsColor(&Settings::getTextColor) );
     } else {
         pen.setColor( QColor(200, 200, 200) );
     }

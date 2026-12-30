@@ -114,6 +114,9 @@ public:
 
     void restartTask();
 
+    /// The colour of the status text again, after a change of the theme
+    void refreshStatusColor();
+
     NodePtr getNode() const;
 
     ProcessHandlerPtr getProcess() const;

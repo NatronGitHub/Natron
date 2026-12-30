@@ -765,6 +765,8 @@ KnobGui::setEnabledSlot()
     KnobIPtr knob = getKnob();
     if (_imp->descriptionLabel) {
         _imp->descriptionLabel->setReadOnly( !knob->isEnabled(0) );
+        // a linked parameter (slaveTo() disables the linked dimensions): readable, in italic
+        _imp->descriptionLabel->setLinked( knob->isSlave(0) );
     }
     KnobGuiPtr thisShared = shared_from_this();
     if ( knob->getHolder() && knob->getHolder()->getApp() ) {

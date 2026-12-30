@@ -328,6 +328,9 @@ public:
 
     QColor getCurrentColor() const;
 
+    // the colour the node is filled with: its colour, or that of the node it is cloned from
+    QColor getFillColor() const;
+
     void setCurrentColor(const QColor & c);
 
     void setOverlayColor(const QColor& c);
@@ -362,6 +365,12 @@ public:
     void setOverlayLocked(bool locked);
 
     virtual void refreshStateIndicator();
+
+    /**
+     * @brief The colour of the selected nodes' frame and links: white on the dark node graph of the Dark theme, the
+     * selection colour of the preferences, darker, in a light theme, where white doesn't show on the light background.
+     **/
+    static QColor selectedColor();
     virtual void exportGroupAsPythonScript() OVERRIDE FINAL;
     virtual void setPyPlugUIEnabled(bool enabled) OVERRIDE FINAL;
 
@@ -635,6 +644,8 @@ private:
     QGraphicsRectItem* _pluginIconFrame;
     QGraphicsPixmapItem* _presetIcon;
     NodeGraphTextItem *_nameItem;
+    // the colour of the name comes from the font of the label (else it follows the colour of the node, applyBrush())
+    bool _nameColorFromLabel;
     QGraphicsRectItem *_nameFrame;
     QGraphicsPolygonItem* _resizeHandle;
 

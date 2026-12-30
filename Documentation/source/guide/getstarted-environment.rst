@@ -118,7 +118,12 @@ colors:
 The colors of the *Appearance* pages can be changed only with *Custom*.
 With the other themes they are disabled and keep their values, so that
 choosing *Custom* again gives them back. *Custom* starts from them: the
-default colors, those of Dark, until they are changed. A Python script
+default colors, those of Dark, until they are changed. The *Start from
+Dark* and *Start from Light* buttons, next to *Theme*, copy the colors of
+that theme to the *Appearance* pages and select *Custom*, to make a theme
+from one of the shipped ones; with *Custom* already selected, they replace
+its colors (*Discard* gives the earlier colors back until the preferences
+are saved). A Python script
 that sets one of them while the theme is Dark, Light or System selects
 *Custom*, with the other colors as they were stored. The preferences of
 Natron 2.5 open with Dark, or with Custom if their colors are not the
@@ -130,6 +135,12 @@ in light mode, or such Custom colors): those of the toolbar on the left
 change at once, the others in the windows and panels opened afterwards,
 and all of them at the next launch. See :doc:`/_prefs` for the other
 preferences of the *Appearance* pages.
+
+The widgets are drawn with Qt's Fusion style on every platform, which
+takes all its colors from the theme, so that the interface looks the same
+on Linux, macOS and Windows. Another style can be chosen with the
+``-style <name>`` option on the command line (e.g. ``-style windows``) or the
+``QT_STYLE_OVERRIDE`` environment variable; it may not follow the theme.
 
 .. toctree::
    :maxdepth: 1

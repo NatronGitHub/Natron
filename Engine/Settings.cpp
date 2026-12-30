@@ -1181,11 +1181,34 @@ Settings::initializeKnobsAppearance()
                                          "it changes while %1 runs. Custom uses the colours set in the Appearance pages (Main "
                                          "Window, Curve Editor, Dope Sheet, Node Graph, Script Editor), which can be changed only "
                                          "with Custom: with the other themes they keep their values, unused. Custom starts from "
-                                         "those colours, the default ones until they are changed. A script that sets one of them "
+                                         "those colours, the default ones until they are changed, or from those of Dark or Light "
+                                         "with Start from Dark or Start from Light (Discard gives the earlier colours back until "
+                                         "the preferences are saved). A script that sets one of them "
                                          "while another theme is selected selects Custom. The icons drawn for dark backgrounds get "
                                          "darker colours in a light theme: those of the toolbar at once, the others in the "
                                          "windows opened afterwards and at the next launch.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
+    _appearanceTheme->setAddNewLine(false);
     _appearanceTab->addKnob(_appearanceTheme);
+
+    // a custom theme made from one of the shipped themes: the buttons hold no value of their own
+    _appearanceStartFromDark = AppManager::createKnob<KnobButton>( this, tr("Start from Dark") );
+    _appearanceStartFromDark->setName("appearanceStartFromDark");
+    _appearanceStartFromDark->setHintToolTip( tr("Copies the colours of the Dark theme to the colours of the Appearance "
+                                                 "pages, then selects the Custom theme, to change them from there. With "
+                                                 "Custom already selected, this replaces the current custom colours. "
+                                                 "Discard gives the earlier colours and theme back until the preferences "
+                                                 "are saved.") );
+    _appearanceStartFromDark->setAddNewLine(false);
+    _appearanceTab->addKnob(_appearanceStartFromDark);
+
+    _appearanceStartFromLight = AppManager::createKnob<KnobButton>( this, tr("Start from Light") );
+    _appearanceStartFromLight->setName("appearanceStartFromLight");
+    _appearanceStartFromLight->setHintToolTip( tr("Copies the colours of the Light theme to the colours of the Appearance "
+                                                  "pages, then selects the Custom theme, to change them from there. With "
+                                                  "Custom already selected, this replaces the current custom colours. "
+                                                  "Discard gives the earlier colours and theme back until the preferences "
+                                                  "are saved.") );
+    _appearanceTab->addKnob(_appearanceStartFromLight);
 
     _systemFontChoice = AppManager::createKnob<KnobChoice>( this, tr("Font") );
     _systemFontChoice->setHintToolTip( tr("List of all fonts available on your system") );
@@ -2129,9 +2152,9 @@ Settings::setDefaultValues()
     _textColor->setDefaultValue(0.78, 0);
     _textColor->setDefaultValue(0.78, 1);
     _textColor->setDefaultValue(0.78, 2);
-    _altTextColor->setDefaultValue(0.6, 0);
-    _altTextColor->setDefaultValue(0.6, 1);
-    _altTextColor->setDefaultValue(0.6, 2);
+    _altTextColor->setDefaultValue(0.71, 0);
+    _altTextColor->setDefaultValue(0.71, 1);
+    _altTextColor->setDefaultValue(0.71, 2);
     _timelinePlayheadColor->setDefaultValue(0.95, 0);
     _timelinePlayheadColor->setDefaultValue(0.54, 1);
     _timelinePlayheadColor->setDefaultValue(0., 2);
@@ -2728,8 +2751,9 @@ void
 Settings::restoreAppearanceTheme(SystemColorScheme scheme)
 {
     // a settings file of Natron 2.5 has no theme. This version saves the theme once it is chosen, and the colours can
-    // be changed only with Custom, so a file with colours other than the default ones and no theme is of 2.5: Custom,
-    // its colours; otherwise Dark, the default theme.
+    // be changed only with Custom, so a file with colours other than the default ones (of this version or of 2.5) and
+    // no theme is of 2.5: Custom, its colours; otherwise Dark, the default theme, and the colours at a default of 2.5
+    // take the current one.
     _systemColorScheme = scheme;
     // the file last read (restoreKnobsFromSettings()), once: none read (--no-settings, no file) keeps the theme
     const bool fileOf25 = !_settingsFileHasTheme && _settingsFileHasColors;
@@ -2740,17 +2764,50 @@ Settings::restoreAppearanceTheme(SystemColorScheme scheme)
         return;
     }
     const std::vector<KnobColor*> colors = getAppearanceColorKnobs();
+    // the defaults of Natron 2.5 that changed since, which a file of 2.5 may hold (it saved every preference after
+    // Restore Defaults, or from natron.settings.saveSettings()): each entry is a default colour of 2.5, a grey
+    struct Natron25Default
+    {
+        const char* name;
+        double value;
+    };
+    static const Natron25Default natron25Defaults[] = {
+        { "unmodifiedText", 0.6 }, // 0.71 since 2.6, readable on the fields of the Dark theme
+    };
     // the 8-bit colours of the interface: values within half a step are the same colour (a saved value comes back
     // rounded to its text)
     const double tolerance = 0.5 / 255.;
     bool isDefault = true;
+    std::vector<KnobColor*> withOldDefault; // the colours at a default of 2.5, reset to the current one with Dark
     for (KnobColor* knob : colors) {
+        const Natron25Default* old = nullptr;
+        for (const Natron25Default& d : natron25Defaults) {
+            if (knob->getName() == d.name) {
+                old = &d;
+            }
+        }
+        bool atOldDefault = old != nullptr;
         for (int j = 0; j < knob->getDimension(); ++j) {
-            isDefault = isDefault && ( std::abs( knob->getValue(j) - knob->getDefaultValue(j) ) <= tolerance );
+            const double value = knob->getValue(j);
+            const bool atDefault = std::abs( value - knob->getDefaultValue(j) ) <= tolerance;
+            // the alpha of a colour kept its default
+            const bool atOld = old && ( atDefault || (std::abs(value - old->value) <= tolerance) );
+            atOldDefault = atOldDefault && atOld;
+            isDefault = isDefault && (atDefault || atOld);
+        }
+        if (atOldDefault) {
+            withOldDefault.push_back(knob);
         }
     }
     const bool restoring = _restoringSettings;
     _restoringSettings = true; // the interface is styled after the settings are restored
+    if (isDefault) {
+        for (KnobColor * knob : withOldDefault) {
+            for (int j = 0; j < knob->getDimension(); ++j) {
+                knob->resetToDefaultValue(j);
+            }
+        }
+    }
     _appearanceTheme->setValue(isDefault ? NATRON_APPEARANCE_THEME_DARK : NATRON_APPEARANCE_THEME_CUSTOM);
     _restoringSettings = restoring;
     updateAppearanceColorsEnabled();
@@ -3003,6 +3060,9 @@ Settings::onKnobValueChanged(KnobI* k,
         if (!_restoringSettings) {
             refreshAppearance();
         }
+    } else if ( ( (k == _appearanceStartFromDark.get()) || (k == _appearanceStartFromLight.get()) ) &&
+                !_restoringSettings && !_loadingSettings && (reason != eValueChangedReasonRestoreDefault) ) {
+        startCustomThemeFrom( (k == _appearanceStartFromDark.get()) ? NATRON_APPEARANCE_THEME_DARK : NATRON_APPEARANCE_THEME_LIGHT );
     } else if ( !customAppearance && !_restoringSettings && !_loadingSettings && (reason != eValueChangedReasonRestoreDefault) &&
                 dynamic_cast<KnobColor*>(k) ) {
         // a colour set while the theme is Dark, Light or System (from Python: the Preferences window shows it disabled)
@@ -4799,7 +4859,7 @@ Settings::getAppearanceColorKnobs() const
 NATRON_NAMESPACE_ANONYMOUS_ENTER
 
 // The colours of the Light theme that differ from the defaults (the Dark theme), by preference name. The others (the
-// default node colours, the links, the slider) are the same in both themes.
+// default node colours except the backdrop colour, the links, the slider) are the same in both themes.
 struct ThemeColor
 {
     const char* name;
@@ -4823,6 +4883,9 @@ const ThemeColor kLightThemeColors[] = {
     { "keyframe", { 0.45, 0.65, 1., 1. } },
     { "trackUserKeyframe", { 0.45, 0.6, 0.1, 1. } },
     { "exprColor", { 0.78, 0.86, 0.5, 1. } },
+    // Node Graph: new backdrops lighter than the Dark theme's 0.45 grey, on the 0.85 node graph, so that the links
+    // (black by default) and the selected ones (the darker selection colour) show on them with a contrast of 3:1 or more
+    { "backdropColor", { 0.75, 0.75, 0.75, 1. } },
     // Curve Editor
     { "curveEditorBG", { 0.96, 0.96, 0.96, 1. } },
     { "curveditorGrid", { 0.3, 0.55, 0.2, 1. } },
@@ -4886,6 +4949,33 @@ Settings::appearanceValue(KnobColor* knob,
     const int theme = effectiveAppearanceTheme();
 
     return (theme == NATRON_APPEARANCE_THEME_CUSTOM) ? knob->getValue(dim) : themeValue(knob, theme, dim);
+}
+
+std::map<std::string, std::vector<double> >
+Settings::getThemeColors(bool light) const
+{
+    std::map<std::string, std::vector<double> > colors;
+    for (KnobColor * knob : getAppearanceColorKnobs()) {
+        std::vector<double>& values = colors[knob->getName()];
+        for (int dim = 0; dim < knob->getDimension(); ++dim) {
+            values.push_back( themeValue(knob, light ? NATRON_APPEARANCE_THEME_LIGHT : NATRON_APPEARANCE_THEME_DARK, dim) );
+        }
+    }
+
+    return colors;
+}
+
+void
+Settings::startCustomThemeFrom(int theme)
+{
+    // Custom first: the colours are then set as Custom colours (a colour set with another theme selects Custom anyway),
+    // and the interface is restyled once, at the next pass of the event loop, with all of them
+    _appearanceTheme->setValue(NATRON_APPEARANCE_THEME_CUSTOM);
+    for (KnobColor * knob : getAppearanceColorKnobs()) {
+        for (int dim = 0; dim < knob->getDimension(); ++dim) {
+            knob->setValue(themeValue(knob, theme, dim), ViewSpec::all(), dim);
+        }
+    }
 }
 
 void

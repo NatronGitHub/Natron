@@ -447,7 +447,15 @@ Appearance
 
 **Theme**
 
-The colours of the interface. Dark and Light use colours shipped with Natron, and System uses Dark or Light as the operating system is in dark or light mode, also when it changes while Natron runs. Custom uses the colours set in the Appearance pages (Main Window, Curve Editor, Dope Sheet, Node Graph, Script Editor), which can be changed only with Custom: with the other themes they keep their values, unused. Custom starts from those colours, the default ones until they are changed. A script that sets one of them while another theme is selected selects Custom. The icons drawn for dark backgrounds get darker colours in a light theme: those of the toolbar at once, the others in the windows opened afterwards and at the next launch.
+The colours of the interface. Dark and Light use colours shipped with Natron, and System uses Dark or Light as the operating system is in dark or light mode, also when it changes while Natron runs. Custom uses the colours set in the Appearance pages (Main Window, Curve Editor, Dope Sheet, Node Graph, Script Editor), which can be changed only with Custom: with the other themes they keep their values, unused. Custom starts from those colours, the default ones until they are changed, or from those of Dark or Light with Start from Dark or Start from Light (Discard gives the earlier colours back until the preferences are saved). A script that sets one of them while another theme is selected selects Custom. The icons drawn for dark backgrounds get darker colours in a light theme: those of the toolbar at once, the others in the windows opened afterwards and at the next launch.
+
+**Start from Dark**
+
+Copies the colours of the Dark theme to the colours of the Appearance pages, then selects the Custom theme, to change them from there. With Custom already selected, this replaces the current custom colours. Discard gives the earlier colours and theme back until the preferences are saved.
+
+**Start from Light**
+
+Copies the colours of the Light theme to the colours of the Appearance pages, then selects the Custom theme, to change them from there. With Custom already selected, this replaces the current custom colours. Discard gives the earlier colours and theme back until the preferences are saved.
 
 **Font**
 

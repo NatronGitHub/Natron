@@ -1595,18 +1595,22 @@ ShortcutDelegate::paint(QPainter * painter,
     QFont font = painter->font();
     QPen pen;
 
+    // the colours of the theme: the text colour, the disabled text of the application palette for an action
+    // that can't be edited, the text of a selection on the selection (fixed greys were unreadable on the light
+    // background of the Light theme)
     if (isTopLevel) {
         font.setBold(true);
         font.setPointSize(13);
-        pen.setColor(Qt::gray);
     } else {
         font.setBold(false);
         font.setPointSize(11);
-        if ( item->isDisabled() ) {
-            pen.setColor(Qt::gray);
-        } else {
-            pen.setColor(Qt::lightGray);
-        }
+    }
+    if (option.state & QStyle::State_Selected) {
+        pen.setColor( option.palette.color(QPalette::HighlightedText) );
+    } else if ( !isTopLevel && item->isDisabled() ) {
+        pen.setColor( QApplication::palette().color(QPalette::Disabled, QPalette::Text) );
+    } else {
+        pen.setColor( option.palette.color(QPalette::Text) );
     }
     painter->setFont(font);
     painter->setPen(pen);

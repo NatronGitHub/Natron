@@ -17,8 +17,10 @@ QtCore, QtGui, QtWidgets = qt_modules()
 
 FORMATS = NatronEngine.Natron.ProjectFileFormatEnum
 
-# NATRON_ORGANIZATION_NAME, NATRON_APPLICATION_NAME: <directory of the run>/INRIA/Natron.ini
-settings = QtCore.QSettings(QtCore.QSettings.IniFormat, QtCore.QSettings.UserScope, "INRIA", "Natron")
+# the settings of the default QSettings constructor, in which the GUI keeps the recent files (Gui::updateRecentFiles()),
+# in the INI file of the run (AppManager, test mode): <directory of the run>/<organization>/Natron.ini, where the
+# organization is NATRON_ORGANIZATION_NAME, but on macOS NATRON_ORGANIZATION_DOMAIN when it is set (QSettings)
+settings = QtCore.QSettings()
 check("NatronGuiTest-settings-" in settings.fileName(), "the settings of the run are %s" % settings.fileName())
 
 

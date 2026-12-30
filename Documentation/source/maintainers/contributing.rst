@@ -243,7 +243,9 @@ The functional tests of the main panels:
   ``test_interact_swap_buffers.py`` (an interact that swaps the buffers in its Draw action, in the viewer and in the
   curve widget of a parametric parameter, is not drawn again and again; a swap outside a paint redraws),
   ``test_field_increment.py`` (the step of the numeric fields when it doesn't depend on the cursor position:
-  the plug-in's increment, in pixels for a normalised parameter, and tenths of it with *Control*);
+  the plug-in's increment, in pixels for a normalised parameter, and tenths of it with *Control*),
+  ``test_param_parametric.py`` (the curve view of a parametric parameter: deleting and adding control points, the
+  Reset button for one, all or some of the curves, with their undo);
 - Script Editor: ``test_script_editor.py`` (running a script, its output and errors, the history, script files),
   ``test_script_editor_output.py`` (the output shown as written, also that of pasted Python, the history,
   Show/Hide Output and auto-declared variables buttons), ``test_script_editor_callbacks.py`` (the output and errors
@@ -253,7 +255,16 @@ The functional tests of the main panels:
   (reload, close, new project version, open in an empty window, a recent file that is gone),
   ``test_preferences_dialog.py``, ``test_preferences_appearance_colors.py`` (the Appearance colours apply when they
   change, with one restyle of the application for the changes of one pass of the event loop, which restyles each
-  widget a few times);
+  widget a few times),
+  ``test_preferences_theme.py`` (the Dark, Light and Custom themes, and what must stay readable in the Light
+  theme: the selected nodes and links of the node graph, also with a light selection colour, the derivative
+  handles of the Curve Editor, the text of the tables, the curves of the parametric parameters and of the Curve
+  Editor, also when selected, new backdrops; and, in both themes, the selected, highlighted and rendering links;
+  the Start from Dark and Start from Light buttons),
+  ``test_theme_contrast.py`` (in both themes, the contrast of the text of the main window, its menus, panels and
+  dialogs with its background, measured on the rendered pixels with ``natroncontrast.py``, after a theme change too),
+  ``test_about_window_theme.py`` (the text and links of every page of the About window, opened after a theme change
+  or shown during one);
 - Viewer, Roto/RotoPaint and Tracker: the tests listed in `Coverage: Viewer, Roto/RotoPaint and Tracker`_ below.
   They use the helpers of ``natrontest.py`` for the named controls of the viewer: ``find_widget()``,
   ``click_widget()``, ``choose()`` (an item of a menu button), ``menu_items()`` and ``type_in_field()``.

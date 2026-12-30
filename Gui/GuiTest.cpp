@@ -79,6 +79,7 @@
 #include "Engine/ViewerInstance.h"
 #include "Engine/Project.h"
 #include "Engine/RotoContext.h"
+#include "Engine/Settings.h"
 
 #include "Gui/CurveEditor.h"
 #include "Gui/CurveEditorUndoRedo.h"
@@ -139,6 +140,7 @@ struct GuiTestState
     QPointer<QWidget> dragOver; // the widget the drag is over (for DragEnter/DragLeave)
     bool dragAccepted; // whether dragOver accepted the last DragEnter/DragMove (else it gets no Drop)
     int windowSystemTimestamp; // the timestamp of the last penEvent(windowSystem=True), in ms
+    bool windowSystemDelivering; // penEvent(windowSystem=True) is delivering its event (isTestWindowSystemMouseEvent())
     int quitHoldMs; // see holdQuitAfterGuiClosing()
     bool quitHoldAfterProjectReset;
 
@@ -159,6 +161,7 @@ struct GuiTestState
         , dragOver()
         , dragAccepted(false)
         , windowSystemTimestamp(0)
+        , windowSystemDelivering(false)
         , quitHoldMs(0)
         , quitHoldAfterProjectReset(false)
     {
@@ -172,6 +175,29 @@ state()
 
     return s;
 }
+
+// GuiTestState::windowSystemDelivering for the time of a delivery of penEvent(windowSystem=True), restored after it:
+// the event may run an event loop (QMenu::exec()) in which the test sends events of its own
+class WindowSystemDelivery
+{
+public:
+    explicit WindowSystemDelivery(bool delivering)
+        : _previous(state().windowSystemDelivering)
+    {
+        state().windowSystemDelivering = delivering;
+    }
+
+    ~WindowSystemDelivery()
+    {
+        state().windowSystemDelivering = _previous;
+    }
+
+    WindowSystemDelivery(const WindowSystemDelivery&) = delete;
+    WindowSystemDelivery& operator=(const WindowSystemDelivery&) = delete;
+
+private:
+    const bool _previous;
+};
 
 struct ButtonName
 {
@@ -1594,17 +1620,22 @@ py_penEvent(PyObject* /*self*/,
             PyObject* args,
             PyObject* kwds)
 {
-    static const char* kwlist[] = { "target", "type", "x", "y", "button", "modifiers", "windowSystem", 0 };
+    static const char* kwlist[] = { "target", "type", "x", "y", "button", "modifiers", "windowSystem", "realPointer", 0 };
     const char* targetName = 0;
     const char* typeStr = 0;
     double x = 0., y = 0.;
     const char* buttonStr = "left";
     const char* modsStr = "";
     int windowSystem = 0;
+    int realPointer = 0;
 
-    if ( !PyArg_ParseTupleAndKeywords(args, kwds, "ssdd|ssp", const_cast<char**>(kwlist),
-                                      &targetName, &typeStr, &x, &y, &buttonStr, &modsStr, &windowSystem) ) {
+    if ( !PyArg_ParseTupleAndKeywords(args, kwds, "ssdd|sspp", const_cast<char**>(kwlist),
+                                      &targetName, &typeStr, &x, &y, &buttonStr, &modsStr, &windowSystem, &realPointer) ) {
         return 0;
+    }
+    if (realPointer) {
+        // an event of the window system, which the test mode without the focus drops as one of the real pointer
+        windowSystem = 1;
     }
     QPointF pos;
     QWidget* target = 0;
@@ -1682,6 +1713,9 @@ py_penEvent(PyObject* /*self*/,
         int& timestamp = state().windowSystemTimestamp;
         const int doubleClickInterval = QGuiApplication::styleHints()->mouseDoubleClickInterval();
         timestamp += (evType == QEvent::MouseButtonPress) ? doubleClickInterval + 1 : 1;
+        // let it through the filter of the real pointer's events (isTestWindowSystemMouseEvent()), unless it
+        // stands for one of them
+        WindowSystemDelivery delivery(!realPointer);
         qt_handleMouseEvent( handle, QPointF( handle->mapFromGlobal(global) ), QPointF(global), pressed, button, evType,
                              mods, timestamp );
     } else {
@@ -2367,6 +2401,90 @@ py_getEdgeStyle(PyObject* /*self*/,
                           "dpiScale", appPTR->getLogicalDPIXRATIO() );
 }
 
+// getEdgeStateColor(node, inputNb, state): the colour of the arrow of input inputNb of node (-1: its output arrow)
+// when it is in state, "selected", "highlighted" (a connection hint) or "rendering", as (r, g, b, a) from 0 to 1,
+// whatever its state is now.
+PyObject*
+py_getEdgeStateColor(PyObject* /*self*/,
+                     PyObject* args)
+{
+    const char* nodeName = 0;
+    int inputNb = 0;
+    const char* state = 0;
+
+    if ( !PyArg_ParseTuple(args, "sis", &nodeName, &inputNb, &state) ) {
+        return 0;
+    }
+    NodeGuiPtr nodeUi = nodeGuiFromName(nodeName);
+    if (!nodeUi) {
+        return 0;
+    }
+    if ( (inputNb < -1) || ( inputNb >= nodeUi->getNode()->getNInputs() ) ) {
+        PyErr_Format(PyExc_ValueError, "%s has no input %d", nodeName, inputNb);
+
+        return 0;
+    }
+    Edge* edge = (inputNb < 0) ? nodeUi->getOutputArrow() : nodeUi->getInputArrow(inputNb);
+    if (!edge) {
+        PyErr_Format(PyExc_ValueError, "%s has no arrow %d", nodeName, inputNb);
+
+        return 0;
+    }
+    const std::string s(state);
+    if ( (s != "selected") && (s != "highlighted") && (s != "rendering") ) {
+        PyErr_Format(PyExc_ValueError, "unknown state %s (selected, highlighted or rendering)", state);
+
+        return 0;
+    }
+    const QColor c = edge->stateColor(s == "selected", s == "highlighted", s == "rendering");
+
+    return Py_BuildValue( "(dddd)", c.redF(), c.greenF(), c.blueF(), c.alphaF() );
+}
+
+// getThemeColors(theme): the colours of the "dark" or "light" theme, whatever the selected one, as a dict that maps
+// the script name of each Appearance colour preference to its value in that theme: (r, g, b) or (r, g, b, a), as many
+// values from 0 to 1 as the preference has.
+PyObject*
+py_getThemeColors(PyObject* /*self*/,
+                  PyObject* args)
+{
+    const char* theme = 0;
+
+    if ( !PyArg_ParseTuple(args, "s", &theme) ) {
+        return 0;
+    }
+    const std::string t(theme);
+    if ( (t != "dark") && (t != "light") ) {
+        PyErr_Format(PyExc_ValueError, "unknown theme %s (dark or light)", theme);
+
+        return 0;
+    }
+    PyObject* colors = PyDict_New();
+    if (!colors) {
+        return 0;
+    }
+    for (const auto& color : appPTR->getCurrentSettings()->getThemeColors(t == "light")) {
+        PyObject* value = PyTuple_New( color.second.size() );
+        if (!value) {
+            Py_DECREF(colors);
+
+            return 0;
+        }
+        for (std::size_t i = 0; i < color.second.size(); ++i) {
+            PyTuple_SET_ITEM( value, i, PyFloat_FromDouble(color.second[i]) );
+        }
+        const int failed = PyDict_SetItemString(colors, color.first.c_str(), value);
+        Py_DECREF(value);
+        if (failed < 0) {
+            Py_DECREF(colors);
+
+            return 0;
+        }
+    }
+
+    return colors;
+}
+
 // getVisibleRect(graph="NodeGraph"): the part of a node graph shown in its view, as (x, y, width, height) in
 // the node graph coordinates of penEvent().
 PyObject*
@@ -2499,7 +2617,7 @@ PyMethodDef guiTestMethods[] = {
       "getTimelineKeyframes() -> list of int\n"
       "The frames of the keyframe marks of the timeline, one per key of a parameter of an open settings panel." },
     { "penEvent", (PyCFunction)(void (*)(void))py_penEvent, METH_VARARGS | METH_KEYWORDS,
-      "penEvent(target, type, x, y, button='left', modifiers='', windowSystem=False)\n"
+      "penEvent(target, type, x, y, button='left', modifiers='', windowSystem=False, realPointer=False)\n"
       "Send a mouse event to target: a viewer (its node script name), at the canvas coordinates (x, y); "
       "the node graph ('nodeGraph' or 'NodeGraph') or another node graph by its object name, at the node "
       "graph coordinates (x, y) (as Effect.getPosition()); the Curve Editor ('curveEditor') or the curves of a "
@@ -2509,6 +2627,7 @@ PyMethodDef guiTestMethods[] = {
       "type is 'press', 'doubleclick', 'move' or 'release'; button is 'left', 'middle', 'right' or 'none' (the button "
       "of a press or release; a move has the pressed buttons); modifiers is e.g. 'Shift+Ctrl'. "
       "windowSystem=True delivers the event through QGuiApplication, as one of the window system (no doubleclick). "
+      "realPointer=True delivers it so, as an event of the real pointer, which the synthetic focus drops. "
       "The real cursor is not moved." },
     { "sendKey", py_sendKey, METH_VARARGS,
       "sendKey(target, keys)\n"
@@ -2591,10 +2710,21 @@ PyMethodDef guiTestMethods[] = {
       "connection hint of its node graph to an input (-2) or from an output (-3), is drawn when it is not selected, "
       "highlighted or rendering: width (the pen width), color (r, g, b, a), from 0 to 1, and dpiScale (the interface "
       "scale that the width preference is multiplied by)." },
+    { "getEdgeStateColor", py_getEdgeStateColor, METH_VARARGS,
+      "getEdgeStateColor(node, inputNb, state) -> (r, g, b, a)\n"
+      "The colour of the arrow of the input inputNb of node (its fully qualified name), or of its output arrow (inputNb "
+      "-1), when it is in state: 'selected', 'highlighted' (a connection hint) or 'rendering', from 0 to 1, whatever "
+      "its state is now." },
     { "getVisibleRect", py_getVisibleRect, METH_VARARGS,
       "getVisibleRect(graph='NodeGraph') -> (x, y, width, height)\n"
       "The part of a node graph (as for penEvent()) shown in its view, in the node graph coordinates of "
       "penEvent()." },
+    // Preferences (#2316)
+    { "getThemeColors", py_getThemeColors, METH_VARARGS,
+      "getThemeColors(theme) -> dict\n"
+      "The colours of the 'dark' or 'light' theme, whatever the selected one: the value in that theme of each "
+      "Appearance colour preference, by script name: (r, g, b) or (r, g, b, a), as many values from 0 to 1 as the "
+      "preference has." },
     // Viewer
     { "getOverlayInfo", py_getOverlayInfo, METH_VARARGS,
       "getOverlayInfo(viewer) -> list of dict\n"
@@ -2982,6 +3112,14 @@ mouseButtons()
     }
 
     return QGuiApplication::mouseButtons();
+}
+
+bool
+isTestWindowSystemMouseEvent(const QInputEvent& e)
+{
+    // the real pointer's events, delivered during the test's (in an event loop that it runs), have the timestamps of
+    // the window system
+    return state().windowSystemDelivering && ( e.timestamp() == static_cast<ulong>(state().windowSystemTimestamp) );
 }
 
 void
