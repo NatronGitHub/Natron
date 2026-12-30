@@ -149,7 +149,8 @@ ColorPickerLabel::setColor(const QColor & color)
     if (_pickingEnabled && _knob) {
         //draw the picker on top of the label
         QPixmap pickerIcon;
-        appPTR->getIcon(NATRON_PIXMAP_COLOR_PICKER, &pickerIcon);
+        // the size of the label, scaled to the screen, as the plain swatch below (#770)
+        appPTR->getIcon(NATRON_PIXMAP_COLOR_PICKER, TO_DPIX(NATRON_MEDIUM_BUTTON_SIZE), &pickerIcon);
         QImage pickerImg = pickerIcon.toImage();
         QImage img(pickerIcon.width(), pickerIcon.height(), QImage::Format_ARGB32);
         img.fill( color.rgb() );
@@ -179,7 +180,8 @@ ColorPickerLabel::setColor(const QColor & color)
         QPixmap pix = QPixmap::fromImage(img); //.scaled(20, 20);
         setPixmap(pix);
     } else {
-        QImage img(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE, QImage::Format_ARGB32);
+        // the size of the label (KnobGuiColor::createWidget()), scaled to the screen (#770)
+        QImage img(TO_DPIX(NATRON_MEDIUM_BUTTON_SIZE), TO_DPIY(NATRON_MEDIUM_BUTTON_SIZE), QImage::Format_ARGB32);
         int h = img.height();
         int w = img.width();
         QRgb c = color.rgb();
@@ -306,7 +308,7 @@ KnobGuiColor::addExtraWidgets(QHBoxLayout* containerLayout)
 
     // add color selector popup
     QPixmap colorSelectorPix;
-    appPTR->getIcon(NATRON_PIXMAP_COLORWHEEL, NATRON_MEDIUM_BUTTON_ICON_SIZE, &colorSelectorPix);
+    appPTR->getIcon(NATRON_PIXMAP_COLORWHEEL, medIconSize.width(), &colorSelectorPix);
 
     _colorSelectorButton = new QToolButton( containerLayout->widget() );
     _colorSelectorButton->setObjectName( QString::fromUtf8("ColorSelectorButton") );

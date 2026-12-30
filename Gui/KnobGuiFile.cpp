@@ -62,6 +62,24 @@
 
 NATRON_NAMESPACE_ENTER
 
+// The open-file and reload/rewrite buttons next to the path field: medium buttons, scaled to the screen like the
+// other buttons of the settings panels (KnobGuiValue, KnobGuiColor), with their icon at that size (#770)
+static Button*
+createIconButton(PixmapEnum pixmap,
+                 QWidget* parent)
+{
+    Button* button = new Button(parent);
+    const int iconSize = TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE);
+
+    button->setFixedSize( TO_DPIX(NATRON_MEDIUM_BUTTON_SIZE), TO_DPIY(NATRON_MEDIUM_BUTTON_SIZE) );
+    button->setIconSize( QSize(iconSize, iconSize) );
+    QPixmap pix;
+    appPTR->getIcon(pixmap, iconSize, &pix);
+    button->setIcon( QIcon(pix) );
+
+    return button;
+}
+
 // A new file path that uses [Project] before the project is saved, when [Project] has no value, would be in the root
 // folder of the file system: a file parameter refuses it and says why (#1539). Returns true if the path is refused,
 // after showing the current value back in lineEdit, before the dialog takes the focus (which finishes the editing
@@ -136,11 +154,7 @@ KnobGuiFile::createWidget(QHBoxLayout* layout)
     QObject::connect( _lineEdit, SIGNAL(editingFinished()), this, SLOT(onTextEdited()) );
 
 
-    _openFileButton = new Button( layout->parentWidget() );
-    _openFileButton->setFixedSize(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE);
-    QPixmap pix;
-    appPTR->getIcon(NATRON_PIXMAP_OPEN_FILE, NATRON_MEDIUM_BUTTON_ICON_SIZE, &pix);
-    _openFileButton->setIcon( QIcon(pix) );
+    _openFileButton = createIconButton( NATRON_PIXMAP_OPEN_FILE, layout->parentWidget() );
     _openFileButton->setToolTip( toolTip() );
     _openFileButton->setFocusPolicy(Qt::NoFocus); // exclude from tab focus
     QObject::connect( _openFileButton, SIGNAL(clicked()), this, SLOT(onButtonClicked()) );
@@ -149,12 +163,8 @@ KnobGuiFile::createWidget(QHBoxLayout* layout)
     layout->addWidget(_openFileButton);
 
     if ( knob && knob->getHolder() ) {
-        _reloadButton = new Button( layout->parentWidget() );
-        _reloadButton->setFixedSize(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE);
+        _reloadButton = createIconButton( NATRON_PIXMAP_VIEWER_REFRESH, layout->parentWidget() );
         _reloadButton->setFocusPolicy(Qt::NoFocus);
-        QPixmap pixRefresh;
-        appPTR->getIcon(NATRON_PIXMAP_VIEWER_REFRESH, NATRON_MEDIUM_BUTTON_ICON_SIZE, &pixRefresh);
-        _reloadButton->setIcon( QIcon(pixRefresh) );
         _reloadButton->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Reload the file."), NATRON_NAMESPACE::WhiteSpaceNormal) );
         QObject::connect( _reloadButton, SIGNAL(clicked()), this, SLOT(onReloadClicked()) );
         layout->addWidget(_reloadButton);
@@ -549,11 +559,7 @@ KnobGuiOutputFile::createWidget(QHBoxLayout* layout)
     QObject::connect( _lineEdit, SIGNAL(editingFinished()), this, SLOT(onTextEdited()) );
 
 
-    _openFileButton = new Button( layout->parentWidget() );
-    _openFileButton->setFixedSize(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE);
-    QPixmap pix;
-    appPTR->getIcon(NATRON_PIXMAP_OPEN_FILE, NATRON_MEDIUM_BUTTON_ICON_SIZE, &pix);
-    _openFileButton->setIcon( QIcon(pix) );
+    _openFileButton = createIconButton( NATRON_PIXMAP_OPEN_FILE, layout->parentWidget() );
     _openFileButton->setToolTip( toolTip() );
     _openFileButton->setFocusPolicy(Qt::NoFocus); // exclude from tab focus
     QObject::connect( _openFileButton, SIGNAL(clicked()), this, SLOT(onButtonClicked()) );
@@ -562,12 +568,8 @@ KnobGuiOutputFile::createWidget(QHBoxLayout* layout)
     layout->addWidget(_openFileButton);
 
     if ( knob && knob->getHolder() ) {
-        _rewriteButton = new Button( layout->parentWidget() );
-        _rewriteButton->setFixedSize(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE);
+        _rewriteButton = createIconButton( NATRON_PIXMAP_VIEWER_REFRESH, layout->parentWidget() );
         _rewriteButton->setFocusPolicy(Qt::NoFocus);
-        QPixmap pixRefresh;
-        appPTR->getIcon(NATRON_PIXMAP_VIEWER_REFRESH, NATRON_MEDIUM_BUTTON_ICON_SIZE, &pixRefresh);
-        _rewriteButton->setIcon( QIcon(pixRefresh) );
         _rewriteButton->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Rewrite the file."), NATRON_NAMESPACE::WhiteSpaceNormal) );
         QObject::connect( _rewriteButton, SIGNAL(clicked()), this, SLOT(onRewriteClicked()) );
         layout->addWidget(_rewriteButton);
@@ -856,12 +858,8 @@ KnobGuiPath::createWidget(QHBoxLayout* layout)
         QObject::connect( _lineEdit, SIGNAL(editingFinished()), this, SLOT(onTextEdited()) );
 
         enableRightClickMenu(_lineEdit, 0);
-        _openFileButton = new Button( layout->parentWidget() );
-        _openFileButton->setFixedSize(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE);
+        _openFileButton = createIconButton( NATRON_PIXMAP_OPEN_FILE, layout->parentWidget() );
         _openFileButton->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Click to select a path to append to/replace this variable."), NATRON_NAMESPACE::WhiteSpaceNormal) );
-        QPixmap pix;
-        appPTR->getIcon(NATRON_PIXMAP_OPEN_FILE, NATRON_MEDIUM_BUTTON_ICON_SIZE, &pix);
-        _openFileButton->setIcon( QIcon(pix) );
         QObject::connect( _openFileButton, SIGNAL(clicked()), this, SLOT(onOpenFileButtonClicked()) );
 
         mainLayout->addWidget(_lineEdit);
