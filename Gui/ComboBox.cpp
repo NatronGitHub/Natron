@@ -93,6 +93,7 @@ ComboBox::ComboBox(QWidget* parent)
     , _clicked(false)
     , _dirty(false)
     , _altered(false)
+    , _linked(false)
     , _cascading(false)
     , _cascadingIndex(0)
     , _currentIndex(-1)
@@ -336,7 +337,13 @@ ComboBox::paintEvent(QPaintEvent* /*e*/)
         p.drawPath(path);
     }
     QColor textColor;
-    if (_readOnly) {
+    // a linked parameter can't be edited either: the Unmodified Text colour, readable, and italic
+    const bool linked = _linked && (_readOnly || !_enabled);
+    if (linked) {
+        double aR, aG, aB;
+        appPTR->getCurrentSettings()->getAltTextColor(&aR, &aG, &aB);
+        textColor.setRgbF(aR, aG, aB);
+    } else if (_readOnly) {
         textColor.setRgb(100, 100, 100);
     } else if (_altered) {
         double aR, aG, aB;
@@ -361,7 +368,7 @@ ComboBox::paintEvent(QPaintEvent* /*e*/)
 
         ///Draw the text
         QPen pen = p.pen();
-        if (_currentIndex == -1) {
+        if ( (_currentIndex == -1) || linked ) {
             QFont f = p.font();
             f.setItalic(true);
             p.setFont(f);
@@ -1111,6 +1118,21 @@ bool
 ComboBox::getAltered() const
 {
     return _altered;
+}
+
+void
+ComboBox::setLinked(bool b)
+{
+    if (_linked != b) {
+        _linked = b;
+        update();
+    }
+}
+
+bool
+ComboBox::getLinked() const
+{
+    return _linked;
 }
 
 NATRON_NAMESPACE_EXIT

@@ -4,8 +4,8 @@
 # A sample is a piece of text (or a control) in a widget: its background is the most common colour of its rectangle,
 # its foreground the colour of that rectangle with the highest contrast with the background (the core of the
 # glyphs: anti-aliasing only blends them with the background). WCAG 2.x asks 4.5:1 for text, 3:1 for large text
-# (18 pt, or 14 pt bold) and for graphics; it exempts disabled controls (an inactive part of the interface), not
-# read-only values, which judged() leaves out all the same (see is_read_only()).
+# (18 pt, or 14 pt bold) and for graphics; it exempts disabled controls (an inactive part of the interface), which
+# judged() leaves out (see is_disabled()), not read-only content such as the values of linked parameters.
 import collections
 
 from natrontest import qt_modules
@@ -19,10 +19,14 @@ GRAPHICS = 3.0
 Sample = collections.namedtuple("Sample", "where kind text fg bg ratio required enabled")
 
 
-def is_read_only(w):
-    """Whether w shows a value that can't be edited (a disabled or read-only parameter, a linked one): Natron draws
-    them with the disabled text colour, as disabled controls, below 4.5:1 in both themes. WCAG exempts the disabled
-    controls, not the read-only values; the samples of both are not judged."""
+def is_disabled(w):
+    """Whether w is a disabled control: disabled for Qt, or a disabled parameter, which Natron draws as a read-only
+    widget in the disabled text colour (a read-only widget whose "linked" property is set shows the value of a linked
+    parameter, readable content that is judged). A Natron choice draws itself: "enabledNatron" false."""
+    if w.property("linked") is True:
+        return False
+    if w.property("enabledNatron") is False:
+        return True
     for prop in ("readOnly", "readOnlyNatron"):
         if w.property(prop) is True:
             return True
@@ -207,7 +211,7 @@ def widget_samples(w, shot=None):
     cls = class_name(w)
     if cls in GL_CLASSES or w.width() < 4 or w.height() < 4:
         return []
-    enabled = w.isEnabled() and not is_read_only(w)
+    enabled = w.isEnabled() and not is_disabled(w)
     out = []
     if isinstance(w, QtWidgets.QMenuBar):
         px = Pixels(w.grab())
@@ -423,6 +427,6 @@ def write_csv(path, theme, sample_list):
         out = csv.writer(f)
         for s in sample_list:
             out.writerow([theme, s.where, s.kind, s.text, s.fg, s.bg, "%.2f" % s.ratio, s.required,
-                          "enabled" if s.enabled else "disabled/read-only",
+                          "enabled" if s.enabled else "disabled",
                           ("pass" if s.ratio >= s.required else "FAIL") if judged(s) else
                           ("exempt" if not s.enabled else "short")])

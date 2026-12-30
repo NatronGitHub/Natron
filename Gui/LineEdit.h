@@ -48,6 +48,7 @@ GCC_DIAG_SUGGEST_OVERRIDE_ON
     Q_PROPERTY(int animation READ getAnimation WRITE setAnimation)
     Q_PROPERTY(bool dirty READ getDirty WRITE setDirty)
     Q_PROPERTY(bool altered READ getAltered WRITE setAltered)
+    Q_PROPERTY(bool linked READ getLinked WRITE setLinked)
 
 public:
     explicit LineEdit(QWidget* parent = 0);
@@ -71,6 +72,13 @@ public:
     bool getAltered() const
     {
         return altered;
+    }
+
+    // linked (to another parameter, read-only): readable, in italic (a disabled parameter keeps the disabled look)
+    void setLinked(bool b);
+    bool getLinked() const
+    {
+        return linked;
     }
 
     void setReadOnly_NoFocusRect(bool readOnly);
@@ -127,6 +135,7 @@ private:
     int animation;
     bool dirty;
     bool altered;
+    bool linked;
     bool uncommittedEdit; // text typed since the last Return or focus out (editingFinished())
     bool committedSinceFocusIn; // Return (editingFinished()) since the field got the focus
 };
