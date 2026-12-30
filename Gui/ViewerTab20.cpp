@@ -154,12 +154,19 @@ ViewerTab::drawOverlays(double time,
         if (!isInActiveViewerUI) {
             EffectInstancePtr effect = (*it)->getEffectInstance();
             assert(effect);
+            // a draw during an action of the overlay (a pen-up that serves the events while it waits for a render,
+            // RotoContext::evaluateNeatStrokeRender()) gives the action back its viewport, which may be another viewer
+            OverlaySupport* const actionViewport =
+                effect->isDoingInteractAction() ? effect->getCurrentViewportForOverlays() : NULL;
             effect->setCurrentViewportForOverlays_public(_imp->viewer);
             const bool testMode = appPTR->isTestMode();
             if ( testMode && nodeUi && nodeUi->getHostOverlay() ) {
                 nodeUi->getHostOverlay()->clearDrawnParams();
             }
             effect->drawOverlay_public(nodeTime, renderScale, view);
+            if (actionViewport) {
+                effect->setCurrentViewportForOverlays_public(actionViewport);
+            }
             if (testMode) {
                 recordDrawnOverlays(*it, nodeUi, nodeTime);
             }
