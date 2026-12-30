@@ -117,8 +117,9 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
   package use. The tests use the ``natron_testing`` UCRT64 builds of openfx-io and
   openfx-misc.
 - **macOS** (``macos-test``): macOS 15 arm64, the system (Xcode) clang,
-  MacPorts' CMake and Ninja and MacPorts libraries (Python 3.11, PySide2), never Homebrew, which the job
-  takes off the ``PATH``. ``/opt/local`` is the pinned arm64 macOS SDK of
+  MacPorts' CMake and Ninja and MacPorts libraries (Qt, PySide and Python of the branch's SDK
+  flavour: Qt 5, PySide2 and Python 3.11 up to RB-2.6, Qt 6, PySide6 and Python 3.13 after it),
+  never Homebrew, which the job takes off the ``PATH``. ``/opt/local`` is the pinned arm64 macOS SDK of
   ``tools/sdk-pins.txt`` (the one the DMGs are built with, see `The macOS
   SDK`_), downloaded and restored by ``macos_sdk.sh``: the job never
   installs or upgrades a port, and saves no cache of it. The tests use the
