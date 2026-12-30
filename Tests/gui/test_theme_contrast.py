@@ -1,12 +1,15 @@
 # Readability of the GUI in the Dark and Light themes (#2316, https://github.com/NatronGitHub/Natron/issues/2316): the
 # text of the widgets has a contrast of at least 4.5:1 with what is drawn under it, 3:1 for large text (WCAG 2.x),
-# measured on the rendered pixels (natroncontrast.py). Disabled controls (which WCAG exempts) and read-only values
-# (which it doesn't: Natron draws them in the disabled text colour) are not judged.
+# measured on the rendered pixels (natroncontrast.py). Disabled controls, which WCAG exempts, are not judged; the
+# values of linked parameters, read-only content, are.
 # - The application palette follows the theme (what draws from the palette and not from the stylesheet: the links of
 #   rich text, widgets that no rule styles, the selection of a Python panel).
 # - The stylesheet takes the colours of the palette (palette(text), palette(window), ...): a theme change from Dark to
 #   Light, then Custom, then Dark again gives every widget the colours of the theme; a user stylesheet of Natron 2.5,
 #   with its %1 ... %11 colour markers, still applies.
+# - The label and the values of a linked parameter (a number, a text, a file name, a choice, and a choice whose master
+#   is animated) are readable and in italic; a disabled parameter keeps the disabled look, and a choice with an
+#   expression is judged.
 # - The fields of an animated parameter, on a keyframe or between keyframes, show their text on the interpolated and
 #   keyframe colours, and those of an expression on the expression colour.
 # - A choice parameter whose menu is open shows its text on the background of a multiple selection.
@@ -120,6 +123,32 @@ p_text = grp.createStringParam("tText", "Text")
 p_text.setType(NatronEngine.StringParam.TypeEnum.eStringTypeMultiLine)
 p_text.setValue("some text")
 p_text.setValueAtTime("on a key", 1)
+# linked parameters (read-only, drawn readable and in italic) and a disabled one (the disabled look, not judged)
+p_linked = grp.createDoubleParam("tLinked", "Linked")
+check(p_linked.slaveTo(p_mod, 0, 0), "the double parameter cannot be linked")
+p_master_str = grp.createStringParam("tMasterStr", "Master string")
+p_master_str.setValue("the master")
+p_linked_str = grp.createStringParam("tLinkedStr", "Linked string")
+check(p_linked_str.slaveTo(p_master_str, 0, 0), "the string parameter cannot be linked")
+p_master_choice = grp.createChoiceParam("tMasterChoice", "Master choice")
+p_master_choice.setOptions([("first", ""), ("second", "")])
+p_master_choice.setValue(1)
+p_linked_choice = grp.createChoiceParam("tLinkedChoice", "Linked choice")
+p_linked_choice.setOptions([("first", ""), ("second", "")])
+check(p_linked_choice.slaveTo(p_master_choice, 0, 0), "the choice parameter cannot be linked")
+p_master_file = grp.createFileParam("tMasterFile", "Master file")
+p_master_file.setValue("/tmp/plate.####.exr")
+p_linked_file = grp.createFileParam("tLinkedFile", "Linked file")
+check(p_linked_file.slaveTo(p_master_file, 0, 0), "the file parameter cannot be linked")
+p_linked_choice_key = grp.createChoiceParam("tLinkedChoiceKey", "Linked choice keyframe")  # its master is animated
+p_linked_choice_key.setOptions([("first", ""), ("second", "")])
+check(p_linked_choice_key.slaveTo(p_choice, 0, 0), "the choice parameter cannot be linked to an animated one")
+p_choice_expr = grp.createChoiceParam("tChoiceExpr", "Choice expression")  # read-only content, judged
+p_choice_expr.setOptions([("first", ""), ("second", "")])
+p_choice_expr.setExpression("1", False, 0)
+p_disabled = grp.createDoubleParam("tDisabled", "Disabled")
+p_disabled.setValue(2.5)
+p_disabled.setEnabled(False)
 grp.refreshUserParamsGUI()
 grp.setPosition(0, 0)
 dark = app.createNode("fr.inria.built-in.Group")  # a node of a dark colour (the default colour of Merge)
@@ -205,11 +234,36 @@ sheet.setValue("")
 wait_idle()
 
 
-# the parameters: the interpolated, keyframe and expression fields
+# the parameters: the interpolated, keyframe and expression fields, the linked ones (judged, in italic) and a disabled one
+# (not judged)
 for name, value in THEMES:
     set_theme(value)
     expect_readable([s for s in nc.samples([main]) if "NodeSettingsPanel(%s)" % grp.getScriptName() in s.where],
                     "%s, the parameters" % name)
+    for param_name, class_name in (("tLinked", "SpinBox"), ("tLinkedStr", "LineEdit"), ("tLinkedFile", "LineEdit"),
+                                   ("tLinkedChoice", "ComboBox"), ("tLinkedChoiceKey", "ComboBox")):
+        fields = param_widgets(param_name, class_name)
+        check(fields, "%s: no %s of %s" % (name, class_name, param_name))
+        linked = [x for w in fields for x in nc.widget_samples(w)]
+        expect(linked and all(nc.judged(x) for x in linked),
+               "%s: the values of %s are not judged: %r" % (name, param_name, linked))
+        expect_readable(linked, "%s, the value of the linked %s" % (name, param_name))
+        if class_name != "ComboBox":  # a choice draws its text itself
+            expect(fields[0].font().italic(), "%s: the value of the linked %s is not in italic" % (name, param_name))
+    # the linked choice shows the keyframe of its master, on the keyframe colour
+    expect(param_widgets("tLinkedChoiceKey", "ComboBox")[0].property("animation") == 2,
+           "%s: the choice linked to an animated one is not on the keyframe colour" % name)
+    expr_choice = [x for w in param_widgets("tChoiceExpr", "ComboBox") for x in nc.widget_samples(w)]
+    expect(expr_choice and all(nc.judged(x) for x in expr_choice),
+           "%s: the value of the choice with an expression is not judged: %r" % (name, expr_choice))
+    labels = [w for w in all_widgets() if isinstance(w, QtWidgets.QLabel) and w.isVisible() and w.text() == "Linked"
+              and settings_panel(grp).isAncestorOf(w)]
+    check(len(labels) == 1, "%s: %d labels Linked" % (name, len(labels)))
+    expect(labels[0].font().italic(), "%s: the label of the linked parameter is not in italic" % name)
+    expect_readable(nc.widget_samples(labels[0]), "%s, the label of the linked parameter" % name)
+    disabled = [x for w in param_widgets("tDisabled", "SpinBox") for x in nc.widget_samples(w)]
+    expect(disabled and not any(nc.judged(x) for x in disabled),
+           "%s: the value of the disabled parameter is judged: %r" % (name, disabled))
 
 
 # a Custom theme with light animation colours on the dark backgrounds: the text on them is black (it was the white of

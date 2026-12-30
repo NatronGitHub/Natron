@@ -1154,6 +1154,8 @@ KnobGuiValue::setEnabled()
     for (std::size_t i = 0; i < _imp->spinBoxes.size(); ++i) {
         bool b = knob->isEnabled(i) && !knob->isSlave(i);
         _imp->spinBoxes[i].first->setReadOnly_NoFocusRect(!b);
+        // a linked dimension: readable, in italic (a disabled one keeps the disabled look)
+        _imp->spinBoxes[i].first->setLinked( knob->isSlave(i) );
         if (_imp->spinBoxes[i].second) {
             _imp->spinBoxes[i].second->setReadOnly(!b);
         }
