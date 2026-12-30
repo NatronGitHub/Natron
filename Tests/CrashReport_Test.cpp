@@ -57,12 +57,13 @@ TEST(CrashReport, FormatsTheReport)
                                                     0x1a2bULL, "C:\\Users\\J\xc3\xa9r\xc3\xb4me\\Natron\\bin\\Natron.exe");
 
     EXPECT_EQ( std::strlen(buffer), n );
-    const std::string expected = std::string(NATRON_APPLICATION_NAME " " NATRON_VERSION_STRING " stopped on an unhandled exception.\r\n"
-                                             "Exception code: 0xc0000005\r\n"
-                                             "Module: C:\\Windows\\System32\\atio6axx.dll\r\n"
-                                             "Offset in the module: 0x1a2b\r\n"
-                                             "Program: C:\\Users\\J\xc3\xa9r\xc3\xb4me\\Natron\\bin\\Natron.exe\r\n");
-    EXPECT_EQ(expected, std::string(buffer));
+    const char* const expected =
+        NATRON_APPLICATION_NAME " " NATRON_VERSION_STRING " stopped on an unhandled exception.\r\n"
+                            "Exception code: 0xc0000005\r\n"
+                            "Module: C:\\Windows\\System32\\atio6axx.dll\r\n"
+                            "Offset in the module: 0x1a2b\r\n"
+                            "Program: C:\\Users\\J\xc3\xa9r\xc3\xb4me\\Natron\\bin\\Natron.exe\r\n";
+    EXPECT_EQ( std::string(expected), std::string(buffer) );
     // no module, and a buffer too small: the text is cut and still ended
     EXPECT_EQ( 9u, CrashReport::formatReport(buffer, 10, 0xc0000005UL, nullptr, 0, nullptr) );
     EXPECT_EQ( std::string(NATRON_APPLICATION_NAME " " NATRON_VERSION_STRING).substr(0, 9), std::string(buffer) );

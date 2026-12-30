@@ -39,7 +39,8 @@ NATRON_NAMESPACE_ENTER
  * names that file and the module of the crash, and says how to use the software OpenGL renderer that comes with Natron.
  *
  * The report has the version of Natron, the exception code, the path of the module where it happened and the offset
- * in it, and the path of Natron.exe: no other data of the user.
+ * in it, and the path of Natron.exe, nothing else; those paths may contain the user's name (C:\Users\<name>\...).
+ * The message box runs on a thread that the filter starts, not on the crashed thread.
  **/
 namespace CrashReport {
 /**
