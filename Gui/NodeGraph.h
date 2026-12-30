@@ -262,6 +262,9 @@ public Q_SLOTS:
     // add to the selection the nodes of the same plug-ins as the selected nodes
     void selectSimilarNodes();
 
+    // select node and all the nodes upstream of it, instead of the current selection
+    void selectNodeAndUpstream(const NodeGuiPtr& node);
+
     void expandSelectedGroups();
 
     ///All these actions also work for backdrops

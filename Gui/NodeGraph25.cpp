@@ -28,6 +28,8 @@
 
 #include <set>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 GCC_DIAG_UNUSED_PRIVATE_FIELD_OFF
 CLANG_DIAG_OFF(deprecated)
@@ -502,6 +504,32 @@ NodeGraph::selectSimilarNodes()
             _imp->_selection.push_back(*it);
         }
     }
+}
+
+void
+NodeGraph::selectNodeAndUpstream(const NodeGuiPtr& node)
+{
+    // without a recursion, which a long graph would make too deep
+    NodesGuiList tree;
+    std::set<NodeGuiPtr> visited;
+    std::vector<NodeGuiPtr> toVisit(1, node);
+
+    while ( !toVisit.empty() ) {
+        const NodeGuiPtr current = std::move( toVisit.back() );
+        toVisit.pop_back();
+        if ( !visited.insert(current).second ) {
+            continue;
+        }
+        tree.push_back(current);
+        const std::vector<Edge*>& inputs = current->getInputsArrows();
+        for (std::vector<Edge*>::const_iterator it = inputs.begin(); it != inputs.end(); ++it) {
+            NodeGuiPtr input = (*it)->getSource();
+            if (input) {
+                toVisit.push_back( std::move(input) );
+            }
+        }
+    }
+    setSelection(tree);
 }
 
 NATRON_NAMESPACE_EXIT
