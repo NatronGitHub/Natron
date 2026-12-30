@@ -234,9 +234,15 @@ each test has its own cache directories), the GUI tests one at a time
 (``RESOURCE_LOCK NatronGui``), and the timed ones (label ``perf``) alone
 (``RUN_SERIAL``).
 
-The Windows and macOS jobs don't set ``NATRON_GUI_TESTS``, so their GUI tests
-are skipped. ``NATRON_BUILD_GUI_TESTS`` (on by default) is the CMake option
-that registers them.
+The macOS job sets ``NATRON_GUI_TESTS=1`` and ``NATRON_TEST_INTERACTIVE=1``
+too: the hosted runners run the job in a login session with a window server, as
+the DMG's GUI test jobs also use (see `The DMGs on GitHub`_). Their GPU is a
+paravirtual device without OpenGL acceleration: the viewer gets Apple's software
+OpenGL renderer, and Natron's OpenGL rendering is off. A step prints the GPU
+and the displays first (``system_profiler SPDisplaysDataType``). The Windows job
+doesn't set ``NATRON_GUI_TESTS``, so its GUI tests are skipped: the runners give
+the viewer no OpenGL context. ``NATRON_BUILD_GUI_TESTS`` (on by default) is the
+CMake option that registers them.
 
 Each job uploads ``LastTest.log`` as an artifact (``<os> <config> Test
 Logs``), also when a test fails.
