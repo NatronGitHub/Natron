@@ -138,7 +138,8 @@ The cache settings are in **Edit > Preferences > Caching**:
 
 **Maximum amount of RAM memory used for caching (% of total RAM)**
    The size of the per-node RAM cache, as a percentage of the total RAM of the
-   computer. The size in bytes is shown next to the field. Default: 50%.
+   computer. The corresponding amount of memory (for example 15.49 GiB) is
+   shown next to the field. Default: 50%.
    Below this size, the cache gives memory back only when the system is short
    of it. On macOS, on Windows, and on Linux with pressure stall information,
    Natron trims its RAM cache when the system reports memory pressure (to

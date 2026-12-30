@@ -28,21 +28,18 @@ The connected nodes form the *node graph*.
 .. note::  If you place the nodes from top to bottom, the processing is like water flowing down pipes and collected in the last node of the graph.
 
 .. image:: _images/mainconcepts_tree_01.png
- :width: 600px
 
 Here is what happens in the node graph shown above.
 
 A Read node (gray) reads an image.
 
 .. image:: _images/mainconcepts_tree_03.png
- :width: 200px
 
 A Blur node (orange) blurs it.
 
 Another node creates a repetitive texture.
 
 .. image:: _images/mainconcepts_tree_02.png
- :width: 200px
 
 Such *generator* nodes create images from scratch, so they need no input.
 
@@ -51,7 +48,6 @@ A Merge node (blue) combines both images. Merge nodes can have several inputs.
 To see the result, the output of the Merge node is connected to a Viewer node.
 
 .. image:: _images/mainconcepts_tree_04.png
- :width: 200px
 
 To save the result to disk, the output is also connected to a Write node (yellow).
 The file is written only when you start the render, with the "Render" button in the properties of the Write node or with the Render menu.

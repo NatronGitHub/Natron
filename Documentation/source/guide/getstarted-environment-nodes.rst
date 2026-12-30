@@ -57,7 +57,7 @@ There are three ways to create a node:
   the Preferences.
 - Choose the node in the :doc:`toolbar <getstarted-environment-toolbar>`.
 
-.. image:: _images/toolbar_02.jpg
+.. image:: _images/toolbar_02.png
 
 - Press :kbd:`Tab` in the Node Graph, type a few letters of the node name,
   and choose the node in the list.

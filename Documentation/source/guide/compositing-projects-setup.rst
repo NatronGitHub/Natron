@@ -12,7 +12,6 @@ To open the Project Settings, choose **Display > Show Project Settings...**, or
 press :kbd:`S` with the mouse over the Node Graph.
 
 .. image:: _images/project_setup_Settings.png
- :width: 600px
 
 The settings are on the **Settings**, **Views**, **Layers**, **LUT**, **Info**
 and **Python** tabs. This page covers the **Settings**, **LUT**, **Info** and
