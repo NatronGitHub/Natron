@@ -18,8 +18,7 @@ node has parameters that control its effect. See
 
 The Toolbar
 ###########
-.. image:: _images/toolbar_02.jpg
- :width: 600px
+.. image:: _images/toolbar_02.png
 
 The column of icons on the left side of the window. Each icon opens a menu
 with one category of nodes. See :doc:`getstarted-environment-toolbar`.
