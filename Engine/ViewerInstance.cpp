@@ -3521,7 +3521,10 @@ ViewerInstance::renderInputOfViewedNode(int textureIndex,
         return ImagePtr();
     }
     const NodePtr inputNode = input->getNode();
-    const RectI renderWindow = roi.toPixelEnclosing( mipmapLevel, input->getAspectRatio(-1) );
+    const double par = input->getAspectRatio(-1);
+    const RectI renderWindow = roi.toPixelEnclosing(mipmapLevel, par);
+    // whole pixels: the request pass gives the regions that the nodes upstream render
+    const RectD canonicalRenderWindow = renderWindow.toCanonical_noClipping(mipmapLevel, par);
     ImagePlaneDesc requestedPlane = plane;
     if ( plane.isColorPlane() ) {
         ImagePlaneDesc pairedPlane;
@@ -3542,7 +3545,7 @@ ViewerInstance::renderInputOfViewedNode(int textureIndex,
                                               false, // draftMode
                                               RenderStatsPtr() );
     FrameRequestMap request;
-    if (EffectInstance::computeRequestPass(time, view, mipmapLevel, roi, inputNode, request) == eStatusFailed) {
+    if (EffectInstance::computeRequestPass(time, view, mipmapLevel, canonicalRenderWindow, inputNode, request) == eStatusFailed) {
         return ImagePtr();
     }
     frameRenderArgs.updateNodesRequest(request);

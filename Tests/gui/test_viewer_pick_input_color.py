@@ -14,10 +14,11 @@ RAMP = "net.natron.test.Ramp"
 GRADE = "net.sf.openfx.GradePlugin"
 MERGE = "net.sf.openfx.MergePlugin"
 REFORMAT = "net.sf.openfx.Reformat"
+FULL_SCALE = "net.natron.test.DepthShort"  # copies its source; it only renders at full scale
 DOT = "fr.inria.built-in.Dot"
 GROUP = "fr.inria.built-in.Group"
 VIEWER = "fr.inria.built-in.Viewer"
-for plugin in (RAMP, GRADE, MERGE, REFORMAT):
+for plugin in (RAMP, GRADE, MERGE, REFORMAT, FULL_SCALE):
     require_plugin(plugin)
 
 viewer = viewer_node(app)
@@ -257,3 +258,32 @@ check_kept(pick(400.5, "Ctrl+Alt"), "Ctrl+Alt+click in the Viewer of the Group")
 end_picking()
 VIEWER_NAME = "Viewer1"
 show_tab(VIEWER_NAME)
+
+# an input that only renders at full scale, from a source at full scale ("Render high def. upstream"), in a zoomed-out
+# viewer (mipmap level 3): a pixel is the average of 8x8 pixels of the input, whose source must be rendered for all of
+# them
+# (the images already in the cache would hide it: the source is animated and no settings panel is open below it, so that
+# its image and that of the full-scale node are not cached)
+half = app.createNode(GRADE)
+check(half.connectInput(0, ramp), "the Grade is not connected to the ramp")
+frame = app.getViewer("Viewer1").getCurrentFrame()
+for c in range(3):
+    half.getParam("multiply").setValueAtTime(0.5, frame, c)
+    half.getParam("multiply").setValueAtTime(0.25, frame + 10, c)
+full_scale = app.createNode(FULL_SCALE)
+check(full_scale.connectInput(0, half), "the full-scale node is not connected to its source")
+full_scale.getParam("highDefUpstream").setValue(True)
+top = app.createNode(GRADE)
+check(top.connectInput(0, full_scale), "the Grade is not connected to the full-scale node")
+for c in range(3):
+    top.getParam("multiply").setValue(GAIN, c)
+view(top)
+app.getViewer("Viewer1").setZoom(0.12)
+app.getViewer("Viewer1").setCenter(256.0, 128.0)
+wait_idle()
+for px in (200.5, 400.5):
+    value = pick(px, "Ctrl+Alt") * 0.5
+    print("Ctrl+Alt+click, zoomed out: %g, expected %g" % (info_red(), value))
+    check_close(info_red(), value, 8.0 / 512.0, "Ctrl+Alt+click on the Grade, zoomed out")
+    end_picking()
+fit_viewer()
