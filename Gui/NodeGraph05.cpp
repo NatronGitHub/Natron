@@ -275,25 +275,21 @@ NodeGraph::moveNodesForIdealPosition(const NodeGuiPtr &node,
             if ( !createdNodeInternal->isOutputNode() ) {
                 ///we find all the nodes that were previously connected to the selected node,
                 ///and connect them to the created node instead.
-                std::list<std::pair<NodePtr, int> > outputsConnectedToSelectedNode;
-                selectedNodeInternal->getOutputsConnectedToThisNode(&outputsConnectedToSelectedNode);
-
-                for (std::list<std::pair<NodePtr, int> >::iterator it = outputsConnectedToSelectedNode.begin();
-                     it != outputsConnectedToSelectedNode.end(); ++it) {
-                    if ( it->first->getParentMultiInstanceName().empty() && (it->first != createdNodeInternal) ) {
+                for ( const std::pair<NodePtr, int>& output : selectedNodeInternal->getGuiOutputLinks() ) {
+                    if ( output.first->getParentMultiInstanceName().empty() && (output.first != createdNodeInternal) ) {
                         /*
                            Internal rotopaint nodes are connecting to the Rotopaint itself... make sure not to connect
                            internal nodes of the tree
                          */
-                        RotoDrawableItemPtr stroke = it->first->getAttachedRotoItem();
+                        RotoDrawableItemPtr stroke = output.first->getAttachedRotoItem();
                         if ( stroke && (stroke->getContext()->getNode() == selectedNodeInternal) ) {
                             continue;
                         }
 
-                        autoConnections.push_back( AutoConnection{it->first, it->second, true} );
-//                        bool ok = proj->disconnectNodes(selectedNodeInternal.get(), it->first);
+                        autoConnections.push_back( AutoConnection{output.first, output.second, true} );
+//                        bool ok = proj->disconnectNodes(selectedNodeInternal.get(), output.first);
 //                        if (ok) {
-//                            ignore_result(proj->connectNodes(it->second, createdNodeInternal, it->first));
+//                            ignore_result(proj->connectNodes(output.second, createdNodeInternal, output.first));
 //                        }
                         //assert(ok); Might not be ok if the disconnectNodes() action above was queued
                     }

@@ -1,7 +1,7 @@
 # An edit of the Node Graph while a node is being rendered sees the connections that the user has just made or removed,
-# which the graph shows and which the render takes once it ends (Node::dequeueActions()). Group from selection and
-# Extract read the connections of the render: a node just connected to the node that leaves the graph still read it, and
-# a node just disconnected was connected again.
+# which the graph shows and which the render takes once it ends (Node::dequeueActions()). Group from selection, Extract,
+# and the creation of a node after the selected one read the connections of the render: a node just connected to the
+# node that leaves the graph still read it, and a node just disconnected was connected again.
 import NatronGuiTest
 from natrontest import *
 
@@ -59,6 +59,24 @@ undo()
 check_inputs([(mid, src.getScriptName()), (new, mid.getScriptName()), (gone, None)], "the undo of Extract")
 redo()
 check_inputs([(mid, None), (new, src.getScriptName()), (gone, None)], "the redo of Extract")
+
+# a node created after the selected one: New reads it, Gone reads nothing
+src, mid, new, gone = make_dots(1200)
+before = set(n.getScriptName() for n in app.getChildren())
+click("NodeGraph", *node_center(mid))  # Tab opens the dialog once the mouse is in the graph
+check(selected_names() == [mid.getScriptName()], "the click selected %r" % selected_names())
+open_tab_dialog()
+NatronGuiTest.sendKey("NodeCreationDialogLineEdit", "D, O, T")
+wait_idle()
+held([new, gone], lambda: (reconnect(mid, new, gone), NatronGuiTest.sendKey("NodeCreationDialogLineEdit", "Return")))
+created = [n for n in app.getChildren() if n.getScriptName() not in before]
+check(len(created) == 1 and created[0].getPluginID() == DOT, "created %r" % [n.getScriptName() for n in created])
+after_creation = [(created[0], mid.getScriptName()), (new, created[0].getScriptName()), (gone, None)]
+check_inputs(after_creation, "a node created during a render")
+undo()
+check_inputs([(new, mid.getScriptName()), (gone, None)], "the undo of the creation")
+redo()
+check_inputs(after_creation, "the redo of the creation")
 
 check_no_traceback("editing the graph during a render")
 print("PASS")
