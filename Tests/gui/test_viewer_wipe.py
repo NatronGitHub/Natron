@@ -21,6 +21,7 @@ blue = app.createNode(CONSTANT)
 blue.getParam("color").set(0.0, 0.0, 1.0, 1.0)
 viewer.connectInput(0, red)
 viewer.connectInput(1, blue)
+give_viewer_room()  # room for the image and the overlays on a small screen
 fit_viewer()
 cx, cy = rod_center(red)
 rod = red.getRegionOfDefinition(1, 0)
@@ -72,7 +73,7 @@ v.redraw()
 wait_idle()
 left, right = color_at(cx - 0.25 * width, cy), color_at(cx + 0.25 * width, cy)
 print("wipe: left %r, right %r" % (left, right))
-check(sorted((left, right)) == ["blue", "red"], "the wipe shows %r and %r, not red and blue" % (left, right))
+check({left, right} == {"blue", "red"}, "the wipe shows %r and %r, not red and blue" % (left, right))
 
 # drag the wipe centre to the right: the point between the old and the new centre changes sides
 NatronGuiTest.drag("Viewer1", cx, cy, cx + 0.375 * width, cy, steps=10)

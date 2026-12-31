@@ -34,6 +34,8 @@
 #include <QPalette>
 #include <QFrame>
 #include <QPointer>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QUndoStack>
 #include <QUndoCommand>
 #include <ofxKeySyms.h>
@@ -60,6 +62,49 @@
 
 NATRON_NAMESPACE_ENTER
 
+namespace {
+// The vertical toolbar scrolls when the viewer is shorter than it (a small screen, viewers stacked): a QToolBar too
+// short for its buttons hides the last ones behind its extension button, whose menu can't show tool buttons outside of
+// a QMainWindow (it shows empty rows). The area is as wide as the toolbar, plus its scroll bar when it scrolls, and
+// sets no minimum height on the viewer.
+class ToolBarScrollArea
+    : public QScrollArea
+{
+public:
+    explicit ToolBarScrollArea(QWidget* parent)
+        : QScrollArea(parent)
+    {
+        setFrameShape(QFrame::NoFrame);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        setWidgetResizable(true); // the toolbar fills a taller area; its minimum height keeps all its buttons
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+        // as the other controls of the viewer: a click on the toolbar outside its buttons leaves the keyboard focus
+        // where it is, else the area would take it and keep the arrow and page keys (the viewer's frame steps)
+        setFocusPolicy(Qt::NoFocus);
+        viewport()->setAutoFillBackground(false);
+        QObject::connect( verticalScrollBar(), &QScrollBar::rangeChanged, this, [this]() { updateGeometry(); } );
+    }
+
+    virtual QSize sizeHint() const OVERRIDE FINAL
+    {
+        const QWidget* w = widget();
+        if (!w) {
+            return QScrollArea::sizeHint();
+        }
+        const QSize hint = w->sizeHint();
+        const int scrollBarWidth = (verticalScrollBar()->maximum() > 0) ? verticalScrollBar()->sizeHint().width() : 0;
+
+        return QSize(hint.width() + scrollBarWidth, hint.height());
+    }
+
+    virtual QSize minimumSizeHint() const OVERRIDE FINAL
+    {
+        return QSize(sizeHint().width(), 0);
+    }
+};
+} // anonymous namespace
+
 typedef std::map<KnobIWPtr, KnobGuiPtr, std::owner_less<KnobIWPtr>> KnobIsMap;
 
 struct NodeViewerContextPrivate
@@ -73,8 +118,10 @@ public:
     ViewerTab* viewerTab;
     KnobIsMap knobsMapping;
     QString currentRole, currentTool;
-    // The toolbar and the row of parameters are children of the viewer, which may delete them first
+    // The toolbar's scroll area (the toolbar is its child) and the row of parameters are children of the viewer, which
+    // may delete them first
     QPointer<QToolBar> toolbar;
+    QPointer<QScrollArea> toolbarArea; // holds the toolbar, which is its widget
     std::map<QString, ViewerToolButton*> toolButtons;
     QPointer<ColoredFrame> mainContainer;
     QHBoxLayout* mainContainerLayout;
@@ -95,6 +142,7 @@ public:
         , currentRole()
         , currentTool()
         , toolbar()
+        , toolbarArea()
         , toolButtons()
         , mainContainer()
         , mainContainerLayout(0)
@@ -165,7 +213,7 @@ NodeViewerContext::~NodeViewerContext()
             it->second->setGuiRemoved();
         }
     }
-    delete _imp->toolbar.data();
+    delete _imp->toolbarArea.data(); // and the toolbar in it
     delete _imp->mainContainer.data();
 }
 
@@ -272,12 +320,17 @@ NodeViewerContext::createWidgetsIfNeeded()
                     }
                 }
             }
+            // All its tools stay reachable in a short viewer: the toolbar keeps the height of its buttons, and its
+            // area scrolls (see ToolBarScrollArea)
+            _imp->toolbar->setMinimumHeight( _imp->toolbar->sizeHint().height() );
+            _imp->toolbarArea = new ToolBarScrollArea(_imp->viewer);
+            _imp->toolbarArea->setWidget(_imp->toolbar);
         }
     }
 
     // Hidden until ViewerTab::setPluginViewerInterface() puts them in the viewer
-    if (_imp->toolbar) {
-        _imp->toolbar->hide();
+    if (_imp->toolbarArea) {
+        _imp->toolbarArea->hide();
     }
     if (_imp->mainContainer) {
         _imp->mainContainer->hide();
@@ -482,10 +535,10 @@ NodeViewerContextPrivate::addToolBarTool(const std::string& toolID,
     return action;
 } // NodeViewerContextPrivate::addToolBarTool
 
-QToolBar*
-NodeViewerContext::getToolBar() const
+QWidget*
+NodeViewerContext::getToolBarWidget() const
 {
-    return _imp->toolbar;
+    return _imp->toolbarArea;
 }
 
 const QString&

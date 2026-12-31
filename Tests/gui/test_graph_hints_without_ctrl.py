@@ -8,6 +8,9 @@ from natrontest import *
 pref = natron.getSettings().getParam("connectionHintsWithoutModifier")
 check(pref is not None, "no connectionHintsWithoutModifier preference")
 check(pref.getDefaultValue() is False, "connectionHintsWithoutModifier is on by default")
+give_graph_room()  # room for the nodes and the drags on a small screen
+# the Viewer node is at the centre of the view when the project opens: on a small screen, where C1 is dropped
+viewer_node(app).setPosition(200, 500)
 
 
 def drop_on_connection(case):

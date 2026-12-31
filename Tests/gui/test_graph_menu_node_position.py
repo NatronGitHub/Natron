@@ -33,23 +33,30 @@ left, top, width, height = NatronGuiTest.getVisibleRect()
 
 # the menu opens at the pointer, to the pixel: it used to open one pixel up and to the left of it, by the frame of the
 # node graph (the click, in the coordinates of the view's viewport, was mapped to the screen as if it were in those of
-# the view). With many plug-ins the menu may be too tall to fit below the pointer: Qt then moves it up, inside the
-# screen (its geometry, not only the available part, for a menu on X11).
+# the view). With many plug-ins, or on a small screen, the menu may be too tall to fit below the pointer: Qt then moves
+# it up, inside the screen. Qt keeps a menu in the available part of the screen (without the macOS menu bar and Dock),
+# or in the whole screen where the platform says so (QPlatformTheme::UseFullScreenForPopupMenu, on X11): a menu that
+# fits below the pointer in the available part opens at the pointer everywhere.
 x, y = left + width * 0.2, top + height * 0.25
 create_from_menu(x, y)
 pointer = graph_to_global(x, y)
 check(len(_menus) == 1, "the right-click menu was shown %d times" % len(_menus))
 menu = _menus[0]
-screen = QtGui.QGuiApplication.screenAt(pointer).geometry()
+screen = QtGui.QGuiApplication.screenAt(pointer)
 check(menu.x() == pointer.x(),
       "the right-click menu opened at x = %d, not at the pointer, x = %d" % (menu.x(), pointer.x()))
-if pointer.y() + menu.height() <= screen.bottom() + 1:
+if pointer.y() + menu.height() <= screen.availableGeometry().bottom() + 1:
     check(menu.y() == pointer.y(),
           "the right-click menu opened at y = %d, not at the pointer, y = %d" % (menu.y(), pointer.y()))
+elif (QtGui.QGuiApplication.platformName() == "xcb" and pointer.y() + menu.height() <= screen.geometry().bottom() + 1
+      and menu.y() == pointer.y()):
+    # on X11, it fits below the pointer in the whole screen, where the platform keeps popups (UseFullScreenForPopupMenu)
+    check(screen.geometry().contains(menu), "the right-click menu %r, opened at the pointer %r, leaves the screen %r"
+          % (menu, pointer, screen.geometry()))
 else:
-    check(menu.y() < pointer.y() and screen.contains(menu),
-          "the right-click menu %r, too tall to open below the pointer %r, is not moved up inside the screen %r"
-          % (menu, pointer, screen))
+    check(menu.y() < pointer.y() and screen.geometry().contains(menu),
+          "the right-click menu %r, too tall to open below the pointer %r in the available part %r of the screen, is "
+          "not moved up inside the screen %r" % (menu, pointer, screen.availableGeometry(), screen.geometry()))
 
 for fx, fy in ((0.2, 0.25), (0.8, 0.7)):
     x, y = left + width * fx, top + height * fy

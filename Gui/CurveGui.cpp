@@ -441,7 +441,10 @@ CurveGui::drawCurve(int curveIndex,
             glCheckErrorIgnoreOSXBug();
 
             if ( !isBezier && isSelected && (key.getInterpolation() != eKeyframeTypeConstant) ) {
-                QFontMetrics m( _curveWidget->getFont() );
+                // the height of the texts in widget pixels, the unit of the coordinates they are placed in (the font
+                // of getFont() is scaled by the screen pixel ratio); the hit tests of the texts
+                // (CurveWidgetPrivate::isNearbyKeyFrameText()) use the same box
+                const int textHeight = _curveWidget->getWidgetFontHeight();
 
 
                 //draw the derivatives lines
@@ -467,10 +470,10 @@ CurveGui::drawCurve(int curveIndex,
                     QString leftDerivStr = QString::fromUtf8("l: %1").arg(std::floor( (key.getLeftDerivative() * rounding) + 0.5 ) / rounding);
                     QString rightDerivStr = QString::fromUtf8("r: %1").arg(std::floor( (key.getRightDerivative() * rounding) + 0.5 ) / rounding);
                     double yLeftWidgetCoord = _curveWidget->toWidgetCoordinates(0, isSelected->leftTan.second).y();
-                    yLeftWidgetCoord += (m.height() + 4);
+                    yLeftWidgetCoord += (textHeight + 4);
 
                     double yRightWidgetCoord = _curveWidget->toWidgetCoordinates(0, isSelected->rightTan.second).y();
-                    yRightWidgetCoord += (m.height() + 4);
+                    yRightWidgetCoord += (textHeight + 4);
 
                     glCheckFramebufferError();
                     _curveWidget->renderText( isSelected->leftTan.first, _curveWidget->toZoomCoordinates(0, yLeftWidgetCoord).y(),
@@ -484,7 +487,7 @@ CurveGui::drawCurve(int curveIndex,
                     QString coordStr = QString::fromUtf8("x: %1, y: %2");
                     coordStr = coordStr.arg(x).arg(y);
                     double yWidgetCoord = _curveWidget->toWidgetCoordinates( 0, key.getValue() ).y();
-                    yWidgetCoord += (m.height() + 4);
+                    yWidgetCoord += (textHeight + 4);
                     glCheckFramebufferError();
                     _curveWidget->renderText( x, _curveWidget->toZoomCoordinates(0, yWidgetCoord).y(),
                                               coordStr, keyText, _curveWidget->getFont() );

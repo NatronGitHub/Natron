@@ -17,6 +17,7 @@ color.set(0.0, 0.0, 0.0, 0.0)
 move = app.createNode(TRANSFORM)
 move.connectInput(0, const)
 viewer.connectInput(0, move)
+give_viewer_room(width_share=0.8)  # room for the image and outside of it (zoom 0.25, below) on a small screen
 fit_viewer()
 cx, cy = rod_center(const)
 

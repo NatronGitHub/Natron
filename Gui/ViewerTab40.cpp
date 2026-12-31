@@ -488,7 +488,7 @@ ViewerTab::setLeftToolbarVisible(bool visible)
 
     _imp->leftToolbarVisible = visible;
     for (std::list<ViewerTabPrivate::PluginViewerContext>::iterator it = _imp->currentNodeContext.begin(); it != _imp->currentNodeContext.end(); ++it) {
-        QToolBar* bar = it->currentContext->getToolBar();
+        QWidget* bar = it->currentContext->getToolBarWidget();
         if (bar) {
             bar->setVisible(_imp->leftToolbarVisible);
         }
@@ -895,8 +895,8 @@ ViewerTab::centerOn(SequenceTime left,
 }
 
 void
-ViewerTab::centerOn_tripleSync(SequenceTime left,
-                               SequenceTime right)
+ViewerTab::centerOn_tripleSync(double left,
+                               double right)
 {
     _imp->timeLineGui->centerOn_tripleSync(left, right);
 }
@@ -1396,10 +1396,10 @@ ViewerTab::toggleTripleSync(bool toggled)
     if (toggled) {
         DopeSheetEditor* deditor = getGui()->getDopeSheetEditor();
         CurveEditor* cEditor = getGui()->getCurveEditor();
-        //Sync curve editor and dopesheet tree width
-        cEditor->setTreeWidgetWidth( deditor->getTreeWidgetWidth() );
+        // the trees of the Curve Editor and of the Dope Sheet get the same width, that of the Dope Sheet's
+        getGui()->syncTreeWidgetWidths(false);
 
-        SequenceTime left, right;
+        double left, right;
         _imp->timeLineGui->getVisibleRange(&left, &right);
         getGui()->centerOpenedViewersOn(left, right);
         deditor->centerOn(left, right);

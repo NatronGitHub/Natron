@@ -252,6 +252,53 @@ def pane_widgets():
     return [w for w in all_widgets() if w.metaObject().className() == "Natron::TabWidget"]
 
 
+def give_room(widget, share=0.75, width_share=None):
+    """Gives the docked pane that contains widget share of the height of the window (the vertical splitter it is in),
+    and width_share (if given) of its width (the horizontal splitter around that one), as drags of the splitters'
+    handles do.
+
+    The default layout shares the height of the main window between the viewers' pane and the Node Graph's, and its
+    width between them and the Properties bin: on a small screen (the macOS CI runner's is 1024x768, against
+    1280x1024 under Xvfb on Linux) a viewer is then about 160 pixels high, where shapes and overlays of a few hundred
+    pixels of the image cover each other, and the node graph shows a few nodes. A test that needs room in one of them
+    calls this first (see give_viewer_room() and give_graph_room()).
+    """
+    QtCore, _, QtWidgets = qt_modules()
+    child = widget
+    while child is not None and child.metaObject().className() != "Natron::TabWidget":
+        child = child.parentWidget()
+    check(child is not None, "%s is in no pane" % widget.objectName())
+    shares = {QtCore.Qt.Vertical: share, QtCore.Qt.Horizontal: width_share}
+    while child is not None and not child.isWindow():
+        splitter = child.parentWidget()
+        if isinstance(splitter, QtWidgets.QSplitter) and shares.get(splitter.orientation()) is not None:
+            sizes = splitter.sizes()
+            total = sum(sizes)
+            mine = int(total * shares[splitter.orientation()])
+            index = splitter.indexOf(child)
+            others = max(1, len(sizes) - 1)
+            splitter.setSizes([mine if i == index else (total - mine) // others for i in range(len(sizes))])
+            shares[splitter.orientation()] = None  # the innermost splitter of each orientation
+        child = splitter
+    wait_idle()
+
+
+def give_viewer_room(name="Viewer1", share=0.75, width_share=None):
+    """Gives the pane of the viewer share of the height of the window, and width_share of its width if given (see
+    give_room()); fit_viewer() after it fits the image to the new size."""
+    viewers = [w for w in all_widgets() if w.metaObject().className() == "Natron::ViewerTab" and w.objectName() == name]
+    check(len(viewers) == 1, "%d viewer tabs named %s" % (len(viewers), name))
+    give_room(viewers[0], share, width_share)
+
+
+def give_graph_room(share=0.75, width_share=None):
+    """Gives the pane of the node graph of the project share of the height of the window, and width_share of its
+    width if given (see give_room())."""
+    graphs = [w for w in all_widgets() if w.metaObject().className() == "Natron::NodeGraph" and w.isVisible()]
+    check(len(graphs) == 1, "%d node graphs shown" % len(graphs))
+    give_room(graphs[0], share, width_share)
+
+
 def fit_viewer(name="Viewer1"):
     """Fit the image in the viewer (the F key)."""
     NatronGuiTest.sendKey(name, "F")
@@ -895,6 +942,60 @@ def show_tab(objectName):
     raise AssertionError("no tab %s in the panes" % objectName)
 
 
+def show_tab_labelled(label):
+    """Make the tab labelled label (e.g. "Curve Editor") the current tab of its pane, without showing the tabs before
+    it (show_tab() shows each tab of the pane in turn until it finds its widget)."""
+    QtWidgets = qt_modules()[2]
+    app = natron.getGuiInstance(0)
+    for w in pane_widgets():
+        pane = app.getTabWidget(w.objectName())
+        if pane is None:
+            continue
+        for bar in w.findChildren(QtWidgets.QTabBar):
+            for i in range(bar.count()):
+                if bar.tabText(i) == label:
+                    pane.setCurrentIndex(i)
+                    wait_idle()
+                    return pane
+    raise AssertionError("no tab labelled %s in the panes" % label)
+
+
+# the tree, the view and the splitter of the editors whose tree widths the sync of the viewer keeps the same
+SYNCED_EDITORS = {"Curve Editor": ("CurveEditorTree", "CurveEditorCurves"),
+                  "Dope Sheet": ("DopeSheetHierarchy", "DopeSheetView")}
+
+
+def check_tree_sync_on_first_show(first, second):
+    """With the sync button of the viewer on, the editor second (a tab label of SYNCED_EDITORS), shown for the first
+    time, gets the tree width given to the tree of first, and its curves or keyframes the rest of its width: a tab
+    never shown has no width, and the view of second got none (collapsed, it stayed so)."""
+    QtWidgets = qt_modules()[2]
+    gen = natron.getGuiInstance(0).createNode(GENERATOR)
+    gen.getParam("par").setValueAtTime(1.0, 10)
+    open_settings_panel(gen)
+    show_tab_labelled(first)
+    click("viewerTripleSync", 5, 5)
+    check(find_widget("viewerTripleSync").isChecked(), "the click did not check the sync button")
+    # a drag of the handle of first's tree, with the sync on
+    tree = find_widget(SYNCED_EDITORS[first][0])
+    splitter = tree.parentWidget()
+    while not isinstance(splitter, QtWidgets.QSplitter):
+        splitter = splitter.parentWidget()
+    total = sum(splitter.sizes())
+    splitter.setSizes([int(0.55 * total), total - int(0.55 * total)])
+    wait_idle()
+    width = splitter.sizes()[0]
+    show_tab_labelled(second)
+    tree2, view2 = (find_widget(n) for n in SYNCED_EDITORS[second])
+    print("%s %d wide, then %s: its tree %d wide, its view %d" % (first, width, second, tree2.width(), view2.width()))
+    check(view2.width() > 50, "%s, shown for the first time with the sync on, is %d pixels wide" % (view2.objectName(),
+                                                                                                      view2.width()))
+    check(abs(tree2.width() - width) <= 2, "the tree of %s, shown for the first time with the sync on, is %d pixels "
+          "wide, not %d as that of %s" % (second, tree2.width(), width, first))
+    check(abs(splitter.sizes()[0] - width) <= 2, "the tree of %s went from %d to %d pixels wide when %s was shown"
+          % (first, width, splitter.sizes()[0], second))
+
+
 def is_visible_in(target, x, y):
     """Whether the target coordinates (x, y) (e.g. a keyframe in the Curve Editor) are in the widget."""
     wx, wy, w, h = NatronGuiTest.getWidgetPosition(target, x, y)
@@ -999,12 +1100,13 @@ def keyframe_fields_answer(edits, final_key):
     return answer, shown
 
 
-def open_keyframe_fields(target, t, v, answer):
+def open_keyframe_fields(target, t, v, answer, dx=12, dy=10):
     """A double click on the text drawn under the right of the selected keyframe (or derivative handle) at (t, v) of
-    the Curve Editor's view target, which opens its fields, answered with answer (keyframe_fields_answer())."""
+    the Curve Editor's view target, dx pixels right of (t, v) and dy pixels under it, which opens its fields, answered
+    with answer (keyframe_fields_answer())."""
     NatronGuiTest.clearDialogLog()
     NatronGuiTest.setDialogAnswers([answer])
-    x, y = curve_offset(target, t, v, 12, 10)
+    x, y = curve_offset(target, t, v, dx, dy)
     double_click(target, x, y)
     wait_idle()
     check([d.get("answer") for d in NatronGuiTest.getDialogLog()] == ["handler"],

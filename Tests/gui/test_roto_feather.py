@@ -16,6 +16,7 @@ roto = app.createNode(ROTO)
 roto.connectInput(0, gen)
 viewer.connectInput(0, roto)
 open_settings_panel(roto)
+give_viewer_room()  # room for the image and the overlays on a small screen
 fit_viewer()
 context = roto.getRotoContext()
 panel = roto.getScriptName()

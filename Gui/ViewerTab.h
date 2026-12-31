@@ -397,7 +397,7 @@ public:
 
     void synchronizeOtherViewersProjection();
 
-    void centerOn_tripleSync(SequenceTime left, SequenceTime right);
+    void centerOn_tripleSync(double left, double right);
 
     void zoomIn();
     void zoomOut();

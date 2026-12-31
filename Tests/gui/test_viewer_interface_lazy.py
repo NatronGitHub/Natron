@@ -32,8 +32,10 @@ def toolbars():
 
 
 def shown_toolbars():
-    # isHidden(), not isVisible(): the second viewer is in a tab that is not the current one
-    return [w for w in toolbars() if not w.isHidden()]
+    """The toolbars shown in their viewer: neither they nor the scroll area that holds them hidden (isVisibleTo() their
+    ViewerTab, not isVisible(): the second viewer is in a tab that is not the current one)."""
+    tabs = [w for w in all_widgets() if w.metaObject().className().endswith("ViewerTab")]
+    return [w for w in toolbars() if any(tab.isAncestorOf(w) and w.isVisibleTo(tab) for tab in tabs)]
 
 
 def shown_interface_labels():

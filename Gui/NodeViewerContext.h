@@ -79,9 +79,9 @@ public:
     virtual ~NodeViewerContext();
 
     /**
-     * @brief If this node's viewer context has a toolbar, this will return it
+     * @brief If this node's viewer context has a toolbar, the widget that holds it (it scrolls in a short viewer)
      **/
-    QToolBar* getToolBar() const;
+    QWidget* getToolBarWidget() const;
 
     /**
      * @brief The selected role ID

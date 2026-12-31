@@ -25,6 +25,7 @@
 
 #include "CurveEditor.h"
 
+#include <algorithm> // max
 #include <utility>
 #include <stdexcept>
 #include <sstream> // stringstream
@@ -32,6 +33,7 @@
 
 #include <QApplication>
 #include <QHBoxLayout>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QSplitter>
@@ -91,7 +93,7 @@ public:
                           QWidget* parent)
         : QTreeWidget(parent)
         , _gui(gui)
-        , _canResizeOtherWidget(true)
+        , _canResizeOtherWidget(false) // until the editor is shown (CurveEditor::showEvent())
     {
     }
 
@@ -143,7 +145,8 @@ private:
     {
         QTreeWidget::resizeEvent(e);
 
-        if ( _canResizeOtherWidget && _gui->isTripleSyncEnabled() ) {
+        // only a tree shown: that of an editor in a hidden tab resizes with the window (see also showEvent())
+        if ( _canResizeOtherWidget && isVisible() && _gui->isTripleSyncEnabled() ) {
             _gui->setDopeSheetTreeWidth( e->size().width() );
         }
     }
@@ -295,11 +298,30 @@ CurveEditor::~CurveEditor()
 void
 CurveEditor::setTreeWidgetWidth(int width)
 {
+    // QSplitter::setSizes() shares the splitter in proportion to the sizes it gets: they must add up to its width.
+    // A splitter never shown (the editor in a tab not shown yet) has no width: the width is given when it is shown
+    // (showEvent()). A size of 0 would collapse the view, which then stays collapsed.
+    const QList<int> current = _imp->splitter->sizes();
+    int total = 0;
+    for (int i = 0; i < current.size(); ++i) {
+        total += current[i];
+    }
+    if (total <= 0) {
+        return;
+    }
     _imp->tree->setCanResizeOtherWidget(false);
     QList<int> sizes;
-    sizes << width << _imp->curveWidget->width();
+    sizes << width << std::max(1, total - width);
     _imp->splitter->setSizes(sizes);
     _imp->tree->setCanResizeOtherWidget(true);
+}
+
+int
+CurveEditor::getTreeWidgetWidth() const
+{
+    const QList<int> sizes = _imp->splitter->sizes();
+
+    return sizes.empty() ? 0 : sizes.front();
 }
 
 void
@@ -1604,6 +1626,24 @@ CurveEditor::keyPressEvent(QKeyEvent* e)
         handleUnCaughtKeyPressEvent(e);
         QWidget::keyPressEvent(e);
     }
+}
+
+void
+CurveEditor::showEvent(QShowEvent* e)
+{
+    QWidget::showEvent(e);
+    // the layout of the tree, shown, must not give the other one its width first (the tree gives it no width until
+    // then)
+    _imp->tree->setCanResizeOtherWidget(false);
+    // with the sync on, the tree takes the width of the Dope Sheet's, which it could not take while never shown; once
+    // the splitter has laid out its widgets (when the event loop runs again)
+    QTimer::singleShot(0, this, [this]() {
+        Gui* gui = getGui();
+        if ( gui && gui->isTripleSyncEnabled() ) {
+            gui->syncTreeWidgetWidths(false);
+        }
+        _imp->tree->setCanResizeOtherWidget(true);
+    });
 }
 
 void

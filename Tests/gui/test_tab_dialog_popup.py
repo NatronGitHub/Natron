@@ -8,10 +8,18 @@ from natrontest import *
 
 QtCore, QtGui, QtWidgets = qt_modules()
 
+# Where Tab is pressed: near the top of the node graph, so that the popup and its list fit below the cursor, also on a
+# small screen (the macOS CI runner's is 1024x768), where Qt would move it up to keep it on the screen (the end of
+# this test checks that, near the bottom right corner of the screen)
+give_graph_room()
+left, top, width, height = NatronGuiTest.getVisibleRect()
+TAB_X, TAB_Y = 10 * round((left + 0.4 * width) / 10), 10 * round((top + 30) / 10)  # whole pixels at the default zoom
+
 
 def open_and_type(keys):
-    """Open the dialog at (300, 300) in the node graph and type keys; return the dialog, its field and its list."""
-    click("NodeGraph", 300, 300)
+    """Open the dialog at (TAB_X, TAB_Y) in the node graph and type keys; return the dialog, its field and its
+    list."""
+    click("NodeGraph", TAB_X, TAB_Y)
     dialog = open_tab_dialog()
     NatronGuiTest.sendKey("NodeCreationDialogLineEdit", keys)
     wait_idle()
@@ -33,7 +41,7 @@ before = set(n.getScriptName() for n in app.getChildren())
 dialog, edit, view = open_and_type("D, O, T")
 
 # at the cursor: its top left corner is less than the size of the field away
-x, y = NatronGuiTest.getWidgetPosition("NodeGraph", 300, 300)[:2]
+x, y = NatronGuiTest.getWidgetPosition("NodeGraph", TAB_X, TAB_Y)[:2]
 graph = find_widgets(lambda w: w.metaObject().className() == "Natron::NodeGraph" and w.isVisible())[0]
 cursor = graph.mapToGlobal(QtCore.QPoint(int(x), int(y)))  # getWidgetPosition() gives the view's coordinates
 offset = dialog.mapToGlobal(QtCore.QPoint(0, 0)) - cursor
@@ -68,8 +76,8 @@ if dots:
     nx, ny = dots[0].getPosition()
     px, py = NatronGuiTest.getWidgetPosition("NodeGraph", nx, ny)[:2]
     check(abs(px - x) < 0.5 and abs(py - y) < 0.5,
-          "Tab at (300, 300) and a click in the list created the Dot at (%g, %g), (%g, %g) pixels from the pointer"
-          % (nx, ny, px - x, py - y))
+          "Tab at (%g, %g) and a click in the list created the Dot at (%g, %g), (%g, %g) pixels from the pointer"
+          % (TAB_X, TAB_Y, nx, ny, px - x, py - y))
 
 # a click outside (Qt sends it to the popup, with a position out of it) closes the dialog without creating a node
 before = set(n.getScriptName() for n in app.getChildren())

@@ -851,7 +851,7 @@ ViewerGL::drawUserRoI(double screenPixelRatio)
         glBegin(GL_QUADS);
 
         double rectHalfWidth = (USER_ROI_SELECTION_POINT_SIZE * zoomScreenPixelWidth) / 2.;
-        double rectHalfHeight = (USER_ROI_SELECTION_POINT_SIZE * zoomScreenPixelWidth) / 2.;
+        double rectHalfHeight = (USER_ROI_SELECTION_POINT_SIZE * zoomScreenPixelHeight) / 2.;
         //left
         glVertex2f(userRoI.x1 + rectHalfWidth, (userRoI.y1 + userRoI.y2) / 2 - rectHalfHeight);
         glVertex2f(userRoI.x1 + rectHalfWidth, (userRoI.y1 + userRoI.y2) / 2 + rectHalfHeight);
@@ -1393,6 +1393,11 @@ ViewerGL::getImageRectangleDisplayed(const RectI & imageRoDPixel, // in pixel co
     if (getViewerTab()->isFullFrameProcessingEnabled()) {
         ret = imageRoDPixel;
     } else {
+        if ( (width() < 1) || (height() < 1) ) {
+            // a viewer with no area (its pane at its minimum height) displays nothing: its last pixel row or column
+            // would be before its first one
+            return RectI();
+        }
         {
             QMutexLocker l(&_imp->zoomCtxMutex);
             QPointF topLeft =  _imp->zoomCtx.toZoomCoordinates(0, 0);
