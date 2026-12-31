@@ -5,14 +5,15 @@ How the GitHub Builds Work
 
 Natron is built, tested and packaged on GitHub Actions. This chapter explains
 what each workflow of ``.github/workflows`` on RB-2.6 does, when it runs, and
-how to run it by hand. The rules behind it (three builds per pull request,
+how to run it by hand. The rules behind it (few builds per pull request,
 weekly runs, macOS informative, no COMMERCIAL builds) are summed up in
 :doc:`guidelines`; the workflow files themselves have the details, in their
 header comments.
 
 The same rules hold for the plug-in repositories (openfx, openfx-supportext,
 openfx-misc, openfx-io, openfx-arena, openfx-gmic): hosted runners are scarce,
-macOS ones above all, so CI is kept small.
+macOS ones above all, so CI is kept small. What each of them builds for a pull
+request is in "Differences between the repositories" in :doc:`guidelines`.
 
 .. _maint-ci:
 
