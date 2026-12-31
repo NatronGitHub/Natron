@@ -2,7 +2,8 @@
 # colour of the input of the node that the viewer shows, which the viewer would show if this node were disabled;
 # Ctrl+Alt+Shift+drag picks its average over a rectangle. The colour goes to the information bar and to the colour
 # parameters whose picker is on. The input is the main one, B for a Merge; a Dot under the viewer is not the viewed
-# node; a node without input has nothing to pick. Both rectangles also read an image whose pixels are not square.
+# node; a node without input has nothing to pick. A Group is one node: the pick is what enters it, not an image inside
+# it. Both rectangles also read an image whose pixels are not square.
 # The image is net.natron.test.Ramp (Tests/OfxTestPlugin/NatronTestPluginDepth.cpp): 512x256, R = G = B = x / 512.
 import re
 
@@ -14,6 +15,8 @@ GRADE = "net.sf.openfx.GradePlugin"
 MERGE = "net.sf.openfx.MergePlugin"
 REFORMAT = "net.sf.openfx.Reformat"
 DOT = "fr.inria.built-in.Dot"
+GROUP = "fr.inria.built-in.Group"
+VIEWER = "fr.inria.built-in.Viewer"
 for plugin in (RAMP, GRADE, MERGE, REFORMAT):
     require_plugin(plugin)
 
@@ -27,6 +30,7 @@ for c in range(3):
 viewer.connectInput(0, grade)
 fit_viewer()
 Y = 128.5
+VIEWER_NAME = "Viewer1"  # the viewer that the functions below use
 TOL = 0.004  # the colour of a zoomed-out viewer is read from a mipmap level: the average of a few pixels
 
 
@@ -44,7 +48,7 @@ def info_red():
 
 def hover(px):
     """Move the pointer to px: the x of the centre of the pixel that the info bar shows under it."""
-    NatronGuiTest.penEvent("Viewer1", "move", px, Y, "none")
+    NatronGuiTest.penEvent(VIEWER_NAME, "move", px, Y, "none")
     wait_idle()
     return int(re.match(r"x=(-?\d+)", info_text("infoMouse")).group(1)) + 0.5
 
@@ -52,16 +56,16 @@ def hover(px):
 def pick(px, modifiers):
     """A click with modifiers at px: the ramp's value there."""
     x = hover(px)
-    NatronGuiTest.penEvent("Viewer1", "press", px, Y, "left", modifiers)
-    NatronGuiTest.penEvent("Viewer1", "release", px, Y, "left", modifiers)
+    NatronGuiTest.penEvent(VIEWER_NAME, "press", px, Y, "left", modifiers)
+    NatronGuiTest.penEvent(VIEWER_NAME, "release", px, Y, "left", modifiers)
     wait_idle()
     return x / 512.0
 
 
 def end_picking(px=64.5):
     """A click without modifier ends the picking: the info bar follows the pointer again."""
-    NatronGuiTest.penEvent("Viewer1", "press", px, Y, "left")
-    NatronGuiTest.penEvent("Viewer1", "release", px, Y, "left")
+    NatronGuiTest.penEvent(VIEWER_NAME, "press", px, Y, "left")
+    NatronGuiTest.penEvent(VIEWER_NAME, "release", px, Y, "left")
     hover(px)
 
 
@@ -91,16 +95,16 @@ value = hover(64.5) / 512.0 * GAIN
 check_close(info_red(), value, TOL, "the pointer after the picking")
 
 # held and dragged, the picker follows the pointer
-NatronGuiTest.penEvent("Viewer1", "press", 100.5, Y, "left", "Ctrl+Alt")
-NatronGuiTest.penEvent("Viewer1", "move", 300.5, Y, "left", "Ctrl+Alt")
+NatronGuiTest.penEvent(VIEWER_NAME, "press", 100.5, Y, "left", "Ctrl+Alt")
+NatronGuiTest.penEvent(VIEWER_NAME, "move", 300.5, Y, "left", "Ctrl+Alt")
 wait_idle()
 check_close(info_red(), 300.5 / 512.0, 0.01, "Ctrl+Alt+drag to x = 300")
-NatronGuiTest.penEvent("Viewer1", "release", 300.5, Y, "left", "Ctrl+Alt")
+NatronGuiTest.penEvent(VIEWER_NAME, "release", 300.5, Y, "left", "Ctrl+Alt")
 end_picking()
 
 # Ctrl+Alt+Shift+drag: the average of the rectangle x = 192..320, 0.5 in the ramp; then Ctrl+Shift+drag, of the image
 for modifiers, expected in (("Ctrl+Alt+Shift", 0.5), ("Ctrl+Shift", 0.5 * GAIN)):
-    NatronGuiTest.drag("Viewer1", 192, 64, 320, 192, steps=8, modifiers=modifiers)
+    NatronGuiTest.drag(VIEWER_NAME, 192, 64, 320, 192, steps=8, modifiers=modifiers)
     wait_idle()
     check_kept(expected, "%s+drag over x = 192..320" % modifiers)
     end_picking()
@@ -179,10 +183,77 @@ grade.disconnectInput(0)
 check(grade.connectInput(0, anamorphic), "the Grade is not connected to the Reformat")
 view(grade)
 for modifiers, expected in (("Ctrl+Shift", 0.75 * GAIN), ("Ctrl+Alt+Shift", 0.75)):
-    NatronGuiTest.drag("Viewer1", 320, 64, 448, 192, steps=8, modifiers=modifiers)
+    NatronGuiTest.drag(VIEWER_NAME, 320, 64, 448, 192, steps=8, modifiers=modifiers)
     wait_idle()
     check_kept(expected, "%s+drag over x = 320..448, pixel aspect ratio 2" % modifiers)
     end_picking()
 grade.disconnectInput(0)
 check(grade.connectInput(0, ramp), "the Grade is not connected to the ramp")
 wait_idle()
+
+
+def add_group(parent, source, depth):
+    """A Group in parent (the project or a Group), with source on its input, that multiplies the image by GAIN twice,
+    the second time in a Group inside it if depth is 2. Returns the Group and its Input node."""
+    group = app.createNode(GROUP, -1, parent)
+    # a new Group may have these nodes already
+    source_in, output = [(nodes_of(group, p) or [app.createNode(p, -1, group)])[0]
+                         for p in ("fr.inria.built-in.Input", "fr.inria.built-in.Output")]
+    first = app.createNode(GRADE, -1, group)
+    check(first.connectInput(0, source_in), "the first Grade of the Group")
+    if depth == 2:
+        last = add_group(group, first, 1)[0]
+    else:
+        last = app.createNode(GRADE, -1, group)
+        check(last.connectInput(0, first), "the last Grade of the Group")
+        for c in range(3):
+            last.getParam("multiply").setValue(GAIN, c)
+    for c in range(3):
+        first.getParam("multiply").setValue(GAIN, c)
+    output.disconnectInput(0)
+    check(output.connectInput(0, last), "the Output of the Group")
+    check(group.connectInput(0, source), "the input of the Group")
+    return group, source_in
+
+
+# a Group of two Grades, a Group that contains another one, and a Dot after it
+for depth in (1, 2):
+    group, source_in = add_group(app, ramp, depth)
+    view(group)
+    value = hover(400.5) / 512.0
+    check_close(info_red(), value * GAIN ** (depth + 1), TOL, "the pointer on the Group, depth %d" % depth)
+    check_kept(pick(400.5, "Ctrl+Alt"), "Ctrl+Alt+click on the Group, depth %d" % depth)
+    end_picking()
+dot.disconnectInput(0)
+check(dot.connectInput(0, group), "the Dot is not connected to the Group")
+view(dot)
+check_kept(pick(400.5, "Ctrl+Alt"), "Ctrl+Alt+click on a Dot after the Group")
+end_picking()
+# the Grade after the Group: its input is the result of the Group
+grade.disconnectInput(0)
+check(grade.connectInput(0, group), "the Grade is not connected to the Group")
+view(grade)
+check_kept(pick(400.5, "Ctrl+Alt") * GAIN ** 3, "Ctrl+Alt+click on the Grade after the Group")
+end_picking()
+grade.disconnectInput(0)
+check(grade.connectInput(0, ramp), "the Grade is not connected to the ramp")
+wait_idle()
+
+# a Viewer inside a Group, on an Input of the Group: the viewed node is the one connected to the Group
+group, source_in = add_group(app, grade, 1)
+inside = app.createNode(VIEWER, -1, group)
+inside.disconnectInput(0)
+check(inside.connectInput(0, source_in), "the Viewer in the Group is not connected")
+wait_idle()
+VIEWER_NAME = "Inside"
+check(inside.setScriptName(VIEWER_NAME), "the Viewer in the Group is not renamed")
+wait_idle()
+tabs = find_widgets(lambda w: w.metaObject().className() == "Natron::ViewerTab" and w.objectName() != "Viewer1")
+check(len(tabs) == 1, "%d viewers besides Viewer1" % len(tabs))
+show_tab(tabs[0].objectName())  # the name of its tab is not that of the viewer
+fit_viewer(VIEWER_NAME)
+check_close(hover(400.5) / 512.0 * GAIN, info_red(), TOL, "the pointer in the Viewer of the Group")
+check_kept(pick(400.5, "Ctrl+Alt"), "Ctrl+Alt+click in the Viewer of the Group")
+end_picking()
+VIEWER_NAME = "Viewer1"
+show_tab(VIEWER_NAME)

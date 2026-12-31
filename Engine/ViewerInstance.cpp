@@ -52,7 +52,9 @@ CLANG_DIAG_ON(deprecated)
 #include "Engine/Lut.h"
 #include "Engine/MemoryFile.h"
 #include "Engine/MemoryInfo.h" // printAsRAM
+#include "Engine/GroupInput.h"
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OpenGLViewerI.h"
 #include "Engine/OutputSchedulerThread.h"
@@ -3439,6 +3441,69 @@ ViewerInstance::getActiveInputs(int & a,
     }
 }
 
+/**
+ * @brief The node that the user views on an input of a viewer: Dots are skipped, and a Viewer in a Group that shows an
+ * Input node of the Group views the node connected to it. Not Node::getInput(), which gives the last node inside a Group.
+ **/
+static NodePtr
+getViewedNode(const NodePtr& viewer,
+              int inputNb)
+{
+    NodePtr node = viewer->getRealInput(inputNb);
+
+    while (node) {
+        if (node->getPluginID() == PLUGINID_NATRON_DOT) {
+            node = node->getRealInput(0);
+        } else if ( dynamic_cast<GroupInput*>( node->getEffectInstance().get() ) ) {
+            const NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( node->getGroup() );
+            if (!group) {
+                return NodePtr();
+            }
+            std::vector<NodePtr> inputs;
+            group->getInputs(&inputs, false);
+            node = group->getNode()->getRealInput( std::find(inputs.begin(), inputs.end(), node) - inputs.begin() );
+        } else {
+            break;
+        }
+    }
+
+    return node;
+}
+
+static bool
+isNodeInGroup(const NodePtr& node,
+              const NodeGroup* group)
+{
+    NodeGroupPtr container = std::dynamic_pointer_cast<NodeGroup>( node->getGroup() );
+
+    while ( container && (container.get() != group) ) {
+        container = std::dynamic_pointer_cast<NodeGroup>( container->getNode()->getGroup() );
+    }
+
+    return bool(container);
+}
+
+/**
+ * @brief What the node passes through when it is disabled. Disabling a Group disables every node inside: the image is the
+ * one that they pass through, from the last one.
+ **/
+static EffectInstancePtr
+getInputPassedByDisabledNode(const NodePtr& node)
+{
+    const NodeGroup* group = node->isEffectGroup();
+
+    if (!group) {
+        return node->getEffectInstance()->getInputPassedWhenDisabled();
+    }
+    const NodePtr last = group->getOutputNodeInput(false);
+    EffectInstancePtr input = last ? last->getEffectInstance() : EffectInstancePtr();
+    while ( input && isNodeInGroup(input->getNode(), group) ) {
+        input = input->getInputPassedWhenDisabled();
+    }
+
+    return input;
+}
+
 ImagePtr
 ViewerInstance::renderInputOfViewedNode(int textureIndex,
                                         double time,
@@ -3450,11 +3515,8 @@ ViewerInstance::renderInputOfViewedNode(int textureIndex,
     int activeInputs[2];
 
     getActiveInputs(activeInputs[0], activeInputs[1]);
-    EffectInstancePtr viewed = (activeInputs[textureIndex] < 0) ? EffectInstancePtr() : getInput(activeInputs[textureIndex]);
-    while ( viewed && (viewed->getPluginID() == PLUGINID_NATRON_DOT) ) {
-        viewed = viewed->getInput(0);
-    }
-    const EffectInstancePtr input = viewed ? viewed->getInputPassedWhenDisabled() : EffectInstancePtr();
+    const NodePtr viewed = (activeInputs[textureIndex] < 0) ? NodePtr() : getViewedNode(getNode(), activeInputs[textureIndex]);
+    const EffectInstancePtr input = viewed ? getInputPassedByDisabledNode(viewed) : EffectInstancePtr();
     if ( !input || roi.isNull() ) {
         return ImagePtr();
     }

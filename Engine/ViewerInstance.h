@@ -285,7 +285,7 @@ public:
 
     /**
      * @brief Renders, in the calling thread, a region of the input of the node that the viewer shows: what the viewer
-     * would show with this node disabled. The Dots between the viewer and the node are skipped.
+     * would show with this node disabled. The Dots between the viewer and the node are skipped. A Group is one node.
      * @param textureIndex The input of the viewer: 0 for A, 1 for B
      * @param roi In canonical coordinates
      * @param plane The plane to render. For a color plane, the color plane of the input, whatever its components.
