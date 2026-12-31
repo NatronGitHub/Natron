@@ -12,9 +12,7 @@ from natrontest import *
 DRAG = "net.natron.test.OverlayDrag"
 IDENTITY = "net.natron.test.IdentityFrames"
 FRAME = 5
-require_plugin(GENERATOR)
-require_plugin(DRAG)
-require_plugin(IDENTITY)
+require_plugin(GENERATOR, DRAG, IDENTITY)
 
 viewer = viewer_node(app)
 gen = app.createNode(GENERATOR)

@@ -13,8 +13,7 @@ ROTO = "fr.inria.built-in.Roto"
 ROTOPAINT = "fr.inria.built-in.RotoPaint"
 require_plugin(GENERATOR)
 # the strokes are made of openfx-misc nodes (RotoDrawableItem::createNodes())
-require_plugin("net.sf.openfx.MergePlugin")
-require_plugin("net.sf.openfx.RotoPlugin")
+require_plugin("net.sf.openfx.MergePlugin", "net.sf.openfx.RotoPlugin")
 
 viewer = viewer_node(app)
 gen = app.createNode(GENERATOR)

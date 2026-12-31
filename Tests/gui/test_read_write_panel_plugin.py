@@ -11,9 +11,7 @@ from natrontest import *
 QtCore, QtGui, QtWidgets = qt_modules()
 
 require_ocio()
-require_plugin("fr.inria.openfx.WritePNG")
-require_plugin("fr.inria.openfx.WriteOIIO")
-require_plugin("fr.inria.openfx.ReadPNG")
+require_plugin("fr.inria.openfx.WritePNG", "fr.inria.openfx.WriteOIIO", "fr.inria.openfx.ReadPNG")
 
 
 def help_tooltip(node):

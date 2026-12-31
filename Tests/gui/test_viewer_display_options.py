@@ -6,8 +6,7 @@ from natrontest import *
 
 CONSTANT = "net.sf.openfx.ConstantPlugin"
 TRANSFORM = "net.sf.openfx.TransformPlugin"
-require_plugin(CONSTANT)
-require_plugin(TRANSFORM)
+require_plugin(CONSTANT, TRANSFORM)
 
 viewer = viewer_node(app)
 v = app.getViewer("Viewer1")

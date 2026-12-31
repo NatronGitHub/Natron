@@ -104,20 +104,6 @@ otherLayer()
     return ImagePlaneDesc("otherLayer", "otherLayer", "UV", channels);
 }
 
-// the input of node whose label is label, -1 if none
-int
-inputNamed(const NodePtr& node,
-           const std::string& label)
-{
-    for (int i = 0; i < node->getNInputs(); ++i) {
-        if (node->getInputLabel(i) == label) {
-            return i;
-        }
-    }
-
-    return -1;
-}
-
 // a node of the test plug-ins, with an empty cache, whose cache entries are removed at the end
 class InputImagesLookup
     : public testing::Test
@@ -339,7 +325,7 @@ TEST_F(InputImagesLookup, AnInputConvertedToItsClipComponentsIsRenderedOncePerFr
     NodePtr generator = _nodes.create("net.natron.test.RGBGenerator");
     NodePtr masked = _nodes.create("net.natron.test.Masked");
     ASSERT_TRUE(generator && masked);
-    const int source = inputNamed(masked, "Source");
+    const int source = NatronTest::inputNamed(masked, "Source");
     ASSERT_GE(source, 0);
     ASSERT_TRUE( masked->connectInput(generator, source) );
     // RGBGenerator is frame varying: a linear graph doesn't cache its output (Node::shouldCacheOutput())

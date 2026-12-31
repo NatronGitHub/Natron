@@ -9,9 +9,7 @@
 import NatronGuiTest
 from natrontest import *
 
-for p in ("net.sf.openfx.RotoPlugin", "net.sf.openfx.TransformPlugin", "net.sf.openfx.CornerPinPlugin"):
-    require_plugin(p)
-require_plugin(GENERATOR)
+require_plugin("net.sf.openfx.RotoPlugin", "net.sf.openfx.TransformPlugin", "net.sf.openfx.CornerPinPlugin", GENERATOR)
 
 
 def shortcut_text(key):

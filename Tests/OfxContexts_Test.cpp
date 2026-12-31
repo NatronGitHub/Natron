@@ -94,13 +94,6 @@ toString(const RectD& rod)
     return "(" + std::to_string(rod.x1) + ", " + std::to_string(rod.y1) + ", " + std::to_string(rod.x2) + ", " +
            std::to_string(rod.y2) + ")";
 }
-
-StatusEnum
-regionOfDefinition(const NodePtr& node,
-                   RectD* rod)
-{
-    return node->getEffectInstance()->getRegionOfDefinition_public(node->getHashValue(), 1., RenderScale::identity, ViewIdx(0), rod, nullptr);
-}
 } // anonymous namespace
 
 TEST(OfxContexts, SupportedContexts)
@@ -264,15 +257,15 @@ TEST(OfxContexts, DefaultRegionOfDefinition)
     const RectD generatorRoD(4., 0., 16., 16.);
 
     RectD rod;
-    ASSERT_EQ( eStatusOK, regionOfDefinition(generator, &rod) );
+    ASSERT_EQ( eStatusOK, NatronTestPlugin::regionOfDefinition(generator, generator->getHashValue(), 1., 0, &rod) );
     ASSERT_EQ(generatorRoD, rod) << "generator: " << toString(rod);
 
-    ASSERT_EQ( eStatusOK, regionOfDefinition(general, &rod) );
+    ASSERT_EQ( eStatusOK, NatronTestPlugin::regionOfDefinition(general, general->getHashValue(), 1., 0, &rod) );
     EXPECT_EQ(projectWindow, rod) << "no input connected: " << toString(rod);
 
     // B, unconnected, doesn't count
     ASSERT_TRUE( smallProject.project->connectNodes(0, generator, general) );
-    ASSERT_EQ( eStatusOK, regionOfDefinition(general, &rod) );
+    ASSERT_EQ( eStatusOK, NatronTestPlugin::regionOfDefinition(general, general->getHashValue(), 1., 0, &rod) );
     EXPECT_EQ(generatorRoD, rod) << "only A connected: " << toString(rod);
 
     // "Any clip that is not optional will always be connected during a render action" (ofxImageEffect.h,

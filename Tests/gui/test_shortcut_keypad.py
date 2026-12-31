@@ -14,8 +14,7 @@ from natrontest import *
 QtCore, QtGui, QtWidgets = qt_modules()
 
 ROTO = "fr.inria.built-in.Roto"
-require_plugin(GENERATOR)
-require_plugin("net.sf.openfx.RotoPlugin")
+require_plugin(GENERATOR, "net.sf.openfx.RotoPlugin")
 
 viewer = viewer_node(app)
 gen = app.createNode(GENERATOR)

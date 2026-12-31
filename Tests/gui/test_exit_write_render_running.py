@@ -21,9 +21,7 @@ QtCore = qt_modules()[0]
 
 DRAG = "net.natron.test.OverlayDrag"
 WRITER = "fr.inria.openfx.WritePNG"
-require_plugin(GENERATOR)
-require_plugin(DRAG)
-require_plugin(WRITER)
+require_plugin(GENERATOR, DRAG, WRITER)
 
 FRAMES = (1, 200)
 

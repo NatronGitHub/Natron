@@ -62,6 +62,7 @@ import shutil
 import sys
 import tempfile
 
+import natronprojectpython
 import natronrunner
 
 BINARY_MAGIC = b"\x01\x16serialization::archive"
@@ -73,48 +74,11 @@ TIMEOUT = 60  # seconds, for each run of NatronRenderer (about 2 s here)
 DROPPED_GUI_DATA_TEXT = ("the Python project format doesn't keep the window layout and the "
                          "viewer settings")
 
-# Loads NATRON_DUMP_INPUT and writes a description of its nodes and
-# parameters to NATRON_DUMP_OUTPUT (JSON).
-DUMP_SCRIPT = r"""
-import json
-import os
+# Loads NATRON_DUMP_INPUT and writes the state of its project to
+# NATRON_DUMP_OUTPUT (JSON), as the scripts of run_project_python_test.py do
+# (natronprojectpython.DUMP).
+DUMP_SCRIPT = natronprojectpython.DUMP + r"""
 import traceback
-
-from NatronEngine import natron
-
-def dump_param(p):
-    d = {"type": type(p).__name__, "dims": []}
-    for dim in range(p.getNumDimensions()):
-        e = {}
-        if hasattr(p, "getValue"):
-            try:
-                e["value"] = p.getValue(dim)
-            except TypeError:
-                e["value"] = p.getValue()
-        if hasattr(p, "getNumKeys"):
-            keys = []
-            for i in range(p.getNumKeys(dim)):
-                _, t = p.getKeyTime(i, dim)
-                keys.append([t, p.getValueAtTime(t, dim)])
-            e["keys"] = keys
-        if hasattr(p, "getExpression"):
-            e["expression"] = list(p.getExpression(dim))
-        d["dims"].append(e)
-    return d
-
-def dump_nodes(group, out, prefix=""):
-    for n in group.getChildren():
-        name = prefix + n.getScriptName()
-        inputs = [n.getInput(i) for i in range(n.getMaxInputCount())]
-        out[name] = {
-            "plugin": n.getPluginID(),
-            "label": n.getLabel(),
-            "inputs": [i.getScriptName() if i else None for i in inputs],
-            "params": {p.getScriptName(): dump_param(p)
-                       for p in n.getParams()},
-        }
-        if n.getPluginID() == "fr.inria.built-in.Group":
-            dump_nodes(n, out, name + ".")
 
 status = 1
 try:
@@ -122,16 +86,7 @@ try:
     loaded = app.loadProject(os.environ["NATRON_DUMP_INPUT"])
     if loaded is None:
         raise RuntimeError("load failed")
-    nodes = {}
-    dump_nodes(loaded, nodes)
-    project = {}
-    for name in ("frameRange", "outputFormat", "frameRate", "colorSpace8u"):
-        p = loaded.getProjectParam(name)
-        if p is not None:
-            project[name] = dump_param(p)
-    with open(os.environ["NATRON_DUMP_OUTPUT"], "w") as f:
-        json.dump({"nodes": nodes, "project": project}, f, indent=1,
-                  sort_keys=True, default=str)
+    dump(loaded, os.environ["NATRON_DUMP_OUTPUT"])
     status = 0
 except Exception:  # anything: print it, and quit with status 1
     traceback.print_exc()

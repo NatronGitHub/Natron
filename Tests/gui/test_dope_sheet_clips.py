@@ -18,9 +18,7 @@ DS = "dopeSheetEditor"
 TREE = "DopeSheetHierarchy"
 
 require_ocio()
-require_plugin("fr.inria.openfx.ReadPNG")
-for p in ("net.sf.openfx.timeOffset", "net.sf.openfx.FrameRange", "net.sf.openfx.Retime"):
-    require_plugin(p)
+require_plugin("fr.inria.openfx.ReadPNG", "net.sf.openfx.timeOffset", "net.sf.openfx.FrameRange", "net.sf.openfx.Retime")
 
 tmp = tempfile.mkdtemp(prefix="natron-dope-sheet-clips-")
 try:

@@ -11,8 +11,7 @@ import NatronGuiTest
 from natrontest import *
 
 DRAG = "net.natron.test.OverlayDrag"
-require_plugin(GENERATOR)
-require_plugin(DRAG)
+require_plugin(GENERATOR, DRAG)
 
 viewer = viewer_node(app)
 gen = app.createNode(GENERATOR)

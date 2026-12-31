@@ -38,8 +38,6 @@
 #include "Global/Macros.h"
 
 #include <cmath>
-#include <iostream>
-#include <list>
 #include <map>
 #include <string>
 
@@ -56,7 +54,6 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
-#include "Engine/ParallelRenderArgs.h"
 #include "Engine/PixelAspectReformat.h"
 #include "Engine/Project.h"
 #include "Engine/TimeLine.h"
@@ -125,59 +122,7 @@ regionOfDefinition(const NodePtr& node)
 ImagePtr
 renderFrame(const NodePtr& node)
 {
-    EffectInstancePtr effect = node->getEffectInstance();
-    const ViewIdx view(0);
-    const RectD rod = regionOfDefinition(node);
-
-    if ( rod.isNull() ) {
-        return ImagePtr();
-    }
-    const RectI renderWindow = rod.toPixelEnclosing( 0, effect->getAspectRatio(-1) );
-    RenderingFlagSetter flagIsRendering(node);
-    AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(false, 0);
-    ParallelRenderArgsSetter frameRenderArgs( kTime, view,
-                                              true, // isRenderUserInteraction
-                                              false, // isSequential
-                                              abortInfo,
-                                              node, // tree root
-                                              0, // texture index
-                                              node->getApp()->getTimeLine().get(),
-                                              NodePtr(), // rotoPaint node
-                                              false, // isAnalysis
-                                              false, // isDraft
-                                              RenderStatsPtr() );
-    FrameRequestMap request;
-    if (EffectInstance::computeRequestPass(kTime, view, 0, rod, node, request) == eStatusFailed) {
-        return ImagePtr();
-    }
-    frameRenderArgs.updateNodesRequest(request);
-
-    std::list<ImagePlaneDesc> planes;
-    {
-        ImagePlaneDesc plane, pairedPlane;
-        effect->getMetadataComponents(-1, &plane, &pairedPlane);
-        planes.push_back(plane);
-    }
-    const EffectInstance::RenderRoIArgs renderArgs( kTime, RenderScale::fromMipmapLevel(0), 0, view,
-                                                    true, // byPassCache
-                                                    renderWindow, rod, planes,
-                                                    effect->getBitDepth(-1),
-                                                    false, // calledFromGetImage
-                                                    effect.get(),
-                                                    eStorageModeRAM, // returnStorage
-                                                    kTime ); // callerRenderTime
-    std::map<ImagePlaneDesc, ImagePtr> outputPlanes;
-    try {
-        if ( (effect->renderRoI(renderArgs, &outputPlanes) != EffectInstance::eRenderRoIRetCodeOk) || outputPlanes.empty() ) {
-            return ImagePtr();
-        }
-    } catch (const std::exception& e) {
-        std::cerr << "renderFrame: " << e.what() << std::endl;
-
-        return ImagePtr();
-    }
-
-    return outputPlanes.begin()->second;
+    return NatronTestPlugin::renderFrame(node, kTime, true, AbortableRenderInfoPtr(), nullptr, 0, true, false, 0, true /*byPassCache*/);
 } // renderFrame
 
 // The alpha of image at the canonical point (x, y), for an image of pixel aspect ratio par: 0 outside its bounds

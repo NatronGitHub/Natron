@@ -12,11 +12,9 @@ from natrontest import *
 
 ROTOPAINT = "fr.inria.built-in.RotoPaint"
 GATED = "net.natron.test.GatedRender"
-require_plugin(GENERATOR)
-require_plugin(GATED)
+require_plugin(GENERATOR, GATED)
 # the strokes are made of openfx-misc nodes (RotoDrawableItem::createNodes())
-require_plugin("net.sf.openfx.MergePlugin")
-require_plugin("net.sf.openfx.RotoPlugin")
+require_plugin("net.sf.openfx.MergePlugin", "net.sf.openfx.RotoPlugin")
 QtCore, QtGui, QtWidgets = qt_modules()
 
 viewer = viewer_node(app)

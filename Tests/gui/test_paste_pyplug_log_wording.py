@@ -8,8 +8,7 @@ from natrontest import *
 
 PYPLUG = "fr.natron.test.InnerValues"
 
-require_plugin("net.sf.openfx.RotoPlugin")
-require_plugin("net.sf.openfx.MergePlugin")
+require_plugin("net.sf.openfx.RotoPlugin", "net.sf.openfx.MergePlugin")
 check(PYPLUG in natron.getPluginIDs(), "%s not found: is Tests/data/pyplugs in NATRON_PLUGIN_PATH?" % PYPLUG)
 QtCore, QtGui, QtWidgets = qt_modules()
 

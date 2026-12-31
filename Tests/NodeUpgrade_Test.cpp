@@ -928,7 +928,7 @@ TEST(NodeUpgrade, AliasesFollowTheNewNode)
 // Tracker.
 TEST(NodeUpgrade, TrackerWithDeferredDestroy)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     const NatronTest::ProjectResetScope reset;

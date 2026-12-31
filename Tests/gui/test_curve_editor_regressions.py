@@ -444,8 +444,7 @@ def lookup_chain():
     """A grey Constant into a ColorLookup into Viewer1, whose master curve maps 1 to 0.5 (the viewer shows about
     0.4): the Constant, the ColorLookup, its lookupTable parameter, and the canvas position of the centre of the
     image."""
-    require_plugin(CONSTANT)
-    require_plugin(COLORLOOKUP)
+    require_plugin(CONSTANT, COLORLOOKUP)
     constant = app.createNode(CONSTANT)
     constant.getParam("color").set(0.8, 0.8, 0.8, 1.)
     lookup = app.createNode(COLORLOOKUP)

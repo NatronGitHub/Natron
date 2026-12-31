@@ -15,8 +15,7 @@ from natrontest import *
 PLUGIN = "net.natron.test.GuiConformance"
 IDLE = 2.0  # seconds of idle GUI during which the draws are counted
 MAX_DRAWS = 5  # a few redraws (a resize, a late event), not one per frame
-require_plugin(GENERATOR)
-require_plugin(PLUGIN)
+require_plugin(GENERATOR, PLUGIN)
 
 gen = app.createNode(GENERATOR)
 node = app.createNode(PLUGIN)

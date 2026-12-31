@@ -250,12 +250,7 @@ TEST_F(OpenGLRender, HostMaskingWithTheRChannel)
     ASSERT_TRUE( connect(maskGenerator, mask) );
     ASSERT_TRUE( setMode(masked, 2) );
     ASSERT_TRUE( setMode(mask, 2) );
-    int maskInput = -1;
-    for (int i = 0; i < masked->getNInputs(); ++i) {
-        if (masked->getInputLabel(i) == "Mask") {
-            maskInput = i;
-        }
-    }
+    const int maskInput = NatronTest::inputNamed(masked, "Mask");
     ASSERT_NE(-1, maskInput) << "no Mask input";
     ASSERT_TRUE( masked->connectInput(mask, maskInput) );
     KnobBoolPtr enableMask = std::dynamic_pointer_cast<KnobBool>( masked->getKnobByName("enableMask_Mask") );

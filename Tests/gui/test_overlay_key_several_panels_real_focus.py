@@ -22,8 +22,7 @@ check(not synthetic_focus(), "the synthetic focus (NATRON_TEST_NO_FOCUS): this t
 DRAG = "net.natron.test.OverlayDrag"
 TRANSFORM = "net.sf.openfx.TransformPlugin"
 CORNER_PIN = "net.sf.openfx.CornerPinPlugin"
-for plugin in (GENERATOR, DRAG, TRANSFORM, CORNER_PIN):
-    require_plugin(plugin)
+require_plugin(GENERATOR, DRAG, TRANSFORM, CORNER_PIN)
 
 
 viewer = viewer_node(app)

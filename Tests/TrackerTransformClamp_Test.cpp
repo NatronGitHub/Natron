@@ -380,7 +380,7 @@ TEST(TrackerVersions, Tracker1IsObsolete)
 // new major of the Tracker if a parameter changes its meaning.
 TEST(TrackerVersions, InternalAndExportedNodesFollowTheTrackerMajor)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     const NatronTest::ProjectResetScope resetProject;
@@ -426,7 +426,7 @@ TEST(TrackerVersions, InternalAndExportedNodesFollowTheTrackerMajor)
 // Supersampling, as Natron 2.5 filtered. Tracker 2 has all of them.
 TEST(TrackerVersions, Tracker1HasTheParametersOfNatron25)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     if ( !hasInternalNodes(kTrackerNodeMajorVersion1) ) {
@@ -469,7 +469,7 @@ TEST(TrackerVersions, Tracker1HasTheParametersOfNatron25)
 // compared with its version of the plug-in, with the same parameters, and must differ from the other version.
 TEST(TrackerVersions, TrackerRendersAsItsVersionOfThePlugins)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN, PLUGINID_OFX_RECTANGLE }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins({ PLUGINID_OFX_RECTANGLE }) ) {
         return;
     }
     if ( !hasInternalNodes(kTrackerNodeMajorVersion1) || !hasInternalNodes(kTrackerNodeMajorVersion) ) {
@@ -547,7 +547,7 @@ TEST(TrackerVersions, TrackerRendersAsItsVersionOfThePlugins)
 // plug-in has it; Clamp drives both
 TEST(TrackerTransformClamp, ClampAndDeringingDriveTheInternalNodes)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     const NatronTest::ProjectResetScope resetProject;
@@ -586,7 +586,7 @@ TEST(TrackerTransformClamp, ClampAndDeringingDriveTheInternalNodes)
 // The export of Tracker 2 copies Clamp and Deringing, with the other filtering parameters, to the exported node
 TEST(TrackerTransformClamp, ExportCopiesClampAndDeringing)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     const NatronTest::ProjectResetScope resetProject;
@@ -626,7 +626,7 @@ TEST(TrackerTransformClamp, ExportCopiesClampAndDeringing)
 // (its value and animation): nothing is converted. A Tracker 2 saved since loads as Tracker 2.
 TEST(TrackerVersions, SavedTrackersKeepTheirMajorAndClamp)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     if ( !hasInternalNodes(kTrackerNodeMajorVersion1) ) {
@@ -745,7 +745,7 @@ solveFittingError(NatronTest::NodeScope& nodes,
 // Without the fix, both Trackers reported #3055's values: half the distance, over all the tracks.
 TEST(TrackerVersions, FittingErrorIsTheDistanceOrTheOneOfNatron25)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
@@ -820,7 +820,7 @@ TEST(TrackerVersions, FittingErrorIsTheDistanceOrTheOneOfNatron25)
 // project of Natron 2.5 that left it there loads with 1, the default of Natron 2.5.
 TEST(TrackerVersions, WarnIfErrorIsAboveDefaultOfEachMajor)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     const NatronTest::ProjectResetScope resetProject;
@@ -862,7 +862,7 @@ TEST(TrackerVersions, WarnIfErrorIsAboveDefaultOfEachMajor)
 // version 1 (as the PyPlugs and Python projects of Natron 2.5 do) gets Tracker 1.
 TEST(TrackerVersions, ProjectsAndScriptsCreateTheirMajor)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     if ( !hasInternalNodes(kTrackerNodeMajorVersion1) ) {
@@ -942,7 +942,7 @@ toString(const RectD& r)
 // while Black Outside is checked (the default).
 TEST(TrackerExtendEdges, DrivesTheInternalNodes)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     const NatronTest::ProjectResetScope resetProject;
@@ -988,7 +988,7 @@ TEST(TrackerExtendEdges, DrivesTheInternalNodes)
 // the Output node inside it (the region of definition of the Tracker group itself is that of its input).
 TEST(TrackerExtendEdges, StabilizedOutputCoversTheInput)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN, PLUGINID_OFX_RECTANGLE }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins({ PLUGINID_OFX_RECTANGLE }) ) {
         return;
     }
     ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
@@ -1040,7 +1040,7 @@ TEST(TrackerExtendEdges, StabilizedOutputCoversTheInput)
 // saved with it on keeps it (a Tracker of Natron 2.5 is a Tracker 1, which has no Extend Edges: TrackerVersions)
 TEST(TrackerExtendEdges, TrackerSavedWithoutItLoadsItOff)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     const NatronTest::ProjectResetScope resetProject;

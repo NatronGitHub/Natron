@@ -26,8 +26,7 @@ def sample_xs(level):
 
 TOLERANCE = 2  # 8-bit display codes
 
-for plugin in (RAMP,) + tuple(p for _, p in DEPTHS):
-    require_plugin(plugin)
+require_plugin(RAMP, *(p for _, p in DEPTHS))
 
 viewer_node_ = viewer_node(app)
 viewer = app.getViewer("Viewer1")

@@ -10,9 +10,7 @@ from natrontest import *
 DRAG = "net.natron.test.OverlayDrag"
 TIME_BLUR = "net.natron.test.TimeBlur"  # reads its input at the frames before and after
 FRAME = 5
-require_plugin(GENERATOR)
-require_plugin(DRAG)
-require_plugin(TIME_BLUR)
+require_plugin(GENERATOR, DRAG, TIME_BLUR)
 
 viewer = viewer_node(app)
 only_path = natron.getSettings().getParam("viewerOverlaysPath")

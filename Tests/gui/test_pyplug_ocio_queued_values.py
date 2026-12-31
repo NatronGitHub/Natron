@@ -56,8 +56,7 @@ def check_names(current, pyplug_name, what):
               "%s doesn't show its color space as missing (%s)" % (node, what))
 
 
-require_plugin(OCIO_COLORSPACE)
-require_plugin(OCIO_PYPLUG)
+require_plugin(OCIO_COLORSPACE, OCIO_PYPLUG)
 require_ocio()
 # OpenColorIO 2.2 or later: a node with the built-in configuration has other names in its menu
 probe = app.createNode(OCIO_COLORSPACE)

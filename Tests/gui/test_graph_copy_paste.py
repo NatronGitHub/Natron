@@ -10,8 +10,7 @@ from natrontest import *
 SINGLE = "net.natron.test.SingleInstance"  # allows only one instance at a time (Tests/OfxTestPlugin)
 GROUP = "fr.inria.built-in.Group"
 
-require_plugin(GENERATOR)
-require_plugin(SINGLE)
+require_plugin(GENERATOR, SINGLE)
 
 
 def new_nodes(known):

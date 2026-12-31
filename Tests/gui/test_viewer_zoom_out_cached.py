@@ -21,8 +21,7 @@ from natrontest import *
 PARAMS = "net.natron.test.Params"
 FIRST, LAST = 1, 5
 
-for plugin in (GENERATOR, PARAMS):
-    require_plugin(plugin)
+require_plugin(GENERATOR, PARAMS)
 
 app.addFormat("ZoomOutOdd 321x181 1")
 app.getProjectParam("outputFormat").set("ZoomOutOdd")

@@ -16,8 +16,7 @@ from natrontest import *
 QtCore, QtGui, QtWidgets = qt_modules()
 
 SIZES = {"net.natron.test.ManyParams1000": 1000, "net.natron.test.ManyParams4000": 4000}
-for plugin_id in SIZES:
-    require_plugin(plugin_id)
+require_plugin(*SIZES)
 SMALL, LARGE = sorted(SIZES, key=SIZES.get)
 
 

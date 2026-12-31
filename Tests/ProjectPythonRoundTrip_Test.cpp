@@ -2380,12 +2380,7 @@ TEST(ProjectPythonRoundTrip, MaskChannelIsKept)
         NodePtr merge = NatronTest::createNode(PLUGINID_OFX_MERGE);
         NodePtr constant = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
         ASSERT_TRUE(merge && constant);
-        int maskInput = -1;
-        for (int i = 0; i < merge->getNInputs(); ++i) {
-            if (merge->getInputLabel(i) == "Mask") {
-                maskInput = i;
-            }
-        }
+        const int maskInput = NatronTest::inputNamed(merge, "Mask");
         ASSERT_GE(maskInput, 0);
         ASSERT_TRUE( merge->connectInput(constant, maskInput) );
         KnobChoicePtr channel = std::dynamic_pointer_cast<KnobChoice>( merge->getKnobByName("maskChannel_Mask") );

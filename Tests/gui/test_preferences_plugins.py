@@ -11,8 +11,7 @@ QtCore, QtGui, QtWidgets = qt_modules()
 
 OBSOLETE = "net.natron.test.Obsolete"  # deprecated (kOfxImageEffectPluginPropObsolete): disabled by default
 GPU = "net.natron.test.GPUApis"  # supports OpenGL
-require_plugin(OBSOLETE)
-require_plugin(GPU)
+require_plugin(OBSOLETE, GPU)
 
 READ_ONLY_ROLE = int(QtCore.Qt.UserRole) + 1  # kPluginFlagReadOnlyRole (Gui/PreferencesPanel.cpp)
 

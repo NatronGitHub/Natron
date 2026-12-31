@@ -372,15 +372,8 @@ TEST(NodeInputs, NodeOnTwoInputsIsFollowedUntilItLeavesBoth)
     NodePtr b = nodes.create(PLUGINID_NATRON_DOT);
     NodePtr x = nodes.create(kNatronTestPluginMaskIdentity);
     ASSERT_TRUE( a && b && x );
-    int source = -1;
-    int mask = -1;
-    for (int i = 0; i < x->getNInputs(); ++i) {
-        if (x->getInputLabel(i) == "Source") {
-            source = i;
-        } else if (x->getInputLabel(i) == "Mask") {
-            mask = i;
-        }
-    }
+    const int source = NatronTest::inputNamed(x, "Source");
+    const int mask = NatronTest::inputNamed(x, "Mask");
     ASSERT_TRUE(source >= 0 && mask >= 0);
     int renames = 0;
     const auto countRenames = [&renames](int, const QString&) { ++renames; };

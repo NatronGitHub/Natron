@@ -19,8 +19,7 @@ from natrontest import *
 QtCore, QtGui, QtWidgets = qt_modules()
 
 DRAG = "net.natron.test.OverlayDrag"
-require_plugin(GENERATOR)
-require_plugin(DRAG)
+require_plugin(GENERATOR, DRAG)
 
 viewer = viewer_node(app)
 gen = app.createNode(GENERATOR)

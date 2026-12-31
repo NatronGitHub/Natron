@@ -7,8 +7,7 @@ import NatronGuiTest
 from natrontest import *
 
 MERGE = "net.sf.openfx.MergePlugin"
-require_plugin(GENERATOR)
-require_plugin(MERGE)
+require_plugin(GENERATOR, MERGE)
 
 # gen -> top -> left  -> merge -> below, top -> right -> merge, mask -> merge's mask input; other is alone, side is
 # another output of top

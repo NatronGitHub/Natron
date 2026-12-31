@@ -24,8 +24,7 @@ from natrontest import *
 QtCore, QtGui, QtWidgets = qt_modules()
 
 FOCUS = "net.natron.test.OverlayFocus"
-require_plugin(GENERATOR)
-require_plugin(FOCUS)
+require_plugin(GENERATOR, FOCUS)
 
 viewer = viewer_node(app)
 gen = app.createNode(GENERATOR)

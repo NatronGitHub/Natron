@@ -13,8 +13,7 @@ import NatronGuiTest
 from natrontest import *
 
 require_ocio()
-require_plugin(GENERATOR)
-require_plugin("fr.inria.openfx.WritePNG")
+require_plugin(GENERATOR, "fr.inria.openfx.WritePNG")
 
 NFRAMES = 100
 calls = []

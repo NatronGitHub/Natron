@@ -34,8 +34,7 @@ import NatronGuiTest
 from natrontest import *
 
 FOCUS = "net.natron.test.OverlayFocus"
-require_plugin(GENERATOR)
-require_plugin(FOCUS)
+require_plugin(GENERATOR, FOCUS)
 
 ERRORS = ("actionWithoutFocus", "gainWithFocus", "loseWithoutFocus", "loseDuringDrag", "downRightAfterGain")
 COUNTERS = ("gain", "lose", "focused", "key", "motion", "downAfterGain", "dragUp") + tuple("error." + e for e in ERRORS)

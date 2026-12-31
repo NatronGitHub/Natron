@@ -39,6 +39,7 @@
 #include <functional>
 #include <initializer_list>
 #include <iostream>
+#include <iterator>
 #include <list>
 #include <map>
 #include <memory>
@@ -71,6 +72,7 @@
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/Curve.h"
+#include "Engine/EffectInstance.h"
 #include "Engine/KnobGuiI.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/LibraryBinary.h"
@@ -205,21 +207,64 @@ isPluginAvailable(const std::string& pluginID)
     }
 }
 
-// false, and the test is skipped, if one of the plug-ins was not loaded. bundle says where they come
-// from, e.g. "openfx-misc".
+// false, and the test is skipped, if one of the plug-ins was not loaded: the skip message names each one that is
+// missing. bundle says where they come from, e.g. "openfx-misc".
+[[nodiscard]] inline bool
+requirePlugins(const std::vector<const char*>& pluginIDs,
+               const char* bundle)
+{
+    std::string missing;
+    int missingCount = 0;
+
+    for (const char * id : pluginIDs) {
+        if ( !isPluginAvailable(id) ) {
+            missing += (missingCount ? ", " : "") + std::string(id);
+            ++missingCount;
+        }
+    }
+    if (missingCount) {
+        skip( std::string(missingCount == 1 ? "plug-in " : "plug-ins ") + missing + " not found (needs " + bundle +
+              " in OFX_PLUGIN_PATH)" );
+
+        return false;
+    }
+
+    return true;
+}
+
 [[nodiscard]] inline bool
 requirePlugins(std::initializer_list<const char*> pluginIDs,
                const char* bundle)
 {
-    for (const char * id : pluginIDs) {
-        if ( !isPluginAvailable(id) ) {
-            skip(std::string("plug-in ") + id + " not found (needs " + bundle + " in OFX_PLUGIN_PATH)");
+    return requirePlugins(std::vector<const char*>(pluginIDs), bundle);
+}
 
+// The plug-ins that a Tracker node needs: it creates internal Transform and CornerPin nodes, of openfx-misc
+constexpr const char* kTrackerPluginIDs[] = { PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN };
+
+// true if the host loaded the plug-ins that a Tracker node needs (kTrackerPluginIDs)
+inline bool
+areTrackerPluginsAvailable()
+{
+    for (const char * id : kTrackerPluginIDs) {
+        if ( !isPluginAvailable(id) ) {
             return false;
         }
     }
 
     return true;
+}
+
+// requirePlugins() for a test that makes a Tracker node: false, and the test is skipped, if one of the plug-ins it
+// needs (kTrackerPluginIDs) or of otherPluginIDs (from openfx-misc too) was not loaded
+[[nodiscard]] inline bool
+requireTrackerPlugins(std::initializer_list<const char*> otherPluginIDs = {})
+{
+    std::vector<const char*> pluginIDs( std::begin(kTrackerPluginIDs), std::end(kTrackerPluginIDs) );
+
+    pluginIDs.insert( pluginIDs.end(), otherPluginIDs.begin(), otherPluginIDs.end() );
+
+    return requirePlugins(pluginIDs, "openfx-misc");
 }
 
 // false, and the test is skipped, if the session has no OpenColorIO configuration: OCIO was not set when the tests
@@ -269,6 +314,22 @@ createNode(const std::string& pluginID,
     args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
 
     return app->createNode(args);
+}
+
+// The input of node whose label is label; -1, and the test fails, if none. Node::connectInput() and
+// replaceInput() require a valid input (asserted): check the result first.
+inline int
+inputNamed(const NATRON_NAMESPACE::NodePtr& node,
+           const std::string& label)
+{
+    for (int i = 0; i < node->getNInputs(); ++i) {
+        if (node->getInputLabel(i) == label) {
+            return i;
+        }
+    }
+    ADD_FAILURE() << node->getScriptName_mt_safe() << " (" << node->getPluginID() << ") has no input " << label;
+
+    return -1;
 }
 
 // The Viewer plug-in is not registered in background mode (AppManager::loadBuiltinNodePlugins()): the tests register

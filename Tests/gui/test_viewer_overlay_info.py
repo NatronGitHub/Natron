@@ -11,9 +11,7 @@ from natrontest import *
 
 OVERLAY = "net.natron.test.OverlayV1V2"
 HANDLE = "net.natron.test.HostOverlayHandle"
-require_plugin(GENERATOR)
-require_plugin(OVERLAY)
-require_plugin(HANDLE)
+require_plugin(GENERATOR, OVERLAY, HANDLE)
 
 viewer = viewer_node(app)
 gen = app.createNode(GENERATOR)

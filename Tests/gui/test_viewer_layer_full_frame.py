@@ -11,9 +11,7 @@ from natrontest import *
 CONSTANT = "net.sf.openfx.ConstantPlugin"
 SHUFFLE = "net.sf.openfx.ShufflePlugin"
 COLOUR = "uk.co.thefoundry.OfxImagePlaneColour"
-require_plugin(CONSTANT)
-require_plugin(SHUFFLE)
-require_plugin(GENERATOR)
+require_plugin(CONSTANT, SHUFFLE, GENERATOR)
 
 
 viewer = viewer_node(app)

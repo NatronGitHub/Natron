@@ -89,71 +89,17 @@ canRunTest(const char* pluginID,
 
 using NatronTest::createNode;
 
-// Render the output of node at time, view 0 and scale 1, as an interactive render. Returns the rendered
-// image, or a null image if the render failed.
+// Render the output of node at time, view 0 and scale 1, as an interactive render, anew (not from the image cache).
+// Returns the rendered image, or a null image if the render failed.
 ImagePtr
 renderFrame(const NodePtr& node,
             double time)
 {
-    EffectInstancePtr effect = node->getEffectInstance();
-    const ViewIdx view(0);
-    const unsigned int mipmapLevel = 0;
-    const RenderScale scale = RenderScale::fromMipmapLevel(mipmapLevel);
-    RectD rod;
-    bool isProjectFormat;
-    StatusEnum stat = effect->getRegionOfDefinition_public(node->getHashValue(), time, scale, view, &rod, &isProjectFormat);
-
-    if ( (stat == eStatusFailed) || rod.isNull() ) {
-        return ImagePtr();
-    }
-    const RectI renderWindow = rod.toPixelEnclosing( mipmapLevel, effect->getAspectRatio(-1) );
-    RenderingFlagSetter flagIsRendering(node);
-    AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(false, 0);
-    ParallelRenderArgsSetter frameRenderArgs( time, view,
-                                              true, // isRenderUserInteraction
-                                              false, // isSequential
-                                              abortInfo,
-                                              node, // tree root
-                                              0, // texture index
-                                              node->getApp()->getTimeLine().get(),
-                                              NodePtr(), // rotoPaint node
-                                              false, // isAnalysis
-                                              false, // isDraft
-                                              RenderStatsPtr() );
-    FrameRequestMap request;
-    stat = EffectInstance::computeRequestPass(time, view, mipmapLevel, rod, node, request);
-    if (stat == eStatusFailed) {
-        return ImagePtr();
-    }
-    frameRenderArgs.updateNodesRequest(request);
-
-    std::list<ImagePlaneDesc> planes;
-    {
-        ImagePlaneDesc plane, pairedPlane;
-        effect->getMetadataComponents(-1, &plane, &pairedPlane);
-        planes.push_back(plane);
-    }
-    std::unique_ptr<EffectInstance::RenderRoIArgs> renderArgs( new EffectInstance::RenderRoIArgs( time, scale, mipmapLevel, view,
-                                                                                                  true, // byPassCache
-                                                                                                  renderWindow, rod, planes,
-                                                                                                  effect->getBitDepth(-1),
-                                                                                                  false, // calledFromGetImage
-                                                                                                  effect.get(),
-                                                                                                  eStorageModeRAM, // returnStorage
-                                                                                                  time ) ); // callerRenderTime
-    std::map<ImagePlaneDesc, ImagePtr> outputPlanes;
-    try {
-        if ( (effect->renderRoI(*renderArgs, &outputPlanes) != EffectInstance::eRenderRoIRetCodeOk) || outputPlanes.empty() ) {
-            return ImagePtr();
-        }
-    } catch (const std::exception& e) {
-        std::cerr << "renderFrame: " << e.what() << std::endl;
-
-        return ImagePtr();
-    }
-
-    return outputPlanes.begin()->second;
+    return NatronTestPlugin::renderFrame(node, time, true /*allowGPURendering*/, AbortableRenderInfoPtr(), nullptr /*window*/,
+                                         0 /*viewIndex*/, true /*requestPass*/, false /*isFrameRender*/, 0 /*mipmapLevel*/,
+                                         true /*byPassCache*/);
 }
+
 // Turns off the OpenGL switch of a plug-in (Preferences > Plug-ins) while it lives
 class PluginOpenGLOff
 {

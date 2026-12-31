@@ -16,8 +16,7 @@ from natrontest import *
 DRAG = "net.natron.test.OverlayDrag"
 TRANSFORM = "net.sf.openfx.TransformPlugin"
 CORNER_PIN = "net.sf.openfx.CornerPinPlugin"
-for plugin in (GENERATOR, DRAG, TRANSFORM, CORNER_PIN):
-    require_plugin(plugin)
+require_plugin(GENERATOR, DRAG, TRANSFORM, CORNER_PIN)
 
 viewer = viewer_node(app)
 gen = app.createNode(GENERATOR)

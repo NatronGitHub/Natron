@@ -21,8 +21,7 @@ from natrontest import *
 QtCore, QtGui, QtWidgets = qt_modules()
 
 INPUT = "net.natron.test.OverlayInput"
-require_plugin(GENERATOR)
-require_plugin(INPUT)
+require_plugin(GENERATOR, INPUT)
 
 MACOS = sys.platform == "darwin"
 # ofxKeySyms.h

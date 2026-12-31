@@ -44,6 +44,7 @@
 #include "Engine/OfxImageEffectInstance.h"
 
 #include "OfxTestPlugin.h"
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
@@ -69,19 +70,6 @@ TEST(OfxClipConnected, OutputWithoutDownstreamNode)
 }
 
 namespace {
-int
-inputNamed(const NodePtr& node,
-           const std::string& label)
-{
-    for (int i = 0; i < node->getNInputs(); ++i) {
-        if (node->getInputLabel(i) == label) {
-            return i;
-        }
-    }
-
-    return -1;
-}
-
 // kOfxImageClipPropConnected of the clip, as the plug-in reads it
 int
 clipConnected(const NodePtr& node,
@@ -107,8 +95,8 @@ TEST(OfxClipConnected, RequiredMask)
     NodePtr generator = NatronTestPlugin::createNode("net.natron.test.AlphaGenerator");
     NodePtr masked = NatronTestPlugin::createNode("net.natron.test.MaskedRequired");
     ASSERT_TRUE(generator && masked);
-    const int source = inputNamed(masked, kOfxImageEffectSimpleSourceClipName);
-    const int mask = inputNamed(masked, "Mask");
+    const int source = NatronTest::inputNamed(masked, kOfxImageEffectSimpleSourceClipName);
+    const int mask = NatronTest::inputNamed(masked, "Mask");
     ASSERT_GE(source, 0);
     ASSERT_GE(mask, 0);
     ASSERT_TRUE( masked->getEffectInstance()->isInputMask(mask) );
@@ -163,7 +151,7 @@ TEST(OfxClipConnected, RequiredMask)
     // the control: an optional mask keeps its checkbox, which switches it off
     NodePtr optional = NatronTestPlugin::createNode("net.natron.test.Masked");
     ASSERT_TRUE(optional);
-    const int optionalMask = inputNamed(optional, "Mask");
+    const int optionalMask = NatronTest::inputNamed(optional, "Mask");
     ASSERT_GE(optionalMask, 0);
     ASSERT_TRUE( optional->connectInput(generator, optionalMask) );
     const KnobBoolPtr optionalCheckbox = optional->getMaskEnabledKnob(optionalMask);

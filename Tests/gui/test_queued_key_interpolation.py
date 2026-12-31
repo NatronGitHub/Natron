@@ -14,8 +14,7 @@ QtCore, QtGui, QtWidgets = qt_modules()
 
 DRAG = "net.natron.test.OverlayDrag"
 K = NatronEngine.Natron.KeyframeTypeEnum
-require_plugin(GENERATOR)
-require_plugin(DRAG)
+require_plugin(GENERATOR, DRAG)
 
 viewer = viewer_node(app)
 gen = app.createNode(GENERATOR)

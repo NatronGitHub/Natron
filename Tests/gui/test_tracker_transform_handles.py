@@ -10,8 +10,7 @@ import NatronGuiTest
 from natrontest import *
 
 CHECKERBOARD = "net.sf.openfx.CheckerBoardPlugin"
-for plugin in (CHECKERBOARD,) + TRACKER_PLUGINS:
-    require_plugin(plugin)
+require_plugin(CHECKERBOARD, *TRACKER_PLUGINS)
 
 # Engine/TrackerContextPrivate.h
 MOTION_TYPE_MATCH_MOVE = 2  # eTrackerMotionTypeMatchMove
