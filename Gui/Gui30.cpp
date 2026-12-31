@@ -40,6 +40,7 @@
 #include <QGridLayout>
 #include <QCheckBox>
 #include <QLabel>
+#include <QPointer>
 #include <QTextEdit>
 #include <QUndoGroup>
 #include <QUndoStack>
@@ -354,7 +355,7 @@ Gui::setQMessageBoxAppropriateFont(QMessageBox* widget)
     }
 
     QList<QAbstractButton *> buttonsList = widget->buttons();
-    Q_FOREACH(QAbstractButton* b, buttonsList) {
+    Q_FOREACH (QAbstractButton* b, buttonsList) {
         b->setAttribute(Qt::WA_LayoutUsesWidgetRect); // Don't use the layout rect calculated from QMacStyle.
         b->setFont( QApplication::font() ); // necessary, or the labels will get the default font size
     }
@@ -390,7 +391,8 @@ Gui::onDoDialog(int type,
             }
         }
     } dialogCursor;
-    QWidget* currentActiveWindow = qApp->activeWindow();
+    // a QPointer: a window closed during the dialog's event loop (e.g. by a callback) is not used after it
+    QPointer<QWidget> currentActiveWindow = qApp->activeWindow();
     QDialog* isActiveWindowADialog = 0;
 
     if (currentActiveWindow) {
@@ -450,6 +452,9 @@ Gui::onDoDialog(int type,
     }
     if (currentActiveWindow && !isActiveWindowADialog && !GuiApplicationManager::isGuiTestNoFocus()) {
         currentActiveWindow->activateWindow();
+#ifdef Q_OS_DARWIN
+        QtMac::updateKeyWindowAfterModalDialog(currentActiveWindow);
+#endif
     }
 } // Gui::onDoDialog
 
@@ -702,7 +707,7 @@ Gui::setCurveEditorOnTop()
 {
     QMutexLocker l(&_imp->_panesMutex);
 
-    for (std::list<TabWidget*>::iterator it = _imp->_panes.begin(); it != _imp->_panes.end(); ++it) {
+    for (std::list<TabWidget * >::iterator it = _imp->_panes.begin(); it != _imp->_panes.end(); ++it) {
         TabWidget* cur = (*it);
         assert(cur);
         for (int i = 0; i < cur->count(); ++i) {

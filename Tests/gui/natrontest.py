@@ -540,9 +540,18 @@ def param_field(param_name, class_name="SpinBox", dimension=0, count=None):
 
 
 def click_param_field(param_name, class_name="SpinBox", dimension=0, count=None):
-    """A click in the middle of a parameter's field (see param_field()), as the user does: it gets the focus."""
+    """A click in the middle of a parameter's field (see param_field()), as the user does: it gets the focus. With the
+    real focus, the click goes through the window system (penEvent(windowSystem=True)): Qt gives the click focus only
+    for a click of the window system, and the harness's own events are not, so the field would get the focus only
+    from the mouse coming over it, which a field keeping the focus prevents."""
     w = param_field(param_name, class_name, dimension, count)
-    click(w.objectName(), w.width() / 2.0, w.height() / 2.0)
+    x, y = w.width() / 2.0, w.height() / 2.0
+    if synthetic_focus():
+        click(w.objectName(), x, y)
+    else:
+        for kind, button in (("move", "none"), ("press", "left"), ("release", "left")):
+            NatronGuiTest.penEvent(w.objectName(), kind, x, y, button=button, windowSystem=True)
+        wait_idle()
     return w
 
 

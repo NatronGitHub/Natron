@@ -22,6 +22,10 @@
 #include <QtGlobal> // for Q_OS_*
 #ifdef Q_OS_DARWIN
 
+#include <QGuiApplication>
+#include <QWidget>
+#include <QWindow>
+
 #include <AppKit/NSAppearance.h>
 #include <AppKit/NSApplication.h>
 #include <AppKit/NSView.h>
@@ -42,6 +46,7 @@
     MAC_OS_X_VERSION_MAX_ALLOWED < MAC_OS_X_VERSION_10_7
 #import <Cocoa/Cocoa.h>
 
+/* *INDENT-OFF* */
 enum {
   NSEventPhaseNone        = 0, // event not associated with a phase.
   NSEventPhaseBegan       = 0x1 << 0,
@@ -50,6 +55,7 @@ enum {
   NSEventPhaseEnded       = 0x1 << 3,
   NSEventPhaseCancelled   = 0x1 << 4,
 };
+/* *INDENT-ON* */
 typedef NSUInteger NSEventPhase;
 
 @interface NSEvent (LionSDK)
@@ -118,7 +124,9 @@ QtMac::ignorePersistentUIState()
     // After a crash, macOS asks whether to reopen the windows with a modal alert, which would
     // block a script or a test. Set ApplePersistenceIgnoreState in the registration domain:
     // it is not saved in the preferences, and a value set by the user takes precedence.
+    /* *INDENT-OFF* */
     [[NSUserDefaults standardUserDefaults] registerDefaults:@{ @"ApplePersistenceIgnoreState": @YES }];
+    /* *INDENT-ON* */
 }
 
 void
@@ -136,6 +144,7 @@ QtMac::setupGuiTestNoFocus()
         [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
     } else {
         __block id observer = nil;
+        /* *INDENT-OFF* */
         observer = [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidFinishLaunchingNotification
                                                                      object:app
                                                                       queue:[NSOperationQueue mainQueue]
@@ -145,6 +154,7 @@ QtMac::setupGuiTestNoFocus()
                 [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyAccessory];
             });
         }];
+        /* *INDENT-ON* */
     }
     // no "reopen the windows?" alert after a crash, which would open behind the other applications
     ignorePersistentUIState();
@@ -153,9 +163,31 @@ QtMac::setupGuiTestNoFocus()
     // it lasts as long as the process).
     static id activity = nil;
     if (!activity) {
+        /* *INDENT-OFF* */
         activity = [[[NSProcessInfo processInfo] beginActivityWithOptions:(NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical)
                                                                    reason:@"Natron GUI test"] retain];
+        /* *INDENT-ON* */
     }
+}
+
+void
+QtMac::updateKeyWindowAfterModalDialog(QWidget* window)
+{
+    // When a modal dialog closes, AppKit makes the next window, here the dialog's parent, the key window as the
+    // dialog's window is ordered out, while Qt still blocks the parent for the dialog's modality: Qt drops that
+    // activation and has no active window afterwards (QApplication::activeWindow() and focusWidget() are null, so
+    // no widget gets the focus events of the mouse or of a click). QWidget::activateWindow() then does nothing either:
+    // the window is already the key one, and AppKit sends no notification for it. Send it again, now that the
+    // modality has ended, as AppKit sends it when a window becomes key.
+    if ( !window || !window->isWindow() || !window->windowHandle() || (QGuiApplication::focusWindow() == window->windowHandle()) ) {
+        return;
+    }
+    NSView* view = reinterpret_cast<NSView*>( window->winId() );
+    NSWindow* nsWindow = [view window];
+    if ( !nsWindow || ![nsWindow isKeyWindow] ) {
+        return;
+    }
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidBecomeKeyNotification object:nsWindow];
 }
 
 NATRON_NAMESPACE_EXIT
