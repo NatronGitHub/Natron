@@ -296,8 +296,10 @@ state, the project and the displayed pixels (``Tests/gui``):
 - ``test_viewer_color_picker``: the info bar (bounding box, pointer position and colour), Ctrl+click and
   Ctrl+Shift+drag colour picking.
 - ``test_viewer_pick_input_color``: Ctrl+Alt+click and Ctrl+Alt+Shift+drag, which pick the colour of the input of the
-  viewed node: a Grade (also into its own white point), a Dot after it, the disabled Grade, a Merge, and a node
-  without input.
+  viewed node: a Grade (also into its own white point), a Dot after it, the disabled Grade, a Merge, a Group, a Viewer
+  inside a Group, an input that only renders at full scale, a pixel aspect ratio of 2, and a node without input.
+- ``test_viewer_synchronized_pick``: the colour pickers with synchronized viewers: each viewer shows the colour of its
+  image, the colour parameter gets that of the viewer clicked.
 - ``test_viewer_frame_stepping``: the frame, increment and keyframe keys and buttons, the current frame field, the
   playback in and out points, playback forward and backward (L, J) and stop (K), the frames it shows, its loop at
   the in and out points and the Bounce mode, a keyframe seek and parameter changes during a playback.

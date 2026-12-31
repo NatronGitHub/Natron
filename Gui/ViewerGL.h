@@ -691,14 +691,16 @@ private:
     ImagePtr renderInputOfViewedNode(int textureIndex, const RectD& roi);
 
     void updateRectangleColorPicker();
-    void updateRectangleColorPickerInternal();
+    // rectangle in canonical coordinates; fromInput: of the input of the viewed node. setParams: the color also goes to the
+    // parameters that pick (only for the viewer that the user clicked, when the viewers are synchronized)
+    void updateRectangleColorPickerInternal(const QRectF& rectangle, bool fromInput, bool setParams);
 
 
     /**
      * @brief X and Y are in widget coords!
      **/
     bool pickColor(double x, double y, bool pickInput);
-    bool pickColorInternal(double x, double y, bool pickInput);
+    bool pickColorInternal(double x, double y, bool pickInput, bool setParams); // setParams: see updateRectangleColorPickerInternal()
 
 
     static double currentTimeForEvent(QInputEvent* e);
