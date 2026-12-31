@@ -34,6 +34,7 @@
 #include <vector>
 #include <utility>
 #include <cassert>
+#include <cmath>
 #include <stdexcept>
 
 #include <QThread>
@@ -468,25 +469,36 @@ BezierCP::mirrorAround(bool useGuiCurves,
     };
     std::vector<Mirrored> positions;
     bool moves = false;
+    bool aligned = true;
     const ViewIdx view(0);
     for (std::map<double, KeyframeTypeEnum>::const_iterator it = keys.begin(); it != keys.end(); ++it) {
         const double time = it->first;
         double c[6], p[6];
         center.getPositionAtTime(useGuiCurves, time, view, &c[0], &c[1]);
-        center.getLeftBezierPointAtTime(useGuiCurves, time, view, &c[2], &c[3], false);
-        center.getRightBezierPointAtTime(useGuiCurves, time, view, &c[4], &c[5], false);
+        // the tangents as they are drawn: on a line through the point, unless they are broken
+        center.getLeftBezierPointAtTime(useGuiCurves, time, view, &c[2], &c[3]);
+        center.getRightBezierPointAtTime(useGuiCurves, time, view, &c[4], &c[5]);
         getPositionAtTime(useGuiCurves, time, view, &p[0], &p[1]);
-        getLeftBezierPointAtTime(useGuiCurves, time, view, &p[2], &p[3], false);
-        getRightBezierPointAtTime(useGuiCurves, time, view, &p[4], &p[5], false);
+        getLeftBezierPointAtTime(useGuiCurves, time, view, &p[2], &p[3]);
+        getRightBezierPointAtTime(useGuiCurves, time, view, &p[4], &p[5]);
         for (int i = 0; i < 6; ++i) {
             moves = moves || (p[i] != c[i]);
             p[i] = 2. * c[i] - p[i];
         }
+        // the distance from the point to the line through its tangents
+        const double vx = p[4] - p[2];
+        const double vy = p[5] - p[3];
+        const double v = std::sqrt(vx * vx + vy * vy);
+        aligned = aligned && ( (v == 0.) || (std::abs( vy * (p[0] - p[2]) - vx * (p[1] - p[3]) ) <= 1e-6 * v) );
         const Mirrored m = {time, p[0], p[1], p[2], p[3], p[4], p[5]};
         positions.push_back(m);
     }
     if (!moves) {
         return;
+    }
+    if (!aligned) {
+        // otherwise they would be drawn moved onto a line through the point
+        setBroken(true);
     }
 
     for (std::vector<Mirrored>::const_iterator it = positions.begin(); it != positions.end(); ++it) {
@@ -501,7 +513,8 @@ BezierCP::mirrorAround(bool useGuiCurves,
         }
     }
     if (animated) {
-        // a keyframe that is set is smooth: put the interpolation of each one back
+        // a keyframe that is set is smooth: put the type of its interpolation back (a Free or Broken one, which only a
+        // script can set on a shape, gets the slopes of a smooth one)
         for (std::map<double, KeyframeTypeEnum>::const_iterator it = keys.begin(); it != keys.end(); ++it) {
             const int index = getKeyFrameIndex(useGuiCurves, it->first);
             if (index >= 0) {

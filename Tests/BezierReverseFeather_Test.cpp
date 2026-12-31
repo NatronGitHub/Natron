@@ -25,6 +25,7 @@
 
 #include <list>
 #include <utility>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -81,6 +82,29 @@ makeTriangle(const RotoContextPtr& context)
     }
 
     return shape;
+}
+
+// The offsets of the first feather point of shape, and of its left and right tangents, from those of the first control
+// point, as they are drawn
+std::vector<double>
+drawnOffsets(const BezierPtr& shape)
+{
+    double c[6], f[6];
+    const BezierCPPtr cp = shape->getControlPoints().front();
+    const BezierCPPtr fp = shape->getFeatherPoints().front();
+
+    cp->getPositionAtTime(false, 1., ViewIdx(0), &c[0], &c[1]);
+    cp->getLeftBezierPointAtTime(false, 1., ViewIdx(0), &c[2], &c[3]);
+    cp->getRightBezierPointAtTime(false, 1., ViewIdx(0), &c[4], &c[5]);
+    fp->getPositionAtTime(false, 1., ViewIdx(0), &f[0], &f[1]);
+    fp->getLeftBezierPointAtTime(false, 1., ViewIdx(0), &f[2], &f[3]);
+    fp->getRightBezierPointAtTime(false, 1., ViewIdx(0), &f[4], &f[5]);
+    std::vector<double> offsets;
+    for (int i = 0; i < 6; ++i) {
+        offsets.push_back(f[i] - c[i]);
+    }
+
+    return offsets;
 }
 } // anonymous namespace
 
@@ -203,5 +227,52 @@ TEST(BezierReverseFeather, InterpolationSetDuringARender)
             EXPECT_EQ(eKeyframeTypeLinear, keys.back().second);
         }
         expectOffset(shape, gui, 6., 20., 4., "reversed");
+    }
+}
+
+// The tangents of the reversed feather point are drawn opposite to where they were. When they are not on a line through
+// it, they are broken: the others are drawn moved onto such a line.
+TEST(BezierReverseFeather, TangentsAsTheyAreDrawn)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    NatronTest::NodeScope nodes;
+    const NodePtr roto = nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE(roto);
+    const struct
+    {
+        const char* name;
+        bool centerBroken;
+        double c[6], f[6]; // the point, its left tangent, its right tangent
+        bool broken; // the feather point, once it is reversed
+    } cases[] = {
+        { "a plain offset", false, { 0., 0., -10., 0., 10., 0. }, { -20., 20., -30., 20., 0., 20. }, false },
+        { "broken control tangents", true, { 0., 0., -10., 0., 0., 10. }, { -20., 20., -30., 20., -10., 20. }, true },
+        { "turned, of other lengths", false, { 0., 0., -10., 0., 30., 0. }, { -20., 20., -20., 0., -20., 30. }, true },
+        { "feather tangents not on a line", false, { 0., 0., -10., 0., 10., 0. }, { -20., 20., -30., 24., -10., 24. }, false },
+    };
+    for (const auto& k : cases) {
+        SCOPED_TRACE(k.name);
+        const BezierPtr shape = makeTriangle( roto->getRotoContext() );
+        ASSERT_TRUE(shape);
+        shape->setPointAtIndex(false, 0, 1., k.c[0], k.c[1], k.c[2], k.c[3], k.c[4], k.c[5]);
+        shape->setPointAtIndex(true, 0, 1., k.f[0], k.f[1], k.f[2], k.f[3], k.f[4], k.f[5]);
+        shape->setPointBroken(false, 0, k.centerBroken);
+        shape->setPointBroken(true, 0, false);
+        const std::vector<double> before = drawnOffsets(shape);
+
+        BezierShapeStates states;
+        states.record(shape);
+        shape->reverseFeather();
+        const std::vector<double> reversed = drawnOffsets(shape);
+        for (int i = 0; i < 6; ++i) {
+            EXPECT_NEAR(-before[i], reversed[i], 1e-9) << "coordinate " << i;
+        }
+        EXPECT_EQ( k.broken, shape->isPointBroken(true, 0) );
+        states.restore();
+        EXPECT_EQ( before, drawnOffsets(shape) );
+        EXPECT_FALSE( shape->isPointBroken(true, 0) );
     }
 }
