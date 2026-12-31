@@ -182,6 +182,54 @@ undo()
 check(reads_old(), "the second undo didn't restore the link and the expression")
 
 
+# a node that has the linked parameter: the link goes to it. A clone becomes independent, as when its original is
+# deleted: none of its parameters is linked to the new node, and an undo makes it a clone again.
+def follows(param, node):
+    """Whether param follows the mix of node."""
+    mix = node.getParam("mix")
+    mix.setValue(0.75)
+    if param.getValue() != 0.75:
+        return False
+    mix.setValue(0.25)
+    return param.getValue() == 0.25
+
+
+old = app.getNode("Old")
+clone = create(GRADE, "Clone", 1200, 300)
+check(clone.setCloneOf(old) and follows(clone.getParam("mix"), old), "Clone isn't a clone of Old")
+blur = replace(old, "Blur")
+check(blur is not None and blur.getPluginID() == BLUR, "Old wasn't replaced with a Blur")
+
+
+def check_replaced(what):
+    check(follows(linked.getParam("mix"), blur), "%s: Linked.mix doesn't follow the new node" % what)
+    check(clone.getCloneOf() is None, "%s: Clone is a clone" % what)
+    check(not follows(clone.getParam("mix"), blur), "%s: Clone.mix is linked to the new node" % what)
+    check(clone.getParam("mix").getValue() == 0.25, "%s: Clone.mix is %r" % (what, clone.getParam("mix").getValue()))
+
+
+def check_undone(what):
+    old = app.getNode("Old")
+    check(reads_old(), "%s: Linked doesn't read Old" % what)
+    original = clone.getCloneOf()
+    check(original is not None and same_node(original, old), "%s: Clone isn't a clone of Old" % what)
+    for name in ("mix", "clampBlack", "premult"):
+        param = old.getParam(name)
+        value = param.getValue()
+        param.setValue(0.5 if name == "mix" else not value)
+        check(clone.getParam(name).getValue() == param.getValue(), "%s: Clone.%s doesn't follow Old" % (what, name))
+        param.setValue(value)
+
+
+check_replaced("replaced with a Blur")
+undo()
+check_undone("undo")
+redo()
+check_replaced("redo")
+undo()
+check_undone("second undo")
+
+
 # the parameters that plug-ins set from an input that the user connects: the nodes that read the replaced node keep
 # theirs, and so does the undo. The new source has another size and is opaque.
 def values(node):

@@ -320,6 +320,7 @@ struct Dependent
     int masterDimension = -1; // of a link
     std::string expression; // empty for a link
     bool hasRetVariable = false;
+    bool isOfClone = false; // a link of a clone of the old node
 };
 
 // The links and expressions of the knobs of the other nodes that read a knob of oldNode: not those of oldNode, of
@@ -342,10 +343,12 @@ dependentsOf(const Node& oldNode,
             if ( owner && ( isOrIsInside(owner, oldNode) || isOrIsInside(owner, newNode) ) ) {
                 continue;
             }
+            const bool isOfClone = owner && (owner->getMasterNode().get() == &oldNode);
             if (listener->getAliasMaster() == knob.second) {
                 Dependent alias;
                 alias.listener = listener;
                 alias.path = knob.first;
+                alias.isOfClone = isOfClone;
                 dependents.push_back(alias);
                 continue;
             }
@@ -357,6 +360,7 @@ dependentsOf(const Node& oldNode,
                     link.path = knob.first;
                     link.dimension = d;
                     link.masterDimension = master.first;
+                    link.isOfClone = isOfClone;
                     dependents.push_back(link);
                 } else if ( ( d < static_cast<int>( it->second.size() ) ) && it->second[d].isExpr && it->second[d].isListening &&
                             !listener->getExpression(d).empty() ) {
@@ -452,7 +456,22 @@ struct Replacement
     std::vector<Dependent> oldDependents; // those of the old node, when the upgrade or the last redo took it out
     std::vector<Dependent> newDependents; // those of the new node, when the last undo took it out
     bool newInGraph = true; // which of the two nodes this record put in the graph last
+    bool isUpgrade = true; // else the new node is of another plug-in (replaceNode())
 };
+
+// dependents without the links of the clones of the node that they read, when it leaves the graph for a node of
+// another plug-in: Node::deactivate() makes the clones independent, as when the node is deleted, and their links would
+// tie some of their parameters to the other node. Node::activate() makes them clones again, and swapNodes() gives them
+// their links back.
+std::vector<Dependent>
+withoutClones(std::vector<Dependent> dependents)
+{
+    dependents.erase( std::remove_if( dependents.begin(), dependents.end(), [](const Dependent& dependent) {
+        return dependent.isOfClone;
+    } ), dependents.end() );
+
+    return dependents;
+}
 
 // Takes the old node out of the graph once the new node has its place (its outputs, and the links of the other nodes,
 // unlinkDependents()): destroyed, or, with replaced (an upgrade that can be undone), deactivated as a deleted node is
@@ -462,6 +481,7 @@ void
 retireOldNode(const NodePtr& oldNode,
               const NodePtr& newNode,
               const std::vector<Dependent>& dependents,
+              bool isUpgrade,
               std::vector<Replacement>* replaced)
 {
     if (!replaced) {
@@ -475,6 +495,7 @@ retireOldNode(const NodePtr& oldNode,
     replacement.oldNode = oldNode;
     replacement.newNode = newNode;
     replacement.oldDependents = dependents;
+    replacement.isUpgrade = isUpgrade;
     replaced->push_back(replacement);
 }
 
@@ -567,21 +588,22 @@ inputsThatRead(const Node& node)
 // deleted for undo does: to gets the outputs of from, keeps the inputs that it had when it left the graph (those of
 // from, as the upgrade gave them), and the dependents, the links and expressions of the other nodes that read from
 // now (those made or edited since the last swap included, not those removed), read to. So do those of toDependents,
-// recorded when to left the graph, that could not move to from (the links to the knobs that from doesn't have) and
-// that nothing has replaced since. fromDependents gets those of from, for the swap back. Both nodes have the same
+// recorded when to left the graph, that could not move to from (the links to the knobs that from doesn't have, and,
+// unless it is an upgrade, those of the clones of to) and that nothing has replaced since. fromDependents gets those of from, for the swap back. Both nodes have the same
 // script name, which only the node in the graph holds.
 void
 swapNodes(const NodePtr& from,
           const NodePtr& to,
+          bool isUpgrade,
           const std::vector<Dependent>& toDependents,
           std::vector<Dependent>* fromDependents)
 {
     std::vector<Dependent> current = dependentsOf(*from, *to);
-    std::vector<Dependent> dependents = current;
+    std::vector<Dependent> dependents = isUpgrade ? current : withoutClones(current);
     for (const Dependent& dependent : toDependents) {
         // (an expression names the node: one that reads a knob of from is among the current ones, unless it changed)
-        if ( !setsTheSameDimension(current, dependent) && ( !dependent.expression.empty() || !canLinkTo(dependent, *from) ) &&
-             isUnchangedSince(dependent) ) {
+        const bool couldMove = dependent.expression.empty() && (isUpgrade || !dependent.isOfClone) && canLinkTo(dependent, *from);
+        if ( !setsTheSameDimension(current, dependent) && !couldMove && isUnchangedSince(dependent) ) {
             dependents.push_back(dependent);
         }
     }
@@ -1571,7 +1593,7 @@ upgradePyPlug(const NodePtr& node,
     // as upgrade() does below
     const std::vector<Dependent> dependents = dependentsOf(*node, *newNode);
     unlinkDependents(dependents, *node);
-    retireOldNode(node, newNode, dependents, replaced);
+    retireOldNode(node, newNode, dependents, true, replaced);
     try {
         newNode->setScriptName(oldName);
     } catch (const std::exception& e) {
@@ -1648,7 +1670,7 @@ upgrade(const NodePtr& node,
     takePlaceInGraph(*node, newNode, report);
     const std::vector<Dependent> dependents = dependentsOf(*node, *newNode);
     unlinkDependents(dependents, *node);
-    retireOldNode(node, newNode, dependents, replaced);
+    retireOldNode(node, newNode, dependents, true, replaced);
     try {
         newNode->setScriptName(oldName);
     } catch (const std::exception& e) {
@@ -1923,7 +1945,7 @@ NodeUpgradeUndo::undo()
             const NodePtr oldNode = it->oldNode.lock();
             const NodePtr newNode = it->newNode.lock();
             if ( Implementation::canSwap(newNode, oldNode) && it->newInGraph ) {
-                swapNodes(newNode, oldNode, it->oldDependents, &it->newDependents);
+                swapNodes(newNode, oldNode, it->isUpgrade, it->oldDependents, &it->newDependents);
                 it->newInGraph = false;
                 restored.push_back(oldNode);
             }
@@ -1951,7 +1973,7 @@ NodeUpgradeUndo::redo()
             const NodePtr oldNode = replacement.oldNode.lock();
             const NodePtr newNode = replacement.newNode.lock();
             if ( Implementation::canSwap(oldNode, newNode) && !replacement.newInGraph ) {
-                swapNodes(oldNode, newNode, replacement.newDependents, &replacement.oldDependents);
+                swapNodes(oldNode, newNode, replacement.isUpgrade, replacement.newDependents, &replacement.oldDependents);
                 replacement.newInGraph = true;
                 upgraded.push_back(newNode);
             }
@@ -2072,10 +2094,10 @@ replaceNode(const NodePtr& node,
         }
         const std::vector<Dependent> dependents = dependentsOf(*node, *newNode);
         unlinkDependents(dependents, *node);
-        retireOldNode(node, newNode, dependents, &undo->_imp->replacements);
+        retireOldNode(node, newNode, dependents, false, &undo->_imp->replacements);
         // (the links that can't go to the new node are lost, as when a node is deleted; an undo restores them)
         NodeUpgradeResult ignored;
-        relinkDependents(dependents, *newNode, &ignored);
+        relinkDependents(withoutClones(dependents), *newNode, &ignored);
 
         return NodesList(1, newNode);
     });
