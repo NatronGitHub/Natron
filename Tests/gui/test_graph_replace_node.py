@@ -10,13 +10,14 @@ GRADE = "net.sf.openfx.GradePlugin"
 MERGE = "net.sf.openfx.MergePlugin"
 CONSTANT = "net.sf.openfx.ConstantPlugin"
 SOLID = "net.sf.openfx.Solid"
+INVERT = "net.sf.openfx.Invert"
 TRANSFORM = "net.sf.openfx.TransformPlugin"
 CORNERPIN = "net.sf.openfx.CornerPinPlugin"
 DOT = "fr.inria.built-in.Dot"
 GROUP = "fr.inria.built-in.Group"
 TOOLSET = "fr.natron.test.Toolset"  # Tests/data/pyplugs/NatronTestToolset.py
 
-for plugin in (BLUR, GRADE, MERGE, CONSTANT, SOLID, TRANSFORM, CORNERPIN):
+for plugin in (BLUR, GRADE, MERGE, CONSTANT, SOLID, INVERT, TRANSFORM, CORNERPIN):
     require_plugin(plugin)
 check(TOOLSET in natron.getPluginIDs(), "%s not found: is Tests/data/pyplugs in NATRON_PLUGIN_PATH?" % TOOLSET)
 
@@ -400,6 +401,28 @@ check(inputs(readers[2]).get("Source") == "SrcSmall", "after the undo, the reade
 check(replace_connected(press_undo, "connected, replaced and undone during a render") is None, "the undo did nothing")
 viewer.disconnectInput(1)
 viewer.disconnectInput(2)
+
+# the viewer renders the new node: a red image, then its inverse
+source.getParam("color").set(1, 0, 0, 1)
+shown = create(GRADE, "Shown", -500, 300)
+connect(shown, "Source", source)
+viewer.disconnectInput(0)
+check(viewer.connectInput(0, shown), "couldn't connect the viewer to Shown")
+v.setAInput(0)
+v.setBInput(0)
+wait_idle()
+fit_viewer()
+check(displayed_red(100, 50) == 255, "the viewer shows %r instead of Shown" % displayed_red(100, 50))
+check(replace(shown, "Invert") is not None, "Shown wasn't replaced")
+check(displayed_red(100, 50) == 0, "after the replacement, the viewer shows %r" % displayed_red(100, 50))
+undo()
+check(displayed_red(100, 50) == 255, "after the undo, the viewer shows %r" % displayed_red(100, 50))
+redo()
+check(displayed_red(100, 50) == 0, "after the redo, the viewer shows %r" % displayed_red(100, 50))
+undo()
+viewer.disconnectInput(0)
+check(viewer.connectInput(0, app.getNode("Old")), "couldn't connect the viewer to Old")
+wait_idle()
 
 
 def cancel(title, text, class_name):
