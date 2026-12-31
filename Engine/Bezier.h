@@ -400,7 +400,8 @@ public:
      * @brief The times at which the shape is rendered for the frame time: time alone, or, if the shape is motion
      * blurred (#2400), floor(20 x Samples) times evenly spaced over the shutter, the middle of each of as many equal
      * parts of it (time alone if that is 0); the renders at those times are averaged. Paint strokes and the open
-     * shapes painted with the brush (the Natron 2.5 fall-off curve) are not motion blurred.
+     * shapes painted with the brush (the Natron 2.5 fall-off curve) are not motion blurred. Time alone in the node's
+     * Global mode, which renders the whole tree at the times of its own shutter (RotoContext::getGlobalMotionBlurSampleTimes()).
      **/
     std::vector<double> getMotionBlurSampleTimes(double time) const;
 

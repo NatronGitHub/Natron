@@ -2384,3 +2384,117 @@ TEST_F(RotoPaintStrokeRenderTest, ShapeMaskInputIsOptional)
     EXPECT_NEAR( 1., alphaAt(image, 50, 50), 1e-5 ) << "inside the shape";
     EXPECT_NEAR( 0., alphaAt(image, 5, 5), 1e-5 ) << "outside the shape";
 }
+
+// #2400: in the Global motion-blur mode, the paint strokes are not blurred, as in the reference host (measured
+// black-box: a Clone stroke with a time offset of -1 shows the background at the frame before, sharp; a Solid stroke
+// that exists at the frame only is drawn whole). The Clone stroke at x = 50 shows frame 1 at frame 2 (dark at x =
+// 50..58), over a background whose Rectangle moves 40 px a frame, under a Global shutter of one frame: its source was
+// read at the sample times, and the Solid stroke, whose lifetime was judged at them, vanished. The Global render is the
+// Per-Shape one.
+TEST_F(RotoPaintStrokeRenderTest, GlobalMotionBlurKeepsPaintStrokesAtTheFrame)
+{
+    NodePtr background = makeBackground( { { 0., -30., 40., 0., 70. }, { 1., 10., 40., 40., 70. },
+        { 2., 50., 40., 80., 70. }, { 3., 90., 40., 120., 70. } } );
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr clone = makeStroke(background, eRotoStrokeTypeClone, 16., line(50., 20., 50., 80.));
+    ASSERT_TRUE( bool(clone) );
+    clone->getBrushSourceTypeKnob()->setValue(1); // Background
+    clone->getTimeOffsetKnob()->setValue(-1);
+    // a Solid stroke along the bottom, which exists at frame 2 only
+    RotoStrokeItemPtr solid = clone->getContext()->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+    ASSERT_TRUE( bool(solid) );
+    {
+        std::vector<RotoPoint> points;
+        for (const Point& p : line(10., 5., 90., 5.)) {
+            points.push_back( RotoPoint(p, 1., 0.01 * points.size()) );
+        }
+        solid->addStroke(points);
+        solid->setStrokeFinished();
+    }
+    solid->getBrushSizeKnob()->setValue(6.);
+    solid->getBrushHardnessKnob()->setValue(1.);
+    const int single = 1; // the Single option of the Life Time parameter (RotoPaintItemLifeTimeTypeEnum)
+    ASSERT_EQ( std::string("Single"), solid->getLifeTimeKnob()->getEntry(single).id );
+    solid->getLifeTimeKnob()->setValue(single);
+    solid->getLifeTimeFrameKnob()->setValue(2);
+
+    const ImagePtr perShape = renderAt(_rotoPaint, 2.);
+    ASSERT_TRUE( bool(perShape) );
+    EXPECT_NEAR(kDark, redAt(perShape, 54, 55), 1e-6) << "frame 1 under the Clone stroke";
+    EXPECT_NEAR(kBright, redAt(perShape, 65, 55), 1e-6) << "frame 2 beside it";
+    EXPECT_NEAR(1., redAt(perShape, 50, 5), 1e-6) << "the Solid stroke";
+
+    KnobChoicePtr mode = std::dynamic_pointer_cast<KnobChoice>( _rotoPaint->getKnobByName("motionBlurMode") );
+    KnobDoublePtr samples = std::dynamic_pointer_cast<KnobDouble>( _rotoPaint->getKnobByName("globalMotionBlur") );
+    KnobDoublePtr shutter = std::dynamic_pointer_cast<KnobDouble>( _rotoPaint->getKnobByName("globalMotionBlurShutter") );
+    KnobChoicePtr offset = std::dynamic_pointer_cast<KnobChoice>( _rotoPaint->getKnobByName("globalMotionBlurShutterOffset") );
+    ASSERT_TRUE(mode && samples && shutter && offset);
+    mode->setValue( static_cast<int>(eRotoMotionBlurModeGlobal) );
+    samples->setValue(0.25);
+    shutter->setValue(1.);
+    offset->setValue( static_cast<int>(eRotoMotionBlurShutterOffsetCentered) );
+    const ImagePtr global = renderAt(_rotoPaint, 2.);
+    ASSERT_TRUE( bool(global) );
+    for (int y = 0; y < 100; y += 5) {
+        for (int x = 0; x < 100; ++x) {
+            EXPECT_NEAR(redAt(perShape, x, y), redAt(global, x, y), 1e-6) << "x=" << x << ", y=" << y;
+        }
+    }
+}
+
+// #2400: in the Global motion-blur mode, a stroke whose source is the shapes below it sees them blurred, as in the
+// reference host (measured black-box: a Clone stroke from the foreground copies the blurred edge of a moving square, a
+// Blur stroke over it blurs its blurred edge). A Clone stroke at x = 75 copies x = 55, on the right edge of a square
+// that moves 20 px a frame (its edge at x = 60 at frame 1, blurred from 50 to 70 by a shutter of one frame): the copy
+// is the blurred edge, not the square at the frame (read through the stroke's hold, as a source from an input is).
+TEST_F(RotoPaintStrokeRenderTest, GlobalMotionBlurStrokesSeeTheShapesBelowBlurred)
+{
+    NodePtr background = makeBackground({ { 1., 90., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    _rotoPaint = create(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE( _rotoPaint && _rotoPaint->connectInput(background, 0) && _rotoPaint->getRotoContext() );
+    const RotoContextPtr context = _rotoPaint->getRotoContext();
+    BezierPtr square = context->makeBezier(20., 20., kRotoBezierBaseName, 1., false);
+    ASSERT_TRUE( bool(square) );
+    for (const auto& p : { std::make_pair(60., 20.), std::make_pair(60., 80.), std::make_pair(20., 80.) }) {
+        square->addControlPoint(p.first, p.second, 1.);
+    }
+    square->setCurveFinished(true);
+    KnobDoublePtr squareTranslate = std::dynamic_pointer_cast<KnobDouble>( square->getKnobByName("translate") );
+    ASSERT_TRUE( bool(squareTranslate) );
+    for (int t = -1; t <= 3; ++t) {
+        squareTranslate->setValueAtTime(t, 20. * (t - 1), ViewSpec::all(), 0);
+    }
+    RotoStrokeItemPtr stroke = context->makeStroke(eRotoStrokeTypeClone, "Clone", false);
+    ASSERT_TRUE( bool(stroke) );
+    ASSERT_EQ( 0, stroke->getBrushSourceTypeKnob()->getValue() ) << "the foreground";
+    std::vector<RotoPoint> strokePoints;
+    for (const Point& p : line(75., 30., 75., 70.)) {
+        strokePoints.push_back( RotoPoint(p, 1., 0.01 * strokePoints.size()) );
+    }
+    stroke->addStroke(strokePoints);
+    stroke->setStrokeFinished();
+    KnobChoicePtr lifeTime = std::dynamic_pointer_cast<KnobChoice>( stroke->getKnobByName("lifeTime") );
+    KnobDoublePtr translate = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneTranslate") );
+    ASSERT_TRUE(lifeTime && translate);
+    lifeTime->setValue(0); // All
+    stroke->getBrushSizeKnob()->setValue(10.);
+    stroke->getBrushHardnessKnob()->setValue(1.);
+    translate->setValues(20., 0., ViewSpec::all(), eValueChangedReasonNatronInternalEdited); // copies x = 55 to x = 75
+
+    KnobChoicePtr mode = std::dynamic_pointer_cast<KnobChoice>( _rotoPaint->getKnobByName("motionBlurMode") );
+    KnobDoublePtr samples = std::dynamic_pointer_cast<KnobDouble>( _rotoPaint->getKnobByName("globalMotionBlur") );
+    KnobDoublePtr shutter = std::dynamic_pointer_cast<KnobDouble>( _rotoPaint->getKnobByName("globalMotionBlurShutter") );
+    KnobChoicePtr offset = std::dynamic_pointer_cast<KnobChoice>( _rotoPaint->getKnobByName("globalMotionBlurShutterOffset") );
+    ASSERT_TRUE(mode && samples && shutter && offset);
+    mode->setValue( static_cast<int>(eRotoMotionBlurModeGlobal) );
+    samples->setValue(0.25);
+    shutter->setValue(1.);
+    offset->setValue( static_cast<int>(eRotoMotionBlurShutterOffsetCentered) );
+    const ImagePtr image = renderAt(_rotoPaint, 1.);
+    ASSERT_TRUE( bool(image) );
+    const double edge = redAt(image, 55, 50);
+    EXPECT_GT(edge, kDark + 0.1) << "the blurred edge of the square";
+    EXPECT_LT(edge, 0.9) << "the blurred edge of the square";
+    EXPECT_NEAR(edge, redAt(image, 75, 50), 1e-5) << "its copy, blurred";
+}

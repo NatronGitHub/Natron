@@ -172,8 +172,9 @@ control and feather point, but the point setters follow the context's
 auto-key and ripple-edit modes, and every setter must run on the main thread.
 While the node renders, edits go to a second set of curves that is copied to
 the render curves once the render ends. Item names are unique in the whole
-context. Natron 2.6 motion blurs each shape with its own parameters (below);
-a node-level mode that blurs the whole node is planned for Natron 2.7.
+context. Natron 2.6 motion blurs each shape with its own parameters (below),
+or, in the node's Global mode, all its shapes together with the node's (the paint
+strokes and the background stay at the frame).
 The Python API exposes the same model to scripts: :ref:`Roto` creates
 shapes and layers and finds items by name, :ref:`Layer` holds items, and
 :ref:`BezierCurve` sets a point and its absolute handles at a time
@@ -699,7 +700,7 @@ its ``kOfxParamPropDisplayMax`` 4), ``motionBlurShutter`` (0.5 frames),
 Shutter Offset of the OpenFX transforms; centered) and
 ``motionBlurCustomShutterOffset`` (0). The host computes the blur from the
 shape's keys. A host may also have a node-level mode that overrides them with
-global settings, as planned for Natron 2.7; the suite reports only the
+global settings, as Natron 2.6's Global mode does; the suite reports only the
 per-shape parameters.
 
 **The transform.** The suite represents transforms as an optional transform

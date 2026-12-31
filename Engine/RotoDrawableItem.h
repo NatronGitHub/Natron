@@ -156,6 +156,17 @@ public:
      * If isGloballyActivated() returns false, this function will return false as well.
      **/
     bool isActivated(double time) const;
+    // isActivated() at the frame time, whatever the render args of the thread (getRenderFrame() not applied)
+    bool isActivatedAtFrame(double time) const;
+
+    /**
+     * @brief The time at which the item is judged at time (its lifetime, and a paint stroke's mask): in the Global
+     * motion-blur mode during a render, the time the node renders at, whatever sample time the tree is rendered at,
+     * as in the reference host (measured black-box: a Single-frame shape is fully blurred, a paint stroke is drawn
+     * sharp at the frame); otherwise time. RotoPaint::render() gives the nodes of its tree render args at the time it
+     * renders at, which the item's merge node holds on this thread.
+     **/
+    double getRenderFrame(double time) const;
     void setActivated(bool a, double time);
 
     /**
@@ -264,7 +275,11 @@ public:
     NodePtr getBlendNode() const;
     // those that exist of the nodes of a blending mode: the colour and blend nodes, and, for an operator animated from
     // blending modes to other operators, the Merge that masks the blend and the Switch that picks a tree per frame
+    // and, in the Global motion-blur mode, the RenderTimeHold that keeps a paint stroke at the frame
     std::vector<NodePtr> getBlendNodes() const;
+    // the node that the tree reads the item's effect node from: in the Global motion-blur mode, a paint stroke's
+    // RenderTimeHold (refreshStrokeHold()), otherwise the effect node
+    NodePtr getEffectOutputNode() const;
     NodePtr getMergeNode() const;
     NodePtr getTimeOffsetNode() const;
     NodePtr getFrameHoldNode() const;
@@ -340,6 +355,9 @@ private:
     RotoDrawableItem* findPreviousInHierarchy();
     // creates an internal node of the item, of that plug-in and major version, named after the item
     NodePtr createInternalNode(const char* pluginID, int majorVersion, const char* name);
+    // makes or disconnects the RenderTimeHold of a paint stroke in the Global motion-blur mode, and returns the node
+    // that the tree reads the effect node from (getEffectOutputNode())
+    NodePtr refreshStrokeHold();
     // creates colorNode and blendNode, for a blending mode of a shape or solid stroke
     void createBlendNodes();
     // creates blendMaskNode and switchNode, for an operator animated from blending modes to other operators
