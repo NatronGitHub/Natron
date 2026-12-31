@@ -3,13 +3,14 @@
 # keeps the value of the curve as the static value: the parameter kept the new value, not animated. In the viewer, the
 # overlay of net.natron.test.OverlayDrag (Tests/OfxTestPlugin/NatronTestPluginOverlayDrag.cpp) sets a key of x, at the
 # current frame, to its value plus 1, in an edit block when R is pressed. Its undo gives back the static value of x,
-# its redo the key. A second key, at another frame, merges into the same undo step: its undo removes both keys and
-# gives back the static value. While the viewer renders, the edits are made on the curve that the GUI shows (#1955): a
-# key set and undone during a render, and a key set before a render and undone during it, which the render's curve still
-# has (the undo set the old value back as a key there), give back the static value too (the node's render takes "delay"
-# milliseconds, so that the viewer renders while the key is set or undone). The key Q sets x as a static value, then
-# its first key, in one edit block: undone during a render, the static value before the block is set back as the
-# static value, as the curve that the GUI shows has no key any more, while the render's curve still has one.
+# its redo the key. A second key, at another frame, is another undo step: its undo removes that key only, and the next
+# undo the first one, which gives back the static value. While the viewer renders, the edits are made on the curve
+# that the GUI shows (#1955): a key set and undone during a render, and a key set before a render and undone during
+# it, which the render's curve still has (the undo set the old value back as a key there), give back the static value
+# too (the node's render takes "delay" milliseconds, so that the viewer renders while the key is set or undone). The
+# key Q sets x as a static value, then its first key, in one edit block: undone during a render, the static value
+# before the block is set back as the static value, as the curve that the GUI shows has no key any more, while the
+# render's curve still has one.
 import time
 
 import NatronGuiTest
@@ -69,13 +70,18 @@ wait_idle()
 press("R")
 print("after R at frame 10: %r" % (state(),))
 check(state() == (2, 5.0, 5.0) and x.getValueAtTime(1) == 4.0, "R did not set a second key: %r" % (state(),))
-# the second edit block of x merged into the first one: one undo removes both keys, the last one first, and gives
-# back the value before both
+# the second edit block of x, at another frame, is its own undo step (it merged into the first one, and one undo
+# removed both keys): its undo removes the key at frame 10, the next one the first key, which gives back the value
+# before both
 undo("Viewer1")
 print("after its undo: %r" % (state(),))
+check(state() == (1, 4.0, 4.0), "the undo of the second key: %r, not (1, 4, 4)" % (state(),))
+undo("Viewer1")
+print("after the undo of the first key: %r" % (state(),))
 check(state() == (0, 3.0, 3.0), "the undo of the two keys: %r, not (0, 3, 3)" % (state(),))
 redo("Viewer1")
-print("after its redo: %r" % (state(),))
+redo("Viewer1")
+print("after their redo: %r" % (state(),))
 check(state() == (2, 5.0, 5.0) and x.getValueAtTime(1) == 4.0, "the redo of the two keys: %r" % (state(),))
 
 # during a render
@@ -94,6 +100,7 @@ def start_render():
     time.sleep(0.2)  # the render thread has started (see test_overlay_drag_undo.py)
 
 
+undo("Viewer1")
 undo("Viewer1")
 check(state() == (0, 3.0, 3.0), "before the render: %r" % (state(),))
 v.seek(1)

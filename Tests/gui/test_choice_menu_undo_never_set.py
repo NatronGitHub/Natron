@@ -130,7 +130,7 @@ try:
     check(layer.getValue() == 0 and not saved_with_inputs("reset-redo"), "redo of Reset to default")
 
     # a menu set to none keeps it, through a menu item picked and its Undo: the project saves it (set from Python,
-    # which is not on the undo stack: picks that follow one another in the panel make one undo step)
+    # which is not on the undo stack)
     layer.setValue(1)
     layer.setValue(0)
     wait_idle()

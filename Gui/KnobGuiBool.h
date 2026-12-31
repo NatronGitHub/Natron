@@ -126,7 +126,8 @@ public Q_SLOTS:
     void onLabelClicked(bool);
 
 private:
-
+    // the undo step of a click on the checkbox or its label, which sets the value b
+    void pushUndoClick(bool b);
 
     virtual void createWidget(QHBoxLayout* layout) OVERRIDE FINAL;
     virtual void _hide() OVERRIDE FINAL;

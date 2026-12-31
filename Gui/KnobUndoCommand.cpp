@@ -768,10 +768,13 @@ MultipleKnobEditsUndoCommand::mergeWith(const QUndoCommand *command)
         return false;
     }
 
-    // A new edit block is merged into the previous command only if the parameter it changes first (the only one in
-    // its createNew command; the rest of the block merges unconditionally) was changed by the previous command,
-    // e.g. a plug-in that sets the same parameters in one block at each event of a gesture. The lookup uses the
-    // map's own ordering (std::owner_less), so that the result doesn't depend on heap addresses (#1445).
+    // A new edit block is merged into the previous command only if its first change (the only one of its createNew
+    // command; the rest of the block merges unconditionally) repeats one of the previous command: the same
+    // parameter, dimension and time, and both a key or both a value, e.g. a plug-in that sets the same parameters in
+    // one block at each event of a gesture. A block that changes the same parameters at another time, e.g. a Set Key
+    // button pressed at frame 1 then at frame 10, is another undo step, which gives back the keys of its own frame.
+    // The lookup uses the map's own ordering (std::owner_less), so that the result doesn't depend on heap addresses
+    // (#1445).
     if ( knobCommand->createNew && (_overlayGesture == 0) ) {
         // A new edit block whose first change deletes a key is its own undo step (a deletion later in a block merges
         // with the block's first change)
@@ -783,8 +786,22 @@ MultipleKnobEditsUndoCommand::mergeWith(const QUndoCommand *command)
             }
         }
         for (ParamsMap::const_iterator otherIt = knobCommand->knobs.begin(); otherIt != knobCommand->knobs.end(); ++otherIt) {
-            if ( knobs.find(otherIt->first) == knobs.end() ) {
+            const ParamsMap::const_iterator found = knobs.find(otherIt->first);
+            if ( found == knobs.end() ) {
                 return false;
+            }
+            const std::list<ValueToSet>& previous = found->second;
+            for (std::list<ValueToSet>::const_iterator vit = otherIt->second.begin(); vit != otherIt->second.end();
+                 ++vit) {
+                bool repeated = false;
+                for (std::list<ValueToSet>::const_iterator wit = previous.begin(); wit != previous.end() && !repeated;
+                     ++wit) {
+                    repeated = !wit->deleteKey && (wit->dimension == vit->dimension) && (wit->time == vit->time) &&
+                               (wit->setKeyFrame == vit->setKeyFrame);
+                }
+                if (!repeated) {
+                    return false;
+                }
             }
         }
     }

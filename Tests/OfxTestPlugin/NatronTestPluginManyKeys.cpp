@@ -1,0 +1,309 @@
+/* ***** BEGIN LICENSE BLOCK *****
+ * This file is part of Natron <https://natrongithub.github.io/>,
+ * (C) 2018-2027 The Natron developers
+ *
+ * Natron is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * Natron is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
+ * ***** END LICENSE BLOCK ***** */
+
+// net.natron.test.ManyKeys (the GUI tests in Tests/gui): a filter with many 2D double parameters, "p0" to "p599", as a
+// warp grid has one per point, and an overlay interact; net.natron.test.ManyKeysSmall is the same with 150 parameters,
+// "p0" to "p149". The key K sets a key of the first "count" of them, both dimensions, at the time of the overlay, to 1,
+// and the key L deletes their keys there, each in one edit block, as the Set Key and Delete Key buttons of a warp grid
+// do. When "check" is set, its kOfxActionInstanceChanged counts the changes of those parameters ("ManyKeys.changed")
+// and reads them all at the time of the change, outside its own edit blocks: a parameter whose dimensions differ
+// ("ManyKeys.mixed"), or parameters that differ from each other ("ManyKeys.partial"), means that the host reported the
+// change before it had made all of it, e.g. in the middle of an undo. It is an identity.
+
+#include <cstdio>
+#include <cstring>
+
+#include <ofxCore.h>
+#include <ofxImageEffect.h>
+#include <ofxInteract.h>
+#include <ofxKeySyms.h>
+#include <ofxParam.h>
+#include <ofxProperty.h>
+
+#include "NatronTestPluginRegistry.h"
+
+namespace {
+OfxHost* gHost = 0;
+const OfxPropertySuiteV1* gPropSuite = 0;
+const OfxImageEffectSuiteV1* gEffectSuite = 0;
+const OfxParameterSuiteV1* gParamSuite = 0;
+
+const int kManyParams = 600; // the parameters of net.natron.test.ManyKeys
+const int kSmallParams = 150; // those of net.natron.test.ManyKeysSmall
+bool gInBlock = false; // in an edit block of the overlay (the main thread runs the overlays and instanceChanged)
+
+void
+paramName(int i,
+          char* name,
+          std::size_t size)
+{
+    std::snprintf(name, size, "p%d", i);
+}
+
+int
+getInt(OfxParamSetHandle paramSet,
+       const char* name)
+{
+    OfxParamHandle param = 0;
+    int value = 0;
+
+    if ( (gParamSuite->paramGetHandle(paramSet, name, &param, 0) != kOfxStatOK) ||
+         (gParamSuite->paramGetValue(param, &value) != kOfxStatOK) ) {
+        return 0;
+    }
+
+    return value;
+}
+
+// sets a key of the first "count" parameters at the time of the overlay action to (1, 1), or deletes their keys there,
+// in one edit block
+OfxStatus
+keyParams(OfxPropertySetHandle inArgs,
+          bool deleteKeys)
+{
+    void* instance = 0;
+    OfxParamSetHandle paramSet = 0;
+    double time = 0.;
+
+    if ( (gPropSuite->propGetPointer(inArgs, kOfxPropEffectInstance, 0, &instance) != kOfxStatOK) || !instance ||
+         (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) != kOfxStatOK) ||
+         (gEffectSuite->getParamSet( (OfxImageEffectHandle)instance, &paramSet ) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+    const int count = getInt(paramSet, "count");
+    gInBlock = true;
+    gParamSuite->paramEditBegin(paramSet, deleteKeys ? "deleteKeys" : "setKeys");
+    for (int i = 0; i < count; ++i) {
+        char name[16];
+        paramName( i, name, sizeof(name) );
+        OfxParamHandle param = 0;
+        if (gParamSuite->paramGetHandle(paramSet, name, &param, 0) != kOfxStatOK) {
+            break; // past the last parameter
+        }
+        if (deleteKeys) {
+            gParamSuite->paramDeleteKey(param, time);
+        } else {
+            gParamSuite->paramSetValueAtTime(param, time, 1., 1.);
+        }
+    }
+    gParamSuite->paramEditEnd(paramSet);
+    gInBlock = false;
+
+    return kOfxStatOK;
+}
+
+OfxStatus
+overlayMain(const char* action,
+            const void* /*handle*/,
+            OfxPropertySetHandle inArgs,
+            OfxPropertySetHandle /*outArgs*/)
+{
+    if (std::strcmp(action, kOfxInteractActionKeyDown) == 0) {
+        int key = 0;
+        if (gPropSuite->propGetInt(inArgs, kOfxPropKeySym, 0, &key) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        if ( (key == kOfxKey_k) || (key == kOfxKey_K) ) {
+            return keyParams(inArgs, false);
+        }
+        if ( (key == kOfxKey_l) || (key == kOfxKey_L) ) {
+            return keyParams(inArgs, true);
+        }
+    }
+
+    return kOfxStatReplyDefault;
+}
+
+// the checks of a change of a parameter "p<i>" (see the comment at the top)
+OfxStatus
+instanceChanged(OfxImageEffectHandle effect,
+                OfxPropertySetHandle inArgs)
+{
+    const char* name = 0;
+    double time = 0.;
+    OfxParamSetHandle paramSet = 0;
+
+    if ( (gPropSuite->propGetString(inArgs, kOfxPropName, 0, &name) != kOfxStatOK) || !name || (name[0] != 'p') ||
+         (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) != kOfxStatOK) ||
+         (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ) {
+        return kOfxStatReplyDefault;
+    }
+    if ( gInBlock || !getInt(paramSet, "check") ) {
+        return kOfxStatOK;
+    }
+    natronTestIncrementCounter("ManyKeys.changed");
+    const int count = getInt(paramSet, "count");
+    bool mixed = false;
+    bool partial = false;
+    double first = 0.;
+    for (int i = 0; i < count; ++i) {
+        char pname[16];
+        paramName( i, pname, sizeof(pname) );
+        OfxParamHandle param = 0;
+        double x = 0., y = 0.;
+        if (gParamSuite->paramGetHandle(paramSet, pname, &param, 0) != kOfxStatOK) {
+            break; // past the last parameter
+        }
+        if (gParamSuite->paramGetValueAtTime(param, time, &x, &y) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        if (x != y) {
+            mixed = true;
+        }
+        if (i == 0) {
+            first = x;
+        } else if ( (x != first) || (y != first) ) {
+            partial = true;
+        }
+    }
+    if (mixed) {
+        natronTestIncrementCounter("ManyKeys.mixed");
+    }
+    if (partial) {
+        natronTestIncrementCounter("ManyKeys.partial");
+    }
+
+    return kOfxStatOK;
+}
+
+OfxStatus
+defineParams(OfxImageEffectHandle effect,
+             int params)
+{
+    OfxParamSetHandle paramSet = 0;
+
+    if (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    for (int i = 0; i < params; ++i) {
+        char name[16];
+        paramName( i, name, sizeof(name) );
+        OfxPropertySetHandle props;
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble2D, name, &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetString(props, kOfxParamPropDoubleType, 0, kOfxParamDoubleTypePlain);
+    }
+    const char* ints[] = { "count", "check" };
+    const int defaults[] = { params, 0 };
+    for (int i = 0; i < 2; ++i) {
+        OfxPropertySetHandle props;
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, ints[i], &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 0);
+        gPropSuite->propSetInt(props, kOfxParamPropDefault, 0, defaults[i]);
+    }
+
+    return kOfxStatOK;
+}
+
+// the main entry of both plug-ins, which differ only in their number of parameters and their label
+OfxStatus
+pluginMain(int params,
+           const char* label,
+           const char* action,
+           const void* handle,
+           OfxPropertySetHandle inArgs,
+           OfxPropertySetHandle outArgs)
+{
+    OfxImageEffectHandle effect = (OfxImageEffectHandle)handle;
+
+    if (std::strcmp(action, kOfxActionLoad) == 0) {
+        if (!gHost) {
+            return kOfxStatErrMissingHostFeature;
+        }
+        gPropSuite = (const OfxPropertySuiteV1*)gHost->fetchSuite(gHost->host, kOfxPropertySuite, 1);
+        gEffectSuite = (const OfxImageEffectSuiteV1*)gHost->fetchSuite(gHost->host, kOfxImageEffectSuite, 1);
+        gParamSuite = (const OfxParameterSuiteV1*)gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1);
+
+        return (gPropSuite && gEffectSuite && gParamSuite) ? kOfxStatOK : kOfxStatErrMissingHostFeature;
+    }
+    if (std::strcmp(action, kOfxActionDescribe) == 0) {
+        OfxPropertySetHandle props;
+        OfxStatus stat = gEffectSuite->getPropertySet(effect, &props);
+        if (stat != kOfxStatOK) {
+            return stat;
+        }
+        gPropSuite->propSetString(props, kOfxPropLabel, 0, label);
+        gPropSuite->propSetString(props, kOfxImageEffectPluginPropGrouping, 0, "Other/Test");
+        gPropSuite->propSetString(props, kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextFilter);
+        gPropSuite->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat);
+        gPropSuite->propSetString(props, kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe);
+        gPropSuite->propSetPointer(props, kOfxImageEffectPluginPropOverlayInteractV1, 0, (void*)&overlayMain);
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxImageEffectActionDescribeInContext) == 0) {
+        const char* clips[] = { kOfxImageEffectSimpleSourceClipName, kOfxImageEffectOutputClipName };
+        for (int i = 0; i < 2; ++i) {
+            OfxPropertySetHandle props;
+            OfxStatus stat = gEffectSuite->clipDefine(effect, clips[i], &props);
+            if (stat != kOfxStatOK) {
+                return stat;
+            }
+            gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
+        }
+
+        return defineParams(effect, params);
+    }
+    if (std::strcmp(action, kOfxActionInstanceChanged) == 0) {
+        return instanceChanged(effect, inArgs);
+    }
+    if (std::strcmp(action, kOfxImageEffectActionIsIdentity) == 0) {
+        gPropSuite->propSetString(outArgs, kOfxPropName, 0, kOfxImageEffectSimpleSourceClipName);
+
+        return kOfxStatOK;
+    }
+
+    return kOfxStatReplyDefault;
+}
+
+void
+setHost(OfxHost* host)
+{
+    gHost = host;
+}
+
+OfxStatus
+manyKeysPluginMain(const char* action,
+                   const void* handle,
+                   OfxPropertySetHandle inArgs,
+                   OfxPropertySetHandle outArgs)
+{
+    return pluginMain(kManyParams, "ManyKeysTest", action, handle, inArgs, outArgs);
+}
+
+OfxStatus
+manyKeysSmallPluginMain(const char* action,
+                        const void* handle,
+                        OfxPropertySetHandle inArgs,
+                        OfxPropertySetHandle outArgs)
+{
+    return pluginMain(kSmallParams, "ManyKeysSmallTest", action, handle, inArgs, outArgs);
+}
+
+OfxPlugin gPlugin = {
+    kOfxImageEffectPluginApi, 1, "net.natron.test.ManyKeys", 1, 0, setHost, manyKeysPluginMain
+};
+NatronTestPluginRegistrar gRegistrar(&gPlugin);
+OfxPlugin gSmallPlugin = {
+    kOfxImageEffectPluginApi, 1, "net.natron.test.ManyKeysSmall", 1, 0, setHost, manyKeysSmallPluginMain
+};
+NatronTestPluginRegistrar gSmallRegistrar(&gSmallPlugin);
+} // anonymous namespace
