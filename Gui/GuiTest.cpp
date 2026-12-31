@@ -1744,6 +1744,35 @@ keyText(Qt::Key key,
     return text;
 }
 
+// Whether Qt's shortcut map would trigger a in w: an action with Qt::WidgetShortcut only when w is one of its widgets,
+// with Qt::WidgetWithChildrenShortcut when w or one of its ancestors is (the Qt::ShortcutContext documentation; e.g.
+// the Connect Viewer to Input actions, which are the viewer input menus' only). The window and application shortcuts
+// are triggered as before.
+bool
+shortcutContextMatches(const QAction* a,
+                       QWidget* w)
+{
+    const Qt::ShortcutContext context = a->shortcutContext();
+    if ( (context != Qt::WidgetShortcut) && (context != Qt::WidgetWithChildrenShortcut) ) {
+        return true;
+    }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    const QList<QObject*> owners = a->associatedObjects();
+#else
+    const QList<QWidget*> owners = a->associatedWidgets();
+#endif
+    for (QWidget* p = w; p; p = p->parentWidget()) {
+        if ( owners.contains(p) ) {
+            return true;
+        }
+        if (context == Qt::WidgetShortcut) {
+            break;
+        }
+    }
+
+    return false;
+}
+
 // Delivers a key as Qt does: a ShortcutOverride event, then a matching shortcut, else the key events.
 void
 sendKeyCombination(QWidget* w,
@@ -1783,6 +1812,11 @@ sendKeyCombination(QWidget* w,
         }
         for (QAction* a : actions) {
             if ( !a->isEnabled() || !a->shortcuts().contains(seq) ) {
+                continue;
+            }
+            if ( !shortcutContextMatches(a, w) ) {
+                std::cout << "NatronGuiTest: shortcut " << seq.toString(QKeySequence::PortableText).toStdString()
+                          << " of \"" << a->text().toStdString() << "\" is not for this widget" << std::endl;
                 continue;
             }
             std::cout << "NatronGuiTest: shortcut " << seq.toString(QKeySequence::PortableText).toStdString()

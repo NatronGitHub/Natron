@@ -1,7 +1,8 @@
 # Viewer inputs A and B and the wipe (#2316): the input connected last is shown as A, the A menu of the viewer
 # chooses A, W toggles the wipe between A and B (W-Under), the B menu (enabled with any compositing operator)
 # chooses B, the compositing menu sets the operator, a drag of the wipe centre moves the split, Shift+F centres the
-# wipe under the pointer, the number keys show an input as A (Shift: as B), and Switch Input A and B swaps them.
+# wipe under the pointer, the number keys show an input as A (Shift: as B) and, in the viewer, turn the wipe on when A
+# and B differ (the Preferences' "Automatically enable wipe", on by default), and Switch Input A and B swaps them.
 # Checked on the displayed pixels of a red and a blue constant on the viewer's inputs 1 and 2.
 import NatronEngine
 import NatronGuiTest
@@ -117,7 +118,9 @@ check(v.getCompositingOperator() == Operator.eViewerCompositingOperatorNone,
 NatronGuiTest.sendKey("Viewer1", "1")
 wait_idle()
 check(v.getAInput() == 0, "the 1 key: input A is %d, not 0" % v.getAInput())
-check_colors(("red", "red"), "the 1 key")
+check(v.getCompositingOperator() == Operator.eViewerCompositingOperatorWipeUnder,
+      "the 1 key (A red, B blue): the operator is %s, not the wipe" % v.getCompositingOperator())
+check_colors(("red", "blue"), "the 1 key")
 NatronGuiTest.sendKey("Viewer1", "2")
 wait_idle()
 check(v.getAInput() == 1, "the 2 key: input A is %d, not 1" % v.getAInput())

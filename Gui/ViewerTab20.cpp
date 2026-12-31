@@ -1013,7 +1013,7 @@ ViewerTab::notifyOverlaysKeyDown(const RenderScale & renderScale,
     bool isModifier = QtEnumConvert::isModifierKey( (Qt::Key)e->key() );
     Qt::Key qKey = (Qt::Key)e->key();
     Qt::KeyboardModifiers qMods = e->modifiers();
-    Key natronKey = QtEnumConvert::fromQtKey(qKey );
+    Key natronKey = QtEnumConvert::fromQtKey(qKey, qMods);
     KeyboardModifiers natronMod = QtEnumConvert::fromQtModifiers(qMods);
     NodesList nodes;
     getGui()->getNodesEntitledForOverlays(nodes);
@@ -1027,6 +1027,24 @@ ViewerTab::notifyOverlaysKeyDown(const RenderScale & renderScale,
             }
 
             return true;
+        }
+    }
+
+    if (!isModifier) {
+        // The in-viewer shortcuts of a node without an overlay interact: Gui::getNodesEntitledForOverlays() leaves it
+        // out (Node::shouldDrawOverlay() needs an overlay), so the loop above never looked them up. Only the shortcut
+        // lookup runs here, under the other conditions of Node::shouldDrawOverlay(); overlay key and focus events
+        // are unchanged.
+        for (const ViewerTabPrivate::PluginViewerContext& context : _imp->currentNodeContext) {
+            const NodeGuiPtr nodeGui = context.currentNode.lock();
+            const NodePtr node = nodeGui ? nodeGui->getNode() : NodePtr();
+            if ( !node || node->hasOverlay() || node->getRotoContext() || !node->isActivated() || node->isNodeDisabled() ||
+                 node->getParentMultiInstance() || !node->isSettingsPanelVisible() || node->isSettingsPanelMinimized() ) {
+                continue;
+            }
+            if ( checkNodeViewerContextShortcuts(node, qKey, qMods) ) {
+                return true;
+            }
         }
     }
 
@@ -1087,7 +1105,7 @@ ViewerTab::notifyOverlaysKeyUp(const RenderScale & renderScale,
         if (!isInActiveViewerUI) {
             effect->setCurrentViewportForOverlays_public(_imp->viewer);
             bool caught = effect->onOverlayKeyUp_public( time, renderScale, view,
-                                                         QtEnumConvert::fromQtKey( (Qt::Key)e->key() ), QtEnumConvert::fromQtModifiers( e->modifiers() ),
+                                                         QtEnumConvert::fromQtKey( (Qt::Key)e->key(), e->modifiers() ), QtEnumConvert::fromQtModifiers( e->modifiers() ),
                                                          e->text() );
             _imp->recordOverlayEvent(*it, caught);
             didSomething |= caught;
@@ -1182,7 +1200,7 @@ ViewerTab::notifyOverlaysKeyRepeat(const RenderScale & renderScale,
 
     Qt::Key qKey = (Qt::Key)e->key();
     Qt::KeyboardModifiers qMods = e->modifiers();
-    Key natronKey = QtEnumConvert::fromQtKey( qKey);
+    Key natronKey = QtEnumConvert::fromQtKey(qKey, qMods);
     KeyboardModifiers natronMod = QtEnumConvert::fromQtModifiers( qMods );
     NodesList nodes;
     getGui()->getNodesEntitledForOverlays(nodes);

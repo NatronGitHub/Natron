@@ -605,7 +605,7 @@ CustomParamInteract::keyPressEvent(QKeyEvent* e)
     scale.x = scale.y = 1.;
     double time = _imp->knob.lock()->getKnob()->getHolder()->getApp()->getTimeLine()->currentFrame();
     QByteArray keyStr = OfxParamOverlayInteract::keyStringFromText( e->text() );
-    const Key key = QtEnumConvert::fromQtKey( (Qt::Key)e->key() );
+    const Key key = QtEnumConvert::fromQtKey( (Qt::Key)e->key(), e->modifiers() );
     _imp->entryPoint->setKeyModifiers( keyModifiersAfterKeyEvent(key, QtEnumConvert::fromQtModifiers( e->modifiers() ), true) );
     OfxStatus stat;
     {
@@ -628,12 +628,19 @@ CustomParamInteract::keyPressEvent(QKeyEvent* e)
 void
 CustomParamInteract::keyReleaseEvent(QKeyEvent* e)
 {
+    // X11 and Wayland send a held key as auto-repeat release and press pairs: the interact gets one key up, when the
+    // key is released, as the viewer overlays (ViewerTab::keyReleaseEvent())
+    if ( e->isAutoRepeat() ) {
+        e->ignore();
+
+        return;
+    }
     OfxPointD scale;
 
     scale.x = scale.y = 1.;
     double time = _imp->knob.lock()->getKnob()->getHolder()->getApp()->getTimeLine()->currentFrame();
     QByteArray keyStr = OfxParamOverlayInteract::keyStringFromText( e->text() );
-    const Key key = QtEnumConvert::fromQtKey( (Qt::Key)e->key() );
+    const Key key = QtEnumConvert::fromQtKey( (Qt::Key)e->key(), e->modifiers() );
     _imp->entryPoint->setKeyModifiers( keyModifiersAfterKeyEvent(key, QtEnumConvert::fromQtModifiers( e->modifiers() ), false) );
     OfxStatus stat;
     {

@@ -1,7 +1,8 @@
 # Node Graph (#2980, https://github.com/NatronGitHub/Natron/issues/2980): the arrows of the Viewer's inputs that it
 # doesn't show are dashed. The first input connected becomes both A and B, and B is only shown with a compositing
 # operator (wipe...): without one, its arrow must be dashed when another input is shown as A. Checked with three nodes
-# connected one after the other, the number keys, the wipe (W), Shift+number and the A and B menus. The solid arrows are
+# connected one after the other, the number keys (in the viewer, they turn the wipe on when A and B differ: the
+# Preferences' "Automatically enable wipe", on by default), the wipe (W), Shift+number and the A and B menus. The solid arrows are
 # not faded as those of optional inputs.
 import NatronGuiTest
 from natrontest import *
@@ -38,15 +39,16 @@ for i, node in enumerate(nodes):
 
 # the number keys change A (with a node selected, they connect it)
 app.clearSelection()
-for i in (1, 0, 2):
+# B stays the first input connected: the 2 key turns the wipe on, which shows B too
+for i, expected in ((1, [0, 1]), (0, [0]), (2, [0, 2])):
     NatronGuiTest.sendKey("Viewer1", str(i + 1))
-    check_solid([i], "the %d key" % (i + 1))
+    check_solid(expected, "the %d key" % (i + 1))
 
-# W: the wipe shows B (the first input connected) too; W again: A only
+# W: the wipe off, A only; W again: B (the first input connected) too
 NatronGuiTest.sendKey("Viewer1", "W")
-check_solid([0, 2], "W (turns the wipe on)")
+check_solid([2], "W (turns the wipe off)")
 NatronGuiTest.sendKey("Viewer1", "W")
-check_solid([2], "W (turns it off)")
+check_solid([0, 2], "W (turns it on)")
 
 # Shift+2: input 2 as B, with a wipe
 NatronGuiTest.sendKey("Viewer1", "Shift+2")
