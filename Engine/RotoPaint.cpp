@@ -3418,7 +3418,7 @@ RotoPaint::onOverlayPenDown(double time,
             std::list<RemoveFeatherUndoCommand::RemoveFeatherData> datas;
             RemoveFeatherUndoCommand::RemoveFeatherData data;
             data.curve = nearbyBezier;
-            data.newPoints.push_back(nearbyCP.first->isFeatherPoint() ? nearbyCP.first : nearbyCP.second);
+            data.points.push_back(nearbyCP.first->isFeatherPoint() ? nearbyCP.first : nearbyCP.second);
             datas.push_back(data);
             pushUndoCommand( new RemoveFeatherUndoCommand(_imp->ui, datas) );
             didSomething = true;

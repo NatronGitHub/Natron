@@ -1127,11 +1127,10 @@ RemoveFeatherUndoCommand::RemoveFeatherUndoCommand(const RotoPaintInteractPtr& r
     , _roto(roto)
     , _firstRedocalled(false)
     , _datas(datas)
+    , _shapes()
 {
-    for (std::list<RemoveFeatherData>::iterator it = _datas.begin(); it != _datas.end(); ++it) {
-        for (std::list<BezierCPPtr>::const_iterator it2 = it->newPoints.begin(); it2 != it->newPoints.end(); ++it2) {
-            it->oldPoints.push_back( BezierCPPtr( new BezierCP(**it2) ) );
-        }
+    for (std::list<RemoveFeatherData>::const_iterator it = _datas.begin(); it != _datas.end(); ++it) {
+        _shapes.record(it->curve);
     }
     setText( tr("Remove feather").toStdString() );
 }
@@ -1143,14 +1142,7 @@ RemoveFeatherUndoCommand::~RemoveFeatherUndoCommand()
 void
 RemoveFeatherUndoCommand::undo()
 {
-    for (std::list<RemoveFeatherData>::iterator it = _datas.begin(); it != _datas.end(); ++it) {
-        std::list<BezierCPPtr>::const_iterator itOld = it->oldPoints.begin();
-        for (std::list<BezierCPPtr>::const_iterator itNew = it->newPoints.begin();
-             itNew != it->newPoints.end(); ++itNew, ++itOld) {
-            (*itNew)->clone(**itOld);
-        }
-        it->curve->incrementNodesAge();
-    }
+    _shapes.restore();
     RotoPaintInteractPtr roto = _roto.lock();
     if (!roto) {
         return;
@@ -1161,18 +1153,15 @@ RemoveFeatherUndoCommand::undo()
 void
 RemoveFeatherUndoCommand::redo()
 {
-    for (std::list<RemoveFeatherData>::iterator it = _datas.begin(); it != _datas.end(); ++it) {
-        std::list<BezierCPPtr>::const_iterator itOld = it->oldPoints.begin();
-        for (std::list<BezierCPPtr>::const_iterator itNew = it->newPoints.begin();
-             itNew != it->newPoints.end(); ++itNew, ++itOld) {
-            (*itOld)->clone(**itNew);
-            try {
-                it->curve->removeFeatherAtIndex( it->curve->getFeatherPointIndex(*itNew) );
-            } catch (...) {
-                ///the point doesn't exist anymore, just do nothing
-                return;
+    for (std::list<RemoveFeatherData>::const_iterator it = _datas.begin(); it != _datas.end(); ++it) {
+        for (std::list<BezierCPPtr>::const_iterator it2 = it->points.begin(); it2 != it->points.end(); ++it2) {
+            const int index = it->curve->getFeatherPointIndex(*it2);
+            if (index >= 0) {
+                it->curve->removeFeatherAtIndex(index);
             }
         }
+        // the orientation is the one of the feather polygon
+        it->curve->refreshPolygonOrientation(false);
     }
     RotoPaintInteractPtr roto = _roto.lock();
     if (!roto) {

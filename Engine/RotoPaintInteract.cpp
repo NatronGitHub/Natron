@@ -1950,40 +1950,8 @@ RotoPaintInteract::cuspSelectedCurve()
     return false;
 }
 
-bool
-RotoPaintInteract::removeFeatherForSelectedCurve()
-{
-    std::list<RemoveFeatherUndoCommand::RemoveFeatherData> datas;
-
-    if ( !selectedCps.empty() ) {
-        for (SelectedCPs::const_iterator it = selectedCps.begin(); it != selectedCps.end(); ++it) {
-            RemoveFeatherUndoCommand::RemoveFeatherData data;
-            data.curve = it->first->getBezier();
-            data.newPoints = data.curve->getFeatherPoints();
-            datas.push_back(data);
-        }
-    } else {
-        for (SelectedItems::const_iterator it = selectedItems.begin(); it != selectedItems.end(); ++it) {
-            BezierPtr bezier = std::dynamic_pointer_cast<Bezier>(*it);
-            if (bezier) {
-                RemoveFeatherUndoCommand::RemoveFeatherData data;
-                data.curve = bezier;
-                data.newPoints = bezier->getFeatherPoints();
-                datas.push_back(data);
-            }
-        }
-    }
-    if ( !datas.empty() ) {
-        p->publicInterface->pushUndoCommand( new RemoveFeatherUndoCommand(shared_from_this(), datas) );
-
-        return true;
-    }
-
-    return false;
-}
-
-bool
-RotoPaintInteract::reverseFeatherOfSelectedCurves()
+std::list<BezierPtr>
+RotoPaintInteract::getSelectedCurvesWithFeatherPoints() const
 {
     // each shape once, whatever the number of its points that are selected
     std::list<BezierPtr> curves;
@@ -2003,6 +1971,35 @@ RotoPaintInteract::reverseFeatherOfSelectedCurves()
             addCurve( std::dynamic_pointer_cast<Bezier>(*it) );
         }
     }
+
+    return curves;
+}
+
+bool
+RotoPaintInteract::removeFeatherForSelectedCurve()
+{
+    const std::list<BezierPtr> curves = getSelectedCurvesWithFeatherPoints();
+
+    if ( curves.empty() ) {
+        return false;
+    }
+    std::list<RemoveFeatherUndoCommand::RemoveFeatherData> datas;
+    for (std::list<BezierPtr>::const_iterator it = curves.begin(); it != curves.end(); ++it) {
+        RemoveFeatherUndoCommand::RemoveFeatherData data;
+        data.curve = *it;
+        data.points = (*it)->getFeatherPoints();
+        datas.push_back(data);
+    }
+    p->publicInterface->pushUndoCommand( new RemoveFeatherUndoCommand(shared_from_this(), datas) );
+
+    return true;
+}
+
+bool
+RotoPaintInteract::reverseFeatherOfSelectedCurves()
+{
+    const std::list<BezierPtr> curves = getSelectedCurvesWithFeatherPoints();
+
     if ( curves.empty() ) {
         return false;
     }

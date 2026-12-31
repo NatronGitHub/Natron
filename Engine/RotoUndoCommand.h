@@ -374,7 +374,7 @@ public:
     struct RemoveFeatherData
     {
         BezierPtr curve;
-        std::list<BezierCPPtr> oldPoints, newPoints;
+        std::list<BezierCPPtr> points; //< its feather points to put back on their control points
     };
 
 
@@ -390,6 +390,7 @@ private:
     RotoPaintInteractWPtr _roto;
     bool _firstRedocalled;
     std::list<RemoveFeatherData> _datas;
+    BezierShapeStates _shapes; //< the shapes before the command
 };
 
 /**
