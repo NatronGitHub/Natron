@@ -1441,3 +1441,25 @@ TEST(ProjectOcioConfig, ConfigInNonAsciiFolderKeepsItsCharacters)
         EXPECT_TRUE( settings->isOcioEnvAtStartupInherited() );
     }
 }
+
+// A configuration in a root folder: [OCIO] is the root, with its separator (the final "/" was removed, which left
+// [OCIO] "", so that the project kept the [OCIO] of the previous configuration, or "D:" for the root of drive D); the
+// final "/" of another folder still goes. The file needn't exist: Settings::setCurrentOcioConfig() only sets $OCIO and
+// the [OCIO] project path.
+TEST(ProjectOcioConfig, ConfigInARootFolder)
+{
+    OcioConfigScope scope;
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    for (const QString& root : { QDir::rootPath(), QString::fromUtf8("D:/") }) {
+        appPTR->getCurrentSettings()->setCurrentOcioConfig( root + QString::fromUtf8("config.ocio") );
+        EXPECT_EQ( root.toStdString(), ocioProjectPath(project) );
+    }
+    // another folder loses its final "/" only, as in 2.5: on Windows, a final backslash stays, which the values that
+    // 2.5 saved in that folder need ([OCIO]luts/a.cube)
+    appPTR->getCurrentSettings()->setCurrentOcioConfig( QString::fromUtf8("/NatronTest/ocio/config.ocio") );
+    EXPECT_EQ( std::string("/NatronTest/ocio"), ocioProjectPath(project) );
+#ifdef __NATRON_WIN32__
+    appPTR->getCurrentSettings()->setCurrentOcioConfig( QString::fromUtf8("C:\\ocio\\config.ocio") );
+    EXPECT_EQ( std::string("C:\\ocio\\"), ocioProjectPath(project) );
+#endif
+}
