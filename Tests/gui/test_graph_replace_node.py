@@ -1,6 +1,8 @@
 # Edit > Replace With... in the right-click menu of the Node Graph (#784): the node chosen in the node creation dialog
 # takes the place of the selected node, with its inputs and its outputs (replaceNode(), Engine/NodeUpgrade.cpp), in one
 # undo step.
+# NatronGuiTest: timeout 300
+# (some twenty replacements, each with its menu and its dialog: over a minute on a busy machine)
 import NatronGuiTest
 from natrontest import *
 
@@ -49,10 +51,24 @@ def graph(group=app):
     return dict((n.getScriptName(), (n.getPluginID(), inputs(n))) for n in group.getChildren())
 
 
+def focus_main_window():
+    """On X11, gives the main window the real focus, which the windows of these tests don't take, as when a user clicks
+    in it. When the menu closes, it takes the keyboard focus from Natron: without a window to give it back to, Qt finds
+    the application inactive 100 ms later, and closes every popup, the dialog too (seen in one opening in ten or so)."""
+    QtGui, QtWidgets = qt_modules()[1:]
+    if QtGui.QGuiApplication.platformName() != "xcb":
+        return
+    window = find_widgets(lambda w: w.metaObject().className() == "Natron::Gui")[0]
+    if not window.isActiveWindow():
+        window.activateWindow()
+        check(wait_until(window.isActiveWindow, 10), "the main window didn't get the focus")
+
+
 def open_replace_dialog(node, target="NodeGraph"):
     app.clearSelection()
     app.selectNode(node, True)
     wait_idle()
+    focus_main_window()
     # the menu, then the popup of the dialog, which is left open (see open_tab_dialog())
     NatronGuiTest.setDialogAnswers([MENU_ITEM, lambda title, text, class_name: None])
     click(target, *node_center(node), button="right")
