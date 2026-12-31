@@ -48,6 +48,7 @@
 
 #include "Engine/AppManager.h"
 #include "Engine/Curve.h"
+#include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/OfxEffectInstance.h"
@@ -324,6 +325,99 @@ TEST_F(OfxParamKeysTest, DeleteKeyOfLinkedDimension)
     EXPECT_EQ( 2, master->getKeyFramesCount(ViewIdx(0), 0) );
     EXPECT_EQ( std::vector<double>({ 10., 20. }), keyTimes(p) );
     EXPECT_EQ( count, NatronTestPlugin::counter(changed) );
+}
+
+// During a render, the values that the plug-in sets on the main thread are queued until the render ends, and the
+// plug-in reads them back at once (getValue() reads the GUI value there): its keys too. A plug-in that adds keys, then
+// reads the keys to set a value at each of them (an instanceChanged that changes the number of control points), saw the
+// keys of the render, without those it had just set (#1913). The render to disk of the node holds its values as the
+// render of a Viewer does in the Natron application, where the tests can't run (KnobHelper::holdForDiskRender()).
+TEST_F(OfxParamKeysTest, KeysSetDuringRender)
+{
+    if ( skipped() ) {
+        return;
+    }
+    const OfxParameterSuiteV1* suite = NatronTestPlugin::parameterSuite();
+    KnobDoublePtr k = knob("doubleFrom");
+    OfxParamHandle p = param("doubleFrom");
+    const EffectInstancePtr effect = _node->getEffectInstance();
+    ASSERT_TRUE(suite && k && p && effect);
+    ASSERT_EQ( kOfxStatOK, suite->paramSetValueAtTime(p, 1., 0.25) );
+
+    effect->setDiskRenderInProgress(true);
+    ASSERT_EQ( kOfxStatOK, suite->paramSetValueAtTime(p, 5., 0.75) );
+    // (queued: the render's curve doesn't have it)
+    EXPECT_EQ( 1, k->getKeyFramesCount(ViewIdx(0), 0) );
+    EXPECT_EQ( std::vector<double>({ 1., 5. }), keyTimes(p) );
+    int index = 1234;
+    EXPECT_EQ( kOfxStatOK, suite->paramGetKeyIndex(p, 5., 0, &index) );
+    EXPECT_EQ(1, index);
+    index = 1234;
+    EXPECT_EQ( kOfxStatOK, suite->paramGetKeyIndex(p, 3., 1, &index) );
+    EXPECT_EQ(1, index);
+    index = 1234;
+    EXPECT_EQ( kOfxStatOK, suite->paramGetKeyIndex(p, 10., -1, &index) );
+    EXPECT_EQ(1, index);
+    effect->setDiskRenderInProgress(false);
+    effect->applyValuesQueuedDuringDiskRender();
+
+    EXPECT_EQ( 2, k->getKeyFramesCount(ViewIdx(0), 0) );
+    EXPECT_EQ( std::vector<double>({ 1., 5. }), keyTimes(p) );
+}
+
+// The keys deleted during a render: a key of the render's curve, and a key queued during the render, which doesn't
+// come back when the render ends.
+TEST_F(OfxParamKeysTest, KeysDeletedDuringRender)
+{
+    if ( skipped() ) {
+        return;
+    }
+    const OfxParameterSuiteV1* suite = NatronTestPlugin::parameterSuite();
+    KnobDoublePtr k = knob("doubleFrom");
+    OfxParamHandle p = param("doubleFrom");
+    const EffectInstancePtr effect = _node->getEffectInstance();
+    ASSERT_TRUE(suite && k && p && effect);
+    ASSERT_EQ( kOfxStatOK, suite->paramSetValueAtTime(p, 1., 0.25) );
+    ASSERT_EQ( kOfxStatOK, suite->paramSetValueAtTime(p, 5., 0.75) );
+
+    effect->setDiskRenderInProgress(true);
+    EXPECT_EQ( kOfxStatOK, suite->paramDeleteKey(p, 5.) );
+    EXPECT_EQ( std::vector<double>(1, 1.), keyTimes(p) );
+    ASSERT_EQ( kOfxStatOK, suite->paramSetValueAtTime(p, 8., 0.5) );
+    EXPECT_EQ( std::vector<double>({ 1., 8. }), keyTimes(p) );
+    EXPECT_EQ( kOfxStatOK, suite->paramDeleteKey(p, 8.) );
+    EXPECT_EQ( std::vector<double>(1, 1.), keyTimes(p) );
+    EXPECT_EQ( kOfxStatErrBadIndex, suite->paramDeleteKey(p, 8.) );
+    effect->setDiskRenderInProgress(false);
+    effect->applyValuesQueuedDuringDiskRender();
+
+    EXPECT_EQ( 1, k->getKeyFramesCount(ViewIdx(0), 0) );
+    EXPECT_EQ( std::vector<double>(1, 1.), keyTimes(p) );
+}
+
+// A linked dimension has the keys of its master during a render too, those queued on the master included.
+TEST_F(OfxParamKeysTest, KeysOfLinkedDimensionDuringRender)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobDoublePtr master = knob("doubleFrom");
+    KnobDoublePtr linked = knob("double2DTo");
+    OfxParamHandle p = param("double2DTo");
+    const EffectInstancePtr effect = _node->getEffectInstance();
+    ASSERT_TRUE(master && linked && p && effect);
+    master->setValueAtTime(10., 1., ViewSpec::all(), 0);
+    ASSERT_TRUE( linked->slaveTo(1, master, 0) );
+
+    effect->setDiskRenderInProgress(true);
+    EXPECT_EQ( std::vector<double>(1, 10.), keyTimes(p) );
+    master->setValueAtTime(20., 2., ViewSpec::all(), 0);
+    EXPECT_EQ( 1, master->getKeyFramesCount(ViewIdx(0), 0) );
+    EXPECT_EQ( std::vector<double>({ 10., 20. }), keyTimes(p) );
+    effect->setDiskRenderInProgress(false);
+    effect->applyValuesQueuedDuringDiskRender();
+
+    EXPECT_EQ( std::vector<double>({ 10., 20. }), keyTimes(p) );
 }
 
 // The position and the size of a Natron rectangle are dimensions 0-1 and 2-3 of one knob: each half has the keys

@@ -1206,6 +1206,12 @@ KnobHelper::deleteValuesAtTime(CurveChangeReason curveChangeReason,
 
     // before the check: the keys queued during the last render may animate it, on the curve that the edit changes
     const bool useGuiCurve = useGuiCurveForKeyframeEdit();
+    if (!useGuiCurve) {
+        // as deleteValueAtTimeWithReason()
+        for (std::list<double>::const_iterator it = times.begin(); it != times.end(); ++it) {
+            removeQueuedKeyFrames(dimension, *it);
+        }
+    }
     if ( !isEditedCurveAnimated(useGuiCurve, view, dimension) ) {
         return;
     }
@@ -1300,6 +1306,11 @@ KnobHelper::deleteValueAtTimeWithReason(CurveChangeReason curveChangeReason,
 
     // before the check: the keys queued during the last render may animate it, on the curve that the edit changes
     const bool useGuiCurve = useGuiCurveForKeyframeEdit();
+    if (!useGuiCurve) {
+        // during a render that edits the internal curve, a key queued at this time would come back when it ends
+        // (the GUI curve has the queued keys, addQueuedKeyFrameToGuiCurve())
+        removeQueuedKeyFrames(dimension, time);
+    }
     if ( !isEditedCurveAnimated(useGuiCurve, view, dimension) ) {
         return;
     }

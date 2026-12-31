@@ -40,6 +40,8 @@
 #include <ofxhUtilities.h> // OFX::IsNaN
 
 #include <QDebug>
+#include <QtCore/QCoreApplication>
+#include <QtCore/QThread>
 
 #include "Global/GlobalDefines.h"
 #include "Global/MathUtils.h"
@@ -207,6 +209,21 @@ getValueKnob(const KnobIPtr& knob,
     }
 }
 
+// The curve of the keys that the plug-in sees on dimension of knob (its own curve, not its master's). A plug-in that
+// sets a value while its node renders reads it back at once on the main thread (getValue() reads the GUI value there,
+// with the sets queued until the render ends), and so its keys: the curve with the keys queued during the render
+// (Knob<T>::getCurveWithQueuedKeys()). A render thread reads the curve that the render reads.
+static CurvePtr
+getPluginCurve(const KnobIPtr& knob,
+               int dimension)
+{
+    if ( qApp && ( QThread::currentThread() == qApp->thread() ) ) {
+        return knob->getCurveWithQueuedKeys(dimension);
+    }
+
+    return knob->getCurve(ViewIdx(0), dimension, true /*byPassMaster*/);
+}
+
 // The keys of a parameter, as the plug-in sees them (paramGetNumKeys, paramGetKeyTime, paramGetKeyIndex,
 // paramDeleteKey): those of the dimensions [startDim, endDim) of the knob (-1: all of them). "Returns the number of
 // keyframes in the parameter" (paramGetNumKeys, ofxParam.h): the keys of a parameter are the times of the keys of
@@ -248,7 +265,8 @@ getOfxKeyFrames(KnobI* knob,
         if ( !valueKnob->getExpression(dim).empty() ) {
             hasExpression = true;
         }
-        CurvePtr curve = knob->getCurve(ViewIdx(0), i);
+        // the keys of the knob that holds the value (the master of a linked dimension, as KnobHelper::getCurve())
+        const CurvePtr curve = getPluginCurve(valueKnob, dim);
         if (curve) {
             KeyFrameSet dimKeys = curve->getKeyFrames_mt_safe();
             for (KeyFrameSet::iterator it = dimKeys.begin(); it != dimKeys.end(); ++it) {
@@ -376,7 +394,7 @@ deleteKey(const KnobIPtr& knob,
     // change, and fail with a GUI. A linked dimension has the keys of its master, which stay: the value of a linked
     // dimension can't be changed (OfxParamToKnob::isAutoKeyingForOfx()). The fake keys of an expression are no keys.
     for (int i = startDim; i < endDim; ++i) {
-        const CurvePtr curve = knob->getCurve(ViewIdx(0), i, true /*byPassMaster*/);
+        const CurvePtr curve = getPluginCurve(knob, i);
         if ( !curve || knob->isSlave(i) ) {
             continue;
         }
