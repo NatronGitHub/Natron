@@ -462,6 +462,9 @@ public:
         int masterDimension;
     };
     std::vector<RemovedLink> linksRemovedByDeactivate;
+    // The clones of this node that deactivate() made independent (onMasterNodeDeactivated()), which activate() makes
+    // its clones again. Main thread only.
+    NodesWList clonesMadeIndependentByDeactivate;
     mutable QMutex activatedMutex; //< protects activated
     bool activated;
     Plugin* plugin; //< the plugin which stores the function to instantiate the effect

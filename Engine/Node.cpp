@@ -4680,6 +4680,7 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
     }
     /*Removing this node from the output of all inputs*/
     _imp->deactivatedState.clear();
+    _imp->clonesMadeIndependentByDeactivate.clear();
 
 
     std::vector<NodePtr> inputsQueueCopy;
@@ -4946,6 +4947,21 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
     }
     Q_EMIT activated(triggerRender);
 
+
+    // The clones that deactivate() made independent, without the links of their parameters, which are among those
+    // restored below (or by the caller, if it unlinked them itself: NodeUpgradeUndo). Before the links, which a clone
+    // doesn't list one by one (onKnobSlaved()).
+    {
+        NodesWList clones;
+        clones.swap(_imp->clonesMadeIndependentByDeactivate);
+        for (const NodeWPtr& weakClone : clones) {
+            const NodePtr clone = weakClone.lock();
+            const EffectInstancePtr cloneEffect = clone ? clone->getEffectInstance() : EffectInstancePtr();
+            if (cloneEffect) {
+                cloneEffect->slaveAllKnobs(_imp->effect.get(), true);
+            }
+        }
+    }
 
     // The links of the other nodes that deactivate() removed, unless the knob was linked to another one since (#2450)
     {
@@ -6323,6 +6339,9 @@ Node::onMasterNodeDeactivated()
     assert( QThread::currentThread() == qApp->thread() );
     if (!_imp->effect) {
         return;
+    }
+    if ( const NodePtr master = getMasterNode() ) {
+        master->_imp->clonesMadeIndependentByDeactivate.push_back( shared_from_this() );
     }
     _imp->effect->unslaveAllKnobs();
 }
