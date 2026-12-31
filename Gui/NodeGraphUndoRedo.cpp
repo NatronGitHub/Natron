@@ -537,7 +537,7 @@ ConnectCommand::doConnect(const NodeGuiPtr &oldSrc,
     if (isViewer) {
         ///if the node is an inspector  disconnect any current connection between the inspector and the _newSrc
         for (int i = 0; i < internalDst->getNInputs(); ++i) {
-            if ( (i != inputNb) && (internalDst->getInput(i) == internalNewSrc) ) {
+            if ( (i != inputNb) && (internalDst->getRealGuiInput(i) == internalNewSrc) ) {
                 internalDst->disconnectInput(i);
             }
         }

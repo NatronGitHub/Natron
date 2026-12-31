@@ -1634,8 +1634,8 @@ Node::inputIndex(const NodePtr& n) const
     }
 
     ///No need to lock this is only called by the main-thread
-    for (std::size_t i = 0; i < _imp->inputs.size(); ++i) {
-        if (_imp->inputs[i].lock() == n) {
+    for (std::size_t i = 0; i < _imp->guiInputs.size(); ++i) {
+        if (_imp->guiInputs[i].lock() == n) {
             return i;
         }
     }
@@ -1782,7 +1782,7 @@ Node::getPreferredInputInternal(bool connected) const
             std::string inputLabel = getInputLabel(i);
             //printf("%d->%s\n", i, inputLabel.c_str());
             if (inputLabel == kOfxImageEffectSimpleSourceClipName) {
-                inputs[i] = getInput(i);
+                inputs[i] = (connected ? getInput(i) : getGuiInput(i));
                 if ( (connected && inputs[i]) || (!connected && !inputs[i]) ) {
                     return i;
                 }
@@ -1813,13 +1813,13 @@ Node::getPreferredInputInternal(bool connected) const
         foundOther = inputA;
     }
     if (inputToFind != -1) {
-        inputs[inputToFind] = getInput(inputToFind);
+        inputs[inputToFind] = (connected ? getInput(inputToFind) : getGuiInput(inputToFind));
         if ( (connected && inputs[inputToFind]) || (!connected && !inputs[inputToFind]) ) {
             return inputToFind;
         }
     }
     if (foundOther != -1) {
-        inputs[foundOther] = getInput(foundOther);
+        inputs[foundOther] = (connected ? getInput(foundOther) : getGuiInput(foundOther));
         if ( (connected && inputs[foundOther]) || (!connected && !inputs[foundOther]) ) {
             return foundOther;
         }
@@ -1828,7 +1828,7 @@ Node::getPreferredInputInternal(bool connected) const
 
     for (int i = 0; i < nInputs; ++i) {
         if (!inputs[i]) {
-            inputs[i] = getInput(i);
+            inputs[i] = (connected ? getInput(i) : getGuiInput(i));
         }
     }
 
@@ -2441,7 +2441,7 @@ InspectorNode::getPreferredInputInternal(bool connected) const
     for (int i = 0; i < maxinputs; ++i) {
         std::string inputLabel = getInputLabel(i);
         if (inputLabel == inputNameToFind) {
-            NodePtr inp = getInput(i);
+            NodePtr inp = (connected ? getInput(i) : getGuiInput(i));
             if ( (connected && inp) || (!connected && !inp) ) {
                 return i;
             }
@@ -2450,7 +2450,7 @@ InspectorNode::getPreferredInputInternal(bool connected) const
         }
     }
     if (foundOther != -1) {
-        NodePtr inp = getInput(foundOther);
+        NodePtr inp = (connected ? getInput(foundOther) : getGuiInput(foundOther));
         if ( (connected && inp) || (!connected && !inp) ) {
             return foundOther;
         }
@@ -2458,7 +2458,7 @@ InspectorNode::getPreferredInputInternal(bool connected) const
 
     int maxInputs = getNInputs();
     for (int i = 0; i < maxInputs; ++i) {
-        NodePtr inp = getInput(i);
+        NodePtr inp = (connected ? getInput(i) : getGuiInput(i));
         if ( (!inp && !connected) || (inp && connected) ) {
             return i;
         }

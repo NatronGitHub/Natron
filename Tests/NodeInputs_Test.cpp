@@ -1137,3 +1137,47 @@ TEST(NodeInputs, ConnectionsMadeDuringARenderAreSaved)
     EXPECT_TRUE( exported.contains( connection(b) ) ) << exported.toStdString();
     EXPECT_FALSE( exported.contains( connection(a) ) );
 }
+
+// The edits of the graph during a render choose, find and replace the inputs that the graph shows; the render keeps
+// its own (getPreferredInput()).
+TEST(NodeInputs, EditsDuringARenderUseTheInputsOfTheGraph)
+{
+    NatronTest::NodeScope nodes;
+    const NodePtr a = nodes.create(PLUGINID_NATRON_DOT);
+    const NodePtr b = nodes.create(PLUGINID_NATRON_DOT);
+    const NodePtr x = nodes.create(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( a && b && x );
+
+    { // A just connected to X, then B inserted between them
+        const RenderingFlagSetter render(x);
+        ASSERT_TRUE( x->connectInput(a, 0) );
+        EXPECT_EQ( -1, x->getPreferredInputForConnection() );
+        EXPECT_EQ( -1, x->getPreferredInput() ) << "the render has no input yet";
+        EXPECT_EQ( 0, x->inputIndex(a) );
+        EXPECT_TRUE( NodeCollection::connectNodes(0, b, x, true) );
+        EXPECT_EQ( b, x->getGuiInput(0) );
+        EXPECT_EQ( a, b->getGuiInput(0) );
+        // and B just connected, disconnected
+        EXPECT_TRUE( NodeCollection::disconnectNodes(b, x) );
+        EXPECT_FALSE( x->getGuiInput(0) );
+    }
+    x->dequeueActions();
+    b->dequeueActions();
+    ASSERT_FALSE( x->getInput(0) );
+    b->disconnectInput(0);
+
+    // A just disconnected from X, then B connected
+    ASSERT_TRUE( x->connectInput(a, 0) );
+    {
+        const RenderingFlagSetter render(x);
+        ASSERT_EQ( 0, x->disconnectInput(0) );
+        EXPECT_EQ( 0, x->getPreferredInputForConnection() );
+        EXPECT_EQ( 0, x->getPreferredInput() ) << "the render still reads A";
+        EXPECT_EQ( -1, x->inputIndex(a) );
+        EXPECT_TRUE( NodeCollection::connectNodes(0, b, x, true) );
+        EXPECT_EQ( b, x->getGuiInput(0) );
+        EXPECT_FALSE( b->getGuiInput(0) );
+    }
+    x->dequeueActions();
+    EXPECT_EQ( b, x->getInput(0) );
+}

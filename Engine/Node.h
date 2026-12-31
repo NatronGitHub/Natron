@@ -574,8 +574,8 @@ public:
     std::vector<NodeWPtr> getInputs_copy() const WARN_UNUSED_RETURN;
 
     /**
-     * @brief Returns the input index of the node n if it exists,
-     * -1 otherwise.
+     * @brief Returns the input that the node n is connected to in the graph (getGuiInputs()), for an edit of it,
+     * -1 if none.
      **/
     int inputIndex(const NodePtr& n) const;
 
@@ -614,7 +614,8 @@ public:
      * on which input it should connect a new node.
      * It returns the first non optional empty input or the first optional
      * empty input if they are all optionals, or -1 if nothing matches the 2 first conditions..
-     * if all inputs are connected.
+     * if all inputs are connected (in the graph: getGuiInputs()). getPreferredInput(), which renders call, returns a
+     * connected input of the render.
      **/
     virtual int getPreferredInputForConnection()  const;
     virtual int getPreferredInput() const;

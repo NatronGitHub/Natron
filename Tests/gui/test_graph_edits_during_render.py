@@ -78,5 +78,91 @@ check_inputs([(new, mid.getScriptName()), (gone, None)], "the undo of the creati
 redo()
 check_inputs(after_creation, "the redo of the creation")
 
+# a Viewer, which has a node on one of its inputs only: the inputs that count are those of the graph
+viewer = viewer_node(app)
+viewer.setPosition(2000, 600)
+va, vb = dot("ViewA", 1900, 0), dot("ViewB", 2100, 0)
+
+
+def view(first, second):
+    """Connects first and second (or None) to the first two inputs of the Viewer."""
+    for i in range(2):
+        viewer.disconnectInput(i)
+    for i, node in enumerate((first, second)):
+        check(node is None or viewer.connectInput(i, node), "couldn't connect the Viewer")
+    wait_idle()
+
+
+def check_viewer(first, second, what):
+    got = (input_name(viewer, 0), input_name(viewer, 1))
+    check(got == (first, second), "%s: the Viewer reads %r" % (what, got))
+
+
+view(va, None)
+held([viewer], lambda: (viewer.disconnectInput(0), viewer.connectInput(0, va)))
+check_viewer("ViewA", None, "a node disconnected and connected again")
+view(va, None)
+held([viewer], lambda: (viewer.disconnectInput(0), viewer.connectInput(0, vb), viewer.connectInput(1, va)))
+check_viewer("ViewB", "ViewA", "a node replaced, then connected to another input")
+
+
+def select_only(node):
+    app.clearSelection()
+    app.selectNode(node, True)
+
+
+def show(*nodes):
+    """Frames nodes in the Node Graph, and leaves them selected."""
+    app.clearSelection()
+    for node in nodes:
+        app.selectNode(node, False)
+    wait_idle()
+    NatronGuiTest.sendKey("NodeGraph", "F")
+    wait_idle()
+
+
+# the deletion of the node just connected again, and its undo, both during the render
+view(va, None)
+select_only(va)
+wait_idle()
+held([viewer], lambda: (viewer.disconnectInput(0), viewer.connectInput(0, vb), viewer.disconnectInput(0),
+                        viewer.connectInput(0, va), NatronGuiTest.sendKey("NodeGraph", "Delete"),
+                        NatronGuiTest.sendKey("NodeGraph", "Ctrl+Z")))
+check_viewer("ViewA", None, "a deletion and its undo during the render")
+
+# the key 2 connects the selected node, just connected to the first input, to the second one
+view(None, vb)
+select_only(va)
+wait_idle()
+held([viewer], lambda: (viewer.connectInput(0, va), NatronGuiTest.sendKey("NodeGraph", "2")))
+check_viewer(None, "ViewA", "a node connected to one input, then to another")
+
+# a node created above the Viewer: its first input, just disconnected, is free
+view(va, None)
+before = set(n.getScriptName() for n in app.getChildren())
+click("NodeGraph", *node_center(viewer))
+check(selected_names() == [viewer.getScriptName()], "the click selected %r" % selected_names())
+open_tab_dialog()
+NatronGuiTest.sendKey("NodeCreationDialogLineEdit", "D, O, T")
+wait_idle()
+held([viewer], lambda: (viewer.disconnectInput(0), NatronGuiTest.sendKey("NodeCreationDialogLineEdit", "Return")))
+created = [n.getScriptName() for n in app.getChildren() if n.getScriptName() not in before]
+check(len(created) == 1, "created %r" % created)
+check_viewer(created[0], None, "a node created above the Viewer")
+
+# a node dropped on an arrow (Ctrl+drag) keeps the input that it was just given, after the undo too
+src, mid, new, gone = make_dots(2400)
+other = dot("Other2400", 2250, 0)
+show(src, mid, new, gone, other)  # a node is dropped only on the arrows in view
+app.clearSelection()
+wait_idle()
+(x1, y1), (x2, y2) = node_center(mid), node_center(gone)
+held([new], lambda: (new.connectInput(0, other),
+                     NatronGuiTest.drag("NodeGraph", *node_center(new), (x1 + x2) / 2.0, (y1 + y2) / 2.0, steps=20,
+                                        modifiers="Ctrl")))
+check_inputs([(gone, new.getScriptName()), (new, other.getScriptName())], "a node dropped on an arrow during a render")
+undo()
+check_inputs([(gone, mid.getScriptName()), (new, other.getScriptName())], "the undo of the drop")
+
 check_no_traceback("editing the graph during a render")
 print("PASS")

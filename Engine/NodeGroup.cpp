@@ -945,7 +945,7 @@ NodeCollection::connectNodes(int inputNumber,
     ////Only called by the main-thread
     assert( QThread::currentThread() == qApp->thread() );
 
-    NodePtr existingInput = output->getRealInput(inputNumber);
+    NodePtr existingInput = output->getRealGuiInput(inputNumber);
     if (force && existingInput) {
         bool ok = disconnectNodes(existingInput, output);
         if (!ok) {
@@ -1029,7 +1029,7 @@ NodeCollection::disconnectNodes(const NodePtr& input,
 
     int inputsCount = input->getNInputs();
     if (inputsCount == 1) {
-        inputToReconnectTo = input->getInput(0);
+        inputToReconnectTo = input->getGuiInput(0);
     }
 
 
