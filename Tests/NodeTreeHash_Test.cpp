@@ -29,6 +29,7 @@
 
 #include "Global/Macros.h"
 
+#include <list>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -42,6 +43,8 @@
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/Format.h"
+#include "Engine/ImageKey.h"
+#include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/NodeSerialization.h"
@@ -86,8 +89,26 @@ toString(const RectD& rod)
            std::to_string(rod.y2) + ")";
 }
 
-// Renders filter, connected to generator, then disconnects it: its hash must change, and it must render nothing, not
-// the image cached while it was connected.
+// true if the image cache has an image of node at time 1, view 0, under hash (the key of a render of renderFrame()).
+// A node without outputs caches its image only with its "forceCaching" parameter on (Node::shouldCacheOutput()).
+bool
+hasCachedImage(const NodePtr& node,
+               U64 hash)
+{
+    for (bool frameVaryingOrAnimated : { false, true }) {
+        std::list<ImagePtr> images;
+        const ImageKey key(node.get(), hash, frameVaryingOrAnimated, 1., ViewIdx(0), 1.,
+                           false /*draftMode*/, false /*fullScaleWithDownscaleInputs*/, false /*thumbnail*/);
+        if ( appPTR->getImage(key, &images) && !images.empty() ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// Renders filter (whose forceCaching parameter is on), connected to generator, then disconnects it: its hash must
+// change, so that the image cached while it was connected is not its image any more, and it must render nothing.
 void
 checkDisconnectionChangesHash(const NodePtr& generator,
                               const NodePtr& filter)
@@ -95,24 +116,26 @@ checkDisconnectionChangesHash(const NodePtr& generator,
     ASSERT_EQ( generator, filter->getInput(0) );
     // connected, the filter has a region of definition, else the checks after the disconnection could not fail
     RectD connectedRoD;
-    ASSERT_EQ( eStatusOK, filter->getEffectInstance()->getRegionOfDefinition_public(filter->getHashValue(), 1., RenderScale::identity, ViewIdx(0), &connectedRoD, nullptr) );
+    ASSERT_EQ( eStatusOK, NatronTestPlugin::regionOfDefinition(filter, filter->getHashValue(), 1., 0, &connectedRoD) );
     ASSERT_FALSE( connectedRoD.isNull() );
     EXPECT_TRUE( bool( NatronTestPlugin::renderFrame(filter, 1.) ) );
     const U64 connectedHash = filter->getHashValue();
+    // the render cached its image, else the check of the cache after the disconnection could not fail
+    ASSERT_TRUE( hasCachedImage(filter, connectedHash) ) << "the connected render cached no image";
 
     ASSERT_TRUE( Project::disconnectNodes(generator, filter) );
     EXPECT_NE( connectedHash, filter->getHashValue() ) << "the hash is the one the node had before its input was connected";
+    // the image cached while the filter was connected is not found under its hash (#1847)
+    EXPECT_FALSE( hasCachedImage( filter, filter->getHashValue() ) ) << "the image cached while the node was connected is its image (#1847)";
     // Without its Source, the filter has the project window as its region of definition, as a node with no input.
     // MultiPAR is a general-context effect with the default RoD, which for that context is "the union of the RoDs of
     // all the connected non optional input clips and the 'Source' input clip (if it exists and it is connected) at the
     // given time; if none is connected, then it is the project window" (ofxImageEffect.h,
     // kOfxImageEffectActionGetRegionOfDefinition). The project window is also the region of the generator unless it is
-    // wide, so the region doesn't always show which hash was used: the render does. "Any clip that is not optional will
-    // always be connected during a render action" (kOfxImageClipPropConnected): with its new hash, the render fails
-    // without calling the plug-in; with the hash it had while it was connected, the image cached then was used instead
-    // (#1847).
+    // wide, so the region doesn't always show which hash was used. "Any clip that is not optional will always be
+    // connected during a render action" (kOfxImageClipPropConnected): the render fails without calling the plug-in.
     RectD rod;
-    const StatusEnum stat = filter->getEffectInstance()->getRegionOfDefinition_public(filter->getHashValue(), 1., RenderScale::identity, ViewIdx(0), &rod, nullptr);
+    const StatusEnum stat = NatronTestPlugin::regionOfDefinition(filter, filter->getHashValue(), 1., 0, &rod);
     EXPECT_EQ(eStatusOK, stat);
     Format format;
     filter->getApp()->getProject()->getProjectDefaultFormat(&format);
@@ -139,6 +162,10 @@ TEST(NodeTreeHash, PastedNodes)
     const NodePtr generator = scope.create(kNatronTestPluginGenerator);
     const NodePtr filter = scope.create(kNatronTestPluginMultiPAR);
     ASSERT_TRUE(generator && filter);
+    // its image is cached (see checkDisconnectionChangesHash()): the pasted copy has it too
+    const KnobBoolPtr forceCaching = std::dynamic_pointer_cast<KnobBool>( filter->getKnobByName("forceCaching") );
+    ASSERT_TRUE(forceCaching);
+    forceCaching->setValue(true);
     ASSERT_TRUE( smallProject.project->connectNodes(0, generator, filter) );
 
     NodePtr pastedGenerator, pastedFilter;
@@ -183,6 +210,8 @@ TEST(NodeTreeHash, PyPlugInstance)
                                "    gen.getParam('wide').set(True)\n"
                                "    f = app.createNode('" kNatronTestPluginMultiPAR "', -1, group)\n"
                                "    f.setScriptName('filter')\n"
+                               // its image is cached (see checkDisconnectionChangesHash())
+                               "    f.getParam('forceCaching').setValue(True)\n"
                                "    f.connectInput(0, gen)\n"
                                // cached under the hash of the filter before its input was connected
                                "    f.getRegionOfDefinition(1, 0)\n"
