@@ -367,14 +367,16 @@ def check_remove_param_with_selected_keys():
     gen.destroy()
 
 
-def tree_items_named(tree, text):
-    """The top-level items of the tree with that object name whose text is text, hidden ones included: the rows of
-    the nodes of that label (a node of a group is nested in the Dope Sheet, under its group's row; none is counted
-    here), not the rows of parameters of that label."""
+def count_rows_named(tree, text):
+    """The number of top-level rows of the tree with that object name whose text is text, hidden ones included: the
+    rows of the nodes of that label (a node of a group is nested in the Dope Sheet, under its group's row; none is
+    counted here), not the rows of parameters of that label. Read through the model: a topLevelItem() wrapper stays
+    with the tree's wrapper, which find_widgets() keeps, and outlives its row; a node made later at its address came
+    back from createNode() as that QTreeWidgetItem (see tree_rows())."""
     trees = find_widgets(lambda w: w.objectName() == tree)
     check(len(trees) == 1, "%d trees named %s" % (len(trees), tree))
-    items = (trees[0].topLevelItem(i) for i in range(trees[0].topLevelItemCount()))
-    return [item for item in items if item.text(0) == text]
+    model = trees[0].model()
+    return sum(1 for row in range(model.rowCount()) if model.index(row, 0).data() == text)
 
 
 def check_closed_panel_keeps_its_rows_out():
@@ -393,8 +395,8 @@ def check_closed_panel_keeps_its_rows_out():
     label = gen.getLabel()
     trees = (TREE, "CurveEditorTree")
     for tree in trees:
-        check(len(tree_items_named(tree, label)) == 1, "%s has %d rows for the node with its panel open"
-              % (tree, len(tree_items_named(tree, label))))
+        check(count_rows_named(tree, label) == 1, "%s has %d rows for the node with its panel open"
+              % (tree, count_rows_named(tree, label)))
     close_settings_panel(gen)
     failures = []
     for what, edit in (("removeParam()", lambda: check(gen.removeParam(removed), "removeParam() failed")),
@@ -402,12 +404,12 @@ def check_closed_panel_keeps_its_rows_out():
         edit()
         wait_idle()
         for tree in trees:
-            n = len(tree_items_named(tree, label))
+            n = count_rows_named(tree, label)
             if n:
                 failures.append("after %s with the panel closed, %s has %d rows for the node" % (what, tree, n))
     open_settings_panel(gen)
     for tree in trees:
-        n = len(tree_items_named(tree, label))
+        n = count_rows_named(tree, label)
         if n != 1:
             failures.append("after the panel was opened again, %s has %d rows for the node, not 1" % (tree, n))
     check(not failures, "; ".join(failures))
@@ -430,12 +432,12 @@ def check_panel_created_closed_has_no_rows():
     # the Dope Sheet leaves Output nodes out (DopeSheet::addNode()); the Curve Editor shows them
     failures = []
     for tree, expected in ((TREE, 0), ("CurveEditorTree", 1)):
-        n = len(tree_items_named(tree, label))
+        n = count_rows_named(tree, label)
         if n != expected:
             failures.append("with its panel open, %s has %d rows for %s, not %d" % (tree, n, label, expected))
     close_settings_panel(output)
     for tree in (TREE, "CurveEditorTree"):
-        n = len(tree_items_named(tree, label))
+        n = count_rows_named(tree, label)
         if n:
             failures.append("with its panel closed again, %s has %d rows for %s" % (tree, n, label))
     check(not failures, "; ".join(failures))

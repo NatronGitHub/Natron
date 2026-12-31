@@ -41,6 +41,15 @@ def widget_of(class_name, cls=None):
     return found[0]
 
 
+def select_rows(tree, rows):
+    """Selects the top-level rows numbered rows of tree (the list of curves), through its selection model: no
+    QTreeWidgetItem wrapper (see tree_rows())."""
+    tree.clearSelection()
+    for row in rows:
+        tree.selectionModel().select(tree.model().index(row, 0), QtCore.QItemSelectionModel.Select
+                                     | QtCore.QItemSelectionModel.Rows)
+
+
 view = name_for_events(widget_of("Natron::CurveWidget"), "ParametricCurves")
 edited = points()
 default = points(1)
@@ -78,8 +87,7 @@ check(points(1) == default, "the curve after the undo: %r" % points(1))
 
 # Reset: the selected curve (0, the first row of the list) gets its default shape, in one undo step of the panel
 tree = widget_of("QTreeWidget")
-tree.clearSelection()
-tree.topLevelItem(0).setSelected(True)
+select_rows(tree, (0,))
 wait_idle()
 reset = [w for w in param_widgets("tCurves") if isinstance(w, QtWidgets.QAbstractButton) and w.text() == "Reset"]
 check(len(reset) == 1, "Reset buttons: %d" % len(reset))
@@ -101,9 +109,7 @@ def both():
     return (points(), points(1))
 
 
-tree.clearSelection()
-tree.topLevelItem(0).setSelected(True)
-tree.topLevelItem(1).setSelected(True)
+select_rows(tree, (0, 1))
 wait_idle()
 before = undo_index(panel)
 reset[0].click()
@@ -140,9 +146,7 @@ check(all(len(c) == 3 for c in edited3), "the edited curves of tCurves3: %r" % e
 trees3 = [w for w in param_widgets("tCurves3") if isinstance(w, QtWidgets.QTreeWidget)]
 resets3 = [w for w in param_widgets("tCurves3") if isinstance(w, QtWidgets.QAbstractButton) and w.text() == "Reset"]
 check(len(trees3) == 1 and len(resets3) == 1, "tCurves3: %d lists, %d Reset buttons" % (len(trees3), len(resets3)))
-trees3[0].clearSelection()
-trees3[0].topLevelItem(0).setSelected(True)
-trees3[0].topLevelItem(2).setSelected(True)
+select_rows(trees3[0], (0, 2))
 wait_idle()
 before = undo_index(panel3)
 resets3[0].click()

@@ -149,13 +149,29 @@ def wait_until(predicate, timeout, step=lambda: NatronGuiTest.waitIdle(0.2)):
     return True
 
 
+def _settings_panels(node):
+    """The settings panels (Natron::NodeSettingsPanel) named for node: their name is its fully qualified name."""
+    name = node.getScriptName()
+    return find_widgets(lambda w: w.metaObject().className() == "Natron::NodeSettingsPanel"
+                        and (w.objectName() == name or w.objectName().endswith("." + name)))
+
+
 def open_settings_panel(node):
-    """Opens the settings panel of node, as the Return key does in the node graph."""
+    """Opens the settings panel of node, as the Return key does in the node graph.
+
+    A viewer has no settings panel: Return shows its tab. Fails if no panel of node is shown then (Return opens the
+    panel of the selected node only when it is the only one).
+    """
     app = natron.getGuiInstance(0)
     app.clearSelection()
     app.selectNode(node, True)
     NatronGuiTest.sendKey("NodeGraph", "Return")
     wait_idle()
+    if node.getPluginID() == "fr.inria.built-in.Viewer":
+        return
+    check(any(not p.isHidden() for p in _settings_panels(node)),
+          "Return in the node graph did not open the settings panel of %s (selected: %r)"
+          % (node.getScriptName(), [n.getScriptName() for n in app.getSelectedNodes()]))
 
 
 def close_settings_panel(node):
@@ -617,10 +633,8 @@ def set_field(widget, text):
 
 def settings_panel(node):
     """The settings panel (Natron::NodeSettingsPanel) of node, by its fully qualified name."""
-    name = node.getScriptName()
-    panels = find_widgets(lambda w: w.metaObject().className() == "Natron::NodeSettingsPanel"
-                          and (w.objectName() == name or w.objectName().endswith("." + name)))
-    check(len(panels) == 1, "the settings panel of %s: %r" % (name, [p.objectName() for p in panels]))
+    panels = _settings_panels(node)
+    check(len(panels) == 1, "the settings panel of %s: %r" % (node.getScriptName(), [p.objectName() for p in panels]))
     return panels[0]
 
 
@@ -1035,13 +1049,13 @@ def show_preferences_page(label):
     window = preferences_window()
     check(window is not None, "the Preferences window is not shown")
     for tree in window.findChildren(QtWidgets.QTreeWidget):
-        items = tree.findItems(label, QtCore.Qt.MatchExactly | QtCore.Qt.MatchRecursive) if tree.isVisible() else []
-        if items:
-            tree.scrollToItem(items[0])
-            center = tree.visualItemRect(items[0]).center()
+        rows = [index for text, index in tree_rows(tree) if text == label] if tree.isVisible() else []
+        if rows:
+            tree.scrollTo(rows[0])
+            center = tree.visualRect(rows[0]).center()
             mouse_click(tree.viewport(), center.x(), center.y())
             wait_idle()
-            check(tree.currentItem() is items[0], "the click did not show the %s page" % label)
+            check(tree.currentIndex() == rows[0], "the click did not show the %s page" % label)
             return
     check(False, "no %s page in the Preferences" % label)
 

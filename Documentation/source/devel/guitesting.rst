@@ -339,9 +339,12 @@ wrappers, so such a widget is missing from their list.
 
 A test reads the rows of a tree view (e.g. the dope sheet's ``Natron::HierarchyView``) with ``tree_rows()``
 and ``tree_children()`` of ``natrontest.py``, which go through the view's model (``QModelIndex`` values), not
-with ``topLevelItem()`` and ``child()``. PySide6 makes the wrapper that ``child()`` returns a child of the
-wrapper of its parent item: when the parent's wrapper is freed during a walk, its children's wrappers become
-invalid while their rows still exist ("Internal C++ object already deleted"). Use a ``QModelIndex`` before
+with ``topLevelItem()`` and ``child()``. PySide2 and PySide6 make the item wrapper that ``topLevelItem()``
+or ``child()`` returns a child of the wrapper it was called on, the tree or the parent item. When that wrapper
+is freed during a walk, the item wrappers under it become invalid while their rows still exist ("Internal C++
+object already deleted"). When it is kept, as ``find_widgets()`` keeps the tree's wrapper until the test
+ends, the item wrapper outlives its row, and an object made later at the same address, such as the node that
+``createNode()`` returns, comes back as that ``QTreeWidgetItem``. Use a ``QModelIndex`` before
 the rows change (e.g. ``visualRect(index)`` to click a row), and don't keep the wrappers of other objects that
 are not a ``QObject`` longer than needed.
 
