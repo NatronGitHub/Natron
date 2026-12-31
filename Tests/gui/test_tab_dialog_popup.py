@@ -119,9 +119,9 @@ available = screen.availableGeometry()
 corner = available.bottomRight() - QtCore.QPoint(5, 5)
 # the node graph coordinates of the corner (NodeGraph pen events take the coordinates of the root group)
 x0, y0 = NatronGuiTest.getWidgetPosition("NodeGraph", 0, 0)[:2]
-x1, y1 = NatronGuiTest.getWidgetPosition("NodeGraph", 100, 100)[:2]
 local = graph.viewport().mapFromGlobal(corner)
-click("NodeGraph", (local.x() - x0) * 100. / (x1 - x0), (local.y() - y0) * 100. / (y1 - y0))
+click("NodeGraph", (local.x() - x0) / pixels_per_unit("NodeGraph", 0, 0, 0),
+      (local.y() - y0) / pixels_per_unit("NodeGraph", 0, 0, 1))
 dialog = open_tab_dialog()
 NatronGuiTest.sendKey("NodeCreationDialogLineEdit", "D, O, T")
 wait_idle()
