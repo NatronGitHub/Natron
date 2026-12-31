@@ -501,7 +501,7 @@ ViewerInstance::getViewerArgsAndRenderViewer(SequenceTime time,
 
 
         if ( (status[i] == eViewerRenderRetCodeFail) || (status[i] == eViewerRenderRetCodeBlack) ) {
-            disconnectTextureRequest(i, status[i] == eViewerRenderRetCodeFail);
+            disconnectTextureUnlessNewer( i, status[i] == eViewerRenderRetCodeFail, abortInfo[i]->getRenderAge() );
         } else {
             assert(args[i] && args[i]->params);
             assert(args[i]->params->textureIndex == i);
@@ -631,7 +631,11 @@ ViewerInstance::renderViewer(ViewIdx view,
             }
 
             if (ret[i] == eViewerRenderRetCodeBlack) {
-                disconnectTexture(args[i]->params->textureIndex, false);
+                if (isSequentialRender) {
+                    disconnectTexture(args[i]->params->textureIndex, false);
+                } else {
+                    disconnectTextureUnlessNewer( args[i]->params->textureIndex, false, args[i]->params->abortInfo->getRenderAge() );
+                }
             }
 
             if (ret[i] == eViewerRenderRetCodeFail) {
@@ -3496,6 +3500,32 @@ ViewerInstance::getMipmapLevelFromZoomFactor() const
     double closestPowerOf2 = zoomFactor >= 1 ? 1 : std::pow( 2, -std::ceil(std::log(zoomFactor) / M_LN2) );
 
     return std::log(closestPowerOf2) / M_LN2;
+}
+
+void
+ViewerInstance::disconnectViewerUnlessNewer(const std::array<U64, 2>& renderAges)
+{
+    // at once on the main thread; else after the images already handed to it, which the ages compared there include
+    QMetaObject::invokeMethod(this, [this, renderAges]() {
+        if ( _imp->checkAgeNoUpdate(0, renderAges[0]) && _imp->checkAgeNoUpdate(1, renderAges[1]) ) {
+            // a render that an exception ended has not done it: an older image must not replace the cleared viewer
+            _imp->checkAndUpdateDisplayAge(0, renderAges[0]);
+            _imp->checkAndUpdateDisplayAge(1, renderAges[1]);
+            disconnectViewer();
+        }
+    });
+}
+
+void
+ViewerInstance::disconnectTextureUnlessNewer(int index,
+                                             bool clearRod,
+                                             U64 renderAge)
+{
+    QMetaObject::invokeMethod(this, [this, index, clearRod, renderAge]() {
+        if ( _imp->checkAgeNoUpdate(index, renderAge) ) {
+            disconnectTexture(index, clearRod);
+        }
+    });
 }
 
 double

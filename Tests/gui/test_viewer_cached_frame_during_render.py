@@ -1,7 +1,8 @@
 # A frame that is still rendering when the viewer goes on to another one, already in the viewer cache and so displayed
 # at once, must not replace it when it finishes: the viewer would show another frame than the current one until the next
 # render. It may be displayed only as long as nothing newer is (feedback, while the newer frame renders too).
-# A render that failed must not change what happens to the next ones.
+# A render that failed must not change what happens to the next ones, nor clear the viewer once a newer frame is
+# displayed.
 # Pull request: https://github.com/NatronGitHub/Natron/pull/3419
 # The render waits in net.natron.test.GatedRender (Tests/OfxTestPlugin/NatronTestPluginGatedRender.cpp) until
 # "GatedRender.go" is set, and fails if "GatedRender.fail" was set when it started; its image is 0.5, which a Grade
@@ -116,4 +117,16 @@ renders = test_plugin_counter("GatedRender.gateRenders")
 v.seek(9)
 end_render(9, "back to the frame rendered after a failure")
 check(test_plugin_counter("GatedRender.gateRenders") == renders, "frame 9 renders again: its render was aborted")
+# frame 8 renders, then frame 3, displayed from the cache: the failure of frame 8 doesn't clear it
+seek_in_failing_render(8)
+v.seek(3)
+wait_for(lambda: displayed_frame() == 3, "frame 3, in the cache, is not displayed while frame 8 renders")
+end_render(3, "a cached frame, then the failure of another one")
+# the same when frame 8 fails after frame 7 was requested, but before it is displayed: this script doesn't serve the
+# events in between. The time only lets frame 8 fail: too short, this is the case above
+seek_in_failing_render(8)
+v.seek(7)
+set_test_plugin_counter("GatedRender.go", 1)
+time.sleep(0.5)
+end_render(7, "a cached frame, requested before the failure of another one")
 check(test_plugin_counter("GatedRender.waitTimeout") == 0, "a render waited for more than 10 s")

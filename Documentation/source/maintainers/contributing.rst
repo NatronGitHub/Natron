@@ -297,7 +297,7 @@ state, the project and the displayed pixels (``Tests/gui``):
   playback in and out points, playback forward and backward (L, J) and stop (K), the frames it shows, its loop at
   the in and out points and the Bounce mode, a keyframe seek and parameter changes during a playback.
 - ``test_viewer_cached_frame_during_render``: a seek to a frame in the cache while another one renders: the late frame
-  doesn't replace the current one. A render that fails: the next ones are not aborted.
+  doesn't replace the current one. A render that fails: the next ones are not aborted, and a newer frame stays displayed.
 - ``test_viewer_display_options``: the checkerboard, clip to format (its button and Shift+C).
 - ``test_viewer_overlay_info``: the overlays of the nodes whose settings panel is open, hidden parameters, O.
 - ``test_overlay_focus``: the keyboard focus of the OpenFX interacts: GainFocus before any pen or key action, from

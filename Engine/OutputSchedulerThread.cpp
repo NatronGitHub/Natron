@@ -3913,7 +3913,7 @@ public:
         if (stat == ViewerInstance::eViewerRenderRetCodeFail) {
             ///Don't report any error message otherwise we will flood the viewer with irrelevant messages such as
             ///"Render failed", instead we let the plug-in that failed post an error message which will be more helpful.
-            _args->viewer->disconnectViewer();
+            _args->viewer->disconnectViewerUnlessNewer({ { _args->abortInfo[0]->getRenderAge(), _args->abortInfo[1]->getRenderAge() } });
             ret.clear();
         } else {
             for (int i = 0; i < 2; ++i) {

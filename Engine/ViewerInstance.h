@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <array>
 #include <string>
 
 #include "Engine/OutputEffectInstance.h"
@@ -249,6 +250,17 @@ public:
     void disconnectViewer();
 
     void disconnectTexture(int index, bool clearRod);
+
+    /**
+     * @brief The same after a render of the current frame that failed or is black, whose request of the input i has the
+     * age renderAges[i] (renderAge). The main thread does it, unless a more recent request of one of the inputs (of
+     * the input) is then displayed, or has failed. A request fails as soon as it is made for an input without an
+     * image, such as B without a wipe: disconnectViewerUnlessNewer() then does nothing if any more recent request
+     * exists, which displays its image or clears the viewer when it ends.
+     **/
+    void disconnectViewerUnlessNewer(const std::array<U64, 2>& renderAges);
+
+    void disconnectTextureUnlessNewer(int index, bool clearRod, U64 renderAge);
 
     int getLutType() const WARN_UNUSED_RETURN;
 
