@@ -80,14 +80,15 @@ wait_idle()
 x0 = x.getValue()
 NatronGuiTest.sendKey("Viewer1", "L")
 try:
-    NatronGuiTest.waitIdle(0.3, 0.0)
+    check_playback_runs(app, "L")
     y.setValue(y.getValue() + 1.0)
     NatronGuiTest.waitIdle(0.25, 0.0)
     NatronGuiTest.sendKey("Viewer1", "E")
     NatronGuiTest.waitIdle(0.1, 0.0)
+    check_playback_runs(app, "E during a playback")
 finally:
     NatronGuiTest.sendKey("Viewer1", "K")
-check(NatronGuiTest.waitIdle(10), "a parameter change during a playback, then K: K did not stop the playback")
+check_playback_stopped(app, "a parameter change during a playback, then K")
 print("E during a playback, after a parameter change: x %r -> %r" % (x0, x.getValue()))
 check(x.getValue() == x0 + 1.0, "E during a playback, after a parameter change: x is %r instead of %r"
       % (x.getValue(), x0 + 1.0))
