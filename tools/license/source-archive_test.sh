@@ -1107,6 +1107,34 @@ if [ "$s" = 1 ] && grep -q "^Error: cannot check out file://$tmp/gone\.git at $(
 else
     fail "stage: a commit that the repository lacks: status $s" "$(cat "$tmp/log")"
 fi
+# a git source that can't be cloned (invent.kde.org refuses GitHub's runners): SourceForge's
+# archive of the commit is taken; without one, or with a file that is no archive, stage fails and
+# keeps nothing
+manifest "$tmp/m-refused" linux-x86_64 "Natron-$c" "$(printf 'git\tgone\tfile://%s/refused.git\t%s' "$tmp" "$gc")"
+for has in archive page nothing; do
+    sf=$tmp/sf-refused-$has
+    mkdir -p "$sf/git"
+    case $has in
+        archive) cp "$tmp/st11/Third_Party/Sources/git/gone-$gc.tar.xz" "$sf/git/" ;;
+        page) echo "<html>" > "$sf/git/gone-$gc.tar.xz" ;;
+    esac
+    f=$tmp/st-refused-$has/Third_Party/Sources/git/gone-$gc.tar.xz
+    s=0; SOURCE_ARCHIVE_SF_DOWNLOAD=file://$sf "$script" stage -n "$tmp/nat" -o "$tmp/st-refused-$has" -L "$tmp/listing" "$tmp/m-refused" > "$tmp/log" 2>&1 || s=$?
+    if [ $has = archive ]; then
+        if [ "$s" = 0 ] && cmp -s "$f" "$sf/git/gone-$gc.tar.xz" &&
+            grep -qx "git/gone-$gc.tar.xz" "$tmp/st-refused-$has/upload-upstream.txt" &&
+            grep -q "^file://$tmp/refused\.git can't be cloned: took git/gone-$gc\.tar\.xz from SourceForge$" "$tmp/log"; then
+            pass "stage: a git source that can't be cloned is taken from SourceForge"
+        else
+            fail "stage: a git source that can't be cloned: status $s" "$(cat "$tmp/log")"
+        fi
+    elif [ "$s" = 1 ] && [ ! -e "$f" ] &&
+        grep -q "^Error: cannot clone file://$tmp/refused\.git, and cannot download git/gone-$gc\.tar\.xz from SourceForge$" "$tmp/log"; then
+        pass "stage: a git source that can't be cloned fails when SourceForge has $has"
+    else
+        fail "stage: a git source that can't be cloned, SourceForge has $has: status $s" "$(cat "$tmp/log")"
+    fi
+done
 
 # stage, a plug-in repository's bundle: its folder, and the plug-in with its submodules (-n: its clone)
 git init -q "$tmp/plug" && echo plug > "$tmp/plug/p.txt" && git -C "$tmp/plug" add p.txt &&

@@ -388,7 +388,11 @@ so:
   is ``MSYS2+2Fmingw-w64-qt5-base-5.15.19+2Bkde+2Br96-3.src.tar.zst``. The
   mapping is reversible: the asset names give back the paths of the mirror.
   The git archives (``git/<name>-<commit>.tar.xz``) are upstream files too:
-  ``git+2F<name>-<commit>.tar.xz``.
+  ``git+2F<name>-<commit>.tar.xz``. CI makes one from a clone of its
+  repository, or, when the repository's server refuses the clone
+  (invent.kde.org refuses GitHub's runners), copies SourceForge's archive:
+  have it there before the package that needs it is built. ``stage``, run on
+  the sources of the new package repository zip as below, makes it.
 
 GitHub refuses a file of 2 GiB or more, and the scripts refuse to stage one
 (the largest today, the Qt 5 source, is under 700 MB). An upload cut short

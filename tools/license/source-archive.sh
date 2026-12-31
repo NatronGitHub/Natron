@@ -168,11 +168,11 @@
 #       write the same files: collect each bundle with its own -a ARCH-LABEL). It downloads every
 #       upstream file that the mirror doesn't have yet (from its own URLs, else the mirror),
 #       checks its sha256 (a URL that serves other bytes than the pinned file is skipped for the
-#       next one, e.g. an archive that its server builds on the fly), archives the git sources and
-#       the commit with its submodules (GIT: a clone of Natron, or of the plug-in repository of an
-#       -i ID, that has the commit), checks that every file is below SourceForge's 10 GB limit, and
-#       prints the rsync commands that upload STAGEDIR (with rsync 3, not openrsync: see
-#       upload_rsync). It uploads nothing.
+#       next one, e.g. an archive that its server builds on the fly), archives the git sources (or
+#       takes SourceForge's archive of one that can't be cloned) and the commit with its submodules
+#       (GIT: a clone of Natron, or of the plug-in repository of an -i ID, that has the commit),
+#       checks that every file is below SourceForge's 10 GB limit, and prints the rsync commands
+#       that upload STAGEDIR (with rsync 3, not openrsync: see upload_rsync). It uploads nothing.
 #       LISTING: the mirror's listing, "<size> <path>" lines (else read, read-only, with sftp as
 #       SF_USER: mirror_listing). A file of the mirror is the file of its name, unless the
 #       manifest gives its size (MacPorts) and the mirror's copy has another: a distfile replaced
@@ -1352,14 +1352,26 @@ macports_url() {
     esac
 }
 
-# git_archive NAME URL COMMIT OUT: OUT.tar.xz with the tree of COMMIT and its submodules. A
+# git_archive NAME URL COMMIT OUT [DEST]: OUT.tar.xz with the tree of COMMIT and its submodules. A
 # COMMIT that the clone lacks (no branch or tag of URL has it any more: a rebased or deleted
 # branch) is fetched by its sha, which GitHub serves until it garbage-collects it; git submodule
-# update does the same for the commits of the submodules.
+# update does the same for the commits of the submodules. A URL that can't be cloned
+# (invent.kde.org refuses GitHub's runners with an HTTP 403): the archive DEST of SourceForge, if
+# DEST is given and SourceForge has it.
 git_archive() {
-    local name="$1" url="$2" commit="$3" out="$4" work
+    local name="$1" url="$2" commit="$3" out="$4" dest="${5:-}" work
     work=$(mktemp -d)
-    git clone -q "$url" "$work/$name" || { rm -rf "$work"; die "cannot clone $url"; }
+    if ! git clone -q "$url" "$work/$name"; then
+        rm -rf "$work"
+        [ -n "$dest" ] || die "cannot clone $url"
+        # (a web page or a cut download is no archive)
+        if fetch "$out" - "$SF_DOWNLOAD/$dest" && tar -tJf "$out" > /dev/null; then
+            echo "$url can't be cloned: took $dest from SourceForge" >&2
+            return
+        fi
+        rm -f "$out"
+        die "cannot clone $url, and cannot download $dest from SourceForge"
+    fi
     if ! git -C "$work/$name" cat-file -e "$commit^{commit}" 2> /dev/null; then
         echo "$commit is on no branch or tag of $url: fetching it by its sha" >&2
         if ! git -C "$work/$name" fetch -q --depth 1 origin "$commit"; then
@@ -1866,7 +1878,7 @@ cmd_stage() {
                     name=$dest url=$sha commit=$urls
                     dest="git/$name-$commit.tar.xz"
                     if ! on_mirror "$stage/.listing" "$dest"; then
-                        [ -s "$top/$dest" ] || git_archive "$name" "$url" "$commit" "$top/$dest"
+                        [ -s "$top/$dest" ] || git_archive "$name" "$url" "$commit" "$top/$dest" "$dest"
                         echo "$dest" >> "$stage/upload-upstream.txt"
                     fi
                     tab git "$name" "$url" "$commit" "$dest" >> "$top/$id/SOURCES-MANIFEST-$platform.txt"
