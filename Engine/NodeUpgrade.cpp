@@ -1759,6 +1759,54 @@ createdNodes(const std::list<NodeUpgradeResult>& reports)
     return nodes;
 }
 
+// The inputs that a Viewer shows (A and B)
+struct ViewerInputs
+{
+    NodeWPtr viewer;
+    int a;
+    int b;
+};
+
+std::vector<ViewerInputs>
+inputsOfViewers(const AppInstancePtr& app)
+{
+    std::vector<ViewerInputs> inputs;
+    NodesList nodes;
+    app->getProject()->getNodes_recursive(nodes, true);
+    for (const NodePtr& node : nodes) {
+        const InspectorNode* const viewer = node->isEffectViewer() ? dynamic_cast<const InspectorNode*>( node.get() ) : nullptr;
+        if (viewer) {
+            ViewerInputs shown;
+            shown.viewer = node;
+            viewer->getActiveInputs(shown.a, shown.b);
+            inputs.push_back(shown);
+        }
+    }
+
+    return inputs;
+}
+
+// Shows again the inputs of the Viewers that are still connected: a Viewer shows as A an input that is connected again
+// (InspectorNode::refreshActiveInputs()), such as one that reads a node upgraded or replaced
+void
+showInputsOfViewers(const std::vector<ViewerInputs>& inputs)
+{
+    for (const ViewerInputs& shown : inputs) {
+        const NodePtr node = shown.viewer.lock();
+        InspectorNode* const viewer = dynamic_cast<InspectorNode*>( node.get() );
+        if (!viewer) {
+            continue;
+        }
+        int a, b;
+        viewer->getActiveInputs(a, b);
+        const int newA = ( (shown.a < 0) || viewer->getRealGuiInput(shown.a) ) ? shown.a : a;
+        const int newB = ( (shown.b < 0) || viewer->getRealGuiInput(shown.b) ) ? shown.b : b;
+        if ( (newA != a) || (newB != b) ) {
+            viewer->setActiveInputs(newA, newB);
+        }
+    }
+}
+
 // Runs upgrades, which create nodes and connect them, as a node tree creation (a paste, CreatingNodeTreeFlag_RAII):
 // the effects whose inputs the upgrades connect, the new nodes and the nodes downstream of them, are told of them once
 // the upgrades are done (AppInstance::notifyInputsConnectedInNodeTree(), kProjectLoadChangeReason), not as of inputs
@@ -1784,6 +1832,7 @@ createdNodes(const std::list<NodeUpgradeResult>& reports)
 // nodes), that creation tells the nodes and refreshes the previews once it ends. If an upgrade throws, the nodes that
 // it connected are neither refreshed nor told (InputsConnectedInNodeTree_RAII discards them), as after a paste that
 // fails; the upgrades report their errors rather than throw.
+// The Viewers still show the inputs that they showed.
 template <typename Upgrades>
 void
 upgradeAsNodeTree(const AppInstancePtr& app,
@@ -1798,7 +1847,9 @@ upgradeAsNodeTree(const AppInstancePtr& app,
     NodesList created;
     {
         const CreatingNodeTreeFlag_RAII createNodeTree(app);
+        const std::vector<ViewerInputs> viewers = inputsOfViewers(app);
         created = upgrades();
+        showInputsOfViewers(viewers);
     }
     if ( created.empty() ) {
         return;

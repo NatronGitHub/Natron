@@ -139,6 +139,24 @@ check(dot is not None and dot.getPluginID() == DOT and list(inputs(dot).values()
 check(inputs(down1) == {"Source": dot.getScriptName()}, "the output of the Dot: %r" % inputs(down1))
 check_undo_redo(graph, before, graph(), "Replace node", "NodeGraph", undo_again=True)
 
+# a viewer still shows the inputs that it showed: here its input 2 as A, where Old is its input 1
+check(viewer.connectInput(1, b), "couldn't connect input 2 of the viewer")
+v = app.getViewer("Viewer1")
+for a_input, b_input in ((1, 1), (1, 0), (0, 1)):
+    v.setAInput(a_input)
+    v.setBInput(b_input)
+    wait_idle()
+    shown = (a_input, b_input)
+    check((v.getAInput(), v.getBInput()) == shown, "the inputs of the viewer: %r" % ((v.getAInput(), v.getBInput()),))
+    check(replace(app.getNode("Old"), "Blur") is not None, "Old wasn't replaced")
+    check((v.getAInput(), v.getBInput()) == shown, "%r after the replacement of %r" % ((v.getAInput(), v.getBInput()), shown))
+    undo()
+    check((v.getAInput(), v.getBInput()) == shown, "%r after the undo of %r" % ((v.getAInput(), v.getBInput()), shown))
+    redo()
+    check((v.getAInput(), v.getBInput()) == shown, "%r after the redo of %r" % ((v.getAInput(), v.getBInput()), shown))
+    undo()
+viewer.disconnectInput(1)
+
 # a Merge by a Grade: B goes to its Source, and A, an image, not to its Mask
 merge = create(MERGE, "TwoInputs", 600, 0)
 connect(merge, "B", b)

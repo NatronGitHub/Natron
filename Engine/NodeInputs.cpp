@@ -2409,6 +2409,20 @@ InspectorNode::getActiveInputs(int & a,
 }
 
 void
+InspectorNode::setActiveInputs(int a,
+                               int b)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    {
+        QMutexLocker l(&_activeInputsMutex);
+        _activeInputs[0] = a;
+        _activeInputs[1] = b;
+    }
+    Q_EMIT activeInputsChanged();
+    Q_EMIT refreshOptionalState();
+}
+
+void
 InspectorNode::setInputA(int inputNb)
 {
     assert( QThread::currentThread() == qApp->thread() );

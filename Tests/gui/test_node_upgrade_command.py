@@ -67,6 +67,12 @@ try:
     old.setPosition(0, 0)
     src.setPosition(0, -200)
     down.setPosition(0, 200)
+    # a viewer shows Src, its input 2, and still does after the upgrade of Old, its input 1, the undo and the redo
+    viewer = viewer_node(app)
+    if viewer.getInput(0) is not None:
+        viewer.disconnectInput(0)
+    check(viewer.connectInput(0, old) and viewer.connectInput(1, src), "couldn't connect the viewer")
+    app.getViewer("Viewer1").setAInput(1)
     wait_idle()
     check(old.getParam("newInMajor2") is None, "Old was created with major 2")
 
@@ -91,6 +97,7 @@ try:
     check(len(log) == 1 and log[0]["type"] == "menu" and log[0]["answer"] == MENU_ITEM, "dialog log: %r" % log)
     after = graph_state(app, ["Old"])
     check(after == [("Old", 2, "Src", 3.0), ("Down", "Old", 2)], "after the upgrade: %r" % after)
+    check(app.getViewer("Viewer1").getAInput() == 1, "after the upgrade, the viewer shows %d" % app.getViewer("Viewer1").getAInput())
     check(app.getNode("Old").getParam("newInMajor2") is not None, "Old has no parameter of major 2")
     reports = upgrade_reports()
     # (one line per node, then its details, indented)
@@ -107,6 +114,7 @@ try:
     check_undo_redo(lambda: graph_state(app, ["Old"]), before, after, "Upgrade to Latest Version", "NodeGraph",
                     undo_again=True)
     check(app.getNode("Old").getParam("newInMajor2") is None, "the undo didn't put major 1 back")
+    check(app.getViewer("Viewer1").getAInput() == 1, "after the undo, the viewer shows %d" % app.getViewer("Viewer1").getAInput())
 
     # the report of a load: "Upgrade All Nodes" upgrades both nodes of major 1, in one undo step
     second = app.createNode(MAJORS, 1)

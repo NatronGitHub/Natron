@@ -2210,6 +2210,11 @@ public:
 
     void getActiveInputs(int & a, int &b) const;
 
+    /**
+     * @brief Shows the inputs a and b (-1: none) again, as getActiveInputs() gave them before the inputs changed.
+     **/
+    void setActiveInputs(int a, int b);
+
     void setActiveInputAndRefresh(int inputNb, bool isASide);
 
 Q_SIGNALS:
