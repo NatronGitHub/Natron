@@ -1294,7 +1294,7 @@ ViewerTab::onGainSliderEditingFinished(bool hasMovedOnce)
 bool
 ViewerTab::isViewersSynchroEnabled() const
 {
-    return _imp->syncViewerButton->isDown();
+    return _imp->syncViewerButton->isChecked(); // not isDown(), which Qt resets when a press on the button is released outside it
 }
 
 void
