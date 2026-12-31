@@ -210,6 +210,7 @@ set(Tests_SOURCES
     RenderTLSLifetime_Test.cpp
     RenderThreadSafety_Test.cpp
     RenderThreads_Test.cpp
+    RenderTimeHold_Test.cpp
     RotoPaint_Test.cpp
     RotoPaintStrokeRender_Test.cpp
     RotoRender_Test.cpp

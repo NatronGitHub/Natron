@@ -1140,6 +1140,23 @@ ParallelRenderArgsSetter::updateNodesRequest(const FrameRequestMap& request)
     }
 }
 
+ParallelRenderArgsPusher::ParallelRenderArgsPusher(const EffectInstancePtr& effect,
+                                                   double time,
+                                                   U64 nodeHash)
+    : _effect(effect)
+    , _pushed(effect ? effect->pushParallelRenderArgsTLS(time, nodeHash) : false)
+    , _ownerThread( std::this_thread::get_id() )
+{
+}
+
+ParallelRenderArgsPusher::~ParallelRenderArgsPusher()
+{
+    assert( !_pushed || (std::this_thread::get_id() == _ownerThread) );
+    if (_pushed) {
+        _effect->invalidateParallelRenderArgsTLS();
+    }
+}
+
 ParallelRenderArgsSetter::~ParallelRenderArgsSetter()
 {
     assert( !_rootArgs || (std::this_thread::get_id() == _ownerThread) );

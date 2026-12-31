@@ -92,6 +92,8 @@ class NodeFrameRequest;
 class ParallelRenderArgs
 {
 public:
+    // Developer note: a new field must also be copied by EffectInstance::pushParallelRenderArgsTLS(), which copies
+    // these field by field.
     // Developer note: the fields were reordered to optimize packing.
     // see http://www.catb.org/esr/structure-packing/
 
@@ -479,6 +481,31 @@ private:
 
     // setUpTree() of pending, which logs what it throws
     static void setUpTreeNoThrow(ParallelRenderArgsSetter* pending) noexcept;
+};
+
+/**
+ * @brief Pushes on this thread, for its lifetime, a copy of the render args of an effect at another time and with
+ * another node hash (EffectInstance::pushParallelRenderArgsTLS(), whose doc says which hash to give), and pops them
+ * when it is destroyed, also on an exception. Pushes nothing if the effect has no render args on this thread
+ * (pushed() is then false). Create and destroy it on the same thread, as a local variable.
+ **/
+class ParallelRenderArgsPusher
+{
+public:
+    ParallelRenderArgsPusher(const EffectInstancePtr& effect, double time, U64 nodeHash);
+
+    ~ParallelRenderArgsPusher();
+
+    ParallelRenderArgsPusher(const ParallelRenderArgsPusher&) = delete;
+    ParallelRenderArgsPusher& operator=(const ParallelRenderArgsPusher&) = delete;
+
+    /// whether the render args were pushed
+    bool pushed() const { return _pushed; }
+
+private:
+    EffectInstancePtr _effect;
+    bool _pushed;
+    std::thread::id _ownerThread; // the render args are thread-local: pop them on the thread that pushed them
 };
 
 NATRON_NAMESPACE_EXIT
