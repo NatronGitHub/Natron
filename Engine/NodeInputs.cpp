@@ -1069,7 +1069,12 @@ Node::connectInput(const NodePtr & input,
              ( useGuiInputs && _imp->guiInputs[inputNumber].lock() ) ) {
             return false;
         }
+    }
 
+    _imp->recordInputChange(inputNumber, useGuiInputs);
+
+    {
+        QMutexLocker l(&_imp->inputsMutex);
         ///Set the input
         NodePtr oldGuiInput;
         if (!useGuiInputs) {
@@ -1135,6 +1140,23 @@ Node::Implementation::ifGroupForceHashChangeOfInputs()
     }
 }
 
+void
+Node::Implementation::recordInputChange(int inputNumber,
+                                        bool queued)
+{
+    const AppInstancePtr app = _publicInterface->getApp();
+    if ( !queued || !app || !app->isCreatingNodeTree() ) {
+        inputsQueuedInNodeTree.erase(inputNumber);
+
+        return;
+    }
+    QMutexLocker l(&inputsMutex);
+    // (not a change of the user that waits already: the effect is told of the input as of the user's)
+    if ( inputs[inputNumber].lock() == guiInputs[inputNumber].lock() ) {
+        inputsQueuedInNodeTree.insert(inputNumber);
+    }
+}
+
 bool
 Node::replaceInputInternal(const NodePtr& input, int inputNumber, bool useGuiInputs)
 {
@@ -1166,6 +1188,8 @@ Node::replaceInputInternal(const NodePtr& input, int inputNumber, bool useGuiInp
             return false;
         }
     }
+
+    _imp->recordInputChange(inputNumber, useGuiInputs);
 
     NodePtr replacedInput, replacedGuiInput;
     {
@@ -1278,6 +1302,8 @@ Node::switchInput0And1()
 
     bool useGuiInputs = isNodeRendering();
     _imp->effect->abortAnyEvaluation();
+    _imp->recordInputChange(inputAIndex, useGuiInputs);
+    _imp->recordInputChange(inputBIndex, useGuiInputs);
 
     {
         QMutexLocker l(&_imp->inputsMutex);
@@ -1443,7 +1469,7 @@ Node::disconnectInput(int inputNumber)
         guiInputShared = _imp->guiInputs[inputNumber].lock();
     }
 
-
+    _imp->recordInputChange(inputNumber, useGuiValues);
     removeFromOutputsOf(useGuiValues ? NodePtr() : inputShared, guiInputShared);
 
     {
@@ -1518,6 +1544,7 @@ Node::disconnectInputInternal(Node* input, bool useGuiValues)
         }
     }
     if (found != -1) {
+        _imp->recordInputChange(found, useGuiValues);
         NodePtr guiInputShared;
         {
             QMutexLocker l(&_imp->inputsMutex);
@@ -1903,7 +1930,8 @@ Node::endInputEdition(bool triggerRender)
 
 void
 Node::onInputChanged(int inputNb,
-                     bool isInputA)
+                     bool isInputA,
+                     bool byUser)
 {
     // The app is gone if the node outlived it (see doDestroyNodeInternalEnd()): nothing to refresh.
     AppInstancePtr app = getApp();
@@ -1922,7 +1950,12 @@ Node::onInputChanged(int inputNb,
 
     InspectorNode* isInspector = dynamic_cast<InspectorNode*>(this);
     if (isInspector) {
-        isInspector->refreshActiveInputs(inputNb, isInputA);
+        int a, b;
+        isInspector->getActiveInputs(a, b);
+        // (a Viewer that shows no input shows this one)
+        if ( byUser || (a == -1) || !getRealInput(inputNb) ) {
+            isInspector->refreshActiveInputs(inputNb, isInputA);
+        }
     }
 
     bool shouldDoInputChanged = ( !getApp()->getProject()->isProjectClosing() && !getApp()->isCreatingNodeTree() ) ||
@@ -1985,7 +2018,11 @@ Node::onInputChanged(int inputNb,
         KnobHolder::ValueChanges changesInAction;
         {
             KnobHolder::ValueChangesRecorder recorder(&changesInAction);
-            _imp->effect->onInputChanged(inputNb);
+            if ( byUser || _imp->effect->isRotoPaintNode() ) {
+                _imp->effect->onInputChanged(inputNb);
+            } else if ( _imp->effect->wantsInputsRestoredAfterProjectLoad() ) {
+                _imp->effect->onInputsRestoredAfterProjectLoad();
+            }
         }
         // and for the recording around this call, if any (the recorders nest without forwarding)
         KnobHolder::ValueChanges* const outer = KnobHolder::ValueChangesRecorder::current();
@@ -2019,7 +2056,7 @@ Node::onInputChanged(int inputNb,
             std::list<std::pair<NodePtr, int> > inputOutputs;
             groupInputs[inputNb]->getOutputsConnectedToThisNode(&inputOutputs);
             for (std::list<std::pair<NodePtr, int> >::iterator it = inputOutputs.begin(); it != inputOutputs.end(); ++it) {
-                it->first->onInputChanged(it->second);
+                it->first->onInputChanged(it->second, true, byUser);
             }
         }
     }
@@ -2034,7 +2071,7 @@ Node::onInputChanged(int inputNb,
             std::list<std::pair<NodePtr, int> > groupOutputs;
             containerGroup->getNode()->getOutputsConnectedToThisNode(&groupOutputs);
             for (std::list<std::pair<NodePtr, int> >::iterator it = groupOutputs.begin(); it != groupOutputs.end(); ++it) {
-                it->first->onInputChanged(it->second);
+                it->first->onInputChanged(it->second, true, byUser);
             }
         }
     }
@@ -2047,7 +2084,7 @@ Node::onInputChanged(int inputNb,
         std::list<std::pair<NodePtr, int> > inputOutputs;
         isInPrecomp->getNode()->getOutputsConnectedToThisNode(&inputOutputs);
         for (std::list<std::pair<NodePtr, int> >::iterator it = inputOutputs.begin(); it != inputOutputs.end(); ++it) {
-            it->first->onInputChanged(it->second);
+            it->first->onInputChanged(it->second, true, byUser);
         }
     }
 

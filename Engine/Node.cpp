@@ -7980,6 +7980,8 @@ Node::dequeueActions()
 
 
     std::set<int> inputChanges;
+    std::set<int> changesInNodeTree; // those that the user didn't make
+    changesInNodeTree.swap(_imp->inputsQueuedInNodeTree);
     std::vector<std::pair<NodePtr, NodePtr> > renderInputChanges; // (old, new) render inputs
     {
         QMutexLocker k(&_imp->inputsMutex);
@@ -8012,7 +8014,7 @@ Node::dequeueActions()
         beginInputEdition();
         hasChanged = true;
         for (std::set<int>::iterator it = inputChanges.begin(); it != inputChanges.end(); ++it) {
-            onInputChanged(*it);
+            onInputChanged( *it, true, !changesInNodeTree.count(*it) );
         }
         endInputEdition(true);
     }

@@ -373,6 +373,11 @@ public:
 
     void ifGroupForceHashChangeOfInputs();
 
+    // Just before a change of the input inputNumber, a valid one, that nothing refuses any more: records whether it
+    // waits for Node::dequeueActions() (queued) and is made in a node tree creation (see inputsQueuedInNodeTree).
+    // Takes inputsMutex.
+    void recordInputChange(int inputNumber, bool queued);
+
     void runOnNodeCreatedCB(bool userEdited);
 
     void runOnNodeDeleteCB();
@@ -649,6 +654,11 @@ public:
      */
     int inputModifiedRecursion;
     std::set<int> inputsModified;
+
+    // The inputs whose change, made while the node was being rendered, waits for Node::dequeueActions(), and was made
+    // while a node tree was created (an upgrade, the replacement of a node, a paste): the effect isn't told of them as
+    // of inputs that the user connects. Only used on the main thread.
+    std::set<int> inputsQueuedInNodeTree;
 
     //For readers, this is the name of the views in the file
     std::vector<std::string> createdViews;

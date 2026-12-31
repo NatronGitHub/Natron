@@ -57,14 +57,26 @@ def open_replace_dialog(node, target="NodeGraph"):
     click(target, *node_center(node), button="right")
     wait_idle()
     found = find_widgets(lambda w: w.objectName() == "nodeCreationDialog" and w.isVisible())
-    check(len(found) == 1, "%s opened %d node creation dialogs" % (MENU_ITEM, len(found)))
     NatronGuiTest.clearDialogLog()
     NatronGuiTest.setDialogAnswers([])
+    check(len(found) == 1, "%s opened %d node creation dialogs" % (MENU_ITEM, len(found)))
 
 
-def replace(node, text, key="Return", answers=(), group=app, target="NodeGraph"):
+def held(nodes, action):
+    """Runs action() with nodes, and the nodes upstream of them, held as being rendered, then releases them and waits
+    (no wait while they are held: a held node counts as being rendered)."""
+    for node in nodes:
+        NatronGuiTest.holdRenderingOf(node.getScriptName())
+    try:
+        action()
+    finally:
+        NatronGuiTest.holdRenderingOfNewNodes(False)  # releases them
+    wait_idle()
+
+
+def replace(node, text, key="Return", answers=(), group=app, target="NodeGraph", rendered=()):
     """Replaces node, of the project or of group, whose graph is target, with the plug-in of the entry text of the
-    dialog; returns the node created (None if none)."""
+    dialog, while the nodes rendered are being rendered (see held()); returns the node created (None if none)."""
     before = set(graph(group))
     open_replace_dialog(node, target)
     edits = find_widgets(lambda w: w.objectName() == "NodeCreationDialogLineEdit" and w.isVisible())
@@ -72,8 +84,7 @@ def replace(node, text, key="Return", answers=(), group=app, target="NodeGraph")
     edits[0].setText(text)
     wait_idle()
     NatronGuiTest.setDialogAnswers(list(answers))
-    NatronGuiTest.sendKey("NodeCreationDialogLineEdit", key)
-    wait_idle()
+    held(rendered, lambda: NatronGuiTest.sendKey("NodeCreationDialogLineEdit", key))
     NatronGuiTest.setDialogAnswers([])
     created = [n for n in group.getChildren() if n.getScriptName() not in before]
     check(len(created) <= 1, "%s created %r" % (text, [n.getScriptName() for n in created]))
@@ -313,6 +324,37 @@ check(changed() == [], "the undo changed %r" % changed())
 redo()
 check(changed() == [], "the redo changed %r" % changed())
 undo()
+
+# the same while the readers and the viewer, which shows its input 2, are being rendered: they take their new input once
+# the render ends (Node::dequeueActions()), and are not told of it as of one that the user connects then either
+check(viewer.connectInput(1, source) and viewer.connectInput(2, b), "couldn't connect inputs 2 and 3 of the viewer")
+v.setAInput(2)
+v.setBInput(2)
+readers[0].getParam("transformCenterChanged").setValue(False)
+readers[1].getParam("srcClipChanged").setValue(False)
+wait_idle()
+before = [values(reader) for reader in readers]
+rendered = readers + [viewer]
+
+
+def check_rendered(expected, what):
+    check([inputs(r).get("Source") for r in readers] == [expected] * 3 and input_name(viewer, 1) == expected,
+          "%s during a render: the readers read %r" % (what, [inputs(r) for r in readers + [viewer]]))
+    check(changed() == [], "%s during a render changed %r" % (what, changed()))
+    check((v.getAInput(), v.getBInput()) == (2, 2),
+          "%s during a render: the viewer shows %r" % (what, (v.getAInput(), v.getBInput())))
+
+
+solid = replace(source, "Solid", rendered=rendered)
+check(solid is not None and solid.getPluginID() == SOLID, "SrcSmall wasn't replaced during a render")
+check_rendered(solid.getScriptName(), "the replacement")
+held(rendered, lambda: NatronGuiTest.sendKey("NodeGraph", "Ctrl+Z"))
+check_rendered("SrcSmall", "the undo")
+held(rendered, lambda: NatronGuiTest.sendKey("NodeGraph", redo_shortcut()))
+check_rendered(solid.getScriptName(), "the redo")
+undo()
+viewer.disconnectInput(1)
+viewer.disconnectInput(2)
 
 
 def cancel(title, text, class_name):

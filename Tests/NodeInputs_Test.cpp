@@ -25,6 +25,7 @@
 #include "Global/Macros.h"
 
 #include <algorithm>
+#include <functional>
 #include <list>
 #include <vector>
 
@@ -819,4 +820,84 @@ TEST(NodeInputs, RemovedGroupInputIsNoLongerAnOutput)
     EXPECT_TRUE( x->getOutputs().empty() ) << "render outputs";
     EXPECT_TRUE( x->getGuiOutputs().empty() ) << "GUI outputs";
     EXPECT_TRUE( group->checkIfConnectingInputIsOk( x.get() ) );
+}
+
+// An input changed while its node renders is told to the plug-in when the render ends (Node::dequeueActions()): as an
+// input that the user connects (major 2 of the test plug-in then sets centre to 100), unless a node tree creation made
+// the change, as an upgrade or a paste does (centre keeps its value). The user's change prevails if both changed the
+// input, and a call that is refused, and so changes nothing, doesn't count.
+TEST(NodeInputs, ChangeDuringARenderIsToldAsTheUsersOrNot)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors }) ) {
+        return;
+    }
+    const AppInstancePtr app = appPTR->getTopLevelInstance();
+    NatronTest::NodeScope nodes;
+    const NodePtr a = nodes.create(PLUGINID_NATRON_DOT);
+    const NodePtr b = nodes.create(PLUGINID_NATRON_DOT);
+    const NodePtr x = nodes.create(kNatronTestPluginMajors);
+    ASSERT_TRUE( a && b && x );
+    ASSERT_EQ( 2, x->getMajorVersion() );
+    const KnobDoublePtr centre = std::dynamic_pointer_cast<KnobDouble>( x->getKnobByName("centre") );
+    ASSERT_TRUE( bool(centre) );
+
+    const auto inNodeTree = [&app](const std::function<void()>& change) {
+        const InputsConnectedInNodeTree_RAII inputsConnected( app.get() ); // the end of the creation tells nothing here
+        const CreatingNodeTreeFlag_RAII createNodeTree(app);
+        change();
+    };
+    // centre after the end of a render of X during which changes() ran, with A as the input of X before (or none)
+    const auto centreAfter = [&](bool connected, const std::function<void()>& changes) {
+        x->disconnectInput(0);
+        if (connected) {
+            EXPECT_TRUE( x->connectInput(a, 0) );
+        }
+        centre->setValue(7.);
+        {
+            const RenderingFlagSetter render(x);
+            changes();
+        }
+        x->dequeueActions();
+
+        return centre->getValue();
+    };
+    const auto replace = [&]() {
+        EXPECT_TRUE( x->replaceInput(b, 0) );
+    };
+    const auto connect = [&]() {
+        EXPECT_TRUE( x->connectInput(b, 0) );
+    };
+    const auto disconnect = [&]() {
+        EXPECT_EQ( 0, x->disconnectInput(0) );
+    };
+
+    EXPECT_EQ( 100., centreAfter(false, connect) ) << "the user connects B";
+    EXPECT_EQ( b, x->getInput(0) );
+    EXPECT_EQ( 100., centreAfter(true, replace) ) << "the user replaces A with B";
+    EXPECT_EQ( 7., centreAfter(false, [&]() { inNodeTree(connect); }) ) << "a node tree creation connects B";
+    EXPECT_EQ( b, x->getInput(0) );
+    EXPECT_EQ( 7., centreAfter(true, [&]() { inNodeTree(replace); }) ) << "a node tree creation replaces A with B";
+
+    // both, in either order
+    EXPECT_EQ( 100., centreAfter(false, [&]() {
+        EXPECT_TRUE( x->connectInput(a, 0) );
+        inNodeTree(replace);
+    }) ) << "the user, then a node tree creation";
+    EXPECT_EQ( b, x->getInput(0) );
+    EXPECT_EQ( 100., centreAfter(true, [&]() {
+        inNodeTree(disconnect);
+        connect();
+    }) ) << "a node tree creation, then the user";
+
+    // refused calls after the change of a node tree creation: to an input that is connected, or that isn't
+    EXPECT_EQ( 7., centreAfter(true, [&]() {
+        inNodeTree(replace);
+        EXPECT_FALSE( x->connectInput(a, 0) );
+    }) ) << "a connection refused";
+    EXPECT_EQ( b, x->getInput(0) );
+    EXPECT_EQ( 7., centreAfter(true, [&]() {
+        inNodeTree(disconnect);
+        EXPECT_EQ( -1, x->disconnectInput(0) );
+    }) ) << "a disconnection refused";
+    EXPECT_FALSE( x->getInput(0) );
 }
