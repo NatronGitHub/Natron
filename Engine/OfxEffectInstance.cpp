@@ -2906,27 +2906,15 @@ OfxEffectInstance::render(const RenderActionArgs& args)
         // action (RenderSession), and the inputs are uploaded by clipLoadTexture (OfxClipInstance::loadTexture())
         OpenGLRenderScope* glScope = args.useOpenGL ? OpenGLRenderScope::current() : nullptr;
         // the output image of an OpenGL render, released when the action ends, also on an exception
-        struct ImageReference
-        {
-            OFX::Host::ImageEffect::Image* image = nullptr;
-            ImageReference() = default;
-            ImageReference(const ImageReference&) = delete;
-            ImageReference& operator=(const ImageReference&) = delete;
-            ~ImageReference()
-            {
-                if (image) {
-                    image->releaseReference();
-                }
-            }
-        } glOutput;
+        ImageReference glOutput;
         if (args.useOpenGL) {
             assert( glScope && glScope->ok() );
-            glOutput.image = ( glScope && glScope->ok() ) ? _imp->outputClip->getImage( (OfxTime)args.time, nullptr ) : nullptr;
-            if (!glOutput.image) {
+            glOutput.reset( ( glScope && glScope->ok() ) ? _imp->outputClip->getImage( (OfxTime)args.time, nullptr ) : nullptr );
+            if (!glOutput) {
                 return eStatusFailed;
             }
             try {
-                glScope->setOutput( *glOutput.image, ofxRoI, getNode()->isGLFinishRequiredBeforeRender() );
+                glScope->setOutput( *glOutput, ofxRoI, getNode()->isGLFinishRequiredBeforeRender() );
             } catch (const std::exception& e) {
                 // the output texture can't be created (out of OpenGL memory, even without the context's idle
                 // textures, or no texture format for the output image, e.g. two components): render again without
@@ -2951,10 +2939,20 @@ OfxEffectInstance::render(const RenderActionArgs& args)
             if (!cpuOutput) {
                 return eStatusFailed;
             }
-            if ( !gpuSession->setOutput(*_imp->outputClip, cpuOutput, ofxRoI) ) {
-                // out of GPU memory, or no API image for the output: render again without the API
-                qDebug() << getScriptName_mt_safe().c_str() << gpuApiName( gpuSession->api() )
-                         << "render: no output image - rendering without it";
+            // (the session takes the reference to cpuOutput, also when it throws: GPURenderSession::setOutputKept())
+            QString why = QString::fromUtf8("no output image");
+            try {
+                if ( gpuSession->setOutput(*_imp->outputClip, cpuOutput, ofxRoI) ) {
+                    why.clear();
+                }
+            } catch (const std::exception& e) {
+                // no host memory for its copy (a std::bad_alloc), as OpenGL's setOutput() above
+                why = QString::fromUtf8( e.what() );
+            }
+            if ( !why.isEmpty() ) {
+                // out of GPU or host memory, or no API image for the output: render again without the API
+                qDebug() << getScriptName_mt_safe().c_str() << gpuApiName( gpuSession->api() ) << "render:"
+                         << qUtf8Printable(why) << "- rendering without it";
 
                 return eStatusOutOfMemory;
             }
@@ -2976,11 +2974,11 @@ OfxEffectInstance::render(const RenderActionArgs& args)
                                            viewsCount,
                                            ofxPlanes );
         stat = acceptUnlicensedRender(stat, *getNode(), continued);
-        if (glOutput.image) {
+        if (glOutput) {
             if ( glScope->session().inputFailed() || glScope->contextLost() ) {
                 // An input couldn't be given as a texture (#1945), or the context was lost after a fetch: render again
                 // without OpenGL, whatever the action returned (the plug-in rendered with a black input)
-                setThreadLocalOpenGLInputTextureFailed();
+                setThreadLocalGPUInputFailed();
             } else if (stat == kOfxStatOK) {
                 // NATRON_GPU_RENDER_LOG=1 or NATRON_OPENGL_RENDER_LOG=1: a line per OpenGL render action, to check that a
                 // render used OpenGL (e.g. NatronRenderer on Natron-Tests' GPU projects)
@@ -2997,7 +2995,7 @@ OfxEffectInstance::render(const RenderActionArgs& args)
             if ( gpuSession->failed() ) {
                 // an image couldn't be copied to or from the API: render again without it, whatever the action
                 // returned
-                setThreadLocalOpenGLInputTextureFailed();
+                setThreadLocalGPUInputFailed();
             } else if (stat == kOfxStatOK) {
                 if ( gpuSession->readOutput() ) {
                     logGPURender( gpuSession->api(), getScriptName_mt_safe(), args.time, gpuSession->deviceName() );

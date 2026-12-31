@@ -373,7 +373,7 @@ public:
                          const RoIMap & roiMap,
                          int firstFrame,
                          int lastFrame,
-                         bool isDoingOpenGLRender);
+                         bool isDoingGPURender);
 
         ScopedRenderArgs(const EffectTLSDataPtr& tlsData,
                          const EffectTLSDataPtr& otherThreadData);

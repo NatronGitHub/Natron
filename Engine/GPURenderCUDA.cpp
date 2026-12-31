@@ -143,11 +143,9 @@ public:
                                              OFX::Host::ImageEffect::Image* image,
                                              const OfxRectI& renderWindow) override
     {
-        OFX::Host::ImageEffect::Image* output = image ? _session->setOutput(clip, *image, renderWindow) : nullptr;
-
-        keepOutput(image, output != nullptr);
-
-        return output;
+        return setOutputKept(image, [&](OFX::Host::ImageEffect::Image & i) {
+            return _session->setOutput(clip, i, renderWindow);
+        });
     }
 
     OFX::Host::ImageEffect::Image* getImage(OFX::Host::ImageEffect::ClipInstance& clip,
@@ -157,7 +155,7 @@ public:
     }
 
     bool readOutput() override { return _session->readOutput(); }
-    bool failed() const override { return _session->failed(); }
+    bool apiFailed() const override { return _session->failed(); }
     OFX::Host::ImageEffect::GPURenderScope::API scopeApi() const override { return OFX::Host::ImageEffect::GPURenderScope::API::CUDA; }
     // the CUstream, nullptr if the plug-in or the host doesn't support streams (then the session opened none)
     void* nativeQueue() const override { return _session->stream().native(); }

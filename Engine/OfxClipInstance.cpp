@@ -874,19 +874,35 @@ OfxClipInstance::getImagePlaneInternal(OfxTime time,
     // gets the API's images (GPURenderSession), made from the host's CPU images
     GPURenderSession* const gpuSession = _effectInstance ? GPURenderSessionThread::find(*_effectInstance) : nullptr;
     if (gpuSession) {
-        OFX::Host::ImageEffect::Image* cpuImage = nullptr;
-        bool ok = false;
-        {
-            const GPURenderSessionThread::CPUImages cpuImages(*_effectInstance);
-            ok = getImagePlaneInternal(time, view, optionalBounds, ofxPlane, &cpuImage);
-        }
-        if (!ok || !cpuImage) {
-            return false;
-        }
-        *image = gpuSession->getImage(*this, cpuImage);
-        cpuImage->releaseReference();
+        try {
+            OFX::Host::ImageEffect::Image* cpuImage = nullptr;
+            bool ok = false;
+            {
+                const GPURenderSessionThread::CPUImages cpuImages(*_effectInstance);
+                ok = getImagePlaneInternal(time, view, optionalBounds, ofxPlane, &cpuImage);
+            }
+            if (!ok || !cpuImage) {
+                return false;
+            }
+            // released also when the copy to the API throws (a std::bad_alloc from a staging buffer or a new image):
+            // a reference left would keep the image pinned (OfxImageCommon) for good. The session takes its own
+            // reference if it needs the host's pixels after the call (SessionImages::keepUntilFence()), and keeps it
+            // on purpose when the session's final wait fails (SessionImages::abandonPending(): the device may still
+            // read that memory): this image then stays pinned until Natron quits, which costs memory but holds no
+            // lock that a render waits for.
+            const ImageReference release(cpuImage);
+            *image = gpuSession->getImage(*this, cpuImage);
 
-        return *image != nullptr;
+            return *image != nullptr;
+        } catch (...) {
+            // The input couldn't be rendered (a std::bad_alloc from the render upstream, below) or copied to the API:
+            // the session failed. The plug-in may ignore the failed fetch (HostSupport's clipGetImage returns
+            // kOfxStatErrMemory) and render without this input, so its render isn't accepted (OpenGL: inputFailed()).
+            // The session's flag, not only the thread-local one below: on a thread of the multi-thread suite, the
+            // thread-local render args are a copy of the action thread's, which the action never reads.
+            gpuSession->setInputFailed();
+            throw;
+        }
     }
     if ( isOutput() ) {
         return getOutputImageInternal(ofxPlane, image);
@@ -896,9 +912,9 @@ OfxClipInstance::getImagePlaneInternal(OfxTime time,
     } catch (const std::bad_alloc&) {
         // During an OpenGL render, the input could not be rendered (a render upstream that would wait for another
         // render, #1998): clipLoadTexture or clipGetImage returns kOfxStatErrMemory, and the frame is rendered again
-        // without OpenGL, even if the plug-in goes on without this input (#1945). Nothing is set outside an OpenGL
-        // render.
-        getEffectHolder()->setThreadLocalOpenGLInputTextureFailed();
+        // without OpenGL, even if the plug-in goes on without this input (#1945); the same with a buffer API. Nothing
+        // is set outside a GPU render.
+        getEffectHolder()->setThreadLocalGPUInputFailed();
         throw;
     }
 }
