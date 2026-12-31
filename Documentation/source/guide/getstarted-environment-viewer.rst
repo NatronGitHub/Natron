@@ -286,7 +286,8 @@ picker:
   rectangle, picks from the input of the viewed node instead: the color that
   the Viewer would show if the node were disabled. For example, pick the
   white point of a **Grade** while viewing its result. For a node with
-  several inputs, this is the main one (**B** for a **Merge**);
+  several inputs, this is the main one (**B** for a **Merge**); a **Group** or
+  a PyPlug counts as one node;
 - a left-click without modifier turns the picker off.
 
 The color picker also sets color parameters: in the properties panel of a

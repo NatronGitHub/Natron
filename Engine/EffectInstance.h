@@ -867,8 +867,9 @@ public:
     EffectInstancePtr getNearestNonDisabled() const;
 
     /**
-     * @brief Returns the input that this node passes through when it is disabled: its main input (B of a Merge), not a
-     * mask. NULL if no input is connected.
+     * @brief Returns the input that this node passes through when it is disabled: its main input (B of a Merge), else its
+     * first connected input that is not optional, else its first connected input, which can then be a mask. NULL if no
+     * input is connected.
      **/
     EffectInstancePtr getInputPassedWhenDisabled() const;
 
