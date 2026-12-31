@@ -380,6 +380,9 @@ the GUI is idle, ``check_playback_runs()`` fails unless the current frame change
 class of ``natrontest.py`` makes real key presses (``keys()``, with "Mod+Key" names: X keysym names, or Latin-1
 characters), pointer motions (``move()``) and clicks (``click()``) through the X server, as a keyboard and a
 mouse do; its ``close()`` puts the pointer back where it was, since the next tests run in the same X server.
+With the real focus, ``park_pointer()`` puts the real pointer where no widget takes the focus from it (the main
+window's menu bar, or the system menu bar on macOS): inside Natron the focus follows the mouse, and a widget that
+appears under the real pointer, wherever an earlier test left it, would take the focus with a real Enter.
 
 ``natroncontrast.py`` measures how readable the GUI is, on its rendered pixels: ``samples()`` grabs the widgets
 under the given windows and gives, for each piece of text, its colour, the colour under it and their contrast

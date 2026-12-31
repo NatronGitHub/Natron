@@ -132,6 +132,10 @@ def viewer_tab(name):
 
 
 # start without the focus
+if not synthetic_focus():
+    # (the steps move the mouse with the harness's events: a viewer that appears under the real pointer, as the second
+    # one does at 1024x768, would take the focus with a real Enter)
+    park_pointer()
 focus_node_graph()
 for name in COUNTERS:
     set_test_plugin_counter("OverlayFocus." + name, 0)

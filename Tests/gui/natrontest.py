@@ -183,6 +183,25 @@ def check_playback_stopped(app, what, timeout=10.0):
           "%s: the playback still runs (frame %r, then %r)" % (what, frame, app.timelineGetTime()))
 
 
+def park_pointer():
+    """With the real focus, puts the real pointer where no widget takes the keyboard focus from it: over the main
+    window's menu bar, or on macOS (whose menu bar is the system's) at the top left corner of the screen, in the system
+    menu bar. Inside Natron the focus follows the mouse, and a widget that appears under the real pointer, wherever an
+    earlier test left it, gets a real Enter and the focus (e.g. a new viewer), which a test that moves the mouse with
+    the harness's events doesn't expect."""
+    qt_core, qt_gui, qt_widgets = qt_modules()
+    windows = find_widgets(lambda w: w.metaObject().className() == "Natron::Gui")
+    check(len(windows) == 1, "main windows: %r" % windows)
+    bar = windows[0].menuBar()
+    if bar.isVisible() and not bar.isNativeMenuBar():
+        # (right of its last menu)
+        point = bar.mapToGlobal(qt_core.QPoint(bar.width() - 5, bar.height() // 2))
+    else:
+        point = qt_gui.QGuiApplication.primaryScreen().geometry().topLeft()
+    qt_gui.QCursor.setPos(point)
+    process(0.3)
+
+
 def open_settings_panel(node):
     """Opens the settings panel of node, as the Return key does in the node graph.
 
