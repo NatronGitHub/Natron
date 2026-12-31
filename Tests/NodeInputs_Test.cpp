@@ -384,6 +384,34 @@ TEST(NodeInputs, DeletingANodeDisconnectsItsReaderConnectedDuringARender)
     }
 }
 
+// A Python undo group that deletes a node, during the render of a node that the user has just disconnected from it: the
+// group recorded the input that the render still reads, so that its undo connected the two nodes again.
+TEST(NodeInputs, UndoGroupThatDeletesANodeKeepsADisconnectionMadeDuringARender)
+{
+    NatronTest::NodeScope nodes;
+    const NodePtr b = nodes.create(PLUGINID_NATRON_DOT);
+    const NodePtr x = nodes.create(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( b && x );
+    ASSERT_TRUE( x->connectInput(b, 0) );
+    PythonUndoGroupCommand command("Delete");
+    {
+        const RenderingFlagSetter render(x);
+        ASSERT_EQ( 0, x->disconnectInput(0) ); // the user, before the group
+        command.deleteNode(b, false /*autoReconnect*/);
+        command.finish();
+        command.redo(); // the first redo does nothing: the edits are made
+    }
+    x->dequeueActions(); // the end of the render
+    ASSERT_FALSE( x->getInput(0) );
+    ASSERT_TRUE( b->isDeleted() );
+    command.undo();
+    EXPECT_FALSE( b->isDeleted() );
+    EXPECT_FALSE( x->getInput(0) ) << "the undo connects X to B again";
+    command.redo();
+    EXPECT_TRUE( b->isDeleted() );
+    EXPECT_FALSE( x->getInput(0) );
+}
+
 // A connection made after a render ended, before its GUI inputs are dequeued (the node doesn't render: both inputs
 // change): the GUI input that the render set, which differs from the render input, loses the node from its GUI
 // outputs as well. A disconnection and a replacement then did not, so that it listed the node for good (#2586).

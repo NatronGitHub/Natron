@@ -349,19 +349,8 @@ PythonUndoGroupCommand::deleteNode(const NodePtr& node,
     // The connections that the deletion changes (Node::deactivate() disconnects the outputs, or reconnects them to
     // the input), as the inputs that the Python API changes: so they compose with the later commands too. Those of
     // the outputs are their inputs connected to the node.
-    NodesWList outputs;
-    node->getOutputs_mt_safe(outputs);
-    for (const NodeWPtr& o : outputs) {
-        const NodePtr output = o.lock();
-        if (!output) {
-            continue;
-        }
-        const int nInputs = output->getNInputs();
-        for (int i = 0; i < nInputs; ++i) {
-            if (output->getInput(i) == node) {
-                recordInputs(output, later, i);
-            }
-        }
+    for ( const std::pair<NodePtr, int>& link : node->getGuiOutputLinks() ) {
+        recordInputs(link.first, later, link.second);
     }
     recordInputs(node, later);
     // A later command that created the node, or a node inside it (a Group) at any depth, gives its record: this
