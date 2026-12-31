@@ -935,13 +935,17 @@ with a ``[Variable]``. It loads the project with a new home folder, so that
 the user's settings, ``init.py`` and plug-in paths play no part. The names of
 the zip files may use only letters, digits, ``.``, ``_`` and ``-``, because
 they become release asset names; a run that finds no generator at all fails.
-Each generator runs with ``SOURCE_DATE_EPOCH`` set to the commit time of its
-repository's checkout, which also dates the entries of the zip files, so the
-same sources and the same NatronRenderer build give byte-identical zip files:
-an unchanged week and a re-run publish the same files. The exception is an
-image that a generator renders with WriteOIIO: OpenImageIO stores the time of
-the write in an EXR file, so the STMap tutorial's ``screen.exr`` differs at
-each run.
+Each generator runs with ``SOURCE_DATE_EPOCH`` set to the time of the last
+commit that changed it, which dates the project, the images that it renders
+with WriteOIIO and the entries of the zip files that the runner makes
+(openfx-misc's generators write theirs, with a fixed date). The same
+generator, with the same helper and input files, and the same NatronRenderer
+build give byte-identical zip files: an unchanged week and a re-run publish
+the same files, and so, as a rule, does a week where only other files of the
+plug-ins' repositories changed. A new commit of Natron changes every zip
+file, because a project saves the commit of the Natron that made it. The job
+checks out the history of the repositories, without which git can't tell when
+a generator last changed.
 
 Natron 2.5 saves the absolute folders of the ``[Project]`` and ``[OCIO]``
 variables in a project (and the install paths of the PyPlugs it uses), so a

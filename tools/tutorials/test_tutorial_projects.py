@@ -13,6 +13,7 @@ Run from anywhere:
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import os
 import random
@@ -262,17 +263,17 @@ class WriteZipTest(unittest.TestCase):
                 self.assertEqual(z.getinfo("a.ntp").date_time, (1980, 1, 1, 0, 0, 0))
 
 
-def git(folder: str, *args: str) -> str:
-    """Runs git in a folder, with a fixed identity and commit time, and returns its output."""
+def git(folder: str, *args: str, epoch: int = EPOCH) -> str:
+    """Runs git in a folder, with a fixed identity and a given commit time, and returns its output."""
     env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t",
-               GIT_COMMITTER_EMAIL="t@example.com", GIT_AUTHOR_DATE="@%d +0100" % EPOCH,
-               GIT_COMMITTER_DATE="@%d +0100" % EPOCH, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+               GIT_COMMITTER_EMAIL="t@example.com", GIT_AUTHOR_DATE="@%d +0100" % epoch,
+               GIT_COMMITTER_DATE="@%d +0100" % epoch, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
     return subprocess.run(["git", "-C", folder] + list(args), env=env, check=True, capture_output=True,
                           text=True).stdout
 
 
 class EpochTest(unittest.TestCase):
-    """environment_epoch and commit_epoch: SOURCE_DATE_EPOCH if it is set, else the commit time of the root's HEAD."""
+    """environment_epoch and commit_epoch: SOURCE_DATE_EPOCH if it is set, else the generator's commit time."""
 
     def test_variable(self):
         for value, epoch in ((" 1234 ", 1234), ("", None), ("4354819198", make.ZIP_LAST)):
@@ -295,14 +296,23 @@ class EpochTest(unittest.TestCase):
     def test_commit_time(self):
         with tempfile.TemporaryDirectory() as root, \
                 mock.patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": os.path.dirname(root)}):
+            generator = os.path.join(root, "doc", "tutorial", "make_a.py")
+            write(generator, "")
             with self.assertRaisesRegex(ValueError, "git gives no commit time for .*: set SOURCE_DATE_EPOCH"):
-                make.commit_epoch(root)
+                make.commit_epoch(generator)
             git(root, "init", "-q")
-            write(os.path.join(root, "doc", "tutorial", "make_a.py"), "")
+            with self.assertRaisesRegex(ValueError, "git gives no commit time for .*: set SOURCE_DATE_EPOCH"):
+                make.commit_epoch(generator)
             git(root, "add", ".")
             git(root, "commit", "-q", "-m", "a")
-            # a folder of the checkout, as Natron's Documentation/
-            self.assertEqual(make.commit_epoch(os.path.join(root, "doc")), EPOCH)
+            # a later commit that doesn't change the generator keeps its time
+            write(os.path.join(root, "doc", "tutorial", "page.md"), "")
+            git(root, "add", ".")
+            git(root, "commit", "-q", "-m", "b", epoch=EPOCH + 1000)
+            self.assertEqual(make.commit_epoch(generator), EPOCH)
+            # a generator that is not committed yet: the time of HEAD
+            write(os.path.join(root, "doc", "tutorial", "make_new.py"), "")
+            self.assertEqual(make.commit_epoch(os.path.join(root, "doc", "tutorial", "make_new.py")), EPOCH + 1000)
 
 
 class RunAllTest(unittest.TestCase):
@@ -357,7 +367,7 @@ class RunAllTest(unittest.TestCase):
         self.assertEqual(sorted(n for n in os.listdir(self.dest) if n.endswith(".zip")), ["good.zip"])
 
     def test_commit_time(self):
-        # without SOURCE_DATE_EPOCH: the commit time of the root's HEAD, and an error outside a git checkout
+        # without SOURCE_DATE_EPOCH: the commit time of the generator, and an error outside a git checkout
         del os.environ["SOURCE_DATE_EPOCH"]
         os.environ["GIT_CEILING_DIRECTORIES"] = self.tmp.name
         self.generator("A/tutorial/make_epoch.py", SAVES_EPOCH)
@@ -368,12 +378,32 @@ class RunAllTest(unittest.TestCase):
         git(self.root, "commit", "-q", "-m", "a")
         problems = make.run_all(self.renderer, [self.root, other], self.dest, [])
         self.assertEqual(len(problems), 1, problems)
-        self.assertRegex(problems[0], r"^git gives no commit time for .*openfx-io \(.*\): set SOURCE_DATE_EPOCH$")
+        self.assertRegex(problems[0], r"^git gives no commit time for .*make_good.py \(.*\): set SOURCE_DATE_EPOCH$")
         with zipfile.ZipFile(os.path.join(self.dest, "epoch.zip")) as z:
             # the generator got it, and the entries are dated by it
             self.assertEqual(z.read("epoch.ntp"), str(EPOCH).encode())
             self.assertEqual(z.getinfo("epoch.ntp").date_time, (2026, 12, 31, 8, 0, 0))
         self.assertFalse(os.path.exists(os.path.join(self.dest, "good.zip")))
+
+    def test_two_runs(self):
+        """An unchanged generator gives the same zip file again: later, elsewhere, after another commit."""
+        del os.environ["SOURCE_DATE_EPOCH"]
+        self.generator("A/tutorial/make_epoch.py",
+                       SAVES_EPOCH + "os.mkdir('footage')\nopen('README.txt', 'w').close()\n")
+        git(self.root, "init", "-q")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-q", "-m", "a")
+        digests = []
+        for n, zone in enumerate(("UTC", "Asia/Tokyo")):
+            with mock.patch.dict(os.environ, {"TZ": zone}):
+                self.dest = os.path.join(self.tmp.name, "dest%d" % n)
+                self.assertEqual(self.run_all(), [])
+            with open(os.path.join(self.dest, "epoch.zip"), "rb") as f:
+                digests.append(hashlib.sha256(f.read()).hexdigest())
+            self.generator("README.md", "change %d" % n)
+            git(self.root, "add", ".")
+            git(self.root, "commit", "-q", "-m", "b", epoch=EPOCH + 86400)
+        self.assertEqual(digests[0], digests[1])
 
     def test_bad_variable(self):
         # an error, once for both roots, and no generator runs: not a traceback

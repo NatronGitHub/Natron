@@ -464,9 +464,13 @@ jobs:
           runner: ubuntu-26.04
     runs-on: ${{ matrix.runner }}
     steps:
+    # the history, without the files' old contents, here and for the plug-ins: a project is dated by the last commit
+    # that changed its generator
     - uses: actions/checkout@v7
       with:
         persist-credentials: false
+        fetch-depth: 0
+        filter: blob:none
     - name: The plug-in sources at their build commits
       env:
         IO: ${{ needs.build_key.outputs.io_commit }}
@@ -479,7 +483,8 @@ jobs:
             repo=openfx-${p%%:*} commit=${p#*:}
             [ -n "$commit" ] || { echo "::error::build_key gave no commit for $repo"; exit 1; }
             git init -q "plugins/$repo"
-            git -C "plugins/$repo" fetch -q --depth 1 "$GITHUB_SERVER_URL/NatronGitHub/$repo.git" "$commit"
+            git -C "plugins/$repo" remote add origin "$GITHUB_SERVER_URL/NatronGitHub/$repo.git"
+            git -C "plugins/$repo" fetch -q --filter=blob:none origin "$commit"
             git -C "plugins/$repo" checkout -q FETCH_HEAD
             echo "$repo $(git -C "plugins/$repo" log -1 --format='%h %cs %s')" | tee -a "$GITHUB_STEP_SUMMARY"
         done

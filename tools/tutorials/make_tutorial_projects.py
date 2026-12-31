@@ -22,12 +22,15 @@ run runs each generator, in sorted order, as
 in a new empty folder, its output folder (a generator saves its files in the current folder), with a
 new home and cache folder, and with SOURCE_DATE_EPOCH set, so that NatronRenderer saves the same
 project file for the same project (https://reproducible-builds.org/specs/source-date-epoch/): the
-value of SOURCE_DATE_EPOCH if it is set, else the commit time of the HEAD of the generator's ROOT
-(git log -1 --format=%ct, which a shallow clone gives too); a ROOT that is not in a git checkout
-then needs SOURCE_DATE_EPOCH (a SOURCE_DATE_EPOCH that is not a number of seconds up to
-2107-12-31 23:59:58 UTC is an error, and no generator runs). The same sources, at the same commits,
-and the same NatronRenderer build then give the same zip files (a project also saves the commit,
-branch and OS of the build). What it leaves there is what is published:
+value of SOURCE_DATE_EPOCH if it is set, else the time of the last commit that changed the generator
+(git log -1 --format=%ct -- <generator>), or of the HEAD of its checkout if the generator is not
+committed yet; a ROOT that is not in a git checkout then needs SOURCE_DATE_EPOCH (a SOURCE_DATE_EPOCH
+that is not a number of seconds up to 2107-12-31 23:59:58 UTC is an error, and no generator runs). The
+same generator, with the same helper and input files, and the same NatronRenderer build then give the
+same zip files, after other commits too. A new build of Natron gives new ones: a project saves the
+commit, branch and OS of the build. The time needs the history of the checkout: in a shallow clone, the
+last commit of a file may be the one where the history was cut. What the generator leaves in its output
+folder is what is published:
 - the zip files it writes, each one the download of a tutorial (<tutorial>.zip);
 - or, if it writes no zip file, its whole output folder, zipped as <name>.zip (make_<name>.py), in
   sorted order, every entry dated SOURCE_DATE_EPOCH, with fixed permissions, so that the same files
@@ -114,25 +117,32 @@ def environment_epoch() -> int | None:
     return int(value)
 
 
-def commit_epoch(root: str) -> int:
-    """Returns the commit time of the HEAD of the git checkout of a root.
+def commit_epoch(generator: str) -> int:
+    """Returns the time of the last commit that changed a generator.
 
     Args:
-        root: The repository checkout (or a folder of it).
+        generator: The make_*.py file, in a git checkout.
 
     Returns:
-        The commit time, in seconds since 1970-01-01 00:00:00 UTC (a shallow clone gives it too).
+        The commit time, in seconds since 1970-01-01 00:00:00 UTC: that of the checkout's HEAD if no commit
+        has the generator, and that of the oldest commit there is if a shallow clone lacks the one that
+        changed it.
 
     Raises:
-        ValueError: git gives no commit time for root (not in a git checkout, or one that git refuses).
+        ValueError: git gives no commit time (not in a git checkout, or one that git refuses).
     """
+    folder, name = os.path.split(os.path.abspath(generator))
+    command = ["git", "-C", folder, "log", "-1", "--format=%ct", "HEAD"]
     try:
-        run = subprocess.run(["git", "-C", root, "log", "-1", "--format=%ct", "HEAD"], stdin=subprocess.DEVNULL,
-                             capture_output=True, text=True, check=False)
+        for args in (command + ["--", name], command):
+            run = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+            if run.returncode != 0 or run.stdout.strip():
+                break
     except OSError as e:
-        raise ValueError("%s: no git (%s): set SOURCE_DATE_EPOCH" % (root, e)) from e
+        raise ValueError("%s: no git (%s): set SOURCE_DATE_EPOCH" % (generator, e)) from e
     if run.returncode != 0 or not re.fullmatch(r"[0-9]+", run.stdout.strip()):
-        raise ValueError("git gives no commit time for %s (%s): set SOURCE_DATE_EPOCH" % (root, run.stderr.strip()))
+        raise ValueError("git gives no commit time for %s (%s): set SOURCE_DATE_EPOCH"
+                         % (generator, run.stderr.strip()))
     return int(run.stdout.strip())
 
 
@@ -262,17 +272,13 @@ def run_all(renderer: str, roots: Sequence[str], dest: str, forbid: Sequence[str
     with tempfile.TemporaryDirectory(prefix="tutorial-projects.") as scratch:
         n = 0
         for root in searched:
-            generators = find_generators(root)
-            if not generators:
-                continue
-            try:
-                epoch = fixed_epoch if fixed_epoch is not None else commit_epoch(root)
-            except ValueError as e:
-                problems.append(str(e))
-                n += len(generators)
-                continue
-            for generator in generators:
+            for generator in find_generators(root):
                 n += 1
+                try:
+                    epoch = fixed_epoch if fixed_epoch is not None else commit_epoch(generator)
+                except ValueError as e:
+                    problems.append(str(e))
+                    continue
                 rel = os.path.join(os.path.basename(os.path.abspath(root)), os.path.relpath(generator, root))
                 work = os.path.join(scratch, str(n))
                 log = os.path.join(logs, "%d-%s.log" % (n, os.path.basename(generator)[:-len(".py")]))
