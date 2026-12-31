@@ -28,6 +28,9 @@
 // first "count" parameters and sets a key of each, both dimensions, at the time of the change and 10 frames later, to
 // the value of "slide", outside an edit block, as a warp grid whose number of divisions changes rewrites its keyed
 // points from its kOfxActionInstanceChanged; it counts these changes ("ManyKeys.slides").
+// net.natron.test.ManyKeysViewer is the same with 20 parameters, "p0" to "p19", and "p0" also in the viewer's toolbar
+// (kNatronOfxImageEffectPropInViewerContextParamsOrder), so that it has a second KnobGui there; its overlay also sets
+// "p0" to (2, 3) when J is pressed, outside an edit block (an overlay's setValue, an undo step of its own).
 
 #include <cstdio>
 #include <cstring>
@@ -39,6 +42,7 @@
 #include <ofxKeySyms.h>
 #include <ofxParam.h>
 #include <ofxProperty.h>
+#include <ofxNatron.h> // kNatronOfxImageEffectPropInViewerContextParamsOrder
 
 #include "NatronTestPluginRegistry.h"
 
@@ -50,6 +54,7 @@ const OfxParameterSuiteV1* gParamSuite = 0;
 
 const int kManyParams = 600; // the parameters of net.natron.test.ManyKeys
 const int kSmallParams = 150; // those of net.natron.test.ManyKeysSmall
+const int kViewerParams = 20; // those of net.natron.test.ManyKeysViewer
 bool gInBlock = false; // in an edit block of the overlay (the main thread runs the overlays and instanceChanged)
 
 void
@@ -112,6 +117,23 @@ keyParams(OfxPropertySetHandle inArgs,
     return kOfxStatOK;
 }
 
+// sets "p0" to (2, 3), outside an edit block
+OfxStatus
+setFirstParam(OfxPropertySetHandle inArgs)
+{
+    void* instance = 0;
+    OfxParamSetHandle paramSet = 0;
+    OfxParamHandle param = 0;
+
+    if ( (gPropSuite->propGetPointer(inArgs, kOfxPropEffectInstance, 0, &instance) != kOfxStatOK) || !instance ||
+         (gEffectSuite->getParamSet( (OfxImageEffectHandle)instance, &paramSet ) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, "p0", &param, 0) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+
+    return gParamSuite->paramSetValue(param, 2., 3.);
+}
+
 OfxStatus
 overlayMain(const char* action,
             const void* /*handle*/,
@@ -128,6 +150,9 @@ overlayMain(const char* action,
         }
         if ( (key == kOfxKey_l) || (key == kOfxKey_L) ) {
             return keyParams(inArgs, true);
+        }
+        if ( (key == kOfxKey_j) || (key == kOfxKey_J) ) {
+            return setFirstParam(inArgs);
         }
     }
 
@@ -268,10 +293,12 @@ defineParams(OfxImageEffectHandle effect,
     return kOfxStatOK;
 }
 
-// the main entry of both plug-ins, which differ only in their number of parameters and their label
+// the main entry of the plug-ins, which differ only in their number of parameters, their label, and whether "p0" is
+// also in the viewer's toolbar
 OfxStatus
 pluginMain(int params,
            const char* label,
+           bool firstInViewer,
            const char* action,
            const void* handle,
            OfxPropertySetHandle inArgs,
@@ -301,6 +328,9 @@ pluginMain(int params,
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat);
         gPropSuite->propSetString(props, kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe);
         gPropSuite->propSetPointer(props, kOfxImageEffectPluginPropOverlayInteractV1, 0, (void*)&overlayMain);
+        if (firstInViewer) {
+            gPropSuite->propSetString(props, kNatronOfxImageEffectPropInViewerContextParamsOrder, 0, "p0");
+        }
 
         return kOfxStatOK;
     }
@@ -341,7 +371,7 @@ manyKeysPluginMain(const char* action,
                    OfxPropertySetHandle inArgs,
                    OfxPropertySetHandle outArgs)
 {
-    return pluginMain(kManyParams, "ManyKeysTest", action, handle, inArgs, outArgs);
+    return pluginMain(kManyParams, "ManyKeysTest", false, action, handle, inArgs, outArgs);
 }
 
 OfxStatus
@@ -350,7 +380,7 @@ manyKeysSmallPluginMain(const char* action,
                         OfxPropertySetHandle inArgs,
                         OfxPropertySetHandle outArgs)
 {
-    return pluginMain(kSmallParams, "ManyKeysSmallTest", action, handle, inArgs, outArgs);
+    return pluginMain(kSmallParams, "ManyKeysSmallTest", false, action, handle, inArgs, outArgs);
 }
 
 OfxPlugin gPlugin = {
@@ -361,4 +391,18 @@ OfxPlugin gSmallPlugin = {
     kOfxImageEffectPluginApi, 1, "net.natron.test.ManyKeysSmall", 1, 0, setHost, manyKeysSmallPluginMain
 };
 NatronTestPluginRegistrar gSmallRegistrar(&gSmallPlugin);
+
+OfxStatus
+manyKeysViewerPluginMain(const char* action,
+                         const void* handle,
+                         OfxPropertySetHandle inArgs,
+                         OfxPropertySetHandle outArgs)
+{
+    return pluginMain(kViewerParams, "ManyKeysViewerTest", true, action, handle, inArgs, outArgs);
+}
+
+OfxPlugin gViewerPlugin = {
+    kOfxImageEffectPluginApi, 1, "net.natron.test.ManyKeysViewer", 1, 0, setHost, manyKeysViewerPluginMain
+};
+NatronTestPluginRegistrar gViewerRegistrar(&gViewerPlugin);
 } // anonymous namespace

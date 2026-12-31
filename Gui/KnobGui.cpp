@@ -87,13 +87,21 @@ KnobGui::initialize()
         QObject::connect( handler, SIGNAL(knobSlaved(int,bool)), this, SLOT(onKnobSlavedChanged(int,bool)) );
         QObject::connect( handler, SIGNAL(animationAboutToBeRemoved(ViewSpec,int)), this, SLOT(onInternalAnimationAboutToBeRemoved(ViewSpec,int)) );
         QObject::connect( handler, SIGNAL(animationRemoved(ViewSpec,int)), this, SLOT(onInternalAnimationRemoved()) );
-        QObject::connect( handler, SIGNAL(setValueWithUndoStack(Variant,ViewSpec,int)), this, SLOT(onSetValueUsingUndoStack(Variant,ViewSpec,int)) );
         QObject::connect( handler, SIGNAL(dirty(bool)), this, SLOT(onSetDirty(bool)) );
         QObject::connect( handler, SIGNAL(animationLevelChanged(ViewSpec,int)), this, SLOT(onAnimationLevelChanged(ViewSpec,int)) );
-        QObject::connect( handler, SIGNAL(appendParamEditChange(int,Variant,ViewSpec,int,double,bool,bool)), this,
-                          SLOT(onAppendParamEditChanged(int,Variant,ViewSpec,int,double,bool,bool)) );
-        QObject::connect( handler, SIGNAL(appendParamEditKeyDeleted(ViewSpec,int,double,bool,bool)), this,
-                          SLOT(onAppendParamEditKeyDeleted(ViewSpec,int,double,bool,bool)) );
+        // The plug-in's changes that go through the undo stack make one undo command, pushed by the KnobGui of the
+        // settings panel: the knob's getKnobGuiPointer(), which Knob<T>::setValue(), Knob<T>::setValueAtTime() and
+        // KnobHelper::appendKeyDeletionToEditBlock() check before they take that path. Otherwise the KnobGui of a
+        // parameter also shown in the viewer's toolbar would push a second one for each change: an edit block would
+        // make two undo steps, the second listing the parameter twice, and an overlay's setValue twice as many steps.
+        if (!_imp->isInViewerUIKnob) {
+            QObject::connect( handler, SIGNAL(setValueWithUndoStack(Variant,ViewSpec,int)), this,
+                              SLOT(onSetValueUsingUndoStack(Variant,ViewSpec,int)) );
+            QObject::connect( handler, SIGNAL(appendParamEditChange(int,Variant,ViewSpec,int,double,bool,bool)), this,
+                              SLOT(onAppendParamEditChanged(int,Variant,ViewSpec,int,double,bool,bool)) );
+            QObject::connect( handler, SIGNAL(appendParamEditKeyDeleted(ViewSpec,int,double,bool,bool)), this,
+                              SLOT(onAppendParamEditKeyDeleted(ViewSpec,int,double,bool,bool)) );
+        }
         QObject::connect( handler, SIGNAL(frozenChanged(bool)), this, SLOT(onFrozenChanged(bool)) );
         QObject::connect( handler, SIGNAL(helpChanged()), this, SLOT(onHelpChanged()) );
         QObject::connect( handler, SIGNAL(expressionChanged(int)), this, SLOT(onExprChanged(int)) );
