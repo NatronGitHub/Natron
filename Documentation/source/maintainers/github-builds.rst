@@ -858,9 +858,11 @@ replace``): the old assets are renamed ``replaced-<run>-<name>``, the new ones
 get their names, then the old ones are deleted, and a failed rename puts the
 old ones back. A publish that fails leaves the previous assets in place, with
 the new files as ``uploading-<run>-<name>`` next to them; a run cancelled
-during the few seconds of the swap may leave some names as
-``replaced-<run>-<name>``. The next publish of those names deletes these
-leftovers. Only a download during the swap may fail.
+during the few seconds of the swap, or a publish whose deletions GitHub
+refuses three times (a warning, the new files being in place), may leave some
+names as ``replaced-<run>-<name>``. The next publish of those names deletes
+these leftovers; delete by hand those of a dated name, which is not published
+again. Only a download during the swap may fail.
 
 A ``macos_arm64.yml`` run with the ``dmg`` input (a DMG built elsewhere,
 e.g. in a ``tools/tart`` VM) builds nothing and never publishes to

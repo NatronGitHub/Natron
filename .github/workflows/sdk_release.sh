@@ -25,7 +25,8 @@
 #       its name (REST API: PATCH of the asset), and the old ones are deleted. The FILEs that TAG
 #       doesn't have are uploaded under their names. The .sha256 FILEs are uploaded after the
 #       others, renamed aside first and renamed into place last. If a rename fails, every rename
-#       is undone: the old assets keep their names, the new ones stay uploading-<run>-<name>. The
+#       is undone: the old assets keep their names, the new ones stay uploading-<run>-<name>. If the
+#       old ones can't be deleted at the end, it warns and succeeds: the new ones are in place. The
 #       uploading- and replaced- assets of an earlier replace of the same names (one that failed or
 #       was cancelled) are deleted first: two replaces of the same names must not run at once (the
 #       publishing jobs are serialized by their concurrency groups).
@@ -123,6 +124,19 @@ rename_asset() {
     return 1
 }
 
+# delete_asset TAG NAME: delete the asset NAME of TAG, with retries (a deletion that GitHub answers
+# with an error may have been done: an asset that is gone is deleted)
+delete_asset() {
+    local i list
+    for i in 1 2 3; do
+        gh release delete-asset "$1" "$2" -y && return 0
+        echo "deleting the asset $2 of $1 failed (attempt $i)" >&2
+        sleep "${SDK_RELEASE_RETRY_SECONDS:-10}"
+        list=$(asset_ids "$1") && ! awk -v n="$2" '$2 == n { f = 1 } END { exit !f }' <<< "$list" && return 0
+    done
+    return 1
+}
+
 # replace TAG FILE...: see replace in the usage above
 replace_assets() {
     local tag=$1 run=${GITHUB_RUN_ID:-$$} stage list f n a id staged='' failed='' aside='' placed='' sums=() others=()
@@ -132,7 +146,7 @@ replace_assets() {
         n=$(basename "$f")
         # what an earlier replace of this name left
         awk -v n="$n" '{ s = $2 } sub(/^(uploading|replaced)-[0-9]+-/, "", s) && s == n { print $2 }' <<< "$list" |
-            while read -r a; do echo "deleting $a (left by an earlier replace)"; gh release delete-asset "$tag" "$a" -y; done
+            while read -r a; do echo "deleting $a (left by an earlier replace)"; delete_asset "$tag" "$a"; done
     done
     # (made after the deletions above, and removed on every failure below, so that nothing is left in it)
     stage=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/sdk_release_replace.XXXXXX")
@@ -192,7 +206,10 @@ replace_assets() {
         return 1
     fi
     # shellcheck disable=SC2086
-    for n in $staged; do gh release delete-asset "$tag" "replaced-$run-$n" -y; done
+    for n in $staged; do
+        delete_asset "$tag" "replaced-$run-$n" ||
+            echo "::warning::could not delete replaced-$run-$n on the release $tag: delete it by hand (the next replace of $n does it too, but a dated name is not replaced again)" >&2
+    done
 }
 
 # the ISO 8601 UTC date $1 seconds since the epoch (GNU date on Linux and MSYS2, BSD date on macOS)
@@ -348,7 +365,7 @@ upload)
         assets "$tag" | awk '{print $2}' | while read -r a; do
             case $a in
             "$asset" | "$asset".part??)
-                grep -qxF -- "$a" <<< "$uploaded" || { echo "deleting $a (earlier upload)"; gh release delete-asset "$tag" "$a" -y; } ;;
+                grep -qxF -- "$a" <<< "$uploaded" || { echo "deleting $a (earlier upload)"; delete_asset "$tag" "$a"; } ;;
             esac
         done
         rm -f "$out/$asset".part?? "$out/$asset.sha256"
@@ -418,7 +435,7 @@ prune)
     ASSETS=1 archives "$ere" "$@" <<< "$list" | awk '{print ($2 ~ /\.sha256$/ ? 0 : 1), $0}' | sort -k1,1 -s |
         cut -d' ' -f2- | while read -r id a; do
         grep -qxF -- "$id" <<< "$deleted" || continue
-        if [ "$dry" = true ]; then echo "would delete asset $a"; else gh release delete-asset "$tag" "$a" -y; fi
+        if [ "$dry" = true ]; then echo "would delete asset $a"; else delete_asset "$tag" "$a"; fi
     done
     ;;
 find)

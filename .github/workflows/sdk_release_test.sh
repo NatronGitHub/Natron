@@ -380,7 +380,9 @@ natron-sdk-linux-x86_64-abbfdc6db04b72a3.tar.zst.sha256" \
 # fake gh that keeps the assets of one release in $FAKE_REL ("<id> <name> <first line>" lines),
 # logs its calls in $FAKE_REL.log ("upload|delete NAME", "rename OLD NEW"), and fails the upload
 # of a file named FAKE_FAIL_UPLOAD (as gh does with --clobber: after deleting the old asset),
-# the deletion of the assets that match the pattern FAKE_FAIL_DELETE, the renaming of the assets
+# the deletion of the assets that match the pattern FAKE_FAIL_DELETE (the first one only, if the
+# file FAKE_FAIL_DELETE_ONCE exists: it is removed; the asset is deleted all the same with
+# FAKE_DELETE_THEN_FAIL=1), the renaming of the assets
 # FAKE_FAIL_RENAME (names separated by spaces), and a renaming to a name that the release has
 # (HTTP 422)
 mkdir -p "$tmp/rbin" "$tmp/new"
@@ -392,7 +394,12 @@ case "$1 $2" in
 "release view") cat "$FAKE_REL" ;;
 "release delete-asset")
     # shellcheck disable=SC2254 # (a pattern, unquoted on purpose)
-    case $4 in ${FAKE_FAIL_DELETE:-//}) exit 1 ;; esac
+    case $4 in
+    ${FAKE_FAIL_DELETE:-//})
+        [ -z "${FAKE_DELETE_THEN_FAIL:-}" ] || { echo "delete $4" >> "$FAKE_REL.log"; del "$4"; exit 1; }
+        [ -n "${FAKE_FAIL_DELETE_ONCE:-}" ] || exit 1
+        [ ! -e "$FAKE_FAIL_DELETE_ONCE" ] || { rm "$FAKE_FAIL_DELETE_ONCE"; exit 1; } ;;
+    esac
     echo "delete $4" >> "$FAKE_REL.log"; del "$4" ;;
 "release upload")
     shift 3
@@ -446,6 +453,27 @@ rename uploading-7-pkg.tar.xz pkg.tar.xz
 rename uploading-7-pkg.tar.xz.sha256 pkg.tar.xz.sha256
 delete replaced-7-pkg.tar.xz.sha256
 delete replaced-7-pkg.tar.xz" "$(cat "$tmp/rel.txt.log")"
+# (GitHub answers a deletion with an HTTP 500 now and then)
+old
+touch "$tmp/once"
+check "replace: a deletion that fails once is tried again" "0
+kept.txt old
+pkg.tar.xz new
+pkg.tar.xz.sha256 newsum" "$(FAKE_FAIL_DELETE='replaced-7-*' FAKE_FAIL_DELETE_ONCE=$tmp/once rel replace natron_testing "$tmp/new/pkg.tar.xz" "$tmp/new/pkg.tar.xz.sha256" > /dev/null 2>&1; echo $?; state)"
+old
+check "replace: a deletion done but answered with an error is not a failure: no warning" "0
+kept.txt old
+pkg.tar.xz new
+pkg.tar.xz.sha256 newsum
+0" "$(FAKE_FAIL_DELETE='replaced-7-*' FAKE_DELETE_THEN_FAIL=1 rel replace natron_testing "$tmp/new/pkg.tar.xz" "$tmp/new/pkg.tar.xz.sha256" > /dev/null 2> "$tmp/err"; echo $?; state; grep -c '^::warning::' "$tmp/err")"
+old
+check "replace: old assets that can't be deleted: a warning each, and the new ones in place" "0
+kept.txt old
+pkg.tar.xz new
+pkg.tar.xz.sha256 newsum
+replaced-7-pkg.tar.xz old
+replaced-7-pkg.tar.xz.sha256 oldsum
+2" "$(FAKE_FAIL_DELETE='replaced-7-*' rel replace natron_testing "$tmp/new/pkg.tar.xz" "$tmp/new/pkg.tar.xz.sha256" > /dev/null 2> "$tmp/err"; echo $?; state; grep -c '^::warning::could not delete replaced-7-' "$tmp/err")"
 old
 check "replace: a failed upload fails, and leaves the old assets" "1
 kept.txt old
