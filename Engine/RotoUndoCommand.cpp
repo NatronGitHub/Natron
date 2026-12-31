@@ -520,7 +520,7 @@ RemovePointUndoCommand::redo()
             }
         }
         isBezier->setAutoOrientationComputation(true);
-        isBezier->refreshPolygonOrientation(true);
+        isBezier->refreshPolygonOrientation(false);
     }
 
     for (std::list<BezierPtr>::iterator it = toRemove.begin(); it != toRemove.end(); ++it) {

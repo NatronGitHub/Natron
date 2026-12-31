@@ -19,8 +19,8 @@
 // Regression test, found while fixing https://github.com/NatronGitHub/Natron/issues/2720: Bezier::moveKeyframe() (now
 // moveKeyframes()), which the Curve Editor uses to move and scale a Roto shape's keyframes, gave the new time a wrong
 // orientation of the shape (the side its feather goes to): the old time converted to a bool (clockwise at any time but
-// 0) when the orientation at the old time was known, "not clockwise" otherwise. The new time now gets the orientation
-// of the old one, or none, which is then computed from the points. Also: an edit at a frame without a keyframe keys
+// 0) when the orientation at the old time was known, "not clockwise" otherwise. The orientation is now computed again
+// from the points (see also BezierOrientation_Test.cpp). Also: an edit at a frame without a keyframe keys
 // every point of the shape (AnEditKeysTheWholeShape), and keying a new shape, which has no point yet, emits
 // keyframeSet (KeyingANewShapeEmitsKeyframeSet).
 

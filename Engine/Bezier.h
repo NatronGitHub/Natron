@@ -739,8 +739,11 @@ public:
     bool isFeatherPolygonClockwiseOriented(bool useGuiCurve, double time) const;
 
     /**
-     * @brief Refresh the polygon orientation for a specific keyframe or for all keyframes. Auto polygon orientation must be set to true
+     * @brief Refresh the polygon orientation for a specific keyframe or for all keyframes, after the points moved; at the
+     * other frames, it is computed again when it is asked for. Auto polygon orientation must be set to true
      * so make sure setAutoOrientationComputation(true) has been called before.
+     * With useGuiCurve, the orientation of the GUI curves, which the internal curves get at the end of the render;
+     * otherwise that of the internal curves and, for all keyframes, of both.
      **/
     void refreshPolygonOrientation(bool useGuiCurve, double time);
     void refreshPolygonOrientation(bool useGuiCurve);

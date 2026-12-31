@@ -7922,10 +7922,8 @@ BezierShapeStates::restore() const
         for (std::list<BezierCPPtr>::const_iterator itF = featherPoints.begin(); itF != featherPoints.end(); ++itF, ++itSaved) {
             (*itF)->clone(**itSaved);
         }
-        // the orientation of the polygon at each keyframe, which gives the direction of the feather (the clones
-        // restored the internal and the gui curves: both orientations)
+        // the orientation of the polygon at each keyframe, which gives the direction of the feather
         curve->refreshPolygonOrientation(false);
-        curve->refreshPolygonOrientation(true);
         curve->incrementNodesAge();
     }
 }

@@ -1362,6 +1362,7 @@ Bezier::clearAllPoints()
     _imp->points.clear();
     _imp->featherPoints.clear();
     _imp->isClockwiseOriented.clear();
+    _imp->guiIsClockwiseOriented.clear();
     _imp->finished = false;
 }
 
@@ -1411,6 +1412,7 @@ Bezier::clone(const RotoItem* other)
         _imp->finished = otherBezier->_imp->finished && !_imp->isOpenBezier;
     }
     incrementNodesAge();
+    refreshPolygonOrientation(false);
     RotoDrawableItem::clone(other);
     Q_EMIT cloned();
 }
@@ -2901,15 +2903,11 @@ Bezier::removeKeyframe(double time)
             }
         }
 
-        std::map<double, bool>::iterator found = _imp->isClockwiseOriented.find(time);
-        if ( found != _imp->isClockwiseOriented.end() ) {
-            _imp->isClockwiseOriented.erase(found);
-        }
-
         copyInternalPointsToGuiPoints();
     }
 
     incrementNodesAge();
+    refreshPolygonOrientation(false);
     getContext()->evaluateChange();
     Q_EMIT keyframeRemoved(time);
 }
@@ -2936,12 +2934,11 @@ Bezier::removeAnimation()
             }
         }
 
-        _imp->isClockwiseOriented.clear();
-
         copyInternalPointsToGuiPoints();
     }
 
     incrementNodesAge();
+    refreshPolygonOrientation(false);
     Q_EMIT animationRemoved();
 }
 
@@ -2974,22 +2971,6 @@ Bezier::moveKeyframeOfPoints(double oldTime,
             (*fp)->setLeftBezierPointAtTime(false, newTime, lx, ly);
             (*fp)->setRightBezierPointAtTime(false, newTime, rx, ry);
             ++fp;
-        }
-    }
-
-    {
-        QMutexLocker k(&itemMutex);
-        // the orientation of the shape at oldTime, if it was computed, goes to newTime with the points; otherwise
-        // the orientation at newTime is computed again when needed (isFeatherPolygonClockwiseOrientedInternal()).
-        // It took the time as the orientation (clockwise at any time but 0), or "not clockwise" when not computed:
-        // the feather of a moved keyframe could go to the wrong side.
-        std::map<double, bool>::iterator foundOldIt = _imp->isClockwiseOriented.find(oldTime);
-        if ( foundOldIt != _imp->isClockwiseOriented.end() ) {
-            const bool clockwise = foundOldIt->second;
-            _imp->isClockwiseOriented.erase(foundOldIt);
-            _imp->isClockwiseOriented[newTime] = clockwise;
-        } else {
-            _imp->isClockwiseOriented.erase(newTime);
         }
     }
 } // Bezier::moveKeyframeOfPoints
@@ -3036,6 +3017,7 @@ Bezier::moveKeyframes(const std::list<std::pair<double, double> >& moves)
         copyInternalPointsToGuiPoints();
     }
     incrementNodesAge();
+    refreshPolygonOrientation(false);
     for (std::size_t i = 0; i < order.size(); ++i) {
         Q_EMIT keyframeRemoved(order[i].first);
         Q_EMIT keyframeSet(order[i].second);
@@ -4187,29 +4169,21 @@ bool
 Bezier::isFeatherPolygonClockwiseOrientedInternal(bool useGuiCurve,
                                                   double time) const
 {
-    std::map<double, bool>::iterator it = _imp->isClockwiseOriented.find(time);
+    const std::map<double, bool>& orientations = useGuiCurve ? _imp->guiIsClockwiseOriented : _imp->isClockwiseOriented;
+    std::map<double, bool>::const_iterator it = orientations.find(time);
 
-    if ( it != _imp->isClockwiseOriented.end() ) {
+    if ( it != orientations.end() ) {
         return it->second;
-    } else {
-        int kfCount;
-        if ( _imp->points.empty() ) {
-            kfCount = 0;
-        } else {
-            kfCount = _imp->points.front()->getKeyframesCount(useGuiCurve);
-        }
-        if ( (kfCount > 0) && _imp->finished ) {
-            computePolygonOrientation(useGuiCurve, time, false);
-            it = _imp->isClockwiseOriented.find(time);
-            if ( it != _imp->isClockwiseOriented.end() ) {
-                return it->second;
-            } else {
-                return false;
-            }
-        } else {
-            return _imp->isClockwiseOrientedStatic;
-        }
     }
+    const int kfCount = _imp->points.empty() ? 0 : _imp->points.front()->getKeyframesCount(useGuiCurve);
+    if ( (kfCount > 0) && _imp->finished ) {
+        computePolygonOrientation(useGuiCurve, time, false);
+        it = orientations.find(time);
+
+        return ( it != orientations.end() ) && it->second;
+    }
+
+    return useGuiCurve ? _imp->guiIsClockwiseOrientedStatic : _imp->isClockwiseOrientedStatic;
 }
 
 bool
@@ -4232,14 +4206,23 @@ void
 Bezier::refreshPolygonOrientation(bool useGuiCurve,
                                   double time)
 {
+    {
+        QMutexLocker k(&itemMutex);
+        if (!_imp->autoRecomputeOrientation) {
+            return;
+        }
+        const bool animated = !_imp->points.empty() && (_imp->points.front()->getKeyframesCount(useGuiCurve) > 0);
+        if (_imp->finished || !animated) {
+            // an edit at a keyframe also moves the points at the frames around it: their orientation is computed again
+            // when needed (only for a finished shape: isFeatherPolygonClockwiseOrientedInternal())
+            (useGuiCurve ? _imp->guiIsClockwiseOriented : _imp->isClockwiseOriented).clear();
+        }
+        computePolygonOrientation(useGuiCurve, time, !animated);
+    }
     if (useGuiCurve) {
+        // once it is computed: a render that ends before this copied the previous one
         _imp->setMustCopyGuiBezier(true);
     }
-    QMutexLocker k(&itemMutex);
-    if (!_imp->autoRecomputeOrientation) {
-        return;
-    }
-    computePolygonOrientation(useGuiCurve, time, false);
 }
 
 void
@@ -4250,18 +4233,24 @@ Bezier::refreshPolygonOrientation(bool useGuiCurve)
         if (!_imp->autoRecomputeOrientation) {
             return;
         }
-    }
-    std::set<double> kfs;
-
-    getKeyframeTimes(&kfs);
-
-    QMutexLocker k(&itemMutex);
-    if ( kfs.empty() ) {
-        computePolygonOrientation(useGuiCurve, 0, true);
-    } else {
-        for (std::set<double>::iterator it = kfs.begin(); it != kfs.end(); ++it) {
-            computePolygonOrientation(useGuiCurve, *it, false);
+        for (const bool gui : { false, true }) {
+            if (useGuiCurve && !gui) {
+                continue;
+            }
+            // at the other frames, it is computed again when needed
+            (gui ? _imp->guiIsClockwiseOriented : _imp->isClockwiseOriented).clear();
+            std::set<double> kfs;
+            _imp->getKeyframeTimes(gui, &kfs);
+            if ( kfs.empty() ) {
+                computePolygonOrientation(gui, 0, true);
+            }
+            for (std::set<double>::const_iterator it = kfs.begin(); it != kfs.end(); ++it) {
+                computePolygonOrientation(gui, *it, false);
+            }
         }
+    }
+    if (useGuiCurve) {
+        _imp->setMustCopyGuiBezier(true);
     }
 }
 
