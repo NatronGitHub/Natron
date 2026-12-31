@@ -412,6 +412,40 @@ TEST(NodeInputs, UndoGroupThatDeletesANodeKeepsADisconnectionMadeDuringARender)
     EXPECT_FALSE( x->getInput(0) );
 }
 
+// A Python undo group that connects a node being rendered: the group recorded the inputs that the render reads, the
+// same before and after it, so that its undo did nothing. Also with the undo before the end of the render.
+TEST(NodeInputs, UndoGroupUndoesAConnectionMadeDuringARender)
+{
+    for (bool undoDuringTheRender : { false, true }) {
+        SCOPED_TRACE(undoDuringTheRender);
+        NatronTest::NodeScope nodes;
+        const NodePtr b = nodes.create(PLUGINID_NATRON_DOT);
+        const NodePtr x = nodes.create(PLUGINID_NATRON_DOT);
+        ASSERT_TRUE( b && x );
+        PythonUndoGroupCommand command("Connect");
+        {
+            const RenderingFlagSetter render(x);
+            command.recordInputs(x, PythonUndoGroupCommands(), 0); // what Effect.connectInput() does in a group
+            ASSERT_TRUE( x->connectInput(b, 0) );
+            command.finish();
+            command.redo(); // the first redo does nothing: the edits are made
+            if (undoDuringTheRender) {
+                command.undo();
+                EXPECT_FALSE( x->getGuiInput(0) );
+            }
+        }
+        x->dequeueActions(); // the end of the render
+        if (!undoDuringTheRender) {
+            ASSERT_EQ( b, x->getInput(0) );
+            command.undo();
+        }
+        EXPECT_FALSE( x->getInput(0) );
+        EXPECT_FALSE( x->getGuiInput(0) );
+        command.redo();
+        EXPECT_EQ( b, x->getInput(0) );
+    }
+}
+
 // A connection made after a render ended, before its GUI inputs are dequeued (the node doesn't render: both inputs
 // change): the GUI input that the render set, which differs from the render input, loses the node from its GUI
 // outputs as well. A disconnection and a replacement then did not, so that it listed the node for good (#2586).
