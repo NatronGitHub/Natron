@@ -1784,7 +1784,7 @@ GroupFromSelectionCommand::redoEdit()
 
                 // For each connected input of the original node, create a corresponding Input node with the appropriate name
                 NodePtr originalNodeInternal = foundOriginalNode->getNode();
-                const std::vector<NodeWPtr>& originalNodeInputs = originalNodeInternal->getInputs();
+                const std::vector<NodeWPtr>& originalNodeInputs = originalNodeInternal->getGuiInputs();
                 // Create an Input node only for the inputs that are connected or not optional: RotoPaint
                 // has 11 optional inputs, and Merge several A inputs and a mask (#223). If that leaves no
                 // input at all, keep the first non-mask input, so that the group can still be connected.
@@ -1897,21 +1897,14 @@ GroupFromSelectionCommand::redoEdit()
                 hasCreatedOutput = true;
             }
             // Connect all outputs of the original node to the new Group
-            NodesWList originalOutputs;
-            foundOriginalOutputNode->getNode()->getOutputs_mt_safe(originalOutputs);
-            for (NodesWList::const_iterator it2 = originalOutputs.begin(); it2 != originalOutputs.end(); ++it2) {
-                NodePtr output = it2->lock();
-                if (!output) {
-                    continue;
-                }
-                int inputIdx = output->getInputIndex(foundOriginalOutputNode->getNode().get());
-                assert(inputIdx != -1);
-                output->replaceInput(isGrp->getNode(), inputIdx);
+            const NodePtr originalOutputNode = foundOriginalOutputNode->getNode();
+            for ( const std::pair<NodePtr, int>& output : originalOutputNode->getGuiOutputLinks() ) {
+                output.first->replaceInput(isGrp->getNode(), output.second);
                 // One entry per link: output may be connected to several of its inputs.
                 OutputLink link;
-                link.outputNode = output;
-                link.inputIdx = inputIdx;
-                link.inputNode = foundOriginalOutputNode->getNode();
+                link.outputNode = output.first;
+                link.inputIdx = output.second;
+                link.inputNode = originalOutputNode;
                 _outputLinks.push_back(link);
             }
         } // for all trees

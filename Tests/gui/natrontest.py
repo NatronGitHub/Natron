@@ -478,6 +478,18 @@ def redo(target="NodeGraph"):
     wait_idle()
 
 
+def held(nodes, action):
+    """Runs action() with nodes, and the nodes upstream of them, held as being rendered, then releases them and waits
+    (no wait while they are held: a held node counts as being rendered)."""
+    try:
+        for node in nodes:
+            NatronGuiTest.holdRenderingOf(node.getScriptName())
+        action()
+    finally:
+        NatronGuiTest.holdRenderingOfNewNodes(False)  # releases them
+    wait_idle()
+
+
 def nodes_of(group, plugin_id):
     """The nodes of a plug-in in group (app or a Group node)."""
     return [n for n in group.getChildren() if n.getPluginID() == plugin_id]

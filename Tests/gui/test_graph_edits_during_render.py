@@ -1,0 +1,55 @@
+# An edit of the Node Graph while a node is being rendered sees the connections that the user has just made or removed,
+# which the graph shows and which the render takes once it ends (Node::dequeueActions()). Group from selection read
+# the connections of the render: a node just connected to the node that leaves the graph still read it, and a node just
+# disconnected was connected again.
+import NatronGuiTest
+from natrontest import *
+
+GROUP = "fr.inria.built-in.Group"
+
+
+def make_dots(x):
+    """Four Dots: Src; Mid, which the edit changes; New, not connected; and Gone, which reads Mid."""
+    src, mid, new, gone = [dot("%s%d" % (name, x), x + dx, y) for name, dx, y in
+                           (("Src", 0, 0), ("Mid", 0, 200), ("New", -100, 400), ("Gone", 100, 400))]
+    check(mid.connectInput(0, src) and gone.connectInput(0, mid), "connectInput failed")
+    app.clearSelection()
+    app.selectNode(mid, True)
+    wait_idle()
+    return src, mid, new, gone
+
+
+def reconnect(mid, new, gone):
+    """The user connects New to Mid, and disconnects Gone."""
+    check(new.connectInput(0, mid), "couldn't connect %s" % new.getScriptName())
+    gone.disconnectInput(0)
+
+
+def check_inputs(expected, what):
+    """expected: for each node, the script name of its input (or None)."""
+    got = [(node.getScriptName(), input_name(node, 0)) for node, _ in expected]
+    check(got == [(node.getScriptName(), name) for node, name in expected], "%s: %r" % (what, got))
+
+
+# Group from selection (Ctrl+G): New reads the Group, Gone reads nothing
+src, mid, new, gone = make_dots(0)
+held([new, gone], lambda: (reconnect(mid, new, gone), NatronGuiTest.sendKey("NodeGraph", "Ctrl+G")))
+groups = nodes_of(app, GROUP)
+check(len(groups) == 1, "Ctrl+G made %d groups" % len(groups))
+group = groups[0].getScriptName()
+check_inputs([(groups[0], src.getScriptName()), (new, group), (gone, None)], "Group from selection during a render")
+undo()
+check_inputs([(mid, src.getScriptName()), (new, mid.getScriptName()), (gone, None)], "the undo of the Group")
+redo()
+check_inputs([(new, group), (gone, None)], "the redo of the Group")
+
+# the inputs of the Group are those of the graph too: Mid was just connected to New, instead of Src
+src, mid, new, gone = make_dots(400)
+held([mid], lambda: (mid.disconnectInput(0), mid.connectInput(0, new), NatronGuiTest.sendKey("NodeGraph", "Ctrl+G")))
+groups = [g for g in nodes_of(app, GROUP) if g.getScriptName() != group]
+check(len(groups) == 1, "Ctrl+G made %d groups" % len(groups))
+check_inputs([(groups[0], new.getScriptName()), (gone, groups[0].getScriptName())],
+             "Group from selection of a node connected during a render")
+
+check_no_traceback("editing the graph during a render")
+print("PASS")

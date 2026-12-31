@@ -79,18 +79,6 @@ def open_replace_dialog(node, target="NodeGraph"):
     check(len(found) == 1, "%s opened %d node creation dialogs" % (MENU_ITEM, len(found)))
 
 
-def held(nodes, action):
-    """Runs action() with nodes, and the nodes upstream of them, held as being rendered, then releases them and waits
-    (no wait while they are held: a held node counts as being rendered)."""
-    for node in nodes:
-        NatronGuiTest.holdRenderingOf(node.getScriptName())
-    try:
-        action()
-    finally:
-        NatronGuiTest.holdRenderingOfNewNodes(False)  # releases them
-    wait_idle()
-
-
 def replace(node, text, key="Return", answers=(), group=app, target="NodeGraph", rendered=(),
             during=lambda send: send()):
     """Replaces node, of the project or of group, whose graph is target, with the plug-in of the entry text of the
