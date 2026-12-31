@@ -908,12 +908,13 @@ endif()
 # creates with the Tab dialog, the one that test_paste_pyplug_inner_edits.py copies (#2541), the ones whose Roto
 # nodes test_roto_pyplug_base_layer_removed.py empties (#2540), the one that test_paste_pyplug_log_wording.py and
 # test_paste_pyplug_inner_expressions.py paste (#3029), the one with a secret page that test_page_secret_tab.py
-# opens, the one with OpenColorIO nodes of test_load_report_ocio.py and test_pyplug_ocio_queued_values.py, and the one
-# whose script sets the values of test_pyplug_preview_script_values.py
+# opens, the one with OpenColorIO nodes of test_load_report_ocio.py and test_pyplug_ocio_queued_values.py, the one
+# whose script sets the values of test_pyplug_preview_script_values.py, and the toolset of test_graph_replace_node.py
 if(TEST gui.pyplug_export_version)
     set_property(TEST gui.pyplug_export_version gui.graph_par_reformat gui.paste_pyplug_inner_edits
         gui.roto_pyplug_base_layer_removed gui.paste_pyplug_log_wording gui.paste_pyplug_inner_expressions
         gui.page_secret_tab gui.load_report_ocio gui.pyplug_ocio_queued_values gui.pyplug_preview_script_values
+        gui.graph_replace_node
         APPEND PROPERTY ENVIRONMENT
         "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
 endif()

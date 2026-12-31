@@ -11,9 +11,11 @@ MERGE = "net.sf.openfx.MergePlugin"
 CONSTANT = "net.sf.openfx.ConstantPlugin"
 DOT = "fr.inria.built-in.Dot"
 GROUP = "fr.inria.built-in.Group"
+TOOLSET = "fr.natron.test.Toolset"  # Tests/data/pyplugs/NatronTestToolset.py
 
 for plugin in (BLUR, GRADE, MERGE, CONSTANT):
     require_plugin(plugin)
+check(TOOLSET in natron.getPluginIDs(), "%s not found: is Tests/data/pyplugs in NATRON_PLUGIN_PATH?" % TOOLSET)
 
 
 def create(plugin, name, x, y):
@@ -184,7 +186,7 @@ def cancel(title, text, class_name):
 
 
 # nothing changes, and there is no undo step: a dialog cancelled, an unknown name, a Read
-# whose file dialog is cancelled, a plug-in that can't take the place of a node
+# whose file dialog is cancelled, a plug-in or a toolset that can't take the place of a node
 before = graph()
 index = undo_index("NodeGraph")
 check(replace(app.getNode("Old"), "Blur", key="Escape") is None and graph() == before, "Escape: %r" % graph())
@@ -194,6 +196,11 @@ NatronGuiTest.clearDialogLog()
 check(replace(app.getNode("Old"), "Backdrop", answers=["OK"]) is None and graph() == before, "Backdrop: %r" % graph())
 log = list(NatronGuiTest.getDialogLog())
 check(len(log) == 1 and "can't be replaced" in log[0]["text"], "Backdrop: %r" % log)
+# a toolset, which would add its nodes and leave the old one
+NatronGuiTest.clearDialogLog()
+check(replace(app.getNode("Old"), "NatronTestToolset", answers=["OK"]) is None and graph() == before, "toolset: %r" % graph())
+log = list(NatronGuiTest.getDialogLog())
+check(len(log) == 1 and "a toolset" in log[0]["text"], "toolset: %r" % log)
 check(undo_index("NodeGraph") == index, "an undo step without a change")
 check_no_traceback("replacing nodes")
 print("PASS")

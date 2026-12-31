@@ -1063,6 +1063,21 @@ isPluginNotReplaceable(const std::string& pluginID)
            (pluginID == PLUGINID_NATRON_INPUT) || (pluginID == PLUGINID_NATRON_OUTPUT);
 }
 
+// Whether the plug-in is a toolset, whose script adds nodes to the graph and makes no node of its own
+// (AppInstance::createNodeFromPythonModule())
+bool
+isToolset(const std::string& pluginID,
+          int major)
+{
+    try {
+        const Plugin* const plugin = appPTR->getPluginBinary(toQString(pluginID), major, -1, false);
+
+        return plugin && plugin->getToolsetScript();
+    } catch (const std::exception&) {
+        return false; // not found: the creation reports it
+    }
+}
+
 // Why replaceNode() can't replace node (empty if it can)
 QString
 whyNotReplaceable(const Node& node)
@@ -2012,6 +2027,9 @@ replaceNode(const NodePtr& node,
     *reason = whyNotReplaceable(*node);
     if ( reason->isEmpty() && isPluginNotReplaceable(pluginID) ) {
         *reason = tr("a Viewer, a Backdrop, or the Input or the Output of a Group can't take its place");
+    }
+    if ( reason->isEmpty() && isToolset(pluginID, major) ) {
+        *reason = tr("a toolset, which adds several nodes, can't take its place");
     }
     if ( !reason->isEmpty() ) {
         return NodePtr();
