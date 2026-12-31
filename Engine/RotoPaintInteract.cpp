@@ -1855,7 +1855,7 @@ RotoPaintInteract::smoothSelectedCurve()
     } else {
         for (SelectedItems::const_iterator it = selectedItems.begin(); it != selectedItems.end(); ++it) {
             BezierPtr bezier = std::dynamic_pointer_cast<Bezier>(*it);
-            if (bezier) {
+            if ( bezier && !bezier->isLockedRecursive() ) {
                 SmoothCuspUndoCommand::SmoothCuspCurveData data;
                 data.curve = bezier;
                 const std::list<BezierCPPtr> & cps = bezier->getControlPoints();
@@ -1928,7 +1928,7 @@ RotoPaintInteract::cuspSelectedCurve()
     } else {
         for (SelectedItems::const_iterator it = selectedItems.begin(); it != selectedItems.end(); ++it) {
             BezierPtr bezier = std::dynamic_pointer_cast<Bezier>(*it);
-            if (bezier) {
+            if ( bezier && !bezier->isLockedRecursive() ) {
                 SmoothCuspUndoCommand::SmoothCuspCurveData data;
                 data.curve = bezier;
                 const std::list<BezierCPPtr> & cps = bezier->getControlPoints();
@@ -1956,7 +1956,7 @@ RotoPaintInteract::getSelectedCurvesWithFeatherPoints() const
     // each shape once, whatever the number of its points that are selected
     std::list<BezierPtr> curves;
     const auto addCurve = [&curves](const BezierPtr & curve) {
-        if ( curve && curve->useFeatherPoints() && !curve->isOpenBezier() &&
+        if ( curve && curve->useFeatherPoints() && !curve->isOpenBezier() && !curve->isLockedRecursive() &&
              ( std::find(curves.begin(), curves.end(), curve) == curves.end() ) ) {
             curves.push_back(curve);
         }
@@ -2036,7 +2036,7 @@ RotoPaintInteract::moveSelectedCpsWithKeyArrows(int x,
     } else {
         for (SelectedItems::const_iterator it = selectedItems.begin(); it != selectedItems.end(); ++it) {
             BezierPtr bezier = std::dynamic_pointer_cast<Bezier>(*it);
-            if (bezier) {
+            if ( bezier && !bezier->isLockedRecursive() ) {
                 const std::list<BezierCPPtr> & cps = bezier->getControlPoints();
                 const std::list<BezierCPPtr> & fps = bezier->getFeatherPoints();
                 std::list<BezierCPPtr>::const_iterator fpIt = fps.begin();

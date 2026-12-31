@@ -1285,6 +1285,31 @@ TEST_F(RotoPaintOverlayTest, AddKeyframeKeysAPartlyKeyedShape)
     EXPECT_TRUE( square->hasKeyframeOnEveryPoint(kTime) );
 }
 
+// A locked shape can still be selected in the settings panel, but the Viewer doesn't edit it: the commands of the menu of
+// a shape, which also have shortcuts, leave it alone. Once it is unlocked, each of them edits it.
+TEST_F(RotoPaintOverlayTest, ShapeActionsLeaveLockedShapesAlone)
+{
+    const char* const names[] = { kRotoUIParamRightClickMenuActionSmoothItems, kRotoUIParamRightClickMenuActionCuspItems,
+                                  kRotoUIParamRightClickMenuActionReverseItemsFeather, kRotoUIParamRightClickMenuActionNudgeLeft,
+                                  kRotoUIParamRightClickMenuActionRemoveItemsFeather };
+
+    for (const char* name : names) {
+        SCOPED_TRACE(name);
+        const BezierPtr square = makeSquare();
+        const KnobButtonPtr action = std::dynamic_pointer_cast<KnobButton>( _node->getKnobByName(name) );
+        ASSERT_TRUE(square && action);
+        square->moveFeatherByIndex(0, kTime, -10., -10.);
+        for (const bool locked : { true, false }) {
+            square->setLocked(locked, false, RotoItem::eSelectionReasonSettingsPanel);
+            _context->clearSelection(RotoItem::eSelectionReasonSettingsPanel);
+            _context->select(RotoItemPtr(square), RotoItem::eSelectionReasonSettingsPanel);
+            const U64 age = _context->getAge();
+            activate(action);
+            EXPECT_EQ( locked, age == _context->getAge() ) << (locked ? "locked" : "unlocked");
+        }
+    }
+}
+
 // #2330: the Viewer's Widen Ribbon and Narrow Ribbon at Selected Point(s) (RotoPaintInteract::
 // scaleRibbonWidthOfSelectedPoints()) scale the width of the selected points of the open shapes by 1.25, and leave the
 // closed shapes and the points that are not selected alone; with no point of an open shape selected, they change

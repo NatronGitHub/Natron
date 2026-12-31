@@ -832,7 +832,7 @@ public:
     // multiplies the width of the ribbon at the selected points of open shapes by factor (an undo step); false if no
     // selected point is on an open shape
     bool scaleRibbonWidthOfSelectedPoints(double factor);
-    // the selected closed shapes, or those of the selected points, each once
+    // the selected closed shapes, or those of the selected points, each once, without the locked ones
     std::list<BezierPtr> getSelectedCurvesWithFeatherPoints() const;
     bool removeFeatherForSelectedCurve();
     // reverses the feather points of the selected shapes, or of those of the selected points (an undo step); false if
