@@ -307,6 +307,8 @@ state, the project and the displayed pixels (``Tests/gui``):
 - ``test_viewer_frame_stepping``: the frame, increment and keyframe keys and buttons, the current frame field, the
   playback in and out points, playback forward and backward (L, J) and stop (K), the frames it shows, its loop at
   the in and out points and the Bounce mode, a keyframe seek and parameter changes during a playback.
+- ``test_viewer_cached_frame_during_render``: a seek to a frame in the cache while another one renders: the late frame
+  doesn't replace the current one. A render that fails: the next ones are not aborted, and a newer frame stays displayed.
 - ``test_viewer_display_options``: the checkerboard, clip to format (its button and Shift+C).
 - ``test_viewer_overlay_info``: the overlays of the nodes whose settings panel is open, hidden parameters, O.
 - ``test_overlay_focus``: the keyboard focus of the OpenFX interacts: GainFocus before any pen or key action, from
@@ -329,6 +331,8 @@ state, the project and the displayed pixels (``Tests/gui``):
   undo and redo.
 - ``test_rotopaint_strokes``: a brush stroke (its points and paint), Pencil points and the eraser, with undo and
   redo.
+- ``test_rotopaint_neat_after_preview``: the pen-up of a stroke during which the viewer pans shows the whole view, also
+  when a preview of the stroke is displayed just before.
 - ``test_rotopaint_smear``: a Smear stroke across an edge, which drags the dark side into the bright one.
 - ``test_roto_shape_modifiers``: the Ellipse and Rectangle tools with Ctrl (from the centre), Shift (a circle or
   a square) and both, the keys held during the drag, each shape with undo and redo.

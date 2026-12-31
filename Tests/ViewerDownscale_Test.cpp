@@ -310,7 +310,7 @@ renderViewerFrame(ViewerInstance* viewer,
     ViewerArgsPtr args[2];
 
     args[0] = std::make_shared<ViewerArgs>();
-    ViewerInstance::ViewerRenderRetCode status = viewer->getRenderViewerArgsAndCheckCache_public(time, isSequentialRender, ViewIdx(0), 0, viewerHash, true, NodePtr(), stats, args[0].get());
+    ViewerInstance::ViewerRenderRetCode status = viewer->getRenderViewerArgsAndCheckCache_public(time, isSequentialRender, ViewIdx(0), 0, viewerHash, viewer->createRenderRequest(0, true), NodePtr(), stats, args[0].get());
     if (mipmapLevel) {
         *mipmapLevel = args[0]->mipmapLevelWithDraft;
     }

@@ -31,6 +31,7 @@
 #include <cassert>
 #include <cstring> // std::memcpy, std::memset
 #include <limits>
+#include <optional>
 
 CLANG_DIAG_OFF(deprecated)
 #include <QtGlobal>
@@ -370,6 +371,7 @@ ViewerInstance::getViewerArgsAndRenderViewer(SequenceTime time,
                                              U64 viewerHash,
                                              const NodePtr& rotoPaintNode,
                                              const RotoStrokeItemPtr& activeStroke,
+                                             const AbortableRenderInfoPtr abortInfo[2],
                                              const RenderStatsPtr& stats,
                                              ViewerArgsPtr* argsA,
                                              ViewerArgsPtr* argsB)
@@ -394,9 +396,6 @@ ViewerInstance::getViewerArgsAndRenderViewer(SequenceTime time,
             break;
         }
 
-        AbortableRenderInfoPtr abortInfo = _imp->createNewRenderRequest(i, canAbort);
-
-
         /*FrameRequestMap request;
            RectI roi;
            {
@@ -413,7 +412,7 @@ ViewerInstance::getViewerArgsAndRenderViewer(SequenceTime time,
                                            view,
                                            true,
                                            false,
-                                           abortInfo,
+                                           abortInfo[i],
                                            thisNode,
                                            i,
                                            getTimeline().get(),
@@ -482,7 +481,7 @@ ViewerInstance::getViewerArgsAndRenderViewer(SequenceTime time,
 
 
         if (args[i]) {
-            status[i] = getRenderViewerArgsAndCheckCache( time, false, view, i, viewerHash, rotoPaintNode, abortInfo, stats,  args[i].get() );
+            status[i] = getRenderViewerArgsAndCheckCache( time, false, view, i, viewerHash, rotoPaintNode, abortInfo[i], stats,  args[i].get() );
         }
 
 
@@ -504,13 +503,14 @@ ViewerInstance::getViewerArgsAndRenderViewer(SequenceTime time,
 
 
         if ( (status[i] == eViewerRenderRetCodeFail) || (status[i] == eViewerRenderRetCodeBlack) ) {
-            disconnectTextureRequest(i, status[i] == eViewerRenderRetCodeFail);
+            disconnectTextureUnlessNewer( i, status[i] == eViewerRenderRetCodeFail, abortInfo[i]->getRenderAge() );
         } else {
             assert(args[i] && args[i]->params);
             assert(args[i]->params->textureIndex == i);
 
 
-            if ( !_imp->addOngoingRender(args[i]->params->textureIndex, abortInfo) ) {
+            const ViewerInstancePrivate::OngoingRender_RAII ongoingRender(_imp.get(), args[i]->params->textureIndex, abortInfo[i]);
+            if ( !ongoingRender.isAdded() ) {
                 /*
                    This may fail if another thread already pushed a more recent render in the render ages queue
                  */
@@ -534,9 +534,8 @@ ViewerInstance::getViewerArgsAndRenderViewer(SequenceTime time,
 
             if (args[i] && args[i]->params) {
                 if ( (status[i] == eViewerRenderRetCodeFail) || (status[i] == eViewerRenderRetCodeBlack) ) {
-                    _imp->checkAndUpdateDisplayAge( args[i]->params->textureIndex, abortInfo->getRenderAge() );
+                    _imp->checkAndUpdateDisplayAge( args[i]->params->textureIndex, abortInfo[i]->getRenderAge() );
                 }
-                _imp->removeOngoingRender( args[i]->params->textureIndex, abortInfo->getRenderAge() );
             }
 
 
@@ -591,8 +590,10 @@ ViewerInstance::renderViewer(ViewIdx view,
 
             ///We enable render stats just for the A input (i == 0) otherwise we would get crappy results
 
+            std::optional<ViewerInstancePrivate::OngoingRender_RAII> ongoingRender;
             if (!isSequentialRender) {
-                if ( !_imp->addOngoingRender(args[i]->params->textureIndex, args[i]->params->abortInfo) ) {
+                ongoingRender.emplace(_imp.get(), args[i]->params->textureIndex, args[i]->params->abortInfo);
+                if ( !ongoingRender->isAdded() ) {
                     /*
                        This may fail if another thread already pushed a more recent render in the render ages queue
                      */
@@ -629,11 +630,14 @@ ViewerInstance::renderViewer(ViewIdx view,
                 if ( (ret[i] == eViewerRenderRetCodeFail) || (ret[i] == eViewerRenderRetCodeBlack) ) {
                     _imp->checkAndUpdateDisplayAge( args[i]->params->textureIndex, args[i]->params->abortInfo->getRenderAge() );
                 }
-                _imp->removeOngoingRender( args[i]->params->textureIndex, args[i]->params->abortInfo->getRenderAge() );
             }
 
             if (ret[i] == eViewerRenderRetCodeBlack) {
-                disconnectTexture(args[i]->params->textureIndex, false);
+                if (isSequentialRender) {
+                    disconnectTexture(args[i]->params->textureIndex, false);
+                } else {
+                    disconnectTextureUnlessNewer( args[i]->params->textureIndex, false, args[i]->params->abortInfo->getRenderAge() );
+                }
             }
 
             if (ret[i] == eViewerRenderRetCodeFail) {
@@ -743,18 +747,24 @@ copyLastPaintTexture(const TextureRect& srcRect,
     return dstBuf;
 }
 
+AbortableRenderInfoPtr
+ViewerInstance::createRenderRequest(int textureIndex,
+                                    bool canAbort)
+{
+    return _imp->createNewRenderRequest(textureIndex, canAbort);
+}
+
 ViewerInstance::ViewerRenderRetCode
 ViewerInstance::getRenderViewerArgsAndCheckCache_public(SequenceTime time,
                                                         bool isSequential,
                                                         ViewIdx view,
                                                         int textureIndex,
                                                         U64 viewerHash,
-                                                        bool canAbort,
+                                                        const AbortableRenderInfoPtr& abortInfo,
                                                         const NodePtr& rotoPaintNode,
                                                         const RenderStatsPtr& stats,
                                                         ViewerArgs* outArgs)
 {
-    AbortableRenderInfoPtr abortInfo = _imp->createNewRenderRequest(textureIndex, canAbort);
     ViewerRenderRetCode stat = getRenderViewerArgsAndCheckCache(time, isSequential, view, textureIndex, viewerHash, rotoPaintNode, abortInfo, stats, outArgs);
 
     if ( (stat == eViewerRenderRetCodeFail) || (stat == eViewerRenderRetCodeBlack) ) {
@@ -1577,14 +1587,8 @@ ViewerInstance::renderViewer_internal(ViewIdx view,
         }
 
 
-        // Don't uncomment: if the image was rendered so far, render it to the display texture so that the user get some feedback
-        /*if ( !_imp->checkAgeNoUpdate( inArgs.params->textureIndex, inArgs.params->abortInfo->getRenderAge() ) ) {
-            return eViewerRenderRetCodeRedraw;
-        }
-
-        if ( inArgs.activeInputToRender->aborted() ) {
-            return eViewerRenderRetCodeRedraw;
-        }*/
+        // Go on even if the render was aborted or is not the last one requested: its image is complete, it goes to the
+        // texture cache, and it is displayed as feedback unless a more recent one already is (isOlderThanDisplayed())
 
         const bool viewerRenderRoiOnly = !useTextureCache;
         ViewerColorSpaceEnum srcColorSpace = colorImage ? getApp()->getDefaultColorSpaceForBitDepth( colorImage->getBitDepth() ) : eViewerColorSpaceSRGB;
@@ -1926,6 +1930,13 @@ ViewerInstance::isViewerUIVisible() const
     assert( qApp && qApp->thread() == QThread::currentThread() );
 
     return _imp->uiContext ? _imp->uiContext->isViewerUIVisible() : false;
+}
+
+bool
+ViewerInstance::isOlderThanDisplayed(const UpdateViewerParams& params) const
+{
+    // the partial rectangles of a tracking go on top of the image displayed
+    return !params.isPartialRect && !_imp->checkAgeNoUpdate( params.textureIndex, params.abortInfo->getRenderAge() );
 }
 
 void
@@ -2968,69 +2979,60 @@ ViewerInstance::ViewerInstancePrivate::updateViewer(UpdateViewerParamsPtr params
     if (params->tiles.empty()) {
         return;
     }
-    bool doUpdate = true;
 
+    // An image that must not replace the one displayed doesn't come here (isOlderThanDisplayed())
+    checkAndUpdateDisplayAge( params->textureIndex, params->abortInfo->getRenderAge() );
 
-    bool isImageUpToDate = checkAndUpdateDisplayAge( params->textureIndex, params->abortInfo->getRenderAge() );
-    (void)isImageUpToDate;
+    assert( (params->isPartialRect && params->tiles.size() == 1) || !params->isPartialRect );
 
-    // Don't uncomment: if the image was rendered so far, render it to the display texture so that the user get some feedback
-   /* if ( !params->isPartialRect && !params->isSequential && !isImageUpToDate) {
-        doUpdate = false;
-    }*/
-    if (doUpdate) {
-
-        assert( (params->isPartialRect && params->tiles.size() == 1) || !params->isPartialRect );
-
-        TexturePtr texture;
-        bool isFirstTile = true;
-        for (std::list<UpdateViewerParams::CachedTile>::iterator it = params->tiles.begin(); it != params->tiles.end(); ++it) {
-            if (!it->ramBuffer) {
-                continue;
-            }
-
-            // For cached tiles, some tiles might not have the standard tile, (i.e: the last tile column/row).
-            // Since the internal buffer is rounded to the tile size anyway we want the glTexSubImage2D call to ensure
-            // that we upload the full internal buffer
-            TextureRect texRect;
-            texRect.par = it->rect.par;
-            texRect.closestPo2 = it->rect.closestPo2;
-            texRect.set(it->rectRounded);
-    
-            assert(params->roi.contains(texRect));
-            uiContext->transferBufferFromRAMtoGPU(it->ramBuffer, it->bytesCount, params->depth, params->roi, params->roiNotRoundedToTileSize, texRect, params->textureIndex, params->isPartialRect, isFirstTile, &texture);
-            isFirstTile = false;
+    TexturePtr texture;
+    bool isFirstTile = true;
+    for (std::list<UpdateViewerParams::CachedTile>::iterator it = params->tiles.begin(); it != params->tiles.end(); ++it) {
+        if (!it->ramBuffer) {
+            continue;
         }
 
+        // For cached tiles, some tiles might not have the standard tile, (i.e: the last tile column/row).
+        // Since the internal buffer is rounded to the tile size anyway we want the glTexSubImage2D call to ensure
+        // that we upload the full internal buffer
+        TextureRect texRect;
+        texRect.par = it->rect.par;
+        texRect.closestPo2 = it->rect.closestPo2;
+        texRect.set(it->rectRounded);
 
-        NodePtr rotoPaintNode;
-        RotoStrokeItemPtr curStroke;
-        bool isDrawing = false;
-        instance->getApp()->getActiveRotoDrawingStroke(&rotoPaintNode, &curStroke, &isDrawing);
+        assert(params->roi.contains(texRect));
+        uiContext->transferBufferFromRAMtoGPU(it->ramBuffer, it->bytesCount, params->depth, params->roi, params->roiNotRoundedToTileSize, texRect, params->textureIndex, params->isPartialRect, isFirstTile, &texture);
+        isFirstTile = false;
+    }
 
-        const UpdateViewerParams::CachedTile& firstTile = params->tiles.front();
-        ImagePtr originalImage;
-        originalImage = params->colorImage;
-        if (firstTile.cachedData && !originalImage) {
-            originalImage = firstTile.cachedData->getInternalImage();
-        }
-        ImageBitDepthEnum depth;
-        if (originalImage) {
-            depth = originalImage->getBitDepth();
+
+    NodePtr rotoPaintNode;
+    RotoStrokeItemPtr curStroke;
+    bool isDrawing = false;
+    instance->getApp()->getActiveRotoDrawingStroke(&rotoPaintNode, &curStroke, &isDrawing);
+
+    const UpdateViewerParams::CachedTile& firstTile = params->tiles.front();
+    ImagePtr originalImage;
+    originalImage = params->colorImage;
+    if (firstTile.cachedData && !originalImage) {
+        originalImage = firstTile.cachedData->getInternalImage();
+    }
+    ImageBitDepthEnum depth;
+    if (originalImage) {
+        depth = originalImage->getBitDepth();
+    } else {
+        assert(firstTile.cachedData);
+        if (firstTile.cachedData) {
+            depth = (ImageBitDepthEnum)firstTile.cachedData->getKey().getBitDepth();
         } else {
-            assert(firstTile.cachedData);
-            if (firstTile.cachedData) {
-                depth = (ImageBitDepthEnum)firstTile.cachedData->getKey().getBitDepth();
-            } else {
-                depth = eImageBitDepthByte;
-            }
+            depth = eImageBitDepthByte;
         }
+    }
 
-        uiContext->endTransferBufferFromRAMToGPU(params->textureIndex, texture, originalImage, params->time, params->rod,  params->pixelAspectRatio, depth, params->mipmapLevel, params->srcPremult, params->gain, params->gamma, params->offset, params->lut, params->recenterViewport, params->viewportCenter, params->isPartialRect);
+    uiContext->endTransferBufferFromRAMToGPU(params->textureIndex, texture, originalImage, params->time, params->rod,  params->pixelAspectRatio, depth, params->mipmapLevel, params->srcPremult, params->gain, params->gamma, params->offset, params->lut, params->recenterViewport, params->viewportCenter, params->isPartialRect);
 
-        if (!isDrawing) {
-            uiContext->updateColorPicker(params->textureIndex);
-        }
+    if (!isDrawing) {
+        uiContext->updateColorPicker(params->textureIndex);
     }
 
     //
@@ -3643,6 +3645,32 @@ ViewerInstance::getMipmapLevelFromZoomFactor() const
     double closestPowerOf2 = zoomFactor >= 1 ? 1 : std::pow( 2, -std::ceil(std::log(zoomFactor) / M_LN2) );
 
     return std::log(closestPowerOf2) / M_LN2;
+}
+
+void
+ViewerInstance::disconnectViewerUnlessNewer(const std::array<U64, 2>& renderAges)
+{
+    // at once on the main thread; else after the images already handed to it, which the ages compared there include
+    QMetaObject::invokeMethod(this, [this, renderAges]() {
+        if ( _imp->checkAgeNoUpdate(0, renderAges[0]) && _imp->checkAgeNoUpdate(1, renderAges[1]) ) {
+            // a render that an exception ended has not done it: an older image must not replace the cleared viewer
+            _imp->checkAndUpdateDisplayAge(0, renderAges[0]);
+            _imp->checkAndUpdateDisplayAge(1, renderAges[1]);
+            disconnectViewer();
+        }
+    });
+}
+
+void
+ViewerInstance::disconnectTextureUnlessNewer(int index,
+                                             bool clearRod,
+                                             U64 renderAge)
+{
+    QMetaObject::invokeMethod(this, [this, index, clearRod, renderAge]() {
+        if ( _imp->checkAgeNoUpdate(index, renderAge) ) {
+            disconnectTexture(index, clearRod);
+        }
+    });
 }
 
 double

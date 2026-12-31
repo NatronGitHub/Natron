@@ -3059,7 +3059,7 @@ private:
 
         for (int i = 0; i < 2; ++i) {
             args[i] = std::make_shared<ViewerArgs>();
-            status[i] = viewer->getRenderViewerArgsAndCheckCache_public( time, true, view, i, viewerHash, true, NodePtr(), stats, args[i].get() );
+            status[i] = viewer->getRenderViewerArgsAndCheckCache_public( time, true, view, i, viewerHash, viewer->createRenderRequest(i, true), NodePtr(), stats, args[i].get() );
             clearTexture[i] = status[i] == ViewerInstance::eViewerRenderRetCodeFail || status[i] == ViewerInstance::eViewerRenderRetCodeBlack;
             if (status[i] == ViewerInstance::eViewerRenderRetCodeFail) {
                 //Just clear the viewer, nothing to do
@@ -3718,6 +3718,7 @@ public:
     NodePtr isRotoPaintRequest;
     RotoStrokeItemWPtr strokeItem;
     ViewerArgsPtr args[2];
+    AbortableRenderInfoPtr abortInfo[2]; // the request of each input, which has its age
     bool isRotoNeatRender;
 
     CurrentFrameFunctorArgs()
@@ -3733,6 +3734,7 @@ public:
         , isRotoPaintRequest()
         , strokeItem()
         , args()
+        , abortInfo()
         , isRotoNeatRender(false)
     {
     }
@@ -3759,6 +3761,7 @@ public:
         , isRotoPaintRequest(isRotoPaintRequest)
         , strokeItem(strokeItem)
         , args()
+        , abortInfo()
         , isRotoNeatRender(isRotoNeatRender)
     {
         if (isRotoPaintRequest && isRotoNeatRender) {
@@ -3901,7 +3904,7 @@ public:
                 stat = _args->viewer->renderViewer(_args->view, QThread::currentThread() == qApp->thread(), false, _args->viewerHash, _args->canAbort,
                                                    NodePtr(), true, _args->args, _args->request, _args->stats);
             } else {
-                stat = _args->viewer->getViewerArgsAndRenderViewer(_args->time, _args->canAbort, _args->view, _args->viewerHash, _args->isRotoPaintRequest, _args->strokeItem.lock(), _args->stats, &_args->args[0], &_args->args[1]);
+                stat = _args->viewer->getViewerArgsAndRenderViewer(_args->time, _args->canAbort, _args->view, _args->viewerHash, _args->isRotoPaintRequest, _args->strokeItem.lock(), _args->abortInfo, _args->stats, &_args->args[0], &_args->args[1]);
             }
         } catch (...) {
             stat = ViewerInstance::eViewerRenderRetCodeFail;
@@ -3910,7 +3913,7 @@ public:
         if (stat == ViewerInstance::eViewerRenderRetCodeFail) {
             ///Don't report any error message otherwise we will flood the viewer with irrelevant messages such as
             ///"Render failed", instead we let the plug-in that failed post an error message which will be more helpful.
-            _args->viewer->disconnectViewer();
+            _args->viewer->disconnectViewerUnlessNewer({ { _args->abortInfo[0]->getRenderAge(), _args->abortInfo[1]->getRenderAge() } });
             ret.clear();
         } else {
             for (int i = 0; i < 2; ++i) {
@@ -4113,16 +4116,17 @@ ViewerCurrentFrameRequestSchedulerPrivate::processProducedFrame(const RenderStat
 {
     assert( QThread::currentThread() == qApp->thread() );
 
-    if ( !frames.empty() ) {
-        viewer->aboutToUpdateTextures();
-    }
-
-    //bool hasDoneSomething = false;
+    bool isFirst = true;
     for (BufferableObjectPtrList::const_iterator it2 = frames.begin(); it2 != frames.end(); ++it2) {
         assert(*it2);
         UpdateViewerParamsPtr params = std::dynamic_pointer_cast<UpdateViewerParams>(*it2);
         assert(params);
-        if ( params && (params->tiles.size() >= 1) ) {
+        if ( params && (params->tiles.size() >= 1) && !viewer->isOlderThanDisplayed(*params) ) {
+            if (isFirst) {
+                // not for an image that is dropped: the partial rectangles displayed stay (a tracking)
+                viewer->aboutToUpdateTextures();
+                isFirst = false;
+            }
             if (stats) {
                 double timeSpent;
                 std::map<NodePtr, NodeRenderStats > ret = stats->getStats(&timeSpent);
@@ -4223,6 +4227,11 @@ ViewerCurrentFrameRequestScheduler::renderCurrentFrame(bool enableRenderStats,
     }
 
     ViewerArgsPtr args[2];
+    // Here for the previews of a paint stroke too, although they get their arguments when they start: one that starts
+    // after the neat render of the stroke was requested is older than it
+    const AbortableRenderInfoPtr abortInfo[2] = {
+        _imp->viewer->createRenderRequest(0, canAbort), _imp->viewer->createRenderRequest(1, canAbort)
+    };
     if (!rotoPaintNode || isRotoNeatRender) {
         bool clearTexture[2] = {false, false};
 
@@ -4231,7 +4240,7 @@ ViewerCurrentFrameRequestScheduler::renderCurrentFrame(bool enableRenderStats,
             // without the roto paint node, as RenderCurrentFrameFunctorRunnable renders these (a neat render too): with
             // it, the arguments would be made for a render without the texture cache, and renderViewer_internal(),
             // which uses the texture cache, would get no tile size
-            status[i] = _imp->viewer->getRenderViewerArgsAndCheckCache_public( frame, false, view, i, viewerHash, canAbort, NodePtr(), stats, args[i].get() );
+            status[i] = _imp->viewer->getRenderViewerArgsAndCheckCache_public( frame, false, view, i, viewerHash, abortInfo[i], NodePtr(), stats, args[i].get() );
 
             clearTexture[i] = status[i] == ViewerInstance::eViewerRenderRetCodeFail || status[i] == ViewerInstance::eViewerRenderRetCodeBlack;
             if (clearTexture[i] || args[i]->params->isViewerPaused) {
@@ -4305,8 +4314,10 @@ ViewerCurrentFrameRequestScheduler::renderCurrentFrame(bool enableRenderStats,
                                                                                                          rotoPaintNode,
                                                                                                          curStroke,
                                                                                                          isRotoNeatRender);
-    functorArgs->args[0] = args[0];
-    functorArgs->args[1] = args[1];
+    for (int i = 0; i < 2; ++i) {
+        functorArgs->args[i] = args[i];
+        functorArgs->abortInfo[i] = abortInfo[i];
+    }
 
     if (appPTR->getCurrentSettings()->getNumberOfThreads() == -1) {
         // Multi-threading off: the frame renders here, on the main thread, which holds the Python GIL when a script
