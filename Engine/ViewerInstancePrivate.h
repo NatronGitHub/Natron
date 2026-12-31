@@ -462,6 +462,47 @@ public:
     }
 
     /**
+     * @brief addOngoingRender(), then removeOngoingRender() however the render ends. A render that stayed in the list
+     * after an exception would be the oldest one for good, and an abort that keeps the oldest one would abort all the
+     * renders to come.
+     **/
+    class OngoingRender_RAII
+    {
+        ViewerInstancePrivate* _imp;
+        const int _texIndex;
+        const U64 _age;
+        const bool _added;
+
+    public:
+
+        OngoingRender_RAII(ViewerInstancePrivate* imp,
+                           int texIndex,
+                           const AbortableRenderInfoPtr& abortInfo)
+            : _imp(imp)
+            , _texIndex(texIndex)
+            , _age( abortInfo->getRenderAge() )
+            , _added( imp->addOngoingRender(texIndex, abortInfo) )
+        {
+        }
+
+        OngoingRender_RAII(const OngoingRender_RAII&) = delete;
+        OngoingRender_RAII& operator=(const OngoingRender_RAII&) = delete;
+
+        ~OngoingRender_RAII()
+        {
+            if (_added) {
+                _imp->removeOngoingRender(_texIndex, _age);
+            }
+        }
+
+        // false if a more recent render is already in progress
+        bool isAdded() const
+        {
+            return _added;
+        }
+    };
+
+    /**
      * @brief Returns the gamma LUT for the given gamma. The last one is kept, so that renders with the same gamma
      * share it. Each render gets the LUT of the gamma of its cache key (#1114): the gamma may change during the render.
      **/

@@ -31,6 +31,7 @@
 #include <cassert>
 #include <cstring> // std::memcpy, std::memset
 #include <limits>
+#include <optional>
 
 CLANG_DIAG_OFF(deprecated)
 #include <QtGlobal>
@@ -506,7 +507,8 @@ ViewerInstance::getViewerArgsAndRenderViewer(SequenceTime time,
             assert(args[i]->params->textureIndex == i);
 
 
-            if ( !_imp->addOngoingRender(args[i]->params->textureIndex, abortInfo[i]) ) {
+            const ViewerInstancePrivate::OngoingRender_RAII ongoingRender(_imp.get(), args[i]->params->textureIndex, abortInfo[i]);
+            if ( !ongoingRender.isAdded() ) {
                 /*
                    This may fail if another thread already pushed a more recent render in the render ages queue
                  */
@@ -532,7 +534,6 @@ ViewerInstance::getViewerArgsAndRenderViewer(SequenceTime time,
                 if ( (status[i] == eViewerRenderRetCodeFail) || (status[i] == eViewerRenderRetCodeBlack) ) {
                     _imp->checkAndUpdateDisplayAge( args[i]->params->textureIndex, abortInfo[i]->getRenderAge() );
                 }
-                _imp->removeOngoingRender( args[i]->params->textureIndex, abortInfo[i]->getRenderAge() );
             }
 
 
@@ -587,8 +588,10 @@ ViewerInstance::renderViewer(ViewIdx view,
 
             ///We enable render stats just for the A input (i == 0) otherwise we would get crappy results
 
+            std::optional<ViewerInstancePrivate::OngoingRender_RAII> ongoingRender;
             if (!isSequentialRender) {
-                if ( !_imp->addOngoingRender(args[i]->params->textureIndex, args[i]->params->abortInfo) ) {
+                ongoingRender.emplace(_imp.get(), args[i]->params->textureIndex, args[i]->params->abortInfo);
+                if ( !ongoingRender->isAdded() ) {
                     /*
                        This may fail if another thread already pushed a more recent render in the render ages queue
                      */
@@ -625,7 +628,6 @@ ViewerInstance::renderViewer(ViewIdx view,
                 if ( (ret[i] == eViewerRenderRetCodeFail) || (ret[i] == eViewerRenderRetCodeBlack) ) {
                     _imp->checkAndUpdateDisplayAge( args[i]->params->textureIndex, args[i]->params->abortInfo->getRenderAge() );
                 }
-                _imp->removeOngoingRender( args[i]->params->textureIndex, args[i]->params->abortInfo->getRenderAge() );
             }
 
             if (ret[i] == eViewerRenderRetCodeBlack) {

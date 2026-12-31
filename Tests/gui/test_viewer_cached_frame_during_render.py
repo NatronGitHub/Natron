@@ -1,9 +1,11 @@
 # A frame that is still rendering when the viewer goes on to another one, already in the viewer cache and so displayed
 # at once, must not replace it when it finishes: the viewer would show another frame than the current one until the next
 # render. It may be displayed only as long as nothing newer is (feedback, while the newer frame renders too).
+# A render that failed must not change what happens to the next ones.
 # Pull request: https://github.com/NatronGitHub/Natron/pull/3419
 # The render waits in net.natron.test.GatedRender (Tests/OfxTestPlugin/NatronTestPluginGatedRender.cpp) until
-# "GatedRender.go" is set; its image is 0.5, which a Grade multiplies by a value of its own for each frame.
+# "GatedRender.go" is set, and fails if "GatedRender.fail" was set when it started; its image is 0.5, which a Grade
+# multiplies by a value of its own for each frame.
 import time
 
 import NatronGuiTest
@@ -30,6 +32,7 @@ for c in range(3):
         multiply.setValueAtTime(0.2 * frame, frame, c)
 check(gated.connectInput(0, const) and grade.connectInput(0, gated), "the nodes are not connected")
 set_test_plugin_counter("GatedRender.go", 1)
+set_test_plugin_counter("GatedRender.fail", 0)
 v.seek(3)
 viewer.disconnectInput(0)
 check(viewer.connectInput(0, grade), "the viewer is not connected")
@@ -90,4 +93,27 @@ end_render(7, "a frame during the render of another one")
 # a frame that was not displayed is, once it is the current one
 v.seek(5)
 end_render(5, "back to the frame that finished late")
+
+
+def seek_in_failing_render(frame):
+    """seek_in_render(), for a render that fails when it ends."""
+    set_test_plugin_counter("GatedRender.fail", 1)
+    seek_in_render(frame)
+    set_test_plugin_counter("GatedRender.fail", 0)
+
+
+# frame 8 fails: the viewer is cleared
+seek_in_failing_render(8)
+set_test_plugin_counter("GatedRender.go", 1)
+wait_idle()
+check(displayed_frame() is None, "the viewer still shows frame %r after the failure of frame 8" % displayed_frame())
+# then frame 9 renders during a seek to another frame: this render, the oldest one, is not aborted, and its image is in
+# the cache (the failed render was still taken for the oldest one)
+seek_in_render(9)
+v.seek(3)
+end_render(3, "a cached frame during the render of another one, after a failure")
+renders = test_plugin_counter("GatedRender.gateRenders")
+v.seek(9)
+end_render(9, "back to the frame rendered after a failure")
+check(test_plugin_counter("GatedRender.gateRenders") == renders, "frame 9 renders again: its render was aborted")
 check(test_plugin_counter("GatedRender.waitTimeout") == 0, "a render waited for more than 10 s")
