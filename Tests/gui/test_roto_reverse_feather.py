@@ -16,6 +16,7 @@ roto = app.createNode(ROTO)
 roto.connectInput(0, gen)
 viewer.connectInput(0, roto)
 open_settings_panel(roto)
+give_viewer_room()  # room for the image and the overlays on a small screen
 fit_viewer()
 v = app.getViewer("Viewer1")
 context = roto.getRotoContext()
@@ -94,8 +95,9 @@ for frame, width in ((1, 40), (20, 60)):
     for o in offsets(square, frame):
         check(all(abs(abs(c) - width) < 1e-6 for c in o), "the feather at frame %d: %r" % (frame, o))
 
-# 20 pixels out of and into the right edge
-OUT, IN = (cx + 120, cy), (cx + 80, cy)
+# 20 pixels out of and into the right edge, and inside the inward feather: not the centre, which the bars of the inward
+# feather points reach in a viewer zoomed out (they are drawn on the diagonals, 20 screen pixels past the feather points)
+OUT, IN, INSIDE = (cx + 120, cy), (cx + 80, cy), (cx + 30, cy)
 check(outside < displayed_red(*OUT) < 255, "20 pixels out of the edge, outward feather: %d" % displayed_red(*OUT))
 check(displayed_red(*IN) == 255, "20 pixels into the edge, outward feather: %d" % displayed_red(*IN))
 
@@ -107,7 +109,7 @@ check(sorted(square.getKeyframes()) == [1, 20], "the keyframes after: %r" % sort
 print("alpha out %d, in %d" % (displayed_red(*OUT), displayed_red(*IN)))
 check(displayed_red(*OUT) == outside, "20 pixels out of the edge, inward feather: %d" % displayed_red(*OUT))
 check(outside < displayed_red(*IN) < 255, "20 pixels into the edge, inward feather: %d" % displayed_red(*IN))
-check(displayed_red(cx, cy) == 255, "the centre, inward feather: %d" % displayed_red(cx, cy))
+check(displayed_red(*INSIDE) == 255, "70 pixels into the edge, inward feather: %d" % displayed_red(*INSIDE))
 check_undo_redo(state, before, after, "Reverse Feather", "Viewer1", stack=roto, same=same_state)
 check(outside < displayed_red(*IN) < 255, "the inward feather is not rendered after the redo")
 
