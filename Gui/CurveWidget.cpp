@@ -2574,6 +2574,7 @@ CurveWidget::addKey(const CurveGuiPtr& curve, double xCurve, double yCurve)
         KeyFrameSet::const_iterator start = keySet.begin();
         nextKey = *start;
         nextKey.setTime(nextKey.getTime() + (parametricRange.second - parametricRange.first));
+        hasNext = true;
     }
 
     KeyPtr selected( new SelectedKey(curve, *foundKey, hasPrev, prevKey, hasNext, nextKey) );
