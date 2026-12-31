@@ -897,9 +897,12 @@ Node::getNodesOnPathsUpstreamTo(const Node* target) const
 
 
 
+// Whether input can be connected to the input inputNumber of output, which doesn't support multi-resolution. The node
+// that input replaces there, if any, is left out of the comparison.
 static Node::CanConnectInputReturnValue
 checkCanConnectNoMultiRes(const Node* output,
-                          const NodePtr& input)
+                          const NodePtr& input,
+                          int inputNumber)
 {
     //http://openfx.sourceforge.net/Documentation/1.3/ofxProgrammingReference.html#kOfxImageEffectPropSupportsMultiResolution
     //Check that the input has the same RoD that another input and that its rod is set to 0,0
@@ -930,7 +933,7 @@ checkCanConnectNoMultiRes(const Node* output,
        }*/
 
     for (int i = 0; i < output->getNInputs(); ++i) {
-        NodePtr inputNode = output->getInput(i);
+        const NodePtr inputNode = (i == inputNumber) ? NodePtr() : output->getGuiInput(i);
         if (inputNode) {
             RectD inputRod;
             stat = inputNode->getEffectInstance()->getRegionOfDefinition_public(inputNode->getHashValue(),
@@ -999,7 +1002,7 @@ Node::canConnectInput(const NodePtr& input,
     }
 
     if ( !_imp->effect->supportsMultiResolution() ) {
-        CanConnectInputReturnValue ret = checkCanConnectNoMultiRes(this, input);
+        CanConnectInputReturnValue ret = checkCanConnectNoMultiRes(this, input, inputNumber);
         if (ret != eCanConnectInput_ok) {
             return ret;
         }
@@ -1051,7 +1054,7 @@ Node::connectInput(const NodePtr & input,
     ///For effects that do not support multi-resolution, make sure the input effect is correct
     ///otherwise the rendering might crash
     if ( !_imp->effect->supportsMultiResolution() && !getApp()->getProject()->isLoadingProject() ) {
-        CanConnectInputReturnValue ret = checkCanConnectNoMultiRes(this, input);
+        CanConnectInputReturnValue ret = checkCanConnectNoMultiRes(this, input, inputNumber);
         if (ret != eCanConnectInput_ok) {
             return false;
         }
@@ -1158,7 +1161,7 @@ Node::Implementation::recordInputChange(int inputNumber,
 }
 
 bool
-Node::replaceInputInternal(const NodePtr& input, int inputNumber, bool useGuiInputs)
+Node::replaceInputInternal(const NodePtr& input, int inputNumber, bool useGuiInputs, bool checkSize)
 {
     assert(_imp->inputsInitialized);
     assert(input);
@@ -1174,8 +1177,8 @@ Node::replaceInputInternal(const NodePtr& input, int inputNumber, bool useGuiInp
 
     ///For effects that do not support multi-resolution, make sure the input effect is correct
     ///otherwise the rendering might crash
-    if ( !_imp->effect->supportsMultiResolution() ) {
-        CanConnectInputReturnValue ret = checkCanConnectNoMultiRes(this, input);
+    if ( checkSize && !_imp->effect->supportsMultiResolution() ) {
+        CanConnectInputReturnValue ret = checkCanConnectNoMultiRes(this, input, inputNumber);
         if (ret != eCanConnectInput_ok) {
             return false;
         }
@@ -1256,6 +1259,18 @@ Node::replaceInput(const NodePtr& input,
     _imp->effect->abortAnyEvaluation();
     return replaceInputInternal(input, inputNumber, useGuiInputs);
 } // Node::replaceInput
+
+bool
+Node::restoreInput(const NodePtr& input,
+                   int inputNumber)
+{
+    if ( refuseChangeIfDeleted( input.get() ) ) {
+        return false;
+    }
+    _imp->effect->abortAnyEvaluation();
+
+    return replaceInputInternal(input, inputNumber, isNodeRendering(), false);
+}
 
 void
 Node::switchInput0And1()
@@ -2297,7 +2312,7 @@ InspectorNode::connectInput(const NodePtr& input,
     ///For effects that do not support multi-resolution, make sure the input effect is correct
     ///otherwise the rendering might crash
     if ( !getEffectInstance()->supportsMultiResolution() ) {
-        CanConnectInputReturnValue ret = checkCanConnectNoMultiRes(this, input);
+        CanConnectInputReturnValue ret = checkCanConnectNoMultiRes(this, input, inputNumber);
         if (ret != eCanConnectInput_ok) {
             return false;
         }

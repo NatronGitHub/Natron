@@ -560,6 +560,36 @@ canLinkTo(const Dependent& dependent,
     return (dependent.dimension < 0) ? (knob->getDimension() == listener->getDimension()) : (dependent.masterDimension < knob->getDimension());
 }
 
+// Connects to node the inputs readers of other nodes. A node without multi-resolution refuses an input of another size than
+// its other inputs, which may be among readers, or read one of them: the inputs refused are disconnected, then connected
+// once the others have moved. False if some are refused again: they stay disconnected.
+bool
+connectReaders(const std::vector<std::pair<NodePtr, int> >& readers,
+               const NodePtr& node)
+{
+    std::vector<std::pair<NodePtr, int> > refused;
+    for (const std::pair<NodePtr, int>& reader : readers) {
+        if ( !reader.first->replaceInput(node, reader.second) ) {
+            refused.push_back(reader);
+        }
+    }
+    for (const std::pair<NodePtr, int>& reader : refused) {
+        ignore_result( reader.first->disconnectInput(reader.second) );
+    }
+    if ( !refused.empty() ) {
+        // (their hashes wait for the end of the tree creation, and the size of an input is cached under its hash)
+        for (const std::pair<NodePtr, int>& reader : readers) {
+            reader.first->computeHash();
+        }
+    }
+    bool connected = true;
+    for (const std::pair<NodePtr, int>& reader : refused) {
+        connected = reader.first->replaceInput(node, reader.second) && connected;
+    }
+
+    return connected;
+}
+
 // The undo and the redo of an upgrade: to, out of the graph, takes the place of from, which leaves the graph as a node
 // deleted for undo does: to gets the outputs of from, keeps the inputs that it had when it left the graph (those of
 // from, as the upgrade gave them), and the dependents, the links and expressions of the other nodes that read from
@@ -593,9 +623,9 @@ swapNodes(const NodePtr& from,
     for (const std::pair<NodePtr, int>& output : outputs) {
         // (not connectInput(): from->deactivate() leaves the input connected to from if it was connected to it since
         // a render started, and a Viewer whose render still reads to refuses to connect to it)
-        ignore_result( output.first->replaceInput(to, output.second) );
+        ignore_result( output.first->restoreInput(to, output.second) );
     }
-    // (replaceInput() doesn't: those that read a node through the inputs of the readers may be valid again)
+    // (restoreInput() doesn't: those that read a node through the inputs of the readers may be valid again)
     to->getApp()->recheckInvalidExpressions();
     // (what can't be restored, the upgrade reported)
     NodeUpgradeResult ignored;
@@ -1143,17 +1173,14 @@ connectOutputsOfReplaced(const NodePtr& oldNode,
     if ( !outputs.empty() && !newNode->canOthersConnectToThisNode() ) {
         return false;
     }
-    for (std::size_t i = 0; i < outputs.size(); ++i) {
-        if ( !outputs[i].first->replaceInput(newNode, outputs[i].second) ) {
-            while (i-- > 0) {
-                ignore_result( outputs[i].first->replaceInput(oldNode, outputs[i].second) );
-            }
-
-            return false;
-        }
+    if ( connectReaders(outputs, newNode) ) {
+        return true;
+    }
+    for (const std::pair<NodePtr, int>& output : outputs) {
+        ignore_result( output.first->restoreInput(oldNode, output.second) );
     }
 
-    return true;
+    return false;
 }
 
 // The new node takes the place of the old one in the graph: its inputs (by their labels, else by their numbers), the
@@ -1178,9 +1205,7 @@ takePlaceInGraph(const Node& oldNode,
             report->inputsNotReconnected.push_back( oldNode.getInputLabel(i) + " (" + input->getFullyQualifiedName() + ')' );
         }
     }
-    for ( const std::pair<NodePtr, int>& output : oldNode.getGuiOutputLinks() ) {
-        ignore_result( output.first->replaceInput(newNode, output.second) );
-    }
+    ignore_result( connectReaders(oldNode.getGuiOutputLinks(), newNode) );
     if ( oldNode.hasGuiData() ) {
         double x, y, w, h, r, g, b;
         oldNode.getPosition(&x, &y);

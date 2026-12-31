@@ -814,6 +814,12 @@ public:
      **/
     bool replaceInput(const NodePtr& input, int inputNumber);
 
+    /**
+     * @brief replaceInput() for a connection that the graph already had (an undo, a change that is taken back): a node
+     * that doesn't support multi-resolution doesn't check the size of input again, which may have changed since.
+     **/
+    bool restoreInput(const NodePtr& input, int inputNumber);
+
     void setNodeGuiPointer(const NodeGuiIPtr& gui);
 
     NodeGuiIPtr getNodeGui() const;
@@ -826,7 +832,7 @@ public:
 
 private:
 
-    bool replaceInputInternal(const NodePtr& input, int inputNumber, bool useGuiValues);
+    bool replaceInputInternal(const NodePtr& input, int inputNumber, bool useGuiValues, bool checkSize = true);
 
     int disconnectInputInternal(Node* input, bool useGuiInputs);
 
@@ -2149,7 +2155,7 @@ Q_SIGNALS:
 
     void mustDequeueActions();
 
-protected:
+public:
 
     /**
      * @brief Recompute the hash value of this node and notify all the clone effects that the values they store in their

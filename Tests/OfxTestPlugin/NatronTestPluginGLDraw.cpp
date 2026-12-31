@@ -653,8 +653,9 @@ inputFetcherMain(const char* action,
     return kOfxStatReplyDefault;
 }
 
-// net.natron.test.PairFetcher
+// net.natron.test.PairFetcher, and PairFetcherNoMultiResolution, the same without multi-resolution support
 #define kPairFetcherOtherClipName "Other"
+template <bool MultiResolution>
 OfxStatus
 pairFetcherMain(const char* action,
                 const void* handle,
@@ -672,14 +673,14 @@ pairFetcherMain(const char* action,
         if (stat != kOfxStatOK) {
             return stat;
         }
-        gPropSuite->propSetString(props, kOfxPropLabel, 0, "PairFetcher");
+        gPropSuite->propSetString(props, kOfxPropLabel, 0, MultiResolution ? "PairFetcher" : "PairFetcherNoMultiResolution");
         gPropSuite->propSetString(props, kOfxImageEffectPluginPropGrouping, 0, "Other/Test");
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextGeneral);
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat);
         gPropSuite->propSetString(props, kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe);
         gPropSuite->propSetInt(props, kOfxImageEffectPluginPropHostFrameThreading, 0, 0);
         gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 0);
-        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsMultiResolution, 0, 1);
+        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsMultiResolution, 0, MultiResolution ? 1 : 0);
 
         return kOfxStatOK;
     }
@@ -902,12 +903,14 @@ OfxPlugin gPlugins[] = {
     { kOfxImageEffectPluginApi, 1, "net.natron.test.ThreadFetcher", 1, 0, setHost, threadFetcherMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.GLDrawMasked", 1, 0, setHost, glDrawMaskedMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.InputFetcher", 1, 0, setHost, inputFetcherMain },
-    { kOfxImageEffectPluginApi, 1, "net.natron.test.PairFetcher", 1, 0, setHost, pairFetcherMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.PairFetcher", 1, 0, setHost, pairFetcherMain<true> },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.PairFetcherNoMultiResolution", 1, 0, setHost, pairFetcherMain<false> },
 };
 NatronTestPluginRegistrar gRegistrars[] = {
     NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]),
     NatronTestPluginRegistrar(&gPlugins[2]), NatronTestPluginRegistrar(&gPlugins[3]),
     NatronTestPluginRegistrar(&gPlugins[4]), NatronTestPluginRegistrar(&gPlugins[5]),
     NatronTestPluginRegistrar(&gPlugins[6]), NatronTestPluginRegistrar(&gPlugins[7]),
+    NatronTestPluginRegistrar(&gPlugins[8]),
 };
 } // anonymous namespace

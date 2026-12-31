@@ -27,6 +27,7 @@
 // from its inputs), and the inputs after Source differ (Extra and Spare in major 1, Other in major 2). Major 2 sets
 // centre when the user connects its Source input, as Transform sets its centre from its input, and premult unless
 // premultChanged is set, as the colour plug-ins of SupportExt set (Un)premult from their input's premultiplication.
+// The image of major 2 is 32x32 where shared is 32 (an upgrade that changes the size); else it is that of Source.
 // net.natron.test.MajorsNotOffered: the same majors, but its major 2 renders only with the GPU API that Natron doesn't
 // build on this OS (CUDA on macOS, Metal on the others), so that Natron never offers it (Plugin::isOffered()).
 
@@ -51,7 +52,7 @@ OfxStatus
 majorsMain(const char* action,
            const void* handle,
            OfxPropertySetHandle inArgs,
-           OfxPropertySetHandle /*outArgs*/)
+           OfxPropertySetHandle outArgs)
 {
     OfxImageEffectHandle effect = (OfxImageEffectHandle)handle;
 
@@ -186,6 +187,21 @@ majorsMain(const char* action,
         }
 
         return kOfxStatOK;
+    }
+    if ( (Major == 2) && (std::strcmp(action, kOfxImageEffectActionGetRegionOfDefinition) == 0) ) {
+        OfxParamSetHandle params;
+        OfxParamHandle shared;
+        double size = 0.;
+        if ( (gEffectSuite->getParamSet(effect, &params) == kOfxStatOK) &&
+             (gParamSuite->paramGetHandle(params, "shared", &shared, nullptr) == kOfxStatOK) &&
+             (gParamSuite->paramGetValue(shared, &size) == kOfxStatOK) && (size == 32.) ) {
+            const double rod[4] = { 0., 0., size, size };
+            gPropSuite->propSetDoubleN(outArgs, kOfxImageEffectPropRegionOfDefinition, 4, rod);
+
+            return kOfxStatOK;
+        }
+
+        return kOfxStatReplyDefault;
     }
     if ( (Major == 2) && (std::strcmp(action, kOfxActionInstanceChanged) == 0) ) {
         const char* type = nullptr;

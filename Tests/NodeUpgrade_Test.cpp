@@ -1262,6 +1262,210 @@ TEST(NodeUpgrade, UndoKeepsTheLinksAndExpressionsMadeSince)
     EXPECT_EQ( upgraded->getKnobByName("centre"), lateCentre->getMaster(0).second );
 }
 
+// A node that doesn't support multi-resolution refuses an input of another size than its other inputs. The node that
+// the new one replaces isn't one of them: a replacement by a node of another size is accepted, and so is its undo when
+// the size changed since.
+TEST(NodeUpgrade, ReplacementOfAnotherSizeKeepsAReaderWithoutMultiResolution)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors, kNatronTestPluginParamRoD, kNatronTestPluginPairFetcherNoMultiResolution }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr small = createNamed(kNatronTestPluginParamRoD, -1, project, "small");
+    const NodePtr large = createNamed(kNatronTestPluginParamRoD, -1, project, "large");
+    const NodePtr old = createNamed(PLUGINID_NATRON_DOT, -1, project, "old");
+    const NodePtr reader = createNamed(kNatronTestPluginPairFetcherNoMultiResolution, -1, project, "reader");
+    ASSERT_TRUE(small && large && old && reader);
+    doubleKnob(large, "size")->setValue(32.);
+    ASSERT_TRUE( old->connectInput(small, 0) && reader->connectInput(old, 0) );
+    ASSERT_TRUE( reader->replaceInput(large, 0) ) << "the only input";
+    ASSERT_TRUE( reader->replaceInput(old, 0) );
+
+    // the size of the new node changes after the replacement
+    {
+        NodeUpgradeUndo undo;
+        QString reason;
+        const NodePtr replaced = replaceNode(old, kNatronTestPluginMajors, -1, &undo, &reason);
+        ASSERT_TRUE( bool(replaced) ) << reason.toStdString();
+        ASSERT_EQ( replaced, reader->getInput(0) );
+        ASSERT_TRUE( replaced->replaceInput( large, replaced->getInputNumberFromLabel("Source") ) );
+        undo.undo();
+        EXPECT_EQ( old, reader->getInput(0) );
+    }
+
+    // the new node has another size than the old one
+    NodeUpgradeUndo undo;
+    QString reason;
+    const NodePtr replaced = replaceNode(small, kNatronTestPluginGenerator, -1, &undo, &reason);
+    ASSERT_TRUE( bool(replaced) ) << reason.toStdString();
+    EXPECT_EQ( replaced, old->getInput(0) );
+    const NodePtr direct = replaceNode(old, kNatronTestPluginParamRoD, -1, &undo, &reason);
+    ASSERT_TRUE( bool(direct) ) << reason.toStdString();
+    EXPECT_EQ( direct, reader->getInput(0) );
+
+    // another input of another size is still refused
+    EXPECT_FALSE( reader->connectInput(large, 1) );
+}
+
+// The same where the reader reads the node on both inputs: each input is compared with the other, which still reads the old
+// node when the first one moves. Both move, or none.
+TEST(NodeUpgrade, ReplacementOfAnotherSizeKeepsBothInputsOfAReader)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors, kNatronTestPluginParamRoD, kNatronTestPluginPairFetcherNoMultiResolution }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr small = createNamed(kNatronTestPluginParamRoD, -1, project, "small");
+    const NodePtr large = createNamed(kNatronTestPluginParamRoD, -1, project, "large");
+    const NodePtr old = createNamed(kNatronTestPluginMajors, 1, project, "old");
+    const NodePtr reader = createNamed(kNatronTestPluginPairFetcherNoMultiResolution, -1, project, "reader");
+    ASSERT_TRUE(small && large && old && reader);
+    doubleKnob(large, "size")->setValue(32.);
+    doubleKnob(old, "shared")->setValue(32.); // 32x32 once upgraded
+    const auto bothRead = [&reader](const NodePtr& node) {
+        return (reader->getInput(0) == node) && (reader->getInput(1) == node);
+    };
+    ASSERT_TRUE( old->connectInput(small, old->getInputNumberFromLabel("Source")) );
+    ASSERT_TRUE( reader->connectInput(old, 0) && reader->connectInput(old, 1) );
+    // one of the two inputs only: refused, the other one keeps its size
+    ASSERT_FALSE( reader->replaceInput(large, 0) );
+    ASSERT_TRUE( bothRead(old) );
+
+    {
+        SCOPED_TRACE("an upgrade that changes the size, its undo and its redo");
+        NodeUpgradeUndo undo;
+        const NodeUpgradeResult result = upgradeNodeToLatestMajor(old, &undo);
+        ASSERT_TRUE(result.upgraded) << result.reason.toStdString();
+        EXPECT_TRUE( bothRead( result.node.lock() ) );
+        undo.undo();
+        EXPECT_TRUE( bothRead(old) );
+        undo.redo();
+        EXPECT_TRUE( bothRead( result.node.lock() ) );
+        undo.undo();
+    }
+    for (int i = 0; i < 2; ++i) { // (whatever the checks above found)
+        ignore_result( reader->disconnectInput(i) );
+    }
+    ASSERT_TRUE( reader->connectInput(old, 0) && reader->connectInput(old, 1) );
+    {
+        SCOPED_TRACE("the size of the new node changes after the replacement");
+        NodeUpgradeUndo undo;
+        QString reason;
+        const NodePtr replaced = replaceNode(old, PLUGINID_NATRON_DOT, -1, &undo, &reason);
+        ASSERT_TRUE( bool(replaced) ) << reason.toStdString();
+        ASSERT_TRUE( bothRead(replaced) );
+        ASSERT_TRUE( replaced->replaceInput(large, 0) );
+        undo.undo();
+        EXPECT_TRUE( bothRead(old) );
+    }
+    for (int i = 0; i < 2; ++i) {
+        ignore_result( reader->disconnectInput(i) );
+    }
+    ASSERT_TRUE( reader->connectInput(old, 0) && reader->connectInput(old, 1) );
+    {
+        SCOPED_TRACE("a new node of another size");
+        NodeUpgradeUndo undo;
+        QString reason;
+        const NodePtr replaced = replaceNode(old, kNatronTestPluginGenerator, -1, &undo, &reason);
+        EXPECT_TRUE( bool(replaced) ) << reason.toStdString();
+        if (replaced) {
+            EXPECT_TRUE( bothRead(replaced) );
+            undo.undo();
+        }
+        EXPECT_TRUE( bothRead(old) );
+    }
+    {
+        SCOPED_TRACE("a refused replacement of a node that the reader wouldn't accept again");
+        doubleKnob(small, "left")->setValue(4.); // an image that doesn't start at 0, for old and for the new node
+        NodeUpgradeUndo undo;
+        QString reason;
+        EXPECT_FALSE( bool( replaceNode(old, PLUGINID_NATRON_DOT, -1, &undo, &reason) ) );
+        EXPECT_TRUE( bothRead(old) );
+        // the new node only is accepted, and the undo gives the old one back
+        const NodePtr replaced = replaceNode(old, kNatronTestPluginGenerator, -1, &undo, &reason);
+        ASSERT_TRUE( bool(replaced) ) << reason.toStdString();
+        EXPECT_TRUE( bothRead(replaced) );
+        undo.undo();
+        EXPECT_TRUE( bothRead(old) );
+    }
+}
+
+// The same where the reader reads the node, and a Dot that reads the node too. The reader comes first among the outputs of
+// the node, so that the Dot still has the old size when the new node is compared with it.
+TEST(NodeUpgrade, ReplacementOfAnotherSizeKeepsAReaderAndTheDotThatItReads)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors, kNatronTestPluginParamRoD, kNatronTestPluginPairFetcherNoMultiResolution }) ) {
+        return;
+    }
+    for (bool upgrade : { false, true }) {
+        SCOPED_TRACE( ::testing::Message() << "upgrade " << upgrade );
+        const NatronTest::ProjectResetScope reset;
+        const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+        project->resetProject();
+        const NodePtr small = createNamed(kNatronTestPluginParamRoD, -1, project, "small");
+        const NodePtr old = createNamed(kNatronTestPluginMajors, 1, project, "old");
+        const NodePtr dot = createNamed(PLUGINID_NATRON_DOT, -1, project, "dot");
+        const NodePtr reader = createNamed(kNatronTestPluginPairFetcherNoMultiResolution, -1, project, "reader");
+        ASSERT_TRUE(small && old && dot && reader);
+        doubleKnob(old, "shared")->setValue(32.); // 32x32 once upgraded
+        ASSERT_TRUE( old->connectInput(small, old->getInputNumberFromLabel("Source")) );
+        ASSERT_TRUE( dot->connectInput(small, 0) && reader->connectInput(old, 0) && reader->connectInput(dot, 1) );
+        ASSERT_TRUE( dot->replaceInput(old, 0) );
+        ASSERT_EQ( reader, old->getGuiOutputLinks().front().first );
+        const auto read = [&](const NodePtr& node) {
+            return (reader->getInput(0) == node) && (reader->getInput(1) == dot) && (dot->getInput(0) == node);
+        };
+
+        NodeUpgradeUndo undo;
+        QString reason;
+        NodePtr newNode;
+        if (upgrade) {
+            newNode = upgradeNodeToLatestMajor(old, &undo).node.lock();
+        } else {
+            newNode = replaceNode(old, kNatronTestPluginGenerator, -1, &undo, &reason);
+        }
+        EXPECT_TRUE( bool(newNode) ) << reason.toStdString();
+        if (!newNode) {
+            continue;
+        }
+        EXPECT_TRUE( read(newNode) );
+        undo.undo();
+        EXPECT_TRUE( read(old) );
+        undo.redo();
+        EXPECT_TRUE( read(newNode) );
+    }
+}
+
+// "Replace With..." refused by one reader, once another one has accepted the new node: that one reads the old node again,
+// even if it would refuse it now.
+TEST(NodeUpgrade, RefusedReplacementLeavesTheOtherReaders)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginParamRoD, kNatronTestPluginPairFetcherNoMultiResolution }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr old = createNamed(kNatronTestPluginParamRoD, -1, project, "old");
+    const NodePtr other = createNamed(kNatronTestPluginParamRoD, -1, project, "other");
+    const NodePtr accepts = createNamed(kNatronTestPluginPairFetcherNoMultiResolution, -1, project, "accepts");
+    const NodePtr refuses = createNamed(kNatronTestPluginPairFetcherNoMultiResolution, -1, project, "refuses");
+    ASSERT_TRUE(old && other && accepts && refuses);
+    ASSERT_TRUE( accepts->connectInput(old, 0) && refuses->connectInput(old, 0) && refuses->connectInput(other, 1) );
+    doubleKnob(old, "left")->setValue(4.); // its image doesn't start at 0 any more
+
+    NodeUpgradeUndo undo;
+    QString reason;
+    EXPECT_FALSE( bool( replaceNode(old, kNatronTestPluginGenerator, -1, &undo, &reason) ) );
+    EXPECT_EQ( old, accepts->getInput(0) );
+    EXPECT_EQ( old, refuses->getInput(0) );
+    EXPECT_EQ( other, refuses->getInput(1) );
+}
+
 // An upgrade inside a Group, by the upgrade of the whole project (one undo record, in the history of the main graph):
 // the new node is deleted in the graph of the Group (in its own history), then the upgrades are undone. That upgrade is
 // left as it is, the old node out of the graph: when the deletion is undone, one node has the name. The record doesn't
