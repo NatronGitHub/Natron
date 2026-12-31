@@ -215,6 +215,7 @@ public:
     bool _nodeCreationShortcutEnabled;
     QString _lastNodeCreatedName;
     QPointF _createNodeDialogScenePos; ///< where the Tab dialog was opened: its node goes there
+    NodeWPtr _nodeToReplace; ///< the node that the dialog of replaceSelectedNode() was opened for
     QGraphicsItem* _root; ///< this is the parent of all items in the graph
     QGraphicsItem* _nodeRoot; ///< this is the parent of all nodes
     QGraphicsSimpleTextItem* _cacheSizeText;

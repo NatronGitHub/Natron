@@ -443,6 +443,9 @@ CLANG_DIAG_ON(uninitialized)
 #define kShortcutIDActionGraphUpgradeNodes "upgradeNodes"
 #define kShortcutDescActionGraphUpgradeNodes "Upgrade to Latest Version"
 
+#define kShortcutIDActionGraphReplaceNode "replaceNode"
+#define kShortcutDescActionGraphReplaceNode "Replace With..."
+
 #define kShortcutIDActionGraphAutoHideInputs "autoHideInputs"
 #define kShortcutDescActionGraphAutoHideInputs "Auto-Hide Optional Inputs"
 

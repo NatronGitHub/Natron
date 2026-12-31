@@ -1,0 +1,199 @@
+# Edit > Replace With... in the right-click menu of the Node Graph (#784): the node chosen in the node creation dialog
+# takes the place of the selected node, with its inputs and its outputs (replaceNode(), Engine/NodeUpgrade.cpp), in one
+# undo step.
+import NatronGuiTest
+from natrontest import *
+
+MENU_ITEM = "Replace With..."
+BLUR = "net.sf.cimg.CImgBlur"
+GRADE = "net.sf.openfx.GradePlugin"
+MERGE = "net.sf.openfx.MergePlugin"
+CONSTANT = "net.sf.openfx.ConstantPlugin"
+DOT = "fr.inria.built-in.Dot"
+GROUP = "fr.inria.built-in.Group"
+
+for plugin in (BLUR, GRADE, MERGE, CONSTANT):
+    require_plugin(plugin)
+
+
+def create(plugin, name, x, y):
+    node = app.createNode(plugin)
+    check(node is not None and node.setScriptName(name), "createNode(%s) failed" % plugin)
+    node.setLabel(name)
+    node.setPosition(x, y)
+    return node
+
+
+def connect(node, label, source):
+    i = [i for i in range(node.getMaxInputCount()) if node.getInputLabel(i) == label]
+    check(len(i) == 1, "%s inputs of %s: %r" % (label, node.getScriptName(), i))
+    if node.getInput(i[0]) is not None:
+        node.disconnectInput(i[0])
+    check(node.connectInput(i[0], source), "couldn't connect %s to %s of %s" % (source.getScriptName(), label, node.getScriptName()))
+
+
+def inputs(node):
+    """The connected inputs of node: {label: script name}."""
+    return dict((node.getInputLabel(i), node.getInput(i).getScriptName())
+                for i in range(node.getMaxInputCount()) if node.getInput(i) is not None)
+
+
+def graph():
+    """The nodes and their connections."""
+    return dict((n.getScriptName(), (n.getPluginID(), inputs(n))) for n in app.getChildren())
+
+
+def open_replace_dialog(node):
+    app.clearSelection()
+    app.selectNode(node, True)
+    wait_idle()
+    # the menu, then the popup of the dialog, which is left open (see open_tab_dialog())
+    NatronGuiTest.setDialogAnswers([MENU_ITEM, lambda title, text, class_name: None])
+    click("NodeGraph", *node_center(node), button="right")
+    wait_idle()
+    found = find_widgets(lambda w: w.objectName() == "nodeCreationDialog" and w.isVisible())
+    check(len(found) == 1, "%s opened %d node creation dialogs" % (MENU_ITEM, len(found)))
+    NatronGuiTest.clearDialogLog()
+    NatronGuiTest.setDialogAnswers([])
+
+
+def replace(node, text, key="Return", answers=()):
+    """Replaces node with the plug-in of the entry text of the dialog; returns the node created (None if none)."""
+    before = set(graph())
+    open_replace_dialog(node)
+    edits = find_widgets(lambda w: w.objectName() == "NodeCreationDialogLineEdit" and w.isVisible())
+    check(len(edits) == 1, "%d fields in the dialog" % len(edits))
+    edits[0].setText(text)
+    wait_idle()
+    NatronGuiTest.setDialogAnswers(list(answers))
+    NatronGuiTest.sendKey("NodeCreationDialogLineEdit", key)
+    wait_idle()
+    NatronGuiTest.setDialogAnswers([])
+    created = [n for n in app.getChildren() if n.getScriptName() not in before]
+    check(len(created) <= 1, "%s created %r" % (text, [n.getScriptName() for n in created]))
+    return created[0] if created else None
+
+
+def check_replace(node, text, plugin, expected_inputs, what):
+    """Replaces node, and checks the new node, the outputs, its place, the selection and one undo and one redo."""
+    name = node.getScriptName()
+    center = node_center(node)
+    before = graph()
+    new = replace(node, text)
+    check(new is not None and new.getPluginID() == plugin, "%s: created %r" % (what, new and new.getPluginID()))
+    new_name = new.getScriptName()
+    after = graph()
+    expected = dict((n, (p, dict((k, new_name if v == name else v) for k, v in i.items())))
+                    for n, (p, i) in before.items() if n != name)
+    expected[new_name] = (plugin, expected_inputs)
+    check(after == expected, "%s: %r instead of %r" % (what, after, expected))
+    check(all(abs(a - b) <= 2 for a, b in zip(node_center(new), center)),
+          "%s: at %r instead of %r" % (what, node_center(new), center))
+    check(selected_names() == [new_name], "%s: selected: %r" % (what, selected_names()))
+    check_undo_redo(graph, before, after, "Replace node", "NodeGraph", undo_again=True)
+    return new_name
+
+
+a = create(CONSTANT, "SrcA", -300, -400)
+b = create(CONSTANT, "SrcB", 0, -400)
+m = create(CONSTANT, "SrcM", 300, -400)
+old = create(GRADE, "Old", 0, 0)
+down1 = create(BLUR, "Down1", -200, 300)
+down2 = create(MERGE, "Down2", 200, 300)
+connect(old, "Source", a)
+connect(old, "Mask", m)
+connect(down1, "Source", old)
+connect(down2, "A", old)
+connect(down2, "B", old)
+viewer = viewer_node(app)
+if viewer.getInput(0) is not None:
+    viewer.disconnectInput(0)
+check(viewer.connectInput(0, old), "couldn't connect the viewer")
+wait_idle()
+
+# the menu item needs one node, which isn't a Viewer nor a Backdrop
+app.clearSelection()
+app.selectNode(old, True)
+check(graph_menu_items(*node_center(old)).get(MENU_ITEM) is True, "disabled for a Grade")
+app.selectNode(down1, True)
+check(graph_menu_items(*node_center(old)).get(MENU_ITEM) is False, "enabled for two nodes")
+app.clearSelection()
+app.selectNode(viewer, True)
+check(graph_menu_items(*node_center(viewer)).get(MENU_ITEM) is False, "enabled for a Viewer")
+
+# the same inputs, and several outputs, two of the same node and a viewer
+check_replace(old, "Blur", BLUR, {"Source": "SrcA", "Mask": "SrcM"}, "Grade by Blur")
+# another name for the main input: B, the first one, of a Merge
+check_replace(app.getNode("Old"), "Merge", MERGE, {"B": "SrcA", "Mask": "SrcM"}, "Grade by Merge")
+# no mask input: the mask is dropped (a Constant has an optional Source)
+check_replace(app.getNode("Old"), "Constant", CONSTANT, {"Source": "SrcA"}, "Grade by Constant")
+# a single input, and a node of another size
+before = graph()
+dot = replace(app.getNode("Old"), "Dot")
+check(dot is not None and dot.getPluginID() == DOT and list(inputs(dot).values()) == ["SrcA"], "Dot: %r" % graph())
+check(inputs(down1) == {"Source": dot.getScriptName()}, "the output of the Dot: %r" % inputs(down1))
+check_undo_redo(graph, before, graph(), "Replace node", "NodeGraph", undo_again=True)
+
+# a Merge by a Grade: B goes to its Source, and A, an image, not to its Mask
+merge = create(MERGE, "TwoInputs", 600, 0)
+connect(merge, "B", b)
+connect(merge, "A", a)
+check_replace(merge, "Grade", GRADE, {"Source": "SrcB"}, "Merge by Grade")
+# a node without connections, and a Group, whose inputs are made after it
+alone = create(GRADE, "Alone", 900, 0)
+check_replace(alone, "Blur", BLUR, {}, "a node without connections")
+before = graph()
+group = replace(app.getNode("Old"), "Group")
+check(group is not None and group.getPluginID() == GROUP and "SrcA" in inputs(group).values(),
+      "Group: %r" % (group and inputs(group)))
+check(inputs(app.getNode("Down1")) == {"Source": group.getScriptName()}, "the output of the Group")
+undo()
+check(graph() == before, "the undo of the Group: %r" % graph())
+
+# the links and the expressions of another node: an undo restores them
+old = app.getNode("Old")
+linked = create(GRADE, "Linked", 900, 300)
+old.getParam("mix").setValue(0.25)
+check(linked.getParam("mix").slaveTo(old.getParam("mix"), 0, 0), "slaveTo failed")
+check(linked.getParam("gamma").setExpression("Old.mix.get()", False, 0), "setExpression failed")
+wait_idle()
+
+
+def reads_old():
+    """Whether the link and the expression of Linked follow Old.mix."""
+    for value in (0.5, 0.25):
+        app.getNode("Old").getParam("mix").setValue(value)
+        if linked.getParam("mix").getValue() != value or linked.getParam("gamma").getValue(0) != value:
+            return False
+    return True
+
+
+check(reads_old(), "Linked doesn't read Old")
+check(replace(old, "Constant") is not None, "Old wasn't replaced")
+undo()
+check(reads_old(), "the undo didn't restore the link and the expression")
+redo()
+undo()
+check(reads_old(), "the second undo didn't restore the link and the expression")
+
+
+def cancel(title, text, class_name):
+    """The answer that cancels the file dialog of a Read."""
+    check(title == "Open Sequence", "the dialog of a Read: %r" % title)
+    qt_modules()[2].QApplication.activeModalWidget().reject()
+
+
+# nothing changes, and there is no undo step: a dialog cancelled, an unknown name, a Read
+# whose file dialog is cancelled, a plug-in that can't take the place of a node
+before = graph()
+index = undo_index("NodeGraph")
+check(replace(app.getNode("Old"), "Blur", key="Escape") is None and graph() == before, "Escape: %r" % graph())
+check(replace(app.getNode("Old"), "no such node") is None and graph() == before, "unknown name: %r" % graph())
+check(replace(app.getNode("Old"), "Read", answers=[cancel]) is None and graph() == before, "Read, cancelled: %r" % graph())
+NatronGuiTest.clearDialogLog()
+check(replace(app.getNode("Old"), "Backdrop", answers=["OK"]) is None and graph() == before, "Backdrop: %r" % graph())
+log = list(NatronGuiTest.getDialogLog())
+check(len(log) == 1 and "can't be replaced" in log[0]["text"], "Backdrop: %r" % log)
+check(undo_index("NodeGraph") == index, "an undo step without a change")
+check_no_traceback("replacing nodes")
+print("PASS")

@@ -127,6 +127,7 @@ public:
 private:
     friend NodeUpgradeResult upgradeNodeToLatestMajor(const NodePtr& node, NodeUpgradeUndo* undo);
     friend std::list<NodeUpgradeResult> upgradeNodesToLatestMajors(const NodeCollectionPtr& group, NodeUpgradeUndo* undo);
+    friend NodePtr replaceNode(const NodePtr& node, const std::string& pluginID, int major, NodeUpgradeUndo* undo, QString* reason);
 
     struct Implementation;
     std::unique_ptr<Implementation> _imp;
@@ -160,6 +161,23 @@ bool isNodeUpgradable(const NodePtr& node);
  * @brief Whether upgradeNodesToLatestMajors() would upgrade a node of group (isNodeUpgradable()).
  **/
 bool hasUpgradableNodes(const NodeCollectionPtr& group);
+
+/**
+ * @brief Replaces node with a new node of the major version major (-1: the latest) of the plug-in pluginID, on the main
+ * thread (#784): the new node gets the place of node in the graph, its inputs and its outputs, but neither its name nor
+ * its parameters. The inputs go to those of the same label, then, in their order, to the others that are still free, a
+ * mask to a mask only: those that the new node has no input for are not connected. The links of the other nodes to the
+ * parameters of node go to those of the same name and type. node is kept out of the graph for undo, as an upgraded node.
+ * Returns the new node, or a null pointer if nothing changed: with *reason, or without if the creation failed (it shows
+ * its own error) or if the user cancelled it (the file dialog of a Read or a Write).
+ **/
+NodePtr replaceNode(const NodePtr& node, const std::string& pluginID, int major, NodeUpgradeUndo* undo, QString* reason);
+
+/**
+ * @brief Whether replaceNode() can replace node: not a Viewer, a Backdrop, the Input or the Output of a Group, a node
+ * inside a PyPlug or inside a node whose graph the user doesn't edit, nor any node while an undo group is open.
+ **/
+bool isNodeReplaceable(const NodePtr& node);
 
 /**
  * @brief The report for the user, one line, then one indented line per list of the report that isn't empty.

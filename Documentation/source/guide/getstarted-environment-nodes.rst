@@ -113,6 +113,15 @@ output node, such as a Viewer or a Write.
 To take a node out of the graph and keep its upstream and downstream nodes
 connected, select it and press :kbd:`Ctrl+Shift+X` (*Extract*).
 
+To replace a node with another one that keeps its connections, select it,
+choose :menuselection:`Edit --> Replace With...` in the right-click menu, and
+choose the new node, as with :kbd:`Tab`. The inputs of the same name are
+connected first, then the others in their order; a mask is only connected to a
+mask, and an input that the new node doesn't have is dropped. The new node has
+its own name and default parameters, and one undo puts the old node back. A
+Viewer, a Backdrop, and the Input and Output of a Group can't be replaced. You
+can give the command a shortcut in the Shortcut Editor.
+
 .. image:: _images/TheNodes-Image/node_extract.gif
 
 With the community scripts installed (see :doc:`getstarted-installation`),

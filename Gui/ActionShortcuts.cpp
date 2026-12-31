@@ -164,6 +164,7 @@ ActionWithShortcut::ActionWithShortcut(const std::string & group,
     (void)QT_TR_NOOP(kShortcutDescActionGraphRenameNode);
     (void)QT_TR_NOOP(kShortcutDescActionGraphExtractNode);
     (void)QT_TR_NOOP(kShortcutDescActionGraphUpgradeNodes);
+    (void)QT_TR_NOOP(kShortcutDescActionGraphReplaceNode);
     (void)QT_TR_NOOP(kShortcutDescActionGraphMakeGroup);
     (void)QT_TR_NOOP(kShortcutDescActionGraphExpandGroup);
     (void)QT_TR_NOOP(kShortcutDescActionCurveEditorRemoveKeys);

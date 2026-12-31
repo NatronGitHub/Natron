@@ -563,7 +563,8 @@ class NodeUpgradeUndo;
 /**
  * @brief The upgrades of nodes to the latest versions of their plug-ins or PyPlugs (Engine/NodeUpgrade.h), done before
  * the push: the node graph menu's "Upgrade to Latest Version" and the "Upgrade All Nodes" button of the report of a
- * project load (#2994). An undo puts the old nodes back, with their connections and the links of the other nodes, and
+ * project load (#2994); or the replacement of a node with a node of another plug-in (replaceNode(), #784), with its own
+ * text. An undo puts the old nodes back, with their connections and the links of the other nodes, and
  * a redo the new ones (NodeUpgradeUndo).
  **/
 class UpgradeNodesCommand

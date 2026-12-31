@@ -1044,6 +1044,105 @@ compareParams(const Node& oldNode,
     return newKnobs;
 }
 
+// Whether replaceNode() can't replace a node of the plug-in, nor create one: they are more than a node of the graph
+// (the tab of a Viewer, the nodes over a Backdrop, the inputs and the output of a Group)
+bool
+isPluginNotReplaceable(const std::string& pluginID)
+{
+    return (pluginID == PLUGINID_NATRON_VIEWER) || (pluginID == PLUGINID_NATRON_BACKDROP) ||
+           (pluginID == PLUGINID_NATRON_INPUT) || (pluginID == PLUGINID_NATRON_OUTPUT);
+}
+
+// Why replaceNode() can't replace node (empty if it can)
+QString
+whyNotReplaceable(const Node& node)
+{
+    if ( !node.isPartOfProject() || !node.isActivated() ) {
+        return tr("it is not one of the nodes of the project");
+    }
+    if ( isInsideNodeOfItsOwn(node) ) {
+        return tr("it is one of the nodes of a PyPlug or of another node, which made it");
+    }
+    if ( node.isMultiInstance() || node.getParentMultiInstance() ) {
+        return tr("it is a track of a Tracker of Natron 2.0");
+    }
+    if ( isPluginNotReplaceable( node.getPluginID() ) ) {
+        return tr("it is a Viewer, a Backdrop, or the Input or the Output of a Group");
+    }
+    const AppInstancePtr app = node.getApp();
+    if ( app && (app->getUndoGroupDepth() > 0) ) {
+        return tr("an undo group is open");
+    }
+
+    return QString();
+}
+
+// Connects the inputs of oldNode to newNode, a node of another plug-in, as the user would (replaceNode())
+void
+connectInputsOfReplaced(const Node& oldNode,
+                        const NodePtr& newNode)
+{
+    std::vector<int> remaining; // the inputs of oldNode that have no input of the same label
+    for (int i = 0; i < oldNode.getNInputs(); ++i) {
+        const NodePtr input = oldNode.getRealGuiInput(i);
+        if (!input) {
+            continue;
+        }
+        const int newInput = newNode->getInputNumberFromLabel( oldNode.getInputLabel(i) );
+        if ( (newInput < 0) || ( newNode->getEffectInstance()->isInputMask(newInput) != oldNode.getEffectInstance()->isInputMask(i) ) ||
+             !newNode->connectInput(input, newInput) ) {
+            remaining.push_back(i);
+        }
+    }
+    for (int i : remaining) {
+        for (int j = 0; j < newNode->getNInputs(); ++j) {
+            // (never an image as a mask, which would hide the effect without a word)
+            if ( !newNode->getRealGuiInput(j) &&
+                 ( newNode->getEffectInstance()->isInputMask(j) == oldNode.getEffectInstance()->isInputMask(i) ) &&
+                 newNode->connectInput(oldNode.getRealGuiInput(i), j) ) {
+                break;
+            }
+        }
+    }
+}
+
+// Connects to newNode the inputs of the other nodes that read oldNode. If one of them can't read newNode, all of them
+// read oldNode again.
+bool
+connectOutputsOfReplaced(const NodePtr& oldNode,
+                         const NodePtr& newNode)
+{
+    std::vector<std::pair<NodePtr, int> > outputs;
+    NodesWList outputNodes;
+    oldNode->getOutputs_mt_safe(outputNodes);
+    std::set<Node*> visited;
+    for (const NodeWPtr& output : outputNodes) {
+        const NodePtr node = output.lock();
+        if ( !node || !visited.insert( node.get() ).second ) {
+            continue;
+        }
+        for (int i = 0; i < node->getNInputs(); ++i) {
+            if (node->getRealGuiInput(i) == oldNode) {
+                outputs.push_back( std::make_pair(node, i) );
+            }
+        }
+    }
+    if ( !outputs.empty() && !newNode->canOthersConnectToThisNode() ) {
+        return false;
+    }
+    for (std::size_t i = 0; i < outputs.size(); ++i) {
+        if ( !outputs[i].first->replaceInput(newNode, outputs[i].second) ) {
+            while (i-- > 0) {
+                ignore_result( outputs[i].first->replaceInput(oldNode, outputs[i].second) );
+            }
+
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // The new node takes the place of the old one in the graph: its inputs (by their labels, else by their numbers), the
 // outputs, and the position, size and colour of the old node
 void
@@ -1904,6 +2003,71 @@ hasUpgradableNodes(const NodeCollectionPtr& group)
 {
     return group && hasUpgradableNode(*group);
 }
+
+bool
+isNodeReplaceable(const NodePtr& node)
+{
+    return node && whyNotReplaceable(*node).isEmpty();
+}
+
+NodePtr
+replaceNode(const NodePtr& node,
+            const std::string& pluginID,
+            int major,
+            NodeUpgradeUndo* undo,
+            QString* reason)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    assert( node && undo && reason && !undo->isUndone() );
+    *reason = whyNotReplaceable(*node);
+    if ( reason->isEmpty() && isPluginNotReplaceable(pluginID) ) {
+        *reason = tr("a Viewer, a Backdrop, or the Input or the Output of a Group can't take its place");
+    }
+    if ( !reason->isEmpty() ) {
+        return NodePtr();
+    }
+
+    double x = 0., y = 0., w = 0., h = 0.;
+    node->getPosition(&x, &y);
+    node->getSize(&w, &h);
+
+    // Created as by the user (its settings panel, the file dialog of a Read), but for the connections and the undo
+    CreateNodeArgs args( pluginID, node->getGroup() );
+    args.setProperty<int>(kCreateNodeArgsPropPluginVersion, major, 0);
+    args.setProperty<double>(kCreateNodeArgsPropNodeInitialPosition, x, 0);
+    args.setProperty<double>(kCreateNodeArgsPropNodeInitialPosition, y, 1);
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+    const NodePtr newNode = node->getApp()->createNode(args);
+    if (!newNode) {
+        return NodePtr();
+    }
+    if ( newNode->hasGuiData() ) {
+        // centred on the old one, which may have another size (a Dot, a preview)
+        double newW = 0., newH = 0.;
+        newNode->getSize(&newW, &newH);
+        newNode->setPosition(x + (w - newW) / 2., y + (h - newH) / 2.);
+    }
+
+    // The inputs are connected as by the user, not as an upgrade does (upgradeAsNodeTree()): the plug-in sets the
+    // parameters of the new node from them (Transform centres itself on its input)
+    connectInputsOfReplaced(*node, newNode);
+    if ( !connectOutputsOfReplaced(node, newNode) ) {
+        newNode->destroyNode(true, false);
+        *reason = tr("the nodes that it is connected to can't read the new node");
+
+        return NodePtr();
+    }
+    const std::vector<Dependent> dependents = dependentsOf(*node, *newNode);
+    unlinkDependents(dependents, *node);
+    retireOldNode(node, newNode, dependents, &undo->_imp->replacements);
+    // (the links that can't go to the new node are lost, as when a node is deleted; an undo restores them)
+    NodeUpgradeResult ignored;
+    relinkDependents(dependents, *newNode, &ignored);
+    newNode->getApp()->triggerAutoSave();
+
+    return newNode;
+} // replaceNode
 
 QString
 describeNodeUpgrade(const NodeUpgradeResult& report)
