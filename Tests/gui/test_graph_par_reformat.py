@@ -18,8 +18,7 @@ MERGE = "net.sf.openfx.MergePlugin"
 REFORMAT = "net.sf.openfx.Reformat"
 NOOP = "net.sf.openfx.NoOpPlugin"
 PYPLUG = "fr.natron.test.PassThrough"
-for p in (RECTANGLE, MERGE, REFORMAT, NOOP, PYPLUG):
-    require_plugin(p)
+require_plugin(RECTANGLE, MERGE, REFORMAT, NOOP, PYPLUG)
 
 QtCore, QtGui, QtWidgets = qt_modules()
 

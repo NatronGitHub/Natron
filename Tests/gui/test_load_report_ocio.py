@@ -46,11 +46,7 @@ def lines_of(lines, name):
     return [l for l in lines if l.startswith(name + " (") or l.startswith(name + " in ")]
 
 
-require_plugin(OCIO_COLORSPACE)
-require_plugin(OCIO_DISPLAY)
-require_plugin(OCIO_PYPLUG)
-require_plugin(READ_PNG)
-require_plugin(WRITE_PNG)
+require_plugin(OCIO_COLORSPACE, OCIO_DISPLAY, OCIO_PYPLUG, READ_PNG, WRITE_PNG)
 require_ocio()
 tmpdir = tempfile.mkdtemp(prefix="natron-test-3164-")
 try:

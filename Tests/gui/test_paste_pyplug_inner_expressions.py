@@ -17,9 +17,7 @@ PYPLUG = "fr.natron.test.InnerValues"
 MERGE = "net.sf.openfx.MergePlugin"
 TRACKER_PM = "net.sf.openfx.TrackerPM"
 
-require_plugin("net.sf.openfx.RotoPlugin")
-require_plugin(MERGE)
-require_plugin(TRACKER_PM)
+require_plugin("net.sf.openfx.RotoPlugin", MERGE, TRACKER_PM)
 check(PYPLUG in natron.getPluginIDs(), "%s not found: is Tests/data/pyplugs in NATRON_PLUGIN_PATH?" % PYPLUG)
 
 

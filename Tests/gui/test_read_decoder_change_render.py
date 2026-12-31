@@ -18,8 +18,7 @@ PLUGIN = "fr.inria.openfx.OpenRaster"  # the test reader, for its "natrontesttea
 DOWNSTREAM = "net.natron.test.ClipGetImage"  # a filter of the same bundle, which renders its input
 LATE_MESSAGE = "set by a render of a destroyed decoder"  # the error that the test reader sets after its late read
 
-require_plugin(DOWNSTREAM)  # fails, rather than skips, if the test bundle is missing
-require_plugin(PLUGIN)
+require_plugin(DOWNSTREAM, PLUGIN)  # fails, rather than skips, if the test bundle is missing
 check(app.getProjectParam("autoPreviews").getValue(), "the project doesn't compute the previews")
 tmp = tempfile.mkdtemp(prefix="natron-read-decoder-change-")
 image = os.path.join(tmp, "image.natrontestteardown")

@@ -20,9 +20,7 @@ WRITER = "fr.inria.openfx.WritePFM"  # the test writer, for its "natrontestversi
 kOfxStatUnlicensed = 15
 WARNING = "may be degraded or watermarked"
 
-require_plugin(GENERATOR)
-require_plugin(ACTION_STATUS)
-require_plugin(WRITER)
+require_plugin(GENERATOR, ACTION_STATUS, WRITER)
 
 separate = natron.getSettings().getParam("renderNewProcess")
 check(separate is not None, "no setting renderNewProcess")

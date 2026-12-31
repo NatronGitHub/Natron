@@ -24,21 +24,25 @@ natron = NatronGui.natron
 GENERATOR = "net.natron.test.Generator"  # fills its output with 0.5 (Tests/OfxTestPlugin)
 
 
-def require_plugin(pluginID):
-    """Skip the test if the plug-in is not available (e.g. openfx-misc is not on OFX_PLUGIN_PATH, or a PyPlug not on
-    NATRON_PLUGIN_PATH).
+def require_plugin(*plugin_ids):
+    """Skip the test if one of the plug-ins is not available (e.g. openfx-misc is not on OFX_PLUGIN_PATH, or a PyPlug
+    not on NATRON_PLUGIN_PATH).
 
     A missing test plug-in fails the test under ctest, which puts them on the paths: an OFX one (net.natron.test.*) on
-    OFX_PLUGIN_PATH, a PyPlug (fr.natron.test.*, Tests/data/pyplugs) on NATRON_PLUGIN_PATH.
+    OFX_PLUGIN_PATH, a PyPlug (fr.natron.test.*, Tests/data/pyplugs) on NATRON_PLUGIN_PATH. The plug-ins are checked in
+    order: the first one missing fails or skips the test.
     """
-    if pluginID not in natron.getPluginIDs():
-        check(not (pluginID.startswith("net.natron.test.") and os.environ.get("NATRON_TESTS_OFX_PLUGIN_BINARY")),
-              "test plug-in %s not found: the build of Tests/OfxTestPlugin is broken" % pluginID)
-        check(not (pluginID.startswith("fr.natron.test.") and os.environ.get("NATRON_PLUGIN_PATH")),
+    available = natron.getPluginIDs()
+    for plugin_id in plugin_ids:
+        if plugin_id in available:
+            continue
+        check(not (plugin_id.startswith("net.natron.test.") and os.environ.get("NATRON_TESTS_OFX_PLUGIN_BINARY")),
+              "test plug-in %s not found: the build of Tests/OfxTestPlugin is broken" % plugin_id)
+        check(not (plugin_id.startswith("fr.natron.test.") and os.environ.get("NATRON_PLUGIN_PATH")),
               "test PyPlug %s not found on NATRON_PLUGIN_PATH=%s: it doesn't load"
-              % (pluginID, os.environ.get("NATRON_PLUGIN_PATH")))
+              % (plugin_id, os.environ.get("NATRON_PLUGIN_PATH")))
         NatronGuiTest.skip("plug-in %s not found (OFX_PLUGIN_PATH=%s, NATRON_PLUGIN_PATH=%s)"
-                           % (pluginID, os.environ.get("OFX_PLUGIN_PATH", ""),
+                           % (plugin_id, os.environ.get("OFX_PLUGIN_PATH", ""),
                               os.environ.get("NATRON_PLUGIN_PATH", "")))
 
 

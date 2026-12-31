@@ -13,8 +13,7 @@ SAME_A = "net.natron.test.SameLabelA"
 SAME_B = "net.natron.test.SameLabelB"
 SAME_C = "net.natron.test.SameLabelC"
 EXPECTED = {"SameLabel  [%s]" % SAME_A: SAME_A, "SameLabel  [Other/Test/B]": SAME_B, "SameLabel  [%s]" % SAME_C: SAME_C}
-for plugin_id in (SAME_A, SAME_B, SAME_C):
-    require_plugin(plugin_id)
+require_plugin(SAME_A, SAME_B, SAME_C)
 
 
 def visible_widget(name):

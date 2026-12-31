@@ -16,8 +16,7 @@ from natrontest import *
 RECTANGLE = "net.sf.openfx.Rectangle"
 MERGE = "net.sf.openfx.MergePlugin"
 NOOP = "net.sf.openfx.NoOpPlugin"
-for p in (RECTANGLE, MERGE, NOOP):
-    require_plugin(p)
+require_plugin(RECTANGLE, MERGE, NOOP)
 
 TOLERANCE = 10.0  # the click tolerance of an arrow, in node graph units (kGraphicalContainerOffset in Edge.cpp)
 COUNT = 6

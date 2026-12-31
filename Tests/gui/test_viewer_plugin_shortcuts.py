@@ -18,9 +18,7 @@ from natrontest import *
 OLD = "net.natron.test.ViewerShortcutsOld"
 NEW = "net.natron.test.ViewerShortcutsNew"
 NOOVERLAY = "net.natron.test.ViewerShortcutsNoOverlay"
-require_plugin(OLD)
-require_plugin(NEW)
-require_plugin(NOOVERLAY)
+require_plugin(OLD, NEW, NOOVERLAY)
 
 viewer = viewer_node(app)
 

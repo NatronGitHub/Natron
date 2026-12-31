@@ -8,8 +8,7 @@ from natrontest import *
 
 PYPLUG = "fr.natron.test.InnerValues"
 
-for plugin in ("net.sf.openfx.RotoPlugin", "net.sf.openfx.MergePlugin") + TRACKER_PLUGINS:
-    require_plugin(plugin)
+require_plugin("net.sf.openfx.RotoPlugin", "net.sf.openfx.MergePlugin", *TRACKER_PLUGINS)
 check(PYPLUG in natron.getPluginIDs(), "%s not found: is Tests/data/pyplugs in NATRON_PLUGIN_PATH?" % PYPLUG)
 
 

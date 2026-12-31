@@ -12,8 +12,7 @@ from natrontest import *
 PLUGIN = "net.natron.test.ScriptValuesPreview"  # Tests/OfxTestPlugin/NatronTestPluginScriptValuesPreview.cpp
 PYPLUG = "fr.natron.test.ScriptValuesPreview"  # Tests/data/pyplugs/NatronTestScriptValuesPreview.py
 
-require_plugin(PLUGIN)
-require_plugin(PYPLUG)
+require_plugin(PLUGIN, PYPLUG)
 check(app.getProjectParam("autoPreviews").getValue(), "the project doesn't compute the previews")
 for counter in ("renders", "told", "renderDuringInstanceChanged"):
     set_test_plugin_counter("ScriptValuesPreview." + counter, 0)

@@ -4,8 +4,7 @@ import NatronGuiTest
 from natrontest import *
 
 TRANSFORM = "net.sf.openfx.TransformPlugin"
-require_plugin(GENERATOR)
-require_plugin(TRANSFORM)
+require_plugin(GENERATOR, TRANSFORM)
 
 viewer = viewer_node(app)
 gen = app.createNode(GENERATOR)

@@ -17,8 +17,7 @@ TEXT = NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatText
 
 CHOICE = "net.natron.test.ChoiceRestore"
 GENERATOR = "net.natron.test.Generator"
-require_plugin(CHOICE)
-require_plugin(GENERATOR)
+require_plugin(CHOICE, GENERATOR)
 
 
 def find_combobox(node, param_name):

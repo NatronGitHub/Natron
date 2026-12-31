@@ -10,8 +10,7 @@ from natrontest import *
 MERGE = "net.sf.openfx.MergePlugin"
 GROUP = "fr.inria.built-in.Group"
 VIEWER = "fr.inria.built-in.Viewer"
-require_plugin(GENERATOR)
-require_plugin(MERGE)
+require_plugin(GENERATOR, MERGE)
 
 UP, DOWN, CONNECTED = "Ctrl+Shift+Up", "Ctrl+Shift+Down", "Ctrl+Alt+A"
 ITEMS = {UP: "Select All Upstream Nodes", DOWN: "Select All Downstream Nodes", CONNECTED: "Select Connected Nodes"}

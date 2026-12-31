@@ -11,8 +11,7 @@ from natrontest import *
 QtCore = qt_modules()[0]
 
 DRAG = "net.natron.test.OverlayDrag"  # its getRegionOfDefinition off the main thread takes "rodDelay" milliseconds
-require_plugin(GENERATOR)
-require_plugin(DRAG)
+require_plugin(GENERATOR, DRAG)
 
 viewer = viewer_node(app)
 gen = app.createNode(GENERATOR)

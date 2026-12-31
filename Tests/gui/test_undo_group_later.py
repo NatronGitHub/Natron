@@ -22,8 +22,7 @@ from natrontest import *
 import natronrunner
 
 require_ocio()
-require_plugin("fr.inria.openfx.ReadPNG")
-require_plugin("fr.inria.openfx.WritePNG")
+require_plugin("fr.inria.openfx.ReadPNG", "fr.inria.openfx.WritePNG")
 
 DOOMED = "LaterDoomed"
 TARGET = "LaterTarget"

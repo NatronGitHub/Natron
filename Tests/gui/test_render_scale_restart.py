@@ -15,8 +15,7 @@ import NatronGuiTest
 from natrontest import *
 
 WRITER = "net.natron.test.ScaledWriter"
-require_plugin(GENERATOR)
-require_plugin(WRITER)
+require_plugin(GENERATOR, WRITER)
 
 tmpDir = tempfile.mkdtemp(prefix="natron-render-scale-restart-")
 

@@ -7,8 +7,7 @@ from natrontest import *
 
 CHECKERBOARD = "net.sf.openfx.CheckerBoardPlugin"
 TRANSFORM = "net.sf.openfx.TransformPlugin"
-for plugin in (CHECKERBOARD,) + TRACKER_PLUGINS:  # TRANSFORM is one of TRACKER_PLUGINS
-    require_plugin(plugin)
+require_plugin(CHECKERBOARD, *TRACKER_PLUGINS)  # TRANSFORM is one of TRACKER_PLUGINS
 
 MOTION = (12.0, 7.0)
 # a corner of the 64x64 squares, which are centred on the format (1920x1080): x = 960 - 11 * 64, y = 540 - 4 * 64

@@ -25,8 +25,7 @@ QtCore, QtGui, QtWidgets = qt_modules()
 GRAIN = "net.sf.openfx.GrainPlugin"
 CONSTANT = "net.sf.openfx.ConstantPlugin"
 FRAME_RANGE = "net.sf.openfx.FrameRange"
-for plugin in (GRAIN, CONSTANT, FRAME_RANGE, GENERATOR):
-    require_plugin(plugin)
+require_plugin(GRAIN, CONSTANT, FRAME_RANGE, GENERATOR)
 
 # a preset of Grain, which sets the red, green and blue sizes, irregularities and intensities
 PRESET = 1

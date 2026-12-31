@@ -15,8 +15,7 @@ from natrontest import *
 ROTOPAINT = "fr.inria.built-in.RotoPaint"
 require_plugin(GENERATOR)
 # the strokes are made of openfx-misc nodes (RotoDrawableItem::createNodes())
-require_plugin("net.sf.openfx.MergePlugin")
-require_plugin("net.sf.openfx.RotoPlugin")
+require_plugin("net.sf.openfx.MergePlugin", "net.sf.openfx.RotoPlugin")
 
 # the choices of the menu, in the order of the Life Time parameter of a stroke
 ALL, SINGLE, FROM_START, TO_END = range(4)

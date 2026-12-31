@@ -23,8 +23,7 @@ NOOP = "net.sf.openfx.NoOpPlugin"
 RECTANGLE = "net.sf.openfx.Rectangle"
 MERGE = "net.sf.openfx.MergePlugin"
 REFORMAT = "net.sf.openfx.Reformat"
-for p in (NOOP, RECTANGLE, MERGE, REFORMAT):
-    require_plugin(p)
+require_plugin(NOOP, RECTANGLE, MERGE, REFORMAT)
 
 # what the callback saw at each call: (whether input 0 is connected, the parameter's value before it sets it)
 seen = []

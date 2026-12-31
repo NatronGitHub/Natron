@@ -14,9 +14,7 @@ from natrontest import *
 DRAG = "net.natron.test.OverlayDrag"
 TWO_INPUTS = "net.natron.test.MultiPAR"  # inputs Source and B
 LEVELS = 40
-require_plugin(GENERATOR)
-require_plugin(DRAG)
-require_plugin(TWO_INPUTS)
+require_plugin(GENERATOR, DRAG, TWO_INPUTS)
 
 viewer = viewer_node(app)
 

@@ -12,8 +12,7 @@ import NatronGuiTest
 from natrontest import *
 
 HANDLE = "net.natron.test.HostOverlayHandle"
-require_plugin(GENERATOR)
-require_plugin(HANDLE)
+require_plugin(GENERATOR, HANDLE)
 
 viewer = viewer_node(app)
 gen = app.createNode(GENERATOR)
