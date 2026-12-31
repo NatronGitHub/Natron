@@ -370,9 +370,24 @@ deleteKey(const KnobIPtr& knob,
     if (getKeyIndex(knob, time, 0, index, startDim, endDim) != kOfxStatOK) {
         return kOfxStatErrBadIndex;
     }
+    // The key of the parameter is the keys of its dimensions at that time (getOfxKeyFrames()): delete the key of each
+    // dimension that has one, at its own time (the key found is within NATRON_CURVE_X_SPACING_EPSILON of time, and
+    // the deletion looks for an exact time). A dimension with no key there is left alone: its deletion would report a
+    // change, and fail with a GUI. A linked dimension has the keys of its master, which stay: the value of a linked
+    // dimension can't be changed (OfxParamToKnob::isAutoKeyingForOfx()). The fake keys of an expression are no keys.
     for (int i = startDim; i < endDim; ++i) {
-        // reported to the plug-in as kOfxChangePluginEdited, as paramCopy()
-        knob->deleteValueAtTimeFromPlugin(time, ViewSpec::all(), i);
+        const CurvePtr curve = knob->getCurve(ViewIdx(0), i, true /*byPassMaster*/);
+        if ( !curve || knob->isSlave(i) ) {
+            continue;
+        }
+        const KeyFrameSet keys = curve->getKeyFrames_mt_safe();
+        for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+            if (std::abs(it->getTime() - time) < NATRON_CURVE_X_SPACING_EPSILON) {
+                // reported to the plug-in as kOfxChangePluginEdited, as paramCopy()
+                knob->deleteValueAtTimeFromPlugin(it->getTime(), ViewSpec::all(), i);
+                break;
+            }
+        }
     }
 
     return kOfxStatOK;

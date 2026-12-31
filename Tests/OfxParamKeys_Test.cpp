@@ -47,10 +47,12 @@
 #include <ofxhImageEffect.h>
 
 #include "Engine/AppManager.h"
+#include "Engine/Curve.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OfxImageEffectInstance.h"
+#include "Engine/ViewIdx.h"
 
 #include "OfxTestPlugin.h"
 
@@ -263,6 +265,65 @@ TEST_F(OfxParamKeysTest, ExpressionOnOneDimension)
     d->setExpression(0, "frame", false /*hasRetVariable*/, false /*failIfInvalid*/);
     ASSERT_FALSE( d->getExpression(0).empty() );
     EXPECT_EQ( keys, keyTimes(pD) );
+}
+
+// paramDeleteKey deletes the key of the parameter at a time: the key of each dimension that has one there, found
+// within the small delta of paramGetKeyIndex ("a key at the indicated time (some small delta)", ofxParam.h). Natron
+// also went through the deletion of the dimensions that have no key there, which reported a change for each of them
+// (and failed part-way with a GUI), and missed a key a small delta away from the time.
+TEST_F(OfxParamKeysTest, DeleteKeyOfSomeDimensions)
+{
+    if ( skipped() ) {
+        return;
+    }
+    const OfxParameterSuiteV1* suite = NatronTestPlugin::parameterSuite();
+    KnobDoublePtr k = knob("double2DFrom");
+    OfxParamHandle p = param("double2DFrom");
+    ASSERT_TRUE(suite && k && p);
+    k->setValueAtTime(10., 1., ViewSpec::all(), 0);
+    k->setValueAtTime(30., 3., ViewSpec::all(), 0);
+    k->setValueAtTime(20., 2., ViewSpec::all(), 1);
+    EXPECT_EQ( std::vector<double>({ 10., 20., 30. }), keyTimes(p) );
+
+    const std::string changed = "Params.instanceChanged.double2DFrom." kOfxChangePluginEdited;
+    int count = NatronTestPlugin::counter(changed);
+    EXPECT_EQ( kOfxStatOK, suite->paramDeleteKey(p, 10.) );
+    EXPECT_EQ( std::vector<double>({ 20., 30. }), keyTimes(p) );
+    EXPECT_EQ( 1, k->getKeyFramesCount(ViewIdx(0), 0) );
+    EXPECT_EQ( 1, k->getKeyFramesCount(ViewIdx(0), 1) );
+    EXPECT_EQ( count + 1, NatronTestPlugin::counter(changed) ) << "one change, of x only";
+
+    // a small delta away from the key
+    count = NatronTestPlugin::counter(changed);
+    EXPECT_EQ( kOfxStatOK, suite->paramDeleteKey(p, 30. + NATRON_CURVE_X_SPACING_EPSILON / 2.) );
+    EXPECT_EQ( std::vector<double>(1, 20.), keyTimes(p) );
+    EXPECT_EQ( 0, k->getKeyFramesCount(ViewIdx(0), 0) );
+    EXPECT_EQ( count + 1, NatronTestPlugin::counter(changed) );
+}
+
+// A linked dimension has the keys of its master, which the plug-in can't delete through the linked parameter: the
+// master keeps them, and the linked parameter reports no change.
+TEST_F(OfxParamKeysTest, DeleteKeyOfLinkedDimension)
+{
+    if ( skipped() ) {
+        return;
+    }
+    const OfxParameterSuiteV1* suite = NatronTestPlugin::parameterSuite();
+    KnobDoublePtr master = knob("doubleFrom");
+    KnobDoublePtr linked = knob("double2DTo");
+    OfxParamHandle p = param("double2DTo");
+    ASSERT_TRUE(suite && master && linked && p);
+    master->setValueAtTime(10., 1., ViewSpec::all(), 0);
+    master->setValueAtTime(20., 2., ViewSpec::all(), 0);
+    ASSERT_TRUE( linked->slaveTo(1, master, 0) );
+    EXPECT_EQ( std::vector<double>({ 10., 20. }), keyTimes(p) );
+
+    const std::string changed = "Params.instanceChanged.double2DTo." kOfxChangePluginEdited;
+    const int count = NatronTestPlugin::counter(changed);
+    EXPECT_EQ( kOfxStatOK, suite->paramDeleteKey(p, 10.) );
+    EXPECT_EQ( 2, master->getKeyFramesCount(ViewIdx(0), 0) );
+    EXPECT_EQ( std::vector<double>({ 10., 20. }), keyTimes(p) );
+    EXPECT_EQ( count, NatronTestPlugin::counter(changed) );
 }
 
 // The position and the size of a Natron rectangle are dimensions 0-1 and 2-3 of one knob: each half has the keys
