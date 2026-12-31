@@ -349,11 +349,9 @@ ExportGroupTemplateDialog::onLabelEditingFinished()
 void
 ExportGroupTemplateDialog::onOkClicked()
 {
-    QString dirPath = _imp->fileEdit->text();
-
-    if ( !dirPath.isEmpty() && ( dirPath[dirPath.size() - 1] == QLatin1Char('/') ) ) {
-        dirPath.remove(dirPath.size() - 1, 1);
-    }
+    // "/" or "C:/" keeps its "/": without it, the PyPlug would go to the working folder
+    const std::string typedDir = SequenceFileDialog::withoutTrailingSlash( _imp->fileEdit->text().toStdString() );
+    const QString dirPath = QString::fromUtf8( typedDir.c_str() );
     QDir d(dirPath);
 
     if ( !d.exists() ) {
@@ -405,10 +403,7 @@ ExportGroupTemplateDialog::onOkClicked()
     bool foundInPath = false;
     QStringList groupSearchPath = appPTR->getAllNonOFXPluginsPaths(false);
     for (QStringList::iterator it = groupSearchPath.begin(); it != groupSearchPath.end(); ++it) {
-        if ( !it->isEmpty() && ( it->at(it->size() - 1) == QLatin1Char('/') ) ) {
-            it->remove(it->size() - 1, 1);
-        }
-        if (*it == dirPath) {
+        if (QString::fromUtf8( SequenceFileDialog::withoutTrailingSlash( it->toStdString() ).c_str() ) == dirPath) {
             foundInPath = true;
         }
     }

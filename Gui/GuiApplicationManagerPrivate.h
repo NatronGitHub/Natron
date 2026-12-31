@@ -100,6 +100,9 @@ struct GuiApplicationManagerPrivate
     // shows its last rendering again when it is shown, so they are repainted when they are shown (eventFilter(),
     // their event filter)
     QList<QPointer<QWidget>> staleOpenGLWidgets;
+    // a button that opens a dialog and takes no focus (NATRON_KEEPS_FOCUS_ON_PRESS_PROPERTY), pressed: during the
+    // press, its focus proxy is the widget that has the focus, so that the press leaves the focus there (eventFilter())
+    QPointer<QWidget> pressedButton;
     int fontconfigMessageDots;
     PreviewThread previewRenderThread;
     int dpiX, dpiY;
