@@ -3712,6 +3712,11 @@ Node::createMaskSelectors(const std::vector<std::pair<bool, bool> >& hasMaskChan
 
         enabled->setDefaultValue(false, 0);
         enabled->setAddNewLine(false);
+        if ( isRequiredMask(i) ) {
+            // always on (isMaskEnabled()): the checkbox can't turn off a required mask
+            enabled->setDefaultValue(true, 0);
+            enabled->setSecret(true);
+        }
         if (hasMaskChannelSelector[i].second) {
             std::string enableMaskName(std::string(kEnableMaskKnobName) + "_" + inputLabels[i]);
             enabled->setName(enableMaskName);
@@ -6436,11 +6441,34 @@ Node::getMaskEnabledKnob(int inputNb) const
 }
 
 bool
+Node::isRequiredMask(int inputNb) const
+{
+    // (render threads call it, OfxClipInstance::getConnected(), while the main thread may destroy the node)
+    const EffectInstancePtr effect = getEffectInstance();
+
+    // an OpenFX clip (kOfxImageClipPropIsMask without kOfxImageClipPropOptional, which a plug-in describes once): the
+    // inputs of a group, whose Input nodes may change, keep their checkbox
+    return effect && effect->isOpenFX() && ( inputNb >= 0 ) && ( inputNb < getNInputs() ) && effect->isInputMask(inputNb) &&
+           !effect->isInputOptional(inputNb);
+}
+
+bool
 Node::isMaskEnabled(int inputNb) const
 {
     std::map<int, MaskSelector >::const_iterator it = _imp->maskSelectors.find(inputNb);
 
     if ( it != _imp->maskSelectors.end() ) {
+        // "Any clip that is not optional will always be connected during a render action" (kOfxImageClipPropConnected,
+        // ofxImageEffect.h): a mask that is not optional is always enabled, whatever its (hidden) checkbox says, e.g.
+        // in a project that switched it off; unconnected, it blocks the render as any required input. Its channel None
+        // ("the same as disconnecting the input") switches it off: it reads unconnected, and blocks the render too,
+        // instead of reading connected without an image
+        if ( isRequiredMask(inputNb) ) {
+            const KnobChoicePtr channel = it->second.channel.lock();
+
+            return !channel || (channel->getActiveEntry().id != "None");
+        }
+
         return it->second.enabled.lock()->getValue();
     } else {
         return true;

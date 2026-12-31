@@ -105,6 +105,7 @@ set(Tests_SOURCES
     OfxCPURenderSupport_Test.cpp
     OfxClipComponents_Test.cpp
     OfxClipComponentsView_Test.cpp
+    OfxClipConnected_Test.cpp
     OfxClipDepth_Test.cpp
     OfxClipGetImage_Test.cpp
     OfxClipPreferences_Test.cpp

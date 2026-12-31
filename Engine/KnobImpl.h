@@ -34,6 +34,7 @@
 #include <stdexcept>
 #include <string>
 #include <algorithm> // min, max
+#include <cmath> // abs
 
 #include <QString>
 #include <QDebug>
@@ -3263,6 +3264,25 @@ Knob<T>::getCurveWithQueuedKeys(int dimension) const
     }
 
     return copy;
+}
+
+template <typename T>
+void
+Knob<T>::removeQueuedKeyFrames(int dimension,
+                               double time)
+{
+    std::lock_guard<std::recursive_mutex> kql(_setValuesQueueMutex);
+    for (typename std::list<QueuedSetValuePtr>::iterator it = _setValuesQueue.begin(); it != _setValuesQueue.end();) {
+        const QueuedSetValuePtr& queued = *it;
+        if ( ( queued->dimension() == dimension ) &&
+             ( queued->useKey() || dynamic_cast<const QueuedSetValueAtTime * >( queued.get() ) ) &&
+             !queued->keyOnGuiCurve() &&
+             ( std::abs(queued->key().getTime() - time) < NATRON_CURVE_X_SPACING_EPSILON ) ) {
+            it = _setValuesQueue.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 template <typename T>

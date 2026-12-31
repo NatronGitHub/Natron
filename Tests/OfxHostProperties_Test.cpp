@@ -30,6 +30,7 @@
 
 #include <iostream>
 #include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -43,7 +44,9 @@
 #include <ofxColour.h>
 #include <ofxGPURender.h>
 #include <ofxImageEffect.h>
+#include <ofxMemory.h>
 #include <ofxParam.h>
+#include <ofxParametricParam.h>
 #include <ofxhImageEffect.h>
 #include <ofxhPropertySuite.h>
 
@@ -131,6 +134,99 @@ TEST(OfxHostProperties, NotYetSupported15Features)
         }
     }
     EXPECT_EQ( std::string(kOfxImageEffectColourManagementNone), props.getStringProperty(kOfxImageEffectPropColourManagementStyle) );
+}
+
+// The other host descriptor properties, each against the value that Natron should report by OFX 1.5.1 (ofxCore.h,
+// ofxImageEffect.h, ofxParam.h, ofxParametricParam.h, ofxColour.h).
+TEST(OfxHostProperties, HostCapabilities)
+{
+    ASSERT_TRUE(OFX::Host::ImageEffect::gImageEffectHost != NULL);
+    OFX::Host::Property::Set& props = hostProps();
+    // "1 if the host is a background 'processing only' host, and the effect will never be opened in an interactive
+    // session": the Tests binary runs a background application
+    ASSERT_TRUE( appPTR->isBackground() );
+    EXPECT_EQ( 1, props.getIntProperty(kOfxImageEffectHostPropIsBackground) );
+    // overlays and the interacts of custom parameters are drawn (OfxOverlayInteract, CustomParamInteract)
+    EXPECT_EQ( 1, props.getIntProperty(kOfxImageEffectPropSupportsOverlays) );
+    EXPECT_EQ( 1, props.getIntProperty(kOfxParamHostPropSupportsCustomInteract) );
+    // "If set to -1 it implies unlimited number of parameters"
+    EXPECT_EQ( -1, props.getIntProperty(kOfxParamHostPropMaxParameters) );
+    // "Hosts that do not support paged parameter layout should set this to zero": pages are tabs, not a grid layout
+    EXPECT_EQ( 0, props.getIntProperty(kOfxParamHostPropMaxPages) );
+    ASSERT_EQ( 2, props.getDimension(kOfxParamHostPropPageRowColumnCount) );
+    EXPECT_EQ( 0, props.getIntProperty(kOfxParamHostPropPageRowColumnCount, 0) );
+    EXPECT_EQ( 0, props.getIntProperty(kOfxParamHostPropPageRowColumnCount, 1) );
+    // the host asks for draft renders (kOfxImageEffectPropRenderQualityDraft in the inArgs of the render actions)
+    EXPECT_EQ( 1, props.getIntProperty(kOfxImageEffectPropRenderQualityDraft) );
+    // Natron's viewer has its origin at the bottom left, as the canonical coordinates
+    EXPECT_EQ( std::string(kOfxHostNativeOriginBottomLeft), props.getStringProperty(kOfxImageEffectHostPropNativeOrigin) );
+    // "the appropriate 'root' window handle": a background host has no window
+    ASSERT_EQ( 1, props.getDimension(kOfxPropHostOSHandle) );
+    EXPECT_TRUE( props.getPointerProperty(kOfxPropHostOSHandle) == nullptr );
+    // "the list of native mode configs that are available": none, as the host does no colour management
+    // (kOfxImageEffectPropColourManagementStyle is none, NotYetSupported15Features)
+    EXPECT_EQ( 0, props.getDimension(kOfxImageEffectPropColourManagementAvailableConfigs) );
+}
+
+// The animation of the parameter types that "may animate, depending on the host. Properties exist on the host to check
+// this" (ofxParameter.rst): String, Custom (a string knob), Boolean, Choice and StrChoice animate; parametric
+// parameters don't (their curves are not animated).
+TEST(OfxHostProperties, AnimationFlags)
+{
+    ASSERT_TRUE(OFX::Host::ImageEffect::gImageEffectHost != NULL);
+    OFX::Host::Property::Set& props = hostProps();
+    EXPECT_EQ( 1, props.getIntProperty(kOfxParamHostPropSupportsStringAnimation) );
+    EXPECT_EQ( 1, props.getIntProperty(kOfxParamHostPropSupportsCustomAnimation) );
+    EXPECT_EQ( 1, props.getIntProperty(kOfxParamHostPropSupportsBooleanAnimation) );
+    EXPECT_EQ( 1, props.getIntProperty(kOfxParamHostPropSupportsChoiceAnimation) );
+    EXPECT_EQ( 1, props.getIntProperty(kOfxParamHostPropSupportsStrChoiceAnimation) );
+    EXPECT_EQ( 0, props.getIntProperty(kOfxParamHostPropSupportsParametricAnimation) );
+}
+
+// The host's kOfxImageEffectPropSupportedPixelDepths and kOfxImageEffectPropSupportedContexts: the image depths of
+// Natron (no half float), and the contexts that it advertises (it also instantiates Reader, Writer and Paint
+// plug-ins without advertising them: OfxHost::getSupportedContexts(); advertising Reader and Writer makes some
+// plug-ins fail in their load action).
+TEST(OfxHostProperties, SupportedPixelDepthsAndContexts)
+{
+    ASSERT_TRUE(OFX::Host::ImageEffect::gImageEffectHost != NULL);
+    OFX::Host::Property::Set& props = hostProps();
+    std::vector<std::string> depths;
+    for (int i = 0; i < props.getDimension(kOfxImageEffectPropSupportedPixelDepths); ++i) {
+        depths.push_back( props.getStringProperty(kOfxImageEffectPropSupportedPixelDepths, i) );
+    }
+    EXPECT_EQ( std::vector<std::string>({ kOfxBitDepthFloat, kOfxBitDepthShort, kOfxBitDepthByte }), depths );
+    std::vector<std::string> contexts;
+    for (int i = 0; i < props.getDimension(kOfxImageEffectPropSupportedContexts); ++i) {
+        contexts.push_back( props.getStringProperty(kOfxImageEffectPropSupportedContexts, i) );
+    }
+    EXPECT_EQ( std::vector<std::string>({ kOfxImageEffectContextGenerator, kOfxImageEffectContextFilter,
+                                          kOfxImageEffectContextGeneral, kOfxImageEffectContextTransition }), contexts );
+}
+
+// fetchSuite: "NULL if the API is unknown (either the api or the version requested), pointer to the relevant API if
+// it was found" (ofxCore.h). The memory suite, version 1, is there; versions that don't exist and unknown suites
+// give NULL.
+TEST(OfxHostProperties, FetchSuite)
+{
+    ASSERT_TRUE(OFX::Host::ImageEffect::gImageEffectHost != NULL);
+    ::OfxHost* handle = OFX::Host::ImageEffect::gImageEffectHost->getHandle();
+    ASSERT_TRUE(handle != NULL);
+    const OfxMemorySuiteV1* memory = static_cast<const OfxMemorySuiteV1*>( handle->fetchSuite(handle->host, kOfxMemorySuite, 1) );
+    ASSERT_TRUE(memory != NULL);
+    void* data = NULL;
+    EXPECT_EQ( kOfxStatOK, memory->memoryAlloc(NULL, 16, &data) );
+    EXPECT_TRUE(data != NULL);
+    EXPECT_EQ( kOfxStatOK, memory->memoryFree(data) );
+    const char* const suites[] = {
+        kOfxMemorySuite, kOfxPropertySuite, kOfxParameterSuite, kOfxImageEffectSuite, kOfxParametricParameterSuite
+    };
+    for (const std::string suite : suites) {
+        EXPECT_TRUE( handle->fetchSuite( handle->host, suite.c_str(), 0 ) == nullptr ) << suite;
+        EXPECT_TRUE( handle->fetchSuite( handle->host, suite.c_str(), 99 ) == nullptr ) << suite;
+        EXPECT_TRUE( handle->fetchSuite( handle->host, suite.c_str(), -1 ) == nullptr ) << suite;
+    }
+    EXPECT_TRUE( handle->fetchSuite(handle->host, "OfxNoSuchSuite", 1) == NULL );
 }
 
 // kOfxImageEffectPropSetableFrameRate is 1, and the output frame rate that a plug-in sets in

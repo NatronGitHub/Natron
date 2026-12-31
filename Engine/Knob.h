@@ -1311,6 +1311,9 @@ public:
     // The curve of dimension as it will be once the render ends (Knob<T>::getCurveWithQueuedKeys())
     virtual CurvePtr getCurveWithQueuedKeys(int dimension) const = 0;
 
+    // Forgets the keys queued at time on dimension during a render (Knob<T>::removeQueuedKeyFrames())
+    virtual void removeQueuedKeyFrames(int dimension, double time) = 0;
+
     /**
      * @brief Returns the current time if attached to a timeline or the time being rendered
      **/
@@ -2577,6 +2580,15 @@ public:
      * formats.
      **/
     virtual CurvePtr getCurveWithQueuedKeys(int dimension) const OVERRIDE FINAL WARN_UNUSED_RETURN;
+
+    /**
+     * @brief Forgets the keys queued on the dimension at time (within NATRON_CURVE_X_SPACING_EPSILON) during a render
+     * (those of getCurveWithQueuedKeys()), but not those on the GUI curve, which a deletion edits during a render: a key
+     * deleted on the internal curve while the render runs (without a GUI, e.g. in NatronRenderer) doesn't come back
+     * when it ends. A deleted key that was only queued was never applied: its deletion changes no value, and the
+     * holder (the plug-in's instanceChanged) is not told of it.
+     **/
+    virtual void removeQueuedKeyFrames(int dimension, double time) OVERRIDE FINAL;
 
     /**
      * @brief Get Default values
