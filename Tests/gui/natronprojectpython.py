@@ -23,7 +23,8 @@ and reload the project (the steps are in run_project_python_test.py) and their
 input files, and run_renderer() runs one of them. run_project_python_test.py
 runs the three scripts and compares their results;
 run_ntp_python_roundtrip_test.py runs the build script to get a project to
-convert.
+convert. run_convert_project_test.py compares the projects it converts with
+DUMP too.
 """
 
 import os
@@ -33,8 +34,9 @@ import natronrunner
 TIMEOUT = 120  # seconds, for each run of NatronRenderer
 
 # The state of the project as JSON: the project parameters, then the nodes
-# with their parameters (values at a few frames, to compare animations and
-# expressions), recursively. Shared by the three scripts.
+# with their parameters (values at a few frames and keyframes, to compare
+# animations, and expressions), recursively. Shared by the three scripts, and
+# by the dump script of run_convert_project_test.py.
 DUMP = r'''
 import json
 import os
@@ -83,6 +85,14 @@ def _param_state(app, param):
             state["values"] = [_file_in_project(app, v) for v in state["values"]]
     elif hasattr(param, "getValue"):
         state["values"] = param.getValue()
+    if hasattr(param, "getNumKeys"):
+        # the keyframes: their times, with their values for a number
+        numeric = isinstance(param, (NatronEngine.IntParam, NatronEngine.DoubleParam, NatronEngine.ColorParam))
+        keys = []
+        for d in range(dims):
+            times = [param.getKeyTime(i, d)[1] for i in range(param.getNumKeys(d))]
+            keys.append([[t, param.getValueAtTime(t, d)] for t in times] if numeric else times)
+        state["keys"] = keys
     if hasattr(param, "getExpression"):
         state["expressions"] = [str(param.getExpression(d))
                                 for d in range(dims)]
@@ -130,7 +140,7 @@ def _nodes_state(app, group):
 def dump(a, path):
     project = {}
     for name in ("frameRange", "frameRate", "outputFormat", "comments",
-                 "afterProjectLoad", "lockRange", "defaultLayers"):
+                 "afterProjectLoad", "lockRange", "defaultLayers", "defaultColorSpace8u"):
         project[name] = _param_state(a, a.getProjectParam(name))
     # the name of the format, which the loaded project must find again by that name
     fmt = a.getProjectParam("outputFormat")
@@ -153,6 +163,8 @@ try:
     a.getProjectParam("frameRange").setValue(42, 1)
     a.getProjectParam("lockRange").setValue(True)
     a.getProjectParam("frameRate").setValue(30)
+    # an 8-bit LUT that isn't the default (1, sRGB), which the saved project must keep
+    a.getProjectParam("defaultColorSpace8u").setValue(2)
     # a name with spaces (two in a row): the exporter writes it, and the loader must read it back exactly
     a.addFormat("Test  Format 320x200 2")
     a.getProjectParam("outputFormat").set("Test  Format")
