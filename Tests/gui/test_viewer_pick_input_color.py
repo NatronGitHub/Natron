@@ -127,6 +127,38 @@ for i in range(2):
     print("white point %r, expected %g" % ([white.getValue(c) for c in range(3)], value))
     for c in range(3):
         check_close(white.getValue(c), value, TOL, "the picked white point [%d], pick %d" % (c, i))
+# a rectangle without a pixel (a click without a drag, or a drag inside a pixel) picks nothing, and the picker of the
+# parameter stays on for the next rectangle
+for size in (0, 0.4):
+    white_before = [white.getValue(c) for c in range(3)]
+    NatronGuiTest.drag(VIEWER_NAME, 100.3, 100.3, 100.3 + size, 100.3 + size, steps=1, modifiers="Ctrl+Alt+Shift")
+    wait_idle()
+    check([white.getValue(c) for c in range(3)] == white_before, "a rectangle of %g pixel set the white point" % size)
+    NatronGuiTest.drag(VIEWER_NAME, 192, 64, 320 + 100 * size, 192, steps=8, modifiers="Ctrl+Alt+Shift")
+    wait_idle()
+    expected = (192 + 320 + 100 * size) / 2.0 / 512.0
+    print("white point %r after a rectangle of %g pixel, expected %g"
+          % ([white.getValue(c) for c in range(3)], size, expected))
+    for c in range(3):
+        check_close(white.getValue(c), expected, TOL, "the white point [%d] after a rectangle of %g pixel" % (c, size))
+# the same when the cache was cleared: the viewer still shows the Grade, but there is no image to pick at its level
+main_window = find_widgets(lambda w: w.metaObject().className() == "Natron::Gui")[0]
+clear = find_action(main_window.menuBar().actions(), "Clear Per-Node Cache")
+check(clear is not None, "no Clear Per-Node Cache in the menus")
+clear.trigger()
+wait_idle()
+white_before = [white.getValue(c) for c in range(3)]
+NatronGuiTest.drag(VIEWER_NAME, 192, 64, 320, 192, steps=8, modifiers="Ctrl+Alt+Shift")
+wait_idle()
+check([white.getValue(c) for c in range(3)] == white_before,
+      "a rectangle set the white point after the cache was cleared")
+app.getViewer("Viewer1").renderCurrentFrame(False)
+wait_idle()
+NatronGuiTest.drag(VIEWER_NAME, 192, 64, 320, 192, steps=8, modifiers="Ctrl+Alt+Shift")
+wait_idle()
+print("white point %r after a rectangle without an image, expected 0.5" % [white.getValue(c) for c in range(3)])
+for c in range(3):
+    check_close(white.getValue(c), 0.5, TOL, "the white point [%d] after a rectangle without an image" % c)
 end_picking()
 for c in range(3):
     white.setValue(1.0, c)
@@ -287,3 +319,39 @@ for px in (200.5, 400.5):
     check_close(info_red(), value, 8.0 / 512.0, "Ctrl+Alt+click on the Grade, zoomed out")
     end_picking()
 fit_viewer()
+
+# a pick on the ramp, which has no input, also ends an earlier pick: the viewer is painted again, without its mark, and
+# the info bar follows the pointer again; the same with a rectangle
+QtCore, QtGui, QtWidgets = qt_modules()
+
+
+class Paints(QtCore.QObject):
+    """Counts the paint events of the widget that it filters."""
+    count = 0
+
+    def eventFilter(self, obj, event):
+        if event.type() == QtCore.QEvent.Paint:
+            self.count += 1
+        return False
+
+
+view(ramp)
+gl = find_widgets(lambda w: w.metaObject().className() == "Natron::ViewerGL" and w.isVisible())
+check(len(gl) == 1, "%d viewers shown" % len(gl))
+paints = Paints()
+gl[0].installEventFilter(paints)
+check_kept(pick(400.5, "Ctrl"), "Ctrl+click on the ramp")
+hover(100.5)
+paints.count = 0
+NatronGuiTest.penEvent(VIEWER_NAME, "press", 100.5, Y, "left", "Ctrl+Alt")
+wait_idle()
+print("paint events after a Ctrl+Alt+click on the ramp: %d" % paints.count)
+check(paints.count > 0, "the mark of the earlier pick is still drawn after a Ctrl+Alt+click on the ramp")
+NatronGuiTest.penEvent(VIEWER_NAME, "release", 100.5, Y, "left", "Ctrl+Alt")
+gl[0].removeEventFilter(paints)
+for px in (100.5, 300.5):
+    check_close(hover(px) / 512.0, info_red(), TOL, "the pointer after a Ctrl+Alt+click on the ramp")
+NatronGuiTest.drag(VIEWER_NAME, 192, 64, 320, 192, steps=8, modifiers="Ctrl+Alt+Shift")
+wait_idle()
+for px in (100.5, 300.5):
+    check_close(hover(px) / 512.0, info_red(), TOL, "the pointer after a Ctrl+Alt+Shift+drag on the ramp")

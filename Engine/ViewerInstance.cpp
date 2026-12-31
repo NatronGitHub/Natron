@@ -3504,6 +3504,17 @@ getInputPassedByDisabledNode(const NodePtr& node)
     return input;
 }
 
+EffectInstancePtr
+ViewerInstance::getInputOfViewedNode(int textureIndex) const
+{
+    int activeInputs[2];
+
+    getActiveInputs(activeInputs[0], activeInputs[1]);
+    const NodePtr viewed = (activeInputs[textureIndex] < 0) ? NodePtr() : getViewedNode(getNode(), activeInputs[textureIndex]);
+
+    return viewed ? getInputPassedByDisabledNode(viewed) : EffectInstancePtr();
+}
+
 ImagePtr
 ViewerInstance::renderInputOfViewedNode(int textureIndex,
                                         double time,
@@ -3512,11 +3523,8 @@ ViewerInstance::renderInputOfViewedNode(int textureIndex,
                                         const RectD& roi,
                                         const ImagePlaneDesc& plane)
 {
-    int activeInputs[2];
+    const EffectInstancePtr input = getInputOfViewedNode(textureIndex);
 
-    getActiveInputs(activeInputs[0], activeInputs[1]);
-    const NodePtr viewed = (activeInputs[textureIndex] < 0) ? NodePtr() : getViewedNode(getNode(), activeInputs[textureIndex]);
-    const EffectInstancePtr input = viewed ? getInputPassedByDisabledNode(viewed) : EffectInstancePtr();
     if ( !input || roi.isNull() ) {
         return ImagePtr();
     }

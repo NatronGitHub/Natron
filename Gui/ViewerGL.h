@@ -686,9 +686,14 @@ private:
     bool getColorOfImageAt(const ImagePtr& image, double x, double y, bool forceLinear, float* r, float* g, float* b, float* a, unsigned int* mipmapLevel);
     bool getColorOfImageAtRect(const ImagePtr& image, const RectD& rect, bool forceLinear, float* r, float* g, float* b, float* a, unsigned int* mipmapLevel);
 
+    bool isInputShown(int textureIndex) const; // A, and B with a compositing operator
+
     // the region roi (canonical coordinates) of the input of the node that the viewer shows, of the same plane and at
     // the same mipmap level as the image shown; NULL if there is none
     ImagePtr renderInputOfViewedNode(int textureIndex, const RectD& roi);
+
+    // false if no node shown has an input to pick from
+    bool hasInputOfViewedNode() const;
 
     void updateRectangleColorPicker();
     // rectangle in canonical coordinates; fromInput: of the input of the viewed node. setParams: the color also goes to the

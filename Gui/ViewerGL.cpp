@@ -2041,8 +2041,9 @@ ViewerGL::mousePressEvent(QMouseEvent* e)
             mustRedraw = true;
             overlaysCaught = true;
         } else {
-            // the node has no input here
+            // the node has no input here: also erase the mark of the previous pick
             _imp->pickerState = ePickerStateInactive;
+            mustRedraw = true;
         }
     }
 
@@ -2197,6 +2198,15 @@ ViewerGL::mouseReleaseEvent(QMouseEvent* e)
 
     if (_imp->ms == eMouseStateBuildingPickerRectangle) {
         updateRectangleColorPicker();
+        if ( _imp->pickerRectFromInput && !hasInputOfViewedNode() ) {
+            // nothing to pick from: as in mousePressEvent() for a single point. A rectangle that holds no pixel (a click
+            // without a drag) doesn't end the picking
+            _imp->pickerState = ePickerStateInactive;
+            if ( _imp->viewerTab->getGui()->hasPickers() ) {
+                _imp->viewerTab->getGui()->clearColorPickers();
+                unsetCursor();
+            }
+        }
     }
 
     if (_imp->ms == eMouseStateSelecting) {
@@ -4008,11 +4018,21 @@ ViewerGL::pickColorInternal(double x,
     return ret;
 }
 
+bool
+ViewerGL::isInputShown(int textureIndex) const
+{
+    // the last image of B stays after the wipe is turned off
+    return (textureIndex == 0) || (getCompositingOperator() != eViewerCompositingOperatorNone);
+}
+
 ImagePtr
 ViewerGL::renderInputOfViewedNode(int textureIndex,
                                   const RectD& roi)
 {
-    // what the viewer shows: nothing to pick from if it shows no image for this input (B without a wipe...)
+    if ( !isInputShown(textureIndex) ) {
+        return ImagePtr();
+    }
+    // nothing to pick from if the viewer has no image for this input
     const ImagePtr displayed = getLastRenderedImageByMipmapLevel( textureIndex, getMipmapLevelCombinedToZoomFactor() );
 
     if (!displayed) {
@@ -4021,6 +4041,19 @@ ViewerGL::renderInputOfViewedNode(int textureIndex,
 
     return getInternalNode()->renderInputOfViewedNode( textureIndex, getCurrentlyDisplayedTime(), getCurrentView(),
                                                        displayed->getMipmapLevel(), roi, displayed->getComponents() );
+}
+
+bool
+ViewerGL::hasInputOfViewedNode() const
+{
+    for (int i = 0; i < 2; ++i) {
+        // not whether there is an image: the viewer may still show a texture whose image was removed from the cache
+        if ( isInputShown(i) && getInternalNode()->getInputOfViewedNode(i) ) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // used for the ctrl-click color picker (not the information bar at the bottom of the viewer)
