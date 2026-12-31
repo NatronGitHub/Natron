@@ -26,6 +26,7 @@
 #include "GuiApplicationManager.h"
 #include "GuiApplicationManagerPrivate.h"
 
+#include <cassert>
 #include <stdexcept>
 
 CLANG_DIAG_OFF(deprecated)
@@ -35,6 +36,8 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QSettings>
 #include <QPixmapCache>
 #include <QApplication>
+#include <QDialog>
+#include <QPointer>
 #include <QFontDatabase>
 #include <QFontInfo>
 #include <QtConcurrentRun> // QtConcurrent
@@ -1186,6 +1189,38 @@ GuiApplicationManager::isGuiTestNoFocus()
     static const bool noFocus = !qEnvironmentVariableIsEmpty("NATRON_TEST_NO_FOCUS") && (qgetenv("NATRON_TEST_NO_FOCUS") != "0");
 
     return noFocus;
+}
+
+void
+GuiApplicationManager::activateWindowAfterModalDialog(QWidget* previous)
+{
+    if ( !previous || isGuiTestNoFocus() ) {
+        return;
+    }
+    if ( !qobject_cast<QDialog*>(previous) ) {
+        // (not a dialog under the one that closed, as Gui::onDoDialog() always did: Qt and the window system give the
+        // activation back to it)
+        previous->activateWindow();
+    }
+#ifdef Q_OS_DARWIN
+    // a dialog too: AppKit makes it the key window as it makes a main window, while Qt still blocks it for the
+    // modality of the dialog over it; the repair does nothing unless the window is AppKit's key window and not Qt's
+    // focus window
+    QtMac::updateKeyWindowAfterModalDialog(previous);
+#endif
+}
+
+int
+GuiApplicationManager::execModalDialog(QDialog* dialog)
+{
+    assert(dialog);
+    // (for a dialog not shown yet: the window that opens it; a QPointer, as the window may close during the dialog)
+    QPointer<QWidget> previous = QApplication::activeWindow();
+    const int ret = dialog->exec();
+
+    activateWindowAfterModalDialog(previous);
+
+    return ret;
 }
 
 void

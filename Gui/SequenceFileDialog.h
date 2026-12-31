@@ -318,6 +318,10 @@ public:
 
     virtual ~SequenceFileDialog();
 
+    /// QDialog::exec(), then the window that was active before gets the activation back
+    /// (GuiApplicationManager::activateWindowAfterModalDialog())
+    virtual int exec() OVERRIDE;
+
 public:
     ///Returns the selected pattern sequence or file name.
     ///Works only in eFileDialogModeOpen mode.

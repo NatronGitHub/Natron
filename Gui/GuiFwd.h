@@ -43,6 +43,7 @@ class QAction;
 class QCheckBox;
 class QColor;
 class QCursor;
+class QDialog;
 class QDragEnterEvent;
 class QDragLeaveEvent;
 class QDragMoveEvent;

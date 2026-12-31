@@ -1,5 +1,5 @@
 # NatronGuiTest: interactive
-# NatronGuiTest: timeout 300 (two modes of delivery, seventeen cases each, under a window manager)
+# NatronGuiTest: timeout 420 (two modes of delivery, eighteen cases each, under a window manager)
 # With the real keyboard focus, after a modal dialog closes, the field that had the focus before it opened gets it
 # back, and the keys typed then go to that field, where its cursor was (#2852). Before each dialog, 15 is typed in a
 # parameter field of the main window and the cursor moved back between the digits (the dialog's focus out commits the
@@ -9,11 +9,14 @@
 # - the file dialog of a File parameter (Natron's SequenceFileDialog), opened by its button, which takes no focus and
 #   leaves it in the field, and the directory dialog of a Path parameter, opened by its button in the same way, each
 #   cancelled and accepted (each dialog is closed once it is the active window, as a user can: see wait_active());
+# - the dialog of a path table's Add... button answered at once, accepted and cancelled, as a user who presses Return
+#   or Escape as soon as the dialog shows: on macOS, Qt was then left with no active window, which neither
+#   activateWindow() nor a click on the main window gave back;
 # - a Python modal dialog: one of NatronGui (app.createModalDialog()), and a PySide QDialog without a parent, as
 #   scripts make them;
-# - a dialog over a dialog: a message dialog, and the file dialog of a File parameter of the Python modal dialog, over
-#   that dialog: the field of the Python dialog gets the focus back when the dialog over it closes, then the field of
-#   the main window when the Python dialog closes.
+# - a dialog over a dialog: a message dialog, and the file dialog of a File parameter of the Python modal dialog,
+#   answered after keys and at once, over that dialog: the field of the Python dialog gets the focus back when the
+#   dialog over it closes, then the field of the main window when the Python dialog closes.
 # In each dialog, the keys typed go to its own field, not to the main window behind it. A selection made before the
 # dialog is kept too (15, the 5 selected, then 2 gives 12).
 # The other buttons of a panel that take no focus give it to the panel, as a click on the panel does, which commits the
@@ -391,22 +394,28 @@ def case_path_dialog(mode, accept=False):
     wait_idle()
 
 
-def choose_root(what, seen):
-    """A dialog answer: "/" chosen in the directory dialog (typed in its field, then its Open button)."""
+def quick_answer(what, chosen, seen):
+    """A dialog answer given at once, as soon as the dialog is the active window: chosen (a path) set in the file
+    dialog's field and its Open button clicked, or with chosen None, the dialog cancelled. The dialog closes a few
+    milliseconds after it showed."""
     def body(dialog):
         wait_active(dialog, what)
-        line_edit = dialog.findChild(QtWidgets.QLineEdit, "fileNameLineEdit")
-        check(line_edit is not None, "%s: no folder name field" % what)
-        buttons = [b for b in dialog.findChildren(QtWidgets.QPushButton) if b.text() == "Open"]
-        check(len(buttons) == 1, "%s: %d Open buttons" % (what, len(buttons)))
-        line_edit.setText("/")
-        buttons[0].click()
+        if chosen is None:
+            dialog.reject()
+        else:
+            line_edit = dialog.findChild(QtWidgets.QLineEdit, "fileNameLineEdit")
+            check(line_edit is not None, "%s: no file name field" % what)
+            buttons = [b for b in dialog.findChildren(QtWidgets.QPushButton) if b.text() == "Open"]
+            check(len(buttons) == 1, "%s: %d Open buttons" % (what, len(buttons)))
+            line_edit.setText(chosen)
+            buttons[0].click()
         seen.append(dialog.isVisible())
     return handler(body)
 
 
 def case_path_table_root(mode):
-    """"/" chosen in the directory dialog of a path table's Add and Edit buttons: the row is "/", not ""."""
+    """"/" chosen at once (see quick_answer()) in the directory dialog of a path table's Add and Edit buttons: the row is
+    "/", not "". The Add button's dialog cancelled at once adds no row. The main window is active again after each."""
     view = [w for w in param_widgets("tFocusPaths", "TableView") if w.window() is main]
     check(len(view) == 1, "%d tables of tFocusPaths" % len(view))
     container = view[0].parentWidget()  # the table and its Add, Remove and Edit buttons
@@ -415,23 +424,31 @@ def case_path_table_root(mode):
         buttons = [b for b in container.findChildren(QtWidgets.QPushButton) if b.text() == text]
         check(len(buttons) == 1, "%d %s buttons of tFocusPaths" % (len(buttons), text))
         return buttons[0]
-    for action, start in [("Add...", ""), ("Edit...", "<Name>A</Name><Value>/tmp</Value>")]:
-        what = "%s, \"/\" chosen in the dialog of a path table's %s button" % (mode, action)
+    for action, start, chosen in [("Add...", "", "/"), ("Edit...", "<Name>A</Name><Value>/tmp</Value>", "/"),
+                                  ("Add...", "", None)]:
+        if chosen is None:
+            what = "%s, the dialog of a path table's %s button cancelled at once" % (mode, action)
+        else:
+            what = "%s, \"/\" chosen in the dialog of a path table's %s button" % (mode, action)
         paths_param.setValue(start)
         wait_idle()
+        wait_active(main, what + ", before the dialog", "the main window")
         if start:
             view[0].selectionModel().select(view[0].model().index(0, 0), QtCore.QItemSelectionModel.ClearAndSelect |
                                             QtCore.QItemSelectionModel.Rows)
             wait_idle()
         seen = []
-        NatronGuiTest.setDialogAnswers([choose_root(what, seen)])
+        NatronGuiTest.setDialogAnswers([quick_answer(what, chosen, seen)])
         click_button(mode, table_button(action), what)
         NatronGuiTest.setDialogAnswers([])
         wait_idle()
         check_no_errors(what)
-        check(seen == [False], "%s: the dialog was not accepted (%r)" % (what, seen))
+        check(seen == [False], "%s: the dialog did not close (%r)" % (what, seen))
         value = paths_param.getValue()
-        check("<Value>/</Value>" in value, "%s: the table is %r, without the row /" % (what, value))
+        if chosen is None:
+            check(value == "", "%s: the table is %r, not empty" % (what, value))
+        else:
+            check("<Value>/</Value>" in value, "%s: the table is %r, without the row /" % (what, value))
         print("%s: the table is %r" % (what, value))
         wait_active(main, what + ", the dialog closed", "the main window")
     paths_param.setValue("")
@@ -506,6 +523,7 @@ def case_dialog_over_dialog(mode, over):
     what = "%s, a %s over a NatronGui modal dialog" % (mode, over)
     field = start_in_main_field(mode, what)
     dialog = make_python_dialog()
+    seen = []
 
     def close_message(title, text, class_name):
         message = QtWidgets.QApplication.activeModalWidget()
@@ -526,12 +544,19 @@ def case_dialog_over_dialog(mode, over):
             NatronGuiTest.setDialogAnswers([close_message])
             natron.warningDialog("Focus test", "Closed by the test once it is the active window.")
         else:
-            NatronGuiTest.setDialogAnswers([handler(file_dialog_body(mode, what + ", the file dialog"))])
+            if over == "file dialog":
+                body = handler(file_dialog_body(mode, what + ", the file dialog"))
+            else:  # cancelled at once
+                body = quick_answer(what + ", the file dialog", None, seen)
+            NatronGuiTest.setDialogAnswers([body])
             click_button(mode, open_button("tDialogFile", d), what)
         NatronGuiTest.setDialogAnswers([])
         process(0.2)
+        if over == "file dialog cancelled at once":
+            check(seen == [False], "%s: the file dialog did not close (%r)" % (inner, seen))
         check(QtWidgets.QApplication.activeModalWidget() is d, "%s: the modal dialog is %s"
               % (inner, describe(QtWidgets.QApplication.activeModalWidget())))
+        wait_active(d, inner, "the NatronGui modal dialog")
         check_focus(text_field, inner)
         type_keys(mode, "c")
         check(text_field.text() == "abc", "%s: the keys typed went elsewhere: the dialog's field has %r, not 'abc'"
@@ -628,6 +653,7 @@ try:
         case_pyside_dialog(mode)
         case_dialog_over_dialog(mode, "message dialog")
         case_dialog_over_dialog(mode, "file dialog")
+        case_dialog_over_dialog(mode, "file dialog cancelled at once")
 finally:
     if xtest:
         xtest.close()

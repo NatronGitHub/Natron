@@ -41,6 +41,7 @@
 
 #include <QAction>
 #include <QApplication> // qApp
+#include <QPointer>
 #include <QThread>
 
 
@@ -114,12 +115,15 @@ Gui::showAbout()
     // window stayed usable and a second Help > About ran exec() recursively; nor did the GUI tests see a modal window
     // (GuiTest.cpp's ModalDialogWatcher, on its Show event)
     _imp->_aboutWindow->setWindowModality(Qt::ApplicationModal);
+    // the window that opens it, before show() and activateWindow() make the About window the active one
+    QPointer<QWidget> previous = QApplication::activeWindow();
     _imp->_aboutWindow->show();
     if ( !GuiApplicationManager::isGuiTestNoFocus() ) {
         _imp->_aboutWindow->raise();
         _imp->_aboutWindow->activateWindow();
     }
     ignore_result( _imp->_aboutWindow->exec() );
+    GuiApplicationManager::activateWindowAfterModalDialog(previous);
 }
 
 void

@@ -33,6 +33,8 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QMutex>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
+#include <QApplication>
+#include <QPointer>
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
@@ -43,6 +45,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/Gui.h"
 #include "Gui/TabWidget.h"
 #include "Gui/GuiAppInstance.h"
+#include "Gui/GuiApplicationManager.h"
 #include "Gui/DockablePanel.h"
 #include "Gui/FloatingWidget.h"
 #include "Gui/Splitter.h"
@@ -361,8 +364,12 @@ PyModalDialog::exec()
 
         return QDialog::Rejected;
     }
+    QPointer<QWidget> previous = QApplication::activeWindow(); // (the dialog isn't shown yet)
+    const int ret = QDialog::exec();
 
-    return QDialog::exec();
+    GuiApplicationManager::activateWindowAfterModalDialog(previous);
+
+    return ret;
 }
 
 QSize

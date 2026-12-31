@@ -393,11 +393,6 @@ Gui::onDoDialog(int type,
     } dialogCursor;
     // a QPointer: a window closed during the dialog's event loop (e.g. by a callback) is not used after it
     QPointer<QWidget> currentActiveWindow = qApp->activeWindow();
-    QDialog* isActiveWindowADialog = 0;
-
-    if (currentActiveWindow) {
-        isActiveWindowADialog = qobject_cast<QDialog*>(currentActiveWindow);
-    }
 
     QString msg = useHtml ? content : NATRON_NAMESPACE::convertFromPlainText(content.trimmed(), NATRON_NAMESPACE::WhiteSpaceNormal);
 
@@ -450,12 +445,7 @@ Gui::onDoDialog(int type,
         --_imp->_uiUsingMainThread;
         _imp->_uiUsingMainThreadCond.wakeAll();
     }
-    if (currentActiveWindow && !isActiveWindowADialog && !GuiApplicationManager::isGuiTestNoFocus()) {
-        currentActiveWindow->activateWindow();
-#ifdef Q_OS_DARWIN
-        QtMac::updateKeyWindowAfterModalDialog(currentActiveWindow);
-#endif
-    }
+    GuiApplicationManager::activateWindowAfterModalDialog(currentActiveWindow);
 } // Gui::onDoDialog
 
 StandardButtonEnum
@@ -568,7 +558,7 @@ Gui::onDoDialogWithStopAskingCheckbox(int type,
 
     dialog.setCheckBox(stopAskingCheckbox);
     dialog.setWindowFlags(dialog.windowFlags() | Qt::WindowStaysOnTopHint);
-    const bool accepted = (dialog.exec() == QDialog::Accepted);
+    const bool accepted = (GuiApplicationManager::execModalDialog(&dialog) == QDialog::Accepted);
     // Escape when it was closed without a button, e.g. by a termination signal (#1730): not the previous answer
     _imp->_lastQuestionDialogAnswer = dialog.getReply();
     if (accepted) {

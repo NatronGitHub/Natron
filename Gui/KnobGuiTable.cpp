@@ -46,6 +46,7 @@
 #include "Engine/Utils.h" // convertFromPlainText
 
 #include "Gui/Button.h"
+#include "Gui/GuiApplicationManager.h"
 #include "Gui/KnobUndoCommand.h"
 #include "Gui/NewLayerDialog.h"
 #include "Gui/TableModelView.h"
@@ -696,7 +697,7 @@ KnobGuiLayers::addNewUserEntry(QStringList& row)
 {
     NewLayerDialog dialog( ImagePlaneDesc::getNoneComponents(), getGui() );
 
-    if ( dialog.exec() ) {
+    if ( GuiApplicationManager::execModalDialog(&dialog) ) {
         ImagePlaneDesc comps = dialog.getComponents();
         if ( comps == ImagePlaneDesc::getNoneComponents() ) {
             Dialogs::errorDialog( tr("Layer").toStdString(), tr("A layer must contain at least 1 channel and channel names must be "
@@ -747,7 +748,7 @@ KnobGuiLayers::editUserEntry(QStringList& row)
     }
     ImagePlaneDesc original(row[0].toStdString(), row[0].toStdString(), std::string(), channels);;
     NewLayerDialog dialog( original, getGui() );
-    if ( dialog.exec() ) {
+    if ( GuiApplicationManager::execModalDialog(&dialog) ) {
         ImagePlaneDesc comps = dialog.getComponents();
         if ( comps == ImagePlaneDesc::getNoneComponents() ) {
             Dialogs::errorDialog( tr("Layer").toStdString(), tr("A layer must contain at least 1 channel and channel names must be "

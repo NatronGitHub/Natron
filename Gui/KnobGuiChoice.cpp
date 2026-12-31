@@ -373,7 +373,7 @@ KnobGuiChoice::onItemNewSelected()
 {
     NewLayerDialog dialog( ImagePlaneDesc::getNoneComponents(), getGui() );
 
-    if ( dialog.exec() ) {
+    if ( GuiApplicationManager::execModalDialog(&dialog) ) {
         ImagePlaneDesc comps = dialog.getComponents();
         if ( comps == ImagePlaneDesc::getNoneComponents() ) {
             Dialogs::errorDialog( tr("Layer").toStdString(), tr("A layer must contain at least 1 channel and channel names must be "

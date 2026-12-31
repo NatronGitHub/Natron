@@ -4390,7 +4390,7 @@ NodeGui::showGroupKnobAsDialog(KnobGroup* group)
     if (showDialog) {
         _activeNodeCustomModalDialog = new GroupKnobDialog(getDagGui()->getGui(), group);
         _activeNodeCustomModalDialog->move( GuiTest::cursorPos() );
-        int accepted = _activeNodeCustomModalDialog->exec();
+        int accepted = _activeNodeCustomModalDialog->exec(); // (PyModalDialog::exec() gives the activation back)
         Q_UNUSED(accepted);
         // Notify dialog closed
         group->onValueChanged(false, ViewSpec::all(), 0, eValueChangedReasonUserEdited, 0);

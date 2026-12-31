@@ -97,7 +97,7 @@ askInsertReformat(QWidget* parent,
     question.button(QMessageBox::No)->setText( QCoreApplication::translate("NodeGraph", "Connect anyway") );
     question.setDefaultButton(QMessageBox::Yes);
     question.setEscapeButton(QMessageBox::Cancel);
-    ignore_result( question.exec() );
+    ignore_result( GuiApplicationManager::execModalDialog(&question) );
     QAbstractButton* clicked = question.clickedButton();
     const QMessageBox::StandardButton answer = clicked ? question.standardButton(clicked) : QMessageBox::Cancel;
     if (answer == QMessageBox::Yes) {

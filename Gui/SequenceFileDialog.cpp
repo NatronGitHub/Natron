@@ -63,6 +63,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include <QColor>
 #include <QAction>
 #include <QApplication>
+#include <QPointer>
 #include <QStylePainter>
 #include <QStyleOptionViewItem>
 #include <QStandardPaths>
@@ -1480,7 +1481,7 @@ SequenceFileDialog::openSelectedFiles()
                     ques.setDefaultButton(QMessageBox::Yes);
                     ques.setWindowFlags(ques.windowFlags() | Qt::WindowStaysOnTopHint);
                     QMessageBox::StandardButton ret = QMessageBox::No;
-                    if ( ques.exec() ) {
+                    if ( GuiApplicationManager::execModalDialog(&ques) ) {
                         ret = ques.standardButton( ques.clickedButton() );
                     }
 
@@ -2964,6 +2965,17 @@ SequenceFileDialog::done(int r)
 {
     teardownPreview();
     QDialog::done(r);
+}
+
+int
+SequenceFileDialog::exec()
+{
+    QPointer<QWidget> previous = QApplication::activeWindow(); // (the dialog isn't shown yet)
+    const int ret = QDialog::exec();
+
+    GuiApplicationManager::activateWindowAfterModalDialog(previous);
+
+    return ret;
 }
 
 NATRON_NAMESPACE_EXIT

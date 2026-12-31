@@ -673,7 +673,7 @@ ProgressPanel::onItemRightClicked(TableItem* item)
         const QString& log = hasProcess->getProcessLog();
         LogWindowModal window(log,this);
         window.setWindowTitle( tr("Background Render Log") );
-        ignore_result(window.exec());
+        ignore_result(GuiApplicationManager::execModalDialog(&window));
     }
 }
 

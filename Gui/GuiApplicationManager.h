@@ -126,6 +126,22 @@ public:
      **/
     static bool isGuiTestNoFocus();
 
+    /**
+     * @brief After a modal dialog closed: activates again previous, the window that was active when the dialog opened,
+     * unless previous is a dialog (or null), and on macOS makes Qt take previous, a dialog too, as its active window
+     * (QtMac::updateKeyWindowAfterModalDialog()); nothing in GUI test mode without the focus (isGuiTestNoFocus()).
+     * On macOS, a dialog closed a few hundredths of a second after it opened (Return or Escape pressed at once) left Qt
+     * with no active window, and neither activateWindow() nor a click on the window got the activation back (one closed
+     * half a second or more after it opened didn't).
+     **/
+    static void activateWindowAfterModalDialog(QWidget* previous);
+
+    /**
+     * @brief dialog->exec(), then activateWindowAfterModalDialog() with the window that was active before. For every
+     * modal dialog of Natron (SequenceFileDialog and PyModalDialog do it in their own exec()).
+     **/
+    static int execModalDialog(QDialog* dialog);
+
     virtual void hideSplashScreen() OVERRIDE FINAL;
     const QCursor & getColorPickerCursor() const;
     const QCursor & getLinkToCursor() const;

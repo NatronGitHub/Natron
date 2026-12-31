@@ -2347,7 +2347,7 @@ CurveWidget::exportCurveToAscii()
     }
 
     ImportExportCurveDialog dialog(true, curves, _imp->_gui, this);
-    if ( dialog.exec() ) {
+    if ( GuiApplicationManager::execModalDialog(&dialog) ) {
         double xstart = dialog.getXStart();
         int count = dialog.getXCount();
         double incr = dialog.getXIncrement();
@@ -2428,7 +2428,7 @@ CurveWidget::importCurveFromAscii()
     }
 
     ImportExportCurveDialog dialog(false, curves, _imp->_gui, this);
-    if ( dialog.exec() ) {
+    if ( GuiApplicationManager::execModalDialog(&dialog) ) {
         QString filePath = dialog.getFilePath();
         if ( !QFile::exists(filePath) ) {
             Dialogs::warningDialog( tr("Curve Import").toStdString(), tr("File not found.").toStdString() );

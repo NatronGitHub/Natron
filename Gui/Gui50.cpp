@@ -552,7 +552,7 @@ confirmRunPastedText(QWidget* parent,
     ok->setDefault(true);
     ok->setFocus();
 
-    return dialog.exec() == QDialog::Accepted;
+    return GuiApplicationManager::execModalDialog(&dialog) == QDialog::Accepted;
 }
 
 NATRON_NAMESPACE_ANONYMOUS_EXIT
@@ -1049,7 +1049,7 @@ Gui::exportGroupAsPythonScript(NodeCollection* collection)
         return;
     }
     ExportGroupTemplateDialog dialog(collection, this, this);
-    ignore_result( dialog.exec() );
+    ignore_result( GuiApplicationManager::execModalDialog(&dialog) );
 }
 
 void

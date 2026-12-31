@@ -170,7 +170,7 @@ ProjectGui::createNewFormat()
     ProjectPtr project = _project.lock();
     AddFormatDialog dialog( project.get(), _gui->getApp()->getGui() );
 
-    if ( dialog.exec() ) {
+    if ( GuiApplicationManager::execModalDialog(&dialog) ) {
         project->setOrAddProjectFormat( dialog.getFormat() );
     }
 }

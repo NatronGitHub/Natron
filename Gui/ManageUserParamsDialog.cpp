@@ -45,6 +45,7 @@
 #include "Gui/DockablePanel.h"
 #include "Gui/Gui.h"
 #include "Gui/GuiAppInstance.h"
+#include "Gui/GuiApplicationManager.h"
 #include "Gui/KnobGui.h"
 #include "Gui/NodeGui.h"
 #include "Gui/NodeSettingsPanel.h"
@@ -307,7 +308,7 @@ ManageUserParamsDialog::onPickClicked()
 {
     PickKnobDialog dialog(_imp->panel, this);
 
-    if ( dialog.exec() ) {
+    if ( GuiApplicationManager::execModalDialog(&dialog) ) {
         bool useAlias;
         KnobPagePtr page;
         KnobGroupPtr group;
@@ -352,7 +353,7 @@ ManageUserParamsDialog::onAddClicked()
         dialog.setVisibleType(false);
         dialog.setType(AddKnobDialog::eParamDataTypePage);
         dialog.setWindowTitle(tr("Add Page"));
-        if (!dialog.exec() ) {
+        if (!GuiApplicationManager::execModalDialog(&dialog) ) {
             return;
         }
         KnobIPtr knob = dialog.getKnob();
@@ -382,7 +383,7 @@ ManageUserParamsDialog::onAddClicked()
     }
 
     AddKnobDialog dialog(_imp->panel, KnobIPtr(), selectedPageName, selectedGroupName, this);
-    if ( dialog.exec() ) {
+    if ( GuiApplicationManager::execModalDialog(&dialog) ) {
         KnobIPtr knob = dialog.getKnob();
         _imp->createItemForKnob(knob);
         _imp->saveAndRebuildPages();
@@ -497,7 +498,7 @@ ManageUserParamsDialog::onEditClickedInternal(const QList<QTreeWidgetItem*> &sel
                 if (it->item == selection[i]) {
                     KnobIPtr oldParentKnob = it->knob->getParentKnob();
                     AddKnobDialog dialog(_imp->panel, it->knob, std::string(), std::string(), this);
-                    if ( dialog.exec() ) {
+                    if ( GuiApplicationManager::execModalDialog(&dialog) ) {
                         int indexIndParent = -1;
                         QTreeWidgetItem* parent = it->item->parent();
                         KnobIPtr knob = dialog.getKnob();
