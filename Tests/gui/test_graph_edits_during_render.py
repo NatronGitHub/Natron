@@ -212,5 +212,30 @@ check_inputs([(group, other.getScriptName()), (new, group_name), (gone, None)], 
 redo()
 check_inputs(after_expand, "the redo of Expand Group")
 
+# a Dot added on an arrow that was just made: Ctrl shows the points where a click adds it
+src, mid, new, gone = make_dots(2800)
+show(src, mid, new, gone)
+app.clearSelection()
+before = set(n.getScriptName() for n in app.getChildren())
+
+
+def click_bend_point():
+    check(new.connectInput(0, mid), "couldn't connect New2800")
+    QtCore, QtGui, QtWidgets = qt_modules()
+    graph = find_widgets(lambda w: w.metaObject().className() == "Natron::NodeGraph" and w.isVisible())[0]
+    QtWidgets.QApplication.sendEvent(graph, QtGui.QKeyEvent(QtCore.QEvent.KeyPress, QtCore.Qt.Key_Control,
+                                                            QtCore.Qt.ControlModifier))
+    x, y = edge_point(new, 0, 0.5)
+    NatronGuiTest.penEvent("NodeGraph", "press", x, y, modifiers="Ctrl")
+    NatronGuiTest.penEvent("NodeGraph", "release", x, y, modifiers="Ctrl")
+
+
+held([new], click_bend_point)
+created = [n for n in app.getChildren() if n.getScriptName() not in before]
+check(len(created) == 1, "a click on an arrow made during a render added %r" % [n.getScriptName() for n in created])
+check_inputs([(created[0], mid.getScriptName()), (new, created[0].getScriptName())], "a Dot added on an arrow")
+undo()
+check_inputs([(new, mid.getScriptName())], "the undo of the Dot added on an arrow")
+
 check_no_traceback("editing the graph during a render")
 print("PASS")

@@ -326,7 +326,7 @@ NodeGraph::mousePressEvent(QMouseEvent* e)
         assert(outputNode);
         // Use the edge's own input: inputNode may be connected to several inputs of outputNode.
         int inputNb = nearbyEdge->getInputNumber();
-        if ( (inputNb == -1) || (outputNode->getRealInput(inputNb) != inputNode) ) {
+        if ( (inputNb == -1) || (outputNode->getRealGuiInput(inputNb) != inputNode) ) {
             return;
         }
 
