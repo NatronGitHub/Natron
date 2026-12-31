@@ -25,6 +25,10 @@ for t, v in KEYS:
     par.setValueAtTime(v, t)
 open_settings_panel(gen)
 show_tab("CurveEditor")
+# room for the keyframe texts on a small screen: in a short or narrow view, the derivative handles are short, and the
+# "x: ..., y: ..." text of the keyframe, whose fields a double click opens, is drawn over the "r: ..." text of its
+# right derivative
+give_room(find_widget("CurveEditorCurves"), width_share=0.8)
 click_tree_item(TREE, "%s/%s" % (gen.getLabel(), par.getLabel()))
 NatronGuiTest.sendKey(CE, "A")
 wait_idle()
@@ -34,6 +38,14 @@ def check_keys(expected, what, tol=1e-6):
     got = key_frames(par)
     ok = len(got) == len(expected) and all(gt == et and abs(gv - ev) <= tol for (gt, gv), (et, ev) in zip(got, expected))
     check(ok, "%s: the keyframes are %r, expected %r" % (what, got, expected))
+
+
+# the widths of the texts of the keyframe at 20 and of its right derivative, as drawn (in widget pixels, the
+# application font)
+_, QtGui, QtWidgets = qt_modules()
+metrics = QtGui.QFontMetrics(QtWidgets.QApplication.font())
+KEY_TEXT = metrics.horizontalAdvance("x: 20, y: 3")
+RIGHT_TEXT = metrics.horizontalAdvance("r: 0")
 
 
 # select the keyframe at 20, then type its value in its fields: one undo step
@@ -65,8 +77,14 @@ wait_idle()
 sel = NatronGuiTest.getCurveEditorSelection()
 check(len(sel) == 1, "the selection is %r" % (sel,))
 rx, ry = sel[0]["rightTangent"]
+# the "r: 0" text starts at the end of the handle, under the "x: 20, y: 3" text (drawn over it, which takes the
+# double clicks there, 5 pixels past its end) when the handle is short: its visible part
+handle = NatronGuiTest.getWidgetPosition(CE, rx, ry)[0] - NatronGuiTest.getWidgetPosition(CE, 20, 3.0)[0]
+dx = max(12, KEY_TEXT + 5 + 3 - handle)
+check(dx < RIGHT_TEXT - 2, "the \"r: 0\" text (%d pixels wide), %d pixels right of its keyframe, is under the "
+      "\"x: 20, y: 3\" text (%d pixels wide)" % (RIGHT_TEXT, handle, KEY_TEXT))
 answer, shown = keyframe_fields_answer([(0, "0.5")], "Return")
-open_keyframe_fields(CE, rx, ry, answer)
+open_keyframe_fields(CE, rx, ry, answer, dx)
 check(abs(par.getDerivativeAtTime(20.0001) - 0.5) < 1e-2,
       "after typing 0.5 in the right derivative field, the derivative is %r" % par.getDerivativeAtTime(20.0001))
 check_keys(KEYS, "after typing the right derivative")

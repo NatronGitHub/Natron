@@ -449,6 +449,8 @@ CurveWidget::updateSelectionAfterCurveChange(CurveGui* curve)
             (*it2)->key = *found;
             KeyFrameSet::const_iterator next = found;
             ++next;
+            // a keyframe moved past the last one (or before the first one) has no next (previous) keyframe any more:
+            // a stale neighbour, on the other side of it, made its tangents point the wrong way
             if ( next != set.end() ) {
                 (*it2)->nextKey = *next;
                 (*it2)->hasNext = true;
@@ -457,6 +459,8 @@ CurveWidget::updateSelectionAfterCurveChange(CurveGui* curve)
                 (*it2)->nextKey = *start;
                 (*it2)->nextKey.setTime((*it2)->nextKey.getTime() + (parametricRange.second - parametricRange.first));
                 (*it2)->hasNext = true;
+            } else {
+                (*it2)->hasNext = false;
             }
             if ( found != set.begin()) {
                 KeyFrameSet::const_iterator prev = found;
@@ -468,6 +472,8 @@ CurveWidget::updateSelectionAfterCurveChange(CurveGui* curve)
                 (*it2)->prevKey = *last;
                 (*it2)->prevKey.setTime((*it2)->prevKey.getTime() - (parametricRange.second - parametricRange.first));
                 (*it2)->hasPrevious = true;
+            } else {
+                (*it2)->hasPrevious = false;
             }
 
             newSelection.push_back(*it2);
