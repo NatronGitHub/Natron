@@ -335,6 +335,10 @@ public:
     ///relative to the selected user project path.
     std::string selectedDirectory() const;
 
+    ///Returns path without its final "/", except that of a root ("/", "C:/"), which would then be no path ("") or
+    ///another one ("C:", the current folder of drive C on Windows).
+    static std::string withoutTrailingSlash(const std::string& path);
+
     ///Returns the current directory of the dialog.
     ///This can be used for a eFileDialogModeDir to retrieve the value selected by the user.
     QDir currentDirectory() const;

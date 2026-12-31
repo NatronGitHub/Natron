@@ -112,7 +112,9 @@ CLANG_DIAG_ON(uninitialized)
 NATRON_NAMESPACE_ENTER
 
 static void removeTrailingSlash(QString& str) {
-    if ( (str.size() > 1) && ( str.endsWith( QLatin1Char('/') ) || str.endsWith( QLatin1Char('\\') ) ) ) {
+    // (as withoutTrailingSlash(), with the backslashes of Windows too)
+    if ( (str.size() > 1) && ( str.endsWith( QLatin1Char('/') ) || str.endsWith( QLatin1Char('\\') ) ) &&
+         (str[str.size() - 2] != QLatin1Char(':')) ) {
         str = str.remove(str.size() - 1, 1);
     }
 }
@@ -1888,6 +1890,18 @@ QDir
 SequenceFileDialog::currentDirectory() const
 {
     return _requestedDir;
+}
+
+std::string
+SequenceFileDialog::withoutTrailingSlash(const std::string& path)
+{
+    const std::size_t n = path.size();
+
+    if ( (n > 1) && (path[n - 1] == '/') && (path[n - 2] != ':') ) {
+        return path.substr(0, n - 1);
+    }
+
+    return path;
 }
 
 std::string

@@ -760,7 +760,19 @@ SpinBox::focusOutEvent(QFocusEvent* e)
                 newValue = newValueStr.toDouble(&ok);
                 assert(ok);
             }
-            QLineEdit::setText(newValueStr);
+            const int pos = cursorPosition();
+            const int selection = selectionStart();
+            const int length = selectionLength();
+            QLineEdit::setText(newValueStr); // puts the cursor at the end, with no selection
+            if ( isFocusReturning(e) ) {
+                // the typing goes on there when the focus comes back
+                if (selection >= 0) {
+                    setSelection(selection == pos ? selection + length : selection,
+                                 selection == pos ? -length : length);
+                } else {
+                    setCursorPosition(pos);
+                }
+            }
             _imp->committingTypedValue = true;
             Q_EMIT valueChanged(newValue);
             _imp->committingTypedValue = false;

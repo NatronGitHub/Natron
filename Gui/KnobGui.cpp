@@ -166,6 +166,12 @@ KnobGui::setGuiRemoved()
     _imp->guiRemoved = true;
 }
 
+bool
+KnobGui::isGuiRemoved() const
+{
+    return _imp->guiRemoved;
+}
+
 Gui*
 KnobGui::getGui() const
 {

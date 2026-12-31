@@ -157,6 +157,7 @@ KnobGuiFile::createWidget(QHBoxLayout* layout)
     _openFileButton = createIconButton( NATRON_PIXMAP_OPEN_FILE, layout->parentWidget() );
     _openFileButton->setToolTip( toolTip() );
     _openFileButton->setFocusPolicy(Qt::NoFocus); // exclude from tab focus
+    _openFileButton->setProperty(NATRON_KEEPS_FOCUS_ON_PRESS_PROPERTY, true); // (a press leaves the focus in the field)
     QObject::connect( _openFileButton, SIGNAL(clicked()), this, SLOT(onButtonClicked()) );
 
     layout->addWidget(_lineEdit);
@@ -174,6 +175,13 @@ KnobGuiFile::createWidget(QHBoxLayout* layout)
 void
 KnobGuiFile::onButtonClicked()
 {
+    // the button leaves the focus in the line edit (NATRON_KEEPS_FOCUS_ON_PRESS_PROPERTY): a path typed but not
+    // committed yet is committed first, as in onReloadClicked(), so that the dialog starts from it and its undo step
+    // too; no dialog if the path was refused, or if the commit rebuilt the settings panel (keep this KnobGui alive)
+    KnobGuiPtr self = shared_from_this();
+    if ( !onTextEdited() || isGuiRemoved() ) {
+        return;
+    }
     open_file();
 }
 
@@ -344,26 +352,26 @@ KnobGuiFile::checkFileModificationAndWarn(SequenceTime time,
     return checkFileModificationAndWarnInternal(true, time, errorAndAbortRender);
 }
 
-void
+bool
 KnobGuiFile::onTextEdited()
 {
     if (!_lineEdit) {
-        return;
+        return false;
     }
     std::string str = _lineEdit->text().toStdString();
 
     ///don't do antyhing if the pattern is the same
     KnobFilePtr knob = _knob.lock();
     if (!knob) {
-        return;
+        return false;
     }
     std::string oldValue = knob->getValue();
 
     if (str == oldValue) {
-        return;
+        return true;
     }
     if ( refuseUnsetProjectPath(knob, str, _lineEdit) ) {
-        return;
+        return false;
     }
 
 //
@@ -378,6 +386,8 @@ KnobGuiFile::onTextEdited()
     KnobUndoCommand<std::string>* command = new KnobUndoCommand<std::string>( shared_from_this(), oldValue, str );
     command->setMergeable(false);
     pushUndoCommand(command);
+
+    return true;
 }
 
 void
@@ -564,6 +574,7 @@ KnobGuiOutputFile::createWidget(QHBoxLayout* layout)
     _openFileButton = createIconButton( NATRON_PIXMAP_OPEN_FILE, layout->parentWidget() );
     _openFileButton->setToolTip( toolTip() );
     _openFileButton->setFocusPolicy(Qt::NoFocus); // exclude from tab focus
+    _openFileButton->setProperty(NATRON_KEEPS_FOCUS_ON_PRESS_PROPERTY, true); // (a press leaves the focus in the field)
     QObject::connect( _openFileButton, SIGNAL(clicked()), this, SLOT(onButtonClicked()) );
 
     layout->addWidget(_lineEdit);
@@ -583,6 +594,11 @@ KnobGuiOutputFile::onButtonClicked()
 {
     KnobOutputFilePtr knob = _knob.lock();
     if (!knob) {
+        return;
+    }
+    // as in KnobGuiFile::onButtonClicked(): commit a path typed but not committed yet first
+    KnobGuiPtr self = shared_from_this();
+    if ( !onTextEdited() || isGuiRemoved() ) {
         return;
     }
     open_file( knob->isSequencesDialogEnabled() );
@@ -647,11 +663,11 @@ KnobGuiOutputFile::updateGUI(int /*dimension*/)
     _lineEdit->setText( QString::fromUtf8( knob->getValue().c_str() ) );
 }
 
-void
+bool
 KnobGuiOutputFile::onTextEdited()
 {
     if (!_lineEdit) {
-        return;
+        return false;
     }
     std::string newPattern = _lineEdit->text().toStdString();
 
@@ -664,20 +680,22 @@ KnobGuiOutputFile::onTextEdited()
 //
     KnobOutputFilePtr knob = _knob.lock();
     if (!knob) {
-        return;
+        return false;
     }
     const std::string oldPattern = knob->getValue();
     // as KnobGuiFile::onTextEdited(): an unchanged path pushes no undo command
     if (newPattern == oldPattern) {
-        return;
+        return true;
     }
     if ( refuseUnsetProjectPath(knob, newPattern, _lineEdit) ) {
-        return;
+        return false;
     }
     // as KnobGuiFile::onTextEdited(): its own undo step
     KnobUndoCommand<std::string>* command = new KnobUndoCommand<std::string>( shared_from_this(), oldPattern, newPattern );
     command->setMergeable(false);
     pushUndoCommand(command);
+
+    return true;
 }
 
 void
@@ -864,6 +882,8 @@ KnobGuiPath::createWidget(QHBoxLayout* layout)
         enableRightClickMenu(_lineEdit, 0);
         _openFileButton = createIconButton( NATRON_PIXMAP_OPEN_FILE, layout->parentWidget() );
         _openFileButton->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Click to select a path to append to/replace this variable."), NATRON_NAMESPACE::WhiteSpaceNormal) );
+        _openFileButton->setFocusPolicy(Qt::NoFocus); // exclude from tab focus
+        _openFileButton->setProperty(NATRON_KEEPS_FOCUS_ON_PRESS_PROPERTY, true); // (a press keeps the focus)
         QObject::connect( _openFileButton, SIGNAL(clicked()), this, SLOT(onOpenFileButtonClicked()) );
 
         mainLayout->addWidget(_lineEdit);
@@ -875,6 +895,11 @@ KnobGuiPath::createWidget(QHBoxLayout* layout)
 void
 KnobGuiPath::onOpenFileButtonClicked()
 {
+    // as in KnobGuiFile::onButtonClicked(): commit a path typed but not committed yet first
+    KnobGuiPtr self = shared_from_this();
+    if ( !onTextEdited() || isGuiRemoved() ) {
+        return;
+    }
     std::vector<std::string> filters;
     SequenceFileDialog dialog( _mainContainer, filters, false, SequenceFileDialog::eFileDialogModeDir, _lastOpened.toStdString(), getGui(), true );
 
@@ -899,10 +924,7 @@ KnobGuiPath::addNewUserEntry(QStringList& row)
     SequenceFileDialog dialog( getGui(), filters, false, SequenceFileDialog::eFileDialogModeDir, _lastOpened.toStdString(), getGui(), true);
 
     if ( dialog.exec() ) {
-        std::string dirPath = dialog.selectedDirectory();
-        if ( !dirPath.empty() && (dirPath[dirPath.size() - 1] == '/') ) {
-            dirPath.erase(dirPath.size() - 1, 1);
-        }
+        const std::string dirPath = SequenceFileDialog::withoutTrailingSlash( dialog.selectedDirectory() );
         QString path = QString::fromUtf8( dirPath.c_str() );
         updateLastOpened(path);
 
@@ -924,10 +946,7 @@ KnobGuiPath::editUserEntry(QStringList& row)
     SequenceFileDialog dialog(getGui(), filters, false, SequenceFileDialog::eFileDialogModeDir, row[1].toStdString(), getGui(), true );
 
     if ( dialog.exec() ) {
-        std::string dirPath = dialog.selectedDirectory();
-        if ( !dirPath.empty() && (dirPath[dirPath.size() - 1] == '/') ) {
-            dirPath.erase(dirPath.size() - 1, 1);
-        }
+        const std::string dirPath = SequenceFileDialog::withoutTrailingSlash( dialog.selectedDirectory() );
         QString path = QString::fromUtf8( dirPath.c_str() );
         updateLastOpened(path);
         row[1] = path;
@@ -986,31 +1005,32 @@ KnobGuiPath::tableChanged(int row,
     }
 }
 
-void
+bool
 KnobGuiPath::onTextEdited()
 {
     if (!_lineEdit) {
-        return;
+        return false;
     }
-    std::string dirPath = _lineEdit->text().toStdString();
-
-    if ( !dirPath.empty() && (dirPath[dirPath.size() - 1] == '/') ) {
-        dirPath.erase(dirPath.size() - 1, 1);
-    }
+    const std::string text = _lineEdit->text().toStdString();
+    const std::string dirPath = SequenceFileDialog::withoutTrailingSlash(text); // (a root keeps its "/")
     updateLastOpened( QString::fromUtf8( dirPath.c_str() ) );
 
     KnobPathPtr knob = _knob.lock();
     if (!knob) {
-        return;
+        return false;
     }
     std::string oldValue = knob->getValue();
-    // as KnobGuiFile::onTextEdited(): an unchanged path pushes no undo command, a changed one is its own undo step
-    if (dirPath == oldValue) {
-        return;
+    // as KnobGuiFile::onTextEdited(): an unchanged path pushes no undo command, a changed one is its own undo step;
+    // the text as shown is unchanged too when the value ends with a "/" (set by a script, or a root from the dialog):
+    // the open button commits the field first, and nothing was typed
+    if ( (text == oldValue) || (dirPath == oldValue) ) {
+        return true;
     }
     KnobUndoCommand<std::string>* command = new KnobUndoCommand<std::string>( shared_from_this(), oldValue, dirPath );
     command->setMergeable(false);
     pushUndoCommand(command);
+
+    return true;
 }
 
 void

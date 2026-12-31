@@ -94,6 +94,9 @@ public:
 
     void setGuiRemoved();
 
+    // removeGui() or setGuiRemoved() was called (e.g. the settings panel was rebuilt): the widgets are going away
+    bool isGuiRemoved() const;
+
 protected:
     /**
      * @brief Override this to delete all user interface created for this knob

@@ -40,6 +40,11 @@
 #define NATRON_TOOL_BUTTON_BORDER 6 // a bit more than NATRON_BUTTON_BORDER
 #define NATRON_TOOL_BUTTON_SIZE (NATRON_TOOL_BUTTON_ICON_SIZE + NATRON_TOOL_BUTTON_BORDER)
 
+// a dynamic property, true on a button that opens a dialog and takes no focus (e.g. the button of a File parameter
+// that opens its file dialog): a real press on it leaves the keyboard focus in the field of its panel that has it, so
+// that the typing goes on there after the dialog (GuiApplicationManager::eventFilter())
+#define NATRON_KEEPS_FOCUS_ON_PRESS_PROPERTY "natronKeepsFocusOnPress"
+
 #define NATRON_PREVIEW_WIDTH 64
 #define NATRON_PREVIEW_HEIGHT 38
 
