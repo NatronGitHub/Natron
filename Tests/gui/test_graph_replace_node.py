@@ -43,18 +43,18 @@ def inputs(node):
                 for i in range(node.getMaxInputCount()) if node.getInput(i) is not None)
 
 
-def graph():
-    """The nodes and their connections."""
-    return dict((n.getScriptName(), (n.getPluginID(), inputs(n))) for n in app.getChildren())
+def graph(group=app):
+    """The nodes of the project, or of group, and their connections."""
+    return dict((n.getScriptName(), (n.getPluginID(), inputs(n))) for n in group.getChildren())
 
 
-def open_replace_dialog(node):
+def open_replace_dialog(node, target="NodeGraph"):
     app.clearSelection()
     app.selectNode(node, True)
     wait_idle()
     # the menu, then the popup of the dialog, which is left open (see open_tab_dialog())
     NatronGuiTest.setDialogAnswers([MENU_ITEM, lambda title, text, class_name: None])
-    click("NodeGraph", *node_center(node), button="right")
+    click(target, *node_center(node), button="right")
     wait_idle()
     found = find_widgets(lambda w: w.objectName() == "nodeCreationDialog" and w.isVisible())
     check(len(found) == 1, "%s opened %d node creation dialogs" % (MENU_ITEM, len(found)))
@@ -62,10 +62,11 @@ def open_replace_dialog(node):
     NatronGuiTest.setDialogAnswers([])
 
 
-def replace(node, text, key="Return", answers=()):
-    """Replaces node with the plug-in of the entry text of the dialog; returns the node created (None if none)."""
-    before = set(graph())
-    open_replace_dialog(node)
+def replace(node, text, key="Return", answers=(), group=app, target="NodeGraph"):
+    """Replaces node, of the project or of group, whose graph is target, with the plug-in of the entry text of the
+    dialog; returns the node created (None if none)."""
+    before = set(graph(group))
+    open_replace_dialog(node, target)
     edits = find_widgets(lambda w: w.objectName() == "NodeCreationDialogLineEdit" and w.isVisible())
     check(len(edits) == 1, "%d fields in the dialog" % len(edits))
     edits[0].setText(text)
@@ -74,7 +75,7 @@ def replace(node, text, key="Return", answers=()):
     NatronGuiTest.sendKey("NodeCreationDialogLineEdit", key)
     wait_idle()
     NatronGuiTest.setDialogAnswers([])
-    created = [n for n in app.getChildren() if n.getScriptName() not in before]
+    created = [n for n in group.getChildren() if n.getScriptName() not in before]
     check(len(created) <= 1, "%s created %r" % (text, [n.getScriptName() for n in created]))
     return created[0] if created else None
 
@@ -172,6 +173,26 @@ check(group is not None and group.getPluginID() == GROUP and "SrcA" in inputs(gr
 check(inputs(app.getNode("Down1")) == {"Source": group.getScriptName()}, "the output of the Group")
 undo()
 check(graph() == before, "the undo of the Group: %r" % graph())
+
+# a node inside a Group: in the graph of the Group, and on its undo stack
+grp = create(GROUP, "Grp", 1500, 0)
+open_settings_panel(grp)
+inner = app.createNode(GRADE, -1, grp)
+check(inner is not None and inner.setScriptName("Inner"), "createNode in the Group failed")
+output = nodes_of(grp, "fr.inria.built-in.Output")[0]
+grp_input = nodes_of(grp, "fr.inria.built-in.Input")[0]
+if output.getInput(0) is not None:
+    output.disconnectInput(0)
+connect(inner, "Source", grp_input)
+check(output.connectInput(0, inner), "couldn't connect the Output of the Group")
+wait_idle()
+target = graph_target(grp)
+before = graph(grp)
+new = replace(inner, "Blur", group=grp, target=target)
+check(new is not None and new.getPluginID() == BLUR and inputs(new) == {"Source": grp_input.getScriptName()},
+      "inside a Group: %r" % graph(grp))
+check(same_node(output.getInput(0), new), "the Output of the Group reads %r" % input_name(output, 0))
+check_undo_redo(lambda: graph(grp), before, graph(grp), "Replace node", target, stack=None, undo_again=True)
 
 # the links and the expressions of another node: an undo restores them
 old = app.getNode("Old")
