@@ -1,7 +1,7 @@
 # An edit of the Node Graph while a node is being rendered sees the connections that the user has just made or removed,
-# which the graph shows and which the render takes once it ends (Node::dequeueActions()). Group from selection read
-# the connections of the render: a node just connected to the node that leaves the graph still read it, and a node just
-# disconnected was connected again.
+# which the graph shows and which the render takes once it ends (Node::dequeueActions()). Group from selection and
+# Extract read the connections of the render: a node just connected to the node that leaves the graph still read it, and
+# a node just disconnected was connected again.
 import NatronGuiTest
 from natrontest import *
 
@@ -50,6 +50,15 @@ groups = [g for g in nodes_of(app, GROUP) if g.getScriptName() != group]
 check(len(groups) == 1, "Ctrl+G made %d groups" % len(groups))
 check_inputs([(groups[0], new.getScriptName()), (gone, groups[0].getScriptName())],
              "Group from selection of a node connected during a render")
+
+# Extract (Ctrl+Shift+X): New reads the input of Mid, Gone reads nothing
+src, mid, new, gone = make_dots(800)
+held([new, gone], lambda: (reconnect(mid, new, gone), NatronGuiTest.sendKey("NodeGraph", "Ctrl+Shift+X")))
+check_inputs([(mid, None), (new, src.getScriptName()), (gone, None)], "Extract during a render")
+undo()
+check_inputs([(mid, src.getScriptName()), (new, mid.getScriptName()), (gone, None)], "the undo of Extract")
+redo()
+check_inputs([(mid, None), (new, src.getScriptName()), (gone, None)], "the redo of Extract")
 
 check_no_traceback("editing the graph during a render")
 print("PASS")

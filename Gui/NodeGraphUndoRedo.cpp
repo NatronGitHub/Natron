@@ -1384,21 +1384,8 @@ extractTreesFromNodes(const std::list<NodeGuiPtr> & nodes,
             ExtractedTree tree;
             tree.output.node = *it;
             NodePtr n = (*it)->getNode();
-            // An output node appears once per link in getGuiOutputs(), and it may be connected
-            // to n through several of its inputs: record every (input number, output node) link once.
-            const NodesWList& outputs = n->getGuiOutputs();
-            std::set<NodePtr> visitedOutputs;
-            for (NodesWList::const_iterator it2 = outputs.begin(); it2 != outputs.end(); ++it2) {
-                NodePtr output = it2->lock();
-                if ( !output || !visitedOutputs.insert(output).second ) {
-                    continue;
-                }
-                int nInputs = output->getNInputs();
-                for (int idx = 0; idx < nInputs; ++idx) {
-                    if (output->getRealInput(idx) == n) {
-                        tree.output.outputs.push_back( std::make_pair(idx, output) );
-                    }
-                }
+            for ( const std::pair<NodePtr, int>& link : n->getGuiOutputLinks() ) {
+                tree.output.outputs.push_back( std::make_pair(link.second, link.first) );
             }
 
             const std::vector<Edge*>& inputs = (*it)->getInputsArrows();
