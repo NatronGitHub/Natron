@@ -27,7 +27,8 @@
 // parameter "slide" (0 to 20, with a slider), e.g. each value of a drag of its slider, deletes all the keys of the
 // first "count" parameters and sets a key of each, both dimensions, at the time of the change and 10 frames later, to
 // the value of "slide", outside an edit block, as a warp grid whose number of divisions changes rewrites its keyed
-// points from its kOfxActionInstanceChanged; it counts these changes ("ManyKeys.slides").
+// points from its kOfxActionInstanceChanged; it counts these changes ("ManyKeys.slides"). Its push button "setKey"
+// does what K does, at the time of the press, from kOfxActionInstanceChanged, as the Set Key button of a warp grid does.
 // net.natron.test.ManyKeysViewer is the same with 20 parameters, "p0" to "p19", and "p0" also in the viewer's toolbar
 // (kNatronOfxImageEffectPropInViewerContextParamsOrder), so that it has a second KnobGui there; its overlay also sets
 // "p0" to (2, 3) when J is pressed, outside an edit block (an overlay's setValue, an undo step of its own).
@@ -80,21 +81,12 @@ getInt(OfxParamSetHandle paramSet,
     return value;
 }
 
-// sets a key of the first "count" parameters at the time of the overlay action to (1, 1), or deletes their keys there,
-// in one edit block
+// sets a key of the first "count" parameters at time to (1, 1), or deletes their keys there, in one edit block
 OfxStatus
-keyParams(OfxPropertySetHandle inArgs,
-          bool deleteKeys)
+editKeys(OfxParamSetHandle paramSet,
+         double time,
+         bool deleteKeys)
 {
-    void* instance = 0;
-    OfxParamSetHandle paramSet = 0;
-    double time = 0.;
-
-    if ( (gPropSuite->propGetPointer(inArgs, kOfxPropEffectInstance, 0, &instance) != kOfxStatOK) || !instance ||
-         (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) != kOfxStatOK) ||
-         (gEffectSuite->getParamSet( (OfxImageEffectHandle)instance, &paramSet ) != kOfxStatOK) ) {
-        return kOfxStatFailed;
-    }
     const int count = getInt(paramSet, "count");
     gInBlock = true;
     gParamSuite->paramEditBegin(paramSet, deleteKeys ? "deleteKeys" : "setKeys");
@@ -115,6 +107,24 @@ keyParams(OfxPropertySetHandle inArgs,
     gInBlock = false;
 
     return kOfxStatOK;
+}
+
+// the same, at the time of the overlay action
+OfxStatus
+keyParams(OfxPropertySetHandle inArgs,
+          bool deleteKeys)
+{
+    void* instance = 0;
+    OfxParamSetHandle paramSet = 0;
+    double time = 0.;
+
+    if ( (gPropSuite->propGetPointer(inArgs, kOfxPropEffectInstance, 0, &instance) != kOfxStatOK) || !instance ||
+         (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) != kOfxStatOK) ||
+         (gEffectSuite->getParamSet( (OfxImageEffectHandle)instance, &paramSet ) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+
+    return editKeys(paramSet, time, deleteKeys);
 }
 
 // sets "p0" to (2, 3), outside an edit block
@@ -211,6 +221,9 @@ instanceChanged(OfxImageEffectHandle effect,
     if ( (std::strcmp(name, "slide") == 0) && (std::strcmp(reason, kOfxChangeUserEdited) == 0) ) {
         return slideChanged(paramSet, time);
     }
+    if (std::strcmp(name, "setKey") == 0) {
+        return editKeys(paramSet, time, false);
+    }
     if (name[0] != 'p') {
         return kOfxStatReplyDefault;
     }
@@ -270,6 +283,10 @@ defineParams(OfxImageEffectHandle effect,
     gPropSuite->propSetInt(slide, kOfxParamPropMax, 0, 20);
     gPropSuite->propSetInt(slide, kOfxParamPropDisplayMin, 0, 0);
     gPropSuite->propSetInt(slide, kOfxParamPropDisplayMax, 0, 20);
+    OfxPropertySetHandle setKey;
+    if (gParamSuite->paramDefine(paramSet, kOfxParamTypePushButton, "setKey", &setKey) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
     for (int i = 0; i < params; ++i) {
         char name[16];
         paramName( i, name, sizeof(name) );
