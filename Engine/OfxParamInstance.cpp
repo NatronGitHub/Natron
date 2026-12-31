@@ -190,6 +190,39 @@ setKnobDigits(KnobDouble& knob,
     }
 }
 
+// The knob that holds the value of a dimension: the master of a linked (slaved) dimension, recursively.
+static KnobIPtr
+getValueKnob(const KnobIPtr& knob,
+             int* dimension)
+{
+    KnobIPtr k = knob;
+
+    for (;;) {
+        std::pair<int, KnobIPtr> master = k->getMaster(*dimension);
+        if (!master.second) {
+            return k;
+        }
+        k = master.second;
+        *dimension = master.first;
+    }
+}
+
+// The keys of a parameter, as the plug-in sees them (paramGetNumKeys, paramGetKeyTime, paramGetKeyIndex,
+// paramDeleteKey): those of the dimensions [startDim, endDim) of the knob (-1: all of them). "Returns the number of
+// keyframes in the parameter" (paramGetNumKeys, ofxParam.h): the keys of a parameter are the times of the keys of
+// any of its dimensions, as paramSetValueAtTime() sets all of them at once; a linked dimension has the keys of its
+// master (KnobHelper::getCurve()).
+//
+// Some plug-ins (any of our GeneratorPlugin derivatives, and many others that test getNumKeys() == 0) use
+// getNumKeys to figure out if the knob is animated. If a dimension has an expression, it may be using e.g a
+// random based function and does not necessarily have a fixed number of keyframes. In that case, if no dimension
+// has a key, we return 2 fake keyframes (at 0 and 1) so the plug-in thinks there's an animation. If we don't do
+// this, a simple constant node with a random() as expression of the color knob will make the node return true in
+// the isIdentity action of the GeneratorPlugin (in openfx-supportext) hence the color will not vary over time.
+// When a dimension has keys, the parameter reports them and no fake key, so that a plug-in that sets a value at each
+// key time of a parameter with keys (CornerPin's Copy From/To) doesn't add keys at 0 and 1; a parameter with only an
+// expression still gets them, and such a plug-in makes them real keys. The plug-ins that need to know whether a
+// parameter animates, keys and expressions included, read kOfxParamPropIsAnimating.
 static void
 getOfxKeyFrames(KnobI* knob,
                 OfxKeyFramesSet &keyframes,
@@ -203,33 +236,31 @@ getOfxKeyFrames(KnobI* knob,
         endDim = knob->getDimension();
     }
     assert(startDim < endDim && startDim >= 0);
-    if ( knob->canAnimate() ) {
-        for (int i = startDim; i < endDim; ++i) {
-
-
-            // Some plug-ins (any of our GeneratorPlugin derivatives) use getNumKeys to figure out
-            // if the knob is animated.
-            // If the knob has an expression, it may be using e.g a random based function and does not necessarily
-            // have a fixed number of keyframes. In that case we return 2 fake keyframes so the plug-in thinks
-            // there's an animation.
-            // If we don't do this, a simple constant node with a random() as expression of the color knob will
-            // make the node return true in the isIdentity action of the GeneratorPlugin (in openfx-supportext)
-            // hence the color will not vary over time.
-            std::string expr = knob->getExpression(0);
-            if (!expr.empty()) {
-                keyframes.insert(0);
-                keyframes.insert(1);
-            } else {
-                CurvePtr curve = knob->getCurve(ViewIdx(0), i);
-                if (curve) {
-                    KeyFrameSet dimKeys = curve->getKeyFrames_mt_safe();
-                    for (KeyFrameSet::iterator it = dimKeys.begin(); it != dimKeys.end(); ++it) {
-                        keyframes.insert( it->getTime() );
-                    }
-                }
+    if ( !knob->canAnimate() ) {
+        return;
+    }
+    OfxKeyFramesSet keys;
+    bool hasExpression = false;
+    for (int i = startDim; i < endDim; ++i) {
+        // the expression of a linked dimension is that of its master, as in OfxParamToKnob::isAnimatingForOfx()
+        int dim = i;
+        const KnobIPtr valueKnob = getValueKnob(knob->shared_from_this(), &dim);
+        if ( !valueKnob->getExpression(dim).empty() ) {
+            hasExpression = true;
+        }
+        CurvePtr curve = knob->getCurve(ViewIdx(0), i);
+        if (curve) {
+            KeyFrameSet dimKeys = curve->getKeyFrames_mt_safe();
+            for (KeyFrameSet::iterator it = dimKeys.begin(); it != dimKeys.end(); ++it) {
+                keys.insert( it->getTime() );
             }
         }
     }
+    if ( keys.empty() && hasExpression ) {
+        keys.insert(0);
+        keys.insert(1);
+    }
+    keyframes.insert( keys.begin(), keys.end() );
 }
 
 ///anonymous namespace to handle keyframes communication support for Ofx plugins
@@ -520,23 +551,6 @@ OfxParamToKnob::toOfxDimension(int* dimension) const
     *dimension -= first;
 
     return true;
-}
-
-// The knob that holds the value of a dimension: the master of a linked (slaved) dimension, recursively.
-static KnobIPtr
-getValueKnob(const KnobIPtr& knob,
-             int* dimension)
-{
-    KnobIPtr k = knob;
-
-    for (;;) {
-        std::pair<int, KnobIPtr> master = k->getMaster(*dimension);
-        if (!master.second) {
-            return k;
-        }
-        k = master.second;
-        *dimension = master.first;
-    }
 }
 
 bool

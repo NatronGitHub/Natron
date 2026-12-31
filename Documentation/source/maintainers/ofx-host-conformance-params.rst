@@ -459,7 +459,7 @@ Table 4: OfxParameterSuiteV1 (`ofxParam.h:905-1278 <https://github.com/AcademySo
    * - S10
      - paramGetNumKeys `ofxParam.h:1134-1149 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1134-L1149>`__
      - MUST
-     - OPI.cpp ``OfxKeyFrame::getNumKeys``. **An expression on dimension 0 reports exactly 2 fake keys at t=0 and t=1** (OPI.cpp ``getOfxKeyFrames``, deliberate, for GeneratorPlugin isIdentity); paramGetKeyTime then returns these fake times. A NULL numberOfKeys gives kOfxStatErrBadHandle (hP.cpp ``paramGetNumKeysImpl``). A group or page handle is a valid handle, with no keys, in every key function (hP.cpp ``keyframeParamOf``)
+     - OPI.cpp ``OfxKeyFrame::getNumKeys``. The keys are those of every dimension of the parameter (of the master, for a linked dimension). **A parameter with an expression on any dimension and no key reports 2 fake keys at t=0 and t=1** (OPI.cpp ``getOfxKeyFrames``, deliberate, for GeneratorPlugin isIdentity and the plug-ins that test getNumKeys() == 0); paramGetKeyTime then returns these fake times, and paramDeleteKey at one of them returns kOfxStatOK and changes nothing. A parameter with keys reports only its keys (test ``OfxParamKeysTest.ExpressionOnOneDimension``). A NULL numberOfKeys gives kOfxStatErrBadHandle (hP.cpp ``paramGetNumKeysImpl``). A group or page handle is a valid handle, with no keys, in every key function (hP.cpp ``keyframeParamOf``)
      - PARTIAL (problem 4, deliberate, won't fix)
 
        **Deliberate, won't fix.**
@@ -659,7 +659,7 @@ Undo grouping (no data loss)
 Spec-only / UI / return codes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Problem 4. paramGetNumKeys/KeyTime report 2 fake keys (t=0, t=1) when dimension 0 has an expression (PARTIAL, deliberate).** Spec `ofxParam.h:1134-1164 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1134-L1164>`__. ``getOfxKeyFrames`` (OPI.cpp, a documented workaround so that GeneratorPlugin isIdentity sees animation). The expression on dimension 0 is used for every dimension. **Deliberate, won't fix** (S10).
+**Problem 4. paramGetNumKeys/KeyTime report 2 fake keys (t=0, t=1) when a parameter has an expression and no key (PARTIAL, deliberate).** Spec `ofxParam.h:1134-1164 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1134-L1164>`__. ``getOfxKeyFrames`` (OPI.cpp, a documented workaround so that GeneratorPlugin isIdentity sees animation). An expression on any dimension counts. The fake keys are never mixed with real keys: a plug-in that sets a value at each key time of a parameter that has keys doesn't add keys at 0 and 1 (a parameter with only an expression still gets them, and such a plug-in makes them real keys). **Deliberate, won't fix** (S10).
 
 **Problem 6. Project load replaces plug-in defaults with the defaults saved in the project (PARTIAL, deliberate).** Spec `ofxParameter.rst:630 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L630>`__ (step 4). ``cloneDefaultValues`` in Node.cpp; this only affects "reset to default" for knobs saved in the project (P13, L5). **Deliberate, won't fix:** the defaults that Python or a PyPlug set survive a save.
 
