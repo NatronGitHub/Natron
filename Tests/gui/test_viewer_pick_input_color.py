@@ -2,7 +2,7 @@
 # colour of the input of the node that the viewer shows, which the viewer would show if this node were disabled;
 # Ctrl+Alt+Shift+drag picks its average over a rectangle. The colour goes to the information bar and to the colour
 # parameters whose picker is on. The input is the main one, B for a Merge; a Dot under the viewer is not the viewed
-# node; a node without input has nothing to pick.
+# node; a node without input has nothing to pick. Both rectangles also read an image whose pixels are not square.
 # The image is net.natron.test.Ramp (Tests/OfxTestPlugin/NatronTestPluginDepth.cpp): 512x256, R = G = B = x / 512.
 import re
 
@@ -12,8 +12,9 @@ from natrontest import *
 RAMP = "net.natron.test.Ramp"
 GRADE = "net.sf.openfx.GradePlugin"
 MERGE = "net.sf.openfx.MergePlugin"
+REFORMAT = "net.sf.openfx.Reformat"
 DOT = "fr.inria.built-in.Dot"
-for plugin in (RAMP, GRADE, MERGE):
+for plugin in (RAMP, GRADE, MERGE, REFORMAT):
     require_plugin(plugin)
 
 viewer = viewer_node(app)
@@ -160,3 +161,28 @@ check_close(hover(400.5) / 512.0, info_red(), TOL, "the pointer on the ramp")
 pick(400.5, "Ctrl+Alt")
 value = hover(100.5) / 512.0
 check_close(info_red(), value, TOL, "the pointer after a Ctrl+Alt+click on a node without input")
+
+# pixels that are not square: the ramp in 256 columns of pixel aspect ratio 2, shown at the same place. Both rectangles
+# average the columns under them
+anamorphic = app.createNode(REFORMAT)
+check(anamorphic.connectInput(0, ramp), "the Reformat is not connected to the ramp")
+for name, option in (("reformatType", "box"), ("resize", "distort")):
+    param = anamorphic.getParam(name)
+    param.set(next(i for i in range(param.getNumOptions()) if param.getOption(i).lower().startswith(option)))
+fmt = ramp.getOutputFormat()  # the Reformat maps this format, larger than the ramp, to the box
+anamorphic.getParam("boxSize").set((fmt.x2 - fmt.x1) // 2, fmt.y2 - fmt.y1)
+anamorphic.getParam("boxPar").set(2.0)
+anamorphic.getParam("boxFixed").set(True)
+wait_idle()
+check(anamorphic.getPixelAspectRatio() == 2.0, "the pixel aspect ratio is %g" % anamorphic.getPixelAspectRatio())
+grade.disconnectInput(0)
+check(grade.connectInput(0, anamorphic), "the Grade is not connected to the Reformat")
+view(grade)
+for modifiers, expected in (("Ctrl+Shift", 0.75 * GAIN), ("Ctrl+Alt+Shift", 0.75)):
+    NatronGuiTest.drag("Viewer1", 320, 64, 448, 192, steps=8, modifiers=modifiers)
+    wait_idle()
+    check_kept(expected, "%s+drag over x = 320..448, pixel aspect ratio 2" % modifiers)
+    end_picking()
+grade.disconnectInput(0)
+check(grade.connectInput(0, ramp), "the Grade is not connected to the ramp")
+wait_idle()

@@ -4790,16 +4790,18 @@ ViewerGL::getColorOfImageAtRect(const ImagePtr& image,
     assert(r && g && b && a);
 
     unsigned int mipmapLevel = 0;
+    double par = 1.;
     if (image) {
         mipmapLevel = image->getMipmapLevel();
+        par = image->getPixelAspectRatio();
         *imgMm = mipmapLevel;
     }
 
     ///Convert to pixel coords
     RectI rectPixel;
-    rectPixel.x1 = int( std::floor( rect.left() ) ) >> mipmapLevel;
+    rectPixel.x1 = int( std::floor(rect.left() / par) ) >> mipmapLevel;
     rectPixel.y1 = int( std::floor( rect.bottom() ) ) >> mipmapLevel;
-    rectPixel.x2 = int( std::floor( rect.right() ) ) >> mipmapLevel;
+    rectPixel.x2 = int( std::floor(rect.right() / par) ) >> mipmapLevel;
     rectPixel.y2 = int( std::floor( rect.top() ) ) >> mipmapLevel;
     assert( rect.bottom() <= rect.top() && rect.left() <= rect.right() );
     assert( rectPixel.y1 <= rectPixel.y2 && rectPixel.x1 <= rectPixel.x2 );
