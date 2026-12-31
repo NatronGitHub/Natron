@@ -29,6 +29,12 @@ paint = app.createNode(ROTOPAINT)
 paint.connectInput(0, square)
 viewer.connectInput(0, paint)
 open_settings_panel(paint)
+# room for the strokes on a small screen: at 1024x768, the fitted image is zoomed out to 0.11 to 0.13 and rendered at
+# an eighth or a quarter of its size. The soft brush is opaque only a few pixels around the middle of its stroke, which
+# then displays below 255, by how much depending on where the stroke falls on the pixel grid of that render: under
+# Xvfb at 1024x720, 224 on a stroke at the target, for one stroke as for three, with or without waits between them,
+# and again after a render without the cache (test_rotopaint_clone.py, the same). With the room, the zoom is about 0.3.
+give_viewer_room()
 fit_viewer()
 context = paint.getRotoContext()
 # the alpha channel, in grey
@@ -63,9 +69,10 @@ for dy in ROWS:
 wait_idle()
 items = roto_items(context)
 check(len(items) == len(ROWS), "the %d clone strokes made %d items" % (len(ROWS), len(items)))
+zoom = app.getViewer("Viewer1").getZoom()
 for dy in ROWS:
     cloned = shown(TARGET[0], TARGET[1] + dy)
-    print("displayed on the stroke at dy=%d: %d (grey %d)" % (dy, cloned, GREY))
+    print("displayed on the stroke at dy=%d: %d (grey %d), zoom %g" % (dy, cloned, GREY, zoom))
     check(cloned > GREY + 40, "the clone stroke at dy=%d did not paint the opaque source: %d" % (dy, cloned))
 check_close(shown(TARGET[0], TARGET[1] + 150), GREY, 3, "away from the clone strokes")
 check(shown(*SOURCE) == 255, "the clone strokes changed their source")
