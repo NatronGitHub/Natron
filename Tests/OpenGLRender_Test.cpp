@@ -52,6 +52,8 @@
 
 #include <gtest/gtest.h>
 
+#include <ofxNatron.h>
+
 #include <QtCore/QCoreApplication>
 
 #include <ofxhOpenGLContext.h>
@@ -229,6 +231,43 @@ TEST_F(OpenGLRender, ChainMatchesTheCPURender)
     const double d = maxDifference(gl, cpu, window);
     EXPECT_GE(d, 0.);
     EXPECT_LT(d, kTolerance) << "the OpenGL render differs from the CPU render";
+}
+
+// Generator -> TransformEdges, folded -> GLDraw: the texture that GLDraw loads in its OpenGL render has the folded
+// transform and its edge handling, as the image of its CPU render. Without them, an OpenGL render below a folded
+// transform was not transformed.
+TEST_F(OpenGLRender, TextureHasTheFoldedTransform)
+{
+    if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginTransformEdges }) ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr transform = nodes.create(kNatronTestPluginTransformEdges);
+    NodePtr draw = nodes.create(kGLDraw);
+    ASSERT_TRUE( connect(generator, transform) );
+    ASSERT_TRUE( connect(transform, draw) );
+    ASSERT_TRUE( setMode(draw, 0) );
+    KnobDoublePtr tx = std::dynamic_pointer_cast<KnobDouble>( transform->getKnobByName("tx") );
+    KnobIntPtr edges = std::dynamic_pointer_cast<KnobInt>( transform->getKnobByName("edges") );
+    ASSERT_TRUE(tx && edges) << "no tx or edges parameter";
+    tx->setValue(3.);
+    edges->setValue(kNatronOfxImageEffectPropTransformEdgesExtend);
+
+    for (const bool openGL : { false, true }) {
+        SCOPED_TRACE(openGL ? "OpenGL render" : "CPU render");
+        NatronTest::ScopedOpenGLRendering setting(openGL ? Settings::eEnableOpenGLEnabled : Settings::eEnableOpenGLDisabled);
+        const std::string renders = openGL ? "GLDraw.glRenders" : "GLDraw.cpuRenders";
+        const int before = counter(renders);
+        NatronTestPlugin::setCounter("GLDraw.sourceTx", -2);
+        NatronTestPlugin::setCounter("GLDraw.sourceEdges", -2);
+        appPTR->clearAllCaches();
+        ASSERT_TRUE( bool( NatronTestPlugin::renderFrame(draw, 1.) ) );
+        EXPECT_LT( before, counter(renders) );
+        EXPECT_EQ( 3, counter("GLDraw.sourceTx") );
+        EXPECT_EQ( kNatronOfxImageEffectPropTransformEdgesExtend, counter("GLDraw.sourceEdges") );
+    }
 }
 
 // Host masking of an OpenGL render, with the R channel of an RGBA mask selected (#2196): Generator (0.5) -> GLDrawMasked

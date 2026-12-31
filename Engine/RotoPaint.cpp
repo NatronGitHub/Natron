@@ -2677,21 +2677,21 @@ RotoPaint::drawOverlay(double time,
                     glColor3d(0.85, 0.67, 0.);
 
                     std::list<BezierCPPtr>::const_iterator itF = featherPts.begin();
-                    std::list<BezierCPPtr>::const_iterator prevCp = cps.end();
-                    if ( prevCp != cps.begin() ) {
-                        --prevCp;
+                    std::list<BezierCPPtr>::const_iterator prevF = featherPts.end();
+                    if ( prevF != featherPts.begin() ) {
+                        --prevF;
                     }
-                    std::list<BezierCPPtr>::const_iterator nextCp = cps.begin();
-                    if ( nextCp != cps.end() ) {
-                        ++nextCp;
+                    std::list<BezierCPPtr>::const_iterator nextF = featherPts.begin();
+                    if ( nextF != featherPts.end() ) {
+                        ++nextF;
                     }
                     for (std::list<BezierCPPtr>::const_iterator it2 = cps.begin(); it2 != cps.end();
                          ++it2) {
-                        if ( nextCp == cps.end() ) {
-                            nextCp = cps.begin();
+                        if ( nextF == featherPts.end() ) {
+                            nextF = featherPts.begin();
                         }
-                        if ( prevCp == cps.end() ) {
-                            prevCp = cps.begin();
+                        if ( prevF == featherPts.end() ) {
+                            prevF = featherPts.begin();
                         }
                         assert( itF != featherPts.end() ); // because cps.size() == featherPts.size()
                         if ( itF == featherPts.end() ) {
@@ -2712,11 +2712,11 @@ RotoPaint::drawOverlay(double time,
                             if ( itF != featherPts.end() ) {
                                 ++itF;
                             }
-                            if ( nextCp != cps.end() ) {
-                                ++nextCp;
+                            if ( nextF != featherPts.end() ) {
+                                ++nextF;
                             }
-                            if ( prevCp != cps.end() ) {
-                                ++prevCp;
+                            if ( prevF != featherPts.end() ) {
+                                ++prevF;
                             }
                             continue;
                         }
@@ -2788,7 +2788,6 @@ RotoPaint::drawOverlay(double time,
 
 
                         double distFeatherX = 20. * pixelScale.first;
-                        double distFeatherY = 20. * pixelScale.second;
                         bool isHovered = false;
                         if (_imp->ui->featherBarBeingHovered.first) {
                             assert(_imp->ui->featherBarBeingHovered.second);
@@ -2816,21 +2815,24 @@ RotoPaint::drawOverlay(double time,
                                 glColor4dv(curveColor);
                             }
 
-                            double beyondX, beyondY;
-                            double dx = (xF - x);
-                            double dy = (yF - y);
-                            double dist = sqrt(dx * dx + dy * dy);
-                            beyondX = ( dx * (dist + distFeatherX) ) / dist + x;
-                            beyondY = ( dy * (dist + distFeatherY) ) / dist + y;
-
                             ///draw a link between the feather point and the control point.
-                            ///Also extend that link of 20 pixels beyond the feather point.
+                            ///Also extend that link of 20 pixels beyond the feather point: the bar, where
+                            ///isNearbyFeatherBar() finds it (a shape of one point has none).
+                            Point controlPoint;
+                            controlPoint.x = x;
+                            controlPoint.y = y;
+                            Point barEnd;
+                            barEnd.x = xF;
+                            barEnd.y = yF;
+                            if (cps.size() > 1) {
+                                Bezier::expandToFeatherDistance(true, controlPoint, &barEnd, distFeatherX, time, clockWise, transform, prevF, itF, nextF);
+                            }
 
                             glLineWidth(1.5 * screenPixelRatio);
                             glBegin(GL_LINE_STRIP);
                             glVertex2f(x, y);
                             glVertex2f(xF, yF);
-                            glVertex2f(beyondX, beyondY);
+                            glVertex2f(barEnd.x, barEnd.y);
                             glEnd();
 
                             glColor3d(0.85, 0.67, 0.);
@@ -2848,7 +2850,7 @@ RotoPaint::drawOverlay(double time,
                                     featherPoint.y = yF;
 
 
-                                    Bezier::expandToFeatherDistance(true, controlPoint, &featherPoint, distFeatherX, time, clockWise, transform, prevCp, it2, nextCp);
+                                    Bezier::expandToFeatherDistance(true, controlPoint, &featherPoint, distFeatherX, time, clockWise, transform, prevF, itF, nextF);
 
                                     if ( ( (_imp->ui->state == eEventStateDraggingFeatherBar) &&
                                            ( ( *itF == _imp->ui->featherBarBeingDragged.first) ||
@@ -2879,11 +2881,11 @@ RotoPaint::drawOverlay(double time,
                         if ( itF != featherPts.end() ) {
                             ++itF;
                         }
-                        if ( nextCp != cps.end() ) {
-                            ++nextCp;
+                        if ( nextF != featherPts.end() ) {
+                            ++nextF;
                         }
-                        if ( prevCp != cps.end() ) {
-                            ++prevCp;
+                        if ( prevF != featherPts.end() ) {
+                            ++prevF;
                         }
                     } // for(it2)
                 } // if ( ( selected != _imp->ui->selectedBeziers.end() ) && !locked ) {

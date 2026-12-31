@@ -4309,8 +4309,8 @@ Bezier::computePolygonOrientation(bool useGuiCurves,
  * the given feather distance.
  * In the case the control point and the feather point of the bezier are distinct, this function just makes use
  * of Thales theorem.
- * If the feather point and the control point are equal then this function computes the left and right derivative
- * of the bezier at that point to determine the direction in which the extent is.
+ * If the feather point and the control point are equal, within rounding, then this function computes the left and
+ * right derivative of the bezier at that point to determine the direction in which the extent is.
  * @returns The delta from the given feather point to apply to find out the extent position.
  *
  * Note that the delta will be applied to fp.
@@ -4331,11 +4331,12 @@ Bezier::expandToFeatherDistance(bool useGuiCurve,
 
     if (featherDistance != 0) {
         ///shortcut when the feather point is different than the control point (in x or in y: a feather point
-        ///moved along an axis has its bar along its offset too)
-        if ( (cp.x != fp->x) || (cp.y != fp->y) ) {
-            double dx = (fp->x - cp.x);
-            double dy = (fp->y - cp.y);
-            double dist = sqrt(dx * dx + dy * dy);
+        ///moved along an axis has its bar along its offset too). A feather point dragged back to its control point
+        ///keeps the rounding of the drags (about 1e-13): it has no direction either.
+        const double dx = (fp->x - cp.x);
+        const double dy = (fp->y - cp.y);
+        const double dist = sqrt(dx * dx + dy * dy);
+        if ( dist > 1e-9 * std::max( 1., std::max( std::abs(cp.x), std::abs(cp.y) ) ) ) {
             ret.x = ( dx * (dist + featherDistance) ) / dist;
             ret.y = ( dy * (dist + featherDistance) ) / dist;
             fp->x =  ret.x + cp.x;
