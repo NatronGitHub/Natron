@@ -942,12 +942,28 @@ def key_frames(param, dimension=0):
     return keys
 
 
+def pixels_per_unit(target, x, y, axis):
+    """The widget pixels per unit of the coordinates of the view target along an axis, near (x, y).
+
+    axis is 0 for x, 1 for y; the result is signed (y is down in the widget). getWidgetPosition() rounds to the pixel,
+    so the span grows until it covers at least 1000 pixels, which keeps the rounding error below 0.1 % at any zoom.
+    """
+    p0 = NatronGuiTest.getWidgetPosition(target, x, y)
+    span = 1.0
+    for _ in range(16):
+        dx, dy = (span, 0.0) if axis == 0 else (0.0, span)
+        p1 = NatronGuiTest.getWidgetPosition(target, x + dx, y + dy)
+        if abs(p1[axis] - p0[axis]) >= 1000:
+            return (p1[axis] - p0[axis]) / span
+        span *= 10.0
+    raise AssertionError("%s: no zoom along axis %d at (%g, %g): %r over %g units"
+                         % (target, axis, x, y, p1, span / 10.0))
+
+
 def curve_offset(target, t, v, dx, dy):
     """The curve coordinates of the point dx, dy pixels from (t, v) in the Curve Editor's view target (y down, as in
     the widget)."""
-    wx0, wy0, _, _ = NatronGuiTest.getWidgetPosition(target, t, v)
-    wx1, wy1, _, _ = NatronGuiTest.getWidgetPosition(target, t + 1.0, v + 1.0)
-    return t + dx / float(wx1 - wx0), v + dy / float(wy1 - wy0)
+    return t + dx / pixels_per_unit(target, t, v, 0), v + dy / pixels_per_unit(target, t, v, 1)
 
 
 def keyframe_fields_answer(edits, final_key):
@@ -1000,7 +1016,7 @@ DOPE_SHEET_HANDLE_WIDTH = 14
 
 def frames_per_pixel(target, y=0.0):
     """The frames per widget pixel of a view with a time axis (the Dope Sheet, the timeline, the Curve Editor)."""
-    return 1.0 / (NatronGuiTest.getWidgetPosition(target, 1, y)[0] - NatronGuiTest.getWidgetPosition(target, 0, y)[0])
+    return 1.0 / pixels_per_unit(target, 0.0, y, 0)
 
 
 def curve_file_dialog_fields(dialog):

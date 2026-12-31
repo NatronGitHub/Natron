@@ -41,16 +41,11 @@ NatronGuiTest.sendKey(DS, "Ctrl+Z")
 wait_idle()
 
 
-def fraction(target, t, y=0.0):
-    """Where frame t is across the width of the target view (0 at the left, 1 at the right)."""
-    wx, _, w, _ = NatronGuiTest.getWidgetPosition(target, t, y)
-    return wx / float(w)
-
-
 def frame_at(target, f, y=0.0):
-    """The frame at the fraction f of the width of the target view (its frame range is linear)."""
-    a, b = fraction(target, 0, y), fraction(target, 100, y)
-    return 100.0 * (f - a) / (b - a)
+    """The frame at the fraction f of the width of the target view (0 at the left, 1 at the right; its frame range is
+    linear)."""
+    wx0, _, w, _ = NatronGuiTest.getWidgetPosition(target, 0, y)
+    return (f * w - wx0) / pixels_per_unit(target, 0.0, y, 0)
 
 
 def ranges():
