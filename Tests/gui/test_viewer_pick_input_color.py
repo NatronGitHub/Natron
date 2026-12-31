@@ -6,6 +6,8 @@
 # it. Both rectangles also read an image whose pixels are not square. With a wipe, each information bar shows the input
 # of its own node (A, B), and the colour parameters get that of A.
 # The image is net.natron.test.Ramp (Tests/OfxTestPlugin/NatronTestPluginDepth.cpp): 512x256, R = G = B = x / 512.
+# NatronGuiTest: timeout 300
+# (about 40 s alone, but 120 s on a loaded machine: many set-ups, each with a few picks)
 import re
 
 import NatronEngine
