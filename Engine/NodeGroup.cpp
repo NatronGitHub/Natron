@@ -30,6 +30,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -1268,7 +1269,9 @@ fixedFilePaths(const NodeCollection& collection,
                 continue;
             }
 
-            std::string filepath = isString->getValue();
+            // with the value queued while the node renders (a path that an earlier save fixed during the render),
+            // which it gets when the render ends: the fixed value, queued too, is set after it (#3143)
+            std::string filepath = isString->getValueWithQueuedSets(0);
 
             if ( !filepath.empty() ) {
                 if ( project.fixFilePath(projectPathName, newProjectPath, filepath) ) {
@@ -1338,7 +1341,8 @@ NodeCollection::fixPathName(const std::string& oldName,
                     continue;
                 }
 
-                std::string filepath = isString->getValue();
+                // with the sets queued during a render, as fixedFilePaths() reads it (#3143)
+                std::string filepath = isString->getValueWithQueuedSets(0);
 
                 if ( ( filepath.size() >= (oldName.size() + 2) ) &&
                      ( filepath[0] == '[') &&
@@ -2240,6 +2244,10 @@ static PyPlugFunctions* gPyPlugFunctions = 0;
 // While Project::exportToPython() writes the project: its project paths, through which the values of the file
 // parameters are written (filePathToSave(), as the .ntp file saves them, #3097)
 static const SavedPathFolders* gSavedPathFolders = 0;
+// While Project::exportToPython() writes the project with SOURCE_DATE_EPOCH set: the cache ID tag that the script
+// saves, made from the script (as a .ntp file saves one made from what it saves, ProjectSerialization), which the
+// script writes with its cache IDs, else null
+static const quint32* gSavedCacheIDTag = 0;
 // While Node::getCacheKeysValuesDigest() writes the values of a node: what makes its images only, at the save of a
 // project as at its load (outside the writing of a script, where gSavedPathFolders is null)
 static bool gWritingValuesDigest = false;
@@ -2330,6 +2338,9 @@ exportKnobValues(int indentLevel,
         for (int i = 0; i < knob->getDimension(); ++i) {
             projectKnobChanged |= knob->hasModifications(i) || ( helper && helper->hasDefaultValueChanged(i) );
         }
+        // or set during a render, which it waits for, as the .ntp file's gate has it
+        // (KnobHelper::hasModificationsForSerialization())
+        projectKnobChanged |= knob->hasQueuedValues();
     }
     // ParamExistingInstance of GenericReader and GenericWriter (openfx-io), whether the decoder (encoder) of a Read
     // (Write) set its parameters from its file: always written, which tells the Python project loader that the node is
@@ -2383,7 +2394,7 @@ exportKnobValues(int indentLevel,
     // block is never empty: each keyframe, and each dimension of a parametric param, writes a line.
     bool curvesBracket = false;
     for (int i = 0; i < knob->getDimension() && !curvesBracket; ++i) {
-        CurvePtr curve = isParametric ? isParametric->getParametricCurve(i) : knob->getCurve(ViewIdx(0), i, true);
+        CurvePtr curve = isParametric ? isParametric->getParametricCurve(i) : ( isAnimatedStr ? knob->getCurve(ViewIdx(0), i, true) : knob->getCurveWithQueuedKeys(i) );
         curvesBracket = curve && (curve->getKeyFramesCount() > 0);
     }
     if (curvesBracket) {
@@ -2418,7 +2429,9 @@ exportKnobValues(int indentLevel,
                 }
             }
         } else { // !isParametric
-            CurvePtr curve = knob->getCurve(ViewIdx(0), i, true);
+            // with the keys queued during a render, as the .ntp file saves them (Knob::getCurveWithQueuedKeys()); an
+            // animated string by its internal curve, whose strings it writes by time
+            CurvePtr curve = isAnimatedStr ? knob->getCurve(ViewIdx(0), i, true) : knob->getCurveWithQueuedKeys(i);
             if (curve) {
                 KeyFrameSet keys = curve->getKeyFrames_mt_safe();
 
@@ -2567,14 +2580,16 @@ exportKnobValues(int indentLevel,
                                          isAliasOfAKnobInTheProject(*knob) );
             if ( hasValue && ( !curve || (curve->getKeyFramesCount() == 0) ) && savedInNtp && !valueFromLink ) {
                 defineParam();
+                // the values as they are once the sets queued during a render are set, as the .ntp file saves them
+                // (Knob::getValueWithQueuedSets(), #3143)
 
                 if (isGrp) {
-                    int v = std::min( 1., std::max( 0., std::floor(isGrp->getValue(i, ViewIdx(0), true) + 0.5) ) );
+                    int v = std::min( 1., std::max( 0., std::floor(isGrp->getValueWithQueuedSets(i) + 0.5) ) );
                     QString vStr = v ? QString::fromUtf8("True") : QString::fromUtf8("False");
                     WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setOpened(") + vStr + QString::fromUtf8(")") );
                 } else if ( dynamic_cast<KnobBytes * >(isStr) ) {
                     // binary data (Python bytes), which a string literal can't hold: hexadecimal
-                    std::string v = isStr->getValue(i, ViewIdx(0), true);
+                    std::string v = isStr->getValueWithQueuedSets(i);
                     if ( v.size() > KnobBytes::maxExportLength() - std::min(gExportedBytes, KnobBytes::maxExportLength()) ) {
                         // the script is a QString: 2 characters per byte, 2 bytes per character
                         std::cerr << knob->getName() << ": Warning: the value (" << v.size() << " bytes) is too large for the Python script (all the Bytes values of a script: "
@@ -2586,7 +2601,7 @@ exportKnobValues(int indentLevel,
                         WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(bytes.fromhex(\"") + QString::fromLatin1(hex) + QString::fromUtf8("\"))") );
                     }
                 } else if (isStr) {
-                    std::string v = isStr->getValue(i, ViewIdx(0), true);
+                    std::string v = isStr->getValueWithQueuedSets(i);
                     // the file parameters of the nodes, as the .ntp file saves them (ProjectSerialization::initialize())
                     if ( gSavedPathFolders && dynamic_cast<const EffectInstance * >( knob->getHolder() ) &&
                          ( dynamic_cast<KnobFile * >(isStr) || dynamic_cast<KnobOutputFile * >(isStr) ) ) {
@@ -2594,12 +2609,12 @@ exportKnobValues(int indentLevel,
                     }
                     WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + ESC(v)  + QString::fromUtf8(")") );
                 } else if (isDouble) {
-                    double v = isDouble->getValue(i, ViewIdx(0), true);
+                    double v = isDouble->getValueWithQueuedSets(i);
                     WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + NUM_VALUE(v) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")") );
                 } else if ( exportedByIndex(isChoice) ) {
                     // a view param: the view index (KnobChoice::eOptionRestorationIndex) and the view name, in each
                     // dimension of a view pair
-                    const int v = isChoice->getValue(i, ViewIdx(0), true);
+                    const int v = isChoice->getValueWithQueuedSets(i);
                     WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + NUM_INT(v) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")") );
                     const std::string option = isChoice->getEntryID_mt_safe(v);
                     if ( !option.empty() ) {
@@ -2608,7 +2623,7 @@ exportKnobValues(int indentLevel,
                 } else if ( isChoice && (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationSavedIndex) &&
                             isChoice->isActiveEntryPresentInEntries() ) {
                     // a menu without option IDs with fixed options: by its index, as the .ntp file restores it (#1876)
-                    const int v = isChoice->getValue(i, ViewIdx(0), true);
+                    const int v = isChoice->getValueWithQueuedSets(i);
                     WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + NUM_INT(v) + QLatin1Char(')') );
                 } else if (isChoice) {
                     // The option that the .ntp file restores: the active entry. If it is not one of the options (a
@@ -2621,6 +2636,14 @@ exportKnobValues(int indentLevel,
                     // menu without option IDs with fixed options. A PyPlug (Export as PyPlug), which writes no index,
                     // writes a menu with option IDs and fixed options by the option at its index too (#2159).
                     std::string option = isChoice->getActiveEntry().id;
+                    if ( pendingOption.empty() && isChoice->hasQueuedValues() ) {
+                        // a set queued during a render doesn't change the active entry until the render ends
+                        // (KnobChoice::onInternalValueChanged()): the option at the value that the .ntp file saves
+                        const std::string queued = isChoice->getEntryID_mt_safe( isChoice->getValueWithQueuedSets(i) );
+                        if ( !queued.empty() ) {
+                            option = queued;
+                        }
+                    }
                     const bool match = (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationMatch);
                     if ( !pendingOption.empty() ||
                          ( inProject && match && ( !isChoice->hasFixedOptions() || !isChoice->isActiveEntryPresentInEntries() ) ) ) {
@@ -2629,22 +2652,22 @@ exportKnobValues(int indentLevel,
                         // options come from the inputs, doesn't have them yet when the script sets it, #3019); not for
                         // a StrChoice param, which is stored by its option ID only, nor in a PyPlug, whose nodes get
                         // other inputs, where the index would be another layer
-                        WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + NUM_INT( isChoice->getValue(i, ViewIdx(0), true) ) + QLatin1Char(')') );
+                        WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + NUM_INT( isChoice->getValueWithQueuedSets(i) ) + QLatin1Char(')') );
                     }
                     if ( ( ( isChoice->hasFixedOptions() && ( !match || !inProject ) ) ||
                            (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) ) &&
                          !isChoice->isActiveEntryPresentInEntries() ) {
-                        const std::string atIndex = isChoice->getEntryID_mt_safe( isChoice->getValue(i, ViewIdx(0), true) );
+                        const std::string atIndex = isChoice->getEntryID_mt_safe( isChoice->getValueWithQueuedSets(i) );
                         if ( !atIndex.empty() ) {
                             option = atIndex;
                         }
                     }
                     WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.set(") + ESC(option) + QString::fromUtf8(")") );
                 } else if (isInt) {
-                    int v = isInt->getValue(i, ViewIdx(0), true);
+                    int v = isInt->getValueWithQueuedSets(i);
                     WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + NUM_INT(v) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")") );
                 } else if (isBool) {
-                    int v = std::min( 1., std::max( 0., std::floor(isBool->getValue(i, ViewIdx(0), true) + 0.5) ) );
+                    int v = std::min( 1., std::max( 0., std::floor(isBool->getValueWithQueuedSets(i) + 0.5) ) );
                     QString vStr = v ? QString::fromUtf8("True") : QString::fromUtf8("False");
                     WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + vStr + QString::fromUtf8(")") );
                 }
@@ -4162,7 +4185,7 @@ exportGroupInternal(int indentLevel,
             KnobInt* versionKnob = versionKnobName ? dynamic_cast<KnobInt*>( (*it)->getKnobByName(versionKnobName).get() ) : 0;
             if (pluginIDKnob && fileKnob) {
                 // the file as the script sets it (exportKnobValues())
-                std::string file = fileKnob->getValue();
+                std::string file = fileKnob->getValueWithQueuedSets(0);
                 if (gSavedPathFolders) {
                     file = filePathToSave(*gSavedPathFolders, file);
                 }
@@ -4573,7 +4596,8 @@ exportProjectSettings(int indentLevel,
     WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# Project settings");
     // first, before any node: the hashes of the nodes include the creation time and the cache ID tag, and their cache
     // keys (exportCacheKeys()) are those of this time and tag (#2004)
-    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("app.setProjectCreationTime(") + QString::number( project->getProjectCreationTime() ) + QString::fromUtf8(", ") + QString::number( project->getCacheIDTag() ) + QLatin1Char(')') );
+    const quint32 tag = gSavedCacheIDTag ? *gSavedCacheIDTag : project->getCacheIDTag();
+    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("app.setProjectCreationTime(") + QString::number( project->getProjectCreationTime() ) + QString::fromUtf8(", ") + QString::number(tag) + QLatin1Char(')') );
 
     // the formats that the project format may be, before it is set
     std::list<Format> formats;
@@ -4657,13 +4681,28 @@ exportCacheKeys(int indentLevel,
 {
     NodesList nodes;
     project->getNodes_recursive(nodes, true);
+    // while SOURCE_DATE_EPOCH is set, the age of a node changed in the session, which is random (#1124), is the digest
+    // of its values, as the .ntp saves an age made from its contents (NodeSerialization::setKnobsAgesFromContents()):
+    // the same project written twice, in two sessions, gives the same script (#3111)
+    qint64 sourceDateEpoch;
+    const bool reproducible = Project::getSourceDateEpoch(&sourceDateEpoch);
+    // and the cache IDs that the project gave with the tag of exportProjectSettings(), as the .ntp file saves them
+    const std::string sessionPrefix = project->getCacheIDPrefix();
+    const std::string savedPrefix = gSavedCacheIDTag ? Project::cacheIDPrefix(project->getProjectCreationTime(), *gSavedCacheIDTag) : sessionPrefix;
     QStringList keys;
     for (const NodePtr& node : nodes) {
-        const std::string cacheID = node->getCacheID();
+        std::string cacheID = node->getCacheID();
+        if ( cacheID.compare(0, sessionPrefix.size(), sessionPrefix) == 0 ) {
+            cacheID = savedPrefix + cacheID.substr( sessionPrefix.size() );
+        }
         if ( node->isPartOfProject() && !cacheID.empty() ) {
+            bool ageIsUniqueToSession;
+            const U64 sessionAge = node->getKnobsAge(&ageIsUniqueToSession);
+            const U64 valuesDigest = node->getCacheKeysValuesDigest();
+            const U64 knobsAge = (reproducible && ageIsUniqueToSession) ? valuesDigest : sessionAge;
             keys.push_back( QString::fromUtf8("(") + ESC( node->getFullyQualifiedName() ) + QString::fromUtf8(", ") + ESC(cacheID) + QString::fromUtf8(", ") +
-                            QString::number( static_cast<qulonglong>( node->getKnobsAge() ) ) + QString::fromUtf8(", ") +
-                            QString::number( static_cast<qulonglong>( node->getCacheKeysValuesDigest() ) ) + QString::fromUtf8("),") );
+                            QString::number( static_cast<qulonglong>(knobsAge) ) + QString::fromUtf8(", ") +
+                            QString::number( static_cast<qulonglong>(valuesDigest) ) + QString::fromUtf8("),") );
         }
     }
     if ( keys.isEmpty() ) {
@@ -4846,24 +4885,46 @@ Project::exportToPython(const std::string& projectFolder)
     QString output;
     QString definitions;
     const SavedPathFolders folders = savedPathFolders(*this, projectFolder);
-    // gSavedPathFolders while the script is written
+    // while SOURCE_DATE_EPOCH is set, the cache ID tag that the script saves, instead of the random one of the session:
+    // the digest of the script written with the tag 0, so that two projects that differ anywhere get different tags
+    // and the same project, written in two sessions or loaded from the script and written again, gets the same one
+    // (#3111). (A .ntp file makes its tag from what it saves, ProjectSerialization::setReproducibleCacheKeys(): a
+    // project loaded from a script doesn't save the same .ntp file as the project that wrote the script, so the
+    // script can't take the tag of the .ntp file.)
+    qint64 sourceDateEpoch;
+    std::optional<quint32> savedTag;
+    if ( getSourceDateEpoch(&sourceDateEpoch) ) {
+        savedTag = 0;
+    }
+    // gSavedPathFolders and gSavedCacheIDTag while the script is written
     struct SavedPathFoldersScope
     {
-        explicit SavedPathFoldersScope(const SavedPathFolders* folders)
+        SavedPathFoldersScope(const SavedPathFolders* folders,
+                              const quint32* tag)
         {
             gSavedPathFolders = folders;
+            gSavedCacheIDTag = tag;
         }
 
         ~SavedPathFoldersScope()
         {
             gSavedPathFolders = 0;
+            gSavedCacheIDTag = 0;
         }
     };
-    {
-        const SavedPathFoldersScope scope(&folders);
+    const auto write = [&]() {
+        output.clear();
+        definitions.clear();
+        const SavedPathFoldersScope scope( &folders, savedTag ? &*savedTag : 0 );
         exportWithPyPlugFunctions([this](QTextStream & ts) {
             exportProjectScript(this, ts);
         }, output, definitions);
+    };
+    write();
+    if (savedTag) {
+        const U64 digest = digestOfArchiveBytes( ( output + definitions ).toStdString() );
+        savedTag = static_cast<quint32>( digest ^ (digest >> 32) );
+        write();
     }
     // the functions of the PyPlugs, before they are called
     output.append(definitions);

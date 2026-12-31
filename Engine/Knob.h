@@ -1295,6 +1295,9 @@ public:
     // Whether values set while they couldn't be (during a render) wait for dequeueValuesSet()
     virtual bool hasQueuedValues() const = 0;
 
+    // The curve of dimension as it will be once the render ends (Knob<T>::getCurveWithQueuedKeys())
+    virtual CurvePtr getCurveWithQueuedKeys(int dimension) const = 0;
+
     /**
      * @brief Returns the current time if attached to a timeline or the time being rendered
      **/
@@ -1385,12 +1388,12 @@ private:
              const std::string& trackName_,
              const std::string& knobName_,
              int dimension_)
-        : slaveDimension(slaveDimension_)
-        , nodeNameFull(nodeNameFull_)
-        , nodeName(nodeName_)
-        , trackName(trackName_)
-        , knobName(knobName_)
-        , dimension(dimension_)
+            : slaveDimension(slaveDimension_)
+            , nodeNameFull(nodeNameFull_)
+            , nodeName(nodeName_)
+            , trackName(trackName_)
+            , knobName(knobName_)
+            , dimension(dimension_)
         {}
     };
 
@@ -1408,15 +1411,15 @@ public:
      * reported in the Script Editor and the error log), or if this type of parameter cannot be copied.
      **/
     virtual KnobIPtr createDuplicateOnHolder(KnobHolder* otherHolder,
-                                            const std::shared_ptr<KnobPage>& page,
-                                            const std::shared_ptr<KnobGroup>& group,
-                                            int indexInParent,
-                                            bool makeAlias,
-                                            const std::string& newScriptName,
-                                            const std::string& newLabel,
-                                            const std::string& newToolTip,
-                                            bool refreshParams,
-                                            bool isUserKnob) = 0;
+                                             const std::shared_ptr<KnobPage>& page,
+                                             const std::shared_ptr<KnobGroup>& group,
+                                             int indexInParent,
+                                             bool makeAlias,
+                                             const std::string& newScriptName,
+                                             const std::string& newLabel,
+                                             const std::string& newToolTip,
+                                             bool refreshParams,
+                                             bool isUserKnob) = 0;
 
     /**
      * @brief If a knob was created using createDuplicateOnHolder(effect,true), this function will return true
@@ -1552,7 +1555,7 @@ public:
     {
         KnobHelper* const _knob;
 
-public:
+    public:
         explicit MultiDimensionWriteScope(KnobHelper* knob)
             : _knob(knob)
         {
@@ -1706,7 +1709,7 @@ private:
 
 
     virtual void removeAnimationWithReason(ViewSpec view, int dimension, Natron::ValueChangedReasonEnum reason) OVERRIDE FINAL;
-    virtual void deleteValueAtTime(Natron::CurveChangeReason curveChangeReason, double time, ViewSpec view,  int dimension,bool copyCurveValueAtTimeToInternalValue) OVERRIDE FINAL;
+    virtual void deleteValueAtTime(Natron::CurveChangeReason curveChangeReason, double time, ViewSpec view,  int dimension, bool copyCurveValueAtTimeToInternalValue) OVERRIDE FINAL;
     virtual void deleteValueAtTimeFromPlugin(double time, ViewSpec view, int dimension) OVERRIDE FINAL;
     void deleteValueAtTimeWithReason(Natron::CurveChangeReason curveChangeReason, double time, ViewSpec view, int dimension,
                                      bool copyCurveValueAtTimeToInternalValue, Natron::ValueChangedReasonEnum reason);
@@ -1947,15 +1950,15 @@ public:
     virtual bool hasModificationsForSerialization() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void checkAnimationLevel(ViewSpec view, int dimension) OVERRIDE FINAL;
     virtual KnobIPtr createDuplicateOnHolder(KnobHolder* otherHolder,
-                                            const std::shared_ptr<KnobPage>& page,
-                                            const std::shared_ptr<KnobGroup>& group,
-                                            int indexInParent,
-                                            bool makeAlias,
-                                            const std::string& newScriptName,
-                                            const std::string& newLabel,
-                                            const std::string& newToolTip,
-                                            bool refreshParams,
-                                            bool isUserKnob) OVERRIDE FINAL WARN_UNUSED_RETURN;
+                                             const std::shared_ptr<KnobPage>& page,
+                                             const std::shared_ptr<KnobGroup>& group,
+                                             int indexInParent,
+                                             bool makeAlias,
+                                             const std::string& newScriptName,
+                                             const std::string& newLabel,
+                                             const std::string& newToolTip,
+                                             bool refreshParams,
+                                             bool isUserKnob) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual KnobIPtr getAliasMaster() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual KnobIPtr getAliasedKnob() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool setKnobAsAliasOfThis(const KnobIPtr& master, bool doAlias) OVERRIDE FINAL;
@@ -2062,7 +2065,7 @@ public:
     {
         const KnobHelper* _k;
 
-public:
+    public:
 
         ExprRecursionLevel_RAII(const KnobHelper* k)
             : _k(k)
@@ -2181,6 +2184,10 @@ protected:
     }
 
     void cloneGuiCurvesIfNeeded(std::map<int, Natron::ValueChangedReasonEnum>& modifiedDimensions);
+
+    // The GUI curve of dimension if it was edited during a render, which cloneGuiCurvesIfNeeded() copies to the internal
+    // curve when the render ends; else null
+    CurvePtr guiCurveEditedDuringRender(int dimension) const;
 
     void cloneInternalCurvesIfNeeded(std::map<int, Natron::ValueChangedReasonEnum>& modifiedDimensions);
 
@@ -2532,6 +2539,29 @@ public:
     T getRawValue(int dimension) const WARN_UNUSED_RETURN;
 
     /**
+     * @brief The value that getValue() returns once the sets queued during a render (setValue()) are set, on any
+     * thread: the value of the last set queued for that dimension, if any, else getValue(), or, for an animated
+     * dimension whose keys the render's edits all removed, its value without animation (getRawValue(), clamped). On the
+     * main thread, getValue() reads the GUI value, which has the sets queued on the main thread but not those queued by
+     * another thread (a Python callback, a plug-in's render, a save from another thread). A project save writes it, in
+     * both formats, and computes from it the file paths that follow the project's folder
+     * (NodeCollection::fixRelativeFilePaths(), fixPathName()): the render to disk of a node, or a node that a Viewer
+     * renders, keeps their values queued while the save runs (#3143). Not for an animated dimension, nor one with an
+     * expression or a link, whose value is that of getValue(), except the one whose keys the render's edits all removed
+     * (getCurveWithQueuedKeys()).
+     **/
+    T getValueWithQueuedSets(int dimension) WARN_UNUSED_RETURN;
+
+    /**
+     * @brief The curve of the dimension (view 0, its own, not its master's) as it will be once the render that queued
+     * keys on it ends: a copy with the keys queued by setValueAtTime() and setKeyFrame() during the render (on any
+     * thread) and the edits of the GUI curve during the render (keys moved, removed, interpolations changed on the
+     * main thread, cloneGuiCurvesIfNeeded()); the curve itself if there are none. A project save writes it, in both
+     * formats.
+     **/
+    virtual CurvePtr getCurveWithQueuedKeys(int dimension) const OVERRIDE FINAL WARN_UNUSED_RETURN;
+
+    /**
      * @brief Get Default values
      **/
     std::vector<T> getDefaultValues_mt_safe() const WARN_UNUSED_RETURN;
@@ -2758,7 +2788,7 @@ public:
     {
         Knob<T>* const _knob;
 
-public:
+    public:
         explicit LoadedValuesScope(Knob<T>* knob)
             : _knob(knob)
         {
@@ -2778,7 +2808,7 @@ private:
     struct QueuedSetValuePrivate;
     class QueuedSetValue
     {
-public:
+    public:
         QueuedSetValue(ViewSpec view,
                        int dimension,
                        const T& value,
@@ -2821,7 +2851,7 @@ public:
         bool isLoadedValue() const;
         void setLoadedValue();
 
-private:
+    private:
         std::unique_ptr<QueuedSetValuePrivate> _imp;
     };
 
@@ -2830,7 +2860,7 @@ private:
     class QueuedSetValueAtTime
         : public QueuedSetValue
     {
-public:
+    public:
         QueuedSetValueAtTime(double time,
                              ViewSpec view,
                              int dimension,
@@ -2849,7 +2879,7 @@ public:
 
         double time() const { return _time; };
 
-private:
+    private:
         double _time;
     };
 
@@ -2869,7 +2899,7 @@ private:
 
     struct DefaultValue
     {
-        T initialValue,value;
+        T initialValue, value;
         bool defaultValueSet;
     };
     std::vector<DefaultValue> _defaultValues;
@@ -2996,9 +3026,9 @@ private:
 class KnobHolder
     : public QObject
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
     friend class RecursionLevelRAII;
     struct KnobHolderPrivate;
@@ -3205,7 +3235,7 @@ public:
         KnobHolder* const _holder;
         const KnobI* const _knob;
 
-public:
+    public:
         UnchangedValuesScope(KnobHolder* holder, const KnobI* knob);
         ~UnchangedValuesScope();
 
@@ -3339,7 +3369,7 @@ public:
     static unsigned long long getExpressionDependenciesHoldersWalkedCount();
     static unsigned long long getExpressionDependenciesKnobsWalkedCount();
 
-    
+
 protected:
 
     //////////////////////////////////////////////////////////////////////////////////////////
@@ -3529,7 +3559,7 @@ public:
      * @brief Return a list of all the internal pages which were created by the user
      **/
     void getUserPages(std::list<KnobPage*>& userPages) const;
-    
+
 protected:
 
 
@@ -3873,7 +3903,7 @@ public:
     }
 
     NamedKnobHolder(const NamedKnobHolder& other)
-    : KnobHolder(other)
+        : KnobHolder(other)
     {
     }
 
@@ -3890,7 +3920,7 @@ public:
 
 template<typename K>
 std::shared_ptr<K> KnobHolder::createKnob(const std::string &label,
-                                            int dimension) const
+                                          int dimension) const
 {
     return AppManager::createKnob<K>(this, label, dimension);
 }

@@ -55,6 +55,7 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/RectD.h"
 #include "Engine/ViewIdx.h"
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
@@ -96,46 +97,6 @@ public:
     virtual void initializeKnobs() OVERRIDE FINAL {}
 
     virtual bool isDiskRenderInProgress() const OVERRIDE FINAL { return true; }
-};
-
-// The GUI of a knob, for its GUI curves only (KnobGui keeps a copy of each internal curve, which the main thread edits
-// during a render)
-class CurvesOnlyKnobGui
-    : public KnobGuiI
-{
-public:
-    explicit CurvesOnlyKnobGui(const KnobIPtr& knob)
-    {
-        for (int i = 0; i < knob->getDimension(); ++i) {
-            _curves.push_back( std::make_shared<Curve>( *knob->getCurve(ViewIdx(0), i) ) );
-        }
-    }
-
-    virtual CurvePtr getCurve(ViewSpec /*view*/, int dimension) const OVERRIDE FINAL { return _curves[dimension]; }
-    virtual void swapOpenGLBuffers() OVERRIDE FINAL {}
-    virtual void redraw() OVERRIDE FINAL {}
-    virtual void getViewportSize(double &width, double &height) const OVERRIDE FINAL { width = height = 1.; }
-    virtual void getPixelScale(double & xScale, double & yScale) const OVERRIDE FINAL { xScale = yScale = 1.; }
-#ifdef OFX_EXTENSIONS_NATRON
-    virtual double getScreenPixelRatio() const OVERRIDE FINAL { return 1.; }
-#endif
-    virtual void getBackgroundColour(double &r, double &g, double &b) const OVERRIDE FINAL { r = g = b = 0.; }
-    virtual bool isGuiFrozenForPlayback() const OVERRIDE FINAL { return false; }
-    virtual void saveOpenGLContext() OVERRIDE FINAL {}
-    virtual void restoreOpenGLContext() OVERRIDE FINAL {}
-    virtual bool getAllDimensionsVisible() const OVERRIDE FINAL { return true; }
-    virtual RectD getViewportRect() const OVERRIDE FINAL { return RectD(); }
-    virtual void getCursorPosition(double& x, double& y) const OVERRIDE FINAL { x = y = 0.; }
-    virtual void toWidgetCoordinates(double* /*x*/, double* /*y*/) const OVERRIDE FINAL {}
-    virtual void toCanonicalCoordinates(double* /*x*/, double* /*y*/) const OVERRIDE FINAL {}
-    virtual int getWidgetFontHeight() const OVERRIDE FINAL { return 10; }
-    virtual int getStringWidthForCurrentFont(const std::string& string) const OVERRIDE FINAL { return (int)string.size() * 10; }
-
-protected:
-    virtual void setKnobGuiPointer() OVERRIDE FINAL {}
-
-private:
-    std::vector<CurvePtr> _curves;
 };
 
 // A render to disk in progress, for KnobHelper::isListenedToByDiskRender() (EffectInstance::setDiskRenderInProgress())
@@ -202,13 +163,13 @@ TEST(KnobLockOrder, CurveChangeWhileDequeuingKeyframes)
     source.addKeyFrame( KeyFrame(10., 2.) );
 
     runConcurrently("CurveChangeWhileDequeuingKeyframes",
-                    [&] {
+    [&] {
         for (int i = 0; i < kIterations; ++i) {
             knob->setValueAtTime(1 + i % 8, (double)i, ViewSpec::all(), 0);
             knob->dequeueValuesSet(true /*disableEvaluation*/);
         }
     },
-                    [&] {
+    [&] {
         for (int i = 0; i < kIterations; ++i) {
             curve->clone(source);
             ignore_result( knob->getValueAtTime(1 + i % 8, 0) );
@@ -235,7 +196,7 @@ TEST(KnobLockOrder, CloneBothWays)
     b->setValue(4., ViewSpec::all(), 1);
 
     runConcurrently("CloneBothWays",
-                    [&] {
+    [&] {
         for (int i = 0; i < kIterations; ++i) {
             if (i % 2) {
                 a->clone( b.get() );
@@ -244,7 +205,7 @@ TEST(KnobLockOrder, CloneBothWays)
             }
         }
     },
-                    [&] {
+    [&] {
         for (int i = 0; i < kIterations; ++i) {
             if (i % 2) {
                 b->clone( a.get() );
@@ -298,7 +259,7 @@ TEST(KnobQueuedValue, KeyRemovedAfterTheRenderEndedStaysRemoved)
     dragged->setName("dragged");
     dragged->setValueAtTime(1., 0., ViewSpec::all(), 0);
     dragged->setValueAtTime(30., 0., ViewSpec::all(), 0);
-    const std::shared_ptr<KnobGuiI> draggedGui = std::make_shared<CurvesOnlyKnobGui>(dragged);
+    const std::shared_ptr<KnobGuiI> draggedGui = std::make_shared<NatronTest::CurvesOnlyKnobGui>(dragged);
     dragged->setKnobGuiPointer(draggedGui);
     ASSERT_EQ( 2, dragged->getCurve(ViewIdx(0), 0)->getKeyFramesCount() );
 
@@ -384,12 +345,12 @@ TEST(KnobQueuedValue, KeyRemovedAfterTheRenderEndedStaysRemoved)
     held->setName("held");
     held->setValueAtTime(1., 0., ViewSpec::all(), 0);
     held->setValueAtTime(30., 0., ViewSpec::all(), 0);
-    const std::shared_ptr<KnobGuiI> gui = std::make_shared<CurvesOnlyKnobGui>(held);
+    const std::shared_ptr<KnobGuiI> gui = std::make_shared<NatronTest::CurvesOnlyKnobGui>(held);
     held->setKnobGuiPointer(gui);
     KnobDoublePtr heldStatic = AppManager::createKnob<KnobDouble>(&holder, std::string("heldStatic"), 1);
     heldStatic->setName("heldStatic");
     heldStatic->setValue(3.);
-    const std::shared_ptr<KnobGuiI> staticGui = std::make_shared<CurvesOnlyKnobGui>(heldStatic);
+    const std::shared_ptr<KnobGuiI> staticGui = std::make_shared<NatronTest::CurvesOnlyKnobGui>(heldStatic);
     heldStatic->setKnobGuiPointer(staticGui);
     DiskRenderTestHolder writeHolder;
     KnobDoublePtr writeParam = AppManager::createKnob<KnobDouble>(&writeHolder, std::string("linked"), 1);
@@ -397,7 +358,7 @@ TEST(KnobQueuedValue, KeyRemovedAfterTheRenderEndedStaysRemoved)
     held->addListener(false /*isExpression*/, 0, 0, writeParam);
     heldStatic->addListener(false /*isExpression*/, 0, 0, writeParam);
     // the end of a render to disk: EffectInstance::applyValuesQueuedDuringDiskRender()
-    const auto endDiskRender = [&](DiskRenderCounted_RAII& diskRender) {
+    const auto endDiskRender = [&](DiskRenderCounted_RAII & diskRender) {
         diskRender.end();
         int dequeued = 0;
         for (const KnobIPtr& k : KnobHelper::takeKnobsHeldForDiskRender() ) {

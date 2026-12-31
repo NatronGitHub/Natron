@@ -37,12 +37,14 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/Curve.h"
+#include "Engine/Hash64.h"
 #include "Engine/Knob.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/PlaceholderNode.h"
+#include "Engine/PortableBinaryArchive.h"
 #include "Engine/Plugin.h"
 #include "Engine/RotoLayer.h"
 #include "Engine/NodeGroupSerialization.h"
@@ -83,6 +85,7 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
     , _nbKnobs(0)
     , _knobsValues()
     , _knobsAge(0)
+    , _knobsAgeIsUniqueToSession(false)
     , _nodeLabel()
     , _nodeScriptName()
     , _pluginID()
@@ -97,7 +100,7 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
     , _archiveVersion(NODE_SERIALIZATION_CURRENT_VERSION)
 {
     if (n) {
-        if ( PlaceholderNode* placeholder = dynamic_cast<PlaceholderNode*>( n->getEffectInstance().get() ) ) {
+        if ( PlaceholderNode * placeholder = dynamic_cast<PlaceholderNode * >( n->getEffectInstance().get() ) ) {
             // the node it stands for, as the project file has it, with the name, the connections, the links, the
             // expressions and the cache ID it has now (the file's cache ID is replaced when it lacks the prefix of
             // the project, or when another node holds it: see Node::initNodeScriptName()). The children that it keeps
@@ -196,7 +199,7 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
             _userPages.push_back(s);
         }
 
-        _knobsAge = n->getKnobsAge();
+        _knobsAge = n->getKnobsAge(&_knobsAgeIsUniqueToSession);
 
         _nodeLabel = n->getLabel_mt_safe();
 
@@ -209,7 +212,7 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
         if ( !n->hasPyPlugBeenEdited() ) {
             _pythonModule = pyPlugModuleToSave( n->getPluginPythonModule() );
             _pythonModuleVersion = n->getMajorVersion();
-            if ( const NodeGroup* group = n->isEffectGroup() ) {
+            if ( const NodeGroup * group = n->isEffectGroup() ) {
                 _subGraphEditable = group->isSubGraphEditable();
             }
         } else if ( !n->isPyPlug() ) {
@@ -299,7 +302,7 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
 bool
 NodeSerialization::hasKnob(const std::string& knobName) const
 {
-    return std::any_of( _knobsValues.begin(), _knobsValues.end(), [&knobName](const KnobSerializationPtr& knob) {
+    return std::any_of( _knobsValues.begin(), _knobsValues.end(), [&knobName](const KnobSerializationPtr & knob) {
         return knob->getName() == knobName;
     } );
 }
@@ -323,8 +326,8 @@ makeDetachedNodeSerialization(const NodePtr& node,
             if (withDefaultKnobs) {
                 // the knobs that NodeSerialization doesn't save when they have no modifications (see its constructor)
                 for (const KnobIPtr& knob : node->getKnobs()) {
-                    if ( !knob->isUserKnob() && knob->getIsPersistent() && !dynamic_cast<KnobGroup*>( knob.get() ) &&
-                         !dynamic_cast<KnobPage*>( knob.get() ) && !live.hasKnob( knob->getName() ) ) {
+                    if ( !knob->isUserKnob() && knob->getIsPersistent() && !dynamic_cast<KnobGroup * >( knob.get() ) &&
+                         !dynamic_cast<KnobPage * >( knob.get() ) && !live.hasKnob( knob->getName() ) ) {
                         live.addKnobValues( std::make_shared<KnobSerialization>(knob) );
                     }
                 }
@@ -418,6 +421,47 @@ NodeSerialization::copyKnobSerializations()
             *it = copy;
         }
     }
+}
+
+void
+NodeSerialization::setKnobsAgesFromContents()
+{
+    for (const NodeSerializationPtr& child : _children) {
+        if (child) {
+            child->setKnobsAgesFromContents();
+        }
+    }
+    if (!_knobsAgeIsUniqueToSession) {
+        return;
+    }
+    // the node as the file saves it, without its age, in the portable binary format, the same on every system
+    std::ostringstream ss;
+    _knobsAge = 0;
+    try {
+        PortableBinaryOArchive oArchive(ss);
+        oArchive << boost::serialization::make_nvp("Node", *this);
+    } catch (const std::exception& e) {
+        qDebug() << "NodeSerialization::setKnobsAgesFromContents():" << e.what();
+    }
+    _knobsAge = digestOfArchiveBytes( ss.str() );
+}
+
+U64
+digestOfArchiveBytes(const std::string& bytes)
+{
+    Hash64 hash;
+    // 8 bytes in each value, the first one lowest, as on every system
+    for (std::size_t i = 0; i < bytes.size(); i += 8) {
+        U64 word = 0;
+        for (std::size_t j = 0; (j < 8) && (i + j < bytes.size()); ++j) {
+            word |= U64( static_cast<unsigned char>(bytes[i + j]) ) << (8 * j);
+        }
+        hash.append(word);
+    }
+    hash.append( U64( bytes.size() ) );
+    hash.computeHash();
+
+    return hash.value();
 }
 
 std::string

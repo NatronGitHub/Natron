@@ -58,7 +58,9 @@
 
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QTimer>
+#include <QTimeZone>
 #include <QThread>
 #include <QDir>
 #include <QDirIterator>
@@ -358,7 +360,7 @@ Project::findAutoSaveSuffix(const QString& fileName,
         { ntpExt, kAutoSaveSuffixBinary }, { ntpExt, kAutoSaveSuffixText }, { pyExt, kAutoSaveSuffixBinary }
     };
 
-    for (const std::pair<QString, const char*>& pattern : patterns) {
+    for (const std::pair<QString, const char * >& pattern : patterns) {
         const QString& ext = pattern.first;
         const QString suffixStr = QString::fromUtf8(pattern.second);
         int pos = fileName.indexOf(ext + suffixStr);
@@ -743,7 +745,7 @@ Project::loadProjectImpl(const QString & pathArg,
                 if ( (ret == eStandardButtonNo) || (ret == eStandardButtonEscape) ) {
                     QFile::remove(realPath + autosaveFileName);
                     // also an older auto-save in the other format (by 2.5, or by 2.6), more recent than the project
-                    Q_FOREACH(const QString& other, otherAutoSaves) {
+                    Q_FOREACH (const QString& other, otherAutoSaves) {
                         QFile::remove(realPath + other);
                     }
                 } else {
@@ -1150,7 +1152,7 @@ appendSavedGroupPyPlugVersions(const NodeCollection& collection,
                 versions.push_back(version);
             }
         }
-        if ( const NodeGroup* group = node->isEffectGroup() ) {
+        if ( const NodeGroup * group = node->isEffectGroup() ) {
             appendSavedGroupPyPlugVersions(*group, versions);
         }
     }
@@ -1670,7 +1672,7 @@ nextBackup(const QString & filePath)
     QRegularExpressionMatch match = rx.match(filePath);
     if ( match.hasMatch() ) {
         int i = match.captured(1).toInt();
-        return filePath.left( match.capturedStart() ) + QString::fromUtf8(".~%1~").arg(i+1);
+        return filePath.left( match.capturedStart() ) + QString::fromUtf8(".~%1~").arg(i + 1);
     } else {
         return filePath + QString::fromUtf8(".~1~");
     }
@@ -1781,7 +1783,7 @@ Project::saveProjectInternal(const QString & path,
             if (appendTimeHash) {
                 Hash64 timeHash;
 
-                Q_FOREACH(QChar ch, timeStr) {
+                Q_FOREACH (QChar ch, timeStr) {
                     timeHash.append<unsigned short>( ch.unicode() );
                 }
                 timeHash.computeHash();
@@ -1860,7 +1862,11 @@ Project::saveProjectInternal(const QString & path,
     const std::string savedProjectFolder = QFileInfo(filePath).absolutePath().toStdString();
     if (!autoSave && updateProjectProperties) {
         _imp->autoSetProjectDirectory(path);
-        _imp->saveDate->setValue( timeStr.toStdString() );
+        // the time of SOURCE_DATE_EPOCH, if set, in UTC (getSourceDateEpoch())
+        qint64 sourceDateEpoch;
+        const QString saveDate = getSourceDateEpoch(&sourceDateEpoch) ?
+                                 QDateTime::fromSecsSinceEpoch( sourceDateEpoch, QTimeZone::utc() ).toString() : timeStr;
+        _imp->saveDate->setValue( saveDate.toStdString() );
         _imp->lastAuthorName->setValue( generateGUIUserName() );
         _imp->natronVersion->setValue( generateUserFriendlyNatronVersionName() );
     }
@@ -2219,7 +2225,7 @@ Project::findAutoSaveForProject(const QString& projectPath,
     QDateTime bestTime;
     QStringList candidates;
 
-    Q_FOREACH(const QString &entry, entries) {
+    Q_FOREACH (const QString &entry, entries) {
         int projectNameSize;
         if ( (findAutoSaveSuffix(entry, 0, &projectNameSize) == -1) || entry.contains( QString::fromUtf8("RENDER_SAVE") ) ) {
             continue;
@@ -2369,9 +2375,9 @@ Project::initializeKnobs()
     _imp->gpuSupport->setName("gpuRendering");
     {
         std::vector<ChoiceOption> entries;
-        entries.push_back(ChoiceOption("Enabled","",tr("Enable GPU rendering if required resources are available and the plugin supports it.").toStdString()));
+        entries.push_back(ChoiceOption("Enabled", "", tr("Enable GPU rendering if required resources are available and the plugin supports it.").toStdString()));
         entries.push_back(ChoiceOption("Disabled", "", tr("Disable GPU rendering for all plug-ins.").toStdString()));
-        entries.push_back(ChoiceOption("Disabled if background","",tr("Disable GPU rendering when rendering with NatronRenderer but not in GUI mode.").toStdString()));
+        entries.push_back(ChoiceOption("Disabled if background", "", tr("Disable GPU rendering when rendering with NatronRenderer but not in GUI mode.").toStdString()));
         _imp->gpuSupport->populateChoices(entries);
     }
     _imp->gpuSupport->setAnimationEnabled(false);
@@ -2391,13 +2397,13 @@ Project::initializeKnobs()
     // (a knob that doesn't evaluate on change is not undoable by default, KnobHelper::getCanUndo()) (#2792)
     _imp->natron25AlphaToColor->setCanUndo(true);
     _imp->natron25AlphaToColor->setHintToolTip( tr("Converts alpha-only images to color as Natron 2.5 and earlier did: "
-                                                    "an alpha-only image (a matte) that a node gets or renders where it "
-                                                    "needs color (RGB or RGBA) has its alpha in red, green and blue, "
-                                                    "instead of black. A one-channel layer that is not an alpha (a depth "
-                                                    "pass) has its value in red, green, blue and alpha either way. "
-                                                    "Natron turns it on when it opens a project saved by Natron 2.5 or "
-                                                    "earlier, and the project saves it while it is on; it is off in new "
-                                                    "projects.") );
+                                                   "an alpha-only image (a matte) that a node gets or renders where it "
+                                                   "needs color (RGB or RGBA) has its alpha in red, green and blue, "
+                                                   "instead of black. A one-channel layer that is not an alpha (a depth "
+                                                   "pass) has its value in red, green, blue and alpha either way. "
+                                                   "Natron turns it on when it opens a project saved by Natron 2.5 or "
+                                                   "earlier, and the project saves it while it is on; it is off in new "
+                                                   "projects.") );
     // hidden from the panel (a compatibility setting, set by the project load; Python sets it by its name), except in a
     // project that comes from Natron 2.5 (ProjectPrivate::showNatron25AlphaToColorIfOn()); secret by default: hidden in
     // a new project, and Restore Defaults keeps it (DockablePanel::onRestoreDefaultsButtonClicked())
@@ -2472,10 +2478,10 @@ Project::initializeKnobs()
     KnobPagePtr lutPages = AppManager::createKnob<KnobPage>( this, tr("LUT") );
     std::vector<ChoiceOption> colorSpaces;
     // Keep it in sync with colorspaceParamIndexToEnum(): the choice index is not a ViewerColorSpaceEnum value
-    colorSpaces.push_back(ChoiceOption("Linear","",""));
-    colorSpaces.push_back(ChoiceOption("sRGB","",""));
-    colorSpaces.push_back(ChoiceOption("Rec.709","",""));
-    colorSpaces.push_back(ChoiceOption("BT1886","",""));
+    colorSpaces.push_back(ChoiceOption("Linear", "", ""));
+    colorSpaces.push_back(ChoiceOption("sRGB", "", ""));
+    colorSpaces.push_back(ChoiceOption("Rec.709", "", ""));
+    colorSpaces.push_back(ChoiceOption("BT1886", "", ""));
 
     _imp->colorSpace8u = AppManager::createKnob<KnobChoice>( this, tr("8-Bit LUT") );
     _imp->colorSpace8u->setName("defaultColorSpace8u");
@@ -2898,7 +2904,7 @@ Project::getFormatNameFromRect(const RectI& rect, double par, std::string* name)
     {
         QMutexLocker k(&_imp->formatMutex);
 
-        for (std::list<Format>::const_iterator it = _imp->builtinFormats.begin(); it!=_imp->builtinFormats.end(); ++it) {
+        for (std::list<Format>::const_iterator it = _imp->builtinFormats.begin(); it != _imp->builtinFormats.end(); ++it) {
             if (it->x1 == rect.x1 && it->y1 == rect.y1 && it->x2 == rect.x2 && it->y2 == rect.y2 && par == it->getPixelAspectRatio()) {
                 f = *it;
                 foundFormat = true;
@@ -2906,7 +2912,7 @@ Project::getFormatNameFromRect(const RectI& rect, double par, std::string* name)
             }
         }
         if (!foundFormat) {
-            for (std::list<Format>::const_iterator it = _imp->additionalFormats.begin(); it!=_imp->additionalFormats.end(); ++it) {
+            for (std::list<Format>::const_iterator it = _imp->additionalFormats.begin(); it != _imp->additionalFormats.end(); ++it) {
                 if (it->x1 == rect.x1 && it->y1 == rect.y1 && it->x2 == rect.x2 && it->y2 == rect.y2 && par == it->getPixelAspectRatio()) {
                     f = *it;
                     foundFormat = true;
@@ -3417,7 +3423,7 @@ Project::refreshOpenGLRenderingFlagOnNodes()
     const bool activated = isGPURenderingEnabledInProject();
     NodesList allNodes;
     getNodes_recursive(allNodes, false);
-    for (NodesList::iterator it = allNodes.begin(); it!=allNodes.end(); ++it) {
+    for (NodesList::iterator it = allNodes.begin(); it != allNodes.end(); ++it) {
         (*it)->onOpenGLEnabledKnobChangedOnProject(activated);
     }
 }
@@ -3517,7 +3523,7 @@ Project::getPluginVersionsReport(const std::list<PyPlugVersionNode>& pyPlugVersi
         }
     }
     std::list<NewerMajorNode> newer = getNodesWithNewerMajors();
-    newer.remove_if([&changed](const NewerMajorNode& node) { return changed.count(node.name) != 0; });
+    newer.remove_if([&changed](const NewerMajorNode & node) { return changed.count(node.name) != 0; });
     std::set<std::string> named;
     for (const NewerMajorNode& node : newer) {
         named.insert(node.name);
@@ -3596,7 +3602,7 @@ Project::notifyValuesChangedByCreateInstance(const KnobHolder::ValueChanges& cha
     assert( QThread::currentThread() == qApp->thread() );
     const AppInstancePtr app = getApp();
     // the node of a holder of this project (the changes may reach the knobs of another app through links)
-    const auto nodeOf = [&app](KnobHolder* holder) {
+    const auto nodeOf = [&app](KnobHolder * holder) {
         const EffectInstance* effect = dynamic_cast<const EffectInstance*>(holder);
         NodePtr node = effect ? effect->getNode() : NodePtr();
 
@@ -3610,7 +3616,7 @@ Project::notifyValuesChangedByCreateInstance(const KnobHolder::ValueChanges& cha
     }
     // listed at the end of the load (ProjectPrivate::restoreFromSerialization())
     const auto append = [&nodeOf](const std::set<KnobHolder*>& holders,
-                                  std::vector<NodeWPtr>* nodes) {
+    std::vector<NodeWPtr>* nodes) {
         for (const auto holder : holders) {
             if ( const NodePtr node = nodeOf(holder) ) {
                 nodes->push_back(node);
@@ -3919,7 +3925,7 @@ Project::removeLastAutosave()
     QString projectFilename = QString::fromUtf8( _imp->getProjectFilename().c_str() );
     StrUtils::ensureLastPathSeparator(projectPath);
     const char* suffixes[] = { kAutoSaveSuffixBinary, kAutoSaveSuffixText };
-    for (const char* suffix : suffixes) {
+    for (const char * suffix : suffixes) {
         QString autoSaveFilePath = projectPath + projectFilename + QString::fromUtf8(suffix);
         if ( QFile::exists(autoSaveFilePath) && canRemoveAutoSave(autoSaveFilePath) ) {
             QFile::remove(autoSaveFilePath);
@@ -3955,7 +3961,7 @@ Project::refreshAutoSaveDisabled()
     }
     others.append(autoSaveFileName);
     bool foreign = false;
-    Q_FOREACH(const QString& f, others) {
+    Q_FOREACH (const QString& f, others) {
         if ( !wroteAutoSave(path + f) ) {
             foreign = true;
         }
@@ -3990,7 +3996,7 @@ Project::clearAutoSaves(const QString& dirPath)
     QDir savesDir(dirPath);
     QStringList entries = savesDir.entryList(QDir::Files | QDir::NoDotAndDotDot);
 
-    Q_FOREACH(const QString &entry, entries) {
+    Q_FOREACH (const QString &entry, entries) {
         ///Do not remove the RENDER_SAVE used by the background processes to render because otherwise they may fail to start rendering.
         /// @see AppInstance::startWritersRendering
         if ( entry.contains( QString::fromUtf8("RENDER_SAVE") ) ) {
@@ -4581,6 +4587,14 @@ Project::getCacheIDPrefix() const
         tag = _imp->cacheIDTag;
     }
 
+    return cacheIDPrefix(creationTime, tag);
+}
+
+// static
+std::string
+Project::cacheIDPrefix(qint64 creationTime,
+                       quint32 tag)
+{
     // Script names have no '/'
     return QString::number(creationTime, 16).toStdString() + '-' + QString::number(tag, 16).toStdString() + '/';
 }
@@ -4596,16 +4610,16 @@ Project::isCacheIDOfProject(const std::string& cacheID) const
 inline ViewerColorSpaceEnum colorspaceParamIndexToEnum(int index)
 {
     switch (index) {
-        case 0:
-            return eViewerColorSpaceLinear;
-        case 1:
-            return eViewerColorSpaceSRGB;
-        case 2:
-            return eViewerColorSpaceRec709;
-        case 3:
-            return eViewerColorSpaceBT1886;
-        default:
-            return eViewerColorSpaceLinear;
+    case 0:
+        return eViewerColorSpaceLinear;
+    case 1:
+        return eViewerColorSpaceSRGB;
+    case 2:
+        return eViewerColorSpaceRec709;
+    case 3:
+        return eViewerColorSpaceBT1886;
+    default:
+        return eViewerColorSpaceLinear;
     }
 }
 

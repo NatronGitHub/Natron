@@ -401,6 +401,66 @@ TEST(CacheIDUnique, ProjectOpenedAgainKeepsItsCacheIDs)
     EXPECT_EQ( cacheID, loaded->getCacheID() );
 }
 
+// The nodes that the script of a PyPlug makes get their cache IDs from the names that they have while it runs, those
+// of the PyPlug node at its creation. A project load runs the script with the name that the PyPlug node had when it
+// was saved: once the PyPlug node was renamed, its nodes got other cache IDs than the saved ones, so their cached
+// images were not reused, and the project, loaded and saved again, gave another file (#3111).
+TEST(CacheIDUnique, RenamedPyPlugKeepsTheCacheIDsOfItsNodes)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const char* const pyPlugID = "net.natron.test.CacheIDPyPlug";
+    const char* const pyPlugModule = "NatronTestCacheIDPyPlug";
+    const std::string script = std::string("from NatronEngine import *\n"
+                                           "def getPluginID():\n"
+                                           "    return '") + pyPlugID + "'\n"
+                                           "def getLabel():\n"
+                                           "    return 'CacheIDPyPlug'\n"
+                                           "def getVersion():\n"
+                                           "    return 1\n"
+                                           "def createInstance(app, group):\n"
+                                           "    dot = app.createNode('" + PLUGINID_NATRON_DOT + "', -1, group)\n"
+                                           "    dot.setScriptName('Dot1')\n";
+    ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8(pyPlugModule) + QString::fromUtf8(".py"), QByteArray( script.c_str() ) ) );
+    NatronTest::ScopedPyPlugTestEnv env( tmpDir.path() );
+    ASSERT_TRUE( env.isValid() );
+    env.setLoadFromPyFile(true);
+    ASSERT_TRUE( env.registerPyPlug(pyPlugID, pyPlugModule) );
+    NatronTest::ProjectResetScope resetProject; // before the PyPlug's environment is restored
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    // the PyPlug node renamed after its creation, then a second one made under the first one's old name, whose
+    // node may get the first one's saved cache ID when the load runs the script of the second one first
+    NodePtr pyPlug = NatronTest::createNode(pyPlugID);
+    ASSERT_TRUE( bool(pyPlug) );
+    const std::string oldName = pyPlug->getScriptName();
+    pyPlug->setScriptName("Renamed");
+    NodePtr second = NatronTest::createNode(pyPlugID);
+    ASSERT_TRUE( bool(second) );
+    EXPECT_EQ( oldName, second->getScriptName() );
+    const auto dotOf = [](const NodePtr & node) {
+        NodeGroupPtr group = node ? std::dynamic_pointer_cast<NodeGroup>( node->getEffectInstance() ) : NodeGroupPtr();
+
+        return group ? group->getNodeByName("Dot1") : NodePtr();
+    };
+    ASSERT_TRUE( bool( dotOf(pyPlug) ) && bool( dotOf(second) ) );
+    const std::string cacheID = dotOf(pyPlug)->getCacheID();
+    const std::string secondCacheID = dotOf(second)->getCacheID();
+    ASSERT_FALSE( cacheID.empty() );
+    EXPECT_NE(cacheID, secondCacheID);
+    const QString name = QString::fromUtf8("pyplug.ntp");
+    ASSERT_TRUE( project->saveProject(dir, name, 0) );
+    pyPlug.reset();
+    second.reset();
+
+    ASSERT_TRUE( project->loadProject(dir, name) );
+    const NodePtr loaded = dotOf( project->getNodeByName("Renamed") );
+    const NodePtr secondLoaded = dotOf( project->getNodeByName(oldName) );
+    ASSERT_TRUE( bool(loaded) && bool(secondLoaded) );
+    EXPECT_EQ( cacheID, loaded->getCacheID() );
+    EXPECT_EQ( secondCacheID, secondLoaded->getCacheID() );
+}
+
 // #2173: the cache IDs were unique within one process only. Two projects with a node of the same name, opened one
 // after the other, gave it the same cache ID, also in another session (the disk cache and the viewer cache are
 // restored when Natron starts). A change of the node of the second project then removed the entries of the first

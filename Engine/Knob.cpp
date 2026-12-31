@@ -274,8 +274,8 @@ findMaster(const KnobIPtr & knob,
             // first, replace the last past of the full name
             if (!masterNodeNameFull.empty()) {
                 std::size_t found = masterNodeNameFullToFind.find_last_of('.');
-                if (found != std::string::npos && masterNodeNameFullToFind.substr(found+1) == masterNodeName) {
-                    masterNodeNameFullToFind = masterNodeNameFullToFind.substr(0, found+1) + foundMapping->second;
+                if (found != std::string::npos && masterNodeNameFullToFind.substr(found + 1) == masterNodeName) {
+                    masterNodeNameFullToFind = masterNodeNameFullToFind.substr(0, found + 1) + foundMapping->second;
                 }
             }
             // then update masterNodeNameToFind
@@ -820,7 +820,7 @@ KnobHelper::readDimensionsAsOne(const std::function<void()>& read,
             }
         }
     }
-    for (const KnobHelper* k : knobs) {
+    for (const KnobHelper * k : knobs) {
         if ( KnobDimensionsChange_RAII::marksWrites(k) ) {
             // this thread writes the knob or one of its masters: the values it reads are its own (another thread that
             // writes the same knob at the same time may still tear them)
@@ -1933,6 +1933,18 @@ KnobHelper::clearExpressionsResultsIfNeeded(std::map<int, ValueChangedReasonEnum
     }
 }
 
+CurvePtr
+KnobHelper::guiCurveEditedDuringRender(int dimension) const
+{
+    QMutexLocker k(&_imp->mustCloneGuiCurvesMutex);
+    if ( ( dimension < 0 ) || ( dimension >= (int)_imp->mustCloneGuiCurves.size() ) || !_imp->mustCloneGuiCurves[dimension] ) {
+        return CurvePtr();
+    }
+    KnobGuiIPtr hasGui = getKnobGuiPointer();
+
+    return hasGui ? hasGui->getCurve(ViewIdx(0), dimension) : CurvePtr();
+}
+
 void
 KnobHelper::cloneInternalCurvesIfNeeded(std::map<int, ValueChangedReasonEnum>& modifiedDimensions)
 {
@@ -2127,8 +2139,8 @@ KnobHelper::isEditedCurveAnimated(bool useGuiCurve,
 }
 
 CurvePtr KnobHelper::getCurve(ViewSpec view,
-                                              int dimension,
-                                              bool byPassMaster) const
+                              int dimension,
+                              bool byPassMaster) const
 {
     if ( (dimension < 0) || ( dimension >= (int)_imp->curves.size() ) ) {
         return CurvePtr();
@@ -2597,7 +2609,7 @@ KnobDimensionsChange_RAII::endMark()
 bool
 KnobDimensionsChange_RAII::marksWrites(const KnobHelper* knob)
 {
-    for (const KnobDimensionsChange_RAII* c = gDimensionsChange; c; c = c->_previous) {
+    for (const KnobDimensionsChange_RAII * c = gDimensionsChange; c; c = c->_previous) {
         if ( (c->_knob == knob) && c->_marking ) {
             return true;
         }
@@ -3473,7 +3485,7 @@ parseTokenFrom(int fromDim,
     // that registers the dependencies was invalid. A string literal or a comment is skipped whole: the characters
     // inside it are not counted. They are found by the forward scan above (skipped): a comment can't be found from its
     // end, and "# don't" is not a string.
-    const int symbolEnd = (int)*tokenStart - 1; // the '.' before the token, outside the skipped ranges
+    const int symbolEnd = (int) * tokenStart - 1; // the '.' before the token, outside the skipped ranges
     std::size_t nBefore = 0; // the skipped ranges before the symbol
     while ( ( nBefore < skipped.size() ) && ( (int)skipped[nBefore].first < symbolEnd ) ) {
         ++nBefore;
@@ -3951,7 +3963,7 @@ KnobHelper::validateExpressionInternal(const std::string& expression,
 
     ///Try to compile the expression and evaluate it, if it doesn't have a good syntax, throw an exception
     ///with the error.
-   {
+    {
         EXPR_RECURSION_LEVEL();
 
         // The scripts get the global variables of __main__, but store their variables (the function
@@ -5443,7 +5455,7 @@ KnobI::shouldDrawOverlayInteract() const
     if (getIsSecretRecursive()) {
         return false;
     }
-    
+
     KnobPagePtr page = getTopLevelPage();
     if (!page) {
         return false;
@@ -6683,7 +6695,9 @@ KnobHelper::hasModificationsForSerialization() const
     const KnobHolder* holder = getHolder();
     const bool secretChanged = ( getIsSecret() != getDefaultIsSecret() ) && !( holder && holder->isProject() );
 
-    return hasModifications() || secretChanged || enabledChanged || defValueChanged;
+    // a value set during a render, which waits for its end (dequeueValuesSet()): a save writes the value that the
+    // parameter will have (Knob::getValueWithQueuedSets()), also when it changes the default value (#3143)
+    return hasModifications() || hasQueuedValues() || secretChanged || enabledChanged || defValueChanged;
 }
 
 bool
@@ -6962,7 +6976,7 @@ KnobHelper::createDuplicateOnHolder(KnobHolder* otherHolder,
         }
         // get(frame), not get(): get() returns the value at the current time, so a link
         // to an animated parameter would not be animated (#1336)
-        if ( (output->getDimension() > 1) && dynamic_cast<KnobChoice*>( output.get() ) ) {
+        if ( (output->getDimension() > 1) && dynamic_cast<KnobChoice * >( output.get() ) ) {
             // ChoiceParam.get() returns the value of the first dimension only (a view pair has two)
             ss << ".getValueAtTime(frame, dimension)";
         } else if (output->getDimension() > 1) {
@@ -7039,7 +7053,7 @@ KnobI::getLinkExpression(const KnobIPtr& source,
         return std::string();
     }
     EffectInstance* targetEffect = dynamic_cast<EffectInstance*>( target->getHolder() );
-    if ( !targetEffect && !dynamic_cast<Project*>( target->getHolder() ) ) {
+    if ( !targetEffect && !dynamic_cast<Project * >( target->getHolder() ) ) {
         // e.g. a parameter of a Python panel, or a preference: its expressions have no curve() (see
         // KnobHelperPrivate::declarePythonVariables()), or it cannot have one
         return std::string();
@@ -7447,31 +7461,31 @@ struct KnobHolder::KnobHolderPrivate
     }
 
     KnobHolderPrivate(const KnobHolderPrivate& other)
-    : app(other.app)
-    , knobsMutex()
-    , knobs()
-    , knobsInitialized(other.knobsInitialized)
-    , isInitializingKnobs(other.isInitializingKnobs)
-    , isSlave(other.isSlave)
-    , overlayRedrawStackMutex()
-    , overlayRedrawStack(0)
-    , isDequeingValuesSet(other.isDequeingValuesSet)
-    , unchangedValuesKnobs()
-    , paramsEditLevel(other.paramsEditLevel)
-    , paramsEditRecursionLevel(other.paramsEditRecursionLevel)
-    , paramsEditLabel(other.paramsEditLabel)
-    , evaluationBlockedMutex()
-    , evaluationBlocked(0)
-    , canCurrentlySetValue(other.canCurrentlySetValue)
-    , knobChanged()
-    , nbSignificantChangesDuringEvaluationBlock(0)
-    , nbChangesDuringEvaluationBlock(0)
-    , nbChangesRequiringMetadataRefresh(0)
-    , knobsFrozenMutex()
-    , knobsFrozen(false)
-    , hasAnimationMutex()
-    , hasAnimation(other.hasAnimation)
-    , settingsPanel() // a render clone, maybe created in a render thread, has no panel
+        : app(other.app)
+        , knobsMutex()
+        , knobs()
+        , knobsInitialized(other.knobsInitialized)
+        , isInitializingKnobs(other.isInitializingKnobs)
+        , isSlave(other.isSlave)
+        , overlayRedrawStackMutex()
+        , overlayRedrawStack(0)
+        , isDequeingValuesSet(other.isDequeingValuesSet)
+        , unchangedValuesKnobs()
+        , paramsEditLevel(other.paramsEditLevel)
+        , paramsEditRecursionLevel(other.paramsEditRecursionLevel)
+        , paramsEditLabel(other.paramsEditLabel)
+        , evaluationBlockedMutex()
+        , evaluationBlocked(0)
+        , canCurrentlySetValue(other.canCurrentlySetValue)
+        , knobChanged()
+        , nbSignificantChangesDuringEvaluationBlock(0)
+        , nbChangesDuringEvaluationBlock(0)
+        , nbChangesRequiringMetadataRefresh(0)
+        , knobsFrozenMutex()
+        , knobsFrozen(false)
+        , hasAnimationMutex()
+        , hasAnimation(other.hasAnimation)
+        , settingsPanel() // a render clone, maybe created in a render thread, has no panel
     {
         // a render thread may copy other while the main thread adds a knob to it (a user parameter)
         QMutexLocker k(&other.knobsMutex);
@@ -7493,8 +7507,8 @@ KnobHolder::KnobHolder(const AppInstancePtr& appInstance)
 }
 
 KnobHolder::KnobHolder(const KnobHolder& other)
-: QObject()
-, _imp (new KnobHolderPrivate(*other._imp))
+    : QObject()
+    , _imp (new KnobHolderPrivate(*other._imp))
 {
 }
 
@@ -7519,7 +7533,7 @@ KnobHolder::addKnobToViewerUI(const KnobIPtr& knob)
 bool
 KnobHolder::isInViewerUIKnob(const KnobIPtr& knob) const
 {
-    for (std::vector<KnobIWPtr>::const_iterator it = _imp->knobsWithViewerUI.begin(); it!=_imp->knobsWithViewerUI.end(); ++it) {
+    for (std::vector<KnobIWPtr>::const_iterator it = _imp->knobsWithViewerUI.begin(); it != _imp->knobsWithViewerUI.end(); ++it) {
         KnobIPtr p = it->lock();
         if (p == knob) {
             return true;
@@ -7724,7 +7738,7 @@ KnobHolder::deleteKnob(KnobI* knob,
 bool
 KnobHolder::moveKnobOneStepUp(KnobI* knob)
 {
-    if ( !knob->isUserKnob() && !dynamic_cast<KnobPage*>(knob) ) {
+    if ( !knob->isUserKnob() && !dynamic_cast<KnobPage * >(knob) ) {
         return false;
     }
     KnobIPtr parent = knob->getParentKnob();
@@ -7798,7 +7812,7 @@ KnobHolder::moveKnobOneStepUp(KnobI* knob)
 bool
 KnobHolder::moveKnobOneStepDown(KnobI* knob)
 {
-    if ( !knob->isUserKnob() && !dynamic_cast<KnobPage*>(knob) ) {
+    if ( !knob->isUserKnob() && !dynamic_cast<KnobPage * >(knob) ) {
         return false;
     }
     KnobIPtr parent = knob->getParentKnob();

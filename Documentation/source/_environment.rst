@@ -127,6 +127,8 @@ Natron Environment Variables
 
 ``NATRON_GPU_RENDER_LOG`` and ``NATRON_OPENGL_RENDER_LOG``: set to ``1``, Natron prints a line for each GPU render action, of every GPU API with the first, of OpenGL only with the second, e.g. to check that NatronRenderer rendered a project on the GPU.
 
+``SOURCE_DATE_EPOCH``: a time, in seconds since 1970-01-01 00:00:00 UTC, as the `reproducible builds`_ define it. While it is set, a project that a script makes and saves gives the same project file in every session where the script makes the same project, e.g. to compare it with the one that an earlier run made. Natron saves that time, in UTC, as the date of the save (**Last Saved On** in the Info tab of the project settings), and gives it to the projects that it creates. The keys of the cached images, which Natron otherwise draws at random in each session, are saved as values that depend only on what the file saves: the cache ID tag of the project depends on the whole project, and the key of each node also on what the file saves of the node. Two projects that differ in anything get different keys, so they never share cached images. The name of the user who saved the project (**Last Saved By**) and the version of Natron are saved too: the same file needs the same user and the same version of Natron. A project saved while it is set, and reopened, doesn't reuse the images that were cached before it was saved. A value that is not a number of seconds is ignored, with a warning.
+
 ``FONTCONFIG_PATH``: This variable may be used to override the default fontconfig_ configuration directory, which configures fonts used by :doc:`Text <plugins/net.fxarena.openfx.Text>` plug-ins.
 
 ``NATRON_DISK_CACHE_PATH``: The location where the Natron tile/image cache is stored. This overrides the "Disk cache path" preference, and the ``--cache-dir`` command-line option overrides it. On Linux, the default location is ``$XDG_CACHE_HOME/INRIA/Natron`` if the environment variable ``XDG_CACHE_HOME`` is set, else ``$HOME/.cache/INRIA/Natron``. On macOS, the default location is ``$HOME/Library/Caches/INRIA/Natron``. On Windows, the default location is ``C:\Documents and Settings\%USERNAME%\Local Settings\Application Data\cache\INRIA\Natron``.
@@ -138,3 +140,5 @@ Natron Environment Variables
 .. _pip: https://pypi.org/project/pip/
 
 .. _OpenColorIO: https://opencolorio.org/
+
+.. _reproducible builds: https://reproducible-builds.org/specs/source-date-epoch/

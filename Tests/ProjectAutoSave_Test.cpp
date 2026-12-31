@@ -42,6 +42,8 @@
 #include <map>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include <QCoreApplication>
 #include <QDir>
@@ -57,6 +59,7 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
+#include "Engine/Curve.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
@@ -757,5 +760,320 @@ TEST(ProjectAutoSave, FailedUntitledAutoSaveIsSetAside)
     }
     Q_FOREACH (const QString& f, kept) {
         EXPECT_TRUE( QFile::exists(dir + f) ) << f.toStdString() << " is removed";
+    }
+}
+
+// Two saves to other folders while a node renders, each on the main thread (Save As during a render) or from another
+// thread (firstOnMainThread, secondOnMainThread), each followed by a save as a Python script into the same folder,
+// which runs on the main thread: the file path of the node, rebased on the new project folder ([Project]) by a set
+// that its render queues, is saved rebased in both formats, and the node has it after the render. The saved project
+// had the path relative to the old folder, which named another file once it was loaded (#3143).
+static void
+testSaveAsDuringRenderRebasesFilePaths(bool firstOnMainThread,
+                                       bool secondOnMainThread)
+{
+    const NatronTest::ProjectResetScope resetProject;
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dirA = tmpDir.path() + QString::fromUtf8("/a/");
+    const QString dirB = tmpDir.path() + QString::fromUtf8("/b/");
+    const QString dirC = tmpDir.path() + QString::fromUtf8("/c/");
+    ASSERT_TRUE( QDir().mkpath(dirA) && QDir().mkpath(dirB) && QDir().mkpath(dirC) );
+    ASSERT_TRUE( appPTR->getCurrentSettings()->isAutoFixRelativeFilePathEnabled() );
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    // a node with a file parameter, which needs no plug-in
+    NodePtr group = NatronTest::createNode(PLUGINID_NATRON_GROUP, project, NatronTest::GroupInitialNodes::eNone);
+    ASSERT_TRUE(group);
+    KnobFilePtr file = AppManager::createKnob<KnobFile>( group->getEffectInstance().get(), std::string("file") );
+    ASSERT_TRUE(file);
+    ASSERT_TRUE( project->saveProject( dirA, QString::fromUtf8("a.ntp"), 0 ) );
+    file->setValue("[Project]/image.png");
+    // relative to b/, then to c/, both next to a/
+    const std::string expected("[Project]/../a/image.png");
+    // a render to disk of the node, whose values are held until it ends (KnobHelper::holdForDiskRender()), as those of
+    // a node that a Viewer renders in the Natron application, where the tests can't run
+    const EffectInstancePtr effect = group->getEffectInstance();
+    effect->setDiskRenderInProgress(true);
+    // two saves during the render, the second from the path that the first queued
+    for (const QString& dir : { dirB, dirC }) {
+        if ( (dir == dirB) ? firstOnMainThread : secondOnMainThread ) {
+            EXPECT_TRUE( project->saveProject( dir, QString::fromUtf8("saved.ntp"), 0, eProjectFileFormatBinary ) );
+        } else {
+            EXPECT_TRUE( runWithTimeout([&]() { return project->saveProject( dir, QString::fromUtf8("saved.ntp"), 0, eProjectFileFormatBinary ); }, 30) );
+        }
+        // the handlers of the value changes, which a save from another thread posts to the main thread
+        QCoreApplication::processEvents();
+        QFile saved( dir + QString::fromUtf8("saved.ntp") );
+        ASSERT_TRUE( saved.open(QIODevice::ReadOnly) );
+        const QByteArray bytes = saved.readAll();
+        EXPECT_TRUE( bytes.contains( expected.c_str() ) ) << dir.toStdString() << "saved.ntp doesn't have " << expected;
+        // (nor the path relative to the old folder, which names b/image.png, nor relative to b/)
+        EXPECT_FALSE( bytes.contains("[Project]/image.png") ) << dir.toStdString() << "saved.ntp has the path relative to the old project folder";
+        EXPECT_FALSE( bytes.contains("[Project]/../b/image.png") ) << dir.toStdString() << "saved.ntp has the path relative to b/";
+
+        // the same folder: no rebase
+        EXPECT_TRUE( project->saveProject( dir, QString::fromUtf8("saved.py"), 0, eProjectFileFormatPython ) );
+        QFile savedPy( dir + QString::fromUtf8("saved.py") );
+        ASSERT_TRUE( savedPy.open(QIODevice::ReadOnly) );
+        const QByteArray script = savedPy.readAll();
+        EXPECT_TRUE( script.contains( expected.c_str() ) ) << dir.toStdString() << "saved.py doesn't have " << expected;
+        EXPECT_FALSE( script.contains("[Project]/image.png") ) << dir.toStdString() << "saved.py has the path relative to the old project folder";
+        EXPECT_FALSE( script.contains("[Project]/../b/image.png") ) << dir.toStdString() << "saved.py has the path relative to b/";
+    }
+    effect->setDiskRenderInProgress(false);
+    effect->applyValuesQueuedDuringDiskRender();
+    EXPECT_EQ( expected, file->getValue() );
+}
+
+// the control of the two tests below: on the main thread, Natron read the values that the main thread queued (the
+// GUI values), and this passes without the fix too
+TEST(ProjectAutoSave, SaveAsOnMainThreadDuringRenderRebasesFilePaths)
+{
+    testSaveAsDuringRenderRebasesFilePaths(true, true);
+}
+
+TEST(ProjectAutoSave, SaveAsFromAnotherThreadDuringRenderRebasesFilePaths)
+{
+    testSaveAsDuringRenderRebasesFilePaths(false, false);
+}
+
+// the main thread reads the value that a set from another thread queued (the rebase of the first save), which it
+// doesn't show: the second save rebased the path set before the render
+TEST(ProjectAutoSave, SaveAsAfterASaveFromAnotherThreadDuringRenderRebasesFilePaths)
+{
+    testSaveAsDuringRenderRebasesFilePaths(false, true);
+}
+
+// The rename of a project path (NodeCollection::fixPathName(), from the project settings) while a node renders, after
+// a set of its file path from another thread: the renamed path is the one that the set queued (#3143)
+TEST(ProjectAutoSave, RenameOfAProjectPathDuringRenderReadsTheQueuedPath)
+{
+    const NatronTest::ProjectResetScope resetProject;
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    NodePtr group = NatronTest::createNode(PLUGINID_NATRON_GROUP, project, NatronTest::GroupInitialNodes::eNone);
+    ASSERT_TRUE(group);
+    KnobFilePtr file = AppManager::createKnob<KnobFile>( group->getEffectInstance().get(), std::string("file") );
+    ASSERT_TRUE(file);
+    file->setValue("[Old]/before.png");
+    const EffectInstancePtr effect = group->getEffectInstance();
+    effect->setDiskRenderInProgress(true);
+    std::thread setter([&file]() { file->setValue("[Old]/during.png"); });
+    setter.join();
+    project->fixPathName("Old", "New");
+    effect->setDiskRenderInProgress(false);
+    effect->applyValuesQueuedDuringDiskRender();
+    EXPECT_EQ( std::string("[New]/during.png"), file->getValue() );
+}
+
+// Parameters at their default value that are set while their node renders, a number and a menu: their sets wait for
+// the end of the render, and the saves during the render, from any thread and in both formats, save them with those
+// values. They didn't save them at all: a parameter is saved only if it differs from its default, which the set hadn't
+// changed yet. The Python format also wrote the option of the menu from before the set, which doesn't change until the
+// render ends.
+TEST(ProjectAutoSave, SaveDuringRenderSavesAValueSetFromItsDefault)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    NodePtr transform = NatronTest::createNode(PLUGINID_OFX_TRANSFORM);
+    ASSERT_TRUE(transform);
+    transform->setScriptName("Queued");
+    KnobDoublePtr amount = std::dynamic_pointer_cast<KnobDouble>( transform->getKnobByName("skewX") );
+    ASSERT_TRUE(amount);
+    ASSERT_EQ( 0., amount->getValue() );
+    KnobChoicePtr filter = std::dynamic_pointer_cast<KnobChoice>( transform->getKnobByName("filter") );
+    ASSERT_TRUE(filter);
+    const int defaultFilter = filter->getValue();
+    const int newFilter = (defaultFilter == 0) ? 1 : 0;
+    const std::string newOption = filter->getEntryID_mt_safe(newFilter);
+    ASSERT_FALSE( newOption.empty() );
+    ASSERT_NE( filter->getActiveEntry().id, newOption );
+    const EffectInstancePtr effect = transform->getEffectInstance();
+    effect->setDiskRenderInProgress(true);
+    amount->setValue(2.);
+    filter->setValue(newFilter);
+    EXPECT_TRUE( amount->hasQueuedValues() );
+    EXPECT_TRUE( filter->hasQueuedValues() );
+    EXPECT_TRUE( project->saveProject( dir, QString::fromUtf8("main.ntp"), 0, eProjectFileFormatText ) );
+    EXPECT_TRUE( runWithTimeout([&]() { return project->saveProject( dir, QString::fromUtf8("other.ntp"), 0, eProjectFileFormatText ); }, 30) );
+    QCoreApplication::processEvents();
+    EXPECT_TRUE( project->saveProject( dir, QString::fromUtf8("main.py"), 0, eProjectFileFormatPython ) );
+    effect->setDiskRenderInProgress(false);
+    effect->applyValuesQueuedDuringDiskRender();
+    EXPECT_EQ( 2., amount->getValue() );
+    EXPECT_EQ( newFilter, filter->getValue() );
+    amount.reset();
+    filter.reset();
+    transform.reset();
+    for (const char * name : { "main.ntp", "other.ntp", "main.py" }) {
+        SCOPED_TRACE(name);
+        project->resetProject();
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(name) ) );
+        const NodePtr loaded = project->getNodeByName("Queued");
+        ASSERT_TRUE(loaded);
+        const KnobDoublePtr loadedAmount = std::dynamic_pointer_cast<KnobDouble>( loaded->getKnobByName("skewX") );
+        ASSERT_TRUE(loadedAmount);
+        EXPECT_EQ( 2., loadedAmount->getValue() );
+        const KnobChoicePtr loadedFilter = std::dynamic_pointer_cast<KnobChoice>( loaded->getKnobByName("filter") );
+        ASSERT_TRUE(loadedFilter);
+        EXPECT_EQ( newFilter, loadedFilter->getValue() );
+        EXPECT_EQ( newOption, loadedFilter->getActiveEntry().id );
+    }
+}
+
+// A project parameter at its default value that a node rendering to disk listens to (as through an expression that
+// reads it): its set during the render waits for the end of the render (KnobHelper::holdForDiskRender()), and the saves
+// during the render, in both formats, save it with that value. Each format has its own gate for the project parameters,
+// which left it out.
+TEST(ProjectAutoSave, SaveDuringRenderSavesAProjectParameterSetFromItsDefault)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    KnobDoublePtr frameRate = std::dynamic_pointer_cast<KnobDouble>( project->getKnobByName("frameRate") );
+    ASSERT_TRUE(frameRate);
+    const double defaultRate = frameRate->getDefaultValue(0);
+    ASSERT_EQ( defaultRate, frameRate->getValue() );
+    const double newRate = defaultRate + 6.;
+    NodePtr transform = NatronTest::createNode(PLUGINID_OFX_TRANSFORM);
+    ASSERT_TRUE(transform);
+    const KnobIPtr listening = transform->getKnobByName("rotate");
+    ASSERT_TRUE(listening);
+    frameRate->addListener(false /*isExpression*/, 0, 0, listening);
+    // removed before the reset of the project, whose values notify their listeners, also when the test fails
+    struct ListenerScope
+    {
+        KnobDoublePtr knob;
+        KnobIPtr listener;
+        ~ListenerScope() { knob->removeListener(listener.get(), 0); }
+    };
+    std::unique_ptr<ListenerScope> listenerScope( new ListenerScope{ frameRate, listening } );
+    const EffectInstancePtr effect = transform->getEffectInstance();
+    effect->setDiskRenderInProgress(true);
+    frameRate->setValue(newRate);
+    EXPECT_TRUE( frameRate->hasQueuedValues() );
+    EXPECT_TRUE( project->saveProject( dir, QString::fromUtf8("rate.ntp"), 0, eProjectFileFormatText ) );
+    EXPECT_TRUE( project->saveProject( dir, QString::fromUtf8("rate.py"), 0, eProjectFileFormatPython ) );
+    effect->setDiskRenderInProgress(false);
+    effect->applyValuesQueuedDuringDiskRender();
+    EXPECT_EQ( newRate, frameRate->getValue() );
+    listenerScope.reset();
+    transform.reset();
+    for (const char * name : { "rate.ntp", "rate.py" }) {
+        SCOPED_TRACE(name);
+        project->resetProject();
+        ASSERT_EQ( defaultRate, frameRate->getValue() );
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(name) ) );
+        EXPECT_EQ( newRate, frameRate->getValue() );
+    }
+}
+
+// The keyframes edited while the node renders, with a GUI on its parameters as in the Natron application, where the
+// edits during a render go to the GUI curves, which the internal curves get when the render ends. From another thread
+// (a Python thread, a plug-in): a key added and one removed on the rotation, and the only key of the skew removed. On
+// the main thread: a key added, which the GUI curve gets at once, then moved (the queued key must not come back at its
+// first time), another key moved and an interpolation changed (moves and interpolations need the main thread). Then a
+// save from another thread (.ntp) and one on the main thread (.py): both files have the curves as they are once the
+// render ends, the skew without animation and with its static value. The saves wrote the internal curves: without the
+// keys added, with the edits undone.
+TEST(ProjectAutoSave, SaveDuringRenderSavesTheKeyframesSetDuringIt)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    NodePtr transform = NatronTest::createNode(PLUGINID_OFX_TRANSFORM);
+    ASSERT_TRUE(transform);
+    transform->setScriptName("Animated");
+    KnobDoublePtr rotation = std::dynamic_pointer_cast<KnobDouble>( transform->getKnobByName("rotate") );
+    ASSERT_TRUE(rotation);
+    for (double t : { 10., 20., 30. }) {
+        rotation->setValueAtTime(t, t, ViewSpec::all(), 0);
+    }
+    KnobDoublePtr skew = std::dynamic_pointer_cast<KnobDouble>( transform->getKnobByName("skewY") );
+    ASSERT_TRUE(skew);
+    skew->setValueAtTime(10., 0.5, ViewSpec::all(), 0);
+    const std::shared_ptr<KnobGuiI> rotationGui = std::make_shared<NatronTest::CurvesOnlyKnobGui>(rotation);
+    rotation->setKnobGuiPointer(rotationGui);
+    const std::shared_ptr<KnobGuiI> skewGui = std::make_shared<NatronTest::CurvesOnlyKnobGui>(skew);
+    skew->setKnobGuiPointer(skewGui);
+    const EffectInstancePtr effect = transform->getEffectInstance();
+    effect->setDiskRenderInProgress(true);
+    // (the KnobI interface, which the Python API, the plug-ins and the curve editor call)
+    KnobI* knob = rotation.get();
+    KnobI* skewKnob = skew.get();
+    std::thread setter([&]() {
+        rotation->setValueAtTime(40., 40., ViewSpec::all(), 0);
+        knob->deleteValueAtTime(eCurveChangeReasonInternal, 20., ViewSpec::all(), 0, false);
+        skewKnob->deleteValueAtTime(eCurveChangeReasonInternal, 10., ViewSpec::all(), 0, false);
+    });
+    setter.join();
+    rotation->setValueAtTime(1., 100., ViewSpec::all(), 0);
+    KeyFrame moved;
+    EXPECT_TRUE( knob->moveValueAtTime(eCurveChangeReasonInternal, 1., ViewSpec::all(), 0, 4., 0., &moved) );
+    EXPECT_TRUE( knob->moveValueAtTime(eCurveChangeReasonInternal, 10., ViewSpec::all(), 0, 2., 0., &moved) );
+    KeyFrame constant;
+    EXPECT_TRUE( knob->setInterpolationAtTime(eCurveChangeReasonInternal, ViewSpec::all(), 0, 30., eKeyframeTypeConstant, &constant) );
+    EXPECT_TRUE( runWithTimeout([&]() { return project->saveProject( dir, QString::fromUtf8("keys.ntp"), 0, eProjectFileFormatText ); }, 30) );
+    QCoreApplication::processEvents();
+    EXPECT_TRUE( project->saveProject( dir, QString::fromUtf8("keys.py"), 0, eProjectFileFormatPython ) );
+    effect->setDiskRenderInProgress(false);
+    effect->applyValuesQueuedDuringDiskRender();
+
+    // the curves once the render ended, then those of each file
+    auto keysOf = [](const KnobIPtr & param) {
+        std::vector<std::pair<double, KeyframeTypeEnum> > keys;
+        const CurvePtr curve = param ? param->getCurve(ViewIdx(0), 0) : CurvePtr();
+        if (curve) {
+            for (const KeyFrame& key : curve->getKeyFrames_mt_safe()) {
+                keys.push_back( std::make_pair( key.getTime(), key.getInterpolation() ) );
+            }
+        }
+
+        return keys;
+    };
+    const std::vector<std::pair<double, KeyframeTypeEnum> > expected = keysOf(rotation);
+    ASSERT_EQ( 4u, expected.size() );
+    EXPECT_EQ( 5., expected[0].first );
+    EXPECT_EQ( 12., expected[1].first );
+    EXPECT_EQ( 30., expected[2].first );
+    EXPECT_EQ( eKeyframeTypeConstant, expected[2].second );
+    EXPECT_EQ( 40., expected[3].first );
+    EXPECT_FALSE( skew->isAnimated(0) );
+    const double skewValue = skew->getValue();
+    EXPECT_EQ( 0., skewValue ); // the static value: the removal doesn't copy the key's 0.5
+    rotation.reset();
+    skew.reset();
+    transform.reset();
+    for (const char * name : { "keys.ntp", "keys.py" }) {
+        SCOPED_TRACE(name);
+        project->resetProject();
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(name) ) );
+        const NodePtr loaded = project->getNodeByName("Animated");
+        ASSERT_TRUE(loaded);
+        EXPECT_EQ( expected, keysOf( loaded->getKnobByName("rotate") ) );
+        const KnobDoublePtr loadedSkew = std::dynamic_pointer_cast<KnobDouble>( loaded->getKnobByName("skewY") );
+        ASSERT_TRUE(loadedSkew);
+        EXPECT_FALSE( loadedSkew->isAnimated(0) );
+        EXPECT_EQ( skewValue, loadedSkew->getValue() );
     }
 }

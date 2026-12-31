@@ -84,9 +84,9 @@ class Node
     , public std::enable_shared_from_this<Node>
     , public CacheEntryHolder
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
 
@@ -233,8 +233,8 @@ public:
     ///function called by EffectInstance to create a knob
     template <class K>
     std::shared_ptr<K> createKnob(const std::string &description,
-                                    int dimension = 1,
-                                    bool declaredByPlugin = true)
+                                  int dimension = 1,
+                                  bool declaredByPlugin = true)
     {
         return appPTR->getKnobFactory().createKnob<K>(getEffectInstance(), description, dimension, declaredByPlugin);
     }
@@ -491,8 +491,8 @@ public:
      **/
     ImagePlaneDesc findClosestSupportedComponents(int inputNb, const ImagePlaneDesc& comp) const;
     static ImagePlaneDesc findClosestInList(const ImagePlaneDesc& comp,
-                                             const std::list<ImagePlaneDesc> &components,
-                                             bool multiPlanar);
+                                            const std::list<ImagePlaneDesc> &components,
+                                            bool multiPlanar);
 
     ImageBitDepthEnum getBestSupportedBitDepth() const;
     bool isSupportedBitDepth(ImageBitDepthEnum depth) const;
@@ -700,9 +700,9 @@ public:
                                   std::list<std::list<std::pair<Point, double> > >* strokes,
                                   int* strokeIndex) const;
     ImagePtr getOrRenderLastStrokeImage(unsigned int mipmapLevel,
-                                                        double par,
-                                                        const ImagePlaneDesc& components,
-                                                        ImageBitDepthEnum depth) const;
+                                        double par,
+                                        const ImagePlaneDesc& components,
+                                        ImageBitDepthEnum depth) const;
 
     void setWhileCreatingPaintStroke(bool creating);
     bool isDuringPaintStrokeCreation() const;
@@ -1284,6 +1284,8 @@ public:
 
 
     U64 getKnobsAge() const;
+    // and whether it was drawn in this session (a change of the node since its creation or its load, #1124)
+    U64 getKnobsAge(bool* uniqueToSession) const;
 
     /**
      * @brief Gives this node the keys of its images in the caches that a project saved (its cache ID and its knobs
@@ -1296,6 +1298,14 @@ public:
      * (Project::noteCacheKeysOfPythonProject()). Main thread only.
      **/
     void setCacheKeys(const std::string& cacheID, U64 knobsAge, U64 valuesDigest);
+
+private:
+
+    // Gives this node the cache ID that a project saved, unless another node has it or another project gave it (see
+    // setCacheKeys()); the images cached under its current ID are removed. Main thread only.
+    void adoptSavedCacheID(const std::string& cacheID);
+
+public:
 
     /**
      * @brief A digest of the values of the node, as a Python project writes them (exportAllNodeKnobs()), without the
@@ -2167,9 +2177,9 @@ private:
 class InspectorNode
     : public Node
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
 
