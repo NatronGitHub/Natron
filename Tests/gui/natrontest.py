@@ -853,6 +853,18 @@ def click_page(node, label):
     check(bar.currentIndex() == labels.index(label), "the click did not show the page %r" % label)
 
 
+def find_action(actions, text):
+    """The action named text (without its &) among actions and their menus, or None."""
+    for a in actions:
+        if a.text().replace("&", "") == text:
+            return a
+        if a.menu() is not None:
+            found = find_action(a.menu().actions(), text)
+            if found is not None:
+                return found
+    return None
+
+
 def undo_action():
     """The Edit > Undo action (that of the active undo stack): trigger() undoes, with the focus where it is."""
     QtCore, QtGui, QtWidgets = qt_modules()

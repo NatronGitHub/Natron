@@ -2004,7 +2004,9 @@ ViewerGL::mousePressEvent(QMouseEvent* e)
     // tools paint on any click) would prevent picking (#206).
     const bool pickColorClick = isMouseShortcut(kShortcutGroupViewer, kShortcutIDMousePickColor, modifiers, button);
     const bool pickInputColorClick = isMouseShortcut(kShortcutGroupViewer, kShortcutIDMousePickInputColor, modifiers, button);
-    const bool rectanglePickClick = isMouseShortcut(kShortcutGroupViewer, kShortcutIDMouseRectanglePick, modifiers, button);
+    const bool rectanglePickInputClick = isMouseShortcut(kShortcutGroupViewer, kShortcutIDMouseRectanglePickInput, modifiers, button);
+    const bool rectanglePickClick = rectanglePickInputClick ||
+                                    isMouseShortcut(kShortcutGroupViewer, kShortcutIDMouseRectanglePick, modifiers, button);
     const bool pickerTakesClick = hasPickers && displayingImage() &&
                                   ( pickColorClick || pickInputColorClick || rectanglePickClick ||
                                     ( (_imp->pickerState != ePickerStateInactive) && buttonDownIsLeft(e) ) );
@@ -2038,12 +2040,17 @@ ViewerGL::mousePressEvent(QMouseEvent* e)
             _imp->ms = eMouseStatePickingInputColor;
             mustRedraw = true;
             overlaysCaught = true;
+        } else {
+            // the node has no input here: also erase the mark of the previous pick
+            _imp->pickerState = ePickerStateInactive;
+            mustRedraw = true;
         }
     }
 
     if ( !overlaysCaught && rectanglePickClick && displayingImage() ) {
         // start picker with rectangle selection (picked color is the average over the rectangle)
         _imp->pickerState = ePickerStateRectangle;
+        _imp->pickerRectFromInput = rectanglePickInputClick;
         _imp->pickerRect.setTopLeft(zoomPos);
         _imp->pickerRect.setBottomRight(zoomPos);
         _imp->ms = eMouseStateBuildingPickerRectangle;
@@ -2191,6 +2198,15 @@ ViewerGL::mouseReleaseEvent(QMouseEvent* e)
 
     if (_imp->ms == eMouseStateBuildingPickerRectangle) {
         updateRectangleColorPicker();
+        if ( _imp->pickerRectFromInput && !hasInputOfViewedNode() ) {
+            // nothing to pick from: as in mousePressEvent() for a single point. A rectangle that holds no pixel (a click
+            // without a drag) doesn't end the picking
+            _imp->pickerState = ePickerStateInactive;
+            if ( _imp->viewerTab->getGui()->hasPickers() ) {
+                _imp->viewerTab->getGui()->clearColorPickers();
+                unsetCursor();
+            }
+        }
     }
 
     if (_imp->ms == eMouseStateSelecting) {
@@ -3952,10 +3968,9 @@ ViewerGL::getViewerTab() const
 bool
 ViewerGL::pickColorInternal(double x,
                             double y,
-                            bool /*pickInput*/)
+                            bool pickInput,
+                            bool setParams)
 {
-
-//#pragma message WARN("Todo: use pickInput")
     float r, g, b, a;
     QPointF imgPos;
     {
@@ -3967,11 +3982,20 @@ ViewerGL::pickColorInternal(double x,
     bool linear = appPTR->getCurrentSettings()->getColorPickerLinear();
     bool ret = false;
     for (int i = 0; i < 2; ++i) {
+        // the parameters, those with a curve too, take the color of A
+        const bool toParams = setParams && (i == 0);
         // imgPos must be in canonical coordinates
         unsigned int mmLevel;
-        bool picked = getColorAt(imgPos.x(), imgPos.y(), linear, i, &r, &g, &b, &a, &mmLevel);
+        bool picked;
+        if (pickInput) {
+            // the pixel under the pointer
+            const RectD pixel( imgPos.x(), imgPos.y(), imgPos.x() + 1e-3, imgPos.y() + 1e-3 );
+            picked = getColorOfImageAt(renderInputOfViewedNode(i, pixel), imgPos.x(), imgPos.y(), linear, &r, &g, &b, &a, &mmLevel);
+        } else {
+            picked = getColorAt(imgPos.x(), imgPos.y(), linear, i, &r, &g, &b, &a, &mmLevel);
+        }
         if (picked) {
-            if (i == 0) {
+            if (toParams) {
                 _imp->viewerTab->getGui()->setColorPickersColor(r, g, b, a);
             }
             _imp->infoViewer[i]->setColorApproximated(mmLevel > 0);
@@ -3981,17 +4005,57 @@ ViewerGL::pickColorInternal(double x,
             }
             _imp->infoViewer[i]->setColor(r, g, b, a);
             ret = true;
-            {
+            if (toParams) {
                 OfxRGBAColourD interactColor = {r,g,b,a};
                 setParametricParamsPickerColor(interactColor, true, true);
             }
         } else {
             _imp->infoViewer[i]->setColorValid(false);
-            setParametricParamsPickerColor(OfxRGBAColourD(), false, false);
+            if (toParams) {
+                setParametricParamsPickerColor(OfxRGBAColourD(), false, false);
+            }
         }
     }
 
     return ret;
+}
+
+bool
+ViewerGL::isInputShown(int textureIndex) const
+{
+    // the last image of B stays after the wipe is turned off
+    return (textureIndex == 0) || (getCompositingOperator() != eViewerCompositingOperatorNone);
+}
+
+ImagePtr
+ViewerGL::renderInputOfViewedNode(int textureIndex,
+                                  const RectD& roi)
+{
+    if ( !isInputShown(textureIndex) ) {
+        return ImagePtr();
+    }
+    // nothing to pick from if the viewer has no image for this input
+    const ImagePtr displayed = getLastRenderedImageByMipmapLevel( textureIndex, getMipmapLevelCombinedToZoomFactor() );
+
+    if (!displayed) {
+        return ImagePtr();
+    }
+
+    return getInternalNode()->renderInputOfViewedNode( textureIndex, getCurrentlyDisplayedTime(), getCurrentView(),
+                                                       displayed->getMipmapLevel(), roi, displayed->getComponents() );
+}
+
+bool
+ViewerGL::hasInputOfViewedNode() const
+{
+    for (int i = 0; i < 2; ++i) {
+        // not whether there is an image: the viewer may still show a texture whose image was removed from the cache
+        if ( isInputShown(i) && getInternalNode()->getInputOfViewedNode(i) ) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // used for the ctrl-click color picker (not the information bar at the bottom of the viewer)
@@ -4006,7 +4070,7 @@ ViewerGL::pickColor(double x,
         bool res = false;
         const std::list<ViewerTab*>& allViewers = _imp->viewerTab->getGui()->getViewersList();
         for (std::list<ViewerTab*>::const_iterator it = allViewers.begin(); it != allViewers.end(); ++it) {
-            bool ret = (*it)->getViewer()->pickColorInternal(x, y, pickInput);
+            bool ret = (*it)->getViewer()->pickColorInternal(x, y, pickInput, (*it)->getViewer() == this);
             if ( (*it)->getViewer() == this ) {
                 res = ret;
             }
@@ -4014,7 +4078,7 @@ ViewerGL::pickColor(double x,
 
         return res;
     } else {
-        return pickColorInternal(x, y, pickInput);
+        return pickColorInternal(x, y, pickInput, true);
     }
 }
 
@@ -4126,20 +4190,22 @@ ViewerGL::updateRectangleColorPicker()
     if (isSync) {
         const std::list<ViewerTab*>& allViewers = _imp->viewerTab->getGui()->getViewersList();
         for (std::list<ViewerTab*>::const_iterator it = allViewers.begin(); it != allViewers.end(); ++it) {
-            (*it)->getViewer()->updateRectangleColorPickerInternal();
+            (*it)->getViewer()->updateRectangleColorPickerInternal(_imp->pickerRect, _imp->pickerRectFromInput, (*it)->getViewer() == this);
         }
     } else {
-        updateRectangleColorPickerInternal();
+        updateRectangleColorPickerInternal(_imp->pickerRect, _imp->pickerRectFromInput, true);
     }
 }
 
 void
-ViewerGL::updateRectangleColorPickerInternal()
+ViewerGL::updateRectangleColorPickerInternal(const QRectF& rectangle,
+                                             bool fromInput,
+                                             bool setParams)
 {
     float r, g, b, a;
     bool linear = appPTR->getCurrentSettings()->getColorPickerLinear();
-    QPointF topLeft = _imp->pickerRect.topLeft();
-    QPointF btmRight = _imp->pickerRect.bottomRight();
+    QPointF topLeft = rectangle.topLeft();
+    QPointF btmRight = rectangle.bottomRight();
     RectD rect;
 
     rect.set_left( std::min( topLeft.x(), btmRight.x() ) );
@@ -4147,10 +4213,14 @@ ViewerGL::updateRectangleColorPickerInternal()
     rect.set_bottom( std::min( topLeft.y(), btmRight.y() ) );
     rect.set_top( std::max( topLeft.y(), btmRight.y() ) );
     for (int i = 0; i < 2; ++i) {
+        // the parameters, those with a curve too, take the color of A
+        const bool toParams = setParams && (i == 0);
         unsigned int mm;
-        bool picked = getColorAtRect(rect, linear, i, &r, &g, &b, &a, &mm);
+        const bool picked = fromInput ?
+                            getColorOfImageAtRect(renderInputOfViewedNode(i, rect), rect, linear, &r, &g, &b, &a, &mm) :
+                            getColorAtRect(rect, linear, i, &r, &g, &b, &a, &mm);
         if (picked) {
-            if (i == 0) {
+            if (toParams) {
                 _imp->viewerTab->getGui()->setColorPickersColor(r, g, b, a);
             }
             _imp->infoViewer[i]->setColorValid(true);
@@ -4160,11 +4230,15 @@ ViewerGL::updateRectangleColorPickerInternal()
             _imp->infoViewer[i]->setColorApproximated(mm > 0);
             _imp->infoViewer[i]->setColor(r, g, b, a);
 
-            OfxRGBAColourD c = {r,g,b,a};
-            setParametricParamsPickerColor(c, true, true);
+            if (toParams) {
+                OfxRGBAColourD c = {r,g,b,a};
+                setParametricParamsPickerColor(c, true, true);
+            }
         } else {
             _imp->infoViewer[i]->setColorValid(false);
-            setParametricParamsPickerColor(OfxRGBAColourD(), false, false);
+            if (toParams) {
+                setParametricParamsPickerColor(OfxRGBAColourD(), false, false);
+            }
         }
     }
 }
@@ -4631,13 +4705,25 @@ ViewerGL::getColorAt(double x,
 {
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
-    assert(r && g && b && a);
     assert(textureIndex == 0 || textureIndex == 1);
 
-
     unsigned int mipmapLevel = (unsigned int)getMipmapLevelCombinedToZoomFactor();
-    ImagePtr image = getLastRenderedImageByMipmapLevel(textureIndex, mipmapLevel);
 
+    return getColorOfImageAt(getLastRenderedImageByMipmapLevel(textureIndex, mipmapLevel), x, y, forceLinear, r, g, b, a, imgMmlevel);
+}
+
+bool
+ViewerGL::getColorOfImageAt(const ImagePtr& image,
+                            double x,
+                            double y,           // x and y in canonical coordinates
+                            bool forceLinear,
+                            float* r,
+                            float* g,
+                            float* b,
+                            float* a,
+                            unsigned int* imgMmlevel)
+{
+    assert(r && g && b && a);
 
     if (!image) {
         return false;
@@ -4716,7 +4802,7 @@ ViewerGL::getColorAt(double x,
     *imgMmlevel = image->getMipmapLevel();
 
     return gotval;
-} // getColorAt
+} // getColorOfImageAt
 
 bool
 ViewerGL::getColorAtRect(const RectD &rect, // rectangle in canonical coordinates
@@ -4730,22 +4816,38 @@ ViewerGL::getColorAtRect(const RectD &rect, // rectangle in canonical coordinate
 {
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
-    assert(r && g && b && a);
     assert(textureIndex == 0 || textureIndex == 1);
 
     unsigned int mipmapLevel = (unsigned int)getMipmapLevelCombinedToZoomFactor();
-    ImagePtr image = getLastRenderedImageByMipmapLevel(textureIndex, mipmapLevel);
 
+    return getColorOfImageAtRect(getLastRenderedImageByMipmapLevel(textureIndex, mipmapLevel), rect, forceLinear, r, g, b, a, imgMm);
+}
+
+bool
+ViewerGL::getColorOfImageAtRect(const ImagePtr& image,
+                                const RectD &rect, // rectangle in canonical coordinates
+                                bool forceLinear,
+                                float* r,
+                                float* g,
+                                float* b,
+                                float* a,
+                                unsigned int* imgMm)
+{
+    assert(r && g && b && a);
+
+    unsigned int mipmapLevel = 0;
+    double par = 1.;
     if (image) {
         mipmapLevel = image->getMipmapLevel();
+        par = image->getPixelAspectRatio();
         *imgMm = mipmapLevel;
     }
 
     ///Convert to pixel coords
     RectI rectPixel;
-    rectPixel.x1 = int( std::floor( rect.left() ) ) >> mipmapLevel;
+    rectPixel.x1 = int( std::floor(rect.left() / par) ) >> mipmapLevel;
     rectPixel.y1 = int( std::floor( rect.bottom() ) ) >> mipmapLevel;
-    rectPixel.x2 = int( std::floor( rect.right() ) ) >> mipmapLevel;
+    rectPixel.x2 = int( std::floor(rect.right() / par) ) >> mipmapLevel;
     rectPixel.y2 = int( std::floor( rect.top() ) ) >> mipmapLevel;
     assert( rect.bottom() <= rect.top() && rect.left() <= rect.right() );
     assert( rectPixel.y1 <= rectPixel.y2 && rectPixel.x1 <= rectPixel.x2 );
@@ -4908,7 +5010,7 @@ ViewerGL::getColorAtRect(const RectD &rect, // rectangle in canonical coordinate
     }
 
     return false;
-} // getColorAtRect
+} // getColorOfImageAtRect
 
 int
 ViewerGL::getCurrentlyDisplayedTime() const

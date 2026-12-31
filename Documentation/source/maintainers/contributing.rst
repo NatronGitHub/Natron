@@ -292,8 +292,18 @@ state, the project and the displayed pixels (``Tests/gui``):
   centre drag, Shift+F, Switch Input A and B (the right-click menu).
 - ``test_viewer_proxy_roi_pause``: the proxy mode (Ctrl+P, its button, Alt+1 to Alt+5, its menu), the region of
   interest (Alt+W and a drag from each corner, an edge drag past the opposite edge, Shift+W), the pause (P and its button).
+- ``test_viewer_button_state``: the keys of the pause, clip to format, region of interest and playback buttons after a
+  press on the button released outside it, and clicks on clip to format and full frame after a script changed them.
 - ``test_viewer_color_picker``: the info bar (bounding box, pointer position and colour), Ctrl+click and
   Ctrl+Shift+drag colour picking.
+- ``test_viewer_pick_input_color``: Ctrl+Alt+click and Ctrl+Alt+Shift+drag, which pick the colour of the input of the
+  viewed node: a Grade (also into its own white point), a Dot after it, the disabled Grade, a Merge, a Group, a Viewer
+  inside a Group, an input that only renders at full scale, a pixel aspect ratio of 2, a node without input, and a wipe.
+- ``test_viewer_pick_input_gil``: Ctrl+Alt+click from a script, while a render of the picked node evaluates an expression.
+- ``test_viewer_synchronized_pick``: the colour pickers with synchronized viewers: each viewer shows the colour of its
+  image, the colour parameter gets that of the viewer clicked.
+- ``test_viewer_pick_curve_color``: the picked colour that a parameter interact is drawn with (as the curves of
+  ColorLookup), which is that of the input A, without a wipe, with one, and once it is turned off.
 - ``test_viewer_frame_stepping``: the frame, increment and keyframe keys and buttons, the current frame field, the
   playback in and out points, playback forward and backward (L, J) and stop (K), the frames it shows, its loop at
   the in and out points and the Bounce mode, a keyframe seek and parameter changes during a playback.

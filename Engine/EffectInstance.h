@@ -867,6 +867,13 @@ public:
     EffectInstancePtr getNearestNonDisabled() const;
 
     /**
+     * @brief Returns the input that this node passes through when it is disabled: its main input (B of a Merge), else its
+     * first connected input that is not optional, else its first connected input, which can then be a mask. NULL if no
+     * input is connected.
+     **/
+    EffectInstancePtr getInputPassedWhenDisabled() const;
+
+    /**
      * @brief Same as getNearestNonDisabled except that it looks for the nearest non identity node, following the
      * identity input of each identity node.
      * This function calls the action isIdentity and getRegionOfDefinition and can be expensive!

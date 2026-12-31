@@ -52,7 +52,9 @@ CLANG_DIAG_ON(deprecated)
 #include "Engine/Lut.h"
 #include "Engine/MemoryFile.h"
 #include "Engine/MemoryInfo.h" // printAsRAM
+#include "Engine/GroupInput.h"
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OpenGLViewerI.h"
 #include "Engine/OutputSchedulerThread.h"
@@ -3438,6 +3440,149 @@ ViewerInstance::getActiveInputs(int & a,
         isInspector->getActiveInputs(a, b);
     }
 }
+
+/**
+ * @brief The node that the user views on an input of a viewer: Dots are skipped, and a Viewer in a Group that shows an
+ * Input node of the Group views the node connected to it. Not Node::getInput(), which gives the last node inside a Group.
+ **/
+static NodePtr
+getViewedNode(const NodePtr& viewer,
+              int inputNb)
+{
+    NodePtr node = viewer->getRealInput(inputNb);
+
+    while (node) {
+        if (node->getPluginID() == PLUGINID_NATRON_DOT) {
+            node = node->getRealInput(0);
+        } else if ( dynamic_cast<GroupInput*>( node->getEffectInstance().get() ) ) {
+            const NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( node->getGroup() );
+            if (!group) {
+                return NodePtr();
+            }
+            std::vector<NodePtr> inputs;
+            group->getInputs(&inputs, false);
+            node = group->getNode()->getRealInput( std::find(inputs.begin(), inputs.end(), node) - inputs.begin() );
+        } else {
+            break;
+        }
+    }
+
+    return node;
+}
+
+static bool
+isNodeInGroup(const NodePtr& node,
+              const NodeGroup* group)
+{
+    NodeGroupPtr container = std::dynamic_pointer_cast<NodeGroup>( node->getGroup() );
+
+    while ( container && (container.get() != group) ) {
+        container = std::dynamic_pointer_cast<NodeGroup>( container->getNode()->getGroup() );
+    }
+
+    return bool(container);
+}
+
+/**
+ * @brief What the node passes through when it is disabled. Disabling a Group disables every node inside: the image is the
+ * one that they pass through, from the last one.
+ **/
+static EffectInstancePtr
+getInputPassedByDisabledNode(const NodePtr& node)
+{
+    const NodeGroup* group = node->isEffectGroup();
+
+    if (!group) {
+        return node->getEffectInstance()->getInputPassedWhenDisabled();
+    }
+    const NodePtr last = group->getOutputNodeInput(false);
+    EffectInstancePtr input = last ? last->getEffectInstance() : EffectInstancePtr();
+    while ( input && isNodeInGroup(input->getNode(), group) ) {
+        input = input->getInputPassedWhenDisabled();
+    }
+
+    return input;
+}
+
+EffectInstancePtr
+ViewerInstance::getInputOfViewedNode(int textureIndex) const
+{
+    int activeInputs[2];
+
+    getActiveInputs(activeInputs[0], activeInputs[1]);
+    const NodePtr viewed = (activeInputs[textureIndex] < 0) ? NodePtr() : getViewedNode(getNode(), activeInputs[textureIndex]);
+
+    return viewed ? getInputPassedByDisabledNode(viewed) : EffectInstancePtr();
+}
+
+ImagePtr
+ViewerInstance::renderInputOfViewedNode(int textureIndex,
+                                        double time,
+                                        ViewIdx view,
+                                        unsigned int mipmapLevel,
+                                        const RectD& roi,
+                                        const ImagePlaneDesc& plane)
+{
+    PythonGILUnlocker gilUnlocker; // if this thread holds the GIL: it may wait for a render that needs it
+    const EffectInstancePtr input = getInputOfViewedNode(textureIndex);
+
+    if ( !input || roi.isNull() ) {
+        return ImagePtr();
+    }
+    const NodePtr inputNode = input->getNode();
+    const double par = input->getAspectRatio(-1);
+    const RectI renderWindow = roi.toPixelEnclosing(mipmapLevel, par);
+    // whole pixels: the request pass gives the regions that the nodes upstream render
+    const RectD canonicalRenderWindow = renderWindow.toCanonical_noClipping(mipmapLevel, par);
+    ImagePlaneDesc requestedPlane = plane;
+    if ( plane.isColorPlane() ) {
+        ImagePlaneDesc pairedPlane;
+        input->getMetadataComponents(-1, &requestedPlane, &pairedPlane);
+    }
+
+    AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(false, 0);
+    ParallelRenderArgsSetter frameRenderArgs( time,
+                                              view,
+                                              true, // isRenderUserInteraction
+                                              false, // isSequential
+                                              abortInfo,
+                                              inputNode, // tree root
+                                              textureIndex,
+                                              getTimeline().get(),
+                                              NodePtr(), // rotoPaint node
+                                              false, // isAnalysis
+                                              false, // draftMode
+                                              RenderStatsPtr() );
+    FrameRequestMap request;
+    if (EffectInstance::computeRequestPass(time, view, mipmapLevel, canonicalRenderWindow, inputNode, request) == eStatusFailed) {
+        return ImagePtr();
+    }
+    frameRenderArgs.updateNodesRequest(request);
+
+    std::map<ImagePlaneDesc, ImagePtr> planes;
+    try {
+        EffectInstance::RenderRoIArgs renderArgs( time,
+                                                  RenderScale::fromMipmapLevel(mipmapLevel),
+                                                  mipmapLevel,
+                                                  view,
+                                                  false, // byPassCache
+                                                  renderWindow,
+                                                  RectD(), // the region of definition: computed by renderRoI()
+                                                  std::list<ImagePlaneDesc>(1, requestedPlane),
+                                                  input->getBitDepth(-1),
+                                                  false, // calledFromGetImage
+                                                  this,
+                                                  eStorageModeRAM,
+                                                  time );
+        if (input->renderRoI(renderArgs, &planes) != EffectInstance::eRenderRoIRetCodeOk) {
+            return ImagePtr();
+        }
+    } catch (const std::exception&) {
+        return ImagePtr();
+    }
+
+    return planes.empty() ? ImagePtr() : planes.begin()->second;
+} // ViewerInstance::renderInputOfViewedNode
 
 void
 ViewerInstance::setInputA(int inputNb)

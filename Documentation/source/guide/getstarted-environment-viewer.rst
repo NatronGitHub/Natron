@@ -282,6 +282,12 @@ picker:
 - :kbd:`Ctrl` + left-click picks the color of one pixel (hold and drag to
   update it);
 - :kbd:`Ctrl+Shift` + left-drag picks the average color of a rectangle;
+- :kbd:`Ctrl+Alt` + left-click, or :kbd:`Ctrl+Alt+Shift` + left-drag for a
+  rectangle, picks from the input of the viewed node instead: the color that
+  the Viewer would show if the node were disabled. For example, pick the
+  white point of a **Grade** while viewing its result. For a node with
+  several inputs, this is the main one (**B** for a **Merge**); a **Group** or
+  a PyPlug counts as one node;
 - a left-click without modifier turns the picker off.
 
 The color picker also sets color parameters: in the properties panel of a

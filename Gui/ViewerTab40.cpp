@@ -266,7 +266,7 @@ ViewerTab::isViewerPaused(int texIndex) const
 void
 ViewerTab::toggleViewerPauseMode(bool allInputs)
 {
-    bool isPaused = _imp->pauseButton->isDown();
+    bool isPaused = _imp->pauseButton->isChecked();
 
     setViewerPaused(!isPaused, allInputs);
 }
@@ -1294,7 +1294,7 @@ ViewerTab::onGainSliderEditingFinished(bool hasMovedOnce)
 bool
 ViewerTab::isViewersSynchroEnabled() const
 {
-    return _imp->syncViewerButton->isDown();
+    return _imp->syncViewerButton->isChecked(); // not isDown(), which Qt resets when a press on the button is released outside it
 }
 
 void

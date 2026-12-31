@@ -198,6 +198,7 @@ struct ViewerGL::Implementation
     PickerStateEnum pickerState;
     QPointF lastPickerPos;
     QRectF pickerRect;
+    bool pickerRectFromInput; //< the rectangle picks from the input of the viewed node
 
     // projection info, only used by the main thread
     QPointF glShadow; //!< pixel size in projection coordinates - used to create shadow

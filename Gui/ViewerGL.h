@@ -681,15 +681,31 @@ private:
                                              const RectD & rod, // in canonical coordinates
                                              const RectD & dispW, // in canonical coordinates
                                              int texIndex);
+
+    // as getColorAt() and getColorAtRect(), for any image (false if it is NULL)
+    bool getColorOfImageAt(const ImagePtr& image, double x, double y, bool forceLinear, float* r, float* g, float* b, float* a, unsigned int* mipmapLevel);
+    bool getColorOfImageAtRect(const ImagePtr& image, const RectD& rect, bool forceLinear, float* r, float* g, float* b, float* a, unsigned int* mipmapLevel);
+
+    bool isInputShown(int textureIndex) const; // A, and B with a compositing operator
+
+    // the region roi (canonical coordinates) of the input of the node that the viewer shows, of the same plane and at
+    // the same mipmap level as the image shown; NULL if there is none
+    ImagePtr renderInputOfViewedNode(int textureIndex, const RectD& roi);
+
+    // false if no node shown has an input to pick from
+    bool hasInputOfViewedNode() const;
+
     void updateRectangleColorPicker();
-    void updateRectangleColorPickerInternal();
+    // rectangle in canonical coordinates; fromInput: of the input of the viewed node. setParams: the color also goes to the
+    // parameters that pick (only for the viewer that the user clicked, when the viewers are synchronized)
+    void updateRectangleColorPickerInternal(const QRectF& rectangle, bool fromInput, bool setParams);
 
 
     /**
      * @brief X and Y are in widget coords!
      **/
     bool pickColor(double x, double y, bool pickInput);
-    bool pickColorInternal(double x, double y, bool pickInput);
+    bool pickColorInternal(double x, double y, bool pickInput, bool setParams); // setParams: see updateRectangleColorPickerInternal()
 
 
     static double currentTimeForEvent(QInputEvent* e);

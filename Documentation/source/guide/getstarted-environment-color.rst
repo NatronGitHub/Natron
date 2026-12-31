@@ -129,7 +129,11 @@ You can set a color parameter from the image shown in a
    pressed and move the mouse to pick continuously.
 3. To pick the average color of an area, :kbd:`Ctrl+Shift` + drag
    (:kbd:`Cmd+Shift` + drag on macOS) to draw a rectangle.
-4. When you are done, click the swatch again, or click anywhere in the Viewer
+4. To pick from the input of the node that the Viewer shows, add :kbd:`Alt`
+   (:kbd:`Option` on macOS): :kbd:`Ctrl+Alt` + click for a pixel,
+   :kbd:`Ctrl+Alt+Shift` + drag for a rectangle. For example, set the white
+   point of a **Grade** from its source while you view its result.
+5. When you are done, click the swatch again, or click anywhere in the Viewer
    without a modifier key.
 
 Before your first :kbd:`Ctrl` + click, any mouse press in the Viewer turns the
