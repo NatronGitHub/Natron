@@ -74,9 +74,11 @@ def held(nodes, action):
     wait_idle()
 
 
-def replace(node, text, key="Return", answers=(), group=app, target="NodeGraph", rendered=()):
+def replace(node, text, key="Return", answers=(), group=app, target="NodeGraph", rendered=(),
+            during=lambda send: send()):
     """Replaces node, of the project or of group, whose graph is target, with the plug-in of the entry text of the
-    dialog, while the nodes rendered are being rendered (see held()); returns the node created (None if none)."""
+    dialog, while the nodes rendered are being rendered (see held()): during(send) sends the key that does it. Returns
+    the node created (None if none)."""
     before = set(graph(group))
     open_replace_dialog(node, target)
     edits = find_widgets(lambda w: w.objectName() == "NodeCreationDialogLineEdit" and w.isVisible())
@@ -84,7 +86,7 @@ def replace(node, text, key="Return", answers=(), group=app, target="NodeGraph",
     edits[0].setText(text)
     wait_idle()
     NatronGuiTest.setDialogAnswers(list(answers))
-    held(rendered, lambda: NatronGuiTest.sendKey("NodeCreationDialogLineEdit", key))
+    held(rendered, lambda: during(lambda: NatronGuiTest.sendKey("NodeCreationDialogLineEdit", key)))
     NatronGuiTest.setDialogAnswers([])
     created = [n for n in group.getChildren() if n.getScriptName() not in before]
     check(len(created) <= 1, "%s created %r" % (text, [n.getScriptName() for n in created]))
@@ -353,6 +355,49 @@ check_rendered("SrcSmall", "the undo")
 held(rendered, lambda: NatronGuiTest.sendKey("NodeGraph", redo_shortcut()))
 check_rendered(solid.getScriptName(), "the redo")
 undo()
+
+
+def press_undo():
+    NatronGuiTest.sendKey("NodeGraph", "Ctrl+Z")
+
+
+def press_redo():
+    NatronGuiTest.sendKey("NodeGraph", redo_shortcut())
+
+
+# the same with the undo, then the redo, before the render that they started in ends
+index = undo_index("NodeGraph")
+check(replace(source, "Solid", rendered=rendered, during=lambda send: (send(), press_undo())) is None,
+      "the undo during the render of the replacement did nothing")
+check(undo_index("NodeGraph") == index, "undo index: %r instead of %r" % (undo_index("NodeGraph"), index))
+check_rendered("SrcSmall", "the replacement and its undo")
+solid = replace(source, "Solid", rendered=rendered, during=lambda send: (send(), press_undo(), press_redo()))
+check(solid is not None, "the redo during the render of the replacement did nothing")
+check_rendered(solid.getScriptName(), "the replacement, its undo and its redo")
+held(rendered, lambda: (press_undo(), press_redo()))
+check_rendered(solid.getScriptName(), "the undo and the redo")
+undo()
+
+# a reader that the user connects during the render that the node is then replaced in reads the new node too
+number = [i for i in range(readers[2].getMaxInputCount()) if readers[2].getInputLabel(i) == "Source"][0]
+
+
+def replace_connected(after, what):
+    """Connects the Grade to SrcSmall, replaces it and calls after(), during a render; returns the new node."""
+    readers[2].disconnectInput(number)
+    wait_idle()
+    new = replace(source, "Solid", rendered=rendered,
+                  during=lambda send: (readers[2].connectInput(number, source), send(), after()))
+    expected = new.getScriptName() if new is not None else "SrcSmall"
+    check(inputs(readers[2]).get("Source") == expected, "%s: the reader reads %r" % (what, inputs(readers[2])))
+    return new
+
+
+check(replace_connected(lambda: None, "connected, then replaced during a render") is not None,
+      "SrcSmall wasn't replaced")
+undo()
+check(inputs(readers[2]).get("Source") == "SrcSmall", "after the undo, the reader reads %r" % inputs(readers[2]))
+check(replace_connected(press_undo, "connected, replaced and undone during a render") is None, "the undo did nothing")
 viewer.disconnectInput(1)
 viewer.disconnectInput(2)
 

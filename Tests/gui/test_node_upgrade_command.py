@@ -159,13 +159,34 @@ try:
         check(app.getViewer("Viewer1").getAInput() == 1,
               "%s during a render: the viewer shows %d" % (what, app.getViewer("Viewer1").getAInput()))
 
+    def press_undo():
+        NatronGuiTest.sendKey("NodeGraph", "Ctrl+Z")
+
+    def press_redo():
+        NatronGuiTest.sendKey("NodeGraph", redo_shortcut())
+
+    def check_viewer_reads(major, what):
+        found = viewer.getInput(0).getPluginMajorVersion()
+        check(found == major, "%s during a render: input 1 of the viewer has major %d" % (what, found))
+
     rendered(lambda: upgrade_old(wait=False), 2, "the upgrade")
     close_upgrade_reports()
-    rendered(lambda: NatronGuiTest.sendKey("NodeGraph", "Ctrl+Z"), 1, "the undo")
-    rendered(lambda: NatronGuiTest.sendKey("NodeGraph", redo_shortcut()), 2, "the redo")
+    rendered(press_undo, 1, "the undo")
+    rendered(press_redo, 2, "the redo")
     undo()
 
-    # an input that the user connects during a render is still told so
+    # the same with the undo, then the redo, before the render that they started in ends
+    for actions, major, what in (((press_undo,), 1, "the upgrade and its undo"),
+                                 ((press_undo, press_redo), 2, "the upgrade, its undo and its redo")):
+        rendered(lambda: (upgrade_old(wait=False), [action() for action in actions]), major, what)
+        check_viewer_reads(major, what)
+        close_upgrade_reports()
+    rendered(lambda: (press_undo(), press_redo()), 2, "the undo and the redo")
+    check_viewer_reads(2, "the undo and the redo")
+    undo()
+
+    # an input that the user connects during a render is still told so, alone or before an upgrade during the same
+    # render
     def without_input():
         down.disconnectInput(source_input(down))
         down.getParam("centre").setValue(7.0)
@@ -174,6 +195,15 @@ try:
 
     without_input()
     rendered(lambda: down.connectInput(source_input(down), app.getNode("Src")), 2, "a connection", (100.0, True))
+    without_input()
+    rendered(lambda: (down.connectInput(source_input(down), app.getNode("Old")), upgrade_old(wait=False)), 2,
+             "a connection, then an upgrade", (100.0, True))
+    close_upgrade_reports()
+    undo()
+    without_input()
+    rendered(lambda: (down.connectInput(source_input(down), app.getNode("Old")), upgrade_old(wait=False), press_undo()),
+             1, "a connection, an upgrade and its undo", (100.0, True))
+    close_upgrade_reports()
 
     # the report of a load: "Upgrade All Nodes" upgrades both nodes of major 1, in one undo step
     second = app.createNode(MAJORS, 1)

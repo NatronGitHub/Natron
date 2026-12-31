@@ -1070,6 +1070,43 @@ TEST(NodeUpgrade, UndoPutsTheOldNodeBack)
     EXPECT_EQ( upgraded, project->getNodeByName("old") );
 }
 
+// An expression that reads a node through its inputs fails once the node between them is replaced with one that has no
+// input. The undo of the replacement makes it valid again at once, as the connection of an input does, not only at its
+// next evaluation: until then its parameter is shown as invalid.
+TEST(NodeUpgrade, UndoOfAReplacementMakesAnExpressionThroughTheInputsValid)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors, kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr top = createNamed(kNatronTestPluginMajors, 2, project, "top");
+    const NodePtr middle = createNamed(PLUGINID_NATRON_DOT, -1, project, "middle");
+    const NodePtr reader = createNamed(kNatronTestPluginMajors, 2, project, "reader");
+    ASSERT_TRUE(top && middle && reader);
+    ASSERT_TRUE( middle->connectInput(top, 0) && reader->connectInput(middle, 0) );
+    doubleKnob(top, "shared")->setValue(3.);
+    const KnobDoublePtr knob = doubleKnob(reader, "changedDefault");
+    knob->setExpression(0, "thisNode.getInput(0).getInput(0).getParam('shared').get()", false, true);
+    std::string error;
+    ASSERT_TRUE( knob->isExpressionValid(0, &error) ) << error;
+    ASSERT_EQ( 3., knob->getValueAtTime(1.) );
+
+    NodeUpgradeUndo undo;
+    QString reason;
+    const NodePtr replaced = replaceNode(middle, kNatronTestPluginGenerator, -1, &undo, &reason);
+    ASSERT_TRUE( bool(replaced) ) << reason.toStdString();
+    ASSERT_EQ( replaced, reader->getInput(0) );
+    ignore_result( knob->getValueAtTime(2.) );
+    EXPECT_FALSE( knob->isExpressionValid(0, &error) );
+
+    undo.undo();
+    ASSERT_EQ( middle, reader->getInput(0) );
+    EXPECT_TRUE( knob->isExpressionValid(0, &error) ) << error;
+    EXPECT_EQ( 3., knob->getValueAtTime(4.) );
+}
+
 // The undo of the upgrades of a whole project (the "Upgrade All Nodes" button of the report of a load, #2994), a node
 // inside a Group included: the undo puts every old node back, and its destruction after an undo destroys the new ones
 TEST(NodeUpgrade, UndoOfAllUpgrades)

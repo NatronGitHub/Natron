@@ -561,15 +561,13 @@ canLinkTo(const Dependent& dependent,
 }
 
 // The inputs of the other nodes that read node, with their numbers: the connections themselves, not what the group
-// redirections make of them
+// redirections make of them, and those of the graph, the ones made since a render started included
 std::vector<std::pair<NodeWPtr, int> >
 inputsThatRead(const Node& node)
 {
     std::vector<std::pair<NodeWPtr, int> > inputs;
-    NodesWList outputs;
-    node.getOutputs_mt_safe(outputs);
     std::set<Node*> visited;
-    for (const NodeWPtr& output : outputs) {
+    for ( const NodeWPtr& output : node.getGuiOutputs() ) {
         const NodePtr reader = output.lock();
         if ( !reader || !visited.insert( reader.get() ).second ) {
             continue;
@@ -616,9 +614,13 @@ swapNodes(const NodePtr& from,
     to->activate(NodesList(), false, false);
     for (const std::pair<NodeWPtr, int>& output : outputs) {
         if ( const NodePtr node = output.first.lock() ) {
-            ignore_result( node->connectInput(to, output.second) );
+            // (not connectInput(): from->deactivate() leaves the input connected to from if it was connected to it since
+            // a render started, and a Viewer whose render still reads to refuses to connect to it)
+            ignore_result( node->replaceInput(to, output.second) );
         }
     }
+    // (replaceInput() doesn't: those that read a node through the inputs of the readers may be valid again)
+    to->getApp()->recheckInvalidExpressions();
     // (what can't be restored, the upgrade reported)
     NodeUpgradeResult ignored;
     relinkDependents(dependents, *to, &ignored);
