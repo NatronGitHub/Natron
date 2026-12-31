@@ -211,13 +211,13 @@ def drag_tab_to(label, global_pos, steps=20):
     wait_idle()
 
 
-def free_point(main):
+def free_point(main, keep_width=False):
     """A point of the primary screen right of the main window, over no widget of Natron (a drop there floats the tab).
 
-    Gives the main window the left half of the screen first.
+    Gives the main window the left half of the screen first, unless keep_width (in the middle of a drag).
     """
     screen = QtGui.QGuiApplication.primaryScreen().geometry()
-    if main.frameGeometry().right() > screen.x() + screen.width() // 2 + 20:
+    if not keep_width and main.frameGeometry().right() > screen.x() + screen.width() // 2 + 20:
         main.setGeometry(screen.x(), screen.y(), screen.width() // 2, screen.height())
         wait_idle()
     frame = main.frameGeometry()
