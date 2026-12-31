@@ -5,7 +5,8 @@
 # leaves it; while the field has the focus, it shows the parameter's current expression (also after Ctrl+Z), and the
 # arrow keys and the wheel don't set a value under it. Fields of plain, animated, two-dimensional, folded and linked
 # parameters, and of a parameter with a Python expression that sets ret. A formula typed in one dimension's field
-# doesn't change another dimension's expression. The arrow keys or the wheel, then the focus out, are one undo step.
+# doesn't change another dimension's expression. The arrow keys, the wheel or an Alt+drag, then the focus out, are
+# one undo step; an Alt+drag in the field of a disabled or linked parameter changes nothing.
 import NatronGuiTest
 from natrontest import *
 
@@ -119,6 +120,47 @@ try:
             check_shows("tPlain", before, "%s, one undo" % what)
 finally:
     cursor_increments.setValue(saved_cursor_increments)
+
+
+def alt_drag(name):
+    """A click in the field of the parameter name, which gives it the focus, an Alt+drag of 120 pixels to the right in
+    it, then a click in another field."""
+    w = click_param_field(name)
+    x, y = 5.0, w.height() / 2.0
+    NatronGuiTest.penEvent(w.objectName(), "press", x, y, button="left", modifiers="Alt")
+    for _ in range(6):
+        x += 20.0
+        NatronGuiTest.penEvent(w.objectName(), "move", x, y, button="left", modifiers="Alt")
+    NatronGuiTest.penEvent(w.objectName(), "release", x, y, button="left", modifiers="Alt")
+    wait_idle()
+    click_param_field("tOther")
+
+
+def check_alt_drag_refused(name, param, what):
+    """An Alt+drag in the read-only field of a disabled or linked parameter changes neither its value nor the undo
+    stack, as the wheel and the arrow keys don't (an Alt+drag incremented the value)."""
+    before = param.get()
+    index0 = undo_index(panel)
+    alt_drag(name)
+    check_close(param.get(), before, 1e-9, "an Alt+drag in the field of %s" % what)
+    check(undo_index(panel) == index0,
+          "an Alt+drag in the field of %s: %d undo steps" % (what, undo_index(panel) - index0))
+
+
+# Alt+drag in a field increments its value, as the wheel does: one undo step with the focus out (see the increments
+# above), and nothing in the field of a disabled parameter
+before = plain.get()
+index0 = undo_index(panel)  # the typed value above on top (see the increments above)
+alt_drag("tPlain")
+check(plain.get() != before, "an Alt+drag in an editable field: %r, it was %r" % (plain.get(), before))
+check(undo_index(panel) == index0 + 1, "an Alt+drag, then the focus out: %d undo steps" % (undo_index(panel) - index0))
+undo(panel)
+check_close(plain.get(), before, 1e-9, "an Alt+drag, one undo")
+plain.setEnabled(False)
+wait_idle()
+check_alt_drag_refused("tPlain", plain, "a disabled parameter")
+plain.setEnabled(True)
+wait_idle()
 
 # A field that shows its expression: a click in it, then elsewhere, commits nothing (#2790)
 for param, text, has_ret, value in ((expr, EXPR, False, lambda: src.get() * 10),
@@ -486,3 +528,4 @@ src.setValue(6.0)
 wait_idle()
 check_close(linked.get(), 6.0, 1e-9, "the linked parameter follows its source")
 check_shows("tLinked", 6.0, "the linked field")
+check_alt_drag_refused("tLinked", linked, "a linked parameter")

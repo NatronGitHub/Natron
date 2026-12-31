@@ -927,9 +927,10 @@ void
 SpinBox::mouseMoveEvent(QMouseEvent *e)
 {
     if ( modCASIsAlt(e) && (_imp->ms ==  SpinBoxPrivate::eSpinBoxMouseStateDragging) ) {
-        if ( isEnabled() ||
-             isReadOnly() ||
-             !hasFocus() ) {
+        // as for the wheel: not in a read-only field (a disabled or linked parameter), and only with the focus
+        if ( isEnabled() &&
+             !isReadOnly() &&
+             ( GuiTest::focusWidget() == this ) ) {
             // Multiply by some amount to resemble a wheel event
             int delta = ( e->x() - _imp->lastMousePos.x() ) * 3;
             int shift = 0;
