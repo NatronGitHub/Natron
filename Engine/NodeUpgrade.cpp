@@ -1753,6 +1753,9 @@ createdNodes(const std::list<NodeUpgradeResult>& reports)
 // kOfxPropChangeReason = kOfxChangePluginEdited". Natron extends that rule to the nodes that a paste, a clone or a
 // PyPlug creates and to the nodes downstream of them (OfxEffectInstance.cpp, kProjectLoadChangeReason); an upgrade
 // loads the new node as a project saved with the new version would be loaded, one more case of that extension.
+// The nodes that read a node replaced with another plug-in (replaceNode()) are connected so too, by the replacement as
+// by its undo and its redo: told as of a user edit, they would replace values that its undo couldn't give back (a
+// CornerPin sets its points once, Transform compensates its translation for its new center).
 // A PyPlug's upgradeInstance() runs inside it too, as its createInstance() does: the data that depend on the inputs
 // of the new node's nodes are computed, and their plug-ins told of their inputs, once the upgrade is done.
 // upgrades returns the new nodes. Inside an enclosing node tree creation (a Python project's script that upgrades
@@ -2060,18 +2063,28 @@ replaceNode(const NodePtr& node,
     // The inputs are connected as by the user, not as an upgrade does (upgradeAsNodeTree()): the plug-in sets the
     // parameters of the new node from them (Transform centres itself on its input)
     connectInputsOfReplaced(*node, newNode);
-    if ( !connectOutputsOfReplaced(node, newNode) ) {
+    // The nodes downstream keep their parameters, as by the undo and the redo
+    bool replaced = false;
+    upgradeAsNodeTree(node->getApp(), [&]() {
+        replaced = connectOutputsOfReplaced(node, newNode);
+        if (!replaced) {
+            return NodesList(1, node); // the nodes that read it again are refreshed
+        }
+        const std::vector<Dependent> dependents = dependentsOf(*node, *newNode);
+        unlinkDependents(dependents, *node);
+        retireOldNode(node, newNode, dependents, &undo->_imp->replacements);
+        // (the links that can't go to the new node are lost, as when a node is deleted; an undo restores them)
+        NodeUpgradeResult ignored;
+        relinkDependents(dependents, *newNode, &ignored);
+
+        return NodesList(1, newNode);
+    });
+    if (!replaced) {
         newNode->destroyNode(true, false);
         *reason = tr("the nodes that it is connected to can't read the new node");
 
         return NodePtr();
     }
-    const std::vector<Dependent> dependents = dependentsOf(*node, *newNode);
-    unlinkDependents(dependents, *node);
-    retireOldNode(node, newNode, dependents, &undo->_imp->replacements);
-    // (the links that can't go to the new node are lost, as when a node is deleted; an undo restores them)
-    NodeUpgradeResult ignored;
-    relinkDependents(dependents, *newNode, &ignored);
     newNode->getApp()->triggerAutoSave();
 
     return newNode;

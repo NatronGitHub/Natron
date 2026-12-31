@@ -168,9 +168,11 @@ bool hasUpgradableNodes(const NodeCollectionPtr& group);
  * its parameters. The inputs go to those of the same label, then, in their order, to the others that are still free, a
  * mask to a mask only: those that the new node has no input for are not connected. The links of the other nodes to the
  * parameters of node go to those of the same name and type. node is kept out of the graph for undo, as an upgraded node.
+ * The new node is told of its inputs as of inputs that the user connects; the nodes that read it, as by an upgrade: they
+ * keep their parameters, so that an undo gives back the graph as it was.
  * Returns the new node, or a null pointer if nothing changed: with *reason (isNodeReplaceable(), or a plug-in that can't
- * take the place of a node: those that can't be replaced, and the toolsets, which make several nodes), or without if the creation failed (it shows
- * its own error) or if the user cancelled it (the file dialog of a Read or a Write).
+ * take the place of a node: those that can't be replaced, and the toolsets, which make several nodes), or without if the
+ * creation failed (it shows its own error) or if the user cancelled it (the file dialog of a Read or a Write).
  **/
 NodePtr replaceNode(const NodePtr& node, const std::string& pluginID, int major, NodeUpgradeUndo* undo, QString* reason);
 

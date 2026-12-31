@@ -9,11 +9,14 @@ BLUR = "net.sf.cimg.CImgBlur"
 GRADE = "net.sf.openfx.GradePlugin"
 MERGE = "net.sf.openfx.MergePlugin"
 CONSTANT = "net.sf.openfx.ConstantPlugin"
+SOLID = "net.sf.openfx.Solid"
+TRANSFORM = "net.sf.openfx.TransformPlugin"
+CORNERPIN = "net.sf.openfx.CornerPinPlugin"
 DOT = "fr.inria.built-in.Dot"
 GROUP = "fr.inria.built-in.Group"
 TOOLSET = "fr.natron.test.Toolset"  # Tests/data/pyplugs/NatronTestToolset.py
 
-for plugin in (BLUR, GRADE, MERGE, CONSTANT):
+for plugin in (BLUR, GRADE, MERGE, CONSTANT, SOLID, TRANSFORM, CORNERPIN):
     require_plugin(plugin)
 check(TOOLSET in natron.getPluginIDs(), "%s not found: is Tests/data/pyplugs in NATRON_PLUGIN_PATH?" % TOOLSET)
 
@@ -177,6 +180,52 @@ check(reads_old(), "the undo didn't restore the link and the expression")
 redo()
 undo()
 check(reads_old(), "the second undo didn't restore the link and the expression")
+
+
+# the parameters that plug-ins set from an input that the user connects: the nodes that read the replaced node keep
+# theirs, and so does the undo. The new source has another size and is opaque.
+def values(node):
+    """The values of the parameters of node: {script name: a tuple, or the value of a parameter of one dimension (the
+    ID of its option for a menu)}."""
+    return dict((p.getScriptName(), p.getValueIDAtTime(1) if hasattr(p, "getValueIDAtTime")
+                 else p.getValueAtTime(1) if p.getNumDimensions() == 1
+                 else tuple(p.getValueAtTime(1, d) for d in range(p.getNumDimensions())))
+                for p in node.getParams() if hasattr(p, "getValueAtTime"))
+
+
+source = create(CONSTANT, "SrcSmall", -900, 0)
+source.getParam("extent").set("size")
+source.getParam("size").set(200, 100)
+source.getParam("bottomLeft").set(0, 0)
+readers = [create(TRANSFORM, "DownTransform", -1100, 300), create(CORNERPIN, "DownPin", -900, 300),
+           create(GRADE, "DownGrade", -700, 300)]
+for reader in readers:
+    connect(reader, "Source", source)
+readers[0].getParam("rotate").setValue(30)
+# both adapt once to an input that the user connects, then turn a flag on: as if a PyPlug's script had connected them,
+# they still set their center and their points from the next input
+readers[0].getParam("transformCenterChanged").setValue(False)
+readers[1].getParam("srcClipChanged").setValue(False)
+wait_idle()
+check(values(readers[0])["center"] == (100, 50), "center of the Transform: %r" % (values(readers[0])["center"],))
+check(values(readers[1])["to3"] == (200, 100), "to3 of the CornerPin: %r" % (values(readers[1])["to3"],))
+check(values(readers[2])["premult"] is True, "(Un)premult of the Grade is off")
+before = [values(reader) for reader in readers]
+solid = replace(source, "Solid")
+check(solid is not None and solid.getPluginID() == SOLID, "SrcSmall wasn't replaced")
+
+
+def changed():
+    return [(r.getScriptName(), name, old[name], new) for r, old in zip(readers, before)
+            for name, new in values(r).items() if new != old[name]]
+
+
+check(changed() == [], "the replacement changed %r" % changed())
+undo()
+check(changed() == [], "the undo changed %r" % changed())
+redo()
+check(changed() == [], "the redo changed %r" % changed())
+undo()
 
 
 def cancel(title, text, class_name):
