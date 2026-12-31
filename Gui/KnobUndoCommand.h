@@ -394,6 +394,11 @@ private:
         double time;
         bool setKeyFrame;
         int setValueRetCode;
+        // a deletion of the key at time (paramDeleteKey()), or of all the keys of the dimension if allKeys
+        // (paramDeleteAllKeys()): the deleted keys and the static value before the deletion, recorded by the first redo
+        bool deleteKey = false;
+        bool allKeys = false;
+        std::vector<KeyFrame> deletedKeys;
     };
 
     ///For each knob, the second member points to a clone of the knob before the first redo() call was made
@@ -420,6 +425,9 @@ public:
      * @param createNew If true, this command is the first change of an edit block: it merges with the previous command
      * only if that one changed the same parameter, or both are edits of the same overlay drag (see mergeWith())
      * @param setKeyFrame if true, the command will use setValueAtTime instead of setValue in the redo() command.
+     * @param deleteKey if true, the change deletes the key at time (a plug-in's paramDeleteKey()): value is unused
+     * @param allKeys with deleteKey, the change deletes all the keys of the dimension (a plug-in's
+     * paramDeleteAllKeys()): time is unused too
      **/
     MultipleKnobEditsUndoCommand(const KnobGuiPtr& knob,
                                  ValueChangedReasonEnum reason,
@@ -427,7 +435,9 @@ public:
                                  bool setKeyFrame,
                                  const Variant & value,
                                  int dimension,
-                                 double time);
+                                 double time,
+                                 bool deleteKey = false,
+                                 bool allKeys = false);
 
     virtual ~MultipleKnobEditsUndoCommand();
 

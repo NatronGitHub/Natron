@@ -449,15 +449,6 @@ KnobI::removeAnimation(ViewSpec view,
 }
 
 void
-KnobI::removeAnimationFromPlugin(ViewSpec view,
-                                 int dimension)
-{
-    if ( canAnimate() ) {
-        removeAnimationWithReason(view, dimension, eValueChangedReasonPluginEdited);
-    }
-}
-
-void
 KnobI::onAnimationRemoved(ViewSpec view,
                           int dimension)
 {
@@ -1280,12 +1271,77 @@ KnobHelper::deleteValueAtTime(CurveChangeReason curveChangeReason,
                                 eValueChangedReasonNatronInternalEdited);
 }
 
+bool
+KnobHelper::appendKeyDeletionToEditBlock(double time,
+                                         ViewSpec view,
+                                         int dimension,
+                                         bool allKeys)
+{
+    KnobHolder* holder = getHolder();
+
+#ifdef DEBUG
+    // as for a value that the plug-in sets (Knob<T>::setValueAtTime())
+    EffectInstance* isEffect = dynamic_cast<EffectInstance*>(holder);
+    if (isEffect) {
+        isEffect->checkCanSetValueAndWarn();
+    }
+#endif
+
+    // In an edit block of the plug-in (paramEditBegin()), the deletion is a change of the block's undo command, as a
+    // value set is (Knob<T>::setValueAtTime()): the GUI deletes the keys, and the undo sets them back. The GUI's
+    // deletion comes back to the caller, inside the signal (isInsideSetValue()), and deletes them. The signal's slot
+    // runs inside it only on the main thread (a direct connection): elsewhere, the keys are deleted at once, without an
+    // undo command, and nothing of the GUI is read.
+    const QCoreApplication* const application = QCoreApplication::instance();
+    if ( !application || ( QThread::currentThread() != application->thread() ) ||
+         !holder || !getKnobGuiPointer() || !getCanUndo() || !_signalSlotHandler || isInsideSetValue() ) {
+        return false;
+    }
+    // the first change of a block creates its undo command (as in Knob<T>::setValue())
+    const KnobHolder::MultipleParamsEditEnum paramEditLevel = holder->takeMultipleParamsEditCreateNewCommand();
+    if (paramEditLevel == KnobHolder::eMultipleParamsEditOff) {
+        return false;
+    }
+    // inside the signal, also if its slot throws
+    struct InsideSetValue
+    {
+        KnobHelper* const knob;
+        explicit InsideSetValue(KnobHelper* k) : knob(k) { knob->addToSetValueRecursionLevel(1); }
+        ~InsideSetValue() { knob->addToSetValueRecursionLevel(-1); }
+        InsideSetValue(const InsideSetValue&) = delete;
+        InsideSetValue& operator=(const InsideSetValue&) = delete;
+    } const inside(this);
+    _signalSlotHandler->s_appendParamEditKeyDeleted(view, dimension, time,
+                                                    paramEditLevel == KnobHolder::eMultipleParamsEditOnCreateNewCommand,
+                                                    allKeys);
+
+    return true;
+}
+
 void
 KnobHelper::deleteValueAtTimeFromPlugin(double time,
                                         ViewSpec view,
                                         int dimension)
 {
+    if ( appendKeyDeletionToEditBlock(time, view, dimension, false) ) {
+        return;
+    }
     deleteValueAtTimeWithReason(eCurveChangeReasonInternal, time, view, dimension, false, eValueChangedReasonPluginEdited);
+}
+
+void
+KnobHelper::removeAnimationFromPlugin(ViewSpec view,
+                                      int dimension)
+{
+    if ( !canAnimate() ) {
+        return;
+    }
+    // a dimension without keys makes no change, and no undo command (as in removeAnimationWithReason())
+    if ( isEditedCurveAnimated(useGuiCurveForKeyframeEdit(), view, dimension) &&
+         appendKeyDeletionToEditBlock(0., view, dimension, true) ) {
+        return;
+    }
+    removeAnimationWithReason(view, dimension, eValueChangedReasonPluginEdited);
 }
 
 void

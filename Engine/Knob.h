@@ -170,6 +170,15 @@ public:
         Q_EMIT appendParamEditChange( (int)reason, v, view,  dim, time, createNewCommand, setKeyFrame );
     }
 
+    void s_appendParamEditKeyDeleted(ViewSpec view,
+                                     int dim,
+                                     double time,
+                                     bool createNewCommand,
+                                     bool allKeys)
+    {
+        Q_EMIT appendParamEditKeyDeleted(view, dim, time, createNewCommand, allKeys);
+    }
+
     void s_setDirty(bool b)
     {
         Q_EMIT dirty(b);
@@ -336,6 +345,10 @@ Q_SIGNALS:
     ///Same as setValueWithUndoStack except that the value change will be compressed
     ///in a multiple edit undo/redo action
     void appendParamEditChange(int reason, Variant v, ViewSpec view, int dim, double time, bool createNewCommand, bool setKeyFrame);
+
+    ///Same as appendParamEditChange, for the deletion of the key at time by the plug-in (paramDeleteKey()), or of all
+    ///the keys of the dimension if allKeys (paramDeleteAllKeys(); time is then unused)
+    void appendParamEditKeyDeleted(ViewSpec view, int dim, double time, bool createNewCommand, bool allKeys);
 
     ///Emitted whenever the knob is dirty, @see KnobI::setDirty(bool)
     void dirty(bool);
@@ -623,7 +636,7 @@ public:
      * some action" (ofxCore.h).
      **/
     virtual void deleteValueAtTimeFromPlugin(double time, ViewSpec view, int dimension) = 0;
-    void removeAnimationFromPlugin(ViewSpec view, int dimension);
+    virtual void removeAnimationFromPlugin(ViewSpec view, int dimension) = 0;
 
 
     /**
@@ -1711,6 +1724,10 @@ private:
     virtual void removeAnimationWithReason(ViewSpec view, int dimension, Natron::ValueChangedReasonEnum reason) OVERRIDE FINAL;
     virtual void deleteValueAtTime(Natron::CurveChangeReason curveChangeReason, double time, ViewSpec view,  int dimension, bool copyCurveValueAtTimeToInternalValue) OVERRIDE FINAL;
     virtual void deleteValueAtTimeFromPlugin(double time, ViewSpec view, int dimension) OVERRIDE FINAL;
+    virtual void removeAnimationFromPlugin(ViewSpec view, int dimension) OVERRIDE FINAL;
+    // In an edit block of the plug-in, on the main thread, with a GUI: hands the deletion of the key at time, or of all
+    // the keys of the dimension, to the GUI, which makes it a change of the block's undo command, and returns true
+    bool appendKeyDeletionToEditBlock(double time, ViewSpec view, int dimension, bool allKeys);
     void deleteValueAtTimeWithReason(Natron::CurveChangeReason curveChangeReason, double time, ViewSpec view, int dimension,
                                      bool copyCurveValueAtTimeToInternalValue, Natron::ValueChangedReasonEnum reason);
     virtual void deleteValuesAtTime(Natron::CurveChangeReason curveChangeReason, const std::list<double>& times, ViewSpec view, int dimension, bool copyCurveValueAtTimeToInternalValue) OVERRIDE FINAL;
