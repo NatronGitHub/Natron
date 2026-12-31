@@ -291,6 +291,8 @@ state, the project and the displayed pixels (``Tests/gui``):
   centre drag, Shift+F, Switch Input A and B (the right-click menu).
 - ``test_viewer_proxy_roi_pause``: the proxy mode (Ctrl+P, its button, Alt+1 to Alt+5, its menu), the region of
   interest (Alt+W and a drag from each corner, an edge drag past the opposite edge, Shift+W), the pause (P and its button).
+- ``test_viewer_button_state``: the keys of the pause, clip to format, region of interest and playback buttons after a
+  press on the button released outside it, and clicks on clip to format and full frame after a script changed them.
 - ``test_viewer_color_picker``: the info bar (bounding box, pointer position and colour), Ctrl+click and
   Ctrl+Shift+drag colour picking.
 - ``test_viewer_pick_input_color``: Ctrl+Alt+click and Ctrl+Alt+Shift+drag, which pick the colour of the input of the

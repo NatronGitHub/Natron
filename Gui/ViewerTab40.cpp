@@ -266,7 +266,7 @@ ViewerTab::isViewerPaused(int texIndex) const
 void
 ViewerTab::toggleViewerPauseMode(bool allInputs)
 {
-    bool isPaused = _imp->pauseButton->isDown();
+    bool isPaused = _imp->pauseButton->isChecked();
 
     setViewerPaused(!isPaused, allInputs);
 }
