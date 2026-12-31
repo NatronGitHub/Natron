@@ -376,6 +376,19 @@ public:
     void removeFeatherAtIndex(int index);
 
     /**
+     * @brief Moves each feather point to the other side of its control point, tangents included, at each of its
+     * keyframes, at the same distance from it: outward feather points become inward ones, and the reverse (#91). Does
+     * nothing for a feather point that is on its control point.
+     **/
+    void reverseFeather();
+
+    /**
+     * @brief Whether a feather point, or one of its tangents, is off its control point at one of its keyframes: without
+     * one, the feather of the shape comes from its Feather parameter only.
+     **/
+    bool hasFeatherPointsOffShape() const;
+
+    /**
      * @brief Expand the feather point in the direction of the feather distance by the given distance.
      **/
     //void expandFeatherAtIndex(int index,double distance);
@@ -732,8 +745,11 @@ public:
     bool isFeatherPolygonClockwiseOriented(bool useGuiCurve, double time) const;
 
     /**
-     * @brief Refresh the polygon orientation for a specific keyframe or for all keyframes. Auto polygon orientation must be set to true
+     * @brief Refresh the polygon orientation for a specific keyframe or for all keyframes, after the points moved; at the
+     * other frames, it is computed again when it is asked for. Auto polygon orientation must be set to true
      * so make sure setAutoOrientationComputation(true) has been called before.
+     * With useGuiCurve, the orientation of the GUI curves, which the internal curves get at the end of the render;
+     * otherwise that of the internal curves and, for all keyframes, of both.
      **/
     void refreshPolygonOrientation(bool useGuiCurve, double time);
     void refreshPolygonOrientation(bool useGuiCurve);
@@ -802,6 +818,9 @@ public:
 
     int getKeyFrameIndex(double time) const;
 
+    /**
+     * @brief Set the interpolation of a keyframe, given by its index (getKeyFrameIndex()), of all the points.
+     **/
     void setKeyFrameInterpolation(KeyframeTypeEnum interp, int index);
 
 

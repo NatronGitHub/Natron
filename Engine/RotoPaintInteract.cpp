@@ -26,6 +26,7 @@
 
 #include "RotoPaintInteract.h"
 
+#include <algorithm> // find
 #include <limits>
 #include <set>
 
@@ -1075,6 +1076,9 @@ RotoPaintInteract::showMenuForControlPoint(const BezierCPPtr& cp)
     menuKnobs.push_back( removeItemFeatherMenuAction.lock());
     {
         const BezierPtr curve = cp ? cp->getBezier() : BezierPtr();
+        if ( curve && !curve->isOpenBezier() ) {
+            menuKnobs.push_back( reverseItemFeatherMenuAction.lock() );
+        }
         if ( curve && curve->isOpenBezier() ) {
             // the width of the ribbon at the point (Bezier::setPointOpenSplineWidth())
             menuKnobs.push_back( widenRibbonMenuAction.lock() );
@@ -1115,6 +1119,7 @@ RotoPaintInteract::showMenuForCurve(const BezierPtr & curve)
     menuKnobs.push_back( cuspItemMenuAction.lock());
     if ( !curve->isOpenBezier() ) {
         menuKnobs.push_back( removeItemFeatherMenuAction.lock());
+        menuKnobs.push_back( reverseItemFeatherMenuAction.lock() );
     }
     menuKnobs.push_back( lockShapeMenuAction.lock() );
 
@@ -1850,7 +1855,7 @@ RotoPaintInteract::smoothSelectedCurve()
     } else {
         for (SelectedItems::const_iterator it = selectedItems.begin(); it != selectedItems.end(); ++it) {
             BezierPtr bezier = std::dynamic_pointer_cast<Bezier>(*it);
-            if (bezier) {
+            if ( bezier && !bezier->isLockedRecursive() ) {
                 SmoothCuspUndoCommand::SmoothCuspCurveData data;
                 data.curve = bezier;
                 const std::list<BezierCPPtr> & cps = bezier->getControlPoints();
@@ -1923,7 +1928,7 @@ RotoPaintInteract::cuspSelectedCurve()
     } else {
         for (SelectedItems::const_iterator it = selectedItems.begin(); it != selectedItems.end(); ++it) {
             BezierPtr bezier = std::dynamic_pointer_cast<Bezier>(*it);
-            if (bezier) {
+            if ( bezier && !bezier->isLockedRecursive() ) {
                 SmoothCuspUndoCommand::SmoothCuspCurveData data;
                 data.curve = bezier;
                 const std::list<BezierCPPtr> & cps = bezier->getControlPoints();
@@ -1945,36 +1950,64 @@ RotoPaintInteract::cuspSelectedCurve()
     return false;
 }
 
-bool
-RotoPaintInteract::removeFeatherForSelectedCurve()
+std::list<BezierPtr>
+RotoPaintInteract::getSelectedUnlockedClosedCurves() const
 {
-    std::list<RemoveFeatherUndoCommand::RemoveFeatherData> datas;
+    // each shape once, whatever the number of its points that are selected
+    std::list<BezierPtr> curves;
+    const auto addCurve = [&curves](const BezierPtr & curve) {
+        if ( curve && !curve->isOpenBezier() && !curve->isLockedRecursive() &&
+             ( std::find(curves.begin(), curves.end(), curve) == curves.end() ) ) {
+            curves.push_back(curve);
+        }
+    };
 
     if ( !selectedCps.empty() ) {
         for (SelectedCPs::const_iterator it = selectedCps.begin(); it != selectedCps.end(); ++it) {
-            RemoveFeatherUndoCommand::RemoveFeatherData data;
-            data.curve = it->first->getBezier();
-            data.newPoints = data.curve->getFeatherPoints();
-            datas.push_back(data);
+            addCurve( it->first ? it->first->getBezier() : BezierPtr() );
         }
     } else {
         for (SelectedItems::const_iterator it = selectedItems.begin(); it != selectedItems.end(); ++it) {
-            BezierPtr bezier = std::dynamic_pointer_cast<Bezier>(*it);
-            if (bezier) {
-                RemoveFeatherUndoCommand::RemoveFeatherData data;
-                data.curve = bezier;
-                data.newPoints = bezier->getFeatherPoints();
-                datas.push_back(data);
-            }
+            addCurve( std::dynamic_pointer_cast<Bezier>(*it) );
         }
     }
-    if ( !datas.empty() ) {
-        p->publicInterface->pushUndoCommand( new RemoveFeatherUndoCommand(shared_from_this(), datas) );
 
-        return true;
+    return curves;
+}
+
+bool
+RotoPaintInteract::removeFeatherForSelectedCurve()
+{
+    std::list<BezierPtr> curves = getSelectedUnlockedClosedCurves();
+
+    curves.remove_if( [](const BezierPtr & curve) { return !curve->hasFeatherPointsOffShape(); } );
+    if ( curves.empty() ) {
+        return false;
     }
+    std::list<RemoveFeatherUndoCommand::RemoveFeatherData> datas;
+    for (std::list<BezierPtr>::const_iterator it = curves.begin(); it != curves.end(); ++it) {
+        RemoveFeatherUndoCommand::RemoveFeatherData data;
+        data.curve = *it;
+        data.points = (*it)->getFeatherPoints();
+        datas.push_back(data);
+    }
+    p->publicInterface->pushUndoCommand( new RemoveFeatherUndoCommand(shared_from_this(), datas) );
 
-    return false;
+    return true;
+}
+
+bool
+RotoPaintInteract::reverseFeatherOfSelectedCurves()
+{
+    std::list<BezierPtr> curves = getSelectedUnlockedClosedCurves();
+
+    curves.remove_if( [](const BezierPtr & curve) { return !ReverseFeatherUndoCommand::canReverse(curve); } );
+    if ( curves.empty() ) {
+        return false;
+    }
+    p->publicInterface->pushUndoCommand( new ReverseFeatherUndoCommand(curves) );
+
+    return true;
 }
 
 bool
@@ -2005,7 +2038,7 @@ RotoPaintInteract::moveSelectedCpsWithKeyArrows(int x,
     } else {
         for (SelectedItems::const_iterator it = selectedItems.begin(); it != selectedItems.end(); ++it) {
             BezierPtr bezier = std::dynamic_pointer_cast<Bezier>(*it);
-            if (bezier) {
+            if ( bezier && !bezier->isLockedRecursive() ) {
                 const std::list<BezierCPPtr> & cps = bezier->getControlPoints();
                 const std::list<BezierCPPtr> & fps = bezier->getFeatherPoints();
                 std::list<BezierCPPtr>::const_iterator fpIt = fps.begin();

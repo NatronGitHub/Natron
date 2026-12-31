@@ -340,7 +340,15 @@ to transparent. It can be set in two ways:
   start dragging a feather bar to move all the feather points of the shape by
   the same distance, each along its own bar. **Remove Feather** (in the
   points edition tools, or :kbd:`Shift+E`) puts the feather points back on the
-  shape.
+  shape. To move all of them to the other side of the shape, inside or
+  outside, right-click the shape and choose **Reverse Selected Item(s)
+  Feather**; each one stays at the same distance from the shape. Where the
+  shape is narrower than its feather, as on a thin arm, the reversed feather
+  points end beyond its other side, and don't make an inward feather there.
+  The command also changes the sign of the **Feather** parameter of the shape,
+  at each of its keyframes, so that the whole feather changes sides, that of a
+  new shape included. It leaves the parameter as it is when an expression or a
+  link gives its value.
 
 A feather point can also be pulled **inside** the shape, or the **Feather**
 parameter set to a negative distance: the shape then fades out from the

@@ -25,6 +25,8 @@ set(Tests_SOURCES
     AppTLS_Test.cpp
     BezierCPClone_Test.cpp
     BezierMoveKeyframe_Test.cpp
+    BezierOrientation_Test.cpp
+    BezierReverseFeather_Test.cpp
     CLArgs_Test.cpp
     CacheHolderID_Test.cpp
     CpuCheck_Test.cpp

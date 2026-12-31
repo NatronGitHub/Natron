@@ -3342,11 +3342,17 @@ void
 RotoContext::dequeueGuiActions()
 {
     bool evaluate = false;
+    RotoLayerPtr baseLayer;
     {
         QMutexLocker l(&_imp->rotoContextMutex);
         if ( !_imp->layers.empty() ) {
-            dequeueActionForLayer(_imp->layers.front().get(), &evaluate);
+            baseLayer = _imp->layers.front();
         }
+    }
+    // without the lock: a shape that gets an edit computes the hash of the node again, which takes it
+    // (Bezier::dequeueGuiActions(), getCurvesByRenderOrder())
+    if (baseLayer) {
+        dequeueActionForLayer(baseLayer.get(), &evaluate);
     }
 
     if (evaluate) {
@@ -7916,10 +7922,8 @@ BezierShapeStates::restore() const
         for (std::list<BezierCPPtr>::const_iterator itF = featherPoints.begin(); itF != featherPoints.end(); ++itF, ++itSaved) {
             (*itF)->clone(**itSaved);
         }
-        // the orientation of the polygon at each keyframe, which gives the direction of the feather (the clones
-        // restored the internal and the gui curves: both orientations)
+        // the orientation of the polygon at each keyframe, which gives the direction of the feather
         curve->refreshPolygonOrientation(false);
-        curve->refreshPolygonOrientation(true);
         curve->incrementNodesAge();
     }
 }

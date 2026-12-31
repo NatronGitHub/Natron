@@ -30,8 +30,11 @@
 #include <limits>
 #include <set>
 #include <list>
+#include <map>
+#include <vector>
 #include <utility>
 #include <cassert>
+#include <cmath>
 #include <stdexcept>
 
 #include <QThread>
@@ -439,6 +442,118 @@ BezierCP::removeAnimation(bool useGuiCurves,
         _imp->guiCurveRightBezierY->clearKeyFrames();
     }
 }
+
+void
+BezierCP::getDrawnPositionAtTime(bool useGuiCurves,
+                                 double time,
+                                 double positions[6]) const
+{
+    const ViewIdx view(0);
+
+    getPositionAtTime(useGuiCurves, time, view, &positions[0], &positions[1]);
+    getLeftBezierPointAtTime(useGuiCurves, time, view, &positions[2], &positions[3]);
+    getRightBezierPointAtTime(useGuiCurves, time, view, &positions[4], &positions[5]);
+}
+
+bool
+BezierCP::isOffPoint(bool useGuiCurves,
+                     const BezierCP& other) const
+{
+    std::set<double> times;
+
+    getKeyframeTimes(useGuiCurves, &times);
+    other.getKeyframeTimes(useGuiCurves, &times);
+    if ( times.empty() ) {
+        times.insert(0.); // none of the curves is animated
+    }
+    for (std::set<double>::const_iterator it = times.begin(); it != times.end(); ++it) {
+        double p[6], o[6];
+        getDrawnPositionAtTime(useGuiCurves, *it, p);
+        other.getDrawnPositionAtTime(useGuiCurves, *it, o);
+        for (int i = 0; i < 6; ++i) {
+            // a feather point dragged back to its control point keeps the rounding of the drags (about 1e-13)
+            if ( std::abs(p[i] - o[i]) > 1e-9 * std::max( 1., std::abs(o[i]) ) ) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+void
+BezierCP::mirrorAround(bool useGuiCurves,
+                       const BezierCP& center)
+{
+    if ( !isOffPoint(useGuiCurves, center) ) {
+        return;
+    }
+    // the positions without a keyframe stand at one time, where none of the curves is animated
+    std::map<double, KeyframeTypeEnum> keys;
+    {
+        std::list<std::pair<double, KeyframeTypeEnum> > centerKeys, pointKeys;
+        center.getKeyFrames(useGuiCurves, &centerKeys);
+        getKeyFrames(useGuiCurves, &pointKeys);
+        keys.insert( pointKeys.begin(), pointKeys.end() );
+        // a keyframe that only center has: the point needs it too, to stay opposite to it
+        keys.insert( centerKeys.begin(), centerKeys.end() );
+    }
+    const bool animated = !keys.empty();
+    if (!animated) {
+        keys.insert( std::make_pair(0., eKeyframeTypeSmooth) );
+    }
+
+    // all the positions are read before one is set: a keyframe set changes the curve between the others
+    struct Mirrored
+    {
+        double time, x, y, leftX, leftY, rightX, rightY;
+    };
+    std::vector<Mirrored> positions;
+    bool aligned = true;
+    for (std::map<double, KeyframeTypeEnum>::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+        const double time = it->first;
+        double c[6], p[6];
+        // the tangents as they are drawn: on a line through the point, unless they are broken
+        center.getDrawnPositionAtTime(useGuiCurves, time, c);
+        getDrawnPositionAtTime(useGuiCurves, time, p);
+        for (int i = 0; i < 6; ++i) {
+            p[i] = 2. * c[i] - p[i];
+        }
+        // the distance from the point to the line through its tangents
+        const double vx = p[4] - p[2];
+        const double vy = p[5] - p[3];
+        const double v = std::sqrt(vx * vx + vy * vy);
+        aligned = aligned && ( (v == 0.) || (std::abs( vy * (p[0] - p[2]) - vx * (p[1] - p[3]) ) <= 1e-6 * v) );
+        const Mirrored m = {time, p[0], p[1], p[2], p[3], p[4], p[5]};
+        positions.push_back(m);
+    }
+    if (!aligned) {
+        // otherwise they would be drawn moved onto a line through the point
+        setBroken(true);
+    }
+
+    for (std::vector<Mirrored>::const_iterator it = positions.begin(); it != positions.end(); ++it) {
+        if (animated) {
+            setPositionAtTime(useGuiCurves, it->time, it->x, it->y);
+            setLeftBezierPointAtTime(useGuiCurves, it->time, it->leftX, it->leftY);
+            setRightBezierPointAtTime(useGuiCurves, it->time, it->rightX, it->rightY);
+        } else {
+            setStaticPosition(useGuiCurves, it->x, it->y);
+            setLeftBezierStaticPosition(useGuiCurves, it->leftX, it->leftY);
+            setRightBezierStaticPosition(useGuiCurves, it->rightX, it->rightY);
+        }
+    }
+    if (animated) {
+        // a keyframe that is set is smooth: put the type of its interpolation back (a Free or Broken one, which only a
+        // script can set on a shape, gets the slopes of a smooth one)
+        for (std::map<double, KeyframeTypeEnum>::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+            const int index = getKeyFrameIndex(useGuiCurves, it->first);
+            if (index >= 0) {
+                setKeyFrameInterpolation(useGuiCurves, it->second, index);
+            }
+        }
+    }
+} // BezierCP::mirrorAround
 
 void
 BezierCP::removeKeyframe(bool useGuiCurves,
