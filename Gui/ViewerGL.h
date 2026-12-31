@@ -681,6 +681,15 @@ private:
                                              const RectD & rod, // in canonical coordinates
                                              const RectD & dispW, // in canonical coordinates
                                              int texIndex);
+
+    // as getColorAt() and getColorAtRect(), for any image (false if it is NULL)
+    bool getColorOfImageAt(const ImagePtr& image, double x, double y, bool forceLinear, float* r, float* g, float* b, float* a, unsigned int* mipmapLevel);
+    bool getColorOfImageAtRect(const ImagePtr& image, const RectD& rect, bool forceLinear, float* r, float* g, float* b, float* a, unsigned int* mipmapLevel);
+
+    // the region roi (canonical coordinates) of the input of the node that the viewer shows, of the same plane and at
+    // the same mipmap level as the image shown; NULL if there is none
+    ImagePtr renderInputOfViewedNode(int textureIndex, const RectD& roi);
+
     void updateRectangleColorPicker();
     void updateRectangleColorPickerInternal();
 

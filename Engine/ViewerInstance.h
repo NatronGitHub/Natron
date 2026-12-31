@@ -283,6 +283,21 @@ public:
 
     void getActiveInputs(int & a, int &b) const;
 
+    /**
+     * @brief Renders, in the calling thread, a region of the input of the node that the viewer shows: what the viewer
+     * would show with this node disabled. The Dots between the viewer and the node are skipped.
+     * @param textureIndex The input of the viewer: 0 for A, 1 for B
+     * @param roi In canonical coordinates
+     * @param plane The plane to render. For a color plane, the color plane of the input, whatever its components.
+     * @return NULL if the node has no input, or if the render fails.
+     **/
+    ImagePtr renderInputOfViewedNode(int textureIndex,
+                                     double time,
+                                     ViewIdx view,
+                                     unsigned int mipmapLevel,
+                                     const RectD& roi,
+                                     const ImagePlaneDesc& plane);
+
     void setInputA(int inputNb);
 
     void setInputB(int inputNb);

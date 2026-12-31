@@ -5672,6 +5672,14 @@ EffectInstance::getNearestNonDisabled() const
     return effect;
 }
 
+EffectInstancePtr
+EffectInstance::getInputPassedWhenDisabled() const
+{
+    const int inputNb = getInputFollowedWhenDisabled(*this);
+
+    return (inputNb < 0) ? EffectInstancePtr() : getInput(inputNb);
+}
+
 /**
  * @brief Returns the first node upstream that is not an identity at time: the identity input of each identity node is
  * followed. A loop, not a recursion, which overflowed the stack on a long run of identity nodes.

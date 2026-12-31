@@ -337,6 +337,9 @@ CLANG_DIAG_ON(uninitialized)
 #define kShortcutIDMouseRectanglePick "rectanglePick"
 #define kShortcutDescMouseRectanglePick "Rectangle Color Picker"
 
+#define kShortcutIDMouseRectanglePickInput "rectanglePickInput"
+#define kShortcutDescMouseRectanglePickInput "Rectangle Color Picker from input of viewed node"
+
 #define kShortcutIDToggleWipe "toggleWipe"
 #define kShortcutDescToggleWipe "Toggle Wipe"
 

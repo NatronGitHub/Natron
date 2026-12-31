@@ -3439,6 +3439,77 @@ ViewerInstance::getActiveInputs(int & a,
     }
 }
 
+ImagePtr
+ViewerInstance::renderInputOfViewedNode(int textureIndex,
+                                        double time,
+                                        ViewIdx view,
+                                        unsigned int mipmapLevel,
+                                        const RectD& roi,
+                                        const ImagePlaneDesc& plane)
+{
+    int activeInputs[2];
+
+    getActiveInputs(activeInputs[0], activeInputs[1]);
+    EffectInstancePtr viewed = (activeInputs[textureIndex] < 0) ? EffectInstancePtr() : getInput(activeInputs[textureIndex]);
+    while ( viewed && (viewed->getPluginID() == PLUGINID_NATRON_DOT) ) {
+        viewed = viewed->getInput(0);
+    }
+    const EffectInstancePtr input = viewed ? viewed->getInputPassedWhenDisabled() : EffectInstancePtr();
+    if ( !input || roi.isNull() ) {
+        return ImagePtr();
+    }
+    const NodePtr inputNode = input->getNode();
+    const RectI renderWindow = roi.toPixelEnclosing( mipmapLevel, input->getAspectRatio(-1) );
+    ImagePlaneDesc requestedPlane = plane;
+    if ( plane.isColorPlane() ) {
+        ImagePlaneDesc pairedPlane;
+        input->getMetadataComponents(-1, &requestedPlane, &pairedPlane);
+    }
+
+    AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(false, 0);
+    ParallelRenderArgsSetter frameRenderArgs( time,
+                                              view,
+                                              true, // isRenderUserInteraction
+                                              false, // isSequential
+                                              abortInfo,
+                                              inputNode, // tree root
+                                              textureIndex,
+                                              getTimeline().get(),
+                                              NodePtr(), // rotoPaint node
+                                              false, // isAnalysis
+                                              false, // draftMode
+                                              RenderStatsPtr() );
+    FrameRequestMap request;
+    if (EffectInstance::computeRequestPass(time, view, mipmapLevel, roi, inputNode, request) == eStatusFailed) {
+        return ImagePtr();
+    }
+    frameRenderArgs.updateNodesRequest(request);
+
+    std::map<ImagePlaneDesc, ImagePtr> planes;
+    try {
+        EffectInstance::RenderRoIArgs renderArgs( time,
+                                                  RenderScale::fromMipmapLevel(mipmapLevel),
+                                                  mipmapLevel,
+                                                  view,
+                                                  false, // byPassCache
+                                                  renderWindow,
+                                                  RectD(), // the region of definition: computed by renderRoI()
+                                                  std::list<ImagePlaneDesc>(1, requestedPlane),
+                                                  input->getBitDepth(-1),
+                                                  false, // calledFromGetImage
+                                                  this,
+                                                  eStorageModeRAM,
+                                                  time );
+        if (input->renderRoI(renderArgs, &planes) != EffectInstance::eRenderRoIRetCodeOk) {
+            return ImagePtr();
+        }
+    } catch (const std::exception&) {
+        return ImagePtr();
+    }
+
+    return planes.empty() ? ImagePtr() : planes.begin()->second;
+} // ViewerInstance::renderInputOfViewedNode
+
 void
 ViewerInstance::setInputA(int inputNb)
 {
