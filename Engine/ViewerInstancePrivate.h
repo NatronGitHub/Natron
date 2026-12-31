@@ -395,11 +395,11 @@ public:
     }
 
     /**
-     * @brief To be called to check if there we are the last requested render (true) or if there were
-     * more recent requests (false).
+     * @brief Whether the render of this age is at least as recent as what the viewer displays (true), or a more recent
+     * request is already displayed, or failed (false).
      **/
     bool checkAgeNoUpdate(int texIndex,
-                          U64 age)
+                          U64 age) const
     {
         QMutexLocker k(&renderAgeMutex);
 
