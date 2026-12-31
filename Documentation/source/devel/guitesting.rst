@@ -471,11 +471,15 @@ their delivery is dropped: Qt's own record of the pointer, its position and its 
    widget to another. In test mode, the position of the last pen event is also the position of the
    cursor for the code that works at the cursor (a node created in the node graph, a zoom with the
    keyboard, a menu), which never reads the real cursor. Before the first pen event, that position is
-   the centre of the main window.
+   the centre of the main window. With the real focus, once the real pointer has moved since the last pen
+   event (by XTest, or ``QCursor.setPos()``), the real pointer's position is the cursor's.
    A press, and a key sent with :func:`sendKey`, first send *FocusOut* to the previous target and
    *FocusIn* to the new one, as a click or typing would: the window is not activated (no focus is
    taken from the user), but the widgets react as usual, e.g. the node graph becomes the last focused
-   graph, which pasting and rendering with *F7* use. An *Enter* that gives the focus (inside Natron, the
+   graph, which pasting and rendering with *F7* use. With the real focus (``NATRON_TEST_NO_FOCUS=0``), the
+   *FocusOut* goes to the previous target only if it still has Qt's focus (not if it lost it to a dialog
+   already), and a press with *windowSystem* ``True`` sends neither: Qt gives the focus of that press itself,
+   as for a real click. An *Enter* that gives the focus (inside Natron, the
    focus follows the mouse, unless a text field has it) moves the synthetic focus too, before the event
    itself, except in a window deactivated by :func:`setWindowActive`, whose widget then gets the focus
    when the window is activated again. A press in a window that is not active also sends

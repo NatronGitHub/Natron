@@ -134,6 +134,7 @@ struct GuiTestState
     Qt::MouseButtons pressedButtons;
     QPoint cursorPos; // global position of the last synthetic pen event (cursorPos())
     bool cursorPosSet; // false before the first pen event
+    QPoint realPointerAtPenEvent; // with the real focus, where the real pointer was at the last pen event (cursorPos())
     QPointer<QWidget> hovered; // the widget of the last synthetic pen event (for Enter/Leave)
     QPointer<QWidget> focused; // the target of the last synthetic key event or press (for FocusIn/FocusOut)
     std::vector<QPointer<QWidget> > activated; // the widgets that got a synthetic WindowActivate (updateActivated())
@@ -1512,7 +1513,10 @@ updateFocused(QWidget* w,
     // as in Qt, GuiTest::focusWidget() is already the new focus widget during the FocusOut of the old one
     QPointer<QWidget> old = focused;
     focused = w;
-    if (old) {
+    // With the real focus (NATRON_TEST_NO_FOCUS=0), not to a widget that no longer has it: Qt has sent it its
+    // FocusOut already, e.g. of the window deactivation when a dialog showed, and a second one, of another reason,
+    // would end what that one kept (the edit of a field, whose typing goes on when the dialog closes)
+    if ( old && ( GuiApplicationManager::isGuiTestNoFocus() || (QApplication::focusWidget() == old.data()) ) ) {
         QFocusEvent out(QEvent::FocusOut, Qt::OtherFocusReason);
         QCoreApplication::sendEvent(old.data(), &out);
     }
@@ -1689,6 +1693,7 @@ py_penEvent(PyObject* /*self*/,
     // the substitute of QCursor::pos() in test mode
     state().cursorPos = global;
     state().cursorPosSet = true;
+    state().realPointerAtPenEvent = QCursor::pos();
     QPointer<QWidget> window = w->window();
     QPointer<QWidget> windowFocus = window->focusWidget();
     updateHovered(w, pos);
@@ -1698,8 +1703,11 @@ py_penEvent(PyObject* /*self*/,
         GuiTest::focusGivenByMouse( window->focusWidget() );
     }
     if ( (evType == QEvent::MouseButtonPress) || (evType == QEvent::MouseButtonDblClick) ) {
-        // the target, not a graph's viewport
-        updateFocused(target);
+        // the target, not a graph's viewport; not with the real focus for a press of the window system, whose
+        // delivery gives the focus as a real press does (to the target, to an ancestor, or nowhere)
+        if ( !handle || GuiApplicationManager::isGuiTestNoFocus() ) {
+            updateFocused(target);
+        }
         // the widget that gets the mouse events: a graph's viewport sends it to its scene (QGraphicsView::viewportEvent())
         updateActivated(w);
     }
@@ -2698,6 +2706,7 @@ py_wheelEvent(PyObject* /*self*/,
     const QPoint global = w->mapToGlobal( pos.toPoint() );
     state().cursorPos = global;
     state().cursorPosSet = true;
+    state().realPointerAtPenEvent = QCursor::pos();
     updateHovered(w, pos);
     QWheelEvent e( pos, QPointF(global), QPoint(), QPoint(0, delta), state().pressedButtons, mods, Qt::NoScrollPhase, false );
     QCoreApplication::sendEvent(w, &e);
@@ -3148,6 +3157,13 @@ cursorPos()
             if (gui) {
                 return gui->mapToGlobal( gui->rect().center() );
             }
+        }
+
+        if ( !GuiApplicationManager::isGuiTestNoFocus() && state().cursorPosSet &&
+             (QCursor::pos() != state().realPointerAtPenEvent) ) {
+            // with the real focus, the real pointer moved since the last pen event (the window system's events, e.g.
+            // XTest's, which the pen events don't move): it is the cursor
+            return QCursor::pos();
         }
 
         return state().cursorPos;
