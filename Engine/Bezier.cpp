@@ -1298,9 +1298,8 @@ Bezier::dequeueGuiActions()
             _imp->mustCopyGui = false;
         }
     }
-    QMutexLocker k(&itemMutex);
-
     if (mustCopy) {
+        QMutexLocker k(&itemMutex);
         BezierPtr this_shared = std::dynamic_pointer_cast<Bezier>( shared_from_this() );
         assert(this_shared);
         BezierCPs::iterator fit = _imp->featherPoints.begin();
@@ -1311,6 +1310,9 @@ Bezier::dequeueGuiActions()
 
         _imp->isClockwiseOriented = _imp->guiIsClockwiseOriented;
         _imp->isClockwiseOrientedStatic = _imp->guiIsClockwiseOrientedStatic;
+    }
+    if (mustCopy) {
+        // without the lock: it computes the hash of the Roto node again, which goes through its items
         incrementNodesAge();
     }
 
@@ -2677,23 +2679,23 @@ Bezier::removeFeatherAtIndex(int index)
     assert( QThread::currentThread() == qApp->thread() );
     assert( useFeatherPoints() );
 
+    {
+        QMutexLocker l(&itemMutex);
 
-    QMutexLocker l(&itemMutex);
+        if ( index >= (int)_imp->points.size() ) {
+            throw std::invalid_argument("Bezier::removeFeatherAtIndex: Index out of range.");
+        }
 
-    if ( index >= (int)_imp->points.size() ) {
-        throw std::invalid_argument("Bezier::removeFeatherAtIndex: Index out of range.");
+        BezierCPs::iterator cp = _imp->points.begin();
+        std::advance(cp, index);
+        BezierCPs::iterator fp = _imp->featherPoints.begin();
+        std::advance(fp, index);
+
+        assert( cp != _imp->points.end() && fp != _imp->featherPoints.end() );
+
+        (*fp)->clone(**cp);
     }
-
-    BezierCPs::iterator cp = _imp->points.begin();
-    std::advance(cp, index);
-    BezierCPs::iterator fp = _imp->featherPoints.begin();
-    std::advance(fp, index);
-
-    assert( cp != _imp->points.end() && fp != _imp->featherPoints.end() );
-
-    (*fp)->clone(**cp);
-
-    incrementNodesAge();
+    incrementNodesAge(); // without the lock, as in dequeueGuiActions()
 }
 
 void

@@ -101,3 +101,30 @@ TEST(BezierCPClone, SnapshotDuringARenderKeepsTheEditedPoints)
     shape->dequeueGuiActions();
     EXPECT_DOUBLE_EQ( 20., firstPoint(shape, false).x ) << "restored during a render, internal curves after it";
 }
+
+// The node gives the edit to the render's curves itself, at the end of the render (Node::dequeueActions()). It waited for
+// itself forever there: the lock of the Roto context, held during the copy, is also taken by the hash of the node.
+TEST(BezierCPClone, EditDuringARenderIsDequeuedByTheNode)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    NatronTest::NodeScope nodes;
+    const NodePtr roto = nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE(roto);
+    const BezierPtr shape = roto->getRotoContext()->makeBezier(10., 10., "Bezier", kTime, false);
+    ASSERT_TRUE(shape);
+    shape->addControlPoint(50., 10., kTime);
+    shape->addControlPoint(50., 50., kTime);
+    shape->setCurveFinished(true);
+    {
+        const RenderingFlagSetter rendering(roto);
+        shape->setPointByIndex(0, kTime, 20., 10.);
+    }
+    ASSERT_DOUBLE_EQ( 10., firstPoint(shape, false).x );
+    const U64 hash = roto->getHashValue();
+    roto->dequeueActions();
+    EXPECT_DOUBLE_EQ( 20., firstPoint(shape, false).x );
+    EXPECT_NE( hash, roto->getHashValue() ) << "the node is not rendered again";
+}

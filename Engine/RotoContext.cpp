@@ -3342,11 +3342,17 @@ void
 RotoContext::dequeueGuiActions()
 {
     bool evaluate = false;
+    RotoLayerPtr baseLayer;
     {
         QMutexLocker l(&_imp->rotoContextMutex);
         if ( !_imp->layers.empty() ) {
-            dequeueActionForLayer(_imp->layers.front().get(), &evaluate);
+            baseLayer = _imp->layers.front();
         }
+    }
+    // without the lock: a shape that gets an edit computes the hash of the node again, which takes it
+    // (Bezier::dequeueGuiActions(), getCurvesByRenderOrder())
+    if (baseLayer) {
+        dequeueActionForLayer(baseLayer.get(), &evaluate);
     }
 
     if (evaluate) {
