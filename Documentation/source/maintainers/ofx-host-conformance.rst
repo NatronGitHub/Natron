@@ -261,6 +261,9 @@ plug-ins or projects.
   parameter has an expression on any dimension and no key, so that generators
   see the animation.
   Parameters S10, problem 4.
+- Every mask input is optional for Natron: a non-optional mask that is not
+  connected, or whose mask checkbox is off, reads unconnected during a render,
+  and the effect renders without the mask. Image effects 4.11.
 - Plug-in writes made in kOfxActionInstanceChanged outside an edit block are
   not put on the undo stack: undoing the change that caused them makes the
   plug-in compute them again. Parameters S18, problem 2.

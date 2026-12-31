@@ -386,8 +386,8 @@ N: Engine/OfxClipInstance.cpp. HS: ofxhClip.cpp.
    * - 11
      - `ofxImageEffect.h:1118-1127 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1118-L1127>`__ Connected; "Any clip that is not optional will always be connected during a render action"
      - MUST
-     - ``OfxClipInstance::getConnected``. Viewer renders are blocked when a mandatory input upstream is disconnected (ViewerInstance.cpp ``checkTreeCanRender_internal``). Two cases read 0 during a render: the output clip is connected only when a node is connected downstream, so it reads 0 in the render of a node that has no output (its preview, for instance); and a non-optional mask input whose mask checkbox is off reads 0 (``OfxClipInstance::getConnected``, ``Node::isMaskEnabled``).
-     - PARTIAL
+     - ``OfxClipInstance::getConnected``. Viewer renders are blocked when a mandatory input upstream is disconnected (ViewerInstance.cpp ``checkTreeCanRender_internal``). The output clip is always connected, whether or not a node reads it (test ``OfxClipConnected.OutputWithoutDownstreamNode``). One case reads 0 during a render, deliberately: Natron treats every mask input as optional, so a non-optional mask that is not connected, or whose mask checkbox is off ("Turning this off will act as though the mask was disconnected"), reads 0 and the effect renders without the mask (``OfxClipInstance::getConnected``, ``Node::isMaskEnabled``, ``OfxEffectInstance::unconnectedRequiredClip``).
+     - PARTIAL (deliberate)
    * - 12
      - `ofxImageEffect.h:919-929 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L919-L929>`__ kOfxImagePropUniqueIdentifier
      - MUST

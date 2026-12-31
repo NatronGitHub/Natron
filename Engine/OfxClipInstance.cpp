@@ -507,7 +507,10 @@ OfxClipInstance::getConnected() const
         return true;
     } else {
         if (_isOutput) {
-            return effect->hasOutputConnected();
+            // "Any clip that is not optional will always be connected during a render action" (ofxImageEffect.h,
+            // kOfxImageClipPropConnected): the output clip is never optional, and the host renders it whether or not
+            // a node reads it (the preview of a node with no output, a render from Python)
+            return true;
         } else {
             int inputNb = getInputNb();
             EffectInstancePtr input;
