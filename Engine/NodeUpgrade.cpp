@@ -1654,6 +1654,9 @@ upgrade(const NodePtr& node,
 
         return;
     }
+    // The age of the knobs, loaded with them, and the name are those of the old node, and so would be the hash: the
+    // caches would give the images of the old version
+    newNode->incrementKnobsAge();
     // A loaded knob also gets the defaults of the old version: it keeps those of the new one
     for (const KnobSerializationPtr& saved : serialization->getKnobsValues()) {
         const KnobIPtr knob = newNode->getKnobByName( saved->getName() );

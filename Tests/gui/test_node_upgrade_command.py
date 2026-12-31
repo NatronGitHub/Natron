@@ -136,6 +136,18 @@ try:
     check(app.getNode("Old").getParam("newInMajor2") is None, "the undo didn't put major 1 back")
     check(app.getViewer("Viewer1").getAInput() == 1, "after the undo, the viewer shows %d" % app.getViewer("Viewer1").getAInput())
 
+    # the viewer renders the upgraded node, not the cached image of the old one: major 1 renders 0, major 2 renders 1
+    app.getViewer("Viewer1").setAInput(0)
+    wait_idle()
+    fit_viewer()
+    x, y = rod_center(app.getNode("Old"))
+    check(displayed_red(x, y) == 0, "the viewer shows %r instead of major 1" % displayed_red(x, y))
+    upgrade_old()
+    check(displayed_red(x, y) == 255, "after the upgrade, the viewer shows %r" % displayed_red(x, y))
+    undo()
+    check(displayed_red(x, y) == 0, "after the undo, the viewer shows %r" % displayed_red(x, y))
+    app.getViewer("Viewer1").setAInput(1)
+
     # an upgrade while Down and the viewer are being rendered: they take the upgraded node as their input once the render
     # ends, and Down, whose plug-in sets centre and premult when the user connects its input, keeps its values
     down = app.getNode("Down")
