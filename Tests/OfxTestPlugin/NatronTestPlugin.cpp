@@ -26,7 +26,9 @@
 //   associated with an effect instance, so it gets created after the effect and destroyed before the
 //   effect", ofxInteracts.rst). The interact sizes (kOfxParamPropInteractSizeAspect, MinimumSize and
 //   PreferedSize) are 2.5, 20.5x15.25 and 200x50 on the parameter descriptor of "value", and 3, 30.5x25.75 and
-//   300x60 on the interact descriptor, where "legacy" gets them (Tests/OfxParamInteract_Test.cpp).
+//   300x60 on the interact descriptor, where "legacy" gets them (Tests/OfxParamInteract_Test.cpp). The interact wants
+//   the picked colour (kNatronOfxInteractColourPicking): the red that its last draw action got, times 10000, is in
+//   ParamInteract.pickedRed (-10000: no colour; Tests/gui/test_viewer_pick_curve_color.py).
 // - net.natron.test.SingleInstance: sets kOfxImageEffectPluginPropSingleInstance, and counts its live
 //   instances. Its kOfxImageEffectActionGetRegionOfDefinition blocks while the counter
 //   SingleInstance.blockRoD is set.
@@ -138,6 +140,7 @@
 #include <atomic>
 #include <chrono>
 #include <climits>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -410,7 +413,7 @@ commonAction(const char* action,
 OfxStatus
 paramInteractMain(const char* action,
                   const void* handle,
-                  OfxPropertySetHandle /*inArgs*/,
+                  OfxPropertySetHandle inArgs,
                   OfxPropertySetHandle /*outArgs*/)
 {
     OfxInteractHandle interact = (OfxInteractHandle)handle;
@@ -426,6 +429,17 @@ paramInteractMain(const char* action,
         gPropSuite->propSetDouble(props, kOfxParamPropInteractSizeAspect, 0, 3.);
         gPropSuite->propSetDoubleN(props, kOfxParamPropInteractMinimumSize, 2, minimumSize);
         gPropSuite->propSetIntN(props, kOfxParamPropInteractPreferedSize, 2, preferredSize);
+        gPropSuite->propSetInt(props, kNatronOfxInteractColourPicking, 0, 1);
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxInteractActionDraw) == 0) {
+        double red = 0.;
+        if (gPropSuite->propGetDouble(inArgs, kNatronOfxPropPickerColour, 0, &red) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        std::lock_guard<std::mutex> l(gMutex);
+        gCounters["ParamInteract.pickedRed"] = (int)std::lround(red * 10000.);
 
         return kOfxStatOK;
     }
@@ -436,6 +450,7 @@ paramInteractMain(const char* action,
         }
         void* effect = 0;
         gPropSuite->propGetPointer(props, kOfxPropEffectInstance, 0, &effect);
+        gPropSuite->propSetInt(props, kNatronOfxInteractColourPicking, 0, 1); // on the instance too (ofxNatron.h)
         std::lock_guard<std::mutex> l(gMutex);
         gInteractEffects[interact] = (OfxImageEffectHandle)effect;
         ++gCounters[gLiveEffects.count( (OfxImageEffectHandle)effect ) ? "ParamInteract.interactCreatedAfterEffect" :

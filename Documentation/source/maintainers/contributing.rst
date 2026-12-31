@@ -301,6 +301,8 @@ state, the project and the displayed pixels (``Tests/gui``):
 - ``test_viewer_pick_input_gil``: Ctrl+Alt+click from a script, while a render of the picked node evaluates an expression.
 - ``test_viewer_synchronized_pick``: the colour pickers with synchronized viewers: each viewer shows the colour of its
   image, the colour parameter gets that of the viewer clicked.
+- ``test_viewer_pick_curve_color``: the picked colour that a parameter interact is drawn with (as the curves of
+  ColorLookup), which is that of the input A, without a wipe, with one, and once it is turned off.
 - ``test_viewer_frame_stepping``: the frame, increment and keyframe keys and buttons, the current frame field, the
   playback in and out points, playback forward and backward (L, J) and stop (K), the frames it shows, its loop at
   the in and out points and the Bounce mode, a keyframe seek and parameter changes during a playback.

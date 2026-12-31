@@ -3982,6 +3982,8 @@ ViewerGL::pickColorInternal(double x,
     bool linear = appPTR->getCurrentSettings()->getColorPickerLinear();
     bool ret = false;
     for (int i = 0; i < 2; ++i) {
+        // the parameters, those with a curve too, take the color of A
+        const bool toParams = setParams && (i == 0);
         // imgPos must be in canonical coordinates
         unsigned int mmLevel;
         bool picked;
@@ -3993,7 +3995,7 @@ ViewerGL::pickColorInternal(double x,
             picked = getColorAt(imgPos.x(), imgPos.y(), linear, i, &r, &g, &b, &a, &mmLevel);
         }
         if (picked) {
-            if ( setParams && (i == 0) ) {
+            if (toParams) {
                 _imp->viewerTab->getGui()->setColorPickersColor(r, g, b, a);
             }
             _imp->infoViewer[i]->setColorApproximated(mmLevel > 0);
@@ -4003,13 +4005,13 @@ ViewerGL::pickColorInternal(double x,
             }
             _imp->infoViewer[i]->setColor(r, g, b, a);
             ret = true;
-            if (setParams) {
+            if (toParams) {
                 OfxRGBAColourD interactColor = {r,g,b,a};
                 setParametricParamsPickerColor(interactColor, true, true);
             }
         } else {
             _imp->infoViewer[i]->setColorValid(false);
-            if (setParams) {
+            if (toParams) {
                 setParametricParamsPickerColor(OfxRGBAColourD(), false, false);
             }
         }
@@ -4211,12 +4213,14 @@ ViewerGL::updateRectangleColorPickerInternal(const QRectF& rectangle,
     rect.set_bottom( std::min( topLeft.y(), btmRight.y() ) );
     rect.set_top( std::max( topLeft.y(), btmRight.y() ) );
     for (int i = 0; i < 2; ++i) {
+        // the parameters, those with a curve too, take the color of A
+        const bool toParams = setParams && (i == 0);
         unsigned int mm;
         const bool picked = fromInput ?
                             getColorOfImageAtRect(renderInputOfViewedNode(i, rect), rect, linear, &r, &g, &b, &a, &mm) :
                             getColorAtRect(rect, linear, i, &r, &g, &b, &a, &mm);
         if (picked) {
-            if ( setParams && (i == 0) ) {
+            if (toParams) {
                 _imp->viewerTab->getGui()->setColorPickersColor(r, g, b, a);
             }
             _imp->infoViewer[i]->setColorValid(true);
@@ -4226,13 +4230,13 @@ ViewerGL::updateRectangleColorPickerInternal(const QRectF& rectangle,
             _imp->infoViewer[i]->setColorApproximated(mm > 0);
             _imp->infoViewer[i]->setColor(r, g, b, a);
 
-            if (setParams) {
+            if (toParams) {
                 OfxRGBAColourD c = {r,g,b,a};
                 setParametricParamsPickerColor(c, true, true);
             }
         } else {
             _imp->infoViewer[i]->setColorValid(false);
-            if (setParams) {
+            if (toParams) {
                 setParametricParamsPickerColor(OfxRGBAColourD(), false, false);
             }
         }
