@@ -76,6 +76,21 @@ enum RotoOpenSplineEndTypeEnum
 };
 
 /**
+ * @brief When the shutter of a motion-blurred shape opens, relative to the current frame f (its Shutter Offset
+ * parameter, #2400). The options, their order and their ids are those of the Shutter Offset of the OpenFX plug-ins'
+ * motion blur (SupportExt's ofxsShutter.h), which the reference host's menu has too. The default is Centered, what
+ * the reference host gives a shape made through its Python API or read from a script that doesn't set it (measured
+ * black-box), although its panel shows Start while no shape is selected.
+ **/
+enum RotoMotionBlurShutterOffsetEnum
+{
+    eRotoMotionBlurShutterOffsetCentered = 0, // from f - shutter/2 to f + shutter/2
+    eRotoMotionBlurShutterOffsetStart, // from f to f + shutter
+    eRotoMotionBlurShutterOffsetEnd, // from f - shutter to f
+    eRotoMotionBlurShutterOffsetCustom // from f + the custom offset, for the shutter
+};
+
+/**
  * @class A base class for all items made by the roto context
  **/
 
@@ -218,10 +233,12 @@ public:
     KnobChoicePtr getTimeOffsetModeKnob() const;
     KnobChoicePtr getBrushSourceTypeKnob() const;
     KnobDoublePtr getBrushCloneTranslateKnob() const;
-    KnobDoublePtr getMotionBlurAmountKnob() const;
-    KnobDoublePtr getShutterOffsetKnob() const;
-    KnobDoublePtr getShutterKnob() const;
-    KnobChoicePtr getShutterTypeKnob() const;
+    // the motion-blur parameters (#2400): on, samples, shutter, shutter offset and custom offset
+    KnobBoolPtr getMotionBlurOnKnob() const;
+    KnobDoublePtr getMotionBlurSamplesKnob() const;
+    KnobDoublePtr getMotionBlurShutterKnob() const;
+    KnobChoicePtr getMotionBlurShutterOffsetKnob() const;
+    KnobDoublePtr getMotionBlurCustomShutterOffsetKnob() const;
 
     void setKeyframeOnAllTransformParameters(double time);
 
@@ -283,17 +300,15 @@ private:
     void copyCloneKnobsToTransform();
 
     ImagePtr renderMaskInternal(const RectI & roi,
-                                                const ImagePlaneDesc& components,
-                                                const double startTime,
-                                                const double endTime,
-                                                const double timeStep,
-                                                const double time,
-                                                const bool inverted,
-                                                const ImageBitDepthEnum depth,
-                                                const unsigned int mipmapLevel,
-                                                const std::list<std::list<std::pair<Point, double> > >& strokes,
-                                                const std::vector<std::pair<double, double> >* visiblePortions,
-                                                const ImagePtr &image);
+                                const ImagePlaneDesc& components,
+                                const std::vector<double>& sampleTimes, // Bezier::getMotionBlurSampleTimes()
+                                const double time,
+                                const bool inverted,
+                                const ImageBitDepthEnum depth,
+                                const unsigned int mipmapLevel,
+                                const std::list<std::list<std::pair<Point, double> > >& strokes,
+                                const std::vector<std::pair<double, double> >* visiblePortions,
+                                const ImagePtr &image);
 
 Q_SIGNALS:
 

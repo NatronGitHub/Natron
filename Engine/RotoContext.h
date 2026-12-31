@@ -54,7 +54,6 @@ CLANG_DIAG_ON(deprecated-declarations)
 
 // Inverted shapes (#2804): a shape's Inverted parameter draws everything outside it, within the format of the node
 #define NATRON_ROTO_INVERTIBLE
-//#define NATRON_ROTO_ENABLE_MOTION_BLUR
 
 NATRON_NAMESPACE_ENTER
 
@@ -257,11 +256,6 @@ public:
 
     static bool isRotoPaintTreeConcatenatableInternal(const std::list<RotoDrawableItemPtr>& items, int* blendingMode);
 
-    void getGlobalMotionBlurSettings(const double time,
-                                     double* startTime,
-                                     double* endTime,
-                                     double* timeStep) const;
-
 private:
 
 
@@ -415,7 +409,6 @@ private:
 
 public:
 
-    KnobChoicePtr getMotionBlurTypeKnob() const;
     RotoItemPtr getLastItemLocked() const;
 
     void onItemLockedChanged(const RotoItemPtr& item, RotoItem::SelectionReasonEnum reason);

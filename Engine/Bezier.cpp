@@ -3461,46 +3461,48 @@ Bezier::evaluateFeatherPointsAtTime_DeCasteljau(bool useGuiPoints,
                                                      evaluateIfEqual, points, 0, bbox);
 } // Bezier::evaluateFeatherPointsAtTime_DeCasteljau
 
-void
-Bezier::getMotionBlurSettings(const double time,
-                              double* startTime,
-                              double* endTime,
-                              double* timeStep) const
+std::vector<double>
+Bezier::getMotionBlurSampleTimes(double time) const
 {
-    *startTime = time, *timeStep = 1., *endTime = time;
-#ifdef NATRON_ROTO_ENABLE_MOTION_BLUR
+    // The times are those of the reference host's renders (measured black-box, #2400): the average of N renders,
+    // N = floor(20 x Samples) whatever the speed of the shape and the shutter, at the middles of N equal parts of the
+    // shutter; with N = 0 (Samples below 0.05, 0 included), the frame alone, as without motion blur (a single render
+    // at the middle of the shutter needs Samples 0.05 or more)
+    if ( !getMotionBlurOnKnob()->getValueAtTime(time) ||
+         ( isOpenBezier() && (getFeatherFallOffCurve(time) == eRotoFeatherFallOffCurveNatron25) ) ) {
+        return std::vector<double>(1, time);
+    }
+    const double shutter = getMotionBlurShutterKnob()->getValueAtTime(time);
+    if ( !(shutter > 0.) ) {
+        return std::vector<double>(1, time);
+    }
+    double open = time;
+    switch ( (RotoMotionBlurShutterOffsetEnum)getMotionBlurShutterOffsetKnob()->getValueAtTime(time) ) {
+    case eRotoMotionBlurShutterOffsetStart:
+        break;
+    case eRotoMotionBlurShutterOffsetCentered:
+        open = time - shutter / 2.;
+        break;
+    case eRotoMotionBlurShutterOffsetEnd:
+        open = time - shutter;
+        break;
+    case eRotoMotionBlurShutterOffsetCustom:
+        open = time + getMotionBlurCustomShutterOffsetKnob()->getValueAtTime(time);
+        break;
+    }
+    // (the small margin keeps a Samples whose product by 20 is just below an integer in floating point at that integer;
+    // the bound keeps the count an int)
+    const double samples = std::floor(20. * getMotionBlurSamplesKnob()->getValueAtTime(time) + 1e-9);
+    if ( !(samples >= 1.) ) { // also NaN
+        return std::vector<double>(1, time);
+    }
+    const int n = (int)std::min(samples, 100000.);
+    std::vector<double> times(n);
+    for (int i = 0; i < n; ++i) {
+        times[i] = open + (i + 0.5) * shutter / n;
+    }
 
-    double motionBlurAmnt = getMotionBlurAmountKnob()->getValueAtTime(time);
-    if ( isOpenBezier() || (motionBlurAmnt == 0) ) {
-        return;
-    }
-    int nbSamples = std::floor(motionBlurAmnt * 10 + 0.5);
-    double shutterInterval = getShutterKnob()->getValueAtTime(time);
-    if (shutterInterval == 0) {
-        return;
-    }
-    int shutterType_i = getShutterTypeKnob()->getValueAtTime(time);
-    if (nbSamples != 0) {
-        *timeStep = shutterInterval / nbSamples;
-    }
-    if (shutterType_i == 0) { // centered
-        *startTime = time - shutterInterval / 2.;
-        *endTime = time + shutterInterval / 2.;
-    } else if (shutterType_i == 1) { // start
-        *startTime = time;
-        *endTime = time + shutterInterval;
-    } else if (shutterType_i == 2) { // end
-        *startTime = time - shutterInterval;
-        *endTime = time;
-    } else if (shutterType_i == 3) { // custom
-        *startTime = time + getShutterOffsetKnob()->getValueAtTime(time);
-        *endTime = *startTime + shutterInterval;
-    } else {
-        assert(false);
-    }
-
-
-#endif
+    return times;
 }
 
 bool
@@ -3520,19 +3522,22 @@ Bezier::hasFiniteImageAtTime(bool useGuiCurves,
 RectD
 Bezier::getBoundingBox(double time) const
 {
-    double startTime = time, mbFrameStep = 1., endTime = time;
+    // the boxes of the shape at the times it is rendered at: over the shutter if it is motion blurred (#2400)
+    return getBoundingBoxAtTimes( getMotionBlurSampleTimes(time) );
+}
 
-#ifdef NATRON_ROTO_ENABLE_MOTION_BLUR
-    int mbType_i = getContext()->getMotionBlurTypeKnob()->getValue();
-    bool applyPerShapeMotionBlur = mbType_i == 0;
-    if (applyPerShapeMotionBlur) {
-        getMotionBlurSettings(time, &startTime, &endTime, &mbFrameStep);
-    }
-#endif
+RectD
+Bezier::getBoundingBoxAtFrame(double time) const
+{
+    return getBoundingBoxAtTimes( std::vector<double>(1, time) );
+}
 
+RectD
+Bezier::getBoundingBoxAtTimes(const std::vector<double>& times) const
+{
     RectD bbox;
     bool bboxSet = false;
-    for (double t = startTime; t <= endTime; t += mbFrameStep) {
+    for (double t : times) {
         RectD subBbox; // a very empty bbox
         subBbox.setupInfinity();
 
@@ -3602,7 +3607,7 @@ Bezier::getBoundingBox(double time) const
     }
 
     return bbox;
-} // Bezier::getBoundingBox
+} // Bezier::getBoundingBoxAtTimes
 
 const std::list<BezierCPPtr> &
 Bezier::getControlPoints() const
