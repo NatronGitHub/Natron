@@ -520,6 +520,10 @@ public:
      **/
     bool isMaskEnabled(int inputNb) const;
 
+    // A mask clip of an OpenFX effect that is not optional (kOfxImageClipPropIsMask without kOfxImageClipPropOptional):
+    // always enabled, with no checkbox, and required for a render
+    bool isRequiredMask(int inputNb) const;
+
     /**
      * @brief Returns a pointer to the input Node at index 'index'
      * or NULL if it couldn't find such node.

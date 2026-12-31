@@ -73,8 +73,8 @@ newer OFX API version. Natron advertises OFX API 1.5
         - 1
       * - :ref:`Image effects <ofx-host-conformance-imageeffect>`
         - 111
-        - 93
-        - 13
+        - 94
+        - 12
         - 2
         - 0
         - 2
@@ -89,8 +89,8 @@ newer OFX API version. Natron advertises OFX API 1.5
         - 0
       * - **Total**
         - 387
-        - 341
-        - 30
+        - 342
+        - 29
         - 2
         - 0
         - 12
@@ -261,9 +261,6 @@ plug-ins or projects.
   parameter has an expression on any dimension and no key, so that generators
   see the animation.
   Parameters S10, problem 4.
-- Every mask input is optional for Natron: a non-optional mask that is not
-  connected, or whose mask checkbox is off, reads unconnected during a render,
-  and the effect renders without the mask. Image effects 4.11.
 - Plug-in writes made in kOfxActionInstanceChanged outside an edit block are
   not put on the undo stack: undoing the change that caused them makes the
   plug-in compute them again. Parameters S18, problem 2.

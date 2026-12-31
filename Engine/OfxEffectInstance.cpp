@@ -2785,7 +2785,8 @@ OfxEffectInstance::unconnectedRequiredClip() const
 
     for (int i = 0; i < maxInputs; ++i) {
         const OfxClipInstance* clip = getClipCorrespondingToInput(i);
-        if ( clip && !clip->getConnected() && !clip->getIsOptional() && !clip->getIsMask() ) {
+        // a mask too: a mask that is not optional is required, and its checkbox can't turn it off (Node::isMaskEnabled())
+        if ( clip && !clip->getConnected() && !clip->getIsOptional() ) {
             return clip;
         }
     }
@@ -2807,8 +2808,13 @@ OfxEffectInstance::render(const RenderActionArgs& args)
     const OfxClipInstance* unconnected = unconnectedRequiredClip();
     if (unconnected) {
         if ( !getNode()->hasPersistentMessage() ) {
-            setPersistentMessage( eMessageTypeError, tr("Cannot render: the required input %1 is not connected.")
-                                  .arg( QString::fromUtf8( unconnected->getLabel().c_str() ) ).toStdString() );
+            const QString label = QString::fromUtf8( unconnected->getLabel().c_str() );
+            // a required mask that is connected reads unconnected when its channel is None (Node::isMaskEnabled())
+            const bool maskOnNone = unconnected->getIsMask() && getInput( unconnected->getInputNb() );
+            setPersistentMessage( eMessageTypeError, ( maskOnNone ?
+                                                       tr("Cannot render: the required mask %1 is connected, but its channel is None.") :
+                                                       tr("Cannot render: the required input %1 is not connected.") )
+                                  .arg(label).toStdString() );
         }
 
         return eStatusFailed;
