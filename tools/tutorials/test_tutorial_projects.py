@@ -17,11 +17,13 @@ import io
 import os
 import random
 import stat
+import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
 import zipfile
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_tutorial_project as check  # noqa: E402  # pyright: ignore[reportMissingImports]  (next to this file)
@@ -61,6 +63,10 @@ LEAKS_CWD = "import os\nwith open('leak.ntp', 'wb') as f:\n    f.write(os.getcwd
 FAILS = "raise SystemExit('cannot create the node')\n"
 UNLOADABLE = "with open('broken.ntp', 'wb') as f:\n    f.write(b'UNLOADABLE')\n"
 NO_PROJECT = "with open('notes.txt', 'w') as f:\n    f.write('no project')\n"
+# saves the SOURCE_DATE_EPOCH that it gets, as NatronRenderer saves its time in a project
+SAVES_EPOCH = "import os\nwith open('epoch.ntp', 'w') as f:\n    f.write(os.environ['SOURCE_DATE_EPOCH'])\n"
+# 2026-12-31 08:00:01 UTC (an odd second: a zip file entry holds even seconds)
+EPOCH = 1798704001
 
 
 def write(path: str, text: str) -> None:
@@ -221,7 +227,7 @@ class FindGeneratorsTest(unittest.TestCase):
 
 
 class WriteZipTest(unittest.TestCase):
-    """write_zip: the same files give the same zip file, folders included."""
+    """write_zip: the same files give the same zip file, folders included, its entries dated by the epoch."""
 
     def test_reproducible(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -230,13 +236,73 @@ class WriteZipTest(unittest.TestCase):
             write(os.path.join(folder, "footage", "02_3c", ".keep"), "")
             os.makedirs(os.path.join(folder, "empty"))
             first, second = os.path.join(tmp, "1.zip"), os.path.join(tmp, "2.zip")
-            make.write_zip(folder, first)
+            make.write_zip(folder, first, EPOCH)
             os.utime(os.path.join(folder, "a.ntp"), (0, 0))
-            make.write_zip(folder, second)
+            os.chmod(os.path.join(folder, "a.ntp"), 0o600)
+            make.write_zip(folder, second, EPOCH)
             with open(first, "rb") as f1, open(second, "rb") as f2:
                 self.assertEqual(f1.read(), f2.read())
             with zipfile.ZipFile(first) as z:
                 self.assertEqual(z.namelist(), ["a.ntp", "empty/", "footage/", "footage/02_3c/", "footage/02_3c/.keep"])
+                for info in z.infolist():
+                    self.assertEqual(info.date_time, (2026, 12, 31, 8, 0, 0), info.filename)
+                    self.assertEqual(info.create_system, 3, info.filename)
+                self.assertEqual(z.getinfo("a.ntp").external_attr >> 16, 0o100644)
+
+    def test_dates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(os.path.join(tmp, "out", "a.ntp"), "x")
+            archive = os.path.join(tmp, "a.zip")
+            make.write_zip(os.path.join(tmp, "out"), archive, EPOCH + 86400)
+            with zipfile.ZipFile(archive) as z:
+                self.assertEqual(z.getinfo("a.ntp").date_time, (2027, 1, 1, 8, 0, 0))
+            # before 1980, which a zip file can't hold: 1980-01-01
+            make.write_zip(os.path.join(tmp, "out"), archive, 0)
+            with zipfile.ZipFile(archive) as z:
+                self.assertEqual(z.getinfo("a.ntp").date_time, (1980, 1, 1, 0, 0, 0))
+
+
+def git(folder: str, *args: str) -> str:
+    """Runs git in a folder, with a fixed identity and commit time, and returns its output."""
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t",
+               GIT_COMMITTER_EMAIL="t@example.com", GIT_AUTHOR_DATE="@%d +0100" % EPOCH,
+               GIT_COMMITTER_DATE="@%d +0100" % EPOCH, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    return subprocess.run(["git", "-C", folder] + list(args), env=env, check=True, capture_output=True,
+                          text=True).stdout
+
+
+class EpochTest(unittest.TestCase):
+    """environment_epoch and commit_epoch: SOURCE_DATE_EPOCH if it is set, else the commit time of the root's HEAD."""
+
+    def test_variable(self):
+        for value, epoch in ((" 1234 ", 1234), ("", None), ("4354819198", make.ZIP_LAST)):
+            with mock.patch.dict(os.environ, {"SOURCE_DATE_EPOCH": value}):
+                self.assertEqual(make.environment_epoch(), epoch)
+        with mock.patch.dict(os.environ):
+            os.environ.pop("SOURCE_DATE_EPOCH", None)
+            self.assertIsNone(make.environment_epoch())
+        # only ASCII digits, as Natron reads it
+        for value in ("-1", "1e9", "soon", "\u0663", "\u00b2"):
+            with mock.patch.dict(os.environ, {"SOURCE_DATE_EPOCH": value}):
+                with self.assertRaisesRegex(ValueError, "is not a number of seconds"):
+                    make.environment_epoch()
+        # past the last date of a zip file entry
+        for value in ("4354819199", "99999999999999999999"):
+            with mock.patch.dict(os.environ, {"SOURCE_DATE_EPOCH": value}):
+                with self.assertRaisesRegex(ValueError, "is past 2107-12-31 23:59:58 UTC"):
+                    make.environment_epoch()
+
+    def test_commit_time(self):
+        with tempfile.TemporaryDirectory() as root, \
+                mock.patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": os.path.dirname(root)}):
+            with self.assertRaisesRegex(ValueError, "git gives no commit time for .*: set SOURCE_DATE_EPOCH"):
+                make.commit_epoch(root)
+            git(root, "init", "-q")
+            write(os.path.join(root, "doc", "tutorial", "make_a.py"), "")
+            git(root, "add", ".")
+            git(root, "commit", "-q", "-m", "a")
+            # a folder of the checkout, as Natron's Documentation/
+            self.assertEqual(make.commit_epoch(os.path.join(root, "doc")), EPOCH)
 
 
 class RunAllTest(unittest.TestCase):
@@ -250,6 +316,9 @@ class RunAllTest(unittest.TestCase):
         os.chmod(self.renderer, os.stat(self.renderer).st_mode | stat.S_IXUSR)
         self.root = os.path.join(self.tmp.name, "openfx-misc")
         self.dest = os.path.join(self.tmp.name, "dest")
+        patch = mock.patch.dict(os.environ, {"SOURCE_DATE_EPOCH": str(EPOCH)})
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def generator(self, rel: str, body: str) -> None:
         write(os.path.join(self.root, rel), body)
@@ -286,6 +355,39 @@ class RunAllTest(unittest.TestCase):
         self.assertRegex(problems[3], r"none.zip: no .ntp file in it")
         # the generator that passed is still published
         self.assertEqual(sorted(n for n in os.listdir(self.dest) if n.endswith(".zip")), ["good.zip"])
+
+    def test_commit_time(self):
+        # without SOURCE_DATE_EPOCH: the commit time of the root's HEAD, and an error outside a git checkout
+        del os.environ["SOURCE_DATE_EPOCH"]
+        os.environ["GIT_CEILING_DIRECTORIES"] = self.tmp.name
+        self.generator("A/tutorial/make_epoch.py", SAVES_EPOCH)
+        other = os.path.join(self.tmp.name, "openfx-io")
+        write(os.path.join(other, "B", "tutorial", "make_good.py"), GOOD)
+        git(self.root, "init", "-q")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-q", "-m", "a")
+        problems = make.run_all(self.renderer, [self.root, other], self.dest, [])
+        self.assertEqual(len(problems), 1, problems)
+        self.assertRegex(problems[0], r"^git gives no commit time for .*openfx-io \(.*\): set SOURCE_DATE_EPOCH$")
+        with zipfile.ZipFile(os.path.join(self.dest, "epoch.zip")) as z:
+            # the generator got it, and the entries are dated by it
+            self.assertEqual(z.read("epoch.ntp"), str(EPOCH).encode())
+            self.assertEqual(z.getinfo("epoch.ntp").date_time, (2026, 12, 31, 8, 0, 0))
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "good.zip")))
+
+    def test_bad_variable(self):
+        # an error, once for both roots, and no generator runs: not a traceback
+        self.generator("A/tutorial/make_good.py", GOOD)
+        other = os.path.join(self.tmp.name, "openfx-io")
+        write(os.path.join(other, "B", "tutorial", "make_good2.py"), GOOD)
+        for value, message in (("1e9", "is not a number of seconds"), ("4354819199", "is past 2107-12-31")):
+            with self.subTest(value=value):
+                os.environ["SOURCE_DATE_EPOCH"] = value
+                self.dest = os.path.join(self.tmp.name, "dest-" + value)
+                problems = make.run_all(self.renderer, [self.root, other], self.dest, [])
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn(message, problems[0])
+                self.assertEqual(sorted(os.listdir(self.dest)), ["logs", "tutorials.txt"])
 
     def test_same_zip_name(self):
         self.generator("A/tutorial/make_good.py", GOOD)
