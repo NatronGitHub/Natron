@@ -49,30 +49,6 @@ WriteSpec = tuple[str, str, Sequence[str], dict[str, Any], str | None]
 # one number per dimension.
 Keys = Sequence[tuple[int, Any]]
 
-# The project holds no absolute path. Natron keeps the [OCIO] and [Project]
-# folders in the projectPaths parameter and sets both when it loads a
-# project, [Project] to the folder of the .ntp and [OCIO] to that of the
-# colour configuration in use, so their saved values are never used. [OCIO]
-# is emptied before the project is saved. [Project] can't be, because saving
-# sets it to the folder of the .ntp: its value is emptied in the saved file,
-# where the parameter is one string preceded by its length, as Natron's
-# portable binary archive writes it (Engine/PortableBinaryArchive.h). This
-# works around Natron saving the absolute folder of [Project] in the
-# project, which Natron 2.5 and RB-2.6 builds before its commit 26f76e6f03
-# do: since that commit, a saved project has no [Project] entry, and there
-# is nothing to empty. Remove clear_project_path, encode_length, SAVED_PATHS,
-# PROJECT_ENTRY and EMPTY_PATHS, and keep the reload check, once the
-# natron-weekly packages include 26f76e6f03: the generators run only with
-# RB-2.6 builds, so the splice serves only development ones.
-OCIO_PATH = re.compile(r"<Name>OCIO</Name><Value>[^<]*</Value>")
-SAVED_PATHS = re.compile(
-    rb"<Name>OCIO</Name><Value></Value><Name>Project</Name><Value>[^<]*</Value>"
-)
-PROJECT_ENTRY = b"<Name>Project</Name>"
-EMPTY_PATHS = (
-    b"<Name>OCIO</Name><Value></Value><Name>Project</Name><Value></Value>"
-)
-
 
 def natron_app() -> Any:
     """Returns Natron's app object, which NatronRenderer provides.
@@ -696,87 +672,6 @@ def set_frame_range(app: Any, frames: tuple[int, int]) -> None:
     frame_range.setValue(frames[1], 1)
 
 
-def encode_length(length: int) -> bytes:
-    """Encodes a string length as Natron's portable binary archive does.
-
-    The archive stores an integer as a signed byte count followed by the
-    magnitude, little-endian, in as few bytes as it needs
-    (Engine/PortableBinaryArchive.cpp).
-
-    Args:
-        length: The length, 0 or more.
-
-    Returns:
-        The encoded length.
-    """
-    if length == 0:
-        return b"\x00"
-    magnitude = length.to_bytes((length.bit_length() + 7) // 8, "little")
-    return bytes([len(magnitude)]) + magnitude
-
-
-def clear_ocio_path(app: Any) -> None:
-    """Empties the [OCIO] folder in the projectPaths parameter.
-
-    It is called before the project is saved.
-
-    Args:
-        app: Natron's app.
-
-    Raises:
-        SystemExit: The project has no projectPaths parameter.
-    """
-    paths = app.getProjectParam("projectPaths")
-    if paths is None:
-        raise SystemExit("the project has no projectPaths parameter")
-    paths.set(
-        OCIO_PATH.sub("<Name>OCIO</Name><Value></Value>", str(paths.getValue()))
-    )
-
-
-# Works around the absolute [Project] folder in saved projects; see
-# SAVED_PATHS.
-def clear_project_path(path: str) -> None:
-    """Empties the saved [Project] folder in a binary .ntp file.
-
-    A file without a [Project] entry, which Natron saves since its commit
-    26f76e6f03, is left as it is.
-
-    Args:
-        path: The .ntp file, saved in the binary format with an empty [OCIO]
-            folder.
-
-    Raises:
-        SystemExit: The file has a [Project] entry but not exactly one
-            projectPaths string with it, or the string's length is not where
-            it should be.
-    """
-    with open(path, "rb") as ntp:
-        project = ntp.read()
-    found = list(SAVED_PATHS.finditer(project))
-    if not found and PROJECT_ENTRY not in project:
-        return
-    if len(found) != 1:
-        raise SystemExit(
-            "%s: expected one projectPaths string, found %d"
-            % (path, len(found))
-        )
-    old = found[0]
-    prefix = encode_length(len(old.group(0)))
-    if project[old.start() - len(prefix) : old.start()] != prefix:
-        raise SystemExit(
-            "%s: the projectPaths string has no length before it" % path
-        )
-    project = (
-        project[: old.start() - len(prefix)]
-        + encode_length(len(EMPTY_PATHS))
-        + EMPTY_PATHS
-        + project[old.end() :]
-    )
-    with open(path, "wb") as ntp:
-        ntp.write(project)
-
-
 def binary_format() -> Any:
     """Returns Natron's binary project format, its default one.
 
@@ -811,11 +706,11 @@ def start_project(app: Any, target: str) -> bool:
 
 
 def finish_project(app: Any, target: str, had_backup: bool) -> None:
-    """Saves the project with no absolute path in it.
+    """Saves the project again, once its nodes are created.
 
-    It empties [OCIO], saves the project again, removes the backup of the
-    first save unless it was there before, and empties [Project] in the saved
-    file if Natron saved it there.
+    Natron saves neither the [Project] folder nor the [OCIO] one, so the file
+    holds no absolute path. The backup of the first save is removed, unless
+    it was there before.
 
     Args:
         app: Natron's app.
@@ -823,16 +718,13 @@ def finish_project(app: Any, target: str, had_backup: bool) -> None:
         had_backup: What start_project returned.
 
     Raises:
-        SystemExit: The project can't be saved, or its [Project] folder can't
-            be emptied.
+        SystemExit: The project can't be saved.
     """
-    clear_ocio_path(app)
     if not app.saveProjectAs(target, binary_format()):
         raise SystemExit("cannot save %s" % target)
     backup = target + ".~1~"
     if not had_backup and os.path.exists(backup):
         os.remove(backup)
-    clear_project_path(target)
 
 
 def load_project(
@@ -843,10 +735,6 @@ def load_project(
     labels: Sequence[str] = (),
 ) -> Any:
     """Loads a saved project again and makes the checks that all share.
-
-    The output format and the frame range are stored after the projectPaths
-    string that clear_project_path rewrites, so a wrong length there would
-    show in them.
 
     Args:
         app: Natron's app.

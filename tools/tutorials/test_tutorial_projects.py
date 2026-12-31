@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Unit tests of make_tutorial_projects.py, check_tutorial_project.py and of set_params, check_params, set_curve,
-check_curve, set_keys, check_keys, set_colorspace, check_colorspace and the clear_project_path splice of the User
+check_curve, set_keys, check_keys, set_colorspace, check_colorspace, finish_project and load_project of the User
 Guide's Documentation/source/guide/tutorial_project.py, without Natron.
 
 A fake NatronRenderer (a Python script) stands for Natron: it runs the generators with Python, and
@@ -58,7 +58,7 @@ OWN_ZIP = textwrap.dedent("""\
     with open('own.ntp', 'wb') as f:
         f.write(b'not published: only the zip file is')
     """)
-# the folder where it runs, saved in the project (as Natron#3097 does for [Project])
+# the folder where it runs, saved in the project (as Natron 2.5 does for [Project])
 LEAKS_CWD = "import os\nwith open('leak.ntp', 'wb') as f:\n    f.write(os.getcwd().encode())\n"
 FAILS = "raise SystemExit('cannot create the node')\n"
 UNLOADABLE = "with open('broken.ntp', 'wb') as f:\n    f.write(b'UNLOADABLE')\n"
@@ -766,53 +766,76 @@ class CurveAndKeysTest(unittest.TestCase):
             tutorial_project.set_keys(self.node, "translate", ((1, (1.0, 2.0, 3.0)),))
 
 
-class ClearProjectPathTest(unittest.TestCase):
-    """tutorial_project.clear_project_path: the [Project] folder emptied in a binary .ntp file, or nothing to do."""
+class HelperPathsParam(HelperParam):
+    """The projectPaths parameter: one string."""
 
-    PATHS = b"<Name>OCIO</Name><Value></Value><Name>Project</Name><Value>/p</Value>"
+    def __init__(self, value: str):
+        super().__init__()
+        self.values = [value]
+
+
+class HelperApp:
+    """An app that saves the names of its nodes and loads itself."""
+
+    def __init__(self, paths: str):
+        self.params = {"projectPaths": HelperPathsParam(paths), "outputFormat": HelperChoiceParam()}
+        self.params["outputFormat"].set("over")
+        self.nodes: list[str] = []
+
+    def getProjectParam(self, name: str):  # noqa: N802
+        return self.params.get(name)
+
+    def saveProjectAs(self, path: str, _format) -> bool:  # noqa: N802
+        """Saves the name of each node, one per line, and keeps the previous file as .~1~."""
+        if os.path.exists(path):
+            os.replace(path, path + ".~1~")
+        write(path, "".join(name + "\n" for name in self.nodes))
+        return True
+
+    def loadProject(self, _path: str):  # noqa: N802
+        return self
+
+    def projectLoadedWithErrors(self) -> bool:  # noqa: N802
+        return False
+
+    def getChildren(self) -> list:  # noqa: N802
+        return []
+
+
+class SaveAndLoadTest(unittest.TestCase):
+    """tutorial_project.start_project, finish_project and load_project."""
+
+    PATHS = "<Name>OCIO</Name><Value>%s</Value><Name>Project</Name><Value>%s</Value>"
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.target = os.path.join(self.tmp.name, "p.ntp")
+        engine = mock.MagicMock(ChoiceParam=HelperChoiceParam)
+        sys.modules["NatronEngine"] = engine
+        self.addCleanup(sys.modules.pop, "NatronEngine", None)
 
-    def clear(self, data: bytes) -> bytes:
-        """Runs clear_project_path on a file that holds data, and returns the file's new content."""
-        with open(self.target, "wb") as f:
-            f.write(data)
-        tutorial_project.clear_project_path(self.target)
-        with open(self.target, "rb") as f:
-            return f.read()
+    def test_finish(self):
+        """The nodes made after the first save are saved; only a backup of its own is removed."""
+        for had_backup in (False, True):
+            with self.subTest(had_backup=had_backup):
+                app = HelperApp(self.PATHS % ("/opt/ocio", "/p"))
+                if had_backup:
+                    write(self.target + ".~1~", "the user's")
+                self.assertEqual(tutorial_project.start_project(app, self.target), had_backup)
+                app.nodes.append("Read1")
+                tutorial_project.finish_project(app, self.target, had_backup)
+                with open(self.target, encoding="utf-8") as f:
+                    self.assertEqual(f.read(), "Read1\n")
+                self.assertEqual(os.path.exists(self.target + ".~1~"), had_backup)
 
-    def test_encode_length(self):
-        """Lengths are a byte count then the little-endian magnitude."""
-        self.assertEqual(tutorial_project.encode_length(0), b"\x00")
-        self.assertEqual(tutorial_project.encode_length(66), b"\x01\x42")
-        self.assertEqual(tutorial_project.encode_length(300), b"\x02\x2c\x01")
-
-    def test_empties_project(self):
-        """The string and its length are replaced, the rest is kept."""
-        empty = tutorial_project.EMPTY_PATHS
-        self.assertEqual(self.clear(b"head" + tutorial_project.encode_length(len(self.PATHS)) + self.PATHS + b"tail"),
-                         b"head" + tutorial_project.encode_length(len(empty)) + empty + b"tail")
-
-    def test_checks_the_length(self):
-        """A projectPaths string without its length before it stops."""
-        with self.assertRaises(SystemExit):
-            self.clear(b"x" + self.PATHS)
-
-    def test_without_project(self):
-        """A file with no [Project] entry, as Natron now saves, is kept."""
-        data = b"head\x01\x20<Name>OCIO</Name><Value></Value>tail"
-        self.assertEqual(self.clear(data), data)
-
-    def test_stops_on_other_entries(self):
-        """Two projectPaths strings, or a [Project] entry of another form."""
-        one = tutorial_project.encode_length(len(self.PATHS)) + self.PATHS
-        for data in (one + one, b"<Name>OCIO</Name><Value>/a</Value><Name>Project</Name><Value>/p</Value>"):
-            with self.subTest(data=data):
-                with self.assertRaises(SystemExit):
-                    self.clear(data)
+    def test_load_checks_project(self):
+        """load_project stops when Natron did not set [Project] again."""
+        app = HelperApp(self.PATHS % ("", "/p"))
+        self.assertIs(tutorial_project.load_project(app, self.target, "over"), app)
+        for paths in (self.PATHS % ("", ""), "<Name>OCIO</Name><Value></Value>"):
+            with self.subTest(paths=paths), self.assertRaisesRegex(SystemExit, r"\[Project\] is not set"):
+                tutorial_project.load_project(HelperApp(paths), self.target, "over")
 
 
 if __name__ == "__main__":
