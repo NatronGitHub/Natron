@@ -1311,7 +1311,7 @@ TEST_F(RotoPaintOverlayTest, ShapeActionsLeaveLockedShapesAlone)
 }
 
 // Reverse Feather and Remove Feather change nothing, and don't render the node again (nor add an undo step), when all the
-// feather points of the selected shapes are on the shape, within the rounding of the drags. With an open shape and a
+// feather points of the selected shapes are on the shape, within the rounding of the drags, and Feather is 0. With an open shape and a
 // square selected, only the square changes.
 TEST_F(RotoPaintOverlayTest, FeatherActionsWithoutFeatherPoints)
 {
@@ -1345,6 +1345,103 @@ TEST_F(RotoPaintOverlayTest, FeatherActionsWithoutFeatherPoints)
         EXPECT_NE( age, _context->getAge() ) << "a feather point 10 pixels out";
         EXPECT_NEAR(expected[i], featherX(), 1e-9);
         square->removeFeatherAtIndex(0);
+    }
+}
+
+// The feather of a new shape comes from the default value of its Feather parameter only: Reverse Feather negates it, in the
+// shape and in the properties panel, which shows the selected shape. An expression keeps its value: with one, the command
+// changes nothing on this shape, and doesn't render the node again.
+TEST_F(RotoPaintOverlayTest, ReverseFeatherOfANewShape)
+{
+    const BezierPtr square = makeSquare();
+    const KnobButtonPtr action = std::dynamic_pointer_cast<KnobButton>( _node->getKnobByName(kRotoUIParamRightClickMenuActionReverseItemsFeather) );
+    ASSERT_TRUE(square && action);
+    const KnobDoublePtr feather = square->getFeatherKnob();
+    const KnobDoublePtr shown = std::dynamic_pointer_cast<KnobDouble>( _node->getKnobByName( feather->getName() ) );
+    ASSERT_TRUE(feather && shown);
+    const double value = feather->getValue();
+    ASSERT_GT(value, 0.);
+    _context->clearSelection(RotoItem::eSelectionReasonSettingsPanel);
+    _context->select(RotoItemPtr(square), RotoItem::eSelectionReasonSettingsPanel);
+    U64 age = _context->getAge();
+    activate(action);
+    EXPECT_NE( age, _context->getAge() );
+    EXPECT_EQ( -value, feather->getValue() );
+    EXPECT_EQ( -value, shown->getValue() );
+    EXPECT_FALSE( square->hasFeatherPointsOffShape() );
+    activate(action);
+    EXPECT_EQ( value, feather->getValue() ) << "reversed twice";
+    EXPECT_EQ( value, shown->getValue() ) << "reversed twice";
+
+    feather->setExpression(0, "7", false, true);
+    ASSERT_EQ( 7., feather->getValue() );
+    age = _context->getAge();
+    activate(action);
+    EXPECT_EQ( age, _context->getAge() ) << "expression";
+    EXPECT_EQ( 7., feather->getValue() ) << "expression";
+}
+
+// Two new shapes selected together: the Feather parameter of both follows the one of the node, and each of them is negated
+// once. The undo gives both values back.
+TEST_F(RotoPaintOverlayTest, ReverseFeatherOfTwoSelectedShapes)
+{
+    const BezierPtr squares[] = { makeSquare(), makeSquare() };
+    ASSERT_TRUE(squares[0] && squares[1]);
+    const KnobDoublePtr shown = std::dynamic_pointer_cast<KnobDouble>( _node->getKnobByName( squares[0]->getFeatherKnob()->getName() ) );
+    ASSERT_TRUE( bool(shown) );
+    _context->clearSelection(RotoItem::eSelectionReasonSettingsPanel);
+    _context->select(std::list<RotoItemPtr>({ squares[0], squares[1] }), RotoItem::eSelectionReasonSettingsPanel);
+    const double value = shown->getValue();
+    ASSERT_GT(value, 0.);
+    for (const BezierPtr& square : squares) {
+        ASSERT_EQ( shown, square->getFeatherKnob()->getMaster(0).second );
+    }
+    const auto expectFeather = [&](double expected, const char* what) {
+        EXPECT_EQ( expected, squares[0]->getFeatherKnob()->getValue() ) << what;
+        EXPECT_EQ( expected, squares[1]->getFeatherKnob()->getValue() ) << what;
+        EXPECT_EQ( expected, shown->getValue() ) << what << ", the properties panel";
+    };
+    const KnobButtonPtr action = std::dynamic_pointer_cast<KnobButton>( _node->getKnobByName(kRotoUIParamRightClickMenuActionReverseItemsFeather) );
+    ASSERT_TRUE( bool(action) );
+    activate(action);
+    expectFeather(-value, "reversed");
+    activate(action);
+    expectFeather(value, "reversed twice");
+
+    // without the GUI, the node keeps no undo stack: the command itself, on the shapes selected again
+    _context->clearSelection(RotoItem::eSelectionReasonSettingsPanel);
+    _context->select(std::list<RotoItemPtr>({ squares[0], squares[1] }), RotoItem::eSelectionReasonSettingsPanel);
+    ReverseFeatherUndoCommand command({ squares[0], squares[1] });
+    command.redo();
+    expectFeather(-value, "the command");
+    command.undo();
+    expectFeather(value, "undone");
+    command.redo();
+    expectFeather(-value, "redone");
+}
+
+// A selected shape whose Feather parameter has keyframes: each is negated, in the shape and in the properties panel
+TEST_F(RotoPaintOverlayTest, ReverseFeatherOfASelectedShapeWithAnimatedFeather)
+{
+    const BezierPtr square = makeSquare();
+    ASSERT_TRUE( bool(square) );
+    const KnobDoublePtr feather = square->getFeatherKnob();
+    const KnobDoublePtr shown = std::dynamic_pointer_cast<KnobDouble>( _node->getKnobByName( feather->getName() ) );
+    const KnobButtonPtr action = std::dynamic_pointer_cast<KnobButton>( _node->getKnobByName(kRotoUIParamRightClickMenuActionReverseItemsFeather) );
+    ASSERT_TRUE(shown && action);
+    _context->clearSelection(RotoItem::eSelectionReasonSettingsPanel);
+    feather->setValueAtTime(1., 10., ViewSpec::all(), 0);
+    feather->setValueAtTime(11., 30., ViewSpec::all(), 0);
+    _context->select(RotoItemPtr(square), RotoItem::eSelectionReasonSettingsPanel);
+    ASSERT_EQ( 2, shown->getKeyFramesCount(ViewIdx(0), 0) );
+    for (const double sign : { -1., 1. }) {
+        activate(action);
+        for (const KnobDoublePtr& knob : { feather, shown }) {
+            EXPECT_EQ( 2, knob->getKeyFramesCount(ViewIdx(0), 0) );
+            EXPECT_NEAR(sign * 10., knob->getValueAtTime(1.), 1e-9);
+            EXPECT_NEAR(sign * 20., knob->getValueAtTime(6.), 1e-9);
+            EXPECT_NEAR(sign * 30., knob->getValueAtTime(11.), 1e-9);
+        }
     }
 }
 

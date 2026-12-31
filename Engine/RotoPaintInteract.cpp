@@ -1951,12 +1951,12 @@ RotoPaintInteract::cuspSelectedCurve()
 }
 
 std::list<BezierPtr>
-RotoPaintInteract::getSelectedCurvesWithFeatherPoints() const
+RotoPaintInteract::getSelectedUnlockedClosedCurves() const
 {
     // each shape once, whatever the number of its points that are selected
     std::list<BezierPtr> curves;
     const auto addCurve = [&curves](const BezierPtr & curve) {
-        if ( curve && !curve->isOpenBezier() && !curve->isLockedRecursive() && curve->hasFeatherPointsOffShape() &&
+        if ( curve && !curve->isOpenBezier() && !curve->isLockedRecursive() &&
              ( std::find(curves.begin(), curves.end(), curve) == curves.end() ) ) {
             curves.push_back(curve);
         }
@@ -1978,8 +1978,9 @@ RotoPaintInteract::getSelectedCurvesWithFeatherPoints() const
 bool
 RotoPaintInteract::removeFeatherForSelectedCurve()
 {
-    const std::list<BezierPtr> curves = getSelectedCurvesWithFeatherPoints();
+    std::list<BezierPtr> curves = getSelectedUnlockedClosedCurves();
 
+    curves.remove_if( [](const BezierPtr & curve) { return !curve->hasFeatherPointsOffShape(); } );
     if ( curves.empty() ) {
         return false;
     }
@@ -1998,8 +1999,9 @@ RotoPaintInteract::removeFeatherForSelectedCurve()
 bool
 RotoPaintInteract::reverseFeatherOfSelectedCurves()
 {
-    const std::list<BezierPtr> curves = getSelectedCurvesWithFeatherPoints();
+    std::list<BezierPtr> curves = getSelectedUnlockedClosedCurves();
 
+    curves.remove_if( [](const BezierPtr & curve) { return !ReverseFeatherUndoCommand::canReverse(curve); } );
     if ( curves.empty() ) {
         return false;
     }

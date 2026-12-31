@@ -1,7 +1,8 @@
 # Reverse Selected Item(s) Feather, in the right-click menu of a Roto shape (#91): every feather point of the selected
 # shapes goes to the other side of its control point, at each keyframe and at the same distance: an outward feather
-# becomes an inward one, and the reverse (the Feather parameter is 0 here); the shape itself does not move. One undo step
-# (Ctrl+Z), which is redone, and the rendered alpha follows.
+# becomes an inward one, and the reverse; the shape itself does not move. One undo step (Ctrl+Z), which is redone, and the
+# rendered alpha follows. The Feather parameter, 0 in the first part, is negated in the same undo step: a feather w + d
+# pixels wide outside, w from the feather points and d from Feather, becomes one w + d pixels wide inside.
 import NatronGuiTest
 from natrontest import *
 
@@ -120,3 +121,60 @@ roto.getParam("reverseItemsFeatherAction").trigger()
 wait_idle()
 check(same_state(state(), before), "reversed twice, with all the points selected: %r" % (state(),))
 check(displayed_red(*IN) == 255, "20 pixels into the edge, reversed twice: %d" % displayed_red(*IN))
+
+# the Feather parameter, 20, adds to the 40 pixels of the feather points: 60 pixels outside, then 60 inside; without the
+# overlays (the O key), which draw the transform handle of the selected points there
+NatronGuiTest.sendKey("Viewer1", "O")
+square.setFeatherDistance(20, 1)
+wait_idle()
+
+
+def whole_state():
+    return state(), square.getFeatherDistance(1)
+
+
+def same_whole_state(a, b):
+    return same_state(a[0], b[0]) and abs(a[1] - b[1]) < 1e-9
+
+
+def check_width(inside):
+    for d in (50, 70):
+        out, into = displayed_red(cx + 100 + d, cy), displayed_red(cx + 100 - d, cy)
+        what = "Feather %g, %d pixels" % (square.getFeatherDistance(1), d)
+        check((out == outside) if inside or d > 60 else (outside < out < 255), "%s out of the edge: %d" % (what, out))
+        check((into == 255) if not inside or d > 60 else (outside < into < 255), "%s into the edge: %d" % (what, into))
+
+
+wide = whole_state()
+check_width(inside=False)
+roto.getParam("reverseItemsFeatherAction").trigger()
+wait_idle()
+wide_reversed = (reversed_state(before), -20)
+check(same_whole_state(whole_state(), wide_reversed), "reversed, Feather 20: %r" % (whole_state(),))
+check(roto.getParam("feather").getValue() == -20, "the panel shows Feather %g" % roto.getParam("feather").getValue())
+check_width(inside=True)
+undo("Viewer1")
+check(same_whole_state(whole_state(), wide), "undone, Feather 20: %r" % (whole_state(),))
+check_width(inside=False)
+redo("Viewer1")
+check(same_whole_state(whole_state(), wide_reversed), "redone, Feather 20: %r" % (whole_state(),))
+check_width(inside=True)
+
+# a new shape has the default Feather and no feather point off its outline
+NatronGuiTest.sendKey("Viewer1", "O")
+known = [i.getScriptName() for i in roto_items(context)]
+select_roto_tool("V", "Rectangle Tool")
+NatronGuiTest.drag("Viewer1", cx + 180, cy - 40, cx + 260, cy + 40, steps=6)
+wait_idle()
+new = [i for i in roto_items(context) if i.getScriptName() not in known]
+check(len(new) == 1, "the second Rectangle drag made %d items" % len(new))
+default = new[0].getFeatherDistance(1)
+check(default > 0, "the default Feather: %g" % default)
+roto.getParam("reverseItemsFeatherAction").trigger()
+wait_idle()
+check(new[0].getFeatherDistance(1) == -default, "a new shape, reversed: Feather %g" % new[0].getFeatherDistance(1))
+undo("Viewer1")
+check(new[0].getFeatherDistance(1) == default, "a new shape, undone: Feather %g" % new[0].getFeatherDistance(1))
+redo("Viewer1")
+check(new[0].getFeatherDistance(1) == -default, "a new shape, redone: Feather %g" % new[0].getFeatherDistance(1))
+check(same_whole_state(whole_state(), wide_reversed), "the other shape changed: %r" % (whole_state(),))

@@ -17,7 +17,8 @@
  * ***** END LICENSE BLOCK ***** */
 
 // Bezier::reverseFeather() (https://github.com/NatronGitHub/Natron/issues/91): each feather point goes to the other side of
-// its control point, tangents included, at each keyframe.
+// its control point, tangents included, at each keyframe. The command (ReverseFeatherUndoCommand) also negates the Feather
+// parameter.
 
 #include <Python.h>
 
@@ -31,6 +32,8 @@
 
 #include "Engine/Bezier.h"
 #include "Engine/BezierCP.h"
+#include "Engine/Curve.h"
+#include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/RotoContext.h"
 #include "Engine/RotoItem.h"
@@ -350,4 +353,98 @@ TEST(BezierReverseFeather, UndoOfTwoShapesDuringARender)
         EXPECT_TRUE( shape->dequeueGuiActions() );
         expectOffset(shape, false, 1., -10., -4., "undone, after the render");
     }
+}
+
+// The command negates the Feather parameter of two shapes, one with keyframes, whose interpolation and slopes stay, one
+// without. The undo gives back the exact values.
+TEST(BezierReverseFeather, FeatherParameter)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    NatronTest::NodeScope nodes;
+    const NodePtr roto = nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE(roto);
+    const BezierPtr shapes[] = { makeTriangle( roto->getRotoContext() ), makeTriangle( roto->getRotoContext() ) };
+    ASSERT_TRUE(shapes[0] && shapes[1]);
+    const KnobDoublePtr animated = shapes[0]->getFeatherKnob();
+    const CurvePtr curve = animated->getCurve(ViewIdx(0), 0);
+    ASSERT_TRUE( bool(curve) );
+    curve->addKeyFrame( KeyFrame(1., 10., 0., 0., eKeyframeTypeLinear) );
+    curve->addKeyFrame( KeyFrame(11., -30., 0., 0., eKeyframeTypeConstant) );
+    curve->addKeyFrame( KeyFrame(21., 0., 3., 5., eKeyframeTypeBroken) );
+    curve->addKeyFrame( KeyFrame(31., 8., 0., 0., eKeyframeTypeSmooth) );
+    shapes[1]->getFeatherKnob()->setValue(6.);
+    const double times[] = { 1., 3.5, 6., 11., 15., 21., 24., 27., 31. };
+    std::vector<double> before;
+    for (const double time : times) {
+        before.push_back( animated->getValueAtTime(time) );
+    }
+    const KeyFrameSet keys = curve->getKeyFrames_mt_safe();
+
+    ReverseFeatherUndoCommand command({ shapes[0], shapes[1] });
+    for (int step = 0; step < 3; ++step) {
+        const bool reversed = (step != 1);
+        SCOPED_TRACE(step == 0 ? "reversed" : step == 1 ? "undone" : "redone");
+        if (reversed) {
+            command.redo();
+        } else {
+            command.undo();
+        }
+        const double sign = reversed ? -1. : 1.;
+        for (std::size_t i = 0; i < before.size(); ++i) {
+            EXPECT_NEAR(sign * before[i], animated->getValueAtTime(times[i]), reversed ? 1e-9 : 0.) << "frame " << times[i];
+        }
+        const KeyFrameSet now = animated->getCurve(ViewIdx(0), 0)->getKeyFrames_mt_safe();
+        ASSERT_EQ( keys.size(), now.size() );
+        for (KeyFrameSet::const_iterator a = keys.begin(), b = now.begin(); a != keys.end(); ++a, ++b) {
+            EXPECT_EQ( a->getTime(), b->getTime() );
+            EXPECT_EQ( a->getInterpolation(), b->getInterpolation() ) << "frame " << a->getTime();
+        }
+        EXPECT_EQ( sign * 6., shapes[1]->getFeatherKnob()->getValue() );
+    }
+}
+
+// A Feather parameter that an expression or a link to another parameter drives stays as it is: only the feather points are
+// reversed, and there is nothing to do for a shape without feather points off its outline.
+TEST(BezierReverseFeather, DrivenFeatherParameter)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    NatronTest::NodeScope nodes;
+    const NodePtr roto = nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE(roto);
+    const BezierPtr source = makeTriangle( roto->getRotoContext() );
+    ASSERT_TRUE( bool(source) );
+    source->getFeatherKnob()->setValue(7.);
+    for (const bool link : { false, true }) {
+        SCOPED_TRACE(link ? "link" : "expression");
+        const BezierPtr shape = makeTriangle( roto->getRotoContext() );
+        ASSERT_TRUE( bool(shape) );
+        const KnobDoublePtr feather = shape->getFeatherKnob();
+        EXPECT_TRUE( ReverseFeatherUndoCommand::canReverse(shape) ) << "the default Feather";
+        if (link) {
+            ASSERT_TRUE( feather->slaveTo(0, source->getFeatherKnob(), 0) );
+        } else {
+            feather->setExpression(0, "7", false, true);
+        }
+        ASSERT_EQ( 7., feather->getValue() );
+        EXPECT_FALSE( ReverseFeatherUndoCommand::canReverse(shape) );
+
+        shape->moveFeatherByIndex(0, 1., -10., -4.);
+        EXPECT_TRUE( ReverseFeatherUndoCommand::canReverse(shape) );
+        ReverseFeatherUndoCommand command({ shape });
+        command.redo();
+        expectOffset(shape, false, 1., 10., 4., "reversed");
+        EXPECT_EQ( 7., feather->getValue() );
+        command.undo();
+        expectOffset(shape, false, 1., -10., -4., "undone");
+        EXPECT_EQ( 7., feather->getValue() );
+        EXPECT_EQ( link, bool( feather->getMaster(0).second ) );
+        EXPECT_EQ( link, feather->getExpression(0).empty() );
+    }
+    EXPECT_EQ( 7., source->getFeatherKnob()->getValue() ) << "the parameter that the link reads";
 }

@@ -394,7 +394,9 @@ private:
 };
 
 /**
- * @brief Moves the feather points of the shapes to the other side of their control points (Bezier::reverseFeather()).
+ * @brief Reverses the whole feather of the shapes: moves their feather points to the other side of their control points
+ * (Bezier::reverseFeather()), and negates their Feather parameter, at each of its keyframes, unless an expression or a
+ * link gives its value.
  **/
 class ReverseFeatherUndoCommand
     : public UndoCommand
@@ -405,13 +407,27 @@ public:
 
     explicit ReverseFeatherUndoCommand(const std::list<BezierPtr>& curves);
 
+    /**
+     * @brief Whether the command changes curve: a feather point is off its control point, or the Feather parameter is not
+     * zero and nothing drives it.
+     **/
+    static bool canReverse(const BezierPtr& curve);
+
     virtual ~ReverseFeatherUndoCommand();
 
     virtual void undo() OVERRIDE FINAL;
     virtual void redo() OVERRIDE FINAL;
 
 private:
+
+    struct FeatherParameter
+    {
+        KnobDoublePtr knob;
+        KnobIPtr before, after; //< copies of knob
+    };
+
     std::list<BezierPtr> _curves;
+    std::list<FeatherParameter> _parameters; //< those that the command negates
     BezierShapeStates _shapes; //< the shapes before the command
 };
 
