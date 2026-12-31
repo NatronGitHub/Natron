@@ -23,10 +23,15 @@
 // do. When "check" is set, its kOfxActionInstanceChanged counts the changes of those parameters ("ManyKeys.changed")
 // and reads them all at the time of the change, outside its own edit blocks: a parameter whose dimensions differ
 // ("ManyKeys.mixed"), or parameters that differ from each other ("ManyKeys.partial"), means that the host reported the
-// change before it had made all of it, e.g. in the middle of an undo. It is an identity.
+// change before it had made all of it, e.g. in the middle of an undo. It is an identity. A user edit of the integer
+// parameter "slide" (0 to 20, with a slider), e.g. each value of a drag of its slider, deletes all the keys of the
+// first "count" parameters and sets a key of each, both dimensions, at the time of the change and 10 frames later, to
+// the value of "slide", outside an edit block, as a warp grid whose number of divisions changes rewrites its keyed
+// points from its kOfxActionInstanceChanged; it counts these changes ("ManyKeys.slides").
 
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 #include <ofxCore.h>
 #include <ofxImageEffect.h>
@@ -129,18 +134,59 @@ overlayMain(const char* action,
     return kOfxStatReplyDefault;
 }
 
+// a user edit of "slide" (see the comment at the top)
+OfxStatus
+slideChanged(OfxParamSetHandle paramSet,
+             double time)
+{
+    natronTestIncrementCounter("ManyKeys.slides");
+    const int count = getInt(paramSet, "count");
+    const double value = getInt(paramSet, "slide");
+    std::vector<OfxParamHandle> params;
+    for (int i = 0; i < count; ++i) {
+        char name[16];
+        paramName( i, name, sizeof(name) );
+        OfxParamHandle param = 0;
+        if (gParamSuite->paramGetHandle(paramSet, name, &param, 0) != kOfxStatOK) {
+            break; // past the last parameter
+        }
+        params.push_back(param);
+    }
+    // all the deletions first, then all the keys, as a warp grid lays out its new points after it has cleared them
+    for (OfxParamHandle param : params) {
+        unsigned int keys = 0;
+        if ( (gParamSuite->paramGetNumKeys(param, &keys) == kOfxStatOK) && (keys > 0) ) {
+            gParamSuite->paramDeleteAllKeys(param);
+        }
+    }
+    for (OfxParamHandle param : params) {
+        gParamSuite->paramSetValueAtTime(param, time, value, value);
+        gParamSuite->paramSetValueAtTime(param, time + 10., value, value);
+    }
+
+    return kOfxStatOK;
+}
+
 // the checks of a change of a parameter "p<i>" (see the comment at the top)
 OfxStatus
 instanceChanged(OfxImageEffectHandle effect,
                 OfxPropertySetHandle inArgs)
 {
     const char* name = 0;
+    const char* reason = 0;
     double time = 0.;
     OfxParamSetHandle paramSet = 0;
 
-    if ( (gPropSuite->propGetString(inArgs, kOfxPropName, 0, &name) != kOfxStatOK) || !name || (name[0] != 'p') ||
+    if ( (gPropSuite->propGetString(inArgs, kOfxPropName, 0, &name) != kOfxStatOK) || !name ||
+         (gPropSuite->propGetString(inArgs, kOfxPropChangeReason, 0, &reason) != kOfxStatOK) || !reason ||
          (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) != kOfxStatOK) ||
          (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ) {
+        return kOfxStatReplyDefault;
+    }
+    if ( (std::strcmp(name, "slide") == 0) && (std::strcmp(reason, kOfxChangeUserEdited) == 0) ) {
+        return slideChanged(paramSet, time);
+    }
+    if (name[0] != 'p') {
         return kOfxStatReplyDefault;
     }
     if ( gInBlock || !getInt(paramSet, "check") ) {
@@ -190,6 +236,15 @@ defineParams(OfxImageEffectHandle effect,
     if (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) {
         return kOfxStatFailed;
     }
+    OfxPropertySetHandle slide;
+    if (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, "slide", &slide) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    gPropSuite->propSetInt(slide, kOfxParamPropAnimates, 0, 0);
+    gPropSuite->propSetInt(slide, kOfxParamPropMin, 0, 0);
+    gPropSuite->propSetInt(slide, kOfxParamPropMax, 0, 20);
+    gPropSuite->propSetInt(slide, kOfxParamPropDisplayMin, 0, 0);
+    gPropSuite->propSetInt(slide, kOfxParamPropDisplayMax, 0, 20);
     for (int i = 0; i < params; ++i) {
         char name[16];
         paramName( i, name, sizeof(name) );

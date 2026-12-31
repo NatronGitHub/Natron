@@ -25,8 +25,10 @@
 
 #include "CurveWidget.h"
 
+#include <algorithm>
 #include <cmath> // floor
 #include <limits>
+#include <set>
 #include <stdexcept>
 #include <sstream> // stringstream
 
@@ -399,14 +401,25 @@ CurveWidget::showCurvesAndHideOthers(const std::vector<CurveGuiPtr> & curves)
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
 
+    // a set: the Curve Editor shows all the curves of a node with many parameters at once
+    const std::set<CurveGuiPtr> shown( curves.begin(), curves.end() );
     for (std::list<CurveGuiPtr>::iterator it = _imp->_curves.begin(); it != _imp->_curves.end(); ++it) {
-        std::vector<CurveGuiPtr>::const_iterator it2 = std::find(curves.begin(), curves.end(), *it);
+        (*it)->setVisible( shown.count(*it) > 0 );
+    }
+    update();
+}
 
-        if ( it2 != curves.end() ) {
-            (*it)->setVisible(true);
-        } else {
-            (*it)->setVisible(false);
-        }
+void
+CurveWidget::showCurve(const CurveGuiPtr& curve)
+{
+    // always running in the main thread
+    assert( qApp && qApp->thread() == QThread::currentThread() );
+
+    // as showCurvesAndHideOthers() with the visible curves and this one, without walking the curves when it is shown
+    // already (NodeCurveEditorElement::checkVisibleState() calls it for each new key)
+    if ( curve && !curve->isVisible() &&
+         ( std::find(_imp->_curves.begin(), _imp->_curves.end(), curve) != _imp->_curves.end() ) ) {
+        curve->setVisible(true);
     }
     update();
 }

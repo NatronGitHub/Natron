@@ -25,7 +25,9 @@
 
 #include "DopeSheetHierarchyView.h"
 
+#include <set>
 #include <stdexcept>
+#include <vector>
 
 #include <QDebug> //REMOVEME
 #include <QSize>
@@ -34,6 +36,7 @@
 #include <QResizeEvent>
 #include <QSignalBlocker>
 #include <QStyleOption>
+#include <QTimer>
 
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
@@ -288,7 +291,8 @@ public:
 
     /* functions */
     void checkKnobsVisibleState(DSNode *dsNode);
-    void checkNodeVisibleState(DSNode *dsNode);
+    // hasAnimation: the node is known to have animation (a parameter of it is animated), else nodeHasAnimation() tells
+    void checkNodeVisibleState(DSNode *dsNode, bool hasAnimation = false);
     void checkKnobVisibleState(DSKnob *dsKnob);
 
     // item related
@@ -315,13 +319,18 @@ public:
     DopeSheet *dopeSheetModel;
     Gui *gui;
     bool _canResizeOtherWidget;
+    // the nodes whose row onKeyframeSetOrRemoved() checks later, once (see there), and whether the check is posted
+    std::vector<DSNodeWPtr> nodesToCheck;
+    bool nodesCheckPosted;
 };
 
 HierarchyViewPrivate::HierarchyViewPrivate(HierarchyView *qq)
     : q_ptr(qq),
       dopeSheetModel(0),
       gui(0),
-      _canResizeOtherWidget(false) // until the editor is shown (DopeSheetEditor::showEvent())
+      _canResizeOtherWidget(false), // until the editor is shown (DopeSheetEditor::showEvent())
+      nodesToCheck(),
+      nodesCheckPosted(false)
 {}
 
 HierarchyViewPrivate::~HierarchyViewPrivate()
@@ -366,7 +375,8 @@ HierarchyViewPrivate::checkKnobsVisibleState(DSNode *dsNode)
  * @see HierarchyView::onKeyframeSetOrRemoved()
  */
 void
-HierarchyViewPrivate::checkNodeVisibleState(DSNode *dsNode)
+HierarchyViewPrivate::checkNodeVisibleState(DSNode *dsNode,
+                                            bool hasAnimation)
 {
     NodeGuiPtr nodeGui = dsNode->getNodeGui();
     DopeSheetItemType nodeType = dsNode->getItemType();
@@ -374,7 +384,7 @@ HierarchyViewPrivate::checkNodeVisibleState(DSNode *dsNode)
     bool showNode;
 
     if (nodeType == eDopeSheetItemTypeCommon) {
-        showNode = nodeHasAnimation(nodeGui);
+        showNode = hasAnimation || nodeHasAnimation(nodeGui);
     } else {
         showNode = true;
     }
@@ -1029,7 +1039,38 @@ HierarchyView::onKeyframeSetOrRemoved(DSKnob *dsKnob)
 
     // Check the node item
     DSNodePtr parentNode = _imp->dopeSheetModel->findParentDSNode( dsKnob->getTreeItem() );
-    _imp->checkNodeVisibleState( parentNode.get() );
+    if (!parentNode) {
+        return;
+    }
+    const KnobGuiPtr knobGui = dsKnob->getKnobGui();
+    if ( knobGui && knobGui->getKnob()->hasAnimation() ) {
+        // the node has animation: no need to read all its parameters
+        _imp->checkNodeVisibleState(parentNode.get(), true);
+
+        return;
+    }
+    // A removed key: whether the node still has animation reads all its parameters (nodeHasAnimation()), once after
+    // all the keys that an edit removes, e.g. the undo of a key set on each point of a warp grid, not once per key
+    _imp->nodesToCheck.push_back(parentNode);
+    if (!_imp->nodesCheckPosted) {
+        _imp->nodesCheckPosted = true;
+        QTimer::singleShot(0, this, &HierarchyView::onCheckNodesVisibleState);
+    }
+}
+
+void
+HierarchyView::onCheckNodesVisibleState()
+{
+    _imp->nodesCheckPosted = false;
+    std::vector<DSNodeWPtr> nodes;
+    nodes.swap(_imp->nodesToCheck);
+    std::set<DSNode*> checked;
+    for (const DSNodeWPtr& n : nodes) {
+        const DSNodePtr node = n.lock();
+        if ( node && checked.insert( node.get() ).second ) {
+            _imp->checkNodeVisibleState( node.get() );
+        }
+    }
 }
 
 void

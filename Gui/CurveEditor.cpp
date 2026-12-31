@@ -36,6 +36,7 @@
 #include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
+#include <QSignalBlocker>
 #include <QSplitter>
 #include <QHeaderView>
 #include <QItemSelection>
@@ -720,35 +721,41 @@ NodeCurveEditorElement::checkVisibleState(bool autoSelectOnShow)
         setVisible(true);
 
         if (autoSelectOnShow) {
-            QList<QTreeWidgetItem*> selectedItems = _treeWidget->selectedItems();
+            // Each new key of a parameter comes here, e.g. one per parameter of a plug-in's edit that sets a key of
+            // all the points of a warp grid: this costs a fixed time, not one that grows with the number of rows or
+            // of curves (the walk of the selected rows and of the curves for each key made such an edit take
+            // minutes). Only the first row selected, when there is no selection, changes the curves shown through the
+            // selection (CurveEditor::onItemSelectionChanged(), which also selects all the rows of the node).
+            QTreeWidgetItem* parent = _treeItem->parent();
+            QTreeWidgetItem* grandParent = parent ? parent->parent() : 0;
             bool wasEmpty = false;
 
-            ///if there was no selection so far, select this item and its parents
-            if ( selectedItems.empty() ) {
-                _treeItem->setSelected(true);
-                if ( _treeItem->parent() ) {
-                    _treeItem->parent()->setSelected(true);
-                }
-                if ( _treeItem->parent()->parent() ) {
-                    _treeItem->parent()->parent()->setSelected(true);
-                }
-                wasEmpty = true;
-            } else {
-                for (int i = 0; i < selectedItems.size(); ++i) {
-                    if ( ( selectedItems.at(i) == _treeItem->parent() ) ||
-                         ( selectedItems.at(i) == _treeItem->parent()->parent() ) ) {
-                        _treeItem->setSelected(true);
+            if ( !_treeItem->isSelected() ) {
+                if ( ( parent && parent->isSelected() ) || ( grandParent && grandParent->isSelected() ) ) {
+                    // without CurveEditor::onItemSelectionChanged(), which walks all the selected rows and all the
+                    // curves again: the only change is this row, whose curve is shown below
+                    const QSignalBlocker blocker(_treeWidget);
+                    _treeItem->setSelected(true);
+                } else if ( _treeWidget->selectedItems().isEmpty() ) {
+                    // no shown row is selected (the selected rows of parameters without keys are hidden, and
+                    // selectedItems() leaves them out): select this item and its parents, as for the first key
+                    _treeItem->setSelected(true);
+                    if (parent) {
+                        parent->setSelected(true);
                     }
+                    if (grandParent) {
+                        grandParent->setSelected(true);
+                    }
+                    wasEmpty = true;
                 }
             }
 
             if ( _treeItem->isSelected() ) {
                 CurveWidget* cw = _curveWidget->getCurveWidget();
-                std::vector<CurveGuiPtr> curves;
-                cw->getVisibleCurves(&curves);
-                curves.push_back(_curve);
-                cw->showCurvesAndHideOthers(curves);
+                cw->showCurve(_curve);
                 if (wasEmpty) {
+                    std::vector<CurveGuiPtr> curves;
+                    cw->getVisibleCurves(&curves);
                     cw->centerOn(curves, false);
                 }
             }

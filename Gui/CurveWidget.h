@@ -92,6 +92,9 @@ public:
 
     void showCurvesAndHideOthers(const std::vector<CurveGuiPtr> & curves);
 
+    // Shows the curve, which this widget draws, and leaves the other curves as they are
+    void showCurve(const CurveGuiPtr& curve);
+
     void getVisibleCurves(std::vector<CurveGuiPtr>* curves) const;
 
     void setSelectedKeys(const SelectedKeys & keys);

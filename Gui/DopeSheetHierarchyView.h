@@ -193,6 +193,9 @@ protected:
     void moveItem(QTreeWidgetItem *child, QTreeWidgetItem *newParent) const;
 
 private Q_SLOTS:
+    // the deferred check of the rows of the nodes that lost keys (see onKeyframeSetOrRemoved())
+    void onCheckNodesVisibleState();
+
     /**
      * @brief Inserts the item associated with 'dsNode' in the hierarchy view.
      *
