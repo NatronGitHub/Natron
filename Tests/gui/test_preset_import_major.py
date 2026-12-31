@@ -80,6 +80,16 @@ try:
           and created.getParam("disableNode").getValue(), "the new node of major 2 does not have the presets")
     check(not old.getParam("disableNode").getValue(), "the presets of major 2 changed the node of major 1")
 
+    # the input of the new node is that of the node as drawn: a Group, not the node that the Group outputs
+    group = app.createNode("fr.inria.built-in.Group")
+    inner = app.createNode("fr.inria.built-in.Dot", -1, group)
+    output = [n for n in group.getChildren() if n.getPluginID() == "fr.inria.built-in.Output"][0]
+    output.disconnectInput(0)
+    check(output.connectInput(0, inner) and old.connectInput(0, group), "cannot connect the Group")
+    created = import_on_new_node(old, presets, "version 2", "version 1", True)
+    check(sorted(n.getScriptName() for n in group.getOutputs()) == sorted([old.getScriptName(), created.getScriptName()]),
+          "the Group is connected to %r" % [n.getScriptName() for n in group.getOutputs()])
+
     # of a major that is not installed: refused, with an error that says so
     with open(presets, encoding="utf-8") as f:
         text = f.read()
