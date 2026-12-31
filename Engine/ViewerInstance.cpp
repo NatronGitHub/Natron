@@ -3523,6 +3523,7 @@ ViewerInstance::renderInputOfViewedNode(int textureIndex,
                                         const RectD& roi,
                                         const ImagePlaneDesc& plane)
 {
+    PythonGILUnlocker gilUnlocker; // if this thread holds the GIL: it may wait for a render that needs it
     const EffectInstancePtr input = getInputOfViewedNode(textureIndex);
 
     if ( !input || roi.isNull() ) {
