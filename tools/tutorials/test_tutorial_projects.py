@@ -507,9 +507,11 @@ class SetColorspaceTest(unittest.TestCase):
         self.assertTrue(tutorial_project.colorspace_option_is("Curves/Rec 709 Curve", "Rec 709 Curve"))
         self.assertTrue(tutorial_project.colorspace_option_is("sRGB", "sRGB"))
         self.assertFalse(tutorial_project.colorspace_option_is("Spaces/Linear sRGB / REC.709 D65", "sRGB"))
-        # a slash of the name is a division slash in the menu, or a slash in openfx-io builds before ade68a5f
-        for option in ("Spaces/Linear sRGB \u2215 REC.709 D65", "Spaces/Linear sRGB / REC.709 D65"):
-            self.assertTrue(tutorial_project.colorspace_option_is(option, "Linear sRGB / REC.709 D65"))
+        # a slash of the name is a division slash in the menu; a plain slash there would be a family
+        self.assertTrue(tutorial_project.colorspace_option_is("Spaces/Linear sRGB \u2215 REC.709 D65",
+                                                              "Linear sRGB / REC.709 D65"))
+        self.assertFalse(tutorial_project.colorspace_option_is("Spaces/Linear sRGB / REC.709 D65",
+                                                               "Linear sRGB / REC.709 D65"))
         self.assertFalse(tutorial_project.colorspace_option_is("Spaces/Linear sRGB \u2215 REC.709 D65", "REC.709 D65"))
         self.assertFalse(tutorial_project.colorspace_option_is("Curves/Rec 709 Curve", "709 Curve"))
 

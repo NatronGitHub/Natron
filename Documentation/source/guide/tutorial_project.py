@@ -383,19 +383,15 @@ def colorspace_option_is(option: str, name: str) -> bool:
         option: The option ID, the menu label: the colour space name, after
             its family and a slash if it has one (Curves/Rec 709 Curve).
             openfx-io writes a slash of the name as a division slash, U+2215
-            (Spaces/Linear sRGB \u2215 REC.709 D65), since its commit
-            ade68a5f; the plain slash is also matched for the development
-            packages built before it. Match only the division slash once
-            every package that the generators run with includes ade68a5f.
+            (Spaces/Linear sRGB \u2215 REC.709 D65), so that it doesn't
+            open a submenu.
         name: The colour space name.
 
     Returns:
         Whether the option is that colour space.
     """
-    for label in (name.replace("/", "\u2215"), name):
-        if option == label or option.endswith("/" + label):
-            return True
-    return False
+    label = name.replace("/", "\u2215")
+    return option == label or option.endswith("/" + label)
 
 
 def file_colorspace(node: Any) -> str:
