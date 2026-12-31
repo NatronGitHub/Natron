@@ -4119,18 +4119,27 @@ void
 Bezier::setKeyFrameInterpolation(KeyframeTypeEnum interp,
                                  int index)
 {
-    QMutexLocker l(&itemMutex);
-    bool useFeather = useFeatherPoints();
-    BezierCPs::iterator fp = _imp->featherPoints.begin();
-
-    for (BezierCPs::iterator it = _imp->points.begin(); it != _imp->points.end(); ++it) {
-        (*it)->setKeyFrameInterpolation(false, interp, index);
-
-        if (useFeather) {
-            (*fp)->setKeyFrameInterpolation(false, interp, index);
-            ++fp;
+    // while the node renders, only the GUI curves, which the internal ones get at the end of the render
+    const bool setInternal = canSetInternalPointsOrQueueCopy();
+    {
+        QMutexLocker l(&itemMutex);
+        if ( _imp->points.empty() ) {
+            return;
+        }
+        // the keyframe has another index in the curves that miss a keyframe
+        const double time = _imp->points.front()->getKeyframeTime(true, index);
+        for (const BezierCPs* points : { &_imp->points, &_imp->featherPoints }) {
+            for (BezierCPs::const_iterator it = points->begin(); it != points->end(); ++it) {
+                for (const bool gui : { false, true }) {
+                    const int pointIndex = (gui || setInternal) ? (*it)->getKeyFrameIndex(gui, time) : -1;
+                    if (pointIndex >= 0) {
+                        (*it)->setKeyFrameInterpolation(gui, interp, pointIndex);
+                    }
+                }
+            }
         }
     }
+    incrementNodesAge();
 }
 
 void

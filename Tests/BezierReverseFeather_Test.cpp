@@ -170,3 +170,38 @@ TEST(BezierReverseFeather, ShapeWithoutKeyframe)
     expectOffset(shape, true, 1., 10., 4., "reversed");
     EXPECT_EQ( 0, shape->getKeyframesCount() );
 }
+
+// An interpolation set during a render (Bezier::setKeyFrameInterpolation(), as the Curve Editor does) went to the curves
+// that the render reads only, which then got the previous one back from the GUI curves, reversed or not
+TEST(BezierReverseFeather, InterpolationSetDuringARender)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    NatronTest::NodeScope nodes;
+    const NodePtr roto = nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE(roto);
+    const BezierPtr shape = makeTriangle( roto->getRotoContext() );
+    ASSERT_TRUE(shape);
+    shape->setKeyframe(11.);
+    shape->moveFeatherByIndex(0, 1., -10., -4.);
+    shape->moveFeatherByIndex(0, 11., -30., -4.);
+    {
+        const RenderingFlagSetter rendering(roto);
+        shape->setKeyFrameInterpolation( eKeyframeTypeLinear, shape->getKeyFrameIndex(1.) );
+        shape->setKeyFrameInterpolation( eKeyframeTypeLinear, shape->getKeyFrameIndex(11.) );
+        shape->reverseFeather();
+    }
+    EXPECT_TRUE( shape->dequeueGuiActions() );
+    for (int gui = 0; gui < 2; ++gui) {
+        for ( const BezierCPPtr& point : { shape->getControlPoints().front(), shape->getFeatherPoints().front() } ) {
+            std::list<std::pair<double, KeyframeTypeEnum> > keys;
+            point->getKeyFrames(gui, &keys);
+            ASSERT_EQ( 2u, keys.size() );
+            EXPECT_EQ(eKeyframeTypeLinear, keys.front().second);
+            EXPECT_EQ(eKeyframeTypeLinear, keys.back().second);
+        }
+        expectOffset(shape, gui, 6., 20., 4., "reversed");
+    }
+}

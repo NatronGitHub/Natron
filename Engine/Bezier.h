@@ -812,6 +812,9 @@ public:
 
     int getKeyFrameIndex(double time) const;
 
+    /**
+     * @brief Set the interpolation of a keyframe, given by its index (getKeyFrameIndex()), of all the points.
+     **/
     void setKeyFrameInterpolation(KeyframeTypeEnum interp, int index);
 
 
