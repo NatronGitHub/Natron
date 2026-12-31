@@ -403,6 +403,15 @@ setStaticValue(const KnobGuiPtr& knobUI,
         ignore_result( knobUI->setValue<T>(dimension, v, &k, true, reason) );
     }
 }
+
+// The time at which the change of a parameter of a MultipleKnobEditsUndoCommand is reported: that of its first change,
+// as the command of a single edit reports its change at the time of the edit
+template <typename Values>
+double
+changeTime(const Values& values)
+{
+    return values.empty() ? 0. : values.front().time;
+}
 }  // namespace
 
 void
@@ -411,6 +420,10 @@ MultipleKnobEditsUndoCommand::undo()
     const UndoCommandRunning_RAII running;
     assert( !knobs.empty() );
     KnobChanges_RAII changes( knobs.begin()->first.lock()->getKnob()->getHolder() );
+    // each parameter's change is one change, reported once all the parameters are undone (KnobDimensionsChanges), so
+    // that the plug-in's kOfxActionInstanceChanged sees the whole command undone, not a parameter with one dimension
+    // undone and the other not, nor the parameters undone before the others
+    KnobDimensionsChanges valueChanges;
 
     for (ParamsMap::iterator it = knobs.begin(); it != knobs.end(); ++it) {
         KnobGuiPtr knobUI = it->first.lock();
@@ -421,6 +434,7 @@ MultipleKnobEditsUndoCommand::undo()
         if (!knob) {
             continue;
         }
+        const KnobDimensionsChanges::Writes writes(&valueChanges, knob, changeTime(it->second), ViewIdx(0), _reason);
         //qDebug() << "Undo" << knob->getName().c_str();
         const KnobChanges_RAII knobChanges( knob->getHolder() );
         KnobIntBase* isInt = dynamic_cast<KnobIntBase*>( knob.get() );
@@ -554,7 +568,7 @@ MultipleKnobEditsUndoCommand::undo()
         }
     }
 
-
+    valueChanges.end();
     changes.end();
     // the selected Roto items that kept their own value get it back (#2533)
     _itemStates.restore();
@@ -573,6 +587,9 @@ MultipleKnobEditsUndoCommand::redo()
         }
     }
     KnobChanges_RAII changes( knobs.begin()->first.lock()->getKnob()->getHolder() );
+    // a redo after an undo: reported once all the parameters are set again (as in undo()); the first redo sets the
+    // value that the plug-in gives, inside its edit block
+    KnobDimensionsChanges valueChanges;
 
     ///this is the first redo command, set values
     for (ParamsMap::iterator it = knobs.begin(); it != knobs.end(); ++it) {
@@ -584,6 +601,8 @@ MultipleKnobEditsUndoCommand::redo()
         if (!knob) {
             continue;
         }
+        const KnobDimensionsChanges::Writes writes(firstRedoCalled ? &valueChanges : 0, knob, changeTime(it->second),
+                                                   ViewIdx(0), _reason);
         //qDebug() << "redo: knob" << knob->getName().c_str();
         const KnobChanges_RAII knobChanges( knob->getHolder() );
         KnobIntBase* isInt = dynamic_cast<KnobIntBase*>( knob.get() );
@@ -715,6 +734,7 @@ MultipleKnobEditsUndoCommand::redo()
         }
     }
 
+    valueChanges.end();
     changes.end();
 
     firstRedoCalled = true;
