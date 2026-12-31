@@ -26,6 +26,9 @@
 //      it asks for no region of Source in getRegionsOfInterest, so that Natron renders Source during the action;
 //   2: a gradient, output = ((x + 0.5) / 4096, (y + 0.5) / 4096, 0.25, 1) (OpenGL: a quad with those colours at the
 //      corners of the render window), Source unused;
+//   its Source accepts a folded transform (kFnOfxImageEffectCanTransform), as the image or the texture of mode 0 gets it:
+//   the plug-in doesn't apply it, but sets the counters sourceTx (the x translation of kFnOfxPropMatrix2D, rounded) and
+//   sourceEdges (kNatronOfxImageEffectPropTransformEdges), -1 without the property;
 // - net.natron.test.GLDrawXY: the same with a two-component (XY) output, which HostSupport can't give as an
 //   OpenGL texture: Natron renders it on the CPU (zeros);
 // - net.natron.test.GLDrawNeeded: GLDraw with kOfxImageEffectPropOpenGLRenderSupported "needed" (its CPU render fails);
@@ -56,6 +59,7 @@
 // (NatronTestPluginSetGLDrawDestroyHook(), e.g. what a dialog opened there would do: run the host's event loop, #2133).
 
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <mutex>
 #include <set>
@@ -81,6 +85,7 @@
 #include <ofxNatron.h>
 #include <ofxParam.h>
 #include <ofxProperty.h>
+#include <nuke/fnOfxExtensions.h>
 
 #include "NatronTestPluginRegistry.h"
 
@@ -161,13 +166,32 @@ pixel(OfxPropertySetHandle image,
            (std::size_t)(x - bounds[0]) * 4;
 }
 
+// the counters of the transform attached to the Source image (or texture): <label>.sourceTx and <label>.sourceEdges
+void
+countSourceTransform(OfxPropertySetHandle source,
+                     const std::string& label)
+{
+    double tx = -1.;
+    int edges = -1;
+
+    if (gPropSuite->propGetDouble(source, kFnOfxPropMatrix2D, 2, &tx) != kOfxStatOK) {
+        tx = -1.;
+    }
+    if (gPropSuite->propGetInt(source, kNatronOfxImageEffectPropTransformEdges, 0, &edges) != kOfxStatOK) {
+        edges = -1;
+    }
+    natronTestSetCounter( label + ".sourceTx", (int)std::lround(tx) );
+    natronTestSetCounter(label + ".sourceEdges", edges);
+}
+
 // the CPU render of the render window
 OfxStatus
 renderCPU(OfxImageEffectHandle effect,
           OfxTime time,
           const int window[4],
           int mode,
-          bool xy)
+          bool xy,
+          const std::string& label)
 {
     OfxPropertySetHandle output = 0;
     if (gEffectSuite->clipGetImage(getClip(effect, kOfxImageEffectOutputClipName), time, 0, &output) != kOfxStatOK) {
@@ -176,6 +200,9 @@ renderCPU(OfxImageEffectHandle effect,
     OfxPropertySetHandle source = 0;
     if (mode != 2) {
         gEffectSuite->clipGetImage(getClip(effect, kOfxImageEffectSimpleSourceClipName), time, 0, &source);
+    }
+    if ( source && (mode == 0) ) {
+        countSourceTransform(source, label);
     }
     void* data = 0;
     int bounds[4] = { 0, 0, 0, 0 };
@@ -257,6 +284,7 @@ renderGL(OfxImageEffectHandle effect,
 
             return kOfxStatErrMemory;
         }
+        countSourceTransform(texture, label);
         int index = 0, target = GL_TEXTURE_2D;
         int tb[4] = { 0, 0, 0, 0 };
         gPropSuite->propGetInt(texture, kOfxImageEffectPropOpenGLTextureIndex, 0, &index);
@@ -742,6 +770,7 @@ pluginMain(const char* action,
         }
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
         gPropSuite->propSetInt(props, kOfxImageClipPropIsMask, 0, 0);
+        gPropSuite->propSetInt(props, kFnOfxImageEffectCanTransform, 0, 1);
         gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 1);
         if (gEffectSuite->clipDefine(effect, kOfxImageEffectOutputClipName, &props) != kOfxStatOK) {
             return kOfxStatFailed;
@@ -809,7 +838,7 @@ pluginMain(const char* action,
             return kOfxStatFailed; // no CPU render
         }
 
-        return renderCPU(effect, time, window, mode, xy);
+        return renderCPU(effect, time, window, mode, xy, label);
     }
 
     return kOfxStatReplyDefault;
