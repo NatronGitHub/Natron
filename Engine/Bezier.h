@@ -376,6 +376,13 @@ public:
     void removeFeatherAtIndex(int index);
 
     /**
+     * @brief Moves each feather point to the other side of its control point, tangents included, at each of its
+     * keyframes: an outward feather becomes an inward one of the same width, and the reverse (#91). Does nothing for
+     * a feather point that is on its control point.
+     **/
+    void reverseFeather();
+
+    /**
      * @brief Expand the feather point in the direction of the feather distance by the given distance.
      **/
     //void expandFeatherAtIndex(int index,double distance);

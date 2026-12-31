@@ -30,6 +30,8 @@
 #include <limits>
 #include <set>
 #include <list>
+#include <map>
+#include <vector>
 #include <utility>
 #include <cassert>
 #include <stdexcept>
@@ -439,6 +441,75 @@ BezierCP::removeAnimation(bool useGuiCurves,
         _imp->guiCurveRightBezierY->clearKeyFrames();
     }
 }
+
+void
+BezierCP::mirrorAround(bool useGuiCurves,
+                       const BezierCP& center)
+{
+    // the positions without a keyframe stand at one time, where none of the curves is animated
+    std::map<double, KeyframeTypeEnum> keys;
+    {
+        std::list<std::pair<double, KeyframeTypeEnum> > centerKeys, pointKeys;
+        center.getKeyFrames(useGuiCurves, &centerKeys);
+        getKeyFrames(useGuiCurves, &pointKeys);
+        keys.insert( pointKeys.begin(), pointKeys.end() );
+        // a keyframe that only center has: the point needs it too, to stay opposite to it
+        keys.insert( centerKeys.begin(), centerKeys.end() );
+    }
+    const bool animated = !keys.empty();
+    if (!animated) {
+        keys.insert( std::make_pair(0., eKeyframeTypeSmooth) );
+    }
+
+    // all the positions are read before one is set: a keyframe set changes the curve between the others
+    struct Mirrored
+    {
+        double time, x, y, leftX, leftY, rightX, rightY;
+    };
+    std::vector<Mirrored> positions;
+    bool moves = false;
+    const ViewIdx view(0);
+    for (std::map<double, KeyframeTypeEnum>::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+        const double time = it->first;
+        double c[6], p[6];
+        center.getPositionAtTime(useGuiCurves, time, view, &c[0], &c[1]);
+        center.getLeftBezierPointAtTime(useGuiCurves, time, view, &c[2], &c[3], false);
+        center.getRightBezierPointAtTime(useGuiCurves, time, view, &c[4], &c[5], false);
+        getPositionAtTime(useGuiCurves, time, view, &p[0], &p[1]);
+        getLeftBezierPointAtTime(useGuiCurves, time, view, &p[2], &p[3], false);
+        getRightBezierPointAtTime(useGuiCurves, time, view, &p[4], &p[5], false);
+        for (int i = 0; i < 6; ++i) {
+            moves = moves || (p[i] != c[i]);
+            p[i] = 2. * c[i] - p[i];
+        }
+        const Mirrored m = {time, p[0], p[1], p[2], p[3], p[4], p[5]};
+        positions.push_back(m);
+    }
+    if (!moves) {
+        return;
+    }
+
+    for (std::vector<Mirrored>::const_iterator it = positions.begin(); it != positions.end(); ++it) {
+        if (animated) {
+            setPositionAtTime(useGuiCurves, it->time, it->x, it->y);
+            setLeftBezierPointAtTime(useGuiCurves, it->time, it->leftX, it->leftY);
+            setRightBezierPointAtTime(useGuiCurves, it->time, it->rightX, it->rightY);
+        } else {
+            setStaticPosition(useGuiCurves, it->x, it->y);
+            setLeftBezierStaticPosition(useGuiCurves, it->leftX, it->leftY);
+            setRightBezierStaticPosition(useGuiCurves, it->rightX, it->rightY);
+        }
+    }
+    if (animated) {
+        // a keyframe that is set is smooth: put the interpolation of each one back
+        for (std::map<double, KeyframeTypeEnum>::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+            const int index = getKeyFrameIndex(useGuiCurves, it->first);
+            if (index >= 0) {
+                setKeyFrameInterpolation(useGuiCurves, it->second, index);
+            }
+        }
+    }
+} // BezierCP::mirrorAround
 
 void
 BezierCP::removeKeyframe(bool useGuiCurves,

@@ -103,6 +103,9 @@ public:
 
     void setRightBezierStaticPosition(bool useGuiCurves, double x, double y);
 
+    /// Moves the point, with its tangents, to the other side of center, at the keyframes of both points
+    void mirrorAround(bool useGuiCurves, const BezierCP& center);
+
     void removeKeyframe(bool useGuiCurves, double time);
 
     void removeAnimation(bool useGuiCurves, double currentTime);

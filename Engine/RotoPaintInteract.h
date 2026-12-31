@@ -192,6 +192,10 @@ NATRON_NAMESPACE_ENTER
 #define kRotoUIParamRightClickMenuActionRemoveItemsFeather "removeItemsFeatherAction"
 #define kRotoUIParamRightClickMenuActionRemoveItemsFeatherLabel "Remove Selected item(s) Feather"
 
+#define kRotoUIParamRightClickMenuActionReverseItemsFeather "reverseItemsFeatherAction"
+#define kRotoUIParamRightClickMenuActionReverseItemsFeatherLabel "Reverse Selected Item(s) Feather"
+#define kRotoUIParamRightClickMenuActionReverseItemsFeatherHint "Moves all the feather points of the selected shapes to the other side of the shape: a feather outside the shape goes inside, and the reverse. The Feather parameter does not change: a negative distance goes inside."
+
 #define kRotoUIParamRightClickMenuActionWidenRibbon "widenRibbonAction"
 #define kRotoUIParamRightClickMenuActionWidenRibbonLabel "Widen Ribbon at Selected Point(s)"
 #define kRotoUIParamRightClickMenuActionWidenRibbonHint "Multiplies the width of the ribbon of an open shape at the selected points by 1.25."
@@ -624,6 +628,7 @@ public:
     KnobButtonWPtr cuspItemMenuAction;
     KnobButtonWPtr smoothItemMenuAction;
     KnobButtonWPtr removeItemFeatherMenuAction;
+    KnobButtonWPtr reverseItemFeatherMenuAction;
     KnobButtonWPtr widenRibbonMenuAction, narrowRibbonMenuAction;
     KnobButtonWPtr nudgeLeftMenuAction, nudgeRightMenuAction, nudgeBottomMenuAction, nudgeTopMenuAction;
 
@@ -828,6 +833,9 @@ public:
     // selected point is on an open shape
     bool scaleRibbonWidthOfSelectedPoints(double factor);
     bool removeFeatherForSelectedCurve();
+    // reverses the feather points of the selected shapes, or of those of the selected points (an undo step); false if
+    // there is none
+    bool reverseFeatherOfSelectedCurves();
     bool lockSelectedCurves();
 
 

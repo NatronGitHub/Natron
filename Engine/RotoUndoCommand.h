@@ -392,6 +392,28 @@ private:
     std::list<RemoveFeatherData> _datas;
 };
 
+/**
+ * @brief Moves the feather points of the shapes to the other side of their control points (Bezier::reverseFeather()).
+ **/
+class ReverseFeatherUndoCommand
+    : public UndoCommand
+{
+    Q_DECLARE_TR_FUNCTIONS(ReverseFeatherUndoCommand)
+
+public:
+
+    explicit ReverseFeatherUndoCommand(const std::list<BezierPtr>& curves);
+
+    virtual ~ReverseFeatherUndoCommand();
+
+    virtual void undo() OVERRIDE FINAL;
+    virtual void redo() OVERRIDE FINAL;
+
+private:
+    std::list<BezierPtr> _curves;
+    BezierShapeStates _shapes; //< the shapes before the command
+};
+
 class OpenCloseUndoCommand
     : public UndoCommand
 {

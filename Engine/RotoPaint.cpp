@@ -1255,6 +1255,17 @@ RotoPaint::initializeKnobs()
         generalPage->addKnob(action);
         _imp->ui->removeItemFeatherMenuAction = action;
     }
+    {
+        KnobButtonPtr action = AppManager::createKnob<KnobButton>( this, tr(kRotoUIParamRightClickMenuActionReverseItemsFeatherLabel) );
+        action->setName(kRotoUIParamRightClickMenuActionReverseItemsFeather);
+        action->setHintToolTip( tr(kRotoUIParamRightClickMenuActionReverseItemsFeatherHint) );
+        action->setSecretByDefault(true);
+        action->setEvaluateOnChange(false);
+        action->setInViewerContextCanHaveShortcut(true);
+        addOverlaySlaveParam(action);
+        generalPage->addKnob(action);
+        _imp->ui->reverseItemFeatherMenuAction = action;
+    }
     for (int widen = 1; widen >= 0; --widen) {
         KnobButtonPtr action = AppManager::createKnob<KnobButton>( this, widen ? tr(kRotoUIParamRightClickMenuActionWidenRibbonLabel) : tr(kRotoUIParamRightClickMenuActionNarrowRibbonLabel) );
         action->setName(widen ? kRotoUIParamRightClickMenuActionWidenRibbon : kRotoUIParamRightClickMenuActionNarrowRibbon);
@@ -1384,6 +1395,7 @@ RotoPaint::getPluginShortcuts(std::list<PluginActionShortcut>* shortcuts)
     shortcuts->push_back( PluginActionShortcut(kRotoUIParamRightClickMenuActionCuspItems, kRotoUIParamRightClickMenuActionCuspItemsLabel, Key_Z, eKeyboardModifierShift) );
     shortcuts->push_back( PluginActionShortcut(kRotoUIParamRightClickMenuActionSmoothItems, kRotoUIParamRightClickMenuActionSmoothItemsLabel, Key_Z) );
     shortcuts->push_back( PluginActionShortcut(kRotoUIParamRightClickMenuActionRemoveItemsFeather, kRotoUIParamRightClickMenuActionRemoveItemsFeatherLabel, Key_E, eKeyboardModifierShift) );
+    shortcuts->push_back( PluginActionShortcut(kRotoUIParamRightClickMenuActionReverseItemsFeather, kRotoUIParamRightClickMenuActionReverseItemsFeatherLabel) );
     shortcuts->push_back( PluginActionShortcut(kRotoUIParamRightClickMenuActionNudgeLeft, kRotoUIParamRightClickMenuActionNudgeLeftLabel, Key_4, eKeyboardModifierKeypad) );
     shortcuts->push_back( PluginActionShortcut(kRotoUIParamRightClickMenuActionNudgeBottom, kRotoUIParamRightClickMenuActionNudgeBottomLabel, Key_2, eKeyboardModifierKeypad) );
     shortcuts->push_back( PluginActionShortcut(kRotoUIParamRightClickMenuActionNudgeTop, kRotoUIParamRightClickMenuActionNudgeTopLabel, Key_8, eKeyboardModifierKeypad) );
@@ -1565,6 +1577,10 @@ RotoPaint::knobChanged(KnobI* k,
         }
     } else if ( k == _imp->ui->removeItemFeatherMenuAction.lock().get() ) {
         if ( !_imp->ui->removeFeatherForSelectedCurve() ) {
+            return false;
+        }
+    } else if ( k == _imp->ui->reverseItemFeatherMenuAction.lock().get() ) {
+        if ( !_imp->ui->reverseFeatherOfSelectedCurves() ) {
             return false;
         }
     } else if ( ( k == _imp->ui->widenRibbonMenuAction.lock().get() ) || ( k == _imp->ui->narrowRibbonMenuAction.lock().get() ) ) {

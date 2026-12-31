@@ -323,6 +323,9 @@ state, the project and the displayed pixels (``Tests/gui``):
   a square) and both, the keys held during the drag, each shape with undo and redo.
 - ``test_roto_feather``: the Feather parameter of the selected shape, a feather point dragged with the Select
   Feather Points tool (Q), Remove Feather (Shift+E), each with undo and redo and the rendered soft edge.
+- ``test_roto_reverse_feather``: Reverse Selected Item(s) Feather, in the right-click menu of a shape with two
+  keyframes: the feather points on the other side of the shape at each frame, with undo and redo and the rendered
+  soft edge.
 - ``test_roto_shape_keyframes``: the keyframe of a new shape, the keyframes added (with auto-keying) by a drag, a
   transform, Add Points and Smooth Points at another frame, and the interpolation between them, the keyframes on
   the timeline, the Add Keyframe and Remove Keyframe buttons of the viewer, the Remove keyframe and Clear animation

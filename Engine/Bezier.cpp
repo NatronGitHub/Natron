@@ -2697,6 +2697,38 @@ Bezier::removeFeatherAtIndex(int index)
 }
 
 void
+Bezier::reverseFeather()
+{
+    ///only called on the main-thread
+    assert( QThread::currentThread() == qApp->thread() );
+    if ( !useFeatherPoints() ) {
+        return;
+    }
+    const bool useGuiCurve = !canSetInternalPoints();
+    if (useGuiCurve) {
+        _imp->setMustCopyGuiBezier(true);
+    }
+
+    {
+        QMutexLocker l(&itemMutex);
+        assert( _imp->points.size() == _imp->featherPoints.size() );
+        BezierCPs::const_iterator cp = _imp->points.begin();
+        for (BezierCPs::iterator fp = _imp->featherPoints.begin();
+             fp != _imp->featherPoints.end() && cp != _imp->points.end(); ++fp, ++cp) {
+            (*fp)->mirrorAround(useGuiCurve, **cp);
+        }
+    }
+
+    incrementNodesAge();
+    // the orientation is the one of the feather polygon
+    refreshPolygonOrientation(useGuiCurve);
+    if (!useGuiCurve) {
+        QMutexLocker l(&itemMutex);
+        copyInternalPointsToGuiPoints();
+    }
+}
+
+void
 Bezier::smoothOrCuspPointAtIndex(bool isSmooth,
                                  int index,
                                  double time,

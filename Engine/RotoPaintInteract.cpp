@@ -26,6 +26,7 @@
 
 #include "RotoPaintInteract.h"
 
+#include <algorithm> // find
 #include <limits>
 #include <set>
 
@@ -1075,6 +1076,9 @@ RotoPaintInteract::showMenuForControlPoint(const BezierCPPtr& cp)
     menuKnobs.push_back( removeItemFeatherMenuAction.lock());
     {
         const BezierPtr curve = cp ? cp->getBezier() : BezierPtr();
+        if ( curve && !curve->isOpenBezier() ) {
+            menuKnobs.push_back( reverseItemFeatherMenuAction.lock() );
+        }
         if ( curve && curve->isOpenBezier() ) {
             // the width of the ribbon at the point (Bezier::setPointOpenSplineWidth())
             menuKnobs.push_back( widenRibbonMenuAction.lock() );
@@ -1115,6 +1119,7 @@ RotoPaintInteract::showMenuForCurve(const BezierPtr & curve)
     menuKnobs.push_back( cuspItemMenuAction.lock());
     if ( !curve->isOpenBezier() ) {
         menuKnobs.push_back( removeItemFeatherMenuAction.lock());
+        menuKnobs.push_back( reverseItemFeatherMenuAction.lock() );
     }
     menuKnobs.push_back( lockShapeMenuAction.lock() );
 
@@ -1975,6 +1980,35 @@ RotoPaintInteract::removeFeatherForSelectedCurve()
     }
 
     return false;
+}
+
+bool
+RotoPaintInteract::reverseFeatherOfSelectedCurves()
+{
+    // each shape once, whatever the number of its points that are selected
+    std::list<BezierPtr> curves;
+    const auto addCurve = [&curves](const BezierPtr & curve) {
+        if ( curve && curve->useFeatherPoints() && !curve->isOpenBezier() &&
+             ( std::find(curves.begin(), curves.end(), curve) == curves.end() ) ) {
+            curves.push_back(curve);
+        }
+    };
+
+    if ( !selectedCps.empty() ) {
+        for (SelectedCPs::const_iterator it = selectedCps.begin(); it != selectedCps.end(); ++it) {
+            addCurve( it->first ? it->first->getBezier() : BezierPtr() );
+        }
+    } else {
+        for (SelectedItems::const_iterator it = selectedItems.begin(); it != selectedItems.end(); ++it) {
+            addCurve( std::dynamic_pointer_cast<Bezier>(*it) );
+        }
+    }
+    if ( curves.empty() ) {
+        return false;
+    }
+    p->publicInterface->pushUndoCommand( new ReverseFeatherUndoCommand(curves) );
+
+    return true;
 }
 
 bool

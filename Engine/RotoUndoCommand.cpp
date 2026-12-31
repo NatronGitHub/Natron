@@ -1187,6 +1187,40 @@ RemoveFeatherUndoCommand::redo()
 
 ////////////////////////////
 
+ReverseFeatherUndoCommand::ReverseFeatherUndoCommand(const std::list<BezierPtr>& curves)
+    : UndoCommand()
+    , _curves(curves)
+    , _shapes()
+{
+    for (std::list<BezierPtr>::const_iterator it = _curves.begin(); it != _curves.end(); ++it) {
+        _shapes.record(*it);
+    }
+    setText( tr("Reverse feather").toStdString() );
+}
+
+ReverseFeatherUndoCommand::~ReverseFeatherUndoCommand()
+{
+}
+
+void
+ReverseFeatherUndoCommand::undo()
+{
+    // the recorded points, not a second reversal: exact, and without the keyframes that a feather point may have got
+    _shapes.restore();
+    _shapes.evaluate();
+}
+
+void
+ReverseFeatherUndoCommand::redo()
+{
+    for (std::list<BezierPtr>::const_iterator it = _curves.begin(); it != _curves.end(); ++it) {
+        (*it)->reverseFeather();
+    }
+    _shapes.evaluate();
+}
+
+////////////////////////////
+
 
 OpenCloseUndoCommand::OpenCloseUndoCommand(const RotoPaintInteractPtr& roto,
                                            const BezierPtr & curve)
