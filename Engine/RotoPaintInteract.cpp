@@ -1956,7 +1956,7 @@ RotoPaintInteract::getSelectedCurvesWithFeatherPoints() const
     // each shape once, whatever the number of its points that are selected
     std::list<BezierPtr> curves;
     const auto addCurve = [&curves](const BezierPtr & curve) {
-        if ( curve && curve->useFeatherPoints() && !curve->isOpenBezier() && !curve->isLockedRecursive() &&
+        if ( curve && !curve->isOpenBezier() && !curve->isLockedRecursive() && curve->hasFeatherPointsOffShape() &&
              ( std::find(curves.begin(), curves.end(), curve) == curves.end() ) ) {
             curves.push_back(curve);
         }

@@ -2700,6 +2700,25 @@ Bezier::removeFeatherAtIndex(int index)
     incrementNodesAge(); // without the lock, as in dequeueGuiActions()
 }
 
+bool
+Bezier::hasFeatherPointsOffShape() const
+{
+    if ( !useFeatherPoints() ) {
+        return false;
+    }
+    QMutexLocker l(&itemMutex);
+    BezierCPs::const_iterator cp = _imp->points.begin();
+    for (BezierCPs::const_iterator fp = _imp->featherPoints.begin();
+         fp != _imp->featherPoints.end() && cp != _imp->points.end(); ++fp, ++cp) {
+        // the GUI curves have the latest edit, during a render too
+        if ( (*fp)->isOffPoint(true, **cp) ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void
 Bezier::reverseFeather()
 {

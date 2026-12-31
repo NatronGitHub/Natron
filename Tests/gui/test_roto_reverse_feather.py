@@ -1,7 +1,7 @@
 # Reverse Selected Item(s) Feather, in the right-click menu of a Roto shape (#91): every feather point of the selected
-# shapes goes to the other side of its control point, at each keyframe, which makes an outward feather an inward one of
-# the same width, and the reverse; the shape itself does not move. One undo step (Ctrl+Z), which is redone, and the
-# rendered alpha follows.
+# shapes goes to the other side of its control point, at each keyframe and at the same distance: an outward feather
+# becomes an inward one, and the reverse (the Feather parameter is 0 here); the shape itself does not move. One undo step
+# (Ctrl+Z), which is redone, and the rendered alpha follows.
 import NatronGuiTest
 from natrontest import *
 

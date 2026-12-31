@@ -1310,6 +1310,44 @@ TEST_F(RotoPaintOverlayTest, ShapeActionsLeaveLockedShapesAlone)
     }
 }
 
+// Reverse Feather and Remove Feather change nothing, and don't render the node again (nor add an undo step), when all the
+// feather points of the selected shapes are on the shape, within the rounding of the drags. With an open shape and a
+// square selected, only the square changes.
+TEST_F(RotoPaintOverlayTest, FeatherActionsWithoutFeatherPoints)
+{
+    const BezierPtr square = makeSquare();
+    const BezierPtr open = _context->makeBezier(100., 400., kRotoBezierBaseName, kTime, true /*isOpenBezier*/);
+    ASSERT_TRUE(square && open);
+    open->addControlPoint(300., 400., kTime);
+    square->getFeatherKnob()->setValue(0.);
+    square->moveFeatherByIndex(0, kTime, 2e-13, 2e-13);
+    _context->clearSelection(RotoItem::eSelectionReasonSettingsPanel);
+    _context->select(std::list<RotoItemPtr>({ square, open }), RotoItem::eSelectionReasonSettingsPanel);
+    const auto featherX = [&square]() {
+        double x, y;
+        square->getFeatherPoints().front()->getPositionAtTime(true, kTime, ViewIdx(0), &x, &y);
+
+        return x;
+    };
+    const char* const names[] = { kRotoUIParamRightClickMenuActionReverseItemsFeather, kRotoUIParamRightClickMenuActionRemoveItemsFeather };
+    const double expected[] = { 110., 100. }; // the feather point, 10 pixels out of the corner at 100, after each action
+    for (int i = 0; i < 2; ++i) {
+        SCOPED_TRACE(names[i]);
+        const KnobButtonPtr action = std::dynamic_pointer_cast<KnobButton>( _node->getKnobByName(names[i]) );
+        ASSERT_TRUE( bool(action) );
+        U64 age = _context->getAge();
+        activate(action);
+        EXPECT_EQ( age, _context->getAge() ) << "no feather point";
+
+        square->moveFeatherByIndex(0, kTime, -10., -10.);
+        age = _context->getAge();
+        activate(action);
+        EXPECT_NE( age, _context->getAge() ) << "a feather point 10 pixels out";
+        EXPECT_NEAR(expected[i], featherX(), 1e-9);
+        square->removeFeatherAtIndex(0);
+    }
+}
+
 // #2330: the Viewer's Widen Ribbon and Narrow Ribbon at Selected Point(s) (RotoPaintInteract::
 // scaleRibbonWidthOfSelectedPoints()) scale the width of the selected points of the open shapes by 1.25, and leave the
 // closed shapes and the points that are not selected alone; with no point of an open shape selected, they change

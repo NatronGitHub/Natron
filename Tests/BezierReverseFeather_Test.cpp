@@ -34,6 +34,7 @@
 #include "Engine/Node.h"
 #include "Engine/RotoContext.h"
 #include "Engine/RotoItem.h"
+#include "Engine/RotoUndoCommand.h"
 
 #include "TestUtils.h"
 
@@ -274,5 +275,79 @@ TEST(BezierReverseFeather, TangentsAsTheyAreDrawn)
         states.restore();
         EXPECT_EQ( before, drawnOffsets(shape) );
         EXPECT_FALSE( shape->isPointBroken(true, 0) );
+    }
+}
+
+// The control point has a keyframe that its feather point does not have: the feather point gets it, to stay opposite to
+// the control point there. The undo removes it.
+TEST(BezierReverseFeather, KeyframeOfTheControlPointOnly)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    NatronTest::NodeScope nodes;
+    const NodePtr roto = nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE(roto);
+    const BezierPtr shape = makeTriangle( roto->getRotoContext() );
+    ASSERT_TRUE(shape);
+    shape->moveFeatherByIndex(0, 1., -10., -4.);
+    const BezierCPPtr cp = shape->getControlPoints().front();
+    const BezierCPPtr fp = shape->getFeatherPoints().front();
+    for (const bool gui : { false, true }) {
+        cp->setPositionAtTime(gui, 11., 110., 10.);
+        cp->setLeftBezierPointAtTime(gui, 11., 110., 10.);
+        cp->setRightBezierPointAtTime(gui, 11., 110., 10.);
+    }
+    expectOffset(shape, false, 1., -10., -4., "before");
+    expectOffset(shape, false, 11., -110., -4., "before");
+    ASSERT_FALSE( fp->hasKeyFrameAtTime(false, 11.) );
+
+    ReverseFeatherUndoCommand command({ shape });
+    command.redo();
+    for (const bool gui : { false, true }) {
+        expectOffset(shape, gui, 1., 10., 4., "reversed");
+        expectOffset(shape, gui, 11., 110., 4., "reversed");
+        EXPECT_TRUE( fp->hasKeyFrameAtTime(gui, 11.) );
+    }
+    command.undo();
+    for (const bool gui : { false, true }) {
+        expectOffset(shape, gui, 1., -10., -4., "undone");
+        expectOffset(shape, gui, 11., -110., -4., "undone");
+        EXPECT_FALSE( fp->hasKeyFrameAtTime(gui, 11.) );
+        EXPECT_TRUE( cp->hasKeyFrameAtTime(gui, 11.) );
+    }
+}
+
+// One undo step for two shapes, undone during a render: shown at once, and rendered after it
+TEST(BezierReverseFeather, UndoOfTwoShapesDuringARender)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    NatronTest::NodeScope nodes;
+    const NodePtr roto = nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE(roto);
+    const BezierPtr shapes[] = { makeTriangle( roto->getRotoContext() ), makeTriangle( roto->getRotoContext() ) };
+    ASSERT_TRUE(shapes[0] && shapes[1]);
+    for (const BezierPtr& shape : shapes) {
+        shape->moveFeatherByIndex(0, 1., -10., -4.);
+    }
+    ReverseFeatherUndoCommand command({ shapes[0], shapes[1] });
+    command.redo();
+    for (const BezierPtr& shape : shapes) {
+        expectOffset(shape, false, 1., 10., 4., "reversed");
+    }
+    {
+        const RenderingFlagSetter rendering(roto);
+        command.undo();
+        for (const BezierPtr& shape : shapes) {
+            expectOffset(shape, true, 1., -10., -4., "undone during the render, GUI curves");
+        }
+    }
+    for (const BezierPtr& shape : shapes) {
+        EXPECT_TRUE( shape->dequeueGuiActions() );
+        expectOffset(shape, false, 1., -10., -4., "undone, after the render");
     }
 }

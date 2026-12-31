@@ -342,7 +342,9 @@ to transparent. It can be set in two ways:
   points edition tools, or :kbd:`Shift+E`) puts the feather points back on the
   shape. To move all of them to the other side of the shape, inside or
   outside, right-click the shape and choose **Reverse Selected Item(s)
-  Feather**.
+  Feather**; each one stays at the same distance from the shape. Where the
+  shape is narrower than its feather, as on a thin arm, the reversed feather
+  points end beyond its other side, and don't make an inward feather there.
 
 A feather point can also be pulled **inside** the shape, or the **Feather**
 parameter set to a negative distance: the shape then fades out from the

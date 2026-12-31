@@ -444,9 +444,50 @@ BezierCP::removeAnimation(bool useGuiCurves,
 }
 
 void
+BezierCP::getDrawnPositionAtTime(bool useGuiCurves,
+                                 double time,
+                                 double positions[6]) const
+{
+    const ViewIdx view(0);
+
+    getPositionAtTime(useGuiCurves, time, view, &positions[0], &positions[1]);
+    getLeftBezierPointAtTime(useGuiCurves, time, view, &positions[2], &positions[3]);
+    getRightBezierPointAtTime(useGuiCurves, time, view, &positions[4], &positions[5]);
+}
+
+bool
+BezierCP::isOffPoint(bool useGuiCurves,
+                     const BezierCP& other) const
+{
+    std::set<double> times;
+
+    getKeyframeTimes(useGuiCurves, &times);
+    other.getKeyframeTimes(useGuiCurves, &times);
+    if ( times.empty() ) {
+        times.insert(0.); // none of the curves is animated
+    }
+    for (std::set<double>::const_iterator it = times.begin(); it != times.end(); ++it) {
+        double p[6], o[6];
+        getDrawnPositionAtTime(useGuiCurves, *it, p);
+        other.getDrawnPositionAtTime(useGuiCurves, *it, o);
+        for (int i = 0; i < 6; ++i) {
+            // a feather point dragged back to its control point keeps the rounding of the drags (about 1e-13)
+            if ( std::abs(p[i] - o[i]) > 1e-9 * std::max( 1., std::abs(o[i]) ) ) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+void
 BezierCP::mirrorAround(bool useGuiCurves,
                        const BezierCP& center)
 {
+    if ( !isOffPoint(useGuiCurves, center) ) {
+        return;
+    }
     // the positions without a keyframe stand at one time, where none of the curves is animated
     std::map<double, KeyframeTypeEnum> keys;
     {
@@ -468,21 +509,14 @@ BezierCP::mirrorAround(bool useGuiCurves,
         double time, x, y, leftX, leftY, rightX, rightY;
     };
     std::vector<Mirrored> positions;
-    bool moves = false;
     bool aligned = true;
-    const ViewIdx view(0);
     for (std::map<double, KeyframeTypeEnum>::const_iterator it = keys.begin(); it != keys.end(); ++it) {
         const double time = it->first;
         double c[6], p[6];
-        center.getPositionAtTime(useGuiCurves, time, view, &c[0], &c[1]);
         // the tangents as they are drawn: on a line through the point, unless they are broken
-        center.getLeftBezierPointAtTime(useGuiCurves, time, view, &c[2], &c[3]);
-        center.getRightBezierPointAtTime(useGuiCurves, time, view, &c[4], &c[5]);
-        getPositionAtTime(useGuiCurves, time, view, &p[0], &p[1]);
-        getLeftBezierPointAtTime(useGuiCurves, time, view, &p[2], &p[3]);
-        getRightBezierPointAtTime(useGuiCurves, time, view, &p[4], &p[5]);
+        center.getDrawnPositionAtTime(useGuiCurves, time, c);
+        getDrawnPositionAtTime(useGuiCurves, time, p);
         for (int i = 0; i < 6; ++i) {
-            moves = moves || (p[i] != c[i]);
             p[i] = 2. * c[i] - p[i];
         }
         // the distance from the point to the line through its tangents
@@ -492,9 +526,6 @@ BezierCP::mirrorAround(bool useGuiCurves,
         aligned = aligned && ( (v == 0.) || (std::abs( vy * (p[0] - p[2]) - vx * (p[1] - p[3]) ) <= 1e-6 * v) );
         const Mirrored m = {time, p[0], p[1], p[2], p[3], p[4], p[5]};
         positions.push_back(m);
-    }
-    if (!moves) {
-        return;
     }
     if (!aligned) {
         // otherwise they would be drawn moved onto a line through the point

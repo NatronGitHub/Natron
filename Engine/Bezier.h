@@ -377,10 +377,16 @@ public:
 
     /**
      * @brief Moves each feather point to the other side of its control point, tangents included, at each of its
-     * keyframes: an outward feather becomes an inward one of the same width, and the reverse (#91). Does nothing for
-     * a feather point that is on its control point.
+     * keyframes, at the same distance from it: outward feather points become inward ones, and the reverse (#91). Does
+     * nothing for a feather point that is on its control point.
      **/
     void reverseFeather();
+
+    /**
+     * @brief Whether a feather point, or one of its tangents, is off its control point at one of its keyframes: without
+     * one, the feather of the shape comes from its Feather parameter only.
+     **/
+    bool hasFeatherPointsOffShape() const;
 
     /**
      * @brief Expand the feather point in the direction of the feather distance by the given distance.

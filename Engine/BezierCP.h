@@ -106,6 +106,10 @@ public:
     /// Moves the point, with its tangents, to the other side of center, at the keyframes of both points
     void mirrorAround(bool useGuiCurves, const BezierCP& center);
 
+    /// Whether the point, or one of its tangents, is not where it is for other, at a keyframe of either; a difference of
+    /// rounding size doesn't count
+    bool isOffPoint(bool useGuiCurves, const BezierCP& other) const;
+
     void removeKeyframe(bool useGuiCurves, double time);
 
     void removeAnimation(bool useGuiCurves, double currentTime);
@@ -129,6 +133,9 @@ public:
     bool getLeftBezierPointAtTime(bool useGuiCurves, double time, ViewIdx view, double* x, double* y, bool reAlign = true) const;
 
     bool getRightBezierPointAtTime(bool useGuiCurves, double time, ViewIdx view, double *x, double *y, bool reAlign = true) const;
+
+    /// The x and y of the point, of its left tangent and of its right tangent, as they are drawn
+    void getDrawnPositionAtTime(bool useGuiCurves, double time, double positions[6]) const;
 
     bool getBroken() const;
 
