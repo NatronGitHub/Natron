@@ -3,10 +3,12 @@
 # Ctrl+Alt+Shift+drag picks its average over a rectangle. The colour goes to the information bar and to the colour
 # parameters whose picker is on. The input is the main one, B for a Merge; a Dot under the viewer is not the viewed
 # node; a node without input has nothing to pick. A Group is one node: the pick is what enters it, not an image inside
-# it. Both rectangles also read an image whose pixels are not square.
+# it. Both rectangles also read an image whose pixels are not square. With a wipe, each information bar shows the input
+# of its own node (A, B), and the colour parameters get that of A.
 # The image is net.natron.test.Ramp (Tests/OfxTestPlugin/NatronTestPluginDepth.cpp): 512x256, R = G = B = x / 512.
 import re
 
+import NatronEngine
 import NatronGuiTest
 from natrontest import *
 
@@ -355,3 +357,75 @@ NatronGuiTest.drag(VIEWER_NAME, 192, 64, 320, 192, steps=8, modifiers="Ctrl+Alt+
 wait_idle()
 for px in (100.5, 300.5):
     check_close(hover(px) / 512.0, info_red(), TOL, "the pointer after a Ctrl+Alt+Shift+drag on the ramp")
+
+# a wipe between two Grades, of the ramp (A) and of half of it (B): each information bar shows the input of its Grade,
+# and the white point, whose picker is on, gets that of A
+B_GAIN = 0.5
+half_ramp = app.createNode(GRADE)
+grade_b = app.createNode(GRADE)
+check(half_ramp.connectInput(0, ramp) and grade_b.connectInput(0, half_ramp), "the Grades of the input B")
+for c in range(3):
+    half_ramp.getParam("multiply").setValue(B_GAIN, c)
+    grade_b.getParam("multiply").setValue(GAIN, c)
+view(grade)
+check(viewer.connectInput(1, grade_b), "the viewer is not connected to the Grade of the input B")
+v = app.getViewer("Viewer1")
+v.setAInput(0)
+v.setBInput(1)
+v.setCompositingOperator(NatronEngine.Natron.ViewerCompositingOperatorEnum.eViewerCompositingOperatorWipeUnder)
+wait_idle()
+check((v.getAInput(), v.getBInput()) == (0, 1), "the inputs of the wipe: %d, %d" % (v.getAInput(), v.getBInput()))
+bars = []
+for name in ("viewerInfoA", "viewerInfoB"):
+    bar = find_widget(name)
+    bars += [w for w in find_widgets(lambda w: w.objectName() == "infoRGBA") if bar.isAncestorOf(w)]
+check(len(bars) == 2, "%d information bars in Viewer1" % len(bars))
+
+
+def check_wipe(expected, what):
+    """The bars show expected (A) and its half (B), and the white point is expected."""
+    values = [float(re.sub(r"<[^>]*>", "", w.text()).replace("~", " ").split()[0]) for w in bars]
+    picked = [white.getValue(c) for c in range(3)]
+    print("%s with a wipe: A %g, B %g, white point %r, expected %g" % (what, values[0], values[1], picked, expected))
+    check_close(values[0], expected, TOL, "%s with a wipe: the bar of A" % what)
+    check_close(values[1], expected * B_GAIN, TOL, "%s with a wipe: the bar of B" % what)
+    for c in range(3):
+        check_close(picked[c], expected, TOL, "%s with a wipe: the white point [%d]" % (what, c))
+
+
+open_settings_panel(grade)
+mouse_click(swatches[0], swatches[0].width() // 2, swatches[0].height() // 2)
+wait_idle()
+check_wipe(pick(400.5, "Ctrl+Alt"), "Ctrl+Alt+click")
+NatronGuiTest.drag(VIEWER_NAME, 192, 64, 320, 192, steps=8, modifiers="Ctrl+Alt+Shift")
+wait_idle()
+check_wipe(0.5, "Ctrl+Alt+Shift+drag")
+end_picking()
+
+# the wipe turned off, and the ramp, which has no input, as A: B is not shown any more, so there is nothing to pick
+# from, and the information bar goes on following the pointer
+v.setCompositingOperator(NatronEngine.Natron.ViewerCompositingOperatorEnum.eViewerCompositingOperatorNone)
+view(ramp)
+v.setAInput(0)
+v.setBInput(1)
+wait_idle()
+check((v.getAInput(), v.getBInput()) == (0, 1), "the inputs without a wipe: %d, %d" % (v.getAInput(), v.getBInput()))
+check(v.getCompositingOperator() == NatronEngine.Natron.ViewerCompositingOperatorEnum.eViewerCompositingOperatorNone,
+      "the wipe is on again")
+
+
+def check_following(what):
+    """The bar of A follows the pointer."""
+    for px in (100.5, 300.5):
+        x = hover(px)
+        text = re.sub(r"<[^>]*>", "", bars[0].text()).replace("~", " ").split()
+        print("%s after a wipe: the bar of A %r at x = %g" % (what, text, x))
+        check(len(text) == 4 and text[0] != "?" and abs(float(text[0]) - x / 512.0) <= TOL,
+              "the pointer after a %s on the ramp, the wipe turned off: %r" % (what, text))
+
+
+pick(400.5, "Ctrl+Alt")
+check_following("Ctrl+Alt+click")
+NatronGuiTest.drag(VIEWER_NAME, 192, 64, 320, 192, steps=8, modifiers="Ctrl+Alt+Shift")
+wait_idle()
+check_following("Ctrl+Alt+Shift+drag")
