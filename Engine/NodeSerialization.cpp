@@ -97,7 +97,7 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
     , _archiveVersion(NODE_SERIALIZATION_CURRENT_VERSION)
 {
     if (n) {
-        if ( PlaceholderNode* placeholder = dynamic_cast<PlaceholderNode*>( n->getEffectInstance().get() ) ) {
+        if ( PlaceholderNode * placeholder = dynamic_cast<PlaceholderNode * >( n->getEffectInstance().get() ) ) {
             // the node it stands for, as the project file has it, with the name, the connections, the links, the
             // expressions and the cache ID it has now (the file's cache ID is replaced when it lacks the prefix of
             // the project, or when another node holds it: see Node::initNodeScriptName()). The children that it keeps
@@ -209,7 +209,7 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
         if ( !n->hasPyPlugBeenEdited() ) {
             _pythonModule = pyPlugModuleToSave( n->getPluginPythonModule() );
             _pythonModuleVersion = n->getMajorVersion();
-            if ( const NodeGroup* group = n->isEffectGroup() ) {
+            if ( const NodeGroup * group = n->isEffectGroup() ) {
                 _subGraphEditable = group->isSubGraphEditable();
             }
         } else if ( !n->isPyPlug() ) {
@@ -299,7 +299,7 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
 bool
 NodeSerialization::hasKnob(const std::string& knobName) const
 {
-    return std::any_of( _knobsValues.begin(), _knobsValues.end(), [&knobName](const KnobSerializationPtr& knob) {
+    return std::any_of( _knobsValues.begin(), _knobsValues.end(), [&knobName](const KnobSerializationPtr & knob) {
         return knob->getName() == knobName;
     } );
 }
@@ -323,8 +323,8 @@ makeDetachedNodeSerialization(const NodePtr& node,
             if (withDefaultKnobs) {
                 // the knobs that NodeSerialization doesn't save when they have no modifications (see its constructor)
                 for (const KnobIPtr& knob : node->getKnobs()) {
-                    if ( !knob->isUserKnob() && knob->getIsPersistent() && !dynamic_cast<KnobGroup*>( knob.get() ) &&
-                         !dynamic_cast<KnobPage*>( knob.get() ) && !live.hasKnob( knob->getName() ) ) {
+                    if ( !knob->isUserKnob() && knob->getIsPersistent() && !dynamic_cast<KnobGroup * >( knob.get() ) &&
+                         !dynamic_cast<KnobPage * >( knob.get() ) && !live.hasKnob( knob->getName() ) ) {
                         live.addKnobValues( std::make_shared<KnobSerialization>(knob) );
                     }
                 }

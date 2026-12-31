@@ -1385,12 +1385,12 @@ private:
              const std::string& trackName_,
              const std::string& knobName_,
              int dimension_)
-        : slaveDimension(slaveDimension_)
-        , nodeNameFull(nodeNameFull_)
-        , nodeName(nodeName_)
-        , trackName(trackName_)
-        , knobName(knobName_)
-        , dimension(dimension_)
+            : slaveDimension(slaveDimension_)
+            , nodeNameFull(nodeNameFull_)
+            , nodeName(nodeName_)
+            , trackName(trackName_)
+            , knobName(knobName_)
+            , dimension(dimension_)
         {}
     };
 
@@ -1408,15 +1408,15 @@ public:
      * reported in the Script Editor and the error log), or if this type of parameter cannot be copied.
      **/
     virtual KnobIPtr createDuplicateOnHolder(KnobHolder* otherHolder,
-                                            const std::shared_ptr<KnobPage>& page,
-                                            const std::shared_ptr<KnobGroup>& group,
-                                            int indexInParent,
-                                            bool makeAlias,
-                                            const std::string& newScriptName,
-                                            const std::string& newLabel,
-                                            const std::string& newToolTip,
-                                            bool refreshParams,
-                                            bool isUserKnob) = 0;
+                                             const std::shared_ptr<KnobPage>& page,
+                                             const std::shared_ptr<KnobGroup>& group,
+                                             int indexInParent,
+                                             bool makeAlias,
+                                             const std::string& newScriptName,
+                                             const std::string& newLabel,
+                                             const std::string& newToolTip,
+                                             bool refreshParams,
+                                             bool isUserKnob) = 0;
 
     /**
      * @brief If a knob was created using createDuplicateOnHolder(effect,true), this function will return true
@@ -1552,7 +1552,7 @@ public:
     {
         KnobHelper* const _knob;
 
-public:
+    public:
         explicit MultiDimensionWriteScope(KnobHelper* knob)
             : _knob(knob)
         {
@@ -1706,7 +1706,7 @@ private:
 
 
     virtual void removeAnimationWithReason(ViewSpec view, int dimension, Natron::ValueChangedReasonEnum reason) OVERRIDE FINAL;
-    virtual void deleteValueAtTime(Natron::CurveChangeReason curveChangeReason, double time, ViewSpec view,  int dimension,bool copyCurveValueAtTimeToInternalValue) OVERRIDE FINAL;
+    virtual void deleteValueAtTime(Natron::CurveChangeReason curveChangeReason, double time, ViewSpec view,  int dimension, bool copyCurveValueAtTimeToInternalValue) OVERRIDE FINAL;
     virtual void deleteValueAtTimeFromPlugin(double time, ViewSpec view, int dimension) OVERRIDE FINAL;
     void deleteValueAtTimeWithReason(Natron::CurveChangeReason curveChangeReason, double time, ViewSpec view, int dimension,
                                      bool copyCurveValueAtTimeToInternalValue, Natron::ValueChangedReasonEnum reason);
@@ -1947,15 +1947,15 @@ public:
     virtual bool hasModificationsForSerialization() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void checkAnimationLevel(ViewSpec view, int dimension) OVERRIDE FINAL;
     virtual KnobIPtr createDuplicateOnHolder(KnobHolder* otherHolder,
-                                            const std::shared_ptr<KnobPage>& page,
-                                            const std::shared_ptr<KnobGroup>& group,
-                                            int indexInParent,
-                                            bool makeAlias,
-                                            const std::string& newScriptName,
-                                            const std::string& newLabel,
-                                            const std::string& newToolTip,
-                                            bool refreshParams,
-                                            bool isUserKnob) OVERRIDE FINAL WARN_UNUSED_RETURN;
+                                             const std::shared_ptr<KnobPage>& page,
+                                             const std::shared_ptr<KnobGroup>& group,
+                                             int indexInParent,
+                                             bool makeAlias,
+                                             const std::string& newScriptName,
+                                             const std::string& newLabel,
+                                             const std::string& newToolTip,
+                                             bool refreshParams,
+                                             bool isUserKnob) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual KnobIPtr getAliasMaster() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual KnobIPtr getAliasedKnob() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool setKnobAsAliasOfThis(const KnobIPtr& master, bool doAlias) OVERRIDE FINAL;
@@ -2062,7 +2062,7 @@ public:
     {
         const KnobHelper* _k;
 
-public:
+    public:
 
         ExprRecursionLevel_RAII(const KnobHelper* k)
             : _k(k)
@@ -2758,7 +2758,7 @@ public:
     {
         Knob<T>* const _knob;
 
-public:
+    public:
         explicit LoadedValuesScope(Knob<T>* knob)
             : _knob(knob)
         {
@@ -2778,7 +2778,7 @@ private:
     struct QueuedSetValuePrivate;
     class QueuedSetValue
     {
-public:
+    public:
         QueuedSetValue(ViewSpec view,
                        int dimension,
                        const T& value,
@@ -2821,7 +2821,7 @@ public:
         bool isLoadedValue() const;
         void setLoadedValue();
 
-private:
+    private:
         std::unique_ptr<QueuedSetValuePrivate> _imp;
     };
 
@@ -2830,7 +2830,7 @@ private:
     class QueuedSetValueAtTime
         : public QueuedSetValue
     {
-public:
+    public:
         QueuedSetValueAtTime(double time,
                              ViewSpec view,
                              int dimension,
@@ -2849,7 +2849,7 @@ public:
 
         double time() const { return _time; };
 
-private:
+    private:
         double _time;
     };
 
@@ -2869,7 +2869,7 @@ private:
 
     struct DefaultValue
     {
-        T initialValue,value;
+        T initialValue, value;
         bool defaultValueSet;
     };
     std::vector<DefaultValue> _defaultValues;
@@ -2996,9 +2996,9 @@ private:
 class KnobHolder
     : public QObject
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
     friend class RecursionLevelRAII;
     struct KnobHolderPrivate;
@@ -3205,7 +3205,7 @@ public:
         KnobHolder* const _holder;
         const KnobI* const _knob;
 
-public:
+    public:
         UnchangedValuesScope(KnobHolder* holder, const KnobI* knob);
         ~UnchangedValuesScope();
 
@@ -3339,7 +3339,7 @@ public:
     static unsigned long long getExpressionDependenciesHoldersWalkedCount();
     static unsigned long long getExpressionDependenciesKnobsWalkedCount();
 
-    
+
 protected:
 
     //////////////////////////////////////////////////////////////////////////////////////////
@@ -3529,7 +3529,7 @@ public:
      * @brief Return a list of all the internal pages which were created by the user
      **/
     void getUserPages(std::list<KnobPage*>& userPages) const;
-    
+
 protected:
 
 
@@ -3873,7 +3873,7 @@ public:
     }
 
     NamedKnobHolder(const NamedKnobHolder& other)
-    : KnobHolder(other)
+        : KnobHolder(other)
     {
     }
 
@@ -3890,7 +3890,7 @@ public:
 
 template<typename K>
 std::shared_ptr<K> KnobHolder::createKnob(const std::string &label,
-                                            int dimension) const
+                                          int dimension) const
 {
     return AppManager::createKnob<K>(this, label, dimension);
 }

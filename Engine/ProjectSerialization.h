@@ -85,19 +85,19 @@ NATRON_NAMESPACE_ENTER
 class ProjectBeingLoadedInfo
 {
 public:
-    int vMajor,vMinor,vRev;
-    std::string gitBranch,gitCommit;
+    int vMajor, vMinor, vRev;
+    std::string gitBranch, gitCommit;
     std::string osStr;
     int bits;
 
     ProjectBeingLoadedInfo()
-    : vMajor(-1)
-    , vMinor(-1)
-    , vRev(-1)
-    , gitBranch()
-    , gitCommit()
-    , osStr()
-    , bits(-1)
+        : vMajor(-1)
+        , vMinor(-1)
+        , vRev(-1)
+        , gitBranch()
+        , gitCommit()
+        , osStr()
+        , bits(-1)
     {
 
     }
@@ -194,13 +194,13 @@ public:
         natronVersion.append(" from git branch " GIT_BRANCH);
         natronVersion.append(" commit " GIT_COMMIT);
         natronVersion.append("  for ");
-#ifdef __NATRON_WIN32__
+        #ifdef __NATRON_WIN32__
         natronVersion.append("  Windows ");
-#elif defined(__NATRON_OSX__)
+        #elif defined(__NATRON_OSX__)
         natronVersion.append("  MacOSX ");
-#elif defined(__NATRON_LINUX__)
+        #elif defined(__NATRON_LINUX__)
         natronVersion.append("  Linux ");
-#endif
+        #endif
         natronVersion.append(isApplication32Bits() ? "32bit" : "64bit");
         ar & ::boost::serialization::make_nvp("NatronVersion", natronVersion);*/
         int vMajor = NATRON_VERSION_MAJOR;

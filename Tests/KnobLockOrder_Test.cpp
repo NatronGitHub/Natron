@@ -202,13 +202,13 @@ TEST(KnobLockOrder, CurveChangeWhileDequeuingKeyframes)
     source.addKeyFrame( KeyFrame(10., 2.) );
 
     runConcurrently("CurveChangeWhileDequeuingKeyframes",
-                    [&] {
+    [&] {
         for (int i = 0; i < kIterations; ++i) {
             knob->setValueAtTime(1 + i % 8, (double)i, ViewSpec::all(), 0);
             knob->dequeueValuesSet(true /*disableEvaluation*/);
         }
     },
-                    [&] {
+    [&] {
         for (int i = 0; i < kIterations; ++i) {
             curve->clone(source);
             ignore_result( knob->getValueAtTime(1 + i % 8, 0) );
@@ -235,7 +235,7 @@ TEST(KnobLockOrder, CloneBothWays)
     b->setValue(4., ViewSpec::all(), 1);
 
     runConcurrently("CloneBothWays",
-                    [&] {
+    [&] {
         for (int i = 0; i < kIterations; ++i) {
             if (i % 2) {
                 a->clone( b.get() );
@@ -244,7 +244,7 @@ TEST(KnobLockOrder, CloneBothWays)
             }
         }
     },
-                    [&] {
+    [&] {
         for (int i = 0; i < kIterations; ++i) {
             if (i % 2) {
                 b->clone( a.get() );
@@ -397,7 +397,7 @@ TEST(KnobQueuedValue, KeyRemovedAfterTheRenderEndedStaysRemoved)
     held->addListener(false /*isExpression*/, 0, 0, writeParam);
     heldStatic->addListener(false /*isExpression*/, 0, 0, writeParam);
     // the end of a render to disk: EffectInstance::applyValuesQueuedDuringDiskRender()
-    const auto endDiskRender = [&](DiskRenderCounted_RAII& diskRender) {
+    const auto endDiskRender = [&](DiskRenderCounted_RAII & diskRender) {
         diskRender.end();
         int dequeued = 0;
         for (const KnobIPtr& k : KnobHelper::takeKnobsHeldForDiskRender() ) {
