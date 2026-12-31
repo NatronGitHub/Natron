@@ -560,28 +560,6 @@ canLinkTo(const Dependent& dependent,
     return (dependent.dimension < 0) ? (knob->getDimension() == listener->getDimension()) : (dependent.masterDimension < knob->getDimension());
 }
 
-// The inputs of the other nodes that read node, with their numbers: the connections themselves, not what the group
-// redirections make of them, and those of the graph, the ones made since a render started included
-std::vector<std::pair<NodeWPtr, int> >
-inputsThatRead(const Node& node)
-{
-    std::vector<std::pair<NodeWPtr, int> > inputs;
-    std::set<Node*> visited;
-    for ( const NodeWPtr& output : node.getGuiOutputs() ) {
-        const NodePtr reader = output.lock();
-        if ( !reader || !visited.insert( reader.get() ).second ) {
-            continue;
-        }
-        for (int i = 0; i < reader->getNInputs(); ++i) {
-            if (reader->getRealGuiInput(i).get() == &node) {
-                inputs.push_back( std::make_pair(reader, i) );
-            }
-        }
-    }
-
-    return inputs;
-}
-
 // The undo and the redo of an upgrade: to, out of the graph, takes the place of from, which leaves the graph as a node
 // deleted for undo does: to gets the outputs of from, keeps the inputs that it had when it left the graph (those of
 // from, as the upgrade gave them), and the dependents, the links and expressions of the other nodes that read from
@@ -608,16 +586,14 @@ swapNodes(const NodePtr& from,
         }
     }
     unlinkDependents(current, *from);
-    const std::vector<std::pair<NodeWPtr, int> > outputs = inputsThatRead(*from);
+    const std::vector<std::pair<NodePtr, int> > outputs = from->getGuiOutputLinks();
     // (in this order: the Python variable of their name is that of from until it leaves the graph)
     from->deactivate(NodesList(), true, false, true, false, false);
     to->activate(NodesList(), false, false);
-    for (const std::pair<NodeWPtr, int>& output : outputs) {
-        if ( const NodePtr node = output.first.lock() ) {
-            // (not connectInput(): from->deactivate() leaves the input connected to from if it was connected to it since
-            // a render started, and a Viewer whose render still reads to refuses to connect to it)
-            ignore_result( node->replaceInput(to, output.second) );
-        }
+    for (const std::pair<NodePtr, int>& output : outputs) {
+        // (not connectInput(): from->deactivate() leaves the input connected to from if it was connected to it since
+        // a render started, and a Viewer whose render still reads to refuses to connect to it)
+        ignore_result( output.first->replaceInput(to, output.second) );
     }
     // (replaceInput() doesn't: those that read a node through the inputs of the readers may be valid again)
     to->getApp()->recheckInvalidExpressions();
@@ -1163,17 +1139,14 @@ bool
 connectOutputsOfReplaced(const NodePtr& oldNode,
                          const NodePtr& newNode)
 {
-    const std::vector<std::pair<NodeWPtr, int> > outputs = inputsThatRead(*oldNode);
+    const std::vector<std::pair<NodePtr, int> > outputs = oldNode->getGuiOutputLinks();
     if ( !outputs.empty() && !newNode->canOthersConnectToThisNode() ) {
         return false;
     }
     for (std::size_t i = 0; i < outputs.size(); ++i) {
-        const NodePtr output = outputs[i].first.lock();
-        if ( output && !output->replaceInput(newNode, outputs[i].second) ) {
+        if ( !outputs[i].first->replaceInput(newNode, outputs[i].second) ) {
             while (i-- > 0) {
-                if ( const NodePtr connected = outputs[i].first.lock() ) {
-                    ignore_result( connected->replaceInput(oldNode, outputs[i].second) );
-                }
+                ignore_result( outputs[i].first->replaceInput(oldNode, outputs[i].second) );
             }
 
             return false;
@@ -1205,10 +1178,8 @@ takePlaceInGraph(const Node& oldNode,
             report->inputsNotReconnected.push_back( oldNode.getInputLabel(i) + " (" + input->getFullyQualifiedName() + ')' );
         }
     }
-    for (const std::pair<NodeWPtr, int>& output : inputsThatRead(oldNode) ) {
-        if ( const NodePtr node = output.first.lock() ) {
-            ignore_result( node->replaceInput(newNode, output.second) );
-        }
+    for ( const std::pair<NodePtr, int>& output : oldNode.getGuiOutputLinks() ) {
+        ignore_result( output.first->replaceInput(newNode, output.second) );
     }
     if ( oldNode.hasGuiData() ) {
         double x, y, w, h, r, g, b;

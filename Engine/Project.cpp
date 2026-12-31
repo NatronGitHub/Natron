@@ -5783,21 +5783,8 @@ Project::extractTreesFromNodes(const NodesList& nodes,
         if (isOutput) {
             NodesTree tree;
             tree.output.node = *it;
-            // An output node appears once per link in getGuiOutputs(), and it may be connected
-            // to this node through several of its inputs: record every (input number, output node) link once.
-            const NodesWList& outputs = (*it)->getGuiOutputs();
-            std::set<NodePtr> visitedOutputs;
-            for (NodesWList::const_iterator it2 = outputs.begin(); it2 != outputs.end(); ++it2) {
-                NodePtr output = it2->lock();
-                if ( !output || !visitedOutputs.insert(output).second ) {
-                    continue;
-                }
-                int nInputs = output->getNInputs();
-                for (int idx = 0; idx < nInputs; ++idx) {
-                    if (output->getRealInput(idx) == *it) {
-                        tree.output.outputs.push_back( std::make_pair(idx, *it2) );
-                    }
-                }
+            for ( const std::pair<NodePtr, int>& link : (*it)->getGuiOutputLinks() ) {
+                tree.output.outputs.push_back( std::make_pair(link.second, link.first) );
             }
 
             const std::vector<NodeWPtr>& inputs = (*it)->getGuiInputs();

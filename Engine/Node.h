@@ -729,6 +729,12 @@ public:
      **/
     void getOutputsConnectedToThisNode(std::list<std::pair<NodePtr, int> >* outputs);
 
+    /**
+     * @brief The same for the links that the graph shows, which differ from those of the render while a change made
+     * during a render waits for its end (dequeueActions()): an edit of the graph uses these. Main thread only.
+     **/
+    std::vector<std::pair<NodePtr, int> > getGuiOutputLinks() const;
+
     const NodesWList & getOutputs() const;
     const NodesWList & getGuiOutputs() const;
     void getOutputs_mt_safe(NodesWList& outputs) const;

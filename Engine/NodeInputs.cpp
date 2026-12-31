@@ -1664,6 +1664,27 @@ Node::getOutputsConnectedToThisNode(std::list<std::pair<NodePtr, int> >* outputs
 }
 
 
+std::vector<std::pair<NodePtr, int> >
+Node::getGuiOutputLinks() const
+{
+    std::vector<std::pair<NodePtr, int> > links;
+    std::set<NodePtr> visited; // as in getOutputsConnectedToThisNode()
+    for ( const NodeWPtr& weakOutput : getGuiOutputs() ) {
+        const NodePtr output = weakOutput.lock();
+        if ( !output || !visited.insert(output).second ) {
+            continue;
+        }
+        const int nInputs = output->getNInputs();
+        for (int i = 0; i < nInputs; ++i) {
+            if (output->getRealGuiInput(i).get() == this) {
+                links.push_back( std::make_pair(output, i) );
+            }
+        }
+    }
+
+    return links;
+}
+
 const NodesWList &
 Node::getOutputs() const
 {
