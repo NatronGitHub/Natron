@@ -5,7 +5,7 @@
 # leaves it; while the field has the focus, it shows the parameter's current expression (also after Ctrl+Z), and the
 # arrow keys and the wheel don't set a value under it. Fields of plain, animated, two-dimensional, folded and linked
 # parameters, and of a parameter with a Python expression that sets ret. A formula typed in one dimension's field
-# doesn't change another dimension's expression.
+# doesn't change another dimension's expression. The arrow keys or the wheel, then the focus out, are one undo step.
 import NatronGuiTest
 from natrontest import *
 
@@ -82,6 +82,43 @@ check_close(plain.get(), 2.0, 1e-9, "the focus out after Return")
 undo(panel)
 check_close(plain.get(), 8.0, 1e-9, "one undo after Return and the focus out")
 redo(panel)
+
+# The arrow keys or the wheel, then the focus out: their steps are one undo step, and the focus out adds none, with the
+# increments at the cursor's digit (the default) and with the plug-in's increment. The focus out after the
+# cursor's-digit increments committed the shown value again, as a step that changed nothing: the first Undo seemed to
+# do nothing.
+def increments(name, how):
+    """Three increments of the field of the parameter name, which has the focus: Up keys, or wheel turns over it."""
+    if how == "the arrow keys":
+        keys(name, "Up,Up,Up")
+    else:
+        w = param_field(name)
+        for _ in range(3):
+            NatronGuiTest.wheelEvent(w.objectName(), w.width() / 2.0, w.height() / 2.0, 120)
+        wait_idle()
+
+
+cursor_increments = natron.getSettings().getParam("cursorPositionAwareFields")
+saved_cursor_increments = cursor_increments.getValue()
+try:
+    for at_cursor in (True, False):
+        cursor_increments.setValue(at_cursor)
+        for how in ("the arrow keys", "the wheel"):
+            before = plain.get()
+            # the step on top of the stack is the typed value above (each case undoes its own step), not increments
+            # of the field that the new ones would merge into: they add one step
+            index0 = undo_index(panel)
+            click_param_field("tPlain")
+            increments("tPlain", how)
+            click_param_field("tOther")
+            what = "%s (at the cursor: %r), then the focus out" % (how, at_cursor)
+            check(plain.get() > before, "%s: %r, it was %r" % (what, plain.get(), before))
+            check(undo_index(panel) == index0 + 1, "%s: %d undo steps" % (what, undo_index(panel) - index0))
+            undo(panel)
+            check_close(plain.get(), before, 1e-9, "%s, one undo" % what)
+            check_shows("tPlain", before, "%s, one undo" % what)
+finally:
+    cursor_increments.setValue(saved_cursor_increments)
 
 # A field that shows its expression: a click in it, then elsewhere, commits nothing (#2790)
 for param, text, has_ret, value in ((expr, EXPR, False, lambda: src.get() * 10),

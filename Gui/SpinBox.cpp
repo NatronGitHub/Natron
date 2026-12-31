@@ -674,6 +674,9 @@ SpinBox::increment(int delta,
     assert( newPos + 1 <= newStr.size() );
     setSelection(newPos + 1, -1);
     Q_EMIT valueChanged( value() );
+    // the value is set: the focus out has nothing more to commit (as after setValue() in the increment by the
+    // parameter's step above), else it commits it again, as an undo step that changes nothing
+    _imp->valueWhenEnteringFocus = text();
 } // increment
 
 void
@@ -686,7 +689,9 @@ SpinBox::wheelEvent(QWheelEvent* e)
          ( e->angleDelta().y() == 0) ||
          !isEnabled() ||
          isReadOnly() ||
-         !hasFocus() ) { // wheel is only effective when the widget has focus (click it first, then wheel)
+         // the wheel is only effective when the widget has the focus (click it first, then wheel); that of the GUI
+         // tests too (GuiTest::focusWidget())
+         ( GuiTest::focusWidget() != this ) ) {
         return;
     }
     int delta = e->angleDelta().y();
