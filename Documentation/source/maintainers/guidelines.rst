@@ -12,7 +12,7 @@ OpenFX repositories built with it: `openfx
 <https://github.com/NatronGitHub/openfx-arena>`_ and `openfx-gmic
 <https://github.com/NatronGitHub/openfx-gmic>`_. Unless a rule says otherwise,
 it applies to all of these repositories; `Differences between the
-repositories`_ lists the exceptions. Other chapters have the details:
+repositories`_ lists the exceptions. The details are in other chapters:
 :doc:`contributing` (branches, tests, the CHANGELOG) and :doc:`github-builds`
 (the CI and the packages).
 
@@ -21,8 +21,8 @@ review time and CI runs, and to keep the release branches mergeable.
 
 **The rules live here.** Read the section that a task touches before acting.
 A maintainer decision that changes a rule is recorded here, in a
-documentation pull request, with its date in `History of the rule
-decisions`_; any other copy of the rule (a checklist, a script's comment) is
+documentation pull request, and its date goes into `History of the rule
+decisions`_. Any other copy of the rule (a checklist, a script's comment) is
 updated with it.
 
 .. _maint-guidelines-branches:
@@ -33,43 +33,51 @@ Branches, Qt 5 and Qt 6 (Natron)
 - **RB-2.6 is the release branch** (bug fixes and features). ``master`` holds
   older work and is not used. *Why: one branch to review and release.*
 - **Qt 5 must keep working 100% on RB-2.6**: same behaviour, same build. Add
-  as much Qt 6 support there as possible; a change that adds Qt 6 support but
+  as much Qt 6 support there as possible. A change that adds Qt 6 support but
   breaks, degrades or removes anything under Qt 5 goes to RB-2.7.
-- **RB-2.7 is the Qt 6 branch.** While RB-2.6 is maintained, it keeps as much
-  Qt 5 support as possible (builds, guards, shims), so that RB-2.6 changes keep
-  merging into it. **RB-2.8** drops Qt 5 entirely: a change that only removes
-  Qt 5 support (guards, shims, the Qt 5 builds) waits for it, as an issue
-  rather than a pull request.
+- **RB-2.7 is the Qt 6 branch.** While RB-2.6 is maintained, RB-2.7 keeps as
+  much Qt 5 support as possible (builds, guards, shims), so that RB-2.6
+  changes keep merging into it.
+- **RB-2.8 drops Qt 5 entirely.** A change that only removes Qt 5 support
+  (guards, shims, the Qt 5 builds) waits for it, as an issue rather than a
+  pull request.
 - **Open pull requests on RB-2.6 only**, Qt 5-specific changes included
-  (PySide2 fixes, the ``aqua/qt5`` ports, Qt 5 workarounds); open one on
-  RB-2.7 only for Qt 6 work that can't keep Qt 5 working. Review Qt 6 pull
-  requests commit by commit against these rules, and split large mixed ones.
+  (PySide2 fixes, the ``aqua/qt5`` ports, Qt 5 workarounds). Open one on
+  RB-2.7 only for Qt 6 work that can't keep Qt 5 working.
+- **Review Qt 6 pull requests commit by commit** against these rules, and
+  split large mixed ones.
 - **Forward merge:** every RB-2.6 change that isn't Qt 5-specific must reach
-  RB-2.7. A workflow keeps one "Merge RB-2.6 into RB-2.7" pull request open;
-  merge it with a merge commit (never squash, never rebase it), after
-  reverting or adapting the Qt 5-only changes to Natron itself (PySide2 code,
-  Qt 5 workarounds). The SDK definitions (the MacPorts overlay, its
-  ``aqua/qt5`` ports included, the Linux SDK scripts, the Windows package
-  repository, ``tools/sdk-pins.txt``) are merged as they are: RB-2.6 and
-  RB-2.7 keep them identical. Resolve conflicts on a
-  ``merge-RB-2.6-into-RB-2.7`` branch made from RB-2.7, keeping RB-2.7's Qt 6
-  code, never with GitHub's "Resolve conflicts" button. See
-  :ref:`maint-forward-merge`.
+  RB-2.7. A workflow keeps one "Merge RB-2.6 into RB-2.7" pull request open.
+
+  - Merge it with a merge commit: never squash it, never rebase it.
+  - Before merging, revert or adapt the Qt 5-only changes to Natron itself
+    (PySide2 code, Qt 5 workarounds).
+  - The SDK definitions are merged as they are: the MacPorts overlay (its
+    ``aqua/qt5`` ports included), the Linux SDK scripts, the Windows package
+    repository and ``tools/sdk-pins.txt``. RB-2.6 and RB-2.7 keep them
+    identical.
+  - Resolve conflicts on a ``merge-RB-2.6-into-RB-2.7`` branch made from
+    RB-2.7, keeping RB-2.7's Qt 6 code. Never use GitHub's "Resolve
+    conflicts" button.
+
+  See :ref:`maint-forward-merge`.
 - **Qt 6 builds are verified on RB-2.7.** Fix the problems that RB-2.7's Linux
   Qt 6 CI finds on RB-2.6 (keeping Qt 5 working), then forward-merge again.
-  RB-2.6 holds both SDK definitions (Qt 5 + Python 3.11 and Qt 6 + Python
-  3.13) and their pins, kept identical on RB-2.7; Natron's own Qt 6 builds
-  and CI stay on RB-2.7, and Natron is built with Qt 6 locally only there.
+  Natron's own Qt 6 builds and CI stay on RB-2.7, and Natron is built with
+  Qt 6 locally only there.
+- **RB-2.6 holds both SDK definitions** (Qt 5 + Python 3.11, and Qt 6 +
+  Python 3.13) and their pins, kept identical on RB-2.7.
 - **Every Qt 5-only section needs its Qt 6 counterpart**, and the other way
-  round: a change in code under ``QT_VERSION < QT_VERSION_CHECK(6, 0, 0)`` (or
-  the Qt 5 side of an ``#if``/``#else``), CMake code under ``NOT NATRON_QT6``,
-  PySide2-only code, typesystem entries or patches, a Qt 5-only CI job or an ``aqua/qt5`` port comes, in the same commit, with the
-  equivalent change on the Qt 6 side, or with a hard failure there
-  (``#error "TODO(Qt6): port <commit> <summary>"``; in CMake,
-  ``message(FATAL_ERROR "TODO(Qt6): …")``). Reviewers check every
-  Qt-version-conditional hunk. Exception: a Qt 5-only bug fix whose bug the Qt 6
-  code path doesn't have; say so in the commit message. *Why: otherwise the Qt
-  6 side silently misses fixes.*
+  round. This covers a change in code under ``QT_VERSION <
+  QT_VERSION_CHECK(6, 0, 0)`` (or the Qt 5 side of an ``#if``/``#else``),
+  CMake code under ``NOT NATRON_QT6``, PySide2-only code, typesystem entries
+  or patches, a Qt 5-only CI job, or an ``aqua/qt5`` port. Such a change
+  comes, in the same commit, with the equivalent change on the Qt 6 side, or
+  with a hard failure there (``#error "TODO(Qt6): port <commit> <summary>"``;
+  in CMake, ``message(FATAL_ERROR "TODO(Qt6): …")``). Reviewers check every
+  Qt-version-conditional hunk. Exception: a Qt 5-only bug fix whose bug the
+  Qt 6 code path doesn't have; say so in the commit message. *Why: otherwise
+  the Qt 6 side silently misses fixes.*
 
 Build system: CMake replaces qmake
 ----------------------------------
@@ -77,15 +85,18 @@ Build system: CMake replaces qmake
 - **Everything is built with CMake**: every build, CI job and
   installer script, for Natron and the plug-ins.
 - **Every CMake build uses Ninja:** CI, weekly runs, releases, and the
-  documented and local builds. Configure with ``-G Ninja`` (on macOS,
-  MacPorts' ``/opt/local/bin/ninja``) and build with
-  ``cmake --build <dir> -j<N>``: the number of cores in the ``INSTALL_*.md``
-  files (``-j$(nproc)`` on Linux, ``-j$(sysctl -n hw.ncpu)`` on macOS and
-  FreeBSD), ``-j4`` on the `shared build machine`_. CMake builds no longer use
-  MacPorts' ``gmake``. CMake can't switch the generator of a build directory,
-  so an old Unix Makefiles build directory is configured again in a new
-  directory. The IDE generators (Xcode, Visual Studio) are only documented
-  alternatives.
+  documented and local builds.
+
+  - Configure with ``-G Ninja`` (on macOS, MacPorts' ``/opt/local/bin/ninja``).
+  - Build with ``cmake --build <dir> -j<N>``. ``<N>`` is the number of cores
+    in the ``INSTALL_*.md`` files (``-j$(nproc)`` on Linux,
+    ``-j$(sysctl -n hw.ncpu)`` on macOS and FreeBSD), and ``-j4`` on the
+    `shared build machine`_.
+  - CMake builds no longer use MacPorts' ``gmake``. CMake can't switch the
+    generator of a build directory, so an old Unix Makefiles build directory
+    is configured again in a new directory.
+  - The IDE generators (Xcode, Visual Studio) are only documented
+    alternatives.
 - **Natron has no qmake build** (decided 2026-12-01):
   no ``*.pro`` or ``*.pri`` file, and the release scripts in ``tools/jenkins``
   have no qmake path. A new source or test file goes into ``CMakeLists.txt``
@@ -96,8 +107,8 @@ Build system: CMake replaces qmake
   (openfx keeps its upstream ``Makefile``). No hand-written Makefiles, Xcode
   or Visual Studio projects.
 - **The plug-ins' CMake builds use the shared helpers,** openfx's
-  ``cmake/OpenFX.cmake`` and SupportExt's (``cmake/SupportExt.cmake``), never
-  copies or forks of them; a missing feature is reported to the repository
+  ``cmake/OpenFX.cmake`` and SupportExt's ``cmake/SupportExt.cmake``, never
+  copies or forks of them. A missing feature is reported to the repository
   that owns the helper (openfx or openfx-supportext).
 
 Code (Natron)
@@ -110,73 +121,93 @@ Code (Natron)
   (``ParallelRenderArgs``), not the live node state. *Why: the user may change
   the node while it renders.*
 - Knob signals go through ``KnobSignalSlotHandler``.
-- All code inside ``NATRON_NAMESPACE_ENTER``/``NATRON_NAMESPACE_EXIT``;
-  ``<Python.h>`` first in every translation unit; ``QT_NO_CAST_FROM_ASCII``
-  (use ``QString::fromUtf8()`` or ``tr()``); parent-to-child ``shared_ptr``,
-  child-to-parent ``weak_ptr``; new types registered in the ``*Fwd.h``
-  headers. See :doc:`design-techniques`.
+- **Idioms** (see :doc:`design-techniques`):
+
+  - all code inside ``NATRON_NAMESPACE_ENTER``/``NATRON_NAMESPACE_EXIT``;
+  - ``<Python.h>`` first in every translation unit;
+  - ``QT_NO_CAST_FROM_ASCII``: use ``QString::fromUtf8()`` or ``tr()``;
+  - parent-to-child ``shared_ptr``, child-to-parent ``weak_ptr``;
+  - new types registered in the ``*Fwd.h`` headers.
 - **Keep saved projects and scripts working.** The ``*Serialization`` classes
-  and the ``Py*`` Python API are backward-compatibility-critical: bump
-  ``BOOST_CLASS_VERSION`` on the first serialization change since the last
-  official release (a version that no release saved changes in place), and
-  keep the Python API stable (see :doc:`python-bindings`). Which files count
-  is in the next rule; for the plug-ins, see `Differences between the
-  repositories`_.
+  and the ``Py*`` Python API are backward-compatibility-critical.
+
+  - Bump ``BOOST_CLASS_VERSION`` on the first serialization change since the
+    last official release. A version that no release saved changes in place.
+  - Keep the Python API stable (see :doc:`python-bindings`).
+
+  Which files count is in the next rule; for the plug-ins, see `Differences
+  between the repositories`_.
 - **Compatibility only with official releases,** in every repository (Natron,
-  openfx and the plug-ins): projects, presets, saved file formats, plug-in
-  identifiers and versions, settings and APIs stay compatible with what an
-  official release (a final ``vX.Y.Z`` tag; beta and rc tags don't count)
-  saved or exposed; the ``natron_testing`` and ``natron-weekly`` releases
-  don't count either. Nothing that only development builds, weekly packages or
-  unmerged branches produced gets conversion code, aliases, fallbacks or
-  version checks: when a change breaks such files, the pull request
-  description says so, and the user re-checks or re-creates them. Deprecated
-  things are removed, unless they are upstream OpenFX API or the public API of
-  an official release. *Why: compatibility code for files that no release
-  wrote protects no user, and it stays in the code for good.*
+  openfx and the plug-ins).
+
+  - Projects, presets, saved file formats, plug-in identifiers and versions,
+    settings and APIs stay compatible with what an official release saved or
+    exposed.
+  - An official release is a final ``vX.Y.Z`` tag. Beta and rc tags don't
+    count, and neither do the ``natron_testing`` and ``natron-weekly``
+    releases.
+  - Nothing that only development builds, weekly packages or unmerged
+    branches produced gets conversion code, aliases, fallbacks or version
+    checks. When a change breaks such files, the pull request description
+    says so, and the user re-checks or re-creates them.
+  - Deprecated things are removed, unless they are upstream OpenFX API or the
+    public API of an official release.
+
+  *Why: compatibility code for files that no release wrote protects no user,
+  and it stays in the code for good.*
 - **Qt 5 and Qt 6 must both build**: prefer APIs that both have, then the
   shims of ``Global/QtCompat.h``, then ``QT_VERSION_CHECK`` guards.
 - **Never silence deprecation warnings** (no pragmas, ``-Wno-deprecated*`` or
-  ``QT_NO_DEPRECATED_WARNINGS``): port the code to the replacement API, or
+  ``QT_NO_DEPRECATED_WARNINGS``). Port the code to the replacement API, or
   leave the warning visible and open an issue with the migration plan
   (behaviour differences, call sites, Qt version). *Why: a silenced warning
   becomes a build break at the next major version.*
 - **Style:** astyle, enforced by ``.git-hooks/pre-commit`` (see
   :doc:`building`).
-- **Licence headers:** every Natron source file with a licence header says
-  ``(C) 2018-2027 The Natron developers`` (the year of the next release),
-  except a file with nothing added since 2018, which keeps only the INRIA line;
-  ``NATRON_COPYRIGHT`` in ``Global/Macros.h``, ``LICENSE_SHORT.txt`` and the
-  banner of ``Engine/CLArgs.cpp`` follow it. The ``(C) 2013-2018 INRIA and
-  Alexandre Gauthier-Foichat`` line covers only the code written until 2018:
-  keep it in the files that existed then and in the files whose content was
-  moved or copied from them; a new file gets only the Natron developers line
-  (templates in ``tools/license/``). The documentation footers carry their
-  own notice, and third-party files keep theirs.
+- **Licence headers:**
+
+  - Every Natron source file with a licence header says ``(C) 2018-2027 The
+    Natron developers`` (the year of the next release). The exception is a
+    file with nothing added since 2018, which keeps only the INRIA line.
+  - ``NATRON_COPYRIGHT`` in ``Global/Macros.h``, ``LICENSE_SHORT.txt`` and the
+    banner of ``Engine/CLArgs.cpp`` follow it.
+  - The ``(C) 2013-2018 INRIA and Alexandre Gauthier-Foichat`` line covers
+    only the code written until 2018. Keep it in the files that existed then,
+    and in the files whose content was moved or copied from them.
+  - A new file gets only the Natron developers line (templates in
+    ``tools/license/``).
+  - The documentation footers carry their own notice, and third-party files
+    keep theirs.
 - **Docs:** don't hand-edit the generated ``_*.rst`` files, ``plugins/``, or
-  ``index.rst`` (except to add a guide to its table of contents), and don't
-  cite issues or pull requests, here or in the user-facing files at each
-  repository's root (see `Descriptions and the CHANGELOG`_).
+  ``index.rst`` (except to add a guide to its table of contents). The
+  documentation and the user-facing files at each repository's root cite no
+  issues or pull requests (see `Descriptions and the CHANGELOG`_).
+
 - **Tutorial projects:** every Natron tutorial (the User Guide's tutorial
   pages, and the tutorials that Natron includes from the plug-in
-  repositories) comes with a downloadable project saved in the Natron 2.6.0
-  format, one ``.ntp`` file or two (a start and an end state), and with its
-  assets: shipped with it, or fetched from their origin (the Tears of Steel
-  footage, for example), with instructions on where to put them. Every file
-  path in a tutorial project is relative to the project (``[Project]/…``),
-  never absolute. The projects are generated, for every tutorial where it can
-  be done: a headless ``make_*.py`` generator in git next to the tutorial,
-  in a folder whose path has ``tutorial`` in it, builds them under
-  NatronRenderer, and no ``.ntp`` is kept in git. The tutorial's download is
-  the zip file that the generator writes, or ``<name>.zip`` for
-  ``make_<name>.py``. A Natron workflow runs the generators at each release
-  and every week, and publishes one zip file per tutorial on a GitHub
-  release, which the pages link; the release that the pages link is
-  replaced at every tag of the series until its first stable release, then
-  at stable tags only (see :ref:`maint-tutorial-projects`). *Why: the
-  reader starts from the tutorial's own state instead of rebuilding it from
-  the pictures, and a generated project keeps up with the nodes of each
-  release.*
+  repositories) comes with a downloadable project and its assets.
+
+  - The project is saved in the Natron 2.6.0 format: one ``.ntp`` file, or
+    two (a start and an end state).
+  - The assets are shipped with it, or fetched from their origin (the Tears
+    of Steel footage, for example), with instructions on where to put them.
+  - Every file path in a tutorial project is relative to the project
+    (``[Project]/…``), never absolute.
+  - The projects are generated, for every tutorial where it can be done. A
+    headless ``make_*.py`` generator in git next to the tutorial, in a folder
+    whose path has ``tutorial`` in it, builds them under NatronRenderer. No
+    ``.ntp`` is kept in git.
+  - The tutorial's download is the zip file that the generator writes, or
+    ``<name>.zip`` for ``make_<name>.py``.
+  - A Natron workflow runs the generators at each release and every week, and
+    publishes one zip file per tutorial on a GitHub release, which the pages
+    link. That release is replaced at every tag of the series until its first
+    stable release, then at stable tags only (see
+    :ref:`maint-tutorial-projects`).
+
+  *Why: the reader starts from the tutorial's own state instead of
+  rebuilding it from the pictures, and a generated project keeps up with the
+  nodes of each release.*
 - **OpenFX:** see `OpenFX specification and ABI`_.
 
 .. _maint-guidelines-code-plugins:
@@ -185,7 +216,7 @@ Code (plug-ins)
 ---------------
 
 - **Look in openfx-supportext first.** Before writing a helper in a plug-in,
-  check whether SupportExt already has it; a new helper that more than one
+  check whether SupportExt already has it. A new helper that more than one
   plug-in could use goes into SupportExt.
 - **Use** ``OFXS_PI`` (from SupportExt), never ``M_PI`` or the other ``M_*``
   constants: they aren't standard C++, and MSVC needs ``_USE_MATH_DEFINES``
@@ -194,33 +225,40 @@ Code (plug-ins)
   plug-in versions are in `Differences between the repositories`_.
 - **Output within a few ulp, not bit for bit:** refactors and speed changes
   keep the rendered output within a few units in the last place (ulp) of the
-  old code's, checked numerically, on more than one compiler where fused
-  multiply-adds differ (Apple clang, GCC for x86-64-v2 and v3, or aarch64). A
-  few ulp of difference between platforms is fine. A plausible output change
-  beyond rounding still needs the plug-in's version switch (see `Differences
-  between the repositories`_). *Why: compilers and instruction sets fuse
-  multiply-adds differently, so the same code doesn't give the same bits on
-  every platform, and differences of a few ulp are invisible in a render.*
+  old code's.
+
+  - This is checked numerically, on more than one compiler where fused
+    multiply-adds differ (Apple clang, GCC for x86-64-v2 and v3, or aarch64).
+  - A few ulp of difference between platforms is fine.
+  - A plausible output change beyond rounding still needs the plug-in's
+    version switch (see `Differences between the repositories`_).
+
+  *Why: compilers and instruction sets fuse multiply-adds differently, so
+  the same code doesn't give the same bits on every platform, and
+  differences of a few ulp are invisible in a render.*
 - **Parity tests: each comparison with its own threshold.** Parity tests
   check the CPU render against the reference host (see `Reference host: its
-  features, not its bugs`_) and the GPU render against the CPU render, each
-  with its own threshold, since a GPU's precision may be lower. GPU against
-  CPU defaults to a relative :math:`10^{-5}` with an absolute floor of
-  :math:`10^{-6}`: a GPU value :math:`g` and the CPU value :math:`c` of the
-  same channel of the same pixel satisfy
-  :math:`|g - c| \le \max(10^{-5}\,|c|,\ 10^{-6})`. The threshold is
-  looser only where the plug-in's precision analysis says why. Every channel
-  of every pixel has the same class of value (finite, NaN, +inf or -inf) on
-  both paths, and the kernels are deterministic: no atomic sums. A GPU path
-  within its threshold needs no version switch, and a refactor of a GPU
-  kernel keeps the output within a few ulp on the same device. The
-  compatibility options and the ``<PLUGIN>_<XX>_COMPAT`` blocks (see
-  `Reference host: its features, not its bugs`_) get no GPU path: they
-  render on the CPU. The plan
-  for the GPU renders is in :ref:`maint-gpu-plugins`. *Why: the few-ulp rule
-  covers changes to one path, not a second one; a GPU path often sums in
-  float where its CPU path sums in double, and a render that changed from
-  run to run couldn't be tested.*
+  features, not its bugs`_), and the GPU render against the CPU render. Each
+  comparison has its own threshold, since a GPU's precision may be lower.
+
+  - GPU against CPU defaults to a relative :math:`10^{-5}` with an absolute
+    floor of :math:`10^{-6}`: a GPU value :math:`g` and the CPU value
+    :math:`c` of the same channel of the same pixel satisfy
+    :math:`|g - c| \le \max(10^{-5}\,|c|,\ 10^{-6})`. The threshold is looser
+    only where the plug-in's precision analysis says why.
+  - Every channel of every pixel has the same class of value (finite, NaN,
+    +inf or -inf) on both paths.
+  - The kernels are deterministic: no atomic sums.
+  - A GPU path within its threshold needs no version switch. A refactor of a
+    GPU kernel keeps the output within a few ulp on the same device.
+  - The compatibility options and the ``<PLUGIN>_<XX>_COMPAT`` blocks (see
+    `Reference host: its features, not its bugs`_) get no GPU path: they
+    render on the CPU.
+
+  The plan for the GPU renders is in :ref:`maint-gpu-plugins`. *Why: the
+  few-ulp rule covers changes to one path, not a second one; a GPU path
+  often sums in float where its CPU path sums in double, and a render that
+  changed from run to run couldn't be tested.*
 - **Tutorials:** a plug-in's tutorial that Natron includes follows the
   tutorial-projects rule of `Code (Natron)`_.
 
@@ -232,25 +270,28 @@ Reference host: its features, not its bugs
 Where a plug-in matches a reference-host node, it reproduces its features,
 never its bugs (with two exceptions, below).
 
-- **No option or code path that reproduces a defect** of the reference host.
-  First exception: the "Rows (compat)" option of the transform plug-ins'
-  Downscale Filtering (SupportExt's Transform3x3 family) reproduces the
-  reference host's Rows filter, its known defects included, within a few ulp
-  (see `Code (plug-ins)`_), next to Rows, which keeps the fixed filter. It
-  may compute in float where a reproduced defect comes from the reference's
-  float arithmetic. SupportExt's ``doc/filtering.md`` lists every defect it
-  reproduces. The option's parity tests are strict passes at the standard
-  tolerance, with no twin; Rows keeps its pairs of tests.
+- **No option or code path that reproduces a defect** of the reference host,
+  with two exceptions.
 
-  The second exception: any plug-in may reproduce the reference host's
-  behaviour, its defects included, inside the ``#ifdef`` blocks of its own
-  compatibility macro, ``<PLUGIN>_<XX>_COMPAT``, where ``<XX>`` is a short
-  code of the reference host's plug-in (such as ``SCREENKEYER_KL_COMPAT``,
-  ``MATCHGRADE_NX_COMPAT`` and ``ZDEFOCUS_NK_COMPAT``), with no further
-  approval. The code inside these blocks may use float-only arithmetic or
-  split statements to match the reference host's results. The macro is off
-  by default, and no build option or parameter sets it; the default build
-  keeps its strict xfails and passing twins for those differences.
+  - **"Rows (compat)":** the "Rows (compat)" option of the transform
+    plug-ins' Downscale Filtering (SupportExt's Transform3x3 family)
+    reproduces the reference host's Rows filter, its known defects included,
+    within a few ulp (see `Code (plug-ins)`_). It sits next to Rows, which
+    keeps the fixed filter. It may compute in float where a reproduced defect
+    comes from the reference's float arithmetic. SupportExt's
+    ``doc/filtering.md`` lists every defect it reproduces. The option's
+    parity tests are strict passes at the standard tolerance, with no twin;
+    Rows keeps its pairs of tests.
+  - **Compatibility macros:** any plug-in may reproduce the reference host's
+    behaviour, its defects included, inside the ``#ifdef`` blocks of its own
+    compatibility macro, with no further approval. The macro is named
+    ``<PLUGIN>_<XX>_COMPAT``, where ``<XX>`` is a short code of the reference
+    host's plug-in (such as ``SCREENKEYER_KL_COMPAT``,
+    ``MATCHGRADE_NX_COMPAT`` and ``ZDEFOCUS_NK_COMPAT``). The code inside
+    these blocks may use float-only arithmetic or split statements to match
+    the reference host's results. The macro is off by default, and no build
+    option or parameter sets it. The default build keeps its strict xfails
+    and passing twins for those differences.
 - **No bit-exact parity code:** no ``-ffp-contract=off``, no ``volatile``
   variables or split statements to stop fused multiply-adds, no float-only
   arithmetic to land on the reference's ties. Only the two exceptions above
@@ -263,21 +304,26 @@ never its bugs (with two exceptions, below).
   tolerance for rounding differences, never pixel for pixel or to 1 ulp.
 - **Every known difference from the reference host is a pair of tests,** a
   defect of the reference host included: a strict test at the standard
-  tolerance, which stays an expected failure, and a twin that passes. The
-  twin's threshold is looser, or it allows a count of pixels past the
-  standard tolerance, or both, set just above the largest deviation
-  measured on the CI platforms (it differs between platforms and
-  compilers); or the twin is a case on a region that leaves out the
-  deviation. A twin that leaves out the pixels past the standard tolerance
-  also bounds those pixels (``outliers`` with ``outlier_tolerance``); a NaN
-  always fails. *Why: the strict test notices when the deviation goes away,
-  the twin notices when it grows, and a known difference doesn't hide a
-  regression in the rest of the output.*
+  tolerance, which stays an expected failure, and a twin that passes.
+
+  - The twin's threshold is looser, or it allows a count of pixels past the
+    standard tolerance, or both. These are set just above the largest
+    deviation measured on the CI platforms (it differs between platforms and
+    compilers).
+  - Or the twin is a case on a region that leaves out the deviation.
+  - A twin that leaves out the pixels past the standard tolerance also
+    bounds those pixels (``outliers`` with ``outlier_tolerance``). A NaN
+    always fails.
+
+  *Why: the strict test notices when the deviation goes away, the twin
+  notices when it grows, and a known difference doesn't hide a regression in
+  the rest of the output.*
 - **Only a case whose compared pixels all fail is a strict expected failure
-  alone,** and its note says that every pixel fails, except that such a
+  alone,** and its note says that every pixel fails. Even then, the
   difference still gets a twin with a value bound when that bound is tight
-  (well below the signal range, about 10 %). A case that Natron can't set
-  up, because it lacks the feature, has no twin either.
+  (well below the signal range, about 10 %).
+- **A case that Natron can't set up,** because it lacks the feature, has no
+  twin either, like a case whose compared pixels all fail.
 - **Parity tests cover only the latest major version of each plug-in,** not
   the obsolete ones.
 
@@ -295,12 +341,15 @@ the plug-ins.
   reference of `AcademySoftwareFoundation/openfx
   <https://github.com/AcademySoftwareFoundation/openfx>`_. Not memory, not
   what a host happens to do, not comments in plug-in code.
-- **Which version:** HostSupport and the hosts (Natron) target OFX 1.5.1,
-  and upstream ``main`` is the authority for clarifications and for what was
-  added after 1.5.1; such additions are used only as optional features, with
-  a 1.5.1 fallback. The plug-ins use the 1.5 features only as optional ones,
-  with a 1.4 fallback, so that they keep working in OFX 1.4 hosts. The
-  NatronGitHub fork and the submodules may lag behind upstream.
+- **Which version:**
+
+  - HostSupport and the hosts (Natron) target OFX 1.5.1.
+  - Upstream ``main`` is the authority for clarifications and for what was
+    added after 1.5.1. Such additions are used only as optional features,
+    with a 1.5.1 fallback.
+  - The plug-ins use the 1.5 features only as optional ones, with a 1.4
+    fallback, so that they keep working in OFX 1.4 hosts.
+  - The NatronGitHub fork and the submodules may lag behind upstream.
 - **Quote it** when a decision depends on it: the 1.5.1 text, and the upstream
   ``main`` text, named as such, when the change relies on a later addition.
   Long quotes go in the ``<details>`` block of the description.
@@ -308,17 +357,17 @@ the plug-ins.
   deviation, with the quote. Don't invent host behaviour where the
   specification defines it, and don't silently repair what it calls
   undefined behaviour of a plug-in.
-- **openfx pull requests** have a ``### Spec conformance`` section: each OFX
-  behaviour the change touches, the text it follows (file and quote), and each
-  deviation with its reason (a host quirk with its source, or a fork
-  extension), or "none: no OFX behaviour touched". A missing or wrong section
-  blocks the merge.
+- **openfx pull requests** have a ``### Spec conformance`` section. It lists
+  each OFX behaviour the change touches, the text it follows (file and
+  quote), and each deviation with its reason (a host quirk with its source,
+  or a fork extension); or it says "none: no OFX behaviour touched". A
+  missing or wrong section blocks the merge.
 - **The OFX ABI is fixed:** plug-in binaries keep working. Never change the
   layout of a suite struct; version a suite you extend.
 - **Deprecated things are removed:** see the compatibility rule in `Code
   (Natron)`_, which covers every repository and lists the exceptions.
-- **Overlays:** keep an overlay's OpenGL drawing (V1) and add a DrawSuite
-  version (V2) where possible; Natron uses the V1 overlay of a plug-in that
+- **Overlays:** keep an overlay's OpenGL drawing (V1), and add a DrawSuite
+  version (V2) where possible. Natron uses the V1 overlay of a plug-in that
   has both. The details are in :doc:`openfx-host`.
 
 Review standards
@@ -354,12 +403,19 @@ Review the way Bjarne Stroustrup and Herb Sutter would.
   benchmark metric, each traced to the commit that explains it.
 - **Scope:** new and changed code must follow these rules; code only touched in
   passing is not a blocker, but note the improvements with file:line.
-- **Constraints win:** Qt 5 and Qt 6 both build, the C++ standards below, the
-  fixed OFX ABI (and OFX 1.4 hosts for the plug-ins, see `OpenFX
-  specification and ABI`_), the ``*Serialization`` format, the Python API, and the saved
-  projects of the plug-ins (see `Differences between the repositories`_).
-  Vendored code and the patches to it (G'MIC, CImg, ``libs/``) keep the
-  upstream style. When a guideline gives way to one of them, say so.
+- **Constraints win** over the guidelines:
+
+  - Qt 5 and Qt 6 both build;
+  - the C++ standards below;
+  - the fixed OFX ABI, and OFX 1.4 hosts for the plug-ins (see `OpenFX
+    specification and ABI`_);
+  - the ``*Serialization`` format and the Python API;
+  - the saved projects of the plug-ins (see `Differences between the
+    repositories`_);
+  - vendored code and the patches to it (G'MIC, CImg, ``libs/``), which keep
+    the upstream style.
+
+  When a guideline gives way to one of them, say so.
 - **No over-engineering.** A guideline citation alone doesn't justify work.
   Keep real bugs, crashes, hangs, leaks, spec violations and cheap safety fixes;
   don't ask for churn in stable code, unmeasured optimisations, cosmetic
@@ -369,18 +425,23 @@ C++ and Python versions
 -----------------------
 
 - **C++ on RB-2.6:** C++17 for Qt 5 builds, C++20 for Qt 6 builds, for Natron
-  and every plug-in built with it. Code must compile as both; the build scripts
-  pick the standard from the Qt major version. **RB-2.7:** C++20 everywhere.
+  and every plug-in built with it. Code must compile as both; the build
+  scripts pick the standard from the Qt major version.
+- **C++ on RB-2.7:** C++20 everywhere.
 - **Python:** Qt 5 builds use Python 3.11 with Qt 5.15.19 and
-  PySide2/Shiboken2 5.15.19; Qt 6 builds use Python 3.13 (VFX Reference
-  Platform CY2026/CY2027) with PySide6. Python 3.10 (end of life) is not used.
-  Exceptions: the Windows Qt 5 packages use Python 3.13, which the Windows
-  package repository builds, with the PySide2 and Shiboken2 built for it,
-  since MSYS2 only has a newer Python (see `CI and packages`_); RB-2.7's
-  Windows Qt 6 packages use MSYS2's Python (3.14 today) and PySide6; the
-  Windows CI uses MSYS2 UCRT64's rolling Python and its PySide2 (Python 3.14
-  today); the Linux CI uses Ubuntu 24.04's Python 3.12 and PySide2; RB-2.7's
-  Linux Qt 6 CI uses Ubuntu 26.04's Python 3.14 and PySide6 6.10.
+  PySide2/Shiboken2 5.15.19. Qt 6 builds use Python 3.13 (VFX Reference
+  Platform CY2026/CY2027) with PySide6. Python 3.10 (end of life) is not
+  used. The exceptions:
+
+  - the Windows Qt 5 packages use Python 3.13, which the Windows package
+    repository builds, with the PySide2 and Shiboken2 built for it, since
+    MSYS2 only has a newer Python (see `CI and packages`_);
+  - RB-2.7's Windows Qt 6 packages use MSYS2's Python (3.14 today) and
+    PySide6;
+  - the Windows CI uses MSYS2 UCRT64's rolling Python and its PySide2
+    (Python 3.14 today);
+  - the Linux CI uses Ubuntu 24.04's Python 3.12 and PySide2;
+  - RB-2.7's Linux Qt 6 CI uses Ubuntu 26.04's Python 3.14 and PySide6 6.10.
 
 .. _maint-guidelines-ci-and-packages:
 
@@ -391,69 +452,83 @@ The workflows are described in :doc:`github-builds`; the rules are:
 
 - **CI runs only for code that CI compiles or runs.** A pull request whose
   files CI neither builds nor runs (documentation, an SDK, a packaging
-  repository, and the like) gets no pull-request CI: it is tested locally
-  (for documentation, the docs build), carries the ``ci:skip`` label, and is
-  never marked ready only to get CI. Documentation and SDK pull requests
-  don't wait for CI to merge either (see `Pull requests`_). On a base branch
-  with a merge queue (see `Merge queue`_), they still go through the queue.
-  When no job reads their files (documentation), their run and their merge
-  group skip every build job and their required checks pass within minutes;
-  an SDK pull request whose files a job reads (Natron's ``tools/docker/``,
-  ``tools/MINGW-packages/``, ``tools/MacPorts/``) runs the Linux and Windows
-  jobs in its merge group. Once a platform builds against its pinned SDK
-  (see the frozen SDKs below), a pull request that changes what defines that
-  SDK, or its line in ``tools/sdk-pins.txt``, is no longer an SDK pull
-  request in this sense: it changes what every build of that platform
-  compiles against, and is in the CI tier.
-- **Two tiers for the other pull requests.** A pull request in the **local
-  tier** is tested locally, plus a Linux build and test on the shared EC2
-  hosts (see `Shared build machine`_), and skips the pull-request CI: it
-  carries the ``ci:skip`` label. The local tier is tests, scripts, and small
-  fixes to a single plug-in. The **CI tier** runs the full
-  pull-request CI below. It is everything else, and every change on this
-  list, even when it is also a test, a script or a small fix:
+  repository, and the like) gets no pull-request CI.
 
-  - Natron's SDK definitions and ``tools/sdk-pins.txt``, for the platforms
-    that build against their pinned SDK;
-  - build, CMake, workflow or packaging files (a test that only adds its
-    file to an existing CMake list stays in the local tier);
-  - shared code: the openfx public API and HostSupport, SupportExt,
-    openfx-io's IOSupport, and submodule bumps;
-  - Natron's Engine and Python API;
-  - openfx-io's FFmpeg code;
-  - the G'MIC and CImg sources, and the G'MIC parser;
-  - code that handles integer widths or paths;
-  - anything over about 300 lines across several components;
-  - pull requests from external contributors, unless the maintainer allows
-    the local tier for that pull request.
+  - It is tested locally (for documentation, the docs build) and carries the
+    ``ci:skip`` label.
+  - It is never marked ready only to get CI.
+  - Documentation and SDK pull requests don't wait for CI to merge either
+    (see `Pull requests`_).
+  - On a base branch with a merge queue (see `Merge queue`_), they still go
+    through the queue. When no job reads their files (documentation), their
+    run and their merge group skip every build job, and their required
+    checks pass within minutes. An SDK pull request whose files a job reads
+    (Natron's ``tools/docker/``, ``tools/MINGW-packages/``,
+    ``tools/MacPorts/``) runs the Linux and Windows jobs in its merge group.
+  - Once a platform builds against its pinned SDK (see the frozen SDKs
+    below), a pull request that changes what defines that SDK, or its line
+    in ``tools/sdk-pins.txt``, is no longer an SDK pull request in this
+    sense. It changes what every build of that platform compiles against,
+    and is in the CI tier.
+- **Two tiers for the other pull requests.**
 
-  The author proposes the tier, the third reviewer confirms it in the final
-  reconciled review, and the maintainer may move a pull request to the other
-  tier. Every C or C++ change (sources or headers) keeps at least the
-  Windows jobs, in either tier: on a local-tier pull request, the
-  ``ci:skip`` label skips the Linux and macOS jobs, and the Windows jobs
-  still run when it changes what the repository's CI counts as C or C++
-  code (Natron's list is in :doc:`github-builds`). *Why: the MSVC and MinGW
-  headers define macros, such as* ``near``, *that break code which builds
-  everywhere else.* Each repository adds the ``ci:skip`` check to its
-  workflows in its next workflow pull request; until then, its local-tier
-  pull requests run the full CI, which must then be green too. On a base
-  branch with a merge queue, a local-tier pull request still runs every Linux
-  and Windows job once, in its merge group: ``ci:skip`` saves only the pull
-  request's own run, and its EC2 Linux run is a check before the queue.
+  - The **local tier** is tests, scripts, and small fixes to a single
+    plug-in. Such a pull request is tested locally, plus a Linux build and
+    test on the shared EC2 hosts (see `Shared build machine`_). It skips the
+    pull-request CI, and carries the ``ci:skip`` label.
+  - The **CI tier** runs the full pull-request CI below. It is everything
+    else, and every change on this list, even when it is also a test, a
+    script or a small fix:
+
+    - Natron's SDK definitions and ``tools/sdk-pins.txt``, for the platforms
+      that build against their pinned SDK;
+    - build, CMake, workflow or packaging files (a test that only adds its
+      file to an existing CMake list stays in the local tier);
+    - shared code: the openfx public API and HostSupport, SupportExt,
+      openfx-io's IOSupport, and submodule bumps;
+    - Natron's Engine and Python API;
+    - openfx-io's FFmpeg code;
+    - the G'MIC and CImg sources, and the G'MIC parser;
+    - code that handles integer widths or paths;
+    - anything over about 300 lines across several components;
+    - pull requests from external contributors, unless the maintainer allows
+      the local tier for that pull request.
+
+  - **Who decides:** the author proposes the tier, the third reviewer
+    confirms it in the final reconciled review, and the maintainer may move
+    a pull request to the other tier.
+  - **Every C or C++ change** (sources or headers) keeps at least the
+    Windows jobs, in either tier. On a local-tier pull request, the
+    ``ci:skip`` label skips the Linux and macOS jobs, and the Windows jobs
+    still run when it changes what the repository's CI counts as C or C++
+    code (Natron's list is in :doc:`github-builds`). *Why: the MSVC and
+    MinGW headers define macros, such as* ``near``, *that break code which
+    builds everywhere else.*
+  - **Until a repository checks** ``ci:skip``: each repository adds the
+    ``ci:skip`` check to its workflows in its next workflow pull request.
+    Until then, its local-tier pull requests run the full CI, which must
+    then be green too.
+  - **On a base branch with a merge queue,** a local-tier pull request still
+    runs every Linux and Windows job once, in its merge group. ``ci:skip``
+    saves only the pull request's own run, and its EC2 Linux run is a check
+    before the queue.
 - **Frozen SDKs: builds never update their toolchain.** Natron's package
   builds and its CI (its pull-request runs and its weekly run) build
-  against the SDK that their commit's ``tools/sdk-pins.txt`` names: on
-  macOS an archive of ``/opt/local`` with OSMesa and LLVM, on Linux the
-  Rocky Linux 9 image (by its digest), on Windows an archive of the MSYS2
-  tree with Natron's package repository and Inno Setup. A build downloads
-  that SDK, checks it against the SHA-256 that the pin records (one pass
-  over the archive), and installs, upgrades or syncs nothing: no
-  ``port sync``, ``upgrade`` or ``rev-upgrade``, no ``pacman -Syu`` or
-  ``pacman -S``, no ``dnf``, ``apt`` or ``choco`` for the build. It fails,
-  with the way out in its error, when the pinned SDK is missing, or when it
-  is stale: when the SDK definition at the build's commit (the files that
-  define it, hashed) is not the one that the pinned SDK was built from.
+  against the SDK that their commit's ``tools/sdk-pins.txt`` names:
+
+  - on macOS, an archive of ``/opt/local`` with OSMesa and LLVM;
+  - on Linux, the Rocky Linux 9 image (by its digest);
+  - on Windows, an archive of the MSYS2 tree with Natron's package
+    repository and Inno Setup.
+
+  A build downloads that SDK and checks it against the SHA-256 that the pin
+  records (one pass over the archive). It installs, upgrades or syncs
+  nothing: no ``port sync``, ``upgrade`` or ``rev-upgrade``, no
+  ``pacman -Syu`` or ``pacman -S``, no ``dnf``, ``apt`` or ``choco`` for the
+  build. It fails, with the way out in its error, when the pinned SDK is
+  missing, or when it is stale. The SDK is stale when the SDK definition at
+  the build's commit (the files that define it, hashed) is not the one that
+  the pinned SDK was built from.
 
   - **Only the SDK workflows install and upgrade packages.** Each publishes
     an SDK under an id that is never rebuilt: its definition key, its build
@@ -466,21 +541,21 @@ The workflows are described in :doc:`github-builds`; the rules are:
   - **One pin file for every branch.** ``tools/sdk-pins.txt`` has a line
     per branch, platform and architecture, ``<branch> <platform>-<arch>
     <id> <sha256>``, and is forward-merged as it is. A build uses the lines
-    of its branch (of a pull request: its base branch; of a release tag: the
-    branch it was made from) and ignores the others. The lines of a newer
-    branch are added once its SDKs are built on it: the SDK workflows run on
-    the result of the forward merge into that branch (with the newer branch
-    as their ``pins_branch``), so that the SDKs have the definitions that
-    the newer branch will have, and a pull request on the oldest maintained
-    branch adds the lines they print, which the forward merge then brings to
-    the newer branch. Until then, and again after each change of an SDK
-    definition on the older branch, the newer branch's builds fail, with the
-    way out.
+    of its branch and ignores the others. The branch of a pull request is
+    its base branch; that of a release tag, the branch it was made from.
+  - **A newer branch's lines are added once its SDKs are built on it.** The
+    SDK workflows run on the result of the forward merge into that branch
+    (with the newer branch as their ``pins_branch``), so that the SDKs have
+    the definitions that the newer branch will have. A pull request on the
+    oldest maintained branch adds the lines they print, and the forward
+    merge then brings them to the newer branch. Until then, and again after
+    each change of an SDK definition on the older branch, the newer
+    branch's builds fail, with the way out.
   - **A scheduled refresh job,** monthly, updates each pinned SDK against
-    the current MacPorts, MSYS2 and Rocky Linux 9 packages, builds a package
-    with it, runs Natron-Tests on that package, and opens a draft pull
-    request that bumps the pin. That run is the draft's evidence: a pull
-    request that a workflow opens starts no workflow runs itself, and
+    the current MacPorts, MSYS2 and Rocky Linux 9 packages. It builds a
+    package with it, runs Natron-Tests on that package, and opens a draft
+    pull request that bumps the pin. That run is the draft's evidence: a
+    pull request that a workflow opens starts no workflow runs itself, and
     marking it ready runs the pull-request CI that the merge queue
     requires.
   - **Pinned SDKs are never pruned** (see `Weekly runs, build keys and
@@ -491,61 +566,79 @@ The workflows are described in :doc:`github-builds`; the rules are:
 
   *Why: a package or a CI result then depends only on its commit, and a
   toolchain change arrives as a reviewed pull request with its own package and
-  test run.* **Status:** the macOS and Linux packages follow this rule:
-  ``tools/sdk-pins.txt`` pins their SDKs (the macOS archives by their SHA-256,
-  the Linux images by their digest), and only their SDK workflows build them
-  (:doc:`github-builds`); the Linux SDK has no refresh job yet. The CI's
-  macOS job builds against the pinned arm64 macOS SDK too. The Windows
-  packages and the CI's Linux and Windows jobs install their dependencies at
-  run time. Each platform switches in turn; until it has, the toolchain
-  exceptions under `C++ and Python versions`_, the SDK's definition key as its
-  build-key input, and the 30-day SDK retention still hold for it.
-- **No version newer than the VFX Reference Platform in what we ship:**
-  release and weekly binaries, and the SDKs they are built with, use no
+  test run.*
+
+  **Status:**
+
+  - The macOS and Linux packages follow this rule. ``tools/sdk-pins.txt``
+    pins their SDKs (the macOS archives by their SHA-256, the Linux images by
+    their digest), and only their SDK workflows build them
+    (:doc:`github-builds`). The Linux SDK has no refresh job yet.
+  - The CI's macOS job builds against the pinned arm64 macOS SDK too.
+  - The Windows packages, and the CI's Linux and Windows jobs, install their
+    dependencies at run time.
+  - Each platform switches in turn. Until it has, the toolchain exceptions
+    under `C++ and Python versions`_, the SDK's definition key as its
+    build-key input, and the 30-day SDK retention still hold for it.
+- **No version newer than the VFX Reference Platform in what we ship.**
+  Release and weekly binaries, and the SDKs they are built with, use no
   version newer than the one that the `VFX Reference Platform
   <https://vfxplatform.com/#reference-platform>`__ gives for the year of the
-  release. The rule rolls with the calendar: a release published in 2027
-  stays within CY2027 (Python 3.13, Boost 1.91, OpenEXR 3.5, OpenColorIO
-  2.6, oneTBB 2023, NumPy 2.4, and, on Linux, gcc 14.2 and glibc 2.34), one
-  published in 2028 within CY2028, patch releases of an older branch
-  included. Weekly binaries and the SDKs stay within the platform of the
-  year that the branch's next release is planned for, or of the current year
-  when none is planned: CY2027 for 2.6 today. Components that the platform
-  doesn't list (FFmpeg, ImageMagick, LibRaw, and the like) are not covered,
-  and older versions are fine where a branch needs them (RB-2.6: Qt 5,
-  PySide2, Python 3.11, C++17). CI (pull-request runs, test jobs,
-  unpublished builds) is done the easiest way, without the platform's
-  versions. Build-time tools that aren't linked or shipped (meson, a Python
-  that only runs scripts) are not covered, and a compiler that the platform
-  lists only for another OS (gcc 14.2 is Linux's) doesn't cover MinGW. An
-  SDK update, the scheduled refresh included, keeps to these versions; on
-  Linux, that includes keeping gcc at 14.2 when ``gcc-toolset-14`` is
-  updated. *Why: studios and plug-in developers build their Python modules
-  and libraries for a platform year, and a package that ships newer versions
+  release.
+
+  - **The rule rolls with the calendar.** A release published in 2027 stays
+    within CY2027 (Python 3.13, Boost 1.91, OpenEXR 3.5, OpenColorIO 2.6,
+    oneTBB 2023, NumPy 2.4, and, on Linux, gcc 14.2 and glibc 2.34). One
+    published in 2028 stays within CY2028. This includes the patch releases
+    of an older branch.
+  - **Weekly binaries and the SDKs** stay within the platform of the year
+    that the branch's next release is planned for, or of the current year
+    when none is planned: CY2027 for 2.6 today.
+  - **Not covered:** the components that the platform doesn't list (FFmpeg,
+    ImageMagick, LibRaw, and the like); the build-time tools that aren't
+    linked or shipped (meson, a Python that only runs scripts); and CI
+    (pull-request runs, test jobs, unpublished builds), which is done the
+    easiest way, without the platform's versions.
+  - **Older versions are fine** where a branch needs them (RB-2.6: Qt 5,
+    PySide2, Python 3.11, C++17).
+  - **A compiler that the platform lists only for another OS** (gcc 14.2 is
+    Linux's) doesn't cover MinGW.
+  - **An SDK update,** the scheduled refresh included, keeps to these
+    versions. On Linux, that includes keeping gcc at 14.2 when
+    ``gcc-toolset-14`` is updated.
+  - **Exception, Qt 6:** Natron's Qt 6 SDKs use the latest Qt 6.x release
+    (6.12 today), and the PySide6 and PyQt6 of the same release, not the
+    platform's Qt 6.8. The Qt 6.8 LTS patch releases reach open source only
+    months after the commercial ones, and Qt is used only inside Natron.
+  - **The caps are in** ``tools/vfx_caps.py``. CI checks the versions that
+    the SDK definitions pin against them, and each platform's installer
+    script checks the package that it makes.
+
+  *Why: studios and plug-in developers build their Python modules and
+  libraries for a platform year, and a package that ships newer versions
   can't load them.*
-  **Exception, Qt 6:** Natron's Qt 6 SDKs use the latest Qt 6.x release
-  (6.12 today), and the PySide6 and PyQt6 of the same release, not the
-  platform's Qt 6.8: the Qt 6.8 LTS patch releases reach open source only
-  months after the commercial ones, and Qt is used only inside Natron.
-  ``tools/vfx_caps.py`` holds the caps: CI checks the versions that the SDK
-  definitions pin against them, and each platform's installer script checks
-  the package that it makes.
-  **Status:** the pinned Linux SDK image conforms (Python 3.11, Boost 1.91,
-  OpenEXR 3.5, OpenColorIO 2.6, gcc 14.2). The pinned macOS SDKs, and the
-  packages built with them, conform too (Python 3.11, Boost 1.91, OpenEXR
-  3.5, OpenColorIO 2.6; they have no NumPy); the Python 3.13
-  and 3.14 that MacPorts installs there are build tools only. OpenColorIO is
-  an overlay port, but OpenEXR comes from upstream MacPorts without a pin,
-  so a macOS SDK update must check its version. The qt6 SDKs,
-  which only RB-2.7's Qt 6 builds use, conform as well, with Python 3.13 as
-  the Python that they ship on macOS and Linux, except for Qt and PySide6
-  6.12, the Qt 6 exception above. The Windows Qt 5 packages conform too:
-  they take Boost 1.91 (``natron_boost``, which replaces MSYS2's newer
-  Boost) and Python 3.13 (3.13.18), with the PySide2 and Shiboken2 built for
-  it, from the Windows package repository (``tools/MINGW-packages``); that
-  Python is installed next to MSYS2's newer one, which only the build tools
-  use. The Windows Qt 6 packages (RB-2.7) don't conform for Python yet: they
-  take MSYS2's Python, 3.14 today, and its PySide6.
+
+  **Status:**
+
+  - The pinned Linux SDK image conforms (Python 3.11, Boost 1.91, OpenEXR
+    3.5, OpenColorIO 2.6, gcc 14.2).
+  - The pinned macOS SDKs, and the packages built with them, conform too
+    (Python 3.11, Boost 1.91, OpenEXR 3.5, OpenColorIO 2.6; they have no
+    NumPy). The Python 3.13 and 3.14 that MacPorts installs there are build
+    tools only. OpenColorIO is an overlay port, but OpenEXR comes from
+    upstream MacPorts without a pin, so a macOS SDK update must check its
+    version.
+  - The qt6 SDKs, which only RB-2.7's Qt 6 builds use, conform as well, with
+    Python 3.13 as the Python that they ship on macOS and Linux. Qt and
+    PySide6 6.12 are the Qt 6 exception above.
+  - The Windows Qt 5 packages conform too. They take Boost 1.91
+    (``natron_boost``, which replaces MSYS2's newer Boost) and Python 3.13
+    (3.13.18), with the PySide2 and Shiboken2 built for it, from the Windows
+    package repository (``tools/MINGW-packages``). That Python is installed
+    next to MSYS2's newer one, which only the build tools use.
+  - The Windows Qt 6 packages (RB-2.7) don't conform for Python yet: they
+    take MSYS2's Python, 3.14 today, and its PySide6.
+
 - **The weekly runs are the safety net** for the local tier: a weekly failure
   traced to a local-tier pull request becomes an issue, and that kind of
   change moves to the CI tier.
@@ -553,59 +646,72 @@ The workflows are described in :doc:`github-builds`; the rules are:
   arm64 (the system Xcode clang and MacPorts libraries), one Linux target
   (Ubuntu 24.04 until the Linux CI builds in the Rocky Linux 9 SDK image)
   and one Windows target (MSYS2 UCRT64 for Natron).
-- **macOS is informative.** macOS runners are scarce: the macOS job runs only
-  after Linux and Windows pass, and it is never a required check. Don't re-run
-  a macOS job that was cancelled or got no runner (the package runs'
-  exception: `Runner shortages`_ below). Informative doesn't mean ignored: a
-  macOS job that ran and failed is read before the merge, and its failure is
-  fixed or explained in the final reconciled review of its cycle. Since the
-  macOS job runs only once the pull request is ready, its failure usually
-  comes after that cycle's review: it is then a later finding, and the new
-  cycle ends with its own final reconciled review. A red macOS job alone
-  isn't step 5's "CI fails" (see `Pull requests`_): the pull request stays
-  ready when the failure is only explained (one post, no push), and goes back
-  to draft as in step 5 only when it needs a fix. A macOS job that is still
-  queued or running doesn't hold the merge or the queue: if it fails after
-  the merge, it is read all the same, and its failure is fixed in a follow-up
-  pull request or explained in a comment on the merged pull request. *Why:
-  the macOS job starts only after other jobs pass (on Natron, after the
-  Windows job), and macOS runners are scarce, so it often finishes long after
-  the required checks; waiting for it would make macOS blocking in practice.*
+- **macOS is informative.** macOS runners are scarce. The macOS job runs only
+  after Linux and Windows pass, and it is never a required check.
+
+  - Don't re-run a macOS job that was cancelled or got no runner (the package
+    runs' exception: `Runner shortages`_ below).
+  - Informative doesn't mean ignored. A macOS job that ran and failed is read
+    before the merge, and its failure is fixed or explained in the final
+    reconciled review of its cycle.
+  - Since the macOS job runs only once the pull request is ready, its failure
+    usually comes after that cycle's review. It is then a later finding, and
+    the new cycle ends with its own final reconciled review.
+  - A red macOS job alone isn't step 5's "CI fails" (see `Pull requests`_).
+    The pull request stays ready when the failure is only explained (one
+    post, no push). It goes back to draft as in step 5 only when it needs a
+    fix.
+  - A macOS job that is still queued or running doesn't hold the merge or the
+    queue. If it fails after the merge, it is read all the same, and its
+    failure is fixed in a follow-up pull request or explained in a comment on
+    the merged pull request.
+
+  *Why: the macOS job starts only after other jobs pass (on Natron, after
+  the Windows job), and macOS runners are scarce, so it often finishes long
+  after the required checks; waiting for it would make macOS blocking in
+  practice.*
 - **Green CI means Linux and Windows passed**, judged by the latest run of
-  each job on the pull request's head. On a base branch with a merge queue,
-  green is the branch's required checks (one Linux and one Windows check, see
-  `Merge queue`_): on the pull request's head to queue it, and on its merge
-  group to merge it. The queue tests every pull request again on top of the
-  base and of the pull requests ahead of it, so it needs no rebase and no CI
-  re-run there. Where there is no queue, and none of the base's commits
-  since the pull request's merge base touches a file of the pull request,
-  the run on its head still counts: the pull request merges without a
-  rebase, or after a rebase that touches none of its files, with no new CI
-  run (see `Pull requests`_).
-  For a local-tier pull request, green means its local and EC2 Linux results,
-  recorded in the final reconciled review (the commands, their results and the
-  sha they ran on), and its Windows jobs for a C or C++ change; these results,
-  too, still count in that case. A Windows job that didn't run for lack of a
-  runner counts as green if Linux passed (for the local tier, its EC2 Linux
-  run): still queued after 3 hours, or cancelled or timed out before its first
-  build step (within 2 minutes of starting). A required check can't count
-  that way: when its job gets no runner, it fails or never reports, and the
-  queue doesn't take the pull request or drops its group (see `Merge queue`_
-  for what to do then). A job cancelled because a newer run superseded it
-  (``concurrency``) doesn't count: judge the newer run. A job that ran and
-  failed is red.
+  each job on the pull request's head.
+
+  - **With a merge queue,** green is the branch's required checks (one Linux
+    and one Windows check, see `Merge queue`_): on the pull request's head to
+    queue it, and on its merge group to merge it. The queue tests every pull
+    request again on top of the base and of the pull requests ahead of it, so
+    it needs no rebase and no CI re-run there.
+  - **Without a queue,** when none of the base's commits since the pull
+    request's merge base touches a file of the pull request, the run on its
+    head still counts. The pull request merges without a rebase, or after a
+    rebase that touches none of its files, with no new CI run (see `Pull
+    requests`_).
+  - **For a local-tier pull request,** green means its local and EC2 Linux
+    results, recorded in the final reconciled review (the commands, their
+    results and the sha they ran on), and its Windows jobs for a C or C++
+    change. These results, too, still count in the case above.
+  - **A Windows job that didn't run for lack of a runner** counts as green if
+    Linux passed (for the local tier, its EC2 Linux run). Such a job is
+    still queued after 3 hours, or was cancelled or timed out before its
+    first build step (within 2 minutes of starting).
+  - **A required check can't count that way.** When its job gets no runner,
+    it fails or never reports, and the queue doesn't take the pull request
+    or drops its group (see `Merge queue`_ for what to do then).
+  - **A job cancelled because a newer run superseded it** (``concurrency``)
+    doesn't count: judge the newer run.
+  - **A job that ran and failed is red.**
 - **In the package workflows (weekly, on demand, pre-release tags), the macOS
-  DMGs are also tested on macOS 15,** besides the latest runner: that test
-  blocks publishing when it runs and fails (known failures excepted), but not
-  when it gets no runner (none assigned after 2.5 to 3 hours, or the job
-  ended without one).
-- **Test locally before every push, but only what the change affects:** build
-  the changed targets and run the tests that cover the changed code (and,
-  where CI lacks them, the GUI tests, plug-ins or Natron-Tests it touches);
-  for a docs-only change, build the docs. On RB-2.6 that is a Qt 5 build; Qt 6
-  is checked through RB-2.7. The full suite on every platform is GitHub CI's
-  job for CI-tier pull requests; the weekly runs cover the local tier. Push a
-  test together with its fix, not before it.
+  DMGs are also tested on macOS 15,** besides the latest runner. That test
+  blocks publishing when it runs and fails (known failures excepted). It
+  doesn't block when it gets no runner (none assigned after 2.5 to 3 hours,
+  or the job ended without one).
+- **Test locally before every push, but only what the change affects.**
+
+  - Build the changed targets and run the tests that cover the changed code.
+    Where CI lacks them, also run the GUI tests, plug-ins or Natron-Tests
+    that it touches.
+  - For a docs-only change, build the docs.
+  - On RB-2.6 that is a Qt 5 build; Qt 6 is checked through RB-2.7.
+  - The full suite on every platform is GitHub CI's job for CI-tier pull
+    requests; the weekly runs cover the local tier.
+  - Push a test together with its fix, not before it.
 - **Everything else is weekly, never nightly,** or run by hand: extra C++
   standards, Qt 6, Debug builds, other compilers and OS versions, and the
   packages. When a weekly run builds, and what it keeps, is in
@@ -614,66 +720,86 @@ The workflows are described in :doc:`github-builds`; the rules are:
   changes what only a weekly or package workflow builds, run that workflow by
   hand on its branch. Never dispatch a run on a commit that already has one.
 - **Watching a run:** one watcher per run, and every wait has a deadline
-  (``timeout``). Wait with ``gh event listen`` (a preview command, only on
-  accounts enabled for event subscriptions), or else on a process id or a
-  file; never with a short sleep loop, and never on ``pgrep -f`` with a
-  pattern that also matches the waiting shell itself. Polls are at least 5
-  minutes apart.
-- **Workflow hygiene:** a path filter (``paths`` or ``paths-ignore``) for
-  documentation on ``push`` only, never on pull requests or merge groups in a
-  workflow with required checks: a workflow that a filter skips reports no
-  check, and a required check that is never reported blocks the pull request
-  and the merge queue. A first job skips the build jobs instead, and the
-  required checks are jobs that always report, not matrix jobs (a skipped
-  matrix job reports its check under its unexpanded name, which never
-  matches). A required check must never be skipped by accident: a skipped
-  job reports success, so it would count as passed. Natron's gate jobs run
-  with ``always()`` and fail on a cancelled or unexpectedly skipped build.
-  ``concurrency`` with ``cancel-in-progress`` for pull requests, never for
-  merge groups;
-  read-only ``permissions``; one dependency cache per OS. Workflow artifacts
-  (not published on a release) are kept at least 14 days; published weekly
-  assets follow the retention below.
+  (``timeout``).
+
+  - Wait with ``gh event listen`` (a preview command, only on accounts
+    enabled for event subscriptions), or else on a process id or a file.
+  - Never wait with a short sleep loop, and never on ``pgrep -f`` with a
+    pattern that also matches the waiting shell itself.
+  - Polls are at least 5 minutes apart.
+- **Workflow hygiene:**
+
+  - **Path filters** (``paths`` or ``paths-ignore``) for documentation go on
+    ``push`` only. Never put one on pull requests or merge groups in a
+    workflow with required checks: a workflow that a filter skips reports no
+    check, and a required check that is never reported blocks the pull
+    request and the merge queue. A first job skips the build jobs instead.
+  - **The required checks are jobs that always report,** not matrix jobs. A
+    skipped matrix job reports its check under its unexpanded name, which
+    never matches.
+  - **A required check must never be skipped by accident:** a skipped job
+    reports success, so it would count as passed. Natron's gate jobs run with
+    ``always()`` and fail on a cancelled or unexpectedly skipped build.
+  - ``concurrency`` with ``cancel-in-progress`` for pull requests, never for
+    merge groups.
+  - Read-only ``permissions``, and one dependency cache per OS.
+  - Workflow artifacts (not published on a release) are kept at least 14
+    days. Published weekly assets follow the retention below.
 - **Pre-release packages** (macOS DMG, Linux portable archive, Windows
-  installer and portable zip) are built weekly, on demand and on pre-release tags, never on
-  pull requests. Only Natron attaches them to a pre-release tag; the plug-in
-  repositories publish their weekly builds on their ``natron_testing``
-  release. Each Natron pre-release tag is also
-  created on the plug-in repositories, and every package workflow builds the
-  plug-ins at that tag (see :doc:`github-builds`).
+  installer and portable zip) are built weekly, on demand and on pre-release
+  tags, never on pull requests.
+
+  - Only Natron attaches them to a pre-release tag. The plug-in repositories
+    publish their weekly builds on their ``natron_testing`` release.
+  - Each Natron pre-release tag is also created on the plug-in repositories,
+    and every package workflow builds the plug-ins at that tag (see
+    :doc:`github-builds`).
 - **macOS deployment target:** CI builds, which aren't shipped, target the
   runner's macOS; only the release builds target macOS 14.0. Natron 2.6
   supports macOS 14 and later, arm64 and x86_64.
-- **macOS compiler:** the system (Xcode or Command Line Tools) clang, when it
-  supports the C++17 that Natron and the plug-ins use (Apple clang 15, from
-  Xcode 15 or its Command Line Tools, or later, at the macOS 14.0 target; the
-  Qt 6 builds also need its C++20) and has no blocking bug that a newer clang
-  fixes; a MacPorts clang only otherwise. MacPorts builds some of its
-  own ports with its own clang, ``-fopenmp`` ones included; that's fine, since
+- **macOS compiler:** the system (Xcode or Command Line Tools) clang, when
+  two conditions hold:
+
+  - it supports the C++17 that Natron and the plug-ins use: Apple clang 15
+    (from Xcode 15 or its Command Line Tools) or later, at the macOS 14.0
+    target; the Qt 6 builds also need its C++20;
+  - it has no blocking bug that a newer clang fixes.
+
+  A MacPorts clang is used only otherwise. MacPorts builds some of its own
+  ports with its own clang, ``-fopenmp`` ones included. That's fine, since
   both link with the same system libc++ and are ABI-compatible. The minimum
   versions, the parts of C++17 that need more, and why our code isn't built
   with MacPorts' clang 22 are in :ref:`maint-macos-compiler`.
-- **Windows toolchains:** Natron, openfx-io and openfx-arena are never built
-  with MSVC: MSYS2 UCRT64, and MSYS2 CLANGARM64 for native ARM64.
-  openfx, openfx-misc (without OSMesa) and openfx-gmic may use MSVC or UCRT64
-  per pull request (one fast C++17 build); their weekly runs use MSVC for
-  x86-64 and Arm64X (or, if Arm64X isn't possible, Arm64EC and AArch64).
-  openfx-supportext uses MSVC per pull request (an x64 compile check), and
-  MSYS2 UCRT64 in its weekly run.
+- **Windows toolchains:**
+
+  - Natron, openfx-io and openfx-arena are never built with MSVC: they use
+    MSYS2 UCRT64, and MSYS2 CLANGARM64 for native ARM64.
+  - openfx, openfx-misc (without OSMesa) and openfx-gmic may use MSVC or
+    UCRT64 per pull request (one fast C++17 build). Their weekly runs use
+    MSVC for x86-64 and Arm64X (or, if Arm64X isn't possible, Arm64EC and
+    AArch64).
+  - openfx-supportext uses MSVC per pull request (an x64 compile check), and
+    MSYS2 UCRT64 in its weekly run.
 - **x86-64 baseline:** on x86-64, Natron 2.6 and its plug-ins need an
-  x86-64-v2 processor (SSE4.2, POPCNT), on Windows as on Linux; Windows 10
-  stays supported. MinGW builds use ``-march=x86-64-v2 -mtune=generic``
-  (in Natron: ``CMakeLists.txt``, the package repository's
-  ``tools/MINGW-packages/makepkg_natron.conf`` and ``build-plugins.sh``;
-  the plug-in repositories' MinGW builds likewise), MSVC builds
-  ``/arch:SSE4.2``, and Linux builds the default of the Rocky Linux 9
-  compilers, which is x86-64-v2. The packages that come from MSYS2 keep
-  MSYS2's baseline. ARM64 and macOS keep their compilers' defaults. The
-  user guide states the requirement and how to check a processor.
+  x86-64-v2 processor (SSE4.2, POPCNT), on Windows as on Linux. Windows 10
+  stays supported.
+
+  - MinGW builds use ``-march=x86-64-v2 -mtune=generic``: in Natron,
+    ``CMakeLists.txt``, the package repository's
+    ``tools/MINGW-packages/makepkg_natron.conf`` and ``build-plugins.sh``;
+    the plug-in repositories' MinGW builds likewise.
+  - MSVC builds use ``/arch:SSE4.2``.
+  - Linux builds use the default of the Rocky Linux 9 compilers, which is
+    x86-64-v2.
+  - The packages that come from MSYS2 keep MSYS2's baseline.
+  - ARM64 and macOS keep their compilers' defaults.
+
+  The user guide states the requirement and how to check a processor.
 - **No COMMERCIAL builds** (``NATRON_LICENSE`` or ``OFX_LICENSE`` set to
   ``COMMERCIAL``) in CI, weekly runs or releases; scripts may keep a manual
   option. COMMERCIAL work is labelled ``commercial`` and ``prio:low``. GPL
   builds never drop their GPLv3 components.
+
 - **No crash reporter in 2.6 releases** (no Breakpad); one comes back only with
   Sentry.
 
@@ -691,13 +817,13 @@ page stayed "operational" during a shortage of macOS arm64 runners.
   is published. One scheduler per run, never a tight loop.
 - **After the sixth failure,** tell the maintainer, who chooses between a
   local build and waiting.
-- This is the only exception to "never re-run a macOS job". Pull-request runs
-  are not retried: there, a job that got no runner counts as green when
-  Linux passed (see "Green CI" above). The exception is a required check on a
-  branch with a merge queue, which doesn't count that way: its run's failed
-  jobs are re-run once (see `Merge queue`_). On Natron, that re-run also
-  starts the macOS job, which waits for the Windows job: it is that job's
-  first run, not a re-run.
+- **This is the only exception to "never re-run a macOS job".**
+- **Pull-request runs are not retried:** there, a job that got no runner
+  counts as green when Linux passed (see "Green CI" above). The exception
+  is a required check on a branch with a merge queue, which doesn't count
+  that way: its run's failed jobs are re-run once (see `Merge queue`_). On
+  Natron, that re-run also starts the macOS job, which waits for the Windows
+  job: it is that job's first run, not a re-run.
 
 .. _maint-weekly-runs:
 
@@ -711,19 +837,24 @@ were agreed on 2026-11-30.
 - **Status:** Natron follows these rules (its workflows, the
   ``sdk_release.sh`` script and the reusable ``weekly_key.yml`` and
   ``weekly_release.yml``: see :doc:`github-builds`). Each other repository
-  switches when it calls them; until then it keeps its current weekly runs and
-  artifacts: a weekly run is skipped only if the default branch's head is
-  the commit that the last scheduled run tested, and never for jobs that
-  build against a moving upstream or use a rolling toolchain;
-  openfx-gmic's weekly runs are never skipped; artifacts are kept at least
-  14 days.
-- **When:** scheduled runs are weekly, never nightly. The plug-in
-  repositories and openfx run on Saturday (03:17 UTC), Natron on Sunday, so
-  that Natron's weekly packages use Saturday's plug-in builds. On top of that
-  come manual runs (``workflow_dispatch``) and pre-release and release tags.
-  openfx-misc's weekly workflow keeps its file name, ``nightly.yml``, for its
-  artifact and badge links, and its ``smoketest.sh`` keeps its command line
-  and environment variables, which SupportExt's pull-request CI uses.
+  switches when it calls them. Until then, it keeps its current weekly runs
+  and artifacts:
+
+  - a weekly run is skipped only if the default branch's head is the commit
+    that the last scheduled run tested, and never for jobs that build against
+    a moving upstream or use a rolling toolchain;
+  - openfx-gmic's weekly runs are never skipped;
+  - artifacts are kept at least 14 days.
+- **When:** scheduled runs are weekly, never nightly.
+
+  - The plug-in repositories and openfx run on Saturday (03:17 UTC), Natron
+    on Sunday, so that Natron's weekly packages use Saturday's plug-in
+    builds.
+  - On top of that come manual runs (``workflow_dispatch``) and pre-release
+    and release tags.
+  - openfx-misc's weekly workflow keeps its file name, ``nightly.yml``, for
+    its artifact and badge links. Its ``smoketest.sh`` keeps its command line
+    and environment variables, which SupportExt's pull-request CI uses.
 - **What a weekly run covers:** the repository's packages on every platform
   and architecture it ships, its tests on them, and Natron-Tests on the
   packages that Natron-Tests can exercise.
@@ -731,12 +862,16 @@ were agreed on 2026-11-30.
   always together with their test results. A failed run leaves the previously
   published assets in place.
 - **On failure:** the run is red, and its job summary names the failing step
-  and test. File (or update) an issue in the repository where the cause is,
-  with ``type:bug`` and the run's link, and link it from the repository whose
-  weekly broke. Known failures go into Natron-Tests' known-failure lists
-  (`Natron-Tests known failures`_). Never re-run a macOS job (except a job
-  that got no runner, see `Runner shortages`_); green is judged as for pull
-  requests (see above).
+  and test.
+
+  - File (or update) an issue in the repository where the cause is, with
+    ``type:bug`` and the run's link, and link it from the repository whose
+    weekly broke.
+  - Known failures go into Natron-Tests' known-failure lists (`Natron-Tests
+    known failures`_).
+  - Never re-run a macOS job (except a job that got no runner, see `Runner
+    shortages`_).
+  - Green is judged as for pull requests (see above).
 
 **The build key.** Every weekly run computes a build key: a SHA-256 over a
 sorted list of ``name=value`` lines, one per input. Its inputs:
@@ -758,26 +893,29 @@ never inputs (MSYS2 packages, MacPorts binary archives, apt or dnf), and
 neither are the hosted runner images: a macOS build selects the SDK's Xcode
 by its path, and the other compilers come from the SDK.
 
-- **Pinned jobs skip.** A job that builds against a pinned SDK (an SDK
-  archive, or a container image by its digest) from pinned sources, and
-  installs nothing at run time, skips its weekly when the key is unchanged,
-  that is, equal to the key recorded with the latest published weekly of
-  that workflow. A hosted macOS or Windows runner image doesn't make a job
-  rolling. The job summary then says "unchanged since <date> (<key>)", and
-  the published ``-build-inputs.txt`` lists the inputs.
+- **Pinned jobs skip.** A pinned job is one that builds against a pinned SDK
+  (an SDK archive, or a container image by its digest) from pinned sources,
+  and installs nothing at run time. It skips its weekly when the key is
+  unchanged, that is, equal to the key recorded with the latest published
+  weekly of that workflow. A hosted macOS or Windows runner image doesn't
+  make a job rolling. The job summary then says "unchanged since <date>
+  (<key>)", and the published ``-build-inputs.txt`` lists the inputs.
 - **Rolling jobs run every week,** even with an unchanged key, so that drift
-  shows up within a week: the jobs that still install a toolchain at run
-  time (most plug-in jobs today), and the test jobs that stand in for a
-  user's machine, which install runtime packages (dnf, apt) or run on the
-  latest runner image. A rolling test job still runs on a week whose pinned
-  build skips, on the latest published build that matched the key. It
-  catches the operating system and library updates that break an existing
-  package without a change in Natron. A failure fails the run and gets an
-  issue as usual, and nothing is republished. In Natron, the Linux
-  ``package`` job and the macOS DMG builds may skip, and their test jobs then
-  test the latest published package of each architecture that matched the
-  key; the Windows packages rebuild every week until they build against a
-  pinned SDK.
+  shows up within a week. They are the jobs that still install a toolchain
+  at run time (most plug-in jobs today), and the test jobs that stand in for
+  a user's machine, which install runtime packages (dnf, apt) or run on the
+  latest runner image.
+
+  - A rolling test job still runs on a week whose pinned build skips, on the
+    latest published build that matched the key. It catches the operating
+    system and library updates that break an existing package without a
+    change in Natron.
+  - A failure fails the run and gets an issue as usual, and nothing is
+    republished.
+  - In Natron, the Linux ``package`` job and the macOS DMG builds may skip.
+    Their test jobs then test the latest published package of each
+    architecture that matched the key. The Windows packages rebuild every
+    week until they build against a pinned SDK.
 - **Each workflow says which of its jobs are pinned,** in a comment.
 - **A manual run or a tag always builds everything.**
 - **The key is recorded on every run,** also by jobs that never skip: as
@@ -791,11 +929,11 @@ publish weekly packages or SDKs.
 - **Release names:** a repository's dated weekly assets go on its
   ``natron_testing`` rolling pre-release, which a repository without one
   creates under that name. Natron is the exception: its dated assets go on
-  ``natron-weekly``, and ``natron_testing`` keeps the stable names. The
-  first publication creates a missing release, its tag at the head of the
-  default branch; if that fails, the job stops and prints the
-  ``gh release create`` command that creates it by hand, with the same title
-  and notes.
+  ``natron-weekly``, and ``natron_testing`` keeps the stable names.
+- **A missing release** is created by the first publication, with its tag
+  at the head of the default branch. If that fails, the job stops and prints
+  the ``gh release create`` command that creates it by hand, with the same
+  title and notes.
 - **Dated assets** are named
   ``<Package>-<branch>-<OS>-<arch>-<YYYYMMDD>-<shortsha>.<ext>``, the date
   being the UTC date of the build, for example
@@ -812,47 +950,58 @@ publish weekly packages or SDKs.
 
 **SDKs.**
 
-- Natron's SDKs (macOS: an archive of ``/opt/local``; Linux: the Rocky Linux 9
-  ``SDK_HOME``; Windows: the MSYS2 package repository zip, and an archive of
-  the MSYS2 tree) are published as release assets with their ``.sha256``,
-  under the same retention, except that an SDK that a line of
-  ``tools/sdk-pins.txt`` pins (the file has the lines of every maintained
+- **Natron's SDKs** (macOS: an archive of ``/opt/local``; Linux: the Rocky
+  Linux 9 ``SDK_HOME``; Windows: the MSYS2 package repository zip, and an
+  archive of the MSYS2 tree) are published as release assets with their
+  ``.sha256``, under the same retention. The exception: an SDK that a line
+  of ``tools/sdk-pins.txt`` pins (the file has the lines of every maintained
   branch), or that a release tag's copy of it pins, is never deleted,
-  whatever its age. Only the SDK workflows build and update them (see `CI and
-  packages`_).
-- The intermediate stage images of the Linux SDK on GHCR
-  (``:<key>-<arch>-stage<N>``) are pruned automatically: once the SDK
-  workflow has pushed its final images, it deletes its own stages and those
-  that failed or cancelled builds left 2 days ago or more, and a weekly run
-  deletes what a prune left, at most 200 package versions per run. The prune
-  never deletes an SDK image or a manifest that a kept image lists, and
-  deletes nothing while another SDK build is queued or running (see "The SDK
-  image" in :doc:`github-builds`).
-- A full SDK is osmesa-install's OSMesa/LLVM archive plus the repository's
-  SDK archive (Natron's macOS SDK has OSMesa and LLVM inside).
-- The plug-in repositories with external dynamic dependencies (openfx-io,
-  openfx-arena) build against Natron's macOS, Linux and Windows SDKs (on
-  Linux, the SDK archive or the matching GHCR image). openfx-gmic's macOS
-  packages build against Natron's macOS SDK and target macOS 14.0. openfx and
-  openfx-misc need no SDK; openfx, openfx-misc and openfx-gmic build Windows
-  with MSVC. A plug-in repository
-  publishes its own SDK only for libraries that Natron's SDK doesn't have, as
-  an archive of just those prefixes.
+  whatever its age. Only the SDK workflows build and update them (see `CI
+  and packages`_).
+- **The intermediate stage images of the Linux SDK** on GHCR
+  (``:<key>-<arch>-stage<N>``) are pruned automatically.
+
+  - Once the SDK workflow has pushed its final images, it deletes its own
+    stages, and those that failed or cancelled builds left 2 days ago or
+    more.
+  - A weekly run deletes what a prune left, at most 200 package versions per
+    run.
+  - The prune never deletes an SDK image or a manifest that a kept image
+    lists, and deletes nothing while another SDK build is queued or running
+    (see "The SDK image" in :doc:`github-builds`).
+- **A full SDK** is osmesa-install's OSMesa/LLVM archive plus the
+  repository's SDK archive (Natron's macOS SDK has OSMesa and LLVM inside).
+- **The plug-in repositories:**
+
+  - those with external dynamic dependencies (openfx-io, openfx-arena) build
+    against Natron's macOS, Linux and Windows SDKs (on Linux, the SDK archive
+    or the matching GHCR image);
+  - openfx-gmic's macOS packages build against Natron's macOS SDK and target
+    macOS 14.0;
+  - openfx and openfx-misc need no SDK;
+  - openfx, openfx-misc and openfx-gmic build Windows with MSVC;
+  - a plug-in repository publishes its own SDK only for libraries that
+    Natron's SDK doesn't have, as an archive of just those prefixes.
 - osmesa-install's archives are pinned releases: they follow osmesa-install's
   own release policy and are never pruned.
 
 **One shared script.** The key, the upload, the pruning and the SDK lookup
 are done by one script, whose canonical copy is in Natron's
 ``.github/workflows/``. The other repositories call it through Natron's
-reusable workflows, pinned to a commit: ``weekly_key.yml`` computes the key
-and records it (read-only, the ``weekly-key`` artifact; a repository that
-publishes nothing passes no ``pattern``, and its key is never "unchanged"),
-``weekly_release.yml`` publishes the ``pkg-*`` artifacts and prunes (the only
-job that needs ``contents: write``; its caller's ``needs`` lists the test
-jobs). They pin a commit of RB-2.6, never one of a pull request (a pull
-request's commits can still be rebased or folded before it merges), and bump
-the pin when the script changes, as they bump a submodule. They never copy it
-(see `Build system: CMake replaces qmake`_).
+reusable workflows, pinned to a commit:
+
+- ``weekly_key.yml`` computes the key and records it (read-only, the
+  ``weekly-key`` artifact). A repository that publishes nothing passes no
+  ``pattern``, and its key is never "unchanged".
+- ``weekly_release.yml`` publishes the ``pkg-*`` artifacts and prunes. It is
+  the only job that needs ``contents: write``, and its caller's ``needs``
+  lists the test jobs.
+
+They pin a commit of RB-2.6, never one of a pull request (a pull request's
+commits can still be rebased or folded before it merges). They bump the pin
+when the script changes, as they bump a submodule, and never copy it (see
+`Build system: CMake replaces qmake`_).
+
 
 .. _maint-guidelines-releases:
 
@@ -920,89 +1069,109 @@ The process, for every pull request, code or documentation:
    reconciles (a week-review pull request also gets a fourth, Reviewer D).
    The author fixes the findings locally and the reviewers review
    again, until all say "merge" on the same head (see `Reviews`_).
-3. **Rebase if needed, test and push once.** Rebase it on the latest base
-   branch (RB-2.6 for Natron, ``master`` for the openfx repositories) if it
-   conflicts with it; a branch with a merge queue needs no other rebase, and
-   where there is no queue, step 4 says when the merge needs one. Run the
-   affected tests locally on the head to push (see `CI and packages`_), and
-   push all the changes of the review cycle in one push (force-push with
-   lease, on the pull request's branch only). If the rebase resolved a
-   conflict, the reviewers review the rebased head again; a rebase without
-   conflicts keeps their verdicts, which then apply to the rebased head. Post
-   the final reconciled review, which names the pushed sha (see `Reviews`_).
-   If the push started a workflow run on the draft (skipped), wait until it
-   has finished, then mark the pull request ready, which runs CI on the
-   pushed head; don't start a CI run by hand before that. Check that a real
-   (not skipped) CI run started; if not, undo "ready" and mark it ready once
-   more.
-   *Why: where the draft runs share the pull request's concurrency group, a
-   "ready" run started seconds after a push is cancelled by the push's
-   skipped draft run. The workflows of Natron, openfx, openfx-misc, openfx-io
-   and openfx-arena give the draft runs a group of their own (openfx-gmic's
-   don't), and the check stays there because a lost run
-   still leaves the draft run's skipped checks, which look green.* If CI
-   fails, the pull request goes back to draft (step 5). A local-tier pull
-   request, or one without CI (see `CI and packages`_), gets the
-   ``ci:skip`` label before it is marked ready.
-   Its local tests (and, in the local tier, its Linux run on the EC2 hosts)
-   take the place of CI, except for the Windows jobs of a C or C++
-   change. Without a C or C++ change, no real run is
-   expected, and the check above doesn't apply, except on a base branch with
-   a merge queue: there, every pull request needs a run whose ``Changed
-   files`` job ran, to report its required checks (see `Merge queue`_).
-   Never rebase the RB-2.6 to RB-2.7 forward merge.
+3. **Rebase if needed, test and push once.**
+
+   - **Rebase** it on the latest base branch (RB-2.6 for Natron, ``master``
+     for the openfx repositories) if it conflicts with it. A branch with a
+     merge queue needs no other rebase; where there is no queue, step 4 says
+     when the merge needs one. Never rebase the RB-2.6 to RB-2.7 forward
+     merge.
+   - **After a rebase:** if the rebase resolved a conflict, the reviewers
+     review the rebased head again. A rebase without conflicts keeps their
+     verdicts, which then apply to the rebased head.
+   - **Test** the affected code locally on the head to push (see `CI and
+     packages`_).
+   - **Push once:** all the changes of the review cycle in one push
+     (force-push with lease, on the pull request's branch only).
+   - **Post the final reconciled review**, which names the pushed sha (see
+     `Reviews`_).
+   - **Mark it ready.** If the push started a workflow run on the draft
+     (skipped), wait until it has finished, then mark the pull request
+     ready, which runs CI on the pushed head. Don't start a CI run by hand
+     before that.
+   - **Check that a real (not skipped) CI run started.** If not, undo
+     "ready" and mark it ready once more. *Why: where the draft runs share
+     the pull request's concurrency group, a "ready" run started seconds
+     after a push is cancelled by the push's skipped draft run. The
+     workflows of Natron, openfx, openfx-misc, openfx-io and openfx-arena
+     give the draft runs a group of their own (openfx-gmic's don't), and the
+     check stays there because a lost run still leaves the draft run's
+     skipped checks, which look green.*
+   - **Without pull-request CI:** a local-tier pull request, or one without
+     CI (see `CI and packages`_), gets the ``ci:skip`` label before it is
+     marked ready. Its local tests (and, in the local tier, its Linux run on
+     the EC2 hosts) take the place of CI, except for the Windows jobs of a C
+     or C++ change. Without a C or C++ change, no real run is expected, and
+     the check above doesn't apply. The exception is a base branch with a
+     merge queue: there, every pull request needs a run whose ``Changed
+     files`` job ran, to report its required checks (see `Merge queue`_).
+
+   If CI fails, the pull request goes back to draft (step 5).
 4. **CI passes** (for a local-tier pull request, its local and EC2 results;
-   see `CI and packages`_): the maintainer reviews it. **Only after the
-   maintainer's approval** is it merged: an approval that names the pull
-   request (or a listed set of them), given by the maintainer directly; an
-   approval relayed by someone else doesn't count. A condition ("merge when CI
-   passes") is fine, for the pull requests it names. It is merged only when
-   the reviewers say "merge" on the final head, every finding they raised is
-   fixed or answered, CI passes on that head, and a red macOS job on it has
-   been read and fixed or explained (a macOS job still queued or running
-   doesn't hold it, see `CI and packages`_). Where there is
-   no merge queue, documentation and SDK pull requests don't wait for CI: they
-   merge once the reviewers say "merge" and the maintainer's approval names
-   them, and the run on the base branch after the merge catches a breakage,
-   which is repaired at once. **On a base branch with a merge queue,** merging
-   is adding the pull request to the queue, which tests it again and merges
-   it, documentation and SDK pull requests included (see `Merge queue`_);
-   nothing below about rebases, or about merging one pull request after
-   another, applies there.
-   **Where there is no queue,** it must also be rebased on the latest base
-   branch or need no rebase. **It needs no rebase** when GitHub reports
-   it mergeable and none of the base's commits since its merge base touches a
-   file of the pull request (``git diff --name-only --no-renames $(git
-   merge-base origin/<base> HEAD) origin/<base>`` shares no file with it): it
-   then merges as it is, without a new CI run, and the base branch's run after
-   the merge catches a combined breakage, which is repaired at once. A
-   rebase that touches none of its files, the special case of the same rule
-   for a pull request that is rebased anyway, needs no new CI run either:
-   none of the base's new commits changes a file of the pull request (``git
-   diff --name-only --no-renames <old base> <new base>`` shares no file with
-   it), so every commit is "=" in ``git range-diff``. The push of that rebase
-   may start a run, but the reviewers judge green from the run before the
-   rebase (or, for the local tier, from the local and EC2 results before it),
-   and the final reconciled review says so. The merge doesn't wait for that
-   new run, but if it fails before the merge, it counts (step 5). Approved,
-   green pull requests that share no file are merged one after another in the
-   same way, each as it is (or rebased on the merge before it) without a CI
-   re-run; each still needs the maintainer's approval. A pull request that
-   changes after the approval needs the reviewers' re-check, not a new
-   approval. Only the person coordinating the reviews merges or adds to the
-   queue; other reviewers and authors report the pull request ready to merge.
-   Never enable auto-merge; the administrator override is used only for the
-   approving review that the maintainer's own account can't give (GitHub
-   doesn't let an author approve their own pull request), only where there is
-   no merge queue, and never to bypass a queue.
-5. **CI fails** (a red macOS job alone doesn't count, see `CI and
-   packages`_; or, in the local tier, a local or EC2 test, or the merge
-   queue removes the pull request, except when a Windows job got no runner:
-   see `Merge queue`_): put it back to draft (``gh pr ready N --undo``) and
-   cancel its run if it is still going (``gh run cancel <run>``). Going back
-   to draft doesn't stop the run, and in the workflows where a draft's runs
-   have a concurrency group of their own (all but openfx-gmic's), the next
-   push doesn't either. Fix it, and go back to step 2.
+   see `CI and packages`_): the maintainer reviews it.
+
+   - **Only after the maintainer's approval** is it merged: an approval that
+     names the pull request (or a listed set of them), given by the
+     maintainer directly. An approval relayed by someone else doesn't count.
+     A condition ("merge when CI passes") is fine, for the pull requests it
+     names.
+   - **A pull request that changes after the approval** needs the
+     reviewers' re-check, not a new approval.
+   - **It is merged only when** the reviewers say "merge" on the final head,
+     every finding they raised is fixed or answered, CI passes on that head,
+     and a red macOS job on it has been read and fixed or explained. A macOS
+     job still queued or running doesn't hold it (see `CI and packages`_).
+   - **Documentation and SDK pull requests, where there is no merge queue,**
+     don't wait for CI. They merge once the reviewers say "merge" and the
+     maintainer's approval names them. The run on the base branch after the
+     merge catches a breakage, which is repaired at once.
+   - **On a base branch with a merge queue,** merging is adding the pull
+     request to the queue, which tests it again and merges it,
+     documentation and SDK pull requests included (see `Merge queue`_).
+     Nothing below about rebases, or about merging one pull request after
+     another, applies there.
+   - **Where there is no queue,** it must also be rebased on the latest base
+     branch, or need no rebase.
+   - **It needs no rebase** when GitHub reports it mergeable and none of the
+     base's commits since its merge base touches a file of the pull request
+     (``git diff --name-only --no-renames $(git merge-base origin/<base>
+     HEAD) origin/<base>`` shares no file with it). It then merges as it is,
+     without a new CI run. The base branch's run after the merge catches a
+     combined breakage, which is repaired at once.
+   - **A rebase that touches none of its files** needs no new CI run either.
+     It is the special case of the same rule for a pull request that is
+     rebased anyway: none of the base's new commits changes a file of the
+     pull request (``git diff --name-only --no-renames <old base> <new
+     base>`` shares no file with it), so every commit is "=" in ``git
+     range-diff``. The push of that rebase may start a run, but the
+     reviewers judge green from the run before the rebase (or, for the local
+     tier, from the local and EC2 results before it), and the final
+     reconciled review says so. The merge doesn't wait for that new run, but
+     if it fails before the merge, it counts (step 5).
+   - **Approved, green pull requests that share no file** are merged one
+     after another in the same way, each as it is (or rebased on the merge
+     before it) without a CI re-run. Each still needs the maintainer's
+     approval.
+   - **Who merges:** only the person coordinating the reviews merges or adds
+     to the queue. Other reviewers and authors report the pull request ready
+     to merge.
+   - **Never enable auto-merge.** The administrator override is used only
+     for the approving review that the maintainer's own account can't give
+     (GitHub doesn't let an author approve their own pull request), only
+     where there is no merge queue, and never to bypass a queue.
+5. **CI fails:** CI is red (a red macOS job alone doesn't count, see `CI and
+   packages`_); or, in the local tier, a local or EC2 test fails; or the
+   merge queue removes the pull request, except when a Windows job got no
+   runner (see `Merge queue`_).
+
+
+   - Put it back to draft (``gh pr ready N --undo``), and cancel its run if
+     it is still going (``gh run cancel <run>``). Going back to draft doesn't
+     stop the run. In the workflows where a draft's runs have a concurrency
+     group of their own (all but openfx-gmic's), the next push doesn't
+     either.
+   - Fix it, and go back to step 2.
+
 
 Merge methods: every merge queue (see `Merge queue`_) merges with a merge
 commit, so a pull request's commits land as they are: one commit per issue,
@@ -1024,16 +1193,21 @@ submodule is then bumped.
 **Plug-in and Natron-Tests pull requests that go together:** a plug-in pull
 request that changes rendered output merges together with its Natron-Tests
 pull request (its new references and its known-failure, xfail or twin
-changes), and the maintainer's approval names both. The plug-in pull request
-merges first (through its queue where it has one), and the person coordinating
-the reviews then merges the Natron-Tests one at once; if the plug-in pull
-request leaves its queue or goes back to draft, the Natron-Tests one waits for
-it. Neither merges while a weekly run of Natron-Tests on that plug-in is
-going, or in the hour before its scheduled start (see `CI and packages`_). How
-the plug-in fix is tested with its Natron-Tests pull request: `Natron-Tests:
-integration and parity`_. *Why: GitHub has no atomic merge across
-repositories, and a weekly run that builds one of the two without the other
-fails, as one did when such a pair merged out of step.*
+changes).
+
+- The maintainer's approval names both.
+- The plug-in pull request merges first (through its queue where it has
+  one). The person coordinating the reviews then merges the Natron-Tests one
+  at once.
+- If the plug-in pull request leaves its queue or goes back to draft, the
+  Natron-Tests one waits for it.
+- Neither merges while a weekly run of Natron-Tests on that plug-in is
+  going, or in the hour before its scheduled start (see `CI and packages`_).
+
+How the plug-in fix is tested with its Natron-Tests pull request:
+`Natron-Tests: integration and parity`_. *Why: GitHub has no atomic merge
+across repositories, and a weekly run that builds one of the two without the
+other fails, as one did when such a pair merged out of step.*
 
 **Fewer pull requests, more issues fixed in each.** Group related fixes (same
 area, same files, or the same kind of change) into one pull request, one
@@ -1071,33 +1245,44 @@ merge commit once the required checks pass. *Why: a pull request is tested on
 the code it merges into, without a rebase and a CI re-run by hand for every
 change of the base.*
 
-- **The required checks** are at least one Linux and one Windows check: on
-  Natron, ``Test ubuntu (required)`` and ``Test windows (required)``, two jobs
-  of the Tests workflow that report the result of the Linux and Windows build
-  jobs (see :doc:`github-builds`); on openfx, ``Linux (required)``, ``Windows
-  (required)`` and ``HostSupport virtual functions and the Python bindings``
-  (see `Differences between the repositories`_); on openfx-misc, the build
-  jobs ``Build Ubuntu 24.04`` and ``Build Windows (MSYS2 UCRT64)``; on
-  openfx-io, ``Linux (Ubuntu 26.04)`` and ``Windows (MSYS2 UCRT64)``; on
-  openfx-arena, ``build / Linux (Ubuntu 26.04)`` and ``build / Windows (MSYS2
-  UCRT64)``; on openfx-gmic, ``Linux (Ubuntu 24.04)`` and ``Windows x64
-  (MSVC)``. A merge group runs every Linux and Windows job, unless only files
-  that no job reads changed, whatever the ``ci:skip`` labels of its pull
-  requests; macOS never runs there. On Natron, the two required checks cover
-  every job of a merge group; on openfx-misc, the Rocky Linux 9 and MSVC jobs
-  also run there but don't hold the queue. The jobs that don't hold the queue
-  (and macOS) run again on the base branch's push run after the merge, and a
-  red one there is repaired at once.
-- **When a pull request is queued:** with the maintainer's approval that names
-  it (step 4 of `Pull requests`_), the reviewers' "merge" on its head, a red
-  macOS job on its head read and fixed or explained (one still queued or
-  running doesn't hold it, see `CI and packages`_), and its required checks
-  green on that head, from a run whose job that selects the builds ran
-  (``Changed files`` on Natron, openfx-misc, openfx-io and openfx-arena,
-  ``CI tier (ci:skip label)`` on openfx, ``changes`` on openfx-gmic). *Why: a
-  draft run's skipped jobs report success under the required names, so a
-  pull request whose "ready" run was lost looks green.* A pull request whose
-  files no job reads (documentation) is queued too: its
+- **The required checks** are at least one Linux and one Windows check:
+
+  - Natron: ``Test ubuntu (required)`` and ``Test windows (required)``, two
+    jobs of the Tests workflow that report the result of the Linux and
+    Windows build jobs (see :doc:`github-builds`);
+  - openfx: ``Linux (required)``, ``Windows (required)`` and ``HostSupport
+    virtual functions and the Python bindings`` (see `Differences between
+    the repositories`_);
+  - openfx-misc: the build jobs ``Build Ubuntu 24.04`` and ``Build Windows
+    (MSYS2 UCRT64)``;
+  - openfx-io: ``Linux (Ubuntu 26.04)`` and ``Windows (MSYS2 UCRT64)``;
+  - openfx-arena: ``build / Linux (Ubuntu 26.04)`` and ``build / Windows
+    (MSYS2 UCRT64)``;
+  - openfx-gmic: ``Linux (Ubuntu 24.04)`` and ``Windows x64 (MSVC)``.
+- **A merge group runs every Linux and Windows job,** whatever the
+  ``ci:skip`` labels of its pull requests, unless only files that no job
+  reads changed. macOS never runs there.
+
+  - On Natron, the two required checks cover every job of a merge group.
+  - On openfx-misc, the Rocky Linux 9 and MSVC jobs also run there, but
+    don't hold the queue.
+  - The jobs that don't hold the queue (and macOS) run again on the base
+    branch's push run after the merge, and a red one there is repaired at
+    once.
+- **A pull request is queued only when** all of these hold:
+
+  - the maintainer's approval names it (step 4 of `Pull requests`_);
+  - the reviewers say "merge" on its head;
+  - a red macOS job on its head has been read and fixed or explained (one
+    still queued or running doesn't hold it, see `CI and packages`_);
+  - its required checks are green on that head, from a run whose job that
+    selects the builds ran (``Changed files`` on Natron, openfx-misc,
+    openfx-io and openfx-arena, ``CI tier (ci:skip label)`` on openfx,
+    ``changes`` on openfx-gmic). *Why: a draft run's skipped jobs report
+    success under the required names, so a pull request whose "ready" run
+    was lost looks green.*
+
+  A pull request whose files no job reads (documentation) is queued too. Its
   builds are skipped and its required checks pass within minutes, but it
   merges in queue order, after the pull requests ahead of it. An SDK pull
   request whose files a job reads runs the Linux and Windows jobs in its
@@ -1117,29 +1302,35 @@ change of the base.*
   required check is pending, and with ``--admin`` it merges directly,
   bypassing the queue (with ``--squash`` or ``--rebase``, in another
   method). Never auto-merge.
-- **The queue's settings** (repository rules): at most 2 merge groups built
-  at a time (each queued pull request gets its own, with the pull requests
-  ahead of it), up to 5 pull requests merged at once, no wait for a group to
-  fill (the rules' 5-minute wait applies only below the minimum group size,
-  which is one pull request), and a check timeout of 240 minutes
-  (120 on openfx and openfx-misc), after which the group is dropped. A pull
-  request merges only when its own group passes. Force pushes to the branch
-  and its deletion are blocked. The repository administrators can bypass the
-  rules; only the maintainer decides to, in an emergency, and nobody else
-  ever bypasses the queue.
+- **The queue's settings** (repository rules):
+
+  - at most 2 merge groups built at a time (each queued pull request gets its
+    own, with the pull requests ahead of it);
+  - up to 5 pull requests merged at once;
+  - no wait for a group to fill (the rules' 5-minute wait applies only below
+    the minimum group size, which is one pull request);
+  - a check timeout of 240 minutes (120 on openfx and openfx-misc), after
+    which the group is dropped.
+
+  A pull request merges only when its own group passes. Force pushes to the
+  branch and its deletion are blocked. The repository administrators can
+  bypass the rules; only the maintainer decides to, in an emergency, and
+  nobody else ever bypasses the queue.
 - **A pull request that the queue removes** (a red required check, a timeout,
-  a conflict with the pull requests ahead) goes back to draft and is fixed
-  like a red CI (step 5 of `Pull requests`_; a conflict is fixed by a
-  rebase); it is queued again on a new approval, and only once its head has
-  changed. The exception is a group dropped because a required Windows job
-  got no runner: its pull requests are queued again once, with no change and
-  no new approval; if that happens a second time, tell the maintainer. A
-  pull request whose own required Windows check failed for lack of a runner
-  can't be queued: re-run that run's failed jobs once (``gh run rerun <run>
-  --failed``), with no change and no new approval, and queue it when its
-  required checks are green; if the re-run gets no runner either, tell the
-  maintainer. When the queue removes a pull request, cancel the merge-group
+  a conflict with the pull requests ahead) goes back to draft. It is fixed
+  like a red CI (step 5 of `Pull requests`_); a conflict is fixed by a
+  rebase. It is queued again on a new approval, and only once its head has
+  changed. When the queue removes a pull request, cancel the merge-group
   runs still going whose ``gh-readonly-queue/`` branch no longer exists.
+- **Exception: a group dropped because a required Windows job got no
+  runner.** Its pull requests are queued again once, with no change and no
+  new approval. If that happens a second time, tell the maintainer.
+- **Likewise, a pull request whose own required Windows check failed for
+  lack of a runner** can't be queued. Re-run that run's failed jobs once
+  (``gh run rerun <run> --failed``), with no change and no new approval,
+  and queue it when its required checks are green. If the re-run gets
+  no runner either, tell the maintainer.
+
 
 Commits
 -------
@@ -1167,49 +1358,65 @@ Descriptions and the CHANGELOG
 ------------------------------
 
 - **Write for one maintainer reading it cold.** A pull request description
-  (and an issue body, and a review comment) is short and self-contained: the
-  problem in terms of what users see, what changes, what was tested, and what
-  the maintainer must decide or check. Link issues instead of restating them;
-  no outside context ("as discussed"), no review history and no finding ids.
-  Everything else (file:line details, alternatives, full test matrices,
-  guideline citations) goes in a collapsed ``<details>`` block.
+  (and an issue body, and a review comment) is short and self-contained. It
+  gives the problem in terms of what users see, what changes, what was
+  tested, and what the maintainer must decide or check.
+
+  - Link issues instead of restating them.
+  - No outside context ("as discussed"), no review history and no finding
+    ids.
+  - Everything else (file:line details, alternatives, full test matrices,
+    guideline citations) goes in a collapsed ``<details>`` block.
 - **A pull request that fixes several issues** has one "Fixes #a, #b, #c" line
   and a short section per issue. A reference to another repository's issue,
   pull request or commit is a full URL.
-- **Public text never names a reference host,** in every repository: pull
-  requests, issues, issue and review comments, and commit messages say "the
-  reference host" (or "the reference hosts") or describe its behaviour,
-  never its name. The documentation and code comments may name it where
-  readers need it, such as the user guide's :doc:`transition page
-  <../guide/getstarted-transition-nuke>` for users coming from it, but never
-  in text about the parity checks, their results or the decisions based on
-  them (`Shared build machine`_). Paths and file names that contain a name
-  (``parity/nuke/``, ``parity/resolve/``, ``tests/nuke/``), lists of
-  products and OFX API strings (such as ``setPluginHostPath("Nuke")``) stay
-  as they are.
+- **Public text never names a reference host,** in every repository.
+
+  - Pull requests, issues, issue and review comments, and commit messages
+    say "the reference host" (or "the reference hosts") or describe its
+    behaviour, never its name.
+  - The documentation and code comments may name it where readers need it,
+    such as the user guide's :doc:`transition page
+    <../guide/getstarted-transition-nuke>` for users coming from it. They
+    never name it in text about the parity checks, their results or the
+    decisions based on them (see also the reference-host checks in `Shared
+    build machine`_).
+  - Paths and file names that contain a name (``parity/nuke/``,
+    ``parity/resolve/``, ``tests/nuke/``), lists of products and OFX API
+    strings (such as ``setPluginHostPath("Nuke")``) stay as they are.
 - **The documentation never cites issues or pull requests** (decided
-  2026-12-03, extended 2026-12-04): no ``#NNNN``, ``<repository>#N`` or issue
-  or pull-request link, of any repository, in ``Documentation/`` or in the
-  user-facing files at the root of each repository that this guide covers
-  (README, ``INSTALL*``, CONTRIBUTING, BUGS, and Natron's
-  ``OpenColorIO-Configs-README.md``). Links to the issue tracker itself,
-  releases, documentation pages and external projects stay. The changelog,
-  the code of conduct, the maintainer notes under ``tools/`` and
-  openfx-misc's ``README-hosts.txt`` (a maintainer note whose entries cite
-  their sources, issues and pull requests included) are not covered. The
-  documentation says what is true now, re-checked against the code, and what
-  is known not to work; never "not re-audited" or "to be re-checked":
-  re-check instead. Issue numbers go in commits, pull request descriptions
-  and issues. *Why: the linked issues close and the text goes stale.*
+  2026-12-03, extended 2026-12-04).
+
+  - **Where:** no ``#NNNN``, ``<repository>#N`` or issue or pull-request
+    link, of any repository, in ``Documentation/``, or in the user-facing
+    files at the root of each repository that this guide covers (README,
+    ``INSTALL*``, CONTRIBUTING, BUGS, and Natron's
+    ``OpenColorIO-Configs-README.md``).
+  - **What stays:** links to the issue tracker itself, releases,
+    documentation pages and external projects.
+  - **Not covered:** the changelog, the code of conduct, the maintainer
+    notes under ``tools/``, and openfx-misc's ``README-hosts.txt`` (a
+    maintainer note whose entries cite their sources, issues and pull
+    requests included).
+  - **What is true now:** the documentation says what is true now,
+    re-checked against the code, and what is known not to work. Never "not
+    re-audited" or "to be re-checked": re-check instead.
+  - Issue numbers go in commits, pull request descriptions and issues.
+
+  *Why: the linked issues close and the text goes stale.*
 - **Pull requests don't edit the changelog file** (``CHANGELOG.md``, or
-  openfx-arena's ``ChangeLog.md``). The description ends with a
-  ``### CHANGELOG`` section: its lines, each under its target heading (``New
-  features``, ``Changes``, …), or ``none``. A script collects the lines of the
-  pull requests merged since the last collection into ``CHANGELOG.md``, in one
-  commit, weekly and always before a pre-release tag, and each collection
-  regroups and rewrites the changelog for users. *Why: every pull request that
-  edited CHANGELOG.md conflicted with all the others.* The format and the
-  procedure are in :ref:`maint-changelog`.
+  openfx-arena's ``ChangeLog.md``).
+
+  - The description ends with a ``### CHANGELOG`` section: its lines, each
+    under its target heading (``New features``, ``Changes``, …), or
+    ``none``.
+  - A script collects the lines of the pull requests merged since the last
+    collection into ``CHANGELOG.md``, in one commit, weekly and always
+    before a pre-release tag. Each collection regroups and rewrites the
+    changelog for users.
+
+  *Why: every pull request that edited CHANGELOG.md conflicted with all the
+  others.* The format and the procedure are in :ref:`maint-changelog`.
 
 .. _maint-writing-documents:
 
@@ -1333,20 +1540,25 @@ Reviews
   have not reviewed (a rebase without conflicts excepted). A re-review reads
   the new commits and the answers; the reviewers don't rebuild for it.
 - **One push, one comment per cycle.** All the changes of a cycle go up in one
-  push, and the cycle ends with one pull-request comment titled **"Final
-  reconciled review at <sha>"** (the pushed sha): one line per reviewer with
-  its final verdict and the sha it reviewed, the findings fixed (with their
-  commits) and declined (with the reason), and the maintainer's open decisions
-  (in a short ``<details>`` at most). It is a plain comment, or a review with
-  state *Comment* (never Approve or Request changes) when it needs line
-  comments, which go only where a reader of the code needs one (an open
-  decision, a declined finding). Nothing else is posted, apart from the
-  answers in existing threads (see Threads below): no per-round reviews, no
-  "agreed" replies. Only the person coordinating the reviews posts, one post
-  at a time and at least 10 seconds apart; when GitHub refuses a post (its
-  rate limit), retry a few times, spaced out, then tell the maintainer. Every
-  pull request gets this comment before it is marked ready; a later cycle
-  (after CI or the maintainer's review) ends the same way.
+  push. The cycle ends with one pull-request comment titled **"Final
+  reconciled review at <sha>"** (the pushed sha).
+
+  - **Its content:** one line per reviewer with its final verdict and the sha
+    it reviewed; the findings fixed (with their commits) and declined (with
+    the reason); and the maintainer's open decisions (in a short
+    ``<details>`` at most).
+  - **Its form:** a plain comment, or a review with state *Comment* (never
+    Approve or Request changes) when it needs line comments. Line comments
+    go only where a reader of the code needs one (an open decision, a
+    declined finding).
+  - **Nothing else is posted,** apart from the answers in existing threads
+    (see Threads below): no per-round reviews, no "agreed" replies.
+  - **Who posts:** only the person coordinating the reviews, one post at a
+    time and at least 10 seconds apart. When GitHub refuses a post (its rate
+    limit), retry a few times, spaced out, then tell the maintainer.
+  - **When:** every pull request gets this comment before it is marked
+    ready. A later cycle (after CI or the maintainer's review) ends the same
+    way.
 - **Threads:** the author resolves a thread answered with its fixing commit; a
   **declined** finding stays open, for the reviewer or the maintainer to
   resolve. Before posting a line comment, read the existing ones and reply in
@@ -1363,23 +1575,25 @@ Reviews
   pull request can't resolve becomes an issue: an upstream bug, drafted as
   described under `Issues`_, or a choice that only the maintainer makes,
   labelled ``decision-needed``; the final reconciled review links it.
-- **Weekly code review, after the weekly runs,** in every repository. It
-  starts on Sundays at 07:43 (Paris time) and waits until the repository's
-  weekly runs have finished, polling at most every 15 minutes, until 15:00 at
-  the latest; past that, it reviews without the late run and says so. It
-  covers every commit on the default branch since the last weekly review
-  (whose last reviewed commit is in the latest comment of the repository's
-  open ``week-review`` issue) up to the commit that the weekly built, and the
-  weekly's results as well as the code: failures, skips and expected
-  failures with their reasons, warnings, runtimes that look wrong, and
-  golden and benchmark changes, each traced to its commit. It looks for
-  duplication, documentation, clarity, over-engineering and organization,
-  and for the bugs found on the way. The result is week-review draft pull
-  requests, reviewed by Reviewers A, B and C and a fourth independent
-  reviewer, Reviewer D (see below); an issue for each weekly
-  failure, in the repository where its cause is; and a comment on the
-  ``week-review`` issue with the range, the weekly runs, the pull requests
-  and the last reviewed commit. It doesn't disturb the weekly runs.
+- **Weekly code review, after the weekly runs,** in every repository.
+
+  - **When:** it starts on Sundays at 07:43 (Paris time) and waits until the
+    repository's weekly runs have finished, polling at most every 15
+    minutes, until 15:00 at the latest. Past that, it reviews without the
+    late run and says so. It doesn't disturb the weekly runs.
+  - **The range:** every commit on the default branch since the last weekly
+    review, up to the commit that the weekly built. The last reviewed commit
+    is in the latest comment of the repository's open ``week-review`` issue.
+  - **The results as well as the code:** failures, skips and expected
+    failures with their reasons, warnings, runtimes that look wrong, and
+    golden and benchmark changes, each traced to its commit.
+  - **What it looks for:** duplication, documentation, clarity,
+    over-engineering and organization, and the bugs found on the way.
+  - **The result:** week-review draft pull requests, reviewed by Reviewers
+    A, B and C and a fourth independent reviewer, Reviewer D (see below); an
+    issue for each weekly failure, in the repository where its cause is; and
+    a comment on the ``week-review`` issue with the range, the weekly runs,
+    the pull requests and the last reviewed commit.
 - **Every week-review pull request gets a Reviewer D,** in every
   repository, besides Reviewers A, B and C. Reviewer D reviews independently
   first, then reads the other reviewers' files and adds its reconcile notes,
@@ -1408,21 +1622,27 @@ Reviews
   request.
 - **External pull requests are reviewed the same way; an issue gets two
   independent reviewers.**
-  For an issue: is the bug real and reproduced, what is the root cause, its
-  priority, and does it block a release. For an external pull request or an
-  issue, the combined findings go to the contributor as one concise comment
-  (for a pull request, the final reconciled review), posted once the
-  maintainer approves it;
-  a pull request that needs changes goes back to draft until it is updated.
+
+  - For an issue, they answer: is the bug real and reproduced, what is the
+    root cause, what is its priority, and does it block a release.
+  - For an external pull request or an issue, the combined findings go to
+    the contributor as one concise comment (for a pull request, the final
+    reconciled review), posted once the maintainer approves it.
+  - A pull request that needs changes goes back to draft until it is
+    updated.
 - **A push to an external pull request thanks its contributor.**
   Every push to a pull request from an external contributor comes with a
-  warm comment for them. It thanks them for what they contributed. It then
-  says what was removed or rewritten and why, grouped by reason (a project
-  rule, a bug, the OpenFX specification, a reference-host defect that is not
-  copied, restructured tests or documentation), what stays as they wrote it,
-  and what would be welcome from them next. It opens the cycle's final
-  reconciled review or goes just before it, and is posted once the
-  maintainer approves its text.
+  warm comment for them.
+
+  - It thanks them for what they contributed.
+  - It says what was removed or rewritten and why, grouped by reason (a
+    project rule, a bug, the OpenFX specification, a reference-host defect
+    that is not copied, restructured tests or documentation).
+  - It says what stays as they wrote it, and what would be welcome from them
+    next.
+  - It opens the cycle's final reconciled review or goes just before it, and
+    is posted once the maintainer approves its text.
+
 
 Issues
 ------
@@ -1477,16 +1697,18 @@ These rules apply to the unit and script tests of every repository (Natron's
   around by a local patch names the upstream issue and the patch, and goes
   away with the patch once an upstream release has the fix.
 - **Separate directories,** not labels or names: ``functional/`` and
-  ``regression/`` under each test suite, both picked up by the build. Shared
-  harness code (helpers, harness programs, test plug-ins, sample generators) is
-  not a test: it stays at the suite root or in ``common/``. Script- and
-  data-driven suites split their case files, not their driver. Natron:
-  ``Tests/functional/`` and ``Tests/regression/`` (each with ``gui/`` for the
-  Python GUI drivers), ``Tests/common/`` and ``Tests/plugins/`` (which
-  don't exist yet: today all tests are in ``Tests/`` and ``Tests/gui/``); the
-  ``TestsFunctional`` and ``TestsRegression`` programs are linked from one
-  object library, and special programs (the cache tests, software OpenGL) keep
-  their own binaries.
+  ``regression/`` under each test suite, both picked up by the build.
+
+  - Shared harness code (helpers, harness programs, test plug-ins, sample
+    generators) is not a test: it stays at the suite root or in ``common/``.
+  - Script- and data-driven suites split their case files, not their driver.
+  - Natron: ``Tests/functional/`` and ``Tests/regression/`` (each with
+    ``gui/`` for the Python GUI drivers), ``Tests/common/`` and
+    ``Tests/plugins/``. They don't exist yet: today all tests are in
+    ``Tests/`` and ``Tests/gui/``. The ``TestsFunctional`` and
+    ``TestsRegression`` programs are linked from one object library, and
+    special programs (the cache tests, software OpenGL) keep their own
+    binaries.
 - **Every bug fix comes with a regression test** that fails without the fix
   and passes with it, in the same commit (fixes of the tests themselves and of
   build warnings excepted). When a bug can't be tested
@@ -1502,13 +1724,13 @@ These rules apply to the unit and script tests of every repository (Natron's
   same behaviour (name it, by id or file:line, and its assertion). "It never
   failed" is not a reason; when unsure, keep the test.
 - **Never weaken a test:** no looser assertions, new skips or expected
-  failures, or longer timeouts; tracked expected failures stay strict (a
+  failures, or longer timeouts. Tracked expected failures stay strict (a
   known reference-host difference also gets its passing twin:
-  `Reference host: its features, not its bugs`_). A pull
-  request that removes, fuses or moves tests lists each one with its reason and
-  the test that covers it now, with the test counts and run time before and
-  after; the line and branch coverage of ``Engine/`` and ``Gui/`` must not
-  drop.
+  `Reference host: its features, not its bugs`_).
+- **A pull request that removes, fuses or moves tests** lists each one with
+  its reason and the test that covers it now, with the test counts and run
+  time before and after. The line and branch coverage of ``Engine/`` and
+  ``Gui/`` must not drop.
 - **A test checks what it claims.** If its name or comment promises more than
   it checks (a "bold text renders bold" test that only checks that a frame was
   written), add the real check. A check that can't fail (an expected output
@@ -1520,7 +1742,7 @@ These rules apply to the unit and script tests of every repository (Natron's
 - **Third-party samples stay out of the repository** (openfx-arena's
   exception: `Differences between the repositories`_). A test that needs a
   file from another project downloads it, with a hash check, from the
-  repository's "test assets" GitHub release; the release notes give its
+  repository's "test assets" GitHub release. The release notes give its
   provenance: source repository URL, path, commit, SHA-256, licence and
   notice. A sample whose licence doesn't allow redistribution isn't used.
 - **Tests are built and run through CMake and ctest,** never from hand-written
@@ -1542,70 +1764,84 @@ These rules apply to the unit and script tests of every repository (Natron's
 Natron-Tests: integration and parity
 ------------------------------------
 
-- **Three suites.** ``integration/`` has Natron's render tests
-  (``runTests.sh``, run from that directory) and their known-failure lists
-  (``integration/known_failures/``, see `Natron-Tests known failures`_);
-  CI runs it on every package. ``parity/`` has the comparisons with
-  reference hosts that run through Natron, which run locally:
-  ``parity/nuke/`` and ``parity/resolve/``, and ``parity/natron/``, the
-  tools that read Natron projects or run Natron. The parity checks against
-  stored reference-host renders (the Roto ones) stay in ``integration/``,
-  where CI runs them. ``plugins/<repository>/`` has the other tests of an
-  OpenFX plug-in repository's plug-ins that run through Natron, each
-  directory with its own ``run_tests.sh``.
+- **Three suites:**
+
+  - ``integration/`` has Natron's render tests (``runTests.sh``, run from
+    that directory) and their known-failure lists
+    (``integration/known_failures/``, see `Natron-Tests known failures`_).
+    CI runs it on every package. The parity checks against stored
+    reference-host renders (the Roto ones) stay there, where CI runs them.
+  - ``parity/`` has the comparisons with reference hosts that run through
+    Natron, which run locally: ``parity/nuke/`` and ``parity/resolve/``, and
+    ``parity/natron/``, the tools that read Natron projects or run Natron.
+    Every parity test that runs through Natron (one that renders with
+    NatronRenderer or reads a ``.ntp`` project), a plug-in's included, goes
+    here, under the directory of its reference host.
+  - ``plugins/<repository>/`` has the other tests of an OpenFX plug-in
+    repository's plug-ins that run through Natron, each directory with its
+    own ``run_tests.sh``.
 - **A plug-in repository's Natron tests live in Natron-Tests, and Natron's
-  CI runs them.** Every test of an openfx* repository that runs
-  NatronRenderer or Natron, uses Natron's Python API or reads a ``.ntp``
-  project goes in Natron-Tests: ``plugins/<repository>/``, or ``parity/``
-  for a parity test. The plug-in repositories' CI doesn't run them, and
-  doesn't download Natron for them. Natron's package workflows run every
-  ``plugins/*/run_tests.sh`` after the integration suite, on each package's
-  Natron and the plug-ins bundled with it, on every weekly run, release and
-  manual dispatch; a skipped test or a plug-in missing from the package
-  fails the package. The weekly runs are the safety net: a failure there
-  gets an issue where its cause is. *Why: the tests check the plug-ins that
-  users get, in the Natron they get them with, and a plug-in's CI needs no
-  Natron build.*
+  CI runs them.**
+
+  - Every test of an openfx* repository that runs NatronRenderer or Natron,
+    uses Natron's Python API or reads a ``.ntp`` project goes in
+    Natron-Tests: ``plugins/<repository>/``, or ``parity/`` for a parity
+    test.
+  - The plug-in repositories' CI doesn't run them, and doesn't download
+    Natron for them.
+  - Natron's package workflows run every ``plugins/*/run_tests.sh`` after
+    the integration suite, on each package's Natron and the plug-ins bundled
+    with it, on every weekly run, release and manual dispatch. A skipped
+    test or a plug-in missing from the package fails the package.
+  - The weekly runs are the safety net: a failure there gets an issue where
+    its cause is.
+
+  *Why: the tests check the plug-ins that users get, in the Natron they get
+  them with, and a plug-in's CI needs no Natron build.*
 - **A plug-in fix that needs a Natron test is tested locally before the
-  push:** run its Natron-Tests suite, ``plugins/<repository>/``, against
-  the pull request's build of the plug-in, with and without the fix, and
-  give both results in the final reconciled review (see `Reviews`_). The
-  Natron-Tests test lands in a Natron-Tests pull request of its own, linked
-  from that review. A plug-in change that changes what an existing Natron
-  test checks updates that test in a Natron-Tests pull request. When the
-  plug-in change alters rendered output, either one merges together with
-  the plug-in pull request, as `Pull requests`_ says under "Plug-in and
-  Natron-Tests pull requests that go together". *Why: no CI runs the test
-  before the next weekly run, so the local run is the only check that the
-  test fails without the fix and passes with it.*
-- **A parity test that runs through Natron belongs in Natron-Tests,** a
-  plug-in's included: a test that renders with NatronRenderer or reads a
-  ``.ntp`` project goes in Natron-Tests' ``parity/``, under the directory of
-  its reference host.
+  push.**
+
+  - Run its Natron-Tests suite, ``plugins/<repository>/``, against the pull
+    request's build of the plug-in, with and without the fix, and give both
+    results in the final reconciled review (see `Reviews`_).
+  - The Natron-Tests test lands in a Natron-Tests pull request of its own,
+    linked from that review.
+  - A plug-in change that changes what an existing Natron test checks
+    updates that test in a Natron-Tests pull request.
+  - When the plug-in change alters rendered output, either one merges
+    together with the plug-in pull request, as `Pull requests`_ says under
+    "Plug-in and Natron-Tests pull requests that go together".
+
+  *Why: no CI runs the test before the next weekly run, so the local run is
+  the only check that the test fails without the fix and passes with it.*
 - **A plug-in repository keeps only the parity tests that run without
   Natron,** on the reference host itself or on the small OpenFX hosts
   (hostDemo, the Python host): openfx-misc and openfx-io in
   ``tests/nuke/``. *Why: a plug-in change and the update of its expected
   failures and twins land in one pull request, and plug-in code never
   depends on Natron or Natron-Tests.*
-- **Only Natron-independent parity tools go in SupportExt.** Its
-  ``parity/`` has ``nk.py`` (the writer of reference-host scripts, with its
-  converters of the OFX plug-ins), ``refhost_diff.py`` (the reference-host
-  side of a node-by-node comparison), the tiles for images too large for
-  the reference host, its copy of an OCIO configuration, and SeNoise's
-  histogram. They use no Natron binary, no Natron Python API, no ``.ntp``
-  format, no Natron node names, paths or environment variables. Natron's
-  built-in nodes register their converters through the context that
-  ``nk.py`` is given. The plug-in
-  repositories call these tools through their ``SupportExt`` submodule
-  (``SupportExt/parity/``). The Natron layer (reading Natron projects
-  and their ``.ntp`` dumps, ``make_nk.py``, ``node_diff.py``, rendering with
-  NatronRenderer) stays in Natron-Tests' ``parity/natron/``, which imports
-  the SupportExt tools through Natron-Tests' own ``SupportExt`` submodule,
-  pinned to the commit that its reference-host scripts were made with.
-  Natron-Tests depends on SupportExt, never the reverse. A tool change that
-  changes a generated script or a measured difference bumps the submodule
-  together with the regenerated files.
+- **Only Natron-independent parity tools go in SupportExt.**
+
+  - **What its** ``parity/`` **has:** ``nk.py`` (the writer of
+    reference-host scripts, with its converters of the OFX plug-ins),
+    ``refhost_diff.py`` (the reference-host side of a node-by-node
+    comparison), the tiles for images too large for the reference host, its
+    copy of an OCIO configuration, and SeNoise's histogram.
+  - **What they don't use:** no Natron binary, no Natron Python API, no
+    ``.ntp`` format, no Natron node names, paths or environment variables.
+    Natron's built-in nodes register their converters through the context
+    that ``nk.py`` is given.
+  - **Who calls them:** the plug-in repositories, through their
+    ``SupportExt`` submodule (``SupportExt/parity/``).
+  - **The Natron layer** (reading Natron projects and their ``.ntp`` dumps,
+    ``make_nk.py``, ``node_diff.py``, rendering with NatronRenderer) stays
+    in Natron-Tests' ``parity/natron/``. It imports the SupportExt tools
+    through Natron-Tests' own ``SupportExt`` submodule, pinned to the commit
+    that its reference-host scripts were made with.
+  - **The direction:** Natron-Tests depends on SupportExt, never the
+    reverse.
+  - **A tool change** that changes a generated script or a measured
+    difference bumps the submodule together with the regenerated files.
 - **Parity cases** use the node that the menu creates, and each documented
   difference has a self-contained note. Known differences follow
   :ref:`maint-reference-host-parity`. Details: Natron-Tests'
@@ -1625,21 +1861,27 @@ macOS: MacPorts and INSTALL_MACOS.md
 ------------------------------------
 
 - **MacPorts, never Homebrew**, for every macOS build: a Homebrew tool on the
-  ``PATH`` silently pulls in Homebrew headers and libraries. On a Mac that
-  also has Homebrew, run every build, configure or ``port`` command in a shell
-  set up for MacPorts: ``export
-  PATH=/opt/local/bin:/opt/local/sbin:/usr/bin:/bin:/usr/sbin:/sbin; unset
-  HOMEBREW_PREFIX HOMEBREW_CELLAR HOMEBREW_REPOSITORY``, after which ``which
-  pkg-config`` prints ``/opt/local/bin/pkg-config``. Run ``gh`` and ``git
-  push`` from another shell.
+  ``PATH`` silently pulls in Homebrew headers and libraries.
+
+  - On a Mac that also has Homebrew, run every build, configure or ``port``
+    command in a shell set up for MacPorts: ``export
+    PATH=/opt/local/bin:/opt/local/sbin:/usr/bin:/bin:/usr/sbin:/sbin; unset
+    HOMEBREW_PREFIX HOMEBREW_CELLAR HOMEBREW_REPOSITORY``. After that,
+    ``which pkg-config`` prints ``/opt/local/bin/pkg-config``.
+  - Run ``gh`` and ``git push`` from another shell.
 - **Keep the overlay's three files consistent on every Portfile change**
-  (``tools/MacPorts``): ``Portfile`` (what MacPorts uses), ``Portfile.orig``
-  (the upstream Portfile it is based on) and ``Portfile.patch`` (Natron's
-  changes, ``diff -u Portfile.orig Portfile``); overlay-only ports have only a
-  ``Portfile``, and pinned ports (with a ``PINNED`` file) keep their own
-  ``Portfile`` while ``Portfile.orig`` follows upstream. Then run
-  ``./sync.sh`` and check ``Ports failed: 0``. *Why:* so that ``check.sh``
-  prints upgrade commands that work. See :doc:`build-macos`.
+  (``tools/MacPorts``):
+
+  - ``Portfile``: what MacPorts uses;
+  - ``Portfile.orig``: the upstream Portfile it is based on;
+  - ``Portfile.patch``: Natron's changes, ``diff -u Portfile.orig
+    Portfile``.
+
+  Overlay-only ports have only a ``Portfile``. Pinned ports (with a
+  ``PINNED`` file) keep their own ``Portfile``, while ``Portfile.orig``
+  follows upstream. Then run ``./sync.sh`` and check ``Ports failed: 0``.
+  *Why:* so that ``check.sh`` prints upgrade commands that work. See
+  :doc:`build-macos`.
 - **INSTALL_MACOS.md is the single from-scratch macOS reference.** Update it in
   the same pull request whenever a change affects the install (ports or
   variants, pins, compiler, OSMesa/LLVM, Python/Qt, build commands), or when
@@ -1663,17 +1905,21 @@ hosts on EC2.
   ``tmux ls`` shows whose it is, and build through ccache where it is
   installed (``ec2-med``): ``-DCMAKE_C_COMPILER_LAUNCHER=ccache
   -DCMAKE_CXX_COMPILER_LAUNCHER=ccache``.
-- **Heavy jobs take a build slot** on the Mac. Every configure, build, long
-  test run or SDK build takes one of the two slots of the machine's
-  build-slot script, and releases it when it ends; each builds with ``-j4``
-  at most. A job takes a slot only while the 1-minute load average is below
-  40, at least 20% of the memory is free and the disk has at least 30 GB free
-  (50 GB for the second slot); otherwise it waits. A job holds a slot for 60
-  minutes at most: past that, the script frees its slot for the next job, so
-  split a longer job into steps that each take the slot again
-  (``build-slot.sh status`` flags the holders past 45 minutes). The
-  container SDK image build may run beside the two slots. *Why: overload has
-  crashed the machine, and every job on it, twice.*
+- **Heavy jobs take a build slot** on the Mac.
+
+  - Every configure, build, long test run or SDK build takes one of the two
+    slots of the machine's build-slot script, and releases it when it ends.
+    Each builds with ``-j4`` at most.
+  - A job takes a slot only while the 1-minute load average is below 40, at
+    least 20% of the memory is free, and the disk has at least 30 GB free
+    (50 GB for the second slot). Otherwise it waits.
+  - A job holds a slot for 60 minutes at most. Past that, the script frees
+    its slot for the next job, so split a longer job into steps that each
+    take the slot again (``build-slot.sh status`` flags the holders past 45
+    minutes).
+  - The container SDK image build may run beside the two slots.
+
+  *Why: overload has crashed the machine, and every job on it, twice.*
 - **Reuse a pull request's build tree.** Its later review rounds build
   incrementally in the same worktree and build directory, instead of a new
   one each time.
@@ -1720,16 +1966,20 @@ hosts on EC2.
   ``hostDemo``) are always fine. *Why: a GUI window takes the focus from
   whoever is typing.*
 - **Reference-host checks:** when a decision depends on what the reference
-  host does, run it through the fixed wrapper script: headless by default,
-  in the host's safe mode (no third-party plug-ins), with an empty home
-  directory and a timeout. A GUI run (for screenshots) needs the
-  maintainer's agreement, like any GUI launch above. It takes no build slot,
-  but waits while the 1-minute load average is above 30. The non-commercial
-  reference host refuses third-party OpenFX plug-ins, so only its built-in
-  nodes can be compared. Public text about these checks, their results or a
-  decision based on them (issues, pull requests, comments, the
-  documentation) says "the reference host", never its name
-  (`Descriptions and the CHANGELOG`_).
+  host does, run it through the fixed wrapper script.
+
+  - The run is headless by default, in the host's safe mode (no third-party
+    plug-ins), with an empty home directory and a timeout.
+  - A GUI run (for screenshots) needs the maintainer's agreement, like any
+    GUI launch above.
+  - It takes no build slot, but waits while the 1-minute load average is
+    above 30.
+  - The non-commercial reference host refuses third-party OpenFX plug-ins,
+    so only its built-in nodes can be compared.
+  - Public text about these checks, their results or a decision based on
+    them (issues, pull requests, comments, the documentation) never names
+    the reference host (see `Descriptions and the CHANGELOG`_).
+
 
 Differences between the repositories
 ------------------------------------
@@ -1764,28 +2014,38 @@ Differences between the repositories
        function of ``HostSupport/include`` updates the Python adapters of
        ``HostSupport/python/src``, or says why not in a ``Bindings:`` line.
    * - Saved projects
-     - The plug-ins: a plug-in gets a new **major** version only if its current
-       major shipped in the previous release (Natron 2.5.0 today) and the
-       change either is incompatible (a project saved with it could no longer
-       be loaded: a parameter removed, renamed or retyped, choice options
-       reordered) and the behaviour differs,
-       or changes the default of a parameter or a legitimate behaviour that
-       saved projects rely on (Natron saves only the values that differ from
-       the defaults, so an old project that never touched that parameter
-       would render differently). The old major then stays registered and
-       unchanged (openfx-arena: each version is a distinct factory class). A
-       compatible addition (a new parameter whose default keeps the old
-       behaviour, new choice options at the end) gets a **minor** bump, and so
-       does a plain bug fix, even when it changes renders. New choice options
-       go at the end: the reference hosts restore a choice by its index,
-       Natron by its option id. openfx-gmic is the exception: its plug-in
-       version is G'MIC's major.minor (see `Releases`_).
+     - The plug-ins: a plug-in gets a new **major** version only if its
+       current major shipped in the previous release (Natron 2.5.0 today),
+       and the change does one of these:
+
+       - it is incompatible (a project saved with it could no longer be
+         loaded: a parameter removed, renamed or retyped, choice options
+         reordered) and the behaviour differs;
+       - it changes the default of a parameter, or a legitimate behaviour
+         that saved projects rely on. Natron saves only the values that
+         differ from the defaults, so an old project that never touched that
+         parameter would render differently.
+
+       The old major then stays registered and unchanged (openfx-arena: each
+       version is a distinct factory class).
+
+       A compatible addition (a new parameter whose default keeps the old
+       behaviour, new choice options at the end) gets a **minor** bump, and
+       so does a plain bug fix, even when it changes renders. New choice
+       options go at the end: the reference hosts restore a choice by its
+       index, Natron by its option id.
+
+       openfx-gmic is the exception: its plug-in version is G'MIC's
+       major.minor (see `Releases`_).
+
        openfx-supportext: a fix that changes plausible output of projects
        saved by an official release keeps the old behaviour behind a flag
        that the plug-in enables for its old version (crash, NaN and garbage
-       fixes excepted). Library
-       upgrades in 2.6 (e.g. ImageMagick 7, a new G'MIC) may change the output;
-       old results need Natron 2.5.
+       fixes excepted).
+
+       Library upgrades in 2.6 (e.g. ImageMagick 7, a new G'MIC) may change
+       the output; old results need Natron 2.5.
+
    * - C++ standard
      - openfx Support and HostSupport, and openfx-supportext: C++17 minimum;
        their users build them as C++17 to C++23. openfx's ``include/`` headers

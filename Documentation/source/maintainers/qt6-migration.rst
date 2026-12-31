@@ -18,7 +18,7 @@ guidelines' :ref:`maint-guidelines-branches`.
 
    Migration status and the occurrence counts below are those of the
    ``RB-2.6`` branch in December 2026 (counted with ``git grep``). A pull
-   request that changes them updates them, and moves its items to "done".
+   request that changes them updates them.
 
 Groundwork already in place
 ---------------------------
@@ -111,23 +111,25 @@ Done: Engine, Gui and the Python bindings compile with Qt 6
     byte-identical render as the Qt 5 build. It was also compiled on Linux.
     The GUI was only launched, used to connect nodes and render.
 
-To do: enum / ``QFlags`` scoping and the Python bindings
+Enum / ``QFlags`` scoping and the Python bindings
     Qt 6 (and PySide6) are stricter about scoped enums and ``QFlags``: flags
     passed as raw ``int`` may no longer convert implicitly. (Natron 2.5, with
     PySide 1 and Qt 4, did not recognize ``Qt.Alignment`` flags passed as
-    ``int``; with PySide2 5.15 these flags convert.) Audit
-    ``QtEnumConvert`` and any place that stores Qt flags as ``int`` (e.g. through ``QVariant``), and make sure
-    the ``typesystem_*.xml`` files expose the flag types correctly to
-    Shiboken6/PySide6. Regenerate the bindings with the Qt6 toolchain.
+    ``int``; with PySide2 5.15 these flags convert.) The code where this
+    matters is ``QtEnumConvert``, every place that stores Qt flags as ``int``
+    (for example through ``QVariant``), and the flag types that the
+    ``typesystem_*.xml`` files expose to Shiboken6/PySide6. These have not
+    been checked against Qt 6 and PySide6 yet.
 
-To do: validate the PySide6 bindings at run time
-    CMake generates them (see above), but they have only been exercised by the
-    unit tests and a render. Validate them against the tutorials and PyPlugs,
-    and check the ``devel/PythonReference`` docs against them. This is where
-    most *run-time* (as opposed to compile-time) surprises will appear.
+The PySide6 bindings at run time
+    CMake generates them (see above). So far they have run the unit tests and
+    a render only, not the tutorials or the PyPlugs, and the
+    ``devel/PythonReference`` docs have not been checked against them.
+    Most *run-time* (as opposed to compile-time) differences between
+    PySide2 and PySide6 show up there.
     ``AppManager.cpp`` sets ``QT_API`` for QtPy to ``pyside6`` in Qt 6 builds
-    (``pyside2`` in Qt 5 builds): the QtPy
-    bundled with a Qt 6 build must support PySide6.
+    (``pyside2`` in Qt 5 builds), so the QtPy bundled with a Qt 6 build must
+    support PySide6.
 
 Done: C++20 with Qt 6
     The RB-2.6 policy is C++17 with Qt 5 and C++20 with Qt 6. ``CMakeLists.txt``
@@ -223,29 +225,31 @@ typed text (Tab menu, Preferences plug-in filter), join
    ``\z``); and ``.`` does not match newlines unless
    ``QRegularExpression::DotMatchesEverythingOption`` is set.
 
-Suggested sequence
+Sequence and state
 ------------------
 
-1. **Land the unconditional API modernizations first** (``QRegExp`` →
+The migration goes in this order. The remaining work is tracked in the RB-2.7
+tracking issue.
+
+1. **The unconditional API modernizations** (``QRegExp`` →
    ``QRegularExpression``, ``QDesktopWidget`` → ``QScreen``, ``setMargin``,
-   ``QVariant::Type``). Done. These improve the Qt 5 build too and
-   shrink the eventual Qt6 diff.
-2. **Get a clean Qt 6 compile** with ``-DNATRON_QT6=ON``, fixing residual
-   compile errors with ``QtCompat.h`` shims or narrow ``#if QT_VERSION`` guards.
-   Done.
-3. **Generate the PySide6 bindings** (done with CMake), **then
-   validate them** with the tutorials and PyPlugs, and resolve the enum/flag
-   issues at run time. To do.
-4. **Validate the GUI end-to-end** on each OS: file dialog, node graph, viewer,
-   properties panels, curve editor/dope sheet, roto/tracker overlays, tablet
-   input, multiple monitors, and the Python console/panels. To do: so far the Qt 6 GUI has only
-   been launched and used to connect nodes and render.
-5. **Build Qt 6 in CI.** Linux: done on RB-2.7, whose Linux job builds Qt 6
-   and PySide6; its log is checked after each forward merge of RB-2.6, and the
-   fixes go to RB-2.6, which has no Qt 6 job. To do: Windows and macOS on
-   RB-2.7, weekly or on demand (on Windows, with the ``natron-build-deps-qt6``
-   meta-package of ``tools/MINGW-packages``).
-6. **Switch Qt 6 builds to C++20.** Done.
+   ``QVariant::Type``): done. They improve the Qt 5 build too, and shrink the
+   Qt 6 diff.
+2. **A clean Qt 6 compile** with ``-DNATRON_QT6=ON``, the residual compile
+   errors fixed with ``QtCompat.h`` shims or narrow ``#if QT_VERSION``
+   guards: done.
+3. **The PySide6 bindings:** CMake generates them. Their run-time state, and
+   the enum and flag scoping that can affect them, are described above.
+4. **The GUI on each OS** (file dialog, node graph, viewer, properties
+   panels, curve editor and dope sheet, roto and tracker overlays, tablet
+   input, multiple monitors, the Python console and panels): so far the
+   Qt 6 GUI has only been launched and used to connect nodes and render.
+5. **Qt 6 in CI.** On RB-2.7, the Linux job builds Qt 6 and PySide6. Its log
+   is checked after each forward merge of RB-2.6, and the fixes go to RB-2.6,
+   which has no Qt 6 job. Windows and macOS have no Qt 6 CI job yet; on
+   Windows, the Qt 6 dependencies come from the ``natron-build-deps-qt6``
+   meta-package of ``tools/MINGW-packages``.
+6. **C++20 for the Qt 6 builds:** done.
 
 Keeping Qt 5 working
 --------------------
