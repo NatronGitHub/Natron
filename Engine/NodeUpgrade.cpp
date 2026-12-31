@@ -539,6 +539,30 @@ canLinkTo(const Dependent& dependent,
     return (dependent.dimension < 0) ? (knob->getDimension() == listener->getDimension()) : (dependent.masterDimension < knob->getDimension());
 }
 
+// The inputs of the other nodes that read node, with their numbers: the connections themselves, not what the group
+// redirections make of them
+std::vector<std::pair<NodeWPtr, int> >
+inputsThatRead(const Node& node)
+{
+    std::vector<std::pair<NodeWPtr, int> > inputs;
+    NodesWList outputs;
+    node.getOutputs_mt_safe(outputs);
+    std::set<Node*> visited;
+    for (const NodeWPtr& output : outputs) {
+        const NodePtr reader = output.lock();
+        if ( !reader || !visited.insert( reader.get() ).second ) {
+            continue;
+        }
+        for (int i = 0; i < reader->getNInputs(); ++i) {
+            if (reader->getRealGuiInput(i).get() == &node) {
+                inputs.push_back( std::make_pair(reader, i) );
+            }
+        }
+    }
+
+    return inputs;
+}
+
 // The undo and the redo of an upgrade: to, out of the graph, takes the place of from, which leaves the graph as a node
 // deleted for undo does: to gets the outputs of from, keeps the inputs that it had when it left the graph (those of
 // from, as the upgrade gave them), and the dependents, the links and expressions of the other nodes that read from
@@ -562,21 +586,7 @@ swapNodes(const NodePtr& from,
         }
     }
     unlinkDependents(current, *from);
-    std::vector<std::pair<NodeWPtr, int> > outputs;
-    NodesWList outputNodes;
-    from->getOutputs_mt_safe(outputNodes);
-    std::set<Node*> visited;
-    for (const NodeWPtr& output : outputNodes) {
-        const NodePtr node = output.lock();
-        if ( !node || !visited.insert( node.get() ).second ) {
-            continue;
-        }
-        for (int i = 0; i < node->getNInputs(); ++i) {
-            if (node->getRealGuiInput(i) == from) {
-                outputs.push_back( std::make_pair(node, i) );
-            }
-        }
-    }
+    const std::vector<std::pair<NodeWPtr, int> > outputs = inputsThatRead(*from);
     // (in this order: the Python variable of their name is that of from until it leaves the graph)
     from->deactivate(NodesList(), true, false, true, false, false);
     to->activate(NodesList(), false, false);
@@ -1112,28 +1122,17 @@ bool
 connectOutputsOfReplaced(const NodePtr& oldNode,
                          const NodePtr& newNode)
 {
-    std::vector<std::pair<NodePtr, int> > outputs;
-    NodesWList outputNodes;
-    oldNode->getOutputs_mt_safe(outputNodes);
-    std::set<Node*> visited;
-    for (const NodeWPtr& output : outputNodes) {
-        const NodePtr node = output.lock();
-        if ( !node || !visited.insert( node.get() ).second ) {
-            continue;
-        }
-        for (int i = 0; i < node->getNInputs(); ++i) {
-            if (node->getRealGuiInput(i) == oldNode) {
-                outputs.push_back( std::make_pair(node, i) );
-            }
-        }
-    }
+    const std::vector<std::pair<NodeWPtr, int> > outputs = inputsThatRead(*oldNode);
     if ( !outputs.empty() && !newNode->canOthersConnectToThisNode() ) {
         return false;
     }
     for (std::size_t i = 0; i < outputs.size(); ++i) {
-        if ( !outputs[i].first->replaceInput(newNode, outputs[i].second) ) {
+        const NodePtr output = outputs[i].first.lock();
+        if ( output && !output->replaceInput(newNode, outputs[i].second) ) {
             while (i-- > 0) {
-                ignore_result( outputs[i].first->replaceInput(oldNode, outputs[i].second) );
+                if ( const NodePtr connected = outputs[i].first.lock() ) {
+                    ignore_result( connected->replaceInput(oldNode, outputs[i].second) );
+                }
             }
 
             return false;
@@ -1165,18 +1164,9 @@ takePlaceInGraph(const Node& oldNode,
             report->inputsNotReconnected.push_back( oldNode.getInputLabel(i) + " (" + input->getFullyQualifiedName() + ')' );
         }
     }
-    NodesWList outputs;
-    oldNode.getOutputs_mt_safe(outputs);
-    std::set<Node*> visited;
-    for (const NodeWPtr& output : outputs) {
-        const NodePtr node = output.lock();
-        if ( !node || !visited.insert( node.get() ).second ) {
-            continue;
-        }
-        for (int i = 0; i < node->getNInputs(); ++i) {
-            if (node->getRealGuiInput(i).get() == &oldNode) {
-                ignore_result( node->replaceInput(newNode, i) );
-            }
+    for (const std::pair<NodeWPtr, int>& output : inputsThatRead(oldNode) ) {
+        if ( const NodePtr node = output.first.lock() ) {
+            ignore_result( node->replaceInput(newNode, output.second) );
         }
     }
     if ( oldNode.hasGuiData() ) {
