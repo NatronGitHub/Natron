@@ -456,13 +456,14 @@ The workflows are described in :doc:`github-builds`; the rules are:
 
   - It is tested locally (for documentation, the docs build) and carries the
     ``ci:skip`` label.
-  - It is never marked ready only to get CI.
-  - Documentation and SDK pull requests don't wait for CI to merge either
-    (see `Pull requests`_).
-  - On a base branch with a merge queue (see `Merge queue`_), they still go
-    through the queue. When no job reads their files (documentation), their
-    run and their merge group skip every build job, and their required
-    checks pass within minutes. An SDK pull request whose files a job reads
+  - Where there is no merge queue, it is never marked ready only to get CI,
+    and documentation and SDK pull requests don't wait for CI to merge
+    either (see `Pull requests`_).
+  - On a base branch with a merge queue (see `Merge queue`_), it is marked
+    ready and queued like any other pull request. When no job reads its
+    files (documentation), its run and its merge group skip every build job,
+    and its required checks pass within minutes. An SDK pull request whose
+    files a job reads
     (Natron's ``tools/docker/``, ``tools/MINGW-packages/``,
     ``tools/MacPorts/``) runs the Linux and Windows jobs in its merge group.
   - Once a platform builds against its pinned SDK (see the frozen SDKs
@@ -642,12 +643,16 @@ The workflows are described in :doc:`github-builds`; the rules are:
 - **The weekly runs are the safety net** for the local tier: a weekly failure
   traced to a local-tier pull request becomes an issue, and that kind of
   change moves to the CI tier.
-- **Exactly three full builds with tests per CI-tier pull request:** macOS 15
-  arm64 (the system Xcode clang and MacPorts libraries), one Linux target
-  (Ubuntu 24.04 until the Linux CI builds in the Rocky Linux 9 SDK image)
-  and one Windows target (MSYS2 UCRT64 for Natron).
-- **macOS is informative.** macOS runners are scarce. The macOS job runs only
-  after Linux and Windows pass, and it is never a required check.
+- **Three full builds with tests per CI-tier pull request,** one per
+  operating system. On Natron, they are macOS 15 arm64 (the system Xcode
+  clang and MacPorts libraries), Ubuntu 24.04 (until the Linux CI builds in
+  the Rocky Linux 9 SDK image) and MSYS2 UCRT64. A repository adds a job to
+  these three only if `Differences between the repositories`_ lists it, next
+  to the repository's own targets. A merge group never builds macOS (see
+  `Merge queue`_).
+- **macOS is informative.** macOS runners are scarce. In every repository, a
+  pull request's macOS job runs only after both its Linux and its Windows
+  builds pass (they run in parallel), and it is never a required check.
 
   - Don't re-run a macOS job that was cancelled or got no runner (the package
     runs' exception: `Runner shortages`_ below).
@@ -666,10 +671,9 @@ The workflows are described in :doc:`github-builds`; the rules are:
     failure is fixed in a follow-up pull request or explained in a comment on
     the merged pull request.
 
-  *Why: the macOS job starts only after other jobs pass (on Natron, after
-  the Windows job), and macOS runners are scarce, so it often finishes long
-  after the required checks; waiting for it would make macOS blocking in
-  practice.*
+  *Why: the macOS job starts only after the Linux and Windows builds pass,
+  and macOS runners are scarce, so it often finishes long after the required
+  checks; waiting for it would make macOS blocking in practice.*
 - **Green CI means Linux and Windows passed**, judged by the latest run of
   each job on the pull request's head.
 
@@ -775,11 +779,14 @@ The workflows are described in :doc:`github-builds`; the rules are:
   - Natron, openfx-io and openfx-arena are never built with MSVC: they use
     MSYS2 UCRT64, and MSYS2 CLANGARM64 for native ARM64.
   - openfx, openfx-misc (without OSMesa) and openfx-gmic may use MSVC or
-    UCRT64 per pull request (one fast C++17 build). Their weekly runs use
-    MSVC for x86-64 and Arm64X (or, if Arm64X isn't possible, Arm64EC and
-    AArch64).
-  - openfx-supportext uses MSVC per pull request (an x64 compile check), and
-    MSYS2 UCRT64 in its weekly run.
+    UCRT64 per pull request (one fast C++17 build; openfx-misc adds an MSVC
+    one, see `Differences between the repositories`_).
+  - The weekly Windows packages of openfx-misc and openfx-gmic use MSVC, for
+    x86-64 and Arm64X (or, if Arm64X isn't possible, Arm64EC and AArch64);
+    their weekly runs also test an MSYS2 UCRT64 build. openfx's weekly run
+    builds with MSVC for x86-64 only, and publishes no package.
+  - openfx-supportext uses MSVC per pull request (x64, with its functional
+    and regression tests), and MSYS2 UCRT64 in its weekly run.
 - **x86-64 baseline:** on x86-64, Natron 2.6 and its plug-ins need an
   x86-64-v2 processor (SSE4.2, POPCNT), on Windows as on Linux. Windows 10
   stays supported.
@@ -821,9 +828,9 @@ page stayed "operational" during a shortage of macOS arm64 runners.
 - **Pull-request runs are not retried:** there, a job that got no runner
   counts as green when Linux passed (see "Green CI" above). The exception
   is a required check on a branch with a merge queue, which doesn't count
-  that way: its run's failed jobs are re-run once (see `Merge queue`_). On
-  Natron, that re-run also starts the macOS job, which waits for the Windows
-  job: it is that job's first run, not a re-run.
+  that way: its run's failed jobs are re-run once (see `Merge queue`_).
+  That re-run also starts the macOS job, which waits for the Linux and
+  Windows builds: it is that job's first run, not a re-run.
 
 .. _maint-weekly-runs:
 
@@ -979,7 +986,9 @@ publish weekly packages or SDKs.
   - openfx-gmic's macOS packages build against Natron's macOS SDK and target
     macOS 14.0;
   - openfx and openfx-misc need no SDK;
-  - openfx, openfx-misc and openfx-gmic build Windows with MSVC;
+  - openfx-misc and openfx-gmic build their weekly Windows packages with
+    MSVC, and openfx, which publishes none, its weekly Windows builds (for
+    their pull requests, see "Windows toolchains" in `CI and packages`_);
   - a plug-in repository publishes its own SDK only for libraries that
     Natron's SDK doesn't have, as an archive of just those prefixes.
 - osmesa-install's archives are pinned releases: they follow osmesa-install's
@@ -1116,7 +1125,9 @@ The process, for every pull request, code or documentation:
      A condition ("merge when CI passes") is fine, for the pull requests it
      names.
    - **A pull request that changes after the approval** needs the
-     reviewers' re-check, not a new approval.
+     reviewers' re-check, not a new approval. The exception is a pull request
+     that the merge queue removed: once fixed, it is queued again only on a
+     new approval (see `Merge queue`_).
    - **It is merged only when** the reviewers say "merge" on the final head,
      every finding they raised is fixed or answered, CI passes on that head,
      and a red macOS job on it has been read and fixed or explained. A macOS
@@ -1158,7 +1169,8 @@ The process, for every pull request, code or documentation:
    - **Never enable auto-merge.** The administrator override is used only
      for the approving review that the maintainer's own account can't give
      (GitHub doesn't let an author approve their own pull request), only
-     where there is no merge queue, and never to bypass a queue.
+     where there is no merge queue. It is never used to bypass a queue, unless
+     the maintainer decides to, in an emergency (see `Merge queue`_).
 5. **CI fails:** CI is red (a red macOS job alone doesn't count, see `CI and
    packages`_); or, in the local tier, a local or EC2 test fails; or the
    merge queue removes the pull request, except when a Windows job got no
@@ -1259,16 +1271,18 @@ change of the base.*
   - openfx-arena: ``build / Linux (Ubuntu 26.04)`` and ``build / Windows
     (MSYS2 UCRT64)``;
   - openfx-gmic: ``Linux (Ubuntu 24.04)`` and ``Windows x64 (MSVC)``.
-- **A merge group runs every Linux and Windows job,** whatever the
-  ``ci:skip`` labels of its pull requests, unless only files that no job
-  reads changed. macOS never runs there.
+- **A merge group runs every Linux and Windows job** (two exceptions are
+  below), whatever the ``ci:skip`` labels of its pull requests, unless only
+  files that no job reads changed. macOS never runs there.
 
   - On Natron, the two required checks cover every job of a merge group.
-  - On openfx-misc, the Rocky Linux 9 and MSVC jobs also run there, but
-    don't hold the queue.
+  - openfx-misc's Rocky Linux 9 and MSVC jobs and openfx-io's sanitizer
+    tests also run there, but don't hold the queue.
+  - openfx-gmic's small build without OpenMP and openfx's wheels don't run
+    there (see `Differences between the repositories`_).
   - The jobs that don't hold the queue (and macOS) run again on the base
-    branch's push run after the merge, and a red one there is repaired at
-    once.
+    branch's push run after the merge (openfx's wheels don't), and a red one
+    there is repaired at once.
 - **A pull request is queued only when** all of these hold:
 
   - the maintainer's approval names it (step 4 of `Pull requests`_);
@@ -1973,7 +1987,7 @@ hosts on EC2.
   - A GUI run (for screenshots) needs the maintainer's agreement, like any
     GUI launch above.
   - It takes no build slot, but waits while the 1-minute load average is
-    above 30.
+    above 30, a lower limit than the build slots' 40.
   - The non-commercial reference host refuses third-party OpenFX plug-ins,
     so only its built-in nodes can be compared.
   - Public text about these checks, their results or a decision based on
@@ -1995,6 +2009,25 @@ Differences between the repositories
        ``master``.
    * - Windows and weekly runs
      - See `CI and packages`_.
+   * - Pull-request builds
+     - Besides macOS 15 arm64, which waits only for the first Linux and
+       Windows builds of each line, not for the jobs added to them:
+
+       - openfx: Ubuntu 24.04 and MSYS2 UCRT64, plus the ``ofxhost`` wheels
+         (Linux, Windows, then macOS) when a pull request changes the
+         workflow that builds them or its scripts;
+       - openfx-misc: Ubuntu 24.04 and MSYS2 UCRT64, plus two full builds:
+         Rocky Linux 9 (the testing bundles that Natron's CI uses) and MSVC
+         Arm64X (built, not loaded);
+       - openfx-io: Ubuntu 26.04 and MSYS2 UCRT64, plus the sanitizer tests
+         on Ubuntu 26.04;
+       - openfx-arena: Ubuntu 26.04 and MSYS2 UCRT64;
+       - openfx-gmic: Ubuntu 24.04 and MSVC x64, plus a small Ubuntu 24.04
+         build of the G'MIC interpreter alone, without OpenMP;
+       - openfx-supportext: Ubuntu 24.04 and MSVC x64, plus the functional
+         tests on Linux arm64 and small checks (the MSVC setup on Windows
+         arm64, the CUDA kernels, the Python tools, and the regeneration of
+         the OpenGL loader when a pull request changes it).
    * - Merge method
      - Every merge queue (Natron's RB-2.6 and the ``master`` branches of
        openfx, openfx-misc, openfx-io, openfx-arena and openfx-gmic) merges
@@ -2294,6 +2327,11 @@ and the rule each one replaced, so that the rules themselves need no dates:
        path filter on pull requests and merge groups (it replaced
        ``paths-ignore`` for documentation).
    * - 2026-12-13
+     - The ``master`` branches of openfx, openfx-io, openfx-arena and
+       openfx-gmic merge only through a merge queue too, each with at least
+       one Linux and one Windows required check (it replaced merging by hand
+       there; for their merge methods, see 2026-12-20).
+   * - 2026-12-13
      - On a base branch with a merge queue, a pull request whose own required
        Windows check got no runner has that run's failed jobs re-run once
        before the maintainer is told (it replaced telling the maintainer at
@@ -2454,3 +2492,8 @@ and the rule each one replaced, so that the rules themselves need no dates:
        release, then at stable tags only. A tutorial's generator is any
        ``make_*.py`` in a folder whose path has ``tutorial`` in it (it
        refined the 2026-12-18 rule).
+   * - 2026-12-31
+     - A pull request gets three full builds, one per operating system, plus
+       only the jobs that the guide lists for its repository, such as
+       openfx-misc's two more builds (it replaced "exactly three" for every
+       repository).
