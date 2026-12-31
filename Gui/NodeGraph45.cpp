@@ -703,7 +703,7 @@ NodeGraph::onReplaceNodeDialogFinished(bool accepted)
     if (!newNode) {
         if ( !reason.isEmpty() ) {
             Dialogs::warningDialog( tr("Replace With").toStdString(),
-                                    tr("%1 can't be replaced: %2.").arg( QString::fromUtf8( node->getLabel().c_str() ) ).arg(reason).toStdString() );
+                                    tr("%1 can't be replaced: %2.").arg(QString::fromUtf8( node->getLabel().c_str() ), reason).toStdString() );
         }
 
         return;

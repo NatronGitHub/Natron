@@ -105,9 +105,10 @@ struct NodeUpgradeResult
  * destroyed. undo() puts the old nodes back in the place of the new ones (their outputs, and the links and expressions
  * of the other nodes that read them, as they are then: those made, edited or removed since count), which leave the
  * graph; redo() puts the new ones back. Each node keeps its parameters and inputs as they were when it left the graph,
- * and both nodes of an upgrade have the same name. An upgrade whose node an edit outside the record took out of the
- * graph or put back (deleted in the graph of its Group) is left as it is. The nodes that the record took out of the
- * graph are destroyed with it. On the main thread, after the upgrades.
+ * and both nodes of an upgrade have the same name (not those of a replacement, replaceNode(): the expressions that name
+ * the node that leaves become invalid, and those recorded are compiled again when it is back). An upgrade whose node an
+ * edit outside the record took out of the graph or put back (deleted in the graph of its Group) is left as it is. The
+ * nodes that the record took out of the graph are destroyed with it. On the main thread, after the upgrades.
  **/
 class NodeUpgradeUndo
 {

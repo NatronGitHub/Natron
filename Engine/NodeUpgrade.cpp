@@ -589,8 +589,10 @@ inputsThatRead(const Node& node)
 // from, as the upgrade gave them), and the dependents, the links and expressions of the other nodes that read from
 // now (those made or edited since the last swap included, not those removed), read to. So do those of toDependents,
 // recorded when to left the graph, that could not move to from (the links to the knobs that from doesn't have, and,
-// unless it is an upgrade, those of the clones of to) and that nothing has replaced since. fromDependents gets those of from, for the swap back. Both nodes have the same
-// script name, which only the node in the graph holds.
+// unless it is an upgrade, those of the clones of to) and that nothing has replaced since. fromDependents gets those of
+// from, for the swap back. Both nodes of an upgrade have the same script name, which only the node in the graph holds.
+// Those of a replacement (replaceNode()) have two names: the expressions that name from become invalid, and those of
+// toDependents, which name to, are compiled again.
 void
 swapNodes(const NodePtr& from,
           const NodePtr& to,
